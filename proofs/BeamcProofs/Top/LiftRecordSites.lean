@@ -154,11 +154,12 @@ theorem record_loop_prefix {runtime : Runtime World} {core : ssa.SsaProgram} [Pr
     {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
-    (entries : Slice beam.BeamArg) (size : U32) {xs : List FullVal} {idxs : List Nat} (pre : List FullVal)
+    (entries : Slice beam.BeamArg) (size : Option U32) {xs : List FullVal} {idxs : List Nat} (pre : List FullVal)
     (sources : ∀ (j : Nat) (arg : beam.BeamArg), entries.val[2 * j + 1]? = some arg →
       ∃ src x, site.context.src arg = some src ∧ src.read s.frame.regs = some x ∧ xs[j]? = some x)
-    (keysAt : ∀ (j : Nat) (key : beam.BeamArg), entries.val[2 * j]? = some key →
-      ∃ v : U64, key = .Unsigned v ∧ 0 < v.val ∧ v.val ≤ size.val ∧ idxs[j]? = some (v.val - 1))
+    (keyOf : ∀ (j : Nat) (key : beam.BeamArg), entries.val[2 * j]? = some key → ∀ st : FnLift,
+      ∃ kv : U32, FnLift.record_field_key st site.lifted.input key size site.bytecode = ok (.Ok kv) ∧
+        idxs[j]? = some kv.val)
     (evenLen : entries.val.length = 2 * xs.length) (idxsLen : idxs.length = xs.length)
     (inRange : ∀ a ∈ entries.val, ArgInRange site.state a)
     (linked : ImmediatesLinked core site.context site.lifted.input site.lifted.emitted)
@@ -176,12 +177,15 @@ theorem record_loop_prefix {runtime : Runtime World} {core : ssa.SsaProgram} [Pr
       (∀ id ∈ acc.val, id.val < st.val_types.val.length) →
       keys.val.map (·.val) = idxs.take j →
       FnLift.read_record_fields_loop st site.lifted.input.atoms site.lifted.input.extra site.lifted.input.m
-        site.lifted.input.mc site.lifted.input.lits entries (some size) acc site.bytecode keys k =
+        site.lifted.input.mc site.lifted.input.lits entries size acc site.bytecode keys k =
           ok (.Ok keysOut, final, vs) →
       ∃ ready events, LiftBranchTrace.Prefix runtime program u ready events ∧ ReadDone site final rowF ready ∧
         (vs.val.map (CoreToFullSsa.operand site.entry.params.val)).mapM (FullSsa.Operand.read ready.frame.regs) =
           some (pre ++ xs) ∧
-        keysOut.val.map (·.val) = idxs := by
+        keysOut.val.map (·.val) = idxs ∧
+        ∀ id : ssa.ValId, id.val < st.val_types.val.length →
+          ready.frame.regs (CoreToFullSsa.slot site.entry.params.val id) =
+            u.frame.regs (CoreToFullSsa.slot site.entry.params.val id) := by
   have litsFit := site.lifted.fits.2
   have typesKeptF := types_kept_of_prefix typesPrefixF
   intro m
@@ -189,7 +193,7 @@ theorem record_loop_prefix {runtime : Runtime World} {core : ssa.SsaProgram} [Pr
   | _ m ih =>
   intro st row u acc keys k j remaining kEven jLe done accRead accNamed keysRead run
   have active : st.cur = some site.current := done.frame.1.trans site.active
-  have toFinal := record_loop_mono st _ _ _ _ _ entries (some size) site.bytecode acc keys k active run
+  have toFinal := record_loop_mono st _ _ _ _ _ entries size site.bytecode acc keys k active run
   unfold FnLift.read_record_fields_loop at run
   rw [loop] at run
   obtain ⟨step, bodyRun, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -209,12 +213,10 @@ theorem record_loop_prefix {runtime : Runtime World} {core : ssa.SsaProgram} [Pr
     have keyAt' : entries.val[2 * j]? = some key := by
       obtain ⟨bound, equal⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ keyAt
       rw [← kEven, List.getElem?_eq_getElem bound, ← equal]
-    obtain ⟨v, rfl, vPos, vLe, idxAt⟩ := keysAt j key keyAt'
-    obtain ⟨kv, keyRun, kvVal⟩ := record_field_key_unsigned (st := st) (input := site.lifted.input)
-      (index := site.bytecode) vPos vLe
+    obtain ⟨kv, keyRun, idxAt⟩ := keyOf j key keyAt' st
     obtain ⟨r, rRun, bodyRun⟩ := (bind_eq_ok _ _ _).mp bodyRun
     have rEq : r = .Ok kv := by
-      have : FnLift.record_field_key st site.lifted.input (.Unsigned v) (some size) site.bytecode = ok r := rRun
+      have : FnLift.record_field_key st site.lifted.input key size site.bytecode = ok r := rRun
       rw [keyRun] at this
       exact (Result.ok_injective this).symm
     subst rEq
@@ -247,7 +249,7 @@ theorem record_loop_prefix {runtime : Runtime World} {core : ssa.SsaProgram} [Pr
       obtain ⟨k1, bumped, bodyRun⟩ := (bind_eq_ok _ _ _).mp bodyRun
       rw [← Result.ok_injective bodyRun] at run
       have rest : FnLift.read_record_fields_loop st1 site.lifted.input.atoms site.lifted.input.extra
-          site.lifted.input.m site.lifted.input.mc site.lifted.input.lits entries (some size) acc1 site.bytecode
+          site.lifted.input.m site.lifted.input.mc site.lifted.input.lits entries size acc1 site.bytecode
           keys1 k1 = ok (.Ok keysOut, final, vs) := by
         unfold FnLift.read_record_fields_loop
         exact run
@@ -261,7 +263,7 @@ theorem record_loop_prefix {runtime : Runtime World} {core : ssa.SsaProgram} [Pr
       subst readOk
       have readFull : FnLift.read st site.lifted.input arg site.bytecode = ok (.Ok val, st1) := read
       have first := read_mono readFull active
-      have rest' := record_loop_mono st1 _ _ _ _ _ entries (some size) site.bytecode acc1 keys1 k1
+      have rest' := record_loop_mono st1 _ _ _ _ _ entries size site.bytecode acc1 keys1 k1
         (first.fields.2.2.1.trans active) rest
       obtain ⟨row1, row1At, _⟩ := first.row row done.rowAt
       obtain ⟨rowF', rowFAt, row1Grows⟩ := rest'.row row1 row1At
@@ -288,7 +290,7 @@ theorem record_loop_prefix {runtime : Runtime World} {core : ssa.SsaProgram} [Pr
         simpa using this.2.1
       have acc1Val : acc1.val = acc.val ++ [val] := BeamcProofs.Ssa.push_ok _ _ _ pushed
       have keys1Val : keys1.val = keys.val ++ [kv] := BeamcProofs.Ssa.push_ok _ _ _ keysPushed
-      obtain ⟨ready, events, runRest, doneF, readF, keysF⟩ := ih (m - 2) (by omega) st1 row1 u1 acc1 keys1 k1 (j + 1)
+      obtain ⟨ready, events, runRest, doneF, readF, keysF, keptF⟩ := ih (m - 2) (by omega) st1 row1 u1 acc1 keys1 k1 (j + 1)
         (by omega) (by omega) (by omega) done1
         (by
           rw [acc1Val, List.map_append, List.mapM_append,
@@ -304,9 +306,10 @@ theorem record_loop_prefix {runtime : Runtime World} {core : ssa.SsaProgram} [Pr
           · simp only [List.mem_singleton] at new
             subst new
             exact grows1.named)
-        (by rw [keys1Val, List.map_append, keysRead, List.take_add_one, idxAt]; simp [kvVal])
+        (by rw [keys1Val, List.map_append, keysRead, List.take_add_one, idxAt]; simp)
         rest
-      exact ⟨ready, events1 ++ events, run1.append runRest, doneF, readF, keysF⟩
+      exact ⟨ready, events1 ++ events, run1.append runRest, doneF, readF, keysF, fun id small =>
+        (keptF id (Nat.lt_of_lt_of_le small grows1.types.length_le)).trans (grows1.kept id small)⟩
   · rename_i over
     have over' : entries.val.length ≤ k.val + 1 := by
       have : ¬ i1.val < (Slice.len entries).val := over
@@ -319,7 +322,7 @@ theorem record_loop_prefix {runtime : Runtime World} {core : ssa.SsaProgram} [Pr
     obtain ⟨vsEq, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
     obtain rfl := Aeneas.Std.core.result.Result.Ok.inj vsEq
     obtain rfl := Option.some.inj (done.rowAt.symm.trans rowAtF)
-    refine ⟨u, [], LiftBranchTrace.Prefix.refl runtime program u, done, ?_, ?_⟩
+    refine ⟨u, [], LiftBranchTrace.Prefix.refl runtime program u, done, ?_, ?_, fun _ _ => rfl⟩
     · rw [accRead, List.take_of_length_le (le_refl _)]
     · rw [keysRead, List.take_of_length_le (by omega)]
 
@@ -638,14 +641,16 @@ theorem update_record_site
     (row1Grows.trans laterF) typesKept1 site.lifted.fits.2 (site.lifted.values_fit
       ((monoR.types.trans monoF.types).trans typesF) |> fun h => by
         have := (monoR.types).length_le; omega)
-  obtain ⟨ready, events, runRest, done, readF, keysF⟩ := record_loop_prefix (runtime := runtime) site projected unique
-    fits updates.deref (UScalar.cast .U32 sizeV) (xs := xs) (idxs := idxs) [x0]
+  obtain ⟨ready, events, runRest, done, readF, keysF, _⟩ := record_loop_prefix (runtime := runtime) site projected unique
+    fits updates.deref (some (UScalar.cast .U32 sizeV)) (xs := xs) (idxs := idxs) [x0]
     (by simpa [BeamcProofs.Ssa.deref_val] using sources)
     (by
-      intro j key at'
+      intro j key at' st
       rw [BeamcProofs.Ssa.deref_val] at at'
-      obtain ⟨w, hw, wPos, wLe, wAt⟩ := keysAt j key at'
-      exact ⟨w, hw, wPos, by rw [sizeVal]; exact wLe, wAt⟩)
+      obtain ⟨w, rfl, wPos, wLe, wAt⟩ := keysAt j key at'
+      obtain ⟨kv, keyRun, kvVal⟩ := record_field_key_unsigned (st := st) (input := site.lifted.input)
+        (index := site.bytecode) (size := UScalar.cast .U32 sizeV) wPos (by rw [sizeVal]; exact wLe)
+      exact ⟨kv, keyRun, by rw [wAt, kvVal]⟩)
     (by simpa [BeamcProofs.Ssa.deref_val] using evenLen) idxsLen
     (by simpa [BeamcProofs.Ssa.deref_val] using inRange) linked rowAtF laterF typesF litsF
     _ st1 row1 u1 _ _ 0#usize 0 rfl rfl (by omega) done1
