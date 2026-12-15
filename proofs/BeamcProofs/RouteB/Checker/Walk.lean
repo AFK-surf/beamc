@@ -2,7 +2,7 @@ import BeamcProofs.CertCheck.Walk
 import BeamcProofs.CertCheck.Collect
 
 /-!
-# The target walk keeps `Coh` (rule 5 closure, `walk_coh`) — STATEMENT DRAFT
+# The target walk keeps `Coh` (rule 5 closure, `walk_coh`) — `walk_coh`
 
 Shape agreed with P1 (12-14 20:54, 23:40) and LV (consumer, `CutCompose.lean` #1663). The walk's
 loop state after `j` iterations of `next_event_loop` on one path is `xs j`; `R j` the machine reads
@@ -18,7 +18,7 @@ Per iteration, by the kind of the step at the cursor:
 * `End`: the operands' substitutions (`cohAt_resolveAll`).
 Every intermediate arena satisfies `Facts` and every state `InArena` (**`STATE-IN-ARENA`**).
 
-The proof is the induction over `iter` with the step lemmas above (in progress: `sorry`).
+The proof is the induction over `iter` with `cohAt_iter` (`CertCheck.Walk.cohAt_step`).
 `LitsTrue ρ ps.lits` is a separate conjunct proved alongside (`litsTrue_extend` /
 `litsTrue_collect`, P1 00:19), not part of `Coh`.
 -/
@@ -44,34 +44,70 @@ def Iter (s : opt_verify.seg.Segment) (choices : Slice U32) (x x' : WState) : Pr
 def stepAt (s : opt_verify.seg.Segment) (x : WState) : Option opt_verify.seg.SymStep :=
   s.steps.val[x.2.2.1.step.val]?
 
-/-- The machine-step kinds (`apply_writes` with the step's writes). -/
-def IsWriteStep (stp : opt_verify.seg.SymStep) : Prop :=
-  stp.kind = .Stutter ∨ stp.kind = .Join ∨ stp.kind = .Float
-
 /-- The checker's `MState` part of a walk state as `CohAt`'s pair. -/
 abbrev pair (x : WState) : Arena × MState := (x.1, x.2.1)
 
-/-- **`walk_coh` (statement draft)**: the walk keeps a coherent valuation along an accepted
-path's target steps. -/
+/-- **What one iteration needs** (`CertCheck.Walk.cohAt_step`'s premises, with the reads before
+and after the target step). -/
+structure StepPrem (R R' : Reads) (s : opt_verify.seg.Segment) (x x' : WState)
+    (stp : opt_verify.seg.SymStep) : Prop where
+  hstp : s.steps.val[x.2.2.1.step.val]? = some stp
+  /-- `Facts` of the arena after the step. -/
+  fa : Facts x'.1
+  /-- **`STATE-IN-ARENA`** after the step. -/
+  sia : InArena (pair x')
+  /-- An accepted path has no `Bad` event. -/
+  nobad : x'.2.2.2.2 = false → ∀ k, x'.2.2.2.1 ≠ certcheck_mach.Ev.Bad k
+  /-- A write step's machine effect (E2's `segprod_sound`), for every coherent environment. -/
+  eff : ∀ A S E ρ φ, Coh R A S E ρ φ →
+    StepEffect (wArena A) E R R' (alloc.vec.Vec.deref stp.writes).val
+  /-- The step's writes are well formed (`check_segment`). -/
+  swf : ∀ A, SegWF A (alloc.vec.Vec.deref stp.writes)
+  /-- A step without writes keeps the reads. -/
+  keep : (stp.kind ≠ .Stutter ∧ stp.kind ≠ .Join ∧ stp.kind ≠ .Float) → R' = R
+  /-- A taken failure keeps the reads. -/
+  failR : ∀ p, x'.2.2.2.1 = certcheck_mach.Ev.Fails x.2.2.1.step p true → R' = R
+  /-- The arena after a failure predicate's substitution has its facts. -/
+  faMid : ∀ r ar1 st1, certcheck_mach.subst x.1 x.2.1 stp.fails = ok (r, ar1, st1) → Facts ar1
+  /-- **`BRANCH-FACTS`**: a branch's new tag / size facts are true. -/
+  branch : ∀ A S E ρ φ, Coh R A S E ρ φ → BeamcProofs.CertCheck.Region.RegionFactsE E ρ x'.2.1
+  /-- A collection: `Collect.cohCollect`. -/
+  gc : ∀ k ro ke rm, stp.kind = .Gc k ro ke rm → CohAt R' (pair x')
+
+/-- An iteration that continues was running. -/
+theorem iter_running {s : opt_verify.seg.Segment} {choices : Slice U32} {x x' : WState}
+    (h : Iter s choices x x') : x.2.2.2.2 = true := by
+  cases hr : x.2.2.2.2
+  · unfold Iter at h
+    rw [hr] at h
+    unfold certcheck_mach.next_event_loop.body at h
+    simp at h
+  · rfl
+
+/-- **One iteration keeps `CohAt`** (LV's `Obligations.step`). -/
+theorem cohAt_iter {R R' : Reads} {s : opt_verify.seg.Segment} {choices : Slice U32}
+    {x x' : WState} {stp : opt_verify.seg.SymStep} (h : Iter s choices x x')
+    (p : StepPrem R R' s x x' stp)
+    (c : CohAt R (pair x)) : CohAt R' (pair x') := by
+  obtain ⟨ar, st, cur, ev, run⟩ := x
+  obtain ⟨ar', st', cur', ev', run'⟩ := x'
+  have hr : run = true := iter_running h
+  subst hr
+  exact cohAt_step R R' s choices stp h p.hstp c p.fa p.sia p.nobad p.eff p.swf p.keep p.failR
+    p.faMid p.branch p.gc
+
+/-- **`walk_coh`**: the target walk keeps a coherent valuation along an accepted path's steps. -/
 theorem walk_coh (s : opt_verify.seg.Segment) (choices : Slice U32) (xs : Nat → WState)
     (R : Nat → Reads) (i : Nat)
     (iter : ∀ j < i, Iter s choices (xs j) (xs (j + 1)))
-    (fa : ∀ j ≤ i, Facts (xs j).1)
-    (sia : ∀ j ≤ i, InArena (pair (xs j)))
-    (eff : ∀ j < i, ∀ stp, stepAt s (xs j) = some stp → IsWriteStep stp →
-      ∀ E ρ φ, Coh (R j) (xs j).1 (xs j).2.1 E ρ φ →
-        StepEffect (wArena (xs j).1) E (R j) (R (j + 1)) stp.writes.val)
-    (branch : ∀ j < i, ∀ stp c t e, stepAt s (xs j) = some stp → stp.kind = .Branch c t e →
-      R (j + 1) = R j ∧ ∀ ar1 st1 E ρ φ, Coh (R j) ar1 st1 E ρ φ →
-        BeamcProofs.CertCheck.Region.RegionFactsE E ρ (xs (j + 1)).2.1)
-    (bar : ∀ j < i, ∀ stp op imm args, stepAt s (xs j) = some stp →
-      stp.kind = .Barrier op imm args → ∀ E ρ φ, Coh (R j) (xs j).1 (xs j).2.1 E ρ φ →
-        ∃ E' ρ' φ', Coh (R (j + 1)) (xs (j + 1)).1 (xs (j + 1)).2.1 E' ρ' φ' ∧ BeamcProofs.CertCheck.Extend.OpqFree E')
-    (gc : ∀ j < i, ∀ stp k roots kept room, stepAt s (xs j) = some stp →
-      stp.kind = .Gc k roots kept room → CohAt (R j) (pair (xs j)) →
-        CohAt (R (j + 1)) (pair (xs (j + 1))))
+    (prem : ∀ j < i, ∃ stp, StepPrem (R j) (R (j + 1)) s (xs j) (xs (j + 1)) stp)
     (start : CohAt (R 0) (pair (xs 0))) :
     CohAt (R i) (pair (xs i)) := by
-  sorry
+  induction i with
+  | zero => exact start
+  | succ i ih =>
+    obtain ⟨stp, p⟩ := prem i (by omega)
+    exact cohAt_iter (iter i (by omega)) p
+      (ih (fun j hj => iter j (by omega)) (fun j hj => prem j (by omega)))
 
 end BeamcProofs.RouteB.Checker.Walk
