@@ -264,6 +264,7 @@ impl Arena {
     /// ARENA-CHILDREN-BELOW (B3's `KidsIn`): every operand of `n` that is not `NONE` is an
     /// existing node (`< nodes.len()`). `NONE` operands are allowed (read leaves, unary opaque
     /// operations, value nodes with one operand; P1 ruling 12-15 10:07, Lean's WF is NONE-tolerant).
+    #[allow(clippy::needless_bool, clippy::if_same_then_else)] // Literal-bool branches: extracted as `Bool`, not `Prop`.
     pub fn kids_below(&self, n: Node) -> bool {
         let len = self.nodes.len() as u64;
         let (a, b) = match n {
@@ -272,9 +273,10 @@ impl Arena {
             Node::Shift(_, a, _) | Node::Load(a, _) => (a, NONE),
             _ => (NONE, NONE),
         };
-        let ok_a = if a == NONE { true } else { (a as u64) < len };
-        let ok_b = if b == NONE { true } else { (b as u64) < len };
-        ok_a && ok_b
+        // Literal `true` / `false` branches (a bare `<` bound to a name extracts as a `Prop`).
+        let ok_a = if a == NONE { true } else if (a as u64) < len { true } else { false };
+        let ok_b = if b == NONE { true } else if (b as u64) < len { true } else { false };
+        if ok_a { ok_b } else { false }
     }
 
     /// `intern` for the Route B checker and producer (`certcheck_mach`, `certcheck_word`,

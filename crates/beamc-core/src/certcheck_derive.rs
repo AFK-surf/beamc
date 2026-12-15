@@ -15,7 +15,7 @@
 //! Layers: word facts are about `ρ_e` of `Γ.epoch` (the decision's `ep`); value facts are
 //! epoch-free. The word domain (per node: known-zero bits, known-one bits, a signed and an
 //! unsigned interval, excluded points) is rebuilt for every derivation and never outlives it.
-#![allow(clippy::collapsible_if, clippy::collapsible_else_if, clippy::too_many_arguments, clippy::needless_range_loop, clippy::manual_range_contains)]
+#![allow(clippy::collapsible_if, clippy::collapsible_else_if, clippy::too_many_arguments, clippy::needless_range_loop, clippy::manual_range_contains, clippy::needless_bool, clippy::if_same_then_else, clippy::bool_comparison)] // needless_bool / if_same_then_else: literal-bool branches are the shape Aeneas extracts as `Bool`, not `Prop`.
 
 use crate::certcheck_word::{is_small, no_ovf, wexpand, Lits};
 use crate::ssa_sym::ssa::{OP_ADD_I64, OP_ADD_TERM, OP_CMP, OP_EQ_I64, OP_IS_TAGGED_TUPLE, OP_LT_I64, OP_SUB_I64, OP_SUB_TERM, OP_TEST_ARITY, OP_TYPE_TEST, OP_UNBOX_I64};
@@ -490,6 +490,11 @@ fn row_lit(ar: &Arena, g: &Gamma, st: &mut St, i: u32) {
         st.bad = true;
         return;
     }
+    // Codes past `C_UGE` (`Ovf` / `NoOvf` / `MulOvf` / `Unord` / `Ord`) are no word order:
+    // such a literal adds nothing (as `constrain` ignores them), in particular never ⊥.
+    if c > C_UGE {
+        return;
+    }
     match (ar.imm_of(x), ar.imm_of(y)) {
         (Some(kx), Some(ky)) => {
             if !const_cond(c, kx, ky) {
@@ -522,8 +527,11 @@ fn const_cond(c: u8, a: u64, b: u64) -> bool {
         a <= b
     } else if c == C_UGT {
         a > b
-    } else {
+    } else if c == C_UGE {
         a >= b
+    } else {
+        // Not a word order (`row_lit` returns before): never a contradiction.
+        true
     }
 }
 
@@ -859,11 +867,11 @@ fn base_off(ar: &Arena, addr: u32) -> (u32, i64) {
     }
 }
 
-/// The memory word `[w + off]` of `Γ.epoch` a row reads: `given` when it is that load, else (a
+/// The memory word `[w + off]` of `Γ.epoch` a row reads: `hint` when it is that load, else (a
 /// `NONE` argument) the first such load among the subterms of `Γ.lits` (`NONE`: none).
-fn pick(ar: &Arena, g: &Gamma, given: u32, w: u32, off: i64) -> u32 {
-    if given != NONE {
-        return if load_at(ar, g, given, w, off) { given } else { NONE };
+fn pick(ar: &Arena, g: &Gamma, hint: u32, w: u32, off: i64) -> u32 {
+    if hint != NONE {
+        return if load_at(ar, g, hint, w, off) { hint } else { NONE };
     }
     let mut todo: Vec<u32> = Vec::new();
     lit_operands(ar, g, &mut todo);
@@ -1383,7 +1391,9 @@ fn row_cmp(ar: &mut Arena, g: &Gamma, st: &mut St, s: Step, work: &mut u64) {
         return;
     }
     let c = op - OP_CMP;
-    let holds = s.k != 0;
+    // Bools below are literal `true` / `false` branches, never a bare comparison bound to a
+    // name (Aeneas extracts that as a `Prop`, and a later `if` on it has no `Decidable`).
+    let holds = if s.k != 0 { true } else { false };
     let wa = word(ar, g, x, work);
     let wb = word(ar, g, y, work);
     if wa == NONE || wb == NONE || !crate::certcheck_word::value_leaves_kept(ar, x, y, wa, wb) {
@@ -1392,9 +1402,10 @@ fn row_cmp(ar: &mut Arena, g: &Gamma, st: &mut St, s: Step, work: &mut u64) {
     }
     let (da, db) = (dom_of(ar, st, wa), dom_of(ar, st, wb));
     // `equal`: the decision says the terms are equal (`=:=` / `==` true, `=/=` / `/=` false).
-    let eq_op = c == 0 || c == 2;
-    let equal = eq_op == holds;
-    let exact_cmp = c <= 1;
+    let eq_op = if c == 0 { true } else if c == 2 { true } else { false };
+    let equal = if eq_op == holds { true } else { false };
+    let exact_cmp = if c <= 1 { true } else { false };
+    let arith_op = if c == 2 { true } else if c == 3 { true } else { false };
     let ok = if s.row == AX_WEQ {
         c <= 3 && equal && words_eq(ar, st, wa, wb)
     } else if s.row == AX_IMM_NE {
@@ -1408,10 +1419,10 @@ fn row_cmp(ar: &mut Arena, g: &Gamma, st: &mut St, s: Step, work: &mut u64) {
         let mut differ = false;
         let mut t: u64 = 0;
         while t < 4 {
-            let a_is = mask_is(da, 3, t) || known(dta) == Some(t);
-            let b_is = mask_is(db, 3, t) || known(dtb) == Some(t);
-            let a_not = mask_not(da, 3, t) || word_ne(st, ta, dta, t);
-            let b_not = mask_not(db, 3, t) || word_ne(st, tb, dtb, t);
+            let a_is = if mask_is(da, 3, t) { true } else if known(dta) == Some(t) { true } else { false };
+            let b_is = if mask_is(db, 3, t) { true } else if known(dtb) == Some(t) { true } else { false };
+            let a_not = if mask_not(da, 3, t) { true } else { word_ne(st, ta, dta, t) };
+            let b_not = if mask_not(db, 3, t) { true } else { word_ne(st, tb, dtb, t) };
             if (a_is && b_not) || (b_is && a_not) {
                 differ = true;
             }
@@ -1419,32 +1430,43 @@ fn row_cmp(ar: &mut Arena, g: &Gamma, st: &mut St, s: Step, work: &mut u64) {
         }
         exact_cmp && !equal && differ
     } else if s.row == AX_IMM_ARITH {
-        (c == 2 || c == 3) && !equal && words_ne(ar, st, wa, wb) && mask_is(da, 3, 3) && mask_is(db, 3, 3)
+        arith_op && !equal && words_ne(ar, st, wa, wb) && mask_is(da, 3, 3) && mask_is(db, 3, 3)
     } else if s.row == AX_SMALL_ORD {
-        let lt = c == 4;
-        let ge = c == 5;
-        let small = mask_is(da, 15, 15) && mask_is(db, 15, 15);
+        let lt = if c == 4 { true } else { false };
+        let ge = if c == 5 { true } else { false };
+        let small = if mask_is(da, 15, 15) { mask_is(db, 15, 15) } else { false };
         // `<` holds iff the signed word order says `wa < wb`.
-        let want_lt = if lt { holds } else { !holds };
+        let want_lt = if lt { holds } else if holds { false } else { true };
         let decided = if want_lt { slt_known(ar, st, wa, wb) } else { sge_known(ar, st, wa, wb) };
         (lt || ge) && small && decided
     } else {
         // `AX_TERMCMP`: the resolved runtime compare `s.b` = `TermCmp(exact, wa, wb, e, n)`,
         // of this epoch, against 0.
         let tb = if s.b == NONE { find_term_cmp(ar, g, wa, wb) } else { s.b };
-        let shape = tb != NONE && match crate::certcheck_word::term_cmp_of(ar.get(tb)) {
-            Some((xe, a, b, ye, _)) => xe == (if exact_cmp { 1 } else { 0 }) && a == wa && b == wb && ye == g.epoch,
-            None => false,
+        let shape = if tb == NONE {
+            false
+        } else {
+            match crate::certcheck_word::term_cmp_of(ar.get(tb)) {
+                Some((xe, a, b, ye, _)) => {
+                    let xe_want = if exact_cmp { 1 } else { 0 };
+                    if xe == xe_want && a == wa && b == wb && ye == g.epoch {
+                        true
+                    } else {
+                        false
+                    }
+                }
+                None => false,
+            }
         };
         let dt = dom_of(ar, st, tb);
-        let zero_is = known(dt) == Some(0);
+        let zero_is = if known(dt) == Some(0) { true } else { false };
         let zero_ne = word_ne(st, tb, dt, 0);
         if !shape {
             false
         } else if c == 4 || c == 5 {
-            let lt_true = dt.shi < 0;
-            let lt_false = dt.slo >= 0;
-            let want_lt = if c == 4 { holds } else { !holds };
+            let lt_true = if dt.shi < 0 { true } else { false };
+            let lt_false = if dt.slo >= 0 { true } else { false };
+            let want_lt = if c == 4 { holds } else if holds { false } else { true };
             if want_lt {
                 lt_true
             } else {
@@ -1591,6 +1613,32 @@ mod tests {
         let k = ar.imm(off as u64);
         let a = ar.add(w, k, false);
         ar.intern(Node::Load(a, 0))
+    }
+
+    /// B3's counterexample: a true constant `Ovf` literal (`MAX - (-1)` overflows) is no ⊥, and no
+    /// other code past `C_UGE` on constants is either (true polarity: ignored; false: refused).
+    #[test]
+    fn non_order_constant_literal_is_not_bottom() {
+        use crate::ssa_sym::sym::cond_code;
+        let mut ar = Arena::new();
+        let mx = ar.imm(0x7FFF_FFFF_FFFF_FFFF);
+        let m1 = ar.imm(0xFFFF_FFFF_FFFF_FFFF);
+        let codes = [cond_code(Cond::Ovf), cond_code(Cond::NoOvf), cond_code(Cond::MulOvf), cond_code(Cond::Unord), cond_code(Cond::Ord)];
+        let v = ar.val(0);
+        let goal = ar.intern(Node::Op(OP_CMP, v, mx));
+        let mut w = 0u64;
+        for &c in codes.iter() {
+            assert!(c > C_UGE);
+            let lit = ar.intern(Node::SetCC(c, mx, m1));
+            for &pol in [true, false].iter() {
+                let g = gamma(&[(lit, pol)]);
+                let r = derive_replay(&mut ar, &g, &[st(AX_LIT, 0, 0, 0, 0, 0)], &mut w);
+                // Never ⊥; a negated non-order code has no `negate` and is refused (`bad`).
+                assert!(!r.bottom, "code {} pol {}", c, pol);
+                assert!(r.bad != pol, "code {} pol {}", c, pol);
+                assert!(!concludes(&r, goal, true) && !concludes(&r, goal, false));
+            }
+        }
     }
 
     /// D3: `is_tagged_tuple(v, 2, a)` is false when the header differs, without a boxed literal.
