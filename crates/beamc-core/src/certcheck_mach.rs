@@ -295,6 +295,18 @@ pub const RG_NONE: u8 = 0;
 pub const RG_STACK: u8 = 1;
 pub const RG_CTX: u8 = 2;
 pub const RG_HEAP: u8 = 3;
+/// The runtime extension word `Process.nif_modules` at `Ctx + NIF_MODULES_PTR`
+/// (RT-NIF-BITMAP-REGION): compiled code only reads it.
+pub const RG_CTX_EXT: u8 = 4;
+/// The loaded-module bitmap that word points at (`beamrt::nif::NIF_MODULES`, a static array of
+/// `NIF_MODULE_WORDS` words; the pointer never changes, TCB row R-RT-NIF-MODULES-CONST).
+pub const RG_RT_STATIC: u8 = 5;
+
+/// Is `p` the address of `Process.nif_modules`, `Ctx + NIF_MODULES_PTR`?
+fn nif_modules_ptr(ar: &Arena, p: u32) -> bool {
+    let (b, k) = base_off(ar, p);
+    k == crate::abi_names::nif::NIF_MODULES_PTR as i64 && matches!(ar.get(b), Node::Ctx)
+}
 
 /// The process-context words `MachEv.Separated` keeps apart from the other regions (`CtxReal`:
 /// every named field and the in-ctx x registers `0..CTX_X_REG_COUNT`), by offset.
@@ -335,6 +347,14 @@ fn ctx_real_offset(k: i64) -> bool {
 pub fn region_of(ar: &Arena, st: &MState, addr: u32, width: u8) -> u8 {
     let (b, k) = base_off(ar, addr);
     let end = k.saturating_add(width as i64);
+    if let Node::Load(p, _) = ar.get(b) {
+        if nif_modules_ptr(ar, p) {
+            // A bitmap word: the pointer word is the same in every epoch (its address does not
+            // move, NODE-ID 2), so a load of it from any epoch points at the bitmap.
+            let words = crate::abi_names::nif::NIF_MODULE_WORDS as i64;
+            return if width == 8 && k >= 0 && k % 8 == 0 && k / 8 < words { RG_RT_STATIC } else { RG_NONE };
+        }
+    }
     match ar.get(b) {
         Node::SpEntry => {
             let guard = crate::mach_verify::cert::STACK_GUARD as i64 + 16;
@@ -348,10 +368,13 @@ pub fn region_of(ar: &Arena, st: &MState, addr: u32, width: u8) -> u8 {
         Node::Ctx => {
             if width == 8 && ctx_real_offset(k) {
                 RG_CTX
+            } else if width == 8 && k == crate::abi_names::nif::NIF_MODULES_PTR as i64 {
+                RG_CTX_EXT
             } else {
                 RG_NONE
             }
         }
+
         _ if b == st.heap0 && st.room > 0 => {
             // The fresh young-heap region of this epoch (`[heap0, heap0 + room)`): above the
             // heap top when the epoch began and below the heap limit, inside the young
@@ -726,6 +749,12 @@ pub fn apply_writes(ar: &mut Arena, st: &mut MState, ws: &[Write]) -> bool {
         let a = write_addr(ar, st, &ws[i]);
         if v == NONE || a == NONE || narrow_mem(&ws[i]) {
             ok = false;
+        } else if let Loc::Mem { width, .. } = &ws[i].loc {
+            // Compiled code never writes the runtime's read-only words (RT-NIF-BITMAP-REGION).
+            let rg = region_of(ar, st, a, *width);
+            if rg == RG_CTX_EXT || rg == RG_RT_STATIC {
+                ok = false;
+            }
         }
         vals.push(v);
         addrs.push(a);
@@ -1972,6 +2001,35 @@ mod tests {
         let mut cur2 = Cursor { step: 0, choice: 0 };
         let _ = next_event(&mut ar, &bad, &mut st2, &[], &mut cur2);
         assert!(!finish_barrier(&mut ar, &bad, &mut st2, 0, &[res], &mut cur2));
+    }
+
+    /// RT-NIF-BITMAP-REGION: `Ctx + NIF_MODULES_PTR` and the bitmap words its load points at are
+    /// their own regions, apart from a stack slot; compiled code may not write either.
+    #[test]
+    fn nif_bitmap_regions_are_apart_and_read_only() {
+        let mut ar = Arena::new();
+        let ctx = ar.intern(Node::Ctx);
+        let kp = ar.imm(crate::abi_names::nif::NIF_MODULES_PTR as u64);
+        let pa = ar.add(ctx, kp, false);
+        let ptr = ar.intern(Node::Load(pa, 3));
+        let k8 = ar.imm(8);
+        let word = ar.add(ptr, k8, false);
+        let sp = ar.intern(Node::SpEntry);
+        let km = ar.imm((-88i64) as u64);
+        let slot = ar.add(sp, km, false);
+        let mut st = MState::new();
+        st.stack_lo = 256;
+        st.stack_hi = 256;
+        assert_eq!(region_of(&ar, &st, pa, 8), RG_CTX_EXT);
+        assert_eq!(region_of(&ar, &st, word, 8), RG_RT_STATIC);
+        assert_eq!(region_of(&ar, &st, word, 4), RG_NONE);
+        let past = ar.imm(8 * crate::abi_names::nif::NIF_MODULE_WORDS as u64);
+        let beyond = ar.add(ptr, past, false);
+        assert_eq!(region_of(&ar, &st, beyond, 8), RG_NONE);
+        assert!(disjoint_in(&ar, &st, pa, 8, slot, 8));
+        assert!(disjoint_in(&ar, &st, word, 8, slot, 8));
+        let v = ar.val(1);
+        assert!(!apply_writes(&mut ar, &mut st, &[Write { loc: Loc::Mem { addr: pa, width: 8 }, val: v }]));
     }
 
     /// A kept location's node must not depend on the heap the GC moves: an interior pointer

@@ -847,7 +847,8 @@ fn export_bucket(module: u32) -> &'static AtomicPtr<NifModule> {
     &NIF_EXPORTS_BY_MODULE[module as usize % NIF_EXPORT_BUCKETS]
 }
 
-pub(crate) const NIF_MODULE_WORDS: usize = crate::atom::MAX_ATOMS.div_ceil(u64::BITS as usize);
+pub(crate) const NIF_MODULE_WORDS: usize = beamc_core::abi_names::nif::NIF_MODULE_WORDS as usize;
+const _: () = assert!(NIF_MODULE_WORDS == crate::atom::MAX_ATOMS.div_ceil(u64::BITS as usize));
 pub(crate) static NIF_MODULES: crate::pad::CachePadded<[AtomicU64; NIF_MODULE_WORDS]> =
     crate::pad::CachePadded::new([const { AtomicU64::new(0) }; NIF_MODULE_WORDS]);
 // A release increment follows publication of each module's export table. A cached miss
