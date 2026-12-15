@@ -314,7 +314,8 @@ theorem raw_raise_target {runtime : Runtime World}
     (caughtKind : ∀ {skip : Usize} {after : FnLift},
       FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after) →
       LiftHopGeneric.CaughtKindAt site after) :
-    LiftBranchTrace.RaiseTarget runtime program s t exc := by
+    LiftBranchTrace.RaiseTarget runtime program s t exc ∧
+      ∀ handler outer, s.frame.handlers = handler :: outer → CaughtRaise runtime program site exc handler := by
   obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
   obtain ⟨skipZero, args, edge, ready, allocated, emitted, dst, dsts, scan, edgeRun, fresh, dstsVal, emitRun,
     regsEq, afterShape⟩ := raw_raise_parts code opcode dispatch
@@ -366,8 +367,10 @@ theorem raw_raise_target {runtime : Runtime World}
       (LiftSsaExt.module_function_at_of_callee unique site.linked) rowsFit primOriginal rfl
     rw [LiftSsaExt.Program.lower_reference lowered rfl] at translated
     obtain rfl := (Option.some.inj translated).symm
-    exact .saved (LiftBranchTrace.Prefix.refl runtime program t) clear site.handlers.2.1
-      (.primitive (by simpa using bodyAt) (.reference _ _ _ _) reads targetFails)
+    refine ⟨.saved (LiftBranchTrace.Prefix.refl runtime program t) clear site.handlers.2.1
+      (.primitive (by simpa using bodyAt) (.reference _ _ _ _) reads targetFails), fun _ _ active => ?_⟩
+    rw [clear] at active
+    cases active
   | some target =>
     have occupied : site.state.hstack.val ≠ [] := fun empty => by
       cases protection.mpr empty
@@ -395,8 +398,28 @@ theorem raw_raise_target {runtime : Runtime World}
         rw [LiftSsaExt.Program.lowerInstr, rows] at lowered
         exact (Option.some.inj lowered).symm
     subst caught
-    exact .current (LiftBranchTrace.Prefix.refl runtime program t) active site.handlers.2.1
-      (.caught (op := .reference .rawRaise) (by simpa using bodyAt) reads targetFails) kindEq
+    have instruction : LiftBranchTrace.RaiseInstruction runtime program t exc (some handlerTarget) :=
+      .caught (op := .reference .rawRaise) (by simpa using bodyAt) reads targetFails
+    refine ⟨.current (LiftBranchTrace.Prefix.refl runtime program t) active site.handlers.2.1 instruction kindEq,
+      fun handler' outer' active' => ?_⟩
+    rw [active] at active'
+    obtain ⟨rfl, rfl⟩ := List.cons.inj active'
+    have readyLen : emitted.blocks.val.length = ready.blocks.val.length := by
+      rw [updated, aBlocks, List.length_set]
+    have afterCur : after.cur = some site.current := by
+      rw [afterShape]; show emitted.cur = _; rw [emittedShape]; exact allocatedCur
+    refine ⟨t, [], handlerTarget, site.state, ready, after, 0#usize, target, edge', 0, dsts, args, .RawRaise,
+      LiftBranchTrace.Prefix.refl runtime program t, instruction, kindEq, rfl, rfl, rfl, rfl, rfl, le_refl _,
+      (List.getElem?_eq_some_iff.mp site.prefixAt).1, edgeRun, skipZero ▸ dispatch,
+      by rw [fBlocks, readyLen], fun j other => ?_, .inr afterCur, primOriginal, rowEdge, targetIs,
+      by rw [site.targetPc], rfl, rfl, stateFits, List.prefix_refl _, ?_, fun _ _ => rfl⟩
+    · rw [fBlocks, updated, aBlocks, List.getElem?_set_ne (Ne.symm other)]
+    · have e : after.val_types = allocated.val_types := by
+        first
+          | rw [afterShape, emittedShape]
+          | (rw [afterShape]; show emitted.val_types = _; rw [emittedShape])
+      rw [e, LiftB0Tuple.new_val_types fresh]
+      exact List.prefix_append _ _
 
 set_option maxHeartbeats 2400000 in
 /-- **`build_stacktrace` (160)**: the source rewrites X0 with the trace unpacked from it; the

@@ -583,7 +583,7 @@ theorem label_prim_site (argsRead : EdgeArgsRead)
   obtain rfl := Option.some.inj (pcAt.symm.trans failPc)
   -- the primitive at the read point
   have grown := done.grows.length_le
-  obtain ⟨ids, updated, new, rowBody, step, newAt, newRank, lowered, atCode⟩ :=
+  obtain ⟨ids, updated, new, rowBody, step, newAt, newRank, _, lowered, atCode⟩ :=
     site.fetch_edge_instruction setting.links (LiftSsaExt.module_function_at_of_callee unique site.linked) fits
       (i := rowF.instrs.val.length - site.prefixRow.instrs.val.length)
       (by rw [Nat.add_sub_cancel' grown]; exact primAt) trowAt reachedT
@@ -2162,7 +2162,7 @@ theorem get_record_elements_site (argsRead : EdgeArgsRead)
   obtain rfl := Option.some.inj (pcAt.symm.trans failPc)
   -- the primitive at the read point
   have grown := doneF.grows.length_le
-  obtain ⟨ids, updated, new, body, step, newAt, newRank, lowered, fetched⟩ :=
+  obtain ⟨ids, updated, new, body, step, newAt, newRank, _, lowered, fetched⟩ :=
     site.fetch_edge_instruction setting.links (LiftSsaExt.module_function_at_of_callee unique site.linked) fits
       (i := recRow.instrs.val.length - site.prefixRow.instrs.val.length)
       (by rw [Nat.add_sub_cancel' grown]; exact primAt) trowAt reachedT

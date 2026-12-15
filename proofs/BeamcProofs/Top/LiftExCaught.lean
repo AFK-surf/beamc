@@ -1,5 +1,7 @@
 import BeamcProofs.Top.LiftExRaise
 import BeamcProofs.Top.LiftHopShared
+import BeamcProofs.Top.LiftExTrampoline
+import BeamcProofs.Top.LiftExCatchTrampoline
 
 /-! Exceptions/try lift side, the caught raises (Front C). Under an active source handler the
 lifter emits the raise as a primitive carrying an exception edge; the linked target row is a
@@ -106,11 +108,162 @@ theorem hstack_occupied {ctx : Frontend.Context} {state : FnLift} {s t : Frame}
   rw [active, uncaught, empty] at rows
   simp at rows
 
+/-- **A caught raise at a placement**: after a silent prefix the target raises from a primitive whose
+exception edge `edge` has the source handler's kind (`RaiseTarget.current`), and the dispatch
+resolved that edge with `FnLift.exc_edge` from a state `pre` that has the site's registers, tables and
+stack; the dispatch then only closes the placed row. The raising frame keeps the site's values. -/
+def CaughtRaise {World : Type} (runtime : Runtime World) (program : LiftSsaExt.Program)
+    {core : ssa.SsaProgram} [ProgOf core] {s t : State World} (site : FramePlacement core s.frame t.frame)
+    (exception : Exception) (handler : Handler) : Prop :=
+  ∃ (ready : State World) (events : Trace) (edge : LiftSsaExt.ExceptionTarget) (pre post closed : FnLift)
+    (skip : Usize) (fail edge' : ssa.BlockId) (i : Nat) (dsts args : alloc.vec.Vec ssa.ValId) (op : ssa.PrimOp),
+    LiftBranchTrace.Prefix runtime program t ready events ∧
+    LiftBranchTrace.RaiseInstruction runtime program ready exception (some edge) ∧ handler.kind = edge.kind ∧
+    pre.regs = site.state.regs ∧ pre.param_regs = site.state.param_regs ∧ pre.ssa_of = site.state.ssa_of ∧
+    pre.label_block = site.state.label_block ∧ pre.hstack = site.state.hstack ∧
+    site.state.blocks.val.length ≤ pre.blocks.val.length ∧ site.current.val < pre.blocks.val.length ∧
+    FnLift.exc_edge pre site.lifted.input site.bytecode = ok (.Ok (some fail), post) ∧
+    FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, closed) ∧
+    post.blocks.val.length ≤ closed.blocks.val.length ∧
+    (∀ j, j ≠ site.current.val → closed.blocks.val[j]? = post.blocks.val[j]?) ∧
+    (closed.cur = none ∨ closed.cur = some site.current) ∧
+    site.original.instrs.val[site.prefixRow.instrs.val.length + i]? = some (.Prim dsts op args (some fail)) ∧
+    site.row.instrs.val[site.offset + i]? = some (.Prim dsts op args (some edge')) ∧
+    LiftSsaExt.exceptionTarget site.fn site.base edge' = some edge ∧
+    ready.frame.point.modAtom = site.fn.mod_atom.val ∧ ready.frame.handlers = t.frame.handlers ∧
+    ready.frame.caught = t.frame.caught ∧
+    pre.blocks.val.length < 2 ^ 32 ∧ site.state.val_types.val <+: pre.val_types.val ∧
+    post.val_types.val <+: closed.val_types.val ∧
+    ∀ a : ssa.ValId, a.val < site.state.val_types.val.length →
+      ready.frame.regs (CoreToFullSsa.slot site.entry.params.val a) =
+        t.frame.regs (CoreToFullSsa.slot site.entry.params.val a)
+
+theorem CaughtRaise.target {runtime : Runtime World} {program : LiftSsaExt.Program}
+    {core : ssa.SsaProgram} [ProgOf core] {s t : State World} {site : FramePlacement core s.frame t.frame}
+    {exception : Exception} {handler : Handler} {outer : List Handler}
+    (parts : CaughtRaise runtime program site exception handler) (active : s.frame.handlers = handler :: outer) :
+    LiftBranchTrace.RaiseTarget runtime program s t exception := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, prefix', instruction, kind, -⟩ := parts
+  exact .current prefix' active site.handlers.2.1 instruction kind
+
+open BeamcProofs.Top.LiftHopGeneric in
+/-- **`RAISE-LANDS` for a try handler**: the caught raise's exception edge is the trampoline for the
+handler's label (`LiftExLanding.exc_edge_lands`). -/
+theorem CaughtRaise.lands (argsRead : EdgeArgsRead)
+    {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core]
+    {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    (setting : Setting runtime core real lifted folded) (codeFits : F0CodeFits real)
+    {s t : State World} {site : FramePlacement core s.frame t.frame}
+    {exception : Exception} {handler : Handler} {outer : List Handler}
+    (parts : CaughtRaise runtime lifted site exception handler) (active : s.frame.handlers = handler :: outer)
+    (uncaught : s.frame.caught = none) (tryKind : handler.kind = .tryHandler)
+    {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop)
+    (within : site.bytecode.val < stop.val) :
+    RaiseLands runtime core lifted s t exception := by
+  obtain ⟨ready, events, edge, pre, post, closed, skip, fail, edge', i, dsts, args, op, prefix', instruction, kind,
+    preRegs, preParams, preNumbers, preLabels, preStack, preRows, currentIn, edgeRun, dispatch, postRows, others,
+    closedCur, emittedAt, rowAt, targetIs, readyMod, readyHandlers, readyCaught, _, _, _, kept⟩ := parts
+  intro handler' outer' active'
+  rw [active] at active'
+  obtain ⟨rfl, rfl⟩ := List.cons.inj active'
+  -- the trampoline row is fresh, past the placed row
+  obtain ⟨row, top, handlerRow⟩ := LiftExLanding.FramePlacement.top_handler site active uncaught
+  have notCatch : row.2.2 = false := by
+    have kindRow := handlerRow.2.2
+    rw [tryKind] at kindRow
+    cases catchFlag : row.2.2 with
+    | false => rfl
+    | true => rw [catchFlag] at kindRow; cases kindRow
+  have run := LiftExLanding.exc_edge_try (by rw [preStack]; exact top) notCatch edgeRun
+  have finalRows : closed.blocks.val.length ≤ site.lifted.emitted.blocks.val.length := by
+    obtain ⟨_, _, rest⟩ := site.lifted.emitsIn_successor site.emission site.active stopAt
+      (show site.bytecode < stop from within) dispatch
+    obtain ⟨_, _, _, _, _, _, _, _, suffix, _, _, remaining, last⟩ := rest
+    have grown := (LiftEmissionGrowth.emission_steps_grow remaining).trans (LiftEmissionGrowth.block_finish_grows last)
+    have tail := (LiftEmissionGrowth.function_steps_grow suffix).2.2.length_le
+    have := grown.rows.length_le
+    dsimp only at tail this
+    omega
+  have none32 : ssa.verify.NONE.val < 2 ^ 32 := by with_unfolding_all decide
+  have rowsNone := site.lifted.rows
+  obtain ⟨_, _, _, _, _, _, _, failVal, _⟩ := LiftMixed.trampoline_shape run
+    (by have := LiftMixed.trampoline_rows_grow run; omega)
+  have away : fail.val ≠ site.current.val := by rw [failVal]; omega
+  exact ⟨ready, events, edge, prefix', site.handlers.2.1, instruction, kind,
+    LiftExLanding.exc_edge_lands argsRead setting codeFits site stopAt within active uncaught tryKind
+      preRegs preParams preNumbers preLabels preStack preRows edgeRun dispatch postRows (others _ away)
+      (by rcases closedCur with closedCur | closedCur <;> rw [closedCur] <;> simp [Ne.symm away]) emittedAt rowAt targetIs kind readyMod readyHandlers
+      readyCaught kept⟩
+
+open BeamcProofs.Top.LiftHopGeneric in
+/-- **`RAISE-LANDS` for a catch handler**: the caught raise's exception edge is the catch trampoline
+for the handler's label (`LiftExLanding.catch_trampoline_lands`). -/
+theorem CaughtRaise.lands_catch
+    {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core]
+    {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    (setting : Setting runtime core real lifted folded) (codeFits : F0CodeFits real)
+    {s t : State World} {site : FramePlacement core s.frame t.frame}
+    {exception : Exception} {handler : Handler} {outer : List Handler}
+    (parts : CaughtRaise runtime lifted site exception handler) (active : s.frame.handlers = handler :: outer)
+    (uncaught : s.frame.caught = none) (catchKind : handler.kind = .catchHandler)
+    {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop)
+    (within : site.bytecode.val < stop.val) :
+    RaiseLands runtime core lifted s t exception := by
+  obtain ⟨ready, events, edge, pre, post, closed, skip, fail, edge', i, dsts, args, op, prefix', instruction, kind,
+    preRegs, preParams, preNumbers, preLabels, preStack, preRows, currentIn, edgeRun, dispatch, postRows, others,
+    closedCur, emittedAt, rowAt, targetIs, readyMod, readyHandlers, readyCaught, preFits, preTypes, postTypes,
+    kept⟩ := parts
+  intro handler' outer' active'
+  rw [active] at active'
+  obtain ⟨rfl, rfl⟩ := List.cons.inj active'
+  obtain ⟨row, top, handlerRow⟩ := LiftExLanding.FramePlacement.top_handler site active uncaught
+  have isCatch : row.2.2 = true := by
+    have kindRow := handlerRow.2.2
+    rw [catchKind] at kindRow
+    cases flag : row.2.2 with
+    | true => rfl
+    | false => rw [flag] at kindRow; cases kindRow
+  have typesFit : pre.val_types.val.length < 2 ^ 32 := by
+    obtain ⟨_, _, _, _, _, preToPost⟩ := LiftReachableFrames.exception_edge_fields edgeRun preFits
+    obtain ⟨_, _, closedEmission⟩ := site.lifted.emitsIn_successor site.emission site.active stopAt
+      (show site.bytecode < stop from within) dispatch
+    have postFn : post.val_types.val <+: site.fn.val_types.val := by
+      rw [site.lifted.types]
+      exact postTypes.trans (site.lifted.emitsIn_kept closedEmission).1
+    exact lt_of_le_of_lt preToPost.length_le (site.lifted.values_fit postFn)
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, failVal, -⟩ :=
+    LiftExLanding.exc_edge_catch (by rw [preStack]; exact top) isCatch edgeRun preFits typesFit
+  have away : fail.val ≠ site.current.val := by
+    rw [failVal]; omega
+  exact ⟨ready, events, edge, prefix', site.handlers.2.1, instruction, kind,
+    LiftExLanding.catch_trampoline_lands setting codeFits site stopAt within active uncaught catchKind
+      preRegs preParams preNumbers preLabels preStack preRows preFits preTypes edgeRun dispatch postRows postTypes
+      (others _ away)
+      (by rcases closedCur with closedCur | closedCur <;> rw [closedCur] <;> simp [Ne.symm away])
+      emittedAt rowAt targetIs kind readyMod readyHandlers readyCaught kept⟩
+
+open BeamcProofs.Top.LiftHopGeneric in
+/-- **`RAISE-LANDS`** for either handler kind. -/
+theorem CaughtRaise.lands_any (argsRead : EdgeArgsRead)
+    {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core]
+    {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    (setting : Setting runtime core real lifted folded) (codeFits : F0CodeFits real)
+    {s t : State World} {site : FramePlacement core s.frame t.frame}
+    {exception : Exception} {handler : Handler} {outer : List Handler}
+    (parts : CaughtRaise runtime lifted site exception handler) (active : s.frame.handlers = handler :: outer)
+    (uncaught : s.frame.caught = none)
+    {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop)
+    (within : site.bytecode.val < stop.val) :
+    RaiseLands runtime core lifted s t exception := by
+  cases kind : handler.kind with
+  | tryHandler => exact parts.lands argsRead setting codeFits active uncaught kind stopAt within
+  | catchHandler => exact parts.lands_catch setting codeFits active uncaught kind stopAt within
+
 set_option maxHeartbeats 2400000 in
 /-- **The caught tagged raise** (`badmatch` 72, `case_end` 74, `try_case_end` 107, `badrecord` 180)
 under an active source handler: the target reads the operand, builds `{tag, X}` and raises it from
 a `caughtPrimitive` whose handler has the source handler's kind (`RaiseTarget.current`). -/
-theorem tagged_raise_caught_target {runtime : Runtime World}
+theorem tagged_raise_caught {runtime : Runtime World}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {external : Exports}
     {s t : State World}
     (site : FramePlacement core s.frame t.frame)
@@ -131,7 +284,7 @@ theorem tagged_raise_caught_target {runtime : Runtime World}
     (caughtKind : ∀ {skip : Usize} {after : FnLift},
       FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after) →
       LiftHopGeneric.CaughtKindAt site after) :
-    LiftBranchTrace.RaiseTarget runtime program s t ⟨.error, .tuple [.atom tag.val, x], .nil⟩ := by
+    CaughtRaise runtime program site ⟨.error, .tuple [.atom tag.val, x], .nil⟩ handler := by
   obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
   obtain ⟨_, arg', v, tv, d, readState, tagged, allocated, emitted, ret, argAt, read, atomRun, allocRun, retVal,
     emitRun, raiseRun⟩ := tagged_raise_parts code opcode notIf tagIs dispatch
@@ -256,7 +409,7 @@ theorem tagged_raise_caught_target {runtime : Runtime World}
       some { { row2 with instrs := instrs3 } with instrs := instrs4 } := by
     rw [updated4]; simp [inside4]
   have raisedCur : raised.cur = some site.current := by rw [raisedShape]; exact readyCur
-  obtain ⟨closedAt, finished, _, _⟩ := terminate_row termRun raisedCur row4At
+  obtain ⟨closedAt, finished, termLen, _, termOthers⟩ := terminate_row termRun raisedCur row4At
   obtain ⟨readExtra, readEq⟩ := readGrows
   let raiseRow : ssa.SsaInstr := .Prim (alloc.vec.Vec.new ssa.ValId) (.Raise beamc_core.abi.EXC_ERROR)
     (LiftGuard.singletonArgument d) (some target)
@@ -361,7 +514,73 @@ theorem tagged_raise_caught_target {runtime : Runtime World}
       (by
         have rd : (CoreToFullSsa.operand site.entry.params.val d).read ready2.frame.regs = some tuple := read_same
         simp [singleton, rd]) rfl
-  exact .current ((pre.append p1).append p2) active site.handlers.2.1 instruction kindEq
+  -- the edge lookup state and the closing of the placed row
+  have eRegs : emitted.regs = site.state.regs := by
+    rw [show emitted.regs = allocated.regs by rw [emittedShape], show allocated.regs = tagged.regs by
+      rw [allocatedShape], show tagged.regs = readState.regs by rw [taggedShape]]
+    exact sameRegs
+  have eTables : emitted.param_regs = site.state.param_regs ∧ emitted.ssa_of = site.state.ssa_of ∧
+      emitted.label_block = site.state.label_block := by
+    have a : emitted.param_regs = readState.param_regs ∧ emitted.ssa_of = readState.ssa_of ∧
+        emitted.label_block = readState.label_block := by
+      rw [emittedShape, allocatedShape, taggedShape]; exact ⟨rfl, rfl, rfl⟩
+    exact ⟨a.1.trans mono.tables.1, a.2.1.trans mono.tables.2.1, a.2.2.trans mono.tables.2.2⟩
+  have currentIn : site.current.val < emitted.blocks.val.length := by
+    rw [emittedWidth]; exact (List.getElem?_eq_some_iff.mp site.prefixAt).1
+  have raisedLen : raised.blocks.val.length = ready.blocks.val.length := by rw [updated4, List.length_set]
+  have readyMod : ready2.frame.point.modAtom = site.fn.mod_atom.val := by
+    rw [raisePoint]; show t.frame.point.modAtom = _; rw [site.targetPc]
+  have prefixAll := (pre.append p1).append p2
+  refine ⟨ready2, _, handlerTarget, emitted, ready, after, skip, target, edge', readExtra.length + 2, _, _, _,
+    prefixAll, instruction, kindEq, eRegs, eTables.1, eTables.2.1, eTables.2.2, stackE,
+    by rw [emittedWidth], currentIn, edgeRun, dispatch, by rw [termLen, raisedLen],
+    fun j other => by rw [termOthers j other, updated4, List.getElem?_set_ne (Ne.symm other)],
+    .inl finished, raiseOriginal, rowEdge, targetIs, readyMod, prefixAll.handlers, prefixAll.caught,
+    by rw [emittedWidth]; exact stateFits, mono.types.trans (by rw [emittedTypes]; exact List.prefix_append _ _),
+    by rw [afterTypes, rTypes] <;> exact List.prefix_refl _, ?_⟩
+  intro a low
+  have tvLow : site.state.val_types.val.length ≤ tv.val := by
+    rw [tVal]; exact mono.types.length_le
+  have dLow : site.state.val_types.val.length ≤ d.val := by
+    rw [dVal]; have := atomMono.types.length_le; have := mono.types.length_le; omega
+  have slotNe {x : ssa.ValId} (high : site.state.val_types.val.length ≤ x.val) :
+      CoreToFullSsa.slot site.entry.params.val x ≠ CoreToFullSsa.slot site.entry.params.val a :=
+    fun eq => by have := congrArg UScalar.val (CoreToFullSsa.slot_injective _ eq); omega
+  show (ready1.frame.regs.write (CoreToFullSsa.slot site.entry.params.val d) tuple)
+    (CoreToFullSsa.slot site.entry.params.val a) = _
+  unfold RegFile.write
+  rw [if_neg (slotNe dLow)]
+  show (ready0.frame.regs.write (CoreToFullSsa.slot site.entry.params.val tv) atomB)
+    (CoreToFullSsa.slot site.entry.params.val a) = _
+  unfold RegFile.write
+  rw [if_neg (slotNe tvLow)]
+  exact grows.kept a low
+
+/-- **The caught tagged raise** as a `RaiseTarget.current`. -/
+theorem tagged_raise_caught_target {runtime : Runtime World}
+    {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {external : Exports}
+    {s t : State World}
+    (site : FramePlacement core s.frame t.frame)
+    (projected : LiftSsaExt.program core external funIndex = some program)
+    (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
+    (rowsFit : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    {ins : beam.BeamInstr} {arg : beam.BeamArg} {src : FullBeam.Src} {x : FullVal} {stop : Usize}
+    {kind : LiftLiteral.RaiseKind} {tag : U32} {handler : Handler} {outer : List Handler}
+    (code : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
+    (opcode : ins.opcode = LiftLiteral.raiseOpcode kind) (notIf : kind ≠ .ifEnd)
+    (tagIs : LiftLiteral.raiseTag site.lifted.input.extra kind = ok tag)
+    (operands : ins.args.val = [arg])
+    (decoded : site.context.src arg = some src) (value : src.read s.frame.regs = some x)
+    (active : s.frame.handlers = handler :: outer) (uncaught : s.frame.caught = none)
+    (inRange : ArgInRange site.state arg)
+    (linked : ImmediatesLinked core site.context site.lifted.input site.lifted.emitted)
+    (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
+    (caughtKind : ∀ {skip : Usize} {after : FnLift},
+      FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after) →
+      LiftHopGeneric.CaughtKindAt site after) :
+    LiftBranchTrace.RaiseTarget runtime program s t ⟨.error, .tuple [.atom tag.val, x], .nil⟩ :=
+  (tagged_raise_caught site projected unique rowsFit code opcode notIf tagIs operands decoded value active
+    uncaught inRange linked stopAt within caughtKind).target active
 
 /-- The reference lowering has no exception readers, so a function with a handler block is
 linked only by the extended lowering. -/
@@ -447,7 +666,7 @@ theorem reraise_lowered {program : LiftSsaExt.Program} {names : CoreToFullSsa.Ex
 set_option maxHeartbeats 2400000 in
 /-- **The caught `raise` (108)** under an active source handler: the target reads both operands
 and runs `ReRaise` from a `caughtPrimitive` whose handler has the source handler's kind. -/
-theorem reraise_caught_target {runtime : Runtime World}
+theorem reraise_caught {runtime : Runtime World}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {external : Exports}
     {s t : State World}
     (site : FramePlacement core s.frame t.frame)
@@ -468,8 +687,7 @@ theorem reraise_caught_target {runtime : Runtime World}
     (caughtKind : ∀ {skip : Usize} {after : FnLift},
       FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after) →
       LiftHopGeneric.CaughtKindAt site after) :
-    LiftBranchTrace.RaiseTarget runtime program s t
-      ⟨(unpackStacktrace raw).1, reason, (unpackStacktrace raw).2⟩ := by
+    CaughtRaise runtime program site ⟨(unpackStacktrace raw).1, reason, (unpackStacktrace raw).2⟩ handler := by
   obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
   have parts := LiftLiteral.runtime_raise_dispatch_emission code opcode dispatch
   simp only [Bool.false_eq_true, ite_false] at parts
@@ -517,7 +735,7 @@ theorem reraise_caught_target {runtime : Runtime World}
   have row3At : emitted.blocks.val[site.current.val]? = some { row2 with instrs := instrs3 } := by
     rw [updated3]; simp [inside3]
   have eCur : emitted.cur = some site.current := by rw [emittedShape]; exact readyCur
-  obtain ⟨closedAt, finished, _, _⟩ := terminate_row termRun eCur row3At
+  obtain ⟨closedAt, finished, termLen, _, termOthers⟩ := terminate_row termRun eCur row3At
   obtain ⟨extra2, extraEq⟩ := grows1.trans grows2
   let primRow : ssa.SsaInstr := .Prim (alloc.vec.Vec.new ssa.ValId) .ReRaise
     (alloc.slice.Slice.into_vec (Array.to_slice (Array.make 2#usize [vR, vE]))) (some target)
@@ -589,12 +807,54 @@ theorem reraise_caught_target {runtime : Runtime World}
       ⟨(unpackStacktrace raw).1, reason, (unpackStacktrace raw).2⟩ (some handlerTarget) :=
     .caught (values := [raw, reason]) (by rw [readyPoint]; simpa [pair] using primAt)
       (by simp [pair, vRRead2, vERead]) (by simp [LiftSsaExt.Primitive.eval, Prim.eval] <;> rfl)
-  exact .current (pre1.append pre2) active site.handlers.2.1 instruction kindEq
+  have currentIn : site.current.val < readReason.blocks.val.length := by
+    rw [mono2.width, mono1.width]; exact (List.getElem?_eq_some_iff.mp site.prefixAt).1
+  have raisedLen : emitted.blocks.val.length = ready.blocks.val.length := by rw [updated3, List.length_set]
+  have prefixAll := pre1.append pre2
+  refine ⟨ready2, _, handlerTarget, readReason, ready, after, skip, target, edge', extra2.length, _, _, _,
+    prefixAll, instruction, kindEq, mono2.fields.1.trans mono1.fields.1, mono2.tables.1.trans mono1.tables.1,
+    mono2.tables.2.1.trans mono1.tables.2.1, mono2.tables.2.2.trans mono1.tables.2.2, stack2,
+    by rw [mono2.width, mono1.width], currentIn, edgeRun, dispatch, by rw [termLen, raisedLen],
+    fun j other => by rw [termOthers j other, updated3, List.getElem?_set_ne (Ne.symm other)],
+    .inl finished, primOriginal, rowEdge, targetIs, by rw [readyPoint]; show t.frame.point.modAtom = _; rw [site.targetPc],
+    prefixAll.handlers, prefixAll.caught, by rw [mono2.width, mono1.width]; exact stateFits,
+    mono1.types.trans mono2.types, by rw [afterTypes, eTypes] <;> exact List.prefix_refl _, ?_⟩
+  intro a low
+  have low1 : a.val < readStack.val_types.val.length := by
+    have := mono1.types.length_le; omega
+  rw [readGrows2.kept a low1, readGrows1.kept a low]
+
+/-- **The caught `raise`** as a `RaiseTarget.current`. -/
+theorem reraise_caught_target {runtime : Runtime World}
+    {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {external : Exports}
+    {s t : State World}
+    (site : FramePlacement core s.frame t.frame)
+    (projected : LiftSsaExt.program core external funIndex = some program)
+    (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
+    (rowsFit : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    {ins : beam.BeamInstr} {first second : beam.BeamArg} {srcR srcE : FullBeam.Src} {raw reason : FullVal}
+    {stop : Usize} {handler : Handler} {outer : List Handler}
+    (code : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
+    (opcode : ins.opcode = LiftLiteral.runtimeRaiseOpcode false)
+    (operands : ins.args.val = [first, second])
+    (decodedR : site.context.src first = some srcR) (valueR : srcR.read s.frame.regs = some raw)
+    (decodedE : site.context.src second = some srcE) (valueE : srcE.read s.frame.regs = some reason)
+    (active : s.frame.handlers = handler :: outer) (uncaught : s.frame.caught = none)
+    (inRangeR : ArgInRange site.state first) (inRangeE : ArgInRange site.state second)
+    (linked : ImmediatesLinked core site.context site.lifted.input site.lifted.emitted)
+    (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
+    (caughtKind : ∀ {skip : Usize} {after : FnLift},
+      FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after) →
+      LiftHopGeneric.CaughtKindAt site after) :
+    LiftBranchTrace.RaiseTarget runtime program s t
+      ⟨(unpackStacktrace raw).1, reason, (unpackStacktrace raw).2⟩ :=
+  (reraise_caught site projected unique rowsFit code opcode operands decodedR valueR decodedE valueE active uncaught
+    inRangeR inRangeE linked stopAt within caughtKind).target active
 
 set_option maxHeartbeats 2400000 in
 /-- **The caught `if_end` (73)** under an active source handler: the target loads `if_clause` and
 raises it from a `caughtPrimitive` whose handler has the source handler's kind. -/
-theorem if_end_caught_target {runtime : Runtime World}
+theorem if_end_caught {runtime : Runtime World}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {external : Exports}
     {s t : State World}
     (site : FramePlacement core s.frame t.frame)
@@ -610,7 +870,7 @@ theorem if_end_caught_target {runtime : Runtime World}
     (caughtKind : ∀ {skip : Usize} {after : FnLift},
       FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after) →
       LiftHopGeneric.CaughtKindAt site after) :
-    LiftBranchTrace.RaiseTarget runtime program s t ⟨.error, .atom tag.val, .nil⟩ := by
+    CaughtRaise runtime program site ⟨.error, .atom tag.val, .nil⟩ handler := by
   obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
   obtain ⟨_, tv, tagged, atomRun, raiseRun⟩ := if_end_parts code opcode tagIs dispatch
   obtain ⟨next, width, emission⟩ := site.lifted.emitsIn_successor site.emission site.active stopAt within dispatch
@@ -663,7 +923,7 @@ theorem if_end_caught_target {runtime : Runtime World}
   have row4At : raised.blocks.val[site.current.val]? = some { row2 with instrs := instrs4 } := by
     rw [updated4]; simp [inside4]
   have raisedCur : raised.cur = some site.current := by rw [raisedShape]; exact readyCur
-  obtain ⟨closedAt, finished, _, _⟩ := terminate_row termRun raisedCur row4At
+  obtain ⟨closedAt, finished, termLen, _, termOthers⟩ := terminate_row termRun raisedCur row4At
   let raiseRow : ssa.SsaInstr := .Prim (alloc.vec.Vec.new ssa.ValId) (.Raise beamc_core.abi.EXC_ERROR)
     (LiftGuard.singletonArgument tv) (some target)
   have finalInstrs : ({ { row2 with instrs := instrs4 } with term := .Unreachable } :
@@ -717,6 +977,46 @@ theorem if_end_caught_target {runtime : Runtime World}
       (by
         have rd : (CoreToFullSsa.operand site.entry.params.val tv).read ready1.frame.regs = some atomB := read_same
         simp [singleton, rd]) rfl
-  exact .current p1 active site.handlers.2.1 instruction kindEq
+  have currentIn : site.current.val < tagged.blocks.val.length := by
+    rw [atomMono.width]; exact (List.getElem?_eq_some_iff.mp site.prefixAt).1
+  have raisedLen : raised.blocks.val.length = ready.blocks.val.length := by rw [updated4, List.length_set]
+  refine ⟨ready1, _, handlerTarget, tagged, ready, after, skip, target, edge', 1, _, _, _,
+    p1, instruction, kindEq, atomMono.fields.1, atomMono.tables.1, atomMono.tables.2.1, atomMono.tables.2.2,
+    taggedStack, by rw [atomMono.width], currentIn, edgeRun, dispatch, by rw [termLen, raisedLen],
+    fun j other => by rw [termOthers j other, updated4, List.getElem?_set_ne (Ne.symm other)],
+    .inl finished, raiseOriginal, rowEdge, targetIs, by show t.frame.point.modAtom = _; rw [site.targetPc],
+    p1.handlers, p1.caught, by rw [atomMono.width]; exact stateFits, atomMono.types,
+    by
+      obtain ⟨afterTypes, _⟩ := terminate_kept termRun
+      have rTypes : raised.val_types = ready.val_types := by rw [raisedShape]
+      rw [afterTypes, rTypes] <;> exact List.prefix_refl _, ?_⟩
+  intro a low
+  have slotNe : CoreToFullSsa.slot site.entry.params.val tv ≠ CoreToFullSsa.slot site.entry.params.val a :=
+    fun eq => by have := congrArg UScalar.val (CoreToFullSsa.slot_injective _ eq); omega
+  show (t.frame.regs.write (CoreToFullSsa.slot site.entry.params.val tv) atomB)
+    (CoreToFullSsa.slot site.entry.params.val a) = _
+  unfold RegFile.write
+  rw [if_neg slotNe]
+
+/-- **The caught `if_end`** as a `RaiseTarget.current`. -/
+theorem if_end_caught_target {runtime : Runtime World}
+    {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {external : Exports}
+    {s t : State World}
+    (site : FramePlacement core s.frame t.frame)
+    (projected : LiftSsaExt.program core external funIndex = some program)
+    (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
+    (rowsFit : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    {ins : beam.BeamInstr} {stop : Usize} {tag : U32} {handler : Handler} {outer : List Handler}
+    (code : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
+    (opcode : ins.opcode = LiftLiteral.raiseOpcode .ifEnd)
+    (tagIs : LiftLiteral.raiseTag site.lifted.input.extra .ifEnd = ok tag)
+    (active : s.frame.handlers = handler :: outer) (uncaught : s.frame.caught = none)
+    (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
+    (caughtKind : ∀ {skip : Usize} {after : FnLift},
+      FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after) →
+      LiftHopGeneric.CaughtKindAt site after) :
+    LiftBranchTrace.RaiseTarget runtime program s t ⟨.error, .atom tag.val, .nil⟩ :=
+  (if_end_caught site projected unique rowsFit code opcode tagIs active uncaught stopAt within caughtKind).target
+    active
 
 end BeamcProofs.Top.LiftExCaught
