@@ -154,6 +154,11 @@ pub fn derive_replay_range(ar: &mut Arena, g: &Gamma, steps: &[Step], first: usi
     if end > steps.len() || first > end {
         st.bad = true;
     }
+    // Every node id the checker reads is one of the arena's (the goal, and each step's
+    // arguments in `apply_step`): a certificate never makes the replay index past the arena.
+    if g.goal != NONE && !ar.has(g.goal) {
+        st.bad = true;
+    }
     let mut s = first;
     while s < end && !st.bad && !st.bottom && !ar.overflow {
         *work = work.saturating_add(1);
@@ -187,9 +192,21 @@ fn has_val(v: &[(u32, bool)], cond: u32, b: bool) -> bool {
     found
 }
 
+/// `NONE` (absent) or a node of the arena.
+fn opt_node(ar: &Arena, n: u32) -> bool {
+    n == NONE || ar.has(n)
+}
+
 /// One step: the closed `match` on the row id.
 fn apply_step(ar: &mut Arena, g: &Gamma, st: &mut St, s0: Step, work: &mut u64) {
     let s = Step { row: s0.row, a: if s0.a == NONE { g.goal } else { s0.a }, b: s0.b, c: s0.c, d: s0.d, k: s0.k };
+    // `AX_SEED` / `AX_SATURATE` take no argument; every other row reads `a` (the goal when
+    // absent), and `b` / `c` / `d` when given. An id outside the arena is refused.
+    let needs_a = s.row != AX_SEED && s.row != AX_SATURATE;
+    if (needs_a && (s.a == NONE || !ar.has(s.a))) || !opt_node(ar, s.b) || !opt_node(ar, s.c) || !opt_node(ar, s.d) {
+        st.bad = true;
+        return;
+    }
     match s.row {
         AX_SEED => row_seed(ar, g, st),
         AX_SATURATE => row_saturate(ar, g, st, work),
@@ -1639,6 +1656,29 @@ mod tests {
                 assert!(!concludes(&r, goal, true) && !concludes(&r, goal, false));
             }
         }
+    }
+
+    /// A step whose node ids are outside the arena (or a row needing `a` with no goal) is refused,
+    /// never indexed: the oracle's census found `a = NONE` with `goal = NONE` panicking.
+    #[test]
+    fn foreign_node_ids_are_refused_not_indexed() {
+        let mut ar = Arena::new();
+        let v = ar.val(0);
+        let far = 1_000_000u32;
+        let mut w = 0u64;
+        let g = gamma(&[]);
+        for &r in [AX_LIT, AX_W_FWD, AX_W_BWD, AX_LIT_TAG, AX_TYPE, AX_TYPE_INV, AX_HDR, AX_HDR_INV, AX_WEQ, AX_PRIM].iter() {
+            let st0 = derive_replay(&mut ar, &g, &[st(r, NONE, NONE, NONE, NONE, 0)], &mut w);
+            assert!(st0.bad && !st0.bottom, "row {} no goal", r);
+            let st1 = derive_replay(&mut ar, &g, &[st(r, far, NONE, NONE, NONE, 0)], &mut w);
+            assert!(st1.bad, "row {} a out of arena", r);
+            let st2 = derive_replay(&mut ar, &g, &[st(r, v, far, NONE, NONE, 0)], &mut w);
+            assert!(st2.bad, "row {} b out of arena", r);
+        }
+        let mut g2 = gamma(&[]);
+        g2.goal = far;
+        let st3 = derive_replay(&mut ar, &g2, &[st(AX_SATURATE, NONE, NONE, NONE, NONE, 0)], &mut w);
+        assert!(st3.bad && !concludes(&st3, far, true));
     }
 
     /// D3: `is_tagged_tuple(v, 2, a)` is false when the header differs, without a boxed literal.
