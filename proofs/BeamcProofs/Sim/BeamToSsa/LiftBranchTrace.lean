@@ -251,17 +251,6 @@ theorem SelectTarget.run {runtime : Runtime World} {program : LiftSsaExt.Program
       .before setup.steps setup.silent (.single ran)⟩
   | fallback chain => exact chain.run.2
 
-inductive RuntimeRaise where
-  | raise | rawRaise
-
-def RuntimeRaise.primitive : RuntimeRaise → Spec.Prim
-  | .raise => .reRaise
-  | .rawRaise => .rawRaise
-
-def RuntimeRaise.writes : RuntimeRaise → List Nat
-  | .raise => []
-  | .rawRaise => [0]
-
 /-- Fixed and runtime exceptions share the same source unwind. -/
 inductive RaiseSource (runtime : Runtime World) (source : LiftGuard.SourceProgram)
     (s : State World) : Exception → Prop
@@ -274,11 +263,13 @@ inductive RaiseSource (runtime : Runtime World) (source : LiftGuard.SourceProgra
       op.read s.frame.regs = some value →
       RaiseSource runtime source s ⟨.error, .tuple [.atom runtime.tryClauseAtom, value], .nil⟩
 
-  | runtimeRaise {kind : RuntimeRaise} {args : List FullBeam.Src} {values : List FullVal}
+  /-- A primitive without a fail label (`re_raise`, `raw_raise`, a float operation) fails
+  without touching the process: the exception unwinds as a raise. -/
+  | primitive {op : Spec.Prim} {args : List FullBeam.Src} {writes : List Nat} {values : List FullVal}
       {exc : Exception} :
-      source.fetch s.frame.point = some (.reference (.exec kind.primitive args kind.writes none)) →
+      source.fetch s.frame.point = some (.reference (.exec op args writes none)) →
       args.mapM (FullBeam.Src.read s.frame.regs) = some values →
-      kind.primitive.eval runtime s.currentModule s.process values = .failed exc s.process [] →
+      op.eval runtime s.currentModule s.process values = .failed exc s.process [] →
       RaiseSource runtime source s exc
 
 theorem RaiseSource.run {runtime : Runtime World} {source : LiftGuard.SourceProgram}
@@ -292,7 +283,7 @@ theorem RaiseSource.run {runtime : Runtime World} {source : LiftGuard.SourceProg
     rw [LiftGuard.source_fetch_reference runtime source s fetched]
     simp only [FullBeam.exec, read, tryCaseEnd]
 
-  | runtimeRaise fetched read failed =>
+  | primitive fetched read failed =>
     rw [LiftGuard.source_fetch_reference runtime source s fetched]
     simp only [FullBeam.exec, read, failed]
     cases s.raise exception <;> rfl
