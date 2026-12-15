@@ -365,6 +365,150 @@ theorem ts_loop0 (hp : PathVal (wArena T) E ρ) {ar ar' : Arena} (hg : Grows ar 
     · ok_inj step; subst step; exact ⟨rfl, rfl, inv⟩
   · exact ⟨rfl, fun p hp => by simp [alloc.vec.Vec.new] at hp⟩
 
+/-- Some collected header node equals some subtag. -/
+def SubMatch (ρ : Nat → BitVec 64) (hdrs : alloc.vec.Vec U32) (subs : Slice U64) : Prop :=
+  ∃ p ∈ hdrs.val, ∃ s ∈ subs.val, ρ p.val = s.bv
+
+/-- Some collected header node differs from every subtag. -/
+def SubMiss (ρ : Nat → BitVec 64) (hdrs : alloc.vec.Vec U32) (subs : Slice U64) : Prop :=
+  ∃ p ∈ hdrs.val, ∀ s ∈ subs.val, ρ p.val ≠ s.bv
+
+set_option maxHeartbeats 2000000 in
+theorem ts_loop2_inner (hp : PathVal (wArena T) E ρ) (hovT : T.overflow = false)
+    {v : alloc.vec.Vec (U32 × Bool)} (hl : BeamcProofs.RouteB.Cut.Word.LitsTrue ρ ⟨v⟩)
+    {subs : Slice U64} {hdrs : alloc.vec.Vec U32} {h : Usize} {ar ar' : Arena}
+    {st st' an' : Bool}
+    (hh : certcheck_mach.path_check.type_set_rule_loop2_loop0 ar v subs hdrs st h true 0#usize
+      = ok (ar', st', an')) :
+    Grows ar ar' ∧ (Grows ar' T → (st' = true → st = true ∨ SubMatch ρ hdrs subs) ∧
+      (an' = true → ∀ (hh : h.val < hdrs.val.length), ∀ s ∈ subs.val, ρ (hdrs.val[h.val]).val ≠ s.bv)) := by
+  unfold certcheck_mach.path_check.type_set_rule_loop2_loop0 at hh
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun (x : Arena × Bool × Bool × Usize) => Grows ar x.1 ∧ (Grows x.1 T →
+      (x.2.1 = true → st = true ∨ SubMatch ρ hdrs subs) ∧
+      (x.2.2.1 = true → ∀ (hh : h.val < hdrs.val.length) k (hk : k < subs.val.length),
+        k < x.2.2.2.val → ρ (hdrs.val[h.val]).val ≠ (subs.val[k]).bv)))
+    (fun (r : Arena × Bool × Bool) => Grows ar r.1 ∧ (Grows r.1 T →
+      (r.2.1 = true → st = true ∨ SubMatch ρ hdrs subs) ∧
+      (r.2.2 = true → ∀ (hh : h.val < hdrs.val.length), ∀ s ∈ subs.val,
+        ρ (hdrs.val[h.val]).val ≠ s.bv)))
+    ?_ ?_ _ _ ?_ hh
+  · rintro ⟨a1, s1, n1, t⟩ ⟨a2, s2, n2, t2⟩ ⟨g0, inv⟩ step
+    unfold certcheck_mach.path_check.type_set_rule_loop2_loop0.body at step
+    dsimp only at step
+    split at step
+    · obtain ⟨sv0, hsv0, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨sv, b1⟩, hsv, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨i2, hi2, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨b, hb, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨s3, hs3, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨bn, hbn, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨n3, hn3, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨t1, ht1, step⟩ := (bind_eq_ok _ _ _).mp step
+      ok_inj step
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := step
+      obtain ⟨htl, hse⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hsv0
+      obtain ⟨hhl, hie⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hi2
+      have ht1v := BeamcProofs.Ssa.add1_ok _ _ ht1
+      obtain ⟨g1, hsvv⟩ := imm_val hp hovT hsv
+      refine ⟨g0.trans g1, fun hg => ?_⟩
+      have hsvv' := hsvv hg
+      rw [ofNat_val_u64] at hsvv'
+      obtain ⟨i1, i2'⟩ := inv (g1.trans hg)
+      refine ⟨fun e => ?_, fun e hh k hk hkt => ?_⟩
+      · split at hs3
+        · rename_i hbt
+          obtain ⟨heq, -⟩ := says_eq_sound hp hg hl (hb.trans (by rw [hbt]))
+          right
+          exact ⟨i2, hie ▸ List.getElem_mem hhl, sv0, hse ▸ List.getElem_mem htl, by rw [heq, hsvv']⟩
+        · ok_inj hs3; subst hs3; exact i1 e
+      · split at hn3
+        · rename_i hbt
+          ok_inj hn3; subst hn3
+          dsimp only at hkt
+          by_cases hkt' : k < t.val
+          · exact i2' e hh k hk hkt'
+          · have hkeq : k = t.val := by omega
+            subst hkeq
+            obtain ⟨hne, -⟩ := says_ne_sound hp hg hl (hbn.trans (by rw [hbt]))
+            rw [← hie, ← hse, ← hsvv']
+            exact hne
+        · ok_inj hn3; subst hn3; cases e
+    · simp at step
+  · rintro ⟨a1, s1, n1, t⟩ y ⟨g0, inv⟩ step
+    unfold certcheck_mach.path_check.type_set_rule_loop2_loop0.body at step
+    dsimp only at step
+    split at step
+    · obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      simp at step
+    · rename_i ht
+      ok_inj step; subst step
+      refine ⟨g0, fun hg => ⟨(inv hg).1, fun e hh s hs => ?_⟩⟩
+      obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hs
+      refine (inv hg).2 e hh k hk ?_
+      show k < t.val
+      simp only [Slice.len, not_lt] at ht
+      have := ht; simp at this; omega
+  · refine ⟨Grows.refl _, fun _ => ⟨fun e => .inl e, fun _ _ k _ hk => ?_⟩⟩
+    simp at hk
+
+set_option maxHeartbeats 2000000 in
+theorem ts_loop2 (hp : PathVal (wArena T) E ρ) (hovT : T.overflow = false)
+    {v : alloc.vec.Vec (U32 × Bool)} (hl : BeamcProofs.RouteB.Cut.Word.LitsTrue ρ ⟨v⟩)
+    {subs : Slice U64} {hdrs : alloc.vec.Vec U32} {ar ar' : Arena} {st' saf' : Bool}
+    (hh : certcheck_mach.path_check.type_set_rule_loop2 ar v subs hdrs false false 0#usize
+      = ok (ar', st', saf')) :
+    Grows ar ar' ∧ (Grows ar' T → (st' = true → SubMatch ρ hdrs subs) ∧
+      (saf' = true → SubMiss ρ hdrs subs)) := by
+  unfold certcheck_mach.path_check.type_set_rule_loop2 at hh
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun (x : Arena × Bool × Bool × Usize) => Grows ar x.1 ∧ (Grows x.1 T →
+      (x.2.1 = true → SubMatch ρ hdrs subs) ∧ (x.2.2.1 = true → SubMiss ρ hdrs subs)))
+    (fun (r : Arena × Bool × Bool) => Grows ar r.1 ∧ (Grows r.1 T →
+      (r.2.1 = true → SubMatch ρ hdrs subs) ∧ (r.2.2 = true → SubMiss ρ hdrs subs)))
+    ?_ ?_ _ _ ?_ hh
+  · rintro ⟨a1, s1, f1, j⟩ ⟨a2, s2, f2, j2⟩ ⟨g0, inv⟩ step
+    unfold certcheck_mach.path_check.type_set_rule_loop2.body at step
+    dsimp only at step
+    split at step
+    · rename_i hj
+      obtain ⟨⟨a3, s3, an⟩, hin, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨f3, hf3, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      ok_inj step
+      obtain ⟨rfl, rfl, rfl, -⟩ := step
+      obtain ⟨g1, hi⟩ := ts_loop2_inner hp hovT hl hin
+      refine ⟨g0.trans g1, fun hg => ?_⟩
+      obtain ⟨i1, i2⟩ := inv (g1.trans hg)
+      obtain ⟨hs, han⟩ := hi hg
+      refine ⟨fun e => ?_, fun e => ?_⟩
+      · rcases hs e with e' | m
+        · exact i1 e'
+        · exact m
+      · split at hf3
+        · rename_i hant
+          have hjl : j.val < hdrs.val.length := by simpa [alloc.vec.Vec.len] using hj
+          exact ⟨hdrs.val[j.val], List.getElem_mem hjl, han hant hjl⟩
+        · ok_inj hf3; subst hf3; exact i2 e
+    · simp at step
+  · rintro ⟨a1, s1, f1, j⟩ y ⟨g0, inv⟩ step
+    unfold certcheck_mach.path_check.type_set_rule_loop2.body at step
+    dsimp only at step
+    split at step
+    · obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      simp at step
+    · ok_inj step; subst step; exact ⟨g0, inv⟩
+  · exact ⟨Grows.refl _, fun _ => ⟨fun e => by cases e, fun e => by cases e⟩⟩
+
 end TypeSet
 
 end BeamcProofs.RouteB.Cut.Wexpand
