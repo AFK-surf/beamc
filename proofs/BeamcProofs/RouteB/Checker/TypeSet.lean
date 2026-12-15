@@ -511,9 +511,14 @@ theorem ts_loop2 (hp : PathVal (wArena T) E ρ) (hovT : T.overflow = false)
 
 end TypeSet
 
-end Wexpand
-namespace Word
-open BeamcProofs.RouteB.Cut.Word
+end BeamcProofs.RouteB.Cut.Wexpand
+
+namespace BeamcProofs.RouteB.Cut.Word
+open Aeneas Aeneas.Std Result ControlFlow
+open BeamcCore.CertCheck
+open BeamcProofs.SsaSym.W BeamcProofs.Sim BeamcProofs.Spec
+open BeamcProofs.RouteB.Checker.MachInv (wArena ofExtractedLeaf decodeLeaf PathVal)
+open BeamcProofs.Ssa (bind_eq_ok)
 theorem codes27 :
     ((27#u16 = 1#u16) = False) ∧ ((27#u16 = 6#u16) = False) ∧ ((27#u16 = 11#u16) = False) ∧
     ((27#u16 = 18#u16) = False) ∧ ((27#u16 = 20#u16) = False) ∧ ((27#u16 = 23#u16) = False) ∧
@@ -540,7 +545,4 @@ theorem rule_sound_W_TYPE_SET_probe (hwx : WexpandSoundThm) : RuleSound certchec
     trace_state
     sorry
   | _ => simp at h
-end Word
-namespace Wexpand
-
-end BeamcProofs.RouteB.Cut.Wexpand
+end BeamcProofs.RouteB.Cut.Word
