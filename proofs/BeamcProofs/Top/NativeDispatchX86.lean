@@ -281,7 +281,7 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
     (pending : ms.proc.pendingExit = none) (hw : t.world = ms.proc.world)
     (rel : IsaMachEvRelX86 mabi prog ms t.cpu) (top : TopRet mabi dep prog ms)
     (facts : TopFacts dep prog ms) (hinv : inv ms) (guard : Guard Arch.x86 mabi prog tbl ms)
-    (ch : ChainHere Arch.x86 prog tbl rows ms) (inm : InMem prog ms)
+    (ch : ChainHere Arch.x86 prog tbl rows ms) (inm : InMem mabi prog ms)
     (nl : ∀ l, prog.opAt ms.func ms.m.pc ≠ some (.Label l)) :
     ∃ n u, Lane (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi) n t u ∧
       X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start ms u := by
