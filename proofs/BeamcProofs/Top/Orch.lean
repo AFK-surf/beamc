@@ -370,6 +370,8 @@ def Decoded {I : Type} (inp : BeamcCore.Orch.RawModules I) (inputs : I) (i : Nat
   List.Forall₂ (fun r m => ∃ decoded, beamc_core.beam.decode_module r = ok (.Ok decoded) ∧
     m = stripReflection decoded) raw modules
 
+-- The certified branch splits again on CUT-SWITCH: two copies of the stage tail.
+set_option maxHeartbeats 800000 in
 /-- One iteration of the decode loop, or its exit into the stages. -/
 theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
     (ends : BeamcCore.Orch.PipelineEnds E) (inputs : I) (target : Target)
@@ -505,8 +507,8 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
       try simp only [lift, bind_ok] at hy
       obtain ⟨hlen, hraw, hforall⟩ := hdec
       have hin : i.val = n.val := by omega
-      split at hy
-      · rename_i hc
+      by_cases hc : ((mode &&& BeamcCore.Orch.build_mode.CERTIFIED) != 0#u64) = true
+      · simp only [hc, ↓reduceIte] at hy
         rw [bind_eq_ok] at hy
         obtain ⟨rwf, hwf, hy⟩ := hy
         cases rwf
@@ -547,59 +549,128 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
           | (have hc3' := hc3
              unfold certified at hc3'
              try simp only [hc3', ↓reduceIte] at hy
-             rw [bind_eq_ok] at hy
-             obtain ⟨mc, hmc, hy⟩ := hy
-             rw [bind_eq_ok] at hy
-             obtain ⟨rs, hrs, hy⟩ := hy
-             cases rs
-             case Err e => simp [branch_err, bind_ok, residual_err] at hy
-             rename_i u
-             cases u
-             simp only [branch_ok, bind_ok] at hy
-             have strict : certified mode = true → ∃ mc,
-              BeamcCore.Orch.mach.match_read.facts.compute_match_ctx_params_with_external low
-                (alloc.vec.Vec.deref extra) = ok mc ∧
-              BeamcCore.Orch.mach_verify.linear.check_program_strict low target mach
-                (alloc.vec.Vec.deref mc) = ok (.Ok ()) := fun _ => ⟨mc, hmc, hrs⟩
-             rw [bind_eq_ok] at hy
-             obtain ⟨bsame, hsame, hy⟩ := hy
-             cases bsame
-             case false =>
-               simp only [Bool.false_eq_true, ↓reduceIte] at hy
-               rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
-               rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
-               simp at hy
-             simp only [↓reduceIte] at hy
              try simp only [lift, bind_ok] at hy
-             rw [bind_eq_ok] at hy
-             obtain ⟨bx, hsx, hy⟩ := hy
-             cases bx
-             case false =>
-               simp only [Bool.false_eq_true, ↓reduceIte] at hy
-               rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
-               rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+             by_cases hcs : cutSwitch mode = true
+             · have hcs' := hcs
+               unfold cutSwitch at hcs'
+               try simp only [hcs', ↓reduceIte] at hy
+               rw [bind_eq_ok] at hy
+               obtain ⟨⟨cfi, code⟩, hcut, hy⟩ := hy
+               change (if (code != BeamcCore.Orch.opt_verify.VALID) = true then _ else _) = _ at hy
+               by_cases hv : (code != BeamcCore.Orch.opt_verify.VALID) = true
+               · simp only [hv, ↓reduceIte] at hy
+                 rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+                 rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+                 simp at hy
+               · have hv' : (code != BeamcCore.Orch.opt_verify.VALID) = false := Bool.eq_false_iff.mpr hv
+                 simp only [hv', Bool.false_eq_true, ↓reduceIte] at hy
+                 have strict : certified mode = true → cutSwitch mode = false → ∃ mc,
+                   BeamcCore.Orch.mach.match_read.facts.compute_match_ctx_params_with_external low
+                     (alloc.vec.Vec.deref extra) = ok mc ∧
+                   BeamcCore.Orch.mach_verify.linear.check_program_strict low target mach
+                     (alloc.vec.Vec.deref mc) = ok (.Ok ()) := fun _ h => absurd hcs (by simp [h])
+                 have cut : certified mode = true → cutSwitch mode = true → ∃ fi code,
+                   BeamcCore.Orch.certcheck_mach.path_check.check_program_cut low target mach
+                     (alloc.vec.Vec.deref w.cut_certs) = ok (fi, code) ∧ (code != BeamcCore.Orch.opt_verify.VALID) = false := fun _ _ => ⟨cfi, code, hcut, hv'⟩
+                 rw [bind_eq_ok] at hy
+                 obtain ⟨bsame, hsame, hy⟩ := hy
+                 cases bsame
+                 case false =>
+                   simp only [Bool.false_eq_true, ↓reduceIte] at hy
+                   rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+                   rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+                   simp at hy
+                 simp only [↓reduceIte] at hy
+                 try simp only [lift, bind_ok] at hy
+                 rw [bind_eq_ok] at hy
+                 obtain ⟨bx, hsx, hy⟩ := hy
+                 cases bx
+                 case false =>
+                   simp only [Bool.false_eq_true, ↓reduceIte] at hy
+                   rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+                   rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+                   simp at hy
+                 simp only [↓reduceIte] at hy
+                 try simp only [lift, bind_ok] at hy
+                 rw [bind_eq_ok] at hy
+                 obtain ⟨⟨r4, ends1⟩, hfin, hy⟩ := hy
+                 simp at hy
+                 obtain ⟨rfl, rfl⟩ := hy
+                 have hatoms : mach.atom_table.val = core.atom_table.val := by
+                   have h1 := same_strings_true _ _ hsame
+                   rw [deref_val_orch, deref_val_orch] at h1
+                   rw [h1]
+                   exact clone_atoms _ _ hca
+                 have hexports : mach.exports.val = core.exports.val := by
+                   have h1 := same_exports_true _ _ hsx
+                   rw [deref_val_orch, deref_val_orch] at h1
+                   rw [h1]
+                   exact clone_exports _ _ hcx
+                 have hopt : OptimizeStep mode w core core := by
+                   unfold OptimizeStep certified; rw [if_pos hc]; exact ⟨hwf, rfl⟩
+                 exact ⟨raw, ⟨modules.val, ⟨modules⟩, core, core, low, mach⟩, ends0, extra,
+                   ⟨by rw [hlen, hin], hraw, hforall⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, (by have e : certified mode = true := (by first | exact hc | (unfold certified; simpa using hc) | simpa [certified] using hc); rw [e]; exact hr3), strict, cut, hatoms, hfrag, hnarrow, hexports⟩,
+                   hextra, (by have e : certified mode = true := (by first | exact hc | (unfold certified; simpa using hc) | simpa [certified] using hc); rw [e]; exact hfin)⟩
+             · have hcs' := hcs
+               unfold cutSwitch at hcs'
+               try simp only [Bool.not_eq_true] at hcs'
+               try simp only [hcs', Bool.false_eq_true, ↓reduceIte] at hy
+               rw [bind_eq_ok] at hy
+               obtain ⟨mc, hmc, hy⟩ := hy
+               rw [bind_eq_ok] at hy
+               obtain ⟨rs, hrs, hy⟩ := hy
+               cases rs
+               case Err e => simp [branch_err, bind_ok, residual_err] at hy
+               rename_i u
+               cases u
+               simp only [branch_ok, bind_ok] at hy
+               have strict : certified mode = true → cutSwitch mode = false → ∃ mc,
+                 BeamcCore.Orch.mach.match_read.facts.compute_match_ctx_params_with_external low
+                   (alloc.vec.Vec.deref extra) = ok mc ∧
+                 BeamcCore.Orch.mach_verify.linear.check_program_strict low target mach
+                   (alloc.vec.Vec.deref mc) = ok (.Ok ()) := fun _ _ => ⟨mc, hmc, hrs⟩
+               have cut : certified mode = true → cutSwitch mode = true → ∃ fi code,
+                 BeamcCore.Orch.certcheck_mach.path_check.check_program_cut low target mach
+                   (alloc.vec.Vec.deref w.cut_certs) = ok (fi, code) ∧ (code != BeamcCore.Orch.opt_verify.VALID) = false := fun _ h => absurd h hcs
+               rw [bind_eq_ok] at hy
+               obtain ⟨bsame, hsame, hy⟩ := hy
+               cases bsame
+               case false =>
+                 simp only [Bool.false_eq_true, ↓reduceIte] at hy
+                 rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+                 rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+                 simp at hy
+               simp only [↓reduceIte] at hy
+               try simp only [lift, bind_ok] at hy
+               rw [bind_eq_ok] at hy
+               obtain ⟨bx, hsx, hy⟩ := hy
+               cases bx
+               case false =>
+                 simp only [Bool.false_eq_true, ↓reduceIte] at hy
+                 rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+                 rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+                 simp at hy
+               simp only [↓reduceIte] at hy
+               try simp only [lift, bind_ok] at hy
+               rw [bind_eq_ok] at hy
+               obtain ⟨⟨r4, ends1⟩, hfin, hy⟩ := hy
                simp at hy
-             simp only [↓reduceIte] at hy
-             try simp only [lift, bind_ok] at hy
-             rw [bind_eq_ok] at hy
-             obtain ⟨⟨r4, ends1⟩, hfin, hy⟩ := hy
-             simp at hy
-             obtain ⟨rfl, rfl⟩ := hy
-             have hatoms : mach.atom_table.val = core.atom_table.val := by
-               have h1 := same_strings_true _ _ hsame
-               rw [deref_val_orch, deref_val_orch] at h1
-               rw [h1]
-               exact clone_atoms _ _ hca
-             have hexports : mach.exports.val = core.exports.val := by
-               have h1 := same_exports_true _ _ hsx
-               rw [deref_val_orch, deref_val_orch] at h1
-               rw [h1]
-               exact clone_exports _ _ hcx
-             have hopt : OptimizeStep mode w core core := by
-               unfold OptimizeStep certified; rw [if_pos hc]; exact ⟨hwf, rfl⟩
-             exact ⟨raw, ⟨modules.val, ⟨modules⟩, core, core, low, mach⟩, ends0, extra,
-               ⟨by rw [hlen, hin], hraw, hforall⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, hr3, strict, hatoms, hfrag, hnarrow, hexports⟩,
-               hextra, (by have e : certified mode = true := (by first | exact hc | (unfold certified; simpa using hc) | simpa [certified] using hc); rw [e]; exact hfin)⟩)
+               obtain ⟨rfl, rfl⟩ := hy
+               have hatoms : mach.atom_table.val = core.atom_table.val := by
+                 have h1 := same_strings_true _ _ hsame
+                 rw [deref_val_orch, deref_val_orch] at h1
+                 rw [h1]
+                 exact clone_atoms _ _ hca
+               have hexports : mach.exports.val = core.exports.val := by
+                 have h1 := same_exports_true _ _ hsx
+                 rw [deref_val_orch, deref_val_orch] at h1
+                 rw [h1]
+                 exact clone_exports _ _ hcx
+               have hopt : OptimizeStep mode w core core := by
+                 unfold OptimizeStep certified; rw [if_pos hc]; exact ⟨hwf, rfl⟩
+               exact ⟨raw, ⟨modules.val, ⟨modules⟩, core, core, low, mach⟩, ends0, extra,
+                 ⟨by rw [hlen, hin], hraw, hforall⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, (by have e : certified mode = true := (by first | exact hc | (unfold certified; simpa using hc) | simpa [certified] using hc); rw [e]; exact hr3), strict, cut, hatoms, hfrag, hnarrow, hexports⟩,
+                 hextra, (by have e : certified mode = true := (by first | exact hc | (unfold certified; simpa using hc) | simpa [certified] using hc); rw [e]; exact hfin)⟩)
         · first
           | exact absurd hc hc3
           | exact absurd (by simpa [certified] using hc) hc3
@@ -607,11 +678,14 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
              unfold certified at hc3'
              try simp only [Bool.not_eq_true] at hc3'
              try simp only [hc3', Bool.false_eq_true, ↓reduceIte] at hy
-             have strict : certified mode = true → ∃ mc,
-                 BeamcCore.Orch.mach.match_read.facts.compute_match_ctx_params_with_external low
-                   (alloc.vec.Vec.deref extra) = ok mc ∧
-                 BeamcCore.Orch.mach_verify.linear.check_program_strict low target mach
-                   (alloc.vec.Vec.deref mc) = ok (.Ok ()) := fun c => absurd c hc3
+             have strict : certified mode = true → cutSwitch mode = false → ∃ mc,
+               BeamcCore.Orch.mach.match_read.facts.compute_match_ctx_params_with_external low
+                 (alloc.vec.Vec.deref extra) = ok mc ∧
+               BeamcCore.Orch.mach_verify.linear.check_program_strict low target mach
+                 (alloc.vec.Vec.deref mc) = ok (.Ok ()) := fun c => absurd c hc3
+             have cut : certified mode = true → cutSwitch mode = true → ∃ fi code,
+               BeamcCore.Orch.certcheck_mach.path_check.check_program_cut low target mach
+                 (alloc.vec.Vec.deref w.cut_certs) = ok (fi, code) ∧ (code != BeamcCore.Orch.opt_verify.VALID) = false := fun c => absurd c hc3
              rw [bind_eq_ok] at hy
              obtain ⟨bsame, hsame, hy⟩ := hy
              cases bsame
@@ -649,9 +723,9 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
              have hopt : OptimizeStep mode w core core := by
                unfold OptimizeStep certified; rw [if_pos hc]; exact ⟨hwf, rfl⟩
              exact ⟨raw, ⟨modules.val, ⟨modules⟩, core, core, low, mach⟩, ends0, extra,
-               ⟨by rw [hlen, hin], hraw, hforall⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, hr3, strict, hatoms, hfrag, hnarrow, hexports⟩,
+               ⟨by rw [hlen, hin], hraw, hforall⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, (by have e : certified mode = true := (by first | exact hc | (unfold certified; simpa using hc) | simpa [certified] using hc); rw [e]; exact hr3), strict, cut, hatoms, hfrag, hnarrow, hexports⟩,
                hextra, hfin⟩)
-      · rename_i hc
+      · simp only [hc, Bool.false_eq_true, ↓reduceIte] at hy
         rw [bind_eq_ok] at hy
         obtain ⟨r1, hr1, hy⟩ := hy
         cases r1
@@ -684,59 +758,128 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
           | (have hc3' := hc3
              unfold certified at hc3'
              try simp only [hc3', ↓reduceIte] at hy
-             rw [bind_eq_ok] at hy
-             obtain ⟨mc, hmc, hy⟩ := hy
-             rw [bind_eq_ok] at hy
-             obtain ⟨rs, hrs, hy⟩ := hy
-             cases rs
-             case Err e => simp [branch_err, bind_ok, residual_err] at hy
-             rename_i u
-             cases u
-             simp only [branch_ok, bind_ok] at hy
-             have strict : certified mode = true → ∃ mc,
-              BeamcCore.Orch.mach.match_read.facts.compute_match_ctx_params_with_external low
-                (alloc.vec.Vec.deref extra) = ok mc ∧
-              BeamcCore.Orch.mach_verify.linear.check_program_strict low target mach
-                (alloc.vec.Vec.deref mc) = ok (.Ok ()) := fun _ => ⟨mc, hmc, hrs⟩
-             rw [bind_eq_ok] at hy
-             obtain ⟨bsame, hsame, hy⟩ := hy
-             cases bsame
-             case false =>
-               simp only [Bool.false_eq_true, ↓reduceIte] at hy
-               rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
-               rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
-               simp at hy
-             simp only [↓reduceIte] at hy
              try simp only [lift, bind_ok] at hy
-             rw [bind_eq_ok] at hy
-             obtain ⟨bx, hsx, hy⟩ := hy
-             cases bx
-             case false =>
-               simp only [Bool.false_eq_true, ↓reduceIte] at hy
-               rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
-               rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+             by_cases hcs : cutSwitch mode = true
+             · have hcs' := hcs
+               unfold cutSwitch at hcs'
+               try simp only [hcs', ↓reduceIte] at hy
+               rw [bind_eq_ok] at hy
+               obtain ⟨⟨cfi, code⟩, hcut, hy⟩ := hy
+               change (if (code != BeamcCore.Orch.opt_verify.VALID) = true then _ else _) = _ at hy
+               by_cases hv : (code != BeamcCore.Orch.opt_verify.VALID) = true
+               · simp only [hv, ↓reduceIte] at hy
+                 rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+                 rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+                 simp at hy
+               · have hv' : (code != BeamcCore.Orch.opt_verify.VALID) = false := Bool.eq_false_iff.mpr hv
+                 simp only [hv', Bool.false_eq_true, ↓reduceIte] at hy
+                 have strict : certified mode = true → cutSwitch mode = false → ∃ mc,
+                   BeamcCore.Orch.mach.match_read.facts.compute_match_ctx_params_with_external low
+                     (alloc.vec.Vec.deref extra) = ok mc ∧
+                   BeamcCore.Orch.mach_verify.linear.check_program_strict low target mach
+                     (alloc.vec.Vec.deref mc) = ok (.Ok ()) := fun _ h => absurd hcs (by simp [h])
+                 have cut : certified mode = true → cutSwitch mode = true → ∃ fi code,
+                   BeamcCore.Orch.certcheck_mach.path_check.check_program_cut low target mach
+                     (alloc.vec.Vec.deref w.cut_certs) = ok (fi, code) ∧ (code != BeamcCore.Orch.opt_verify.VALID) = false := fun _ _ => ⟨cfi, code, hcut, hv'⟩
+                 rw [bind_eq_ok] at hy
+                 obtain ⟨bsame, hsame, hy⟩ := hy
+                 cases bsame
+                 case false =>
+                   simp only [Bool.false_eq_true, ↓reduceIte] at hy
+                   rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+                   rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+                   simp at hy
+                 simp only [↓reduceIte] at hy
+                 try simp only [lift, bind_ok] at hy
+                 rw [bind_eq_ok] at hy
+                 obtain ⟨bx, hsx, hy⟩ := hy
+                 cases bx
+                 case false =>
+                   simp only [Bool.false_eq_true, ↓reduceIte] at hy
+                   rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+                   rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+                   simp at hy
+                 simp only [↓reduceIte] at hy
+                 try simp only [lift, bind_ok] at hy
+                 rw [bind_eq_ok] at hy
+                 obtain ⟨⟨r4, ends1⟩, hfin, hy⟩ := hy
+                 simp at hy
+                 obtain ⟨rfl, rfl⟩ := hy
+                 have hatoms : mach.atom_table.val = core.atom_table.val := by
+                   have h1 := same_strings_true _ _ hsame
+                   rw [deref_val_orch, deref_val_orch] at h1
+                   rw [h1]
+                   exact clone_atoms _ _ hca
+                 have hexports : mach.exports.val = core.exports.val := by
+                   have h1 := same_exports_true _ _ hsx
+                   rw [deref_val_orch, deref_val_orch] at h1
+                   rw [h1]
+                   exact clone_exports _ _ hcx
+                 have hopt : OptimizeStep mode w core optd := by
+                   unfold OptimizeStep certified; rw [if_neg hc]; exact hr1
+                 exact ⟨raw, ⟨modules.val, ⟨modules⟩, core, optd, low, mach⟩, ends0, extra,
+                   ⟨by rw [hlen, hin], hraw, hforall⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, (by cases e : certified mode with | true => (unfold certified at e; exact absurd e (by simpa using hc)) | false => exact hr3), strict, cut, hatoms, hfrag, hnarrow, hexports⟩,
+                   hextra, hfin⟩
+             · have hcs' := hcs
+               unfold cutSwitch at hcs'
+               try simp only [Bool.not_eq_true] at hcs'
+               try simp only [hcs', Bool.false_eq_true, ↓reduceIte] at hy
+               rw [bind_eq_ok] at hy
+               obtain ⟨mc, hmc, hy⟩ := hy
+               rw [bind_eq_ok] at hy
+               obtain ⟨rs, hrs, hy⟩ := hy
+               cases rs
+               case Err e => simp [branch_err, bind_ok, residual_err] at hy
+               rename_i u
+               cases u
+               simp only [branch_ok, bind_ok] at hy
+               have strict : certified mode = true → cutSwitch mode = false → ∃ mc,
+                 BeamcCore.Orch.mach.match_read.facts.compute_match_ctx_params_with_external low
+                   (alloc.vec.Vec.deref extra) = ok mc ∧
+                 BeamcCore.Orch.mach_verify.linear.check_program_strict low target mach
+                   (alloc.vec.Vec.deref mc) = ok (.Ok ()) := fun _ _ => ⟨mc, hmc, hrs⟩
+               have cut : certified mode = true → cutSwitch mode = true → ∃ fi code,
+                 BeamcCore.Orch.certcheck_mach.path_check.check_program_cut low target mach
+                   (alloc.vec.Vec.deref w.cut_certs) = ok (fi, code) ∧ (code != BeamcCore.Orch.opt_verify.VALID) = false := fun _ h => absurd h hcs
+               rw [bind_eq_ok] at hy
+               obtain ⟨bsame, hsame, hy⟩ := hy
+               cases bsame
+               case false =>
+                 simp only [Bool.false_eq_true, ↓reduceIte] at hy
+                 rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+                 rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+                 simp at hy
+               simp only [↓reduceIte] at hy
+               try simp only [lift, bind_ok] at hy
+               rw [bind_eq_ok] at hy
+               obtain ⟨bx, hsx, hy⟩ := hy
+               cases bx
+               case false =>
+                 simp only [Bool.false_eq_true, ↓reduceIte] at hy
+                 rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+                 rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+                 simp at hy
+               simp only [↓reduceIte] at hy
+               try simp only [lift, bind_ok] at hy
+               rw [bind_eq_ok] at hy
+               obtain ⟨⟨r4, ends1⟩, hfin, hy⟩ := hy
                simp at hy
-             simp only [↓reduceIte] at hy
-             try simp only [lift, bind_ok] at hy
-             rw [bind_eq_ok] at hy
-             obtain ⟨⟨r4, ends1⟩, hfin, hy⟩ := hy
-             simp at hy
-             obtain ⟨rfl, rfl⟩ := hy
-             have hatoms : mach.atom_table.val = core.atom_table.val := by
-               have h1 := same_strings_true _ _ hsame
-               rw [deref_val_orch, deref_val_orch] at h1
-               rw [h1]
-               exact clone_atoms _ _ hca
-             have hexports : mach.exports.val = core.exports.val := by
-               have h1 := same_exports_true _ _ hsx
-               rw [deref_val_orch, deref_val_orch] at h1
-               rw [h1]
-               exact clone_exports _ _ hcx
-             have hopt : OptimizeStep mode w core optd := by
-               unfold OptimizeStep certified; rw [if_neg hc]; exact hr1
-             exact ⟨raw, ⟨modules.val, ⟨modules⟩, core, optd, low, mach⟩, ends0, extra,
-               ⟨by rw [hlen, hin], hraw, hforall⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, hr3, strict, hatoms, hfrag, hnarrow, hexports⟩,
-               hextra, hfin⟩)
+               obtain ⟨rfl, rfl⟩ := hy
+               have hatoms : mach.atom_table.val = core.atom_table.val := by
+                 have h1 := same_strings_true _ _ hsame
+                 rw [deref_val_orch, deref_val_orch] at h1
+                 rw [h1]
+                 exact clone_atoms _ _ hca
+               have hexports : mach.exports.val = core.exports.val := by
+                 have h1 := same_exports_true _ _ hsx
+                 rw [deref_val_orch, deref_val_orch] at h1
+                 rw [h1]
+                 exact clone_exports _ _ hcx
+               have hopt : OptimizeStep mode w core optd := by
+                 unfold OptimizeStep certified; rw [if_neg hc]; exact hr1
+               exact ⟨raw, ⟨modules.val, ⟨modules⟩, core, optd, low, mach⟩, ends0, extra,
+                 ⟨by rw [hlen, hin], hraw, hforall⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, (by cases e : certified mode with | true => (unfold certified at e; exact absurd e (by simpa using hc)) | false => exact hr3), strict, cut, hatoms, hfrag, hnarrow, hexports⟩,
+                 hextra, hfin⟩)
         · first
           | exact absurd hc hc3
           | exact absurd (by simpa [certified] using hc) hc3
@@ -744,11 +887,14 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
              unfold certified at hc3'
              try simp only [Bool.not_eq_true] at hc3'
              try simp only [hc3', Bool.false_eq_true, ↓reduceIte] at hy
-             have strict : certified mode = true → ∃ mc,
-                 BeamcCore.Orch.mach.match_read.facts.compute_match_ctx_params_with_external low
-                   (alloc.vec.Vec.deref extra) = ok mc ∧
-                 BeamcCore.Orch.mach_verify.linear.check_program_strict low target mach
-                   (alloc.vec.Vec.deref mc) = ok (.Ok ()) := fun c => absurd c hc3
+             have strict : certified mode = true → cutSwitch mode = false → ∃ mc,
+               BeamcCore.Orch.mach.match_read.facts.compute_match_ctx_params_with_external low
+                 (alloc.vec.Vec.deref extra) = ok mc ∧
+               BeamcCore.Orch.mach_verify.linear.check_program_strict low target mach
+                 (alloc.vec.Vec.deref mc) = ok (.Ok ()) := fun c => absurd c hc3
+             have cut : certified mode = true → cutSwitch mode = true → ∃ fi code,
+               BeamcCore.Orch.certcheck_mach.path_check.check_program_cut low target mach
+                 (alloc.vec.Vec.deref w.cut_certs) = ok (fi, code) ∧ (code != BeamcCore.Orch.opt_verify.VALID) = false := fun c => absurd c hc3
              rw [bind_eq_ok] at hy
              obtain ⟨bsame, hsame, hy⟩ := hy
              cases bsame
@@ -786,7 +932,7 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
              have hopt : OptimizeStep mode w core optd := by
                unfold OptimizeStep certified; rw [if_neg hc]; exact hr1
              exact ⟨raw, ⟨modules.val, ⟨modules⟩, core, optd, low, mach⟩, ends0, extra,
-               ⟨by rw [hlen, hin], hraw, hforall⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, hr3, strict, hatoms, hfrag, hnarrow, hexports⟩,
+               ⟨by rw [hlen, hin], hraw, hforall⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, (by cases e : certified mode with | true => (unfold certified at e; exact absurd e (by simpa using hc)) | false => exact hr3), strict, cut, hatoms, hfrag, hnarrow, hexports⟩,
                hextra, (by cases e : certified mode with
                  | true => (unfold certified at e; exact absurd e (by simpa using hc))
                  | false => exact hfin)⟩)
@@ -821,8 +967,9 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
       rw [bind_eq_ok] at hx
       obtain ⟨cx, -, hx⟩ := hx
       try simp only [lift, bind_ok] at hx
-      split at hx
-      · rw [bind_eq_ok] at hx
+      by_cases hcx : ((mode &&& BeamcCore.Orch.build_mode.CERTIFIED) != 0#u64) = true
+      · simp only [hcx, ↓reduceIte] at hx
+        rw [bind_eq_ok] at hx
         obtain ⟨rwf, -, hx⟩ := hx
         cases rwf
         case Err e => simp [branch_err, bind_ok, residual_err] at hx
@@ -847,8 +994,10 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
         case Err e => simp [branch_err, bind_ok, residual_err] at hx
         simp only [branch_ok, bind_ok] at hx
         try simp only [lift, bind_ok] at hx
-        try split at hx
-        try (
+        by_cases hcs : ((mode &&& BeamcCore.Orch.build_mode.CUT_SWITCH) != 0#u64) = true
+        all_goals (try simp only [hcs, ↓reduceIte] at hx)
+        all_goals (try simp only [hcs, Bool.false_eq_true, ↓reduceIte] at hx)
+        all_goals try (
           rw [bind_eq_ok] at hx
           obtain ⟨_, -, hx⟩ := hx
           rw [bind_eq_ok] at hx
@@ -856,6 +1005,18 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
           cases rs
           case Err e => simp [branch_err, bind_ok, residual_err] at hx
           simp only [branch_ok, bind_ok] at hx)
+        -- CUT-SWITCH: the Route B check, then the same tail.
+        all_goals try (
+          rw [bind_eq_ok] at hx
+          obtain ⟨⟨_, code⟩, -, hx⟩ := hx
+          change (if (code != BeamcCore.Orch.opt_verify.VALID) = true then _ else _) = _ at hx
+          by_cases hv : (code != BeamcCore.Orch.opt_verify.VALID) = true
+          · simp only [hv, ↓reduceIte] at hx
+            rw [bind_eq_ok] at hx; obtain ⟨_, -, hx⟩ := hx
+            rw [bind_eq_ok] at hx; obtain ⟨_, -, hx⟩ := hx
+            simp at hx
+          have hv' : (code != BeamcCore.Orch.opt_verify.VALID) = false := Bool.eq_false_iff.mpr hv
+          simp only [hv', Bool.false_eq_true, ↓reduceIte] at hx)
         all_goals
           rw [bind_eq_ok] at hx
           obtain ⟨bsame, -, hx⟩ := hx
@@ -880,7 +1041,8 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
           rw [bind_eq_ok] at hx
           obtain ⟨⟨r4, ends1⟩, -, hx⟩ := hx
           simp at hx
-      · rw [bind_eq_ok] at hx
+      · simp only [hcx, Bool.false_eq_true, ↓reduceIte] at hx
+        rw [bind_eq_ok] at hx
         obtain ⟨r1, -, hx⟩ := hx
         cases r1
         case Err e => simp [branch_err, bind_ok, residual_err] at hx
@@ -900,8 +1062,10 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
         case Err e => simp [branch_err, bind_ok, residual_err] at hx
         simp only [branch_ok, bind_ok] at hx
         try simp only [lift, bind_ok] at hx
-        try split at hx
-        try (
+        by_cases hcs : ((mode &&& BeamcCore.Orch.build_mode.CUT_SWITCH) != 0#u64) = true
+        all_goals (try simp only [hcs, ↓reduceIte] at hx)
+        all_goals (try simp only [hcs, Bool.false_eq_true, ↓reduceIte] at hx)
+        all_goals try (
           rw [bind_eq_ok] at hx
           obtain ⟨_, -, hx⟩ := hx
           rw [bind_eq_ok] at hx
@@ -909,6 +1073,18 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
           cases rs
           case Err e => simp [branch_err, bind_ok, residual_err] at hx
           simp only [branch_ok, bind_ok] at hx)
+        -- CUT-SWITCH: the Route B check, then the same tail.
+        all_goals try (
+          rw [bind_eq_ok] at hx
+          obtain ⟨⟨_, code⟩, -, hx⟩ := hx
+          change (if (code != BeamcCore.Orch.opt_verify.VALID) = true then _ else _) = _ at hx
+          by_cases hv : (code != BeamcCore.Orch.opt_verify.VALID) = true
+          · simp only [hv, ↓reduceIte] at hx
+            rw [bind_eq_ok] at hx; obtain ⟨_, -, hx⟩ := hx
+            rw [bind_eq_ok] at hx; obtain ⟨_, -, hx⟩ := hx
+            simp at hx
+          have hv' : (code != BeamcCore.Orch.opt_verify.VALID) = false := Bool.eq_false_iff.mpr hv
+          simp only [hv', Bool.false_eq_true, ↓reduceIte] at hx)
         all_goals
           rw [bind_eq_ok] at hx
           obtain ⟨bsame, -, hx⟩ := hx

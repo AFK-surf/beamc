@@ -58,7 +58,7 @@ theorem nativeMachEv_x86 {World : Type} {obj : Image}
     NativeMachEvConcl (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model .LinuxX86_64
       st img obj bootRet literals := by
   obtain ⟨eR, extra, e1, cs, -, final, hfin, rfl⟩ := run
-  obtain ⟨mc, -, hstrict⟩ := cs.strictChecked certified_certifiedMode
+  obtain ⟨mc, -, hstrict⟩ := cs.strictChecked certified_certifiedMode cutSwitch_certifiedMode
   have paramsFit : ∀ (g : Nat) (fn : mach.PhysMachFunction), st.mach.functions.val[g]? = some fn →
       fn.nparams.val ≤ Arch.x86.cArgs.length := by
     intro g fn hg
@@ -147,7 +147,7 @@ theorem nativeMachEv_x86 {World : Type} {obj : Image}
     (by rw [hsites]; exact hcT)
     (by rw [hsites]; exact growZone_instX86 ht hv hdj.2) (by rw [hsites]; exact trapNoSite_certified ht hv) hME
     (movesJump_instX86 hstrict ht hv hME) (frame_instX86 hstrict)
-    (regLt_of_compileSpec cs certified_certifiedMode rfl rfl) (by rw [hsites]; exact StubsInstX86.funcEntry_instX86 ht hv paramsFit hXO)
+    (regLt_of_compileSpec cs certified_certifiedMode cutSwitch_certifiedMode rfl rfl) (by rw [hsites]; exact StubsInstX86.funcEntry_instX86 ht hv paramsFit hXO)
     (by rw [hsites]; exact StubsInstX86.xretStub_instX86 ht hv)
   -- the image text is a prefix of the object's: quiet there too
   have quietI : CodeQuietX86 out.text.val model.abi := by
@@ -176,7 +176,7 @@ theorem nativeMachEv_x86 {World : Type} {obj : Image}
     (fun g f hf k hk sp hop => EncodeVerify.Rows.walked st.mach out w sites steps rets hl g f hf k hk sp hop)
     hxr.1 hxr.2
     (FrameFits.frameFits_of_compileSpec (P := (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog)
-      cs certified_certifiedMode (fun _ => rfl) (fun _ => rfl)) D P F (by rw [etext, erelocs, hsites]; exact hLea)
+      cs certified_certifiedMode cutSwitch_certifiedMode (fun _ => rfl) (fun _ => rfl)) D P F (by rw [etext, erelocs, hsites]; exact hLea)
     noSite paramsFit csrRows (fun e => e.limitLo)
     (ahead_instX86 cs hv agrees hatoms loads bifTable)
 

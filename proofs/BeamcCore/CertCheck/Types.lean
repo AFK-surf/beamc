@@ -96,183 +96,6 @@ structure certcheck.St where
   live_ctx_g : alloc.vec.Vec Std.U32
   live_ctx_f : alloc.vec.Vec Std.U32
 
-/-- [beamc_core::opt_verify::cut::PathEnd]
-    Source: 'crates/beamc-core/src/opt_verify/cut.rs'
-    Visibility: public -/
-@[discriminant isize]
-inductive opt_verify.cut.PathEnd where
-| Block : Std.U32 → opt_verify.cut.PathEnd
-| SelfTail : opt_verify.cut.PathEnd
-| Exit : opt_verify.cut.PathEnd
-| Infeasible : opt_verify.cut.PathEnd
-
-/-- [beamc_core::opt_verify::cut::PathCert]
-    Source: 'crates/beamc-core/src/opt_verify/cut.rs'
-    Visibility: public -/
-structure opt_verify.cut.PathCert where
-  g_blocks : alloc.vec.Vec Std.U32
-  g_arms : alloc.vec.Vec Std.U32
-  f_blocks : alloc.vec.Vec Std.U32
-  f_arms : alloc.vec.Vec Std.U32
-  «end» : opt_verify.cut.PathEnd
-
-/-- [beamc_core::opt_verify::cut::ValExpr]
-    Source: 'crates/beamc-core/src/opt_verify/cut.rs'
-    Visibility: public -/
-@[discriminant isize]
-inductive opt_verify.cut.ValExpr where
-| Val : Std.U32 → opt_verify.cut.ValExpr
-| UnboxI64 : Std.U32 → opt_verify.cut.ValExpr
-| BoxI64 : Std.U32 → opt_verify.cut.ValExpr
-| UnboxF64 : Std.U32 → opt_verify.cut.ValExpr
-| BoxF64 : Std.U32 → opt_verify.cut.ValExpr
-| Const : Std.U32 → opt_verify.cut.ValExpr
-| TupleField : Std.U32 → Std.U32 → opt_verify.cut.ValExpr
-| Pure : Std.U32 → opt_verify.cut.ValExpr
-| MatchCtx : Std.U32 → opt_verify.cut.ValExpr
-
-/-- [beamc_core::opt_verify::cut::CutInv]
-    Source: 'crates/beamc-core/src/opt_verify/cut.rs'
-    Visibility: public -/
-structure opt_verify.cut.CutInv where
-  eqs : alloc.vec.Vec (Std.U32 × opt_verify.cut.ValExpr)
-  facts : alloc.vec.Vec (Std.U32 × BeamcCore.Opt.witness.ValFact)
-
-/-- [beamc_core::opt_verify::cut::Leaf]
-    Source: 'crates/beamc-core/src/opt_verify/cut.rs'
-    Visibility: public -/
-@[discriminant isize]
-inductive opt_verify.cut.Leaf where
-| FVal : Std.U32 → opt_verify.cut.Leaf
-| Node : Std.U32 → opt_verify.cut.Leaf
-| Int : Std.I64 → opt_verify.cut.Leaf
-| Absent : opt_verify.cut.Leaf
-
-/-- [beamc_core::opt_verify::cut::PureNode]
-    Source: 'crates/beamc-core/src/opt_verify/cut.rs'
-    Visibility: public -/
-structure opt_verify.cut.PureNode where
-  op : Std.U16
-  a : opt_verify.cut.Leaf
-  b : opt_verify.cut.Leaf
-
-/-- [beamc_core::opt_verify::cut::CutCert]
-    Source: 'crates/beamc-core/src/opt_verify/cut.rs'
-    Visibility: public -/
-structure opt_verify.cut.CutCert where
-  cuts : alloc.vec.Vec (Std.U32 × Std.U32)
-  paths : alloc.vec.Vec opt_verify.cut.PathCert
-  inv : alloc.vec.Vec opt_verify.cut.CutInv
-  pure : alloc.vec.Vec opt_verify.cut.PureNode
-
-/-- [beamc_core::certfmt::WordPremise]
-    Source: 'crates/beamc-core/src/certfmt.rs'
-    Visibility: public -/
-@[discriminant isize]
-inductive certfmt.WordPremise where
-| Fact : Std.U32 → certfmt.WordPremise
-| TgtLit : Std.U32 → Bool → certfmt.WordPremise
-| Decided : Std.U32 → certfmt.WordPremise
-
-/-- [beamc_core::certfmt::LitKind]
-    Source: 'crates/beamc-core/src/certfmt.rs'
-    Visibility: public -/
-@[discriminant isize]
-inductive certfmt.LitKind where
-| Fails : certfmt.LitKind
-| Cond : certfmt.LitKind
-| Switch : Std.U32 → certfmt.LitKind
-
-/-- [beamc_core::certfmt::Decision]
-    Source: 'crates/beamc-core/src/certfmt.rs'
-    Visibility: public -/
-@[discriminant isize]
-inductive certfmt.Decision where
-| Const : certfmt.Decision
-| FromTgt : Std.U32 → certfmt.LitKind → Bool → Bool → certfmt.Decision
-| Owed : Std.U32 → Std.U32 → certfmt.Decision
-| FromFact : Std.U32 → certfmt.Decision
-| FromContract : Std.U32 → certfmt.Decision
-| Resume : certfmt.Decision
-| FromPath : certfmt.Decision
-| FromTgtWord :
-  Std.U32 →
-  Std.U16 →
-  Std.U32 →
-  Std.U32 →
-  certfmt.Decision
-
-/-- [beamc_core::certfmt::PathExt]
-    Source: 'crates/beamc-core/src/certfmt.rs'
-    Visibility: public -/
-structure certfmt.PathExt where
-  pairs : alloc.vec.Vec (Std.U32 × Std.U32)
-  decisions : alloc.vec.Vec certfmt.Decision
-  tgt_decisions : alloc.vec.Vec (Std.U32 × certfmt.Decision)
-  infeasible_fact : Std.U32
-  word_premises : alloc.vec.Vec certfmt.WordPremise
-
-/-- [beamc_core::certfmt::Claim]
-    Source: 'crates/beamc-core/src/certfmt.rs'
-    Visibility: public -/
-@[discriminant isize]
-inductive certfmt.Claim where
-| IsCtx : Std.U32 → certfmt.Claim
-
-/-- [beamc_core::certfmt::BoolMeaning]
-    Source: 'crates/beamc-core/src/certfmt.rs'
-    Visibility: public -/
-@[discriminant isize]
-inductive certfmt.BoolMeaning where
-| Expr : opt_verify.cut.ValExpr → certfmt.BoolMeaning
-
-/-- [beamc_core::certfmt::MachCarry]
-    Source: 'crates/beamc-core/src/certfmt.rs'
-    Visibility: public -/
-structure certfmt.MachCarry where
-  frame_live : Bool
-  flags : Option (Std.U8 × certfmt.BoolMeaning)
-  reds_owed : Bool
-  must_yield : Bool
-
-/-- [beamc_core::certfmt::LocMeaning]
-    Source: 'crates/beamc-core/src/certfmt.rs'
-    Visibility: public -/
-@[discriminant isize]
-inductive certfmt.LocMeaning where
-| Val : Std.U8 → opt_verify.cut.ValExpr → certfmt.LocMeaning
-| EntryWord : Std.U32 → certfmt.LocMeaning
-
-/-- [beamc_core::certfmt::MachLoc]
-    Source: 'crates/beamc-core/src/certfmt.rs'
-    Visibility: public -/
-@[discriminant isize]
-inductive certfmt.MachLoc where
-| Reg : Std.U32 → certfmt.MachLoc
-| Slot : Std.I32 → certfmt.MachLoc
-| CtxWord : Std.U32 → certfmt.MachLoc
-
-/-- [beamc_core::certfmt::ContractExt]
-    Source: 'crates/beamc-core/src/certfmt.rs'
-    Visibility: public -/
-structure certfmt.ContractExt where
-  copies : alloc.vec.Vec (Std.U32 × Std.U32)
-  claims : alloc.vec.Vec certfmt.Claim
-  pending : alloc.vec.Vec (Std.U32 × Std.U32)
-  avail : alloc.vec.Vec Std.U32
-  live : alloc.vec.Vec Std.U32
-  mach : certfmt.MachCarry
-  mach_locs : alloc.vec.Vec (certfmt.MachLoc × certfmt.LocMeaning)
-
-/-- [beamc_core::certfmt::Cert]
-    Source: 'crates/beamc-core/src/certfmt.rs'
-    Visibility: public -/
-structure certfmt.Cert where
-  cut : opt_verify.cut.CutCert
-  contracts : alloc.vec.Vec certfmt.ContractExt
-  paths : alloc.vec.Vec certfmt.PathExt
-  cut_rank : alloc.vec.Vec Std.U32
-
 /-- [beamc_core::opt_verify::cut::Edges]
     Source: 'crates/beamc-core/src/opt_verify/cut.rs' -/
 structure opt_verify.cut.Edges where
@@ -382,6 +205,7 @@ inductive opt_verify.seg.StepKind where
   Std.U32 →
   alloc.vec.Vec Std.U64 →
   alloc.vec.Vec Std.U32 →
+  alloc.vec.Vec opt_verify.seg.Loc →
   opt_verify.seg.StepKind
 | Gc :
   Std.U32 →
@@ -414,7 +238,7 @@ structure opt_verify.seg.Segment where
     Source: 'crates/beamc-core/src/certcheck_mach.rs'
     Visibility: public -/
 structure certcheck_mach.path_check.Abi where
-  arg_locs : alloc.vec.Vec certfmt.MachLoc
+  arg_locs : alloc.vec.Vec BeamcCore.Opt.certfmt.MachLoc
   names : alloc.vec.Vec String
   heap_reg : Std.U32
   stack_lo : Std.I64
@@ -490,32 +314,6 @@ inductive certcheck_mach.path_check.RowOut where
 | Left : Std.U32 → alloc.vec.Vec Std.U32 → certcheck_mach.path_check.RowOut
 | Bad : Std.U8 → certcheck_mach.path_check.RowOut
 
-/-- [beamc_core::mach_verify::segprod::SegOut]
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
-    Visibility: public -/
-structure mach_verify.segprod.SegOut where
-  cut_labels : alloc.vec.Vec Std.U32
-  segs : alloc.vec.Vec opt_verify.seg.Segment
-  exc_branches : alloc.vec.Vec (alloc.vec.Vec Std.U32)
-
-/-- [beamc_core::mach_verify::segprod::Task]
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
-structure mach_verify.segprod.Task where
-  pos : Std.Usize
-  sp : Std.I64
-  start : Std.Usize
-  on_path : alloc.vec.Vec Std.U32
-  fix_step : Std.U32
-  fix_then : Bool
-
-/-- [beamc_core::mach_verify::segprod::Stub]
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
-structure mach_verify.segprod.Stub where
-  sp : Std.U32
-  regs : alloc.vec.Vec Std.U32
-  back : Std.U32
-  alloc_words : Option Std.U64
-
 /-- [beamc_core::mach_verify::segprod::Regs]
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 structure mach_verify.segprod.Regs where
@@ -542,16 +340,13 @@ structure mach_verify.segprod.Prod where
   resolved : Option (Std.U32 × Std.U32 × Std.U32)
   exc_branches : alloc.vec.Vec Std.U32
 
-/-- [beamc_core::mach_verify::segprod::Op]
+/-- [beamc_core::mach_verify::segprod::Stub]
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
-@[discriminant isize]
-inductive mach_verify.segprod.Op where
-| Step :
-  opt_verify.seg.StepKind →
-  alloc.vec.Vec opt_verify.seg.Write →
-  mach_verify.segprod.Op
-| Goto : Std.Usize → mach_verify.segprod.Op
-| Done : mach_verify.segprod.Op
+structure mach_verify.segprod.Stub where
+  sp : Std.U32
+  regs : alloc.vec.Vec Std.U32
+  back : Std.U32
+  alloc_words : Option Std.U64
 
 /-- [beamc_core::mach_verify::segprod::StubScan]
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
@@ -568,5 +363,34 @@ structure mach_verify.segprod.StubScan where
   back : Std.U32
   saves : alloc.vec.Vec (Std.U32 × Std.I32)
   loads : alloc.vec.Vec (Std.U32 × Std.I32)
+
+/-- [beamc_core::mach_verify::segprod::Op]
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+@[discriminant isize]
+inductive mach_verify.segprod.Op where
+| Step :
+  opt_verify.seg.StepKind →
+  alloc.vec.Vec opt_verify.seg.Write →
+  mach_verify.segprod.Op
+| Goto : Std.Usize → mach_verify.segprod.Op
+| Done : mach_verify.segprod.Op
+
+/-- [beamc_core::mach_verify::segprod::Task]
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+structure mach_verify.segprod.Task where
+  pos : Std.Usize
+  sp : Std.I64
+  start : Std.Usize
+  on_path : alloc.vec.Vec Std.U32
+  fix_step : Std.U32
+  fix_then : Bool
+
+/-- [beamc_core::mach_verify::segprod::SegOut]
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
+    Visibility: public -/
+structure mach_verify.segprod.SegOut where
+  cut_labels : alloc.vec.Vec Std.U32
+  segs : alloc.vec.Vec opt_verify.seg.Segment
+  exc_branches : alloc.vec.Vec (alloc.vec.Vec Std.U32)
 
 end BeamcCore.CertCheck
