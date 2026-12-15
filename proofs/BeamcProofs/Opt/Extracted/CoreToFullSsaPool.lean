@@ -51,30 +51,28 @@ theorem literalNode_some (records : List ssa.SsaRecordDef) {values : Array (Opti
   | Cons head tail =>
     obtain ⟨h, hh⟩ := Option.isSome_iff_exists.mp (child_some all ok.1)
     obtain ⟨t, ht⟩ := Option.isSome_iff_exists.mp (child_some all ok.2)
-    exact ⟨_, by simp [literalNode, hh, ht]⟩
+    simp [literalNode, hh, ht]
   | Map keys values' =>
     obtain ⟨lengths, keysBelow, valuesBelow⟩ := ok
     dsimp only [literalNode]
-    rw [if_neg (by simp [lengths])]
+    rw [ite_cond_eq_false _ _ (by simp [lengths])]
     refine bind_mapM_some _ FullVal.map (fun kv mem => ?_)
     obtain ⟨a, b⟩ := kv
     obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp (child_some all (keysBelow _ (List.of_mem_zip mem).1))
     obtain ⟨y, hy⟩ := Option.isSome_iff_exists.mp (child_some all (valuesBelow _ (List.of_mem_zip mem).2))
     simp [hx, hy]
   | Binary bytes size =>
-    have fits : 0 + size.val ≤
-        (BitSlice.ofBytes (bytes.val.map fun byte => UInt8.ofNat byte.val)).bits.length := by
-      simp only [BitSlice.length_ofBytes, List.length_map]
+    have fits : size.val ≤ 8 * bytes.val.length := by
       have : size.val ≤ bytes.val.length * 8 := ok
       omega
-    exact ⟨_, by simp [literalNode, BitSlice.extract, fits]⟩
+    simp [literalNode, BitSlice.extract, fits]
   | NativeRecord _ _ _ _ _ => exact absurd ok (by simp [PoolNodeOk])
-  | Small n => exact ⟨_, by simp [literalNode]⟩
-  | BigInt negative bytes => exact ⟨_, by simp [literalNode]⟩
-  | Atom id => exact ⟨_, by simp [literalNode]⟩
-  | Nil => exact ⟨_, by simp [literalNode]⟩
-  | FloatBits bits => exact ⟨_, by simp [literalNode]⟩
-  | ExternalFun m n arity => exact ⟨_, by simp [literalNode]⟩
+  | Small n => simp [literalNode]
+  | BigInt negative bytes => simp [literalNode]
+  | Atom id => simp [literalNode]
+  | Nil => simp [literalNode]
+  | FloatBits bits => simp [literalNode]
+  | ExternalFun m n arity => simp [literalNode]
 
 private theorem fold_values (records : List ssa.SsaRecordDef) :
     ∀ (nodes : List ssa.LitNode) (values : Array (Option FullVal)), AllValues values →
@@ -84,11 +82,13 @@ private theorem fold_values (records : List ssa.SsaRecordDef) :
   | node :: rest, values, all, ok => by
     simp only [List.foldl_cons]
     apply fold_values records rest
-    · obtain ⟨v, hv⟩ := literalNode_some records all (by simpa using ok 0 (by simp))
+    · have ok0 : PoolNodeOk node values.size := by simpa using ok 0 (by simp)
+      obtain ⟨v, hv⟩ := literalNode_some records all ok0
       intro j hj
       rw [Array.size_push] at hj
       rcases Nat.lt_or_ge j values.size with lt | ge
       · obtain ⟨w, hw⟩ := all j lt
+        rw [Array.getElem?_eq_getElem lt] at hw
         exact ⟨w, by rw [Array.getElem?_push_lt lt]; exact hw⟩
       · have : j = values.size := by omega
         subst this

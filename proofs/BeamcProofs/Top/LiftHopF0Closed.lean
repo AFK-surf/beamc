@@ -27,6 +27,7 @@ import BeamcProofs.Top.LiftHopF0Reference
 import BeamcProofs.Top.LiftHopReads
 import BeamcProofs.Top.LiftF0Import
 import BeamcProofs.Top.NarrowFacts
+import BeamcProofs.Top.NarrowLiterals
 import BeamcProofs.Top.ExportOrigin
 import BeamcProofs.Top.LiftCalleeEntry
 import BeamcProofs.Top.LiftLocalEntry
@@ -168,7 +169,7 @@ theorem liftHop_f0_closed
     (LiftF0Sites.stopsF0_of_placed placedInputs f0PlacedOrLabel) neverBlocksF0
   obtain ⟨std, accepted⟩ := referenceF0 core real f0Functions
     (directTailsLinked_of_real real narrow) (directCallsLinked_of_real real narrow) constTyped
-    (NarrowFacts.literalsLinked_of_narrow narrow)
+    (NarrowLiterals.literalsLinked_of_narrow narrow)
   have linked := LiftSsaExt.program_reference accepted
   have full := Opt.Extracted.CoreToFullSsa.programExt_of_program accepted
   exact liftHop_f0 coverage runtime real allowed noApply tailBif codeFits atoms linked
