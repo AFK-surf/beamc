@@ -114,8 +114,8 @@ theorem machSim_narrow_live_glc {abi : Abi} {prog : Prog} {cert : Cert}
       SafepointCallAt prog g k)
     {s0 : MachEv.State W} {f : Nat} (init : Init Arch.x86 abi prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
-    (boot : BootOk Arch.x86 abi prog s0 fc process args)
-    (one : runtime.OneProcess)
+    (boot : BootOk Arch.x86 abi prog runtime s0 fc process args)
+    (one : runtime.ArrivalsOk prog.f0Adm)
     (safe : SafeFrom (FullSsa.step runtime code)
       (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
     ∃ hop : RankedSimulationRel

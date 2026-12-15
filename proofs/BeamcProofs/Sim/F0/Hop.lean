@@ -50,7 +50,7 @@ variable {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {bootS
 /-- **Every boundary finishes.** -/
 theorem boundary_flight {tails : Prop}
     (ok : HopOkT tails W arch abi prog cert p code thunkOf unpack exportOf)
-    (one : runtime.OneProcess)
+    (one : runtime.ArrivalsOk prog.f0Adm)
     (hHalt : ∀ m, Halts arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m → stop m)
     (hTrace : ∀ se : MachEv.State W, stop se ∨ ∃ st, abi.traceRepr (heapView arch prog se)
       (ctxWord abi se .excTrace) se.proc.excTrace st)
@@ -116,7 +116,7 @@ theorem boundary_flight {tails : Prop}
 /-- **The entry template finishes**, from the boot state to the first row's boundary. -/
 theorem init_flight {tails : Prop}
     (ok : HopOkT tails W arch abi prog cert p code thunkOf unpack exportOf)
-    (one : runtime.OneProcess)
+    (one : runtime.ArrivalsOk prog.f0Adm)
     (hHalt : ∀ m, Halts arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m → stop m)
     (hTrace : ∀ se : MachEv.State W, stop se ∨ ∃ st, abi.traceRepr (heapView arch prog se)
       (ctxWord abi se .excTrace) se.proc.excTrace st)
@@ -125,7 +125,7 @@ theorem init_flight {tails : Prop}
       ∃ m', FrameEnterPost arch (prog.saved arch u.func) fr.val u.m m')
     {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
-    (boot : BootOk arch abi prog s0 fc process args)
+    (boot : BootOk arch abi prog runtime s0 fc process args)
     (safe : SafeFrom (FullSsa.step runtime code)
       (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
     ∃ r, HopFlight arch abi prog cert (s0.m.regs arch.spReg) thunkOf unpack exportOf runtime code
@@ -134,7 +134,7 @@ theorem init_flight {tails : Prop}
   let t0 : FullMachine.State W := State.initial ⟨fc.modAtom, fc.base⟩ process args
   obtain ⟨ops, moves, hops, entry⟩ := ok.entries s0.func fc hfc
   -- From `PreFrame`: the frame step and the body to the first boundary.
-  have body : ∀ u : MachEv.State W, PreFrame arch abi prog s0 u →
+  have body : ∀ u : MachEv.State W, PreFrame arch abi prog runtime s0 u →
       EntryBodyOk arch abi prog s0.func fc ops moves u.m.pc →
       ∃ b, HopFlight arch abi prog cert (s0.m.regs arch.spReg) thunkOf unpack exportOf runtime
         code stop (5, b) u t0 [] := by
@@ -148,8 +148,8 @@ theorem init_flight {tails : Prop}
           code stop (4, b) { u with m := m', entered := ent } t0 [] := by
       intro m' ent enter
       obtain ⟨sb, run, rel⟩ := entry_body (tbl := tbl) (runtime := runtime) ok.archOk ok.abiOk ok.hv
-        ok.pok ok.fits pre hfcU bokU process args boot.count boot.argsRepr boot.typed boot.world
-        boot.mailbox enter
+        ok.pok ok.fits pre hfcU bokU process args boot.count boot.argsRepr boot.typed boot.ahead
+        enter
       obtain ⟨b, h⟩ := boundary_flight ok one hHalt hTrace hEnter (s := sb) (t := t0)
         (bootSp := s0.m.regs arch.spReg) ⟨rel, rfl, safe⟩
       exact MFlight.ofRun (fun h => (h rfl).elim) run rfl h
@@ -194,7 +194,7 @@ theorem init_flight {tails : Prop}
 /-- **The hop's template simulation**, for any choice of permitted stops. -/
 theorem f0Template {tails : Prop}
     (ok : HopOkT tails W arch abi prog cert p code thunkOf unpack exportOf)
-    (bootSp : BitVec 64) (runtime : Runtime W) (one : runtime.OneProcess)
+    (bootSp : BitVec 64) (runtime : Runtime W) (one : runtime.ArrivalsOk prog.f0Adm)
     (stop : MachEv.State W → Prop)
     (hHalt : ∀ m, Halts arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m → stop m)
     (hTrace : ∀ se : MachEv.State W, stop se ∨ ∃ st, abi.traceRepr (heapView arch prog se)
@@ -222,7 +222,7 @@ theorem f0Template {tails : Prop}
 /-- The hop, for any choice of permitted stops. -/
 noncomputable def f0Sim {tails : Prop}
     (ok : HopOkT tails W arch abi prog cert p code thunkOf unpack exportOf)
-    (bootSp : BitVec 64) (runtime : Runtime W) (one : runtime.OneProcess)
+    (bootSp : BitVec 64) (runtime : Runtime W) (one : runtime.ArrivalsOk prog.f0Adm)
     (stop : MachEv.State W → Prop)
     (hHalt : ∀ m, Halts arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m → stop m)
     (hTrace : ∀ se : MachEv.State W, stop se ∨ ∃ st, abi.traceRepr (heapView arch prog se)
@@ -265,8 +265,8 @@ theorem f0_hopT {tails : Prop}
     (enters : FrameEnterTotal arch prog)
     {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
-    (boot : BootOk arch abi prog s0 fc process args)
-    (one : runtime.OneProcess)
+    (boot : BootOk arch abi prog runtime s0 fc process args)
+    (one : runtime.ArrivalsOk prog.f0Adm)
     (safe : SafeFrom (FullSsa.step runtime code)
       (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
     ∃ hop : RankedSimulationRel
@@ -290,8 +290,8 @@ theorem f0_hopT_wk {tails : Prop}
     (enters : FrameEnterTotal arch prog)
     {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
-    (boot : BootOk arch abi prog s0 fc process args)
-    (one : runtime.OneProcess)
+    (boot : BootOk arch abi prog runtime s0 fc process args)
+    (one : runtime.ArrivalsOk prog.f0Adm)
     (safe : SafeFrom (FullSsa.step runtime code)
       (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
     ∃ hop : RankedSimulationRel
@@ -315,8 +315,8 @@ theorem f0_hop (ok : HopOk W arch abi prog cert p code thunkOf unpack exportOf)
     (enters : FrameEnterTotal arch prog)
     {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
-    (boot : BootOk arch abi prog s0 fc process args)
-    (one : runtime.OneProcess)
+    (boot : BootOk arch abi prog runtime s0 fc process args)
+    (one : runtime.ArrivalsOk prog.f0Adm)
     (safe : SafeFrom (FullSsa.step runtime code)
       (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
     ∃ hop : RankedSimulationRel
@@ -342,8 +342,8 @@ theorem f0_simulates {T : Type} {edge : T → Trace → T → Prop} {ends : T �
     {t₀ : T} {s0 : MachEv.State W} (startOuter : outer.related t₀ s0 [])
     {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
-    (boot : BootOk arch abi prog s0 fc process args)
-    (one : runtime.OneProcess)
+    (boot : BootOk arch abi prog runtime s0 fc process args)
+    (one : runtime.ArrivalsOk prog.f0Adm)
     (safe : SafeFrom (FullSsa.step runtime code)
       (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
     ∃ sim : RankedSimulationRel edge ends (stepEdge (resumeStep (FullSsa.step runtime code)))
@@ -374,8 +374,8 @@ theorem f0_hop_liveT {tails : Prop}
     (enters : FrameEnterTotal arch prog)
     {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
-    (boot : BootOk arch abi prog s0 fc process args)
-    (one : runtime.OneProcess)
+    (boot : BootOk arch abi prog runtime s0 fc process args)
+    (one : runtime.ArrivalsOk prog.f0Adm)
     (safe : SafeFrom (FullSsa.step runtime code)
       (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
     ∃ hop : RankedSimulationRel
@@ -417,8 +417,8 @@ theorem f0_hop_live_wkT {tails : Prop}
     (enters : FrameEnterTotal arch prog)
     {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
-    (boot : BootOk arch abi prog s0 fc process args)
-    (one : runtime.OneProcess)
+    (boot : BootOk arch abi prog runtime s0 fc process args)
+    (one : runtime.ArrivalsOk prog.f0Adm)
     (safe : SafeFrom (FullSsa.step runtime code)
       (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
     ∃ hop : RankedSimulationRel
@@ -514,8 +514,8 @@ theorem f0_hop_live (ok : HopOk W arch abi prog cert p code thunkOf unpack expor
     (enters : FrameEnterTotal arch prog)
     {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
-    (boot : BootOk arch abi prog s0 fc process args)
-    (one : runtime.OneProcess)
+    (boot : BootOk arch abi prog runtime s0 fc process args)
+    (one : runtime.ArrivalsOk prog.f0Adm)
     (safe : SafeFrom (FullSsa.step runtime code)
       (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
     ∃ hop : RankedSimulationRel
@@ -585,8 +585,8 @@ theorem f0_progress {T : Type} {edge : T → Trace → T → Prop} {ends : T →
     {t₀ : T} {s0 : MachEv.State W} (startOuter : outer.related t₀ s0 [])
     {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
-    (boot : BootOk arch abi prog s0 fc process args)
-    (one : runtime.OneProcess)
+    (boot : BootOk arch abi prog runtime s0 fc process args)
+    (one : runtime.ArrivalsOk prog.f0Adm)
     (safe : SafeFrom (FullSsa.step runtime code)
       (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
     ∀ trace t, EventPath edge t₀ trace t →

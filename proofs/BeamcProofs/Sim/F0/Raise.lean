@@ -38,6 +38,7 @@ open BeamcProofs.Opt.Extracted.CoreToFullSsa (operand)
 open MachEv MachRel
 
 variable {W : Type}
+variable {runtime : Runtime W}
 
 /-- The source step of a lowered `Raise` at the top level: the uncaught exit. -/
 theorem step_raise (runtime : Runtime W) (code : Program) (t : FullMachine.State W)
@@ -96,11 +97,11 @@ to the `Raise` call, where `CallSiteOk` holds; after every step the `Raise` row 
 a returned `THE_NON_VALUE` with no pending exit, the class word of `cls` and a reason word
 representing `x`, and ends with `⟨cls, x, st⟩` for every trace `st` the recorded trace words
 denote. -/
-theorem raise_top (runtime : Runtime W) (one : runtime.OneProcess) (code : Program)
+theorem raise_top (runtime : Runtime W) (one : runtime.ArrivalsOk prog.f0Adm) (code : Program)
     {thunkOf : Nat → Option ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
     (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside) (pok : ProgOk prog)
-    (fits : prog.FrameFits arch) (rel : MachRel arch abi prog cert bootSp s t)
+    (fits : prog.FrameFits arch) (rel : MachRel arch abi prog cert runtime bootSp s t)
     (parity : prog.frameSize s.func = 0 ∨ (prog.frameSize s.func + arch.raPush) % 16 = 0)
     (hfc : cert.funcs s.func = some fc) (top : s.frames = [])
     {cls : ExcClass} {reasonId : ssa.ValId}
@@ -156,7 +157,7 @@ theorem raise_top (runtime : Runtime W) (one : runtime.OneProcess) (code : Progr
   refine ⟨sc, run1, callee, siteOk, chainHereF_of_rel rel top keep1 untouched1, ?_⟩
   intro tr sr sat
   obtain ⟨quiet, w₁, holds, -, -⟩ :=
-    osBody_quiet (fun _ _ _ _ _ h => Runtime.Fetches.of_oneProcess one h) rfl (show RowSat arch abi prog runtime tbl.signals
+    osBody_quiet (fun _ _ _ _ _ h => Runtime.Fetches.exit_none one.noExit h) rfl (show RowSat arch abi prog runtime tbl.signals
       (osBodyRow false false [.excClass, .excReason, .excTrace] (fun _ => 0) .raise) sc tr sr
       from sat)
   obtain ⟨htr, -, hret', hexc⟩ := holds

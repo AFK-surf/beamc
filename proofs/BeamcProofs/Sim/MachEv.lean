@@ -1095,6 +1095,19 @@ def abiTable (arch : Arch) (thunkOf : Nat → Option ThunkKind)
     | .rt .RecvWait => { osBodyRow true true [] (fun _ => 0) .recvWait with resumes := .poll }
     | _ => unmodeledRow
 
+/-- The BIF requests a program's rows admit (`F0Builtin` by the linked atom names): the
+admission set `FETCH-LOCAL` is stated over (R2b-a's `fetch_local` column). -/
+def Prog.f0Adm (prog : Prog) : Nat → Nat → Nat → Prop :=
+  fun m f a => F0Builtin (prog.atomName m) (prog.atomName f) a
+
+/-- The admission set by a linked atom table (the headline's: the loader's names). -/
+def linkF0Adm (names : List String) : Nat → Nat → Nat → Prop :=
+  fun m f a => F0Builtin (names.getD m "") (names.getD f "") a
+
+theorem Prog.f0Adm_eq_link {prog : Prog} {names : List String}
+    (h : ∀ n, prog.atomName n = names.getD n "") : prog.f0Adm = linkF0Adm names := by
+  funext m f a; simp only [Prog.f0Adm, linkF0Adm, h]
+
 /-- The frame-size premise every function satisfies (`mach_verify` checks it): a nonzero frame
 holds all saved CSR slots (and the AArch64 LR slot), fits in 31 bits and keeps SP 16-aligned. -/
 def Prog.FrameFits (arch : Arch) (prog : Prog) : Prop :=

@@ -165,7 +165,7 @@ theorem machSim_live_glc {W : Type} {st : Stages} {img obj : Image} {literals : 
     ∀ cert, Checked W i.arch i.abi i.prog cert (lowOf st) lowered i.thunkOf i.unpack i.exportOf →
     ∀ (s0 : MachEv.State W) f fc (process : Process W) args,
       Init i.arch i.abi i.prog f s0 → cert.funcs s0.func = some fc →
-      BootOk i.arch i.abi i.prog s0 fc process args → runtime.OneProcess →
+      BootOk i.arch i.abi i.prog runtime s0 fc process args → runtime.ArrivalsOk i.prog.f0Adm →
       SafeFrom (FullSsa.step runtime lowered) (State.initial ⟨fc.modAtom, fc.base⟩ process args) →
       ∃ hop : RankedSimulationRel
           (MachEvStep i.arch i.abi i.prog (i.tbl W) runtime)

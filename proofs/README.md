@@ -146,7 +146,7 @@ only.
 **Premises that stay in the statement** (proved means: under exactly these, for every input):
 - `FixedModel prod .LinuxX86_64`: the driver is the certified orchestration (`--certified`), as loaded (META-DRIVER).
 - `prod.driver raw target witness = some obj`: the statement speaks only of inputs the driver accepts.
-- `model.LoadsImage obj …`, eight clauses about the runtime / loader (each a TCB / META row or an OPEN premise): `coherent` (TCB-ORACLE), `interned` (META-RT), `booting` (META-LOAD: G1 entry state, boot frame, `entered_args`), `marks` (META-RT), `loads` (META-LOAD: the object's atom table), `bifTable` (R-RT-BIFTABLE), `thunkReturn` (THUNK-RETURN, META-RT), and **`oneProcess` (`F0-ONE-PROCESS`, FALSE for hello: no signal ever reaches the process; reservation 6)**.
+- `model.LoadsImage obj …`, eight clauses about the runtime / loader (each a TCB / META row or an OPEN premise): `coherent` (TCB-ORACLE), `interned` (META-RT), `booting` (META-LOAD: G1 entry state, boot frame, `entered_args`), `marks` (META-RT), `loads` (META-LOAD: the object's atom table), `bifTable` (R-RT-BIFTABLE), `thunkReturn` (THUNK-RETURN, META-RT), and **`arrivals` (SIGNAL-FETCH-COMMUTE message half: `NO-EXIT-SIGNAL`, FALSE for hello, and `FETCH-LOCAL`; reservation 6)**.
 - `SafeFrom (sourceStep …) start` (inside `EndToEndRefines`): the refinement is promised only for source entries from which the reference semantics never gets stuck. Where the source BEAM program has no defined behaviour (the reference step is stuck: e.g. an operation outside the modelled fragment, or a case the reference semantics leaves undefined), the statement says nothing about that call (CONCLUSION_ANTECEDENTS; non-emptiness: `F0Safe.f0Module_safeFrom`).
 - linux-x86_64 only (AArch64: by refusal, item 3).
 - only programs the narrow certified build accepts (item 2); a hello with literal tables is refused today.
@@ -204,20 +204,20 @@ Reservations, each with its row:
    `on_load/0` steps from the table `ERL_INIT_ON_LOADS` (`beamc_core::abi_names`, shared by the driver
    and beamrt), for the modules it links: that this table is OTP 29's `erl_init` order is trusted,
    not checked.
-   **F0-ONE-PROCESS (named premise of the statement; FALSE for hello).** Until it is closed, the
-   theorem is vacuous for any program in whose run a message or an exit signal reaches the process
-   (in practice: a second process that sends to it or is linked / monitored by it, or a runtime
-   system process that signals it). The premise `Runtime.OneProcess`
-   says every `Runtime.fetch` (R-RT-FETCH, beamrt's `fetch_signals`) delivers nothing: the runtime
-   never delivers a message or an exit to any process, in any world (under it a self-send, a timer
-   message or an I/O reply is lost too). hello88 runs
-   47 processes; over its run `fetch_signals` delivered messages 285 times (313 messages) and an
-   exit 12 times, and 54 exit signals were handled (SF, 12-15; non-inlined calls only, so lower
-   bounds). The F0 witnesses' real runs do satisfy it: f0 / ok0 / tail0 (plain builds on main
-   `d0c0dfa9`, same `libbeamrt.a`) each run 2 processes and 5 `fetch_signals` calls taking 0
-   messages and 0 exits (SF, 12-15). The assumption was implicit before (the runtime table's `signals` admitted no arrival
-   by definition) and is explicit now; it closes with SIGNAL-FETCH-COMMUTE (F2 step 5 and the
-   source-side arrival clauses, Front C), OPEN `F0-ONE-PROCESS`. Today's certified fragment has no message send or receive
+   **Signal arrival (SIGNAL-FETCH-COMMUTE, message half since F2 step 5; `LoadsImage.arrivals`).**
+   Messages may reach the process: the machine fetches them (R-RT-FETCH) at rows the source has
+   no counterpart for (Yield), so `MachRel.ahead` lets the machine be fetches ahead of the source
+   (its world after the fetches, its mailbox the source's messages and then the pending ones). Two
+   named premises remain: **`NO-EXIT-SIGNAL`** (no fetch ever delivers an exit; **FALSE for hello**:
+   hello88 handled 54 exit signals, 12 of which set a pending exit, SF 12-15) and **`FETCH-LOCAL`**
+   (each admitted BIF answers the same whether or not this process's inbound queue was drained
+   first; a per-row clause, R2b-a's `fetch_local` column, true for the five admitted builtins and
+   false for e.g. `process_info(self(), messages)`, which is not admitted). Until the exit half
+   (ENV-END v4, Front C, 12-17) replaces `NO-EXIT-SIGNAL`, the theorem is vacuous for any program in
+   whose run an exit signal reaches the process. (Before F2 step 4 the stronger one-process
+   assumption was written into the runtime table's definition; step 4 made it the named premise
+   `F0-ONE-PROCESS`, step 5 weakens it to these two.) The F0 witnesses' real runs satisfy both:
+   f0 / ok0 / tail0 take 0 messages and 0 exits over 5 `fetch_signals` calls (SF, 12-15). Today's certified fragment has no message send or receive
    and no dynamic call (apply, behaviour callbacks, a fun call to an export, `spawn(Fun)`): the
    build refuses such programs. **Dynamic calls are on the critical path, not a lasting
    reservation:** 538 of the 935 functions hello runs are entered through a dynamic MFA (SF's

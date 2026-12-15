@@ -41,7 +41,8 @@ theorem bv_ofNat_toNat (a : BitVec 64) : BitVec.ofNat 64 a.toNat = a :=
 `s0`: SP, the arguments, the return address, `ctx` and the process part as at boot (the
 representations may only grow, `stack_limit` may only decrease), and the frame fits above
 `stackLo`. -/
-structure PreCheck (arch : Arch) (abi : Abi) (prog : Prog) (s0 u : MachEv.State W) : Prop where
+structure PreCheck (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
+    (s0 u : MachEv.State W) : Prop where
   func : u.func = s0.func
   frames : u.frames = []
   running : u.outcome = .running
@@ -54,8 +55,12 @@ structure PreCheck (arch : Arch) (abi : Abi) (prog : Prog) (s0 u : MachEv.State 
   args : ∀ r ∈ arch.cArgs, u.m.regs r = s0.m.regs r
   ra : raOf arch u.m = prog.entryRet
   repr : ∀ w v, FullRepr (heapView arch prog s0) w v → FullRepr (heapView arch prog u) w v
-  world : u.proc.world = s0.proc.world
-  mailbox : u.proc.mailbox = s0.proc.mailbox
+  /-- Signals may arrive at the entry template's runtime call (`GrowStack`): the world moved by
+  fetches of `pending` and the mailbox kept the boot words and gained theirs (no exit). -/
+  arrived : ∃ pending, runtime.Fetches s0.proc.pid s0.proc.world pending none u.proc.world ∧
+    u.proc.mailbox.take s0.proc.mailbox.length = s0.proc.mailbox ∧
+    ArgsRepr (heapView arch prog u) (u.proc.mailbox.drop s0.proc.mailbox.length) (pending.map (·.2))
+  pid : u.proc.pid = s0.proc.pid
   pending : u.proc.pendingExit = none
   sep : Separated arch abi u
   aligned : ((u.m.regs arch.spReg).toNat + arch.raPush) % 16 = 0
@@ -66,8 +71,9 @@ structure PreCheck (arch : Arch) (abi : Abi) (prog : Prog) (s0 u : MachEv.State 
   bigLo : 2 ^ 31 + 64 ≤ u.stackLo.toNat
 
 /-- `PreCheck` and the frame fits above `stackLo`. -/
-structure PreFrame (arch : Arch) (abi : Abi) (prog : Prog) (s0 u : MachEv.State W) : Prop
-    extends PreCheck arch abi prog s0 u where
+structure PreFrame (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
+    (s0 u : MachEv.State W) : Prop
+    extends PreCheck arch abi prog runtime s0 u where
   /-- The frame and a call's return address (`raPush`, R-RT-STACK-LIMIT) fit above `stackLo`. -/
   fits : u.stackLo.toNat + prog.frameSize u.func + arch.raPush ≤ (u.m.regs arch.spReg).toNat
 

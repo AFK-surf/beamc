@@ -1593,7 +1593,7 @@ theorem loadsImage_live :
     loads := rfl
     bifTable := linkF0_bifTable
     thunkReturn := thunkReturn_live
-    oneProcess := fun _ _ => rfl }
+    arrivals := Runtime.OneProcess.arrivalsOk (fun _ _ => rfl) }
 
 /-- The joint witness and its three non-degenerate runtime transitions, in one statement. -/
 theorem loadsImage_live_nondegenerate :

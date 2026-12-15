@@ -103,14 +103,12 @@ structure _root_.BeamcProofs.Top.NativeModel.LoadsImage {St World : Type} (model
   object describes. On x86-64 `thunkRet` must be `ThunkReturnAllX86`; the AArch64 half's `True`
   holds only under TARGET-X86-ONLY and must be replaced when that refusal is lifted. -/
   thunkReturn : thunkRet
-  /-- **`F0-ONE-PROCESS`** (named premise; FALSE for hello, whose run has 47 processes): the runtime
-  never delivers a message or an exit to any process, every `Runtime.fetch` (R-RT-FETCH) delivers
-  nothing (under it a self-send, a timer message or an I/O reply is lost too). Until it closes
-  (SIGNAL-FETCH-COMMUTE, OPEN `F0-ONE-PROCESS`), the headline is vacuous for any program in whose
-  run a message or an exit signal reaches the process (a second process that sends to it or is
-  linked / monitored by it, or a runtime system process that signals it). It was
-  written into `MachEv.abiTable.signals` before F2 step 4. -/
-  oneProcess : model.runtime.OneProcess
+  /-- **SIGNAL-FETCH-COMMUTE, message half** (named premise; replaces `F0-ONE-PROCESS`): no exit
+  signal ever arrives (`NO-EXIT-SIGNAL`; FALSE for hello, 12 exits, until the exit half, ENV-END),
+  and every admitted BIF (`F0Builtin` by the loaded names) answers the same whether or not this
+  process's inbound queue was drained first (`FETCH-LOCAL`, R2b-a's `fetch_local` column).
+  Messages may arrive: the machine may fetch ahead of the source (`MachRel.ahead`). -/
+  arrivals : model.runtime.ArrivalsOk (BeamcProofs.Sim.MachEv.linkF0Adm model.link.names)
 
 /-- `bifTable`'s one-way half over the link's own names (`OtpBifTableN`), the shape its consumers
 take (`env.otpBifTableN`). -/

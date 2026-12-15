@@ -499,7 +499,7 @@ theorem step_pendingExit {thunkOf : Nat → Option ThunkKind}
     {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {s : MachEv.State W} {tr : Trace}
     {s' : MachEv.State W}
-    (one : runtime.OneProcess)
+    (one : runtime.ArrivalsOk prog.f0Adm)
     (e : MachEvStep arch abi prog (abiTable arch thunkOf unpack exportOf) runtime s tr s') :
     s'.proc.pendingExit = s.proc.pendingExit := by
   cases e with
@@ -507,7 +507,7 @@ theorem step_pendingExit {thunkOf : Nat → Option ThunkKind}
     obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, -, -, ⟨-, hpf⟩, -⟩ := sat
     rcases hpf with h | ⟨w, msgs, e, w', hs, -⟩
     · exact h
-    · cases (Runtime.Fetches.of_oneProcess one hs).2.1
+    · cases (Runtime.Fetches.exit_none one.noExit hs)
   | _ => rfl
 
 /-- A row post-state of the concrete table keeps the pending exit. -/
@@ -515,20 +515,20 @@ theorem rowSat_pendingExit {thunkOf : Nat → Option ThunkKind}
     {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {row : AbiRow} {s : MachEv.State W}
     {tr : Trace} {s' : MachEv.State W}
-    (one : runtime.OneProcess)
+    (one : runtime.ArrivalsOk prog.f0Adm)
     (sat : RowSat arch abi prog runtime (abiTable (W := W) arch thunkOf unpack exportOf).signals
       row s tr s') :
     s'.proc.pendingExit = s.proc.pendingExit := by
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, -, -, ⟨-, hpf⟩, -⟩ := sat
   rcases hpf with h | ⟨w, msgs, e, w', hs, -⟩
   · exact h
-  · cases (Runtime.Fetches.of_oneProcess one hs).2.1
+  · cases (Runtime.Fetches.exit_none one.noExit hs)
 
 theorem Run.pendingExit {thunkOf : Nat → Option ThunkKind}
     {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {s : MachEv.State W} {tr : Trace}
     {s' : MachEv.State W}
-    (one : runtime.OneProcess)
+    (one : runtime.ArrivalsOk prog.f0Adm)
     (run : Run arch abi prog (abiTable arch thunkOf unpack exportOf) runtime s tr s') :
     s'.proc.pendingExit = s.proc.pendingExit := by
   induction run with

@@ -31,6 +31,7 @@ open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents)
 open MachEv MachRel
 
 variable {W : Type}
+variable {runtime : Runtime W}
 
 /-- The step of a lowered `RedsCheck` row: the next row, the same frame and process up to the
 reduction counter, no language-level events. -/
@@ -83,7 +84,7 @@ variable {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {bootSp : BitVec 
 locations) produced. -/
 theorem reds_next {runtime : Runtime W} (code : Program)
     (archOk : ArchOk arch) (abiOk : AbiOk abi) (fits : prog.FrameFits arch)
-    (rel : MachRel arch abi prog cert bootSp s t) (hfc : cert.funcs s.func = some fc)
+    (rel : MachRel arch abi prog cert runtime bootSp s t) (hfc : cert.funcs s.func = some fc)
     (top : s.frames = []) {cost : Nat}
     (row : (code.blocks t.frame.point.modAtom)[t.frame.point.pc]? =
       some (.control (.checkReductions cost)))
@@ -101,7 +102,7 @@ theorem reds_next {runtime : Runtime W} (code : Program)
     (op' : fc.opAt (t.frame.point.pc + 1) = some m'.pc) :
     ∃ tr t', FullSsa.step runtime code t = .next tr t' ∧ eraseRuntimeEvents tr = [] ∧
       t'.frame.point = { t.frame.point with pc := t.frame.point.pc + 1 } ∧
-      MachRel arch abi prog cert bootSp { s with m := m' } t' := by
+      MachRel arch abi prog cert runtime bootSp { s with m := m' } t' := by
   obtain ⟨tr, t', step, htr, hpoint, hregs, hhand, hcaught, hstack, hworld, hmail⟩ :=
     step_reds runtime code t row
   obtain ⟨fc', hfc', -, -, -, vals, typed⟩ := rel.here
@@ -135,7 +136,7 @@ theorem reds_next {runtime : Runtime W} (code : Program)
 /-- **`reds_check`, elided.** -/
 theorem reds_elided (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
     (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside) (pok : ProgOk prog)
-    (fits : prog.FrameFits arch) (rel : MachRel arch abi prog cert bootSp s t)
+    (fits : prog.FrameFits arch) (rel : MachRel arch abi prog cert runtime bootSp s t)
     (hfc : cert.funcs s.func = some fc) (top : s.frames = []) {cost : Nat}
     (row : (code.blocks t.frame.point.modAtom)[t.frame.point.pc]? =
       some (.control (.checkReductions cost)))
@@ -146,7 +147,7 @@ theorem reds_elided (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
         (fun _ => False)) :
     ∃ tr t', FullSsa.step runtime code t = .next tr t' ∧ eraseRuntimeEvents tr = [] ∧
       t'.frame.point = { t.frame.point with pc := t.frame.point.pc + 1 } ∧
-      ∃ s', Run arch abi prog tbl runtime s [] s' ∧ MachRel arch abi prog cert bootSp s' t' := by
+      ∃ s', Run arch abi prog tbl runtime s [] s' ∧ MachRel arch abi prog cert runtime bootSp s' t' := by
   obtain ⟨fc', hfc', -, hop, -, -, -⟩ := rel.here
   have efc : fc' = fc := Option.some.inj (hfc'.symm.trans hfc)
   subst fc'
@@ -177,7 +178,7 @@ row's boundary, where `MachRel` holds, or takes it to the cold label (`RedsCold`
 fragment is `RedsCold.lean`). -/
 theorem reds_full (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
     (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside) (pok : ProgOk prog)
-    (fits : prog.FrameFits arch) (rel : MachRel arch abi prog cert bootSp s t)
+    (fits : prog.FrameFits arch) (rel : MachRel arch abi prog cert runtime bootSp s t)
     (hfc : cert.funcs s.func = some fc) (top : s.frames = []) {cost : Nat}
     (row : (code.blocks t.frame.point.modAtom)[t.frame.point.pc]? =
       some (.control (.checkReductions cost)))
@@ -193,7 +194,7 @@ theorem reds_full (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
         (fun r => r = reds.val)) :
     ∃ tr t', FullSsa.step runtime code t = .next tr t' ∧ eraseRuntimeEvents tr = [] ∧
       t'.frame.point = { t.frame.point with pc := t.frame.point.pc + 1 } ∧
-      ((∃ s', Run arch abi prog tbl runtime s [] s' ∧ MachRel arch abi prog cert bootSp s' t') ∨
+      ((∃ s', Run arch abi prog tbl runtime s [] s' ∧ MachRel arch abi prog cert runtime bootSp s' t') ∨
        (∃ mc, Run arch abi prog tbl runtime s [] { s with m := mc } ∧ mc.pc = kc ∧
           RedsCold arch abi prog s moves reds.val mc)) := by
   obtain ⟨hreds, notPinned, hsub, hjcc, hcold, hback, hnext, locs⟩ := full

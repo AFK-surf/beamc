@@ -76,8 +76,9 @@ def MachSimAtBoot (i : MachEvInst) (guard : MachEv.State World → Prop) (st : S
     (runtime : Runtime World) (lowered : FullSsa.Program) : Prop :=
   ∀ call (process : Process World) s0, MachBoot i st call process s0 → ∀ point,
     call.entry lowered = some point →
-    -- F0-ONE-PROCESS (named premise, FALSE for hello): no signal reaches the process
-    runtime.OneProcess →
+    -- SIGNAL-FETCH-COMMUTE, message half (named premise): no exit signal arrives, and the
+    -- admitted BIFs commute with early fetches (FETCH-LOCAL)
+    runtime.ArrivalsOk i.prog.f0Adm →
     SafeFrom (FullSsa.step runtime lowered) (State.initial point process call.args) →
     ∃ hop : RankedSimulationRel (MachEvStep i.arch i.abi i.prog (i.tbl World) runtime)
         (Ends i.arch i.abi i.prog (i.tbl World))
@@ -118,7 +119,7 @@ theorem backendSim_of_hops (i : MachEvInst) {guard : MachEv.State World → Prop
       SafeFrom (FullSsa.step model.runtime lowered) (State.initial point process call.args) →
       ∃ s0, outer.related native s0 [] ∧ MachBoot i st call process s0)
     (local_ : FirstLocal outer) (mach : MachSimAtBoot i guard st model.runtime lowered)
-    (one : model.runtime.OneProcess) :
+    (one : model.runtime.ArrivalsOk i.prog.f0Adm) :
     BackendSim isa reds model obj lowered := by
   let outerS : RankedSimulationRel (stripEdge (NativeEdge isa reds model obj))
       (stripEnds (EventFinal model.abi))
@@ -224,13 +225,15 @@ theorem compose_x86_narrow {prod : Production} {raw : List (Slice Std.U8)}
     (mach : ∀ i : MachEvInst, InstanceOf .LinuxX86_64 st img i → i.prog.entryRet = bootRet →
       ProgOfImage i.arch obj literals bootRet i.prog (i.tbl World) →
       MachSimAtBoot i (guardOf i) st model.runtime parts.lowered)
-    -- F0-ONE-PROCESS (named premise, FALSE for hello)
-    (one : model.runtime.OneProcess) :
+    -- SIGNAL-FETCH-COMMUTE, message half (named premise; `LoadsImage.arrivals`)
+    (arr : model.runtime.ArrivalsOk (BeamcProofs.Sim.MachEv.linkF0Adm model.link.names))
+    (loads : model.link.names = obj.atoms) :
     BackendSim (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj parts.lowered := by
   obtain ⟨i, inst, ret, progOf, outer, boot, local_⟩ := native env.booting env.marks
   exact backendSim_of_hops i outer
     (fun call process native booted point entry safe =>
       boot call process native booted parts.lowered point parts.lowLinks entry safe)
-    local_ (mach i inst ret progOf) one
+    local_ (mach i inst ret progOf)
+    (by rw [BeamcProofs.Sim.MachEv.Prog.f0Adm_eq_link (names := model.link.names) (fun n => by rw [loads]; exact progOf.atomName n)]; exact arr)
 
 end BeamcProofs.Top.ComposeX86

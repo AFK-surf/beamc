@@ -28,6 +28,7 @@ namespace BeamcProofs.Sim.F0
 open beamc_core BeamcProofs.Spec BeamcProofs.Sim BeamcProofs.Sim.MachEv
 
 variable {W : Type}
+variable {runtime : Runtime W}
 
 /-- SP is at the frame link `E`: the frame is set up (`SP + frameSize = E`), or SP is at `E`. At a
 runtime call other than `grow`, the frame is set up. -/
@@ -284,7 +285,7 @@ holds `entryRet` (`ras` at depth 0), and SP is the body SP (entered) or the boot
 frame, `MachRel.entered`). -/
 theorem chainAt_of_machRel {abi : Abi} {prog : Prog} {cert : MachRel.Cert} {tbl : AbiTable W}
     {bootSp : BitVec 64} {s : MachEv.State W} {t : FullMachine.State W}
-    (rel : MachRel Arch.x86 abi prog cert bootSp s t) (frames : s.frames = [])
+    (rel : MachRel Arch.x86 abi prog cert runtime bootSp s t) (frames : s.frames = [])
     (fits : prog.frameSize s.func ≤ bootSp.toNat) :
     ChainAt Arch.x86 prog tbl s := by
   have entry : MachRel.entrySpAt s bootSp 0 = bootSp := by simp [MachRel.entrySpAt, frames]

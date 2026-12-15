@@ -179,6 +179,74 @@ theorem Runtime.Fetches.of_oneProcess {runtime : Runtime World} (one : runtime.O
     obtain ⟨rfl, rfl, rfl⟩ := ih
     exact ⟨rfl, rfl, rfl⟩
 
+/-- **`NO-EXIT-SIGNAL`** (the message half of SIGNAL-FETCH-COMMUTE, F2 step 5; replaces
+`F0-ONE-PROCESS` for messages): no fetch ever delivers an exit. Messages may arrive. The exit half
+(ENV-END v4) removes it. -/
+def Runtime.NoExitSignal (runtime : Runtime World) : Prop :=
+  ∀ w pid, (runtime.fetch w pid).1.exit = none
+
+theorem Runtime.OneProcess.noExitSignal {runtime : Runtime World} (one : runtime.OneProcess) :
+    runtime.NoExitSignal := fun w pid => by rw [one]
+
+theorem Runtime.Fetches.exit_none {runtime : Runtime World} (no : runtime.NoExitSignal)
+    {pid : EntityId} {w w' : World} {msgs : List (Bool × FullVal)} {exit : Option FullVal}
+    (h : runtime.Fetches pid w msgs exit w') : exit = none := by
+  induction h with
+  | done => rfl
+  | @fetch w w₁ w' f msgs exit hf _ ih =>
+    have e := no w pid
+    rw [hf] at e
+    simp only at e
+    rw [e, ih]; rfl
+
+theorem Runtime.Fetches.trans {runtime : Runtime World} {pid : EntityId} {w₀ w₁ w₂ : World}
+    {m₁ m₂ : List (Bool × FullVal)}
+    (h₁ : runtime.Fetches pid w₀ m₁ none w₁) (h₂ : runtime.Fetches pid w₁ m₂ none w₂) :
+    runtime.Fetches pid w₀ (m₁ ++ m₂) none w₂ := by
+  generalize hx : (none : Option FullVal) = x at h₁
+  induction h₁ with
+  | done => simpa using h₂
+  | @fetch w w₁' w' f msgs exit hf rest ih =>
+    have hfe : f.exit = none := by
+      cases he : f.exit with
+      | none => rfl
+      | some e => rw [he] at hx; cases hx
+    have hex : exit = none := by
+      rw [hfe] at hx; simpa using hx.symm
+    subst hex
+    have := Runtime.Fetches.fetch (runtime := runtime) (pid := pid) hf (ih h₂ rfl)
+    simpa [hfe, List.append_assoc] using this
+
+/-- **`FETCH-LOCAL`** (SIGNAL-FETCH-COMMUTE, message half; per admitted row: R2b-a's `fetch_local`
+column): a BIF request of an admitted MFA answers the same, with the same trace, whether or not
+process `pid`'s inbound queue was drained before it, and draining afterwards catches up. The
+machine fetches at rows the source does not (Yield), so the two sides call the BIF on worlds a
+drain apart. False for BIFs that read their own queue (`process_info(self(), messages)`,
+`process_request.rs:371`), which are outside the admission set. -/
+def Runtime.FetchLocal (runtime : Runtime World) (admitted : Nat → Nat → Nat → Prop) : Prop :=
+  ∀ pid w w' msgs callerMod modAtom funAtom args,
+    admitted modAtom funAtom args.length →
+    runtime.Fetches pid w msgs none w' →
+    let r := runtime.bifStep w callerMod modAtom funAtom args
+    let r' := runtime.bifStep w' callerMod modAtom funAtom args
+    r'.1 = r.1 ∧ r'.2.2 = r.2.2 ∧ runtime.Fetches pid r.2.1 msgs none r'.2.1
+
+/-- The message half of SIGNAL-FETCH-COMMUTE for the admitted requests `admitted`: no exit signal
+arrives (`NO-EXIT-SIGNAL`, until the exit half), and the admitted BIFs commute with early fetches
+(`FETCH-LOCAL`). -/
+structure Runtime.ArrivalsOk (runtime : Runtime World) (admitted : Nat → Nat → Nat → Prop) : Prop where
+  noExit : runtime.NoExitSignal
+  fetchLocal : runtime.FetchLocal admitted
+
+/-- `F0-ONE-PROCESS` gives both, for any admission set. -/
+theorem Runtime.OneProcess.arrivalsOk {runtime : Runtime World} (one : runtime.OneProcess)
+    {admitted : Nat → Nat → Nat → Prop} : runtime.ArrivalsOk admitted where
+  noExit := one.noExitSignal
+  fetchLocal := by
+    intro pid w w' msgs callerMod modAtom funAtom args _ h
+    obtain ⟨rfl, -, rfl⟩ := Runtime.Fetches.of_oneProcess one h
+    exact ⟨rfl, rfl, .done _⟩
+
 /-- A BIF call of a process: `bifStep` on its world. -/
 def Runtime.callBif (runtime : Runtime World) (process : Process World)
     (callerMod modAtom funAtom : Nat) (args : List FullVal) :
