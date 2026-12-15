@@ -58,29 +58,81 @@ def restrictEnv (E : WEnv) (n : Nat) : WEnv :=
   { E with valNode := fun i => if i < n then E.valNode i else none,
            live := fun i => E.live i ∧ i < n }
 
-theorem KidsIn.grow (g : SrcGrowW a a') (k : KidsIn a) : KidsIn a' := by
-  intro x w hx hv c hc
-  obtain ⟨-, hx'⟩ := g.word hx hv
-  exact Nat.lt_of_lt_of_le (k x w hx' hv c hc) g.len
+theorem none_ne {k : Std.U32} (h : k ≠ ssa_sym.sym.NONE) : k.val ≠ BeamcProofs.SsaSym.NONE := by
+  intro e; apply h; apply UScalar.eq_of_val_eq; rw [e]; exact BeamcProofs.SsaSym.Ext.none_val.symm
 
-theorem reaches_old (g : SrcGrowW a a') (k : KidsIn a) {r z : Nat} (hr : r < a.nodes.val.length)
+/-- The kids of a value node are its abstract operands. -/
+theorem kids_value {n : BeamcCore.Opt.ssa_sym.sym.Node} {k : Std.U32}
+    (hk : k ∈ BeamcProofs.CertCheck.EvalStable.kidsW (ofExtractedLeaf n))
+    (hv : isValueNode (ofExtractedLeaf n) = true) :
+    ∃ o a b, (BeamcProofs.SsaSym.Ext.absNode n = .op o a b ∨ BeamcProofs.SsaSym.Ext.absNode n = .fails o a b) ∧
+      (k.val = a ∨ k.val = b) := by
+  cases n
+  case Opaque k0 a0 b0 =>
+    exfalso
+    have : isValueNode (ofExtractedLeaf (.Opaque k0 a0 b0)) = false := by
+      simp only [ofExtractedLeaf, BeamcProofs.RouteB.Checker.MachInv.decodeLeaf]
+      split_ifs <;> rfl
+    rw [this] at hv; cases hv
+  all_goals simp_all [ofExtractedLeaf, BeamcProofs.RouteB.Checker.MachInv.decodeLeaf, ofExtracted,
+    BeamcProofs.CertCheck.EvalStable.kidsW, isValueNode, BeamcProofs.SsaSym.Ext.absNode]
+  all_goals first
+    | (rcases hk with rfl | rfl <;> split <;> simp_all)
+    | (rcases hk with rfl | rfl <;> simp_all)
+    | skip
+
+theorem KidsIn.grow (g : SrcGrowW a a') (wf : (absArena a').WF) (k : KidsIn a) : KidsIn a' := by
+  intro x w hx c hc hne
+  by_cases xl : x < a.nodes.val.length
+  · rw [g.old xl] at hx
+    exact k x w hx c hc hne
+  · simp only [wArena, List.getElem?_map, Option.map_eq_some_iff] at hx
+    obtain ⟨n, hn, rfl⟩ := hx
+    have hv := g.vals x n (by omega) hn
+    obtain ⟨o, a1, b1, ho, hk⟩ := kids_value hc hv
+    have hget : (absArena a')[x]? = some (BeamcProofs.SsaSym.Ext.absNode n) := by
+      simp [absArena, hn]
+    have cne := none_ne hne
+    rcases ho with ho | ho <;> rw [ho] at hget <;>
+    · obtain ⟨al, bl⟩ := wf x o a1 b1 (by first | exact .inl hget | exact .inr hget)
+      rcases hk with hk | hk <;> rw [hk]
+      · exact al
+      · rcases bl with bl | bl
+        · exact absurd (hk.trans bl) cne
+        · exact bl
+
+theorem reaches_old (g : SrcGrowW a a') (k : KidsIn a) (bd : a'.nodes.val.length ≤ BeamcProofs.SsaSym.NONE)
+    {r z : Nat} (hr : r < a.nodes.val.length)
     (h : BeamcProofs.CertCheck.Live.Reaches (wArena a') r z) :
-    z < a.nodes.val.length ∧ BeamcProofs.CertCheck.Live.Reaches (wArena a) r z := by
+    (z < a.nodes.val.length ∧ BeamcProofs.CertCheck.Live.Reaches (wArena a) r z) ∨ (wArena a')[z]? = none := by
   induction h with
-  | refl => exact ⟨hr, Relation.ReflTransGen.refl⟩
+  | refl => exact .inl ⟨hr, Relation.ReflTransGen.refl⟩
   | tail _ hk ih =>
-    obtain ⟨hb, rb⟩ := ih
     obtain ⟨w, hw, hv, kk, hkk, rfl⟩ := hk
-    obtain ⟨-, hw'⟩ := g.word hw hv
-    exact ⟨k _ w hw' hv kk hkk, Relation.ReflTransGen.tail rb ⟨w, hw', hv, kk, hkk, rfl⟩⟩
+    rcases ih with ⟨hb, rb⟩ | hnone
+    · rw [g.old hb] at hw
+      by_cases hn : kk = ssa_sym.sym.NONE
+      · right
+        subst hn
+        simp only [wArena, List.getElem?_map, Option.map_eq_none_iff]
+        apply List.getElem?_eq_none
+        have := BeamcProofs.SsaSym.Ext.none_val
+        simp only [BeamcProofs.SsaSym.W.u] at *
+        omega
+      · have lt := k _ w hw kk hkk hn
+        exact .inl ⟨by simp only [BeamcProofs.SsaSym.W.u]; omega,
+          Relation.ReflTransGen.tail rb ⟨w, hw, hv, kk, hkk, rfl⟩⟩
+    · rw [hnone] at hw; cases hw
 
-theorem LiveSub.grow (g : SrcGrowW a a') (k : KidsIn a) {E : WEnv} {r : Std.U32}
+theorem LiveSub.grow (g : SrcGrowW a a') (k : KidsIn a) (bd : a'.nodes.val.length ≤ BeamcProofs.SsaSym.NONE)
+    {E : WEnv} {r : Std.U32}
     (hr : r.val < a.nodes.val.length) (h : LiveSub E a r) :
     LiveSub (restrictEnv E a.nodes.val.length) a' r := by
   intro z hz hzv
-  obtain ⟨zl, rz⟩ := reaches_old g k hr hz
-  rw [g.old zl] at hzv
-  exact ⟨h z rz hzv, zl⟩
+  rcases reaches_old g k bd hr hz with ⟨zl, rz⟩ | hn
+  · rw [g.old zl] at hzv
+    exact ⟨h z rz hzv, zl⟩
+  · rw [hn] at hzv; cases hzv
 
 theorem PathVal.grow (g : SrcGrowW a a') {E : WEnv} {ρ : Nat → BitVec 64}
     (pv : PathVal (wArena a) E ρ) : PathVal (wArena a') (restrictEnv E a.nodes.val.length) ρ where
@@ -139,16 +191,17 @@ theorem ValSem.grow (g : SrcGrowW a a') {f : BeamcCore.Opt.ssa.SsaFunction}
   denoteTyped := dty
 
 /-- **The src half of `OkStep`**: a growth by value nodes keeps `Ok`, given the new arena's lanes. -/
-theorem Ok.grow (g : SrcGrowW a a') {f : BeamcCore.Opt.ssa.SsaFunction}
+theorem Ok.grow (g : SrcGrowW a a') (wf : (absArena a').WF)
+    (bd : a'.nodes.val.length ≤ BeamcProofs.SsaSym.NONE) {f : BeamcCore.Opt.ssa.SsaFunction}
     {V : BeamcProofs.SsaSym.Env} {q : certcheck_mach.path_check.P} (h : Ok f V a q)
     (typed : BeamcProofs.SsaSym.TypedOps f (absArena a'))
     (dty : ∀ i t v, BeamcProofs.SsaSym.laneOf f (absArena a') i = some t →
       BeamcProofs.SsaSym.denote (absArena a') V i = some v → BeamcProofs.SsaSym.valLane v = t) :
     Ok f V a' q := by
-  refine ⟨KidsIn.grow g h.1, fun step lit pol ep e => ?_⟩
+  refine ⟨KidsIn.grow g wf h.1, fun step lit pol ep e => ?_⟩
   obtain ⟨Ew, ρ, pv, hep, vs, lt, ll, l1, ls, litlt, lslt⟩ := h.2 step lit pol ep e
   refine ⟨restrictEnv Ew a.nodes.val.length, ρ, PathVal.grow g pv, hep, ValSem.grow g vs typed dty,
-    lt, fun p hp => LiveSub.grow g h.1 (lslt p hp) (ll p hp), l1, LiveSub.grow g h.1 litlt ls,
+    lt, fun p hp => LiveSub.grow g h.1 bd (lslt p hp) (ll p hp), l1, LiveSub.grow g h.1 bd litlt ls,
     Nat.lt_of_lt_of_le litlt g.len, fun p hp => Nat.lt_of_lt_of_le (lslt p hp) g.len⟩
 
 end BeamcProofs.RouteB.Cut.Word

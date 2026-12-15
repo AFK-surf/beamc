@@ -19,12 +19,11 @@ open Aeneas Aeneas.Std Result
 open BeamcCore.CertCheck
 open BeamcProofs.RouteB.Checker.MachInv (wArena PathVal)
 
-/-- Every machine child of a non-value node is an arena node (no dangling ids; P2/B3 12-15 05:04):
-nodes interned later are never reached from the nodes already there. -/
+/-- Every child of a node (machine or value side, `kidsW`) other than `NONE` is an earlier node
+(topological order; P2/B3 12-15 06:54): the walk only interns nodes over ids it already has. -/
 def KidsIn (a : BeamcCore.Opt.ssa_sym.sym.Arena) : Prop :=
   ∀ (x : Nat) (w : BeamcProofs.SsaSym.W.WNode), (wArena a)[x]? = some w →
-    BeamcProofs.SsaSym.W.isValueNode w = false →
-    ∀ k ∈ BeamcProofs.CertCheck.EvalStable.kidsW w, k.val < a.nodes.val.length
+    ∀ k ∈ BeamcProofs.CertCheck.EvalStable.kidsW w, k ≠ ssa_sym.sym.NONE → k.val < x
 
 def Ok (f : BeamcCore.Opt.ssa.SsaFunction) (V : BeamcProofs.SsaSym.Env)
     (a : BeamcCore.Opt.ssa_sym.sym.Arena) (q : certcheck_mach.path_check.P) : Prop :=
