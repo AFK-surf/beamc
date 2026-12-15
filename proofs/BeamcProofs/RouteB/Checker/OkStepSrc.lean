@@ -336,9 +336,16 @@ theorem ok_src_taken {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
     (justOk : ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps px d (node : Std.U32) (holds : Bool) w ar' w',
       certcheck_mach.path_check.justifies ar ps px d node holds w = ok (true, ar', w') →
       ar'.overflow = false → Ok f V ar ps → Ok f V ar' ps)
-    (ok : Ok f V ar ps) : Ok f V ar' ps' ∧ (absArena ar').WF := by
+    (ok : Ok f V ar ps)
+    -- U1 (a BIF call whose exception check decided it raised): rule 6's barrier pairing
+    -- (`pair_barrier_ok`, P1) and the exception check's decision keep `Ok`.
+    (u1 : ∀ blk ins s3 ar2, f.blocks.val[b.val]? = some blk → blk.instrs.val[k.val]? = some ins →
+      TakenExc f px ps w ins s3 ar2 ar' ps' w' t → Ok f V ar' ps' ∧ (absArena ar').WF) :
+    Ok f V ar' ps' ∧ (absArena ar').WF := by
   obtain ⟨blk, ins, uses, args, ar1, hb, hk, hu, hs, nov1, hn, -, s3, ar2, hq, nov2, tk, -⟩ :=
     src_row_taken row
+  rcases tk with tk | tk
+  case inr => exact u1 blk ins s3 ar2 hb hk tk
   obtain ⟨hk', vi, i1, d, ps1, hdefs, hnd, hj, nov', hx, rfl⟩ := tk
   have huses : uses.val = symOperands ins := cc_uses_eq hu
   obtain ⟨pre2, wfup⟩ := jframe _ _ _ _ _ _ _ _ _ hj nov' (by omega)

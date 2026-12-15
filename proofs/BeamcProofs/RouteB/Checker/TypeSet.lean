@@ -189,27 +189,26 @@ theorem ts_loop1 (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤ 
     · cases e
     · simp at hk
 
-open BeamcCore.LowerRt in
 theorem eq_some_true_u64 {a b : Option U64} {r : Bool}
-    (h : BeamcCore.LowerRt.core.option.Option.Insts.CoreCmpPartialEqOption.eq
+    (h : BeamcCore.CertCheck.core.option.Option.Insts.CoreCmpPartialEqOption.eq
       core.cmp.PartialEqU64 a b = ok r)
     (hr : r = true) : a = b := by
   subst hr
   cases a <;> cases b <;>
-    simp_all [BeamcCore.LowerRt.core.option.Option.Insts.CoreCmpPartialEqOption.eq,
+    simp_all [BeamcCore.CertCheck.core.option.Option.Insts.CoreCmpPartialEqOption.eq,
       core.cmp.PartialEqU64, read_discriminant, liftFun2] <;>
     first | decide | (revert h; decide) | skip
 
 theorem opt_ne_false_u64 {o : Option U64} {x : U64}
     (h : core.cmp.PartialEq.ne.trait_default
-      (core.option.Option.Insts.CoreCmpPartialEqOption core.cmp.PartialEqU64) o (some x) = ok false) :
+      (BeamcCore.CertCheck.core.option.Option.Insts.CoreCmpPartialEqOption core.cmp.PartialEqU64) o (some x) = ok false) :
     o = some x := by
   unfold core.cmp.PartialEq.ne.trait_default core.cmp.PartialEq.ne.default at h
   obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
   have hbt : b = true := by cases b <;> simp_all
   subst hbt
-  simp only [core.option.Option.Insts.CoreCmpPartialEqOption,
-    core.option.Option.Insts.CoreCmpPartialEqOption.eq] at hb
+  simp only [BeamcCore.CertCheck.core.option.Option.Insts.CoreCmpPartialEqOption,
+    BeamcCore.CertCheck.core.option.Option.Insts.CoreCmpPartialEqOption.eq] at hb
   exact eq_some_true_u64 hb rfl
 
 /-- A header-subtag node of `w`: `Load(w - 2) & 60`. -/
