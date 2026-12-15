@@ -97,6 +97,55 @@ theorem exc_edge_frame {state after : FnLift} {input : LiftInput} {index : Usize
 
 end BeamcProofs.Sim.BeamToSsa.LiftExcEdge
 
+namespace BeamcProofs.Sim.BeamToSsa.LiftSsaExt
+
+open Aeneas Aeneas.Std BeamcCore.Opt Spec FullMachine
+open BeamcProofs.Opt.Extracted
+open private primitiveBlock getInteger from BeamcProofs.Sim.BeamToSsa.LiftSsaExt
+
+/-- A `bs_match` binary read with an exception edge into a handler (G4-bsmatch, in a `try`) is a
+caught primitive. -/
+theorem bs_get_binary_caught {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
+    {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {edge : ssa.BlockId}
+    {row : ssa.SsaBlock} {handler : ExceptionTarget} {args dsts : alloc.vec.Vec ssa.ValId} {unit flags : U32}
+    (found : f.blocks.val[edge.val]? = some row) (empty : row.params.val = [])
+    (target : exceptionTarget f base edge = some handler) :
+    instr names f base entry (.Prim dsts (.BsGet .Binary unit flags) args (some edge)) link =
+      some (.caughtPrimitive (.reference (.bsGetBinary unit.val)) (args.val.map (CoreToFullSsa.operand entry))
+        (dsts.val.map (CoreToFullSsa.slot entry)) handler) := by
+  have next := continuation_some (base := base) found empty
+  simp [instr, callEdge, CoreToFullSsa.instr, CoreToFullSsa.prim, prim, primitiveWithOperands, next,
+    primitiveBlock, target]
+
+/-- A `bs_match` integer read with an exception edge into a handler is a caught primitive. -/
+theorem bs_get_integer_caught {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
+    {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {edge : ssa.BlockId}
+    {row : ssa.SsaBlock} {handler : ExceptionTarget} {args dsts : alloc.vec.Vec ssa.ValId} {unit flags : U32}
+    (found : f.blocks.val[edge.val]? = some row) (empty : row.params.val = [])
+    (target : exceptionTarget f base edge = some handler) :
+    instr names f base entry (.Prim dsts (.BsGet .Integer unit flags) args (some edge)) link =
+      some (.caughtPrimitive (.reference (.bsGetInteger unit.val (CoreToFullSsa.flagEndian flags)
+          (flags.val.testBit 2))) (args.val.map (CoreToFullSsa.operand entry))
+        (dsts.val.map (CoreToFullSsa.slot entry)) handler) := by
+  have next := continuation_some (base := base) found empty
+  simp [instr, callEdge, CoreToFullSsa.instr, CoreToFullSsa.prim, prim, primitiveWithOperands, getInteger, next,
+    primitiveBlock, target]
+
+/-- A `bs_match` integer skip with an exception edge into a handler is a caught primitive. -/
+theorem bs_skip_integer_caught {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
+    {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {edge : ssa.BlockId}
+    {row : ssa.SsaBlock} {handler : ExceptionTarget} {args : alloc.vec.Vec ssa.ValId} {unit flags : U32}
+    (found : f.blocks.val[edge.val]? = some row) (empty : row.params.val = [])
+    (target : exceptionTarget f base edge = some handler) :
+    instr names f base entry (.Prim (alloc.vec.Vec.new ssa.ValId) (.BsSkip .Integer unit flags) args (some edge))
+        link =
+      some (.caughtPrimitive (.bsSkipInteger unit.val) (args.val.map (CoreToFullSsa.operand entry)) [] handler) := by
+  have next := continuation_some (base := base) found empty
+  simp [instr, callEdge, CoreToFullSsa.instr, CoreToFullSsa.prim, prim, primitiveWithOperands, next,
+    primitiveBlock, target]
+
+end BeamcProofs.Sim.BeamToSsa.LiftSsaExt
+
 namespace BeamcProofs.Sim.BeamToSsa.LiftMixed
 
 open Aeneas Aeneas.Std beamc_core BeamcCore.Opt Result Spec FullMachine
@@ -202,5 +251,153 @@ theorem MatchPiecePlacement.fetch_edge_prim {core : ssa.SsaProgram} [ProgOf core
   refine ⟨new, body, denseNew, translated, ?_⟩
   rw [piece.targetPc]
   simpa only [Nat.add_assoc] using fetched
+
+open BeamcProofs.Top.LiftHopGeneric in
+/-- **A caught primitive at a piece that returns.** As `piece_values_step`, with the target row a
+caught primitive (`caught_values_step`): the edge is not taken. -/
+theorem caught_piece_values_step {World : Type} {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {core : ssa.SsaProgram} [ProgOf core] {program : LiftSsaExt.Program} {s t s' : State World} {tr : Trace}
+    {op : Prim} {src : List FullBeam.Src} {dsts : List Nat} {fail : Option Nat}
+    {ready : State World} {events : Trace} {top : LiftSsaExt.Primitive} {handler : LiftSsaExt.ExceptionTarget}
+    {operands : List FullSsa.Operand} {writes : List Nat}
+    {args results : List FullVal} {left right : Trace}
+    {beamProcess ssaProcess : Process World} {sourceRegs targetRegs : RegFile}
+    (sourceAt : source.fetch s.frame.point = some (.reference (.exec op src dsts fail)))
+    (sourceRead : src.mapM (FullBeam.Src.read s.frame.regs) = some args)
+    (sourceEval : op.eval runtime s.currentModule s.process args = .values results beamProcess left)
+    (sourceWrite : s.frame.regs.writeMany dsts results = some sourceRegs)
+    (setup : LiftBranchTrace.Prefix runtime program t ready events)
+    (targetAt : program.fetch ready.frame.point = some (.caughtPrimitive top operands writes handler))
+    (targetRead : operands.mapM (FullSsa.Operand.read ready.frame.regs) = some args)
+    (targetEval : top.eval runtime ready.currentModule ready.process args = .values results ssaProcess right)
+    (observe : eraseRuntimeEvents left = eraseRuntimeEvents right)
+    (processes : { beamProcess with reds := 0 } = { ssaProcess with reds := 0 })
+    (bound : FullSsa.bindResults ready.frame.regs writes results = some targetRegs)
+    (destination : FrameSite core (s.advance.withRegs sourceRegs).frame (ready.advance.withRegs targetRegs).frame ∨
+      PendingPieces core (s.advance.withRegs sourceRegs).frame (ready.advance.withRegs targetRegs).frame)
+    (saved : List.Forall₂ (SavedFramesAgree core program) s.stack t.stack)
+    (step : LiftGuard.sourceStep runtime source s = .next tr s') :
+    ∃ raw t', ObservedSteps core runtime source program s t tr raw s' t' ∧
+      LocalSpan source (LiftSsaExt.step runtime program) s s' t raw t' ∧ StatesAgree core program s' t' ∧
+      SpanWidth none (LiftSsaExt.step runtime program) t raw t' := by
+  have beamRun : LiftGuard.sourceStep runtime source s =
+      .next left { s.advance.withRegs sourceRegs with process := beamProcess } := by
+    rw [LiftGuard.source_fetch_reference runtime source s sourceAt]
+    simp only [FullBeam.exec, sourceRead, sourceEval, sourceWrite]
+  have ssaRun : LiftSsaExt.step runtime program ready =
+      .next right ({ ready with process := ssaProcess }.advance.withRegs targetRegs) :=
+    caught_values_step targetAt targetRead targetEval bound
+  obtain ⟨rfl, rfl⟩ := TracedStep.next_deterministic step beamRun
+  refine ⟨events ++ right, _, .ordinary
+    (by simpa only [List.append_nil] using Steps.next beamRun (.refl _))
+    (by simpa only [List.append_nil] using setup.steps.append (Steps.next ssaRun (.refl _)))
+    (by rw [eraseRuntimeEvents_append, setup.silent, List.nil_append]; exact observe),
+    .emitted (.before setup.steps setup.silent (.single ssaRun)),
+    ⟨destination.elim .inl (fun pieces => .inr (.inr (.inr pieces))), ?_, processes⟩, trivial⟩
+  change List.Forall₂ _ s.stack ready.stack
+  rw [setup.stack]
+  exact saved
+
+/-- **A caught result command at a piece** (`integer`, `binary` in a `try`). As `prim_step`, with
+the target row a caught primitive. -/
+theorem MatchPiecePlacement.caught_prim_step {World : Type} {runtime : Runtime World}
+    {source : LiftGuard.SourceProgram} {core : ssa.SsaProgram} [ProgOf core] {program : LiftSsaExt.Program}
+    {s t : State World} (piece : MatchPiecePlacement core s.frame t.frame) {stop : Usize}
+    (stopAt : piece.site.state.bend.val[piece.site.block.val]? = some stop)
+    (within : piece.site.bytecode < stop) {k' : Usize} {next : FnLift} {nextRow : ssa.SsaBlock}
+    (commandRun : FnLift.lift_bs_match_command piece.state piece.site.lifted.input piece.commands piece.cursor
+      piece.context piece.fail piece.site.bytecode = ok (.Ok k', next))
+    (active : next.cur = some piece.current)
+    (nextAt : next.blocks.val[piece.current.val]? = some nextRow)
+    (grows : piece.prefixRow.instrs.val <+: nextRow.instrs.val)
+    {ready : State World} {events : Trace} (setup : LiftBranchTrace.Prefix runtime program t ready events)
+    {op : Prim} {src : List FullBeam.Src} {d : Nat} {operands : List FullSsa.Operand} {slot : Nat}
+    {handler : LiftSsaExt.ExceptionTarget}
+    {args : List FullVal} {value : FullVal} {left right : Trace} {beamProcess ssaProcess : Process World}
+    (targetAt : program.fetch ready.frame.point = some (.caughtPrimitive (.reference op) operands [slot] handler))
+    (readyPc : ready.frame.point.pc + 1 =
+      t.frame.point.pc + (nextRow.instrs.val.length - piece.prefixRow.instrs.val.length))
+    (readyModule : ready.frame.point.modAtom = t.frame.point.modAtom)
+    (sourceAt : source.fetch s.frame.point = some (.reference (.exec op src [d] none)))
+    (sourceRead : src.mapM (FullBeam.Src.read s.frame.regs) = some args)
+    (sourceEval : op.eval runtime s.currentModule s.process args = .values [value] beamProcess left)
+    (targetRead : operands.mapM (FullSsa.Operand.read ready.frame.regs) = some args)
+    (targetEval : op.eval runtime ready.currentModule ready.process args = .values [value] ssaProcess right)
+    (observe : eraseRuntimeEvents left = eraseRuntimeEvents right)
+    (processes : { beamProcess with reds := 0 } = { ssaProcess with reds := 0 })
+    (saved : List.Forall₂ (SavedFramesAgree core program) s.stack t.stack)
+    (registers : LiftFrame.RegistersAgree next piece.site.entry.params.val (s.frame.regs.write d value)
+      (ready.frame.regs.write slot value))
+    (registerWidth : LiftFrame.RegistersSized next)
+    (handlers : FrameHandlersAgree piece.site.context next (s.advance.withRegs (s.frame.regs.write d value)).frame
+      (ready.advance.withRegs (ready.frame.regs.write slot value)).frame)
+    (snapshot : (s.frame.regs.write d value) 2048 =
+      (ready.frame.regs.write slot value) (CoreToFullSsa.slot piece.site.entry.params.val piece.context))
+    (lastPc : piece.site.context.offsets[piece.site.bytecode.val + 1]? = some (s.frame.point.pc + 1) ∨
+      k'.val < piece.commands.val.length) :
+    ∀ tr s', LiftGuard.sourceStep runtime source s = .next tr s' →
+      ∃ raw t', ObservedSteps core runtime source program s t tr raw s' t' ∧
+        LocalSpan source (LiftSsaExt.step runtime program) s s' t raw t' ∧ StatesAgree core program s' t' ∧
+        SpanWidth none (LiftSsaExt.step runtime program) t raw t' := by
+  intro tr s' step
+  have destination := piece.land stopAt within commandRun active nextAt grows
+    (s' := (s.advance.withRegs (s.frame.regs.write d value)).frame)
+    (t' := (ready.advance.withRegs (ready.frame.regs.write slot value)).frame)
+    (by simp [State.advance, State.atPc, State.withRegs])
+    (by simp [State.advance, State.atPc, State.withRegs, readyPc, readyModule])
+    registers registerWidth handlers snapshot lastPc
+  exact caught_piece_values_step sourceAt sourceRead sourceEval (by simp [RegFile.writeMany]) setup targetAt
+    targetRead targetEval observe processes (by simp [FullSsa.bindResults]) destination saved step
+
+/-- A binary read row with an exception edge into a handler lowers to the caught `bsGetBinary`. -/
+theorem get_binary_caught_lowered {core : ssa.SsaProgram} [ProgOf core] {program : LiftSsaExt.Program}
+    {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {dsts args : alloc.vec.Vec ssa.ValId}
+    {unit flags : U32} {edge : ssa.BlockId} {row : ssa.SsaBlock} {handler : LiftSsaExt.ExceptionTarget}
+    {body : LiftSsaExt.Block}
+    (found : f.blocks.val[edge.val]? = some row) (empty : row.params.val = [])
+    (target : LiftSsaExt.exceptionTarget f base edge = some handler)
+    (lowered : program.lowerInstr (.ofProgram core) f base entry (.Prim dsts (.BsGet .Binary unit flags) args (some edge))
+      (CoreToFullSsa.programLink core) = some body) :
+    body = .caughtPrimitive (.reference (.bsGetBinary unit.val)) (args.val.map (CoreToFullSsa.operand entry))
+      (dsts.val.map (CoreToFullSsa.slot entry)) handler := by
+  cases program with
+  | reference => cases lowered
+  | extended =>
+    rw [LiftSsaExt.Program.lowerInstr, LiftSsaExt.bs_get_binary_caught found empty target] at lowered
+    exact (Option.some.inj lowered).symm
+
+/-- An integer read row with an exception edge into a handler lowers to the caught `bsGetInteger`. -/
+theorem get_integer_caught_lowered {core : ssa.SsaProgram} [ProgOf core] {program : LiftSsaExt.Program}
+    {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {dsts args : alloc.vec.Vec ssa.ValId}
+    {unit flags : U32} {edge : ssa.BlockId} {row : ssa.SsaBlock} {handler : LiftSsaExt.ExceptionTarget}
+    {body : LiftSsaExt.Block}
+    (found : f.blocks.val[edge.val]? = some row) (empty : row.params.val = [])
+    (target : LiftSsaExt.exceptionTarget f base edge = some handler)
+    (lowered : program.lowerInstr (.ofProgram core) f base entry (.Prim dsts (.BsGet .Integer unit flags) args (some edge))
+      (CoreToFullSsa.programLink core) = some body) :
+    body = .caughtPrimitive (.reference (.bsGetInteger unit.val (CoreToFullSsa.flagEndian flags) (flags.val.testBit 2)))
+      (args.val.map (CoreToFullSsa.operand entry)) (dsts.val.map (CoreToFullSsa.slot entry)) handler := by
+  cases program with
+  | reference => cases lowered
+  | extended =>
+    rw [LiftSsaExt.Program.lowerInstr, LiftSsaExt.bs_get_integer_caught found empty target] at lowered
+    exact (Option.some.inj lowered).symm
+
+/-- An integer skip row with an exception edge into a handler lowers to the caught `bsSkipInteger`. -/
+theorem skip_integer_caught_lowered {core : ssa.SsaProgram} [ProgOf core] {program : LiftSsaExt.Program}
+    {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {args : alloc.vec.Vec ssa.ValId}
+    {unit flags : U32} {edge : ssa.BlockId} {row : ssa.SsaBlock} {handler : LiftSsaExt.ExceptionTarget}
+    {body : LiftSsaExt.Block}
+    (found : f.blocks.val[edge.val]? = some row) (empty : row.params.val = [])
+    (target : LiftSsaExt.exceptionTarget f base edge = some handler)
+    (lowered : program.lowerInstr (.ofProgram core) f base entry
+      (.Prim (alloc.vec.Vec.new ssa.ValId) (.BsSkip .Integer unit flags) args (some edge))
+      (CoreToFullSsa.programLink core) = some body) :
+    body = .caughtPrimitive (.bsSkipInteger unit.val) (args.val.map (CoreToFullSsa.operand entry)) [] handler := by
+  cases program with
+  | reference => cases lowered
+  | extended =>
+    rw [LiftSsaExt.Program.lowerInstr, LiftSsaExt.bs_skip_integer_caught found empty target] at lowered
+    exact (Option.some.inj lowered).symm
 
 end BeamcProofs.Sim.BeamToSsa.LiftMixed
