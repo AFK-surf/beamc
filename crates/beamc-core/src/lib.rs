@@ -756,15 +756,35 @@ mod certified_build_tests {
     fn tables_narrow_refuses_each_wide_table() {
         let m = f0_module();
         assert!(ssa::program::tables_narrow(&m));
-        // A native record.
+        // A native record declaration the front end resolves is accepted.
         let mut r = m.clone();
         r.records.push(beam::NativeRecordDef {
             name_atom: 0,
             exported: false,
-            field_atoms: alloc::vec![],
-            field_defaults: alloc::vec![],
+            field_atoms: alloc::vec![0],
+            field_defaults: alloc::vec![Some(beam::BeamArg::Nil)],
         });
-        assert!(!ssa::program::tables_narrow(&r));
+        assert!(ssa::program::tables_narrow(&r));
+        // Two declarations of one name.
+        let mut r2 = r.clone();
+        r2.records.push(r.records[0].clone());
+        assert!(!ssa::program::tables_narrow(&r2));
+        // A field named twice.
+        let mut r3 = r.clone();
+        r3.records[0].field_atoms = alloc::vec![0, 0];
+        r3.records[0].field_defaults = alloc::vec![None, None];
+        assert!(!ssa::program::tables_narrow(&r3));
+        // A default that is a literal.
+        let mut r4 = r.clone();
+        r4.records[0].field_defaults = alloc::vec![Some(beam::BeamArg::LiteralRef(0))];
+        assert!(!ssa::program::tables_narrow(&r4));
+        // A field past the atom table, and fields and defaults of different lengths.
+        let mut r5 = r.clone();
+        r5.records[0].field_atoms = alloc::vec![r.atoms.len() as u32];
+        assert!(!ssa::program::tables_narrow(&r5));
+        let mut r6 = r.clone();
+        r6.records[0].field_defaults = alloc::vec![];
+        assert!(!ssa::program::tables_narrow(&r6));
         // A lambda.
         let mut f = m.clone();
         f.funs.push(beam::FunEntry { fun_atom: 0, arity: 0, label: 1, index: 0, num_free: 0, old_uniq: 0 });

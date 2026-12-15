@@ -8,7 +8,7 @@ The per-module facts come from three places:
   (`Frontend.decode_module_operands`, `Top.Loader`);
 * the narrow check (`ssa::program::check_narrow`): every instruction is admitted (`LiftAdmit.Admitted`)
   (`first_wide_module`), and the module tables are `TablesNarrow`
-  (`first_untabled_module`: no lambda, no native record, the atom table starts with the module
+  (`first_untabled_module`: no lambda, native record declarations `record_narrow` accepts, the atom table starts with the module
   name and has no repeated text, imports name atoms of the table, every `call_ext_only` has its
   import's arity, every export names an atom and a defined label, no label is defined twice, no
   two modules share a name);
@@ -35,10 +35,31 @@ open BeamcProofs.Sim.BeamToSsa
 
 /-! ### The tables the narrow build accepts -/
 
+/-- A record field default the narrow build accepts (`default_narrow`): absent, an integer, `[]`
+or an atom of the table. -/
+def DefaultNarrow (atoms : Nat) : Option BeamArg → Prop
+  | none => True
+  | some (.Atom i) => i.val < atoms
+  | some (.LiteralInt _) => True
+  | some .Nil => True
+  | some _ => False
+
+/-- What `record_narrow` checks of declaration `r`. -/
+def RecordNarrow (m : BeamModule) (r : Nat) : Prop :=
+  ∃ (hr : r < m.records.val.length),
+    m.records.val[r].name_atom.val < m.atoms.val.length ∧
+    m.records.val[r].field_atoms.val.length = m.records.val[r].field_defaults.val.length ∧
+    (∀ q (hq : q < m.records.val.length), q ≠ r → m.records.val[q].name_atom ≠ m.records.val[r].name_atom) ∧
+    ∀ k (hk : k < m.records.val[r].field_atoms.val.length),
+      m.records.val[r].field_atoms.val[k].val < m.atoms.val.length ∧
+      (∀ l (hl : l < m.records.val[r].field_atoms.val.length), k < l →
+        m.records.val[r].field_atoms.val[l] ≠ m.records.val[r].field_atoms.val[k]) ∧
+      ∃ d, m.records.val[r].field_defaults.val[k]? = some d ∧ DefaultNarrow m.atoms.val.length d
+
 /-- What `tables_narrow` checks of a module (`crates/beamc-core/src/ssa/program.rs`). -/
 structure TablesNarrow (m : BeamModule) : Prop where
   funsEmpty : m.funs.val = []
-  recordsEmpty : m.records.val = []
+  records : ∀ j < m.records.val.length, RecordNarrow m j
   moduleAtom : m.atoms.val[0]? = some m.«name»
   imports : ∀ e ∈ m.imports.val, e.mod_atom.val < m.atoms.val.length ∧
     e.fun_atom.val < m.atoms.val.length
@@ -562,6 +583,304 @@ theorem tables_loop2_true {v : alloc.vec.Vec String} {v1 : alloc.vec.Vec ExportE
         have ge' : ¬ e.val < (alloc.vec.Vec.len v1).val := ge
         rw [nt_vlen] at ge'; omega
 
+/-! ### The native record declarations (`record_narrow`) -/
+
+theorem default_narrow_true {atoms : Usize} {d : Option BeamArg}
+    (h : BeamcCore.Lift.ssa.program.default_narrow atoms d = ok true) : DefaultNarrow atoms.val d := by
+  rcases d with _ | a
+  · trivial
+  · cases a
+    case Atom i =>
+      simp only [BeamcCore.Lift.ssa.program.default_narrow, lift, bind_ok] at h
+      have lt : UScalar.cast .Usize i < atoms := by simpa using Result.ok_injective h
+      have lt' : (UScalar.cast .Usize i).val < atoms.val := lt
+      rw [nt_cast_u32_usize] at lt'
+      exact lt'
+    all_goals first
+      | trivial
+      | (simp [BeamcCore.Lift.ssa.program.default_narrow] at h)
+
+/-- `field_unique`: no field after `k` repeats field `k`. -/
+theorem field_unique_true {fields : Slice U32} {k : Usize} {r : Bool}
+    (h : BeamcCore.Lift.ssa.program.field_unique fields k = ok r) :
+    r = true → ∀ l (hl : l < fields.val.length) (hk : k.val < fields.val.length), k.val < l →
+      fields.val[l] ≠ fields.val[k.val] := by
+  unfold BeamcCore.Lift.ssa.program.field_unique at h
+  obtain ⟨l0, hl0, h⟩ := (bind_eq_ok _ _ _).mp h
+  have l0v := add1_ok _ _ hl0
+  unfold BeamcCore.Lift.ssa.program.field_unique_loop at h
+  have done := post_loop (invariant := fun (st : Bool × Usize) => st.1 = true →
+      k.val < st.2.val ∧ ∀ l (hl : l < fields.val.length) (hk : k.val < fields.val.length), k.val < l →
+        l < st.2.val → fields.val[l] ≠ fields.val[k.val])
+    (property := fun r : Bool => r = true → ∀ l (hl : l < fields.val.length)
+      (hk : k.val < fields.val.length), k.val < l → fields.val[l] ≠ fields.val[k.val])
+    (by dsimp only; intro _; exact ⟨by omega, fun l _ _ lo hi => absurd hi (by omega)⟩) ?_ r h
+  · exact done
+  · rintro ⟨flag, c⟩ inv out stepped
+    dsimp only at inv ⊢
+    unfold BeamcCore.Lift.ssa.program.field_unique_loop.body at stepped
+    cases flag
+    · simp only [Bool.false_eq_true, ↓reduceIte] at stepped
+      obtain rfl := Result.ok_injective stepped
+      dsimp only [flow]
+      intro e; cases e
+    · simp only [↓reduceIte] at stepped
+      split at stepped
+      · rename_i lt
+        have lt' : c.val < fields.val.length := nt_slt.mp lt
+        obtain ⟨a, ha, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+        obtain ⟨_, rfl⟩ := sidx_ok _ _ _ ha
+        obtain ⟨b, hb, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+        obtain ⟨hkb, rfl⟩ := sidx_ok _ _ _ hb
+        obtain ⟨ok2, hok2, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+        obtain ⟨c1, hc1, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+        obtain rfl := Result.ok_injective stepped
+        have cv := add1_ok _ _ hc1
+        dsimp only [flow]
+        intro t
+        subst t
+        obtain ⟨kc, prev⟩ := inv rfl
+        refine ⟨by omega, fun l hl hk lo hi => ?_⟩
+        rcases Nat.lt_or_ge l c.val with p | p
+        · exact prev l hl hk lo p
+        · have : l = c.val := by omega
+          subst this
+          split at hok2
+          · cases Result.ok_injective hok2
+          · rename_i ne
+            exact ne
+      · rename_i ge
+        obtain rfl := Result.ok_injective stepped
+        dsimp only [flow]
+        intro _
+        obtain ⟨kc, prev⟩ := inv rfl
+        refine fun l hl hk lo => prev l hl hk lo ?_
+        have : ¬ c.val < fields.val.length := fun x => ge (nt_slt.mpr x)
+        omega
+
+/-- `record_fields_narrow`: every field is an atom of the table, distinct from the later fields,
+with an accepted default. -/
+theorem record_fields_narrow_true {atoms : Usize} {fields : Slice U32} {defaults : Slice (Option BeamArg)}
+    {r : Bool} (h : BeamcCore.Lift.ssa.program.record_fields_narrow atoms fields defaults = ok r) :
+    r = true → ∀ k (hk : k < fields.val.length), fields.val[k].val < atoms.val ∧
+      (∀ l (hl : l < fields.val.length), k < l → fields.val[l] ≠ fields.val[k]) ∧
+      ∃ d, defaults.val[k]? = some d ∧ DefaultNarrow atoms.val d := by
+  unfold BeamcCore.Lift.ssa.program.record_fields_narrow BeamcCore.Lift.ssa.program.record_fields_narrow_loop at h
+  have done := post_loop (invariant := fun (st : Bool × Usize) => st.1 = true →
+      ∀ k (hk : k < fields.val.length), k < st.2.val → fields.val[k].val < atoms.val ∧
+        (∀ l (hl : l < fields.val.length), k < l → fields.val[l] ≠ fields.val[k]) ∧
+        ∃ d, defaults.val[k]? = some d ∧ DefaultNarrow atoms.val d)
+    (property := fun r : Bool => r = true → ∀ k (hk : k < fields.val.length), fields.val[k].val < atoms.val ∧
+      (∀ l (hl : l < fields.val.length), k < l → fields.val[l] ≠ fields.val[k]) ∧
+      ∃ d, defaults.val[k]? = some d ∧ DefaultNarrow atoms.val d)
+    (by dsimp only; intro _ k _ lt; exact absurd lt (by simp)) ?_ r h
+  · exact done
+  · rintro ⟨flag, c⟩ inv out stepped
+    dsimp only at inv ⊢
+    unfold BeamcCore.Lift.ssa.program.record_fields_narrow_loop.body at stepped
+    cases flag
+    · simp only [Bool.false_eq_true, ↓reduceIte] at stepped
+      obtain rfl := Result.ok_injective stepped
+      dsimp only [flow]
+      intro e; cases e
+    · simp only [↓reduceIte] at stepped
+      split at stepped
+      · rename_i lt
+        have lt' : c.val < fields.val.length := nt_slt.mp lt
+        obtain ⟨a, ha, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+        obtain ⟨_, rfl⟩ := sidx_ok _ _ _ ha
+        simp only [lift, bind_ok] at stepped
+        obtain ⟨ok2, hok2, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+        obtain ⟨c1, hc1, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+        obtain rfl := Result.ok_injective stepped
+        have cv := add1_ok _ _ hc1
+        dsimp only [flow]
+        intro t
+        subst t
+        have prev := inv rfl
+        intro k hk lt2
+        rcases Nat.lt_or_ge k c.val with p | p
+        · exact prev k hk p
+        · have : k = c.val := by omega
+          subst this
+          split at hok2
+          · cases Result.ok_injective hok2
+          · rename_i nge
+            have a1 : ¬ atoms.val ≤ (UScalar.cast .Usize fields.val[c.val]).val := nge
+            rw [nt_cast_u32_usize] at a1
+            obtain ⟨b, hb, hok2⟩ := (bind_eq_ok _ _ _).mp hok2
+            cases b
+            · simp at hok2
+            · simp only [↓reduceIte] at hok2
+              obtain ⟨o, ho, hok2⟩ := (bind_eq_ok _ _ _).mp hok2
+              obtain ⟨hd, rfl⟩ := sidx_ok _ _ _ ho
+              obtain ⟨b1, hb1, hok2⟩ := (bind_eq_ok _ _ _).mp hok2
+              cases b1
+              · simp at hok2
+              · refine ⟨by omega, fun l hl lo => field_unique_true hb rfl l hl lt' lo,
+                  _, List.getElem?_eq_getElem hd, default_narrow_true hb1⟩
+      · rename_i ge
+        obtain rfl := Result.ok_injective stepped
+        dsimp only [flow]
+        intro _
+        have prev := inv rfl
+        refine fun k hk => prev k hk ?_
+        have : ¬ c.val < fields.val.length := fun x => ge (nt_slt.mpr x)
+        omega
+
+/-- `record_name_unique`: no other declaration has the name of declaration `r`. -/
+theorem record_name_unique_true {m : BeamModule} {r : Usize} {b : Bool}
+    (h : BeamcCore.Lift.ssa.program.record_name_unique m r = ok b) :
+    b = true → ∀ q (hq : q < m.records.val.length) (hr : r.val < m.records.val.length), q ≠ r.val →
+      m.records.val[q].name_atom ≠ m.records.val[r.val].name_atom := by
+  unfold BeamcCore.Lift.ssa.program.record_name_unique BeamcCore.Lift.ssa.program.record_name_unique_loop at h
+  have done := post_loop (invariant := fun (st : Bool × Usize) => st.1 = true →
+      ∀ q (hq : q < m.records.val.length) (hr : r.val < m.records.val.length), q ≠ r.val → q < st.2.val →
+        m.records.val[q].name_atom ≠ m.records.val[r.val].name_atom)
+    (property := fun b : Bool => b = true → ∀ q (hq : q < m.records.val.length)
+      (hr : r.val < m.records.val.length), q ≠ r.val → m.records.val[q].name_atom ≠ m.records.val[r.val].name_atom)
+    (by dsimp only; intro _ q _ _ _ lt; exact absurd lt (by simp)) ?_ b h
+  · exact done
+  · rintro ⟨flag, c⟩ inv out stepped
+    dsimp only at inv ⊢
+    unfold BeamcCore.Lift.ssa.program.record_name_unique_loop.body at stepped
+    cases flag
+    · simp only [Bool.false_eq_true, ↓reduceIte] at stepped
+      obtain rfl := Result.ok_injective stepped
+      dsimp only [flow]
+      intro e; cases e
+    · simp only [↓reduceIte] at stepped
+      split at stepped
+      · rename_i lt
+        have lt' : c.val < m.records.val.length := by
+          have h' : c.val < (alloc.vec.Vec.len m.records).val := lt
+          rw [nt_vlen] at h'; exact h'
+        obtain ⟨ok2, hok2, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+        obtain ⟨c1, hc1, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+        obtain rfl := Result.ok_injective stepped
+        have cv := add1_ok _ _ hc1
+        dsimp only [flow]
+        intro t
+        subst t
+        have prev := inv rfl
+        intro q hq hr ne lt2
+        rcases Nat.lt_or_ge q c.val with p | p
+        · exact prev q hq hr ne p
+        · have : q = c.val := by omega
+          subst this
+          split at hok2
+          · rename_i differ
+            obtain ⟨n1, hn1, hok2⟩ := (bind_eq_ok _ _ _).mp hok2
+            obtain ⟨_, rfl⟩ := vidx_ok _ _ _ hn1
+            obtain ⟨n2, hn2, hok2⟩ := (bind_eq_ok _ _ _).mp hok2
+            obtain ⟨_, rfl⟩ := vidx_ok _ _ _ hn2
+            split at hok2
+            · cases Result.ok_injective hok2
+            · rename_i neq
+              exact neq
+          · rename_i same
+            have cr : c.val = r.val := by simpa using same
+            exact absurd cr ne
+      · rename_i ge
+        obtain rfl := Result.ok_injective stepped
+        dsimp only [flow]
+        intro _
+        have prev := inv rfl
+        refine fun q hq hr ne => prev q hq hr ne ?_
+        have ge' : ¬ c.val < (alloc.vec.Vec.len m.records).val := ge
+        rw [nt_vlen] at ge'; omega
+
+theorem record_narrow_true {m : BeamModule} {r : Usize}
+    (h : BeamcCore.Lift.ssa.program.record_narrow m r = ok true) : RecordNarrow m r.val := by
+  unfold BeamcCore.Lift.ssa.program.record_narrow at h
+  obtain ⟨rec, hrec, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨hr, rfl⟩ := vidx_ok _ _ _ hrec
+  simp only [lift, bind_ok] at h
+  split at h
+  · rename_i nameLt
+    have nameLt' : (UScalar.cast .Usize m.records.val[r.val].name_atom).val < (alloc.vec.Vec.len m.atoms).val := nameLt
+    rw [nt_cast_u32_usize, nt_vlen] at nameLt'
+    split at h
+    · rename_i lens
+      have lens' : (alloc.vec.Vec.len m.records.val[r.val].field_atoms).val =
+          (alloc.vec.Vec.len m.records.val[r.val].field_defaults).val := by rw [lens]
+      rw [nt_vlen, nt_vlen] at lens'
+      obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases b
+      · simp at h
+      · simp only [↓reduceIte] at h
+        have fieldsOk := record_fields_narrow_true h rfl
+        refine ⟨hr, nameLt', lens', fun q hq ne => record_name_unique_true hb rfl q hq hr ne, fun k hk => ?_⟩
+        have := fieldsOk k (by simpa [BeamcProofs.Ssa.deref_val] using hk)
+        simp only [BeamcProofs.Ssa.deref_val, nt_vlen] at this
+        exact this
+    · cases Result.ok_injective h
+  · cases Result.ok_injective h
+
+/-- The record loop of `tables_narrow`: `true` only when every declaration passes `record_narrow`. -/
+theorem tables_loop3_true {s v v1 v2 v3 v4 v5 v6 v7 v8 i i1 i2 v9 v10 v11 v12 v13 v14 o v15 i3}
+    {ok1 r : Bool}
+    (h : BeamcCore.Lift.ssa.program.tables_narrow_loop3 s v v1 v2 v3 v4 v5 v6 v7 v8 i i1 i2 v9 v10
+      v11 v12 v13 v14 o v15 i3 ok1 0#usize = ok r) :
+    r = true → ok1 = true ∧ ∀ j < v5.val.length, RecordNarrow
+      { «name» := s, atoms := v, exports := v1, imports := v2, funs := v3, literals := v4, records := v5,
+        lines := v6, type_chunk := v7, code := v8, max_opcode := i, label_count := i1, function_count := i2,
+        locals := v9, strings := v10, line_files := v11, meta_chunk := v12, attr_chunk := v13,
+        cinf_chunk := v14, on_load := o, nifs := v15, code_format := i3 } j := by
+  unfold BeamcCore.Lift.ssa.program.tables_narrow_loop3 at h
+  have done := post_loop (invariant := fun (st : Bool × Usize) => st.1 = true → ok1 = true ∧
+      ∀ j < v5.val.length, j < st.2.val → RecordNarrow
+      { «name» := s, atoms := v, exports := v1, imports := v2, funs := v3, literals := v4, records := v5,
+        lines := v6, type_chunk := v7, code := v8, max_opcode := i, label_count := i1, function_count := i2,
+        locals := v9, strings := v10, line_files := v11, meta_chunk := v12, attr_chunk := v13,
+        cinf_chunk := v14, on_load := o, nifs := v15, code_format := i3 } j)
+    (property := fun r : Bool => r = true → ok1 = true ∧ ∀ j < v5.val.length, RecordNarrow
+      { «name» := s, atoms := v, exports := v1, imports := v2, funs := v3, literals := v4, records := v5,
+        lines := v6, type_chunk := v7, code := v8, max_opcode := i, label_count := i1, function_count := i2,
+        locals := v9, strings := v10, line_files := v11, meta_chunk := v12, attr_chunk := v13,
+        cinf_chunk := v14, on_load := o, nifs := v15, code_format := i3 } j)
+    (by dsimp only; exact fun e => ⟨e, fun j _ lt => absurd lt (by simp)⟩) ?_ r h
+  · exact done
+  · rintro ⟨flag, c⟩ inv out stepped
+    dsimp only at inv ⊢
+    unfold BeamcCore.Lift.ssa.program.tables_narrow_loop3.body at stepped
+    cases flag
+    · simp only [Bool.false_eq_true, ↓reduceIte] at stepped
+      obtain rfl := Result.ok_injective stepped
+      dsimp only [flow]
+      intro e; cases e
+    · simp only [↓reduceIte] at stepped
+      split at stepped
+      · rename_i lt
+        have lt' : c.val < v5.val.length := by
+          have h' : c.val < (alloc.vec.Vec.len v5).val := lt
+          rw [nt_vlen] at h'; exact h'
+        obtain ⟨b, hb, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+        obtain ⟨ok2, hok2, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+        obtain ⟨c1, hc1, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+        obtain rfl := Result.ok_injective stepped
+        have cv := add1_ok _ _ hc1
+        dsimp only [flow]
+        intro t
+        subst t
+        obtain ⟨o', prev⟩ := inv rfl
+        refine ⟨o', fun j hj lt2 => ?_⟩
+        rcases Nat.lt_or_ge j c.val with p | p
+        · exact prev j hj p
+        · have : j = c.val := by omega
+          subst this
+          cases b
+          · simp at hok2
+          · exact record_narrow_true hb
+      · rename_i ge
+        obtain rfl := Result.ok_injective stepped
+        dsimp only [flow]
+        intro _
+        obtain ⟨o', prev⟩ := inv rfl
+        refine ⟨o', fun j hj => prev j hj ?_⟩
+        have ge' : ¬ c.val < (alloc.vec.Vec.len v5).val := ge
+        rw [nt_vlen] at ge'; omega
+
 /-- **`tables_narrow` answers `true` only on a module meeting `TablesNarrow`.** -/
 theorem tables_narrow_true {m : BeamModule}
     (h : BeamcCore.Lift.ssa.program.tables_narrow m = ok true) : TablesNarrow m := by
@@ -572,12 +891,8 @@ theorem tables_narrow_true {m : BeamModule}
   rename_i funs0
   split at h
   · cases Result.ok_injective h
-  rename_i recs0
-  split at h
-  · cases Result.ok_injective h
   rename_i atoms0
   have funsE : m.funs.val = [] := by simpa using funs0
-  have recsE : m.records.val = [] := by simpa using recs0
   obtain ⟨s, hs, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨s0, rfl⟩ := vidx_ok _ _ _ hs
   obtain ⟨s1, hs1, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -593,13 +908,16 @@ theorem tables_narrow_true {m : BeamModule}
   obtain ⟨ok1, h0, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨ok2, h1, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨ok3, h2, h⟩ := (bind_eq_ok _ _ _).mp h
-  cases ok3
+  obtain ⟨ok4, h3, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases ok4
   · simp at h
   · simp only [↓reduceIte] at h
     obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
     cases b1
     · have lu := repeated_label_false hb1
       simp only [BeamcProofs.Ssa.deref_val] at lu
+      obtain ⟨t3, recs⟩ := tables_loop3_true h3 rfl
+      subst t3
       obtain ⟨t2, exps⟩ := tables_loop2_true h2 rfl
       subst t2
       obtain ⟨t1, calls⟩ := tables_loop1_true h1 rfl
@@ -607,7 +925,7 @@ theorem tables_narrow_true {m : BeamModule}
       obtain ⟨_, imps⟩ := tables_loop0_true h0 rfl
       exact {
         funsEmpty := funsE
-        recordsEmpty := recsE
+        records := recs
         moduleAtom := List.getElem?_eq_some_iff.mpr ⟨s0, nameE⟩
         imports := imps
         callArity := fun ins mem => calls ins mem
@@ -780,6 +1098,62 @@ theorem atomId_inj {link : Linkage} {m : BeamModule} (nodup : m.atoms.val.Nodup)
   obtain ⟨hj', ej⟩ := List.getElem?_eq_some_iff.mp aj
   exact (List.Nodup.getElem_inj_iff nodup).mp (ei.trans ej.symm)
 
+private theorem nodup_of_lt_ne {α : Type} {l : List α}
+    (h : ∀ i j (hi : i < l.length) (hj : j < l.length), i < j → l[i] ≠ l[j]) : l.Nodup := by
+  refine List.nodup_iff_injective_get.mpr ?_
+  intro ⟨i, hi⟩ ⟨j, hj⟩ e
+  simp only [List.get_eq_getElem] at e
+  apply Fin.ext
+  simp only
+  by_contra ne
+  rcases Nat.lt_or_gt_of_ne ne with lt | gt
+  · exact h i j hi hj lt e
+  · exact h j i hj hi gt e.symm
+
+private theorem record_names_nodup {m : BeamModule}
+    (records : ∀ j < m.records.val.length, RecordNarrow m j) :
+    (m.records.val.map fun r => r.name_atom.val).Nodup := by
+  apply nodup_of_lt_ne
+  intro i j hi hj lt
+  simp only [List.length_map] at hi hj
+  simp only [List.getElem_map]
+  obtain ⟨_, _, _, names, _⟩ := records j hj
+  intro e
+  exact names i hi (by omega) (UScalar.eq_of_val_eq e)
+
+open private referenceInBounds from BeamcProofs.Frontend.DecodeTables in
+private theorem records_accepted {m : BeamModule}
+    (records : ∀ j < m.records.val.length, RecordNarrow m j) :
+    m.records.val.all (fun e => e.name_atom.val < m.atoms.length &&
+      e.field_atoms.length == e.field_defaults.length &&
+      decide ((e.field_atoms.val.map (·.val)).Nodup) &&
+      e.field_atoms.val.all (fun key => key.val < m.atoms.length) &&
+      e.field_defaults.val.all (fun d => (d.map (referenceInBounds m (labels m))).getD true)) = true := by
+  apply List.all_eq_true.mpr
+  intro e mem
+  obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem mem
+  obtain ⟨_, nameLt, lens, _, fields⟩ := records j hj
+  simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.all_eq_true]
+  refine ⟨⟨⟨⟨by simpa [alloc.vec.Vec.length] using nameLt, by simpa [alloc.vec.Vec.length] using lens⟩, ?_⟩,
+    ?_⟩, ?_⟩
+  · apply nodup_of_lt_ne
+    intro a b ha hb lt
+    simp only [List.length_map] at ha hb
+    simp only [List.getElem_map]
+    intro eq
+    exact (fields a ha).2.1 b hb lt (UScalar.eq_of_val_eq eq.symm)
+  · intro key kmem
+    obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem kmem
+    simpa [alloc.vec.Vec.length] using (fields k hk).1
+  · intro d dmem
+    obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem dmem
+    obtain ⟨_, _, d', at', good⟩ := fields k (by omega)
+    rw [List.getElem?_eq_getElem hk] at at'
+    rw [Option.some.inj at']
+    rcases d' with _ | a
+    · rfl
+    · cases a <;> simp_all [DefaultNarrow, referenceInBounds, alloc.vec.Vec.length]
+
 /-- Two modules whose first atoms are different texts get different linked module atoms. -/
 theorem atomId_first_ne {link : Linkage} {m m' : BeamModule} {x : Nat}
     (hm : atomId link m 0 = some x) (hm' : atomId link m' 0 = some x) :
@@ -821,8 +1195,8 @@ theorem tablesAccepted_of_narrow {m : BeamModule} (narrow : TablesNarrow m)
   unfold tablesAccepted
   simp only [Bool.and_eq_true, decide_eq_true_eq]
   exact ⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, exportsUnique⟩, by simp [narrow.funsEmpty]⟩,
-    by simp [narrow.recordsEmpty]⟩, imps⟩, exps⟩, by simp [narrow.funsEmpty]⟩,
-    by simp [narrow.recordsEmpty]⟩
+    record_names_nodup narrow.records⟩, imps⟩, exps⟩, by simp [narrow.funsEmpty]⟩,
+    records_accepted narrow.records⟩
 
 /-! ### Instructions -/
 
