@@ -1,6 +1,8 @@
 # Sourced by the extraction scripts: an `aeneas` wrapper that drops the line numbers from the
-# `Source: '<file>', lines a:b-c:d` comments of the generated Lean. The comments keep the file,
-# but a line shift in an unrelated part of that file no longer makes a slice stale.
+# `Source: '<file>', lines a:b-c:d` comments of the generated Lean, and from the macro form
+# `Source: '<file>'; this code is generated from a macro invocation at: '<file>', lines a:b-c:d`.
+# The comments keep the file, but a line shift in an unrelated part of that file no longer makes
+# a slice stale.
 #
 # Output cache (a speed-up only: a hit is byte-for-byte what a fresh run would give, and no
 # check relies on it). An Aeneas run reads exactly one `.llbc` (Charon's output) plus its binary
@@ -51,7 +53,7 @@ aeneas() {
   command aeneas "$@" >"$out" 2>&1 || rc=$?
   cat "$out"
   if [ -n "$dest" ] && [ -d "$dest" ]; then
-    find "$dest" -name '*.lean' -exec perl -pi -e "s/^(\s*Source: '[^']*'), lines [0-9:-]+/\$1/" {} +
+    find "$dest" -name '*.lean' -exec perl -pi -e "s/^(\s*Source: '[^']*'), lines [0-9:-]+/\$1/; s/(generated from a macro invocation at: '[^']*'), lines [0-9:-]+/\$1/" {} +
   fi
   if [ "$rc" -eq 0 ] && [ -n "$entry" ] && [ -n "$dest" ] && [ -d "$dest" ] && ! grep -q 'Error' "$out"; then
     mkdir -p "$cache"

@@ -249,7 +249,7 @@ def abi_names.direct_bif.is_inline_bif
     b26) || b27)
 
 /-- [beamc_core::abi_names::native_thunk::{beamc_core::abi_names::native_thunk::NativeThunk}::ALL]
-    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs', lines 102:0-102:32 -/
+    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs' -/
 @[global_simps, irreducible]
 def abi_names.native_thunk.NativeThunk.ALL
   : Slice BeamcCore.Mach.abi_names.native_thunk.NativeThunk :=
@@ -283,7 +283,7 @@ def abi_names.native_thunk.NativeThunk.ALL
       ])
 
 /-- [beamc_core::abi_names::native_thunk::{beamc_core::abi_names::native_thunk::NativeThunk}::FIRST_FUNC_ID]
-    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs', lines 102:0-102:32 -/
+    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs' -/
 @[global_simps, irreducible]
 def abi_names.native_thunk.NativeThunk.FIRST_FUNC_ID : Result Std.U32 :=
   do
@@ -293,7 +293,7 @@ def abi_names.native_thunk.NativeThunk.FIRST_FUNC_ID : Result Std.U32 :=
   core.num.U32.MAX - i2
 
 /-- [beamc_core::abi_names::native_thunk::{beamc_core::abi_names::native_thunk::NativeThunk}::func_id]:
-    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs', lines 102:0-102:32 -/
+    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs' -/
 def abi_names.native_thunk.NativeThunk.func_id
   (self : BeamcCore.Mach.abi_names.native_thunk.NativeThunk) : Result Std.U32 := do
   let self1 := read_discriminant self
@@ -302,7 +302,7 @@ def abi_names.native_thunk.NativeThunk.func_id
   i1 + i
 
 /-- [beamc_core::abi_names::native_thunk::{beamc_core::abi_names::native_thunk::NativeThunk}::is_reserved]:
-    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs', lines 102:0-102:32 -/
+    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs' -/
 def abi_names.native_thunk.NativeThunk.is_reserved
   (func : Std.U32) : Result Bool := do
   let i ← abi_names.native_thunk.NativeThunk.FIRST_FUNC_ID
