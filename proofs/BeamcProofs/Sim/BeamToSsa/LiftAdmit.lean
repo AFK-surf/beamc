@@ -68,10 +68,11 @@ def callLastShape (ins : beam.BeamInstr) : Prop :=
 def callExtOnlyShape (ins : beam.BeamInstr) : Prop :=
   ∀ n i, ins.args.val = [.Unsigned n, .Unsigned i] → n.val ≤ 255
 
-/-- A test of the tests/branches family (`is_lt` .. `is_bitstr`): a fail label, then one or more F0
-sources the lifter reads into one value each. -/
-def testShape (ins : beam.BeamInstr) : Prop :=
-  ∃ (l : U32) (rest : List beam.BeamArg), ins.args.val = .Label l :: rest ∧ rest ≠ [] ∧ ∀ a ∈ rest, F0Src a
+/-- A test of opcode `op` of the tests/branches family: a fail label, then the F0 sources the lifter
+reads into one value each, two for a comparison (`op ≤ 44`) and one for a type test. -/
+def testShape (op : Nat) (ins : beam.BeamInstr) : Prop :=
+  ∃ (l : U32) (rest : List beam.BeamArg), ins.args.val = .Label l :: rest ∧
+    rest.length = (if op ≤ 44 then 2 else 1) ∧ ∀ a ∈ rest, F0Src a
 
 /-- The comparisons (`is_lt` .. `is_ne_exact`, 39–44) and type tests the narrow build admits
 (`ssa::program::test_opcode`): those the reference front end lowers (`Frontend.lowerInstruction`).
@@ -94,7 +95,7 @@ def specMove : OpSpec := ⟨64, moveShape⟩
 def specCallExtOnly : OpSpec := ⟨78, callExtOnlyShape⟩
 def specLine : OpSpec := ⟨153, fun _ => True⟩
 def specTestHeap : OpSpec := ⟨16, fun _ => True⟩
-def specTest (op : Nat) : OpSpec := ⟨op, testShape⟩
+def specTest (op : Nat) : OpSpec := ⟨op, testShape op⟩
 
 /-- **The admitted opcodes.** Order is irrelevant; opcodes are distinct (`opcodes_nodup`). -/
 def admittedSpecs : List OpSpec :=

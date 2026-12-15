@@ -23,7 +23,7 @@ theorem f0_extended_none {ctx : Frontend.Context} {ins : beamc_core.beam.BeamIns
       LiftGuard.decodeSelect ctx ins = none ∧ LiftGuard.decodeRaise ctx ins = none ∧
       LiftGuard.decodeTrim ins = none := by
   simp only [LiftAdmit.opcodes_eq, List.mem_cons, List.not_mem_nil, or_false] at member
-  rcases member with h | h | h | h | h | h | h | h | h | h | h <;>
+  rcases member with h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h <;>
     refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;>
     simp [LiftGuard.decodeTypeGuard, decodeTypeGuardKind, LiftGuard.decodeData, LiftGuard.decodeSelect,
       LiftGuard.decodeRaise, LiftGuard.decodeTrim, h]
@@ -214,6 +214,221 @@ theorem lowered_call_nontail {ctx : Frontend.Context} {pc : Nat} {ins : beamc_co
     exact ⟨n, lab, spc, rfl, decoded, small, rfl⟩
   · simp at ref
 
+/-- A test of the tests/branches family lowers to one test row: the predicate on its sources, then
+its fail label. -/
+theorem lowered_test {o : Nat} (member : o ∈ LiftAdmit.testOpcodes) {ctx : Frontend.Context} {pc : Nat}
+    {ins : beamc_core.beam.BeamInstr} {is : List FullBeam.Instr} (op : ins.opcode.val = o)
+    (shape : LiftAdmit.testShape o ins) (ref : Frontend.lowerInstruction ctx pc ins = some is) :
+    ∃ p srcs fail, is = [.exec p srcs [] fail] ∧ LiftAdmitKinds.AdmittedPrim p := by
+  obtain ⟨l, rest, args, len, _⟩ := shape
+  simp only [LiftAdmit.testOpcodes, List.mem_cons, List.not_mem_nil, or_false] at member
+  rcases member with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  · rcases rest with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩ <;> simp at len
+    have e : Frontend.lowerInstruction ctx pc ins = Option.map (· :: [])
+        ((do let left ← ctx.src a; let right ← ctx.src b; let d ← ctx.failTarget (.Label l)
+            return FullBeam.Instr.exec (.requireComparison .lt ctx.link.names) [left, right] [] d) <|> none) := by
+      simp only [Frontend.lowerInstruction, op, args]; rfl
+    rw [e] at ref
+    obtain ⟨i, hi, rfl⟩ := Option.map_eq_some_iff.mp ref
+    cases hx : (do let left ← ctx.src a; let right ← ctx.src b; let d ← ctx.failTarget (.Label l)
+        return FullBeam.Instr.exec (.requireComparison .lt ctx.link.names) [left, right] [] d :
+          Option FullBeam.Instr) with
+    | none => rw [hx] at hi; cases hi
+    | some x =>
+      rw [hx] at hi
+      obtain rfl := Option.some.inj hi
+      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hx
+      obtain ⟨_, _, _, _, _, _, rfl⟩ := hx
+      exact ⟨_, _, _, rfl, .requireComparison _ _⟩
+  · rcases rest with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩ <;> simp at len
+    have e : Frontend.lowerInstruction ctx pc ins = Option.map (· :: [])
+        ((do let left ← ctx.src a; let right ← ctx.src b; let d ← ctx.failTarget (.Label l)
+            return FullBeam.Instr.exec (.requireComparison .ge ctx.link.names) [left, right] [] d) <|> none) := by
+      simp only [Frontend.lowerInstruction, op, args]; rfl
+    rw [e] at ref
+    obtain ⟨i, hi, rfl⟩ := Option.map_eq_some_iff.mp ref
+    cases hx : (do let left ← ctx.src a; let right ← ctx.src b; let d ← ctx.failTarget (.Label l)
+        return FullBeam.Instr.exec (.requireComparison .ge ctx.link.names) [left, right] [] d :
+          Option FullBeam.Instr) with
+    | none => rw [hx] at hi; cases hi
+    | some x =>
+      rw [hx] at hi
+      obtain rfl := Option.some.inj hi
+      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hx
+      obtain ⟨_, _, _, _, _, _, rfl⟩ := hx
+      exact ⟨_, _, _, rfl, .requireComparison _ _⟩
+  · rcases rest with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩ <;> simp at len
+    have e : Frontend.lowerInstruction ctx pc ins = Option.map (· :: [])
+        ((do let left ← ctx.src a; let right ← ctx.src b; let d ← ctx.failTarget (.Label l)
+            return FullBeam.Instr.exec (.requireComparison .eq ctx.link.names) [left, right] [] d) <|> none) := by
+      simp only [Frontend.lowerInstruction, op, args]; rfl
+    rw [e] at ref
+    obtain ⟨i, hi, rfl⟩ := Option.map_eq_some_iff.mp ref
+    cases hx : (do let left ← ctx.src a; let right ← ctx.src b; let d ← ctx.failTarget (.Label l)
+        return FullBeam.Instr.exec (.requireComparison .eq ctx.link.names) [left, right] [] d :
+          Option FullBeam.Instr) with
+    | none => rw [hx] at hi; cases hi
+    | some x =>
+      rw [hx] at hi
+      obtain rfl := Option.some.inj hi
+      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hx
+      obtain ⟨_, _, _, _, _, _, rfl⟩ := hx
+      exact ⟨_, _, _, rfl, .requireComparison _ _⟩
+  · rcases rest with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩ <;> simp at len
+    have e : Frontend.lowerInstruction ctx pc ins = Option.map (· :: [])
+        ((do let left ← ctx.src a; let right ← ctx.src b; let d ← ctx.failTarget (.Label l)
+            return FullBeam.Instr.exec (.requireComparison .ne ctx.link.names) [left, right] [] d) <|> none) := by
+      simp only [Frontend.lowerInstruction, op, args]; rfl
+    rw [e] at ref
+    obtain ⟨i, hi, rfl⟩ := Option.map_eq_some_iff.mp ref
+    cases hx : (do let left ← ctx.src a; let right ← ctx.src b; let d ← ctx.failTarget (.Label l)
+        return FullBeam.Instr.exec (.requireComparison .ne ctx.link.names) [left, right] [] d :
+          Option FullBeam.Instr) with
+    | none => rw [hx] at hi; cases hi
+    | some x =>
+      rw [hx] at hi
+      obtain rfl := Option.some.inj hi
+      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hx
+      obtain ⟨_, _, _, _, _, _, rfl⟩ := hx
+      exact ⟨_, _, _, rfl, .requireComparison _ _⟩
+  · rcases rest with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩ <;> simp at len
+    have e : Frontend.lowerInstruction ctx pc ins = Option.map (· :: [])
+        (do let left ← ctx.src a; let right ← ctx.src b; let d ← ctx.failTarget (.Label l)
+            return FullBeam.Instr.exec .requireExact [left, right] [] d) := by
+      simp only [Frontend.lowerInstruction, op, args]; rfl
+    rw [e] at ref
+    obtain ⟨i, hi, rfl⟩ := Option.map_eq_some_iff.mp ref
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hi
+    obtain ⟨_, _, _, _, _, _, rfl⟩ := hi
+    exact ⟨_, _, _, rfl, .requireExact⟩
+  · rcases rest with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩ <;> simp at len
+    have e : Frontend.lowerInstruction ctx pc ins = Option.map (· :: [])
+        ((do let left ← ctx.src a; let right ← ctx.src b; let d ← ctx.failTarget (.Label l)
+            return FullBeam.Instr.exec (.requireComparison .neExact ctx.link.names) [left, right] [] d) <|> none) := by
+      simp only [Frontend.lowerInstruction, op, args]; rfl
+    rw [e] at ref
+    obtain ⟨i, hi, rfl⟩ := Option.map_eq_some_iff.mp ref
+    cases hx : (do let left ← ctx.src a; let right ← ctx.src b; let d ← ctx.failTarget (.Label l)
+        return FullBeam.Instr.exec (.requireComparison .neExact ctx.link.names) [left, right] [] d :
+          Option FullBeam.Instr) with
+    | none => rw [hx] at hi; cases hi
+    | some x =>
+      rw [hx] at hi
+      obtain rfl := Option.some.inj hi
+      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hx
+      obtain ⟨_, _, _, _, _, _, rfl⟩ := hx
+      exact ⟨_, _, _, rfl, .requireComparison _ _⟩
+  · rcases rest with _ | ⟨a, _ | ⟨b, rest⟩⟩ <;> simp at len
+    have e : Frontend.lowerInstruction ctx pc ins = Option.map (· :: [])
+        (do let vs ← [a].mapM ctx.src; let t ← ctx.jumpTarget (.Label l)
+            return FullBeam.Instr.exec (.typeTest .integer) vs [] (some t)) := by
+      simp only [Frontend.lowerInstruction, op, args]; rfl
+    rw [e] at ref
+    obtain ⟨i, hi, rfl⟩ := Option.map_eq_some_iff.mp ref
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hi
+    obtain ⟨vs, _, t, _, rfl⟩ := hi
+    exact ⟨_, _, _, rfl, .typeTest _⟩
+  · rcases rest with _ | ⟨a, _ | ⟨b, rest⟩⟩ <;> simp at len
+    have e : Frontend.lowerInstruction ctx pc ins = Option.map (· :: [])
+        (do let vs ← [a].mapM ctx.src; let t ← ctx.jumpTarget (.Label l)
+            return FullBeam.Instr.exec (.typeTest .float) vs [] (some t)) := by
+      simp only [Frontend.lowerInstruction, op, args]; rfl
+    rw [e] at ref
+    obtain ⟨i, hi, rfl⟩ := Option.map_eq_some_iff.mp ref
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hi
+    obtain ⟨vs, _, t, _, rfl⟩ := hi
+    exact ⟨_, _, _, rfl, .typeTest _⟩
+  · rcases rest with _ | ⟨a, _ | ⟨b, rest⟩⟩ <;> simp at len
+    have e : Frontend.lowerInstruction ctx pc ins = Option.map (· :: [])
+        (do let vs ← [a].mapM ctx.src; let t ← ctx.jumpTarget (.Label l)
+            return FullBeam.Instr.exec (.typeTest .number) vs [] (some t)) := by
+      simp only [Frontend.lowerInstruction, op, args]; rfl
+    rw [e] at ref
+    obtain ⟨i, hi, rfl⟩ := Option.map_eq_some_iff.mp ref
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hi
+    obtain ⟨vs, _, t, _, rfl⟩ := hi
+    exact ⟨_, _, _, rfl, .typeTest _⟩
+  · rcases rest with _ | ⟨a, _ | ⟨b, rest⟩⟩ <;> simp at len
+    have e : Frontend.lowerInstruction ctx pc ins = Option.map (· :: [])
+        (do let vs ← [a].mapM ctx.src; let t ← ctx.jumpTarget (.Label l)
+            return FullBeam.Instr.exec (.typeTest .pid) vs [] (some t)) := by
+      simp only [Frontend.lowerInstruction, op, args]; rfl
+    rw [e] at ref
+    obtain ⟨i, hi, rfl⟩ := Option.map_eq_some_iff.mp ref
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hi
+    obtain ⟨vs, _, t, _, rfl⟩ := hi
+    exact ⟨_, _, _, rfl, .typeTest _⟩
+  · rcases rest with _ | ⟨a, _ | ⟨b, rest⟩⟩ <;> simp at len
+    have e : Frontend.lowerInstruction ctx pc ins = Option.map (· :: [])
+        (do let vs ← [a].mapM ctx.src; let t ← ctx.jumpTarget (.Label l)
+            return FullBeam.Instr.exec (.typeTest .reference) vs [] (some t)) := by
+      simp only [Frontend.lowerInstruction, op, args]; rfl
+    rw [e] at ref
+    obtain ⟨i, hi, rfl⟩ := Option.map_eq_some_iff.mp ref
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hi
+    obtain ⟨vs, _, t, _, rfl⟩ := hi
+    exact ⟨_, _, _, rfl, .typeTest _⟩
+  · rcases rest with _ | ⟨a, _ | ⟨b, rest⟩⟩ <;> simp at len
+    have e : Frontend.lowerInstruction ctx pc ins = Option.map (· :: [])
+        (do let vs ← [a].mapM ctx.src; let t ← ctx.jumpTarget (.Label l)
+            return FullBeam.Instr.exec (.typeTest .port) vs [] (some t)) := by
+      simp only [Frontend.lowerInstruction, op, args]; rfl
+    rw [e] at ref
+    obtain ⟨i, hi, rfl⟩ := Option.map_eq_some_iff.mp ref
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hi
+    obtain ⟨vs, _, t, _, rfl⟩ := hi
+    exact ⟨_, _, _, rfl, .typeTest _⟩
+  · rcases rest with _ | ⟨a, _ | ⟨b, rest⟩⟩ <;> simp at len
+    have e : Frontend.lowerInstruction ctx pc ins = Option.map (· :: [])
+        (do let vs ← [a].mapM ctx.src; let t ← ctx.jumpTarget (.Label l)
+            return FullBeam.Instr.exec (.typeTest .binary) vs [] (some t)) := by
+      simp only [Frontend.lowerInstruction, op, args]; rfl
+    rw [e] at ref
+    obtain ⟨i, hi, rfl⟩ := Option.map_eq_some_iff.mp ref
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hi
+    obtain ⟨vs, _, t, _, rfl⟩ := hi
+    exact ⟨_, _, _, rfl, .typeTest _⟩
+  · rcases rest with _ | ⟨a, _ | ⟨b, rest⟩⟩ <;> simp at len
+    have e : Frontend.lowerInstruction ctx pc ins = Option.map (· :: [])
+        (do let vs ← [a].mapM ctx.src; let t ← ctx.jumpTarget (.Label l)
+            return FullBeam.Instr.exec (.typeTest .list) vs [] (some t)) := by
+      simp only [Frontend.lowerInstruction, op, args]; rfl
+    rw [e] at ref
+    obtain ⟨i, hi, rfl⟩ := Option.map_eq_some_iff.mp ref
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hi
+    obtain ⟨vs, _, t, _, rfl⟩ := hi
+    exact ⟨_, _, _, rfl, .typeTest _⟩
+  · rcases rest with _ | ⟨a, _ | ⟨b, rest⟩⟩ <;> simp at len
+    have e : Frontend.lowerInstruction ctx pc ins = Option.map (· :: [])
+        (do let vs ← [a].mapM ctx.src; let t ← ctx.jumpTarget (.Label l)
+            return FullBeam.Instr.exec (.typeTest .function) vs [] (some t)) := by
+      simp only [Frontend.lowerInstruction, op, args]; rfl
+    rw [e] at ref
+    obtain ⟨i, hi, rfl⟩ := Option.map_eq_some_iff.mp ref
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hi
+    obtain ⟨vs, _, t, _, rfl⟩ := hi
+    exact ⟨_, _, _, rfl, .typeTest _⟩
+  · rcases rest with _ | ⟨a, _ | ⟨b, rest⟩⟩ <;> simp at len
+    have e : Frontend.lowerInstruction ctx pc ins = Option.map (· :: [])
+        (do let vs ← [a].mapM ctx.src; let t ← ctx.jumpTarget (.Label l)
+            return FullBeam.Instr.exec (.typeTest .boolean) vs [] (some t)) := by
+      simp only [Frontend.lowerInstruction, op, args]; rfl
+    rw [e] at ref
+    obtain ⟨i, hi, rfl⟩ := Option.map_eq_some_iff.mp ref
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hi
+    obtain ⟨vs, _, t, _, rfl⟩ := hi
+    exact ⟨_, _, _, rfl, .typeTest _⟩
+  · rcases rest with _ | ⟨a, _ | ⟨b, rest⟩⟩ <;> simp at len
+    have e : Frontend.lowerInstruction ctx pc ins = Option.map (· :: [])
+        (do let vs ← [a].mapM ctx.src; let t ← ctx.jumpTarget (.Label l)
+            return FullBeam.Instr.exec (.typeTest .bitstring) vs [] (some t)) := by
+      simp only [Frontend.lowerInstruction, op, args]; rfl
+    rw [e] at ref
+    obtain ⟨i, hi, rfl⟩ := Option.map_eq_some_iff.mp ref
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hi
+    obtain ⟨vs, _, t, _, rfl⟩ := hi
+    exact ⟨_, _, _, rfl, .typeTest _⟩
+
 /-! ### The `lowers` field of the admission table -/
 
 /-- The `lowers` field: an instruction of `spec`'s opcode lowers to exactly one admitted source
@@ -284,10 +499,22 @@ theorem lowers_testHeap : LowersOk LiftAdmit.specTestHeap := by
   obtain ⟨_, _, _, _, _, rfl⟩ := lowered_test_heap op ref
   exact ⟨_, rfl, .exec _ _ _ _ (.gcSafepoint _) .noFail⟩
 
+theorem lowers_test {o : Nat} (member : o ∈ LiftAdmit.testOpcodes) : LowersOk (LiftAdmit.specTest o) := by
+  intro ctx pc ins l op shape lowered
+  simp only [LiftAdmit.specTest] at op shape
+  obtain ⟨is, ref, rfl⟩ := f0_lowered_reference
+    (List.mem_map.mpr ⟨_, LiftAdmit.mem_test member, op.symm⟩) lowered
+  obtain ⟨p, srcs, fail, rfl, hp⟩ := lowered_test member op shape ref
+  refine ⟨_, rfl, .exec _ _ _ _ hp ?_⟩
+  cases fail
+  · exact .noFail
+  · exact .label _
+
 /-- **The `lowers` field of every entry.** -/
 theorem lowers_all : ∀ spec ∈ LiftAdmit.admittedSpecs, LowersOk spec :=
   LiftAdmit.forall_spec lowers_label lowers_funcInfo lowers_intCodeEnd lowers_call lowers_callLast
     lowers_callOnly lowers_return lowers_move lowers_callExtOnly lowers_line lowers_testHeap
+    (fun _ member => lowers_test member)
 
 /-- An admitted instruction lowers to exactly one admitted source instruction. -/
 theorem _root_.BeamcProofs.Sim.BeamToSsa.LiftAdmit.Admitted.lowers {ins : beamc_core.beam.BeamInstr} (h : LiftAdmit.Admitted ins)

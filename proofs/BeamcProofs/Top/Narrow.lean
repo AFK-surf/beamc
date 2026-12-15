@@ -207,7 +207,7 @@ private def NarrowConj (ins : beam.BeamInstr) : Prop :=
     (ins.opcode = 5#u16 →
       ∃ (a : U64) (l : U32), ins.args.val = [.Unsigned a, .Label l, .Unsigned 0#u64] ∧ a.val ≤ 255) ∧
     (ins.opcode = 4#u16 → ∃ (a : U64) (l : U32), ins.args.val = [.Unsigned a, .Label l] ∧ a.val ≤ 255) ∧
-    (ins.opcode.val ∈ testOpcodes → testShape ins)
+    (ins.opcode.val ∈ testOpcodes → testShape ins.opcode.val ins)
 
 /-- **The narrow check's conjuncts give each admitted opcode's shape** (the one case split over the
 table outside its field theorems). -/
@@ -227,7 +227,7 @@ private theorem admitted_of_conj {ins : beam.BeamInstr} (h : NarrowConj ins) : A
         ⟨src o, dst o⟩)
       (fun e => ext (UScalar.eq_of_val_eq (by simp [LiftAdmit.specCallExtOnly] at e; simp [← e])))
       (fun _ => trivial) (fun _ => trivial)
-      (fun o m e => tests (by simp only [specTest] at e; rw [← e]; exact m))
+      (fun o m e => by simp only [specTest] at e ⊢; rw [← e] at m ⊢; exact tests m)
   obtain ⟨s, smem, sop⟩ := List.mem_map.mp member
   exact ⟨s, smem, sop.symm, shape s smem sop, args⟩
 
