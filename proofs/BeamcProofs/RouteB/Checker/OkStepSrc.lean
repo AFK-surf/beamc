@@ -534,5 +534,172 @@ theorem switch_step {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
   · simp only [Option.some.injEq, BeamcProofs.Spec.FullVal.bool.injEq] at dn
     exact dn
 
+open BeamcProofs.SsaSym BeamcProofs.SsaSym.Ext in
+/-- A case that was not rejected ran on an arena that had not overflowed, and only grew it. -/
+theorem switch_body_nov {px : BeamcCore.CertCheck.certfmt.PathExt} {cases : Slice BeamcCore.Opt.ssa.SwitchCase}
+    {a : Std.Usize} {vsym : Std.U32} {last : Std.Usize}
+    {v1 : alloc.vec.Vec BeamcCore.Opt.ssa_sym.sym.Node} {v2 : alloc.vec.Vec Std.U32} {i : Std.U32} {b : Bool}
+    {ps : certcheck_mach.path_check.P} {work : Std.U64} {j : Std.Usize}
+    {n1 : alloc.vec.Vec BeamcCore.Opt.ssa_sym.sym.Node} {t1 : alloc.vec.Vec Std.U32} {i1 : Std.U32}
+    {ps1 : certcheck_mach.path_check.P} {w1 : Std.U64} {j1 : Std.Usize}
+    (h : certcheck_mach.path_check.src_switch_loop.body px cases a vsym last v1 v2 i b ps work j true =
+      ok (ControlFlow.cont (n1, t1, i1, false, ps1, w1, j1, true)))
+    (bound : (absArena ⟨n1, t1, i1, false⟩).length < NONE)
+    (jframe : ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps px d (node : Std.U32) (holds : Bool) w ar' w',
+      certcheck_mach.path_check.justifies ar ps px d node holds w = ok (true, ar', w') →
+      ar'.overflow = false → (absArena ar').length < NONE →
+      absArena ar <+: absArena ar' ∧ ((absArena ar).WF → (absArena ar').WF) ∧ ar.overflow = false) :
+    b = false ∧ absArena ⟨v1, v2, i, b⟩ <+: absArena ⟨n1, t1, i1, false⟩ := by
+  unfold certcheck_mach.path_check.src_switch_loop.body at h
+  replace h := iteB_t (c := true) rfl h
+  by_cases hjl : j < last
+  swap
+  · have e := Result.ok_injective (iteP_f hjl h); simp at e
+  replace h := iteP_t hjl h
+  bindv h as sc with hsc
+  bindv h as ⟨k, ar⟩ with hk
+  bindv h as ⟨cond, ar1⟩ with hc
+  bindv h as ⟨o, ps2⟩ with hnd
+  bindv h as ⟨ar2, work1, ok2⟩ with hjs
+  bindv h as ok3 with hok3
+  bindv h as j2 with hj2
+  have e := Result.ok_injective h
+  simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+  obtain ⟨en, et, ei, eo, rfl, rfl, rfl, rfl⟩ := e
+  have ar2eq : ar2 = ⟨n1, t1, i1, false⟩ := by
+    cases ar2; simp only at en et ei eo; subst en et ei eo; rfl
+  subst ar2eq
+  rcases o with _ | d
+  · have := Result.ok_injective hjs; simp at this; obtain ⟨-, -, rfl⟩ := this
+    simp at hok3
+  bindv hjs as ⟨jb, ar3, work2⟩ with hjust
+  bindv hjs as b2 with hb2
+  have e3 := Result.ok_injective hjs
+  simp only [Prod.mk.injEq] at e3
+  obtain ⟨rfl, rfl, rfl⟩ := e3
+  have hjb : jb = true := by
+    cases jb
+    · have := Result.ok_injective hb2; simp at this; subst this; simp at hok3
+    · rfl
+  subst hjb
+  obtain ⟨pre13, -, nov1⟩ := jframe _ _ _ _ _ _ _ _ _ hjust rfl bound
+  have bound1 : (absArena ar1).length < NONE := by have := pre13.length_le; omega
+  obtain ⟨kn, hki, -, -, -, -⟩ := switchKey_intern hk
+  have novk : ar.overflow = false := by
+    cases e : ar.overflow
+    · rfl
+    · have := intern_ov hc e; rw [nov1] at this; cases this
+  obtain ⟨-, r2⟩ := intern_full hc nov1 bound1
+  have boundk : (absArena ar).length < NONE := by have := r2.pre.length_le; omega
+  obtain ⟨nova, r1⟩ := intern_full hki novk boundk
+  exact ⟨nova, (r1.pre.trans r2.pre).trans pre13⟩
+
+open BeamcProofs.SsaSym BeamcProofs.SsaSym.Ext in
+/-- **`src_switch`'s loop** (accepted, not overflowed): `Ok` kept along the cases tried, and each
+case `j < last` decided whether the selector equals its key exactly (`j = a`). -/
+theorem switch_loop {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
+    {px : BeamcCore.CertCheck.certfmt.PathExt} {cases : Slice BeamcCore.Opt.ssa.SwitchCase}
+    {a : Std.Usize} {vsym : Std.U32} {last : Std.Usize}
+    (A0 : BeamcCore.Opt.ssa_sym.sym.Arena) (ps0 : certcheck_mach.path_check.P) (vval : BeamcProofs.Spec.FullVal)
+    (hv : denote (absArena A0) V vsym.val = some vval) (vlt : vsym.val < (absArena A0).length)
+    (vlane : (laneOf f (absArena A0) vsym.val).map valTypeCode = some (valTypeCode .Term))
+    (envT : EnvTyped f V)
+    (jframe : ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps px d (node : Std.U32) (holds : Bool) w ar' w',
+      certcheck_mach.path_check.justifies ar ps px d node holds w = ok (true, ar', w') →
+      ar'.overflow = false → (absArena ar').length < NONE →
+      absArena ar <+: absArena ar' ∧ ((absArena ar).WF → (absArena ar').WF) ∧ ar.overflow = false)
+    (justOk : ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps px d (node : Std.U32) (holds : Bool) w ar' w',
+      certcheck_mach.path_check.justifies ar ps px d node holds w = ok (true, ar', w') →
+      ar'.overflow = false → Ok f V ar ps → Ok f V ar' ps)
+    (just : JustifiesFails V (Ok f V)) :
+    ∀ (v1 : alloc.vec.Vec BeamcCore.Opt.ssa_sym.sym.Node) (v2 : alloc.vec.Vec Std.U32) (i : Std.U32) (b : Bool)
+      (ps : certcheck_mach.path_check.P) (work : Std.U64) (j : Std.Usize) (ok1 : Bool) r,
+      (ok1 = true → b = false → (absArena ⟨v1, v2, i, false⟩).length < NONE →
+        absArena A0 <+: absArena ⟨v1, v2, i, false⟩ ∧ Ok f V ⟨v1, v2, i, false⟩ ps ∧
+        ps.lits = ps0.lits ∧ ps.lit_at = ps0.lit_at ∧ j.val ≤ last.val ∧
+        ∀ j' (hj : j' < j.val) (hc : j' < cases.val.length),
+          vval.exactEq (BeamcProofs.Opt.Extracted.CoreToFullSsa.switchKey (cases.val[j']'hc).key) =
+            decide (j' = a.val)) →
+      certcheck_mach.path_check.src_switch_loop v1 v2 i b px ps cases work a vsym last j ok1 = ok r →
+      (r.2.2.2.2.2.2 = true → r.2.2.2.1 = false →
+        (absArena ⟨r.1, r.2.1, r.2.2.1, false⟩).length < NONE →
+        absArena A0 <+: absArena ⟨r.1, r.2.1, r.2.2.1, false⟩ ∧ Ok f V ⟨r.1, r.2.1, r.2.2.1, false⟩ r.2.2.2.2.1 ∧
+        r.2.2.2.2.1.lits = ps0.lits ∧ r.2.2.2.2.1.lit_at = ps0.lit_at ∧
+        ∀ j' (hj : j' < last.val) (hc : j' < cases.val.length),
+          vval.exactEq (BeamcProofs.Opt.Extracted.CoreToFullSsa.switchKey (cases.val[j']'hc).key) =
+            decide (j' = a.val)) := by
+  intro v1 v2 i b ps work j ok1 r inv h
+  unfold certcheck_mach.path_check.src_switch_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun (st : alloc.vec.Vec BeamcCore.Opt.ssa_sym.sym.Node × alloc.vec.Vec Std.U32 × Std.U32 × Bool ×
+        certcheck_mach.path_check.P × Std.U64 × Std.Usize × Bool) =>
+      st.2.2.2.2.2.2.2 = true → st.2.2.2.1 = false → (absArena ⟨st.1, st.2.1, st.2.2.1, false⟩).length < NONE →
+        absArena A0 <+: absArena ⟨st.1, st.2.1, st.2.2.1, false⟩ ∧ Ok f V ⟨st.1, st.2.1, st.2.2.1, false⟩ st.2.2.2.2.1 ∧
+        st.2.2.2.2.1.lits = ps0.lits ∧ st.2.2.2.2.1.lit_at = ps0.lit_at ∧ st.2.2.2.2.2.2.1.val ≤ last.val ∧
+        ∀ j' (hj : j' < st.2.2.2.2.2.2.1.val) (hc : j' < cases.val.length),
+          vval.exactEq (BeamcProofs.Opt.Extracted.CoreToFullSsa.switchKey (cases.val[j']'hc).key) =
+            decide (j' = a.val))
+    (fun (r : alloc.vec.Vec BeamcCore.Opt.ssa_sym.sym.Node × alloc.vec.Vec Std.U32 × Std.U32 × Bool ×
+        certcheck_mach.path_check.P × Std.U64 × Bool) =>
+      r.2.2.2.2.2.2 = true → r.2.2.2.1 = false →
+        (absArena ⟨r.1, r.2.1, r.2.2.1, false⟩).length < NONE →
+        absArena A0 <+: absArena ⟨r.1, r.2.1, r.2.2.1, false⟩ ∧ Ok f V ⟨r.1, r.2.1, r.2.2.1, false⟩ r.2.2.2.2.1 ∧
+        r.2.2.2.2.1.lits = ps0.lits ∧ r.2.2.2.2.1.lit_at = ps0.lit_at ∧
+        ∀ j' (hj : j' < last.val) (hc : j' < cases.val.length),
+          vval.exactEq (BeamcProofs.Opt.Extracted.CoreToFullSsa.switchKey (cases.val[j']'hc).key) =
+            decide (j' = a.val))
+    ?_ ?_ _ _ inv h
+  · rintro ⟨w1, w2, wi, wb, wps, ww, wj, wok⟩ ⟨n1, t1, ni, nb, nps, nw, nj, nok⟩ inv1 step nok1 nb1 nbd
+    simp only at inv1 nok1 nb1 nbd ⊢
+    subst nok1 nb1
+    cases wok
+    · unfold certcheck_mach.path_check.src_switch_loop.body at step
+      have := Result.ok_injective step; simp at this
+    obtain ⟨wbf, pre⟩ := switch_body_nov step nbd jframe
+    subst wbf
+    obtain ⟨p0, ok0, l0, la0, jl, facts⟩ := inv1 rfl rfl (Nat.lt_of_le_of_lt pre.length_le nbd)
+    obtain ⟨hj1, hjl, pre', okn, ln, lan, dec⟩ := switch_step step nbd (Nat.lt_of_lt_of_le vlt p0.length_le)
+      (by rw [laneOf_prefix p0 vlt]; exact vlane) envT jframe justOk just ok0
+    refine ⟨p0.trans pre', okn, ln.trans l0, lan.trans la0, ?_, fun j' hj hc => ?_⟩
+    · have : wj.val < last.val := by simpa using hjl
+      omega
+    · by_cases hlt : j' < wj.val
+      · exact facts j' hlt hc
+      · have e : j' = wj.val := by omega
+        subst e
+        obtain ⟨hjc, hd⟩ := dec vval (by rw [denote_prefix V p0 _ vlt]; exact hv)
+        rw [hd]
+        simp only [decide_eq_decide]
+        constructor
+        · rintro rfl; rfl
+        · intro e; exact UScalar.eq_of_val_eq e
+  · rintro ⟨w1, w2, wi, wb, wps, ww, wj, wok⟩ ⟨r1, r2, ri, rb, rps, rw', rok⟩ inv1 step rok1 rb1 rbd
+    simp only at inv1 rok1 rb1 rbd ⊢
+    unfold certcheck_mach.path_check.src_switch_loop.body at step
+    cases wok
+    · have := Result.ok_injective step
+      simp only [ControlFlow.done.injEq, Prod.mk.injEq] at this
+      obtain ⟨-, -, -, -, -, -, rfl⟩ := this
+      cases rok1
+    replace step := iteB_t (c := true) rfl step
+    by_cases hjl : wj < last
+    · replace step := iteP_t hjl step
+      obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      have := Result.ok_injective step; simp at this
+    · have e := Result.ok_injective (iteP_f hjl step)
+      simp only [ControlFlow.done.injEq, Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := e
+      obtain ⟨p0, ok0, l0, la0, jl, facts⟩ := inv1 rfl rb1 rbd
+      have : wj.val = last.val := by
+        have : ¬ wj.val < last.val := fun h => hjl (by simpa using h)
+        omega
+      exact ⟨p0, ok0, l0, la0, fun j' hj hc => facts j' (by omega) hc⟩
+
 end BeamcProofs.RouteB.Cut.Word
 
