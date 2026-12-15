@@ -126,8 +126,14 @@ pub(crate) fn stack_address_space() -> usize {
 }
 
 /// Reserves a native stack slab and protects guard pages where required.
-/// Returns its base address and the guard size for each stack in it.
-pub(crate) fn reserve_stack_slab(reserve: usize, capacity: usize, hint: usize) -> (usize, usize) {
+/// Returns its base address and the guard size for each stack in it, or `None` when the system
+/// cannot map it (the address space, or on OpenBSD `RLIMIT_DATA`, is used up; under Linux
+/// `vm.overcommit_memory=2` the mapping also counts against the commit limit).
+pub(crate) fn reserve_stack_slab(
+    reserve: usize,
+    capacity: usize,
+    hint: usize,
+) -> Option<(usize, usize)> {
     let len = reserve * capacity;
     let base = unsafe {
         libc::mmap(
@@ -140,7 +146,7 @@ pub(crate) fn reserve_stack_slab(reserve: usize, capacity: usize, hint: usize) -
         )
     };
     if base == libc::MAP_FAILED {
-        crate::fatal::out_of_memory(len);
+        return None;
     }
     let base = base as usize;
     #[cfg(target_os = "linux")]
@@ -163,7 +169,7 @@ pub(crate) fn reserve_stack_slab(reserve: usize, capacity: usize, hint: usize) -
     };
     #[cfg(not(target_os = "openbsd"))]
     let guard = 0;
-    (base, guard)
+    Some((base, guard))
 }
 
 /// Unmaps a slab `reserve_stack_slab` returned (`len = reserve * capacity`).
