@@ -136,7 +136,9 @@ for the train), three parts, reported by SF for every train:
 - **(b3) First stop.** Running the binary of (b1): how many distinct functions ran before the
   first stop, and the MFA it stopped at (a gate fail-stop, `R-RT-BIF-GATE`, or a fault). While
   (b1) is `no`, it is simulated on the production build of the same closure with the certified
-  gate flag set, and reported as simulated.
+  gate flag set, and reported as simulated. It is measured in every headline run on the commit
+  under test (`scripts/headline/b3.py`: gdb sets `beamrt::certified::ENABLED` before any code
+  runs, so the gate and its admitted list are that commit's), never read from a stored file.
 
 The per-module count (N/1,321) is a single-module-world number, kept in item 12 as an appendix
 only.
