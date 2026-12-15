@@ -106,6 +106,48 @@ theorem kept_strip' {α β : Type} {c1 c2 c3 : Prop} [Decidable c1] [Decidable c
     · rw [if_pos e3] at h ⊢; exact h
     · rw [if_neg e3] at h ⊢; exact kept_leaf h
 
+/-- A guard whose both arms reject: the run rejects. -/
+theorem kept_rej {α β : Type} {K : Result Bool} {y z : α × β}
+    (h : (do let _ ← K; ok (false, y) : Result (Bool × α × β)) = ok (true, z)) : False := by
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  simp at h
+
+/-- The operand tail when the rule body rejects outright (`simp` folded both arms of the guard):
+the run rejects (stated as the rejecting equation, so callers continue as before). -/
+theorem kept_none {α β : Type} {c1 c2 c3 : Prop} [Decidable c1] [Decidable c2]
+    [Decidable c3] {K : Result Bool} {y z : α × β}
+    (h : (if c1 then ok (false, y) else if c2 then
+      (do let _ ← K; ok (false, y)) else
+      (if c3 then ok (false, y) else (do let _ ← K; ok (false, y)))) =
+        (ok (true, z) : Result (Bool × α × β))) :
+    (ok (false, y) : Result (Bool × α × β)) = ok (true, z) := by
+  by_cases e1 : c1
+  · rw [if_pos e1] at h; exact h
+  rw [if_neg e1] at h
+  by_cases e2 : c2
+  · rw [if_pos e2] at h; exact (kept_rej h).elim
+  · rw [if_neg e2] at h
+    by_cases e3 : c3
+    · rw [if_pos e3] at h; exact h
+    · rw [if_neg e3] at h; exact (kept_rej h).elim
+
+/-- The same, `b` present first. -/
+theorem kept_none' {α β : Type} {c1 c2 c3 : Prop} [Decidable c1] [Decidable c2]
+    [Decidable c3] {K : Result Bool} {y z : α × β}
+    (h : (if c1 then ok (false, y) else if c2 then
+      (if c3 then ok (false, y) else (do let _ ← K; ok (false, y))) else
+      (do let _ ← K; ok (false, y))) = (ok (true, z) : Result (Bool × α × β))) :
+    (ok (false, y) : Result (Bool × α × β)) = ok (true, z) := by
+  by_cases e1 : c1
+  · rw [if_pos e1] at h; exact h
+  rw [if_neg e1] at h
+  by_cases e2 : c2
+  · rw [if_pos e2] at h
+    by_cases e3 : c3
+    · rw [if_pos e3] at h; exact h
+    · rw [if_neg e3] at h; exact (kept_rej h).elim
+  · rw [if_neg e2] at h; exact (kept_rej h).elim
+
 /-- Past `word_rule`'s `value_leaves_kept` guards on an accepted run (`h : … = ok (true, …)`). -/
 syntax "kept_ok " ident ppSpace term:max ppSpace term:max ppSpace term:max ppSpace term:max ppSpace term:max : tactic
 macro_rules
@@ -113,6 +155,8 @@ macro_rules
       first
       | replace $h:ident := kept_strip $h:ident
       | replace $h:ident := kept_strip' $h:ident
+      | replace $h:ident := kept_none $h:ident
+      | replace $h:ident := kept_none' $h:ident
       | (change (ite _ _ _) = _ at $h:ident
          first
          | replace $h:ident := kept_strip $h:ident
