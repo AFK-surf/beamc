@@ -133,8 +133,7 @@ def bootProc {World : Type} (ws : List (BitVec 64)) (world : World) : Proc World
   off := fun _ => none
   bins := fun _ => none
   excTrace := []
-  mailbox := []
-  cursor := 0
+  mbox := {}
   dict := []
   peers := []
   xExtra := ws.drop abiReal.xRegs

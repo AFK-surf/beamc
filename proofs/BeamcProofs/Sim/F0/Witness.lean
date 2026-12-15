@@ -572,8 +572,7 @@ def proc0 : Proc Unit where
   off _ := none
   bins _ := none
   excTrace := []
-  mailbox := []
-  cursor := 0
+  mbox := {}
   dict := []
   peers := []
   xExtra := []

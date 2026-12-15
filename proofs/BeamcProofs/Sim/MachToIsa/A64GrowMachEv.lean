@@ -293,7 +293,7 @@ theorem a64_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
     rw [if_pos rfl, sp, hr.sp]
   simp only [RowSat, abiTable]
   refine ⟨⟨rfl, trivial, trivial, trivial, hspm⟩, hrun, trivial, trivial, henv, rfl, rfl, rfl, trivial,
-    keepReg 28 (by decide), fun r hr' => ?_, ?_, ?_, ?_, ms.proc.world, ?_, ?_, trivial, ?_, ?_, ?_⟩
+    keepReg 28 (by decide), fun r hr' => ?_, ?_, ?_, ?_, ms.proc.world, ?_, ?_, (by simp), ?_, ?_, ?_⟩
   · rcases hsubK r hr' with h | h
     · exact keepReg r h
     · subst h; exact keep30

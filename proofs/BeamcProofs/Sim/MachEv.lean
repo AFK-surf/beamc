@@ -31,6 +31,7 @@ Definitions only: no theorems, no `sorry`.
 import BeamcProofs.Sim.MachToIsa
 import BeamcProofs.Sim.MachToIsa.EventTrace
 import BeamcProofs.Sim.FullRepr
+import BeamcProofs.Sim.MailboxW
 import BeamcProofs.Spec.F0Builtins
 
 open Aeneas Aeneas.Std
@@ -278,9 +279,9 @@ structure Proc (W : Type) where
   bins : Nat → Option (List UInt8)
   /-- The raw stack trace of the pending exception (`raw_trace`). -/
   excTrace : List (BitVec 64)
-  /-- The mailbox: message words in arrival order and the receive cursor. -/
-  mailbox : List (BitVec 64)
-  cursor : Nat
+  /-- The mailbox (`MsgQueue`): `Spec.Mailbox` over message words (F2, `Sim/MailboxW.lean`): the
+  messages in arrival order with their lanes, the lane cursors, the peeked message, the markers. -/
+  mbox : MailboxW
   /-- The process dictionary (key and value words). -/
   dict : List (BitVec 64 × BitVec 64)
   /-- Link and monitor peer terms, `p.roots`, and the overflow x registers `x_extra`. -/
@@ -291,6 +292,9 @@ structure Proc (W : Type) where
   /-- `live_x`: how many x registers are roots. -/
   liveX : Nat
   world : W
+
+/-- The message words the process holds (GC roots), in arrival order. -/
+abbrev Proc.mailbox {W : Type} (p : Proc W) : List (BitVec 64) := p.mbox.words
 
 structure State (W : Type) where
   m : MState
@@ -803,7 +807,9 @@ def RowSat (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
     else
       s'.proc.world = w₁ ∧ s'.proc.mailbox = s.proc.mailbox ∧
         s'.proc.pendingExit = s.proc.pendingExit) ∧
-    s'.proc.cursor = s.proc.cursor ∧
+    -- The mailbox's bookkeeping moves only by the arrivals (ordinary lane, `enqueue false`).
+    s'.proc.mbox.ctl = ((s'.proc.mailbox.drop s.proc.mailbox.length).foldl
+      (fun mb w => mb.enqueue false w) s.proc.mbox).ctl ∧
     -- The runtime never places the young generation over the stack or `ctx`.
     (Separated arch abi s → Separated arch abi s') ∧
     -- The heap outside the young generation stays in memory and separated (R-RT-SEPARATED).
