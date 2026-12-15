@@ -878,25 +878,25 @@ theorem type_set_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.lengt
             ok_inj hbe
             simpa using hbe
           by_cases hbt : be = true
-          · simp only [hbt, ↓reduceIte, if_true, if_false] at h; ok_inj h
+          · simp only [hbt, ↓reduceIte, if_true, if_false] at h; (try simp at h); (try ok_inj h)
             exact ⟨(by first | exact h | exact h.2 | exact h.2.1), fun e => (by cases e), fun _ => ⟨hiaf, .inl (hbe' hbt)⟩⟩
           · simp only [hbt, ↓reduceIte, if_true, if_false] at h
             by_cases hnbt : nb = true
-            · simp only [hnbt, ↓reduceIte, if_true, if_false] at h; ok_inj h
+            · simp only [hnbt, ↓reduceIte, if_true, if_false] at h; (try simp at h); (try ok_inj h)
               exact ⟨(by first | exact h | exact h.2 | exact h.2.1), fun e => (by cases e), fun _ => ⟨hiaf, .inr (.inl hnbt)⟩⟩
             · simp only [hnbt, ↓reduceIte, if_true, if_false] at h
               by_cases hibt : ib = true
-              · simp only [hibt, ↓reduceIte, if_true, if_false] at h; ok_inj h
+              · simp only [hibt, ↓reduceIte, if_true, if_false] at h; (try simp at h); (try ok_inj h)
                 exact ⟨(by first | exact h | exact h.2 | exact h.2.1), fun e => (by cases e), fun _ => ⟨hiaf, .inr (.inr ⟨hibt, (by first | exact h.1 | exact h | simp_all)⟩)⟩⟩
               · simp only [hibt, ↓reduceIte, if_true, if_false] at h; ok_inj h; first | exact h.elim | exact h.1.elim | simp_all
         · simp only [hiaf, ↓reduceIte, if_true, if_false] at h; ok_inj h; first | exact h.elim | exact h.1.elim | simp_all
       · simp only [↓reduceIte, if_true, if_false] at h
         by_cases hit : it = true
-        · simp only [hit, ↓reduceIte, if_true, if_false] at h; ok_inj h
+        · simp only [hit, ↓reduceIte, if_true, if_false] at h; (try simp at h); (try ok_inj h)
           exact ⟨(by first | exact h | exact h.2 | exact h.2.1), fun _ => .inl hit, fun e => by cases e⟩
         · simp only [hit, ↓reduceIte, if_true, if_false] at h
           by_cases hibt : ib = true
-          · simp only [hibt, ↓reduceIte, if_true, if_false] at h; ok_inj h
+          · simp only [hibt, ↓reduceIte, if_true, if_false] at h; (try simp at h); (try ok_inj h)
             exact ⟨(by first | exact h | exact h.2 | exact h.2.1), fun _ => .inr ⟨hibt, (by first | exact h.1 | exact h | simp_all)⟩, fun e => by cases e⟩
           · simp only [hibt, ↓reduceIte, if_true, if_false] at h; ok_inj h; first | exact h.elim | exact h.1.elim | simp_all
     obtain ⟨e6, dtrue, dfalse⟩ := dec
@@ -1275,7 +1275,7 @@ theorem rule_sound_W_TYPE_SET (hprem : Wexpand.WexpandPremises) (henv : TypeSetE
       have t1 : Nat.testBit (op.val ||| 32768) 15 = true := by
         rw [Nat.testBit_or]; exact Bool.or_eq_true_iff.mpr (.inr (by decide))
       exact le_trans (by decide) (Nat.ge_two_pow_of_testBit t1)
-    have tail : ∀ (X : Result (Bool × ssa_sym.sym.Arena × Std.U64)),
+    have tail : ∀ (X : Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64)),
         (if op1 ≥ ssa_sym.ssa.OP_TYPE_TEST then do
           let i ← ssa_sym.ssa.OP_TYPE_TEST + 100#u16
           if op1 < i then X else ok (false, ar2, work2)
