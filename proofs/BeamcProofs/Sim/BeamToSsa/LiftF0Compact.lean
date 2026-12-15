@@ -17,10 +17,12 @@ open BeamcProofs.Opt.Extracted.LiftLayout (RemappedBlock compact_and_mark_loop_l
 variable {direct : ssa.FuncId → Nat → Prop}
 
 /-- The rows the lifter emits for the F0 fragment. A non-tail direct call (`call`, 4) has one
-result, no exception edge, and meets `direct` (callee, argument count) like a direct tail call. -/
+result, no exception edge, and meets `direct` (callee, argument count) like a direct tail call. An
+`update_record` (181) row has no exception edge (F0 opens no handler: `exc_edge` gives none). -/
 def F0Emit (direct : ssa.FuncId → Nat → Prop) : ssa.SsaInstr → Prop
   | .ConstSmall _ _ | .ConstAtom _ _ | .ConstNil _ | .Line _ | .RedsCheck _ | .HeapCheck _ => True
   | .CallDirect dsts c args none => dsts.val.length = 1 ∧ direct c args.val.length
+  | .Prim _ (.UpdateRecord _ _ _) _ none => True
   | _ => False
 
 /-- The terminators the lifter emits for the F0 fragment. A jump never enters
@@ -41,11 +43,13 @@ def RowsOk (direct : ssa.FuncId → Nat → Prop) (avoid : Nat) (blocks : List s
 theorem instr_edge_f0 {ins : ssa.SsaInstr} (shape : F0Emit direct ins) : ssa.verify.instr_edge ins = ok none := by
   cases ins <;> try simp_all [F0Emit, ssa.verify.instr_edge]
   case CallDirect exc => cases exc <;> simp_all [F0Emit, ssa.verify.instr_edge]
+  case Prim op fail => cases op <;> cases fail <;> simp_all [F0Emit, ssa.verify.instr_edge]
 
 theorem set_instr_edge_f0 {ins : ssa.SsaInstr} (shape : F0Emit direct ins) (map : Slice U32) :
     ssa.verify.set_instr_edge ins map = ok ins := by
   cases ins <;> try simp_all [F0Emit, ssa.verify.set_instr_edge]
   case CallDirect exc => cases exc <;> simp_all [F0Emit, ssa.verify.set_instr_edge]
+  case Prim op fail => cases op <;> cases fail <;> simp_all [F0Emit, ssa.verify.set_instr_edge]
 
 /-- With F0 rows the instruction scan of `block_succs` adds no edge. -/
 private theorem succs_scan {b : ssa.SsaBlock} (rows : ∀ ins ∈ b.instrs.val, F0Emit direct ins)

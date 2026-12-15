@@ -74,7 +74,7 @@ structure BlockFacts (direct : ssa.FuncId → Nat → Prop) (avoid : Nat) (input
 fact, `decide` on each admitted opcode. -/
 theorem admitted_not_handler {ins : beam.BeamInstr} (h : LiftAdmit.Admitted ins) :
     LiftEffectFields.handlerOpcode ins.opcode = false := by
-  rcases h.opcode_cases with e | e | e | e | e | e | e | e | e | e | e <;> rw [e] <;> decide
+  rcases h.opcode_cases with e | e | e | e | e | e | e | e | e | e | e | e <;> rw [e] <;> decide
 
 /-- An F0 instruction opens or closes no handler: the dispatcher keeps the handler stack. -/
 theorem f0_keeps_stack {state after : FnLift} {input : LiftInput} {index block : Usize}
