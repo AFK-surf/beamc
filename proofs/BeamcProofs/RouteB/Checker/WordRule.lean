@@ -70,37 +70,41 @@ theorem kept_leaf {α β : Type} {K : Result Bool} {X : Result (Bool × α × β
 
 /-- `word_rule`'s operand tail without its two `value_leaves_kept` guards (`b` present, then
 absent). -/
-theorem kept_strip {α β : Type} {c1 c2 c3 : Prop} {_ : Decidable c1} {_ : Decidable c2}
-    {_ : Decidable c3} {K : Result Bool} {X X' : Result (Bool × α × β)} {y z : α × β}
+theorem kept_strip {α β : Type} {c1 c2 c3 : Prop} [Decidable c1] [Decidable c2]
+    [Decidable c3] {K : Result Bool} {X X' : Result (Bool × α × β)} {y z : α × β}
     (h : (if c1 then ok (false, y) else if c2 then (if c3 then ok (false, y) else
       (do let b1 ← K; if b1 then X else ok (false, y))) else
       (do let b1 ← K; if b1 then X' else ok (false, y))) = ok (true, z)) :
     (if c1 then ok (false, y) else if c2 then (if c3 then ok (false, y) else X) else X') =
       ok (true, z) := by
-  split at h
-  · exact h
-  · split at h
-    · split at h
-      · exact h
-      · rw [if_neg ‹_›, if_pos ‹_›, if_neg ‹_›]; exact kept_leaf h
-    · rw [if_neg ‹_›, if_neg ‹_›]; exact kept_leaf h
+  by_cases e1 : c1
+  · rw [if_pos e1] at h ⊢; exact h
+  rw [if_neg e1] at h ⊢
+  by_cases e2 : c2
+  · rw [if_pos e2] at h ⊢
+    by_cases e3 : c3
+    · rw [if_pos e3] at h ⊢; exact h
+    · rw [if_neg e3] at h ⊢; exact kept_leaf h
+  · rw [if_neg e2] at h ⊢; exact kept_leaf h
 
 /-- The same, `b` absent first (the shape `simp` leaves). -/
-theorem kept_strip' {α β : Type} {c1 c2 c3 : Prop} {_ : Decidable c1} {_ : Decidable c2}
-    {_ : Decidable c3} {K : Result Bool} {X X' : Result (Bool × α × β)} {y z : α × β}
+theorem kept_strip' {α β : Type} {c1 c2 c3 : Prop} [Decidable c1] [Decidable c2]
+    [Decidable c3] {K : Result Bool} {X X' : Result (Bool × α × β)} {y z : α × β}
     (h : (if c1 then ok (false, y) else if c2 then
       (do let b1 ← K; if b1 then X' else ok (false, y)) else
       (if c3 then ok (false, y) else (do let b1 ← K; if b1 then X else ok (false, y)))) =
         ok (true, z)) :
     (if c1 then ok (false, y) else if c2 then X' else (if c3 then ok (false, y) else X)) =
       ok (true, z) := by
-  split at h
-  · exact h
-  · split at h
-    · rw [if_neg ‹_›, if_pos ‹_›]; exact kept_leaf h
-    · split at h
-      · exact h
-      · rw [if_neg ‹_›, if_neg ‹_›, if_neg ‹_›]; exact kept_leaf h
+  by_cases e1 : c1
+  · rw [if_pos e1] at h ⊢; exact h
+  rw [if_neg e1] at h ⊢
+  by_cases e2 : c2
+  · rw [if_pos e2] at h ⊢; exact kept_leaf h
+  · rw [if_neg e2] at h ⊢
+    by_cases e3 : c3
+    · rw [if_pos e3] at h ⊢; exact h
+    · rw [if_neg e3] at h ⊢; exact kept_leaf h
 
 /-- Past `word_rule`'s `value_leaves_kept` guards on an accepted run (`h : … = ok (true, …)`). -/
 syntax "kept_ok " ident ppSpace term:max ppSpace term:max ppSpace term:max ppSpace term:max ppSpace term:max : tactic
