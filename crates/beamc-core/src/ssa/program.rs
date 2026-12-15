@@ -1110,14 +1110,14 @@ fn assemble_program(
 
 /// The BEAM opcodes the certified build accepts (`LiftAdmit.admittedSpecs`): the narrow first
 /// closure, `label` 1, `func_info` 2, `int_code_end` 3, `test_heap` 16, `return` 19, `move` 64,
-/// `call_ext_only` 78, `line` 153; and the tests/branches family: the comparisons `is_lt` ..
-/// `is_ne_exact` 39-44, the type tests `is_integer` .. `is_binary` 45-53, `is_list` 55,
-/// `is_nonempty_list` 56, `is_tuple` 57, `is_function` 77, `is_boolean` 114, `is_bitstr` 129,
-/// `test_arity` 58, `is_function2` 115, `select_val` 59 and `jump` 61. Widening it means adding an
-/// opcode here only after its row of the lift hop is proved.
-pub const CERTIFIED_OPCODES: [u16; 33] = [
+/// `call_ext_only` 78, `line` 153; and the tests of the tests/branches family: the comparisons
+/// `is_lt` .. `is_ne_exact` 39-44, the type tests `is_integer` .. `is_binary` 45-53, `is_list` 55,
+/// `is_nonempty_list` 56, `is_tuple` 57, `is_function` 77, `is_boolean` 114, `is_bitstr` 129, and
+/// `test_arity` 58. Widening it means adding an opcode here only after its row of the lift hop is
+/// proved.
+pub const CERTIFIED_OPCODES: [u16; 30] = [
     1, 2, 3, 16, 19, 64, 78, 153, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 55,
-    56, 57, 58, 59, 61, 77, 114, 115, 129,
+    56, 57, 58, 77, 114, 129,
 ];
 
 fn opcode_allowed(op: u16) -> bool {
@@ -1143,33 +1143,18 @@ fn narrow_src(a: &BeamArg) -> bool {
 }
 
 /// An operand of a narrow instruction (`LiftAdmit.F0Arg`): `u`, an atom, `[]`, an integer, an x
-/// register, a label, or a list of those without registers (a `select_val` table). No y or float
-/// register, in a list or not, so `compute_layout` counts only x registers.
+/// register or a label (a test's fail label). No y or float register and no list, so
+/// `compute_layout` counts only x registers.
 fn narrow_arg(a: &BeamArg) -> bool {
-    match a {
-        BeamArg::List(items) => narrow_items(items),
-        _ => narrow_item(a) || matches!(a, BeamArg::XReg(_)),
-    }
-}
-
-/// An element of a narrow list operand: `u`, an atom, `[]`, an integer or a label.
-fn narrow_item(a: &BeamArg) -> bool {
     matches!(
         a,
-        BeamArg::Unsigned(_) | BeamArg::Atom(_) | BeamArg::Nil | BeamArg::LiteralInt(_) | BeamArg::Label(_)
+        BeamArg::Unsigned(_)
+            | BeamArg::Atom(_)
+            | BeamArg::Nil
+            | BeamArg::LiteralInt(_)
+            | BeamArg::XReg(_)
+            | BeamArg::Label(_)
     )
-}
-
-fn narrow_items(items: &[BeamArg]) -> bool {
-    let mut all = true;
-    let mut k = 0;
-    while k < items.len() {
-        if !narrow_item(&items[k]) {
-            all = false;
-        }
-        k += 1;
-    }
-    all
 }
 
 fn narrow_args(args: &[BeamArg]) -> bool {
