@@ -1,6 +1,7 @@
 import BeamcProofs.CertCheck.Walk
 import BeamcProofs.CertCheck.Collect
 import BeamcProofs.CertCheck.WalkGc
+import BeamcProofs.CertCheck.WalkGcStep
 
 /-!
 # The target walk keeps `Coh` (rule 5 closure, `walk_coh`) — `walk_coh`
@@ -15,7 +16,8 @@ Per iteration, by the kind of the step at the cursor:
 * `Float` with a failure predicate, `Branch`: a substitution (`cohAt_subst`), a branch's new facts
   true (`branch`, **`BRANCH-FACTS`**) — `cohAt_branch`;
 * `Barrier`: the arguments' substitutions (`cohAt_resolveAll`), then P1's rule 6 (`bar`);
-* `Gc`: `Collect.cohCollect` with the collection's premises (`gc`);
+* `Gc`: `CertCheck.WalkGcStep.cohAt_applyGc` from `apply_gc`'s acceptance, given the machine
+  half of the collection at its states (`gc`: `GcPrem`: `GcMach`, the heap region, 8-byte slots);
 * `End`: the operands' substitutions (`cohAt_resolveAll`).
 Every intermediate arena satisfies `Facts` and every state `InArena` (**`STATE-IN-ARENA`**).
 
@@ -73,12 +75,12 @@ structure StepPrem (R R' : Reads) (lits : certcheck_word.Lits) (s : opt_verify.s
   failR : ∀ p, x'.2.2.2.1 = certcheck_mach.Ev.Fails x.2.2.1.step p true → R' = R
   /-- **`BRANCH-FACTS`**: a branch's new tag / size facts are true. -/
   branch : ∀ A S E ρ φ, Coh R A S E ρ φ → BeamcProofs.CertCheck.Region.RegionFactsE E ρ x'.2.1
-  /-- A collection: `Collect.cohCollect`. -/
-  gc : ∀ k ro ke rm, stp.kind = .Gc k ro ke rm → CohAt R' lits (pair x')
+  /-- A collection: the machine half at the collection's states (`WalkGcStep.GcPrem`). -/
+  gc : ∀ k ro ke rm, stp.kind = .Gc k ro ke rm →
+    BeamcProofs.CertCheck.WalkGcStep.GcPrem R R' lits x.1 x.2.1 (alloc.vec.Vec.deref ro)
+      (alloc.vec.Vec.deref ke) rm x'.1 x'.2.1
   /-- A branch's condition is a machine tree (`check_segment`'s `mach_tree_ok`). -/
   bmt : ∀ cond th el, stp.kind = .Branch cond th el → MachTree (wArena x.1) cond.val
-  /-- A collection only grows the arena (`cohCollect`'s `pre`). -/
-  gcG : ∀ k ro ke rm, stp.kind = .Gc k ro ke rm → Grow (pair x) (pair x')
 
 /-- An iteration that continues was running. -/
 theorem iter_running {s : opt_verify.seg.Segment} {choices : Slice U32} {x x' : WState}
@@ -100,7 +102,9 @@ theorem cohAt_iter {R R' : Reads} {s : opt_verify.seg.Segment} {choices : Slice 
   have hr : run = true := iter_running h
   subst hr
   exact cohAt_step R R' s choices stp h p.hstp c fa p.sia p.nobad p.eff p.swf p.keep p.failR
-    p.branch p.gc p.bmt
+    p.branch (fun k ro ke rm hk => BeamcProofs.CertCheck.WalkGcStep.cohAt_applyGc R R'
+      (BeamcProofs.CertCheck.WalkGcStep.iter_applyGc s choices stp h p.hstp p.nobad hk) c fa p.sia
+      (p.gc k ro ke rm hk)) p.bmt
 
 /-- One iteration only grows the arena. -/
 theorem grow_iter {R R' : Reads} {s : opt_verify.seg.Segment} {choices : Slice U32}
@@ -110,7 +114,9 @@ theorem grow_iter {R R' : Reads} {s : opt_verify.seg.Segment} {choices : Slice U
   obtain ⟨ar', st', cur', ev', run'⟩ := x'
   have hr : run = true := iter_running h
   subst hr
-  exact iter_grows R s choices stp h p.hstp ba p.nobad p.gcG
+  exact iter_grows R s choices stp h p.hstp ba p.nobad (fun k ro ke rm hk =>
+    BeamcProofs.CertCheck.WalkGcStep.applyGc_grow R
+      (BeamcProofs.CertCheck.WalkGcStep.iter_applyGc s choices stp h p.hstp p.nobad hk))
 
 /-- **`walk_coh`**: the target walk keeps a coherent valuation along an accepted path's steps,
 given the facts of the path's final arena (from acceptance: no overflow, `intern`'s checks). -/
