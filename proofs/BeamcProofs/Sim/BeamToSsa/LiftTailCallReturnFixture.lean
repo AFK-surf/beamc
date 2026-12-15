@@ -41,12 +41,12 @@ theorem returnEmitted (plan : LiftPlan) (mc : ssa.program.ModCtx) :
       (calleeAfterInfo l, 1#usize) :=
     .emit .refl ⟨1#u32, rfl, by with_unfolding_all decide⟩ first rfl
   let linked : LiftMixed.LinkedLift (core plan.ctx.atoms.names) callee :=
-    ⟨l, calleeAnalyzed l, calleeEmitted plan mc, by simp [core, vec], ⟨calleeInfo, calleeAnalysis plan mc⟩,
+    ⟨l, calleeAnalyzed l, calleeEmitted plan mc, by simp [core, vec], ⟨calleeInfo, calleeAnalysis plan mc, fun _ h => nomatch h⟩,
       calleeEmitAll plan mc, echoCompact, calleeScheduled l, rfl, 2#usize,
       .emit schedule ⟨2#u32, rfl, by with_unfolding_all decide⟩ last rfl, echoScheduledRowsNamed,
       slotsDistinct _ rfl twoRowsDistinct, rfl,
       by dsimp only [LiftMixed.NumbersFit, calleeScheduled]; with_unfolding_all decide,
-      by first | rfl | with_unfolding_all decide, (fun _ h => nomatch h),
+      by first | rfl | with_unfolding_all decide,
       by refine ⟨?_, ?_⟩ <;> first | with_unfolding_all decide | exact of_decide_eq_true (by with_unfolding_all rfl) | (simp; done),
       by first | with_unfolding_all decide | exact of_decide_eq_true (by with_unfolding_all rfl) | (rw [LiftMixed.verify_none_val]; simp; done),
       by first | rfl | with_unfolding_all decide,

@@ -1,4 +1,5 @@
 import BeamcProofs.Sim.BeamToSsa.LiftF0Emit
+import BeamcProofs.Sim.BeamToSsa.LiftHandlerOrigin
 
 /-! One block of an F0 function: its instructions keep F0 rows, its fall-through
 jump never enters block 0's row, and only block 0 raises. -/
@@ -66,6 +67,23 @@ structure BlockFacts (direct : ssa.FuncId → Nat → Prop) (avoid : Nat) (input
   noInfo : 1 ≤ b.val → ∀ (i : Nat) (p q : Usize) ins, state.bstart.val[b.val]? = some p →
     state.bend.val[b.val]? = some q → p.val < i → i < q.val → input.m.code.val[i]? = some ins →
     ins.opcode ≠ 2#u16
+  /-- The handler analysis recorded no handler at any block entry (F0 code has no `try`/`catch`). -/
+  noHandlers : ∀ (k : Nat) st, state.entry_state.val[k]? = some (some st) → st.val = []
+
+/-- An F0 instruction opens or closes no handler: the dispatcher keeps the handler stack. -/
+theorem f0_keeps_stack {state after : FnLift} {input : LiftInput} {index block : Usize}
+    {out : core.result.Result Usize CompileError} (code : ∀ ins ∈ input.m.code.val, F0Instr ins)
+    (run : FnLift.lift_instr state input index block = ok (out, after)) : after.hstack = state.hstack := by
+  have run' := run
+  unfold FnLift.lift_instr at run'
+  obtain ⟨ins, indexed, _⟩ := (bind_eq_ok _ _ _).mp run'
+  obtain ⟨inside, insEq⟩ := vidx_ok _ _ _ indexed
+  have atIndex : input.m.code.val[index.val]? = some ins := by
+    rw [insEq]; exact List.getElem?_eq_getElem inside
+  have member := (code ins (insEq ▸ List.getElem_mem inside)).opcode
+  refine LiftHandlerStack.dispatch_keeps_stack atIndex ?_ run
+  rcases opcode_cases member with h | h | h | h | h | h | h | h | h | h | h <;>
+    rw [h] <;> decide
 
 set_option hygiene false in
 /-- The fall-through jump to the next block, in either position of the loop body. -/
@@ -119,8 +137,18 @@ theorem lift_block_f0 {avoid rows : Nat} (self : FnLift) (input : LiftInput) (b 
   obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨o, oRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨st, stRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have stEmpty : st.val = [] := by
+    obtain ⟨oInside, oEq⟩ := vidx_ok _ _ _ oRun
+    cases o with
+    | none =>
+      obtain rfl := Result.ok_injective stRun
+      rfl
+    | some recorded =>
+      simp only [LiftHandlerOrigin.clone_rows] at stRun
+      obtain rfl := Result.ok_injective stRun
+      exact facts.noHandlers b.val _ (by rw [oEq]; exact List.getElem?_eq_getElem oInside)
   obtain ⟨i3, i3Run, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨i4, i4Run, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨i5, i5Run, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -140,10 +168,10 @@ theorem lift_block_f0 {avoid rows : Nat} (self : FnLift) (input : LiftInput) (b 
   unfold FnLift.lift_block_loop2 at run
   refine BeamcProofs.Opt.Escape.loop_success _
     (fun (cursor : FnLift × Usize) => Good direct avoid rows cursor.1 ∧ Frame self cursor.1 ∧
-      (cursor.1.cur = none ∨ cursor.1.cur = some i3) ∧ i4.val < cursor.2.val)
+      (cursor.1.cur = none ∨ cursor.1.cur = some i3) ∧ i4.val < cursor.2.val ∧ cursor.1.hstack.val = [])
     (fun (out : core.result.Result Unit CompileError × FnLift) => Good direct avoid rows out.2 ∧ Frame self out.2)
-    ?_ ?_ _ _ ⟨good, ⟨rfl, rfl, rfl, rfl, rfl⟩, .inr rfl, by show i4.val < i5.val; omega⟩ run
-  · rintro ⟨current, i⟩ next ⟨kept, frame, opened, low⟩ step
+    ?_ ?_ _ _ ⟨good, ⟨rfl, rfl, rfl, rfl, rfl⟩, .inr rfl, by show i4.val < i5.val; omega, stEmpty⟩ run
+  · rintro ⟨current, i⟩ next ⟨kept, frame, opened, low, noHandler⟩ step
     change i4.val < i.val at low
     simp only [FnLift.lift_block_loop2.body] at step
     obtain ⟨q, qRun, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -152,7 +180,7 @@ theorem lift_block_f0 {avoid rows : Nat} (self : FnLift) (input : LiftInput) (b 
     · rename_i high
       split at step
       · obtain ⟨⟨r, t1⟩, instrRun, step⟩ := (bind_eq_ok _ _ _).mp step
-        have lifted := lift_instr_f0 current _ i b facts.code facts.calls kept (fun ins atIns isInfo c isOpen => by
+        have lifted := lift_instr_f0 current _ i b facts.code facts.calls kept noHandler (fun ins atIns isInfo c isOpen => by
           rcases opened with closed | atI3
           · rw [closed] at isOpen; cases isOpen
           · rw [atI3] at isOpen
@@ -168,10 +196,11 @@ theorem lift_block_f0 {avoid rows : Nat} (self : FnLift) (input : LiftInput) (b 
           obtain ⟨i3', i3Run', step⟩ := (bind_eq_ok _ _ _).mp step
           obtain rfl := (ControlFlow.cont.inj (Result.ok_injective step)).symm
           have grow := usize_add_val i3Run'
-          refine ⟨lifted.1, frame.trans lifted.2.1, ?_, by show i4.val < i3'.val; omega⟩
-          rcases lifted.2.2 with closed | same
-          · exact .inl closed
-          · rw [same]; exact opened
+          refine ⟨lifted.1, frame.trans lifted.2.1, ?_, by show i4.val < i3'.val; omega, ?_⟩
+          · rcases lifted.2.2 with closed | same
+            · exact .inl closed
+            · rw [same]; exact opened
+          · rw [f0_keeps_stack facts.code instrRun]; exact noHandler
         · simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
           obtain rfl := Result.ok_injective cfRun
           reduce_at step
@@ -196,7 +225,7 @@ theorem lift_block_f0 {avoid rows : Nat} (self : FnLift) (input : LiftInput) (b 
             · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
               cases Result.ok_injective step
       · cases Result.ok_injective step
-  · rintro ⟨current, i⟩ out ⟨kept, frame, opened, low⟩ step
+  · rintro ⟨current, i⟩ out ⟨kept, frame, opened, low, noHandler⟩ step
     change i4.val < i.val at low
     simp only [FnLift.lift_block_loop2.body] at step
     obtain ⟨q, qRun, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -205,7 +234,7 @@ theorem lift_block_f0 {avoid rows : Nat} (self : FnLift) (input : LiftInput) (b 
       · obtain ⟨⟨r, t1⟩, instrRun, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨qInside, qEq⟩ := vidx_ok _ _ _ qRun
         rename_i high _
-        have lifted := lift_instr_f0 current _ i b facts.code facts.calls kept (fun ins atIns isInfo c isOpen => by
+        have lifted := lift_instr_f0 current _ i b facts.code facts.calls kept noHandler (fun ins atIns isInfo c isOpen => by
           rcases opened with closed | atI3
           · rw [closed] at isOpen; cases isOpen
           · rw [atI3] at isOpen

@@ -3011,6 +3011,17 @@ fn make_process(
     opts: &SpawnOpts,
     parent: Option<&mut Process>,
 ) -> (ProcRef, Option<Eterm>) {
+    let stack = asm_ctx::alloc_stack(opts.stack_reserve);
+    make_process_on(entry, opts, parent, stack)
+}
+
+/// [`make_process`] on a stack already allocated.
+fn make_process_on(
+    entry: Entry,
+    opts: &SpawnOpts,
+    parent: Option<&mut Process>,
+    stack: asm_ctx::Stack,
+) -> (ProcRef, Option<Eterm>) {
     let rt = runtime();
     let id = rt.next_pid.fetch_add(1, Ordering::Relaxed);
     #[cfg(not(target_arch = "wasm32"))]
@@ -3019,7 +3030,6 @@ fn make_process(
         Entry::Rust(_) => rust_entry as *const () as usize,
         Entry::UserIo(_) => crate::stdio::user_entry as *const () as usize,
     };
-    let stack = asm_ctx::alloc_stack(opts.stack_reserve);
     let proc = Process::new(id, entry, opts.min_heap, stack);
     let cell = Arc::new(ProcCell {
         p: UnsafeCell::new(proc),
@@ -3184,7 +3194,35 @@ pub fn spawn_compiled(
     opts: SpawnOpts,
     parent: Option<&mut Process>,
 ) -> Spawned {
-    start_compiled(entry, args, opts, parent, |_, _| {})
+    let stack = asm_ctx::alloc_stack(opts.stack_reserve);
+    start_compiled(entry, args, opts, parent, stack, |_, _| {})
+}
+
+/// The stack of a process a spawn from Erlang code makes: `None` when its address-space
+/// reservation fails (`asm_ctx::try_alloc_stack`). That is where such a spawn reaches the process
+/// limit: it raises `system_limit` and the instance runs on, as OTP's at its process limit
+/// (`erl_create_process`), which logs `Too many processes` to the caller's group leader. A
+/// spawn the runtime makes itself still ends the instance there (`asm_ctx::alloc_stack`).
+fn spawn_stack(opts: &SpawnOpts, caller: Option<&mut Process>) -> Option<asm_ctx::Stack> {
+    let stack = asm_ctx::try_alloc_stack(opts.stack_reserve);
+    if stack.is_none() {
+        if let Some(caller) = caller {
+            crate::system_logger::too_many_processes(caller);
+        }
+    }
+    stack
+}
+
+/// [`spawn_compiled`] for a spawn from Erlang code: `None` (the caller raises `system_limit`)
+/// at the process limit ([`spawn_stack`]).
+pub(crate) fn try_spawn_compiled(
+    entry: usize,
+    args: &[Eterm],
+    opts: SpawnOpts,
+    mut parent: Option<&mut Process>,
+) -> Option<Spawned> {
+    let stack = spawn_stack(&opts, parent.as_deref_mut())?;
+    Some(start_compiled(entry, args, opts, parent, stack, |_, _| {}))
 }
 
 fn start_compiled(
@@ -3192,9 +3230,11 @@ fn start_compiled(
     args: &[Eterm],
     opts: SpawnOpts,
     mut parent: Option<&mut Process>,
+    stack: asm_ctx::Stack,
     before_enqueue: impl FnOnce(Option<&mut Process>, &Spawned),
 ) -> Spawned {
-    let (cell, monitor) = make_process(Entry::Compiled(entry), &opts, parent.as_deref_mut());
+    let (cell, monitor) =
+        make_process_on(Entry::Compiled(entry), &opts, parent.as_deref_mut(), stack);
     copy_args(unsafe { cell.proc_mut() }, args);
     let spawned = Spawned {
         pid: cell.pid(),
@@ -3228,9 +3268,10 @@ pub(crate) fn spawn_compiled_remote(
     opts: SpawnOpts,
     leader: Eterm,
     setup: impl FnOnce(&mut Process),
-) -> Eterm {
+) -> Option<Eterm> {
     debug_assert!(!opts.link && !opts.monitor, "a remote spawn has no local parent");
-    let (cell, _) = make_process(Entry::Compiled(entry), &opts, None);
+    let stack = spawn_stack(&opts, None)?;
+    let (cell, _) = make_process_on(Entry::Compiled(entry), &opts, None, stack);
     // SAFETY: the process was just made and is not enqueued yet, so this thread is the only
     // one that can reach it until `enqueue` below.
     let child = unsafe { cell.proc_mut() };
@@ -3239,7 +3280,7 @@ pub(crate) fn spawn_compiled_remote(
     setup(child);
     let pid = cell.pid();
     enqueue(cell);
-    pid
+    Some(pid)
 }
 
 pub(crate) fn spawn_compiled_request(
@@ -3248,9 +3289,19 @@ pub(crate) fn spawn_compiled_request(
     opts: SpawnOpts,
     caller: &mut Process,
     reply_tag: Option<Eterm>,
+    error_tag: Option<Eterm>,
 ) -> Eterm {
+    let Some(stack) = spawn_stack(&opts, Some(&mut *caller)) else {
+        // OTP: the request's reference, and `{Tag, Ref, error, system_limit}` if errors are
+        // replied to (`erl_create_process` failing a `spawn_request`).
+        let reference = heap::make_ref(caller, new_ref_id(), 0);
+        if let Some(tag) = error_tag {
+            send_spawn_reply(caller, tag, reference, Err(crate::atom!("system_limit")));
+        }
+        return reference;
+    };
     let mut reference = Eterm::NIL;
-    start_compiled(entry, &[arg], opts, Some(caller), |caller, spawned| {
+    start_compiled(entry, &[arg], opts, Some(caller), stack, |caller, spawned| {
         let caller = caller.expect("a spawn request always has a caller");
         reference = spawned
             .monitor
@@ -5712,6 +5763,65 @@ mod tests {
     /// holds with the requester's own exit reason (OTP `handle_dist_spawn_reply_exiting`), so
     /// that a `normal` exit leaves a child that does not trap exits alive; only a requester
     /// already gone answers `noproc`.
+    /// When its stack cannot be reserved (the process limit), a spawn from Erlang code raises
+    /// `system_limit`, a `spawn_request` answers `{Tag, Ref, error, system_limit}`, and the
+    /// caller runs on, as at OTP 29.1.2's process limit
+    /// (`erl +P 1024`: `spawn/1,3`, `spawn_link`, `spawn_monitor`, `spawn_opt` raise
+    /// `error:system_limit`; `spawn_request` returns a reference and replies
+    /// `{spawn_reply, Ref, error, system_limit}`, also with `{reply, error_only}`, and nothing
+    /// with `{reply, no}`).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_spawn_at_the_process_limit_raises_system_limit() {
+        let result = spawn_and_wait(
+            |proc| {
+                let p = proc.process();
+                asm_ctx::REFUSE_STACKS.with(|refuse| refuse.set(true));
+                extern "C" fn quit(_: *mut ProcessCtx) -> u64 {
+                    Eterm::NORMAL.0
+                }
+                let entry = quit as *const () as usize;
+                let mfa = heap::make_tuple(
+                    p,
+                    &[crate::atom!("erlang"), crate::atom!("self"), Eterm::NIL],
+                );
+                assert!(try_spawn_compiled(entry, &[mfa], SpawnOpts::default(), Some(p)).is_none());
+                let spawn = crate::bif::lookup(crate::atom!("erlang"), crate::atom!("spawn"), 3)
+                    .expect("erlang:spawn/3");
+                let args = [crate::atom!("erlang"), crate::atom!("self"), Eterm::NIL];
+                let refused = crate::bif::call(p, spawn, &args);
+                assert_eq!(refused, Err(crate::bif::Exc::system_limit()));
+                let tag = crate::atom!("spawn_reply");
+                let reference = spawn_compiled_request(
+                    entry,
+                    mfa,
+                    SpawnOpts::default(),
+                    p,
+                    Some(tag),
+                    Some(tag),
+                );
+                assert!(reference.is_ref());
+                // Cleared before `receive`, which may switch this process out.
+                asm_ctx::REFUSE_STACKS.with(|refuse| refuse.set(false));
+                let reply = proc
+                    .receive(
+                        |t| t.is_tuple() && t.tuple_elems().first() == Some(&tag),
+                        Some(std::time::Duration::from_secs(1)),
+                    )
+                    .expect("the spawn reply");
+                let reply = reply.tuple_elems();
+                assert_eq!(reply.len(), 4);
+                assert!(crate::term::eq_exact(reply[1], reference));
+                assert_eq!(reply[2], Eterm::ERROR);
+                assert_eq!(reply[3], crate::atom!("system_limit"));
+                assert!(try_spawn_compiled(entry, &[mfa], SpawnOpts::default(), Some(proc.process()))
+                    .is_some());
+            },
+            SpawnOpts::default(),
+        );
+        assert_eq!(result.term, Eterm::NORMAL);
+    }
+
     #[test]
     fn spawn_reply_to_an_exiting_requester_ends_the_link_with_its_exit_reason() {
         let result = spawn_and_wait(

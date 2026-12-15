@@ -17,7 +17,7 @@ open Aeneas Aeneas.Std Result BeamcCore.CertCheck beamc_core
 open scoped BeamcProofs.CertCheck.Eval
 
 set_option maxRecDepth 16384
-set_option maxHeartbeats 4000000
+set_option maxHeartbeats 3000000
 set_option cbv.maxSteps 20000000
 
 abbrev Node := BeamcCore.Opt.ssa_sym.sym.Node

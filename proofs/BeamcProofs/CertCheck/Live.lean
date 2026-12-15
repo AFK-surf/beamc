@@ -54,4 +54,8 @@ theorem Reaches.of_prefix {A A' : WArena} (pre : A <+: A') {x y : Nat} (h : Reac
     obtain ⟨w, hw, nv, k, hk, rfl⟩ := hk
     exact .tail ih ⟨w, BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hw, nv, k, hk, rfl⟩
 
+/-- **`LitsLive`** (P1 12-15 01:30): every value node a path literal reaches is live. -/
+def LitsLive (A : WArena) (E : WEnv) (pre : certcheck_word.Lits) : Prop :=
+  ∀ p ∈ pre.v.val, ∀ y, Reaches A p.1.val y → (A[y]?.any isValueNode) = true → E.live y
+
 end BeamcProofs.CertCheck.Live

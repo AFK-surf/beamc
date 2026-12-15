@@ -2340,6 +2340,11 @@ fn check_unique_modules(prog: &BeamProgram, mod_keys: &[(u64, u32)]) -> Result<(
     Ok(())
 }
 
+/// [`narrow_instr`], for `certified_site`'s error message (not on an extracted path).
+pub(crate) fn is_narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
+    narrow_instr(ins)
+}
+
 #[cfg(test)]
 mod record_literal_tests {
     use super::*;

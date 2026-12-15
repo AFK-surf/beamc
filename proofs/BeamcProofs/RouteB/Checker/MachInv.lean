@@ -273,4 +273,21 @@ structure StepEffect (A : WArena) (E : WEnv) (R R' : Reads) (ws : List SegWrite)
     R'.mem = ((memW ws).zip vs).foldl
       (fun m p => m.write64 (evalW A E ρ R (p.1.1.val + 1) p.1.1.val) p.2) R.mem
 
+/-! ### Path literals (`ps.lits`, P1 12-15 00:19; moved here from B3's `WordRule.lean`) -/
+
+/-- Literal `l` (a condition node) has polarity `pol` under `ρ`. -/
+def LitTrue (ρ : Nat → BitVec 64) (l : Nat) (pol : Bool) : Prop :=
+  ρ l = boolWord pol
+
+/-- Every literal of `pre` is true. -/
+def LitsTrue (ρ : Nat → BitVec 64) (pre : BeamcCore.CertCheck.certcheck_word.Lits) : Prop :=
+  ∀ p ∈ pre.v.val, LitTrue ρ p.1.val p.2
+
+/-- **Literals survive an extension of the valuation** that keeps the old nodes' words. -/
+theorem LitsTrue.extend {ρ ρ' : Nat → BitVec 64} {n0 : Nat}
+    {pre : BeamcCore.CertCheck.certcheck_word.Lits} (h : LitsTrue ρ pre)
+    (below : ∀ p ∈ pre.v.val, p.1.val < n0) (hold : ∀ x, x < n0 → ρ' x = ρ x) :
+    LitsTrue ρ' pre :=
+  fun p hp => by unfold LitTrue; rw [hold _ (below p hp)]; exact h p hp
+
 end BeamcProofs.RouteB.Checker.MachInv

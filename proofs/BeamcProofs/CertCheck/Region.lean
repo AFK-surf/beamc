@@ -3232,28 +3232,31 @@ theorem regionApart_of {ar arF : BeamcCore.Opt.ssa_sym.sym.Arena} {E : WEnv}
   rw [e1, e2]
   exact this
 
-/-- The state's region fields agree (`regionAt` reads only these). -/
+/-- The state's region fields agree (`regionAt` reads only these), and the epoch's entry
+registers (`LiveCover` reads them; only `new_epoch` sets them). -/
 def RegionSame (st st' : certcheck_mach.MState) : Prop :=
   st'.stack_lo = st.stack_lo ∧ st'.stack_hi = st.stack_hi ∧ st'.terms = st.terms ∧
-    st'.tags = st.tags ∧ st'.sizes = st.sizes ∧ st'.heap0 = st.heap0 ∧ st'.room = st.room
+    st'.tags = st.tags ∧ st'.sizes = st.sizes ∧ st'.heap0 = st.heap0 ∧ st'.room = st.room ∧
+    st'.epoch_regs = st.epoch_regs
 
 theorem RegionSame.refl (st : certcheck_mach.MState) : RegionSame st st :=
-  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem RegionSame.symm {a b : certcheck_mach.MState} (h : RegionSame a b) : RegionSame b a := by
-  obtain ⟨a1, a2, a3, a4, a5, a6, a7⟩ := h
-  exact ⟨a1.symm, a2.symm, a3.symm, a4.symm, a5.symm, a6.symm, a7.symm⟩
+  obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8⟩ := h
+  exact ⟨a1.symm, a2.symm, a3.symm, a4.symm, a5.symm, a6.symm, a7.symm, a8.symm⟩
 
 theorem RegionSame.trans {a b c : certcheck_mach.MState} (h1 : RegionSame a b)
     (h2 : RegionSame b c) : RegionSame a c := by
-  obtain ⟨a1, a2, a3, a4, a5, a6, a7⟩ := h1
-  obtain ⟨b1, b2, b3, b4, b5, b6, b7⟩ := h2
-  exact ⟨b1.trans a1, b2.trans a2, b3.trans a3, b4.trans a4, b5.trans a5, b6.trans a6, b7.trans a7⟩
+  obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8⟩ := h1
+  obtain ⟨b1, b2, b3, b4, b5, b6, b7, b8⟩ := h2
+  exact ⟨b1.trans a1, b2.trans a2, b3.trans a3, b4.trans a4, b5.trans a5, b6.trans a6, b7.trans a7,
+    b8.trans a8⟩
 
 theorem regionAt_congr {st st' : certcheck_mach.MState} (h : RegionSame st st')
     (n : BeamcCore.Opt.ssa_sym.sym.Node) (b : Std.U32) (k : Std.I64) (w : Std.U8) :
     regionAt n b k w st' = regionAt n b k w st := by
-  obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := h
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, -⟩ := h
   cases st; cases st'
   simp only at h1 h2 h3 h4 h5 h6 h7
   subst h1 h2 h3 h4 h5 h6 h7
@@ -3419,7 +3422,7 @@ theorem RegionFacts.mono {Zn : Zones} {E E' : WEnv} {ρ ρ' : Nat → BitVec 64}
     (hρ : ∀ b : Std.U32, ((b = st.heap0 ∧ st.room > 0#i64) ∨
       certcheck_mach.contains (alloc.vec.Vec.deref st.terms) b = ok true) → ρ' b.val = ρ b.val)
     (hst : RegionSame st st') : RegionFacts Zn E' ρ' st' := by
-  obtain ⟨e1, e2, e3, e4, e5, e6, e7⟩ := hst
+  obtain ⟨e1, e2, e3, e4, e5, e6, e7, -⟩ := hst
   refine ⟨fun k w hw hs => ?_, fun k hc => ?_, fun b k w hw hh => ?_, fun b k w hw ht => ?_⟩
   · unfold StackWord at hs
     rw [e1, e2] at hs
