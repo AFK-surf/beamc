@@ -100,12 +100,15 @@ impl Default for Lits {
 }
 
 fn eq_lit(ar: &mut Arena, lits: &Lits, a: u32, b: u32) -> bool {
+    if a == NONE || b == NONE {
+        return false;
+    }
     let c = cond_code(Cond::Eq);
     let ne = cond_code(Cond::Ne);
-    let x = ar.intern(Node::SetCC(c, a, b));
-    let y = ar.intern(Node::SetCC(c, b, a));
-    let nx = ar.intern(Node::SetCC(ne, a, b));
-    let ny = ar.intern(Node::SetCC(ne, b, a));
+    let x = ar.intern_ck(Node::SetCC(c, a, b));
+    let y = ar.intern_ck(Node::SetCC(c, b, a));
+    let nx = ar.intern_ck(Node::SetCC(ne, a, b));
+    let ny = ar.intern_ck(Node::SetCC(ne, b, a));
     lits.has(x, true) || lits.has(y, true) || lits.has(nx, false) || lits.has(ny, false)
 }
 
@@ -171,20 +174,20 @@ pub fn no_ovf(ar: &mut Arena, lits: &Lits, a: u32, b: u32, neg: bool) -> bool {
     let no = cond_code(Cond::NoOvf) as u64;
     let ov = cond_code(Cond::Ovf) as u64;
     if neg {
-        let n1 = ar.intern(Node::SetCC(no as u8, a, b));
-        let n2 = ar.intern(Node::SetCC(ov as u8, a, b));
+        let n1 = ar.intern_ck(Node::SetCC(no as u8, a, b));
+        let n2 = ar.intern_ck(Node::SetCC(ov as u8, a, b));
         lits.has(n1, true) || lits.has(n2, false)
     } else {
-        let s1 = ar.intern(Node::Add(a, b));
-        let s2 = ar.intern(Node::Add(b, a));
+        let s1 = ar.intern_ck(Node::Add(a, b));
+        let s2 = ar.intern_ck(Node::Add(b, a));
         let kn = ar.imm(no);
         let ko = ar.imm(ov);
         let mut ok = false;
         let sums = [s1, s2];
         let mut i = 0;
         while i < 2 {
-            let p = ar.intern(Node::Opaque(crate::certcheck_mach::OPQ_FLAGS_COND, kn, sums[i]));
-            let q = ar.intern(Node::Opaque(crate::certcheck_mach::OPQ_FLAGS_COND, ko, sums[i]));
+            let p = ar.intern_ck(Node::Opaque(crate::certcheck_mach::OPQ_FLAGS_COND, kn, sums[i]));
+            let q = ar.intern_ck(Node::Opaque(crate::certcheck_mach::OPQ_FLAGS_COND, ko, sums[i]));
             if lits.has(p, true) || lits.has(q, false) {
                 ok = true;
             }
@@ -276,7 +279,7 @@ fn row(ar: &mut Arena, lits: &Lits, memo: &[(u32, u32)], n: u32, epoch: u32) -> 
         // at the object's place plus its primary tag (`encode::emit_data_tables` literal symbols,
         // `encode/verify/lits.rs` `object`: tag `offset % 8`). Immediate literals are emitted
         // as immediates, never as `Literal(n)`, so they match nothing (fail closed).
-        Node::LitC(n) => ar.intern(Node::Literal(n)),
+        Node::LitC(n) => ar.intern_ck(Node::Literal(n)),
         Node::Op(op, a0, b0) => {
             let a = if a0 == NONE { NONE } else { memo_get(memo, a0) };
             let b = if b0 == NONE || op == OP_TUPLE_GET { NONE } else { memo_get(memo, b0) };
@@ -304,14 +307,14 @@ fn row(ar: &mut Arena, lits: &Lits, memo: &[(u32, u32)], n: u32, epoch: u32) -> 
                 }
             } else if op == OP_EQ_I64 || op == OP_LT_I64 {
                 let c = if op == OP_EQ_I64 { Cond::Eq } else { Cond::Lt };
-                ar.intern(Node::SetCC(cond_code(c), a, b))
+                ar.intern_ck(Node::SetCC(cond_code(c), a, b))
             } else if op == OP_TUPLE_GET {
                 match ar.get(b0) {
                     Node::Int(i) => {
                         if i >= 0 {
                             let d = ar.imm((8 * (i as u64 + 1)).wrapping_sub(2));
                             let addr = ar.add(a, d, false);
-                            ar.intern(Node::Load(addr, epoch))
+                            ar.intern_ck(Node::Load(addr, epoch))
                         } else {
                             NONE
                         }
@@ -322,7 +325,7 @@ fn row(ar: &mut Arena, lits: &Lits, memo: &[(u32, u32)], n: u32, epoch: u32) -> 
                 let d = if op == OP_CONS_HEAD { 1u64.wrapping_neg() } else { 7 };
                 let dd = ar.imm(d);
                 let addr = ar.add(a, dd, false);
-                ar.intern(Node::Load(addr, epoch))
+                ar.intern_ck(Node::Load(addr, epoch))
             } else if op == OP_UNBOX_I64 {
                 if is_small(ar, lits, a) {
                     ar.shift(ShiftOp::Sar, a, 4)
@@ -575,13 +578,13 @@ mod tests {
     use super::*;
 
     fn op(ar: &mut Arena, o: u16, a: u32, b: u32) -> u32 {
-        ar.intern(Node::Op(o, a, b))
+        ar.intern_ck(Node::Op(o, a, b))
     }
 
     fn small_lit(ar: &mut Arena, lits: &mut Lits, x: u32) {
         let f = ar.imm(15);
         let t = ar.alu(AluOp::And, x, f);
-        let c = ar.intern(Node::SetCC(cond_code(Cond::Eq), t, f));
+        let c = ar.intern_ck(Node::SetCC(cond_code(Cond::Eq), t, f));
         lits.push(c, true);
     }
 
@@ -599,9 +602,9 @@ mod tests {
         assert_eq!(wexpand(&mut ar, &lits, n, 0, &mut w), NONE);
         let f = ar.imm(15);
         let b15 = ar.add(b, f, true);
-        let sum = ar.intern(Node::Add(a, b15));
+        let sum = ar.intern_ck(Node::Add(a, b15));
         let kn = ar.imm(cond_code(Cond::NoOvf) as u64);
-        let l = ar.intern(Node::Opaque(crate::certcheck_mach::OPQ_FLAGS_COND, kn, sum));
+        let l = ar.intern_ck(Node::Opaque(crate::certcheck_mach::OPQ_FLAGS_COND, kn, sum));
         lits.push(l, true);
         let want = ar.add(a, b15, false);
         assert_eq!(wexpand(&mut ar, &lits, n, 0, &mut w), want);
@@ -613,22 +616,22 @@ mod tests {
         let mut ar = Arena::new();
         let mut w = 0u64;
         let lits = Lits::new();
-        let c = ar.intern(Node::Int(3));
+        let c = ar.intern_ck(Node::Int(3));
         assert_eq!(wexpand(&mut ar, &lits, c, 0, &mut w), ar.imm((3 << 4) | 15));
         let t = ar.val(4);
-        let i1 = ar.intern(Node::Int(1));
+        let i1 = ar.intern_ck(Node::Int(1));
         let g = op(&mut ar, OP_TUPLE_GET, t, i1);
         let d = ar.imm(14);
         let addr = ar.add(t, d, false);
-        let want = ar.intern(Node::Load(addr, 2));
+        let want = ar.intern_ck(Node::Load(addr, 2));
         assert_eq!(wexpand(&mut ar, &lits, g, 2, &mut w), want);
         // A barrier result is a leaf: its own word.
         let x = ar.fresh();
         assert_eq!(wexpand(&mut ar, &lits, x, 0, &mut w), x);
-        let big = ar.intern(Node::Int(1i64 << 60));
+        let big = ar.intern_ck(Node::Int(1i64 << 60));
         assert_eq!(wexpand(&mut ar, &lits, big, 0, &mut w), NONE);
-        let lit = ar.intern(Node::LitC(5));
-        let sym = ar.intern(Node::Literal(5));
+        let lit = ar.intern_ck(Node::LitC(5));
+        let sym = ar.intern_ck(Node::Literal(5));
         assert_eq!(wexpand(&mut ar, &lits, lit, 0, &mut w), sym);
     }
 
@@ -647,7 +650,7 @@ mod tests {
         assert_eq!(wexpand(&mut ar, &lits, bx, 0, &mut w), NONE);
         let shl = ar.shift(ShiftOp::Shl, y, 4);
         let back = ar.shift(ShiftOp::Sar, shl, 4);
-        let l = ar.intern(Node::SetCC(cond_code(Cond::Eq), back, y));
+        let l = ar.intern_ck(Node::SetCC(cond_code(Cond::Eq), back, y));
         lits.push(l, true);
         let f = ar.imm(15);
         let want = ar.alu(AluOp::Or, shl, f);

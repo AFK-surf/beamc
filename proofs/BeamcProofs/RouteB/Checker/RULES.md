@@ -199,3 +199,7 @@ Nodes the arms interned stay in the arena; after `merge` no location refers to t
 - `facts_check_sound` (`AX_FACT`, source 4): the soundness of `facts::check` (Route A uses its result through `facts_ok`; is there a Lean statement already?).
 - `fork_sound` (§6).
 - `derive_sound` (§5), `wordFrag_sound` (§4), the owed rows of §3.
+||||||| parent of 1919bc074 (ssa_sym: Arena::intern_ck (an operand that is neither NONE nor an existing node sets overflow; ARENA-CHILDREN-BELOW) for the Route B checker, producer and arena builders; lit_says / eq_lit refuse a NONE operand)
+
+## ARENA-CHILDREN-BELOW (R3, P1 12-15 10:03 / 10:07)
+Every node the Route B checker and producer intern (`certcheck_mach`, `certcheck_word`, `mach_verify::segprod`, and the arena's own builders `imm` / `val` / `add` / `alu` / `shift`) goes through `Arena::intern_ck`: an operand that is neither `NONE` nor an existing node (`< nodes.len()`) sets `overflow` and nothing is interned (fail-closed; every caller already checks `overflow`). `NONE` operands stay allowed (read leaves `in_reg` / `in_flags` / `in_mem`, unary opaque operations, one-operand value nodes); Lean's WF is NONE-tolerant (L1). This gives B3's `KidsIn` for word nodes. The src side's `instr_sym` nodes keep `intern` (shared with the Opt slice): their kids-below is `Arena.WF` (P2's `KidsIn.grow`, `src_val_wf` / `SrcGrowW`). `lit_says` / `eq_lit` refuse a compare with a `NONE` operand (no `SetCC(c, x, NONE)` is interned for a unary rule).
