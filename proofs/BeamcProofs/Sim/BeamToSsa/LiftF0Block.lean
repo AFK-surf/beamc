@@ -62,7 +62,17 @@ structure BlockFacts (direct : ssa.FuncId → Nat → Prop) (input : LiftInput) 
 fact, `decide` on each admitted opcode. -/
 theorem admitted_not_handler {ins : beam.BeamInstr} (h : LiftAdmit.Admitted ins) :
     LiftEffectFields.handlerOpcode ins.opcode = false := by
-  rcases h.opcode_cases with e | e | e | e | e | e | e | e | e | e | e <;> rw [e] <;> decide
+  obtain ⟨n62, n63, n104, n105, n106, n136⟩ := h.opcode_not_handler
+  have val : ∀ n : Nat, n < 2 ^ 16 → ins.opcode.bv = BitVec.ofNat 16 n → ins.opcode.val = n := by
+    intro n small e
+    have := congrArg BitVec.toNat e
+    simp only [BitVec.toNat_ofNat] at this
+    change ins.opcode.bv.toNat = n
+    rw [this, Nat.mod_eq_of_lt small]
+  simp only [LiftEffectFields.handlerOpcode, Bool.or_eq_false_iff, decide_eq_false_iff_not]
+  exact ⟨⟨⟨⟨⟨fun e => n62 (val 62 (by decide) e), fun e => n63 (val 63 (by decide) e)⟩,
+    fun e => n104 (val 104 (by decide) e)⟩, fun e => n105 (val 105 (by decide) e)⟩,
+    fun e => n106 (val 106 (by decide) e)⟩, fun e => n136 (val 136 (by decide) e)⟩
 
 /-- An F0 instruction opens or closes no handler: the dispatcher keeps the handler stack. -/
 theorem f0_keeps_stack {state after : FnLift} {input : LiftInput} {index block : Usize}
