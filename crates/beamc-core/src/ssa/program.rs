@@ -1188,8 +1188,10 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
             && narrow_src(&ins.args[0])
             && matches!(ins.args[1], BeamArg::XReg(_))
     } else if test_opcode(ins.opcode) {
-        // `is_* Fail Src..`: a fail label, then sources the lifter reads into one value each.
-        test_shape(&ins.args)
+        // `is_* Fail Src..`: a fail label, then the sources the lifter reads into one value each:
+        // two for a comparison (39-44), one for a type test.
+        let width = if ins.opcode <= 44 { 3 } else { 2 };
+        ins.args.len() == width && test_shape(&ins.args)
     } else {
         true
     }
