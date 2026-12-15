@@ -308,6 +308,11 @@ fn annotate(ar: &mut Arena, f: &SsaFunction, p: &mut SrcPath) {
                     if barrier_key(ins).is_some() {
                         p.barrier_rows.push(row);
                     }
+                    if s.kind == Kind::Effect && s.exit.is_some() {
+                        // A BIF call with an exception handler: the target's exception check is
+                        // the decided literal itself.
+                        p.decisions.push(vec![beamc_core::certcheck_word::W_LIT_SAME]);
+                    }
                 }
                 _ => {}
             }

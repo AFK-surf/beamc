@@ -63,6 +63,9 @@ pub const W_TYPE_SET: u16 = 27;
 /// sign test of `TermCmp(exact, wa, wb, e)` against 0 (`<`: `Lt`; `>=`: not `Lt`; `==` / `=:=`:
 /// `Eq`; `/=` / `=/=`: not `Eq`), `exact` set for `=:=` / `=/=` (R-RT-BifCmp).
 pub const W_TERM_CMP: u16 = 28;
+/// The decided condition is the target literal itself (same interned node, same polarity): a
+/// BIF call's exception check `SetCC(Eq, r, THE_NON_VALUE)` on its barrier result word (U1).
+pub const W_LIT_SAME: u16 = 29;
 
 /// Bound on the nodes one expansion visits.
 const MAX_EXPAND: usize = 4096;
