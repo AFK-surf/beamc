@@ -870,6 +870,171 @@ def certified_no_on_load
     ok (core.result.Result.Err ce)
   else ok (core.result.Result.Ok ())
 
+/-- [beamc_core::reflection_etf::u8_at]:
+    Source: 'crates/beamc-core/src/reflection_etf.rs' -/
+def reflection_etf.u8_at
+  (e : Slice Std.U8) (p : Std.Usize) : Result Std.Usize := do
+  let i := Slice.len e
+  if p < i
+  then let i1 ← Slice.index_usize e p
+       ok (UScalar.cast .Usize i1)
+  else ok 0#usize
+
+/-- [beamc_core::reflection_etf::u16_at]:
+    Source: 'crates/beamc-core/src/reflection_etf.rs' -/
+def reflection_etf.u16_at
+  (e : Slice Std.U8) (p : Std.Usize) : Result Std.Usize := do
+  let i ← reflection_etf.u8_at e p
+  let i1 ← i * 256#usize
+  let i2 ← p + 1#usize
+  let i3 ← reflection_etf.u8_at e i2
+  i1 + i3
+
+/-- [beamc_core::reflection_etf::u32_at]:
+    Source: 'crates/beamc-core/src/reflection_etf.rs' -/
+def reflection_etf.u32_at
+  (e : Slice Std.U8) (p : Std.Usize) : Result Std.Usize := do
+  let i ← reflection_etf.u16_at e p
+  let i1 ← i * 65536#usize
+  let i2 ← p + 2#usize
+  let i3 ← reflection_etf.u16_at e i2
+  i1 + i3
+
+/-- [beamc_core::reflection_etf::tag_step]:
+    Source: 'crates/beamc-core/src/reflection_etf.rs' -/
+def reflection_etf.tag_step
+  (e : Slice Std.U8) (p : Std.Usize) (t : Std.U8) :
+  Result (Bool × Std.Usize × Std.Usize)
+  := do
+  match t with
+  | 97#uscalar => ok (true, 1#usize, 0#usize)
+  | 98#uscalar => ok (true, 4#usize, 0#usize)
+  | 110#uscalar =>
+    let i ← reflection_etf.u8_at e p
+    let i1 ← 2#usize + i
+    ok (true, i1, 0#usize)
+  | 111#uscalar =>
+    let i ← reflection_etf.u32_at e p
+    let i1 ← 5#usize + i
+    ok (true, i1, 0#usize)
+  | 70#uscalar => ok (true, 8#usize, 0#usize)
+  | 99#uscalar => ok (true, 31#usize, 0#usize)
+  | 100#uscalar =>
+    let i ← reflection_etf.u16_at e p
+    let i1 ← 2#usize + i
+    ok (true, i1, 0#usize)
+  | 118#uscalar =>
+    let i ← reflection_etf.u16_at e p
+    let i1 ← 2#usize + i
+    ok (true, i1, 0#usize)
+  | 115#uscalar =>
+    let i ← reflection_etf.u8_at e p
+    let i1 ← 1#usize + i
+    ok (true, i1, 0#usize)
+  | 119#uscalar =>
+    let i ← reflection_etf.u8_at e p
+    let i1 ← 1#usize + i
+    ok (true, i1, 0#usize)
+  | 106#uscalar => ok (true, 0#usize, 0#usize)
+  | 107#uscalar =>
+    let i ← reflection_etf.u16_at e p
+    let i1 ← 2#usize + i
+    ok (true, i1, 0#usize)
+  | 108#uscalar =>
+    let i ← reflection_etf.u32_at e p
+    let i1 ← i + 1#usize
+    ok (true, 4#usize, i1)
+  | 104#uscalar => let i ← reflection_etf.u8_at e p
+                   ok (true, 1#usize, i)
+  | 105#uscalar => let i ← reflection_etf.u32_at e p
+                   ok (true, 4#usize, i)
+  | 109#uscalar =>
+    let i ← reflection_etf.u32_at e p
+    let i1 ← 4#usize + i
+    ok (true, i1, 0#usize)
+  | 77#uscalar =>
+    let i ← reflection_etf.u32_at e p
+    let i1 ← 5#usize + i
+    ok (true, i1, 0#usize)
+  | _ => ok (false, 0#usize, 0#usize)
+
+/-- [beamc_core::reflection_etf::VERSION]
+    Source: 'crates/beamc-core/src/reflection_etf.rs' -/
+@[global_simps, irreducible] def reflection_etf.VERSION : Std.U8 := 131#u8
+
+/-- [beamc_core::reflection_etf::allowed]: loop body 0:
+    Source: 'crates/beamc-core/src/reflection_etf.rs' -/
+@[rust_loop_body]
+def reflection_etf.allowed_loop.body
+  (e : Slice Std.U8) (n : Std.Usize) (p : Std.Usize) (pending : Std.Usize)
+  (ok1 : Bool) :
+  Result (ControlFlow (Std.Usize × Std.Usize × Bool) (Std.Usize × Bool))
+  := do
+  if ok1 && (pending > 0#usize)
+  then
+    let i ← n - p
+    if pending > i
+    then ok (cont (p, pending, false))
+    else
+      let t ← Slice.index_usize e p
+      let p1 ← p + 1#usize
+      let pending1 ← pending - 1#usize
+      let (known, body, more) ← reflection_etf.tag_step e p1 t
+      let i1 ← n - p1
+      if known && (body <= i1)
+      then
+        let p2 ← p1 + body
+        let pending2 ← pending1 + more
+        ok (cont (p2, pending2, ok1))
+      else ok (cont (p1, pending1, false))
+  else ok (done (p, ok1))
+
+/-- [beamc_core::reflection_etf::allowed]: loop 0:
+    Source: 'crates/beamc-core/src/reflection_etf.rs' -/
+@[rust_loop]
+def reflection_etf.allowed_loop
+  (e : Slice Std.U8) (n : Std.Usize) (p : Std.Usize) (pending : Std.Usize)
+  (ok1 : Bool) :
+  Result (Std.Usize × Bool)
+  := do
+  loop
+    (fun (p1, pending1, ok2) => reflection_etf.allowed_loop.body e n p1
+      pending1 ok2)
+    (p, pending, ok1)
+
+/-- [beamc_core::reflection_etf::allowed]:
+    Source: 'crates/beamc-core/src/reflection_etf.rs' -/
+def reflection_etf.allowed (e : Slice Std.U8) : Result Bool := do
+  let b ← core.slice.Slice.is_empty e
+  if b
+  then ok true
+  else
+    let i ← Slice.index_usize e 0#usize
+    if i != reflection_etf.VERSION
+    then ok false
+    else
+      let n := Slice.len e
+      let (p, ok1) ← reflection_etf.allowed_loop e n 1#usize 1#usize true
+      ok (ok1 && (p = n))
+
+/-- [beamc_core::certified_reflection_etf]:
+    Source: 'crates/beamc-core/src/lib.rs' -/
+def certified_reflection_etf
+  (attributes : Slice Std.U8) (compile : Slice Std.U8) (mode : Std.U64) :
+  Result (core.result.Result Unit BeamcCore.Opt.CompileError)
+  := do
+  let i ← lift (mode &&& build_mode.CERTIFIED)
+  let b ← reflection_etf.allowed attributes
+  let b1 ← reflection_etf.allowed compile
+  if (i != 0#u64) && (¬ (b && b1))
+  then
+    let s ←
+      alloc.string.String.Insts.CoreConvertFromShared0Str.from (toStr
+        "the certified build refuses an Attr / CInf term outside the allowed ETF tags")
+    let ce ← CompileError.new (toStr "certified") s
+    ok (core.result.Result.Err ce)
+  else ok (core.result.Result.Ok ())
+
 /-- Trait implementation: [beamc_core::ssa::{impl core::clone::Clone for beamc_core::ssa::LitNode}]
     Source: 'crates/beamc-core/src/ssa/mod.rs' -/
 @[reducible]
@@ -1393,10 +1558,22 @@ def compile_program_with_loop.body
     match cf with
     | core.ops.control_flow.ControlFlow.Continue val =>
       let ((attributes, compile), val1) ← beam.take_reflection_chunks val
-      let ends1 ← PipelineEndsInst.record ends val1 attributes compile raw
-      let modules1 ← alloc.vec.Vec.push modules val1
-      let i1 ← i + 1#usize
-      ok (cont (ends1, modules1, i1))
+      let s := alloc.vec.Vec.deref attributes
+      let s1 := alloc.vec.Vec.deref compile
+      let r1 ← certified_reflection_etf s s1 mode
+      let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+      match cf1 with
+      | core.ops.control_flow.ControlFlow.Continue _ =>
+        let ends1 ← PipelineEndsInst.record ends val1 attributes compile raw
+        let modules1 ← alloc.vec.Vec.push modules val1
+        let i1 ← i + 1#usize
+        ok (cont (ends1, modules1, i1))
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let r2 ←
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            BeamcCore.Verify.encode.CompiledProgram (core.convert.FromSame BeamcCore.Opt.CompileError)
+            residual
+        ok (done (r2, ends))
     | core.ops.control_flow.ControlFlow.Break residual =>
       let r1 ←
         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
