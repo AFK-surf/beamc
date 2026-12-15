@@ -55,7 +55,14 @@ theorem funT_entry_function {prog : beam.BeamProgram} {program : ssa.SsaProgram}
     (unique : (program.functions.val.map (fun f => f.id.val)).Nodup)
     (moduleAt : prog.modules.val[k]? = some m) (contextAt : plan.ctx.mods.val[k]? = some mc)
     (small : k < 2 ^ 32)
-    {dv : alloc.vec.Vec Bool} (labelsChecked : beam.validate.check_labels m = ok (.Ok dv))
+    (labelDefs : (∀ (k : Nat) (ins : beam.BeamInstr), m.code.val[k]? = some ins →
+        ins.opcode = beam.opcodes.OP_LABEL →
+        ∃ w : U64, ins.args.val[0]? = some (.Unsigned w) ∧ w.val < m.label_count.val) ∧
+      ∀ (i j : Nat) (ins ins' : beam.BeamInstr) (w : U64),
+        m.code.val[i]? = some ins → ins.opcode = beam.opcodes.OP_LABEL →
+          ins.args.val[0]? = some (.Unsigned w) →
+        m.code.val[j]? = some ins' → ins'.opcode = beam.opcodes.OP_LABEL →
+          ins'.args.val[0]? = some (.Unsigned w) → i = j)
     (ranges : LiftFuncRows.FunctionRanges m)
     {i : Usize} {ins : beam.BeamInstr} {n : Std.U64} {i1 : Usize} {l : Std.U32}
     (insAt : m.code.val[i.val]? = some ins) (op : ins.opcode = beam.opcodes.OP_FUNC_INFO)
@@ -90,7 +97,7 @@ theorem funT_entry_function {prog : beam.BeamProgram} {program : ssa.SsaProgram}
   have nextOp : insNext.opcode = beam.opcodes.OP_LABEL := by
     simp only [LiftF0Split.opAt, nextAt, Option.map_some] at isLabel
     exact Option.some.inj isLabel
-  obtain ⟨defs, sameDef⟩ := Frontend.check_labels_defs labelsChecked
+  obtain ⟨defs, sameDef⟩ := labelDefs
   obtain ⟨u, uArg, uBound⟩ := defs _ insNext nextAt nextOp
   obtain ⟨v, vArg, vBound⟩ := defs _ ins1 ins1At ins1Op
   rw [arg0] at vArg

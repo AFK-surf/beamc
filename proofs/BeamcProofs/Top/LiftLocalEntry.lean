@@ -1,6 +1,7 @@
 import BeamcProofs.Top.LiftFunTEntry
 import BeamcProofs.Top.LiftMakeFunLink
 import BeamcProofs.Top.LiftHopF0ExportEntry
+import BeamcProofs.Top.LiftCalleeIndirect
 
 /-! # The FunT entry of a lifted function (`CALLEE-ENTRY-INDIRECT`, local-closure branch)
 
@@ -111,8 +112,6 @@ theorem funEntry_info (labels : LabelsUniqueF0) (funsDecoded : FunTDecodedF0)
     exact ⟨dv, hl, labels d dv hl⟩
   -- `fe`'s label is the entry label of a `func_info` of its arity
   obtain ⟨i, ins, w, i1, l, insAt, op, arg2, next, labelOf, lv, wv, wSmall⟩ := funsDecoded bytes d decodedRun fe feMem
-  have labelsStrip : beamc_core.beam.validate.check_labels (stripReflection d) = ok (.Ok dv) := by
-    rw [← labelsChecked]; rfl
   have labelOfStrip : beamc_core.beam.validate.label_of (stripReflection d) i1 = ok (some l) := by
     rw [← labelOf]; rfl
   have kIn := (List.getElem?_eq_some_iff.mp mBAt).1
@@ -121,15 +120,15 @@ theorem funEntry_info (labels : LabelsUniqueF0) (funsDecoded : FunTDecodedF0)
   -- the lifted function of that `func_info` is `id`
   obtain ⟨callee, g, calleeAt, calleeNe, -, -, -, -, -⟩ :=
     LiftFunTEntry.funT_entry_function real.lifts real.prepares unique mBAt
-      mcBAt (by omega) labelsStrip
+      mcBAt (by omega) (Frontend.check_labels_defs labelsChecked)
       (ranges _ (List.mem_of_getElem? mBAt)) insAt op arg2 next labelOfStrip (by rw [wv]; exact fe.arity.hBounds)
   have calleeId : callee.val = id.val := by
-    rw [lv, calleeAt] at feNamed
-    exact Option.some.inj feNamed
+    rw [← lv, calleeAt] at feNamed
+    simpa using feNamed
   -- `id`'s plan row is registered from the `func_info` before `fe`'s label
   obtain ⟨shapedAll, -⟩ := PrepareExports.prepared_export_rows real.prepares
   obtain ⟨mB', mB'At, sh⟩ := shapedAll k mcB mcBAt
-  rw [planProg, mBAt] at mB'At
+  rw [mBAt] at mB'At
   obtain rfl := Option.some.inj mB'At
   obtain ⟨j, info', fj, wrap, modEq, shape⟩ := sh l.val callee calleeAt calleeNe
   have lenEq := (LiftProgram.lift_program_functions_rows functionsRun).1
@@ -256,8 +255,8 @@ theorem calleeEntry_local (labels : LabelsUniqueF0) (funsDecoded : FunTDecodedF0
     labelOp⟩ := funEntry_info labels funsDecoded real ranges (unique core real) keyed infoAt
   obtain ⟨fe', fe'Mem, fe'Index, pcAt, arityEq, freeEq⟩ := sourceAt _ mod ctx modAt ctxRun ctxAtom
   have inBounds := tables _ mod modAt
-  obtain rfl : fe' = fe :=
-    nodup_map_inj inBounds.funIdsUnique fe'Mem feMem (by rw [fe'Index, feIndex])
+  obtain rfl : fe = fe' :=
+    nodup_map_inj inBounds.funIdsUnique feMem fe'Mem (by rw [feIndex, fe'Index])
   have fits := (inBounds.funs fe feMem).2.2
   exact calleeEntry_of_label setting codeFits unique calleeAt' gMod infoAt modAt ctxRun
     (ctxAtom.trans gMod.symm) (pcOf spc pcAt) labelOp rfl (by omega) args (by rw [width, infoArity]; omega)
