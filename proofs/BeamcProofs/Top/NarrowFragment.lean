@@ -1,6 +1,7 @@
 import BeamcProofs.Top.General
 import BeamcProofs.Top.Narrow
 import BeamcProofs.Top.FragmentDecide
+import BeamcProofs.Top.NarrowLiteralsTotal
 
 /-! # `Stmt.inFragment` for the narrow certified build (E1, `FRAGMENT-DECIDE`)
 
@@ -13,7 +14,7 @@ certified run compiles:
 * `atomsUnique` (`U1`): `check_narrow` refuses a module whose atom table repeats a name
   (`Narrow.CompileSpec.atomsUnique`).
 
-With `CompileSpec.inFragment_of_rest` and the narrow build's empty literal tables this is
+With `CompileSpec.inFragment_of_rest` and `CompileSpec.literalsTotal` (the literal scan) this is
 `Stmt.inFragment`. -/
 
 namespace BeamcProofs.Top
@@ -52,7 +53,7 @@ namespace General
 theorem inFragment_all : Stmt.inFragment := by
   intro World isa model prod raw target witness st img run linked i m hm
   obtain ⟨_, _, _, cs, -, -⟩ := run
-  exact cs.inFragment_of_rest linked (Narrow.CompileSpec.literalsTotal cs model.link)
+  exact cs.inFragment_of_rest linked (Narrow.CompileSpec.literalsTotal cs model.link linked)
     (Narrow.CompileSpec.inFragmentRest cs model.link) i m hm
 
 end General

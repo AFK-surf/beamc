@@ -628,7 +628,7 @@ theorem reference_of_run {prod : Production} {raw : List (Slice Std.U8)} {target
       st.beam.modules.val[info.module.val]? = some m → LiftF0Rows.F0Function m info := by
     obtain ⟨modules, _, few, ranges⟩ := Narrow.check_narrow_ok narrow
     exact LiftFuncRows.f0Function_of_ranges prepared
-      (fun m mem ins insMem => Narrow.narrow_instr_true ((modules m mem).2.1 ins insMem))
+      (fun m mem ins insMem => Narrow.narrow_instr_true ((modules m mem).1 ins insMem))
       (fun m mem => (ranges m mem).1) few
   have directTails := LiftHopGeneric.directTailsLinked_of_lift spec.lifted prepared
     (fun m mem => decoded_member spec.decoded m (by rw [← spec.program]; exact mem)) narrow
