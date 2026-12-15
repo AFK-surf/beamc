@@ -918,6 +918,100 @@ theorem callClobbers_grows {p : mach_verify.segprod.Prod} {a b : BeamcCore.Opt.s
   obtain ⟨-, rfl⟩ := e
   exact g1
 
+theorem spNode_grows {a b : BeamcCore.Opt.ssa_sym.sym.Arena} {d : Std.I64} {x : Std.U32}
+    (h : mach_verify.segprod.sp_node a d = ok (x, b)) : Grows a b := by
+  unfold mach_verify.segprod.sp_node at h
+  obtain ⟨⟨base, a1⟩, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+  have g1 := intern_grows hb
+  split at h
+  · have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    rw [← e.2]; exact g1
+  · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨kk, a2⟩, hk, h⟩ := (bind_eq_ok _ _ _).mp h
+    have A := BeamcProofs.CertCheck.AddSound.add_sound (ρ := fun _ => 0) h
+    exact g1.trans ((intern_grows (by unfold ssa_sym.sym.Arena.imm at hk; exact hk)).trans
+      ⟨A.1, A.2.1⟩)
+
+theorem gcRoots_loop2_grows {a b : BeamcCore.Opt.ssa_sym.sym.Arena} {sp : Std.I64}
+    {roots out : alloc.vec.Vec opt_verify.seg.Loc}
+    {rs : alloc.vec.Vec beamc_core.abi.StackMapRoot} {i : Std.Usize}
+    (h : mach_verify.segprod.gc_roots_loop2 a sp roots rs i = ok (out, b)) : Grows a b := by
+  unfold mach_verify.segprod.gc_roots_loop2 at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun (z : BeamcCore.Opt.ssa_sym.sym.Arena × alloc.vec.Vec opt_verify.seg.Loc × Std.Usize) =>
+      Grows a z.1)
+    (fun (y : alloc.vec.Vec opt_verify.seg.Loc × BeamcCore.Opt.ssa_sym.sym.Arena) => Grows a y.2)
+    ?_ ?_ _ _ (Grows.refl a) h
+  · rintro ⟨a1, r1, j1⟩ ⟨a2, r2, j2⟩ g step
+    dsimp only at g ⊢
+    unfold mach_verify.segprod.gc_roots_loop2.body at step
+    split at step
+    · obtain ⟨r, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨a3, r3⟩, hm, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨j3, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      have e := Result.ok_injective step
+      simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl, rfl⟩ := e
+      refine g.trans ?_
+      split at hm
+      · obtain ⟨_, -, hm⟩ := (bind_eq_ok _ _ _).mp hm
+        obtain ⟨_, -, hm⟩ := (bind_eq_ok _ _ _).mp hm
+        have e := Result.ok_injective hm
+        simp only [Prod.mk.injEq] at e
+        rw [← e.1]; exact Grows.refl _
+      · obtain ⟨_, -, hm⟩ := (bind_eq_ok _ _ _).mp hm
+        obtain ⟨_, -, hm⟩ := (bind_eq_ok _ _ _).mp hm
+        obtain ⟨⟨ad, a4⟩, hsp, hm⟩ := (bind_eq_ok _ _ _).mp hm
+        obtain ⟨_, -, hm⟩ := (bind_eq_ok _ _ _).mp hm
+        have e := Result.ok_injective hm
+        simp only [Prod.mk.injEq] at e
+        rw [← e.1]; exact spNode_grows hsp
+      · have e := Result.ok_injective hm
+        simp only [Prod.mk.injEq] at e
+        rw [← e.1]; exact Grows.refl _
+    · cases Result.ok_injective step
+  · rintro ⟨a1, r1, j1⟩ ⟨o1, b1⟩ g step
+    dsimp only at g ⊢
+    unfold mach_verify.segprod.gc_roots_loop2.body at step
+    split at step
+    · obtain ⟨r, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨a3, r3⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨j3, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases Result.ok_injective step
+    · have e := Result.ok_injective step
+      simp only [ControlFlow.done.injEq, Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl⟩ := e
+      exact g
+
+theorem gcRoots_grows {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {a b : BeamcCore.Opt.ssa_sym.sym.Arena} {k : Std.U32} {s : Std.I64}
+    {roots : alloc.vec.Vec opt_verify.seg.Loc}
+    (h : mach_verify.segprod.gc_roots p mf a k s = ok (roots, b)) : Grows a b := by
+  unfold mach_verify.segprod.gc_roots at h
+  split at h
+  · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    rw [← e.2]; exact Grows.refl _
+  · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    split at h
+    · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      have e := Result.ok_injective h
+      simp only [Prod.mk.injEq] at e
+      rw [← e.2]; exact Grows.refl _
+    · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      exact gcRoots_loop2_grows h
+
+theorem callRoots_grows {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {a b : BeamcCore.Opt.ssa_sym.sym.Arena} {pos : Std.Usize} {s : Std.I64}
+    {roots : alloc.vec.Vec opt_verify.seg.Loc}
+    (h : mach_verify.segprod.call_roots p mf a pos s = ok (roots, b)) : Grows a b := by
+  obtain ⟨k, -, ⟨-, -, rfl⟩ | ⟨-, hg⟩⟩ := BeamcProofs.RouteB.E2.call_roots_spec h
+  · exact Grows.refl _
+  · exact gcRoots_grows hg
+
 /-- **T8 `call_bif_direct`, the arguments**: the barrier `Barrier B_CALL_BIF [m, f] args`, argument
 `j`'s node evaluating at the reads before the op to the BIF row's argument word `arch.arg s.m
 (2 + j)` (argument register `2 + j`). -/
@@ -929,16 +1023,16 @@ theorem callBifDirect_args {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.m
       first prev sub = ok (.Ok o, p', ar', sp', on', first', prev', sub'))
     (ra : RegsAgree arch p.ri) (rn : ∀ r ∈ p.ri.args.val, ¬ r = p.ri.ctx ∧ ¬ r = p.ri.sp)
     (noOvf : ar'.overflow = false) {E : WEnv} {ρ : Nat → BitVec 64} (m : BeamcProofs.Sim.MState) :
-    ∃ imm args ws, o = .Step (.Barrier mach_verify.segprod.B_CALL_BIF imm args) ws ∧
+    ∃ imm args roots ws, o = .Step (.Barrier mach_verify.segprod.B_CALL_BIF imm args roots) ws ∧
       ∀ j (hj : j < args.val.length),
         evalW (wArena ar') E ρ (Reads.ofState m) (args.val[j].val + 1) args.val[j].val =
           arch.arg m (2 + j) := by
   obtain ⟨-, -, hc⟩ := BeamcProofs.RouteB.E2.one_op_callBifDirect hf h
   obtain ⟨a1, kk, -, -, mm, ff, n, -, guard, args, ar1, hlen, ⟨arenas, alen, a0, alast, hall⟩,
-    ws, imm, hws, -, ho⟩ := BeamcProofs.RouteB.E2.call_bif_direct_ok hc
-  refine ⟨imm, args, ws, ho, fun j hj => ?_⟩
+    ws, imm, ar2, roots, hws, hroots, -, ho⟩ := BeamcProofs.RouteB.E2.call_bif_direct_ok hc
+  refine ⟨imm, args, roots, ws, ho, fun j hj => ?_⟩
   obtain ⟨r, a, b, hr, ha, hb, hreg⟩ := hall j hj
-  have g1 : Grows ar1 ar' := callClobbers_grows hws
+  have g1 : Grows ar1 ar' := (callClobbers_grows hws).trans (callRoots_grows hroots)
   have gb : Grows b ar' :=
     (bifArgs_grows rn alast hall (args.val.length - (j + 1)) (j + 1) b (by omega) hb).trans g1
   have bo : b.overflow = false := by
@@ -1100,15 +1194,16 @@ theorem callInd_args {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
       first prev sub = ok (.Ok o, p', ar', sp', on', first', prev', sub'))
     (noOvf : ar'.overflow = false) (small : ar'.nodes.val.length ≤ 4294967295)
     {E : WEnv} {ρ : Nat → BitVec 64} (pv : PathVal (wArena ar') E ρ) :
-    ∃ m f n imm args ws, p.resolved = some (m, f, n) ∧
-      o = .Step (.Barrier mach_verify.segprod.B_CALL_BIF imm args) ws ∧ args.val.length = n.val ∧
+    ∃ m f n imm args roots ws, p.resolved = some (m, f, n) ∧
+      o = .Step (.Barrier mach_verify.segprod.B_CALL_BIF imm args roots) ws ∧ args.val.length = n.val ∧
       ∀ j (hj : j < args.val.length), ∃ ad : Std.U32,
         (wArena ar')[args.val[j].val]? = some (.InMem ad 8#u8) ∧
         ρ ad.val = E.ctx + BitVec.ofNat 64 (104 + 8 * j) := by
-  obtain ⟨-, -, m, f, n, hres, args, ar1, hx, r0, -, ws, imm, hws, -, ho⟩ :=
+  obtain ⟨-, -, m, f, n, hres, args, ar1, hx, r0, -, ws, imm, ar2, roots, hws, hroots, -, ho⟩ :=
     BeamcProofs.RouteB.E2.one_op_callInd h
-  obtain ⟨hlen, hj⟩ := xreg_words_eval hx (callClobbers_grows hws) noOvf pv small
-  exact ⟨m, f, n, imm, args, ws, hres, ho, hlen, hj⟩
+  obtain ⟨hlen, hj⟩ :=
+    xreg_words_eval hx ((callClobbers_grows hws).trans (callRoots_grows hroots)) noOvf pv small
+  exact ⟨m, f, n, imm, args, roots, ws, hres, ho, hlen, hj⟩
 
 /-! ### T7 `CallFunc f`: the callee's contract -/
 
@@ -1146,13 +1241,13 @@ theorem callFunc_back {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.P
     (run : Run arch abi prog tbl runtime s₁ tr s') (back : BackAt s s')
     (first : ∀ (tr₁ : Trace) s₂ (tr₂ : Trace), tr = tr₁ ++ tr₂ →
       Run arch abi prog tbl runtime s₁ tr₁ s₂ → BackAt s s₂ → s₂ = s') :
-    (∃ imm args ws, o = .Step (.Barrier mach_verify.segprod.B_CALL_DIRECT imm args) ws) ∧
+    (∃ imm args roots ws, o = .Step (.Barrier mach_verify.segprod.B_CALL_DIRECT imm args roots) ws) ∧
       CallBack arch abi prog row s s' ∧
       ((s'.m.regs arch.retReg ≠ theNonValue ∧
           ∃ v, FullRepr (heapView arch prog s') (s'.m.regs arch.retReg) v) ∨
         (s'.m.regs arch.retReg = theNonValue ∧ ∃ e, ExcOf arch abi prog s' e)) := by
-  obtain ⟨-, -, np, nr, -, args, ar1, -, rets, -, ws, imm, -, -, ho⟩ :=
+  obtain ⟨-, -, np, nr, -, args, ar1, -, rets, -, ws, imm, ar2, roots, -, -, -, ho⟩ :=
     BeamcProofs.RouteB.E2.one_op_callFunc direct h
-  exact ⟨⟨imm, args, ws, ho⟩, callee tr s₁ s' e1 run back first⟩
+  exact ⟨⟨imm, args, roots, ws, ho⟩, callee tr s₁ s' e1 run back first⟩
 
 end BeamcProofs.RouteB.E2.Glue

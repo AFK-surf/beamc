@@ -132,6 +132,49 @@ theorem one_op_send {k : Std.U32}
   exact ⟨rfl, rfl, a1, a2, pid, msg, ar1, ar2, ar3, v, ws, roots, vidx_some ha1, vidx_some ha2, hpid,
     hmsg, hws, hroots, two_val hv, rfl⟩
 
+/-! ## The roots of a barrier that may collect (`call_roots`) -/
+
+/-- **`Barrier.roots`** (#1665): the call site's safepoint roots (`gc_roots` at the safepoint of the
+op at `pos`), or none when that op has no safepoint. -/
+theorem call_roots_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {pos : Std.Usize} {s : Std.I64}
+    {roots : alloc.vec.Vec opt_verify.seg.Loc}
+    (h : mach_verify.segprod.call_roots p mf ar pos s = ok (roots, ar')) :
+    ∃ k, mach_verify.segprod.call_safepoint mf pos = ok k ∧
+      ((k = opt_verify.seg.NONE ∧ roots.val = [] ∧ ar' = ar) ∨
+        (k ≠ opt_verify.seg.NONE ∧ mach_verify.segprod.gc_roots p mf ar k s = ok (roots, ar'))) := by
+  unfold mach_verify.segprod.call_roots at h
+  obtain ⟨k, hk, h⟩ := (bind_eq_ok _ _ _).mp h
+  refine ⟨k, hk, ?_⟩
+  split at h
+  · rename_i hn
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨rfl, rfl⟩ := e
+    exact .inl ⟨hn, rfl, rfl⟩
+  · rename_i hn
+    exact .inr ⟨hn, h⟩
+
+/-- The safepoint `call_safepoint` reads for a call op at `pos` is the op's own. -/
+theorem call_safepoint_of {mf : BeamcCore.Mach.mach.PhysMachFunction} {pos : Std.Usize}
+    {op : beamc_core.mach.MachOp} {k sp : Std.U32}
+    (hpos : mf.ops.val[pos.val]? = some op)
+    (hop : (∃ rt, op = .CallRt rt sp) ∨ (∃ f, op = .CallFunc f sp) ∨ (∃ r, op = .CallInd r sp))
+    (h : mach_verify.segprod.call_safepoint mf pos = ok k) : k = sp := by
+  unfold mach_verify.segprod.call_safepoint at h
+  have hlt := (List.getElem?_eq_some_iff.mp hpos).1
+  split at h
+  · exfalso
+    rename_i hge
+    have : (alloc.vec.Vec.len mf.ops).val = mf.ops.val.length := by simp [alloc.vec.Vec.len]
+    scalar_tac
+  · obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := (vidx_some hmo).symm.trans hpos
+    cases Option.some.inj e
+    rcases hop with ⟨rt, rfl⟩ | ⟨f, rfl⟩ | ⟨r, rfl⟩ <;>
+      · dsimp only at h
+        exact (Result.ok_injective h).symm
+
 /-! ## T13 -/
 
 /-- **T13 `CallRt BifCmp`**: one `Float` step whose writes are the clobbers of a call returning in
