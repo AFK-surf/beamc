@@ -990,13 +990,13 @@ theorem viewAgreesAll_of {E : WEnv} {lo top : Nat} (hy : E.ViewAgreesYoung lo to
   · exact hy a x hr.1 hr.2 hx
   · exact ho a x hr hx
 
-/-- **A header-subtag node's word**: with the current epoch's loads and the view agreeing with
-memory, it is the stable header word at `w - 2`, masked by `60`. -/
 /-- A header-subtag node of `w` whose header `Load` is of the current epoch. -/
 def HdrCur (E : WEnv) (ρ : Nat → BitVec 64) (T : Arena) (w p : U32) : Prop :=
   ∃ x a1 e : U32, (wArena T)[x.val]? = some (.Load a1 e) ∧ e.val = E.epoch ∧
     ρ a1.val = ρ w.val - 2#64 ∧ ρ p.val = ρ x.val &&& 60#64
 
+/-- **A header-subtag node's word**: with the current epoch's loads and the view agreeing with
+memory, it is the stable header word at `w - 2`, masked by `60`. -/
 theorem hdr_val (hp : PathVal (wArena T) E ρ) (hva : ViewAgreesAll E)
     {w hdr : U32} (hn : HdrCur E ρ T w hdr) {hd : UInt64}
     (hs : E.view.stable (ρ w.val - 2#64).toNat = some hd) :
