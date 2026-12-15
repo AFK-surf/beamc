@@ -209,8 +209,7 @@ theorem rule_sound_W_EXACT_EQ_IMM (hprem : Wexpand.WexpandPremises) (hvl : VlkLi
     have hget' := prefix_get (p1.1.trans (g12.1.trans g2.1)) hget
     have h14 : op.val ≠ 14 := by omega
     have hT := absArena_op hget' h14
-    obtain ⟨⟨t, v⟩, hv⟩ := Option.isSome_iff_exists.mp hsome
-    obtain ⟨ht, -, hden⟩ := vs.sem _ _ _ hv
+    obtain ⟨v, -, hden⟩ := den_sem hsome
     have hd := hden (by rintro ⟨o, a', b', e⟩; rw [hget'] at e; cases e)
     obtain ⟨va, hva, hcase⟩ := denote_op_some hT hd
     obtain ⟨ins, out, hsig, hm⟩ := vs.typed cond.val op.val a.val b.val (.inl hT)
@@ -248,10 +247,8 @@ theorem rule_sound_W_EXACT_EQ_IMM (hprem : Wexpand.WexpandPremises) (hvl : VlkLi
       · rw [if_neg h2] at hiff ⊢
         have hx := hex.trans hiff
         cases holds <;> cases hq : va.exactEq vb <;> simp_all
-    rw [hbb] at hv
-    simp only [BeamcProofs.SsaSym.valLane] at ht
-    subst ht
-    exact hv
+    rw [hbb] at hd
+    first | exact Or.inr (by assumption) | exact Or.inl (by assumption)
   | Fails op a b =>
     simp only at h
     obtain ⟨op1, hop1, h⟩ := (bind_eq_ok _ _ _).mp h

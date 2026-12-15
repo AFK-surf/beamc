@@ -36,9 +36,10 @@ the run it reads (a prefix alone does not carry overflow). Liveness (P1 12-15 01
 subgraphs it reads as live (`LiveSub … lit`, `LitsLive … pre`, `LitsLive … ps.lits`; V2 supplies it
 with `walk_coh`'s `LitsTrue`), and `WexpandSound` the word subgraph of the run's result.
 
-Named obligation of `RuleSound`'s caller: `(E.valNode cond).isSome` (the src condition was evaluated
-on the run). `ValSem.sem` reads `valNode` one way only (defined ⇒ the value layer's meaning), so the
-src walk (rule 8, where it shows the decision row ran) or V2's `WEnv` instantiation supplies it.
+`RuleSound` speaks about the value layer directly (P2 12-15 07:25): given that the src condition has
+a value (`DenSome`: `denoteFails` for a `Fails` node, `denote` otherwise; rule 8 supplies it from
+`SafeFrom`), the value is `holds` (`CondDen`, `JustifiesFails`' conclusion). It no longer reads
+`WEnv.valNode`. The arena is `ArenaWF` (`Ok`), which `value_leaves_kept`'s liveness (`vlkLive`) needs.
 -/
 
 open Aeneas Aeneas.Std Result ControlFlow
@@ -75,6 +76,51 @@ def LitsTrue (ρ : Nat → BitVec 64) (pre : certcheck_word.Lits) : Prop :=
 /-- The source condition `cond` has the value `holds` (lane `.Bool`). -/
 def CondIs (E : WEnv) (cond : Nat) (holds : Bool) : Prop :=
   E.valNode cond = some (.Bool, .bool holds)
+
+/-- The src condition `cond` has a value in the value layer (`denoteFails` for a `Fails` node,
+`denote` otherwise): the src walk evaluated it (rule 8 supplies it from `SafeFrom`, P2 12-15 07:25). -/
+def DenSome (V : BeamcProofs.SsaSym.Env) (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (cond : Nat) : Prop :=
+  (BeamcProofs.SsaSym.denoteFails (BeamcProofs.SsaSym.Ext.absArena ar) V cond).isSome ∨
+    (BeamcProofs.SsaSym.denote (BeamcProofs.SsaSym.Ext.absArena ar) V cond).isSome
+
+/-- The src condition `cond` has the value `holds` (`JustifiesFails`' conclusion). -/
+def CondDen (V : BeamcProofs.SsaSym.Env) (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (cond : Nat)
+    (holds : Bool) : Prop :=
+  BeamcProofs.SsaSym.denoteFails (BeamcProofs.SsaSym.Ext.absArena ar) V cond = some holds ∨
+    BeamcProofs.SsaSym.denote (BeamcProofs.SsaSym.Ext.absArena ar) V cond = some (.bool holds)
+
+/-- `DenSome` in the shape of `ValSem.sem`: a value `v`, a `Bool` failure flag for a `Fails` node,
+the node's `denote` otherwise. -/
+theorem den_sem {V : BeamcProofs.SsaSym.Env} {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {cond : Nat}
+    (h : DenSome V ar cond) : ∃ v : BeamcProofs.Spec.FullVal,
+      ((∃ o a b, ar.nodes.val[cond]? = some (.Fails o a b)) → ∃ b, v = .bool b ∧
+        BeamcProofs.SsaSym.denoteFails (BeamcProofs.SsaSym.Ext.absArena ar) V cond = some b) ∧
+      ((¬ ∃ o a b, ar.nodes.val[cond]? = some (.Fails o a b)) →
+        BeamcProofs.SsaSym.denote (BeamcProofs.SsaSym.Ext.absArena ar) V cond = some v) := by
+  by_cases hf : ∃ o a b, ar.nodes.val[cond]? = some (.Fails o a b)
+  · obtain ⟨o, a, b, hn⟩ := hf
+    have hd : BeamcProofs.SsaSym.denote (BeamcProofs.SsaSym.Ext.absArena ar) V cond = none := by
+      rw [BeamcProofs.SsaSym.denote.eq_def]
+      simp [BeamcProofs.SsaSym.Ext.absArena, hn, BeamcProofs.SsaSym.Ext.absNode]
+    rcases h with h | h
+    · obtain ⟨bb, hb⟩ := Option.isSome_iff_exists.mp h
+      exact ⟨.bool bb, fun _ => ⟨bb, rfl, hb⟩, fun hn' => absurd ⟨o, a, b, hn⟩ hn'⟩
+    · rw [hd] at h; cases h
+  · have hdf : BeamcProofs.SsaSym.denoteFails (BeamcProofs.SsaSym.Ext.absArena ar) V cond = none := by
+      unfold BeamcProofs.SsaSym.denoteFails
+      simp only [BeamcProofs.SsaSym.Ext.absArena, List.getElem?_map]
+      cases e : ar.nodes.val[cond]? with
+      | none => rfl
+      | some n =>
+        cases n
+        case Fails o a b => exact absurd ⟨o, a, b, e⟩ hf
+        case Op o a b =>
+          by_cases h14 : o.val = 14 <;> simp [BeamcProofs.SsaSym.Ext.absNode, h14]
+        all_goals rfl
+    rcases h with h | h
+    · rw [hdf] at h; cases h
+    · obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp h
+      exact ⟨v, fun hf' => absurd hf' hf, fun _ => hv⟩
 
 /-- The value-layer meaning of `WEnv.valNode` (P1 12-14 19:00 / 19:37): a value node's `valNode` is
 what the value layer (`denote` / `denoteFails` on `absArena`, environment `V`) gives it, in the lane
@@ -187,10 +233,10 @@ def RuleSound (r : Std.U16) : Prop :=
     LitsTrue ρ pre →
     LitsTrue ρ ps.lits →
     LitTrue ρ lit.val pol →
-    (E.valNode cond.val).isSome →
+    DenSome V ar' cond.val →
     LiveSub E ar' lit → LitsLive E ar' pre → LitsLive E ar' ps.lits →
     ArenaWF ar' →
-    CondIs E cond.val holds
+    CondDen V ar' cond.val holds
 
 /-- What `wexpand`'s soundness states for one run of it: the word of the node it returns represents
 the value the expanded node denotes. -/
@@ -515,16 +561,15 @@ theorem i64cmp_core {ar ar1 ar2 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     (hls : certcheck_mach.path_check.lit_says ar2 lit pol i wa wb holds = ok (true, ar'))
     (hov : ar'.overflow = false) (hp : PathVal (wArena ar') E ρ) (hep : E.epoch = ep.val)
     (vs : ValSem f V ar' E) (hlits : LitsTrue ρ ps.lits)
-    (hlit : LitTrue ρ lit.val pol) (hsome : (E.valNode cond.val).isSome)
+    (hlit : LitTrue ρ lit.val pol) (hsome : DenSome V ar' cond.val)
     (hll : LiveSub E ar' lit)
     (hvk : certcheck_mach.path_check.value_leaves_kept ar2 a b wa wb = ok true)
     (hawf : ArenaWF ar') :
-    CondIs E cond.val holds := by
+    CondDen V ar' cond.val holds := by
   have p01 := (hfr _ _ _ _ _ _ _ _ hwa).1
   have p2' := (lit_says_spec hls hov).1
   have hget' : ar'.nodes.val[cond.val]? = some (.Op op a b) := prefix_get (p01.trans (h12.trans p2')) hget
-  obtain ⟨⟨t, v⟩, hv⟩ := Option.isSome_iff_exists.mp hsome
-  obtain ⟨ht, -, hden⟩ := vs.sem _ _ _ hv
+  obtain ⟨v, -, hden⟩ := den_sem hsome
   have hden := hden (by rintro ⟨o, a', b', e⟩; rw [hget'] at e; cases e)
   obtain ⟨va, hva, hcase⟩ := denote_op_some (absArena_op hget' h14) hden
   have WX := hwx f V E ρ ar' ps.lits ep hov hp hep vs hlits
@@ -554,9 +599,7 @@ theorem i64cmp_core {ar ar1 ar2 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     simp only [BeamcProofs.SsaSym.valLane, LaneRepr, BeamcProofs.Spec.FullVal.i64.injEq] at ra rb
     have hvv := hsem _ _ holds ra rb hcmp
     subst hvv
-    simp only [BeamcProofs.SsaSym.valLane] at ht
-    subst ht
-    exact hv
+    first | exact Or.inr (by assumption) | exact Or.inl (by assumption)
 
 theorem evalOp_eqI64 (names : List String) (va vb v : BeamcProofs.Spec.FullVal)
     (h : BeamcProofs.SsaSym.evalOpX names 5 va (some vb) = some v) :
@@ -644,7 +687,7 @@ theorem rule_sound_W_I64_CMP (hfr : WexpandFrameThm) (hwx : WexpandSoundThm) (hv
         certcheck_mach.path_check.lit_says ar2 lit pol i wa wb holds = ok (true, ar') →
         (b = ssa_sym.sym.NONE ∨ wb ≠ ssa_sym.sym.NONE) →
         certcheck_mach.path_check.value_leaves_kept ar2 a b wa wb = ok true →
-        CondIs E cond.val holds := by
+        CondDen V ar' cond.val holds := by
       intro i cc hik hci hop hls hb hvk
       have hwb' : b = ssa_sym.sym.NONE ∨ (b ≠ ssa_sym.sym.NONE ∧ wb ≠ ssa_sym.sym.NONE ∧
           ∃ w3, certcheck_word.wexpand ar1 ps.lits b ep work1 = ok (wb, ar2, w3)) := by

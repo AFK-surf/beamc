@@ -135,6 +135,15 @@ theorem node_list2_spec {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {out out' : alloc
     · exact .inr ⟨.inl rfl, hne, hl⟩
   · exact .inr ⟨.inr rfl, hne, hl⟩
 
+theorem node_list2_spec' {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {out o1 out' : alloc.vec.Vec U32}
+    {a b : U32} (h1 : certcheck_mach.path_check.node_list ar out a = ok o1)
+    (h2 : certcheck_mach.path_check.node_list ar o1 b = ok out') :
+    out.val <+: out'.val ∧
+    (∀ y ∈ out'.val, y ∈ out.val ∨ ((y = a ∨ y = b) ∧ y ≠ ssa_sym.sym.NONE ∧ y.val < ar.nodes.val.length)) ∧
+    (a ≠ ssa_sym.sym.NONE → a.val < ar.nodes.val.length → a ∈ out'.val) ∧
+    (b ≠ ssa_sym.sym.NONE → b.val < ar.nodes.val.length → b ∈ out'.val) :=
+  node_list2_spec ((bind_eq_ok _ _ _).mpr ⟨o1, h1, h2⟩)
+
 /-- `y`'s value operands that are nodes are in `out`. -/
 def Closed (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (out : List U32) (y : U32) : Prop :=
   ∀ o a b, (ar.nodes.val[y.val]? = some (.Op o a b) ∨ ar.nodes.val[y.val]? = some (.Fails o a b)) →
@@ -503,8 +512,8 @@ theorem vlk_live {E : WEnv} {T ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {a b wa wb
   have leaves := leaves_loop hvk2
   -- the value walk
   unfold certcheck_mach.path_check.collect_nodes at hv
-  obtain ⟨vo, hvo, hv⟩ := (bind_eq_ok _ _ _).mp hv
-  obtain ⟨vpre, -, vina, vinb⟩ := node_list2_spec hvo
+  obtain ⟨vo1, hvo1, hv⟩ := (bind_eq_ok _ _ _).mp hv
+  obtain ⟨vo, hvo2, hv⟩ := (bind_eq_ok _ _ _).mp hv
   have vnodes : ∀ z ∈ vals.val, z ≠ ssa_sym.sym.NONE ∧ z.val < ar2.nodes.val.length := by
     have := collect_loop (fun z => z ≠ ssa_sym.sym.NONE ∧ z.val < ar2.nodes.val.length)
       (fun y o o' _ ho h => by
@@ -513,7 +522,7 @@ theorem vlk_live {E : WEnv} {T ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {a b wa wb
         rcases m z hz with hz | hz
         · exact ho z hz
         · exact hz) (fun z hz => by
-          obtain ⟨-, m, -, -⟩ := node_list2_spec hvo
+          obtain ⟨-, m, -, -⟩ := node_list2_spec' hvo1 hvo2
           rcases m z hz with hz | ⟨-, hne, hl⟩
           · simp at hz
           · exact ⟨hne, hl⟩) hv
@@ -522,7 +531,8 @@ theorem vlk_live {E : WEnv} {T ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {a b wa wb
   have vpre2 := collect_loop_prefix (fun y o o' h => (push_value_spec h).1) hv
   -- the word walk
   unfold certcheck_mach.path_check.collect_nodes at hw
-  obtain ⟨wo, hwo, hw⟩ := (bind_eq_ok _ _ _).mp hw
+  obtain ⟨wo1, hwo1, hw⟩ := (bind_eq_ok _ _ _).mp hw
+  obtain ⟨wo, hwo2, hw⟩ := (bind_eq_ok _ _ _).mp hw
   let R : U32 → Prop := fun z => BeamcProofs.CertCheck.Live.Reaches (wArena ar2) wa.val z.val ∨
     (wb ≠ ssa_sym.sym.NONE ∧ BeamcProofs.CertCheck.Live.Reaches (wArena ar2) wb.val z.val)
   have wreach : ∀ z ∈ words.val, R z := by
@@ -535,7 +545,7 @@ theorem vlk_live {E : WEnv} {T ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {a b wa wb
         · rcases hy with hy | ⟨hne, hy⟩
           · exact .inl (.tail hy hk)
           · exact .inr ⟨hne, .tail hy hk⟩) (fun z hz => by
-          obtain ⟨-, m, -, -⟩ := node_list2_spec hwo
+          obtain ⟨-, m, -, -⟩ := node_list2_spec' hwo1 hwo2
           rcases m z hz with hz | ⟨hab, hne, -⟩
           · simp at hz
           · rcases hab with rfl | rfl
@@ -551,9 +561,9 @@ theorem vlk_live {E : WEnv} {T ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {a b wa wb
     rw [List.getElem?_eq_getElem hy]
     exact inT (List.getElem?_eq_getElem hy)
   -- every value node reachable from an operand of `x` is `NONE` or walked
-  have reach : ∀ (c : U32), VKid ar2 x c.val →
+  have reach : ∀ (c : U32), (c = a ∨ c = b) → VKid ar2 x c.val →
       ∀ z, Relation.ReflTransGen (VKid T) c.val z → z = 4294967295 ∨ ∃ y ∈ vals.val, y.val = z := by
-    intro c hxc z hz
+    intro c hcab hxc z hz
     induction hz with
     | refl =>
       by_cases hc : c = ssa_sym.sym.NONE
@@ -566,13 +576,10 @@ theorem vlk_live {E : WEnv} {T ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {a b wa wb
         have hcv := ne_none_val hc
         have hcl : c.val < ar2.nodes.val.length := by omega
         refine ⟨c, ?_, rfl⟩
-        rcases hc' with e | e
-        · have : c = a' := UScalar.eq_of_val_eq e
-          subst this; exact vpre2.subset (vpre.subset (by
-            obtain ⟨-, -, ia, -⟩ := node_list2_spec hvo; exact ia hc hcl))
-        · have : c = b' := UScalar.eq_of_val_eq e
-          subst this; exact vpre2.subset (vpre.subset (by
-            obtain ⟨-, -, -, ib⟩ := node_list2_spec hvo; exact ib hc hcl))
+        obtain ⟨-, -, ia, ib⟩ := node_list2_spec' hvo1 hvo2
+        rcases hcab with rfl | rfl
+        · exact vpre2.subset (ia hc hcl)
+        · exact vpre2.subset (ib hc hcl)
     | tail _ hk ih =>
       rcases ih with e | ⟨y, hy, rfl⟩
       · exfalso
@@ -595,9 +602,9 @@ theorem vlk_live {E : WEnv} {T ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {a b wa wb
           · left; rw [hn, none_val]
           · right; have := ne_none_val hn
             exact ⟨b', cl.2 hn (by omega), rfl⟩
-  have live : ∀ (c : U32), VKid ar2 x c.val → LiveVals E T c := by
-    intro c hxc z hz k hk
-    rcases reach c hxc z hz with e | ⟨y, hy, rfl⟩
+  have live : ∀ (c : U32), (c = a ∨ c = b) → VKid ar2 x c.val → LiveVals E T c := by
+    intro c hcab hxc z hz k hk
+    rcases reach c hcab hxc z hz with e | ⟨y, hy, rfl⟩
     · rw [e, small_none small] at hk; cases hk
     · obtain ⟨-, hyl⟩ := vnodes y hy
       have hk2 : ar2.nodes.val[y.val]? = some (.Val k) := by rw [← inAr2 hyl]; exact hk
@@ -607,7 +614,7 @@ theorem vlk_live {E : WEnv} {T ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {a b wa wb
       rcases wreach y hwd with r | ⟨hne, r⟩
       · exact la _ (BeamcProofs.CertCheck.Live.Reaches.of_prefix wpre r) hvn
       · exact lb hne _ (BeamcProofs.CertCheck.Live.Reaches.of_prefix wpre r) hvn
-  exact ⟨live a hxa, live b hxb⟩
+  exact ⟨live a (.inl rfl) hxa, live b (.inr rfl) hxb⟩
 
 /-- `VlkLive` holds. -/
 theorem vlkLive : VlkLive :=

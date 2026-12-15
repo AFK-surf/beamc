@@ -196,8 +196,7 @@ theorem rule_sound_W_HDR_ARITY (hprem : Wexpand.WexpandPremises) (hvl : VlkLive)
       exact hnone hc.1 hc.2.1 hc.2.2
     have h14 : op.val ≠ 14 := by omega
     have hT := absArena_op hget' h14
-    obtain ⟨⟨t, v⟩, hv⟩ := Option.isSome_iff_exists.mp hsome
-    obtain ⟨ht, -, hden⟩ := vs.sem _ _ _ hv
+    obtain ⟨v, -, hden⟩ := den_sem hsome
     have hd := hden (by rintro ⟨o, a', b', e⟩; rw [hget'] at e; cases e)
     obtain ⟨va, hva, hcase⟩ := denote_op_some hT hd
     obtain ⟨ins, out, hsig, hm⟩ := vs.typed cond.val op.val a.val b.val (.inl hT)
@@ -213,12 +212,10 @@ theorem rule_sound_W_HDR_ARITY (hprem : Wexpand.WexpandPremises) (hvl : VlkLive)
       · exact absurd e hwbn
       obtain ⟨k, hk⟩ := Wexpand.wexpand_int hov hwbx hwbn g2 hbT
       exact LiveSub.leaf (by rw [Wexpand.wArena_get, hk]; rfl) rfl rfl
-    have fin : ∀ bb : Bool, v = .bool bb → bb = holds → CondIs E cond.val holds := by
+    have fin : ∀ bb : Bool, v = .bool bb → bb = holds → CondDen V ar' cond.val holds := by
       intro bb hvb hbh
       subst hvb; subst hbh
-      simp only [BeamcProofs.SsaSym.valLane] at ht
-      subst ht
-      exact hv
+      first | exact Or.inr (by assumption) | exact Or.inl (by assumption)
     rcases hop3 with h10' | h112' | h11'
     · ---------------------------------------------------------------- TEST_ARITY
       obtain ⟨c, hbT, h0, h1, x, kv, hiff, hpath⟩ := h10 h10'

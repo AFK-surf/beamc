@@ -1126,11 +1126,11 @@ def RuleSoundIf (r : Std.U16)
     LitsTrue ρ pre →
     LitsTrue ρ ps.lits →
     LitTrue ρ lit.val pol →
-    (E.valNode cond.val).isSome →
+    DenSome V ar' cond.val →
     LiveSub E ar' lit → LitsLive E ar' pre → LitsLive E ar' ps.lits →
     ArenaWF ar' →
     X ar' E ρ →
-    CondIs E cond.val holds
+    CondDen V ar' cond.val holds
 
 theorem opRow_mid {o : Nat} (ho : 22 ≤ o) (va : FullVal) (x : Option FullVal) :
     BeamcProofs.SsaSym.opRow o va x = none := by
@@ -1186,7 +1186,7 @@ theorem rule_sound_W_TYPE_SET (hprem : Wexpand.WexpandPremises) (hvl : VlkLive) 
         certcheck_mach.path_check.value_leaves_kept ar2 a b wa wb = ok true → ∀ all2 (i1 : Std.U16),
         (∀ p ∈ all2.v.val, p ∈ pre.v.val ∨ p = (lit, pol)) → i1.val + 100 = op.val → i1.val < 100 →
         certcheck_mach.path_check.type_set_rule ar2 all2 i1 wa holds ep = ok (true, ar') →
-        CondIs E cond.val holds := by
+        CondDen V ar' cond.val holds := by
       intro hwa0 hvk all2 i1 hsub hi1 hi1l hts
       have hlt2 : LitsTrue ρ all2 := fun p hp => by
         rcases hsub p hp with hp | rfl
@@ -1201,8 +1201,7 @@ theorem rule_sound_W_TYPE_SET (hprem : Wexpand.WexpandPremises) (hvl : VlkLive) 
       have hget' := prefix_get (p1.1.trans (g12.1.trans g2.1)) hget
       have h14 : op.val ≠ 14 := by omega
       have hT := absArena_op hget' h14
-      obtain ⟨⟨t, v⟩, hv⟩ := Option.isSome_iff_exists.mp hsome
-      obtain ⟨ht, -, hden⟩ := vs.sem _ _ _ hv
+      obtain ⟨v, -, hden⟩ := den_sem hsome
       have hd := hden (by rintro ⟨o, a', b', e⟩; rw [hget'] at e; cases e)
       obtain ⟨va, hva, hcase⟩ := denote_op_some hT hd
       have hev : BeamcProofs.SsaSym.evalOpX V.names op.val va none = some v := by
@@ -1266,9 +1265,7 @@ theorem rule_sound_W_TYPE_SET (hprem : Wexpand.WexpandPremises) (hvl : VlkLive) 
             refine hiff.mpr (.inr ⟨h3, s, hs, hd, hst, ?_⟩)
             exact (hcvt hd s).mp (by rw [← hdr_eq hdr hn hd hst]; exact hse)
       subst hbb
-      simp only [BeamcProofs.SsaSym.valLane] at ht
-      subst ht
-      exact hv
+      first | exact Or.inr (by assumption) | exact Or.inl (by assumption)
     change (if _ then _ else _) = _ at h
     split at h
     · ok_inj h; exact h.1.elim

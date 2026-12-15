@@ -297,8 +297,7 @@ theorem rule_sound_W_UNBOX (hwx : WexpandSoundThm) (hvl : VlkLive) : RuleSound c
       exfalso
       have hov' := hop
       have h14 : op.val ≠ 14 := by rw [hop, c_unbox_hi]; omega
-      obtain ⟨⟨t, v⟩, hv⟩ := Option.isSome_iff_exists.mp hsome
-      obtain ⟨-, -, hden⟩ := vs.sem _ _ _ hv
+      obtain ⟨v, -, hden⟩ := den_sem hsome
       obtain ⟨-, -, hs⟩ := common op a b wa wb ar1 ar2 work2 h
       have p1 := (hfr _ _ _ _ _ _ _ _ hwa).1
       have g12 := second_grows (second_opnd hwb)
@@ -335,8 +334,7 @@ theorem rule_sound_W_UNBOX (hwx : WexpandSoundThm) (hvl : VlkLive) : RuleSound c
       have g3 := Wexpand.is_small_grows hs
       have hget' := prefix_get (p1.1.trans (g12.1.trans g3.1)) hget
       have hT := absArena_fails hget'
-      obtain ⟨⟨t, v⟩, hv⟩ := Option.isSome_iff_exists.mp hsome
-      obtain ⟨ht, hfl, -⟩ := vs.sem _ _ _ hv
+      obtain ⟨v, hfl, -⟩ := den_sem hsome
       obtain ⟨bb, rfl, hdf⟩ := hfl ⟨op, a, b, hget'⟩
       obtain ⟨ins, out, hsig, hm⟩ := vs.typed cond.val op.val a.val b.val (.inr hT)
       have hlt := opSig_lt hsig
@@ -367,9 +365,7 @@ theorem rule_sound_W_UNBOX (hwx : WexpandSoundThm) (hvl : VlkLive) : RuleSound c
       rw [h18, failsOpX_unbox_small _ fx] at hfo
       simp only [Option.some.injEq] at hfo
       subst hfo
-      simp only [BeamcProofs.SsaSym.valLane] at ht
-      subst ht
-      exact hv
+      first | exact Or.inr (by assumption) | exact Or.inl (by assumption)
     · try simp at h
       obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨wa, ar1, work1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -584,8 +580,7 @@ theorem rule_sound_W_I64_ARITH (hprem : Wexpand.WexpandPremises) (hvl : VlkLive)
       have hbig : 300 ≤ op.val := by
         rcases hop with e | e <;> rw [e] <;> simp only [c_add_hi, c_sub_hi] <;> omega
       have h14 : op.val ≠ 14 := by omega
-      obtain ⟨⟨t, v⟩, hv⟩ := Option.isSome_iff_exists.mp hsome
-      obtain ⟨-, -, hden⟩ := vs.sem _ _ _ hv
+      obtain ⟨v, -, hden⟩ := den_sem hsome
       have p1 := (hfr _ _ _ _ _ _ _ _ hwa).1
       have g12 := second_grows (second_opnd hwb)
       have p3 := (Wexpand.no_ovf_grows hs).1
@@ -620,8 +615,7 @@ theorem rule_sound_W_I64_ARITH (hprem : Wexpand.WexpandPremises) (hvl : VlkLive)
       have g3 := Wexpand.no_ovf_grows hs
       have hget' := prefix_get (p1.1.trans (g12.1.trans g3.1)) hget
       have hT := absArena_fails hget'
-      obtain ⟨⟨t, v⟩, hv⟩ := Option.isSome_iff_exists.mp hsome
-      obtain ⟨ht, hfl, -⟩ := vs.sem _ _ _ hv
+      obtain ⟨v, hfl, -⟩ := den_sem hsome
       obtain ⟨bb, rfl, hdf⟩ := hfl ⟨op, a, b, hget'⟩
       obtain ⟨ins, out, hsig, hm⟩ := vs.typed cond.val op.val a.val b.val (.inr hT)
       have hlt := opSig_lt hsig
@@ -675,9 +669,7 @@ theorem rule_sound_W_I64_ARITH (hprem : Wexpand.WexpandPremises) (hvl : VlkLive)
           exact failsOpX_checked (.inr ⟨rfl, rfl⟩) _ _ hfo
             (by simpa only [i64_toBitVec, ite_true] using hno)
       subst bbf
-      simp only [BeamcProofs.SsaSym.valLane] at ht
-      subst ht
-      exact hv
+      first | exact Or.inr (by assumption) | exact Or.inl (by assumption)
     · try simp at h
       obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨wa, ar1, work1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -873,8 +865,7 @@ theorem rule_sound_W_TERM_ORDER (hwx : WexpandSoundThm) (hvl : VlkLive) : RuleSo
       · exact .inr e
     have h14 : op.val ≠ 14 := by omega
     have hT := absArena_op hget' h14
-    obtain ⟨⟨t, v⟩, hv⟩ := Option.isSome_iff_exists.mp hsome
-    obtain ⟨ht, -, hden⟩ := vs.sem _ _ _ hv
+    obtain ⟨v, -, hden⟩ := den_sem hsome
     have hd := hden (by rintro ⟨o, a', b', e⟩; rw [hget'] at e; cases e)
     obtain ⟨va, hva, hcase2⟩ := denote_op_some hT hd
     rcases hcase2 with ⟨hbn, -⟩ | ⟨hbn, vb, hvb, he⟩
@@ -926,9 +917,7 @@ theorem rule_sound_W_TERM_ORDER (hwx : WexpandSoundThm) (hvl : VlkLive) : RuleSo
         simp only [Option.some.injEq] at he
         rw [← he, hcmp, Bool.not_not]
     subst hvv
-    simp only [BeamcProofs.SsaSym.valLane] at ht
-    subst ht
-    exact hv
+    first | exact Or.inr (by assumption) | exact Or.inl (by assumption)
   | Fails op a b =>
     simp only at h
     obtain ⟨op1, hop1, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -1199,8 +1188,7 @@ theorem rule_sound_W_TERM_ADD (hprem : Wexpand.WexpandPremises) (hvl : VlkLive) 
       have hbig : 300 ≤ op.val := by
         rcases hop with e | e <;> rw [e] <;> simp only [c_addt_hi, c_subt_hi] <;> omega
       have h14 : op.val ≠ 14 := by omega
-      obtain ⟨⟨t, v⟩, hv⟩ := Option.isSome_iff_exists.mp hsome
-      obtain ⟨-, -, hden⟩ := vs.sem _ _ _ hv
+      obtain ⟨v, -, hden⟩ := den_sem hsome
       have p1 := (hfr _ _ _ _ _ _ _ _ hwa).1
       have g12 := second_grows (second_opnd hwb)
       have g := (Wexpand.is_small_grows hs1).trans ((Wexpand.is_small_grows hs2).trans
@@ -1243,8 +1231,7 @@ theorem rule_sound_W_TERM_ADD (hprem : Wexpand.WexpandPremises) (hvl : VlkLive) 
       have g27 : Wexpand.Grows ar2 ar' := g3.trans g37
       have hget' := prefix_get (p1.1.trans (g12.1.trans g27.1)) hget
       have hT := absArena_fails hget'
-      obtain ⟨⟨t, v⟩, hv⟩ := Option.isSome_iff_exists.mp hsome
-      obtain ⟨ht, hfl, -⟩ := vs.sem _ _ _ hv
+      obtain ⟨v, hfl, -⟩ := den_sem hsome
       obtain ⟨bb, rfl, hdf⟩ := hfl ⟨op, a, b, hget'⟩
       obtain ⟨ins, out, hsig, hm⟩ := vs.typed cond.val op.val a.val b.val (.inr hT)
       have hlt := opSig_lt hsig
@@ -1319,9 +1306,7 @@ theorem rule_sound_W_TERM_ADD (hprem : Wexpand.WexpandPremises) (hvl : VlkLive) 
           exact failsOpX_term (.inr ⟨rfl, rfl⟩) hfo
             (by simpa using (BeamcProofs.Sim.ReprRules.small_sub_noOvf fx fy hnov).1)
       subst bbf
-      simp only [BeamcProofs.SsaSym.valLane] at ht
-      subst ht
-      exact hv
+      first | exact Or.inr (by assumption) | exact Or.inl (by assumption)
     · try simp at h
       obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨wa, ar1, work1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
