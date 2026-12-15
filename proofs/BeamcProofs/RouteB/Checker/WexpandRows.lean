@@ -972,6 +972,10 @@ theorem eq_lit_sound (hp : PathVal (wArena T) E ρ) (hovT : T.overflow = false)
     Grows ar ar' ∧ (r = true → Grows ar' T →
       BeamcProofs.RouteB.Cut.Word.LitsTrue ρ lits → ρ a.val = ρ b.val) := by
   unfold certcheck_word.eq_lit at h
+  split at h
+  · ok_inj h; obtain ⟨rfl, rfl⟩ := h; exact ⟨Grows.refl _, fun e => by cases e⟩
+  split at h
+  · ok_inj h; obtain ⟨rfl, rfl⟩ := h; exact ⟨Grows.refl _, fun e => by cases e⟩
   obtain ⟨c, hc, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨ne, hne, h⟩ := (bind_eq_ok _ _ _).mp h
   have c0 : c = 0#u8 := by simp only [ssa_sym.sym.cond_code] at hc; ok_inj hc; exact hc.symm
@@ -1980,6 +1984,10 @@ theorem shift_grows {ar ar' : Arena} {op : beamc_core.mach.ShiftOp} {a r : U32} 
 theorem eq_lit_grows {ar ar' : Arena} {lits : certcheck_word.Lits} {a b : U32} {r : Bool}
     (h : certcheck_word.eq_lit ar lits a b = ok (r, ar')) : Grows ar ar' := by
   unfold certcheck_word.eq_lit at h
+  split at h
+  · ok_inj h; obtain ⟨-, rfl⟩ := h; exact Grows.refl _
+  split at h
+  · ok_inj h; obtain ⟨-, rfl⟩ := h; exact Grows.refl _
   obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨x, ar1⟩, h1, h⟩ := (bind_eq_ok _ _ _).mp h
