@@ -598,6 +598,46 @@ theorem guard_transfer (runtime : Runtime World) (source : LiftGuard.SourceProgr
     exact ⟨left, right, s, next, beamStep.trans step, targetSteps, silent.trans observed.symm, step, jumped, span⟩
   · exact ⟨[], right, before.advance, next, beamStep, targetSteps, observed.symm, rfl, jumped, span⟩
 
+/-- `guard_transfer` for a test that updates the process when it holds (`bsMatchBits`): the source
+advances on `sourceProcess`, the target's test returns `targetProcess`. -/
+theorem guard_transfer_process (runtime : Runtime World) (source : LiftGuard.SourceProgram)
+    (program : LiftSsaExt.Program)
+    (before target : State World) {op : LiftSsaExt.Primitive} {inputs : List FullSsa.Operand}
+    {terms : List FullVal} {dst failure : Nat} {yes no : FullSsa.Edge} {passes : Bool}
+    {values : List (Nat × FullVal)} {test : LiftSsaExt.Block}
+    {sourceProcess targetProcess : Process World}
+    (beamStep : LiftGuard.sourceStep runtime source before =
+      if passes then .next [] { before.advance with process := sourceProcess } else jump runtime before failure)
+    (testAt : program.fetch target.frame.point = some test)
+    (testShape : LiftSsaExt.PrimitiveBlock op inputs [dst] none test)
+    (branchAt : program.fetch target.advance.frame.point =
+      some (.reference (.control (.condBr (.param (dst + 1)) yes no))))
+    (readInputs : inputs.mapM (FullSsa.Operand.read target.frame.regs) = some terms)
+    (eval : op.eval runtime target.currentModule target.process terms = .values [.bool passes] targetProcess [])
+    (readEdge : (if passes then yes else no).arguments.mapM (fun (slot, operand) =>
+      (operand.read (target.frame.regs.write dst (.bool passes))).map (slot, ·)) = some values) :
+    ∃ (left right : Trace) (s t : State World),
+      LiftGuard.sourceStep runtime source before = .next left s ∧
+      Steps (LiftSsaExt.step runtime program) target right t ∧
+      eraseRuntimeEvents left = eraseRuntimeEvents right ∧
+      (if passes then s = { before.advance with process := sourceProcess }
+        else jump runtime before failure = .next left s) ∧
+      jump runtime ({ target with process := targetProcess }.advance.withRegs (values.foldl (fun rs (slot, value) => rs.write slot value)
+        (target.frame.regs.write dst (.bool passes)))) (if passes then yes else no).target = .next right t ∧
+      EmissionSpan (LiftSsaExt.step runtime program) target right t := by
+  obtain ⟨right, next, jumped, targetSteps, compared, first, second⟩ :=
+    LiftSsaExt.boolean_branch_transfer_process runtime program target testAt testShape branchAt readInputs eval readEdge
+  have observed := observed_jump runtime _ jumped
+  have span : EmissionSpan (LiftSsaExt.step runtime program) target right next := by
+    have tail : Steps (LiftSsaExt.step runtime program) compared right next := by
+      simpa only [List.append_nil] using Steps.next second (.refl next)
+    exact EmissionSpan.emit first tail observed
+  cases passes
+  · obtain ⟨left, s, step, silent, _⟩ := advance_jump runtime before failure
+    exact ⟨left, right, s, next, beamStep.trans step, targetSteps, silent.trans observed.symm, step, jumped, span⟩
+  · exact ⟨[], right, { before.advance with process := sourceProcess }, next, beamStep, targetSteps,
+      observed.symm, rfl, jumped, span⟩
+
 theorem source_comparison_guard (runtime : Runtime World) (source : LiftGuard.SourceProgram)
     (before : State World) {names : List String} {kind : ssa.CmpOp} {lhs rhs : FullBeam.Src}
     {x y : FullVal} {passes : Bool} {failure : Nat}
@@ -1375,6 +1415,15 @@ structure MatchPiecePlacement (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa
   registerWidth : LiftFrame.RegistersSized state
   handlers : FrameHandlersAgree site.context state source target
   snapshot : source.regs 2048 = target.regs (CoreToFullSsa.slot site.entry.params.val context)
+  /-- Every SSA id bound to a register is already allocated at the piece's cursor. -/
+  bindingsBelow : ∀ (i : Nat) (id : ssa.ValId), state.regs.val[i]? = some (some id) →
+    id.val < state.val_types.val.length
+  /-- The piece's cursor keeps the function's literal base. -/
+  litBase : state.lit_base = site.lifted.emitted.lit_base
+  /-- The piece's row is the instruction's starting row or a row opened after the function state was
+  built (`LiftClosedRows.row_final`'s origin). -/
+  origin : site.lifted.start.ssa_of.val[site.block.val]? = some current ∨
+    site.lifted.start.blocks.val.length ≤ current.val
 
 /-- **A source frame strictly inside a multi-piece lowering.** Exactly two opcodes lower to more
 than one source piece (`Frontend.instructionWidth`): `loop_rec_end` (24: `recvNext ; jump L`) and
@@ -2601,7 +2650,9 @@ theorem matched_guard_landing (runtime : Runtime World) {core : ssa.SsaProgram} 
         (ready.frame.regs.write dst (.bool passes)))).atPc (if passes then yes else no).target).frame
       landing count)
     (destination : FrameSite core (s.atPc (if passes then s.frame.point.pc + 1 else failure)).frame landing ∨
-      PendingBlockLabel core (s.atPc (if passes then s.frame.point.pc + 1 else failure)).frame landing)
+      PendingLanding (s.atPc (if passes then s.frame.point.pc + 1 else failure)).frame landing ∨
+      PendingBlockLabel core (s.atPc (if passes then s.frame.point.pc + 1 else failure)).frame landing ∨
+      PendingPieces core (s.atPc (if passes then s.frame.point.pc + 1 else failure)).frame landing)
     (agreement : StatesAgree core program s t) :
     ∃ (left right : Trace) (s' t' : State World),
       LiftGuard.sourceStep runtime source s = .next left s' ∧
@@ -2629,7 +2680,7 @@ theorem matched_guard_landing (runtime : Runtime World) {core : ssa.SsaProgram} 
       List.append_nil]
     exact observe
   · rw [sourceFrame, frameAt]
-    exact destination.elim .inl (fun label => .inr (.inr (.inl label)))
+    exact destination
   · have stackEq : finish.stack = t.stack := by
       rw [stack, targetStack]
       exact setup.stack
@@ -2640,6 +2691,77 @@ theorem matched_guard_landing (runtime : Runtime World) {core : ssa.SsaProgram} 
     rw [targetProcess] at process
     rw [sourceProcess, process]
     exact agreement.process.trans readyProcess.symm
+
+/-- **`matched_guard_landing` for a test that updates the process** (`=:=`'s `bsMatchBits`, which
+advances the match context when it holds). The same landing as `matched_guard_landing`; the only
+differences are the processes: the source advances on `sourceProcess` and the target's test returns
+`targetProcess`, which agree up to `reds` (the passing test's new match context on both sides; a
+failing test keeps the process). The saved frames are taken as given. -/
+theorem matched_guard_landing_process (runtime : Runtime World) {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
+    (source : LiftGuard.SourceProgram) (program : LiftSsaExt.Program)
+    (s t : State World) {ready : State World} {events : Trace} {op : LiftSsaExt.Primitive}
+    {inputs : List FullSsa.Operand}
+    {terms : List FullVal} {dst failure : Nat} {yes no : FullSsa.Edge} {passes : Bool}
+    {values : List (Nat × FullVal)} {test : LiftSsaExt.Block} {landing : Frame} {count : Nat}
+    {sourceProcess targetProcess : Process World}
+    (setup : LiftBranchTrace.Prefix runtime program t ready events)
+    (beamStep : LiftGuard.sourceStep runtime source s =
+      if passes then .next [] { s.advance with process := sourceProcess } else jump runtime s failure)
+    (testAt : program.fetch ready.frame.point = some test)
+    (testShape : LiftSsaExt.PrimitiveBlock op inputs [dst] none test)
+    (branchAt : program.fetch ready.advance.frame.point =
+      some (.reference (.control (.condBr (.param (dst + 1)) yes no))))
+    (readInputs : inputs.mapM (FullSsa.Operand.read ready.frame.regs) = some terms)
+    (eval : op.eval runtime ready.currentModule ready.process terms = .values [.bool passes] targetProcess [])
+    (readEdge : (if passes then yes else no).arguments.mapM (fun (slot, operand) =>
+      (operand.read (ready.frame.regs.write dst (.bool passes))).map (slot, ·)) = some values)
+    (path : LandingPrefixAt program
+      (({ ready with process := targetProcess }.withRegs (values.foldl (fun rs (slot, value) => rs.write slot value)
+        (ready.frame.regs.write dst (.bool passes)))).atPc (if passes then yes else no).target).frame
+      landing count)
+    (destination : FrameSite core (s.atPc (if passes then s.frame.point.pc + 1 else failure)).frame landing ∨
+      PendingLanding (s.atPc (if passes then s.frame.point.pc + 1 else failure)).frame landing ∨
+      PendingBlockLabel core (s.atPc (if passes then s.frame.point.pc + 1 else failure)).frame landing ∨
+      PendingPieces core (s.atPc (if passes then s.frame.point.pc + 1 else failure)).frame landing)
+    (agreement : List.Forall₂ (SavedFramesAgree core program) s.stack t.stack)
+    (processes : { (if passes then sourceProcess else s.process) with reds := 0 } =
+      { targetProcess with reds := 0 }) :
+    ∃ (left right : Trace) (s' t' : State World),
+      LiftGuard.sourceStep runtime source s = .next left s' ∧
+      ObservedSteps core runtime source program s t left right s' t' ∧
+      EmissionSpan (LiftSsaExt.step runtime program) t right t' ∧
+      StatesAgree core program s' t' := by
+  obtain ⟨left, right, s', t', beamRun, targetRun, observe, sourceStep, targetStep, span⟩ :=
+    guard_transfer_process runtime source program s ready beamStep testAt testShape branchAt readInputs eval readEdge
+  obtain ⟨targetFrame, targetStack, targetProcessEq⟩ := jump_state_fields runtime targetStep
+  have sourceFields :
+      s'.frame = (s.atPc (if passes then s.frame.point.pc + 1 else failure)).frame ∧
+      s'.stack = s.stack ∧
+        s'.process = { (if passes then sourceProcess else s.process) with reds := s'.process.reds } := by
+    cases passes
+    · exact jump_state_fields runtime sourceStep
+    · subst s'
+      exact ⟨rfl, rfl, by cases sourceProcess; rfl⟩
+  obtain ⟨sourceFrame, sourceStack, sourceProcessEq⟩ := sourceFields
+  obtain ⟨tail, finish, ran, silent, frameAt, stack, process⟩ :=
+    path.run runtime t' (by rw [targetFrame]; rfl)
+  refine ⟨left, events ++ (right ++ tail), s', finish, beamRun,
+    .ordinary ?_ (setup.steps.append (targetRun.append (steps_of_segment ran))) ?_,
+    .before setup.steps setup.silent (span.after (steps_of_segment ran) silent), ⟨?_, ?_, ?_⟩⟩
+  · simpa only [List.append_nil] using Steps.next beamRun (.refl _)
+  · rw [eraseRuntimeEvents_append, setup.silent, List.nil_append, eraseRuntimeEvents_append, silent,
+      List.append_nil]
+    exact observe
+  · rw [sourceFrame, frameAt]
+    exact destination
+  · have stackEq : finish.stack = t.stack := by
+      rw [stack, targetStack]
+      exact setup.stack
+    rw [sourceStack, stackEq]
+    exact agreement
+  · rw [targetProcessEq] at process
+    rw [sourceProcessEq, process]
+    exact processes
 
 /-- A site with a fixed target width can synchronize an independent
 target execution at that exact step count. -/
@@ -4310,7 +4432,7 @@ theorem LocalStepSite.simulate {runtime : Runtime World} {source : LiftGuard.Sou
   | guardToLabel setup beamStep testAt testShape branchAt readInputs eval readEdge path destination =>
     obtain ⟨_, raw, _, next, ran, observed, span, agrees⟩ :=
       matched_guard_landing runtime source program s t setup beamStep testAt testShape branchAt readInputs
-        eval readEdge path destination agreement
+        eval readEdge path (destination.elim .inl (fun label => .inr (.inr (.inl label)))) agreement
     rw [ran] at step
     cases step
     exact ⟨raw, next, observed, .emitted span, agrees, trivial⟩
