@@ -198,7 +198,7 @@ theorem validated_export_entry {m : BeamModule} (hv : beam.validate.validate_mod
       intro z
       have : i3.val = 0 := by rw [z]; rfl
       omega
-    obtain ⟨i, ins, n, i1, l', insAt, op, arg2, next, lab, l'v, val⟩ := table e.label.val i3 vAt vne
+    obtain ⟨i, ins, n, i1, l', insAt, op, arg2, next, lab, l'v, val, -⟩ := table e.label.val i3 vAt vne
     obtain ⟨insIn, rfl⟩ := vec_index_ok insAt
     have nextV := add_one_val next
     have valSum := UScalar.add_equiv (UScalar.cast .U32 n) 1#u32

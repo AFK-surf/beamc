@@ -20,6 +20,7 @@
 #        <out-dir>/libbeamrt.a     the runtime archive the programs link (its SHA-256 is baked into beamc)
 #        <out-dir>/mutants.json    mutation escapes of the selection and lower_rt checkers (mutants.py)
 #        <out-dir>/b2.tsv          reading (b): b2-census over hello88 (one row per function, `#` lines)
+#        <out-dir>/b3/b3.json      reading (b3): where hello88 halts at the runtime gate (b3.py; needs gdb)
 #        <out-dir>/summary.txt     the one-line summary, also the last line on stdout (<= 140 chars)
 # exit:  0 measured. Non-zero: not measured, and the last line on stdout and on stderr is
 #        `not measured: <reason>`; nothing is left in <out-dir> that could be taken for a number.
@@ -125,6 +126,11 @@ while read -r m; do
   h88+=("${f[0]}")
 done < "$here/hello88.txt"
 cargo run --release -q -p beamc-bench --bin b2-census -- "${h88[@]}" > "$out/b2.tsv"
+stage="reading (b3): hello88 under the runtime gate (b3.py)"
+# (b3): where hello88's production build halts once the runtime's certified gate is on, measured on
+# this commit (its F0_BUILTINS), not a stored file.
+command -v gdb > /dev/null || not_measured "gdb not found: b3 needs it" 2
+python3 "$here/b3.py" "$root/target/release/beamc" "$rt" "$OTP" "$out/b3" "$sha" "${h88[@]}"
 stage="proofs (proved.py)"
 python3 "$here/proved.py" "$root" "$out/proved.json"
 stage="combine"
@@ -136,6 +142,6 @@ json.dump({"beamc_sha": sha, "otp_version": otp, "otp_root": root, "corpus_sha25
 EOF
 python3 "$here/combine.py" "$out/raw.json" "$out/functions.tsv" "$out/truth.json" "$out/proved.json" \
   "$out/provenance.json" "$out/mutants.json" "$out/summary.txt" "$out/functions-alone.tsv" "$out/programs.json" \
-  "$out/b2.tsv" "$here/b3.json" > "$out/headline.json.tmp"
+  "$out/b2.tsv" "$out/b3/b3.json" > "$out/headline.json.tmp"
 mv "$out/headline.json.tmp" "$out/headline.json"
 cat "$out/summary.txt"

@@ -434,8 +434,11 @@ theorem sound_constNil {dst : ssa.ValId}
   unfold_c2f operation at lowered
   simp only [Option.some.injEq] at lowered
   subst lowered
-  exact sound_move runtime p s (denote_intern_const ar E _ _ fun ar' i h => by
-    rw [denote.eq_def, h])
+  simp only [instrSym]
+  split
+  · exact sound_move runtime p s (denote_intern_const ar E _ _ fun ar' i h => by
+      rw [denote.eq_def, h])
+  · simp [InstrSound, InstrSym.other]
 
 theorem sound_constFloatBits {dst : ssa.ValId} {bits : Aeneas.Std.U64}
     (lowered : instr f base entry (.ConstFloatBits dst bits) link = some row) :
@@ -476,9 +479,11 @@ theorem sound_constLiteral {dst : ssa.ValId} {lit : Aeneas.Std.U32}
       simp only [hl, Option.bind_eq_bind, Option.bind_some, Option.pure_def,
         Option.some.injEq] at lowered
       subst lowered
-      exact sound_move runtime p s (denote_intern_const ar E _ _ fun ar' i h => by
-        rw [denote.eq_def, h]
-        simp [literals, hl])
+      split
+      · exact sound_move runtime p s (denote_intern_const ar E _ _ fun ar' i h => by
+          rw [denote.eq_def, h]
+          simp [literals, hl])
+      · simp [InstrSound, InstrSym.other]
 
 theorem sound_Add {dst lhs rhs : ssa.ValId} {ov : Option ssa.BlockId}
     (wf : ar.WF) (bound : ar.length < NONE) (inArena : ∀ a ∈ syms, a < ar.length)

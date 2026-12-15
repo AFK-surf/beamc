@@ -30,7 +30,7 @@ local macro "okc " h:ident : tactic =>
     | (have h' := Result.ok_injective $h:ident; cases h')
     | (simp at $h:ident))
 
-set_option maxHeartbeats 4000000 in
+set_option maxHeartbeats 3000000 in
 set_option maxRecDepth 8192 in
 /-- **`rebuild` changes the state only at a read leaf.** -/
 theorem rebuild_state {ar ar' : Arena} {st st' : MState} {memo : Slice (U32 × U32)} {x r : U32}
@@ -302,7 +302,7 @@ def FlagsRes (R : Reads) (ar : Arena) (n : U32) (ar' : Arena) (st' : MState) (v 
   (∃ n1, ar.nodes.val[n.val]? = some n1 ∧ (∀ a b, n1 ≠ .Sub a b) ∧ (∀ a b, n1 ≠ .Add a b) ∧
     Good R ar' st' n v)
 
-set_option maxHeartbeats 4000000 in
+set_option maxHeartbeats 3000000 in
 /-- **`subst_flags` is sound.** -/
 theorem substFlags (R : Reads) {ar : Arena} {st : MState} {n v : U32} {ar' : Arena} {st' : MState}
     (h : certcheck_mach.subst_flags ar st n = ok (v, ar', st')) :

@@ -30,8 +30,10 @@ import BeamcProofs.Top.LiftF0Import
 import BeamcProofs.Top.NarrowFacts
 import BeamcProofs.Top.ExportOrigin
 import BeamcProofs.Top.LiftCalleeEntry
+import BeamcProofs.Top.LiftLocalEntry
 import BeamcProofs.Top.DirectImports
 import BeamcProofs.Top.LiftDirectTails
+import BeamcProofs.Top.LiftLocalCallSite
 
 /-! **`liftHop_f0_closed` (Front C, the narrow closure of the lift hop).** `liftHop_f0` with every
 F0 coverage input that is proved plugged in, and the allowlist facts (`F0Only`, `F0NoApply`,
@@ -148,7 +150,13 @@ theorem liftHop_f0_closed
       calleeEntry := fun _ _ _ real _ _ setting allowed narrowTail _ _ _ _ _ _ resolves values width =>
         calleeEntry_f0 (exportEntryF0_of atomMapLinkedF0 BootExportNarrow.labelsUniqueF0)
           (entryLiftF0_of f0_plain labelDefsF0 entryFitsF0 entryTypesF0) uniqueIds setting allowed
-          narrowTail.codeFits resolves values width }
+          narrowTail.codeFits resolves values width
+      localEntry := localCalleeEntryF0 (entryLiftF0_of f0_plain labelDefsF0 entryFitsF0 entryTypesF0) uniqueIds
+        BootExportNarrow.labelsUniqueF0
+      xArgs := xArgsBelow_of f0_plain
+      localCall := localCallSiteF0_of placementInsideF0 inBlockF0 uniqueIds placementFits layoutWide entryTypesF0
+        (localCalleeEntryF0 (entryLiftF0_of f0_plain labelDefsF0 entryFitsF0 entryTypesF0) uniqueIds
+          BootExportNarrow.labelsUniqueF0) (xArgsBelow_of f0_plain) }
   have jumpSites : JumpPlacedF0 := jumpPlacedF0_of (LiftLineSite.linePlacedF0 uniqueIds placementFits)
     (fallthroughSiteF0 edgeArgsRead placementEntered)
   have families : ∀ fam, FamilySitesF0 fam := by
@@ -166,7 +174,7 @@ theorem liftHop_f0_closed
   have coverage : CoverageF0 := coverageF0_of placementDecodesF0 pendingDecodesF0 families entries
     (LiftF0Sites.stopsF0 inputs constInputs f0PlacedOrLabel) neverBlocksF0
   obtain ⟨std, accepted⟩ := referenceF0 core real f0Functions
-    (directTailsLinked_of_real real narrow) constTyped
+    (directTailsLinked_of_real real narrow) (directCallsLinked_of_real real narrow) constTyped
   have linked := LiftSsaExt.program_reference accepted
   have full := Opt.Extracted.CoreToFullSsa.programExt_of_program accepted
   exact liftHop_f0 coverage runtime real allowed noApply tailBif codeFits atoms linked

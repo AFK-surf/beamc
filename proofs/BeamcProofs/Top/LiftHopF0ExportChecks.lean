@@ -22,7 +22,7 @@ theorem check_instr_table {m : BeamModule} {defined : Slice Bool} {i : Usize}
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamArg) ins.args 2#usize =
         ok (.Unsigned n) ∧
       i + 1#usize = ok i1 ∧ beam.validate.label_of m i1 = ok (some l) ∧
-      UScalar.cast .U32 n + 1#u32 = ok v ∧ Slice.update a (UScalar.cast .Usize l) v = ok a' := by
+      UScalar.cast .U32 n + 1#u32 = ok v ∧ Slice.update a (UScalar.cast .Usize l) v = ok a' ∧ n ≤ 255#u64 := by
   unfold beam.validate.check_instr at h
   repeat' (first
     | (rw [bind_ok_iff] at h; obtain ⟨_, _, h⟩ := h)
@@ -39,7 +39,7 @@ theorem check_instr_table {m : BeamModule} {defined : Slice Bool} {i : Usize}
        simp only [lift, Result.ok.injEq] at *
        subst_vars
        refine ⟨_, _, _, _, _, by assumption, ?_, by assumption, by assumption, by assumption,
-         by assumption, by assumption⟩
+         by assumption, by assumption, by assumption⟩
        simp only [bne_iff_ne, ne_eq, Decidable.not_not] at *
        assumption)
 
@@ -53,7 +53,7 @@ def EntryTable (m : BeamModule) (a : List Std.U32) : Prop :=
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamArg) ins.args 2#usize =
         ok (.Unsigned n) ∧
       i + 1#usize = ok i1 ∧ beam.validate.label_of m i1 = ok (some l') ∧ l'.val = l ∧
-      UScalar.cast .U32 n + 1#u32 = ok v
+      UScalar.cast .U32 n + 1#u32 = ok v ∧ n ≤ 255#u64
 
 theorem update_val {α : Type} {a a' : Slice α} {i : Usize} {x : α} (h : Slice.update a i x = ok a') :
     a'.val = a.val.set i.val x := by
@@ -66,7 +66,7 @@ theorem check_instr_entry_table {m : BeamModule} {defined : Slice Bool} {i : Usi
     {a : Slice Std.U32} {b : Bool} {a' : Slice Std.U32}
     (h : beam.validate.check_instr m defined i a = ok (.Ok b, a')) (held : EntryTable m a.val) :
     EntryTable m a'.val := by
-  rcases check_instr_table h with rfl | ⟨ins, n, l, i1, v, insAt, op, arg, next, labelAt, value, updated⟩
+  rcases check_instr_table h with rfl | ⟨ins, n, l, i1, v, insAt, op, arg, next, labelAt, value, updated, small⟩
   · exact held
   · intro l2 v2 at' ne
     rw [update_val updated, List.getElem?_set] at at'
@@ -74,7 +74,7 @@ theorem check_instr_entry_table {m : BeamModule} {defined : Slice Bool} {i : Usi
     · rename_i same
       have hv : v = v2 := by simp at at'; exact at'.2
       subst hv
-      refine ⟨i, ins, n, i1, l, insAt, op, arg, next, labelAt, ?_, value⟩
+      refine ⟨i, ins, n, i1, l, insAt, op, arg, next, labelAt, ?_, value, small⟩
       rw [← same, BeamcProofs.Ssa.cast_usize]
     · exact held l2 v2 at' ne
 
@@ -158,7 +158,7 @@ theorem check_instrs_loop_len {m : BeamModule} {defined : Slice Bool} :
       obtain ⟨i1, hi1, h⟩ := (bind_tc_ok_iff _ _ _).mp h
       have next := add_one_val hi1
       rw [ih a1 c1 err i1 arity' count' (by omega) h]
-      rcases check_instr_table hr with rfl | ⟨_, _, _, _, _, _, _, _, _, _, _, updated⟩
+      rcases check_instr_table hr with rfl | ⟨_, _, _, _, _, _, _, _, _, _, _, updated, -⟩
       · rfl
       · rw [update_val updated, List.length_set]
 
