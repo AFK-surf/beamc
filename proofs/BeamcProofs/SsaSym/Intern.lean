@@ -53,10 +53,10 @@ theorem denote_op {ar : Arena} (E : Env) (wf : ar.WF) {i o a b : Nat}
       match denote ar E a with
       | none => none
       | some va =>
-        if b = NONE then evalOp o va none
+        if b = NONE then evalOpX E.names o va none
         else match denote ar E b with
           | none => none
-          | some vb => evalOp o va (some vb) := by
+          | some vb => evalOpX E.names o va (some vb) := by
   obtain ⟨ai, bi⟩ := wf i o a b (Or.inl node)
   rw [denote.eq_def ar E i, node]
   dsimp only
@@ -77,10 +77,10 @@ theorem denoteFails_fails {ar : Arena} (E : Env) (wf : ar.WF) {i o a b : Nat}
       match denote ar E a with
       | none => none
       | some va =>
-        if b = NONE then failsOp o va none
+        if b = NONE then failsOpX E.names o va none
         else match denote ar E b with
           | none => none
-          | some vb => failsOp o va (some vb) := by
+          | some vb => failsOpX E.names o va (some vb) := by
   obtain ⟨ai, bi⟩ := wf i o a b (Or.inr node)
   unfold denoteFails
   rw [node]

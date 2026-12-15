@@ -207,6 +207,15 @@ fn arg(args: &[u32], i: usize) -> u32 {
     }
 }
 
+/// `t` boxed as the atom `true` / `false` (`OP_BOX_BOOL`) when `boxed`, else `t`.
+fn box_bool_if(ar: &mut Arena, t: u32, boxed: bool) -> u32 {
+    if boxed {
+        ar.intern(Node::Op(OP_BOX_BOOL, t, NONE))
+    } else {
+        t
+    }
+}
+
 /// Symbolic meaning of `ins` with operand symbols `args` (in `instr_uses` order).
 pub fn instr_sym(ar: &mut Arena, f: &SsaFunction, ins: &SsaInstr, args: &[u32]) -> InstrSym {
     match ins {
@@ -403,7 +412,10 @@ pub fn instr_sym(ar: &mut Arena, f: &SsaFunction, ins: &SsaInstr, args: &[u32]) 
                 }
                 _ => return other(Kind::Unsupported),
             };
-            let s = ar.intern(n);
+            let t = ar.intern(n);
+            // A `Term` result is the test's boolean boxed as the atom `true` / `false`, a value
+            // other than the `Bool` lane's: its own node, so hash-consing never merges the two.
+            let s = box_bool_if(ar, t, dt == ValType::Term);
             pure(dsts[0], s)
         }
         SsaInstr::MakeTuple {
@@ -411,7 +423,8 @@ pub fn instr_sym(ar: &mut Arena, f: &SsaFunction, ins: &SsaInstr, args: &[u32]) 
             elems,
             stack_alloc,
         } => {
-            if *stack_alloc || vt(f, dst) != ValType::Term {
+            // Every element a `Term` (a tuple holds terms at every depth: rule 8 `denoteTyped`).
+            if *stack_alloc || vt(f, dst) != ValType::Term || !all_of(f, elems, ValType::Term) {
                 return other(Kind::Unsupported);
             }
             let l = list(ar, args);
@@ -437,7 +450,11 @@ pub fn instr_sym(ar: &mut Arena, f: &SsaFunction, ins: &SsaInstr, args: &[u32]) 
             r.exit = Some(*fail);
             r
         }
-        SsaInstr::MakeCons { dst, .. } => {
+        SsaInstr::MakeCons { dst, head, tail } => {
+            // Head and tail `Term`s (a cons holds terms at every depth: rule 8 `denoteTyped`).
+            if vt(f, head) != ValType::Term || vt(f, tail) != ValType::Term {
+                return other(Kind::Unsupported);
+            }
             let s = ar.intern(Node::Op(OP_MAKE_CONS, arg(args, 0), arg(args, 1)));
             pure(*dst, s)
         }
@@ -540,6 +557,9 @@ pub const OP_BS_ENSURE_EXACTLY: u16 = 28;
 /// `ValExpr::MatchCtx`): the match context over the operand; `Fails(OP_BS_START, x)` when `x` is
 /// neither a bitstring nor a match context.
 pub const OP_BS_START: u16 = 29;
+/// A boolean test (`TypeTest` / `TestArity` / `IsTaggedTuple` / `Cmp`) whose result is a `Term`:
+/// the operand node's boolean boxed as the atom `true` / `false` (FullSsa `boxResult`).
+pub const OP_BOX_BOOL: u16 = 30;
 
 /// G3 table T, pairing key: a `CallBif mod:fun(args)` and its inline form `Prim Bif { mod,
 /// fun }` (`opt::fold`) call the same BIF (the inline fast path is the BIF's own result, its
@@ -620,7 +640,7 @@ mod op_code_tests {
             OP_MAKE_TUPLE, OP_MAKE_CONS, OP_LIST, OP_BOX_I64, OP_UNBOX_I64, OP_FLOAT_BOX,
             OP_FLOAT_UNBOX, OP_BS_GET_POSITION, OP_BS_TEST_TAIL, OP_BS_TEST_UNIT,
             OP_BS_ENSURE_AT_LEAST, OP_BS_ENSURE_EXACTLY, OP_BS_START, OP_MUL_TERM,
-            OP_ADD_I64_WRAP, OP_SUB_I64_WRAP, OP_MUL_I64_WRAP,
+            OP_ADD_I64_WRAP, OP_SUB_I64_WRAP, OP_MUL_I64_WRAP, OP_BOX_BOOL,
         ];
         for (i, a) in single.iter().enumerate() {
             assert!(*a < OP_TYPE_TEST, "op {a} inside a range");
@@ -629,5 +649,68 @@ mod op_code_tests {
             }
         }
         const { assert!(OP_TYPE_TEST + 100 <= OP_CMP) };
+    }
+
+    /// A tuple or cons with a non-`Term` part is not related (a `Term` node holds terms at
+    /// every depth).
+    #[test]
+    fn non_term_parts_are_unsupported() {
+        use crate::ssa::{BlockId, CallConv, FuncId, SsaBlock};
+        let f = SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 0,
+            arity: 2,
+            conv: CallConv::Boxed,
+            param_types: Vec::new(),
+            ret_types: alloc::vec![ValType::Term],
+            blocks: alloc::vec![SsaBlock {
+                id: BlockId(0),
+                params: alloc::vec![ValId(0), ValId(1)],
+                instrs: Vec::new(),
+                term: SsaTerm::Return(alloc::vec![ValId(0)]),
+            }],
+            val_types: alloc::vec![ValType::Term, ValType::I64, ValType::Term],
+        };
+        let mut ar = Arena::new();
+        let (a, b) = (ar.val(0), ar.val(1));
+        let cons = |h: u32, t: u32| SsaInstr::MakeCons { dst: ValId(2), head: ValId(h), tail: ValId(t) };
+        let tuple = |e: Vec<ValId>| SsaInstr::MakeTuple { dst: ValId(2), elems: e, stack_alloc: false };
+        assert!(matches!(instr_sym(&mut ar, &f, &cons(0, 0), &[a, a]).kind, Kind::Pure));
+        assert!(matches!(instr_sym(&mut ar, &f, &cons(1, 0), &[b, a]).kind, Kind::Unsupported));
+        assert!(matches!(instr_sym(&mut ar, &f, &cons(0, 1), &[a, b]).kind, Kind::Unsupported));
+        assert!(matches!(instr_sym(&mut ar, &f, &tuple(alloc::vec![ValId(0)]), &[a]).kind, Kind::Pure));
+        assert!(matches!(instr_sym(&mut ar, &f, &tuple(alloc::vec![ValId(0), ValId(1)]), &[a, b]).kind, Kind::Unsupported));
+    }
+
+    /// The same test on the same operand: a `Bool` result and a `Term` result (the atom
+    /// `true` / `false`) are different values, so different nodes.
+    #[test]
+    fn term_test_result_is_boxed() {
+        use crate::ssa::{BlockId, CallConv, FuncId, PrimOp, SsaBlock, TypeTest};
+        let test = |dst: u32| SsaInstr::Prim { dsts: alloc::vec![ValId(dst)], op: PrimOp::TypeTest(TypeTest::Atom), args: alloc::vec![ValId(0)], fail: None };
+        let f = SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 0,
+            arity: 1,
+            conv: CallConv::Boxed,
+            param_types: Vec::new(),
+            ret_types: alloc::vec![ValType::Term],
+            blocks: alloc::vec![SsaBlock {
+                id: BlockId(0),
+                params: alloc::vec![ValId(0)],
+                instrs: alloc::vec![test(1), test(2)],
+                term: SsaTerm::Return(alloc::vec![ValId(2)]),
+            }],
+            val_types: alloc::vec![ValType::Term, ValType::Bool, ValType::Term],
+        };
+        let mut ar = Arena::new();
+        let x = ar.val(0);
+        let b = instr_sym(&mut ar, &f, &f.blocks[0].instrs[0], &[x]);
+        let t = instr_sym(&mut ar, &f, &f.blocks[0].instrs[1], &[x]);
+        let (nb, nt) = (b.defs[0].1, t.defs[0].1);
+        assert_ne!(nb, nt);
+        assert_eq!(ar.get(nt), Node::Op(OP_BOX_BOOL, nb, NONE));
     }
 }
