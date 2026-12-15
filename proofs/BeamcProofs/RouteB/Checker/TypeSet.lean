@@ -1142,8 +1142,8 @@ theorem rule_sound_W_TYPE_SET (hprem : Wexpand.WexpandPremises) (henv : TypeSetE
     simp only at h
     obtain ⟨⟨wa, ar1, work1⟩, hwa, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨ar2, work2, wb⟩, hwb, h⟩ := (bind_eq_ok _ _ _).mp h
-    have hb2 := Word.second_opnd hwb
-    have g12 := Word.second_grows hb2
+    have hb2 := second_opnd hwb
+    have g12 := second_grows hb2
     have p1 := hfr _ _ _ _ _ _ _ _ hwa
     have fin : wa ≠ ssa_sym.sym.NONE → ∀ all2 (i1 : Std.U16),
         (∀ p ∈ all2.v.val, p ∈ pre.v.val ∨ p = (lit, pol)) → i1.val + 100 = op.val → i1.val < 100 →
@@ -1265,7 +1265,9 @@ theorem rule_sound_W_TYPE_SET (hprem : Wexpand.WexpandPremises) (henv : TypeSetE
       rw [← hop1, UScalar.val_or]
       have : (32768#u16).val = 32768 := rfl
       rw [this]
-      exact le_trans (by decide) (Nat.right_le_or)
+      have t1 : Nat.testBit (op.val ||| 32768) 15 = true := by
+        rw [Nat.testBit_or]; exact Bool.or_eq_true_iff.mpr (.inr (by decide))
+      exact le_trans (by decide) (Nat.ge_two_pow_of_testBit t1)
     have tail : ∀ (X : Result (Bool × Arena × Std.U64)),
         (if op1 ≥ ssa_sym.ssa.OP_TYPE_TEST then do
           let i ← ssa_sym.ssa.OP_TYPE_TEST + 100#u16
