@@ -1010,6 +1010,67 @@ theorem hdr_val (hp : PathVal (wArena T) E ρ) (hva : ViewAgreesAll E)
     simp [BitVec.toNat_ofNat]
   · cases hw
 
+/-- The `W_TYPE_SET` tail of `word_rule`, for any copy `L` of the literal-copy loop. -/
+theorem ts_tail {L : certcheck_word.Lits → certcheck_word.Lits → Usize → Result certcheck_word.Lits}
+    {pre : certcheck_word.Lits}
+    (hL : ∀ all r, L pre all 0#usize = ok r → (∀ p ∈ all.v.val, p ∈ pre.v.val) →
+      ∀ p ∈ r.v.val, p ∈ pre.v.val)
+    {op : U16} {ar2 ar' : Arena} {wa lit : U32} {pol holds : Bool} {work2 work' : U64}
+    (h : (if op ≥ ssa_sym.ssa.OP_TYPE_TEST then do
+        let i ← ssa_sym.ssa.OP_TYPE_TEST + 100#u16
+        if op < i then do
+          let all ← certcheck_word.Lits.new
+          let all1 ← L pre all 0#usize
+          let all2 ← all1.push lit pol
+          let i1 ← op - ssa_sym.ssa.OP_TYPE_TEST
+          let (b1, ar3) ← certcheck_mach.path_check.type_set_rule ar2 all2 i1 wa holds
+          ok (b1, ar3, work2)
+        else ok (false, ar2, work2)
+      else ok (false, ar2, work2) : Result (Bool × Arena × U64)) = ok (true, ar', work')) :
+    ∃ all2 i1, (∀ p ∈ all2.v.val, p ∈ pre.v.val ∨ p = (lit, pol)) ∧ i1.val + 100 = op.val ∧
+      i1.val < 100 ∧
+      certcheck_mach.path_check.type_set_rule ar2 all2 i1 wa holds = ok (true, ar') := by
+  have c100 : (ssa_sym.ssa.OP_TYPE_TEST : U16).val = 100 := by unfold ssa_sym.ssa.OP_TYPE_TEST; rfl
+  split at h
+  swap
+  · ok_inj h; exact h.1.elim
+  rename_i hge
+  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hiv : i.val = 200 := by
+    have := UScalar.add_equiv ssa_sym.ssa.OP_TYPE_TEST 100#u16
+    rw [hi] at this; simp only [c100] at this; omega
+  split at h
+  swap
+  · ok_inj h; exact h.1.elim
+  rename_i hlt
+  obtain ⟨all, hall, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨all1, hall1, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨all2, hall2, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨b1, ar3⟩, hts, h⟩ := (bind_eq_ok _ _ _).mp h
+  change ok (b1, ar3, work2) = ok (true, ar', work') at h
+  ok_inj h
+  obtain ⟨rfl, rfl, -⟩ := h
+  have hge' : 100 ≤ op.val := by have := hge; simp only [ge_iff_le, UScalar.le_equiv, c100] at this; omega
+  have hlt' : op.val < 200 := by have := hlt; simp only [UScalar.lt_equiv, hiv] at this; omega
+  have hi1v : i1.val = op.val - 100 := by
+    have := UScalar.sub_equiv op ssa_sym.ssa.OP_TYPE_TEST
+    rw [hi1] at this; simp only [c100] at this; omega
+  refine ⟨all2, i1, ?_, by omega, by omega, hts⟩
+  simp only [certcheck_word.Lits.new] at hall
+  ok_inj hall
+  have hsub := hL all all1 (by rw [← hall]; exact hall1) (by rw [← hall]; intro p hp; simp [alloc.vec.Vec.new] at hp)
+  unfold certcheck_word.Lits.push at hall2
+  obtain ⟨v, hv, hall2⟩ := (bind_eq_ok _ _ _).mp hall2
+  ok_inj hall2
+  rw [← hall2]
+  intro p hp
+  simp only at hp
+  rw [BeamcProofs.CertCheck.ArenaOk.vec_push_val hv] at hp
+  rcases List.mem_append.mp hp with hp | hp
+  · exact .inl (hsub p hp)
+  · simp at hp; exact .inr hp
+
 end TypeSet
 
 end BeamcProofs.RouteB.Cut.Wexpand
