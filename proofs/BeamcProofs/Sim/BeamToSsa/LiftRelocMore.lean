@@ -832,6 +832,13 @@ private theorem runtime_raise_dispatch_body {state after : FnLift} {input : Lift
   obtain ⟨width, rfl⟩ := Prod.mk.inj (Result.ok_injective finished)
   exact ⟨raised, (core.result.Result.Ok.inj width).symm⟩
 
+/-- The runtime raise opcodes advance by one instruction. -/
+theorem runtime_raise_dispatch_skip {state after : FnLift} {input : LiftInput}
+    {index block skip : Usize} {ins : beam.BeamInstr} {raw : Bool}
+    (found : input.m.code.val[index.val]? = some ins) (opcode : ins.opcode = runtimeRaiseOpcode raw)
+    (run : FnLift.lift_instr state input index block = ok (.Ok skip, after)) : skip = 0#usize :=
+  (runtime_raise_dispatch_body found opcode run).2
+
 /-- The runtime raise opcodes produce the actual primitive, with the
 resolved exception continuation and the specified terminator or X0 write. -/
 theorem runtime_raise_dispatch_emission {state after : FnLift} {input : LiftInput}
@@ -843,7 +850,8 @@ theorem runtime_raise_dispatch_emission {state after : FnLift} {input : LiftInpu
         FnLift.x_args state input 3#u32 index = ok (.Ok args) ∧
         FnLift.exc_edge state input index = ok (.Ok edge, ready) ∧
         FnLift.prim1 ready .RawRaise args .Term edge = ok (dst, emitted) ∧
-        after.regs.val[0]? = some (some dst)
+        after.regs.val[0]? = some (some dst) ∧
+        after.regs.val = emitted.regs.val.set 0 (some dst) ∧ after = { emitted with regs := after.regs }
     else
       ∃ first second stack reason readStack readReason edge ready emitted,
         ins.args.val[0]? = some first ∧ ins.args.val[1]? = some second ∧
@@ -884,7 +892,8 @@ theorem runtime_raise_dispatch_emission {state after : FnLift} {input : LiftInpu
     obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective raised)
     exact ⟨args, edge, ready, dst, emitted, collected, resolved, primitive, by
       rw [alloc.vec.Vec.set_val_eq]
-      exact List.getElem?_set_self (show 0 < emitted.regs.val.length from inside)⟩
+      exact List.getElem?_set_self (show 0 < emitted.regs.val.length from inside),
+      by rw [alloc.vec.Vec.set_val_eq]; rfl, rfl⟩
 
 private theorem re_raise_relocated {base delta : U32} {source shifted after movedAfter : FnLift}
     {input shiftedInput : LiftInput} {args : Slice beam.BeamArg} {index : Usize}
