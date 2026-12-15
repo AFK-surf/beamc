@@ -66,13 +66,24 @@ macro_rules
   | `(tactic| kept_ok $h $ar $a $b $wa $wb) => `(tactic| (
       generalize hK : certcheck_word.value_leaves_kept $ar $a $b $wa $wb = K at $h:ident
       have eK : K = Aeneas.Std.Result.ok true := by
-        rcases K with ⟨_ | _⟩ | _ | _ <;>
+        cases K with
+        | ret r =>
+          cases r
+          · exfalso; clear hK
+            first
+            | (simp at $h:ident; done)
+            | ((repeat' split at $h:ident) <;> simp at $h:ident)
+          · rfl
+        | vis i k =>
+          exfalso; clear hK
           first
-          | rfl
-          | (exfalso; clear hK
-             first
-             | (simp at $h:ident; done)
-             | ((repeat' split at $h:ident) <;> simp at $h:ident))
+          | (simp at $h:ident; done)
+          | ((repeat' split at $h:ident) <;> simp at $h:ident)
+        | div =>
+          exfalso; clear hK
+          first
+          | (simp at $h:ident; done)
+          | ((repeat' split at $h:ident) <;> simp at $h:ident)
       subst eK
       simp only [Aeneas.Std.bind_ok, Aeneas.Std.bind_tc_ok, ↓reduceIte] at $h:ident))
 
