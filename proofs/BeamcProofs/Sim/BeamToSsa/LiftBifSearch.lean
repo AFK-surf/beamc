@@ -1,4 +1,5 @@
 import BeamcProofs.Sim.BeamToSsa.LiftAtomOrderEvaluation
+import BeamcProofs.ScalarEval
 
 /-!
 # `is_otp_bif` is a binary search over `BIF_ROWS` (one lemma for every name)
@@ -140,17 +141,25 @@ theorem resolves_of_search {m f : Str} {a : U32} (h : bifSearch 10 0 559 m f a =
   rw [h]
   rfl
 
+/-- A list no longer than `U32.max` fits a `Usize`. `Usize.max` depends on the platform word size,
+so the kernel cannot decide `l.length ≤ Usize.max` directly; callers decide the `Nat` bound. -/
+theorem len_ok {α} (l : List α) (h : l.length ≤ 4294967295) : l.length ≤ Usize.max := by
+  have := BeamcProofs.usize_max_ge; rw [UScalar.max_USize_eq] at this
+  omega
+
 /-- A `String` literal's `deref` is its UTF-8 bytes. -/
-theorem deref_ok (s : String) (h : (beamc_core.utf8Bytes s).length ≤ Usize.max) :
-    alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s = ok (Slice.from (beamc_core.utf8Bytes s) h) := by
+theorem deref_ok (s : String) (h : (beamc_core.utf8Bytes s).length ≤ 4294967295) :
+    alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s =
+      ok (Slice.from (beamc_core.utf8Bytes s) (len_ok _ h)) := by
   unfold alloc.string.String.Insts.CoreOpsDerefDerefStr.deref
-  exact dite_eq_left h
+  exact dite_eq_left (len_ok _ h)
 
 /-- **A builtin name the search finds**, in the shape `admitted_resolves` states: its `deref`, its
 arity as a `U32`, and BIF-first resolution. -/
-theorem found (m : Str) (f : String) (n : Nat) (hd : (beamc_core.utf8Bytes f).length ≤ Usize.max)
+theorem found (m : Str) (f : String) (n : Nat) (hd : (beamc_core.utf8Bytes f).length ≤ 4294967295)
     (hn : n < 2 ^ 32)
-    (hs : bifSearch 10 0 559 m (Slice.from (beamc_core.utf8Bytes f) hd) ⟨BitVec.ofNat 32 n⟩ = true) :
+    (hs : bifSearch 10 0 559 m (Slice.from (beamc_core.utf8Bytes f) (len_ok _ hd))
+      ⟨BitVec.ofNat 32 n⟩ = true) :
     ∃ (ds : Str) (ua : U32), alloc.string.String.Insts.CoreOpsDerefDerefStr.deref f = ok ds ∧
       ua.val = n ∧ ssa.bifs.resolves_to_bif m ds ua = ok true :=
   ⟨_, ⟨BitVec.ofNat 32 n⟩, deref_ok f hd, by simp [UScalar.val]; omega, resolves_of_search hs⟩
