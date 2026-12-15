@@ -338,14 +338,14 @@ private theorem earlier_row {rows : List ssa.SsaBlock} {last next : ssa.SsaBlock
 
 /-- The production exception edge appends at most one row and one value. Every
 earlier row and the rest of the emitter state are untouched. -/
-private theorem exception_edge_fields {index : Usize} {handler : Option ssa.BlockId}
+theorem exception_edge_fields {index : Usize} {handler : Option ssa.BlockId}
     (run : FnLift.exc_edge state input index = ok (.Ok handler, after))
     (fits : state.blocks.val.length < 2 ^ 32) :
     after = { state with blocks := after.blocks, val_types := after.val_types } ∧
     state.val_types.val.length ≤ after.val_types.val.length ∧
     after.val_types.val.length ≤ state.val_types.val.length + 1 ∧
     (∀ (i : Nat) row, state.blocks.val[i]? = some row → after.blocks.val[i]? = some row) ∧
-    (handler = none ↔ state.hstack.val = []) := by
+    (handler = none ↔ state.hstack.val = []) ∧ state.val_types.val <+: after.val_types.val := by
   unfold FnLift.exc_edge at run
   simp only [alloc.vec.Vec.is_empty, bind_ok] at run
   split at run
@@ -353,7 +353,7 @@ private theorem exception_edge_fields {index : Usize} {handler : Option ssa.Bloc
     obtain ⟨none, same⟩ := Prod.mk.inj (Result.ok_injective run)
     obtain rfl := core.result.Result.Ok.inj none
     subst after
-    exact ⟨rfl, le_refl _, by omega, fun _ _ found => found, by simpa using empty⟩
+    exact ⟨rfl, le_refl _, by omega, fun _ _ found => found, by simpa using empty, List.prefix_refl _⟩
   · rename_i occupied
     have guardedRow : state.hstack.val ≠ [] := by simpa using occupied
     obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -394,8 +394,18 @@ private theorem exception_edge_fields {index : Usize} {handler : Option ssa.Bloc
             obtain ⟨_, _, emitted⟩ := (bind_eq_ok _ _ _).mp emitted
             obtain rfl := Result.ok_injective emitted
             obtain ⟨_, _, rfl⟩ := BeamcProofs.Opt.Escape.vidx_mut_ok _ _ _ _ opened
+            have typesGrow : state.val_types.val <+: named.val_types.val := by
+              have before : fresh.val_types = state.val_types := by rw [freshShape]
+              unfold FnLift.new_val at allocated
+              obtain ⟨types, pushed, allocated⟩ := (bind_eq_ok _ _ _).mp allocated
+              obtain ⟨_, _, allocated⟩ := (bind_eq_ok _ _ _).mp allocated
+              simp only [lift, bind_ok] at allocated
+              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective allocated)
+              rw [← before]
+              exact ⟨_, (BeamcProofs.Ssa.push_ok _ _ _ pushed).symm⟩
             refine ⟨?_, by change _ ≤ named.val_types.val.length; omega,
-              by change named.val_types.val.length ≤ _; omega, fun i row found => ?_, by simp [guardedRow]⟩
+              by change named.val_types.val.length ≤ _; omega, fun i row found => ?_, by simp [guardedRow],
+              typesGrow⟩
             · rw [namedShape, freshShape]
             · have blocks : named.blocks = fresh.blocks := by rw [namedShape]
               simp only [alloc.vec.Vec.set_val_eq, BeamcProofs.Ssa.cast_usize, blocks, rows, List.set_set]
@@ -423,7 +433,8 @@ private theorem exception_edge_fields {index : Usize} {handler : Option ssa.Bloc
           obtain ⟨_, _, rfl⟩ := BeamcProofs.Opt.Escape.vidx_mut_ok _ _ _ _ updated
           obtain ⟨freshShape, atEnd, last, rows⟩ := new_block_row added fits
           have values : fresh.val_types = state.val_types := by rw [freshShape]
-          refine ⟨by rw [freshShape], by rw [values], by rw [values]; omega, fun i row found => ?_, by simp [guardedRow]⟩
+          refine ⟨by rw [freshShape], by rw [values], by rw [values]; omega, fun i row found => ?_, by simp [guardedRow],
+            by first | exact values ▸ List.prefix_refl _ | simp [values] | (simp only [values]; exact List.prefix_refl _)⟩
           simp only [alloc.vec.Vec.set_val_eq, BeamcProofs.Ssa.cast_usize, rows]
           exact earlier_row atEnd found
 
@@ -456,7 +467,7 @@ theorem CallEmission.effects (run : CallEmission state after input arity)
     (∀ i, 0 < i → state.lay.nx.val ≤ i → after.regs.val[i]? = state.regs.val[i]?) ∧
     state.val_types.val.length ≤ run.dst.val ∧ (run.handler = none ↔ state.hstack.val = []) := by
   obtain ⟨_, edge⟩ := run.edge
-  obtain ⟨same, lower, upper, rowsKept, protection⟩ := exception_edge_fields edge fits
+  obtain ⟨same, lower, upper, rowsKept, protection, -⟩ := exception_edge_fields edge fits
   have allocated := LiftRegisters.value_allocation_shape run.fresh
   have number := (new_value_id run.fresh).2 (by omega)
   obtain ⟨fields, blocks⟩ := LiftLiteral.emit_fields run.emit

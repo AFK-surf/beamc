@@ -261,6 +261,44 @@ theorem LinkedLift.computed_trim_effect {core : ssa.SsaProgram} [BeamcProofs.Sim
     LiftFrame.computed_trim_effect_fields layoutEmpty atIndex opcode operands computed readPrior
   exact ⟨push ▸ priorPush, pop ▸ priorPop, trim ▸ priorTrim⟩
 
+/-- The handler push is recovered from the operands in the effect table
+computed by the real analysis and retained at the live bytecode cursor. -/
+theorem LinkedLift.computed_handler_enter_effect {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction}
+    (lifted : LinkedLift core f) {block index : Usize} {state : FnLift}
+    {ins : beam.BeamInstr} {effect : BeamcCore.Lift.ssa.lift.Eff}
+    (emission : lifted.emitsIn block index state)
+    (atIndex : lifted.input.m.code.val[index.val]? = some ins)
+    (opcode : ins.opcode = 62#u16 ∨ ins.opcode = 104#u16)
+    (read : FnLift.eff state index = ok effect) :
+    ∃ operand slot labelArg label, ins.args.val[0]? = some operand ∧ FnLift.y_num state operand = ok slot ∧
+      ins.args.val[1]? = some labelArg ∧ BeamcCore.Lift.ssa.lift.label_of labelArg = ok label ∧
+      effect.push = some (slot, label, decide (ins.opcode = beam.opcodes.OP_CATCH)) ∧ effect.pop = none ∧
+      effect.trim = 0#u32 := by
+  obtain ⟨_, _, split, layout, effects, pruned, _, _, splitRun, layoutRun, computed, prune, handlers, liveness⟩ :=
+    lifted.prepared
+  have splitEmpty : split.effs.val = [] := by
+    unfold FnLift.split_blocks at splitRun
+    obtain ⟨⟨_, _, _, _⟩, _, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp splitRun
+    obtain rfl := (Prod.mk.inj (Result.ok_injective run)).2.symm
+    rfl
+  have layoutEmpty : layout.effs.val = [] := by
+    unfold FnLift.compute_layout at layoutRun
+    obtain ⟨_, _, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp layoutRun
+    obtain ⟨⟨_, _, _⟩, _, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+    split at run <;> obtain rfl := (Result.ok_injective run).symm <;> exact splitEmpty
+  have preserved := (lifted.emitsIn_handler_effects emission).trans
+    (lifted.startEffects.trans ((LiftLiteral.liveness_handler_effects liveness).trans
+      ((LiftLiteral.handler_analysis_effects handlers).trans (LiftLiteral.guard_pruning_handler_effects prune))))
+  obtain ⟨prior, readPrior, push, pop, trim⟩ := LiftLiteral.handler_effect_read_before preserved read
+  obtain ⟨operand, slot, labelArg, label, atArg, ySlot, labelAt, labelRun, fields⟩ :=
+    LiftFrame.computed_handler_enter_effect_fields layoutEmpty atIndex opcode computed readPrior
+  refine ⟨operand, slot, labelArg, label, atArg, ?_, labelAt, labelRun, ?_⟩
+  · cases operand <;> exact ySlot
+  · rwa [← push, ← pop, ← trim]
+
 /-- An in-block dispatch has a unique successor cursor in the actual
 emission. The final fall-through iteration cannot stand in for that step. -/
 theorem LinkedLift.emitsIn_successor {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction}
@@ -917,6 +955,37 @@ private theorem exception_edge_top {state after : FnLift} {input : LiftInput}
     refine ⟨y, label, isCatch, ?_⟩
     rw [List.getLast?_eq_getElem?, ← atLast, List.getElem?_eq_getElem inside, read]
 
+
+/-- A successful push with no pop or frame trim appends exactly the pushed row, the static
+compiler effect of a handler entry. -/
+theorem handler_push_reverse {before after : HandlerRows} {effect : BeamcCore.Lift.ssa.lift.Eff}
+    {row : U32 × U32 × Bool} (push : effect.push = some row) (noPop : effect.pop = none)
+    (noTrim : effect.trim = 0#u32) (run : FnLift.apply_stack before effect = ok (true, after)) :
+    after.val.reverse = row :: before.val.reverse := by
+  simp only [FnLift.apply_stack, push, noPop] at run
+  obtain ⟨pushed, pushRun, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+  have untrimmed : ¬ effect.trim > 0#u32 := by rw [noTrim]; exact lt_irrefl _
+  rw [if_neg untrimmed] at run
+  obtain rfl := (Prod.mk.inj (Result.ok_injective run)).2
+  rw [BeamcProofs.Ssa.push_ok _ _ _ pushRun]
+  simp
+
+/-- A normal handler entry pushes the source handler and the corresponding compiler row. -/
+theorem FrameHandlersAgree.normal_push {ctx : Frontend.Context} {before after : FnLift}
+    {source target : Frame} {handler : Handler} {effect : BeamcCore.Lift.ssa.lift.Eff}
+    {row : U32 × U32 × Bool}
+    (agreement : FrameHandlersAgree ctx before source target)
+    (uncaught : source.caught = none) (rowOk : HandlerRow ctx handler row)
+    (push : effect.push = some row) (noPop : effect.pop = none) (noTrim : effect.trim = 0#u32)
+    (pushed : FnLift.apply_stack before.hstack effect = ok (true, after.hstack)) :
+    FrameHandlersAgree ctx after { source with handlers := handler :: source.handlers } target := by
+  have paired := agreement.1
+  simp only [uncaught, Option.map_none, Option.toList_none, List.nil_append] at paired
+  refine ⟨?_, agreement.2⟩
+  change List.Forall₂ (HandlerRow ctx) ((source.caught.map Prod.fst).toList ++ handler :: source.handlers) _
+  rw [handler_push_reverse push noPop noTrim pushed]
+  simp only [uncaught, Option.map_none, Option.toList_none, List.nil_append]
+  exact List.Forall₂.cons rowOk paired
 /-- The handler chosen by the actual exception edge is the source's active
 handler, including its original Y slot. Unwinding retains that row at the
 top of the compiler stack until the emitted landing operation consumes it. -/
@@ -1252,6 +1321,125 @@ theorem FramePlacement.after_handler_end {core : ssa.SsaProgram} [BeamcProofs.Si
       rw [sameLayout] at inF bound
       exact site.registers.f_defined i inF id (sizedAndSurviving.2 _ _ bound)
   · exact handlers effect (effectSame ▸ analyzed) (stackSame ▸ stack)
+
+theorem FramePlacement.after_handler_enter {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
+    {source target nextSource nextTarget : Frame} (site : FramePlacement core source target)
+    {ins : beam.BeamInstr} {stop skip : Usize} {after : FnLift}
+    (bytecode : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
+    (opcode : ins.opcode = 62#u16 ∨ ins.opcode = 104#u16)
+    (dispatch : FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after))
+    (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
+    (offset : site.context.offsets[site.bytecode.val + 1]? = some (source.point.pc + 1))
+    (sourcePoint : nextSource.point = { source.point with pc := source.point.pc + 1 })
+    (targetPoint : nextTarget.point = target.point)
+    (sourceRegs : nextSource.regs = source.regs) (targetRegs : nextTarget.regs = target.regs)
+    (handlers : ∀ effect, FnLift.eff site.state site.bytecode = ok effect →
+      FnLift.apply_stack site.state.hstack effect = ok (true, after.hstack) →
+      FrameHandlersAgree site.context after nextSource nextTarget) :
+    FrameSite core nextSource nextTarget := by
+  obtain ⟨skipEq, _, slot, _, _, bounded, applied⟩ :=
+    LiftFrame.handler_stack_dispatch_fields bytecode (Or.inl opcode) dispatch
+  subst skip
+  obtain ⟨next, width, emission⟩ := site.lifted.emitsIn_successor site.emission site.active stopAt within dispatch
+  have nextIndex : next.val = site.bytecode.val + 1 := by simpa using width
+  let cleared := match slot with
+    | none => site.state
+    | some r => { site.state with regs := site.state.regs.set (UScalar.cast .Usize r) none }
+  change FnLift.apply_hstack cleared site.lifted.input site.bytecode = ok (.Ok (), after) at applied
+  obtain ⟨shape, effect, analyzed, stack⟩ := LiftFrame.apply_hstack_fields applied
+  have stackSame : cleared.hstack = site.state.hstack := by cases slot <;> rfl
+  have effectSame : FnLift.eff cleared site.bytecode = FnLift.eff site.state site.bytecode := by
+    cases slot <;> rfl
+  have sameLayout : after.lay = site.state.lay := by
+    rw [shape]
+    cases slot <;> rfl
+  have sizedAndSurviving :
+      after.regs.val.length = site.state.regs.val.length ∧
+      ∀ (i : Nat) (id : ssa.ValId), after.regs.val[i]? = some (some id) →
+        site.state.regs.val[i]? = some (some id) := by
+    rw [shape]
+    cases slot with
+    | none => exact ⟨rfl, fun _ _ h => h⟩
+    | some slot =>
+      have registerShape : cleared.regs.val = site.state.regs.val.set slot.val none := by
+        simp [cleared, alloc.vec.Vec.set_val_eq]
+      change cleared.regs.val.length = _ ∧ ∀ i id, cleared.regs.val[i]? = _ → _
+      rw [registerShape, List.length_set]
+      refine ⟨rfl, fun i id bound => ?_⟩
+      by_cases equal : slot.val = i
+      · subst i
+        rw [List.getElem?_set_self (bounded slot rfl)] at bound
+        cases bound
+      · rwa [List.getElem?_set_ne equal] at bound
+  refine site.advance_source sourcePoint targetPoint (by rwa [nextIndex]) emission ?_ ?_ ?_ ?_ ?_
+  · rw [shape]
+    cases slot <;> exact site.active
+  · rw [shape]
+    cases slot <;> exact site.prefixAt
+  · unfold LiftFrame.RegistersSized
+    rw [sameLayout, sizedAndSurviving.1]
+    exact site.registerWidth
+  · rw [sourceRegs, targetRegs]
+    constructor
+    · intro i inX id bound
+      rw [sameLayout] at inX
+      exact site.registers.1 i inX id (sizedAndSurviving.2 _ _ bound)
+    · intro i inY id bound
+      rw [sameLayout] at inY bound
+      exact site.registers.2 i inY id (sizedAndSurviving.2 _ _ bound)
+    · intro i inX id bound
+      rw [sameLayout] at inX
+      exact site.registers.x_defined i inX id (sizedAndSurviving.2 _ _ bound)
+    · intro i inY id bound
+      rw [sameLayout] at inY bound
+      exact site.registers.y_defined i inY id (sizedAndSurviving.2 _ _ bound)
+    · intro i inF id bound
+      rw [sameLayout] at inF bound
+      exact site.registers.f_agree i inF id (sizedAndSurviving.2 _ _ bound)
+    · intro i inF id bound
+      rw [sameLayout] at inF bound
+      exact site.registers.f_defined i inF id (sizedAndSurviving.2 _ _ bound)
+  · exact handlers effect (effectSame ▸ analyzed) (stackSame ▸ stack)
+
+/-- A handler entry's slot operand: a Y register below `MAX_REG`, the source's slot `1024 + y`. -/
+def HandlerSlot (operand : beam.BeamArg) (slot : Nat) : Prop :=
+  ∃ y : U32, (operand = .YReg y ∨ ∃ ty, operand = .TypedReg y true ty) ∧ y.val < 1024 ∧ slot = 1024 + y.val
+
+/-- A `catch` or `try` pushes the source handler (its Y slot, its label's PC) and the matching
+compiler row; the static push has no linked SSA instruction. -/
+theorem production_handler_enter_site {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
+    {source target : Frame} (site : FramePlacement core source target)
+    {ins : beam.BeamInstr} {stop skip : Usize} {slot handlerPc : Nat} {slotArg labelArg : beam.BeamArg}
+    (bytecode : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
+    (opcode : ins.opcode = 62#u16 ∨ ins.opcode = 104#u16) {after : FnLift}
+    (dispatch : FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after))
+    (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
+    (offset : site.context.offsets[site.bytecode.val + 1]? = some (source.point.pc + 1))
+    (uncaught : source.caught = none)
+    (args : ins.args.val = [slotArg, labelArg]) (slotOk : HandlerSlot slotArg slot)
+    (labelPc : ∀ label, BeamcCore.Lift.ssa.lift.label_of labelArg = ok label →
+      site.context.pc label.val = some handlerPc) :
+    FrameSite core
+      { source with
+        point := { source.point with pc := source.point.pc + 1 }
+        handlers := (Handler.mk slot handlerPc (if ins.opcode = 62#u16 then .catchHandler else .tryHandler)) ::
+          source.handlers }
+      target := by
+  refine site.after_handler_enter bytecode opcode dispatch stopAt within offset rfl rfl rfl rfl ?_
+  intro effect analyzed stack
+  obtain ⟨operand, y', labelArg', label, atArg, ySlot, labelAt, labelRun, push, noPop, noTrim⟩ :=
+    site.lifted.computed_handler_enter_effect site.emission bytecode opcode analyzed
+  rw [args] at atArg labelAt
+  simp only [List.getElem?_cons_zero, List.getElem?_cons_succ, Option.some.injEq] at atArg labelAt
+  subst atArg
+  subst labelAt
+  obtain ⟨y, shape, _, rfl⟩ := slotOk
+  have yEq : y' = y := by
+    rcases shape with rfl | ⟨ty, rfl⟩ <;> simp [FnLift.y_num] at ySlot <;> exact ySlot.symm
+  subst yEq
+  have catchIs : beam.opcodes.OP_CATCH = 62#u16 := by unfold beam.opcodes.OP_CATCH; rfl
+  refine site.handlers.normal_push uncaught ⟨rfl, labelPc label labelRun, ?_⟩ push noPop noTrim stack
+  simp [catchIs]
 
 /-- A normal `catch_end` or `try_end` changes only the source point and
 handler list. The compiler's static pop has no linked SSA instruction. -/
@@ -3447,6 +3635,62 @@ theorem matched_normal_handler_end {runtime : Runtime World} {source : LiftGuard
     offset uncaught active
   exact ⟨.ordinary (.next step (.refl _)) (.refl _) rfl, .inl next, agreement.saved, agreement.process⟩
 
+
+/-- The source handler entry selected by the corresponding production opcode. -/
+def handlerEnterInstruction (isCatch : Bool) (slot target : Nat) : FullBeam.Instr :=
+  if isCatch then .catchEnter slot target else .tryEnter slot target
+
+private theorem handler_enter_result {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {s after : State World} {trace : Trace} {isCatch : Bool} {slot target : Nat}
+    (sourceAt : source.fetch s.frame.point = some (.reference (handlerEnterInstruction isCatch slot target)))
+    (uncaught : s.frame.caught = none)
+    (run : LiftGuard.sourceStep runtime source s = .next trace after) :
+    trace = [] ∧ after = { s.advance with frame := { s.advance.frame with
+      handlers := ⟨slot, target, if isCatch then .catchHandler else .tryHandler⟩ :: s.frame.handlers } } := by
+  rw [LiftGuard.source_fetch_reference runtime source s sourceAt] at run
+  have exec : FullBeam.exec runtime source.tables s (handlerEnterInstruction isCatch slot target) =
+      .next [] { s.advance with frame := { s.advance.frame with
+        handlers := ⟨slot, target, if isCatch then .catchHandler else .tryHandler⟩ :: s.frame.handlers } } := by
+    rcases s with ⟨⟨point, regs, handlers, caught⟩, stack, process⟩
+    change caught = none at uncaught
+    subst caught
+    cases isCatch <;> rfl
+  rw [exec] at run
+  obtain ⟨rfl, rfl⟩ := TracedStep.next_deterministic run rfl
+  exact ⟨rfl, rfl⟩
+
+/-- The matched source push advances the production cursor without an SSA step. -/
+theorem matched_handler_enter {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {program : LiftSsaExt.Program}
+    {s t afterSource : State World} {trace : Trace}
+    (agreement : StatesAgree core program s t) (site : FramePlacement core s.frame t.frame)
+    {isCatch : Bool} {ins : beam.BeamInstr} {slot handlerPc : Nat} {stop skip : Usize} {after : FnLift}
+    {slotArg labelArg : beam.BeamArg}
+    (bytecode : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
+    (opcode : ins.opcode = if isCatch then 62#u16 else 104#u16)
+    (dispatch : FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after))
+    (sourceAt : source.fetch s.frame.point = some (.reference (handlerEnterInstruction isCatch slot handlerPc)))
+    (uncaught : s.frame.caught = none)
+    (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
+    (offset : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
+    (args : ins.args.val = [slotArg, labelArg]) (slotOk : HandlerSlot slotArg slot)
+    (labelPc : ∀ label, BeamcCore.Lift.ssa.lift.label_of labelArg = ok label →
+      site.context.pc label.val = some handlerPc)
+    (step : LiftGuard.sourceStep runtime source s = .next trace afterSource) :
+    ObservedSteps core runtime source program s t trace [] afterSource t ∧
+      StatesAgree core program afterSource t := by
+  obtain ⟨rfl, rfl⟩ := handler_enter_result sourceAt uncaught step
+  have family : ins.opcode = 62#u16 ∨ ins.opcode = 104#u16 := by
+    cases isCatch
+    · exact .inr opcode
+    · exact .inl opcode
+  have next := production_handler_enter_site site bytecode family dispatch stopAt within offset uncaught args
+    slotOk labelPc
+  have kindEq : (if ins.opcode = 62#u16 then HandlerKind.catchHandler else .tryHandler) =
+      (if isCatch then .catchHandler else .tryHandler) := by
+    cases isCatch <;> simp [opcode]
+  rw [kindEq] at next
+  exact ⟨.ordinary (.next step (.refl _)) (.refl _) rfl, .inl next, agreement.saved, agreement.process⟩
 /-- The trace driver can check continuing register steps and caller returns
 from decoded sites, their emitted bindings, and the fetched target control. -/
 theorem reachable_rank_congr {left right : List U32} {n : Nat}
@@ -3743,6 +3987,19 @@ inductive LocalStepSite (runtime : Runtime World) (source : LiftGuard.SourceProg
       s.frame.caught = none →
       site.state.bend.val[site.block.val]? = some stop → site.bytecode < stop →
       site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1) →
+      LocalStepSite runtime source program s t site
+  | handlerEnter {isCatch : Bool} {instruction : beam.BeamInstr} {slot handlerPc : Nat} {stop skip : Usize}
+      {after : FnLift} {slotArg labelArg : beam.BeamArg} :
+      site.lifted.input.m.code.val[site.bytecode.val]? = some instruction →
+      instruction.opcode = (if isCatch then 62#u16 else 104#u16) →
+      FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after) →
+      source.fetch s.frame.point = some (.reference (handlerEnterInstruction isCatch slot handlerPc)) →
+      s.frame.caught = none →
+      site.state.bend.val[site.block.val]? = some stop → site.bytecode < stop →
+      site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1) →
+      instruction.args.val = [slotArg, labelArg] → HandlerSlot slotArg slot →
+      (∀ label, BeamcCore.Lift.ssa.lift.label_of labelArg = ok label →
+        site.context.pc label.val = some handlerPc) →
       LocalStepSite runtime source program s t site
   | returning {id : ssa.ValId} {value : FullVal} :
       site.state.regs.val[0]? = some (some id) → 0 < site.state.lay.nx.val →
@@ -4077,6 +4334,11 @@ theorem LocalStepSite.simulate {runtime : Runtime World} {source : LiftGuard.Sou
     obtain ⟨observed, agrees⟩ := matched_normal_handler_end agreement site bytecode opcode dispatch
       sourceAt uncaught stopAt within offset step
     obtain ⟨_, _, _, _, shape⟩ := normal_handler_end_result sourceAt uncaught step
+    exact ⟨[], t, observed, .erased ⟨⟨_, sourceAt⟩, by rw [shape]⟩, agrees, trivial⟩
+  | handlerEnter bytecode opcode dispatch sourceAt uncaught stopAt within offset args slotOk labelPc =>
+    obtain ⟨observed, agrees⟩ := matched_handler_enter agreement site bytecode opcode dispatch
+      sourceAt uncaught stopAt within offset args slotOk labelPc step
+    obtain ⟨_, shape⟩ := handler_enter_result sourceAt uncaught step
     exact ⟨[], t, observed, .erased ⟨⟨_, sourceAt⟩, by rw [shape]⟩, agrees, trivial⟩
   | returning binding inX sourceAt targetAt sourceRead caller =>
     obtain ⟨left, right, ran, observed, targetStep, agrees⟩ := matched_return_site agreement site

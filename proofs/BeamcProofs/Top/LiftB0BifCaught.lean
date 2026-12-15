@@ -26,7 +26,6 @@ open BeamcProofs.Top.LiftB0Bif
 open BeamcProofs.Top.LiftB0BifTrampoline
 
 open private named_bif_operands select_bif_arithmetic emit_bif_result from BeamcProofs.Sim.BeamToSsa.LiftLiteral
-open private exception_edge_fields from BeamcProofs.Sim.BeamToSsa.LiftDirectCallSites
 open private native_call_dispatch_parts from BeamcProofs.Sim.BeamToSsa.LiftLiteral
 open scoped BeamcProofs.Sim.BeamToSsa.LiftSelectEdges
 
@@ -239,7 +238,8 @@ theorem bif_caught_site
     simp only [LiftEmissionGrowth.rows] at r0 r1 r2 r3
     omega
   -- the handler edge is present
-  obtain ⟨edgedShape, typesLe, _, rowsKept, noneIff⟩ := exception_edge_fields excRun readyRows
+  obtain ⟨edgedShape, typesLe, _, rowsKept, noneIff, -⟩ :=
+    LiftReachableFrames.exception_edge_fields excRun readyRows
   have stackFull : ready.hstack.val ≠ [] := by
     intro empty
     have h := site.handlers.1
