@@ -643,8 +643,161 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
           obtain ⟨la, -⟩ := word_at_sound (E := E) hp gAT (by decide) hwa
           refine ⟨x', la, ?_⟩
           rw [(says_eq_sound (E := E) hp gAT hl hse).1, hkkv gAT, hdrv, arv, p2v]
-        refine ⟨?_, ?_⟩
-        all_goals sorry
+        have m2 : ((-2)#i64 : I64).bv = -2#64 := by decide
+        have m6 : (6#i64 : I64).bv = 6#64 := by decide
+        have says_k : ∀ (arA : Arena) (hv : Bool), Grows ar4 arA →
+            certcheck_mach.path_check.lit_says arA lit pol 0#u8 x kn hv = ok (true, ar') →
+            Grows ar4 ar' ∧ (ρ x.val = BitVec.ofNat 64 k.val ↔ hv = true) ∧
+            (BeamcProofs.RouteB.Cut.Word.LiveSub E T lit → BeamcProofs.RouteB.Cut.Word.LiveSub E T x) := by
+          intro arA hv g4A hls
+          obtain ⟨hcmp, gA', lx⟩ := says_x hp hovT hls hg hlit
+          have g4' := g4A.trans gA'
+          have hiff := cmp_eq_iff hcmp
+          rw [knv (g4'.trans hg)] at hiff
+          exact ⟨g4', hiff, lx⟩
+        have pfield : ∀ (arA : Arena) (hv : Bool), Grows ar4 arA → field = true →
+            certcheck_mach.path_check.lit_says arA lit pol 0#u8 x kn hv = ok (true, ar') →
+            Grows ar4 ar' ∧ ∃ x' : U32, LoadAt T ρ ep x' w 6#64 ∧
+              (ρ x'.val = BitVec.ofNat 64 (atom.val * 64 + 11) ↔ hv = true) := by
+          intro arA hv g4A hft hls
+          obtain ⟨g4', hiff, -⟩ := says_k arA hv g4A hls
+          obtain ⟨hb1t, hkv⟩ := hfv hft
+          subst hb1t
+          obtain ⟨la, -⟩ := word_at_sound (E := E) hp (g4'.trans hg) (by decide) hb1
+          rw [m6] at la
+          refine ⟨g4', x, la, ?_⟩
+          rw [← hkv]; exact hiff
+        have pheader : ∀ (arA : Arena) (hv : Bool), Grows ar4 arA → header = true →
+            certcheck_mach.path_check.lit_says arA lit pol 0#u8 x kn hv = ok (true, ar') →
+            Grows ar4 ar' ∧ ∃ x' : U32, LoadAt T ρ ep x' w (-2#64) ∧
+              (ρ x'.val = BitVec.ofNat 64 (arity.val * 64) ↔ hv = true) := by
+          intro arA hv g4A hht hls
+          obtain ⟨g4', hiff, -⟩ := says_k arA hv g4A hls
+          obtain ⟨hb2t, hkv⟩ := hhv hht
+          subst hb2t
+          obtain ⟨la, -⟩ := word_at_sound (E := E) hp (g4'.trans hg) (by decide) hb2
+          rw [m2] at la
+          refine ⟨g4', x, la, ?_⟩
+          rw [← hkv]; exact hiff
+        have preg : ∀ (arA : Arena), certcheck_mach.path_check.pre_header_is ar4 pre w hdr ep = ok (true, arA) →
+            Grows ar4 arA := fun arA hpre => by
+          obtain ⟨kk, x', himm, -, -⟩ := pre_header_is_sound hpre
+          exact (imm_val hp hovT himm).1
+        have preg' : ∀ (arB arA : Arena), certcheck_mach.path_check.pre_header_is arB pre w hdr ep = ok (true, arA) →
+            Grows arB arA := fun arB arA hpre => by
+          obtain ⟨kk, x', himm, -, -⟩ := pre_header_is_sound hpre
+          exact (imm_val hp hovT himm).1
+        have prf' : ∀ (arB arA : Arena), Grows arA T →
+            certcheck_mach.path_check.pre_header_is arB pre w hdr ep = ok (true, arA) →
+            ∃ x : U32, LoadAt T ρ ep x w (-2#64) ∧ ρ x.val = BitVec.ofNat 64 (arity.val * 64) := by
+          intro arB arA gAT hpre
+          obtain ⟨kk, x', himm, hwa, hse⟩ := pre_header_is_sound hpre
+          obtain ⟨-, hkkv⟩ := imm_val hp hovT himm
+          obtain ⟨la, -⟩ := word_at_sound (E := E) hp gAT (by decide) hwa
+          rw [m2] at la
+          refine ⟨x', la, ?_⟩
+          rw [(says_eq_sound (E := E) hp gAT hl hse).1, hkkv gAT, hdrv]
+        -- the paths
+        have main : Grows ar4 ar' ∧
+            (BeamcProofs.RouteB.Cut.Word.LiveSub E T lit → BeamcProofs.RouteB.Cut.Word.LitsLive E T pre →
+              BeamcProofs.RouteB.Cut.Word.LiveSub E T w) ∧
+            (holds = true → ρ w.val &&& 3#64 = 2#64 ∧
+              (∃ x : U32, LoadAt T ρ ep x w (-2#64) ∧ ρ x.val = BitVec.ofNat 64 (arity.val * 64)) ∧
+              (∃ x : U32, LoadAt T ρ ep x w 6#64 ∧ ρ x.val = BitVec.ofNat 64 (atom.val * 64 + 11))) ∧
+            (holds = false → ρ w.val &&& 3#64 ≠ 2#64 ∨
+              (∃ x : U32, LoadAt T ρ ep x w (-2#64) ∧ ρ x.val ≠ BitVec.ofNat 64 (arity.val * 64)) ∨
+              (∃ x : U32, LoadAt T ρ ep x w 6#64 ∧ ρ x.val ≠ BitVec.ofNat 64 (atom.val * 64 + 11))) := by
+          cases holds
+          · rw [if_neg Bool.false_ne_true] at h
+            obtain ⟨⟨b3, ar5⟩, hb3, h⟩ := (bind_eq_ok _ _ _).mp h
+            by_cases hb3t : b3 = true
+            · subst hb3t
+              rw [if_pos rfl] at h
+              ok_inj h
+              obtain ⟨-, rfl⟩ := h
+              obtain ⟨hcmp, g4', lx⟩ := says_x hp hovT hb3 hg hlit
+              have g4T := g4'.trans hg
+              have hiff := cmp_eq_iff hcmp
+              refine ⟨g4', fun hL _ => taglive g4T (lx hL), fun e => by cases e, fun _ => .inl ?_⟩
+              intro hw3
+              have : ρ tag.val = ρ boxed.val := by rw [tagv (g34.trans g4T), bxv g4T, hw3]
+              exact absurd (hiff.mp this) (by decide)
+            · rw [if_neg hb3t] at h
+              have g45 : Grows ar4 ar5 := lit_says_grows hb3
+              by_cases hbpt : bp = true
+              · rw [if_pos hbpt] at h
+                by_cases hht : header = true
+                · rw [if_pos hht] at h
+                  obtain ⟨⟨b4, ar6⟩, hb4, h⟩ := (bind_eq_ok _ _ _).mp h
+                  by_cases hb4t : b4 = true
+                  · subst hb4t
+                    rw [if_pos rfl] at h
+                    ok_inj h
+                    obtain ⟨-, rfl⟩ := h
+                    obtain ⟨g4', x', la, hiff⟩ := pheader ar5 false g45 hht hb4
+                    obtain ⟨-, lbox⟩ := bps hbpt (g4'.trans hg)
+                    exact ⟨g4', fun _ hL => lbox hL, fun e => by cases e,
+                      fun _ => .inr (.inl ⟨x', la, fun e => absurd (hiff.mp e) (by decide)⟩)⟩
+                  · rw [if_neg hb4t] at h
+                    have g56 : Grows ar5 ar6 := lit_says_grows hb4
+                    rw [if_pos hbpt] at h
+                    obtain ⟨⟨b5, ar7⟩, hb5, h⟩ := (bind_eq_ok _ _ _).mp h
+                    by_cases hb5t : b5 = true
+                    · subst hb5t
+                      rw [if_pos rfl] at h
+                      have g67 := preg' _ _ hb5
+                      by_cases hft : field = true
+                      · rw [if_pos hft] at h
+                        obtain ⟨g4', x', la, hiff⟩ :=
+                          pfield ar7 false (g45.trans (g56.trans g67)) hft h
+                        obtain ⟨-, lbox⟩ := bps hbpt (g4'.trans hg)
+                        exact ⟨g4', fun _ hL => lbox hL, fun e => by cases e,
+                          fun _ => .inr (.inr ⟨x', la, fun e => absurd (hiff.mp e) (by decide)⟩)⟩
+                      · rw [if_neg hft] at h; nope h
+                    · rw [if_neg hb5t] at h; nope h
+                · rw [if_neg hht] at h
+                  rw [if_pos hbpt] at h
+                  obtain ⟨⟨b4, ar6⟩, hb4, h⟩ := (bind_eq_ok _ _ _).mp h
+                  by_cases hb4t : b4 = true
+                  · subst hb4t
+                    rw [if_pos rfl] at h
+                    have g56 := preg' _ _ hb4
+                    by_cases hft : field = true
+                    · rw [if_pos hft] at h
+                      obtain ⟨g4', x', la, hiff⟩ := pfield ar6 false (g45.trans g56) hft h
+                      obtain ⟨-, lbox⟩ := bps hbpt (g4'.trans hg)
+                      exact ⟨g4', fun _ hL => lbox hL, fun e => by cases e,
+                        fun _ => .inr (.inr ⟨x', la, fun e => absurd (hiff.mp e) (by decide)⟩)⟩
+                    · rw [if_neg hft] at h; nope h
+                  · rw [if_neg hb4t] at h; nope h
+              · rw [if_neg hbpt] at h; nope h
+          · rw [if_pos rfl] at h
+            by_cases hbpt : bp = true
+            · rw [if_pos hbpt] at h
+              obtain ⟨⟨b3, ar5⟩, hb3, h⟩ := (bind_eq_ok _ _ _).mp h
+              by_cases hb3t : b3 = true
+              · subst hb3t
+                rw [if_pos rfl] at h
+                have g45 := preg _ hb3
+                by_cases hft : field = true
+                · rw [if_pos hft] at h
+                  obtain ⟨g4', x', la, hiff⟩ := pfield ar5 true g45 hft h
+                  have g4T := g4'.trans hg
+                  obtain ⟨hbox, lbox⟩ := bps hbpt g4T
+                  have g5T : Grows ar5 T := (lit_says_grows h).trans hg
+                  exact ⟨g4', fun _ hL => lbox hL, fun _ => ⟨hbox, prf' ar4 ar5 g5T hb3, x', la, hiff.mpr rfl⟩,
+                    fun e => by cases e⟩
+                · rw [if_neg hft] at h; nope h
+              · rw [if_neg hb3t] at h; nope h
+            · rw [if_neg hbpt] at h; nope h
+        obtain ⟨g4', live, ht, hf⟩ := main
+        have g4T := g4'.trans hg
+        have av : arity.val = (p1.val % 2 ^ 64).toNat / 2 ^ 32 := by rw [arv, p2v]
+        have tv : atom.val = (p1.val % 2 ^ 64).toNat % 2 ^ 32 := by rw [atv, p2v]
+        rw [av, tv] at ht hf
+        refine ⟨g04.trans g4', live, fun e => by omega, fun e => by omega,
+          fun _ => ⟨p1, base g4T, by rw [← av]; exact ha0', by rw [← av]; exact ha1',
+            by rw [← tv]; exact ha2', ht, hf⟩, fun _ _ e => absurd hopv e⟩
       · rw [if_neg hop] at h
         nope h
 
