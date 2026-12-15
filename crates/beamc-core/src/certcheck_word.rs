@@ -100,12 +100,15 @@ impl Default for Lits {
 }
 
 fn eq_lit(ar: &mut Arena, lits: &Lits, a: u32, b: u32) -> bool {
+    if a == NONE || b == NONE {
+        return false;
+    }
     let c = cond_code(Cond::Eq);
     let ne = cond_code(Cond::Ne);
-    let x = ar.intern(Node::SetCC(c, a, b));
-    let y = ar.intern(Node::SetCC(c, b, a));
-    let nx = ar.intern(Node::SetCC(ne, a, b));
-    let ny = ar.intern(Node::SetCC(ne, b, a));
+    let x = ar.intern_ck(Node::SetCC(c, a, b));
+    let y = ar.intern_ck(Node::SetCC(c, b, a));
+    let nx = ar.intern_ck(Node::SetCC(ne, a, b));
+    let ny = ar.intern_ck(Node::SetCC(ne, b, a));
     lits.has(x, true) || lits.has(y, true) || lits.has(nx, false) || lits.has(ny, false)
 }
 
@@ -171,20 +174,20 @@ pub fn no_ovf(ar: &mut Arena, lits: &Lits, a: u32, b: u32, neg: bool) -> bool {
     let no = cond_code(Cond::NoOvf) as u64;
     let ov = cond_code(Cond::Ovf) as u64;
     if neg {
-        let n1 = ar.intern(Node::SetCC(no as u8, a, b));
-        let n2 = ar.intern(Node::SetCC(ov as u8, a, b));
+        let n1 = ar.intern_ck(Node::SetCC(no as u8, a, b));
+        let n2 = ar.intern_ck(Node::SetCC(ov as u8, a, b));
         lits.has(n1, true) || lits.has(n2, false)
     } else {
-        let s1 = ar.intern(Node::Add(a, b));
-        let s2 = ar.intern(Node::Add(b, a));
+        let s1 = ar.intern_ck(Node::Add(a, b));
+        let s2 = ar.intern_ck(Node::Add(b, a));
         let kn = ar.imm(no);
         let ko = ar.imm(ov);
         let mut ok = false;
         let sums = [s1, s2];
         let mut i = 0;
         while i < 2 {
-            let p = ar.intern(Node::Opaque(crate::certcheck_mach::OPQ_FLAGS_COND, kn, sums[i]));
-            let q = ar.intern(Node::Opaque(crate::certcheck_mach::OPQ_FLAGS_COND, ko, sums[i]));
+            let p = ar.intern_ck(Node::Opaque(crate::certcheck_mach::OPQ_FLAGS_COND, kn, sums[i]));
+            let q = ar.intern_ck(Node::Opaque(crate::certcheck_mach::OPQ_FLAGS_COND, ko, sums[i]));
             if lits.has(p, true) || lits.has(q, false) {
                 ok = true;
             }
@@ -276,7 +279,7 @@ fn row(ar: &mut Arena, lits: &Lits, memo: &[(u32, u32)], n: u32, epoch: u32) -> 
         // at the object's place plus its primary tag (`encode::emit_data_tables` literal symbols,
         // `encode/verify/lits.rs` `object`: tag `offset % 8`). Immediate literals are emitted
         // as immediates, never as `Literal(n)`, so they match nothing (fail closed).
-        Node::LitC(n) => ar.intern(Node::Literal(n)),
+        Node::LitC(n) => ar.intern_ck(Node::Literal(n)),
         Node::Op(op, a0, b0) => {
             let a = if a0 == NONE { NONE } else { memo_get(memo, a0) };
             let b = if b0 == NONE || op == OP_TUPLE_GET { NONE } else { memo_get(memo, b0) };
@@ -304,14 +307,14 @@ fn row(ar: &mut Arena, lits: &Lits, memo: &[(u32, u32)], n: u32, epoch: u32) -> 
                 }
             } else if op == OP_EQ_I64 || op == OP_LT_I64 {
                 let c = if op == OP_EQ_I64 { Cond::Eq } else { Cond::Lt };
-                ar.intern(Node::SetCC(cond_code(c), a, b))
+                ar.intern_ck(Node::SetCC(cond_code(c), a, b))
             } else if op == OP_TUPLE_GET {
                 match ar.get(b0) {
                     Node::Int(i) => {
                         if i >= 0 {
                             let d = ar.imm((8 * (i as u64 + 1)).wrapping_sub(2));
                             let addr = ar.add(a, d, false);
-                            ar.intern(Node::Load(addr, epoch))
+                            ar.intern_ck(Node::Load(addr, epoch))
                         } else {
                             NONE
                         }
@@ -322,7 +325,7 @@ fn row(ar: &mut Arena, lits: &Lits, memo: &[(u32, u32)], n: u32, epoch: u32) -> 
                 let d = if op == OP_CONS_HEAD { 1u64.wrapping_neg() } else { 7 };
                 let dd = ar.imm(d);
                 let addr = ar.add(a, dd, false);
-                ar.intern(Node::Load(addr, epoch))
+                ar.intern_ck(Node::Load(addr, epoch))
             } else if op == OP_UNBOX_I64 {
                 if is_small(ar, lits, a) {
                     ar.shift(ShiftOp::Sar, a, 4)
@@ -405,18 +408,183 @@ pub fn wexpand(ar: &mut Arena, lits: &Lits, n: u32, epoch: u32, work: &mut u64) 
     }
 }
 
+
+// ---- shared with `certcheck_mach` / `certcheck_derive` ----
+
+/// `(exact, a, b, epoch, writes)` of a resolved term comparison `n`, if it is one.
+pub fn term_cmp_of(n: Node) -> Option<(u32, u32, u32, u32, u32)> {
+    match n {
+        Node::Opaque(k, a, b) => {
+            if k >= crate::certcheck_mach::OPQ_TERM_CMP && k - crate::certcheck_mach::OPQ_TERM_CMP < 2 * crate::certcheck_mach::TERM_CMP_EPOCHS * crate::certcheck_mach::TERM_CMP_WRITES {
+                let x = k - crate::certcheck_mach::OPQ_TERM_CMP;
+                let y = x / 2;
+                Some((x % 2, a, b, y / crate::certcheck_mach::TERM_CMP_WRITES, y % crate::certcheck_mach::TERM_CMP_WRITES))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+
+fn contains_u32(xs: &[u32], x: u32) -> bool {
+    let mut b = false;
+    let mut i = 0;
+    while i < xs.len() {
+        if xs[i] == x {
+            b = true;
+        }
+        i += 1;
+    }
+    b
+}
+
+/// A row of `type_shape`: the immediate tests and the boxed subtags.
+pub type TypeShape = (&'static [(u64, u64)], &'static [u64]);
+
+/// **The type representation table** (`W_TYPE_SET`), one row per `type_test_code`: the
+/// immediate tag tests `(mask, imm)` (`w & mask == imm`; `mask = u64::MAX`: `w == imm`) any of
+/// which makes the value of the type, and the header subtags `S` of its boxed forms (`w`
+/// boxed and `[w - 2] & HDR_SUBTAG_MASK ∈ S`). A value is of the type iff one immediate test
+/// holds or it is boxed with a subtag in `S`. Shared with the Lean side (`typeShape`).
+/// `Binary` / `Bitstring` (the match-context flag and bit size) are not in the table.
+pub fn type_shape(code: u16) -> Option<TypeShape> {
+    use crate::abi::*;
+    // `false` and `true` differ in bit `IMMED2_SHIFT` only (atom ids 0 and 1). The bit is the
+    // literal `0x40` (a constant shift extracts as a panicking shift), pinned by the asserts.
+    const BOOLEAN_TEST: (u64, u64) = (!0x40, encode_atom(ATOM_FALSE));
+    const _: () = assert!(1u64 << IMMED2_SHIFT == 0x40);
+    const _: () = assert!(encode_atom(ATOM_TRUE) == encode_atom(ATOM_FALSE) | 0x40);
+    match code {
+        0 => Some((&[(TAG_SMALL_MASK, TAG_SMALL)], &[HDR_BIGNUM_POS, HDR_BIGNUM_NEG])),
+        1 => Some((&[], &[HDR_FLOAT])),
+        2 => Some((&[(TAG_SMALL_MASK, TAG_SMALL)], &[HDR_BIGNUM_POS, HDR_BIGNUM_NEG, HDR_FLOAT])),
+        3 => Some((&[(TAG_IMMED2_MASK, TAG_ATOM)], &[])),
+        4 => Some((&[(TAG_IMMED2_MASK, TAG_PID)], &[HDR_EXT_PID])),
+        5 => Some((&[], &[HDR_REF, HDR_EXT_REF, HDR_RESOURCE_BIN])),
+        6 => Some((&[(TAG_IMMED2_MASK, TAG_PORT)], &[HDR_EXT_PORT])),
+        7 => Some((&[(u64::MAX, TERM_NIL)], &[])),
+        10 => Some((&[(u64::MAX, TERM_NIL), (TAG_PRIMARY_MASK, TAG_PRIMARY_LIST)], &[])),
+        11 => Some((&[(TAG_PRIMARY_MASK, TAG_PRIMARY_LIST)], &[])),
+        12 => Some((&[], &[HDR_TUPLE])),
+        13 => Some((&[], &[HDR_MAP])),
+        14 => Some((&[], &[HDR_FUN, HDR_EXPORT])),
+        // `false` / `true` (atom ids 0 and 1: their words differ only in bit `IMMED2_SHIFT`).
+        15 => Some((&[BOOLEAN_TEST], &[])),
+        16 => Some((&[], &[HDR_NATIVE_RECORD])),
+        _ => None,
+    }
+}
+
+/// Most nodes `value_leaves_kept` visits on either side (more: refused, fail-closed).
+const LEAF_WALK_MAX: usize = 4096;
+
+/// Do the words `wa` / `wb` still read every SSA value (`Val`) that the value operands `a` /
+/// `b` read? Both sides are walked iteratively (work lists with dedup, bounded by
+/// `LEAF_WALK_MAX`); `NONE` operands are skipped.
+pub fn value_leaves_kept(ar: &Arena, a: u32, b: u32, wa: u32, wb: u32) -> bool {
+    let mut vals: Vec<u32> = Vec::new();
+    let mut words: Vec<u32> = Vec::new();
+    let ok1 = collect_nodes(ar, a, b, true, &mut vals);
+    let ok2 = collect_nodes(ar, wa, wb, false, &mut words);
+    if !ok1 || !ok2 {
+        return false;
+    }
+    let mut all = true;
+    let mut i = 0;
+    while i < vals.len() {
+        if is_val_leaf(ar, vals[i]) && !contains_u32(&words, vals[i]) {
+            all = false;
+        }
+        i += 1;
+    }
+    all
+}
+
+/// Is `n` a `Val` node?
+fn is_val_leaf(ar: &Arena, n: u32) -> bool {
+    match ar.get(n) {
+        Node::Val(_) => true,
+        _ => false,
+    }
+}
+
+/// The nodes reachable from `r1` / `r2` (each skipped when `NONE`) through operand edges; with
+/// `values`, through value operations only (`Op` / `Fails`), else through every word node's
+/// operands. False when more than `LEAF_WALK_MAX` nodes are reached.
+pub fn collect_nodes(ar: &Arena, r1: u32, r2: u32, values: bool, out: &mut Vec<u32>) -> bool {
+    node_list(ar, out, r1);
+    node_list(ar, out, r2);
+    let mut ok = true;
+    let mut i = 0;
+    while i < out.len() && ok {
+        if out.len() > LEAF_WALK_MAX {
+            ok = false;
+        } else {
+            push_operands(ar, out[i], values, out);
+        }
+        i += 1;
+    }
+    ok
+}
+
+/// Append `n` to `out` unless it is `NONE`, out of range or already listed.
+fn node_list(ar: &Arena, out: &mut Vec<u32>, n: u32) {
+    if n != NONE && (n as usize) < ar.nodes.len() && !contains_u32(out, n) {
+        out.push(n);
+    }
+}
+
+/// Append the node operands of `n` (value operations only when `values`).
+fn push_operands(ar: &Arena, n: u32, values: bool, out: &mut Vec<u32>) {
+    if values {
+        push_value_operands(ar, n, out);
+    } else {
+        push_word_operands(ar, n, out);
+    }
+}
+
+/// The operands of a value operation (`Op` / `Fails`).
+fn push_value_operands(ar: &Arena, n: u32, out: &mut Vec<u32>) {
+    if let Node::Op(_, a, b) | Node::Fails(_, a, b) = ar.get(n) {
+        node_list(ar, out, a);
+        node_list(ar, out, b);
+    }
+}
+
+/// The node operands of any node (value operations and word operations).
+fn push_word_operands(ar: &Arena, n: u32, out: &mut Vec<u32>) {
+    match ar.get(n) {
+        // A value node (`Op` / `Fails`) is a leaf on the word side (Lean `Live.Kid` stops at
+        // it): its operands are not read by the word.
+        Node::Op(_, _, _) | Node::Fails(_, _, _) => {}
+        Node::SetCC(_, a, b) | Node::Opaque(_, a, b) => {
+            node_list(ar, out, a);
+            node_list(ar, out, b);
+        }
+        Node::Add(a, b) | Node::Sub(a, b) | Node::And(a, b) | Node::Or(a, b) | Node::Xor(a, b) | Node::Mul(a, b) => {
+            node_list(ar, out, a);
+            node_list(ar, out, b);
+        }
+        Node::Shift(_, a, _) | Node::Load(a, _) => node_list(ar, out, a),
+        _ => {}
+    }
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn op(ar: &mut Arena, o: u16, a: u32, b: u32) -> u32 {
-        ar.intern(Node::Op(o, a, b))
+        ar.intern_ck(Node::Op(o, a, b))
     }
 
     fn small_lit(ar: &mut Arena, lits: &mut Lits, x: u32) {
         let f = ar.imm(15);
         let t = ar.alu(AluOp::And, x, f);
-        let c = ar.intern(Node::SetCC(cond_code(Cond::Eq), t, f));
+        let c = ar.intern_ck(Node::SetCC(cond_code(Cond::Eq), t, f));
         lits.push(c, true);
     }
 
@@ -434,9 +602,9 @@ mod tests {
         assert_eq!(wexpand(&mut ar, &lits, n, 0, &mut w), NONE);
         let f = ar.imm(15);
         let b15 = ar.add(b, f, true);
-        let sum = ar.intern(Node::Add(a, b15));
+        let sum = ar.intern_ck(Node::Add(a, b15));
         let kn = ar.imm(cond_code(Cond::NoOvf) as u64);
-        let l = ar.intern(Node::Opaque(crate::certcheck_mach::OPQ_FLAGS_COND, kn, sum));
+        let l = ar.intern_ck(Node::Opaque(crate::certcheck_mach::OPQ_FLAGS_COND, kn, sum));
         lits.push(l, true);
         let want = ar.add(a, b15, false);
         assert_eq!(wexpand(&mut ar, &lits, n, 0, &mut w), want);
@@ -448,22 +616,22 @@ mod tests {
         let mut ar = Arena::new();
         let mut w = 0u64;
         let lits = Lits::new();
-        let c = ar.intern(Node::Int(3));
+        let c = ar.intern_ck(Node::Int(3));
         assert_eq!(wexpand(&mut ar, &lits, c, 0, &mut w), ar.imm((3 << 4) | 15));
         let t = ar.val(4);
-        let i1 = ar.intern(Node::Int(1));
+        let i1 = ar.intern_ck(Node::Int(1));
         let g = op(&mut ar, OP_TUPLE_GET, t, i1);
         let d = ar.imm(14);
         let addr = ar.add(t, d, false);
-        let want = ar.intern(Node::Load(addr, 2));
+        let want = ar.intern_ck(Node::Load(addr, 2));
         assert_eq!(wexpand(&mut ar, &lits, g, 2, &mut w), want);
         // A barrier result is a leaf: its own word.
         let x = ar.fresh();
         assert_eq!(wexpand(&mut ar, &lits, x, 0, &mut w), x);
-        let big = ar.intern(Node::Int(1i64 << 60));
+        let big = ar.intern_ck(Node::Int(1i64 << 60));
         assert_eq!(wexpand(&mut ar, &lits, big, 0, &mut w), NONE);
-        let lit = ar.intern(Node::LitC(5));
-        let sym = ar.intern(Node::Literal(5));
+        let lit = ar.intern_ck(Node::LitC(5));
+        let sym = ar.intern_ck(Node::Literal(5));
         assert_eq!(wexpand(&mut ar, &lits, lit, 0, &mut w), sym);
     }
 
@@ -482,7 +650,7 @@ mod tests {
         assert_eq!(wexpand(&mut ar, &lits, bx, 0, &mut w), NONE);
         let shl = ar.shift(ShiftOp::Shl, y, 4);
         let back = ar.shift(ShiftOp::Sar, shl, 4);
-        let l = ar.intern(Node::SetCC(cond_code(Cond::Eq), back, y));
+        let l = ar.intern_ck(Node::SetCC(cond_code(Cond::Eq), back, y));
         lits.push(l, true);
         let f = ar.imm(15);
         let want = ar.alu(AluOp::Or, shl, f);

@@ -122,6 +122,11 @@ VERIFY_SRC=("$CORE_SRC/encode/verify.rs" "$CORE_SRC"/encode/verify/*.rs)
 if grep -nE '(starts_with|strip_prefix|is_some_and|is_none_or|sort_by|sort_unstable|split_once)\(|\.(iter|into_iter|map|filter|any|all|position|find)\(|\bfor [a-z_(), ]+ in |\|[a-z_&][a-z_&, ]*\| ' "${VERIFY_SRC[@]}" | grep -v '^[^:]*:[0-9]*:\s*//'; then
   fail "Found iterator / closure / str-pattern code in encode/verify (not extractable; see scripts/check-verify-extractable.sh)"
 fi
+# 9. The DERIVE replay sees only the arena, the fact set and the steps (RULES.md "DERIVE" §3).
+if ! python3 "$(dirname "$0")/check-derive-boundary.py" >/dev/null; then
+  python3 "$(dirname "$0")/check-derive-boundary.py"
+  fail "certcheck_derive.rs refers to a type outside the DERIVE boundary"
+fi
 if [ "$FAIL" -ne 0 ]; then
   exit 1
 fi

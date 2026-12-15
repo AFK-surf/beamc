@@ -120,21 +120,7 @@ pub fn term_cmp_seg_of(n: Node) -> Option<u32> {
     }
 }
 
-/// `(exact, a, b, epoch, writes)` of a resolved term comparison `n`, if it is one.
-pub fn term_cmp_of(n: Node) -> Option<(u32, u32, u32, u32, u32)> {
-    match n {
-        Node::Opaque(k, a, b) => {
-            if k >= OPQ_TERM_CMP && k - OPQ_TERM_CMP < 2 * TERM_CMP_EPOCHS * TERM_CMP_WRITES {
-                let x = k - OPQ_TERM_CMP;
-                let y = x / 2;
-                Some((x % 2, a, b, y / TERM_CMP_WRITES, y % TERM_CMP_WRITES))
-            } else {
-                None
-            }
-        }
-        _ => None,
-    }
-}
+pub use crate::certcheck_word::term_cmp_of;
 
 /// A read leaf, decoded (`in_reg` / `in_flags` / `in_mem`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -480,9 +466,9 @@ pub fn mem_read(ar: &mut Arena, st: &MState, addr: u32, width: u8) -> u32 {
     }
     let e = ar.imm(st.epoch as u64);
     if width == 8 {
-        ar.intern(Node::Load(addr, st.epoch))
+        ar.intern_ck(Node::Load(addr, st.epoch))
     } else {
-        ar.intern(Node::Opaque(OPQ_LOAD_NARROW + width as u32, addr, e))
+        ar.intern_ck(Node::Opaque(OPQ_LOAD_NARROW + width as u32, addr, e))
     }
 }
 
@@ -618,14 +604,14 @@ fn rebuild(ar: &mut Arena, st: &mut MState, memo: &[(u32, u32)], x: u32) -> u32 
             if fa {
                 let fl = m(memo, a);
                 match ar.get(fl) {
-                    Node::Sub(p, q) => ar.intern(Node::SetCC(c, p, q)),
+                    Node::Sub(p, q) => ar.intern_ck(Node::SetCC(c, p, q)),
                     _ => {
                         let ci = ar.imm(c as u64);
-                        ar.intern(Node::Opaque(OPQ_FLAGS_COND, ci, fl))
+                        ar.intern_ck(Node::Opaque(OPQ_FLAGS_COND, ci, fl))
                     }
                 }
             } else {
-                ar.intern(Node::SetCC(c, m(memo, a), m(memo, b)))
+                ar.intern_ck(Node::SetCC(c, m(memo, a), m(memo, b)))
             }
         }
         // Value-side operations are not machine nodes (`MachTree`): never rebuilt.
@@ -639,8 +625,8 @@ fn rebuild(ar: &mut Arena, st: &mut MState, memo: &[(u32, u32)], x: u32) -> u32 
         Node::Or(a, b) => ar.alu(AluOp::Or, m(memo, a), m(memo, b)),
         Node::Xor(a, b) => ar.alu(AluOp::Xor, m(memo, a), m(memo, b)),
         Node::Mul(a, b) => ar.alu(AluOp::Mul, m(memo, a), m(memo, b)),
-        Node::Shift(s, a, k) => ar.intern(Node::Shift(s, m(memo, a), k)),
-        Node::Load(a, e) => ar.intern(Node::Load(m(memo, a), e)),
+        Node::Shift(s, a, k) => ar.intern_ck(Node::Shift(s, m(memo, a), k)),
+        Node::Load(a, e) => ar.intern_ck(Node::Load(m(memo, a), e)),
         Node::Opaque(o, a, b) => {
             if term_cmp_seg_of(n).is_some() {
                 // The current memory: this epoch's entry memory and its writes so far.
@@ -649,10 +635,10 @@ fn rebuild(ar: &mut Arena, st: &mut MState, memo: &[(u32, u32)], x: u32) -> u32 
                     NONE
                 } else {
                     let k = OPQ_TERM_CMP + 2 * (st.epoch * TERM_CMP_WRITES + n) + (o - OPQ_TERM_CMP_SEG);
-                    ar.intern(Node::Opaque(k, m(memo, a), m(memo, b)))
+                    ar.intern_ck(Node::Opaque(k, m(memo, a), m(memo, b)))
                 }
             } else {
-                ar.intern(Node::Opaque(o, m(memo, a), m(memo, b)))
+                ar.intern_ck(Node::Opaque(o, m(memo, a), m(memo, b)))
             }
         }
         _ => x,
@@ -669,7 +655,7 @@ fn subst_flags(ar: &mut Arena, st: &mut MState, n: u32) -> u32 {
             if x == NONE || y == NONE {
                 NONE
             } else {
-                ar.intern(Node::Sub(x, y))
+                ar.intern_ck(Node::Sub(x, y))
             }
         }
         Node::Add(a, b) => {
@@ -678,7 +664,7 @@ fn subst_flags(ar: &mut Arena, st: &mut MState, n: u32) -> u32 {
             if x == NONE || y == NONE {
                 NONE
             } else {
-                ar.intern(Node::Add(x, y))
+                ar.intern_ck(Node::Add(x, y))
             }
         }
         _ => subst(ar, st, n),
@@ -826,6 +812,7 @@ pub fn apply_gc(ar: &mut Arena, st: &mut MState, roots: &[Loc], kept: &[Loc], ro
         r += 1;
     }
     st.flags = NONE;
+    gc_filter_facts(ar, st, &carry);
     new_epoch(st);
     st.mem = carry;
     if st.heap_reg != NONE && room > 0 {
@@ -871,7 +858,16 @@ fn gc_stable_node(ar: &Arena, n: u32, epoch: u32, work: &mut Vec<u32>) -> bool {
     match ar.get(n) {
         Node::Imm(_) | Node::Fresh(_) | Node::SpEntry | Node::Ctx | Node::Csr(_) | Node::XRet => true,
         Node::XEntry(_) | Node::PrimDesc(_) | Node::Literal(_) => true,
-        Node::Load(_, e) => e < epoch,
+        // A load of an earlier epoch reads memory the collection did not change, but only at an
+        // address that did not move: its address must be stable too.
+        Node::Load(a, e) => {
+            if e < epoch {
+                gc_list(work, a);
+                true
+            } else {
+                false
+            }
+        }
         Node::Add(a, b) | Node::Sub(a, b) | Node::And(a, b) | Node::Or(a, b) | Node::Xor(a, b) | Node::Mul(a, b) => {
             gc_list(work, a);
             gc_list(work, b);
@@ -1075,7 +1071,7 @@ pub fn next_event(ar: &mut Arena, s: &Segment, st: &mut MState, choices: &[u32],
                         cur.step = stp.next;
                     }
                 }
-                StepKind::Barrier { op, imm, args } => {
+                StepKind::Barrier { op, imm, args, .. } => {
                     let a = resolve_all(ar, st, args);
                     if any_none(&a) {
                         ev = Ev::Bad(CM_ALIAS);
@@ -1126,6 +1122,192 @@ pub fn next_event(ar: &mut Arena, s: &Segment, st: &mut MState, choices: &[u32],
     ev
 }
 
+/// May the barrier `op` (Mach side) collect garbage? Every call barrier: a direct call to a
+/// compiled function (T7), a BIF reached through the `CallBifDirect` thunk (the thunk itself
+/// collects, `collect_wanted_at_call`) or through apply, an indirect call, a send. Without the
+/// runtime-entry table (K2's `RT_ENTRIES`) nothing is known not to collect, so every barrier
+/// does (fail-closed); a barrier that does not collect must carry no roots.
+pub fn barrier_collects(op: u32) -> bool {
+    let _ = op;
+    true
+}
+
+/// `finish_barrier`'s collection rule for barrier step `kind` writing `ws` (P1, rule (R)): if the
+/// barrier may collect, every register it does not write keeps its node only if that node
+/// cannot be moved by the collection: at a root location, a value node (the collector relocates
+/// the root and the value's representation moves with it) or a GC-stable word; elsewhere, a
+/// GC-stable word (`gc_stable`). Any other register is bound to a fresh node. A frame slot among
+/// the roots carries its node into the barrier's new epoch (`carry`, as `apply_gc`'s) when that
+/// node is a value node or GC-stable and its address is GC-stable; every other memory word is
+/// dropped with the epoch. A barrier that does not collect must have no roots. False: refused
+/// (a root's address cannot be resolved, or is not GC-stable).
+pub fn barrier_gc_step(
+    ar: &mut Arena,
+    st: &mut MState,
+    kind: &StepKind,
+    ws: &[Write],
+) -> Option<Vec<(u32, u8, u32)>> {
+    match kind {
+        StepKind::Barrier { op, roots, .. } => {
+            if barrier_collects(*op) {
+                barrier_gc(ar, st, roots, ws)
+            } else if roots.is_empty() {
+                Some(Vec::new())
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// The rule of `barrier_gc_step` for a collecting barrier with safepoint `roots`: the frame-slot
+/// roots it carries (`carry`, resolved before the registers change), then the register rule.
+/// False: a root's address cannot be resolved or is not GC-stable.
+#[allow(clippy::if_same_then_else)] // Separate arms: the shape Aeneas translates (no `||` of calls).
+pub fn barrier_gc(
+    ar: &mut Arena,
+    st: &mut MState,
+    roots: &[Loc],
+    ws: &[Write],
+) -> Option<Vec<(u32, u8, u32)>> {
+    let epoch = st.epoch;
+    let mut ok = true;
+    let mut carry: Vec<(u32, u8, u32)> = Vec::new();
+    let slots = mem_locs(roots);
+    let mut i = 0;
+    while i < slots.len() && ok {
+        let (addr, w) = slots[i];
+        let a = subst(ar, st, addr);
+        // The slot does not move with the collection: its address must be GC-stable.
+        if a == NONE {
+            ok = false;
+        } else if !gc_stable(ar, a, epoch) {
+            ok = false;
+        } else {
+            let v = mem_read(ar, st, a, w);
+            if v == NONE {
+                ok = false;
+            } else if is_value_node(ar, v) {
+                carry.push((a, w, v));
+            } else if gc_stable(ar, v, epoch) {
+                carry.push((a, w, v));
+            }
+        }
+        i += 1;
+    }
+    let mut r = 0;
+    while r < st.regs.len() {
+        let l = Loc::Reg(st.regs[r].0);
+        if !written_at(ws, &l) {
+            let v = st.regs[r].1;
+            let keep = if loc_in(roots, &l) {
+                is_value_node(ar, v) || gc_stable(ar, v, epoch)
+            } else {
+                gc_stable(ar, v, epoch)
+            };
+            if !keep {
+                st.regs[r].1 = ar.fresh();
+            }
+        }
+        r += 1;
+    }
+    gc_filter_facts(ar, st, &carry);
+    if ok {
+        Some(carry)
+    } else {
+        None
+    }
+}
+
+/// The memory locations among `ls`, as `(address node, width)`.
+fn mem_locs(ls: &[Loc]) -> Vec<(u32, u8)> {
+    let mut out: Vec<(u32, u8)> = Vec::new();
+    let mut i = 0;
+    while i < ls.len() {
+        match &ls[i] {
+            Loc::Mem { addr, width } => out.push((*addr, *width)),
+            _ => {}
+        }
+        i += 1;
+    }
+    out
+}
+
+/// The facts of `st.tags` / `st.terms` / `st.sizes` that survive a collection (after its register
+/// rule, before the epoch changes): only those about a GC-stable node or a root value the
+/// collection keeps (a node still held by a register, or by a carried memory word `carry`; the
+/// collector copies a root's object whole, so its tag and header arity stay). A fact about any
+/// other node may be about a value the collection freed, and is dropped.
+pub fn gc_filter_facts(ar: &Arena, st: &mut MState, carry: &[(u32, u8, u32)]) {
+    let epoch = st.epoch;
+    let mut tags: Vec<(u32, u64)> = Vec::new();
+    let mut i = 0;
+    while i < st.tags.len() {
+        if gc_keeps_node(ar, st, carry, st.tags[i].0, epoch) {
+            tags.push(st.tags[i]);
+        }
+        i += 1;
+    }
+    let mut terms: Vec<u32> = Vec::new();
+    let mut j = 0;
+    while j < st.terms.len() {
+        if gc_keeps_node(ar, st, carry, st.terms[j], epoch) {
+            terms.push(st.terms[j]);
+        }
+        j += 1;
+    }
+    let mut sizes: Vec<(u32, i64)> = Vec::new();
+    let mut k = 0;
+    while k < st.sizes.len() {
+        if gc_keeps_node(ar, st, carry, st.sizes[k].0, epoch) {
+            sizes.push(st.sizes[k]);
+        }
+        k += 1;
+    }
+    st.tags = tags;
+    st.terms = terms;
+    st.sizes = sizes;
+}
+
+/// Does node `x` survive the collection: GC-stable, or held by a register or a carried word?
+fn gc_keeps_node(ar: &Arena, st: &MState, carry: &[(u32, u8, u32)], x: u32, epoch: u32) -> bool {
+    let mut held = false;
+    let mut r = 0;
+    while r < st.regs.len() {
+        if st.regs[r].1 == x {
+            held = true;
+        }
+        r += 1;
+    }
+    let mut c = 0;
+    while c < carry.len() {
+        if carry[c].2 == x {
+            held = true;
+        }
+        c += 1;
+    }
+    held || gc_stable(ar, x, epoch)
+}
+
+/// Does `ws` write location `l`?
+fn written_at(ws: &[Write], l: &Loc) -> bool {
+    let mut found = false;
+    let mut i = 0;
+    while i < ws.len() {
+        if write_is_at(&ws[i], l) {
+            found = true;
+        }
+        i += 1;
+    }
+    found
+}
+
+/// Is `w` a write at location `l`? (A helper outside the loop of `written_at`, for Aeneas.)
+fn write_is_at(w: &Write, l: &Loc) -> bool {
+    w.loc == *l
+}
+
 /// Finish barrier step `step` after pairing: its writes take the shared result nodes `results`
 /// (one per non-clobber write, in order; clobbers become fresh on this side only), then a new
 /// epoch starts. `false` when the counts differ.
@@ -1148,9 +1330,16 @@ pub fn finish_barrier(ar: &mut Arena, s: &Segment, st: &mut MState, step: u32, r
         i += 1;
     }
     if ok && k == results.len() {
+        // A barrier that may collect: the registers it does not write keep their node only if
+        // the collection cannot change their word (`barrier_gc`), before the epoch changes.
+        let carry = match barrier_gc_step(ar, st, &stp.kind, &ws) {
+            Some(c) => c,
+            None => return false,
+        };
         // Barrier writes go to registers / flags (results are fresh shared nodes, no leaves);
-        // memory written by the callee is covered by the new epoch.
+        // memory written by the callee is covered by the new epoch, except the carried roots.
         new_epoch(st);
+        st.mem = carry;
         let mut t = 0;
         while t < results.len() {
             st.terms.push(results[t]);
@@ -1185,12 +1374,12 @@ mod tests {
     #[test]
     fn read_then_write_and_flags_compare() {
         let mut ar = Arena::new();
-        let r0 = ar.intern(in_reg(0));
-        let r1 = ar.intern(in_reg(1));
-        let sum = ar.intern(Node::Add(r0, r1));
-        let cmp = ar.intern(Node::Sub(r0, r1));
-        let fl = ar.intern(in_flags());
-        let cond = ar.intern(Node::SetCC(2, fl, fl));
+        let r0 = ar.intern_ck(in_reg(0));
+        let r1 = ar.intern_ck(in_reg(1));
+        let sum = ar.intern_ck(Node::Add(r0, r1));
+        let cmp = ar.intern_ck(Node::Sub(r0, r1));
+        let fl = ar.intern_ck(in_flags());
+        let cond = ar.intern_ck(Node::SetCC(2, fl, fl));
         // swap r0/r1 in one step (read-then-write), then r2 = r0 + r1, flags = cmp r0 r1, branch.
         let s = Segment {
             steps: alloc::vec![
@@ -1209,7 +1398,7 @@ mod tests {
         reg_set(&mut st, 1, b);
         let mut cur = Cursor { step: 0, choice: 0 };
         let ev = next_event(&mut ar, &s, &mut st, &[0], &mut cur);
-        let want = ar.intern(Node::SetCC(2, b, a));
+        let want = ar.intern_ck(Node::SetCC(2, b, a));
         assert_eq!(ev, Ev::Branch { step: 2, cond: want, taken: true });
         let ev2 = next_event(&mut ar, &s, &mut st, &[0], &mut cur);
         let sum2 = ar.add(b, a, false);
@@ -1217,7 +1406,7 @@ mod tests {
     }
 
     fn r2(ar: &mut Arena) -> u32 {
-        ar.intern(in_reg(2))
+        ar.intern_ck(in_reg(2))
     }
     /// A term comparison reads the current memory: the result is `TermCmp(exact, a, b, e, n)`
     /// with `n` the writes of the epoch so far; no epoch boundary, so reads before and after it
@@ -1227,18 +1416,18 @@ mod tests {
         use crate::opt_verify::seg::check_segment;
         use crate::ssa_sym::sym::cond_code;
         let mut ar = Arena::new();
-        let r1 = ar.intern(in_reg(1));
-        let r2n = ar.intern(in_reg(2));
-        let sp = ar.intern(Node::SpEntry);
+        let r1 = ar.intern_ck(in_reg(1));
+        let r2n = ar.intern_ck(in_reg(2));
+        let sp = ar.intern_ck(Node::SpEntry);
         let k = ar.imm((-8i64) as u64);
         let slot = ar.add(sp, k, false);
-        let tc = ar.intern(term_cmp_seg(0, r1, r2n));
-        let r0 = ar.intern(in_reg(0));
+        let tc = ar.intern_ck(term_cmp_seg(0, r1, r2n));
+        let r0 = ar.intern_ck(in_reg(0));
         let z = ar.imm(0);
-        let cmp = ar.intern(Node::Sub(r0, z));
-        let fl = ar.intern(in_flags());
-        let lt = ar.intern(Node::SetCC(cond_code(crate::mach::Cond::Lt), fl, fl));
-        let rd = ar.intern(in_mem(slot, 8));
+        let cmp = ar.intern_ck(Node::Sub(r0, z));
+        let fl = ar.intern_ck(in_flags());
+        let lt = ar.intern_ck(Node::SetCC(cond_code(crate::mach::Cond::Lt), fl, fl));
+        let rd = ar.intern_ck(in_mem(slot, 8));
         let s = Segment {
             steps: alloc::vec![
                 step(StepKind::Float, alloc::vec![Write { loc: Loc::Mem { addr: slot, width: 8 }, val: r1 }], 1),
@@ -1260,7 +1449,7 @@ mod tests {
         let ev = next_event(&mut ar, &s, &mut st, &[0], &mut cur);
         assert_eq!(st.epoch, 0);
         // One write (the slot) before the comparison: `n = 1`.
-        let t = ar.intern(Node::Opaque(OPQ_TERM_CMP + 2, a, b));
+        let t = ar.intern_ck(Node::Opaque(OPQ_TERM_CMP + 2, a, b));
         assert_eq!(term_cmp_of(ar.get(t)), Some((0, a, b, 0, 1)));
         assert_eq!(reg_get(&mut ar, &mut st, 0), t);
         // The slot written before the comparison keeps its value.
@@ -1268,18 +1457,18 @@ mod tests {
         // A slot never written: the epoch's entry memory, the same node as before the call.
         let k16 = ar.imm((-16i64) as u64);
         let other = ar.add(sp, k16, false);
-        let ld = ar.intern(Node::Load(other, 0));
+        let ld = ar.intern_ck(Node::Load(other, 0));
         assert_eq!(mem_read(&mut ar, &st, other, 8), ld);
         // A later write to the slot: the read takes the new value (the list is appended to).
         let slot2 = ar.add(sp, k, false);
         let ws = alloc::vec![Write { loc: Loc::Mem { addr: slot2, width: 8 }, val: r2n }];
         assert!(apply_writes(&mut ar, &mut st, &ws));
         assert_eq!(mem_read(&mut ar, &st, slot2, 8), b);
-        let want = ar.intern(Node::SetCC(cond_code(crate::mach::Cond::Lt), t, z));
+        let want = ar.intern_ck(Node::SetCC(cond_code(crate::mach::Cond::Lt), t, z));
         assert_eq!(ev, Ev::Branch { step: 3, cond: want, taken: true });
         // The segment form anywhere but a register write's value is not a machine tree.
         let one = ar.imm(1);
-        let nested = ar.intern(Node::Add(tc, one));
+        let nested = ar.intern_ck(Node::Add(tc, one));
         let bad = Segment {
             steps: alloc::vec![
                 step(StepKind::Float, alloc::vec![Write { loc: Loc::Reg(0), val: nested }], 1),
@@ -1313,10 +1502,10 @@ mod tests {
         use crate::ssa_sym::sym::cond_code;
         let mut ar = Arena::new();
         let v = ar.val(2);
-        let l = ar.intern(Node::Literal(7));
+        let l = ar.intern_ck(Node::Literal(7));
         let eq = cond_code(crate::mach::Cond::Eq);
         // Equal words: `=:=` and `==` hold; a literal that they differ decides nothing.
-        let same = ar.intern(Node::SetCC(eq, v, l));
+        let same = ar.intern_ck(Node::SetCC(eq, v, l));
         assert!(path_check::term_eq_fast_rule(&mut ar, OP_CMP, v, l, same, true, true));
         assert!(path_check::term_eq_fast_rule(&mut ar, OP_CMP + 2, v, l, same, true, true));
         assert!(path_check::term_eq_fast_rule(&mut ar, OP_CMP + 1, v, l, same, true, false));
@@ -1327,13 +1516,13 @@ mod tests {
         let x = ar.alu(AluOp::Xor, l, v);
         let t = ar.alu(AluOp::And, three, x);
         let ne = cond_code(crate::mach::Cond::Ne);
-        let tags_ne = ar.intern(Node::SetCC(ne, t, zero));
+        let tags_ne = ar.intern_ck(Node::SetCC(ne, t, zero));
         assert!(path_check::term_eq_fast_rule(&mut ar, OP_CMP, v, l, tags_ne, true, false));
         assert!(path_check::term_eq_fast_rule(&mut ar, OP_CMP + 1, v, l, tags_ne, true, true));
         assert!(!path_check::term_eq_fast_rule(&mut ar, OP_CMP + 2, v, l, tags_ne, true, false));
         // An immediate is not a literal-pool term (for `=:=`); against another value, no.
         let ta = ar.alu(AluOp::And, v, three);
-        let imm = ar.intern(Node::SetCC(eq, ta, three));
+        let imm = ar.intern_ck(Node::SetCC(eq, ta, three));
         assert!(path_check::term_eq_fast_rule(&mut ar, OP_CMP, v, l, imm, true, false));
         let w = ar.val(3);
         assert!(!path_check::term_eq_fast_rule(&mut ar, OP_CMP, v, w, imm, true, false));
@@ -1347,30 +1536,36 @@ mod tests {
         let a = ar.val(1);
         let b = ar.val(2);
         let z = ar.imm(0);
-        let t0 = ar.intern(Node::Opaque(OPQ_TERM_CMP + 2 * 3, a, b));
-        let t1 = ar.intern(Node::Opaque(OPQ_TERM_CMP + 2 * 3 + 1, a, b));
+        let t0 = ar.intern_ck(Node::Opaque(OPQ_TERM_CMP + 2 * 3, a, b));
+        let t1 = ar.intern_ck(Node::Opaque(OPQ_TERM_CMP + 2 * 3 + 1, a, b));
         let lt = cond_code(crate::mach::Cond::Lt);
         let eq = cond_code(crate::mach::Cond::Eq);
-        let l_lt = ar.intern(Node::SetCC(lt, t0, z));
-        let l_eq0 = ar.intern(Node::SetCC(eq, t0, z));
-        let l_eq1 = ar.intern(Node::SetCC(eq, t1, z));
+        let l_lt = ar.intern_ck(Node::SetCC(lt, t0, z));
+        let l_eq0 = ar.intern_ck(Node::SetCC(eq, t0, z));
+        let l_eq1 = ar.intern_ck(Node::SetCC(eq, t1, z));
         // `<` holds when the literal holds; `>=` when it does not.
-        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_lt, true, true));
-        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 5, a, b, l_lt, true, false));
-        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_lt, true, false));
+        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_lt, true, true, 0));
+        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 5, a, b, l_lt, true, false, 0));
+        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_lt, true, false, 0));
         // Operands in order only.
-        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, b, a, l_lt, true, true));
+        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, b, a, l_lt, true, true, 0));
         // `==` needs the non-exact comparison, `=:=` the exact one.
-        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 2, a, b, l_eq0, true, true));
-        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 2, a, b, l_eq1, true, true));
-        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP, a, b, l_eq1, true, true));
-        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 1, a, b, l_eq1, true, false));
+        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 2, a, b, l_eq0, true, true, 0));
+        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 2, a, b, l_eq1, true, true, 0));
+        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP, a, b, l_eq1, true, true, 0));
+        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 1, a, b, l_eq1, true, false, 0));
         // The sign test against 0 only; another kind of node, no.
         let one = ar.imm(1);
-        let l_one = ar.intern(Node::SetCC(lt, t0, one));
-        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_one, true, true));
-        let l_word = ar.intern(Node::SetCC(lt, a, b));
-        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_word, true, true));
+        let l_one = ar.intern_ck(Node::SetCC(lt, t0, one));
+        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_one, true, true, 0));
+        let l_word = ar.intern_ck(Node::SetCC(lt, a, b));
+        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_word, true, true, 0));
+        // A comparison of an earlier epoch than the literal's: refused (NODE-ID 2).
+        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_lt, true, true, 1));
+        let t_e1 = ar.intern_ck(Node::Opaque(OPQ_TERM_CMP + 2 * (TERM_CMP_WRITES + 3), a, b));
+        let l_e1 = ar.intern_ck(Node::SetCC(lt, t_e1, z));
+        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_e1, true, true, 1));
+        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_e1, true, true, 0));
     }
 
 
@@ -1381,23 +1576,23 @@ mod tests {
         let b = ar.val(1);
         let ka = ar.imm((i64::MAX - 2) as u64);
         let kb = ar.imm(i64::MAX as u64);
-        let a1 = ar.intern(Node::Add(b, ka));
-        let a2 = ar.intern(Node::Add(b, kb));
+        let a1 = ar.intern_ck(Node::Add(b, ka));
+        let a2 = ar.intern_ck(Node::Add(b, kb));
         assert!(!disjoint(&ar, a1, 8, a2, 8));
         assert!(!disjoint(&ar, a2, 8, a1, 8));
         // [b - 8, +8) and [b, +8) are disjoint; [b - 4, +8) and [b, +8) are not.
         let k8 = ar.imm(8);
         let k4 = ar.imm(4);
-        let m8 = ar.intern(Node::Sub(b, k8));
-        let m4 = ar.intern(Node::Sub(b, k4));
+        let m8 = ar.intern_ck(Node::Sub(b, k8));
+        let m4 = ar.intern_ck(Node::Sub(b, k4));
         let z = ar.imm(0);
-        let b0 = ar.intern(Node::Add(b, z));
+        let b0 = ar.intern_ck(Node::Add(b, z));
         assert!(disjoint(&ar, m8, 8, b0, 8));
         assert!(!disjoint(&ar, m4, 8, b0, 8));
         // Sub of i64::MIN wraps to the same address as Add of it.
         let kmin = ar.imm(i64::MIN as u64);
-        let s = ar.intern(Node::Sub(b, kmin));
-        let t = ar.intern(Node::Add(b, kmin));
+        let s = ar.intern_ck(Node::Sub(b, kmin));
+        let t = ar.intern_ck(Node::Add(b, kmin));
         assert!(!disjoint(&ar, s, 8, t, 8));
     }
 
@@ -1420,13 +1615,13 @@ mod tests {
     #[test]
     fn memory_versioned_and_aliasing_rejects() {
         let mut ar = Arena::new();
-        let sp = ar.intern(Node::SpEntry);
-        let ctx = ar.intern(Node::Ctx);
+        let sp = ar.intern_ck(Node::SpEntry);
+        let ctx = ar.intern_ck(Node::Ctx);
         let k8 = ar.imm(8);
         let k16 = ar.imm(16);
-        let s8 = ar.intern(Node::Add(sp, k8));
-        let s16 = ar.intern(Node::Add(sp, k16));
-        let c8 = ar.intern(Node::Add(ctx, k8));
+        let s8 = ar.intern_ck(Node::Add(sp, k8));
+        let s16 = ar.intern_ck(Node::Add(sp, k16));
+        let c8 = ar.intern_ck(Node::Add(ctx, k8));
         let x = ar.val(1);
         let y = ar.val(2);
         let mut st = MState::new();
@@ -1438,19 +1633,19 @@ mod tests {
         // with no write at another base, a ctx read is the entry memory's.
         let mut st3 = MState::new();
         st3.mem.push((c8, 8, x));
-        let c16 = ar.intern(Node::Add(ctx, k16));
+        let c16 = ar.intern_ck(Node::Add(ctx, k16));
         let l = mem_read(&mut ar, &st3, c16, 8);
         assert_eq!(ar.get(l), Node::Load(c16, 0));
         // an unknown base may alias the frame: reject.
         let h = ar.val(3);
-        let h8 = ar.intern(Node::Add(h, k8));
+        let h8 = ar.intern_ck(Node::Add(h, k8));
         st.mem.push((h8, 8, x));
         assert_eq!(mem_read(&mut ar, &st, s8, 8), NONE);
         // overlapping width at the same base: reject.
         let mut st2 = MState::new();
         st2.mem.push((s8, 8, x));
         let k12 = ar.imm(12);
-        let s12 = ar.intern(Node::Add(sp, k12));
+        let s12 = ar.intern_ck(Node::Add(sp, k12));
         assert_eq!(mem_read(&mut ar, &st2, s12, 8), NONE);
     }
 
@@ -1465,39 +1660,39 @@ mod tests {
             ends: alloc::vec![(1, SegEnd::Unreachable)],
         };
         let mut ar = Arena::new();
-        let sp = ar.intern(Node::SpEntry);
+        let sp = ar.intern_ck(Node::SpEntry);
         let k = ar.imm(8);
-        let a = ar.intern(Node::Add(sp, k));
-        let rd = ar.intern(in_mem(a, 8));
-        let r1 = ar.intern(in_reg(1));
-        let sum = ar.intern(Node::Add(rd, r1));
+        let a = ar.intern_ck(Node::Add(sp, k));
+        let rd = ar.intern_ck(in_mem(a, 8));
+        let r1 = ar.intern_ck(in_reg(1));
+        let sum = ar.intern_ck(Node::Add(rd, r1));
         assert!(check_segment(&ar, &seg(sum)));
         // A src value constant is not a machine word.
-        let atom = ar.intern(Node::AtomC(3));
+        let atom = ar.intern_ck(Node::AtomC(3));
         assert!(!check_segment(&ar, &seg(atom)));
         let v = ar.val(0);
         assert!(!check_segment(&ar, &seg(v)));
         // A value-side operation, a raw `Load`, a checker-only `Opaque`, a bad shift code.
-        let op = ar.intern(Node::Op(crate::ssa_sym::ssa::OP_ADD_TERM, r1, r1));
+        let op = ar.intern_ck(Node::Op(crate::ssa_sym::ssa::OP_ADD_TERM, r1, r1));
         assert!(!check_segment(&ar, &seg(op)));
-        let ld = ar.intern(Node::Load(a, 0));
+        let ld = ar.intern_ck(Node::Load(a, 0));
         assert!(!check_segment(&ar, &seg(ld)));
-        let fc = ar.intern(Node::Opaque(OPQ_FLAGS_COND, r1, r1));
+        let fc = ar.intern_ck(Node::Opaque(OPQ_FLAGS_COND, r1, r1));
         assert!(!check_segment(&ar, &seg(fc)));
-        let sh = ar.intern(Node::Shift(7, r1, 3));
+        let sh = ar.intern_ck(Node::Shift(7, r1, 3));
         assert!(!check_segment(&ar, &seg(sh)));
         // Memory reads of width 1, 2, 4, 8 only.
-        let rd3 = ar.intern(in_mem(a, 3));
+        let rd3 = ar.intern_ck(in_mem(a, 3));
         assert!(!check_segment(&ar, &seg(rd3)));
-        let rd4 = ar.intern(in_mem(a, 4));
+        let rd4 = ar.intern_ck(in_mem(a, 4));
         assert!(check_segment(&ar, &seg(rd4)));
         // The flags leaf: as both operands of a `SetCC` only.
-        let fl = ar.intern(in_flags());
-        let br = ar.intern(Node::SetCC(0, fl, fl));
+        let fl = ar.intern_ck(in_flags());
+        let br = ar.intern_ck(Node::SetCC(0, fl, fl));
         assert!(check_segment(&ar, &seg(br)));
-        let half = ar.intern(Node::SetCC(0, fl, r1));
+        let half = ar.intern_ck(Node::SetCC(0, fl, r1));
         assert!(!check_segment(&ar, &seg(half)));
-        let addf = ar.intern(Node::Add(fl, r1));
+        let addf = ar.intern_ck(Node::Add(fl, r1));
         assert!(!check_segment(&ar, &seg(addf)));
         // Nested under an end too.
         let mut s2 = seg(sum);
@@ -1519,12 +1714,12 @@ mod tests {
             ends: alloc::vec![(1, SegEnd::Unreachable)],
         };
         let mut ar = Arena::new();
-        let r0 = ar.intern(in_reg(0));
-        let r1 = ar.intern(in_reg(1));
+        let r0 = ar.intern_ck(in_reg(0));
+        let r1 = ar.intern_ck(in_reg(1));
         assert!(check_segment(&ar, &seg(NONE)));
-        let d = ar.intern(Node::Sub(r0, r1));
+        let d = ar.intern_ck(Node::Sub(r0, r1));
         assert!(check_segment(&ar, &seg(d)));
-        let s = ar.intern(Node::Add(r0, r1));
+        let s = ar.intern_ck(Node::Add(r0, r1));
         assert!(check_segment(&ar, &seg(s)));
         let fresh = ar.fresh();
         assert!(!check_segment(&ar, &seg(fresh)));
@@ -1551,13 +1746,13 @@ mod tests {
         assert!(apply_gc(&mut ar, &mut st, &[], &[], 16));
         let h = reg_get(&mut ar, &mut st, 13);
         assert_eq!(st.heap0, h);
-        let sp = ar.intern(Node::SpEntry);
+        let sp = ar.intern_ck(Node::SpEntry);
         let km8 = ar.imm((-8i64) as u64);
-        let slot = ar.intern(Node::Add(sp, km8));
+        let slot = ar.intern_ck(Node::Add(sp, km8));
         let k8 = ar.imm(8);
-        let inside = ar.intern(Node::Add(h, k8));
+        let inside = ar.intern_ck(Node::Add(h, k8));
         let k16 = ar.imm(16);
-        let past = ar.intern(Node::Add(h, k16));
+        let past = ar.intern_ck(Node::Add(h, k16));
         assert_eq!(region_of(&ar, &st, inside, 8), RG_HEAP);
         assert!(disjoint_in(&ar, &st, inside, 8, slot, 8));
         // Base `heap0` but `k + width > room`: not in the region, the read is an alias.
@@ -1582,8 +1777,8 @@ mod tests {
         let t = ar.val(2);
         let two = ar.imm(crate::abi::TAG_PRIMARY_BOXED);
         for and in [Node::And(t, m3), Node::And(m3, t)] {
-            let a = ar.intern(and);
-            let eq = ar.intern(Node::SetCC(crate::ssa_sym::sym::cond_code(crate::mach::Cond::Eq), a, two));
+            let a = ar.intern_ck(and);
+            let eq = ar.intern_ck(Node::SetCC(crate::ssa_sym::sym::cond_code(crate::mach::Cond::Eq), a, two));
             st.tags = Vec::new();
             branch_facts(&mut ar, &mut st, eq, true);
             assert_eq!(st.tags, alloc::vec![(t, crate::abi::TAG_PRIMARY_BOXED)]);
@@ -1593,15 +1788,15 @@ mod tests {
     #[test]
     fn regions_separate_stack_ctx_and_term_objects() {
         let mut ar = Arena::new();
-        let sp = ar.intern(Node::SpEntry);
+        let sp = ar.intern_ck(Node::SpEntry);
         let km16 = ar.imm((-16i64) as u64);
-        let s_16 = ar.intern(Node::Add(sp, km16));
+        let s_16 = ar.intern_ck(Node::Add(sp, km16));
         let x = ar.val(1);
         let t = ar.val(2);
         let k6 = ar.imm(6);
-        let field0 = ar.intern(Node::Add(t, k6));
+        let field0 = ar.intern_ck(Node::Add(t, k6));
         let k8 = ar.imm(8);
-        let off8 = ar.intern(Node::Add(t, k8));
+        let off8 = ar.intern_ck(Node::Add(t, k8));
         let mut st = MState::new();
         st.stack_lo = 64;
         st.stack_hi = 16;
@@ -1621,18 +1816,18 @@ mod tests {
         assert_eq!(mem_read(&mut ar, &st0, field0, 8), NONE);
         // Outside the declared stack bounds: may alias.
         let km128 = ar.imm((-128i64) as u64);
-        let s_128 = ar.intern(Node::Add(sp, km128));
+        let s_128 = ar.intern_ck(Node::Add(sp, km128));
         let mut st2 = st.clone();
         st2.mem = Vec::new();
         st2.mem.push((s_128, 8, x));
         assert_eq!(mem_read(&mut ar, &st2, field0, 8), NONE);
         // A process-context word: a `CtxReal` field is apart from a term's object; `pid` is not
         // one of them.
-        let ctx = ar.intern(Node::Ctx);
+        let ctx = ar.intern_ck(Node::Ctx);
         let kx = ar.imm(crate::abi::CTX_OFF_X_REGS as u64);
-        let x0 = ar.intern(Node::Add(ctx, kx));
+        let x0 = ar.intern_ck(Node::Add(ctx, kx));
         let kp = ar.imm(crate::abi::CTX_OFF_PID as u64);
-        let pid = ar.intern(Node::Add(ctx, kp));
+        let pid = ar.intern_ck(Node::Add(ctx, kp));
         let mut st3 = st.clone();
         st3.mem = alloc::vec![(x0, 8, x)];
         let l3 = mem_read(&mut ar, &st3, field0, 8);
@@ -1643,7 +1838,7 @@ mod tests {
         // Past the established object size, or a term whose tag the path did not show: may
         // alias.
         let k14 = ar.imm(14);
-        let field1 = ar.intern(Node::Add(t, k14));
+        let field1 = ar.intern_ck(Node::Add(t, k14));
         assert_eq!(mem_read(&mut ar, &st, field1, 8), NONE);
         let mut st5 = st.clone();
         st5.tags = Vec::new();
@@ -1651,7 +1846,7 @@ mod tests {
         // A fresh node: a term only as a barrier result, a cons cell only with its list tag.
         let r = ar.fresh();
         let km1 = ar.imm(u64::MAX);
-        let head = ar.intern(Node::Add(r, km1));
+        let head = ar.intern_ck(Node::Add(r, km1));
         st.tags.push((r, crate::abi::TAG_PRIMARY_LIST));
         assert_eq!(mem_read(&mut ar, &st, head, 8), NONE);
         st.terms.push(r);
@@ -1662,16 +1857,130 @@ mod tests {
         let k3 = ar.imm(3);
         let tg = ar.alu(crate::mach::AluOp::And, t, k3);
         let two = ar.imm(2);
-        let ne = ar.intern(Node::SetCC(crate::ssa_sym::sym::cond_code(crate::mach::Cond::Ne), tg, two));
+        let ne = ar.intern_ck(Node::SetCC(crate::ssa_sym::sym::cond_code(crate::mach::Cond::Ne), tg, two));
         branch_facts(&mut ar, &mut st6, ne, false);
         assert_eq!(st6.tags, alloc::vec![(t, crate::abi::TAG_PRIMARY_BOXED)]);
         let km2 = ar.imm((-2i64) as u64);
-        let ha = ar.intern(Node::Add(t, km2));
-        let hl = ar.intern(Node::Load(ha, 0));
+        let ha = ar.intern_ck(Node::Add(t, km2));
+        let hl = ar.intern_ck(Node::Load(ha, 0));
         let hdr = ar.imm(crate::abi::make_header(crate::abi::HDR_TUPLE, 2));
-        let eq = ar.intern(Node::SetCC(crate::ssa_sym::sym::cond_code(crate::mach::Cond::Eq), hl, hdr));
+        let eq = ar.intern_ck(Node::SetCC(crate::ssa_sym::sym::cond_code(crate::mach::Cond::Eq), hl, hdr));
         branch_facts(&mut ar, &mut st6, eq, true);
         assert_eq!(st6.sizes, alloc::vec![(t, 3)]);
+    }
+
+    /// A collection keeps the tag / term / size facts of root values and GC-stable words only: a fact
+    /// about a value no register or carried word holds any more is dropped (`apply_gc`).
+    #[test]
+    fn gc_drops_facts_of_dead_nodes() {
+        let mut ar = Arena::new();
+        let live = ar.val(1);
+        let dead = ar.val(2);
+        let mut st = MState::new();
+        reg_set(&mut st, 3, live);
+        st.tags.push((live, crate::abi::TAG_PRIMARY_BOXED));
+        st.tags.push((dead, crate::abi::TAG_PRIMARY_LIST));
+        st.terms.push(live);
+        st.terms.push(dead);
+        st.sizes.push((live, 3));
+        st.sizes.push((dead, 2));
+        assert!(apply_gc(&mut ar, &mut st, &[Loc::Reg(3)], &[], 0));
+        assert_eq!(st.tags, alloc::vec![(live, crate::abi::TAG_PRIMARY_BOXED)]);
+        assert_eq!(st.terms, alloc::vec![live]);
+        assert_eq!(st.sizes, alloc::vec![(live, 3)]);
+    }
+
+    /// The same at a collecting barrier (`barrier_gc`): the root value keeps its tag, a value
+    /// only a clobbered register held loses it.
+    #[test]
+    fn barrier_gc_drops_facts_of_dead_nodes() {
+        let mut ar = Arena::new();
+        let live = ar.val(1);
+        let dead = ar.val(2);
+        let mut st = MState::new();
+        reg_set(&mut st, 3, live);
+        reg_set(&mut st, 4, dead);
+        st.tags.push((live, crate::abi::TAG_PRIMARY_BOXED));
+        st.tags.push((dead, crate::abi::TAG_PRIMARY_BOXED));
+        st.sizes.push((live, 3));
+        st.sizes.push((dead, 3));
+        let carry = barrier_gc(&mut ar, &mut st, &[Loc::Reg(3)], &[]).expect("barrier_gc");
+        assert!(carry.is_empty());
+        assert_eq!(st.tags, alloc::vec![(live, crate::abi::TAG_PRIMARY_BOXED)]);
+        assert_eq!(st.sizes, alloc::vec![(live, 3)]);
+    }
+
+    /// A collecting barrier carries a frame-slot root that holds a value node or a GC-stable word
+    /// into its new epoch (BARRIER-ROOT-CARRY); a slot that is not a root, or a root holding a
+    /// current-epoch load, is dropped with the epoch.
+    #[test]
+    fn barrier_carries_frame_slot_roots() {
+        let mut ar = Arena::new();
+        let sp = ar.intern_ck(Node::SpEntry);
+        let k8 = ar.imm((-8i64) as u64);
+        let k16 = ar.imm((-16i64) as u64);
+        let k24 = ar.imm((-24i64) as u64);
+        let root = ar.add(sp, k8, false);
+        let other = ar.add(sp, k16, false);
+        let loaded = ar.add(sp, k24, false);
+        let v = ar.val(5);
+        let w = ar.val(6);
+        let r0 = ar.intern_ck(in_reg(0));
+        let s = Segment {
+            steps: alloc::vec![
+                step(
+                    StepKind::Barrier {
+                        op: 7,
+                        imm: alloc::vec![1],
+                        args: alloc::vec![r0],
+                        roots: alloc::vec![
+                            Loc::Mem { addr: root, width: 8 },
+                            Loc::Mem { addr: loaded, width: 8 },
+                        ],
+                    },
+                    alloc::vec![Write { loc: Loc::Reg(0), val: 0 }],
+                    1,
+                ),
+                step(StepKind::End, alloc::vec![], NONE),
+            ],
+            ends: alloc::vec![(1, SegEnd::Return { vals: alloc::vec![r0] })],
+        };
+        let mut st = MState::new();
+        reg_set(&mut st, 0, v);
+        st.mem.push((root, 8, v));
+        st.mem.push((other, 8, w));
+        // `loaded` holds nothing written this epoch: its node is the epoch's `Load`.
+        let mut cur = Cursor { step: 0, choice: 0 };
+        let _ = next_event(&mut ar, &s, &mut st, &[], &mut cur);
+        let res = ar.fresh();
+        assert!(finish_barrier(&mut ar, &s, &mut st, 0, &[res], &mut cur));
+        assert_eq!(st.epoch, 1);
+        assert_eq!(st.mem, alloc::vec![(root, 8, v)]);
+        assert_eq!(mem_read(&mut ar, &st, root, 8), v);
+        let fresh_other = ar.intern_ck(Node::Load(other, 1));
+        assert_eq!(mem_read(&mut ar, &st, other, 8), fresh_other);
+        // A root whose address cannot be resolved is refused.
+        let bad = Segment {
+            steps: alloc::vec![
+                step(
+                    StepKind::Barrier {
+                        op: 7,
+                        imm: alloc::vec![1],
+                        args: alloc::vec![r0],
+                        roots: alloc::vec![Loc::Mem { addr: NONE, width: 8 }],
+                    },
+                    alloc::vec![Write { loc: Loc::Reg(0), val: 0 }],
+                    1,
+                ),
+                step(StepKind::End, alloc::vec![], NONE),
+            ],
+            ends: alloc::vec![(1, SegEnd::Return { vals: alloc::vec![r0] })],
+        };
+        let mut st2 = MState::new();
+        reg_set(&mut st2, 0, v);
+        let mut cur2 = Cursor { step: 0, choice: 0 };
+        let _ = next_event(&mut ar, &bad, &mut st2, &[], &mut cur2);
+        assert!(!finish_barrier(&mut ar, &bad, &mut st2, 0, &[res], &mut cur2));
     }
 
     /// A kept location's node must not depend on the heap the GC moves: an interior pointer
@@ -1682,18 +1991,27 @@ mod tests {
         let mut ar = Arena::new();
         let v = ar.val(5);
         let k8 = ar.imm(8);
-        let interior = ar.intern(Node::Add(v, k8));
-        let sp = ar.intern(Node::SpEntry);
-        let slot = ar.intern(Node::Add(sp, k8));
-        let old = ar.intern(Node::Load(slot, 0));
-        let cur = ar.intern(Node::Load(slot, 1));
-        let opq = ar.intern(Node::Opaque(1, sp, NONE));
+        let interior = ar.intern_ck(Node::Add(v, k8));
+        let sp = ar.intern_ck(Node::SpEntry);
+        let slot = ar.intern_ck(Node::Add(sp, k8));
+        let old = ar.intern_ck(Node::Load(slot, 0));
+        let cur = ar.intern_ck(Node::Load(slot, 1));
+        let opq = ar.intern_ck(Node::Opaque(1, sp, NONE));
         assert!(!gc_stable(&ar, v, 1));
         assert!(!gc_stable(&ar, interior, 1));
         assert!(gc_stable(&ar, slot, 1));
         assert!(gc_stable(&ar, old, 1));
         assert!(!gc_stable(&ar, cur, 1));
         assert!(!gc_stable(&ar, opq, 1));
+        // An earlier-epoch load through an address that depends on a value is not stable.
+        let field = ar.intern_ck(Node::Load(interior, 0));
+        assert!(!gc_stable(&ar, field, 1));
+        let km2 = ar.imm((-2i64) as u64);
+        let hdr_addr = ar.intern_ck(Node::Add(v, km2));
+        let hdr = ar.intern_ck(Node::Load(hdr_addr, 0));
+        assert!(!gc_stable(&ar, hdr, 1));
+        let frame_word = ar.intern_ck(Node::Load(slot, 0));
+        assert!(gc_stable(&ar, frame_word, 1));
         // A kept register holding an interior pointer fails the GC step.
         let mut st = MState::new();
         reg_set(&mut st, 3, interior);
@@ -1710,7 +2028,7 @@ mod tests {
     fn gc_keeps_value_roots_only() {
         let mut ar = Arena::new();
         let v = ar.val(5);
-        let w = ar.intern(Node::Load(v, 0));
+        let w = ar.intern_ck(Node::Load(v, 0));
         let mut st = MState::new();
         reg_set(&mut st, 0, v);
         reg_set(&mut st, 1, w);
@@ -1722,13 +2040,46 @@ mod tests {
         assert_eq!(st.epoch, 1);
     }
 
+    /// A collecting barrier (a direct call): a callee-saved register holding an interior pointer
+    /// into a value is not kept (the collection may move the value); a root holding the value
+    /// itself is kept, and so is a frame address (GC-stable).
+    #[test]
+    fn interior_pointer_in_csr_across_direct_call_is_refreshed() {
+        let mut ar = Arena::new();
+        let v = ar.val(1);
+        let k8 = ar.imm(8);
+        let interior = ar.intern_ck(Node::Add(v, k8));
+        let sp = ar.intern_ck(Node::SpEntry);
+        let slot = ar.intern_ck(Node::Add(sp, k8));
+        let s = Segment {
+            steps: alloc::vec![
+                step(StepKind::Barrier { op: 1, imm: alloc::vec![0], args: Vec::new(), roots: alloc::vec![Loc::Reg(13)] }, alloc::vec![Write { loc: Loc::Reg(0), val: 0 }], 1),
+                step(StepKind::End, alloc::vec![], NONE),
+            ],
+            ends: alloc::vec![],
+        };
+        let mut st = MState::new();
+        reg_set(&mut st, 12, interior);
+        reg_set(&mut st, 13, v);
+        reg_set(&mut st, 14, slot);
+        reg_set(&mut st, 15, v);
+        let mut cur = Cursor { step: 0, choice: 0 };
+        let res = ar.fresh();
+        assert!(finish_barrier(&mut ar, &s, &mut st, 0, &[res], &mut cur));
+        assert_ne!(reg_get(&mut ar, &mut st, 12), interior);
+        assert_eq!(reg_get(&mut ar, &mut st, 13), v);
+        assert_eq!(reg_get(&mut ar, &mut st, 14), slot);
+        // A value in a register that is not a root is not kept either.
+        assert_ne!(reg_get(&mut ar, &mut st, 15), v);
+    }
+
     #[test]
     fn barrier_rebinds_results_and_opens_epoch() {
         let mut ar = Arena::new();
-        let r0 = ar.intern(in_reg(0));
+        let r0 = ar.intern_ck(in_reg(0));
         let s = Segment {
             steps: alloc::vec![
-                step(StepKind::Barrier { op: 7, imm: alloc::vec![1], args: alloc::vec![r0] }, alloc::vec![Write { loc: Loc::Reg(0), val: 0 }, Write { loc: Loc::Reg(3), val: NONE }], 1),
+                step(StepKind::Barrier { op: 7, imm: alloc::vec![1], args: alloc::vec![r0], roots: Vec::new() }, alloc::vec![Write { loc: Loc::Reg(0), val: 0 }, Write { loc: Loc::Reg(3), val: NONE }], 1),
                 step(StepKind::End, alloc::vec![], NONE),
             ],
             ends: alloc::vec![(1, SegEnd::Return { vals: alloc::vec![r0] })],
@@ -1758,7 +2109,7 @@ pub use path_check::{barrier_key, bif_first, check_mach, check_mach_listed, inst
 mod path_check {
     use super::*;
     use crate::certcheck::{CC_DECIDE, CC_END, CC_ENTRY, CC_FORMAT, CC_RANK, CC_STRUCTURE, CC_SYNC, CC_UNDEF, CC_COVER, CC_UNLISTED, CC_WORK};
-    use crate::certcheck_word::{is_small, no_ovf, says_eq, wexpand, Lits, W_EXACT_EQ_IMM, W_HDR_ARITY, W_I64_CMP, W_TERM_CMP, W_TERM_ORDER, W_TYPE_SET};
+    use crate::certcheck_word::{is_small, no_ovf, says_eq, type_shape, value_leaves_kept, wexpand, Lits, W_EXACT_EQ_IMM, W_HDR_ARITY, W_I64_CMP, W_TERM_CMP, W_TERM_ORDER, W_TYPE_SET};
     use crate::certfmt::{Cert, ContractExt, Decision, LocMeaning, MachLoc, WordPremise, MAX_WORK_FACTOR};
     use crate::mach::Cond;
     use crate::opt_verify::cut::{failure_row, find_cut, CutCert, PathEnd, ValExpr};
@@ -1938,13 +2289,15 @@ mod path_check {
         }
     }
 
-    /// A tgt barrier recorded by the walk: (step, op, imm, args, shared results).
+    /// A tgt barrier recorded by the walk: (step, op, imm, args, shared results), and the epoch
+    /// it ran in (its argument words are words of that epoch's memory).
     struct Bar {
         step: u32,
         op: u32,
         imm: Vec<u64>,
         args: Vec<u32>,
         results: Vec<u32>,
+        epoch: u32,
     }
 
     /// Per path: the src environment (value → node), which values the start contract makes
@@ -1976,12 +2329,12 @@ mod path_check {
         match l {
             MachLoc::Reg(_) => None,
             MachLoc::Slot(off) => {
-                let sp = ar.intern(Node::SpEntry);
+                let sp = ar.intern_ck(Node::SpEntry);
                 let k = ar.imm(*off as i64 as u64);
                 Some((ar.add(sp, k, false), 8))
             }
             MachLoc::CtxWord(off) => {
-                let c = ar.intern(Node::Ctx);
+                let c = ar.intern_ck(Node::Ctx);
                 let k = ar.imm(*off as u64);
                 Some((ar.add(c, k, false), 8))
             }
@@ -2035,7 +2388,7 @@ mod path_check {
     fn meaning_node(ar: &mut Arena, f: &SsaFunction, mng: &LocMeaning) -> u32 {
         match mng {
             LocMeaning::Val { e, .. } => val_expr(ar, f, e),
-            LocMeaning::EntryWord { reg } => ar.intern(Node::Csr(*reg as u8)),
+            LocMeaning::EntryWord { reg } => ar.intern_ck(Node::Csr(*reg as u8)),
         }
     }
 
@@ -2145,10 +2498,19 @@ mod path_check {
         {
             return CC_FORMAT;
         }
+        if c.inv.len() != n {
+            return CC_FORMAT;
+        }
         let mut i = 0;
         let mut code = VALID;
         while i < n && code == VALID {
             if (c.cuts[i].1 as usize) >= f.blocks.len() || (i > 0 && c.cuts[i - 1].0 >= c.cuts[i].0) {
+                code = CC_FORMAT;
+            } else if !c.inv[i].facts.is_empty() {
+                // A cut's value facts come from the (untrusted) certificate and nothing here
+                // checks them against the verified `facts::check` result (Route A's `facts_ok`),
+                // nor at the paths that end at the cut; `start_facts` would read them as path
+                // literals. Refused until they are checked (fail-closed; no producer emits them).
                 code = CC_FORMAT;
             } else if !check_segment(ar, &segs[i]) {
                 code = CC_STRUCTURE;
@@ -2592,7 +2954,7 @@ mod path_check {
         let x = ar.val(u);
         let fif = ar.imm(15);
         let t = ar.alu(crate::mach::AluOp::And, x, fif);
-        let l = ar.intern(Node::SetCC(cond_code(Cond::Eq), t, fif));
+        let l = ar.intern_ck(Node::SetCC(cond_code(Cond::Eq), t, fif));
         lits.push(l, true);
     }
 
@@ -2736,15 +3098,128 @@ mod path_check {
                     }
                     r += 1;
                 }
+                let epoch = st.epoch;
                 if finish_barrier(ar, seg, st, step, &res, cur) {
-                    ps.bars.push(Bar { step, op, imm, args, results: res });
+                    if barrier_collects(op) {
+                        filter_lits(ar, &mut ps.lits, st.epoch);
+                    }
+                    ps.bars.push(Bar { step, op, imm, args, results: res, epoch });
                     (VALID, None)
                 } else {
                     (CC_SYNC, None)
                 }
             }
-            Ev::Gc { .. } => (VALID, None),
+            Ev::Gc { .. } => {
+                filter_lits(ar, &mut ps.lits, st.epoch);
+                (VALID, None)
+            }
             Ev::End { end: e, .. } => (VALID, Some(e)),
+        }
+    }
+
+    /// At an epoch boundary (a `Gc` step, a barrier that may collect; `epoch` the new one): the
+    /// literals recorded so far are kept only if the collection cannot change what they say
+    /// (NODE-ID 4): the literal's node is GC-stable (`gc_stable`: words built from stable
+    /// leaves, a load of an earlier epoch included), or it compares a masked word with an
+    /// immediate where both the mask and the constant keep the primary tag's two low bits set
+    /// (`relocation_invariant_tag_test`). Every other literal is dropped (fail-closed).
+    fn filter_lits(ar: &Arena, lits: &mut Lits, epoch: u32) {
+        let mut kept: Vec<(u32, bool)> = Vec::new();
+        let mut i = 0;
+        while i < lits.v.len() {
+            let n = lits.v[i].0;
+            if gc_stable(ar, n, epoch) || relocation_invariant_tag_test(ar, n, lits.v[i].1) {
+                kept.push(lits.v[i]);
+            }
+            i += 1;
+        }
+        lits.v = kept;
+    }
+
+    /// `SetCC(c, And(w, Imm mask), Imm k)` asserting equality (`Eq` true or `Ne` false, `asserts_equal`) (either operand order of the
+    /// comparison and of the `And`) with `mask & 3 == 3` and `k & 3 == 3`: a test of an immediate primary tag (and
+    /// bits above it), which a collection never changes (it moves boxed objects, not immediates).
+    fn relocation_invariant_tag_test(ar: &Arena, n: u32, polarity: bool) -> bool {
+        if n == NONE || (n as usize) >= ar.nodes.len() {
+            return false;
+        }
+        match ar.get(n) {
+            Node::SetCC(c, a, b) => asserts_equal(c, polarity) && (masked_vs_imm(ar, a, b) || masked_vs_imm(ar, b, a)),
+            _ => false,
+        }
+    }
+
+    /// Does the literal `SetCC(c, ..)` with `polarity` assert that the masked word *equals* the
+    /// constant (`Eq` true, `Ne` false)? Only that direction survives a collection: "not equal"
+    /// may hold of a non-root pointer that the collection kills (V2), so it is dropped unless
+    /// the whole literal is GC-stable.
+    fn asserts_equal(c: u8, polarity: bool) -> bool {
+        (c == cond_code(Cond::Eq) && polarity) || (c == cond_code(Cond::Ne) && !polarity)
+    }
+
+    /// `m` is `And(w, Imm mask)` (or `And(Imm mask, w)`) and `k` is `Imm c`, with both low tag
+    /// bits set in `mask` and `c`, and `w` the word of values only (`value_and_tree`): then the
+    /// test holds only if every value operand of `w` is an immediate term, which no collection
+    /// moves. Pointer arithmetic (`Add(Val x, 1)`) is not such a word.
+    fn masked_vs_imm(ar: &Arena, m: u32, k: u32) -> bool {
+        if m == NONE || k == NONE || (m as usize) >= ar.nodes.len() || (k as usize) >= ar.nodes.len() {
+            return false;
+        }
+        let c = match ar.get(k) {
+            Node::Imm(c) => c,
+            _ => return false,
+        };
+        match ar.get(m) {
+            Node::And(x, y) => masked_operand_ok(ar, x, y, c) || masked_operand_ok(ar, y, x, c),
+            _ => false,
+        }
+    }
+
+    /// `mask_node` is `Imm mask` with `mask & 3 == 3`, `c & 3 == 3`, and `w` a value-word tree.
+    fn masked_operand_ok(ar: &Arena, mask_node: u32, w: u32, c: u64) -> bool {
+        if mask_node == NONE || (mask_node as usize) >= ar.nodes.len() {
+            return false;
+        }
+        match ar.get(mask_node) {
+            Node::Imm(mask) => (mask & 3 == 3) && (c & 3 == 3) && value_and_tree(ar, w),
+            _ => false,
+        }
+    }
+
+    /// Is `w` a value node, or an `And` tree whose leaves are value nodes (iterative, at most
+    /// `GC_STABLE_MAX` nodes)? Its low two bits are `11` only if every value leaf's are, i.e.
+    /// every leaf is an immediate term (or an unboxed raw word, which is never relocated).
+    fn value_and_tree(ar: &Arena, w: u32) -> bool {
+        let mut work: Vec<u32> = Vec::new();
+        work.push(w);
+        let mut ok = true;
+        let mut i = 0;
+        while i < work.len() && ok {
+            if work.len() > GC_STABLE_MAX {
+                ok = false;
+            } else {
+                ok = value_and_node(ar, work[i], &mut work);
+            }
+            i += 1;
+        }
+        ok
+    }
+
+    /// One node of `value_and_tree`: a value node, or an `And` whose operands are appended.
+    fn value_and_node(ar: &Arena, n: u32, work: &mut Vec<u32>) -> bool {
+        if n == NONE || (n as usize) >= ar.nodes.len() {
+            return false;
+        }
+        if is_value_node(ar, n) {
+            return true;
+        }
+        match ar.get(n) {
+            Node::And(a, b) => {
+                work.push(a);
+                work.push(b);
+                true
+            }
+            _ => false,
         }
     }
 
@@ -2797,7 +3272,7 @@ mod path_check {
                     wexpand(ar, &ps.lits, v, epoch, work)
                 }
             }
-            LocMeaning::EntryWord { reg } => ar.intern(Node::Csr(*reg as u8)),
+            LocMeaning::EntryWord { reg } => ar.intern_ck(Node::Csr(*reg as u8)),
         }
     }
 
@@ -2855,14 +3330,6 @@ mod path_check {
         }
     }
 
-    /// The tgt literal recorded at segment step `step`.
-    fn lit_of(ps: &P, step: u32) -> Option<(u32, bool)> {
-        match lit_ep_of(ps, step) {
-            Some((n, pol, _)) => Some((n, pol)),
-            None => None,
-        }
-    }
-
     /// The tgt literal recorded at segment step `step`, with the epoch it was taken in.
     fn lit_ep_of(ps: &P, step: u32) -> Option<(u32, bool, u32)> {
         let mut out = None;
@@ -2876,16 +3343,18 @@ mod path_check {
         out
     }
 
-    /// The premises a `FromTgtWord` names, as a literal set (each must exist on the path).
-    fn premises(ps: &P, px: &crate::certfmt::PathExt, first: u32, count: u32) -> Option<Lits> {
+    /// The premises a `FromTgtWord` names, as a literal set (each must exist on the path, taken
+    /// in the decision's epoch `ep`: a literal of an earlier epoch may be about words a
+    /// collection has since moved, NODE-ID 4).
+    fn premises(ps: &P, px: &crate::certfmt::PathExt, first: u32, count: u32, ep: u32) -> Option<Lits> {
         let mut l = Lits::new();
         let mut ok = (first as usize).saturating_add(count as usize) <= px.word_premises.len();
         let mut i = 0;
         while ok && i < count {
             match px.word_premises[(first + i) as usize] {
-                WordPremise::TgtLit { step, polarity } => match lit_of(ps, step) {
-                    Some((n, pol)) => {
-                        if pol == polarity {
+                WordPremise::TgtLit { step, polarity } => match lit_ep_of(ps, step) {
+                    Some((n, pol, lep)) => {
+                        if pol == polarity && lep == ep {
                             l.push(n, pol);
                         } else {
                             ok = false;
@@ -2918,13 +3387,67 @@ mod path_check {
                     Some(x) => x,
                     None => return false,
                 };
-                let pre = match premises(ps, px, first, count) {
+                let pre = match premises(ps, px, first, count, ep) {
                     Some(l) => l,
                     None => return false,
                 };
                 word_rule(ar, ps, &pre, rule, cond, holds, lit, pol, ep, work)
             }
+            Decision::Derive { step, first, count } => derive_decision(ar, ps, px, step, first, count, cond, holds, work),
             _ => false,
+        }
+    }
+
+    /// `Decision::Derive` (RULES.md "DERIVE"): the derivation `px.derive_steps[first ..
+    /// first + count]` replayed over Γ of the epoch `ep` of the target literal at `step`
+    /// (`lit_ep_of`, as rule 9's premises): word layer = the path's literals of `ep`; value
+    /// layer = none yet (sources 3 and 4 are wired with the fork, 12-16); `unborn` = the result
+    /// nodes of the paired barriers that ran in `ep` or later (born after `ep`).
+    #[allow(clippy::too_many_arguments)]
+    fn derive_decision(ar: &mut Arena, ps: &P, px: &crate::certfmt::PathExt, step: u32, first: u32, count: u32, cond: u32, holds: bool, work: &mut u64) -> bool {
+        use crate::certcheck_derive::{concludes, derive_replay_range, Gamma};
+        let ep = match lit_ep_of(ps, step) {
+            Some(x) => x.2,
+            None => return false,
+        };
+        let end = (first as usize).saturating_add(count as usize);
+        if end > px.derive_steps.len() {
+            return false;
+        }
+        let mut g = Gamma { epoch: ep, lits: Lits::new(), vals: Vec::new(), lit_kinds: Vec::new(), unborn: Vec::new(), goal: cond };
+        let mut i = 0;
+        while i < ps.lit_at.len() {
+            if ps.lit_at[i].3 == ep {
+                g.lits.push(ps.lit_at[i].1, ps.lit_at[i].2);
+            }
+            i += 1;
+        }
+        let mut b = 0;
+        while b < ps.bars.len() {
+            if ps.bars[b].epoch >= ep {
+                unborn_results(ps, ps.bars[b].step, &mut g.unborn);
+            }
+            b += 1;
+        }
+        let st = derive_replay_range(ar, &g, &px.derive_steps, first as usize, end, work);
+        if ar.overflow {
+            return false;
+        }
+        concludes(&st, cond, holds)
+    }
+
+    /// The result nodes of the paired barrier at target step `step` (`ps.bar_res`).
+    fn unborn_results(ps: &P, step: u32, out: &mut Vec<u32>) {
+        let mut i = 0;
+        while i < ps.bar_res.len() {
+            if ps.bar_res[i].0 == step {
+                let mut k = 0;
+                while k < ps.bar_res[i].1.len() {
+                    out.push(ps.bar_res[i].1[k]);
+                    k += 1;
+                }
+            }
+            i += 1;
         }
     }
 
@@ -2961,12 +3484,22 @@ mod path_check {
             && lit_says(ar, lit, pol, cond_code(Cond::Lt), wa, wb, if lt { holds } else { !holds })
     }
 
-    /// `W_EXACT_EQ_IMM`: `=:=` / `=/=` against an immediate constant word is word equality.
+    /// `W_EXACT_EQ_IMM`: `=:=` / `=/=` against an immediate constant word is word equality. The
+    /// constant must carry an immediate primary tag (`c & 3 == 3`): "different words ⇒ not `=:=`"
+    /// fails for a pointer-tagged constant (two boxed terms can be equal at different addresses).
     fn exact_eq_imm_rule(ar: &mut Arena, op: u16, wa: u32, wb: u32, lit: u32, pol: bool, holds: bool) -> bool {
         let eq = op == OP_CMP;
         let ne = op == OP_CMP + 1;
-        let imm = ar.imm_of(wa).is_some() || (wb != NONE && ar.imm_of(wb).is_some());
+        let imm = immediate_imm(ar, wa) || (wb != NONE && immediate_imm(ar, wb));
         (eq || ne) && imm && lit_says(ar, lit, pol, cond_code(Cond::Eq), wa, wb, if eq { holds } else { !holds })
+    }
+
+    /// Is `w` a constant word with an immediate primary tag (`Imm(c)`, `c & 3 == 3`)?
+    fn immediate_imm(ar: &Arena, w: u32) -> bool {
+        match ar.imm_of(w) {
+            Some(c) => c & 3 == 3,
+            None => false,
+        }
     }
 
     /// The inline equality fast paths of a term comparison (`mach::equality_tests`):
@@ -3006,7 +3539,10 @@ mod path_check {
 
     /// `W_TERM_CMP`: src decision `Cmp(OP_CMP + c)(a, b)` (words `wa`, `wb`) by literal `lit`,
     /// the sign test of a resolved term comparison `TermCmp(exact, wa, wb, e)` against 0.
-    pub(super) fn term_cmp_rule(ar: &mut Arena, op: u16, wa: u32, wb: u32, lit: u32, pol: bool, holds: bool) -> bool {
+    /// The comparison node must be of the literal's epoch `ep` (`TermCmp(.., y, n)` with
+    /// `y == ep`): after a collection the operands' words are new addresses while `memAt y` is the
+    /// old memory (NODE-ID 2).
+    pub(super) fn term_cmp_rule(ar: &mut Arena, op: u16, wa: u32, wb: u32, lit: u32, pol: bool, holds: bool, ep: u32) -> bool {
         if op < OP_CMP || op > OP_CMP + 5 || wb == NONE {
             return false;
         }
@@ -3017,7 +3553,7 @@ mod path_check {
             _ => return false,
         };
         let shape = match term_cmp_of(ar.get(t)) {
-            Some((x, a, b, _, _)) => x == exact && a == wa && b == wb,
+            Some((x, a, b, y, _)) => x == exact && a == wa && b == wb && y == ep,
             None => false,
         };
         if !shape || ar.imm_of(z) != Some(0) {
@@ -3037,12 +3573,17 @@ mod path_check {
     /// `lit` with polarity `pol` says `SetCC(c, a, b)` is `holds`: equal node and polarity, or
     /// the negated condition with the opposite polarity.
     fn lit_says(ar: &mut Arena, lit: u32, pol: bool, c: u8, a: u32, b: u32, holds: bool) -> bool {
-        let x = ar.intern(Node::SetCC(c, a, b));
+        // A compare with a missing operand is no literal's (and `SetCC` with a `NONE` operand
+        // is not interned: ARENA-CHILDREN-BELOW).
+        if a == NONE || b == NONE {
+            return false;
+        }
+        let x = ar.intern_ck(Node::SetCC(c, a, b));
         let nc = negate(c);
         if lit == x && pol == holds {
             true
         } else if nc != 255 {
-            let y = ar.intern(Node::SetCC(nc, a, b));
+            let y = ar.intern_ck(Node::SetCC(nc, a, b));
             lit == y && pol != holds
         } else {
             false
@@ -3057,7 +3598,7 @@ mod path_check {
     /// word that survives an epoch boundary still points at the same object (a GC that moves
     /// an object replaces every root holding it with a fresh node at the barrier, so the old
     /// pointer node never again matches a src value's current word).
-    fn header_subtag_of(ar: &mut Arena, lit: u32, w: u32) -> Option<u32> {
+    fn header_subtag_of(ar: &mut Arena, lit: u32, w: u32, ep: u32) -> Option<u32> {
         let p = match ar.get(lit) {
             Node::SetCC(_, p, _) => p,
             _ => return None,
@@ -3077,8 +3618,10 @@ mod path_check {
             return None;
         }
         match ar.get(x) {
-            Node::Load(a, _) => {
-                if base_off(ar, a) == (w, -2) {
+            // The header read of the literal's own epoch only (like `word_at`): a header read
+            // before a collection is about the old copy.
+            Node::Load(a, e) => {
+                if e == ep && base_off(ar, a) == (w, -2) {
                     Some(p)
                 } else {
                     None
@@ -3091,9 +3634,11 @@ mod path_check {
     /// Is `x` the word `[w + off]` read in some epoch (`Load(w + off, e)`)? Headers and tuple
     /// fields never change, and a pointer word that survives an epoch boundary still points at
     /// the same object (see `header_subtag_of`).
-    fn word_at(ar: &Arena, x: u32, w: u32, off: i64) -> bool {
+    fn word_at(ar: &Arena, x: u32, w: u32, off: i64, ep: u32) -> bool {
         match ar.get(x) {
-            Node::Load(a, _) => base_off(ar, a) == (w, off),
+            // Read in the current epoch only: a word read before a collection is not the
+            // current object's.
+            Node::Load(a, e) => e == ep && base_off(ar, a) == (w, off),
             _ => false,
         }
     }
@@ -3107,13 +3652,13 @@ mod path_check {
     }
 
     /// Some literal of `pre` says the header word of `w` (read in any epoch) equals `hdr`.
-    fn pre_header_is(ar: &mut Arena, pre: &Lits, w: u32, hdr: u64) -> bool {
+    fn pre_header_is(ar: &mut Arena, pre: &Lits, w: u32, hdr: u64, ep: u32) -> bool {
         let k = ar.imm(hdr);
         let mut found = false;
         let mut i = 0;
         while i < pre.v.len() && !found {
             if let Node::SetCC(_, x, q) = ar.get(pre.v[i].0) {
-                found = q == k && word_at(ar, x, w, -2) && says_eq(ar, pre, x, k);
+                found = q == k && word_at(ar, x, w, -2, ep) && says_eq(ar, pre, x, k);
             }
             i += 1;
         }
@@ -3136,7 +3681,7 @@ mod path_check {
     ///   is `encode_atom(tag)`; false when the literal says not boxed, or (boxed) the header
     ///   differs, or (boxed, that header) field 0 differs. Non-tuples are `false` in the src.
     #[allow(clippy::too_many_arguments)]
-    fn hdr_arity_rule(ar: &mut Arena, pre: &Lits, op: u16, w: u32, b: u32, holds: bool, lit: u32, pol: bool) -> bool {
+    fn hdr_arity_rule(ar: &mut Arena, pre: &Lits, op: u16, w: u32, b: u32, holds: bool, lit: u32, pol: bool, ep: u32) -> bool {
         use crate::abi::{encode_atom, make_header, HDR_TUPLE, TAG_PRIMARY_BOXED, TAG_PRIMARY_MASK};
         let (x, k) = match lit_vs_imm(ar, lit) {
             Some(p) => p,
@@ -3157,14 +3702,14 @@ mod path_check {
             if n < 0 || n >= 0x4000_0000 {
                 return false;
             }
-            let whole = word_at(ar, x, w, -2) && k == make_header(HDR_TUPLE, n as u64);
+            let whole = word_at(ar, x, w, -2, ep) && k == make_header(HDR_TUPLE, n as u64);
             let shifted = match ar.get(x) {
-                Node::Shift(c, h, 6) => c == shift_code(crate::mach::ShiftOp::Shr) && word_at(ar, h, w, -2) && k == n as u64,
+                Node::Shift(c, h, 6) => c == shift_code(crate::mach::ShiftOp::Shr) && word_at(ar, h, w, -2, ep) && k == n as u64,
                 _ => false,
             };
             (whole || shifted) && lit_says(ar, lit, pol, eq, x, kn, holds)
         } else if op == OP_TYPE_TEST + 12 {
-            holds && boxed_pre && word_at(ar, x, w, -2) && k & 0x3F == 0 && lit_says(ar, lit, pol, eq, x, kn, true)
+            holds && boxed_pre && word_at(ar, x, w, -2, ep) && k & 0x3F == 0 && lit_says(ar, lit, pol, eq, x, kn, true)
         } else if op == OP_IS_TAGGED_TUPLE {
             let p = match ar.get(b) {
                 Node::Int(p) => p as u64,
@@ -3175,54 +3720,17 @@ mod path_check {
                 return false;
             }
             let hdr = make_header(HDR_TUPLE, arity);
-            let field = word_at(ar, x, w, 6) && k == encode_atom(atom as u32);
-            let header = word_at(ar, x, w, -2) && k == hdr;
+            let field = word_at(ar, x, w, 6, ep) && k == encode_atom(atom as u32);
+            let header = word_at(ar, x, w, -2, ep) && k == hdr;
             if holds {
-                boxed_pre && pre_header_is(ar, pre, w, hdr) && field && lit_says(ar, lit, pol, eq, x, kn, true)
+                boxed_pre && pre_header_is(ar, pre, w, hdr, ep) && field && lit_says(ar, lit, pol, eq, x, kn, true)
             } else {
                 lit_says(ar, lit, pol, eq, tag, boxed, false)
                     || (boxed_pre && header && lit_says(ar, lit, pol, eq, x, kn, false))
-                    || (boxed_pre && pre_header_is(ar, pre, w, hdr) && field && lit_says(ar, lit, pol, eq, x, kn, false))
+                    || (boxed_pre && pre_header_is(ar, pre, w, hdr, ep) && field && lit_says(ar, lit, pol, eq, x, kn, false))
             }
         } else {
             false
-        }
-    }
-
-    /// A row of `type_shape`: the immediate tests and the boxed subtags.
-    type TypeShape = (&'static [(u64, u64)], &'static [u64]);
-
-    /// **The type representation table** (`W_TYPE_SET`), one row per `type_test_code`: the
-    /// immediate tag tests `(mask, imm)` (`w & mask == imm`; `mask = u64::MAX`: `w == imm`) any of
-    /// which makes the value of the type, and the header subtags `S` of its boxed forms (`w`
-    /// boxed and `[w - 2] & HDR_SUBTAG_MASK ∈ S`). A value is of the type iff one immediate test
-    /// holds or it is boxed with a subtag in `S`. Shared with the Lean side (`typeShape`).
-    /// `Binary` / `Bitstring` (the match-context flag and bit size) are not in the table.
-    fn type_shape(code: u16) -> Option<TypeShape> {
-        use crate::abi::*;
-        // `false` and `true` differ in bit `IMMED2_SHIFT` only (atom ids 0 and 1). The bit is the
-        // literal `0x40` (a constant shift extracts as a panicking shift), pinned by the asserts.
-        const BOOLEAN_TEST: (u64, u64) = (!0x40, encode_atom(ATOM_FALSE));
-        const _: () = assert!(1u64 << IMMED2_SHIFT == 0x40);
-        const _: () = assert!(encode_atom(ATOM_TRUE) == encode_atom(ATOM_FALSE) | 0x40);
-        match code {
-            0 => Some((&[(TAG_SMALL_MASK, TAG_SMALL)], &[HDR_BIGNUM_POS, HDR_BIGNUM_NEG])),
-            1 => Some((&[], &[HDR_FLOAT])),
-            2 => Some((&[(TAG_SMALL_MASK, TAG_SMALL)], &[HDR_BIGNUM_POS, HDR_BIGNUM_NEG, HDR_FLOAT])),
-            3 => Some((&[(TAG_IMMED2_MASK, TAG_ATOM)], &[])),
-            4 => Some((&[(TAG_IMMED2_MASK, TAG_PID)], &[HDR_EXT_PID])),
-            5 => Some((&[], &[HDR_REF, HDR_EXT_REF, HDR_RESOURCE_BIN])),
-            6 => Some((&[(TAG_IMMED2_MASK, TAG_PORT)], &[HDR_EXT_PORT])),
-            7 => Some((&[(u64::MAX, TERM_NIL)], &[])),
-            10 => Some((&[(u64::MAX, TERM_NIL), (TAG_PRIMARY_MASK, TAG_PRIMARY_LIST)], &[])),
-            11 => Some((&[(TAG_PRIMARY_MASK, TAG_PRIMARY_LIST)], &[])),
-            12 => Some((&[], &[HDR_TUPLE])),
-            13 => Some((&[], &[HDR_MAP])),
-            14 => Some((&[], &[HDR_FUN, HDR_EXPORT])),
-            // `false` / `true` (atom ids 0 and 1: their words differ only in bit `IMMED2_SHIFT`).
-            15 => Some((&[BOOLEAN_TEST], &[])),
-            16 => Some((&[], &[HDR_NATIVE_RECORD])),
-            _ => None,
         }
     }
 
@@ -3246,23 +3754,16 @@ mod path_check {
     /// the decision's own literal) and the type's row of `type_shape`. True: one immediate test
     /// holds, or `w` is boxed and its header subtag is one of `S`. False: every immediate test
     /// fails, and (`S` empty, or `w` is not boxed, or its header subtag is none of `S`).
-    fn type_set_rule(ar: &mut Arena, l: &Lits, code: u16, w: u32, holds: bool) -> bool {
+    fn type_set_rule(ar: &mut Arena, l: &Lits, code: u16, w: u32, holds: bool, ep: u32) -> bool {
         use crate::abi::{TAG_PRIMARY_BOXED, TAG_PRIMARY_MASK};
+        if code == 8 || code == 9 {
+            return binary_rule(ar, l, code == 8, w, holds, ep);
+        }
         let (imms, subs) = match type_shape(code) {
             Some(x) => x,
             None => return false,
         };
-        // Header subtag operands `And([w - 2], HDR_SUBTAG_MASK)` the literals compare.
-        let mut hdrs: Vec<u32> = Vec::new();
-        let mut i = 0;
-        while i < l.v.len() {
-            if let Some(p) = header_subtag_of(ar, l.v[i].0, w) {
-                if !hdrs.contains(&p) {
-                    hdrs.push(p);
-                }
-            }
-            i += 1;
-        }
+        let hdrs = header_operands(ar, l, w, ep);
         let k3 = ar.imm(TAG_PRIMARY_MASK);
         let tag = ar.alu(crate::mach::AluOp::And, w, k3);
         let boxed = ar.imm(TAG_PRIMARY_BOXED);
@@ -3317,6 +3818,143 @@ mod path_check {
         }
     }
 
+    /// The header subtag operands `And([w - 2], HDR_SUBTAG_MASK)` (epoch `ep`) the literals of
+    /// `l` compare.
+    fn header_operands(ar: &mut Arena, l: &Lits, w: u32, ep: u32) -> Vec<u32> {
+        let mut hdrs: Vec<u32> = Vec::new();
+        let mut i = 0;
+        while i < l.v.len() {
+            if let Some(p) = header_subtag_of(ar, l.v[i].0, w, ep) {
+                if !hdrs.contains(&p) {
+                    hdrs.push(p);
+                }
+            }
+            i += 1;
+        }
+        hdrs
+    }
+
+    /// Some literal of `l` says one of the header operands `hdrs` equals (`eq`) / differs from
+    /// (`!eq`) the subtag `sub`.
+    fn hdr_says(ar: &mut Arena, l: &Lits, hdrs: &[u32], sub: u64, eq: bool) -> bool {
+        let sv = ar.imm(sub);
+        let mut found = false;
+        let mut h = 0;
+        while h < hdrs.len() && !found {
+            found = if eq { says_eq(ar, l, hdrs[h], sv) } else { says_ne(ar, l, hdrs[h], sv) };
+            h += 1;
+        }
+        found
+    }
+
+    /// Some header operand of `hdrs` is said different from every subtag of `subs`.
+    fn hdr_none_of(ar: &mut Arena, l: &Lits, hdrs: &[u32], subs: &[u64]) -> bool {
+        let mut found = false;
+        let mut h = 0;
+        while h < hdrs.len() && !found {
+            let mut all_ne = true;
+            let mut t = 0;
+            while t < subs.len() {
+                let sv = ar.imm(subs[t]);
+                if !says_ne(ar, l, hdrs[h], sv) {
+                    all_ne = false;
+                }
+                t += 1;
+            }
+            found = all_ne;
+            h += 1;
+        }
+        found
+    }
+
+    /// Is `p` the masked payload word `And(x, mask)` (operands in either order) with `x` the
+    /// word `[w + off]` of epoch `ep`, shifted right by `shr` first when `shr != 0`
+    /// (`Shift(Shr, [w + off], shr)`)?
+    fn masked_word(ar: &Arena, p: u32, w: u32, off: i64, shr: u8, mask: u64, ep: u32) -> bool {
+        let (a, b) = match ar.get(p) {
+            Node::And(a, b) => (a, b),
+            _ => return false,
+        };
+        let x = if ar.imm_of(b) == Some(mask) {
+            a
+        } else if ar.imm_of(a) == Some(mask) {
+            b
+        } else {
+            return false;
+        };
+        if shr == 0 {
+            word_at(ar, x, w, off, ep)
+        } else {
+            match ar.get(x) {
+                Node::Shift(c, y, k) => c == shift_code(crate::mach::ShiftOp::Shr) && k == shr && word_at(ar, y, w, off, ep),
+                _ => false,
+            }
+        }
+    }
+
+    /// Some literal of `l` compares a masked payload word of `w` (`masked_word`) with 0 and says
+    /// it is 0 (`zero`) / not 0 (`!zero`).
+    #[allow(clippy::too_many_arguments)]
+    fn masked_word_says(ar: &mut Arena, l: &Lits, w: u32, off: i64, shr: u8, mask: u64, ep: u32, zero: bool) -> bool {
+        let z = ar.imm(0);
+        let mut found = false;
+        let mut i = 0;
+        while i < l.v.len() && !found {
+            if let Node::SetCC(_, p, q) = ar.get(l.v[i].0) {
+                let x = if q == z { p } else { q };
+                if (p == z || q == z) && masked_word(ar, x, w, off, shr, mask, ep) {
+                    found = if zero { says_eq(ar, l, x, z) } else { says_ne(ar, l, x, z) };
+                }
+            }
+            i += 1;
+        }
+        found
+    }
+
+    /// `W_TYPE_SET` for `is_binary` (`bytes`, code 8) / `is_bitstring` (code 9), the target's
+    /// `mach::type_guard::binary`: boxed, then the header subtag `h`: `REFC_BIN` is a binary;
+    /// `HEAP_BIN` is a bitstring whose bit size is the word `[w + 6]`; `SUB_BIN` is a match
+    /// context when bit `MATCH_CTX_FLAG_BIT` of `[w + 14]` is set (no bitstring), else a
+    /// bitstring of bit size `[w + 6]`; any other subtag is no bitstring. A binary is a
+    /// bitstring whose bit size is a multiple of 8 (`[w + 6] & 7 == 0`). RULES.md, R3 D5.
+    fn binary_rule(ar: &mut Arena, l: &Lits, bytes: bool, w: u32, holds: bool, ep: u32) -> bool {
+        use crate::abi::{HDR_HEAP_BIN, HDR_REFC_BIN, HDR_SUB_BIN, TAG_PRIMARY_BOXED, TAG_PRIMARY_MASK};
+        use crate::abi_names::term_layout::{MATCH_CTX_FLAG_BIT, SUB_BIN_OFFSET, SUB_BIN_SIZE};
+        // `[w + 8k - 2]` is payload word `k` (literal offsets: pinned by the asserts).
+        const SIZE_OFF: i64 = 6;
+        const FLAG_OFF: i64 = 14;
+        const _: () = assert!(SUB_BIN_SIZE as i64 * 8 - TAG_PRIMARY_BOXED as i64 == SIZE_OFF);
+        const _: () = assert!(SUB_BIN_OFFSET as i64 * 8 - TAG_PRIMARY_BOXED as i64 == FLAG_OFF);
+        const _: () = assert!(MATCH_CTX_FLAG_BIT == 62);
+        const _: () = assert!(crate::abi_names::term_layout::HEAP_BIN_DATA - 1 == SUB_BIN_SIZE);
+        let hdrs = header_operands(ar, l, w, ep);
+        let k3 = ar.imm(TAG_PRIMARY_MASK);
+        let tag = ar.alu(crate::mach::AluOp::And, w, k3);
+        let bx = ar.imm(TAG_PRIMARY_BOXED);
+        let is_boxed = says_eq(ar, l, tag, bx);
+        let not_boxed = says_ne(ar, l, tag, bx);
+        let refc = hdr_says(ar, l, &hdrs, HDR_REFC_BIN, true);
+        let heap = hdr_says(ar, l, &hdrs, HDR_HEAP_BIN, true);
+        let sub = hdr_says(ar, l, &hdrs, HDR_SUB_BIN, true);
+        let other = hdr_none_of(ar, l, &hdrs, &[HDR_REFC_BIN, HDR_HEAP_BIN, HDR_SUB_BIN]);
+        let flag_clear = masked_word_says(ar, l, w, FLAG_OFF, 62, 1, ep, true);
+        let flag_set = masked_word_says(ar, l, w, FLAG_OFF, 62, 1, ep, false);
+        let whole = masked_word_says(ar, l, w, SIZE_OFF, 0, 7, ep, true);
+        let odd = masked_word_says(ar, l, w, SIZE_OFF, 0, 7, ep, false);
+        let not_bits = not_boxed || (is_boxed && (other || (sub && flag_set)));
+        if holds {
+            if bytes {
+                is_boxed && (refc || (heap && whole) || (sub && flag_clear && whole))
+            } else {
+                is_boxed && (refc || heap || (sub && flag_clear))
+            }
+        } else if bytes {
+            not_bits || (is_boxed && (heap || sub) && odd)
+        } else {
+            not_bits
+        }
+    }
+
     /// Word rules for decisions (`W_*`): build the rule's tgt shape from `cond`'s operands.
     /// The operands' words are expanded in the literal's epoch `ep` (the target memory the literal
     /// was taken in: the decision is about the words of that moment).
@@ -3329,6 +3967,11 @@ mod path_check {
         let wa = wexpand(ar, &ps.lits, a, ep, work);
         let wb = if b == NONE { NONE } else { wexpand(ar, &ps.lits, b, ep, work) };
         if wa == NONE || (b != NONE && wb == NONE) {
+            return false;
+        }
+        // Every SSA value the operands read must still be read by their words: `wexpand`
+        // flattens and cancels (`x - x`), and a cancelled value may be dead after a collection.
+        if !value_leaves_kept(ar, a, b, wa, wb) {
             return false;
         }
         if rule == W_I64_CMP {
@@ -3346,7 +3989,7 @@ mod path_check {
             // The comparison's runtime path, or one of its inline fast paths (two smalls: the
             // word order; an immediate operand of `=:=`: word equality): one decision, whichever
             // path the target took.
-            term_cmp_rule(ar, op, wa, wb, lit, pol, holds)
+            term_cmp_rule(ar, op, wa, wb, lit, pol, holds, ep)
                 || term_order_rule(ar, pre, op, wa, wb, lit, pol, holds)
                 || exact_eq_imm_rule(ar, op, wa, wb, lit, pol, holds)
                 || term_eq_fast_rule(ar, op, wa, wb, lit, pol, holds)
@@ -3364,7 +4007,7 @@ mod path_check {
             let _ = lit;
             no_ovf(ar, pre, wa, b15, is_sub)
         } else if rule == W_HDR_ARITY {
-            hdr_arity_rule(ar, pre, op, wa, b, holds, lit, pol)
+            hdr_arity_rule(ar, pre, op, wa, b, holds, lit, pol, ep)
         } else if rule == W_TYPE_SET && op >= OP_TYPE_TEST && op < OP_TYPE_TEST + 100 {
             // The premises and the decision's own literal.
             let mut all = Lits::new();
@@ -3374,7 +4017,7 @@ mod path_check {
                 i += 1;
             }
             all.push(lit, pol);
-            type_set_rule(ar, &all, op - OP_TYPE_TEST, wa, holds)
+            type_set_rule(ar, &all, op - OP_TYPE_TEST, wa, holds, ep)
         } else if rule == crate::certcheck_word::W_UNBOX && !holds {
             op == (OP_UNBOX_I64 | 0x8000) && is_small(ar, pre, wa)
         } else if rule == crate::certcheck_word::W_I64_ARITH && !holds {
@@ -3387,14 +4030,21 @@ mod path_check {
     }
 
     /// Walk the src blocks of the path; returns the edge out of the last block, or its exit.
-    fn src_walk(ar: &mut Arena, f: &SsaFunction, cert: &Cert, _ci: usize, px: &crate::certfmt::PathExt, pc: &crate::certfmt::PathCert, ps: &mut P, work: &mut u64) -> SrcOut {
-        let _ = cert;
-        if pc.f_blocks.len() != pc.f_arms.len() {
+    fn src_walk(ar: &mut Arena, f: &SsaFunction, cert: &Cert, ci: usize, px: &crate::certfmt::PathExt, pc: &crate::certfmt::PathCert, ps: &mut P, work: &mut u64) -> SrcOut {
+        if pc.f_blocks.len() != pc.f_arms.len() || ci >= cert.cut.cuts.len() {
+            return SrcOut::Bad(CC_FORMAT);
+        }
+        // The src walk starts at the start cut's src block (Route A's `path_ok` checks the same;
+        // the target side starts at `cuts[ci].0` by construction: `path_code` finds `ci` from
+        // `g_blocks[0]`).
+        let start = cert.cut.cuts[ci].1;
+        if !pc.f_blocks.is_empty() && pc.f_blocks[0] != start {
             return SrcOut::Bad(CC_FORMAT);
         }
         if pc.f_blocks.is_empty() {
-            // Stutter: the src stays at the start of its block.
+            // Stutter: the src stays at the start of its block, the start cut's src block.
             return match pc.end {
+                PathEnd::Block(b) if b != start => SrcOut::Bad(CC_FORMAT),
                 PathEnd::Block(b) => {
                     let params = block_params(ar, f, ps, b);
                     if ar.overflow {
@@ -3712,24 +4362,27 @@ mod path_check {
         Some(res)
     }
 
-    /// Each operand of the src barrier row expands to the paired tgt barrier's argument word.
+    /// Each operand of the src barrier row expands to the paired tgt barrier's argument word, in
+    /// the epoch the tgt barrier ran in (BARRIER-ARGS-AT-EPOCH: the walk ends in a later epoch
+    /// when a barrier or collection follows this one).
     fn bar_args_ok(ar: &mut Arena, f: &SsaFunction, ps: &P, vs: &[ValId], work: &mut u64) -> bool {
+        let epoch = ps.bars[ps.next_bar].epoch;
         let mut ok = true;
         let mut i = 0;
         while i < vs.len() && ok {
-            let w = arg_word(ar, f, ps, vs[i].0, work);
+            let w = arg_word(ar, f, ps, vs[i].0, epoch, work);
             ok = w != NONE && w == ps.bars[ps.next_bar].args[i];
             i += 1;
         }
         ok
     }
 
-    fn arg_word(ar: &mut Arena, f: &SsaFunction, ps: &P, u: u32, work: &mut u64) -> u32 {
+    fn arg_word(ar: &mut Arena, f: &SsaFunction, ps: &P, u: u32, epoch: u32, work: &mut u64) -> u32 {
         let v = src_val(ar, f, ps, u);
         if v == NONE {
             NONE
         } else {
-            vword(ar, ps, v, work)
+            vword_at(ar, ps, v, epoch, work)
         }
     }
 
@@ -3836,8 +4489,8 @@ mod path_check {
     /// a match on an enum place inside a loop body).
     fn switch_key_node(ar: &mut Arena, key: crate::ssa::SwitchKey) -> u32 {
         match key {
-            crate::ssa::SwitchKey::Atom(x) => ar.intern(Node::AtomC(x)),
-            crate::ssa::SwitchKey::Small(x) => ar.intern(Node::Int(x)),
+            crate::ssa::SwitchKey::Atom(x) => ar.intern_ck(Node::AtomC(x)),
+            crate::ssa::SwitchKey::Small(x) => ar.intern_ck(Node::Int(x)),
         }
     }
 
@@ -3871,7 +4524,7 @@ mod path_check {
         while ok && j < last {
             let k = switch_key_node(ar, cases[j].key);
             // `val =:= key` (`Cmp(EqExact)`, `OP_CMP + 0`, as `instr_sym` builds it).
-            let cond = ar.intern(Node::Op(OP_CMP, v, k));
+            let cond = ar.intern_ck(Node::Op(OP_CMP, v, k));
             match next_dec(ps, px) {
                 Some(d) => {
                     if !justifies(ar, ps, px, d, cond, j == a, work) {
@@ -3907,11 +4560,19 @@ mod path_check {
     /// The word of value node `v` on this path: `wexpand`, or for a fresh tuple / cons the
     /// boxed / list pointer of its allocation (`alloc_word`, `W_ALLOC`).
     fn vword(ar: &mut Arena, ps: &P, v: u32, work: &mut u64) -> u32 {
-        let w = wexpand(ar, &ps.lits, v, ps.epoch, work);
+        vword_at(ar, ps, v, ps.epoch, work)
+    }
+
+    /// `vword` in epoch `epoch` of this path: `wexpand` at that epoch; `W_ALLOC` only in the
+    /// path's last epoch (it reads that epoch's writes, `ps.mem`).
+    fn vword_at(ar: &mut Arena, ps: &P, v: u32, epoch: u32, work: &mut u64) -> u32 {
+        let w = wexpand(ar, &ps.lits, v, epoch, work);
         if w != NONE {
             w
-        } else {
+        } else if epoch == ps.epoch {
             alloc_word(ar, ps, v, 0, work)
+        } else {
+            NONE
         }
     }
 
@@ -4179,7 +4840,7 @@ mod path_check {
         }
 
         fn px(decisions: Vec<Decision>) -> PathExt {
-            PathExt { pairs: Vec::new(), decisions, tgt_decisions: Vec::new(), infeasible_fact: NONE, word_premises: Vec::new() }
+            PathExt { pairs: Vec::new(), decisions, tgt_decisions: Vec::new(), infeasible_fact: NONE, word_premises: Vec::new(), derive_steps: Vec::new() }
         }
 
         fn st(kind: StepKind, writes: Vec<Write>, next: u32) -> SymStep {
@@ -4232,11 +4893,11 @@ mod path_check {
 
         /// `cmp r0, r1; jl L1; ret r0; L1: ret r1` as one segment.
         fn max_seg(ar: &mut Arena, swap_returns: bool) -> Segment {
-            let r0 = ar.intern(in_reg(0));
-            let r1 = ar.intern(in_reg(1));
-            let cmp = ar.intern(Node::Sub(r0, r1));
-            let fl = ar.intern(in_flags());
-            let cond = ar.intern(Node::SetCC(cond_code(Cond::Lt), fl, fl));
+            let r0 = ar.intern_ck(in_reg(0));
+            let r1 = ar.intern_ck(in_reg(1));
+            let cmp = ar.intern_ck(Node::Sub(r0, r1));
+            let fl = ar.intern_ck(in_flags());
+            let cond = ar.intern_ck(Node::SetCC(cond_code(Cond::Lt), fl, fl));
             let (x, y) = if swap_returns { (r0, r1) } else { (r1, r0) };
             Segment {
                 steps: alloc::vec![
@@ -4299,14 +4960,14 @@ mod path_check {
             let b2 = SsaBlock { id: BlockId(2), params: Vec::new(), instrs: Vec::new(), term: SsaTerm::Return(alloc::vec![ValId(0)]) };
             let f = func(alloc::vec![b0, b1, b2], alloc::vec![ValType::Term, ValType::Term, ValType::Term, ValType::Bool]);
             let seg = |ar: &mut Arena, gc: bool| {
-                let r0 = ar.intern(in_reg(0));
+                let r0 = ar.intern_ck(in_reg(0));
                 let k6 = ar.imm(6);
                 let fa = ar.add(r0, k6, false);
-                let fw = ar.intern(in_mem(fa, 8));
+                let fw = ar.intern_ck(in_mem(fa, 8));
                 let ka = ar.imm(atom);
-                let cmp = ar.intern(Node::Sub(fw, ka));
-                let fl = ar.intern(in_flags());
-                let eq = ar.intern(Node::SetCC(cond_code(Cond::Eq), fl, fl));
+                let cmp = ar.intern_ck(Node::Sub(fw, ka));
+                let fl = ar.intern_ck(in_flags());
+                let eq = ar.intern_ck(Node::SetCC(cond_code(Cond::Eq), fl, fl));
                 let g = |next: u32| st(StepKind::Gc { sp: 0, roots: alloc::vec![Loc::Reg(0)], kept: Vec::new(), room: 0 }, Vec::new(), next);
                 let tail = |next: u32| if gc { g(next) } else { st(StepKind::Stutter, Vec::new(), next) };
                 Segment {
@@ -4342,6 +5003,152 @@ mod path_check {
             let mut ar2 = Arena::new();
             let with_gc = seg(&mut ar2, true);
             assert_eq!(check_mach(&mut ar2, &f, &[with_gc], &cert, &one), VALID);
+        }
+
+        /// At an epoch boundary only relocation-invariant literals survive: an immediate tag test
+        /// on a value's word and a stable word's comparison stay; a tag-clearing mask test, a
+        /// raw comparison of a value's word, and a current-epoch load are dropped.
+        #[test]
+        fn filter_lits_keeps_relocation_invariant_literals() {
+            let mut ar = Arena::new();
+            let v = ar.val(0);
+            let k15 = ar.imm(15);
+            let tag = ar.alu(crate::mach::AluOp::And, v, k15);
+            let tag_test = ar.intern_ck(Node::SetCC(cond_code(Cond::Eq), tag, k15));
+            let hi = ar.imm(!0xFu64);
+            let ptr = ar.alu(crate::mach::AluOp::And, v, hi);
+            let k48 = ar.imm(48);
+            let ptr_test = ar.intern_ck(Node::SetCC(cond_code(Cond::Eq), ptr, k48));
+            let raw = ar.intern_ck(Node::SetCC(cond_code(Cond::Eq), v, k48));
+            let sp = ar.intern_ck(Node::SpEntry);
+            let old = ar.intern_ck(Node::Load(sp, 0));
+            let old_cmp = ar.intern_ck(Node::SetCC(cond_code(Cond::Eq), old, k48));
+            let cur = ar.intern_ck(Node::Load(sp, 1));
+            let cur_cmp = ar.intern_ck(Node::SetCC(cond_code(Cond::Eq), cur, k48));
+            let ordered = ar.intern_ck(Node::SetCC(cond_code(Cond::Ult), tag, k15));
+            // Pointer arithmetic whose low bits happen to be 11 (B's counterexample).
+            let k1 = ar.imm(1);
+            let bumped = ar.intern_ck(Node::Add(v, k1));
+            let all = ar.imm(!0u64);
+            let masked_ptr = ar.intern_ck(Node::And(bumped, all));
+            let k_addr = ar.imm(0x1000 | 3);
+            let ptr_eq = ar.intern_ck(Node::SetCC(cond_code(Cond::Eq), masked_ptr, k_addr));
+            let mut lits = Lits::new();
+            for n in [tag_test, ptr_test, raw, old_cmp, cur_cmp, ordered, ptr_eq] {
+                lits.push(n, true);
+            }
+            // "Not this immediate tag" (the word may be a non-root pointer the GC kills).
+            lits.push(tag_test, false);
+            filter_lits(&ar, &mut lits, 1);
+            assert_eq!(lits.v, alloc::vec![(tag_test, true), (old_cmp, true)]);
+        }
+
+        /// A word that cancelled an SSA value away (`x - x`) does not relate a condition on it; a
+        /// word that still reads every value does.
+        #[test]
+        fn word_rule_needs_every_value_leaf_in_the_words() {
+            let mut ar = Arena::new();
+            let x = ar.val(0);
+            let y = ar.val(1);
+            let zero = ar.imm(0);
+            let xx = ar.intern_ck(Node::Op(crate::ssa_sym::ssa::OP_SUB_I64, x, x));
+            let xy = ar.intern_ck(Node::Op(crate::ssa_sym::ssa::OP_SUB_I64, x, y));
+            let wxy = ar.intern_ck(Node::Sub(x, y));
+            let c0 = ar.intern_ck(Node::I64C(0));
+            assert!(!value_leaves_kept(&ar, xx, c0, zero, zero));
+            assert!(value_leaves_kept(&ar, xy, c0, wxy, zero));
+            // A value read by neither word is missing.
+            assert!(!value_leaves_kept(&ar, xy, c0, x, zero));
+        }
+
+        /// The word-side walk stops at a value node (`Op` / `Fails`), like Lean `Live.Kid`: a
+        /// value leaf under an `Op` inside a word is not read by the word.
+        #[test]
+        fn word_walk_stops_at_value_nodes() {
+            let mut ar = Arena::new();
+            let x = ar.val(0);
+            let y = ar.val(1);
+            let op = ar.intern_ck(Node::Op(crate::ssa_sym::ssa::OP_SUB_I64, x, y));
+            let w = ar.intern_ck(Node::Add(op, x));
+            let mut out: Vec<u32> = Vec::new();
+            assert!(crate::certcheck_word::collect_nodes(&ar, w, NONE, false, &mut out));
+            assert!(contains_u32(&out, op) && contains_u32(&out, x) && !contains_u32(&out, y));
+            let fails = ar.intern_ck(Node::Fails(crate::ssa_sym::ssa::OP_SUB_I64, y, y));
+            let mut out2: Vec<u32> = Vec::new();
+            assert!(crate::certcheck_word::collect_nodes(&ar, fails, NONE, false, &mut out2));
+            assert!(!contains_u32(&out2, y));
+        }
+
+        /// `W_EXACT_EQ_IMM` relates `=:=` to word equality only against an immediate constant; a
+        /// pointer-tagged constant is refused.
+        #[test]
+        fn exact_eq_imm_needs_an_immediate_constant() {
+            let mut ar = Arena::new();
+            let a = ar.val(0);
+            let imm = ar.imm(0x1003);
+            let ptr = ar.imm(0x1002);
+            let lit_imm = ar.intern_ck(Node::SetCC(cond_code(Cond::Eq), a, imm));
+            let lit_ptr = ar.intern_ck(Node::SetCC(cond_code(Cond::Eq), a, ptr));
+            assert!(exact_eq_imm_rule(&mut ar, OP_CMP, a, imm, lit_imm, true, true));
+            assert!(!exact_eq_imm_rule(&mut ar, OP_CMP, a, ptr, lit_ptr, true, true));
+            assert!(!exact_eq_imm_rule(&mut ar, OP_CMP, a, ptr, lit_ptr, false, false));
+        }
+
+        /// Only a tag literal asserting equality survives an epoch boundary: `Eq` false ("not
+        /// this immediate") is dropped, `Ne` false (the same equality) is kept.
+        #[test]
+        fn filter_lits_keeps_only_equality_tag_literals() {
+            let mut ar = Arena::new();
+            let v = ar.val(0);
+            let k3 = ar.imm(3);
+            let m = ar.intern_ck(Node::And(v, k3));
+            let eq = ar.intern_ck(Node::SetCC(cond_code(Cond::Eq), m, k3));
+            let ne = ar.intern_ck(Node::SetCC(cond_code(Cond::Ne), m, k3));
+            let mut lits = Lits::new();
+            lits.push(eq, false);
+            lits.push(ne, false);
+            lits.push(eq, true);
+            lits.push(ne, true);
+            filter_lits(&ar, &mut lits, 1);
+            assert_eq!(lits.v, alloc::vec![(ne, false), (eq, true)]);
+        }
+
+        /// A word premise must be a literal of the decision's epoch: one taken before a
+        /// collection is refused (NODE-ID 4).
+        #[test]
+        fn premises_are_of_the_decision_epoch() {
+            let f = max_fn();
+            let mut ar = Arena::new();
+            let v = ar.val(0);
+            let k3 = ar.imm(3);
+            let m = ar.intern_ck(Node::And(v, k3));
+            let eq = ar.intern_ck(Node::SetCC(cond_code(Cond::Eq), m, k3));
+            let ps = P {
+                env: alloc::vec![NONE; f.val_types.len()],
+                readable: alloc::vec![true; f.val_types.len()],
+                lits: Lits::new(),
+                lit_at: alloc::vec![(4, eq, true, 0), (9, eq, true, 1)],
+                bars: Vec::new(),
+                next_bar: 0,
+                next_pair: 0,
+                next_dec: 0,
+                step: 0,
+                epoch: 1,
+                bifs: Vec::new(),
+                mem: Vec::new(),
+                heap: NONE,
+                heap0: NONE,
+                bar_res: Vec::new(),
+            };
+            let mut x = px(Vec::new());
+            x.word_premises = alloc::vec![
+                WordPremise::TgtLit { step: 4, polarity: true },
+                WordPremise::TgtLit { step: 9, polarity: true },
+            ];
+            assert!(premises(&ps, &x, 0, 1, 0).is_some());
+            assert!(premises(&ps, &x, 0, 1, 1).is_none());
+            assert!(premises(&ps, &x, 1, 1, 1).is_some());
+            assert!(premises(&ps, &x, 0, 2, 1).is_none());
         }
 
         /// An arena that has overflowed (`MAX_NODES`) makes the src row walk refuse at the row,
@@ -4409,9 +5216,9 @@ mod path_check {
         /// `mov rsi, class; mov rdx, r0; call raise`: the runtime raise with `(class, reason)`.
         fn raise_seg(ar: &mut Arena, class: u64, reason_reg: u32) -> Segment {
             let k = ar.imm(class);
-            let r0 = ar.intern(in_reg(reason_reg));
-            let c = ar.intern(in_reg(6));
-            let r = ar.intern(in_reg(2));
+            let r0 = ar.intern_ck(in_reg(reason_reg));
+            let c = ar.intern_ck(in_reg(6));
+            let r = ar.intern_ck(in_reg(2));
             Segment {
                 steps: alloc::vec![
                     st(StepKind::Float, alloc::vec![Write { loc: Loc::Reg(6), val: k }], 1),
@@ -4465,7 +5272,7 @@ mod path_check {
             let mut ar5 = Arena::new();
             let mut seg5 = atom_test_seg(&mut ar5);
             assert_eq!(tgt_cover(core::slice::from_ref(&seg5), &atom_cert()), VALID);
-            seg5.steps[0].kind = StepKind::Barrier { op: 0, imm: Vec::new(), args: Vec::new() };
+            seg5.steps[0].kind = StepKind::Barrier { op: 0, imm: Vec::new(), args: Vec::new(), roots: Vec::new() };
             seg5.steps[0].writes = Vec::new();
             seg5.steps[0].exit = 7;
             assert_eq!(tgt_cover(core::slice::from_ref(&seg5), &atom_cert()), CC_COVER);
@@ -4508,13 +5315,13 @@ mod path_check {
 
         /// `and t, r0, 63; cmp t, 0x0B; jne L; ret r0; L: ud2`.
         fn atom_test_seg(ar: &mut Arena) -> Segment {
-            let r0 = ar.intern(in_reg(0));
+            let r0 = ar.intern_ck(in_reg(0));
             let m = ar.imm(0x3F);
-            let t = ar.intern(Node::And(r0, m));
+            let t = ar.intern_ck(Node::And(r0, m));
             let tag = ar.imm(0x0B);
-            let cmp = ar.intern(Node::Sub(t, tag));
-            let fl = ar.intern(in_flags());
-            let cond = ar.intern(Node::SetCC(cond_code(Cond::Eq), fl, fl));
+            let cmp = ar.intern_ck(Node::Sub(t, tag));
+            let fl = ar.intern_ck(in_flags());
+            let cond = ar.intern_ck(Node::SetCC(cond_code(Cond::Eq), fl, fl));
             Segment {
                 steps: alloc::vec![
                     st(StepKind::Float, alloc::vec![Write { loc: Loc::Flags, val: cmp }], 1),
@@ -4567,13 +5374,13 @@ mod path_check {
 
         /// `cmp r0, k1; je L1; cmp r0, k2; je L2; ret r0` (each arm returns r0).
         fn switch_seg(ar: &mut Arena, k1: u64, k2: u64) -> Segment {
-            let r0 = ar.intern(in_reg(0));
-            let fl = ar.intern(in_flags());
-            let eq = ar.intern(Node::SetCC(cond_code(Cond::Eq), fl, fl));
+            let r0 = ar.intern_ck(in_reg(0));
+            let fl = ar.intern_ck(in_flags());
+            let eq = ar.intern_ck(Node::SetCC(cond_code(Cond::Eq), fl, fl));
             let a = ar.imm(k1);
             let b = ar.imm(k2);
-            let c1 = ar.intern(Node::Sub(r0, a));
-            let c2 = ar.intern(Node::Sub(r0, b));
+            let c1 = ar.intern_ck(Node::Sub(r0, a));
+            let c2 = ar.intern_ck(Node::Sub(r0, b));
             Segment {
                 steps: alloc::vec![
                     st(StepKind::Float, alloc::vec![Write { loc: Loc::Flags, val: c1 }], 1),
@@ -4665,11 +5472,11 @@ mod path_check {
 
         /// The target: one `B_CALL_BIF (m, n)` barrier on `arg_reg`, its result in r0, then `ret r0`.
         fn bif_seg(ar: &mut Arena, m: u64, n: u64, arg_reg: u32) -> Segment {
-            let a = ar.intern(in_reg(arg_reg));
-            let r0 = ar.intern(in_reg(0));
+            let a = ar.intern_ck(in_reg(arg_reg));
+            let r0 = ar.intern_ck(in_reg(0));
             let placeholder = ar.imm(0);
             let mut bar = st(
-                StepKind::Barrier { op: B_CALL_BIF, imm: alloc::vec![m, n], args: alloc::vec![a] },
+                StepKind::Barrier { op: B_CALL_BIF, imm: alloc::vec![m, n], args: alloc::vec![a], roots: Vec::new() },
                 alloc::vec![Write { loc: Loc::Reg(0), val: placeholder }, Write { loc: Loc::Flags, val: NONE }],
                 1,
             );
@@ -4732,7 +5539,7 @@ mod path_check {
         /// `bif_seg` with a GC (`r0` its only root) between the barrier and the return.
         fn bif_gc_seg(ar: &mut Arena) -> Segment {
             let mut s = bif_seg(ar, 0, 1, 0);
-            let r0 = ar.intern(in_reg(0));
+            let r0 = ar.intern_ck(in_reg(0));
             s.steps[0].next = 1;
             s.steps.insert(1, st(StepKind::Gc { sp: 0, roots: alloc::vec![Loc::Reg(0)], kept: Vec::new(), room: 0 }, Vec::new(), 2));
             s.ends = alloc::vec![(2, SegEnd::Return { vals: alloc::vec![r0] })];
@@ -4805,13 +5612,14 @@ mod path_check {
             let term = |u| LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(u) };
             // The target returns the message register (`ret_reg`), not the runtime's result.
             let seg = |ar: &mut Arena, op: u32, a: u32, b: u32, ret_reg: u32| {
-                let pa = ar.intern(in_reg(a));
-                let pb = ar.intern(in_reg(b));
-                let r0 = ar.intern(in_reg(ret_reg));
+                let pa = ar.intern_ck(in_reg(a));
+                let pb = ar.intern_ck(in_reg(b));
+                let r0 = ar.intern_ck(in_reg(ret_reg));
                 let placeholder = ar.imm(0);
                 Segment {
                     steps: alloc::vec![
-                        st(StepKind::Barrier { op, imm: Vec::new(), args: alloc::vec![pa, pb] }, alloc::vec![Write { loc: Loc::Reg(0), val: placeholder }], 1),
+                        // The returned register is a safepoint root (the send may collect).
+                        st(StepKind::Barrier { op, imm: Vec::new(), args: alloc::vec![pa, pb], roots: alloc::vec![Loc::Reg(ret_reg)] }, alloc::vec![Write { loc: Loc::Reg(0), val: placeholder }], 1),
                         st(StepKind::End, Vec::new(), NONE),
                     ],
                     ends: alloc::vec![(1, SegEnd::Return { vals: alloc::vec![r0] })],
@@ -4853,12 +5661,12 @@ mod path_check {
         }
 
         fn tuple_seg_at(ar: &mut Arena, base: u32, fields: &[(u64, u32)], header: u64, bump: u64) -> Segment {
-            let h = ar.intern(in_reg(base));
+            let h = ar.intern_ck(in_reg(base));
             let mut steps = Vec::new();
             for &(off, r) in fields {
                 let k = ar.imm(off);
                 let a = ar.add(h, k, false);
-                let v = ar.intern(in_reg(r));
+                let v = ar.intern_ck(in_reg(r));
                 let next = steps.len() as u32 + 1;
                 steps.push(st(StepKind::Float, alloc::vec![Write { loc: Loc::Mem { addr: a, width: 8 }, val: v }], next));
             }
@@ -4873,7 +5681,7 @@ mod path_check {
             steps.push(st(StepKind::Float, alloc::vec![Write { loc: Loc::Reg(13), val: top }, Write { loc: Loc::Reg(0), val: ptr }], next));
             let end = steps.len() as u32;
             steps.push(st(StepKind::End, Vec::new(), NONE));
-            let r0 = ar.intern(in_reg(0));
+            let r0 = ar.intern_ck(in_reg(0));
             Segment { steps, ends: alloc::vec![(end, SegEnd::Return { vals: alloc::vec![r0] })] }
         }
 
@@ -4912,20 +5720,20 @@ mod path_check {
         /// `and t, r0, 3; cmp t, 2; jne L; mov h, [r0-2]; and h, 60; cmp h, sub; jne L; ret r0;
         /// L: ud2`.
         fn boxed_test_seg(ar: &mut Arena, sub: u64) -> Segment {
-            let r0 = ar.intern(in_reg(0));
+            let r0 = ar.intern_ck(in_reg(0));
             let k3 = ar.imm(3);
-            let t = ar.intern(Node::And(r0, k3));
+            let t = ar.intern_ck(Node::And(r0, k3));
             let two = ar.imm(2);
-            let c1 = ar.intern(Node::Sub(t, two));
+            let c1 = ar.intern_ck(Node::Sub(t, two));
             let km2 = ar.imm((-2i64) as u64);
-            let ha = ar.intern(Node::Add(r0, km2));
-            let h = ar.intern(in_mem(ha, 8));
+            let ha = ar.intern_ck(Node::Add(r0, km2));
+            let h = ar.intern_ck(in_mem(ha, 8));
             let k60 = ar.imm(60);
-            let hs = ar.intern(Node::And(h, k60));
+            let hs = ar.intern_ck(Node::And(h, k60));
             let sw = ar.imm(sub);
-            let c2 = ar.intern(Node::Sub(hs, sw));
-            let fl = ar.intern(in_flags());
-            let eq = ar.intern(Node::SetCC(cond_code(Cond::Eq), fl, fl));
+            let c2 = ar.intern_ck(Node::Sub(hs, sw));
+            let fl = ar.intern_ck(in_flags());
+            let eq = ar.intern_ck(Node::SetCC(cond_code(Cond::Eq), fl, fl));
             Segment {
                 steps: alloc::vec![
                     st(StepKind::Float, alloc::vec![Write { loc: Loc::Flags, val: c1 }], 1),
@@ -4991,11 +5799,239 @@ mod path_check {
             let mut ar6 = Arena::new();
             let seg6 = boxed_test_seg(&mut ar6, crate::abi::HDR_FUN);
             assert_eq!(check_mach(&mut ar6, &fu, &[seg6], &boxed_test_cert(), &one), CC_DECIDE);
-            // `is_binary` (match context, bit size) is not in the table.
+            // `is_binary` true needs the bit-size test after a heap-binary subtag.
             let h = atom_test_fn(crate::ssa::TypeTest::Binary);
             let mut ar5 = Arena::new();
             let seg5 = boxed_test_seg(&mut ar5, crate::abi::HDR_HEAP_BIN);
             assert_eq!(check_mach(&mut ar5, &h, &[seg5], &boxed_test_cert(), &one), CC_DECIDE);
+        }
+
+        /// A certificate's cut facts are not trusted: any non-empty `inv.facts` is refused, so an
+        /// unverified `SmallInt` fact never becomes a path literal (`start_facts`).
+        #[test]
+        fn cut_facts_are_refused() {
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0 };
+            let f = atom_test_fn(crate::ssa::TypeTest::Tuple);
+            let mut ar = Arena::new();
+            let seg = boxed_test_seg(&mut ar, crate::abi::HDR_TUPLE);
+            assert_eq!(check_mach(&mut ar, &f, core::slice::from_ref(&seg), &boxed_test_cert(), &one), VALID);
+            let mut c = boxed_test_cert();
+            c.cut.inv[0].facts = alloc::vec![(0, crate::witness::ValFact::SmallInt { lo: 0, hi: 1 })];
+            let mut ar2 = Arena::new();
+            let seg2 = boxed_test_seg(&mut ar2, crate::abi::HDR_TUPLE);
+            assert_eq!(check_mach(&mut ar2, &f, &[seg2], &c, &one), CC_FORMAT);
+            // An `inv` list of the wrong length is refused, not indexed out of range.
+            let mut c3 = boxed_test_cert();
+            c3.cut.inv = Vec::new();
+            let mut ar3 = Arena::new();
+            let seg3 = boxed_test_seg(&mut ar3, crate::abi::HDR_TUPLE);
+            assert_eq!(check_mach(&mut ar3, &f, &[seg3], &c3, &one), CC_FORMAT);
+        }
+
+        /// `check_segment` refuses a `Gc` / barrier root or kept location `Reg(NONE)` (the
+        /// producer's out-of-range callee-saved index), fail-closed.
+        #[test]
+        fn segment_refuses_reg_none_roots() {
+            use crate::opt_verify::seg::check_segment;
+            let ar = Arena::new();
+            let gc = |roots: Vec<Loc>, kept: Vec<Loc>| Segment {
+                steps: alloc::vec![st(StepKind::Gc { sp: 0, roots, kept, room: 0 }, Vec::new(), 1), st(StepKind::End, Vec::new(), NONE)],
+                ends: alloc::vec![(1, SegEnd::Unreachable)],
+            };
+            assert!(check_segment(&ar, &gc(alloc::vec![Loc::Reg(3)], alloc::vec![Loc::Reg(5)])));
+            assert!(!check_segment(&ar, &gc(alloc::vec![Loc::Reg(NONE)], Vec::new())));
+            assert!(!check_segment(&ar, &gc(Vec::new(), alloc::vec![Loc::Reg(NONE)])));
+            let bar = |roots: Vec<Loc>| Segment {
+                steps: alloc::vec![st(StepKind::Barrier { op: 0, imm: Vec::new(), args: Vec::new(), roots }, Vec::new(), 1), st(StepKind::End, Vec::new(), NONE)],
+                ends: alloc::vec![(1, SegEnd::Unreachable)],
+            };
+            assert!(check_segment(&ar, &bar(alloc::vec![Loc::Reg(3)])));
+            assert!(!check_segment(&ar, &bar(alloc::vec![Loc::Reg(NONE)])));
+        }
+
+        /// The src walk starts at the start cut's src block: a certificate whose src path starts
+        /// at another block (or stutters at another block) is refused, not walked from there.
+        #[test]
+        fn src_walk_starts_at_the_start_cut() {
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0 };
+            let f = atom_test_fn(crate::ssa::TypeTest::Tuple);
+            let mut ar = Arena::new();
+            let seg = boxed_test_seg(&mut ar, crate::abi::HDR_TUPLE);
+            assert_eq!(check_mach(&mut ar, &f, core::slice::from_ref(&seg), &boxed_test_cert(), &one), VALID);
+            // A forged start: the src path begins at block 1 (the `then` block), not block 0.
+            let mut c = boxed_test_cert();
+            c.cut.paths[0].f_blocks = alloc::vec![1];
+            c.cut.paths[0].f_arms = alloc::vec![0];
+            let mut ar2 = Arena::new();
+            let seg2 = boxed_test_seg(&mut ar2, crate::abi::HDR_TUPLE);
+            assert_eq!(check_mach(&mut ar2, &f, &[seg2], &c, &one), CC_FORMAT);
+            // A forged stutter: no src block walked, but the path claims to end at block 1.
+            let mut c3 = boxed_test_cert();
+            c3.cut.paths[0].f_blocks = Vec::new();
+            c3.cut.paths[0].f_arms = Vec::new();
+            c3.cut.paths[0].end = PathEnd::Block(1);
+            let mut ar3 = Arena::new();
+            let seg3 = boxed_test_seg(&mut ar3, crate::abi::HDR_TUPLE);
+            assert_eq!(check_mach(&mut ar3, &f, &[seg3], &c3, &one), CC_FORMAT);
+        }
+
+        /// `W_TYPE_SET` reads the header subtag only from a header load of the literal's own
+        /// epoch: a load taken before a collection (an older epoch) is about the old copy.
+        #[test]
+        fn type_set_refuses_an_old_epoch_header_load() {
+            let mut ar = Arena::new();
+            let w = ar.val(0);
+            let m2 = ar.imm((-2i64) as u64);
+            let a = ar.intern_ck(Node::Add(w, m2));
+            let mask = ar.imm(crate::abi::HDR_SUBTAG_MASK);
+            let tup = ar.imm(crate::abi::HDR_TUPLE);
+            let h1 = ar.intern_ck(Node::Load(a, 1));
+            let p1 = ar.alu(crate::mach::AluOp::And, h1, mask);
+            let cur = ar.intern_ck(Node::SetCC(cond_code(Cond::Eq), p1, tup));
+            let h0 = ar.intern_ck(Node::Load(a, 0));
+            let p0 = ar.alu(crate::mach::AluOp::And, h0, mask);
+            let old = ar.intern_ck(Node::SetCC(cond_code(Cond::Eq), p0, tup));
+            assert!(header_subtag_of(&mut ar, cur, w, 1).is_some());
+            assert!(header_subtag_of(&mut ar, old, w, 1).is_none());
+        }
+
+        /// A word of epoch `ep` at `[w + off]`.
+        fn bin_load(ar: &mut Arena, w: u32, off: i64, ep: u32) -> u32 {
+            let k = ar.imm(off as u64);
+            let a = ar.alu(crate::mach::AluOp::Add, w, k);
+            ar.intern_ck(Node::Load(a, ep))
+        }
+
+        /// The literals the target's `is_binary` / `is_bitstring` chain takes about `w`
+        /// (`mach::type_guard::binary`), each read in epoch `ep`, `None` when not taken: `boxed`
+        /// (`w & 3 == 2`), header subtag compares `(sub, equal)`, `flag_clear`
+        /// (`([w + 14] >> 62) & 1 == 0`), `whole` (`[w + 6] & 7 == 0`).
+        fn bin_lits(ar: &mut Arena, w: u32, ep: u32, boxed: Option<bool>, hdr: &[(u64, bool)], flag_clear: Option<bool>, whole: Option<bool>) -> Lits {
+            use crate::mach::{AluOp, ShiftOp};
+            let eq = cond_code(Cond::Eq);
+            let mut l = Lits::new();
+            if let Some(b) = boxed {
+                let k3 = ar.imm(3);
+                let t = ar.alu(AluOp::And, w, k3);
+                let two = ar.imm(2);
+                l.push(ar.intern_ck(Node::SetCC(eq, t, two)), b);
+            }
+            let mut i = 0;
+            while i < hdr.len() {
+                let h = bin_load(ar, w, -2, ep);
+                let m = ar.imm(crate::abi::HDR_SUBTAG_MASK);
+                let hs = ar.alu(AluOp::And, h, m);
+                let sv = ar.imm(hdr[i].0);
+                l.push(ar.intern_ck(Node::SetCC(eq, hs, sv)), hdr[i].1);
+                i += 1;
+            }
+            let zero = ar.imm(0);
+            if let Some(c) = flag_clear {
+                let o = bin_load(ar, w, 14, ep);
+                let sh = ar.shift(ShiftOp::Shr, o, 62);
+                let one = ar.imm(1);
+                let f = ar.alu(AluOp::And, sh, one);
+                l.push(ar.intern_ck(Node::SetCC(eq, f, zero)), c);
+            }
+            if let Some(c) = whole {
+                let z = bin_load(ar, w, 6, ep);
+                let seven = ar.imm(7);
+                let b = ar.alu(AluOp::And, z, seven);
+                l.push(ar.intern_ck(Node::SetCC(eq, b, zero)), c);
+            }
+            l
+        }
+
+        /// R3 D5: `is_binary` (8) / `is_bitstring` (9) from the target's binary chain, one
+        /// case per header subtag, and the refusals.
+        #[test]
+        fn binary_rule_decides_each_subtag() {
+            use crate::abi::{HDR_HEAP_BIN, HDR_REFC_BIN, HDR_SUB_BIN, HDR_TUPLE};
+            let (b, s) = (8u16, 9u16);
+            let mut ar = Arena::new();
+            let w = ar.val(0);
+            let rf = (HDR_REFC_BIN, true);
+            let (nrf, nhp, nsb) = ((HDR_REFC_BIN, false), (HDR_HEAP_BIN, false), (HDR_SUB_BIN, false));
+            // REFC: a binary (and a bitstring), no size test.
+            let l = bin_lits(&mut ar, w, 1, Some(true), &[rf], None, None);
+            assert!(type_set_rule(&mut ar, &l, b, w, true, 1));
+            assert!(type_set_rule(&mut ar, &l, s, w, true, 1));
+            assert!(!type_set_rule(&mut ar, &l, b, w, false, 1));
+            // HEAP: a bitstring; a binary iff the bit size is whole bytes.
+            let l = bin_lits(&mut ar, w, 1, Some(true), &[nrf, (HDR_HEAP_BIN, true)], None, None);
+            assert!(type_set_rule(&mut ar, &l, s, w, true, 1));
+            assert!(!type_set_rule(&mut ar, &l, b, w, true, 1));
+            let l = bin_lits(&mut ar, w, 1, Some(true), &[nrf, (HDR_HEAP_BIN, true)], None, Some(true));
+            assert!(type_set_rule(&mut ar, &l, b, w, true, 1));
+            let l = bin_lits(&mut ar, w, 1, Some(true), &[nrf, (HDR_HEAP_BIN, true)], None, Some(false));
+            assert!(type_set_rule(&mut ar, &l, b, w, false, 1));
+            assert!(!type_set_rule(&mut ar, &l, b, w, true, 1));
+            assert!(!type_set_rule(&mut ar, &l, s, w, false, 1));
+            // SUB: flag clear and whole bytes is a binary; flag set is neither.
+            let sb = [nrf, nhp, (HDR_SUB_BIN, true)];
+            let l = bin_lits(&mut ar, w, 1, Some(true), &sb, Some(true), Some(true));
+            assert!(type_set_rule(&mut ar, &l, b, w, true, 1));
+            assert!(type_set_rule(&mut ar, &l, s, w, true, 1));
+            let l = bin_lits(&mut ar, w, 1, Some(true), &sb, Some(false), None);
+            assert!(type_set_rule(&mut ar, &l, b, w, false, 1));
+            assert!(type_set_rule(&mut ar, &l, s, w, false, 1));
+            assert!(!type_set_rule(&mut ar, &l, s, w, true, 1));
+            // SUB with odd bits is not a binary, flag or not; it is a bitstring only with the flag
+            // literal: without it, bitstring true is refused.
+            let l = bin_lits(&mut ar, w, 1, Some(true), &sb, None, Some(false));
+            assert!(type_set_rule(&mut ar, &l, b, w, false, 1));
+            let l = bin_lits(&mut ar, w, 1, Some(true), &sb, None, None);
+            assert!(!type_set_rule(&mut ar, &l, s, w, true, 1));
+            assert!(!type_set_rule(&mut ar, &l, b, w, true, 1));
+            // Any other subtag: neither; it must be ruled out against all three.
+            let l = bin_lits(&mut ar, w, 1, Some(true), &[nrf, nhp, nsb], None, None);
+            assert!(type_set_rule(&mut ar, &l, b, w, false, 1));
+            assert!(type_set_rule(&mut ar, &l, s, w, false, 1));
+            let l = bin_lits(&mut ar, w, 1, Some(true), &[nrf, nhp], None, None);
+            assert!(!type_set_rule(&mut ar, &l, s, w, false, 1));
+            let l = bin_lits(&mut ar, w, 1, Some(true), &[(HDR_TUPLE, true)], None, None);
+            assert!(!type_set_rule(&mut ar, &l, s, w, false, 1));
+            // Not boxed: neither.
+            let l = bin_lits(&mut ar, w, 1, Some(false), &[], None, None);
+            assert!(type_set_rule(&mut ar, &l, b, w, false, 1));
+            assert!(type_set_rule(&mut ar, &l, s, w, false, 1));
+            // No boxed literal: a REFC subtag decides nothing.
+            let l = bin_lits(&mut ar, w, 1, None, &[rf], None, None);
+            assert!(!type_set_rule(&mut ar, &l, b, w, true, 1));
+            assert!(!type_set_rule(&mut ar, &l, s, w, true, 1));
+        }
+
+        /// R3 D5: every word the binary rule reads (header, flag, bit size) is a load of the
+        /// decision's own epoch.
+        #[test]
+        fn binary_rule_refuses_other_epoch_loads() {
+            use crate::abi::{HDR_HEAP_BIN, HDR_REFC_BIN, HDR_SUB_BIN};
+            let mut ar = Arena::new();
+            let w = ar.val(0);
+            let sb = [(HDR_REFC_BIN, false), (HDR_HEAP_BIN, false), (HDR_SUB_BIN, true)];
+            // All in epoch 1: decided in epoch 1, not in epoch 2.
+            let l = bin_lits(&mut ar, w, 1, Some(true), &sb, Some(true), Some(true));
+            assert!(type_set_rule(&mut ar, &l, 8, w, true, 1));
+            assert!(!type_set_rule(&mut ar, &l, 8, w, true, 2));
+            // Header of epoch 1, flag / size of epoch 0.
+            let mut l = bin_lits(&mut ar, w, 1, Some(true), &sb, None, None);
+            let old = bin_lits(&mut ar, w, 0, None, &[], Some(true), Some(true));
+            let mut i = 0;
+            while i < old.v.len() {
+                l.push(old.v[i].0, old.v[i].1);
+                i += 1;
+            }
+            assert!(!type_set_rule(&mut ar, &l, 8, w, true, 1));
+            assert!(!type_set_rule(&mut ar, &l, 9, w, true, 1));
+            // Flag / size of epoch 1, header of epoch 0.
+            let mut l = bin_lits(&mut ar, w, 0, Some(true), &sb, None, None);
+            let cur = bin_lits(&mut ar, w, 1, None, &[], Some(true), Some(true));
+            let mut i = 0;
+            while i < cur.v.len() {
+                l.push(cur.v[i].0, cur.v[i].1);
+                i += 1;
+            }
+            assert!(!type_set_rule(&mut ar, &l, 8, w, true, 1));
         }
 
         fn tuple_test_fn(op: crate::ssa::PrimOp) -> SsaFunction {
@@ -5012,15 +6048,15 @@ mod path_check {
 
         /// `cmp [r0 - 2], k` (`shr` by 6 first when `shifted`); `je ret; ud2`.
         fn arity_seg(ar: &mut Arena, k: u64, shifted: bool) -> Segment {
-            let r0 = ar.intern(in_reg(0));
+            let r0 = ar.intern_ck(in_reg(0));
             let km2 = ar.imm((-2i64) as u64);
-            let ha = ar.intern(Node::Add(r0, km2));
-            let h0 = ar.intern(in_mem(ha, 8));
-            let h = if shifted { ar.intern(Node::Shift(shift_code(crate::mach::ShiftOp::Shr), h0, 6)) } else { h0 };
+            let ha = ar.intern_ck(Node::Add(r0, km2));
+            let h0 = ar.intern_ck(in_mem(ha, 8));
+            let h = if shifted { ar.intern_ck(Node::Shift(shift_code(crate::mach::ShiftOp::Shr), h0, 6)) } else { h0 };
             let kk = ar.imm(k);
-            let c = ar.intern(Node::Sub(h, kk));
-            let fl = ar.intern(in_flags());
-            let eq = ar.intern(Node::SetCC(cond_code(Cond::Eq), fl, fl));
+            let c = ar.intern_ck(Node::Sub(h, kk));
+            let fl = ar.intern_ck(in_flags());
+            let eq = ar.intern_ck(Node::SetCC(cond_code(Cond::Eq), fl, fl));
             Segment {
                 steps: alloc::vec![
                     st(StepKind::Float, alloc::vec![Write { loc: Loc::Flags, val: c }], 1),
@@ -5070,23 +6106,23 @@ mod path_check {
 
         /// `IsTaggedTuple`: `r0 & 3 == 2`, `[r0 - 2] == hdr`, `[r0 + 6] == atom`, each `jne ud2`.
         fn tagged_seg(ar: &mut Arena, hdr: u64, atom: u64) -> Segment {
-            let r0 = ar.intern(in_reg(0));
+            let r0 = ar.intern_ck(in_reg(0));
             let k3 = ar.imm(3);
-            let t = ar.intern(Node::And(r0, k3));
+            let t = ar.intern_ck(Node::And(r0, k3));
             let two = ar.imm(2);
-            let c1 = ar.intern(Node::Sub(t, two));
+            let c1 = ar.intern_ck(Node::Sub(t, two));
             let km2 = ar.imm((-2i64) as u64);
-            let ha = ar.intern(Node::Add(r0, km2));
-            let h = ar.intern(in_mem(ha, 8));
+            let ha = ar.intern_ck(Node::Add(r0, km2));
+            let h = ar.intern_ck(in_mem(ha, 8));
             let kh = ar.imm(hdr);
-            let c2 = ar.intern(Node::Sub(h, kh));
+            let c2 = ar.intern_ck(Node::Sub(h, kh));
             let k6 = ar.imm(6);
-            let fa = ar.intern(Node::Add(r0, k6));
-            let fw = ar.intern(in_mem(fa, 8));
+            let fa = ar.intern_ck(Node::Add(r0, k6));
+            let fw = ar.intern_ck(in_mem(fa, 8));
             let ka = ar.imm(atom);
-            let c3 = ar.intern(Node::Sub(fw, ka));
-            let fl = ar.intern(in_flags());
-            let eq = ar.intern(Node::SetCC(cond_code(Cond::Eq), fl, fl));
+            let c3 = ar.intern_ck(Node::Sub(fw, ka));
+            let fl = ar.intern_ck(in_flags());
+            let eq = ar.intern_ck(Node::SetCC(cond_code(Cond::Eq), fl, fl));
             Segment {
                 steps: alloc::vec![
                     st(StepKind::Float, alloc::vec![Write { loc: Loc::Flags, val: c1 }], 1),
@@ -5159,15 +6195,15 @@ mod path_check {
 
         /// `is_list`: `cmp r0, NIL; je yes; t = r0 & 3; cmp t, 1; je yes; ud2`.
         fn list_test_seg(ar: &mut Arena) -> Segment {
-            let r0 = ar.intern(in_reg(0));
+            let r0 = ar.intern_ck(in_reg(0));
             let nil = ar.imm(crate::abi::TERM_NIL);
-            let c1 = ar.intern(Node::Sub(r0, nil));
+            let c1 = ar.intern_ck(Node::Sub(r0, nil));
             let k3 = ar.imm(3);
-            let t = ar.intern(Node::And(r0, k3));
+            let t = ar.intern_ck(Node::And(r0, k3));
             let one = ar.imm(1);
-            let c2 = ar.intern(Node::Sub(t, one));
-            let fl = ar.intern(in_flags());
-            let eq = ar.intern(Node::SetCC(cond_code(Cond::Eq), fl, fl));
+            let c2 = ar.intern_ck(Node::Sub(t, one));
+            let fl = ar.intern_ck(in_flags());
+            let eq = ar.intern_ck(Node::SetCC(cond_code(Cond::Eq), fl, fl));
             Segment {
                 steps: alloc::vec![
                     st(StepKind::Float, alloc::vec![Write { loc: Loc::Flags, val: c1 }], 1),

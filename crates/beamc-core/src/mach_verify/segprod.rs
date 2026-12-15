@@ -81,6 +81,9 @@ pub const ERR_NATIVE_THUNK: u16 = 18;
 pub const ERR_CALLRT: u16 = 19;
 pub const ERR_OP: u16 = 20;
 pub const ERR_BIFCMP_EXACT: u16 = 21;
+/// A collecting runtime call (`Yield`, `GcAlloc`) without a valid safepoint, or a stack-slot
+/// root below the stack pointer: no machine root set to state (fail-closed).
+pub const ERR_GC_ROOTS: u16 = 22;
 
 /// A short name of refusal `c` (census tables).
 pub fn err_name(c: u16) -> &'static str {
@@ -134,6 +137,8 @@ struct Task {
 /// restores, the label it jumps back to.
 struct Stub {
     sp: u32,
+    /// The stub's call collects (`CallRt Yield` / `GcAlloc`; not stack growth).
+    collects: bool,
     regs: Vec<u32>,
     back: u32,
     /// A `GcAlloc` stub: the words it asks for (`MovRI` into the second argument register).
@@ -382,7 +387,7 @@ fn link(p: &mut Prod, first: &mut u32, prev: u32, i: u32) {
 }
 
 fn sp_node(ar: &mut Arena, delta: i64) -> u32 {
-    let base = ar.intern(Node::SpEntry);
+    let base = ar.intern_ck(Node::SpEntry);
     if delta == 0 {
         base
     } else {
@@ -394,11 +399,11 @@ fn sp_node(ar: &mut Arena, delta: i64) -> u32 {
 /// The node read from register `r` (the pinned `ctx` register is `Ctx`, `sp` the frame's).
 fn reg(p: &Prod, ar: &mut Arena, r: u8, sp: i64) -> u32 {
     if r == p.ri.ctx {
-        ar.intern(Node::Ctx)
+        ar.intern_ck(Node::Ctx)
     } else if r == p.ri.sp {
         sp_node(ar, sp)
     } else {
-        ar.intern(in_reg(r as u32))
+        ar.intern_ck(in_reg(r as u32))
     }
 }
 
@@ -450,11 +455,11 @@ fn four<T>(a: T, b: T, c: T, d: T) -> Vec<T> {
 /// The flags an ALU op leaves (`NONE`: unknown).
 fn flags_of(ar: &mut Arena, op: AluOp, a: u32, b: u32, res: u32) -> u32 {
     match op {
-        AluOp::Add => ar.intern(Node::Add(a, b)),
-        AluOp::Sub => ar.intern(Node::Sub(a, b)),
+        AluOp::Add => ar.intern_ck(Node::Add(a, b)),
+        AluOp::Sub => ar.intern_ck(Node::Sub(a, b)),
         AluOp::And | AluOp::Or | AluOp::Xor => {
             let z = ar.imm(0);
-            ar.intern(Node::Sub(res, z))
+            ar.intern_ck(Node::Sub(res, z))
         }
         AluOp::Mul => NONE,
     }
@@ -463,10 +468,10 @@ fn flags_of(ar: &mut Arena, op: AluOp, a: u32, b: u32, res: u32) -> u32 {
 
 /// The word of `ctx.x_regs[i]`.
 fn xreg_word(ar: &mut Arena, i: usize) -> u32 {
-    let c = ar.intern(Node::Ctx);
+    let c = ar.intern_ck(Node::Ctx);
     let k = ar.imm((CTX_OFF_X_REGS + 8 * i as i32) as u32 as u64);
     let a = ar.add(c, k, false);
-    ar.intern(in_mem(a, 8))
+    ar.intern_ck(in_mem(a, 8))
 }
 
 fn xreg_words(ar: &mut Arena, n: u32) -> Result<Vec<u32>, u16> {
@@ -614,6 +619,31 @@ fn has_u32(v: &[u32], x: u32) -> bool {
     found
 }
 
+/// The safepoint of the call op at `pos` (`CallFunc` / `CallInd` / `CallRt`); `NONE` otherwise
+/// (`gc_roots` then takes the argument registers).
+fn call_safepoint(mf: &PhysMachFunction, pos: usize) -> u32 {
+    if pos >= mf.ops.len() {
+        return NONE;
+    }
+    match &mf.ops[pos] {
+        MachOp::CallFunc { safepoint, .. } => *safepoint,
+        MachOp::CallInd { safepoint, .. } => *safepoint,
+        MachOp::CallRt { safepoint, .. } => *safepoint,
+        _ => NONE,
+    }
+}
+
+/// The GC roots a call at `pos` may collect under (`Barrier.roots`): its safepoint's, or none
+/// when the call has no safepoint (the checker then keeps only GC-stable words, fail-closed).
+fn call_roots(p: &Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64) -> Vec<Loc> {
+    let sp = call_safepoint(mf, pos);
+    if sp == NONE {
+        Vec::new()
+    } else {
+        gc_roots(p, mf, ar, sp, s)
+    }
+}
+
 /// A call's writes: `rets` take the barrier's results, every other caller-saved allocatable
 /// register and the flags are clobbered.
 fn call_clobbers(p: &Prod, ar: &mut Arena, rets: &[u32]) -> Vec<Write> {
@@ -637,10 +667,17 @@ fn call_clobbers(p: &Prod, ar: &mut Arena, rets: &[u32]) -> Vec<Write> {
 }
 
 /// The GC roots of safepoint `sp` as locations: frame slots, and callee-saved registers by
-/// their CSR index (`X86_CSR`). `NONE` (stack growth): the argument registers.
+/// their CSR index (`X86_CSR`). `NONE` (stack growth): the argument registers; an index out of
+/// range: `[Reg(NONE)]` (refused).
 fn gc_roots(p: &Prod, mf: &PhysMachFunction, ar: &mut Arena, safepoint: u32, sp: i64) -> Vec<Loc> {
     let mut roots = Vec::new();
-    if safepoint == NONE || safepoint as usize >= mf.safepoints.len() {
+    if safepoint != NONE && safepoint as usize >= mf.safepoints.len() {
+        // A safepoint index out of range: no root set to state; `Reg(NONE)` is refused by
+        // `check_segment` (fail-closed, every caller).
+        roots.push(Loc::Reg(NONE));
+        return roots;
+    }
+    if safepoint == NONE {
         let mut i = 0;
         while i < p.ri.args.len() {
             roots.push(Loc::Reg(p.ri.args[i] as u32));
@@ -662,8 +699,14 @@ fn gc_roots(p: &Prod, mf: &PhysMachFunction, ar: &mut Arena, safepoint: u32, sp:
                 }
             }
             GcLocKind::StackSlot => {
-                let a = sp_node(ar, sp + r.reg_or_slot as i64);
-                roots.push(Loc::Mem { addr: a, width: 8 });
+                // A slot below the stack pointer is no machine root (Lean's `rootRaw` drops it):
+                // `Reg(NONE)`, which `check_segment` refuses (fail-closed).
+                if (r.reg_or_slot as i64) < 0 {
+                    roots.push(Loc::Reg(NONE));
+                } else {
+                    let a = sp_node(ar, sp + r.reg_or_slot as i64);
+                    roots.push(Loc::Mem { addr: a, width: 8 });
+                }
             }
             _ => {}
         }
@@ -806,6 +849,7 @@ struct StubScan {
     ok: bool,
     called: bool,
     gc_alloc: bool,
+    collects: bool,
     has_words: bool,
     words: u64,
     sp: u32,
@@ -849,6 +893,7 @@ fn stub_scan_op(p: &Prod, mf: &PhysMachFunction, frame: i64, sc: &mut StubScan) 
                 sc.called = true;
                 sc.sp = safepoint;
                 sc.gc_alloc = sym == RtSym::GcAlloc;
+                sc.collects = sym == RtSym::Yield || sym == RtSym::GcAlloc;
             }
         }
         MachOp::GrowStack { .. } => {
@@ -909,6 +954,7 @@ fn stub_at(p: &Prod, mf: &PhysMachFunction, l: u32) -> Option<Stub> {
         ok: true,
         called: false,
         gc_alloc: false,
+        collects: false,
         has_words: false,
         words: 0,
         sp: NONE,
@@ -925,6 +971,7 @@ fn stub_at(p: &Prod, mf: &PhysMachFunction, l: u32) -> Option<Stub> {
     let loads = sc.loads.clone();
     let sp = sc.sp;
     let gc_alloc = sc.gc_alloc;
+    let collects = sc.collects;
     let words: Option<u64> = if sc.has_words { Some(sc.words) } else { None };
     if !ok || back == NONE || saves.len() != loads.len() {
         return None;
@@ -952,7 +999,7 @@ fn stub_at(p: &Prod, mf: &PhysMachFunction, l: u32) -> Option<Stub> {
         s += 1;
     }
     if ok {
-        Some(Stub { sp, regs, back, alloc_words: if gc_alloc { words } else { None } })
+        Some(Stub { sp, collects, regs, back, alloc_words: if gc_alloc { words } else { None } })
     } else {
         None
     }
@@ -1078,7 +1125,7 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
         }
         MachOp::Load { dst, base, off } => {
             let a = addr(p, ar, *base, *off, s);
-            let v = ar.intern(in_mem(a, 8));
+            let v = ar.intern_ck(in_mem(a, 8));
             Ok(Op::Step(StepKind::Float, one(reg_write(p, *dst, v)?)))
         }
         MachOp::Store { src, base, off } => {
@@ -1122,12 +1169,12 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
         MachOp::RorRI { dst, amt } => {
             let a = reg(p, ar, *dst, s);
             let k = ar.imm(*amt as i64 as u64);
-            let r = ar.intern(Node::Opaque(0x0E00_0001, a, k));
+            let r = ar.intern_ck(Node::Opaque(0x0E00_0001, a, k));
             Ok(Op::Step(StepKind::Float, two(reg_write(p, *dst, r)?, flags_none())))
         }
         MachOp::Bswap { dst, wide } => {
             let a = reg(p, ar, *dst, s);
-            let r = ar.intern(Node::Opaque(0x0E00_0002 + *wide as u32, a, NONE));
+            let r = ar.intern_ck(Node::Opaque(0x0E00_0002 + *wide as u32, a, NONE));
             Ok(Op::Step(StepKind::Float, one(reg_write(p, *dst, r)?)))
         }
         MachOp::LoadIdx { dst, base, index, size } => {
@@ -1135,30 +1182,30 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
             let b = reg(p, ar, *base, s);
             let x = reg(p, ar, *index, s);
             let a = ar.add(b, x, false);
-            let r = ar.intern(in_mem(a, *size));
+            let r = ar.intern_ck(in_mem(a, *size));
             Ok(Op::Step(StepKind::Float, one(reg_write(p, *dst, r)?)))
         }
         MachOp::CmpRR { a, b } => {
             let x = reg(p, ar, *a, s);
             let y = reg(p, ar, *b, s);
-            let fl = ar.intern(Node::Sub(x, y));
+            let fl = ar.intern_ck(Node::Sub(x, y));
             Ok(Op::Step(StepKind::Float, one(Write { loc: Loc::Flags, val: fl })))
         }
         MachOp::CmpRI { a, imm } => {
             let x = reg(p, ar, *a, s);
             let y = ar.imm(*imm as i64 as u64);
-            let fl = ar.intern(Node::Sub(x, y));
+            let fl = ar.intern_ck(Node::Sub(x, y));
             Ok(Op::Step(StepKind::Float, one(Write { loc: Loc::Flags, val: fl })))
         }
         MachOp::SetCC { cond, dst } => {
-            let f = ar.intern(in_flags());
-            let c = ar.intern(Node::SetCC(cond_code(*cond), f, f));
+            let f = ar.intern_ck(in_flags());
+            let c = ar.intern_ck(Node::SetCC(cond_code(*cond), f, f));
             Ok(Op::Step(StepKind::Float, one(reg_write(p, *dst, c)?)))
         }
         MachOp::DivRem { rem } => {
             let a = reg(p, ar, p.ri.s0, s);
             let b = reg(p, ar, p.ri.s1, s);
-            let r = ar.intern(Node::Opaque(0x0E00_0020 + *rem as u32, a, b));
+            let r = ar.intern_ck(Node::Opaque(0x0E00_0020 + *rem as u32, a, b));
             // The x86 expansion pushes `rax` and `rdx` (`MState.divRem`): two words below SP.
             let m8 = sp_node(ar, s - 8);
             let m16 = sp_node(ar, s - 16);
@@ -1174,18 +1221,18 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
                 SymRef::XEntry(n) => Node::XEntry(*n),
                 SymRef::XRet => Node::XRet,
             };
-            let v = ar.intern(n);
+            let v = ar.intern_ck(n);
             Ok(Op::Step(StepKind::Float, one(reg_write(p, *dst, v)?)))
         }
         MachOp::PrimDesc { dst, local } => {
-            let v = ar.intern(Node::PrimDesc(*local));
+            let v = ar.intern_ck(Node::PrimDesc(*local));
             Ok(Op::Step(StepKind::Float, one(reg_write(p, *dst, v)?)))
         }
         // T2.
         MachOp::FloatBin { op: fop, dst, lhs, rhs } => {
             let a = reg(p, ar, *lhs, s);
             let b = reg(p, ar, *rhs, s);
-            let r = ar.intern(Node::Opaque(0x0E00_0100 + *fop as u32, a, b));
+            let r = ar.intern_ck(Node::Opaque(0x0E00_0100 + *fop as u32, a, b));
             Ok(Op::Step(StepKind::Float, one(reg_write(p, *dst, r)?)))
         }
         MachOp::FloatSqrt { dst, src } => float_un(p, ar, 0x0E00_0200, *dst, *src, s),
@@ -1193,7 +1240,7 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
             // The x86 expansion loads the sign mask into the scratch FP register `fs1`
             // (`MState.fnegScratch`).
             let a = reg(p, ar, *src, s);
-            let r = ar.intern(Node::Opaque(0x0E00_0201, a, NONE));
+            let r = ar.intern_ck(Node::Opaque(0x0E00_0201, a, NONE));
             let fs1 = p.ri.fs1 as u32;
             Ok(Op::Step(StepKind::Float, two(reg_write(p, *dst, r)?, Write { loc: Loc::Reg(fs1), val: NONE })))
         }
@@ -1214,7 +1261,7 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
             while w + 8 <= f {
                 let a = sp_node(ar, s - f + w);
                 let k = (w - (f - 8 * n)) / 8;
-                let v = if n > 0 && w >= f - 8 * n && k < n { ar.intern(in_reg(saved[k as usize])) } else { NONE };
+                let v = if n > 0 && w >= f - 8 * n && k < n { ar.intern_ck(in_reg(saved[k as usize])) } else { NONE };
                 ws.push(Write { loc: Loc::Mem { addr: a, width: 8 }, val: v });
                 w += 8;
             }
@@ -1231,7 +1278,7 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
             let mut k: i64 = 0;
             while k < n {
                 let a = sp_node(ar, s + f - 8 * n + 8 * k);
-                let v = ar.intern(in_mem(a, 8));
+                let v = ar.intern_ck(in_mem(a, 8));
                 ws.push(Write { loc: Loc::Reg(saved[k as usize]), val: v });
                 k += 1;
             }
@@ -1245,6 +1292,15 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
             Ok(Op::Step(StepKind::Gc { sp: NONE, roots, kept: Vec::new(), room: 0 }, Vec::new()))
         }
         MachOp::CallRt { sym: RtSym::Yield | RtSym::GcAlloc | RtSym::GrowStack, safepoint } => {
+            // A collecting call (`Yield`, `GcAlloc`) needs its safepoint's root set: the argument
+            // registers are not machine roots.
+            let collects = match op {
+                MachOp::CallRt { sym: RtSym::Yield, .. } | MachOp::CallRt { sym: RtSym::GcAlloc, .. } => true,
+                _ => false,
+            };
+            if collects && (*safepoint == NONE || *safepoint as usize >= mf.safepoints.len()) {
+                return Err(ERR_GC_ROOTS);
+            }
             push_rt_clobbers(p, first, prev, &[])?;
             let roots = gc_roots(p, mf, ar, *safepoint, s);
             Ok(Op::Step(StepKind::Gc { sp: *safepoint, roots, kept: Vec::new(), room: 0 }, Vec::new()))
@@ -1267,10 +1323,11 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
                 let args = xreg_words(ar, n)?;
                 let r0 = p.ri.rets[0] as u32;
                 let ws = call_clobbers(p, ar, &[r0]);
-                let b = push_step(p, StepKind::Barrier { op: B_CALL_BIF, imm: two(m as u64, f as u64), args }, ws)?;
+                let roots = call_roots(p, mf, ar, pos, s);
+                let b = push_step(p, StepKind::Barrier { op: B_CALL_BIF, imm: two(m as u64, f as u64), args, roots }, ws)?;
                 link(p, first, *prev, b);
                 *prev = b;
-                let v = ar.intern(in_reg(r0));
+                let v = ar.intern_ck(in_reg(r0));
                 let e = push_end(p, SegEnd::Return { vals: one(v) })?;
                 link(p, first, *prev, e);
                 return Ok(Op::Done);
@@ -1295,7 +1352,8 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
             let args = xreg_words(ar, n)?;
             let r0 = p.ri.rets[0] as u32;
             let ws = call_clobbers(p, ar, &[r0]);
-            Ok(Op::Step(StepKind::Barrier { op: B_CALL_BIF, imm: two(m as u64, f as u64), args }, ws))
+            let roots = call_roots(p, mf, ar, pos, s);
+            Ok(Op::Step(StepKind::Barrier { op: B_CALL_BIF, imm: two(m as u64, f as u64), args, roots }, ws))
         }
         MachOp::CallFunc { func, .. } if *func >= 0xFFFF_FF00 => Err(ERR_NATIVE_THUNK),
         // T7.
@@ -1307,7 +1365,8 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
             let args = arg_words(p, ar, np, s)?;
             let rets = ret_regs(p, nr)?;
             let ws = call_clobbers(p, ar, &rets);
-            Ok(Op::Step(StepKind::Barrier { op: B_CALL_DIRECT, imm: one(*func as u64), args }, ws))
+            let roots = call_roots(p, mf, ar, pos, s);
+            Ok(Op::Step(StepKind::Barrier { op: B_CALL_DIRECT, imm: one(*func as u64), args, roots }, ws))
         }
         // T4.
         MachOp::Jmp { label } => {
@@ -1348,8 +1407,8 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
         // T9.
         MachOp::CallRt { sym: RtSym::Raise, .. } => {
             // C ABI (ctx, class, reason): the exception leaves the function.
-            let class = ar.intern(in_reg(p.ri.args[1] as u32));
-            let reason = ar.intern(in_reg(p.ri.args[2] as u32));
+            let class = ar.intern_ck(in_reg(p.ri.args[1] as u32));
+            let reason = ar.intern_ck(in_reg(p.ri.args[2] as u32));
             let e = push_end(p, SegEnd::Raise { class, reason })?;
             link(p, first, *prev, e);
             Ok(Op::Done)
@@ -1360,11 +1419,12 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
             let msg = reg(p, ar, p.ri.args[2], s);
             let cret = p.ri.cret as u32;
             let ws = call_clobbers(p, ar, &[cret]);
-            Ok(Op::Step(StepKind::Barrier { op: B_SEND, imm: Vec::new(), args: two(pid, msg) }, ws))
+            let roots = call_roots(p, mf, ar, pos, s);
+            Ok(Op::Step(StepKind::Barrier { op: B_SEND, imm: Vec::new(), args: two(pid, msg), roots }, ws))
         }
         // T13: `beamrt_bif_cmp(ctx, a, b, exact)`: `cret`'s sign is the term order of `a` and
         // `b` (`exact`: `=:=`); no collection, no heap write (R-RT-BifCmp). One `Float` step:
-        // `cret` the comparison (the checker starts its memory-keeping epoch), the other
+        // `cret` the comparison in the current memory (`TermCmp`, no epoch boundary), the other
         // caller-saved registers and the flags clobbered.
         MachOp::CallRt { sym: RtSym::BifCmp, .. } => {
             let exact = match const_before(mf, pos, p.ri.args[3]) {
@@ -1376,7 +1436,7 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
             let b = reg(p, ar, p.ri.args[2], s);
             let cret = p.ri.cret as u32;
             let mut ws = call_clobbers(p, ar, &[cret]);
-            ws[0].val = ar.intern(term_cmp_seg(exact, a, b));
+            ws[0].val = ar.intern_ck(term_cmp_seg(exact, a, b));
             Ok(Op::Step(StepKind::Float, ws))
         }
         MachOp::CallRt { .. } => Err(ERR_CALLRT),
@@ -1386,7 +1446,7 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
 
 fn float_un(p: &Prod, ar: &mut Arena, code: u32, dst: u8, src: u8, s: i64) -> Result<Op, u16> {
     let a = reg(p, ar, src, s);
-    let r = ar.intern(Node::Opaque(code, a, NONE));
+    let r = ar.intern_ck(Node::Opaque(code, a, NONE));
     Ok(Op::Step(StepKind::Float, one(reg_write(p, dst, r)?)))
 }
 
@@ -1408,7 +1468,8 @@ fn call_bif_direct(p: &Prod, mf: &PhysMachFunction, atoms: &[String], ar: &mut A
     }
     let cret = p.ri.cret as u32;
     let ws = call_clobbers(p, ar, &[cret]);
-    Ok(Op::Step(StepKind::Barrier { op: B_CALL_BIF, imm: two(m as u64, f as u64), args }, ws))
+    let roots = call_roots(p, mf, ar, pos, s);
+    Ok(Op::Step(StepKind::Barrier { op: B_CALL_BIF, imm: two(m as u64, f as u64), args, roots }, ws))
 }
 
 /// The direct-BIF key `key`'s `(module atom, function atom, arity)`: the module atom from the
@@ -1467,6 +1528,10 @@ fn exc_check(p: &Prod, mf: &PhysMachFunction, pos: usize, cond: Cond) -> bool {
 /// `Jcc cond label` at `pos` (T4, T6, T11).
 fn jcc(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64, cond: Cond, label: u32, on_path: &Vec<u32>, first: &mut u32, prev: &mut u32, sub: &mut Vec<Task>) -> Result<Op, u16> {
     if let Some(stub) = stub_at(p, mf, label) {
+        // A collecting stub (`Yield`, `GcAlloc`) needs its safepoint's root set.
+        if stub.collects && (stub.sp == NONE || stub.sp as usize >= mf.safepoints.len()) {
+            return Err(ERR_GC_ROOTS);
+        }
         // T6: one one-sided `Gc` (taken on every path: an over-approximation of the hot path
         // that skips it), then the code it jumps back to.
         let roots = if stub.sp == NONE {
@@ -1532,8 +1597,8 @@ fn jcc(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64, 
         return Ok(Op::Goto(pos + 1));
     }
     let exc = exc_check(p, mf, pos, cond);
-    let f = ar.intern(in_flags());
-    let c = ar.intern(Node::SetCC(cond_code(cond), f, f));
+    let f = ar.intern_ck(in_flags());
+    let c = ar.intern_ck(Node::SetCC(cond_code(cond), f, f));
     let b = push_step(p, StepKind::Branch { cond: c, then_step: NONE, else_step: NONE }, Vec::new())?;
     if exc {
         p.exc_branches.push(b);
@@ -1750,6 +1815,49 @@ mod tests {
         assert!(kinds(&out2.segs[0]).contains(&4));
     }
 
+    /// A collecting stub (`GcAlloc`, `Yield`) without a valid safepoint is refused, not given
+    /// the argument registers as roots; a stack-slot root below the stack pointer becomes
+    /// `Reg(NONE)`, which `check_segment` refuses.
+    #[test]
+    fn collecting_calls_need_a_root_set() {
+        use crate::abi::{GcRootKind, StackMapRoot};
+        use crate::opt_verify::seg::check_segment;
+        let none_sp = MachSafepoint { line: 0, roots: Vec::new() };
+        let stub = |sym: RtSym, safepoint: u32| {
+            alloc::vec![
+                MachOp::MovRI { dst: 6, imm: 3 },
+                MachOp::CallRt { sym, safepoint },
+                MachOp::Jmp { label: 2 },
+            ]
+        };
+        assert!(run(&stub_fn(stub(RtSym::GcAlloc, 0), none_sp.clone())).is_ok());
+        assert_eq!(run(&stub_fn(stub(RtSym::GcAlloc, 7), none_sp.clone())).err(), Some(ERR_GC_ROOTS));
+        assert_eq!(run(&stub_fn(stub(RtSym::Yield, NONE), none_sp.clone())).err(), Some(ERR_GC_ROOTS));
+        // A direct collecting call without a safepoint, likewise.
+        let direct = |safepoint: u32| mf(alloc::vec![MachOp::CallRt { sym: RtSym::Yield, safepoint }, MachOp::MovRR { dst: 0, src: 7 }, MachOp::Ret], 0, 1, alloc::vec![none_sp.clone()]);
+        assert!(run(&direct(0)).is_ok());
+        assert_eq!(run(&direct(NONE)).err(), Some(ERR_GC_ROOTS));
+        // An ordinary call whose safepoint is out of range: its barrier roots are `[Reg(NONE)]`.
+        let mut ar0 = Arena::new();
+        let call = mf(alloc::vec![MachOp::FrameEnter { frame: 16 }, MachOp::CallFunc { func: 0, safepoint: 9 }, MachOp::FrameExit { frame: 16 }, MachOp::Ret], 16, 1, alloc::vec![none_sp.clone()]);
+        let out0 = produce(&mut ar0, &call, Target::LinuxX86_64, 1, &[(0, 1)], &[]).unwrap();
+        let bar = out0.segs[0].steps.iter().find(|s| matches!(s.kind, StepKind::Barrier { .. })).unwrap();
+        if let StepKind::Barrier { roots, .. } = &bar.kind {
+            assert_eq!(roots, &alloc::vec![Loc::Reg(NONE)]);
+        }
+        assert!(!check_segment(&ar0, &out0.segs[0]));
+        // A negative stack slot root: produced as `Reg(NONE)`, refused by `check_segment`.
+        let neg = MachSafepoint { line: 0, roots: alloc::vec![StackMapRoot { loc_kind: GcLocKind::StackSlot, root_kind: GcRootKind::TaggedTerm, reg_or_slot: -8 }] };
+        let mut ar = Arena::new();
+        let m = mf(alloc::vec![MachOp::CallRt { sym: RtSym::Yield, safepoint: 0 }, MachOp::MovRR { dst: 0, src: 7 }, MachOp::Ret], 0, 1, alloc::vec![neg]);
+        let out = produce(&mut ar, &m, Target::LinuxX86_64, 1, &[(0, 1)], &[]).unwrap();
+        let gc = out.segs[0].steps.iter().find(|s| matches!(s.kind, StepKind::Gc { .. })).unwrap();
+        if let StepKind::Gc { roots, .. } = &gc.kind {
+            assert_eq!(roots, &alloc::vec![Loc::Reg(NONE)]);
+        }
+        assert!(!check_segment(&ar, &out.segs[0]));
+    }
+
     #[test]
     fn stub_with_a_shared_restore_label() {
         // The OTP shape: `Store; MovRR rdi, ctx; MovRI rsi, n; GcAlloc; L28: Load; Jmp back`.
@@ -1811,8 +1919,8 @@ mod tests {
         let enter = &out.segs[0].steps[0];
         // Flags plus four frame words; the slots at SpEntry - 16 / - 8 hold rbx / rbp.
         assert_eq!(enter.writes.len(), 5);
-        let rbx = ar.intern(in_reg(3));
-        let rbp = ar.intern(in_reg(5));
+        let rbx = ar.intern_ck(in_reg(3));
+        let rbp = ar.intern_ck(in_reg(5));
         assert_eq!(enter.writes[3].val, rbx);
         assert_eq!(enter.writes[4].val, rbp);
         assert_eq!(enter.writes[1].val, NONE);

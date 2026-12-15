@@ -126,6 +126,7 @@ pub fn emit_cert(f: &SsaFunction, g: &SsaFunction, c: &CutCert) -> (u8, Option<C
             tgt_decisions: tgt_decisions(&t.tgt_decisions),
             infeasible_fact: t.infeasible_fact,
             word_premises: Vec::new(),
+            derive_steps: Vec::new(),
         });
         p += 1;
     }

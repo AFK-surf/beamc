@@ -261,6 +261,36 @@ impl Arena {
         id
     }
 
+    /// ARENA-CHILDREN-BELOW (B3's `KidsIn`): every operand of `n` that is not `NONE` is an
+    /// existing node (`< nodes.len()`). `NONE` operands are allowed (read leaves, unary opaque
+    /// operations, value nodes with one operand; P1 ruling 12-15 10:07, Lean's WF is NONE-tolerant).
+    pub fn kids_below(&self, n: Node) -> bool {
+        let len = self.nodes.len() as u64;
+        let (a, b) = match n {
+            Node::Op(_, a, b) | Node::Fails(_, a, b) | Node::SetCC(_, a, b) | Node::Opaque(_, a, b) => (a, b),
+            Node::Add(a, b) | Node::Sub(a, b) | Node::And(a, b) | Node::Or(a, b) | Node::Xor(a, b) | Node::Mul(a, b) => (a, b),
+            Node::Shift(_, a, _) | Node::Load(a, _) => (a, NONE),
+            _ => (NONE, NONE),
+        };
+        let ok_a = if a == NONE { true } else { (a as u64) < len };
+        let ok_b = if b == NONE { true } else { (b as u64) < len };
+        ok_a && ok_b
+    }
+
+    /// `intern` for the Route B checker and producer (`certcheck_mach`, `certcheck_word`,
+    /// `certcheck_derive`, `mach_verify::segprod`, and the arena's own builders below): a node
+    /// with an operand that is neither `NONE` nor an existing node sets `overflow` and is not interned
+    /// (ARENA-CHILDREN-BELOW, B3's `KidsIn`; fail-closed: every caller checks `overflow`). The
+    /// src side's `instr_sym` nodes keep `intern`: their kids-below is `Arena.WF` (P2's
+    /// `KidsIn.grow`, `src_val_wf` / `SrcGrowW`).
+    pub fn intern_ck(&mut self, n: Node) -> u32 {
+        if !self.kids_below(n) {
+            self.overflow = true;
+            return 0;
+        }
+        self.intern(n)
+    }
+
     pub fn get(&self, id: u32) -> Node {
         self.nodes[id as usize]
     }
@@ -271,11 +301,11 @@ impl Arena {
     }
 
     pub fn imm(&mut self, c: u64) -> u32 {
-        self.intern(Node::Imm(c))
+        self.intern_ck(Node::Imm(c))
     }
 
     pub fn val(&mut self, v: u32) -> u32 {
-        self.intern(Node::Val(v))
+        self.intern_ck(Node::Val(v))
     }
 
     /// A new unknown word. Fresh nodes are unique by construction, so they bypass the
@@ -333,7 +363,7 @@ impl Arena {
             } else {
                 Node::Add(a, b)
             };
-            return self.intern(n);
+            return self.intern_ck(n);
         }
         self.rebuild(&mut terms, k)
     }
@@ -380,7 +410,7 @@ impl Arena {
                 acc = if acc == NONE {
                     live[i].0
                 } else {
-                    self.intern(Node::Add(acc, live[i].0))
+                    self.intern_ck(Node::Add(acc, live[i].0))
                 };
             }
             i += 1;
@@ -389,7 +419,7 @@ impl Arena {
         while i < live.len() {
             if live[i].1 {
                 let base = if acc == NONE { self.imm(0) } else { acc };
-                acc = self.intern(Node::Sub(base, live[i].0));
+                acc = self.intern_ck(Node::Sub(base, live[i].0));
             }
             i += 1;
         }
@@ -400,7 +430,7 @@ impl Arena {
             return acc;
         }
         let c = self.imm(k);
-        self.intern(Node::Add(acc, c))
+        self.intern_ck(Node::Add(acc, c))
     }
 
     pub fn alu(&mut self, op: AluOp, a: u32, b: u32) -> u32 {
@@ -416,7 +446,7 @@ impl Arena {
                     if x == y {
                         return x;
                     }
-                    self.intern(Node::And(x, y))
+                    self.intern_ck(Node::And(x, y))
                 }
             },
             AluOp::Or => match (ca, cb) {
@@ -426,7 +456,7 @@ impl Arena {
                     if x == y {
                         return x;
                     }
-                    self.intern(Node::Or(x, y))
+                    self.intern_ck(Node::Or(x, y))
                 }
             },
             AluOp::Xor => match (ca, cb) {
@@ -436,14 +466,14 @@ impl Arena {
                         return self.imm(0);
                     }
                     let (x, y) = if a <= b { (a, b) } else { (b, a) };
-                    self.intern(Node::Xor(x, y))
+                    self.intern_ck(Node::Xor(x, y))
                 }
             },
             AluOp::Mul => match (ca, cb) {
                 (Some(x), Some(y)) => self.imm(x.wrapping_mul(y)),
                 _ => {
                     let (x, y) = if a <= b { (a, b) } else { (b, a) };
-                    self.intern(Node::Mul(x, y))
+                    self.intern_ck(Node::Mul(x, y))
                 }
             },
         }
@@ -463,7 +493,7 @@ impl Arena {
                 };
                 self.imm(r)
             }
-            None => self.intern(Node::Shift(shift_code(op), a, n as u8)),
+            None => self.intern_ck(Node::Shift(shift_code(op), a, n as u8)),
         }
     }
 }
@@ -490,5 +520,33 @@ mod code_tests {
             assert!(!seen.contains(&shift_code(s)));
             seen.push(shift_code(s));
         }
+    }
+
+    /// ARENA-CHILDREN-BELOW: `intern_ck` refuses a node whose operand is not an existing node
+    /// (sets `overflow`, interns nothing); leaves and in-range operands intern as `intern`.
+    #[test]
+    fn intern_ck_refuses_forward_kids() {
+        use super::{Arena, Node, NONE};
+        let mut ar = Arena::new();
+        let x = ar.val(0);
+        let k = ar.imm(3);
+        let len = ar.nodes.len();
+        let a = ar.intern_ck(Node::And(x, k));
+        assert!(!ar.overflow);
+        assert_eq!(a as usize, len);
+        assert!(ar.kids_below(Node::Op(7, x, NONE)));
+        assert!(ar.kids_below(Node::Opaque(9, NONE, NONE)));
+        let before = ar.nodes.len();
+        let bad = ar.intern_ck(Node::Add(x, before as u32));
+        assert_eq!(bad, 0);
+        assert!(ar.overflow);
+        assert_eq!(ar.nodes.len(), before);
+        let mut ar2 = Arena::new();
+        let y = ar2.val(1);
+        let _ = ar2.intern_ck(Node::Load(y + 5, 0));
+        assert!(ar2.overflow);
+        let mut ar3 = Arena::new();
+        let _ = ar3.intern_ck(Node::Shift(0, NONE, 4));
+        assert!(!ar3.overflow);
     }
 }

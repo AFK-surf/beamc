@@ -112,7 +112,13 @@ pub enum StepKind {
     /// identify it (SSA: instruction shape class and its non-operand fields; Mach: the call /
     /// runtime entry and its immediates), `args` are its operand nodes; its results are the
     /// step's `writes`, which the engine rebinds to fresh nodes shared by both sides.
-    Barrier { op: u32, imm: Vec<u64>, args: Vec<u32> },
+    ///
+    /// `roots` (Mach side): for a barrier that may collect (`certcheck_mach::barrier_collects`),
+    /// the call site's safepoint roots, the same locations a `Gc` step carries; the engine keeps
+    /// a register the barrier does not write only if it is a root holding a value or a GC-stable
+    /// word, or a GC-stable word (`certcheck_mach::gc_stable`). Empty for a barrier that does
+    /// not collect, and on the SSA side.
+    Barrier { op: u32, imm: Vec<u64>, args: Vec<u32>, roots: Vec<Loc> },
     /// A GC safepoint (Mach side, one-sided under `Side::SsaMach`; a Mach yield included):
     /// `roots` are the stack-map row's term locations (registers, frame slots), `kept` the
     /// locations of non-term lanes (`I64` / `Bool` / `F64`) the safepoint preserves. The engine
@@ -372,17 +378,8 @@ fn step_tree_ok(ar: &Arena, st: &SymStep) -> bool {
     if ok {
         ok = match &st.kind {
             StepKind::Branch { cond, .. } => mach_tree_ok(ar, *cond),
-            StepKind::Barrier { args, .. } => all_trees(ar, args),
-            StepKind::Gc { roots, kept, .. } => {
-                let mut g = true;
-                let mut i = 0;
-                while i < roots.len() + kept.len() && g {
-                    let l = if i < roots.len() { &roots[i] } else { &kept[i - roots.len()] };
-                    g = loc_tree_ok(ar, l);
-                    i += 1;
-                }
-                g
-            }
+            StepKind::Barrier { args, roots, .. } => all_trees(ar, args) && roots_ok(ar, roots),
+            StepKind::Gc { roots, kept, .. } => roots_ok(ar, roots) && roots_ok(ar, kept),
             _ => true,
         };
     }
@@ -402,6 +399,25 @@ fn term_cmp_write_ok(ar: &Arena, st: &SymStep, w: &Write) -> bool {
             reg && seg && a != NONE && b != NONE && mach_tree_ok(ar, a) && mach_tree_ok(ar, b)
         }
         _ => false,
+    }
+}
+
+/// Every root / kept location is a tree location and names a register (no `Reg(NONE)`: the
+/// producer makes one for a callee-saved register index out of range, `segprod::gc_roots`).
+fn roots_ok(ar: &Arena, locs: &[Loc]) -> bool {
+    let mut g = true;
+    let mut i = 0;
+    while i < locs.len() && g {
+        g = loc_tree_ok(ar, &locs[i]) && reg_named(&locs[i]);
+        i += 1;
+    }
+    g
+}
+
+fn reg_named(l: &Loc) -> bool {
+    match l {
+        Loc::Reg(r) => *r != NONE,
+        _ => true,
     }
 }
 
