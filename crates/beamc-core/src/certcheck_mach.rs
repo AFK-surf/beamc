@@ -302,6 +302,25 @@ pub const RG_CTX_EXT: u8 = 4;
 /// `NIF_MODULE_WORDS` words; the pointer never changes, TCB row R-RT-NIF-MODULES-CONST).
 pub const RG_RT_STATIC: u8 = 5;
 
+/// Is `b` a load of `Process.nif_modules` (from any epoch: the pointer word is the same in every
+/// epoch and its address does not move, NODE-ID 2)?
+fn is_nif_bitmap_base(ar: &Arena, b: u32) -> bool {
+    match ar.get(b) {
+        Node::Load(p, _) => nif_modules_ptr(ar, p),
+        _ => false,
+    }
+}
+
+/// The region of `[base + k, + width)` for a bitmap base: one word of the bitmap, or none.
+fn nif_bitmap_region(k: i64, width: u8) -> u8 {
+    let words = crate::abi_names::nif::NIF_MODULE_WORDS as i64;
+    if width == 8 && k >= 0 && k % 8 == 0 && k / 8 < words {
+        RG_RT_STATIC
+    } else {
+        RG_NONE
+    }
+}
+
 /// Is `p` the address of `Process.nif_modules`, `Ctx + NIF_MODULES_PTR`?
 fn nif_modules_ptr(ar: &Arena, p: u32) -> bool {
     let (b, k) = base_off(ar, p);
@@ -347,13 +366,8 @@ fn ctx_real_offset(k: i64) -> bool {
 pub fn region_of(ar: &Arena, st: &MState, addr: u32, width: u8) -> u8 {
     let (b, k) = base_off(ar, addr);
     let end = k.saturating_add(width as i64);
-    if let Node::Load(p, _) = ar.get(b) {
-        if nif_modules_ptr(ar, p) {
-            // A bitmap word: the pointer word is the same in every epoch (its address does not
-            // move, NODE-ID 2), so a load of it from any epoch points at the bitmap.
-            let words = crate::abi_names::nif::NIF_MODULE_WORDS as i64;
-            return if width == 8 && k >= 0 && k % 8 == 0 && k / 8 < words { RG_RT_STATIC } else { RG_NONE };
-        }
+    if is_nif_bitmap_base(ar, b) {
+        return nif_bitmap_region(k, width);
     }
     match ar.get(b) {
         Node::SpEntry => {
