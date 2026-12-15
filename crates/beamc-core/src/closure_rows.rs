@@ -326,3 +326,90 @@ pub(crate) fn check_local_funs(
     }
     ok
 }
+
+/// Whether `v` is function `g`'s FunT index `fun_index[g]`, which exists (in bounds and not
+/// `ssa::program::NO_FUN_INDEX`).
+fn index_ok(fun_index: &[u32], g: usize, v: u32) -> bool {
+    if g < fun_index.len() {
+        (fun_index[g] != crate::ssa::program::NO_FUN_INDEX) & (fun_index[g] == v)
+    } else {
+        false
+    }
+}
+
+/// **The linked local fun rows carry the functions' FunT indices** (FUNINDEX-OF-IMAGE, fail
+/// closed): the rows of `out`'s `.rodata` read as the runtime reads them (the export table's
+/// header word at `+ 4`: `REFLECTION` set, the displacement to the reflection tail, `LOCAL_FUNS`
+/// the low bit; the tail's rows, `table_rows`), and as the proofs read them (`localFunRows`), give
+/// the function `g` whose x-entry a row has the row's `new_index` (bytes 20..24) equal to
+/// `fun_index[g]`, the FunT index the lift gives `g` (`ssa::program::fun_index_table`). Also
+/// checked, so that "the row of an x-entry" is one row: the rows' x-entries strictly increase and
+/// the functions' non-zero x-entries increase with the function index (as `check_local_funs`).
+///
+/// `beamrt_make_fun` interns a closure of `g` under that `new_index` (`program::local_fun`), the
+/// `Prog.funIndexAt g` of `RowSem.makeFun` (`ProgOfImage.funIndexAt`). No rows (no `REFLECTION`
+/// header, or a tail without a local fun table) is no closure identity to check.
+pub(crate) fn check_linked_indices(out: &CompiledProgram, fun_index: &[u32]) -> bool {
+    let rodata = &out.rodata;
+    let off = match crate::encode::verify::export_table_offset(out) {
+        Some(off) => off,
+        None => return true,
+    };
+    if off > rodata.len() {
+        return true;
+    }
+    if rodata.len() - off < 8 {
+        return true;
+    }
+    let fmt = rd32(rodata, off + 4);
+    if fmt >> 31 == 0 {
+        return true;
+    }
+    let disp = (fmt & 0x7fff_ffff) as usize - (fmt % 8) as usize;
+    if disp > rodata.len() - off {
+        return true;
+    }
+    let tail = &rodata[off + disp..];
+    let (first, rows) = match table_rows(tail, fmt % 8 == 1) {
+        Some(p) => p,
+        None => return true,
+    };
+    let n = out.funcs.len();
+    let mut ok = true;
+    let mut prev = 0;
+    let mut g = 0;
+    while g < n {
+        let x = out.funcs[g].xentry;
+        if x != 0 {
+            ok &= prev < x;
+            prev = x;
+        }
+        g += 1;
+    }
+    let mut last = 0;
+    let mut g = 0;
+    let mut r = 0;
+    while r < rows {
+        let at = first + ROW * r;
+        let x = rd32(tail, at);
+        ok &= last < x;
+        last = x;
+        let mut seek = true;
+        while seek {
+            if g < n {
+                if out.funcs[g].xentry < x {
+                    g += 1;
+                } else {
+                    seek = false;
+                }
+            } else {
+                seek = false;
+            }
+        }
+        if g < n && out.funcs[g].xentry == x {
+            ok &= index_ok(fun_index, g, rd32(tail, at + 20));
+        }
+        r += 1;
+    }
+    ok
+}
