@@ -21,6 +21,7 @@
 #        <out-dir>/mutants.json    mutation escapes of the selection and lower_rt checkers (mutants.py)
 #        <out-dir>/b2.tsv          reading (b): b2-census over hello88 (one row per function, `#` lines)
 #        <out-dir>/b3/b3.json      reading (b3): where hello88 halts at the runtime gate (b3.py; needs gdb)
+#        <out-dir>/b3/b3-gate-log.{json,tsv}  every call the gate would refuse, by MFA (b3.py --gate log)
 #        <out-dir>/summary.txt     the one-line summary, also the last line on stdout (<= 140 chars)
 # exit:  0 measured. Non-zero: not measured, and the last line on stdout and on stderr is
 #        `not measured: <reason>`; nothing is left in <out-dir> that could be taken for a number.
@@ -131,6 +132,8 @@ stage="reading (b3): hello88 under the runtime gate (b3.py)"
 # this commit (its F0_BUILTINS), not a stored file.
 command -v gdb > /dev/null || not_measured "gdb not found: b3 needs it" 2
 python3 "$here/b3.py" "$root/target/release/beamc" "$rt" "$OTP" "$out/b3" "$sha" "${h88[@]}"
+stage="reading (b3): every call the gate would refuse (b3.py --gate log)"
+python3 "$here/b3.py" --gate log "$root/target/release/beamc" "$rt" "$OTP" "$out/b3" "$sha" "${h88[@]}"
 stage="proofs (proved.py)"
 python3 "$here/proved.py" "$root" "$out/proved.json"
 stage="combine"
