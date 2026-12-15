@@ -257,7 +257,12 @@ def main():
         for i in range(min(len(ca), len(cb))):
             if ca[i] != cb[i]:
                 t["ctx"][name_at.get(i * 8, "off%d" % (i * 8))] += 1
-        if fr is not None:
+        if fr is not None and row["sem"] == "bifDirect" and "/" not in mfa:
+            # an unknown BIF id: its arity, so which of rdx/rcx/r8 are arguments, is not known
+            t["args"]["undecided(arity)"] += 1
+        elif fr is not None:
+            # only the first n decoded words are arguments (bifDirect: rdx, rcx, r8; the rest
+            # hold whatever the caller left there)
             for j, d in enumerate((e["pre"].get("args") or [])[:n]):
                 if d and d.get("truncated"):
                     t["args"]["x%d:undecided" % j] += 1

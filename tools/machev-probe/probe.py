@@ -408,7 +408,13 @@ class Entry(gdb.Breakpoint):
         s["sym"] = self.location
         if self.callee in RESULT_ROWS:
             s["rt"] = rtstate(s["regs"]["r15"])
-            if s["ctx"]:
+            if self.callee == "thunk.bifDirect":
+                # beamrt_call_bif_direct(ctx, key, arg0, arg1, arg2): the BIF's arguments are C
+                # arguments 2..4, not the x registers (those hold whatever the caller left there).
+                # All three are recorded; a BIF of arity n has only the first n, and readers take
+                # [:n] with n from the BIF id (check.py rt_note; undecided when the id is unknown).
+                s["args"] = [decode(s["regs"][r]) for r in ("rdx", "rcx", "r8")]
+            elif s["ctx"]:
                 s["args"] = args_of(s["ctx"])
         purge_restores(rsp, s["regs"]["r15"])
         if self.callee in COLLECTING:
