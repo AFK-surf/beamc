@@ -106,11 +106,11 @@ theorem ts_loop1 (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤ 
     (hovT : T.overflow = false) {v : alloc.vec.Vec (U32 × Bool)}
     (hl : BeamcProofs.RouteB.Cut.Word.LitsTrue ρ ⟨v⟩) {w : U32} {imms : Slice (U64 × U64)}
     {ar ar' : Arena} {it' iaf' : Bool}
-    (h : certcheck_mach.path_check.type_set_rule_loop1 ar v w imms false true 0#usize
+    (h : certcheck_mach.path_check.type_set_rule_loop0 ar ⟨v⟩ w imms false true 0#usize
       = ok (ar', it', iaf')) :
     Grows ar ar' ∧ (Grows ar' T → (it' = true → ImmMatch ρ T E ⟨v⟩ imms w) ∧
       (iaf' = true → ∀ k (hk : k < imms.val.length), ImmMiss ρ T E ⟨v⟩ imms w k hk)) := by
-  unfold certcheck_mach.path_check.type_set_rule_loop1 at h
+  unfold certcheck_mach.path_check.type_set_rule_loop0 at h
   refine BeamcProofs.Opt.Escape.loop_success _
     (fun (st : Arena × Bool × Bool × Usize) => Grows ar st.1 ∧ (Grows st.1 T →
       (st.2.1 = true → ImmMatch ρ T E ⟨v⟩ imms w) ∧
@@ -121,7 +121,7 @@ theorem ts_loop1 (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤ 
       (r.2.2 = true → ∀ k (hk : k < imms.val.length), ImmMiss ρ T E ⟨v⟩ imms w k hk)))
     ?_ ?_ _ _ ?_ h
   · rintro ⟨a1, it, iaf, j⟩ ⟨a2, it2, iaf2, j2⟩ ⟨g0, inv⟩ step
-    unfold certcheck_mach.path_check.type_set_rule_loop1.body at step
+    unfold certcheck_mach.path_check.type_set_rule_loop0.body at step
     dsimp only at step
     split at step
     · rename_i hj
@@ -167,7 +167,7 @@ theorem ts_loop1 (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤ 
         · ok_inj hiaf1; subst hiaf1; cases e
     · simp at step
   · rintro ⟨a1, it, iaf, j⟩ y ⟨g0, inv⟩ step
-    unfold certcheck_mach.path_check.type_set_rule_loop1.body at step
+    unfold certcheck_mach.path_check.type_set_rule_loop0.body at step
     dsimp only at step
     split at step
     · obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -222,9 +222,10 @@ theorem subtag_mask_bv : (abi.HDR_SUBTAG_MASK : U64).bv = 60#64 := by
 set_option maxHeartbeats 2000000 in
 /-- **`header_subtag_of`**: a found node is `w`'s header word masked by `HDR_SUBTAG_MASK`. -/
 theorem header_subtag_of_sound (hp : PathVal (wArena T) E ρ) {ar ar1 : Arena} (hg : Grows ar T)
-    {lit w p : U32}
-    (h : certcheck_mach.path_check.header_subtag_of ar lit w = ok (some p, ar1)) :
-    ar1 = ar ∧ HdrNode ρ T w p := by
+    {lit w p ep : U32}
+    (h : certcheck_mach.path_check.header_subtag_of ar lit w ep = ok (some p, ar1)) :
+    ar1 = ar ∧ ∃ x a1 : U32, (wArena T)[x.val]? = some (.Load a1 ep) ∧ ρ a1.val = ρ w.val - 2#64 ∧
+      ρ p.val = ρ x.val &&& 60#64 := by
   unfold certcheck_mach.path_check.header_subtag_of at h
   obtain ⟨n, -, h⟩ := (bind_eq_ok _ _ _).mp h
   cases n <;> try (dsimp only at h; ok_inj h; exact h.1.elim)
@@ -256,6 +257,11 @@ theorem header_subtag_of_sound (hp : PathVal (wArena T) E ρ) {ar ar1 : Arena} (
       cases n2 <;> try (dsimp only at h; ok_inj h; exact h.1.elim)
       case Load a1 e =>
         try dsimp only at h
+        split at h
+        swap
+        · ok_inj h; exact h.1.elim
+        rename_i hep
+        subst hep
         obtain ⟨p1, hp1, h⟩ := (bind_eq_ok _ _ _).mp h
         obtain ⟨b3, hb3, h⟩ := (bind_eq_ok _ _ _).mp h
         split at h
@@ -267,7 +273,7 @@ theorem header_subtag_of_sound (hp : PathVal (wArena T) E ρ) {ar ar1 : Arena} (
           subst hb3t
           have hpq := BeamcProofs.CertCheck.MemReadSem.pair_eq_true hb3
           subst hpq
-          refine ⟨rfl, x, a1, e, word_node hg2 hg rfl, base_off_m2 hp hg hp1, ?_⟩
+          refine ⟨rfl, x, a1, word_node hg2 hg rfl, base_off_m2 hp hg hp1, ?_⟩
           have hand := hp.band _ _ _ (word_node hg1 hg rfl)
           simp only [u] at hand
           have hmT : (wArena T)[m.val]? = some (.Imm abi.HDR_SUBTAG_MASK) := by
@@ -279,10 +285,18 @@ theorem header_subtag_of_sound (hp : PathVal (wArena T) E ρ) {ar ar1 : Arena} (
           · rw [hmv, BitVec.and_comm]
         · ok_inj h; exact h.1.elim
 
+/-- `header_subtag_of`'s node as a `HdrNode`. -/
+theorem header_subtag_of_node (hp : PathVal (wArena T) E ρ) {ar ar1 : Arena} (hg : Grows ar T)
+    {lit w p ep : U32}
+    (h : certcheck_mach.path_check.header_subtag_of ar lit w ep = ok (some p, ar1)) :
+    ar1 = ar ∧ HdrNode ρ T w p := by
+  obtain ⟨e1, x, a1, hx, ha1, hh⟩ := header_subtag_of_sound hp hg h
+  exact ⟨e1, x, a1, ep, hx, ha1, hh⟩
+
 set_option maxHeartbeats 2000000 in
 /-- `header_subtag_of` does not change the arena. -/
-theorem header_subtag_of_frame {ar ar1 : Arena} {lit w : U32} {o : Option U32}
-    (h : certcheck_mach.path_check.header_subtag_of ar lit w = ok (o, ar1)) : ar1 = ar := by
+theorem header_subtag_of_frame {ar ar1 : Arena} {lit w ep : U32} {o : Option U32}
+    (h : certcheck_mach.path_check.header_subtag_of ar lit w ep = ok (o, ar1)) : ar1 = ar := by
   unfold certcheck_mach.path_check.header_subtag_of at h
   obtain ⟨n, -, h⟩ := (bind_eq_ok _ _ _).mp h
   cases n <;> try (dsimp only at h; ok_inj h; exact h.2.symm)
@@ -303,27 +317,28 @@ theorem header_subtag_of_frame {ar ar1 : Arena} {lit w : U32} {o : Option U32}
       cases n2 <;> try (dsimp only at h; ok_inj h; exact h.2.symm)
       case Load a1 e =>
         dsimp only at h
+        split at h
+        swap
+        · ok_inj h; exact h.2.symm
         obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
         obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
         split at h <;> (ok_inj h; exact h.2.symm)
 
 set_option maxHeartbeats 2000000 in
-/-- **`type_set_rule`'s header loop**: the arena is unchanged, the literal vector is returned, and
-every collected node is a header-subtag node of `w`. -/
-theorem ts_loop0 (hp : PathVal (wArena T) E ρ) {ar ar' : Arena}
-    {l : certcheck_word.Lits} {w : U32} {v : alloc.vec.Vec (U32 × Bool)}
-    {hdrs : alloc.vec.Vec U32}
-    (h : certcheck_mach.path_check.type_set_rule_loop0 ar l w (alloc.vec.Vec.new U32) 0#usize
-      = ok (ar', v, hdrs)) :
-    ar' = ar ∧ v = l.v ∧ (Grows ar T → ∀ p ∈ hdrs.val, HdrNode ρ T w p ∧ ∃ lit, certcheck_mach.path_check.header_subtag_of ar lit w = ok (some p, ar)) := by
-  unfold certcheck_mach.path_check.type_set_rule_loop0 at h
+/-- **`header_operands`** (`type_set_rule`'s header loop): the arena is unchanged, and every
+collected node is a header-subtag node of `w`. -/
+theorem ts_hdrs (hp : PathVal (wArena T) E ρ) {ar ar' : Arena}
+    {l : certcheck_word.Lits} {w ep : U32} {hdrs : alloc.vec.Vec U32}
+    (h : certcheck_mach.path_check.header_operands ar l w ep = ok (hdrs, ar')) :
+    ar' = ar ∧ (Grows ar T → ∀ p ∈ hdrs.val, HdrNode ρ T w p ∧ ∃ lit, certcheck_mach.path_check.header_subtag_of ar lit w ep = ok (some p, ar)) := by
+  unfold certcheck_mach.path_check.header_operands certcheck_mach.path_check.header_operands_loop at h
   refine BeamcProofs.Opt.Escape.loop_success _
-    (fun (st : Arena × alloc.vec.Vec U32 × Usize) => st.1 = ar ∧ (Grows ar T → ∀ p ∈ st.2.1.val, HdrNode ρ T w p ∧ ∃ lit, certcheck_mach.path_check.header_subtag_of ar lit w = ok (some p, ar)))
-    (fun (r : Arena × alloc.vec.Vec (U32 × Bool) × alloc.vec.Vec U32) =>
-      r.1 = ar ∧ r.2.1 = l.v ∧ (Grows ar T → ∀ p ∈ r.2.2.val, HdrNode ρ T w p ∧ ∃ lit, certcheck_mach.path_check.header_subtag_of ar lit w = ok (some p, ar)))
+    (fun (st : Arena × alloc.vec.Vec U32 × Usize) => st.1 = ar ∧ (Grows ar T → ∀ p ∈ st.2.1.val, HdrNode ρ T w p ∧ ∃ lit, certcheck_mach.path_check.header_subtag_of ar lit w ep = ok (some p, ar)))
+    (fun (r : alloc.vec.Vec U32 × Arena) =>
+      r.2 = ar ∧ (Grows ar T → ∀ p ∈ r.1.val, HdrNode ρ T w p ∧ ∃ lit, certcheck_mach.path_check.header_subtag_of ar lit w ep = ok (some p, ar)))
     ?_ ?_ _ _ ?_ h
   · rintro ⟨a1, hd, i⟩ ⟨a2, hd2, i2⟩ ⟨rfl, inv⟩ step
-    unfold certcheck_mach.path_check.type_set_rule_loop0.body at step
+    unfold certcheck_mach.path_check.header_operands_loop.body at step
     dsimp only at step
     split at step
     · obtain ⟨⟨i2', b⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -343,7 +358,7 @@ theorem ts_loop0 (hp : PathVal (wArena T) E ρ) {ar ar' : Arena}
         obtain ⟨v2, hv2, hm⟩ := (bind_eq_ok _ _ _).mp hm
         ok_inj hm; obtain ⟨rfl, rfl⟩ := hm
         refine ⟨e1, fun hg q hq => ?_⟩
-        have hnode := (header_subtag_of_sound hp hg ho).2
+        have hnode := (header_subtag_of_node hp hg ho).2
         split at hv2
         · ok_inj hv2; subst hv2; exact inv hg q hq
         · rw [BeamcProofs.CertCheck.ArenaOk.vec_push_val hv2] at hq
@@ -352,7 +367,7 @@ theorem ts_loop0 (hp : PathVal (wArena T) E ρ) {ar ar' : Arena}
           · simp at hq; subst hq; exact ⟨hnode, _, by rw [e1] at ho; exact ho⟩
     · simp at step
   · rintro ⟨a1, hd, i⟩ y ⟨rfl, inv⟩ step
-    unfold certcheck_mach.path_check.type_set_rule_loop0.body at step
+    unfold certcheck_mach.path_check.header_operands_loop.body at step
     dsimp only at step
     split at step
     · obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -360,7 +375,7 @@ theorem ts_loop0 (hp : PathVal (wArena T) E ρ) {ar ar' : Arena}
       obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
       obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
       simp at step
-    · ok_inj step; subst step; exact ⟨rfl, rfl, inv⟩
+    · ok_inj step; subst step; exact ⟨rfl, inv⟩
   · exact ⟨rfl, fun _ p hp => by simp [alloc.vec.Vec.new] at hp⟩
 
 /-- Some collected header node equals some subtag. -/
@@ -376,11 +391,11 @@ theorem ts_loop2_inner (hp : PathVal (wArena T) E ρ) (hovT : T.overflow = false
     {v : alloc.vec.Vec (U32 × Bool)} (hl : BeamcProofs.RouteB.Cut.Word.LitsTrue ρ ⟨v⟩)
     {subs : Slice U64} {hdrs : alloc.vec.Vec U32} {h : Usize} {ar ar' : Arena}
     {st st' an' : Bool}
-    (hh : certcheck_mach.path_check.type_set_rule_loop2_loop0 ar v subs hdrs st h true 0#usize
+    (hh : certcheck_mach.path_check.type_set_rule_loop1_loop0 ar ⟨v⟩ subs hdrs st h true 0#usize
       = ok (ar', st', an')) :
     Grows ar ar' ∧ (Grows ar' T → (st' = true → st = true ∨ SubMatch ρ hdrs subs) ∧
       (an' = true → ∀ (hh : h.val < hdrs.val.length), ∀ s ∈ subs.val, ρ (hdrs.val[h.val]).val ≠ s.bv)) := by
-  unfold certcheck_mach.path_check.type_set_rule_loop2_loop0 at hh
+  unfold certcheck_mach.path_check.type_set_rule_loop1_loop0 at hh
   refine BeamcProofs.Opt.Escape.loop_success _
     (fun (x : Arena × Bool × Bool × Usize) => Grows ar x.1 ∧ (Grows x.1 T →
       (x.2.1 = true → st = true ∨ SubMatch ρ hdrs subs) ∧
@@ -392,7 +407,7 @@ theorem ts_loop2_inner (hp : PathVal (wArena T) E ρ) (hovT : T.overflow = false
         ρ (hdrs.val[h.val]).val ≠ s.bv)))
     ?_ ?_ _ _ ?_ hh
   · rintro ⟨a1, s1, n1, t⟩ ⟨a2, s2, n2, t2⟩ ⟨g0, inv⟩ step
-    unfold certcheck_mach.path_check.type_set_rule_loop2_loop0.body at step
+    unfold certcheck_mach.path_check.type_set_rule_loop1_loop0.body at step
     dsimp only at step
     split at step
     · obtain ⟨sv0, hsv0, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -434,7 +449,7 @@ theorem ts_loop2_inner (hp : PathVal (wArena T) E ρ) (hovT : T.overflow = false
         · ok_inj hn3; subst hn3; cases e
     · simp at step
   · rintro ⟨a1, s1, n1, t⟩ y ⟨g0, inv⟩ step
-    unfold certcheck_mach.path_check.type_set_rule_loop2_loop0.body at step
+    unfold certcheck_mach.path_check.type_set_rule_loop1_loop0.body at step
     dsimp only at step
     split at step
     · obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -461,11 +476,11 @@ set_option maxHeartbeats 2000000 in
 theorem ts_loop2 (hp : PathVal (wArena T) E ρ) (hovT : T.overflow = false)
     {v : alloc.vec.Vec (U32 × Bool)} (hl : BeamcProofs.RouteB.Cut.Word.LitsTrue ρ ⟨v⟩)
     {subs : Slice U64} {hdrs : alloc.vec.Vec U32} {ar ar' : Arena} {st' saf' : Bool}
-    (hh : certcheck_mach.path_check.type_set_rule_loop2 ar v subs hdrs false false 0#usize
+    (hh : certcheck_mach.path_check.type_set_rule_loop1 ar ⟨v⟩ subs hdrs false false 0#usize
       = ok (ar', st', saf')) :
     Grows ar ar' ∧ (Grows ar' T → (st' = true → SubMatch ρ hdrs subs) ∧
       (saf' = true → SubMiss ρ hdrs subs)) := by
-  unfold certcheck_mach.path_check.type_set_rule_loop2 at hh
+  unfold certcheck_mach.path_check.type_set_rule_loop1 at hh
   refine BeamcProofs.Opt.Escape.loop_success _
     (fun (x : Arena × Bool × Bool × Usize) => Grows ar x.1 ∧ (Grows x.1 T →
       (x.2.1 = true → SubMatch ρ hdrs subs) ∧ (x.2.2.1 = true → SubMiss ρ hdrs subs)))
@@ -473,7 +488,7 @@ theorem ts_loop2 (hp : PathVal (wArena T) E ρ) (hovT : T.overflow = false)
       (r.2.1 = true → SubMatch ρ hdrs subs) ∧ (r.2.2 = true → SubMiss ρ hdrs subs)))
     ?_ ?_ _ _ ?_ hh
   · rintro ⟨a1, s1, f1, j⟩ ⟨a2, s2, f2, j2⟩ ⟨g0, inv⟩ step
-    unfold certcheck_mach.path_check.type_set_rule_loop2.body at step
+    unfold certcheck_mach.path_check.type_set_rule_loop1.body at step
     dsimp only at step
     split at step
     · rename_i hj
@@ -497,7 +512,7 @@ theorem ts_loop2 (hp : PathVal (wArena T) E ρ) (hovT : T.overflow = false)
         · ok_inj hf3; subst hf3; exact i2 e
     · simp at step
   · rintro ⟨a1, s1, f1, j⟩ y ⟨g0, inv⟩ step
-    unfold certcheck_mach.path_check.type_set_rule_loop2.body at step
+    unfold certcheck_mach.path_check.type_set_rule_loop1.body at step
     dsimp only at step
     split at step
     · obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -830,9 +845,9 @@ theorem type_shape_nonempty {code : U16} {imms : Slice (U64 × U64)} {subs : Sli
   simp [BeamcProofs.Sim.ReprRules.TypeShape.tsTable] at row
 
 /-- A header subtag node agreeing (or disagreeing with every subtag) per the literals. -/
-def HdrSays (ρ : Nat → BitVec 64) (T ar : Arena) (w : U32) (subs : Slice U64) (yes : Bool) : Prop :=
+def HdrSays (ρ : Nat → BitVec 64) (T ar : Arena) (w ep : U32) (subs : Slice U64) (yes : Bool) : Prop :=
   ∃ hdr, HdrNode ρ T w hdr ∧
-    (∃ lit, certcheck_mach.path_check.header_subtag_of ar lit w = ok (some hdr, ar)) ∧
+    (∃ lit, certcheck_mach.path_check.header_subtag_of ar lit w ep = ok (some hdr, ar)) ∧
     (if yes then ∃ s ∈ subs.val, ρ hdr.val = s.bv else ∀ s ∈ subs.val, ρ hdr.val ≠ s.bv)
 
 set_option maxHeartbeats 4000000 in
@@ -840,23 +855,26 @@ set_option maxHeartbeats 4000000 in
 mask patterns and the header subtag), and that `w`'s subgraph is live when the literals' are. -/
 theorem type_set_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤ 4294967295)
     (hovT : T.overflow = false) {ar ar' : Arena} {l : certcheck_word.Lits} {code : U16}
-    {w : U32} {holds : Bool} (hl : BeamcProofs.RouteB.Cut.Word.LitsTrue ρ l)
-    (h : certcheck_mach.path_check.type_set_rule ar l code w holds = ok (true, ar'))
+    {w ep : U32} {holds : Bool} (hl : BeamcProofs.RouteB.Cut.Word.LitsTrue ρ l)
+    (hbin : code ≠ 8#u16 ∧ code ≠ 9#u16)
+    (h : certcheck_mach.path_check.type_set_rule ar l code w holds ep = ok (true, ar'))
     (hg : Grows ar' T) :
     ∃ imms subs, certcheck_word.type_shape code = ok (some (imms, subs)) ∧
       Grows ar ar' ∧
       (BeamcProofs.RouteB.Cut.Word.LitsLive E T l → BeamcProofs.RouteB.Cut.Word.LiveSub E T w) ∧
       (holds = true → (∃ p ∈ imms.val, ρ w.val &&& p.1.bv = p.2.bv) ∨
-        (ρ w.val &&& 3#64 = 2#64 ∧ HdrSays ρ T ar w subs true)) ∧
+        (ρ w.val &&& 3#64 = 2#64 ∧ HdrSays ρ T ar w ep subs true)) ∧
       (holds = false → (∀ p ∈ imms.val, ρ w.val &&& p.1.bv ≠ p.2.bv) ∧
-        (subs.val = [] ∨ ρ w.val &&& 3#64 ≠ 2#64 ∨ HdrSays ρ T ar w subs false)) := by
+        (subs.val = [] ∨ ρ w.val &&& 3#64 ≠ 2#64 ∨ HdrSays ρ T ar w ep subs false)) := by
+  obtain ⟨v⟩ := l
   unfold certcheck_mach.path_check.type_set_rule at h
+  rw [if_neg hbin.1, if_neg hbin.2] at h
   obtain ⟨o, ho, h⟩ := (bind_eq_ok _ _ _).mp h
   cases o with
   | none => ok_inj h; exact h.1.elim
   | some pr =>
     obtain ⟨imms, subs⟩ := pr
-    obtain ⟨⟨ar1, v, hdrs⟩, h0, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨hdrs, ar1⟩, h0, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨k3, ar2⟩, hk3, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨tag, ar3⟩, htag, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨boxed, ar4⟩, hbx, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -901,9 +919,9 @@ theorem type_set_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.lengt
           · simp only [hibt, ↓reduceIte, if_true, if_false] at h; ok_inj h; first | exact h.elim | exact h.1.elim | simp_all
     obtain ⟨e6, dtrue, dfalse⟩ := dec
     rw [← e6] at hg
-    obtain ⟨e1, ev, hhd⟩ := ts_loop0 hp h0
+    obtain ⟨e1, hhd⟩ := ts_hdrs hp h0
     rw [e1] at hk3
-    have hlv : BeamcProofs.RouteB.Cut.Word.LitsTrue ρ ⟨v⟩ := by rw [ev]; exact hl
+    have hlv : BeamcProofs.RouteB.Cut.Word.LitsTrue ρ ⟨v⟩ := hl
     obtain ⟨g12, hk3v⟩ := imm_val hp hovT hk3
     obtain ⟨g23', htagv⟩ := BeamcProofs.CertCheck.AddSound.alu_sound (ρ := ρ) htag
     have g23 : Grows ar2 ar3 := g23'
@@ -924,17 +942,17 @@ theorem type_set_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.lengt
         BeamcProofs.RouteB.Cut.Word.LiveSub E T w := alu_and_live hovT htag g36T
     obtain ⟨li1, li2⟩ := l1 (g56.trans hgT)
     obtain ⟨ls1, ls2⟩ := l2 hgT
-    have hld : ∀ p ∈ hdrs.val, HdrNode ρ T w p ∧ ∃ lit, certcheck_mach.path_check.header_subtag_of ar lit w = ok (some p, ar) :=
+    have hld : ∀ p ∈ hdrs.val, HdrNode ρ T w p ∧ ∃ lit, certcheck_mach.path_check.header_subtag_of ar lit w ep = ok (some p, ar) :=
       hhd (g12.trans ((g23.trans (g34.trans (g45.trans g56))).trans hgT))
-    have hLL : BeamcProofs.RouteB.Cut.Word.LitsLive E T l →
-        BeamcProofs.RouteB.Cut.Word.LitsLive E T ⟨v⟩ := fun hL => by rw [ev]; exact hL
+    have hLL : BeamcProofs.RouteB.Cut.Word.LitsLive E T ⟨v⟩ →
+        BeamcProofs.RouteB.Cut.Word.LitsLive E T ⟨v⟩ := id
     have ibs : ib = true → ρ w.val &&& 3#64 = 2#64 ∧
-        (BeamcProofs.RouteB.Cut.Word.LitsLive E T l → BeamcProofs.RouteB.Cut.Word.LiveSub E T w) := by
+        (BeamcProofs.RouteB.Cut.Word.LitsLive E T ⟨v⟩ → BeamcProofs.RouteB.Cut.Word.LiveSub E T w) := by
       intro e
       obtain ⟨heq, hlv'⟩ := says_eq_sound hp hgT hlv (hib.trans (by rw [e]))
       exact ⟨by rw [← tagv, heq, bxv], fun hL => taglive (hlv' (hLL hL)).1⟩
     have nbs : nb = true → ρ w.val &&& 3#64 ≠ 2#64 ∧
-        (BeamcProofs.RouteB.Cut.Word.LitsLive E T l → BeamcProofs.RouteB.Cut.Word.LiveSub E T w) := by
+        (BeamcProofs.RouteB.Cut.Word.LitsLive E T ⟨v⟩ → BeamcProofs.RouteB.Cut.Word.LiveSub E T w) := by
       intro e
       obtain ⟨hne, hlv'⟩ := says_ne_sound hp hgT hlv (hnb.trans (by rw [e]))
       exact ⟨by rw [← tagv, ← bxv]; exact hne, fun hL => taglive (hlv' (hLL hL)).1⟩
@@ -1022,7 +1040,7 @@ theorem ts_tail {L : certcheck_word.Lits → certcheck_word.Lits → Usize → R
     {pre : certcheck_word.Lits}
     (hL : ∀ all r, L pre all 0#usize = ok r → (∀ p ∈ all.v.val, p ∈ pre.v.val) →
       ∀ p ∈ r.v.val, p ∈ pre.v.val)
-    {op : U16} {ar2 ar' : Arena} {wa lit : U32} {pol holds : Bool} {work2 work' : U64}
+    {op : U16} {ar2 ar' : Arena} {wa lit ep : U32} {pol holds : Bool} {work2 work' : U64}
     (h : (if op ≥ ssa_sym.ssa.OP_TYPE_TEST then do
         let i ← ssa_sym.ssa.OP_TYPE_TEST + 100#u16
         if op < i then do
@@ -1030,13 +1048,13 @@ theorem ts_tail {L : certcheck_word.Lits → certcheck_word.Lits → Usize → R
           let all1 ← L pre all 0#usize
           let all2 ← all1.push lit pol
           let i1 ← op - ssa_sym.ssa.OP_TYPE_TEST
-          let (b1, ar3) ← certcheck_mach.path_check.type_set_rule ar2 all2 i1 wa holds
-          ok (b1, ar3, work2)
+          let (b2, ar3) ← certcheck_mach.path_check.type_set_rule ar2 all2 i1 wa holds ep
+          ok (b2, ar3, work2)
         else ok (false, ar2, work2)
       else ok (false, ar2, work2) : Result (Bool × Arena × U64)) = ok (true, ar', work')) :
     ∃ all2 i1, (∀ p ∈ all2.v.val, p ∈ pre.v.val ∨ p = (lit, pol)) ∧ i1.val + 100 = op.val ∧
       i1.val < 100 ∧
-      certcheck_mach.path_check.type_set_rule ar2 all2 i1 wa holds = ok (true, ar') := by
+      certcheck_mach.path_check.type_set_rule ar2 all2 i1 wa holds ep = ok (true, ar') := by
   have c100 : (ssa_sym.ssa.OP_TYPE_TEST : U16).val = 100 := by unfold ssa_sym.ssa.OP_TYPE_TEST; rfl
   split at h
   swap
@@ -1083,6 +1101,22 @@ theorem ts_tail {L : certcheck_word.Lits → certcheck_word.Lits → Usize → R
 
 end TypeSet
 
+/-- **Rule 9, `W_TYPE_SET` on `is_binary` / `is_bitstring`** (type-test codes 8 / 9, which
+`type_set_rule` hands to `binary_rule`: the boxed tag, the `REFC` / `HEAP` / `SUB` header subtags,
+the sub-binary bit flag and the size's low 3 bits), named: an accepted rule grows the arena, `w`'s
+subgraph is live when the literals' are, and the verdict is the type test's. -/
+def BinaryRuleSound : Prop :=
+  ∀ (T ar ar' : Arena) (E : WEnv) (ρ : Nat → BitVec 64) (l : certcheck_word.Lits) (code : U16)
+    (w : U32) (holds : Bool) (ep : U32),
+    (code = 8#u16 ∨ code = 9#u16) →
+    certcheck_mach.path_check.type_set_rule ar l code w holds ep = ok (true, ar') →
+    Grows ar' T → T.overflow = false → PathVal (wArena T) E ρ → E.epoch = ep.val →
+    BeamcProofs.RouteB.Cut.Word.LitsTrue ρ l →
+    Grows ar ar' ∧
+    (BeamcProofs.RouteB.Cut.Word.LitsLive E T l → BeamcProofs.RouteB.Cut.Word.LiveSub E T w) ∧
+    (ViewAgreesAll E → ∀ (v : FullVal) (b : Bool), FullRepr E.view (ρ w.val) v →
+      BeamcProofs.SsaSym.typeTestVal code.val v = some b → b = holds)
+
 end BeamcProofs.RouteB.Cut.Wexpand
 
 namespace BeamcProofs.RouteB.Cut.Word
@@ -1097,25 +1131,17 @@ theorem codes27 :
     ((27#u16 = 26#u16) = False) ∧ ((27#u16 = 28#u16) = False) := by
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> exact eq_false (by decide)
 
-/-- The memory premises `W_TYPE_SET` reads under (named): the view agrees with the current
-epoch's memory (`ViewAgreesYoung` / `ViewAgreesOld`, V2 / L1), and the header loads the rule reads
-are of the current epoch (P1 12-15 01:56 (b): `word_at` / `header_subtag_of` accept only
-`Load(_, ep)`, V1b, fail-closed; derived from the extraction once it lands). -/
+/-- The memory premise `W_TYPE_SET` reads under (named): the view agrees with the current
+epoch's memory (`ViewAgreesYoung` / `ViewAgreesOld`, V2 / L1). That the header loads the rule
+reads are of the current epoch is now the checker's own (`header_subtag_of` accepts only
+`Load(_, ep)`, V1b), no longer a premise. -/
 def TypeSetRun (T : BeamcCore.Opt.ssa_sym.sym.Arena) (E : WEnv) (ρ : Nat → BitVec 64) : Prop :=
-  (∃ lo top, E.ViewAgreesYoung lo top ∧ E.ViewAgreesOld lo top) ∧
-  ∀ (A : BeamcCore.Opt.ssa_sym.sym.Arena) (lit w p : Std.U32), Wexpand.Grows A T →
-    certcheck_mach.path_check.header_subtag_of A lit w = ok (some p, A) → Wexpand.HdrCur E ρ T w p
+  ∃ lo top, E.ViewAgreesYoung lo top ∧ E.ViewAgreesOld lo top
 
-/-- Sanity (B 12-15 03:35): `TypeSetRun` is met by every run whose view agrees and whose arena's
-`Load`s are all of the current epoch (e.g. a run that crossed no epoch boundary); with V1b's
-current-epoch check on `header_subtag_of` the second half follows from the checker alone. -/
+/-- Sanity: `TypeSetRun` is met by every run whose view agrees. -/
 theorem typeSetRun_of {T : BeamcCore.Opt.ssa_sym.sym.Arena} {E : WEnv} {ρ : Nat → BitVec 64}
-    (hp : PathVal (wArena T) E ρ) (hva : ∃ lo top, E.ViewAgreesYoung lo top ∧ E.ViewAgreesOld lo top)
-    (hall : ∀ (x a1 e : Std.U32), (wArena T)[x.val]? = some (.Load a1 e) → e.val = E.epoch) :
-    TypeSetRun T E ρ := by
-  refine ⟨hva, fun A lit w p hg hf => ?_⟩
-  obtain ⟨-, x, a1, e, hx, ha1, hh⟩ := Wexpand.header_subtag_of_sound hp hg hf
-  exact ⟨x, a1, e, hx, hall x a1 e hx, ha1, hh⟩
+    (hva : ∃ lo top, E.ViewAgreesYoung lo top ∧ E.ViewAgreesOld lo top) :
+    TypeSetRun T E ρ := hva
 
 /-- `RuleSound` for one run under a per-run premise `X ar' E ρ`, taken under the same binders and
 run invariants as `RuleSound`: it constrains only the run at hand, never every arena / env. -/
@@ -1165,12 +1191,12 @@ theorem evalOpX_tt {names : List String} {o : Nat} (h1 : 100 ≤ o) (h2 : o < 20
 set_option maxHeartbeats 4000000 in
 /-- **`W_TYPE_SET`**: a type test `Op(OP_TYPE_TEST + c, a)` is the literals' tag / mask and
 header-subtag verdict (`type_set_words`), by F-A's `typeShape_sound`. -/
-theorem rule_sound_W_TYPE_SET (hprem : Wexpand.WexpandPremises) :
+theorem rule_sound_W_TYPE_SET (hprem : Wexpand.WexpandPremises) (hbinS : Wexpand.BinaryRuleSound) :
     RuleSoundIf certcheck_word.W_TYPE_SET TypeSetRun := by
   intro ar ps pre cond lit holds pol ep work ar' work' f V E ρ h hov hp hep vs hpre hlits hlit hsome hll hpl hsl hrun
   have hwx := Wexpand.wexpandSoundThm_of hprem
   obtain ⟨small, -, -, -, -, -⟩ := hprem f V E ρ ar' pre ep hov hp hep vs hpre
-  obtain ⟨⟨lo, top, hyo, hol⟩, hcur⟩ := hrun
+  obtain ⟨lo, top, hyo, hol⟩ := hrun
   have hview := Wexpand.viewAgreesAll_of hyo hol
   obtain ⟨c1, c6, c11, c18, c20, c23, c26, c27, c28⟩ := W_codes
   obtain ⟨n1, n6, n11, n18, n20, n23, n26, n28⟩ := codes27
@@ -1194,7 +1220,7 @@ theorem rule_sound_W_TYPE_SET (hprem : Wexpand.WexpandPremises) :
     have p1 := hfr _ _ _ _ _ _ _ _ hwa
     have fin : wa ≠ ssa_sym.sym.NONE → ∀ all2 (i1 : Std.U16),
         (∀ p ∈ all2.v.val, p ∈ pre.v.val ∨ p = (lit, pol)) → i1.val + 100 = op.val → i1.val < 100 →
-        certcheck_mach.path_check.type_set_rule ar2 all2 i1 wa holds = ok (true, ar') →
+        certcheck_mach.path_check.type_set_rule ar2 all2 i1 wa holds ep = ok (true, ar') →
         CondIs E cond.val holds := by
       intro hwa0 all2 i1 hsub hi1 hi1l hts
       have hlt2 : LitsTrue ρ all2 := fun p hp => by
@@ -1205,8 +1231,55 @@ theorem rule_sound_W_TYPE_SET (hprem : Wexpand.WexpandPremises) :
         rcases hsub p hp with hp | rfl
         · exact hpl p hp
         · exact hll
-      obtain ⟨imms, subs, hshape, g2, hlive, htrue, hfalse⟩ :=
-        Wexpand.type_set_words hp small hov hlt2 hts (Wexpand.Grows.refl _)
+      obtain ⟨g2, hlive, verd⟩ : Wexpand.Grows ar2 ar' ∧ (LitsLive E ar' all2 → LiveSub E ar' wa) ∧
+          ∀ (va : FullVal) (bb : Bool), FullRepr E.view (ρ wa.val) va →
+            BeamcProofs.SsaSym.typeTestVal i1.val va = some bb → bb = holds := by
+        by_cases hb8 : i1 = 8#u16 ∨ i1 = 9#u16
+        · obtain ⟨g2, hl2, hv2⟩ := hbinS ar' ar2 ar' E ρ all2 i1 wa holds ep hb8 hts
+            (Wexpand.Grows.refl _) hov hp hep hlt2
+          exact ⟨g2, hl2, hv2 hview⟩
+        obtain ⟨imms, subs, hshape, g2, hlive, htrue, hfalse⟩ :=
+          Wexpand.type_set_words hp small hov hlt2 (not_or.mp hb8) hts (Wexpand.Grows.refl _)
+        refine ⟨g2, hlive, fun va bb ra htt => ?_⟩
+        have hiff := BeamcProofs.Sim.ReprRules.TypeShape.typeShape_sound hshape ra htt
+        -- the header word read through the agreeing view
+        have hdr_eq : ∀ hdr,
+            (∃ lit, certcheck_mach.path_check.header_subtag_of ar2 lit wa ep = ok (some hdr, ar2)) → ∀ hd,
+            E.view.stable (ρ wa.val - 2#64).toNat = some hd →
+            ρ hdr.val = BitVec.ofNat 64 hd.toNat &&& 60#64 :=
+          fun hdr ⟨l0, hf⟩ hd hs => by
+            obtain ⟨-, x, a1, hx, ha1, hh⟩ := Wexpand.header_subtag_of_sound hp g2 hf
+            exact Wexpand.hdr_val hp hview ⟨x, a1, ep, hx, hep.symm, ha1, hh⟩ hs
+        have hcvt : ∀ (hd : UInt64) (s : Std.U64), (BitVec.ofNat 64 hd.toNat &&& 60#64 = s.bv ↔
+            (hd &&& 60).toNat = s.val) := by
+          intro hd s
+          rw [BeamcProofs.Sim.ReprRules.TypeShape.u64_and60]
+          constructor
+          · intro e
+            have := congrArg BitVec.toNat e
+            simpa [BitVec.toNat_and, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hd.toNat_lt] using this
+          · intro e
+            apply BitVec.eq_of_toNat_eq
+            simpa [BitVec.toNat_and, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hd.toNat_lt] using e
+        cases holds
+        · obtain ⟨hni, hns⟩ := hfalse rfl
+          cases e : bb
+          · rfl
+          · exfalso
+            rcases hiff.mp e with ⟨q, hq, hqe⟩ | ⟨h3, s, hs, hd, hst, hds⟩
+            · exact hni q hq hqe
+            · rcases hns with e0 | e0 | ⟨hdr, -, hn, hne⟩
+              · rw [e0] at hs; cases hs
+              · exact e0 h3
+              · simp only [Bool.false_eq_true, ↓reduceIte] at hne
+                exact hne s hs (by rw [hdr_eq hdr hn hd hst]; exact (hcvt hd s).mpr hds)
+        · rcases htrue rfl with ⟨q, hq, hqe⟩ | ⟨h3, hdr, -, hn, hsays⟩
+          · exact hiff.mpr (.inl ⟨q, hq, hqe⟩)
+          · simp only [↓reduceIte] at hsays
+            obtain ⟨s, hs, hse⟩ := hsays
+            obtain ⟨hd, hst⟩ := BeamcProofs.Sim.ReprRules.TypeShape.fullRepr_boxed_header ra h3
+            refine hiff.mpr (.inr ⟨h3, s, hs, hd, hst, ?_⟩)
+            exact (hcvt hd s).mp (by rw [← hdr_eq hdr hn hd hst]; exact hse)
       have hget' := prefix_get (p1.1.trans (g12.1.trans g2.1)) hget
       have h14 : op.val ≠ 14 := by omega
       have hT := absArena_op hget' h14
@@ -1235,44 +1308,7 @@ theorem rule_sound_W_TYPE_SET (hprem : Wexpand.WexpandPremises) :
       simp only [LaneRepr] at ra
       have hcode : op.val - 100 = i1.val := by omega
       rw [hcode] at htt
-      have hiff := BeamcProofs.Sim.ReprRules.TypeShape.typeShape_sound hshape ra htt
-      -- the header word read through the agreeing view
-      have hdr_eq : ∀ hdr,
-          (∃ lit, certcheck_mach.path_check.header_subtag_of ar2 lit wa = ok (some hdr, ar2)) → ∀ hd,
-          E.view.stable (ρ wa.val - 2#64).toNat = some hd →
-          ρ hdr.val = BitVec.ofNat 64 hd.toNat &&& 60#64 :=
-        fun hdr ⟨l0, hf⟩ hd hs => Wexpand.hdr_val hp hview (hcur ar2 l0 wa hdr g2 hf) hs
-      have hcvt : ∀ (hd : UInt64) (s : Std.U64), (BitVec.ofNat 64 hd.toNat &&& 60#64 = s.bv ↔
-          (hd &&& 60).toNat = s.val) := by
-        intro hd s
-        rw [BeamcProofs.Sim.ReprRules.TypeShape.u64_and60]
-        constructor
-        · intro e
-          have := congrArg BitVec.toNat e
-          simpa [BitVec.toNat_and, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hd.toNat_lt] using this
-        · intro e
-          apply BitVec.eq_of_toNat_eq
-          simpa [BitVec.toNat_and, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hd.toNat_lt] using e
-      have hbb : bb = holds := by
-        cases holds
-        · obtain ⟨hni, hns⟩ := hfalse rfl
-          cases e : bb
-          · rfl
-          · exfalso
-            rcases hiff.mp e with ⟨q, hq, hqe⟩ | ⟨h3, s, hs, hd, hst, hds⟩
-            · exact hni q hq hqe
-            · rcases hns with e0 | e0 | ⟨hdr, -, hn, hne⟩
-              · rw [e0] at hs; cases hs
-              · exact e0 h3
-              · simp only [Bool.false_eq_true, ↓reduceIte] at hne
-                exact hne s hs (by rw [hdr_eq hdr hn hd hst]; exact (hcvt hd s).mpr hds)
-        · rcases htrue rfl with ⟨q, hq, hqe⟩ | ⟨h3, hdr, -, hn, hsays⟩
-          · exact hiff.mpr (.inl ⟨q, hq, hqe⟩)
-          · simp only [↓reduceIte] at hsays
-            obtain ⟨s, hs, hse⟩ := hsays
-            obtain ⟨hd, hst⟩ := BeamcProofs.Sim.ReprRules.TypeShape.fullRepr_boxed_header ra h3
-            refine hiff.mpr (.inr ⟨h3, s, hs, hd, hst, ?_⟩)
-            exact (hcvt hd s).mp (by rw [← hdr_eq hdr hn hd hst]; exact hse)
+      have hbb : bb = holds := verd va bb ra htt
       subst hbb
       simp only [BeamcProofs.SsaSym.valLane] at ht
       subst ht
