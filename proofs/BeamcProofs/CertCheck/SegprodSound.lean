@@ -1,6 +1,7 @@
 import BeamcProofs.CertCheck.SegprodData
 import BeamcProofs.CertCheck.AddReach
 import BeamcProofs.RouteB.Checker.MachStepEffect
+import BeamcProofs.CertCheck.Walk
 
 /-!
 # E2, the data class: what the producer's nodes denote (V2, from LV's template)
@@ -2093,5 +2094,262 @@ theorem e2_loadIdx {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.P
   refine ⟨rfl, by rw [hws]; exact eff, hpc, ?_, rfl, rfl⟩
   rw [BeamcProofs.RouteB.Checker.MachStepEffect.loadIdx_post hop st]
   exact pin_set hs hc pin
+
+/-! ## Ops whose word is an opaque computation (never accepted)
+
+`RorRI`, `Bswap`, `DivRem`, `FloatBin`, `FloatSqrt`, `IntToFloat`, `FloatToInt`, `FloatNeg` write
+an `Opaque` compute node, which is not a machine tree (`allowedW`): `check_segment`'s
+`mach_tree_ok` refuses such a segment, so their E2 obligation is vacuous (`SegWF` of the step's
+writes is absurd). -/
+
+/-- An opaque compute node is not a machine tree. -/
+theorem opq_not_tree {A : WArena} {x : Nat} {k a b : U32} (hn : A[x]? = some (.Opaque k a b))
+    (mt : MachTree A x) : False := by
+  cases mt with
+  | mk hw hal _ _ _ => rw [hn] at hw; cases hw; simp [allowedW] at hal
+
+/-- A code below the read leaves' decodes to the opaque node itself. -/
+theorem decode_opq {k a b : U32} (h1 : k.val ≠ 61863) (h2 : k.val < 506462208) :
+    decodeLeaf (.Opaque k a b) = none := by
+  simp only [decodeLeaf]
+  rw [if_neg (by omega), if_neg (by omega), if_neg (by omega)]
+
+/-- **A step writing an opaque compute node `r` is never accepted.** -/
+theorem opq_write_absurd {T : XA} {ws : alloc.vec.Vec opt_verify.seg.Write} {r k a b : U32}
+    {l : opt_verify.seg.Loc} (hmem : { loc := l, val := r } ∈ ws.val)
+    (hn : T.nodes.val[r.val]? = some (.Opaque k a b)) (hk1 : k.val ≠ 61863) (hk2 : k.val < 506462208)
+    (sm : T.nodes.val.length ≤ 4294967295)
+    (swf : BeamcProofs.CertCheck.Walk.SegWF (wArena T) (alloc.vec.Vec.deref ws)) : False := by
+  obtain ⟨j, hj, hjv⟩ := List.getElem_of_mem hmem
+  have hne : r ≠ ssa_sym.sym.NONE := by
+    intro e; have := ne_none_of_lt (List.getElem?_eq_some_iff.mp hn).1 sm
+    exact this (by rw [e]; simp [ssa_sym.sym.NONE, noneIdx, core.num.U32.MAX, U32.rMax])
+  have mt := swf.1 j (by simpa using hj) (by simp only [BeamcProofs.Ssa.deref_val]; rw [hjv]; exact hne)
+  simp only [BeamcProofs.Ssa.deref_val, hjv] at mt
+  have hw : (wArena T)[r.val]? = some (.Opaque k a b) := by
+    simpa [ofExtracted] using w_node hn (decode_opq hk1 hk2)
+  exact opq_not_tree hw mt
+
+/-- The tail of a one-write producer arm after the value node: `reg_write`, `one`. -/
+theorem tail_one {p p' : mach_verify.segprod.Prod} {dst : U8} {r : U32} {ar ar' : XA} {sp sp' : I64}
+    {onPath onPath' : alloc.vec.Vec U32} {first prev first' prev' : U32}
+    {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {kind : opt_verify.seg.StepKind} {ws : alloc.vec.Vec opt_verify.seg.Write}
+    (h : (do
+      let r1 ← mach_verify.segprod.reg_write p dst r
+      let cf ← core.result.Result.Insts.CoreOpsTry.branch r1
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue val => do
+        let v ← mach_verify.segprod.one val
+        ok (core.result.Result.Ok (mach_verify.segprod.Op.Step opt_verify.seg.StepKind.Float v),
+          p, ar, sp, onPath, first, prev, sub)
+      | core.ops.control_flow.ControlFlow.Break residual => do
+        let r2 ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          mach_verify.segprod.Op (core.convert.FromSame Std.U16) residual
+        ok (r2, p, ar, sp, onPath, first, prev, sub)) =
+      ok (.Ok (.Step kind ws), p', ar', sp', onPath', first', prev', sub')) :
+    ar' = ar ∧ ws.val = [{ loc := .Reg (UScalar.cast .U32 dst), val := r }] := by
+  obtain ⟨rr, hw, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases rr with
+  | Err e =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at h
+    obtain ⟨r1, hr1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have := Result.ok_injective h
+    simp only [Prod.mk.injEq] at this
+    obtain ⟨rfl, -⟩ := this
+    simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at hr1
+  | Ok w =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at h
+    obtain ⟨v1, hv1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq, core.result.Result.Ok.injEq, mach_verify.segprod.Op.Step.injEq] at e
+    obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl, -, -, -, -⟩ := e
+    obtain ⟨-, -, rfl⟩ := BeamcProofs.CertCheck.SegprodData.reg_write_ok hw
+    exact ⟨rfl, BeamcProofs.CertCheck.SegprodData.one_ok hv1⟩
+
+/-- **`Bswap`** is never accepted. -/
+theorem e2_bswap_absurd {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {dst : U8} {wide : Bool} {pos start : Usize} {sp sp' : I64}
+    {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {kind : opt_verify.seg.StepKind} {ws : alloc.vec.Vec opt_verify.seg.Write}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.Bswap dst wide) pos sp start onPath first
+      prev sub = ok (.Ok (.Step kind ws), p', ar', sp', onPath', first', prev', sub'))
+    {T : XA} (pre : ar'.nodes.val <+: T.nodes.val) (no : ar'.overflow = false)
+    (sm : T.nodes.val.length ≤ 4294967295)
+    (swf : BeamcProofs.CertCheck.Walk.SegWF (wArena T) (alloc.vec.Vec.deref ws)) : False := by
+  unfold mach_verify.segprod.one_op at h
+  obtain ⟨⟨a, ar1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨r, ar2⟩, hr, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨rfl, hws⟩ := tail_one h
+  have hiv : i.val ≤ 1 := by
+    have e : UScalar.cast_fromBool .U32 wide = i := Result.ok_injective hi
+    rw [← e]; cases wide <;> simp [UScalar.cast_fromBool] <;> decide
+  have hkv := add_val32 hi1
+  have l : (234881026#u32).val = 234881026 := rfl
+  exact opq_write_absurd (l := .Reg (UScalar.cast .U32 dst)) (by rw [hws]; simp)
+    (BeamcProofs.CertCheck.AddSound.intern_node hr pre no).1 (by omega) (by omega) sm swf
+
+/-- **`RorRI`** is never accepted. -/
+theorem e2_rorRI_absurd {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {dst amt : U8} {pos start : Usize} {sp sp' : I64}
+    {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {kind : opt_verify.seg.StepKind} {ws : alloc.vec.Vec opt_verify.seg.Write}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.RorRI dst amt) pos sp start onPath first
+      prev sub = ok (.Ok (.Step kind ws), p', ar', sp', onPath', first', prev', sub'))
+    {T : XA} (pre : ar'.nodes.val <+: T.nodes.val) (no : ar'.overflow = false)
+    (sm : T.nodes.val.length ≤ 4294967295)
+    (swf : BeamcProofs.CertCheck.Walk.SegWF (wArena T) (alloc.vec.Vec.deref ws)) : False := by
+  unfold mach_verify.segprod.one_op at h
+  obtain ⟨⟨a, ar1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨i, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨i1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨k, ar2⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨r, ar3⟩, hr, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨rr, hw, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases rr with
+  | Err e =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at h
+    obtain ⟨r1, hr1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have := Result.ok_injective h
+    simp only [Prod.mk.injEq] at this
+    obtain ⟨rfl, -⟩ := this
+    simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at hr1
+  | Ok w =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at h
+    obtain ⟨fw, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨v1, hv1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq, core.result.Result.Ok.injEq, mach_verify.segprod.Op.Step.injEq] at e
+    obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl, -, -, -, -⟩ := e
+    obtain ⟨-, -, rfl⟩ := BeamcProofs.CertCheck.SegprodData.reg_write_ok hw
+    have hws := two_ok hv1
+    have l : (234881025#u32).val = 234881025 := rfl
+    exact opq_write_absurd (l := .Reg (UScalar.cast .U32 dst)) (by rw [hws]; simp)
+      (BeamcProofs.CertCheck.AddSound.intern_node hr pre no).1 (by omega) (by omega) sm swf
+
+/-- `float_un` writes an opaque node `code(src)` to `dst`. -/
+theorem float_un_spec {p : mach_verify.segprod.Prod} {ar ar' : XA} {code : U32} {dst src : U8}
+    {sp : I64} {kind : opt_verify.seg.StepKind} {ws : alloc.vec.Vec opt_verify.seg.Write}
+    (h : mach_verify.segprod.float_un p ar code dst src sp = ok (.Ok (.Step kind ws), ar')) :
+    ∃ a ar1 r, ssa_sym.sym.Arena.intern ar1 (.Opaque code a opt_verify.seg.NONE) = ok (r, ar') ∧
+      ws.val = [{ loc := .Reg (UScalar.cast .U32 dst), val := r }] := by
+  unfold mach_verify.segprod.float_un at h
+  obtain ⟨⟨a, ar1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨r, ar2⟩, hr, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨rr, hw, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases rr with
+  | Err e =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at h
+    obtain ⟨r1, hr1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have := Result.ok_injective h
+    simp only [Prod.mk.injEq] at this
+    obtain ⟨rfl, -⟩ := this
+    simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at hr1
+  | Ok w =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at h
+    obtain ⟨v1, hv1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq, core.result.Result.Ok.injEq, mach_verify.segprod.Op.Step.injEq] at e
+    obtain ⟨⟨rfl, rfl⟩, rfl⟩ := e
+    obtain ⟨-, -, rfl⟩ := BeamcProofs.CertCheck.SegprodData.reg_write_ok hw
+    exact ⟨a, ar1, r, hr, BeamcProofs.CertCheck.SegprodData.one_ok hv1⟩
+
+/-- **`FloatSqrt` / `IntToFloat` / `FloatToInt`** are never accepted. -/
+theorem e2_floatUn_absurd {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA} {op : beamc_core.mach.MachOp}
+    {pos start : Usize} {sp sp' : I64}
+    {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {kind : opt_verify.seg.StepKind} {ws : alloc.vec.Vec opt_verify.seg.Write}
+    (hop : (∃ d s, op = .FloatSqrt d s) ∨ (∃ d s, op = .IntToFloat d s) ∨ (∃ d s, op = .FloatToInt d s))
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar op pos sp start onPath first
+      prev sub = ok (.Ok (.Step kind ws), p', ar', sp', onPath', first', prev', sub'))
+    {T : XA} (pre : ar'.nodes.val <+: T.nodes.val) (no : ar'.overflow = false)
+    (sm : T.nodes.val.length ≤ 4294967295)
+    (swf : BeamcProofs.CertCheck.Walk.SegWF (wArena T) (alloc.vec.Vec.deref ws)) : False := by
+  have fin : ∀ {code : U32}, code.val ≠ 61863 → code.val < 506462208 → ∀ {dst src : U8},
+      mach_verify.segprod.float_un p ar code dst src sp = ok (.Ok (.Step kind ws), ar') → False := by
+    intro code h1 h2 dst src hf
+    obtain ⟨a, ar1, r, hr, hws⟩ := float_un_spec hf
+    exact opq_write_absurd (l := .Reg (UScalar.cast .U32 dst)) (by rw [hws]; simp)
+      (BeamcProofs.CertCheck.AddSound.intern_node hr pre no).1 h1 h2 sm swf
+  rcases hop with ⟨d, s, rfl⟩ | ⟨d, s, rfl⟩ | ⟨d, s, rfl⟩ <;>
+    (unfold mach_verify.segprod.one_op at h
+     obtain ⟨⟨r, ar1⟩, hf, h⟩ := (bind_eq_ok _ _ _).mp h
+     have e := Result.ok_injective h
+     simp only [Prod.mk.injEq] at e
+     obtain ⟨rfl, -, rfl, -⟩ := e
+     exact fin (by decide) (by decide) hf)
+
+/-- **`FloatNeg`** is never accepted. -/
+theorem e2_floatNeg_absurd {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {dst src : U8} {pos start : Usize} {sp sp' : I64}
+    {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {kind : opt_verify.seg.StepKind} {ws : alloc.vec.Vec opt_verify.seg.Write}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.FloatNeg dst src) pos sp start onPath first
+      prev sub = ok (.Ok (.Step kind ws), p', ar', sp', onPath', first', prev', sub'))
+    {T : XA} (pre : ar'.nodes.val <+: T.nodes.val) (no : ar'.overflow = false)
+    (sm : T.nodes.val.length ≤ 4294967295)
+    (swf : BeamcProofs.CertCheck.Walk.SegWF (wArena T) (alloc.vec.Vec.deref ws)) : False := by
+  unfold mach_verify.segprod.one_op at h
+  obtain ⟨⟨a, ar1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨r, ar2⟩, hr, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨fs1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨rr, hw, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases rr with
+  | Err e =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at h
+    obtain ⟨r1, hr1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have := Result.ok_injective h
+    simp only [Prod.mk.injEq] at this
+    obtain ⟨rfl, -⟩ := this
+    simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at hr1
+  | Ok w =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at h
+    obtain ⟨v1, hv1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq, core.result.Result.Ok.injEq, mach_verify.segprod.Op.Step.injEq] at e
+    obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl, -, -, -, -⟩ := e
+    obtain ⟨-, -, rfl⟩ := BeamcProofs.CertCheck.SegprodData.reg_write_ok hw
+    have hws := two_ok hv1
+    exact opq_write_absurd (l := .Reg (UScalar.cast .U32 dst)) (by rw [hws]; simp)
+      (BeamcProofs.CertCheck.AddSound.intern_node hr pre no).1 (by decide) (by decide) sm swf
+
+/-- **`FloatCmp`**: the flags clobbered. -/
+theorem e2_floatCmp {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {a b : U8} {pos start : Usize} {sp sp' : I64}
+    {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {kind : opt_verify.seg.StepKind} {ws : alloc.vec.Vec opt_verify.seg.Write}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.FloatCmp a b) pos sp start onPath first
+      prev sub = ok (.Ok (.Step kind ws), p', ar', sp', onPath', first', prev', sub'))
+    {E : WEnv} {T : XA} {ops : List beamc_core.mach.MachOp} {m m' : BeamcProofs.Sim.MState}
+    (hop : ops[m.pc]? = some (.FloatCmp a b)) (st : BeamcProofs.Sim.MachStep ops m m')
+    (pin : PinInv p E m sp) :
+    kind = .Float ∧ StepEffect (wArena T) E (Reads.ofState m) (Reads.ofState m') ws.val ∧
+      m'.pc = m.pc + 1 ∧ PinInv p' E m' sp' ∧ p' = p ∧ sp' = sp := by
+  unfold mach_verify.segprod.one_op at h
+  obtain ⟨fw, hfw, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨v, hv, h⟩ := (bind_eq_ok _ _ _).mp h
+  have e := Result.ok_injective h
+  simp only [Prod.mk.injEq, core.result.Result.Ok.injEq, mach_verify.segprod.Op.Step.injEq] at e
+  obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl, -, -, -, -⟩ := e
+  have efw : fw = { loc := .Flags, val := opt_verify.seg.NONE } := by
+    unfold mach_verify.segprod.flags_none at hfw; exact (Result.ok_injective hfw).symm
+  subst efw
+  obtain ⟨eff, hpc⟩ := BeamcProofs.RouteB.Checker.MachStepEffect.floatCmp_effect (A := wArena T)
+    (E := E) hop st seg_none_val
+  refine ⟨rfl, by rw [BeamcProofs.CertCheck.SegprodData.one_ok hv]; exact eff, hpc, ?_, rfl, rfl⟩
+  rw [BeamcProofs.RouteB.Checker.MachStepEffect.floatCmp_post hop st]
+  exact pin_regs rfl pin
 
 end BeamcProofs.CertCheck.SegprodSound
