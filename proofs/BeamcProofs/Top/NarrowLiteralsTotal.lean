@@ -107,7 +107,8 @@ theorem literalValues_ok {link : Frontend.Linkage} :
     obtain ⟨r, hr⟩ := all entry List.mem_cons_self
     obtain ⟨tail, ht⟩ := literalValues_ok (link := link) (chunks := rest)
       (fun bytes mem => all bytes (List.mem_cons_of_mem _ mem))
-    exact ⟨_, by simp only [Frontend.literalValues, hr, ht, bind_ok]⟩
+    simp only [Frontend.literalValues, hr, ht, bind_ok]
+    exact ⟨_, rfl⟩
 
 /-- **Every module literal converts, as the projection reads it** (the literal-move switch): in the
 certified build, entry `i` of module `k`'s reference literal table (`moduleLiterals`) is a value
