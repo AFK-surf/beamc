@@ -275,6 +275,92 @@ theorem header_subtag_of_sound (hp : PathVal (wArena T) E ρ) {ar ar1 : Arena} (
           · rw [hmv, BitVec.and_comm]
         · ok_inj h
 
+set_option maxHeartbeats 2000000 in
+/-- `header_subtag_of` does not change the arena. -/
+theorem header_subtag_of_frame {ar ar1 : Arena} {lit w : U32} {o : Option U32}
+    (h : certcheck_mach.path_check.header_subtag_of ar lit w = ok (o, ar1)) : ar1 = ar := by
+  unfold certcheck_mach.path_check.header_subtag_of at h
+  obtain ⟨n, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases n <;> try (dsimp only at h; ok_inj h; exact h.2.symm)
+  case SetCC c p0 q0 =>
+    dsimp only at h
+    obtain ⟨n1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases n1 <;> try (dsimp only at h; ok_inj h; exact h.2.symm)
+    case And a b =>
+      dsimp only at h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨⟨x, m⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      split at h
+      · ok_inj h; exact h.2.symm
+      obtain ⟨n2, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases n2 <;> try (dsimp only at h; ok_inj h; exact h.2.symm)
+      case Load a1 e =>
+        dsimp only at h
+        obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        split at h <;> (ok_inj h; exact h.2.symm)
+
+set_option maxHeartbeats 2000000 in
+/-- **`type_set_rule`'s header loop**: the arena is unchanged, the literal vector is returned, and
+every collected node is a header-subtag node of `w`. -/
+theorem ts_loop0 (hp : PathVal (wArena T) E ρ) {ar ar' : Arena} (hg : Grows ar T)
+    {l : certcheck_word.Lits} {w : U32} {v : alloc.vec.Vec (U32 × Bool)}
+    {hdrs : alloc.vec.Vec U32}
+    (h : certcheck_mach.path_check.type_set_rule_loop0 ar l w (alloc.vec.Vec.new U32) 0#usize
+      = ok (ar', v, hdrs)) :
+    ar' = ar ∧ v = l.v ∧ ∀ p ∈ hdrs.val, HdrNode ρ T w p := by
+  unfold certcheck_mach.path_check.type_set_rule_loop0 at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun (st : Arena × alloc.vec.Vec U32 × Usize) => st.1 = ar ∧ ∀ p ∈ st.2.1.val, HdrNode ρ T w p)
+    (fun (r : Arena × alloc.vec.Vec (U32 × Bool) × alloc.vec.Vec U32) =>
+      r.1 = ar ∧ r.2.1 = l.v ∧ ∀ p ∈ r.2.2.val, HdrNode ρ T w p)
+    ?_ ?_ _ _ ?_ h
+  · rintro ⟨a1, hd, i⟩ ⟨a2, hd2, i2⟩ ⟨rfl, inv⟩ step
+    unfold certcheck_mach.path_check.type_set_rule_loop0.body at step
+    dsimp only at step
+    split at step
+    · obtain ⟨⟨i2', b⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨o, ar1⟩, ho, step⟩ := (bind_eq_ok _ _ _).mp step
+      have e1 := header_subtag_of_frame ho
+      subst e1
+      obtain ⟨⟨ar2, hdrs1⟩, hm, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      ok_inj step
+      obtain ⟨rfl, rfl, -⟩ := step
+      cases o with
+      | none =>
+        ok_inj hm; obtain ⟨rfl, rfl⟩ := hm
+        exact ⟨rfl, inv⟩
+      | some p =>
+        obtain ⟨-, hnode⟩ := header_subtag_of_sound hp hg ho
+        dsimp only at hm
+        obtain ⟨_, -, hm⟩ := (bind_eq_ok _ _ _).mp hm
+        obtain ⟨_, -, hm⟩ := (bind_eq_ok _ _ _).mp hm
+        obtain ⟨v2, hv2, hm⟩ := (bind_eq_ok _ _ _).mp hm
+        ok_inj hm; obtain ⟨rfl, rfl⟩ := hm
+        refine ⟨rfl, fun q hq => ?_⟩
+        split at hv2
+        · ok_inj hv2; subst hv2; exact inv q hq
+        · rw [BeamcProofs.CertCheck.ArenaOk.vec_push_val hv2] at hq
+          rcases List.mem_append.mp hq with hq | hq
+          · exact inv q hq
+          · simp at hq; subst hq; exact hnode
+    · simp at step
+  · rintro ⟨a1, hd, i⟩ y ⟨rfl, inv⟩ step
+    unfold certcheck_mach.path_check.type_set_rule_loop0.body at step
+    dsimp only at step
+    split at step
+    · obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      simp at step
+    · ok_inj step; subst step; exact ⟨rfl, rfl, inv⟩
+  · exact ⟨rfl, fun p hp => by simp [alloc.vec.Vec.new] at hp⟩
+
 end TypeSet
 
 end BeamcProofs.RouteB.Cut.Wexpand
