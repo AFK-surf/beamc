@@ -329,4 +329,39 @@ theorem src_block_spec {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt
         have : ¬ i2 < alloc.vec.Vec.len pc.f_blocks := hge
         scalar_tac, rfl⟩⟩⟩
 
+/-- The block loop of `src_walk`, as one function. -/
+def walkBody (f : BeamcCore.Opt.ssa.SsaFunction) (px : certfmt.PathExt)
+    (pc : opt_verify.cut.PathCert)
+    (x : BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.path_check.P × Std.U64 ×
+      certcheck_mach.path_check.SrcOut × Std.Usize × Bool) :=
+  certcheck_mach.path_check.src_walk_loop.body f px pc.g_blocks pc.g_arms pc.f_blocks pc.f_arms
+    pc.end x.1 x.2.1 x.2.2.1 x.2.2.2.1 x.2.2.2.2.1 x.2.2.2.2.2
+
+/-- **One block of the src walk**: `src_block` at the next listed block. -/
+theorem walk_cont {f : BeamcCore.Opt.ssa.SsaFunction} {px : certfmt.PathExt}
+    {pc : opt_verify.cut.PathCert} {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {ps : certcheck_mach.path_check.P} {w : Std.U64} {out : certcheck_mach.path_check.SrcOut}
+    {bi : Std.Usize} {going : Bool}
+    {x' : BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.path_check.P × Std.U64 ×
+      certcheck_mach.path_check.SrcOut × Std.Usize × Bool}
+    (h : walkBody f px pc (ar, ps, w, out, bi, going) = ok (cont x')) :
+    going = true ∧ bi.val < pc.f_blocks.val.length ∧
+    ∃ o more ar1 ps1 w1 bi1,
+      certcheck_mach.path_check.src_block ar f px pc ps bi w = ok ((o, more), ar1, ps1, w1) ∧
+      bi + 1#usize = ok bi1 ∧ x' = (ar1, ps1, w1, o, bi1, more) := by
+  unfold walkBody certcheck_mach.path_check.src_walk_loop.body at h
+  dsimp only at h
+  cases going
+  · simp at h
+  · rw [if_pos rfl] at h
+    by_cases hb : bi < alloc.vec.Vec.len pc.f_blocks
+    · rw [if_pos hb] at h
+      refine ⟨rfl, by scalar_tac, ?_⟩
+      peel_bind h as ⟨⟨o, more⟩, ar1, ps1, w1⟩ with hblk
+      peel_bind h as bi1 with hbi1
+      ok_inj h
+      exact ⟨o, more, ar1, ps1, w1, bi1, hblk, hbi1, h.symm⟩
+    · rw [if_neg hb] at h
+      simp at h
+
 end BeamcProofs.CertCheck.CutWalk
