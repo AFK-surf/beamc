@@ -18,7 +18,7 @@ namespace BeamcProofs.Sim.BeamToSsa.LiftVertical
 open Spec FullMachine
 open Aeneas.Std BeamcCore.Opt BeamcProofs.Opt.Extracted
 
-open private primitiveBlock function_width mapM_at moduleCode extendedProgram continuation_none from
+open private primitiveBlock function_width mapM_at moduleCode extendedProgram continuation_none block from
   BeamcProofs.Sim.BeamToSsa.LiftSsaExt
 open BeamcProofs.Opt.Extracted.CoreToFullSsa.Internal (moduleLayout placeFunctions)
 open BeamcProofs.Opt.FullPassSound.Gvn (instructionCount)
@@ -484,5 +484,78 @@ theorem term_some_f0 {direct : ssa.FuncId → Nat → Prop} {f : ssa.SsaFunction
     simp [LiftSsaExt.term, CoreToFullSsa.term, h1, h2]
   case TailCallDirect c args => exact term_of_reference (tails c args rfl)
   all_goals exact term_of_reference trivial
+
+/-- The facts a function of the narrow fragment carries for the lift to link it and for its rows to
+project: blocks, narrow rows, reference instructions where no guard is, F0 terminators that pass the
+verifier's edge checks, and direct tail calls the translation links. -/
+structure LinksNarrow (direct : ssa.FuncId → Nat → Prop) (link : CoreToFullSsa.Link)
+    (f : ssa.SsaFunction) : Prop where
+  nonempty : f.blocks.val ≠ []
+  rows : NarrowRows direct f
+  ref : ∀ b ∈ f.blocks.val, ∀ i ∈ b.instrs.val, (∀ dsts op args, i ≠ .Prim dsts op args none) →
+    CoreToFullSsa.RefInstr link f i
+  terms : ∀ b ∈ f.blocks.val, LiftF0Compact.F0TermOut direct b.term ∧ BeamcProofs.Ssa.TermOK f b.term
+  tails : ∀ b ∈ f.blocks.val, ∀ c args, b.term = .TailCallDirect c args →
+    CoreToFullSsa.DirectTailOk link f c args.val
+
+theorem function_some_f0 {direct : ssa.FuncId → Nat → Prop} {names : CoreToFullSsa.ExtCtx}
+    {f : ssa.SsaFunction} {base : Nat} {link : CoreToFullSsa.Link} (links : LinksNarrow direct link f) :
+    ∃ rows, LiftSsaExt.function names f base link = some rows := by
+  obtain ⟨entry, head⟩ : ∃ entry, f.blocks.val.head? = some entry := by
+    cases h : f.blocks.val with
+    | nil => exact absurd h links.nonempty
+    | cons b _ => exact ⟨b, rfl⟩
+  obtain ⟨blocks, run⟩ := CoreToFullSsa.mapM_isSome (xs := f.blocks.val)
+    (g := block names f base entry.params.val link) (fun b member => by
+      obtain ⟨body, bodyRun⟩ := CoreToFullSsa.mapM_isSome (xs := b.instrs.val)
+        (g := fun i => LiftSsaExt.instr names f base entry.params.val i link) (fun i inside => by
+          obtain ⟨row, h⟩ := instr_some_f0 (names := names) (base := base) (entry := entry.params.val)
+            ((links.rows b member).1 i inside) (links.ref b member i inside)
+            (fun dsts op args h => (links.rows b member).2 dsts op args (h ▸ inside))
+          simp [h])
+      obtain ⟨tail, tailRun⟩ := term_some_f0 (base := base) (entry := entry.params.val)
+        (links.terms b member).1 (links.terms b member).2 (links.tails b member)
+      unfold block
+      simp [bodyRun, tailRun])
+  exact ⟨_, by simp only [LiftSsaExt.function, head, run, Option.bind_eq_bind, Option.bind_some,
+    Option.pure_def] <;> rfl⟩
+
+/-- **`LIFT-LINK` on narrow programs**: the lift links a program whose functions carry the narrow
+facts. -/
+theorem program_some_f0 {direct : ssa.FuncId → Nat → Prop} {core : ssa.SsaProgram} {external : Exports}
+    (links : ∀ f ∈ core.functions.val, LinksNarrow direct (CoreToFullSsa.programLink core) f) :
+    ∃ lifted, LiftSsaExt.program core external = some lifted := by
+  unfold LiftSsaExt.program
+  split
+  · exact ⟨_, rfl⟩
+  · unfold extendedProgram
+    obtain ⟨rows, run⟩ := CoreToFullSsa.mapM_isSome
+      (xs := (core.functions.val.map (·.mod_atom.val)).eraseDups) (g := moduleCode core) (fun m _ => by
+        unfold moduleCode
+        obtain ⟨code, codeRun⟩ := CoreToFullSsa.mapM_isSome (xs := moduleLayout core m)
+          (g := fun (fb : ssa.SsaFunction × Nat) =>
+            LiftSsaExt.function (.ofProgram core) fb.1 fb.2 (CoreToFullSsa.programLink core))
+          (fun fb member => by
+            have inCore := (List.mem_filter.mp (CoreToFullSsa.placeFunctions_fst_mem member)).1
+            obtain ⟨r, h⟩ := function_some_f0 (names := .ofProgram core) (base := fb.2) (links fb.1 inCore)
+            simp [h])
+        change (Option.bind ((moduleLayout core m).mapM fun (fb : ssa.SsaFunction × Nat) =>
+          LiftSsaExt.function (.ofProgram core) fb.1 fb.2 (CoreToFullSsa.programLink core)) _).isSome
+        rw [codeRun]
+        rfl)
+    exact ⟨_, by simp only [run, Option.bind_eq_bind, Option.bind_some, Option.pure_def] <;> rfl⟩
+
+/-- **The narrow lift hop's linked program.** For a program whose functions carry the narrow facts,
+the lift links it, `programExt` translates it, the lift's rows project onto `programExt`'s, and every
+linked row lowers. -/
+theorem linked_f0 {direct : ssa.FuncId → Nat → Prop} {core : ssa.SsaProgram} {external : Exports}
+    (links : ∀ f ∈ core.functions.val, LinksNarrow direct (CoreToFullSsa.programLink core) f) :
+    ∃ lifted input, LiftSsaExt.program core external = some lifted ∧
+      CoreToFullSsa.programExt core external = some input ∧ project lifted = input ∧
+      Representable lifted := by
+  obtain ⟨lifted, linked⟩ := program_some_f0 (external := external) links
+  obtain ⟨input, full, projected, coverage⟩ :=
+    program_lower (fun f member => (links f member).rows) linked
+  exact ⟨lifted, input, linked, full, projected, coverage⟩
 
 end BeamcProofs.Sim.BeamToSsa.LiftVertical
