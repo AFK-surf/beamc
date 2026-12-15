@@ -143,6 +143,40 @@ theorem narrow_ok (prog : BeamcCore.Lift.beam.BeamProgram) (p : ssa.SsaProgram) 
   | Ok u' => cases u'; exact hr
   | Err e => simp at h
 
+/-- **The certified build's Attr / CInf allowlist** held for a decoded module: both reflection
+chunks are empty or one ETF term of allowed tags (`reflection_etf::allowed`, META-RT
+`RT-MODULE-INFO-ETF`). -/
+def EtfAllowed (m : beamc_core.beam.BeamModule) : Prop :=
+  BeamcCore.Orch.reflection_etf.allowed (alloc.vec.Vec.deref m.attr_chunk) = ok true ∧
+    BeamcCore.Orch.reflection_etf.allowed (alloc.vec.Vec.deref m.cinf_chunk) = ok true
+
+/-- `certified_reflection_etf` passed in the certified build: both chunks are allowed. -/
+theorem certified_reflection_etf_ok {a c : Slice Std.U8} {mode : Std.U64}
+    (h : BeamcCore.Orch.certified_reflection_etf a c mode = ok (.Ok ()))
+    (hc : certified mode = true) :
+    BeamcCore.Orch.reflection_etf.allowed a = ok true ∧
+      BeamcCore.Orch.reflection_etf.allowed c = ok true := by
+  unfold BeamcCore.Orch.certified_reflection_etf at h
+  simp only [lift, bind_ok] at h
+  rw [bind_eq_ok] at h
+  obtain ⟨b, hb, h⟩ := h
+  rw [bind_eq_ok] at h
+  obtain ⟨b1, hb1, h⟩ := h
+  unfold certified at hc
+  split at h
+  · exfalso
+    rw [bind_eq_ok] at h
+    obtain ⟨_, -, h⟩ := h
+    rw [bind_eq_ok] at h
+    obtain ⟨_, -, h⟩ := h
+    simp at h
+  · rename_i hcond
+    have hbb : b = true ∧ b1 = true := by
+      revert hcond hc
+      cases b <;> cases b1 <;> simp
+    rw [hb, hb1, hbb.1, hbb.2]
+    exact ⟨rfl, rfl⟩
+
 theorem forall₂_append {α β : Type} {R : α → β → Prop} :
     ∀ {l1 l2 : List α} {m1 m2 : List β}, List.Forall₂ R l1 m1 → List.Forall₂ R l2 m2 →
       List.Forall₂ R (l1 ++ l2) (m1 ++ m2)
@@ -363,25 +397,27 @@ theorem same_exports_true (a b : Slice (Std.U32 × Std.U32 × Std.U32 × BeamcCo
 
 /-- What the decode loop has done after `i` modules: read `raw` (the first `i` raw modules),
 decoded each and taken its reflection chunks (`stripReflection`). -/
-def Decoded {I : Type} (inp : BeamcCore.Orch.RawModules I) (inputs : I) (i : Nat)
+def Decoded {I : Type} (inp : BeamcCore.Orch.RawModules I) (inputs : I) (mode : Std.U64) (i : Nat)
     (raw : List (Slice Std.U8)) (modules : List beamc_core.beam.BeamModule) : Prop :=
   raw.length = i ∧
   (∀ k (hk : k < raw.length), ∃ uk : Std.Usize, uk.val = k ∧ inp.module inputs uk = ok raw[k]) ∧
   List.Forall₂ (fun r m => ∃ decoded, beamc_core.beam.decode_module r = ok (.Ok decoded) ∧
-    m = stripReflection decoded) raw modules
+    m = stripReflection decoded) raw modules ∧
+  (certified mode = true → ∀ r ∈ raw, ∃ decoded,
+    beamc_core.beam.decode_module r = ok (.Ok decoded) ∧ EtfAllowed decoded)
 
 /-- One iteration of the decode loop, or its exit into the stages. -/
 theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
     (ends : BeamcCore.Orch.PipelineEnds E) (inputs : I) (target : Target)
     (w : witness.ProgramWitness) (mode : Std.U64) (n : Std.Usize) (e1 : E) (img : BeamcCore.Verify.encode.CompiledProgram) :
     ∀ x : E × alloc.vec.Vec beamc_core.beam.BeamModule × Std.Usize,
-      (x.2.2.val ≤ n.val ∧ ∃ raw, Decoded inp inputs x.2.2.val raw x.2.1.val) →
+      (x.2.2.val ≤ n.val ∧ ∃ raw, Decoded inp inputs mode x.2.2.val raw x.2.1.val) →
       (∀ y, BeamcCore.Orch.compile_program_with_loop.body inp ends inputs target w mode n x.1 x.2.1
           x.2.2
           = ok (done y) →
         y = (.Ok img, e1) → ∃ (raw : List (Slice Std.U8)) (st : Stages) (eR : E)
           (extra : alloc.vec.Vec ssa.FuncId),
-          Decoded inp inputs n.val raw st.modules ∧
+          Decoded inp inputs mode n.val raw st.modules ∧
           CompileSpec mode raw target w (alloc.vec.Vec.deref extra) st ∧
           ends.extra_external eR st.low = ok extra ∧
           (BeamcCore.Orch.finish_checked ends eR st.mach target (certified mode) = ok (.Ok img, e1) ∧
@@ -389,7 +425,7 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
       (∀ x', BeamcCore.Orch.compile_program_with_loop.body inp ends inputs target w mode n x.1 x.2.1
           x.2.2
           = ok (cont x') →
-        (x'.2.2.val ≤ n.val ∧ ∃ raw, Decoded inp inputs x'.2.2.val raw x'.2.1.val) ∧
+        (x'.2.2.val ≤ n.val ∧ ∃ raw, Decoded inp inputs mode x'.2.2.val raw x'.2.1.val) ∧
           n.val - x'.2.2.val < n.val - x.2.2.val) := by
   rintro ⟨ends0, modules, i⟩ ⟨hle, raw, hdec⟩
   dsimp only at hle hdec ⊢
@@ -412,6 +448,12 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
       simp only [branch_ok, bind_ok] at hy
       rw [bind_eq_ok] at hy
       obtain ⟨⟨⟨_, _⟩, _⟩, -, hy⟩ := hy
+      obtain ⟨r1, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      cases r1
+      case Err e =>
+        simp only [branch_err, bind_ok, residual_err] at hy
+        intro hc; subst hc; simp at hy
+      simp only [branch_ok, bind_ok] at hy
       obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
       rw [bind_eq_ok] at hy
       obtain ⟨_, -, hy⟩ := hy
@@ -429,6 +471,12 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
       simp only [branch_ok, bind_ok] at hx
       · rw [bind_eq_ok] at hx
         obtain ⟨⟨⟨attr, cinf⟩, v1⟩, ht, hx⟩ := hx
+        obtain ⟨r1, hr1, hx⟩ := (bind_eq_ok _ _ _).mp hx
+        cases r1
+        case Err e => simp [branch_err, bind_ok, residual_err] at hx
+        rename_i u1
+        cases u1
+        simp only [branch_ok, bind_ok] at hx
         obtain ⟨ends1, -, hx⟩ := (bind_eq_ok _ _ _).mp hx
         rw [bind_eq_ok] at hx
         obtain ⟨modules1, hpush, hx⟩ := hx
@@ -443,12 +491,19 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
           have := Result.ok_injective ht
           simp at this
           exact this.2.2.symm
+        have hchunks : attr = v.attr_chunk ∧ cinf = v.cinf_chunk := by
+          have := BeamcProofs.Frontend.take_reflection_chunks_eq v
+          simp only [BeamcCore.Orch.beam.take_reflection_chunks] at ht
+          rw [this] at ht
+          have := Result.ok_injective ht
+          simp at this
+          exact ⟨this.1.symm, this.2.1.symm⟩
         have hdk := decode_ok _ _ hr
         have hi1v := add1_ok _ _ hi1
         have hpv := push_ok _ _ _ hpush
-        obtain ⟨hlen, hraw, hforall⟩ := hdec
+        obtain ⟨hlen, hraw, hforall, hallow⟩ := hdec
         try dsimp only
-        refine ⟨⟨by omega, raw ++ [r0], ?_, ?_, ?_⟩, by omega⟩
+        refine ⟨⟨by omega, raw ++ [r0], ?_, ?_, ?_, ?_⟩, by omega⟩
         · simp [hlen, hi1v]
         · intro k hk
           simp only [List.length_append, List.length_singleton] at hk
@@ -462,6 +517,16 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
             simpa using hr0
         · rw [hpv]
           exact forall₂_append hforall (List.Forall₂.cons ⟨v, hdk, v1eq⟩ List.Forall₂.nil)
+        · intro hc r hmem
+          rcases List.mem_append.mp hmem with hm | hm
+          · exact hallow hc r hm
+          · rw [List.mem_singleton] at hm
+            subst hm
+            refine ⟨v, hdk, ?_⟩
+            have := certified_reflection_etf_ok hr1 hc
+            unfold EtfAllowed
+            rw [← hchunks.1, ← hchunks.2]
+            exact this
   · have hge : n.val ≤ i.val := by
       have : ¬ i.val < n.val := hlt
       omega
@@ -504,7 +569,7 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
       rw [bind_eq_ok] at hy
       obtain ⟨cx, hcx, hy⟩ := hy
       try simp only [lift, bind_ok] at hy
-      obtain ⟨hlen, hraw, hforall⟩ := hdec
+      obtain ⟨hlen, hraw, hforall, hallow⟩ := hdec
       have hin : i.val = n.val := by omega
       split at hy
       · rename_i hc
@@ -625,7 +690,7 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
              have hopt : OptimizeStep mode w core core := by
                unfold OptimizeStep certified; rw [if_pos hc]; exact ⟨hwf, rfl⟩
              exact ⟨raw, ⟨modules.val, ⟨modules⟩, core, core, low, mach⟩, ends0, extra,
-               ⟨by rw [hlen, hin], hraw, hforall⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, hr3, strict, hatoms, hfrag, hnarrow, hexports⟩,
+               ⟨by rw [hlen, hin], hraw, hforall, hallow⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, hr3, strict, hatoms, hfrag, hnarrow, hexports⟩,
                hextra, (by have e : certified mode = true := (by first | exact hc | (unfold certified; simpa using hc) | simpa [certified] using hc); rw [e]; exact hfin), linked⟩)
         · first
           | exact absurd hc hc3
@@ -702,7 +767,7 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
              have hopt : OptimizeStep mode w core core := by
                unfold OptimizeStep certified; rw [if_pos hc]; exact ⟨hwf, rfl⟩
              exact ⟨raw, ⟨modules.val, ⟨modules⟩, core, core, low, mach⟩, ends0, extra,
-               ⟨by rw [hlen, hin], hraw, hforall⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, hr3, strict, hatoms, hfrag, hnarrow, hexports⟩,
+               ⟨by rw [hlen, hin], hraw, hforall, hallow⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, hr3, strict, hatoms, hfrag, hnarrow, hexports⟩,
                hextra, hfin, linked⟩)
       · rename_i hc
         rw [bind_eq_ok] at hy
@@ -814,7 +879,7 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
              have hopt : OptimizeStep mode w core optd := by
                unfold OptimizeStep certified; rw [if_neg hc]; exact hr1
              exact ⟨raw, ⟨modules.val, ⟨modules⟩, core, optd, low, mach⟩, ends0, extra,
-               ⟨by rw [hlen, hin], hraw, hforall⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, hr3, strict, hatoms, hfrag, hnarrow, hexports⟩,
+               ⟨by rw [hlen, hin], hraw, hforall, hallow⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, hr3, strict, hatoms, hfrag, hnarrow, hexports⟩,
                hextra, hfin, linked⟩)
         · first
           | exact absurd hc hc3
@@ -891,7 +956,7 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
              have hopt : OptimizeStep mode w core optd := by
                unfold OptimizeStep certified; rw [if_neg hc]; exact hr1
              exact ⟨raw, ⟨modules.val, ⟨modules⟩, core, optd, low, mach⟩, ends0, extra,
-               ⟨by rw [hlen, hin], hraw, hforall⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, hr3, strict, hatoms, hfrag, hnarrow, hexports⟩,
+               ⟨by rw [hlen, hin], hraw, hforall, hallow⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, hr3, strict, hatoms, hfrag, hnarrow, hexports⟩,
                hextra, (by cases e : certified mode with
                  | true => (unfold certified at e; exact absurd e (by simpa using hc))
                  | false => exact hfin), linked⟩)
@@ -1098,7 +1163,7 @@ theorem compile_program_with_spec {I E : Type} (inp : BeamcCore.Orch.RawModules 
     (h : BeamcCore.Orch.compile_program_with inp ends inputs target w mode e0 = ok (.Ok img, e1)) :
     ∃ (n : Std.Usize) (raw : List (Slice Std.U8)) (st : Stages) (eR : E)
       (extra : alloc.vec.Vec ssa.FuncId),
-      inp.count inputs = ok n ∧ Decoded inp inputs n.val raw st.modules ∧
+      inp.count inputs = ok n ∧ Decoded inp inputs mode n.val raw st.modules ∧
       CompileSpec mode raw target w (alloc.vec.Vec.deref extra) st ∧
       ends.extra_external eR st.low = ok extra ∧
       (BeamcCore.Orch.finish_checked ends eR st.mach target (certified mode) = ok (.Ok img, e1) ∧
@@ -1122,10 +1187,10 @@ theorem compile_program_with_spec {I E : Type} (inp : BeamcCore.Orch.RawModules 
   obtain ⟨n, hn, h⟩ := h
   unfold BeamcCore.Orch.compile_program_with_loop at h
   have key := loop_ind _ (fun (z : E × alloc.vec.Vec beamc_core.beam.BeamModule × Std.Usize) => n.val - z.2.2.val)
-    (fun z => z.2.2.val ≤ n.val ∧ ∃ raw, Decoded inp inputs z.2.2.val raw z.2.1.val)
+    (fun z => z.2.2.val ≤ n.val ∧ ∃ raw, Decoded inp inputs mode z.2.2.val raw z.2.1.val)
     (fun y => y = (.Ok img, e1) → ∃ (raw : List (Slice Std.U8)) (st : Stages) (eR : E)
       (extra : alloc.vec.Vec ssa.FuncId),
-      Decoded inp inputs n.val raw st.modules ∧
+      Decoded inp inputs mode n.val raw st.modules ∧
       CompileSpec mode raw target w (alloc.vec.Vec.deref extra) st ∧
       ends.extra_external eR st.low = ok extra ∧
       (BeamcCore.Orch.finish_checked ends eR st.mach target (certified mode) = ok (.Ok img, e1) ∧
@@ -1143,7 +1208,7 @@ open BeamcCore.Opt BeamcCore.Mach BeamcCore.LowerRt BeamcProofs.Top
 /-- `listModules` reads back the list it is given. -/
 theorem listModules_raw (l : List (Slice Std.U8)) (n : Std.Usize) (raw : List (Slice Std.U8))
     (mods : List beamc_core.beam.BeamModule)
-    (hn : listModules.count l = ok n) (hd : Decoded listModules l n.val raw mods) : raw = l := by
+    (hn : listModules.count l = ok n) {mode : Std.U64} (hd : Decoded listModules l mode n.val raw mods) : raw = l := by
   obtain ⟨hlen, hraw, -⟩ := hd
   have hnl : n.val = l.length := by
     simp only [listModules] at hn
@@ -1189,6 +1254,25 @@ theorem compileProgram_spec (prod : Production) (mode : Std.U64) (raw : List (Sl
     have := listModules_raw raw n raw' st.modules hn hd
     subst this
     exact ⟨st, eR, extra, e1, hs, hx, _, hf.1, rfl, hf.2⟩
+  · simp at h
+
+/-- **The certified build's Attr / CInf allowlist** (META-RT `RT-MODULE-INFO-ETF`, compiler
+side): a certified `compile_program` result was compiled from raw modules each of which decodes
+to a module whose `Attr` and `CInf` chunks hold only allowed ETF tags (`reflection_etf::allowed`),
+the bytes the runtime's `get_module_info/2` decodes. -/
+theorem compileProgram_etfAllowed (prod : Production) (mode : Std.U64) (raw : List (Slice Std.U8))
+    (target : Target) (witness : witness.ProgramWitness) (img : Image)
+    (h : prod.compileProgram mode raw target witness = some img) (hc : certified mode = true) :
+    ∀ r ∈ raw, ∃ decoded, beamc_core.beam.decode_module r = ok (.Ok decoded) ∧ EtfAllowed decoded := by
+  unfold Production.compileProgram at h
+  split at h
+  · rename_i hex
+    obtain ⟨e1, hrun⟩ := hex.choose_spec
+    obtain ⟨n, raw', st, eR, extra, hn, hd, -, -, -⟩ :=
+      compile_program_with_spec listModules prod.ends raw target witness mode prod.ends0 e1 _ hrun
+    have := listModules_raw raw n raw' st.modules hn hd
+    subst this
+    exact hd.2.2.2 hc
   · simp at h
 
 end BeamcProofs.Top.Orch

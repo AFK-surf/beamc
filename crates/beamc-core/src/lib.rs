@@ -102,6 +102,23 @@ fn certified_no_on_load(modules: &[beam::BeamModule], mode: u64) -> Result<(), C
     }
 }
 
+/// The certified build refuses, fail-closed, a module whose `Attr` or `CInf` ETF holds a term
+/// outside `reflection_etf::allowed` (a local or external fun, a map, a pid / port / ref, a record, a
+/// compressed term): the runtime decodes those bytes as `get_module_info/2`'s result, which must
+/// have a `FullRepr` (META-RT `RT-MODULE-INFO-ETF`; SCOPE `ATTR-MAP`).
+fn certified_reflection_etf(attributes: &[u8], compile: &[u8], mode: u64) -> Result<(), CompileError> {
+    if (mode & build_mode::CERTIFIED != 0)
+        & !(reflection_etf::allowed(attributes) & reflection_etf::allowed(compile))
+    {
+        Err(CompileError::new(
+            "certified",
+            String::from("the certified build refuses an Attr / CInf term outside the allowed ETF tags"),
+        ))
+    } else {
+        Ok(())
+    }
+}
+
 /// The orchestration of `compile_program` (extracted: the `orch` slice): decode every module,
 /// take its reflection chunks (the only change to a decoded module), lift, optimize, lower,
 /// select and validate, then the ends' `encode`, validated here (`verify_encoded_layout`, fail
@@ -127,6 +144,7 @@ pub(crate) fn compile_program_with<I: RawModules, E: PipelineEnds>(
         let raw = inputs.module(i);
         let mut module = beam::decode_module(raw)?;
         let (attributes, compile) = beam::take_reflection_chunks(&mut module);
+        certified_reflection_etf(&attributes, &compile, mode)?;
         ends.record(&module, attributes, compile, raw);
         modules.push(module);
         i += 1;
@@ -464,6 +482,7 @@ pub mod abi_names;
 pub mod certcheck;
 pub(crate) mod closure_rows;
 pub mod certcheck_derive;
+pub(crate) mod reflection_etf;
 pub mod certcheck_mach;
 pub mod certcheck_word;
 pub mod certfmt;
@@ -925,6 +944,24 @@ mod certified_build_tests {
         certified_no_on_load(&with_hook, 0).expect("default build");
         let refused = certified_no_on_load(&with_hook, build_mode::CERTIFIED_BUILD).expect_err("refused");
         assert!(refused.message.contains("on_load hook"), "{refused:?}");
+    }
+
+    /// The certified build refuses, fail-closed, a module whose `Attr` chunk holds a term
+    /// outside the allowed ETF tags (here a map), and the default build does not.
+    #[test]
+    fn certified_build_refuses_a_map_attribute() {
+        let raw: &[u8] = include_bytes!("../../../tests/fixtures/f0/f0.beam");
+        let map: &[u8] = &[131, 108, 0, 0, 0, 1, 116, 0, 0, 0, 0, 106];
+        certified_reflection_etf(&[], &[], build_mode::CERTIFIED_BUILD).expect("empty");
+        certified_reflection_etf(map, &[], 0).expect("default build");
+        let refused = certified_reflection_etf(map, &[], build_mode::CERTIFIED_BUILD).expect_err("refused");
+        assert!(refused.message.contains("Attr / CInf"), "{refused:?}");
+        let refused = certified_reflection_etf(&[], map, build_mode::CERTIFIED_BUILD).expect_err("refused");
+        assert!(refused.message.contains("Attr / CInf"), "{refused:?}");
+        // The fixture's own chunks pass.
+        let mut m = beam::decode_module(raw).expect("decodes");
+        let (attributes, compile) = beam::take_reflection_chunks(&mut m);
+        certified_reflection_etf(&attributes, &compile, build_mode::CERTIFIED_BUILD).expect("f0 passes");
     }
 
     /// The narrow certified build refuses, fail-closed, a module named `erlang`.
