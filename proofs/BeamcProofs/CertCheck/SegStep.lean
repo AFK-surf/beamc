@@ -131,7 +131,8 @@ theorem segStep (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice Se
     (nfr : ∀ k (hk : k < ws.val.length), ws.val[k].loc = .Flags → ws.val[k].val ≠ ssa_sym.sym.NONE →
       ∀ kk, (wArena ar)[ws.val[k].val.val]? ≠ some (.Fresh kk))
     (wf : Arena.WF (wArena ar')) (fu : FreshUnique (wArena ar')) (opq : OpqFree E)
-    (noOvf : ar'.overflow = false) (small : ar'.nodes.val.length ≤ 4294967295) :
+    (noOvf : ar'.overflow = false) (small : ar'.nodes.val.length ≤ 4294967295)
+    (nnv : NoNewVal (wArena ar) (wArena ar')) :
     ∃ E' ρ' φ', Coh Zn R' ar' st' E' ρ' φ' ∧ OpqFree E' ∧ E'.memAt = E.memAt ∧ E'.view = E.view ∧
       (∀ x, x < ar.nodes.val.length → ρ' x = ρ x) ∧ (∀ i, E.live i → E'.live i) := by
   unfold certcheck_mach.apply_writes at h
@@ -158,7 +159,7 @@ theorem segStep (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice Se
   set E' := Ex (wArena ar') n0 E ρ φ fv flv
   set ρ' := ρx (wArena ar') n0 E ρ φ fv flv
   set φ' := φx (wArena ar') n0 E ρ φ fv flv
-  have pv' : PathVal (wArena ar') E' ρ' := extend_pathVal wf fu opq preW hn0 hc.pv
+  have pv' : PathVal (wArena ar') E' ρ' := extend_pathVal wf fu opq preW hn0 hc.pv (nnv.hnv hn0)
   have fv' : FlagsVal (wArena ar') ρ' φ' := extend_flagsVal wf opq preW hn0 hc.fv
   have ρold : ∀ x, x < n0 → ρ' x = ρ x := fun x hx => ρx_old hx
   have φold : ∀ x, x < n0 → φ' x = φ x := fun x hx => φx_old hx
