@@ -468,7 +468,7 @@ theorem bif_trampoline_site (argsRead : EdgeArgsRead)
   obtain rfl := Option.some.inj (pcAt.symm.trans failPc)
   -- the BIF row at the read point
   have grown := doneT.grows.length_le
-  obtain ⟨ids, updated, new, body, step, newAt, newRank, lowered, atCode⟩ :=
+  obtain ⟨ids, updated, new, body, step, newAt, newRank, _, lowered, atCode⟩ :=
     site.fetch_edge_instruction projected (LiftSsaExt.module_function_at_of_callee unique site.linked) fits
       (i := rowF.instrs.val.length - site.prefixRow.instrs.val.length)
       (by rw [Nat.add_sub_cancel' grown]; exact callAt) trowAt reachedT

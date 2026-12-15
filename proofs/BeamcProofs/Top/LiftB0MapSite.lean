@@ -478,7 +478,7 @@ theorem getMap_local_step (argsRead : EdgeArgsRead)
   obtain rfl := Option.some.inj (pcAt.symm.trans failPc)
   -- the primitive at the read point
   have grown := doneF.grows.length_le
-  obtain ⟨ids, updated, new, body, step, newAt, newRank, lowered, fetched⟩ :=
+  obtain ⟨ids, updated, new, body, step, newAt, newRank, _, lowered, fetched⟩ :=
     site.fetch_edge_instruction setting.links (LiftSsaExt.module_function_at_of_callee unique site.linked) fits
       (i := keysRow.instrs.val.length - site.prefixRow.instrs.val.length)
       (by rw [Nat.add_sub_cancel' grown]; exact primAt) trowAt reachedT
