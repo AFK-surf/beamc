@@ -467,6 +467,7 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
         split at hsh
         · obtain ⟨i1, hi1, hsh⟩ := (bind_eq_ok _ _ _).mp hsh
           simp only [ssa_sym.sym.shift_code] at hi1; ok_inj hi1; subst hi1
+          trace_state
           split at hsh
           · rename_i hc
             subst hc
@@ -772,7 +773,7 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
                         fun _ => .inr (.inr ⟨x', la, fun e => absurd (hiff.mp e) (by decide)⟩)⟩
                     · rw [if_neg hft] at h; (first | (ok_inj h; exact h.1.elim) | (ok_inj h; exact h.elim) | (ok_inj h; simp_all) | (simp at h; done))
                   · rw [if_neg hb4t] at h; (first | (ok_inj h; exact h.1.elim) | (ok_inj h; exact h.elim) | (ok_inj h; simp_all) | (simp at h; done))
-              · rw [if_neg hbpt] at h; (first | (ok_inj h; exact h.1.elim) | (ok_inj h; exact h.elim) | (ok_inj h; simp_all) | (simp at h; done))
+              · rw [if_neg hbpt] at h; trace_state; (first | (ok_inj h; exact h.1.elim) | (ok_inj h; exact h.elim) | (ok_inj h; simp_all) | (simp at h; done))
           · rw [if_pos rfl] at h
             by_cases hbpt : bp = true
             · rw [if_pos hbpt] at h
