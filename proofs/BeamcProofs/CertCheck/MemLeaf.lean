@@ -131,7 +131,7 @@ theorem memLeafOK (R : Reads) : MemLeafOK R := by
     have sem := BeamcProofs.CertCheck.MemReadSem.mem_read_sem_w
       (addrVal_of_pathVal (List.prefix_refl _) hc.pv)
       (BeamcProofs.CertCheck.Region.regionApart_of (List.prefix_refl _) hc.pv
-        (addrVal_of_pathVal (List.prefix_refl _) hc.pv) hc.region) hloop hc.mem8 hwd M
+        (addrVal_of_pathVal (List.prefix_refl _) hc.pv) hc.region.apart) hloop hc.mem8 hwd M
     obtain ⟨h8, hrd⟩ := sem.1 (by simpa using hdn) hr
     subst h8
     unfold GoodV
@@ -155,7 +155,7 @@ theorem memLeafOK (R : Reads) : MemLeafOK R := by
       have sem := BeamcProofs.CertCheck.MemReadSem.mem_read_sem_w
         (addrVal_of_pathVal g.1 hc.pv)
         (BeamcProofs.CertCheck.Region.regionApart_of g.1 hc.pv (addrVal_of_pathVal g.1 hc.pv)
-          hc.region) hloop hc.mem8 hwd M
+          hc.region.apart) hloop hc.mem8 hwd M
       have hrd := sem.2 hdnF
       obtain ⟨-, -, hnode⟩ := BeamcProofs.CertCheck.ArenaFacts.intern_ok hm
       have hx := BeamcProofs.CertCheck.PathValBridge.w_of (hnode hc.noOvf)
@@ -179,7 +179,7 @@ theorem memLeafOK (R : Reads) : MemLeafOK R := by
       have sem := BeamcProofs.CertCheck.MemReadSem.mem_read_sem_w
         (addrVal_of_pathVal g.1 hc.pv)
         (BeamcProofs.CertCheck.Region.regionApart_of g.1 hc.pv (addrVal_of_pathVal g.1 hc.pv)
-          hc.region) hloop hc.mem8 hwd M
+          hc.region.apart) hloop hc.mem8 hwd M
       have hrd := sem.2 hdnF
       have hi2v : i2.val = wd.val := by
         have e := Result.ok_injective hi2
