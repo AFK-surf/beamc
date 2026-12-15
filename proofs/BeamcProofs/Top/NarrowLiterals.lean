@@ -1,5 +1,6 @@
 import BeamcProofs.Top.NarrowRegisters
 import BeamcProofs.Sim.BeamToSsa.LiftLiteralValue
+import BeamcProofs.Opt.Extracted.CoreToFullSsaPool
 
 /-! # The narrow build's literals, select keys and tagged-tuple arities (E1, `check_narrow` batch 2)
 
@@ -594,12 +595,247 @@ theorem first_wide_literal_module_ok {prog : BeamcCore.Lift.beam.BeamProgram} {w
       · cases Result.ok_injective hx
     · cases Result.ok_injective hx
 
+/-! ### The literal pool (the literal-move switch) -/
+
+private theorem sidx_eq' {α} {s : Slice α} {i : Usize} (hi : i.val < s.val.length) :
+    Slice.index_usize s i = ok s.val[i.val] := by
+  rw [Slice.index_usize, show s[i]? = s.val[i.val]? from rfl, List.getElem?_eq_getElem hi]
+  try rfl
+
+private theorem cast_u32_usize' (x : U32) : (UScalar.cast .Usize x).val = x.val := by
+  have := x.hBounds
+  rw [UScalar.cast_val_eq]
+  rcases System.Platform.numBits_eq with bits | bits <;>
+    simp only [UScalarTy.Usize_numBits_eq, UScalarTy.U32_numBits_eq, bits] at * <;> omega
+
+/-- `ids_below`: every id names an earlier pool node. -/
+theorem ids_below_true {ids : Slice U32} {k : Usize}
+    (h : BeamcCore.Lift.ssa.program.ids_below ids k = ok true) : ∀ id ∈ ids.val, id.val < k.val := by
+  unfold BeamcCore.Lift.ssa.program.ids_below BeamcCore.Lift.ssa.program.ids_below_loop at h
+  have done := loop_ind _ (fun (z : Bool × Usize) => ids.val.length - z.2.val)
+    (fun z => z.1 = true → ∀ j (hz : j < z.2.val) (hj : j < ids.val.length), (ids.val[j]'hj).val < k.val)
+    (fun y => y = true → ∀ id ∈ ids.val, id.val < k.val) ?_
+    (true, 0#usize) true (fun _ j hz => absurd hz (by simp)) h rfl
+  · exact done
+  rintro ⟨all, j⟩ hinv
+  dsimp only at hinv
+  dsimp only
+  simp only [BeamcCore.Lift.ssa.program.ids_below_loop.body]
+  constructor
+  · intro y hy hyt
+    split at hy
+    · obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      cases Result.ok_injective hy
+    · rename_i hge
+      have hge' : ids.val.length ≤ j.val := by
+        have : ¬ j.val < (Slice.len ids).val := hge
+        simp [Slice.len] at this; omega
+      have hy' := Result.ok_injective hy
+      simp only [done.injEq] at hy'
+      subst hy'
+      intro id mem
+      obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem mem
+      exact hinv hyt i (by omega) hi
+  · intro x' hx
+    split at hx
+    · rename_i hlt
+      have hlt' : j.val < ids.val.length := by
+        have : j.val < (Slice.len ids).val := hlt
+        simpa [Slice.len] using this
+      rw [sidx_eq' hlt', bind_ok] at hx
+      simp only [lift, bind_ok] at hx
+      obtain ⟨all1, hall1, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      obtain ⟨j1, hj1, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      have hj1v := add1_ok _ _ hj1
+      have hx' := Result.ok_injective hx
+      simp only [cont.injEq] at hx'
+      subst hx'
+      refine ⟨fun hok i hz hi => ?_, by dsimp only; omega⟩
+      dsimp only at hok hz
+      split at hall1
+      · cases Result.ok_injective hall1; cases hok
+      · rename_i notGe
+        cases Result.ok_injective hall1
+        rcases Nat.lt_succ_iff_lt_or_eq.mp (hj1v ▸ hz) with hz | rfl
+        · exact hinv hok i hz hi
+        · have : ¬ k.val ≤ (UScalar.cast .Usize (ids.val[j.val]'hlt')).val := notGe
+          rw [cast_u32_usize'] at this
+          omega
+    · cases Result.ok_injective hx
+
+/-- `pool_node_narrow`: the node is one `CoreToFullSsa.PoolNodeOk` accepts at its index. -/
+theorem pool_node_narrow_true {node : ssa.LitNode} {k : Usize}
+    (h : BeamcCore.Lift.ssa.program.pool_node_narrow node k = ok true) :
+    BeamcProofs.Opt.Extracted.CoreToFullSsa.PoolNodeOk node k.val := by
+  have dv : ∀ (v : alloc.vec.Vec U32), (alloc.vec.Vec.deref v).val = v.val := fun v => by
+    show (Slice.from v.val v.property).val = v.val
+    rw [Slice.from_val]
+  cases node with
+  | Tuple ids =>
+    simp only [BeamcCore.Lift.ssa.program.pool_node_narrow] at h
+    have := ids_below_true h
+    rw [dv] at this
+    exact this
+  | Cons head tail =>
+    simp only [BeamcCore.Lift.ssa.program.pool_node_narrow, lift, bind_ok] at h
+    split at h
+    · rename_i lt
+      have lt' : ¬ ¬ (UScalar.cast .Usize head).val < k.val := fun n => n lt
+      have hv := of_decide_eq_true (Result.ok_injective h)
+      have hv' : (UScalar.cast .Usize tail).val < k.val := hv
+      rw [cast_u32_usize'] at hv'
+      have lt'' : (UScalar.cast .Usize head).val < k.val := lt
+      rw [cast_u32_usize'] at lt''
+      exact ⟨lt'', hv'⟩
+    · cases Result.ok_injective h
+  | Binary bytes size =>
+    simp only [BeamcCore.Lift.ssa.program.pool_node_narrow] at h
+    obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨i4, hi4, h⟩ := (bind_eq_ok _ _ _).mp h
+    have le := of_decide_eq_true (Result.ok_injective h)
+    have c3 : i3.val = bytes.val.length := by
+      simp only [lift, ok.injEq] at hi3
+      rw [← hi3]
+      exact cast_len_val bytes
+    have c4 : i4.val = i3.val * 8 := by
+      have e := UScalar.mul_equiv i3 8#u64
+      have h' : UScalar.mul i3 8#u64 = ok i4 := hi4
+      rw [h'] at e; simp at e; exact e.2.1
+    change size.val ≤ i4.val at le
+    show size.val ≤ bytes.val.length * 8
+    omega
+  | Map keys values =>
+    simp only [BeamcCore.Lift.ssa.program.pool_node_narrow] at h
+    split at h
+    · rename_i same
+      obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases b
+      · cases Result.ok_injective h
+      · simp only [↓reduceIte] at h
+        have lens : keys.val.length = values.val.length := by
+          have := congrArg UScalar.val same
+          simpa [alloc.vec.Vec.len] using this
+        have ks := ids_below_true hb
+        have vs := ids_below_true h
+        rw [dv] at ks vs
+        exact ⟨lens, ks, vs⟩
+    · cases Result.ok_injective h
+  | NativeRecord _ _ _ _ _ =>
+    simp only [BeamcCore.Lift.ssa.program.pool_node_narrow] at h
+    cases Result.ok_injective h
+  | Small _ => trivial
+  | BigInt _ _ => trivial
+  | Atom _ => trivial
+  | Nil => trivial
+  | FloatBits _ => trivial
+  | ExternalFun _ _ _ => trivial
+
+/-- `first_wide_pool_node`: every pool node passes `pool_node_narrow` at its index. -/
+theorem first_wide_pool_node_ok {core : ssa.SsaProgram} {p : Usize}
+    (h : BeamcCore.Lift.ssa.program.first_wide_pool_node core = ok p)
+    (ge : core.literals.val.length ≤ p.val) :
+    ∀ k (hk : k < core.literals.val.length),
+      BeamcProofs.Opt.Extracted.CoreToFullSsa.PoolNodeOk core.literals.val[k] k := by
+  unfold BeamcCore.Lift.ssa.program.first_wide_pool_node
+    BeamcCore.Lift.ssa.program.first_wide_pool_node_loop at h
+  dsimp only at h
+  have key := loop_ind _ (fun (z : Usize × Usize) => core.literals.val.length - z.2.val)
+    (fun z => z.1.val ≤ core.literals.val.length ∧ (z.1.val = core.literals.val.length →
+      ∀ i (hi : i < core.literals.val.length), i < z.2.val →
+        BeamcProofs.Opt.Extracted.CoreToFullSsa.PoolNodeOk (core.literals.val[i]'hi) i))
+    (fun r : Usize => r.val ≤ core.literals.val.length ∧ (r.val = core.literals.val.length →
+      ∀ i (hi : i < core.literals.val.length),
+        BeamcProofs.Opt.Extracted.CoreToFullSsa.PoolNodeOk (core.literals.val[i]'hi) i)) ?_
+    (alloc.vec.Vec.len core.literals, 0#usize) p
+    ⟨by simp [alloc.vec.Vec.len], fun _ i _ lt => absurd lt (by simp)⟩ h
+  · intro k hk
+    obtain ⟨le, all⟩ := key
+    exact all (by omega) k hk
+  rintro ⟨bad, i⟩ ⟨le, held⟩
+  dsimp only at le held ⊢
+  simp only [BeamcCore.Lift.ssa.program.first_wide_pool_node_loop.body]
+  constructor
+  · intro y hy
+    split at hy
+    · obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      cases Result.ok_injective hy
+    · rename_i ge'
+      rw [vec_lt] at ge'
+      have hy' := Result.ok_injective hy
+      simp only [done.injEq] at hy'
+      subst hy'
+      exact ⟨le, fun yEq i' hi' => held yEq i' hi' (by omega)⟩
+  · intro x' hx
+    split at hx
+    · rename_i lt
+      rw [vec_lt] at lt
+      obtain ⟨bad1, hbad1, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      obtain ⟨i1, hi1, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      have hi1v := add1_ok _ _ hi1
+      have hx' := Result.ok_injective hx
+      simp only [cont.injEq] at hx'
+      subst hx'
+      split at hbad1
+      · rename_i same
+        have bv : bad.val = core.literals.val.length := by
+          rw [same]; simp [alloc.vec.Vec.len]
+        obtain ⟨ln, hln, hbad1⟩ := (bind_eq_ok _ _ _).mp hbad1
+        obtain ⟨_, hlnv⟩ := vec_index_ok hln
+        obtain ⟨b, hb, hbad1⟩ := (bind_eq_ok _ _ _).mp hbad1
+        cases b
+        · simp only [Bool.false_eq_true, ↓reduceIte] at hbad1
+          cases Result.ok_injective hbad1
+          refine ⟨⟨by dsimp only; omega, fun e => absurd e (by dsimp only; omega)⟩, by dsimp only; omega⟩
+        · simp only [↓reduceIte] at hbad1
+          cases Result.ok_injective hbad1
+          refine ⟨⟨by dsimp only; omega, fun _ i' hi' hz => ?_⟩, by dsimp only; omega⟩
+          dsimp only at hz
+          rcases Nat.lt_succ_iff_lt_or_eq.mp (hi1v ▸ hz) with hz | rfl
+          · exact held bv i' hi' hz
+          · have nb := pool_node_narrow_true hb
+            rw [hlnv] at nb
+            exact nb
+      · rename_i notSame
+        cases Result.ok_injective hbad1
+        refine ⟨⟨le, fun e => absurd e ?_⟩, by dsimp only; omega⟩
+        intro e; apply notSame; apply UScalar.eq_of_val_eq; simp [alloc.vec.Vec.len, e]
+    · cases Result.ok_injective hx
+
+/-- `refused_instr` keeps a `ConstLiteral` only into a `Term` value of a pool node. -/
+theorem kept_literal {core : ssa.SsaProgram} {vt : Slice ssa.ValType} {d : ssa.ValId} {id : U32}
+    (h : Narrow.Kept core vt (.ConstLiteral d id)) :
+    vt.val[d.val]? = some .Term ∧ id.val < core.literals.val.length := by
+  unfold Narrow.Kept BeamcCore.Lift.ssa.program.refused_instr at h
+  simp only [lift, bind_ok] at h
+  split at h
+  · rename_i lt
+    have lt' : d.val < vt.val.length := by
+      have h' : (UScalar.cast .Usize d).val < (Slice.len vt).val := lt
+      rw [cast_u32_usize'] at h'; simpa [Slice.len] using h'
+    split at h
+    · rename_i litLt
+      have litLt' : id.val < core.literals.val.length := by
+        have h' : (UScalar.cast .Usize id).val < (alloc.vec.Vec.len core.literals).val := litLt
+        rw [cast_u32_usize'] at h'; simpa [alloc.vec.Vec.len] using h'
+      have cv : (UScalar.cast .Usize d).val = d.val := cast_u32_usize' d
+      rw [sidx_eq' (by rw [cv]; exact lt'), bind_ok] at h
+      refine ⟨?_, litLt'⟩
+      rw [show vt.val[d.val]? = vt.val[(UScalar.cast .Usize d).val]? by rw [cv]]
+      rw [List.getElem?_eq_getElem (by rw [cv]; exact lt')]
+      split at h <;> simp_all
+    · cases Result.ok_injective h
+  · cases Result.ok_injective h
+
 /-! ### The facts from `check_narrow` -/
 
 theorem modules_labels_of_narrow {prog : BeamcCore.Lift.beam.BeamProgram} {core : ssa.SsaProgram}
     (h : BeamcCore.Lift.ssa.program.check_narrow prog core true = ok (.Ok ())) :
     ∀ m ∈ prog.modules.val, ModuleNarrow m ∧ BeamcCore.Lift.ssa.program.module_labels_not_try m = ok true := by
-  obtain ⟨_, _, _, _, _, _, _, _, n, hn, nge⟩ := Narrow.check_narrow_ok' h
+  obtain ⟨_, _, _, _, _, _, _, _, n, hn, nge, -⟩ := Narrow.check_narrow_ok' h
   exact first_wide_literal_module_ok hn nge
 
 theorem modules_of_narrow {prog : BeamcCore.Lift.beam.BeamProgram} {core : ssa.SsaProgram}
@@ -1702,5 +1938,28 @@ theorem tryCaseAtLanding_of_narrow {prog : BeamcCore.Lift.beam.BeamProgram} {cor
   have r := try_case_at_landing_true (code := alloc.vec.Vec.deref m.code) (atLanding jU hj)
     (by simpa [BeamcProofs.Ssa.deref_val] using atJ) op
   simpa [BeamcProofs.Ssa.deref_val] using r
+
+/-- The literal pool of a program the narrow check accepts passes `pool_node_narrow` node by node. -/
+theorem pool_of_narrow {prog : BeamcCore.Lift.beam.BeamProgram} {core : ssa.SsaProgram}
+    (h : BeamcCore.Lift.ssa.program.check_narrow prog core true = ok (.Ok ())) :
+    ∀ k (hk : k < core.literals.val.length),
+      BeamcProofs.Opt.Extracted.CoreToFullSsa.PoolNodeOk core.literals.val[k] k := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, p, hp, pge⟩ := Narrow.check_narrow_ok' h
+  exact first_wide_pool_node_ok hp pge
+
+/-- **`LiteralsLinked core`** (`LiftHopF0Reference`) from the narrow check: a kept `ConstLiteral`
+writes a `Term` value of a pool node, and the whole pool converts. -/
+theorem literalsLinked_of_narrow {prog : BeamcCore.Lift.beam.BeamProgram} {core : ssa.SsaProgram}
+    (h : BeamcCore.Lift.ssa.program.check_narrow prog core true = ok (.Ok ())) :
+    ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ d id,
+      ssa.SsaInstr.ConstLiteral d id ∈ b.instrs.val →
+      f.val_types.val[d.val]? = some .Term ∧
+        ((BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink core).literal id.val).isSome := by
+  intro f fMem b bMem d id mem
+  have kept := ((Narrow.check_narrow_ok h).2.1 f fMem b bMem).2.1 _ mem
+  obtain ⟨ty, lt⟩ := kept_literal kept
+  rw [Narrow.deref_val'] at ty
+  obtain ⟨v, hv⟩ := BeamcProofs.Opt.Extracted.CoreToFullSsa.literalTable_values (pool_of_narrow h) id.val lt
+  exact ⟨ty, by simp [hv]⟩
 
 end BeamcProofs.Top.NarrowLiterals

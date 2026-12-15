@@ -488,6 +488,7 @@ theorem move_register_f0 (inputs : F0Inputs) (bridge : PlacementDecodesF0)
 /-- Reading an F0 immediate (`[]`, a small integer, an atom) emits one constant row. -/
 theorem read_constant {state readState : FnLift} {input : LiftInput} {index : Usize} {a : beam.BeamArg}
     {id : ssa.ValId} (src : LiftF0Rows.F0Src a) (immediate : ∀ r, a ≠ .XReg r)
+    (notLit : ∀ i, a ≠ .LiteralRef i)
     (run : FnLift.read state input a index = ok (.Ok id, readState)) :
     ∃ constant, FnLift.emit_constant state constant = ok (id, readState) ∧
       (a = .Nil → constant = .Nil) ∧ (∀ v, a = .LiteralInt v → constant = .Small v) ∧
@@ -515,6 +516,7 @@ theorem read_constant {state readState : FnLift} {input : LiftInput} {index : Us
     rintro j ⟨⟩
     exact ⟨_, by simp [BeamcProofs.Ssa.cast_usize], rfl⟩
   · exact absurd rfl (immediate _)
+  · exact absurd rfl (notLit _)
   · -- Nil
     simp only [FnLift.rid, bind_ok] at run
     obtain ⟨⟨vi, s1⟩, nilRun, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -634,7 +636,7 @@ theorem move_literal_f0 (inputs : F0Inputs) (consts : ConstInputs)
     {ins : beam.BeamInstr} {a b : beam.BeamArg} {src : FullBeam.Src} {dst : Nat}
     (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins) (opcode : ins.opcode.val = 64)
     (args : ins.args.val = [a, b]) (f0src : LiftF0Rows.F0Src a) (immediate : ∀ r, a ≠ .XReg r)
-    (srcOk : site.context.src a = some src) (dstOk : Frontend.register b = some dst)
+    (notLit : ∀ i, a ≠ .LiteralRef i) (srcOk : site.context.src a = some src) (dstOk : Frontend.register b = some dst)
     (lowered : LiftGuard.lowerSource site.context s.frame.point.pc ins =
       some [.reference (.exec .move [src] [dst])])
     (isMove : instruction = .reference (.exec .move [src] [dst])) :
@@ -647,7 +649,7 @@ theorem move_literal_f0 (inputs : F0Inputs) (consts : ConstInputs)
   have aEq : a' = a := Result.ok_injective
     (aAt.symm.trans (LiftRegisters.indexed_of_getElem? ins.args 0#usize a (by simp [args])))
   subst a'
-  obtain ⟨constant, emitRun, isNil, isSmall, isAtom⟩ := read_constant f0src immediate read
+  obtain ⟨constant, emitRun, isNil, isSmall, isAtom⟩ := read_constant f0src immediate notLit read
   have constantRead : ∀ id' readState', FnLift.read site.state site.lifted.input a site.bytecode =
       ok (.Ok id', readState') → FnLift.emit_constant site.state constant = ok (id', readState') := by
     intro id' readState' again
@@ -713,6 +715,7 @@ theorem move_literal_f0 (inputs : F0Inputs) (consts : ConstInputs)
         obtain rfl := (Result.ok_injective built).symm
         rfl) fetched
   | XReg r => exact absurd rfl (immediate r)
+  | LiteralRef i => exact absurd rfl (notLit i)
   | _ => simp [LiftF0Rows.F0Src] at f0src
 
 /-- A `return` (19) dispatch reads X0's binding and closes the active row with `Return [X0]`. -/

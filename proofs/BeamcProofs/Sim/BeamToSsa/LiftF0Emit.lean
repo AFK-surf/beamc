@@ -157,9 +157,9 @@ theorem new_val_steps {avoid rows : Nat} (s : FnLift) (t : ssa.ValType) (good : 
   rw [new_val_shape s t out run]
   exact ⟨good, ⟨rfl, rfl, rfl, rfl, rfl⟩, rfl⟩
 
-/-- The constants the F0 emitters write. -/
+/-- The constants the F0 emitters write: every constant row is an F0 row (a module literal's
+`ConstLiteral` too, since the literal-move switch). -/
 def F0Const : ssa.lift.TermConstant → Prop
-  | .Literal _ => False
   | _ => True
 
 theorem emit_constant_f0 {avoid rows : Nat} (s : FnLift) (c : ssa.lift.TermConstant) (shape : F0Const c)
@@ -211,6 +211,12 @@ theorem read_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (a : beam.Be
     obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
     exact Steps.refl good
+  · -- LiteralRef: the constant row of the module literal `lit_map[i]`
+    simp only [FnLift.rid, bind_ok] at run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨vi, s1⟩, litRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    exact emit_constant_f0 s _ (by simp [F0Const]) good _ litRun
   · -- Nil
     simp only [FnLift.rid, bind_ok] at run
     obtain ⟨⟨vi, s1⟩, nilRun, run⟩ := (bind_eq_ok _ _ _).mp run

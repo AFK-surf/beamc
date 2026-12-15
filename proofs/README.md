@@ -149,7 +149,7 @@ only.
 - `model.LoadsImage obj …`, seven trusted clauses about the runtime / loader (each a TCB / META row): `coherent` (TCB-ORACLE), `interned` (META-RT), `booting` (META-LOAD: G1 entry state, boot frame, `entered_args`), `marks` (META-RT), `loads` (META-LOAD: the object's atom table), `bifTable` (R-RT-BIFTABLE), `thunkReturn` (THUNK-RETURN, META-RT).
 - `SafeFrom (sourceStep …) start` (inside `EndToEndRefines`): the refinement is promised only for source entries from which the reference semantics never gets stuck. Where the source BEAM program has no defined behaviour (the reference step is stuck: e.g. an operation outside the modelled fragment, or a case the reference semantics leaves undefined), the statement says nothing about that call (CONCLUSION_ANTECEDENTS; non-emptiness: `F0Safe.f0Module_safeFrom`).
 - linux-x86_64 only (AArch64: by refusal, item 3).
-- only programs the narrow certified build accepts (item 2); a module with a literal table is accepted when its code reads no literal (literal-reading opcodes are outside the narrow fragment).
+- only programs the narrow certified build accepts (item 2); a module's literals are read only by `move {literal, i} -> x` (#1743), with every pool node narrow; a pointer literal is then refused by selection's linear check (uncovered `ConstLiteral`) before cert-69, so only immediate literals pass until ISA-DATA-RELOC (SCOPE_REJECT cert-69).
 
 Reservations, each with its row:
 
