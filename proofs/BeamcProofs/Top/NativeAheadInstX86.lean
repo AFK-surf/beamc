@@ -92,7 +92,7 @@ theorem ahead_instX86 {World : Type} {obj : Image}
     (hv : encode.verify.verify_encoded_layout_certified st.mach out w = ok (.Ok (sites, steps, rets)))
     (agrees : DriverAgrees obj (Image.ofProgram final)) (hatoms : final.atom_table = out.atom_table)
     (loads : model.link.names = obj.atoms)
-    (bifTable : OtpBifTableN model.link model.link.names) :
+    (bifTable : OtpBifTableN model.link model.link.names) (one : model.runtime.OneProcess) :
     ∀ call process s0 (lowered : FullSsa.Program) point,
       Opt.Extracted.CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
         (linkExternal model.link) = some lowered →
@@ -133,6 +133,6 @@ theorem ahead_instX86 {World : Type} {obj : Image}
         (CertBridge.exportArity_of_strict strict) ⟨_, built⟩ entered hg (certOf_at mirror (lowOf st) hlt)⟩
   have hxr := XRetFactsX86.xret_facts (certified_layout_same _ _ _ _ hv) st.mach.functions.val.length
   exact Narrow.guardAhead_of_call archOk_x86 (Or.inl rfl) hxr.1 built chk terms hxr.2 entered
-    safe init entryLink boot.argsRepr boot.world boot.mailbox
+    one safe init entryLink boot.argsRepr boot.world boot.mailbox
 
 end BeamcProofs.Top.General

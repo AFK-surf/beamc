@@ -65,7 +65,7 @@ theorem rtSite_planA64 {sym : Callee → String}
     (csok : CallSiteOk Arch.a64 mabi prog (tbl.row c) c ms)
     (hw : CodeAt code x.pc [w]) (ext : A64ExternAt code relocs x.pc) (bl31 : w.getLsbD 31 = true)
     (hrel : RelocAtA64 relocs x.pc (sym c)) (noSite : costs x.pc = none)
-    (noExit : ∀ w msgs e w', tbl.signals w msgs e w' → e = none)
+    (noExit : ∀ w pid msgs e w', tbl.signals runtime w pid msgs e w' → e = none)
     (depth : dep ms.func (ms.m.pc + 1) = dep ms.func ms.m.pc)
     (restartBlock : ∀ tr s' (v : EventState A64St W),
       RowSat Arch.a64 mabi prog runtime tbl.signals (tbl.row c) ms tr s' →
@@ -84,13 +84,12 @@ theorem rtSite_planA64 {sym : Callee → String}
     have edge : MachEvStep Arch.a64 mabi prog tbl runtime ms tr s' :=
       MachEvStep.rtCall running hc csok rs
     have rs0 := rs
-    obtain ⟨hres, hout, htop, hlo, henv, -, -, -, hctxA, hctxR, -, -, -, -, w₁, -, hsig, -, hsep⟩ :=
+    obtain ⟨hres, hout, htop, hlo, henv, -, -, -, hctxA, hctxR, -, -, -, -, w₁, -, -, ⟨-, hpf⟩, hsep⟩ :=
       rs
     have pending' : s'.proc.pendingExit = none := by
-      split at hsig
-      · obtain ⟨msgs, e, hs, -, -, hpe⟩ := hsig
-        rw [hpe, pending, noExit _ _ _ _ hs]; rfl
-      · rw [hsig.2.2, pending]
+      rcases hpf with h | ⟨w, msgs, e, w', hs, -⟩
+      · rw [h, pending]
+      · exact absurd (noExit _ _ _ _ _ hs) (by simp)
     have ctx' : s'.m.regs 28 = s'.proc.ctxAddr := by
       have := hctxR; simp only [Arch.a64] at this; rw [this, hctxA]; exact rel.ctx
     have block : A64Block code relocs costs mabi prog ret dep start v s' [] := by

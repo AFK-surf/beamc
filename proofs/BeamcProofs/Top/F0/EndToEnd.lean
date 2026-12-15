@@ -88,6 +88,9 @@ theorem f0_end_to_end {World : Type} {img obj : Image} {bootRet : BitVec 64}
     (interned : model.InternedAtomsAgree)
     (linkTable : model.link.names = stF0.core.atom_table.val)
     (linkBuiltins : model.link.builtin 25 34 1 = true ∧ model.link.builtin 25 34 2 = true)
+    -- F0-ONE-PROCESS (named premise, FALSE for hello; PER_PROCESS_GAPS, closes with
+    -- SIGNAL-FETCH-COMMUTE): no signal ever reaches the process
+    (one : model.runtime.OneProcess)
     (_booting : model.BootsAtExports (x86RedsBackend obj.text).pc x86BootRet
       (funSignatures LinksWitness.f0Input.funs) bootRet
       (fun _ args process s => BootEntered.BootEnteredX86 F0.AbiWitness.abiReal literals args process s) obj.text.length)
@@ -174,12 +177,12 @@ theorem f0_end_to_end {World : Type} {img obj : Image} {bootRet : BitVec 64}
         { simulates := fun call process native boot point entry safe => by
             obtain ⟨sim, related⟩ := f0_backend_simulates (cert := Sim.F0.WitnessStF0.certS)
               (Sim.F0.HopAt.hopOkS_at model.link linkBuiltins Sim.F0.f0_hv Sim.F0.f0_functional Sim.F0.f0_notNonValue)
-              firstHop (BootEntry.bootStart_of_native_at model.link bootNative) call process native boot
+              firstHop (BootEntry.bootStart_of_native_at model.link bootNative) one call process native boot
               point entry safe
             exact ⟨NativeSimulation.stripUpTo sim, NativeSimulation.stripUpTo_related sim related⟩
           progress := f0_backend_progress (cert := Sim.F0.WitnessStF0.certS)
             (Sim.F0.HopAt.hopOkS_at model.link linkBuiltins Sim.F0.f0_hv Sim.F0.f0_functional Sim.F0.f0_notNonValue) traces rfl firstHop
-            (BootEntry.bootStart_of_native_at model.link bootNative) firstLocal } })
+            (BootEntry.bootStart_of_native_at model.link bootNative) firstLocal one } })
 
 /-- The run's link registers the two builtins F0 calls (R10 witness of `linkBuiltins`). -/
 theorem f0Link_linkBuiltins : Sim.F0.HopAt.LinkBuiltins f0Link := by

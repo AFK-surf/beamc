@@ -134,7 +134,7 @@ theorem preCheck_of_init {s0 : MachEv.State W} {f : Nat} (init : EntryInit arch 
 /-- **The stack check of `entry`.** From the boot state at op 0: if the check passes, the run
 reaches op 5 with `PreFrame`; if not, it reaches `GrowStack` with `CallSiteOk`, and for every step
 the grow row allows, `Jmp back` and the label lead to op 5 with `PreFrame`. -/
-theorem entry_probe (runtime : Runtime W)
+theorem entry_probe (runtime : Runtime W) (one : runtime.OneProcess)
     {thunkOf : Nat → Option ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
     (archOk : ArchOk arch) (pok : ProgOk prog) {s0 : MachEv.State W} {f : Nat} (init : EntryInit arch abi prog f s0)
@@ -266,7 +266,7 @@ theorem entry_probe (runtime : Runtime W)
           (Nat.dvd_trans (Nat.dvd_of_mod_eq_zero ca16) h16)
       · exact (regs3 arch.ctxReg ctx0.symm (fun e => p1 (e ▸ ctxP))).trans pre0.ctx
     · intro tr sr sat
-      obtain ⟨gr, htr⟩ := grow_row sat
+      obtain ⟨gr, htr⟩ := grow_row one sat
       refine ⟨htr, ?_⟩
       obtain ⟨frame, hgrow, hlim, hlimLo⟩ := gr.limit
       have hfr : frame = gs := by

@@ -16,10 +16,12 @@ through `apply_mfa_packed` returns and satisfies `ThunkReturnAllX86`; since #150
 `41dbf77e`. Columns: **before** = on `475a9193` (without the written-fields roots); **after** = on `1e748a1d`.
 
 Scope clauses used below (not gaps of a row, recorded once):
-* **S1 single process** — the concrete `signals` is `msgs = [] ∧ exit = none ∧ w' = w`
-  (`abiTable`): no message, no exit signal arrives during a row. F2 (`Runtime.fetch`,
-  SIGNAL-FETCH-COMMUTE) replaces it; until then every `mayExhaust` row is modelled only for runs
-  where no other process signals this one.
+* **S1 single process** — since F2 step 4 the concrete `signals` is `Runtime.Fetches` (R-RT-FETCH:
+  zero or more `Runtime.fetch` requests, each kept message on its lane, the first exit); the receive
+  rows fetch inside their `holds`, and RowSat's `mbox.ctl` clause moves the mailbox's bookkeeping
+  only by those arrivals. That no message or exit reaches the process is now the named premise
+  `F0-ONE-PROCESS` (`LoadsImage.oneProcess`, FALSE for hello; it was this definition before); every
+  cell below is checked under it until SIGNAL-FETCH-COMMUTE closes it.
 * **S2 ending paths** — a path that ends the process or the instance is not a `RowSat` successor;
   which end it is depends on the path (checked per cell, 12-14 00:40 correction):
   * a pending exit already set at the call acted on: `MachEv.Ends.exited` (`mayExit`, needs

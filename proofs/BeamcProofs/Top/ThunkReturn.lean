@@ -134,7 +134,7 @@ theorem rtSite_plan {sym : Callee → String} {scratch : Callee → List Nat}
     (run : QuietN (x86LTSR code relocs dataAddr) abi reds costs n x u)
     (hrel : RelocAtX86 relocs off (sym c)) (atThunk : u.pc = externPc off)
     (enter : X86RtEnter prog (scratch c) ms u)
-    (noExit : ∀ w msgs e w', tbl.signals w msgs e w' → e = none)
+    (noExit : ∀ w pid msgs e w', tbl.signals runtime w pid msgs e w' → e = none)
     (depth : dep ms.func (ms.m.pc + 1) = dep ms.func ms.m.pc) (entry0 : ∀ f, dep f 0 = false)
     (restartBlock : ∀ tr s' (v : EventState X86St W),
       RowSat Arch.x86 mabi prog runtime tbl.signals (tbl.row c) ms tr s' →
@@ -152,13 +152,12 @@ theorem rtSite_plan {sym : Callee → String} {scratch : Callee → List Nat}
     have edge : MachEvStep Arch.x86 mabi prog tbl runtime ms tr s' :=
       MachEvStep.rtCall running hc csok rs
     have rs0 := rs
-    obtain ⟨hres, hout, htop, hlo, henv, -, -, -, hctxA, hctxR, -, -, -, -, w₁, -, hsig, -, hsep⟩ :=
+    obtain ⟨hres, hout, htop, hlo, henv, -, -, -, hctxA, hctxR, -, -, -, -, w₁, -, -, ⟨-, hpf⟩, hsep⟩ :=
       rs
     have pending' : s'.proc.pendingExit = none := by
-      split at hsig
-      · obtain ⟨msgs, e, hs, -, -, hpe⟩ := hsig
-        rw [hpe, pending, noExit _ _ _ _ hs]; rfl
-      · rw [hsig.2.2, pending]
+      rcases hpf with h | ⟨w, msgs, e, w', hs, -⟩
+      · rw [h, pending]
+      · exact absurd (noExit _ _ _ _ _ hs) (by simp)
     have ctx' : s'.m.regs 15 = s'.proc.ctxAddr := by
       have := hctxR; simp only [Arch.x86] at this; rw [this, hctxA]; exact rel.ctx
     have block : X86Block code relocs costs mabi prog ret dep start v s' [] := by

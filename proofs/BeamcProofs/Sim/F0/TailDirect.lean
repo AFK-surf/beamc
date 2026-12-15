@@ -143,6 +143,7 @@ variable {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {bootSp : BitVec 
 after `step`: the instance that the source step `t → t0` began completes there. When the template
 is empty, `u0` itself is that boundary. -/
 theorem entry_done (ok : HopCore W arch abi prog cert p code thunkOf unpack exportOf)
+    (one : runtime.OneProcess)
     (rKept : ∀ {m : MachEv.State W} {t' : FullMachine.State W},
       HopR arch abi prog cert bootSp runtime code m t' →
         MachEv.StoreKept abi prog m ∧ MachEv.RetKept arch prog m ∧
@@ -212,7 +213,7 @@ theorem entry_done (ok : HopCore W arch abi prog cert p code thunkOf unpack expo
     · exact .inl c
     · exact .inr ⟨0, Flight.mono h (rlt_left (by decide))⟩
   · -- The probe, and `cold_grow` for every grow post-state.
-    rcases entry_probe runtime ok.archOk ok.pok init hops probe with
+    rcases entry_probe runtime one ok.archOk ok.pok init hops probe with
       ⟨m5, run, pc5, pre⟩ | ⟨mg, run, callee, site, post⟩
     · rcases body _ pre (by show EntryBodyOk _ _ _ _ _ _ _ m5.pc; rw [pc5]; exact bok) with
         c | ⟨b, h⟩
@@ -480,7 +481,7 @@ theorem flight_tailDirect (ok : HopCore W arch abi prog cert p code thunkOf unpa
         rw [viewU, ru, w1]
         exact lane
       · rw [viewU]; exact rel.mailbox
-    exact entry_done ok at_.kept hHalt hEnter init hfcU boot spU step htr safe0
+    exact entry_done ok at_.one at_.kept hHalt hEnter init hfcU boot spU step htr safe0
   have live : (∃ m', TailPost arch m2 (prog.consts f.val) m') ∨ stop sx :=
     .inl ⟨{ m2 with
         pc := 0, env := prog.consts f.val, flags := none, mulOverflow := none, xflags := none },

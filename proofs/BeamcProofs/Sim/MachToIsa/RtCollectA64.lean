@@ -31,7 +31,7 @@ state: SP back, `rtKept` kept, writes only `RtWritable`) and (II). Premises from
 `hroots` (every root slot is an aligned stack word or a root `ctx` field) and `hdisj` (distinct
 real `ctx` fields are distinct words). -/
 theorem a64_collect_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
-    {signals : W → List FullVal → Option FullVal → W → Prop} (row : AbiRow)
+    {signals : Runtime W → W → EntityId → List (Bool × FullVal) → Option FullVal → W → Prop} (row : AbiRow)
     (hcol : row.collects = true) (hkept : row.regsKept = []) (hres : row.resumes = .next)
     (ms : State W) (t' : A64St) (proc' : Proc W) (tr : Trace)
     (hrun : ms.outcome = .running) (henv : ms.m.env = prog.consts ms.func)

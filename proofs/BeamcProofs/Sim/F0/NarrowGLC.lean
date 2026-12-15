@@ -115,6 +115,7 @@ theorem machSim_narrow_live_glc {abi : Abi} {prog : Prog} {cert : Cert}
     {s0 : MachEv.State W} {f : Nat} (init : Init Arch.x86 abi prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
     (boot : BootOk Arch.x86 abi prog s0 fc process args)
+    (one : runtime.OneProcess)
     (safe : SafeFrom (FullSsa.step runtime code)
       (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
     ∃ hop : RankedSimulationRel
@@ -134,7 +135,7 @@ theorem machSim_narrow_live_glc {abi : Abi} {prog : Prog} {cert : Cert}
         ∃ n trace s', BeamcProofs.Opt.FullPassSound.Segment (resumeStep (FullSsa.step runtime code))
           s n trace s' ∧ FullSsa.step runtime code s' = .stuck := by
   obtain ⟨hop, start, rel, dead⟩ := machSim_narrow_live_lcl (runtime := runtime) archOk abiOk
-    (.inl rfl) xretNotEntry chk xretNe linked traces init hfc boot safe
+    (.inl rfl) xretNotEntry chk xretNe linked traces init hfc boot one safe
   refine ⟨hop, start, fun {m s owed} related => ?_, dead⟩
   obtain ⟨g, -, hereF, om, bm, lv⟩ := rel related
   refine ⟨⟨g, lv⟩, ?_, om, bm⟩

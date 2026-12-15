@@ -563,6 +563,7 @@ E2E_FIXED = {
     "interned : model.InternedAtomsAgree",
     "linkTable : model.link.names = stF0.core.atom_table.val",
     "linkBuiltins : model.link.builtin 25 34 1 = true ∧ model.link.builtin 25 34 2 = true",
+    "one : model.runtime.OneProcess",
     "_booting : model.BootsAtExports (x86RedsBackend obj.text).pc x86BootRet (funSignatures LinksWitness.f0Input.funs) bootRet (fun _ args process s => BootEntered.BootEnteredX86 F0.AbiWitness.abiReal literals args process s) obj.text.length",
 }
 # Fixed binders that are not premises (the run's parameters) and those that are the top theorems'
@@ -705,6 +706,10 @@ E2E_OPEN_PREMISES = {
                     "tail_mfa rows need as .builtin exports of f0LoweredAt model.link (HopRows RowCert); "
                     "an F0 instance premise beyond the top theorems' (replaced linkF0, lead 06:44), the "
                     "same binder as #1191's SourceWitness",
+    "one": "one : model.runtime.OneProcess: F0-ONE-PROCESS, no signal ever reaches the process "
+           "(every Runtime.fetch delivers nothing; FALSE for hello, 47 processes); explicit since F2 "
+           "step 4 (it was written into MachEv.abiTable.signals before); PER_PROCESS_GAPS F0-ONE-PROCESS, "
+           "closes with SIGNAL-FETCH-COMMUTE (Front C)",
 }
 
 
