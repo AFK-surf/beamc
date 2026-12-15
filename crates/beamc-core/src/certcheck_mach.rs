@@ -4295,6 +4295,12 @@ mod path_check {
         if kind != crate::ssa::SwitchKind::Exact {
             return SrcOut::Bad(CC_UNDEF);
         }
+        // The selected value is a `Term`: each case's `Op(OP_CMP, v, key)` is `opSig 200`,
+        // both operands `Term` (rule 9 `TypedOps`); the key nodes (`Int` / `AtomC`) are.
+        let vi = val.0 as usize;
+        if vi >= f.val_types.len() || f.val_types[vi] != crate::ssa::ValType::Term {
+            return SrcOut::Bad(CC_UNDEF);
+        }
         let n = cases.len();
         let a = arm as usize;
         if a > n {
@@ -5178,6 +5184,12 @@ mod path_check {
             let mut ar4 = Arena::new();
             let seg4 = switch_seg(&mut ar4, w5, w6);
             assert_eq!(check_mach(&mut ar4, &g, &[seg4], &switch_cert(), &one), CC_UNDEF);
+            // An exact switch on a non-`Term` value is not related.
+            let mut h = switch_fn(crate::ssa::SwitchKind::Exact);
+            h.val_types[0] = ValType::I64;
+            let mut ar5 = Arena::new();
+            let seg5 = switch_seg(&mut ar5, w5, w6);
+            assert_eq!(check_mach(&mut ar5, &h, &[seg5], &switch_cert(), &one), CC_UNDEF);
         }
 
         /// The atom table of the BIF tests: `erlang:abs/1` resolves BIF first, `lists:reverse/1`
