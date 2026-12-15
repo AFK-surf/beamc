@@ -43,7 +43,7 @@ theorem u64_sub_ok {a b r : U64} (h : a - b = ok r) : r.val = a.val - b.val ∧ 
   have e := UScalar.sub_equiv a b; rw [h] at e; obtain ⟨e1, e2, -⟩ := e; omega
 
 theorem u64_add_ok {a b r : U64} (h : a + b = ok r) : r.val = a.val + b.val := by
-  have e := UScalar.add_equiv a b; rw [h] at e; exact e.2.1
+  have e := UScalar.add_equiv a b; rw [h] at e; simp at e; omega
 
 /-- Extracted `sadd`: the signed sum of the intervals (or the full interval). -/
 theorem sadd_ok {alo ahi blo bhi lo hi : I64} {x y : BitVec 64}
@@ -58,14 +58,14 @@ theorem sadd_ok {alo ahi blo bhi lo hi : I64} {x y : BitVec 64}
   · split at h
     · obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
-      ok_inj h; simp only [Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
+      ok_inj h; obtain ⟨rfl, rfl⟩ := h
       obtain ⟨v1, l1, -⟩ := i64_add_ok hi
       obtain ⟨v2, -, u2⟩ := i64_add_ok hi1
       rw [v1, v2]
       exact sadd_sound hx hy (by omega) (by omega)
-    · ok_inj h; simp only [Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
+    · ok_inj h; obtain ⟨rfl, rfl⟩ := h
       rw [i64_min_val, i64_max_val]; omega
-  · ok_inj h; simp only [Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
+  · ok_inj h; obtain ⟨rfl, rfl⟩ := h
     rw [i64_min_val, i64_max_val]; omega
 
 /-- Extracted `uadd`: the unsigned sum of the intervals (or the full interval). -/
@@ -79,13 +79,13 @@ theorem uadd_ok {alo ahi blo bhi lo hi : U64} {x y : BitVec 64}
   have hmv : m.val = 2 ^ 64 - 1 - bhi.val := by
     rw [(u64_sub_ok hm).1, u64_max_val]
   split at h
-  · ok_inj h; simp only [Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
+  · ok_inj h; obtain ⟨rfl, rfl⟩ := h
     rw [u64_max_val]; simp; omega
   · rename_i hle
     have hle' : ahi.val ≤ m.val := by simpa using hle
     obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
-    ok_inj h; simp only [Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
+    ok_inj h; obtain ⟨rfl, rfl⟩ := h
     rw [u64_add_ok hi1, u64_add_ok hi2]
     have := bhi.hBounds
     exact uadd_sound hx hy (by omega)
@@ -188,7 +188,7 @@ theorem row_w_fwd_ok {ρ : Nat → BitVec 64} {ar : BeamcCore.Opt.ssa_sym.sym.Ar
         obtain ⟨q, hq, hp⟩ := (bind_eq_ok _ _ _).mp hp
         obtain ⟨lo, hi'⟩ := q
         try dsimp only at hp
-        ok_inj hp; simp only [Prod.mk.injEq] at hp; obtain ⟨rfl, rfl⟩ := hp
+        ok_inj hp; obtain ⟨rfl, rfl⟩ := hp
         have en1 := i64_neg_ok hi
         have en2 := i64_neg_ok hi1
         have ty := toInt_range (ρ b.val)
@@ -201,7 +201,7 @@ theorem row_w_fwd_ok {ρ : Nat → BitVec 64} {ar : BeamcCore.Opt.ssa_sym.sym.Ar
           ⟨by rw [nv, en1]; omega, by rw [nv, en2]; omega⟩ hq
         rw [← BitVec.sub_eq_add_neg, ← e] at s
         exact ⟨⟨t.1, s.1, s.2, t.2.2.2⟩, rfl⟩
-      · ok_inj hp; simp only [Prod.mk.injEq] at hp; obtain ⟨rfl, rfl⟩ := hp; exact ⟨t, rfl⟩
+      · ok_inj hp; obtain ⟨rfl, rfl⟩ := hp; exact ⟨t, rfl⟩
     obtain ⟨S1, rfl⟩ := S
     obtain ⟨d2, hd2, h⟩ := (bind_eq_ok _ _ _).mp h
     have S2 : (absD d2).gam (ρ n.val) := by

@@ -108,7 +108,7 @@ theorem constrain_ok {ρ : Nat → BitVec 64} {ar : BeamcCore.Opt.ssa_sym.sym.Ar
       have : (UScalar.hcast .I64 k).val = -2 ^ 63 := by rw [hmin]; rfl
       omega
     · obtain ⟨i, hi, hq⟩ := (bind_eq_ok _ _ _).mp hq
-      ok_inj hq; simp only [Prod.mk.injEq] at hq; obtain ⟨rfl, rfl⟩ := hq
+      ok_inj hq; obtain ⟨rfl, rfl⟩ := hq
       exact fin st _ hd hx rfl rfl rfl (gam_shi dt (by rw [i64_sub1 hi]; omega)) h
   split at h
   · rename_i hc0
@@ -134,7 +134,7 @@ theorem constrain_ok {ρ : Nat → BitVec 64} {ar : BeamcCore.Opt.ssa_sym.sym.Ar
       have : (UScalar.hcast .I64 k).val = 2 ^ 63 - 1 := by rw [hmax]; rfl
       omega
     · obtain ⟨i, hi, hq⟩ := (bind_eq_ok _ _ _).mp hq
-      ok_inj hq; simp only [Prod.mk.injEq] at hq; obtain ⟨rfl, rfl⟩ := hq
+      ok_inj hq; obtain ⟨rfl, rfl⟩ := hq
       exact fin st _ hd hx rfl rfl rfl (gam_slo dt (by rw [i64_add1 hi]; omega)) h
   split at h
   · rename_i hc0
@@ -160,7 +160,7 @@ theorem constrain_ok {ρ : Nat → BitVec 64} {ar : BeamcCore.Opt.ssa_sym.sym.Ar
       have : k.val = 0 := by rw [hz]; rfl
       omega
     · obtain ⟨i, hi, hq⟩ := (bind_eq_ok _ _ _).mp hq
-      ok_inj hq; simp only [Prod.mk.injEq] at hq; obtain ⟨rfl, rfl⟩ := hq
+      ok_inj hq; obtain ⟨rfl, rfl⟩ := hq
       exact fin st _ hd hx rfl rfl rfl (gam_uhi dt (by rw [u64_sub1 hi]; omega)) h
   split at h
   · rename_i hc0
@@ -186,7 +186,7 @@ theorem constrain_ok {ρ : Nat → BitVec 64} {ar : BeamcCore.Opt.ssa_sym.sym.Ar
       have : k.val = 2 ^ 64 - 1 := by rw [hm]; rfl
       omega
     · obtain ⟨i, hi, hq⟩ := (bind_eq_ok _ _ _).mp hq
-      ok_inj hq; simp only [Prod.mk.injEq] at hq; obtain ⟨rfl, rfl⟩ := hq
+      ok_inj hq; obtain ⟨rfl, rfl⟩ := hq
       exact fin st _ hd hx rfl rfl rfl (gam_ulo dt (by rw [u64_add1 hi]; omega)) h
   split at h
   · rename_i hc0

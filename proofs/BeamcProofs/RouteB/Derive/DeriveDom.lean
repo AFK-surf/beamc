@@ -41,8 +41,8 @@ private theorem vec_index_ok' {α} {v : alloc.vec.Vec α} {i : Usize} {x : α}
     obtain ⟨hi, rfl⟩ := List.getElem?_eq_some_iff.mp hx
     exact ⟨hi, (Result.ok_injective h).symm⟩
 
-theorem u64_val (x : U64) : x.val = x.bv.toNat := rfl
-theorem i64_val (x : I64) : x.val = x.bv.toInt := rfl
+theorem u64_val (x : U64) : x.val = (UScalar.bv x).toNat := rfl
+theorem i64_val (x : I64) : x.val = (IScalar.bv x).toInt := rfl
 
 /-! ## `top`, `exact`, `dom_of` -/
 
@@ -92,6 +92,7 @@ theorem dom_of_loop_gam {ρ : Nat → BitVec 64} {st : certcheck_derive.St} {n :
       · rename_i he
         ok_inj hd3; subst hd3
         have := hd _ (List.getElem_mem hlt)
+        simp only [List.get_eq_getElem] at he
         rw [he] at this; exact this
       · ok_inj hd3; subst hd3; exact inv
     · ok_inj hb
@@ -183,12 +184,12 @@ theorem dom_empty_false {d : certcheck_derive.Dom} {x : BitVec 64} (hx : (absD d
   split at h
   · rename_i hz
     left
-    intro e; apply hz
+    intro e
     simp only [absD] at e
-    have e' : d.z &&& d.o = 0#u64 := UScalar.eq_of_bv_eq_bv (by simpa using e)
-    simp [e']
+    have e' : d.z &&& d.o = 0#u64 := (UScalar.eq_equiv_bv_eq _ _).mpr (by simpa using e)
+    rw [e'] at hz; simp at hz
   · split at h
-    · rename_i hs; right; left; simp only [absD]; rw [IScalar.lt_equiv] at hs; exact hs
+    · rename_i hs; right; left; simp only [absD]; scalar_tac
     · ok_inj h; right; right; simp only [absD]
       have : d.uhi < d.ulo := by simpa using h
       rw [UScalar.lt_equiv] at this; exact this
@@ -232,13 +233,13 @@ def Bnds (x : BitVec 64) (a b : I64) (c e : U64) : Prop :=
   a.val ≤ x.toInt ∧ x.toInt ≤ b.val ∧ c.val ≤ x.toNat ∧ x.toNat ≤ e.val
 
 theorem i64_add1 {i r : I64} (h : i + 1#i64 = ok r) : r.val = i.val + 1 := by
-  have e := IScalar.add_equiv i 1#i64; rw [h] at e; simp at e; exact e.2.1
+  have e := IScalar.add_equiv i 1#i64; rw [h] at e; simp at e; omega
 
 theorem i64_sub1 {i r : I64} (h : i - 1#i64 = ok r) : r.val = i.val - 1 := by
-  have e := IScalar.sub_equiv i 1#i64; rw [h] at e; simp at e; exact e.2.1
+  have e := IScalar.sub_equiv i 1#i64; rw [h] at e; simp at e; omega
 
 theorem u64_add1 {i r : U64} (h : i + 1#u64 = ok r) : r.val = i.val + 1 := by
-  have e := UScalar.add_equiv i 1#u64; rw [h] at e; simp at e; exact e.2.1
+  have e := UScalar.add_equiv i 1#u64; rw [h] at e; simp at e; omega
 
 theorem u64_sub1 {i r : U64} (h : i - 1#u64 = ok r) : r.val = i.val - 1 := by
   have e := UScalar.sub_equiv i 1#u64; rw [h] at e; simp at e; omega
@@ -269,11 +270,11 @@ theorem reduce_loop_ok {ρ : Nat → BitVec 64} {st : certcheck_derive.St} {n : 
             simp only [lift] at hk; ok_inj hk; subst hk
             obtain ⟨bx, hbx, hp1⟩ := (bind_eq_ok _ _ _).mp hp1
             obtain ⟨i7, hi7, hp1⟩ := (bind_eq_ok _ _ _).mp hp1
-            ok_inj hp1; simp only [Prod.mk.injEq] at hp1; obtain ⟨rfl, -⟩ := hp1
+            ok_inj hp1; obtain ⟨rfl, -⟩ := hp1
             split at hi7
             · subst bx; have := ne_of_excl_i hx hbx; rw [i64_add1 hi7]; omega
             · ok_inj hi7; subst hi7; exact A1
-          · ok_inj hp1; simp only [Prod.mk.injEq] at hp1; obtain ⟨rfl, -⟩ := hp1; exact A1
+          · ok_inj hp1; obtain ⟨rfl, -⟩ := hp1; exact A1
         obtain ⟨p2, hp2, hb⟩ := (bind_eq_ok _ _ _).mp hb
         obtain ⟨b', mv2⟩ := p2
         have H2 : (ρ n.val).toInt ≤ b'.val := by
@@ -284,10 +285,10 @@ theorem reduce_loop_ok {ρ : Nat → BitVec 64} {st : certcheck_derive.St} {n : 
             split at hp2
             · subst bx
               obtain ⟨i8, hi8, hp2⟩ := (bind_eq_ok _ _ _).mp hp2
-              ok_inj hp2; simp only [Prod.mk.injEq] at hp2; obtain ⟨rfl, -⟩ := hp2
+              ok_inj hp2; obtain ⟨rfl, -⟩ := hp2
               have := ne_of_excl_i hx hbx; rw [i64_sub1 hi8]; omega
-            · ok_inj hp2; simp only [Prod.mk.injEq] at hp2; obtain ⟨rfl, -⟩ := hp2; exact A2
-          · ok_inj hp2; simp only [Prod.mk.injEq] at hp2; obtain ⟨rfl, -⟩ := hp2; exact A2
+            · ok_inj hp2; obtain ⟨rfl, -⟩ := hp2; exact A2
+          · ok_inj hp2; obtain ⟨rfl, -⟩ := hp2; exact A2
         obtain ⟨p3, hp3, hb⟩ := (bind_eq_ok _ _ _).mp hb
         obtain ⟨c', mv3⟩ := p3
         have H3 : c'.val ≤ (ρ n.val).toNat := by
@@ -296,10 +297,10 @@ theorem reduce_loop_ok {ρ : Nat → BitVec 64} {st : certcheck_derive.St} {n : 
             split at hp3
             · subst bx
               obtain ⟨i8, hi8, hp3⟩ := (bind_eq_ok _ _ _).mp hp3
-              ok_inj hp3; simp only [Prod.mk.injEq] at hp3; obtain ⟨rfl, -⟩ := hp3
+              ok_inj hp3; obtain ⟨rfl, -⟩ := hp3
               have := ne_of_excl_u hx hbx; rw [u64_add1 hi8]; omega
-            · ok_inj hp3; simp only [Prod.mk.injEq] at hp3; obtain ⟨rfl, -⟩ := hp3; exact C1
-          · ok_inj hp3; simp only [Prod.mk.injEq] at hp3; obtain ⟨rfl, -⟩ := hp3; exact C1
+            · ok_inj hp3; obtain ⟨rfl, -⟩ := hp3; exact C1
+          · ok_inj hp3; obtain ⟨rfl, -⟩ := hp3; exact C1
         obtain ⟨p4, hp4, hb⟩ := (bind_eq_ok _ _ _).mp hb
         obtain ⟨e', mv4⟩ := p4
         have H4 : (ρ n.val).toNat ≤ e'.val := by
@@ -308,10 +309,10 @@ theorem reduce_loop_ok {ρ : Nat → BitVec 64} {st : certcheck_derive.St} {n : 
             split at hp4
             · subst bx
               obtain ⟨i9, hi9, hp4⟩ := (bind_eq_ok _ _ _).mp hp4
-              ok_inj hp4; simp only [Prod.mk.injEq] at hp4; obtain ⟨rfl, -⟩ := hp4
+              ok_inj hp4; obtain ⟨rfl, -⟩ := hp4
               have := ne_of_excl_u hx hbx; rw [u64_sub1 hi9]; omega
-            · ok_inj hp4; simp only [Prod.mk.injEq] at hp4; obtain ⟨rfl, -⟩ := hp4; exact C2
-          · ok_inj hp4; simp only [Prod.mk.injEq] at hp4; obtain ⟨rfl, -⟩ := hp4; exact C2
+            · ok_inj hp4; obtain ⟨rfl, -⟩ := hp4; exact C2
+          · ok_inj hp4; obtain ⟨rfl, -⟩ := hp4; exact C2
         obtain ⟨m1, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
         ok_inj hb; subst hb
         exact ⟨H1, H2, H3, H4⟩
@@ -334,7 +335,7 @@ theorem reduce_loop_ok {ρ : Nat → BitVec 64} {st : certcheck_derive.St} {n : 
 theorem bv_and_sign (u : U64) : (u &&& 9223372036854775808#u64).bv = u.bv &&& 0x8000000000000000#64 := rfl
 
 theorem u64_ne_zero {u : U64} (h : (u != 0#u64) = true) : u.bv ≠ 0#64 := by
-  intro e; have : u = 0#u64 := UScalar.eq_of_bv_eq_bv (by rw [e]; rfl)
+  intro e; have : u = 0#u64 := (UScalar.eq_equiv_bv_eq _ _).mpr (by rw [e]; rfl)
   subst this; simp at h
 
 set_option maxHeartbeats 8000000 in
@@ -417,11 +418,9 @@ theorem reduce_gam {ρ : Nat → BitVec 64} {st : certcheck_derive.St} {n : U32}
           split at hi16 <;> ok_inj hi16 <;> subst hi16 <;> omega
         · ok_inj hi16; subst hi16; exact Hi4
       ok_inj hq
-      simp only [Prod.mk.injEq] at hq
       obtain ⟨rfl, rfl, rfl, rfl⟩ := hq
       exact ⟨Hi16, Hi15, Hi12, Hi14⟩
     · ok_inj hq
-      simp only [Prod.mk.injEq] at hq
       obtain ⟨rfl, rfl, rfl, rfl⟩ := hq
       exact ⟨Hi4, Hi6, Hi, Hi2⟩
   obtain ⟨lr, hlr, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -443,9 +442,9 @@ theorem reduce_gam {ρ : Nat → BitVec 64} {st : certcheck_derive.St} {n : U32}
         have := ne_of_excl_i hx hbx
         rw [hX] at this
         subst heq; omega
-      · ok_inj hpp; simp only [Prod.mk.injEq] at hpp; obtain ⟨rfl, rfl⟩ := hpp; exact ⟨L1, L2⟩
-    · ok_inj hpp; simp only [Prod.mk.injEq] at hpp; obtain ⟨rfl, rfl⟩ := hpp; exact ⟨L1, L2⟩
-  rw [hX]
+      · ok_inj hpp; obtain ⟨rfl, rfl⟩ := hpp; exact ⟨L1, L2⟩
+    · ok_inj hpp; obtain ⟨rfl, rfl⟩ := hpp; exact ⟨L1, L2⟩
+  try rw [hX]
   split at h
   · rename_i heq
     obtain ⟨bx, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -497,6 +496,7 @@ theorem set_dom_ok {ρ : Nat → BitVec 64} {st st' : certcheck_derive.St} {n : 
         r.2.2.2.1 = st.vals ∧ r.2.2.2.2.1 = st.bottom ∧ r.2.2.2.2.2.1 = st.bad) ?_ ?_ _ _
     ⟨hd, ⟨rfl, rfl, rfl, rfl⟩, rfl⟩ hr
   · obtain ⟨Lv, rfl, rfl, rfl, rfl, rfl⟩ := L
+    simp only at h Lv
     split at h
     · ok_inj h; subst h; exact ⟨Lv, ⟨rfl, rfl, rfl, rfl⟩, rfl⟩
     · obtain ⟨v4, hv4, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -527,7 +527,7 @@ theorem set_dom_ok {ρ : Nat → BitVec 64} {st st' : certcheck_derive.St} {n : 
           obtain ⟨pm, hpm, hq⟩ := (bind_eq_ok _ _ _).mp hq
           obtain ⟨⟨i4, dd⟩, back⟩ := pm
           try dsimp only at hq
-          ok_inj hq; simp only [Prod.mk.injEq] at hq; obtain ⟨rfl, -⟩ := hq
+          ok_inj hq; obtain ⟨rfl, -⟩ := hq
           obtain ⟨hlt, hp1, hset⟩ := vec_index_mut_ok' hpm
           obtain ⟨-, hpe⟩ := vec_index_ok' hp
           have e44 : i4 = n := by
@@ -539,7 +539,7 @@ theorem set_dom_ok {ρ : Nat → BitVec 64} {st st' : certcheck_derive.St} {n : 
           rcases List.mem_or_eq_of_mem_set hp' with hp' | hp'
           · exact Ld p' hp'
           · subst hp'; simp only; rw [e44]; exact hn
-        · ok_inj hq; simp only [Prod.mk.injEq] at hq; obtain ⟨rfl, -⟩ := hq; exact Ld
+        · ok_inj hq; obtain ⟨rfl, -⟩ := hq; exact Ld
       exact ⟨Hv, ⟨e1, e2, e3, e4⟩, e5⟩
     · ok_inj hb
   · rintro ⟨s, f, i⟩ r ⟨Ld, ⟨e1, e2, e3, e4⟩, e5⟩ hb
@@ -577,8 +577,7 @@ theorem meet_ok {ρ : Nat → BitVec 64} {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
   obtain ⟨i4, hi4, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨i5, hi5, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨m, hm, h⟩ := (bind_eq_ok _ _ _).mp h
-  have hmg : (absD { z := old.z ||| d.z, o := old.o ||| d.o, slo := i2, shi := i3, ulo := i4,
-      uhi := i5 }).gam (ρ n.val) := by
+  have hmg : (absD ({ z := (old.z ||| d.z), o := (old.o ||| d.o), slo := i2, shi := i3, ulo := i4, uhi := i5 } : certcheck_derive.Dom)).gam (ρ n.val) := by
     obtain ⟨k1, a1, a2, a3, a4⟩ := ho
     obtain ⟨k2, b1, b2, b3, b4⟩ := hn
     simp only [absD] at *
