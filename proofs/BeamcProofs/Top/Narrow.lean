@@ -3,7 +3,7 @@ The narrow certified build (C3 ruling 12-12, first closure): `compile_program` i
 mode runs `ssa::program::check_narrow` after lifting (`CompileSpec.narrow`). It refuses,
 fail-closed, a program with
 * an instruction outside the allowlist
-  (`CERTIFIED_OPCODES` ⊆ the admission table, `LiftAdmit.certified_sub_admitted`, a `move` from an F0 source into an x register);
+  (`CERTIFIED_OPCODES`, `LiftAdmit.certifiedOpcodes` ⊆ the admission table, a `move` from an F0 source into an x register);
 * a fallback `apply` in the lifted program (`CallApply` / `TailCallApply`);
 * a caught `send` (`CallBif erlang:'!'/2` with an exception edge, `RECV-SEND-CAUGHT`).
 
@@ -23,7 +23,8 @@ open Aeneas Aeneas.Std Result ControlFlow beamc_core BeamcCore.Opt
 open BeamcCore.Lift
 open BeamcProofs.Opt.Escape (loop_success)
 open BeamcProofs.Sim.BeamToSsa.LiftF0Rows (F0Src F0Atom F0Arg)
-open BeamcProofs.Sim.BeamToSsa.LiftAdmit (Admitted admittedSpecs OpSpec opcodes_eq mem_label mem_funcInfo
+open BeamcProofs.Sim.BeamToSsa.LiftAdmit (Admitted admittedSpecs OpSpec opcodes_eq certifiedOpcodes
+  certifiedOpcodes_eq certifiedOpcodes_sub mem_label mem_funcInfo
   mem_intCodeEnd mem_call mem_callLast mem_callOnly mem_return mem_move mem_callExtOnly mem_line mem_testHeap)
 
 
@@ -71,12 +72,13 @@ private theorem done_cont {α β : Type} {a : α} {b : β} :
 
 /-! ### The allowlist -/
 
-/-- An allowed opcode has an entry of the admission table. -/
-theorem opcode_allowed_true {op : U16} (h : ssa.program.opcode_allowed op = ok true) :
-    op.val ∈ admittedSpecs.map OpSpec.opcode := by
+/-- An allowed opcode is in the allowlist (`LiftAdmit.certifiedOpcodes`, the extracted
+`CERTIFIED_OPCODES`). -/
+theorem opcode_allowed_true_certified {op : U16} (h : ssa.program.opcode_allowed op = ok true) :
+    op.val ∈ certifiedOpcodes := by
   unfold ssa.program.opcode_allowed ssa.program.opcode_allowed_loop at h
-  refine loop_success _ (fun s : Bool × Usize => (fun found _ => found = true → op.val ∈ admittedSpecs.map OpSpec.opcode) s.1 s.2)
-    (fun r => r = true → op.val ∈ admittedSpecs.map OpSpec.opcode) ?_ ?_ _ _ (by simp) h rfl
+  refine loop_success _ (fun s : Bool × Usize => (fun found _ => found = true → op.val ∈ certifiedOpcodes) s.1 s.2)
+    (fun r => r = true → op.val ∈ certifiedOpcodes) ?_ ?_ _ _ (by simp) h rfl
   · rintro ⟨found, k⟩ ⟨found', k'⟩ inv step
     try simp only at inv ⊢
     try dsimp only at step
@@ -101,8 +103,7 @@ theorem opcode_allowed_true {op : U16} (h : ssa.program.opcode_allowed op = ok t
             have := Result.ok_injective hx
             subst this
             exact List.mem_of_getElem? hy
-        simp [ssa.program.CERTIFIED_OPCODES, Array.make] at mem
-        rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp [opcodes_eq]
+        exact List.mem_map_of_mem mem
       · simp only [same, ↓reduceIte] at hf
         cases Result.ok_injective hf
         exact inv now
@@ -123,6 +124,10 @@ theorem opcode_allowed_true {op : U16} (h : ssa.program.opcode_allowed op = ok t
       have e := ControlFlow.done.inj (Result.ok_injective step)
       subst e
       exact inv
+
+theorem opcode_allowed_true {op : U16} (h : ssa.program.opcode_allowed op = ok true) :
+    op.val ∈ admittedSpecs.map OpSpec.opcode :=
+  certifiedOpcodes_sub _ (opcode_allowed_true_certified h)
 
 theorem narrow_src_true {a : beam.BeamArg} (h : ssa.program.narrow_src a = ok true) : F0Src a := by
   cases a <;> simp_all [ssa.program.narrow_src, F0Src]
@@ -192,7 +197,8 @@ theorem narrow_args_true {args : Slice beam.BeamArg} (h : ssa.program.narrow_arg
 /-- What the narrow check establishes of one instruction, conjunct by conjunct (the operand
 constraints of each admitted opcode, as `implication from the opcode`). -/
 private def NarrowConj (ins : beam.BeamInstr) : Prop :=
-  ins.opcode.val ∈ admittedSpecs.map OpSpec.opcode ∧ (ins.opcode = 64#u16 → ∀ a, ins.args.val[0]? = some a → F0Src a) ∧
+  ins.opcode.val ∈ certifiedOpcodes ∧
+    (ins.opcode = 64#u16 → ∀ a, ins.args.val[0]? = some a → F0Src a) ∧
     (ins.opcode = 64#u16 → ∀ a b, ins.args.val = [a, b] → ∃ r, b = .XReg r) ∧
     (∀ a ∈ ins.args.val, F0Arg a) ∧
     (ins.opcode = 78#u16 → ∀ n i, ins.args.val = [.Unsigned n, .Unsigned i] → n.val ≤ 255) ∧
@@ -206,7 +212,7 @@ table outside its field theorems). -/
 private theorem admitted_of_conj {ins : beam.BeamInstr} (h : NarrowConj ins) : Admitted ins := by
   obtain ⟨member, src, dst, args, ext, callOnly, last, call⟩ := h
   have mem := member
-  rw [opcodes_eq] at mem
+  rw [certifiedOpcodes_eq] at mem
   simp only [List.mem_cons, List.not_mem_nil, or_false] at mem
   rcases mem with e | e | e | e | e | e | e | e | e | e | e
   · exact ⟨_, mem_label, e, trivial, args⟩
@@ -215,12 +221,12 @@ private theorem admitted_of_conj {ins : beam.BeamInstr} (h : NarrowConj ins) : A
   · exact ⟨_, mem_call, e, call (UScalar.eq_of_val_eq (by simp [e])), args⟩
   · exact ⟨_, mem_callLast, e, last (UScalar.eq_of_val_eq (by simp [e])), args⟩
   · exact ⟨_, mem_callOnly, e, callOnly (UScalar.eq_of_val_eq (by simp [e])), args⟩
+  · exact ⟨_, mem_testHeap, e, trivial, args⟩
   · exact ⟨_, mem_return, e, trivial, args⟩
   · have o : ins.opcode = 64#u16 := UScalar.eq_of_val_eq (by simp [e])
     exact ⟨_, mem_move, e, ⟨src o, dst o⟩, args⟩
   · exact ⟨_, mem_callExtOnly, e, ext (UScalar.eq_of_val_eq (by simp [e])), args⟩
   · exact ⟨_, mem_line, e, trivial, args⟩
-  · exact ⟨_, mem_testHeap, e, trivial, args⟩
 
 private theorem arity_below_true {a : beam.BeamArg} (h : ssa.program.arity_below a = ok true) :
     ∃ n : U64, a = .Unsigned n ∧ n.val ≤ 255 := by
@@ -266,7 +272,7 @@ private theorem narrow_instr_conj {ins : beam.BeamInstr} (h : ssa.program.narrow
       show (Slice.from ins.args.val ins.args.property).val = ins.args.val
       rw [Slice.from_val]
     rwa [dv] at this
-  have member := opcode_allowed_true ha
+  have member := opcode_allowed_true_certified ha
   by_cases o78 : ins.opcode = 78#u16
   · have noLocal : (ins.opcode = 6#u16 → ∃ a l, ins.args.val = [.Unsigned a, .Label l] ∧ a.val ≤ 255) ∧
         (ins.opcode = 5#u16 → ∃ a l, ins.args.val = [.Unsigned a, .Label l, .Unsigned 0#u64] ∧ a.val ≤ 255) ∧
@@ -403,6 +409,11 @@ private theorem narrow_instr_conj {ins : beam.BeamInstr} (h : ssa.program.narrow
 theorem narrow_instr_true {ins : beam.BeamInstr} (h : ssa.program.narrow_instr ins = ok true) :
     Admitted ins :=
   admitted_of_conj (narrow_instr_conj h)
+
+/-- An accepted instruction's opcode is in the allowlist (`LiftAdmit.certifiedOpcodes`). -/
+theorem narrow_instr_certified {ins : beam.BeamInstr} (h : ssa.program.narrow_instr ins = ok true) :
+    ins.opcode.val ∈ certifiedOpcodes :=
+  (narrow_instr_conj h).1
 
 /-! ### No fallthrough into a label -/
 
@@ -1070,6 +1081,17 @@ theorem CompileSpec.f0Instr {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.
   rw [certified_certifiedMode] at h
   intro m mem ins insMem
   exact narrow_instr_true ((check_narrow_ok h).1 m mem |>.1 ins insMem)
+
+/-- In the certified build every compiled instruction's opcode is in the allowlist
+(`narrow_instr_certified`). -/
+theorem CompileSpec.certifiedInstr {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
+    {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
+    {st : Stages} (compiled : CompileSpec certifiedMode raw target witness extra st) :
+    ∀ m ∈ st.beam.modules.val, ∀ ins ∈ m.code.val, ins.opcode.val ∈ certifiedOpcodes := by
+  have h := compiled.narrow
+  rw [certified_certifiedMode] at h
+  intro m mem ins insMem
+  exact narrow_instr_certified ((check_narrow_ok h).1 m mem |>.1 ins insMem)
 
 /-- **No fallback `apply`, no caught `send` (E1)**: in the certified build the lifted program
 keeps every function (`KeptProgram`). -/

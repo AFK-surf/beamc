@@ -962,7 +962,7 @@ local macro "proj_start" : tactic => `(tactic| (
   intro link m d bytes hd hm atomsIn narrow lits ctx hctx ins mem op shape pc
   simp only [LiftAdmit.specLabel, LiftAdmit.specFuncInfo, LiftAdmit.specIntCodeEnd, LiftAdmit.specCall,
     LiftAdmit.specCallLast, LiftAdmit.specCallOnly, LiftAdmit.specReturn, LiftAdmit.specMove,
-    LiftAdmit.specCallExtOnly, LiftAdmit.specLine, LiftAdmit.specTestHeap] at op shape
+    LiftAdmit.specCallExtOnly, LiftAdmit.specLine, LiftAdmit.specTestHeap, LiftAdmit.specUpdateRecord] at op shape
   subst hm
   set m := stripReflection d with hmDef
   obtain ⟨dv, hl, ops⟩ := decode_module_operands hd
@@ -1075,10 +1075,121 @@ theorem proj_testHeap : ProjOk LiftAdmit.specTestHeap := by
   exact lower_test_heap_isSome ctx pc ins a0 live op h
     ((heap_need_ok_true pheap).2 op a0 (by simp [h]))
 
+/-- The update list of `update_record` as the reference front end reads it: pairs of an index in
+`1 ..= size` and a source that decodes. -/
+private def UpdatesOk (ctx : Context) (size : U64) : List BeamArg → Prop
+  | [] => True
+  | key :: value :: rest =>
+      (∃ u : U64, key = BeamArg.Unsigned u ∧ 0 < u.val ∧ u.val ≤ size.val) ∧ (ctx.src value).isSome ∧
+        UpdatesOk ctx size rest
+  | [_] => False
+
+open private pairs lowerSingle lowerComparison lowerBits lowerStructured comparison lowerFloat lowerBitsExtra
+  lowerRecords lowerFrameAndTypes from BeamcProofs.Frontend.DecodeInstructions in
+private theorem updates_pairs (ctx : Context) (size : U64) :
+    ∀ (xs : List BeamArg), UpdatesOk ctx size xs →
+      ∃ ps, pairs xs = some ps ∧
+        (ps.mapM fun (x : BeamArg × BeamArg) => match x.1 with
+          | BeamArg.Unsigned i => if 0 < i.val ∧ i.val ≤ size.val then some (i.val - 1) else none
+          | _ => none).isSome ∧
+        (ps.mapM (ctx.src ∘ Prod.snd)).isSome
+  | [], _ => ⟨[], rfl, rfl, rfl⟩
+  | [_], h => h.elim
+  | key :: value :: rest, ⟨⟨u, hk, lo, hi⟩, hv, hrest⟩ => by
+    subst hk
+    obtain ⟨ps, hp, hi', hs⟩ := updates_pairs ctx size rest hrest
+    obtain ⟨v, hv'⟩ := Option.isSome_iff_exists.mp hv
+    obtain ⟨is, his⟩ := Option.isSome_iff_exists.mp hi'
+    obtain ⟨vs, hvs⟩ := Option.isSome_iff_exists.mp hs
+    refine ⟨(.Unsigned u, value) :: ps, by simp [pairs, hp], ?_, ?_⟩
+    · simp [List.mapM_cons, his, lo, hi]
+    · simp [List.mapM_cons, hvs, hv']
+
+open private pairs lowerSingle lowerComparison lowerBits lowerStructured comparison lowerFloat lowerBitsExtra
+  lowerRecords lowerFrameAndTypes from BeamcProofs.Frontend.DecodeInstructions in
+private theorem lower_update_record_isSome (ctx : Context) (pc : Nat) (ins : BeamInstr) {i : U32} {size : U64}
+    {record dst : BeamArg} {updates : alloc.vec.Vec BeamArg} (op : ins.opcode.val = 181)
+    (args : ins.args.val = [.Atom i, .Unsigned size, record, dst, .List updates])
+    (hrec : (ctx.src record).isSome) (hdst : (register dst).isSome) (hup : UpdatesOk ctx size updates.val) :
+    (lowerInstruction ctx pc ins).isSome := by
+  obtain ⟨ps, hp, hi, hs⟩ := updates_pairs ctx size _ hup
+  obtain ⟨is, his⟩ := Option.isSome_iff_exists.mp hi
+  obtain ⟨vs, hvs⟩ := Option.isSome_iff_exists.mp hs
+  obtain ⟨r, hr⟩ := Option.isSome_iff_exists.mp hrec
+  obtain ⟨d, hd⟩ := Option.isSome_iff_exists.mp hdst
+  simp [lowerInstruction, op, args, lowerSingle, lowerComparison, lowerBits, lowerStructured,
+    lowerFloat, lowerBitsExtra, lowerRecords, lowerFrameAndTypes, HOrElse.hOrElse, OrElse.orElse,
+    Option.orElse, hp, hvs, hr, hd]
+  -- The goal's index function is the front end's own `match` (another matcher constant than the
+  -- one in `his`); the two agree pointwise by `rfl`.
+  have key : ∀ g : BeamArg × BeamArg → Option Nat,
+      (∀ x, g x = match x.1 with
+        | BeamArg.Unsigned i => if 0 < i.val ∧ i.val ≤ size.val then some (i.val - 1) else none
+        | _ => none) → ps.mapM g = some is := by
+    intro g hg
+    rw [show g = _ from funext hg]
+    exact his
+  rw [key _ ?hg]
+  case hg =>
+    intro x
+    rcases x with ⟨a, b⟩
+    cases a <;> rfl
+  simp
+
+/-- The items of an operand list `check_args_ranges` accepted are in range. -/
+private theorem list_items_in_range {m : BeamModule} {defined : Slice Bool} {args : Slice BeamArg}
+    {depth : U32} {r : Unit} (h : beam.validate.check_args_ranges m defined args depth = ok (.Ok r))
+    {items : alloc.vec.Vec BeamArg} (mem : .List items ∈ args.val) :
+    ∀ b ∈ items.val, ArgInRange m defined b := by
+  unfold beam.validate.check_args_ranges at h
+  obtain ⟨err, run, h⟩ := (bind_tc_ok_iff _ _ _).mp h
+  cases err with
+  | some ce => simp at h
+  | none =>
+    obtain ⟨j, hj, hjeq⟩ := List.getElem_of_mem mem
+    have item := check_args_ranges_loop_none _ none 0#usize rfl run j hj (by simp)
+    rw [hjeq] at item
+    exact check_arg_ranges_list_items item
+
+theorem proj_updateRecord : ProjOk LiftAdmit.specUpdateRecord := by
+  proj_start
+  obtain ⟨i, size, record, dst, updates, h, recF0, ⟨reg, rfl⟩, pairsOk⟩ := shape
+  have srcOk : ∀ a, LiftF0Rows.F0Src a → ArgInRange d (alloc.vec.Vec.deref dv) a → (ctx.src a).isSome := by
+    intro a f0 inRange
+    unfold Context.src
+    rw [hlink, hm, hlit]
+    cases a
+    all_goals first
+      | (exfalso; exact f0)
+      | skip
+    · simp [source, register, immediate]
+    · rename_i i
+      have hi : i.val < m.atoms.val.length := inRange
+      obtain ⟨id, hid⟩ := Option.isSome_iff_exists.mp (atomId_isSome atomsIn hi)
+      simp [source, register, immediate, hid]
+    · have hr : _ < 1024 := inRange
+      simp [source, register, hr]
+    · simp [source, register, immediate]
+  have dstRng : reg.val < 1024 := rng (.XReg reg) (by simp [h])
+  have listRng : ∀ b ∈ updates.val, ArgInRange d (alloc.vec.Vec.deref dv) b :=
+    list_items_in_range hr (by simpa using (show BeamArg.List updates ∈ ins.args.val by simp [h]))
+  have ups : ∀ xs : List BeamArg, (∀ b ∈ xs, ArgInRange d (alloc.vec.Vec.deref dv) b) →
+      LiftAdmit.UpdatePairs size xs → UpdatesOk ctx size xs := by
+    intro xs
+    induction xs using LiftAdmit.UpdatePairs.induct with
+    | case1 => intro _ _; trivial
+    | case2 key value rest ih =>
+      rintro inRange ⟨k, f0, more⟩
+      exact ⟨k, srcOk value f0 (inRange value (by simp)),
+        ih (fun b hb => inRange b (by simp [hb])) more⟩
+    | case3 x => intro _ h; exact h.elim
+  exact lower_update_record_isSome ctx pc ins op h (srcOk record recF0 (rng record (by simp [h])))
+    (by simp [register, dstRng]) (ups _ listRng pairsOk)
+
 /-- **The `projects` field of every entry.** -/
 theorem projects_all : ∀ spec ∈ LiftAdmit.admittedSpecs, ProjOk spec :=
   LiftAdmit.forall_spec proj_label proj_funcInfo proj_intCodeEnd proj_call proj_callLast proj_callOnly
-    proj_return proj_move proj_callExtOnly proj_line proj_testHeap
+    proj_return proj_move proj_callExtOnly proj_line proj_testHeap proj_updateRecord
 
 /-- Every admitted instruction of a decoded module lowers under the reference front end. -/
 theorem lower_f0 (hd : beam.decode_module bytes = ok (.Ok d)) (hm : m = stripReflection d)
