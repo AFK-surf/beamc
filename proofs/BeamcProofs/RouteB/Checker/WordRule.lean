@@ -3,6 +3,7 @@ import BeamcProofs.SsaSym.Extracted
 import BeamcProofs.CertCheck.ArenaOk
 import BeamcProofs.Opt.EscapeLoop
 import BeamcProofs.RouteB.Checker.MachInv
+import BeamcProofs.CertCheck.Live
 
 /-! # Rule 9: word rules (`word_rule`) are sound (B3, CUT-SWITCH; signature P1 12-14 19:05)
 
@@ -30,7 +31,10 @@ Status (Draft): the vocabulary, `RuleSound`, the dispatch `word_rule_sound_of` (
 `WexpandFrameThm` outright and `WexpandSoundThm` from the named premises `WexpandPremises` (the
 `LitC` / `Fresh` / load rows, the `no_ovf` flag literal, the arena size bound); `WordRules` proves
 `W_UNBOX`, `W_I64_ARITH` and `W_TERM_ORDER` on top. `WexpandSound` asks `ar1.overflow = false` of
-the run it reads (a prefix alone does not carry overflow).
+the run it reads (a prefix alone does not carry overflow). Liveness (P1 12-15 01:30, V2's
+`WEnv.live`): `PathVal.value` speaks only about live value nodes, so `RuleSound` takes the literal
+subgraphs it reads as live (`LiveSub … lit`, `LitsLive … pre`, `LitsLive … ps.lits`; V2 supplies it
+with `walk_coh`'s `LitsTrue`), and `WexpandSound` the word subgraph of the run's result.
 
 Named obligation of `RuleSound`'s caller: `(E.valNode cond).isSome` (the src condition was evaluated
 on the run). `ValSem.sem` reads `valNode` one way only (defined ⇒ the value layer's meaning), so the
@@ -81,6 +85,35 @@ structure ValSem (f : BeamcCore.Opt.ssa.SsaFunction) (V : BeamcProofs.SsaSym.Env
   denoteTyped : ∀ i t v, BeamcProofs.SsaSym.laneOf f (BeamcProofs.SsaSym.Ext.absArena ar) i = some t →
     BeamcProofs.SsaSym.denote (BeamcProofs.SsaSym.Ext.absArena ar) V i = some v → BeamcProofs.SsaSym.valLane v = t
 
+/-- **`LiveSub E T r`** (P1 12-15 01:30): every value node in the word subgraph of `r`
+(`Live.Reaches`, through machine children; it stops at value nodes) is live, so `PathVal.value`
+speaks about it. -/
+def LiveSub (E : WEnv) (T : BeamcCore.Opt.ssa_sym.sym.Arena) (r : Std.U32) : Prop :=
+  ∀ z, BeamcProofs.CertCheck.Live.Reaches (wArena T) r.val z →
+    ((wArena T)[z]?.any BeamcProofs.SsaSym.W.isValueNode) = true → E.live z
+
+/-- The literals a rule reads have live subgraphs (P1 12-15 01:30; V2 supplies it with
+`walk_coh`'s `LitsTrue`). -/
+def LitsLive (E : WEnv) (T : BeamcCore.Opt.ssa_sym.sym.Arena) (lits : certcheck_word.Lits) : Prop :=
+  ∀ p ∈ lits.v.val, LiveSub E T p.1
+
+/-- A machine child of a non-value node inherits `LiveSub`. -/
+theorem LiveSub.kid {E : WEnv} {T : BeamcCore.Opt.ssa_sym.sym.Arena} {r c : Std.U32}
+    (h : LiveSub E T r) {w : BeamcProofs.SsaSym.W.WNode} (hw : (wArena T)[r.val]? = some w)
+    (hv : BeamcProofs.SsaSym.W.isValueNode w = false)
+    (hc : c ∈ BeamcProofs.CertCheck.EvalStable.kidsW w) : LiveSub E T c :=
+  fun z hz hzv => h z (Relation.ReflTransGen.head ⟨w, hw, hv, c, hc, rfl⟩ hz) hzv
+
+/-- A leaf that is not a value node has a vacuous `LiveSub`. -/
+theorem LiveSub.leaf {E : WEnv} {T : BeamcCore.Opt.ssa_sym.sym.Arena} {x : Std.U32}
+    {w : BeamcProofs.SsaSym.W.WNode} (hw : (wArena T)[x.val]? = some w)
+    (hk : BeamcProofs.CertCheck.EvalStable.kidsW w = [])
+    (hv : BeamcProofs.SsaSym.W.isValueNode w = false) : LiveSub E T x := by
+  intro z hz hzv
+  rcases Relation.ReflTransGen.cases_head hz with e | ⟨c, ⟨w', hw', -, k, hk', -⟩, -⟩
+  · subst e; rw [hw] at hzv; simp [hv] at hzv
+  · rw [hw] at hw'; cases hw'; rw [hk] at hk'; cases hk'
+
 /-- **What `word_rule … r … = true` gives** (one rule code, all inputs). -/
 def RuleSound (r : Std.U16) : Prop :=
   ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (ps : certcheck_mach.path_check.P)
@@ -98,6 +131,7 @@ def RuleSound (r : Std.U16) : Prop :=
     LitsTrue ρ ps.lits →
     LitTrue ρ lit.val pol →
     (E.valNode cond.val).isSome →
+    LiveSub E ar' lit → LitsLive E ar' pre → LitsLive E ar' ps.lits →
     CondIs E cond.val holds
 
 /-- What `wexpand`'s soundness states for one run of it: the word of the node it returns represents
@@ -108,7 +142,7 @@ def WexpandSound (V : BeamcProofs.SsaSym.Env) (E : WEnv) (ρ : Nat → BitVec 64
     (ar1 : BeamcCore.Opt.ssa_sym.sym.Arena) (work1 : Std.U64),
     certcheck_word.wexpand ar0 lits n ep work = ok (wn, ar1, work1) →
     wn ≠ ssa_sym.sym.NONE →
-    ar1.nodes.val <+: ar'.nodes.val → ar1.overflow = false →
+    ar1.nodes.val <+: ar'.nodes.val → ar1.overflow = false → LiveSub E ar' wn →
     ∀ v, BeamcProofs.SsaSym.denote (BeamcProofs.SsaSym.Ext.absArena ar') V n.val = some v →
       LaneRepr E.view (BeamcProofs.SsaSym.valLane v) (ρ wn.val) v
 
@@ -423,7 +457,8 @@ theorem i64cmp_core {ar ar1 ar2 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     (hls : certcheck_mach.path_check.lit_says ar2 lit pol i wa wb holds = ok (true, ar'))
     (hov : ar'.overflow = false) (hp : PathVal (wArena ar') E ρ) (hep : E.epoch = ep.val)
     (vs : ValSem f V ar' E) (hlits : LitsTrue ρ ps.lits)
-    (hlit : LitTrue ρ lit.val pol) (hsome : (E.valNode cond.val).isSome) :
+    (hlit : LitTrue ρ lit.val pol) (hsome : (E.valNode cond.val).isSome)
+    (hll : LiveSub E ar' lit) :
     CondIs E cond.val holds := by
   have p01 := (hfr _ _ _ _ _ _ _ _ hwa).1
   have p2' := (lit_says_spec hls hov).1
@@ -448,8 +483,13 @@ theorem i64cmp_core {ar ar1 ar2 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       cases e : ar1.overflow
       · rfl
       · have := o12 e; rw [ov2] at this; cases this
-    have ra := WX ar a work wa ar1 work1 hwa hwa_ne (h12.trans p2') ov1 _ hva
-    have rb := WX ar1 b work1 wb ar2 work2 hwb hwb_ne p2' ov2 _ hvb
+    obtain ⟨-, c', hlitn, -⟩ := lit_says_spec hls hov
+    have hlitw : (wArena ar')[lit.val]? = some (.SetCC c' wa wb) := by
+      rw [wArena_get, hlitn]; rfl
+    have la : LiveSub E ar' wa := LiveSub.kid hll hlitw rfl (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])
+    have lb : LiveSub E ar' wb := LiveSub.kid hll hlitw rfl (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])
+    have ra := WX ar a work wa ar1 work1 hwa hwa_ne (h12.trans p2') ov1 la _ hva
+    have rb := WX ar1 b work1 wb ar2 work2 hwb hwb_ne p2' ov2 lb _ hvb
     simp only [BeamcProofs.SsaSym.valLane, LaneRepr, BeamcProofs.Spec.FullVal.i64.injEq] at ra rb
     have hvv := hsem _ _ holds ra rb hcmp
     subst hvv
@@ -502,7 +542,7 @@ theorem evalOp_ltI64 (names : List String) (va vb v : BeamcProofs.Spec.FullVal)
 states. -/
 theorem rule_sound_W_I64_CMP (hfr : WexpandFrameThm) (hwx : WexpandSoundThm) :
     RuleSound certcheck_word.W_I64_CMP := by
-  intro ar ps pre cond lit holds pol ep work ar' work' f V E ρ h hov hp hep vs _ hlits hlit hsome
+  intro ar ps pre cond lit holds pol ep work ar' work' f V E ρ h hov hp hep vs _ hlits hlit hsome hll _ _
   unfold certcheck_mach.path_check.word_rule at h
   peel_bind h as n with hn
   have hget := BeamcProofs.CertCheck.ArenaOk.get_ok hn
@@ -553,11 +593,11 @@ theorem rule_sound_W_I64_CMP (hfr : WexpandFrameThm) (hwx : WexpandSoundThm) :
       · exact i64cmp_core hfr hwx (by omega) hik hci
           (fun va => by rw [ho]; cases va <;> rfl)
           (fun va vb v e => evalOp_eqI64 V.names va vb v (ho ▸ e))
-          hget hwa hwa_ne hwb' h12 o12 hls hov hp hep vs hlits hlit hsome
+          hget hwa hwa_ne hwb' h12 o12 hls hov hp hep vs hlits hlit hsome hll
       · exact i64cmp_core hfr hwx (by omega) hik hci
           (fun va => by rw [ho]; cases va <;> rfl)
           (fun va vb v e => evalOp_ltI64 V.names va vb v (ho ▸ e))
-          hget hwa hwa_ne hwb' h12 o12 hls hov hp hep vs hlits hlit hsome
+          hget hwa hwa_ne hwb' h12 o12 hls hov hp hep vs hlits hlit hsome hll
     -- the two copies of the rule body (`b` present / absent)
     by_cases hbn : (b != ssa_sym.sym.NONE) = true
     · rw [if_pos hbn] at h
