@@ -25,6 +25,7 @@ functions sit in the Lean program `P` (`MfIn`, PhysReg roots read through the ta
 theorem compileSpec_fits {mode : Std.U64} {raw : List (Slice Std.U8)} {target : Target}
     {witness : witness.ProgramWitness} {extra : Slice ssa.FuncId} {st : BeamcProofs.Top.Stages}
     (spec : CompileSpec mode raw target witness extra st) (hc : certified mode = true)
+    (linear : BeamcProofs.Top.cutSwitch mode = false)
     {P : Prog} (hin : ∀ g (hg : g < st.mach.functions.val.length),
       MfIn (archOfTarget target).csrs P g st.mach.functions.val[g]) :
     ∀ g (hg : g < st.mach.functions.val.length), ∃ (lf : BeamcCore.Mach.lower_rt.LowFunction)
@@ -32,7 +33,7 @@ theorem compileSpec_fits {mode : Std.U64} {raw : List (Slice Std.U8)} {target : 
       x.mf = st.mach.functions.val[g] ∧ Fits (absFx x (archOfTarget target)) P g ∧
       checkFunc (absFx x (archOfTarget target)) st.low.atom_table.val
         (st.low.functions.val.map (·.ssa)) = true := by
-  obtain ⟨mc, -, strict⟩ := spec.strictChecked hc
+  obtain ⟨mc, -, strict⟩ := spec.strictChecked hc linear
   exact program_fits_of_check strict hin
 
 end BeamcProofs.Sim.F0.CertBridge
