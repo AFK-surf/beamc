@@ -2620,8 +2620,13 @@ mod path_check {
         let code = check_mach_listed(ar, f, segs, cert, abi);
         if code != VALID {
             code
-        } else {
+        } else if arena_facts_ok(ar) {
+            // The arena facts the verdict relies on (LV, StartOb `faEnd`): kids below their
+            // node, distinct `Fresh` keys, `len <= MAX_NODES`, on the final arena, once (not in
+            // `check_mach_listed`, which a producer calls per candidate on one growing arena).
             tgt_cover(segs, cert)
+        } else {
+            REJECT_SIZE
         }
     }
 
@@ -2689,11 +2694,6 @@ mod path_check {
         // An overflowed arena interns every new node as node 0, so node equality (and every
         // walk above, accept or reject) means nothing: fail closed, as `certcheck::check` does.
         if ar.overflow {
-            code = REJECT_SIZE;
-        }
-        // The arena facts the result relies on (LV, StartOb `faEnd`): kids below their node,
-        // distinct `Fresh` keys, `len <= MAX_NODES`. Fail-closed, as for an overflowed arena.
-        if !arena_facts_ok(ar) {
             code = REJECT_SIZE;
         }
         code
