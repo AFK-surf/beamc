@@ -893,20 +893,40 @@ theorem tuple_mod4 {w : BitVec 64} {es : List FullVal} {h : HeapView} (r : FullR
 
 theorem tagged_nontuple {a t : Nat} {v : FullVal} {b : Bool}
     (h : TypeTest.check (.taggedTuple a t) [v] = some b) (hv : ∀ fs, v ≠ .tuple fs) : b = false := by
-  unfold TypeTest.check at h
-  split at h
-  · simp at h
-  · cases v <;> simp_all
-  · simp at h
+  cases v with
+  | tuple fs => exact absurd rfl (hv fs)
+  | _ =>
+    simp [TypeTest.check] at h
+    first | exact h.symm | exact h.2.symm | (cases b <;> simp_all)
 
-theorem tagged_tuple {a t : Nat} {es : List FullVal} {b : Bool}
-    (h : TypeTest.check (.taggedTuple a t) [.tuple es] = some b) :
-    b = (es.length == a && match es with | .atom first :: _ => first == t | _ => false) := by
-  unfold TypeTest.check at h
-  simp at h
-  split at h
-  · simp at h
-  · simp only [Option.some.injEq] at h; exact h.symm
+theorem tagged_len_ne {a t : Nat} {es : List FullVal} {b : Bool} (hne : es.length ≠ a)
+    (h : TypeTest.check (.taggedTuple a t) [.tuple es] = some b) : b = false := by
+  simp [TypeTest.check, hne] at h
+  first | exact h.symm | exact h.2.symm | (cases b <;> simp_all)
+
+theorem tagged_head_ne {a t : Nat} {es : List FullVal} {b : Bool}
+    (hne : ∀ id rest, es = .atom id :: rest → id ≠ t)
+    (h : TypeTest.check (.taggedTuple a t) [.tuple es] = some b) : b = false := by
+  cases es with
+  | nil =>
+    simp [TypeTest.check] at h
+    first | exact h.symm | exact h.2.symm | (cases b <;> simp_all)
+  | cons e rest =>
+    cases e with
+    | atom id =>
+      have := hne id rest rfl
+      simp [TypeTest.check, this] at h
+      first | exact h.symm | exact h.2.symm | (cases b <;> simp_all)
+    | _ =>
+      simp [TypeTest.check] at h
+      first | exact h.symm | exact h.2.symm | (cases b <;> simp_all)
+
+theorem tagged_true {a t : Nat} {rest : List FullVal} {b : Bool}
+    (hl : rest.length + 1 = a)
+    (h : TypeTest.check (.taggedTuple a t) [.tuple (.atom t :: rest)] = some b) : b = true := by
+  subst hl
+  simp [TypeTest.check] at h
+  first | exact h.symm | exact h.2.symm | (cases b <;> simp_all)
 
 end HdrValue
 

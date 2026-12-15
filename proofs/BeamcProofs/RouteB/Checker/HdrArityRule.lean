@@ -372,23 +372,18 @@ theorem rule_sound_W_HDR_ARITY (hprem : Wexpand.WexpandPremises) (hvl : VlkLive)
           · by_cases htup : ∃ es, va = .tuple es
             · obtain ⟨es, rfl⟩ := htup
               obtain ⟨hx, -, -, -, -, hlen, -⟩ := Wexpand.tuple_header_load hp hview hep hl ra
-              rw [Wexpand.tagged_tuple hchk]
-              have : es.length ≠ A := fun e => hne (by rw [hx, e])
-              simp [this]
+              exact Wexpand.tagged_len_ne (fun e => hne (by rw [hx, e])) hchk
             · exact Wexpand.tagged_nontuple hchk (fun fs e => htup ⟨fs, e⟩)
           · by_cases htup : ∃ es, va = .tuple es
             · obtain ⟨es, rfl⟩ := htup
-              rw [Wexpand.tagged_tuple hchk]
               by_cases hlenA : es.length = A
               · obtain ⟨e0, rest, w0, rfl, hx, r0⟩ := fieldw _ rfl (by omega) x hl
-                cases e0 with
-                | atom id =>
-                  have hid : id ≠ At := fun e => by
-                    subst e
-                    exact hne (by rw [hx, atom_w w0 _ r0])
-                  simp [hid]
-                | _ => simp
-              · simp [hlenA]
+                refine Wexpand.tagged_head_ne (fun id rest' e => ?_) hchk
+                simp only [List.cons.injEq] at e
+                obtain ⟨rfl, -⟩ := e
+                intro e; subst e
+                exact hne (by rw [hx, atom_w w0 _ r0])
+              · exact Wexpand.tagged_len_ne hlenA hchk
             · exact Wexpand.tagged_nontuple hchk (fun fs e => htup ⟨fs, e⟩)
         · obtain ⟨hbox, ⟨x', hl', hx'⟩, ⟨x, hl, hx⟩⟩ := ht11 rfl
           obtain ⟨st, arr, harr, hs, hk⟩ := Wexpand.word_mod4_of ra hbox
@@ -407,8 +402,7 @@ theorem rule_sound_W_HDR_ARITY (hprem : Wexpand.WexpandPremises) (hvl : VlkLive)
           rw [hxf, Wexpand.ofNat64_inj w0.toNat_lt (by omega)] at hx
           have := atom_of w0 e0 r0 hx
           subst this
-          rw [Wexpand.tagged_tuple hchk]
-          simp [hlenA]
+          exact Wexpand.tagged_true (by simp at hlenA; omega) hchk
       exact fin bb rfl hbb
   | Fails op a b =>
     simp only at h
