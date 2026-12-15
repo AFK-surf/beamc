@@ -70,7 +70,7 @@ def X86RtReturn (mabi : Abi) (prog : Prog) (runtime : Runtime W) (tbl : AbiTable
   ∃ tr s', RowSat Arch.x86 mabi prog runtime tbl.signals (tbl.row c) ms1 tr s' ∧
     eraseRuntimeEvents out = eraseRuntimeEvents tr ∧ v.world = s'.proc.world ∧
     match (tbl.row c).resumes with
-    | .next => v.cpu.pc = opAddrOf prog s'.func s'.m.pc ∧ RegsRelX86 s'.m v.cpu
+    | .next | .poll => v.cpu.pc = opAddrOf prog s'.func s'.m.pc ∧ RegsRelX86 s'.m v.cpu
     | .restart => X86RtRestartAt mabi prog s' v.cpu
 
 /-- The registers a runtime call's step sets before its `call` (plain encoding, E4): `r10` (the
@@ -183,6 +183,31 @@ theorem rtSite_plan {sym : Callee → String} {scratch : Callee → List Nat}
         · obtain ⟨-, hent0, hal⟩ := facts
           refine ⟨henv, fun h => ?_, by show (s'.m.regs 4).toNat % 8 = 0; rw [sp']; exact hal⟩
           rw [hfunc, hpc', depth] at h
+          rw [hent]; exact hent0 h
+      | poll =>
+        rw [hR] at hres hret
+        obtain ⟨hpcOr, hfunc, hframes, hent, hsp, -⟩ := hres
+        obtain ⟨hpc, regs'⟩ := hret
+        have sp' : s'.m.regs 4 = ms.m.regs 4 := hsp
+        have hdep : dep s'.func s'.m.pc = dep ms.func ms.m.pc := by
+          rcases hpcOr with e | e
+          · rw [hfunc, e, depth]
+          · rw [hfunc, e]
+        refine ⟨rfl, Or.inl ⟨hout, pending', ⟨⟨hpc, regs'⟩, ctx', ?_, ?_, hsep.1 rel.sep⟩, ?_, ?_,
+          allStart _ _, hvw⟩⟩
+        · show s'.stackLo.toNat ≤ (s'.m.regs 4).toNat
+          rw [sp', hlo]; exact rel.stackLo
+        · show (s'.m.regs 4).toNat ≤ s'.stackTop.toNat
+          rw [sp', htop]; exact rel.stackTop
+        · obtain ⟨b, lo, hi, ch, room, hsp0⟩ := top
+          refine ⟨b, by rw [hlo]; exact lo, by rw [htop]; exact hi, by rw [htop, hframes]; exact ch,
+            fun h => ?_, ?_⟩
+          · rw [hdep] at h
+            rw [hlo, hfunc, hframes]; exact room h
+          · rw [sp', hdep, hfunc, hframes]; exact hsp0
+        · obtain ⟨-, hent0, hal⟩ := facts
+          refine ⟨henv, fun h => ?_, by show (s'.m.regs 4).toNat % 8 = 0; rw [sp']; exact hal⟩
+          rw [hdep] at h
           rw [hent]; exact hent0 h
       | restart =>
         rw [hR] at hret
