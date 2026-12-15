@@ -18,6 +18,7 @@ open BeamcProofs.SsaSym.W
 open BeamcProofs.CertCheck.Coh
 open BeamcProofs.CertCheck.Walk
 open BeamcProofs.RouteB.Checker.MachInv
+open BeamcProofs.Spec FullMachine
 
 /-- **`CohAtE` across arena growth with the state fixed**, the value nodes' meanings and the CSR
 words kept. -/
@@ -173,5 +174,33 @@ theorem paired_results_grow {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
   change (ite _ _ _) = _ at h
   rw [ite_eq_iff] at h
   rcases h with ⟨-, h⟩ | ⟨-, h⟩ <;> (ok_inj h; obtain ⟨-, rfl⟩ := h; exact g)
+
+variable {World : Type}
+
+/-- **`StartOb`, target side**: at index `0` of an accepted path of cut `c`, the contract's
+valuation, carried across `paired_results`, is coherent with the walk's start state, with the
+entry CSRs. -/
+theorem inv0_tgt {X : CutCtx World} {entryCsr : Nat → BitVec 64} {c : Nat} {σs : State World}
+    {σt : BeamcProofs.Sim.MachEv.State World} (hC : CutContract X entryCsr c σs σt)
+    {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
+    {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
+    {lits : certcheck_word.Lits} (hci : ci.val = c) (ht : TgtAt X pi ci ar0 w0 0 y psT lits)
+    (fa : Facts y.1) :
+    ∃ (Ew : WEnv) (ρ : Nat → BitVec 64) (φ : Nat → FlagState),
+      CohAtE (Reads.ofState σt.m) lits (y.1, y.2.1) Ew ρ φ ∧
+      Ew.csr = (fun r => some (entryCsr r)) := by
+  unfold TgtAt at ht
+  obtain ⟨_, _, _, w1, ar3, st, env, rd, ar4, br, bf, hsr, hpr, _, hw⟩ := ht
+  obtain ⟨rfl, -⟩ := WalkRun.zero hw rfl
+  have g := paired_results_grow hpr
+  have fa3 : Facts ar3 :=
+    facts_back' (a := (ar3, st)) (b := (ar4, st)) ⟨g.1, g.2⟩ fa
+  obtain ⟨-, -, -, -, -, -, -, hstart⟩ := hC
+  subst hci
+  obtain ⟨Es, Ew, ρ, φ, hco, -, -, -, -, -, hcsr⟩ := hstart ar0 w0 w1 ar3 st env rd lits hsr fa3
+  obtain ⟨E', ρ', φ', hco', -, hcsr'⟩ := cohAtE_grow _ hco ⟨g.1, g.2⟩ fa
+  refine ⟨E', ρ', φ', hco', ?_⟩
+  funext r
+  exact hcsr' r (entryCsr r) (by rw [hcsr])
 
 end BeamcProofs.CertCheck.CutWalk
