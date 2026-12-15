@@ -286,7 +286,9 @@ theorem rule_sound_W_HDR_ARITY (hprem : Wexpand.WexpandPremises) (hvl : VlkLive)
         have := congrArg BitVec.toNat h63
         simp only [BitVec.toNat_and, BitVec.toNat_ofNat] at this
         have h64 : (2 : Nat) ^ 64 = 18446744073709551616 := by norm_num
-        rw [h64] at this harr
+        have h58 : (2 : Nat) ^ 58 = 288230376151711744 := by norm_num
+        rw [h64] at this
+        rw [h58] at harr
         rw [Nat.mod_eq_of_lt (by omega : arr * 64 + st < 18446744073709551616),
           Nat.mod_eq_of_lt (by norm_num : (63 : Nat) < 18446744073709551616),
           Nat.mod_eq_of_lt (by norm_num : (0 : Nat) < 18446744073709551616),
