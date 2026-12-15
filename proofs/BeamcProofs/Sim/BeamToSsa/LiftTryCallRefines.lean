@@ -51,7 +51,9 @@ private theorem selected_singleton {α : Type} {expected selected : α} {skipped
     simp only [List.cons_append, List.length_cons, List.length_nil, List.length_append] at lengths
     omega
 
-private theorem lifted_catches (value : FullVal) (extra : Nat) :
+/-- At the lifted stage the landing is a full `StatesAgree`, `LandingOrigin` included, from the
+production saved unwind. -/
+theorem lifted_catches (value : FullVal) (extra : Nat) :
     PairedReachable (sourceStep runtime raw) (LiftSsaExt.step runtime Stage.lifted.code)
       (sourceState value extra 0) (ssaPrefix .lifted value extra 0)
       (beamCaught value extra) (ssaCaught .lifted value extra) ∧
@@ -81,17 +83,18 @@ theorem caught_restores_y (stage : Stage) (value : FullVal) (extra : Nat) :
     PairedReachable (sourceStep runtime raw) (LiftSsaExt.step runtime stage.code)
       (sourceState value extra 0) (ssaPrefix stage value extra 0)
       (beamCaught value extra) (ssaCaught stage value extra) ∧
-    LiftMixed.StatesAgree stage.core stage.code (beamCaught value extra) (ssaCaught stage value extra) ∧
+    LiftMixed.PendingCaught (beamCaught value extra).frame (ssaCaught stage value extra).frame ∧
     (beamCaught value extra).frame.regs 1024 = some value ∧
     (ssaCaught stage value extra).frame.regs stage.savedSlot = some value := by
   cases stage
-  · exact lifted_catches value extra
+  · obtain ⟨reached, _, sourceRegs, targetRegs⟩ := lifted_catches value extra
+    exact ⟨reached, ⟨sourceHandler, Stage.lifted.callEdge.handler, badarith, rfl, rfl, rfl, .inl rfl, rfl, rfl⟩,
+      sourceRegs, targetRegs⟩
   all_goals
     refine ⟨(reached_fault _ value extra).extend
       (.next (source_steps value extra 7 (by decide)) (.refl _))
       (.next (target_unwinds _ value extra) (.refl _)) rfl, ?_, rfl, rfl⟩
-    exact ⟨.inr (.inl ⟨sourceHandler, (Stage.callEdge _).handler, badarith, rfl, rfl, rfl, .inl rfl, rfl, rfl⟩),
-      .nil, rfl⟩
+    exact ⟨sourceHandler, (Stage.callEdge _).handler, badarith, rfl, rfl, rfl, .inl rfl, rfl, rfl⟩
 
 private theorem source_after_catch (value : FullVal) (extra : Nat) :
     Steps (sourceStep runtime raw) (beamCaught value extra) [] (sourceState value extra 12) :=

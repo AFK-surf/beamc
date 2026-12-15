@@ -956,6 +956,11 @@ structure DirectCallCursor (source : LiftGuard.SourceProgram) (program : LiftSsa
   landing : ∀ handler outer dsts id args edge target, s.frame.handlers = handler :: outer →
     site.row.instrs.val[site.offset]? = some (.CallDirect dsts id args (some edge)) →
     LiftSsaExt.exceptionTarget site.fn site.base edge = some target → handler.kind = target.kind
+  /-- Where an exception caught by the caller's handler lands (`LandingOrigin`). -/
+  origin : ∀ handler outer dsts id args edge target, s.frame.handlers = handler :: outer →
+    site.row.instrs.val[site.offset]? = some (.CallDirect dsts id args (some edge)) →
+    LiftSsaExt.exceptionTarget site.fn site.base edge = some target →
+    EdgeLands core program s.frame t.frame handler outer target
 
 /-- Paired direct-call rows with equal arguments, and the suspended callers
 related for every value the callee may return. -/
@@ -1041,7 +1046,11 @@ theorem DirectCallCursor.placed {runtime : Runtime World}
     change body = _ at annotated
     rw [annotated] at fetched
     refine ⟨call, run.callee, callee, run.labelAt, linked, clear, ⟨dst, rfl⟩,
-      ⟨_, _, sourceAt, ?_, sourceRead, reads.trans sourceRead⟩, dst, rfl, rfl, rfl, ?_, .unprotected noHandler clear rfl rfl⟩
+      ⟨_, _, sourceAt, ?_, sourceRead, reads.trans sourceRead⟩, dst, rfl, rfl, rfl, ?_, .unprotected noHandler clear rfl rfl,
+      fun _ _ _ _ held _ => by
+        have held : s.frame.handlers = _ := held
+        rw [noHandler] at held
+        cases held⟩
     · simpa [call, DirectContinuationCall.targetBlock, run.result, dst] using fetched
     · intro value
       rw [LiftSsaExt.Program.returnCaller_clear program (call.saved t) clear]
@@ -1063,7 +1072,13 @@ theorem DirectCallCursor.placed {runtime : Runtime World}
     refine ⟨call, run.callee, callee, run.labelAt, linked, clear, ⟨dst, rfl⟩,
       ⟨_, _, sourceAt, fetched, sourceRead, reads.trans sourceRead⟩, dst, rfl, rfl, rfl, ?_,
       .guarded handler target.handler outer handlers rfl
-        (cursor.landing _ _ _ _ _ _ _ handlers installedAt found) rfl rfl⟩
+        (cursor.landing _ _ _ _ _ _ _ handlers installedAt found) rfl rfl,
+      fun beam ssa outer' exc sourceHandlers targetHandlers => by
+        have sourceHandlers : s.frame.handlers = beam :: outer' := sourceHandlers
+        rw [handlers] at sourceHandlers
+        obtain ⟨rfl, rfl⟩ := List.cons.inj sourceHandlers
+        obtain rfl : target.handler = ssa := (List.cons.inj (show [target.handler] = [ssa] from targetHandlers)).1
+        exact cursor.origin _ _ _ _ _ _ _ handlers installedAt found exc⟩
     intro value
     change FrameSite core _ { (program.returnCaller (LiftSsaExt.protectedContinuation t target 0 (some [dst]))).frame with
       regs := (program.returnCaller (LiftSsaExt.protectedContinuation t target 0 (some [dst]))).frame.regs.write dst value }
@@ -1075,7 +1090,7 @@ theorem PlacedDirectCall.ordinary {source : LiftGuard.SourceProgram} {program : 
     {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World} {call : DirectContinuationCall}
     (placed : PlacedDirectCall core source program s t call) (noHandler : s.frame.handlers = []) :
     call.handler = none := by
-  obtain ⟨_, _, _, _, _, protection⟩ := placed.saved
+  obtain ⟨_, _, _, _, _, protection, _⟩ := placed.saved
   cases installed : call.handler with
   | none => rfl
   | some edge =>
@@ -1112,6 +1127,6 @@ theorem PlacedDirectCall.guarded {runtime : Runtime World} {source : LiftGuard.S
       (s, t) (s', t') (.calling call) := by
   obtain ⟨args, operands, sourceAt, targetAt, sourceRead, targetRead⟩ := placed.rows
   exact .of_direct_call sourceAt targetAt sourceRead targetRead (fun _ => placed.clear)
-    (fun ⟨_, _, _, _, _, protection⟩ => protection) (.emitted placed.saved) sourceRun targetRun
+    (fun ⟨_, _, _, _, _, protection, _⟩ => protection) (.emitted placed.saved) sourceRun targetRun
 
 end BeamcProofs.Sim.BeamToSsa.LiftReachableFrames
