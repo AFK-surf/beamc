@@ -477,7 +477,7 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
             · rename_i hb2t
               subst hb2t
               obtain ⟨i2, hi2, hsh⟩ := (bind_eq_ok _ _ _).mp hsh
-              (try simp only [lift] at hi2); ok_inj hi2
+              (try simp only [lift] at hi2); (try ok_inj hi2)
               ok_inj hsh
               try simp only [decide_eq_true_eq] at hsh
               refine ⟨hh, 2#u8, hx2, rfl, hb2, ?_⟩
@@ -613,7 +613,7 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
           · rename_i hb1t
             refine ⟨hb1t, ?_⟩
             obtain ⟨i2, hi2, hfield⟩ := (bind_eq_ok _ _ _).mp hfield
-            (try simp only [lift] at hi2); ok_inj hi2
+            (try simp only [lift] at hi2); (try ok_inj hi2)
             obtain ⟨i3, hi3, hfield⟩ := (bind_eq_ok _ _ _).mp hfield
             ok_inj hfield
             try simp only [decide_eq_true_eq] at hfield
@@ -664,7 +664,7 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
           obtain ⟨hb1t, hkv⟩ := hfv hft
           subst hb1t
           obtain ⟨la, -⟩ := word_at_sound (E := E) hp (g4'.trans hg) (by decide) hb1
-          rw [m6] at la
+          replace la : LoadAt T ρ ep x w 6#64 := la
           refine ⟨g4', x, la, ?_⟩
           rw [← hkv]; exact hiff
         have pheader : ∀ (arA : Arena) (hv : Bool), Grows ar4 arA → header = true →
@@ -676,7 +676,7 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
           obtain ⟨hb2t, hkv⟩ := hhv hht
           subst hb2t
           obtain ⟨la, -⟩ := word_at_sound (E := E) hp (g4'.trans hg) (by decide) hb2
-          rw [m2] at la
+          replace la : LoadAt T ρ ep _ w (-2#64) := la
           refine ⟨g4', x, la, ?_⟩
           rw [← hkv]; exact hiff
         have preg : ∀ (arA : Arena), certcheck_mach.path_check.pre_header_is ar4 pre w hdr ep = ok (true, arA) →
@@ -694,7 +694,7 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
           obtain ⟨kk, x', himm, hwa, hse⟩ := pre_header_is_sound hpre
           obtain ⟨-, hkkv⟩ := imm_val hp hovT himm
           obtain ⟨la, -⟩ := word_at_sound (E := E) hp gAT (by decide) hwa
-          rw [m2] at la
+          replace la : LoadAt T ρ ep _ w (-2#64) := la
           refine ⟨x', la, ?_⟩
           rw [(says_eq_sound (E := E) hp gAT hl hse).1, hkkv gAT, hdrv]
         -- the paths
@@ -710,6 +710,7 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
           cases holds
           · rw [if_neg Bool.false_ne_true] at h
             obtain ⟨⟨b3, ar5⟩, hb3, h⟩ := (bind_eq_ok _ _ _).mp h
+            change (if _ then _ else _) = _ at h
             by_cases hb3t : b3 = true
             · subst hb3t
               rw [if_pos rfl] at h
@@ -729,6 +730,7 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
                 by_cases hht : header = true
                 · rw [if_pos hht] at h
                   obtain ⟨⟨b4, ar6⟩, hb4, h⟩ := (bind_eq_ok _ _ _).mp h
+                  change (if _ then _ else _) = _ at h
                   by_cases hb4t : b4 = true
                   · subst hb4t
                     rw [if_pos rfl] at h
@@ -742,6 +744,7 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
                     have g56 : Grows ar5 ar6 := lit_says_grows hb4
                     rw [if_pos hbpt] at h
                     obtain ⟨⟨b5, ar7⟩, hb5, h⟩ := (bind_eq_ok _ _ _).mp h
+                    change (if _ then _ else _) = _ at h
                     by_cases hb5t : b5 = true
                     · subst hb5t
                       rw [if_pos rfl] at h
@@ -758,6 +761,7 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
                 · rw [if_neg hht] at h
                   rw [if_pos hbpt] at h
                   obtain ⟨⟨b4, ar6⟩, hb4, h⟩ := (bind_eq_ok _ _ _).mp h
+                  change (if _ then _ else _) = _ at h
                   by_cases hb4t : b4 = true
                   · subst hb4t
                     rw [if_pos rfl] at h
@@ -775,6 +779,7 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
             by_cases hbpt : bp = true
             · rw [if_pos hbpt] at h
               obtain ⟨⟨b3, ar5⟩, hb3, h⟩ := (bind_eq_ok _ _ _).mp h
+              change (if _ then _ else _) = _ at h
               by_cases hb3t : b3 = true
               · subst hb3t
                 rw [if_pos rfl] at h
