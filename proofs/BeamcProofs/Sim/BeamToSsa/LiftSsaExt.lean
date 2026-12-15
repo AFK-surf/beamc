@@ -2322,4 +2322,62 @@ theorem comparison_steps (runtime : Runtime World) (beam : FullBeam.Program)
       RegFile.writeMany, TracedStep.prepend, jump, Nat.not_le.mpr sourceForward,
       State.advance, State.withRegs, State.atPc]
 
+
+/-- **A float primitive row (M1 floats).** `fconv` and the float arithmetic lower to their reference
+primitive: with no edge the ordinary primitive row, with an edge to a handler landing the caught
+primitive row. -/
+theorem float_prim_instr {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
+    {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {dsts args : alloc.vec.Vec ssa.ValId}
+    {op : ssa.PrimOp} {fail : Option ssa.BlockId} {body : Block}
+    (float : (∃ k, op = .FloatArith k) ∨ op = .FloatFromTerm)
+    (lowered : instr names f base entry (.Prim dsts op args fail) link = some body) :
+    ∃ top, prim names op = some top ∧
+      (fail = none → PrimitiveBlock top (args.val.map (CoreToFullSsa.operand entry))
+        (dsts.val.map (CoreToFullSsa.slot entry)) none body) ∧
+      (∀ edge handler, fail = some edge → exceptionTarget f base edge = some handler →
+        body = .caughtPrimitive top (args.val.map (CoreToFullSsa.operand entry))
+          (dsts.val.map (CoreToFullSsa.slot entry)) handler) := by
+  have go : ∀ top, prim names op = some top →
+      (∀ a, CoreToFullSsa.Internal.continuation f base fail = some a →
+        instr names f base entry (.Prim dsts op args fail) link =
+          some (primitiveBlock f base top (args.val.map (CoreToFullSsa.operand entry))
+            (dsts.val.map (CoreToFullSsa.slot entry)) fail a)) →
+      ∃ top, prim names op = some top ∧
+        (fail = none → PrimitiveBlock top (args.val.map (CoreToFullSsa.operand entry))
+          (dsts.val.map (CoreToFullSsa.slot entry)) none body) ∧
+        (∀ edge handler, fail = some edge → exceptionTarget f base edge = some handler →
+          body = .caughtPrimitive top (args.val.map (CoreToFullSsa.operand entry))
+            (dsts.val.map (CoreToFullSsa.slot entry)) handler) := by
+    intro top named shape
+    refine ⟨top, named, ?_, ?_⟩
+    · intro hf
+      subst hf
+      rw [shape none (continuation_none f base)] at lowered
+      obtain rfl := Option.some.inj lowered
+      cases top <;> simp only [primitiveBlock, Option.bind_none] <;> constructor
+    · intro edge handler hf caught
+      subst hf
+      cases hc : CoreToFullSsa.Internal.continuation f base (some edge) with
+      | none =>
+        exfalso
+        rcases float with ⟨k, rfl⟩ | rfl
+        · cases k <;> simp [instr, callEdge, CoreToFullSsa.instr, CoreToFullSsa.prim, primitiveWithOperands,
+            prim, hc] at lowered
+        · simp [instr, callEdge, CoreToFullSsa.instr, CoreToFullSsa.prim, hc] at lowered
+      | some a =>
+        rw [shape _ hc] at lowered
+        obtain rfl := Option.some.inj lowered
+        simp [primitiveBlock, caught]
+  rcases float with ⟨k, rfl⟩ | rfl
+  · cases k
+    case Sqrt =>
+      exfalso
+      cases fail <;> simp [instr, callEdge, CoreToFullSsa.instr, CoreToFullSsa.prim, primitiveWithOperands,
+        prim] at lowered
+    all_goals
+      refine go _ rfl fun a hc => ?_
+      simp [instr, callEdge, CoreToFullSsa.instr, CoreToFullSsa.prim, primitiveWithOperands, prim, hc]
+  · refine go _ rfl fun a hc => ?_
+    cases fail <;> simp [instr, callEdge, CoreToFullSsa.instr, CoreToFullSsa.prim, prim, hc, rawFailure]
+
 end BeamcProofs.Sim.BeamToSsa.LiftSsaExt

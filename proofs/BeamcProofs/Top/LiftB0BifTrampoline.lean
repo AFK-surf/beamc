@@ -531,7 +531,7 @@ theorem bif_trampoline_site (argsRead : EdgeArgsRead)
     have bound : FullSsa.bindResults readyT.frame.regs [CoreToFullSsa.slot site.entry.params.val d] [value] =
         some (readyT.frame.regs.write (CoreToFullSsa.slot site.entry.params.val d) value) := by
       simp [FullSsa.bindResults]
-    exact .fallibleValues fetched srcsRead sourceEval rfl setup readyAt (.reference _ _ _ _) targetRead
+    exact .fallibleValues fetched srcsRead sourceEval rfl setup readyAt (.inl ⟨_, .reference _ _ _ _⟩) targetRead
       targetEval rfl processesAgree bound resume
   | raised exc =>
     have sourceEval : Prim.eval runtime s.currentModule s.process (.callBif mg.val fg.val) values =
