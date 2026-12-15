@@ -938,6 +938,22 @@ fn stub_scan_op(p: &Prod, mf: &PhysMachFunction, frame: i64, sc: &mut StubScan) 
 /// argument moves (`MovRR` / `MovRI` into argument registers), one runtime yield / GC / stack
 /// growth, restores (`Load r, [sp + off]`) that undo the saves exactly (the same register and
 /// slot pairs), and `Jmp back`. Anything else in it: not a stub.
+/// Is `[sp + off]` a stack-slot root of safepoint `sp` (`StackSlot off`)? An index out of range
+/// has no roots.
+fn slot_rooted(mf: &PhysMachFunction, sp: u32, off: i32) -> bool {
+    if sp as usize >= mf.safepoints.len() {
+        return false;
+    }
+    let rs = &mf.safepoints[sp as usize].roots;
+    let mut found = false;
+    let mut i = 0;
+    while i < rs.len() && !found {
+        found = rs[i].loc_kind == GcLocKind::StackSlot && rs[i].reg_or_slot as i32 == off;
+        i += 1;
+    }
+    found
+}
+
 fn stub_at(p: &Prod, mf: &PhysMachFunction, l: u32) -> Option<Stub> {
     let at = if (l as usize) < p.label_pos.len() { p.label_pos[l as usize] } else { NOPOS };
     if at == NOPOS {
@@ -990,6 +1006,12 @@ fn stub_at(p: &Prod, mf: &PhysMachFunction, l: u32) -> Option<Stub> {
                 hit = true;
             }
             t += 1;
+        }
+        // A collecting stub's save slot must be a root of its safepoint (`StackSlot off`): a slot
+        // the runtime does not relocate would restore a stale pointer into a register the `Gc`
+        // step names as a root. Stack growth (`sp == NONE`) does not collect.
+        if hit && sp != NONE && !slot_rooted(mf, sp, saves[s].1) {
+            hit = false;
         }
         if hit {
             regs.push(saves[s].0);
@@ -1791,7 +1813,7 @@ mod tests {
         use crate::abi::{GcRootKind, StackMapRoot};
         let csr = MachSafepoint {
             line: 0,
-            roots: alloc::vec![StackMapRoot { loc_kind: GcLocKind::PhysReg, root_kind: GcRootKind::TaggedTerm, reg_or_slot: 1 }],
+            roots: alloc::vec![StackMapRoot { loc_kind: GcLocKind::PhysReg, root_kind: GcRootKind::TaggedTerm, reg_or_slot: 1 }, StackMapRoot { loc_kind: GcLocKind::StackSlot, root_kind: GcRootKind::TaggedTerm, reg_or_slot: 0 }],
         };
         let stub = |load_reg: u8| {
             alloc::vec![
@@ -1858,6 +1880,26 @@ mod tests {
         assert!(!check_segment(&ar, &out.segs[0]));
     }
 
+    /// A collecting stub whose save slot is not a stack-slot root of its safepoint is not the
+    /// stub pattern (the runtime would not relocate the saved pointer).
+    #[test]
+    fn stub_save_slot_must_be_a_root() {
+        let stub = alloc::vec![
+            MachOp::Store { src: 0, base: 4, off: 0 },
+            MachOp::MovRI { dst: 6, imm: 3 },
+            MachOp::CallRt { sym: RtSym::GcAlloc, safepoint: 0 },
+            MachOp::Load { dst: 0, base: 4, off: 0 },
+            MachOp::Jmp { label: 2 },
+        ];
+        let rooted = MachSafepoint { line: 0, roots: alloc::vec![crate::abi::StackMapRoot { loc_kind: GcLocKind::StackSlot, root_kind: crate::abi::GcRootKind::TaggedTerm, reg_or_slot: 0 }] };
+        let out = run(&stub_fn(stub.clone(), rooted)).unwrap();
+        assert!(!kinds(&out.segs[0]).contains(&4));
+        // Not rooted: no one-step `Gc` stub; the stub is walked as an explicit branch instead.
+        let bare = MachSafepoint { line: 0, roots: Vec::new() };
+        let out2 = run(&stub_fn(stub, bare)).unwrap();
+        assert!(kinds(&out2.segs[0]).contains(&4));
+    }
+
     #[test]
     fn stub_with_a_shared_restore_label() {
         // The OTP shape: `Store; MovRR rdi, ctx; MovRI rsi, n; GcAlloc; L28: Load; Jmp back`.
@@ -1870,7 +1912,7 @@ mod tests {
             MachOp::Load { dst: 0, base: 4, off: 0 },
             MachOp::Jmp { label: 2 },
         ];
-        let sp = MachSafepoint { line: 0, roots: Vec::new() };
+        let sp = MachSafepoint { line: 0, roots: alloc::vec![crate::abi::StackMapRoot { loc_kind: GcLocKind::StackSlot, root_kind: crate::abi::GcRootKind::TaggedTerm, reg_or_slot: 0 }] };
         let out = run(&stub_fn(stub, sp)).unwrap();
         assert!(!kinds(&out.segs[0]).contains(&4));
     }
@@ -1904,7 +1946,7 @@ mod tests {
             MachOp::Load { dst: 0, base: 4, off: 0 },
             MachOp::Jmp { label: 2 },
         ];
-        let sp = MachSafepoint { line: 0, roots: Vec::new() };
+        let sp = MachSafepoint { line: 0, roots: alloc::vec![crate::abi::StackMapRoot { loc_kind: GcLocKind::StackSlot, root_kind: crate::abi::GcRootKind::TaggedTerm, reg_or_slot: 0 }] };
         let out = run(&stub_fn(stub, sp)).unwrap();
         assert!(!kinds(&out.segs[0]).contains(&4));
     }
@@ -1946,7 +1988,7 @@ mod tests {
             MachOp::Load { dst: 7, base: 4, off: 0 },
             MachOp::Jmp { label: 2 },
         ];
-        mf(ops, 16, 0, alloc::vec![MachSafepoint { line: 0, roots: Vec::new() }])
+        mf(ops, 16, 0, alloc::vec![MachSafepoint { line: 0, roots: alloc::vec![crate::abi::StackMapRoot { loc_kind: GcLocKind::StackSlot, root_kind: crate::abi::GcRootKind::TaggedTerm, reg_or_slot: 0 }] }])
     }
 
     fn gc_room(out: &SegOut) -> Option<u32> {
