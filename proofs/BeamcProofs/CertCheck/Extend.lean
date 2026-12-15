@@ -42,7 +42,7 @@ variable (A : WArena) (n0 : Nat) (E : WEnv) (ρ : Nat → BitVec 64) (φ : Nat �
 /-- The flag state of node `x` under the words `g`: the old one below `n0`, a compare's or an
 addition's from its operands, else the caller's. -/
 def phiOf (g : Nat → BitVec 64) (x : Nat) : FlagState :=
-  if x < n0 then φ x else
+  if x < n0 ∨ x = wNone then φ x else
   match A[x]? with
   | some (.Sub p q) => (some (g (u p), g (u q)), none)
   | some (.Add p q) => (none, some (.add (g (u p)) (g (u q))))
@@ -112,7 +112,7 @@ def nodeVal (g : Nat → BitVec 64) (i : Nat) : Option WNode → BitVec 64
 /-- The words with fuel: the old valuation below `n0`. -/
 def ext : Nat → Nat → BitVec 64
   | 0, i => ρ i
-  | f + 1, i => if i < n0 then ρ i else nodeVal A n0 E φ fv flv (ext f) i A[i]?
+  | f + 1, i => if i < n0 ∨ i = wNone then ρ i else nodeVal A n0 E φ fv flv (ext f) i A[i]?
 
 /-- **The extended valuation.** -/
 def ρx (i : Nat) : BitVec 64 := ext A n0 E ρ φ fv flv (i + 1) i
@@ -143,40 +143,56 @@ end
 variable {A : WArena} {n0 : Nat} {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState}
   {fv : Nat → BitVec 64} {flv : Nat → FlagState}
 
+/-- A child's word agrees when the words agree below the node and at `NONE`. -/
+theorem kidEq {g g' : Nat → BitVec 64} {i : Nat} {k : U32} (h : ∀ c, c < i → g c = g' c)
+    (hN : g wNone = g' wNone) (hk : KidBelow k i) : g (u k) = g' (u k) := by
+  by_cases e : u k = wNone
+  · rw [e]; exact hN
+  · exact h _ (hk e)
+
 theorem phiOf_congr {g g' : Nat → BitVec 64} {x : Nat} (wf : Arena.WF A)
-    (h : ∀ c, c < x → g c = g' c) : phiOf A n0 φ flv g x = phiOf A n0 φ flv g' x := by
+    (h : ∀ c, c < x → g c = g' c) (hN : g wNone = g' wNone) :
+    phiOf A n0 φ flv g x = phiOf A n0 φ flv g' x := by
   unfold phiOf
   split
   · rfl
   · cases hx : A[x]? with
     | none => rfl
     | some w =>
-      have hw := wf x w hx
-      cases w <;> simp only at hw ⊢ <;> (try rw [h _ hw.1, h _ hw.2])
+      have hw := (wf x w hx).2
+      cases w <;> simp only at hw ⊢ <;> (try rw [kidEq h hN hw.1, kidEq h hN hw.2])
 
 /-- `nodeVal` reads `g` only below the node (children, and an opaque condition's flags node's
 operands). -/
 theorem nodeVal_congr {g g' : Nat → BitVec 64} {i : Nat} (wf : Arena.WF A)
-    (h : ∀ c, c < i → g c = g' c) :
+    (h : ∀ c, c < i → g c = g' c) (hN : g wNone = g' wNone) :
     nodeVal A n0 E φ fv flv g i A[i]? = nodeVal A n0 E φ fv flv g' i A[i]? := by
   cases hi : A[i]? with
   | none => rfl
   | some w =>
-    have hw := wf i w hi
+    have hw := (wf i w hi).2
     cases w <;> simp only [nodeVal] at hw ⊢
     all_goals first
       | rfl
-      | (rw [h _ hw.1, h _ hw.2])
-      | (rw [h _ hw])
+      | (rw [kidEq h hN hw.1, kidEq h hN hw.2])
+      | (rw [kidEq h hN hw])
       | skip
     case Opaque k a b =>
-      have ha := h _ hw.1
-      have hphi := phiOf_congr (n0 := n0) (φ := φ) (flv := flv) wf
-        (fun c hc => h c (lt_trans hc hw.2))
+      have ha := kidEq h hN hw.1
+      have hphi : phiOf A n0 φ flv g (u b) = phiOf A n0 φ flv g' (u b) := by
+        by_cases e : u b = wNone
+        · unfold phiOf; rw [if_pos (.inr e), if_pos (.inr e)]
+        · exact phiOf_congr wf (fun c hc => h c (lt_trans hc (hw.2 e))) hN
       unfold opqVal
       first
         | (rw [ha, hphi])
         | (simp only [ha, hphi])
+
+theorem ext_none : ∀ f, ext A n0 E ρ φ fv flv f wNone = ρ wNone
+  | 0 => rfl
+  | _ + 1 => by simp [ext]
+
+theorem ρx_none : ρx A n0 E ρ φ fv flv wNone = ρ wNone := ext_none _
 
 theorem ext_stable (wf : Arena.WF A) :
     ∀ i f, i < f → ext A n0 E ρ φ fv flv f i = ρx A n0 E ρ φ fv flv i := by
@@ -190,22 +206,44 @@ theorem ext_stable (wf : Arena.WF A) :
     split
     · rfl
     · apply nodeVal_congr wf
-      intro c hc
-      rw [ih c hc f' (by omega), ih c hc i hc]
+      · intro c hc
+        rw [ih c hc f' (by omega), ih c hc i hc]
+      · rw [ext_none, ext_none]
 
 theorem ρx_old {i : Nat} (hi : i < n0) : ρx A n0 E ρ φ fv flv i = ρ i := by
   unfold ρx; simp [ext, hi]
 
-theorem ρx_new (wf : Arena.WF A) {i : Nat} (hi : n0 ≤ i) :
+theorem ρx_new (wf : Arena.WF A) {i : Nat} (hi : n0 ≤ i) (hiN : i ≠ wNone) :
     ρx A n0 E ρ φ fv flv i = nodeVal A n0 E φ fv flv (ρx A n0 E ρ φ fv flv) i A[i]? := by
   conv_lhs => unfold ρx
-  simp only [ext, show ¬ i < n0 by omega, if_false]
+  simp only [ext, show ¬ (i < n0 ∨ i = wNone) by omega, if_false]
   apply nodeVal_congr wf
-  intro c hc
-  exact ext_stable wf c i hc
+  · intro c hc
+    exact ext_stable wf c i hc
+  · rw [ext_none, ρx_none]
+
+/-- A new node is not `NONE` (`Arena.WF`). -/
+theorem ne_none_of (wf : Arena.WF A) {i : Nat} {w : WNode} (h : A[i]? = some w) : i ≠ wNone :=
+  Nat.ne_of_lt (wf i w h).1
 
 theorem φx_old {x : Nat} (hx : x < n0) : φx A n0 E ρ φ fv flv x = φ x := by
   unfold φx phiOf; simp [hx]
+
+theorem φx_none : φx A n0 E ρ φ fv flv wNone = φ wNone := by
+  unfold φx phiOf; simp
+
+/-- An old node's child (or a missing one): its old word. -/
+theorem ρx_kid {c : U32} {i : Nat} (hc : KidBelow c i) (hi : i < n0) :
+    ρx A n0 E ρ φ fv flv (u c) = ρ (u c) := by
+  by_cases e : u c = wNone
+  · rw [e]; exact ρx_none
+  · exact ρx_old (lt_trans (hc e) hi)
+
+theorem φx_kid {c : U32} {i : Nat} (hc : KidBelow c i) (hi : i < n0) :
+    φx A n0 E ρ φ fv flv (u c) = φ (u c) := by
+  by_cases e : u c = wNone
+  · rw [e]; exact φx_none
+  · exact φx_old (lt_trans (hc e) hi)
 
 theorem old_at {old : WArena} (pre : old <+: A) {i : Nat} (hi : i < old.length) :
     A[i]? = old[i]? := by
@@ -223,9 +261,9 @@ theorem extend_pathVal (wf : Arena.WF A) (fu : FreshUnique A) (opq : OpqFree E) 
     rw [← old_at pre (by omega)]; exact hw
   have newN : ∀ {i w}, A[i]? = some w → n0 ≤ i →
       ρx A n0 E ρ φ fv flv i = nodeVal A n0 E φ fv flv (ρx A n0 E ρ φ fv flv) i (some w) :=
-    fun {i w} hw hi => by rw [ρx_new wf hi, hw]
-  have kid : ∀ {c i : Nat}, c < i → i < n0 → ρx A n0 E ρ φ fv flv c = ρ c :=
-    fun hc hi => ρx_old (lt_trans hc hi)
+    fun {i w} hw hi => by rw [ρx_new wf hi (ne_none_of wf hw), hw]
+  have kid : ∀ {c : U32} {i : Nat}, KidBelow c i → i < n0 → ρx A n0 E ρ φ fv flv (u c) = ρ (u c) :=
+    fun hc hi => ρx_kid hc hi
   refine ⟨?value, ?imm, ?fresh, ?sp, ?ctx, ?csr, ?callRet, ?callExc, ?literal, ?xentry, ?xret,
     ?primDesc, ?add, ?sub, ?band, ?bor, ?bxor, ?mul, ?shift, ?load, ?setCC, ?opaqueOp,
     ?loadNarrow⟩
@@ -322,55 +360,55 @@ theorem extend_pathVal (wf : Arena.WF A) (fu : FreshUnique A) (opq : OpqFree E) 
     · rw [newN hw (by omega)]; rfl
   case add =>
     intro i a b hw
-    have hc := wf i _ hw
+    have hc := (wf i _ hw).2
     by_cases hi : i < n0
     · rw [ρx_old hi, kid hc.1 hi, kid hc.2 hi]; exact pv.add i a b (oldN hw hi)
     · rw [newN hw (by omega)]; rfl
   case sub =>
     intro i a b hw
-    have hc := wf i _ hw
+    have hc := (wf i _ hw).2
     by_cases hi : i < n0
     · rw [ρx_old hi, kid hc.1 hi, kid hc.2 hi]; exact pv.sub i a b (oldN hw hi)
     · rw [newN hw (by omega)]; rfl
   case band =>
     intro i a b hw
-    have hc := wf i _ hw
+    have hc := (wf i _ hw).2
     by_cases hi : i < n0
     · rw [ρx_old hi, kid hc.1 hi, kid hc.2 hi]; exact pv.band i a b (oldN hw hi)
     · rw [newN hw (by omega)]; rfl
   case bor =>
     intro i a b hw
-    have hc := wf i _ hw
+    have hc := (wf i _ hw).2
     by_cases hi : i < n0
     · rw [ρx_old hi, kid hc.1 hi, kid hc.2 hi]; exact pv.bor i a b (oldN hw hi)
     · rw [newN hw (by omega)]; rfl
   case bxor =>
     intro i a b hw
-    have hc := wf i _ hw
+    have hc := (wf i _ hw).2
     by_cases hi : i < n0
     · rw [ρx_old hi, kid hc.1 hi, kid hc.2 hi]; exact pv.bxor i a b (oldN hw hi)
     · rw [newN hw (by omega)]; rfl
   case mul =>
     intro i a b hw
-    have hc := wf i _ hw
+    have hc := (wf i _ hw).2
     by_cases hi : i < n0
     · rw [ρx_old hi, kid hc.1 hi, kid hc.2 hi]; exact pv.mul i a b (oldN hw hi)
     · rw [newN hw (by omega)]; rfl
   case shift =>
     intro i s a k op hw hop
-    have hc := wf i _ hw
+    have hc := (wf i _ hw).2
     by_cases hi : i < n0
     · rw [ρx_old hi, kid hc hi]; exact pv.shift i s a k op (oldN hw hi) hop
     · rw [newN hw (by omega)]; simp only [nodeVal, hop]
   case load =>
     intro i a e m hw hm
-    have hc := wf i _ hw
+    have hc := (wf i _ hw).2
     by_cases hi : i < n0
     · rw [ρx_old hi, kid hc hi]; exact pv.load i a e m (oldN hw hi) hm
     · rw [newN hw (by omega)]; simp only [nodeVal]; rw [show E.memAt (u e) = some m from hm]
   case setCC =>
     intro i c a b cond r hw hcond hr
-    have hc := wf i _ hw
+    have hc := (wf i _ hw).2
     by_cases hi : i < n0
     · rw [ρx_old hi]
       rw [kid hc.1 hi, kid hc.2 hi] at hr
@@ -378,7 +416,7 @@ theorem extend_pathVal (wf : Arena.WF A) (fu : FreshUnique A) (opq : OpqFree E) 
     · rw [newN hw (by omega)]; simp only [nodeVal, hcond, hr]
   case opaqueOp =>
     intro i k a b w hw hop
-    have hc := wf i _ hw
+    have hc := (wf i _ hw).2
     by_cases hi : i < n0
     · rw [ρx_old hi]
       rw [kid hc.1 hi, kid hc.2 hi] at hop
@@ -386,10 +424,11 @@ theorem extend_pathVal (wf : Arena.WF A) (fu : FreshUnique A) (opq : OpqFree E) 
     · rw [newN hw (by omega)]; simp only [nodeVal]; rw [show E.opaqueOp (u k) _ _ = some w from hop]
   case loadNarrow =>
     intro i k a ei c m hw hk1 hk2 hei hm
-    have hc := wf i _ hw
+    have hc := (wf i _ hw).2
     by_cases hi : i < n0
     · rw [ρx_old hi, kid hc.1 hi]
-      exact pv.loadNarrow i k a ei c m (oldN hw hi) hk1 hk2 (oldN hei (lt_trans hc.2 hi)) hm
+      exact pv.loadNarrow i k a ei c m (oldN hw hi) hk1 hk2
+        (oldN hei (lt_trans (hc.2 (ne_none_of wf hei)) hi)) hm
     · rw [newN hw (by omega)]
       simp only [nodeVal]
       rw [opq (u k) _ _ (.inr ⟨hk1, hk2⟩)]
@@ -403,22 +442,25 @@ theorem extend_flagsVal (wf : Arena.WF A) (opq : OpqFree E) {old : WArena} (pre 
     FlagsVal A (ρx A n0 E ρ φ fv flv) (φx A n0 E ρ φ fv flv) := by
   have oldN : ∀ {i w}, A[i]? = some w → i < n0 → old[i]? = some w := fun {i w} hw hi => by
     rw [← old_at pre (by omega)]; exact hw
-  have kid : ∀ {c i : Nat}, c < i → i < n0 → ρx A n0 E ρ φ fv flv c = ρ c :=
-    fun hc hi => ρx_old (lt_trans hc hi)
+  have kid : ∀ {c : U32} {i : Nat}, KidBelow c i → i < n0 → ρx A n0 E ρ φ fv flv (u c) = ρ (u c) :=
+    fun hc hi => ρx_kid hc hi
   refine ⟨fun fl p q hw => ?_, fun fl p q hw => ?_, fun i k ci fl c cond hw hk hci hc11 hcond => ?_⟩
-  · have hc := wf fl _ hw
+  · have hc := (wf fl _ hw).2
     by_cases hi : fl < n0
     · rw [φx_old hi, kid hc.1 hi, kid hc.2 hi]; exact fvl.sub fl p q (oldN hw hi)
-    · unfold φx phiOf; rw [if_neg hi, hw]
-  · have hc := wf fl _ hw
+    · unfold φx phiOf
+      rw [if_neg (by have := (wf fl _ hw).1; omega), hw]
+  · have hc := (wf fl _ hw).2
     by_cases hi : fl < n0
     · rw [φx_old hi, kid hc.1 hi, kid hc.2 hi]; exact fvl.add fl p q (oldN hw hi)
-    · unfold φx phiOf; rw [if_neg hi, hw]
-  · have hc := wf i _ hw
+    · unfold φx phiOf
+      rw [if_neg (by have := (wf fl _ hw).1; omega), hw]
+  · have hc := (wf i _ hw).2
     by_cases hi : i < n0
-    · rw [ρx_old hi, φx_old (lt_trans hc.2 hi)]
-      exact fvl.cond i k ci fl c cond (oldN hw hi) hk (oldN hci (lt_trans hc.1 hi)) hc11 hcond
-    · rw [ρx_new wf (by omega), hw]
+    · rw [ρx_old hi, φx_kid hc.2 hi]
+      exact fvl.cond i k ci fl c cond (oldN hw hi) hk
+        (oldN hci (lt_trans (hc.1 (ne_none_of wf hci)) hi)) hc11 hcond
+    · rw [ρx_new wf (by omega) (ne_none_of wf hw), hw]
       simp only [nodeVal]
       rw [opq (u k) _ _ (.inl hk)]
       simp only [opqVal, hk, show ¬ (279773184 ≤ 61862 ∧ 61862 - 279773184 < 256) by omega,

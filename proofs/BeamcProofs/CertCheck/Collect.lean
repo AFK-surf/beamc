@@ -95,11 +95,18 @@ theorem stableFv_eval {O A : WArena} {E E' : WEnv} {ρ : Nat → BitVec 64} {φ 
     · exact hval hv
   have toO : ∀ {j : Nat} {v : WNode}, j < x → A[j]? = some v → O[j]? = some v :=
     fun {j v} hj h => by rw [← old_at pre (by omega)]; exact h
-  have kid : isValueNode w = false → ∀ k ∈ kidsW w, u k < x →
+  -- a reached node is in `O`, so it is not `NONE`
+  have inO : ∀ {c}, StableFv O fv ρ c → c ≠ wNone := fun {c} s => by
+    obtain ⟨wc, hwc, -, -⟩ := s _ .refl
+    have hcl := (List.getElem?_eq_some_iff.mp hwc).1
+    exact ne_none_of wf (show A[c]? = some wc by rw [old_at pre hcl]; exact hwc)
+  have kid : isValueNode w = false → ∀ k ∈ kidsW w, KidBelow k x →
       ρx A 0 E' ρ φ fv flv (u k) = ρ (u k) :=
-    fun nv k hk hlt => ih _ hlt (st.kid ⟨w, hwO, nv, k, hk, rfl⟩)
-  rw [ρx_new wf (Nat.zero_le x), hw]
-  have hwf := wf x w hw
+    fun nv k hk hb =>
+      have sk := st.kid ⟨w, hwO, nv, k, hk, rfl⟩
+      ih _ (hb (inO sk)) sk
+  rw [ρx_new wf (Nat.zero_le x) (ne_none_of wf hw), hw]
+  have hwf := (wf x w hw).2
   cases w <;> simp only [isReadLeaf, Bool.false_eq_true] at nl <;>
     simp only [nodeVal]
   case Imm c => exact (pv.imm x c hwO).symm
@@ -160,7 +167,7 @@ theorem stableFv_eval {O A : WArena} {E E' : WEnv} {ρ : Nat → BitVec 64} {φ 
         | some wb =>
           cases wb
           case Imm c =>
-            have hbO := toO hwf.2 hb
+            have hbO := toO (hwf.2 (ne_none_of wf hb)) hb
             simp only
             rw [ag.loadNarrow x k a b c hwO hbO, ea]
             cases hm : E.memAt c.val with
@@ -175,7 +182,7 @@ theorem stableFv_eval {O A : WArena} {E E' : WEnv} {ρ : Nat → BitVec 64} {φ 
           | some wa =>
             cases wa
             case Imm c =>
-              have haO := toO hwf.1 ha
+              have haO := toO (hwf.1 (ne_none_of wf ha)) ha
               simp only
               by_cases h11 : c.val ≤ 11
               · rw [if_pos h11]
@@ -190,19 +197,21 @@ theorem stableFv_eval {O A : WArena} {E E' : WEnv} {ρ : Nat → BitVec 64} {φ 
                   obtain ⟨wfl, hflO, -, -⟩ := sk _ .refl
                   have hfl : A[u b]? = some wfl := by
                     rw [old_at pre (List.getElem?_eq_some_iff.mp hflO).1]; exact hflO
+                  have hflN := (wf _ wfl hfl).1
+                  have hbx : u b < x := hwf.2 (ne_none_of wf hfl)
                   unfold phiOf
                   rw [if_neg (by omega), hfl]
-                  have hwfl := wf _ wfl hfl
+                  have hwfl := (wf _ wfl hfl).2
                   cases wfl
                   case Sub p q =>
                     simp only
-                    rw [ih _ (lt_trans hwfl.1 hwf.2) (sk.kid ⟨_, hflO, rfl, p, by simp [kidsW], rfl⟩),
-                      ih _ (lt_trans hwfl.2 hwf.2) (sk.kid ⟨_, hflO, rfl, q, by simp [kidsW], rfl⟩)]
+                    rw [(let s1 := sk.kid ⟨_, hflO, rfl, p, by simp [kidsW], rfl⟩; ih _ (lt_trans (hwfl.1 (inO s1)) hbx) s1),
+                      (let s1 := sk.kid ⟨_, hflO, rfl, q, by simp [kidsW], rfl⟩; ih _ (lt_trans (hwfl.2 (inO s1)) hbx) s1)]
                     exact condition_of_fst rfl (fl.sub _ p q hflO) cond
                   case Add p q =>
                     simp only
-                    rw [ih _ (lt_trans hwfl.1 hwf.2) (sk.kid ⟨_, hflO, rfl, p, by simp [kidsW], rfl⟩),
-                      ih _ (lt_trans hwfl.2 hwf.2) (sk.kid ⟨_, hflO, rfl, q, by simp [kidsW], rfl⟩),
+                    rw [(let s1 := sk.kid ⟨_, hflO, rfl, p, by simp [kidsW], rfl⟩; ih _ (lt_trans (hwfl.1 (inO s1)) hbx) s1),
+                      (let s1 := sk.kid ⟨_, hflO, rfl, q, by simp [kidsW], rfl⟩; ih _ (lt_trans (hwfl.2 (inO s1)) hbx) s1),
                       fl.add _ p q hflO]
                   all_goals ((try simp only); rw [hflv])
               · rw [if_neg h11]; exact hfvx
@@ -323,7 +332,7 @@ theorem collect_pathVal {A : WArena} {E0 : WEnv} {ρ : Nat → BitVec 64} {φ : 
     have hv' : isValueNode w = true := by simpa using hv
     have e : collectVal A E0 ρ φ fv i = fv i := by
       unfold collectVal
-      rw [ρx_new wf (Nat.zero_le i), hw]
+      rw [ρx_new wf (Nat.zero_le i) (ne_none_of wf hw), hw]
       cases w <;> simp_all [isValueNode, nodeVal]
     rw [e]
     exact hval i w hw hv' hl
@@ -392,7 +401,7 @@ theorem cohCollect {R R' : Reads} {ar ar' : Arena} {st st' : MState} {E : WEnv}
       exact (stable_eval (wArena_prefix pre) wf hc.pv hc.fv ag hfv (fun _ => rfl) x stb).symm
     · rw [e1]
       show fv x = ρx (wArena ar') 0 E0 ρ φ fv φ x
-      rw [ρx_new wf (Nat.zero_le x), hw]
+      rw [ρx_new wf (Nat.zero_le x) (ne_none_of wf hw), hw]
       rcases hk with hk | ⟨k, rfl⟩
       · exact (nodeVal_of_value hk).symm
       · rfl

@@ -66,13 +66,16 @@ theorem cohMove (R : Reads) {ar ar' : Arena} {st st1 : MState}
   have freshW : ∀ x k, n0 ≤ x → ar'.nodes.val[x]? = some (.Fresh k) → ρ' x = fv x := by
     intro x k hx hk
     show ρx (wArena ar') n0 E ρ φ fv flv x = fv x
-    rw [ρx_new wf hx, wArena_plain hk (by simp [decodeLeaf])]
+    have hkW := wArena_plain hk (by simp [decodeLeaf])
+    rw [ρx_new wf hx (ne_none_of wf hkW), hkW]
     rfl
   have freshF : ∀ x k, n0 ≤ x → ar'.nodes.val[x]? = some (.Fresh k) → φ' x = flv x := by
     intro x k hx hk
     show phiOf _ _ _ _ _ _ = _
+    have hkW := wArena_plain hk (by simp [decodeLeaf])
+    have := (wf _ _ hkW).1
     unfold phiOf
-    rw [if_neg (by omega), wArena_plain hk (by simp [decodeLeaf])]
+    rw [if_neg (by omega), hkW]
     rfl
   have memOld : ∀ M, applyWrites ρ' M st.mem.val = applyWrites ρ M st.mem.val :=
     fun M => applyWrites_congr _ M (fun e he => ⟨ρold _ (bm e he).1, ρold _ (bm e he).2⟩)
