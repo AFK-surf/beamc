@@ -14,7 +14,7 @@ The symbolic layer of `SsaSym/` was proved on a Lean mirror (`Mirror.lean`). Thi
 Aeneas-extracted `ssa_sym` (CertCheck slice) to it, without an `extracted = ok mirror` equation:
 
 * **Abstraction.** `absNode` maps every value node to the mirror node of the same meaning and every
-  machine-word node (`Imm` … `Opaque`) to `.word`; `absArena` maps the node vector. The mirror's
+  machine-word node (`Imm` … `Opaque`) to `.word n`; `absArena` maps the node vector. The mirror's
   typed constants, `Mul` codes and wrap codes are the Rust ones now, so the value layer is 1:1.
 * **Interning is relational.** The extracted `Arena::intern` probes a hash table that `grow`
   rebuilds, and the mirror's `idxOf?` need not pick the same index. Soundness never needs that:
@@ -62,7 +62,7 @@ def absNode : ssa_sym.sym.Node → Node
   | .Op o a b => if o.val = 14 then .op 14 b.val a.val else .op o.val a.val b.val
   | .Fails o a b => .fails o.val a.val b.val
   | .Fresh k => .fresh k.val
-  | _ => .word
+  | n => .word n
 
 def absArena (ar : ssa_sym.sym.Arena) : Arena := ar.nodes.val.map absNode
 

@@ -63,6 +63,8 @@ def OP_ADD_I64_WRAP : Nat := 19
 def OP_SUB_I64_WRAP : Nat := 20
 def OP_MUL_I64_WRAP : Nat := 21
 
+deriving instance DecidableEq, Repr for BeamcCore.Opt.ssa_sym.sym.Node
+
 /-- The value layer of `ssa_sym::sym::Node`. -/
 inductive Node where
   /-- SSA value `v`. -/
@@ -87,8 +89,9 @@ inductive Node where
   | fails (op a b : Nat)
   /-- A value nothing is known about (an effect result), distinct per id. -/
   | fresh (k : Nat)
-  /-- Any machine-word node: no value-level meaning. -/
-  | word
+  /-- A machine-word node (the extracted node itself): no value-level meaning. Carrying the node
+  keeps `absNode` injective, so a prefix of abstract arenas is a prefix of extracted ones. -/
+  | word (n : BeamcCore.Opt.ssa_sym.sym.Node)
   deriving DecidableEq, Repr
 
 /-- `Arena.nodes`. -/

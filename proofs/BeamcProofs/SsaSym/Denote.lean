@@ -428,7 +428,7 @@ def denote (ar : Arena) (E : Env) (i : Nat) : Option FullVal :=
           | some vb => evalOpX E.names o va (some vb)
         else none
     else none
-  | some (.fails ..) | some .word | none => none
+  | some (.fails ..) | some (.word _) | none => none
 termination_by i
 
 /-- `⟦i⟧` for a failure node `Fails(o, a, b)`. -/
