@@ -1581,7 +1581,7 @@ theorem loadsImage_live :
       fun _ _ _ _ _ h _ => h.elim⟩
     interned := runtimeLive_agrees
     booting := ⟨⟨exportBootF0, rfl⟩, by rw [bootRetBV_toNat]; exact text_below_landing⟩
-    marks := ⟨codeQuiet_live, returnLanding_live, failStopScope_live⟩
+    marks := ⟨codeQuiet_live, returnLanding_live, failStopScope_live, fun _ h => False.elim h⟩
     loads := rfl
     bifTable := linkF0_bifTable
     thunkReturn := thunkReturn_live }
