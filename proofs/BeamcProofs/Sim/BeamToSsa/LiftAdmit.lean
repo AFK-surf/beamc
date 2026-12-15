@@ -197,8 +197,8 @@ end Admitted
 /-! ### The certified build's allowlist
 
 Every opcode the narrow build's `CERTIFIED_OPCODES` lets through has an entry (the direction
-soundness needs; `narrow_instr_true` proves `Admitted` with each entry's shape). Entries the build
-does not let through yet (today `call` / `call_last` / `call_only`) are harmless. -/
+soundness needs; `narrow_instr_true` proves `Admitted` with each entry's shape). Today the two
+lists are equal; an entry the build does not let through would be harmless. -/
 
 open BeamcCore.Lift in
 theorem certified_sub_admitted :
