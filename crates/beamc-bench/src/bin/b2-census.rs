@@ -53,6 +53,14 @@ fn prim_kind(op: &beamc_core::ssa::PrimOp) -> String {
     d.split([' ', '(', '{']).next().unwrap_or("").to_string()
 }
 
+/// Functions of module `m` in the census (module_info excluded).
+fn fn_count_of(s: &beamc_bench::headline::Selected, m: &str) -> usize {
+    s.low.functions.iter().filter(|f| {
+        let f = &f.ssa;
+        s.low.atom_table[f.mod_atom as usize] == m && s.low.atom_table[f.fun_atom as usize] != "module_info"
+    }).count()
+}
+
 fn fail(msg: String) -> ! {
     eprintln!("b2-census: {msg}");
     std::process::exit(1);
@@ -216,6 +224,11 @@ fn main() {
     // PrimOp kind -> (functions relocating against PRIM with it, of which PRIM is their only
     // unmodelled relocation, of which PRIM is their only refusal at all, of which also the module is clean).
     let mut by_prim: BTreeMap<String, [usize; 4]> = BTreeMap::new();
+    // Every refusal of every function, by module (`#module_all`, `#reason`): the stages are
+    // measured independently, so a module stopped by its first refusal (its literal table, say)
+    // still shows everything behind it. Reasons are classes: the narrow bits, the lower_rt and
+    // selection verdict up to its first space, one per unmodelled relocation symbol.
+    let mut all_by_mod: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
     for i in 0..s.low.functions.len() {
         let f = &s.low.functions[i].ssa;
         let (mname, fun) = (&s.low.atom_table[f.mod_atom as usize], &s.low.atom_table[f.fun_atom as usize]);
@@ -266,6 +279,28 @@ fn main() {
                 }
             }
         }
+        if !mi {
+            let mut cls: BTreeSet<String> = BTreeSet::new();
+            if nb != 0 {
+                for c in names_of(nb, &FN_NAMES).split(';') {
+                    cls.insert(c.to_string());
+                }
+            }
+            let class = |stage: &str, v: &str| format!("{stage}:{}", v.split(' ').next().unwrap_or(v).chars().take(80).collect::<String>());
+            if lower != "accept" {
+                cls.insert(class("lower_rt", &lower));
+            }
+            if sel != "accept" {
+                cls.insert(class("selection", &sel));
+            }
+            for sym in &relocs[i] {
+                cls.insert(format!("reloc:{sym}"));
+            }
+            let e = all_by_mod.entry(mname.to_string()).or_default();
+            for c in cls {
+                *e.entry(c).or_default() += 1;
+            }
+        }
         let rel = if relocs[i].is_empty() { "-".to_string() } else { relocs[i].iter().cloned().collect::<Vec<_>>().join(";") };
         let _ = writeln!(
             o,
@@ -296,6 +331,40 @@ fn main() {
         if !mod_why[k].is_empty() {
             let _ = writeln!(o, "#module\t{}\t{}", m.name, mod_why[k].join(";"));
         }
+    }
+    // `#module_all <module> <module-level reasons> <class>=<functions>;...` and
+    // `#reason <class> <modules> <functions>`: every refusal, not the first (module-level reasons
+    // count their module's functions).
+    let mut reason_mods: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+    for (k, m) in beam.modules.iter().enumerate() {
+        let fns = all_by_mod.get(&m.name).cloned().unwrap_or_default();
+        let nfn = fn_count_of(&s, &m.name);
+        for r in &mod_why[k] {
+            for c in r.split(';') {
+                let e = reason_mods.entry(format!("module:{c}")).or_default();
+                e.0 += 1;
+                e.1 += nfn;
+            }
+        }
+        for (c, n) in &fns {
+            let e = reason_mods.entry(c.clone()).or_default();
+            e.0 += 1;
+            e.1 += n;
+        }
+        let mut v: Vec<(&String, &usize)> = fns.iter().collect();
+        v.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+        let _ = writeln!(
+            o,
+            "#module_all\t{}\t{}\t{}",
+            m.name,
+            if mod_why[k].is_empty() { "-".to_string() } else { mod_why[k].join(";") },
+            if v.is_empty() { "-".to_string() } else { v.iter().map(|(c, n)| format!("{c}={n}")).collect::<Vec<_>>().join(";") }
+        );
+    }
+    let mut rv: Vec<(&String, &(usize, usize))> = reason_mods.iter().collect();
+    rv.sort_by(|a, b| b.1 .0.cmp(&a.1 .0).then(b.1 .1.cmp(&a.1 .1)).then(a.0.cmp(b.0)));
+    for (c, (nm, nf)) in rv {
+        let _ = writeln!(o, "#reason\t{c}\t{nm}\t{nf}\t(modules hit / functions hit, module_info excluded)");
     }
     let mut syms: Vec<(&String, &usize)> = by_sym.iter().collect();
     syms.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
