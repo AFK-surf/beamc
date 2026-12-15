@@ -1288,6 +1288,7 @@ impl FnLift {
                     k += 2;
                 }
                 self.def_arg(&mut e, &a[3]);
+                e.raises = true;
             }
             OP_GET_RECORD_FIELD => {
                 self.fail_arg(&mut e, &a[0]);
@@ -3931,12 +3932,32 @@ impl FnLift {
         idx: usize,
     ) -> Result<(), CompileError> {
         let inplace = Self::record_update_inplace(input, &a[0]);
-        let size = uval(&a[1]) as u32;
+        let n = uval(&a[1]);
+        // The decoder keeps the full size; a size that does not fit `u32` is rejected
+        // rather than truncated.
+        if n > u32::MAX as u64 {
+            return Err(self.err(input, "update_record size out of range", idx));
+        }
+        let size = n as u32;
         let l = list_of(&a[4]);
         let mut args = alloc::vec![self.read(input, &a[2], idx)?];
         let idxs = self.read_record_fields(input, l, Some(size), &mut args, idx)?;
+        // A source that is not a tuple of `size` fields raises `badarg`: under an active
+        // handler the update takes the handler's edge.
+        let exc = self.exc_edge(input, idx)?;
         let d = self.new_val(ValType::Term);
-        self.emit(record_update_instr(d, args, size, idxs, inplace));
+        // `record_update_instr` belongs to the `opt` extraction slice: attach the edge here.
+        // Any other row shape would lose the edge, so it is a compile error.
+        let ins = match record_update_instr(d, args, size, idxs, inplace) {
+            SsaInstr::Prim { dsts, op, args, .. } => SsaInstr::Prim {
+                dsts,
+                op,
+                args,
+                fail: exc,
+            },
+            _ => return Err(self.err(input, "update_record row shape", idx)),
+        };
+        self.emit(ins);
         self.write(input, &a[3], d, idx)?;
         Ok(())
     }

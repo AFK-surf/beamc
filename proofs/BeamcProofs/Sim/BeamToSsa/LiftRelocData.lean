@@ -1027,21 +1027,26 @@ private theorem put_record_relocates {base delta : U32} {input shiftedInput : Li
     apply relocating_bind; intro args
     exact put_record_fields_relocates sameCode sameContext prepared operands entries reference false args index
 
-private def updateRecord (input : LiftInput) (operands : Slice beam.BeamArg)
+def updateRecord (input : LiftInput) (operands : Slice beam.BeamArg)
     (index : Usize) (state : FnLift) : LiftResult Unit := do
   let hint ← Slice.index_usize operands 0#usize
   let inplace ← FnLift.record_update_inplace input hint
   let sizeArg ← Slice.index_usize operands 1#usize
   let n ← BeamcCore.Lift.ssa.lift.uval sizeArg
-  let size := UScalar.cast .U32 n
-  let entriesArg ← Slice.index_usize operands 4#usize
-  let entries ← BeamcCore.Lift.ssa.lift.list_of entriesArg
-  let container ← Slice.index_usize operands 2#usize
-  continueLift (FnLift.read state input container index) fun value ready =>
-    bindFields (FnLift.read_record_fields ready input entries (some size) (LiftGuard.singletonArgument value) index)
-      fun keys values ready =>
-        constructWrite ready input operands 3#usize
-          (fun dst => ssa.lift.record_update_instr dst values size keys inplace) index
+  if n > UScalar.cast .U64 core.num.U32.MAX then do
+    let error ← FnLift.err state input (toStr "update_record size out of range") index
+    ok (.Err error, state)
+  else
+    let size := UScalar.cast .U32 n
+    let entriesArg ← Slice.index_usize operands 4#usize
+    let entries ← BeamcCore.Lift.ssa.lift.list_of entriesArg
+    let container ← Slice.index_usize operands 2#usize
+    continueLift (FnLift.read state input container index) fun value ready =>
+      bindFields (FnLift.read_record_fields ready input entries (some size) (LiftGuard.singletonArgument value) index)
+        fun keys values ready =>
+          continueLift (FnLift.exc_edge ready input index) fun edge ready =>
+            constructWrite ready input operands 3#usize
+              (fun dst => ssa.lift.result_primitive dst (.UpdateRecord size keys inplace) values edge) index
 
 private theorem update_record_relocates {base delta : U32} {input shiftedInput : LiftInput}
     (sameCode : input.m = shiftedInput.m) (sameContext : input.mc = shiftedInput.mc)
@@ -1056,12 +1061,21 @@ private theorem update_record_relocates {base delta : U32} {input shiftedInput :
   apply relocating_bind; intro inplace
   apply relocating_bind; intro sizeArg
   apply relocating_bind; intro n
+  apply relocating_if (n > UScalar.cast .U64 core.num.U32.MAX)
+  · intro _ _ _ _ _ _ _ run _
+    obtain ⟨_, _, impossible⟩ := (bind_eq_ok _ _ _).mp run
+    cases (Prod.mk.inj (Result.ok_injective impossible)).1
   apply relocating_bind; intro entriesArg
   apply relocating_bind; intro entries
   apply relocating_bind; intro container
   apply relocating_continue (relocating_read sameContext prepared container index); intro value
   apply relocating_fields sameCode sameContext prepared
   intro keys values
+  apply relocating_continue (left := fun s => FnLift.exc_edge s input index)
+    (right := fun s => FnLift.exc_edge s shiftedInput index)
+  · intro _ _ _ _ _ _ paired run movedRun
+    exact exception_edge_relocated paired sameCode run movedRun
+  intro edge
   apply construct_write_relocates
   intro dst ins built
   exact result_primitive_rebased built
@@ -1107,10 +1121,11 @@ private theorem lift_update_record_eq (input : LiftInput) (operands : Slice beam
     FnLift.lift_update_record state input operands index = updateRecord input operands index state := by
   simp only [FnLift.lift_update_record, updateRecord, bindFields, constructWrite, writeResult, continueLift,
     LiftGuard.singletonArgument, bind_ok, lift, alloc.boxed.Box.new_uninit,
-    alloc.boxed.BoxMaybeUninit.write]
+    alloc.boxed.BoxMaybeUninit.write, ssa.lift.record_update_instr, ssa.lift.result_primitive, Std.bind_assoc]
   repeat' first
     | rfl
     | (apply bind_cont_congr; intro value)
+    | (refine ite_congr rfl (fun _ => ?_) (fun _ => ?_))
     | split
 
 private theorem dispatch_get_elements (state : FnLift) (input : LiftInput) (operands : Slice beam.BeamArg)
@@ -1136,7 +1151,7 @@ private theorem dispatch_put_record (state : FnLift) (input : LiftInput) (operan
     | (apply bind_cont_congr; intro value)
     | split
 
-private theorem dispatch_update_record (state : FnLift) (input : LiftInput) (operands : Slice beam.BeamArg)
+theorem dispatch_update_record (state : FnLift) (input : LiftInput) (operands : Slice beam.BeamArg)
     (index : Usize) :
     FnLift.lift_map_or_record state input operands 181#u16 index =
       continueLift (FnLift.lift_update_record state input operands index) (fun _ next => ok (.Ok (), next)) := by
@@ -1163,7 +1178,7 @@ def dataOpcode : DataOpcode → U16
   | .updateRecord => 181#u16
   | .getRecordField => 191#u16
 
-private theorem data_dispatch_parts {state after : FnLift} {input : LiftInput} {index block skip : Usize}
+theorem data_dispatch_parts {state after : FnLift} {input : LiftInput} {index block skip : Usize}
     {ins : beam.BeamInstr} {kind : DataOpcode}
     (found : input.m.code.val[index.val]? = some ins) (opcode : ins.opcode = dataOpcode kind)
     (run : FnLift.lift_instr state input index block = ok (.Ok skip, after)) :
