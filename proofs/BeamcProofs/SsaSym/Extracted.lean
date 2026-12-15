@@ -3362,6 +3362,106 @@ theorem boolTest_eval (runtime : Runtime World) (caller : Nat) (process : Proces
   rcases mem with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
     cases boxed <;> cases va <;> rfl
 
+theorem isFloat_eval (runtime : Runtime World) (caller : Nat) (process : Process World)
+    (boxed : Bool) (va : FullVal) :
+    Prim.eval runtime caller process (.isFloat boxed) [va] =
+      .values [FullVal.ofBool boxed (match va with | .floatBits _ => true | _ => false)] process := by
+  simp only [Prim.eval]
+  unfold_full_prim evalIndependent
+  cases va <;> rfl
+
+/-- A `Prim` reference row that is a total function `g` of its one operand (no event, process
+kept) is sound against `Op` nodes denoting `g`. -/
+theorem sound_prim1 (runtime : Runtime World) (p : Program) (s : State World)
+    {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {ar' : Arena} {E : Env}
+    {syms : List Nat} {i : Nat} {dst a : ssa.ValId} {P : Prim} {g : FullVal → FullVal}
+    (hev : ∀ va, P.eval runtime s.currentModule s.process [va] = .values [g va] s.process)
+    (dsym : denote ar' E i = match s.frame.regs (slot entry a) with | some va => some (g va) | none => none) :
+    InstrSound runtime p s f base entry ar' E syms ⟨.pure, [(dst, i)], NONE, none⟩
+      (.prim ⟨P, [operand entry a], [slot entry dst], none⟩) := by
+  unfold InstrSound
+  dsimp only
+  rw [dsym]
+  cases hx : s.frame.regs (slot entry a) with
+  | none => simp [exec, execPrim, operand, Operand.read, hx]
+  | some va =>
+    simp [exec, execPrim, operand, Operand.read, hx, hev va, bindResults]
+
+/-- **`Prim TypeTest t`** (one destination, `Bool` or `Term`): the row of its lowering computes
+`typeTestVal` in the destination's representation. -/
+theorem typeTest_sound (runtime : Runtime World) (p : Program) (s : State World)
+    {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {link : Link}
+    {resume : Option Edge} {dsts pargs : alloc.vec.Vec ssa.ValId} {dst q : ssa.ValId}
+    {t : ssa.TypeTest} {row : Block} {ar' : Arena} {E : Env} {syms : List Nat} {i : Nat}
+    (hd : dsts.val = [dst]) (hq : pargs.val = [q])
+    (lane : f.val_types.val[dst.val]? = some .Bool ∨ f.val_types.val[dst.val]? = some .Term)
+    (lowered : instrExt names f base entry (.Prim dsts (.TypeTest t) pargs none) link resume = some row)
+    (dsym : denote ar' E i = match s.frame.regs (slot entry q) with
+      | some va => (typeTestVal (typeTestCode t) va).map (FullVal.ofBool (hasType f dst .Term))
+      | none => none) :
+    InstrSound runtime p s f base entry ar' E syms ⟨.pure, [(dst, i)], NONE, none⟩ row := by
+  have hbx : ∀ b : Bool, (f.val_types.val[dst.val]? = some .Term ↔ b = true) → hasType f dst .Term = b := by
+    intro b hb
+    cases b
+    · cases h : hasType f dst .Term
+      · rfl
+      · exact absurd (hb.mp ((hasType_iff f dst .Term).mp h)) (by simp)
+    · exact (hasType_iff f dst .Term).mpr (hb.mpr rfl)
+  obtain ⟨b, hb⟩ : ∃ b : Bool, (f.val_types.val[dst.val]? = some .Term ↔ b = true) :=
+    ⟨hasType f dst .Term, (hasType_iff f dst .Term).symm⟩
+  rw [hbx b hb] at dsym
+  rcases lane with hl | hl <;> cases b <;> simp [hl] at hb
+  all_goals
+    cases t
+    all_goals
+      simp [instrExt, callEdge, instr, testPrim, prim, primExt, primitiveWithOperands,
+        Internal.continuation, primitiveBlock, lowerPrimitive, boolRep, boxResult, boxedFor, hd, hq,
+        hl, rawFailure] at lowered
+      subst lowered
+  all_goals first
+    | (refine sound_ext1 runtime p s ?_ dsym; intro va
+       first
+         | exact test_eval runtime _ _ _ _ va
+         | (simp only [typeTestCode, typeTestVal]; exact test_eval runtime _ _ _ _ va))
+    | (refine sound_ext1 runtime p s ?_ dsym; intro va; exact boolTest_eval runtime _ _ false va .isAtom 3 (by simp))
+    | (refine sound_ext1 runtime p s ?_ dsym; intro va; exact boolTest_eval runtime _ _ false va .isNil 7 (by simp))
+    | (refine sound_ext1 runtime p s ?_ dsym; intro va; exact boolTest_eval runtime _ _ false va .isCons 11 (by simp))
+    | (refine sound_ext1 runtime p s ?_ dsym; intro va; exact boolTest_eval runtime _ _ false va .isTuple 12 (by simp))
+    | (refine sound_ext1 runtime p s ?_ dsym; intro va; exact boolTest_eval runtime _ _ false va .isMap 13 (by simp))
+    | (refine sound_ext1 runtime p s ?_ dsym; intro va; exact boolTest_eval runtime _ _ true va .isAtom 3 (by simp))
+    | (refine sound_ext1 runtime p s ?_ dsym; intro va; exact boolTest_eval runtime _ _ true va .isNil 7 (by simp))
+    | (refine sound_ext1 runtime p s ?_ dsym; intro va; exact boolTest_eval runtime _ _ true va .isCons 11 (by simp))
+    | (refine sound_ext1 runtime p s ?_ dsym; intro va; exact boolTest_eval runtime _ _ true va .isTuple 12 (by simp))
+    | (refine sound_ext1 runtime p s ?_ dsym; intro va; exact boolTest_eval runtime _ _ true va .isMap 13 (by simp))
+    | (refine sound_prim1 runtime p s
+          (g := fun va => FullVal.ofBool _ (match va with | .floatBits _ => true | _ => false))
+          (fun va => isFloat_eval runtime _ _ _ va) ?_
+       rw [dsym]; cases s.frame.regs (slot entry q) <;> rfl)
+
+theorem evalOpX_test (names : List String) (t : ssa.TypeTest) (a : FullVal) :
+    evalOpX names (100 + typeTestCode t) a none = (typeTestVal (typeTestCode t) a).map .bool := by
+  cases t <;> rfl
+
+theorem evalOpX_30 (names : List String) (a : FullVal) :
+    evalOpX names 30 a none = ext30 a none := by
+  cases a <;> rfl
+
+/-- The tree of a `Prim TypeTest t` row, in the destination's representation `bx`. -/
+theorem eval_typeTestTree {ar : Arena} (E : Env) (t : ssa.TypeTest) (bx : Bool) (sa : Nat) :
+    (boxT bx (.op (100 + typeTestCode t) (.sym sa) .absent)).eval ar E =
+      match denote ar E sa with
+      | some va => (typeTestVal (typeTestCode t) va).map (FullVal.ofBool bx)
+      | none => none := by
+  cases hd : denote ar E sa with
+  | none => cases bx <;> simp [boxT, STree.eval, STree.isAbsent, hd]
+  | some va =>
+    cases hv : typeTestVal (typeTestCode t) va with
+    | none => cases bx <;> simp [boxT, STree.eval, STree.isAbsent, hd, evalOpX_test, hv]
+    | some b =>
+      cases bx
+      · simp [boxT, STree.eval, STree.isAbsent, hd, evalOpX_test, hv]
+      · simp [boxT, STree.eval, STree.isAbsent, hd, evalOpX_test, hv, evalOpX_30, ext30]
+
 /-- The rows `instrSym` (the mirror) leaves unsupported, against `instrExt`. -/
 theorem sound_new_rows (runtime : Runtime World) (p : Program) (s : State World)
     {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {link : Link}
@@ -3516,6 +3616,27 @@ theorem sound_new_rows (runtime : Runtime World) (p : Program) (s : State World)
           ⟨⟨rfl, inArena sa (by simp), trivial⟩, rfl⟩ bound
         exact sound_floatBox runtime p s da (by simpa [arg] using dsym)
       · exact sound_unsupported runtime p s rr.2
+    case TypeTest t =>
+      simp only [recipe, extRecipe, baseRecipe, hdl, hpl] at rr
+      cases fl <;> rcases dl with _ | ⟨dst, _ | ⟨d2, dl⟩⟩ <;>
+        rcases pl with _ | ⟨q, _ | ⟨q2, pl⟩⟩ <;> simp only at rr
+      all_goals first | exact sound_unsupported runtime p s rr.2 | skip
+      all_goals (split at rr <;> (try simp only at rr) <;>
+        (try exact sound_unsupported runtime p s rr.2))
+      rename_i hc
+      obtain ⟨sa, rfl, da⟩ := one_sym ops
+      have ha := inArena sa (by simp)
+      have ok : RecipeOk ar.length (.pure dst (boxT (hasType f dst .Term)
+          (.op (100 + typeTestCode t) (.sym sa) .absent))) := by
+        cases hasType f dst .Term <;> simp [RecipeOk, boxT, STree.Ok, STree.isAbsent, ha]
+      obtain ⟨i, rfl, dsym⟩ := recipe_pure_denote E (by simpa [arg] using rr) wf ok bound
+      rw [eval_typeTestTree, da] at dsym
+      have lane : f.val_types.val[dst.val]? = some .Bool ∨ f.val_types.val[dst.val]? = some .Term := by
+        simp only [Bool.and_eq_true, Bool.or_eq_true] at hc
+        rcases hc.1 with h | h
+        · exact Or.inl ((hasType_iff _ _ _).mp h)
+        · exact Or.inr ((hasType_iff _ _ _).mp h)
+      exact typeTest_sound runtime p s hdl hpl lane lowered dsym
     case FloatUnbox =>
       simp only [recipe, extRecipe, hdl, hpl] at rr
       cases fl <;> rcases dl with _ | ⟨dst, _ | ⟨d2, dl⟩⟩ <;>
