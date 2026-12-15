@@ -1,4 +1,5 @@
-import BeamcProofs.Top.LiftHop.BsMatchDispatch
+import Batteries.Tactic.OpenPrivate
+import BeamcProofs.Top.LiftHop.BsMatchSites
 import BeamcProofs.Sim.BeamToSsa.LiftExcEdgeLanding
 import BeamcProofs.Top.LiftTrampolineLanding
 
