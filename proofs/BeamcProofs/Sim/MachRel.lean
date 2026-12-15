@@ -277,7 +277,12 @@ structure MachRel {W : Type} (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cer
   /-- **Arrivals ahead** (SIGNAL-FETCH-COMMUTE, message half): the machine fetches at rows the
   source has no counterpart for (Yield), so it may have drained `pending` that the source has not
   seen. The machine's world is the source's after those fetches, and its mailbox words represent the
-  source's messages followed by `pending` (the F0 source never fetches: no receive is certified). -/
+  source's messages followed by `pending` (the F0 source never fetches: no receive is certified).
+  Limits, for the rows that come next: it cannot hold across a self-send (after `send` the source's
+  world has `pending ++ [m]` queued, the machine's `[m]`; no chain of whole drains leads from one to
+  the other, so the Send row needs a wider relation); `pending.map (·.2)` drops the lane, harmless
+  while no row reads the mailbox, needed by receive; and it fetches for `s.proc.pid` with nothing
+  here saying `s.proc.pid = t.process.pid`, which the source's own fetch will need. -/
   ahead : ∃ pending, runtime.Fetches s.proc.pid t.process.world pending none s.proc.world ∧
     ArgsRepr (heapView arch prog s) s.proc.mailbox
       (t.process.mailbox.messages.map (·.value) ++ pending.map (·.2))

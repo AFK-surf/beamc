@@ -404,7 +404,8 @@ structure At (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cert) (bootSp : Bit
     HopR arch abi prog cert bootSp runtime code m t' →
       MachEv.StoreKept abi prog m ∧ MachEv.RetKept arch prog m ∧
         ∀ tbl' : AbiTable W, ChainHereF arch prog tbl' m
-  /-- `F0-ONE-PROCESS`: no signal reaches the process (named premise of the hop). -/
+  /-- SIGNAL-FETCH-COMMUTE, message half (named premise of the hop): no exit signal arrives
+  (`NO-EXIT-SIGNAL`) and the admitted BIFs answer the same after an early drain (`FETCH-LOCAL`). -/
   one : runtime.ArrivalsOk prog.f0Adm
 
 theorem At.top (h : At arch abi prog cert bootSp runtime code s t fc) : s.frames = [] :=

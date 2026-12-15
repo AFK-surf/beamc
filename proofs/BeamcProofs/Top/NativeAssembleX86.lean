@@ -108,7 +108,7 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
       lo.toNat + Sim.F0.AbiWitness.abiReal.stackGuard + 16 ≤
         (ctxWord Sim.F0.AbiWitness.abiReal (bootView (W := World) (x.r Arch.x86.heapReg) x.mem proc
           lo top) .stackLimit).toNat)
-    -- `F0-ONE-PROCESS` (named premise, false for hello): no signal ever reaches the process
+    -- SIGNAL-FETCH-COMMUTE, message half (`NO-EXIT-SIGNAL`, false for hello, + `FETCH-LOCAL`)
     (arr : model.runtime.ArrivalsOk (BeamcProofs.Sim.MachEv.linkF0Adm model.link.names))
     (ahead : ∀ call process s0 (lowered : FullSsa.Program) point,
       Opt.Extracted.CoreToFullSsa.programExt (loweredProgram st.optimized st.low)

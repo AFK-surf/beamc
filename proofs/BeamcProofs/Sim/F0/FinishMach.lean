@@ -494,7 +494,7 @@ theorem step_enter {s : MachEv.State W} {fr : Std.U32}
     exact ⟨rfl, _, post, rfl⟩
   | _ => simp_all
 
-/-- The concrete table keeps the pending exit when no exit signal arrives (`F0-ONE-PROCESS`). -/
+/-- The concrete table keeps the pending exit when no exit signal arrives (`NO-EXIT-SIGNAL`). -/
 theorem step_pendingExit {thunkOf : Nat → Option ThunkKind}
     {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {s : MachEv.State W} {tr : Trace}

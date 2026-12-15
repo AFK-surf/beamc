@@ -563,7 +563,7 @@ E2E_FIXED = {
     "interned : model.InternedAtomsAgree",
     "linkTable : model.link.names = stF0.core.atom_table.val",
     "linkBuiltins : model.link.builtin 25 34 1 = true ∧ model.link.builtin 25 34 2 = true",
-    "one : model.runtime.OneProcess",
+    "arrivals : model.runtime.ArrivalsOk (BeamcProofs.Sim.MachEv.linkF0Adm model.link.names)",
     "_booting : model.BootsAtExports (x86RedsBackend obj.text).pc x86BootRet (funSignatures LinksWitness.f0Input.funs) bootRet (fun _ args process s => BootEntered.BootEnteredX86 F0.AbiWitness.abiReal literals args process s) obj.text.length",
 }
 # Fixed binders that are not premises (the run's parameters) and those that are the top theorems'
@@ -706,10 +706,13 @@ E2E_OPEN_PREMISES = {
                     "tail_mfa rows need as .builtin exports of f0LoweredAt model.link (HopRows RowCert); "
                     "an F0 instance premise beyond the top theorems' (replaced linkF0, lead 06:44), the "
                     "same binder as #1191's SourceWitness",
-    "one": "one : model.runtime.OneProcess: F0-ONE-PROCESS, no signal ever reaches the process "
-           "(every Runtime.fetch delivers nothing; FALSE for hello, 47 processes); explicit since F2 "
-           "step 4 (it was written into MachEv.abiTable.signals before); PER_PROCESS_GAPS F0-ONE-PROCESS, "
-           "closes with SIGNAL-FETCH-COMMUTE (Front C)",
+    "arrivals": "arrivals : model.runtime.ArrivalsOk (linkF0Adm model.link.names): the general "
+                "statement's LoadsImage.arrivals (SIGNAL-FETCH-COMMUTE, message half; since F2 step 5, "
+                "lead 12-15 16:36, it replaced F0-ONE-PROCESS here too): no exit signal arrives "
+                "(PER_PROCESS_GAPS NO-EXIT-SIGNAL, FALSE for hello, closes with the exit half) and the "
+                "admitted BIFs answer the same after an early drain (PER_PROCESS_GAPS FETCH-LOCAL); "
+                "messages may arrive. Strictly weaker than the OneProcess it replaced "
+                "(Runtime.OneProcess.arrivalsOk, Runtime.arrivalWitness_not_oneProcess)",
 }
 
 

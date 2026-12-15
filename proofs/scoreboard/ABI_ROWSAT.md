@@ -16,12 +16,45 @@ through `apply_mfa_packed` returns and satisfies `ThunkReturnAllX86`; since #150
 `41dbf77e`. Columns: **before** = on `475a9193` (without the written-fields roots); **after** = on `1e748a1d`.
 
 Scope clauses used below (not gaps of a row, recorded once):
-* **S1 single process** — since F2 step 4 the concrete `signals` is `Runtime.Fetches` (R-RT-FETCH:
+* **S1 arrivals** — since F2 step 4 the concrete `signals` is `Runtime.Fetches` (R-RT-FETCH:
   zero or more `Runtime.fetch` requests, each kept message on its lane, the first exit); the receive
   rows fetch inside their `holds`, and RowSat's `mbox.ctl` clause moves the mailbox's bookkeeping
-  only by those arrivals. That no message or exit reaches the process is now the named premise
-  `F0-ONE-PROCESS` (`LoadsImage.oneProcess`, FALSE for hello; it was this definition before); every
-  cell below is checked under it until SIGNAL-FETCH-COMMUTE closes it.
+  only by those arrivals. Until F2 step 5 every cell was checked under `F0-ONE-PROCESS` (nothing
+  arrives), which left three `RowSat` clauses vacuous. Step 5 replaced that premise by
+  `LoadsImage.arrivals` (`NO-EXIT-SIGNAL`, FALSE for hello until the exit half, + `FETCH-LOCAL`), so
+  messages may arrive in a row and the three clauses carry the proof. **Re-audit with messages
+  arriving (Front C, 12-15, beamrt @ `ecfa93b0`'s tree):**
+  * **Where beamrt fetches on the five F0 rows.** Only at Yield's resume: `prepare_slice`
+    (`scheduler.rs:2319`) calls `fetch_signals` when the scheduler resumes the process, after the
+    suspend (and its `collect_at_suspend`, `gc.rs:1398`) and before compiled code runs again. No
+    other F0 row path calls `fetch_signals` (the 57 call sites, `grep -rn fetch_signals
+    crates/beamrt/src`): not `raise_impl` (`exports.rs:1049`), `grow_stack_impl` (`:952`),
+    `call_direct` / `dispatch_direct` (`bif_fast.rs:157-215`), `resolve_mfa_impl` (`exports.rs:1534`),
+    `run_bif_xregs` (`:1451`), `bif::call`, `collect_at_call` (`gc.rs:1352`), nor the five admitted
+    BIF bodies (`b_display` writes stdout directly, `bif.rs:2996`; `b_halt`, `b_load_nif`,
+    `b_get_module_info`, `bif.rs:2951-3330`; the Fable seat read the same bodies). The boot entry
+    fetches once (`call_xentry`, `exports.rs:1021`), which `BootOk.ahead` carries.
+  * **Clause 1, arrivals come after the row's own effect** (`signals runtime w₁ …`,
+    `MachEv.lean:929`). On Yield the fetch is after the suspend's effect, as the clause orders it;
+    on Raise, GrowStack, bifDirect and applyMfaPacked there are zero fetches (`Fetches.done`), so
+    the order is moot. No row needs FETCH-LOCAL to reorder a fetch around its BIF, so FETCH-LOCAL
+    states only the answer (`Runtime.FetchLocal`), not the worlds after.
+  * **Clause 2, old words stay a prefix, new ones follow in arrival order** (`Rows.Arrived`). On
+    Yield, `handle_signal` (`scheduler.rs:3892`) appends each kept message to the mailbox in drain
+    order (`enqueue_msg` → `mbox.push`, `process.rs:1038`, on its lane; an `InlineMsg` is materialized on the process heap or in a fragment, a
+    `MsgBatch` attaches its fragment), never reorders or drops an existing one (messages are dropped
+    only while an exit is pending, excluded by `NO-EXIT-SIGNAL`). Old words were relocated by the
+    suspend's collection before the fetch; a later collection in the same resume (a system task
+    `Collect` a `garbage_collect/1,2` request queued, run at `scheduler.rs:2336`; a literal sweep,
+    unreachable in a certified image) moves old and new words alike, which Yield (`collects`) allows.
+    The fetch's process requests (`process_request.rs`: `process_info`, `group_leader`,
+    `suspend_process` / `resume_process`, `garbage_collect`, `is_process_alive`) read this process
+    or change fields outside the ctx, stack and heap words (world), except the collection above.
+  * **Clause 3, a non-collecting row keeps every representation with messages arriving.** Raise and
+    GrowStack fetch nothing, so nothing arrives in them; their `ReprKept` cells below are unchanged.
+  * **Result:** every cell below stays as it was; the three clauses are faithful on the five F0
+    rows with messages arriving. Not checked here: the exit half (an exit arriving, S2 / ENV-END),
+    and the Send / receive rows (not on a certified path yet).
 * **S2 ending paths** — a path that ends the process or the instance is not a `RowSat` successor;
   which end it is depends on the path (checked per cell, 12-14 00:40 correction):
   * a pending exit already set at the call acted on: `MachEv.Ends.exited` (`mayExit`, needs

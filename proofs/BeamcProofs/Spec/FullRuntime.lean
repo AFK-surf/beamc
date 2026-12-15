@@ -133,7 +133,7 @@ structure Runtime (World : Type) where
   /-- R-RT-FETCH (`TCB-ORACLE`). One drain of process `pid`'s inbound signal queue
   (`scheduler::fetch_signals`): every message and exit that reaches a process reaches it through
   this request, with the world (other processes, links, monitors, timers) moving on. The default
-  (nothing ever arrives) is the runtime of a run with one process: `F0-ONE-PROCESS`. -/
+  (nothing ever arrives) is the runtime of a run with one process (`Runtime.OneProcess`). -/
   fetch : World → EntityId → Fetched × World := fun w _ => ({}, w)
 
 /-- A BIF call on the world. A table MFA (`pureBif`) is a value: its outcome is
@@ -160,11 +160,9 @@ inductive Runtime.Fetches (runtime : Runtime World) (pid : EntityId) :
       runtime.fetch w pid = (f, w₁) → Runtime.Fetches runtime pid w₁ msgs exit w' →
       Runtime.Fetches runtime pid w (f.messages ++ msgs) (f.exit.orElse fun _ => exit) w'
 
-/-- **`F0-ONE-PROCESS`** (named premise; FALSE for hello): the runtime never delivers a message
-or an exit to any process (every `fetch` is empty, in every world, for every pid; under it a
-self-send, a timer message or an I/O reply is lost too). Until SIGNAL-FETCH-COMMUTE (F2 step 5)
-closes it, a theorem under this premise is vacuous for every program in whose run a message or
-an exit signal reaches the process. -/
+/-- The one-process runtime: every `fetch` is empty, in every world, for every pid. No statement
+takes it as a premise since F2 step 5 (`ArrivalsOk` replaced it, `OneProcess.arrivalsOk`); the
+witnesses whose runs have no arrival (F0, objF0) build their premise from it. -/
 def Runtime.OneProcess (runtime : Runtime World) : Prop :=
   ∀ w pid, runtime.fetch w pid = ({}, w)
 
@@ -218,18 +216,39 @@ theorem Runtime.Fetches.trans {runtime : Runtime World} {pid : EntityId} {w₀ w
     simpa [hfe, List.append_assoc] using this
 
 /-- **`FETCH-LOCAL`** (SIGNAL-FETCH-COMMUTE, message half; per admitted row: R2b-a's column
-`beamc_core::mach_verify::linear::table::Admitted::fetch_local`, gate column pending K2's #1713): a BIF request of an admitted MFA answers the same, with the same trace, whether or not
-process `pid`'s inbound queue was drained before it, and draining afterwards catches up. The
-machine fetches at rows the source does not (Yield), so the two sides call the BIF on worlds a
-drain apart. False for BIFs that read their own queue (`process_info(self(), messages)`,
-`process_request.rs:371`), which are outside the admission set. -/
+`beamc_core::mach_verify::linear::table::Admitted::fetch_local`, gate column pending K2's #1713): a
+BIF request of an admitted MFA answers the same whether or not the inbound queue of a process
+(any `pid`: `bifStep` has no caller pid) was drained before it. The machine fetches at rows the
+source does not (Yield), so the two sides call the BIF on worlds a drain apart; the trace then
+agrees too (`bifStep_trace_of_outcome`). Nothing is said of the worlds after the call: no proof
+uses it (the F0 BIF rows fetch nowhere in beamrt, `ABI_ROWSAT.md` S1). False for BIFs that read
+their own queue (`process_info(self(), messages)`, `process_request.rs:371`), which are outside
+the admission set. A runtime clause meant to hold of beamrt for good, like R-RT-FETCH. -/
 def Runtime.FetchLocal (runtime : Runtime World) (admitted : Nat → Nat → Nat → Prop) : Prop :=
   ∀ pid w w' msgs callerMod modAtom funAtom args,
     admitted modAtom funAtom args.length →
     runtime.Fetches pid w msgs none w' →
-    let r := runtime.bifStep w callerMod modAtom funAtom args
-    let r' := runtime.bifStep w' callerMod modAtom funAtom args
-    r'.1 = r.1 ∧ r'.2.2 = r.2.2 ∧ runtime.Fetches pid r.2.1 msgs none r'.2.1
+    (runtime.bifStep w' callerMod modAtom funAtom args).1 =
+      (runtime.bifStep w callerMod modAtom funAtom args).1
+
+/-- A BIF step's trace is a function of its outcome and request: two calls of the same request
+that answer the same emit the same trace (the world is not in the event). -/
+theorem Runtime.bifStep_trace_of_outcome (runtime : Runtime World) {w w' : World}
+    {callerMod modAtom funAtom : Nat} {args : List FullVal}
+    (h : (runtime.bifStep w' callerMod modAtom funAtom args).1 =
+      (runtime.bifStep w callerMod modAtom funAtom args).1) :
+    (runtime.bifStep w' callerMod modAtom funAtom args).2.2 =
+      (runtime.bifStep w callerMod modAtom funAtom args).2.2 := by
+  unfold Runtime.bifStep at h ⊢
+  cases hp : pureBif runtime.atomNames modAtom funAtom args.length with
+  | some i => rfl
+  | none =>
+    rcases e1 : runtime.invokeBif w' (BifRequest.at runtime.atoms callerMod modAtom funAtom args)
+      with ⟨o1, n1⟩
+    rcases e2 : runtime.invokeBif w (BifRequest.at runtime.atoms callerMod modAtom funAtom args)
+      with ⟨o2, n2⟩
+    simp only [e1, e2] at h ⊢
+    rw [h]
 
 /-- The message half of SIGNAL-FETCH-COMMUTE for the admitted requests `admitted`: no exit signal
 arrives (`NO-EXIT-SIGNAL`, until the exit half), and the admitted BIFs commute with early fetches
@@ -238,14 +257,44 @@ structure Runtime.ArrivalsOk (runtime : Runtime World) (admitted : Nat → Nat �
   noExit : runtime.NoExitSignal
   fetchLocal : runtime.FetchLocal admitted
 
-/-- `F0-ONE-PROCESS` gives both, for any admission set. -/
+/-- The one-process runtime (nothing ever arrives) gives both, for any admission set. -/
 theorem Runtime.OneProcess.arrivalsOk {runtime : Runtime World} (one : runtime.OneProcess)
     {admitted : Nat → Nat → Nat → Prop} : runtime.ArrivalsOk admitted where
   noExit := one.noExitSignal
   fetchLocal := by
     intro pid w w' msgs callerMod modAtom funAtom args _ h
-    obtain ⟨rfl, -, rfl⟩ := Runtime.Fetches.of_oneProcess one h
-    exact ⟨rfl, rfl, .done _⟩
+    obtain ⟨-, -, rfl⟩ := Runtime.Fetches.of_oneProcess one h
+    rfl
+
+/-- A runtime where messages do arrive: process worlds `true` hold one undelivered message, which
+the next fetch delivers; BIFs answer `[]` without reading the world. -/
+def Runtime.arrivalWitness : Runtime Bool where
+  atoms := ⟨0, 0⟩
+  tryClauseAtom := 0
+  exceptionExitAtom := 0
+  infinityAtom := 0
+  timeoutValueAtom := 0
+  allAtom := 0
+  invokeBif w _ := (.returned .nil, w)
+  send w _ _ _ := (.returned .nil, w)
+  wait w _ _ := (.blocked, w)
+  fetch w _ := if w then ({ messages := [(false, .nil)] }, false) else ({}, false)
+
+/-- `ArrivalsOk` holds of a runtime that delivers messages, for every admission set. -/
+theorem Runtime.arrivalWitness_arrivalsOk {admitted : Nat → Nat → Nat → Prop} :
+    Runtime.arrivalWitness.ArrivalsOk admitted where
+  noExit w _ := by cases w <;> rfl
+  fetchLocal := by
+    intro pid w w' msgs callerMod modAtom funAtom args _ _
+    unfold Runtime.bifStep
+    cases hp : pureBif Runtime.arrivalWitness.atomNames modAtom funAtom args.length <;> rfl
+
+/-- ... and that runtime is not `OneProcess`: `ArrivalsOk` is strictly weaker than the premise
+it replaced. -/
+theorem Runtime.arrivalWitness_not_oneProcess (pid : EntityId) :
+    ¬ Runtime.arrivalWitness.OneProcess := fun one => by
+  have h := congrArg (fun r => r.1.messages) (one true pid)
+  simp [Runtime.arrivalWitness] at h
 
 /-- A BIF call of a process: `bifStep` on its world. -/
 def Runtime.callBif (runtime : Runtime World) (process : Process World)
