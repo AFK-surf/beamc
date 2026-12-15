@@ -240,4 +240,50 @@ theorem fwd_sar_n {zx ox x : BitVec 64} {k : Nat} (hk : k < 64) (hx : KB zx ox x
   simp only [BitVec.sshiftRight', ofNat_toNat hk] at h
   exact h
 
+theorem lowMask_ofNat {k : Nat} (hk : k ≤ 64) : lowMask (BitVec.ofNat 64 k) = lowMaskN k := by
+  unfold lowMask lowMaskN
+  by_cases h0 : k = 0
+  · subst h0; simp
+  · by_cases h64 : k = 64
+    · subst h64; decide
+    · have hk' : k < 64 := by omega
+      have : BitVec.ofNat 64 k ≠ 0 := by
+        intro e; apply h0; have := congrArg BitVec.toNat e; rw [ofNat_toNat hk'] at this; simpa using this
+      rw [if_neg this, if_neg h0, BitVec.ushiftRight_eq']
+      congr 1
+      rw [BitVec.toNat_sub, ofNat_toNat hk']; simp; omega
+
+theorem bwd_shl_n {zr or_ x : BitVec 64} {k : Nat} (hk : k < 64) (hr : KB zr or_ (x <<< k)) :
+    KB ((zr >>> k) &&& lowMaskN (64 - k)) (or_ >>> k) x := by
+  have hs : BitVec.ofNat 64 k < 64#64 := by
+    rw [BitVec.lt_def, ofNat_toNat hk]; simp; omega
+  have hr' : KB zr or_ (x <<< BitVec.ofNat 64 k) := by
+    simp only [BitVec.shiftLeft_eq', ofNat_toNat hk]; exact hr
+  have h := bwd_shl hs hr'
+  have e : (64#64 - BitVec.ofNat 64 k) = BitVec.ofNat 64 (64 - k) := by
+    apply BitVec.eq_of_toNat_eq; rw [BitVec.toNat_sub, ofNat_toNat hk, BitVec.toNat_ofNat]; simp; omega
+  rw [e, lowMask_ofNat (by omega)] at h
+  simp only [BitVec.ushiftRight_eq', ofNat_toNat hk] at h
+  exact h
+
+theorem bwd_shr_n {zr or_ x : BitVec 64} {k : Nat} (hk : k < 64) (hr : KB zr or_ (x >>> k)) :
+    KB ((zr &&& ((~~~0#64) >>> k)) <<< k) ((or_ &&& ((~~~0#64) >>> k)) <<< k) x := by
+  have hs : BitVec.ofNat 64 k < 64#64 := by
+    rw [BitVec.lt_def, ofNat_toNat hk]; simp; omega
+  have hr' : KB zr or_ (x >>> BitVec.ofNat 64 k) := by
+    simp only [BitVec.ushiftRight_eq', ofNat_toNat hk]; exact hr
+  have h := bwd_shr hs hr'
+  simp only [BitVec.ushiftRight_eq', BitVec.shiftLeft_eq', ofNat_toNat hk] at h
+  exact h
+
+theorem bwd_sar_n {zr or_ x : BitVec 64} {k : Nat} (hk : k < 64) (hr : KB zr or_ (x.sshiftRight k)) :
+    KB ((zr &&& ((~~~0#64) >>> k >>> 1)) <<< k) ((or_ &&& ((~~~0#64) >>> k >>> 1)) <<< k) x := by
+  have hs : BitVec.ofNat 64 k < 64#64 := by
+    rw [BitVec.lt_def, ofNat_toNat hk]; simp; omega
+  have hr' : KB zr or_ (x.sshiftRight' (BitVec.ofNat 64 k)) := by
+    simp only [BitVec.sshiftRight', ofNat_toNat hk]; exact hr
+  have h := bwd_sar hs hr'
+  simp only [BitVec.ushiftRight_eq', BitVec.shiftLeft_eq', ofNat_toNat hk] at h
+  simpa using h
+
 end BeamcProofs.RouteB.Derive

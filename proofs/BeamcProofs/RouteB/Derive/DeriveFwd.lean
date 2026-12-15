@@ -103,7 +103,7 @@ theorem u64_max_bv : UScalar.bv core.num.U64.MAX = ~~~0#64 := by
     | (apply BitVec.eq_of_toNat_eq; rw [← u64_val, u64_max_val]; simp)
 
 /-- `low_mask k` is `lowMaskN k`. -/
-theorem low_mask_bv {k : U32} {m : U64} (hk : k.val < 64) (h : certcheck_derive.low_mask k = ok m) :
+theorem low_mask_bv {k : U32} {m : U64} (hk : k.val ≤ 64) (h : certcheck_derive.low_mask k = ok m) :
     UScalar.bv m = lowMaskN k.val := by
   unfold certcheck_derive.low_mask at h
   unfold lowMaskN
@@ -277,7 +277,7 @@ theorem row_w_fwd_ok {ρ : Nat → BitVec 64} {ar : BeamcCore.Opt.ssa_sym.sym.Ar
         (UScalar.ShiftLeft_spec x.z (UScalar.cast .U32 i) (UScalar.size .U64) (by rw [kv]; simp; omega) rfl)
       rw [hy2] at hz1; ok_inj hz1; subst hz1
       obtain ⟨m, hm, h⟩ := (bind_eq_ok _ _ _).mp h
-      have hmv := low_mask_bv (by rw [kv]; exact k64) hm
+      have hmv := low_mask_bv (by rw [kv]; omega) hm
       obtain ⟨i4, hi4, h⟩ := (bind_eq_ok _ _ _).mp h; simp only [lift] at hi4; ok_inj hi4; subst hi4
       have kb := fwd_shl_n k64 gx.1
       rw [kv] at hb1 hb2 hmv
