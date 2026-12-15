@@ -811,69 +811,189 @@ inductive Run (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog) (tbl 
   | step {s tr s' tr' s''} : MachEvStep arch abi prog tbl runtime s tr s' →
       Run arch abi prog tbl runtime s' tr' s'' → Run arch abi prog tbl runtime s (tr ++ tr') s''
 
-/-- **What a barrier's call does** (P1's rule 6/10 ruling): from `s` at the call op, every run
-that comes back to the op after it, in the same function and frames, resumes there either with a
-returned word (`ret` is not `THE_NON_VALUE`) or raised (`THE_NON_VALUE` and the exception
-`ExcOf`); SP and `ctx` are kept, every callee-saved register and every stack word outside the
-call's written slots is kept, and when the call collects only `Relocated` (`collects`). The third
-case, no return, is the runs that end (`MachEv.Ends`), halt (`Halts`) or exit on the stack
-(`StackExit`) before coming back: not this predicate's (the walk stops there). -/
-structure CallBack (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog)
-    (collects : Bool) (k liveX : Nat) (s s' : State W) : Prop where
+/-- **What a call does, back at the next op** (P1's rule 6/10 ruling, with (a) the caller's stack,
+(b) the `ctx` frame rule, (c) the heap view): the call resumes at the next op in the same function
+and frames with SP and `ctx` kept; every `ctx` word the row does not write is kept (a collecting
+row may relocate the exception words and x registers); every stack word is in the row's written
+slots, unchanged, or (collecting) a relocated root; a collecting call keeps only `Relocated` and the
+non-root CSRs, a non-collecting one every CSR, the young generation's start and every
+representation (`ReprKept`). This is `RowSat`'s frame, for any row (`rowSat_callBack`); a
+compiled callee's run gives it through its contract (`CalleeOk`, T7). The outcome (returned /
+raised) is the row's own (`bifDirect_result`). -/
+structure CallBack (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog) (row : AbiRow)
+    (s s' : State W) : Prop where
   pc : s'.m.pc = s.m.pc + 1
   func : s'.func = s.func
   frames : s'.frames = s.frames
   running : s'.outcome = .running
   sp : s'.m.regs arch.spReg = s.m.regs arch.spReg
   ctx : s'.m.regs arch.ctxReg = s.m.regs arch.ctxReg
-  csrs : collects = false → ∀ r ∈ arch.csrs, s'.m.regs r = s.m.regs r
-  kept : collects = false → ReprKept arch prog s s'
-  relocated : collects = true → Relocated arch abi prog k liveX s s'
-  outcome : (s'.m.regs arch.retReg ≠ theNonValue ∧
-      ∃ v, FullRepr (heapView arch prog s') (s'.m.regs arch.retReg) v) ∨
-    (s'.m.regs arch.retReg = theNonValue ∧ ∃ e, ExcOf arch abi prog s' e)
+  ctxw : ∀ f, CtxReal abi f → row.ctxWrites f = false → ctxWord abi s' f = ctxWord abi s f ∨
+    (row.collects = true ∧ (f = .excReason ∨ f = .excTrace ∨ ∃ i, f = .xReg i))
+  stack : ∀ a, InStack arch s a → a % 8 = 0 → Written row s.m a ∨
+    s'.m.mem.read64 (BitVec.ofNat 64 a) = s.m.mem.read64 (BitVec.ofNat 64 a) ∨
+    (row.collects = true ∧
+      Loc.slot (BitVec.ofNat 64 a) ∈ machRoots arch abi prog s (s.m.pc + 1) (row.liveX s.m) row.ctxWrites)
+  heap : if row.collects then
+      Relocated arch abi prog (s.m.pc + 1) (row.liveX s.m) s s' row.ctxWrites ∧
+      (∀ r ∈ arch.csrs, Loc.reg r ∉ machRoots arch abi prog s (s.m.pc + 1) (row.liveX s.m) row.ctxWrites →
+        s'.m.regs r = s.m.regs r)
+    else
+      (∀ r ∈ arch.csrs, s'.m.regs r = s.m.regs r) ∧ s'.proc.youngLo = s.proc.youngLo ∧
+      ReprKept arch prog s s'
+
+/-- **A runtime row that resumes at the next op is a `CallBack`.** -/
+theorem rowSat_callBack {runtime : Runtime W} {sig} {row : AbiRow} {s s' : State W} {tr : Trace}
+    (h : RowSat arch abi prog runtime sig row s tr s') (next : row.resumes = .next) :
+    CallBack arch abi prog row s s' := by
+  unfold RowSat at h
+  obtain ⟨hres, hrun, -, -, -, -, -, -, -, hctx, -, hctxw, hstack, hheap, -⟩ := h
+  rw [next] at hres
+  obtain ⟨pc, func, frames, -, sp⟩ := hres
+  refine ⟨pc, func, frames, hrun, sp, hctx, hctxw, fun a ha h8 => hstack next a ha h8, ?_⟩
+  cases hc : row.collects
+  · simp only [hc] at hheap ⊢
+    exact ⟨hheap.1, hheap.2.1, hheap.2.2.1⟩
+  · simp only [hc, if_true] at hheap ⊢
+    exact hheap
+
+/-! ### T8 `call_bif_direct` -/
+
+/-- **The BIF row's outcome** (`RowSem.bifDirect`, R-RT-CallBifDirect): the key in argument 1 names
+an F0 builtin `(m, f, n)`, the `n` arguments `arch.arg s.m (2 + i)` represent the BIF's arguments,
+and the call returns a value represented in the return register, or raises (`THE_NON_VALUE` and
+the exception). -/
+theorem bifDirect_result {runtime : Runtime W} {sig} {row : AbiRow} {s s' : State W} {tr : Trace}
+    (h : RowSat arch abi prog runtime sig row s tr s') (sem : row.sem = .bifDirect) :
+    ∃ modAtom funAtom arity vals outcome w₁,
+      prog.bifOfKey (arch.arg s.m 1).toNat = some (modAtom, funAtom, arity) ∧
+      2 + arity ≤ arch.cArgs.length ∧
+      BeamcProofs.Spec.F0Builtin (prog.atomName modAtom) (prog.atomName funAtom) arity ∧
+      ArgsRepr (heapView arch prog s) ((List.range arity).map (fun i => arch.arg s.m (2 + i))) vals ∧
+      runtime.bifStep s.proc.world (prog.modAtom s.func) modAtom funAtom vals = (outcome, w₁, tr) ∧
+      match outcome with
+      | .returned v => FullRepr (heapView arch prog s') (s'.m.regs arch.retReg) v
+      | .raised e => s'.m.regs arch.retReg = theNonValue ∧ ExcOf arch abi prog s' e := by
+  unfold RowSat at h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, hsem, -⟩ := h
+  rw [sem] at hsem
+  obtain ⟨m, f, n, vals, out, hk, hn, hb, hargs, hstep, hout⟩ := hsem
+  exact ⟨m, f, n, vals, out, w₁, hk, hn, hb, hargs, hstep, hout⟩
+
+/-- Along a direct BIF call's `BifArgs` (registers other than `ctx` / SP), every arena grows into
+the last. -/
+theorem bifArgs_grows {p : mach_verify.segprod.Prod} {s : Std.I64}
+    {ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {args : List Std.U32}
+    (rn : ∀ r ∈ p.ri.args.val, ¬ r = p.ri.ctx ∧ ¬ r = p.ri.sp)
+    {arenas : List BeamcCore.Opt.ssa_sym.sym.Arena}
+    (alast : arenas[args.length]? = some ar')
+    (hall : ∀ j (hj : j < args.length), ∃ ra a b, p.ri.args.val[2 + j]? = some ra ∧ arenas[j]? = some a ∧
+      arenas[j + 1]? = some b ∧ mach_verify.segprod.reg p a ra s = ok (args[j], b)) :
+    ∀ d j (b : BeamcCore.Opt.ssa_sym.sym.Arena), j + d = args.length → arenas[j]? = some b →
+      Grows b ar' := by
+  intro d
+  induction d with
+  | zero =>
+    intro j b hj hb
+    simp at hj; subst hj
+    rw [alast] at hb; cases hb; exact Grows.refl _
+  | succ d ih =>
+    intro j b hj hb
+    obtain ⟨ra, a, c, hra, ha, hc, hreg⟩ := hall j (by omega)
+    rw [hb] at ha; cases ha
+    have := rn ra (List.mem_of_getElem? hra)
+    exact (reg_grows hreg this.1 this.2).trans (ih (j + 1) c (by omega) hc)
+
+theorem callClobbers_grows {p : mach_verify.segprod.Prod} {a b : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {rets} {ws} (h : mach_verify.segprod.call_clobbers p a rets = ok (ws, b)) : Grows a b := by
+  unfold mach_verify.segprod.call_clobbers at h
+  obtain ⟨⟨pl, a1⟩, hpl, h⟩ := (bind_eq_ok _ _ _).mp h
+  have g1 : Grows a a1 := intern_grows (by unfold ssa_sym.sym.Arena.imm at hpl; exact hpl)
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  have e := Result.ok_injective h
+  simp only [Prod.mk.injEq] at e
+  obtain ⟨-, rfl⟩ := e
+  exact g1
+
+/-- **T8 `call_bif_direct`, the arguments**: the barrier `Barrier B_CALL_BIF [m, f] args`, argument
+`j`'s node evaluating at the reads before the op to the BIF row's argument word `arch.arg s.m
+(2 + j)` (argument register `2 + j`). -/
+theorem callBifDirect_args {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs atoms} {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {pos : Std.Usize} {sp : Std.I64}
+    {func k : Std.U32} (hf : mach_verify.segprod.THUNK_CALL_BIF_DIRECT = ok func)
+    {start on_path first prev sub o p' ar' sp' on' first' prev' sub'}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallFunc func k) pos sp start on_path
+      first prev sub = ok (.Ok o, p', ar', sp', on', first', prev', sub'))
+    (ra : RegsAgree arch p.ri) (rn : ∀ r ∈ p.ri.args.val, ¬ r = p.ri.ctx ∧ ¬ r = p.ri.sp)
+    (noOvf : ar'.overflow = false) {E : WEnv} {ρ : Nat → BitVec 64} (m : BeamcProofs.Sim.MState) :
+    ∃ imm args ws, o = .Step (.Barrier mach_verify.segprod.B_CALL_BIF imm args) ws ∧
+      ∀ j (hj : j < args.val.length),
+        evalW (wArena ar') E ρ (Reads.ofState m) (args.val[j].val + 1) args.val[j].val =
+          arch.arg m (2 + j) := by
+  obtain ⟨-, -, hc⟩ := BeamcProofs.RouteB.E2.one_op_callBifDirect hf h
+  obtain ⟨a1, kk, -, -, mm, ff, n, -, guard, args, ar1, hlen, ⟨arenas, alen, a0, alast, hall⟩,
+    ws, imm, hws, -, ho⟩ := BeamcProofs.RouteB.E2.call_bif_direct_ok hc
+  refine ⟨imm, args, ws, ho, fun j hj => ?_⟩
+  obtain ⟨r, a, b, hr, ha, hb, hreg⟩ := hall j hj
+  have g1 : Grows ar1 ar' := callClobbers_grows hws
+  have gb : Grows b ar' :=
+    (bifArgs_grows rn alast hall (args.val.length - (j + 1)) (j + 1) b (by omega) hb).trans g1
+  have bo : b.overflow = false := by
+    cases e : b.overflow
+    · rfl
+    · rw [gb.2 e] at noOvf; cases noOvf
+  have := rn r (List.mem_of_getElem? hr)
+  rw [reg_eval hreg this.1 this.2 gb.1 bo (Reads.ofState m)]
+  have hc : arch.cArgs[2 + j]? = some r.val := by
+    rw [← ra.args, List.getElem?_map, hr]; rfl
+  simp [Arch.arg, hc, Reads.ofState]
+
+/-! ### T7 `CallFunc f`: the callee's contract -/
 
 /-- The first return of a run to the op after `s`'s, in `s`'s function and frames. -/
 def BackAt (s s' : State W) : Prop :=
   s'.func = s.func ∧ s'.frames = s.frames ∧ s'.m.pc = s.m.pc + 1
 
-/-- **T7 `CallFunc f`** (a compiled function): the segment's `Barrier B_CALL_DIRECT [f] args` step;
-the callee's arguments are the barrier's `args` words (`argWord` = `evalW` of each node at the reads
-before the op), and every run back to the next op is a `CallBack` (non-collecting: a compiled
-callee is a Mach function, its own collections are inside the run and keep the caller's roots
-`Relocated`, so `collects := true`). -/
+/-- **The callee's contract** (P1 12-14 14:40, discharged at composition by the function-level
+induction, LV's `CutPremises`): from the state after the call edge, every run whose first return
+reaches the op after the call is a `CallBack` as a collecting row (`row` names the frame the callee
+keeps: no `ctx` writes, no written slots, its roots relocated), with a returned or raised outcome. -/
+def CalleeOk (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog) (tbl : MachEv.AbiTable W)
+    (runtime : Runtime W) (row : AbiRow) (s : State W) : Prop :=
+  ∀ (tr : Trace) s₁ s', MachEvStep arch abi prog tbl runtime s [] s₁ →
+    Run arch abi prog tbl runtime s₁ tr s' → BackAt s s' →
+    (∀ (tr₁ : Trace) s₂ (tr₂ : Trace), tr = tr₁ ++ tr₂ → Run arch abi prog tbl runtime s₁ tr₁ s₂ →
+      BackAt s s₂ → s₂ = s') →
+    CallBack arch abi prog row s s' ∧
+    ((s'.m.regs arch.retReg ≠ theNonValue ∧
+        ∃ v, FullRepr (heapView arch prog s') (s'.m.regs arch.retReg) v) ∨
+      (s'.m.regs arch.retReg = theNonValue ∧ ∃ e, ExcOf arch abi prog s' e))
+
+/-- **T7 `CallFunc f`** (a compiled function): the segment's `Barrier B_CALL_DIRECT [f] args` step,
+the callee's arguments the barrier's `args` words (`tailJmpFunc_words`' shape: an argument
+register's `InReg` leaf, past them the `ctx` x register's `InMem` leaf), and, given the callee's
+contract, every run back to the next op a `CallBack` with a returned / raised outcome. -/
 theorem callFunc_back {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {sigs atoms} {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {pos : Std.Usize} {sp : Std.I64}
     {func k : Std.U32} (direct : func.val < 4294967040)
     {start on_path first prev sub o p' ar' sp' on' first' prev' sub'}
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallFunc func k) pos sp start on_path
       first prev sub = ok (.Ok o, p', ar', sp', on', first', prev', sub'))
-    (ra : RegsAgree arch p.ri) {s : State W} (at_ : At prog mf s pos) {E : WEnv}
-    {ρ : Nat → BitVec 64} (pins : Pins arch.spReg arch.ctxReg (spWord sp) E (Reads.ofState s.m))
-    (pv : PathVal (wArena ar') E ρ) :
-    ∃ imm args ws, o = .Step (.Barrier mach_verify.segprod.B_CALL_DIRECT imm args) ws ∧
-      (∀ j (hj : j < args.val.length), argWord arch abi s j =
-        evalW (wArena ar') E ρ (Reads.ofState s.m) (args.val[j].val + 1) args.val[j].val) ∧
-      ∀ (tr : Trace) s', Run arch abi prog tbl runtime s tr s' → BackAt s s' →
-        (∀ (tr₁ : Trace) s₁ (tr₂ : Trace), tr = tr₁ ++ tr₂ → Run arch abi prog tbl runtime s tr₁ s₁ → BackAt s s₁ →
-          s₁ = s') →
-        CallBack arch abi prog true (s.m.pc + 1) (prog.nparams func.val) s s' := by
-  sorry
-
-/-- **T9 `CallRt Send`** and **T8** (`call_bif_direct`, `ApplyMfaPacked` + `CallInd`): one `rtCall`
-edge (or the resolver's edge then the x-entry call) back to the next op, a `CallBack` with the
-row's `collects`. Stated per op once T7's shape is agreed (same conclusion, the row's `collects`
-and `liveX`). -/
-theorem send_back {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
-    {sigs atoms} {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {pos : Std.Usize} {sp : Std.I64} {k : Std.U32}
-    {start on_path first prev sub o p' ar' sp' on' first' prev' sub'}
-    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallRt .Send k) pos sp start on_path
-      first prev sub = ok (.Ok o, p', ar', sp', on', first', prev', sub'))
-    (ra : RegsAgree arch p.ri) {s : State W} (at_ : At prog mf s pos) {tr s'}
-    (st : MachEvStep arch abi prog tbl runtime s tr s') :
-    (tbl.row (.rt .Send)).resumes = .next →
-    CallBack arch abi prog (tbl.row (.rt .Send)).collects (s.m.pc + 1)
-      ((tbl.row (.rt .Send)).liveX s.m) s s' := by
-  sorry
+    {row : AbiRow} {s : State W} (callee : CalleeOk arch abi prog tbl runtime row s)
+    {tr : Trace} {s₁ s' : State W} (e1 : MachEvStep arch abi prog tbl runtime s [] s₁)
+    (run : Run arch abi prog tbl runtime s₁ tr s') (back : BackAt s s')
+    (first : ∀ (tr₁ : Trace) s₂ (tr₂ : Trace), tr = tr₁ ++ tr₂ →
+      Run arch abi prog tbl runtime s₁ tr₁ s₂ → BackAt s s₂ → s₂ = s') :
+    (∃ imm args ws, o = .Step (.Barrier mach_verify.segprod.B_CALL_DIRECT imm args) ws) ∧
+      CallBack arch abi prog row s s' ∧
+      ((s'.m.regs arch.retReg ≠ theNonValue ∧
+          ∃ v, FullRepr (heapView arch prog s') (s'.m.regs arch.retReg) v) ∨
+        (s'.m.regs arch.retReg = theNonValue ∧ ∃ e, ExcOf arch abi prog s' e)) := by
+  obtain ⟨-, -, np, nr, -, args, ar1, -, rets, -, ws, imm, -, -, ho⟩ :=
+    BeamcProofs.RouteB.E2.one_op_callFunc direct h
+  exact ⟨⟨imm, args, ws, ho⟩, callee tr s₁ s' e1 run back first⟩
 
 end BeamcProofs.RouteB.E2.Glue
