@@ -139,22 +139,22 @@ theorem closureEntry_linked {plan : ssa.program.LiftPlan} {core : BeamcCore.Opt.
 /-- **`CALL-RESOLVES`, closure half: the closure tables agree** (the `signatures` input of
 `LiftB0Resolve.resolution_transfer`). Every entry of the projected module's closure table has an entry
 with the same signature in the reference translation's, given the per-entry facts of
-`closureEntry_linked` for every FunT entry (`functions`, `freeFits`) and that the module's atom is
-`mc`'s (`modAtom`). Every lambda the FunT lists has an entry, made or not (`closureEntries`). -/
+`closureEntry_linked` for every FunT entry (`functions`) and that the module's atom is `mc`'s
+(`modAtom`). The FunT's distinct indices and `num_free ≤ arity` of every entry are not inputs: the
+projection only accepts a module whose tables pass `tablesAccepted` (`Frontend.projection_tables`).
+Every lambda the FunT lists has an entry, made or not (`closureEntries`). -/
 theorem signatures_linked {plan : ssa.program.LiftPlan} {core : BeamcCore.Opt.ssa.SsaProgram} {k : Nat}
     {m : beamc_core.beam.BeamModule} {mc : BeamcCore.Opt.ssa.program.ModCtx}
     (atK : (plan.prog.modules.val.zip plan.ctx.mods.val)[k]? = some (m, mc))
     (first : ∀ j < k, ∀ m' mc', (plan.prog.modules.val.zip plan.ctx.mods.val)[j]? = some (m', mc') →
       mc'.mod_atom.val ≠ mc.mod_atom.val)
     (labelsDistinct : (m.funs.val.map fun f => f.label.val).Nodup)
-    (indicesDistinct : (m.funs.val.map fun f => f.index.val).Nodup)
     (labelInjective : ∀ (l l' : Nat) (id : Std.U32), id ≠ ssa.program.NONE →
       mc.label_func.val[l]? = some id → mc.label_func.val[l']? = some id → l = l')
     (functions : ∀ fe ∈ m.funs.val, ∃ (callee : BeamcCore.Opt.ssa.FuncId) (g : BeamcCore.Opt.ssa.SsaFunction),
       mc.label_func.val[fe.label.val]? = some callee ∧ callee ≠ ssa.program.NONE ∧
       core.functions.val[callee.val]? = some g ∧ g.id = callee ∧ g.mod_atom.val = mc.mod_atom.val ∧
       g.conv = .Boxed ∧ g.param_types.val.length = fe.arity.val)
-    (freeFits : ∀ fe ∈ m.funs.val, fe.num_free.val ≤ fe.arity.val)
     {link : BeamcProofs.Frontend.Linkage} {ls : List (Option BeamcProofs.Spec.FullVal)}
     {program : BeamcProofs.Spec.FullBeam.Program}
     (projected : BeamcProofs.Frontend.projectModule link m ls = some program)
@@ -163,11 +163,12 @@ theorem signatures_linked {plan : ssa.program.LiftPlan} {core : BeamcCore.Opt.ss
       ∃ e', (CoreToFullSsa.programLink core (some (funIndexOf plan))).funs a index = some e' ∧
         e'.signature = e.signature := by
   intro a index e found
+  have tables := BeamcProofs.Frontend.projection_tables projected
   obtain ⟨atom, fe, entry, rfl, sig⟩ := BeamcProofs.Frontend.projectModule_funs projected found
   obtain rfl : a = mc.mod_atom.val := Option.some.inj (atom.symm.trans modAtom)
   obtain ⟨callee, g, named, real, row, same, module, boxed, params⟩ := functions fe entry
-  obtain ⟨e', at', sig'⟩ := closureEntry_linked atK first labelsDistinct indicesDistinct labelInjective
-    entry named real row same module boxed params (freeFits fe entry)
+  obtain ⟨e', at', sig'⟩ := closureEntry_linked atK first labelsDistinct tables.funIdsUnique labelInjective
+    entry named real row same module boxed params (tables.funs fe entry).2.2
   exact ⟨e', at', sig'.trans sig.symm⟩
 
 end BeamcProofs.Top.LiftMakeFunLink
