@@ -1,4 +1,5 @@
 import BeamcProofs.SsaSym.Instr
+import BeamcProofs.SsaSym.PureExt
 import BeamcProofs.SsaSym.Intern
 import BeamcProofs.SsaSym.Arena
 import BeamcProofs.Opt.Extracted.CoreToFullSsaExt
@@ -221,6 +222,9 @@ computes it. -/
 def tagWord (arity tag : U32) : Int :=
   (UScalar.hcast .I64 (((⟨(UScalar.cast .U64 arity).bv <<< 32⟩ : U64)) ||| UScalar.cast .U64 tag)).val
 
+/-- `box_bool_if`: a `Term`-destination test result boxed as the atom (`OP_BOX_BOOL`). -/
+def boxT (bx : Bool) (t : STree) : STree := if bx then .op 30 t .absent else t
+
 /-- The recipe of `ssa_sym::ssa::instr_sym`. Operand symbols `args` in `instr_uses` order. -/
 def baseRecipe (f : ssa.SsaFunction) (ins : ssa.SsaInstr) (args : List Nat) : Recipe :=
   let is (v : ssa.ValId) (t : ssa.ValType) := hasType f v t
@@ -271,23 +275,24 @@ def baseRecipe (f : ssa.SsaFunction) (ins : ssa.SsaInstr) (args : List Nat) : Re
     match dsts.val, pargs.val, op, fail with
     | [dst], ps, op, none =>
       if (is dst .Bool || is dst .Term) && ps.all (is · .Term) then
+        let bx := is dst .Term
         match op, ps with
-        | .TypeTest t, [_] => .pure dst (.op (100 + typeTestCode t) a .absent)
-        | .TestArity k, [_] => .pure dst (.op 10 a (.leaf (.int (UScalar.hcast .I64 k).val)))
+        | .TypeTest t, [_] => .pure dst (boxT bx (.op (100 + typeTestCode t) a .absent))
+        | .TestArity k, [_] => .pure dst (boxT bx (.op 10 a (.leaf (.int (UScalar.hcast .I64 k).val))))
         | .IsTaggedTuple arity tag, [_] =>
-          .pure dst (.op 11 a (.leaf (.int (tagWord arity tag))))
-        | .Cmp c, [_, _] => .pure dst (.op (200 + cmpCode c) a b)
+          .pure dst (boxT bx (.op 11 a (.leaf (.int (tagWord arity tag)))))
+        | .Cmp c, [_, _] => .pure dst (boxT bx (.op (200 + cmpCode c) a b))
         | _, _ => .unsupported
       else .unsupported
     | _, _, _, _ => .unsupported
   | .MakeTuple dst elems stackAlloc =>
-    if !stackAlloc && is dst .Term then .pure dst (.op 14 (.leaf (.int (UScalar.hcast .I64 (alloc.vec.Vec.len elems)).val)) (listTree args))
+    if !stackAlloc && is dst .Term && elems.val.all (is · .Term) then .pure dst (.op 14 (.leaf (.int (UScalar.hcast .I64 (alloc.vec.Vec.len elems)).val)) (listTree args))
     else .unsupported
   | .BoxI64 dst src => if is src .I64 && is dst .Term then .pure dst (.op 17 a .absent) else .unsupported
   | .UnboxI64 dst src e =>
     if is src .Term && is dst .I64 then .fallible dst (.op 18 a .absent) (.fails 18 a .absent) e
     else .unsupported
-  | .MakeCons dst _ _ => .pure dst (.op 15 a b)
+  | .MakeCons dst hd tl => if is hd .Term && is tl .Term then .pure dst (.op 15 a b) else .unsupported
   | .Line _ | .RedsCheck _ | .HeapCheck _ => .marker
   | .CallDirect dsts _ _ exc =>
     if exc.isSome || decide (dsts.val.length > 1) then .unsupported else .effect dsts.val
@@ -829,6 +834,56 @@ theorem instr_sym_loop_ok {dsts : alloc.vec.Vec ssa.ValId} {r r1 : ssa_sym.ssa.I
       refine ⟨k0, f0, e0, ?_⟩
       rw [d0, this, List.take_length]
 
+/-! ### `box_bool_if` -/
+
+theorem box_pre {ar ar' : ssa_sym.sym.Arena} {t s : U32} {bx : Bool}
+    (h : BeamcCore.CertCheck.ssa_sym.ssa.box_bool_if ar t bx = ok (s, ar'))
+    (nov : ar'.overflow = false) (bound : (absArena ar').length < NONE) :
+    ar.overflow = false ∧ absArena ar <+: absArena ar' := by
+  unfold BeamcCore.CertCheck.ssa_sym.ssa.box_bool_if at h
+  cases bx
+  · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨nov, List.prefix_refl _⟩
+  · obtain ⟨n, ir⟩ := intern_full h nov bound
+    exact ⟨n, ir.pre⟩
+
+theorem box_realize {A : Arena} {T : STree} {ar2 ar3 : ssa_sym.sym.Arena} {t s : U32} {bx : Bool}
+    (R : Realized A T (absArena ar2) t.val)
+    (h : BeamcCore.CertCheck.ssa_sym.ssa.box_bool_if ar2 t bx = ok (s, ar3))
+    (nov : ar3.overflow = false) (bound : (absArena ar3).length < NONE) :
+    Realized A (boxT bx T) (absArena ar3) s.val := by
+  unfold BeamcCore.CertCheck.ssa_sym.ssa.box_bool_if at h
+  cases bx
+  · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact R
+  · have ir := intern_spec h nov bound
+    exact .op R .absent (by simpa [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_BOX_BOOL, none_val] using ir)
+
+/-- The tail of a supported test row: the inner node realized, then `box_bool_if` on the
+destination's lane, then `pure`. -/
+theorem test_tail_gen {ar ar1 ar' : ssa_sym.sym.Arena} {dt : ssa.ValType} {vi : ssa.ValId}
+    {t : U32} {r : ssa_sym.ssa.InstrSym} {T : STree} {rc : Recipe}
+    (h : (do let b4 ← BeamcCore.CertCheck.ssa.ValType.Insts.CoreCmpPartialEqValType.eq dt ssa.ValType.Term
+             let (s1, ar2) ← BeamcCore.CertCheck.ssa_sym.ssa.box_bool_if ar1 t b4
+             let r ← BeamcCore.CertCheck.ssa_sym.ssa.pure vi s1
+             ok (r, ar2)) = ok (r, ar'))
+    (nov : ar'.overflow = false) (bound : (absArena ar').length < NONE)
+    (inner : ar1.overflow = false → (absArena ar1).length < NONE →
+      absArena ar <+: absArena ar1 ∧ Realized (absArena ar) T (absArena ar1) t.val)
+    (hrc : rc = .pure vi (boxT (decide (valTypeCode dt = valTypeCode .Term)) T)) :
+    absArena ar <+: absArena ar' ∧ ((absInstrSym r).kind = .unsupported ∨
+      RecipeR (absArena ar) rc (absArena ar') (absInstrSym r)) := by
+  rw [vteq] at h
+  simp only [Std.bind_ok] at h
+  obtain ⟨⟨s1, ar2⟩, hb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨r0, hp, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  obtain ⟨nov1, pre1⟩ := box_pre hb nov bound
+  obtain ⟨pre0, R⟩ := inner nov1 (Nat.lt_of_le_of_lt pre1.length_le bound)
+  refine ⟨pre0.trans pre1, Or.inr ?_⟩
+  subst hrc
+  exact ⟨s1.val, box_realize R hb nov bound, pure_ok hp⟩
+
 theorem prim_cond {f : ssa.SsaFunction} {dst : ssa.ValId} {dt : ssa.ValType}
     (e0 : ∀ t, hasType f dst t = decide (valTypeCode dt = valTypeCode t))
     (hc : valTypeCode dt = valTypeCode .Bool ∨ valTypeCode dt = valTypeCode .Term) :
@@ -844,14 +899,960 @@ theorem prim_realizes {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     (nov : ar'.overflow = false) (bound : (absArena ar').length < NONE) :
     absArena ar <+: absArena ar' ∧ ((absInstrSym r).kind = .unsupported ∨
       RecipeR (absArena ar) (baseRecipe f (.Prim dsts op pargs fl) (args.val.map (·.val)))
-        (absArena ar') (absInstrSym r)) := by sorry  -- SCRATCH ONLY (P2 adapts to #1665)
+        (absArena ar') (absInstrSym r)) := by
+  cases op with
+  | TypeTest t =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    cases fl
+    case some e =>
+      simp only [core.option.Option.is_some, Option.isSome_some, ↓reduceIte] at h
+      unsup h
+    case none =>
+      simp only [core.option.Option.is_some, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at h
+      split at h
+      · unsup h
+      · rename_i hlen
+        have hl1 : dsts.val.length = 1 := by simp at hlen; scalar_tac
+        obtain ⟨dst, hd⟩ := len1 hl1
+        bindv h as vi with hvi
+        obtain ⟨_, hvi'⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hvi
+        have hvd : vi = dst := by simp [hd] at hvi'; exact hvi'
+        subst hvd
+        bindv h as dt with hdt
+        have e0 := hasType_of (vt_ok hdt)
+        rw [vtne] at h
+        simp only [Std.bind_ok] at h
+        split at h
+        · rw [vtne] at h
+          simp only [Std.bind_ok] at h
+          split at h
+          · unsup h
+          · rename_i cB cT
+            have hcond : valTypeCode dt = valTypeCode .Bool ∨ valTypeCode dt = valTypeCode .Term :=
+              Or.inr (by simpa using cT)
+            bindv h as b3 with hb3
+            cases b3
+            case false =>
+              simp only [Bool.false_eq_true, ↓reduceIte] at h
+              unsup h
+            case true =>
+              have hall := all_of_ok hb3
+              simp only [↓reduceIte] at h
+              by_cases hp1 : pargs.len = 1#usize
+              · rw [if_pos hp1] at h
+                obtain ⟨p, hp⟩ := len1 (show pargs.val.length = 1 from (by simpa using congrArg UScalar.val hp1))
+                bindv h as c with hc
+                bindv h as i3 with hi3
+                bindv h as x with hx
+                have hx' : x.val = arg (args.val.map (·.val)) 0 := by simpa using arg_ok hx
+                have hc' : c.val = typeTestCode t := by
+                  cases t <;> (unfold BeamcCore.CertCheck.ssa_sym.ssa.type_test_code at hc; rw [← Result.ok_injective hc]; rfl)
+                have hi3' : i3.val = 100 + typeTestCode t := by
+                  have := UScalar.add_equiv BeamcCore.CertCheck.ssa_sym.ssa.OP_TYPE_TEST c
+                  rw [hi3] at this
+                  simp [BeamcCore.CertCheck.ssa_sym.ssa.OP_TYPE_TEST] at this
+                  omega
+                bindv h as ⟨t1, ar1⟩ with hit
+                have hn : absNode (BeamcCore.Opt.ssa_sym.sym.Node.Op i3 x BeamcCore.CertCheck.ssa_sym.sym.NONE) = .op (100 + typeTestCode t) x.val NONE := by rw [absNode]; simp only [hi3']; rw [if_neg (by omega)]; simp [none_val]
+                exact test_tail_gen h nov bound
+                  (fun n b => let ir := (intern_full hit n b).2; ⟨ir.pre, .op .sym .absent (hn ▸ ir)⟩)
+                  (by have hall2 : pargs.val.all (hasType f · .Term) = true := (by simpa [alloc.vec.Vec.deref] using hall); rw [hp] at hall2; simp only [List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true] at hall2; simp [baseRecipe, hd, hp, prim_cond e0 hcond, hall2, hx', e0] <;> (try (intro _; omega)))
+              · rw [if_neg hp1] at h
+                unsup h
+        · rename_i cB
+          have hcond : valTypeCode dt = valTypeCode .Bool ∨ valTypeCode dt = valTypeCode .Term :=
+            Or.inl (by simpa using cB)
+          bindv h as b3 with hb3
+          cases b3
+          case false =>
+            simp only [Bool.false_eq_true, ↓reduceIte] at h
+            unsup h
+          case true =>
+            have hall := all_of_ok hb3
+            simp only [↓reduceIte] at h
+            by_cases hp1 : pargs.len = 1#usize
+            · rw [if_pos hp1] at h
+              obtain ⟨p, hp⟩ := len1 (show pargs.val.length = 1 from (by simpa using congrArg UScalar.val hp1))
+              bindv h as c with hc
+              bindv h as i3 with hi3
+              bindv h as x with hx
+              have hx' : x.val = arg (args.val.map (·.val)) 0 := by simpa using arg_ok hx
+              have hc' : c.val = typeTestCode t := by
+                cases t <;> (unfold BeamcCore.CertCheck.ssa_sym.ssa.type_test_code at hc; rw [← Result.ok_injective hc]; rfl)
+              have hi3' : i3.val = 100 + typeTestCode t := by
+                have := UScalar.add_equiv BeamcCore.CertCheck.ssa_sym.ssa.OP_TYPE_TEST c
+                rw [hi3] at this
+                simp [BeamcCore.CertCheck.ssa_sym.ssa.OP_TYPE_TEST] at this
+                omega
+              bindv h as ⟨t1, ar1⟩ with hit
+              have hn : absNode (BeamcCore.Opt.ssa_sym.sym.Node.Op i3 x BeamcCore.CertCheck.ssa_sym.sym.NONE) = .op (100 + typeTestCode t) x.val NONE := by rw [absNode]; simp only [hi3']; rw [if_neg (by omega)]; simp [none_val]
+              exact test_tail_gen h nov bound
+                (fun n b => let ir := (intern_full hit n b).2; ⟨ir.pre, .op .sym .absent (hn ▸ ir)⟩)
+                (by have hall2 : pargs.val.all (hasType f · .Term) = true := (by simpa [alloc.vec.Vec.deref] using hall); rw [hp] at hall2; simp only [List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true] at hall2; simp [baseRecipe, hd, hp, prim_cond e0 hcond, hall2, hx', e0] <;> (try (intro _; omega)))
+            · rw [if_neg hp1] at h
+              unsup h
+  | TestArity k =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    cases fl
+    case some e =>
+      simp only [core.option.Option.is_some, Option.isSome_some, ↓reduceIte] at h
+      unsup h
+    case none =>
+      simp only [core.option.Option.is_some, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at h
+      split at h
+      · unsup h
+      · rename_i hlen
+        have hl1 : dsts.val.length = 1 := by simp at hlen; scalar_tac
+        obtain ⟨dst, hd⟩ := len1 hl1
+        bindv h as vi with hvi
+        obtain ⟨_, hvi'⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hvi
+        have hvd : vi = dst := by simp [hd] at hvi'; exact hvi'
+        subst hvd
+        bindv h as dt with hdt
+        have e0 := hasType_of (vt_ok hdt)
+        rw [vtne] at h
+        simp only [Std.bind_ok] at h
+        split at h
+        · rw [vtne] at h
+          simp only [Std.bind_ok] at h
+          split at h
+          · unsup h
+          · rename_i cB cT
+            have hcond : valTypeCode dt = valTypeCode .Bool ∨ valTypeCode dt = valTypeCode .Term :=
+              Or.inr (by simpa using cT)
+            bindv h as b3 with hb3
+            cases b3
+            case false =>
+              simp only [Bool.false_eq_true, ↓reduceIte] at h
+              unsup h
+            case true =>
+              have hall := all_of_ok hb3
+              simp only [↓reduceIte] at h
+              by_cases hp1 : pargs.len = 1#usize
+              · rw [if_pos hp1] at h
+                obtain ⟨p, hp⟩ := len1 (show pargs.val.length = 1 from (by simpa using congrArg UScalar.val hp1))
+                bindv h as iv with hiv
+                bindv h as ⟨i3, ar1⟩ with hi3
+                bindv h as x with hx
+                have hx' : x.val = arg (args.val.map (·.val)) 0 := by simpa using arg_ok hx
+                bindv h as ⟨s0, ar2⟩ with hs
+                have hrc : baseRecipe f (.Prim dsts (.TestArity k) pargs none) (args.val.map (·.val)) =
+                    .pure vi (boxT (decide (valTypeCode dt = valTypeCode .Term)) (.op 10 (.sym x.val) (.leaf (.int (UScalar.hcast .I64 k).val)))) := by
+                  have hall2 : pargs.val.all (hasType f · .Term) = true := (by simpa [alloc.vec.Vec.deref] using hall); rw [hp] at hall2; simp only [List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true] at hall2; simp [baseRecipe, hd, hp, prim_cond e0 hcond, hall2, hx', e0] <;> (try (intro _; omega))
+                exact test_tail_gen h nov bound
+                  (fun n2 b2 => by
+                    have hiv' : iv = UScalar.hcast .I64 k := (Result.ok_injective hiv).symm
+                    subst hiv'
+                    obtain ⟨nov1, ir2⟩ := intern_full hs n2 b2
+                    have b1 : (absArena ar1).length < NONE := by have := ir2.pre.length_le; omega
+                    obtain ⟨-, ir1⟩ := intern_full hi3 nov1 b1
+                    exact ⟨ir1.pre.trans ir2.pre, .op .sym (.leaf (by simpa [absNode] using ir1)) (by simpa [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_TEST_ARITY] using ir2)⟩)
+                  hrc
+              · rw [if_neg hp1] at h
+                unsup h
+        · rename_i cB
+          have hcond : valTypeCode dt = valTypeCode .Bool ∨ valTypeCode dt = valTypeCode .Term :=
+            Or.inl (by simpa using cB)
+          bindv h as b3 with hb3
+          cases b3
+          case false =>
+            simp only [Bool.false_eq_true, ↓reduceIte] at h
+            unsup h
+          case true =>
+            have hall := all_of_ok hb3
+            simp only [↓reduceIte] at h
+            by_cases hp1 : pargs.len = 1#usize
+            · rw [if_pos hp1] at h
+              obtain ⟨p, hp⟩ := len1 (show pargs.val.length = 1 from (by simpa using congrArg UScalar.val hp1))
+              bindv h as iv with hiv
+              bindv h as ⟨i3, ar1⟩ with hi3
+              bindv h as x with hx
+              have hx' : x.val = arg (args.val.map (·.val)) 0 := by simpa using arg_ok hx
+              bindv h as ⟨s0, ar2⟩ with hs
+              have hrc : baseRecipe f (.Prim dsts (.TestArity k) pargs none) (args.val.map (·.val)) =
+                  .pure vi (boxT (decide (valTypeCode dt = valTypeCode .Term)) (.op 10 (.sym x.val) (.leaf (.int (UScalar.hcast .I64 k).val)))) := by
+                have hall2 : pargs.val.all (hasType f · .Term) = true := (by simpa [alloc.vec.Vec.deref] using hall); rw [hp] at hall2; simp only [List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true] at hall2; simp [baseRecipe, hd, hp, prim_cond e0 hcond, hall2, hx', e0] <;> (try (intro _; omega))
+              exact test_tail_gen h nov bound
+                (fun n2 b2 => by
+                  have hiv' : iv = UScalar.hcast .I64 k := (Result.ok_injective hiv).symm
+                  subst hiv'
+                  obtain ⟨nov1, ir2⟩ := intern_full hs n2 b2
+                  have b1 : (absArena ar1).length < NONE := by have := ir2.pre.length_le; omega
+                  obtain ⟨-, ir1⟩ := intern_full hi3 nov1 b1
+                  exact ⟨ir1.pre.trans ir2.pre, .op .sym (.leaf (by simpa [absNode] using ir1)) (by simpa [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_TEST_ARITY] using ir2)⟩)
+                hrc
+            · rw [if_neg hp1] at h
+              unsup h
+  | IsTaggedTuple arity tag =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    cases fl
+    case some e =>
+      simp only [core.option.Option.is_some, Option.isSome_some, ↓reduceIte] at h
+      unsup h
+    case none =>
+      simp only [core.option.Option.is_some, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at h
+      split at h
+      · unsup h
+      · rename_i hlen
+        have hl1 : dsts.val.length = 1 := by simp at hlen; scalar_tac
+        obtain ⟨dst, hd⟩ := len1 hl1
+        bindv h as vi with hvi
+        obtain ⟨_, hvi'⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hvi
+        have hvd : vi = dst := by simp [hd] at hvi'; exact hvi'
+        subst hvd
+        bindv h as dt with hdt
+        have e0 := hasType_of (vt_ok hdt)
+        rw [vtne] at h
+        simp only [Std.bind_ok] at h
+        split at h
+        · rw [vtne] at h
+          simp only [Std.bind_ok] at h
+          split at h
+          · unsup h
+          · rename_i cB cT
+            have hcond : valTypeCode dt = valTypeCode .Bool ∨ valTypeCode dt = valTypeCode .Term :=
+              Or.inr (by simpa using cT)
+            bindv h as b3 with hb3
+            cases b3
+            case false =>
+              simp only [Bool.false_eq_true, ↓reduceIte] at h
+              unsup h
+            case true =>
+              have hall := all_of_ok hb3
+              simp only [↓reduceIte] at h
+              by_cases hp1 : pargs.len = 1#usize
+              · rw [if_pos hp1] at h
+                obtain ⟨p, hp⟩ := len1 (show pargs.val.length = 1 from (by simpa using congrArg UScalar.val hp1))
+                bindv h as i2 with hi2
+                bindv h as i3 with hi3
+                bindv h as i4 with hi4
+                bindv h as i5 with hi5
+                bindv h as i6 with hi6
+                bindv h as ⟨i7, ar1⟩ with hi7
+                bindv h as x with hx
+                have hx' : x.val = arg (args.val.map (·.val)) 0 := by simpa using arg_ok hx
+                bindv h as ⟨s0, ar2⟩ with hs
+                have hrc : baseRecipe f (.Prim dsts (.IsTaggedTuple arity tag) pargs none)
+                    (args.val.map (·.val)) =
+                    .pure vi (boxT (decide (valTypeCode dt = valTypeCode .Term)) (.op 11 (.sym x.val) (.leaf (.int (tagWord arity tag))))) := by
+                  have hall2 : pargs.val.all (hasType f · .Term) = true := (by simpa [alloc.vec.Vec.deref] using hall); rw [hp] at hall2; simp only [List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true] at hall2; simp [baseRecipe, hd, hp, prim_cond e0 hcond, hall2, hx', e0] <;> (try (intro _; omega))
+                exact test_tail_gen h nov bound
+                  (fun n2 b2 => by
+                    have e2 : i2 = UScalar.cast .U64 arity := (Result.ok_injective hi2).symm
+                    have e4 : i4 = UScalar.cast .U64 tag := (Result.ok_injective hi4).symm
+                    have e3 : i3 = ⟨i2.bv <<< 32⟩ := by
+                      rw [BeamcProofs.ushl_ok i2 (32#i32) (by decide) (by decide)] at hi3
+                      exact (Result.ok_injective hi3).symm
+                    have e5 : i5 = i3 ||| i4 := (Result.ok_injective hi5).symm
+                    have e6 : i6 = UScalar.hcast .I64 i5 := (Result.ok_injective hi6).symm
+                    subst e2 e4 e3 e5 e6
+                    obtain ⟨nov1, ir2⟩ := intern_full hs n2 b2
+                    have b1 : (absArena ar1).length < NONE := by have := ir2.pre.length_le; omega
+                    obtain ⟨-, ir1⟩ := intern_full hi7 nov1 b1
+                    exact ⟨ir1.pre.trans ir2.pre, .op .sym (.leaf (by simpa [absNode, tagWord] using ir1)) (by simpa [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_IS_TAGGED_TUPLE] using ir2)⟩)
+                  hrc
+              · rw [if_neg hp1] at h
+                unsup h
+        · rename_i cB
+          have hcond : valTypeCode dt = valTypeCode .Bool ∨ valTypeCode dt = valTypeCode .Term :=
+            Or.inl (by simpa using cB)
+          bindv h as b3 with hb3
+          cases b3
+          case false =>
+            simp only [Bool.false_eq_true, ↓reduceIte] at h
+            unsup h
+          case true =>
+            have hall := all_of_ok hb3
+            simp only [↓reduceIte] at h
+            by_cases hp1 : pargs.len = 1#usize
+            · rw [if_pos hp1] at h
+              obtain ⟨p, hp⟩ := len1 (show pargs.val.length = 1 from (by simpa using congrArg UScalar.val hp1))
+              bindv h as i2 with hi2
+              bindv h as i3 with hi3
+              bindv h as i4 with hi4
+              bindv h as i5 with hi5
+              bindv h as i6 with hi6
+              bindv h as ⟨i7, ar1⟩ with hi7
+              bindv h as x with hx
+              have hx' : x.val = arg (args.val.map (·.val)) 0 := by simpa using arg_ok hx
+              bindv h as ⟨s0, ar2⟩ with hs
+              have hrc : baseRecipe f (.Prim dsts (.IsTaggedTuple arity tag) pargs none)
+                  (args.val.map (·.val)) =
+                  .pure vi (boxT (decide (valTypeCode dt = valTypeCode .Term)) (.op 11 (.sym x.val) (.leaf (.int (tagWord arity tag))))) := by
+                have hall2 : pargs.val.all (hasType f · .Term) = true := (by simpa [alloc.vec.Vec.deref] using hall); rw [hp] at hall2; simp only [List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true] at hall2; simp [baseRecipe, hd, hp, prim_cond e0 hcond, hall2, hx', e0] <;> (try (intro _; omega))
+              exact test_tail_gen h nov bound
+                (fun n2 b2 => by
+                  have e2 : i2 = UScalar.cast .U64 arity := (Result.ok_injective hi2).symm
+                  have e4 : i4 = UScalar.cast .U64 tag := (Result.ok_injective hi4).symm
+                  have e3 : i3 = ⟨i2.bv <<< 32⟩ := by
+                    rw [BeamcProofs.ushl_ok i2 (32#i32) (by decide) (by decide)] at hi3
+                    exact (Result.ok_injective hi3).symm
+                  have e5 : i5 = i3 ||| i4 := (Result.ok_injective hi5).symm
+                  have e6 : i6 = UScalar.hcast .I64 i5 := (Result.ok_injective hi6).symm
+                  subst e2 e4 e3 e5 e6
+                  obtain ⟨nov1, ir2⟩ := intern_full hs n2 b2
+                  have b1 : (absArena ar1).length < NONE := by have := ir2.pre.length_le; omega
+                  obtain ⟨-, ir1⟩ := intern_full hi7 nov1 b1
+                  exact ⟨ir1.pre.trans ir2.pre, .op .sym (.leaf (by simpa [absNode, tagWord] using ir1)) (by simpa [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_IS_TAGGED_TUPLE] using ir2)⟩)
+                hrc
+            · rw [if_neg hp1] at h
+              unsup h
+  | Cmp c =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    cases fl
+    case some e =>
+      simp only [core.option.Option.is_some, Option.isSome_some, ↓reduceIte] at h
+      unsup h
+    case none =>
+      simp only [core.option.Option.is_some, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at h
+      split at h
+      · unsup h
+      · rename_i hlen
+        have hl1 : dsts.val.length = 1 := by simp at hlen; scalar_tac
+        obtain ⟨dst, hd⟩ := len1 hl1
+        bindv h as vi with hvi
+        obtain ⟨_, hvi'⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hvi
+        have hvd : vi = dst := by simp [hd] at hvi'; exact hvi'
+        subst hvd
+        bindv h as dt with hdt
+        have e0 := hasType_of (vt_ok hdt)
+        rw [vtne] at h
+        simp only [Std.bind_ok] at h
+        split at h
+        · rw [vtne] at h
+          simp only [Std.bind_ok] at h
+          split at h
+          · unsup h
+          · rename_i cB cT
+            have hcond : valTypeCode dt = valTypeCode .Bool ∨ valTypeCode dt = valTypeCode .Term :=
+              Or.inr (by simpa using cT)
+            bindv h as b3 with hb3
+            cases b3
+            case false =>
+              simp only [Bool.false_eq_true, ↓reduceIte] at h
+              unsup h
+            case true =>
+              have hall := all_of_ok hb3
+              simp only [↓reduceIte] at h
+              by_cases hp2 : pargs.len = 2#usize
+              · rw [if_pos hp2] at h
+                obtain ⟨p, q, hp⟩ := len2 (show pargs.val.length = 2 from (by simpa using congrArg UScalar.val hp2))
+                bindv h as cc with hcc
+                bindv h as i3 with hi3
+                bindv h as x with hx
+                bindv h as y with hy
+                have hx' : x.val = arg (args.val.map (·.val)) 0 := by simpa using arg_ok hx
+                have hy' : y.val = arg (args.val.map (·.val)) 1 := by simpa using arg_ok hy
+                have hc' : cc.val = cmpCode c := by
+                  cases c <;> (unfold BeamcCore.CertCheck.ssa_sym.ssa.cmp_code at hcc; rw [← Result.ok_injective hcc]; rfl)
+                have hi3' : i3.val = 200 + cmpCode c := by
+                  have := UScalar.add_equiv BeamcCore.CertCheck.ssa_sym.ssa.OP_CMP cc
+                  rw [hi3] at this
+                  simp [BeamcCore.CertCheck.ssa_sym.ssa.OP_CMP] at this
+                  omega
+                bindv h as ⟨t1, ar1⟩ with hit
+                have hn : absNode (BeamcCore.Opt.ssa_sym.sym.Node.Op i3 x y) = .op (200 + cmpCode c) x.val y.val := by rw [absNode]; simp only [hi3']; rw [if_neg (by omega)]
+                exact test_tail_gen h nov bound
+                  (fun n b => let ir := (intern_full hit n b).2; ⟨ir.pre, .op .sym .sym (hn ▸ ir)⟩)
+                  (by have hall2 : pargs.val.all (hasType f · .Term) = true := (by simpa [alloc.vec.Vec.deref] using hall); rw [hp] at hall2; simp only [List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true] at hall2; simp [baseRecipe, hd, hp, prim_cond e0 hcond, hall2, hx', hy', e0] <;> (try (intro _; omega)))
+              · rw [if_neg hp2] at h
+                unsup h
+        · rename_i cB
+          have hcond : valTypeCode dt = valTypeCode .Bool ∨ valTypeCode dt = valTypeCode .Term :=
+            Or.inl (by simpa using cB)
+          bindv h as b3 with hb3
+          cases b3
+          case false =>
+            simp only [Bool.false_eq_true, ↓reduceIte] at h
+            unsup h
+          case true =>
+            have hall := all_of_ok hb3
+            simp only [↓reduceIte] at h
+            by_cases hp2 : pargs.len = 2#usize
+            · rw [if_pos hp2] at h
+              obtain ⟨p, q, hp⟩ := len2 (show pargs.val.length = 2 from (by simpa using congrArg UScalar.val hp2))
+              bindv h as cc with hcc
+              bindv h as i3 with hi3
+              bindv h as x with hx
+              bindv h as y with hy
+              have hx' : x.val = arg (args.val.map (·.val)) 0 := by simpa using arg_ok hx
+              have hy' : y.val = arg (args.val.map (·.val)) 1 := by simpa using arg_ok hy
+              have hc' : cc.val = cmpCode c := by
+                cases c <;> (unfold BeamcCore.CertCheck.ssa_sym.ssa.cmp_code at hcc; rw [← Result.ok_injective hcc]; rfl)
+              have hi3' : i3.val = 200 + cmpCode c := by
+                have := UScalar.add_equiv BeamcCore.CertCheck.ssa_sym.ssa.OP_CMP cc
+                rw [hi3] at this
+                simp [BeamcCore.CertCheck.ssa_sym.ssa.OP_CMP] at this
+                omega
+              bindv h as ⟨t1, ar1⟩ with hit
+              have hn : absNode (BeamcCore.Opt.ssa_sym.sym.Node.Op i3 x y) = .op (200 + cmpCode c) x.val y.val := by rw [absNode]; simp only [hi3']; rw [if_neg (by omega)]
+              exact test_tail_gen h nov bound
+                (fun n b => let ir := (intern_full hit n b).2; ⟨ir.pre, .op .sym .sym (hn ▸ ir)⟩)
+                (by have hall2 : pargs.val.all (hasType f · .Term) = true := (by simpa [alloc.vec.Vec.deref] using hall); rw [hp] at hall2; simp only [List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true] at hall2; simp [baseRecipe, hd, hp, prim_cond e0 hcond, hall2, hx', hy', e0] <;> (try (intro _; omega)))
+            · rw [if_neg hp2] at h
+              unsup h
+  | _ =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    cases fl
+    case some e =>
+      simp only [core.option.Option.is_some, Option.isSome_some, ↓reduceIte] at h
+      unsup h
+    case none =>
+      simp only [core.option.Option.is_some, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at h
+      split at h
+      · unsup h
+      · rename_i hlen
+        have hl1 : dsts.val.length = 1 := by simp at hlen; scalar_tac
+        obtain ⟨dst, hd⟩ := len1 hl1
+        bindv h as vi with hvi
+        obtain ⟨_, hvi'⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hvi
+        have hvd : vi = dst := by simp [hd] at hvi'; exact hvi'
+        subst hvd
+        bindv h as dt with hdt
+        have e0 := hasType_of (vt_ok hdt)
+        rw [vtne] at h
+        simp only [Std.bind_ok] at h
+        split at h
+        · rw [vtne] at h
+          simp only [Std.bind_ok] at h
+          split at h
+          · unsup h
+          · rename_i cB cT
+            have hcond : valTypeCode dt = valTypeCode .Bool ∨ valTypeCode dt = valTypeCode .Term :=
+              Or.inr (by simpa using cT)
+            bindv h as b3 with hb3
+            cases b3
+            case false =>
+              simp only [Bool.false_eq_true, ↓reduceIte] at h
+              unsup h
+            case true =>
+              have hall := all_of_ok hb3
+              simp only [↓reduceIte] at h
+              unsup h
+        · rename_i cB
+          have hcond : valTypeCode dt = valTypeCode .Bool ∨ valTypeCode dt = valTypeCode .Term :=
+            Or.inl (by simpa using cB)
+          bindv h as b3 with hb3
+          cases b3
+          case false =>
+            simp only [Bool.false_eq_true, ↓reduceIte] at h
+            unsup h
+          case true =>
+            have hall := all_of_ok hb3
+            simp only [↓reduceIte] at h
+            unsup h
+
 /-- **Bridge, `instr_sym`**. -/
 theorem base_realizes {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.SsaInstr}
     {args : Slice U32} {r : ssa_sym.ssa.InstrSym}
     (h : BeamcCore.CertCheck.ssa_sym.ssa.instr_sym ar f ins args = ok (r, ar'))
     (nov : ar'.overflow = false) (bound : (absArena ar').length < NONE) :
     absArena ar <+: absArena ar' ∧ ((absInstrSym r).kind = .unsupported ∨
-      RecipeR (absArena ar) (baseRecipe f ins (args.val.map (·.val))) (absArena ar') (absInstrSym r)) := by sorry  -- SCRATCH ONLY (P2 adapts to #1665)
+      RecipeR (absArena ar) (baseRecipe f ins (args.val.map (·.val))) (absArena ar') (absInstrSym r)) := by
+  cases ins with
+  | ConstNil dst =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    obtain ⟨⟨n, ar1⟩, hi, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨r0, hp, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    ok_inj h
+    obtain ⟨rfl, rfl⟩ := h
+    obtain ⟨-, ir⟩ := intern_full hi nov bound
+    refine ⟨ir.pre, Or.inr ?_⟩
+    simp only [baseRecipe, RecipeR]
+    exact ⟨n.val, .leaf (by simpa [absNode] using ir), pure_ok hp⟩
+  | BoxI64 dst src =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    obtain ⟨t0, ht0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    rw [vtne] at h
+    simp only [Std.bind_ok] at h
+    split at h
+    · obtain ⟨rfl, k⟩ := unsupported_leaf h
+      exact ⟨List.prefix_refl _, Or.inl k⟩
+    · rename_i hsrc
+      obtain ⟨t1, ht1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      rw [vtne] at h
+      simp only [Std.bind_ok] at h
+      split at h
+      · obtain ⟨rfl, k⟩ := unsupported_leaf h
+        exact ⟨List.prefix_refl _, Or.inl k⟩
+      · rename_i hdst
+        obtain ⟨x, hx, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        obtain ⟨⟨n, ar1⟩, hi, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        obtain ⟨r0, hp, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        ok_inj h
+        obtain ⟨rfl, rfl⟩ := h
+        obtain ⟨-, ir⟩ := intern_full hi nov bound
+        refine ⟨ir.pre, Or.inr ?_⟩
+        have e0 := hasType_of (vt_ok ht0)
+        have e1 := hasType_of (vt_ok ht1)
+        simp only [Bool.not_eq_true', decide_eq_false_iff_not, not_not] at hsrc hdst
+        simp only [baseRecipe, RecipeR, e0, e1, hsrc, hdst, decide_true, Bool.and_self, if_true]
+        refine ⟨n.val, .op .sym .absent ?_, pure_ok hp⟩
+        have hx' : x.val = arg (args.val.map (·.val)) 0 := by simpa using arg_ok hx
+        rw [← hx']
+        simpa [absNode, none_val, BeamcCore.CertCheck.ssa_sym.ssa.OP_BOX_I64] using ir
+  | ConstSmall dst val =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    bindv h as t0 with ht0
+    have e := hasType_of (vt_ok ht0)
+    vtcmp h
+    split at h
+    · rename_i c0
+      exact pure_leaf_ok (.int val.val) h nov bound (by simp [absNode]) (by simp_all [baseRecipe, OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_EQ_I64, OP_LT_I64, OP_TUPLE_GET, OP_CONS_HEAD, OP_CONS_TAIL, OP_MUL_I64, OP_MUL_TERM, OP_ADD_I64_WRAP, OP_SUB_I64_WRAP, OP_MUL_I64_WRAP])
+    · rename_i c0
+      vtcmp h
+      split at h
+      · rename_i c1
+        exact pure_leaf_ok (.i64C val.val) h nov bound (by simp [absNode]) (by simp_all [baseRecipe, OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_EQ_I64, OP_LT_I64, OP_TUPLE_GET, OP_CONS_HEAD, OP_CONS_TAIL, OP_MUL_I64, OP_MUL_TERM, OP_ADD_I64_WRAP, OP_SUB_I64_WRAP, OP_MUL_I64_WRAP])
+      · rename_i c1
+        vtcmp h
+        split at h
+        · rename_i c2
+          split at h
+          · rename_i c3
+            exact pure_leaf_ok (.boolC false) h nov bound (by subst c3; simp [absNode]) (by
+              subst c3; simp_all [baseRecipe, OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_EQ_I64, OP_LT_I64, OP_TUPLE_GET, OP_CONS_HEAD, OP_CONS_TAIL, OP_MUL_I64, OP_MUL_TERM, OP_ADD_I64_WRAP, OP_SUB_I64_WRAP, OP_MUL_I64_WRAP])
+          · rename_i c3
+            split at h
+            · rename_i c4
+              exact pure_leaf_ok (.boolC true) h nov bound (by subst c4; simp [absNode]) (by
+                subst c4; simp_all [baseRecipe, OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_EQ_I64, OP_LT_I64, OP_TUPLE_GET, OP_CONS_HEAD, OP_CONS_TAIL, OP_MUL_I64, OP_MUL_TERM, OP_ADD_I64_WRAP, OP_SUB_I64_WRAP, OP_MUL_I64_WRAP])
+            · unsup h
+        · unsup h
+  | ConstAtom dst atom =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    bindv h as t0 with ht0
+    have e := hasType_of (vt_ok ht0)
+    vtcmp h
+    split at h
+    · exact pure_leaf_ok (.atomC atom.val) h nov bound (by simp [absNode]) (by simp_all [baseRecipe, OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_EQ_I64, OP_LT_I64, OP_TUPLE_GET, OP_CONS_HEAD, OP_CONS_TAIL, OP_MUL_I64, OP_MUL_TERM, OP_ADD_I64_WRAP, OP_SUB_I64_WRAP, OP_MUL_I64_WRAP])
+    · unsup h
+  | ConstFloatBits dst bits =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    bindv h as t0 with ht0
+    have e := hasType_of (vt_ok ht0)
+    vtcmp h
+    split at h
+    · exact pure_leaf_ok (.f64C bits.val) h nov bound (by simp [absNode]) (by simp_all [baseRecipe, OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_EQ_I64, OP_LT_I64, OP_TUPLE_GET, OP_CONS_HEAD, OP_CONS_TAIL, OP_MUL_I64, OP_MUL_TERM, OP_ADD_I64_WRAP, OP_SUB_I64_WRAP, OP_MUL_I64_WRAP])
+    · vtcmp h
+      split at h
+      · exact pure_leaf_ok (.floatC bits.val) h nov bound (by simp [absNode]) (by simp_all [baseRecipe, OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_EQ_I64, OP_LT_I64, OP_TUPLE_GET, OP_CONS_HEAD, OP_CONS_TAIL, OP_MUL_I64, OP_MUL_TERM, OP_ADD_I64_WRAP, OP_SUB_I64_WRAP, OP_MUL_I64_WRAP])
+      · unsup h
+  | ConstLiteral dst lit =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    exact pure_leaf_ok (.litC lit.val) h nov bound (by simp [absNode]) (by simp [baseRecipe])
+  | MakeCons dst hd tl =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    bindv h as t0 with ht0
+    have e0 := hasType_of (vt_ok ht0)
+    vtcmp h
+    split at h
+    · unsup h
+    · rename_i c0
+      bindv h as t1 with ht1
+      have e1 := hasType_of (vt_ok ht1)
+      vtcmp h
+      split at h
+      · unsup h
+      · rename_i c1
+        bindv h as x with hx
+        bindv h as y with hy
+        have hx' : x.val = arg (args.val.map (·.val)) 0 := by simpa using arg_ok hx
+        have hy' : y.val = arg (args.val.map (·.val)) 1 := by simpa using arg_ok hy
+        exact pure_op_ok 15 x.val y.val h nov bound
+          (by simp [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_MAKE_CONS])
+          (by simp_all [baseRecipe])
+  | Line _ =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    bindv h as r0 with h0
+    ok_inj h
+    obtain ⟨rfl, rfl⟩ := h
+    refine ⟨List.prefix_refl _, Or.inr ?_⟩
+    simp only [baseRecipe, RecipeR]
+    refine ⟨by first | rfl | trivial, ?_⟩
+    rw [other_ok h0]; simp [absInstrSym, absKind, InstrSym.other, none_val]
+  | RedsCheck _ =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    bindv h as r0 with h0
+    ok_inj h
+    obtain ⟨rfl, rfl⟩ := h
+    refine ⟨List.prefix_refl _, Or.inr ?_⟩
+    simp only [baseRecipe, RecipeR]
+    refine ⟨by first | rfl | trivial, ?_⟩
+    rw [other_ok h0]; simp [absInstrSym, absKind, InstrSym.other, none_val]
+  | HeapCheck _ =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    bindv h as r0 with h0
+    ok_inj h
+    obtain ⟨rfl, rfl⟩ := h
+    refine ⟨List.prefix_refl _, Or.inr ?_⟩
+    simp only [baseRecipe, RecipeR]
+    refine ⟨by first | rfl | trivial, ?_⟩
+    rw [other_ok h0]; simp [absInstrSym, absKind, InstrSym.other, none_val]
+  | IntDiv _ _ _ _ =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    unsup h
+  | IntRem _ _ _ _ =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    unsup h
+  | CallBif _ _ _ _ _ =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    unsup h
+  | CallApply _ _ _ _ _ =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    unsup h
+  | Send _ _ _ _ =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    unsup h
+  | RecvPeek _ _ =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    unsup h
+  | RecvWait _ _ =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    unsup h
+  | RecvRemove =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    unsup h
+  | MakeFun _ _ _ =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    unsup h
+  | CallFun _ _ _ _ =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    unsup h
+  | Add dst lhs rhs overflow =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    bindv h as a with ha
+    bindv h as b with hb
+    have ha' : a.val = arg (args.val.map (·.val)) 0 := by simpa using arg_ok ha
+    have hb' : b.val = arg (args.val.map (·.val)) 1 := by simpa using arg_ok hb
+    bindv h as c1 with hc1
+    have e1 := all3_ok hc1
+    cases c1
+    · simp only [Bool.false_eq_true, ↓reduceIte] at h
+      bindv h as c2 with hc2
+      have e2 := all3_ok hc2
+      cases c2
+      · simp only [Bool.false_eq_true, ↓reduceIte] at h
+        unsup h
+      · cases overflow with
+        | some e =>
+          simp only [core.option.Option.is_none, Option.isNone_some, Bool.false_eq_true,
+            ↓reduceIte] at h
+          unsup h
+        | none =>
+          simp only [core.option.Option.is_none, Option.isNone_none, ↓reduceIte] at h
+          exact raising_ok 1 a.val b.val h nov bound (by simp [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_ADD_TERM])
+            (by simp [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_ADD_TERM]) (by simp_all [baseRecipe, OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_EQ_I64, OP_LT_I64, OP_TUPLE_GET, OP_CONS_HEAD, OP_CONS_TAIL, OP_MUL_I64, OP_MUL_TERM, OP_ADD_I64_WRAP, OP_SUB_I64_WRAP, OP_MUL_I64_WRAP])
+    · simp only [↓reduceIte] at h
+      cases overflow with
+      | some e =>
+        simp only [core.option.Option.is_some, Option.isSome_some, ↓reduceIte] at h
+        exact fallible_ok 3 a.val b.val (.sym b.val) e h nov bound
+          (by simp [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_ADD_I64]) (by simp [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_ADD_I64]) (fun _ => .sym) rfl
+          (by simp_all [baseRecipe, OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_EQ_I64, OP_LT_I64, OP_TUPLE_GET, OP_CONS_HEAD, OP_CONS_TAIL, OP_MUL_I64, OP_MUL_TERM, OP_ADD_I64_WRAP, OP_SUB_I64_WRAP, OP_MUL_I64_WRAP])
+      | none =>
+        simp only [core.option.Option.is_some, Option.isSome_none, Bool.false_eq_true,
+          ↓reduceIte] at h
+        exact pure_op_ok 19 a.val b.val h nov bound (by simp [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_ADD_I64_WRAP])
+          (by simp_all [baseRecipe, OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_EQ_I64, OP_LT_I64, OP_TUPLE_GET, OP_CONS_HEAD, OP_CONS_TAIL, OP_MUL_I64, OP_MUL_TERM, OP_ADD_I64_WRAP, OP_SUB_I64_WRAP, OP_MUL_I64_WRAP])
+  | Sub dst lhs rhs overflow =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    bindv h as a with ha
+    bindv h as b with hb
+    have ha' : a.val = arg (args.val.map (·.val)) 0 := by simpa using arg_ok ha
+    have hb' : b.val = arg (args.val.map (·.val)) 1 := by simpa using arg_ok hb
+    bindv h as c1 with hc1
+    have e1 := all3_ok hc1
+    cases c1
+    · simp only [Bool.false_eq_true, ↓reduceIte] at h
+      bindv h as c2 with hc2
+      have e2 := all3_ok hc2
+      cases c2
+      · simp only [Bool.false_eq_true, ↓reduceIte] at h
+        unsup h
+      · cases overflow with
+        | some e =>
+          simp only [core.option.Option.is_none, Option.isNone_some, Bool.false_eq_true,
+            ↓reduceIte] at h
+          unsup h
+        | none =>
+          simp only [core.option.Option.is_none, Option.isNone_none, ↓reduceIte] at h
+          exact raising_ok 2 a.val b.val h nov bound (by simp [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_SUB_TERM])
+            (by simp [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_SUB_TERM]) (by simp_all [baseRecipe, OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_EQ_I64, OP_LT_I64, OP_TUPLE_GET, OP_CONS_HEAD, OP_CONS_TAIL, OP_MUL_I64, OP_MUL_TERM, OP_ADD_I64_WRAP, OP_SUB_I64_WRAP, OP_MUL_I64_WRAP])
+    · simp only [↓reduceIte] at h
+      cases overflow with
+      | some e =>
+        simp only [core.option.Option.is_some, Option.isSome_some, ↓reduceIte] at h
+        exact fallible_ok 4 a.val b.val (.sym b.val) e h nov bound
+          (by simp [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_SUB_I64]) (by simp [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_SUB_I64]) (fun _ => .sym) rfl
+          (by simp_all [baseRecipe, OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_EQ_I64, OP_LT_I64, OP_TUPLE_GET, OP_CONS_HEAD, OP_CONS_TAIL, OP_MUL_I64, OP_MUL_TERM, OP_ADD_I64_WRAP, OP_SUB_I64_WRAP, OP_MUL_I64_WRAP])
+      | none =>
+        simp only [core.option.Option.is_some, Option.isSome_none, Bool.false_eq_true,
+          ↓reduceIte] at h
+        exact pure_op_ok 20 a.val b.val h nov bound (by simp [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_SUB_I64_WRAP])
+          (by simp_all [baseRecipe, OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_EQ_I64, OP_LT_I64, OP_TUPLE_GET, OP_CONS_HEAD, OP_CONS_TAIL, OP_MUL_I64, OP_MUL_TERM, OP_ADD_I64_WRAP, OP_SUB_I64_WRAP, OP_MUL_I64_WRAP])
+  | Mul dst lhs rhs overflow =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    bindv h as a with ha
+    bindv h as b with hb
+    have ha' : a.val = arg (args.val.map (·.val)) 0 := by simpa using arg_ok ha
+    have hb' : b.val = arg (args.val.map (·.val)) 1 := by simpa using arg_ok hb
+    bindv h as c1 with hc1
+    have e1 := all3_ok hc1
+    cases c1
+    · simp only [Bool.false_eq_true, ↓reduceIte] at h
+      bindv h as c2 with hc2
+      have e2 := all3_ok hc2
+      cases c2
+      · simp only [Bool.false_eq_true, ↓reduceIte] at h
+        unsup h
+      · cases overflow with
+        | some e =>
+          simp only [core.option.Option.is_none, Option.isNone_some, Bool.false_eq_true,
+            ↓reduceIte] at h
+          unsup h
+        | none =>
+          simp only [core.option.Option.is_none, Option.isNone_none, ↓reduceIte] at h
+          exact raising_ok 13 a.val b.val h nov bound (by simp [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_MUL_TERM])
+            (by simp [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_MUL_TERM]) (by simp_all [baseRecipe, OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_EQ_I64, OP_LT_I64, OP_TUPLE_GET, OP_CONS_HEAD, OP_CONS_TAIL, OP_MUL_I64, OP_MUL_TERM, OP_ADD_I64_WRAP, OP_SUB_I64_WRAP, OP_MUL_I64_WRAP])
+    · simp only [↓reduceIte] at h
+      cases overflow with
+      | some e =>
+        simp only [core.option.Option.is_some, Option.isSome_some, ↓reduceIte] at h
+        exact fallible_ok 12 a.val b.val (.sym b.val) e h nov bound
+          (by simp [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_MUL_I64]) (by simp [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_MUL_I64]) (fun _ => .sym) rfl
+          (by simp_all [baseRecipe, OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_EQ_I64, OP_LT_I64, OP_TUPLE_GET, OP_CONS_HEAD, OP_CONS_TAIL, OP_MUL_I64, OP_MUL_TERM, OP_ADD_I64_WRAP, OP_SUB_I64_WRAP, OP_MUL_I64_WRAP])
+      | none =>
+        simp only [core.option.Option.is_some, Option.isSome_none, Bool.false_eq_true,
+          ↓reduceIte] at h
+        exact pure_op_ok 21 a.val b.val h nov bound (by simp [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_MUL_I64_WRAP])
+          (by simp_all [baseRecipe, OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_EQ_I64, OP_LT_I64, OP_TUPLE_GET, OP_CONS_HEAD, OP_CONS_TAIL, OP_MUL_I64, OP_MUL_TERM, OP_ADD_I64_WRAP, OP_SUB_I64_WRAP, OP_MUL_I64_WRAP])
+  | CmpEq dst lhs rhs =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    bindv h as t0 with ht0
+    have e0 := hasType_of (vt_ok ht0)
+    vtcmp h
+    split at h
+    · bindv h as t1 with ht1
+      have e1 := hasType_of (vt_ok ht1)
+      vtcmp h
+      split at h
+      · bindv h as t2 with ht2
+        have e2 := hasType_of (vt_ok ht2)
+        vtcmp h
+        split at h
+        · bindv h as a with ha
+          bindv h as b with hb
+          have ha' : a.val = arg (args.val.map (·.val)) 0 := by simpa using arg_ok ha
+          have hb' : b.val = arg (args.val.map (·.val)) 1 := by simpa using arg_ok hb
+          exact pure_op_ok 5 a.val b.val h nov bound (by simp [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_EQ_I64])
+            (by simp_all [baseRecipe, OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_EQ_I64, OP_LT_I64, OP_TUPLE_GET, OP_CONS_HEAD, OP_CONS_TAIL, OP_MUL_I64, OP_MUL_TERM, OP_ADD_I64_WRAP, OP_SUB_I64_WRAP, OP_MUL_I64_WRAP])
+        · unsup h
+      · unsup h
+    · unsup h
+  | CmpLt dst lhs rhs =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    bindv h as t0 with ht0
+    have e0 := hasType_of (vt_ok ht0)
+    vtcmp h
+    split at h
+    · bindv h as t1 with ht1
+      have e1 := hasType_of (vt_ok ht1)
+      vtcmp h
+      split at h
+      · bindv h as t2 with ht2
+        have e2 := hasType_of (vt_ok ht2)
+        vtcmp h
+        split at h
+        · bindv h as a with ha
+          bindv h as b with hb
+          have ha' : a.val = arg (args.val.map (·.val)) 0 := by simpa using arg_ok ha
+          have hb' : b.val = arg (args.val.map (·.val)) 1 := by simpa using arg_ok hb
+          exact pure_op_ok 6 a.val b.val h nov bound (by simp [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_LT_I64])
+            (by simp_all [baseRecipe, OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_EQ_I64, OP_LT_I64, OP_TUPLE_GET, OP_CONS_HEAD, OP_CONS_TAIL, OP_MUL_I64, OP_MUL_TERM, OP_ADD_I64_WRAP, OP_SUB_I64_WRAP, OP_MUL_I64_WRAP])
+        · unsup h
+      · unsup h
+    · unsup h
+  | ConsHead dst list =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    bindv h as t0 with ht0
+    have e0 := hasType_of (vt_ok ht0)
+    vtcmp h
+    split at h
+    · bindv h as t1 with ht1
+      have e1 := hasType_of (vt_ok ht1)
+      vtcmp h
+      split at h
+      · bindv h as a with ha
+        have ha' : a.val = arg (args.val.map (·.val)) 0 := by simpa using arg_ok ha
+        exact pure_op1_ok 8 a.val h nov bound (by simp [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_CONS_HEAD, none_val])
+          (by simp_all [baseRecipe, OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_EQ_I64, OP_LT_I64, OP_TUPLE_GET, OP_CONS_HEAD, OP_CONS_TAIL, OP_MUL_I64, OP_MUL_TERM, OP_ADD_I64_WRAP, OP_SUB_I64_WRAP, OP_MUL_I64_WRAP])
+      · unsup h
+    · unsup h
+  | ConsTail dst list =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    bindv h as t0 with ht0
+    have e0 := hasType_of (vt_ok ht0)
+    vtcmp h
+    split at h
+    · bindv h as t1 with ht1
+      have e1 := hasType_of (vt_ok ht1)
+      vtcmp h
+      split at h
+      · bindv h as a with ha
+        have ha' : a.val = arg (args.val.map (·.val)) 0 := by simpa using arg_ok ha
+        exact pure_op1_ok 9 a.val h nov bound (by simp [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_CONS_TAIL, none_val])
+          (by simp_all [baseRecipe, OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_EQ_I64, OP_LT_I64, OP_TUPLE_GET, OP_CONS_HEAD, OP_CONS_TAIL, OP_MUL_I64, OP_MUL_TERM, OP_ADD_I64_WRAP, OP_SUB_I64_WRAP, OP_MUL_I64_WRAP])
+      · unsup h
+    · unsup h
+  | UnboxI64 dst src fl =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    bindv h as t0 with ht0
+    have e0 := hasType_of (vt_ok ht0)
+    vtcmp h
+    split at h
+    · unsup h
+    · bindv h as t1 with ht1
+      have e1 := hasType_of (vt_ok ht1)
+      vtcmp h
+      split at h
+      · unsup h
+      · bindv h as a with ha
+        have ha' : a.val = arg (args.val.map (·.val)) 0 := by simpa using arg_ok ha
+        exact fallible_ok 18 a.val NONE .absent fl h nov bound
+          (by simp [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_UNBOX_I64, none_val]) (by simp [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_UNBOX_I64, none_val])
+          (fun _ => .absent) rfl (by simp_all [baseRecipe, OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_EQ_I64, OP_LT_I64, OP_TUPLE_GET, OP_CONS_HEAD, OP_CONS_TAIL, OP_MUL_I64, OP_MUL_TERM, OP_ADD_I64_WRAP, OP_SUB_I64_WRAP, OP_MUL_I64_WRAP])
+  | TupleGet dst tuple idx =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    bindv h as t0 with ht0
+    have e0 := hasType_of (vt_ok ht0)
+    vtcmp h
+    split at h
+    · bindv h as t1 with ht1
+      have e1 := hasType_of (vt_ok ht1)
+      vtcmp h
+      split at h
+      · bindv h as iv with hiv
+        bindv h as ⟨i1, ar1⟩ with hi1
+        bindv h as x with hx
+        have hx' : x.val = arg (args.val.map (·.val)) 0 := by simpa using arg_ok hx
+        bindv h as ⟨s0, ar2⟩ with hs
+        bindv h as r0 with hp
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        obtain ⟨nov1, ir2⟩ := intern_full hs nov bound
+        have b1 : (absArena ar1).length < NONE := by have := ir2.pre.length_le; omega
+        obtain ⟨-, ir1⟩ := intern_full hi1 nov1 b1
+        have hiv' : iv = UScalar.hcast .I64 idx := (Result.ok_injective hiv).symm
+        subst hiv'
+        refine ⟨ir1.pre.trans ir2.pre, Or.inr ?_⟩
+        have hrc : baseRecipe f (.TupleGet dst tuple idx) (args.val.map (·.val)) =
+            .pure dst (.op 7 (.sym x.val) (.leaf (.int (UScalar.hcast .I64 idx).val))) := by
+          simp_all [baseRecipe, OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_EQ_I64, OP_LT_I64, OP_TUPLE_GET, OP_CONS_HEAD, OP_CONS_TAIL, OP_MUL_I64, OP_MUL_TERM, OP_ADD_I64_WRAP, OP_SUB_I64_WRAP, OP_MUL_I64_WRAP]
+        rw [hrc]
+        exact ⟨s0.val, .op .sym (.leaf (by simpa [absNode] using ir1))
+          (by simpa [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_TUPLE_GET] using ir2), pure_ok hp⟩
+      · unsup h
+    · unsup h
+  | MakeTuple dst elems stackAlloc =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    cases stackAlloc
+    · simp only [Bool.false_eq_true, ↓reduceIte] at h
+      bindv h as t0 with ht0
+      have e0 := hasType_of (vt_ok ht0)
+      vtcmp h
+      split at h
+      · unsup h
+      · rename_i c0
+        bindv h as b1 with hb1
+        cases b1
+        case false =>
+          simp only [Bool.false_eq_true, ↓reduceIte] at h
+          unsup h
+        case true =>
+          have hall := all_of_ok hb1
+          have hall2 : elems.val.all (hasType f · .Term) = true := by simpa [alloc.vec.Vec.deref] using hall
+          simp only [↓reduceIte] at h
+          bindv h as ⟨l, ar1⟩ with hl
+          bindv h as iv with hiv
+          bindv h as ⟨n, ar2⟩ with hn
+          bindv h as ⟨s0, ar3⟩ with hs
+          bindv h as r0 with hp
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+          obtain ⟨nov2, ir3⟩ := intern_full hs nov bound
+          have b2 : (absArena ar2).length < NONE := by have := ir3.pre.length_le; omega
+          obtain ⟨nov1, ir2⟩ := intern_full hn nov2 b2
+          have b1 : (absArena ar1).length < NONE := by have := ir2.pre.length_le; omega
+          have rl := list_ok hl nov1 b1
+          have hiv' : iv = UScalar.hcast .I64 (alloc.vec.Vec.len elems) := (Result.ok_injective hiv).symm
+          subst hiv'
+          refine ⟨(realized_prefix rl).trans (ir2.pre.trans ir3.pre), Or.inr ?_⟩
+          have hrc : baseRecipe f (.MakeTuple dst elems false) (args.val.map (·.val)) =
+              .pure dst (.op 14 (.leaf (.int (UScalar.hcast .I64 (alloc.vec.Vec.len elems)).val))
+                (listTree (args.val.map (·.val)))) := by
+            simp_all [baseRecipe, hall2, OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_EQ_I64, OP_LT_I64, OP_TUPLE_GET, OP_CONS_HEAD, OP_CONS_TAIL, OP_MUL_I64, OP_MUL_TERM, OP_ADD_I64_WRAP, OP_SUB_I64_WRAP, OP_MUL_I64_WRAP]
+          rw [hrc]
+          exact ⟨s0.val, .opSwap rl (.leaf (by simpa [absNode] using ir2))
+            (by simpa [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_MAKE_TUPLE] using ir3), pure_ok hp⟩
+    · simp only [↓reduceIte] at h
+      unsup h
+  | CallDirect dsts fn cargs exc =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    cases exc with
+    | some e =>
+      simp only [core.option.Option.is_some, Option.isSome_some, ↓reduceIte] at h
+      unsup h
+    | none =>
+      simp only [core.option.Option.is_some, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at h
+      split at h
+      · unsup h
+      · rename_i hle
+        bindv h as r0 with h0
+        bindv h as r1 with h1
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        obtain ⟨k1, f1, e1, d1⟩ := instr_sym_loop_ok h1
+        rw [other_ok h0] at k1 f1 e1 d1
+        refine ⟨List.prefix_refl _, Or.inr ?_⟩
+        have hle' : ¬ dsts.val.length > 1 := by
+          simp at hle; scalar_tac
+        have hrc : baseRecipe f (.CallDirect dsts fn cargs none) (args.val.map (·.val)) =
+            .effect dsts.val := by
+          simp [baseRecipe, hle']
+        rw [hrc]
+        refine ⟨rfl, ?_⟩
+        simp [absInstrSym, absKind, k1, f1, e1, d1, none_val]
+  | Prim dsts op pargs fl =>
+    exact prim_realizes h nov bound
 
 theorem base_float_unsupported {f : ssa.SsaFunction} {dsts pargs : alloc.vec.Vec ssa.ValId}
     {op : ssa.PrimOp} {fl : Option ssa.BlockId} {A : List Nat}
@@ -1027,6 +2028,124 @@ theorem instr_sym_realizes {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {i
     simp only [Std.bind_ok] at h
     exact effect_ok h
   all_goals exact ext_realizes ((wrap_ext _ (by intros; simp) (by intros; simp)).symm.trans h) nov bound
+
+/-! ### Constant rows (`const_node`) -/
+
+/-- The rows `const_node` reads (`defines_const`). -/
+def IsConstInstr : ssa.SsaInstr → Prop
+  | .ConstSmall .. | .ConstAtom .. | .ConstNil _ | .ConstFloatBits .. | .ConstLiteral .. => True
+  | _ => False
+
+theorem leaf_shape {ar ar' : ssa_sym.sym.Arena} {dst : ssa.ValId} {nd : ssa_sym.sym.Node}
+    {r : ssa_sym.ssa.InstrSym}
+    (h : (do let (n, ar1) ← BeamcCore.CertCheck.ssa_sym.sym.Arena.intern ar nd
+             let r ← BeamcCore.CertCheck.ssa_sym.ssa.pure dst n
+             ok (r, ar1)) = ok (r, ar')) :
+    ∃ n, BeamcCore.CertCheck.ssa_sym.sym.Arena.intern ar nd = ok (n, ar') ∧ r.defs.val = [(dst, n)] := by
+  obtain ⟨⟨n, ar1⟩, hi, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨r0, hp, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  ok_inj h
+  obtain ⟨rfl, rfl⟩ := h
+  exact ⟨n, hi, (pure_fields hp).1⟩
+
+theorem unsup_shape {ar ar' : ssa_sym.sym.Arena} {r : ssa_sym.ssa.InstrSym}
+    (h : (do let r ← BeamcCore.CertCheck.ssa_sym.ssa.other .Unsupported; ok (r, ar)) = ok (r, ar')) :
+    ar' = ar ∧ r.defs.val = [] := by
+  obtain ⟨r0, h0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  ok_inj h
+  obtain ⟨rfl, rfl⟩ := h
+  rw [other_ok h0]
+  exact ⟨rfl, rfl⟩
+
+/-- A constant row's `instr_sym`: no definition, or one leaf interned. -/
+theorem const_sym {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.SsaInstr}
+    {args : Slice U32} {r : ssa_sym.ssa.InstrSym} (hc : IsConstInstr ins)
+    (h : BeamcCore.CertCheck.ssa_sym.ssa.instr_sym ar f ins args = ok (r, ar')) :
+    (ar' = ar ∧ r.defs.val = []) ∨ ∃ (dst : ssa.ValId) (nd : ssa_sym.sym.Node) (n : U32),
+      BeamcCore.CertCheck.ssa_sym.sym.Arena.intern ar nd = ok (n, ar') ∧ r.defs.val = [(dst, n)] ∧
+      baseRecipe f ins [] = .pure dst (.leaf (absNode nd)) := by
+  cases ins
+  all_goals first | (simp [IsConstInstr] at hc; done) | skip
+  case ConstNil dst =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    obtain ⟨n, hi, hd⟩ := leaf_shape h
+    exact Or.inr ⟨dst, _, n, hi, hd, by simp [baseRecipe, absNode]⟩
+  case ConstLiteral dst lit =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    obtain ⟨n, hi, hd⟩ := leaf_shape h
+    exact Or.inr ⟨dst, _, n, hi, hd, by simp [baseRecipe, absNode]⟩
+  case ConstAtom dst atom =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    bindv h as t0 with ht0
+    have e := hasType_of (vt_ok ht0)
+    vtcmp h
+    split at h
+    · obtain ⟨n, hi, hd⟩ := leaf_shape h
+      exact Or.inr ⟨dst, _, n, hi, hd, by simp_all [baseRecipe, absNode]⟩
+    · exact Or.inl (unsup_shape h)
+  case ConstFloatBits dst bits =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    bindv h as t0 with ht0
+    have e := hasType_of (vt_ok ht0)
+    vtcmp h
+    split at h
+    · obtain ⟨n, hi, hd⟩ := leaf_shape h
+      exact Or.inr ⟨dst, _, n, hi, hd, by simp_all [baseRecipe, absNode]⟩
+    · vtcmp h
+      split at h
+      · obtain ⟨n, hi, hd⟩ := leaf_shape h
+        exact Or.inr ⟨dst, _, n, hi, hd, by simp_all [baseRecipe, absNode]⟩
+      · exact Or.inl (unsup_shape h)
+  case ConstSmall dst val =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    bindv h as t0 with ht0
+    have e := hasType_of (vt_ok ht0)
+    vtcmp h
+    split at h
+    · obtain ⟨n, hi, hd⟩ := leaf_shape h
+      exact Or.inr ⟨dst, _, n, hi, hd, by simp_all [baseRecipe, absNode]⟩
+    · vtcmp h
+      split at h
+      · obtain ⟨n, hi, hd⟩ := leaf_shape h
+        exact Or.inr ⟨dst, _, n, hi, hd, by simp_all [baseRecipe, absNode]⟩
+      · vtcmp h
+        split at h
+        · split at h
+          · rename_i c3
+            obtain ⟨n, hi, hd⟩ := leaf_shape h
+            exact Or.inr ⟨dst, _, n, hi, hd, by subst c3; simp_all [baseRecipe, absNode]⟩
+          · split at h
+            · rename_i c4
+              obtain ⟨n, hi, hd⟩ := leaf_shape h
+              exact Or.inr ⟨dst, _, n, hi, hd, by subst c4; simp_all [baseRecipe, absNode]⟩
+            · exact Or.inl (unsup_shape h)
+        · exact Or.inl (unsup_shape h)
+
+theorem const_sym_ext {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.SsaInstr}
+    {args : Slice U32} {r : ssa_sym.ssa.InstrSym} (hc : IsConstInstr ins)
+    (h : BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext ar f ins args = ok (r, ar')) :
+    (ar' = ar ∧ r.defs.val = []) ∨ ∃ (dst : ssa.ValId) (nd : ssa_sym.sym.Node) (n : U32),
+      BeamcCore.CertCheck.ssa_sym.sym.Arena.intern ar nd = ok (n, ar') ∧ r.defs.val = [(dst, n)] ∧
+      baseRecipe f ins [] = .pure dst (.leaf (absNode nd)) := by
+  cases ins
+  all_goals first | (simp [IsConstInstr] at hc; done) | skip
+  all_goals (unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext at h; exact const_sym hc h)
+
+/-- `const_sym` through the `path_check` wrapper. -/
+theorem const_sym_pc {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.SsaInstr}
+    {args : Slice U32} {r : ssa_sym.ssa.InstrSym} (hc : IsConstInstr ins)
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym ar f ins args = ok (r, ar')) :
+    (ar' = ar ∧ r.defs.val = []) ∨ ∃ (dst : ssa.ValId) (nd : ssa_sym.sym.Node) (n : U32),
+      BeamcCore.CertCheck.ssa_sym.sym.Arena.intern ar nd = ok (n, ar') ∧ r.defs.val = [(dst, n)] ∧
+      baseRecipe f ins [] = .pure dst (.leaf (absNode nd)) := by
+  cases ins
+  all_goals first | (simp [IsConstInstr] at hc; done) | skip
+  all_goals exact const_sym_ext hc ((wrap_ext _ (by intros; simp) (by intros; simp)).symm.trans h)
 
 /-! ### Terminators -/
 
@@ -1820,6 +2939,1055 @@ theorem sound_effect_barrier (runtime : Runtime World) (p : Program) (s : State 
     subst lowered
     exact ⟨_, rfl, mapM_read_of_argsDenote operands⟩
 
+/-! ### Rule 8: rows the mirror does not cover -/
+
+/-- Unfold a private definition of `Opt/Extracted/CoreToFullSsa.lean` in a hypothesis. -/
+local elab "unfold_c2f " helper:ident " at " h:ident : tactic => do
+  let declaration := Lean.mkPrivateNameCore `BeamcProofs.Opt.Extracted.CoreToFullSsa
+    (Lean.Name.append `BeamcProofs.Opt.Extracted.CoreToFullSsa helper.getId.eraseMacroScopes)
+  Lean.Elab.Tactic.unfoldLocalDecl declaration (← Lean.Elab.Tactic.getFVarId h)
+
+/-- A realized pure recipe: its symbol denotes the tree's value. -/
+theorem recipe_pure_denote {ar ar' : Arena} (E : Env) {dst : ssa.ValId} {t : STree} {r : InstrSym}
+    (rr : RecipeR ar (.pure dst t) ar' r) (wf : ar.WF) (ok : RecipeOk ar.length (.pure dst t))
+    (bound : ar'.length < NONE) :
+    ∃ i, r = ⟨.pure, [(dst, i)], NONE, none⟩ ∧ denote ar' E i = t.eval ar E := by
+  obtain ⟨i, R, rfl⟩ := rr
+  exact ⟨i, rfl, realized_denote_after E R (List.prefix_refl _) wf ok.1 ok.2 bound⟩
+
+/-- A realized fallible recipe: its symbols denote the tree's value and failure. -/
+theorem recipe_fallible_denote {ar ar' : Arena} (E : Env) {dst : ssa.ValId} {t : STree}
+    {o : Nat} {a b : STree} {e : ssa.BlockId} {r : InstrSym}
+    (rr : RecipeR ar (.fallible dst t (.fails o a b) e) ar' r) (wf : ar.WF)
+    (ok : RecipeOk ar.length (.fallible dst t (.fails o a b) e)) (bound : ar'.length < NONE) :
+    ∃ i j, r = ⟨.fallible, [(dst, i)], j, some e⟩ ∧ denote ar' E i = t.eval ar E ∧
+      denoteFails ar' E j = (STree.fails o a b).evalFails ar E := by
+  obtain ⟨mid, i, j, T, U, rfl⟩ := rr
+  obtain ⟨okt, na, o', a', b', heq, oku⟩ := ok
+  simp only [STree.fails.injEq] at heq
+  obtain ⟨rfl, rfl, rfl⟩ := heq
+  have wf1 := (realized_basic T wf okt).2.1
+  have p1 := (realized_basic T wf okt).1
+  refine ⟨i, j, rfl, realized_denote_after E T (realized_prefix U) wf okt na bound, ?_⟩
+  obtain ⟨f1, -⟩ := realized_fails E U wf1 (oku.mono p1.length_le) bound
+  rw [f1]
+  obtain ⟨-, oa, ob⟩ := oku
+  simp only [STree.evalFails, eval_prefix E p1 oa, eval_prefix E p1 ob]
+
+/-- An unsupported result is vacuously sound. -/
+theorem sound_unsupported (runtime : Runtime World) (p : Program) (s : State World)
+    {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {ar' : Arena} {E : Env}
+    {syms : List Nat} {r : InstrSym} {row : Block} (k : r.kind = .unsupported) :
+    InstrSound runtime p s f base entry ar' E syms r row := by
+  unfold InstrSound
+  rw [k]
+  trivial
+
+/-- `OP_BOX_I64` on one value. -/
+theorem evalOpX_17 (names : List String) (a : FullVal) :
+    evalOpX names 17 a none = (match a with | .i64 v => some (.int v.toInt) | _ => none) := by
+  cases a <;> rfl
+
+/-- `OP_UNBOX_I64` on one value. -/
+theorem evalOpX_18 (names : List String) (a : FullVal) :
+    evalOpX names 18 a none = (match a with
+      | .int v => if fixMin ≤ v ∧ v ≤ fixMax then some (.i64 (Int64.ofInt v)) else none
+      | _ => none) := by
+  cases a <;> rfl
+
+theorem failsOpX_18 (names : List String) (a : FullVal) :
+    failsOpX names 18 a none = (match a with
+      | .int v => if fixMin ≤ v ∧ v ≤ fixMax then some false else some true
+      | _ => some true) := by
+  have e : failsOpX names 18 a none = extFails names 18 a none := by cases a <;> rfl
+  have x : extEval names 18 a none = evalOpX names 18 a none := by cases a <;> rfl
+  rw [e]
+  unfold extFails
+  rw [x, evalOpX_18]
+  cases a
+  case int v =>
+    by_cases h : fixMin ≤ v ∧ v ≤ fixMax <;> simp [h]
+  all_goals simp
+
+/-- `BoxI64`: `Op(OP_BOX_I64, a)` against `boxI64`. -/
+theorem sound_boxI64 (runtime : Runtime World) (p : Program) (s : State World)
+    {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {ar ar' : Arena} {E : Env}
+    {syms : List Nat} {i sa : Nat} {dst src : ssa.ValId}
+    (da : denote ar E sa = s.frame.regs (slot entry src))
+    (dsym : denote ar' E i = (STree.op 17 (.sym sa) .absent).eval ar E) :
+    InstrSound runtime p s f base entry ar' E syms ⟨.pure, [(dst, i)], NONE, none⟩
+      (.prim ⟨.boxI64, [operand entry src], [slot entry dst], none⟩) := by
+  unfold InstrSound
+  dsimp only
+  rw [exec, execPrim_of_eval runtime s _ (extPureEval .boxI64)
+    (fun args => eval_boxI64 runtime s.currentModule s.process args) rfl, dsym]
+  simp only [STree.eval, STree.isAbsent, if_true, da]
+  cases hx : s.frame.regs (slot entry src) with
+  | none => simp [operand, Operand.read, hx]
+  | some va =>
+    simp only [evalOpX_17]
+    cases va <;> simp [operand, Operand.read, hx, extPureEval]
+
+/-- `UnboxI64`: `Op(OP_UNBOX_I64, a)` / `Fails(OP_UNBOX_I64, a)` against `unboxI64` with its
+failure exit. -/
+theorem sound_unboxI64 (runtime : Runtime World) (p : Program) (s : State World)
+    {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {ar ar' : Arena} {E : Env}
+    {syms : List Nat} {i j sa : Nat} {dst src : ssa.ValId} {e : ssa.BlockId}
+    (da : denote ar E sa = s.frame.regs (slot entry src))
+    (dsym : denote ar' E i = (STree.op 18 (.sym sa) .absent).eval ar E)
+    (dfl : denoteFails ar' E j = (STree.fails 18 (.sym sa) .absent).evalFails ar E) :
+    InstrSound runtime p s f base entry ar' E syms ⟨.fallible, [(dst, i)], j, some e⟩
+      (.prim ⟨.unboxI64, [operand entry src], [slot entry dst], some (blockPc f base e.val)⟩) := by
+  unfold InstrSound
+  dsimp only
+  refine ⟨e, rfl, ?_⟩
+  rw [exec, execPrim_pure runtime s _ rfl rfl, dsym, dfl]
+  simp only [STree.eval, STree.evalFails, STree.isAbsent, if_true, da]
+  cases hx : s.frame.regs (slot entry src) with
+  | none => simp [operand, Operand.read, hx]
+  | some va =>
+    simp only [evalOpX_18, failsOpX_18]
+    cases va
+    case int v =>
+      by_cases hr : fixMin ≤ v ∧ v ≤ fixMax
+      · simp [operand, Operand.read, hx, pureEval, hr]
+      · simp [operand, Operand.read, hx, pureEval, hr]
+    all_goals simp [operand, Operand.read, hx, pureEval]
+
+/-- The operands `ssa_sym` reads, in `verify::instr_uses` order: `instrOperands` plus the ones
+`CoreToFullSsa.instrOperands` leaves out (`MakeCons`'s head and tail, a `RecvWait` timeout). -/
+def symOperands : ssa.SsaInstr → List ssa.ValId
+  | .MakeCons _ head tail => [head, tail]
+  | .RecvWait (some t) _ => [t]
+  | i => instrOperands i
+
+/-- On the instructions the mirror covers, `symOperands` is `instrOperands`. -/
+theorem mirror_operands {ar : Arena} {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {A : List Nat}
+    (hm : (instrSym ar f ins A).2.kind ≠ .unsupported) : symOperands ins = instrOperands ins := by
+  cases ins
+  case MakeCons => simp [instrSym, InstrSym.other] at hm
+  case RecvWait t e =>
+    cases t with
+    | none => rfl
+    | some t => simp [instrSym, InstrSym.other] at hm
+  all_goals rfl
+
+theorem evalOpX_15 (names : List String) (a b : FullVal) :
+    evalOpX names 15 a (some b) = some (.cons a b) := by
+  cases a <;> rfl
+
+theorem evalOpX_22 (names : List String) (a : FullVal) :
+    evalOpX names 22 a none = (match a with | .f64 v => some (.floatBits v) | _ => none) := by
+  cases a <;> rfl
+
+theorem evalOpX_23 (names : List String) (a : FullVal) :
+    evalOpX names 23 a none = (match a with | .floatBits v => some (.f64 v) | _ => none) := by
+  cases a <;> rfl
+
+theorem failsOpX_23 (names : List String) (a : FullVal) :
+    failsOpX names 23 a none = (match a with | .floatBits _ => some false | _ => some true) := by
+  cases a <;> rfl
+
+/-- `MakeCons`: `Op(OP_MAKE_CONS, a, b)` against the extended `makeCons` row. -/
+theorem sound_makeCons (runtime : Runtime World) (p : Program) (s : State World)
+    {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {ar ar' : Arena} {E : Env}
+    {syms : List Nat} {i sa sb : Nat} {dst hd tl : ssa.ValId}
+    (da : denote ar E sa = s.frame.regs (slot entry hd))
+    (db : denote ar E sb = s.frame.regs (slot entry tl))
+    (dsym : denote ar' E i = (STree.op 15 (.sym sa) (.sym sb)).eval ar E) :
+    InstrSound runtime p s f base entry ar' E syms ⟨.pure, [(dst, i)], NONE, none⟩
+      (.ext (.primitive .makeCons [operand entry hd, operand entry tl] [slot entry dst] none)) := by
+  unfold InstrSound
+  dsimp only
+  rw [dsym]
+  simp only [STree.eval, STree.isAbsent, da, db, Bool.false_eq_true, if_false]
+  cases hx : s.frame.regs (slot entry hd) <;> cases hy : s.frame.regs (slot entry tl)
+  all_goals simp [exec, execExt, execExtPrimitive, operand, Operand.read, hx, hy, ExtPrim.eval,
+    bindResults, evalOpX_15]
+  all_goals rfl
+
+/-- `FloatBox`: `Op(OP_FLOAT_BOX, a)` against `floatBox`. -/
+theorem sound_floatBox (runtime : Runtime World) (p : Program) (s : State World)
+    {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {ar ar' : Arena} {E : Env}
+    {syms : List Nat} {i sa : Nat} {dst src : ssa.ValId}
+    (da : denote ar E sa = s.frame.regs (slot entry src))
+    (dsym : denote ar' E i = (STree.op 22 (.sym sa) .absent).eval ar E) :
+    InstrSound runtime p s f base entry ar' E syms ⟨.pure, [(dst, i)], NONE, none⟩
+      (.prim ⟨.floatBox, [operand entry src], [slot entry dst], none⟩) := by
+  unfold InstrSound
+  dsimp only
+  rw [exec, execPrim_of_eval runtime s _ (extPureEval .floatBox)
+    (fun args => eval_floatBox runtime s.currentModule s.process args) rfl, dsym]
+  simp only [STree.eval, STree.isAbsent, if_true, da]
+  cases hx : s.frame.regs (slot entry src) with
+  | none => simp [operand, Operand.read, hx]
+  | some va =>
+    simp only [evalOpX_22]
+    cases va <;> simp [operand, Operand.read, hx, extPureEval]
+
+/-- `FloatUnbox`: `Op(OP_FLOAT_UNBOX, a)` / `Fails(OP_FLOAT_UNBOX, a)` against `floatUnbox`. -/
+theorem sound_floatUnbox (runtime : Runtime World) (p : Program) (s : State World)
+    {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {ar ar' : Arena} {E : Env}
+    {syms : List Nat} {i j sa : Nat} {dst src : ssa.ValId} {e : ssa.BlockId}
+    (da : denote ar E sa = s.frame.regs (slot entry src))
+    (dsym : denote ar' E i = (STree.op 23 (.sym sa) .absent).eval ar E)
+    (dfl : denoteFails ar' E j = (STree.fails 23 (.sym sa) .absent).evalFails ar E) :
+    InstrSound runtime p s f base entry ar' E syms ⟨.fallible, [(dst, i)], j, some e⟩
+      (.prim ⟨.floatUnbox, [operand entry src], [slot entry dst], some (blockPc f base e.val)⟩) := by
+  unfold InstrSound
+  dsimp only
+  refine ⟨e, rfl, ?_⟩
+  rw [exec, execPrim_of_eval runtime s _ (extPureEval .floatUnbox)
+    (fun args => eval_floatUnbox runtime s.currentModule s.process args) rfl, dsym, dfl]
+  simp only [STree.eval, STree.evalFails, STree.isAbsent, if_true, da]
+  cases hx : s.frame.regs (slot entry src) with
+  | none => simp [operand, Operand.read, hx]
+  | some va =>
+    simp only [evalOpX_23, failsOpX_23]
+    cases va <;> simp [operand, Operand.read, hx, extPureEval]
+
+/-! #### `MakeTuple` -/
+
+/-- The `OP_LIST` chain's value: a proper list of the element values. -/
+def listOfVals : List FullVal → FullVal
+  | [] => .nil
+  | v :: vs => .cons v (listOfVals vs)
+
+theorem listVals_listOfVals : ∀ vs : List FullVal, listVals (listOfVals vs) = some vs
+  | [] => rfl
+  | v :: vs => by simp [listOfVals, listVals, listVals_listOfVals vs]
+
+theorem evalOpX_16_none (names : List String) (a : FullVal) :
+    evalOpX names 16 a none = some (.cons a .nil) := by
+  cases a <;> rfl
+
+theorem evalOpX_16_some (names : List String) (a b : FullVal) :
+    evalOpX names 16 a (some b) = some (.cons a b) := by
+  cases a <;> rfl
+
+theorem evalOpX_14_none (names : List String) (n : Int) :
+    evalOpX names 14 (.int n) none = if n = 0 then some (.tuple []) else none := rfl
+
+theorem evalOpX_14_some (names : List String) (n : Int) (l : FullVal) :
+    evalOpX names 14 (.int n) (some l) =
+      (listVals l).bind fun xs => if (xs.length : Int) = n then some (.tuple xs) else none := by
+  cases l <;> rfl
+
+theorem denote_int_leaf (E : Env) (n : Int) : denote [Node.int n] E 0 = some (.int n) := by
+  rw [denote.eq_def]
+  rfl
+
+theorem denoteAll_length {ar : Arena} {E : Env} :
+    ∀ {xs : List Nat} {vs : List FullVal}, denoteAll ar E xs = some vs → vs.length = xs.length
+  | [], vs, h => by simp [denoteAll] at h; subst h; rfl
+  | x :: xs, vs, h => by
+    simp only [denoteAll, List.mapM_cons] at h
+    cases hx : denote ar E x <;> simp only [hx, Option.bind_eq_bind, Option.bind_none,
+      Option.bind_some, reduceCtorEq] at h
+    · cases hr : xs.mapM (denote ar E) <;> simp only [hr, Option.bind_none, Option.bind_some,
+        Option.pure_def, Option.some.injEq, reduceCtorEq] at h
+      subst h
+      simp [denoteAll_length (xs := xs) (show denoteAll ar E xs = _ from hr)]
+
+theorem listTree_isAbsent : ∀ {xs : List Nat}, xs ≠ [] → (listTree xs).isAbsent = false
+  | _ :: _, _ => rfl
+
+theorem listTree_ok {k : Nat} : ∀ {xs : List Nat}, (∀ a ∈ xs, a < k) → (listTree xs).Ok k
+  | [], _ => trivial
+  | x :: xs, h => ⟨rfl, h x (by simp), listTree_ok (fun a ha => h a (by simp [ha]))⟩
+
+theorem STree.eval_op (ar : Arena) (E : Env) (o : Nat) (a b : STree) :
+    (STree.op o a b).eval ar E =
+      match a.eval ar E with
+      | none => none
+      | some va =>
+        if b.isAbsent then evalOpX E.names o va none
+        else match b.eval ar E with
+          | none => none
+          | some vb => evalOpX E.names o va (some vb) := rfl
+
+theorem STree.eval_sym (ar : Arena) (E : Env) (i : Nat) : (STree.sym i).eval ar E = denote ar E i := rfl
+
+/-- The `OP_LIST` chain of a non-empty element list evaluates to the list of the elements. -/
+theorem listTree_eval (ar : Arena) (E : Env) :
+    ∀ {xs : List Nat}, xs ≠ [] → (listTree xs).eval ar E = (denoteAll ar E xs).map listOfVals
+  | [x], _ => by
+    cases hx : denote ar E x <;>
+      simp [listTree, STree.eval, STree.isAbsent, denoteAll, hx, evalOpX_16_none, listOfVals]
+  | x :: y :: ys, _ => by
+    have ih := listTree_eval ar E (xs := y :: ys) (by simp)
+    have na := listTree_isAbsent (xs := y :: ys) (by simp)
+    have e : listTree (x :: y :: ys) = .op 16 (.sym x) (listTree (y :: ys)) := rfl
+    rw [e, STree.eval_op, na, ih]
+    simp only [Bool.false_eq_true, if_false, STree.eval_sym]
+    simp only [denoteAll]
+    cases hx : denote ar E x <;> cases hr : (y :: ys).mapM (denote ar E) <;>
+      simp [hx, hr, evalOpX_16_some, listOfVals]
+
+/-- The two ways an `Op` tree is realized (`op`, `opSwap`). -/
+theorem realized_op_inv {ar ar' : Arena} {o : Nat} {a b : STree} {i : Nat}
+    (R : Realized ar (.op o a b) ar' i) :
+    ∃ ia ib arA arB, ((Realized ar a arA ia ∧ Realized arA b arB ib) ∨
+      (Realized ar b arA ib ∧ Realized arA a arB ia)) ∧ InternR arB (.op o ia ib) ar' i := by
+  cases R with
+  | op ra rb r => exact ⟨_, _, _, _, Or.inl ⟨ra, rb⟩, r⟩
+  | opSwap rb ra r => exact ⟨_, _, _, _, Or.inr ⟨rb, ra⟩, r⟩
+
+/-- A realized `OP_LIST` chain has at most as many elements as its head index plus one: each
+link's tail lies strictly below it (`WF`). -/
+theorem realized_listTree_len : ∀ {xs : List Nat} {ar ar' : Arena} {i : Nat},
+    Realized ar (listTree xs) ar' i → ar.WF → (listTree xs).Ok ar.length → xs ≠ [] →
+      ar'.length < NONE → xs.length ≤ i + 1 ∧ i < ar'.length
+  | [], _, _, _, _, _, _, ne, _ => absurd rfl ne
+  | x :: xs, ar, ar', i, R, wf, ok, _, bd => by
+    obtain ⟨-, wf', -, inside⟩ := realized_basic R wf ok
+    have hi := inside rfl
+    refine ⟨?_, hi⟩
+    cases xs with
+    | nil => simp
+    | cons y ys =>
+      have tailNe : (y :: ys) ≠ [] := by simp
+      obtain ⟨-, oks, okt⟩ := ok
+      simp only [listTree] at R
+      obtain ⟨ia, ib, arA, arB, parts, r⟩ := realized_op_inv R
+      have get : ar'[i]? = some (.op 16 ia ib) := r.get
+      have below := (wf' i 16 ia ib (Or.inl get)).2
+      have hr := r.pre.length_le
+      rcases parts with ⟨ra, rb⟩ | ⟨rb, ra⟩
+      · obtain ⟨p1, wf1, -, -⟩ := realized_basic ra wf oks
+        obtain ⟨len, ibl⟩ := realized_listTree_len rb wf1 (okt.mono p1.length_le) tailNe (by omega)
+        have nb : ib ≠ NONE := by unfold NONE at *; omega
+        simp only [List.length_cons] at len ⊢
+        omega
+      · have p2 := (realized_prefix ra).length_le
+        obtain ⟨len, ibl⟩ := realized_listTree_len rb wf okt tailNe (by omega)
+        have nb : ib ≠ NONE := by unfold NONE at *; omega
+        simp only [List.length_cons] at len ⊢
+        omega
+
+theorem hcast_usize {x : Usize} (h : x.val < 2 ^ 63) : (UScalar.hcast .I64 x).val = (x.val : Int) := by
+  rw [UScalar.hcast_val_eq]
+  simp only [IScalarTy.I64_numBits_eq]
+  have h0 : (0:Int) ≤ ((x.val : Nat) : Int) := by omega
+  unfold Int.bmod
+  rw [Int.emod_eq_of_lt h0 (by omega)]
+  dsimp only
+  rw [if_pos (by omega)]
+
+/-- `MakeTuple`: `Op(OP_MAKE_TUPLE, Int n, OP_LIST chain)` against `makeTuple`. -/
+theorem sound_makeTuple (runtime : Runtime World) (p : Program) (s : State World)
+    {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {ar ar' : Arena} {E : Env}
+    {syms : List Nat} {i : Nat} {n : Int} {dst : ssa.ValId} {elems : List ssa.ValId}
+    (reads : (elems.map (operand entry)).mapM (Operand.read s.frame.regs) = denoteAll ar E syms)
+    (len : (syms.length : Int) = n)
+    (dsym : denote ar' E i = (STree.op 14 (.leaf (.int n)) (listTree syms)).eval ar E) :
+    InstrSound runtime p s f base entry ar' E syms ⟨.pure, [(dst, i)], NONE, none⟩
+      (.prim ⟨.makeTuple, elems.map (operand entry), [slot entry dst], none⟩) := by
+  unfold InstrSound
+  dsimp only
+  rw [exec, execPrim_of_eval runtime s _ (extPureEval .makeTuple)
+    (fun args => eval_makeTuple runtime s.currentModule s.process args) rfl, dsym]
+  dsimp only
+  rw [reads]
+  simp only [STree.eval, denote_int_leaf]
+  by_cases hs : syms = []
+  · subst hs
+    simp only [List.length_nil, Nat.cast_zero] at len
+    subst len
+    simp [listTree, STree.isAbsent, evalOpX_14_none, denoteAll, extPureEval]
+  · rw [listTree_isAbsent hs, listTree_eval ar E hs]
+    simp only [Bool.false_eq_true, if_false]
+    cases hd : denoteAll ar E syms with
+    | none => rfl
+    | some vs =>
+      have hl := denoteAll_length hd
+      simp [evalOpX_14_some, listVals_listOfVals, hl, len, extPureEval]
+
+/-! ### Prim tests (rows of `testPrim` / the extended Boolean producers) -/
+
+/-- A one-operand extended primitive that is a total function `g` of its operand where defined
+(no event, process kept, malformed elsewhere) is sound against `Op` nodes denoting `g`. -/
+theorem sound_ext1 (runtime : Runtime World) (p : Program) (s : State World)
+    {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {ar' : Arena} {E : Env}
+    {syms : List Nat} {i : Nat} {dst a : ssa.ValId} {op : ExtPrim} {g : FullVal → Option FullVal}
+    (hev : ∀ va, op.eval runtime s.currentModule s.process [va] =
+      match g va with | some w => .values [w] s.process [] | none => .malformed)
+    (dsym : denote ar' E i = match s.frame.regs (slot entry a) with | some va => g va | none => none) :
+    InstrSound runtime p s f base entry ar' E syms ⟨.pure, [(dst, i)], NONE, none⟩
+      (.ext (.primitive op [operand entry a] [slot entry dst] none)) := by
+  unfold InstrSound
+  dsimp only
+  rw [dsym]
+  cases hx : s.frame.regs (slot entry a) with
+  | none => simp [exec, execExt, execExtPrimitive, operand, Operand.read, hx]
+  | some va =>
+    have e := hev va
+    cases hg : g va with
+    | none => simp [exec, execExt, execExtPrimitive, operand, Operand.read, hx, e, hg]
+    | some w =>
+      simp [exec, execExt, execExtPrimitive, operand, Operand.read, hx, e, hg, bindResults]
+      rfl
+
+/-- Unfold a private definition of `Spec/FullPrim.lean` in the goal. -/
+local elab "unfold_full_prim " helper:ident : tactic => do
+  let declaration := Lean.mkPrivateNameCore `BeamcProofs.Spec.FullPrim
+    (Lean.Name.append `BeamcProofs.Spec helper.getId.eraseMacroScopes)
+  Lean.Elab.Tactic.unfoldTarget declaration
+
+theorem test_eval (runtime : Runtime World) (caller : Nat) (process : Process World)
+    (t : TypeTest) (boxed : Bool) (va : FullVal) :
+    (ExtPrim.test (.typeTest t) boxed).eval runtime caller process [va] =
+      match (t.check [va]).map (FullVal.ofBool boxed) with
+      | some w => .values [w] process []
+      | none => .malformed := by
+  simp only [ExtPrim.eval, Prim.eval]
+  unfold_full_prim evalIndependent
+  cases h : t.check [va] with
+  | none => simp [h]
+  | some b => cases b <;> cases boxed <;> simp [h, FullVal.ofBool]
+
+/-- The extended Boolean type tests (`isAtom` / `isNil` / `isCons` / `isTuple` / `isMap`), boxed
+for a `Term` destination (`boxResult`): `typeTestVal` of their code, in the destination's
+representation. -/
+theorem boolTest_eval (runtime : Runtime World) (caller : Nat) (process : Process World)
+    (boxed : Bool) (va : FullVal) :
+    ∀ (p : ExtPrim) (code : Nat), (p, code) ∈ [(ExtPrim.isAtom, 3), (.isNil, 7), (.isCons, 11),
+        (.isTuple, 12), (.isMap, 13)] →
+      (if boxed then ExtPrim.boxBool p else p).eval runtime caller process [va] =
+        match (typeTestVal code va).map (FullVal.ofBool boxed) with
+        | some w => .values [w] process []
+        | none => .malformed := by
+  intro p code mem
+  simp only [List.mem_cons, Prod.mk.injEq, List.mem_nil_iff, or_false] at mem
+  rcases mem with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+    cases boxed <;> cases va <;> rfl
+
+theorem isFloat_eval (runtime : Runtime World) (caller : Nat) (process : Process World)
+    (boxed : Bool) (va : FullVal) :
+    Prim.eval runtime caller process (.isFloat boxed) [va] =
+      .values [FullVal.ofBool boxed (match va with | .floatBits _ => true | _ => false)] process := by
+  simp only [Prim.eval]
+  unfold_full_prim evalIndependent
+  cases va <;> rfl
+
+/-- A `Prim` reference row that is a total function `g` of its one operand (no event, process
+kept) is sound against `Op` nodes denoting `g`. -/
+theorem sound_prim1 (runtime : Runtime World) (p : Program) (s : State World)
+    {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {ar' : Arena} {E : Env}
+    {syms : List Nat} {i : Nat} {dst a : ssa.ValId} {P : Prim} {g : FullVal → FullVal}
+    (hev : ∀ va, P.eval runtime s.currentModule s.process [va] = .values [g va] s.process)
+    (dsym : denote ar' E i = match s.frame.regs (slot entry a) with | some va => some (g va) | none => none) :
+    InstrSound runtime p s f base entry ar' E syms ⟨.pure, [(dst, i)], NONE, none⟩
+      (.prim ⟨P, [operand entry a], [slot entry dst], none⟩) := by
+  unfold InstrSound
+  dsimp only
+  rw [dsym]
+  cases hx : s.frame.regs (slot entry a) with
+  | none => simp [exec, execPrim, operand, Operand.read, hx]
+  | some va =>
+    simp [exec, execPrim, operand, Operand.read, hx, hev va, bindResults]
+
+/-- **`Prim TypeTest t`** (one destination, `Bool` or `Term`): the row of its lowering computes
+`typeTestVal` in the destination's representation. -/
+theorem typeTest_sound (runtime : Runtime World) (p : Program) (s : State World)
+    {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {link : Link}
+    {resume : Option Edge} {dsts pargs : alloc.vec.Vec ssa.ValId} {dst q : ssa.ValId}
+    {t : ssa.TypeTest} {row : Block} {ar' : Arena} {E : Env} {syms : List Nat} {i : Nat}
+    (hd : dsts.val = [dst]) (hq : pargs.val = [q])
+    (lane : f.val_types.val[dst.val]? = some .Bool ∨ f.val_types.val[dst.val]? = some .Term)
+    (lowered : instrExt names f base entry (.Prim dsts (.TypeTest t) pargs none) link resume = some row)
+    (dsym : denote ar' E i = match s.frame.regs (slot entry q) with
+      | some va => (typeTestVal (typeTestCode t) va).map (FullVal.ofBool (hasType f dst .Term))
+      | none => none) :
+    InstrSound runtime p s f base entry ar' E syms ⟨.pure, [(dst, i)], NONE, none⟩ row := by
+  have hbx : ∀ b : Bool, (f.val_types.val[dst.val]? = some .Term ↔ b = true) → hasType f dst .Term = b := by
+    intro b hb
+    cases b
+    · cases h : hasType f dst .Term
+      · rfl
+      · exact absurd (hb.mp ((hasType_iff f dst .Term).mp h)) (by simp)
+    · exact (hasType_iff f dst .Term).mpr (hb.mpr rfl)
+  obtain ⟨b, hb⟩ : ∃ b : Bool, (f.val_types.val[dst.val]? = some .Term ↔ b = true) :=
+    ⟨hasType f dst .Term, (hasType_iff f dst .Term).symm⟩
+  rw [hbx b hb] at dsym
+  rcases lane with hl | hl <;> cases b <;> simp [hl] at hb
+  all_goals
+    cases t
+    all_goals
+      simp [instrExt, callEdge, instr, testPrim, prim, primExt, primitiveWithOperands,
+        Internal.continuation, primitiveBlock, lowerPrimitive, boolRep, boxResult, boxedFor, hd, hq,
+        hl, rawFailure] at lowered
+      subst lowered
+  all_goals first
+    | (refine sound_ext1 runtime p s ?_ dsym; intro va
+       first
+         | exact test_eval runtime _ _ _ _ va
+         | (simp only [typeTestCode, typeTestVal]; exact test_eval runtime _ _ _ _ va))
+    | (refine sound_ext1 runtime p s ?_ dsym; intro va; exact boolTest_eval runtime _ _ false va .isAtom 3 (by simp))
+    | (refine sound_ext1 runtime p s ?_ dsym; intro va; exact boolTest_eval runtime _ _ false va .isNil 7 (by simp))
+    | (refine sound_ext1 runtime p s ?_ dsym; intro va; exact boolTest_eval runtime _ _ false va .isCons 11 (by simp))
+    | (refine sound_ext1 runtime p s ?_ dsym; intro va; exact boolTest_eval runtime _ _ false va .isTuple 12 (by simp))
+    | (refine sound_ext1 runtime p s ?_ dsym; intro va; exact boolTest_eval runtime _ _ false va .isMap 13 (by simp))
+    | (refine sound_ext1 runtime p s ?_ dsym; intro va; exact boolTest_eval runtime _ _ true va .isAtom 3 (by simp))
+    | (refine sound_ext1 runtime p s ?_ dsym; intro va; exact boolTest_eval runtime _ _ true va .isNil 7 (by simp))
+    | (refine sound_ext1 runtime p s ?_ dsym; intro va; exact boolTest_eval runtime _ _ true va .isCons 11 (by simp))
+    | (refine sound_ext1 runtime p s ?_ dsym; intro va; exact boolTest_eval runtime _ _ true va .isTuple 12 (by simp))
+    | (refine sound_ext1 runtime p s ?_ dsym; intro va; exact boolTest_eval runtime _ _ true va .isMap 13 (by simp))
+    | (refine sound_prim1 runtime p s
+          (g := fun va => FullVal.ofBool _ (match va with | .floatBits _ => true | _ => false))
+          (fun va => isFloat_eval runtime _ _ _ va) ?_
+       rw [dsym]; cases s.frame.regs (slot entry q) <;> rfl)
+
+theorem evalOpX_test (names : List String) (t : ssa.TypeTest) (a : FullVal) :
+    evalOpX names (100 + typeTestCode t) a none = (typeTestVal (typeTestCode t) a).map .bool := by
+  cases t <;> rfl
+
+theorem evalOpX_30 (names : List String) (a : FullVal) :
+    evalOpX names 30 a none = ext30 a none := by
+  cases a <;> rfl
+
+/-- The tree of a `Prim TypeTest t` row, in the destination's representation `bx`. -/
+theorem eval_typeTestTree {ar : Arena} (E : Env) (t : ssa.TypeTest) (bx : Bool) (sa : Nat) :
+    (boxT bx (.op (100 + typeTestCode t) (.sym sa) .absent)).eval ar E =
+      match denote ar E sa with
+      | some va => (typeTestVal (typeTestCode t) va).map (FullVal.ofBool bx)
+      | none => none := by
+  cases hd : denote ar E sa with
+  | none => cases bx <;> simp [boxT, STree.eval, STree.isAbsent, hd]
+  | some va =>
+    cases hv : typeTestVal (typeTestCode t) va with
+    | none => cases bx <;> simp [boxT, STree.eval, STree.isAbsent, hd, evalOpX_test, hv]
+    | some b =>
+      cases bx
+      · simp [boxT, STree.eval, STree.isAbsent, hd, evalOpX_test, hv]
+      · simp [boxT, STree.eval, STree.isAbsent, hd, evalOpX_test, hv, evalOpX_30, ext30]
+
+/-- `test_arity k` on one value (`ExtPrim.tupleArity`, `OP_TEST_ARITY`): defined on tuples. -/
+def arityTest (k : Nat) : FullVal → Option Bool
+  | .tuple fs => some (fs.length == k)
+  | _ => none
+
+theorem tupleArity_eval (runtime : Runtime World) (caller : Nat) (process : Process World)
+    (bx : Bool) (k : Nat) (va : FullVal) :
+    (if bx then ExtPrim.boxBool (.tupleArity k) else ExtPrim.tupleArity k).eval runtime caller
+        process [va] =
+      match (arityTest k va).map (FullVal.ofBool bx) with
+      | some w => .values [w] process []
+      | none => .malformed := by
+  cases bx <;> cases va <;> rfl
+
+theorem denote_leaf_int (E : Env) (n : Int) : denote [.int n] E 0 = some (.int n) := by
+  rw [denote]; rfl
+
+theorem eval_arityTree {ar : Arena} (E : Env) (k : U32) (bx : Bool) (sa : Nat) :
+    (boxT bx (.op 10 (.sym sa) (.leaf (.int (UScalar.hcast .I64 k).val)))).eval ar E =
+      match denote ar E sa with
+      | some va => (arityTest k.val va).map (FullVal.ofBool bx)
+      | none => none := by
+  rw [hcast_u32]
+  cases hd : denote ar E sa with
+  | none => cases bx <;> simp [boxT, STree.eval, STree.isAbsent, hd]
+  | some va =>
+    have h10 : evalOpX E.names 10 va (some (.int (k.val : Int))) = (arityTest k.val va).map .bool := by
+      cases va <;> simp [evalOpX, opRow, extEval, ext10, arityTest]
+    cases hv : arityTest k.val va with
+    | none => cases bx <;> simp [boxT, STree.eval, STree.isAbsent, hd, denote_leaf_int, h10, hv]
+    | some b =>
+      cases bx <;>
+        simp [boxT, STree.eval, STree.isAbsent, hd, denote_leaf_int, h10, hv, evalOpX_30, ext30]
+
+theorem hasType_term_eq {f : ssa.SsaFunction} {dst : ssa.ValId} (b : Bool)
+    (hb : f.val_types.val[dst.val]? = some .Term ↔ b = true) : hasType f dst .Term = b := by
+  cases b
+  · cases h : hasType f dst .Term
+    · rfl
+    · exact absurd (hb.mp ((hasType_iff f dst .Term).mp h)) (by simp)
+  · exact (hasType_iff f dst .Term).mpr (hb.mpr rfl)
+
+/-- **`Prim TestArity k`** (one destination, `Bool` or `Term`). -/
+theorem testArity_sound (runtime : Runtime World) (p : Program) (s : State World)
+    {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {link : Link}
+    {resume : Option Edge} {dsts pargs : alloc.vec.Vec ssa.ValId} {dst q : ssa.ValId}
+    {k : U32} {row : Block} {ar' : Arena} {E : Env} {syms : List Nat} {i : Nat}
+    (hd : dsts.val = [dst]) (hq : pargs.val = [q])
+    (lane : f.val_types.val[dst.val]? = some .Bool ∨ f.val_types.val[dst.val]? = some .Term)
+    (lowered : instrExt names f base entry (.Prim dsts (.TestArity k) pargs none) link resume = some row)
+    (dsym : denote ar' E i = match s.frame.regs (slot entry q) with
+      | some va => (arityTest k.val va).map (FullVal.ofBool (hasType f dst .Term))
+      | none => none) :
+    InstrSound runtime p s f base entry ar' E syms ⟨.pure, [(dst, i)], NONE, none⟩ row := by
+  obtain ⟨b, hb⟩ : ∃ b : Bool, (f.val_types.val[dst.val]? = some .Term ↔ b = true) :=
+    ⟨hasType f dst .Term, (hasType_iff f dst .Term).symm⟩
+  rw [hasType_term_eq b hb] at dsym
+  rcases lane with hl | hl <;> cases b <;> simp [hl] at hb
+  all_goals
+    simp [instrExt, callEdge, instr, testPrim, prim, primExt, primitiveWithOperands,
+      Internal.continuation, primitiveBlock, lowerPrimitive, boolRep, boxResult, boxedFor, hd, hq,
+      hl, rawFailure] at lowered
+    subst lowered
+  · refine sound_ext1 runtime p s ?_ dsym
+    intro va; exact tupleArity_eval runtime _ _ false _ va
+  · refine sound_ext1 runtime p s ?_ dsym
+    intro va; exact tupleArity_eval runtime _ _ true _ va
+
+theorem hcast_u64_unpack (x : U64) : ((UScalar.hcast .I64 x).val % 2 ^ 64).toNat = x.val := by
+  have hx : x.val < 2 ^ 64 := by have := x.hBounds; simpa using this
+  rw [UScalar.hcast_val_eq]
+  simp only [IScalarTy.I64_numBits_eq]
+  have h0 : (0:Int) ≤ ((x.val : Nat) : Int) := by omega
+  unfold Int.bmod
+  rw [Int.emod_eq_of_lt h0 (by omega)]
+  dsimp only
+  split <;> omega
+
+theorem tagWord_u64 (arity tag : U32) :
+    ((⟨(UScalar.cast .U64 arity).bv <<< 32⟩ : U64) ||| UScalar.cast .U64 tag).val =
+      arity.val * 2 ^ 32 + tag.val := by
+  have ha : arity.val < 2 ^ 32 := by have := arity.hBounds; simpa using this
+  have ht : tag.val < 2 ^ 32 := by have := tag.hBounds; simpa using this
+  have e1 : (UScalar.cast .U64 arity).bv.toNat = arity.val := by
+    have : (UScalar.cast .U64 arity).val = arity.val := by
+      simp only [UScalar.cast_val_eq, UScalarTy.U64_numBits_eq]; omega
+    exact this
+  have e2 : (UScalar.cast .U64 tag).val = tag.val := by
+    simp only [UScalar.cast_val_eq, UScalarTy.U64_numBits_eq]; omega
+  rw [UScalar.val_or, e2]
+  show ((UScalar.cast .U64 arity).bv <<< 32).toNat ||| tag.val = _
+  rw [BitVec.toNat_shiftLeft, e1, Nat.shiftLeft_eq]
+  simp only [UScalarTy.U64_numBits_eq]
+  rw [Nat.mod_eq_of_lt (by omega), ← Nat.shiftLeft_eq, ← Nat.shiftLeft_add_eq_or_of_lt ht,
+    Nat.shiftLeft_eq]
+
+theorem unpack_tagWord (arity tag : U32) : unpackTag (tagWord arity tag) = (arity.val, tag.val) := by
+  have ht : tag.val < 2 ^ 32 := by have := tag.hBounds; simpa using this
+  unfold unpackTag tagWord
+  simp only [hcast_u64_unpack, tagWord_u64]
+  ext <;> dsimp only <;> omega
+
+theorem eval_taggedTree {ar : Arena} (E : Env) (arity tag : U32) (bx : Bool) (sa : Nat) :
+    (boxT bx (.op 11 (.sym sa) (.leaf (.int (tagWord arity tag))))).eval ar E =
+      match denote ar E sa with
+      | some va => (TypeTest.check (.taggedTuple arity.val tag.val) [va]).map (FullVal.ofBool bx)
+      | none => none := by
+  cases hd : denote ar E sa with
+  | none => cases bx <;> simp [boxT, STree.eval, STree.isAbsent, hd]
+  | some va =>
+    have h11 : evalOpX E.names 11 va (some (.int (tagWord arity tag))) =
+        (TypeTest.check (.taggedTuple arity.val tag.val) [va]).map .bool := by
+      rw [show evalOpX E.names 11 va (some (.int (tagWord arity tag))) =
+        ext11 va (some (.int (tagWord arity tag))) from rfl]
+      simp only [ext11, unpack_tagWord]
+    cases hv : TypeTest.check (.taggedTuple arity.val tag.val) [va] with
+    | none => cases bx <;> simp [boxT, STree.eval, STree.isAbsent, hd, denote_leaf_int, h11, hv]
+    | some b =>
+      cases bx <;>
+        simp [boxT, STree.eval, STree.isAbsent, hd, denote_leaf_int, h11, hv, evalOpX_30, ext30]
+
+/-- **`Prim IsTaggedTuple arity tag`** (one destination, `Bool` or `Term`). -/
+theorem taggedTuple_sound (runtime : Runtime World) (p : Program) (s : State World)
+    {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {link : Link}
+    {resume : Option Edge} {dsts pargs : alloc.vec.Vec ssa.ValId} {dst q : ssa.ValId}
+    {arity tag : U32} {row : Block} {ar' : Arena} {E : Env} {syms : List Nat} {i : Nat}
+    (hd : dsts.val = [dst]) (hq : pargs.val = [q])
+    (lane : f.val_types.val[dst.val]? = some .Bool ∨ f.val_types.val[dst.val]? = some .Term)
+    (lowered : instrExt names f base entry (.Prim dsts (.IsTaggedTuple arity tag) pargs none) link
+      resume = some row)
+    (dsym : denote ar' E i = match s.frame.regs (slot entry q) with
+      | some va => (TypeTest.check (.taggedTuple arity.val tag.val) [va]).map
+          (FullVal.ofBool (hasType f dst .Term))
+      | none => none) :
+    InstrSound runtime p s f base entry ar' E syms ⟨.pure, [(dst, i)], NONE, none⟩ row := by
+  obtain ⟨b, hb⟩ : ∃ b : Bool, (f.val_types.val[dst.val]? = some .Term ↔ b = true) :=
+    ⟨hasType f dst .Term, (hasType_iff f dst .Term).symm⟩
+  rw [hasType_term_eq b hb] at dsym
+  rcases lane with hl | hl <;> cases b <;> simp [hl] at hb
+  all_goals
+    simp [instrExt, callEdge, instr, testPrim, prim, primExt, primitiveWithOperands,
+      Internal.continuation, primitiveBlock, lowerPrimitive, boolRep, boxResult, boxedFor, hd, hq,
+      hl, rawFailure] at lowered
+    subst lowered
+    refine sound_ext1 runtime p s ?_ dsym
+    intro va; exact test_eval runtime _ _ _ _ va
+
+/-- `sound_ext1` for a two-operand extended primitive. -/
+theorem sound_ext2 (runtime : Runtime World) (p : Program) (s : State World)
+    {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {ar' : Arena} {E : Env}
+    {syms : List Nat} {i : Nat} {dst a b : ssa.ValId} {op : ExtPrim}
+    {g : FullVal → FullVal → Option FullVal}
+    (hev : ∀ va vb, op.eval runtime s.currentModule s.process [va, vb] =
+      match g va vb with | some w => .values [w] s.process [] | none => .malformed)
+    (dsym : denote ar' E i = match s.frame.regs (slot entry a) with
+      | some va => (match s.frame.regs (slot entry b) with | some vb => g va vb | none => none)
+      | none => none) :
+    InstrSound runtime p s f base entry ar' E syms ⟨.pure, [(dst, i)], NONE, none⟩
+      (.ext (.primitive op [operand entry a, operand entry b] [slot entry dst] none)) := by
+  unfold InstrSound
+  dsimp only
+  rw [dsym]
+  cases hx : s.frame.regs (slot entry a) with
+  | none => simp [exec, execExt, execExtPrimitive, operand, Operand.read, hx]
+  | some va =>
+    cases hy : s.frame.regs (slot entry b) with
+    | none => simp [exec, execExt, execExtPrimitive, operand, Operand.read, hx, hy]
+    | some vb =>
+      have e := hev va vb
+      cases hg : g va vb with
+      | none => simp [exec, execExt, execExtPrimitive, operand, Operand.read, hx, hy, e, hg]
+      | some w =>
+        simp [exec, execExt, execExtPrimitive, operand, Operand.read, hx, hy, e, hg, bindResults]
+        all_goals rfl
+
+theorem cmp_eval (runtime : Runtime World) (caller : Nat) (process : Process World)
+    (bx : Bool) (names : List String) (c : ExtCmp) (va vb : FullVal) :
+    (if bx then ExtPrim.boxBool (.comparison names c) else ExtPrim.comparison names c).eval runtime
+        caller process [va, vb] =
+      match (c.result names va vb).map (FullVal.ofBool bx) with
+      | some w => .values [w] process []
+      | none => .malformed := by
+  cases bx <;> cases h : c.result names va vb <;> simp [ExtPrim.eval, h]
+  all_goals (try rfl)
+
+theorem eval_cmpTree {ar : Arena} (E : Env) (c : ssa.CmpOp) (bx : Bool) (sa sb : Nat) :
+    (boxT bx (.op (200 + cmpCode c) (.sym sa) (.sym sb))).eval ar E =
+      match denote ar E sa with
+      | some va => (match denote ar E sb with
+        | some vb => ((extCmp c).result E.names va vb).map (FullVal.ofBool bx)
+        | none => none)
+      | none => none := by
+  cases hd : denote ar E sa with
+  | none => cases bx <;> simp [boxT, STree.eval, STree.isAbsent, hd]
+  | some va =>
+    cases he : denote ar E sb with
+    | none => cases bx <;> simp [boxT, STree.eval, STree.isAbsent, hd, he]
+    | some vb =>
+      have h2 : evalOpX E.names (200 + cmpCode c) va (some vb) =
+          ((extCmp c).result E.names va vb).map .bool := by
+        cases c <;> rfl
+      cases hv : (extCmp c).result E.names va vb with
+      | none => cases bx <;> simp [boxT, STree.eval, STree.isAbsent, hd, he, h2, hv]
+      | some b =>
+        cases bx <;> simp [boxT, STree.eval, STree.isAbsent, hd, he, h2, hv, evalOpX_30, ext30]
+
+/-- **`Prim Cmp c`** (one destination, `Bool` or `Term`). -/
+theorem cmp_sound (runtime : Runtime World) (p : Program) (s : State World)
+    {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {link : Link}
+    {resume : Option Edge} {dsts pargs : alloc.vec.Vec ssa.ValId} {dst l r : ssa.ValId}
+    {c : ssa.CmpOp} {row : Block} {ar' : Arena} {E : Env} {syms : List Nat} {i : Nat}
+    (hnames : E.names = names.names)
+    (hd : dsts.val = [dst]) (hq : pargs.val = [l, r])
+    (lane : f.val_types.val[dst.val]? = some .Bool ∨ f.val_types.val[dst.val]? = some .Term)
+    (lowered : instrExt names f base entry (.Prim dsts (.Cmp c) pargs none) link resume = some row)
+    (dsym : denote ar' E i = match s.frame.regs (slot entry l) with
+      | some va => (match s.frame.regs (slot entry r) with
+        | some vb => ((extCmp c).result E.names va vb).map (FullVal.ofBool (hasType f dst .Term))
+        | none => none)
+      | none => none) :
+    InstrSound runtime p s f base entry ar' E syms ⟨.pure, [(dst, i)], NONE, none⟩ row := by
+  obtain ⟨b, hb⟩ : ∃ b : Bool, (f.val_types.val[dst.val]? = some .Term ↔ b = true) :=
+    ⟨hasType f dst .Term, (hasType_iff f dst .Term).symm⟩
+  rw [hasType_term_eq b hb, hnames] at dsym
+  rcases lane with hl | hl <;> cases b <;> simp [hl] at hb
+  all_goals
+    simp [instrExt, callEdge, instr, testPrim, prim, primExt, primitiveWithOperands,
+      Internal.continuation, primitiveBlock, lowerPrimitive, boolRep, boxResult, boxedFor, hd, hq,
+      hl, rawFailure] at lowered
+    subst lowered
+  · refine sound_ext2 runtime p s ?_ dsym
+    intro va vb; exact cmp_eval runtime _ _ false _ _ va vb
+  · refine sound_ext2 runtime p s ?_ dsym
+    intro va vb; exact cmp_eval runtime _ _ true _ _ va vb
+
+/-- The rows `instrSym` (the mirror) leaves unsupported, against `instrExt`. -/
+theorem sound_new_rows (runtime : Runtime World) (p : Program) (s : State World)
+    {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {link : Link}
+    {resume : Option Edge} {ins : ssa.SsaInstr} {row : Block} {ar ar' : Arena} {E : Env}
+    {syms : List Nat} {r : InstrSym}
+    (wf : ar.WF) (bound : ar'.length < NONE)
+    (inArena : ∀ a ∈ syms, a < ar.length)
+    (nc : NoCaughtEdge f base ins)
+    (hnames : E.names = names.names)
+    (lowered : instrExt names f base entry ins link resume = some row)
+    (operands : ArgsDenote ar E entry s.frame.regs (symOperands ins) syms)
+    (hm : (instrSym ar f ins syms).2.kind = .unsupported)
+    (rr : RecipeR ar (recipe f ins syms) ar' r) :
+    InstrSound runtime p s f base entry ar' E syms r row := by
+  cases ins
+  case BoxI64 dst src =>
+    have ops : ArgsDenote ar E entry s.frame.regs [src] syms := operands
+    obtain ⟨sa, rfl, da⟩ := one_sym ops
+    have hl := instr_of_instrExt nc rfl rfl lowered
+    have hrow : instr f base entry (.BoxI64 dst src) link =
+        some (.prim ⟨.boxI64, [operand entry src], [slot entry dst], none⟩) := rfl
+    rw [hrow, Option.some.injEq] at hl
+    subst hl
+    simp only [recipe, extRecipe, baseRecipe] at rr
+    split at rr
+    · obtain ⟨i, rfl, dsym⟩ := recipe_pure_denote E rr wf
+        ⟨⟨rfl, inArena sa (by simp), trivial⟩, rfl⟩ bound
+      exact sound_boxI64 runtime p s da (by simpa [arg] using dsym)
+    · exact sound_unsupported runtime p s rr.2
+  case UnboxI64 dst src e =>
+    have ops : ArgsDenote ar E entry s.frame.regs [src] syms := operands
+    obtain ⟨sa, rfl, da⟩ := one_sym ops
+    have hl := instr_of_instrExt nc rfl rfl lowered
+    unfold instr at hl
+    unfold_c2f continuation at hl
+    unfold_c2f operation at hl
+    cases hblk : f.blocks.val[e.val]? with
+    | none => simp [hblk] at hl
+    | some blk =>
+      by_cases hp : blk.params.val = []
+      · simp only [hblk, hp, List.isEmpty_nil, Option.bind_eq_bind, Option.bind_some,
+          Option.pure_def, if_true, Option.some.injEq] at hl
+        subst hl
+        simp only [recipe, extRecipe, baseRecipe] at rr
+        split at rr
+        · have sa_lt := inArena sa (by simp)
+          obtain ⟨i, j, rfl, dsym, dfl⟩ := recipe_fallible_denote E rr wf
+            ⟨⟨rfl, sa_lt, trivial⟩, rfl, _, _, _, rfl, ⟨rfl, sa_lt, trivial⟩⟩ bound
+          exact sound_unboxI64 runtime p s da (by simpa [arg] using dsym) (by simpa [arg] using dfl)
+        · exact sound_unsupported runtime p s rr.2
+      · simp [hblk, hp] at hl
+  case ConstSmall dst n =>
+    simp only [recipe, extRecipe, baseRecipe] at rr
+    split at rr
+    · exfalso; simp_all [instrSym, pureDef, InstrSym.other, arg, hasType_iff, valType]
+    · split at rr
+      · exfalso; simp_all [instrSym, pureDef, InstrSym.other, arg, hasType_iff, valType]
+      · split at rr
+        · rename_i hb
+          exfalso
+          simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at hb
+          obtain ⟨ht, h01⟩ := hb
+          have hty := (hasType_iff f dst .Bool).mp ht
+          rcases h01 with h0 | h1
+          · simp [instrSym, pureDef, valType, hty, h0] at hm
+          · have h0 : n.val ≠ 0 := by omega
+            simp [instrSym, pureDef, valType, hty, h0, h1] at hm
+        · exact sound_unsupported runtime p s rr.2
+  case Send d a b c =>
+    simp only [recipe] at rr
+    obtain ⟨rfl, rfl⟩ := rr
+    exact sound_effect_barrier runtime p s (Or.inr ⟨a, b, c, rfl⟩) lowered operands
+  case CallBif d m fn xs exc =>
+    cases exc with
+    | none =>
+      simp only [recipe] at rr
+      obtain ⟨rfl, rfl⟩ := rr
+      exact sound_effect_barrier runtime p s (Or.inl ⟨m, fn, xs, rfl⟩) lowered operands
+    | some e =>
+      simp only [recipe, extRecipe, baseRecipe] at rr
+      exact sound_unsupported runtime p s rr.2
+  case MakeTuple dst elems stackAlloc =>
+    have ops : ArgsDenote ar E entry s.frame.regs elems.val syms := operands
+    have hl := instr_of_instrExt nc rfl rfl lowered
+    have hrow : instr f base entry (.MakeTuple dst elems stackAlloc) link =
+        some (.prim ⟨.makeTuple, elems.val.map (operand entry), [slot entry dst], none⟩) := rfl
+    rw [hrow, Option.some.injEq] at hl
+    subst hl
+    simp only [recipe, extRecipe, baseRecipe] at rr
+    split at rr
+    · obtain ⟨i, R, rfl⟩ := rr
+      have lenEq : syms.length = elems.val.length := ops.length_eq.symm
+      have okl : (listTree syms).Ok ar.length := listTree_ok inArena
+      have ok : (STree.op 14 (.leaf (.int (UScalar.hcast .I64 (alloc.vec.Vec.len elems)).val))
+          (listTree syms)).Ok ar.length := ⟨rfl, trivial, okl⟩
+      -- the element count fits: the chain's links are distinct arena entries
+      have small : syms.length < 2 ^ 63 := by
+        by_cases hs : syms = []
+        · simp [hs]
+        · have lt : syms.length ≤ ar'.length := by
+            obtain ⟨ia, ib, arA, arB, parts, r⟩ := realized_op_inv R
+            have := r.pre.length_le
+            rcases parts with ⟨ra, rb⟩ | ⟨rb, ra⟩
+            · obtain ⟨p1, wf1, -, -⟩ := realized_basic ra wf trivial
+              have := (realized_prefix rb).length_le
+              obtain ⟨l1, l2⟩ := realized_listTree_len rb wf1 (okl.mono p1.length_le) hs (by omega)
+              omega
+            · have := (realized_prefix ra).length_le
+              obtain ⟨l1, l2⟩ := realized_listTree_len rb wf okl hs (by omega)
+              omega
+          unfold NONE at bound
+          omega
+      have hn : (UScalar.hcast .I64 (alloc.vec.Vec.len elems)).val = (syms.length : Int) := by
+        rw [hcast_usize (by simp [alloc.vec.Vec.len_val]; omega)]
+        simp [alloc.vec.Vec.len_val, lenEq]
+      have dsym := realized_denote_after E R (List.prefix_refl _) wf ok rfl bound
+      exact sound_makeTuple runtime p s (mapM_read_of_argsDenote ops) hn.symm dsym
+    · exact sound_unsupported runtime p s rr.2
+  case MakeCons dst hd tl =>
+    have ops : ArgsDenote ar E entry s.frame.regs [hd, tl] syms := operands
+    obtain ⟨sa, sb, rfl, da, db⟩ := two_syms ops
+    have hl : instrExt names f base entry (.MakeCons dst hd tl) link resume =
+        some (.ext (.primitive .makeCons [operand entry hd, operand entry tl] [slot entry dst] none)) := by
+      simp [instrExt, callEdge, instr]
+    rw [hl, Option.some.injEq] at lowered
+    subst lowered
+    simp only [recipe, extRecipe, baseRecipe] at rr
+    split at rr
+    · obtain ⟨i, rfl, dsym⟩ := recipe_pure_denote E rr wf
+        ⟨⟨rfl, inArena sa (by simp), inArena sb (by simp)⟩, rfl⟩ bound
+      exact sound_makeCons runtime p s da db (by simpa [arg] using dsym)
+    · exact sound_unsupported runtime p s rr.2
+  case Prim dsts op pargs fl =>
+    obtain ⟨dl, hdl⟩ : ∃ l, dsts.val = l := ⟨_, rfl⟩
+    obtain ⟨pl, hpl⟩ : ∃ l, pargs.val = l := ⟨_, rfl⟩
+    have ops : ArgsDenote ar E entry s.frame.regs pl syms := by rw [← hpl]; exact operands
+    cases op
+    case FloatBox =>
+      simp only [recipe, extRecipe, hdl, hpl] at rr
+      cases fl <;> rcases dl with _ | ⟨dst, _ | ⟨d2, dl⟩⟩ <;>
+        rcases pl with _ | ⟨q, _ | ⟨q2, pl⟩⟩ <;> simp only at rr
+      all_goals first | exact sound_unsupported runtime p s rr.2 | skip
+      split at rr
+      · obtain ⟨sa, rfl, da⟩ := one_sym ops
+        have hl : instrExt names f base entry (.Prim dsts .FloatBox pargs none) link
+            resume = some (.prim ⟨.floatBox, [operand entry q], [slot entry dst], none⟩) := by
+          simp [instrExt, callEdge, instr, prim, primExt, primitiveWithOperands,
+            Internal.continuation, primitiveBlock, lowerPrimitive, hdl, hpl]
+          all_goals (try (split <;> simp_all [rawFailure]))
+        rw [hl, Option.some.injEq] at lowered
+        subst lowered
+        obtain ⟨i, rfl, dsym⟩ := recipe_pure_denote E rr wf
+          ⟨⟨rfl, inArena sa (by simp), trivial⟩, rfl⟩ bound
+        exact sound_floatBox runtime p s da (by simpa [arg] using dsym)
+      · exact sound_unsupported runtime p s rr.2
+    case TypeTest t =>
+      simp only [recipe, extRecipe, baseRecipe, hdl, hpl] at rr
+      cases fl <;> rcases dl with _ | ⟨dst, _ | ⟨d2, dl⟩⟩ <;>
+        rcases pl with _ | ⟨q, _ | ⟨q2, pl⟩⟩ <;> simp only at rr
+      all_goals first | exact sound_unsupported runtime p s rr.2 | skip
+      all_goals (split at rr <;> (try simp only at rr) <;>
+        (try exact sound_unsupported runtime p s rr.2))
+      rename_i hc
+      obtain ⟨sa, rfl, da⟩ := one_sym ops
+      have ha := inArena sa (by simp)
+      have ok : RecipeOk ar.length (.pure dst (boxT (hasType f dst .Term)
+          (.op (100 + typeTestCode t) (.sym sa) .absent))) := by
+        cases hasType f dst .Term <;> simp [RecipeOk, boxT, STree.Ok, STree.isAbsent, ha]
+      obtain ⟨i, rfl, dsym⟩ := recipe_pure_denote E (by simpa [arg] using rr) wf ok bound
+      rw [eval_typeTestTree, da] at dsym
+      have lane : f.val_types.val[dst.val]? = some .Bool ∨ f.val_types.val[dst.val]? = some .Term := by
+        simp only [Bool.and_eq_true, Bool.or_eq_true] at hc
+        rcases hc.1 with h | h
+        · exact Or.inl ((hasType_iff _ _ _).mp h)
+        · exact Or.inr ((hasType_iff _ _ _).mp h)
+      exact typeTest_sound runtime p s hdl hpl lane lowered dsym
+    case TestArity k =>
+      simp only [recipe, extRecipe, baseRecipe, hdl, hpl] at rr
+      cases fl <;> rcases dl with _ | ⟨dst, _ | ⟨d2, dl⟩⟩ <;>
+        rcases pl with _ | ⟨q, _ | ⟨q2, pl⟩⟩ <;> simp only at rr
+      all_goals first | exact sound_unsupported runtime p s rr.2 | skip
+      all_goals (split at rr <;> (try simp only at rr) <;>
+        (try exact sound_unsupported runtime p s rr.2))
+      rename_i hc
+      obtain ⟨sa, rfl, da⟩ := one_sym ops
+      have ha := inArena sa (by simp)
+      have ok : RecipeOk ar.length (.pure dst (boxT (hasType f dst .Term)
+          (.op 10 (.sym sa) (.leaf (.int (UScalar.hcast .I64 k).val))))) := by
+        cases hasType f dst .Term <;> simp [RecipeOk, boxT, STree.Ok, STree.isAbsent, ha, IsLeafNode]
+      obtain ⟨i, rfl, dsym⟩ := recipe_pure_denote E (by simpa [arg] using rr) wf ok bound
+      rw [eval_arityTree, da] at dsym
+      have lane : f.val_types.val[dst.val]? = some .Bool ∨ f.val_types.val[dst.val]? = some .Term := by
+        simp only [Bool.and_eq_true, Bool.or_eq_true] at hc
+        rcases hc.1 with h | h
+        · exact Or.inl ((hasType_iff _ _ _).mp h)
+        · exact Or.inr ((hasType_iff _ _ _).mp h)
+      exact testArity_sound runtime p s hdl hpl lane lowered dsym
+    case IsTaggedTuple arity tag =>
+      simp only [recipe, extRecipe, baseRecipe, hdl, hpl] at rr
+      cases fl <;> rcases dl with _ | ⟨dst, _ | ⟨d2, dl⟩⟩ <;>
+        rcases pl with _ | ⟨q, _ | ⟨q2, pl⟩⟩ <;> simp only at rr
+      all_goals first | exact sound_unsupported runtime p s rr.2 | skip
+      all_goals (split at rr <;> (try simp only at rr) <;>
+        (try exact sound_unsupported runtime p s rr.2))
+      rename_i hc
+      obtain ⟨sa, rfl, da⟩ := one_sym ops
+      have ha := inArena sa (by simp)
+      have ok : RecipeOk ar.length (.pure dst (boxT (hasType f dst .Term)
+          (.op 11 (.sym sa) (.leaf (.int (tagWord arity tag)))))) := by
+        cases hasType f dst .Term <;> simp [RecipeOk, boxT, STree.Ok, STree.isAbsent, ha, IsLeafNode]
+      obtain ⟨i, rfl, dsym⟩ := recipe_pure_denote E (by simpa [arg] using rr) wf ok bound
+      rw [eval_taggedTree, da] at dsym
+      have lane : f.val_types.val[dst.val]? = some .Bool ∨ f.val_types.val[dst.val]? = some .Term := by
+        simp only [Bool.and_eq_true, Bool.or_eq_true] at hc
+        rcases hc.1 with h | h
+        · exact Or.inl ((hasType_iff _ _ _).mp h)
+        · exact Or.inr ((hasType_iff _ _ _).mp h)
+      exact taggedTuple_sound runtime p s hdl hpl lane lowered dsym
+    case Cmp c =>
+      simp only [recipe, extRecipe, baseRecipe, hdl, hpl] at rr
+      cases fl <;> rcases dl with _ | ⟨dst, _ | ⟨d2, dl⟩⟩ <;>
+        rcases pl with _ | ⟨q, _ | ⟨q2, _ | ⟨q3, pl⟩⟩⟩ <;> simp only at rr
+      all_goals first | exact sound_unsupported runtime p s rr.2 | skip
+      all_goals (split at rr <;> (try simp only at rr) <;>
+        (try exact sound_unsupported runtime p s rr.2))
+      rename_i hc
+      obtain ⟨sa, sb, rfl, da, db⟩ := two_syms ops
+      have ha := inArena sa (by simp)
+      have hb := inArena sb (by simp)
+      have ok : RecipeOk ar.length (.pure dst (boxT (hasType f dst .Term)
+          (.op (200 + cmpCode c) (.sym sa) (.sym sb)))) := by
+        cases hasType f dst .Term <;> simp [RecipeOk, boxT, STree.Ok, STree.isAbsent, ha, hb]
+      obtain ⟨i, rfl, dsym⟩ := recipe_pure_denote E (by simpa [arg] using rr) wf ok bound
+      rw [eval_cmpTree, da, db] at dsym
+      have lane : f.val_types.val[dst.val]? = some .Bool ∨ f.val_types.val[dst.val]? = some .Term := by
+        simp only [Bool.and_eq_true, Bool.or_eq_true] at hc
+        rcases hc.1 with h | h
+        · exact Or.inl ((hasType_iff _ _ _).mp h)
+        · exact Or.inr ((hasType_iff _ _ _).mp h)
+      exact cmp_sound runtime p s hnames hdl hpl lane lowered dsym
+    case FloatUnbox =>
+      simp only [recipe, extRecipe, hdl, hpl] at rr
+      cases fl <;> rcases dl with _ | ⟨dst, _ | ⟨d2, dl⟩⟩ <;>
+        rcases pl with _ | ⟨q, _ | ⟨q2, pl⟩⟩ <;> simp only at rr
+      all_goals first | exact sound_unsupported runtime p s rr.2 | skip
+      rename_i e
+      split at rr
+      · obtain ⟨sa, rfl, da⟩ := one_sym ops
+        have ord : exceptionTarget f base e = none := nc
+        cases hblk : f.blocks.val[e.val]? with
+        | none =>
+          simp [instrExt, callEdge, instr, prim, primExt, primitiveWithOperands,
+            Internal.continuation, hblk, hdl, hpl] at lowered
+        | some blk =>
+          by_cases hp : blk.params.val = []
+          · have hl : instrExt names f base entry (.Prim dsts .FloatUnbox pargs (some e))
+                link resume = some (.prim ⟨.floatUnbox, [operand entry q], [slot entry dst],
+                  some (blockPc f base e.val)⟩) := by
+              have ordH : handlerAt f e = none := by
+                unfold exceptionTarget at ord
+                cases hh : handlerAt f e <;> simp_all
+              simp [instrExt, callEdge, instr, prim, primExt, primitiveWithOperands,
+                Internal.continuation, hblk, hp, primitiveBlock, lowerPrimitive, ord, hdl, hpl]
+              all_goals (try (split <;> simp_all [exceptionTarget, rawFailure]))
+            rw [hl, Option.some.injEq] at lowered
+            subst lowered
+            have sa_lt := inArena sa (by simp)
+            obtain ⟨i, j, rfl, dsym, dfl⟩ := recipe_fallible_denote E rr wf
+              ⟨⟨rfl, sa_lt, trivial⟩, rfl, _, _, _, rfl, ⟨rfl, sa_lt, trivial⟩⟩ bound
+            exact sound_floatUnbox runtime p s da (by simpa [arg] using dsym)
+              (by simpa [arg] using dfl)
+          · simp [instrExt, callEdge, instr, prim, primExt, primitiveWithOperands,
+              Internal.continuation, hblk, hp, hdl, hpl] at lowered
+      · exact sound_unsupported runtime p s rr.2
+    all_goals first
+      | (
+          simp only [recipe, extRecipe, baseRecipe] at rr
+          first
+          | exact sound_unsupported runtime p s rr.2
+          | ((repeat' split at rr) <;> first
+              | exact sound_unsupported runtime p s rr.2
+              | (exfalso; simp_all [instrSym, pureDef, InstrSym.other, arg, hasType_iff, valType]; done)))
+  all_goals first
+    | (
+      simp only [recipe, extRecipe, baseRecipe] at rr
+      first
+      | exact sound_unsupported runtime p s rr.2
+      | ((repeat' split at rr) <;> first
+          | exact sound_unsupported runtime p s rr.2
+          | (exfalso; simp_all [instrSym, pureDef, InstrSym.other, arg, hasType_iff, valType]; done)))
+
 /-- **Rule 8, instructions.** `InstrSymR` is sound against the `CoreToFullSsa` row of the same
 instruction, lowered by `instrExt` (the lowering the Route B checker relates, `CertRows.instrExt_row`). -/
 theorem instrSymR_sound (runtime : Runtime World) (p : Program) (s : State World)
@@ -1830,8 +3998,9 @@ theorem instrSymR_sound (runtime : Runtime World) (p : Program) (s : State World
     (inArena : ∀ a ∈ syms, a < ar.length)
     (nc : NoCaughtEdge f base ins)
     (lowered : instrExt names f base entry ins link resume = some row)
-    (operands : ArgsDenote ar E entry s.frame.regs (instrOperands ins) syms)
+    (operands : ArgsDenote ar E entry s.frame.regs (symOperands ins) syms)
     (literals : E.literal = link.literal)
+    (hnames : E.names = names.names)
     (rel : InstrSymR ar f ins syms ar' r) :
     InstrSound runtime p s f base entry ar' E syms r row := by
   obtain ⟨pre, k | rr⟩ := rel
@@ -1846,8 +4015,9 @@ theorem instrSymR_sound (runtime : Runtime World) (p : Program) (s : State World
         exact sound_effect_barrier runtime p s (Or.inr ⟨a, b, c, rfl⟩) lowered operands
     · by_cases hm : (instrSym ar f ins syms).2.kind = .unsupported
       · -- rows the mirror does not cover: `Prim` tests / floats, tuples, cons, boxing
-        sorry
+        exact sound_new_rows runtime p s wf bound inArena nc hnames lowered operands hm rr
       · obtain ⟨np, hce, nx, nb, ns⟩ := mirror_shape hm
+        rw [mirror_operands hm] at operands
         rw [recipe_base np nb ns] at rr
         have room' : ar.length < NONE := by omega
         have sound := instrSym_sound runtime p s wf room' inArena

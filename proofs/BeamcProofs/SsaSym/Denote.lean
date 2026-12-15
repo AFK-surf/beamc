@@ -221,6 +221,49 @@ def unpackTag (w : Int) : Nat × Nat :=
   let u := (w % 2 ^ 64).toNat
   (u / 2 ^ 32, u % 2 ^ 32)
 
+/-- `extEval`'s arms, one function per code (so each has plain equation lemmas). -/
+def ext10 : FullVal → Option FullVal → Option FullVal
+  | .tuple fs, some (.int n) => if 0 ≤ n then some (.bool (fs.length == n.toNat)) else none
+  | _, _ => none
+
+def ext11 (a : FullVal) : Option FullVal → Option FullVal
+  | some (.int w) => (TypeTest.check (.taggedTuple (unpackTag w).1 (unpackTag w).2) [a]).map .bool
+  | _ => none
+
+def ext14 : FullVal → Option FullVal → Option FullVal
+  | .int n, none => if n = 0 then some (.tuple []) else none
+  | .int n, some l =>
+    (listVals l).bind fun xs => if (xs.length : Int) = n then some (.tuple xs) else none
+  | _, _ => none
+
+def ext15 (a : FullVal) : Option FullVal → Option FullVal
+  | some y => some (.cons a y)
+  | none => none
+
+def ext16 (a : FullVal) : Option FullVal → Option FullVal
+  | none => some (.cons a .nil)
+  | some y => some (.cons a y)
+
+def ext17 : FullVal → Option FullVal → Option FullVal
+  | .i64 v, none => some (.int v.toInt)
+  | _, _ => none
+
+def ext18 : FullVal → Option FullVal → Option FullVal
+  | .int v, none => if fixMin ≤ v ∧ v ≤ fixMax then some (.i64 (Int64.ofInt v)) else none
+  | _, _ => none
+
+def ext22 : FullVal → Option FullVal → Option FullVal
+  | .f64 bits, none => some (.floatBits bits)
+  | _, _ => none
+
+def ext23 : FullVal → Option FullVal → Option FullVal
+  | .floatBits bits, none => some (.f64 bits)
+  | _, _ => none
+
+def ext30 : FullVal → Option FullVal → Option FullVal
+  | .bool x, none => some (FullVal.ofBool true x)
+  | _, _ => none
+
 /-- The value of an operation outside the mirror's codes (`none`: ill-typed or stuck). -/
 def extEval (names : List String) (o : Nat) (a : FullVal) (b : Option FullVal) : Option FullVal :=
   if 100 ≤ o ∧ o < 200 then
@@ -232,22 +275,48 @@ def extEval (names : List String) (o : Nat) (a : FullVal) (b : Option FullVal) :
     | some vb, some c => (c.result names a vb).map .bool
     | _, _ => none
   else
-    match o, a, b with
-    | 10, .tuple fs, some (.int n) => if 0 ≤ n then some (.bool (fs.length == n.toNat)) else none
-    | 11, v, some (.int w) =>
-      (TypeTest.check (.taggedTuple (unpackTag w).1 (unpackTag w).2) [v]).map .bool
-    | 14, .int n, none => if n = 0 then some (.tuple []) else none
-    | 14, .int n, some l =>
-      (listVals l).bind fun xs => if (xs.length : Int) = n then some (.tuple xs) else none
-    | 15, x, some y => some (.cons x y)
-    | 16, x, none => some (.cons x .nil)
-    | 16, x, some y => some (.cons x y)
-    | 17, .i64 v, none => some (.int v.toInt)
-    | 18, .int v, none => if fixMin ≤ v ∧ v ≤ fixMax then some (.i64 (Int64.ofInt v)) else none
-    | 22, .f64 bits, none => some (.floatBits bits)
-    | 23, .floatBits bits, none => some (.f64 bits)
-    | 30, .bool x, none => some (FullVal.ofBool true x)
-    | _, _, _ => none
+    match o with
+    | 10 => ext10 a b
+    | 11 => ext11 a b
+    | 14 => ext14 a b
+    | 15 => ext15 a b
+    | 16 => ext16 a b
+    | 17 => ext17 a b
+    | 18 => ext18 a b
+    | 22 => ext22 a b
+    | 23 => ext23 a b
+    | 30 => ext30 a b
+    | _ => none
+
+theorem extEval_10 (names : List String) (a : FullVal) (b : Option FullVal) :
+    extEval names 10 a b = ext10 a b := rfl
+
+theorem extEval_11 (names : List String) (a : FullVal) (b : Option FullVal) :
+    extEval names 11 a b = ext11 a b := rfl
+
+theorem extEval_14 (names : List String) (a : FullVal) (b : Option FullVal) :
+    extEval names 14 a b = ext14 a b := rfl
+
+theorem extEval_15 (names : List String) (a : FullVal) (b : Option FullVal) :
+    extEval names 15 a b = ext15 a b := rfl
+
+theorem extEval_16 (names : List String) (a : FullVal) (b : Option FullVal) :
+    extEval names 16 a b = ext16 a b := rfl
+
+theorem extEval_17 (names : List String) (a : FullVal) (b : Option FullVal) :
+    extEval names 17 a b = ext17 a b := rfl
+
+theorem extEval_18 (names : List String) (a : FullVal) (b : Option FullVal) :
+    extEval names 18 a b = ext18 a b := rfl
+
+theorem extEval_22 (names : List String) (a : FullVal) (b : Option FullVal) :
+    extEval names 22 a b = ext22 a b := rfl
+
+theorem extEval_23 (names : List String) (a : FullVal) (b : Option FullVal) :
+    extEval names 23 a b = ext23 a b := rfl
+
+theorem extEval_30 (names : List String) (a : FullVal) (b : Option FullVal) :
+    extEval names 30 a b = ext30 a b := rfl
 
 /-- Failure of an operation outside the mirror's codes: `UNBOX_I64` and `FLOAT_UNBOX` fail off
 their domain; every other code is total where it has a value. -/
@@ -298,8 +367,8 @@ def opSig (o : Nat) : Option (List (Option BeamcCore.Opt.ssa.ValType) × BeamcCo
   | 8 | 9 => some ([T], .Term)
   | 10 | 11 => some ([T, T], .Bool)
   | 14 => some ([T, T], .Term)
-  | 15 => some ([none, none], .Term)
-  | 16 => some ([none, T], .Term)
+  | 15 => some ([T, T], .Term)
+  | 16 => some ([T, T], .Term)
   | 17 => some ([I], .Term)
   | 18 => some ([T], .I64)
   | 22 => some ([some .F64], .Term)
@@ -420,12 +489,364 @@ def EnvTyped (f : BeamcCore.Opt.ssa.SsaFunction) (E : Env) : Prop :=
   (∀ (v : Nat) t x, f.val_types.val[v]? = some t → E.val v = some x → LaneValue t x) ∧
   (∀ n x, E.literal n = some x → FullVal.TermShape x)
 
+theorem termShape_valLane {x : FullVal} (h : FullVal.TermShape x) : valLane x = .Term := by
+  cases h <;> rfl
+
+theorem laneValue_term {x : FullVal} (h : FullVal.TermShape x) : LaneValue .Term x :=
+  ⟨termShape_valLane h, fun _ => h⟩
+
+theorem laneValue_bool (b : Bool) : LaneValue .Bool (.bool b) := ⟨rfl, fun h => by cases h⟩
+
+theorem laneValue_i64 (x : Int64) : LaneValue .I64 (.i64 x) := ⟨rfl, fun h => by cases h⟩
+
+theorem laneValue_f64 (x : UInt64) : LaneValue .F64 (.f64 x) := ⟨rfl, fun h => by cases h⟩
+
+theorem LaneValue.term {x : FullVal} (h : LaneValue .Term x) : FullVal.TermShape x := h.2 rfl
+
+theorem laneFits_some {t : BeamcCore.Opt.ssa.ValType} {a : Option BeamcCore.Opt.ssa.ValType}
+    (h : LaneFits (some t) a) : a = some t := by
+  unfold LaneFits at h
+  cases a with
+  | none => simp at h
+  | some a' => cases a' <;> cases t <;> simp_all [valTypeCode]
+
+theorem listVals_termShape : ∀ {l : FullVal} {xs : List FullVal}, FullVal.TermShape l →
+    listVals l = some xs → ∀ x ∈ xs, FullVal.TermShape x
+  | .nil, xs, _, h => by simp [listVals] at h; subst h; simp
+  | .cons hd tl, xs, sh, h => by
+    rw [FullVal.TermShape.cons_iff] at sh
+    simp only [listVals] at h
+    cases ht : listVals tl with
+    | none => simp [ht] at h
+    | some ys =>
+      simp only [ht, Option.map_some, Option.some.injEq] at h
+      subst h
+      intro x hx
+      rcases List.mem_cons.mp hx with rfl | hx
+      · exact sh.1
+      · exact listVals_termShape sh.2 ht x hx
+
+theorem opRow_none_of_ge {o : Nat} (h : 22 ≤ o) (a : FullVal) (b : Option FullVal) :
+    opRow o a b = none := by
+  unfold opRow
+  split <;> first | omega | rfl
+
+theorem opSig_range {o : Nat} {p : List (Option BeamcCore.Opt.ssa.ValType) × BeamcCore.Opt.ssa.ValType}
+    (h : opSig o = some p) : (100 ≤ o ∧ o < 200) ∨ (200 ≤ o ∧ o < 300) ∨ o ≤ 30 := by
+  unfold opSig at h
+  split_ifs at h with h1 h2
+  · exact Or.inl h1
+  · exact Or.inr (Or.inl h2)
+  · right; right
+    split at h <;> first | omega | simp at h
+
+theorem valLane_i64 {x : FullVal} (h : valLane x = .I64) : ∃ y, x = .i64 y := by
+  cases x <;> simp_all [valLane]
+
+theorem valLane_f64 {x : FullVal} (h : valLane x = .F64) : ∃ y, x = .f64 y := by
+  cases x <;> simp_all [valLane]
+
+theorem valLane_bool {x : FullVal} (h : valLane x = .Bool) : ∃ y, x = .bool y := by
+  cases x <;> simp_all [valLane]
+
+theorem arith_shape {op : FloatOp} {f : Int → Int → Int} {a b v : FullVal}
+    (h : pureArith op f [a, b] = .values [v]) : FullVal.TermShape v := by
+  simp only [pureArith] at h
+  cases hm : mixedArithmetic op f a b with
+  | none => simp [hm, pureArithOutcome] at h
+  | some x =>
+    have hx : FullVal.TermShape x := by
+      unfold mixedArithmetic at hm
+      split at hm
+      · cases hm; exact .int _
+      · obtain ⟨⟨bits, rfl⟩, -⟩ := mixedFloat_some hm; exact .floatBits _
+    rw [hm] at h
+    cases x
+    case int r =>
+      simp only [pureArithOutcome] at h
+      split at h
+      · simp only [PureOutcome.values.injEq, List.cons.injEq, and_true] at h
+        subst h; exact .int r
+      · simp at h
+    all_goals
+      simp only [pureArithOutcome, PureOutcome.values.injEq, List.cons.injEq, and_true] at h
+      subst h; exact hx
+
+/-- The value of a typed operation has the lane of its code. -/
+theorem evalOpX_lane {names : List String} {o : Nat} {va : FullVal} {vb : Option FullVal}
+    {ins : List (Option BeamcCore.Opt.ssa.ValType)} {out : BeamcCore.Opt.ssa.ValType} {v : FullVal}
+    (sig : opSig o = some (ins, out))
+    (la : ∀ t, ins.head? = some (some t) → LaneValue t va)
+    (lb : ∀ t w, ins[1]? = some (some t) → vb = some w → LaneValue t w)
+    (h : evalOpX names o va vb = some v) : LaneValue out v := by
+  rcases opSig_range sig with r | r | r
+  · have ge : 22 ≤ o := by omega
+    simp only [opSig, r, and_self, if_true, Option.some.injEq, Prod.mk.injEq] at sig
+    obtain ⟨-, rfl⟩ := sig
+    simp only [evalOpX, opRow_none_of_ge ge] at h
+    unfold extEval at h
+    simp only [r, and_self, if_true] at h
+    cases vb with
+    | none =>
+      simp only [Option.map_eq_some_iff] at h
+      obtain ⟨b, -, rfl⟩ := h
+      exact laneValue_bool b
+    | some _ => simp at h
+  · have ge : 22 ≤ o := by omega
+    have n1 : ¬ (100 ≤ o ∧ o < 200) := by omega
+    simp only [opSig, r, n1, and_self, if_true, if_false, Option.some.injEq, Prod.mk.injEq] at sig
+    obtain ⟨-, rfl⟩ := sig
+    simp only [evalOpX, opRow_none_of_ge ge] at h
+    unfold extEval at h
+    simp only [r, n1, and_self, if_true, if_false] at h
+    split at h
+    · simp only [Option.map_eq_some_iff] at h
+      obtain ⟨b, -, rfl⟩ := h
+      exact laneValue_bool b
+    · simp at h
+  · match o, r, sig, h with
+    -- Term arithmetic: `add` / `sub` / `mul`
+    | 1, _, sig, h | 2, _, sig, h | 13, _, sig, h =>
+      simp [opSig] at sig
+      obtain ⟨rfl, rfl⟩ := sig
+      simp only [List.head?_cons, List.getElem?_cons_succ, List.getElem?_cons_zero,
+        Option.some.injEq, forall_eq'] at la lb
+      cases vb with
+      | none => simp [evalOpX, opRow, extEval, ext10, ext11, ext14, ext15, ext16, ext17, ext18, ext22, ext23, ext30] at h
+      | some w =>
+        simp only [evalOpX, opRow, evalOp, pureEval] at h
+        split at h
+        · rename_i hv; cases h; exact laneValue_term (arith_shape hv)
+        · simp at h
+    -- I64 arithmetic and comparisons
+    | 3, _, sig, h | 4, _, sig, h | 12, _, sig, h | 19, _, sig, h | 20, _, sig, h | 21, _, sig, h | 5, _, sig, h | 6, _, sig, h =>
+      simp [opSig] at sig
+      obtain ⟨rfl, rfl⟩ := sig
+      simp only [List.head?_cons, List.getElem?_cons_succ, List.getElem?_cons_zero,
+        Option.some.injEq, forall_eq'] at la lb
+      obtain ⟨x, rfl⟩ := valLane_i64 la.1
+      cases vb with
+      | none => simp [evalOpX, opRow, extEval, ext10, ext11, ext14, ext15, ext16, ext17, ext18, ext22, ext23, ext30] at h
+      | some w =>
+        obtain ⟨y, rfl⟩ := valLane_i64 (lb .I64 w rfl rfl).1
+        simp only [evalOpX, opRow, evalOp] at h
+        split at h
+        · rename_i v' heq
+          simp only [Option.some.injEq] at h
+          subst h
+          simp only [pureEval] at heq
+          (try split at heq) <;> simp at heq <;> subst heq <;>
+            first | exact laneValue_i64 _ | exact laneValue_bool _
+        · simp at h
+    -- `tupleGet`
+    | 7, _, sig, h =>
+      simp [opSig] at sig
+      obtain ⟨rfl, rfl⟩ := sig
+      simp only [List.head?_cons, List.getElem?_cons_succ, List.getElem?_cons_zero,
+        Option.some.injEq, forall_eq'] at la lb
+      have ta := la.term
+      cases vb with
+      | none => simp [evalOpX, opRow, extEval, ext10, ext11, ext14, ext15, ext16, ext17, ext18, ext22, ext23, ext30] at h
+      | some w =>
+        obtain ⟨i, rfl⟩ : ∃ i, w = .int i := by
+          cases w <;> first | exact ⟨_, rfl⟩ | simp [evalOpX, opRow, extEval] at h
+        · by_cases hi : 0 ≤ i
+          · have e : evalOpX names 7 va (some (.int i)) =
+                (match pureEval (.tupleGet i.toNat) [va] with
+                  | .values [v] => some v
+                  | _ => none) := by
+              simp [evalOpX, evalOp, opRow, hi]
+            rw [e] at h
+            obtain ⟨fs, rfl⟩ : ∃ fs, va = .tuple fs := by
+              cases va <;> first | exact ⟨_, rfl⟩ | simp [pureEval] at h
+            simp only [pureEval] at h
+            cases he : fs[i.toNat]? with
+            | none => simp [he] at h
+            | some e =>
+              simp only [he, Option.some.injEq] at h
+              subst h
+              exact laneValue_term ((FullVal.TermShape.tuple_iff.mp ta) e (List.mem_of_getElem? he))
+          · have e : evalOpX names 7 va (some (.int i)) = none := by
+              simp [evalOpX, opRow, hi, extEval]
+            rw [e] at h
+            simp at h
+    -- `consHead` / `consTail`
+    | 8, _, sig, h | 9, _, sig, h =>
+      simp [opSig] at sig
+      obtain ⟨rfl, rfl⟩ := sig
+      simp only [List.head?_cons, List.getElem?_cons_succ, List.getElem?_cons_zero,
+        Option.some.injEq, forall_eq'] at la lb
+      have ta := la.term
+      cases vb with
+      | some w => simp [evalOpX, opRow, extEval, ext10, ext11, ext14, ext15, ext16, ext17, ext18, ext22, ext23, ext30] at h
+      | none =>
+        simp only [evalOpX, opRow, evalOp, pureEval] at h
+        cases va
+        case cons hd tl =>
+          simp at h; subst h
+          have := FullVal.TermShape.cons_iff.mp ta
+          first | exact laneValue_term this.1 | exact laneValue_term this.2
+        all_goals simp at h
+    -- `TestArity` / `IsTaggedTuple`
+    | 10, _, sig, h | 11, _, sig, h =>
+      simp [opSig] at sig
+      obtain ⟨rfl, rfl⟩ := sig
+      simp only [List.head?_cons, List.getElem?_cons_succ, List.getElem?_cons_zero,
+        Option.some.injEq, forall_eq'] at la lb
+      simp only [evalOpX, opRow, extEval_10, extEval_11, extEval_14, extEval_15, extEval_16, extEval_17, extEval_18, extEval_22, extEval_23, extEval_30, ext10, ext11, ext14, ext15, ext16, ext17, ext18, ext22, ext23, ext30] at h
+      repeat' split at h
+      all_goals first
+        | (simp only [Option.map_eq_some_iff] at h; obtain ⟨b, -, rfl⟩ := h; exact laneValue_bool b)
+        | (simp at h; done)
+        | (simp at h; subst_vars; exact laneValue_bool _)
+    -- `MakeTuple`
+    | 14, _, sig, h =>
+      simp [opSig] at sig
+      obtain ⟨rfl, rfl⟩ := sig
+      simp only [List.head?_cons, List.getElem?_cons_succ, List.getElem?_cons_zero,
+        Option.some.injEq, forall_eq'] at la lb
+      have ta := la.term
+      simp only [evalOpX, opRow, extEval_10, extEval_11, extEval_14, extEval_15, extEval_16, extEval_17, extEval_18, extEval_22, extEval_23, extEval_30, ext10, ext11, ext14, ext15, ext16, ext17, ext18, ext22, ext23, ext30] at h
+      cases va
+      case int n =>
+        cases vb with
+        | none =>
+          simp only at h
+          split at h
+          · simp at h; subst h; exact laneValue_term (.tuple (by simp))
+          · simp at h
+        | some l =>
+          have tl := (lb .Term l rfl rfl).term
+          simp only [Option.bind_eq_some_iff] at h
+          obtain ⟨xs, hxs, h⟩ := h
+          split at h
+          · simp at h; subst h
+            exact laneValue_term (.tuple (listVals_termShape tl hxs))
+          · simp at h
+      all_goals (cases vb <;> simp at h)
+    -- `MakeCons` / `OP_LIST`
+    | 15, _, sig, h | 16, _, sig, h =>
+      simp [opSig] at sig
+      obtain ⟨rfl, rfl⟩ := sig
+      simp only [List.head?_cons, List.getElem?_cons_succ, List.getElem?_cons_zero,
+        Option.some.injEq, forall_eq'] at la lb
+      have ta := la.term
+      simp only [evalOpX, opRow, extEval_10, extEval_11, extEval_14, extEval_15, extEval_16, extEval_17, extEval_18, extEval_22, extEval_23, extEval_30, ext10, ext11, ext14, ext15, ext16, ext17, ext18, ext22, ext23, ext30] at h
+      cases vb with
+      | none =>
+        simp at h <;> subst h <;> exact laneValue_term (.cons ta .nil)
+      | some w =>
+        have tw := (lb .Term w rfl rfl).term
+        simp at h <;> subst h <;> exact laneValue_term (.cons ta tw)
+    -- boxing
+    | 17, _, sig, h | 18, _, sig, h | 22, _, sig, h | 23, _, sig, h | 30, _, sig, h =>
+      simp [opSig] at sig
+      obtain ⟨rfl, rfl⟩ := sig
+      simp only [List.head?_cons, List.getElem?_cons_succ, List.getElem?_cons_zero,
+        Option.some.injEq, forall_eq'] at la lb
+      simp only [evalOpX, opRow, extEval_10, extEval_11, extEval_14, extEval_15, extEval_16, extEval_17, extEval_18, extEval_22, extEval_23, extEval_30, ext10, ext11, ext14, ext15, ext16, ext17, ext18, ext22, ext23, ext30] at h
+      repeat' split at h
+      all_goals first
+        | (simp at h; done)
+        | (simp at h; subst_vars; first
+            | exact laneValue_term (.int _) | exact laneValue_i64 _ | exact laneValue_f64 _
+            | exact laneValue_term (.floatBits _)
+            | exact laneValue_term (.atom _)
+            | (simp only [FullVal.ofBool]; exact laneValue_term (.atom _)))
+    | n + 31, r, _, _ => omega
+    | 0, _, sig, _ | 24, _, sig, _ | 25, _, sig, _ | 26, _, sig, _ | 27, _, sig, _
+    | 28, _, sig, _ | 29, _, sig, _ => simp [opSig] at sig
+
+/-- **`denoteTyped`** (B3's `ValSem` field), strengthened: under a typed environment, a node of
+lane `t` denotes a value of lane `t`, a term at every depth when `t` is `Term`. -/
+theorem denote_laneValue {f : BeamcCore.Opt.ssa.SsaFunction} {ar : Arena} {E : Env}
+    (env : EnvTyped f E) (typed : TypedOps f ar) :
+    ∀ i t v, laneOf f ar i = some t → denote ar E i = some v → LaneValue t v := by
+  intro i
+  induction i using Nat.strong_induction_on with
+  | _ i ih =>
+  intro t v hl hd
+  unfold laneOf at hl
+  rw [denote.eq_def] at hd
+  cases hn : ar[i]? with
+  | none => simp [hn] at hl
+  | some n =>
+    rw [hn] at hl hd
+    cases n
+    all_goals dsimp only at hl hd
+    case val x => exact env.1 x t v hl hd
+    case int n =>
+      simp only [Option.some.injEq] at hl hd; subst hl hd; exact laneValue_term (.int n)
+    case atomC a =>
+      simp only [Option.some.injEq] at hl hd; subst hl hd; exact laneValue_term (.atom a)
+    case nilC =>
+      simp only [Option.some.injEq] at hl hd; subst hl hd; exact laneValue_term .nil
+    case floatC b =>
+      simp only [Option.some.injEq] at hl hd; subst hl hd; exact laneValue_term (.floatBits _)
+    case litC n =>
+      simp only [Option.some.injEq] at hl; subst hl; exact laneValue_term (env.2 n v hd)
+    case i64C n =>
+      simp only [Option.some.injEq] at hl hd; subst hl hd; exact laneValue_i64 _
+    case boolC b =>
+      simp only [Option.some.injEq] at hl hd; subst hl hd; exact laneValue_bool b
+    case f64C b =>
+      simp only [Option.some.injEq] at hl hd; subst hl hd; exact laneValue_f64 _
+    case op o a b =>
+      obtain ⟨ins, out, sig, shape⟩ := typed i o a b (Or.inl hn)
+      simp only [sig, Option.map_some, Option.some.injEq] at hl
+      subst hl
+      by_cases ha : a < i
+      swap
+      · simp [ha] at hd
+      simp only [ha, if_true] at hd
+      cases hda : denote ar E a with
+      | none => simp [hda] at hd
+      | some va =>
+        simp only [hda] at hd
+        have la : ∀ t, ins.head? = some (some t) → LaneValue t va := by
+          intro t ht
+          match ins, shape with
+          | [x], ⟨fx, _⟩ =>
+            simp at ht; subst ht
+            exact ih a ha t va (laneFits_some fx) hda
+          | [x, y], ⟨fx, _⟩ =>
+            simp at ht; subst ht
+            exact ih a ha t va (laneFits_some fx) hda
+          | [], h => exact h.elim
+          | _ :: _ :: _ :: _, h => exact h.elim
+        by_cases hb : b = NONE
+        · simp only [hb, if_true] at hd
+          exact evalOpX_lane sig la (fun _ _ _ h => by cases h) hd
+        · simp only [hb, if_false] at hd
+          by_cases hb' : b < i
+          swap
+          · simp [hb'] at hd
+          simp only [hb', if_true] at hd
+          cases hdb : denote ar E b with
+          | none => simp [hdb] at hd
+          | some vb =>
+            simp only [hdb] at hd
+            refine evalOpX_lane sig la ?_ hd
+            intro t w ht hw
+            simp only [Option.some.injEq] at hw
+            subst hw
+            match ins, shape with
+            | [x], ⟨_, bn⟩ => exact absurd bn hb
+            | [x, y], ⟨_, fy⟩ =>
+              simp at ht; subst ht
+              rcases fy with bn | fy
+              · exact absurd bn hb
+              · exact ih b hb' t vb (laneFits_some fy) hdb
+            | [], h => exact h.elim
+            | _ :: _ :: _ :: _, h => exact h.elim
+    all_goals simp at hl
+
 /-- **`denoteTyped`** (B3's `ValSem` field): under a typed environment, a node of lane `t`
-denotes a value of shape lane `t`. (Proof with rule 8's Draft.) -/
+denotes a value of shape lane `t`. -/
 theorem denoteTyped_of_envTyped {f : BeamcCore.Opt.ssa.SsaFunction} {ar : Arena} {E : Env}
     (env : EnvTyped f E) (typed : TypedOps f ar) (wf : ar.WF) :
-    ∀ i t v, laneOf f ar i = some t → denote ar E i = some v → valLane v = t := by
-  sorry
+    ∀ i t v, laneOf f ar i = some t → denote ar E i = some v → valLane v = t :=
+  fun i t v hl hd => (denote_laneValue env typed i t v hl hd).1
 
 
 end BeamcProofs.SsaSym
