@@ -179,7 +179,7 @@ theorem nativeMachEv_x86 {World : Type} {obj : Image}
     (FrameFits.frameFits_of_compileSpec (P := (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog)
       cs certified_certifiedMode (fun _ => rfl) (fun _ => rfl)) D P F (by rw [etext, erelocs, hsites]; exact hLea)
     noSite paramsFit csrRows (fun e => e.limitLo) one
-    (ahead_instX86 cs hv agrees hatoms loads bifTable)
+    (ahead_instX86 cs hv agrees hatoms loads bifTable one)
 
 /-- **The x86-64 conjunct of `Stmt.nativeMachEv`**, exactly as the statement writes it. -/
 theorem stmt_nativeMachEv_x86 :
