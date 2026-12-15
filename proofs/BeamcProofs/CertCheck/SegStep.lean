@@ -165,13 +165,16 @@ theorem segStep (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice Se
   have freshW : ∀ x k, n0 ≤ x → ar'.nodes.val[x]? = some (.Fresh k) → ρ' x = fv x := by
     intro x k hx hk
     show ρx (wArena ar') n0 E ρ φ fv flv x = fv x
-    rw [ρx_new wf hx, wArena_plain hk (by simp [decodeLeaf])]
+    have hkW := wArena_plain hk (by simp [decodeLeaf])
+    rw [ρx_new wf hx (ne_none_of wf hkW), hkW]
     rfl
   have freshF : ∀ x k, n0 ≤ x → ar'.nodes.val[x]? = some (.Fresh k) → φ' x = flv x := by
     intro x k hx hk
     show phiOf _ _ _ _ _ _ = _
+    have hkW := wArena_plain hk (by simp [decodeLeaf])
+    have := (wf _ _ hkW).1
     unfold phiOf
-    rw [if_neg (by omega), wArena_plain hk (by simp [decodeLeaf])]
+    rw [if_neg (by omega), hkW]
     rfl
   -- the memory before the step
   have memOld : ∀ M, applyWrites ρ' M st.mem.val = applyWrites ρ M st.mem.val :=

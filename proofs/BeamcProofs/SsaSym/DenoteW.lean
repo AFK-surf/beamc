@@ -188,6 +188,16 @@ structure WEnv where
   /-- `Opaque k a b`: an uninterpreted operation `k` of the operand words. -/
   opaqueOp : Nat → BitVec 64 → BitVec 64 → Option (BitVec 64)
 
+/-- The unary opaque codes (`mach_verify/segprod.rs`, `Opaque(code, a, NONE)`): `Bswap` (wide 0 / 1,
+`:1130`), `FloatSqrt` (`:1191`), `FloatNeg` (`:1196`), `IntToFloat` (`:1200`), `FloatToInt` (`:1201`). -/
+def unaryCodes : List Nat := [0x0E000002, 0x0E000003, 0x0E000200, 0x0E000201, 0x0E000202, 0x0E000203]
+
+/-- **`UNARY-IGNORES-B`** (LV, 12-15 10:18): a unary code does not read its missing second operand,
+so the word `NONE` gets (`ρ NONE`, or any word in `DenoteW`) does not change its result. Supplied
+by the contract that builds `opaqueOp` (B3 at boot, LV at rule 11's end); `Collect` keeps it. -/
+def WEnv.UnaryIgnoresB (E : WEnv) : Prop :=
+  ∀ k ∈ unaryCodes, ∀ a b b', E.opaqueOp k a b = E.opaqueOp k a b'
+
 /-- The machine state the read leaves of a step read: the state before the step. -/
 structure Reads where
   reg : Nat → BitVec 64
@@ -210,6 +220,14 @@ def Reads.condition (r : Reads) : beamc_core.mach.Cond → Option Bool
 
 /-- An extracted `u32` operand as a node index. -/
 def u (x : U32) : Nat := x.val
+
+/-- `ssa_sym::sym::NONE` as a node index: a missing operand (a unary `Opaque`'s second, a read
+leaf's). `MAX_NODES` keeps every arena below it, so it is never a node. -/
+abbrev wNone : Nat := 4294967295
+
+/-- An operand is an earlier node, or missing (`NONE`): `intern`'s fail-closed check (non-`NONE`
+kids `< len`, the same reading as `KidsIn`). -/
+def KidBelow (k : U32) (i : Nat) : Prop := u k ≠ wNone → u k < i
 
 /-- The value nodes (`WEnv.valNode` gives their meaning). -/
 def isValueNode : WNode → Bool
@@ -273,8 +291,11 @@ inductive DenoteW (ar : WArena) (E : WEnv) (R : Reads) : Nat → BitVec 64 → P
   | xret {i} (hn : ar[i]? = some .XRet) : DenoteW ar E R i E.xret
   | primDesc {i n w} (hn : ar[i]? = some (.PrimDesc n)) (hw : E.primDesc (u n) = some w) :
       DenoteW ar E R i w
-  | opaqueOp {i k a b wa wb w} (hn : ar[i]? = some (.Opaque k a b)) (lt : u a < i ∧ u b < i)
-      (ha : DenoteW ar E R (u a) wa) (hb : DenoteW ar E R (u b) wb)
+  /-- A missing operand (`NONE`, a unary opaque's second) has no word of its own: `wa` / `wb` is
+  then unconstrained, and `E.opaqueOp` ignores it (unary codes do not read `b`). -/
+  | opaqueOp {i k a b wa wb w} (hn : ar[i]? = some (.Opaque k a b))
+      (lt : KidBelow a i ∧ KidBelow b i)
+      (ha : u a ≠ wNone → DenoteW ar E R (u a) wa) (hb : u b ≠ wNone → DenoteW ar E R (u b) wb)
       (hw : E.opaqueOp (u k) wa wb = some w) : DenoteW ar E R i w
   | inReg {i r} (hn : ar[i]? = some (.InReg r)) : DenoteW ar E R i (R.reg (u r))
   | inMem {i a width wa} (hn : ar[i]? = some (.InMem a width)) (lt : u a < i)
@@ -300,13 +321,15 @@ inductive FlagsW (ar : WArena) (E : WEnv) (R : Reads) : Nat → Reads → Prop w
   undefined by x86 arithmetic or by a jump-table dispatch. Nothing is known about them. -/
   | clobber {i k R'} (hn : ar[i]? = some (.Fresh k)) : FlagsW ar E R i R'
 
-/-- The arena is well formed: every operand of a word operation is an earlier node. -/
+/-- The arena is well formed: every node is below `NONE` (`MAX_NODES`), and every operand of a
+word operation is an earlier node or missing (`NONE`, `KidBelow`; P1 12-15 10:07: unary opaques
+carry a `NONE` operand). -/
 def Arena.WF (ar : WArena) : Prop :=
-  ∀ (i : Nat) (n : WNode), ar[i]? = some n →
+  ∀ (i : Nat) (n : WNode), ar[i]? = some n → i < wNone ∧
     match n with
     | .Add a b | .Sub a b | .And a b | .Or a b | .Xor a b | .Mul a b | .SetCC _ a b
-    | .Opaque _ a b => u a < i ∧ u b < i
-    | .Shift _ a _ | .Load a _ | .InMem a _ => u a < i
+    | .Opaque _ a b => KidBelow a i ∧ KidBelow b i
+    | .Shift _ a _ | .Load a _ | .InMem a _ => KidBelow a i
     | _ => True
 
 /-- A segment location (`opt_verify::seg::Loc`) on the Mach side: a register, `width` bytes at

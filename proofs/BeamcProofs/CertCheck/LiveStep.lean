@@ -52,25 +52,42 @@ theorem stateL_sub {L : Nat → Prop} {T : Arena} {a b : Arena × MState} (hs : 
   · rw [← hs.2.2.2.1] at he
     exact h.2.2 e he
 
-/-- In a well-formed arena a machine-side child is an earlier node. -/
+/-- In a well-formed arena a machine-side child is an earlier node, or missing (`NONE`). -/
 theorem Kid.lt {A : WArena} (wf : BeamcProofs.SsaSym.W.Arena.WF A) {x c : Nat} (h : Kid A x c) :
-    c < x := by
+    c < x ∨ c = wNone := by
   obtain ⟨w, hw, nv, k, hk, rfl⟩ := h
-  have hwf := wf x w hw
+  have hwf := (wf x w hw).2
+  have kb : ∀ k : U32, KidBelow k x → u k < x ∨ u k = wNone := fun k hb => by
+    by_cases e : u k = wNone
+    · exact .inr e
+    · exact .inl (hb e)
   cases w <;> simp only [kidsW, List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false]
     at hk <;> simp only [isValueNode] at nv <;> (try simp only at hwf) <;>
     first
       | (cases nv; done)
-      | (rcases hk with rfl | rfl <;> omega)
-      | (subst hk; omega)
+      | (rcases hk with rfl | rfl
+         · exact kb _ hwf.1
+         · exact kb _ hwf.2)
+      | (subst hk; exact kb _ hwf)
       | (simp at hk)
 
-/-- In a well-formed arena a node reaches only earlier nodes (or itself). -/
+/-- `NONE` is no node of a well-formed arena, so it has no child. -/
+theorem Kid.not_none {A : WArena} (wf : BeamcProofs.SsaSym.W.Arena.WF A) {c : Nat} :
+    ¬ Kid A wNone c := by
+  rintro ⟨w, hw, -⟩
+  exact absurd (wf _ w hw).1 (Nat.lt_irrefl _)
+
+/-- In a well-formed arena a node reaches only earlier nodes (or itself), or `NONE`. -/
 theorem Reaches.le {A : WArena} (wf : BeamcProofs.SsaSym.W.Arena.WF A) {x y : Nat}
-    (h : Reaches A x y) : y ≤ x := by
+    (h : Reaches A x y) : y ≤ x ∨ y = wNone := by
   induction h with
-  | refl => exact le_rfl
-  | tail _ hk ih => exact le_trans (le_of_lt (Kid.lt wf hk)) ih
+  | refl => exact .inl le_rfl
+  | tail _ hk ih =>
+    rcases ih with ih | ih
+    · rcases Kid.lt wf hk with h | h
+      · exact .inl (le_trans (le_of_lt h) ih)
+      · exact .inr h
+    · subst ih; exact absurd hk (Kid.not_none wf)
 
 /-- Reachability from an old node does not see the appended nodes. -/
 theorem Reaches.down {A A' : WArena} (pre : A <+: A') (wf : BeamcProofs.SsaSym.W.Arena.WF A')
@@ -79,7 +96,10 @@ theorem Reaches.down {A A' : WArena} (pre : A <+: A') (wf : BeamcProofs.SsaSym.W
   | refl => exact .refl
   | tail hr hk ih =>
     rename_i b c
-    have hb : b < A.length := lt_of_le_of_lt (Reaches.le wf hr) hx
+    have hb : b < A.length := by
+      rcases Reaches.le wf hr with h | h
+      · exact lt_of_le_of_lt h hx
+      · subst h; exact absurd hk (Kid.not_none wf)
     obtain ⟨w, hw, nv, k, hk, rfl⟩ := hk
     have hwA : A[b]? = some w := by
       rw [← BeamcProofs.CertCheck.Extend.old_at pre hb]; exact hw
@@ -93,7 +113,13 @@ theorem reachL_down {L : Nat → Prop} {A A' : WArena} (pre : A <+: A')
     fun i n hi => wf i n (BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hi)
   intro y hy hv
   have hy0 := Reaches.down pre wf hx hy
-  have hyl : y < A.length := lt_of_le_of_lt (Reaches.le wf0 hy0) hx
+  have hyl : y < A.length := by
+    rcases Reaches.le wf0 hy0 with h | h
+    · exact lt_of_le_of_lt h hx
+    · subst h
+      cases hA : A'[wNone]? with
+      | none => rw [hA] at hv; simp at hv
+      | some w => exact absurd (wf _ w hA).1 (Nat.lt_irrefl _)
   refine h y hy0 ?_
   rw [BeamcProofs.CertCheck.Extend.old_at pre hyl] at hv
   exact hv
