@@ -672,7 +672,7 @@ theorem f0_hop_module_info0 (hv : HeapViewWriteOutside) (functional : FullReprFu
         (EndsUpTo (stepEnds (resumeStep (FullSsa.step runtime code0)))),
       hop.related s0 (State.initial ⟨fc0.modAtom, fc0.base⟩ process0 []) [] ∧
       ∀ {m s owed}, hop.related m s owed → MachEv.Guard Arch.x86 abi0 prog0 (tbl0 Unit) m :=
-  f0_hop (hopOk0 hv functional notNonValue) (frameEnterTotal_x86 frameFits0) init0.1 init0.2.2 init0.2.1 one.arrivalsOk safe
+  f0_hop (hopOk0 hv functional notNonValue) (frameEnterTotal_x86 frameFits0) (init0 (runtime := runtime)).1 (init0 (runtime := runtime)).2.2 (init0 (runtime := runtime)).2.1 one.arrivalsOk safe
 
 
 /-! ## The source is safe from its entry -/
@@ -794,6 +794,6 @@ theorem f0_hop_live_module_info0 (hv : HeapViewWriteOutside) (functional : FullR
         ∃ n trace s', Segment (resumeStep (FullSsa.step runtime code0)) s n trace s' ∧
           FullSsa.step runtime code0 s' = .stuck :=
   f0_hop_live (hopOk0 hv functional notNonValue) traces0 (frameEnterTotal_x86 frameFits0)
-    init0.1 init0.2.2 init0.2.1 one.arrivalsOk (safe0 runtime)
+    (init0 (runtime := runtime)).1 (init0 (runtime := runtime)).2.2 (init0 (runtime := runtime)).2.1 one.arrivalsOk (safe0 runtime)
 
 end BeamcProofs.Sim.F0.Witness
