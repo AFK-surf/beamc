@@ -21,7 +21,7 @@ open scoped BeamcProofs.Sim.BeamToSsa.LiftF0Rows
 
 /-- An operand `compute_layout` reads only into the X area, if at all. -/
 def SimpleArg : beamc_core.beam.BeamArg → Prop
-  | .Unsigned _ | .Atom _ | .Nil | .LiteralInt _ | .XReg _ => True
+  | .Unsigned _ | .Atom _ | .Nil | .LiteralInt _ | .XReg _ | .Label _ => True
   | _ => False
 
 private theorem index_some {α : Type} {v : alloc.vec.Vec α} {i : Usize} {x : α}
@@ -400,6 +400,38 @@ theorem callArityBelow_of (plain : ∀ ins, LiftF0Rows.F0Instr ins → ∀ a ∈
     (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop) :
     n.val ≤ site.state.lay.nx.val :=
   placement_call_arity site (placement_simple plain setting f0 site) atIns op operands (by omega) stopAt within
+
+/-- `X-ARGS-BELOW` (`LiftF0Sites.XArgsBelow`), given E1's operand conjunct: the X registers a
+placement's dispatch collects lie in the register file (`x_args` reads each), which is the X bank
+alone (`compute_layout` leaves no Y and no F area). -/
+theorem xArgsBelow_of (plain : ∀ ins, LiftF0Rows.F0Instr ins → ∀ a ∈ ins.args.val, SimpleArg a)
+    {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
+    (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram)
+    (s t : BeamcProofs.Spec.FullMachine.Frame) (site : LiftMixed.FramePlacement core s t) (n : U64)
+    (ids : alloc.vec.Vec BeamcCore.Opt.ssa.ValId)
+    (setting : Setting runtime core real lifted folded) (f0 : F0Only real)
+    (collected : BeamcCore.Lift.ssa.lift.FnLift.x_args site.state site.lifted.input (UScalar.cast .U32 n)
+      site.bytecode = ok (.Ok ids))
+    (small : n.val ≤ 255) : n.val ≤ site.state.lay.nx.val := by
+  have castV : (UScalar.cast .U32 n).val = n.val := by
+    rw [UScalar.cast_val_eq]; simp only [UScalarTy.U32_numBits_eq]; exact Nat.mod_eq_of_lt (by omega)
+  have bound : (UScalar.cast .U32 n).val ≤ site.state.regs.val.length := by
+    obtain ⟨len, bound⟩ := LiftReachableFrames.collected_bindings (LiftReachableFrames.collected_args collected)
+    by_cases zero : (UScalar.cast .U32 n).val = 0
+    · omega
+    · obtain ⟨id, hid⟩ : ∃ id, ids.val[(UScalar.cast .U32 n).val - 1]? = some id :=
+        ⟨_, List.getElem?_eq_getElem (by omega)⟩
+      have hreg := bound _ id hid
+      simp only [BeamcProofs.Ssa.deref_val] at hreg
+      have := (List.getElem?_eq_some_iff.mp hreg).1
+      omega
+  have simple := placement_simple plain setting f0 site
+  obtain ⟨info, split, layout, splitFi, -, layoutRun, siteLay⟩ := placement_lay site
+  obtain ⟨ny0, nf0, -⟩ := compute_layout_simple (self := split)
+    (fun j ins' _ _ at' => simple ins' (List.mem_of_getElem? at')) layoutRun
+  have sized := site.registerWidth.1
+  rw [siteLay] at sized ⊢
+  omega
 
 /-- **`F0-PLACED`.** Under `Setting` and `F0Only`, the bytecode instruction at any placement is
 in the F0 fragment: the placement lifts a module of `real.beam` (`placement_module_mem`). -/

@@ -688,14 +688,15 @@ theorem local_tail_dispatch (state : LiftState) (input : LiftInput) (index block
     ∃ (after : LiftState) (output : ssa.SsaBlock),
       FnLift.lift_instr state input index block = ok (.Ok 0#usize, after) ∧
       after.cur = none ∧ after.blocks.val[current.val]? = some output ∧
-      output.term = .TailCallDirect callee args := by
+      output.term = .TailCallDirect callee args ∧
+      ∀ row, state.blocks.val[current.val]? = some row → output = { row with term := .TailCallDirect callee args } := by
   have insideSlice : current.val < (alloc.vec.Vec.deref state.blocks).val.length := by
     simpa only [BeamcProofs.Ssa.deref_val] using inside
   obtain ⟨out, terminated, shape⟩ := LiftEmission.terminate_block_spec
     (alloc.vec.Vec.deref state.blocks) current (.TailCallDirect callee args) insideSlice
   refine ⟨{ state with blocks := ⟨out⟩, cur := none },
     { (alloc.vec.Vec.deref state.blocks).val[current.val] with term := .TailCallDirect callee args },
-    ?_, rfl, ?_, rfl⟩
+    ?_, rfl, ?_, rfl, ?_⟩
   · have instruction := indexed_of_getElem? input.m.code index ins atIndex
     have readArity : Slice.index_usize (alloc.vec.Vec.deref ins.args) 0#usize = ok arity := by
       simp [Slice.index_usize, arityOperand]
@@ -764,6 +765,11 @@ theorem local_tail_dispatch (state : LiftState) (input : LiftInput) (index block
     exact dispatch opcode
   · change out.val[current.val]? = _
     rw [shape, List.getElem?_set_self insideSlice]
+  · intro row rowAt
+    have h : (alloc.vec.Vec.deref state.blocks).val[current.val]? = some row := by
+      simpa only [BeamcProofs.Ssa.deref_val] using rowAt
+    rw [List.getElem?_eq_getElem insideSlice] at h
+    rw [Option.some.inj h]
 
 /-- A retained local tail call uses the same callee after CFG compaction.
 Its actual projected terminator is located using the function layout. -/
@@ -825,7 +831,7 @@ theorem local_tail_dispatch_linked {p : ssa.SsaProgram} {external : Exports}
       f.blocks.val[dense.val]? = some final ∧ final.term = .TailCallDirect id args ∧
       (program.blocks f.mod_atom.val)[CoreToFullSsa.blockPc f base dense.val + final.instrs.val.length]? =
         some (.control (.callDirect calleePc (args.val.map (CoreToFullSsa.operand entry)) .tail)) := by
-  obtain ⟨after, output, dispatch, _, row, tail⟩ := local_tail_dispatch
+  obtain ⟨after, output, dispatch, _, row, tail, _⟩ := local_tail_dispatch
     state input index block atIndex opcode arityOperand decodedArity labelOperand active inside
     resolved arguments
   have same : after = emitted := congrArg Prod.snd (Result.ok_injective (dispatch.symm.trans dispatched))

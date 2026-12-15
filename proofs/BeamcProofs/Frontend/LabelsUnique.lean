@@ -60,13 +60,14 @@ theorem label_def_fresh {ins : BeamInstr} {lc : U32} {d : Slice Bool} {v : U64}
         rw [nb]
 
 /-- The loop of `define_labels`, finishing without an error: from position `i` on, every label
-is unmarked at the start, is below the label count, and is not defined again later. -/
+is unmarked at the start, is nonzero and below the label count, and is not defined again later. -/
 theorem define_labels_loop_unique {m : BeamModule} :
     ∀ (n : Nat) (d : Slice Bool) (err : Option CompileError) (i : Usize) (d' : Slice Bool),
       m.code.val.length - i.val = n →
       beam.validate.define_labels_loop m d err i = ok (d', none) →
       ∀ k v, i.val ≤ k → LabelAt m k v →
-        d.val[v]? ≠ some true ∧ v < m.label_count.val ∧ ∀ k2, k < k2 → LabelAt m k2 v → False := by
+        d.val[v]? ≠ some true ∧ (v < m.label_count.val ∧ v ≠ 0) ∧
+          ∀ k2, k < k2 → LabelAt m k2 v → False := by
   intro n
   induction n with
   | zero =>
@@ -196,7 +197,15 @@ theorem check_labels_bound {m : BeamModule} {dv : alloc.vec.Vec Bool}
     ∀ k v, LabelAt m k v → v < m.label_count.val := by
   obtain ⟨s, d1, hl⟩ := check_labels_loop h
   intro k v lab
-  exact (define_labels_loop_unique _ s none 0#usize d1 rfl hl k v (by simp) lab).2.1
+  exact (define_labels_loop_unique _ s none 0#usize d1 rfl hl k v (by simp) lab).2.1.1
+
+/-- After `check_labels` passes, no `label` instruction defines label 0. -/
+theorem check_labels_nonzero {m : BeamModule} {dv : alloc.vec.Vec Bool}
+    (h : beam.validate.check_labels m = ok (.Ok dv)) :
+    ∀ k v, LabelAt m k v → v ≠ 0 := by
+  obtain ⟨s, d1, hl⟩ := check_labels_loop h
+  intro k v lab
+  exact (define_labels_loop_unique _ s none 0#usize d1 rfl hl k v (by simp) lab).2.1.2
 
 /-- `label_of` names the label a `label` instruction defines (before the `u32` cast). -/
 theorem label_of_some {m : BeamModule} {i : Usize} {l : U32}
