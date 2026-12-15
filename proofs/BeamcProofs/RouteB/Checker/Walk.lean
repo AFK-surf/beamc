@@ -31,6 +31,7 @@ open BeamcProofs.RouteB.Checker.MachInv
 open BeamcProofs.SsaSym.W
 open BeamcProofs.CertCheck.Coh
 open BeamcProofs.CertCheck.Walk
+open BeamcProofs.CertCheck.SubstState (Below)
 
 /-- The target walk's loop state (`next_event_loop`'s tuple). -/
 abbrev WState := Arena × MState × certcheck_mach.Cursor × certcheck_mach.Ev × Bool
@@ -52,8 +53,6 @@ and after the target step). -/
 structure StepPrem (R R' : Reads) (s : opt_verify.seg.Segment) (x x' : WState)
     (stp : opt_verify.seg.SymStep) : Prop where
   hstp : s.steps.val[x.2.2.1.step.val]? = some stp
-  /-- `Facts` of the arena after the step. -/
-  fa : Facts x'.1
   /-- **`STATE-IN-ARENA`** after the step. -/
   sia : InArena (pair x')
   /-- An accepted path has no `Bad` event. -/
@@ -73,6 +72,8 @@ structure StepPrem (R R' : Reads) (s : opt_verify.seg.Segment) (x x' : WState)
   branch : ∀ A S E ρ φ, Coh R A S E ρ φ → BeamcProofs.CertCheck.Region.RegionFactsE E ρ x'.2.1
   /-- A collection: `Collect.cohCollect`. -/
   gc : ∀ k ro ke rm, stp.kind = .Gc k ro ke rm → CohAt R' (pair x')
+  /-- A collection only grows the arena (`cohCollect`'s `pre`). -/
+  gcG : ∀ k ro ke rm, stp.kind = .Gc k ro ke rm → Grow (pair x) (pair x')
 
 /-- An iteration that continues was running. -/
 theorem iter_running {s : opt_verify.seg.Segment} {choices : Slice U32} {x x' : WState}
@@ -87,27 +88,59 @@ theorem iter_running {s : opt_verify.seg.Segment} {choices : Slice U32} {x x' : 
 /-- **One iteration keeps `CohAt`** (LV's `Obligations.step`). -/
 theorem cohAt_iter {R R' : Reads} {s : opt_verify.seg.Segment} {choices : Slice U32}
     {x x' : WState} {stp : opt_verify.seg.SymStep} (h : Iter s choices x x')
-    (p : StepPrem R R' s x x' stp)
+    (p : StepPrem R R' s x x' stp) (fa : Facts x'.1)
     (c : CohAt R (pair x)) : CohAt R' (pair x') := by
   obtain ⟨ar, st, cur, ev, run⟩ := x
   obtain ⟨ar', st', cur', ev', run'⟩ := x'
   have hr : run = true := iter_running h
   subst hr
-  exact cohAt_step R R' s choices stp h p.hstp c p.fa p.sia p.nobad p.eff p.swf p.keep p.failR
+  exact cohAt_step R R' s choices stp h p.hstp c fa p.sia p.nobad p.eff p.swf p.keep p.failR
     p.faMid p.branch p.gc
 
-/-- **`walk_coh`**: the target walk keeps a coherent valuation along an accepted path's steps. -/
+/-- One iteration only grows the arena. -/
+theorem grow_iter {R R' : Reads} {s : opt_verify.seg.Segment} {choices : Slice U32}
+    {x x' : WState} {stp : opt_verify.seg.SymStep} (h : Iter s choices x x')
+    (p : StepPrem R R' s x x' stp) (ba : Below (pair x)) : Grow (pair x) (pair x') := by
+  obtain ⟨ar, st, cur, ev, run⟩ := x
+  obtain ⟨ar', st', cur', ev', run'⟩ := x'
+  have hr : run = true := iter_running h
+  subst hr
+  exact iter_grows R s choices stp h p.hstp ba p.nobad p.faMid p.gcG
+
+/-- **`walk_coh`**: the target walk keeps a coherent valuation along an accepted path's steps,
+given the facts of the path's final arena (from acceptance: no overflow, `intern`'s checks). -/
 theorem walk_coh (s : opt_verify.seg.Segment) (choices : Slice U32) (xs : Nat → WState)
     (R : Nat → Reads) (i : Nat)
     (iter : ∀ j < i, Iter s choices (xs j) (xs (j + 1)))
     (prem : ∀ j < i, ∃ stp, StepPrem (R j) (R (j + 1)) s (xs j) (xs (j + 1)) stp)
+    (faEnd : Facts (xs i).1)
     (start : CohAt (R 0) (pair (xs 0))) :
     CohAt (R i) (pair (xs i)) := by
-  induction i with
-  | zero => exact start
-  | succ i ih =>
-    obtain ⟨stp, p⟩ := prem i (by omega)
-    exact cohAt_iter (iter i (by omega)) p
-      (ih (fun j hj => iter j (by omega)) (fun j hj => prem j (by omega)))
+  -- every state's bookkeeping: the start's, then `STATE-IN-ARENA` after each step
+  have bel : ∀ j ≤ i, Below (pair (xs j)) := by
+    intro j hj
+    cases j with
+    | zero => exact start.1
+    | succ j => obtain ⟨_, p⟩ := prem j (by omega); exact p.sia.1
+  -- the arena only grows from any step to the end
+  have grow : ∀ d j, j + d = i → Grow (pair (xs j)) (pair (xs i)) := by
+    intro d
+    induction d with
+    | zero => intro j hj; subst hj; exact ⟨List.prefix_refl _, id⟩
+    | succ d ih =>
+      intro j hj
+      obtain ⟨_, p⟩ := prem j (by omega)
+      exact grow_trans (grow_iter (iter j (by omega)) p (bel j (by omega))) (ih (j + 1) (by omega))
+  have fa : ∀ j ≤ i, Facts (xs j).1 := fun j hj => facts_back' (grow (i - j) j (by omega)) faEnd
+  -- the coherent valuation, step by step
+  have main : ∀ j ≤ i, CohAt (R j) (pair (xs j)) := by
+    intro j
+    induction j with
+    | zero => intro _; exact start
+    | succ j ih =>
+      intro hj
+      obtain ⟨_, p⟩ := prem j (by omega)
+      exact cohAt_iter (iter j (by omega)) p (fa (j + 1) hj) (ih (by omega))
+  exact main i le_rfl
 
 end BeamcProofs.RouteB.Checker.Walk
