@@ -40,12 +40,13 @@ def rowCmp (e : ssa.bifs.BifEntry) (m f : Str) (a : U32) : I32 :=
 theorem compareBifRow_eq (e : ssa.bifs.BifEntry) (m f : Str) (a : U32) :
     ssa.bifs.compare_bif_row e m f a = ok (rowCmp e m f a) := by
   unfold ssa.bifs.compare_bif_row
-  simp only [core.str.Str.as_bytes, cmpBytes_eq, lift, rowCmp]
-  by_cases h1 : (cmpBytes e.module.val m.val != 0#i32) = true <;>
-    by_cases h2 : (cmpBytes e.function.val f.val != 0#i32) = true <;>
-    by_cases h3 : UScalar.cast .U32 e.arity < a <;>
-    by_cases h4 : UScalar.cast .U32 e.arity > a <;>
-    simp [h1, h2, h3, h4]
+  simp only [core.str.Str.as_bytes, cmpBytes_eq, lift]
+  change (if (cmpBytes e.module.val m.val != 0#i32) = true then ok (cmpBytes e.module.val m.val) else
+    if (cmpBytes e.function.val f.val != 0#i32) = true then ok (cmpBytes e.function.val f.val) else
+    if UScalar.cast .U32 e.arity < a then ok (-1)#i32 else
+    if UScalar.cast .U32 e.arity > a then ok 1#i32 else ok 0#i32) = _
+  unfold rowCmp
+  split_ifs <;> rfl
 
 /-- The search, `fuel` halvings deep, over rows `[lo, hi)` of `BIF_ROWS`. -/
 def bifSearch : Nat → Nat → Nat → Str → Str → U32 → Bool
