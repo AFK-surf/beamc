@@ -165,13 +165,11 @@ theorem liftHop_f0_closed
     (entryLiftF0_of f0_plain labelDefsF0 entryFitsF0 entryTypesF0) uniqueIds
   have coverage : CoverageF0 := coverageF0_of placementDecodesF0 pendingDecodesF0 families entries
     (LiftF0Sites.stopsF0_of_placed placedInputs f0PlacedOrLabel) neverBlocksF0
-  obtain ⟨std, accepted⟩ := referenceF0 core real f0Functions
-    (directTailsLinked_of_real real narrow) (directCallsLinked_of_real real narrow) constTyped
-  have linked := LiftSsaExt.program_reference accepted
-  have full := Opt.Extracted.CoreToFullSsa.programExt_of_program accepted
-  exact liftHop_f0 coverage runtime real allowed noApply tailBif codeFits atoms linked
-    (LiftVertical.reference_representable std) full
+  obtain ⟨lifted, input, linked, full, _, representable⟩ :=
+    LiftVertical.linked_f0 (external := linkExternal real.link)
+      (linksNarrow_of_lift real.lifts real.prepares f0Functions (directTailsLinked_of_real real narrow)
+        (directCallsLinked_of_real real narrow) constTyped (NarrowFacts.guardBool_of_narrow narrow))
+  exact liftHop_f0 coverage runtime real allowed noApply tailBif codeFits atoms linked representable full
     (fun call process start boot terms => entryF0_of BootExportNarrow.labelsUniqueF0 uniqueIds core real allowed
-      tailBif noErlang std full call process start boot terms)
-
+      tailBif noErlang input full call process start boot terms)
 end BeamcProofs.Top.LiftHopGeneric
