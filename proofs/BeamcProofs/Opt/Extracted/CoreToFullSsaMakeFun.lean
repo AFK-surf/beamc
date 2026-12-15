@@ -104,4 +104,71 @@ theorem instr_makeFun_funIndex {p : ssa.SsaProgram} {table : FunIndexTable}
     ↓reduceIte]
   rfl
 
+/-- **What a closure table entry names** (`CALLEE-ENTRY-INDIRECT`, local branch): with the FunT index
+table, an entry at `m`, `key` is a boxed function `g` of module `m` whose table row has index `key`
+and `n ≤ params` captures, placed at the entry's PC, with signature `(params - n, n)`. The converse
+of `funs_funIndex`. -/
+theorem funs_some {p : ssa.SsaProgram} {table : FunIndexTable} {m key : Nat} {e : LocalFunEntry}
+    (hit : (programLink p (some table)).funs m key = some e) :
+    ∃ (g : ssa.SsaFunction) (n pc : Nat), p.functions.val[g.id.val]? = some g ∧ g.mod_atom.val = m ∧
+      table m g.id.val = some (key, n) ∧ n ≤ g.param_types.val.length ∧ g.conv = .Boxed ∧
+      (programLink p (some table)).callee g.id = some (g, pc) ∧
+      e = ⟨pc, ⟨g.param_types.val.length - n, n⟩⟩ := by
+  change closureEntries p (some table) m key = some e at hit
+  unfold closureEntries at hit
+  generalize hidx : closureFunction p (some table) m key = index at hit
+  simp only [Option.bind_eq_bind] at hit
+  cases row : p.functions.val[index]? with
+  | none => simp [row] at hit
+  | some f =>
+    simp only [row, Option.bind_some] at hit
+    by_cases bad : f.id.val ≠ index ∨ f.mod_atom.val ≠ m
+    · simp only [bad, ↓reduceIte] at hit
+      cases hit
+    · simp only [bad, ↓reduceIte] at hit
+      have idEq : f.id.val = index := by omega
+      have modEq : f.mod_atom.val = m := by omega
+      cases tab : table m index with
+      | none => simp [tab] at hit
+      | some pair =>
+        obtain ⟨k', n⟩ := pair
+        simp only [tab, Option.bind_some] at hit
+        by_cases big : n > f.param_types.val.length
+        · simp only [big, ↓reduceIte] at hit
+          cases hit
+        · simp only [big, ↓reduceIte] at hit
+          cases conv : f.conv with
+          | UnboxedWorker => simp [conv] at hit
+          | Boxed =>
+            simp only [conv] at hit
+            cases entry : findEntry (moduleLayout p m) f.id with
+            | none => simp [entry] at hit
+            | some pc =>
+              simp only [entry, Option.bind_some, Option.pure_def, Option.some.injEq] at hit
+              -- the index is the function `closureFunction` found, so its key is `key`
+              have keyed : k' = key := by
+                unfold closureFunction at hidx
+                dsimp only at hidx
+                cases found : List.find? (fun f => decide (f.mod_atom.val = m ∧
+                    (table m f.id.val).map Prod.fst = some key)) p.functions.val with
+                | none =>
+                  rw [found] at hidx
+                  simp only [Option.map_none, Option.getD_none] at hidx
+                  rw [← hidx] at row
+                  simp at row
+                | some f' =>
+                  rw [found] at hidx
+                  simp only [Option.map_some, Option.getD_some] at hidx
+                  have test := List.find?_some found
+                  simp only [decide_eq_true_eq] at test
+                  rw [hidx, tab] at test
+                  simpa using test.2
+              subst keyed
+              refine ⟨f, n, pc, by rw [idEq]; exact row, modEq, by rw [idEq]; exact tab, by omega, conv,
+                ?_, hit.symm⟩
+              change callee p f.id = some (f, pc)
+              unfold callee
+              simp only [idEq, row, Option.bind_eq_bind, Option.bind_some, ne_eq, not_true_eq_false,
+                ↓reduceIte, modEq, entry, Option.pure_def]
+
 end BeamcProofs.Opt.Extracted.CoreToFullSsa
