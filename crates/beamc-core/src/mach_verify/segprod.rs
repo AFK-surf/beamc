@@ -140,6 +140,10 @@ struct Stub {
     /// The stub's call collects (`CallRt Yield` / `GcAlloc`; not stack growth).
     collects: bool,
     regs: Vec<u32>,
+    /// Parallel to `regs`: the save slot is a stack-slot root of the stub's safepoint (the
+    /// runtime relocates it). An unrooted save is restored unchanged: a kept location, not a
+    /// root (G7).
+    rooted: Vec<bool>,
     back: u32,
     /// A `GcAlloc` stub: the words it asks for (`MovRI` into the second argument register).
     alloc_words: Option<u64>,
@@ -996,6 +1000,7 @@ fn stub_at(p: &Prod, mf: &PhysMachFunction, l: u32) -> Option<Stub> {
     let mut used: Vec<bool> = Vec::new();
     used.resize(loads.len(), false);
     let mut regs: Vec<u32> = Vec::new();
+    let mut rooted: Vec<bool> = Vec::new();
     let mut s = 0;
     while s < saves.len() && ok {
         let mut hit = false;
@@ -1007,21 +1012,18 @@ fn stub_at(p: &Prod, mf: &PhysMachFunction, l: u32) -> Option<Stub> {
             }
             t += 1;
         }
-        // A collecting stub's save slot must be a root of its safepoint (`StackSlot off`): a slot
-        // the runtime does not relocate would restore a stale pointer into a register the `Gc`
-        // step names as a root. Stack growth (`sp == NONE`) does not collect.
-        if hit && sp != NONE && !slot_rooted(mf, sp, saves[s].1) {
-            hit = false;
-        }
         if hit {
             regs.push(saves[s].0);
+            // A collecting stub's save slot that is not a root of its safepoint (`StackSlot off`)
+            // is not relocated: its register comes back unchanged (kept, not a root).
+            rooted.push(sp == NONE || slot_rooted(mf, sp, saves[s].1));
         } else {
             ok = false;
         }
         s += 1;
     }
     if ok {
-        Some(Stub { sp, collects, regs, back, alloc_words: if gc_alloc { words } else { None } })
+        Some(Stub { sp, collects, regs, rooted, back, alloc_words: if gc_alloc { words } else { None } })
     } else {
         None
     }
@@ -1562,7 +1564,9 @@ fn jcc(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64, 
             let mut rs: Vec<Loc> = Vec::new();
             let mut i = 0;
             while i < stub.regs.len() {
-                rs.push(Loc::Reg(stub.regs[i]));
+                if stub.rooted[i] {
+                    rs.push(Loc::Reg(stub.regs[i]));
+                }
                 i += 1;
             }
             let more = gc_roots(p, mf, ar, stub.sp, s);
@@ -1590,7 +1594,16 @@ fn jcc(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64, 
         let keep: Vec<u32> = if stub.sp == NONE { arg_regs(p) } else { stub.regs.clone() };
         push_rt_clobbers(p, first, prev, &keep)?;
         let room = heap_room(p, mf, pos, &stub);
-        let g = push_step(p, StepKind::Gc { sp: stub.sp, roots, kept: Vec::new(), room }, Vec::new())?;
+        // Saved registers whose slot is not a root come back unchanged: kept, not roots.
+        let mut kept: Vec<Loc> = Vec::new();
+        let mut q = 0;
+        while q < stub.regs.len() {
+            if !stub.rooted[q] {
+                kept.push(Loc::Reg(stub.regs[q]));
+            }
+            q += 1;
+        }
+        let g = push_step(p, StepKind::Gc { sp: stub.sp, roots, kept, room }, Vec::new())?;
         link(p, first, *prev, g);
         *prev = g;
         if cut_label(p, stub.back) && stub.back != 0 {
@@ -1880,8 +1893,8 @@ mod tests {
         assert!(!check_segment(&ar, &out.segs[0]));
     }
 
-    /// A collecting stub whose save slot is not a stack-slot root of its safepoint is not the
-    /// stub pattern (the runtime would not relocate the saved pointer).
+    /// A collecting stub's save slot that is not a stack-slot root of its safepoint is not
+    /// relocated: its register is a kept location of the `Gc` step, not a root (G7).
     #[test]
     fn stub_save_slot_must_be_a_root() {
         let stub = alloc::vec![
@@ -1894,10 +1907,21 @@ mod tests {
         let rooted = MachSafepoint { line: 0, roots: alloc::vec![crate::abi::StackMapRoot { loc_kind: GcLocKind::StackSlot, root_kind: crate::abi::GcRootKind::TaggedTerm, reg_or_slot: 0 }] };
         let out = run(&stub_fn(stub.clone(), rooted)).unwrap();
         assert!(!kinds(&out.segs[0]).contains(&4));
-        // Not rooted: no one-step `Gc` stub; the stub is walked as an explicit branch instead.
+        let gc = out.segs[0].steps.iter().find(|s| matches!(s.kind, StepKind::Gc { .. })).unwrap();
+        if let StepKind::Gc { roots, kept, .. } = &gc.kind {
+            assert!(roots.contains(&Loc::Reg(0)));
+            assert!(kept.is_empty());
+        }
+        // Not rooted: still the stub, but the saved register is kept (comes back unchanged), not
+        // a root the collector rewrites.
         let bare = MachSafepoint { line: 0, roots: Vec::new() };
         let out2 = run(&stub_fn(stub, bare)).unwrap();
-        assert!(kinds(&out2.segs[0]).contains(&4));
+        assert!(!kinds(&out2.segs[0]).contains(&4));
+        let gc2 = out2.segs[0].steps.iter().find(|s| matches!(s.kind, StepKind::Gc { .. })).unwrap();
+        if let StepKind::Gc { roots, kept, .. } = &gc2.kind {
+            assert!(!roots.contains(&Loc::Reg(0)));
+            assert_eq!(kept, &alloc::vec![Loc::Reg(0)]);
+        }
     }
 
     #[test]
