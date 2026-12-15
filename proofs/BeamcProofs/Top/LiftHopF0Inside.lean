@@ -23,7 +23,7 @@ bytecode index is one source PC on. -/
 theorem inBlockF0 : LiftF0Sites.InBlockF0 := by
   intro World runtime core _ real lifted folded s t ins first setting allowed site code _
   have member := placement_module_mem setting site
-  have codeF0 : ∀ ins ∈ site.lifted.input.m.code.val, LiftF0Rows.F0Instr ins := allowed _ member
+  have codeF0 : ∀ ins ∈ site.lifted.input.m.code.val, LiftAdmit.Admitted ins := allowed _ member
   obtain ⟨i, modAt, ctxRun⟩ := site.contextOrigin _ setting.prog
   have offsets := moduleContext_offsets ctxRun
   have inside : site.bytecode.val < site.lifted.input.m.code.val.length :=
