@@ -2274,13 +2274,15 @@ mod path_check {
         }
     }
 
-    /// A tgt barrier recorded by the walk: (step, op, imm, args, shared results).
+    /// A tgt barrier recorded by the walk: (step, op, imm, args, shared results), and the epoch
+    /// it ran in (its argument words are words of that epoch's memory).
     struct Bar {
         step: u32,
         op: u32,
         imm: Vec<u64>,
         args: Vec<u32>,
         results: Vec<u32>,
+        epoch: u32,
     }
 
     /// Per path: the src environment (value → node), which values the start contract makes
@@ -3072,11 +3074,12 @@ mod path_check {
                     }
                     r += 1;
                 }
+                let epoch = st.epoch;
                 if finish_barrier(ar, seg, st, step, &res, cur) {
                     if barrier_collects(op) {
                         filter_lits(ar, &mut ps.lits, st.epoch);
                     }
-                    ps.bars.push(Bar { step, op, imm, args, results: res });
+                    ps.bars.push(Bar { step, op, imm, args, results: res, epoch });
                     (VALID, None)
                 } else {
                     (CC_SYNC, None)
@@ -4274,24 +4277,27 @@ mod path_check {
         Some(res)
     }
 
-    /// Each operand of the src barrier row expands to the paired tgt barrier's argument word.
+    /// Each operand of the src barrier row expands to the paired tgt barrier's argument word, in
+    /// the epoch the tgt barrier ran in (BARRIER-ARGS-AT-EPOCH: the walk ends in a later epoch
+    /// when a barrier or collection follows this one).
     fn bar_args_ok(ar: &mut Arena, f: &SsaFunction, ps: &P, vs: &[ValId], work: &mut u64) -> bool {
+        let epoch = ps.bars[ps.next_bar].epoch;
         let mut ok = true;
         let mut i = 0;
         while i < vs.len() && ok {
-            let w = arg_word(ar, f, ps, vs[i].0, work);
+            let w = arg_word(ar, f, ps, vs[i].0, epoch, work);
             ok = w != NONE && w == ps.bars[ps.next_bar].args[i];
             i += 1;
         }
         ok
     }
 
-    fn arg_word(ar: &mut Arena, f: &SsaFunction, ps: &P, u: u32, work: &mut u64) -> u32 {
+    fn arg_word(ar: &mut Arena, f: &SsaFunction, ps: &P, u: u32, epoch: u32, work: &mut u64) -> u32 {
         let v = src_val(ar, f, ps, u);
         if v == NONE {
             NONE
         } else {
-            vword(ar, ps, v, work)
+            vword_at(ar, ps, v, epoch, work)
         }
     }
 
@@ -4458,11 +4464,19 @@ mod path_check {
     /// The word of value node `v` on this path: `wexpand`, or for a fresh tuple / cons the
     /// boxed / list pointer of its allocation (`alloc_word`, `W_ALLOC`).
     fn vword(ar: &mut Arena, ps: &P, v: u32, work: &mut u64) -> u32 {
-        let w = wexpand(ar, &ps.lits, v, ps.epoch, work);
+        vword_at(ar, ps, v, ps.epoch, work)
+    }
+
+    /// `vword` in epoch `epoch` of this path: `wexpand` at that epoch; `W_ALLOC` only in the
+    /// path's last epoch (it reads that epoch's writes, `ps.mem`).
+    fn vword_at(ar: &mut Arena, ps: &P, v: u32, epoch: u32, work: &mut u64) -> u32 {
+        let w = wexpand(ar, &ps.lits, v, epoch, work);
         if w != NONE {
             w
-        } else {
+        } else if epoch == ps.epoch {
             alloc_word(ar, ps, v, 0, work)
+        } else {
+            NONE
         }
     }
 
