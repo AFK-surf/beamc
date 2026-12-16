@@ -32,6 +32,8 @@ open scoped BeamcProofs.Sim.BeamToSsa.LiftSelectEdges
 
 variable {World : Type}
 
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+
 /-! ### Lifter side -/
 
 /-- `fail_edge` on the label `0` is the handler edge. -/
@@ -62,7 +64,7 @@ theorem dispatch_rows_le {core : ssa.SsaProgram} [ProgOf core] {s t : Frame} (si
 is compacted (`set_instr_edge`) into the installed row and fetched `i` past the placement. -/
 theorem FramePlacement.installed_at {core : ssa.SsaProgram} [ProgOf core] {s t : Spec.FullMachine.Frame}
     (site : FramePlacement core s t) {program : LiftSsaExt.Program} {external : Spec.FullMachine.Exports}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program core external funIndex = some program)
     (located : CoreToFullSsa.ModuleFunctionAt core site.fn site.base)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {instruction : ssa.SsaInstr} {i : Nat}
@@ -71,7 +73,7 @@ theorem FramePlacement.installed_at {core : ssa.SsaProgram} [ProgOf core] {s t :
       ssa.verify.set_instr_edge instruction ids.deref = ok updated ∧
       site.row.instrs.val[site.offset + i]? = some updated ∧
       program.lowerInstr (.ofProgram core) site.fn site.base site.entry.params.val updated
-        (CoreToFullSsa.programLink core) = some body ∧
+        (CoreToFullSsa.programLink core funIndex) = some body ∧
       program.fetch { t.point with pc := t.point.pc + i } = some body := by
   obtain ⟨visited, ids, _, width, _, _, reachable, _, retained⟩ :=
     LiftLayout.compacted_retained_block fits site.lifted.compaction
@@ -303,7 +305,7 @@ theorem bif_caught_site
   have litsF : ready.new_lits.val <+: site.lifted.emitted.new_lits.val := litsRA.trans litsKept
   -- the operand prefix
   dsimp only at readRun
-  obtain ⟨readyT, events, setup, doneT, targetRead, _⟩ :=
+  obtain ⟨readyT, setup, doneT, targetRead, _⟩ :=
     LiftReadPrefix.read_list_loop_prefix (runtime := runtime) site projected unique fits operandArgs sources width inRange linked
       rowAtF laterF typesF litsF _ site.state site.prefixRow t
       (alloc.vec.Vec.with_capacity ssa.ValId (Slice.len operandArgs)) 0#usize rfl (by simp)

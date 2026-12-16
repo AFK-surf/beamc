@@ -145,11 +145,11 @@ private theorem getElem?_of_getD {xs : List String} {n : Nat} {s : String}
 /-- One F0 builtin `erlang:s/n` (`s` not `apply`, resolving BIF first as `ua`) is `.builtin` in
 the lowered program's full-form translation: the program does not export it (`noShadow`) and the
 runtime's BIF table registers it (`table`). -/
-private theorem builtin_of_resolves {mode : Std.U64} {raw : List (Slice Std.U8)} {target : Target}
+private theorem builtin_of_resolves {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {mode : Std.U64} {raw : List (Slice Std.U8)} {target : Target}
     {witness : witness.ProgramWitness} {extra : Slice ssa.FuncId} {st : Stages}
     (compiled : CompileSpec mode raw target witness extra st) (cert : certified mode = true)
     {link : Frontend.Linkage} {code : FullSsa.Program}
-    (built : BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt (lowOf st) (linkExternal link) =
+    (built : BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt (lowOf st) (linkExternal link) funIndex =
       some code)
     (table : OtpBifTableN link (alloc.vec.Vec.deref (lowOf st).atom_table).val)
     {m f n : Nat} {s : String} {ds : Str} {ua : U32}
@@ -198,12 +198,12 @@ theorem admitted_resolves : ∀ t ∈ f0Builtins, t.1 = "erlang" ∧ t.2.1 ≠ "
 full-form translation linked against the runtime (`linkExternal`). `atomsEq` is P2's
 `atomsEq_of_compileSpec` (the selected program's atom table is the optimized program's);
 `table` is the TCB row `R-RT-BIFTABLE` (`OtpBifTableN`, Nat indices). -/
-theorem hexp_of_compileSpec {mode : Std.U64} {raw : List (Slice Std.U8)} {target : Target}
+theorem hexp_of_compileSpec {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {mode : Std.U64} {raw : List (Slice Std.U8)} {target : Target}
     {witness : witness.ProgramWitness} {extra : Slice ssa.FuncId} {st : Stages}
     (compiled : CompileSpec mode raw target witness extra st) (cert : certified mode = true)
     (atomsEq : st.mach.atom_table.val = st.optimized.atom_table.val)
     {link : Frontend.Linkage} {code : FullSsa.Program}
-    (built : BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt (lowOf st) (linkExternal link) =
+    (built : BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt (lowOf st) (linkExternal link) funIndex =
       some code)
     (table : OtpBifTableN link (alloc.vec.Vec.deref (lowOf st).atom_table).val)
     {i : MachEvInst} (inst : InstVals target st i) :

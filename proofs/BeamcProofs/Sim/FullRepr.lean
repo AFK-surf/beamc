@@ -104,6 +104,14 @@ def isCell : FullVal → Bool
   | .tuple _ => true
   | _ => false
 
+/-- Byte offsets of `beamrt::program::FunEntry` (`#[repr(C)]`, `size_of == 40`; asserted at
+`crates/beamrt/src/program.rs:209-217`, the arity one also as
+`abi_names::term_layout::FUN_ENTRY_ARITY_OFFSET`): the module atom term, the `arity` / `num_free`
+word, the `index` / `uniq` word. -/
+def funEntryModuleOffset : Nat := 8
+def funEntryArityOffset : Nat := 24
+def funEntryIndexOffset : Nat := 32
+
 mutual
 /-- `FullRepr h w v`: word `w` represents the term `v` in heap view `h`. -/
 inductive FullRepr (h : HeapView) : BitVec 64 → FullVal → Prop where
@@ -141,6 +149,29 @@ inductive FullRepr (h : HeapView) : BitVec 64 → FullVal → Prop where
       p % 8 = 0 → p < 2 ^ 64 → es.length < 2 ^ 58 →
       h.stable p = some (makeHeader hdrTuple es.length) → FullReprElems h (p + 8) es →
       FullRepr h (BitVec.ofNat 64 (p + 2)) (.tuple es)
+  /-- A local closure at `p + 2` (`TAG_PRIMARY_BOXED`, `term.rs` `HDR_FUN`): the header with arity
+  `1 + captures`, the `FunEntry` pointer `fe` (`heap.rs` `make_fun_from_x`, the inline path of
+  `asm_ctx.rs`), then one word per captured value, each representing any value. The identity is
+  read from the descriptor's words (`#[repr(C)] FunEntry`, offsets asserted at `program.rs:209-217`,
+  `funEntry*Offset`): the module atom term at `+8`, `arity` / `num_free` (little-endian `u32`s) at
+  `+24`, `index` in the low half at `+32`. Descriptors are leaked static memory, never moved, so
+  their words are stable words of the view. `num_free` agrees with the header's word count. The
+  code word at `+0` is not `0`: a descriptor of this build's own lambda (`intern_fun_entry` from
+  `program::local_fun`), never a remote descriptor the ETF decoder interns
+  (`program::resolve_fun_entry`, `code = 0`), whose `(module, index)` may name a real lambda with
+  another `uniq`; such a closure has no representation here (Fable review of #1631). -/
+  | closure {p fe m index arity : Nat} {hi : Nat} {code : UInt64} {caps : List FullVal} :
+      p % 8 = 0 → p < 2 ^ 64 → caps.length + 1 < 2 ^ 32 →
+      h.stable p = some (makeHeader hdrFun (caps.length + 1)) →
+      fe < 2 ^ 64 → h.stable (p + 8) = some (UInt64.ofNat fe) → m < 2 ^ 57 →
+      h.stable (fe + funEntryModuleOffset) = some (encodeAtom m) →
+      arity < 2 ^ 32 → h.stable (fe + funEntryArityOffset) =
+        some (UInt64.ofNat (arity + caps.length * 2 ^ 32)) →
+      index < 2 ^ 32 → hi < 2 ^ 32 →
+      h.stable (fe + funEntryIndexOffset) = some (UInt64.ofNat (index + hi * 2 ^ 32)) →
+      h.stable fe = some code → code ≠ 0 →
+      FullReprElems h (p + 16) caps →
+      FullRepr h (BitVec.ofNat 64 (p + 2)) (.fn (.local m index arity) caps)
 
 /-- `es` stored in consecutive words of `h.stable` from address `a` (the shape of `RefinesElems`). -/
 inductive FullReprElems (h : HeapView) : Nat → List FullVal → Prop where
@@ -217,6 +248,9 @@ theorem FullRepr.mono {h h' : HeapView} (le : h.Le h') :
   | _, _, .cons al lt hh ht rh rt =>
     .cons al lt (le.1 _ _ hh) (le.1 _ _ ht) (FullRepr.mono le rh) (FullRepr.mono le rt)
   | _, _, .tuple al lt ln hd es => .tuple al lt ln (le.1 _ _ hd) (FullReprElems.mono le es)
+  | _, _, .closure al lt ln hd fl hf ml hm ar ha ix hh hx hc hc0 cs =>
+    .closure al lt ln (le.1 _ _ hd) fl (le.1 _ _ hf) ml (le.1 _ _ hm) ar (le.1 _ _ ha) ix hh
+      (le.1 _ _ hx) (le.1 _ _ hc) hc0 (FullReprElems.mono le cs)
 
 theorem FullReprElems.mono {h h' : HeapView} (le : h.Le h') :
     ∀ {a : Nat} {es : List FullVal}, FullReprElems h a es → FullReprElems h' a es

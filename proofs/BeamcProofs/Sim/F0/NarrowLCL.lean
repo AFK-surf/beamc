@@ -21,7 +21,7 @@ variable {W : Type}
 
 /-- **`machSim_narrow_live_lc` with the landing value**: every related state also satisfies
 `LandingVal` (`flight_landing` on its flight). -/
-theorem machSim_narrow_live_lcl {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
+theorem machSim_narrow_live_lcl {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
     {p : ssa.SsaProgram} {code : FullSsa.Program} {thunkOf : Nat → Option ThunkKind}
     {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {runtime : Runtime W}
@@ -29,7 +29,7 @@ theorem machSim_narrow_live_lcl {arch : Arch} {abi : Abi} {prog : Prog} {cert : 
     (xretNotEntry : prog.funcAt prog.xret = none)
     (chk : Checked W arch abi prog cert p code thunkOf unpack exportOf)
     (xretNe : prog.xret ≠ 0)
-    (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e = some code)
+    (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e funIndex = some code)
     (traces : TraceReprTotal abi)
     {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}

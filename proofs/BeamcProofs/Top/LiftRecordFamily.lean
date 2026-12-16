@@ -50,6 +50,8 @@ open private singletonArgument_values from BeamcProofs.Sim.BeamToSsa.LiftGuard
 
 variable {World : Type}
 
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+
 private theorem valId_lt (id : ssa.ValId) : id.val < 2 ^ 32 := by scalar_tac
 
 /-- A source step that moves on did not hit a `malformed` primitive (any failure label). -/
@@ -94,7 +96,7 @@ theorem handler_prim_site
     {sop : Prim}
     (lowerOf : ∀ (dsts : alloc.vec.Vec ssa.ValId) (fail : Option ssa.BlockId) (rowBody : LiftSsaExt.Block),
       program.lowerInstr (.ofProgram core) site.fn site.base site.entry.params.val
-        (.Prim dsts op args fail) (CoreToFullSsa.programLink core) = some rowBody →
+        (.Prim dsts op args fail) (CoreToFullSsa.programLink core real.funTable) = some rowBody →
       (fail = none → LiftSsaExt.PrimitiveBlock (.reference sop)
         (args.val.map (CoreToFullSsa.operand site.entry.params.val))
         (dsts.val.map (CoreToFullSsa.slot site.entry.params.val)) none rowBody) ∧
@@ -415,7 +417,7 @@ theorem label_prim_site (argsRead : EdgeArgsRead)
       site.fn.blocks.val[new.val]? = some row → row.params.val = [] →
       LiftSsaExt.exceptionTarget site.fn site.base new = none →
       program.lowerInstr (.ofProgram core) site.fn site.base site.entry.params.val
-        (.Prim dsts op args (some new)) (CoreToFullSsa.programLink core) = some rowBody →
+        (.Prim dsts op args (some new)) (CoreToFullSsa.programLink core real.funTable) = some rowBody →
       rowBody = .reference (.prim ⟨sop, args.val.map (CoreToFullSsa.operand site.entry.params.val),
           dsts.val.map (CoreToFullSsa.slot site.entry.params.val),
           some (CoreToFullSsa.blockPc site.fn site.base new.val)⟩))
@@ -724,7 +726,7 @@ theorem lower_get_record_field_of {program : LiftSsaExt.Program} {core : ssa.Ssa
     {base : Nat} {entry : List ssa.ValId} {argsV : alloc.vec.Vec ssa.ValId} {ref : ssa.RecordRef} {field : U32} :
     ∀ (dsts : alloc.vec.Vec ssa.ValId) (fail : Option ssa.BlockId) (rowBody : LiftSsaExt.Block),
       program.lowerInstr (.ofProgram core) f base entry (.Prim dsts (.GetRecordField ref field) argsV fail)
-        (CoreToFullSsa.programLink core) = some rowBody →
+        (CoreToFullSsa.programLink core funIndex) = some rowBody →
       (fail = none → LiftSsaExt.PrimitiveBlock (.reference (.getRecordField (CoreToFullSsa.recordRef ref) field.val))
         (argsV.val.map (CoreToFullSsa.operand entry)) (dsts.val.map (CoreToFullSsa.slot entry)) none rowBody) ∧
       (∀ edge handler, fail = some edge → LiftSsaExt.exceptionTarget f base edge = some handler →
@@ -850,7 +852,8 @@ theorem record_field_raise_site
     (fun p q => record_field_reprocess runtime _ _ [x] _ p q)
     (record_field_shape runtime _ _ [x] _ _)
     (fun readRow rowAt later typesP litsP => by
-      obtain ⟨ready, events, run, done, operandRead⟩ := LiftReadPrefix.read_prefix site projected unique fits
+      let events : Trace := []
+      obtain ⟨ready, run, done, operandRead⟩ := LiftReadPrefix.read_prefix site projected unique fits
         readRun decoded value inRange linked litsP rowAt later typesP
       refine ⟨ready, events, run, done, ?_⟩
       rw [argsVal]
@@ -893,7 +896,7 @@ theorem lower_get_record_field_label {program : LiftSsaExt.Program} {core : ssa.
     ∀ (dsts : alloc.vec.Vec ssa.ValId) (new : U32) (row : ssa.SsaBlock) (rowBody : LiftSsaExt.Block),
       f.blocks.val[new.val]? = some row → row.params.val = [] → LiftSsaExt.exceptionTarget f base new = none →
       program.lowerInstr (.ofProgram core) f base entry (.Prim dsts (.GetRecordField ref field) argsV (some new))
-        (CoreToFullSsa.programLink core) = some rowBody →
+        (CoreToFullSsa.programLink core funIndex) = some rowBody →
       rowBody = .reference (.prim ⟨.getRecordField (CoreToFullSsa.recordRef ref) field.val,
         argsV.val.map (CoreToFullSsa.operand entry), dsts.val.map (CoreToFullSsa.slot entry),
         some (CoreToFullSsa.blockPc f base new.val)⟩) := by
@@ -986,7 +989,8 @@ theorem record_field_jump_site (argsRead : EdgeArgsRead)
         intro id ty found'
         obtain ⟨more, whole⟩ := typesP
         rw [← whole, List.getElem?_append_left (List.getElem?_eq_some_iff.mp found').1]; exact found'
-      obtain ⟨ready, events, run, done, operandRead, grows⟩ := LiftReadPrefix.read_step (runtime := runtime) site
+      let events : Trace := []
+      obtain ⟨ready, run, done, operandRead, grows⟩ := LiftReadPrefix.read_step (runtime := runtime) site
         projected unique fits (LiftReadPrefix.ReadDone.start site) readRun decoded value inRange linked litsP rowAt
         later typesKept1 site.lifted.fits.2 (site.lifted.values_fit typesP |> fun h => by
           have := readMono.types.length_le; omega)
@@ -1033,7 +1037,7 @@ theorem fail_prim_site (argsRead : EdgeArgsRead)
     {sop : Prim}
     (lowerOf : ∀ (dsts : alloc.vec.Vec ssa.ValId) (fail : Option ssa.BlockId) (rowBody : LiftSsaExt.Block),
       program.lowerInstr (.ofProgram core) site.fn site.base site.entry.params.val
-        (.Prim dsts op args fail) (CoreToFullSsa.programLink core) = some rowBody →
+        (.Prim dsts op args fail) (CoreToFullSsa.programLink core real.funTable) = some rowBody →
       (fail = none → LiftSsaExt.PrimitiveBlock (.reference sop)
         (args.val.map (CoreToFullSsa.operand site.entry.params.val))
         (dsts.val.map (CoreToFullSsa.slot site.entry.params.val)) none rowBody) ∧
@@ -1045,7 +1049,7 @@ theorem fail_prim_site (argsRead : EdgeArgsRead)
       site.fn.blocks.val[new.val]? = some row → row.params.val = [] →
       LiftSsaExt.exceptionTarget site.fn site.base new = none →
       program.lowerInstr (.ofProgram core) site.fn site.base site.entry.params.val
-        (.Prim dsts op args (some new)) (CoreToFullSsa.programLink core) = some rowBody →
+        (.Prim dsts op args (some new)) (CoreToFullSsa.programLink core real.funTable) = some rowBody →
       rowBody = .reference (.prim ⟨sop, args.val.map (CoreToFullSsa.operand site.entry.params.val),
           dsts.val.map (CoreToFullSsa.slot site.entry.params.val),
           some (CoreToFullSsa.blockPc site.fn site.base new.val)⟩))
@@ -1164,7 +1168,7 @@ theorem lower_put_record_of {program : LiftSsaExt.Program} {core : ssa.SsaProgra
     (ext : CoreToFullSsa.putRecordExt (.ofProgram core) ref create (keys.val.map (·.val)) = some sop) :
     ∀ (dsts : alloc.vec.Vec ssa.ValId) (fail : Option ssa.BlockId) (rowBody : LiftSsaExt.Block),
       program.lowerInstr (.ofProgram core) f base entry (.Prim dsts (.PutRecord ref create keys) argsV fail)
-        (CoreToFullSsa.programLink core) = some rowBody →
+        (CoreToFullSsa.programLink core funIndex) = some rowBody →
       (fail = none → LiftSsaExt.PrimitiveBlock (.reference sop)
         (argsV.val.map (CoreToFullSsa.operand entry)) (dsts.val.map (CoreToFullSsa.slot entry)) none rowBody) ∧
       (∀ edge handler, fail = some edge → LiftSsaExt.exceptionTarget f base edge = some handler →
@@ -1202,7 +1206,7 @@ theorem lower_put_record_label {program : LiftSsaExt.Program} {core : ssa.SsaPro
     ∀ (dsts : alloc.vec.Vec ssa.ValId) (new : U32) (row : ssa.SsaBlock) (rowBody : LiftSsaExt.Block),
       f.blocks.val[new.val]? = some row → row.params.val = [] → LiftSsaExt.exceptionTarget f base new = none →
       program.lowerInstr (.ofProgram core) f base entry (.Prim dsts (.PutRecord ref create keys) argsV (some new))
-        (CoreToFullSsa.programLink core) = some rowBody →
+        (CoreToFullSsa.programLink core funIndex) = some rowBody →
       rowBody = .reference (.prim ⟨sop, argsV.val.map (CoreToFullSsa.operand entry),
         dsts.val.map (CoreToFullSsa.slot entry), some (CoreToFullSsa.blockPc f base new.val)⟩) := by
   intro dsts new row rowBody found empty plain lowered
@@ -1554,7 +1558,8 @@ theorem put_record_update_site (argsRead : EdgeArgsRead)
         intro id ty found'
         obtain ⟨more, whole⟩ := monoF.types.trans typesP
         rw [← whole, List.getElem?_append_left (List.getElem?_eq_some_iff.mp found').1]; exact found'
-      obtain ⟨u1, events1, run1, done1, read1, grows1⟩ := LiftReadPrefix.read_step (runtime := runtime) site
+      let events1 : Trace := []
+      obtain ⟨u1, run1, done1, read1, grows1⟩ := LiftReadPrefix.read_step (runtime := runtime) site
         projected unique fits (LiftReadPrefix.ReadDone.start site) readRun recordSrc recordValue containerRange
         linked (monoF.lits.trans litsP) row1At (row1Grows.trans later) typesKept1 site.lifted.fits.2
         (site.lifted.values_fit ((monoR.types.trans monoF.types).trans typesP) |> fun h => by
@@ -2102,7 +2107,8 @@ theorem get_record_elements_site (argsRead : EdgeArgsRead)
   have preStack : keysState.hstack = site.state.hstack := by rw [keysShape]; exact readMono.fields.2.2.2.2.1
   -- the record read
   have recTypes : recState.val_types.val <+: site.fn.val_types.val := keysGrown.trans typesPrefixF
-  obtain ⟨ready, events, runAll, done0, recRead0, grows0⟩ := LiftReadPrefix.read_step (runtime := runtime) site
+  let events : Trace := []
+  obtain ⟨ready, runAll, done0, recRead0, grows0⟩ := LiftReadPrefix.read_step (runtime := runtime) site
     setting.links unique fits (LiftReadPrefix.ReadDone.start site) recRead recDecoded recValue recRange linked
     (by rw [show recState.new_lits = keysState.new_lits by rw [keysShape]]; exact litsKeptF) recRowAt
     laterF (LiftMixed.types_kept_of_prefix recTypes) site.lifted.fits.2
@@ -2329,7 +2335,8 @@ theorem subject_guard_site {runtime : Runtime World} {source : LiftGuard.SourceP
     rw [appended]; exact List.prefix_append _ _
   have afterBelow : after.val_types.val.length < 2 ^ 32 := valuesFit
   -- the subject read
-  obtain ⟨ready, events, readPrefix, done, subjectRead, grows⟩ :=
+  let events : Trace := []
+  obtain ⟨ready, readPrefix, done, subjectRead, grows⟩ :=
     LiftReadPrefix.read_step site projected unique fits (LiftReadPrefix.ReadDone.start site) readRun decoded
       read range linked readLits readRowAt readLater
       (LiftMixed.types_kept_of_prefix (readTypes.trans typesKept)) site.lifted.fits.2

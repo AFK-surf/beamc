@@ -13,6 +13,9 @@ C11 the oracle rows do not suspend).
 Every failure names the clause and shows the pre / post words.
 """
 import collections, json, os, struct, sys
+# C15's events carry bignums up to the 65535-limb limit (~1.26M decimal digits)
+if hasattr(sys, "set_int_max_str_digits"):
+    sys.set_int_max_str_digits(0)
 
 REGNO = {0: "rax", 1: "rcx", 2: "rdx", 3: "rbx", 4: "rsp", 5: "rbp", 6: "rsi", 7: "rdi",
          8: "r8", 9: "r9", 10: "r10", 11: "r11", 12: "r12", 13: "r13", 14: "r14", 15: "r15"}
@@ -561,4 +564,5 @@ def main():
     # exit is the checker itself failing.
     sys.exit(3 if hard else 0)
 
-main()
+if __name__ == "__main__":
+    main()

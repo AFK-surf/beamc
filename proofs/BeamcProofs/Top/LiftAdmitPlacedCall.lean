@@ -1,3 +1,6 @@
+import BeamcProofs.Top.LiftHopF0PlacedOrLabel
+import BeamcProofs.Top.LiftClosureFaultStop
+import BeamcProofs.Top.TailSiteReturns
 import BeamcProofs.Top.FunTablesDecoded
 import BeamcProofs.Top.LiftAdmitPlaced
 import BeamcProofs.Top.LiftLocalClosureEntry
@@ -55,3 +58,348 @@ theorem closure_enter (pi : LiftF0Sites.PlacedInputs) {World : Type} {runtime : 
       (localEntry_of_tables pi.closureTables setting allowed tailBif) sourceResolves targetResolves⟩
 
 end BeamcProofs.Top.LiftHopGeneric
+
+/-! ## The continuing half of the closure calls -/
+
+namespace BeamcProofs.Top.LiftF0Sites
+
+open Aeneas Aeneas.Std beamc_core BeamcCore.Opt Result Spec FullMachine
+open BeamcProofs.Opt.Extracted
+open BeamcProofs.Sim.BeamToSsa
+open BeamcProofs.Sim.BeamToSsa.LiftMixed
+open BeamcProofs.Top.LiftHopGeneric
+open BeamcCore.Lift.ssa.lift (FnLift)
+
+variable {World : Type}
+
+/-- A closure call that continues read its closure and arguments and its dispatch continues. -/
+theorem callFun_reads {runtime : Runtime World} {source : LiftGuard.SourceProgram} {s s' : State World}
+    {events : Trace} {fnSrc : FullBeam.Src} {args : List FullBeam.Src} {mode : CallMode}
+    (exec : LiftGuard.sourceStep runtime source s = FullBeam.exec runtime source.tables s (.callFun fnSrc args mode))
+    (moves : LiftGuard.sourceStep runtime source s = .next events s') :
+    ∃ fn values, fnSrc.read s.frame.regs = some fn ∧ args.mapM (FullBeam.Src.read s.frame.regs) = some values ∧
+      (LiftIndirect.Callee.closure fn).call runtime source.tables.exports source.tables.funs s values mode =
+        .next events s' := by
+  rw [exec] at moves
+  simp only [FullBeam.exec] at moves
+  cases hf : fnSrc.read s.frame.regs with
+  | none => simp [hf] at moves
+  | some fn =>
+    cases hv : args.mapM (FullBeam.Src.read s.frame.regs) with
+    | none => simp [hf, hv] at moves
+    | some values =>
+      simp only [hf, hv] at moves
+      exact ⟨fn, values, rfl, rfl, by simpa [LiftIndirect.Callee.call] using moves⟩
+
+/-- **A closure dispatch that continues, on a state without handlers**, enters code or calls a BIF
+of an exported closure that returns: a fault, a raising BIF and a stuck dispatch take no step. -/
+theorem closure_next_cases {runtime : Runtime World} {exports : Exports} {funs : FunEntries}
+    {s s' : State World} {events : Trace} {values : List FullVal} {fn : FullVal} {mode : CallMode}
+    (clear : s.frame.handlers = []) (stackClear : ∀ c ∈ s.stack, c.callHandler = none ∧ c.frame.handlers = [])
+    (step : (LiftIndirect.Callee.closure fn).call runtime exports funs s values mode = .next events s') :
+    (∃ entry passed, LiftIndirect.Resolution exports funs values (.closure fn) (.enter entry passed)) ∨
+    (∃ m f captures value world bifTrace, fn = .fn (.exported m f values.length) captures ∧
+      exports m f values.length = .builtin ∧
+      runtime.bifStep s.process.world s.currentModule m f values = (.returned value, world, bifTrace)) := by
+  rcases LiftClosureFaultStop.closure_call_cases runtime exports funs s values fn mode with
+    ⟨entry, passed, enters⟩ | ⟨exc, fault⟩ | ⟨m, f, target, exported⟩ | stuck
+  · exact .inl ⟨entry, passed, enters⟩
+  · exfalso
+    rw [fault.execute] at step
+    obtain ⟨_, step⟩ := prepend_next step
+    obtain ⟨_, step⟩ := prepend_next step
+    exact raise_exits (s := (s.charge runtime 1).2) clear stackClear step
+  · cases target with
+    | closure m f captures =>
+      rw [(LiftIndirect.ExportTarget.closure (values := values) m f captures).execute] at step
+      obtain ⟨_, step⟩ := prepend_next step
+      obtain ⟨_, step⟩ := prepend_next step
+      cases invoked : runtime.bifStep s.process.world s.currentModule m f values with
+      | mk outcome rest =>
+        obtain ⟨world, bifTrace⟩ := rest
+        cases outcome with
+        | returned value => exact .inr ⟨m, f, captures, value, world, bifTrace, rfl, exported, invoked⟩
+        | raised exc =>
+          exfalso
+          have callResult : runtime.callBif (s.charge runtime 1).2.process (s.charge runtime 1).2.currentModule
+              m f values = (.raised exc, { (s.charge runtime 1).2.process with world }, bifTrace) :=
+            Runtime.callBif_of_bifStep invoked
+          simp only [invokeExport, exported, callResult] at step
+          obtain ⟨_, step⟩ := prepend_next step
+          exact raise_exits (s := { (s.charge runtime 1).2 with process := { (s.charge runtime 1).2.process with world } })
+            clear stackClear step
+  · rw [stuck] at step
+    cases step
+
+/-- **Where a placed closure call goes, when the source continues** (`ClosureCallee`): the source's
+dispatch enters code (then so does the target's, as a callee entry: `closure_enter`) or calls a
+returning BIF of an exported closure (classified alike on both sides: `ClosureTablesF0`). -/
+theorem closure_callee (pi : PlacedInputs) {runtime : Runtime World} {core : ssa.SsaProgram}
+    [LiftMixed.ProgOf core] {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    (setting : Setting runtime core real lifted folded) (allowed : F0Only real) (tailBif : F0TailBif real)
+    {s t s' : State World} {events : Trace} {values : List FullVal} {fn : FullVal} {mode : CallMode}
+    (sameModule : s.currentModule = t.currentModule)
+    (clear : s.frame.handlers = []) (stackClear : ∀ c ∈ s.stack, c.callHandler = none ∧ c.frame.handlers = [])
+    (step : (LiftIndirect.Callee.closure fn).call runtime folded.tables.exports folded.tables.funs s values mode =
+      .next events s') :
+    LiftB0FunCalls.ClosureCallee runtime core folded lifted s t values fn := by
+  rcases closure_next_cases clear stackClear step with ⟨entry, passed, enters⟩ |
+    ⟨m, f, captures, value, world, bifTrace, isFn, builtin, invoked⟩
+  · obtain ⟨targetEntry, targetResolves, calleeEntry⟩ := closure_enter pi setting allowed tailBif enters
+    exact .enters enters targetResolves calleeEntry
+  · obtain ⟨_, _, classes, _, _⟩ := pi.closureTables runtime core real lifted folded setting allowed tailBif
+    have targetBuiltin : lifted.tables.exports m f values.length = .builtin := by
+      have same := classes m f values.length
+      simp only [LiftB0Resolve.classify, builtin] at same
+      cases e : lifted.tables.exports m f values.length <;> rw [e] at same <;> first | rfl | cases same
+    exact .builtin isFn builtin targetBuiltin sameModule invoked
+
+/-- The folded source instruction of a placed closure call (`callFun … (.keep 0)`): the tail closure
+exactly when the lifter took the call as a tail call. -/
+theorem closure_fold {runtime : Runtime World} {core : ssa.SsaProgram} [inst : LiftMixed.ProgOf core]
+    {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    (setting : Setting runtime core real lifted folded) (allowed : F0Only real)
+    {s t : Frame} (site : FramePlacement core s t)
+    (plain : s.handlers = []) (uncaught : s.caught = none)
+    {ins : beam.BeamInstr} (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
+    (op : ins.opcode.val = 75 ∨ ins.opcode.val = 178)
+    {tail : Usize} (tailRun : FnLift.tail_after site.state site.lifted.input site.bytecode site.block = ok tail)
+    (fnSrc : FullBeam.Src) (args : List FullBeam.Src) :
+    LiftIndirect.foldInstruction real.canonical real.tailSites s.point
+        (.reference (.callFun fnSrc args (.keep 0))) =
+      if 0 < tail.val then .tailClosure fnSrc args else .reference (.callFun fnSrc args (.keep 0)) := by
+  have op16 : ins.opcode = 75#u16 ∨ ins.opcode = 178#u16 := by
+    rcases op with op | op
+    · exact .inl (UScalar.eq_of_val_eq (by simpa using op))
+    · exact .inr (UScalar.eq_of_val_eq (by simpa using op))
+  have exact := real.tailExact inst (by simpa [RealLift.source] using setting.prog) s t site tail plain uncaught ⟨ins, found, op16⟩ tailRun
+  by_cases pos : 0 < tail.val
+  · have returns := tail_site_returns setting allowed site plain uncaught found op tailRun
+      (by simpa [UScalar.lt_equiv] using pos)
+    have forwards : LiftIndirect.forwardingReturn real.canonical { s.point with pc := s.point.pc + 1 } = true := by
+      simp [LiftIndirect.forwardingReturn, returns]
+    simp [LiftIndirect.foldInstruction, exact.mpr pos, forwards, pos]
+  · have notSel : real.tailSites s.point = false := by
+      cases h : real.tailSites s.point
+      · rfl
+      · exact absurd (exact.mp h) pos
+    simp [LiftIndirect.foldInstruction, notSel, pos]
+
+/-- A placed `call_fun` (75) has a tail decision (`tail_after` runs at the placement's state). -/
+theorem closure_tail_run {core : ssa.SsaProgram} [LiftMixed.ProgOf core] {s t : Frame}
+    (site : FramePlacement core s t) {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop)
+    (within : site.bytecode < stop) {ins : beam.BeamInstr}
+    (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins) (opcode : ins.opcode = 75#u16) :
+    ∃ tail, FnLift.tail_after site.state site.lifted.input site.bytecode site.block = ok tail := by
+  obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
+  have call := LiftB0FunCalls.fun_call_dispatch found (.inl opcode) dispatch
+  rw [opcode] at call
+  obtain ⟨arityArg, i, n32, closure, ready, vals, which, uvalRun, castEq, xArgs, tailCase⟩ :=
+    LiftB0Funs.fun_call_parts call
+  rcases which with ⟨_, _, _, rfl⟩ | ⟨bad, _⟩
+  · obtain ⟨tail, tailRun, _⟩ := tailCase
+    exact ⟨tail, tailRun⟩
+  · exact absurd bad (by decide)
+
+/-- A placed `call_fun2` (178) on an X register has a tail decision. -/
+theorem closure2_tail_run {core : ssa.SsaProgram} [LiftMixed.ProgOf core] {s t : Frame}
+    (site : FramePlacement core s t) {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop)
+    (within : site.bytecode < stop) {ins : beam.BeamInstr}
+    (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins) (opcode : ins.opcode = 178#u16)
+    {tag : beam.BeamArg} {n : U64} {r : U32} (args : ins.args.val = [tag, .Unsigned n, .XReg r]) :
+    ∃ tail, FnLift.tail_after site.state site.lifted.input site.bytecode site.block = ok tail := by
+  obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
+  have call := LiftB0FunCalls.fun_call_dispatch found (.inr opcode) dispatch
+  rw [opcode] at call
+  obtain ⟨arityArg, i, n32, closure, ready, vals, which, uvalRun, castEq, xArgs, tailCase⟩ :=
+    LiftB0Funs.fun_call_parts call
+  rcases which with ⟨bad, _⟩ | ⟨_, argAt, closureArg, closureAt, readRun⟩
+  · exact absurd bad (by decide)
+  have closureIs : Slice.index_usize (alloc.vec.Vec.deref ins.args) 2#usize = ok (.XReg r) := by
+    simp [Slice.index_usize, alloc.vec.Vec.deref, args]
+  obtain rfl := Result.ok_injective (closureAt.symm.trans closureIs)
+  obtain ⟨rfl, _⟩ := LiftB0Test.read_x readRun
+  obtain ⟨tail, tailRun, _⟩ := tailCase
+  exact ⟨tail, tailRun⟩
+
+/-- **`call_fun` (75), continuing half.** The source takes the folded instruction at the placement:
+the kept closure call (`closure_call_site`) or, when the lifter took it as a tail call, the tail
+closure (`closure_tail_site`); where the closure goes is `closure_callee`. -/
+theorem placedCont_callFun : PlacedCont LiftAdmit.specCallFun := by
+  intro pi World runtime core _inst real lifted folded entry setting allowed noApply tailBif noHandlers uncaught
+    empty safe s t reached agree site ins first rest instruction found op shape lowered image fetched events s' moves
+  simp only [LiftAdmit.specCallFun] at op shape
+  obtain ⟨n, argsEq, byte⟩ := shape
+  obtain ⟨is, ref, pieces⟩ := f0_lowered_reference (List.mem_map.mpr ⟨_, LiftAdmit.mem_callFun, op.symm⟩) lowered
+  have isEq := lowered_call_fun_exact op argsEq byte ref
+  subst isEq
+  simp only [List.map_cons, List.map_nil, List.cons.injEq] at pieces
+  obtain ⟨rfl, rfl⟩ := pieces
+  obtain ⟨clear, stackClear⟩ :=
+    f0Unhandled runtime core real lifted folded entry setting allowed noHandlers empty s reached
+  -- TODO(L1 shared lemmas, `call_fun_facts`): `xBank`, `valuesFit`.
+  have sUncaught : s.frame.caught = none := f0_uncaught setting allowed noHandlers uncaught empty reached
+  have opcode16 : ins.opcode = 75#u16 := UScalar.eq_of_val_eq (by simpa using op)
+  obtain ⟨stop, stopAt, within⟩ := pi.inputs.inside runtime core real lifted folded s t setting site ins found
+    (by rw [opcode16]; with_unfolding_all decide)
+  have sameModule : s.currentModule = t.currentModule :=
+    site.sourceMod.trans (site.functionMod.trans (congrArg Point.modAtom site.targetPc).symm)
+  have unique := pi.inputs.uniqueIds core real
+  have fitsRows := pi.inputs.fits runtime core real lifted folded s.frame t.frame setting site
+  have xOnly := LiftClosureFaultStop.placement_x_only setting allowed site
+  obtain ⟨xBank, fitsOf⟩ :=
+    LiftClosureFaultStop.call_fun_facts site fitsRows xOnly stopAt within found opcode16 argsEq byte
+  obtain ⟨tail, tailRun⟩ := closure_tail_run site stopAt within found opcode16
+  have imageEq : instruction = LiftIndirect.foldInstruction real.canonical real.tailSites s.frame.point
+      (.reference (.callFun (.reg n.val) ((List.range n.val).map FullBeam.Src.reg) (.keep 0))) := by
+    have i := image
+    simp only [SourceImage, LiftSourceNames.resolveRecords, LiftSourceNames.canonicalInstruction] at i
+    exact i
+  rw [closure_fold setting allowed site clear sUncaught found (.inl op) tailRun] at imageEq
+  by_cases pos : 0 < tail.val
+  · -- the tail closure
+    rw [if_pos pos] at imageEq
+    subst imageEq
+    have exec := LiftGuard.source_fetch_tail_closure runtime folded s fetched clear
+    obtain ⟨fn, values, fnRead, valuesRead, dispatch⟩ := callFun_reads exec moves
+    have callee := closure_callee pi setting allowed tailBif sameModule clear stackClear dispatch
+    exact LiftB0FunCalls.closure_tail_site site setting.links unique fitsRows stopAt within found opcode16 argsEq
+      byte xBank fetched
+      (fun tail' run' => by
+        obtain rfl := Result.ok_injective (tailRun.symm.trans run')
+        simpa [UScalar.lt_equiv] using pos)
+      clear (by simpa [FullBeam.Src.read] using fnRead) valuesRead callee
+  · -- the kept closure call
+    rw [if_neg pos] at imageEq
+    subst imageEq
+    have exec := LiftGuard.source_fetch_reference runtime folded s fetched
+    obtain ⟨fn, values, fnRead, valuesRead, dispatch⟩ := callFun_reads exec moves
+    have callee := closure_callee pi setting allowed tailBif sameModule clear stackClear dispatch
+    have offset := pi.inputs.inBlock runtime core real lifted folded s t ins _ setting allowed site found lowered
+    have nonTail : ∀ tail', FnLift.tail_after site.state site.lifted.input site.bytecode site.block = ok tail' →
+        ¬ 0#usize < tail' := fun tail' run' => by
+      obtain rfl := Result.ok_injective (tailRun.symm.trans run')
+      simpa [UScalar.lt_equiv] using pos
+    exact LiftB0FunCalls.closure_call_site site setting.links unique fitsRows (fitsOf nonTail) stopAt within found
+      opcode16 argsEq byte xBank fetched offset nonTail
+      clear sUncaught (by simpa [FullBeam.Src.read] using fnRead) valuesRead callee
+
+/-- A constant closure operand of `call_fun2` (an atom, `[]` or a small integer: `F0Src`) is not a
+closure. -/
+theorem src_const_not_fn {ctx : Frontend.Context} {f : beam.BeamArg} (f0 : LiftF0Rows.F0Src f)
+    (notReg : ∀ r, f ≠ .XReg r) {src : FullBeam.Src} (decoded : ctx.src f = some src)
+    {regs : RegFile} {v : FullVal} (read : src.read regs = some v) : ∀ target captures, v ≠ .fn target captures := by
+  intro target captures isFn
+  subst isFn
+  cases f <;> (try simp only [LiftF0Rows.F0Src] at f0)
+  all_goals first
+    | exact notReg _ rfl
+    | (simp only [Frontend.Context.src, Frontend.source, Frontend.register, Frontend.immediate] at decoded
+       simp at decoded
+       first
+         | (obtain ⟨_, _, rfl⟩ := decoded; simp [FullBeam.Src.read] at read)
+         | (subst decoded; simp [FullBeam.Src.read] at read)
+         | (rw [← decoded] at read; simp [FullBeam.Src.read] at read))
+
+/-- A closure dispatch on a value that is not a closure does not continue. -/
+theorem not_fn_no_next {runtime : Runtime World} {exports : Exports} {funs : FunEntries}
+    {s s' : State World} {events : Trace} {values : List FullVal} {fn : FullVal} {mode : CallMode}
+    (clear : s.frame.handlers = []) (stackClear : ∀ c ∈ s.stack, c.callHandler = none ∧ c.frame.handlers = [])
+    (notFn : ∀ target captures, fn ≠ .fn target captures)
+    (step : (LiftIndirect.Callee.closure fn).call runtime exports funs s values mode = .next events s') : False := by
+  rcases closure_next_cases clear stackClear step with ⟨entry, passed, enters⟩ |
+    ⟨m, f, captures, value, world, bifTrace, isFn, _, _⟩
+  · cases enters <;> exact notFn _ _ rfl
+  · exact notFn _ _ isFn
+
+/-- **`call_fun2` (178), continuing half.** As `call_fun`: the closure operand is an X register
+(a constant operand is not a closure, so the source does not continue). -/
+theorem placedCont_callFun2 : PlacedCont LiftAdmit.specCallFun2 := by
+  intro pi World runtime core _inst real lifted folded entry setting allowed noApply tailBif noHandlers uncaught
+    empty safe s t reached agree site ins first rest instruction found op shape lowered image fetched events s' moves
+  simp only [LiftAdmit.specCallFun2] at op shape
+  obtain ⟨tag, f, n, argsEq, byte, f0⟩ := shape
+  obtain ⟨is, ref, pieces⟩ := f0_lowered_reference (List.mem_map.mpr ⟨_, LiftAdmit.mem_callFun2, op.symm⟩) lowered
+  obtain ⟨fnSrc, decoded, isEq⟩ := lowered_call_fun2_exact op argsEq byte ref
+  subst isEq
+  simp only [List.map_cons, List.map_nil, List.cons.injEq] at pieces
+  obtain ⟨rfl, rfl⟩ := pieces
+  obtain ⟨clear, stackClear⟩ :=
+    f0Unhandled runtime core real lifted folded entry setting allowed noHandlers empty s reached
+  have sUncaught : s.frame.caught = none := f0_uncaught setting allowed noHandlers uncaught empty reached
+  have opcode16 : ins.opcode = 178#u16 := UScalar.eq_of_val_eq (by simpa using op)
+  obtain ⟨stop, stopAt, within⟩ := pi.inputs.inside runtime core real lifted folded s t setting site ins found
+    (by rw [opcode16]; with_unfolding_all decide)
+  have sameModule : s.currentModule = t.currentModule :=
+    site.sourceMod.trans (site.functionMod.trans (congrArg Point.modAtom site.targetPc).symm)
+  have unique := pi.inputs.uniqueIds core real
+  have fitsRows := pi.inputs.fits runtime core real lifted folded s.frame t.frame setting site
+  have imageEq : instruction = LiftIndirect.foldInstruction real.canonical real.tailSites s.frame.point
+      (.reference (.callFun fnSrc ((List.range n.val).map FullBeam.Src.reg) (.keep 0))) := by
+    have i := image
+    simp only [SourceImage, LiftSourceNames.resolveRecords, LiftSourceNames.canonicalInstruction] at i
+    exact i
+  -- the source's dispatch continues
+  have dispatchNext : ∃ fn values, fnSrc.read s.frame.regs = some fn ∧
+      ((List.range n.val).map FullBeam.Src.reg).mapM (FullBeam.Src.read s.frame.regs) = some values ∧
+      ∃ mode, (LiftIndirect.Callee.closure fn).call runtime folded.tables.exports folded.tables.funs s values mode =
+        .next events s' := by
+    by_cases sel : (real.tailSites s.frame.point && LiftIndirect.forwardingReturn real.canonical
+        { s.frame.point with pc := s.frame.point.pc + 1 }) = true
+    · simp only [LiftIndirect.foldInstruction, sel, if_true] at imageEq
+      subst imageEq
+      obtain ⟨fn, values, r, v, d⟩ :=
+        callFun_reads (LiftGuard.source_fetch_tail_closure runtime folded s fetched clear) moves
+      exact ⟨fn, values, r, v, _, d⟩
+    · simp only [LiftIndirect.foldInstruction, sel, if_false, Bool.false_eq_true] at imageEq
+      subst imageEq
+      obtain ⟨fn, values, r, v, d⟩ := callFun_reads (LiftGuard.source_fetch_reference runtime folded s fetched) moves
+      exact ⟨fn, values, r, v, _, d⟩
+  cases f with
+  | XReg r =>
+    have srcEq : fnSrc = .reg r.val := by
+      simp only [Frontend.Context.src, Frontend.source, Frontend.register] at decoded
+      split at decoded
+      · simp only [Option.map_some] at decoded
+        exact (Option.some.inj (show some (FullBeam.Src.reg r.val) = some fnSrc from decoded)).symm
+      · simp [Frontend.immediate] at decoded
+    subst srcEq
+    obtain ⟨tail, tailRun⟩ := closure2_tail_run site stopAt within found opcode16 argsEq
+    rw [closure_fold setting allowed site clear sUncaught found (.inr op) tailRun] at imageEq
+    have xOnly := LiftClosureFaultStop.placement_x_only setting allowed site
+    obtain ⟨xBank, rBank, fitsOf⟩ :=
+      LiftClosureFaultStop.call_fun2_facts site fitsRows xOnly stopAt within found opcode16 argsEq
+        (fun ids run => pi.inputs.xArgs runtime core real lifted folded s.frame t.frame site n ids setting allowed
+          run byte)
+    by_cases pos : 0 < tail.val
+    · rw [if_pos pos] at imageEq
+      subst imageEq
+      obtain ⟨fn, values, fnRead, valuesRead, dispatch⟩ :=
+        callFun_reads (LiftGuard.source_fetch_tail_closure runtime folded s fetched clear) moves
+      have callee := closure_callee pi setting allowed tailBif sameModule clear stackClear dispatch
+      exact LiftB0FunCalls.closure2_tail_site site setting.links unique fitsRows stopAt within found opcode16
+        argsEq byte xBank rBank fetched
+        (fun tail' run' => by
+          obtain rfl := Result.ok_injective (tailRun.symm.trans run')
+          simpa [UScalar.lt_equiv] using pos)
+        clear (by simpa [FullBeam.Src.read] using fnRead) valuesRead callee
+    · rw [if_neg pos] at imageEq
+      subst imageEq
+      obtain ⟨fn, values, fnRead, valuesRead, dispatch⟩ :=
+        callFun_reads (LiftGuard.source_fetch_reference runtime folded s fetched) moves
+      have callee := closure_callee pi setting allowed tailBif sameModule clear stackClear dispatch
+      have offset := pi.inputs.inBlock runtime core real lifted folded s t ins _ setting allowed site found lowered
+      have nonTail : ∀ tail', FnLift.tail_after site.state site.lifted.input site.bytecode site.block = ok tail' →
+          ¬ 0#usize < tail' := fun tail' run' => by
+        obtain rfl := Result.ok_injective (tailRun.symm.trans run')
+        simpa [UScalar.lt_equiv] using pos
+      exact LiftB0FunCalls.closure2_call_site site setting.links unique fitsRows (fitsOf nonTail) stopAt within
+        found opcode16 argsEq byte xBank rBank fetched offset nonTail
+        clear sUncaught (by simpa [FullBeam.Src.read] using fnRead) valuesRead callee
+  | _ =>
+    exfalso
+    obtain ⟨fn, values, fnRead, _, mode, dispatch⟩ := dispatchNext
+    exact not_fn_no_next clear stackClear
+      (src_const_not_fn f0 (fun r h => by cases h) decoded fnRead) dispatch
+
+end BeamcProofs.Top.LiftF0Sites

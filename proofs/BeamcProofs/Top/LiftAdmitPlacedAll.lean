@@ -1,4 +1,6 @@
 import BeamcProofs.Top.LiftAdmitPlacedFun
+import BeamcProofs.Top.LiftAdmitPlacedCall
+import BeamcProofs.Top.LiftAdmitPlacedClosureStop
 
 /-! **The `placed` field of every admitted entry** (`placed_all`) and what the hop takes from it
 (`placed_outcome`, `familySitesF0_of_placed`, `stopsF0_of_placed`). The closure opcodes' cases
@@ -13,13 +15,13 @@ open BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Sim.BeamToSsa.LiftMixed
 open BeamcProofs.Top.LiftHopGeneric
 
-/-- TODO(FunT switch, Front B): WIP stub, must be proved before the switch PR leaves Draft. -/
-theorem placed_callFun : PlacedOk LiftAdmit.specCallFun := by
-  sorry
+/-- `call_fun` (75): the continuing half (`placedCont_callFun`) and the stop half (`placedStop_callFun`). -/
+theorem placed_callFun : PlacedOk LiftAdmit.specCallFun :=
+  PlacedOk.of_parts placedCont_callFun placedStop_callFun
 
-/-- TODO(FunT switch, Front B): WIP stub, must be proved before the switch PR leaves Draft. -/
-theorem placed_callFun2 : PlacedOk LiftAdmit.specCallFun2 := by
-  sorry
+/-- `call_fun2` (178): the continuing half and the stop half. -/
+theorem placed_callFun2 : PlacedOk LiftAdmit.specCallFun2 :=
+  PlacedOk.of_parts placedCont_callFun2 placedStop_callFun2
 
 /-- **The `placed` field of every entry.** -/
 theorem placed_all : ∀ spec ∈ LiftAdmit.admittedSpecs, PlacedOk spec :=

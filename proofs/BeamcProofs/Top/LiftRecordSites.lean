@@ -30,6 +30,8 @@ open private primitiveBlock from BeamcProofs.Sim.BeamToSsa.LiftSsaExt
 
 variable {World : Type}
 
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+
 /-! ### The keys -/
 
 /-- A checked position `1 ≤ v ≤ size` is the key `v - 1`. -/
@@ -151,7 +153,7 @@ private theorem operands_kept' {entry : List ssa.ValId} {ids : List ssa.ValId} {
 odd positions) through silent target prefixes, and its keys are the decoded positions minus one. -/
 theorem record_loop_prefix {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame)
-    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     (entries : Slice beam.BeamArg) (size : Option U32) {xs : List FullVal} {idxs : List Nat} (pre : List FullVal)
@@ -278,7 +280,8 @@ theorem record_loop_prefix {runtime : Runtime World} {core : ssa.SsaProgram} [Pr
         intro id ty found
         obtain ⟨more, whole⟩ := rest'.types
         exact typesKeptF id ty (by rw [← whole, List.getElem?_append_left (List.getElem?_eq_some_iff.mp found).1]; exact found)
-      obtain ⟨u1, events1, run1, done1, read1, grows1⟩ := read_step site projected unique fits done readFull
+      let events1 : Trace := []
+      obtain ⟨u1, run1, done1, read1, grows1⟩ := read_step site projected unique fits done readFull
         decoded value argRange linked (rest'.lits.trans litsKeptF) row1At (row1Grows.trans laterF) typesKept1
         litsFit (by have := (first.types.trans rest'.types).length_le
                     have := site.lifted.values_fit typesPrefixF
@@ -360,7 +363,7 @@ theorem lower_update_record_caught {program : LiftSsaExt.Program} {core : ssa.Ss
     {handler : LiftSsaExt.ExceptionTarget} {rowBody : LiftSsaExt.Block}
     (noRef : ∀ old, program = .reference old → False)
     (lowered : program.lowerInstr (.ofProgram core) f base entry
-      (.Prim dsts (.UpdateRecord size keys inplace) argsV (some edge)) (CoreToFullSsa.programLink core) =
+      (.Prim dsts (.UpdateRecord size keys inplace) argsV (some edge)) (CoreToFullSsa.programLink core funIndex) =
         some rowBody)
     (caught : LiftSsaExt.exceptionTarget f base edge = some handler) :
     rowBody = .caughtPrimitive (.reference (.updateRecord size.val (keys.val.map (·.val))))
@@ -634,7 +637,8 @@ theorem update_record_site
     have pre := monoF.types.trans typesF
     obtain ⟨more, whole⟩ := pre
     rw [← whole, List.getElem?_append_left (List.getElem?_eq_some_iff.mp found).1]; exact found
-  obtain ⟨u1, events1, run1, done1, read1, grows1⟩ := read_step (runtime := runtime) site projected unique fits
+  let events1 : Trace := []
+  obtain ⟨u1, run1, done1, read1, grows1⟩ := read_step (runtime := runtime) site projected unique fits
     (ReadDone.start site) readRun recordSrc recordValue recordRange linked (monoF.lits.trans litsF) row1At
     (row1Grows.trans laterF) typesKept1 site.lifted.fits.2 (site.lifted.values_fit
       ((monoR.types.trans monoF.types).trans typesF) |> fun h => by

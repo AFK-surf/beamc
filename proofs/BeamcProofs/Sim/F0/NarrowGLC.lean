@@ -93,7 +93,7 @@ theorem collectsAt_of_related {arch : Arch} {abi : Abi} {prog : Prog} {tbl : Abi
 
 /-- **The second hop gives `GuardLC`** (x86-64): the narrow live hop on the states reachable from
 boot, whose related states satisfy K2's first-hop guard over the object's rows `rows`. -/
-theorem machSim_narrow_live_glc {abi : Abi} {prog : Prog} {cert : Cert}
+theorem machSim_narrow_live_glc {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {abi : Abi} {prog : Prog} {cert : Cert}
     {p : ssa.SsaProgram} {code : FullSsa.Program} {thunkOf : Nat → Option ThunkKind}
     {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {runtime : Runtime W}
@@ -102,7 +102,7 @@ theorem machSim_narrow_live_glc {abi : Abi} {prog : Prog} {cert : Cert}
     (xretNotEntry : prog.funcAt prog.xret = none)
     (chk : Checked W Arch.x86 abi prog cert p code thunkOf unpack exportOf)
     (xretNe : prog.xret ≠ 0)
-    (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e = some code)
+    (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e funIndex = some code)
     (traces : TraceReprTotal abi)
     (agree : RowsAgree prog (abiTable (W := W) Arch.x86 thunkOf unpack exportOf) rows)
     (entryNoRow : rows prog.entryRet.toNat = none)

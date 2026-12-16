@@ -34,6 +34,8 @@ open private floatArith evalIndependent from BeamcProofs.Spec.FullPrim
 
 variable {World : Type}
 
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+
 /-! ### The float primitives are pure -/
 
 /-- The same outcome with another process. -/
@@ -194,7 +196,7 @@ theorem lower_float_arith {program : LiftSsaExt.Program} {core : ssa.SsaProgram}
     {base : Nat} {entry : List ssa.ValId} {dsts args : alloc.vec.Vec ssa.ValId} {k : ssa.FloatOp}
     {fail : Option ssa.BlockId} {body : LiftSsaExt.Block}
     (lowered : program.lowerInstr (.ofProgram core) f base entry (.Prim dsts (.FloatArith k) args fail)
-      (CoreToFullSsa.programLink core) = some body) :
+      (CoreToFullSsa.programLink core funIndex) = some body) :
     ∃ top, LiftSsaExt.prim (.ofProgram core) (.FloatArith k) = some top ∧
       (fail = none → LiftSsaExt.PrimitiveBlock top (args.val.map (CoreToFullSsa.operand entry))
         (dsts.val.map (CoreToFullSsa.slot entry)) none body) ∧
@@ -214,7 +216,7 @@ theorem lower_float_arith_of {program : LiftSsaExt.Program} {core : ssa.SsaProgr
     (sameOp : LiftSsaExt.prim (.ofProgram core) (.FloatArith k) = some (.reference sop)) :
     ∀ (dsts : alloc.vec.Vec ssa.ValId) (fail : Option ssa.BlockId) (rowBody : LiftSsaExt.Block),
       program.lowerInstr (.ofProgram core) f base entry (.Prim dsts (.FloatArith k) argsV fail)
-        (CoreToFullSsa.programLink core) = some rowBody →
+        (CoreToFullSsa.programLink core funIndex) = some rowBody →
       (fail = none → LiftSsaExt.PrimitiveBlock (.reference sop) (argsV.val.map (CoreToFullSsa.operand entry))
         (dsts.val.map (CoreToFullSsa.slot entry)) none rowBody) ∧
       (∀ edge handler, fail = some edge → LiftSsaExt.exceptionTarget f base edge = some handler →
@@ -245,7 +247,7 @@ theorem no_reads {runtime : Runtime World} {program : LiftSsaExt.Program} {core 
 `GetException` row, and every row of a lifted function is lowered. -/
 theorem reference_no_handler {core : ssa.SsaProgram} {external : Exports} {old : FullSsa.Program}
     {f : ssa.SsaFunction} {base : Nat}
-    (run : LiftSsaExt.program core external = some (.reference old)) (member : f ∈ core.functions.val)
+    (run : LiftSsaExt.program core external funIndex = some (.reference old)) (member : f ∈ core.functions.val)
     (placed : CoreToFullSsa.ModuleFunctionAt core f base) {edge : ssa.BlockId}
     {handler : LiftSsaExt.ExceptionTarget} (caught : LiftSsaExt.exceptionTarget f base edge = some handler) :
     False := by
@@ -284,7 +286,7 @@ theorem lower_float_from_term_of {program : LiftSsaExt.Program} {core : ssa.SsaP
       LiftSsaExt.exceptionTarget f base edge = some handler → False) :
     ∀ (dsts : alloc.vec.Vec ssa.ValId) (fail : Option ssa.BlockId) (rowBody : LiftSsaExt.Block),
       program.lowerInstr (.ofProgram core) f base entry (.Prim dsts .FloatFromTerm argsV fail)
-        (CoreToFullSsa.programLink core) = some rowBody →
+        (CoreToFullSsa.programLink core funIndex) = some rowBody →
       (fail = none → LiftSsaExt.PrimitiveBlock (.reference .floatFromTerm)
         (argsV.val.map (CoreToFullSsa.operand entry)) (dsts.val.map (CoreToFullSsa.slot entry)) none rowBody) ∧
       (∀ edge handler, fail = some edge → LiftSsaExt.exceptionTarget f base edge = some handler →
@@ -374,7 +376,7 @@ theorem float_prim_site
     {sop : Prim}
     (lowerOf : ∀ (dsts : alloc.vec.Vec ssa.ValId) (fail : Option ssa.BlockId) (rowBody : LiftSsaExt.Block),
       program.lowerInstr (.ofProgram core) site.fn site.base site.entry.params.val
-        (.Prim dsts op (alloc.slice.Slice.into_vec args) fail) (CoreToFullSsa.programLink core) = some rowBody →
+        (.Prim dsts op (alloc.slice.Slice.into_vec args) fail) (CoreToFullSsa.programLink core real.funTable) = some rowBody →
       (fail = none → LiftSsaExt.PrimitiveBlock (.reference sop)
         ((alloc.slice.Slice.into_vec args).val.map (CoreToFullSsa.operand site.entry.params.val))
         (dsts.val.map (CoreToFullSsa.slot site.entry.params.val)) none rowBody) ∧
@@ -776,7 +778,8 @@ theorem float_convert_site
       site.lifted.installed located caught)
     (.inr (.inr (.inl rfl))) fetched (values := [x]) srcsRead
     (fun readRow rowAt later typesP litsP => by
-      obtain ⟨ready, events, run, done, operandRead⟩ := LiftReadPrefix.read_prefix site projected unique fits
+      let events : Trace := []
+      obtain ⟨ready, run, done, operandRead⟩ := LiftReadPrefix.read_prefix site projected unique fits
         readRun decoded value inRange linked litsP rowAt later typesP
       refine ⟨ready, events, run, done, ?_⟩
       show ([v].map (CoreToFullSsa.operand site.entry.params.val)).mapM (FullSsa.Operand.read ready.frame.regs) = _
@@ -1094,7 +1097,8 @@ theorem float_load_site
     keptAfter.2.2.2.2.2.2.2.1.trans typesKept
   have litsF : readState.new_lits.val <+: site.lifted.emitted.new_lits.val :=
     keptAfter.2.2.2.2.2.2.2.2.trans litsKept
-  obtain ⟨ready, events, setup, done, operandRead⟩ := LiftReadPrefix.read_prefix (runtime := runtime) site projected unique fits
+  let events : Trace := []
+  obtain ⟨ready, setup, done, operandRead⟩ := LiftReadPrefix.read_prefix (runtime := runtime) site projected unique fits
     readRun decoded value inRange linked litsF rowAtF laterF typesF
   obtain ⟨ids, updated, rowBody, step, _, lowered, atCode⟩ :=
     LiftB0BifCaught.FramePlacement.installed_at site projected located fits primAt

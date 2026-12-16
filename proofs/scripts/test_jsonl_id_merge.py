@@ -80,6 +80,22 @@ class Merge(unittest.TestCase):
         with self.assertRaises(sbmerge.Conflict):
             merge(BASE, kind_o, kind_t)
 
+    def test_commented_entries_added_both_sides(self):
+        # #1551 / #1730: each side adds a different switch-gate row (`# [...]`) at the end.
+        gate = BASE + ["# --- switch-gate ---", '# ["G1", "g1"]']
+        ours = gate + ['# ["G2", "g2"]']
+        theirs = gate + ['# ["G3", "g3"]']
+        self.assertEqual(merge(gate, ours, theirs), gate + ['# ["G2", "g2"]', '# ["G3", "g3"]'])
+
+    def test_commented_entry_same_id_conflict(self):
+        gate = BASE + ['# ["G1", "g1"]']
+        with self.assertRaises(sbmerge.Conflict):
+            merge(gate, edit(gate, '# ["G1", "g1"]', '# ["G1", "x"]'), edit(gate, '# ["G1", "g1"]', '# ["G1", "y"]'))
+        # uncommenting the row on one side is a change of that entry, merged with an edit elsewhere
+        ours = edit(gate, '# ["G1", "g1"]', '["G1", "g1"]')
+        theirs = edit(gate, '["A", "a"]', '["A", "a2"]')
+        self.assertEqual(merge(gate, ours, theirs), edit(ours, '["A", "a"]', '["A", "a2"]'))
+
     def test_repeated_id_input(self):
         with self.assertRaises(sbmerge.Conflict):
             merge(BASE, BASE + ['["A", "again"]'], BASE)

@@ -221,6 +221,28 @@ theorem lowered_closure_call {program : LiftSsaExt.Program} {names : CoreToFullS
     simp [LiftSsaExt.Program.lowerInstr, LiftSsaExt.instr, LiftSsaExt.callEdge, CoreToFullSsa.instr] at lowered <;>
     exact lowered.symm
 
+/-- **Where a placed closure call goes, when it continues**: both sides enter code (the two
+resolutions and the callee entry), or the closure is an exported fun of a BIF the export tables of
+both sides classify as builtin, and the BIF returns. -/
+inductive ClosureCallee (runtime : Runtime World) (core : ssa.SsaProgram) [ProgOf core]
+    (source : LiftGuard.SourceProgram) (program : LiftSsaExt.Program) (s t : State World)
+    (values : List FullVal) (fn : FullVal) : Prop
+  | enters {entry targetEntry : Point} {passed : List FullVal} :
+      LiftIndirect.Resolution source.tables.exports source.tables.funs values (.closure fn)
+        (.enter entry passed) →
+      LiftIndirect.Resolution program.tables.exports program.tables.funs values (.closure fn)
+        (.enter targetEntry passed) →
+      CalleeEntry core program ⟨entry, fun i => passed[i]?, [], none⟩
+        ⟨targetEntry, fun i => passed[i]?, [], none⟩ →
+      ClosureCallee runtime core source program s t values fn
+  | builtin {m f : Nat} {captures : List FullVal} {value : FullVal} {world : World} {bifTrace : Trace} :
+      fn = .fn (.exported m f values.length) captures →
+      source.tables.exports m f values.length = .builtin →
+      program.tables.exports m f values.length = .builtin →
+      s.currentModule = t.currentModule →
+      runtime.bifStep s.process.world s.currentModule m f values = (.returned value, world, bifTrace) →
+      ClosureCallee runtime core source program s t values fn
+
 set_option maxHeartbeats 1600000 in
 /-- **C: a non-tail `call_fun` (75) outside a `try`, at a frame placement.** The lifter reads the
 closure `x[n]` and the arguments `x[0..n)`, appends `CallFun` and binds `x0`; the linked row is the
@@ -247,13 +269,7 @@ theorem closure_call_site {runtime : Runtime World} {source : LiftGuard.SourcePr
     {fn : FullVal} (fnRead : s.frame.regs n.val = some fn)
     {values : List FullVal}
     (valuesRead : ((List.range n.val).map FullBeam.Src.reg).mapM (FullBeam.Src.read s.frame.regs) = some values)
-    {entry targetEntry : Point} {passed : List FullVal}
-    (sourceResolves : LiftIndirect.Resolution source.tables.exports source.tables.funs values (.closure fn)
-      (.enter entry passed))
-    (targetResolves : LiftIndirect.Resolution program.tables.exports program.tables.funs values (.closure fn)
-      (.enter targetEntry passed))
-    (calleeEntry : CalleeEntry core program ⟨entry, fun i => passed[i]?, [], none⟩
-      ⟨targetEntry, fun i => passed[i]?, [], none⟩) :
+    (callee : ClosureCallee runtime core source program s t values fn) :
     ∃ width, ContinuingSite runtime source program core s t width := by
   obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
   have call := fun_call_dispatch found (.inl opcode) dispatch
@@ -337,8 +353,15 @@ theorem closure_call_site {runtime : Runtime World} {source : LiftGuard.SourcePr
     intro value
     rw [LiftSsaExt.Program.returnCaller_clear program _ clear]
     exact resume value
-  exact ⟨none, .placed site (.indirectCall pair fetched sourceResolves targetResolves (.resumeSingle _ saved)
-    calleeEntry)⟩
+  cases callee with
+  | enters sourceResolves targetResolves calleeEntry =>
+    exact ⟨none, .placed site (.indirectCall pair fetched sourceResolves targetResolves (.resumeSingle _ saved)
+      calleeEntry)⟩
+  | builtin isFn sourceBuiltin targetBuiltin sameModule invoked =>
+    subst isFn
+    exact ⟨none, .placed site (.builtin (.closure _ _ _ _ _ sourceAt valuesRead (reads.trans valuesRead)
+      (by simpa [FullBeam.Src.read] using fnRead) funRead) fetched sameModule sourceBuiltin targetBuiltin
+      invoked (resume _))⟩
 
 set_option maxHeartbeats 1600000 in
 /-- **C: a non-tail `call_fun2` (178) on an X register outside a `try`, at a frame placement.** The
@@ -366,13 +389,7 @@ theorem closure2_call_site {runtime : Runtime World} {source : LiftGuard.SourceP
     {fn : FullVal} (fnRead : s.frame.regs r.val = some fn)
     {values : List FullVal}
     (valuesRead : ((List.range n.val).map FullBeam.Src.reg).mapM (FullBeam.Src.read s.frame.regs) = some values)
-    {entry targetEntry : Point} {passed : List FullVal}
-    (sourceResolves : LiftIndirect.Resolution source.tables.exports source.tables.funs values (.closure fn)
-      (.enter entry passed))
-    (targetResolves : LiftIndirect.Resolution program.tables.exports program.tables.funs values (.closure fn)
-      (.enter targetEntry passed))
-    (calleeEntry : CalleeEntry core program ⟨entry, fun i => passed[i]?, [], none⟩
-      ⟨targetEntry, fun i => passed[i]?, [], none⟩) :
+    (callee : ClosureCallee runtime core source program s t values fn) :
     ∃ width, ContinuingSite runtime source program core s t width := by
   obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
   have call := fun_call_dispatch found (.inr opcode) dispatch
@@ -456,8 +473,15 @@ theorem closure2_call_site {runtime : Runtime World} {source : LiftGuard.SourceP
     intro value
     rw [LiftSsaExt.Program.returnCaller_clear program _ clear]
     exact resume value
-  exact ⟨none, .placed site (.indirectCall pair fetched sourceResolves targetResolves (.resumeSingle _ saved)
-    calleeEntry)⟩
+  cases callee with
+  | enters sourceResolves targetResolves calleeEntry =>
+    exact ⟨none, .placed site (.indirectCall pair fetched sourceResolves targetResolves (.resumeSingle _ saved)
+      calleeEntry)⟩
+  | builtin isFn sourceBuiltin targetBuiltin sameModule invoked =>
+    subst isFn
+    exact ⟨none, .placed site (.builtin (.closure _ _ _ _ _ sourceAt valuesRead (reads.trans valuesRead)
+      (by simpa [FullBeam.Src.read] using fnRead) funRead) fetched sameModule sourceBuiltin targetBuiltin
+      invoked (resume _))⟩
 
 set_option maxHeartbeats 1600000 in
 /-- **D: a non-tail `apply` (112) outside a `try`, at a frame placement.** The lifter reads the
@@ -737,13 +761,7 @@ theorem closure_tail_site {runtime : Runtime World} {source : LiftGuard.SourcePr
     {fn : FullVal} (fnRead : s.frame.regs n.val = some fn)
     {values : List FullVal}
     (valuesRead : ((List.range n.val).map FullBeam.Src.reg).mapM (FullBeam.Src.read s.frame.regs) = some values)
-    {entry targetEntry : Point} {passed : List FullVal}
-    (sourceResolves : LiftIndirect.Resolution source.tables.exports source.tables.funs values (.closure fn)
-      (.enter entry passed))
-    (targetResolves : LiftIndirect.Resolution program.tables.exports program.tables.funs values (.closure fn)
-      (.enter targetEntry passed))
-    (calleeEntry : CalleeEntry core program ⟨entry, fun i => passed[i]?, [], none⟩
-      ⟨targetEntry, fun i => passed[i]?, [], none⟩) :
+    (callee : ClosureCallee runtime core source program s t values fn) :
     ∃ width, ContinuingSite runtime source program core s t width := by
   obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
   have call := fun_call_dispatch found (.inl opcode) dispatch
@@ -789,7 +807,12 @@ theorem closure_tail_site {runtime : Runtime World} {source : LiftGuard.SourcePr
         (vals.val.map (CoreToFullSsa.operand site.entry.params.val)) .tail) :=
     .foldedClosure sourceAt plain rfl (by simpa [FullBeam.Src.read] using fnRead) funRead valuesRead
       (reads.trans valuesRead)
-  exact ⟨none, .placed site (.indirectCall pair fetched sourceResolves targetResolves .tail calleeEntry)⟩
+  cases callee with
+  | enters sourceResolves targetResolves calleeEntry =>
+    exact ⟨none, .placed site (.indirectCall pair fetched sourceResolves targetResolves .tail calleeEntry)⟩
+  | builtin isFn sourceBuiltin targetBuiltin sameModule invoked =>
+    subst isFn
+    exact ⟨_, .indirectTailBuiltin pair (.closure _ _ _) fetched sourceBuiltin targetBuiltin sameModule invoked⟩
 
 set_option maxHeartbeats 1600000 in
 /-- **C: `call_fun2` (178) on an X register in tail position, at a frame placement.** Before a `return`
@@ -815,13 +838,7 @@ theorem closure2_tail_site {runtime : Runtime World} {source : LiftGuard.SourceP
     {fn : FullVal} (fnRead : s.frame.regs r.val = some fn)
     {values : List FullVal}
     (valuesRead : ((List.range n.val).map FullBeam.Src.reg).mapM (FullBeam.Src.read s.frame.regs) = some values)
-    {entry targetEntry : Point} {passed : List FullVal}
-    (sourceResolves : LiftIndirect.Resolution source.tables.exports source.tables.funs values (.closure fn)
-      (.enter entry passed))
-    (targetResolves : LiftIndirect.Resolution program.tables.exports program.tables.funs values (.closure fn)
-      (.enter targetEntry passed))
-    (calleeEntry : CalleeEntry core program ⟨entry, fun i => passed[i]?, [], none⟩
-      ⟨targetEntry, fun i => passed[i]?, [], none⟩) :
+    (callee : ClosureCallee runtime core source program s t values fn) :
     ∃ width, ContinuingSite runtime source program core s t width := by
   obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
   have call := fun_call_dispatch found (.inr opcode) dispatch
@@ -867,7 +884,12 @@ theorem closure2_tail_site {runtime : Runtime World} {source : LiftGuard.SourceP
         (vals.val.map (CoreToFullSsa.operand site.entry.params.val)) .tail) :=
     .foldedClosure sourceAt plain rfl (by simpa [FullBeam.Src.read] using fnRead) funRead valuesRead
       (reads.trans valuesRead)
-  exact ⟨none, .placed site (.indirectCall pair fetched sourceResolves targetResolves .tail calleeEntry)⟩
+  cases callee with
+  | enters sourceResolves targetResolves calleeEntry =>
+    exact ⟨none, .placed site (.indirectCall pair fetched sourceResolves targetResolves .tail calleeEntry)⟩
+  | builtin isFn sourceBuiltin targetBuiltin sameModule invoked =>
+    subst isFn
+    exact ⟨_, .indirectTailBuiltin pair (.closure _ _ _) fetched sourceBuiltin targetBuiltin sameModule invoked⟩
 
 set_option maxHeartbeats 1600000 in
 /-- **C: a non-tail `call_fun` (75) of a local closure inside a `try`, at a frame placement.** The

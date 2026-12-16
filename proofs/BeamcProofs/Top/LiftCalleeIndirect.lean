@@ -30,8 +30,6 @@ open BeamcProofs.Opt.Extracted.CoreToFullSsa (programLink)
 open private extendedProgram from BeamcProofs.Sim.BeamToSsa.LiftSsaExt
 open BeamcProofs.Opt.Extracted.CoreToFullSsa.Internal (moduleLayout findEntry)
 
-variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
-
 /-- **The linked target's export table has code only where the link exports.** A function at
 `m:n/a` comes from the export row the link selects (the external part has no code). -/
 theorem lifted_exports_function {core : ssa.SsaProgram} {external : Exports}

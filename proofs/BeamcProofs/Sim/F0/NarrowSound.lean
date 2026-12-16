@@ -108,11 +108,11 @@ theorem tailRowCert_of_local {arch : Arch} {prog : Prog} {cert : Cert} {p : ssa.
   exact ⟨id.val, id, args, fc', hc', tat, hl', boxed, row⟩
 
 /-- **`Checked` from the mirror's verdicts.** -/
-theorem checked_of_prog {arch : Arch} {prog : Prog} {cert : Cert} {p : ssa.SsaProgram}
+theorem checked_of_prog {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {arch : Arch} {prog : Prog} {cert : Cert} {p : ssa.SsaProgram}
     {code : FullSsa.Program} {atoms : List String} {fns : List ssa.SsaFunction}
     {thunkOf : Nat → Option ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {e : Exports}
-    (built : programExt p e = some code)
+    (built : programExt p e funIndex = some code)
     (pc : ProgChecked arch prog cert p code atoms fns thunkOf unpack) :
     Checked W arch AbiWitness.abiReal prog cert p code thunkOf unpack exportOf := by
   -- Per certified function: the mirror's soundness with placement.
@@ -167,13 +167,13 @@ theorem checked_of_prog {arch : Arch} {prog : Prog} {cert : Cert} {p : ssa.SsaPr
 
 /-- **`machSim`, narrow, from the mirror's verdicts**: `machSim_narrow` with `Checked` from
 `checked_of_prog`. -/
-theorem machSim_of_progChecked {arch : Arch} {prog : Prog} {cert : Cert} {p : ssa.SsaProgram}
+theorem machSim_of_progChecked {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {arch : Arch} {prog : Prog} {cert : Cert} {p : ssa.SsaProgram}
     {code : FullSsa.Program} {atoms : List String} {fns : List ssa.SsaFunction}
     {thunkOf : Nat → Option ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {e : Exports} {runtime : Runtime W}
     (archOk : ArchOk arch) (real : arch = Arch.x86 ∨ arch = Arch.a64)
     (xretNotEntry : prog.funcAt prog.xret = none)
-    (built : programExt p e = some code)
+    (built : programExt p e funIndex = some code)
     (chk : ProgChecked arch prog cert p code atoms fns thunkOf unpack)
     (xretNe : prog.xret ≠ 0)
     {s0 : MachEv.State W} {f : Nat} (init : Init arch AbiWitness.abiReal prog f s0) {fc : FuncCert}

@@ -22,9 +22,9 @@ open BeamcProofs.Sim.BeamToSsa.LiftMixed
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open BeamcProofs.Ssa (bind_eq_ok)
 
-variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
-
 variable {World : Type}
+
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
 
 open private native_call_dispatch_parts named_bif_parts named_bif_operands select_bif_arithmetic
   emit_bif_result from BeamcProofs.Sim.BeamToSsa.LiftLiteral
@@ -314,7 +314,7 @@ theorem bif_import_site {runtime : Runtime World} {source : LiftGuard.SourceProg
     rw [← this]; exact litsKept
   -- the operand prefix
   dsimp only at readRun
-  obtain ⟨readyT, events, setup, doneT, targetRead, _⟩ :=
+  obtain ⟨readyT, setup, doneT, targetRead, _⟩ :=
     LiftReadPrefix.read_list_loop_prefix site projected unique fits operandArgs sources width inRange linked
       rowAtF laterF typesF litsF _ site.state site.prefixRow t
       (alloc.vec.Vec.with_capacity ssa.ValId (Slice.len operandArgs)) 0#usize rfl (by simp)

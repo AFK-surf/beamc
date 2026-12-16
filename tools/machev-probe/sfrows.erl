@@ -1,5 +1,5 @@
 -module(sfrows).
--export([main/0, loop/2, id/1, csr_caller/2, csr_callee/2]).
+-export([main/0, loop/2, id/1, csr_caller/2, csr_callee/2, spec_arith/0]).
 -compile(nowarn_deprecated_catch).
 %% Exercises the five MachEv rows: yield (a long loop), raise (throw / error / exit caught),
 %% applyMfaPacked (erlang:apply to a BIF and to an export), bifDirect, grow (deep recursion).
@@ -24,7 +24,8 @@ main() ->
     MD = byte_size(erlang:get_module_info(?MODULE, md5)),
     MA = length(erlang:apply(erlang, get_module_info, [?MODULE])),
     G = csr_caller(id(7), 40),
-    erlang:display({N, T, element(1, E), X, A, L, D, element(1, M), element(1, C), element(1, F), MI, MD, MA, G}),
+    SA = spec_arith(),
+    erlang:display({N, T, element(1, E), X, A, L, D, element(1, M), element(1, C), element(1, F), MI, MD, MA, G, SA}),
     ok.
 loop(0, Acc) -> Acc;
 loop(N, Acc) -> loop(N - 1, Acc + 1).
@@ -46,3 +47,18 @@ csr_callee(X, K) ->
     {r, {P, Q}, S}.
 mk(0, Acc) -> Acc;
 mk(N, Acc) -> mk(N - 1, [N | Acc]).
+
+%% C15: the slow paths of Term + - * (CallRt BifAdd / BifSub / BifMul) on every operand class the
+%% specification distinguishes: small overflow, bignums (both signs, the limit), floats, mixed,
+%% non-finite float results and non-numbers (badarith), past the bignum size limit (system_limit),
+%% and a product large enough to trap (BifMul's reduction trap, R-RT-SpecTrap).
+spec_arith() ->
+    Max = id(1 bsl 59 - 1), Min = id(-(1 bsl 59)),
+    Big = id(1 bsl 200 + 12345), NBig = id(-(1 bsl 130)),
+    Huge = id(1 bsl (64 * 65535 - 2)),
+    Wide = id(1 bsl 400000 + 7),
+    Ops = [fun(A, B) -> A + B end, fun(A, B) -> A - B end, fun(A, B) -> A * B end],
+    Args = [{Max, 1}, {Min, -1}, {Max, Max}, {Min, Min}, {Big, NBig}, {NBig, Big}, {Big, Big},
+            {1.5, 2}, {Big, 0.5}, {-0.0, 0.0}, {1.0e308, 1.0e308}, {-1.0e308, 1.0e308},
+            {atom, 1}, {1, [x]}, {<<1>>, 2}, {#{}, 1}, {Huge, Huge}, {Wide, Wide}, {Huge, 2}],
+    length([catch Op(id(A), id(B)) || Op <- Ops, {A, B} <- Args]).
