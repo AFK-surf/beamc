@@ -990,13 +990,22 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
       arity ≤ abi.xRegs ∧
       -- The resolver's order (`exports.rs` `resolve_call`): an installed NIF of the MFA first
       -- (`:1612`); a NIF call has no behaviour here yet (no NIF row), so the row asks that none is
-      -- installed (`Runtime.nifLoaded`, R-RT-NIF).
+      -- installed (`Runtime.nifLoaded`, R-RT-NIF). The runtime calls the NIF only when also
+      -- `on_load::can_call_nif` (the module is not behind its `on_load` hook, or the caller is the
+      -- loading process); otherwise it goes on to the next steps. This row has no behaviour on an
+      -- installed NIF either way, which is narrower than the runtime only where a module is still
+      -- behind an `on_load` hook: a certified image has none (`gate_on_load_hooks`, R-RT-BIF-GATE).
       runtime.nifLoaded s.proc.world modAtom funAtom arity = false ∧
       -- Then `erlang:apply/2,3`, which the resolver unwraps before any lookup (`is_apply`,
       -- `exports.rs:1626`), whatever the export table says (an `erlang` module exports a stub of
       -- it, #1649): not modelled yet (APPLY-ERLANG-STUB, R2c-b), so no behaviour for these names.
       ¬ (prog.atomName modAtom = "erlang" ∧ prog.atomName funAtom = "apply" ∧
         (arity = 2 ∨ arity = 3)) ∧
+      -- Then, only while the OTP boot's `on_load` gate is enabled, the resolver answers the three
+      -- `on_load` control calls itself (`erlang:call_on_load_function/1`,
+      -- `has_prepared_code_on_load/1`, `finish_after_on_load/2`) and `code:ensure_loaded/1`; a
+      -- certified image fail-stops on the control calls (`certified::gate_on_load_control`), which
+      -- `mayExhaust` allows, so the row does not model them.
       -- Then a builtin before the exports (`lookup_target_miss`: an OTP module's export of a BIF
       -- is a stub). The OTP boot's export-first names (`BOOT_EXPORT_FIRST`, `:1729`) are no F0
       -- builtin (`bootExportFirst_not_f0Builtin`), so this order is the runtime's in a boot
