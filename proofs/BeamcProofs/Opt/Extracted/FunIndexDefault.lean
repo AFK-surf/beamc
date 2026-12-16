@@ -11,27 +11,34 @@ namespace BeamcProofs.FunIndexCensus
 
 open Lean Elab Command
 
-/-- The applications with an argument `funIndexDefault` in one info tree. -/
-def censusHits (t : InfoTree) (acc : Array (Syntax × Name)) : Array (Syntax × Name) :=
-  t.foldInfo (fun _ info acc =>
+/-- The functions whose `funIndex` argument has the transitional default. -/
+def censusTarget (n : Name) : Bool :=
+  n == `BeamcProofs.Opt.Extracted.CoreToFullSsa.Link.mk ||
+  [`programLink, `program, `programExt, `programWith, `closureEntries, `moduleCode,
+    `extendedProgram].any fun s => n.getString! == s.getString!
+
+/-- The candidate applications of one info tree: a target function applied to arguments. -/
+def censusCandidates (t : InfoTree) (acc : Array (ContextInfo × TermInfo)) :
+    Array (ContextInfo × TermInfo) :=
+  t.foldInfo (fun ctx info acc =>
     match info with
     | .ofTermInfo ti =>
-      let e := ti.expr
-      if e.isApp && e.getAppArgs.any (·.isAppOf ``funIndexDefault) then
-        match e.getAppFn with
-        | .const n _ => acc.push (ti.stx, n)
-        | _ => acc
-      else acc
+      match ti.expr.getAppFn with
+      | .const n _ => if ti.expr.isApp && censusTarget n then acc.push (ctx, ti) else acc
+      | _ => acc
     | _ => acc) acc
 
 /-- Reports each application with an argument `funIndexDefault` (an omitted `funIndex`). -/
 def censusLinter : Linter where
   run _stx := do
     let trees ← getInfoTrees
-    let found := trees.toArray.foldl (fun acc t => censusHits t acc) #[]
-    for (stx, n) in found do
-      if stx.getPos?.isSome then
-        logInfoAt stx m!"FUNINDEX-DEFAULT {n}"
+    let cands := trees.toArray.foldl (fun acc t => censusCandidates t acc) #[]
+    for (ctx, ti) in cands do
+      let e ← if ti.expr.hasExprMVar then
+          liftM (m := IO) (ctx.runMetaM ti.lctx (Meta.instantiateMVars ti.expr))
+        else pure ti.expr
+      if e.getAppArgs.any (·.isAppOf ``funIndexDefault) && ti.stx.getPos?.isSome then
+        logInfoAt ti.stx m!"FUNINDEX-DEFAULT {e.getAppFn.constName!}"
 
 initialize addLinter censusLinter
 
