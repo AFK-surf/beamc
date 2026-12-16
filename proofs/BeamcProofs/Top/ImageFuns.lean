@@ -67,7 +67,7 @@ module atom and FunT index), the run's full-form translation names with the same
 linked row's FunT index and free count are the FunT's (`check_linked_indices`, `LinkedRowsChecked`),
 its function is the lifted function the FunT entry names, and the translation's closure table
 (`closureEntries` under `some st.funIndex`) has that function with that signature. -/
-theorem programFuns_included {raw : List (Slice Std.U8)} {target : Target}
+theorem programFuns_included {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
     {st : Stages} (spec : CompileSpec certifiedMode raw target witness extra st)
     {E : Type} {ends : BeamcCore.Orch.PipelineEnds E} {eR e1 : E}

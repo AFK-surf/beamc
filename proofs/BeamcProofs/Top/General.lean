@@ -964,7 +964,7 @@ atom table is the lifted program's (`Orch.compiled_atoms`: `check_atoms_sound` t
 (`Image.ofProgram`). -/
 theorem imageAtoms_all : Stmt.imageAtoms := by
   intro prod raw target witness st img run
-  obtain ⟨eR, extra, e1, hs, -, out, hfin, rfl⟩ := run
+  obtain ⟨eR, extra, e1, hs, -, out, hfin, rfl, -⟩ := run
   exact Orch.compiled_atoms prod.ends eR e1 hs out hfin
 
 /-- **`R-RT-BIFTABLE` on a certified run, from the headline's loader clause**: the one-way BIF

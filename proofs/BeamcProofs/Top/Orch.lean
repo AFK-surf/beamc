@@ -599,9 +599,8 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
              case Err e => simp [branch_err, bind_ok, residual_err] at hy
              rename_i fiff
              obtain ⟨fi, ff⟩ := fiff
-             first
-             | simp only [branch_ok, bind_ok] at hy
-             | (simp at hy; try simp only [branch_ok, bind_ok] at hy)
+             try simp only [branch_ok, bind_ok] at hy
+             simp at hy
              rw [bind_eq_ok] at hy; obtain ⟨b2, hb2, hy⟩ := hy
              cases b2
              case false =>
@@ -677,9 +676,8 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
              case Err e => simp [branch_err, bind_ok, residual_err] at hy
              rename_i fiff
              obtain ⟨fi, ff⟩ := fiff
-             first
-             | simp only [branch_ok, bind_ok] at hy
-             | (simp at hy; try simp only [branch_ok, bind_ok] at hy)
+             try simp only [branch_ok, bind_ok] at hy
+             simp at hy
              rw [bind_eq_ok] at hy; obtain ⟨b2, hb2, hy⟩ := hy
              cases b2
              case false =>
@@ -790,9 +788,8 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
              case Err e => simp [branch_err, bind_ok, residual_err] at hy
              rename_i fiff
              obtain ⟨fi, ff⟩ := fiff
-             first
-             | simp only [branch_ok, bind_ok] at hy
-             | (simp at hy; try simp only [branch_ok, bind_ok] at hy)
+             try simp only [branch_ok, bind_ok] at hy
+             simp at hy
              rw [bind_eq_ok] at hy; obtain ⟨b2, hb2, hy⟩ := hy
              cases b2
              case false =>
@@ -868,9 +865,8 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
              case Err e => simp [branch_err, bind_ok, residual_err] at hy
              rename_i fiff
              obtain ⟨fi, ff⟩ := fiff
-             first
-             | simp only [branch_ok, bind_ok] at hy
-             | (simp at hy; try simp only [branch_ok, bind_ok] at hy)
+             try simp only [branch_ok, bind_ok] at hy
+             simp at hy
              rw [bind_eq_ok] at hy; obtain ⟨b2, hb2, hy⟩ := hy
              cases b2
              case false =>
@@ -1003,9 +999,8 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
           case Err e => simp [branch_err, bind_ok, residual_err] at hx
           rename_i fiff
           obtain ⟨fi, ff⟩ := fiff
-          first
-          | simp only [branch_ok, bind_ok] at hx
-          | (simp at hx; try simp only [branch_ok, bind_ok] at hx)
+          try simp only [branch_ok, bind_ok] at hx
+          simp at hx
           rw [bind_eq_ok] at hx; obtain ⟨b2, hb2, hx⟩ := hx
           cases b2
           case false =>
@@ -1082,9 +1077,8 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
           case Err e => simp [branch_err, bind_ok, residual_err] at hx
           rename_i fiff
           obtain ⟨fi, ff⟩ := fiff
-          first
-          | simp only [branch_ok, bind_ok] at hx
-          | (simp at hx; try simp only [branch_ok, bind_ok] at hx)
+          try simp only [branch_ok, bind_ok] at hx
+          simp at hx
           rw [bind_eq_ok] at hx; obtain ⟨b2, hb2, hx⟩ := hx
           cases b2
           case false =>

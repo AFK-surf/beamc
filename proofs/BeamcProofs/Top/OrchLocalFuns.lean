@@ -1245,4 +1245,60 @@ theorem finish_checked_localFunRows {E : Type} (ends : BeamcCore.Orch.PipelineEn
   rw [if_pos hf1, hdrop, hlf]
   exact tailRowsOf_eq tail lf first rows hrows
 
+
+/-! ## The FunT keys of the Mach program's functions (IMAGE-FUNS) -/
+
+/-- `fun_keys`: the `(module atom, FuncId)` of each Mach function, in order. -/
+theorem fun_keys_val (prog : mach.PhysMachProgram) (keys : alloc.vec.Vec (Std.U32 × Std.U32))
+    (h : BeamcCore.Orch.fun_keys prog = ok keys) :
+    keys.val = prog.functions.val.map (fun f => (f.mod_atom, f.id)) := by
+  unfold BeamcCore.Orch.fun_keys BeamcCore.Orch.fun_keys_loop at h
+  have key := loop_ind _ (fun (z : alloc.vec.Vec (Std.U32 × Std.U32) × Std.Usize) =>
+      prog.functions.val.length + 1 - z.2.val)
+    (fun z => z.2.val ≤ prog.functions.val.length ∧
+      z.1.val = (prog.functions.val.take z.2.val).map (fun f => (f.mod_atom, f.id)))
+    (fun y => y.val = prog.functions.val.map (fun f => (f.mod_atom, f.id)))
+    (by
+      rintro ⟨acc, g⟩ ⟨hg, hacc⟩
+      dsimp only at hg hacc
+      simp only [BeamcCore.Orch.fun_keys_loop.body]
+      by_cases hlt : g < alloc.vec.Vec.len prog.functions
+      · have hgv : g.val < prog.functions.val.length := by simpa [alloc.vec.Vec.len] using hlt
+        simp only [hlt, ↓reduceIte]
+        constructor
+        · intro y hy
+          obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+          obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+          obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+          cases Result.ok_injective hy
+        · intro x' hx
+          obtain ⟨pmf, hpmf, hx⟩ := (bind_eq_ok _ _ _).mp hx
+          obtain ⟨acc1, hacc1, hx⟩ := (bind_eq_ok _ _ _).mp hx
+          obtain ⟨g1, hg1, hx⟩ := (bind_eq_ok _ _ _).mp hx
+          have hg1v := add1_ok _ _ hg1
+          have hx' := Result.ok_injective hx
+          simp only [cont.injEq] at hx'
+          subst hx'
+          have hp := vidx hpmf
+          have hpush := push_ok _ _ _ hacc1
+          dsimp only
+          refine ⟨⟨by omega, ?_⟩, by omega⟩
+          rw [hg1v, hpush, hacc, List.take_succ, hp]
+          simp
+      · have hge : prog.functions.val.length ≤ g.val := by
+          have : ¬ g.val < prog.functions.val.length := fun c => hlt (by simpa [alloc.vec.Vec.len] using c)
+          omega
+        simp only [hlt, ↓reduceIte]
+        constructor
+        · intro y hy
+          have hy' := Result.ok_injective hy
+          simp only [done.injEq] at hy'
+          subst hy'
+          rw [hacc, List.take_of_length_le hge]
+        · intro x' hx
+          cases Result.ok_injective hx)
+    (alloc.vec.Vec.with_capacity _ _, 0#usize) keys
+    ⟨by simp, by simp [alloc.vec.Vec.with_capacity]⟩ h
+  exact key
+
 end BeamcProofs.Top.Orch.LocalFuns
