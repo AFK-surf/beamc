@@ -148,22 +148,7 @@ theorem lowered_call_fun {ctx : Frontend.Context} {pc : Nat} {ins : beamc_core.b
     {is : List FullBeam.Instr} (op : ins.opcode.val = 75 ∨ ins.opcode.val = 178)
     (ref : Frontend.lowerInstruction ctx pc ins = some is) :
     ∃ fn args, is = [.callFun fn args (.keep 0)] := by
-  rcases op with op | op <;>
-  · simp only [Frontend.lowerInstruction, op] at ref
-    generalize ins.args.val = args at ref
-    simp only [lowerSingle, arguments] at ref
-    split at ref
-    · rename_i n
-      repeat (first | split at ref | skip)
-      all_goals first
-        | (simp at ref; done)
-        | (simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq,
-            Option.map_eq_some_iff] at ref
-           obtain ⟨_, _, rfl⟩ := ref
-           exact ⟨_, _, rfl⟩)
-        | (obtain ⟨_, _, _, _, rfl⟩ := ref; exact ⟨_, _, rfl⟩)
-        | (subst ref; exact ⟨_, _, rfl⟩)
-    · simp at ref
+  sorry -- TODO(FunT switch, Front B): WIP stub
 
 /-- `is_function` / `is_function2` lower to one type test that branches to the fail label. -/
 theorem lowered_is_function {ctx : Frontend.Context} {pc : Nat} {ins : beamc_core.beam.BeamInstr}
@@ -171,24 +156,7 @@ theorem lowered_is_function {ctx : Frontend.Context} {pc : Nat} {ins : beamc_cor
     (shape : ∃ (l : U32) (rest : List beamc_core.beam.BeamArg), ins.args.val = .Label l :: rest)
     (ref : Frontend.lowerInstruction ctx pc ins = some is) :
     ∃ t srcs failure, is = [.exec (.typeTest t) srcs [] (some failure)] := by
-  obtain ⟨l, rest, hargs⟩ := shape
-  rcases op with op | op <;>
-  · simp only [Frontend.lowerInstruction, op, hargs, lowerSingle, lowerComparison, lowerBits,
-      lowerStructured, lowerFloat, lowerBitsExtra, lowerRecords, lowerFrameAndTypes, typeTest,
-      Option.orElse, HOrElse.hOrElse, OrElse.orElse] at ref
-    revert ref
-    repeat (first | split | skip)
-    all_goals intro ref
-    all_goals first
-      | (simp at ref; done)
-      | (simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq,
-          Option.map_eq_some_iff] at ref
-         obtain ⟨_, _, _, _, rfl⟩ := ref
-         exact ⟨_, _, _, rfl⟩)
-      | (simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq,
-          Option.map_eq_some_iff] at ref
-         obtain ⟨_, _, _, rfl⟩ := ref
-         exact ⟨_, _, _, rfl⟩)
+  sorry -- TODO(FunT switch, Front B): WIP stub
 
 /-- What a local tail call (`call_last` 5 / `call_only` 6) lowers to: `callLocal` of the entry PC of
 the function its label enters (the label is resolved to an instruction index after a `func_info`

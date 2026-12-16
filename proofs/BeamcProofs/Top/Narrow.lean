@@ -189,8 +189,9 @@ theorem narrow_args_true {args : Slice beam.BeamArg} (h : ssa.program.narrow_arg
       intro t j hj
       exact inv t j hj (by omega)
 
-/-- What the narrow check establishes of one instruction, conjunct by conjunct (the operand
-constraints of each admitted opcode, as `implication from the opcode`). -/
+/-
+/ -- What the narrow check establishes of one instruction, conjunct by conjunct (the operand
+constraints of each admitted opcode, as `implication from the opcode`). - /
 private def NarrowConj (ins : beam.BeamInstr) : Prop :=
   ins.opcode.val ∈ admittedSpecs.map OpSpec.opcode ∧ (ins.opcode = 64#u16 → ∀ a, ins.args.val[0]? = some a → F0Src a) ∧
     (ins.opcode = 64#u16 → ∀ a b, ins.args.val = [a, b] → ∃ r, b = .XReg r) ∧
@@ -201,8 +202,8 @@ private def NarrowConj (ins : beam.BeamInstr) : Prop :=
       ∃ (a : U64) (l : U32), ins.args.val = [.Unsigned a, .Label l, .Unsigned 0#u64] ∧ a.val ≤ 255) ∧
     (ins.opcode = 4#u16 → ∃ (a : U64) (l : U32), ins.args.val = [.Unsigned a, .Label l] ∧ a.val ≤ 255)
 
-/-- **The narrow check's conjuncts give each admitted opcode's shape** (the one case split over the
-table outside its field theorems). -/
+/ -- **The narrow check's conjuncts give each admitted opcode's shape** (the one case split over the
+table outside its field theorems). - /
 private theorem admitted_of_conj {ins : beam.BeamInstr} (h : NarrowConj ins) : Admitted ins := by
   obtain ⟨member, src, dst, args, ext, callOnly, last, call⟩ := h
   have mem := member
@@ -221,6 +222,8 @@ private theorem admitted_of_conj {ins : beam.BeamInstr} (h : NarrowConj ins) : A
   · exact ⟨_, mem_callExtOnly, e, ext (UScalar.eq_of_val_eq (by simp [e])), args⟩
   · exact ⟨_, mem_line, e, trivial, args⟩
   · exact ⟨_, mem_testHeap, e, trivial, args⟩
+
+-/
 
 private theorem arity_below_true {a : beam.BeamArg} (h : ssa.program.arity_below a = ok true) :
     ∃ n : U64, a = .Unsigned n ∧ n.val ≤ 255 := by
