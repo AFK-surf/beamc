@@ -332,7 +332,9 @@ theorem nv_of_exc_raised_vr {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs
   nv_of_exc_raised (BeamcProofs.RouteB.Cut.Word.justifiesWord VR) hex dep pv hep vsem al lits decided
     hm bound
 
-/-- **`u1raised` at a paired BIF barrier** (the composition, Draft): BAR-ROW from the machine step
+/-- **`u1raised` at a paired BIF barrier** (the composition, Draft). **No certified consumer until
+`CALLBIFDIRECT-NOT-ADMITTED` closes (K2)**: a certified image admits no `thunk .bifDirect` call
+(`encode/verify.rs` `CERTIFIED_RT_THUNKS`; lead ruling 12-16 22:00, outcome (i)). BAR-ROW from the machine step
 at the `bifDirect` call, the arguments from `BarArgsDenote`, then P1's `u1raised_of_barrier`. The
 conclusion is `src_taken_sound`'s `u1raised` body, with the machine call's own trace. -/
 theorem u1raised_at_barrier {tbl : AbiTable W} {runtime : Runtime W} {sm sm' : MachEv.State W}
