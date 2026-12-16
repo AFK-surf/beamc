@@ -777,6 +777,24 @@ def projectSource (link : Frontend.Linkage) (module : beam.BeamModule)
   | some original => some (.reference original)
   | none => extendedModule link module literals
 
+/-- **A module projects** (through the reference projection, or else the extended source) when its
+tables are accepted, every instruction lowers under `lowerSource`, and its export / local fun
+tables build (`Frontend.moduleTables_some`). -/
+theorem projectSource_isSome {link : Frontend.Linkage} {module : beam.BeamModule}
+    {literals : List (Option FullVal)} {ctx : Frontend.Context}
+    (accepted : Frontend.tablesAccepted module = true)
+    (hctx : Frontend.moduleContext link module literals = some ctx)
+    (pieces : (sourcePieces ctx).isSome)
+    (tables : ∃ entries fs, (sourceLowering% exportEntries) ctx = some entries ∧
+      (sourceLowering% localFunEntries) ctx = some fs ∧ (List.map Prod.fst entries).Nodup) :
+    (projectSource link module literals).isSome := by
+  unfold projectSource
+  split
+  · rfl
+  · obtain ⟨ps, hps⟩ := Option.isSome_iff_exists.mp pieces
+    obtain ⟨entries, fs, he, hf, nd⟩ := tables
+    simp [extendedModule, accepted, hctx, hps, he, hf, nd]
+
 theorem project_source_reference {link : Frontend.Linkage} {module : beam.BeamModule}
     {literals : List (Option FullVal)} {p : FullBeam.Program}
     (projected : Frontend.projectModule link module literals = some p) :

@@ -954,12 +954,19 @@ def ProjOk (spec : LiftAdmit.OpSpec) : Prop :=
     m = stripReflection d → (∀ a ∈ m.atoms.val, a ∈ link.names) → TablesNarrow m →
     ∀ {lits : List (Option FullVal)} {ctx : Context}, moduleContext link m lits = some ctx →
     ∀ {ins : BeamInstr}, ins ∈ m.code.val → ins.opcode.val = spec.opcode → spec.shape ins →
-      ∀ pc : Nat, (lowerInstruction ctx pc ins).isSome
+      ∀ pc : Nat, (LiftGuard.lowerSource ctx pc ins).isSome
+
+/-- A reference lowering is a `lowerSource` lowering. -/
+theorem lowerSource_isSome_of_reference {ctx : Context} {pc : Nat} {ins : BeamInstr}
+    (ref : (lowerInstruction ctx pc ins).isSome) : (LiftGuard.lowerSource ctx pc ins).isSome := by
+  obtain ⟨is, h⟩ := Option.isSome_iff_exists.mp ref
+  simp [LiftGuard.lowerSource, h]
 
 set_option hygiene false in
 /-- The decoded operand facts of `ins` every `projects` case starts from. -/
 local macro "proj_start" : tactic => `(tactic| (
   intro link m d bytes hd hm atomsIn narrow lits ctx hctx ins mem op shape pc
+  apply lowerSource_isSome_of_reference
   simp only [LiftAdmit.specLabel, LiftAdmit.specFuncInfo, LiftAdmit.specIntCodeEnd, LiftAdmit.specCall,
     LiftAdmit.specCallLast, LiftAdmit.specCallOnly, LiftAdmit.specReturn, LiftAdmit.specMove,
     LiftAdmit.specCallExtOnly, LiftAdmit.specLine, LiftAdmit.specTestHeap, LiftAdmit.specJump] at op shape
@@ -1121,7 +1128,7 @@ theorem lower_f0 (hd : beam.decode_module bytes = ok (.Ok d)) (hm : m = stripRef
     (atomsIn : ∀ a ∈ m.atoms.val, a ∈ link.names) (narrow : TablesNarrow m)
     {lits : List (Option FullVal)} {ctx : Context} (hctx : moduleContext link m lits = some ctx)
     {ins : BeamInstr} (mem : ins ∈ m.code.val) (f0 : LiftAdmit.Admitted ins) (pc : Nat) :
-    (lowerInstruction ctx pc ins).isSome := by
+    (LiftGuard.lowerSource ctx pc ins).isSome := by
   obtain ⟨spec, specMem, op, shape, _⟩ := f0
   exact projects_all spec specMem hd hm atomsIn narrow hctx mem op shape pc
 
@@ -1139,13 +1146,13 @@ private theorem mapM_isSome {α β : Type} {f : α → Option β} :
     simp [List.mapM_cons, hy, hys]
 
 /-- **A narrow decoded module projects.** -/
-theorem projectModule_some {link : Linkage} {m d : BeamModule} {bytes : Slice U8}
+theorem projectSource_some {link : Linkage} {m d : BeamModule} {bytes : Slice U8}
     (hd : beam.decode_module bytes = ok (.Ok d)) (hm : m = stripReflection d)
     (atomsIn : ∀ a ∈ m.atoms.val, a ∈ link.names) (narrow : TablesNarrow m)
     (atomsUnique : m.atoms.val.Nodup)
     (exportsUnique : (m.exports.val.map fun e => (e.fun_atom.val, e.arity.val)).Nodup)
     (f0 : ∀ ins ∈ m.code.val, LiftAdmit.Admitted ins) (literals : List (Option FullVal)) :
-    ∃ p, projectModule link m literals = some p := by
+    ∃ p, LiftGuard.projectSource link m literals = some p := by
   subst hm
   set m := stripReflection d with hmDef
   obtain ⟨dv, hl, ops⟩ := decode_module_operands hd
@@ -1162,8 +1169,8 @@ theorem projectModule_some {link : Linkage} {m d : BeamModule} {bytes : Slice U8
   have offsetsLen : ctx.offsets.size = m.code.val.length + 1 := by
     simp [ctx, instructionOffsets, List.length_scanl]
   -- instructions
-  have pieces : (instructionPieces ctx).isSome := by
-    unfold instructionPieces
+  have pieces : (LiftGuard.sourcePieces ctx).isSome := by
+    unfold LiftGuard.sourcePieces
     apply mapM_isSome
     rintro ⟨ins, i⟩ mem
     have hi : i < m.code.val.length := (List.mem_zipIdx mem).2.1 |> fun h => by simpa using h
@@ -1190,8 +1197,8 @@ theorem projectModule_some {link : Linkage} {m d : BeamModule} {bytes : Slice U8
       simp [Array.getElem?_eq_getElem hlt]
     obtain ⟨pc, hpc⟩ := Option.isSome_iff_exists.mp pcSome
     exact ⟨atom, pc, hatom, hpc⟩
-  exact Option.isSome_iff_exists.mp (projectModule_isSome accepted hctx pieces exportOne
-    narrow.funsEmpty exportsUnique atomsUnique)
+  exact Option.isSome_iff_exists.mp (LiftGuard.projectSource_isSome accepted hctx pieces
+    (moduleTables_some hctx exportOne narrow.funsEmpty exportsUnique atomsUnique))
 
 /-! ### Every module has a context -/
 
@@ -1519,9 +1526,9 @@ theorem sourceProjects_narrow {raw : List (Slice Std.U8)} {target : BeamcCore.Op
       rw [linked, atomsEq]
       exact inNames
     have uniq := (inFragment k m hm).exportsUnique
-    obtain ⟨p, hp⟩ := projectModule_some hd hmd atomsIn (tables m mem)
+    obtain ⟨p, hp⟩ := projectSource_some hd hmd atomsIn (tables m mem)
       (inFragment k m hm).atomsUnique uniq (f0 m mem) (moduleLiterals link st.beam.modules.val k)
-    exact ⟨mc, hmc, named, _, LiftGuard.project_source_reference hp⟩
+    exact ⟨mc, hmc, named, _, hp⟩
   apply projectModules_some
   · intro k hk
     rw [planProg] at hk
