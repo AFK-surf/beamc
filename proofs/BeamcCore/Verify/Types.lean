@@ -509,6 +509,7 @@ inductive mach_verify.linear.table.RtResult where
 | Own : mach_verify.linear.table.RtResult
 | Resolver : mach_verify.linear.table.RtResult
 | Fresh : mach_verify.linear.table.RtResult
+| Value : mach_verify.linear.table.RtResult
 
 /-- [beamc_core::mach_verify::linear::table::RtKind]
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
