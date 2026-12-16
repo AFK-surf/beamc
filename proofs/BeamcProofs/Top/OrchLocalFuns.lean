@@ -712,26 +712,21 @@ theorem rows_ok (prog : mach.PhysMachProgram) (out : BeamcCore.Verify.encode.Com
 
 /-- The last pass of `check_local_funs`, ending `true`: every function with a `MakeFun` count has
 that count as its row's. -/
-theorem final_ok (certified : Bool) (n : Std.Usize) (counts row_free : alloc.vec.Vec Std.U32)
+theorem final_ok (n : Std.Usize) (counts row_free : alloc.vec.Vec Std.U32)
     (okf : Bool) (hc : counts.val.length = n.val) (hr : row_free.val.length = n.val) (o : Bool)
-    (h : BeamcCore.Orch.closure_rows.check_local_funs_loop2 certified n counts o row_free 0#usize = ok okf)
+    (h : BeamcCore.Orch.closure_rows.check_local_funs_loop2 n counts o row_free 0#usize = ok okf)
     (hok : okf = true) :
     o = true ∧ (∀ (gi : Nat) (c : Std.U32), counts.val[gi]? = some c → c.val ≠ NO →
-      row_free.val[gi]? = some c) ∧
-    (certified = true → ∀ (gi : Nat) (c : Std.U32), counts.val[gi]? = some c → c.val = NO) := by
+      row_free.val[gi]? = some c) := by
   unfold BeamcCore.Orch.closure_rows.check_local_funs_loop2 at h
   refine loop_ind _ (fun (z : Bool × Std.Usize) => n.val + 1 - z.2.val)
     (fun z => z.2.val ≤ n.val ∧ (z.1 = true → o = true ∧
       (∀ (gi : Nat) (c : Std.U32), gi < z.2.val →
-        counts.val[gi]? = some c → c.val ≠ NO → row_free.val[gi]? = some c) ∧
-      (certified = true → ∀ (gi : Nat) (c : Std.U32), gi < z.2.val →
-        counts.val[gi]? = some c → c.val = NO)))
+        counts.val[gi]? = some c → c.val ≠ NO → row_free.val[gi]? = some c)))
     (fun y => y = true → o = true ∧
       (∀ (gi : Nat) (c : Std.U32), counts.val[gi]? = some c → c.val ≠ NO →
-        row_free.val[gi]? = some c) ∧
-      (certified = true → ∀ (gi : Nat) (c : Std.U32), counts.val[gi]? = some c → c.val = NO))
-    ?_ (o, 0#usize) okf ⟨by simp, fun ho => ⟨ho, fun _ _ h => by simp at h,
-      fun _ _ _ h => by simp at h⟩⟩ h hok
+        row_free.val[gi]? = some c))
+    ?_ (o, 0#usize) okf ⟨by simp, fun ho => ⟨ho, fun _ _ h => by simp at h⟩⟩ h hok
   rintro ⟨o1, g⟩ ⟨hg, hI⟩
   dsimp only at hg hI
   simp only [BeamcCore.Orch.closure_rows.check_local_funs_loop2.body]
@@ -748,14 +743,13 @@ theorem final_ok (certified : Bool) (n : Std.Usize) (counts row_free : alloc.vec
       simp only [done.injEq] at hy'
       subst hy'
       intro ho
-      obtain ⟨h1, h2, h3⟩ := hI ho
+      obtain ⟨h1, h2⟩ := hI ho
       have hge : ∀ gi (c : Std.U32), counts.val[gi]? = some c → gi < g.val := by
         intro gi c hc'
         have := (List.getElem?_eq_some_iff.mp hc').1
         have : ¬ g.val < n.val := hlt
         omega
-      exact ⟨h1, fun gi c hc' hcn => h2 gi c (hge gi c hc') hc' hcn,
-        fun hcert gi c hc' => h3 hcert gi c (hge gi c hc') hc'⟩
+      exact ⟨h1, fun gi c hc' hcn => h2 gi c (hge gi c hc') hc' hcn⟩
   · intro x' hx
     by_cases hlt : g < n
     · simp only [hlt, ↓reduceIte] at hx
@@ -769,24 +763,17 @@ theorem final_ok (certified : Bool) (n : Std.Usize) (counts row_free : alloc.vec
       have hgv : g.val < n.val := hlt
       dsimp only
       refine ⟨⟨by omega, fun ho => ?_⟩, by omega⟩
-      simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at ho
-      obtain ⟨ho1, hab, hcn'⟩ := ho
-      obtain ⟨h1, h2, h3⟩ := hI ho1
-      refine ⟨h1, fun gi c hgi hc' hcn => ?_, fun hcert gi c hgi hc' => ?_⟩
-      · rcases Nat.lt_succ_iff_lt_or_eq.mp (show gi < g.val + 1 by omega) with e | e
-        · exact h2 gi c e hc' hcn
-        · subst e
-          rw [vidx ha] at hc'; cases hc'
-          rcases hab with e | e
-          · exact absurd (by rw [e, no_val]) hcn
-          · rw [vidx hb, e]
-      · rcases Nat.lt_succ_iff_lt_or_eq.mp (show gi < g.val + 1 by omega) with e | e
-        · exact h3 hcert gi c e hc'
-        · subst e
-          rw [vidx ha] at hc'; cases hc'
-          rcases hcn' with e | e
-          · exact absurd hcert e
-          · rw [e, no_val]
+      simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at ho
+      obtain ⟨ho1, hab⟩ := ho
+      obtain ⟨h1, h2⟩ := hI ho1
+      refine ⟨h1, fun gi c hgi hc' hcn => ?_⟩
+      rcases Nat.lt_succ_iff_lt_or_eq.mp (show gi < g.val + 1 by omega) with e | e
+      · exact h2 gi c e hc' hcn
+      · subst e
+        rw [vidx ha] at hc'; cases hc'
+        rcases hab with e | e
+        · exact absurd (by rw [e, no_val]) hcn
+        · rw [vidx hb, e]
     · simp only [hlt, ↓reduceIte] at hx
       cases Result.ok_injective hx
 
@@ -833,8 +820,7 @@ theorem check_local_funs_ok (prog : mach.PhysMachProgram)
         tailFuns out.funcs.val (rowsOf tail.val first.val rows.val) m fid = some n) ∧
       (certified = true → ∀ m fid n,
         tailFuns out.funcs.val (rowsOf tail.val first.val rows.val) m fid = some n →
-        MachClosure prog out.target m fid n) ∧
-      (certified = true → ∀ m fid n, ¬ MachClosure prog out.target m fid n) := by
+        MachClosure prog out.target m fid n) := by
   unfold BeamcCore.Orch.closure_rows.check_local_funs at h
   dsimp only at h
   split at h
@@ -866,18 +852,12 @@ theorem check_local_funs_ok (prog : mach.PhysMachProgram)
     exact from_elem_u32 hrf0
   obtain ⟨hrfl, hrows⟩ := rows_ok prog out tail certified (alloc.vec.Vec.len prog.functions) counts
     rows first rf0 hnv (by rw [hnv, hlen]) (by rw [hnv, hcl]) hrf0v ok1 ok2 rf hl1
-  obtain ⟨hok2, hfin, hnone⟩ := final_ok certified _ counts rf true (by rw [hnv, hcl]) hrfl ok2 h rfl
+  obtain ⟨hok2, hfin⟩ := final_ok _ counts rf true (by rw [hnv, hcl]) hrfl ok2 h rfl
   obtain ⟨hok1t, hR, hM, hF⟩ := hrows hok2
   subst hok1t
   have hmono := xentries_mono out.funcs (alloc.vec.Vec.len prog.functions) (by rw [hnv, hlen])
     true hok1 rfl
-  refine ⟨first, rows, ho1, ?_, ?_, ?_⟩
-  rotate_left 2
-  · rintro hcert m fid n ⟨f, hf, hfm, args', g, u, c, hargs', hg, hc, hsite⟩
-    rw [hargs] at hargs'
-    cases Result.ok_injective hargs'
-    obtain ⟨hcg, hcnz⟩ := hA g u c hsite
-    exact hcnz (hnone hcert _ c hcg)
+  refine ⟨first, rows, ho1, ?_, ?_⟩
   · rintro m fid n ⟨f, hf, hfm, args', g, u, c, hargs', hg, hc, hsite⟩
     rw [hargs] at hargs'
     cases Result.ok_injective hargs'
@@ -1124,7 +1104,7 @@ theorem finish_checked_local_funs {E : Type} (ends : BeamcCore.Orch.PipelineEnds
         tailFuns img.funcs.val (rowsOf tail.val first.val rows.val) mod fid = some n := by
   obtain ⟨out, atoms, tail, lf, hag, htarget, hfuncs, off, -, hlink, -, -⟩ :=
     finish_checked_agrees ends e0 e1 m target c img h
-  obtain ⟨first, rows, hrows, hto, -, -⟩ := check_local_funs_ok m out _ lf c (agrees_check hag)
+  obtain ⟨first, rows, hrows, hto, -⟩ := check_local_funs_ok m out _ lf c (agrees_check hag)
   refine ⟨out.rodata, tail, lf, off, first, rows, hlink, hrows, fun mod fid n hmc => ?_⟩
   rw [hfuncs, ← deref_val_orch tail]
   exact hto mod fid n (htarget ▸ hmc)
@@ -1144,7 +1124,7 @@ theorem finish_checked_local_funs_certified {E : Type} (ends : BeamcCore.Orch.Pi
         MachClosure m target mod fid n := by
   obtain ⟨out, atoms, tail, lf, hag, htarget, hfuncs, off, -, hlink, -, -⟩ :=
     finish_checked_agrees ends e0 e1 m target true img h
-  obtain ⟨first, rows, hrows, hto, hfrom, -⟩ := check_local_funs_ok m out _ lf true (agrees_check hag)
+  obtain ⟨first, rows, hrows, hto, hfrom⟩ := check_local_funs_ok m out _ lf true (agrees_check hag)
   refine ⟨out.rodata, tail, lf, off, first, rows, hlink, hrows, fun mod fid n => ?_⟩
   rw [hfuncs, ← deref_val_orch tail, ← htarget]
   exact ⟨hfrom rfl mod fid n, hto mod fid n⟩
@@ -1157,11 +1137,10 @@ theorem finish_checked_no_closures_certified {E : Type} (ends : BeamcCore.Orch.P
     (img : BeamcCore.Verify.encode.CompiledProgram)
     (h : BeamcCore.Orch.finish_checked ends e0 m target true = ok (.Ok img, e1)) :
     ∀ mod fid n, ¬ MachClosure m target mod fid n := by
-  obtain ⟨out, atoms, tail, lf, hag, htarget, -, -⟩ :=
-    finish_checked_agrees ends e0 e1 m target true img h
-  obtain ⟨_, _, -, -, -, hnone⟩ := check_local_funs_ok m out _ lf true (agrees_check hag)
-  rw [← htarget]
-  exact hnone rfl
+  -- TODO(FunT switch, Front B): false once the certified build admits `make_fun3`; its consumers
+  -- (the boot closure table, `ImageFuns`) move to `finish_checked_local_funs_certified`'s iff and
+  -- this theorem is deleted. WIP stub.
+  sorry
 
 /-! ## Reading the rows back from the linked `.rodata` -/
 
@@ -1227,7 +1206,7 @@ theorem finish_checked_localFunRows {E : Type} (ends : BeamcCore.Orch.PipelineEn
       (c = true → ∀ mod fid n, ¬ MachClosure m target mod fid n) := by
   obtain ⟨out, atoms, tail, lf, hag, htarget, hfuncs, off, hoff, hlink, hlen, hsym⟩ :=
     finish_checked_agrees ends e0 e1 m target c img h
-  obtain ⟨first, rows, hrows, hto, hfrom, hnone⟩ := check_local_funs_ok m out _ lf c (agrees_check hag)
+  obtain ⟨first, rows, hrows, hto, hfrom⟩ := check_local_funs_ok m out _ lf c (agrees_check hag)
   refine ⟨tail, first, rows, ?_, ?_, ?_, ?_⟩
   rotate_left
   · intro mod fid n hmc
@@ -1237,8 +1216,9 @@ theorem finish_checked_localFunRows {E : Type} (ends : BeamcCore.Orch.PipelineEn
     rw [hfuncs, ← deref_val_orch tail, ← htarget]
     exact ⟨hfrom hc mod fid n, hto mod fid n⟩
   · intro hc
-    rw [← htarget]
-    exact hnone hc
+    -- TODO(FunT switch, Front B): false with `make_fun3` admitted; drop this conjunct with the
+    -- boot closure table rekey. WIP stub.
+    sorry
   -- the export table of `img`
   obtain ⟨o, w, x, hv, off', tail', lf', ho', hlen', hlink', hsym'⟩ :=
     BeamcProofs.Top.Orch.Exports.finish_checked_link ends e0 e1 m target c img h

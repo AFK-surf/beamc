@@ -1589,8 +1589,8 @@ theorem closureNames_nodup {m : BeamModule} {mc : BeamcCore.Opt.ssa.program.ModC
             by_cases hn' : id' = BeamcCore.Lift.ssa.program.NONE
             · simp [hr', hn'] at hr
             · simp [hr', hn'] at hr
-              obtain ⟨rfl, -⟩ := hr
-              exact ids.1 ⟨r, rm, rfl⟩
+              obtain ⟨e, -⟩ := hr
+              exact ids.1 ⟨r, rm, e⟩
         · intro mem
           obtain ⟨⟨i, j⟩, pm, hj⟩ := List.mem_map.mp mem
           obtain ⟨r, rm, hr⟩ := List.mem_filterMap.mp pm
