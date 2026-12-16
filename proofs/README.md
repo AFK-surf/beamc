@@ -267,6 +267,16 @@ No `sorry`, `admit`, `native_decide`, `bv_decide`, custom `axiom`, `implemented_
 in proof files; every constant of `BeamcProofs.*` may only depend on `propext`,
 `Classical.choice`, `Quot.sound` (`scripts/audit.sh`, also run in CI).
 
+**`funindex-explicit`** (FUNINDEX-TOP, P1 ruling 12-15): a closed statement (`def Stmt.*` in
+`BeamcProofs/Top/`) that translates the lifter output `st.core` with `CoreToFullSsa.program` /
+`programExt` / `LiftSsaExt.program` / `programLink` passes the run's FunT index table explicitly,
+`(some st.funIndex)` (`Top/FunIndexTop.lean`), never the fail-closed default `none`.
+`scripts/funindex-explicit.py` checks it in `audit.sh --static` and in Proofs split; `--selftest`
+checks that the rule rejects a statement without the table. Counter-example (fails the audit):
+`def Stmt.x : Prop := ∀ st, ∃ input, CoreToFullSsa.programExt st.core ext = some input`.
+Translations of other programs (lowered, optimized, a generic `p`) and the default arguments
+themselves are LIFTHOP_OPEN switch-gate row `FUNINDEX-DEFAULT-DELETE`.
+
 ## Runtime assumptions (trusted, not proved)
 
 Statements about `beamrt` (not extracted) that compiler-side theorems rely on. Each entry
