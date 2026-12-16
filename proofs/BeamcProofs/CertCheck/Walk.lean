@@ -43,34 +43,36 @@ noncomputable def moveFlags (R : Reads) (st st1 : MState) (x : Nat) : FlagState 
 
 set_option maxHeartbeats 3000000 in
 /-- **A substituting move keeps a coherent valuation** (same reads), with the extension `Ex`
-as the new environment. -/
-theorem cohMove_ex (R : Reads) {ar ar' : Arena} {st st1 : MState}
+as the new environment and any live set `L` between `E`'s and `E`'s on the old nodes (the default
+makes every new node live, `cohMove_ex`; a growth whose new value nodes are not yet defined keeps
+`E.live`, `CohGrow.cohGrow_dead`). -/
+theorem cohMove_exL (R : Reads) {ar ar' : Arena} {st st1 : MState}
     {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState}
     (hc : Coh Zn R ar st E ρ φ) (ba : Below (ar, st)) (bm : BelowM (ar, st))
     (rb : BeamcProofs.CertCheck.Region.RegionBelow st ar.nodes.val.length)
     (s01 : SStep (ar, st) (ar', st1))
     (wf : Arena.WF (wArena ar')) (fu : FreshUnique (wArena ar')) (opq : OpqFree E)
     (noOvf : ar'.overflow = false) (small : ar'.nodes.val.length ≤ 4294967295)
-    (hnv : ∀ i w, ar.nodes.val.length ≤ i → (wArena ar')[i]? = some w → isValueNode w = true →
+    (L : Nat → Prop) (hLE : ∀ i, E.live i → L i) (hL : ∀ i, L i → i < ar.nodes.val.length → E.live i)
+    (hnv : ∀ i w, L i → ar.nodes.val.length ≤ i → (wArena ar')[i]? = some w → isValueNode w = true →
       ∃ t v, E.valNode i = some (t, v) ∧
         BeamcProofs.Sim.LaneRepr E.view t (moveWord R ar.nodes.val.length st1 i) v) :
     Coh Zn R ar' st1
-        (Ex (wArena ar') ar.nodes.val.length E ρ φ (moveWord R ar.nodes.val.length st1)
-          (moveFlags R st st1))
+        { Ex (wArena ar') ar.nodes.val.length E ρ φ (moveWord R ar.nodes.val.length st1)
+          (moveFlags R st st1) with live := L }
         (ρx (wArena ar') ar.nodes.val.length E ρ φ (moveWord R ar.nodes.val.length st1)
           (moveFlags R st st1))
         (φx (wArena ar') ar.nodes.val.length E ρ φ (moveWord R ar.nodes.val.length st1)
           (moveFlags R st st1)) ∧
-      OpqFree (Ex (wArena ar') ar.nodes.val.length E ρ φ (moveWord R ar.nodes.val.length st1)
-          (moveFlags R st st1)) ∧
-      (Ex (wArena ar') ar.nodes.val.length E ρ φ (moveWord R ar.nodes.val.length st1)
-          (moveFlags R st st1)).memAt = E.memAt ∧
-      (Ex (wArena ar') ar.nodes.val.length E ρ φ (moveWord R ar.nodes.val.length st1)
-          (moveFlags R st st1)).view = E.view ∧
+      OpqFree { Ex (wArena ar') ar.nodes.val.length E ρ φ (moveWord R ar.nodes.val.length st1)
+          (moveFlags R st st1) with live := L } ∧
+      { Ex (wArena ar') ar.nodes.val.length E ρ φ (moveWord R ar.nodes.val.length st1)
+          (moveFlags R st st1) with live := L }.memAt = E.memAt ∧
+      { Ex (wArena ar') ar.nodes.val.length E ρ φ (moveWord R ar.nodes.val.length st1)
+          (moveFlags R st st1) with live := L }.view = E.view ∧
       (∀ x, x < ar.nodes.val.length → ρx (wArena ar') ar.nodes.val.length E ρ φ
           (moveWord R ar.nodes.val.length st1) (moveFlags R st st1) x = ρ x) ∧
-      (∀ i, E.live i → (Ex (wArena ar') ar.nodes.val.length E ρ φ
-          (moveWord R ar.nodes.val.length st1) (moveFlags R st st1)).live i) := by
+      (∀ i, E.live i → L i) := by
   have af : AddsFresh (ar, st) (ar', st1) := (s01.2 ba noOvf).2
   have pre : ar.nodes.val <+: ar'.nodes.val := s01.1.1.1
   have preW : wArena ar <+: wArena ar' := wArena_prefix pre
@@ -78,10 +80,10 @@ theorem cohMove_ex (R : Reads) {ar ar' : Arena} {st st1 : MState}
   set n0 := ar.nodes.val.length with hn0def
   set fv := moveWord R n0 st1
   set flv := moveFlags R st st1
-  set E' := Ex (wArena ar') n0 E ρ φ fv flv
+  set E' := { Ex (wArena ar') n0 E ρ φ fv flv with live := L }
   set ρ' := ρx (wArena ar') n0 E ρ φ fv flv
   set φ' := φx (wArena ar') n0 E ρ φ fv flv
-  have pv' : PathVal (wArena ar') E' ρ' := extend_pathVal wf fu opq preW hn0 hc.pv hnv
+  have pv' : PathVal (wArena ar') E' ρ' := extend_pathVal_live L wf fu opq preW hn0 hc.pv hL hnv
   have fv' : FlagsVal (wArena ar') ρ' φ' := extend_flagsVal wf opq preW hn0 hc.fv
   have ρold : ∀ x, x < n0 → ρ' x = ρ x := fun x hx => ρx_old hx
   have φold : ∀ x, x < n0 → φ' x = φ x := fun x hx => φx_old hx
@@ -102,7 +104,7 @@ theorem cohMove_ex (R : Reads) {ar ar' : Arena} {st st1 : MState}
   have step_ : st1.epoch = st.epoch := s01.1.2.2.2.2.1
   have reg1 := hc.region.extend (E' := E') (ρ' := ρ') rfl rfl rb ρold s01.1.2.2.2.2.2
   refine ⟨⟨pv', fv', ⟨fun r x hx => ?_, fun hne => ?_, ?_⟩, noOvf, small, ?_, reg1⟩,
-    fun k a b hk => opq k a b hk, rfl, rfl, ρold, fun i h => Or.inl h⟩
+    fun k a b hk => opq k a b hk, rfl, rfl, ρold, hLE⟩
   · rcases af.1 r x hx with h0 | nf
     · rw [ρold x (ba.2.1 r x h0)]; exact hc.hm.regs r x h0
     · obtain ⟨hx0, k, hk⟩ := nf
@@ -131,6 +133,39 @@ theorem cohMove_ex (R : Reads) {ar ar' : Arena} {st st1 : MState}
     refine ⟨M, by rw [step_]; exact hM, ?_⟩
     rw [hmem, stmem, memOld]
   · rw [stmem]; exact hc.mem8
+
+/-- **A substituting move keeps a coherent valuation** (same reads), every new node live. -/
+theorem cohMove_ex (R : Reads) {ar ar' : Arena} {st st1 : MState}
+    {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState}
+    (hc : Coh Zn R ar st E ρ φ) (ba : Below (ar, st)) (bm : BelowM (ar, st))
+    (rb : BeamcProofs.CertCheck.Region.RegionBelow st ar.nodes.val.length)
+    (s01 : SStep (ar, st) (ar', st1))
+    (wf : Arena.WF (wArena ar')) (fu : FreshUnique (wArena ar')) (opq : OpqFree E)
+    (noOvf : ar'.overflow = false) (small : ar'.nodes.val.length ≤ 4294967295)
+    (hnv : ∀ i w, ar.nodes.val.length ≤ i → (wArena ar')[i]? = some w → isValueNode w = true →
+      ∃ t v, E.valNode i = some (t, v) ∧
+        BeamcProofs.Sim.LaneRepr E.view t (moveWord R ar.nodes.val.length st1 i) v) :
+    Coh Zn R ar' st1
+        (Ex (wArena ar') ar.nodes.val.length E ρ φ (moveWord R ar.nodes.val.length st1)
+          (moveFlags R st st1))
+        (ρx (wArena ar') ar.nodes.val.length E ρ φ (moveWord R ar.nodes.val.length st1)
+          (moveFlags R st st1))
+        (φx (wArena ar') ar.nodes.val.length E ρ φ (moveWord R ar.nodes.val.length st1)
+          (moveFlags R st st1)) ∧
+      OpqFree (Ex (wArena ar') ar.nodes.val.length E ρ φ (moveWord R ar.nodes.val.length st1)
+          (moveFlags R st st1)) ∧
+      (Ex (wArena ar') ar.nodes.val.length E ρ φ (moveWord R ar.nodes.val.length st1)
+          (moveFlags R st st1)).memAt = E.memAt ∧
+      (Ex (wArena ar') ar.nodes.val.length E ρ φ (moveWord R ar.nodes.val.length st1)
+          (moveFlags R st st1)).view = E.view ∧
+      (∀ x, x < ar.nodes.val.length → ρx (wArena ar') ar.nodes.val.length E ρ φ
+          (moveWord R ar.nodes.val.length st1) (moveFlags R st st1) x = ρ x) ∧
+      (∀ i, E.live i → (Ex (wArena ar') ar.nodes.val.length E ρ φ
+          (moveWord R ar.nodes.val.length st1) (moveFlags R st st1)).live i) :=
+  cohMove_exL R hc ba bm rb s01 wf fu opq noOvf small
+    (Ex (wArena ar') ar.nodes.val.length E ρ φ (moveWord R ar.nodes.val.length st1)
+      (moveFlags R st st1)).live (fun i h => Or.inl h)
+    (fun i h hi => h.resolve_right (by omega)) (fun i w _ => hnv i w)
 
 /-- **A substituting move keeps a coherent valuation** (same reads). -/
 theorem cohMove (R : Reads) {ar ar' : Arena} {st st1 : MState}
