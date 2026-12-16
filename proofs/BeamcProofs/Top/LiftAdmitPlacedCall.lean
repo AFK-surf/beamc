@@ -185,20 +185,42 @@ theorem closure_fold {runtime : Runtime World} {core : ssa.SsaProgram} [inst : L
       · exact absurd (exact.mp h) pos
     simp [LiftIndirect.foldInstruction, notSel, pos]
 
-/-- A placed `call_fun` / `call_fun2` has a tail decision (`tail_after` runs). -/
+/-- A placed `call_fun` (75) has a tail decision (`tail_after` runs at the placement's state). -/
 theorem closure_tail_run {core : ssa.SsaProgram} [LiftMixed.ProgOf core] {s t : Frame}
     (site : FramePlacement core s t) {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop)
     (within : site.bytecode < stop) {ins : beam.BeamInstr}
-    (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
-    (opcode : ins.opcode = 75#u16 ∨ ins.opcode = 178#u16) :
+    (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins) (opcode : ins.opcode = 75#u16) :
     ∃ tail, FnLift.tail_after site.state site.lifted.input site.bytecode site.block = ok tail := by
   obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
-  have call := LiftB0FunCalls.fun_call_dispatch found opcode dispatch
-  rcases opcode with opcode | opcode <;> rw [opcode] at call
-  · obtain ⟨_, _, _, _, _, _, _, _, _, _, tail, tailRun, _⟩ := LiftB0Funs.fun_call_parts call
+  have call := LiftB0FunCalls.fun_call_dispatch found (.inl opcode) dispatch
+  rw [opcode] at call
+  obtain ⟨arityArg, i, n32, closure, ready, vals, which, uvalRun, castEq, xArgs, tailCase⟩ :=
+    LiftB0Funs.fun_call_parts call
+  rcases which with ⟨_, _, _, rfl⟩ | ⟨bad, _⟩
+  · obtain ⟨tail, tailRun, _⟩ := tailCase
     exact ⟨tail, tailRun⟩
-  · obtain ⟨_, _, _, _, _, _, _, _, _, _, tail, tailRun, _⟩ := LiftB0Funs.fun_call_parts call
-    exact ⟨tail, tailRun⟩
+  · exact absurd bad (by decide)
+
+/-- A placed `call_fun2` (178) on an X register has a tail decision. -/
+theorem closure2_tail_run {core : ssa.SsaProgram} [LiftMixed.ProgOf core] {s t : Frame}
+    (site : FramePlacement core s t) {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop)
+    (within : site.bytecode < stop) {ins : beam.BeamInstr}
+    (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins) (opcode : ins.opcode = 178#u16)
+    {tag : beam.BeamArg} {n : U64} {r : U32} (args : ins.args.val = [tag, .Unsigned n, .XReg r]) :
+    ∃ tail, FnLift.tail_after site.state site.lifted.input site.bytecode site.block = ok tail := by
+  obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
+  have call := LiftB0FunCalls.fun_call_dispatch found (.inr opcode) dispatch
+  rw [opcode] at call
+  obtain ⟨arityArg, i, n32, closure, ready, vals, which, uvalRun, castEq, xArgs, tailCase⟩ :=
+    LiftB0Funs.fun_call_parts call
+  rcases which with ⟨bad, _⟩ | ⟨_, argAt, closureArg, closureAt, readRun⟩
+  · exact absurd bad (by decide)
+  have closureIs : Slice.index_usize (alloc.vec.Vec.deref ins.args) 2#usize = ok (.XReg r) := by
+    simp [Slice.index_usize, alloc.vec.Vec.deref, args]
+  obtain rfl := Result.ok_injective (closureAt.symm.trans closureIs)
+  obtain ⟨rfl, _⟩ := LiftB0Test.read_x readRun
+  obtain ⟨tail, tailRun, _⟩ := tailCase
+  exact ⟨tail, tailRun⟩
 
 /-- **`call_fun` (75), continuing half.** The source takes the folded instruction at the placement:
 the kept closure call (`closure_call_site`) or, when the lifter took it as a tail call, the tail
@@ -226,7 +248,7 @@ theorem placedCont_callFun : PlacedCont LiftAdmit.specCallFun := by
     site.sourceMod.trans (site.functionMod.trans (congrArg Point.modAtom site.targetPc).symm)
   have unique := pi.inputs.uniqueIds core real
   have fitsRows := pi.inputs.fits runtime core real lifted folded s.frame t.frame setting site
-  obtain ⟨tail, tailRun⟩ := closure_tail_run site stopAt within found (.inl opcode16)
+  obtain ⟨tail, tailRun⟩ := closure_tail_run site stopAt within found opcode16
   have imageEq : instruction = LiftIndirect.foldInstruction real.canonical real.tailSites s.frame.point
       (.reference (.callFun (.reg n.val) ((List.range n.val).map FullBeam.Src.reg) (.keep 0))) := by
     have i := image
@@ -310,25 +332,24 @@ theorem placedCont_callFun2 : PlacedCont LiftAdmit.specCallFun2 := by
     site.sourceMod.trans (site.functionMod.trans (congrArg Point.modAtom site.targetPc).symm)
   have unique := pi.inputs.uniqueIds core real
   have fitsRows := pi.inputs.fits runtime core real lifted folded s.frame t.frame setting site
-  obtain ⟨tail, tailRun⟩ := closure_tail_run site stopAt within found (.inr opcode16)
   have imageEq : instruction = LiftIndirect.foldInstruction real.canonical real.tailSites s.frame.point
       (.reference (.callFun fnSrc ((List.range n.val).map FullBeam.Src.reg) (.keep 0))) := by
     have i := image
     simp only [SourceImage, LiftSourceNames.resolveRecords, LiftSourceNames.canonicalInstruction] at i
     exact i
-  rw [closure_fold setting allowed site clear sUncaught found (.inr op) tailRun] at imageEq
   -- the source's dispatch continues
   have dispatchNext : ∃ fn values, fnSrc.read s.frame.regs = some fn ∧
       ((List.range n.val).map FullBeam.Src.reg).mapM (FullBeam.Src.read s.frame.regs) = some values ∧
       ∃ mode, (LiftIndirect.Callee.closure fn).call runtime folded.tables.exports folded.tables.funs s values mode =
         .next events s' := by
-    by_cases pos : 0 < tail.val
-    · rw [if_pos pos] at imageEq
+    by_cases sel : (real.tailSites s.frame.point && LiftIndirect.forwardingReturn real.canonical
+        { s.frame.point with pc := s.frame.point.pc + 1 }) = true
+    · simp only [LiftIndirect.foldInstruction, sel, if_true] at imageEq
       subst imageEq
       obtain ⟨fn, values, r, v, d⟩ :=
         callFun_reads (LiftGuard.source_fetch_tail_closure runtime folded s fetched clear) moves
       exact ⟨fn, values, r, v, _, d⟩
-    · rw [if_neg pos] at imageEq
+    · simp only [LiftIndirect.foldInstruction, sel, if_false, Bool.false_eq_true] at imageEq
       subst imageEq
       obtain ⟨fn, values, r, v, d⟩ := callFun_reads (LiftGuard.source_fetch_reference runtime folded s fetched) moves
       exact ⟨fn, values, r, v, _, d⟩
@@ -338,6 +359,8 @@ theorem placedCont_callFun2 : PlacedCont LiftAdmit.specCallFun2 := by
       simp [Frontend.Context.src, Frontend.source, Frontend.register] at decoded
       first | exact decoded.2.symm | exact decoded.symm | (obtain ⟨_, rfl⟩ := decoded; rfl)
     subst srcEq
+    obtain ⟨tail, tailRun⟩ := closure2_tail_run site stopAt within found opcode16 argsEq
+    rw [closure_fold setting allowed site clear sUncaught found (.inr op) tailRun] at imageEq
     -- TODO(L1 shared lemmas, `call_fun2_facts`): `rBank`, `xBank`, `valuesFit`.
     have rBank : r.val < site.state.lay.nx.val := sorry
     have xBank : n.val ≤ site.state.lay.nx.val := sorry
