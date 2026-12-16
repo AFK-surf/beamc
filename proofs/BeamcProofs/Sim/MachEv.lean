@@ -763,8 +763,8 @@ inductive RowSem where
   /-- `CallFunc CallBifDirect`: the BIF of the key in argument 1, on arguments 2.. (R-RT-CallBifDirect). -/
   | bifDirect
   /-- `CallFunc ApplyMfaPacked`: resolve the packed MFA in argument 1 with the arguments in the
-  x registers: an x-entry, or run a BIF and return `beamc_xret` with the result in `x_regs[0]`,
-  or `0` with a pending exception. -/
+  x registers (no NIF installed for it): run a builtin and return `beamc_xret` with the result in
+  `x_regs[0]`, or an x-entry, or raise `undef`; `0` with a pending exception on a raise. -/
   | applyMfa (unpack : BitVec 64 → Option (Nat × Nat × Nat))
     (exportOf : Nat → Nat → Nat → Option (BitVec 64))
   /-- `GrowStack frame` (R-GROW): lower `stack_limit` by at least `frame` rounded up to 16
@@ -988,9 +988,14 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
       -- The arguments are the `ctx` x registers only: arguments from `xRegs` on are in the
       -- overflow buffer (`xExtraWord`), which this row does not read yet (no behaviour past it).
       arity ≤ abi.xRegs ∧
-      -- The resolver's order (`exports.rs` `resolve_call` / `lookup_target_miss`): a builtin
-      -- before the exports (an OTP module's export of a BIF is a stub). An installed NIF of the
-      -- builtin's module would come first: none, by R-RT-ApplyMfaPacked's model clause.
+      -- The resolver's order (`exports.rs` `resolve_call`): an installed NIF of the MFA first
+      -- (`:1612`); a NIF call has no behaviour here yet (no NIF row), so the row asks that none is
+      -- installed (`Runtime.nifLoaded`, R-RT-NIF).
+      runtime.nifLoaded s.proc.world modAtom funAtom arity = false ∧
+      -- Then a builtin before the exports (`lookup_target_miss`: an OTP module's export of a BIF
+      -- is a stub). The OTP boot's export-first names (`BOOT_EXPORT_FIRST`, `:1729`) are no F0
+      -- builtin (`bootExportFirst_not_f0Builtin`), so this order is the runtime's in a boot
+      -- image too.
       if F0Builtin (prog.atomName modAtom) (prog.atomName funAtom) arity then
         ∃ vals outcome,
           ArgsRepr (heapView arch prog s)
@@ -1006,7 +1011,12 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
           tr = [] ∧ w₁ = s.proc.world ∧ s'.m.regs arch.retReg = entry ∧
           (∀ i < arity, ∀ v, FullRepr (heapView arch prog s) (ctxWord abi s (.xReg i)) v →
             FullRepr (heapView arch prog s') (ctxWord abi s' (.xReg i)) v)
-        | none => False
+        -- Neither (ROW-APPLY-UNDEF): `undef` (`exports.rs:1405`) raises `error:undef` and returns
+        -- `0`; the trace frame `{M, F, Args, []}` it pushes is the runtime's (the source's
+        -- stacktrace is erased, `Abi.traceRepr`). No event, the world unchanged.
+        | none =>
+          tr = [] ∧ w₁ = s.proc.world ∧ s'.m.regs arch.retReg = 0 ∧
+            ExcOf arch abi prog s' ⟨.error, .atom atomUndef, .nil⟩
   | .grow, s, tr, w₁, s' =>
     tr = [] ∧ w₁ = s.proc.world ∧
     ∃ frame, prog.opAt s.func s.m.pc = some (.GrowStack frame) ∧
