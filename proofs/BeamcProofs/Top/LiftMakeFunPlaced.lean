@@ -71,8 +71,8 @@ theorem makeFun_instr_of_narrow {beam : BeamcCore.Lift.beam.BeamProgram} {core :
   rw [lv, labelAt] at calleeAt
   obtain rfl := Option.some.inj calleeAt
   obtain ⟨plan', prepared', planProg, -, -⟩ := LiftProgram.lift_program_tables lifts
-  obtain rfl : plan' = plan := by
-    have h := prepared'.symm.trans prepares
+  obtain rfl : plan = plan' := by
+    have h := prepares.symm.trans prepared'
     exact (Std.core.result.Result.Ok.inj (Result.ok_injective h))
   have atK : (plan.prog.modules.val.zip plan.ctx.mods.val)[k]? = some (stripReflection dm, mc) := by
     rw [List.getElem?_zip_eq_some, planProg]

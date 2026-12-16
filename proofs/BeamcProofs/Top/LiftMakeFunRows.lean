@@ -106,8 +106,8 @@ theorem label_func_injective {beam : BeamcCore.Lift.beam.BeamProgram} {core : Be
   obtain ⟨j', info', fj', wrap', -, ins', x', w', ins1', a0', lab', -, -, -, -, -, -, nextAt', arg0', labNum',
     labV'⟩ := sh l' id at2 real
   obtain ⟨plan', prepared', -, functionsRun, -⟩ := LiftProgram.lift_program_tables lifts
-  obtain rfl : plan' = plan := by
-    have h := prepared'.symm.trans prepares
+  obtain rfl : plan = plan' := by
+    have h := prepares.symm.trans prepared'
     exact (Std.core.result.Result.Ok.inj (Result.ok_injective h))
   have lenEq := (LiftProgram.lift_program_functions_rows functionsRun).1
   have fit := functions_fit'' (LiftFunctionCount.lift_program_ids_nodup lifts)
@@ -203,8 +203,8 @@ theorem callsMade_of_narrow {beam : BeamcCore.Lift.beam.BeamProgram} {core : Bea
   obtain rfl := Option.some.inj calleeAt
   -- the module is the first with its atom
   obtain ⟨plan', prepared', planProg, -, -⟩ := LiftProgram.lift_program_tables lifts
-  obtain rfl : plan' = plan := by
-    have h := prepared'.symm.trans prepares
+  obtain rfl : plan = plan' := by
+    have h := prepares.symm.trans prepared'
     exact (Std.core.result.Result.Ok.inj (Result.ok_injective h))
   have atK : (plan.prog.modules.val.zip plan.ctx.mods.val)[k]? = some (stripReflection d, mc) := by
     rw [List.getElem?_zip_eq_some, planProg]
