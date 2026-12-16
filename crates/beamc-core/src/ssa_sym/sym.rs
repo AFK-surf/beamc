@@ -491,4 +491,5 @@ mod code_tests {
             seen.push(shift_code(s));
         }
     }
+
 }

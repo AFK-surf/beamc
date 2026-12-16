@@ -120,21 +120,7 @@ pub fn term_cmp_seg_of(n: Node) -> Option<u32> {
     }
 }
 
-/// `(exact, a, b, epoch, writes)` of a resolved term comparison `n`, if it is one.
-pub fn term_cmp_of(n: Node) -> Option<(u32, u32, u32, u32, u32)> {
-    match n {
-        Node::Opaque(k, a, b) => {
-            if k >= OPQ_TERM_CMP && k - OPQ_TERM_CMP < 2 * TERM_CMP_EPOCHS * TERM_CMP_WRITES {
-                let x = k - OPQ_TERM_CMP;
-                let y = x / 2;
-                Some((x % 2, a, b, y / TERM_CMP_WRITES, y % TERM_CMP_WRITES))
-            } else {
-                None
-            }
-        }
-        _ => None,
-    }
-}
+pub use crate::certcheck_word::term_cmp_of;
 
 /// A read leaf, decoded (`in_reg` / `in_flags` / `in_mem`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -568,6 +554,90 @@ fn memo_get(memo: &[(u32, u32)], x: u32) -> u32 {
 fn memo_put(memo: &mut Vec<(u32, u32)>, x: u32, r: u32) {
     let i = memo_find(memo, x);
     crate::certcheck_word::insert_pair(memo, i, (x, r));
+}
+
+/// The arena facts `check_mach_listed` relies on (LV, StartOb's `faEnd`), checked once at the
+/// end in one linear pass: (1) every operand of node `i` is `NONE` or `< i` (children below
+/// their parent, not just below the arena's length); (2) the keys of the `Fresh` nodes are
+/// pairwise distinct (a bitmap over the keys; a key above `MAX_NODES` is refused, the
+/// arena's counter never gets there); (3) `len <= MAX_NODES`.
+#[allow(clippy::slow_vector_initialization)] // `Vec::resize`: in the Aeneas stdlib, `vec!` is not.
+pub fn arena_facts_ok(ar: &Arena) -> bool {
+    use crate::ssa_sym::sym::MAX_NODES;
+    let len = ar.nodes.len();
+    if len > MAX_NODES {
+        return false;
+    }
+    let mut bits: Vec<u64> = Vec::new();
+    bits.resize(MAX_NODES / 64 + 1, 0);
+    let mut ok = true;
+    let mut i = 0usize;
+    while i < len && ok {
+        let n = ar.nodes[i];
+        let k = children(n);
+        let mut j = 0;
+        while j < 3 {
+            if k[j] != NONE && (k[j] as usize) >= i {
+                ok = false;
+            }
+            j += 1;
+        }
+        if let Node::Fresh(key) = n {
+            let kk = key as usize;
+            if kk > MAX_NODES {
+                ok = false;
+            } else {
+                let w = kk / 64;
+                let m = 1u64 << (kk % 64);
+                if bits[w] & m != 0 {
+                    ok = false;
+                } else {
+                    bits[w] |= m;
+                }
+            }
+        }
+        i += 1;
+    }
+    ok
+}
+
+/// No node at index `>= n0` is a source-value node (`Val`, the constants, `Op`, `Fails`): a
+/// target step interns machine-side nodes only, so the source vocabulary a walk compares
+/// against is exactly what existed before the step (LV). Checked after every target step of
+/// `check_mach_listed`'s target walk; a step that made one is refused (`REJECT_SIZE`).
+pub fn no_value_since(ar: &Arena, n0: usize) -> bool {
+    let mut ok = true;
+    let mut i = n0;
+    while i < ar.nodes.len() && ok {
+        match ar.nodes[i] {
+            Node::Val(_)
+            | Node::Int(_)
+            | Node::AtomC(_)
+            | Node::NilC
+            | Node::FloatC(_)
+            | Node::LitC(_)
+            | Node::I64C(_)
+            | Node::BoolC(_)
+            | Node::F64C(_)
+            | Node::Op(_, _, _)
+            | Node::Fails(_, _, _) => ok = false,
+            _ => {}
+        }
+        i += 1;
+    }
+    ok
+}
+
+/// A target step's verdict `c` after the `no_value_since` check from `n0` (`REJECT_SIZE` when
+/// the step made a source-value node).
+fn step_code(ar: &Arena, n0: usize, c: u8) -> u8 {
+    if c != crate::opt_verify::VALID {
+        c
+    } else if no_value_since(ar, n0) {
+        crate::opt_verify::VALID
+    } else {
+        crate::opt_verify::REJECT_SIZE
+    }
 }
 
 /// Operand nodes of a node (`NONE` where absent).
@@ -1385,6 +1455,62 @@ mod tests {
         SymStep { kind, writes, fails: NONE, exit: NONE, next }
     }
 
+    /// `arena_facts_ok`: a built arena passes; a kid at or above its node, two `Fresh` nodes
+    /// with one key, or a key past `MAX_NODES` fails.
+    #[test]
+    fn arena_facts_kids_below_self_fresh_distinct() {
+        fn built() -> (Arena, u32) {
+            let mut ar = Arena::new();
+            let a = ar.fresh();
+            let b = ar.fresh();
+            let s = ar.intern(Node::Add(a, b));
+            let _ = ar.intern(Node::Op(3, s, NONE));
+            (ar, a)
+        }
+        let (ar, _) = built();
+        assert!(!ar.overflow && arena_facts_ok(&ar));
+
+        let (mut self_kid, a) = built();
+        let me = self_kid.nodes.len() as u32;
+        self_kid.nodes.push(Node::Add(a, me));
+        assert!(!arena_facts_ok(&self_kid));
+
+        let (mut dup, a) = built();
+        let k = match dup.nodes[a as usize] {
+            Node::Fresh(k) => k,
+            _ => panic!("fresh"),
+        };
+        dup.nodes.push(Node::Fresh(k));
+        assert!(!arena_facts_ok(&dup));
+
+        let (mut far, _) = built();
+        far.nodes.push(Node::Fresh(u32::MAX));
+        assert!(!arena_facts_ok(&far));
+    }
+
+    /// `no_value_since`: machine-side nodes after `n0` pass; a source-value node after `n0`
+    /// fails; one before `n0` does not count.
+    #[test]
+    fn no_value_since_only_machine_nodes() {
+        fn built() -> (Arena, u32, usize) {
+            let mut ar = Arena::new();
+            let v = ar.val(0);
+            let n0 = ar.nodes.len();
+            let a = ar.fresh();
+            let _ = ar.intern(Node::Add(a, v));
+            (ar, v, n0)
+        }
+        let (ar, v, n0) = built();
+        assert!(no_value_since(&ar, n0));
+        assert!(!no_value_since(&ar, 0));
+        for n in [Node::Val(7), Node::Int(1), Node::NilC, Node::BoolC(true), Node::Op(3, v, NONE), Node::Fails(3, v, NONE)] {
+            let (mut b, _, n0) = built();
+            let _ = b.intern(n);
+            assert!(!no_value_since(&b, n0));
+            assert!(no_value_since(&b, b.nodes.len()));
+        }
+    }
+
     #[test]
     fn read_then_write_and_flags_compare() {
         let mut ar = Arena::new();
@@ -2123,7 +2249,7 @@ pub use path_check::{barrier_key, bif_first, check_mach, check_mach_listed, inst
 mod path_check {
     use super::*;
     use crate::certcheck::{CC_DECIDE, CC_END, CC_ENTRY, CC_FORMAT, CC_RANK, CC_STRUCTURE, CC_SYNC, CC_UNDEF, CC_COVER, CC_UNLISTED, CC_WORK};
-    use crate::certcheck_word::{is_small, no_ovf, says_eq, wexpand, Lits, W_EXACT_EQ_IMM, W_HDR_ARITY, W_I64_CMP, W_TERM_CMP, W_TERM_ORDER, W_TYPE_SET};
+    use crate::certcheck_word::{is_small, no_ovf, says_eq, type_shape, value_leaves_kept, wexpand, Lits, W_EXACT_EQ_IMM, W_HDR_ARITY, W_I64_CMP, W_TERM_CMP, W_TERM_ORDER, W_TYPE_SET};
     use crate::certfmt::{Cert, ContractExt, Decision, LocMeaning, MachLoc, WordPremise, MAX_WORK_FACTOR};
     use crate::mach::Cond;
     use crate::opt_verify::cut::{failure_row, find_cut, CutCert, PathEnd, ValExpr};
@@ -2494,8 +2620,13 @@ mod path_check {
         let code = check_mach_listed(ar, f, segs, cert, abi);
         if code != VALID {
             code
-        } else {
+        } else if arena_facts_ok(ar) {
+            // The arena facts the verdict relies on (LV, StartOb `faEnd`): kids below their
+            // node, distinct `Fresh` keys, `len <= MAX_NODES`, on the final arena, once (not in
+            // `check_mach_listed`, which a producer calls per candidate on one growing arena).
             tgt_cover(segs, cert)
+        } else {
+            REJECT_SIZE
         }
     }
 
@@ -2512,10 +2643,19 @@ mod path_check {
         {
             return CC_FORMAT;
         }
+        if c.inv.len() != n {
+            return CC_FORMAT;
+        }
         let mut i = 0;
         let mut code = VALID;
         while i < n && code == VALID {
             if (c.cuts[i].1 as usize) >= f.blocks.len() || (i > 0 && c.cuts[i - 1].0 >= c.cuts[i].0) {
+                code = CC_FORMAT;
+            } else if !c.inv[i].facts.is_empty() {
+                // A cut's value facts come from the (untrusted) certificate and nothing here
+                // checks them against the verified `facts::check` result (Route A's `facts_ok`),
+                // nor at the paths that end at the cut; `start_facts` would read them as path
+                // literals. Refused until they are checked (fail-closed; no producer emits them).
                 code = CC_FORMAT;
             } else if !check_segment(ar, &segs[i]) {
                 code = CC_STRUCTURE;
@@ -2813,10 +2953,12 @@ mod path_check {
         let mut end: Option<SegEnd> = None;
         let mut running = true;
         while running && code == VALID {
+            let n0 = ar.nodes.len();
             let ev = next_event(ar, seg, &mut st, &pc.g_arms, &mut cur);
             *work += 1;
             let (c2, e2) = tgt_event(ar, seg, &mut st, &mut ps, &mut cur, ev);
-            code = c2;
+            // A target step makes no source-value node (LV): fail-closed.
+            code = step_code(ar, n0, c2);
             match e2 {
                 Some(e) => {
                     end = Some(e);
@@ -3398,7 +3540,61 @@ mod path_check {
                 };
                 word_rule(ar, ps, &pre, rule, cond, holds, lit, pol, ep, work)
             }
+            Decision::Derive { step, first, count } => derive_decision(ar, ps, px, step, first, count, cond, holds, work),
             _ => false,
+        }
+    }
+
+    /// `Decision::Derive` (RULES.md "DERIVE"): the derivation `px.derive_steps[first ..
+    /// first + count]` replayed over Γ of the epoch `ep` of the target literal at `step`
+    /// (`lit_ep_of`, as rule 9's premises): word layer = the path's literals of `ep`; value
+    /// layer = none yet (sources 3 and 4 are wired with the fork, 12-16); `unborn` = the result
+    /// nodes of the paired barriers that ran in `ep` or later (born after `ep`).
+    #[allow(clippy::too_many_arguments)]
+    fn derive_decision(ar: &mut Arena, ps: &P, px: &crate::certfmt::PathExt, step: u32, first: u32, count: u32, cond: u32, holds: bool, work: &mut u64) -> bool {
+        use crate::certcheck_derive::{concludes, derive_replay_range, Gamma};
+        let ep = match lit_ep_of(ps, step) {
+            Some(x) => x.2,
+            None => return false,
+        };
+        let end = (first as usize).saturating_add(count as usize);
+        if end > px.derive_steps.len() {
+            return false;
+        }
+        let mut g = Gamma { epoch: ep, lits: Lits::new(), vals: Vec::new(), lit_kinds: Vec::new(), unborn: Vec::new(), goal: cond };
+        let mut i = 0;
+        while i < ps.lit_at.len() {
+            if ps.lit_at[i].3 == ep {
+                g.lits.push(ps.lit_at[i].1, ps.lit_at[i].2);
+            }
+            i += 1;
+        }
+        let mut b = 0;
+        while b < ps.bars.len() {
+            if ps.bars[b].epoch >= ep {
+                unborn_results(ps, ps.bars[b].step, &mut g.unborn);
+            }
+            b += 1;
+        }
+        let st = derive_replay_range(ar, &g, &px.derive_steps, first as usize, end, work);
+        if ar.overflow {
+            return false;
+        }
+        concludes(&st, cond, holds)
+    }
+
+    /// The result nodes of the paired barrier at target step `step` (`ps.bar_res`).
+    fn unborn_results(ps: &P, step: u32, out: &mut Vec<u32>) {
+        let mut i = 0;
+        while i < ps.bar_res.len() {
+            if ps.bar_res[i].0 == step {
+                let mut k = 0;
+                while k < ps.bar_res[i].1.len() {
+                    out.push(ps.bar_res[i].1[k]);
+                    k += 1;
+                }
+            }
+            i += 1;
         }
     }
 
@@ -3524,6 +3720,11 @@ mod path_check {
     /// `lit` with polarity `pol` says `SetCC(c, a, b)` is `holds`: equal node and polarity, or
     /// the negated condition with the opposite polarity.
     fn lit_says(ar: &mut Arena, lit: u32, pol: bool, c: u8, a: u32, b: u32, holds: bool) -> bool {
+        // A compare with a missing operand is no literal's (and `SetCC` with a `NONE` operand
+        // is not interned: ARENA-CHILDREN-BELOW).
+        if a == NONE || b == NONE {
+            return false;
+        }
         let x = ar.intern(Node::SetCC(c, a, b));
         let nc = negate(c);
         if lit == x && pol == holds {
@@ -3680,43 +3881,6 @@ mod path_check {
         }
     }
 
-    /// A row of `type_shape`: the immediate tests and the boxed subtags.
-    type TypeShape = (&'static [(u64, u64)], &'static [u64]);
-
-    /// **The type representation table** (`W_TYPE_SET`), one row per `type_test_code`: the
-    /// immediate tag tests `(mask, imm)` (`w & mask == imm`; `mask = u64::MAX`: `w == imm`) any of
-    /// which makes the value of the type, and the header subtags `S` of its boxed forms (`w`
-    /// boxed and `[w - 2] & HDR_SUBTAG_MASK ∈ S`). A value is of the type iff one immediate test
-    /// holds or it is boxed with a subtag in `S`. Shared with the Lean side (`typeShape`).
-    /// `Binary` / `Bitstring` (the match-context flag and bit size) are not in the table.
-    fn type_shape(code: u16) -> Option<TypeShape> {
-        use crate::abi::*;
-        // `false` and `true` differ in bit `IMMED2_SHIFT` only (atom ids 0 and 1). The bit is the
-        // literal `0x40` (a constant shift extracts as a panicking shift), pinned by the asserts.
-        const BOOLEAN_TEST: (u64, u64) = (!0x40, encode_atom(ATOM_FALSE));
-        const _: () = assert!(1u64 << IMMED2_SHIFT == 0x40);
-        const _: () = assert!(encode_atom(ATOM_TRUE) == encode_atom(ATOM_FALSE) | 0x40);
-        match code {
-            0 => Some((&[(TAG_SMALL_MASK, TAG_SMALL)], &[HDR_BIGNUM_POS, HDR_BIGNUM_NEG])),
-            1 => Some((&[], &[HDR_FLOAT])),
-            2 => Some((&[(TAG_SMALL_MASK, TAG_SMALL)], &[HDR_BIGNUM_POS, HDR_BIGNUM_NEG, HDR_FLOAT])),
-            3 => Some((&[(TAG_IMMED2_MASK, TAG_ATOM)], &[])),
-            4 => Some((&[(TAG_IMMED2_MASK, TAG_PID)], &[HDR_EXT_PID])),
-            5 => Some((&[], &[HDR_REF, HDR_EXT_REF, HDR_RESOURCE_BIN])),
-            6 => Some((&[(TAG_IMMED2_MASK, TAG_PORT)], &[HDR_EXT_PORT])),
-            7 => Some((&[(u64::MAX, TERM_NIL)], &[])),
-            10 => Some((&[(u64::MAX, TERM_NIL), (TAG_PRIMARY_MASK, TAG_PRIMARY_LIST)], &[])),
-            11 => Some((&[(TAG_PRIMARY_MASK, TAG_PRIMARY_LIST)], &[])),
-            12 => Some((&[], &[HDR_TUPLE])),
-            13 => Some((&[], &[HDR_MAP])),
-            14 => Some((&[], &[HDR_FUN, HDR_EXPORT])),
-            // `false` / `true` (atom ids 0 and 1: their words differ only in bit `IMMED2_SHIFT`).
-            15 => Some((&[BOOLEAN_TEST], &[])),
-            16 => Some((&[], &[HDR_NATIVE_RECORD])),
-            _ => None,
-        }
-    }
-
     /// Some literal of `l` says `p != q` (`SetCC(Ne, p, q)` true or `SetCC(Eq, p, q)` false,
     /// either operand order).
     fn says_ne(ar: &Arena, l: &Lits, p: u32, q: u32) -> bool {
@@ -3739,21 +3903,14 @@ mod path_check {
     /// fails, and (`S` empty, or `w` is not boxed, or its header subtag is none of `S`).
     fn type_set_rule(ar: &mut Arena, l: &Lits, code: u16, w: u32, holds: bool, ep: u32) -> bool {
         use crate::abi::{TAG_PRIMARY_BOXED, TAG_PRIMARY_MASK};
+        if code == 8 || code == 9 {
+            return binary_rule(ar, l, code == 8, w, holds, ep);
+        }
         let (imms, subs) = match type_shape(code) {
             Some(x) => x,
             None => return false,
         };
-        // Header subtag operands `And([w - 2], HDR_SUBTAG_MASK)` the literals compare.
-        let mut hdrs: Vec<u32> = Vec::new();
-        let mut i = 0;
-        while i < l.v.len() {
-            if let Some(p) = header_subtag_of(ar, l.v[i].0, w, ep) {
-                if !hdrs.contains(&p) {
-                    hdrs.push(p);
-                }
-            }
-            i += 1;
-        }
+        let hdrs = header_operands(ar, l, w, ep);
         let k3 = ar.imm(TAG_PRIMARY_MASK);
         let tag = ar.alu(crate::mach::AluOp::And, w, k3);
         let boxed = ar.imm(TAG_PRIMARY_BOXED);
@@ -3808,98 +3965,140 @@ mod path_check {
         }
     }
 
-    /// Most nodes `value_leaves_kept` visits on either side (more: refused, fail-closed).
-    const LEAF_WALK_MAX: usize = 4096;
-
-    /// Do the words `wa` / `wb` still read every SSA value (`Val`) that the value operands `a` /
-    /// `b` read? Both sides are walked iteratively (work lists with dedup, bounded by
-    /// `LEAF_WALK_MAX`); `NONE` operands are skipped.
-    fn value_leaves_kept(ar: &Arena, a: u32, b: u32, wa: u32, wb: u32) -> bool {
-        let mut vals: Vec<u32> = Vec::new();
-        let mut words: Vec<u32> = Vec::new();
-        let ok1 = collect_nodes(ar, a, b, true, &mut vals);
-        let ok2 = collect_nodes(ar, wa, wb, false, &mut words);
-        if !ok1 || !ok2 {
-            return false;
-        }
-        let mut all = true;
+    /// The header subtag operands `And([w - 2], HDR_SUBTAG_MASK)` (epoch `ep`) the literals of
+    /// `l` compare.
+    fn header_operands(ar: &mut Arena, l: &Lits, w: u32, ep: u32) -> Vec<u32> {
+        let mut hdrs: Vec<u32> = Vec::new();
         let mut i = 0;
-        while i < vals.len() {
-            if is_val_leaf(ar, vals[i]) && !contains_u32(&words, vals[i]) {
-                all = false;
+        while i < l.v.len() {
+            if let Some(p) = header_subtag_of(ar, l.v[i].0, w, ep) {
+                if !hdrs.contains(&p) {
+                    hdrs.push(p);
+                }
             }
             i += 1;
         }
-        all
+        hdrs
     }
 
-    /// Is `n` a `Val` node?
-    fn is_val_leaf(ar: &Arena, n: u32) -> bool {
-        match ar.get(n) {
-            Node::Val(_) => true,
-            _ => false,
+    /// Some literal of `l` says one of the header operands `hdrs` equals (`eq`) / differs from
+    /// (`!eq`) the subtag `sub`.
+    fn hdr_says(ar: &mut Arena, l: &Lits, hdrs: &[u32], sub: u64, eq: bool) -> bool {
+        let sv = ar.imm(sub);
+        let mut found = false;
+        let mut h = 0;
+        while h < hdrs.len() && !found {
+            found = if eq { says_eq(ar, l, hdrs[h], sv) } else { says_ne(ar, l, hdrs[h], sv) };
+            h += 1;
         }
+        found
     }
 
-    /// The nodes reachable from `r1` / `r2` (each skipped when `NONE`) through operand edges; with
-    /// `values`, through value operations only (`Op` / `Fails`), else through every word node's
-    /// operands. False when more than `LEAF_WALK_MAX` nodes are reached.
-    fn collect_nodes(ar: &Arena, r1: u32, r2: u32, values: bool, out: &mut Vec<u32>) -> bool {
-        node_list(ar, out, r1);
-        node_list(ar, out, r2);
-        let mut ok = true;
-        let mut i = 0;
-        while i < out.len() && ok {
-            if out.len() > LEAF_WALK_MAX {
-                ok = false;
-            } else {
-                push_operands(ar, out[i], values, out);
+    /// Some header operand of `hdrs` is said different from every subtag of `subs`.
+    fn hdr_none_of(ar: &mut Arena, l: &Lits, hdrs: &[u32], subs: &[u64]) -> bool {
+        let mut found = false;
+        let mut h = 0;
+        while h < hdrs.len() && !found {
+            let mut all_ne = true;
+            let mut t = 0;
+            while t < subs.len() {
+                let sv = ar.imm(subs[t]);
+                if !says_ne(ar, l, hdrs[h], sv) {
+                    all_ne = false;
+                }
+                t += 1;
             }
-            i += 1;
+            found = all_ne;
+            h += 1;
         }
-        ok
+        found
     }
 
-    /// Append `n` to `out` unless it is `NONE`, out of range or already listed.
-    fn node_list(ar: &Arena, out: &mut Vec<u32>, n: u32) {
-        if n != NONE && (n as usize) < ar.nodes.len() && !contains_u32(out, n) {
-            out.push(n);
-        }
-    }
-
-    /// Append the node operands of `n` (value operations only when `values`).
-    fn push_operands(ar: &Arena, n: u32, values: bool, out: &mut Vec<u32>) {
-        if values {
-            push_value_operands(ar, n, out);
+    /// Is `p` the masked payload word `And(x, mask)` (operands in either order) with `x` the
+    /// word `[w + off]` of epoch `ep`, shifted right by `shr` first when `shr != 0`
+    /// (`Shift(Shr, [w + off], shr)`)?
+    fn masked_word(ar: &Arena, p: u32, w: u32, off: i64, shr: u8, mask: u64, ep: u32) -> bool {
+        let (a, b) = match ar.get(p) {
+            Node::And(a, b) => (a, b),
+            _ => return false,
+        };
+        let x = if ar.imm_of(b) == Some(mask) {
+            a
+        } else if ar.imm_of(a) == Some(mask) {
+            b
         } else {
-            push_word_operands(ar, n, out);
+            return false;
+        };
+        if shr == 0 {
+            word_at(ar, x, w, off, ep)
+        } else {
+            match ar.get(x) {
+                Node::Shift(c, y, k) => c == shift_code(crate::mach::ShiftOp::Shr) && k == shr && word_at(ar, y, w, off, ep),
+                _ => false,
+            }
         }
     }
 
-    /// The operands of a value operation (`Op` / `Fails`).
-    fn push_value_operands(ar: &Arena, n: u32, out: &mut Vec<u32>) {
-        if let Node::Op(_, a, b) | Node::Fails(_, a, b) = ar.get(n) {
-            node_list(ar, out, a);
-            node_list(ar, out, b);
+    /// Some literal of `l` compares a masked payload word of `w` (`masked_word`) with 0 and says
+    /// it is 0 (`zero`) / not 0 (`!zero`).
+    #[allow(clippy::too_many_arguments)]
+    fn masked_word_says(ar: &mut Arena, l: &Lits, w: u32, off: i64, shr: u8, mask: u64, ep: u32, zero: bool) -> bool {
+        let z = ar.imm(0);
+        let mut found = false;
+        let mut i = 0;
+        while i < l.v.len() && !found {
+            if let Node::SetCC(_, p, q) = ar.get(l.v[i].0) {
+                let x = if q == z { p } else { q };
+                if (p == z || q == z) && masked_word(ar, x, w, off, shr, mask, ep) {
+                    found = if zero { says_eq(ar, l, x, z) } else { says_ne(ar, l, x, z) };
+                }
+            }
+            i += 1;
         }
+        found
     }
 
-    /// The node operands of any node (value operations and word operations).
-    fn push_word_operands(ar: &Arena, n: u32, out: &mut Vec<u32>) {
-        match ar.get(n) {
-            // A value node (`Op` / `Fails`) is a leaf on the word side (Lean `Live.Kid` stops at
-            // it): its operands are not read by the word.
-            Node::Op(_, _, _) | Node::Fails(_, _, _) => {}
-            Node::SetCC(_, a, b) | Node::Opaque(_, a, b) => {
-                node_list(ar, out, a);
-                node_list(ar, out, b);
+    /// `W_TYPE_SET` for `is_binary` (`bytes`, code 8) / `is_bitstring` (code 9), the target's
+    /// `mach::type_guard::binary`: boxed, then the header subtag `h`: `REFC_BIN` is a binary;
+    /// `HEAP_BIN` is a bitstring whose bit size is the word `[w + 6]`; `SUB_BIN` is a match
+    /// context when bit `MATCH_CTX_FLAG_BIT` of `[w + 14]` is set (no bitstring), else a
+    /// bitstring of bit size `[w + 6]`; any other subtag is no bitstring. A binary is a
+    /// bitstring whose bit size is a multiple of 8 (`[w + 6] & 7 == 0`). RULES.md, R3 D5.
+    fn binary_rule(ar: &mut Arena, l: &Lits, bytes: bool, w: u32, holds: bool, ep: u32) -> bool {
+        use crate::abi::{HDR_HEAP_BIN, HDR_REFC_BIN, HDR_SUB_BIN, TAG_PRIMARY_BOXED, TAG_PRIMARY_MASK};
+        use crate::abi_names::term_layout::{MATCH_CTX_FLAG_BIT, SUB_BIN_OFFSET, SUB_BIN_SIZE};
+        // `[w + 8k - 2]` is payload word `k` (literal offsets: pinned by the asserts).
+        const SIZE_OFF: i64 = 6;
+        const FLAG_OFF: i64 = 14;
+        const _: () = assert!(SUB_BIN_SIZE as i64 * 8 - TAG_PRIMARY_BOXED as i64 == SIZE_OFF);
+        const _: () = assert!(SUB_BIN_OFFSET as i64 * 8 - TAG_PRIMARY_BOXED as i64 == FLAG_OFF);
+        const _: () = assert!(MATCH_CTX_FLAG_BIT == 62);
+        const _: () = assert!(crate::abi_names::term_layout::HEAP_BIN_DATA - 1 == SUB_BIN_SIZE);
+        let hdrs = header_operands(ar, l, w, ep);
+        let k3 = ar.imm(TAG_PRIMARY_MASK);
+        let tag = ar.alu(crate::mach::AluOp::And, w, k3);
+        let bx = ar.imm(TAG_PRIMARY_BOXED);
+        let is_boxed = says_eq(ar, l, tag, bx);
+        let not_boxed = says_ne(ar, l, tag, bx);
+        let refc = hdr_says(ar, l, &hdrs, HDR_REFC_BIN, true);
+        let heap = hdr_says(ar, l, &hdrs, HDR_HEAP_BIN, true);
+        let sub = hdr_says(ar, l, &hdrs, HDR_SUB_BIN, true);
+        let other = hdr_none_of(ar, l, &hdrs, &[HDR_REFC_BIN, HDR_HEAP_BIN, HDR_SUB_BIN]);
+        let flag_clear = masked_word_says(ar, l, w, FLAG_OFF, 62, 1, ep, true);
+        let flag_set = masked_word_says(ar, l, w, FLAG_OFF, 62, 1, ep, false);
+        let whole = masked_word_says(ar, l, w, SIZE_OFF, 0, 7, ep, true);
+        let odd = masked_word_says(ar, l, w, SIZE_OFF, 0, 7, ep, false);
+        let not_bits = not_boxed || (is_boxed && (other || (sub && flag_set)));
+        if holds {
+            if bytes {
+                is_boxed && (refc || (heap && whole) || (sub && flag_clear && whole))
+            } else {
+                is_boxed && (refc || heap || (sub && flag_clear))
             }
-            Node::Add(a, b) | Node::Sub(a, b) | Node::And(a, b) | Node::Or(a, b) | Node::Xor(a, b) | Node::Mul(a, b) => {
-                node_list(ar, out, a);
-                node_list(ar, out, b);
-            }
-            Node::Shift(_, a, _) | Node::Load(a, _) => node_list(ar, out, a),
-            _ => {}
+        } else if bytes {
+            not_bits || (is_boxed && (heap || sub) && odd)
+        } else {
+            not_bits
         }
     }
 
@@ -3978,14 +4177,21 @@ mod path_check {
     }
 
     /// Walk the src blocks of the path; returns the edge out of the last block, or its exit.
-    fn src_walk(ar: &mut Arena, f: &SsaFunction, cert: &Cert, _ci: usize, px: &crate::certfmt::PathExt, pc: &crate::certfmt::PathCert, ps: &mut P, work: &mut u64) -> SrcOut {
-        let _ = cert;
-        if pc.f_blocks.len() != pc.f_arms.len() {
+    fn src_walk(ar: &mut Arena, f: &SsaFunction, cert: &Cert, ci: usize, px: &crate::certfmt::PathExt, pc: &crate::certfmt::PathCert, ps: &mut P, work: &mut u64) -> SrcOut {
+        if pc.f_blocks.len() != pc.f_arms.len() || ci >= cert.cut.cuts.len() {
+            return SrcOut::Bad(CC_FORMAT);
+        }
+        // The src walk starts at the start cut's src block (Route A's `path_ok` checks the same;
+        // the target side starts at `cuts[ci].0` by construction: `path_code` finds `ci` from
+        // `g_blocks[0]`).
+        let start = cert.cut.cuts[ci].1;
+        if !pc.f_blocks.is_empty() && pc.f_blocks[0] != start {
             return SrcOut::Bad(CC_FORMAT);
         }
         if pc.f_blocks.is_empty() {
-            // Stutter: the src stays at the start of its block.
+            // Stutter: the src stays at the start of its block, the start cut's src block.
             return match pc.end {
+                PathEnd::Block(b) if b != start => SrcOut::Bad(CC_FORMAT),
                 PathEnd::Block(b) => {
                     let params = block_params(ar, f, ps, b);
                     if ar.overflow {
@@ -4439,6 +4645,12 @@ mod path_check {
         if kind != crate::ssa::SwitchKind::Exact {
             return SrcOut::Bad(CC_UNDEF);
         }
+        // The selected value is a `Term`: each case's `Op(OP_CMP, v, key)` is `opSig 200`,
+        // both operands `Term` (rule 9 `TypedOps`); the key nodes (`Int` / `AtomC`) are.
+        let vi = val.0 as usize;
+        if vi >= f.val_types.len() || f.val_types[vi] != crate::ssa::ValType::Term {
+            return SrcOut::Bad(CC_UNDEF);
+        }
         let n = cases.len();
         let a = arm as usize;
         if a > n {
@@ -4483,6 +4695,11 @@ mod path_check {
         let edge_args = syms(ar, f, ps, targs);
         if ar.overflow {
             return SrcOut::Bad(REJECT_SIZE);
+        }
+        // The edge's arguments are re-resolved here: none may be unlisted (`bind_params` writes
+        // them into the target's parameters, `envDenote_edge` needs each one bound).
+        if has_none(&edge_args) {
+            return SrcOut::Bad(CC_UNLISTED);
         }
         SrcOut::Edge(tb.0, edge_args)
     }
@@ -4770,7 +4987,7 @@ mod path_check {
         }
 
         fn px(decisions: Vec<Decision>) -> PathExt {
-            PathExt { pairs: Vec::new(), decisions, tgt_decisions: Vec::new(), infeasible_fact: NONE, word_premises: Vec::new() }
+            PathExt { pairs: Vec::new(), decisions, tgt_decisions: Vec::new(), infeasible_fact: NONE, word_premises: Vec::new(), derive_steps: Vec::new() }
         }
 
         fn st(kind: StepKind, writes: Vec<Write>, next: u32) -> SymStep {
@@ -5001,11 +5218,11 @@ mod path_check {
             let op = ar.intern(Node::Op(crate::ssa_sym::ssa::OP_SUB_I64, x, y));
             let w = ar.intern(Node::Add(op, x));
             let mut out: Vec<u32> = Vec::new();
-            assert!(collect_nodes(&ar, w, NONE, false, &mut out));
+            assert!(crate::certcheck_word::collect_nodes(&ar, w, NONE, false, &mut out));
             assert!(contains_u32(&out, op) && contains_u32(&out, x) && !contains_u32(&out, y));
             let fails = ar.intern(Node::Fails(crate::ssa_sym::ssa::OP_SUB_I64, y, y));
             let mut out2: Vec<u32> = Vec::new();
-            assert!(collect_nodes(&ar, fails, NONE, false, &mut out2));
+            assert!(crate::certcheck_word::collect_nodes(&ar, fails, NONE, false, &mut out2));
             assert!(!contains_u32(&out2, y));
         }
 
@@ -5368,6 +5585,12 @@ mod path_check {
             let mut ar4 = Arena::new();
             let seg4 = switch_seg(&mut ar4, w5, w6);
             assert_eq!(check_mach(&mut ar4, &g, &[seg4], &switch_cert(), &one), CC_UNDEF);
+            // An exact switch on a non-`Term` value is not related.
+            let mut h = switch_fn(crate::ssa::SwitchKind::Exact);
+            h.val_types[0] = ValType::I64;
+            let mut ar5 = Arena::new();
+            let seg5 = switch_seg(&mut ar5, w5, w6);
+            assert_eq!(check_mach(&mut ar5, &h, &[seg5], &switch_cert(), &one), CC_UNDEF);
         }
 
         /// The atom table of the BIF tests: `erlang:abs/1` resolves BIF first, `lists:reverse/1`
@@ -5723,11 +5946,80 @@ mod path_check {
             let mut ar6 = Arena::new();
             let seg6 = boxed_test_seg(&mut ar6, crate::abi::HDR_FUN);
             assert_eq!(check_mach(&mut ar6, &fu, &[seg6], &boxed_test_cert(), &one), CC_DECIDE);
-            // `is_binary` (match context, bit size) is not in the table.
+            // `is_binary` true needs the bit-size test after a heap-binary subtag.
             let h = atom_test_fn(crate::ssa::TypeTest::Binary);
             let mut ar5 = Arena::new();
             let seg5 = boxed_test_seg(&mut ar5, crate::abi::HDR_HEAP_BIN);
             assert_eq!(check_mach(&mut ar5, &h, &[seg5], &boxed_test_cert(), &one), CC_DECIDE);
+        }
+
+        /// A certificate's cut facts are not trusted: any non-empty `inv.facts` is refused, so an
+        /// unverified `SmallInt` fact never becomes a path literal (`start_facts`).
+        #[test]
+        fn cut_facts_are_refused() {
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0 };
+            let f = atom_test_fn(crate::ssa::TypeTest::Tuple);
+            let mut ar = Arena::new();
+            let seg = boxed_test_seg(&mut ar, crate::abi::HDR_TUPLE);
+            assert_eq!(check_mach(&mut ar, &f, core::slice::from_ref(&seg), &boxed_test_cert(), &one), VALID);
+            let mut c = boxed_test_cert();
+            c.cut.inv[0].facts = alloc::vec![(0, crate::witness::ValFact::SmallInt { lo: 0, hi: 1 })];
+            let mut ar2 = Arena::new();
+            let seg2 = boxed_test_seg(&mut ar2, crate::abi::HDR_TUPLE);
+            assert_eq!(check_mach(&mut ar2, &f, &[seg2], &c, &one), CC_FORMAT);
+            // An `inv` list of the wrong length is refused, not indexed out of range.
+            let mut c3 = boxed_test_cert();
+            c3.cut.inv = Vec::new();
+            let mut ar3 = Arena::new();
+            let seg3 = boxed_test_seg(&mut ar3, crate::abi::HDR_TUPLE);
+            assert_eq!(check_mach(&mut ar3, &f, &[seg3], &c3, &one), CC_FORMAT);
+        }
+
+        /// `check_segment` refuses a `Gc` / barrier root or kept location `Reg(NONE)` (the
+        /// producer's out-of-range callee-saved index), fail-closed.
+        #[test]
+        fn segment_refuses_reg_none_roots() {
+            use crate::opt_verify::seg::check_segment;
+            let ar = Arena::new();
+            let gc = |roots: Vec<Loc>, kept: Vec<Loc>| Segment {
+                steps: alloc::vec![st(StepKind::Gc { sp: 0, roots, kept, room: 0 }, Vec::new(), 1), st(StepKind::End, Vec::new(), NONE)],
+                ends: alloc::vec![(1, SegEnd::Unreachable)],
+            };
+            assert!(check_segment(&ar, &gc(alloc::vec![Loc::Reg(3)], alloc::vec![Loc::Reg(5)])));
+            assert!(!check_segment(&ar, &gc(alloc::vec![Loc::Reg(NONE)], Vec::new())));
+            assert!(!check_segment(&ar, &gc(Vec::new(), alloc::vec![Loc::Reg(NONE)])));
+            let bar = |roots: Vec<Loc>| Segment {
+                steps: alloc::vec![st(StepKind::Barrier { op: 0, imm: Vec::new(), args: Vec::new(), roots }, Vec::new(), 1), st(StepKind::End, Vec::new(), NONE)],
+                ends: alloc::vec![(1, SegEnd::Unreachable)],
+            };
+            assert!(check_segment(&ar, &bar(alloc::vec![Loc::Reg(3)])));
+            assert!(!check_segment(&ar, &bar(alloc::vec![Loc::Reg(NONE)])));
+        }
+
+        /// The src walk starts at the start cut's src block: a certificate whose src path starts
+        /// at another block (or stutters at another block) is refused, not walked from there.
+        #[test]
+        fn src_walk_starts_at_the_start_cut() {
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0 };
+            let f = atom_test_fn(crate::ssa::TypeTest::Tuple);
+            let mut ar = Arena::new();
+            let seg = boxed_test_seg(&mut ar, crate::abi::HDR_TUPLE);
+            assert_eq!(check_mach(&mut ar, &f, core::slice::from_ref(&seg), &boxed_test_cert(), &one), VALID);
+            // A forged start: the src path begins at block 1 (the `then` block), not block 0.
+            let mut c = boxed_test_cert();
+            c.cut.paths[0].f_blocks = alloc::vec![1];
+            c.cut.paths[0].f_arms = alloc::vec![0];
+            let mut ar2 = Arena::new();
+            let seg2 = boxed_test_seg(&mut ar2, crate::abi::HDR_TUPLE);
+            assert_eq!(check_mach(&mut ar2, &f, &[seg2], &c, &one), CC_FORMAT);
+            // A forged stutter: no src block walked, but the path claims to end at block 1.
+            let mut c3 = boxed_test_cert();
+            c3.cut.paths[0].f_blocks = Vec::new();
+            c3.cut.paths[0].f_arms = Vec::new();
+            c3.cut.paths[0].end = PathEnd::Block(1);
+            let mut ar3 = Arena::new();
+            let seg3 = boxed_test_seg(&mut ar3, crate::abi::HDR_TUPLE);
+            assert_eq!(check_mach(&mut ar3, &f, &[seg3], &c3, &one), CC_FORMAT);
         }
 
         /// `W_TYPE_SET` reads the header subtag only from a header load of the literal's own
@@ -5748,6 +6040,145 @@ mod path_check {
             let old = ar.intern(Node::SetCC(cond_code(Cond::Eq), p0, tup));
             assert!(header_subtag_of(&mut ar, cur, w, 1).is_some());
             assert!(header_subtag_of(&mut ar, old, w, 1).is_none());
+        }
+
+        /// A word of epoch `ep` at `[w + off]`.
+        fn bin_load(ar: &mut Arena, w: u32, off: i64, ep: u32) -> u32 {
+            let k = ar.imm(off as u64);
+            let a = ar.alu(crate::mach::AluOp::Add, w, k);
+            ar.intern(Node::Load(a, ep))
+        }
+
+        /// The literals the target's `is_binary` / `is_bitstring` chain takes about `w`
+        /// (`mach::type_guard::binary`), each read in epoch `ep`, `None` when not taken: `boxed`
+        /// (`w & 3 == 2`), header subtag compares `(sub, equal)`, `flag_clear`
+        /// (`([w + 14] >> 62) & 1 == 0`), `whole` (`[w + 6] & 7 == 0`).
+        fn bin_lits(ar: &mut Arena, w: u32, ep: u32, boxed: Option<bool>, hdr: &[(u64, bool)], flag_clear: Option<bool>, whole: Option<bool>) -> Lits {
+            use crate::mach::{AluOp, ShiftOp};
+            let eq = cond_code(Cond::Eq);
+            let mut l = Lits::new();
+            if let Some(b) = boxed {
+                let k3 = ar.imm(3);
+                let t = ar.alu(AluOp::And, w, k3);
+                let two = ar.imm(2);
+                l.push(ar.intern(Node::SetCC(eq, t, two)), b);
+            }
+            let mut i = 0;
+            while i < hdr.len() {
+                let h = bin_load(ar, w, -2, ep);
+                let m = ar.imm(crate::abi::HDR_SUBTAG_MASK);
+                let hs = ar.alu(AluOp::And, h, m);
+                let sv = ar.imm(hdr[i].0);
+                l.push(ar.intern(Node::SetCC(eq, hs, sv)), hdr[i].1);
+                i += 1;
+            }
+            let zero = ar.imm(0);
+            if let Some(c) = flag_clear {
+                let o = bin_load(ar, w, 14, ep);
+                let sh = ar.shift(ShiftOp::Shr, o, 62);
+                let one = ar.imm(1);
+                let f = ar.alu(AluOp::And, sh, one);
+                l.push(ar.intern(Node::SetCC(eq, f, zero)), c);
+            }
+            if let Some(c) = whole {
+                let z = bin_load(ar, w, 6, ep);
+                let seven = ar.imm(7);
+                let b = ar.alu(AluOp::And, z, seven);
+                l.push(ar.intern(Node::SetCC(eq, b, zero)), c);
+            }
+            l
+        }
+
+        /// R3 D5: `is_binary` (8) / `is_bitstring` (9) from the target's binary chain, one
+        /// case per header subtag, and the refusals.
+        #[test]
+        fn binary_rule_decides_each_subtag() {
+            use crate::abi::{HDR_HEAP_BIN, HDR_REFC_BIN, HDR_SUB_BIN, HDR_TUPLE};
+            let (b, s) = (8u16, 9u16);
+            let mut ar = Arena::new();
+            let w = ar.val(0);
+            let rf = (HDR_REFC_BIN, true);
+            let (nrf, nhp, nsb) = ((HDR_REFC_BIN, false), (HDR_HEAP_BIN, false), (HDR_SUB_BIN, false));
+            // REFC: a binary (and a bitstring), no size test.
+            let l = bin_lits(&mut ar, w, 1, Some(true), &[rf], None, None);
+            assert!(type_set_rule(&mut ar, &l, b, w, true, 1));
+            assert!(type_set_rule(&mut ar, &l, s, w, true, 1));
+            assert!(!type_set_rule(&mut ar, &l, b, w, false, 1));
+            // HEAP: a bitstring; a binary iff the bit size is whole bytes.
+            let l = bin_lits(&mut ar, w, 1, Some(true), &[nrf, (HDR_HEAP_BIN, true)], None, None);
+            assert!(type_set_rule(&mut ar, &l, s, w, true, 1));
+            assert!(!type_set_rule(&mut ar, &l, b, w, true, 1));
+            let l = bin_lits(&mut ar, w, 1, Some(true), &[nrf, (HDR_HEAP_BIN, true)], None, Some(true));
+            assert!(type_set_rule(&mut ar, &l, b, w, true, 1));
+            let l = bin_lits(&mut ar, w, 1, Some(true), &[nrf, (HDR_HEAP_BIN, true)], None, Some(false));
+            assert!(type_set_rule(&mut ar, &l, b, w, false, 1));
+            assert!(!type_set_rule(&mut ar, &l, b, w, true, 1));
+            assert!(!type_set_rule(&mut ar, &l, s, w, false, 1));
+            // SUB: flag clear and whole bytes is a binary; flag set is neither.
+            let sb = [nrf, nhp, (HDR_SUB_BIN, true)];
+            let l = bin_lits(&mut ar, w, 1, Some(true), &sb, Some(true), Some(true));
+            assert!(type_set_rule(&mut ar, &l, b, w, true, 1));
+            assert!(type_set_rule(&mut ar, &l, s, w, true, 1));
+            let l = bin_lits(&mut ar, w, 1, Some(true), &sb, Some(false), None);
+            assert!(type_set_rule(&mut ar, &l, b, w, false, 1));
+            assert!(type_set_rule(&mut ar, &l, s, w, false, 1));
+            assert!(!type_set_rule(&mut ar, &l, s, w, true, 1));
+            // SUB with odd bits is not a binary, flag or not; it is a bitstring only with the flag
+            // literal: without it, bitstring true is refused.
+            let l = bin_lits(&mut ar, w, 1, Some(true), &sb, None, Some(false));
+            assert!(type_set_rule(&mut ar, &l, b, w, false, 1));
+            let l = bin_lits(&mut ar, w, 1, Some(true), &sb, None, None);
+            assert!(!type_set_rule(&mut ar, &l, s, w, true, 1));
+            assert!(!type_set_rule(&mut ar, &l, b, w, true, 1));
+            // Any other subtag: neither; it must be ruled out against all three.
+            let l = bin_lits(&mut ar, w, 1, Some(true), &[nrf, nhp, nsb], None, None);
+            assert!(type_set_rule(&mut ar, &l, b, w, false, 1));
+            assert!(type_set_rule(&mut ar, &l, s, w, false, 1));
+            let l = bin_lits(&mut ar, w, 1, Some(true), &[nrf, nhp], None, None);
+            assert!(!type_set_rule(&mut ar, &l, s, w, false, 1));
+            let l = bin_lits(&mut ar, w, 1, Some(true), &[(HDR_TUPLE, true)], None, None);
+            assert!(!type_set_rule(&mut ar, &l, s, w, false, 1));
+            // Not boxed: neither.
+            let l = bin_lits(&mut ar, w, 1, Some(false), &[], None, None);
+            assert!(type_set_rule(&mut ar, &l, b, w, false, 1));
+            assert!(type_set_rule(&mut ar, &l, s, w, false, 1));
+            // No boxed literal: a REFC subtag decides nothing.
+            let l = bin_lits(&mut ar, w, 1, None, &[rf], None, None);
+            assert!(!type_set_rule(&mut ar, &l, b, w, true, 1));
+            assert!(!type_set_rule(&mut ar, &l, s, w, true, 1));
+        }
+
+        /// R3 D5: every word the binary rule reads (header, flag, bit size) is a load of the
+        /// decision's own epoch.
+        #[test]
+        fn binary_rule_refuses_other_epoch_loads() {
+            use crate::abi::{HDR_HEAP_BIN, HDR_REFC_BIN, HDR_SUB_BIN};
+            let mut ar = Arena::new();
+            let w = ar.val(0);
+            let sb = [(HDR_REFC_BIN, false), (HDR_HEAP_BIN, false), (HDR_SUB_BIN, true)];
+            // All in epoch 1: decided in epoch 1, not in epoch 2.
+            let l = bin_lits(&mut ar, w, 1, Some(true), &sb, Some(true), Some(true));
+            assert!(type_set_rule(&mut ar, &l, 8, w, true, 1));
+            assert!(!type_set_rule(&mut ar, &l, 8, w, true, 2));
+            // Header of epoch 1, flag / size of epoch 0.
+            let mut l = bin_lits(&mut ar, w, 1, Some(true), &sb, None, None);
+            let old = bin_lits(&mut ar, w, 0, None, &[], Some(true), Some(true));
+            let mut i = 0;
+            while i < old.v.len() {
+                l.push(old.v[i].0, old.v[i].1);
+                i += 1;
+            }
+            assert!(!type_set_rule(&mut ar, &l, 8, w, true, 1));
+            assert!(!type_set_rule(&mut ar, &l, 9, w, true, 1));
+            // Flag / size of epoch 1, header of epoch 0.
+            let mut l = bin_lits(&mut ar, w, 0, Some(true), &sb, None, None);
+            let cur = bin_lits(&mut ar, w, 1, None, &[], Some(true), Some(true));
+            let mut i = 0;
+            while i < cur.v.len() {
+                l.push(cur.v[i].0, cur.v[i].1);
+                i += 1;
+            }
+            assert!(!type_set_rule(&mut ar, &l, 8, w, true, 1));
         }
 
         fn tuple_test_fn(op: crate::ssa::PrimOp) -> SsaFunction {

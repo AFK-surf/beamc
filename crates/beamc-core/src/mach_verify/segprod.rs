@@ -81,6 +81,9 @@ pub const ERR_NATIVE_THUNK: u16 = 18;
 pub const ERR_CALLRT: u16 = 19;
 pub const ERR_OP: u16 = 20;
 pub const ERR_BIFCMP_EXACT: u16 = 21;
+/// A collecting runtime call (`Yield`, `GcAlloc`) without a valid safepoint, or a stack-slot
+/// root below the stack pointer: no machine root set to state (fail-closed).
+pub const ERR_GC_ROOTS: u16 = 22;
 
 /// A short name of refusal `c` (census tables).
 pub fn err_name(c: u16) -> &'static str {
@@ -134,6 +137,8 @@ struct Task {
 /// restores, the label it jumps back to.
 struct Stub {
     sp: u32,
+    /// The stub's call collects (`CallRt Yield` / `GcAlloc`; not stack growth).
+    collects: bool,
     regs: Vec<u32>,
     back: u32,
     /// A `GcAlloc` stub: the words it asks for (`MovRI` into the second argument register).
@@ -662,10 +667,17 @@ fn call_clobbers(p: &Prod, ar: &mut Arena, rets: &[u32]) -> Vec<Write> {
 }
 
 /// The GC roots of safepoint `sp` as locations: frame slots, and callee-saved registers by
-/// their CSR index (`X86_CSR`). `NONE` (stack growth): the argument registers.
+/// their CSR index (`X86_CSR`). `NONE` (stack growth): the argument registers; an index out of
+/// range: `[Reg(NONE)]` (refused).
 fn gc_roots(p: &Prod, mf: &PhysMachFunction, ar: &mut Arena, safepoint: u32, sp: i64) -> Vec<Loc> {
     let mut roots = Vec::new();
-    if safepoint == NONE || safepoint as usize >= mf.safepoints.len() {
+    if safepoint != NONE && safepoint as usize >= mf.safepoints.len() {
+        // A safepoint index out of range: no root set to state; `Reg(NONE)` is refused by
+        // `check_segment` (fail-closed, every caller).
+        roots.push(Loc::Reg(NONE));
+        return roots;
+    }
+    if safepoint == NONE {
         let mut i = 0;
         while i < p.ri.args.len() {
             roots.push(Loc::Reg(p.ri.args[i] as u32));
@@ -687,8 +699,14 @@ fn gc_roots(p: &Prod, mf: &PhysMachFunction, ar: &mut Arena, safepoint: u32, sp:
                 }
             }
             GcLocKind::StackSlot => {
-                let a = sp_node(ar, sp + r.reg_or_slot as i64);
-                roots.push(Loc::Mem { addr: a, width: 8 });
+                // A slot below the stack pointer is no machine root (Lean's `rootRaw` drops it):
+                // `Reg(NONE)`, which `check_segment` refuses (fail-closed).
+                if (r.reg_or_slot as i64) < 0 {
+                    roots.push(Loc::Reg(NONE));
+                } else {
+                    let a = sp_node(ar, sp + r.reg_or_slot as i64);
+                    roots.push(Loc::Mem { addr: a, width: 8 });
+                }
             }
             _ => {}
         }
@@ -831,6 +849,7 @@ struct StubScan {
     ok: bool,
     called: bool,
     gc_alloc: bool,
+    collects: bool,
     has_words: bool,
     words: u64,
     sp: u32,
@@ -874,6 +893,7 @@ fn stub_scan_op(p: &Prod, mf: &PhysMachFunction, frame: i64, sc: &mut StubScan) 
                 sc.called = true;
                 sc.sp = safepoint;
                 sc.gc_alloc = sym == RtSym::GcAlloc;
+                sc.collects = sym == RtSym::Yield || sym == RtSym::GcAlloc;
             }
         }
         MachOp::GrowStack { .. } => {
@@ -934,6 +954,7 @@ fn stub_at(p: &Prod, mf: &PhysMachFunction, l: u32) -> Option<Stub> {
         ok: true,
         called: false,
         gc_alloc: false,
+        collects: false,
         has_words: false,
         words: 0,
         sp: NONE,
@@ -950,6 +971,7 @@ fn stub_at(p: &Prod, mf: &PhysMachFunction, l: u32) -> Option<Stub> {
     let loads = sc.loads.clone();
     let sp = sc.sp;
     let gc_alloc = sc.gc_alloc;
+    let collects = sc.collects;
     let words: Option<u64> = if sc.has_words { Some(sc.words) } else { None };
     if !ok || back == NONE || saves.len() != loads.len() {
         return None;
@@ -977,7 +999,7 @@ fn stub_at(p: &Prod, mf: &PhysMachFunction, l: u32) -> Option<Stub> {
         s += 1;
     }
     if ok {
-        Some(Stub { sp, regs, back, alloc_words: if gc_alloc { words } else { None } })
+        Some(Stub { sp, collects, regs, back, alloc_words: if gc_alloc { words } else { None } })
     } else {
         None
     }
@@ -1270,6 +1292,16 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
             Ok(Op::Step(StepKind::Gc { sp: NONE, roots, kept: Vec::new(), room: 0 }, Vec::new()))
         }
         MachOp::CallRt { sym: RtSym::Yield | RtSym::GcAlloc | RtSym::GrowStack, safepoint } => {
+            // A collecting call (`Yield`, `GcAlloc`) needs its safepoint's root set: the argument
+            // registers are not machine roots.
+            #[allow(clippy::match_like_matches_macro)] // An explicit `match` (no macro) for the extraction.
+            let collects = match op {
+                MachOp::CallRt { sym: RtSym::Yield, .. } | MachOp::CallRt { sym: RtSym::GcAlloc, .. } => true,
+                _ => false,
+            };
+            if collects && (*safepoint == NONE || *safepoint as usize >= mf.safepoints.len()) {
+                return Err(ERR_GC_ROOTS);
+            }
             push_rt_clobbers(p, first, prev, &[])?;
             let roots = gc_roots(p, mf, ar, *safepoint, s);
             Ok(Op::Step(StepKind::Gc { sp: *safepoint, roots, kept: Vec::new(), room: 0 }, Vec::new()))
@@ -1497,6 +1529,10 @@ fn exc_check(p: &Prod, mf: &PhysMachFunction, pos: usize, cond: Cond) -> bool {
 /// `Jcc cond label` at `pos` (T4, T6, T11).
 fn jcc(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64, cond: Cond, label: u32, on_path: &Vec<u32>, first: &mut u32, prev: &mut u32, sub: &mut Vec<Task>) -> Result<Op, u16> {
     if let Some(stub) = stub_at(p, mf, label) {
+        // A collecting stub (`Yield`, `GcAlloc`) needs its safepoint's root set.
+        if stub.collects && (stub.sp == NONE || stub.sp as usize >= mf.safepoints.len()) {
+            return Err(ERR_GC_ROOTS);
+        }
         // T6: one one-sided `Gc` (taken on every path: an over-approximation of the hot path
         // that skips it), then the code it jumps back to.
         let roots = if stub.sp == NONE {
@@ -1778,6 +1814,49 @@ mod tests {
         // A restore into another register: not the stub pattern, an explicit branch.
         let out2 = run(&stub_fn(stub(1), csr)).unwrap();
         assert!(kinds(&out2.segs[0]).contains(&4));
+    }
+
+    /// A collecting stub (`GcAlloc`, `Yield`) without a valid safepoint is refused, not given
+    /// the argument registers as roots; a stack-slot root below the stack pointer becomes
+    /// `Reg(NONE)`, which `check_segment` refuses.
+    #[test]
+    fn collecting_calls_need_a_root_set() {
+        use crate::abi::{GcRootKind, StackMapRoot};
+        use crate::opt_verify::seg::check_segment;
+        let none_sp = MachSafepoint { line: 0, roots: Vec::new() };
+        let stub = |sym: RtSym, safepoint: u32| {
+            alloc::vec![
+                MachOp::MovRI { dst: 6, imm: 3 },
+                MachOp::CallRt { sym, safepoint },
+                MachOp::Jmp { label: 2 },
+            ]
+        };
+        assert!(run(&stub_fn(stub(RtSym::GcAlloc, 0), none_sp.clone())).is_ok());
+        assert_eq!(run(&stub_fn(stub(RtSym::GcAlloc, 7), none_sp.clone())).err(), Some(ERR_GC_ROOTS));
+        assert_eq!(run(&stub_fn(stub(RtSym::Yield, NONE), none_sp.clone())).err(), Some(ERR_GC_ROOTS));
+        // A direct collecting call without a safepoint, likewise.
+        let direct = |safepoint: u32| mf(alloc::vec![MachOp::CallRt { sym: RtSym::Yield, safepoint }, MachOp::MovRR { dst: 0, src: 7 }, MachOp::Ret], 0, 1, alloc::vec![none_sp.clone()]);
+        assert!(run(&direct(0)).is_ok());
+        assert_eq!(run(&direct(NONE)).err(), Some(ERR_GC_ROOTS));
+        // An ordinary call whose safepoint is out of range: its barrier roots are `[Reg(NONE)]`.
+        let mut ar0 = Arena::new();
+        let call = mf(alloc::vec![MachOp::FrameEnter { frame: 16 }, MachOp::CallFunc { func: 0, safepoint: 9 }, MachOp::FrameExit { frame: 16 }, MachOp::Ret], 16, 1, alloc::vec![none_sp.clone()]);
+        let out0 = produce(&mut ar0, &call, Target::LinuxX86_64, 1, &[(0, 1)], &[]).unwrap();
+        let bar = out0.segs[0].steps.iter().find(|s| matches!(s.kind, StepKind::Barrier { .. })).unwrap();
+        if let StepKind::Barrier { roots, .. } = &bar.kind {
+            assert_eq!(roots, &alloc::vec![Loc::Reg(NONE)]);
+        }
+        assert!(!check_segment(&ar0, &out0.segs[0]));
+        // A negative stack slot root: produced as `Reg(NONE)`, refused by `check_segment`.
+        let neg = MachSafepoint { line: 0, roots: alloc::vec![StackMapRoot { loc_kind: GcLocKind::StackSlot, root_kind: GcRootKind::TaggedTerm, reg_or_slot: -8 }] };
+        let mut ar = Arena::new();
+        let m = mf(alloc::vec![MachOp::CallRt { sym: RtSym::Yield, safepoint: 0 }, MachOp::MovRR { dst: 0, src: 7 }, MachOp::Ret], 0, 1, alloc::vec![neg]);
+        let out = produce(&mut ar, &m, Target::LinuxX86_64, 1, &[(0, 1)], &[]).unwrap();
+        let gc = out.segs[0].steps.iter().find(|s| matches!(s.kind, StepKind::Gc { .. })).unwrap();
+        if let StepKind::Gc { roots, .. } = &gc.kind {
+            assert_eq!(roots, &alloc::vec![Loc::Reg(NONE)]);
+        }
+        assert!(!check_segment(&ar, &out.segs[0]));
     }
 
     #[test]
