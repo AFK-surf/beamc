@@ -2542,7 +2542,7 @@ theorem instr_grow {A A' : Arena} {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {sy
 /-- What the walk did with a row whose `instr_sym` is `s3` (arena `ar2` after it): a marker
 kept the environment; a pure row bound its one destination; a fallible row bound it too, after a
 decision whose arena growth says the row does not fail. -/
-def RowEff (E : Env) (s3 : BeamcCore.CertCheck.ssa_sym.ssa.InstrSym) (ar2 ar' : ssa_sym.sym.Arena)
+def RowEff (E : Env) (s3 : ssa_sym.ssa.InstrSym) (ar2 ar' : ssa_sym.sym.Arena)
     (ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P) : Prop :=
   (s3.kind = .Marker ∧ ar' = ar2 ∧ envOf ps' = envOf ps ∧ ps'.readable = ps.readable) ∨
   (s3.kind = .Pure ∧ ar' = ar2 ∧ ∃ vi i1, s3.defs.val = [(vi, i1)] ∧ i1.val ≠ NONE ∧
@@ -2558,11 +2558,11 @@ open BeamcProofs.Opt.Extracted.SinkLayout (UniqueDefs) in
 row's operands interned, its `instr_sym`, and what the walk did with it (`RowEff`). -/
 theorem row_step_core (runtime : Runtime World) (code : Program) (names : ExtCtx)
     {f : ssa.SsaFunction} {base m : Nat} {entry : List ssa.ValId} {link : Link}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {b k : Usize}
-    {ar ar' : ssa_sym.sym.Arena} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {w w' : U64} {E : Env} {s : State World}
+    {b k : Usize}
+    {ar ar' : ssa_sym.sym.Arena} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {E : Env} {s : State World}
     (rows : RowsAt names code m f base entry link b.val)
     {blk : ssa.SsaBlock} {ins : ssa.SsaInstr} {uses : alloc.vec.Vec ssa.ValId} {args : alloc.vec.Vec U32}
-    {ar1 ar2 : ssa_sym.sym.Arena} {s3 : BeamcCore.CertCheck.ssa_sym.ssa.InstrSym}
+    {ar1 ar2 : ssa_sym.sym.Arena} {s3 : ssa_sym.ssa.InstrSym}
     (hb : f.blocks.val[b.val]? = some blk) (hk : blk.instrs.val[k.val]? = some ins)
     (hu : BeamcCore.CertCheck.ssa.verify.instr_uses ins (alloc.vec.Vec.new _) = ok uses)
     (hs : BeamcCore.CertCheck.certcheck_mach.path_check.syms ar f ps uses.deref = ok (args, ar1))
@@ -3246,8 +3246,8 @@ arm's terminator then its binding): the terminator's operands, its `Goto`, the e
 what the decision says of the condition, and what the binding did. -/
 theorem edge_step_core (runtime : Runtime World) (code : Program) (names : ExtCtx)
     {f : ssa.SsaFunction} {base m : Nat} {entry : List ssa.ValId} {link : Link}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {b : Usize} {arm : U32}
-    {ar ar' : ssa_sym.sym.Arena} {ps ps' ps'' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {w w' : U64}
+    {b : Usize} {arm : U32}
+    {ar ar' : ssa_sym.sym.Arena} {ps ps' ps'' : BeamcCore.CertCheck.certcheck_mach.path_check.P}
     {t : U32} {a : alloc.vec.Vec U32} {E : Env} {s : State World} {blk : ssa.SsaBlock}
     (rows : RowsAt names code m f base entry link b.val)
     (hb : f.blocks.val[b.val]? = some blk)
@@ -3503,7 +3503,7 @@ theorem src_edge_sound (runtime : Runtime World) (code : Program) (names : ExtCt
         ((denoteFails (absArena ar') E cond.val).isSome ∨ (denote (absArena ar') E cond.val).isSome) →
         denoteFails (absArena ar') E cond.val = some (decide (arm = 0#u32)) ∨
         denote (absArena ar') E cond.val = some (.bool (decide (arm = 0#u32)))) := by
-    rcases hcase with ⟨hc, rfl, rfl, -⟩ | ⟨hc, -, d, ps1, hnd, hjs, nov', -, rfl⟩
+    rcases hcase with ⟨hc, rfl, rfl, -⟩ | ⟨hc, -, d, ps1, hnd, hjs, nov', _, rfl⟩
     · exact ⟨List.prefix_refl _, id, rfl, rfl, fun h _ => absurd hc h⟩
     · obtain ⟨p, wk, -, dn⟩ := just _ _ _ _ _ _ _ _ _ hjs nov' (by omega)
       obtain ⟨n, rfl⟩ := next_dec_shape hnd
@@ -3745,7 +3745,7 @@ theorem src_taken_sound (runtime : Runtime World) (code : Program) (names : ExtC
       wf bound noCaught uniq pscope reach (u1frame ar2)
       (fun dst ma fa xs key r ar3 ps1 w1 he => u1raised blk dst ma fa xs ar2 key r ar3 ps1 w1 hb
         (he ▸ hk))
-  obtain ⟨hk', vi, i1, d, ps1, hdefs, hnd, hj, nov', hx, -, rfl⟩ := tk
+  obtain ⟨hk', vi, i1, d, ps1, hdefs, hnd, hj, nov', hx, _, rfl⟩ := tk
   have huses : uses.val = symOperands ins := cc_uses_eq hu
   obtain ⟨n, rfl⟩ := next_dec_shape hnd
   obtain ⟨pre2, wfup, -, dn⟩ := just _ _ _ _ _ _ _ _ _ hj nov' (by omega)
@@ -3884,6 +3884,7 @@ theorem srcGoto_not_exit {ar1 ar' : ssa_sym.sym.Arena} {px : BeamcCore.CertCheck
       cases c4 : jj
       · have e' := Result.ok_injective (iteB_f c4 h); simp at e'
       replace h := iteB_t c4 h
+      bindv h as dv with hdv
       bindv h as i3 with hi3
       bindv h as ⟨tb', a⟩ with hx
       bindv h as v' with hv
@@ -4008,6 +4009,7 @@ theorem srcGoto_not_raise {ar1 ar' : ssa_sym.sym.Arena} {px : BeamcCore.CertChec
       cases c4 : jj
       · have e' := Result.ok_injective (iteB_f c4 h); simp at e'
       replace h := iteB_t c4 h
+      bindv h as dv with hdv
       bindv h as i3 with hi3
       bindv h as ⟨tb', a⟩ with hx
       bindv h as v' with hv
