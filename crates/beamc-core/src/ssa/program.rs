@@ -1881,9 +1881,10 @@ fn call_arity_ok(m: &BeamModule, ins: &crate::beam::BeamInstr) -> bool {
 /// with the module name, every import names atoms of the table, every `call_ext_only` has its
 /// import's arity, every export names an atom of the table and a label some `label` instruction
 /// defines, and no label is defined twice. Repeated atom text is refused separately
-/// (`first_repeated_atoms_module`, `U1`). A lambda table (`FunT`) is accepted: decoding already
-/// checks what `tablesAccepted` needs of it (distinct indices and labels, each label defined,
-/// `num_free <= arity`; `DecodeProj.funs_unique_of_decoded` / `funs_entry_of_decoded`).
+/// (`first_repeated_atoms_module`, `U1`). A lambda table (`FunT`) is accepted when every entry
+/// names an atom of the table and a label some `label` instruction defines, and captures at most
+/// its arity (`tablesAccepted`'s FunT clause; its distinct indices and labels come from decoding,
+/// `FunTablesDecoded.funs_unique_of_decoded`).
 #[allow(clippy::len_zero)] // `Vec::is_empty` is outside the Aeneas subset.
 pub(crate) fn tables_narrow(m: &BeamModule) -> bool {
     if m.records.len() != 0 || m.atoms.len() == 0 {
@@ -1918,6 +1919,16 @@ pub(crate) fn tables_narrow(m: &BeamModule) -> bool {
             ok = false;
         }
         e += 1;
+    }
+    let mut f = 0;
+    while ok && f < m.funs.len() {
+        if m.funs[f].fun_atom as usize >= m.atoms.len()
+            || !label_from(&m.code, 0, m.funs[f].label as u64)
+            || m.funs[f].num_free > m.funs[f].arity
+        {
+            ok = false;
+        }
+        f += 1;
     }
     ok && !repeated_label(&m.code)
 }

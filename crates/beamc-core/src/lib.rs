@@ -793,6 +793,16 @@ mod certified_build_tests {
         let mut f = m.clone();
         f.funs.push(beam::FunEntry { fun_atom: 0, arity: 0, label: 1, index: 0, num_free: 0, old_uniq: 0 });
         assert!(ssa::program::tables_narrow(&f));
+        // A lambda naming an atom past the table, an undefined label, or capturing past its arity.
+        let mut fa = f.clone();
+        fa.funs[0].fun_atom = fa.atoms.len() as u32;
+        assert!(!ssa::program::tables_narrow(&fa));
+        let mut fl = f.clone();
+        fl.funs[0].label = 999_999;
+        assert!(!ssa::program::tables_narrow(&fl));
+        let mut ff = f.clone();
+        ff.funs[0].num_free = 1;
+        assert!(!ssa::program::tables_narrow(&ff));
         // The first atom is not the module name.
         let mut n = m.clone();
         n.name = alloc::string::String::from("not_the_first_atom");
