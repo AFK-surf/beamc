@@ -133,6 +133,7 @@ theorem startRun_entry' {f : BeamcCore.Opt.ssa.SsaFunction} {cert : certfmt.Cert
   obtain ⟨rfl, rfl⟩ := start_facts_nil (by simpa using hfacts hic) hsf
   unfold certcheck_word.Lits.new at hlits
   ok_inj hlits
+  subst hlits
   rw [vec_clone_id (fun _ => rfl)] at hcl
   have hv11 := (Result.ok_injective hcl).symm
   subst hv11
