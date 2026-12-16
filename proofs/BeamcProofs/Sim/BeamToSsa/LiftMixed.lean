@@ -2802,6 +2802,126 @@ theorem matched_indirect_entry {runtime : Runtime World} {core : ssa.SsaProgram}
     finish_callee_entry (width := none) (ObservedSteps.pair_charged_step beam ssa) (.single ssa) True.intro linked saved agreement.process
   exact ⟨beam, raw, final, observed, span, agrees⟩
 
+private theorem charge_events_cost (runtime : Runtime World) (state : State World) (cost : Nat) :
+    eraseInternalEvents (state.charge runtime cost).1 = [] := by
+  simp only [State.charge, Spec.charge]
+  split <;> rfl
+
+/-- **`erlang:apply/2,3` unwrapped into an entry on both sides** (`APPLY-VIA-CALLFUN`): an `apply`
+or a call of the exported fun `erlang:apply/2,3` that both sides unwrap (`unwrapApply` reads only
+the runtime and the values, so the unwrapped levels' reductions and events agree) to linked
+entries. The unwrapped levels' charge is a runtime event and `StatesAgree` ignores reductions, so
+the call is matched as `matched_indirect_entry` matches a resolved one. -/
+theorem matched_unwrapped_entry {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
+    {source : LiftGuard.SourceProgram} {program : LiftSsaExt.Program} {s t : State World}
+    {values passed : List FullVal} {sourceMode targetMode : CallMode} {callee : LiftIndirect.Callee}
+    {call : FullSsa.Term} {entry targetEntry : Point} {cost : Nat} {evs : Trace}
+    (pair : LiftIndirect.CallPair source s t values sourceMode targetMode callee call)
+    (fetched : program.fetch t.frame.point = some (.reference (.control call)))
+    (beamLookup : LiftIndirect.Resolution runtime source.tables.exports source.tables.funs values callee
+      (.unwrapped cost evs (.enter entry passed)))
+    (ssaLookup : LiftIndirect.Resolution runtime program.tables.exports program.tables.funs values callee
+      (.unwrapped cost evs (.enter targetEntry passed)))
+    (agreement : StatesAgree core program s t)
+    (continuation : CallContinuationsAgree core program s t sourceMode targetMode)
+    (linked : CalleeEntry core program ⟨entry, fun i => passed[i]?, [], none⟩
+      ⟨targetEntry, fun i => passed[i]?, [], none⟩) :
+    let charged := ((s.charge runtime 1).2.charge runtime cost)
+    let next := afterCall charged.2 entry passed sourceMode
+    let events := (s.charge runtime 1).1 ++ (callee.events values ++ (charged.1 ++ evs))
+    LiftGuard.sourceStep runtime source s = .next events next ∧
+    ∃ raw final, ObservedSteps core runtime source program s t events raw next final ∧
+      EmissionSpan (LiftSsaExt.step runtime program) t raw final ∧ StatesAgree core program next final := by
+  intro charged next events
+  have beam : LiftGuard.sourceStep runtime source s = .next events next := by
+    rw [pair.source_step, beamLookup.execute]
+    simp only [LiftIndirect.Outcome.exec, next, events, charged]
+    generalize (s.charge runtime 1).2.charge runtime cost = c
+    obtain ⟨tr, mid⟩ := c
+    cases sourceMode <;> simp [TracedStep.prepend, enterCall, afterCall] <;> rfl
+  let targetCharged := (t.charge runtime 1).2.charge runtime cost
+  let compiled := afterCall targetCharged.2 targetEntry passed targetMode
+  let targetEvents := (t.charge runtime 1).1 ++ (callee.events values ++ (targetCharged.1 ++ evs))
+  have raw : callee.call runtime program.tables.exports program.tables.funs t values targetMode =
+      .next targetEvents compiled := by
+    rw [ssaLookup.execute]
+    simp only [LiftIndirect.Outcome.exec, compiled, targetEvents, targetCharged]
+    generalize (t.charge runtime 1).2.charge runtime cost = c
+    obtain ⟨tr, mid⟩ := c
+    cases targetMode <;> simp [TracedStep.prepend, enterCall, afterCall] <;> rfl
+  have ssa : LiftSsaExt.step runtime program t = .next targetEvents compiled := by
+    rw [pair.target_step fetched, raw]
+    cases continuation
+    · exact LiftSsaExt.Program.finishTailCall_keeps_stack program t compiled _ _ rfl
+    · rfl
+    · rfl
+  have saved : List.Forall₂ (SavedFramesAgree core program) next.stack compiled.stack := by
+    cases continuation with
+    | tail => exact agreement.saved
+    | resume dst saved | resumeSingle dst saved => exact .cons saved agreement.saved
+  have observed : ObservedSteps core runtime source program s t events targetEvents next compiled :=
+    ObservedSteps.pair_step beam ssa (by
+      simp only [events, targetEvents, charged, targetCharged, eraseInternalEvents_append, charge_events, charge_events_cost])
+  obtain ⟨raw, final, observed, span, agrees, _⟩ :=
+    finish_callee_entry (width := none) observed (.single ssa) True.intro linked saved agreement.process
+  exact ⟨beam, raw, final, observed, span, agrees⟩
+
+/-- **`erlang:apply/2,3` unwrapped into a returning builtin, kept** (`APPLY-VIA-CALLFUN`): both
+sides unwrap alike and call the builtin from the same module with the same arguments, then write
+the value and go on. -/
+theorem matched_unwrapped_builtin {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
+    {source : LiftGuard.SourceProgram} {program : LiftSsaExt.Program} {s t : State World}
+    {values xs : List FullVal} {dst m f cost : Nat} {callee : LiftIndirect.Callee} {call : FullSsa.Term}
+    {evs : Trace} {value : FullVal} {world : World} {bifTrace : Trace}
+    (pair : LiftIndirect.CallPair source s t values (.keep 0) (.keep dst) callee call)
+    (fetched : program.fetch t.frame.point = some (.reference (.control call)))
+    (beamLookup : LiftIndirect.Resolution runtime source.tables.exports source.tables.funs values callee
+      (.unwrapped cost evs (.builtin m f xs)))
+    (ssaLookup : LiftIndirect.Resolution runtime program.tables.exports program.tables.funs values callee
+      (.unwrapped cost evs (.builtin m f xs)))
+    (agreement : StatesAgree core program s t) (sameModule : s.currentModule = t.currentModule)
+    (invoked : runtime.bifStep s.process.world s.currentModule m f xs = (.returned value, world, bifTrace))
+    (resume : FrameSite core (s.advance.withRegs (s.frame.regs.write 0 value)).frame
+      (t.advance.withRegs (t.frame.regs.write dst value)).frame) :
+    ∃ trace s' raw t', LiftGuard.sourceStep runtime source s = .next trace s' ∧
+      ObservedSteps core runtime source program s t trace raw s' t' ∧
+      EmissionSpan (LiftSsaExt.step runtime program) t raw t' ∧ StatesAgree core program s' t' := by
+  have worldEq : t.process.world = s.process.world := (congrArg Process.world agreement.process).symm
+  let sc := (s.charge runtime 1).2.charge runtime cost
+  let tc := (t.charge runtime 1).2.charge runtime cost
+  have sourceCall : runtime.callBif sc.2.process sc.2.currentModule m f xs =
+      (.returned value, { sc.2.process with world }, bifTrace) := Runtime.callBif_of_bifStep invoked
+  have targetCall : runtime.callBif tc.2.process tc.2.currentModule m f xs =
+      (.returned value, { tc.2.process with world }, bifTrace) :=
+    Runtime.callBif_of_bifStep (by
+      change runtime.bifStep t.process.world t.currentModule m f xs = _
+      rw [worldEq, ← sameModule]; exact invoked)
+  let sourceNext : State World :=
+    { s.advance.withRegs (s.frame.regs.write 0 value) with process := { sc.2.process with world } }
+  let targetNext : State World :=
+    { t.advance.withRegs (t.frame.regs.write dst value) with process := { tc.2.process with world } }
+  let left := (s.charge runtime 1).1 ++ (callee.events values ++ (sc.1 ++ (evs ++ bifTrace)))
+  let right := (t.charge runtime 1).1 ++ (callee.events values ++ (tc.1 ++ (evs ++ bifTrace)))
+  have beam : LiftGuard.sourceStep runtime source s = .next left sourceNext := by
+    rw [pair.source_step, beamLookup.execute]
+    simp only [LiftIndirect.Outcome.exec]
+    rw [sourceCall]
+    simp [TracedStep.prepend, returnCall, left, sourceNext, sc]
+    rfl
+  have ssa : LiftSsaExt.step runtime program t = .next right targetNext := by
+    rw [pair.target_step fetched]
+    change callee.call runtime program.tables.exports program.tables.funs t values (.keep dst) = _
+    rw [ssaLookup.execute]
+    simp only [LiftIndirect.Outcome.exec]
+    rw [targetCall]
+    simp [TracedStep.prepend, returnCall, right, targetNext, tc]
+    rfl
+  refine ⟨left, sourceNext, right, targetNext, beam,
+    ObservedSteps.pair_step beam ssa (by
+      simp only [left, right, sc, tc, eraseInternalEvents_append, charge_events, charge_events_cost]),
+    .single ssa, .inl resume, agreement.saved, ?_⟩
+  exact congrArg (fun (p : Process World) => { p with world }) agreement.process
+
 theorem matched_protected_call_from_entry {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
     {source : LiftGuard.SourceProgram} {program : LiftSsaExt.Program} {s t : State World}
     {edge : LiftSsaExt.ExceptionTarget} {values : List FullVal} {left right : Trace}
@@ -3856,6 +3976,36 @@ inductive LocalStepSite (runtime : Runtime World) (source : LiftGuard.SourceProg
       CalleeEntry core program ⟨entry, fun i => passed[i]?, [], none⟩
         ⟨targetEntry, fun i => passed[i]?, [], none⟩ →
       LocalStepSite runtime source program s t site
+  /-- A kept indirect call both sides unwrap as `erlang:apply/2,3` into a returning builtin
+  (`APPLY-VIA-CALLFUN`). -/
+  | indirectUnwrapBuiltin {values xs : List FullVal} {dst m f cost : Nat} {callee : LiftIndirect.Callee}
+      {call : FullSsa.Term} {evs : Trace} {value : FullVal} {world : World} {bifTrace : Trace} :
+      LiftIndirect.CallPair source s t values (.keep 0) (.keep dst) callee call →
+      program.fetch t.frame.point = some (.reference (.control call)) →
+      LiftIndirect.Resolution runtime source.tables.exports source.tables.funs values callee
+        (.unwrapped cost evs (.builtin m f xs)) →
+      LiftIndirect.Resolution runtime program.tables.exports program.tables.funs values callee
+        (.unwrapped cost evs (.builtin m f xs)) →
+      s.currentModule = t.currentModule →
+      runtime.bifStep s.process.world s.currentModule m f xs = (.returned value, world, bifTrace) →
+      FrameSite core (s.advance.withRegs (s.frame.regs.write 0 value)).frame
+        (t.advance.withRegs (t.frame.regs.write dst value)).frame →
+      LocalStepSite runtime source program s t site
+  /-- An indirect call both sides unwrap as `erlang:apply/2,3` into linked entries
+  (`APPLY-VIA-CALLFUN`). -/
+  | indirectUnwrapCall {values passed : List FullVal} {sourceMode targetMode : CallMode}
+      {callee : LiftIndirect.Callee} {call : FullSsa.Term} {entry targetEntry : Point} {cost : Nat}
+      {evs : Trace} :
+      LiftIndirect.CallPair source s t values sourceMode targetMode callee call →
+      program.fetch t.frame.point = some (.reference (.control call)) →
+      LiftIndirect.Resolution runtime source.tables.exports source.tables.funs values callee
+        (.unwrapped cost evs (.enter entry passed)) →
+      LiftIndirect.Resolution runtime program.tables.exports program.tables.funs values callee
+        (.unwrapped cost evs (.enter targetEntry passed)) →
+      CallContinuationsAgree core program s t sourceMode targetMode →
+      CalleeEntry core program ⟨entry, fun i => passed[i]?, [], none⟩
+        ⟨targetEntry, fun i => passed[i]?, [], none⟩ →
+      LocalStepSite runtime source program s t site
   | guard {op : LiftSsaExt.Primitive} {inputs : List FullSsa.Operand} {terms : List FullVal}
       {dst failure : Nat} {yes no : FullSsa.Edge} {passes : Bool} {test : LiftSsaExt.Block}
       {values : List (Nat × FullVal)} :
@@ -4242,6 +4392,18 @@ theorem LocalStepSite.simulate {runtime : Runtime World} {source : LiftGuard.Sou
     rw [ran] at step
     cases step
     exact ⟨raw, final, observed, .emitted span, agrees, trivial⟩
+  | indirectUnwrapBuiltin pair fetched beamLookup targetLookup sameModule invoked resume =>
+    obtain ⟨_, _, raw, final, ran, observed, span, agrees⟩ :=
+      matched_unwrapped_builtin pair fetched beamLookup targetLookup agreement sameModule invoked resume
+    rw [ran] at step
+    cases step
+    exact ⟨raw, final, observed, .emitted span, agrees, trivial⟩
+  | indirectUnwrapCall pair fetched beamLookup targetLookup saved linked =>
+    obtain ⟨ran, raw, final, observed, span, agrees⟩ :=
+      matched_unwrapped_entry pair fetched beamLookup targetLookup agreement saved linked
+    rw [ran] at step
+    cases step
+    exact ⟨raw, final, observed, .emitted span, agrees, trivial⟩
   | guard beamStep testAt testShape branchAt readInputs eval readEdge active =>
     obtain ⟨_, raw, _, next, ran, observed, span, agrees⟩ :=
       matched_guard runtime source program s t beamStep testAt testShape branchAt readInputs eval readEdge agreement active
@@ -4588,6 +4750,47 @@ theorem matched_indirect_caught_fault {runtime : Runtime World} {core : ssa.SsaP
   exact ⟨_, ssaNext, ObservedSteps.pair_charged_step beam ssa, .single ssa,
     .inr (.inl ⟨handler, edge.handler, exc, rfl, rfl, kind, .inl rfl, rfl, rfl⟩), agreement.saved, agreement.process⟩
 
+/-- `matched_indirect_caught_fault` for a call both sides unwrap as `erlang:apply/2,3` into a raise
+(`APPLY-VIA-CALLFUN`): the raise lands on the call's edge from the state the unwrapped levels charged. -/
+theorem matched_unwrapped_caught_fault {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
+    {source : LiftGuard.SourceProgram} {program : LiftSsaExt.Program} {s t s' : State World} {trace : Trace}
+    {values : List FullVal} {callee : LiftIndirect.Callee} {call : FullSsa.Term}
+    {exc : Exception} {dst : Nat} {edge : LiftSsaExt.ExceptionTarget} {handler : Handler} {outer : List Handler}
+    {cost : Nat} {evs : Trace}
+    (pair : LiftIndirect.CallPair source s t values (.keep 0) (.keep dst) callee call)
+    (fetched : program.fetch t.frame.point = some (.caughtCall call edge))
+    (beamFault : LiftIndirect.Resolution runtime source.tables.exports source.tables.funs values callee
+      (.unwrapped cost evs (.fault exc)))
+    (ssaFault : LiftIndirect.Resolution runtime program.tables.exports program.tables.funs values callee
+      (.unwrapped cost evs (.fault exc)))
+    (active : s.frame.handlers = handler :: outer) (clear : t.frame.handlers = [])
+    (kind : handler.kind = edge.kind) (agreement : StatesAgree core program s t)
+    (step : LiftGuard.sourceStep runtime source s = .next trace s') :
+    ∃ raw t', ObservedSteps core runtime source program s t trace raw s' t' ∧
+      EmissionSpan (LiftSsaExt.step runtime program) t raw t' ∧
+      StatesAgree core program s' t' := by
+  let beamNext : State World := ⟨LiftSsaExt.handlerLanding s.frame handler outer exc,
+    s.stack, ((s.charge runtime 1).2.charge runtime cost).2.process⟩
+  let ssaNext : State World := ⟨LiftSsaExt.handlerLanding t.frame edge.handler [] exc,
+    t.stack, ((t.charge runtime 1).2.charge runtime cost).2.process⟩
+  have beam : LiftGuard.sourceStep runtime source s =
+      .next ((s.charge runtime 1).1 ++ (callee.events values ++
+        (((s.charge runtime 1).2.charge runtime cost).1 ++ evs))) beamNext := by
+    rw [pair.source_unwrapped_fault beamFault, State.raise, unwind.eq_def]
+    simp only [show ((s.charge runtime 1).2.charge runtime cost).2.frame.handlers = handler :: outer from active,
+      TracedStep.prepend, List.append_nil]
+    rfl
+  have ssa : LiftSsaExt.step runtime program t =
+      .next ((t.charge runtime 1).1 ++ (callee.events values ++
+        (((t.charge runtime 1).2.charge runtime cost).1 ++ evs))) ssaNext := by
+    rw [pair.caught_unwrapped_fault fetched clear ssaFault]
+    simp [LiftSsaExt.exceptionEdge, LiftSsaExt.handlerLanding, LiftSsaExt.ExceptionTarget.handler,
+      State.atPc, State.charge, TracedStep.prepend, clear, ssaNext]
+  obtain ⟨rfl, rfl⟩ := TracedStep.next_deterministic step beam
+  exact ⟨_, ssaNext, ObservedSteps.pair_step beam ssa (by
+      simp only [eraseInternalEvents_append, charge_events, charge_events_cost]), .single ssa,
+    .inr (.inl ⟨handler, edge.handler, exc, rfl, rfl, kind, .inl rfl, rfl, rfl⟩), agreement.saved, agreement.process⟩
+
 /-- A tail call that resolves to a returning builtin on both sides: the source step and the target
 call site give the same export, events and arguments. Shared by the indirect and imported tail
 builtin sites. -/
@@ -4675,6 +4878,107 @@ theorem matched_indirect_tail_builtin {runtime : Runtime World} {core : ssa.SsaP
     (exported.execute runtime source.tables.exports source.tables.funs s .tail)) (pair.export_site exported)
     fetched beamBuiltin ssaBuiltin notApply sameModule invoked agreement step
 
+/-- **A tail call both sides unwrap as `erlang:apply/2,3` into a returning builtin**
+(`APPLY-VIA-CALLFUN`): as `matched_tail_builtin`, the value returns to the paired caller; the target's
+`tailBuiltinReturns` follows the unwrap (`LiftSsaExt.builtinReturns`), so its caller is restored. -/
+theorem matched_unwrapped_tail_builtin {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
+    {source : LiftGuard.SourceProgram} {program : LiftSsaExt.Program} {s t s' : State World}
+    {values xs : List FullVal} {callee : LiftIndirect.Callee} {call : FullSsa.Term}
+    {m f cost : Nat} {evs : Trace} {value : FullVal} {world : World} {bifTrace : Trace} {trace : Trace}
+    (pair : LiftIndirect.CallPair source s t values .tail .tail callee call)
+    (fetched : program.fetch t.frame.point = some (.reference (.control call)))
+    (beamLookup : LiftIndirect.Resolution runtime source.tables.exports source.tables.funs values callee
+      (.unwrapped cost evs (.builtin m f xs)))
+    (ssaLookup : LiftIndirect.Resolution runtime program.tables.exports program.tables.funs values callee
+      (.unwrapped cost evs (.builtin m f xs)))
+    (sameModule : s.currentModule = t.currentModule)
+    (invoked : runtime.bifStep s.process.world s.currentModule m f xs = (.returned value, world, bifTrace))
+    (agreement : StatesAgree core program s t)
+    (step : LiftGuard.sourceStep runtime source s = .next trace s') :
+    ∃ raw t', ObservedSteps core runtime source program s t trace raw s' t' ∧
+      EmissionSpan (LiftSsaExt.step runtime program) t raw t' ∧
+      StatesAgree core program s' t' := by
+  have worldEq : t.process.world = s.process.world := (congrArg Process.world agreement.process).symm
+  let sc := (s.charge runtime 1).2.charge runtime cost
+  let tc := (t.charge runtime 1).2.charge runtime cost
+  have sourceCall : runtime.callBif sc.2.process sc.2.currentModule m f xs =
+      (.returned value, { sc.2.process with world }, bifTrace) := Runtime.callBif_of_bifStep invoked
+  have targetCall : runtime.callBif tc.2.process tc.2.currentModule m f xs =
+      (.returned value, { tc.2.process with world }, bifTrace) :=
+    Runtime.callBif_of_bifStep (by
+      change runtime.bifStep t.process.world t.currentModule m f xs = _
+      rw [worldEq, ← sameModule]; exact invoked)
+  let left := (s.charge runtime 1).1 ++ (callee.events values ++ (sc.1 ++ (evs ++ bifTrace)))
+  let right := (t.charge runtime 1).1 ++ (callee.events values ++ (tc.1 ++ (evs ++ bifTrace)))
+  have beam : LiftGuard.sourceStep runtime source s =
+      (returnValue ({ s with process := { sc.2.process with world } } : State World) value).prepend left := by
+    rw [pair.source_step, beamLookup.execute]
+    simp only [LiftIndirect.Outcome.exec]
+    rw [sourceCall]
+    simp only [LiftIndirect.prepend_twice, left]
+    rfl
+  have raw : callee.call runtime program.tables.exports program.tables.funs t values .tail =
+      (returnValue ({ t with process := { tc.2.process with world } } : State World) value).prepend right := by
+    rw [ssaLookup.execute]
+    simp only [LiftIndirect.Outcome.exec]
+    rw [targetCall]
+    simp only [LiftIndirect.prepend_twice, right]
+    rfl
+  have loud : program.tailBuiltinReturns runtime t call = true := by
+    revert pair
+    cases ssaLookup with
+    | appliedUnwrap isApply unwraps | closureUnwrap isApply unwraps =>
+      cases unwraps with
+      | builtin unwrapped resolved =>
+        intro pair
+        cases pair <;>
+          simp_all [LiftSsaExt.Program.tailBuiltinReturns, LiftSsaExt.builtinReturns,
+            LiftSsaExt.resolvedReturns, tc]
+  cases stack : s.stack with
+  | nil =>
+    have exited : returnValue ({ s with process := { sc.2.process with world } } : State World) value =
+        .done [.evReturn value] (.returned value) := by
+      simp [returnValue, returnValues, stack]
+    rw [beam, exited] at step
+    cases step
+  | cons caller rest =>
+    cases targetStack : t.stack with
+    | nil =>
+      have impossible := agreement.saved
+      rw [stack, targetStack] at impossible
+      cases impossible
+    | cons targetCaller tail =>
+      have saved := agreement.saved
+      rw [stack, targetStack] at saved
+      obtain ⟨relation, remaining⟩ := List.forall₂_cons.mp saved
+      obtain ⟨dst, sourceDst, sourceWorker, targetDst, resume, _⟩ := relation
+      let arrived : State World :=
+        ⟨{ caller.frame with regs := caller.frame.regs.write 0 value }, rest, { sc.2.process with world }⟩
+      have didReturn : returnValue ({ s with process := { sc.2.process with world } } : State World) value =
+          .next [] arrived := by
+        simp [returnValue, returnValues, stack, sourceDst, sourceWorker, RegFile.writeMany, arrived]
+      rw [didReturn] at beam
+      simp only [TracedStep.prepend, List.append_nil] at beam
+      obtain ⟨rfl, rfl⟩ := TracedStep.next_deterministic step beam
+      let landed : State World :=
+        ⟨{ (program.returnCaller targetCaller).frame with
+            regs := (program.returnCaller targetCaller).frame.regs.write dst value }, tail,
+          { tc.2.process with world }⟩
+      have targetReturn : returnValue ({ t with process := { tc.2.process with world } } : State World) value =
+          .next [] ⟨{ targetCaller.frame with regs := targetCaller.frame.regs.write dst value }, tail,
+            { tc.2.process with world }⟩ := by
+        simp [returnValue, returnValues, targetStack, targetDst, RegFile.writeMany]
+      have returned : LiftSsaExt.step runtime program t = .next right landed := by
+        rw [pair.target_step fetched]
+        change program.finishTailCall t (program.tailBuiltinReturns runtime t call) _ = _
+        rw [loud, raw, targetReturn]
+        simp only [TracedStep.prepend, List.append_nil, LiftSsaExt.Program.finishTailCall, targetStack,
+          ↓reduceIte]
+        rw [LiftSsaExt.Program.returnCaller_write]
+      refine ⟨_, _, ObservedSteps.pair_step beam returned ?_, .single returned, .inl (resume value), remaining,
+        congrArg (fun (p : Process World) => { p with world }) agreement.process⟩
+      simp only [left, right, sc, tc, eraseInternalEvents_append, charge_events, charge_events_cost]
+
 /-- The source step of an imported tail call: charge, then the export. -/
 theorem import_tail_source {runtime : Runtime World} {source : LiftGuard.SourceProgram} {s : State World}
     {m f : Nat} {args : List FullBeam.Src} {values : List FullVal}
@@ -4735,6 +5039,19 @@ inductive ContinuingSite (runtime : Runtime World) (source : LiftGuard.SourcePro
       runtime.bifStep s.process.world s.currentModule m f values = (.returned value, world, bifTrace) →
       runtime.isApply m f values.length = false →
       ContinuingSite runtime source program core s t
+  /-- `indirectTailBuiltin` for a tail call both sides unwrap as `erlang:apply/2,3` into a returning
+  builtin (`APPLY-VIA-CALLFUN`). -/
+  | indirectUnwrapTailBuiltin {values xs : List FullVal} {callee : LiftIndirect.Callee} {call : FullSsa.Term}
+      {m f cost : Nat} {evs : Trace} {value : FullVal} {world : World} {bifTrace : Trace} :
+      LiftIndirect.CallPair source s t values .tail .tail callee call →
+      program.fetch t.frame.point = some (.reference (.control call)) →
+      LiftIndirect.Resolution runtime source.tables.exports source.tables.funs values callee
+        (.unwrapped cost evs (.builtin m f xs)) →
+      LiftIndirect.Resolution runtime program.tables.exports program.tables.funs values callee
+        (.unwrapped cost evs (.builtin m f xs)) →
+      s.currentModule = t.currentModule →
+      runtime.bifStep s.process.world s.currentModule m f xs = (.returned value, world, bifTrace) →
+      ContinuingSite runtime source program core s t
   | indirectCaughtFault {values : List FullVal} {callee : LiftIndirect.Callee} {call : FullSsa.Term}
       {exc : Exception} {dst : Nat} {edge : LiftSsaExt.ExceptionTarget} {handler : Handler}
       {outer : List Handler} :
@@ -4742,6 +5059,19 @@ inductive ContinuingSite (runtime : Runtime World) (source : LiftGuard.SourcePro
       program.fetch t.frame.point = some (.caughtCall call edge) →
       LiftIndirect.Resolution runtime source.tables.exports source.tables.funs values callee (.fault exc) →
       LiftIndirect.Resolution runtime program.tables.exports program.tables.funs values callee (.fault exc) →
+      s.frame.handlers = handler :: outer → t.frame.handlers = [] → handler.kind = edge.kind →
+      ContinuingSite runtime source program core s t
+  /-- `indirectCaughtFault` for a call both sides unwrap as `erlang:apply/2,3` into a raise
+  (`APPLY-VIA-CALLFUN`). -/
+  | indirectUnwrapCaughtFault {values : List FullVal} {callee : LiftIndirect.Callee} {call : FullSsa.Term}
+      {exc : Exception} {dst : Nat} {edge : LiftSsaExt.ExceptionTarget} {handler : Handler}
+      {outer : List Handler} {cost : Nat} {evs : Trace} :
+      LiftIndirect.CallPair source s t values (.keep 0) (.keep dst) callee call →
+      program.fetch t.frame.point = some (.caughtCall call edge) →
+      LiftIndirect.Resolution runtime source.tables.exports source.tables.funs values callee
+        (.unwrapped cost evs (.fault exc)) →
+      LiftIndirect.Resolution runtime program.tables.exports program.tables.funs values callee
+        (.unwrapped cost evs (.fault exc)) →
       s.frame.handlers = handler :: outer → t.frame.handlers = [] → handler.kind = edge.kind →
       ContinuingSite runtime source program core s t
   | builtinRaise {m f dst : Nat} {args : List FullVal} {term : FullSsa.Term}
@@ -4904,6 +5234,60 @@ theorem matched_indirect_fault_exit {runtime : Runtime World} {core : ssa.SsaPro
       rw [ssa, TracedStep.prepend]
     · simp only [LiftIndirect.Callee.faultTrace, eraseInternalEvents_append, charge_events]
 
+/-- `ContinuingSite.indirectFault` for a call both sides unwrap as `erlang:apply/2,3` into a raise
+(`APPLY-VIA-CALLFUN`). -/
+theorem ContinuingSite.indirectUnwrapFault {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
+    {source : LiftGuard.SourceProgram} {program : LiftSsaExt.Program} {s t : State World}
+    {values : List FullVal} {callee : LiftIndirect.Callee} {call : FullSsa.Term}
+    {sourceMode targetMode : CallMode} {exc : Exception} {cost : Nat} {evs : Trace}
+    (pair : LiftIndirect.CallPair source s t values sourceMode targetMode callee call)
+    (fetched : program.fetch t.frame.point = some (.reference (.control call)))
+    (beamFault : LiftIndirect.Resolution runtime source.tables.exports source.tables.funs values callee
+      (.unwrapped cost evs (.fault exc)))
+    (ssaFault : LiftIndirect.Resolution runtime program.tables.exports program.tables.funs values callee
+      (.unwrapped cost evs (.fault exc)))
+    (sourceClear : s.frame.handlers = []) (targetClear : t.frame.handlers = [])
+    (agreement : StatesAgree core program s t) :
+    ContinuingSite runtime source program core s t := by
+  refine .raising (beamProcess := ((s.charge runtime 1).2.charge runtime cost).2.process)
+    (ssaProcess := ((t.charge runtime 1).2.charge runtime cost).2.process)
+    sourceClear targetClear (pair.source_unwrapped_fault beamFault) (pair.target_unwrapped_fault fetched ssaFault)
+    ?_ agreement.process
+  simp only [eraseInternalEvents_append, charge_events, charge_events_cost, List.nil_append]
+
+/-- `matched_indirect_fault_exit` for a call both sides unwrap as `erlang:apply/2,3` into a raise
+(`APPLY-VIA-CALLFUN`). -/
+theorem matched_unwrapped_fault_exit {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
+    {source : LiftGuard.SourceProgram} {program : LiftSsaExt.Program} {s t : State World}
+    {values : List FullVal} {callee : LiftIndirect.Callee} {call : FullSsa.Term}
+    {sourceMode targetMode : CallMode} {exc : Exception} {trace : Trace} {final : Final}
+    {cost : Nat} {evs : Trace}
+    (pair : LiftIndirect.CallPair source s t values sourceMode targetMode callee call)
+    (fetched : program.fetch t.frame.point = some (.reference (.control call)))
+    (beamFault : LiftIndirect.Resolution runtime source.tables.exports source.tables.funs values callee
+      (.unwrapped cost evs (.fault exc)))
+    (ssaFault : LiftIndirect.Resolution runtime program.tables.exports program.tables.funs values callee
+      (.unwrapped cost evs (.fault exc)))
+    (sourceClear : s.frame.handlers = []) (targetClear : t.frame.handlers = [])
+    (agreement : StatesAgree core program s t)
+    (exits : LiftGuard.sourceStep runtime source s = .done trace final) :
+    ∃ raw, LiftSsaExt.step runtime program t = .done raw final ∧
+      eraseInternalEvents raw = eraseInternalEvents trace := by
+  rw [pair.source_unwrapped_fault beamFault] at exits
+  cases beam : ((s.charge runtime 1).2.charge runtime cost).2.raise exc with
+  | next _ _ | blocked _ _ | stuck => rw [beam] at exits; cases exits
+  | done events result =>
+    have ssa := paired_saved_exit agreement.saved ((s.charge runtime 1).2.charge runtime cost).2.process
+      ((t.charge runtime 1).2.charge runtime cost).2.process exc s.frame t.frame sourceClear targetClear beam
+    rw [beam, TracedStep.prepend] at exits
+    cases exits
+    refine ⟨((t.charge runtime 1).1 ++ (callee.events values ++
+      (((t.charge runtime 1).2.charge runtime cost).1 ++ evs))) ++ events, ?_, ?_⟩
+    · rw [pair.target_unwrapped_fault fetched ssaFault]
+      change (unwind ((t.charge runtime 1).2.charge runtime cost).2.process exc t.frame t.stack).prepend _ = _
+      rw [ssa, TracedStep.prepend]
+    · simp only [eraseInternalEvents_append, charge_events, charge_events_cost]
+
 /-- A raised synchronous tail BIF leaves all saved handlers available to
 the unwinder. Its BIF event cannot trigger the normal-return cleanup. -/
 theorem ContinuingSite.indirectTailBuiltinRaise {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
@@ -4937,7 +5321,7 @@ theorem ContinuingSite.indirectTailBuiltinRaise {runtime : Runtime World} {core 
   change LiftGuard.sourceStep runtime source s = (({ s with process := beamProcess } : State World).raise exc).prepend left at beam
   have quiet : LiftSsaExt.builtinReturns runtime program.tables.exports (t.charge runtime 1).2 m f values =
       false := by
-    simp [LiftSsaExt.builtinReturns, ssaBuiltin, show (t.charge runtime 1).2.currentModule = t.currentModule from rfl,
+    simp [LiftSsaExt.builtinReturns, LiftSsaExt.resolvedReturns, notApply, ssaBuiltin, show (t.charge runtime 1).2.currentModule = t.currentModule from rfl,
       targetCall]
   rw [quiet, LiftSsaExt.Program.finishTailCall_false] at ssa
   change LiftSsaExt.step runtime program t =
@@ -4945,6 +5329,100 @@ theorem ContinuingSite.indirectTailBuiltinRaise {runtime : Runtime World} {core 
   exact .raising (left := left) (right := right) (beamProcess := beamProcess) (ssaProcess := ssaProcess)
     (exception := exc) sourceClear targetClear beam ssa
     (by simp only [left, right, eraseInternalEvents_append, charge_events]) processes
+
+/-- **The steps of a call unwrapped as `erlang:apply/2,3` into a raising builtin**
+(`APPLY-VIA-CALLFUN`): both sides raise the builtin's exception from the same world, behind events
+that agree once runtime events are erased. -/
+theorem unwrapped_builtin_raise_steps {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
+    {source : LiftGuard.SourceProgram} {program : LiftSsaExt.Program} {s t : State World}
+    {values xs : List FullVal} {m f cost : Nat} {callee : LiftIndirect.Callee} {call : FullSsa.Term}
+    {sourceMode targetMode : CallMode} {evs : Trace} {exc : Exception} {world : World} {bifTrace : Trace}
+    (pair : LiftIndirect.CallPair source s t values sourceMode targetMode callee call)
+    (fetched : program.fetch t.frame.point = some (.reference (.control call)))
+    (beamLookup : LiftIndirect.Resolution runtime source.tables.exports source.tables.funs values callee
+      (.unwrapped cost evs (.builtin m f xs)))
+    (ssaLookup : LiftIndirect.Resolution runtime program.tables.exports program.tables.funs values callee
+      (.unwrapped cost evs (.builtin m f xs)))
+    (sameModule : s.currentModule = t.currentModule)
+    (invoked : runtime.bifStep s.process.world s.currentModule m f xs = (.raised exc, world, bifTrace))
+    (agreement : StatesAgree core program s t) :
+    let sc := (s.charge runtime 1).2.charge runtime cost
+    let tc := (t.charge runtime 1).2.charge runtime cost
+    let left := (s.charge runtime 1).1 ++ (callee.events values ++ (sc.1 ++ (evs ++ bifTrace)))
+    let right := (t.charge runtime 1).1 ++ (callee.events values ++ (tc.1 ++ (evs ++ bifTrace)))
+    LiftGuard.sourceStep runtime source s =
+      (({ s with process := { sc.2.process with world } } : State World).raise exc).prepend left ∧
+    LiftSsaExt.step runtime program t =
+      (({ t with process := { tc.2.process with world } } : State World).raise exc).prepend right ∧
+    eraseInternalEvents left = eraseInternalEvents right ∧
+    { ({ sc.2.process with world } : Process World) with reds := 0 } =
+      { ({ tc.2.process with world } : Process World) with reds := 0 } := by
+  intro sc tc left right
+  have worldEq : t.process.world = s.process.world := (congrArg Process.world agreement.process).symm
+  have sourceCall : runtime.callBif sc.2.process sc.2.currentModule m f xs =
+      (.raised exc, { sc.2.process with world }, bifTrace) := Runtime.callBif_of_bifStep invoked
+  have targetCall : runtime.callBif tc.2.process tc.2.currentModule m f xs =
+      (.raised exc, { tc.2.process with world }, bifTrace) :=
+    Runtime.callBif_of_bifStep (by
+      change runtime.bifStep t.process.world t.currentModule m f xs = _
+      rw [worldEq, ← sameModule]; exact invoked)
+  -- A raising builtin does not return synchronously: the tail call is left as it ran.
+  have quiet : program.tailBuiltinReturns runtime t call = false := by
+    revert pair
+    cases ssaLookup with
+    | appliedUnwrap isApply unwraps | closureUnwrap isApply unwraps =>
+      cases unwraps with
+      | builtin unwrapped resolved =>
+        intro pair
+        cases pair <;> cases targetMode <;>
+          simp_all [LiftSsaExt.Program.tailBuiltinReturns, LiftSsaExt.builtinReturns,
+            LiftSsaExt.resolvedReturns, tc]
+  have beam : LiftGuard.sourceStep runtime source s =
+      (({ s with process := { sc.2.process with world } } : State World).raise exc).prepend left := by
+    rw [pair.source_step, beamLookup.execute]
+    simp only [LiftIndirect.Outcome.exec]
+    rw [sourceCall]
+    simp only [LiftIndirect.prepend_twice, left]
+    rfl
+  have ssa : LiftSsaExt.step runtime program t =
+      (({ t with process := { tc.2.process with world } } : State World).raise exc).prepend right := by
+    rw [pair.target_step fetched]
+    have raw : callee.call runtime program.tables.exports program.tables.funs t values targetMode =
+        (({ t with process := { tc.2.process with world } } : State World).raise exc).prepend right := by
+      rw [ssaLookup.execute]
+      simp only [LiftIndirect.Outcome.exec]
+      rw [targetCall]
+      simp only [LiftIndirect.prepend_twice, right]
+      rfl
+    cases targetMode with
+    | tail =>
+      change program.finishTailCall t (program.tailBuiltinReturns runtime t call) _ = _
+      rw [quiet, LiftSsaExt.Program.finishTailCall_false, raw]
+    | keep _ | keepMany _ => exact raw
+  exact ⟨beam, ssa,
+    by simp only [left, right, sc, tc, eraseInternalEvents_append, charge_events, charge_events_cost],
+    congrArg (fun (p : Process World) => { p with world }) agreement.process⟩
+
+/-- **`erlang:apply/2,3` unwrapped into a raising builtin, no handler** (`APPLY-VIA-CALLFUN`): both
+sides raise the builtin's exception from the same world, through any matched saved stack. -/
+theorem ContinuingSite.indirectUnwrapBuiltinRaise {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
+    {source : LiftGuard.SourceProgram} {program : LiftSsaExt.Program} {s t : State World}
+    {values xs : List FullVal} {m f cost : Nat} {callee : LiftIndirect.Callee} {call : FullSsa.Term}
+    {sourceMode targetMode : CallMode} {evs : Trace} {exc : Exception} {world : World} {bifTrace : Trace}
+    (pair : LiftIndirect.CallPair source s t values sourceMode targetMode callee call)
+    (fetched : program.fetch t.frame.point = some (.reference (.control call)))
+    (beamLookup : LiftIndirect.Resolution runtime source.tables.exports source.tables.funs values callee
+      (.unwrapped cost evs (.builtin m f xs)))
+    (ssaLookup : LiftIndirect.Resolution runtime program.tables.exports program.tables.funs values callee
+      (.unwrapped cost evs (.builtin m f xs)))
+    (sameModule : s.currentModule = t.currentModule)
+    (sourceClear : s.frame.handlers = []) (targetClear : t.frame.handlers = [])
+    (invoked : runtime.bifStep s.process.world s.currentModule m f xs = (.raised exc, world, bifTrace))
+    (agreement : StatesAgree core program s t) :
+    ContinuingSite runtime source program core s t := by
+  obtain ⟨beam, ssa, same, process⟩ :=
+    unwrapped_builtin_raise_steps pair fetched beamLookup ssaLookup sameModule invoked agreement
+  exact .raising sourceClear targetClear beam ssa same process
 
 theorem ContinuingSite.simulate_span {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t s' : State World} {trace : Trace} {width : Option Nat}
@@ -4993,9 +5471,17 @@ theorem ContinuingSite.simulate_span {runtime : Runtime World} {source : LiftGua
       matched_indirect_tail_builtin pair exported fetched sourceBuiltin targetBuiltin notApply sameModule invoked
         agreement step
     exact ⟨raw, finish, observed, .emitted span, agrees, trivial⟩
+  | indirectUnwrapTailBuiltin pair fetched beamLookup ssaLookup sameModule invoked =>
+    obtain ⟨raw, finish, observed, span, agrees⟩ :=
+      matched_unwrapped_tail_builtin pair fetched beamLookup ssaLookup sameModule invoked agreement step
+    exact ⟨raw, finish, observed, .emitted span, agrees, trivial⟩
   | indirectCaughtFault pair fetched beam ssa active clear kind =>
     obtain ⟨raw, finish, observed, span, agrees⟩ :=
       matched_indirect_caught_fault pair fetched beam ssa active clear kind agreement step
+    exact ⟨raw, finish, observed, .emitted span, agrees, trivial⟩
+  | indirectUnwrapCaughtFault pair fetched beam ssa active clear kind =>
+    obtain ⟨raw, finish, observed, span, agrees⟩ :=
+      matched_unwrapped_caught_fault pair fetched beam ssa active clear kind agreement step
     exact ⟨raw, finish, observed, .emitted span, agrees, trivial⟩
   | builtinRaise site fetched sameModule sourceBuiltin targetBuiltin sourceClear targetClear invoked =>
     obtain ⟨raw, finish, observed, span, agrees⟩ := matched_unprotected_builtin_raise site fetched
