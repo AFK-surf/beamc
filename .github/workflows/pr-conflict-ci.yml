@@ -1,0 +1,40 @@
+name: PR conflict CI
+
+# GitHub runs no `pull_request` workflow while a pull request is in conflict with its base (no
+# merge ref), so a head pushed then would have no check run and stall the merge gate.
+# `pull_request_target` still fires; this job waits for GitHub's mergeability and, only when the
+# pull request is in conflict, starts the PR workflows on the head branch with
+# `workflow_dispatch` (scripts/pr-conflict-dispatch.py). It runs the base branch's script and
+# reads the pull request only through the API: no code of the pull request runs with this token.
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, ready_for_review]
+
+concurrency:
+  group: pr-conflict-ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  actions: write
+  contents: read
+  pull-requests: read
+
+jobs:
+  conflict-dispatch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/pr-conflict-dispatch.py
+            scripts/check-workflow-paths.py
+            .github/workflows
+          sparse-checkout-cone-mode: false
+      - name: Start the PR workflows on the head if the pull request is in conflict
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: python3 scripts/pr-conflict-dispatch.py "${{ github.event.pull_request.number }}"
