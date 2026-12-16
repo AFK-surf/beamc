@@ -667,12 +667,24 @@ pub fn register_name(name: Eterm, who: Eterm) -> bool {
         return false;
     }
     if who.is_local_pid() {
-        match lookup(who.pid_id()) {
-            Some(c) => unsafe { c.proc_mut().name = Some(name) },
-            None => return false,
+        let Some(c) = lookup(who.pid_id()) else {
+            return false;
+        };
+        // A process exiting concurrently clears `alive` and then reads `named` (`finalize`):
+        // set `named` first, then look at `alive` again after the insert. Either this sees the
+        // exit and takes the registration back here, or the exit sees `named` and removes the
+        // name under this lock (both SeqCst: one order).
+        c.sh.named.store(true, Ordering::SeqCst);
+        unsafe { c.proc_mut().name = Some(name) };
+        n.insert(name.atom_id(), who);
+        if !c.sh.alive.load(Ordering::SeqCst) {
+            n.remove(&name.atom_id());
+            unsafe { c.proc_mut().name = None };
+            return false;
         }
+    } else {
+        n.insert(name.atom_id(), who);
     }
-    n.insert(name.atom_id(), who);
     drop(n);
     // A port that closed between the check above and the insert has already run its name
     // cleanup (`port.rs`, table removal then unregistration): look again and take the name back,
@@ -3058,6 +3070,7 @@ fn make_process_on(
             home: AtomicUsize::new(rt.rr.fetch_add(1, Ordering::Relaxed) % rt.schedulers.len()),
             alive: AtomicBool::new(true),
             system: AtomicBool::new(opts.system),
+            named: AtomicBool::new(false),
             literal_generation: AtomicU64::new(pterm::NO_BORROW),
             group_leader: Mutex::new(None),
             trace: Default::default(),
@@ -3669,6 +3682,7 @@ impl TestProcGuard {
                 home: AtomicUsize::new(0),
                 alive: AtomicBool::new(true),
                 system: AtomicBool::new(false),
+                named: AtomicBool::new(false),
                 literal_generation: AtomicU64::new(pterm::NO_BORROW),
                 group_leader: Mutex::new(None),
                 trace: Default::default(),
@@ -4742,7 +4756,18 @@ fn finalize(pr: ProcRef, reason: OwnedTerm) {
     crate::system_logger::process_exited(me);
     crate::trace::system::process_exited(me);
     crate::trace::procs::procs(&pr.sh, me, "exit", reason.term);
-    if let Some(n) = p.name.take() {
+    // A registration in flight sets `named` before its last look at `alive` (`register_name`):
+    // after the store of `alive` above, a process that may have a name reads it under the name
+    // lock, so a registration that saw it alive has already inserted (and is removed here).
+    // Unnamed (`named` false): no registration has written `p.name`, so it is not read at all;
+    // every access to `p.name` is under the name lock.
+    let name = if pr.sh.named.load(Ordering::SeqCst) {
+        let _names = runtime().names.lock().unwrap_or_else(|e| e.into_inner());
+        p.name.take()
+    } else {
+        None
+    };
+    if let Some(n) = name {
         unregister_name_of(n, me);
     }
     crate::ets::forget_super_user(me.0);
@@ -6738,6 +6763,7 @@ mod tests {
                     home: AtomicUsize::new(0),
                     alive: AtomicBool::new(true),
                     system: AtomicBool::new(false),
+                    named: AtomicBool::new(false),
                     literal_generation: AtomicU64::new(pterm::NO_BORROW),
                     group_leader: Mutex::new(None),
                     trace: Default::default(),
@@ -6952,6 +6978,7 @@ mod tests {
                 home: AtomicUsize::new(0),
                 alive: AtomicBool::new(true),
                 system: AtomicBool::new(false),
+                named: AtomicBool::new(false),
                 literal_generation: AtomicU64::new(pterm::NO_BORROW),
                 group_leader: Mutex::new(None),
                 trace: Default::default(),
@@ -7151,6 +7178,7 @@ mod tests {
                 home: AtomicUsize::new(0),
                 alive: AtomicBool::new(true),
                 system: AtomicBool::new(false),
+                named: AtomicBool::new(false),
                 literal_generation: AtomicU64::new(pterm::NO_BORROW),
                 group_leader: Mutex::new(None),
                 trace: Default::default(),

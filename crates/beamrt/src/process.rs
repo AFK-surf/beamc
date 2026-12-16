@@ -824,6 +824,10 @@ pub struct Shared {
     /// Runtime-internal service process (the `user` I/O server, ...): does not keep a
     /// standalone executable alive once every other process is done.
     pub system: AtomicBool,
+    /// Set (under the name lock) before `register_name` gives this process a name, never cleared.
+    /// `finalize` reads it after clearing `alive`: both are SeqCst, so a registration that saw the
+    /// process alive is seen here, and only then does the exit take the name lock.
+    pub named: AtomicBool,
     pub id: u64,
     /// Generation of the receive timer that fired (0 = none).
     pub timed_out: AtomicU64,
