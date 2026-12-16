@@ -59,8 +59,8 @@ theorem in_block (s : Setup p sl f g u) {base : Nat}
   omega
 
 section
-variable (s : Setup p sl f g u) {external : FullMachine.Exports} {TT : FullSsa.Program}
-  (hT : programExt (replaceFunction p sl g) external = some TT) (ff : FFacts f)
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} (s : Setup p sl f g u) {external : FullMachine.Exports} {TT : FullSsa.Program}
+  (hT : programExt (replaceFunction p sl g) external funIndex = some TT) (ff : FFacts f)
   {World : Type} {runtime : Runtime World}
 
 /-- **A chain's temporaries are fresh slots.** -/
@@ -101,7 +101,7 @@ theorem failIn {c : ChainSite} {tg : Nat} (hc : ChainsExt.chainsOf s hT ff runti
   have sok := (s.tri hb hg hu).sites_ok site hs
   obtain ⟨dsts, op, args, fail, hi, notBif, -⟩ := split_chunks_shape sok.ok
   have wt0 := co.wideTranslated
-  have wt : instr g base eb.params.val (.Prim dsts op args fail) (programLink (replaceFunction p sl g)) =
+  have wt : instr g base eb.params.val (.Prim dsts op args fail) (programLink (replaceFunction p sl g) funIndex) =
       some (.prim co.wide) := by rw [← hi]; exact wt0
   have cont := Shared.instr_prim_fail notBif wt
   rw [hf] at cont
@@ -127,7 +127,7 @@ theorem wideClean {c : ChainSite} (hc : ChainsExt.chainsOf s hT ff runtime c) :
   have f0 := ff.prim (List.getElem?_eq_getElem hb) sok.orig sok.ok
   obtain ⟨dsts, op, args, fail, hi, notBif, -⟩ := split_chunks_shape sok.ok
   have wt0 := co.wideTranslated
-  have wt : instr g base eb.params.val (.Prim dsts op args fail) (programLink (replaceFunction p sl g)) =
+  have wt : instr g base eb.params.val (.Prim dsts op args fail) (programLink (replaceFunction p sl g) funIndex) =
       some (.prim co.wide) := by rw [← hi]; exact wt0
   obtain ⟨fb, hfb⟩ := continuation_of_instr notBif wt
   have hp : ∃ q, prim op = some q := by

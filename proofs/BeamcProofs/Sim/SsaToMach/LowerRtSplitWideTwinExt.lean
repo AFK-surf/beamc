@@ -31,14 +31,14 @@ theorem ctx_eq {g u : ssa.SsaFunction} {pg pu : ssa.SsaProgram} (t : TwinProgs g
 
 /-- **The rows of the twin `programExt`s**: equal outside the twin placement, and inside it the
 rows of `g`'s and `u`'s full-form code at the same base. -/
-theorem blocks {g u : ssa.SsaFunction} {pg pu : ssa.SsaProgram} (t : TwinProgs g u pg pu)
+theorem blocks {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {g u : ssa.SsaFunction} {pg pu : ssa.SsaProgram} (t : TwinProgs g u pg pu)
     (atoms : pu.atom_table = pg.atom_table)
     {external : FullMachine.Exports} {T U : FullSsa.Program}
-    (hT : programExt pg external = some T) (hU : programExt pu external = some U) (m pc : Nat) :
+    (hT : programExt pg external funIndex = some T) (hU : programExt pu external funIndex = some U) (m pc : Nat) :
     (U.blocks m)[pc]? = (T.blocks m)[pc]? ∨
       ∃ base arrT arrU, (g, base) ∈ moduleLayout pg m ∧ (u, base) ∈ moduleLayout pu m ∧ base ≤ pc ∧
-        functionExt (.ofProgram pg) g base (programLink pg) = some arrT ∧
-        functionExt (.ofProgram pg) u base (programLink pg) = some arrU ∧
+        functionExt (.ofProgram pg) g base (programLink pg funIndex) = some arrT ∧
+        functionExt (.ofProgram pg) u base (programLink pg funIndex) = some arrU ∧
         (T.blocks m)[pc]? = arrT[pc - base]? ∧ (U.blocks m)[pc]? = arrU[pc - base]? := by
   rw [programExt_eq_with] at hT hU
   have sizeT := programWith_module_size extMember_sized hT m

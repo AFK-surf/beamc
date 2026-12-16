@@ -94,7 +94,7 @@ theorem StageResumable.of_certified {external : Exports}
     (enters : ∀ (call : ExportedCall) (process : Process World) (s t : Point), call.ValidFor source →
       call.entry source = some s → call.entry target = some t →
       Entry (State.initial t process call.args).frame (State.initial s process call.args).frame) :
-    StageResumable runtime external a b := by
+    StageResumable runtime external none a b := by
   classical
   refine BeamcProofs.Top.StageResumable.of_funwise ha hb atoms sigs entries
     (fun linked => mixedSim changed (certs linked) exports funs relocs procIff) ?_

@@ -32,7 +32,7 @@ open Outer Pad Rows3 Congr Twin Sites LinkCongr ProgramLevel Dispatch Step Chain
 open BeamcProofs.Refine.FrameTargets (Lands LocalAt ContIn FrameIn frameStep_lands Entries
   localTargets callTargets)
 open BeamcProofs.RouteB.Checker.Placement (fend blockPc_add_base EntryPoint calleeEntry_point
-  funs_point findEntry_mem)
+  funs_point funs_point_with findEntry_mem)
 open BeamcProofs.Sim.SsaToMach.LowerRtSplitWide.WritesExt
 open BeamcProofs.Sim.SsaToMach.LowerRtSplitWide.BlockOkOf (allWrites termAllWrites)
 
@@ -69,8 +69,8 @@ theorem SameFn.symm {q : ssa.SsaProgram} {m x y : Nat} (a : SameFn q m x y) : Sa
 variable {p : ssa.SsaProgram} {sl : Usize} {f g u : ssa.SsaFunction}
 
 /-- Two rows of one function are on the same side of the placement of `u`. -/
-theorem same_of_sameFn {external : FullMachine.Exports} {UU : FullSsa.Program}
-    (hU : programExt (replaceFunction p sl u) external = some UU) {m x y : Nat}
+theorem same_of_sameFn {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {external : FullMachine.Exports} {UU : FullSsa.Program}
+    (hU : programExt (replaceFunction p sl u) external funIndex = some UU) {m x y : Nat}
     (h : SameFn (replaceFunction p sl u) m x y) :
     Scrub.Same (In := In p sl u) ⟨m, x⟩ ⟨m, y⟩ := by
   obtain ⟨⟨k, base⟩, ⟨mem, lx, rx⟩, ⟨-, ly, ry⟩⟩ := h
@@ -82,12 +82,12 @@ theorem same_of_sameFn {external : FullMachine.Exports} {UU : FullSsa.Program}
 
 /-- **The targets of a row**: the row lies in a placed function, its local successors are the
 next row or block starts of that function, and its local calls enter link entries. -/
-theorem row_shape {input : ssa.SsaProgram} {external : Exports} {source : FullSsa.Program}
-    (before : programExt input external = some source) {m pc : Nat} {row : FullSsa.Block}
+theorem row_shape {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {input : ssa.SsaProgram} {external : Exports} {source : FullSsa.Program}
+    (before : programExt input external funIndex = some source) {m pc : Nat} {row : FullSsa.Block}
     (read : (source.blocks m)[pc]? = some row) :
     ∃ h base, Own input m pc (h, base) ∧
       (∀ t ∈ localTargets pc row, Own input m t (h, base) ∧ (t = pc + 1 ∨ BlockStart h base t)) ∧
-      ∀ t ∈ callTargets row, CalleeEntry (programLink input) m t := by
+      ∀ t ∈ callTargets row, CalleeEntry (programLink input funIndex) m t := by
   obtain ⟨h, base, old, -, moduleEq, location, oldLink, -, low, cell⟩ :=
     programExt_pc_origin before read
   subst moduleEq
@@ -149,9 +149,9 @@ theorem row_shape {input : ssa.SsaProgram} {external : Exports} {source : FullSs
 /-! ## Chain interiors -/
 
 section
-variable (s : Setup p sl f g u) {external : FullMachine.Exports} {TT UU : FullSsa.Program}
-  (hT : programExt (replaceFunction p sl g) external = some TT)
-  (hU : programExt (replaceFunction p sl u) external = some UU) (ff : FFacts f)
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} (s : Setup p sl f g u) {external : FullMachine.Exports} {TT UU : FullSsa.Program}
+  (hT : programExt (replaceFunction p sl g) external funIndex = some TT)
+  (hU : programExt (replaceFunction p sl u) external funIndex = some UU) (ff : FFacts f)
   {World : Type} (runtime : Runtime World)
 
 /-- The chain interiors. -/
@@ -584,9 +584,9 @@ end Frames
 /-! ## The reachable invariant -/
 
 section Reach
-variable (s : Setup p sl f g u) {external : FullMachine.Exports} {TT UU : FullSsa.Program}
-  (hT : programExt (replaceFunction p sl g) external = some TT)
-  (hU : programExt (replaceFunction p sl u) external = some UU) (ff : FFacts f)
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} (s : Setup p sl f g u) {external : FullMachine.Exports} {TT UU : FullSsa.Program}
+  (hT : programExt (replaceFunction p sl g) external funIndex = some TT)
+  (hU : programExt (replaceFunction p sl u) external funIndex = some UU) (ff : FFacts f)
   {World : Type} (runtime : Runtime World)
 
 /-- A landing for a frame at `pc` of module `m`: a row of the frame's function outside every chain
@@ -761,7 +761,7 @@ theorem entries_good (extNone : ∀ n a pc, external u.mod_atom.val n a = .funct
     intro m i e found
     have tables := programWith_tables (member := extMember) hU
     rw [tables.2.1] at found
-    exact entryPoint_safe hU (funs_point found)
+    exact entryPoint_safe hU (funs_point_with found)
 
 section
 variable (nh : ChainsExt.NoHandlerFail s) (hverify : ssa.verify.verify_code f = ok 0#u8)

@@ -359,6 +359,7 @@ def Stmt.optimizer : Prop :=
     (st : Stages) (img obj : Image),
     certified certifiedMode = false →
       OptimizerParts model.runtime st.core st.optimized witness (linkExternal model.link)
+        (some st.funIndex)
 
 /-- Closed statement of `certOpt_general`. -/
 def Stmt.certOpt : Prop :=
@@ -366,10 +367,11 @@ def Stmt.certOpt : Prop :=
     (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop) (prod : Production)
     (raw : List (Slice Std.U8)) (target : Target) (witness : BeamcCore.Opt.witness.ProgramWitness)
     (st : Stages) (img obj : Image),
-    ∀ {runtime : Runtime World} {external : Exports} {plan : BeamcCore.Opt.witness.ProgramWitness}
+    ∀ {runtime : Runtime World} {external : Exports}
+    {funIndex : Option CoreToFullSsa.FunIndexTable} {plan : BeamcCore.Opt.witness.ProgramWitness}
     {p q : ssa.SsaProgram} (step : OptimizeStep certifiedMode plan p q) {A : FullSsa.Program}
-    (inLinks : CoreToFullSsa.programExt p external = some A),
-    StageResumable runtime external p q
+    (inLinks : CoreToFullSsa.programExt p external funIndex = some A),
+    StageResumable runtime external funIndex p q
 
 /-- Closed statement of `lowLinks_general`. -/
 def Stmt.lowLinks : Prop :=
@@ -379,7 +381,7 @@ def Stmt.lowLinks : Prop :=
     ∀ (run : CertifiedRun prod raw target witness st img) {input : FullSsa.Program}
     (inLinks : CoreToFullSsa.programExt st.core (linkExternal model.link) (some st.funIndex) = some input),
     ∃ lowered, CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
-      (linkExternal model.link) = some lowered
+      (linkExternal model.link) (some st.funIndex) = some lowered
 
 /-- Closed statement of `lowHop_general`. -/
 def Stmt.lowHop : Prop :=
@@ -388,7 +390,7 @@ def Stmt.lowHop : Prop :=
     (st : Stages) (img : Image),
     ∀ (run : CertifiedRun prod raw target witness st img) {input : FullSsa.Program}
     (inLinks : CoreToFullSsa.programExt st.core (linkExternal model.link) (some st.funIndex) = some input),
-    StageResumable model.runtime (linkExternal model.link) st.optimized
+    StageResumable model.runtime (linkExternal model.link) (some st.funIndex) st.optimized
       (loweredProgram st.optimized st.low)
 
 /-- The backend stage interface at one architecture: `target`, the native machine `isaOf obj`
@@ -404,7 +406,7 @@ def Stmt.backendPartsAt (target : Target) (isaOf : Image → Spec.Mach.LTS)
     (inLinks : CoreToFullSsa.programExt st.core (linkExternal model.link) (some st.funIndex) = some input)
     {lowered : FullSsa.Program}
     (lowLinks : CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
-      (linkExternal model.link) = some lowered),
+      (linkExternal model.link) (some st.funIndex) = some lowered),
     ∃ parts : BackendParts (isaOf obj) (redsOf obj) model block st img obj (linkExternal model.link),
       parts.lowered = lowered
 
@@ -815,7 +817,8 @@ theorem liftHop_general (G : GeneralObligations) (run : CertifiedRun prod raw ta
 /-- The optimizer field is vacuous in the certified build (proved, no `sorry`). -/
 theorem optimizer_general :
     certified certifiedMode = false →
-      OptimizerParts model.runtime st.core st.optimized witness (linkExternal model.link) := by
+      OptimizerParts model.runtime st.core st.optimized witness (linkExternal model.link)
+        (some st.funIndex) := by
   intro h
   rw [certified_certifiedMode] at h
   cases h
@@ -826,10 +829,11 @@ W1 + W2 land (`OptimizeStep`'s certified branch becomes `check_program p = ok (.
 opt.optimize_certified p plan = ok (.Ok q)`) this lemma keeps its statement and its proof becomes
 LV's `CertOpt.resumable`, and `OpenObligations.chain`'s certified branch calls it. Today the
 certified step is the identity, so it is proved by `StageResumable.refl` (no `sorry`). -/
-theorem certOpt_general {runtime : Runtime World} {external : Exports} {plan : BeamcCore.Opt.witness.ProgramWitness}
+theorem certOpt_general {runtime : Runtime World} {external : Exports}
+    {funIndex : Option CoreToFullSsa.FunIndexTable} {plan : BeamcCore.Opt.witness.ProgramWitness}
     {p q : ssa.SsaProgram} (step : OptimizeStep certifiedMode plan p q) {A : FullSsa.Program}
-    (inLinks : CoreToFullSsa.programExt p external = some A) :
-    StageResumable runtime external p q := by
+    (inLinks : CoreToFullSsa.programExt p external funIndex = some A) :
+    StageResumable runtime external funIndex p q := by
   unfold OptimizeStep at step
   rw [if_pos certified_certifiedMode] at step
   rw [step.2]
@@ -858,7 +862,6 @@ theorem certified_lowerRt :
 `programExt` (`lowLinks_certified`), the optimized program being the lifted one. -/
 theorem lowLinks_all : Stmt.lowLinks := by
   intro World isa model prod raw target witness st img run input inLinks
-  rw [programExt_funIndex_run run.funIndex_empty] at inLinks
   have hopt := run.optimized_eq
   obtain ⟨_, _, _, spec, _, _⟩ := run
   exact Sim.SsaToMach.LowerRtProgram.DomainShape.lowLinks_certified certified_lowerRt spec.lowered
@@ -868,7 +871,6 @@ theorem lowLinks_all : Stmt.lowLinks := by
 (`lowHop_generic`); `linkExternal` names no function (`EXT-OUTSIDE`, `linkExternal_outside`). -/
 theorem lowHop_all : Stmt.lowHop := by
   intro World isa model prod raw target witness st img run input inLinks
-  rw [programExt_funIndex_run run.funIndex_empty] at inLinks
   have hopt := run.optimized_eq
   obtain ⟨_, _, _, spec, _, _⟩ := run
   refine lowHop_generic model.runtime certified_lowerRt spec.lowered (hopt ▸ inLinks) ?_
@@ -891,13 +893,13 @@ theorem backendParts_all : Stmt.backendParts := by
 theorem lowLinks_general (_G : GeneralObligations) (run : CertifiedRun prod raw target witness st img) {input : FullSsa.Program}
     (inLinks : CoreToFullSsa.programExt st.core (linkExternal model.link) (some st.funIndex) = some input) :
     ∃ lowered, CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
-      (linkExternal model.link) = some lowered :=
+      (linkExternal model.link) (some st.funIndex) = some lowered :=
   lowLinks_all World isa model prod raw target witness st img run inLinks
 
 /-- `P-LOWSEM` (D, C2: `lowHop_generic`, #1223 v3). -/
 theorem lowHop_general (_G : GeneralObligations) (run : CertifiedRun prod raw target witness st img) {input : FullSsa.Program}
     (inLinks : CoreToFullSsa.programExt st.core (linkExternal model.link) (some st.funIndex) = some input) :
-    StageResumable model.runtime (linkExternal model.link) st.optimized
+    StageResumable model.runtime (linkExternal model.link) (some st.funIndex) st.optimized
       (loweredProgram st.optimized st.low) :=
   lowHop_all World isa model prod raw target witness st img run inLinks
 
@@ -908,7 +910,7 @@ theorem backendParts_general {model : NativeModel (x86LTSR obj.text obj.relocs).
     (inLinks : CoreToFullSsa.programExt st.core (linkExternal model.link) (some st.funIndex) = some input)
     {lowered : FullSsa.Program}
     (lowLinks : CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
-      (linkExternal model.link) = some lowered) :
+      (linkExternal model.link) (some st.funIndex) = some lowered) :
     ∃ parts : BackendParts (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block st img obj
       (linkExternal model.link), parts.lowered = lowered :=
   backendParts_all World prod raw witness st img obj model run agrees inLinks lowLinks
@@ -993,26 +995,18 @@ theorem openObligations_general (G : GeneralObligations) {st : Stages} {img obj 
   obtain ⟨lowered, lowLinks⟩ := lowLinks_general (model := model) G run inputLinks
   obtain ⟨linkedStart, entries⟩ := entries_general run agrees ⟨_, _, _, _, env.booting⟩ inputLinks
   obtain ⟨parts, rfl⟩ := backendParts_general run agrees inputLinks lowLinks
-  -- `OpenObligations` (the composition layer, `Top/Obligations.lean`) reads the translations
-  -- without the table, as `StageResumable` does (row FUNINDEX-DEFAULT-DELETE): on a certified run
-  -- they are the same (`CertifiedRun.funIndex_empty`).
-  obtain ⟨std, accepted⟩ := reference_of_run run (linkExternal model.link)
-  have liftLinks0 : LiftSsaExt.program st.core (linkExternal model.link) = some lifted :=
-    (liftProgram_funIndex_run run.funIndex_empty accepted) ▸ liftLinks
-  have inputLinks0 : CoreToFullSsa.programExt st.core (linkExternal model.link) = some input :=
-    (programExt_funIndex_run run.funIndex_empty) ▸ inputLinks
   exact ⟨{
     literalsTotal := literalsTotal_general G run names
     sourceProjects := sourceProjects_general G run names
     bootExported := bootExported_general G run agrees booting names env.bifTable
     exportsEntered := exportsEntered_general G run agrees names env.bifTable
     lifted := lifted
-    liftLinks := liftLinks0
+    liftLinks := liftLinks
     linkedStart := linkedStart
     liftHop := liftHop_general G run names interned env.bifTable liftLinks
       (liftProject_general G run liftLinks inputLinks) entries
     input := input
-    inputLinks := inputLinks0
+    inputLinks := inputLinks
     liftProject := liftProject_general G run liftLinks inputLinks
     entries := entries
     optimizer := optimizer_general

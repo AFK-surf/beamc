@@ -497,9 +497,10 @@ theorem FunctionReplacement.linked_callee {input optimized : ssa.SsaProgram} {fi
 
 
 theorem FunctionReplacement.linked_export_ids {input optimized : ssa.SsaProgram}
+    {funIndex : Option Extracted.CoreToFullSsa.FunIndexTable}
     {fi : Usize} (run : FunctionReplacement input optimized fi) :
-    (Extracted.CoreToFullSsa.programLink optimized).exportId =
-      (Extracted.CoreToFullSsa.programLink input).exportId := by
+    (Extracted.CoreToFullSsa.programLink optimized funIndex).exportId =
+      (Extracted.CoreToFullSsa.programLink input funIndex).exportId := by
   rw [run.output]
   rfl
 
@@ -531,10 +532,11 @@ theorem FunctionEdit.linked_callee {input optimized : ssa.SsaProgram} {fi : Usiz
       ((Extracted.CoreToFullSsa.programLink optimized).callee idFn) :=
   run.replacement.linked_callee (fun _ _ paired => FunctionPlacement.entry (run := run) paired) idFn
 
-theorem FunctionEdit.linked_export_ids {input optimized : ssa.SsaProgram} {fi : Usize}
+theorem FunctionEdit.linked_export_ids {input optimized : ssa.SsaProgram}
+    {funIndex : Option Extracted.CoreToFullSsa.FunIndexTable} {fi : Usize}
     (run : FunctionEdit input optimized fi) :
-    (Extracted.CoreToFullSsa.programLink optimized).exportId =
-      (Extracted.CoreToFullSsa.programLink input).exportId :=
+    (Extracted.CoreToFullSsa.programLink optimized funIndex).exportId =
+      (Extracted.CoreToFullSsa.programLink input funIndex).exportId :=
   run.replacement.linked_export_ids
 
 theorem FunctionEdit.linked_literals {input optimized : ssa.SsaProgram} {fi : Usize}
