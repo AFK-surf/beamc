@@ -567,6 +567,86 @@ theorem tables_loop2_true {v : alloc.vec.Vec String} {v1 : alloc.vec.Vec ExportE
         have ge' : ¬ e.val < (alloc.vec.Vec.len v1).val := ge
         rw [nt_vlen] at ge'; omega
 
+/-- The FunT loop of `tables_narrow`: `true` only when every lambda entry names an atom of the
+table and a label some `label` instruction defines, and captures at most its arity. -/
+theorem tables_loop3_true {v : alloc.vec.Vec String} {v1 : alloc.vec.Vec FunEntry}
+    {v2 : alloc.vec.Vec BeamInstr} {ok1 r : Bool}
+    (h : BeamcCore.Lift.ssa.program.tables_narrow_loop3 v v1 v2 ok1 0#usize = ok r) :
+    r = true → ok1 = true ∧ ∀ e ∈ v1.val, e.fun_atom.val < v.val.length ∧
+      (∃ j, ∃ (_ : j < v2.val.length), labelAt v2.val[j] = some e.label.val) ∧
+      e.num_free.val ≤ e.arity.val := by
+  unfold BeamcCore.Lift.ssa.program.tables_narrow_loop3 at h
+  have done := post_loop (invariant := fun (st : Bool × Usize) => st.1 = true → ok1 = true ∧
+      ∀ k (hk : k < v1.val.length), k < st.2.val → v1.val[k].fun_atom.val < v.val.length ∧
+        (∃ j, ∃ (_ : j < v2.val.length), labelAt v2.val[j] = some v1.val[k].label.val) ∧
+        v1.val[k].num_free.val ≤ v1.val[k].arity.val)
+    (property := fun r : Bool => r = true → ok1 = true ∧
+      ∀ k (hk : k < v1.val.length), v1.val[k].fun_atom.val < v.val.length ∧
+        (∃ j, ∃ (_ : j < v2.val.length), labelAt v2.val[j] = some v1.val[k].label.val) ∧
+        v1.val[k].num_free.val ≤ v1.val[k].arity.val)
+    (by dsimp only; exact fun e => ⟨e, fun j _ lt => absurd lt (by simp)⟩) ?_ r h
+  · intro rt
+    obtain ⟨o, all⟩ := done rt
+    refine ⟨o, fun e mem => ?_⟩
+    obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem mem
+    exact all j hj
+  · rintro ⟨flag, e⟩ inv out stepped
+    dsimp only at inv ⊢
+    unfold BeamcCore.Lift.ssa.program.tables_narrow_loop3.body at stepped
+    cases flag
+    · simp only [Bool.false_eq_true, ↓reduceIte] at stepped
+      obtain rfl := Result.ok_injective stepped
+      dsimp only [flow]
+      intro e; cases e
+    · simp only [↓reduceIte] at stepped
+      split at stepped
+      · rename_i lt
+        have lt' : e.val < v1.val.length := by
+          have h' : e.val < (alloc.vec.Vec.len v1).val := lt
+          rw [nt_vlen] at h'; exact h'
+        obtain ⟨ee, hee, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+        obtain ⟨_, rfl⟩ := vidx_ok _ _ _ hee
+        simp only [lift, bind_ok] at stepped
+        obtain ⟨ok2, hok2, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+        obtain ⟨e1, he1, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+        obtain rfl := Result.ok_injective stepped
+        have ev := add1_ok _ _ he1
+        dsimp only [flow]
+        intro t
+        subst t
+        obtain ⟨o, prev⟩ := inv rfl
+        refine ⟨o, fun k hk lt2 => ?_⟩
+        rcases Nat.lt_or_ge k e.val with c | c
+        · exact prev k hk c
+        · have : k = e.val := by omega
+          subst this
+          split at hok2
+          · cases Result.ok_injective hok2
+          · rename_i nge
+            have a1 : ¬ (alloc.vec.Vec.len v).val ≤
+                (UScalar.cast .Usize v1.val[e.val].fun_atom).val := nge
+            rw [nt_vlen, nt_cast_u32_usize] at a1
+            obtain ⟨b, hb, hok2⟩ := (bind_eq_ok _ _ _).mp hok2
+            cases b
+            · simp at hok2
+            · simp only [↓reduceIte] at hok2
+              split at hok2
+              · cases Result.ok_injective hok2
+              · rename_i nfree
+                have nf : v1.val[e.val].num_free.val ≤ v1.val[e.val].arity.val := by
+                  have := nfree; simp only [gt_iff_lt, not_lt] at this; exact this
+                obtain ⟨j, hj, lab⟩ := (label_from_spec hb).1 rfl
+                simp only [BeamcProofs.Ssa.deref_val, nt_cast_u32_u64] at hj lab
+                exact ⟨by omega, ⟨j, hj, lab⟩, nf⟩
+      · rename_i ge
+        obtain rfl := Result.ok_injective stepped
+        dsimp only [flow]
+        intro _
+        obtain ⟨o, prev⟩ := inv rfl
+        refine ⟨o, fun k hk => prev k hk ?_⟩
+        have ge' : ¬ e.val < (alloc.vec.Vec.len v1).val := ge
+        rw [nt_vlen] at ge'; omega
+
 /-- **`tables_narrow` answers `true` only on a module meeting `TablesNarrow`.** -/
 theorem tables_narrow_true {m : BeamModule}
     (h : BeamcCore.Lift.ssa.program.tables_narrow m = ok true) : TablesNarrow m := by
@@ -574,14 +654,10 @@ theorem tables_narrow_true {m : BeamModule}
   dsimp only at h
   split at h
   · cases Result.ok_injective h
-  rename_i funs0
-  split at h
-  · cases Result.ok_injective h
   rename_i recs0
   split at h
   · cases Result.ok_injective h
   rename_i atoms0
-  have funsE : m.funs.val = [] := by simpa using funs0
   have recsE : m.records.val = [] := by simpa using recs0
   obtain ⟨s, hs, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨s0, rfl⟩ := vidx_ok _ _ _ hs
@@ -598,20 +674,28 @@ theorem tables_narrow_true {m : BeamModule}
   obtain ⟨ok1, h0, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨ok2, h1, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨ok3, h2, h⟩ := (bind_eq_ok _ _ _).mp h
-  cases ok3
+  obtain ⟨ok4, h3, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases ok4
   · simp at h
   · simp only [↓reduceIte] at h
     obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
     cases b1
     · have lu := repeated_label_false hb1
       simp only [BeamcProofs.Ssa.deref_val] at lu
+      obtain ⟨t3, funsOk⟩ := tables_loop3_true h3 rfl
+      subst t3
       obtain ⟨t2, exps⟩ := tables_loop2_true h2 rfl
       subst t2
       obtain ⟨t1, calls⟩ := tables_loop1_true h1 rfl
       subst t1
       obtain ⟨_, imps⟩ := tables_loop0_true h0 rfl
       exact {
-        funsEmpty := funsE
+        funAtoms := fun e mem => (funsOk e mem).1
+        funLabels := fun e mem => by
+          obtain ⟨j, hj, lab⟩ := (funsOk e mem).2.1
+          obtain ⟨op, w, arg, wv⟩ := labelAt_some lab
+          exact ⟨_, List.getElem_mem hj, op, w, arg, wv⟩
+        funFree := fun e mem => (funsOk e mem).2.2
         recordsEmpty := recsE
         moduleAtom := List.getElem?_eq_some_iff.mpr ⟨s0, nameE⟩
         imports := imps

@@ -160,7 +160,10 @@ theorem projectModule_isSome {link : Linkage} {m : BeamModule} {literals : List 
       | cons f rest ih =>
         obtain ⟨pc, hpc⟩ := Option.isSome_iff_exists.mp (hl f (by simp))
         obtain ⟨fs, hfs⟩ := ih (fun x xm => hl x (by simp [xm]))
-        exact ⟨_, by rw [List.mapM_cons, hfs]; simp [hpc]⟩
+        refine ⟨(f.index.val, (⟨pc, ⟨f.arity.val - f.num_free.val, f.num_free.val⟩⟩ :
+          FullMachine.LocalFunEntry)) :: fs, ?_⟩
+        rw [List.mapM_cons, hfs]
+        simp [hpc]
     exact gen _ funsPc
   obtain ⟨fs, hfuns⟩ := hfuns
   -- distinct export keys name distinct linked keys
