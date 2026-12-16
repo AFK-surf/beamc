@@ -993,8 +993,13 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
       -- installed (`Runtime.nifLoaded`, R-RT-NIF). The runtime calls the NIF only when also
       -- `on_load::can_call_nif` (the module is not behind its `on_load` hook, or the caller is the
       -- loading process); otherwise it goes on to the next steps. This row has no behaviour on an
-      -- installed NIF either way, which is narrower than the runtime only where a module is still
-      -- behind an `on_load` hook: a certified image has none (`gate_on_load_hooks`, R-RT-BIF-GATE).
+      -- installed NIF either way. `can_call_nif` is false only for a module still behind its
+      -- `-on_load` hook (`on_load.rs:46-53`, the hooks are `prog.on_load`), and a certified image
+      -- has none: `certified::gate_on_load_hooks` (`exports.rs:2929`) ends one at startup. This
+      -- is about `-on_load` hooks only: the preloaded modules' `on_load/0` functions (`prim_file`,
+      -- `zlib`, ...) are ordinary exports `erl_init:start/2` calls; they do run in a certified OTP
+      -- boot and `load_nif` their built-in libraries. A NIF call has no behaviour here yet
+      -- (ROW-APPLY-NIF, open; today every such NIF function is a `gated_nif` stub).
       runtime.nifLoaded s.proc.world modAtom funAtom arity = false ∧
       -- Then `erlang:apply/2,3`, which the resolver unwraps before any lookup (`is_apply`,
       -- `exports.rs:1626`), whatever the export table says (an `erlang` module exports a stub of
