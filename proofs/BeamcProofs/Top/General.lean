@@ -675,7 +675,8 @@ theorem reference_of_run {prod : Production} {raw : List (Slice Std.U8)} {target
     exact shapes _ info m atInfo atModule
   have rows := LiftF0Rows.lift_function_f0 shape (fun _ _ _ _ _ _ => LiftF0Rows.callsDirect_true _) run'
   exact LiftHopGeneric.refFunction_of_rows (LiftHopGeneric.verify_code_of_function verified) rows
-    (directTails f member) (directCalls f member) (typed f member)
+    (directTails f member) (directCalls f member)
+    (LiftHopGeneric.makeFunsLinked_todo spec.lifted f member) (typed f member)
 
 /-- **`LIFT-LINK` for every certified run** (narrow build): the lifter takes its reference rows
 (`reference_of_run`, `LiftSsaExt.program_reference`), under any linkage. -/

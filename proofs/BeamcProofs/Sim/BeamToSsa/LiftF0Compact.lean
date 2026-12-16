@@ -17,10 +17,13 @@ open BeamcProofs.Opt.Extracted.LiftLayout (RemappedBlock compact_and_mark_loop_l
 variable {direct : ssa.FuncId → Nat → Prop}
 
 /-- The rows the lifter emits for the F0 fragment. A non-tail direct call (`call`, 4) has one
-result, no exception edge, and meets `direct` (callee, argument count) like a direct tail call. -/
+result, no exception edge, and meets `direct` (callee, argument count) like a direct tail call.
+A closure creation (`make_fun3`, 171) and a non-tail closure call with no exception edge
+(`call_fun` / `call_fun2`, 75 / 178) are rows too. -/
 def F0Emit (direct : ssa.FuncId → Nat → Prop) : ssa.SsaInstr → Prop
   | .ConstSmall _ _ | .ConstAtom _ _ | .ConstNil _ | .Line _ | .RedsCheck _ | .HeapCheck _ => True
   | .CallDirect dsts c args none => dsts.val.length = 1 ∧ direct c args.val.length
+  | .MakeFun _ _ _ | .CallFun _ _ _ none => True
   | _ => False
 
 /-- The terminators the lifter emits for the F0 fragment. A jump never enters
@@ -28,7 +31,7 @@ the block `avoid`, only that block raises, and a direct tail call meets `direct`
 argument count); a caller that needs nothing of direct tail calls takes `fun _ _ => True`. -/
 def F0TermOk (direct : ssa.FuncId → Nat → Prop) (avoid here : Nat) : ssa.SsaTerm → Prop
   | .TailCallDirect c args => direct c args.val.length
-  | .Return _ | .TailCallBif _ _ _ | .TailCallApply _ _ _ | .Unreachable => True
+  | .Return _ | .TailCallBif _ _ _ | .TailCallApply _ _ _ | .TailCallFun _ _ | .Unreachable => True
   | .Jump target _ => target.val ≠ avoid
   | .Raise _ _ => here = avoid
   | _ => False
@@ -41,11 +44,13 @@ def RowsOk (direct : ssa.FuncId → Nat → Prop) (avoid : Nat) (blocks : List s
 theorem instr_edge_f0 {ins : ssa.SsaInstr} (shape : F0Emit direct ins) : ssa.verify.instr_edge ins = ok none := by
   cases ins <;> try simp_all [F0Emit, ssa.verify.instr_edge]
   case CallDirect exc => cases exc <;> simp_all [F0Emit, ssa.verify.instr_edge]
+  case CallFun exc => cases exc <;> simp_all [F0Emit, ssa.verify.instr_edge]
 
 theorem set_instr_edge_f0 {ins : ssa.SsaInstr} (shape : F0Emit direct ins) (map : Slice U32) :
     ssa.verify.set_instr_edge ins map = ok ins := by
   cases ins <;> try simp_all [F0Emit, ssa.verify.set_instr_edge]
   case CallDirect exc => cases exc <;> simp_all [F0Emit, ssa.verify.set_instr_edge]
+  case CallFun exc => cases exc <;> simp_all [F0Emit, ssa.verify.set_instr_edge]
 
 /-- With F0 rows the instruction scan of `block_succs` adds no edge. -/
 private theorem succs_scan {b : ssa.SsaBlock} (rows : ∀ ins ∈ b.instrs.val, F0Emit direct ins)
@@ -179,7 +184,7 @@ private theorem remap_instrs_f0 {map : alloc.vec.Vec U32} {instrs result : alloc
 /-- The terminators left after compaction: everything `F0TermOk` allows but `Raise`. -/
 def F0TermOut (direct : ssa.FuncId → Nat → Prop) : ssa.SsaTerm → Prop
   | .TailCallDirect c args => direct c args.val.length
-  | .Return _ | .Jump _ _ | .TailCallBif _ _ _ | .TailCallApply _ _ _ | .Unreachable => True
+  | .Return _ | .Jump _ _ | .TailCallBif _ _ _ | .TailCallApply _ _ _ | .TailCallFun _ _ | .Unreachable => True
   | _ => False
 
 theorem F0TermOut.not_raise {t : ssa.SsaTerm} (out : F0TermOut direct t) (cls : U64) (reason : ssa.ValId) :
@@ -221,7 +226,10 @@ theorem remap_term_out {avoid here : Nat} {t moved : ssa.SsaTerm} {map : Slice U
     trivial
   | Branch _ _ _ _ _ => exact allowed.elim
   | Switch _ _ _ _ _ => exact allowed.elim
-  | TailCallFun _ _ => exact allowed.elim
+  | TailCallFun _ _ =>
+    simp only [ssa.verify.remap_term] at run
+    obtain rfl := Result.ok_injective run
+    trivial
 
 theorem header_f0 {flag : Bool} {instrs : List ssa.SsaInstr} (rows : ∀ ins ∈ instrs, F0Emit direct ins) :
     ∀ ins ∈ headerInstructions flag instrs, F0Emit direct ins := by

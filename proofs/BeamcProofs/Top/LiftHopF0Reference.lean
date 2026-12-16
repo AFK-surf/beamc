@@ -47,6 +47,13 @@ theorem directTailsLinked_of_none {core : BeamcCore.Opt.ssa.SsaProgram}
     DirectTailsLinked core :=
   fun f fMem b bMem c args h => absurd h (none f fMem b bMem c args)
 
+/-- Every `MakeFun` row names a function whose closure entry captures exactly the free values
+given, under the reference link (`MAKE-FUN-LINK`). -/
+def MakeFunsLinked (core : BeamcCore.Opt.ssa.SsaProgram) : Prop :=
+  ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ d id free,
+    BeamcCore.Opt.ssa.SsaInstr.MakeFun d id free ∈ b.instrs.val →
+    CoreToFullSsa.RefInstr (CoreToFullSsa.programLink core) f (.MakeFun d id free)
+
 /-- Every `ConstSmall` destination is typed `Term` (the narrow build's fail-closed check). -/
 def ConstTyped (core : BeamcCore.Opt.ssa.SsaProgram) : Prop :=
   ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ d n, BeamcCore.Opt.ssa.SsaInstr.ConstSmall d n ∈ b.instrs.val →
@@ -61,7 +68,7 @@ def F0Functions {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core) : P
 /-- **`REFERENCE-F0`.** -/
 def ReferenceF0 : Prop :=
   ∀ (core : BeamcCore.Opt.ssa.SsaProgram) (real : RealLift core), F0Functions real →
-    DirectTailsLinked core → DirectCallsLinked core → ConstTyped core →
+    DirectTailsLinked core → DirectCallsLinked core → MakeFunsLinked core → ConstTyped core →
     ∃ std, CoreToFullSsa.program core (linkExternal real.link) = some std
 
 theorem verify_code_of_function {f : BeamcCore.Opt.ssa.SsaFunction}
@@ -85,6 +92,9 @@ theorem refFunction_of_rows {link : CoreToFullSsa.Link} {f : BeamcCore.Opt.ssa.S
     (calls : ∀ b ∈ f.blocks.val, ∀ dsts c args,
       BeamcCore.Opt.ssa.SsaInstr.CallDirect dsts c args none ∈ b.instrs.val →
       CoreToFullSsa.DirectCallOk link f c args.val)
+    (makeFuns : ∀ b ∈ f.blocks.val, ∀ d id free,
+      BeamcCore.Opt.ssa.SsaInstr.MakeFun d id free ∈ b.instrs.val →
+      CoreToFullSsa.RefInstr link f (.MakeFun d id free))
     (typed : ∀ b ∈ f.blocks.val, ∀ d n, BeamcCore.Opt.ssa.SsaInstr.ConstSmall d n ∈ b.instrs.val →
       f.val_types.val[d.val]? = some .Term) :
     CoreToFullSsa.RefFunction link f := by
@@ -99,6 +109,11 @@ theorem refFunction_of_rows {link : CoreToFullSsa.Link} {f : BeamcCore.Opt.ssa.S
       cases exc
       · exact ⟨emit.1, calls b member dsts c args inside⟩
       · simp only [LiftF0Compact.F0Emit] at emit
+    case MakeFun d id free => exact makeFuns b member d id free inside
+    case CallFun d fn args exc =>
+      cases exc
+      · trivial
+      · simp only [LiftF0Compact.F0Emit] at emit
   · obtain ⟨k, atK⟩ := List.getElem?_of_mem member
     have inside := (List.getElem?_eq_some_iff.mp atK).1
     have termOk := (blocksOk k inside).1
@@ -112,9 +127,17 @@ theorem refFunction_of_rows {link : CoreToFullSsa.Link} {f : BeamcCore.Opt.ssa.S
       exact ⟨_, List.getElem?_eq_getElem ht, arity⟩
     case TailCallDirect c args => exact nd c args rfl
 
+/-- TODO(FunT switch, G4-try `_with` chain): false once `make_fun3` is admitted, since the table-free
+link has no closure entry. `ReferenceF0` / `General.reference_of_run` move to the FunT index link
+(`programLink core (some table)`), where `LiftMakeFunLink.makeFun_linked` gives each row; then this
+stub goes. WIP stub. -/
+theorem makeFunsLinked_todo {beam : BeamcCore.Lift.beam.BeamProgram} {core : BeamcCore.Opt.ssa.SsaProgram}
+    (_lifts : BeamcCore.Lift.ssa.program.lift_program beam = ok (.Ok core)) : MakeFunsLinked core := by
+  sorry
+
 /-- **`REFERENCE-F0`, proved.** -/
 theorem referenceF0 : ReferenceF0 := by
-  intro core real shapes direct calls typed
+  intro core real shapes direct calls makeFuns typed
   apply CoreToFullSsa.program_some
   intro f member
   obtain ⟨i, atI⟩ := List.getElem?_of_mem member
@@ -135,7 +158,7 @@ theorem referenceF0 : ReferenceF0 := by
     exact shapes _ info m atInfo atModule
   have rows := LiftF0Rows.lift_function_f0 shape (fun _ _ _ _ _ _ => LiftF0Rows.callsDirect_true _) run
   exact refFunction_of_rows (verify_code_of_function verified) rows (direct f member)
-    (calls f member) (typed f member)
+    (calls f member) (makeFuns f member) (typed f member)
 
 end LiftHopGeneric
 

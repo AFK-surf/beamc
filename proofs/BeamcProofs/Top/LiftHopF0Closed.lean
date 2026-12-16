@@ -174,7 +174,8 @@ theorem liftHop_f0_closed
   have coverage : CoverageF0 := coverageF0_of placementDecodesF0 pendingDecodesF0 families entries
     (LiftF0Sites.stopsF0_of_placed placedInputs f0PlacedOrLabel) neverBlocksF0
   obtain ⟨std, accepted⟩ := referenceF0 core real f0Functions
-    (directTailsLinked_of_real real narrow) (directCallsLinked_of_real real narrow) constTyped
+    (directTailsLinked_of_real real narrow) (directCallsLinked_of_real real narrow)
+    (makeFunsLinked_todo real.lifts) constTyped
   have linked := LiftSsaExt.program_reference accepted
   have full := Opt.Extracted.CoreToFullSsa.programExt_of_program accepted
   exact liftHop_f0 coverage runtime real allowed noApply tailBif codeFits atoms linked
