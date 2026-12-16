@@ -141,7 +141,8 @@ theorem placed_makeFun : PlacedOk LiftAdmit.specMakeFun := by
     exact LiftB0Funs.make_fun3_site (dst := .x r) site setting.links (pi.inputs.uniqueIds core real)
       (pi.inputs.fits runtime core real lifted folded s.frame t.frame setting site) agree moves found op
       argsEq srcsEq fetched
-      (fun a member => argInRange_of_itemBelow (listBelow a member)) linked dstBelow dstSmall stopAt within offset
+      (fun a member => argInRange_of_itemBelow (listBelow a member)) linked dstBelow dstSmall
+      (fun _ h => by cases h) stopAt within offset
       (fun fe callee d' vs feList calleeRun vsLen => by
         have castEq : (UScalar.cast .Usize i).val = i.val := by
           have bound := (List.getElem?_eq_some_iff.mp fAt).1

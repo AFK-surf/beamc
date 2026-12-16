@@ -24,7 +24,7 @@ theorem tail_site_returns {World : Type} {runtime : Runtime World}
     (setting : Setting runtime core real lifted folded) (allowed : F0Only real)
     {s t : Frame} (site : FramePlacement core s t)
     (plain : s.handlers = []) (uncaught : s.caught = none)
-    {ins : BeamcCore.Lift.beam.BeamInstr}
+    {ins : beamc_core.beam.BeamInstr}
     (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
     (op : ins.opcode.val = 75 ∨ ins.opcode.val = 178)
     {tail : Usize} (tailRun : FnLift.tail_after site.state site.lifted.input site.bytecode site.block = ok tail)

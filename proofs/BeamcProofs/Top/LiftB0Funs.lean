@@ -442,6 +442,7 @@ theorem make_fun3_site {runtime : Runtime World} {folded : LiftGuard.SourceProgr
     (inRange : ∀ a ∈ items.val, ArgInRange site.state a)
     (linked : ImmediatesLinked core site.context site.lifted.input site.lifted.emitted)
     (dstRange : dst.inRange site.state) (dstSmall : LiftB0Frame.Small dst)
+    (xNarrow : ∀ j, dst = .y j → site.state.lay.nx.val ≤ 1024)
     (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
     (offset : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (funLinked : ∀ (fe : beam.FunEntry) (callee : ssa.FuncId) (d : ssa.ValId) (vs : alloc.vec.Vec ssa.ValId),
@@ -571,7 +572,9 @@ theorem make_fun3_site {runtime : Runtime World} {folded : LiftGuard.SourceProgr
   have aliasFree : dst.unaliased site.state := by
     cases dst with
     | x i => simp only [LiftFrame.Register.unaliased, LiftB0Frame.Small] at dstSmall ⊢; omega
-    | y i => simp only [LiftFrame.Register.unaliased, LiftB0Frame.Small] at dstSmall ⊢; omega
+    | y i =>
+      have := xNarrow i rfl
+      simp only [LiftFrame.Register.unaliased, LiftB0Frame.Small] at dstSmall ⊢; omega
   have sourcePc : site.context.offsets[next.val]? = some (s.frame.point.pc + 1) := by
     rw [width, skipZero]; simpa using offset
   have targetPc : ready.advance.frame.point = { t.frame.point with pc := t.frame.point.pc +
