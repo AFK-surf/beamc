@@ -24,7 +24,7 @@ theorem f0_extended_none {ctx : Frontend.Context} {ins : beamc_core.beam.BeamIns
       LiftGuard.decodeSelect ctx ins = none ∧ LiftGuard.decodeRaise ctx ins = none ∧
       LiftGuard.decodeTrim ins = none := by
   simp only [LiftAdmit.opcodes_eq, List.mem_cons, List.not_mem_nil, or_false] at member
-  rcases member with h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h <;>
+  rcases member with h | h | h | h | h | h | h | h | h | h | h | h | h | h <;>
     refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;>
     simp [LiftGuard.decodeTypeGuard, decodeTypeGuardKind, LiftGuard.decodeData, LiftGuard.decodeSelect,
       LiftGuard.decodeRaise, LiftGuard.decodeTrim, h]
@@ -148,15 +148,18 @@ theorem lowered_call_fun {ctx : Frontend.Context} {pc : Nat} {ins : beamc_core.b
     {is : List FullBeam.Instr} (op : ins.opcode.val = 75 ∨ ins.opcode.val = 178)
     (ref : Frontend.lowerInstruction ctx pc ins = some is) :
     ∃ fn args, is = [.callFun fn args (.keep 0)] := by
-  sorry -- TODO(FunT switch, Front B): WIP stub
-
-/-- `is_function` / `is_function2` lower to one type test that branches to the fail label. -/
-theorem lowered_is_function {ctx : Frontend.Context} {pc : Nat} {ins : beamc_core.beam.BeamInstr}
-    {is : List FullBeam.Instr} (op : ins.opcode.val = 77 ∨ ins.opcode.val = 115)
-    (shape : ∃ (l : U32) (rest : List beamc_core.beam.BeamArg), ins.args.val = .Label l :: rest)
-    (ref : Frontend.lowerInstruction ctx pc ins = some is) :
-    ∃ t srcs failure, is = [.exec (.typeTest t) srcs [] (some failure)] := by
-  sorry -- TODO(FunT switch, Front B): WIP stub
+  rcases op with op | op <;> simp only [Frontend.lowerInstruction, op] at ref <;>
+    generalize ins.args.val = args at ref ⊢ <;> simp only [lowerSingle] at ref
+  · split at ref
+    · rename_i n
+      cases ha : arguments n.val <;> simp_all
+      exact ⟨_, _, ref.symm⟩
+    · simp at ref
+  · split at ref
+    · rename_i n f
+      cases hf : ctx.src f <;> cases ha : arguments n.val <;> simp_all
+      exact ⟨_, _, ref.symm⟩
+    · simp at ref
 
 /-- What a local tail call (`call_last` 5 / `call_only` 6) lowers to: `callLocal` of the entry PC of
 the function its label enters (the label is resolved to an instruction index after a `func_info`
@@ -272,7 +275,7 @@ local macro "lowers_start " mem:term : tactic => `(tactic| (
   simp only [LiftAdmit.specLabel, LiftAdmit.specFuncInfo, LiftAdmit.specIntCodeEnd, LiftAdmit.specCall,
     LiftAdmit.specCallLast, LiftAdmit.specCallOnly, LiftAdmit.specReturn, LiftAdmit.specMove,
     LiftAdmit.specCallExtOnly, LiftAdmit.specLine, LiftAdmit.specTestHeap,
-      LiftAdmit.specCallFun, LiftAdmit.specIsFunction, LiftAdmit.specIsFunction2, LiftAdmit.specMakeFun,
+      LiftAdmit.specCallFun, LiftAdmit.specMakeFun,
       LiftAdmit.specCallFun2] at op
   obtain ⟨is, ref, rfl⟩ := f0_lowered_reference
     (List.mem_map.mpr ⟨_, $mem, op.symm⟩) lowered))
@@ -343,23 +346,11 @@ theorem lowers_callFun2 : LowersOk LiftAdmit.specCallFun2 := by
   obtain ⟨_, _, rfl⟩ := lowered_call_fun (.inr op) ref
   exact ⟨_, rfl, .callFun _ _⟩
 
-theorem lowers_isFunction : LowersOk LiftAdmit.specIsFunction := by
-  lowers_start LiftAdmit.mem_isFunction
-  obtain ⟨l, src, hargs⟩ := _shape
-  obtain ⟨_, _, _, rfl⟩ := lowered_is_function (.inl op) ⟨l, [src], hargs⟩ ref
-  exact ⟨_, rfl, .typeTest _ _ _⟩
-
-theorem lowers_isFunction2 : LowersOk LiftAdmit.specIsFunction2 := by
-  lowers_start LiftAdmit.mem_isFunction2
-  obtain ⟨l, src, arity, hargs⟩ := _shape
-  obtain ⟨_, _, _, rfl⟩ := lowered_is_function (.inr op) ⟨l, [src, arity], hargs⟩ ref
-  exact ⟨_, rfl, .typeTest _ _ _⟩
-
 /-- **The `lowers` field of every entry.** -/
 theorem lowers_all : ∀ spec ∈ LiftAdmit.admittedSpecs, LowersOk spec :=
   LiftAdmit.forall_spec lowers_label lowers_funcInfo lowers_intCodeEnd lowers_call lowers_callLast
     lowers_callOnly lowers_return lowers_move lowers_callExtOnly lowers_line lowers_testHeap
-    lowers_callFun lowers_isFunction lowers_isFunction2 lowers_makeFun lowers_callFun2
+    lowers_callFun lowers_makeFun lowers_callFun2
 
 /-- An admitted instruction lowers to exactly one admitted source instruction. -/
 theorem _root_.BeamcProofs.Sim.BeamToSsa.LiftAdmit.Admitted.lowers {ins : beamc_core.beam.BeamInstr} (h : LiftAdmit.Admitted ins)

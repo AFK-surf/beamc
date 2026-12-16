@@ -55,7 +55,35 @@ theorem max_reg_in_loop_leaf {items : alloc.vec.Vec beamc_core.beam.BeamArg}
     ∀ (n : Nat) {mx my mf : U32} {i : Usize} {r : U32 × U32 × U32}, items.val.length - i.val = n →
       BeamcCore.Lift.ssa.lift.max_reg_in_loop items mx my mf i = ok r →
       mx.val ≤ r.1.val ∧ r.2.1 = my ∧ r.2.2 = mf := by
-  sorry -- TODO(FunT switch, Front B): WIP stub (the list loop of `max_reg_in`)
+  intro n
+  induction n with
+  | zero =>
+    intro mx my mf i r hn run
+    rw [BeamcCore.Lift.ssa.lift.max_reg_in_loop] at run
+    split at run
+    · rename_i h
+      exfalso
+      have : i.val < items.val.length := by simpa using h
+      omega
+    · obtain rfl := (Result.ok_injective run).symm
+      exact ⟨le_refl _, rfl, rfl⟩
+  | succ n ih =>
+    intro mx my mf i r hn run
+    rw [BeamcCore.Lift.ssa.lift.max_reg_in_loop] at run
+    split at run
+    · obtain ⟨ba, hba, run1⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨⟨mx1, my1, mf1⟩, hm, run2⟩ := (bind_eq_ok _ _ _).mp run1
+      try dsimp only at run2
+      obtain ⟨i2, hi2, run3⟩ := (bind_eq_ok _ _ _).mp run2
+      have i2v := BeamcProofs.Ssa.add1_ok _ _ hi2
+      have mem : ba ∈ items.val := List.mem_of_getElem? (index_some hba)
+      obtain ⟨h1, e1, e2⟩ := max_reg_in_leaf (simple ba mem) hm
+      simp only at e1 e2
+      subst e1 e2
+      obtain ⟨h2, e3, e4⟩ := ih (by rw [i2v]; omega) run3
+      exact ⟨le_trans h1 h2, e3, e4⟩
+    · obtain rfl := (Result.ok_injective run).symm
+      exact ⟨le_refl _, rfl, rfl⟩
 
 theorem max_reg_in_simple {a : beamc_core.beam.BeamArg} {mx my mf : U32} {r : U32 × U32 × U32}
     (simple : SimpleArg a) (run : BeamcCore.Lift.ssa.lift.max_reg_in a mx my mf = ok r) :

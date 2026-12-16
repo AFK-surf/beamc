@@ -67,7 +67,7 @@ local macro "placed_start " mem:term : tactic => `(tactic| (
   simp only [LiftAdmit.specLabel, LiftAdmit.specFuncInfo, LiftAdmit.specIntCodeEnd, LiftAdmit.specCall,
     LiftAdmit.specCallLast, LiftAdmit.specCallOnly, LiftAdmit.specReturn, LiftAdmit.specMove,
     LiftAdmit.specCallExtOnly, LiftAdmit.specLine, LiftAdmit.specTestHeap,
-      LiftAdmit.specCallFun, LiftAdmit.specIsFunction, LiftAdmit.specIsFunction2, LiftAdmit.specMakeFun,
+      LiftAdmit.specCallFun, LiftAdmit.specMakeFun,
       LiftAdmit.specCallFun2] at op shape
   obtain ⟨is, ref, pieces⟩ := f0_lowered_reference (List.mem_map.mpr ⟨_, $mem, op.symm⟩) lowered
   obtain ⟨clear, stackClear⟩ :=
@@ -432,14 +432,6 @@ theorem placed_callExtOnly : PlacedOk LiftAdmit.specCallExtOnly := by
 theorem placed_callFun : PlacedOk LiftAdmit.specCallFun := by
   sorry
 
-/-- TODO(FunT switch, P2): WIP stub, must be proved before the switch PR leaves Draft. -/
-theorem placed_isFunction : PlacedOk LiftAdmit.specIsFunction := by
-  sorry
-
-/-- TODO(FunT switch, P2): WIP stub, must be proved before the switch PR leaves Draft. -/
-theorem placed_isFunction2 : PlacedOk LiftAdmit.specIsFunction2 := by
-  sorry
-
 /-- TODO(FunT switch, Front B): WIP stub, must be proved before the switch PR leaves Draft. -/
 theorem placed_makeFun : PlacedOk LiftAdmit.specMakeFun := by
   sorry
@@ -452,7 +444,7 @@ theorem placed_callFun2 : PlacedOk LiftAdmit.specCallFun2 := by
 theorem placed_all : ∀ spec ∈ LiftAdmit.admittedSpecs, PlacedOk spec :=
   LiftAdmit.forall_spec placed_label placed_funcInfo placed_intCodeEnd placed_call placed_callLast
     placed_callOnly placed_return placed_move placed_callExtOnly placed_line placed_testHeap
-    placed_callFun placed_isFunction placed_isFunction2 placed_makeFun placed_callFun2
+    placed_callFun placed_makeFun placed_callFun2
 
 /-- **A placed admitted state** continues as a site or stops as a stop site. -/
 theorem placed_outcome (pi : PlacedInputs) {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram}

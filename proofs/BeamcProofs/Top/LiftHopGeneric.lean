@@ -230,27 +230,20 @@ def instrFamily : LiftGuard.SourceInstruction → Family
   | .trim _ => .frame
 
 /-- **The lifter's closure tail-call decision.** `selected` marks exactly the source points where
-the lifter emits a closure tail call: at every source point lowered from bytecode index `index`
-of a linked function (`offsets[index] ≤ pc < offsets[index + 1]`) whose instruction is a
-`call_fun` / `call_fun2` (opcodes 75 / 178, the only instructions whose lowering reads it; C3
-ruling 12-13), `selected` holds iff
-`FnLift.tail_after` (`ssa/lift.rs`, `call_fun`/`call_fun2`: the next instructions are
-`[deallocate N] return` in the same block and the handler stack is empty) is positive at the
-emission state of `index`. Only `callFun _ _ (.keep 0)` reads it (`LiftIndirect.foldInstruction`). -/
+the lifter emits a closure tail call: at a frame placement on a `call_fun` / `call_fun2`
+(opcodes 75 / 178, the only instructions whose lowering reads it; C3 ruling 12-13) whose source
+frame has no handler and catches nothing, `selected` holds at the placement's source point iff
+`FnLift.tail_after` (`ssa/lift.rs`: the next instructions are `[deallocate N] return` in the same
+block and the handler stack is empty) is positive at the placement's emission state. Only
+`callFun _ _ (.keep 0)` reads it (`LiftIndirect.foldInstruction`); the folded source fetches it at
+the placement's source point (`call_fun` lowers to one piece). -/
 def TailSitesExact (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core] (selected : Point → Bool) : Prop :=
-  ∀ (f : BeamcCore.Opt.ssa.SsaFunction) (lifted : LiftMixed.LinkedLift core f)
-    (context : Frontend.Context) (block index : Usize) (state : BeamcCore.Lift.ssa.lift.FnLift)
-    (n : Usize) (lo hi pc : Nat),
-    context.module = lifted.input.m →
-    context.modAtom = f.mod_atom.val →
-    (∃ ins, lifted.input.m.code.val[index.val]? = some ins ∧
+  ∀ (s t : Frame) (site : LiftMixed.FramePlacement core s t) (n : Usize),
+    s.handlers = [] → s.caught = none →
+    (∃ ins, site.lifted.input.m.code.val[site.bytecode.val]? = some ins ∧
       (ins.opcode = 75#u16 ∨ ins.opcode = 178#u16)) →
-    lifted.emitsIn block index state →
-    BeamcCore.Lift.ssa.lift.FnLift.tail_after state lifted.input index block = ok n →
-    context.offsets[index.val]? = some lo →
-    context.offsets[index.val + 1]? = some hi →
-    lo ≤ pc → pc < hi →
-    (selected ⟨context.modAtom, pc⟩ = true ↔ 0 < n.val)
+    BeamcCore.Lift.ssa.lift.FnLift.tail_after site.state site.lifted.input site.bytecode site.block = ok n →
+    (selected s.point = true ↔ 0 < n.val)
 
 /-- **A real lifter output, with its names.** `core` is the lifter output of a real `.beam`
 program `beam`, each module decoded and validated by `decode_module` (`CompileSpec.decoded`;
