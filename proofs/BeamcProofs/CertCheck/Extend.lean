@@ -141,6 +141,23 @@ noncomputable def Ex (A : WArena) (n0 : Nat) (E : WEnv) (_ρ : Nat → BitVec 64
 
 end
 
+/-- **What a non-collecting walk step keeps of the environment** (LV, CutWalk `Inv` step): the
+value layer's meanings (`valNode`, the global `V`), the heap view, the entry sp / ctx, and every
+known CSR word. -/
+def Keeps (E E' : WEnv) : Prop :=
+  E'.valNode = E.valNode ∧ E'.view = E.view ∧ E'.spEntry = E.spEntry ∧ E'.ctx = E.ctx ∧
+    ∀ k v, E.csr k = some v → E'.csr k = some v
+
+theorem Keeps.refl (E : WEnv) : Keeps E E := ⟨rfl, rfl, rfl, rfl, fun _ _ h => h⟩
+
+theorem Keeps.trans {E E' E'' : WEnv} (h1 : Keeps E E') (h2 : Keeps E' E'') : Keeps E E'' :=
+  ⟨h2.1.trans h1.1, h2.2.1.trans h1.2.1, h2.2.2.1.trans h1.2.2.1, h2.2.2.2.1.trans h1.2.2.2.1,
+    fun k v h => h2.2.2.2.2 k v (h1.2.2.2.2 k v h)⟩
+
+theorem keeps_Ex (A : WArena) (n0 : Nat) (E : WEnv) (ρ : Nat → BitVec 64) (φ : Nat → FlagState)
+    (fv : Nat → BitVec 64) (flv : Nat → FlagState) : Keeps E (Ex A n0 E ρ φ fv flv) :=
+  ⟨rfl, rfl, rfl, rfl, fun k v h => by simp [Ex, h]⟩
+
 variable {A : WArena} {n0 : Nat} {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState}
   {fv : Nat → BitVec 64} {flv : Nat → FlagState}
 

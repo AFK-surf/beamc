@@ -30,7 +30,7 @@ theorem cohAt_sstep (R : Reads) {ar ar' : Arena} {st st' : MState}
   obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw⟩ := c
   obtain ⟨wf, fu, no, sm⟩ := fa
   obtain ⟨ba', -⟩ := ss.2 ba no
-  obtain ⟨E', ρ', φ', hc', opq', -, hvw, ρold, hl⟩ := cohMove R hc ba bm rb ss wf fu opq no sm nnv
+  obtain ⟨E', ρ', φ', hc', opq', -, hvw, ρold, hl, -⟩ := cohMove R hc ba bm rb ss wf fu opq no sm nnv
   have cv' := BeamcProofs.CertCheck.LiveWalk.cov_sstep (fun _ => ba) ss cv
   exact ⟨ba', belowM_mono ss.1 bm, regionBelow_mono ss.1 rb,
     fun p hp => lt_of_lt_of_le (lb p hp) ss.1.1.1.length_le, E', ρ', φ', hc', opq', cv'.monoL hl,
