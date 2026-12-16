@@ -31916,6 +31916,40 @@ def ssa.program.arity_below (a : beam.BeamArg) : Result Bool := do
   | beam.BeamArg.Nil => ok false
   | beam.BeamArg.Char _ => ok false
 
+/-- [beamc_core::ssa::program::narrow_srcs]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop_body]
+def ssa.program.narrow_srcs_loop.body
+  (args : Slice beam.BeamArg) (all : Bool) (k : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := Slice.len args
+  if k < i
+  then
+    let ba ← Slice.index_usize args k
+    let b ← ssa.program.narrow_src ba
+    let all1 ← if b
+                 then ok all
+                 else ok false
+    let k1 ← k + 1#usize
+    ok (cont (all1, k1))
+  else ok (done all)
+
+/-- [beamc_core::ssa::program::narrow_srcs]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop]
+def ssa.program.narrow_srcs_loop
+  (args : Slice beam.BeamArg) (all : Bool) (k : Std.Usize) : Result Bool := do
+  loop
+    (fun (all1, k1) => ssa.program.narrow_srcs_loop.body args all1 k1)
+    (all, k)
+
+/-- [beamc_core::ssa::program::narrow_srcs]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[reducible]
+def ssa.program.narrow_srcs (args : Slice beam.BeamArg) : Result Bool := do
+  ssa.program.narrow_srcs_loop args true 0#usize
+
 /-- [beamc_core::ssa::program::make_fun_narrow]:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.make_fun_narrow (args : Slice beam.BeamArg) : Result Bool := do
@@ -31975,7 +32009,7 @@ def ssa.program.make_fun_narrow (args : Slice beam.BeamArg) : Result Bool := do
         | beam.BeamArg.FloatBits _ => ok false
         | beam.BeamArg.List l =>
           let s := alloc.vec.Vec.deref l
-          ssa.program.narrow_args s
+          ssa.program.narrow_srcs s
         | beam.BeamArg.AllocList _ => ok false
         | beam.BeamArg.TypedReg _ _ _ => ok false
         | beam.BeamArg.Unsigned _ => ok false
