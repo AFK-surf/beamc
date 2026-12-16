@@ -1436,6 +1436,7 @@ noncomputable def hoistConcrete_wholeFunctionLink_initWf {runtime : Runtime Worl
     (hfuncWf : SsaFuncStaticWf before)
     (hvtBound : before.val_types.val.length + edit.incoming.val.length < 2 ^ 32)
     (havail : HoistSsaAvailability before)
+    (noApply : ∀ m n k, runtime.isApply m n k = false)
     (call : ExportedCall) (process : Process World) {sPt tPt : Point}
     (hs : call.entry source = some sPt) (ht : call.entry target = some tPt) :
     WholeFunctionLink runtime source target
@@ -1447,6 +1448,7 @@ noncomputable def hoistConcrete_wholeFunctionLink_initWf {runtime : Runtime Worl
   let harity := res.2.2.1
   let ⟨hrep, hbaseEq, harrSzEq, hlinkEq, hlocalEq⟩ := Classical.choice res.2.2.2
   let hswfLay : HoistSourceStaticWf runtime lay := {
+    noApply := noApply
     uniqueDefEntry := hoistSourceStaticWf_uniqueDefEntry_of_ssaUniqueDef hfuncWf.uniqueDef lay.proj.entryS
     uniqueDefNonStart := hoistSourceStaticWf_uniqueDefNonStart_of_ssaUniqueDef hfuncWf.uniqueDef
     avail := havail

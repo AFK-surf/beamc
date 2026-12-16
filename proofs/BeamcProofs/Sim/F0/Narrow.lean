@@ -102,6 +102,7 @@ theorem machSim_narrow {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
     (chk : Checked W arch abi prog cert p code thunkOf unpack exportOf)
     (xretNe : prog.xret ≠ 0)
     (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e = some code)
+    (applyFree : F0ApplyFree runtime prog) (exportsFree : ExportsApplyFree runtime code)
     {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
     (boot : BootOk arch abi prog s0 fc process args)
@@ -115,7 +116,7 @@ theorem machSim_narrow {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
       hop.related s0 (State.initial ⟨fc.modAtom, fc.base⟩ process args) [] ∧
       ∀ {m s owed}, hop.related m s owed →
         MachEv.Guard arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m :=
-  f0_hopT (hopOkT_of_checked archOk abiOk xretNotEntry chk xretNe linked)
+  f0_hopT (hopOkT_of_checked archOk abiOk xretNotEntry chk xretNe linked) applyFree exportsFree
     (frameEnterTotal_of real chk.fits) init hfc boot safe
 
 /-- **`machSim`, narrow, with liveness** (`f0_hop_liveT`): the hop of `machSim_narrow`, whose
@@ -131,6 +132,7 @@ theorem machSim_narrow_live {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert
     (chk : Checked W arch abi prog cert p code thunkOf unpack exportOf)
     (xretNe : prog.xret ≠ 0)
     (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e = some code)
+    (applyFree : F0ApplyFree runtime prog) (exportsFree : ExportsApplyFree runtime code)
     (traces : TraceReprTotal abi)
     {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
@@ -153,7 +155,7 @@ theorem machSim_narrow_live {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert
         ¬ MidStop arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m →
         ∃ n trace s', BeamcProofs.Opt.FullPassSound.Segment (resumeStep (FullSsa.step runtime code))
           s n trace s' ∧ FullSsa.step runtime code s' = .stuck :=
-  f0_hop_liveT (hopOkT_of_checked archOk abiOk xretNotEntry chk xretNe linked)
+  f0_hop_liveT (hopOkT_of_checked archOk abiOk xretNotEntry chk xretNe linked) applyFree exportsFree
     traces (frameEnterTotal_of real chk.fits) init hfc boot safe
 
 /-- **No x-entry ahead** (`machSim_no_xentry`, V5): along every `MachEv` path from a state the hop

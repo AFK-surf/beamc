@@ -30,6 +30,7 @@ theorem machSim_narrow_live_lcl {arch : Arch} {abi : Abi} {prog : Prog} {cert : 
     (chk : Checked W arch abi prog cert p code thunkOf unpack exportOf)
     (xretNe : prog.xret ≠ 0)
     (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e = some code)
+    (applyFree : F0ApplyFree runtime prog) (exportsFree : ExportsApplyFree runtime code)
     (traces : TraceReprTotal abi)
     {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
@@ -56,7 +57,7 @@ theorem machSim_narrow_live_lcl {arch : Arch} {abi : Abi} {prog : Prog} {cert : 
         ∃ n trace s', BeamcProofs.Opt.FullPassSound.Segment (resumeStep (FullSsa.step runtime code))
           s n trace s' ∧ FullSsa.step runtime code s' = .stuck := by
   obtain ⟨hop, start, rel, dead⟩ := machSim_narrow_live_lc (runtime := runtime) archOk abiOk real
-    xretNotEntry chk xretNe linked traces init hfc boot safe
+    xretNotEntry chk xretNe linked applyFree exportsFree traces init hfc boot safe
   exact ⟨hop, start, fun related =>
     let h := rel related
     ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1, flight_landing h.2.2.2.2.2⟩, dead⟩

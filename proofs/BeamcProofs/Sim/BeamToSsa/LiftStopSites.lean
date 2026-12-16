@@ -166,8 +166,8 @@ theorem indirect_fault_exit {runtime : Runtime World} {source : SourceProgram}
     {sourceMode targetMode : CallMode} {exc : Exception} {events : Trace} {final : Final}
     (pair : LiftIndirect.CallPair source s t values sourceMode targetMode callee call)
     (fetched : target.fetch t.frame.point = some (.reference (.control call)))
-    (beamFault : LiftIndirect.Resolution source.tables.exports source.tables.funs values callee (.fault exc))
-    (ssaFault : LiftIndirect.Resolution target.tables.exports target.tables.funs values callee (.fault exc))
+    (beamFault : LiftIndirect.Resolution runtime source.tables.exports source.tables.funs values callee (.fault exc))
+    (ssaFault : LiftIndirect.Resolution runtime target.tables.exports target.tables.funs values callee (.fault exc))
     (sourceClear : s.frame.handlers = []) (targetClear : t.frame.handlers = [])
     (related : StatesAgree core target s t)
     (exits : LiftGuard.sourceStep runtime source s = .done events final) :
@@ -183,7 +183,7 @@ theorem export_builtin_raise {runtime : Runtime World} {source : SourceProgram}
     {target : LiftSsaExt.Program} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
     {m f dst : Nat} {values : List FullVal} {term : FullSsa.Term}
     {left right events : Trace} {final : Final} {exc : Exception} {world : World} {bifTrace : Trace}
-    (pair : ExportCallPair source s t m f values dst term left right)
+    (pair : ExportCallPair runtime source s t m f values dst term left right)
     (fetched : target.fetch t.frame.point = some (.reference (.control term)))
     (related : StatesAgree core target s t) (sameModule : s.currentModule = t.currentModule)
     (beamBuiltin : source.tables.exports m f values.length = .builtin)
@@ -194,12 +194,13 @@ theorem export_builtin_raise {runtime : Runtime World} {source : SourceProgram}
     (same : eraseInternalEvents left = eraseInternalEvents right)
     (exits : unwind { (s.charge runtime 1).2.process with world } exc s.frame s.stack = .done events final) :
     StopSite runtime target t (LiftGuard.sourceStep runtime source s) := by
+  have notApply := pair.notApply
   obtain ⟨beam, ssa, _⟩ := paired_sync_bif related sameModule invoked
   have sourceCall := pair.source_step (runtime := runtime)
   have targetCall := pair.target_site.step_keep runtime target fetched
-  rw [invokeExport, beamBuiltin, show (s.charge runtime 1).2.currentModule = s.currentModule from rfl,
+  rw [invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved, beamBuiltin, show (s.charge runtime 1).2.currentModule = s.currentModule from rfl,
     beam] at sourceCall
-  rw [invokeExport, ssaBuiltin, show (t.charge runtime 1).2.currentModule = t.currentModule from rfl,
+  rw [invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved, ssaBuiltin, show (t.charge runtime 1).2.currentModule = t.currentModule from rfl,
     ssa] at targetCall
   simp only [LiftIndirect.prepend_twice] at sourceCall targetCall
   refine saved_exception (targetProcess := { (t.charge runtime 1).2.process with world })
@@ -212,7 +213,7 @@ theorem export_undefined {runtime : Runtime World} {source : SourceProgram}
     {target : LiftSsaExt.Program} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
     {m f dst : Nat} {values : List FullVal} {term : FullSsa.Term}
     {left right events : Trace} {final : Final}
-    (pair : ExportCallPair source s t m f values dst term left right)
+    (pair : ExportCallPair runtime source s t m f values dst term left right)
     (fetched : target.fetch t.frame.point = some (.reference (.control term)))
     (related : StatesAgree core target s t)
     (missingSource : source.tables.exports m f values.length = .undefined)
@@ -222,10 +223,11 @@ theorem export_undefined {runtime : Runtime World} {source : SourceProgram}
     (exits : unwind (s.charge runtime 1).2.process ⟨.error, .atom atomUndef, .nil⟩ s.frame s.stack =
       .done events final) :
     StopSite runtime target t (LiftGuard.sourceStep runtime source s) := by
+  have notApply := pair.notApply
   have sourceCall := pair.source_step (runtime := runtime)
   have targetCall := pair.target_site.step_keep runtime target fetched
-  rw [invokeExport, missingSource] at sourceCall
-  rw [invokeExport, missingTarget] at targetCall
+  rw [invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved, missingSource] at sourceCall
+  rw [invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved, missingTarget] at targetCall
   simp only [LiftIndirect.prepend_twice] at sourceCall targetCall
   refine saved_exception (targetProcess := (t.charge runtime 1).2.process)
     (left := (s.charge runtime 1).1 ++ left) (right := (t.charge runtime 1).1 ++ right)
@@ -240,12 +242,13 @@ theorem tail_export_return {runtime : Runtime World} {source : SourceProgram}
     {v : FullVal} {world : World} {bifTrace : Trace}
     (related : StatesAgree core target s t) (sameModule : s.currentModule = t.currentModule)
     (sourceCall : LiftGuard.sourceStep runtime source s =
-      (((invokeExport runtime source.tables.exports (s.charge runtime 1).2 m f args .tail).prepend left).prepend
+      (((invokeExport runtime source.tables.exports source.tables.funs (s.charge runtime 1).2 m f args .tail).prepend left).prepend
         (s.charge runtime 1).1))
     (site : LiftSsaExt.TailExportSite t m f args call right)
     (fetched : target.fetch t.frame.point = some (.reference (.control call)))
     (beamBuiltin : source.tables.exports m f args.length = .builtin)
     (ssaBuiltin : target.tables.exports m f args.length = .builtin)
+    (notApply : runtime.isApply m f args.length = false)
     (invoked : runtime.bifStep s.process.world s.currentModule m f args =
       (.returned v, world, bifTrace))
     (same : eraseInternalEvents left = eraseInternalEvents right)
@@ -255,8 +258,8 @@ theorem tail_export_return {runtime : Runtime World} {source : SourceProgram}
   have beamModule : (s.charge runtime 1).2.currentModule = s.currentModule := rfl
   have ssaModule : (t.charge runtime 1).2.currentModule = t.currentModule := rfl
   have targetCall := LiftSsaExt.TailExportSite.step runtime target site fetched
-  rw [invokeExport, ssaBuiltin, ssaModule, ssa] at targetCall
-  rw [sourceCall, invokeExport, beamBuiltin, beamModule, beam]
+  rw [invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved, ssaBuiltin, ssaModule, ssa] at targetCall
+  rw [sourceCall, invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved, beamBuiltin, beamModule, beam]
   have emptyTarget := stack_empty related empty
   change StopSite runtime target t
     ((((returnValue ({ s with process := { (s.charge runtime 1).2.process with world } }) v).prepend
@@ -277,12 +280,13 @@ theorem tail_export_raise {runtime : Runtime World} {source : SourceProgram}
     {exc : Exception} {world : World} {bifTrace : Trace} {final : Final}
     (related : StatesAgree core target s t) (sameModule : s.currentModule = t.currentModule)
     (sourceCall : LiftGuard.sourceStep runtime source s =
-      (((invokeExport runtime source.tables.exports (s.charge runtime 1).2 m f args .tail).prepend left).prepend
+      (((invokeExport runtime source.tables.exports source.tables.funs (s.charge runtime 1).2 m f args .tail).prepend left).prepend
         (s.charge runtime 1).1))
     (site : LiftSsaExt.TailExportSite t m f args call right)
     (fetched : target.fetch t.frame.point = some (.reference (.control call)))
     (beamBuiltin : source.tables.exports m f args.length = .builtin)
     (ssaBuiltin : target.tables.exports m f args.length = .builtin)
+    (notApply : runtime.isApply m f args.length = false)
     (invoked : runtime.bifStep s.process.world s.currentModule m f args =
       (.raised exc, world, bifTrace))
     (same : eraseInternalEvents left = eraseInternalEvents right)
@@ -291,9 +295,9 @@ theorem tail_export_raise {runtime : Runtime World} {source : SourceProgram}
     StopSite runtime target t (LiftGuard.sourceStep runtime source s) := by
   obtain ⟨beam, ssa, _⟩ := paired_sync_bif related sameModule invoked
   have targetCall := LiftSsaExt.TailExportSite.step runtime target site fetched
-  rw [invokeExport, ssaBuiltin, show (t.charge runtime 1).2.currentModule = t.currentModule from rfl,
+  rw [invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved, ssaBuiltin, show (t.charge runtime 1).2.currentModule = t.currentModule from rfl,
     ssa] at targetCall
-  rw [sourceCall, invokeExport, beamBuiltin, show (s.charge runtime 1).2.currentModule = s.currentModule from rfl,
+  rw [sourceCall, invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved, beamBuiltin, show (s.charge runtime 1).2.currentModule = s.currentModule from rfl,
     beam]
   change StopSite runtime target t
     ((((unwind { (s.charge runtime 1).2.process with world } exc s.frame s.stack).prepend bifTrace).prepend
@@ -314,20 +318,21 @@ theorem tail_export_undefined {runtime : Runtime World} {source : SourceProgram}
     {m f : Nat} {args : List FullVal} {call : FullSsa.Term} {left right events : Trace} {final : Final}
     (related : StatesAgree core target s t)
     (sourceCall : LiftGuard.sourceStep runtime source s =
-      (((invokeExport runtime source.tables.exports (s.charge runtime 1).2 m f args .tail).prepend left).prepend
+      (((invokeExport runtime source.tables.exports source.tables.funs (s.charge runtime 1).2 m f args .tail).prepend left).prepend
         (s.charge runtime 1).1))
     (site : LiftSsaExt.TailExportSite t m f args call right)
     (fetched : target.fetch t.frame.point = some (.reference (.control call)))
     (missingSource : source.tables.exports m f args.length = .undefined)
     (missingTarget : target.tables.exports m f args.length = .undefined)
+    (notApply : runtime.isApply m f args.length = false)
     (same : eraseInternalEvents left = eraseInternalEvents right)
     (sourceClear : s.frame.handlers = []) (targetClear : t.frame.handlers = [])
     (exits : unwind (s.charge runtime 1).2.process ⟨.error, .atom atomUndef, .nil⟩ s.frame s.stack =
       .done events final) :
     StopSite runtime target t (LiftGuard.sourceStep runtime source s) := by
   have targetCall := LiftSsaExt.TailExportSite.step runtime target site fetched
-  rw [invokeExport, missingTarget] at targetCall
-  rw [sourceCall, invokeExport, missingSource]
+  rw [invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved, missingTarget] at targetCall
+  rw [sourceCall, invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved, missingSource]
   let exc : Exception := ⟨.error, .atom atomUndef, .nil⟩
   change StopSite runtime target t
     (((unwind (s.charge runtime 1).2.process exc s.frame s.stack).prepend left).prepend (s.charge runtime 1).1)
@@ -351,6 +356,7 @@ theorem indirect_tail_return {runtime : Runtime World} {source : SourceProgram}
     (fetched : target.fetch t.frame.point = some (.reference (.control call)))
     (beamBuiltin : source.tables.exports m f values.length = .builtin)
     (ssaBuiltin : target.tables.exports m f values.length = .builtin)
+    (notApply : runtime.isApply m f values.length = false)
     (invoked : runtime.bifStep s.process.world s.currentModule m f values =
       (.returned v, world, bifTrace))
     (related : StatesAgree core target s t) (sameModule : s.currentModule = t.currentModule)
@@ -358,7 +364,7 @@ theorem indirect_tail_return {runtime : Runtime World} {source : SourceProgram}
     StopSite runtime target t (LiftGuard.sourceStep runtime source s) :=
   tail_export_return related sameModule
     (pair.source_step.trans (exported.execute runtime source.tables.exports source.tables.funs s .tail))
-    (pair.export_site exported) fetched beamBuiltin ssaBuiltin invoked rfl empty
+    (pair.export_site exported) fetched beamBuiltin ssaBuiltin notApply invoked rfl empty
 
 theorem indirect_tail_raise {runtime : Runtime World} {source : SourceProgram}
     {target : LiftSsaExt.Program} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
@@ -369,6 +375,7 @@ theorem indirect_tail_raise {runtime : Runtime World} {source : SourceProgram}
     (fetched : target.fetch t.frame.point = some (.reference (.control call)))
     (beamBuiltin : source.tables.exports m f values.length = .builtin)
     (ssaBuiltin : target.tables.exports m f values.length = .builtin)
+    (notApply : runtime.isApply m f values.length = false)
     (invoked : runtime.bifStep s.process.world s.currentModule m f values =
       (.raised exc, world, bifTrace))
     (related : StatesAgree core target s t) (sameModule : s.currentModule = t.currentModule)
@@ -377,7 +384,7 @@ theorem indirect_tail_raise {runtime : Runtime World} {source : SourceProgram}
     StopSite runtime target t (LiftGuard.sourceStep runtime source s) :=
   tail_export_raise related sameModule
     (pair.source_step.trans (exported.execute runtime source.tables.exports source.tables.funs s .tail))
-    (pair.export_site exported) fetched beamBuiltin ssaBuiltin invoked rfl sourceClear targetClear exits
+    (pair.export_site exported) fetched beamBuiltin ssaBuiltin notApply invoked rfl sourceClear targetClear exits
 
 theorem indirect_tail_undefined {runtime : Runtime World} {source : SourceProgram}
     {target : LiftSsaExt.Program} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
@@ -388,6 +395,7 @@ theorem indirect_tail_undefined {runtime : Runtime World} {source : SourceProgra
     (fetched : target.fetch t.frame.point = some (.reference (.control call)))
     (missingSource : source.tables.exports m f values.length = .undefined)
     (missingTarget : target.tables.exports m f values.length = .undefined)
+    (notApply : runtime.isApply m f values.length = false)
     (related : StatesAgree core target s t)
     (sourceClear : s.frame.handlers = []) (targetClear : t.frame.handlers = [])
     (exits : unwind (s.charge runtime 1).2.process ⟨.error, .atom atomUndef, .nil⟩ s.frame s.stack =
@@ -395,18 +403,18 @@ theorem indirect_tail_undefined {runtime : Runtime World} {source : SourceProgra
     StopSite runtime target t (LiftGuard.sourceStep runtime source s) :=
   tail_export_undefined related
     (pair.source_step.trans (exported.execute runtime source.tables.exports source.tables.funs s .tail))
-    (pair.export_site exported) fetched missingSource missingTarget rfl sourceClear targetClear exits
+    (pair.export_site exported) fetched missingSource missingTarget notApply rfl sourceClear targetClear exits
 
 private theorem tail_import_source_step {runtime : Runtime World} {source : SourceProgram}
     {s : State World} {m f : Nat} {args : List FullBeam.Src} {values : List FullVal}
     (sourceAt : source.fetch s.frame.point = some (.reference (.callExt m f args .tail)))
     (sourceRead : args.mapM (FullBeam.Src.read s.frame.regs) = some values) :
     LiftGuard.sourceStep runtime source s =
-      (((invokeExport runtime source.tables.exports (s.charge runtime 1).2 m f values .tail).prepend []).prepend
+      (((invokeExport runtime source.tables.exports source.tables.funs (s.charge runtime 1).2 m f values .tail).prepend []).prepend
         (s.charge runtime 1).1) := by
   rw [source_fetch_reference runtime source s sourceAt]
   simp only [FullBeam.exec, sourceRead, callExt]
-  cases invokeExport runtime source.tables.exports (s.charge runtime 1).2 m f values .tail <;> rfl
+  cases invokeExport runtime source.tables.exports source.tables.funs (s.charge runtime 1).2 m f values .tail <;> rfl
 
 theorem import_tail_return {runtime : Runtime World} {source : SourceProgram}
     {target : LiftSsaExt.Program} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
@@ -418,13 +426,14 @@ theorem import_tail_return {runtime : Runtime World} {source : SourceProgram}
     (targetRead : operands.mapM (FullSsa.Operand.read t.frame.regs) = some values)
     (beamBuiltin : source.tables.exports m f values.length = .builtin)
     (ssaBuiltin : target.tables.exports m f values.length = .builtin)
+    (notApply : runtime.isApply m f values.length = false)
     (invoked : runtime.bifStep s.process.world s.currentModule m f values =
       (.returned v, world, bifTrace))
     (related : StatesAgree core target s t) (sameModule : s.currentModule = t.currentModule)
     (empty : s.stack = []) :
     StopSite runtime target t (LiftGuard.sourceStep runtime source s) :=
   tail_export_return related sameModule (tail_import_source_step sourceAt sourceRead)
-    (.imported operands targetRead) targetAt beamBuiltin ssaBuiltin invoked rfl empty
+    (.imported operands targetRead) targetAt beamBuiltin ssaBuiltin notApply invoked rfl empty
 
 theorem import_tail_raise {runtime : Runtime World} {source : SourceProgram}
     {target : LiftSsaExt.Program} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
@@ -436,6 +445,7 @@ theorem import_tail_raise {runtime : Runtime World} {source : SourceProgram}
     (targetRead : operands.mapM (FullSsa.Operand.read t.frame.regs) = some values)
     (beamBuiltin : source.tables.exports m f values.length = .builtin)
     (ssaBuiltin : target.tables.exports m f values.length = .builtin)
+    (notApply : runtime.isApply m f values.length = false)
     (invoked : runtime.bifStep s.process.world s.currentModule m f values =
       (.raised exc, world, bifTrace))
     (related : StatesAgree core target s t) (sameModule : s.currentModule = t.currentModule)
@@ -443,7 +453,7 @@ theorem import_tail_raise {runtime : Runtime World} {source : SourceProgram}
     (exits : unwind { (s.charge runtime 1).2.process with world } exc s.frame s.stack = .done events final) :
     StopSite runtime target t (LiftGuard.sourceStep runtime source s) :=
   tail_export_raise related sameModule (tail_import_source_step sourceAt sourceRead)
-    (.imported operands targetRead) targetAt beamBuiltin ssaBuiltin invoked rfl sourceClear targetClear exits
+    (.imported operands targetRead) targetAt beamBuiltin ssaBuiltin notApply invoked rfl sourceClear targetClear exits
 
 theorem import_tail_undefined {runtime : Runtime World} {source : SourceProgram}
     {target : LiftSsaExt.Program} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
@@ -455,13 +465,14 @@ theorem import_tail_undefined {runtime : Runtime World} {source : SourceProgram}
     (targetRead : operands.mapM (FullSsa.Operand.read t.frame.regs) = some values)
     (missingSource : source.tables.exports m f values.length = .undefined)
     (missingTarget : target.tables.exports m f values.length = .undefined)
+    (notApply : runtime.isApply m f values.length = false)
     (related : StatesAgree core target s t)
     (sourceClear : s.frame.handlers = []) (targetClear : t.frame.handlers = [])
     (exits : unwind (s.charge runtime 1).2.process ⟨.error, .atom atomUndef, .nil⟩ s.frame s.stack =
       .done events final) :
     StopSite runtime target t (LiftGuard.sourceStep runtime source s) :=
   tail_export_undefined related (tail_import_source_step sourceAt sourceRead)
-    (.imported operands targetRead) targetAt missingSource missingTarget rfl sourceClear targetClear exits
+    (.imported operands targetRead) targetAt missingSource missingTarget notApply rfl sourceClear targetClear exits
 
 private def RunsWithoutBlocking : TracedStep (State World) → Prop
   | .blocked _ _ => False
@@ -492,10 +503,10 @@ private theorem return_without_blocking (s : State World) (args : List FullVal) 
   unfold returnValues
   split <;> split <;> trivial
 
-private theorem export_without_blocking (runtime : Runtime World) (exports : Exports)
+private theorem resolved_without_blocking (runtime : Runtime World) (exports : Exports)
     (s : State World) (m f : Nat) (args : List FullVal) (mode : CallMode) :
-    RunsWithoutBlocking (invokeExport runtime exports s m f args mode) := by
-  unfold invokeExport
+    RunsWithoutBlocking (invokeResolved runtime exports s m f args mode) := by
+  unfold invokeResolved
   split
   · trivial
   · apply prepend_without_blocking
@@ -511,25 +522,50 @@ private theorem export_without_blocking (runtime : Runtime World) (exports : Exp
     · exact raise_without_blocking _ _ _ _
   · exact raise_without_blocking _ _ _ _
 
+private theorem localFun_without_blocking (funs : FunEntries) (s : State World) (funVal : FullVal)
+    (m index arity : Nat) (captures args : List FullVal) (mode : CallMode) :
+    RunsWithoutBlocking (enterLocalFun funs s funVal m index arity captures args mode) := by
+  unfold enterLocalFun
+  split
+  · exact raise_without_blocking _ _ _ _
+  · split
+    · split <;> trivial
+    · trivial
+
+private theorem export_without_blocking (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
+    (s : State World) (m f : Nat) (args : List FullVal) (mode : CallMode) :
+    RunsWithoutBlocking (invokeExport runtime exports funs s m f args mode) := by
+  unfold invokeExport
+  split
+  · cases unwrapApply runtime m f args with
+    | stuck => trivial
+    | call m' f' xs evs cost =>
+      exact prepend_without_blocking _ (prepend_without_blocking _ (resolved_without_blocking _ _ _ _ _ _ _))
+    | localFun funVal m' i a captures xs evs cost =>
+      exact prepend_without_blocking _ (prepend_without_blocking _ (localFun_without_blocking _ _ _ _ _ _ _ _ _))
+    | raise exc evs cost =>
+      exact prepend_without_blocking _ (prepend_without_blocking _ (raise_without_blocking _ _ _ _))
+  · exact resolved_without_blocking _ _ _ _ _ _ _
+
 /-- These three call families use synchronous export/BIF dispatch.
 Mailbox suspension belongs to the receive control path. -/
 theorem calls_never_suspend (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
     (s : State World) (m f : Nat) (modVal funVal callee : FullVal) (args : List FullVal) (mode : CallMode)
     (events : Trace) (resumed : State World) :
-    callExt runtime exports s m f args mode ≠ .blocked events resumed ∧
-    apply runtime exports s modVal funVal args mode ≠ .blocked events resumed ∧
+    callExt runtime exports funs s m f args mode ≠ .blocked events resumed ∧
+    apply runtime exports funs s modVal funVal args mode ≠ .blocked events resumed ∧
     callFun runtime exports funs s callee args mode ≠ .blocked events resumed := by
   have unblocked (run : TracedStep (State World)) (proof : RunsWithoutBlocking run) :
       run ≠ .blocked events resumed := by
     intro same
     rw [same] at proof
     exact proof
-  refine ⟨unblocked _ (prepend_without_blocking _ (export_without_blocking _ _ _ _ _ _ _)),
+  refine ⟨unblocked _ (prepend_without_blocking _ (export_without_blocking _ _ _ _ _ _ _ _)),
     unblocked _ ?_, unblocked _ ?_⟩
   · unfold apply
     apply prepend_without_blocking
     split
-    · exact prepend_without_blocking _ (export_without_blocking _ _ _ _ _ _ _)
+    · exact prepend_without_blocking _ (export_without_blocking _ _ _ _ _ _ _ _)
     · exact raise_without_blocking _ _ _ _
   · unfold callFun
     apply prepend_without_blocking
@@ -542,7 +578,7 @@ theorem calls_never_suspend (runtime : Runtime World) (exports : Exports) (funs 
           · split <;> trivial
           · trivial
       · split
-        · exact export_without_blocking _ _ _ _ _ _ _
+        · exact export_without_blocking _ _ _ _ _ _ _ _
         · exact raise_without_blocking _ _ _ _
       · trivial
     · exact raise_without_blocking _ _ _ _

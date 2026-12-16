@@ -298,17 +298,17 @@ private theorem enterCall_budget (s : State World) (budget : Nat) (point : Point
     observedResult (enterCall (withBudget s budget) point args mode) =
       observedResult (enterCall s point args mode) := rfl
 
-private theorem invokeExport_budget (runtime : Runtime World) (exports : Exports)
+private theorem resolved_budget (runtime : Runtime World) (exports : Exports)
     (s : State World) (budget modAtom fn : Nat) (args : List FullVal) (mode : CallMode) :
-    observedResult (invokeExport runtime exports (withBudget s budget) modAtom fn args mode) =
-      observedResult (invokeExport runtime exports s modAtom fn args mode) := by
+    observedResult (invokeResolved runtime exports (withBudget s budget) modAtom fn args mode) =
+      observedResult (invokeResolved runtime exports s modAtom fn args mode) := by
   cases answer : exports modAtom fn args.length
   case function pc =>
-    simpa only [invokeExport, answer] using
+    simpa only [invokeResolved, answer] using
       enterCall_budget s budget ⟨modAtom, pc⟩ args mode
-  case undefined => simp only [invokeExport, answer, raise_budget]
+  case undefined => simp only [invokeResolved, answer, raise_budget]
   case builtin =>
-    simp only [invokeExport, answer, Runtime.callBif_bifStep, withBudget, State.currentModule]
+    simp only [invokeResolved, answer, Runtime.callBif_bifStep, withBudget, State.currentModule]
     generalize r : runtime.bifStep s.process.world s.frame.point.modAtom modAtom fn args = response
     obtain ⟨outcome, world, trace⟩ := response
     cases outcome with
@@ -334,6 +334,56 @@ private theorem observe_charge (runtime : Runtime World) (s : State World) (cost
   rw [erase_charge, same]
   cases observedResult (perform s) <;> simp [TracedStep.prepend]
 
+private theorem enterLocal_budget (funs : FunEntries) (s : State World) (budget : Nat)
+    (funVal : FullVal) (m i a : Nat) (captures args : List FullVal) (mode : CallMode) :
+    observedResult (enterLocalFun funs (withBudget s budget) funVal m i a captures args mode) =
+      observedResult (enterLocalFun funs s funVal m i a captures args mode) := by
+  unfold enterLocalFun
+  by_cases accepted : args.length = a
+  · simp only [accepted, ne_eq, not_true_eq_false, ite_false]
+    cases funs m i with
+    | none => rfl
+    | some found =>
+      by_cases correct : found.signature = ⟨a, captures.length⟩
+      · simp only [correct, ite_true]
+        exact enterCall_budget s budget _ _ _
+      · simp [correct]
+  · simp only [accepted, ne_eq, not_false_eq_true, ite_true]
+    exact raise_budget s budget _
+
+/-- A reduction charge in front of a budget-independent continuation leaves the observed result
+budget-independent. -/
+private theorem charged_budget (runtime : Runtime World) (s : State World) (budget cost : Nat)
+    (perform : State World → TracedStep (State World))
+    (same : ∀ st b, observedResult (perform (withBudget st b)) = observedResult (perform st)) :
+    observedResult ((perform ((withBudget s budget).charge runtime cost).2).prepend
+        ((withBudget s budget).charge runtime cost).1) =
+      observedResult ((perform (s.charge runtime cost).2).prepend (s.charge runtime cost).1) := by
+  rw [observe_charge runtime (withBudget s budget) cost perform (fun b => same _ b),
+    observe_charge runtime s cost perform (fun b => same _ b), same]
+
+private theorem invokeExport_budget (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
+    (s : State World) (budget modAtom fn : Nat) (args : List FullVal) (mode : CallMode) :
+    observedResult (invokeExport runtime exports funs (withBudget s budget) modAtom fn args mode) =
+      observedResult (invokeExport runtime exports funs s modAtom fn args mode) := by
+  unfold invokeExport
+  split
+  · cases unwrapApply runtime modAtom fn args with
+    | stuck => rfl
+    | call m f xs evs cost =>
+      exact charged_budget runtime s budget cost
+        (fun st => (invokeResolved runtime exports st m f xs mode).prepend evs)
+        (fun st b => by simp only [observed_prepend, resolved_budget])
+    | localFun funVal m i a captures xs evs cost =>
+      exact charged_budget runtime s budget cost
+        (fun st => (enterLocalFun funs st funVal m i a captures xs mode).prepend evs)
+        (fun st b => by simp only [observed_prepend, enterLocal_budget])
+    | raise exc evs cost =>
+      exact charged_budget runtime s budget cost
+        (fun st => (st.raise exc).prepend evs)
+        (fun st b => by simp only [observed_prepend, raise_budget])
+  · exact resolved_budget runtime exports s budget modAtom fn args mode
+
 private theorem local_call_observed (runtime : Runtime World) (s : State World) (target : Nat)
     (args : List FullVal) (mode : CallMode) :
     observedResult (callLocal runtime s target args mode) =
@@ -341,35 +391,35 @@ private theorem local_call_observed (runtime : Runtime World) (s : State World) 
   observe_charge runtime s 1 (fun state => enterCall state ⟨state.currentModule, target⟩ args mode)
     (fun budget => enterCall_budget s budget ⟨s.currentModule, target⟩ args mode)
 
-private theorem external_call_observed (runtime : Runtime World) (exports : Exports) (s : State World)
-    (m n : Nat) (args : List FullVal) (mode : CallMode) :
-    observedResult (callExt runtime exports s m n args mode) =
-      observedResult (invokeExport runtime exports s m n args mode) :=
-  observe_charge runtime s 1 (fun state => invokeExport runtime exports state m n args mode)
-    (fun budget => invokeExport_budget runtime exports s budget m n args mode)
+private theorem external_call_observed (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
+    (s : State World) (m n : Nat) (args : List FullVal) (mode : CallMode) :
+    observedResult (callExt runtime exports funs s m n args mode) =
+      observedResult (invokeExport runtime exports funs s m n args mode) :=
+  observe_charge runtime s 1 (fun state => invokeExport runtime exports funs state m n args mode)
+    (fun budget => invokeExport_budget runtime exports funs s budget m n args mode)
 
-private def applyWithoutCharge (runtime : Runtime World) (exports : Exports) (s : State World)
-    (m n : FullVal) (args : List FullVal) (mode : CallMode) : TracedStep (State World) :=
+private def applyWithoutCharge (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
+    (s : State World) (m n : FullVal) (args : List FullVal) (mode : CallMode) : TracedStep (State World) :=
   match m, n with
   | .atom m, .atom n =>
-    (invokeExport runtime exports s m n args mode).prepend [.evApply m n args]
+    (invokeExport runtime exports funs s m n args mode).prepend [.evApply m n args]
   | _, _ => s.raise badarg
 
-private theorem applyWithoutCharge_budget (runtime : Runtime World) (exports : Exports)
+private theorem applyWithoutCharge_budget (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
     (s : State World) (budget : Nat) (m n : FullVal) (args : List FullVal) (mode : CallMode) :
-    observedResult (applyWithoutCharge runtime exports (withBudget s budget) m n args mode) =
-      observedResult (applyWithoutCharge runtime exports s m n args mode) := by
+    observedResult (applyWithoutCharge runtime exports funs (withBudget s budget) m n args mode) =
+      observedResult (applyWithoutCharge runtime exports funs s m n args mode) := by
   unfold applyWithoutCharge
   split
   · simp only [observed_prepend, invokeExport_budget]
   · exact raise_budget s budget badarg
 
-private theorem apply_observed (runtime : Runtime World) (exports : Exports) (s : State World)
-    (m n : FullVal) (args : List FullVal) (mode : CallMode) :
-    observedResult (FullMachine.apply runtime exports s m n args mode) =
-      observedResult (applyWithoutCharge runtime exports s m n args mode) :=
-  observe_charge runtime s 1 (fun state => applyWithoutCharge runtime exports state m n args mode)
-    (fun budget => applyWithoutCharge_budget runtime exports s budget m n args mode)
+private theorem apply_observed (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
+    (s : State World) (m n : FullVal) (args : List FullVal) (mode : CallMode) :
+    observedResult (FullMachine.apply runtime exports funs s m n args mode) =
+      observedResult (applyWithoutCharge runtime exports funs s m n args mode) :=
+  observe_charge runtime s 1 (fun state => applyWithoutCharge runtime exports funs state m n args mode)
+    (fun budget => applyWithoutCharge_budget runtime exports funs s budget m n args mode)
 
 private def closureWithoutCharge (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
     (s : State World) (funVal : FullVal) (args : List FullVal) (mode : CallMode) :
@@ -388,7 +438,7 @@ private def closureWithoutCharge (runtime : Runtime World) (exports : Exports) (
           else .stuck
         | none => .stuck
     | .exported modAtom funAtom arity =>
-      if args.length = arity then invokeExport runtime exports s modAtom funAtom args mode
+      if args.length = arity then invokeExport runtime exports funs s modAtom funAtom args mode
       else badArity
     | .legacy _ => .stuck
   | _ => s.raise ⟨.error, .tuple [.atom atomBadfun, funVal], .nil⟩
@@ -453,8 +503,8 @@ theorem execTerm_budget (runtime : Runtime World) (p : Program) (s : State World
       | exact edge_budget runtime s budget _
       | exact returnValues_budget s budget _
       | rw [local_call_observed, local_call_observed]; exact enterCall_budget s budget _ _ _
-      | rw [external_call_observed, external_call_observed]; exact invokeExport_budget _ _ s budget _ _ _ _
-      | rw [apply_observed, apply_observed]; exact applyWithoutCharge_budget _ _ s budget _ _ _ _
+      | rw [external_call_observed, external_call_observed]; exact invokeExport_budget _ _ _ s budget _ _ _ _
+      | rw [apply_observed, apply_observed]; exact applyWithoutCharge_budget _ _ _ s budget _ _ _ _
       | rw [closure_observed, closure_observed]; exact closureWithoutCharge_budget _ _ _ s budget _ _ _
       | split
         · rw [local_call_observed, local_call_observed]; exact enterCall_budget s budget _ _ _

@@ -210,6 +210,7 @@ theorem bif_import_site {runtime : Runtime World} {source : LiftGuard.SourceProg
       EdgeChoice ready site.lifted.input failure site.bytecode edge edged → edge = none ∧ edged = ready)
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (targetBuiltin : program.tables.exports m f values.length = .builtin)
+    (notApply : runtime.isApply m f values.length = false)
     {outcome : BifOutcome} {world : World} {bifTrace : Trace}
     (invoked : runtime.bifStep s.process.world s.currentModule m f values = (outcome, world, bifTrace))
     (raiseClear : ∀ exc, outcome = .raised exc → fail = none ∧ s.frame.handlers = [] ∧ t.frame.handlers = []) :
@@ -342,7 +343,7 @@ theorem bif_import_site {runtime : Runtime World} {source : LiftGuard.SourceProg
   case raised exc =>
     obtain ⟨rfl, sourceClear, targetClear⟩ := raiseClear exc rfl
     exact ⟨none, .bifImportRaise fetched srcsRead setup targetAt targetRead sameModule targetBuiltin sourceClear
-      targetClear invoked⟩
+      targetClear invoked notApply⟩
   rename_i value
   have written : s.frame.regs.writeMany [dst.beamSlot] [value] = some (s.frame.regs.write dst.beamSlot value) := rfl
   -- the successor placement
@@ -376,6 +377,6 @@ theorem bif_import_site {runtime : Runtime World} {source : LiftGuard.SourceProg
     within dispatch nextIdx afterActive nextAt (by rw [nextIdx, skipZero]; exact nextPc) targetPcA dstRange
     aliasFree layoutA writtenRegs stackA (by rw [dVal]) handlersReady
   exact ⟨none, .placed site (.bifImport fetched srcsRead setup targetAt targetRead sameModule targetBuiltin
-    invoked written resume)⟩
+    invoked written resume notApply)⟩
 
 end BeamcProofs.Top.LiftB0Bif

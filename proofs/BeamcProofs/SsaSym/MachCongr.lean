@@ -241,14 +241,14 @@ theorem callLocal_congr {R : Regs} {Rs : List Regs} (rel : RegRel R) (runtime : 
   unfold callLocal
   exact (enterCall_congr rel _ args mode (stateRelS_mk hr hst)).prepend _
 
-theorem invokeExport_congr {R : Regs} {Rs : List Regs} (rel : RegRel R)
+theorem invokeResolved_congr {R : Regs} {Rs : List Regs} (rel : RegRel R)
     (runtime : Runtime World) (exports : Exports) {s₁ s₂ : State World}
     (modAtom funAtom : Nat) (args : List FullVal) (mode : CallMode)
     (h : StateRelS R Rs s₁ s₂) :
-    After R Rs (invokeExport runtime exports s₁ modAtom funAtom args mode)
-      (invokeExport runtime exports s₂ modAtom funAtom args mode) := by
+    After R Rs (invokeResolved runtime exports s₁ modAtom funAtom args mode)
+      (invokeResolved runtime exports s₂ modAtom funAtom args mode) := by
   obtain ⟨pt, r₁, r₂, hs, c, st₁, st₂, pr, rfl, rfl, hr, hst⟩ := stateRelS_cases h
-  unfold invokeExport
+  unfold invokeResolved
   simp only [State.currentModule]
   split
   · exact enterCall_congr rel _ args mode (stateRelS_mk hr hst)
@@ -264,25 +264,65 @@ theorem invokeExport_congr {R : Regs} {Rs : List Regs} (rel : RegRel R)
     · exact raise_congr _ (stateRelS_mk hr hst)
   · exact raise_congr _ (stateRelS_mk hr hst)
 
+theorem enterLocalFun_congr {R : Regs} {Rs : List Regs} (rel : RegRel R) (funs : FunEntries)
+    {s₁ s₂ : State World} (funVal : FullVal) (modAtom index arity : Nat)
+    (captures args : List FullVal) (mode : CallMode) (h : StateRelS R Rs s₁ s₂) :
+    After R Rs (enterLocalFun funs s₁ funVal modAtom index arity captures args mode)
+      (enterLocalFun funs s₂ funVal modAtom index arity captures args mode) := by
+  unfold enterLocalFun
+  split
+  · exact raise_congr _ h
+  · split
+    · split
+      · exact enterCall_congr rel _ _ mode h
+      · exact .same trivial
+    · exact .same trivial
+
+theorem invokeExport_congr {R : Regs} {Rs : List Regs} (rel : RegRel R)
+    (runtime : Runtime World) (exports : Exports) (funs : FunEntries) {s₁ s₂ : State World}
+    (modAtom funAtom : Nat) (args : List FullVal) (mode : CallMode)
+    (h : StateRelS R Rs s₁ s₂) :
+    After R Rs (invokeExport runtime exports funs s₁ modAtom funAtom args mode)
+      (invokeExport runtime exports funs s₂ modAtom funAtom args mode) := by
+  obtain ⟨pt, r₁, r₂, hs, c, st₁, st₂, pr, rfl, rfl, hr, hst⟩ := stateRelS_cases h
+  unfold invokeExport
+  split
+  · cases unwrapApply runtime modAtom funAtom args with
+    | stuck => exact .same trivial
+    | call m f xs evs cost =>
+      unfold State.charge
+      dsimp only
+      exact ((invokeResolved_congr rel runtime exports m f xs mode (stateRelS_mk hr hst)).prepend _).prepend _
+    | localFun funVal m index arity captures xs evs cost =>
+      unfold State.charge
+      dsimp only
+      exact ((enterLocalFun_congr rel funs funVal m index arity captures xs mode
+        (stateRelS_mk hr hst)).prepend _).prepend _
+    | raise exc evs cost =>
+      unfold State.charge
+      dsimp only
+      exact ((raise_congr _ (stateRelS_mk hr hst)).prepend _).prepend _
+  · exact invokeResolved_congr rel runtime exports _ _ args mode (stateRelS_mk hr hst)
+
 theorem callExt_congr {R : Regs} {Rs : List Regs} (rel : RegRel R) (runtime : Runtime World)
-    (exports : Exports) {s₁ s₂ : State World} (modAtom funAtom : Nat) (args : List FullVal)
-    (mode : CallMode) (h : StateRelS R Rs s₁ s₂) :
-    After R Rs (callExt runtime exports s₁ modAtom funAtom args mode)
-      (callExt runtime exports s₂ modAtom funAtom args mode) := by
+    (exports : Exports) (funs : FunEntries) {s₁ s₂ : State World} (modAtom funAtom : Nat)
+    (args : List FullVal) (mode : CallMode) (h : StateRelS R Rs s₁ s₂) :
+    After R Rs (callExt runtime exports funs s₁ modAtom funAtom args mode)
+      (callExt runtime exports funs s₂ modAtom funAtom args mode) := by
   obtain ⟨pt, r₁, r₂, hs, c, st₁, st₂, pr, rfl, rfl, hr, hst⟩ := stateRelS_cases h
   unfold callExt
-  exact (invokeExport_congr rel runtime exports _ _ args mode (stateRelS_mk hr hst)).prepend _
+  exact (invokeExport_congr rel runtime exports funs _ _ args mode (stateRelS_mk hr hst)).prepend _
 
 theorem apply_congr {R : Regs} {Rs : List Regs} (rel : RegRel R) (runtime : Runtime World)
-    (exports : Exports) {s₁ s₂ : State World} (modVal funVal : FullVal) (args : List FullVal)
-    (mode : CallMode) (h : StateRelS R Rs s₁ s₂) :
-    After R Rs (apply runtime exports s₁ modVal funVal args mode)
-      (apply runtime exports s₂ modVal funVal args mode) := by
+    (exports : Exports) (funs : FunEntries) {s₁ s₂ : State World} (modVal funVal : FullVal)
+    (args : List FullVal) (mode : CallMode) (h : StateRelS R Rs s₁ s₂) :
+    After R Rs (apply runtime exports funs s₁ modVal funVal args mode)
+      (apply runtime exports funs s₂ modVal funVal args mode) := by
   obtain ⟨pt, r₁, r₂, hs, c, st₁, st₂, pr, rfl, rfl, hr, hst⟩ := stateRelS_cases h
   unfold apply
   apply After.prepend
   split
-  · exact (invokeExport_congr rel runtime exports _ _ args mode (stateRelS_mk hr hst)).prepend _
+  · exact (invokeExport_congr rel runtime exports funs _ _ args mode (stateRelS_mk hr hst)).prepend _
   · exact raise_congr _ (stateRelS_mk hr hst)
 
 theorem callFun_congr {R : Regs} {Rs : List Regs} (rel : RegRel R) (runtime : Runtime World)
@@ -304,7 +344,7 @@ theorem callFun_congr {R : Regs} {Rs : List Regs} (rel : RegRel R) (runtime : Ru
           · exact .same trivial
         · exact .same trivial
     · split
-      · exact invokeExport_congr rel runtime exports _ _ args mode (stateRelS_mk hr hst)
+      · exact invokeExport_congr rel runtime exports funs _ _ args mode (stateRelS_mk hr hst)
       · exact raise_congr _ (stateRelS_mk hr hst)
     · exact .same trivial
   · exact raise_congr _ (stateRelS_mk hr hst)

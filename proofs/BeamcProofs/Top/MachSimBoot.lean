@@ -114,7 +114,9 @@ theorem machSimAtBoot_run {prod : Production} {raw : List (Slice Std.U8)}
     (run : CertifiedRun prod raw .LinuxX86_64 witness st img)
     (inst : InstanceOf .LinuxX86_64 st img i)
     (built : programExt (lowOf st) (linkExternal link) = some lowered)
-    (table : OtpBifTableN link st.core.atom_table.val) :
+    (table : OtpBifTableN link st.core.atom_table.val)
+    (applyFree : Sim.F0.F0ApplyFree runtime i.prog)
+    (exportsFree : Sim.F0.ExportsApplyFree runtime lowered) :
     ComposeX86.MachSimAtBoot i (MachEv.Guard i.arch i.abi i.prog (i.tbl W)) st runtime lowered := by
   obtain ⟨cert, chk, wiring⟩ := machBoot_wiring (W := W) run inst built table
   have real : i.arch = Arch.x86 ∨ i.arch = Arch.a64 := by rw [inst.arch]; exact .inl rfl
@@ -123,6 +125,6 @@ theorem machSimAtBoot_run {prod : Production} {raw : List (Slice Std.U8)}
   intro s0 f init fc hfc process args boot safe
   rw [inst.abi] at init boot chk ⊢
   exact machSim_narrow_live (archOk_of real) AbiWitness.abiOk_real real inst.xretNotEntry chk
-    inst.xretNe ⟨_, built⟩ traces init hfc boot safe
+    inst.xretNe ⟨_, built⟩ applyFree exportsFree traces init hfc boot safe
 
 end BeamcProofs.Top.General

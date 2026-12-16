@@ -528,18 +528,18 @@ theorem Similar.returnCallRel (sim : Similar core A s1 s2) (q : NoReferenceHandl
     | [dst] => exact .next (written dst rfl (by simp))
     | _ :: _ :: _ => exact .stuck
 
-theorem Similar.invokeRel (sim : Similar core A s1 s2) (q : NoReferenceHandlers s1)
+theorem Similar.resolvedRel (sim : Similar core A s1 s2) (q : NoReferenceHandlers s1)
     (runtime : Runtime World) (exports : Exports) (ma fa : Nat) (args : List FullVal) (mode : CallMode)
     (adv : mode ≠ .tail → ∀ r, ProgLive core ⟨s1.frame.point.modAtom, s1.frame.point.pc + 1⟩ r →
       r ∉ mode.writes → A r) :
-    Lift (StateRel core) (invokeExport runtime exports s1 ma fa args mode)
-      (invokeExport runtime exports s2 ma fa args mode) := by
+    Lift (StateRel core) (invokeResolved runtime exports s1 ma fa args mode)
+      (invokeResolved runtime exports s2 ma fa args mode) := by
   cases exported : exports ma fa args.length with
   | function pc =>
-    simp only [invokeExport, exported]
+    simp only [invokeResolved, exported]
     exact sim.enterRel q _ args mode adv
   | builtin =>
-    simp only [invokeExport, exported, State.currentModule]
+    simp only [invokeResolved, exported, State.currentModule]
     rw [← sim.point, ← sim.process]
     cases actual : runtime.callBif s1.process s1.frame.point.modAtom ma fa args with
     | mk outcome rest =>
@@ -550,8 +550,65 @@ theorem Similar.invokeRel (sim : Similar core A s1 s2) (q : NoReferenceHandlers 
         | returned value => exact (sim.withProcess next).returnCallRel q mode value adv
         | raised exc => exact (sim.withProcess next).raiseRel q exc
   | undefined =>
-    simp only [invokeExport, exported]
+    simp only [invokeResolved, exported]
     exact sim.raiseRel q _
+
+theorem Similar.localFunRel (sim : Similar core A s1 s2) (q : NoReferenceHandlers s1)
+    (funs : FunEntries) (funVal : FullVal) (modAtom id arity : Nat) (captures args : List FullVal)
+    (mode : CallMode)
+    (adv : mode ≠ .tail → ∀ r, ProgLive core ⟨s1.frame.point.modAtom, s1.frame.point.pc + 1⟩ r →
+      r ∉ mode.writes → A r) :
+    Lift (StateRel core) (enterLocalFun funs s1 funVal modAtom id arity captures args mode)
+      (enterLocalFun funs s2 funVal modAtom id arity captures args mode) := by
+  unfold FullMachine.enterLocalFun
+  by_cases count : args.length = arity
+  · simp only [count, ne_eq, not_true_eq_false, ite_false]
+    cases found : funs modAtom id with
+    | none => exact .stuck
+    | some entry =>
+      simp only
+      by_cases signature : entry.signature = ⟨arity, captures.length⟩
+      · simp only [ite_eq_left signature]
+        exact sim.enterRel q _ _ mode adv
+      · simp only [ite_eq_right signature]
+        exact .stuck
+  · simp only [count, ne_eq, not_false_eq_true, ite_true]
+    exact sim.raiseRel q _
+
+/-- An external call, `erlang:apply/2,3` unwrapping included: both sides unwrap alike. -/
+theorem Similar.invokeRel (sim : Similar core A s1 s2) (q : NoReferenceHandlers s1)
+    (runtime : Runtime World) (exports : Exports) (funs : FunEntries) (ma fa : Nat) (args : List FullVal)
+    (mode : CallMode)
+    (adv : mode ≠ .tail → ∀ r, ProgLive core ⟨s1.frame.point.modAtom, s1.frame.point.pc + 1⟩ r →
+      r ∉ mode.writes → A r) :
+    Lift (StateRel core) (invokeExport runtime exports funs s1 ma fa args mode)
+      (invokeExport runtime exports funs s2 ma fa args mode) := by
+  unfold FullMachine.invokeExport
+  split
+  · cases unwrapApply runtime ma fa args with
+    | stuck => exact .stuck
+    | call m f xs evs cost =>
+      dsimp only
+      rw [charge_eq, charge_eq, ← sim.process]
+      dsimp only
+      exact (((sim.withProcess
+        { s1.process with reds := (Spec.charge runtime.sliceReds s1.process.reds cost).2 }).resolvedRel
+        q runtime exports m f xs mode adv).prepend _).prepend _
+    | localFun funVal m id arity captures xs evs cost =>
+      dsimp only
+      rw [charge_eq, charge_eq, ← sim.process]
+      dsimp only
+      exact (((sim.withProcess
+        { s1.process with reds := (Spec.charge runtime.sliceReds s1.process.reds cost).2 }).localFunRel
+        q funs funVal m id arity captures xs mode adv).prepend _).prepend _
+    | raise exc evs cost =>
+      dsimp only
+      rw [charge_eq, charge_eq, ← sim.process]
+      dsimp only
+      exact (((sim.withProcess
+        { s1.process with reds := (Spec.charge runtime.sliceReds s1.process.reds cost).2 }).raiseRel
+        q exc).prepend _).prepend _
+  · exact sim.resolvedRel q runtime exports ma fa args mode adv
 
 theorem Similar.callLocalRel (sim : Similar core A s1 s2) (q : NoReferenceHandlers s1)
     (runtime : Runtime World) (pc : Nat) (args : List FullVal) (mode : CallMode)
@@ -566,25 +623,26 @@ theorem Similar.callLocalRel (sim : Similar core A s1 s2) (q : NoReferenceHandle
     { s1.process with reds := (Spec.charge runtime.sliceReds s1.process.reds 1).2 }) q _ args mode adv).prepend _
 
 theorem Similar.callExtRel (sim : Similar core A s1 s2) (q : NoReferenceHandlers s1)
-    (runtime : Runtime World) (exports : Exports) (ma fa : Nat) (args : List FullVal) (mode : CallMode)
+    (runtime : Runtime World) (exports : Exports) (funs : FunEntries) (ma fa : Nat) (args : List FullVal)
+    (mode : CallMode)
     (adv : mode ≠ .tail → ∀ r, ProgLive core ⟨s1.frame.point.modAtom, s1.frame.point.pc + 1⟩ r →
       r ∉ mode.writes → A r) :
-    Lift (StateRel core) (FullMachine.callExt runtime exports s1 ma fa args mode)
-      (FullMachine.callExt runtime exports s2 ma fa args mode) := by
+    Lift (StateRel core) (FullMachine.callExt runtime exports funs s1 ma fa args mode)
+      (FullMachine.callExt runtime exports funs s2 ma fa args mode) := by
   unfold FullMachine.callExt
   rw [charge_eq, charge_eq, ← sim.process]
   dsimp only
   exact ((sim.withProcess
     { s1.process with reds := (Spec.charge runtime.sliceReds s1.process.reds 1).2 }).invokeRel
-    q runtime exports ma fa args mode adv).prepend _
+    q runtime exports funs ma fa args mode adv).prepend _
 
 theorem Similar.applyRel (sim : Similar core A s1 s2) (q : NoReferenceHandlers s1)
-    (runtime : Runtime World) (exports : Exports) (modVal funVal : FullVal) (args : List FullVal)
-    (mode : CallMode)
+    (runtime : Runtime World) (exports : Exports) (funs : FunEntries) (modVal funVal : FullVal)
+    (args : List FullVal) (mode : CallMode)
     (adv : mode ≠ .tail → ∀ r, ProgLive core ⟨s1.frame.point.modAtom, s1.frame.point.pc + 1⟩ r →
       r ∉ mode.writes → A r) :
-    Lift (StateRel core) (FullMachine.apply runtime exports s1 modVal funVal args mode)
-      (FullMachine.apply runtime exports s2 modVal funVal args mode) := by
+    Lift (StateRel core) (FullMachine.apply runtime exports funs s1 modVal funVal args mode)
+      (FullMachine.apply runtime exports funs s2 modVal funVal args mode) := by
   unfold FullMachine.apply
   rw [charge_eq, charge_eq, ← sim.process]
   dsimp only
@@ -594,7 +652,7 @@ theorem Similar.applyRel (sim : Similar core A s1 s2) (q : NoReferenceHandlers s
   cases modVal <;> try exact sim'.raiseRel q _
   case atom m =>
     cases funVal <;> try exact sim'.raiseRel q _
-    case atom n => exact (sim'.invokeRel q runtime exports m n args mode adv).prepend _
+    case atom n => exact (sim'.invokeRel q runtime exports funs m n args mode adv).prepend _
 
 theorem Similar.callFunRel (sim : Similar core A s1 s2) (q : NoReferenceHandlers s1)
     (runtime : Runtime World) (exports : Exports) (funs : FunEntries) (funVal : FullVal)
@@ -617,7 +675,7 @@ theorem Similar.callFunRel (sim : Similar core A s1 s2) (q : NoReferenceHandlers
     | exported modAtom funAtom arity =>
       by_cases arityFits : args.length = arity
       · simp only [ite_eq_left arityFits]
-        exact sim'.invokeRel q runtime exports modAtom funAtom args mode adv
+        exact sim'.invokeRel q runtime exports funs modAtom funAtom args mode adv
       · simp only [ite_eq_right arityFits]
         exact sim'.raiseRel q _
     | «local» modAtom id arity =>
@@ -733,7 +791,7 @@ theorem Similar.callRel (sim : Similar core A s1 s2) (q : NoReferenceHandlers s1
     rw [← mapM_read_agree args reads]
     rcases h : args.mapM (Operand.read s1.frame.regs) with _ | vs
     · exact .stuck
-    · exact sim.callExtRel q runtime p.exports ma fa vs mode adv
+    · exact sim.callExtRel q runtime p.exports p.funs ma fa vs mode adv
   case callClosure fo args mode =>
     simp only [execTerm]
     rw [← reads fo List.mem_cons_self,
@@ -754,7 +812,7 @@ theorem Similar.callRel (sim : Similar core A s1 s2) (q : NoReferenceHandlers s1
       rcases h3 : args.mapM (Operand.read s1.frame.regs) with _ | vs
     all_goals first
       | exact .stuck
-      | exact sim.applyRel q runtime p.exports mv fv vs mode adv
+      | exact sim.applyRel q runtime p.exports p.funs mv fv vs mode adv
 
 end Calls
 

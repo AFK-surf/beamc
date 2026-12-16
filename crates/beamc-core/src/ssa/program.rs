@@ -1368,7 +1368,8 @@ fn apply_bif(lifted: &SsaProgram, mod_atom: u32, fun_atom: u32, arity: usize) ->
 }
 
 /// An instruction the narrow build refuses after lifting: a fallback `apply` (an import that did
-/// not resolve to a local export or a builtin), or a caught `send`. `refused_block` also refuses a
+/// not resolve to a local export or a builtin), a builtin call of `erlang:apply/2` or `/3` (the
+/// runtime unwraps those before the export table, `resolve_call`), or a caught `send`. `refused_block` also refuses a
 /// fallback-`apply` tail call. A direct call (`CallDirect`, `TailCallDirect`) names a function of
 /// the program itself (`FuncId`, resolved by the lifter to a local or in-program export), so it is
 /// kept, across modules too.
@@ -1383,8 +1384,15 @@ fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> 
                 true
             }
         }
-        SsaInstr::CallBif { mod_atom, fun_atom, exc, .. } => {
+        SsaInstr::CallBif {
+            mod_atom,
+            fun_atom,
+            args,
+            exc,
+            ..
+        } => {
             caught_send(lifted, *mod_atom, *fun_atom, exc.is_some())
+                || apply_bif(lifted, *mod_atom, *fun_atom, args.len())
         }
         _ => false,
     }
@@ -2066,7 +2074,8 @@ fn first_untabled_module(prog: &BeamProgram) -> usize {
 /// - the lifted program has no fallback `apply` (`CallApply` / `TailCallApply`) and no direct
 ///   tail call (`TailCallDirect`): every `call_ext_only` resolved to a builtin (`TailCallBif`);
 /// - no `send` is caught (`CallBif erlang:'!'/2` with an exception edge);
-/// - no block ends in a builtin tail call of `erlang:apply/2` or `/3` (`apply_bif`);
+/// - no builtin call of `erlang:apply/2` or `/3` (`apply_bif`), as a tail call or not: the runtime
+///   unwraps it before it reads the export table (`beamrt` `resolve_call`);
 /// - every `ConstSmall` writes a `Term` value (`emit_constant` makes it with `new_val(Term)`);
 /// - every function range passes `range_ok` (`F0-FUNCTION`), no module is named `erlang`, and no
 ///   module exports a closed-world override name;

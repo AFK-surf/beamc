@@ -35,6 +35,7 @@ theorem machSim_narrow_wk {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
     (chk : Checked W arch abi prog cert p code thunkOf unpack exportOf)
     (xretNe : prog.xret ≠ 0)
     (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e = some code)
+    (applyFree : F0ApplyFree runtime prog) (exportsFree : ExportsApplyFree runtime code)
     {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
     (boot : BootOk arch abi prog s0 fc process args)
@@ -50,7 +51,7 @@ theorem machSim_narrow_wk {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
         MachEv.Guard arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m ∧
           WKAt arch abi prog m ∧
           ChainHereF arch prog (abiTable (W := W) arch thunkOf unpack exportOf) m :=
-  f0_hopT_wk (hopOkT_of_checked archOk abiOk xretNotEntry chk xretNe linked)
+  f0_hopT_wk (hopOkT_of_checked archOk abiOk xretNotEntry chk xretNe linked) applyFree exportsFree
     (frameEnterTotal_of real chk.fits) init hfc boot safe
 
 /-- Every `MachEv` edge keeps `CtxApart`: none moves `ctx` or the stack bounds (a runtime row by
@@ -87,6 +88,7 @@ theorem narrow_stepWritesKeep {arch : Arch} {abi : Abi} {prog : Prog} {cert : Ce
     (chk : Checked W arch abi prog cert p code thunkOf unpack exportOf)
     (xretNe : prog.xret ≠ 0)
     (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e = some code)
+    (applyFree : F0ApplyFree runtime prog) (exportsFree : ExportsApplyFree runtime code)
     {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
     (boot : BootOk arch abi prog s0 fc process args)
@@ -97,7 +99,7 @@ theorem narrow_stepWritesKeep {arch : Arch} {abi : Abi} {prog : Prog} {cert : Ce
       OffSeparated abi prog u → BinsSeparated abi u → StepWritesKeep arch abi prog u := by
   intro u k tr' path os bs
   obtain ⟨hop, start, wk⟩ := machSim_narrow_wk (runtime := runtime) archOk abiOk real
-    xretNotEntry chk xretNe linked init hfc boot safe
+    xretNotEntry chk xretNe linked applyFree exportsFree init hfc boot safe
   obtain ⟨_, _, _, _, _, related, _⟩ := hop.replay path start
   have sep0 : Separated arch abi s0 := init.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
   exact (wk related).2.1.1 (ctxApart_relSeg path sep0.ctxApart) os bs
@@ -115,6 +117,7 @@ theorem narrow_storeShape {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
     (chk : Checked W arch abi prog cert p code thunkOf unpack exportOf)
     (xretNe : prog.xret ≠ 0)
     (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e = some code)
+    (applyFree : F0ApplyFree runtime prog) (exportsFree : ExportsApplyFree runtime code)
     {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
     (boot : BootOk arch abi prog s0 fc process args)
@@ -124,7 +127,7 @@ theorem narrow_storeShape {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
         runtime) s0 k tr' u → StoreShapeAt arch abi prog u := by
   intro u k tr' path
   obtain ⟨hop, start, wk⟩ := machSim_narrow_wk (runtime := runtime) archOk abiOk real
-    xretNotEntry chk xretNe linked init hfc boot safe
+    xretNotEntry chk xretNe linked applyFree exportsFree init hfc boot safe
   obtain ⟨_, _, _, _, _, related, _⟩ := hop.replay path start
   exact (wk related).2.1.2
 
@@ -141,6 +144,7 @@ theorem narrow_chainHere {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
     (chk : Checked W arch abi prog cert p code thunkOf unpack exportOf)
     (xretNe : prog.xret ≠ 0)
     (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e = some code)
+    (applyFree : F0ApplyFree runtime prog) (exportsFree : ExportsApplyFree runtime code)
     {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
     (boot : BootOk arch abi prog s0 fc process args)
@@ -151,7 +155,7 @@ theorem narrow_chainHere {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
       ChainHereF arch prog (abiTable (W := W) arch thunkOf unpack exportOf) u := by
   intro u k tr' path
   obtain ⟨hop, start, wk⟩ := machSim_narrow_wk (runtime := runtime) archOk abiOk real
-    xretNotEntry chk xretNe linked init hfc boot safe
+    xretNotEntry chk xretNe linked applyFree exportsFree init hfc boot safe
   obtain ⟨_, _, _, _, _, related, _⟩ := hop.replay path start
   exact (wk related).2.2
 

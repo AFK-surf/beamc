@@ -46,14 +46,14 @@ private theorem prepend_traces {S : Type} (result : TracedStep S) (first rest : 
     (result.prepend rest).prepend first = result.prepend (first ++ rest) := by
   cases result <;> simp [TracedStep.prepend, List.append_assoc]
 
-private theorem TailCallFault.exec_keep {p : Program} {s : State World}
+private theorem TailCallFault.exec_keep {runtime : Runtime World} {p : Program} {s : State World}
     {term : FullSsa.Term} {exc : Exception} {events : Trace}
-    (fault : TailCallFault p s term exc events) (runtime : Runtime World) (dst : Nat)
+    (fault : TailCallFault runtime p s term exc events) (dst : Nat)
     (u : State World) (same : u.frame.regs = s.frame.regs) :
     FullSsa.execTerm runtime p.tables u (callKeepingResult dst term) =
       ((u.charge runtime 1).2.raise exc).prepend ((u.charge runtime 1).1 ++ events) := by
   cases fault with
-  | missing site missing =>
+  | missing site notApply missing =>
     rename_i m f values
     have kept : ExportCallSite u.frame.regs m f values (.keep dst) (callKeepingResult dst term) events := by
       rw [same]
@@ -61,7 +61,8 @@ private theorem TailCallFault.exec_keep {p : Program} {s : State World}
       | imported args read => exact .imported args read
       | applied modOp funOp args readMod readFun read => exact .applied modOp funOp args readMod readFun read
       | closure fn args captures readFn read => exact .closure fn args captures readFn read
-    rw [kept.execute runtime p.tables, invokeExport, missing, prepend_traces]
+    rw [kept.execute runtime p.tables, invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved, missing,
+      prepend_traces]
   | badApply modOp funOp args m f values readMod readFun read invalid =>
     simp only [callKeepingResult, FullSsa.execTerm, same, readMod, readFun, read, apply, List.append_nil]
     split
@@ -83,12 +84,12 @@ private theorem TailCallFault.exec_keep {p : Program} {s : State World}
 protected call site with its original saved stack and exact events. -/
 theorem caught_indirect_fault_steps (runtime : Runtime World) (p : Program) (caller : State World)
     {dst : Nat} {term : FullSsa.Term} {exc : Exception} {events : Trace} {edge : ExceptionTarget}
-    (fault : TailCallFault p caller term exc events)
+    (fault : TailCallFault runtime p caller term exc events)
     (fetched : p.fetch caller.frame.point = some (.caughtCall (callKeepingResult dst term) edge))
     (clear : caller.frame.handlers = []) :
     Steps (step runtime p) caller ((caller.charge runtime 1).1 ++ events)
       ⟨handlerLanding caller.frame edge.handler [] exc, caller.stack, (caller.charge runtime 1).2.process⟩ := by
-  have raw := caught_call_fault fetched clear (fault.exec_keep runtime dst)
+  have raw := caught_call_fault fetched clear (fault.exec_keep dst)
   have landed : step runtime p caller = .next ((caller.charge runtime 1).1 ++ events)
       ⟨handlerLanding caller.frame edge.handler [] exc, caller.stack, (caller.charge runtime 1).2.process⟩ := by
     simpa [exceptionEdge, handlerLanding, ExceptionTarget.handler, State.atPc, State.charge,
@@ -154,12 +155,12 @@ theorem caught_indirect_deep_fault_steps (runtime : Runtime World) (p : Program)
     {dst : Nat} {call term : FullSsa.Term} {target : Point} {values : List FullVal}
     {entryEvents chainEvents faultEvents : Trace} {edge : ExceptionTarget} {exc : Exception}
     {callee : State World} {mostRecent : Continuation} {older : List Continuation}
-    (site : ProtectedIndirectEntry p caller.frame.regs dst call target values entryEvents)
+    (site : ProtectedIndirectEntry runtime p caller.frame.regs dst call target values entryEvents)
     (atCall : p.fetch caller.frame.point = some (.caughtCall call edge))
     (clear : caller.frame.handlers = [])
     (chain : HandlerFreeCallChain runtime p (enteredIndirect runtime caller target values edge dst)
       chainEvents callee (mostRecent :: older))
-    (fault : TailCallFault p callee term exc faultEvents)
+    (fault : TailCallFault runtime p callee term exc faultEvents)
     (atFault : p.fetch callee.frame.point = some (.reference (.control term))) :
     Steps (step runtime p) caller
       ((caller.charge runtime 1).1 ++ entryEvents ++ chainEvents ++ (callee.charge runtime 1).1 ++ faultEvents)
@@ -177,7 +178,7 @@ theorem caught_indirect_deep_raise_steps (runtime : Runtime World) (p : Program)
     {entryEvents chainEvents : Trace} {edge : ExceptionTarget} {exc : Exception}
     {callee : State World} {mostRecent : Continuation} {older : List Continuation}
     {reason trace : FullSsa.Operand}
-    (site : ProtectedIndirectEntry p caller.frame.regs dst call target values entryEvents)
+    (site : ProtectedIndirectEntry runtime p caller.frame.regs dst call target values entryEvents)
     (atCall : p.fetch caller.frame.point = some (.caughtCall call edge))
     (clear : caller.frame.handlers = [])
     (chain : HandlerFreeCallChain runtime p (enteredIndirect runtime caller target values edge dst)

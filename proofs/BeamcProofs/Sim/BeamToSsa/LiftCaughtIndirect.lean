@@ -77,18 +77,19 @@ theorem linked_catch_value_jump {core : ssa.SsaProgram} {external : Exports}
 
 /-- A protected indirect call resolves either an export or a local closure
 with a captured environment. The entered frame stores the original call site. -/
-inductive ProtectedIndirectEntry (p : Program) (regs : RegFile) (dst : Nat) :
+inductive ProtectedIndirectEntry {World : Type} (runtime : Runtime World) (p : Program) (regs : RegFile) (dst : Nat) :
     FullSsa.Term → Point → List FullVal → Trace → Prop where
   | exported {m f pc : Nat} {values : List FullVal} {call : FullSsa.Term} {events : Trace}
       (site : ExportCallSite regs m f values (.keep dst) call events)
-      (resolved : p.tables.exports m f values.length = .function pc) :
-      ProtectedIndirectEntry p regs dst call ⟨m, pc⟩ values events
+      (resolved : p.tables.exports m f values.length = .function pc)
+      (notApply : runtime.isApply m f values.length = false) :
+      ProtectedIndirectEntry runtime p regs dst call ⟨m, pc⟩ values events
   | localClosure {m index pc : Nat} {fn : FullSsa.Operand} {args : List FullSsa.Operand}
       {values captures : List FullVal}
       (readFn : fn.read regs = some (.fn (.local m index values.length) captures))
       (read : args.mapM (FullSsa.Operand.read regs) = some values)
       (resolved : p.tables.funs m index = some ⟨pc, ⟨values.length, captures.length⟩⟩) :
-      ProtectedIndirectEntry p regs dst (.callClosure fn args (.keep dst)) ⟨m, pc⟩ (values ++ captures)
+      ProtectedIndirectEntry runtime p regs dst (.callClosure fn args (.keep dst)) ⟨m, pc⟩ (values ++ captures)
         [.evFunCall (.local m index values.length) values]
 
 def enteredIndirect (runtime : Runtime World) (caller : State World) (target : Point)
@@ -98,19 +99,19 @@ def enteredIndirect (runtime : Runtime World) (caller : State World) (target : P
 
 theorem ProtectedIndirectEntry.step (runtime : Runtime World) (p : Program) (caller : State World)
     {dst : Nat} {call : FullSsa.Term} {target : Point} {values : List FullVal} {events : Trace}
-    {edge : ExceptionTarget} (site : ProtectedIndirectEntry p caller.frame.regs dst call target values events)
+    {edge : ExceptionTarget} (site : ProtectedIndirectEntry runtime p caller.frame.regs dst call target values events)
     (fetched : p.fetch caller.frame.point = some (.caughtCall call edge)) (clear : caller.frame.handlers = []) :
     LiftSsaExt.step runtime p caller = .next ((caller.charge runtime 1).1 ++ events)
       (enteredIndirect runtime caller target values edge dst) := by
   cases site with
-  | exported site resolved => exact caught_export_entry runtime p caller site fetched clear resolved
+  | exported site resolved notApply => exact caught_export_entry runtime p caller site fetched clear notApply resolved
   | localClosure readFn read resolved =>
     exact caught_local_closure_entry runtime p caller fetched clear readFn read resolved
 
 theorem caught_indirect_normal_run (runtime : Runtime World) (p : Program) (caller : State World)
     {dst : Nat} {call : FullSsa.Term} {target : Point} {values : List FullVal} {events : Trace}
     {edge : ExceptionTarget} {result : FullSsa.Operand} {value : FullVal}
-    (site : ProtectedIndirectEntry p caller.frame.regs dst call target values events)
+    (site : ProtectedIndirectEntry runtime p caller.frame.regs dst call target values events)
     (fetched : p.fetch caller.frame.point = some (.caughtCall call edge)) (clear : caller.frame.handlers = [])
     (atReturn : p.fetch target = some (.reference (.control (.retMany [result]))))
     (read : result.read (fun slot => values[slot]?) = some value) :
@@ -131,7 +132,7 @@ saved continuation, restoring the caller's registers and handler target. -/
 theorem caught_indirect_raise_steps (runtime : Runtime World) (p : Program) (caller : State World)
     {dst : Nat} {call : FullSsa.Term} {target : Point} {values : List FullVal} {events : Trace}
     {edge : ExceptionTarget} {cls : ExcClass} {reason trace : FullSsa.Operand} {value traceback : FullVal}
-    (site : ProtectedIndirectEntry p caller.frame.regs dst call target values events)
+    (site : ProtectedIndirectEntry runtime p caller.frame.regs dst call target values events)
     (fetched : p.fetch caller.frame.point = some (.caughtCall call edge)) (clear : caller.frame.handlers = [])
     (atRaise : p.fetch target = some (.reference (.control (.throwException cls reason trace))))
     (readReason : reason.read (fun slot => values[slot]?) = some value)
@@ -155,11 +156,12 @@ theorem caught_indirect_builtin_raise_steps (runtime : Runtime World) (p : Progr
     (site : ExportCallSite caller.frame.regs m n values (.keep dst) call events)
     (fetched : p.fetch caller.frame.point = some (.caughtCall call edge)) (clear : caller.frame.handlers = [])
     (builtin : p.tables.exports m n values.length = .builtin)
+    (notApply : runtime.isApply m n values.length = false)
     (called : runtime.callBif (caller.charge runtime 1).2.process caller.currentModule m n values =
       (.raised exc, process, bifTrace)) :
     Steps (step runtime p) caller ((caller.charge runtime 1).1 ++ events ++ bifTrace)
       ⟨handlerLanding caller.frame edge.handler [] exc, caller.stack, process⟩ := by
-  have run := caught_export_builtin runtime p caller site fetched clear builtin called
+  have run := caught_export_builtin runtime p caller site fetched clear notApply builtin called
   have landing : step runtime p caller = .next ((caller.charge runtime 1).1 ++ events ++ bifTrace)
       ⟨handlerLanding caller.frame edge.handler [] exc, caller.stack, process⟩ := by
     simpa [exceptionEdge, handlerLanding, ExceptionTarget.handler, State.atPc, TracedStep.prepend, clear] using run

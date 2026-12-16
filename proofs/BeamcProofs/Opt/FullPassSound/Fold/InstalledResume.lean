@@ -67,7 +67,7 @@ theorem InstalledActivation.resume_direct {caller returning after : State World}
     (atCall : site.block.instrs.val[site.column]? = some (.CallDirect destinations id arguments failure))
     (read : (program.blocks caller.currentModule)[caller.frame.point.pc]? = some (.control term))
     (mode : controlCallMode term = some (.keepMany (destinations.val.map (slot active.code.entry.params.val))))
-    (notBuiltin : NoBuiltinImport program term)
+    (notBuiltin : NoBuiltinImport runtime program term)
     (stack : returning.stack = directCallStack caller (.keepMany (destinations.val.map (slot active.code.entry.params.val))))
     (returns : returnValues returning values = .next trace after)
     (returned : ReturnedFacts facts id.val values) :
@@ -187,7 +187,7 @@ theorem InstalledActivation.write_builtin_result {caller : State World}
   obtain ⟨_, takes⟩ := advanced
   exact active.resume_non_direct verified fits rows edgesFit domain builtins float reached
     (.next reached takes) atPc atCall nonDirect read (call_mode_nonlocal modeAt)
-    (fun _ _ => ⟨_, takes⟩) (saved := saved) rfl
+    (fun _ _ _ => ⟨_, takes⟩) (saved := saved) rfl
     (call_continuation modeAt (inline_call_destination slotAt) _) rfl written
 
 /-- Only `Return` can successfully supply a tuple to a caller. The

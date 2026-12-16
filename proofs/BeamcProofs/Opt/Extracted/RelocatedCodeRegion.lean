@@ -114,11 +114,12 @@ def of_compaction {source reference : Program} (region : ClosedCodeRegion source
 blocking. The source successor remains eligible for the same check. -/
 theorem step_eq_and_stays {World : Type} (runtime : Runtime World)
     {source target : Program} (region : RelocatedCodeRegion source target)
+    (atoms : runtime.atomNames = source.atomTable)
     {start : State World} (started : region.Starts start) :
     step runtime target (region.layout.state start) =
         region.layout.result (step runtime source start) ∧
       ClosedCodeRegion.Stays region.closed.inside (step runtime source start) := by
-  obtain ⟨same, stays⟩ := region.closed.step_eq_and_stays runtime started
+  obtain ⟨same, stays⟩ := region.closed.step_eq_and_stays runtime atoms started
   refine ⟨?_, stays⟩
   rw [same]
   have inside := started.frame.point
@@ -138,6 +139,7 @@ theorem step_eq_and_stays {World : Type} (runtime : Runtime World)
 
 theorem run_relocated {World : Type} {runtime : Runtime World}
     {source target : Program} (region : RelocatedCodeRegion source target)
+    (atoms : runtime.atomNames = source.atomTable)
     {start : State World} (started : region.Starts start) (fuel : Nat) :
     let original := TracedStep.run (step runtime source) fuel start
     TracedStep.run (step runtime target) fuel (region.layout.state start) =
@@ -145,7 +147,7 @@ theorem run_relocated {World : Type} {runtime : Runtime World}
   induction fuel generalizing start with
   | zero => rfl
   | succ fuel ih =>
-    obtain ⟨same, stays⟩ := region.step_eq_and_stays runtime started
+    obtain ⟨same, stays⟩ := region.step_eq_and_stays runtime atoms started
     simp only [TracedStep.run, same]
     cases next : step runtime source start with
     | next trace state =>
@@ -157,10 +159,11 @@ theorem run_relocated {World : Type} {runtime : Runtime World}
 
 theorem run_done_iff {World : Type} {runtime : Runtime World}
     {source target : Program} (region : RelocatedCodeRegion source target)
+    (atoms : runtime.atomNames = source.atomTable)
     {start : State World} (started : region.Starts start) (fuel : Nat) (trace : Trace) (final : Final) :
     TracedStep.run (step runtime target) fuel (region.layout.state start) = (trace, some (.inl final)) ↔
       TracedStep.run (step runtime source) fuel start = (trace, some (.inl final)) := by
-  rw [region.run_relocated started fuel]
+  rw [region.run_relocated atoms started fuel]
   cases TracedStep.run (step runtime source) fuel start with
   | mk events result =>
     cases result with
@@ -169,14 +172,15 @@ theorem run_done_iff {World : Type} {runtime : Runtime World}
 
 theorem refines {World : Type} {runtime : Runtime World}
     {source target : Program} (region : RelocatedCodeRegion source target)
+    (atoms : runtime.atomNames = source.atomTable)
     {start : State World} (started : region.Starts start) :
     ForwardRewrite.Refines runtime source target start (region.layout.state start) := by
   refine ⟨?_, ?_⟩
   · rintro _ ⟨events, ⟨fuel, ran⟩, visible⟩
-    have same := congrArg Prod.fst (region.run_relocated (runtime := runtime) started fuel)
+    have same := congrArg Prod.fst (region.run_relocated (runtime := runtime) atoms started fuel)
     exact ⟨events, ⟨fuel, same.symm.trans ran⟩, visible⟩
   · intro fuel trace final ran
-    exact ⟨fuel, trace, (region.run_done_iff started fuel trace final).mp ran, rfl⟩
+    exact ⟨fuel, trace, (region.run_done_iff atoms started fuel trace final).mp ran, rfl⟩
 
 end RelocatedCodeRegion
 end BeamcProofs.Opt.Extracted

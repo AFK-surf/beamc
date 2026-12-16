@@ -22,6 +22,14 @@ structure LocalLookup (inside : Point → Prop) (source target : FunEntries)
   entry : ∀ entry, source modAtom index = some entry → entry.signature = ⟨arity, captures⟩ →
     inside ⟨modAtom, entry.pc⟩
 
+/-- Every lookup an `erlang:apply/2,3` call may reach after unwrapping (`unwrapApply`): its
+target is data, so every export and closure entry must agree and enter the region. -/
+structure WholeLookup (inside : Point → Prop) (source target : Exports)
+    (sourceFuns targetFuns : FunEntries) : Prop where
+  exports : ∀ modAtom funAtom arity, ExportLookup inside source target modAtom funAtom arity
+  funs : ∀ modAtom index arity captures,
+    LocalLookup inside sourceFuns targetFuns modAtom index arity captures
+
 private theorem returnCall_stays {World : Type} {inside : Point → Prop} {s : State World}
     (started : StateInside inside s) (mode : CallMode) (value : FullVal)
     (returned : ReturnAddressInside inside s.frame.point mode) :
@@ -37,15 +45,15 @@ private theorem returnCall_stays {World : Type} {inside : Point → Prop} {s : S
       | nil => exact ⟨⟨returned, started.frame.handlers⟩, started.callers, started.edges⟩
       | cons other tail => trivial
 
-private theorem invokeExport_checked {World : Type} {runtime : Runtime World}
+private theorem invokeResolved_checked {World : Type} {runtime : Runtime World}
     {inside : Point → Prop} {s : State World} (started : StateInside inside s)
     {source target : Exports} {modAtom funAtom : Nat} {args : List FullVal} {mode : CallMode}
     (lookup : ExportLookup inside source target modAtom funAtom args.length)
     (returned : ReturnAddressInside inside s.frame.point mode) :
-    invokeExport runtime source s modAtom funAtom args mode =
-      invokeExport runtime target s modAtom funAtom args mode ∧
-    Stays inside (invokeExport runtime source s modAtom funAtom args mode) := by
-  simp only [invokeExport, ← lookup.agrees]
+    invokeResolved runtime source s modAtom funAtom args mode =
+      invokeResolved runtime target s modAtom funAtom args mode ∧
+    Stays inside (invokeResolved runtime source s modAtom funAtom args mode) := by
+  simp only [invokeResolved, ← lookup.agrees]
   refine ⟨trivial, ?_⟩
   split
   · rename_i pc found
@@ -61,27 +69,91 @@ private theorem invokeExport_checked {World : Type} {runtime : Runtime World}
       exact ⟨started.frame, started.callers, started.edges⟩
   · exact started.raise _
 
+private theorem enterLocalFun_checked {World : Type} {inside : Point → Prop} {s : State World}
+    (started : StateInside inside s) {source target : FunEntries} {funVal : FullVal}
+    {modAtom index arity : Nat} {captures args : List FullVal} {mode : CallMode}
+    (lookup : LocalLookup inside source target modAtom index arity captures.length)
+    (returned : ReturnAddressInside inside s.frame.point mode) :
+    enterLocalFun source s funVal modAtom index arity captures args mode =
+      enterLocalFun target s funVal modAtom index arity captures args mode ∧
+    Stays inside (enterLocalFun source s funVal modAtom index arity captures args mode) := by
+  simp only [enterLocalFun, ← lookup.agrees]
+  refine ⟨trivial, ?_⟩
+  split
+  · exact started.raise _
+  · split
+    · rename_i entry found
+      split
+      · rename_i signature
+        exact started.enterCall (lookup.entry entry found signature) _ mode returned
+      · trivial
+    · trivial
+
+private theorem invokeExport_checked {World : Type} {runtime : Runtime World}
+    {inside : Point → Prop} {s : State World} (started : StateInside inside s)
+    {source target : Exports} {sourceFuns targetFuns : FunEntries}
+    {modAtom funAtom : Nat} {args : List FullVal} {mode : CallMode}
+    (lookup : ExportLookup inside source target modAtom funAtom args.length)
+    (whole : runtime.isApply modAtom funAtom args.length = true →
+      WholeLookup inside source target sourceFuns targetFuns)
+    (returned : ReturnAddressInside inside s.frame.point mode) :
+    invokeExport runtime source sourceFuns s modAtom funAtom args mode =
+      invokeExport runtime target targetFuns s modAtom funAtom args mode ∧
+    Stays inside (invokeExport runtime source sourceFuns s modAtom funAtom args mode) := by
+  by_cases applies : runtime.isApply modAtom funAtom args.length = true
+  · have all := whole applies
+    simp only [invokeExport, applies, ↓reduceIte]
+    cases unwrapApply runtime modAtom funAtom args with
+    | stuck => exact ⟨rfl, trivial⟩
+    | call m f xs evs cost =>
+      have charged : StateInside inside (s.charge runtime cost).2 :=
+        ⟨started.frame, started.callers, started.edges⟩
+      obtain ⟨agrees, stays⟩ := invokeResolved_checked (runtime := runtime) (args := xs) charged
+        (all.exports m f xs.length) returned
+      exact ⟨congrArg (fun r => TracedStep.prepend (s.charge runtime cost).1 (TracedStep.prepend evs r))
+        agrees, (stays.prepend _).prepend _⟩
+    | localFun funVal m index arity captures xs evs cost =>
+      have charged : StateInside inside (s.charge runtime cost).2 :=
+        ⟨started.frame, started.callers, started.edges⟩
+      obtain ⟨agrees, stays⟩ := enterLocalFun_checked (funVal := funVal) (args := xs) charged
+        (all.funs m index arity captures.length) returned
+      exact ⟨congrArg (fun r => TracedStep.prepend (s.charge runtime cost).1 (TracedStep.prepend evs r))
+        agrees, (stays.prepend _).prepend _⟩
+    | raise exc evs cost =>
+      have charged : StateInside inside (s.charge runtime cost).2 :=
+        ⟨started.frame, started.callers, started.edges⟩
+      exact ⟨rfl, ((charged.raise exc).prepend _).prepend _⟩
+  · have notApply : runtime.isApply modAtom funAtom args.length = false := by simpa using applies
+    rw [invokeExport_of_not_apply _ _ _ _ _ notApply, invokeExport_of_not_apply _ _ _ _ _ notApply]
+    exact invokeResolved_checked started lookup returned
+
 theorem StateInside.callExt {World : Type} {runtime : Runtime World}
     {inside : Point → Prop} {s : State World} (started : StateInside inside s)
     {source target : Exports} {modAtom funAtom : Nat} {args : List FullVal} {mode : CallMode}
+    {sourceFuns targetFuns : FunEntries}
     (lookup : ExportLookup inside source target modAtom funAtom args.length)
+    (whole : runtime.isApply modAtom funAtom args.length = true →
+      WholeLookup inside source target sourceFuns targetFuns)
     (returned : ReturnAddressInside inside s.frame.point mode) :
-    FullMachine.callExt runtime source s modAtom funAtom args mode =
-      FullMachine.callExt runtime target s modAtom funAtom args mode ∧
-    Stays inside (FullMachine.callExt runtime source s modAtom funAtom args mode) := by
+    FullMachine.callExt runtime source sourceFuns s modAtom funAtom args mode =
+      FullMachine.callExt runtime target targetFuns s modAtom funAtom args mode ∧
+    Stays inside (FullMachine.callExt runtime source sourceFuns s modAtom funAtom args mode) := by
   have charged : StateInside inside (s.charge runtime 1).2 := ⟨started.frame, started.callers, started.edges⟩
-  obtain ⟨agrees, stays⟩ := invokeExport_checked (runtime := runtime) charged lookup returned
+  obtain ⟨agrees, stays⟩ := invokeExport_checked (runtime := runtime) charged lookup whole returned
   exact ⟨congrArg (TracedStep.prepend (s.charge runtime 1).1) agrees, stays.prepend _⟩
 
 theorem StateInside.apply {World : Type} {runtime : Runtime World}
     {inside : Point → Prop} {s : State World} (started : StateInside inside s)
     {source target : Exports} {modVal funVal : FullVal} {args : List FullVal} {mode : CallMode}
+    {sourceFuns targetFuns : FunEntries}
     (lookup : ∀ m n, modVal = .atom m → funVal = .atom n →
       ExportLookup inside source target m n args.length)
+    (whole : ∀ m n, modVal = .atom m → funVal = .atom n → runtime.isApply m n args.length = true →
+      WholeLookup inside source target sourceFuns targetFuns)
     (returned : ReturnAddressInside inside s.frame.point mode) :
-    FullMachine.apply runtime source s modVal funVal args mode =
-      FullMachine.apply runtime target s modVal funVal args mode ∧
-    Stays inside (FullMachine.apply runtime source s modVal funVal args mode) := by
+    FullMachine.apply runtime source sourceFuns s modVal funVal args mode =
+      FullMachine.apply runtime target targetFuns s modVal funVal args mode ∧
+    Stays inside (FullMachine.apply runtime source sourceFuns s modVal funVal args mode) := by
   have charged : StateInside inside (s.charge runtime 1).2 := ⟨started.frame, started.callers, started.edges⟩
   have bad := (charged.raise badarg).prepend (s.charge runtime 1).1
   cases modVal <;> try exact ⟨rfl, bad⟩
@@ -89,7 +161,7 @@ theorem StateInside.apply {World : Type} {runtime : Runtime World}
     cases funVal <;> try exact ⟨rfl, bad⟩
     case atom n =>
       obtain ⟨agrees, stays⟩ := invokeExport_checked (runtime := runtime) charged
-        (lookup m n rfl rfl) returned
+        (lookup m n rfl rfl) (whole m n rfl rfl) returned
       exact ⟨congrArg (fun result => (result.prepend [.evApply m n args]).prepend (s.charge runtime 1).1) agrees,
         (stays.prepend _).prepend _⟩
 
@@ -101,6 +173,8 @@ theorem StateInside.callFun {World : Type} {runtime : Runtime World}
       LocalLookup inside sourceFuns targetFuns m index args.length captures.length)
     (exportedEntry : ∀ m n captures, funVal = .fn (.exported m n args.length) captures →
       ExportLookup inside source target m n args.length)
+    (exportedWhole : ∀ m n captures, funVal = .fn (.exported m n args.length) captures →
+      runtime.isApply m n args.length = true → WholeLookup inside source target sourceFuns targetFuns)
     (returned : ReturnAddressInside inside s.frame.point mode) :
     FullMachine.callFun runtime source sourceFuns s funVal args mode =
       FullMachine.callFun runtime target targetFuns s funVal args mode ∧
@@ -129,7 +203,7 @@ theorem StateInside.callFun {World : Type} {runtime : Runtime World}
       by_cases arityMatches : args.length = arity
       · subst arity
         obtain ⟨agrees, stays⟩ := invokeExport_checked (runtime := runtime) charged
-          (exportedEntry m n captures rfl) returned
+          (exportedEntry m n captures rfl) (exportedWhole m n captures rfl) returned
         simp only [FullMachine.callFun, ite_true]
         exact ⟨congrArg (fun result =>
           (result.prepend [.evFunCall (.exported m n args.length) args]).prepend (s.charge runtime 1).1) agrees,

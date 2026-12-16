@@ -243,8 +243,8 @@ theorem import_call_steps (runtime : Runtime World)
       some (.control (.callImport m n operands targetMode)))
     (beamRead : sources.mapM (FullBeam.Src.read source.frame.regs) = some values)
     (ssaRead : operands.mapM (FullSsa.Operand.read target.frame.regs) = some values) :
-    FullBeam.step runtime beam source = callExt runtime beam.exports source m n values sourceMode ∧
-    FullSsa.step runtime ssap target = callExt runtime ssap.exports target m n values targetMode := by
+    FullBeam.step runtime beam source = callExt runtime beam.exports beam.funs source m n values sourceMode ∧
+    FullSsa.step runtime ssap target = callExt runtime ssap.exports ssap.funs target m n values targetMode := by
   simp [FullBeam.step, FullBeam.exec, beamCode, beamRead,
     FullSsa.step, FullSsa.exec, FullSsa.execTerm, ssaCode, ssaRead]
 
@@ -261,6 +261,7 @@ theorem import_function_steps (runtime : Runtime World)
       some (.control (.callImport m n operands targetMode)))
     (beamRead : sources.mapM (FullBeam.Src.read source.frame.regs) = some values)
     (ssaRead : operands.mapM (FullSsa.Operand.read target.frame.regs) = some values)
+    (notApply : runtime.isApply m n values.length = false)
     (beamExport : beam.exports m n values.length = .function sourcePc)
     (ssaExport : ssap.exports m n values.length = .function targetPc)
     (budget : source.process.reds = target.process.reds) :
@@ -274,7 +275,8 @@ theorem import_function_steps (runtime : Runtime World)
     import_call_steps runtime beam ssap source target m n sources operands values
       sourceMode targetMode beamCode ssaCode beamRead ssaRead
   rw [stepsSource, stepsTarget]
-  simp only [callExt, State.charge, budget, invokeExport, beamExport, ssaExport,
+  simp only [callExt, State.charge, budget, invokeExport_of_not_apply _ _ _ _ _ notApply,
+    invokeResolved, beamExport, ssaExport,
     enterCall, TracedStep.prepend, List.append_nil]
   exact ⟨_, _, _, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl⟩, rfl⟩
 
@@ -290,7 +292,7 @@ theorem apply_step (runtime : Runtime World) (p : FullSsa.Program) (state : Stat
     (argsRead : operands.mapM (FullSsa.Operand.read state.frame.regs) = some values) :
     FullSsa.step runtime p state =
       let (trace, charged) := state.charge runtime 1
-      ((invokeExport runtime p.exports charged m n values callMode).prepend
+      ((invokeExport runtime p.exports p.funs charged m n values callMode).prepend
         [.evApply m n values]).prepend trace := by
   simp [FullSsa.step, FullSsa.exec, FullSsa.execTerm, code, modRead, funRead, argsRead,
     FullMachine.apply]
