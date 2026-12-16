@@ -732,6 +732,7 @@ theorem arm_block_spec {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   bindv h as sb with hsb
   obtain ⟨lt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb
   refine ⟨_, List.getElem?_eq_getElem lt, ?_⟩
+  dsimp only at h
   bindv h as ⟨ar1, ps1, w1, res⟩ with hl
   set n := alloc.vec.Vec.len (f.blocks.val[b.val]'lt).instrs with hn
   have nv : n.val = (f.blocks.val[b.val]'lt).instrs.val.length := by simp [hn, alloc.vec.Vec.len]
@@ -757,8 +758,9 @@ theorem arm_block_spec {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       exact .inl ⟨by rw [hk, nv], h⟩
     · simp only at hres
       subst hres
-      exact .inr ⟨kk, hkk, by have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e;
-        obtain ⟨rfl, rfl, rfl, rfl⟩ := e; exact hrow⟩
+      have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := e
+      exact .inr ⟨kk, hkk, hrow⟩
   · rintro ⟨xa, xp, xw, xk, xr⟩ x' y hb hR
     dsimp only at hb
     unfold BeamcCore.CertCheck.certcheck_mach.path_check.arm_block_loop.body at hb
