@@ -2032,4 +2032,146 @@ theorem cut_decided_shape {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_chec
       · rw [← ControlFlow.done.inj (Result.ok_injective hb)]
     · rw [← ControlFlow.done.inj (Result.ok_injective hb)]
 
+
+/-! ## `src_fork`, decomposed -/
+
+theorem vec_eq_true {a b : alloc.vec.Vec U32}
+    (h : alloc.vec.partial_eq.PartialEqVec.eq core.cmp.PartialEqU32 a b = ok true) : a.val = b.val := by
+  unfold alloc.vec.partial_eq.PartialEqVec.eq at h
+  split at h
+  · rename_i hl
+    have hl' : a.val.length = b.val.length := hl
+    clear hl
+    revert h hl'
+    generalize a.val = l1
+    generalize b.val = l2
+    induction l1 generalizing l2 with
+    | nil => intro _ hl; cases l2 with
+      | nil => rfl
+      | cons _ _ => simp at hl
+    | cons x t ih =>
+      intro h hl
+      cases l2 with
+      | nil => simp at hl
+      | cons y u =>
+        simp [List.allM, core.cmp.PartialEqU32] at h
+        obtain ⟨h1, h2⟩ := h
+        rw [h1, ih u h2 (by simpa using hl)]
+  · simp at h
+
+/-- **`src_fork` accepted** (`Edge merge x`), in its pieces. -/
+theorem src_fork_spec {ar arM : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
+    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps pR : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b : Usize} {w wM : U64}
+    {t : ssa.BlockId} {x : alloc.vec.Vec U32}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.src_fork ar f px ps b w = ok (BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Edge t x, arM, pR, wM)) :
+    ∃ blk uses ops ar1 cond edges ps1 merge v e0 ar2 ps2 w1 a0 ps3 v4 e1 ps4 w2 a1 pre_len,
+      f.blocks.val[b.val]? = some blk ∧
+      BeamcCore.CertCheck.ssa.verify.term_uses blk.term (alloc.vec.Vec.new ssa.ValId) = ok uses ∧
+      BeamcCore.CertCheck.certcheck_mach.path_check.syms ar f ps uses.deref = ok (ops, ar1) ∧ ar1.overflow = false ∧
+      BeamcCore.CertCheck.certcheck_mach.path_check.has_none ops.deref = ok false ∧
+      BeamcCore.CertCheck.certcheck_mach.path_check.next_dec ps px = ok (some (BeamcCore.CertCheck.certfmt.Decision.Fork merge), ps1) ∧
+      BeamcCore.CertCheck.ssa_sym.ssa.term_sym blk.term ops.deref =
+        ok (BeamcCore.CertCheck.ssa_sym.ssa.TermSym.Goto cond edges) ∧
+      cond ≠ BeamcCore.CertCheck.ssa_sym.sym.NONE ∧ t = merge ∧
+      alloc.vec.Vec.push ps1.decided (cond, true) = ok v ∧ edges.val[0]? = some e0 ∧
+      BeamcCore.CertCheck.certcheck_mach.path_check.fork_arm ar1 f px { ps1 with decided := v } e0.1 e0.2 merge pre_len ps1.env.deref w =
+        ok (a0, ar2, ps2, w1) ∧
+      BeamcCore.CertCheck.certcheck_mach.path_check.cut_decided { ps2 with env := ps1.env } (alloc.vec.Vec.len ps1.decided) = ok ps3 ∧
+      alloc.vec.Vec.push ps3.decided (cond, false) = ok v4 ∧ edges.val[1]? = some e1 ∧
+      BeamcCore.CertCheck.certcheck_mach.path_check.fork_arm ar2 f px { ps3 with decided := v4 } e1.1 e1.2 merge pre_len ps1.env.deref w1 =
+        ok (a1, arM, ps4, w2) ∧
+      BeamcCore.CertCheck.certcheck_mach.path_check.cut_decided { ps4 with env := ps1.env } (alloc.vec.Vec.len ps1.decided) = ok pR ∧
+      arM.overflow = false ∧
+      ((a0 = .Merge x ∧ (a1 = .Closed ∨ ∃ y, a1 = .Merge y ∧
+          alloc.vec.partial_eq.PartialEqVec.eq core.cmp.PartialEqU32 x y = ok true)) ∨
+       (a0 = .Closed ∧ a1 = .Merge x)) := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_fork at h
+  bindv h as sb with hsb
+  obtain ⟨lt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb
+  have hb : f.blocks.val[b.val]? = some (f.blocks.val[b.val]'lt) := List.getElem?_eq_getElem lt
+  generalize f.blocks.val[b.val]'lt = blk at hb h
+  bindv h as uses with hu
+  dsimp only at h
+  bindv h as ⟨ops, ar1⟩ with hs
+  bad_if ar1.overflow as ov1 in h
+  bindv h as bn with hn
+  bad_if bn as hbn in h
+  rw [hbn] at hn
+  bindv h as ⟨o, ps1⟩ with hnd
+  rcases o with _ | d
+  · exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
+  cases d with
+  | Fork merge =>
+    dsimp only at h
+    bindv h as ts with hts
+    cases ts with
+    | Goto cond edges =>
+      dsimp only at h
+      by_cases hc : cond = BeamcCore.CertCheck.ssa_sym.sym.NONE
+      · exact absurd (iteP_t hc h) (fun e => by have e' := Result.ok_injective e; simp at e')
+      replace h := iteP_f hc h
+      bad_if (alloc.vec.Vec.len edges != 2#usize) as hl in h
+      bindv h as pre_env with hpe
+      rw [clone_u32] at hpe
+      cases Result.ok_injective hpe
+      bindv h as pre_len with hpl
+      bindv h as v with hv
+      bindv h as ⟨bi, v1⟩ with hx0
+      bindv h as v2 with hv2
+      rw [clone_u32] at hv2
+      cases Result.ok_injective hv2
+      bindv h as ⟨a0, ar2, ps2, w1⟩ with harm0
+      bindv h as v3 with hv3
+      rw [clone_u32] at hv3
+      cases Result.ok_injective hv3
+      bindv h as ps3 with hcut0
+      bindv h as v4 with hv4
+      bindv h as ⟨bi1, v5⟩ with hx1
+      bindv h as v6 with hv6
+      rw [clone_u32] at hv6
+      cases Result.ok_injective hv6
+      bindv h as ⟨a1, ar3, ps4, w2⟩ with harm1
+      bindv h as ps5 with hcut1
+      bad_if ar3.overflow as ov3 in h
+      bindv h as ⟨w3, same⟩ with hsame
+      cases hsm : same
+      · exact absurd (iteB_f hsm h) (fun e => by have e' := Result.ok_injective e; simp at e')
+      replace h := iteB_t hsm h
+      obtain ⟨lt0, ex0⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hx0
+      obtain ⟨lt1, ex1⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hx1
+      have he0 : edges.val[0]? = some (bi, v1) := by rw [ex0]; exact List.getElem?_eq_getElem lt0
+      have he1 : edges.val[1]? = some (bi1, v5) := by rw [ex1]; exact List.getElem?_eq_getElem lt1
+      cases a0 with
+      | Merge x0 =>
+        cases a1 with
+        | Merge y0 =>
+          dsimp only at h
+          bindv h as b2 with hb2
+          cases hb2v : b2
+          · exact absurd (iteB_f hb2v h) (fun e => by have e' := Result.ok_injective e; simp at e')
+          replace h := iteB_t hb2v h
+          rw [hb2v] at hb2
+          have e := Result.ok_injective h
+          simp only [Prod.mk.injEq, BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Edge.injEq] at e
+          obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl⟩ := e
+          exact ⟨blk, uses, ops, ar1, cond, edges, ps1, merge, v, (bi, v1), ar2, ps2, w1, _, ps3, v4, (bi1, v5), ps4, w2, _, pre_len, hb, hu, hs, ov1, hn, hnd, hts, hc, rfl, hv, he0, harm0, hcut0, hv4, he1, harm1, hcut1, ov3, .inl ⟨rfl, .inr ⟨y0, rfl, hb2⟩⟩⟩
+        | Closed =>
+          have e := Result.ok_injective h
+          simp only [Prod.mk.injEq, BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Edge.injEq] at e
+          obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl⟩ := e
+          exact ⟨blk, uses, ops, ar1, cond, edges, ps1, merge, v, (bi, v1), ar2, ps2, w1, _, ps3, v4, (bi1, v5), ps4, w2, _, pre_len, hb, hu, hs, ov1, hn, hnd, hts, hc, rfl, hv, he0, harm0, hcut0, hv4, he1, harm1, hcut1, ov3, .inl ⟨rfl, .inl rfl⟩⟩
+        | Bad c => exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
+      | Closed =>
+        cases a1 with
+        | Merge y0 =>
+          have e := Result.ok_injective h
+          simp only [Prod.mk.injEq, BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Edge.injEq] at e
+          obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl⟩ := e
+          exact ⟨blk, uses, ops, ar1, cond, edges, ps1, merge, v, (bi, v1), ar2, ps2, w1, _, ps3, v4, (bi1, v5), ps4, w2, _, pre_len, hb, hu, hs, ov1, hn, hnd, hts, hc, rfl, hv, he0, harm0, hcut0, hv4, he1, harm1, hcut1, ov3, .inr ⟨rfl, rfl⟩⟩
+        | Closed => exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
+        | Bad c => exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
+      | Bad c => exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
+    | _ => exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
+  | _ => exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
+
 end BeamcProofs.SsaSym.Ext
