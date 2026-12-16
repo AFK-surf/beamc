@@ -119,6 +119,43 @@ def SrcSync (X : CutCtx World) (pi : Std.Usize) (b0 : Nat) (arS0 : BeamcCore.Opt
           (ContStep (blkBody X.f X.cert.paths.val[pi.val] bu fr (alloc.vec.Vec.len sb.instrs)))
           (arB, psB, wB, 0#usize, none) (arS, psS, wS, kk, none) ∧ kk.val = k)
 
+/-- **The src side of `Inv`** for path `pi`'s run from `(ar0, w0)` whose tgt walk recorded the barrier
+pairs of `psT`, the tgt valuation `Ew`: the src walk is at the row boundary after those pairs, its
+environment denotes `σs`'s registers, and the value nodes' tgt meanings are their src denotations
+(`ValLink` over the src arena, which extends every tgt arena of the run). -/
+abbrev SrcPart (X : CutCtx World) (c : Nat) (σs : State World) (pi ci : Std.Usize)
+    (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64) (psT : certcheck_mach.path_check.P)
+    (Ew : WEnv) : Prop :=
+  ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 →
+    ∃ b k arS psS, ∃ (Es : Env),
+      SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS ∧
+      psS.next_pair.val = psT.bars.val.length ∧
+      σs.currentModule = X.m ∧ σs.frame.point.pc = blockPc X.f X.base b + k ∧
+      BeamcProofs.SsaSym.Ext.EnvDenote (absArena arS) Es X.f X.entry psS σs.frame.regs (b, k) ∧
+      EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ Es.names = X.names.names ∧
+      ValLink arS arS Ew Es ∧
+      BeamcProofs.Opt.Extracted.Sroa.PReach X.f (b, k) ∧
+      BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs
+
+/-- **`Inv`'s conclusion at one walk state** `y` (record `psT`, literals `lits`) of path `pi`. -/
+abbrev InvBody (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin) (c : Nat)
+    (σs : State World) (σt : BeamcProofs.Sim.MachEv.State World) (pi ci : Std.Usize)
+    (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64)
+    (y : BeamcProofs.RouteB.Checker.Walk.WState) (psT : certcheck_mach.path_check.P)
+    (lits : certcheck_word.Lits) : Prop :=
+  ∃ (Zn : BeamcProofs.CertCheck.Region.Zones) (Ew : WEnv) (ρ : Nat → BitVec 64)
+    (φ : Nat → FlagState),
+    CohAtE Zn (Reads.ofState σt.m) lits (y.1, y.2.1) Ew ρ φ ∧
+    Ew.csr = (fun r => some (entryCsr r)) ∧ Ew.spEntry = pin.sp ∧ Ew.ctx = pin.ctx ∧
+    Ew.view.Le (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) ∧
+    SrcPart X c σs pi ci ar0 w0 psT Ew
+
+/-- The antecedents of `Inv` for path `pi` at index `i`. -/
+abbrev InvPath (X : CutCtx World) (c : Nat) (π : Nat → Nat) (i : Nat) (pi ci : Std.Usize)
+    (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64) (tr : List (Nat × Nat)) : Prop :=
+  ci.val = c ∧ Accepted X pi ci ar0 w0 ∧ PathTrace X pi ci tr ∧ i < tr.length ∧
+    ∀ j < i, choiceAt tr j = π j
+
 /-- **The cut walk invariant.** -/
 def Inv (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin) (c : Nat) (π : Nat → Nat) (i : Nat)
     (σs : State World) (σt : BeamcProofs.Sim.MachEv.State World) : Prop :=
@@ -126,20 +163,6 @@ def Inv (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin) (c : 
     i < tr.length → (∀ j < i, choiceAt tr j = π j) →
     ∀ y psT lits, TgtAt X pi ci ar0 w0 i y psT lits →
       BeamcProofs.CertCheck.Walk.Facts y.1 → y.2.2.2.2 = true →
-      (∃ (Zn : BeamcProofs.CertCheck.Region.Zones) (Ew : WEnv) (ρ : Nat → BitVec 64)
-        (φ : Nat → FlagState),
-        CohAtE Zn (Reads.ofState σt.m) lits (y.1, y.2.1) Ew ρ φ ∧
-        Ew.csr = (fun r => some (entryCsr r)) ∧ Ew.spEntry = pin.sp ∧ Ew.ctx = pin.ctx ∧
-        Ew.view.Le (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) ∧
-        ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 →
-          ∃ b k arS psS, ∃ (Es : Env),
-            SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS ∧
-            psS.next_pair.val = psT.bars.val.length ∧
-            σs.currentModule = X.m ∧ σs.frame.point.pc = blockPc X.f X.base b + k ∧
-            BeamcProofs.SsaSym.Ext.EnvDenote (absArena arS) Es X.f X.entry psS σs.frame.regs (b, k) ∧
-            EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ Es.names = X.names.names ∧
-            ValLink y.1 arS Ew Es ∧
-            BeamcProofs.Opt.Extracted.Sroa.PReach X.f (b, k) ∧
-            BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs)
+      InvBody X entryCsr pin c σs σt pi ci ar0 w0 y psT lits
 
 end BeamcProofs.CertCheck.CutWalk
