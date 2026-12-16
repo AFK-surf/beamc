@@ -7404,6 +7404,91 @@ mod path_check {
             assert!(!wr(&mut ar, &tl, W_TERM_ADD, c_tmul, false, NONE, true));
         }
 
+        /// `W_HDR_ARITY` on its own: `TestArity(w, n)` from the exact header word (or the header
+        /// `>> 6` against `n`) read in the literal's epoch, `n` in `0..2^30`; `is_tuple(w)` true
+        /// from a boxed premise and a tuple header; `IsTaggedTuple(w, arity, atom)` true from a
+        /// boxed premise, a header premise and field 0, false from "not boxed", "(boxed) another
+        /// header" or "(boxed, that header) another field 0".
+        #[test]
+        fn hdr_arity_rule_cases() {
+            use crate::abi::{encode_atom, make_header, HDR_TUPLE, TAG_PRIMARY_BOXED, TAG_PRIMARY_MASK};
+            let mut ar = Arena::new();
+            let w = ar.val(1);
+            let eqc = cond_code(Cond::Eq);
+            let km2 = ar.imm((-2i64) as u64);
+            let ha = ar.add(w, km2, false);
+            let hw = ar.intern_ck(Node::Load(ha, 0));
+            let hw_old = ar.intern_ck(Node::Load(ha, 1));
+            let k6 = ar.imm(6);
+            let fa = ar.add(w, k6, false);
+            let fw = ar.intern_ck(Node::Load(fa, 0));
+            let k3 = ar.imm(TAG_PRIMARY_MASK);
+            let tag = ar.alu(AluOp::And, w, k3);
+            let boxed = ar.imm(TAG_PRIMARY_BOXED);
+            let tag_lit = ar.intern_ck(Node::SetCC(eqc, tag, boxed));
+            let lit = |ar: &mut Arena, x: u32, k: u64| {
+                let kn = ar.imm(k);
+                ar.intern_ck(Node::SetCC(eqc, x, kn))
+            };
+            let int = |ar: &mut Arena, n: i64| ar.intern_ck(Node::Int(n));
+            let none = Lits::new();
+            let mut bx = Lits::new();
+            bx.push(tag_lit, true);
+            // TestArity.
+            let two = int(&mut ar, 2);
+            let h2 = make_header(HDR_TUPLE, 2);
+            let l2 = lit(&mut ar, hw, h2);
+            let l3 = lit(&mut ar, hw, make_header(HDR_TUPLE, 3));
+            let l2_old = lit(&mut ar, hw_old, h2);
+            let sh = ar.intern_ck(Node::Shift(shift_code(crate::mach::ShiftOp::Shr), hw, 6));
+            let ls = lit(&mut ar, sh, 2);
+            let ta = OP_TEST_ARITY;
+            assert!(hdr_arity_rule(&mut ar, &none, ta, w, two, true, l2, true, 0));
+            assert!(hdr_arity_rule(&mut ar, &none, ta, w, two, false, l2, false, 0));
+            assert!(!hdr_arity_rule(&mut ar, &none, ta, w, two, false, l2, true, 0));
+            assert!(!hdr_arity_rule(&mut ar, &none, ta, w, two, true, l3, true, 0));
+            assert!(!hdr_arity_rule(&mut ar, &none, ta, w, two, true, l2_old, true, 0));
+            assert!(hdr_arity_rule(&mut ar, &none, ta, w, two, true, ls, true, 0));
+            let zero = int(&mut ar, 0);
+            let l0 = lit(&mut ar, hw, make_header(HDR_TUPLE, 0));
+            assert!(hdr_arity_rule(&mut ar, &none, ta, w, zero, true, l0, true, 0));
+            let top = int(&mut ar, 0x3FFF_FFFF);
+            let ltop = lit(&mut ar, hw, make_header(HDR_TUPLE, 0x3FFF_FFFF));
+            assert!(hdr_arity_rule(&mut ar, &none, ta, w, top, true, ltop, true, 0));
+            let over = int(&mut ar, 0x4000_0000);
+            assert!(!hdr_arity_rule(&mut ar, &none, ta, w, over, true, l0, true, 0));
+            let neg = int(&mut ar, -1);
+            assert!(!hdr_arity_rule(&mut ar, &none, ta, w, neg, true, l0, true, 0));
+            // is_tuple: holds only, boxed premise, a tuple header.
+            let it = OP_TYPE_TEST + 12;
+            assert!(hdr_arity_rule(&mut ar, &bx, it, w, NONE, true, l2, true, 0));
+            assert!(!hdr_arity_rule(&mut ar, &none, it, w, NONE, true, l2, true, 0));
+            assert!(!hdr_arity_rule(&mut ar, &bx, it, w, NONE, false, l2, false, 0));
+            let lodd = lit(&mut ar, hw, h2 | 0x14);
+            assert!(!hdr_arity_rule(&mut ar, &bx, it, w, NONE, true, lodd, true, 0));
+            // IsTaggedTuple(w, 2, atom 7).
+            let tt = OP_IS_TAGGED_TUPLE;
+            let p = int(&mut ar, (2i64 << 32) | 7);
+            let la = lit(&mut ar, fw, encode_atom(7));
+            let mut bxh = Lits::new();
+            bxh.push(tag_lit, true);
+            bxh.push(l2, true);
+            assert!(hdr_arity_rule(&mut ar, &bxh, tt, w, p, true, la, true, 0));
+            assert!(!hdr_arity_rule(&mut ar, &bx, tt, w, p, true, la, true, 0));
+            assert!(!hdr_arity_rule(&mut ar, &bxh, tt, w, p, true, la, false, 0));
+            assert!(hdr_arity_rule(&mut ar, &none, tt, w, p, false, tag_lit, false, 0));
+            assert!(!hdr_arity_rule(&mut ar, &none, tt, w, p, false, tag_lit, true, 0));
+            assert!(hdr_arity_rule(&mut ar, &bx, tt, w, p, false, l2, false, 0));
+            assert!(!hdr_arity_rule(&mut ar, &none, tt, w, p, false, l2, false, 0));
+            assert!(hdr_arity_rule(&mut ar, &bxh, tt, w, p, false, la, false, 0));
+            assert!(!hdr_arity_rule(&mut ar, &bx, tt, w, p, false, la, false, 0));
+            let p0 = int(&mut ar, 7);
+            assert!(!hdr_arity_rule(&mut ar, &bxh, tt, w, p0, true, la, true, 0));
+            let pbig = int(&mut ar, (2i64 << 32) | 0x100_0000);
+            let labig = lit(&mut ar, fw, encode_atom(0x100_0000 & 0xFF_FFFF));
+            assert!(!hdr_arity_rule(&mut ar, &bxh, tt, w, pbig, true, labig, true, 0));
+        }
+
         /// A fixnum fact is a `SmallInt` range inside the 60-bit small range `[-2^59, 2^59)`.
         #[test]
         fn fixnum_fact_is_a_small_range_inside_60_bits() {
