@@ -44,7 +44,7 @@ theorem lowered_make_fun_parts {ctx : Frontend.Context} {pc : Nat} {ins : beamc_
           | none => simp [hf, len, hs, hr] at ref
           | some d =>
             simp [hf, len, hs, hr] at ref
-            exact ⟨index, dst, captured, f, srcs, d, hargs, hf, len, hs, hr, ref.symm⟩
+            exact ⟨index, dst, captured, f, srcs, d, by first | exact hargs | rfl, hf, len, hs, hr, ref.symm⟩
       · simp [hf, len] at ref
   · simp at ref
 
