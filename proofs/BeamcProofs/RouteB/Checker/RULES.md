@@ -271,7 +271,19 @@ proved from `Sim.F0.step_call'` (`barrier_rowSat`; for `abiTable` the row's `sem
 |---|---|---|---|---|
 | `BAR-ROW` | the machine step at the barrier's `CallFunc` (`calleeAt = .thunk .bifDirect`) | `RowSat` + `sem = .bifDirect` | **proved** (`barrier_rowSat`); V2 adds the `one_op_callBifDirect` wrapper in #1771 | closed by this file |
 | `BARRIER-ARGS-AT-EPOCH` | `words`: the valuation's word of argument node `i` is the machine's argument register `2 + i` | `args` | RC (#1680) | (existing row) |
-| `U1-ARGS-PRESENT` | `present` / `term`: every src operand register of the `CallBif` holds a value, of the `Term` lane | `args` | LV (from `SafeFrom` at the row and the call's operand typing) | 12-16 21:00 |
+| `U1-ARGS-PRESENT` | `present` / `term`: every src operand register of the `CallBif` holds a value, of the `Term` lane | `args` | `present`: **moves to P2** — `u1raised` takes the read `mapM … = some vs` as input, `src_taken_exc_sound` derives it from `safe` + `safeFrom_now` (`FullSsaSpec.execPrim` is `.stuck` on a `none` read, `FullSsaSpec.lean:362-363`). `term`: Rust `opt::wf` requires Term operands (`wf.rs:465-467`), but no Lean lemma turns that into a Term-lane value yet, and `ReprOf .Term` still admits a raw `.bool` (`SsaSym/Typed.lean:60-62`): **the same pending tightening as `AX_FACT`'s `NotRaw` premise (#1774)**, owner K2 (core `RegsTyped` typing) | `present`: P2 13:30; `term`: with the `NotRaw` tightening |
 | `BIF-KEY` | `key`: `prog.bifOfKey (arg 1) = (ma, fa, |xs|)` | `key` | LV (barrier `imm` = the src key via `pair_barrier_args`; the `bifs` table ↔ `prog.bifOfKey` link: E2 if not in the tree) | 12-16 21:00 |
 | `U1-WORLD` | `world`: the src process's world is the machine's | `world` | LV (an `InvBody` conjunct; touches P3's 15:00 SHA, `CutInvStep` #1759, #1744) | 12-16 21:00 |
 | `U1-NV` | `nv`: the return register holds `THE_NON_VALUE` after the call | `nv` | LV (the walk's justified `SetCC(Eq, result, THE_NON_VALUE)` through the coherent valuation) | 12-16 21:00 |
+| `U1-MODM` | `modm`: `prog.modAtom sm.func = s.currentModule` | `modm` | LV (`SrcPart`'s `σs.currentModule = X.m` and the cut context's module of the target function) | 12-16 21:00 |
+| `U1-VIEW` | `vle`: the valuation's view lies below the machine's heap view at the call | `args` (`FullRepr.mono`) | VIEW-PIN: `CohAt` carries it after #1780 (V2); at a cut start from LV's `Inv` / `CutContract` | with #1780 / LV port 12-16 19:00 |
+| `U1-VAL` | the valuation package `pv`, `hep`, `vsem`, `lt`, `live`: a coherent valuation of the barrier's epoch over the src walk's arena at the pair (`ar`, after `pair_barrier`), with `LiveSub` for each argument node | `args` (`BarArgsDenote`) | LV: the target walk's `Coh` at the barrier, extended to the src arena by `PathVal.extend` at the barrier's epoch; `LiveSub` from the barrier's argument liveness | 12-17 00:00 (as the rule 6 rows above) |
+
+`bad` (`BarArgsDenote`) comes from P1's `pair_barrier_args` with its own residuals `WEXPAND-SOUND` (B3)
+and `BARS-BEFORE-END` (LV), in the rule 6 table above.
+
+Instances: `hc` needs the machine at a `CallFunc` whose callee is the `bifDirect` thunk; in
+`RT_ENTRIES` that row is still `admitted: false` (CALLBIFDIRECT-NOT-ADMITTED), so no certified object
+reaches such a site until it is admitted. Barrier kinds: only the `bifDirect` pairing is covered
+here; whether a src `CallBif … (some t)` can pair with an `applyMfaPacked` barrier is open (LV to
+check against `pair_barrier` / the lowering; a second lemma if it can).
