@@ -1062,7 +1062,9 @@ local macro "proj_start" : tactic => `(tactic| (
   intro link m d bytes hd hm atomsIn narrow lits ctx hctx ins mem op shape pc
   simp only [LiftAdmit.specLabel, LiftAdmit.specFuncInfo, LiftAdmit.specIntCodeEnd, LiftAdmit.specCall,
     LiftAdmit.specCallLast, LiftAdmit.specCallOnly, LiftAdmit.specReturn, LiftAdmit.specMove,
-    LiftAdmit.specCallExtOnly, LiftAdmit.specLine, LiftAdmit.specTestHeap] at op shape
+    LiftAdmit.specCallExtOnly, LiftAdmit.specLine, LiftAdmit.specTestHeap,
+      LiftAdmit.specCallFun, LiftAdmit.specIsFunction, LiftAdmit.specIsFunction2, LiftAdmit.specMakeFun,
+      LiftAdmit.specCallFun2] at op shape
   subst hm
   set m := stripReflection d with hmDef
   obtain ⟨dv, hl, ops⟩ := decode_module_operands hd
@@ -1175,10 +1177,31 @@ theorem proj_testHeap : ProjOk LiftAdmit.specTestHeap := by
   exact lower_test_heap_isSome ctx pc ins a0 live op h
     ((heap_need_ok_true pheap).2 op a0 (by simp [h]))
 
+/-- TODO(FunT switch, Front B): WIP stub, must be proved before the switch PR leaves Draft. -/
+theorem proj_callFun : ProjOk LiftAdmit.specCallFun := by
+  sorry
+
+/-- TODO(FunT switch, P2): WIP stub, must be proved before the switch PR leaves Draft. -/
+theorem proj_isFunction : ProjOk LiftAdmit.specIsFunction := by
+  sorry
+
+/-- TODO(FunT switch, P2): WIP stub, must be proved before the switch PR leaves Draft. -/
+theorem proj_isFunction2 : ProjOk LiftAdmit.specIsFunction2 := by
+  sorry
+
+/-- TODO(FunT switch, Front B): WIP stub, must be proved before the switch PR leaves Draft. -/
+theorem proj_makeFun : ProjOk LiftAdmit.specMakeFun := by
+  sorry
+
+/-- TODO(FunT switch, Front B): WIP stub, must be proved before the switch PR leaves Draft. -/
+theorem proj_callFun2 : ProjOk LiftAdmit.specCallFun2 := by
+  sorry
+
 /-- **The `projects` field of every entry.** -/
 theorem projects_all : ∀ spec ∈ LiftAdmit.admittedSpecs, ProjOk spec :=
   LiftAdmit.forall_spec proj_label proj_funcInfo proj_intCodeEnd proj_call proj_callLast proj_callOnly
     proj_return proj_move proj_callExtOnly proj_line proj_testHeap
+    proj_callFun proj_isFunction proj_isFunction2 proj_makeFun proj_callFun2
 
 /-- Every admitted instruction of a decoded module lowers under the reference front end. -/
 theorem lower_f0 (hd : beam.decode_module bytes = ok (.Ok d)) (hm : m = stripReflection d)
@@ -1534,11 +1557,11 @@ theorem atomMap_linked' {beam' : BeamcCore.Lift.beam.BeamProgram} {core : BeamcC
 
 /-- The closure names of a module (`LiftIndirect.closureNames`) are distinct both ways: the FunT
 indices are distinct, and the FunT labels are distinct and `label_func` names each function from
-one label (`LiftPreparedLabels.prepared_labels_injective`). -/
-theorem closureNames_nodup {m : BeamModule} {mc : BeamcCore.Lift.ssa.program.ModCtx}
+one label (`LiftReachableFrames.prepared_labels_injective`). -/
+theorem closureNames_nodup {m : BeamModule} {mc : BeamcCore.Opt.ssa.program.ModCtx}
     (ids : (m.funs.val.map fun f => f.index.val).Nodup)
     (labels : (m.funs.val.map fun f => f.label.val).Nodup)
-    (inj : LiftPreparedLabels.LabelsInjective mc.label_func.val) :
+    (inj : LiftReachableFrames.LabelsInjective mc.label_func.val) :
     ((LiftIndirect.closureNames m mc).map Prod.fst).Nodup ∧
       ((LiftIndirect.closureNames m mc).map Prod.snd).Nodup := by
   unfold LiftIndirect.closureNames
@@ -1554,7 +1577,7 @@ theorem closureNames_nodup {m : BeamModule} {mc : BeamcCore.Lift.ssa.program.Mod
     | some id =>
       by_cases hn : id = BeamcCore.Lift.ssa.program.NONE
       · simpa [hn] using ⟨ih1, ih2⟩
-      · simp only [Option.bind_eq_bind, Option.some_bind, hn, if_false, List.map_cons,
+      · simp only [Option.bind_eq_bind, Option.bind_some, hn, ite_false, List.map_cons,
           List.nodup_cons]
         refine ⟨⟨?_, ih1⟩, ⟨?_, ih2⟩⟩
         · intro mem
@@ -1566,8 +1589,8 @@ theorem closureNames_nodup {m : BeamModule} {mc : BeamcCore.Lift.ssa.program.Mod
             by_cases hn' : id' = BeamcCore.Lift.ssa.program.NONE
             · simp [hr', hn'] at hr
             · simp [hr', hn'] at hr
-              obtain ⟨rfl, -⟩ := hr
-              exact ids.1 ⟨r, rm, rfl⟩
+              obtain ⟨e, -⟩ := hr
+              exact ids.1 ⟨r, rm, e⟩
         · intro mem
           obtain ⟨⟨i, j⟩, pm, hj⟩ := List.mem_map.mp mem
           obtain ⟨r, rm, hr⟩ := List.mem_filterMap.mp pm
@@ -1660,7 +1683,7 @@ theorem sourceProjects_narrow {raw : List (Slice Std.U8)} {target : BeamcCore.Op
     obtain ⟨m, hm⟩ : ∃ m, st.beam.modules.val[k]? = some m := ⟨_, List.getElem?_eq_getElem hk⟩
     obtain ⟨mc, hmc, named, ⟨p, hp⟩, idsUnique, labelsUnique⟩ := facts k m hm
     have hm' : plan.prog.modules.val[k]? = some m := by rw [planProg]; exact hm
-    have inj := LiftPreparedLabels.prepared_labels_injective (d := false) prepared k mc hmc
+    have inj := LiftReachableFrames.prepared_labels_injective (d := false) prepared k mc hmc
     obtain ⟨forward, backward⟩ := closureNames_nodup idsUnique labelsUnique inj
     refine ⟨_, LiftSourceNames.prepared_module_at hm' hmc named hp forward backward⟩
   · intro k k' e e' he he' same

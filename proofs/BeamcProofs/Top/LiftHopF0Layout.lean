@@ -19,10 +19,16 @@ open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open BeamcProofs.Ssa (bind_eq_ok)
 open scoped BeamcProofs.Sim.BeamToSsa.LiftF0Rows
 
-/-- An operand `compute_layout` reads only into the X area, if at all. -/
-def SimpleArg : beamc_core.beam.BeamArg → Prop
+/-- A scalar operand `compute_layout` reads only into the X area, if at all. -/
+def SimpleLeaf : beamc_core.beam.BeamArg → Prop
   | .Unsigned _ | .Atom _ | .Nil | .LiteralInt _ | .XReg _ | .Label _ => True
   | _ => False
+
+/-- An operand `compute_layout` reads only into the X area, if at all: a scalar one, or a list of
+them (`make_fun3`'s free variables). -/
+def SimpleArg : beamc_core.beam.BeamArg → Prop
+  | .List l => ∀ a ∈ l.val, SimpleLeaf a
+  | a => SimpleLeaf a
 
 private theorem index_some {α : Type} {v : alloc.vec.Vec α} {i : Usize} {x : α}
     (run : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice α) v i = ok x) :
@@ -30,10 +36,10 @@ private theorem index_some {α : Type} {v : alloc.vec.Vec α} {i : Usize} {x : �
   obtain ⟨inside, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ run
   exact List.getElem?_eq_getElem inside
 
-theorem max_reg_in_simple {a : beamc_core.beam.BeamArg} {mx my mf : U32} {r : U32 × U32 × U32}
-    (simple : SimpleArg a) (run : BeamcCore.Lift.ssa.lift.max_reg_in a mx my mf = ok r) :
+theorem max_reg_in_leaf {a : beamc_core.beam.BeamArg} {mx my mf : U32} {r : U32 × U32 × U32}
+    (simple : SimpleLeaf a) (run : BeamcCore.Lift.ssa.lift.max_reg_in a mx my mf = ok r) :
     mx.val ≤ r.1.val ∧ r.2.1 = my ∧ r.2.2 = mf := by
-  cases a <;> simp only [SimpleArg] at simple <;> rw [BeamcCore.Lift.ssa.lift.max_reg_in] at run
+  cases a <;> simp only [SimpleLeaf] at simple <;> rw [BeamcCore.Lift.ssa.lift.max_reg_in] at run
   all_goals first
     | (obtain rfl := (Result.ok_injective run).symm; exact ⟨le_refl _, rfl, rfl⟩)
     | (obtain ⟨i, -, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -42,6 +48,23 @@ theorem max_reg_in_simple {a : beamc_core.beam.BeamArg} {mx my mf : U32} {r : U3
          exact ⟨by scalar_tac, rfl, rfl⟩
        · obtain rfl := (Result.ok_injective run).symm
          exact ⟨le_refl _, rfl, rfl⟩)
+
+/-- The list loop of `max_reg_in` over scalar operands raises only `mx`. -/
+theorem max_reg_in_loop_leaf {items : alloc.vec.Vec beamc_core.beam.BeamArg}
+    (simple : ∀ a ∈ items.val, SimpleLeaf a) :
+    ∀ (n : Nat) {mx my mf : U32} {i : Usize} {r : U32 × U32 × U32}, items.val.length - i.val = n →
+      BeamcCore.Lift.ssa.lift.max_reg_in_loop items mx my mf i = ok r →
+      mx.val ≤ r.1.val ∧ r.2.1 = my ∧ r.2.2 = mf := by
+  sorry -- TODO(FunT switch, Front B): WIP stub (the list loop of `max_reg_in`)
+
+theorem max_reg_in_simple {a : beamc_core.beam.BeamArg} {mx my mf : U32} {r : U32 × U32 × U32}
+    (simple : SimpleArg a) (run : BeamcCore.Lift.ssa.lift.max_reg_in a mx my mf = ok r) :
+    mx.val ≤ r.1.val ∧ r.2.1 = my ∧ r.2.2 = mf := by
+  cases a with
+  | List l =>
+    rw [BeamcCore.Lift.ssa.lift.max_reg_in] at run
+    exact max_reg_in_loop_leaf simple _ rfl run
+  | _ => exact max_reg_in_leaf (by revert simple; simp [SimpleArg, SimpleLeaf]) run
 
 theorem instruction_layout_loop_simple {ins : beamc_core.beam.BeamInstr} {mx my mf : U32} {k : Usize}
     {out : U16 × alloc.vec.Vec beamc_core.beam.BeamArg × U32 × U32 × U32}

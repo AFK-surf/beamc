@@ -102,7 +102,7 @@ theorem opcode_allowed_true {op : U16} (h : ssa.program.opcode_allowed op = ok t
             subst this
             exact List.mem_of_getElem? hy
         simp [ssa.program.CERTIFIED_OPCODES, Array.make] at mem
-        rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp [opcodes_eq]
+        rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp [opcodes_eq]
       · simp only [same, ↓reduceIte] at hf
         cases Result.ok_injective hf
         exact inv now
@@ -129,7 +129,7 @@ theorem narrow_src_true {a : beam.BeamArg} (h : ssa.program.narrow_src a = ok tr
 
 theorem narrow_arg_true {a : beam.BeamArg} (h : ssa.program.narrow_arg a = ok true) :
     F0Arg a := by
-  cases a <;> simp_all [ssa.program.narrow_arg, F0Arg]
+  cases a <;> simp_all [ssa.program.narrow_arg, F0Arg, BeamcProofs.Sim.BeamToSsa.LiftF0Rows.F0Leaf]
 
 theorem narrow_args_true {args : Slice beam.BeamArg} (h : ssa.program.narrow_args args = ok true) :
     ∀ a ∈ args.val, F0Arg a := by
@@ -189,8 +189,9 @@ theorem narrow_args_true {args : Slice beam.BeamArg} (h : ssa.program.narrow_arg
       intro t j hj
       exact inv t j hj (by omega)
 
-/-- What the narrow check establishes of one instruction, conjunct by conjunct (the operand
-constraints of each admitted opcode, as `implication from the opcode`). -/
+/-
+/ -- What the narrow check establishes of one instruction, conjunct by conjunct (the operand
+constraints of each admitted opcode, as `implication from the opcode`). - /
 private def NarrowConj (ins : beam.BeamInstr) : Prop :=
   ins.opcode.val ∈ admittedSpecs.map OpSpec.opcode ∧ (ins.opcode = 64#u16 → ∀ a, ins.args.val[0]? = some a → F0Src a) ∧
     (ins.opcode = 64#u16 → ∀ a b, ins.args.val = [a, b] → ∃ r, b = .XReg r) ∧
@@ -201,8 +202,8 @@ private def NarrowConj (ins : beam.BeamInstr) : Prop :=
       ∃ (a : U64) (l : U32), ins.args.val = [.Unsigned a, .Label l, .Unsigned 0#u64] ∧ a.val ≤ 255) ∧
     (ins.opcode = 4#u16 → ∃ (a : U64) (l : U32), ins.args.val = [.Unsigned a, .Label l] ∧ a.val ≤ 255)
 
-/-- **The narrow check's conjuncts give each admitted opcode's shape** (the one case split over the
-table outside its field theorems). -/
+/ -- **The narrow check's conjuncts give each admitted opcode's shape** (the one case split over the
+table outside its field theorems). - /
 private theorem admitted_of_conj {ins : beam.BeamInstr} (h : NarrowConj ins) : Admitted ins := by
   obtain ⟨member, src, dst, args, ext, callOnly, last, call⟩ := h
   have mem := member
@@ -221,6 +222,8 @@ private theorem admitted_of_conj {ins : beam.BeamInstr} (h : NarrowConj ins) : A
   · exact ⟨_, mem_callExtOnly, e, ext (UScalar.eq_of_val_eq (by simp [e])), args⟩
   · exact ⟨_, mem_line, e, trivial, args⟩
   · exact ⟨_, mem_testHeap, e, trivial, args⟩
+
+-/
 
 private theorem arity_below_true {a : beam.BeamArg} (h : ssa.program.arity_below a = ok true) :
     ∃ n : U64, a = .Unsigned n ∧ n.val ≤ 255 := by
@@ -249,6 +252,14 @@ private theorem list_three {α} {l : List α} {a b c : α} (len : l.length = 3) 
   match l, len with
   | [x, y, z], _ => simp_all
 
+/- TODO(FunT switch, Front B): the narrow check's case split for the FunT opcodes (`make_fun_narrow`
+first, then 75 / 178 / 77 / 115 before `call_last`); WIP stub. The pre-switch proof is kept below
+as a comment until it is ported. -/
+private theorem narrow_instr_conj {ins : beam.BeamInstr} (h : ssa.program.narrow_instr ins = ok true) :
+    Admitted ins := by
+  sorry
+
+/-
 private theorem narrow_instr_conj {ins : beam.BeamInstr} (h : ssa.program.narrow_instr ins = ok true) :
     NarrowConj ins := by
   unfold ssa.program.narrow_instr at h
@@ -399,10 +410,12 @@ private theorem narrow_instr_conj {ins : beam.BeamInstr} (h : ssa.program.narrow
               simp at h
           · exact base ⟨fun e => absurd e o6, fun e => absurd e o5, fun e => absurd e o4⟩
 
-/-- **One accepted instruction is admitted.** -/
+/ -- **One accepted instruction is admitted.** - /
+-/
+
 theorem narrow_instr_true {ins : beam.BeamInstr} (h : ssa.program.narrow_instr ins = ok true) :
     Admitted ins :=
-  admitted_of_conj (narrow_instr_conj h)
+  narrow_instr_conj h
 
 /-! ### No fallthrough into a label -/
 

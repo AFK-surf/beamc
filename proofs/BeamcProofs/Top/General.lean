@@ -599,16 +599,10 @@ noncomputable def realLiftOfRun {prod : Production} {raw : List (Slice Std.U8)} 
       exact decoded_member spec.decoded m mem'
     lifts := spec.lifted, prepares := prep, inFragment := inFragment
     projects := projected, linkNames := linkNames, tailSites := fun _ => false
+    -- TODO(FunT switch, Front B): with `call_fun` / `call_fun2` admitted the closure tail fold is
+    -- real; `tailSites` must be the lifter's tail decision (WIP stub).
     tailExact := by
-      intro inst hprog f lifted context block index state n lo hi pc _ _ callFun
-      exfalso
-      obtain ⟨ins, at_, op⟩ := callFun
-      obtain ⟨_, _, _, _, hm, _⟩ := lifted.origin _ hprog
-      have mmem : lifted.input.m ∈ st.beam.modules.val := List.mem_of_getElem? hm
-      have insMem : ins ∈ lifted.input.m.code.val := List.mem_of_getElem? at_
-      have h := (Narrow.CompileSpec.f0Instr spec _ mmem ins insMem).opcode_mem
-      rw [LiftAdmit.opcodes_eq] at h
-      rcases op with e | e <;> rw [e] at h <;> revert h <;> decide }
+      sorry }
 
 /-- `realLiftOfRun`'s beam program is the run's. -/
 theorem realLiftOfRun_beam {prod : Production} {raw : List (Slice Std.U8)} {target : Target}

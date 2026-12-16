@@ -225,16 +225,15 @@ theorem f0_fetch_admitted {World : Type} {runtime : Runtime World} {core : Beamc
     {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
     (setting : Setting runtime core real lifted folded) (allowed : F0Only real) {point : Point}
     {instruction : LiftGuard.SourceInstruction} (fetched : folded.fetch point = some instruction) :
-    LiftAdmitKinds.AdmittedSource instruction := by
+    LiftAdmitKinds.AdmittedFetched instruction := by
   obtain ⟨m, inModules, ins, member, ctx, pc, pieces, piece, lowered, inside, image⟩ :=
     folded_fetch_piece setting fetched
   obtain ⟨si, rfl, adm⟩ := (allowed m inModules ins member).lowers lowered
   rw [List.mem_singleton] at inside
   subst inside
-  rw [adm.sourceImage image]
-  exact adm
+  exact adm.sourceImage image
 
-/-- **On F0 programs every fetched instruction is one of the six F0 shapes.** -/
+/-- **On F0 programs every fetched instruction is one of the nine F0 shapes.** -/
 theorem f0_fetch {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
     {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
     (setting : Setting runtime core real lifted folded) (allowed : F0Only real) {point : Point}
@@ -244,8 +243,22 @@ theorem f0_fetch {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.
     (∃ arg, instruction = .reference (.ret arg)) ∨
     (∃ op args dsts fail, instruction = .reference (.exec op args dsts fail)) ∨
     (∃ m f args, instruction = .reference (.callExt m f args .tail)) ∨
-    (∃ target args mode, instruction = .reference (.callLocal target args mode)) :=
-  (f0_fetch_admitted setting allowed fetched).fetchShape
+    (∃ target args mode, instruction = .reference (.callLocal target args mode)) ∨
+    (∃ fn args, instruction = .reference (.callFun fn args (.keep 0))) ∨
+    (∃ fn args, instruction = .tailClosure fn args) ∨
+    instruction = .missingClosure := by
+  cases f0_fetch_admitted setting allowed fetched with
+  | source h =>
+    rcases h.fetchShape with h | h | h | h | h | h | h
+    · exact .inl h
+    · exact .inr (.inl h)
+    · exact .inr (.inr (.inl h))
+    · exact .inr (.inr (.inr (.inl h)))
+    · exact .inr (.inr (.inr (.inr (.inl h))))
+    · exact .inr (.inr (.inr (.inr (.inr (.inl h)))))
+    · exact .inr (.inr (.inr (.inr (.inr (.inr (.inl h))))))
+  | tailClosure fn args => exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨_, _, rfl⟩)))))))
+  | missingClosure => exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr rfl)))))))
 
 /-! ### No F0 shape suspends -/
 
@@ -313,13 +326,57 @@ theorem callExt_suspends {World : Type} (runtime : Runtime World) (exports : Ful
     · exact raise_suspends _ _
   · exact raise_suspends _ _
 
+theorem invokeExport_suspends {World : Type} (runtime : Runtime World) (exports : FullMachine.Exports)
+    (s : State World) (modAtom funAtom : Nat) (args : List FullVal) (mode : FullMachine.CallMode) :
+    Suspends (FullMachine.invokeExport runtime exports s modAtom funAtom args mode) = false := by
+  unfold FullMachine.invokeExport
+  split
+  · unfold FullMachine.enterCall
+    rfl
+  · rw [suspends_prepend]
+    split
+    · exact returnCall_suspends _ _ _
+    · exact raise_suspends _ _
+  · exact raise_suspends _ _
+
+theorem callFun_suspends {World : Type} (runtime : Runtime World) (exports : FullMachine.Exports)
+    (funs : FullMachine.FunEntries) (s : State World) (fv : FullVal) (args : List FullVal)
+    (mode : FullMachine.CallMode) :
+    Suspends (FullMachine.callFun runtime exports funs s fv args mode) = false := by
+  unfold FullMachine.callFun
+  rw [suspends_prepend]
+  split
+  · rw [suspends_prepend]
+    split
+    · split
+      · exact raise_suspends _ _
+      · split
+        · split
+          · unfold FullMachine.enterCall; rfl
+          · rfl
+        · rfl
+    · split
+      · exact invokeExport_suspends _ _ _ _ _ _ _
+      · exact raise_suspends _ _
+    · rfl
+  · exact raise_suspends _ _
+
+theorem exec_callFun_suspends {World : Type} (runtime : Runtime World) (p : FullBeam.Program)
+    (s : State World) (fn : FullBeam.Src) (args : List FullBeam.Src) (mode : FullMachine.CallMode) :
+    Suspends (FullBeam.exec runtime p s (.callFun fn args mode)) = false := by
+  simp only [FullBeam.exec]
+  split
+  · exact callFun_suspends _ _ _ _ _ _ _
+  · rfl
+
 /-- **`neverSuspends`**: no admitted source kind suspends. -/
 theorem _root_.BeamcProofs.Sim.BeamToSsa.LiftAdmitKinds.AdmittedSource.neverSuspends {World : Type}
     (runtime : Runtime World) (p : FullBeam.Program) (s : State World) {ins : FullBeam.Instr}
     (h : LiftAdmitKinds.AdmittedSource (.reference ins)) :
     Suspends (FullBeam.exec runtime p s ins) = false := by
   rcases h.fetchShape with ⟨pc, hi⟩ | ⟨cls, reason, trace, hi⟩ | ⟨arg, hi⟩ |
-      ⟨op, args, dsts, fail, hi⟩ | ⟨m, f, args, hi⟩ | ⟨target, args, mode, hi⟩ <;> cases hi
+      ⟨op, args, dsts, fail, hi⟩ | ⟨m, f, args, hi⟩ | ⟨target, args, mode, hi⟩ | ⟨fn, args, hi⟩ <;>
+    cases hi
   · exact jump_suspends _ _ _
   · simp only [FullBeam.exec]
     split
@@ -349,6 +406,7 @@ theorem _root_.BeamcProofs.Sim.BeamToSsa.LiftAdmitKinds.AdmittedSource.neverSusp
       rw [suspends_prepend]
       rfl
     · rfl
+  · exact exec_callFun_suspends _ _ _ _ _ _
 
 /-- G6 (Front C): an F0 source never suspends. -/
 theorem neverBlocksF0 : NeverBlocksF0 := by
@@ -366,12 +424,22 @@ theorem neverBlocksF0 : NeverBlocksF0 := by
     rw [stuck] at blocked
     cases blocked
   | some instruction =>
-    have adm := f0_fetch_admitted setting allowed fetched
-    obtain ⟨ins, rfl⟩ := adm.reference
-    have quiet := adm.neverSuspends runtime folded.tables s
-    rw [LiftGuard.source_fetch_reference runtime folded s fetched] at blocked
-    rw [blocked] at quiet
-    cases quiet
+    cases f0_fetch_admitted setting allowed fetched with
+    | source adm =>
+      obtain ⟨ins, rfl⟩ := adm.reference
+      have quiet := adm.neverSuspends runtime folded.tables s
+      rw [LiftGuard.source_fetch_reference runtime folded s fetched] at blocked
+      rw [blocked] at quiet
+      cases quiet
+    | tailClosure fn args =>
+      rw [LiftGuard.source_fetch_tailClosure runtime folded s fetched] at blocked
+      have quiet := exec_callFun_suspends runtime folded.tables s fn args
+        (if s.frame.handlers.isEmpty then .tail else .keep 0)
+      rw [blocked] at quiet
+      cases quiet
+    | missingClosure =>
+      rw [LiftGuard.source_fetch_missingClosure runtime folded s fetched] at blocked
+      cases blocked
 
 
 /-- A frame placement keeps both sides in the same module. -/
@@ -638,6 +706,84 @@ theorem callExt_unhandled {World : Type} {runtime : Runtime World} {exports : Fu
     · exact (raise_unhandled after _ h).elim
   · exact (raise_unhandled nextClear _ h).elim
 
+theorem enterCall_unhandled {World : Type} {s t : State World} {point : Point} {values : List FullVal}
+    {mode : FullMachine.CallMode} {tr : Trace} (clear : Unhandled s)
+    (h : FullMachine.enterCall s point values mode = .next tr t) : Unhandled t := by
+  simp only [FullMachine.enterCall, TracedStep.next.injEq] at h
+  obtain ⟨-, rfl⟩ := h
+  refine ⟨rfl, ?_⟩
+  cases mode with
+  | tail => exact clear.stack
+  | keep dst =>
+    intro c member
+    rcases List.mem_cons.mp member with rfl | rest
+    · exact ⟨rfl, clear.handlers⟩
+    · exact clear.stack c rest
+  | keepMany dsts =>
+    intro c member
+    rcases List.mem_cons.mp member with rfl | rest
+    · exact ⟨rfl, clear.handlers⟩
+    · exact clear.stack c rest
+
+theorem invokeExport_unhandled {World : Type} {runtime : Runtime World} {exports : FullMachine.Exports}
+    {s t : State World} {m f : Nat} {values : List FullVal} {mode : FullMachine.CallMode} {tr : Trace}
+    (clear : Unhandled s) (h : FullMachine.invokeExport runtime exports s m f values mode = .next tr t) :
+    Unhandled t := by
+  unfold FullMachine.invokeExport at h
+  split at h
+  · exact enterCall_unhandled clear h
+  · generalize hb : runtime.callBif s.process s.currentModule m f values = called at h
+    obtain ⟨outcome, process, ev⟩ := called
+    simp only at h
+    obtain ⟨tr2, h⟩ := prepend_next h
+    have after : Unhandled ({ s with process } : State World) := clear.of_same rfl rfl
+    split at h
+    · unfold FullMachine.returnCall at h
+      split at h
+      · exact returnValues_unhandled after (by simpa [FullMachine.returnValue] using h)
+      · simp only [TracedStep.next.injEq] at h
+        obtain ⟨-, rfl⟩ := h
+        exact after.of_same (by simp [State.advance, State.atPc, State.withRegs])
+          (by simp [State.advance, State.atPc, State.withRegs])
+      · simp only [TracedStep.next.injEq] at h
+        obtain ⟨-, rfl⟩ := h
+        exact after.of_same (by simp [State.advance, State.atPc, State.withRegs])
+          (by simp [State.advance, State.atPc, State.withRegs])
+      · cases h
+    · exact (raise_unhandled after _ h).elim
+  · exact (raise_unhandled clear _ h).elim
+
+/-- A closure call keeps the state unhandled (a local closure enters like a local call, an exported
+one like `invokeExport`). -/
+theorem callFun_unhandled {World : Type} {runtime : Runtime World} {exports : FullMachine.Exports}
+    {funs : FullMachine.FunEntries} {s t : State World} {fv : FullVal} {values : List FullVal}
+    {mode : FullMachine.CallMode} {tr : Trace} (clear : Unhandled s)
+    (h : FullMachine.callFun runtime exports funs s fv values mode = .next tr t) : Unhandled t := by
+  unfold FullMachine.callFun at h
+  generalize hc : s.charge runtime 1 = charged at h
+  obtain ⟨tr0, next⟩ := charged
+  simp only at h
+  have nextClear : Unhandled next := by
+    simp only [State.charge, Prod.mk.injEq] at hc
+    obtain ⟨-, rfl⟩ := hc
+    exact clear.of_same rfl rfl
+  obtain ⟨tr1, h⟩ := prepend_next h
+  split at h
+  · obtain ⟨tr2, h⟩ := prepend_next h
+    split at h
+    · split at h
+      · exact (raise_unhandled nextClear _ h).elim
+      · split at h
+        · split at h
+          · exact enterCall_unhandled nextClear h
+          · cases h
+        · cases h
+    · split at h
+      · exact invokeExport_unhandled nextClear h
+      · exact (raise_unhandled nextClear _ h).elim
+    · cases h
+  · exact (raise_unhandled nextClear _ h).elim
+
 /-- A local call keeps the state unhandled: the callee frame has no handler, and a kept caller is
 saved with its handler-free frame and no exception edge. -/
 theorem callLocal_unhandled {World : Type} {runtime : Runtime World}
@@ -691,7 +837,16 @@ theorem step_unhandled {World : Type} {runtime : Runtime World} {core : BeamcCor
     cases stepped
   | some instruction =>
     rcases f0_fetch setting allowed fetched with ⟨pc, rfl⟩ | ⟨cls, reason, trace, rfl⟩ | ⟨arg, rfl⟩ |
-        ⟨op, args, dsts, fail, rfl⟩ | ⟨m, f, args, rfl⟩ | ⟨target, args, mode, rfl⟩
+        ⟨op, args, dsts, fail, rfl⟩ | ⟨m, f, args, rfl⟩ | ⟨target, args, mode, rfl⟩ |
+        ⟨fn, args, rfl⟩ | ⟨fn, args, rfl⟩ | rfl
+    rotate_left 7
+    · rw [LiftGuard.source_fetch_tailClosure runtime folded s fetched] at stepped
+      simp only [FullBeam.exec] at stepped
+      split at stepped
+      · exact callFun_unhandled clear stepped
+      · cases stepped
+    · rw [LiftGuard.source_fetch_missingClosure runtime folded s fetched] at stepped
+      cases stepped
     all_goals rw [LiftGuard.source_fetch_reference runtime folded s fetched] at stepped
     · exact jump_unhandled clear stepped
     · simp only [FullBeam.exec] at stepped
@@ -725,6 +880,10 @@ theorem step_unhandled {World : Type} {runtime : Runtime World} {core : BeamcCor
     · simp only [FullBeam.exec] at stepped
       split at stepped
       · exact callLocal_unhandled clear stepped
+      · cases stepped
+    · simp only [FullBeam.exec] at stepped
+      split at stepped
+      · exact callFun_unhandled clear stepped
       · cases stepped
 
 /-- **F0-UNHANDLED (Front C).** From an entry with no handler and an empty stack, every state an F0
