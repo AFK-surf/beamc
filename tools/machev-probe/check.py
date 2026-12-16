@@ -3,7 +3,7 @@
 decidable clauses of its row's `RowSat` (proofs/BeamcProofs/Sim/MachEv.lean:697)?
 
 usage: check.py rows.json events.jsonl [--stackmap sm.json] [--code-start ADDR] [--max-print N]
-                [--rt-rows rt-rows.tsv [--atoms atoms.bin]]
+                [--rt-rows rt-rows.tsv [--atoms atoms.bin]] [--funtab funtab.json]
 rows.json: exported from Lean (`tools/machev-probe/RowExport.lean`: `abiTable Arch.x86`, `abiReal`).
 events.jsonl: from probe.py (pre / post snapshots around each call).
 
@@ -154,7 +154,27 @@ def sym_module(sym):
         return None
     return re.sub(r"_([0-9a-fA-F]{2})", lambda h: chr(int(h.group(1), 16)), m.group(1))
 
-def fun_check(e, stats, fail, atoms, fun_ids, exc_error=None):
+def index_check(c, fe, stats, fail, funtab, clause):
+    """`Image.funIndexOf` against the run: the descriptor `beamrt_make_fun` interned
+    (`exports::intern_fun_entry`, through `program::local_fun`) carries the image's local fun row
+    for its (x-entry, num_free), read from the executable by funtab-extract.py, not through the
+    runtime: there is such a row, and module, name and FunT index (`new_index`, row +20) equal
+    the row's (the runtime's fallback for a missing row, index 0 under `fun_owner`'s names, is
+    red). `funtab` is `{"code_start": run-time address, "rows": {(xentry offset, num_free):
+    (mod_atom, fun_atom, new_index)}}`, or None (not decided)."""
+    if funtab is None:
+        stats[(c, "funidx-undecided")] += 1
+        return
+    r = funtab["rows"].get((fe["code"] - funtab["code_start"], fe["num_free"]))
+    if r is None:
+        fail(clause, "x-entry %#x / num_free %d: no local fun row in the image" % (fe["code"], fe["num_free"]))
+        return
+    stats[(c, "funidx-checked")] += 1
+    if fe["index"] != r[2] or fe["module"] != (r[0] << 6) | 0x0B or fe["name"] != (r[1] << 6) | 0x0B:
+        fail(clause, "descriptor module/name/index %#x/%#x/%d, image row atoms %d/%d index %d" %
+             (fe["module"], fe["name"], fe["index"], r[0], r[1], r[2]))
+
+def fun_check(e, stats, fail, atoms, fun_ids, exc_error=None, funtab=None):
     """C16 `RowSem.makeFun` / C17 `RowSem.applyFun` (#1631, U-RT-FUN-ROWS), against the words the
     probe read at the call and at its return (`fun_in` / `fun_out`, probe.py `fun_cell`)."""
     c = e["callee"]
@@ -194,6 +214,7 @@ def fun_check(e, stats, fail, atoms, fun_ids, exc_error=None):
         prev = fun_ids.setdefault(xentry, (fe["module"], fe["index"], fe["addr"]))
         if prev[:2] != (fe["module"], fe["index"]):
             fail("C16 funIndexAt", "x-entry %#x: module/index %r then %r" % (xentry, prev[:2], (fe["module"], fe["index"])))
+        index_check(c, fe, stats, fail, funtab, "C16 funIndexAt image")
         if nfree > 16:
             stats[(c, "c16-caps-beyond-xregs")] += 1
         elif any(v is None for v in fi["x"]) or any(v is None for v in f["caps"]):
@@ -225,6 +246,7 @@ def fun_check(e, stats, fail, atoms, fun_ids, exc_error=None):
                 stats[(c, "c17-beyond-xregs")] += 1
                 return
             stats[(c, "c17-local")] += 1
+            index_check(c, fe, stats, fail, funtab, "C17 funIndexAt image")
             if fo["rax"] != fe["code"]:
                 fail("C17 applyFun entry", "returned %#x, closure code %#x" % (fo["rax"], fe["code"]))
             if any(v is None for v in fi["x"][:arity] + fo["x"][:arity + len(caps)] + caps):
@@ -355,6 +377,13 @@ def main():
         rt_rows = collections.defaultdict(lambda: collections.defaultdict(collections.Counter))
     ap = sys.argv[sys.argv.index("--atoms") + 1] if "--atoms" in sys.argv else None
     atoms = atom_names(ap) if ap and os.path.exists(ap) else None
+    # C16 / C17 index clause: the image's local fun table (funtab-extract.py), keyed by offsets
+    # from `beamc_code_start`; the run-time code start is the probe's meta
+    funtab = None
+    if "--funtab" in sys.argv:
+        ft = json.load(open(sys.argv[sys.argv.index("--funtab") + 1]))
+        if ft["rows"] is not None and meta.get("code_start"):
+            funtab = {"code_start": meta["code_start"], "rows": {(r[0], r[1]): (r[2], r[3], r[4]) for r in ft["rows"]}}
     dbif = direct_bifs()
     admitted = admitted_builtins()
     name_at = {v: k for k, v in off.items()}
@@ -422,7 +451,7 @@ def main():
             c10_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             if e["callee"] in FUN_ROWS:
                 fun_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)),
-                          atoms, fun_ids)
+                          atoms, fun_ids, funtab=funtab)
             continue
         row = R[e["callee"]]
         stats[(e["callee"], "events")] += 1
@@ -580,7 +609,7 @@ def main():
         # C16 / C17: the rows' semantics (`RowSem.makeFun` / `.applyFun`), after C1-C5 / C8 / C10
         # checked their facts above
         if e["callee"] in FUN_ROWS:
-            fun_check(e, stats, fail, atoms, fun_ids, exc_err)
+            fun_check(e, stats, fail, atoms, fun_ids, exc_err, funtab)
         # C7
         if row["sem"] == "grow":
             if cw(cb, "stackLimit") > cw(ca, "stackLimit"):
@@ -611,7 +640,7 @@ def main():
                                              fmt(t["world"]), fmt(t["ctx"]), fmt(t["args"])])) + "\n")
     print("# MachEv row check (v1): %d events" % len(evs))
     for c, pre in (("rt.MakeFun", "c16"), ("rt.ApplyFun", "c17")):
-        ks = sorted(k for (cc, k) in stats if cc == c and (k.startswith(pre) or k.startswith("fun-")))
+        ks = sorted(k for (cc, k) in stats if cc == c and (k.startswith(pre) or k.startswith("fun-") or k.startswith("funidx-")))
         if ks:
             print("- %s %s: %s" % (pre.upper(), c, ", ".join("%s %d" % (k, stats[(c, k)]) for k in ks)))
     print("- C10 restores checked %d (undecided %d, slot reused by then %d, frames left another way %d)" % (stats[("c10-restore", "n")], stats[("c10-restore", "undecided")], stats[("c10-restore", "slot reused")], abandoned))

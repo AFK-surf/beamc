@@ -67,14 +67,21 @@ if tab:
                 f.seek(o + tab[0] - va); open(aout, "wb").write(f.read(tab[1]))
 PY
 python3 "$here/sm-extract.py" "$out/sfrows.exe" "$out/sm.bin" > /dev/null
+# C16 / C17 index clause: the image's local fun table, read from the executable (not the runtime)
+python3 "$here/funtab-extract.py" "$out/sfrows.exe" "$out/funtab.json"
 "$target/release/sm-dump" "$out/sm.bin" > "$out/sm.json"
 (cd "$out" && PROBE_OUT="$out/events.jsonl" PROBE_ERR="$out/probe.err" PROBE_SM="$out/sm.json" PROBE_LAYOUT="$out/layout.json" PROBE_GLOBALS="$out/globals.json" PROBE_STACK=4096 \
   gdb -q -batch -x "$here/probe.py" --args "$out/sfrows.exe" > "$out/gdb.log" 2>&1)
 if [ -s "$out/probe.err" ]; then cat "$out/probe.err"; exit 2; fi
 status=0
 python3 "$here/check.py" "$here/rows.json" "$out/events.jsonl" --stackmap "$out/sm.json" \
-  --rt-rows "$out/rt-rows.tsv" --atoms "$out/atoms.bin" > "$out/check.txt" || status=$?
+  --rt-rows "$out/rt-rows.tsv" --atoms "$out/atoms.bin" --funtab "$out/funtab.json" > "$out/check.txt" || status=$?
 cat "$out/check.txt"
+# the image index clause decided on every closure: sfrows' executable has a local fun table
+if grep -q "funidx-undecided" "$out/check.txt"; then
+  echo "::error title=MachEv row check::C16 / C17 funidx-undecided: the image's local fun table was not read (funtab.json)"
+  exit 4
+fi
 # C15 (Spec rows): the operands and answers become sfterm cases; the specification side is
 # `Prim.eval` through proofs/SpecFuzz/Main.lean (needs the Lean build). MACHEV_PROBE_SPEC names a
 # command that reads the cases file and prints SpecFuzz's lines (e.g. `lake env lean --run

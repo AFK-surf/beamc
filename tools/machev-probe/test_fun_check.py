@@ -16,10 +16,21 @@ for k, v in head["atoms"].items():
 EXC_ERROR = head["excError"]
 
 
-def run(events):
+# The image's local fun table (funtab-extract.py) for the recorded run: one row per recorded
+# descriptor, at code start 0 (so the key is the absolute x-entry), with the descriptor's module,
+# name and index. The clause compares the run against it; the alterations below change the table.
+FUNTAB = {"code_start": 0, "rows": {}}
+for e in evs:
+    for side, k in (("post", "fun_out"), ("pre", "fun_in")):
+        fe = ((e[side].get(k) or {}).get("fun") or {}).get("entry")
+        if fe and fe["code"]:
+            FUNTAB["rows"][(fe["code"], fe["num_free"])] = (fe["module"] >> 6, fe["name"] >> 6, fe["index"])
+
+
+def run(events, funtab=FUNTAB):
     stats, fails, ids = collections.Counter(), [], {}
     for e in events:
-        check.fun_check(e, stats, lambda cl, msg: fails.append(cl), atoms, ids, EXC_ERROR)
+        check.fun_check(e, stats, lambda cl, msg: fails.append(cl), atoms, ids, EXC_ERROR, funtab)
     return stats, fails
 
 
@@ -31,10 +42,10 @@ errors = []
 stats, fails = run(evs)
 if fails:
     errors.append("recorded events fail: %r" % fails)
-for key in ("c16-checked", "c17-local", "c17-badarity", "c17-badfun", "c17-export-row-not-covered"):
+for key in ("c16-checked", "funidx-checked", "c17-local", "c17-badarity", "c17-badfun", "c17-export-row-not-covered"):
     if not any(k[1] == key and n > 0 for k, n in stats.items()):
         errors.append("recorded events: no %s" % key)
-if any(k[1] in ("fun-undecided", "c16-module-undecided", "fun-regions-incomplete") for k in stats):
+if any(k[1] in ("fun-undecided", "c16-module-undecided", "fun-regions-incomplete", "funidx-undecided") for k in stats):
     errors.append("recorded events undecided: %r" % dict(stats))
 
 
@@ -97,7 +108,32 @@ st, f = run(events)
 if not any(k[1] == "c17-fun-no-repr-row-not-covered" for k in st) or st[("rt.ApplyFun", "c17-badfun")] != 1:
     errors.append("code-0 closure not counted apart: %r %r" % (dict(st), f))
 
+# the image side (`Image.funIndexOf`): the run's index against another row +20, or no row
+key3 = next(k for k in FUNTAB["rows"] if k[1] == 3)
+TABLE_ALTERATIONS = [
+    ("image row other index", lambda t: t.__setitem__(key3, t[key3][:2] + (t[key3][2] + 1,)), ["C16 funIndexAt image", "C17 funIndexAt image"]),
+    ("image row other name", lambda t: t.__setitem__(key3, (t[key3][0], t[key3][1] + 1, t[key3][2])), ["C16 funIndexAt image", "C17 funIndexAt image"]),
+    ("no image row", lambda t: t.pop(key3), ["C16 funIndexAt image", "C17 funIndexAt image"]),
+]
+for name, alter, clauses in TABLE_ALTERATIONS:
+    t = {"code_start": 0, "rows": dict(FUNTAB["rows"])}
+    alter(t["rows"])
+    _, f = run(copy.deepcopy(evs), t)
+    for clause in clauses:
+        if clause not in f:
+            errors.append("%s: %s not red (got %r)" % (name, clause, f))
+# the run's descriptor carries another index than the image's row (the table unchanged)
+events = copy.deepcopy(evs)
+fo(by("makefun3", events))["fun"]["entry"]["index"] += 1
+_, f = run(events)
+if "C16 funIndexAt image" not in f:
+    errors.append("descriptor other index: C16 funIndexAt image not red (got %r)" % f)
+# no table: counted undecided, not passed
+st, _ = run(copy.deepcopy(evs), None)
+if not st[("rt.MakeFun", "funidx-undecided")] or st[("rt.MakeFun", "funidx-checked")]:
+    errors.append("no table not counted undecided: %r" % dict(st))
+
 for e in errors:
     print("FAIL", e)
-print("test_fun_check: %d alterations, %s" % (len(MUTATIONS) + 2, "ok" if not errors else "%d failed" % len(errors)))
+print("test_fun_check: %d alterations, %s" % (len(MUTATIONS) + len(TABLE_ALTERATIONS) + 4, "ok" if not errors else "%d failed" % len(errors)))
 sys.exit(1 if errors else 0)

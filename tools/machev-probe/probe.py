@@ -449,7 +449,7 @@ def args_of(ctx_hex):
 # C16 / C17: a fun term's cell (`heap::make_fun_from_x`): header `1 + nfree` with subtag
 # HDR_FUN, the interned `FunEntry` pointer, the captures; the descriptor's words at the offsets
 # `program.rs:209-217` asserts (code +0, module +8, name +16, arity u32 +24, num_free u32 +28,
-# index +32).
+# index u32 +32, uniq u32 +36: `FullRepr.closure` reads the index from the low half).
 def fun_cell(w):
     t = w & 3
     if t != 2:
@@ -470,9 +470,9 @@ def fun_cell(w):
     if e is not None:
         raw = rd(e, 40)
         if raw is not None:
-            code, module, name, arity, nfree, index = struct.unpack("<QQQIIQ", raw)
+            code, module, name, arity, nfree, index, uniq = struct.unpack("<QQQIIII", raw)
             fe = {"addr": e, "code": code, "module": module, "name": name, "arity": arity,
-                  "num_free": nfree, "index": index, "code_sym": where(code) if code else None}
+                  "num_free": nfree, "index": index, "uniq": uniq, "code_sym": where(code) if code else None}
     return {"kind": "fun", "cell": p, "header_arity": ar, "entry": fe, "caps": caps}
 
 def tuple_elem(w, i, arity):
