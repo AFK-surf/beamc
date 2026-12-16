@@ -989,6 +989,11 @@ inductive RtKind where
   | rtRaise
   | rtGcAlloc
   | rtGrow
+  /-- `CallRt Send` (Front C's #1704 row). -/
+  | rtSend
+  /-- The receive thunks (`RecvPeek` / `recvNext` / `RecvRemove` / `RecvWait`, Front C's #1704
+  rows; `rowOf` dispatches on the key, as for `resolver`). -/
+  | rtRecv
   deriving DecidableEq
 
 /-- The `Spec*` kinds. -/
@@ -1023,6 +1028,9 @@ structure RtEntry where
   suspends : Bool
   /-- A pending exit may leave through `exit_helper` on return. -/
   mayExit : Bool
+  /-- The certified build may call it (Rust `RtEntry.admitted`, `encode::verify::certified_rt_symbol`);
+  only an admitted row must stay within the certified footprint (`rtEntries_ok`). -/
+  admitted : Bool
 
 /-- The exception fields. -/
 def excFields : List CtxField := [.excClass, .excReason, .excTrace]
@@ -1037,17 +1045,18 @@ R-RT-XENTRY / ApplyMfaPacked, R-GROW. Every other callee has no entry (`unmodele
 | `CallRt Raise` | rtRaise | no | no | no |
 | `CallFunc CallBifDirect` | oracleValue | yes (`resolve_mfa_impl`) | no | yes (`:1384`) |
 | `CallFunc ApplyMfaPacked` | oracleXRet | yes (`collect_at_call`) | no | yes (`:1384`) |
-| `GrowStack` | rtGrow | no | no | yes (pending exit; `system_limit` is `StackExit`: the process ends, the instance continues) |
+| `GrowStack` | rtGrow | no | no | no (`grow_stack_impl` reads no pending exit; an exhausted reservation is `StackExit`: `system_limit`, the process ends, the instance continues) |
 | `CallRt MakeFun` | resolver | yes (`make_fun_from_x`) | no | yes |
 | `CallRt ApplyFun` | resolver | yes (`badarity` builds its tuple) | no | yes | -/
 def entryOf : Callee → Option RtEntry
-  | .rt .Yield => some ⟨.rt .Yield, .rtYield, 0, true, [], true, true⟩
-  | .rt .GcAlloc => some ⟨.rt .GcAlloc, .rtGcAlloc, 0, true, [], false, true⟩
-  | .rt .Raise => some ⟨.rt .Raise, .rtRaise, 0, false, excFields, false, false⟩
-  | .thunk .bifDirect => some ⟨.thunk .bifDirect, .oracleValue, fpWorld, true, excFields, false, true⟩
+  | .rt .Yield => some ⟨.rt .Yield, .rtYield, 0, true, [], true, true, true⟩
+  | .rt .GcAlloc => some ⟨.rt .GcAlloc, .rtGcAlloc, 0, true, [], false, true, false⟩
+  | .rt .Raise => some ⟨.rt .Raise, .rtRaise, 0, false, excFields, false, false, true⟩
+  | .thunk .bifDirect =>
+    some ⟨.thunk .bifDirect, .oracleValue, fpWorld, true, excFields, false, true, false⟩
   | .thunk .applyMfaPacked =>
-    some ⟨.thunk .applyMfaPacked, .oracleXRet, fpWorld, true, excFields, false, true⟩
-  | .grow => some ⟨.grow, .rtGrow, 0, false, [.stackLimit, .savedSp], false, true⟩
+    some ⟨.thunk .applyMfaPacked, .oracleXRet, fpWorld, true, excFields, false, true, true⟩
+  | .grow => some ⟨.grow, .rtGrow, 0, false, [.stackLimit, .savedSp], false, false, false⟩
   -- R-RT-MakeFun / R-RT-ApplyFun (Front B, #1631): collects / mayExit / ctxWrites are #1631's row
   -- (`osBodyRow true true [] / excFields`). The columns #1631 did not state: kind `resolver` (both
   -- return through the resolver selectors `sel_make_fun` / `sel_dyn_call`, README rows); footprint 0
@@ -1055,8 +1064,8 @@ def entryOf : Callee → Option RtEntry
   -- the heap, which is `collects`); suspends false, the thunk's own value as for ApplyMfaPacked
   -- (`blocking_thunk!` does not trap on a local closure; machev-probe on #1808: 6 MakeFun and 63
   -- ApplyFun calls, every one returned).
-  | .rt .MakeFun => some ⟨.rt .MakeFun, .resolver, 0, true, [], false, true⟩
-  | .rt .ApplyFun => some ⟨.rt .ApplyFun, .resolver, 0, true, excFields, false, true⟩
+  | .rt .MakeFun => some ⟨.rt .MakeFun, .resolver, 0, true, [], false, true, false⟩
+  | .rt .ApplyFun => some ⟨.rt .ApplyFun, .resolver, 0, true, excFields, false, true, false⟩
   | _ => none
 
 /-- The table as a list (the mirror the Rust table is checked against row by row). -/
@@ -1089,7 +1098,7 @@ def rowOf (arch : Arch) (unpack : BitVec 64 → Option (Nat × Nat × Nat))
       | .rt .MakeFun => osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) .makeFun
       | .rt .ApplyFun => osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) .applyFun
       | _ => unmodeledRow
-    | .specValue | .specBool | .specSign => unmodeledRow
+    | .specValue | .specBool | .specSign | .rtSend | .rtRecv => unmodeledRow
 
 /-- **The concrete table**: every row is `rowOf` of its entry (`entryOf`). -/
 def abiTable (arch : Arch) (thunkOf : Nat → Option ThunkKind)
@@ -1107,10 +1116,12 @@ theorem entryOf_mem {c : Callee} {e : RtEntry} (h : entryOf c = some e) :
   · cases k <;> simp [entryOf] at h <;> subst h <;> simp [rtEntries, entryOf]
   · simp [entryOf] at h; subst h; simp [rtEntries, entryOf]
 
-/-- Every entry's footprint is within the certified one, and a `Spec` kind does not suspend
+/-- Every admitted entry's footprint is within the certified one (a row in the model before it is
+admitted, the receive rows' `fpMailbox`, need not be; with today's eight rows the unconditional form
+still holds, the guard makes room for Front C's #1704 rows), and a `Spec` kind does not suspend
 (Fable, v2.1). Not in the headline closure (`abiTable` reads only `rowOf` / `entryOf`): a check of
 the table, not part of the statement. -/
-theorem rtEntries_ok : ∀ e ∈ rtEntries, e.footprint &&& certifiedFootprint = e.footprint ∧
+theorem rtEntries_ok : ∀ e ∈ rtEntries, (e.admitted = true → e.footprint &&& certifiedFootprint = e.footprint) ∧
     (e.kind.isSpec = true → e.suspends = false) := by decide
 
 /-- The frame-size premise every function satisfies (`mach_verify` checks it): a nonzero frame
