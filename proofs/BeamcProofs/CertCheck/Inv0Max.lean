@@ -79,7 +79,7 @@ theorem inv0_max_fires (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.
             BeamcProofs.SsaSym.Ext.EnvDenote (BeamcProofs.SsaSym.Ext.absArena arS) Es
               (XmaxW runtime arch prog).f (XmaxW runtime arch prog).entry psS
               (s0 process (argOf σt 0) (argOf σt 1)).frame.regs (b, k) ∧
-            ValLink y.1 arS Ew Es ∧
+            ValLink arS arS Ew Es ∧
             BeamcProofs.SsaSym.EnvTyped (XmaxW runtime arch prog).f Es) := by
   have hX := xmaxW_isMax (World := World) runtime arch prog
   obtain ⟨ar0, hA⟩ := Inv0Witness.accepted hX (pi := 0#usize) (.inl rfl)
