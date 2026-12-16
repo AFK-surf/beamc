@@ -3055,6 +3055,375 @@ mod value_model_tests {
         let _ = cond_code(Cond::Eq);
     }
 
+    /// Replays `row` alone, after `AX_SEED`, and after `AX_SEED` + `AX_SATURATE` (a prefix may
+    /// refuse literals it does not read). Every conclusion and fact of every replay must hold in
+    /// the model; returns whether all three refused, and the conclusions of one that did not.
+    fn replay_prefixes(ar: &mut Arena, m: &Model, g: &Gamma, row: Step, truth_of_goal: bool, what: &str) -> (bool, Vec<(u32, bool)>) {
+        let seed = Step { row: AX_SEED, a: NONE, b: NONE, c: NONE, d: NONE, k: 0 };
+        let sat = Step { row: AX_SATURATE, a: NONE, b: NONE, c: NONE, d: NONE, k: 0 };
+        let mut all_bad = true;
+        let mut vals = Vec::new();
+        for steps in [alloc::vec![row], alloc::vec![seed, row], alloc::vec![seed, sat, row]] {
+            let mut work = 0u64;
+            let st = derive_replay(ar, g, &steps, &mut work);
+            assert!(!st.bottom, "{what}: ⊥");
+            for &(n, b) in &st.vals {
+                assert!(n == g.goal && b == truth_of_goal, "{what}: concluded {b} after {} steps", steps.len());
+            }
+            for &(n, d) in &st.doms {
+                let v = ev(ar, m, n);
+                assert!(v & d.z == 0 && v & d.o == d.o && d.slo <= v as i64 && v as i64 <= d.shi && d.ulo <= v && v <= d.uhi, "{what}: node {:?} = {v:#x} outside {d:?}", ar.get(n));
+            }
+            if !st.bad && has_val(&st.vals, g.goal, row.k != 0) {
+                all_bad = false;
+                vals = st.vals.clone();
+            }
+        }
+        (all_bad, vals)
+    }
+
+    /// The literals that pin a term leaf's facts for the type and header rows: its word (or
+    /// only its primary / small / immediate-2 tag bits), its header subtag and whole header,
+    /// field 0, the sub-binary flag and the size's low bits. Each is kept when `keep` says so;
+    /// polarities are the model's.
+    fn fact_lits(r: &mut Rng, ar: &mut Arena, m: &Model, t: usize, all: bool) -> Lits {
+        let w = ar.val(t as u32);
+        let wv = m.words[t];
+        let mut lits = Lits::new();
+        let push = |ar: &mut Arena, lits: &mut Lits, c: u8, x: u32, y: u32| {
+            let n = ar.intern_ck(Node::SetCC(c, x, y));
+            let pol = ev(ar, m, n) != 0;
+            lits.push(n, pol);
+        };
+        let ld = |ar: &mut Arena, off: i64| {
+            let k = ar.imm(off as u64);
+            let a = ar.add(w, k, false);
+            ar.intern_ck(Node::Load(a, 0))
+        };
+        if all || r.below(2) == 0 {
+            let k = ar.imm(wv);
+            push(ar, &mut lits, C_EQ, w, k);
+        } else {
+            for mask in [3u64, 15, 0x3F] {
+                if r.below(3) != 0 {
+                    let k = ar.imm(mask);
+                    let a = ar.alu(AluOp::And, w, k);
+                    let t = ar.imm(wv & mask);
+                    push(ar, &mut lits, C_EQ, a, t);
+                }
+            }
+        }
+        if m.boxed(wv) {
+            if all || r.below(2) == 0 {
+                let h = ld(ar, -2);
+                let k = ar.imm(HDR_SUBTAG_MASK);
+                let a = ar.alu(AluOp::And, h, k);
+                let s = ar.imm(m.hdr(wv) & HDR_SUBTAG_MASK);
+                push(ar, &mut lits, C_EQ, a, s);
+            }
+            if all || r.below(2) == 0 {
+                let h = ld(ar, -2);
+                let s = ar.imm(m.hdr(wv));
+                push(ar, &mut lits, C_EQ, h, s);
+            }
+            if all || r.below(2) == 0 {
+                let f = ld(ar, 6);
+                let s = ar.imm(m.rd(wv + 6));
+                push(ar, &mut lits, C_EQ, f, s);
+            }
+            if all || r.below(2) == 0 {
+                let f = ld(ar, 14);
+                let s = ar.imm(m.rd(wv + 14));
+                push(ar, &mut lits, C_EQ, f, s);
+            }
+            if all || r.below(2) == 0 {
+                let f = ld(ar, 14);
+                let k = ar.imm(1 << 62);
+                let a = ar.alu(AluOp::And, f, k);
+                let z = ar.imm(0);
+                push(ar, &mut lits, C_EQ, a, z);
+            }
+            if all || r.below(2) == 0 {
+                let f = ld(ar, 6);
+                let k = ar.imm(7);
+                let a = ar.alu(AluOp::And, f, k);
+                let z = ar.imm(0);
+                push(ar, &mut lits, C_EQ, a, z);
+            }
+        }
+        lits
+    }
+
+    /// `AX_TYPE`, `AX_HDR` and their inverses on one leaf, for every type code and both claimed
+    /// truths: a claim is concluded only when it holds in the model (and every fact the rows
+    /// add holds there), and with all of the leaf's facts known the true claim is concluded.
+    /// Exact where `value_rows_sound_on_term_models` is sparse: each case is about one leaf with
+    /// its facts, rather than a random goal among random literals.
+    #[test]
+    fn type_and_header_rows_exact_on_known_terms() {
+        let mut rng = Rng(0x7E57_B1A5_0D15);
+        let mut concluded = [0usize; 2];
+        let mut refused_false = 0usize;
+        for case in 0..40_000 {
+            let mut m = Model { words: Vec::new(), class: Vec::new(), heap: BTreeMap::new() };
+            let mut next_box = 0x10_0000u64;
+            gen_term(&mut rng, &mut m, &mut next_box);
+            let wv = m.words[0];
+            let all = rng.below(2) == 0;
+            let tuple = m.boxed(wv) && m.hdr(wv) & HDR_SUBTAG_MASK == HDR_TUPLE;
+            let c = match rng.below(3) {
+                0 if tuple => {
+                    let f0 = m.rd(wv + 6);
+                    let at = if f0 & 0x3F == TAG_ATOM && rng.below(3) != 0 { f0 >> 6 } else { rng.below(6) };
+                    let arity = if rng.below(3) != 0 { m.hdr(wv) >> HDR_ARITY_SHIFT } else { rng.below(4) };
+                    if rng.below(2) == 0 { Cnd::Itt(0, arity, at) } else { Cnd::Arity(0, arity) }
+                }
+                _ => Cnd::Type(rng.below(17) as u16, 0),
+            };
+            let t = truth(&m, c);
+            for k in [t as u64, !t as u64] {
+                let mut ar = Arena::new();
+                let mut r2 = Rng(rng.next() | 1);
+                let lits = fact_lits(&mut r2, &mut ar, &m, 0, all);
+                let goal = node_of(&mut ar, c);
+                let g = Gamma { epoch: 0, lits, vals: Vec::new(), lit_kinds: Vec::new(), unborn: Vec::new(), goal };
+                let row = if matches!(c, Cnd::Type(..)) { AX_TYPE } else { AX_HDR };
+                let mut steps = alloc::vec![Step { row: AX_SEED, a: NONE, b: NONE, c: NONE, d: NONE, k: 0 }, Step { row: AX_SATURATE, a: NONE, b: NONE, c: NONE, d: NONE, k: 0 }, Step { row, a: goal, b: NONE, c: NONE, d: NONE, k }];
+                // The inverse row after a true type claim: the facts it adds must hold too.
+                if row == AX_TYPE && t && k == 1 && !all {
+                    steps.push(Step { row: AX_TYPE_INV, a: goal, b: NONE, c: NONE, d: NONE, k: 0 });
+                }
+                let mut work = 0u64;
+                let what = format!("case {case}: word {wv:#x} hdr {:#x} {c:?} k={k} all={all}", if m.boxed(wv) { m.hdr(wv) } else { 0 });
+                let st = derive_replay(&mut ar, &g, &steps, &mut work);
+                assert!(!st.bottom, "{what}: ⊥");
+                for &(n, b) in &st.vals {
+                    assert!(n == goal && b == t, "{what}: concluded {b}");
+                }
+                for &(n, d) in &st.doms {
+                    let v = ev(&ar, &m, n);
+                    assert!(v & d.z == 0 && v & d.o == d.o && d.slo <= v as i64 && v as i64 <= d.shi && d.ulo <= v && v <= d.uhi, "{what}: node {:?} = {v:#x} outside {d:?}", ar.get(n));
+                }
+                if k != t as u64 {
+                    assert!(st.bad, "{what}: a false claim not refused");
+                    refused_false += 1;
+                } else if all && matches!(c, Cnd::Type(..)) {
+                    assert!(!st.bad && has_val(&st.vals, goal, t), "{what}: the true claim not concluded with every fact known");
+                    concluded[t as usize] += 1;
+                }
+            }
+        }
+        assert!(concluded[0] > 1000 && concluded[1] > 1000 && refused_false > 30_000, "{concluded:?} {refused_false}");
+    }
+
+    /// `AX_PRIM` on the Bool primitives and the `Fails` forms, over leaves whose words are
+    /// known (all, or some) with the overflow literals of the operation: a claim is concluded
+    /// only when it holds; with everything known every true claim the row can make (all but a
+    /// failure, which is fail-closed) is concluded.
+    #[test]
+    fn prim_row_exact_on_known_words() {
+        let mut rng = Rng(0x9E1_0F_5EED);
+        let mut concluded = 0usize;
+        let mut refused_false = 0usize;
+        let no = cond_code(Cond::NoOvf);
+        let ov = cond_code(Cond::Ovf);
+        for case in 0..40_000 {
+            let mut m = Model { words: Vec::new(), class: Vec::new(), heap: BTreeMap::new() };
+            let mut next_box = 0x10_0000u64;
+            gen_term(&mut rng, &mut m, &mut next_box);
+            gen_term(&mut rng, &mut m, &mut next_box);
+            for _ in 0..2 {
+                let x = rng.pick(&[0u64, 1, u64::MAX, 1 << 63, (1 << 63) - 1, 7, 15, 0x7FFF_FFFF_FFFF_FFFF ^ 15, (1 << 63) | 15]) ^ if rng.below(2) == 0 { 0 } else { rng.below(4) << 4 };
+                m.words.push(x);
+                m.class.push(0);
+            }
+            // Leaves 0 / 1 are terms (sometimes a small sum near the overflow edge), 2 / 3 machine integers.
+            if rng.below(2) == 0 {
+                m.words[0] = rng.pick(&[((1u64 << 63) - 16) | 15, (1u64 << 63) | 15, 15, 31, (u64::MAX << 4) | 15]);
+                m.words[1] = rng.pick(&[31u64, 15, (u64::MAX << 4) | 15, ((1u64 << 63) - 16) | 15]);
+            }
+            let (a, b) = if rng.below(4) == 0 { (rng.below(2) as usize, rng.below(2) as usize) } else { (0, 1) };
+            let (i, j) = (2 + rng.below(2) as usize, 2 + rng.below(2) as usize);
+            let c = match rng.below(5) {
+                0 => Cnd::FailUnbox(a),
+                1 => Cnd::FailTerm(rng.below(2) == 0, a, b),
+                2 => Cnd::FailI64(rng.below(2) == 0, i, j),
+                3 => Cnd::EqI(i, j),
+                _ => Cnd::LtI(i, j),
+            };
+            let t = truth(&m, c);
+            let all = rng.below(2) == 0;
+            for k in [t as u64, !t as u64] {
+                let mut ar = Arena::new();
+                let mut r2 = Rng(rng.next() | 1);
+                let mut lits = Lits::new();
+                let push = |ar: &mut Arena, lits: &mut Lits, n: u32| {
+                    let pol = ev(ar, &m, n) != 0;
+                    lits.push(n, pol);
+                };
+                // A word pinned by an equality literal expands to the constant, and the
+                // overflow literals speak about the leaves: the `Fails` forms get the tag
+                // literals of their term operands instead.
+                let fails = matches!(c, Cnd::FailUnbox(..) | Cnd::FailTerm(..) | Cnd::FailI64(..));
+                for leaf in 0..4 {
+                    if fails {
+                        if leaf < 2 && (all || r2.below(2) == 0) {
+                            let w = ar.val(leaf as u32);
+                            let f = ar.imm(15);
+                            let t15 = ar.alu(AluOp::And, w, f);
+                            let n = ar.intern_ck(Node::SetCC(C_EQ, t15, f));
+                            push(&mut ar, &mut lits, n);
+                        }
+                    } else if all || r2.below(2) == 0 {
+                        let w = ar.val(leaf as u32);
+                        let kk = ar.imm(m.words[leaf]);
+                        let n = ar.intern_ck(Node::SetCC(C_EQ, w, kk));
+                        push(&mut ar, &mut lits, n);
+                    } else if r2.below(2) == 0 && leaf < 2 {
+                        let w = ar.val(leaf as u32);
+                        let f = ar.imm(15);
+                        let t15 = ar.alu(AluOp::And, w, f);
+                        let n = ar.intern_ck(Node::SetCC(C_EQ, t15, f));
+                        push(&mut ar, &mut lits, n);
+                    }
+                }
+                let (x, y, sub) = match c {
+                    Cnd::FailTerm(sub, a, b) => {
+                        let (wa, wb) = (ar.val(a as u32), ar.val(b as u32));
+                        let f = ar.imm(15);
+                        (wa, ar.add(wb, f, true), sub)
+                    }
+                    Cnd::FailI64(sub, i, j) => (ar.val(i as u32), ar.val(j as u32), sub),
+                    _ => (NONE, NONE, false),
+                };
+                if x != NONE && (all || r2.below(2) == 0) {
+                    let code = if r2.below(2) == 0 { no } else { ov };
+                    let n = if sub {
+                        ar.intern_ck(Node::SetCC(code, x, y))
+                    } else {
+                        let sum = if r2.below(2) == 0 { ar.intern_ck(Node::Add(x, y)) } else { ar.intern_ck(Node::Add(y, x)) };
+                        let kc = ar.imm(code as u64);
+                        ar.intern_ck(Node::Opaque(OPQ_FLAGS_COND, kc, sum))
+                    };
+                    push(&mut ar, &mut lits, n);
+                    // The other operation's overflow literal is no evidence for this one.
+                    let n2 = if sub {
+                        let sum = ar.intern_ck(Node::Add(x, y));
+                        let kc = ar.imm(code as u64);
+                        ar.intern_ck(Node::Opaque(OPQ_FLAGS_COND, kc, sum))
+                    } else {
+                        ar.intern_ck(Node::SetCC(code, x, y))
+                    };
+                    if r2.below(2) == 0 {
+                        push(&mut ar, &mut lits, n2);
+                    }
+                }
+                let goal = node_of(&mut ar, c);
+                let g = Gamma { epoch: 0, lits, vals: Vec::new(), lit_kinds: Vec::new(), unborn: Vec::new(), goal };
+                let what = format!("case {case}: words {:x?} {c:?} k={k} all={all} lits {:?}", m.words, g.lits.v);
+                let (bad, _) = replay_prefixes(&mut ar, &m, &g, Step { row: AX_PRIM, a: goal, b: NONE, c: NONE, d: NONE, k }, t, &what);
+                if k != t as u64 {
+                    assert!(bad, "{what}: a false claim not refused");
+                    refused_false += 1;
+                } else if all && !(fails && t) {
+                    assert!(!bad, "{what}: the true claim not concluded with every fact known");
+                    concluded += 1;
+                }
+            }
+        }
+        assert!(concluded > 5000 && refused_false > 30_000, "{concluded} {refused_false}");
+    }
+
+    /// The six term-compare rows on two leaves whose words (and resolved runtime compares)
+    /// are known, all or some: a claim is concluded only when it holds; with everything known
+    /// each row concludes exactly the true claims its side conditions cover.
+    #[test]
+    fn compare_rows_exact_on_known_terms() {
+        let mut rng = Rng(0xC0_4BA2_E5);
+        let rows = [AX_WEQ, AX_IMM_NE, AX_TAG_NE, AX_IMM_ARITH, AX_SMALL_ORD, AX_TERMCMP];
+        let mut concluded = [0usize; 6];
+        let mut refused_false = 0usize;
+        for case in 0..60_000 {
+            let mut m = Model { words: Vec::new(), class: Vec::new(), heap: BTreeMap::new() };
+            let mut next_box = 0x10_0000u64;
+            gen_term(&mut rng, &mut m, &mut next_box);
+            gen_term(&mut rng, &mut m, &mut next_box);
+            let (a, b) = if rng.below(5) == 0 { (0, 0) } else { (0, 1) };
+            let cc = rng.below(6) as u16;
+            let c = Cnd::Cmp(cc, a, b);
+            let t = truth(&m, c);
+            let ri = rng.below(6) as usize;
+            let row = rows[ri];
+            let all = rng.below(2) == 0;
+            let (wa, wb) = (m.words[a], m.words[b]);
+            for k in [t as u64, !t as u64] {
+                let mut ar = Arena::new();
+                let mut r2 = Rng(rng.next() | 1);
+                let mut lits = Lits::new();
+                let push = |ar: &mut Arena, lits: &mut Lits, n: u32| {
+                    let pol = ev(ar, &m, n) != 0;
+                    lits.push(n, pol);
+                };
+                // The resolved compare speaks about the leaves; a word pinned by an equality
+                // literal expands to the constant: `AX_TERMCMP` gets only the compares.
+                for leaf in [a, b] {
+                    if row != AX_TERMCMP && (all || r2.below(2) == 0) {
+                        let w = ar.val(leaf as u32);
+                        let kk = ar.imm(m.words[leaf]);
+                        let n = ar.intern_ck(Node::SetCC(C_EQ, w, kk));
+                        push(&mut ar, &mut lits, n);
+                    }
+                }
+                // With everything known, only the compare of the condition's exactness:
+                // `find_term_cmp` takes the first compare of the two words, whichever its
+                // exactness, and the row then refuses a mismatch (a certificate names `s.b`).
+                let want = (cc <= 1) as u32;
+                for exact in 0..2u32 {
+                    if if all { exact == want } else { r2.below(2) == 0 } {
+                        let (xa, xb) = (ar.val(a as u32), ar.val(b as u32));
+                        let tc = ar.intern_ck(Node::Opaque(OPQ_TERM_CMP + exact, xa, xb));
+                        let kv = ar.imm(term_cmp(&m, a, b) as u64);
+                        let n = ar.intern_ck(Node::SetCC(C_EQ, tc, kv));
+                        push(&mut ar, &mut lits, n);
+                    }
+                }
+                let goal = node_of(&mut ar, c);
+                let g = Gamma { epoch: 0, lits, vals: Vec::new(), lit_kinds: Vec::new(), unborn: Vec::new(), goal };
+                let what = format!("case {case}: words {wa:#x} {wb:#x} {c:?} row {row} k={k} all={all}");
+                let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| replay_prefixes(&mut ar, &m, &g, Step { row, a: goal, b: NONE, c: NONE, d: NONE, k }, t, &what)));
+                let bad = match run {
+                    Ok((bad, _)) => bad,
+                    // `AX_TERMCMP` without a compare to find (`derive_panics_on_missing_operands`).
+                    Err(_) if row == AX_TERMCMP && !all => continue,
+                    Err(e) => std::panic::resume_unwind(e),
+                };
+                if k != t as u64 {
+                    assert!(bad, "{what}: a false claim not refused");
+                    refused_false += 1;
+                    continue;
+                }
+                if !all {
+                    continue;
+                }
+                let equal = (cc == 0 || cc == 2) == t;
+                let imm = |w: u64| w & 3 == 3;
+                let expect = match row {
+                    AX_WEQ => cc <= 3 && equal && wa == wb,
+                    AX_IMM_NE => cc <= 1 && !equal && wa != wb && (imm(wa) || imm(wb)),
+                    AX_TAG_NE => cc <= 1 && !equal && wa & 3 != wb & 3,
+                    AX_IMM_ARITH => (cc == 2 || cc == 3) && !equal && wa != wb && imm(wa) && imm(wb),
+                    AX_SMALL_ORD => (cc == 4 || cc == 5) && small(wa) && small(wb),
+                    _ => true,
+                };
+                assert_eq!(!bad, expect, "{what}: concluded vs the row's coverage");
+                if expect {
+                    concluded[ri] += 1;
+                }
+            }
+        }
+        assert!(concluded.iter().all(|&n| n > 100) && refused_false > 40_000, "{concluded:?} {refused_false}");
+    }
+
     /// Two steps index the arena with `NONE` and panic instead of refusing the step: an
     /// `AX_TERMCMP` without operand `b` whose search finds no compare (`row_cmp`: `dom_of(tb)`
     /// before `shape` is tested), and an `AX_HDR_INV` whose fact is a one-operand condition
