@@ -40,7 +40,7 @@ open BeamcProofs.Spec.FullSsa (Operand Operand.read)
 open BeamcProofs.Opt.Extracted.CoreToFullSsa (slot operand)
 open BeamcProofs.SsaSym (valLane)
 open BeamcProofs.SsaSym.W
-open BeamcProofs.RouteB.Checker.MachInv (wArena PathVal)
+open BeamcProofs.RouteB.Checker.MachInv (wArena PathVal HoldsM RegHolds FlagState)
 open BeamcProofs.RouteB.Cut.Word
 open BeamcProofs.RouteB.Checker.Rule6Args (BarArgsDenote)
 
@@ -108,6 +108,42 @@ theorem args_fullRepr {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSy
   rw [term i hi v hv] at lr
   rw [words i ha]
   exact FullRepr.mono vle lr
+
+/-! ## U1-NV (b): the return register after a raised call -/
+
+/-- **The barrier result's word is `THE_NON_VALUE`** when the exception check's condition node
+`SetCC(Eq, res₀, nv)` (`nv` the immediate `TERM_THE_NON_VALUE = 0x13`) holds in the valuation
+(`ρ raised = boolWord true`: row 9's word layer, `JustifiesWord`, B3). `PathVal.setCC` evaluates the
+compare, `boolWord` is injective, `PathVal.imm` gives `nv`'s word. -/
+theorem res_word_of_raised {ar : WArena} {Ew : WEnv} {ρ : Nat → BitVec 64}
+    (pv : PathVal ar Ew ρ) {raised : Nat} {c : Aeneas.Std.U8} {res₀ nv : Aeneas.Std.U32}
+    (hs : ar[raised]? = some (.SetCC c res₀ nv)) (hc : condOfCode c.val = some .Eq)
+    {k : Aeneas.Std.U64} (hn : ar[u nv]? = some (.Imm k)) (hk : k.val = 19)
+    (hr : ρ raised = BeamcProofs.Sim.boolWord true) :
+    ρ (u res₀) = theNonValue := by
+  have e := pv.setCC raised c res₀ nv .Eq _ hs hc rfl
+  rw [hr] at e
+  have hnv : ρ (u nv) = theNonValue := by
+    rw [pv.imm _ k hn, hk]; rfl
+  by_cases h : ρ (u res₀) = ρ (u nv)
+  · rw [h, hnv]
+  · exfalso
+    simp only [BeamcProofs.Sim.cmpCond, h, decide_false] at e
+    exact absurd e (by decide)
+
+/-- **U1-NV (b)**: after the call, the machine's return register holds `THE_NON_VALUE`. The walk's
+coherence at the state after the barrier (`HoldsM.regs`) reads `retReg` as the result node's word
+(`finish_barrier` rebinds the result to `retReg`, `RegHolds st retReg res₀`). -/
+theorem nv_of_raised {ar : WArena} {Ew : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState}
+    {st : BeamcCore.CertCheck.certcheck_mach.MState} {R' : Reads}
+    (pv : PathVal ar Ew ρ) (hm : HoldsM ρ φ Ew st R') {raised : Nat} {c : Aeneas.Std.U8}
+    {res₀ nv : Aeneas.Std.U32} (hs : ar[raised]? = some (.SetCC c res₀ nv))
+    (hc : condOfCode c.val = some .Eq) {k : Aeneas.Std.U64} (hn : ar[u nv]? = some (.Imm k))
+    (hk : k.val = 19) (hr : ρ raised = BeamcProofs.Sim.boolWord true)
+    {retReg : Nat} (bound : RegHolds st retReg (u res₀)) :
+    R'.reg retReg = theNonValue := by
+  rw [hm.regs retReg _ bound]
+  exact res_word_of_raised pv hs hc hn hk hr
 
 /-- **`u1raised` at a paired BIF barrier** (the composition, Draft): BAR-ROW from the machine step
 at the `bifDirect` call, the arguments from `BarArgsDenote`, then P1's `u1raised_of_barrier`. The
