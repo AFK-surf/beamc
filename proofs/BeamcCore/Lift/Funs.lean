@@ -31986,6 +31986,26 @@ def ssa.program.plain_reg (a : beam.BeamArg) : Result Bool := do
   | beam.BeamArg.Nil => ok false
   | beam.BeamArg.Char _ => ok false
 
+/-- [beamc_core::ssa::program::stack_need_narrow]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.stack_need_narrow (a : beam.BeamArg) : Result Bool := do
+  match a with
+  | beam.BeamArg.LiteralInt _ => ok false
+  | beam.BeamArg.BigInt _ => ok false
+  | beam.BeamArg.Atom _ => ok false
+  | beam.BeamArg.XReg _ => ok false
+  | beam.BeamArg.YReg _ => ok false
+  | beam.BeamArg.FReg _ => ok false
+  | beam.BeamArg.Label _ => ok false
+  | beam.BeamArg.LiteralRef _ => ok false
+  | beam.BeamArg.FloatBits _ => ok false
+  | beam.BeamArg.List _ => ok false
+  | beam.BeamArg.AllocList _ => ok false
+  | beam.BeamArg.TypedReg _ _ _ => ok false
+  | beam.BeamArg.Unsigned n => ok (n <= 1024#u64)
+  | beam.BeamArg.Nil => ok false
+  | beam.BeamArg.Char _ => ok false
+
 /-- [beamc_core::ssa::program::narrow_srcs]: loop body 0:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
@@ -32344,23 +32364,7 @@ def ssa.program.narrow_instr (ins : beam.BeamInstr) : Result Bool := do
                               alloc.vec.Vec.index
                                 (core.slice.index.SliceIndexUsizeSlice
                                 beam.BeamArg) ins.args 0#usize
-                            let b2 ←
-                              match ba with
-                              | beam.BeamArg.LiteralInt _ => ok false
-                              | beam.BeamArg.BigInt _ => ok false
-                              | beam.BeamArg.Atom _ => ok false
-                              | beam.BeamArg.XReg _ => ok false
-                              | beam.BeamArg.YReg _ => ok false
-                              | beam.BeamArg.FReg _ => ok false
-                              | beam.BeamArg.Label _ => ok false
-                              | beam.BeamArg.LiteralRef _ => ok false
-                              | beam.BeamArg.FloatBits _ => ok false
-                              | beam.BeamArg.List _ => ok false
-                              | beam.BeamArg.AllocList _ => ok false
-                              | beam.BeamArg.TypedReg _ _ _ => ok false
-                              | beam.BeamArg.Unsigned _ => ok true
-                              | beam.BeamArg.Nil => ok false
-                              | beam.BeamArg.Char _ => ok false
+                            let b2 ← ssa.program.stack_need_narrow ba
                             if b2
                             then
                               let ba1 ←
@@ -32395,23 +32399,7 @@ def ssa.program.narrow_instr (ins : beam.BeamInstr) : Result Bool := do
                                 alloc.vec.Vec.index
                                   (core.slice.index.SliceIndexUsizeSlice
                                   beam.BeamArg) ins.args 0#usize
-                              let b2 ←
-                                match ba with
-                                | beam.BeamArg.LiteralInt _ => ok false
-                                | beam.BeamArg.BigInt _ => ok false
-                                | beam.BeamArg.Atom _ => ok false
-                                | beam.BeamArg.XReg _ => ok false
-                                | beam.BeamArg.YReg _ => ok false
-                                | beam.BeamArg.FReg _ => ok false
-                                | beam.BeamArg.Label _ => ok false
-                                | beam.BeamArg.LiteralRef _ => ok false
-                                | beam.BeamArg.FloatBits _ => ok false
-                                | beam.BeamArg.List _ => ok false
-                                | beam.BeamArg.AllocList _ => ok false
-                                | beam.BeamArg.TypedReg _ _ _ => ok false
-                                | beam.BeamArg.Unsigned _ => ok true
-                                | beam.BeamArg.Nil => ok false
-                                | beam.BeamArg.Char _ => ok false
+                              let b2 ← ssa.program.stack_need_narrow ba
                               if b2
                               then
                                 let ba1 ←
