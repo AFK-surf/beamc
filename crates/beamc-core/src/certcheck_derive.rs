@@ -2095,7 +2095,21 @@ mod tests {
             } else {
                 pool[r.below(pool.len() as u64) as usize]
             };
-            let n = match r.below(7) {
+            let n = match r.below(10) {
+                // Raw sums with a constant on either side (`ar.add` folds and orders them):
+                // the transfer rows' one-constant arms.
+                7 => {
+                    let k = ar.imm(pick_word(r));
+                    ar.intern_ck(Node::Add(k, a))
+                }
+                8 => {
+                    let k = ar.imm(pick_word(r));
+                    ar.intern_ck(Node::Add(a, k))
+                }
+                9 => {
+                    let k = ar.imm(pick_word(r));
+                    ar.intern_ck(Node::Sub(a, k))
+                }
                 0 => ar.add(a, b, false),
                 1 => ar.add(a, b, true),
                 2 => ar.alu(AluOp::And, a, b),
