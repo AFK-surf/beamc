@@ -1819,6 +1819,16 @@ mod tests {
         // A restore into another register: not the stub pattern, an explicit branch.
         let out2 = run(&stub_fn(stub(1), csr)).unwrap();
         assert!(kinds(&out2.segs[0]).contains(&4));
+        // A save with no restore (the stub would leave the slot changed): not a stub either.
+        let unrestored = alloc::vec![
+            MachOp::Store { src: 7, base: 4, off: 0 },
+            MachOp::MovRI { dst: 6, imm: 3 },
+            MachOp::CallRt { sym: RtSym::GcAlloc, safepoint: 0 },
+            MachOp::Jmp { label: 2 },
+        ];
+        let csr0 = MachSafepoint { line: 0, roots: Vec::new() };
+        let out3 = run(&stub_fn(unrestored, csr0)).unwrap();
+        assert!(kinds(&out3.segs[0]).contains(&4));
     }
 
     /// A collecting stub (`GcAlloc`, `Yield`) without a valid safepoint is refused, not given
