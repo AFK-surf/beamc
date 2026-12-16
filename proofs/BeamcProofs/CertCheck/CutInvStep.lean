@@ -108,6 +108,16 @@ structure Hop (X : CutCtx World) (σt σt' : BeamcProofs.Sim.MachEv.State World)
         E'.valNode = E.valNode ∧ E'.spEntry = E.spEntry ∧ E'.ctx = E.ctx ∧
         (∀ k v, E.csr k = some v → E'.csr k = some v) ∧
         E'.view.Le (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt'))
+  /-- `CUTCTX-LINK`'s BIF-key half (owner V5): a `B_CALL_BIF` barrier `[ma, fa]` the hop runs as a
+  direct-BIF call passes in argument 1 the program's key of `(ma, fa, |args|)`. No certified
+  consumer until `CALLBIFDIRECT-NOT-ADMITTED` closes (K2). -/
+  bifKey : ∀ (tbl : BeamcProofs.Sim.MachEv.AbiTable World) (stp : opt_verify.seg.SymStep)
+    (op : Std.U32) (imm : alloc.vec.Vec Std.U64) (args : alloc.vec.Vec Std.U32) roots,
+    s.steps.val[y.2.2.1.step.val]? = some stp → stp.kind = .Barrier op imm args roots →
+    op = certcheck_mach.path_check.B_CALL_BIF →
+    tbl.calleeAt X.prog σt.func σt.m.pc = some (.thunk .bifDirect) →
+    ∃ ma fa : Std.U64, imm.val = [ma, fa] ∧
+      X.prog.bifOfKey (X.arch.arg σt.m 1).toNat = some (ma.val, fa.val, args.val.length)
 
 /-- **A silent step keeps `Inv`'s conclusion** (the same `σs`, the tgt valuation moved by the step). -/
 theorem invBody_silent {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat}

@@ -162,6 +162,13 @@ structure CutCtx (World : Type) where
   arch : BeamcProofs.Sim.MachEv.Arch
   prog : BeamcProofs.Sim.MachEv.Prog
 
+/-- **The linked program's facts the cut walk does not check** (`CUTCTX-LINK`, owner V5): the
+compiled function's defining module is the cut's module. The BIF-key half is stated where the
+machine call is related to its segment barrier, `Hop.bifKey` (`CutInvStep`); it has no certified
+consumer until `CALLBIFDIRECT-NOT-ADMITTED` closes (K2). -/
+structure CutCtx.LinkOk (X : CutCtx World) : Prop where
+  modm : X.prog.modAtom X.func = X.m
+
 /-- The src block of cut `c` (`cuts[c].1` is its tgt position). -/
 def cutBlock (X : CutCtx World) (c : Nat) : Nat := ((X.cert.cut.cuts.val[c]?).map (·.2.val)).getD 0
 
