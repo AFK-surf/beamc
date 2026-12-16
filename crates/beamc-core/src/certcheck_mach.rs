@@ -5824,6 +5824,81 @@ mod path_check {
             assert_eq!(check_mach(&mut ar2, &f, &any_facts(&f), &[with_gc], &cert, &one), VALID);
         }
 
+        /// `Decision::Derive` end to end: a derivation that concludes the arm's value decides it
+        /// (`=:=` of a parameter and an atom, both arms); one that concludes the other value, an
+        /// empty one, or one past `derive_steps` does not.
+        #[test]
+        fn derive_decision_decides_only_what_the_replay_concludes() {
+            use crate::certcheck_derive::{Step, AX_IMM_NE, AX_SATURATE, AX_SEED, AX_WEQ};
+            let atom = crate::abi::encode_atom(3);
+            let b0 = SsaBlock {
+                id: BlockId(0),
+                params: alloc::vec![ValId(0)],
+                instrs: alloc::vec![
+                    SsaInstr::ConstAtom { dst: ValId(1), atom_id: 3 },
+                    SsaInstr::Prim { dsts: alloc::vec![ValId(2)], op: crate::ssa::PrimOp::Cmp(crate::ssa::CmpOp::EqExact), args: alloc::vec![ValId(0), ValId(1)], fail: None },
+                ],
+                term: SsaTerm::Branch { cond: ValId(2), then_bb: BlockId(1), then_args: Vec::new(), else_bb: BlockId(2), else_args: Vec::new() },
+            };
+            let b1 = SsaBlock { id: BlockId(1), params: Vec::new(), instrs: Vec::new(), term: SsaTerm::Return(alloc::vec![ValId(0)]) };
+            let b2 = SsaBlock { id: BlockId(2), params: Vec::new(), instrs: Vec::new(), term: SsaTerm::Return(alloc::vec![ValId(0)]) };
+            let f = func(alloc::vec![b0, b1, b2], alloc::vec![ValType::Term, ValType::Term, ValType::Bool]);
+            let seg = |ar: &mut Arena| {
+                let r0 = ar.intern_ck(in_reg(0));
+                let ka = ar.imm(atom);
+                let cmp = ar.intern_ck(Node::Sub(r0, ka));
+                let fl = ar.intern_ck(in_flags());
+                let eq = ar.intern_ck(Node::SetCC(cond_code(Cond::Eq), fl, fl));
+                Segment {
+                    steps: alloc::vec![
+                        st(StepKind::Float, alloc::vec![Write { loc: Loc::Flags, val: cmp }], 1),
+                        st(StepKind::Branch { cond: eq, then_step: 2, else_step: 3 }, Vec::new(), NONE),
+                        st(StepKind::End, Vec::new(), NONE),
+                        st(StepKind::End, Vec::new(), NONE),
+                    ],
+                    ends: alloc::vec![(2, SegEnd::Return { vals: alloc::vec![r0] }), (3, SegEnd::Return { vals: alloc::vec![r0] })],
+                }
+            };
+            let s = |row: u16, k: u64| Step { row, a: NONE, b: NONE, c: NONE, d: NONE, k };
+            let path = |arm: u32, tb: u32| PathCert { g_blocks: alloc::vec![0], g_arms: alloc::vec![arm], f_blocks: alloc::vec![0, tb], f_arms: alloc::vec![arm, 0], end: PathEnd::Exit };
+            let term = LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(0) };
+            let with = |then_steps: Vec<Step>, then_count: u32, else_steps: Vec<Step>| {
+                let mut p0 = px(alloc::vec![Decision::Derive { step: 1, first: 0, count: then_count }]);
+                p0.derive_steps = then_steps;
+                let n = else_steps.len() as u32;
+                let mut p1 = px(alloc::vec![Decision::Derive { step: 1, first: 0, count: n }]);
+                p1.derive_steps = else_steps;
+                Cert {
+                    cut: CutCert {
+                        cuts: alloc::vec![(0, 0)],
+                        paths: alloc::vec![path(0, 1), path(1, 2)],
+                        inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }],
+                        pure: Vec::new(),
+                    },
+                    contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term.clone())])],
+                    paths: alloc::vec![p0, p1],
+                    cut_rank: alloc::vec![0],
+                }
+            };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0 };
+            let run = |cert: &Cert| {
+                let mut ar = Arena::new();
+                let sg = seg(&mut ar);
+                check_mach(&mut ar, &f, &[sg], cert, &one)
+            };
+            let eq_true = alloc::vec![s(AX_SEED, 0), s(AX_SATURATE, 0), s(AX_WEQ, 1)];
+            let ne_false = alloc::vec![s(AX_SEED, 0), s(AX_SATURATE, 0), s(AX_IMM_NE, 0)];
+            assert_eq!(run(&with(eq_true.clone(), 3, ne_false.clone())), VALID);
+            // The else arm claimed by "equal words": the replay is refused there.
+            assert_ne!(run(&with(eq_true.clone(), 3, eq_true.clone())), VALID);
+            // The then arm claimed by "different words".
+            assert_ne!(run(&with(ne_false.clone(), 3, ne_false.clone())), VALID);
+            // An empty derivation concludes nothing.
+            assert_ne!(run(&with(eq_true.clone(), 0, ne_false.clone())), VALID);
+            // A range past `derive_steps`.
+            assert_ne!(run(&with(eq_true.clone(), 4, ne_false.clone())), VALID);
+        }
+
         /// At an epoch boundary only relocation-invariant literals survive: an immediate tag test
         /// on a value's word and a stable word's comparison stay; a tag-clearing mask test, a
         /// raw comparison of a value's word, and a current-epoch load are dropped.

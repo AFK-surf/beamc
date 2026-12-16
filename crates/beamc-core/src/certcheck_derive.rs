@@ -1618,6 +1618,7 @@ fn row_prim(ar: &mut Arena, g: &Gamma, st: &mut St, s: Step, work: &mut u64) {
 mod tests {
     use super::*;
     use crate::mach::{AluOp, Cond, ShiftOp};
+    use alloc::format;
     use crate::ssa_sym::sym::{cond_code, shift_code};
 
     #[test]
@@ -1994,5 +1995,470 @@ mod tests {
         g3.vals.push((is_tuple, true));
         let steps4 = [st(AX_SEED, 0, 0, 0, 0, 0), st(AX_SATURATE, 0, 0, 0, 0, 0), st(AX_HDR, NONE, NONE, NONE, NONE, 1)];
         assert!(concludes(&derive_replay(&mut ar3, &g3, &steps4, &mut w), cond3, true));
+    }
+
+    // ---- word-layer soundness, property-tested ----
+    //
+    // One invariant: for every concrete valuation ρ of the `Val` leaves, if every literal of Γ
+    // holds under ρ, the replay is not ⊥ and everything it keeps (each domain, excluded point
+    // and relation) holds of ρ. Graphs, literals and ρ are random; ρ picks Γ's polarities, so Γ
+    // is always satisfiable and any ⊥ or violated fact is unsound.
+
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            // xorshift64*
+            self.0 ^= self.0 >> 12;
+            self.0 ^= self.0 << 25;
+            self.0 ^= self.0 >> 27;
+            self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+        }
+        fn below(&mut self, n: u64) -> u64 {
+            self.next() % n
+        }
+    }
+
+    const EDGE: [u64; 16] = [0, 1, 2, 3, 4, 7, 15, 63, 64, 0xFF, 1 << 32, (1 << 63) - 1, 1 << 63, u64::MAX, u64::MAX - 1, u64::MAX - 15];
+
+    fn pick_word(r: &mut Rng) -> u64 {
+        match r.below(4) {
+            0 => EDGE[r.below(16) as usize],
+            1 => r.below(64),
+            2 => (r.below(64) as i64 - 32) as u64,
+            _ => r.next(),
+        }
+    }
+
+    fn eval(ar: &Arena, rho: &[u64], n: u32) -> u64 {
+        match ar.get(n) {
+            Node::Val(i) => rho[i as usize],
+            Node::Imm(k) => k,
+            Node::Add(a, b) => eval(ar, rho, a).wrapping_add(eval(ar, rho, b)),
+            Node::Sub(a, b) => eval(ar, rho, a).wrapping_sub(eval(ar, rho, b)),
+            Node::And(a, b) => eval(ar, rho, a) & eval(ar, rho, b),
+            Node::Or(a, b) => eval(ar, rho, a) | eval(ar, rho, b),
+            Node::Xor(a, b) => eval(ar, rho, a) ^ eval(ar, rho, b),
+            Node::Mul(a, b) => eval(ar, rho, a).wrapping_mul(eval(ar, rho, b)),
+            Node::Shift(s, a, k) => {
+                let x = eval(ar, rho, a);
+                let k = (k % 64) as u32;
+                if s == SH_SHL {
+                    x << k
+                } else if s == SH_SHR {
+                    x >> k
+                } else {
+                    ((x as i64) >> k) as u64
+                }
+            }
+            Node::SetCC(c, a, b) => cond_holds(c, eval(ar, rho, a), eval(ar, rho, b)) as u64,
+            other => panic!("eval: not a word node {other:?}"),
+        }
+    }
+
+    /// The condition codes' meaning, written apart from `const_cond`.
+    fn cond_holds(c: u8, a: u64, b: u64) -> bool {
+        match c {
+            C_EQ => a == b,
+            C_NE => a != b,
+            C_LT => (a as i64) < (b as i64),
+            C_LE => (a as i64) <= (b as i64),
+            C_GT => (a as i64) > (b as i64),
+            C_GE => (a as i64) >= (b as i64),
+            C_ULT => a < b,
+            C_ULE => a <= b,
+            C_UGT => a > b,
+            C_UGE => a >= b,
+            _ => panic!("code {c}"),
+        }
+    }
+
+    fn in_dom(d: Dom, v: u64) -> bool {
+        v & d.z == 0 && v & d.o == d.o && d.slo <= v as i64 && v as i64 <= d.shi && d.ulo <= v && v <= d.uhi
+    }
+
+    /// A random word graph over `nv` leaves; returns its nodes (leaves and constants first).
+    fn random_graph(ar: &mut Arena, r: &mut Rng, nv: u32) -> Vec<u32> {
+        let mut pool: Vec<u32> = Vec::new();
+        for i in 0..nv {
+            pool.push(ar.val(i));
+        }
+        for _ in 0..2 {
+            let k = pick_word(r);
+            pool.push(ar.imm(k));
+        }
+        let ops = 1 + r.below(6);
+        for _ in 0..ops {
+            let a = pool[r.below(pool.len() as u64) as usize];
+            let b = if r.below(2) == 0 {
+                let k = pick_word(r);
+                ar.imm(k)
+            } else {
+                pool[r.below(pool.len() as u64) as usize]
+            };
+            let n = match r.below(7) {
+                0 => ar.add(a, b, false),
+                1 => ar.add(a, b, true),
+                2 => ar.alu(AluOp::And, a, b),
+                3 => ar.alu(AluOp::Or, a, b),
+                4 => ar.alu(AluOp::Xor, a, b),
+                5 => {
+                    let op = [ShiftOp::Shl, ShiftOp::Shr, ShiftOp::Sar][r.below(3) as usize];
+                    let amt = r.below(64) as u8;
+                    ar.shift(op, a, amt)
+                }
+                _ => ar.alu(AluOp::Sub, a, b),
+            };
+            pool.push(n);
+        }
+        pool
+    }
+
+    fn check_sound(ar: &Arena, rho: &[u64], r: &St, what: &str) {
+        assert!(!r.bottom, "{what}: ⊥ on a satisfiable Γ (ρ = {rho:?})");
+        if r.bad {
+            return;
+        }
+        for &(n, d) in &r.doms {
+            let v = eval(ar, rho, n);
+            assert!(in_dom(d, v), "{what}: node {n} = {:?} is {v:#x} under ρ = {rho:?}, outside {d:?}", ar.get(n));
+        }
+        for &(n, k) in &r.ex {
+            assert_ne!(eval(ar, rho, n), k, "{what}: excluded point {k:#x} of node {n} taken under ρ = {rho:?}");
+        }
+        for &(c, x, y) in &r.rel {
+            assert!(cond_holds(c, eval(ar, rho, x), eval(ar, rho, y)), "{what}: relation ({c}, {x}, {y}) false under ρ = {rho:?}");
+        }
+    }
+
+    #[test]
+    fn word_layer_sound_on_random_graphs() {
+        let mut r = Rng(0x9E37_79B9_7F4A_7C15);
+        let mut kept = 0usize;
+        for it in 0..20_000 {
+            let mut ar = Arena::new();
+            let nv = 1 + r.below(2) as u32;
+            let pool = random_graph(&mut ar, &mut r, nv);
+            let rho: Vec<u64> = (0..nv).map(|_| pick_word(&mut r)).collect();
+            // Literals: random compares among the graph's words and constants, signed by ρ.
+            let mut g = gamma(&[]);
+            let nl = 1 + r.below(3);
+            for _ in 0..nl {
+                let x = pool[r.below(pool.len() as u64) as usize];
+                let y = if r.below(3) == 0 {
+                    pool[r.below(pool.len() as u64) as usize]
+                } else {
+                    // A constant near x's value under ρ, so the literal cuts close.
+                    let v = eval(&ar, &rho, x);
+                    let k = match r.below(3) {
+                        0 => v,
+                        1 => v.wrapping_add(r.below(5)).wrapping_sub(2),
+                        _ => pick_word(&mut r),
+                    };
+                    ar.imm(k)
+                };
+                let c = r.below(10) as u8;
+                let n = ar.intern(Node::SetCC(c, x, y));
+                let pol = cond_holds(c, eval(&ar, &rho, x), eval(&ar, &rho, y));
+                g.lits.push(n, pol);
+            }
+            let mut w = 0u64;
+            // The domain's own fixed point.
+            let full = derive_replay(&mut ar, &g, &[st(AX_SEED, 0, 0, 0, 0, 0), st(AX_SATURATE, 0, 0, 0, 0, 0)], &mut w);
+            check_sound(&ar, &rho, &full, &format!("#{it} saturate"));
+            if !full.bad {
+                kept += full.doms.len();
+            }
+            // Single literals and single transfer steps, in a random order.
+            let mut steps = Vec::new();
+            for i in 0..nl {
+                steps.push(st(AX_LIT, i as u32, 0, 0, 0, 0));
+            }
+            for _ in 0..6 {
+                let n = pool[r.below(pool.len() as u64) as usize];
+                if has_transfer(&ar, n) {
+                    let row = if r.below(2) == 0 { AX_W_FWD } else { AX_W_BWD };
+                    steps.push(st(row, n, 0, 0, 0, 0));
+                }
+            }
+            let manual = derive_replay(&mut ar, &g, &steps, &mut w);
+            check_sound(&ar, &rho, &manual, &format!("#{it} steps {steps:?}"));
+        }
+        // The property is not vacuous: the replays keep facts.
+        assert!(kept > 20_000, "only {kept} domains kept");
+    }
+
+    fn empty_st() -> St {
+        St { doms: Vec::new(), ex: Vec::new(), rel: Vec::new(), vals: Vec::new(), bottom: false, bad: false }
+    }
+
+    /// A domain holding `v`, loosened at random (bits forgotten, interval ends widened).
+    fn loose_dom(r: &mut Rng, v: u64) -> Dom {
+        let keep = r.next() | r.next();
+        let mut d = exact(v);
+        d.z &= keep;
+        d.o &= keep;
+        if r.below(3) != 0 {
+            d.slo = (v as i64).saturating_sub(r.below(4) as i64);
+            d.shi = (v as i64).saturating_add(r.below(4) as i64);
+        } else {
+            d.slo = i64::MIN;
+            d.shi = i64::MAX;
+        }
+        if r.below(3) != 0 {
+            d.ulo = v.saturating_sub(r.below(4));
+            d.uhi = v.saturating_add(r.below(4));
+        } else {
+            d.ulo = 0;
+            d.uhi = u64::MAX;
+        }
+        d
+    }
+
+    /// `reduce` keeps every value the input domain and the excluded points allow, and reaches
+    /// the normal form its comments state (known bits bound the unsigned ends; a known sign
+    /// bit picks the signed half; on the non-negative half the intervals agree; no end is an
+    /// excluded point; a single point has every bit known).
+    #[test]
+    fn reduce_sound_and_normal() {
+        let mut r = Rng(0xD1B5_4A32_D192_ED03);
+        for it in 0..50_000 {
+            let v = pick_word(&mut r);
+            let d0 = loose_dom(&mut r, v);
+            let mut st = empty_st();
+            for _ in 0..r.below(4) {
+                // Excluded points near the ends (never v itself).
+                let k = match r.below(4) {
+                    0 => d0.slo as u64,
+                    1 => d0.shi as u64,
+                    2 => d0.ulo,
+                    _ => d0.uhi,
+                };
+                let k = if r.below(2) == 0 { k } else { k.wrapping_add(1) };
+                if k != v {
+                    st.ex.push((7, k));
+                }
+            }
+            let d1 = reduce(&st, 7, d0);
+            assert!(in_dom(d1, v), "#{it}: reduce({d0:?}, ex {:?}) = {d1:?} lost {v:#x}", st.ex);
+            // One call is not always a fixed point (the single-point step sets the bits after
+            // the unsigned ends were bounded by them); the normal form is the fixed point's.
+            let mut d = d1;
+            let mut n = 0;
+            loop {
+                let e = reduce(&st, 7, d);
+                assert!(in_dom(e, v), "#{it}: reduce lost {v:#x} on round {n}");
+                if e == d || n == 8 {
+                    break;
+                }
+                d = e;
+                n += 1;
+            }
+            assert!(n < 8, "#{it}: reduce does not settle: {d:?}");
+            assert!(d.ulo >= d.o && d.uhi <= !d.z, "#{it}: unsigned ends not bounded by bits: {d:?}");
+            if d.z >> 63 == 1 {
+                assert!(d.slo >= 0, "#{it}: sign known 0, slo {}", d.slo);
+            }
+            if d.o >> 63 == 1 {
+                assert!(d.shi <= -1, "#{it}: sign known 1, shi {}", d.shi);
+            }
+            if d.slo >= 0 {
+                assert!(d.ulo >= d.slo as u64 && d.uhi <= d.shi as u64, "#{it}: halves disagree {d:?}");
+                assert!(d.uhi > 0x7FFF_FFFF_FFFF_FFFF || d.shi <= d.uhi as i64, "#{it}: shi above uhi {d:?}");
+                assert!(d.ulo > 0x7FFF_FFFF_FFFF_FFFF || d.slo >= d.ulo as i64, "#{it}: slo below ulo {d:?}");
+            }
+            if d.slo < d.shi {
+                assert!(!is_excluded(&st, 7, d.slo as u64) && !is_excluded(&st, 7, d.shi as u64), "#{it}: signed end excluded {d:?}");
+            }
+            if d.ulo < d.uhi {
+                assert!(!is_excluded(&st, 7, d.ulo) && !is_excluded(&st, 7, d.uhi), "#{it}: unsigned end excluded {d:?}");
+            }
+            if d.slo == d.shi {
+                assert_eq!(known(d), Some(d.slo as u64), "#{it}: single point not exact {d:?}");
+            }
+        }
+        // An excluded single point empties the domain.
+        let mut st = empty_st();
+        st.ex.push((7, 5));
+        assert!(dom_empty(reduce(&st, 7, exact(5))));
+        assert!(!dom_empty(reduce(&st, 7, exact(6))));
+    }
+
+    /// The domain queries (`known`, `mask_is`, `mask_not`, `word_ne`) never claim what a value
+    /// in the domain contradicts, and on an exact domain they decide every question.
+    #[test]
+    fn domain_queries_sound_and_exact() {
+        let mut r = Rng(0x94D0_49BB_1331_11EB);
+        for it in 0..50_000 {
+            let v = pick_word(&mut r);
+            let exact_case = r.below(3) == 0;
+            let d = if exact_case { exact(v) } else { loose_dom(&mut r, v) };
+            let mut st = empty_st();
+            let k = match r.below(4) {
+                0 => v,
+                1 => v.wrapping_add(1),
+                2 => v.wrapping_sub(1),
+                _ => pick_word(&mut r),
+            };
+            if r.below(4) == 0 && k != v {
+                st.ex.push((3, k));
+            }
+            let m = match r.below(3) {
+                0 => 3,
+                1 => 0x3F,
+                _ => r.next(),
+            };
+            let w = if r.below(2) == 0 { v } else { pick_word(&mut r) };
+            if let Some(x) = known(d) {
+                assert_eq!(x, v, "#{it}: known {d:?}");
+            }
+            if mask_is(d, m, w) {
+                assert_eq!(v & m, w & m, "#{it}: mask_is {d:?} {m:#x} {w:#x}");
+            }
+            if mask_not(d, m, w) {
+                assert_ne!(v & m, w & m, "#{it}: mask_not {d:?} {m:#x} {w:#x}");
+            }
+            if word_ne(&st, 3, d, k) {
+                assert_ne!(v, k, "#{it}: word_ne {d:?} {k:#x}");
+            }
+            if exact_case {
+                assert_eq!(known(d), Some(v));
+                assert_eq!(mask_is(d, m, w), v & m == w & m, "#{it}: exact mask_is");
+                assert_eq!(mask_not(d, m, w), v & m != w & m, "#{it}: exact mask_not");
+                assert_eq!(word_ne(&empty_st(), 3, d, k), v != k, "#{it}: exact word_ne");
+            }
+        }
+        // Each disjunct of `word_ne` decides alone.
+        let st = empty_st();
+        let mut d = top();
+        d.slo = 10;
+        assert!(word_ne(&st, 3, d, 9) && !word_ne(&st, 3, d, 10));
+        let mut d = top();
+        d.shi = 10;
+        assert!(word_ne(&st, 3, d, 11) && !word_ne(&st, 3, d, 10));
+        let mut d = top();
+        d.ulo = 10;
+        assert!(word_ne(&st, 3, d, 9) && !word_ne(&st, 3, d, 10));
+        let mut d = top();
+        d.uhi = 10;
+        assert!(word_ne(&st, 3, d, 11) && !word_ne(&st, 3, d, 10));
+        let mut st2 = empty_st();
+        st2.ex.push((3, 4));
+        assert!(word_ne(&st2, 3, top(), 4) && !word_ne(&st2, 3, top(), 5) && !word_ne(&st2, 2, top(), 4));
+    }
+
+    /// `const_cond`, `negate`, `swap`, `sadd`, `uadd` against their definitions on edge values.
+    #[test]
+    fn word_helpers_match_definitions() {
+        let vals: Vec<u64> = EDGE.iter().copied().chain([5u64, (-1i64) as u64, (-5i64) as u64, i64::MIN as u64 + 1]).collect();
+        for c in 0..10u8 {
+            for &a in &vals {
+                for &b in &vals {
+                    assert_eq!(const_cond(c, a, b), cond_holds(c, a, b), "const_cond {c} {a:#x} {b:#x}");
+                    assert_eq!(cond_holds(negate(c), a, b), !cond_holds(c, a, b), "negate {c}");
+                    assert_eq!(cond_holds(swap(c), b, a), cond_holds(c, a, b), "swap {c}");
+                }
+            }
+        }
+        let iv: Vec<i64> = vals.iter().map(|&x| x as i64).collect();
+        for &alo in &iv {
+            for &ahi in &iv {
+                for &blo in &iv {
+                    for &bhi in &iv {
+                        if alo > ahi || blo > bhi {
+                            continue;
+                        }
+                        let (lo, hi) = sadd(alo, ahi, blo, bhi);
+                        let (rlo, rhi) = (alo as i128 + blo as i128, ahi as i128 + bhi as i128);
+                        if rlo >= i64::MIN as i128 && rhi <= i64::MAX as i128 {
+                            assert_eq!((lo as i128, hi as i128), (rlo, rhi), "sadd exact {alo} {ahi} {blo} {bhi}");
+                        } else {
+                            assert_eq!((lo, hi), (i64::MIN, i64::MAX), "sadd overflow {alo} {ahi} {blo} {bhi}");
+                        }
+                    }
+                }
+            }
+        }
+        for &alo in &vals {
+            for &ahi in &vals {
+                for &blo in &vals {
+                    for &bhi in &vals {
+                        if alo > ahi || blo > bhi {
+                            continue;
+                        }
+                        let (lo, hi) = uadd(alo, ahi, blo, bhi);
+                        if ahi as u128 + bhi as u128 <= u64::MAX as u128 {
+                            assert_eq!((lo, hi), (alo + blo, ahi + bhi));
+                        } else {
+                            assert_eq!((lo, hi), (0, u64::MAX));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Whether exact operands make `n` exact through the domain's transfers.
+    fn pinnable(ar: &Arena, rho: &[u64], n: u32) -> bool {
+        match ar.get(n) {
+            Node::Val(_) | Node::Imm(_) => true,
+            Node::And(a, b) | Node::Or(a, b) | Node::Xor(a, b) => pinnable(ar, rho, a) && pinnable(ar, rho, b),
+            Node::Shift(_, a, _) => pinnable(ar, rho, a),
+            Node::Add(a, b) => {
+                let (x, y) = (eval(ar, rho, a) as i64, eval(ar, rho, b) as i64);
+                x.checked_add(y).is_some() && signed_pinnable(ar, rho, a) && signed_pinnable(ar, rho, b)
+            }
+            Node::Sub(a, b) => {
+                let (x, y) = (eval(ar, rho, a) as i64, eval(ar, rho, b) as i64);
+                y != i64::MIN && x.checked_sub(y).is_some() && signed_pinnable(ar, rho, a) && signed_pinnable(ar, rho, b)
+            }
+            _ => false,
+        }
+    }
+
+    /// Pinned with an exact signed interval (the add / sub transfer reads only the signed
+    /// interval): leaves and adds carry one; a bitwise node only when non-negative (`reduce`
+    /// turns known bits into a signed interval through the known-0 sign bit only).
+    fn signed_pinnable(ar: &Arena, rho: &[u64], n: u32) -> bool {
+        match ar.get(n) {
+            Node::Val(_) | Node::Imm(_) | Node::Add(..) | Node::Sub(..) => pinnable(ar, rho, n),
+            _ => pinnable(ar, rho, n) && (eval(ar, rho, n) as i64) >= 0,
+        }
+    }
+
+    /// Precision: with every leaf pinned by an `==` literal, saturation pins every bitwise and
+    /// shift node, and every add / sub whose signed result does not overflow.
+    #[test]
+    fn exact_leaves_pin_the_graph() {
+        let mut r = Rng(0xBF58_476D_1CE4_E5B9);
+        for it in 0..5_000 {
+            let mut ar = Arena::new();
+            let nv = 1 + r.below(2) as u32;
+            let pool = random_graph(&mut ar, &mut r, nv);
+            let rho: Vec<u64> = (0..nv).map(|_| pick_word(&mut r)).collect();
+            let mut g = gamma(&[]);
+            for i in 0..nv {
+                let k = ar.imm(rho[i as usize]);
+                let n = ar.intern(Node::SetCC(C_EQ, pool[i as usize], k));
+                g.lits.push(n, true);
+            }
+            // Name every graph node through one more literal so saturation walks it.
+            for &n in &pool[nv as usize..] {
+                if ar.imm_of(n).is_none() {
+                    let any = ar.imm(0);
+                    let l = ar.intern(Node::SetCC(C_ULE, any, n));
+                    g.lits.push(l, true);
+                }
+            }
+            let mut w = 0u64;
+            let s = derive_replay(&mut ar, &g, &[st(AX_SEED, 0, 0, 0, 0, 0), st(AX_SATURATE, 0, 0, 0, 0, 0)], &mut w);
+            assert!(!s.bottom && !s.bad, "#{it}: refused");
+            check_sound(&ar, &rho, &s, &format!("#{it} pinned"));
+            for &n in &pool {
+                let expect = pinnable(&ar, &rho, n);
+                if expect {
+                    assert_eq!(known(dom_of(&ar, &s, n)), Some(eval(&ar, &rho, n)), "#{it}: node {n} = {:?} not pinned ({:?})", ar.get(n), dom_of(&ar, &s, n));
+                }
+            }
+        }
     }
 }
