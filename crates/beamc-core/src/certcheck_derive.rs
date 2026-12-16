@@ -3478,6 +3478,55 @@ mod value_model_tests {
         assert!(concluded.iter().all(|&n| n > 100) && refused_false > 40_000, "{concluded:?} {refused_false}");
     }
 
+    /// `AX_TERMCMP` with a named compare (`s.b`) uses it only when it is the compare of exactly
+    /// these two words, of the claim's exactness, in `Γ.epoch`: a compare of another pair, of the
+    /// other exactness (`1 == 1.0` but not `=:=`), or of another epoch decides nothing.
+    #[test]
+    fn termcmp_uses_only_the_named_compare_of_its_words() {
+        use crate::certcheck_mach::TERM_CMP_WRITES;
+        // (exactness, left leaf, right leaf, epoch) of the named compare; it says "less" (-1)
+        // or "equal" (0); the claim is about leaves 0 and 1 in epoch 0.
+        let decoys: [(u32, u32, u32, u32, i64, u16, u64); 4] = [
+            (0, 0, 2, 0, -1, 4, 1), // `<` from a compare of leaves 0 and 2
+            (0, 2, 1, 0, -1, 4, 1), // `<` from a compare of leaves 2 and 1
+            (0, 0, 1, 1, -1, 4, 1), // `<` from a compare of another epoch
+            (0, 0, 1, 0, 0, 0, 1),  // `=:=` from an arithmetic `==`
+        ];
+        for (i, &(ex, l, r, e, val, cc, k)) in decoys.iter().enumerate() {
+            let mut ar = Arena::new();
+            let (x, y) = (ar.val(0), ar.val(1));
+            let (xl, xr) = (ar.val(l), ar.val(r));
+            let tc = ar.intern_ck(Node::Opaque(OPQ_TERM_CMP + 2 * (e * TERM_CMP_WRITES) + ex, xl, xr));
+            let kv = ar.imm(val as u64);
+            let lit = ar.intern_ck(Node::SetCC(C_EQ, tc, kv));
+            let mut lits = Lits::new();
+            lits.push(lit, true);
+            let claim = ar.intern_ck(Node::Op(OP_CMP + cc, x, y));
+            let g = Gamma { epoch: 0, lits, vals: Vec::new(), lit_kinds: Vec::new(), unborn: Vec::new(), goal: claim };
+            let seed = Step { row: AX_SEED, a: NONE, b: NONE, c: NONE, d: NONE, k: 0 };
+            let row = Step { row: AX_TERMCMP, a: claim, b: tc, c: NONE, d: NONE, k };
+            for steps in [alloc::vec![row], alloc::vec![seed, row]] {
+                let mut work = 0u64;
+                let st = derive_replay(&mut ar, &g, &steps, &mut work);
+                assert!(st.bad && !has_val(&st.vals, claim, k != 0), "decoy {i}: concluded from another compare");
+            }
+        }
+        // The named compare of the right pair, exactness and epoch decides (the test is not vacuous).
+        let mut ar = Arena::new();
+        let (x, y) = (ar.val(0), ar.val(1));
+        // `<` is an arithmetic order: the compare of exactness 0.
+        let tc = ar.intern_ck(Node::Opaque(OPQ_TERM_CMP, x, y));
+        let kv = ar.imm((-1i64) as u64);
+        let lit = ar.intern_ck(Node::SetCC(C_EQ, tc, kv));
+        let mut lits = Lits::new();
+        lits.push(lit, true);
+        let claim = ar.intern_ck(Node::Op(OP_CMP + 4, x, y));
+        let g = Gamma { epoch: 0, lits, vals: Vec::new(), lit_kinds: Vec::new(), unborn: Vec::new(), goal: claim };
+        let mut work = 0u64;
+        let st = derive_replay(&mut ar, &g, &[Step { row: AX_SEED, a: NONE, b: NONE, c: NONE, d: NONE, k: 0 }, Step { row: AX_TERMCMP, a: claim, b: tc, c: NONE, d: NONE, k: 1 }], &mut work);
+        assert!(!st.bad && has_val(&st.vals, claim, true));
+    }
+
     /// `AX_HDR_INV` reads a header only from a true `IS_TAGGED_TUPLE` / `TEST_ARITY` fact: the
     /// same shape with any other op (an integer parameter, a header literal to meet) is refused
     /// and adds no fact.
