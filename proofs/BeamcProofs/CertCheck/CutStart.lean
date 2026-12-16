@@ -111,7 +111,6 @@ theorem path_valid_start {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.O
   obtain ⟨hsegl, rfl⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hseg
   refine ⟨hpcl, hpxl, hsegl, hkl, ?_⟩
   pb h as st0 with hst0
-  pb h as vub with hvub
   pb h as ⟨ar1, work1, v5, v6, v7, v8, v9, mc, v10, st1, code⟩ with h1
   obtain ⟨_, _, _, _, e1⟩ := path_loop0_k h1
   simp only [Prod.mk.injEq] at e1
@@ -158,7 +157,7 @@ theorem path_valid_start {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.O
   have hps := (BeamcProofs.CertCheck.Source4.source4_facts_spec hs4).2
   have hstart : StartRun f cert abi bifs vals ci.val ar work work1 ar40 { st2 with epoch_regs := v11 }
       v13 v15 ps0.facts l1 :=
-    ⟨hkl, hil, st0, st1, st2, ar1, ar2, ar3, v11, v14, l, v12, ps0, vub, hst0, hvub, h1, hheap, hv11,
+    ⟨hkl, hil, st0, st1, st2, ar1, ar2, ar3, v11, v14, l, v12, ps0, hst0, h1, hheap, hv11,
       rfl, hl, hv12, hv13, hv14, hv15, hs4, rfl, hsf⟩
   have hl0 : ps0.lits = l := by rw [hps]
   rw [hps] at hloop

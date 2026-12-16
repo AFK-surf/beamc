@@ -44,12 +44,11 @@ theorem startRun_det {f : BeamcCore.Opt.ssa.SsaFunction} {cert : certfmt.Cert}
     (h1 : StartRun f cert abi bifs vals c ar0 w w1 ar st env rd sf lits)
     (h2 : StartRun f cert abi bifs vals c ar0 w w1' ar' st' env' rd' sf' lits') :
     w1' = w1 ∧ ar' = ar ∧ st' = st ∧ env' = env ∧ rd' = rd ∧ sf' = sf ∧ lits' = lits := by
-  obtain ⟨hk, hi, st0, st1, st2, ar1, ar2, ar3, v11, v14, l0, bf, ps, vub, e1, eu, e2, e3, e4, rfl,
-    e5, e6, e7, e8, e9, e10, rfl, e11⟩ := h1
-  obtain ⟨hk', hi', st0', st1', st2', ar1', ar2', ar3', v11', v14', l0', bf', ps', vub', e1', eu', e2',
-    e3', e4', rfl, e5', e6', e7', e8', e9', e10', rfl, e11'⟩ := h2
+  obtain ⟨hk, hi, st0, st1, st2, ar1, ar2, ar3, v11, v14, l0, bf, ps, e1, e2, e3, e4, rfl, e5, e6,
+    e7, e8, e9, e10, rfl, e11⟩ := h1
+  obtain ⟨hk', hi', st0', st1', st2', ar1', ar2', ar3', v11', v14', l0', bf', ps', e1', e2', e3', e4',
+    rfl, e5', e6', e7', e8', e9', e10', rfl, e11'⟩ := h2
   rw [e1] at e1'; obtain rfl := Result.ok_injective e1'
-  rw [eu] at eu'; obtain rfl := Result.ok_injective eu'
   rw [e2] at e2'
   simp only [Result.ok.injEq, Prod.mk.injEq, true_and, and_true] at e2'
   obtain ⟨rfl, rfl, rfl⟩ := e2'

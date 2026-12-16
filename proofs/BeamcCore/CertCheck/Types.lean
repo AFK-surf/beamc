@@ -354,7 +354,6 @@ structure certcheck_mach.MState where
   stack_lo : Std.I64
   stack_hi : Std.I64
   terms : alloc.vec.Vec Std.U32
-  unboxed : alloc.vec.Vec Bool
   tags : alloc.vec.Vec (Std.U32 × Std.U64)
   sizes : alloc.vec.Vec (Std.U32 × Std.I64)
   heap_reg : Std.U32
