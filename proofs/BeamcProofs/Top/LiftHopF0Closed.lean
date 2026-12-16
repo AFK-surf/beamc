@@ -33,6 +33,7 @@ import BeamcProofs.Top.LiftCalleeEntry
 import BeamcProofs.Top.LiftLocalEntry
 import BeamcProofs.Top.DirectImports
 import BeamcProofs.Top.LiftDirectTails
+import BeamcProofs.Top.LiftMakeFunRows
 import BeamcProofs.Top.LiftLocalCallSite
 
 /-! **`liftHop_f0_closed` (Front C, the narrow closure of the lift hop).** `liftHop_f0` with every
@@ -177,7 +178,7 @@ theorem liftHop_f0_closed
     (LiftF0Sites.stopsF0_of_placed placedInputs f0PlacedOrLabel) neverBlocksF0
   obtain ⟨std, accepted⟩ := referenceF0 core real f0Functions
     (directTailsLinked_of_real real narrow) (directCallsLinked_of_real real narrow)
-    (makeFunsLinked_of_lift real.lifts real.prepares narrow) constTyped
+    (makeFunsLinked_of_lift real.lifts real.prepares real.decoded narrow) constTyped
   have linked := LiftSsaExt.program_reference accepted
   have full := Opt.Extracted.CoreToFullSsa.programExt_of_program_with accepted
   exact liftHop_f0 coverage runtime real allowed noApply tailBif codeFits atoms linked

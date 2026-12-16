@@ -131,20 +131,6 @@ theorem refFunction_of_rows {link : CoreToFullSsa.Link} {f : BeamcCore.Opt.ssa.S
       exact ⟨_, List.getElem?_eq_getElem ht, arity⟩
     case TailCallDirect c args => exact nd c args rfl
 
-/-- TODO(FunT switch, Front B, REFERENCE-MAKEFUN): every lifted `MakeFun` row is accepted under the
-plan's FunT index table. Per row: `LiftF0Rows.lift_function_f0` with `made` the reference condition,
-whose `make_fun3` premise (`CallsDirect`, third conjunct) `FunIndexTable.refInstr_makeFun_funIndexOf`
-gives from `LiftFunTEntry.funT_entry_function`, `DecodeProj.funs_func_info_of_decoded` and
-`TablesNarrow.makeFunFits`; its `first` premise needs the plan's module atoms distinct
-(`check_unique_modules` after `sort_pairs`). WIP stub. -/
-theorem makeFunsLinked_of_lift {beam : BeamcCore.Lift.beam.BeamProgram} {core : BeamcCore.Opt.ssa.SsaProgram}
-    {plan : BeamcCore.Lift.ssa.program.LiftPlan}
-    (_lifts : BeamcCore.Lift.ssa.program.lift_program beam = ok (.Ok core))
-    (_prepares : BeamcCore.Lift.ssa.program.lift_prepare beam = ok (.Ok plan))
-    (_narrow : BeamcCore.Lift.ssa.program.check_narrow beam core true = ok (.Ok ())) :
-    MakeFunsLinked core (some (LiftFunIndex.funIndexOf plan)) := by
-  sorry
-
 /-- **`REFERENCE-F0`, proved.** -/
 theorem referenceF0 : ReferenceF0 := by
   intro core real shapes direct calls makeFuns typed

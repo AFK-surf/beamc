@@ -37,6 +37,7 @@ import BeamcProofs.Top.CertifiedX86Only
 import BeamcProofs.Top.FunIndexTop
 import BeamcProofs.Top.FunIndexTable
 import BeamcProofs.Top.TailSitesF0
+import BeamcProofs.Top.LiftMakeFunRows
 
 namespace BeamcProofs.Top.General
 
@@ -683,7 +684,8 @@ theorem reference_of_run_with {prod : Production} {raw : List (Slice Std.U8)} {t
   have rows := LiftF0Rows.lift_function_f0 shape (fun _ _ _ _ _ _ => LiftF0Rows.callsDirect_true _) run'
   have makeFuns : LiftHopGeneric.MakeFunsLinked st.core (some st.funIndex) := by
     rw [Stages.funIndex_of_prepared prepared]
-    exact LiftHopGeneric.makeFunsLinked_of_lift spec.lifted prepared narrow
+    exact LiftHopGeneric.makeFunsLinked_of_lift spec.lifted prepared
+      (fun m mem => decoded_member spec.decoded m (by rw [← spec.program]; exact mem)) narrow
   exact LiftHopGeneric.refFunction_of_rows (LiftHopGeneric.verify_code_of_function verified) rows
     (directTails f member) (directCalls f member) (makeFuns f member) (typed f member)
 
