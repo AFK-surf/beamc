@@ -6319,6 +6319,78 @@ mod path_check {
             assert!(bad.is_empty(), "(case, got, want): {:?}", bad);
         }
 
+        /// The same edge through frame slots: `b0` stores `b` / `a` in `[SpEntry - 8]` /
+        /// `[SpEntry - 16]`, the end cut's contract names those slots, `b1` returns the first.
+        /// The contract's slot locations are read where they are (`loc_node`); stores in the
+        /// other order, a narrow store, and a contract naming another slot are refused.
+        #[test]
+        fn edge_through_frame_slots() {
+            let b0 = SsaBlock { id: BlockId(0), params: alloc::vec![ValId(0), ValId(1)], instrs: Vec::new(), term: SsaTerm::Jump { target: BlockId(1), args: alloc::vec![ValId(1), ValId(0)] } };
+            let b1 = SsaBlock { id: BlockId(1), params: alloc::vec![ValId(2), ValId(3)], instrs: Vec::new(), term: SsaTerm::Return(alloc::vec![ValId(2)]) };
+            let f = func(alloc::vec![b0, b1], alloc::vec![ValType::I64; 4]);
+            // `order`: true stores b at -8 and a at -16; `width` of the stores.
+            let segs = |ar: &mut Arena, order: bool, width: u8| {
+                let r0 = ar.intern_ck(in_reg(0));
+                let r1 = ar.intern_ck(in_reg(1));
+                let sp = ar.intern_ck(Node::SpEntry);
+                let k8 = ar.imm((-8i64) as u64);
+                let k16 = ar.imm((-16i64) as u64);
+                let a8 = ar.add(sp, k8, false);
+                let a16 = ar.add(sp, k16, false);
+                let (v8, v16) = if order { (r1, r0) } else { (r0, r1) };
+                let m8 = ar.intern_ck(in_mem(a8, 8));
+                let m16 = ar.intern_ck(in_mem(a16, 8));
+                let s0 = Segment {
+                    steps: alloc::vec![
+                        st(StepKind::Float, alloc::vec![Write { loc: Loc::Mem { addr: a8, width }, val: v8 }, Write { loc: Loc::Mem { addr: a16, width: 8 }, val: v16 }], 1),
+                        st(StepKind::End, Vec::new(), NONE),
+                    ],
+                    ends: alloc::vec![(1, SegEnd::Edge { block: 1, args: alloc::vec![m8, m16] })],
+                };
+                let s1 = Segment { steps: alloc::vec![st(StepKind::End, Vec::new(), NONE)], ends: alloc::vec![(0, SegEnd::Return { vals: alloc::vec![m8] })] };
+                alloc::vec![s0, s1]
+            };
+            let good = || Cert {
+                cut: CutCert {
+                    cuts: alloc::vec![(0, 0), (1, 1)],
+                    paths: alloc::vec![
+                        PathCert { g_blocks: alloc::vec![0], g_arms: Vec::new(), f_blocks: alloc::vec![0], f_arms: alloc::vec![0], end: PathEnd::Block(1) },
+                        PathCert { g_blocks: alloc::vec![1], g_arms: Vec::new(), f_blocks: alloc::vec![1], f_arms: alloc::vec![0], end: PathEnd::Exit },
+                    ],
+                    inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }, CutInv { eqs: Vec::new(), facts: Vec::new() }],
+                    pure: Vec::new(),
+                },
+                contracts: alloc::vec![
+                    contract(alloc::vec![(MachLoc::Reg(0), val(0)), (MachLoc::Reg(1), val(1))]),
+                    contract(alloc::vec![(MachLoc::Slot(-16), val(3)), (MachLoc::Slot(-8), val(2))]),
+                ],
+                paths: alloc::vec![px(Vec::new()), px(Vec::new())],
+                cut_rank: alloc::vec![1, 0],
+            };
+            let abi_s = Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names: Vec::new(), heap_reg: NONE, stack_lo: 64, stack_hi: 0 };
+            let run = |cert: &Cert, order: bool, width: u8| {
+                let mut ar = Arena::new();
+                let ss = segs(&mut ar, order, width);
+                check_mach(&mut ar, &f, &ss, cert, &abi_s)
+            };
+            assert_eq!(run(&good(), true, 8), VALID);
+            assert_ne!(run(&good(), false, 8), VALID);
+            assert_ne!(run(&good(), true, 4), VALID);
+            let mut c = good();
+            c.contracts[1].mach_locs = alloc::vec![(MachLoc::Slot(-24), val(3)), (MachLoc::Slot(-8), val(2))];
+            assert_ne!(run(&c, true, 8), VALID);
+            let mut c = good();
+            c.contracts[1].mach_locs = alloc::vec![(MachLoc::Slot(-16), val(2)), (MachLoc::Slot(-8), val(3))];
+            assert_ne!(run(&c, true, 8), VALID);
+            // Locations listed out of order: a format error.
+            let mut c = good();
+            c.contracts[1].mach_locs = alloc::vec![(MachLoc::Slot(-8), val(2)), (MachLoc::Slot(-16), val(3))];
+            assert_eq!(run(&c, true, 8), CC_FORMAT);
+            let mut c = good();
+            c.contracts[1].mach_locs = alloc::vec![(MachLoc::Slot(-16), val(3)), (MachLoc::Slot(-16), val(3))];
+            assert_eq!(run(&c, true, 8), CC_FORMAT);
+        }
+
         /// A stutter path (the src stays at its block while the tgt moves from one cut to
         /// another): tgt `L0 -> L2` (both at src block 0), `L2 -> L1` (the swap of `b0 -> b1`),
         /// `L1: return`. The stutter must end at its start block and lower the cut rank (the
@@ -6935,6 +7007,25 @@ mod path_check {
             let mut ar3 = Arena::new();
             let wrong_reason = raise_seg(&mut ar3, 1, 1);
             assert_eq!(check_mach(&mut ar3, &f, &any_facts(&f), &[wrong_reason], &raise_cert(), &one), CC_END);
+        }
+
+        /// A raise ends the path like a return: a certificate decision or pair left unused at
+        /// it is a sync error.
+        #[test]
+        fn raise_leaves_nothing_unused() {
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0 };
+            let f = raise_fn();
+            let dec = Decision::FromTgtWord { step: 0, rule: W_I64_CMP, first: 0, count: 0 };
+            let mut c = raise_cert();
+            c.paths[0].decisions.push(dec);
+            let mut ar = Arena::new();
+            let seg = raise_seg(&mut ar, 1, 0);
+            assert_eq!(check_mach(&mut ar, &f, &[seg], &c, &one), CC_SYNC);
+            let mut c = raise_cert();
+            c.paths[0].pairs.push((0, 0));
+            let mut ar = Arena::new();
+            let seg = raise_seg(&mut ar, 1, 0);
+            assert_eq!(check_mach(&mut ar, &f, &[seg], &c, &one), CC_SYNC);
         }
 
         fn atom_test_fn(test: crate::ssa::TypeTest) -> SsaFunction {
@@ -8462,3 +8553,151 @@ mod path_check {
     }
 }
 
+
+/// State helpers pinned (mutation-test coverage, RC 2026-12-16): the register file's sorted
+/// search, read leaves, narrow reads and writes, object sizes, raw flags shapes, and the memo of
+/// `subst` over a wide DAG.
+#[cfg(test)]
+mod state_tests {
+    use super::*;
+
+    #[test]
+    fn register_file_is_a_sorted_map() {
+        let mut ar = Arena::new();
+        let mut st = MState::new();
+        let order = [9u32, 3, 15, 0, 7, 12, 1, 14, 5, 11, 2, 13, 4, 10, 6, 8];
+        for &r in &order {
+            let v = ar.imm(100 + r as u64);
+            reg_set(&mut st, r, v);
+        }
+        for &r in &order {
+            let v = reg_get(&mut ar, &mut st, r);
+            assert_eq!(ar.imm_of(v), Some(100 + r as u64), "r{r}");
+        }
+        // Overwrite: still one entry per register, the latest value.
+        for &r in &order {
+            let v = ar.imm(200 + r as u64);
+            reg_set(&mut st, r, v);
+        }
+        assert_eq!(st.regs.len(), order.len());
+        for w in st.regs.windows(2) {
+            assert!(w[0].0 < w[1].0);
+        }
+        for &r in &order {
+            let v = reg_get(&mut ar, &mut st, r);
+            assert_eq!(ar.imm_of(v), Some(200 + r as u64), "r{r}");
+        }
+        // An unbound register: a fresh node, the same on the second read.
+        let a = reg_get(&mut ar, &mut st, 40);
+        let b = reg_get(&mut ar, &mut st, 40);
+        assert_eq!(a, b);
+        assert!(matches!(ar.get(a), Node::Fresh(_)));
+        assert_eq!(find_reg(&st.regs, 7), 7);
+        assert_eq!(find_reg(&st.regs, 39), 16);
+    }
+
+    #[test]
+    fn read_leaves() {
+        let mut ar = Arena::new();
+        let a = ar.imm(64);
+        assert_eq!(leaf(in_reg(5)), Some(Leaf::Reg(5)));
+        assert_eq!(leaf(in_flags()), Some(Leaf::Flags));
+        assert_eq!(leaf(in_mem(a, 8)), Some(Leaf::Mem(a, 8)));
+        assert_eq!(leaf(in_mem(a, 1)), Some(Leaf::Mem(a, 1)));
+        assert_eq!(leaf(Node::Opaque(OPQ_IN_MEM + 255, a, NONE)), Some(Leaf::Mem(a, 255)));
+        assert_eq!(leaf(Node::Opaque(OPQ_IN_MEM + 256, a, NONE)), None);
+        assert_eq!(leaf(Node::Opaque(OPQ_IN_MEM + 8, a, a)), None);
+        assert_eq!(leaf(Node::Opaque(OPQ_IN_REG + IN_REG_LIMIT, NONE, NONE)), None);
+        assert_eq!(leaf(Node::Opaque(OPQ_IN_REG + 3, a, NONE)), None);
+        assert_eq!(leaf(Node::Opaque(OPQ_IN_REG + 3, NONE, a)), None);
+        assert_eq!(leaf(Node::Opaque(OPQ_IN_FLAGS, a, NONE)), None);
+        assert_eq!(leaf(Node::Opaque(OPQ_IN_MEM - 1, a, NONE)), None);
+        assert_eq!(leaf(Node::Add(a, a)), None);
+    }
+
+    #[test]
+    fn narrow_reads_and_writes() {
+        let mut ar = Arena::new();
+        let mut st = MState::new();
+        st.epoch = 3;
+        let sp = ar.intern_ck(Node::SpEntry);
+        let k = ar.imm((-8i64) as u64);
+        let a = ar.add(sp, k, false);
+        let e = ar.imm(3);
+        let n4 = ar.intern_ck(Node::Opaque(OPQ_LOAD_NARROW + 4, a, e));
+        assert_eq!(mem_read(&mut ar, &st, a, 4), n4);
+        let n8 = ar.intern_ck(Node::Load(a, 3));
+        assert_eq!(mem_read(&mut ar, &st, a, 8), n8);
+        // A word written at the same address (another node, same base and offset) is read back.
+        let v = ar.imm(77);
+        st.mem.push((a, 8, v));
+        let k2 = ar.imm((-8i64) as u64);
+        let a2 = ar.intern_ck(Node::Add(sp, k2));
+        assert_eq!(mem_read(&mut ar, &st, a2, 8), v);
+        // A narrow write: refused, and `narrow_mem` says so.
+        assert!(narrow_mem(&Write { loc: Loc::Mem { addr: a, width: 4 }, val: v }));
+        assert!(!narrow_mem(&Write { loc: Loc::Mem { addr: a, width: 8 }, val: v }));
+        assert!(!narrow_mem(&Write { loc: Loc::Reg(0), val: v }));
+        let mut st2 = MState::new();
+        assert!(!apply_writes(&mut ar, &mut st2, &[Write { loc: Loc::Mem { addr: a, width: 4 }, val: v }]));
+        assert!(apply_writes(&mut ar, &mut st2, &[Write { loc: Loc::Mem { addr: a, width: 8 }, val: v }]));
+    }
+
+    #[test]
+    fn object_sizes_take_the_largest_known() {
+        assert_eq!(size_of_obj(&[(4, 3), (5, 9), (4, 2)], 4), 3);
+        assert_eq!(size_of_obj(&[(4, 3), (5, 9)], 5), 9);
+        assert_eq!(size_of_obj(&[(5, 9)], 4), 1);
+        assert_eq!(size_of_obj(&[(4, 1)], 4), 1);
+        assert_eq!(size_of_obj(&[], 4), 1);
+    }
+
+    /// Flags writes keep their raw `Sub` / `Add` shape (operands substituted, in order).
+    #[test]
+    fn flags_keep_their_raw_shape() {
+        let mut ar = Arena::new();
+        let mut st = MState::new();
+        let (x, y) = (ar.fresh(), ar.fresh());
+        reg_set(&mut st, 0, x);
+        reg_set(&mut st, 1, y);
+        let (r0, r1) = (ar.intern_ck(in_reg(0)), ar.intern_ck(in_reg(1)));
+        let k = ar.imm(5);
+        for (sub, a, b) in [(false, r1, r0), (true, r1, r0), (false, r0, k)] {
+            let n = if sub { ar.intern_ck(Node::Sub(a, b)) } else { ar.intern_ck(Node::Add(a, b)) };
+            assert!(apply_writes(&mut ar, &mut st, &[Write { loc: Loc::Flags, val: n }]));
+            let (sa, sb) = (if a == r0 { x } else if a == r1 { y } else { a }, if b == r0 { x } else if b == r1 { y } else { b });
+            let want = if sub { Node::Sub(sa, sb) } else { Node::Add(sa, sb) };
+            assert_eq!(ar.get(st.flags), want);
+        }
+    }
+
+    /// `subst` over a DAG wider than a few nodes: every leaf replaced, shared nodes once.
+    #[test]
+    fn subst_over_a_wide_dag() {
+        let mut ar = Arena::new();
+        let mut st = MState::new();
+        let mut want = ar.imm(0);
+        let mut tree = ar.imm(0);
+        let mut vals = Vec::new();
+        for r in 0..24u32 {
+            let v = ar.fresh();
+            vals.push(v);
+            reg_set(&mut st, r, v);
+        }
+        for r in 0..24u32 {
+            let l = ar.intern_ck(in_reg(r));
+            let sh = ar.intern_ck(Node::Xor(l, l));
+            tree = ar.intern_ck(Node::Or(tree, sh));
+            let t = ar.intern_ck(Node::Mul(l, l));
+            tree = ar.intern_ck(Node::And(tree, t));
+            let v = vals[r as usize];
+            let ws = ar.alu(crate::mach::AluOp::Xor, v, v);
+            want = ar.alu(crate::mach::AluOp::Or, want, ws);
+            let wt = ar.alu(crate::mach::AluOp::Mul, v, v);
+            want = ar.alu(crate::mach::AluOp::And, want, wt);
+        }
+        let got = subst(&mut ar, &mut st, tree);
+        assert_ne!(got, NONE);
+        assert_eq!(got, want);
+    }
+}
