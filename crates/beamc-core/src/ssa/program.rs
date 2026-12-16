@@ -1178,10 +1178,11 @@ fn assemble_program(
 /// The BEAM opcodes the certified build accepts: the narrow first closure, `label` 1,
 /// `func_info` 2, `int_code_end` 3, the local calls `call` 4, `call_last` 5 and `call_only` 6,
 /// `test_heap` 16, `return` 19, `move` 64, `call_ext_only` 78, `line` 153 (`LiftAdmit.admittedSpecs`),
-/// and the FunT switch's `call_fun` 75, `is_function` 77, `is_function2` 115, `make_fun3` 171,
-/// `call_fun2` 178 (`apply` 112 / `apply_last` 113 stay out until APPLY-CALLEE-AGREE).
+/// and the FunT switch's `call_fun` 75, `make_fun3` 171, `call_fun2` 178 (`apply` 112 /
+/// `apply_last` 113 stay out until APPLY-CALLEE-AGREE; `is_function` 77 / `is_function2` 115 with
+/// the tests family, FUNT-ISFUNCTION-77-115).
 /// Widening it means adding an opcode here only after its entry of the admission table is proved.
-pub const CERTIFIED_OPCODES: [u16; 16] = [1, 2, 3, 4, 5, 6, 16, 19, 64, 75, 77, 78, 115, 153, 171, 178];
+pub const CERTIFIED_OPCODES: [u16; 14] = [1, 2, 3, 4, 5, 6, 16, 19, 64, 75, 78, 153, 171, 178];
 
 fn opcode_allowed(op: u16) -> bool {
     let mut found = false;
@@ -1266,12 +1267,6 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
     } else if ins.opcode == 178 {
         // `call_fun2 Tag Arity Func`: at most 255 arguments (`LiftAdmit.callFun2Shape`).
         ins.args.len() == 3 && arity_below(&ins.args[1])
-    } else if ins.opcode == 77 {
-        // `is_function Fail Src` (`LiftAdmit.isFunctionShape`).
-        ins.args.len() == 2 && matches!(ins.args[0], BeamArg::Label(_))
-    } else if ins.opcode == 115 {
-        // `is_function2 Fail Src Arity` (`LiftAdmit.isFunction2Shape`).
-        ins.args.len() == 3 && matches!(ins.args[0], BeamArg::Label(_))
     } else if ins.opcode == 5 {
         // `call_last Arity Label 0`: a local tail call that frees no stack (F0 has no frame,
         // `LiftAdmit.callLastShape`).

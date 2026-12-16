@@ -814,14 +814,6 @@ theorem emit_testHeap : EmitOk specTestHeap := by
 theorem emit_callFun : EmitOk specCallFun := by
   sorry
 
-/-- TODO(FunT switch, P2): WIP stub, must be proved before the switch PR leaves Draft. -/
-theorem emit_isFunction : EmitOk specIsFunction := by
-  sorry
-
-/-- TODO(FunT switch, P2): WIP stub, must be proved before the switch PR leaves Draft. -/
-theorem emit_isFunction2 : EmitOk specIsFunction2 := by
-  sorry
-
 /-- TODO(FunT switch, Front B): WIP stub, must be proved before the switch PR leaves Draft. -/
 theorem emit_makeFun : EmitOk specMakeFun := by
   sorry
@@ -834,7 +826,7 @@ theorem emit_callFun2 : EmitOk specCallFun2 := by
 theorem emits_all : ∀ spec ∈ admittedSpecs, EmitOk spec :=
   forall_spec emit_label emit_funcInfo emit_intCodeEnd emit_call emit_callLast emit_callOnly emit_return
     emit_move emit_callExtOnly emit_line emit_testHeap
-    emit_callFun emit_isFunction emit_isFunction2 emit_makeFun emit_callFun2
+    emit_callFun emit_makeFun emit_callFun2
 
 /-- One admitted instruction keeps the rows good and the frame. Only `func_info` raises, and only
 where the caller allows it. -/

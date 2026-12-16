@@ -1063,7 +1063,7 @@ local macro "proj_start" : tactic => `(tactic| (
   simp only [LiftAdmit.specLabel, LiftAdmit.specFuncInfo, LiftAdmit.specIntCodeEnd, LiftAdmit.specCall,
     LiftAdmit.specCallLast, LiftAdmit.specCallOnly, LiftAdmit.specReturn, LiftAdmit.specMove,
     LiftAdmit.specCallExtOnly, LiftAdmit.specLine, LiftAdmit.specTestHeap,
-      LiftAdmit.specCallFun, LiftAdmit.specIsFunction, LiftAdmit.specIsFunction2, LiftAdmit.specMakeFun,
+      LiftAdmit.specCallFun, LiftAdmit.specMakeFun,
       LiftAdmit.specCallFun2] at op shape
   subst hm
   set m := stripReflection d with hmDef
@@ -1181,14 +1181,6 @@ theorem proj_testHeap : ProjOk LiftAdmit.specTestHeap := by
 theorem proj_callFun : ProjOk LiftAdmit.specCallFun := by
   sorry
 
-/-- TODO(FunT switch, P2): WIP stub, must be proved before the switch PR leaves Draft. -/
-theorem proj_isFunction : ProjOk LiftAdmit.specIsFunction := by
-  sorry
-
-/-- TODO(FunT switch, P2): WIP stub, must be proved before the switch PR leaves Draft. -/
-theorem proj_isFunction2 : ProjOk LiftAdmit.specIsFunction2 := by
-  sorry
-
 /-- TODO(FunT switch, Front B): WIP stub, must be proved before the switch PR leaves Draft. -/
 theorem proj_makeFun : ProjOk LiftAdmit.specMakeFun := by
   sorry
@@ -1201,7 +1193,7 @@ theorem proj_callFun2 : ProjOk LiftAdmit.specCallFun2 := by
 theorem projects_all : ∀ spec ∈ LiftAdmit.admittedSpecs, ProjOk spec :=
   LiftAdmit.forall_spec proj_label proj_funcInfo proj_intCodeEnd proj_call proj_callLast proj_callOnly
     proj_return proj_move proj_callExtOnly proj_line proj_testHeap
-    proj_callFun proj_isFunction proj_isFunction2 proj_makeFun proj_callFun2
+    proj_callFun proj_makeFun proj_callFun2
 
 /-- Every admitted instruction of a decoded module lowers under the reference front end. -/
 theorem lower_f0 (hd : beam.decode_module bytes = ok (.Ok d)) (hm : m = stripReflection d)
