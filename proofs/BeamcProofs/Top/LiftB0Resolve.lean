@@ -61,6 +61,8 @@ theorem resolution_transfer {World : Type} {runtime : Runtime World} {srcExports
   | badApply _ => cases hOut
   | badFun _ => cases hOut
   | badArity _ => cases hOut
+  | appliedUnwrap _ _ => cases hOut
+  | closureUnwrap _ _ => cases hOut
 
 /-- **A faulting call faults alike on the target**: the faults depend only on the callee's shape, the
 arity, and whether the export table names the key (`classify`). -/
@@ -87,5 +89,142 @@ theorem resolution_transfer_fault {World : Type} {runtime : Runtime World} {srcE
   | badApply shape => cases hOut; exact .badApply shape
   | badFun shape => cases hOut; exact .badFun shape
   | badArity mismatch => cases hOut; exact .badArity mismatch
+  | appliedUnwrap _ _ => cases hOut
+  | closureUnwrap _ _ => cases hOut
+
+/-! ## Calls unwrapped as `erlang:apply/2,3` (`APPLY-VIA-CALLFUN`)
+
+`unwrapApply` reads only the runtime and the values, so both sides unwrap alike; what the unwrapped
+call resolves to moves across the lift as a resolved call does. -/
+
+private theorem classify_function {srcExports tgtExports : Exports}
+    (classes : ∀ m f a, classify tgtExports m f a = classify srcExports m f a) {m f a pc : Nat}
+    (found : srcExports m f a = .function pc) : ∃ pc', tgtExports m f a = .function pc' := by
+  have same := classes m f a
+  simp only [classify, found] at same
+  cases target : tgtExports m f a with
+  | function pc' => exact ⟨pc', rfl⟩
+  | builtin => rw [target] at same; cases same
+  | undefined => rw [target] at same; cases same
+
+private theorem classify_other {srcExports tgtExports : Exports}
+    (classes : ∀ m f a, classify tgtExports m f a = classify srcExports m f a) {m f a : Nat} {e : Export}
+    (notFn : ∀ pc, e ≠ .function pc) (found : srcExports m f a = e) : tgtExports m f a = e := by
+  have same := classes m f a
+  cases target : tgtExports m f a with
+  | function pc' =>
+    simp only [classify, found, target] at same
+    cases e with
+    | function pc => exact absurd rfl (notFn pc)
+    | builtin => cases same
+    | undefined => cases same
+  | builtin =>
+    simp only [classify, found, target] at same
+    cases e with
+    | function pc => exact absurd rfl (notFn pc)
+    | builtin => rfl
+    | undefined => cases same
+  | undefined =>
+    simp only [classify, found, target] at same
+    cases e with
+    | function pc => exact absurd rfl (notFn pc)
+    | builtin => cases same
+    | undefined => rfl
+
+/-- An unwrapped outcome that is not an entry (a builtin or a fault) is the same on the target. -/
+theorem unwraps_transfer_other {World : Type} {runtime : Runtime World} {srcExports tgtExports : Exports}
+    {srcFuns tgtFuns : FunEntries} {m f cost : Nat} {values : List FullVal} {evs : Trace}
+    {inner : LiftIndirect.Outcome} (notEnter : ∀ point args, inner ≠ .enter point args)
+    (source : LiftIndirect.Unwraps runtime srcExports srcFuns m f values cost evs inner)
+    (classes : ∀ m f a, classify tgtExports m f a = classify srcExports m f a) :
+    LiftIndirect.Unwraps runtime tgtExports tgtFuns m f values cost evs inner := by
+  cases source with
+  | function _ _ => exact absurd rfl (notEnter _ _)
+  | builtin unwrapped found =>
+    exact .builtin unwrapped (classify_other classes (fun _ h => nomatch h) found)
+  | undefined unwrapped found =>
+    exact .undefined unwrapped (classify_other classes (fun _ h => nomatch h) found)
+  | localEntry _ _ _ _ => exact absurd rfl (notEnter _ _)
+  | localBadArity unwrapped arity => exact .localBadArity unwrapped arity
+  | raise unwrapped => exact .raise unwrapped
+
+/-- An unwrapped entry is an entry on the target too, in the same module with the same arguments. -/
+theorem unwraps_transfer_enter {World : Type} {runtime : Runtime World} {srcExports tgtExports : Exports}
+    {srcFuns tgtFuns : FunEntries} {m f cost : Nat} {values passed : List FullVal} {evs : Trace}
+    {entry : Point}
+    (source : LiftIndirect.Unwraps runtime srcExports srcFuns m f values cost evs (.enter entry passed))
+    (signatures : ∀ m index e, srcFuns m index = some e →
+      ∃ e', tgtFuns m index = some e' ∧ e'.signature = e.signature)
+    (classes : ∀ m f a, classify tgtExports m f a = classify srcExports m f a) :
+    ∃ targetEntry : Point, targetEntry.modAtom = entry.modAtom ∧
+      LiftIndirect.Unwraps runtime tgtExports tgtFuns m f values cost evs (.enter targetEntry passed) := by
+  generalize hOut : (LiftIndirect.Outcome.enter entry passed) = out at source
+  cases source with
+  | function unwrapped found =>
+    cases hOut
+    obtain ⟨pc', found'⟩ := classify_function classes found
+    exact ⟨⟨_, pc'⟩, rfl, .function unwrapped found'⟩
+  | builtin _ _ => cases hOut
+  | undefined _ _ => cases hOut
+  | localEntry unwrapped arity found sig =>
+    cases hOut
+    obtain ⟨e, target, same⟩ := signatures _ _ _ found
+    exact ⟨⟨_, e.pc⟩, rfl, .localEntry unwrapped arity target (same.trans sig)⟩
+  | localBadArity _ _ => cases hOut
+  | raise _ => cases hOut
+
+/-- `resolution_transfer` for a call unwrapped as `erlang:apply/2,3` into a builtin or a fault. -/
+theorem resolution_transfer_unwrapped_other {World : Type} {runtime : Runtime World}
+    {srcExports tgtExports : Exports} {srcFuns tgtFuns : FunEntries} {values : List FullVal}
+    {callee : LiftIndirect.Callee} {cost : Nat} {evs : Trace} {inner : LiftIndirect.Outcome}
+    (notEnter : ∀ point args, inner ≠ .enter point args)
+    (source : LiftIndirect.Resolution runtime srcExports srcFuns values callee (.unwrapped cost evs inner))
+    (classes : ∀ m f a, classify tgtExports m f a = classify srcExports m f a) :
+    LiftIndirect.Resolution runtime tgtExports tgtFuns values callee (.unwrapped cost evs inner) := by
+  generalize hOut : (LiftIndirect.Outcome.unwrapped cost evs inner) = out at source
+  cases source with
+  | appliedUnwrap isApply unwraps =>
+    cases hOut; exact .appliedUnwrap isApply (unwraps_transfer_other notEnter unwraps classes)
+  | closureUnwrap isApply unwraps =>
+    cases hOut; exact .closureUnwrap isApply (unwraps_transfer_other notEnter unwraps classes)
+  | applyEntry _ _ => cases hOut
+  | localEntry _ => cases hOut
+  | exportEntry _ _ => cases hOut
+  | undefinedApply _ _ => cases hOut
+  | undefinedClosure _ _ => cases hOut
+  | badApply _ => cases hOut
+  | badFun _ => cases hOut
+  | badArity _ => cases hOut
+
+/-- `resolution_transfer` for a call unwrapped as `erlang:apply/2,3` into an entry. -/
+theorem resolution_transfer_unwrapped_enter {World : Type} {runtime : Runtime World}
+    {srcExports tgtExports : Exports} {srcFuns tgtFuns : FunEntries} {values passed : List FullVal}
+    {callee : LiftIndirect.Callee} {cost : Nat} {evs : Trace} {entry : Point}
+    (source : LiftIndirect.Resolution runtime srcExports srcFuns values callee
+      (.unwrapped cost evs (.enter entry passed)))
+    (signatures : ∀ m index e, srcFuns m index = some e →
+      ∃ e', tgtFuns m index = some e' ∧ e'.signature = e.signature)
+    (classes : ∀ m f a, classify tgtExports m f a = classify srcExports m f a) :
+    ∃ targetEntry : Point, targetEntry.modAtom = entry.modAtom ∧
+      LiftIndirect.Resolution runtime tgtExports tgtFuns values callee
+        (.unwrapped cost evs (.enter targetEntry passed)) := by
+  generalize hOut : (LiftIndirect.Outcome.unwrapped cost evs (.enter entry passed)) = out at source
+  cases source with
+  | appliedUnwrap isApply unwraps =>
+    cases hOut
+    obtain ⟨te, same, u⟩ := unwraps_transfer_enter unwraps signatures classes
+    exact ⟨te, same, .appliedUnwrap isApply u⟩
+  | closureUnwrap isApply unwraps =>
+    cases hOut
+    obtain ⟨te, same, u⟩ := unwraps_transfer_enter unwraps signatures classes
+    exact ⟨te, same, .closureUnwrap isApply u⟩
+  | applyEntry _ _ => cases hOut
+  | localEntry _ => cases hOut
+  | exportEntry _ _ => cases hOut
+  | undefinedApply _ _ => cases hOut
+  | undefinedClosure _ _ => cases hOut
+  | badApply _ => cases hOut
+  | badFun _ => cases hOut
+  | badArity _ => cases hOut
 
 end BeamcProofs.Top.LiftB0Resolve

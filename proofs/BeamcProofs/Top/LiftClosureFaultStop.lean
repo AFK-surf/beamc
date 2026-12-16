@@ -42,7 +42,7 @@ theorem fault_stop {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {call : FullSsa.Term} {exc : Exception}
     (pair : LiftIndirect.CallPair source s t values sourceMode targetMode callee call)
     (fetched : program.fetch t.frame.point = some (.reference (.control call)))
-    (beamFault : LiftIndirect.Resolution source.tables.exports source.tables.funs values callee (.fault exc))
+    (beamFault : LiftIndirect.Resolution runtime source.tables.exports source.tables.funs values callee (.fault exc))
     (classes : ∀ m f a, LiftB0Resolve.classify program.tables.exports m f a =
       LiftB0Resolve.classify source.tables.exports m f a)
     (sourceClear : s.frame.handlers = []) (targetClear : t.frame.handlers = [])
@@ -63,9 +63,12 @@ theorem fault_stop {runtime : Runtime World} {source : LiftGuard.SourceProgram}
 or is stuck (a local closure whose entry is missing or of another signature, a legacy fun). -/
 theorem closure_call_cases (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
     (s : State World) (values : List FullVal) (fn : FullVal) (mode : CallMode) :
-    (∃ entry passed, LiftIndirect.Resolution exports funs values (.closure fn) (.enter entry passed)) ∨
-    (∃ exc, LiftIndirect.Resolution exports funs values (.closure fn) (.fault exc)) ∨
-    (∃ m f, LiftIndirect.ExportTarget values (.closure fn) m f ∧ exports m f values.length = .builtin) ∨
+    (∃ entry passed, LiftIndirect.Resolution runtime exports funs values (.closure fn) (.enter entry passed)) ∨
+    (∃ exc, LiftIndirect.Resolution runtime exports funs values (.closure fn) (.fault exc)) ∨
+    (∃ m f, LiftIndirect.ExportTarget values (.closure fn) m f ∧ exports m f values.length = .builtin ∧
+      runtime.isApply m f values.length = false) ∨
+    (∃ cost evs inner, LiftIndirect.Resolution runtime exports funs values (.closure fn)
+      (.unwrapped cost evs inner)) ∨
     (LiftIndirect.Callee.closure fn).call runtime exports funs s values mode = .stuck := by
   by_cases isFn : ∃ target captures, fn = .fn target captures
   swap
@@ -79,7 +82,7 @@ theorem closure_call_cases (runtime : Runtime World) (exports : Exports) (funs :
     subst arity
     cases entryAt : funs m index with
     | none =>
-      refine .inr (.inr (.inr ?_))
+      refine .inr (.inr (.inr (.inr ?_)))
       simp [LiftIndirect.Callee.call, callFun, entryAt, TracedStep.prepend]
     | some entry =>
       by_cases sig : entry.signature = ⟨values.length, captures.length⟩
@@ -88,22 +91,25 @@ theorem closure_call_cases (runtime : Runtime World) (exports : Exports) (funs :
           cases entry; simp only at sig; rw [sig]
         rw [shape] at entryAt
         exact .localEntry entryAt
-      · refine .inr (.inr (.inr ?_))
+      · refine .inr (.inr (.inr (.inr ?_)))
         simp [LiftIndirect.Callee.call, callFun, entryAt, sig, TracedStep.prepend]
   | exported m f arity =>
     by_cases len : values.length = arity
     swap
     · exact .inr (.inl ⟨_, .badArity (by simpa using len)⟩)
     subst arity
-    -- After R2c-b (G7): branch here on `runtime.isApply m f values.length` first. The `false` branch
-    -- is this one (`exportEntry` / `undefinedClosure` then take a `notApply` argument); the `true`
-    -- branch is G7's unboxing constructor. The stop / cont halves use only the four disjuncts.
-    cases exported : exports m f values.length with
-    | function pc => exact .inl ⟨_, _, .exportEntry exported⟩
-    | undefined => exact .inr (.inl ⟨_, .undefinedClosure exported⟩)
-    | builtin => exact .inr (.inr (.inl ⟨m, f, .closure m f captures, exported⟩))
+    cases isApply : runtime.isApply m f values.length
+    · cases exported : exports m f values.length with
+      | function pc => exact .inl ⟨_, _, .exportEntry isApply exported⟩
+      | undefined => exact .inr (.inl ⟨_, .undefinedClosure isApply exported⟩)
+      | builtin => exact .inr (.inr (.inl ⟨m, f, .closure m f captures, exported, isApply⟩))
+    · rcases LiftIndirect.Unwraps.cases_or_stuck runtime exports funs m f values (s.charge runtime 1).2 mode
+          isApply with ⟨cost, evs, inner, unwraps⟩ | stuck
+      · exact .inr (.inr (.inr (.inl ⟨cost, evs, inner, .closureUnwrap isApply unwraps⟩)))
+      · refine .inr (.inr (.inr (.inr ?_)))
+        simp [LiftIndirect.Callee.call, callFun, stuck, TracedStep.prepend]
   | legacy x =>
-    refine .inr (.inr (.inr ?_))
+    refine .inr (.inr (.inr (.inr ?_)))
     simp [LiftIndirect.Callee.call, callFun, TracedStep.prepend]
 
 private theorem not_next_of {runtime : Runtime World} {source : LiftGuard.SourceProgram} {s : State World}
