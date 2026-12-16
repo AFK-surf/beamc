@@ -492,11 +492,6 @@ def BinsSeparated (abi : Abi) (s : State W) : Prop :=
   ∀ rc bs, s.proc.bins rc = some bs → RangeApart abi s rc 40 ∧
     ∀ d, Memory.words s.m.mem (rc + 32) = some d → RangeApart abi s d.toNat bs.length
 
-/-- What a term representation may read (design §1): the words of the young generation
-`[youngLo, heap reg)` (each wholly below the heap top) from machine memory, otherwise `proc.off`, otherwise the constant area; the off-heap binaries
-from `proc.bins`. The live stack is not in the view: frame-allocated tuples (`stack_alloc`) are
-off in the certified build, and when they are enabled they come with their own `FullRepr`
-constructor carrying their frame's lifetime, so that a representation survives `FrameExit`. -/
 /-- The word `beamrt_bif_cmp` returns for an order (`cmp_impl`, `exports.rs:1161`:
 `Ordering as i64 as u64`): −1, 0 or 1. -/
 def termCmpCanon : Ordering → BitVec 64
@@ -504,6 +499,11 @@ def termCmpCanon : Ordering → BitVec 64
   | .eq => 0#64
   | .gt => 1#64
 
+/-- What a term representation may read (design §1): the words of the young generation
+`[youngLo, heap reg)` (each wholly below the heap top) from machine memory, otherwise `proc.off`, otherwise the constant area; the off-heap binaries
+from `proc.bins`. The live stack is not in the view: frame-allocated tuples (`stack_alloc`) are
+off in the certified build, and when they are enabled they come with their own `FullRepr`
+constructor carrying their frame's lifetime, so that a representation survives `FrameExit`. -/
 def heapView (arch : Arch) (prog : Prog) (s : State W) : HeapView where
   stable a :=
     if s.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (s.m.regs arch.heapReg).toNat then
