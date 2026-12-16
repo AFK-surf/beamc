@@ -1,3 +1,4 @@
+import BeamcProofs.Top.LiftHopF0PlacedOrLabel
 import BeamcProofs.Top.LiftClosureFaultStop
 import BeamcProofs.Top.TailSiteReturns
 import BeamcProofs.Top.FunTablesDecoded
@@ -214,8 +215,8 @@ theorem placedCont_callFun : PlacedCont LiftAdmit.specCallFun := by
   obtain ⟨rfl, rfl⟩ := pieces
   obtain ⟨clear, stackClear⟩ :=
     f0Unhandled runtime core real lifted folded entry setting allowed noHandlers empty s reached
-  -- TODO(L1 shared lemmas): `f0Uncaught`, `xBank`, `valuesFit`.
-  have sUncaught : s.frame.caught = none := sorry
+  -- TODO(L1 shared lemmas, `call_fun_facts`): `xBank`, `valuesFit`.
+  have sUncaught : s.frame.caught = none := f0_uncaught setting allowed noHandlers uncaught empty reached
   have opcode16 : ins.opcode = 75#u16 := UScalar.eq_of_val_eq (by simpa using op)
   obtain ⟨stop, stopAt, within⟩ := pi.inputs.inside runtime core real lifted folded s t setting site ins found
     (by rw [opcode16]; with_unfolding_all decide)
