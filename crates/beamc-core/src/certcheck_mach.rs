@@ -4892,8 +4892,7 @@ mod path_check {
         if t >= f.blocks.len() || !edges[0].1.is_empty() || !f.blocks[t].params.is_empty() {
             return NONE;
         }
-        let tt = &f.blocks[t].term;
-        if !matches!(tt, SsaTerm::Branch { .. }) {
+        if !ends_in_branch(&f.blocks[t]) {
             return NONE;
         }
         // T's rows: markers, or pure one-def rows bound into `ps.env` (old values saved).
@@ -4907,10 +4906,10 @@ mod path_check {
         let mut c2 = NONE;
         if ok && !ar.overflow {
             let mut uses: Vec<ValId> = Vec::new();
-            term_uses(tt, &mut uses);
+            term_uses(&f.blocks[t].term, &mut uses);
             let ops = syms(ar, f, ps, &uses);
             if !ar.overflow && !has_none(&ops) {
-                c2 = branch_join(term_sym(tt, &ops), &edges[1]);
+                c2 = branch_join(term_sym(&f.blocks[t].term, &ops), &edges[1]);
             }
         }
         // T's defs are left unbound (`NONE`, and not readable: `assume_row`), not restored: the
@@ -4923,6 +4922,12 @@ mod path_check {
             j += 1;
         }
         c2
+    }
+
+    /// Does block `blk` end in a Branch? (A helper, so that `assume_cond` is not split on the
+    /// terminator's variant: Aeneas "Could not match the contexts".)
+    fn ends_in_branch(blk: &SsaBlock) -> bool {
+        matches!(blk.term, SsaTerm::Branch { .. })
     }
 
     /// One row of ASSUME-STEP's block T: a marker, or a pure one-def row whose symbol is bound
