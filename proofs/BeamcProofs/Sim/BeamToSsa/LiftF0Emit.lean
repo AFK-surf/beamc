@@ -624,8 +624,8 @@ theorem emit_constant_hstack (s : FnLift) (c : ssa.lift.TermConstant) :
   obtain ⟨s2, emitRun, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
   have second : s2 = { s1 with blocks := s2.blocks } := emit_shape s1 si s2 emitRun
-  have h2 : s2.hstack = s1.hstack := congrArg FnLift.hstack second
-  have h1 : s1.hstack = s.hstack := congrArg FnLift.hstack first
+  have h2 : s2.hstack = s1.hstack := by rw [second]
+  have h1 : s1.hstack = s.hstack := by rw [first]
   exact h2.trans h1
 
 /-- Reading an F0 source leaves the handler stack. -/
@@ -785,11 +785,12 @@ theorem read_list_length (s : FnLift) (input : LiftInput) (l : Slice beam.BeamAr
         reduce_at step
         obtain ⟨r1, r1Run, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
-        intro vs h
-        simp only [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
-          bind_ok] at r1Run
-        obtain rfl := Result.ok_injective r1Run
-        simp at h
+        cases r1 with
+        | Ok vs' =>
+          simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at r1Run
+        | Err e =>
+          intro vs h
+          simp at h
     · rename_i ge
       have ge' : ¬ k.val < l.val.length := by scalar_tac
       obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
@@ -1103,7 +1104,7 @@ theorem emit_call : EmitOk specCall := by
   reduce_at run
   obtain ⟨⟨r, s1⟩, callRun, run⟩ := (bind_eq_ok _ _ _).mp run
   have step := (lift_local_call_f0 s input _ idx good noHandler
-    (fun a0 a1 n l c st j args at0 n0 at1 l1 callee xs => calls.2 ins insMem (.inl h) a0 a1 n l c st j args
+    (fun a0 a1 n l c st j args at0 n0 at1 l1 callee xs => calls.2.1 ins insMem (.inl h) a0 a1 n l c st j args
       (by simpa only [BeamcProofs.Ssa.deref_val] using at0) n0
       (by simpa only [BeamcProofs.Ssa.deref_val] using at1) l1 callee xs) _ callRun).1
   forward_state <;> exact step
@@ -1115,7 +1116,7 @@ theorem emit_callLast : EmitOk specCallLast := by
   reduce_at run
   obtain ⟨⟨r, s1⟩, callRun, run⟩ := (bind_eq_ok _ _ _).mp run
   have step := lift_local_tail_f0 s input _ (.inl rfl) idx good
-    (fun a0 a1 n l c st j args at0 n0 at1 l1 callee xs => calls.2 ins insMem (.inr (.inl h)) a0 a1 n l c st j args
+    (fun a0 a1 n l c st j args at0 n0 at1 l1 callee xs => calls.2.1 ins insMem (.inr (.inl h)) a0 a1 n l c st j args
       (by simpa only [BeamcProofs.Ssa.deref_val] using at0) n0
       (by simpa only [BeamcProofs.Ssa.deref_val] using at1) l1 callee xs) _ callRun
   forward_state <;> exact step
@@ -1127,7 +1128,7 @@ theorem emit_callOnly : EmitOk specCallOnly := by
   reduce_at run
   obtain ⟨⟨r, s1⟩, callRun, run⟩ := (bind_eq_ok _ _ _).mp run
   have step := lift_local_tail_f0 s input _ (.inr rfl) idx good
-    (fun a0 a1 n l c st j args at0 n0 at1 l1 callee xs => calls.2 ins insMem (.inr (.inr h)) a0 a1 n l c st j args
+    (fun a0 a1 n l c st j args at0 n0 at1 l1 callee xs => calls.2.1 ins insMem (.inr (.inr h)) a0 a1 n l c st j args
       (by simpa only [BeamcProofs.Ssa.deref_val] using at0) n0
       (by simpa only [BeamcProofs.Ssa.deref_val] using at1) l1 callee xs) _ callRun
   forward_state <;> exact step
