@@ -24,6 +24,8 @@ open BeamcProofs.Sim.BeamToSsa.LiftReachableFrames
 open BeamcProofs.Ssa (bind_eq_ok)
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+
 variable {World : Type}
 
 /-- **The `call_fun` / `call_fun2` dispatch**: a successful `lift_instr` there is a successful
@@ -42,13 +44,13 @@ theorem fun_call_dispatch {state after : FnLift} {input : LiftInput} {ins : beam
 /-- The closure call row's place in the compacted row, and its linked block at the placement. -/
 theorem installed_closure_call {core : ssa.SsaProgram} [ProgOf core] {s t : Frame}
     (site : FramePlacement core s t)
-    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external funIndex = some program)
     (located : CoreToFullSsa.ModuleFunctionAt core site.fn site.base)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {dst closure : ssa.ValId} {args : alloc.vec.Vec ssa.ValId}
     (emitted : site.original.instrs.val[site.prefixRow.instrs.val.length]? = some (.CallFun dst closure args none)) :
     ∃ body, program.lowerInstr (.ofProgram core) site.fn site.base site.entry.params.val
-        (.CallFun dst closure args none) (CoreToFullSsa.programLink core) = some body ∧
+        (.CallFun dst closure args none) (CoreToFullSsa.programLink core funIndex) = some body ∧
       program.fetch t.point = some body := by
   obtain ⟨visited, ids, _, width, _, _, reachable, _, retained⟩ :=
     LiftLayout.compacted_retained_block fits site.lifted.compaction
@@ -82,13 +84,13 @@ theorem installed_closure_call {core : ssa.SsaProgram} [ProgOf core] {s t : Fram
 /-- The `apply` call row's place in the compacted row, and its linked block at the placement. -/
 theorem installed_apply_call {core : ssa.SsaProgram} [ProgOf core] {s t : Frame}
     (site : FramePlacement core s t)
-    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external funIndex = some program)
     (located : CoreToFullSsa.ModuleFunctionAt core site.fn site.base)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {dst modV funV : ssa.ValId} {args : alloc.vec.Vec ssa.ValId}
     (emitted : site.original.instrs.val[site.prefixRow.instrs.val.length]? = some (.CallApply dst modV funV args none)) :
     ∃ body, program.lowerInstr (.ofProgram core) site.fn site.base site.entry.params.val
-        (.CallApply dst modV funV args none) (CoreToFullSsa.programLink core) = some body ∧
+        (.CallApply dst modV funV args none) (CoreToFullSsa.programLink core funIndex) = some body ∧
       program.fetch t.point = some body := by
   obtain ⟨visited, ids, _, width, _, _, reachable, _, retained⟩ :=
     LiftLayout.compacted_retained_block fits site.lifted.compaction
@@ -132,7 +134,7 @@ theorem lowered_apply_call {program : LiftSsaExt.Program} {names : CoreToFullSsa
     exact lowered.symm
 
 theorem installed_closure_call_any {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : Frame} (site : FramePlacement core s t)
-    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external funIndex = some program)
     (located : CoreToFullSsa.ModuleFunctionAt core site.fn site.base)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {dst closure : ssa.ValId} {args : alloc.vec.Vec ssa.ValId} {handler : Option ssa.BlockId}
@@ -140,7 +142,7 @@ theorem installed_closure_call_any {core : ssa.SsaProgram} [BeamcProofs.Sim.Beam
     ∃ installed body, (installed = none ↔ handler = none) ∧
       site.row.instrs.val[site.offset]? = some (.CallFun dst closure args installed) ∧
       program.lowerInstr (.ofProgram core) site.fn site.base site.entry.params.val
-        (.CallFun dst closure args installed) (CoreToFullSsa.programLink core) = some body ∧
+        (.CallFun dst closure args installed) (CoreToFullSsa.programLink core funIndex) = some body ∧
       program.fetch t.point = some body := by
   obtain ⟨visited, ids, _, width, _, _, reachable, _, retained⟩ :=
     LiftLayout.compacted_retained_block fits site.lifted.compaction
@@ -227,7 +229,7 @@ reference `callClosure` on the same operands. Where the closure goes on each sid
 theorem closure_call_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame) {external : Exports}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     (valuesFit : site.state.val_types.val.length + 1 < 2 ^ 32)
@@ -346,7 +348,7 @@ reference `callClosure` on the same operands. Where the closure goes on each sid
 theorem closure2_call_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame) {external : Exports}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     (valuesFit : site.state.val_types.val.length + 1 < 2 ^ 32)
@@ -465,7 +467,7 @@ side is the input (`sourceResolves`, `targetResolves`, `calleeEntry`). -/
 theorem apply_call_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame) {external : Exports}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     (valuesFit : site.state.val_types.val.length + 1 < 2 ^ 32)
@@ -579,7 +581,7 @@ terminates the active row with a tail call `term` (no edges, kept by the renumbe
 fetches its linked terminator. -/
 theorem tail_term_fetch {core : ssa.SsaProgram} [ProgOf core] {s t : Frame} (site : FramePlacement core s t)
     {program : LiftSsaExt.Program} {external : Exports}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {skip stop : Usize} {after : FnLift} {term : ssa.SsaTerm}
@@ -589,7 +591,7 @@ theorem tail_term_fetch {core : ssa.SsaProgram} [ProgOf core] {s t : Frame} (sit
     (kept : ∀ ids out, ssa.verify.remap_term term ids = ok out → out = term)
     {tail : LiftSsaExt.Block}
     (lowered : LiftSsaExt.termBlock site.fn site.base site.entry.params.val term
-      (CoreToFullSsa.programLink core) = some tail) :
+      (CoreToFullSsa.programLink core funIndex) = some tail) :
     program.fetch t.point = some tail := by
   obtain ⟨rowOut, closedOut, _, _⟩ := terminate_row terminated site.active site.prefixAt
   have bounded : site.lifted.emitted.blocks.val.length < 2 ^ 32 := by
@@ -643,7 +645,7 @@ reference tail `callApply` on the same operands. Where the call goes on each sid
 theorem apply_last_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame) {external : Exports}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
@@ -719,7 +721,7 @@ projection folds the pair into one `tailClosure`. The linked terminator is the r
 theorem closure_tail_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame) {external : Exports}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
@@ -797,7 +799,7 @@ projection folds the pair into one `tailClosure`. The linked terminator is the r
 theorem closure2_tail_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame) {external : Exports}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
@@ -875,7 +877,7 @@ each side (`sourceEntryAt`, `targetEntryAt`: item F) and the callee entry are th
 theorem closure_call_caught_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame) {external : Exports}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     (valuesFit : site.state.val_types.val.length + 1 < 2 ^ 32)

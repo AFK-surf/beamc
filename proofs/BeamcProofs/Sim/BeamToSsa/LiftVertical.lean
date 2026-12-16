@@ -2,6 +2,8 @@ import BeamcProofs.Sim.BeamToSsa.LiftSsaExt
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftVertical
 
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+
 set_option Elab.async false
 set_option maxHeartbeats 2000000
 
@@ -295,8 +297,8 @@ theorem backend_refines {World} {program : LiftSsaExt.Program} {runtime : Runtim
   rwa [traces_project coverage]
 
 theorem linked_reference_project {core : ssa.SsaProgram} {external : Exports}
-    {full : FullSsa.Program} (linked : CoreToFullSsa.program core external = some full) :
-    ∃ lifted, LiftSsaExt.program core external = some lifted ∧
+    {full : FullSsa.Program} (linked : CoreToFullSsa.program core external funIndex = some full) :
+    ∃ lifted, LiftSsaExt.program core external funIndex = some lifted ∧
       Representable lifted ∧ project lifted = full :=
   ⟨.reference full, LiftSsaExt.program_reference linked, reference_representable full, rfl⟩
 

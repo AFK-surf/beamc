@@ -231,6 +231,67 @@ theorem placement_module_source {World : Type} {runtime : Runtime World} {core :
     cases pieces.flatten[pc]? <;> rfl
   · cases prepared
 
+/-- **The placed module's closure names**: the real lift's name table at the placement's module atom
+is the placed module's `closureNames`. -/
+theorem placement_module_names {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram}
+    [LiftMixed.ProgOf core] {real : RealLift core} {lifted : LiftSsaExt.Program}
+    {folded : LiftGuard.SourceProgram} {s t : Frame}
+    (setting : Setting runtime core real lifted folded) (allowed : F0Only real)
+    (site : LiftMixed.FramePlacement core s t) :
+    real.names site.context.modAtom = LiftIndirect.closureNames site.lifted.input.m site.lifted.input.mc := by
+  -- the placed module, its index in the real plan and its literal table
+  obtain ⟨plan', info, prep', _, atM, atMc, -⟩ := site.lifted.origin _ setting.prog
+  have planEq : plan' = real.plan := by
+    have h : BeamcCore.Lift.ssa.program.lift_prepare real.beam = ok (.Ok plan') := prep'
+    rw [real.prepares] at h
+    have e := Result.ok_injective h
+    injection e with e
+    exact e.symm
+  subst planEq
+  obtain ⟨i', atM', ctxRun⟩ := site.contextOrigin _ setting.prog
+  change real.beam.modules.val[i']? = some site.lifted.input.m at atM'
+  change Frontend.moduleContext real.link site.lifted.input.m
+    (moduleLiterals real.link real.beam.modules.val i') = some site.context at ctxRun
+  change real.beam.modules.val[info.module.val]? = some site.lifted.input.m at atM
+  have planProg : real.plan.prog = real.beam :=
+    LiftProgram.prepared_program (deferOnLoad := false) real.prepares
+  have literalsEq := moduleLiterals_congr (link := real.link) atM' atM
+  rw [literalsEq] at ctxRun
+  have inside : info.module.val < real.plan.prog.modules.val.length := by
+    rw [planProg]; exact (List.getElem?_eq_some_iff.mp atM).1
+  obtain ⟨⟨atom, src, entries⟩, prepared⟩ := prepared_of_projects real.projects inside
+  have preparedCopy := prepared
+  unfold LiftSourceNames.preparedModule at prepared
+  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at prepared
+  obtain ⟨m, hm, mc, hmc, a, ha, prepared⟩ := prepared
+  rw [planProg, atM] at hm
+  obtain rfl := Option.some.inj hm
+  rw [atMc] at hmc
+  obtain rfl := Option.some.inj hmc
+  split at prepared
+  · cases prepared
+  rename_i named
+  simp only [ne_eq, Decidable.not_not] at named
+  subst named
+  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at prepared
+  obtain ⟨src', srcProjected, prepared⟩ := prepared
+  split at prepared
+  · rename_i nodup
+    obtain ⟨-, rfl, -⟩ := Prod.mk.inj (Option.some.inj prepared)
+    obtain ⟨-, -, namesAt, -⟩ := LiftSourceNames.project_module_at real.projects
+      (by rw [planProg]; exact atM) atMc ha srcProjected nodup.1 nodup.2
+    -- the context's module atom is the plan's
+    have ctxAtom : site.context.modAtom = site.lifted.input.mc.mod_atom.val := by
+      unfold Frontend.moduleContext at ctxRun
+      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at ctxRun
+      obtain ⟨a', ha', hctx⟩ := ctxRun
+      rw [← hctx]
+      rw [ha] at ha'
+      exact (Option.some.inj ha').symm
+    rw [ctxAtom]
+    exact namesAt
+  · cases prepared
+
 /-- **`PLACEMENT-DECODES` on F0 programs.** -/
 theorem placementDecodesF0 : PlacementDecodesF0 := by
   intro World runtime core _ real lifted folded s t instruction setting allowed site fetched

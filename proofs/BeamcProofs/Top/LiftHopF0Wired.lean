@@ -30,8 +30,8 @@ theorem liftHop_f0_wired
     (beam : real.beam = st.beam)
     (atoms : RuntimeAtomsAgree real.link.names runtime)
     (exactTable : LiftVisibleExports.BifFirstExactN real.link real.link.names) :
-    ∃ input, Opt.Extracted.CoreToFullSsa.programExt st.core (linkExternal real.link) = some input ∧
-      ∃ lifted, LiftSsaExt.program st.core (linkExternal real.link) = some lifted ∧
+    ∃ input, Opt.Extracted.CoreToFullSsa.programExt st.core (linkExternal real.link) real.funTable = some input ∧
+      ∃ lifted, LiftSsaExt.program st.core (linkExternal real.link) real.funTable = some lifted ∧
         LiftVertical.project lifted = input ∧
         ∀ call (process : Process World) start,
           SourceBoot real.canonical call process start →

@@ -21,7 +21,7 @@ argument count (`LiftF0Compact.F0TermOk`'s `direct`, instantiated with `Imported
   `DirectTailOk`'s right disjunct.
 
 Nothing reads a linkage: the statement holds of every lift the narrow check accepts
-(`directTailsLinked_of_lift`), so `REFERENCE-F0` at a certified run (`General.reference_of_run`)
+(`directTailsLinked_of_lift`), so `REFERENCE-F0` at a certified run (`General.reference_of_run_with`)
 uses it under any external table.
 -/
 import BeamcProofs.Top.LiftHopF0Reference
@@ -42,6 +42,8 @@ open BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Opt.Extracted
 
 open private local_callee_row linked_row from BeamcProofs.Sim.BeamToSsa.LiftDirectCallSites
+
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
 
 /-- A direct callee `c` of arity `n` in the module of atom `atom`: a boxed linked function with
 `n` parameters (a local call's callee, `DirectTailOk`'s left disjunct). -/
@@ -73,9 +75,9 @@ theorem callsDirect_of_narrow {beam : BeamcCore.Lift.beam.BeamProgram} {core : B
     (kSmall : k < 2 ^ 32)
     {input : BeamcCore.Lift.ssa.lift.LiftInput} (inputM : input.m = m) (inputMc : input.mc = mc) :
     LiftF0Rows.CallsDirect (fun c n => ImportedDirect beam plan c n ∨ LocalDirect core mc.mod_atom.val c n)
-      input := by
+      (fun _ _ => True) input := by
   refine ⟨fun ins mem op a0 a1 n i c st idx args at0 n0 at1 i1 imported collected => .inl ?_,
-    fun ins mem op a0 a1 n l c st idx args at0 n0 at1 l1 resolved collected => .inr ?_⟩
+    fun ins mem op a0 a1 n l c st idx args at0 n0 at1 l1 resolved collected => .inr ?_, by intros; trivial⟩
   swap
   · -- a local call
     obtain ⟨labelAt, named⟩ := local_callee_row resolved
@@ -239,7 +241,8 @@ theorem rows_of_lift {beam : BeamcCore.Lift.beam.BeamProgram} {core : BeamcCore.
     {f : BeamcCore.Opt.ssa.SsaFunction} (member : f ∈ core.functions.val) :
     ∀ blk ∈ f.blocks.val,
       (∀ ins ∈ blk.instrs.val,
-        LiftF0Compact.F0Emit (fun c n => ImportedDirect beam plan c n ∨ LocalDirect core f.mod_atom.val c n) ins) ∧
+        LiftF0Compact.F0Emit (fun c n => ImportedDirect beam plan c n ∨ LocalDirect core f.mod_atom.val c n)
+          (fun _ _ => True) ins) ∧
       LiftF0Compact.F0TermOut (fun c n => ImportedDirect beam plan c n ∨ LocalDirect core f.mod_atom.val c n)
         blk.term := by
   obtain ⟨i, atI⟩ := List.getElem?_of_mem member
@@ -257,6 +260,7 @@ theorem rows_of_lift {beam : BeamcCore.Lift.beam.BeamProgram} {core : BeamcCore.
   obtain ⟨modules, _, few, ranges⟩ := Narrow.check_narrow_ok narrow
   exact LiftF0Rows.lift_function_f0
     (direct := fun c n => ImportedDirect beam plan c n ∨ LocalDirect core f.mod_atom.val c n)
+    (made := fun _ _ => True)
     (LiftFuncRows.f0Function_of_ranges prepares
       (fun m mem ins insMem => Narrow.narrow_instr_true ((modules m mem).1 ins insMem))
       (fun m mem => (ranges m mem).1) few _)

@@ -20,6 +20,8 @@ open Aeneas Aeneas.Std Result
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim BeamcProofs.Sim.BeamToSsa
 
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+
 /-- **Named input (C3, `READ-IMM-LINK`, `RealLift.atomMap_linked`).** A module-local atom resolves
 through the source linkage to the id the lifter's atom map gives it. -/
 def AtomMapLinkedF0 : Prop :=

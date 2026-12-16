@@ -16,7 +16,7 @@ open BeamcProofs.Ssa (bind_eq_ok vidx_ok push_ok add1_ok)
 open BeamcProofs.Sim.BeamToSsa.LiftEmissionGrowth (Post)
 open BeamcProofs.Sim.BeamToSsa.LiftF0Compact (F0Emit F0TermOk RowsOk)
 
-variable {direct : ssa.FuncId → Nat → Prop}
+variable {direct made : ssa.FuncId → Nat → Prop}
 
 theorem usize_add_val {x y z : Usize} (run : x + y = ok z) : z.val = x.val + y.val := by
   have := UScalar.add_equiv x y
@@ -48,9 +48,9 @@ theorem clear_regs (self : FnLift) :
     rw [same]
 
 /-- Closing the open row with an allowed terminator through `FnLift.terminate`. -/
-theorem terminate_good {avoid rows : Nat} (t : FnLift) (term : ssa.SsaTerm) (good : Good direct avoid rows t)
+theorem terminate_good {avoid rows : Nat} (t : FnLift) (term : ssa.SsaTerm) (good : Good direct made avoid rows t)
     (allowed : ∀ c, t.cur = some c → F0TermOk direct avoid c.val term) :
-    Post (FnLift.terminate t term) (fun out => Good direct avoid rows out ∧ Frame t out) := by
+    Post (FnLift.terminate t term) (fun out => Good direct made avoid rows out ∧ Frame t out) := by
   intro out run
   unfold FnLift.terminate at run
   simp only [lift, bind_ok] at run
@@ -59,9 +59,9 @@ theorem terminate_good {avoid rows : Nat} (t : FnLift) (term : ssa.SsaTerm) (goo
   exact ⟨(close_steps good term allowed finRun).1, ⟨rfl, rfl, rfl, rfl, rfl⟩⟩
 
 /-- The block-0 facts the lifter's block loop needs. -/
-structure BlockFacts (direct : ssa.FuncId → Nat → Prop) (avoid : Nat) (input : LiftInput) (state : FnLift) (b : Usize) : Prop where
+structure BlockFacts (direct made : ssa.FuncId → Nat → Prop) (avoid : Nat) (input : LiftInput) (state : FnLift) (b : Usize) : Prop where
   code : ∀ ins ∈ input.m.code.val, LiftAdmit.Admitted ins
-  calls : CallsDirect direct input
+  calls : CallsDirect direct made input
   zero : ∀ x, state.ssa_of.val[0]? = some x → x.val = avoid
   others : ∀ (k : Nat) x, 1 ≤ k → state.ssa_of.val[k]? = some x → x ≠ ssa.program.NONE → x.val ≠ avoid
   noInfo : 1 ≤ b.val → ∀ (i : Nat) (p q : Usize) ins, state.bstart.val[b.val]? = some p →
@@ -130,8 +130,8 @@ scoped macro "fall_through" : tactic => `(tactic| (
 
 /-- Lifting one block keeps the rows good and the frame. -/
 theorem lift_block_f0 {avoid rows : Nat} (self : FnLift) (input : LiftInput) (b : Usize)
-    (good : Good direct avoid rows self) (facts : BlockFacts direct avoid input self b) :
-    Post (FnLift.lift_block self input b) (fun out => Good direct avoid rows out.2 ∧ Frame self out.2) := by
+    (good : Good direct made avoid rows self) (facts : BlockFacts direct made avoid input self b) :
+    Post (FnLift.lift_block self input b) (fun out => Good direct made avoid rows out.2 ∧ Frame self out.2) := by
   rintro ⟨res, after⟩ run
   unfold FnLift.lift_block at run
   obtain ⟨fields, clearRun, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -171,9 +171,9 @@ theorem lift_block_f0 {avoid rows : Nat} (self : FnLift) (input : LiftInput) (b 
   have others := facts.others
   unfold FnLift.lift_block_loop2 at run
   refine BeamcProofs.Opt.Escape.loop_success _
-    (fun (cursor : FnLift × Usize) => Good direct avoid rows cursor.1 ∧ Frame self cursor.1 ∧
+    (fun (cursor : FnLift × Usize) => Good direct made avoid rows cursor.1 ∧ Frame self cursor.1 ∧
       (cursor.1.cur = none ∨ cursor.1.cur = some i3) ∧ i4.val < cursor.2.val ∧ cursor.1.hstack.val = [])
-    (fun (out : core.result.Result Unit CompileError × FnLift) => Good direct avoid rows out.2 ∧ Frame self out.2)
+    (fun (out : core.result.Result Unit CompileError × FnLift) => Good direct made avoid rows out.2 ∧ Frame self out.2)
     ?_ ?_ _ _ ⟨good, ⟨rfl, rfl, rfl, rfl, rfl⟩, .inr rfl, by show i4.val < i5.val; omega, stEmpty⟩ run
   · rintro ⟨current, i⟩ next ⟨kept, frame, opened, low, noHandler⟩ step
     change i4.val < i.val at low

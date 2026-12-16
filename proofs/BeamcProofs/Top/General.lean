@@ -37,6 +37,7 @@ import BeamcProofs.Top.CertifiedX86Only
 import BeamcProofs.Top.FunIndexTop
 import BeamcProofs.Top.FunIndexTable
 import BeamcProofs.Top.TailSitesF0
+import BeamcProofs.Top.LiftMakeFunRows
 
 namespace BeamcProofs.Top.General
 
@@ -161,16 +162,6 @@ theorem CertifiedRun.funs_empty {prod : Production} {raw : List (Slice Std.U8)} 
   obtain ⟨-, -, -, -, _, -, -, -, -, -, hfuns⟩ := agrees
   rw [hfuns]
   exact ImageFuns.programFuns_certified hfin
-
-/-- **The run's FunT index table is empty** (`CompileSpec.funIndex_empty`): the certified build
-accepts only modules with an empty FunT, so the translations of `st.core` with the run's table are
-those without it (`FunIndexTop`). Before the switch only (row FUNINDEX-DEFAULT-DELETE): the switch PR
-deletes it with `CompileSpec.funIndex_empty`. -/
-theorem CertifiedRun.funIndex_empty {prod : Production} {raw : List (Slice Std.U8)} {target : Target}
-    {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img : Image}
-    (run : CertifiedRun prod raw target witness st img) : st.funIndex.Empty := by
-  obtain ⟨_, _, _, spec, _, _⟩ := run
-  exact CompileSpec.funIndex_empty spec
 
 /-! ## Closed statements (`Stmt.*`), what `General.stages.tsv` checks the lemmas against -/
 
@@ -627,6 +618,19 @@ theorem realLiftOfRun_beam {prod : Production} {raw : List (Slice Std.U8)} {targ
     plan rawMods nms prep projected :
     (realLiftOfRun run link linkNames inFragment plan rawMods nms prep projected).beam = st.beam := rfl
 
+/-- `realLiftOfRun`'s FunT index table is the run's (`Stages.funIndex`, from the same prepared
+plan). -/
+theorem realLiftOfRun_funTable {prod : Production} {raw : List (Slice Std.U8)} {target : Target}
+    {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img : Image}
+    (run : CertifiedRun prod raw target witness st img) (link : Frontend.Linkage) linkNames inFragment
+    plan rawMods nms prep projected :
+    (realLiftOfRun run link linkNames inFragment plan rawMods nms prep projected).funTable =
+      some st.funIndex := by
+  show some (LiftFunIndex.funIndexOf plan) = some st.funIndex
+  congr 1
+  funext m id
+  simp [Stages.funIndex, prep]
+
 /-- **`LIFT-REAL-NONEMPTY` for every certified run** (narrow build): the run's lifter output is a
 `RealLift`, `realLiftOfRun`. -/
 theorem realLift_all : Stmt.realLift := by
@@ -678,55 +682,12 @@ theorem reference_of_run_with {prod : Production} {raw : List (Slice Std.U8)} {t
     intro info m atInfo atModule
     exact shapes _ info m atInfo atModule
   have rows := LiftF0Rows.lift_function_f0 shape (fun _ _ _ _ _ _ => LiftF0Rows.callsDirect_true _) run'
+  have makeFuns : LiftHopGeneric.MakeFunsLinked st.core (some st.funIndex) := by
+    rw [Stages.funIndex_of_prepared prepared]
+    exact LiftHopGeneric.makeFunsLinked_of_lift spec.lifted prepared
+      (fun m mem => decoded_member spec.decoded m (by rw [← spec.program]; exact mem)) narrow
   exact LiftHopGeneric.refFunction_of_rows (LiftHopGeneric.verify_code_of_function verified) rows
-    (directTails f member) (directCalls f member) (typed f member)
-
-/-- `REFERENCE-F0` at a certified run, under any external table: the lifter's output is in
-`CoreToFullSsa.program`'s domain. `referenceF0`'s argument reads only the run's beam program, plan
-and lift, never the linkage; the narrow check gives its inputs (`NarrowFacts`,
-`directTailsLinked_of_lift`, `directCallsLinked_of_lift`). -/
-theorem reference_of_run {prod : Production} {raw : List (Slice Std.U8)} {target : Target}
-    {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img : Image}
-    (run : CertifiedRun prod raw target witness st img) (external : Exports) :
-    ∃ std, CoreToFullSsa.program st.core external = some std := by
-  obtain ⟨_, _, _, spec, _, _⟩ := run
-  have narrow : BeamcCore.Lift.ssa.program.check_narrow st.beam st.core true = ok (.Ok ()) := by
-    have h := spec.narrow
-    rw [certified_certifiedMode] at h
-    exact h
-  obtain ⟨plan, prepared, -⟩ := LiftProgram.lift_program_tables spec.lifted
-  have shapes : ∀ (fid : Nat) info m, plan.ctx.funcs.val[fid]? = some info →
-      st.beam.modules.val[info.module.val]? = some m → LiftF0Rows.F0Function m info := by
-    obtain ⟨modules, _, few, ranges⟩ := Narrow.check_narrow_ok narrow
-    exact LiftFuncRows.f0Function_of_ranges prepared
-      (fun m mem ins insMem => Narrow.narrow_instr_true ((modules m mem).1 ins insMem))
-      (fun m mem => (ranges m mem).1) few
-  have directTails := LiftHopGeneric.directTailsLinked_of_lift spec.lifted prepared
-    (fun m mem => decoded_member spec.decoded m (by rw [← spec.program]; exact mem)) narrow
-  have directCalls := LiftHopGeneric.directCallsLinked_of_lift spec.lifted prepared
-    (fun m mem => decoded_member spec.decoded m (by rw [← spec.program]; exact mem)) narrow
-  have typed := NarrowFacts.constTyped_of_narrow narrow
-  apply CoreToFullSsa.program_some
-  intro f member
-  obtain ⟨i, atI⟩ := List.getElem?_of_mem member
-  obtain ⟨plan', prepared', -, lifted, -⟩ := LiftProgram.lift_program_tables spec.lifted
-  obtain rfl : plan' = plan := by
-    have h := prepared'.symm.trans prepared
-    exact Std.core.result.Result.Ok.inj (Result.ok_injective h)
-  have iLt : i < st.core.functions.val.length := (List.getElem?_eq_some_iff.mp atI).1
-  obtain ⟨index, indexVal⟩ : ∃ index : Usize, index.val = i :=
-    ⟨⟨BitVec.ofNat _ i⟩, by
-      simp only [UScalar.val]; rw [BitVec.toNat_ofNat]
-      exact Nat.mod_eq_of_lt (by have := st.core.functions.property; scalar_tac)⟩
-  obtain ⟨_, _, run', verified⟩ :=
-    (LiftProgram.lift_program_functions_rows lifted).2 index f (by rw [indexVal]; exact atI)
-  have shape : ∀ info m, plan'.ctx.funcs.val[(UScalar.cast .U32 index : U32).val]? = some info →
-      st.beam.modules.val[info.module.val]? = some m → LiftF0Rows.F0Function m info := by
-    intro info m atInfo atModule
-    exact shapes _ info m atInfo atModule
-  have rows := LiftF0Rows.lift_function_f0 shape (fun _ _ _ _ _ _ => LiftF0Rows.callsDirect_true _) run'
-  exact LiftHopGeneric.refFunction_of_rows (LiftHopGeneric.verify_code_of_function verified) rows
-    (directTails f member) (directCalls f member) (typed f member)
+    (directTails f member) (directCalls f member) (makeFuns f member) (typed f member)
 
 /-- **`LIFT-LINK` for every certified run** (narrow build): the lifter takes its reference rows
 under the run's FunT index table (`reference_of_run_with`, `FunIndexTable.program_reference_with`),
@@ -756,12 +717,11 @@ theorem liftProject_all : Stmt.liftProject := by
 theorem liftHop_all : Stmt.liftHop := by
   intro W prod raw target witness st img run runtime link lifted linked linkNames inFragment
     plan rawMods nms prep projected atoms bifTable call process s start entry sboot
-  obtain ⟨std, accepted⟩ := reference_of_run run (linkExternal link)
-  rw [liftProgram_funIndex_run run.funIndex_empty accepted] at linked
   have run' := run
   obtain ⟨_, _, _, spec, _, _⟩ := run'
   obtain ⟨input, -, lifted', linked', proj, hop⟩ := LiftHopGeneric.liftHop_f0_wired spec runtime
     (realLiftOfRun run link linkNames inFragment plan rawMods nms prep projected) rfl atoms bifTable
+  rw [realLiftOfRun_funTable] at linked'
   obtain rfl : lifted' = lifted := Option.some.inj (linked'.symm.trans linked)
   have hargs : call.args.all (CallRep.accepts .term) = true := by
     cases h : call.args.all (CallRep.accepts .term) with
