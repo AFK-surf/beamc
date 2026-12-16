@@ -51,13 +51,33 @@ outside `alive_at ps ep` (WORD-ALIVE), so every leaf whose word a row reads is p
 def AliveLive (ps : certcheck_mach.path_check.P) (ep : Std.U32) (Ew : WEnv) : Prop :=
   ∀ u, PAlive ps ep u → Ew.live u
 
-/-- **`ViewAgrees`** (Fable #1819 P1-1): the heap view agrees with the memory of `Ew`'s epoch, young
-generation and the rest (`WEnv.ViewAgreesYoung` / `ViewAgreesOld`), the memory premise `W_TYPE_SET`
-already reads under (`TypeSetRun`). The header rows (`row_hdr`, `row_hdr_inv`) move a fact from a
-loaded header word (`PathVal.load`: `memAt ep`) to a value (`PathVal.value`: `view`); without this,
-a view showing a tuple where `memAt ep` holds another header satisfies every other premise. -/
-def ViewAgrees (Ew : WEnv) : Prop :=
-  ∃ lo top, Ew.ViewAgreesYoung lo top ∧ Ew.ViewAgreesOld lo top
+/-- **`ViewAgrees T Ew ρ`** (row `DERIVE-VIEW-AGREE`; Fable #1819 P1-1, #1821 question): at the
+address of every load of the current epoch in `T`, the heap view's stable word is the epoch's entry
+memory word. The header rows (`row_hdr`, `row_hdr_inv`) move a fact from a loaded header word
+(`PathVal.load`: `memAt ep`) to a value (`PathVal.value`: `view`); without this, a view showing a
+tuple where `memAt ep` holds another header satisfies every other premise. Only the loaded addresses:
+an object allocated in the epoch is in the view but not in the entry memory, and no `Load(_, ep)`
+reads it (the checker forwards stores to it), so a run with live in-epoch allocations meets it,
+which the whole-view agreement (`ViewAgreesYoung` / `ViewAgreesOld`, `TypeSetRun`) does not.
+Implied by the latter (`viewAgrees_of_young_old`). -/
+def ViewAgrees (T : BeamcCore.Opt.ssa_sym.sym.Arena) (Ew : WEnv) (ρ : Nat → BitVec 64) : Prop :=
+  ∃ m, Ew.memAt Ew.epoch = some m ∧ ∀ (i : Nat) (a e : Std.U32), (wArena T)[i]? = some (WNode.Load a e) → u e = Ew.epoch →
+    ∀ x, Ew.view.stable (ρ (u a)).toNat = some x →
+      BeamcProofs.Sim.Memory.words m (ρ (u a)).toNat = some x
+
+/-- The whole-view agreement (`TypeSetRun`'s) implies the per-load one. -/
+theorem viewAgrees_of_young_old {T : BeamcCore.Opt.ssa_sym.sym.Arena} {Ew : WEnv}
+    {ρ : Nat → BitVec 64} {lo top : Nat} (hy : Ew.ViewAgreesYoung lo top)
+    (ho : Ew.ViewAgreesOld lo top) : ViewAgrees T Ew ρ := by
+  obtain ⟨m1, hm1, hy⟩ := hy
+  obtain ⟨m2, hm2, ho⟩ := ho
+  rw [hm1] at hm2
+  simp only [Option.some.injEq] at hm2
+  subst hm2
+  refine ⟨m1, hm1, fun _ a _ _ _ x hx => ?_⟩
+  by_cases hr : lo ≤ (ρ (u a)).toNat ∧ (ρ (u a)).toNat + 8 ≤ top
+  · exact hy _ x hr.1 hr.2 hx
+  · exact ho _ x hr hx
 
 /-- **`JustifiesWord`** (rule 9, word layer). The premises are `derive_run`'s Γ: the epoch's
 literals (`ps.lit_at` entries `(step, lit, pol, ep)`), and the value entries `ps.decided` (Fable
@@ -69,7 +89,7 @@ def JustifiesWord (f : BeamcCore.Opt.ssa.SsaFunction) (V : BeamcProofs.SsaSym.En
     ar'.overflow = false → IsWordNode ar node.val →
     ∀ (Ew : WEnv) (ρ : Nat → BitVec 64) (ep : Std.U32),
       DecisionEpoch ps d ep →
-      PathVal (wArena ar') Ew ρ → Ew.epoch = ep.val → ValSem f V ar' Ew → ViewAgrees Ew →
+      PathVal (wArena ar') Ew ρ → Ew.epoch = ep.val → ValSem f V ar' Ew → ViewAgrees ar' Ew ρ →
       AliveLive ps ep Ew →
       (∀ e ∈ ps.lit_at.val, e.2.2.2 = ep → LitTrue ρ e.2.1.val e.2.2.1) →
       (∀ p ∈ ps.decided.val, CondTrue V ar' ρ p.1.val p.2) →

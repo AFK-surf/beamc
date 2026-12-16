@@ -229,7 +229,7 @@ arena-prefix restriction keeps every row's node indices those of `T`. -/
 def ValRowsWord (f : BeamcCore.Opt.ssa.SsaFunction) (V : BeamcProofs.SsaSym.Env) : Prop :=
   ∀ (T : BeamcCore.Opt.ssa_sym.sym.Arena) (Ew : WEnv) (ρ : Nat → BitVec 64) (ep : Std.U32)
     (g : certcheck_derive.Gamma),
-    PathVal (wArena T) Ew ρ → Ew.epoch = ep.val → ValSem f V T Ew → ViewAgrees Ew →
+    PathVal (wArena T) Ew ρ → Ew.epoch = ep.val → ValSem f V T Ew → ViewAgrees T Ew ρ →
     (∀ x ∈ g.alive.val, Ew.live x.val) → g.epoch = ep →
     (∀ p ∈ g.lits.v.val, ρ p.1.val = BeamcProofs.Sim.boolWord p.2) → g.lit_kinds.val = [] →
     ValRows ρ (CondTrue V T ρ) g T
