@@ -195,7 +195,7 @@ private theorem after_entry_charge {runtime : Runtime World} {source : Program}
     (rest : MatchStep (step runtime source) related t targetStep) :
     MatchStep (step runtime source) related s targetStep := by
   let charged := charge runtime.sliceReds s.process.reds cost
-  have hidden : eraseRuntimeEvents charged.1 = [] := by
+  have hidden : eraseInternalEvents charged.1 = [] := by
     simpa only [chargePath, List.append_nil] using
       UnrollSimulation.erase_charges runtime.sliceReds s.process.reds [cost]
   cases targetStep with
@@ -203,15 +203,15 @@ private theorem after_entry_charge {runtime : Runtime World} {source : Program}
   | next events next =>
     obtain ⟨observed, finish, path, agrees, live⟩ := rest
     exact ⟨charged.1 ++ observed, finish, .next check.step_eq path,
-      by simpa only [eraseRuntimeEvents_append, hidden, List.nil_append] using agrees, live⟩
+      by simpa only [eraseInternalEvents_append, hidden, List.nil_append] using agrees, live⟩
   | done events final =>
     obtain ⟨observed, last, finish, path, terminal, agrees⟩ := rest
     exact ⟨charged.1 ++ observed, last, finish, .next check.step_eq path, terminal,
-      by simpa only [List.append_assoc, eraseRuntimeEvents_append, hidden, List.nil_append] using agrees⟩
+      by simpa only [List.append_assoc, eraseInternalEvents_append, hidden, List.nil_append] using agrees⟩
   | blocked events next =>
     obtain ⟨observed, last, finish, suspended, path, terminal, agrees, live⟩ := rest
     exact ⟨charged.1 ++ observed, last, finish, suspended, .next check.step_eq path, terminal,
-      by simpa only [List.append_assoc, eraseRuntimeEvents_append, hidden, List.nil_append] using agrees, live⟩
+      by simpa only [List.append_assoc, eraseInternalEvents_append, hidden, List.nil_append] using agrees, live⟩
 
 /-- Real entry and return boundaries plus the established simulation of
 retained instructions cover reachable state pairs of an inlined program. -/

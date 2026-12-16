@@ -42,9 +42,9 @@ variable {World : Type}
 /-! ### 1. Constructive Dichotomies & Static Helpers -/
 
 private theorem charge_events_nil_zero (slice budget cost : Nat) :
-    eraseRuntimeEvents (charge slice budget cost).1 = [] := by
+    eraseInternalEvents (charge slice budget cost).1 = [] := by
   unfold charge
-  split <;> simp [yieldTrace, eraseRuntimeEvents]
+  split <;> simp [yieldTrace, eraseInternalEvents]
 
 private theorem writeMany_eq_foldl_zero (regs : RegFile) (dsts : List Nat) (vals : List FullVal) :
     regs.writeMany dsts vals =
@@ -114,7 +114,7 @@ private theorem hoistInFunc_raise_prepend_match (runtime : Runtime World)
       TracedStep.prepend]
   rw [htgt]
   refine ⟨[], _, s, .refl s, hsrc, ?_⟩
-  simp only [List.nil_append, eraseRuntimeEvents_append, State.charge, charge_events_nil_zero]
+  simp only [List.nil_append, eraseInternalEvents_append, State.charge, charge_events_nil_zero]
 
 private theorem hoistInFunc_return_prepend_match (runtime : Runtime World)
     {source : Program}
@@ -141,7 +141,7 @@ private theorem hoistInFunc_return_prepend_match (runtime : Runtime World)
       simp only [hnilS, TracedStep.prepend] at hleft
       simp only [TracedStep.prepend]
       refine ⟨[], _, s, .refl s, hleft, ?_⟩
-      simp only [List.nil_append, eraseRuntimeEvents_append, State.charge, charge_events_nil_zero]
+      simp only [List.nil_append, eraseInternalEvents_append, State.charge, charge_events_nil_zero]
     | cons _ _ => rw [hnilT] at hstack; cases hstack
   | cons cS restS =>
     rw [hnilS] at hstack
@@ -168,7 +168,7 @@ private theorem hoistInFunc_return_prepend_match (runtime : Runtime World)
               rw [hleft]; unfold returnValues; simp only [hnilS, hdstS, writeMany_eq_foldl_zero,
                 hlenS, ↓reduceIte, TracedStep.prepend, sn, rS']
             refine StrictMatchStep.of_one_step hnextS ?_ ?_
-            · simp only [eraseRuntimeEvents_append, State.charge, charge_events_nil_zero]
+            · simp only [eraseInternalEvents_append, State.charge, charge_events_nil_zero]
             · exact HoistStateRel.main b row hbounds ⟨hmod, htail, hhS, hhT, hcaught, hmodSrc⟩ hproc hpcS hpcT
                 (hvals.foldl_write dsts [val] hpres)
           · simp only [hlen, ↓reduceIte, TracedStep.prepend, StrictMatchStep]
@@ -186,7 +186,7 @@ private theorem hoistInFunc_return_prepend_match (runtime : Runtime World)
               rw [hleft]; unfold returnValues; simp only [hnilS, hdstS, writeMany_eq_foldl_zero,
                 hlenS, ↓reduceIte, TracedStep.prepend, sn, rS']
             refine StrictMatchStep.of_one_step hnextS ?_ ?_
-            · simp only [eraseRuntimeEvents_append, State.charge, charge_events_nil_zero]
+            · simp only [eraseInternalEvents_append, State.charge, charge_events_nil_zero]
             · exact HoistStateRel.failureRegion b row hblkRow hreach ⟨hmod, htail, hhS, hhT, hcaught, hmodSrc⟩ hproc
                 hpcS hpcT (hvals.foldl_write dsts [val] hpres)
           · simp only [hlen, ↓reduceIte, TracedStep.prepend, StrictMatchStep]
@@ -202,7 +202,7 @@ private theorem hoistInFunc_return_prepend_match (runtime : Runtime World)
               rw [hleft]; unfold returnValues; simp only [hnilS, hwrS, TracedStep.prepend, sn]
             simp only [TracedStep.prepend]
             refine StrictMatchStep.of_one_step hnextS ?_ ?_
-            · simp only [eraseRuntimeEvents_append, State.charge, charge_events_nil_zero]
+            · simp only [eraseInternalEvents_append, State.charge, charge_events_nil_zero]
             · exact HoistStateRel.external
                 ⟨hca.frame.location, hregs', hca.frame.sourceHandlers, hca.frame.targetHandlers,
                   hca.frame.sourceCaught, hca.frame.targetCaught⟩
@@ -429,7 +429,7 @@ theorem hoistInFunc_invokeExport_match (runtime : Runtime World)
             (s.frame.regs.write (CoreToFullSsa.slot lay.proj.entryBlkS.params.val d) val)
           simp only [TracedStep.prepend] at hleftBif ⊢
           refine StrictMatchStep.of_one_step hleftBif ?_ ?_
-          · simp only [eraseRuntimeEvents_append, State.charge, charge_events_nil_zero]
+          · simp only [eraseInternalEvents_append, State.charge, charge_events_nil_zero]
           · exact hmkRel (by intro hc; cases hc) val d hpres
         | keepMany _ => exact False.elim hmode
       | keepMany sds =>
@@ -451,7 +451,7 @@ theorem hoistInFunc_invokeExport_match (runtime : Runtime World)
                 (s.frame.regs.write (CoreToFullSsa.slot lay.proj.entryBlkS.params.val d) val)
               simp only [List.map_cons, List.map_nil, TracedStep.prepend] at hleftBif ⊢
               refine StrictMatchStep.of_one_step hleftBif ?_ ?_
-              · simp only [eraseRuntimeEvents_append, State.charge, charge_events_nil_zero]
+              · simp only [eraseInternalEvents_append, State.charge, charge_events_nil_zero]
               · exact hmkRel (by intro hc; cases hc) val d (hpres d (List.mem_cons_self ..))
   | undefined =>
     have htgtExp : target.exports m n args.length = .undefined := hundef.mp hsrcExp

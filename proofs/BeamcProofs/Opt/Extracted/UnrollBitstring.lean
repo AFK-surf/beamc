@@ -152,7 +152,7 @@ theorem overflow_and_rewind {runtime : Runtime World} {program : Program}
     (live : recovered.process.heap[address]? = some current)
     (slice : current.slice = initial.slice)
     (valid : initial.position ≤ initial.slice.bits.length) :
-    ∃ trace, eraseRuntimeEvents trace = [] ∧ Steps (step runtime program) s trace
+    ∃ trace, eraseInternalEvents trace = [] ∧ Steps (step runtime program) s trace
       { recovered.advance with process :=
         { recovered.process with heap := recovered.process.heap.set! address initial } } := by
   obtain ⟨trace, reached, silent⟩ := overflow.transition
@@ -186,13 +186,13 @@ theorem BoxedExecution.sound {runtime : Runtime World} {program : Program}
     {s last : State World} {acc value : Int} {inputs : List Int64}
     (replay : BoxedExecution runtime program s acc inputs value last) :
     value = acc + (inputs.map Int64.toInt).sum ∧
-      ∃ trace, eraseRuntimeEvents trace = [] ∧ Steps (step runtime program) s trace last := by
+      ∃ trace, eraseInternalEvents trace = [] ∧ Steps (step runtime program) s trace last := by
   induction replay with
   | done s acc => exact ⟨by simp, [], rfl, .refl s⟩
   | @internal s next last costs acc inputs value earlier _ ih =>
     obtain ⟨exactValue, trace, silent, walked⟩ := ih
     have initial := earlier.execution.1
-    exact ⟨exactValue, _, by rw [eraseRuntimeEvents_append, erase_charges, silent, List.nil_append], initial.append walked⟩
+    exact ⟨exactValue, _, by rw [eraseInternalEvents_append, erase_charges, silent, List.nil_append], initial.append walked⟩
   | @add s last acc x xs value lhs rhs dst failure code left right fits _ ih =>
     obtain ⟨exactValue, trace, silent, walked⟩ := ih
     have actual := primitive_step runtime program s code (args := [.int acc, .int x.toInt])
@@ -222,13 +222,13 @@ theorem overflow_replay_value {runtime : Runtime World} {program : Program}
       { recovered.advance with process :=
         { recovered.process with heap := recovered.process.heap.set! address initial } }
       acc.toInt inputs replayed finished) :
-    replayed = scalar ∧ ∃ trace, eraseRuntimeEvents trace = [] ∧
+    replayed = scalar ∧ ∃ trace, eraseInternalEvents trace = [] ∧
       Steps (step runtime program) s trace finished := by
   obtain ⟨same, rest, hidden, executed⟩ := restart.sound
   obtain ⟨earlier, silent, rewound⟩ :=
     overflow_and_rewind overflow code ctxRead savedRead live slice valid
   exact ⟨same.trans original.exact.symm, earlier ++ rest,
-    by rw [eraseRuntimeEvents_append, silent, hidden, List.nil_append], rewound.append executed⟩
+    by rw [eraseInternalEvents_append, silent, hidden, List.nil_append], rewound.append executed⟩
 
 /-- Placement and live inputs of the actual production guard. -/
 structure GuardSite {before after : ssa.SsaFunction} {c : opt.spec.Counted}

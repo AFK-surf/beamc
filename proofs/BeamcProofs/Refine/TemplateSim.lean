@@ -30,7 +30,7 @@ import BeamcProofs.Refine.EndsUpTo
 namespace BeamcProofs.Top
 
 open BeamcProofs.Spec FullMachine
-open BeamcProofs.Opt.FullPassSound (StepFn Segment eraseRuntimeEvents)
+open BeamcProofs.Opt.FullPassSound (StepFn Segment eraseInternalEvents)
 
 /-- **The hypotheses of a template simulation.** -/
 structure TemplateSim {M S : Type} (midEdge : M → Trace → M → Prop)
@@ -49,14 +49,14 @@ structure TemplateSim {M S : Type} (midEdge : M → Trace → M → Prop)
   step : ∀ {m s owed}, Rin m s owed → ∀ {trace m'}, midEdge m trace m' →
     (Rin m' s (owed ++ trace) ∧ lt (remaining m' s (owed ++ trace)) (remaining m s owed)) ∨
       ∃ n sourceTrace s', 0 < n ∧ Segment (resumeStep low) s n sourceTrace s' ∧
-        eraseRuntimeEvents sourceTrace = eraseRuntimeEvents (owed ++ trace) ∧ R m' s'
+        eraseInternalEvents sourceTrace = eraseInternalEvents (owed ++ trace) ∧ R m' s'
   /-- A middle end in flight is matched by a source run ending in the same result up to exit
   stack traces (`EndsUpTo`, `SCOPE-STACKTRACE`), emitting what was owed and the end's events. Only
   the end is compared up to stack traces: the events before it are matched exactly. -/
   ends : ∀ {m s owed}, Rin m s owed → ∀ {output final}, midEnds m output final →
     ∃ n before last s', Segment (resumeStep low) s n before s' ∧
       EndsUpTo (stepEnds (resumeStep low)) s' last final ∧
-      eraseRuntimeEvents (before ++ last) = eraseRuntimeEvents (owed ++ output)
+      eraseInternalEvents (before ++ last) = eraseInternalEvents (owed ++ output)
   /-- What an instance in flight owes, the source emits from `s` (a tail BIF call: the source
   step at `s` is the `.done` emitting the BIF event and the return). -/
   realize : ∀ {m s owed}, Rin m s owed → owed ≠ [] →

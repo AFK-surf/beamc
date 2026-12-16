@@ -109,7 +109,7 @@ consumes only the per-op lemmas (`ENCODE`): `EncodedX86` / `x86_emit_op_block` a
 
 `endToEnd_all : Stmt.endToEnd` (`Top/Closure.lean`) says: for every input on which the production
 driver in `--certified` mode returns an object, every run of that object on x86-64 (under the
-runtime model `LoadsImage`) refines the BEAM program the modules denote, for every entry from which that program has defined behaviour (`SafeFrom`), up to exit stack traces.
+runtime model `LoadsImage`) refines the BEAM program the modules denote, for every entry from which that program has defined behaviour (`SafeFrom`), up to exit stack traces. The observation is world interactions and results only: `eraseInternalEvents` drops scheduler yields, GC checks and the call-path markers of dynamic calls (`evApply`, `evFunCall`), so how a call through `apply` or a fun resolves and enters its callee is not compared, its callee's effects are (item 10).
 
 **Headline reading (a)**, the form every report of the theorem uses (`scripts/headline/proved.py`,
 `reading_a` in proved.json, one line in `reading_a.text`, e.g.
@@ -149,7 +149,7 @@ only.
 - `model.LoadsImage obj …`, seven trusted clauses about the runtime / loader (each a TCB / META row): `coherent` (TCB-ORACLE), `interned` (META-RT), `booting` (META-LOAD: G1 entry state, boot frame, `entered_args`), `marks` (META-RT), `loads` (META-LOAD: the object's atom table), `bifTable` (R-RT-BIFTABLE), `thunkReturn` (THUNK-RETURN, META-RT).
 - `SafeFrom (sourceStep …) start` (inside `EndToEndRefines`): the refinement is promised only for source entries from which the reference semantics never gets stuck. Where the source BEAM program has no defined behaviour (the reference step is stuck: e.g. an operation outside the modelled fragment, or a case the reference semantics leaves undefined), the statement says nothing about that call (CONCLUSION_ANTECEDENTS; non-emptiness: `F0Safe.f0Module_safeFrom`).
 - linux-x86_64 only (AArch64: by refusal, item 3).
-- only programs the narrow certified build accepts (item 2); a hello with literal tables is refused today.
+- only programs the narrow certified build accepts (item 2); a module with a literal table is accepted when its code reads no literal (literal-reading opcodes are outside the narrow fragment).
 
 Reservations, each with its row:
 
@@ -159,7 +159,7 @@ Reservations, each with its row:
    certified build accepts is a measured number (headline reading (b)), not part of the theorem.
    Open: FAILSTOP-SCOPE.
 2. **Narrow fragment only.** The certified build accepts only programs inside the narrow fragment
-   (SCOPE_REJECT `NARROW`: F0 opcodes, no closures / MakeFun, empty literal tables, no fallback
+   (SCOPE_REJECT `NARROW`: F0 opcodes, no closures / MakeFun, no literal-reading instruction, no fallback
    apply, no caught send, linux-x86_64, … with the widening list); anything else is refused
    (fail-closed), so the statement is vacuous there.
 3. **AArch64 half by refusal.** The AArch64 conjunct holds because the certified build refuses
@@ -230,7 +230,14 @@ Reservations, each with its row:
    gate there is no `CertifiedRun` on a real object until `ran` / `compiled` / `agrees` are all
    landed, so no `*All` row counts as closed: `endToEnd_all` is a theorem, but its real-object
    witness is not closed until `compiled` lands.
-10. **Observation up to stack traces** (SCOPE-STACKTRACE).
+10. **Observation up to stack traces** (SCOPE-STACKTRACE). **And up to the call-path markers of dynamic
+    calls:** `eraseInternalEvents` erases `evApply` and `evFunCall` as well as scheduler yields and
+    GC checks (V5's APPLY-CALLEE-AGREE v3 §7, 12-14: only world interactions and results are
+    observed). Plainly: **the headline no longer compares which function a dynamic call (through
+    `apply` or a fun) enters, nor with which arguments; it compares only the callee's effects** (its
+    world interactions and its result, event for event). In particular an infinite loop made only of dynamic calls
+    (no BIF, send, receive, exit or return on the way) is a silent divergence, matched like any
+    other loop that emits nothing visible.
 11. **Whole-chain witness on a real object** (`compose_all` / `MachSimAtBoot` / `GuardLC`
     instantiated on objF0, R10), owner G4-try, in two parts: (i) inhabiting `compose_all`'s
     second-hop premises on objF0 without a premise and without `CertifiedRun`

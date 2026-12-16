@@ -60,8 +60,8 @@ structure LiftHopParts {World : Type} (runtime : Runtime World) (core : BeamcCor
       (LiftGuard.sourceStep runtime (LiftSourceNames.canonicalModules names raw)) start start)
   /-- G2b–G6 (Front C, G4 split across D by opcode family): from a booted entry whose folded
   source is safe, a resumable coverage covers the pair (source entry, linked entry). Built from
-  entry agreement (G2b), `FallbackFree` (G3), site totality (G4), stop totality (G5) and
-  resumption (G6) by `CoupledCoverage.ofContinuingSites`. -/
+  entry agreement (G2b), site totality (G4), stop totality (G5) and resumption (G6); a fallback
+  `apply`'s dispatch marker is unobservable (`eraseInternalEvents`), so G3 has no premise left by `CoupledCoverage.ofContinuingSites`. -/
   coverage : ∀ call (process : Process World) start s,
     SourceBoot (LiftSourceNames.canonicalModules names raw) call process start →
     call.entry input = some s →

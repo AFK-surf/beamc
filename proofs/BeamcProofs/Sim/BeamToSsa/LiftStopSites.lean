@@ -4,7 +4,7 @@ namespace BeamcProofs.Sim.BeamToSsa.LiftReverse.StopSite
 
 open Spec FullMachine LiftMixed LiftGuard
 open BeamcCore.Opt
-open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents eraseRuntimeEvents_append)
+open BeamcProofs.Opt.FullPassSound (eraseInternalEvents eraseInternalEvents_append)
 
 variable {World : Type}
 
@@ -16,7 +16,7 @@ private theorem stack_empty {core : BeamcCore.Opt.ssa.SsaProgram} [BeamcProofs.S
   exact List.length_eq_zero_iff.mp length.symm
 
 private theorem charge_silent (runtime : Runtime World) (s : State World) :
-    eraseRuntimeEvents (s.charge runtime 1).1 = [] := by
+    eraseInternalEvents (s.charge runtime 1).1 = [] := by
   simp only [State.charge, Spec.charge]
   split <;> rfl
 
@@ -119,7 +119,7 @@ theorem saved_exception {runtime : Runtime World} {source : SourceProgram}
       (unwind sourceProcess exc s.frame s.stack).prepend left)
     (targetStep : LiftSsaExt.step runtime target ready =
       (unwind targetProcess exc ready.frame ready.stack).prepend right)
-    (same : eraseRuntimeEvents left = eraseRuntimeEvents right)
+    (same : eraseInternalEvents left = eraseInternalEvents right)
     (exits : unwind sourceProcess exc s.frame s.stack = .done events final) :
     StopSite runtime target t (LiftGuard.sourceStep runtime source s) := by
   have saves : List.Forall₂ (SavedFramesAgree core target) s.stack ready.stack := by
@@ -130,7 +130,7 @@ theorem saved_exception {runtime : Runtime World} {source : SourceProgram}
   rw [sourceStep, exits, TracedStep.prepend]
   refine .done (raw := right ++ events) prelude.steps prelude.silent ?_ ?_
   · rw [targetStep, exitTarget, TracedStep.prepend]
-  · simp only [eraseRuntimeEvents_append, same]
+  · simp only [eraseInternalEvents_append, same]
 
 theorem primitive_exit {runtime : Runtime World} {source : SourceProgram}
     {target : LiftSsaExt.Program} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
@@ -148,7 +148,7 @@ theorem primitive_exit {runtime : Runtime World} {source : SourceProgram}
     (targetRead : operands.mapM (FullSsa.Operand.read ready.frame.regs) = some values)
     (sourceEval : op.eval runtime s.currentModule s.process values = .failed exc sourceProcess left)
     (targetEval : targetOp.eval runtime ready.currentModule ready.process values = .failed exc targetProcess right)
-    (same : eraseRuntimeEvents left = eraseRuntimeEvents right)
+    (same : eraseInternalEvents left = eraseInternalEvents right)
     (exits : unwind sourceProcess exc s.frame s.stack = .done events final) :
     StopSite runtime target t (LiftGuard.sourceStep runtime source s) := by
   refine saved_exception (targetProcess := targetProcess) related prelude sourceClear targetClear ?_ ?_ same exits
@@ -191,7 +191,7 @@ theorem export_builtin_raise {runtime : Runtime World} {source : SourceProgram}
     (sourceClear : s.frame.handlers = []) (targetClear : t.frame.handlers = [])
     (invoked : runtime.bifStep s.process.world s.currentModule m f values =
       (.raised exc, world, bifTrace))
-    (same : eraseRuntimeEvents left = eraseRuntimeEvents right)
+    (same : eraseInternalEvents left = eraseInternalEvents right)
     (exits : unwind { (s.charge runtime 1).2.process with world } exc s.frame s.stack = .done events final) :
     StopSite runtime target t (LiftGuard.sourceStep runtime source s) := by
   obtain ⟨beam, ssa, _⟩ := paired_sync_bif related sameModule invoked
@@ -206,7 +206,7 @@ theorem export_builtin_raise {runtime : Runtime World} {source : SourceProgram}
     (left := (s.charge runtime 1).1 ++ (left ++ bifTrace))
     (right := (t.charge runtime 1).1 ++ (right ++ bifTrace))
     related (LiftBranchTrace.Prefix.refl runtime target t) sourceClear targetClear sourceCall targetCall ?_ exits
-  simp only [eraseRuntimeEvents_append, charge_silent, List.nil_append, same]
+  simp only [eraseInternalEvents_append, charge_silent, List.nil_append, same]
 
 theorem export_undefined {runtime : Runtime World} {source : SourceProgram}
     {target : LiftSsaExt.Program} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
@@ -218,7 +218,7 @@ theorem export_undefined {runtime : Runtime World} {source : SourceProgram}
     (missingSource : source.tables.exports m f values.length = .undefined)
     (missingTarget : target.tables.exports m f values.length = .undefined)
     (sourceClear : s.frame.handlers = []) (targetClear : t.frame.handlers = [])
-    (same : eraseRuntimeEvents left = eraseRuntimeEvents right)
+    (same : eraseInternalEvents left = eraseInternalEvents right)
     (exits : unwind (s.charge runtime 1).2.process ⟨.error, .atom atomUndef, .nil⟩ s.frame s.stack =
       .done events final) :
     StopSite runtime target t (LiftGuard.sourceStep runtime source s) := by
@@ -230,7 +230,7 @@ theorem export_undefined {runtime : Runtime World} {source : SourceProgram}
   refine saved_exception (targetProcess := (t.charge runtime 1).2.process)
     (left := (s.charge runtime 1).1 ++ left) (right := (t.charge runtime 1).1 ++ right)
     related (LiftBranchTrace.Prefix.refl runtime target t) sourceClear targetClear sourceCall targetCall ?_ exits
-  simp only [eraseRuntimeEvents_append, charge_silent, List.nil_append, same]
+  simp only [eraseInternalEvents_append, charge_silent, List.nil_append, same]
 
 /-- A synchronous tail BIF can return directly from an empty call stack.
 The source and target dispatch witnesses allow call events before the return. -/
@@ -248,7 +248,7 @@ theorem tail_export_return {runtime : Runtime World} {source : SourceProgram}
     (ssaBuiltin : target.tables.exports m f args.length = .builtin)
     (invoked : runtime.bifStep s.process.world s.currentModule m f args =
       (.returned v, world, bifTrace))
-    (same : eraseRuntimeEvents left = eraseRuntimeEvents right)
+    (same : eraseInternalEvents left = eraseInternalEvents right)
     (empty : s.stack = []) :
     StopSite runtime target t (LiftGuard.sourceStep runtime source s) := by
   obtain ⟨beam, ssa, _⟩ := paired_sync_bif related sameModule invoked
@@ -267,7 +267,7 @@ theorem tail_export_return {runtime : Runtime World} {source : SourceProgram}
   simp only [returnValue, returnValues, empty, TracedStep.prepend]
   simp only [returnValue, returnValues, emptyTarget, TracedStep.prepend] at targetCall
   refine .done (.refl _) rfl targetCall ?_
-  simp only [eraseRuntimeEvents_append, charge_silent, List.nil_append, same]
+  simp only [eraseInternalEvents_append, charge_silent, List.nil_append, same]
 
 /-- A terminating tail-call fault leaves the selected final outcome
 untouched by the ordinary tail return cleanup. -/
@@ -285,7 +285,7 @@ theorem tail_export_raise {runtime : Runtime World} {source : SourceProgram}
     (ssaBuiltin : target.tables.exports m f args.length = .builtin)
     (invoked : runtime.bifStep s.process.world s.currentModule m f args =
       (.raised exc, world, bifTrace))
-    (same : eraseRuntimeEvents left = eraseRuntimeEvents right)
+    (same : eraseInternalEvents left = eraseInternalEvents right)
     (sourceClear : s.frame.handlers = []) (targetClear : t.frame.handlers = [])
     (exits : unwind { (s.charge runtime 1).2.process with world } exc s.frame s.stack = .done events final) :
     StopSite runtime target t (LiftGuard.sourceStep runtime source s) := by
@@ -307,7 +307,7 @@ theorem tail_export_raise {runtime : Runtime World} {source : SourceProgram}
   simp only [TracedStep.prepend]
   simp only [exitsTarget, TracedStep.prepend] at targetCall
   refine .done (.refl _) rfl targetCall ?_
-  simp only [eraseRuntimeEvents_append, charge_silent, List.nil_append, same]
+  simp only [eraseInternalEvents_append, charge_silent, List.nil_append, same]
 
 theorem tail_export_undefined {runtime : Runtime World} {source : SourceProgram}
     {target : LiftSsaExt.Program} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
@@ -320,7 +320,7 @@ theorem tail_export_undefined {runtime : Runtime World} {source : SourceProgram}
     (fetched : target.fetch t.frame.point = some (.reference (.control call)))
     (missingSource : source.tables.exports m f args.length = .undefined)
     (missingTarget : target.tables.exports m f args.length = .undefined)
-    (same : eraseRuntimeEvents left = eraseRuntimeEvents right)
+    (same : eraseInternalEvents left = eraseInternalEvents right)
     (sourceClear : s.frame.handlers = []) (targetClear : t.frame.handlers = [])
     (exits : unwind (s.charge runtime 1).2.process ⟨.error, .atom atomUndef, .nil⟩ s.frame s.stack =
       .done events final) :
@@ -340,7 +340,7 @@ theorem tail_export_undefined {runtime : Runtime World} {source : SourceProgram}
   simp only [TracedStep.prepend]
   simp only [exitsTarget, TracedStep.prepend] at targetCall
   refine .done (.refl _) rfl targetCall ?_
-  simp only [eraseRuntimeEvents_append, charge_silent, List.nil_append, same]
+  simp only [eraseInternalEvents_append, charge_silent, List.nil_append, same]
 
 theorem indirect_tail_return {runtime : Runtime World} {source : SourceProgram}
     {target : LiftSsaExt.Program} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}

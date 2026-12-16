@@ -36,7 +36,7 @@ structure TcoStepResult {World : Type} (runtime : Runtime World)
     ∃ n trace s',
       Segment (FullSsa.step runtime source) s n trace s' ∧
       env.TcoRel s' t' ∧
-      eraseRuntimeEvents trace = eraseRuntimeEvents obs ∧
+      eraseInternalEvents trace = eraseInternalEvents obs ∧
       (n = 0 → env.tcoRank t' s' < env.tcoRank t s)
 
 theorem TcoStepResult.of_stuck {World : Type} {runtime : Runtime World}
@@ -49,7 +49,7 @@ theorem TcoStepResult.of_lockstep_next {World : Type} {runtime : Runtime World}
     {env : TcoEnv edit hpwf hsrc htgt} {s t s' t' : State World} {trS trT : Trace}
     (hs : FullSsa.step runtime source s = .next trS s')
     (ht : FullSsa.step runtime target t = .next trT t')
-    (hev : eraseRuntimeEvents trS = eraseRuntimeEvents trT)
+    (hev : eraseInternalEvents trS = eraseInternalEvents trT)
     (hrel : env.TcoRel s' t') :
     TcoStepResult runtime env s t :=
   ⟨by rw [ht]; exact ⟨trS, s', by simpa using Steps.next hs (.refl s'), hev, hrel⟩,
@@ -61,7 +61,7 @@ theorem TcoStepResult.of_lockstep_done {World : Type} {runtime : Runtime World}
     {env : TcoEnv edit hpwf hsrc htgt} {s t : State World} {trS trT : Trace} {fin : Final}
     (hs : FullSsa.step runtime source s = .done trS fin)
     (ht : FullSsa.step runtime target t = .done trT fin)
-    (hev : eraseRuntimeEvents trS = eraseRuntimeEvents trT) :
+    (hev : eraseInternalEvents trS = eraseInternalEvents trT) :
     TcoStepResult runtime env s t :=
   ⟨by rw [ht]; exact ⟨[], trS, s, .refl s, hs, by simpa using hev⟩,
    fun h => by rw [ht] at h; cases h⟩
@@ -70,7 +70,7 @@ theorem TcoStepResult.of_lockstep_blocked {World : Type} {runtime : Runtime Worl
     {env : TcoEnv edit hpwf hsrc htgt} {s t s' t' : State World} {trS trT : Trace}
     (hs : FullSsa.step runtime source s = .blocked trS s')
     (ht : FullSsa.step runtime target t = .blocked trT t')
-    (hev : eraseRuntimeEvents trS = eraseRuntimeEvents trT)
+    (hev : eraseInternalEvents trS = eraseInternalEvents trT)
     (hrel : env.TcoRel s' t') :
     TcoStepResult runtime env s t :=
   ⟨by rw [ht]; exact ⟨[], trS, s, s', .refl s, hs, by simpa using hev, hrel⟩,
@@ -79,7 +79,7 @@ theorem TcoStepResult.of_lockstep_blocked {World : Type} {runtime : Runtime Worl
 theorem TcoStepResult.of_stutter_next {World : Type} {runtime : Runtime World}
     {env : TcoEnv edit hpwf hsrc htgt} {s t t' : State World} {trT : Trace}
     (ht : FullSsa.step runtime target t = .next trT t')
-    (hsilent : eraseRuntimeEvents trT = [])
+    (hsilent : eraseInternalEvents trT = [])
     (hrel : env.TcoRel s t')
     (hrank : env.tcoRank t' s < env.tcoRank t s) :
     TcoStepResult runtime env s t :=
@@ -89,9 +89,9 @@ theorem TcoStepResult.of_stutter_next {World : Type} {runtime : Runtime World}
      exact ⟨0, [], s, .nil s, hrel, hsilent.symm, fun _ => hrank⟩⟩
 
 theorem charge_erase_eq {World : Type} (runtime : Runtime World) (reds cost : Nat) :
-    eraseRuntimeEvents (Spec.charge runtime.sliceReds reds cost).1 = [] := by
+    eraseInternalEvents (Spec.charge runtime.sliceReds reds cost).1 = [] := by
   unfold Spec.charge
-  split <;> simp [eraseRuntimeEvents, yieldTrace]
+  split <;> simp [eraseInternalEvents, yieldTrace]
 
 theorem sameProcess_charge {World : Type} (runtime : Runtime World)
     {pS pT : Process World} (hp : SameProcess pS pT) (cS cT : Nat) :

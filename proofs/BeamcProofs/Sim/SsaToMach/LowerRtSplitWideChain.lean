@@ -14,7 +14,7 @@ import BeamcProofs.Sim.SsaToMach.StackMapCheck.LiveStep
 namespace BeamcProofs.Sim.SsaToMach.LowerRtSplitWide.Chain
 
 open BeamcProofs.Spec BeamcProofs.Spec.FullMachine BeamcProofs.Spec.FullSsa
-open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents)
+open BeamcProofs.Opt.FullPassSound (eraseInternalEvents)
 
 variable {World : Type}
 
@@ -228,9 +228,9 @@ structure Contract (runtime : Runtime World) (m : Nat) (rows : List PrimBlock) (
   w_lt : w < rows.length
   /-- A successful chain row emits no language-level event. -/
   rowTrace : ∀ i (h : i < rows.length) regs process regs' process' tr,
-    primStep runtime m rows[i] regs process = .ok regs' process' tr → eraseRuntimeEvents tr = []
+    primStep runtime m rows[i] regs process = .ok regs' process' tr → eraseInternalEvents tr = []
   wideTrace : ∀ regs process regs' process' tr,
-    primStep runtime m wide regs process = .ok regs' process' tr → eraseRuntimeEvents tr = []
+    primStep runtime m wide regs process = .ok regs' process' tr → eraseInternalEvents tr = []
   /-- Up to `w`: the rows keep the process, write only fresh slots, and fail (or get stuck)
   exactly as the wide row does on the agreeing file `wideRegs`, which does not get stuck (the
   source run is safe). -/

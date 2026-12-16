@@ -15,7 +15,7 @@ namespace BeamcProofs.Opt.Extracted.MergeBlocksEntry
 
 open BeamcCore.Opt
 open BeamcProofs.Spec FullMachine FullSsa
-open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents eraseRuntimeEvents_append Segment)
+open BeamcProofs.Opt.FullPassSound (eraseInternalEvents eraseInternalEvents_append Segment)
 open BeamcProofs.Opt.FullPassSound.Gvn (ReferenceBlock)
 open BeamcProofs.Opt.Extracted.ProgramSimulation (MatchStep Steps)
 open BeamcProofs.Opt.Extracted.CoreToFullSsa (blockPc)
@@ -33,29 +33,29 @@ inductive MotionSite : State World → State World → Prop
   | lock {s t : State World} :
       LockStep move (step runtime source s) (step runtime target t) → MotionSite s t
   | hidden {s s' t : State World} {trace : Trace} :
-      step runtime source s = .next trace s' → eraseRuntimeEvents trace = [] → MotionSite s' t → MotionSite s t
+      step runtime source s = .next trace s' → eraseInternalEvents trace = [] → MotionSite s' t → MotionSite s t
 
 variable {runtime source target move}
 
 theorem prepend_silent {next : State World → TracedStep (State World)}
     {related : State World → State World → Prop} {s t : State World} {tr : Trace}
     {target : TracedStep (State World)}
-    (taken : next s = .next tr t) (hidden : eraseRuntimeEvents tr = []) (matchRest : MatchStep next related t target) :
+    (taken : next s = .next tr t) (hidden : eraseInternalEvents tr = []) (matchRest : MatchStep next related t target) :
     MatchStep next related s target := by
   cases target with
   | stuck => trivial
   | next =>
     obtain ⟨events, finish, path, observed, agrees⟩ := matchRest
     exact ⟨tr ++ events, finish, Steps.next taken path,
-      by simp only [eraseRuntimeEvents_append, hidden, List.nil_append, observed], agrees⟩
+      by simp only [eraseInternalEvents_append, hidden, List.nil_append, observed], agrees⟩
   | done =>
     obtain ⟨events, last, finish, path, done, observed⟩ := matchRest
     exact ⟨tr ++ events, last, finish, Steps.next taken path, done,
-      by rw [List.append_assoc, eraseRuntimeEvents_append, hidden, List.nil_append, observed]⟩
+      by rw [List.append_assoc, eraseInternalEvents_append, hidden, List.nil_append, observed]⟩
   | blocked =>
     obtain ⟨events, last, finish, suspended, path, blocked, observed, agrees⟩ := matchRest
     exact ⟨tr ++ events, last, finish, suspended, Steps.next taken path, blocked,
-      by rw [List.append_assoc, eraseRuntimeEvents_append, hidden, List.nil_append, observed], agrees⟩
+      by rw [List.append_assoc, eraseInternalEvents_append, hidden, List.nil_append, observed], agrees⟩
 
 theorem MotionSite.match {s t : State World} (site : MotionSite runtime source target move s t) :
     MatchStep (step runtime source) (Moved move) s (step runtime target t) := by
@@ -77,7 +77,7 @@ theorem MotionSite.match {s t : State World} (site : MotionSite runtime source t
 theorem MotionSite.progress {s t : State World} (site : MotionSite runtime source target move s t)
     {output : Trace} {t' : State World} (targetStep : step runtime target t = .next output t') :
     ∃ n trace s', Segment (step runtime source) s n trace s' ∧ Moved move s' t' ∧
-      eraseRuntimeEvents trace = eraseRuntimeEvents output ∧ n ≠ 0 := by
+      eraseInternalEvents trace = eraseInternalEvents output ∧ n ≠ 0 := by
   induction site with
   | @lock s t lock =>
     rw [targetStep] at lock
@@ -87,7 +87,7 @@ theorem MotionSite.progress {s t : State World} (site : MotionSite runtime sourc
   | hidden taken silent _ ih =>
     obtain ⟨n, trace, s', path, moved, observed, _⟩ := ih targetStep
     refine ⟨n + 1, _, s', Segment.cons taken path, moved, ?_, by omega⟩
-    rw [eraseRuntimeEvents_append, silent, List.nil_append, observed]
+    rw [eraseInternalEvents_append, silent, List.nil_append, observed]
 
 /-- A stuck target is matched by a source that gets stuck after its hidden steps. -/
 theorem MotionSite.stuck {s t : State World} (site : MotionSite runtime source target move s t)
@@ -236,7 +236,7 @@ theorem Moved.retarget {move : Nat → Nat → Nat} {s s' t : State World} (move
 theorem hidden_step {program : Program} {s : State World} {pc : Nat}
     (read : (program.blocks s.currentModule)[s.frame.point.pc]? =
       some (.control (.condBr (.constant (.bool true)) ⟨pc, []⟩ ⟨pc, []⟩))) :
-    ∃ trace s', step runtime program s = .next trace s' ∧ eraseRuntimeEvents trace = [] ∧
+    ∃ trace s', step runtime program s = .next trace s' ∧ eraseInternalEvents trace = [] ∧
       s'.frame = (s.atPc pc).frame ∧ s'.stack = s.stack ∧ ProgramSimulation.SameProcess s'.process s.process := by
   rw [step_read read]
   simp only [exec, execTerm, Operand.read, ite_true, execEdge, List.mapM_nil]
@@ -398,7 +398,7 @@ theorem merge_blocks_motion_cover {World : Type} {input : ssa.SsaProgram} {fi : 
         MatchStep (step runtime targetA) (Moved move) s (step runtime targetOut t) ∧
         ∀ {observed : Trace} {t' : State World}, step runtime targetOut t = .next observed t' →
           ∃ n trace s', Segment (step runtime targetA) s n trace s' ∧ Moved move s' t' ∧
-            eraseRuntimeEvents trace = eraseRuntimeEvents observed ∧ n ≠ 0 := by
+            eraseInternalEvents trace = eraseInternalEvents observed ∧ n ≠ 0 := by
   obtain ⟨plan, chains, fs, resolved, targetA, targetOut, base, applied, spliced, afterA, afterOut, program⟩ :=
     merge_blocks_motion run merged sourceAt before entries accepted fits edgesFit runtime
   refine ⟨plan, chains, fs, resolved, targetA, targetOut, base, applied, spliced, afterA, afterOut, ?_⟩

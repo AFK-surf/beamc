@@ -72,7 +72,7 @@ theorem canonical_of_lifted_final (runtime : Runtime World)
       (events, some (.inl final))) :
     ∃ n observed, TracedStep.run
       (LiftGuard.sourceStep runtime (LiftSourceNames.canonicalModules names raw)) n sourceStart =
-        (observed, some (.inl final)) ∧ eraseRuntimeEvents observed = eraseRuntimeEvents events := by
+        (observed, some (.inl final)) ∧ eraseInternalEvents observed = eraseInternalEvents events := by
   obtain ⟨source, sourceEq, tail⟩ := LiftTrace.production_source_tail_refines
     (runtime := runtime) (initial := sourceStart) (selected := foldSites) projected
   have folded : source = LiftIndirect.foldClosureTails foldSites
@@ -80,7 +80,7 @@ theorem canonical_of_lifted_final (runtime : Runtime World)
     simpa [LiftTrace.productionSource, projected] using sourceEq.symm
   subst source
   have finite := (LiftReverse.folded_refines_reachable agreement coverage).trans tail
-  obtain ⟨observed, ⟨n, run⟩, same⟩ := finite (eraseRuntimeEvents events)
+  obtain ⟨observed, ⟨n, run⟩, same⟩ := finite (eraseInternalEvents events)
     ⟨events, ⟨fuel, congrArg Prod.fst ran⟩, rfl⟩
   exact ⟨n, observed,
     match_terminal (source_step_terminal runtime _) (LiftSsaExt.step_terminal runtime _) run ran same,
@@ -201,7 +201,7 @@ theorem ProductionCompaction.canonical_return (runtime : Runtime World)
         (events ++ [.evReturn value], some (.inl (.returned value))) ∧
       TracedStep.run (LiftSsaExt.step runtime build.compacted) optimizedFuel optimizedEntry =
         (events ++ [.evReturn value], some (.inl (.returned value))) ∧
-      eraseRuntimeEvents sourceEvents = eraseRuntimeEvents (events ++ [.evReturn value]) := by
+      eraseInternalEvents sourceEvents = eraseInternalEvents (events ++ [.evReturn value]) := by
   let operand := CoreToFullSsa.operand entryBlock.params.val register
   have ret : build.lifted.fetch endS.frame.point = some (.reference (.control (.retMany [operand]))) := by
     rw [exitPoint]
@@ -276,7 +276,7 @@ theorem ProductionCompaction.canonical_uncaught (runtime : Runtime World)
         (events ++ [.evExit exc], some (.inl (.exited exc))) ∧
       TracedStep.run (LiftSsaExt.step runtime build.compacted) optimizedFuel optimizedEntry =
         (events ++ [.evExit exc], some (.inl (.exited exc))) ∧
-      eraseRuntimeEvents sourceEvents = eraseRuntimeEvents (events ++ [.evExit exc]) := by
+      eraseInternalEvents sourceEvents = eraseInternalEvents (events ++ [.evExit exc]) := by
   let exc : Exception := ⟨cls, value, .nil⟩
   let operand := CoreToFullSsa.operand entryBlock.params.val register
   have fetched : build.lifted.fetch endS.frame.point =
@@ -344,7 +344,7 @@ theorem ProductionCompaction.canonical_wait (runtime : Runtime World)
         (prefixEvents ++ events) suspended ∧
       SuspendedTrace (LiftSsaExt.step runtime build.compacted) optimizedFuel optimizedEntry
         (prefixEvents ++ events) (suspended.atPc pc) ∧
-      eraseRuntimeEvents sourceEvents = eraseRuntimeEvents (prefixEvents ++ events) := by
+      eraseInternalEvents sourceEvents = eraseInternalEvents (prefixEvents ++ events) := by
   have noOp (same : build.target = build.source) : entry = optimizedEntry ∧ atWait = atWait.atPc pc := by
     obtain ⟨sameEntry, samePc⟩ := identity same
     exact ⟨sameEntry, by rw [samePc, atPc_self]⟩

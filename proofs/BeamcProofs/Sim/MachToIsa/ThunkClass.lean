@@ -15,7 +15,7 @@ open Aeneas Aeneas.Std
 namespace BeamcProofs.Sim
 
 open beamc_core BeamcProofs BeamcProofs.X86 BeamcProofs.Spec BeamcProofs.Spec.Mach MachEv
-open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents)
+open BeamcProofs.Opt.FullPassSound (eraseInternalEvents)
 
 variable {W : Type}
 
@@ -39,7 +39,7 @@ def yieldClass (mabi : Abi) (prog : Prog) (runtime : Runtime W) (tbl : AbiTable 
   enter ms1 t := ms1.outcome = .running ∧
     tbl.calleeAt prog ms1.func ms1.m.pc = some (.rt .Yield) ∧
     (∀ r, r < 16 → r ≠ 4 → t.r r = ms1.m.regs r) ∧ t.r 4 = ms1.m.regs 4 - 8
-  returns ms1 t out t' := eraseRuntimeEvents out = [] ∧
+  returns ms1 t out t' := eraseInternalEvents out = [] ∧
     X86RtThunk (rtKept Arch.x86 mabi prog yieldRow ms1)
       (RtWritable Arch.x86 mabi prog yieldRow ms1) t t' ∧
     ∃ proc' tr, RtCollectSem Arch.x86 mabi prog runtime tbl.signals yieldRow ms1 tr

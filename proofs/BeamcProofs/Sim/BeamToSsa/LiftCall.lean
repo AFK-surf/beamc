@@ -31,14 +31,15 @@ theorem external_tail_dispatch (state resolvedState : FnLift) (input : LiftInput
     (rowAt : resolvedState.blocks.val[current.val]? = some row) :
     ∃ after : FnLift,
       FnLift.lift_instr state input index block = ok (.Ok 0#usize, after) ∧
-      after.cur = none ∧ after.blocks.val[current.val]? = some { row with term := tailTerm args target } := by
+      after.cur = none ∧ after.blocks.val[current.val]? = some { row with term := tailTerm args target } ∧
+      after.val_types = resolvedState.val_types := by
   have inside : current.val < resolvedState.blocks.val.length := (List.getElem?_eq_some_iff.mp rowAt).1
   have insideSlice : current.val < (alloc.vec.Vec.deref resolvedState.blocks).val.length := by
     simpa only [BeamcProofs.Ssa.deref_val] using inside
   obtain ⟨out, closed, contents⟩ := LiftEmission.terminate_block_spec
     (alloc.vec.Vec.deref resolvedState.blocks) current (tailTerm args target) insideSlice
   let after : FnLift := { resolvedState with blocks := ⟨out⟩, cur := none }
-  refine ⟨after, ?_, rfl, ?_⟩
+  refine ⟨after, ?_, rfl, ?_, rfl⟩
   · have finish : ssa.lift.finish_tail_call (alloc.vec.Vec.deref resolvedState.blocks)
         resolvedState.cur target args = ok (out, none) := by
       cases target <;> simpa only [ssa.lift.finish_tail_call, active, tailTerm, bind_ok] using closed

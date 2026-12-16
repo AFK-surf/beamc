@@ -15,7 +15,7 @@ import BeamcProofs.Opt.FullPassSound.All12.AutoBoundary
 namespace BeamcProofs.Opt.Extracted.SinkLock
 
 open BeamcProofs.Spec FullMachine FullSsa
-open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents Segment)
+open BeamcProofs.Opt.FullPassSound (eraseInternalEvents Segment)
 
 variable {World : Type} {rel : Point → Point → Prop} {live : Point → Nat → Prop}
 
@@ -28,7 +28,7 @@ theorem SinkSite.progress {rank : State World → Nat} {runtime : Runtime World}
     {s t : State World} (site : SinkSite rel live rank runtime source target s t) (holds : inv s)
     {output : Trace} {t' : State World} (stepT : FullSsa.step runtime target t = .next output t') :
     ∃ n trace s', Segment (FullSsa.step runtime source) s n trace s' ∧ Paired rel live inv s' t' ∧
-      eraseRuntimeEvents trace = eraseRuntimeEvents output ∧ (n = 0 → rank t' < rank t) := by
+      eraseInternalEvents trace = eraseInternalEvents output ∧ (n = 0 → rank t' < rank t) := by
   revert holds stepT
   induction site with
   | @lock s t lock =>

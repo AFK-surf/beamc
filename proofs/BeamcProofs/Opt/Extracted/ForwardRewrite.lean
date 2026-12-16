@@ -185,7 +185,7 @@ def Refines (runtime : Runtime World) (source target : Program) (s₀ t₀ : Sta
   ∀ (fuel : Nat) (trace : Trace) (final : Final),
     TracedStep.run (step runtime target) fuel t₀ = (trace, some (.inl final)) →
     ∃ sourceFuel events, TracedStep.run (step runtime source) sourceFuel s₀ = (events, some (.inl final)) ∧
-      eraseRuntimeEvents events = eraseRuntimeEvents trace
+      eraseInternalEvents events = eraseInternalEvents trace
 
 theorem Refines.trans {runtime : Runtime World} {a b c : Program} {s t u : State World}
     (first : Refines runtime a b s t) (second : Refines runtime b c t u) : Refines runtime a c s u := by
@@ -247,12 +247,12 @@ theorem EdgeSite.match {runtime : Runtime World} {source target : Program}
   refine ⟨lhs.1, lhs.2.atPc site.left.target, ?_, ?_, site.landed registers⟩
   · have stepped := site.sourceProjection.trans left
     simpa only [List.append_nil] using Steps.next stepped (.refl _)
-  · change eraseRuntimeEvents lhs.1 = eraseRuntimeEvents rhs.1
+  · change eraseInternalEvents lhs.1 = eraseInternalEvents rhs.1
     by_cases backwards : site.left.target ≤ s.frame.point.pc
     · simp only [lhs, rhs, backwards, ↓reduceIte, State.charge]
-      have silent (reds : Nat) : eraseRuntimeEvents (charge runtime.sliceReds reds 1).1 = [] := by
+      have silent (reds : Nat) : eraseInternalEvents (charge runtime.sliceReds reds 1).1 = [] := by
         unfold charge
-        split <;> simp [Spec.yieldTrace, eraseRuntimeEvents]
+        split <;> simp [Spec.yieldTrace, eraseInternalEvents]
       simp only [silent]
     · simp only [lhs, rhs, backwards, ↓reduceIte]
 

@@ -19,7 +19,7 @@ import BeamcProofs.Sim.SsaToMach.LowerRtSplitWideKinds
 namespace BeamcProofs.Sim.SsaToMach.LowerRtSplitWide.MapGet
 
 open BeamcProofs.Spec BeamcProofs.Spec.FullMachine BeamcProofs.Spec.FullSsa
-open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents)
+open BeamcProofs.Opt.FullPassSound (eraseInternalEvents)
 open BeamcProofs.Sim.SsaToMach.StackMapCheck.LiveStep (Agree)
 open Chain
 

@@ -10,7 +10,7 @@ open Spec FullMachine
 open Spec.Mach (LTS)
 open BeamToSsa
 open BeamcProofs.Opt.Extracted.ProgramSimulation (Steps)
-open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents)
+open BeamcProofs.Opt.FullPassSound (eraseInternalEvents)
 
 /-- A protected unwind followed by the linked TRY trampoline and handler
 return fixes the selected native result and the canonical source trace. -/
@@ -46,7 +46,7 @@ theorem SelectedLiftRefinement.canonicalExtended_try_jump {World : Type} {isa : 
     actual = .returned value ∧
       ∃ fuel events, TracedStep.run (LiftGuard.sourceStep runtime (LiftSourceNames.canonicalModules names raw))
         fuel sourceStart = (events, some (.inl (.returned value))) ∧
-        eraseRuntimeEvents events = eraseRuntimeEvents (prefixTrace ++ jumpTrace ++ [.evReturn value]) := by
+        eraseInternalEvents events = eraseInternalEvents (prefixTrace ++ jumpTrace ++ [.evReturn value]) := by
   intro pending reached atJump readEdge jumped atLanding written atReturn read
   obtain ⟨_, run⟩ := LiftSsaExt.caught_try_jump_terminal runtime lifted reached rfl kind atJump readEdge
     jumped atLanding written atReturn read top

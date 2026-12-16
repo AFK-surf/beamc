@@ -238,9 +238,9 @@ theorem loopCollapseStage :
         | cons x xs => exact ⟨x, rfl⟩
       have hsim : ∀ fuel (st : State World), st.currentModule = 0 → st.frame.point.pc = 0 →
           (∃ v, st.frame.regs 0 = some v) →
-          eraseRuntimeEvents (TracedStep.run (FullSsa.step runtime loopTargetSsa) fuel st).1 = [] ∧
+          eraseInternalEvents (TracedStep.run (FullSsa.step runtime loopTargetSsa) fuel st).1 = [] ∧
           (∀ fin, (TracedStep.run (FullSsa.step runtime loopTargetSsa) fuel st).2 ≠ some (.inl fin)) ∧
-          eraseRuntimeEvents (TracedStep.run (FullSsa.step runtime loopFullSsa) (2 * fuel) (st.atPc 2)).1 = [] := by
+          eraseInternalEvents (TracedStep.run (FullSsa.step runtime loopFullSsa) (2 * fuel) (st.atPc 2)).1 = [] := by
         intro fuel
         induction fuel with
         | zero =>
@@ -253,14 +253,14 @@ theorem loopCollapseStage :
           have hF3 := loopFullSsa_step3 runtime (st.atPc 3) hm rfl
           have hch : (st.atPc 3).charge runtime 1 = ((st.charge runtime 1).1, (st.charge runtime 1).2.atPc 3) := by
             simp [State.charge, State.atPc]
-          have hev : eraseRuntimeEvents (st.charge runtime 1).1 = [] := by
+          have hev : eraseInternalEvents (st.charge runtime 1).1 = [] := by
             simp only [State.charge, Spec.charge]
             split <;> rfl
           have hih := ih ((st.charge runtime 1).2.atPc 0)
             (by simp [State.atPc, State.charge]; exact hm) rfl
             (by simpa [State.atPc, State.charge] using hreg)
           refine ⟨?_, ?_, ?_⟩
-          · simp only [TracedStep.run, hT, eraseRuntimeEvents_append, hev, List.nil_append]
+          · simp only [TracedStep.run, hT, eraseInternalEvents_append, hev, List.nil_append]
             exact hih.1
           · intro fin
             simp only [TracedStep.run, hT]
@@ -268,7 +268,7 @@ theorem loopCollapseStage :
           · rw [show 2 * (k + 1) = (2 * k + 1) + 1 by omega]
             have hat23 : (st.atPc 2).atPc 3 = st.atPc 3 := rfl
             have hat32 : ((st.charge runtime 1).2.atPc 3).atPc 2 = ((st.charge runtime 1).2.atPc 0).atPc 2 := rfl
-            simp only [TracedStep.run, hF2, hat23, hF3, hch, hat32, eraseRuntimeEvents_append,
+            simp only [TracedStep.run, hF2, hat23, hF3, hch, hat32, eraseInternalEvents_append,
               hev, List.nil_append]
             exact hih.2.2
       unfold Opt.Extracted.ForwardRewrite.Refines
@@ -296,7 +296,7 @@ theorem loopCollapseStage :
         | cons x xs => exact ⟨x, rfl⟩
       intro states events ⟨h0, hsteps⟩
       have hinv : ∀ n, (states n).currentModule = 0 ∧ (states n).frame.point.pc = 0 ∧
-          (∃ v, (states n).frame.regs 0 = some v) ∧ eraseRuntimeEvents (events n) = [] := by
+          (∃ v, (states n).frame.regs 0 = some v) ∧ eraseInternalEvents (events n) = [] := by
         intro n
         have hpc : (states n).currentModule = 0 ∧ (states n).frame.point.pc = 0 ∧
             (∃ v, (states n).frame.regs 0 = some v) := by
@@ -314,7 +314,7 @@ theorem loopCollapseStage :
         injection hn with hev _
         refine ⟨hpc.1, hpc.2.1, hpc.2.2, ?_⟩
         rw [← hev]
-        change eraseRuntimeEvents (Spec.charge runtime.sliceReds (states n).process.reds 1).1 = []
+        change eraseInternalEvents (Spec.charge runtime.sliceReds (states n).process.reds 1).1 = []
         unfold Spec.charge
         split <;> rfl
       let srcStates : Nat → State World := fun k =>
@@ -342,21 +342,21 @@ theorem loopCollapseStage :
           injection hst with hevEq hstEq
           exact congrArg₂ TracedStep.next hevEq (by rw [← hstEq]; rfl)
       · intro visible
-        have hSrcNil : ∀ m, eraseRuntimeEvents (accumulated srcEvents m) = [] := by
+        have hSrcNil : ∀ m, eraseInternalEvents (accumulated srcEvents m) = [] := by
           intro m
           induction m with
           | zero => rfl
           | succ k ih =>
-            simp only [accumulated, eraseRuntimeEvents_append, ih, List.nil_append, srcEvents]
+            simp only [accumulated, eraseInternalEvents_append, ih, List.nil_append, srcEvents]
             split
             · rfl
             · exact (hinv (k / 2)).2.2.2
-        have hTgtNil : ∀ m, eraseRuntimeEvents (accumulated events m) = [] := by
+        have hTgtNil : ∀ m, eraseInternalEvents (accumulated events m) = [] := by
           intro m
           induction m with
           | zero => rfl
           | succ k ih =>
-            simp only [accumulated, eraseRuntimeEvents_append, ih, List.nil_append]
+            simp only [accumulated, eraseInternalEvents_append, ih, List.nil_append]
             exact (hinv k).2.2.2
         constructor
         · rintro ⟨m, suf, hm⟩

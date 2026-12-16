@@ -349,7 +349,7 @@ namespace BeamcProofs.Sim.EndToEnd
 open Spec FullMachine
 open Spec.Mach (LTS)
 open BeamToSsa
-open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents)
+open BeamcProofs.Opt.FullPassSound (eraseInternalEvents)
 
 /-- A terminating receive path from a linked LOOP_REC supplies the exact
 result for the canonical source and selected native run. -/
@@ -375,7 +375,7 @@ theorem SelectedLiftRefinement.canonicalExtended_receive {World : Type} {isa : L
     actual = expected ∧
       ∃ fuel events, TracedStep.run (LiftGuard.sourceStep runtime (LiftSourceNames.canonicalModules names raw))
         fuel sourceStart = (events, some (.inl expected)) ∧
-        eraseRuntimeEvents events = eraseRuntimeEvents liftEvents :=
+        eraseInternalEvents events = eraseInternalEvents liftEvents :=
   verified.canonicalExtended_terminal projected agreement coverage
     (LiftSsaExt.recv_peek_terminal_run runtime lifted start fetched ran) completed
 
@@ -413,7 +413,7 @@ theorem SelectedLiftRefinement.canonicalExtended_receive_arrived {World : Type} 
     actual = expected ∧
       ∃ fuel events, TracedStep.run (LiftGuard.sourceStep runtime (LiftSourceNames.canonicalModules names raw))
         fuel sourceStart = (events, some (.inl expected)) ∧
-        eraseRuntimeEvents events = eraseRuntimeEvents (.evYield :: (resumeEvents ++ liftEvents)) :=
+        eraseInternalEvents events = eraseInternalEvents (.evYield :: (resumeEvents ++ liftEvents)) :=
   verified.canonicalExtended_terminal projected agreement coverage
     (LiftSsaExt.recv_wait_arrived_terminal_run runtime lifted start fetched read valid positive empty
       arrival resume resumed ran) completed
@@ -447,7 +447,7 @@ theorem SelectedLiftRefinement.canonicalExtended_receive_forever_arrived {World 
     actual = expected ∧
       ∃ fuel events, TracedStep.run (LiftGuard.sourceStep runtime (LiftSourceNames.canonicalModules names raw))
         fuel sourceStart = (events, some (.inl expected)) ∧
-        eraseRuntimeEvents events = eraseRuntimeEvents (.evYield :: (resumeEvents ++ liftEvents)) :=
+        eraseInternalEvents events = eraseInternalEvents (.evYield :: (resumeEvents ++ liftEvents)) :=
   verified.canonicalExtended_terminal projected agreement coverage
     (LiftSsaExt.recv_wait_forever_arrived_terminal_run runtime lifted start fetched empty arrival
       resume resumed ran) completed

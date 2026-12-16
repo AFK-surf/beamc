@@ -150,7 +150,7 @@ theorem jumpPlacedF0_of (line : LinePlacedF0) (fall : FallthroughSiteF0) : JumpP
   intro World runtime core _ real lifted folded s t ins setting allowed codeFits site code op fetched agree
   obtain ⟨stop, stopAt⟩ := site.stop_exists
   have member := placement_module_mem setting site
-  have codeF0 : ∀ ins ∈ site.lifted.input.m.code.val, LiftF0Rows.F0Instr ins := allowed _ member
+  have codeF0 : ∀ ins ∈ site.lifted.input.m.code.val, LiftAdmit.Admitted ins := allowed _ member
   simp only [List.mem_cons, List.mem_nil_iff, or_false] at op
   rcases op with isLabel | isEnd | isLine
   · have opcode : ins.opcode = 1#u16 := UScalar.eq_of_val_eq (by rw [isLabel]; rfl)

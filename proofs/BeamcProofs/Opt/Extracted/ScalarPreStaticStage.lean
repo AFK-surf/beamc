@@ -273,8 +273,8 @@ def Inner (layout : PcLayout) (view : RegisterView) (source target : Program) (s
 /-- One step of each run for the inline relation. -/
 def Lock (related : State World → State World → Prop) :
     TracedStep (State World) → TracedStep (State World) → Prop
-  | .next a s', .next b t' => eraseRuntimeEvents a = eraseRuntimeEvents b ∧ related s' t'
-  | .done a f, .done b g => eraseRuntimeEvents a = eraseRuntimeEvents b ∧ f = g
+  | .next a s', .next b t' => eraseInternalEvents a = eraseInternalEvents b ∧ related s' t'
+  | .done a f, .done b g => eraseInternalEvents a = eraseInternalEvents b ∧ f = g
   | _, .stuck => True
   | _, _ => False
 
@@ -283,15 +283,15 @@ theorem Lock.stuck {related : State World → State World → Prop} (x : TracedS
   cases x <;> trivial
 
 theorem Lock.prepend {related : State World → State World → Prop} {x y : TracedStep (State World)}
-    (lock : Lock related x y) {a b : Trace} (same : eraseRuntimeEvents a = eraseRuntimeEvents b) :
+    (lock : Lock related x y) {a b : Trace} (same : eraseInternalEvents a = eraseInternalEvents b) :
     Lock related (x.prepend a) (y.prepend b) := by
   cases x <;> cases y <;> simp only [Lock, TracedStep.prepend] at lock ⊢
   all_goals first
     | exact lock
-    | exact ⟨by rw [eraseRuntimeEvents_append, eraseRuntimeEvents_append, same, lock.1], lock.2⟩
+    | exact ⟨by rw [eraseInternalEvents_append, eraseInternalEvents_append, same, lock.1], lock.2⟩
 
 private theorem jump_shape (runtime : Runtime World) (s : State World) (pc : Nat) :
-    ∃ trace next, jump runtime s pc = .next trace next ∧ eraseRuntimeEvents trace = [] ∧
+    ∃ trace next, jump runtime s pc = .next trace next ∧ eraseInternalEvents trace = [] ∧
       next.frame = (s.atPc pc).frame ∧ next.stack = s.stack ∧
       ProgramSimulation.SameProcess next.process s.process := by
   rw [SinkLock.jump_eq]
@@ -630,7 +630,7 @@ def Enter (runtime : Runtime World) (source target : Program) (layout : PcLayout
     (s t : State World) : Prop :=
   step runtime target t = .stuck ∨ ∃ output t', step runtime target t = .next output t' ∧
     ∃ n trace s', Segment (step runtime source) s n trace s' ∧ Inner layout view source target s' t' ∧
-      eraseRuntimeEvents trace = eraseRuntimeEvents output ∧ n ≠ 0
+      eraseInternalEvents trace = eraseInternalEvents output ∧ n ≠ 0
 
 private theorem Cfg.enter (runtime : Runtime World) {s t : State World} (paired : Pair cfg.layout cfg.view s t)
     {callee : Nat} {operands : List Operand} {dsts : List Nat}
@@ -720,7 +720,7 @@ private theorem Cfg.enter (runtime : Runtime World) {s t : State World} (paired 
         .cons call (.cons second (.nil _)), inner _ ?_ rfl rfl rfl ?_, ?_, by omega⟩
       · simp [entered, State.charge, State.advance, State.atPc, State.currentModule]
       · exact same_trans (same_reds entered.process _) chargedSame
-      · simp [eraseRuntimeEvents_append, charged, SinkLock.charge_erased, targetHidden]
+      · simp [eraseInternalEvents_append, charged, SinkLock.charge_erased, targetHidden]
 
 private theorem Cfg.local_match {core : BeamcCore.Opt.ssa.SsaProgram} {external : Exports}
     (lowered : CoreToFullSsa.program core external = some source) (runtime : Runtime World) {s t : State World}

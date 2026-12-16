@@ -9,7 +9,7 @@ private theorem replay_segment {middle : StepFn M} {source : StepFn S}
     {steps : Nat} {trace : Trace} (segment : Segment middle m steps trace m')
     (related : simulation.related m s) :
     ∃ n sourceTrace s', Segment source s n sourceTrace s' ∧
-      simulation.related m' s' ∧ eraseRuntimeEvents sourceTrace = eraseRuntimeEvents trace ∧
+      simulation.related m' s' ∧ eraseInternalEvents sourceTrace = eraseInternalEvents trace ∧
       (n = 0 → simulation.rank m' s' ≤ simulation.rank m s) ∧
       (n = 0 → 0 < steps → simulation.rank m' s' < simulation.rank m s) := by
   induction segment generalizing s with
@@ -18,8 +18,8 @@ private theorem replay_segment {middle : StepFn M} {source : StepFn S}
     obtain ⟨n, early, after, beforeSegment, next, earlyEvents, decreases⟩ :=
       simulation.continuing related first
     obtain ⟨k, late, finish, suffix, final, lateEvents, weak, _⟩ := ih next
-    have projection : eraseRuntimeEvents (early ++ late) = eraseRuntimeEvents (head ++ tail) := by
-      rw [eraseRuntimeEvents_append, eraseRuntimeEvents_append, earlyEvents, lateEvents]
+    have projection : eraseInternalEvents (early ++ late) = eraseInternalEvents (head ++ tail) := by
+      rw [eraseInternalEvents_append, eraseInternalEvents_append, earlyEvents, lateEvents]
     have rankDrops (zero : n + k = 0) : simulation.rank stop finish < simulation.rank start s :=
       Nat.lt_of_le_of_lt (weak (by omega)) (decreases (by omega))
     exact ⟨n + k, early ++ late, finish, beforeSegment.append suffix, final, projection,
@@ -108,8 +108,8 @@ noncomputable def StutteringSimulation.thenBounded
     obtain ⟨k, suffix, last, halt, replayLast, finish, observed⟩ :=
       before.finished firstAfter middleDone
     refine ⟨n + k, trace ++ suffix, last, halt, replay.append replayLast, finish, ?_⟩
-    rw [List.append_assoc, eraseRuntimeEvents_append trace, projected, observed,
-      ← eraseRuntimeEvents_append]
+    rw [List.append_assoc, eraseInternalEvents_append trace, projected, observed,
+      ← eraseInternalEvents_append]
     exact observation
   suspended := by
     intro t s related output t' executed
@@ -122,8 +122,8 @@ noncomputable def StutteringSimulation.thenBounded
       before.suspended firstAfter middleBlock
     refine ⟨n + k, trace ++ suffix, last, stop, resume, replay.append replayLast,
       blocked, ⟨m'', lastAfter, firstResume⟩, ?_⟩
-    rw [List.append_assoc, eraseRuntimeEvents_append trace, projected, observed,
-      ← eraseRuntimeEvents_append]
+    rw [List.append_assoc, eraseInternalEvents_append trace, projected, observed,
+      ← eraseInternalEvents_append]
     exact observation
 
 theorem StutteringSimulation.thenBounded_rank_bound

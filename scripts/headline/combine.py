@@ -235,6 +235,7 @@ otp_whole = {
 }
 # Reading (b) (b2-census over hello88; b3.json).
 b2_counts, b2_modules, b2_unmodeled, b2_b1, b2_finish, b2_check = {}, {}, [], None, None, None
+b2_all_modules, b2_reasons = {}, {}
 for line in open(b2_p):
     if not line.startswith("#"):
         continue
@@ -243,6 +244,11 @@ for line in open(b2_p):
         b2_counts[c[1]] = int(c[2])
     elif c[0] == "#module":
         b2_modules[c[1]] = c[2].split(";")
+    elif c[0] == "#module_all":
+        b2_all_modules[c[1]] = {"module": [] if c[2] == "-" else c[2].split(";"),
+                                "functions": {} if c[3] == "-" else {x.rsplit("=", 1)[0]: int(x.rsplit("=", 1)[1]) for x in c[3].split(";")}}
+    elif c[0] == "#reason":
+        b2_reasons[c[1]] = {"modules": int(c[2]), "functions": int(c[3])}
     elif c[0] == "#unmodeled":
         b2_unmodeled.append({"thunk": c[1], "functions": int(c[2])})
     elif c[0] == "#b1":
@@ -269,6 +275,12 @@ reading_b = {
                          "function checks, certified lower_rt, linear_check_certified, the function's own "
                          "unmodelled runtime relocations) and none of their module (check_fragment, on_load, "
                          "check_narrow's module checks); fn_only: no refusal of their own"},
+    # every refusal behind the first, per module and per reason class (b2-census `#module_all`,
+    # `#reason`); the readings above are unchanged
+    "all_refusals": {"modules": b2_all_modules, "reasons": b2_reasons,
+                     "definition": "per module: its module-level refusals and, per reason class, how many of its "
+                                   "functions (module_info excluded) the census refuses for it, every stage "
+                                   "measured independently; per class: modules and functions hit"},
     "whole_program_refusals": {
         "modules": b2_modules,
         "unmodeled_runtime_thunks": b2_unmodeled,
@@ -277,6 +289,9 @@ reading_b = {
                       "on any one): listed, never zeroing other functions",
     },
     "b3": b3,
+    # every call the gate would refuse in one run, by MFA (b3.py --gate log, beside b3.json)
+    "b3_gate_log": (lambda p: {k: v for k, v in json.load(open(p)).items() if k != "admitted"} if os.path.exists(p) else None)(
+        os.path.join(os.path.dirname(b3_p), "b3-gate-log.json")),
 }
 sha = prov.get("beamc_sha", "")
 if b3 is None:

@@ -162,7 +162,7 @@ theorem barrier_prim_same (runtime : Runtime World) {sg sf : State World} {bg bf
 
 open BeamcProofs.Opt.Extracted.ProgramSimulation (SameProcess) in
 open BeamcProofs.Opt.Extracted.CoreToFullSsa (instr Link) in
-open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents) in
+open BeamcProofs.Opt.FullPassSound (eraseInternalEvents) in
 /-- **A marker row, sharpened** (`Line` / `RedsCheck` / `HeapCheck`): it steps to the next row
 with the registers unchanged, a process equal up to the reduction budget, and a trace of
 scheduler / GC events only (erased). -/
@@ -173,7 +173,7 @@ theorem marker_step (runtime : Runtime World) (code : Program) (s : State World)
     (lowered : instr f base entry ins link = some row)
     (placed : (code.blocks s.currentModule)[s.frame.point.pc]? = some row) :
     ∃ tr process, step runtime code s = .next tr { s.advance with process } ∧
-      SameProcess process s.process ∧ eraseRuntimeEvents tr = [] := by
+      SameProcess process s.process ∧ eraseInternalEvents tr = [] := by
   have stepEq : step runtime code s = exec runtime code s row := by
     simp [step, placed]
   rw [stepEq]
@@ -193,11 +193,11 @@ theorem marker_step (runtime : Runtime World) (code : Program) (s : State World)
     · simp only [SameProcess, State.charge]
     · simp only [State.charge]
       unfold Spec.charge
-      split <;> simp [Spec.yieldTrace, eraseRuntimeEvents]
+      split <;> simp [Spec.yieldTrace, eraseInternalEvents]
   · unfold instr at lowered
     dsimp only at lowered
     simp only [Option.some.injEq] at lowered
     subst lowered
-    exact ⟨[.evGcSafepoint n.val], s.process, rfl, rfl, by simp [eraseRuntimeEvents]⟩
+    exact ⟨[.evGcSafepoint n.val], s.process, rfl, rfl, by simp [eraseInternalEvents]⟩
 
 end BeamcProofs.RouteB.Cut

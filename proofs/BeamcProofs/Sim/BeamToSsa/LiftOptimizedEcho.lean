@@ -132,10 +132,10 @@ theorem production_echo_resumableHop :
       LiftSourceNames.projectModules echoLink plan (fun _ => []) = some (raw, ids) ∧
       ∃ s t ns nt sourceEvents targetEvents,
         Segment (sourceStep echoRuntime (echoFolded raw ids)) echoSourceStart ns sourceEvents s ∧
-        eraseRuntimeEvents sourceEvents = [] ∧
+        eraseInternalEvents sourceEvents = [] ∧
         Segment (LiftSsaExt.step echoRuntime (echoTarget plan.ctx.atoms.names)) echoSSAStart nt
           targetEvents t ∧
-        eraseRuntimeEvents targetEvents = [] ∧
+        eraseInternalEvents targetEvents = [] ∧
         Nonempty (BeamcProofs.Top.ResumableHop
           (LiftSsaExt.step echoRuntime (echoTarget plan.ctx.atoms.names))
           (sourceStep echoRuntime (echoFolded raw ids)) t s) := by
