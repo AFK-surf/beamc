@@ -218,6 +218,8 @@ CLBG_CASES += [
 SKIPS = {
     "e2e_beamrt": {
         "e2e_check_io_reports_the_inherited_file_descriptor_limit": "OS RLIMIT_NOFILE",
+        "e2e_user_io_stack_exhaustion_ends_only_the_io_server": (
+            "native stack reservation and GrowStack (R-GROW); Wasm runs on stack chunks in linear memory"),
         "e2e_executable_arguments_precede_linked_init_server_calls": "on-disk OTP release and ERTS bindir",
         "e2e_dynamic_so_nif_loaded_and_called_from_compiled_beam": "dynamic NIF",
         "e2e_nif_load_preserves_module_across_optimized_calls": "dynamic NIF",
