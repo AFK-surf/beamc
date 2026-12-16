@@ -3514,7 +3514,7 @@ mod value_model_tests {
     /// and adds no fact.
     #[test]
     fn header_inverse_only_for_header_tests() {
-        let ops = [OP_CMP, OP_CMP + 2, OP_CMP + 4, OP_EQ_I64, OP_LT_I64, OP_TYPE_TEST + 12, OP_UNBOX_I64, OP_ADD_I64];
+        let ops = [OP_CMP, OP_CMP + 2, OP_CMP + 4, OP_EQ_I64, OP_LT_I64, OP_TYPE_TEST + 12, OP_UNBOX_I64, OP_ADD_I64, crate::ssa_sym::ssa::OP_BS_TEST_UNIT];
         for op in ops {
             let mut ar = Arena::new();
             let v = ar.val(0);
@@ -3532,7 +3532,42 @@ mod value_model_tests {
             let st = derive_replay(&mut ar, &g, &[Step { row: AX_HDR_INV, a, b: h, c: NONE, d: NONE, k: 0 }], &mut work);
             assert!(st.bad, "op {op}");
             assert!(!st.doms.iter().any(|&(n, _)| n == h), "op {op}: a header fact");
+            // Nor does `AX_HDR` decide another op from the header (`BS_TEST_UNIT(v, 2)` with a
+            // header that would say `TEST_ARITY(v, 2)`).
+            let mut ar = Arena::new();
+            let v = ar.val(0);
+            let p = ar.intern(Node::Int(2));
+            let a = ar.intern(Node::Op(op, v, p));
+            let k = ar.imm((-2i64) as u64);
+            let ha = ar.add(v, k, false);
+            let h = ar.intern(Node::Load(ha, 0));
+            let hk = ar.imm(make_header(HDR_TUPLE, 2));
+            let lit = ar.intern(Node::SetCC(C_EQ, h, hk));
+            let mut lits = Lits::new();
+            lits.push(lit, true);
+            let g = Gamma { epoch: 0, lits, vals: Vec::new(), lit_kinds: Vec::new(), unborn: Vec::new(), goal: a };
+            let mut work = 0u64;
+            let seed = Step { row: AX_SEED, a: NONE, b: NONE, c: NONE, d: NONE, k: 0 };
+            let st = derive_replay(&mut ar, &g, &[seed, Step { row: AX_HDR, a, b: h, c: NONE, d: NONE, k: 1 }], &mut work);
+            assert!(st.bad && !has_val(&st.vals, a, true), "op {op}: decided from the header");
         }
+        // The same header literal does decide `TEST_ARITY(v, 2)` (the test is not vacuous).
+        let mut ar = Arena::new();
+        let v = ar.val(0);
+        let p = ar.intern(Node::Int(2));
+        let a = ar.intern(Node::Op(OP_TEST_ARITY, v, p));
+        let k = ar.imm((-2i64) as u64);
+        let ha = ar.add(v, k, false);
+        let h = ar.intern(Node::Load(ha, 0));
+        let hk = ar.imm(make_header(HDR_TUPLE, 2));
+        let lit = ar.intern(Node::SetCC(C_EQ, h, hk));
+        let mut lits = Lits::new();
+        lits.push(lit, true);
+        let g = Gamma { epoch: 0, lits, vals: Vec::new(), lit_kinds: Vec::new(), unborn: Vec::new(), goal: a };
+        let mut work = 0u64;
+        let seed = Step { row: AX_SEED, a: NONE, b: NONE, c: NONE, d: NONE, k: 0 };
+        let st = derive_replay(&mut ar, &g, &[seed, Step { row: AX_HDR, a, b: h, c: NONE, d: NONE, k: 1 }], &mut work);
+        assert!(!st.bad && has_val(&st.vals, a, true));
     }
 
 }
