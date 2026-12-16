@@ -1598,9 +1598,9 @@ theorem fork_body_true {f : ssa.SsaFunction} {px : BeamcCore.CertCheck.certfmt.P
   replace h := iteB_t hbb h
   rw [hbb] at hbind
   bindv h as i3 with hi3
-  bindv h as ⟨as, ar1, ps2, work1⟩ with hblk
+  bindv h as ⟨ast, ar1, ps2, work1⟩ with hblk
   have i3v : i3.val = cur.val := cast_usize_val hi3
-  cases as with
+  cases ast with
   | Next t a => exact .inr (.inr ⟨i3, ps1, ar1, ps2, work1, hops1, i3v, hbind, .inl ⟨t, a, hblk, (Result.ok_injective h).symm⟩⟩)
   | Closed => exact .inr (.inr ⟨i3, ps1, ar1, ps2, work1, hops1, i3v, hbind, .inr ⟨hblk, (Result.ok_injective h).symm⟩⟩)
   | Bad c => exact .inr (.inl ⟨_, _, _, _, _, _, _, (Result.ok_injective h).symm⟩)
