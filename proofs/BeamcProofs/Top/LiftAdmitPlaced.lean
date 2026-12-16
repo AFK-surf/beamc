@@ -251,7 +251,7 @@ theorem placed_return : PlacedOk LiftAdmit.specReturn := by
 set_option hygiene false in
 /-- A jump-shaped source step (`jump`, a step `simp` reduces to `next`) neither finishes nor
 blocks: the stop branch of `label` / `int_code_end` / `line`. -/
-local macro "jump_never_stops" : tactic => `(tactic| (
+scoped macro "jump_never_stops" : tactic => `(tactic| (
   exfalso
   cases hstep : LiftGuard.sourceStep runtime folded s with
   | next e s' => exact noNext e s' hstep
