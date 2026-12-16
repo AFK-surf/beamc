@@ -53,15 +53,17 @@ noncomputable def relocW (A : WArena) (E : WEnv) (g : BitVec 64 → BitVec 64)
 
 /-- **What a collection point did** (`GcSite` v4), at the checker's base `(ar1, st1)` (after
 `apply_gc`'s loop 0) and its collected state `st'`. -/
-structure GcSite (Zn Zn' : Zones) (R R' : Reads) (roots kept : Slice opt_verify.seg.Loc)
+structure GcSite (Zn Zn' : Zones) (R R' : Reads) (hv hv' : BeamcProofs.Sim.HeapView)
+    (roots kept : Slice opt_verify.seg.Loc)
     (ar1 : Arena) (st1 st' : Coh.MState) : Prop where
   /-- The roots move by one word-level function `g`, keeping their values (in a new view);
   immediates are fixed; the term words the collected state names lie in the new heap zone.
   `g` is claimed only for a root word that is an immediate or represents a value (`RelocFn`):
   an untagged raw heap pointer root moves by its own rule (`gc.rs:2203-2210`). -/
   move : ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 →
+    E.view.Le hv →
     ∃ (g : BitVec 64 → BitVec 64) (view' : BeamcProofs.Sim.HeapView),
-      (∀ w, w &&& 3#64 = 3#64 → g w = w) ∧
+      view'.Le hv' ∧ (∀ w, w &&& 3#64 = 3#64 → g w = w) ∧
       (∀ r : U32, certcheck_mach.loc_in roots (.Reg r) = ok true →
         ((R.reg r.val &&& 3#64 = 3#64 ∨ ∃ v, BeamcProofs.Sim.FullRepr E.view (R.reg r.val) v) →
           R'.reg r.val = g (R.reg r.val)) ∧
@@ -423,11 +425,11 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
     (termRoots : ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → ∀ x, StateNode st2 x →
       ((wArena ar2)[x]?.any isValueNode) = true → ∀ t v, E.valNode x = some (t, v) → t = .Term)
     (termsRooted : ∀ b ∈ st2.terms.val, ((wArena ar1)[b.val]?.any isValueNode) = true)
-    (site : GcSite Zn Zn' R R' roots kept ar1 st1 st2) :
-    GcMach Zn Zn' R R' lits roots kept ar1 st1 ar2 st2 := by
+    {hv hv' : BeamcProofs.Sim.HeapView} (site : GcSite Zn Zn' R R' hv hv' roots kept ar1 st1 st2) :
+    GcMach Zn Zn' R R' hv hv' lits roots kept ar1 st1 ar2 st2 := by
   classical
-  intro fa ba rb E ρ φ hc opq cv lt ll
-  obtain ⟨g, view', gImm, gReg, gSlot, gImmV, gZone⟩ := site.move E ρ φ hc cv
+  intro fa ba rb E ρ φ hc opq cv lt ll vw
+  obtain ⟨g, view', vle', gImm, gReg, gSlot, gImmV, gZone⟩ := site.move E ρ φ hc cv vw
   obtain ⟨carry, v, ep, er, T, G, Z, rfl, hl0, hl1, -, -, -, hcar, g12, hlen, hreg, hG, hT, hZ, her,
     hep, -⟩ := out
   obtain ⟨wf2, fu2, no2, sm2⟩ := fa
@@ -618,7 +620,7 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
       · exact absurd hm (keptNoMem ad _)
     · obtain ⟨w, hw, hnv, -⟩ := hs _ .refl
       rw [hw] at hv; simp [hnv] at hv
-  refine ⟨E0, fv, live', ag, opq, hfv, ?_, site.keptReg, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨E0, fv, live', ag, opq, vle', hfv, ?_, site.keptReg, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · -- value nodes: their new words represent their values in the new view
     intro i w hw hv ⟨hi, hl, hheld⟩
     have hw1 : (wArena ar1)[i]? = some w := by rw [← old hi]; exact hw

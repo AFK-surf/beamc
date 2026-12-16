@@ -26,6 +26,7 @@ open BeamcProofs.CertCheck.Walk
 open BeamcProofs.CertCheck.SubstState (Below)
 open BeamcProofs.CertCheck.SegStep (BelowM)
 variable {Zn : BeamcProofs.CertCheck.Region.Zones}
+variable {hv : BeamcProofs.Sim.HeapView}
 
 /-- A GC-stable old node reaches no value node, in any later well-formed arena. -/
 theorem rl_stable {L : Nat → Prop} {ar ar' : Arena} {ep x : Nat}
@@ -93,21 +94,23 @@ theorem cohAt_collect {R R' : Reads} {ar ar' : Arena} {st st' : MState} {E : WEn
       ∃ w, (wArena ar')[x]? = some w ∧ ((isValueNode w = true ∧ live' x) ∨ ∃ k, w = .Fresh k))
     {lits : certcheck_word.Lits} (lb : ∀ p ∈ lits.v.val, p.1.val < ar.nodes.val.length)
     (hlt : LitsTrue ρ lits) (kept : ∀ p ∈ lits.v.val, StableFv (wArena ar) ep fv ρ p.1.val)
-    (litsLive : LitsRL live' ar' lits) :
-    CohAt Zn' R' lits (ar', st') :=
+    (litsLive : LitsRL live' ar' lits) {hv' : BeamcProofs.Sim.HeapView} (vw : E0.view.Le hv') :
+    CohAt Zn' R' hv' lits (ar', st') :=
   ⟨sia.1, sia.2.1, sia.2.2, fun p hp => lt_of_lt_of_le (lb p hp) pre.length_le, _, _, _,
     cohCollect hc pre wf fu noOvf small E0 ag opq fv live' hfv hval regs flags memEnv mem region,
     fun k a b hk => opq k a b hk, cov_collect pre live,
-    litsTrue_collect pre wf hc.pv hc.fv ag hfv kept hlt, litsLive⟩
+    litsTrue_collect pre wf hc.pv hc.fv ag hfv kept hlt, litsLive, vw⟩
 
 /-- **`CohAt` at the walk's start**: before any collection every node is live, so the cover and
-the literals' cover hold for free; the literals are true and in the arena. -/
+the literals' cover hold for free; the literals are true and in the arena; the valuation's view is
+below the machine's (VIEW-PIN: the path start takes `E.view := heapView s₀`, `vw` by reflexivity). -/
 theorem cohAt_start {R : Reads} {lits : certcheck_word.Lits} {ar : Arena} {st : MState}
     {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState}
     (sia : InArena (ar, st)) (lb : ∀ p ∈ lits.v.val, p.1.val < ar.nodes.val.length)
-    (hc : Coh Zn R ar st E ρ φ) (opq : OpqFree E) (all : ∀ i, E.live i) (hlt : LitsTrue ρ lits) :
-    CohAt Zn R lits (ar, st) :=
+    (hc : Coh Zn R ar st E ρ φ) (opq : OpqFree E) (all : ∀ i, E.live i) (hlt : LitsTrue ρ lits)
+    (vw : E.view.Le hv) :
+    CohAt Zn R hv lits (ar, st) :=
   ⟨sia.1, sia.2.1, sia.2.2, lb, E, ρ, φ, hc, opq,
-    fun _ _ _ _ _ _ _ y _ _ => all y, hlt, fun _ _ _ _ _ _ _ y _ _ => all y⟩
+    fun _ _ _ _ _ _ _ y _ _ => all y, hlt, fun _ _ _ _ _ _ _ y _ _ => all y, vw⟩
 
 end BeamcProofs.CertCheck.WalkGc
