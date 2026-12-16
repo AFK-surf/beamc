@@ -237,6 +237,31 @@ Who owns the name `standard_error` is decided when the program is linked, so `re
 - A program with the module gets no runtime server. As in OTP, the name is there once kernel's `standard_error` server runs. Before that, `whereis(standard_error)` is `undefined` and `io:format(standard_error, ...)` is `badarg`.
 - A program that does not start kernel should therefore not have kernel's `standard_error.beam` among its inputs.
 
+## When the `user` I/O server ends
+
+In OTP 29.1.2 `user` is a `group` server that traps exits (`group.erl:133`): an exit signal other than `kill` from an unrelated process is a message it ignores. It ends when killed, or when it fails. `user_drv` links to it and traps exits; when `user` ends with a reason other than `shutdown`, `user_drv` starts a new `group` server and registers it as `user` unless another process has the name (`user_drv.erl:582-587`, `start_user/0` at :379-385, `group.erl:122-127`). This is a dedicated branch, not supervision (kernel's `user` child is `temporary`, `kernel.erl:148-151`), and `init` sets `user = start_user()` in all three start-up branches (`:196`, `:202`, `:215`), not only under `-noshell`.
+
+beamc's `user` is the runtime's portable service (`crates/beamrt/src/stdio.rs`). It ends when killed, or with `system_limit` when compiled code it runs for a `{put_chars, Enc, M, F, A}` request exhausts its stack reservation (#1763, `v2026.12.24`; the instance continues).
+
+- **`v2026.12.24` and earlier:** the service did not trap exits, so any exit signal but `normal` ended it, and it was never restarted.
+- **Now (OTP-aligned):** the service traps exits, and the runtime restarts it under OTP's conditions: any reason but `shutdown`, the name taken only if free, no retry limit or delay (`stdio::service_exited`, called from the scheduler's `finalize`).
+
+Measured with the same program on both sides: kill `user`, wait for its `'DOWN'`, then do I/O. OTP: `erl -noshell` (OTP 29.1.2), with `exit(GL, kill)`, since OTP has no stack reservation to exhaust; beamc: the #1763 stack-exhaustion case. The other two lines come from the `hello88` OTP boot closure built with beamc, and from the logger source.
+
+| After `user` ends | OTP 29.1.2 | beamc `v2026.12.24` and earlier | beamc now |
+| --- | --- | --- | --- |
+| fd 1 | stays open | stays open | stays open |
+| `whereis(user)` | a new pid, started by `user_drv` | `undefined` | a new pid |
+| `io:format(user, ...)`, `io:put_chars(user, ...)` from any process | write to stdout, return `ok` | `error:badarg` (no process has the name; `io.erl` `conv_reason(arguments)`) | write to stdout, return `ok` |
+| `io:format/1` in a process whose group leader is the old `user` | `error:terminated` | `error:terminated` | `error:terminated` |
+| logger (`logger_std_h` writes `standard_io` with `io:put_chars(user, ...)` and falls back to stderr on error, `logger_std_h.erl:680-686`) | stdout | stderr (`Failed to write log message to stdout, trying stderr`) | stdout |
+| `exit(user, shutdown)` or another reason but `kill` | ignored | ends `user` (not restarted) | ignored |
+| a `get_line` or `get_chars` request to the new `user`, with input still to come on stdin | `{error, enotsup}`: `user_drv` keeps the old server as its current group and refuses reads from any other (`user_drv.erl:496-504`), so stdin is no longer read | no process has the name | `{error, enotsup}` |
+
+`error:terminated` comes from `io.erl` `execute_request` (the server's `'DOWN'` gives `{error, terminated}`, kept by `conv_reason(terminated)`). Processes keep the group leader they had, as in OTP: the new server gets the name `user`, not the old server's clients.
+
+Tests: `e2e_user_io_stack_exhaustion_ends_only_the_io_server` (the #1763 case, then rows 2-4 through the I/O protocol, as `io.erl` speaks it), `e2e_user_io_ignores_exit_signals_other_than_kill` (the `exit(user, shutdown)` row) and `e2e_user_io_restarted_user_refuses_input` (the input row: the old server reads a line, is killed, then the test writes another line and closes stdin). The expected outputs equal OTP 29.1.2's for the same module, with `killed` for `system_limit` in the first. Through the `io` module and `logger` they were measured with the `hello88` OTP boot closure built by beamc: after `exit(user, kill)` `whereis(user)` is a new pid, `io:format(user, ...)` and `io:put_chars(user, ...)` return `ok` and write stdout, `io:format/1` with the old group leader raises `error:terminated`, and `logger:error/1` output reaches stdout (as the line `DEFAULT FORMATTER CRASHED` in that closure, which has no `logger_formatter`: #1816, also without killing `user`).
+
 ## OTP BIF dispatch coverage
 
 The live matrix on `d8155678` found **554/556 (99.6%)** entries in the runtime BIF registry, up from 331/556 (59.5%) on `c19ba2e5` and 528/556 (95.0%) on `e4f61d9b`. The compiler lowers `erlang:apply/2` and `erlang:apply/3` through the apply primitives. Including those two entries gives **556/556 (100.0%)** dispatch coverage for the inventory in `beamc_core::ssa::bifs::BIFS`. The suite results above measure semantic behavior separately.

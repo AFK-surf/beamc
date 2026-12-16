@@ -75,6 +75,7 @@ DATA = (BEAMS / "data_ops.beam", "e2e_data.beam", "otp29_lists.beam")
 NO_OPT = ("--no-opt",)
 E2E_CASES = [
     e2e("e2e_process_memory_grows_with_owned_heap", "process_memory"),
+    e2e("e2e_user_io_ignores_exit_signals_other_than_kill", "e2e_user_exit_signals"),
     e2e("e2e_min_bin_vheap_size", "min_bin_vheap_size"),
     e2e("e2e_dead_binaries_are_collected_at_the_next_construction", "dead_binaries"),
     e2e("e2e_ram_file_driver", "ram_file_driver"),
@@ -220,6 +221,8 @@ SKIPS = {
         "e2e_check_io_reports_the_inherited_file_descriptor_limit": "OS RLIMIT_NOFILE",
         "e2e_user_io_stack_exhaustion_ends_only_the_io_server": (
             "native stack reservation and GrowStack (R-GROW); Wasm runs on stack chunks in linear memory"),
+        "e2e_user_io_restarted_user_refuses_input": (
+            "OS stdin pipe written while the program runs; the Wasm user server has no stdin port"),
         "e2e_executable_arguments_precede_linked_init_server_calls": "on-disk OTP release and ERTS bindir",
         "e2e_dynamic_so_nif_loaded_and_called_from_compiled_beam": "dynamic NIF",
         "e2e_nif_load_preserves_module_across_optimized_calls": "dynamic NIF",

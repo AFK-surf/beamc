@@ -3160,6 +3160,9 @@ pub(crate) fn spawn_user_io(io: crate::stdio::UserIo) -> Eterm {
     let opts = SpawnOpts {
         stack_reserve: crate::exports::COMPILED_STACK_RESERVE,
         system: true,
+        // As OTP's `group` (`group.erl:133`): an exit signal other than `kill` is a message,
+        // which the server ignores.
+        trap_exit: true,
         ..Default::default()
     };
     let state = Entry::UserIo(Some(Box::new(io)));
@@ -4769,6 +4772,9 @@ fn finalize(pr: ProcRef, reason: OwnedTerm) {
     };
     if let Some(n) = name {
         unregister_name_of(n, me);
+    }
+    if matches!(p.entry, Entry::UserIo(_)) {
+        crate::stdio::service_exited(me, reason.term);
     }
     crate::ets::forget_super_user(me.0);
     let table = crate::bif::take_trap::<crate::bif_ext::EtsDrain>(p, crate::bif::BIF_ETS_DRAIN)
