@@ -37,6 +37,7 @@ open BeamcProofs.CertCheck.ApplyGcMem
 open BeamcProofs.CertCheck.ApplyGcSpec
 variable {Zn : BeamcProofs.CertCheck.Region.Zones}
 variable {hv : BeamcProofs.Sim.HeapView}
+variable {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
 
 
 variable {lits : certcheck_word.Lits}
@@ -63,7 +64,7 @@ def GcMach (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads) (hv hv' 
   ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → OpqFree E → BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 →
     LitsTrue ρ lits → BeamcProofs.CertCheck.LiveWalk.LitsRL E.live ar1 lits → E.view.Le hv →
     ∃ (E0 : WEnv) (fv : Nat → BitVec 64) (live' : Nat → Prop),
-      EnvAgree (wArena ar1) st'.epoch.val E E0 ∧ OpqFree E0 ∧ E0.view.Le hv' ∧
+      EnvAgree (wArena ar1) st'.epoch.val E E0 ∧ E0.cmpMem = E.cmpMem ∧ OpqFree E0 ∧ E0.view.Le hv' ∧
       (∀ i w, (wArena ar1)[i]? = some w → isValueNode w = false → fv i = ρ i) ∧
       (∀ i w, (wArena ar2)[i]? = some w → isValueNode w = true → live' i →
         ∃ t v, E0.valNode i = some (t, v) ∧ BeamcProofs.Sim.LaneRepr E0.view t (fv i) v) ∧
@@ -180,7 +181,7 @@ theorem cohAt_gcState (R R' : Reads) {ar1 ar2 : Arena} {st1 : MState}
     {roots kept : Slice Loc} {carry : alloc.vec.Vec (U32 × U8 × U32)}
     {v : alloc.vec.Vec (U32 × U32)} {ep : U32} {er : alloc.vec.Vec (U32 × U32)}
     {T : alloc.vec.Vec U32} {G : alloc.vec.Vec (U32 × U64)} {Z : alloc.vec.Vec (U32 × I64)}
-    (c : CohAt Zn R hv lits (ar1, st1)) (fa : Facts ar2) (w8 : Slots8 roots kept)
+    (c : CohAt Zn R hv cm lits (ar1, st1)) (fa : Facts ar2) (w8 : Slots8 roots kept)
     (hcar : ∀ e ∈ carry.val, CarryOK R ar1 st1 roots kept e)
     (g12 : ar1.nodes.val <+: ar2.nodes.val ∧ (ar1.overflow = true → ar2.overflow = true) ∧
       (ar2.overflow = false → ∀ k, ar1.nodes.val.length ≤ k → ∀ nd, ar2.nodes.val[k]? = some nd →
@@ -195,12 +196,12 @@ theorem cohAt_gcState (R R' : Reads) {ar1 ar2 : Arena} {st1 : MState}
     {Zn' : BeamcProofs.CertCheck.Region.Zones}
     {hv' : BeamcProofs.Sim.HeapView}
     (mach : GcMach Zn Zn' R R' hv hv' lits roots kept ar1 st1 ar2 (gcState st1 v carry ep er T G Z)) :
-    CohAt Zn' R' hv' lits (ar2, gcState st1 v carry ep er T G Z) := by
-  obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw⟩ := c
+    CohAt Zn' R' hv' cm lits (ar2, gcState st1 v carry ep er T G Z) := by
+  obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm⟩ := c
   obtain ⟨wf, fu, no, sm⟩ := fa
   obtain ⟨pre, -, nf0⟩ := g12
   have nf := nf0 no
-  obtain ⟨E0, fv, live', ag, opq0, vw0, hfv, hval, rKept, rImm, rMoved, liveV, memEnv, mem, region, kept',
+  obtain ⟨E0, fv, live', ag, ecm0, opq0, vw0, hfv, hval, rKept, rImm, rMoved, liveV, memEnv, mem, region, kept',
     litsLive⟩ := mach ⟨wf, fu, no, sm⟩ ba rb E ρ φ hc opq cv lt ll vw
   set st' := gcState st1 v carry ep er T G Z
   have regCls : ∀ e ∈ v.val, Cls ar1 ar2 st1.epoch.val e.2.val := fun e he => by
@@ -253,7 +254,7 @@ theorem cohAt_gcState (R R' : Reads) {ar1 ar2 : Arena} {st1 : MState}
     · exact absurd rfl hne
   exact BeamcProofs.CertCheck.WalkGc.cohAt_collect hc pre wf fu no sm E0 ag opq0 fv live' hfv hval
     regs rfl memEnv (fun e he => ⟨carry8 w8 (hcar e he), mem e he⟩) region sia live lb lt kept'
-    litsLive vw0
+    litsLive vw0 ci.2 (ecm0.trans ecm)
 
 /-- `reg_get` moves along `SStep`. -/
 theorem sstep_regGet {ar ar' : Arena} {st st' : MState} {rg r : U32}
@@ -291,14 +292,14 @@ theorem sstep_regGet {ar ar' : Arena} {st st' : MState} {rg r : U32}
 
 /-- Setting the heap region (`heap0`, `room`) keeps `CohAt` given the new region facts. -/
 theorem cohAt_heapSet (R : Reads) {ar : Arena} {st : MState} {h0 : U32} {rm : I64}
-    (c : CohAt Zn R hv lits (ar, st)) (sia : InArena (ar, { st with heap0 := h0, room := rm }))
+    (c : CohAt Zn R hv cm lits (ar, st)) (sia : InArena (ar, { st with heap0 := h0, room := rm }))
     (reg : ∀ E ρ φ, Coh Zn R ar st E ρ φ →
       BeamcProofs.CertCheck.Region.RegionFacts Zn E ρ { st with heap0 := h0, room := rm }) :
-    CohAt Zn R hv lits (ar, { st with heap0 := h0, room := rm }) := by
-  obtain ⟨-, -, -, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw⟩ := c
+    CohAt Zn R hv cm lits (ar, { st with heap0 := h0, room := rm }) := by
+  obtain ⟨-, -, -, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm⟩ := c
   exact ⟨sia.1, sia.2.1, sia.2.2, lb, E, ρ, φ,
     ⟨hc.pv, hc.fv, ⟨hc.hm.regs, hc.hm.flags, hc.hm.mem⟩, hc.noOvf, hc.small, hc.mem8,
-      reg E ρ φ hc⟩, opq, cv, lt, ll, vw⟩
+      reg E ρ φ hc⟩, opq, cv, lt, ll, vw, ci, ecm⟩
 
 /-- **The collected state is in its arena.** -/
 theorem inArena_gcState {ar1 ar2 : Arena} {st1 : MState}
@@ -355,10 +356,10 @@ heap region on the heap register path (`HeapPrem`) and 8-byte slots, `CohAt` hol
 theorem cohAt_applyGc (R R' : Reads) {ar arF : Arena} {st stF : MState}
     {roots kept : Slice Loc} {room : U32}
     (h : certcheck_mach.apply_gc ar st roots kept room = ok (true, arF, stF))
-    (c : CohAt Zn R hv lits (ar, st)) (fa : Facts arF) (sia : InArena (arF, stF))
+    (c : CohAt Zn R hv cm lits (ar, st)) (fa : Facts arF) (sia : InArena (arF, stF))
     {Zn' : BeamcProofs.CertCheck.Region.Zones} {hv' : BeamcProofs.Sim.HeapView}
     (prem : GcPrem Zn Zn' R R' hv hv' lits ar st roots kept room arF stF) :
-    CohAt Zn' R' hv' lits (arF, stF) := by
+    CohAt Zn' R' hv' cm lits (arF, stF) := by
   obtain ⟨ar1, st1, ar2, st2, out⟩ := apply_gc_spec (lits := lits) R h
   obtain ⟨mach, heap⟩ := prem.2 ar1 st1 ar2 st2 out
   obtain ⟨carry, v, ep, er, T, G, Z, rfl, -, -, -, -, ch, hcar, g12, hlen, hreg, hG, hT, -, her, hep0,

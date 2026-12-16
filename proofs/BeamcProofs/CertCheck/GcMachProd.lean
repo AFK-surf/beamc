@@ -620,7 +620,7 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
       · exact absurd hm (keptNoMem ad _)
     · obtain ⟨w, hw, hnv, -⟩ := hs _ .refl
       rw [hw] at hv; simp [hnv] at hv
-  refine ⟨E0, fv, live', ag, opq, vle', hfv, ?_, site.keptReg, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨E0, fv, live', ag, rfl, opq, vle', hfv, ?_, site.keptReg, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · -- value nodes: their new words represent their values in the new view
     intro i w hw hv ⟨hi, hl, hheld⟩
     have hw1 : (wArena ar1)[i]? = some w := by rw [← old hi]; exact hw

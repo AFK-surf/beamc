@@ -1,23 +1,23 @@
 /-
-**CMPMEM-COH** (P1, 12-16; L1's W_TERM_CMP item 3, #1787): the walk keeps L1's `TermCmpVal`.
+**CMPMEM-COH** (P1, 12-16; prophecy form 12-17, lead's ruling 12-16 21:00; L1's W_TERM_CMP item 3,
+#1787): the walk keeps L1's `TermCmpVal`.
 
 A resolved term comparison `TermCmp(x, a, b, e, n)` (`Opaque(termCmpCode e n x, a, b)`, made only
 by `subst` from a segment's `Opaque(OPQ_TERM_CMP_SEG + x, a, b)`, `certcheck_mach.rs:644-653`) has
-the word `termCmpWord x M (ρ a) (ρ b)` of the memory `M = E.cmpMem e n` that `subst` records for
-`(e, n)`: the step's memory `R.mem`, which `HoldsM.mem` gives as the epoch's entry memory with the
-epoch's first `n = st.mem.len` writes.
+the word `termCmpWord x M (ρ a) (ρ b)` of the memory `M = E.cmpMem e n`.
 
 * `Extend.opqVal` evaluates a path-code node from `E.cmpMem` (`TERMCMP-OPQ-FREE`: `E.opaqueOp` is
   `none` on the termCmp codes, so `nodeVal` reaches `opqVal`); the extension `Ex` copies
   `cmpMem` / `termCmpWord`, so new nodes get the right word (`ρx_termCmp`) and `TermCmpVal`
-  extends (`termCmpVal_extend`).
-* **`TERMCMP-PROVENANCE`** (named premise, OPEN, P1): every arena node with a path code at
-  `(e, n)` was made by `subst` at `(e, n)`, so its `cmpMem` entry is set. Rust: segments carry no
-  path code (`opt_verify/seg.rs` `mach_tree_ok` refuses every non-leaf `Opaque`,
-  `term_cmp_write_ok` admits only the segment code); only `subst` makes one.
+  extends (`termCmpVal_extend`, `cmpInv_extend`). A collection evaluates the whole arena afresh
+  (`Collect.collectVal` is `ρx` from `0`), so `TermCmpVal` holds of every node after it
+  (`cmpInv_whole`).
+* `E.cmpMem` is the path's prophecy `cm` (`Walk.CohAt`), fixed at the path's start
+  (**`CMPMEM-PROPHECY`**); a substitution checks it, it records nothing
+  (`TermCmpWalk.cohAt_termCmp_at`).
 -/
 import BeamcProofs.CertCheck.Extend
-import BeamcProofs.RouteB.E2.TermCmp
+import BeamcProofs.RouteB.E2.TermCmpCode
 
 namespace BeamcProofs.CertCheck.TermCmpCoh
 
@@ -45,13 +45,6 @@ def TermCmpOpqFree (E : WEnv) : Prop :=
   ∀ k wa wb, (k = opqTermCmpSeg ∨ k = opqTermCmpSeg + 1 ∨
     (opqTermCmp ≤ k ∧ k - opqTermCmp < 2 * termCmpEpochs * termCmpWrites)) →
     E.opaqueOp k wa wb = none
-
-/-- **`TERMCMP-PROVENANCE`**'s content at one arena: every path-code node's `cmpMem` entry is
-set. -/
-def CmpCover (A : WArena) (E : WEnv) : Prop :=
-  ∀ (i : Nat) (k a b : U32) (e n x : Nat), A[i]? = some (WNode.Opaque k a b) →
-    u k = termCmpCode e n x → x < 2 → e < termCmpEpochs → n < termCmpWrites →
-    (E.cmpMem e n).isSome
 
 variable {A : WArena} {n0 : Nat} {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState}
   {fv : Nat → BitVec 64} {flv : Nat → FlagState}
@@ -90,43 +83,48 @@ theorem termCmpVal_extend (wf : Arena.WF A) {old : WArena} (pre : old <+: A)
     exact tv i k a b e n x M ho hk hx he hw hM'
   · exact ρx_termCmp wf opf (by omega) hn hk hx he hw hM'
 
-/-- **`TermCmpVal` from an epoch on** (P1 12-16): only the path-code nodes of epoch `floor` or later
-are pinned. A collection relocates the operands' words (`gcMach_of_site`, `relocW` on value
-nodes) but not a `TermCmp` node's word, so the walk keeps the property from the last collection's
-epoch on; the checker refuses older ones (BIFCMP-EPOCH-CARRY: `floor ≤ e ≤ ep`). -/
-def TermCmpValFrom (floor : Nat) (A : WArena) (E : WEnv) (ρ : Nat → BitVec 64) : Prop :=
-  ∀ i (k a b : U32) e n x M, A[i]? = some (WNode.Opaque k a b) →
-    u k = termCmpCode e n x → x < 2 → floor ≤ e → e < termCmpEpochs → n < termCmpWrites →
-    E.cmpMem e n = some M →
-    ρ i = E.termCmpWord (BitVec.ofNat 64 x) M (ρ (u a)) (ρ (u b))
+/-! ## The walk's invariant (CMPMEM-COH, prophecy form; P1 12-17) -/
 
-/-- L1's premise at one node, from `TermCmpValFrom` when the node is not older than the floor
-(the checker's `floor ≤ e`). -/
-theorem termCmpVal_at {floor : Nat} {A : WArena} {E : WEnv} {ρ : Nat → BitVec 64}
-    (tv : TermCmpValFrom floor A E ρ) {i : Nat} {k a b : U32} {e n x : Nat} {M : Memory}
-    (hn : A[i]? = some (.Opaque k a b)) (hk : u k = termCmpCode e n x) (hx : x < 2)
-    (hf : floor ≤ e) (he : e < termCmpEpochs) (hw : n < termCmpWrites)
-    (hM : E.cmpMem e n = some M) :
-    ρ i = E.termCmpWord (BitVec.ofNat 64 x) M (ρ (u a)) (ρ (u b)) :=
-  tv i k a b e n x M hn hk hx hf he hw hM
+/-- **The walk's term-comparison invariant**: every path-code node whose slot has a memory has the
+comparison word of that memory and its operands' words (L1's `TermCmpVal`), and the environment
+has no uninterpreted operation at the term-comparison codes. The slots' memories are the path's
+prophecy (`CohAt`'s `cm`), so the invariant does not depend on which path made a node. -/
+def CmpInv (A : WArena) (E : WEnv) (ρ : Nat → BitVec 64) : Prop :=
+  TermCmpVal A E ρ ∧ TermCmpOpqFree E
 
-/-- `TermCmpValFrom` extends over `Ex` (as `termCmpVal_extend`). -/
-theorem termCmpValFrom_extend {floor : Nat} (wf : Arena.WF A) {old : WArena} (pre : old <+: A)
-    (hn0 : old.length = n0) (opf : TermCmpOpqFree E) (tv : TermCmpValFrom floor old E ρ) :
-    TermCmpValFrom floor A (Ex A n0 E ρ φ fv flv) (ρx A n0 E ρ φ fv flv) := by
-  intro i k a b e n x M hn hk hx hf he hw hM
-  have hM' : E.cmpMem e n = some M := hM
-  show ρx A n0 E ρ φ fv flv i = E.termCmpWord _ M _ _
-  by_cases hi : i < n0
-  · have hc := wf i _ hn
-    have ho : old[i]? = some (.Opaque k a b) := by rw [← old_at pre (i := i) (by omega)]; exact hn
-    rw [ρx_old hi, ρx_old (lt_trans hc.1 hi), ρx_old (lt_trans hc.2 hi)]
-    exact tv i k a b e n x M ho hk hx hf he hw hM'
-  · exact ρx_termCmp wf opf (by omega) hn hk hx he hw hM'
+/-- `CmpInv` extends over `Ex`. -/
+theorem cmpInv_extend (wf : Arena.WF A) {old : WArena} (pre : old <+: A)
+    (hn0 : old.length = n0) (ci : CmpInv old E ρ) :
+    CmpInv A (Ex A n0 E ρ φ fv flv) (ρx A n0 E ρ φ fv flv) :=
+  ⟨termCmpVal_extend wf pre hn0 ci.2 ci.1, fun k wa wb hk => ci.2 k wa wb hk⟩
 
-/-- A later floor pins fewer nodes. -/
-theorem TermCmpValFrom.mono {f f' : Nat} {A : WArena} {E : WEnv} {ρ : Nat → BitVec 64}
-    (h : f ≤ f') (tv : TermCmpValFrom f A E ρ) : TermCmpValFrom f' A E ρ :=
-  fun i k a b e n x M hn hk hx hf he hw hM => tv i k a b e n x M hn hk hx (le_trans h hf) he hw hM
+/-- `CmpInv` for a whole arena evaluated afresh (`Ex` from `0`: the path's start, a collection). -/
+theorem cmpInv_whole (wf : Arena.WF A) (opf : TermCmpOpqFree E) :
+    CmpInv A (Ex A 0 E ρ φ fv flv) (ρx A 0 E ρ φ fv flv) :=
+  cmpInv_extend (old := []) wf (List.nil_prefix) rfl
+    ⟨fun _ _ _ _ _ _ _ _ hn => by simp at hn, opf⟩
+
+/-- `CmpInv` reads only the comparison fields of the environment. -/
+theorem CmpInv.congr {E E' : WEnv} (ci : CmpInv A E ρ) (h1 : E'.cmpMem = E.cmpMem)
+    (h2 : E'.termCmpWord = E.termCmpWord) (h3 : E'.opaqueOp = E.opaqueOp) : CmpInv A E' ρ := by
+  obtain ⟨tv, opf⟩ := ci
+  refine ⟨fun i k a b e n x M hn hk hx he hw hM => ?_, fun k wa wb hk => by rw [h3]; exact opf k wa wb hk⟩
+  rw [h2]; exact tv i k a b e n x M hn hk hx he hw (by rw [← h1]; exact hM)
+
+/-- `CmpInv` on a longer arena gives it on a prefix. -/
+theorem CmpInv.prefix {old : WArena} (pre : old <+: A) (ci : CmpInv A E ρ) : CmpInv old E ρ := by
+  refine ⟨fun i k a b e n x M hn hk hx he hw hM => ci.1 i k a b e n x M ?_ hk hx he hw hM, ci.2⟩
+  obtain ⟨t, rfl⟩ := pre
+  rw [List.getElem?_append_left (List.getElem?_eq_some_iff.mp hn).1]; exact hn
+
+/-- The same valuation on a grown arena with no new path-code node keeps `CmpInv`. -/
+theorem CmpInv.grow {old : WArena} (pre : old <+: A) (ci : CmpInv old E ρ)
+    (nn : ∀ (i : Nat) (k a b : U32) (e n x : Nat), old.length ≤ i → A[i]? = some (WNode.Opaque k a b) →
+      u k = termCmpCode e n x → x < 2 → e < termCmpEpochs → n < termCmpWrites → False) :
+    CmpInv A E ρ := by
+  refine ⟨fun i k a b e n x M hn hk hx he hw hM => ?_, ci.2⟩
+  by_cases hi : i < old.length
+  · exact ci.1 i k a b e n x M (by rw [← old_at pre (i := i) hi]; exact hn) hk hx he hw hM
+  · exact (nn i k a b e n x (by omega) hn hk hx he hw).elim
 
 end BeamcProofs.CertCheck.TermCmpCoh

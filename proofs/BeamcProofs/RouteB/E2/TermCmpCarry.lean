@@ -10,7 +10,7 @@ machine view only grows (no collection lies between them: the checker's `floor â
 steps' `StepPrem.vle`, STORE-REGION; across the comparison's own boundary the row does not
 collect), so `FullRepr.mono` moves the call's representations to the decision's view and
 `FullRepr.functional` makes them the same terms. The word is the path node's word: the memory is
-the one `subst` recorded (CMPMEM-COH), the operands' words are the arguments, and the environment
+the path's prophecy at the call's point (CMPMEM-COH, `CMPMEM-PROPHECY`), the operands' words are the arguments, and the environment
 takes the runtime's comparison (`TERMCMP-ENV-WORD`).
 -/
 import BeamcProofs.RouteB.E2.TermCmp

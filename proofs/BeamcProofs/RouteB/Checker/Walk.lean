@@ -38,6 +38,7 @@ open BeamcProofs.CertCheck.SubstState (Below)
 open BeamcProofs.CertCheck.EvalStable (MachTree)
 variable {Zn : BeamcProofs.CertCheck.Region.Zones}
 variable {hv : BeamcProofs.Sim.HeapView}
+variable {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
 
 variable {lits : certcheck_word.Lits}
 
@@ -105,7 +106,7 @@ theorem cohAt_iter {R R' : Reads} {s : opt_verify.seg.Segment} {choices : Slice 
     {x x' : WState} {stp : opt_verify.seg.SymStep} (h : Iter s choices x x')
     {Zn' : BeamcProofs.CertCheck.Region.Zones} {hv' : BeamcProofs.Sim.HeapView}
     (p : StepPrem Zn Zn' R R' hv hv' lits s x x' stp) (fa : Facts x'.1)
-    (c : CohAt Zn R hv lits (pair x)) : CohAt Zn' R' hv' lits (pair x') := by
+    (c : CohAt Zn R hv cm lits (pair x)) : CohAt Zn' R' hv' cm lits (pair x') := by
   obtain ⟨ar, st, cur, ev, run⟩ := x
   obtain ⟨ar', st', cur', ev', run'⟩ := x'
   have hr : run = true := iter_running h
@@ -138,8 +139,8 @@ theorem walk_coh (s : opt_verify.seg.Segment) (choices : Slice U32) (xs : Nat �
     (prem : ∀ j < i, ∃ stp, StepPrem (Zn j) (Zn (j + 1)) (R j) (R (j + 1)) (H j) (H (j + 1)) lits s
       (xs j) (xs (j + 1)) stp)
     (faEnd : Facts (xs i).1)
-    (start : CohAt (Zn 0) (R 0) (H 0) lits (pair (xs 0))) :
-    CohAt (Zn i) (R i) (H i) lits (pair (xs i)) := by
+    (start : CohAt (Zn 0) (R 0) (H 0) cm lits (pair (xs 0))) :
+    CohAt (Zn i) (R i) (H i) cm lits (pair (xs i)) := by
   -- every state's bookkeeping: the start's, then `STATE-IN-ARENA` after each step
   have bel : ∀ j ≤ i, Below (pair (xs j)) := by
     intro j hj
@@ -157,7 +158,7 @@ theorem walk_coh (s : opt_verify.seg.Segment) (choices : Slice U32) (xs : Nat �
       exact grow_trans (grow_iter (iter j (by omega)) p (bel j (by omega))) (ih (j + 1) (by omega))
   have fa : ∀ j ≤ i, Facts (xs j).1 := fun j hj => facts_back' (grow (i - j) j (by omega)) faEnd
   -- the coherent valuation, step by step
-  have main : ∀ j ≤ i, CohAt (Zn j) (R j) (H j) lits (pair (xs j)) := by
+  have main : ∀ j ≤ i, CohAt (Zn j) (R j) (H j) cm lits (pair (xs j)) := by
     intro j
     induction j with
     | zero => intro _; exact start
@@ -170,7 +171,7 @@ theorem walk_coh (s : opt_verify.seg.Segment) (choices : Slice U32) (xs : Nat �
 /-- **`LIVE-COVER`** at a walk state (P1's (L)): the coherent valuation's environment covers every
 value node a target-side location reaches. -/
 theorem liveCover_of_cohAt {R : Reads} {lits : certcheck_word.Lits} {a : Arena × MState}
-    (c : CohAt Zn R hv lits a) (fa : Facts a.1) :
+    (c : CohAt Zn R hv cm lits a) (fa : Facts a.1) :
     ∃ E ρ φ, Coh Zn R a.1 a.2 E ρ φ ∧ BeamcProofs.CertCheck.Extend.OpqFree E ∧
       BeamcProofs.CertCheck.Live.LiveCover (wArena a.1) E a.2 := by
   obtain ⟨-, -, -, -, E, ρ, φ, hc, opq, cv, -, -, -⟩ := c
@@ -181,7 +182,7 @@ theorem liveCover_of_cohAt {R : Reads} {lits : certcheck_word.Lits} {a : Arena �
 /-- **`LitsTrue` and `LitsLive`** at a walk state: the path's literals are true under the coherent
 valuation and reach only live value nodes. -/
 theorem lits_of_cohAt {R : Reads} {lits : certcheck_word.Lits} {a : Arena × MState}
-    (c : CohAt Zn R hv lits a) (fa : Facts a.1) :
+    (c : CohAt Zn R hv cm lits a) (fa : Facts a.1) :
     ∃ E ρ φ, Coh Zn R a.1 a.2 E ρ φ ∧ LitsTrue ρ lits ∧
       BeamcProofs.CertCheck.Live.LitsLive (wArena a.1) E lits := by
   obtain ⟨-, -, -, -, E, ρ, φ, hc, -, -, lt, ll, -⟩ := c
