@@ -442,24 +442,29 @@ def si(n):
 
 # The theorem and reading (b) lead; the per-module count (the single-module world) follows.
 thm = "proved" if counted else "unproved" if proved["checked"] else "pending" if proved.get("pending") else "unchecked"
-def summary_with(b3_text, b1_text=None):
-    return "thm {} · b1 {} · b2 {}/{} · {} · hv {} | 1-mod {}/{} ({} fn) · prog {}/{} · mut esc {}/{}, {}/{}".format(
+def summary_with(b3_text, b1_text=None, compact=0):
+    # compact 1 drops the 1-module world's function count, 2 also shortens the labels of the
+    # programs and mutation columns; headline.json keeps every value in full
+    fn = "" if compact >= 1 else " ({} fn)".format(pm["functions_compiled"])
+    prog, esc = ("p", "esc") if compact >= 2 else ("prog", "mut esc")
+    return "thm {} · b1 {} · b2 {}/{} · {} · hv {} | 1-mod {}/{}{} · {} {}/{} · {} {}/{}, {}/{}".format(
         thm, b1_text or b1_s, b2_counts["b2"], b2_counts["functions"], b3_text, hv_s,
-        pm["compiled"], pm["total"], pm["functions_compiled"],
-        programs["passed"], programs["total"],
-        mut["selection"]["escapes"], si(mut["selection"]["result"]["mutants"]),
+        pm["compiled"], pm["total"], fn,
+        prog, programs["passed"], programs["total"],
+        esc, mut["selection"]["escapes"], si(mut["selection"]["result"]["mutants"]),
         mut["lower_rt"]["escapes"], si(mut["lower_rt"]["result"]["mutants"]))
 
 
-summary = summary_with(b3_s)
-if len(summary) > 140:
-    # b3 names whatever the gate stopped at; a long module name gives way first (headline.json
-    # keeps the full name under reading_b.b3)
-    summary = summary_with(re.sub(r"@[^:@ ]+:", "@", b3_s))
-if len(summary) > 140:
-    # then the module of what b1's gate refused (headline.json keeps it under reading_b.b1)
-    summary = summary_with(re.sub(r"@[^:@ ]+:", "@", b3_s), re.sub(r"@[^:@ )]+:", "@", b1_s))
-if len(summary) > 140:
+# The summary is a commit status description (at most 140 characters). What gives way, in order:
+# the module of what b3 stopped at, the module of what b1's gate refused (headline.json keeps both
+# under reading_b), the 1-module world's function count, then the column labels.
+b3_short = re.sub(r"@[^:@ ]+:", "@", b3_s)
+b1_short = re.sub(r"@[^:@ )]+:", "@", b1_s)
+for summary in (summary_with(b3_s), summary_with(b3_short), summary_with(b3_short, b1_short),
+                summary_with(b3_short, b1_short, 1), summary_with(b3_short, b1_short, 2)):
+    if len(summary) <= 140:
+        break
+else:
     sys.exit(f"combine: summary longer than 140 characters: {summary}")
 with open(summary_p, "w") as f:
     f.write(summary + "\n")
