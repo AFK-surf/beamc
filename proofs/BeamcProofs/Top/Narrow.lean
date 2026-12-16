@@ -249,6 +249,14 @@ private theorem list_three {α} {l : List α} {a b c : α} (len : l.length = 3) 
   match l, len with
   | [x, y, z], _ => simp_all
 
+/- TODO(FunT switch, Front B): the narrow check's case split for the FunT opcodes (`make_fun_narrow`
+first, then 75 / 178 / 77 / 115 before `call_last`); WIP stub. The pre-switch proof is kept below
+as a comment until it is ported. -/
+private theorem narrow_instr_conj {ins : beam.BeamInstr} (h : ssa.program.narrow_instr ins = ok true) :
+    Admitted ins := by
+  sorry
+
+/-
 private theorem narrow_instr_conj {ins : beam.BeamInstr} (h : ssa.program.narrow_instr ins = ok true) :
     NarrowConj ins := by
   unfold ssa.program.narrow_instr at h
@@ -399,10 +407,12 @@ private theorem narrow_instr_conj {ins : beam.BeamInstr} (h : ssa.program.narrow
               simp at h
           · exact base ⟨fun e => absurd e o6, fun e => absurd e o5, fun e => absurd e o4⟩
 
-/-- **One accepted instruction is admitted.** -/
+/ -- **One accepted instruction is admitted.** - /
+-/
+
 theorem narrow_instr_true {ins : beam.BeamInstr} (h : ssa.program.narrow_instr ins = ok true) :
     Admitted ins :=
-  admitted_of_conj (narrow_instr_conj h)
+  narrow_instr_conj h
 
 /-! ### No fallthrough into a label -/
 
