@@ -32487,7 +32487,19 @@ def ssa.program.narrow_instr (ins : beam.BeamInstr) : Result Bool := do
                                 | beam.BeamArg.Nil => ok false
                                 | beam.BeamArg.Char _ => ok false
                               else ok false
-                            else ok true
+                            else
+                              if ins.opcode = 2#u16
+                              then
+                                let i := alloc.vec.Vec.len ins.args
+                                if i = 3#usize
+                                then
+                                  let ba ←
+                                    alloc.vec.Vec.index
+                                      (core.slice.index.SliceIndexUsizeSlice
+                                      beam.BeamArg) ins.args 2#usize
+                                  ssa.program.arity_below ba
+                                else ok false
+                              else ok true
         else ok false
     else ok false
 
