@@ -21,13 +21,22 @@ open BeamcProofs.Opt.Extracted
 open BeamcProofs.Top BeamcProofs.Top.F0.RunData
 
 
-/-- The F0 run's FunT index table is empty (`CompileSpec.funIndex_empty`: F0 builds no lambda). -/
+/-- The F0 run's FunT index table is empty: F0's one module has an empty FunT (read off the run's
+data, `stF0_program`), so the plan `lift_prepare` builds from it indexes no lambda
+(`funIndexOf_empty`). It does not use `CompileSpec.funIndex_empty`, which holds only before the
+switch that admits `make_fun3`. -/
 theorem f0_funIndex_empty {plan : BeamcCore.Lift.ssa.program.LiftPlan} {enc : CompiledTables}
     {img obj : Image} {prod : Production}
     (trace : RunTrace prod rawF0 .LinuxX86_64 witnessF0 stF0 plan enc img obj) :
     stF0.funIndex.Empty := by
-  obtain ⟨_, _, _, compiled, _, _⟩ := trace.compiled
-  exact CompileSpec.funIndex_empty compiled
+  rw [Stages.funIndex_of_prepared trace.prepared]
+  apply funIndexOf_empty
+  rw [Sim.BeamToSsa.LiftProgram.prepared_program (deferOnLoad := false) trace.prepared]
+  intro m hm
+  rw [stF0_program] at hm
+  simp only [stF0, List.mem_cons, List.not_mem_nil, or_false] at hm
+  subst hm
+  rfl
 
 /-- **`lowHop` on the F0 run**, under the run's FunT index table. -/
 theorem f0_lowHop {World St : Type} {plan : BeamcCore.Lift.ssa.program.LiftPlan} {enc : CompiledTables} {img obj : Image}
