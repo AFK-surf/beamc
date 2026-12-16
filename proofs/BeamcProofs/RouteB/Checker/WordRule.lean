@@ -250,9 +250,9 @@ def RuleSound (r : Std.U16) : Prop :=
 the value the expanded node denotes. -/
 def WexpandSound (V : BeamcProofs.SsaSym.Env) (E : WEnv) (ρ : Nat → BitVec 64)
     (ar' : BeamcCore.Opt.ssa_sym.sym.Arena) (lits : certcheck_word.Lits) (ep : Std.U32) : Prop :=
-  ∀ (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (n : Std.U32) (work : Std.U64) (wn : Std.U32)
-    (ar1 : BeamcCore.Opt.ssa_sym.sym.Arena) (work1 : Std.U64),
-    certcheck_word.wexpand ar0 lits n ep work = ok (wn, ar1, work1) →
+  ∀ (alive : Slice Std.U32) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (n : Std.U32) (work : Std.U64)
+    (wn : Std.U32) (ar1 : BeamcCore.Opt.ssa_sym.sym.Arena) (work1 : Std.U64),
+    certcheck_word.wexpand ar0 lits alive n ep work = ok (wn, ar1, work1) →
     wn ≠ ssa_sym.sym.NONE →
     ar1.nodes.val <+: ar'.nodes.val → ar1.overflow = false → LiveSub E ar' wn →
     ∀ v, BeamcProofs.SsaSym.denote (BeamcProofs.SsaSym.Ext.absArena ar') V n.val = some v →
@@ -538,9 +538,10 @@ theorem i64_toBitVec (w : BitVec 64) : (Int64.ofInt w.toInt).toBitVec = w := by
 /-! ## `wexpand`'s frame (the arena grows; B3, with `WexpandSoundThm`) -/
 
 def WexpandFrameThm : Prop :=
-  ∀ (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (lits : certcheck_word.Lits) (n ep : Std.U32)
-    (work : Std.U64) (wn : Std.U32) (ar1 : BeamcCore.Opt.ssa_sym.sym.Arena) (work1 : Std.U64),
-    certcheck_word.wexpand ar0 lits n ep work = ok (wn, ar1, work1) →
+  ∀ (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (lits : certcheck_word.Lits) (alive : Slice Std.U32)
+    (n ep : Std.U32) (work : Std.U64) (wn : Std.U32) (ar1 : BeamcCore.Opt.ssa_sym.sym.Arena)
+    (work1 : Std.U64),
+    certcheck_word.wexpand ar0 lits alive n ep work = ok (wn, ar1, work1) →
     ar0.nodes.val <+: ar1.nodes.val ∧ (ar0.overflow = true → ar1.overflow = true)
 
 
@@ -560,7 +561,7 @@ value of `Op(op, a, b)`. -/
 theorem i64cmp_core {ar ar1 ar2 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {ps : certcheck_mach.path_check.P} {a b wa wb cond lit ep : Std.U32} {work work1 : Std.U64}
     {holds pol : Bool} {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env} {E : WEnv}
-    {ρ : Nat → BitVec 64} {op : Std.U16}
+    {ρ : Nat → BitVec 64} {op : Std.U16} {al : Slice Std.U32}
     {i : Std.U8} {c : beamc_core.mach.Cond}
     (hfr : WexpandFrameThm) (hwx : WexpandSoundThm)
     (h14 : op.val ≠ 14) (hik : i.val ≤ 11) (hci : condOfCode i.val = some c)
@@ -569,10 +570,10 @@ theorem i64cmp_core {ar ar1 ar2 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       ∃ x y, va = .i64 x ∧ vb = .i64 y ∧ ∀ wx wy r, x = Int64.ofInt wx.toInt →
         y = Int64.ofInt wy.toInt → cmpCond c wx wy = some r → v = .bool r)
     (hget : ar.nodes.val[cond.val]? = some (.Op op a b))
-    (hwa : certcheck_word.wexpand ar ps.lits a ep work = ok (wa, ar1, work1))
+    (hwa : certcheck_word.wexpand ar ps.lits al a ep work = ok (wa, ar1, work1))
     (hwa_ne : wa ≠ ssa_sym.sym.NONE)
     (hwb : b = ssa_sym.sym.NONE ∨ (b ≠ ssa_sym.sym.NONE ∧ wb ≠ ssa_sym.sym.NONE ∧
-      ∃ work2, certcheck_word.wexpand ar1 ps.lits b ep work1 = ok (wb, ar2, work2)))
+      ∃ work2, certcheck_word.wexpand ar1 ps.lits al b ep work1 = ok (wb, ar2, work2)))
     (h12 : ar1.nodes.val <+: ar2.nodes.val) (o12 : ar1.overflow = true → ar2.overflow = true)
     (hls : certcheck_mach.path_check.lit_says ar2 lit pol i wa wb holds = ok (true, ar'))
     (hov : ar'.overflow = false) (hp : PathVal (wArena ar') E ρ) (hep : E.epoch = ep.val)
@@ -580,7 +581,7 @@ theorem i64cmp_core {ar ar1 ar2 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     (hlit : LitTrue ρ lit.val pol) (hsome : (E.valNode cond.val).isSome)
     (hll : LiveSub E ar' lit) :
     CondIs E cond.val holds := by
-  have p01 := (hfr _ _ _ _ _ _ _ _ hwa).1
+  have p01 := (hfr _ _ _ _ _ _ _ _ _ hwa).1
   have p2' := (lit_says_spec hls hov).1
   have hget' : ar'.nodes.val[cond.val]? = some (.Op op a b) := prefix_get (p01.trans (h12.trans p2')) hget
   obtain ⟨⟨t, v⟩, hv⟩ := Option.isSome_iff_exists.mp hsome
@@ -608,8 +609,8 @@ theorem i64cmp_core {ar ar1 ar2 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       rw [wArena_get, hlitn]; rfl
     have la : LiveSub E ar' wa := LiveSub.kid hll hlitw rfl (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])
     have lb : LiveSub E ar' wb := LiveSub.kid hll hlitw rfl (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])
-    have ra := WX ar a work wa ar1 work1 hwa hwa_ne (h12.trans p2') ov1 la _ hva
-    have rb := WX ar1 b work1 wb ar2 work2 hwb hwb_ne p2' ov2 lb _ hvb
+    have ra := WX _ ar a work wa ar1 work1 hwa hwa_ne (h12.trans p2') ov1 la _ hva
+    have rb := WX _ ar1 b work1 wb ar2 work2 hwb hwb_ne p2' ov2 lb _ hvb
     simp only [BeamcProofs.SsaSym.valLane, LaneRepr, BeamcProofs.Spec.FullVal.i64.injEq] at ra rb
     have hvv := hsem _ _ holds ra rb hcmp
     subst hvv
@@ -675,11 +676,13 @@ theorem rule_sound_W_I64_CMP (hfr : WexpandFrameThm) (hwx : WexpandSoundThm) :
   cases n with
   | Op op a b =>
     simp only at h
+    peel_bind h as alv
+    try dsimp only at h
     peel_bind h as ⟨wa, ar1, work1⟩ with hwa
     peel_bind h as ⟨ar2, work2, wb⟩ with hwb
     kept_ok h ar2 a b wa wb
     have hwbS : (b = ssa_sym.sym.NONE ∧ ar2 = ar1 ∧ wb = ssa_sym.sym.NONE) ∨
-        (b ≠ ssa_sym.sym.NONE ∧ ∃ w3, certcheck_word.wexpand ar1 ps.lits b ep work1 = ok (wb, ar2, w3)) := by
+        (b ≠ ssa_sym.sym.NONE ∧ ∃ w3, certcheck_word.wexpand ar1 ps.lits (alloc.vec.Vec.deref alv) b ep work1 = ok (wb, ar2, w3)) := by
       split at hwb
       · ok_inj hwb; exact .inl ⟨‹_›, hwb.1.symm, hwb.2.2.symm⟩
       · rename_i hb
@@ -690,11 +693,11 @@ theorem rule_sound_W_I64_CMP (hfr : WexpandFrameThm) (hwx : WexpandSoundThm) :
     have h12 : ar1.nodes.val <+: ar2.nodes.val := by
       rcases hwbS with ⟨-, rfl, -⟩ | ⟨-, w3, he⟩
       · exact List.prefix_refl _
-      · exact (hfr _ _ _ _ _ _ _ _ he).1
+      · exact (hfr _ _ _ _ _ _ _ _ _ he).1
     have o12 : ar1.overflow = true → ar2.overflow = true := by
       rcases hwbS with ⟨-, rfl, -⟩ | ⟨-, w3, he⟩
       · exact id
-      · exact (hfr _ _ _ _ _ _ _ _ he).2
+      · exact (hfr _ _ _ _ _ _ _ _ _ he).2
     change (ite _ _ _) = _ at h
     by_cases hwa0 : wa = ssa_sym.sym.NONE
     · rw [if_pos hwa0] at h; simp at h
@@ -708,7 +711,7 @@ theorem rule_sound_W_I64_CMP (hfr : WexpandFrameThm) (hwx : WexpandSoundThm) :
         CondIs E cond.val holds := by
       intro i cc hik hci hop hls hb
       have hwb' : b = ssa_sym.sym.NONE ∨ (b ≠ ssa_sym.sym.NONE ∧ wb ≠ ssa_sym.sym.NONE ∧
-          ∃ w3, certcheck_word.wexpand ar1 ps.lits b ep work1 = ok (wb, ar2, w3)) := by
+          ∃ w3, certcheck_word.wexpand ar1 ps.lits (alloc.vec.Vec.deref alv) b ep work1 = ok (wb, ar2, w3)) := by
         rcases hwbS with ⟨hb0, -, -⟩ | ⟨hb0, w3, he⟩
         · exact .inl hb0
         · exact .inr ⟨hb0, hb.resolve_left hb0, w3, he⟩
@@ -777,6 +780,8 @@ theorem rule_sound_W_I64_CMP (hfr : WexpandFrameThm) (hwx : WexpandSoundThm) :
     subst hop1'
     have n5 : (op ||| 32768#u16) ≠ ssa_sym.ssa.OP_EQ_I64 := by rw [c5]; exact or_hi_ne (by decide)
     have n6 : (op ||| 32768#u16) ≠ ssa_sym.ssa.OP_LT_I64 := by rw [c6]; exact or_hi_ne (by decide)
+    peel_bind h as alv
+    try dsimp only at h
     peel_bind h as ⟨wa, ar1, work1⟩
     peel_bind h as ⟨ar2, work2, wb⟩
     kept_ok h ar2 a b wa wb
@@ -844,6 +849,8 @@ theorem word_rule_unhandled {ar ps pre r cond holds lit pol ep work ar' work'}
   cases n with
   | Op op a b =>
     simp only at h
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    try dsimp only at h
     obtain ⟨⟨wa, ar1, work1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨ar2, work2, wb⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
     kept_ok h ar2 a b wa wb
@@ -851,6 +858,8 @@ theorem word_rule_unhandled {ar ps pre r cond holds lit pol ep work ar' work'}
   | Fails op a b =>
     simp only at h
     obtain ⟨op1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    try dsimp only at h
     obtain ⟨⟨wa, ar1, work1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨ar2, work2, wb⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
     kept_ok h ar2 a b wa wb

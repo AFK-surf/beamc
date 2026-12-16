@@ -159,7 +159,7 @@ theorem kids_done {memo : alloc.vec.Vec (U32 × U32)} {stack : alloc.vec.Vec U32
 
 section Outer
 
-variable (lits : certcheck_word.Lits) (epoch : U32) (Good : Arena → U32 → U32 → Prop)
+variable (lits : certcheck_word.Lits) (alive : Slice U32) (epoch : U32) (Good : Arena → U32 → U32 → Prop)
 
 /-- The arena only grows (the prefix and the sticky overflow flag). -/
 def Grows (ar ar' : Arena) : Prop :=
@@ -174,7 +174,7 @@ theorem Grows.trans {a b c : Arena} (h1 : Grows a b) (h2 : Grows b c) : Grows a 
 `Good` and every child memoized, a non-`NONE` result is `Good` for `top`. -/
 def RowSound : Prop :=
   ∀ ar (memo : Slice (U32 × U32)) top r ar',
-    certcheck_word.row ar lits memo top epoch = ok (r, ar') →
+    certcheck_word.row ar lits alive memo top epoch = ok (r, ar') →
     Grows ar ar' ∧
       (r ≠ ssa_sym.sym.NONE → (∀ p ∈ memo.val, Good ar p.1 p.2) → KidsDone ar memo top →
         Good ar' top r)
@@ -186,13 +186,13 @@ def OuterInv (start : Arena)
     Prop :=
   Grows start x.1 ∧ ∀ p ∈ x.2.2.1.val, Good x.1 p.1 p.2
 
-variable {lits epoch Good}
+variable {lits alive epoch Good}
 
 theorem outer_step (mono : ∀ ar ar' x r, Grows ar ar' → Good ar x r → Good ar' x r)
-    (reb : RowSound lits epoch Good) (start : Arena)
+    (reb : RowSound lits alive epoch Good) (start : Arena)
     (x x' : Arena × U64 × alloc.vec.Vec (U32 × U32) × alloc.vec.Vec U32 × Usize × Bool × Usize)
     (inv : OuterInv Good start x)
-    (step : certcheck_word.wexpand_loop0.body lits epoch x.1 x.2.1 x.2.2.1 x.2.2.2.1 x.2.2.2.2.1
+    (step : certcheck_word.wexpand_loop0.body lits alive epoch x.1 x.2.1 x.2.2.1 x.2.2.2.1 x.2.2.2.2.1
       x.2.2.2.2.2.1 x.2.2.2.2.2.2 = ok (cont x')) :
     OuterInv Good start x' := by
   obtain ⟨ar, work, memo, stack, len, bad, visits⟩ := x
@@ -246,9 +246,9 @@ theorem outer_step (mono : ∀ ar ar' x r, Grows ar ar' → Good ar x r → Good
 /-- **`wexpand` is sound for any per-entry invariant `row` maintains**: an accepted expansion's
 result is `Good` for the node in the final arena, which grew from the first. -/
 theorem wexpand_sound_of (mono : ∀ ar ar' x r, Grows ar ar' → Good ar x r → Good ar' x r)
-    (reb : RowSound lits epoch Good)
+    (reb : RowSound lits alive epoch Good)
     {ar : Arena} {n r : U32} {work work' : U64} {ar' : Arena}
-    (h : certcheck_word.wexpand ar lits n epoch work = ok (r, ar', work')) :
+    (h : certcheck_word.wexpand ar lits alive n epoch work = ok (r, ar', work')) :
     Grows ar ar' ∧ (r ≠ ssa_sym.sym.NONE → Good ar' n r) := by
   unfold certcheck_word.wexpand at h
   split at h
@@ -259,7 +259,7 @@ theorem wexpand_sound_of (mono : ∀ ar ar' x r, Grows ar ar' → Good ar x r �
     have post := BeamcProofs.Opt.Escape.loop_success
       (fun (x : Arena × U64 × alloc.vec.Vec (U32 × U32) × alloc.vec.Vec U32 × Usize × Bool ×
           Usize) =>
-        certcheck_word.wexpand_loop0.body lits epoch x.1 x.2.1 x.2.2.1 x.2.2.2.1 x.2.2.2.2.1
+        certcheck_word.wexpand_loop0.body lits alive epoch x.1 x.2.1 x.2.2.1 x.2.2.2.1 x.2.2.2.2.1
           x.2.2.2.2.2.1 x.2.2.2.2.2.2)
       (OuterInv Good ar)
       (fun (y : Arena × U64 × alloc.vec.Vec (U32 × U32) × Bool) =>

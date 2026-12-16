@@ -37,32 +37,31 @@ def CondTrue (V : BeamcProofs.SsaSym.Env) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
       BeamcProofs.SsaSym.denote (BeamcProofs.SsaSym.Ext.absArena ar) V c = some (.bool b))) ∨
   (IsWordNode ar c ∧ ρ c = BeamcProofs.Sim.boolWord b)
 
-/-- **`AliveLive`** (Fable #1799 P1-2, lead ruling 16:08 option (b), R3 16:06): every leaf the checker
-counts as alive in epoch `ep` (`Alive ps ep u`; R3's `P.alive`, `L_ep`: the readable start values,
-then at each GC / collecting barrier the leaves kept by roots / kept / carried slots, plus the
-barrier's results) is live in the valuation's environment. `wexpand`'s `Val` / `Fresh` arms refuse a
-leaf outside `L_ep` (R3, after the 17:30 merge), so every leaf whose word a row reads is pinned by
-`PathVal.value`. `Alive` is a parameter until R3's `P.alive` is extracted; then it is
-`fun ps ep u => ∃ e ∈ ps.alive.val, e.1 = ep ∧ ∃ x ∈ e.2.val, x.val = u`. -/
-def AliveLive (Alive : certcheck_mach.path_check.P → Std.U32 → Nat → Prop)
-    (ps : certcheck_mach.path_check.P) (ep : Std.U32) (Ew : WEnv) : Prop :=
-  ∀ u, Alive ps ep u → Ew.live u
+/-- A leaf the checker counts as alive in epoch `ep`: an entry of R3's `P.alive` for `ep` (WORD-ALIVE,
+#1818: written once when the epoch opens, at the cut start, a GC or a barrier). -/
+def PAlive (ps : certcheck_mach.path_check.P) (ep : Std.U32) (u : Nat) : Prop :=
+  ∃ e ∈ ps.alive.val, e.1 = ep ∧ ∃ x ∈ e.2.val, x.val = u
+
+/-- **`AliveLive`** (Fable #1799 P1-2, lead ruling 16:08 option (b)): every leaf the checker counts as
+alive in `ep` is live in the valuation's environment. `wexpand`'s `Val` / `Fresh` arms refuse a leaf
+outside `alive_at ps ep` (WORD-ALIVE), so every leaf whose word a row reads is pinned by
+`PathVal.value`. -/
+def AliveLive (ps : certcheck_mach.path_check.P) (ep : Std.U32) (Ew : WEnv) : Prop :=
+  ∀ u, PAlive ps ep u → Ew.live u
 
 /-- **`JustifiesWord`** (rule 9, word layer). The premises are `derive_run`'s Γ: the epoch's
-literals (`ps.lit_at` entries `(step, lit, pol, ep)`), and the value entries `ps.decided` /
-`ps.facts` (Fable review 12-16 11:42, P1). `ρ` is a valuation of `ar'`, the arena after `justifies`
+literals (`ps.lit_at` entries `(step, lit, pol, ep)`), and the value entries `ps.decided` (Fable
+review 12-16 11:42, P1; source 4 / `ps.facts` removed on R3's base). `ρ` is a valuation of `ar'`, the arena after `justifies`
 interned its derivation nodes; the consumer carries its valuation across with its own extension. -/
-def JustifiesWord (f : BeamcCore.Opt.ssa.SsaFunction) (V : BeamcProofs.SsaSym.Env)
-    (Alive : certcheck_mach.path_check.P → Std.U32 → Nat → Prop) : Prop :=
+def JustifiesWord (f : BeamcCore.Opt.ssa.SsaFunction) (V : BeamcProofs.SsaSym.Env) : Prop :=
   ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps px d (node : Std.U32) (holds : Bool) w ar' w',
     certcheck_mach.path_check.justifies ar ps px d node holds w = ok (true, ar', w') →
     ar'.overflow = false → IsWordNode ar node.val →
     ∀ (Ew : WEnv) (ρ : Nat → BitVec 64) (ep : Std.U32),
       DecisionEpoch ps d ep →
-      PathVal (wArena ar') Ew ρ → Ew.epoch = ep.val → ValSem f V ar' Ew → AliveLive Alive ps ep Ew →
+      PathVal (wArena ar') Ew ρ → Ew.epoch = ep.val → ValSem f V ar' Ew → AliveLive ps ep Ew →
       (∀ e ∈ ps.lit_at.val, e.2.2.2 = ep → LitTrue ρ e.2.1.val e.2.2.1) →
       (∀ p ∈ ps.decided.val, CondTrue V ar' ρ p.1.val p.2) →
-      (∀ p ∈ ps.facts.val, CondTrue V ar' ρ p.1.val p.2) →
       ar.nodes.val <+: ar'.nodes.val ∧ ρ node.val = BeamcProofs.Sim.boolWord holds
 
 /-! ## Vacuous branches -/

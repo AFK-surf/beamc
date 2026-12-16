@@ -5,7 +5,7 @@ import BeamcProofs.RouteB.Derive.DerivePathVal
 
 `Const` and `FromTgtWord` are the lemmas of `JustifiesWord.lean`; `Derive` is `derive_sound` with
 `σ := CondTrue V ar' ρ` on the Γ that `derive_run` builds (the epoch's `lit_at` literals; `vals` =
-`ps.decided` then `ps.facts`). The value rows' soundness stays the named premise `ValRows`. -/
+`ps.decided`). The value rows' soundness stays the named premise `ValRows`. -/
 
 namespace BeamcProofs.RouteB.Cut.Word
 
@@ -56,13 +56,13 @@ theorem lit_ep_of_mem {ps : certcheck_mach.path_check.P} {step : Std.U32}
       simp at hb
     · ok_inj hb; subst hb; exact I
 
-/-- `derive_run`'s literal loop: it returns `ps.decided` / `ps.facts` unchanged, and every literal it
+/-- `derive_run`'s literal loop: it returns `ps.decided` / `ps.alive` unchanged, and every literal it
 collects is an entry of `ps.lit_at` of epoch `ep`. -/
 theorem run_loop0_ok {ps : certcheck_mach.path_check.P} {ep : Std.U32} {l : certcheck_word.Lits}
-    {i : Std.Usize} {env rd lits la bars nb np nd stp epc bifs mem hp hp0 br dec fac l2}
+    {i : Std.Usize} {env rd lits la bars nb np nd stp epc bifs mem hp hp0 br dec al l2}
     (h : certcheck_mach.path_check.derive_run_loop0 ps ep l i =
-      ok (env, rd, lits, la, bars, nb, np, nd, stp, epc, bifs, mem, hp, hp0, br, dec, fac, l2)) :
-    dec = ps.decided ∧ fac = ps.facts ∧
+      ok (env, rd, lits, la, bars, nb, np, nd, stp, epc, bifs, mem, hp, hp0, br, dec, al, l2)) :
+    dec = ps.decided ∧ al = ps.alive ∧
       ∀ p ∈ (l2 : certcheck_word.Lits).v.val, p ∈ l.v.val ∨
         ∃ e ∈ ps.lit_at.val, e.2.2.2 = ep ∧ p = (e.2.1, e.2.2.1) := by
   unfold certcheck_mach.path_check.derive_run_loop0 at h
@@ -71,8 +71,8 @@ theorem run_loop0_ok {ps : certcheck_mach.path_check.P} {ep : Std.U32} {l : cert
   have key := BeamcProofs.Opt.Escape.loop_success _
     (fun (q : certcheck_word.Lits × Std.Usize) => I q.1)
     (fun r => match r with
-      | (_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, dec', fac', l') =>
-        dec' = ps.decided ∧ fac' = ps.facts ∧ I l') ?_ ?_ _ _
+      | (_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, dec', al', l') =>
+        dec' = ps.decided ∧ al' = ps.alive ∧ I l') ?_ ?_ _ _
     (fun p hp => .inl hp) h
   · exact key
   · rintro ⟨l1, i1⟩ ⟨l3, i3⟩ J hb
@@ -144,36 +144,49 @@ theorem run_loop1_ok {v v1 out : alloc.vec.Vec (Std.U32 × Bool)} {j : Std.Usize
       simp at hb
     · ok_inj hb; subst hb; exact J
 
-theorem run_loop2_ok {v v1 out : alloc.vec.Vec (Std.U32 × Bool)} {j : Std.Usize}
-    (h : certcheck_mach.path_check.derive_run_loop2 v v1 j = ok out) :
-    ∀ p ∈ out.val, p ∈ v1.val ∨ p ∈ v.val := by
-  unfold certcheck_mach.path_check.derive_run_loop2 at h
+private theorem clone_u32' (v : alloc.vec.Vec Std.U32) :
+    alloc.vec.CloneVec.clone core.clone.CloneU32 v = ok v := by
+  obtain ⟨s, copied, same⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp
+    (Slice.clone_spec (s := v.slice) (clone := core.clone.CloneU32.clone) (fun x _ => rfl))
+  subst s
+  unfold alloc.vec.CloneVec.clone
+  change Std.bind (Slice.clone core.clone.CloneU32.clone v.slice) _ = _
+  rw [copied, Std.bind_ok]
+
+/-- `alive_at ps ep` (WORD-ALIVE) returns the leaves of an entry of `ps.alive` for `ep`. -/
+theorem alive_at_mem {ps : certcheck_mach.path_check.P} {ep : Std.U32} {v : alloc.vec.Vec Std.U32}
+    (h : certcheck_mach.path_check.alive_at ps ep = ok v) :
+    ∀ x ∈ v.val, PAlive ps ep x.val := by
+  unfold certcheck_mach.path_check.alive_at certcheck_mach.path_check.alive_at_loop at h
   refine BeamcProofs.Opt.Escape.loop_success _
-    (fun (q : alloc.vec.Vec (Std.U32 × Bool) × Std.Usize) => ∀ p ∈ q.1.val, p ∈ v1.val ∨ p ∈ v.val)
-    (fun (r : alloc.vec.Vec (Std.U32 × Bool)) => ∀ p ∈ r.val, p ∈ v1.val ∨ p ∈ v.val) ?_ ?_ _ _
-    (fun p hp => .inl hp) h
-  · rintro ⟨a, i1⟩ ⟨a2, i2⟩ J hb
-    unfold certcheck_mach.path_check.derive_run_loop2.body at hb
+    (fun (q : alloc.vec.Vec Std.U32 × Std.Usize) => ∀ x ∈ q.1.val, PAlive ps ep x.val)
+    (fun (r : alloc.vec.Vec Std.U32) => ∀ x ∈ r.val, PAlive ps ep x.val) ?_ ?_ _ _
+    (by intro x hx; simp at hx) h
+  · rintro ⟨o1, i1⟩ ⟨o2, i2⟩ J hb
+    unfold certcheck_mach.path_check.alive_at_loop.body at hb
     dsimp only at hb J ⊢
     hsplit hb
-    · peel_bind hb as p0 with hx
-      peel_bind hb as a3 with hpush
+    · peel_bind hb as ⟨e0, l0⟩ with hx
+      try simp only [uncurry_apply_pair] at hb
+      peel_bind hb as o3 with ho
       peel_bind hb as i3
       ok_inj hb; obtain ⟨rfl, rfl⟩ := hb
-      intro p hp
-      rw [vec_push_ok' hpush] at hp
-      rcases List.mem_append.mp hp with hp | hp
-      · exact J p hp
-      · rw [List.mem_singleton] at hp; subst hp
+      intro y hy
+      hsplit ho
+      · rename_i hep
+        rw [clone_u32'] at ho
+        ok_inj ho; subst ho
         obtain ⟨hlt, he⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hx
-        exact .inr (he ▸ List.getElem_mem hlt)
+        exact ⟨_, he ▸ List.getElem_mem hlt, hep, y, hy, rfl⟩
+      · ok_inj ho; subst ho; exact J y hy
     · simp at hb
-  · rintro ⟨a, i1⟩ r J hb
-    unfold certcheck_mach.path_check.derive_run_loop2.body at hb
+  · rintro ⟨o1, i1⟩ r J hb
+    unfold certcheck_mach.path_check.alive_at_loop.body at hb
     dsimp only at hb J ⊢
     hsplit hb
-    · peel_bind hb as p0
-      peel_bind hb as a3
+    · peel_bind hb as ⟨e0, l0⟩
+      try simp only [uncurry_apply_pair] at hb
+      peel_bind hb as o3
       peel_bind hb as i3
       simp at hb
     · ok_inj hb; subst hb; exact J
@@ -212,21 +225,19 @@ valuation `(Ew, ρ)` coherent over `T` (`PathVal`) in epoch `ep` with `ValSem f 
 hold because `PathVal` + `ValSem` tie `ρ` on every live value node of the epoch to the word of `V`'s
 value (wexpand), which is exactly what a row moving a fact between the layers needs, and the
 arena-prefix restriction keeps every row's node indices those of `T`. -/
-def ValRowsWord (f : BeamcCore.Opt.ssa.SsaFunction) (V : BeamcProofs.SsaSym.Env)
-    (Alive : certcheck_mach.path_check.P → Std.U32 → Nat → Prop) : Prop :=
+def ValRowsWord (f : BeamcCore.Opt.ssa.SsaFunction) (V : BeamcProofs.SsaSym.Env) : Prop :=
   ∀ (T : BeamcCore.Opt.ssa_sym.sym.Arena) (Ew : WEnv) (ρ : Nat → BitVec 64) (ep : Std.U32)
-    (ps : certcheck_mach.path_check.P) (g : certcheck_derive.Gamma),
-    PathVal (wArena T) Ew ρ → Ew.epoch = ep.val → ValSem f V T Ew → AliveLive Alive ps ep Ew →
-    g.epoch = ep →
+    (g : certcheck_derive.Gamma),
+    PathVal (wArena T) Ew ρ → Ew.epoch = ep.val → ValSem f V T Ew →
+    (∀ x ∈ g.alive.val, Ew.live x.val) → g.epoch = ep →
     (∀ p ∈ g.lits.v.val, ρ p.1.val = BeamcProofs.Sim.boolWord p.2) → g.lit_kinds.val = [] →
     ValRows ρ (CondTrue V T ρ) g T
 
 /-- **`justifiesWord`** (rule 9, word layer). Named premise: `ValRowsWord` (the value rows). -/
 theorem justifiesWord {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env}
-    {Alive : certcheck_mach.path_check.P → Std.U32 → Nat → Prop}
-    (VR : ValRowsWord f V Alive) :
-    JustifiesWord f V Alive := by
-  intro ar ps px d node holds w ar' w' h nov hw Ew ρ ep hep pv hEw vs hal hlit hdec hfac
+    (VR : ValRowsWord f V) :
+    JustifiesWord f V := by
+  intro ar ps px d node holds w ar' w' h nov hw Ew ρ ep hep pv hEw vs hal hlit hdec
   cases d with
   | Const => exact absurd hw (justifies_const_not_word h)
   | FromTgtWord step rule first count =>
@@ -270,11 +281,11 @@ theorem justifiesWord {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSy
         hsplit hr
         · simp at hr
         peel_bind hr as lnew with hnew
+        peel_bind hr as av with hav
         peel_bind hr as ⟨env, rd, lits, la, bars, nb, np, nd, stp, epc, bifs, mem, hp, hp0, br,
-          dec, fac, l2⟩ with h0
+          dec, al, l2⟩ with h0
         try simp only [uncurry_apply_pair] at hr
-        peel_bind hr as v9 with h1
-        peel_bind hr as v10 with h2
+        peel_bind hr as v10 with h1
         peel_bind hr as v11
         peel_bind hr as i10
         peel_bind hr as ⟨st', ar2, work2⟩ with hrep
@@ -295,14 +306,13 @@ theorem justifiesWord {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSy
             unfold LitTrue at this; exact this
         have hv : ∀ p ∈ v10.val, CondTrue V ar2 ρ p.1.val p.2 := by
           intro p hp
-          rcases run_loop2_ok h2 p hp with hp | hp
-          · rcases run_loop1_ok h1 p hp with hp | hp
-            · simp at hp
-            · exact hdec p hp
-          · exact hfac p hp
+          rcases run_loop1_ok h1 p hp with hp | hp
+          · simp at hp
+          · exact hdec p hp
+        have galive : ∀ x ∈ av.val, Ew.live x.val := fun x hx => hal _ (alive_at_mem hav x hx)
         have hT := sem_of_pathVal pv
-        have hs := derive_sound (VR ar2 Ew ρ ep ps _ pv hEw vs hal (by rfl) (by exact hl) (by rfl)) (by exact hl) (by exact hv) hT hrep hc
-        have hpre := derive_prefix (VR ar2 Ew ρ ep ps _ pv hEw vs hal (by rfl) (by exact hl) (by rfl)) (by exact hl) hrep
+        have hs := derive_sound (VR ar2 Ew ρ ep _ pv hEw vs (by exact galive) (by rfl) (by exact hl) (by rfl)) (by exact hl) (by exact hv) hT hrep hc
+        have hpre := derive_prefix (VR ar2 Ew ρ ep _ pv hEw vs (by exact galive) (by rfl) (by exact hl) (by rfl)) (by exact hl) hrep
         refine ⟨hpre, ?_⟩
         obtain ⟨n, wd, hn, ha⟩ := hw
         have hw' : IsWordNode ar2 node.val := ⟨n, wd, getElem?_of_prefix hpre hn, ha⟩
