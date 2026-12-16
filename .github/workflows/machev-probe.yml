@@ -144,7 +144,7 @@ jobs:
         if: steps.reuse.outputs.skip != 'true'
         env:
           MACHEV_RUNTIME_TARGET_DIR: ${{ github.workspace }}/target-runtime
-        run: bash tools/machev-probe/xrun.sh --no-build
+        run: bash tools/machev-probe/xrun.sh --no-build; bash tools/machev-probe/afcount.sh
       - name: Nested-binary collection check
         if: steps.reuse.outputs.skip != 'true'
         env:
