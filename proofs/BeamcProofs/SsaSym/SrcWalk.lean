@@ -2927,7 +2927,9 @@ def GotoOut (ar1 : ssa_sym.sym.Arena) (px : BeamcCore.CertCheck.certfmt.PathExt)
      (cond ≠ BeamcCore.CertCheck.ssa_sym.sym.NONE ∧ edges.val.length = 2 ∧ ∃ d ps1,
         BeamcCore.CertCheck.certcheck_mach.path_check.next_dec ps px = ok (some d, ps1) ∧
         BeamcCore.CertCheck.certcheck_mach.path_check.justifies ar1 ps1 px d cond (decide (arm = 0#u32)) w = ok (true, ar', w') ∧
-        ar'.overflow = false ∧ ∃ dv, ps' = { ps1 with decided := dv }))
+        ar'.overflow = false ∧ ∃ dv,
+          alloc.vec.Vec.push ps1.decided (cond, decide (arm = 0#u32)) = ok dv ∧
+          ps' = { ps1 with decided := dv }))
 
 theorem srcGoto_edge {ar1 ar' : ssa_sym.sym.Arena} {px : BeamcCore.CertCheck.certfmt.PathExt}
     {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {cond : U32} {edges : alloc.vec.Vec (ssa.BlockId × alloc.vec.Vec U32)}
@@ -2976,7 +2978,7 @@ theorem srcGoto_edge {ar1 ar' : ssa_sym.sym.Arena} {px : BeamcCore.CertCheck.cer
     have e := Result.ok_injective h
     simp only [Prod.mk.injEq, BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Edge.injEq] at e
     obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl⟩ := e
-    refine ⟨(tb', a), ?_, rfl, rfl, .inr ⟨by simpa using hcn, ?_, d, ps1, hnd, hj, hov, dv, rfl⟩⟩
+    refine ⟨(tb', a), ?_, rfl, rfl, .inr ⟨by simpa using hcn, ?_, d, ps1, hnd, hj, hov, dv, hdv, rfl⟩⟩
     · have := cast_usize_val hi3
       rw [ex]
       simp only [this]
@@ -3505,7 +3507,7 @@ theorem src_edge_sound (runtime : Runtime World) (code : Program) (names : ExtCt
         ((denoteFails (absArena ar') E cond.val).isSome ∨ (denote (absArena ar') E cond.val).isSome) →
         denoteFails (absArena ar') E cond.val = some (decide (arm = 0#u32)) ∨
         denote (absArena ar') E cond.val = some (.bool (decide (arm = 0#u32)))) := by
-    rcases hcase with ⟨hc, rfl, rfl, -⟩ | ⟨hc, -, d, ps1, hnd, hjs, nov', _, rfl⟩
+    rcases hcase with ⟨hc, rfl, rfl, -⟩ | ⟨hc, -, d, ps1, hnd, hjs, nov', _, -, rfl⟩
     · exact ⟨List.prefix_refl _, id, rfl, rfl, fun h _ => absurd hc h⟩
     · obtain ⟨p, wk, -, dn⟩ := just _ _ _ _ _ _ _ _ _ hjs nov' (by omega)
       obtain ⟨n, rfl⟩ := next_dec_shape hnd

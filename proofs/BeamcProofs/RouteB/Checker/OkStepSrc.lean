@@ -313,7 +313,7 @@ theorem ok_src_goto {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
   obtain ⟨p01, ns01, w01⟩ := g01 nov1 bound1
   have ok1 : Ok f V ar1 ps := Ok.grow (SrcGrowW.of_abs p01 ns01) (w01 wf).1
     (by simp [absArena] at bound1; omega) ok (w01 wf).2 envT
-  rcases hcase with ⟨-, rfl, rfl, -⟩ | ⟨-, -, d, ps1, hnd, hjs, nov', _, rfl⟩
+  rcases hcase with ⟨-, rfl, rfl, -⟩ | ⟨-, -, d, ps1, hnd, hjs, nov', _, -, rfl⟩
   · exact ⟨ok1, (w01 wf).1⟩
   · obtain ⟨n, rfl⟩ := next_dec_shape hnd
     have o1 : Ok f V ar1 { ps with next_dec := n } := Ok.lits rfl rfl ok1
