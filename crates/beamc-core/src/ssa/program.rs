@@ -1112,7 +1112,7 @@ fn assemble_program(
 /// `func_info` 2, `int_code_end` 3, the local calls `call` 4, `call_last` 5 and `call_only` 6,
 /// `test_heap` 16, `return` 19, `move` 64, `call_ext_only` 78, `line` 153 (`LiftAdmit.admittedSpecs`).
 /// Widening it means adding an opcode here only after its entry of the admission table is proved.
-pub const CERTIFIED_OPCODES: [u16; 17] = [1, 2, 3, 4, 5, 6, 12, 13, 16, 18, 19, 64, 78, 136, 153, 169, 172];
+pub const CERTIFIED_OPCODES: [u16; 15] = [1, 2, 3, 4, 5, 6, 12, 13, 16, 18, 19, 64, 78, 153, 172];
 
 fn opcode_allowed(op: u16) -> bool {
     let mut found = false;
@@ -1174,8 +1174,9 @@ fn narrow_args(args: &[BeamArg]) -> bool {
 
 /// One instruction of the narrow fragment: an allowed opcode, narrow operands, and the operand shape
 /// of its admission-table entry (`LiftAdmit.admittedSpecs`): a `move` from a narrow source into a
-/// plain X or Y register (`MOVE-DST-PLAIN`), the frame instructions with unsigned counts, `swap`
-/// between plain registers and `init_yregs` of plain Y registers. The Y area is bounded by
+/// plain X or Y register (`MOVE-DST-PLAIN`), the frame instructions with unsigned counts and
+/// `init_yregs` of plain Y registers (`trim` and `swap` lower to non-reference source kinds and
+/// stay outside). The Y area is bounded by
 /// `NarrowStackY` (`ny <= 1024`).
 fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
     if !opcode_allowed(ins.opcode) {
@@ -1209,8 +1210,8 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
             && arity_below(&ins.args[0])
             && matches!(ins.args[1], BeamArg::Label(_))
             && matches!(ins.args[2], BeamArg::Unsigned(_))
-    } else if ins.opcode == 12 || ins.opcode == 136 {
-        // `allocate StackNeed Live` / `trim N Remaining` (`LiftAdmit.twoUnsignedShape`).
+    } else if ins.opcode == 12 {
+        // `allocate StackNeed Live` (`LiftAdmit.twoUnsignedShape`).
         ins.args.len() == 2
             && matches!(ins.args[0], BeamArg::Unsigned(_))
             && matches!(ins.args[1], BeamArg::Unsigned(_))
@@ -1223,9 +1224,6 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
     } else if ins.opcode == 18 {
         // `deallocate N`.
         ins.args.len() == 1 && matches!(ins.args[0], BeamArg::Unsigned(_))
-    } else if ins.opcode == 169 {
-        // `swap R1 R2` between plain registers.
-        ins.args.len() == 2 && plain_reg(&ins.args[0]) && plain_reg(&ins.args[1])
     } else {
         true
     }
@@ -2707,8 +2705,8 @@ mod frames_tests {
     use super::*;
     use crate::beam::BeamInstr;
 
-    /// The frames switch: `allocate` / `allocate_heap` / `deallocate` / `trim` with unsigned
-    /// counts, `move` and `swap` over plain X and Y registers, `init_yregs` of Y registers.
+    /// The frames switch: `allocate` / `allocate_heap` / `deallocate` with unsigned counts, `move`
+    /// over plain X and Y registers, `init_yregs` of Y registers; `trim` / `swap` stay outside.
     #[test]
     fn frames_in_the_narrow_fragment() {
         let ins = |op: u16, args: Vec<BeamArg>| BeamInstr { opcode: op, args };
@@ -2717,11 +2715,10 @@ mod frames_tests {
         assert!(narrow_instr(&ins(13, alloc::vec![Unsigned(2), Unsigned(3), Unsigned(1)])));
         assert!(!narrow_instr(&ins(13, alloc::vec![Unsigned(2), BeamArg::AllocList(alloc::vec![]), Unsigned(1)])));
         assert!(narrow_instr(&ins(18, alloc::vec![Unsigned(2)])));
-        assert!(narrow_instr(&ins(136, alloc::vec![Unsigned(1), Unsigned(1)])));
+        assert!(!narrow_instr(&ins(136, alloc::vec![Unsigned(1), Unsigned(1)])));
         assert!(narrow_instr(&ins(64, alloc::vec![YReg(0), XReg(1)])));
         assert!(narrow_instr(&ins(64, alloc::vec![XReg(0), YReg(1)])));
-        assert!(narrow_instr(&ins(169, alloc::vec![XReg(0), YReg(1)])));
-        assert!(!narrow_instr(&ins(169, alloc::vec![XReg(0), Unsigned(1)])));
+        assert!(!narrow_instr(&ins(169, alloc::vec![XReg(0), YReg(1)])));
         assert!(narrow_instr(&ins(172, alloc::vec![List(alloc::vec![YReg(0), YReg(2)])])));
         assert!(!narrow_instr(&ins(172, alloc::vec![List(alloc::vec![XReg(0)])])));
         assert!(!narrow_instr(&ins(172, alloc::vec![YReg(0)])));
