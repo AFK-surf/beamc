@@ -290,6 +290,38 @@ pub const RG_NONE: u8 = 0;
 pub const RG_STACK: u8 = 1;
 pub const RG_CTX: u8 = 2;
 pub const RG_HEAP: u8 = 3;
+/// The runtime static region table (SEP clause 5, `RULES.md`), one row today, `nif_modules`:
+/// * its anchor word `Process.nif_modules` at `Ctx + NIF_MODULES_PTR`: process-private and
+///   constant, outside the stack reservation and every heap block (TCB row
+///   R-RT-NIF-MODULES-CONST), so it is read as ordinary memory (`Load`) and is its own region;
+///   compiled code never writes it (`writes_static`).
+pub const RG_CTX_EXT: u8 = 4;
+
+/// * the loaded-module bitmap that word points at: every access whose base is a **bitmap base**
+///   (`Load(Ctx + NIF_MODULES_PTR, e)`, any epoch `e`: the anchor's address does not move,
+///   NODE-ID 2), whatever its offset, width or alignment. Its contents may change concurrently
+///   (another process's `load_nif` sets a bit at any moment, with no barrier on this path), so it
+///   is **not memory-modelled**: every read is a new fresh word (`mem_read`, SEP-STATIC-FRESH)
+///   and every write is refused (`writes_static`). The checker needs no bounds for it and uses
+///   no apartness of it.
+fn is_nif_bitmap_base(ar: &Arena, b: u32) -> bool {
+    match ar.get(b) {
+        Node::Load(p, _) => nif_modules_ptr(ar, p),
+        _ => false,
+    }
+}
+
+/// Is `addr`'s base a bitmap base (`is_nif_bitmap_base`)?
+fn in_nif_bitmap(ar: &Arena, addr: u32) -> bool {
+    let (b, _) = base_off(ar, addr);
+    is_nif_bitmap_base(ar, b)
+}
+
+/// Is `p` the address of `Process.nif_modules`, `Ctx + NIF_MODULES_PTR`?
+fn nif_modules_ptr(ar: &Arena, p: u32) -> bool {
+    let (b, k) = base_off(ar, p);
+    k == crate::abi_names::nif::NIF_MODULES_PTR as i64 && matches!(ar.get(b), Node::Ctx)
+}
 
 /// The process-context words `MachEv.Separated` keeps apart from the other regions (`CtxReal`:
 /// every named field and the in-ctx x registers `0..CTX_X_REG_COUNT`), by offset.
@@ -343,10 +375,13 @@ pub fn region_of(ar: &Arena, st: &MState, addr: u32, width: u8) -> u8 {
         Node::Ctx => {
             if width == 8 && ctx_real_offset(k) {
                 RG_CTX
+            } else if width == 8 && k == crate::abi_names::nif::NIF_MODULES_PTR as i64 {
+                RG_CTX_EXT
             } else {
                 RG_NONE
             }
         }
+
         _ if b == st.heap0 && st.room > 0 => {
             // The fresh young-heap region of this epoch (`[heap0, heap0 + room)`): above the
             // heap top when the epoch began and below the heap limit, inside the young
@@ -455,8 +490,14 @@ pub fn disjoint_in(ar: &Arena, st: &MState, a: u32, wa: u8, b: u32, wb: u8) -> b
 }
 
 /// The value of `width` bytes at `addr` (both already resolved) in `st`: the latest equal write,
-/// else the epoch's entry memory; `NONE` when a write in between may alias it.
+/// else the epoch's entry memory; `NONE` when a write in between may alias it. A word of a
+/// bitmap base (`is_nif_bitmap_base`, concurrently mutable) is a new fresh word on every read.
 pub fn mem_read(ar: &mut Arena, st: &MState, addr: u32, width: u8) -> u32 {
+    // A region whose contents may change concurrently is not memory-modelled: a new fresh word
+    // per read (SEP-STATIC-FRESH).
+    if in_nif_bitmap(ar, addr) {
+        return ar.fresh();
+    }
     let mut i = st.mem.len();
     let mut out = NONE;
     let mut done = false;
@@ -821,8 +862,24 @@ fn narrow_mem(w: &Write) -> bool {
     }
 }
 
+/// Is `w`, a write at the resolved address `a`, into a runtime static region? (A helper outside
+/// the loop of `apply_writes`, for Aeneas.)
+fn writes_static(ar: &Arena, st: &MState, a: u32, w: &Write) -> bool {
+    match &w.loc {
+        Loc::Mem { width, .. } => {
+            if in_nif_bitmap(ar, a) {
+                true
+            } else {
+                region_of(ar, st, a, *width) == RG_CTX_EXT
+            }
+        }
+        _ => false,
+    }
+}
+
 /// Apply a step's writes: every value is resolved in the state before the step, then all are
 /// written (`NONE`: clobber to a fresh node). `false` when a value cannot be resolved.
+#[allow(clippy::if_same_then_else)] // Separate arms: the shape Aeneas translates (no `||` of calls).
 pub fn apply_writes(ar: &mut Arena, st: &mut MState, ws: &[Write]) -> bool {
     let mut vals: Vec<u32> = Vec::new();
     let mut addrs: Vec<u32> = Vec::new();
@@ -832,6 +889,9 @@ pub fn apply_writes(ar: &mut Arena, st: &mut MState, ws: &[Write]) -> bool {
         let v = write_val(ar, st, &ws[i]);
         let a = write_addr(ar, st, &ws[i]);
         if v == NONE || a == NONE || narrow_mem(&ws[i]) {
+            ok = false;
+        } else if writes_static(ar, st, a, &ws[i]) {
+            // Compiled code never writes a runtime static region (SEP clause 5).
             ok = false;
         }
         vals.push(v);
@@ -2236,6 +2296,45 @@ mod tests {
         let mut cur2 = Cursor { step: 0, choice: 0 };
         let _ = next_event(&mut ar, &bad, &mut st2, &[], &mut cur2);
         assert!(!finish_barrier(&mut ar, &bad, &mut st2, 0, &[res], &[res], &mut cur2));
+    }
+
+    /// SEP clause 5, `nif_modules`: the anchor word `Ctx + NIF_MODULES_PTR` is its own region,
+    /// apart from a stack slot; an access with a bitmap base has no region, its reads are fresh
+    /// whatever the offset or width, and compiled code may write neither.
+    #[test]
+    fn nif_bitmap_regions_are_apart_and_read_only() {
+        let mut ar = Arena::new();
+        let ctx = ar.intern(Node::Ctx);
+        let kp = ar.imm(crate::abi_names::nif::NIF_MODULES_PTR as u64);
+        let pa = ar.add(ctx, kp, false);
+        let ptr = ar.intern(Node::Load(pa, 3));
+        let k8 = ar.imm(8);
+        let word = ar.add(ptr, k8, false);
+        let sp = ar.intern(Node::SpEntry);
+        let km = ar.imm((-88i64) as u64);
+        let slot = ar.add(sp, km, false);
+        let mut st = MState::new();
+        st.stack_lo = 256;
+        st.stack_hi = 256;
+        assert_eq!(region_of(&ar, &st, pa, 8), RG_CTX_EXT);
+        assert_eq!(region_of(&ar, &st, word, 8), RG_NONE);
+        assert!(disjoint_in(&ar, &st, pa, 8, slot, 8));
+        let far = ar.imm(1 << 40);
+        let beyond = ar.add(ptr, far, false);
+        let v = ar.val(1);
+        assert!(!apply_writes(&mut ar, &mut st, &[Write { loc: Loc::Mem { addr: pa, width: 8 }, val: v }]));
+        assert!(!apply_writes(&mut ar, &mut st, &[Write { loc: Loc::Mem { addr: word, width: 8 }, val: v }]));
+        // SEP-STATIC-FRESH: two reads of one bitmap word are two different fresh words; the
+        // anchor word is ordinary (process-private, constant) memory.
+        let r1 = mem_read(&mut ar, &st, word, 8);
+        let r2 = mem_read(&mut ar, &st, word, 8);
+        assert_ne!(r1, r2);
+        assert!(matches!(ar.get(r1), Node::Fresh(_)));
+        // Any offset or width with a bitmap base: still fresh, still not writable.
+        let r3 = mem_read(&mut ar, &st, beyond, 4);
+        assert!(matches!(ar.get(r3), Node::Fresh(_)));
+        assert!(!apply_writes(&mut ar, &mut st, &[Write { loc: Loc::Mem { addr: beyond, width: 8 }, val: v }]));
+        assert_eq!(mem_read(&mut ar, &st, pa, 8), mem_read(&mut ar, &st, pa, 8));
     }
 
     /// A kept location's node must not depend on the heap the GC moves: an interior pointer
