@@ -21,7 +21,7 @@ argument count (`LiftF0Compact.F0TermOk`'s `direct`, instantiated with `Imported
   `DirectTailOk`'s right disjunct.
 
 Nothing reads a linkage: the statement holds of every lift the narrow check accepts
-(`directTailsLinked_of_lift`), so `REFERENCE-F0` at a certified run (`General.reference_of_run_with`)
+(`directTailsLinked_of_lift`), so `REFERENCE-F0` at a certified run (`General.refFunctions_of_run`)
 uses it under any external table.
 -/
 import BeamcProofs.Top.LiftHopF0Reference

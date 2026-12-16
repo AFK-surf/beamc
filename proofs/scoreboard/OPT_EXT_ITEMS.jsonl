@@ -21,6 +21,7 @@
 ["SpecLoop", "CR", "Opt/Extracted/SpecLoopRefinement.lean:139-140"]
 ["Escape / LocalFixpoint", "CR", "Opt/FullPassSound/ExtractedEscapeFullTrace.lean:37"]
 ["CanonCmps (closed)", "CR", "Opt/Extracted/CanonCmpsRefinement.lean:54"]
+["ProductionOptStageR.stageResumable", "CR", "Opt/FullPassSound/All12/ProductionStage.lean:241-242 (before / after : CoreToFullSsa.program): since REFERENCE-F0-RAISE (#1800) a certified lift output may keep the func_info block (Raise EXC_ERROR, in programExt only), which this stage cannot take; not reached today (the certified build skips the optimizer, crates/beamc-core/src/lib.rs:111, OptimizeStep identity); owner: W1 + W2 (production optimizer on the certified route), due when they land (lead's ruling 12-16)"]
 # Rows below share one root: preemption_of_core_lowering (Opt/FullPassSound/All12/AutoBoundary.lean:13)
 # -> Gvn.reference_preemption (Opt/FullPassSound/Gvn/ReferencePreemption.lean:484), proved for reference
 # code only. A preemption certificate for programs with ext rows removes all 7 rows together.

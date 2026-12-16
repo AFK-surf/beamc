@@ -1,4 +1,5 @@
 import BeamcProofs.Top.LiftHopF0Assembly
+import BeamcProofs.Sim.BeamToSsa.LiftF0ExtLink
 import BeamcProofs.Top.LiftHopF0EntryAgree
 import BeamcProofs.Top.LiftHopF0EntryLift
 import BeamcProofs.Top.LiftHopF0ExportEntry
@@ -169,15 +170,15 @@ theorem liftHop_f0_closed
     (entryLiftF0_of f0_plain labelDefsF0 entryFitsF0 entryTypesF0) uniqueIds
   have coverage : CoverageF0 := coverageF0_of placementDecodesF0 pendingDecodesF0 families entries
     (LiftF0Sites.stopsF0_of_placed placedInputs f0PlacedOrLabel) neverBlocksF0
-  obtain ⟨std, accepted⟩ := referenceF0 core real f0Functions
-    (directTailsLinked_of_real real narrow) (directCallsLinked_of_real real narrow)
-    (makeFunsLinked_of_lift real.lifts real.prepares real.decoded narrow) constTyped
-    (NarrowLiterals.literalsLinked_of_narrow narrow)
-  have linked := LiftSsaExt.program_reference accepted
-  have full := Opt.Extracted.CoreToFullSsa.programExt_of_program_with accepted
-  exact liftHop_f0 coverage runtime real allowed noApply tailBif codeFits atoms linked
-    (LiftVertical.reference_representable std) full
+  obtain ⟨input, lifted, full, linked, covered, projected⟩ :=
+    LiftF0ExtLink.f0_ext_link (external := linkExternal real.link) (funIndex := real.funTable)
+      (referenceF0 core real f0Functions (directTailsLinked_of_real real narrow)
+        (directCallsLinked_of_real real narrow)
+        (makeFunsLinked_of_lift real.lifts real.prepares real.decoded narrow) constTyped
+        (NarrowLiterals.literalsLinked_of_narrow narrow))
+  subst projected
+  exact liftHop_f0 coverage runtime real allowed noApply tailBif codeFits atoms linked covered full
     (fun call process start boot terms => entryF0_of BootExportNarrow.labelsUniqueF0 uniqueIds core real allowed
-      tailBif noErlang std full call process start boot terms)
+      tailBif noErlang _ full call process start boot terms)
 
 end BeamcProofs.Top.LiftHopGeneric

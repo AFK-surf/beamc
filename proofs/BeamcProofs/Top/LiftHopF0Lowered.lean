@@ -1,5 +1,5 @@
 /-
-**What the eleven admitted opcodes lower to (C3, narrow closure; `test_heap` P2).** Under the allowlist
+**What the twelve admitted opcodes lower to (C3, narrow closure; `test_heap` P2).** Under the allowlist
 every module projects through the reference front end (`f0_extended_none`: the extended decoders
 never decode an admitted opcode), and each opcode lowers to exactly one admitted source kind
 (`lowers_all`, `LiftAdmit.Admitted.lowers`). One helper per opcode.
@@ -24,7 +24,7 @@ theorem f0_extended_none {ctx : Frontend.Context} {ins : beamc_core.beam.BeamIns
       LiftGuard.decodeSelect ctx ins = none ∧ LiftGuard.decodeRaise ctx ins = none ∧
       LiftGuard.decodeTrim ins = none := by
   simp only [LiftAdmit.opcodes_eq, List.mem_cons, List.not_mem_nil, or_false] at member
-  rcases member with h | h | h | h | h | h | h | h | h | h | h | h | h | h <;>
+  rcases member with h | h | h | h | h | h | h | h | h | h | h | h | h | h | h <;>
     refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;>
     simp [LiftGuard.decodeTypeGuard, decodeTypeGuardKind, LiftGuard.decodeData, LiftGuard.decodeSelect,
       LiftGuard.decodeRaise, LiftGuard.decodeTrim, h]
@@ -185,6 +185,18 @@ theorem lowered_call_fun2_exact {ctx : Frontend.Context} {pc : Nat} {ins : beamc
     simp [hf, arguments, byte] at ref
     exact ⟨fn, rfl, ref.symm⟩
 
+/-- What `jump Label` lowers to: a jump to the label's resolved PC. -/
+theorem lowered_jump {ctx : Frontend.Context} {pc : Nat} {ins : beamc_core.beam.BeamInstr}
+    {is : List FullBeam.Instr} (op : ins.opcode.val = 61)
+    (ref : Frontend.lowerInstruction ctx pc ins = some is) :
+    ∃ target dest, ins.args.val = [target] ∧ ctx.jumpTarget target = some dest ∧ is = [.jump dest] := by
+  simp only [Frontend.lowerInstruction, op] at ref
+  generalize ins.args.val = args at ref ⊢
+  simp only [lowerSingle] at ref
+  split at ref
+  · rename_i target
+    cases hj : ctx.jumpTarget target <;> simp_all
+  · simp at ref
 /-- What a local tail call (`call_last` 5 / `call_only` 6) lowers to: `callLocal` of the entry PC of
 the function its label enters (the label is resolved to an instruction index after a `func_info`
 of the call's arity, `Frontend.callLocal`), with the X registers as arguments. -/
@@ -300,7 +312,7 @@ local macro "lowers_start " mem:term : tactic => `(tactic| (
     LiftAdmit.specCallLast, LiftAdmit.specCallOnly, LiftAdmit.specReturn, LiftAdmit.specMove,
     LiftAdmit.specCallExtOnly, LiftAdmit.specLine, LiftAdmit.specTestHeap,
       LiftAdmit.specCallFun, LiftAdmit.specMakeFun,
-      LiftAdmit.specCallFun2] at op
+      LiftAdmit.specCallFun2, LiftAdmit.specJump] at op
   obtain ⟨is, ref, rfl⟩ := f0_lowered_reference
     (List.mem_map.mpr ⟨_, $mem, op.symm⟩) lowered))
 
@@ -370,11 +382,15 @@ theorem lowers_callFun2 : LowersOk LiftAdmit.specCallFun2 := by
   obtain ⟨_, _, rfl⟩ := lowered_call_fun (.inr op) ref
   exact ⟨_, rfl, .callFun _ _⟩
 
+theorem lowers_jump : LowersOk LiftAdmit.specJump := by
+  lowers_start LiftAdmit.mem_jump
+  obtain ⟨_, _, _, _, rfl⟩ := lowered_jump op ref
+  exact ⟨_, rfl, .jump _⟩
 /-- **The `lowers` field of every entry.** -/
 theorem lowers_all : ∀ spec ∈ LiftAdmit.admittedSpecs, LowersOk spec :=
   LiftAdmit.forall_spec lowers_label lowers_funcInfo lowers_intCodeEnd lowers_call lowers_callLast
     lowers_callOnly lowers_return lowers_move lowers_callExtOnly lowers_line lowers_testHeap
-    lowers_callFun lowers_makeFun lowers_callFun2
+    lowers_callFun lowers_makeFun lowers_callFun2 lowers_jump
 
 /-- An admitted instruction lowers to exactly one admitted source instruction. -/
 theorem _root_.BeamcProofs.Sim.BeamToSsa.LiftAdmit.Admitted.lowers {ins : beamc_core.beam.BeamInstr} (h : LiftAdmit.Admitted ins)

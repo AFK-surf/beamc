@@ -219,7 +219,7 @@ SsaTerm::Raise	rust	lift	unchecked	no lift fragment check in the certified build
 SsaTerm::Raise	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs: terminators are never wide
 SsaTerm::Raise	rust	selection	partial	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_term arm Raise (conditions in the arm: f.val_types[reason.0 as usize] == ValType::Term)
 SsaTerm::Raise	lean	ssasym	none	mirror gives .unsupported (InstrSound = True)
-SsaTerm::Raise	lean	lower	none	not in CoreToFullSsa.instr/term (extended row only, lowering not stated)
+SsaTerm::Raise	lean	lower	open	CoreToFullSsaExt.termExt lowers it (programExt only); lowHop_all missing is stated over programExt (P-LOWSEM, one whole-program statement, no per-construct lemma)
 SsaTerm::Raise	lean	selection	none	only Raise with a known exception class (`exceptionClass tag = some cls`): Sim/F0/HopRows.lean:RowCert; general hop machSim_run (feat/p1-machsim-narrow) modulo named premises
 SsaTerm::Unreachable	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
 SsaTerm::Unreachable	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs: terminators are never wide
