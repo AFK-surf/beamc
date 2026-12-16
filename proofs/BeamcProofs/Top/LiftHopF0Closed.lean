@@ -1,3 +1,4 @@
+import BeamcProofs.Top.NarrowRegisters
 import BeamcProofs.Top.LiftHopF0FrameLayout
 import BeamcProofs.Top.LiftHopF0Assembly
 import BeamcProofs.Top.LiftHopF0EntryAgree
@@ -107,11 +108,34 @@ theorem constInputs :
   bound := fun _ _ _ _ _ _ _ _ _ site => site.lifted.emitsIn_bindings site.emission
   atoms := LiftAtomSite.constAtoms
 
-/-- **`ENTRY-ARITY-F0`** (frames switch): a linked lift's arity is inside the X cap. WIP (F-A, U1):
-from the `func_info`'s third operand under the narrow build's register window
-(`NarrowRegisters.arity_le_of_registers`, `registers_of_narrow`). -/
+/-- **`ENTRY-ARITY-F0`** (frames switch): a linked lift's arity is its `func_info`'s third operand,
+which the narrow check bounds by 255 (`LiftAdmit.funcInfoShape`). -/
 theorem entryArityF0 : EntryArityF0 := by
-  sorry
+  intro World runtime core _ real lifted folded setting f0 f linked
+  obtain ⟨plan, info, prepared, infoMem, atM, -, readyFi⟩ := linked.origin _ setting.prog
+  obtain ⟨mi, m', rows, fn, hf, atM', moduleIs, scanned, startIs, infoIs, -, -, localName, operands⟩ :=
+    BeamcProofs.Sim.BeamToSsa.LiftFuncRows.prepared_rows prepared info infoMem
+  have miSmall : mi < real.beam.modules.val.length := (List.getElem?_eq_some_iff.mp atM').1
+  have sameIndex : info.module.val = mi := by rw [moduleIs]; exact Nat.mod_eq_of_lt (by omega)
+  rw [sameIndex, atM'] at atM
+  cases Option.some.inj atM
+  obtain ⟨ins, w, atIns, -, arg2, arityEq⟩ := PrepareExports.func_info_operands_ok operands
+  have marker := BeamcProofs.Sim.BeamToSsa.LiftScan.scanned_function_marker scanned (List.getElem_mem hf)
+  rw [← infoIs] at marker
+  have opcode : ins.opcode = beamc_core.beam.opcodes.OP_FUNC_INFO := by
+    unfold BeamcProofs.Sim.BeamToSsa.LiftScan.opcodeAt at marker
+    rw [atIns] at marker
+    exact Option.some.inj marker
+  have admitted := f0 _ (List.mem_of_getElem? atM') ins (List.mem_of_getElem? atIns)
+  have op2 : ins.opcode.val = LiftAdmit.specFuncInfo.opcode := by
+    rw [opcode]; simp [beamc_core.beam.opcodes.OP_FUNC_INFO, LiftAdmit.specFuncInfo]
+  obtain ⟨a, b, n, hargs, le⟩ : LiftAdmit.funcInfoShape ins := admitted.shape_of LiftAdmit.mem_funcInfo op2
+  rw [hargs] at arg2
+  have wn : w = n := by simpa using arg2.symm
+  subst wn
+  rw [readyFi, arityEq, UScalar.cast_val_eq]
+  simp only [UScalarTy.U32_numBits_eq]
+  omega
 
 /-- `compute_layout` caps the Y area at `MAX_REG + 2 = 1026`. -/
 theorem compute_layout_ny_le {self : BeamcCore.Lift.ssa.lift.FnLift} {input : BeamcCore.Lift.ssa.lift.LiftInput}
