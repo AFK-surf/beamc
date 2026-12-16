@@ -264,6 +264,11 @@ theorem lit_says_sticky {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena} {lit : Std.U3
     (h : certcheck_mach.path_check.lit_says ar lit pol c a b holds = ok (r, ar1))
     (ho : ar.overflow = true) : ar1.overflow = true := by
   unfold certcheck_mach.path_check.lit_says at h
+  -- a `NONE` operand: refused, the arena unchanged (`2f09121e`)
+  split at h
+  · ok_inj h; obtain ⟨-, rfl⟩ := h; exact ho
+  split at h
+  · ok_inj h; obtain ⟨-, rfl⟩ := h; exact ho
   peel_bind h as ⟨x, arx⟩ with hx
   peel_bind h as nc with hnc
   have ox := (BeamcProofs.CertCheck.ArenaOk.intern_ok hx).2.2 ho
@@ -294,6 +299,11 @@ theorem lit_says_spec {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena} {lit : Std.U32}
       ar1.nodes.val[lit.val]? = some (.SetCC c' a b) ∧
       ((c' = c ∧ pol = holds) ∨ ((c.val, c'.val) ∈ negPairs ∧ pol ≠ holds)) := by
   unfold certcheck_mach.path_check.lit_says at h
+  -- a `NONE` operand: refused (`2f09121e`), so not this accepted call
+  split at h
+  · ok_inj h
+  split at h
+  · ok_inj h
   peel_bind h as ⟨x, arx⟩ with hx
   peel_bind h as nc with hnc
   obtain ⟨px, gx, ox⟩ := BeamcProofs.CertCheck.ArenaOk.intern_ok hx
