@@ -113,6 +113,13 @@ structure PathVal (ar : WArena) (E : WEnv) (ρ : Nat → BitVec 64) : Prop where
     k.val - 279773184 < 256 → ar[u ei]? = some (.Imm c) → E.memAt c.val = some m →
     ρ i = m.readSized (ρ (u a)) (k.val - 279773184)
 
+/-- `certcheck_mach::OPQ_TERM_CMP_SEG`: a segment's term comparison `Opaque(OPQ_TERM_CMP_SEG + exact,
+a, b)` (`exact ∈ {0, 1}`), the result of `CallRt BifCmp` (E2 T13). -/
+def opqTermCmpSeg : Nat := 2080374784
+
+/-- The two segment term-comparison codes. -/
+def isTermCmpSeg (k : Nat) : Bool := k == opqTermCmpSeg || k == opqTermCmpSeg + 1
+
 /-- One node of `evalW`, its children's words given by `g`. -/
 def evalNode (ar : WArena) (E : WEnv) (ρ : Nat → BitVec 64) (R : Reads) (g : Nat → BitVec 64)
     (i : Nat) : Option WNode → BitVec 64
@@ -143,6 +150,8 @@ def evalNode (ar : WArena) (E : WEnv) (ρ : Nat → BitVec 64) (R : Reads) (g : 
         | none => ρ i
     | none => ρ i
   | some (.Opaque k a b) =>
+    if isTermCmpSeg (u k) then
+      E.termCmpWord (BitVec.ofNat 64 (u k - opqTermCmpSeg)) R.mem (g (u a)) (g (u b)) else
     match E.opaqueOp (u k) (g (u a)) (g (u b)) with
     | some w => w
     | none => ρ i
