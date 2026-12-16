@@ -1618,7 +1618,24 @@ fn row_prim(ar: &mut Arena, g: &Gamma, st: &mut St, s: Step, work: &mut u64) {
 mod tests {
     use super::*;
     use crate::mach::{AluOp, Cond, ShiftOp};
+    use alloc::format;
     use crate::ssa_sym::sym::{cond_code, shift_code};
+
+    /// `and_node` of two constants is the constant of their bitwise and (not `^` or `|`, which
+    /// differ when the low bits differ), and of a constant with itself is that constant.
+    #[test]
+    fn and_node_of_constants_is_their_and() {
+        let mut ar = Arena::new();
+        let a = ar.imm(0b1010);
+        let b = ar.imm(0b0110);
+        let r = and_node(&mut ar, a, b);
+        assert_eq!(imm_in(&ar, r), Some(0b0010));
+        assert_eq!(r, ar.imm(0b0010));
+        let r2 = and_node(&mut ar, b, a);
+        assert_eq!(r2, r);
+        let m = ar.imm(u64::MAX);
+        assert_eq!(and_node(&mut ar, m, a), a);
+    }
 
     #[test]
     fn codes_are_pinned() {
@@ -1856,6 +1873,33 @@ mod tests {
         assert!(concludes(&r, cond, false), "{:?} {:?}", r.doms, r.ex);
     }
 
+    /// `AX_TAG_NE` with an immediate constant on one side (an atom, a small, nil: primary tag 3)
+    /// and the other side known immediate (`X & 3 == 3`): both tags are 3, so `X =:= ok` is not
+    /// decided false, in either operand order. (The constant's tag node is `and_node(w, 3)`.)
+    #[test]
+    fn tag_ne_refuses_equal_immediate_tags() {
+        for k in 0..3 {
+            let mut ar = Arena::new();
+            let v = ar.val(5);
+            let three = ar.imm(3);
+            let t = ar.alu(AluOp::And, v, three);
+            let lit = ar.intern(Node::SetCC(C_EQ, t, three));
+            let c = match k {
+                0 => ar.intern(Node::AtomC(7)),
+                1 => ar.intern(Node::Int(42)),
+                _ => ar.intern(Node::NilC),
+            };
+            let g = gamma(&[(lit, true)]);
+            let mut w = 0u64;
+            for &(x, y) in [(v, c), (c, v)].iter() {
+                let cond = ar.intern(Node::Op(OP_CMP, x, y));
+                let steps = [st(AX_LIT, 0, 0, 0, 0, 0), st(AX_W_BWD, t, 0, 0, 0, 0), st(AX_TAG_NE, cond, 0, 0, 0, 0)];
+                let r = derive_replay(&mut ar, &g, &steps, &mut w);
+                assert!(!concludes(&r, cond, false), "constant {k}: {:?}", r.doms);
+            }
+        }
+    }
+
     /// D5 through the domain: REFC is a binary; a missing boxed fact decides nothing.
     #[test]
     fn binary_rows() {
@@ -1906,6 +1950,65 @@ mod tests {
         // An unborn value: no word in this epoch.
         g.unborn.push(v);
         assert!(derive_replay(&mut ar, &g, &steps, &mut w).bad);
+    }
+
+    /// `is_tagged_tuple(v, arity, atom)` with the header and field 0 known equal to that arity's
+    /// header and that atom, and `v` boxed: true for a real arity and atom; refused for arity 0
+    /// (no 0-tuple has a field 0: the source test is false), arity `2^24` and atom `2^24`.
+    #[test]
+    fn tagged_tuple_arity_and_atom_ranges() {
+        use crate::abi::{make_header, HDR_TUPLE};
+        let run = |arity: u64, atom: u64| {
+            let mut ar = Arena::new();
+            let v = ar.val(6);
+            let h = load(&mut ar, v, -2);
+            let f0 = load(&mut ar, v, 6);
+            let hk = ar.imm(make_header(HDR_TUPLE, arity));
+            let ak = ar.imm(crate::abi::encode_atom(atom as u32));
+            let l1 = ar.intern(Node::SetCC(C_EQ, h, hk));
+            let l2 = ar.intern(Node::SetCC(C_EQ, f0, ak));
+            let is_tuple = ar.intern(Node::Op(OP_TYPE_TEST + 12, v, NONE));
+            let p = ar.intern(Node::Int(((arity << 32) | atom) as i64));
+            let cond = ar.intern(Node::Op(OP_IS_TAGGED_TUPLE, v, p));
+            let mut g = gamma(&[(l1, true), (l2, true)]);
+            g.vals.push((is_tuple, true));
+            let mut w = 0u64;
+            let steps = [st(AX_LIT, 0, 0, 0, 0, 0), st(AX_LIT, 1, 0, 0, 0, 0), st(AX_TYPE_INV, is_tuple, h, NONE, NONE, 0), st(AX_HDR, cond, h, f0, NONE, 1)];
+            let r = derive_replay(&mut ar, &g, &steps, &mut w);
+            (concludes(&r, cond, true), r.bad)
+        };
+        assert_eq!(run(2, 3), (true, false));
+        assert_eq!(run(1, 3), (true, false));
+        assert_eq!(run(0, 3), (false, true));
+        assert_eq!(run(1 << 24, 3), (false, true));
+        assert_eq!(run(2, 1 << 24), (false, true));
+    }
+
+    /// `test_arity(v, n)` with the header known equal to `n`'s tuple header: true for `n` in
+    /// `0 .. 2^30`; refused for a negative `n` and for `n >= 2^30` (no tuple has that arity, and
+    /// the header of so large an arity may wrap onto a real one).
+    #[test]
+    fn test_arity_range() {
+        use crate::abi::{make_header, HDR_TUPLE};
+        let run = |n: i64| {
+            let mut ar = Arena::new();
+            let v = ar.val(6);
+            let h = load(&mut ar, v, -2);
+            let hk = ar.imm(make_header(HDR_TUPLE, n as u64));
+            let l1 = ar.intern(Node::SetCC(C_EQ, h, hk));
+            let p = ar.intern(Node::Int(n));
+            let cond = ar.intern(Node::Op(OP_TEST_ARITY, v, p));
+            let g = gamma(&[(l1, true)]);
+            let mut w = 0u64;
+            let r = derive_replay(&mut ar, &g, &[st(AX_LIT, 0, 0, 0, 0, 0), st(AX_HDR, cond, h, NONE, NONE, 1)], &mut w);
+            (concludes(&r, cond, true), r.bad)
+        };
+        assert_eq!(run(2), (true, false));
+        assert_eq!(run(0), (true, false));
+        assert_eq!(run((1 << 30) - 1), (true, false));
+        assert_eq!(run(1 << 30), (false, true));
+        assert_eq!(run(-1), (false, true));
+        assert_eq!(run((1 << 58) + 2), (false, true));
     }
 
     /// Transfer rules: shifts and masks, forward and backward.
@@ -1994,5 +2097,1653 @@ mod tests {
         g3.vals.push((is_tuple, true));
         let steps4 = [st(AX_SEED, 0, 0, 0, 0, 0), st(AX_SATURATE, 0, 0, 0, 0, 0), st(AX_HDR, NONE, NONE, NONE, NONE, 1)];
         assert!(concludes(&derive_replay(&mut ar3, &g3, &steps4, &mut w), cond3, true));
+    }
+
+    // ---- word-layer soundness, property-tested ----
+    //
+    // One invariant: for every concrete valuation ρ of the `Val` leaves, if every literal of Γ
+    // holds under ρ, the replay is not ⊥ and everything it keeps (each domain, excluded point
+    // and relation) holds of ρ. Graphs, literals and ρ are random; ρ picks Γ's polarities, so Γ
+    // is always satisfiable and any ⊥ or violated fact is unsound.
+
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            // xorshift64*
+            self.0 ^= self.0 >> 12;
+            self.0 ^= self.0 << 25;
+            self.0 ^= self.0 >> 27;
+            self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+        }
+        fn below(&mut self, n: u64) -> u64 {
+            self.next() % n
+        }
+    }
+
+    const EDGE: [u64; 16] = [0, 1, 2, 3, 4, 7, 15, 63, 64, 0xFF, 1 << 32, (1 << 63) - 1, 1 << 63, u64::MAX, u64::MAX - 1, u64::MAX - 15];
+
+    fn pick_word(r: &mut Rng) -> u64 {
+        match r.below(4) {
+            0 => EDGE[r.below(16) as usize],
+            1 => r.below(64),
+            2 => (r.below(64) as i64 - 32) as u64,
+            _ => r.next(),
+        }
+    }
+
+    fn eval(ar: &Arena, rho: &[u64], n: u32) -> u64 {
+        match ar.get(n) {
+            Node::Val(i) => rho[i as usize],
+            Node::Imm(k) => k,
+            Node::Add(a, b) => eval(ar, rho, a).wrapping_add(eval(ar, rho, b)),
+            Node::Sub(a, b) => eval(ar, rho, a).wrapping_sub(eval(ar, rho, b)),
+            Node::And(a, b) => eval(ar, rho, a) & eval(ar, rho, b),
+            Node::Or(a, b) => eval(ar, rho, a) | eval(ar, rho, b),
+            Node::Xor(a, b) => eval(ar, rho, a) ^ eval(ar, rho, b),
+            Node::Mul(a, b) => eval(ar, rho, a).wrapping_mul(eval(ar, rho, b)),
+            Node::Shift(s, a, k) => {
+                let x = eval(ar, rho, a);
+                let k = (k % 64) as u32;
+                if s == SH_SHL {
+                    x << k
+                } else if s == SH_SHR {
+                    x >> k
+                } else {
+                    ((x as i64) >> k) as u64
+                }
+            }
+            Node::SetCC(c, a, b) => cond_holds(c, eval(ar, rho, a), eval(ar, rho, b)) as u64,
+            other => panic!("eval: not a word node {other:?}"),
+        }
+    }
+
+    /// The condition codes' meaning, written apart from `const_cond`.
+    fn cond_holds(c: u8, a: u64, b: u64) -> bool {
+        match c {
+            C_EQ => a == b,
+            C_NE => a != b,
+            C_LT => (a as i64) < (b as i64),
+            C_LE => (a as i64) <= (b as i64),
+            C_GT => (a as i64) > (b as i64),
+            C_GE => (a as i64) >= (b as i64),
+            C_ULT => a < b,
+            C_ULE => a <= b,
+            C_UGT => a > b,
+            C_UGE => a >= b,
+            // `Ovf` / `NoOvf` of the compare `a - b` (signed).
+            10 => (a as i64).checked_sub(b as i64).is_none(),
+            11 => (a as i64).checked_sub(b as i64).is_some(),
+            _ => panic!("code {c}"),
+        }
+    }
+
+    fn in_dom(d: Dom, v: u64) -> bool {
+        v & d.z == 0 && v & d.o == d.o && d.slo <= v as i64 && v as i64 <= d.shi && d.ulo <= v && v <= d.uhi
+    }
+
+    /// A random word graph over `nv` leaves; returns its nodes (leaves and constants first).
+    fn random_graph(ar: &mut Arena, r: &mut Rng, nv: u32) -> Vec<u32> {
+        let mut pool: Vec<u32> = Vec::new();
+        for i in 0..nv {
+            pool.push(ar.val(i));
+        }
+        for _ in 0..2 {
+            let k = pick_word(r);
+            pool.push(ar.imm(k));
+        }
+        let ops = 1 + r.below(6);
+        for _ in 0..ops {
+            let a = pool[r.below(pool.len() as u64) as usize];
+            let b = if r.below(2) == 0 {
+                let k = pick_word(r);
+                ar.imm(k)
+            } else {
+                pool[r.below(pool.len() as u64) as usize]
+            };
+            let n = match r.below(10) {
+                // Raw sums with a constant on either side (`ar.add` folds and orders them):
+                // the transfer rows' one-constant arms.
+                7 => {
+                    let k = ar.imm(pick_word(r));
+                    ar.intern(Node::Add(k, a))
+                }
+                8 => {
+                    let k = ar.imm(pick_word(r));
+                    ar.intern(Node::Add(a, k))
+                }
+                9 => {
+                    let k = ar.imm(pick_word(r));
+                    ar.intern(Node::Sub(a, k))
+                }
+                0 => ar.add(a, b, false),
+                1 => ar.add(a, b, true),
+                2 => ar.alu(AluOp::And, a, b),
+                3 => ar.alu(AluOp::Or, a, b),
+                4 => ar.alu(AluOp::Xor, a, b),
+                5 => {
+                    let op = [ShiftOp::Shl, ShiftOp::Shr, ShiftOp::Sar][r.below(3) as usize];
+                    let amt = r.below(64) as u8;
+                    ar.shift(op, a, amt)
+                }
+                _ => ar.alu(AluOp::Sub, a, b),
+            };
+            pool.push(n);
+        }
+        pool
+    }
+
+    fn check_sound(ar: &Arena, rho: &[u64], r: &St, what: &str) {
+        assert!(!r.bottom, "{what}: ⊥ on a satisfiable Γ (ρ = {rho:?})");
+        if r.bad {
+            return;
+        }
+        for &(n, d) in &r.doms {
+            let v = eval(ar, rho, n);
+            assert!(in_dom(d, v), "{what}: node {n} = {:?} is {v:#x} under ρ = {rho:?}, outside {d:?}", ar.get(n));
+        }
+        for &(n, k) in &r.ex {
+            assert_ne!(eval(ar, rho, n), k, "{what}: excluded point {k:#x} of node {n} taken under ρ = {rho:?}");
+        }
+        for &(c, x, y) in &r.rel {
+            assert!(cond_holds(c, eval(ar, rho, x), eval(ar, rho, y)), "{what}: relation ({c}, {x}, {y}) false under ρ = {rho:?}");
+        }
+    }
+
+    #[test]
+    fn word_layer_sound_on_random_graphs() {
+        let mut r = Rng(0x9E37_79B9_7F4A_7C15);
+        let mut kept = 0usize;
+        for it in 0..20_000 {
+            let mut ar = Arena::new();
+            let nv = 1 + r.below(2) as u32;
+            let pool = random_graph(&mut ar, &mut r, nv);
+            let rho: Vec<u64> = (0..nv).map(|_| pick_word(&mut r)).collect();
+            // Literals: random compares among the graph's words and constants, signed by ρ.
+            let mut g = gamma(&[]);
+            let nl = 1 + r.below(3);
+            for _ in 0..nl {
+                let x = pool[r.below(pool.len() as u64) as usize];
+                let y = if r.below(3) == 0 {
+                    pool[r.below(pool.len() as u64) as usize]
+                } else {
+                    // A constant near x's value under ρ, so the literal cuts close.
+                    let v = eval(&ar, &rho, x);
+                    let k = match r.below(3) {
+                        0 => v,
+                        1 => v.wrapping_add(r.below(5)).wrapping_sub(2),
+                        _ => pick_word(&mut r),
+                    };
+                    ar.imm(k)
+                };
+                // The ten orders, and now and then an overflow condition (no word order: the
+                // domain must learn nothing from it).
+                let c = r.below(12) as u8;
+                let n = ar.intern(Node::SetCC(c, x, y));
+                let pol = cond_holds(c, eval(&ar, &rho, x), eval(&ar, &rho, y));
+                g.lits.push(n, pol);
+            }
+            let mut w = 0u64;
+            // The domain's own fixed point.
+            let full = derive_replay(&mut ar, &g, &[st(AX_SEED, 0, 0, 0, 0, 0), st(AX_SATURATE, 0, 0, 0, 0, 0)], &mut w);
+            check_sound(&ar, &rho, &full, &format!("#{it} saturate"));
+            if !full.bad {
+                kept += full.doms.len();
+            }
+            // Single literals and single transfer steps, in a random order.
+            let mut steps = Vec::new();
+            for i in 0..nl {
+                steps.push(st(AX_LIT, i as u32, 0, 0, 0, 0));
+            }
+            for _ in 0..6 {
+                let n = pool[r.below(pool.len() as u64) as usize];
+                if has_transfer(&ar, n) {
+                    let row = if r.below(2) == 0 { AX_W_FWD } else { AX_W_BWD };
+                    steps.push(st(row, n, 0, 0, 0, 0));
+                }
+            }
+            let manual = derive_replay(&mut ar, &g, &steps, &mut w);
+            check_sound(&ar, &rho, &manual, &format!("#{it} steps {steps:?}"));
+        }
+        // The property is not vacuous: the replays keep facts.
+        assert!(kept > 20_000, "only {kept} domains kept");
+    }
+
+    fn empty_st() -> St {
+        St { doms: Vec::new(), ex: Vec::new(), rel: Vec::new(), vals: Vec::new(), bottom: false, bad: false }
+    }
+
+    /// A domain holding `v`, loosened at random (bits forgotten, interval ends widened).
+    fn loose_dom(r: &mut Rng, v: u64) -> Dom {
+        let keep = r.next() | r.next();
+        let mut d = exact(v);
+        d.z &= keep;
+        d.o &= keep;
+        if r.below(3) != 0 {
+            d.slo = (v as i64).saturating_sub(r.below(4) as i64);
+            d.shi = (v as i64).saturating_add(r.below(4) as i64);
+        } else {
+            d.slo = i64::MIN;
+            d.shi = i64::MAX;
+        }
+        if r.below(3) != 0 {
+            d.ulo = v.saturating_sub(r.below(4));
+            d.uhi = v.saturating_add(r.below(4));
+        } else {
+            d.ulo = 0;
+            d.uhi = u64::MAX;
+        }
+        d
+    }
+
+    /// `reduce` keeps every value the input domain and the excluded points allow, and reaches
+    /// the normal form its comments state (known bits bound the unsigned ends; a known sign
+    /// bit picks the signed half; on the non-negative half the intervals agree; no end is an
+    /// excluded point; a single point has every bit known).
+    #[test]
+    fn reduce_sound_and_normal() {
+        let mut r = Rng(0xD1B5_4A32_D192_ED03);
+        for it in 0..50_000 {
+            let v = pick_word(&mut r);
+            let d0 = loose_dom(&mut r, v);
+            let mut st = empty_st();
+            for _ in 0..r.below(4) {
+                // Excluded points near the ends (never v itself).
+                let k = match r.below(4) {
+                    0 => d0.slo as u64,
+                    1 => d0.shi as u64,
+                    2 => d0.ulo,
+                    _ => d0.uhi,
+                };
+                let k = if r.below(2) == 0 { k } else { k.wrapping_add(1) };
+                if k != v {
+                    st.ex.push((7, k));
+                }
+            }
+            let d1 = reduce(&st, 7, d0);
+            assert!(in_dom(d1, v), "#{it}: reduce({d0:?}, ex {:?}) = {d1:?} lost {v:#x}", st.ex);
+            // One call is not always a fixed point (the single-point step sets the bits after
+            // the unsigned ends were bounded by them); the normal form is the fixed point's.
+            let mut d = d1;
+            let mut n = 0;
+            loop {
+                let e = reduce(&st, 7, d);
+                assert!(in_dom(e, v), "#{it}: reduce lost {v:#x} on round {n}");
+                if e == d || n == 8 {
+                    break;
+                }
+                d = e;
+                n += 1;
+            }
+            assert!(n < 8, "#{it}: reduce does not settle: {d:?}");
+            assert!(d.ulo >= d.o && d.uhi <= !d.z, "#{it}: unsigned ends not bounded by bits: {d:?}");
+            if d.z >> 63 == 1 {
+                assert!(d.slo >= 0, "#{it}: sign known 0, slo {}", d.slo);
+            }
+            if d.o >> 63 == 1 {
+                assert!(d.shi <= -1, "#{it}: sign known 1, shi {}", d.shi);
+            }
+            if d.slo >= 0 {
+                assert!(d.ulo >= d.slo as u64 && d.uhi <= d.shi as u64, "#{it}: halves disagree {d:?}");
+                assert!(d.uhi > 0x7FFF_FFFF_FFFF_FFFF || d.shi <= d.uhi as i64, "#{it}: shi above uhi {d:?}");
+                assert!(d.ulo > 0x7FFF_FFFF_FFFF_FFFF || d.slo >= d.ulo as i64, "#{it}: slo below ulo {d:?}");
+            }
+            if d.slo < d.shi {
+                assert!(!is_excluded(&st, 7, d.slo as u64) && !is_excluded(&st, 7, d.shi as u64), "#{it}: signed end excluded {d:?}");
+            }
+            if d.ulo < d.uhi {
+                assert!(!is_excluded(&st, 7, d.ulo) && !is_excluded(&st, 7, d.uhi), "#{it}: unsigned end excluded {d:?}");
+            }
+            if d.slo == d.shi {
+                assert_eq!(known(d), Some(d.slo as u64), "#{it}: single point not exact {d:?}");
+            }
+        }
+        // An excluded single point empties the domain.
+        let mut st = empty_st();
+        st.ex.push((7, 5));
+        assert!(dom_empty(reduce(&st, 7, exact(5))));
+        assert!(!dom_empty(reduce(&st, 7, exact(6))));
+    }
+
+    /// The domain queries (`known`, `mask_is`, `mask_not`, `word_ne`) never claim what a value
+    /// in the domain contradicts, and on an exact domain they decide every question.
+    #[test]
+    fn domain_queries_sound_and_exact() {
+        let mut r = Rng(0x94D0_49BB_1331_11EB);
+        for it in 0..50_000 {
+            let v = pick_word(&mut r);
+            let exact_case = r.below(3) == 0;
+            let d = if exact_case { exact(v) } else { loose_dom(&mut r, v) };
+            let mut st = empty_st();
+            let k = match r.below(4) {
+                0 => v,
+                1 => v.wrapping_add(1),
+                2 => v.wrapping_sub(1),
+                _ => pick_word(&mut r),
+            };
+            if r.below(4) == 0 && k != v {
+                st.ex.push((3, k));
+            }
+            let m = match r.below(3) {
+                0 => 3,
+                1 => 0x3F,
+                _ => r.next(),
+            };
+            let w = if r.below(2) == 0 { v } else { pick_word(&mut r) };
+            if let Some(x) = known(d) {
+                assert_eq!(x, v, "#{it}: known {d:?}");
+            }
+            if mask_is(d, m, w) {
+                assert_eq!(v & m, w & m, "#{it}: mask_is {d:?} {m:#x} {w:#x}");
+            }
+            if mask_not(d, m, w) {
+                assert_ne!(v & m, w & m, "#{it}: mask_not {d:?} {m:#x} {w:#x}");
+            }
+            if word_ne(&st, 3, d, k) {
+                assert_ne!(v, k, "#{it}: word_ne {d:?} {k:#x}");
+            }
+            if exact_case {
+                assert_eq!(known(d), Some(v));
+                assert_eq!(mask_is(d, m, w), v & m == w & m, "#{it}: exact mask_is");
+                assert_eq!(mask_not(d, m, w), v & m != w & m, "#{it}: exact mask_not");
+                assert_eq!(word_ne(&empty_st(), 3, d, k), v != k, "#{it}: exact word_ne");
+            }
+        }
+        // Each disjunct of `word_ne` decides alone.
+        let st = empty_st();
+        let mut d = top();
+        d.slo = 10;
+        assert!(word_ne(&st, 3, d, 9) && !word_ne(&st, 3, d, 10));
+        let mut d = top();
+        d.shi = 10;
+        assert!(word_ne(&st, 3, d, 11) && !word_ne(&st, 3, d, 10));
+        let mut d = top();
+        d.ulo = 10;
+        assert!(word_ne(&st, 3, d, 9) && !word_ne(&st, 3, d, 10));
+        let mut d = top();
+        d.uhi = 10;
+        assert!(word_ne(&st, 3, d, 11) && !word_ne(&st, 3, d, 10));
+        let mut st2 = empty_st();
+        st2.ex.push((3, 4));
+        assert!(word_ne(&st2, 3, top(), 4) && !word_ne(&st2, 3, top(), 5) && !word_ne(&st2, 2, top(), 4));
+    }
+
+    /// `const_cond`, `negate`, `swap`, `sadd`, `uadd` against their definitions on edge values.
+    #[test]
+    fn word_helpers_match_definitions() {
+        let vals: Vec<u64> = EDGE.iter().copied().chain([5u64, (-1i64) as u64, (-5i64) as u64, i64::MIN as u64 + 1]).collect();
+        for c in 0..10u8 {
+            for &a in &vals {
+                for &b in &vals {
+                    assert_eq!(const_cond(c, a, b), cond_holds(c, a, b), "const_cond {c} {a:#x} {b:#x}");
+                    assert_eq!(cond_holds(negate(c), a, b), !cond_holds(c, a, b), "negate {c}");
+                    assert_eq!(cond_holds(swap(c), b, a), cond_holds(c, a, b), "swap {c}");
+                }
+            }
+        }
+        let iv: Vec<i64> = vals.iter().map(|&x| x as i64).collect();
+        for &alo in &iv {
+            for &ahi in &iv {
+                for &blo in &iv {
+                    for &bhi in &iv {
+                        if alo > ahi || blo > bhi {
+                            continue;
+                        }
+                        let (lo, hi) = sadd(alo, ahi, blo, bhi);
+                        let (rlo, rhi) = (alo as i128 + blo as i128, ahi as i128 + bhi as i128);
+                        if rlo >= i64::MIN as i128 && rhi <= i64::MAX as i128 {
+                            assert_eq!((lo as i128, hi as i128), (rlo, rhi), "sadd exact {alo} {ahi} {blo} {bhi}");
+                        } else {
+                            assert_eq!((lo, hi), (i64::MIN, i64::MAX), "sadd overflow {alo} {ahi} {blo} {bhi}");
+                        }
+                    }
+                }
+            }
+        }
+        for &alo in &vals {
+            for &ahi in &vals {
+                for &blo in &vals {
+                    for &bhi in &vals {
+                        if alo > ahi || blo > bhi {
+                            continue;
+                        }
+                        let (lo, hi) = uadd(alo, ahi, blo, bhi);
+                        if ahi as u128 + bhi as u128 <= u64::MAX as u128 {
+                            assert_eq!((lo, hi), (alo + blo, ahi + bhi));
+                        } else {
+                            assert_eq!((lo, hi), (0, u64::MAX));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Whether exact operands make `n` exact through the domain's transfers.
+    fn pinnable(ar: &Arena, rho: &[u64], n: u32) -> bool {
+        match ar.get(n) {
+            Node::Val(_) | Node::Imm(_) => true,
+            Node::And(a, b) | Node::Or(a, b) | Node::Xor(a, b) => pinnable(ar, rho, a) && pinnable(ar, rho, b),
+            Node::Shift(_, a, _) => pinnable(ar, rho, a),
+            Node::Add(a, b) => {
+                let (x, y) = (eval(ar, rho, a) as i64, eval(ar, rho, b) as i64);
+                x.checked_add(y).is_some() && signed_pinnable(ar, rho, a) && signed_pinnable(ar, rho, b)
+            }
+            Node::Sub(a, b) => {
+                let (x, y) = (eval(ar, rho, a) as i64, eval(ar, rho, b) as i64);
+                y != i64::MIN && x.checked_sub(y).is_some() && signed_pinnable(ar, rho, a) && signed_pinnable(ar, rho, b)
+            }
+            _ => false,
+        }
+    }
+
+    /// Pinned with an exact signed interval (the add / sub transfer reads only the signed
+    /// interval): leaves and adds carry one; a bitwise node only when non-negative (`reduce`
+    /// turns known bits into a signed interval through the known-0 sign bit only).
+    fn signed_pinnable(ar: &Arena, rho: &[u64], n: u32) -> bool {
+        match ar.get(n) {
+            Node::Val(_) | Node::Imm(_) | Node::Add(..) | Node::Sub(..) => pinnable(ar, rho, n),
+            _ => pinnable(ar, rho, n) && (eval(ar, rho, n) as i64) >= 0,
+        }
+    }
+
+    /// Precision: with every leaf pinned by an `==` literal, saturation pins every bitwise and
+    /// shift node, and every add / sub whose signed result does not overflow.
+    #[test]
+    fn exact_leaves_pin_the_graph() {
+        let mut r = Rng(0xBF58_476D_1CE4_E5B9);
+        for it in 0..5_000 {
+            let mut ar = Arena::new();
+            let nv = 1 + r.below(2) as u32;
+            let pool = random_graph(&mut ar, &mut r, nv);
+            let rho: Vec<u64> = (0..nv).map(|_| pick_word(&mut r)).collect();
+            let mut g = gamma(&[]);
+            for i in 0..nv {
+                let k = ar.imm(rho[i as usize]);
+                let n = ar.intern(Node::SetCC(C_EQ, pool[i as usize], k));
+                g.lits.push(n, true);
+            }
+            // Name every graph node through one more literal so saturation walks it.
+            for &n in &pool[nv as usize..] {
+                if ar.imm_of(n).is_none() {
+                    let any = ar.imm(0);
+                    let l = ar.intern(Node::SetCC(C_ULE, any, n));
+                    g.lits.push(l, true);
+                }
+            }
+            let mut w = 0u64;
+            let s = derive_replay(&mut ar, &g, &[st(AX_SEED, 0, 0, 0, 0, 0), st(AX_SATURATE, 0, 0, 0, 0, 0)], &mut w);
+            assert!(!s.bottom && !s.bad, "#{it}: refused");
+            check_sound(&ar, &rho, &s, &format!("#{it} pinned"));
+            for &n in &pool {
+                let expect = pinnable(&ar, &rho, n);
+                if expect {
+                    assert_eq!(known(dom_of(&ar, &s, n)), Some(eval(&ar, &rho, n)), "#{it}: node {n} = {:?} not pinned ({:?})", ar.get(n), dom_of(&ar, &s, n));
+                }
+            }
+        }
+    }
+}
+
+/// The value layer against a concrete term model (mutation-test coverage, RC 2026-12-16).
+///
+/// A model is a heap and one term word per `Val` leaf: small integers, atoms, `[]`, pids, cons
+/// cells, and boxed objects (tuples with an atom or small in field 0, bignums, floats, maps,
+/// funs, refs, refc / heap / sub binaries with a size word and a match-context flag word).
+/// Raw `I64` leaves sit beside them. The value conditions (type tests, `IS_TAGGED_TUPLE`,
+/// `TEST_ARITY`, the six term compares, the `I64` compares, `Fails` of `UNBOX` / term and `I64`
+/// add and sub) get their truth from the model; `Γ`'s literals are drawn from word templates
+/// over the leaves' words and heap fields with their model polarity, and `Γ.vals` from the
+/// conditions' truth, so `Γ` always holds of the model. Random derivations are replayed: no
+/// replay may reach `⊥`, every value fact concluded must be the model's, and every word fact
+/// left (domains, excluded points, relations) must hold of the model's words.
+#[cfg(test)]
+mod value_model_tests {
+    extern crate std;
+    use super::*;
+    use crate::abi::*;
+    use crate::certcheck_mach::{OPQ_FLAGS_COND, OPQ_TERM_CMP};
+    use crate::mach::{AluOp, Cond};
+    use crate::ssa_sym::sym::cond_code;
+    use alloc::collections::BTreeMap as TMap; // test models only (check-aeneas-subset rule 4 is for non-test code)
+    use alloc::format;
+
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 >> 12;
+            self.0 ^= self.0 << 25;
+            self.0 ^= self.0 >> 27;
+            self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+        }
+        fn below(&mut self, n: u64) -> u64 {
+            self.next() % n
+        }
+        fn pick<T: Copy>(&mut self, xs: &[T]) -> T {
+            xs[self.below(xs.len() as u64) as usize]
+        }
+    }
+
+    fn mem0(a: u64) -> u64 {
+        let mut z = a ^ 0x9E37_79B9_7F4A_7C15;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z ^ (z >> 31)
+    }
+
+    /// The model: each leaf's word, its class for the term order, the heap.
+    struct Model {
+        words: Vec<u64>,
+        class: Vec<u8>,
+        heap: TMap<u64, u64>,
+    }
+
+    impl Model {
+        fn rd(&self, a: u64) -> u64 {
+            match self.heap.get(&a) {
+                Some(v) => *v,
+                None => mem0(a),
+            }
+        }
+        fn boxed(&self, w: u64) -> bool {
+            w & 3 == 2
+        }
+        fn hdr(&self, w: u64) -> u64 {
+            self.rd(w.wrapping_sub(2))
+        }
+    }
+
+    fn small(w: u64) -> bool {
+        w & 15 == 15
+    }
+
+    /// A random term leaf: its word and class (Erlang order: number < atom < ref < fun < port
+    /// < pid < tuple < map < nil < list < bitstring).
+    fn gen_term(r: &mut Rng, m: &mut Model, next_box: &mut u64) {
+        let p = *next_box;
+        *next_box += 0x100;
+        let (w, class) = match r.below(16) {
+            0..=3 => {
+                let n = r.pick(&[0i64, 1, -1, 5, -7, 100, (1 << 59) - 1, -(1 << 59)]) + if r.below(2) == 0 { 0 } else { r.below(8) as i64 };
+                (((n as u64) << 4) | 15, 0)
+            }
+            4 | 5 => ((r.below(6) << 6) | TAG_ATOM, 1),
+            6 => (TERM_NIL, 8),
+            7 => ((r.below(4) << 6) | TAG_PID, 5),
+            8 => (p | 1, 9),
+            9..=11 => {
+                let arity = r.below(4);
+                m.heap.insert(p, make_header(HDR_TUPLE, arity));
+                let f0 = if r.below(2) == 0 { (r.below(6) << 6) | TAG_ATOM } else { (r.below(3) << 4) | 15 };
+                m.heap.insert(p + 8, f0);
+                (p | 2, 6)
+            }
+            12 | 13 => {
+                let sub = r.pick(&[HDR_REFC_BIN, HDR_HEAP_BIN, HDR_SUB_BIN]);
+                m.heap.insert(p, make_header(sub, 2));
+                m.heap.insert(p + 8, r.pick(&[0u64, 8, 16, 3, 13, 64]));
+                m.heap.insert(p + 16, if r.below(2) == 0 { 0 } else { 1 << 62 });
+                (p | 2, 10)
+            }
+            _ => {
+                let (sub, class) = r.pick(&[(HDR_BIGNUM_POS, 0u8), (HDR_BIGNUM_NEG, 0), (HDR_FLOAT, 0), (HDR_MAP, 7), (HDR_FUN, 3), (HDR_REF, 2), (HDR_EXPORT, 3), (HDR_NATIVE_RECORD, 7)]);
+                m.heap.insert(p, make_header(sub, 1));
+                m.heap.insert(p + 8, r.next());
+                (p | 2, class)
+            }
+        };
+        m.words.push(w);
+        m.class.push(class);
+    }
+
+    fn is_bitstring(m: &Model, w: u64) -> bool {
+        if !m.boxed(w) {
+            return false;
+        }
+        let s = m.hdr(w) & HDR_SUBTAG_MASK;
+        let flag = m.rd(w + 14) & (1 << 62) != 0;
+        s == HDR_REFC_BIN || s == HDR_HEAP_BIN || (s == HDR_SUB_BIN && !flag)
+    }
+
+    fn type_holds(m: &Model, code: u16, w: u64) -> bool {
+        if code == 9 {
+            return is_bitstring(m, w);
+        }
+        if code == 8 {
+            let s = m.hdr(w) & HDR_SUBTAG_MASK;
+            return is_bitstring(m, w) && (s == HDR_REFC_BIN || m.rd(w + 6) & 7 == 0);
+        }
+        let (imms, subs) = crate::certcheck_word::type_shape(code).unwrap();
+        imms.iter().any(|&(mask, imm)| w & mask == imm) || (m.boxed(w) && subs.contains(&(m.hdr(w) & HDR_SUBTAG_MASK)))
+    }
+
+    /// The term order of two leaves' terms: numbers by value (smalls; a boxed number by its
+    /// word), everything else by class, then word. Equal exactly when the words are equal.
+    fn term_cmp(m: &Model, a: usize, b: usize) -> i64 {
+        let (wa, wb) = (m.words[a], m.words[b]);
+        if wa == wb {
+            return 0;
+        }
+        let key = |w: u64, c: u8| -> (u8, i64, u64) { (c, if small(w) { (w as i64) >> 4 } else { i64::MAX }, w) };
+        if key(wa, m.class[a]) < key(wb, m.class[b]) {
+            -1
+        } else {
+            1
+        }
+    }
+
+    /// The value conditions: kinds and operands (leaf indices, or the parameter).
+    #[derive(Clone, Copy, Debug)]
+    enum Cnd {
+        Type(u16, usize),
+        Itt(usize, u64, u64),
+        Arity(usize, u64),
+        Cmp(u16, usize, usize),
+        EqI(usize, usize),
+        LtI(usize, usize),
+        FailUnbox(usize),
+        FailTerm(bool, usize, usize),
+        FailI64(bool, usize, usize),
+    }
+
+    fn ovf_add(a: u64, b: u64) -> bool {
+        (a as i64).checked_add(b as i64).is_none()
+    }
+
+    fn ovf_sub(a: u64, b: u64) -> bool {
+        (a as i64).checked_sub(b as i64).is_none()
+    }
+
+    fn truth(m: &Model, c: Cnd) -> bool {
+        let w = |i: usize| m.words[i];
+        match c {
+            Cnd::Type(code, v) => type_holds(m, code, w(v)),
+            Cnd::Itt(v, ar, at) => m.boxed(w(v)) && m.hdr(w(v)) == make_header(HDR_TUPLE, ar) && m.rd(w(v) + 6) == encode_atom(at as u32),
+            Cnd::Arity(v, n) => m.hdr(w(v)) == make_header(HDR_TUPLE, n),
+            Cnd::Cmp(k, a, b) => {
+                let o = term_cmp(m, a, b);
+                match k {
+                    0 | 2 => o == 0,
+                    1 | 3 => o != 0,
+                    4 => o < 0,
+                    _ => o >= 0,
+                }
+            }
+            Cnd::EqI(a, b) => w(a) == w(b),
+            Cnd::LtI(a, b) => (w(a) as i64) < (w(b) as i64),
+            Cnd::FailUnbox(a) => !small(w(a)),
+            Cnd::FailTerm(sub, a, b) => {
+                let b15 = w(b).wrapping_sub(15);
+                !(small(w(a)) && small(w(b)) && !(if sub { ovf_sub(w(a), b15) } else { ovf_add(w(a), b15) }))
+            }
+            Cnd::FailI64(sub, a, b) => {
+                if sub {
+                    ovf_sub(w(a), w(b))
+                } else {
+                    ovf_add(w(a), w(b))
+                }
+            }
+        }
+    }
+
+    fn node_of(ar: &mut Arena, c: Cnd) -> u32 {
+        let v = |ar: &mut Arena, i: usize| ar.val(i as u32);
+        match c {
+            Cnd::Type(code, x) => {
+                let a = v(ar, x);
+                ar.intern(Node::Op(OP_TYPE_TEST + code, a, NONE))
+            }
+            Cnd::Itt(x, arity, atom) => {
+                let a = v(ar, x);
+                let p = ar.intern(Node::Int(((arity << 32) | atom) as i64));
+                ar.intern(Node::Op(OP_IS_TAGGED_TUPLE, a, p))
+            }
+            Cnd::Arity(x, n) => {
+                let a = v(ar, x);
+                let p = ar.intern(Node::Int(n as i64));
+                ar.intern(Node::Op(OP_TEST_ARITY, a, p))
+            }
+            Cnd::Cmp(k, x, y) => {
+                let (a, b) = (v(ar, x), v(ar, y));
+                ar.intern(Node::Op(OP_CMP + k, a, b))
+            }
+            Cnd::EqI(x, y) => {
+                let (a, b) = (v(ar, x), v(ar, y));
+                ar.intern(Node::Op(OP_EQ_I64, a, b))
+            }
+            Cnd::LtI(x, y) => {
+                let (a, b) = (v(ar, x), v(ar, y));
+                ar.intern(Node::Op(OP_LT_I64, a, b))
+            }
+            Cnd::FailUnbox(x) => {
+                let a = v(ar, x);
+                ar.intern(Node::Fails(OP_UNBOX_I64, a, NONE))
+            }
+            Cnd::FailTerm(sub, x, y) => {
+                let (a, b) = (v(ar, x), v(ar, y));
+                ar.intern(Node::Fails(if sub { OP_SUB_TERM } else { OP_ADD_TERM }, a, b))
+            }
+            Cnd::FailI64(sub, x, y) => {
+                let (a, b) = (v(ar, x), v(ar, y));
+                ar.intern(Node::Fails(if sub { OP_SUB_I64 } else { OP_ADD_I64 }, a, b))
+            }
+        }
+    }
+
+    fn holds(c: u8, a: u64, b: u64) -> bool {
+        match c {
+            C_EQ => a == b,
+            C_NE => a != b,
+            C_LT => (a as i64) < (b as i64),
+            C_LE => (a as i64) <= (b as i64),
+            C_GT => (a as i64) > (b as i64),
+            C_GE => (a as i64) >= (b as i64),
+            C_ULT => a < b,
+            C_ULE => a <= b,
+            C_UGT => a > b,
+            C_UGE => a >= b,
+            10 => ovf_sub(a, b),
+            11 => !ovf_sub(a, b),
+            _ => panic!("code {c}"),
+        }
+    }
+
+    /// A word node's value in the model (`Val` leaves: their words; loads: the heap).
+    fn ev(ar: &Arena, m: &Model, n: u32) -> u64 {
+        match ar.get(n) {
+            Node::Val(i) => m.words[i as usize],
+            Node::Imm(k) => k,
+            Node::Add(a, b) => ev(ar, m, a).wrapping_add(ev(ar, m, b)),
+            Node::Sub(a, b) => ev(ar, m, a).wrapping_sub(ev(ar, m, b)),
+            Node::And(a, b) => ev(ar, m, a) & ev(ar, m, b),
+            Node::Or(a, b) => ev(ar, m, a) | ev(ar, m, b),
+            Node::Xor(a, b) => ev(ar, m, a) ^ ev(ar, m, b),
+            Node::Mul(a, b) => ev(ar, m, a).wrapping_mul(ev(ar, m, b)),
+            Node::Shift(s, a, k) => {
+                let x = ev(ar, m, a);
+                let k = (k % 64) as u32;
+                if s == SH_SHL {
+                    x << k
+                } else if s == SH_SHR {
+                    x >> k
+                } else {
+                    ((x as i64) >> k) as u64
+                }
+            }
+            Node::Load(a, e) => {
+                assert_eq!(e, 0);
+                m.rd(ev(ar, m, a))
+            }
+            Node::SetCC(c, a, b) => holds(c, ev(ar, m, a), ev(ar, m, b)) as u64,
+            Node::Opaque(k, a, b) if k == OPQ_FLAGS_COND => {
+                let c = ev(ar, m, a);
+                let (x, y) = match ar.get(b) {
+                    Node::Add(x, y) => (ev(ar, m, x), ev(ar, m, y)),
+                    other => panic!("flags of {other:?}"),
+                };
+                (if c == 10 { ovf_add(x, y) } else { !ovf_add(x, y) }) as u64
+            }
+            Node::Opaque(k, a, b) => {
+                let (exact, xa, xb, e, _) = crate::certcheck_word::term_cmp_of(Node::Opaque(k, a, b)).expect("a term compare");
+                assert_eq!(e, 0);
+                let _ = exact;
+                let (ia, ib) = match (ar.get(xa), ar.get(xb)) {
+                    (Node::Val(i), Node::Val(j)) => (i as usize, j as usize),
+                    other => panic!("term compare of {other:?}"),
+                };
+                term_cmp(m, ia, ib) as u64
+            }
+            other => panic!("ev: {other:?}"),
+        }
+    }
+
+    /// A random literal over the leaves' words, with its model polarity.
+    fn gen_lit(r: &mut Rng, ar: &mut Arena, m: &Model, terms: &[usize], ints: &[usize], focus: &[usize]) -> (u32, bool) {
+        let t = if !focus.is_empty() && r.below(4) != 0 { r.pick(focus) } else { r.pick(terms) };
+        let w = ar.val(t as u32);
+        let wv = m.words[t];
+        let imm = |ar: &mut Arena, k: u64| ar.imm(k);
+        let ld = |ar: &mut Arena, off: i64| {
+            let k = ar.imm(off as u64);
+            let a = ar.add(w, k, false);
+            ar.intern(Node::Load(a, 0))
+        };
+        let (c, x, y) = match r.below(13) {
+            0 => {
+                let k = imm(ar, 3);
+                let a = ar.alu(AluOp::And, w, k);
+                let t = imm(ar, r.pick(&[0u64, 1, 2, 3]));
+                (C_EQ, a, t)
+            }
+            1 => {
+                let k = imm(ar, 15);
+                let a = ar.alu(AluOp::And, w, k);
+                (C_EQ, a, k)
+            }
+            2 => {
+                let k = imm(ar, 0x3F);
+                let a = ar.alu(AluOp::And, w, k);
+                let t = imm(ar, r.pick(&[TAG_ATOM, TAG_PID, TAG_PORT, 0x3F]));
+                (C_EQ, a, t)
+            }
+            3 => {
+                let h = ld(ar, -2);
+                let k = imm(ar, HDR_SUBTAG_MASK);
+                let a = ar.alu(AluOp::And, h, k);
+                let s = imm(ar, r.pick(&[HDR_TUPLE, HDR_REFC_BIN, HDR_HEAP_BIN, HDR_SUB_BIN, HDR_FLOAT, HDR_MAP, HDR_BIGNUM_POS]));
+                (C_EQ, a, s)
+            }
+            4 => {
+                let h = ld(ar, -2);
+                let s = imm(ar, make_header(HDR_TUPLE, r.below(4)));
+                (r.pick(&[C_EQ, C_NE]), h, s)
+            }
+            5 => {
+                let f = ld(ar, 6);
+                let s = imm(ar, if r.below(2) == 0 { encode_atom(r.below(6) as u32) } else { (r.below(3) << 4) | 15 });
+                (C_EQ, f, s)
+            }
+            6 => {
+                let f = ld(ar, 14);
+                let k = imm(ar, 1 << 62);
+                let a = ar.alu(AluOp::And, f, k);
+                let z = imm(ar, 0);
+                (C_EQ, a, z)
+            }
+            7 => {
+                let f = ld(ar, 6);
+                let k = imm(ar, 7);
+                let a = ar.alu(AluOp::And, f, k);
+                let z = imm(ar, 0);
+                (C_EQ, a, z)
+            }
+            8 => {
+                let u = if !focus.is_empty() && r.below(2) == 0 { r.pick(focus) } else { r.pick(terms) };
+                let wu = ar.val(u as u32);
+                if r.below(3) == 0 {
+                    // `NoOvf` / `Ovf` of a term subtraction's compare.
+                    let f = imm(ar, 15);
+                    let b15 = ar.add(wu, f, true);
+                    (r.pick(&[10u8, 11]), w, b15)
+                } else {
+                    (r.pick(&[C_EQ, C_NE, C_LT, C_GE, C_ULT]), w, wu)
+                }
+            }
+            9 => {
+                let u = if !focus.is_empty() && r.below(2) == 0 { r.pick(focus) } else { r.pick(terms) };
+                let wu = ar.val(u as u32);
+                let exact = r.below(2) as u32;
+                let tc = ar.intern(Node::Opaque(OPQ_TERM_CMP + exact, w, wu));
+                let z = imm(ar, 0);
+                (r.pick(&[C_EQ, C_LT]), tc, z)
+            }
+            10 => {
+                let (i, j) = (r.pick(ints), r.pick(ints));
+                let (a, b) = (ar.val(i as u32), ar.val(j as u32));
+                (r.pick(&[C_EQ, C_NE, C_LT, C_GE, 10, 11]), a, b)
+            }
+            11 => {
+                // `NoOvf` / `Ovf` of an addition (the flags of `Add`), for the term rows.
+                let (x, y) = if r.below(2) == 0 {
+                    let u = r.pick(terms);
+                    let wu = ar.val(u as u32);
+                    let f = imm(ar, 15);
+                    (w, ar.add(wu, f, true))
+                } else {
+                    let (i, j) = (r.pick(ints), r.pick(ints));
+                    (ar.val(i as u32), ar.val(j as u32))
+                };
+                let sum = if r.below(2) == 0 { ar.intern(Node::Add(x, y)) } else { ar.intern(Node::Add(y, x)) };
+                let code = r.pick(&[10u64, 11]);
+                let k = imm(ar, code);
+                let n = ar.intern(Node::Opaque(OPQ_FLAGS_COND, k, sum));
+                let pol = ev(ar, m, n) != 0;
+                return (n, pol);
+            }
+            _ => {
+                let k = imm(ar, r.pick(&[wv, wv ^ 16, 15, TERM_NIL, encode_atom(1)]));
+                (r.pick(&[C_EQ, C_NE, C_LT, C_UGE]), w, k)
+            }
+        };
+        let n = ar.intern(Node::SetCC(c, x, y));
+        let pol = ev(ar, m, n) != 0;
+        (n, pol)
+    }
+
+    fn gen_cnd(r: &mut Rng, terms: &[usize], ints: &[usize], tuples: &[(usize, u64, u64)]) -> Cnd {
+        let t = r.pick(terms);
+        let u = r.pick(terms);
+        match r.below(12) {
+            0 | 1 => Cnd::Type(r.pick(&[0u16, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]), t),
+            2 => match tuples.get(r.below(tuples.len() as u64 + 1) as usize) {
+                Some(&(v, ar, at)) => Cnd::Itt(v, if r.below(3) == 0 { r.below(4) } else { ar }, if r.below(3) == 0 { r.below(6) } else { at }),
+                None => Cnd::Itt(t, r.below(4), r.below(6)),
+            },
+            3 => match tuples.get(r.below(tuples.len() as u64 + 1) as usize) {
+                Some(&(v, ar, _)) => Cnd::Arity(v, if r.below(2) == 0 { ar } else { r.below(4) }),
+                None => Cnd::Itt(t, 1 + r.below(3), r.below(6)),
+            },
+            4..=6 => Cnd::Cmp(r.below(6) as u16, t, if r.below(4) == 0 { t } else { u }),
+            7 => Cnd::EqI(r.pick(ints), r.pick(ints)),
+            8 => Cnd::LtI(r.pick(ints), r.pick(ints)),
+            9 => Cnd::FailUnbox(t),
+            10 => Cnd::FailTerm(r.below(2) == 0, t, u),
+            _ => Cnd::FailI64(r.below(2) == 0, r.pick(ints), r.pick(ints)),
+        }
+    }
+
+    #[test]
+    fn value_rows_sound_on_term_models() {
+        let mut rng = Rng(0xD57E_2A11);
+        let mut concluded = 0usize;
+        let mut by_kind: TMap<u8, usize> = TMap::new();
+        for case in 0..200_000 {
+            let mut m = Model { words: Vec::new(), class: Vec::new(), heap: TMap::new() };
+            let mut next_box = 0x10_0000u64;
+            let nt = 2 + rng.below(4) as usize;
+            for _ in 0..nt {
+                gen_term(&mut rng, &mut m, &mut next_box);
+            }
+            let terms: Vec<usize> = (0..nt).collect();
+            let mut ints = Vec::new();
+            for _ in 0..2 {
+                ints.push(m.words.len());
+                let x = rng.pick(&[0u64, 1, u64::MAX, 1 << 63, (1 << 63) - 1, 7, 15]) ^ if rng.below(2) == 0 { 0 } else { rng.below(4) };
+                m.words.push(x);
+                m.class.push(0);
+            }
+            let mut tuples = Vec::new();
+            for &t in &terms {
+                let w = m.words[t];
+                if m.boxed(w) && m.hdr(w) & HDR_SUBTAG_MASK == HDR_TUPLE {
+                    let f0 = m.rd(w + 6);
+                    tuples.push((t, m.hdr(w) >> HDR_ARITY_SHIFT, if f0 & 0x3F == TAG_ATOM { f0 >> 6 } else { 0 }));
+                }
+            }
+            let mut ar = Arena::new();
+            let mut cnds = Vec::new();
+            for _ in 0..4 {
+                cnds.push(gen_cnd(&mut rng, &terms, &ints, &tuples));
+            }
+            let gi = rng.below(4) as usize;
+            let focus: Vec<usize> = match cnds[gi] {
+                Cnd::Type(_, v) | Cnd::Itt(v, _, _) | Cnd::Arity(v, _) | Cnd::FailUnbox(v) => alloc::vec![v],
+                Cnd::Cmp(_, a, b) | Cnd::FailTerm(_, a, b) => alloc::vec![a, b],
+                _ => Vec::new(),
+            };
+            let mut lits = Lits::new();
+            for _ in 0..rng.below(8) {
+                let (n, p) = gen_lit(&mut rng, &mut ar, &m, &terms, &ints, &focus);
+                lits.push(n, p);
+            }
+            let nodes: Vec<u32> = cnds.iter().map(|&c| node_of(&mut ar, c)).collect();
+            let mut vals = Vec::new();
+            for (i, &c) in cnds.iter().enumerate() {
+                if rng.below(3) == 0 {
+                    vals.push((nodes[i], truth(&m, c)));
+                }
+            }
+            let goal = nodes[gi];
+            let g = Gamma { epoch: 0, lits, vals, lit_kinds: Vec::new(), unborn: Vec::new(), goal };
+            // Header / field loads the rows may be handed.
+            let mut loads = alloc::vec![NONE];
+            for &t in if focus.is_empty() { &terms } else { &focus } {
+                let w = ar.val(t as u32);
+                for off in [-2i64, 6, 14] {
+                    let k = ar.imm(off as u64);
+                    let a = ar.add(w, k, false);
+                    loads.push(ar.intern(Node::Load(a, 0)));
+                }
+            }
+            let mut steps = Vec::new();
+            if rng.below(4) != 0 {
+                steps.push(Step { row: AX_SEED, a: NONE, b: NONE, c: NONE, d: NONE, k: 0 });
+            }
+            if rng.below(3) == 0 {
+                steps.push(Step { row: AX_SATURATE, a: NONE, b: NONE, c: NONE, d: NONE, k: 0 });
+            }
+            for j in 0..1 + rng.below(2) {
+                // Mostly a row that speaks about the goal's kind, on the goal, with its truth.
+                let fitting: &[u16] = match cnds[gi] {
+                    Cnd::Type(..) => &[AX_TYPE, AX_TYPE_INV],
+                    Cnd::Itt(..) | Cnd::Arity(..) => &[AX_HDR, AX_HDR_INV],
+                    Cnd::Cmp(..) => &[AX_WEQ, AX_IMM_NE, AX_TAG_NE, AX_IMM_ARITH, AX_SMALL_ORD, AX_TERMCMP],
+                    _ => &[AX_PRIM],
+                };
+                let all = [AX_TYPE, AX_TYPE_INV, AX_HDR, AX_HDR_INV, AX_WEQ, AX_IMM_NE, AX_TAG_NE, AX_IMM_ARITH, AX_SMALL_ORD, AX_TERMCMP, AX_PRIM, AX_SATURATE, AX_LIT_TAG];
+                let row = if rng.below(4) != 0 { rng.pick(fitting) } else { rng.pick(&all) };
+                let a = if j == 0 && rng.below(3) != 0 {
+                    if rng.below(2) == 0 { NONE } else { goal }
+                } else {
+                    nodes[rng.below(4) as usize]
+                };
+                let ci = if a == NONE { gi } else { nodes.iter().position(|&x| x == a).unwrap() };
+                let k = if rng.below(5) < 3 { truth(&m, cnds[ci]) as u64 } else { rng.below(2) };
+                let (b, c, d) = (rng.pick(&loads), rng.pick(&loads), rng.pick(&loads));
+                steps.push(Step { row, a, b, c, d, k });
+            }
+            let mut work = 0u64;
+            let what = format!("case {case}: words {:x?} lits {:?} cnds {cnds:?} steps {steps:?}", m.words, g.lits.v);
+            // Every step is total on any certificate (`derive_refuses_missing_operands`): a
+            // panic here is a failure.
+            let st = derive_replay(&mut ar, &g, &steps, &mut work);
+            assert!(!st.bottom, "{what}: ⊥ on a Γ that holds");
+            if st.bad {
+                continue;
+            }
+            for &(n, b) in &st.vals {
+                let i = nodes.iter().position(|&x| x == n).expect("a condition node");
+                assert_eq!(truth(&m, cnds[i]), b, "{what}: concluded {:?} = {b}", cnds[i]);
+            }
+            for &(n, d) in &st.doms {
+                let v = ev(&ar, &m, n);
+                assert!(v & d.z == 0 && v & d.o == d.o && d.slo <= v as i64 && v as i64 <= d.shi && d.ulo <= v && v <= d.uhi, "{what}: node {:?} = {v:#x} outside {d:?}", ar.get(n));
+            }
+            for &(n, k) in &st.ex {
+                assert_ne!(ev(&ar, &m, n), k, "{what}: excluded {k:#x}");
+            }
+            for &(c, x, y) in &st.rel {
+                assert!(holds(c, ev(&ar, &m, x), ev(&ar, &m, y)), "{what}: relation {c}");
+            }
+            for &(n, _) in &st.vals[g.vals.len()..] {
+                concluded += 1;
+                let i = nodes.iter().position(|&x| x == n).unwrap();
+                let kind = match cnds[i] {
+                    Cnd::Type(..) => 0u8,
+                    Cnd::Itt(..) | Cnd::Arity(..) => 1,
+                    Cnd::Cmp(..) => 2,
+                    Cnd::EqI(..) | Cnd::LtI(..) => 3,
+                    _ => 4,
+                };
+                *by_kind.entry(kind).or_insert(0) += 1;
+            }
+        }
+        // Every kind of condition is concluded in some case (the test is not vacuous).
+        for kind in 0..5u8 {
+            assert!(by_kind.get(&kind).copied().unwrap_or(0) > 0, "kind {kind} never concluded: {by_kind:?}");
+        }
+        assert!(concluded > 3000, "{concluded} {by_kind:?}");
+        let _ = cond_code(Cond::Eq);
+    }
+
+    /// Replays `row` alone, after `AX_SEED`, and after `AX_SEED` + `AX_SATURATE` (a prefix may
+    /// refuse literals it does not read). Every conclusion and fact of every replay must hold in
+    /// the model; returns whether all three refused, and the conclusions of one that did not.
+    fn replay_prefixes(ar: &mut Arena, m: &Model, g: &Gamma, row: Step, truth_of_goal: bool, what: &str) -> (bool, Vec<(u32, bool)>) {
+        let seed = Step { row: AX_SEED, a: NONE, b: NONE, c: NONE, d: NONE, k: 0 };
+        let sat = Step { row: AX_SATURATE, a: NONE, b: NONE, c: NONE, d: NONE, k: 0 };
+        let mut all_bad = true;
+        let mut vals = Vec::new();
+        for steps in [alloc::vec![row], alloc::vec![seed, row], alloc::vec![seed, sat, row]] {
+            let mut work = 0u64;
+            let st = derive_replay(ar, g, &steps, &mut work);
+            assert!(!st.bottom, "{what}: ⊥");
+            for &(n, b) in &st.vals {
+                assert!(n == g.goal && b == truth_of_goal, "{what}: concluded {b} after {} steps", steps.len());
+            }
+            for &(n, d) in &st.doms {
+                let v = ev(ar, m, n);
+                assert!(v & d.z == 0 && v & d.o == d.o && d.slo <= v as i64 && v as i64 <= d.shi && d.ulo <= v && v <= d.uhi, "{what}: node {:?} = {v:#x} outside {d:?}", ar.get(n));
+            }
+            if !st.bad && has_val(&st.vals, g.goal, row.k != 0) {
+                all_bad = false;
+                vals = st.vals.clone();
+            }
+        }
+        (all_bad, vals)
+    }
+
+    /// The literals that pin a term leaf's facts for the type and header rows: its word (or
+    /// only its primary / small / immediate-2 tag bits), its header subtag and whole header,
+    /// field 0, the sub-binary flag and the size's low bits. Each is kept when `keep` says so;
+    /// polarities are the model's.
+    fn fact_lits(r: &mut Rng, ar: &mut Arena, m: &Model, t: usize, all: bool) -> Lits {
+        let w = ar.val(t as u32);
+        let wv = m.words[t];
+        let mut lits = Lits::new();
+        let push = |ar: &mut Arena, lits: &mut Lits, c: u8, x: u32, y: u32| {
+            let n = ar.intern(Node::SetCC(c, x, y));
+            let pol = ev(ar, m, n) != 0;
+            lits.push(n, pol);
+        };
+        let ld = |ar: &mut Arena, off: i64| {
+            let k = ar.imm(off as u64);
+            let a = ar.add(w, k, false);
+            ar.intern(Node::Load(a, 0))
+        };
+        if all || r.below(2) == 0 {
+            let k = ar.imm(wv);
+            push(ar, &mut lits, C_EQ, w, k);
+        } else {
+            for mask in [3u64, 15, 0x3F] {
+                if r.below(3) != 0 {
+                    let k = ar.imm(mask);
+                    let a = ar.alu(AluOp::And, w, k);
+                    let t = ar.imm(wv & mask);
+                    push(ar, &mut lits, C_EQ, a, t);
+                }
+            }
+        }
+        if m.boxed(wv) {
+            if all || r.below(2) == 0 {
+                let h = ld(ar, -2);
+                let k = ar.imm(HDR_SUBTAG_MASK);
+                let a = ar.alu(AluOp::And, h, k);
+                let s = ar.imm(m.hdr(wv) & HDR_SUBTAG_MASK);
+                push(ar, &mut lits, C_EQ, a, s);
+            }
+            if all || r.below(2) == 0 {
+                let h = ld(ar, -2);
+                let s = ar.imm(m.hdr(wv));
+                push(ar, &mut lits, C_EQ, h, s);
+            }
+            if all || r.below(2) == 0 {
+                let f = ld(ar, 6);
+                let s = ar.imm(m.rd(wv + 6));
+                push(ar, &mut lits, C_EQ, f, s);
+            }
+            // The word between the header and field 0 (no row's operand): a row that reads the
+            // wrong offset meets a fact on it and contradicts this literal.
+            if all || r.below(2) == 0 {
+                let f = ld(ar, 2);
+                let s = ar.imm(m.rd(wv + 2));
+                push(ar, &mut lits, C_EQ, f, s);
+            }
+            if all || r.below(2) == 0 {
+                let f = ld(ar, 14);
+                let s = ar.imm(m.rd(wv + 14));
+                push(ar, &mut lits, C_EQ, f, s);
+            }
+            if all || r.below(2) == 0 {
+                let f = ld(ar, 14);
+                let k = ar.imm(1 << 62);
+                let a = ar.alu(AluOp::And, f, k);
+                let z = ar.imm(0);
+                push(ar, &mut lits, C_EQ, a, z);
+            }
+            if all || r.below(2) == 0 {
+                let f = ld(ar, 6);
+                let k = ar.imm(7);
+                let a = ar.alu(AluOp::And, f, k);
+                let z = ar.imm(0);
+                push(ar, &mut lits, C_EQ, a, z);
+            }
+        }
+        lits
+    }
+
+    /// `AX_TYPE`, `AX_HDR` and their inverses on one leaf, for every type code and both claimed
+    /// truths: a claim is concluded only when it holds in the model (and every fact the rows
+    /// add holds there), and with all of the leaf's facts known the true claim is concluded.
+    /// Exact where `value_rows_sound_on_term_models` is sparse: each case is about one leaf with
+    /// its facts, rather than a random goal among random literals.
+    #[test]
+    fn type_and_header_rows_exact_on_known_terms() {
+        let mut rng = Rng(0x7E57_B1A5_0D15);
+        let mut concluded = [0usize; 2];
+        let mut refused_false = 0usize;
+        let mut inverted = 0usize;
+        for case in 0..40_000 {
+            let mut m = Model { words: Vec::new(), class: Vec::new(), heap: TMap::new() };
+            let mut next_box = 0x10_0000u64;
+            gen_term(&mut rng, &mut m, &mut next_box);
+            let wv = m.words[0];
+            let all = rng.below(2) == 0;
+            let tuple = m.boxed(wv) && m.hdr(wv) & HDR_SUBTAG_MASK == HDR_TUPLE;
+            let c = match rng.below(3) {
+                0 if tuple => {
+                    let f0 = m.rd(wv + 6);
+                    let at = if f0 & 0x3F == TAG_ATOM && rng.below(3) != 0 { f0 >> 6 } else { rng.below(6) };
+                    let arity = if rng.below(3) != 0 { m.hdr(wv) >> HDR_ARITY_SHIFT } else { rng.below(4) };
+                    if rng.below(2) == 0 { Cnd::Itt(0, arity, at) } else { Cnd::Arity(0, arity) }
+                }
+                _ => Cnd::Type(rng.below(17) as u16, 0),
+            };
+            let t = truth(&m, c);
+            for k in [t as u64, !t as u64] {
+                let mut ar = Arena::new();
+                let mut r2 = Rng(rng.next() | 1);
+                let lits = fact_lits(&mut r2, &mut ar, &m, 0, all);
+                let goal = node_of(&mut ar, c);
+                let g = Gamma { epoch: 0, lits, vals: Vec::new(), lit_kinds: Vec::new(), unborn: Vec::new(), goal };
+                let row = if matches!(c, Cnd::Type(..)) { AX_TYPE } else { AX_HDR };
+                let mut steps = alloc::vec![Step { row: AX_SEED, a: NONE, b: NONE, c: NONE, d: NONE, k: 0 }, Step { row: AX_SATURATE, a: NONE, b: NONE, c: NONE, d: NONE, k: 0 }, Step { row, a: goal, b: NONE, c: NONE, d: NONE, k }];
+                // The inverse row after a true type claim: the facts it adds must hold too.
+                if row == AX_TYPE && t && k == 1 && !all {
+                    steps.push(Step { row: AX_TYPE_INV, a: goal, b: NONE, c: NONE, d: NONE, k: 0 });
+                }
+                let mut work = 0u64;
+                let what = format!("case {case}: word {wv:#x} hdr {:#x} {c:?} k={k} all={all}", if m.boxed(wv) { m.hdr(wv) } else { 0 });
+                let st = derive_replay(&mut ar, &g, &steps, &mut work);
+                assert!(!st.bottom, "{what}: ⊥");
+                for &(n, b) in &st.vals {
+                    assert!(n == goal && b == t, "{what}: concluded {b}");
+                }
+                for &(n, d) in &st.doms {
+                    let v = ev(&ar, &m, n);
+                    assert!(v & d.z == 0 && v & d.o == d.o && d.slo <= v as i64 && v as i64 <= d.shi && d.ulo <= v && v <= d.uhi, "{what}: node {:?} = {v:#x} outside {d:?}", ar.get(n));
+                }
+                if k != t as u64 {
+                    assert!(st.bad, "{what}: a false claim not refused");
+                    refused_false += 1;
+                } else if all && matches!(c, Cnd::Type(..)) {
+                    assert!(!st.bad && has_val(&st.vals, goal, t), "{what}: the true claim not concluded with every fact known");
+                    concluded[t as usize] += 1;
+                }
+            }
+            // A true fact given as a value fact: the inverse row (alone, after the seed, and
+            // inside `AX_SATURATE`) adds only facts that hold, and never ⊥.
+            if t {
+                let mut ar = Arena::new();
+                let mut r2 = Rng(rng.next() | 1);
+                let lits = fact_lits(&mut r2, &mut ar, &m, 0, all);
+                let goal = node_of(&mut ar, c);
+                let g = Gamma { epoch: 0, lits, vals: alloc::vec![(goal, true)], lit_kinds: Vec::new(), unborn: Vec::new(), goal };
+                let inv = if matches!(c, Cnd::Type(..)) { AX_TYPE_INV } else { AX_HDR_INV };
+                let seed = Step { row: AX_SEED, a: NONE, b: NONE, c: NONE, d: NONE, k: 0 };
+                let sat = Step { row: AX_SATURATE, a: NONE, b: NONE, c: NONE, d: NONE, k: 0 };
+                let row = Step { row: inv, a: goal, b: NONE, c: NONE, d: NONE, k: 0 };
+                for steps in [alloc::vec![row], alloc::vec![seed, row], alloc::vec![seed, sat]] {
+                    let mut work = 0u64;
+                    let what = format!("case {case}: word {wv:#x} {c:?} inverse all={all} steps {}", steps.len());
+                    let st = derive_replay(&mut ar, &g, &steps, &mut work);
+                    assert!(!st.bottom, "{what}: ⊥");
+                    for &(n, d) in &st.doms {
+                        let v = ev(&ar, &m, n);
+                        assert!(v & d.z == 0 && v & d.o == d.o && d.slo <= v as i64 && v as i64 <= d.shi && d.ulo <= v && v <= d.uhi, "{what}: node {:?} = {v:#x} outside {d:?}", ar.get(n));
+                    }
+                    if !st.bad {
+                        inverted += 1;
+                    }
+                }
+            }
+        }
+        assert!(concluded[0] > 1000 && concluded[1] > 1000 && refused_false > 30_000, "{concluded:?} {refused_false}");
+        assert!(inverted > 2000, "{inverted}");
+    }
+
+    /// `AX_PRIM` on the Bool primitives and the `Fails` forms, over leaves whose words are
+    /// known (all, or some) with the overflow literals of the operation: a claim is concluded
+    /// only when it holds; with everything known every true claim the row can make (all but a
+    /// failure, which is fail-closed) is concluded.
+    #[test]
+    fn prim_row_exact_on_known_words() {
+        let mut rng = Rng(0x0009_E10F_5EED);
+        let mut concluded = 0usize;
+        let mut refused_false = 0usize;
+        let no = cond_code(Cond::NoOvf);
+        let ov = cond_code(Cond::Ovf);
+        for case in 0..40_000 {
+            let mut m = Model { words: Vec::new(), class: Vec::new(), heap: TMap::new() };
+            let mut next_box = 0x10_0000u64;
+            gen_term(&mut rng, &mut m, &mut next_box);
+            gen_term(&mut rng, &mut m, &mut next_box);
+            for _ in 0..2 {
+                let x = rng.pick(&[0u64, 1, u64::MAX, 1 << 63, (1 << 63) - 1, 7, 15, 0x7FFF_FFFF_FFFF_FFFF ^ 15, (1 << 63) | 15]) ^ if rng.below(2) == 0 { 0 } else { rng.below(4) << 4 };
+                m.words.push(x);
+                m.class.push(0);
+            }
+            // Leaves 0 / 1 are terms (sometimes a small sum near the overflow edge), 2 / 3 machine integers.
+            if rng.below(2) == 0 {
+                m.words[0] = rng.pick(&[((1u64 << 63) - 16) | 15, (1u64 << 63) | 15, 15, 31, (u64::MAX << 4) | 15]);
+                m.words[1] = rng.pick(&[31u64, 15, (u64::MAX << 4) | 15, ((1u64 << 63) - 16) | 15]);
+            }
+            let (a, b) = if rng.below(4) == 0 { (rng.below(2) as usize, rng.below(2) as usize) } else { (0, 1) };
+            let (i, j) = (2 + rng.below(2) as usize, 2 + rng.below(2) as usize);
+            let c = match rng.below(5) {
+                0 => Cnd::FailUnbox(a),
+                1 => Cnd::FailTerm(rng.below(2) == 0, a, b),
+                2 => Cnd::FailI64(rng.below(2) == 0, i, j),
+                3 => Cnd::EqI(i, j),
+                _ => Cnd::LtI(i, j),
+            };
+            let t = truth(&m, c);
+            let all = rng.below(2) == 0;
+            for k in [t as u64, !t as u64] {
+                let mut ar = Arena::new();
+                let mut r2 = Rng(rng.next() | 1);
+                let mut lits = Lits::new();
+                let push = |ar: &mut Arena, lits: &mut Lits, n: u32| {
+                    let pol = ev(ar, &m, n) != 0;
+                    lits.push(n, pol);
+                };
+                // A word pinned by an equality literal expands to the constant, and the
+                // overflow literals speak about the leaves: the `Fails` forms get the tag
+                // literals of their term operands instead.
+                let fails = matches!(c, Cnd::FailUnbox(..) | Cnd::FailTerm(..) | Cnd::FailI64(..));
+                for leaf in 0..4 {
+                    if fails {
+                        if leaf < 2 && (all || r2.below(2) == 0) {
+                            let w = ar.val(leaf as u32);
+                            let f = ar.imm(15);
+                            let t15 = ar.alu(AluOp::And, w, f);
+                            let n = ar.intern(Node::SetCC(C_EQ, t15, f));
+                            push(&mut ar, &mut lits, n);
+                        }
+                    } else if all || r2.below(2) == 0 {
+                        let w = ar.val(leaf as u32);
+                        let kk = ar.imm(m.words[leaf]);
+                        let n = ar.intern(Node::SetCC(C_EQ, w, kk));
+                        push(&mut ar, &mut lits, n);
+                    } else if r2.below(2) == 0 && leaf < 2 {
+                        let w = ar.val(leaf as u32);
+                        let f = ar.imm(15);
+                        let t15 = ar.alu(AluOp::And, w, f);
+                        let n = ar.intern(Node::SetCC(C_EQ, t15, f));
+                        push(&mut ar, &mut lits, n);
+                    }
+                }
+                let (x, y, sub) = match c {
+                    Cnd::FailTerm(sub, a, b) => {
+                        let (wa, wb) = (ar.val(a as u32), ar.val(b as u32));
+                        let f = ar.imm(15);
+                        (wa, ar.add(wb, f, true), sub)
+                    }
+                    Cnd::FailI64(sub, i, j) => (ar.val(i as u32), ar.val(j as u32), sub),
+                    _ => (NONE, NONE, false),
+                };
+                if x != NONE && (all || r2.below(2) == 0) {
+                    let code = if r2.below(2) == 0 { no } else { ov };
+                    let n = if sub {
+                        ar.intern(Node::SetCC(code, x, y))
+                    } else {
+                        let sum = if r2.below(2) == 0 { ar.intern(Node::Add(x, y)) } else { ar.intern(Node::Add(y, x)) };
+                        let kc = ar.imm(code as u64);
+                        ar.intern(Node::Opaque(OPQ_FLAGS_COND, kc, sum))
+                    };
+                    push(&mut ar, &mut lits, n);
+                    // The other operation's overflow literal is no evidence for this one.
+                    let n2 = if sub {
+                        let sum = ar.intern(Node::Add(x, y));
+                        let kc = ar.imm(code as u64);
+                        ar.intern(Node::Opaque(OPQ_FLAGS_COND, kc, sum))
+                    } else {
+                        ar.intern(Node::SetCC(code, x, y))
+                    };
+                    if r2.below(2) == 0 {
+                        push(&mut ar, &mut lits, n2);
+                    }
+                }
+                let goal = node_of(&mut ar, c);
+                let g = Gamma { epoch: 0, lits, vals: Vec::new(), lit_kinds: Vec::new(), unborn: Vec::new(), goal };
+                let what = format!("case {case}: words {:x?} {c:?} k={k} all={all} lits {:?}", m.words, g.lits.v);
+                let (bad, _) = replay_prefixes(&mut ar, &m, &g, Step { row: AX_PRIM, a: goal, b: NONE, c: NONE, d: NONE, k }, t, &what);
+                if k != t as u64 {
+                    assert!(bad, "{what}: a false claim not refused");
+                    refused_false += 1;
+                } else if all && !(fails && t) {
+                    assert!(!bad, "{what}: the true claim not concluded with every fact known");
+                    concluded += 1;
+                }
+            }
+        }
+        assert!(concluded > 5000 && refused_false > 30_000, "{concluded} {refused_false}");
+    }
+
+    /// The six term-compare rows on two leaves whose words (and resolved runtime compares)
+    /// are known, all or some: a claim is concluded only when it holds; with everything known
+    /// each row concludes exactly the true claims its side conditions cover.
+    #[test]
+    fn compare_rows_exact_on_known_terms() {
+        let mut rng = Rng(0xC04B_A2E5);
+        let rows = [AX_WEQ, AX_IMM_NE, AX_TAG_NE, AX_IMM_ARITH, AX_SMALL_ORD, AX_TERMCMP];
+        let mut concluded = [0usize; 6];
+        let mut refused_false = 0usize;
+        for case in 0..60_000 {
+            let mut m = Model { words: Vec::new(), class: Vec::new(), heap: TMap::new() };
+            let mut next_box = 0x10_0000u64;
+            gen_term(&mut rng, &mut m, &mut next_box);
+            gen_term(&mut rng, &mut m, &mut next_box);
+            let (a, b) = if rng.below(5) == 0 { (0, 0) } else { (0, 1) };
+            let cc = rng.below(6) as u16;
+            let c = Cnd::Cmp(cc, a, b);
+            let t = truth(&m, c);
+            let ri = rng.below(6) as usize;
+            let row = rows[ri];
+            let all = rng.below(2) == 0;
+            let (wa, wb) = (m.words[a], m.words[b]);
+            for k in [t as u64, !t as u64] {
+                let mut ar = Arena::new();
+                let mut r2 = Rng(rng.next() | 1);
+                let mut lits = Lits::new();
+                let push = |ar: &mut Arena, lits: &mut Lits, n: u32| {
+                    let pol = ev(ar, &m, n) != 0;
+                    lits.push(n, pol);
+                };
+                // The resolved compare speaks about the leaves; a word pinned by an equality
+                // literal expands to the constant: `AX_TERMCMP` gets only the compares.
+                for leaf in [a, b] {
+                    if row != AX_TERMCMP && (all || r2.below(2) == 0) {
+                        let w = ar.val(leaf as u32);
+                        let kk = ar.imm(m.words[leaf]);
+                        let n = ar.intern(Node::SetCC(C_EQ, w, kk));
+                        push(&mut ar, &mut lits, n);
+                    }
+                }
+                // With everything known, only the compare of the condition's exactness:
+                // `find_term_cmp` takes the first compare of the two words, whichever its
+                // exactness, and the row then refuses a mismatch (a certificate names `s.b`).
+                let want = (cc <= 1) as u32;
+                for exact in 0..2u32 {
+                    if if all { exact == want } else { r2.below(2) == 0 } {
+                        let (xa, xb) = (ar.val(a as u32), ar.val(b as u32));
+                        let tc = ar.intern(Node::Opaque(OPQ_TERM_CMP + exact, xa, xb));
+                        let kv = ar.imm(term_cmp(&m, a, b) as u64);
+                        let n = ar.intern(Node::SetCC(C_EQ, tc, kv));
+                        push(&mut ar, &mut lits, n);
+                    }
+                }
+                let goal = node_of(&mut ar, c);
+                let g = Gamma { epoch: 0, lits, vals: Vec::new(), lit_kinds: Vec::new(), unborn: Vec::new(), goal };
+                let what = format!("case {case}: words {wa:#x} {wb:#x} {c:?} row {row} k={k} all={all}");
+                let (bad, _) = replay_prefixes(&mut ar, &m, &g, Step { row, a: goal, b: NONE, c: NONE, d: NONE, k }, t, &what);
+                if k != t as u64 {
+                    assert!(bad, "{what}: a false claim not refused");
+                    refused_false += 1;
+                    continue;
+                }
+                if !all {
+                    continue;
+                }
+                let equal = (cc == 0 || cc == 2) == t;
+                let imm = |w: u64| w & 3 == 3;
+                let expect = match row {
+                    AX_WEQ => cc <= 3 && equal && wa == wb,
+                    AX_IMM_NE => cc <= 1 && !equal && wa != wb && (imm(wa) || imm(wb)),
+                    AX_TAG_NE => cc <= 1 && !equal && wa & 3 != wb & 3,
+                    AX_IMM_ARITH => (cc == 2 || cc == 3) && !equal && wa != wb && imm(wa) && imm(wb),
+                    AX_SMALL_ORD => (cc == 4 || cc == 5) && small(wa) && small(wb),
+                    _ => true,
+                };
+                assert_eq!(!bad, expect, "{what}: concluded vs the row's coverage");
+                if expect {
+                    concluded[ri] += 1;
+                }
+            }
+        }
+        assert!(concluded.iter().all(|&n| n > 100) && refused_false > 40_000, "{concluded:?} {refused_false}");
+    }
+
+    /// `AX_TERMCMP` with a named compare (`s.b`) uses it only when it is the compare of exactly
+    /// these two words, of the claim's exactness, in `Γ.epoch`: a compare of another pair, of the
+    /// other exactness (`1 == 1.0` but not `=:=`), or of another epoch decides nothing.
+    #[test]
+    fn termcmp_uses_only_the_named_compare_of_its_words() {
+        use crate::certcheck_mach::TERM_CMP_WRITES;
+        // (exactness, left leaf, right leaf, epoch) of the named compare; it says "less" (-1)
+        // or "equal" (0); the claim is about leaves 0 and 1 in epoch 0.
+        let decoys: [(u32, u32, u32, u32, i64, u16, u64); 4] = [
+            (0, 0, 2, 0, -1, 4, 1), // `<` from a compare of leaves 0 and 2
+            (0, 2, 1, 0, -1, 4, 1), // `<` from a compare of leaves 2 and 1
+            (0, 0, 1, 1, -1, 4, 1), // `<` from a compare of another epoch
+            (0, 0, 1, 0, 0, 0, 1),  // `=:=` from an arithmetic `==`
+        ];
+        for (i, &(ex, l, r, e, val, cc, k)) in decoys.iter().enumerate() {
+            let mut ar = Arena::new();
+            let (x, y) = (ar.val(0), ar.val(1));
+            let (xl, xr) = (ar.val(l), ar.val(r));
+            let tc = ar.intern(Node::Opaque(OPQ_TERM_CMP + 2 * (e * TERM_CMP_WRITES) + ex, xl, xr));
+            let kv = ar.imm(val as u64);
+            let lit = ar.intern(Node::SetCC(C_EQ, tc, kv));
+            let mut lits = Lits::new();
+            lits.push(lit, true);
+            let claim = ar.intern(Node::Op(OP_CMP + cc, x, y));
+            let g = Gamma { epoch: 0, lits, vals: Vec::new(), lit_kinds: Vec::new(), unborn: Vec::new(), goal: claim };
+            let seed = Step { row: AX_SEED, a: NONE, b: NONE, c: NONE, d: NONE, k: 0 };
+            let row = Step { row: AX_TERMCMP, a: claim, b: tc, c: NONE, d: NONE, k };
+            for steps in [alloc::vec![row], alloc::vec![seed, row]] {
+                let mut work = 0u64;
+                let st = derive_replay(&mut ar, &g, &steps, &mut work);
+                assert!(st.bad && !has_val(&st.vals, claim, k != 0), "decoy {i}: concluded from another compare");
+            }
+        }
+        // The named compare of the right pair, exactness and epoch decides (the test is not vacuous).
+        let mut ar = Arena::new();
+        let (x, y) = (ar.val(0), ar.val(1));
+        // `<` is an arithmetic order: the compare of exactness 0.
+        let tc = ar.intern(Node::Opaque(OPQ_TERM_CMP, x, y));
+        let kv = ar.imm((-1i64) as u64);
+        let lit = ar.intern(Node::SetCC(C_EQ, tc, kv));
+        let mut lits = Lits::new();
+        lits.push(lit, true);
+        let claim = ar.intern(Node::Op(OP_CMP + 4, x, y));
+        let g = Gamma { epoch: 0, lits, vals: Vec::new(), lit_kinds: Vec::new(), unborn: Vec::new(), goal: claim };
+        let mut work = 0u64;
+        let st = derive_replay(&mut ar, &g, &[Step { row: AX_SEED, a: NONE, b: NONE, c: NONE, d: NONE, k: 0 }, Step { row: AX_TERMCMP, a: claim, b: tc, c: NONE, d: NONE, k: 1 }], &mut work);
+        assert!(!st.bad && has_val(&st.vals, claim, true));
+    }
+
+    /// `AX_HDR_INV` reads a header only from a true `IS_TAGGED_TUPLE` / `TEST_ARITY` fact: the
+    /// same shape with any other op (an integer parameter, a header literal to meet) is refused
+    /// and adds no fact.
+    #[test]
+    fn header_inverse_only_for_header_tests() {
+        let ops = [OP_CMP, OP_CMP + 2, OP_CMP + 4, OP_EQ_I64, OP_LT_I64, OP_TYPE_TEST + 12, OP_UNBOX_I64, OP_ADD_I64, crate::ssa_sym::ssa::OP_BS_TEST_UNIT];
+        for op in ops {
+            let mut ar = Arena::new();
+            let v = ar.val(0);
+            let p = ar.intern(Node::Int(2));
+            let a = ar.intern(Node::Op(op, v, p));
+            let k = ar.imm((-2i64) as u64);
+            let ha = ar.add(v, k, false);
+            let h = ar.intern(Node::Load(ha, 0));
+            let hk = ar.imm(make_header(HDR_MAP, 3));
+            let lit = ar.intern(Node::SetCC(C_NE, h, hk));
+            let mut lits = Lits::new();
+            lits.push(lit, true);
+            let g = Gamma { epoch: 0, lits, vals: alloc::vec![(a, true)], lit_kinds: Vec::new(), unborn: Vec::new(), goal: a };
+            let mut work = 0u64;
+            let st = derive_replay(&mut ar, &g, &[Step { row: AX_HDR_INV, a, b: h, c: NONE, d: NONE, k: 0 }], &mut work);
+            assert!(st.bad, "op {op}");
+            assert!(!st.doms.iter().any(|&(n, _)| n == h), "op {op}: a header fact");
+            // Nor does `AX_HDR` decide another op from the header (`BS_TEST_UNIT(v, 2)` with a
+            // header that would say `TEST_ARITY(v, 2)`).
+            let mut ar = Arena::new();
+            let v = ar.val(0);
+            let p = ar.intern(Node::Int(2));
+            let a = ar.intern(Node::Op(op, v, p));
+            let k = ar.imm((-2i64) as u64);
+            let ha = ar.add(v, k, false);
+            let h = ar.intern(Node::Load(ha, 0));
+            let hk = ar.imm(make_header(HDR_TUPLE, 2));
+            let lit = ar.intern(Node::SetCC(C_EQ, h, hk));
+            let mut lits = Lits::new();
+            lits.push(lit, true);
+            let g = Gamma { epoch: 0, lits, vals: Vec::new(), lit_kinds: Vec::new(), unborn: Vec::new(), goal: a };
+            let mut work = 0u64;
+            let seed = Step { row: AX_SEED, a: NONE, b: NONE, c: NONE, d: NONE, k: 0 };
+            let st = derive_replay(&mut ar, &g, &[seed, Step { row: AX_HDR, a, b: h, c: NONE, d: NONE, k: 1 }], &mut work);
+            assert!(st.bad && !has_val(&st.vals, a, true), "op {op}: decided from the header");
+        }
+        // The same header literal does decide `TEST_ARITY(v, 2)` (the test is not vacuous).
+        let mut ar = Arena::new();
+        let v = ar.val(0);
+        let p = ar.intern(Node::Int(2));
+        let a = ar.intern(Node::Op(OP_TEST_ARITY, v, p));
+        let k = ar.imm((-2i64) as u64);
+        let ha = ar.add(v, k, false);
+        let h = ar.intern(Node::Load(ha, 0));
+        let hk = ar.imm(make_header(HDR_TUPLE, 2));
+        let lit = ar.intern(Node::SetCC(C_EQ, h, hk));
+        let mut lits = Lits::new();
+        lits.push(lit, true);
+        let g = Gamma { epoch: 0, lits, vals: Vec::new(), lit_kinds: Vec::new(), unborn: Vec::new(), goal: a };
+        let mut work = 0u64;
+        let seed = Step { row: AX_SEED, a: NONE, b: NONE, c: NONE, d: NONE, k: 0 };
+        let st = derive_replay(&mut ar, &g, &[seed, Step { row: AX_HDR, a, b: h, c: NONE, d: NONE, k: 1 }], &mut work);
+        assert!(!st.bad && has_val(&st.vals, a, true));
+    }
+
+}
+
+/// `Γ.unborn` and literal-pool tags (mutation-test coverage, RC 2026-12-16).
+#[cfg(test)]
+mod unborn_tests {
+    use super::*;
+    use crate::mach::Cond;
+    use crate::ssa_sym::sym::cond_code;
+
+    /// A value read by a row (directly, or through value operations) that is unborn in
+    /// `Γ.epoch` has no word there: the row is refused; the same derivation with the leaf born
+    /// concludes.
+    #[test]
+    fn unborn_values_have_no_word() {
+        let mut ar = Arena::new();
+        let (x, y, z) = (ar.val(0), ar.val(1), ar.val(2));
+        // `x` is an atom: the 6-bit tag literal.
+        let m = ar.imm(0x3F);
+        let t = ar.intern(Node::And(x, m));
+        let atom = ar.imm(crate::abi::TAG_ATOM);
+        let lit = ar.intern(Node::SetCC(cond_code(Cond::Eq), t, atom));
+        let is_atom = ar.intern(Node::Op(OP_TYPE_TEST + 3, x, NONE));
+        let mk = |unborn: Vec<u32>, goal: u32| {
+            let mut lits = Lits::new();
+            lits.push(lit, true);
+            Gamma { epoch: 0, lits, vals: Vec::new(), lit_kinds: Vec::new(), unborn, goal }
+        };
+        let steps = [Step { row: AX_SEED, a: NONE, b: NONE, c: NONE, d: NONE, k: 0 }, Step { row: AX_W_BWD, a: t, b: NONE, c: NONE, d: NONE, k: 0 }, Step { row: AX_TYPE, a: NONE, b: NONE, c: NONE, d: NONE, k: 1 }];
+        let mut w = 0u64;
+        let born = derive_replay(&mut ar, &mk(Vec::new(), is_atom), &steps, &mut w);
+        assert!(concludes(&born, is_atom, true));
+        for unborn in [alloc::vec![x], alloc::vec![y, x], alloc::vec![z, y, x]] {
+            let st = derive_replay(&mut ar, &mk(unborn.clone(), is_atom), &steps, &mut w);
+            assert!(!concludes(&st, is_atom, true), "{unborn:?}");
+        }
+        let other = derive_replay(&mut ar, &mk(alloc::vec![y, z], is_atom), &steps, &mut w);
+        assert!(concludes(&other, is_atom, true));
+        // Through value operations (both operands, `Op` and `Fails`).
+        for (n, leaf) in [(ar.intern(Node::Op(OP_ADD_I64, x, y)), y), (ar.intern(Node::Op(OP_ADD_I64, y, x)), y), (ar.intern(Node::Fails(OP_ADD_I64, y, x)), y), (ar.intern(Node::Fails(OP_ADD_I64, x, y)), y), (ar.intern(Node::Op(OP_SUB_I64, x, x)), x)] {
+            let g = mk(alloc::vec![leaf], is_atom);
+            assert!(unborn_leaf(&ar, &g, n), "{:?}", ar.get(n));
+            let g2 = mk(alloc::vec![z], is_atom);
+            assert!(!unborn_leaf(&ar, &g2, n), "{:?}", ar.get(n));
+            assert_eq!(word(&mut ar, &g, n, &mut w), NONE);
+        }
+        assert!(listed(&[3, 4, 5], 5) && listed(&[5], 5) && !listed(&[3, 4], 5) && !listed(&[], 5));
+    }
+
+    /// `AX_LIT_TAG`: a literal-pool word has the primary tag `Γ.lit_kinds` gives it, list (1) or
+    /// boxed (2) only; any other kind, an unlisted literal or a non-literal word is refused.
+    #[test]
+    fn literal_tags() {
+        let mut ar = Arena::new();
+        let l3 = ar.intern(Node::Literal(3));
+        let l4 = ar.intern(Node::Literal(4));
+        let v = ar.val(0);
+        let g = Gamma { epoch: 0, lits: Lits::new(), vals: Vec::new(), lit_kinds: alloc::vec![(3, 2), (4, 1), (5, 3), (4, 1)], unborn: Vec::new(), goal: NONE };
+        let mut w = 0u64;
+        let one = |ar: &mut Arena, a: u32, w: &mut u64| derive_replay(ar, &g, &[Step { row: AX_LIT_TAG, a, b: NONE, c: NONE, d: NONE, k: 0 }], w);
+        let st = one(&mut ar, l3, &mut w);
+        assert!(!st.bad);
+        let d = dom_of(&ar, &st, l3);
+        assert_eq!((d.o & 3, d.z & 3), (2, 1));
+        let st = one(&mut ar, l4, &mut w);
+        let d = dom_of(&ar, &st, l4);
+        assert_eq!((d.o & 3, d.z & 3), (1, 2));
+        assert_eq!(d.o & !3, 0);
+        assert_eq!(d.z & !3, 0);
+        let l5 = ar.intern(Node::Literal(5));
+        let l6 = ar.intern(Node::Literal(6));
+        assert!(one(&mut ar, l5, &mut w).bad);
+        assert!(one(&mut ar, l6, &mut w).bad);
+        assert!(one(&mut ar, v, &mut w).bad);
     }
 }
