@@ -72,6 +72,7 @@ cat "$out/check.txt"
 python3 "$here/c15.py" cases "$out/events.jsonl" "$out/atoms.bin" "$out/c15"
 grep -E '"(rt\.Bif|c15dbg)' "$out/events.jsonl" > "$out/c15-events.jsonl" || true
 grep -E '"rt\.(MakeFun|ApplyFun)"' "$out/events.jsonl" > "$out/fun-events.jsonl" || true
+grep -E '"(rt\.ApplyMfa|thunk\.applyMfaPacked)"' "$out/events.jsonl" > "$out/apply-events.jsonl" || true
 if [ -n "${MACHEV_PROBE_SPEC:-}" ]; then
   $MACHEV_PROBE_SPEC "$out/c15-cases.txt" > "$out/c15-spec.txt"
   c15=0
