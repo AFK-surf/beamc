@@ -3,7 +3,7 @@
 
 GitHub runs no `pull_request` workflow while a pull request is in conflict (it builds no merge
 ref), so a head pushed then has no check run at all and the merge gate cannot take it. This is
-called by `pr-conflict-ci.yml` (`pull_request_target`, which does fire then) with the pull
+called by `pr-conflict-ci.yml` (on a push to the head branch) with the pull
 request's number. Once GitHub has computed mergeability:
 
 - mergeable: nothing to do, the `pull_request` workflows run as usual (on the merge ref);
