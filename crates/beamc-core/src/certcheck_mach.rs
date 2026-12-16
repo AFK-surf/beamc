@@ -2004,6 +2004,11 @@ mod path_check {
         let dst = match ins {
             SsaInstr::CallBif { dst, exc: None, .. } => Some(*dst),
             SsaInstr::Send { dst, .. } => Some(*dst),
+            // Runtime-table producer rows (T14): the apply / fun-call resolvers' calls and
+            // `MakeFun`, paired by `barrier_key` (`B_CALL_APPLY` / `B_CALL_FUN` / `B_MAKE_FUN`).
+            SsaInstr::CallApply { dst, exc: None, .. } => Some(*dst),
+            SsaInstr::CallFun { dst, exc: None, .. } => Some(*dst),
+            SsaInstr::MakeFun { dst, .. } => Some(*dst),
             _ => None,
         };
         if let Some(d) = dst {

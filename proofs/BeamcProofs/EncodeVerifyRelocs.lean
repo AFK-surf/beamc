@@ -55,7 +55,7 @@ private theorem add1_u32 (k k1 : Std.U32) (h : k + 1#u32 = ok k1) : k1.val = k.v
 /-- `nm` is the symbol of a certified runtime callee: the encoder's symbol
 (`NativeThunk::func_symbol` of its reserved id) of an admitted row of `RT_ENTRIES`. -/
 def CertifiedRtName (nm : Str) : Prop :=
-  ∃ (a : Array mach_verify.linear.table.RtEntry 10#usize) (i : Std.Usize)
+  ∃ (a : Array mach_verify.linear.table.RtEntry 13#usize) (i : Std.Usize)
     (e : mach_verify.linear.table.RtEntry) (id : Std.U32) (symbol : Str),
     mach_verify.linear.table.RT_ENTRIES = ok a ∧ Array.index_usize a i = ok e ∧
     e.admitted = true ∧
@@ -136,7 +136,7 @@ theorem defined_symbol_true (out : encode.CompiledProgram) (nm : Str)
 theorem certified_rt_symbol_true (nm : Str)
     (h : encode.verify.certified_rt_symbol nm = ok true) : CertifiedRtName nm := by
   unfold encode.verify.certified_rt_symbol encode.verify.certified_rt_symbol_loop at h
-  refine loop_ind _ (fun (z : Bool × Std.Usize) => 10 - z.2.val)
+  refine loop_ind _ (fun (z : Bool × Std.Usize) => 13 - z.2.val)
     (fun z => z.1 = true → CertifiedRtName nm) (fun y => y = true → CertifiedRtName nm) ?_
     (false, 0#usize) true (fun hf => by cases hf) h rfl
   rintro ⟨found, i⟩ hinv
@@ -144,8 +144,8 @@ theorem certified_rt_symbol_true (nm : Str)
   dsimp only
   simp only [encode.verify.certified_rt_symbol_loop.body]
   try dsimp only
-  have hlen : ∀ a : Array mach_verify.linear.table.RtEntry 10#usize,
-      (Slice.len (Array.to_slice a)).val = 10 := by
+  have hlen : ∀ a : Array mach_verify.linear.table.RtEntry 13#usize,
+      (Slice.len (Array.to_slice a)).val = 13 := by
     intro a; simp [Slice.len, Array.to_slice]
   constructor
   · intro y hy hyt
@@ -165,7 +165,7 @@ theorem certified_rt_symbol_true (nm : Str)
     simp only [lift, bind_ok] at hx
     split at hx
     · rename_i hlt
-      have hil : i.val < 10 := by rw [← hlen a]; exact hlt
+      have hil : i.val < 13 := by rw [← hlen a]; exact hlt
       obtain ⟨e, he, hx⟩ := (bind_eq_ok _ _ _).mp hx
       obtain ⟨found1, hf1, hx⟩ := (bind_eq_ok _ _ _).mp hx
       obtain ⟨i3, hi3, hx⟩ := (bind_eq_ok _ _ _).mp hx

@@ -357,7 +357,7 @@ theorem call_bif_direct_loop_ok {p : mach_verify.segprod.Prod} {s : Std.I64} {n 
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {args : alloc.vec.Vec Std.U32}
     (h : mach_verify.segprod.call_bif_direct_loop p.ri.pool p.ri.args p.ri.rets p.ri.s0 p.ri.s1
       p.ri.sp p.ri.ctx p.ri.heap p.ri.cret p.ri.fs1 p.label_pos p.is_cut p.frame p.steps p.ends
-      p.resolved p.exc_branches ar s n (alloc.vec.Vec.new Std.U32) 0#usize = ok (ar', args)) :
+      p.resolved p.dyn_call p.resolver_pos p.last_callind p.exc_branches ar s n (alloc.vec.Vec.new Std.U32) 0#usize = ok (ar', args)) :
     args.val.length = n.val ∧ BifArgs p s ar ar' args.val := by
   unfold mach_verify.segprod.call_bif_direct_loop at h
   refine BeamcProofs.Opt.Escape.loop_success _

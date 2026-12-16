@@ -5,6 +5,7 @@ public import BeamcCore.Abi.Funs
 public import BeamcCore.Encode.Types
 public import BeamcCore.Mach.Funs
 public import BeamcCore.Opt.Stages
+public import BeamcCore.Verify.Funs
 @[expose] public section
 open Aeneas Aeneas.Std Result ControlFlow Error
 set_option linter.dupNamespace false
@@ -541,6 +542,9 @@ structure mach_verify.segprod.Prod where
   steps : alloc.vec.Vec opt_verify.seg.SymStep
   ends : alloc.vec.Vec (Std.U32 × opt_verify.seg.SegEnd)
   resolved : Option (Std.U32 × Std.U32 × Std.U32)
+  dyn_call : Option (Std.U32 × (alloc.vec.Vec Std.U32) × Std.U32)
+  resolver_pos : Std.Usize
+  last_callind : Std.Usize
   exc_branches : alloc.vec.Vec Std.U32
 
 /-- [beamc_core::mach_verify::segprod::Op]

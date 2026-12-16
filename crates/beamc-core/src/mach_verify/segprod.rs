@@ -180,6 +180,16 @@ struct Prod {
     steps: Vec<SymStep>,
     ends: Vec<(u32, SegEnd)>,
     resolved: Option<(u32, u32, u32)>,
+    /// A runtime-table resolver row's call (`RtResult::Resolver`) awaiting its `CallInd`: the
+    /// source barrier, its leading operands, the x-register operand count.
+    dyn_call: Option<(u32, Vec<u32>, u32)>,
+    /// The op position of the resolver (`ApplyMfaPacked` or a `Resolver` row) whose result
+    /// `resolved` / `dyn_call` hold; `NOPOS` once a `CallInd` has taken it. A `CallInd` uses it
+    /// only at exactly `resolver; CmpRI cret, 0; Jcc Eq; CallInd cret`.
+    resolver_pos: usize,
+    /// The op position of the last `CallInd` that produced its barrier (its exception check,
+    /// `call_exc_value`).
+    last_callind: usize,
     exc_branches: Vec<u32>,
 }
 
@@ -260,6 +270,9 @@ pub fn produce(ar: &mut Arena, mf: &PhysMachFunction, target: Target, nblocks: u
         steps: Vec::new(),
         ends: Vec::new(),
         resolved: None,
+        dyn_call: None,
+        resolver_pos: NOPOS,
+        last_callind: NOPOS,
         exc_branches: Vec::new(),
     };
     let (segs, excs) = all_segs(&mut p, mf, sigs, atoms, ar, &starts, &sps)?;
@@ -794,8 +807,15 @@ fn call_exc_value(p: &Prod, mf: &PhysMachFunction, at: usize, k: u64) -> bool {
                 k == nv
             }
         }
-        MachOp::CallInd { .. } => k == nv && p.resolved.is_some(),
+        MachOp::CallInd { .. } => k == nv && p.last_callind == at,
         MachOp::CallRt { sym: RtSym::Send, .. } => k == nv,
+        // A runtime-table row's failure sentinel (T14).
+        MachOp::CallRt { sym, .. } => {
+            match crate::mach_verify::linear::table::rt_row(crate::abi_names::native_thunk::NativeThunk::from_rt(sym)) {
+                Some(row) => row.fail_sentinel == Some(k),
+                None => false,
+            }
+        }
         _ => false,
     }
 }
@@ -1282,6 +1302,8 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
                 None => return Err(ERR_PACKED_MFA),
             };
             p.resolved = Some(((packed & 0xFFFF) as u32, ((packed >> 16) & 0xFFFF) as u32, ((packed >> 32) & 0xFFFF) as u32));
+            p.dyn_call = None;
+            p.resolver_pos = pos;
             if tail_mfa_at(p, mf, pos) {
                 // `TailMfa`: one `B_CALL_BIF` barrier on the X registers, then the return of
                 // its result.
@@ -1313,17 +1335,7 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
             }
             Ok(Op::Step(StepKind::Float, ws))
         }
-        MachOp::CallInd { .. } => {
-            let (m, f, n) = match p.resolved {
-                Some(x) => x,
-                None => return Err(ERR_CALLIND_UNRESOLVED),
-            };
-            let args = xreg_words(ar, n)?;
-            let r0 = p.ri.rets[0] as u32;
-            let ws = call_clobbers(p, ar, &[r0]);
-            let roots = call_roots(p, mf, ar, pos, s);
-            Ok(Op::Step(StepKind::Barrier { op: B_CALL_BIF, imm: two(m as u64, f as u64), args, roots }, ws))
-        }
+        MachOp::CallInd { reg, .. } => call_ind(p, mf, ar, pos, s, *reg),
         MachOp::CallFunc { func, .. } if *func >= 0xFFFF_FF00 => Err(ERR_NATIVE_THUNK),
         // T7.
         MachOp::CallFunc { func, .. } => {
@@ -1408,9 +1420,158 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
             ws[0].val = ar.intern(term_cmp_seg(exact, a, b));
             Ok(Op::Step(StepKind::Float, ws))
         }
-        MachOp::CallRt { .. } => Err(ERR_CALLRT),
+        // T14: a runtime entry whose row in the runtime-entry table (`RT_ENTRIES`) is a producer
+        // pattern (`CallRt sym ⇒ Barrier{row}`).
+        MachOp::CallRt { sym, .. } => rt_row_call(p, mf, ar, pos, s, *sym),
         _ => Err(ERR_OP),
     }
+}
+
+/// `CallInd reg` at `pos`: the call the resolver at `pos - 3` resolved, taken (cleared) here.
+/// Only `resolver; CmpRI cret, 0; Jcc Eq; CallInd cret` qualifies: the call's target is the
+/// resolver's result in `cret`, written by nothing in between. A `Resolver` row's call
+/// (`dyn_call`) is `Barrier{row.barrier}` on its leading operands and the x registers; an
+/// `ApplyMfaPacked` call (`resolved`) is `Barrier B_CALL_BIF [m, f]` on the x registers.
+fn call_ind(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64, reg: u8) -> Result<Op, u16> {
+    let at = p.resolver_pos;
+    if reg != p.ri.cret || at == NOPOS || pos < 3 || at != pos - 3 {
+        return Err(ERR_CALLIND_UNRESOLVED);
+    }
+    let cmp_ok = match mf.ops[pos - 2] {
+        MachOp::CmpRI { a, imm } => a == p.ri.cret && imm == 0,
+        _ => false,
+    };
+    let jcc_ok = matches!(mf.ops[pos - 1], MachOp::Jcc { cond: Cond::Eq, .. });
+    if !cmp_ok || !jcc_ok {
+        return Err(ERR_CALLIND_UNRESOLVED);
+    }
+    let d = p.dyn_call.clone();
+    let r = p.resolved;
+    p.dyn_call = None;
+    p.resolved = None;
+    p.resolver_pos = NOPOS;
+    p.last_callind = pos;
+    let r0 = p.ri.rets[0] as u32;
+    match d {
+        Some((op, pre, n)) => {
+            // The call a runtime-table resolver row resolved (`RtResult::Resolver`).
+            let xs = xreg_words(ar, n)?;
+            let mut args = pre;
+            let mut i = 0;
+            while i < xs.len() {
+                args.push(xs[i]);
+                i += 1;
+            }
+            let ws = call_clobbers(p, ar, &[r0]);
+            let roots = call_roots(p, mf, ar, pos, s);
+            Ok(Op::Step(StepKind::Barrier { op, imm: Vec::new(), args, roots }, ws))
+        }
+        None => match r {
+            Some((m, f, n)) => {
+                let args = xreg_words(ar, n)?;
+                let ws = call_clobbers(p, ar, &[r0]);
+                let roots = call_roots(p, mf, ar, pos, s);
+                Ok(Op::Step(StepKind::Barrier { op: B_CALL_BIF, imm: two(m as u64, f as u64), args, roots }, ws))
+            }
+            None => Err(ERR_CALLIND_UNRESOLVED),
+        },
+    }
+}
+
+/// **T14**: `CallRt sym` by the runtime-entry table's row for `sym`
+/// (`mach_verify::linear::table::RT_ENTRIES`): a `Resolver` row is a clobbering step that
+/// records its barrier, leading operands (the machine arguments) and x-register count for the
+/// `CallInd` that follows; a `Fresh` row (`MakeFun`) is the barrier itself, its immediate the
+/// callee read off the `LeaSym` of the x-entry, its operands the x registers. No row, or an
+/// `Own` row (an entry with its own rule above): `ERR_CALLRT`.
+fn rt_row_call(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64, sym: RtSym) -> Result<Op, u16> {
+    use crate::mach_verify::linear::table::{rt_row, RtResult};
+    let row = match rt_row(crate::abi_names::native_thunk::NativeThunk::from_rt(sym)) {
+        Some(r) => r,
+        None => return Err(ERR_CALLRT),
+    };
+    let na = row.args as usize;
+    // A row that may switch the process out (`suspends`, K2's `call_suspends` thunk half) is
+    // not a barrier: the producer refuses it.
+    if row.barrier == 0 || row.suspends || na == 0 || na >= p.ri.args.len() {
+        return Err(ERR_CALLRT);
+    }
+    match row.result {
+        RtResult::Resolver => {
+            // Arguments `ctx, ops.., n`: the operands, then the immediate x-register count.
+            let n = match const_before(mf, pos, p.ri.args[na]) {
+                Some(k) if k <= 0xFFFF => k as u32,
+                _ => return Err(ERR_CALLRT),
+            };
+            let mut pre = Vec::new();
+            let mut i = 1;
+            while i < na {
+                pre.push(reg(p, ar, p.ri.args[i], s));
+                i += 1;
+            }
+            p.dyn_call = Some((row.barrier, pre, n));
+            p.resolved = None;
+            p.resolver_pos = pos;
+            // The resolved code address: a clobber (no machine tree describes it).
+            let cret = p.ri.cret as u32;
+            let mut ws = Vec::new();
+            ws.push(Write { loc: Loc::Reg(cret), val: NONE });
+            let rest = call_clobbers(p, ar, &[]);
+            let mut j = 0;
+            while j < rest.len() {
+                ws.push(rest[j].clone());
+                j += 1;
+            }
+            Ok(Op::Step(StepKind::Float, ws))
+        }
+        RtResult::Fresh => {
+            // Arguments `ctx, x-entry, k, n`: the callee, an immediate, the x-register count.
+            let callee = match xentry_before(mf, pos, p.ri.args[1]) {
+                Some(f) => f,
+                None => return Err(ERR_CALLRT),
+            };
+            let n = match const_before(mf, pos, p.ri.args[na]) {
+                Some(k) if k <= 0xFFFF => k as u32,
+                _ => return Err(ERR_CALLRT),
+            };
+            let args = xreg_words(ar, n)?;
+            let cret = p.ri.cret as u32;
+            let ws = call_clobbers(p, ar, &[cret]);
+            let roots = call_roots(p, mf, ar, pos, s);
+            Ok(Op::Step(StepKind::Barrier { op: row.barrier, imm: one(callee as u64), args, roots }, ws))
+        }
+        RtResult::Own => Err(ERR_CALLRT),
+    }
+}
+
+/// The x-entry `LeaSym r, XEntry(f)` sets `r` to on the straight line before `pos`.
+fn xentry_before(mf: &PhysMachFunction, pos: usize, r: u8) -> Option<u32> {
+    let mut out: Option<u32> = None;
+    let mut done = false;
+    let mut i = pos;
+    while i > 0 && !done {
+        i -= 1;
+        match &mf.ops[i] {
+            MachOp::LeaSym { dst, sym } => {
+                if *dst == r {
+                    if let SymRef::XEntry(f) = sym {
+                        out = Some(*f);
+                    }
+                    done = true;
+                }
+            }
+            MachOp::Label(_) | MachOp::Jmp { .. } | MachOp::CallFunc { .. } | MachOp::CallRt { .. } | MachOp::CallInd { .. } => {
+                done = true;
+            }
+            MachOp::MovRR { dst, .. } | MachOp::MovRI { dst, .. } | MachOp::Load { dst, .. } | MachOp::Lea { dst, .. } | MachOp::AluRR { dst, .. } | MachOp::AluRI { dst, .. } => {
+                if *dst == r {
+                    done = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 fn float_un(p: &Prod, ar: &mut Arena, code: u32, dst: u8, src: u8, s: i64) -> Result<Op, u16> {
@@ -1887,6 +2048,122 @@ mod tests {
         assert_eq!(gc_room(&run(&heap_check_fn(3)).unwrap()), Some(24));
         // The stub asks for another size: no room known.
         assert_eq!(gc_room(&run(&heap_check_fn(2)).unwrap()), Some(0));
+    }
+
+    /// `FrameEnter; <body>; FrameExit; ret; L1: mov rax, NV; FrameExit; ret` (L1: the exact
+    /// propagation block every exception check folds into).
+    fn dyn_fn(body: Vec<MachOp>) -> PhysMachFunction {
+        let nv = TERM_THE_NON_VALUE;
+        let mut ops = alloc::vec![MachOp::FrameEnter { frame: 16 }];
+        ops.extend(body);
+        ops.extend(alloc::vec![
+            MachOp::FrameExit { frame: 16 },
+            MachOp::Ret,
+            MachOp::Label(1),
+            MachOp::MovRI { dst: 0, imm: nv },
+            MachOp::FrameExit { frame: 16 },
+            MachOp::Ret,
+        ]);
+        mf(ops, 16, 1, Vec::new())
+    }
+
+    /// `apply_fun(x1, 1)`: the resolver, its check, the `CallInd`, its check.
+    fn apply_fun_call() -> Vec<MachOp> {
+        let ri = reg_info(Target::LinuxX86_64);
+        let nv = TERM_THE_NON_VALUE;
+        alloc::vec![
+            MachOp::MovRI { dst: ri.args[2], imm: 1 },
+            MachOp::CallRt { sym: RtSym::ApplyFun, safepoint: 0 },
+            MachOp::CmpRI { a: ri.cret, imm: 0 },
+            MachOp::Jcc { cond: Cond::Eq, label: 1 },
+            MachOp::CallInd { reg: ri.cret, safepoint: 0 },
+            MachOp::CmpRI { a: ri.rets[0], imm: nv as i32 },
+            MachOp::Jcc { cond: Cond::Eq, label: 1 },
+        ]
+    }
+
+    /// `m:f/2` through the packed-MFA resolver, then its `CallInd`.
+    fn apply_mfa_call() -> Vec<MachOp> {
+        let ri = reg_info(Target::LinuxX86_64);
+        let nv = TERM_THE_NON_VALUE;
+        alloc::vec![
+            MachOp::MovRI { dst: ri.args[1], imm: 7 | (9 << 16) | (2 << 32) },
+            MachOp::CallFunc { func: THUNK_APPLY_MFA_PACKED, safepoint: 0 },
+            MachOp::CmpRI { a: ri.cret, imm: 0 },
+            MachOp::Jcc { cond: Cond::Eq, label: 1 },
+            MachOp::CallInd { reg: ri.cret, safepoint: 0 },
+            MachOp::CmpRI { a: ri.rets[0], imm: nv as i32 },
+            MachOp::Jcc { cond: Cond::Eq, label: 1 },
+        ]
+    }
+
+    fn barrier_ops(s: &Segment) -> Vec<u32> {
+        let mut out = Vec::new();
+        for st in &s.steps {
+            if let StepKind::Barrier { op, .. } = st.kind {
+                out.push(op);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn each_callind_takes_its_own_resolver() {
+        use crate::mach_verify::linear::table::BAR_CALL_FUN;
+        // `apply_fun` then `m:f` through `ApplyMfaPacked`: the second `CallInd` is the MFA's
+        // `B_CALL_BIF`, not the earlier `apply_fun` barrier again.
+        let mut body = apply_fun_call();
+        body.extend(apply_mfa_call());
+        let out = run(&dyn_fn(body)).unwrap();
+        assert_eq!(barrier_ops(&out.segs[0]), alloc::vec![BAR_CALL_FUN, B_CALL_BIF]);
+        // And the other way round.
+        let mut body2 = apply_mfa_call();
+        body2.extend(apply_fun_call());
+        let out2 = run(&dyn_fn(body2)).unwrap();
+        assert_eq!(barrier_ops(&out2.segs[0]), alloc::vec![B_CALL_BIF, BAR_CALL_FUN]);
+    }
+
+    #[test]
+    fn callind_needs_the_resolver_right_before() {
+        let ri = reg_info(Target::LinuxX86_64);
+        let nv = TERM_THE_NON_VALUE;
+        // A second `CallInd` with no resolver of its own.
+        let mut bare = apply_fun_call();
+        bare.extend(alloc::vec![
+            MachOp::CallInd { reg: ri.cret, safepoint: 0 },
+            MachOp::CmpRI { a: ri.rets[0], imm: nv as i32 },
+            MachOp::Jcc { cond: Cond::Eq, label: 1 },
+        ]);
+        assert!(matches!(run(&dyn_fn(bare)), Err(ERR_CALLIND_UNRESOLVED)));
+        // `cret` rewritten between the check and the call.
+        let mut moved = apply_fun_call();
+        moved.insert(4, MachOp::MovRI { dst: ri.cret, imm: 5 });
+        assert!(matches!(run(&dyn_fn(moved)), Err(ERR_CALLIND_UNRESOLVED)));
+        // The call through another register.
+        let mut other = apply_fun_call();
+        other[4] = MachOp::CallInd { reg: 1, safepoint: 0 };
+        assert!(matches!(run(&dyn_fn(other)), Err(ERR_CALLIND_UNRESOLVED)));
+        // The pattern itself is accepted.
+        assert_eq!(barrier_ops(&run(&dyn_fn(apply_fun_call())).unwrap().segs[0]).len(), 1);
+    }
+
+    /// The two ops between the resolver and its `CallInd`, changed in place (the distance stays
+    /// 3): the check must be `CmpRI cret, 0` and the branch `Jcc Eq`, else refused.
+    #[test]
+    fn callind_checks_the_compare_and_the_branch_in_place() {
+        let ri = reg_info(Target::LinuxX86_64);
+        let other = if ri.cret == 1 { 2 } else { 1 };
+        let cases = [
+            (2, MachOp::MovRI { dst: ri.cret, imm: 5 }),
+            (2, MachOp::CmpRI { a: ri.cret, imm: 1 }),
+            (2, MachOp::CmpRI { a: other, imm: 0 }),
+            (3, MachOp::Jcc { cond: Cond::Ne, label: 1 }),
+        ];
+        for (k, op) in cases {
+            let mut body = apply_fun_call();
+            body[k] = op;
+            assert!(matches!(run(&dyn_fn(body)), Err(ERR_CALLIND_UNRESOLVED)), "op {k} changed in place");
+        }
     }
 
     #[test]

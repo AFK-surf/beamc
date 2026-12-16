@@ -1787,17 +1787,24 @@ fn rt_entries_match_the_lean_table() {
             may_exit: flag(fields[6]),
             admitted: false,
             fetch_local: true,
+            args: 0,
+            results: 0,
+            result: RtResult::Own,
+            writes_heap: false,
+            fail_sentinel: None,
+            barrier: 0,
         });
     }
-    // Every Lean row is the Rust row of its key; a Rust row with no Lean row (no `MachEv`
-    // semantics yet) is not admitted.
+    // Every Lean row is its Rust row on the columns `MachEv` reads; a Rust row with no Lean row
+    // (a producer row the model has no semantics for yet) is not admitted.
+    let lean_cols = |e: &RtEntry| (e.key, e.kind, e.footprint, e.collects, e.ctx_writes, e.suspends, e.may_exit, e.fetch_local);
     for l in lean.iter() {
-        let e = RT_ENTRIES.iter().find(|e| e.key == l.key).unwrap_or_else(|| panic!("{:?} not in Rust", l.key));
-        assert_eq!(RtEntry { admitted: false, fetch_local: true, ..*e }, *l, "row {:?}", e.key);
+        let e = RT_ENTRIES.iter().find(|e| e.key == l.key).unwrap_or_else(|| panic!("Lean row {:?} not in RT_ENTRIES", l.key));
+        assert_eq!(lean_cols(e), lean_cols(l), "row {:?}", l.key);
     }
     for e in RT_ENTRIES.iter() {
         if !lean.iter().any(|l| l.key == e.key) {
-            assert!(!e.admitted, "{:?} admitted without a MachEv row", e.key);
+            assert!(!e.admitted, "{:?} is admitted but has no MachEv row", e.key);
         }
     }
 }
