@@ -4032,8 +4032,16 @@ mod tests {
         const HELD: usize = 160; // 8 x 160 = 1280 live stacks > HOT_STACKS
         const ROUNDS: usize = 40;
         let releases0 = SLAB_RELEASES.load(Ordering::Relaxed);
+        // In the first round every thread holds its stacks before any frees them: 1280 live
+        // stacks, so the frees push the free list past `HOT_STACKS` and the release path is
+        // reached (usually while other threads' stacks are still live). Without this the threads
+        // may run one after another (160 live at a time) and the release path is never reached.
+        // A bounded wait, not a `Barrier`: a thread that panics before it holds its stacks must
+        // fail the test, not hang the others.
+        let holding = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let hs: Vec<_> = (0..THREADS)
             .map(|t| {
+                let holding = holding.clone();
                 std::thread::spawn(move || {
                     for round in 0..ROUNDS {
                         let mut held: Vec<(Stack, u64)> = Vec::with_capacity(HELD);
@@ -4045,7 +4053,18 @@ mod tests {
                             }
                             held.push((s, tag));
                         }
-                        std::thread::yield_now();
+                        if round == 0 {
+                            holding.fetch_add(1, Ordering::SeqCst);
+                            let deadline =
+                                std::time::Instant::now() + std::time::Duration::from_secs(10);
+                            while holding.load(Ordering::SeqCst) < THREADS
+                                && std::time::Instant::now() < deadline
+                            {
+                                std::thread::yield_now();
+                            }
+                        } else {
+                            std::thread::yield_now();
+                        }
                         for (s, tag) in held {
                             for a in pattern_slots(&s) {
                                 let v = unsafe { *(a as *const u64) };
