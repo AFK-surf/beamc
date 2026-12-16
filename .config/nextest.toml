@@ -33,6 +33,34 @@ filter = '''
 threads-required = "num-test-threads"
 priority = -10
 
+# Internal multi-threaded corpus gate: spawns `available_parallelism().min(8)` threads.
+# Run it early with all test-thread slots so it saturates all cores cleanly without
+# oversubscribing against other heavy corpus tests.
+[[profile.default.overrides]]
+filter = 'binary_id(beamc-driver::verify_switch_tests)'
+threads-required = "num-test-threads"
+priority = 25
+
+# Heavy corpus tests: start them before the serial tmpdir groups and fast unit tests so
+# none of them sits in the tail idling 3 cores before the exclusive timing tests.
+[[profile.default.overrides]]
+filter = '''
+  binary_id(beamc-driver::object_tables_tests)
+| binary_id(beamc-oracle::opt_hints_corpus)
+| binary_id(beamc-driver::fused_liveness_scan)
+| binary_id(beamc-driver::opt_verify_tests)
+| binary_id(beamc-oracle::certcheck_corpus)
+| binary_id(beamc-oracle::opt_cut_sim)
+| binary_id(beamc-driver::dense_dispatch_index_tests)
+| binary_id(beamc-oracle::same_block_corpus)
+| binary_id(beamc-oracle::opt_cut_structure)
+| binary_id(beamc-oracle::wf_prim_rules)
+| binary_id(beamc-oracle::whole_program_fallback)
+| binary_id(beamc-driver::otp_suites_tests)
+| (binary_id(beamc-driver::float_opt_tests) & test(=t10a_eex_like_and_wide_ops_e2e_match_otp))
+'''
+priority = 20
+
 # Fixed work directories under CARGO_TARGET_TMPDIR (work_dir, tmp_dir): one test at a time
 # per binary. Run them first so their serial chains do not become a tail at the end of the run.
 [[profile.default.overrides]]

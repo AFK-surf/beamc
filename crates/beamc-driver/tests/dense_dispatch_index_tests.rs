@@ -61,86 +61,93 @@ fn corpus() -> Vec<PathBuf> {
     files
 }
 
-#[test]
-fn dense_dispatches_write_their_index() {
+fn check_dense_dispatches_write_their_index(target: Target) {
     let files = corpus();
-    for target in [Target::LinuxX86_64, Target::LinuxAArch64] {
-        let s0 = reg_info(target).s0;
-        let (mut dense, mut bad) = (0usize, Vec::new());
-        for file in &files {
-            let raw = std::fs::read(file).unwrap();
-            let Ok(module) = beamc_core::beam::decode_module(&raw) else { continue };
-            let program = beamc_core::beam::BeamProgram { modules: vec![module] };
-            let Ok(ssa) = beamc_core::ssa::lift_program(&program) else { continue };
-            let oracle = beamc_oracle::analyze_and_optimize_for(&program, &ssa, target);
-            let Ok(low) = beamc_core::lower_rt::lower_program(&oracle.optimized_ssa, target) else {
-                continue;
-            };
-            let Ok(mach) = beamc_core::mach::select_and_validate(&low, target, &oracle.witness.regalloc)
-            else {
-                continue;
-            };
-            for (fi, f) in mach.functions.iter().enumerate() {
-                for table in &f.jump_tables {
-                    if !matches!(table.kind, SwitchTableKind::Dense) {
-                        continue;
-                    }
-                    let Some(p) = f.ops.iter().position(|op| *op == MachOp::Label(table.dispatch))
-                    else {
-                        continue;
-                    };
-                    dense += 1;
-                    // Walk back over the straight-line code to the write that defines the
-                    // index: `emit_table_index` copies the key into `s0` (`MovRR`; the
-                    // peepholes may turn the copy into a reload or an immediate), then only
-                    // subtracts the first key and shifts out the tag in place; a bounds check
-                    // in between compares `s0` itself.
-                    let mut k = p;
-                    let mut written = false;
-                    while k > 0 {
-                        k -= 1;
-                        let op = &f.ops[k];
-                        match op {
-                            MachOp::AluRI { op: AluOp::Sub, dst, .. }
-                            | MachOp::Shift { op: ShiftOp::Shr, dst, .. }
-                                if *dst == s0 =>
-                            {
-                                continue
-                            }
-                            MachOp::MovRR { dst, src } if *dst == s0 && *src != s0 => {
-                                written = true;
-                                break;
-                            }
-                            MachOp::Load { dst, .. } | MachOp::MovRI { dst, .. } if *dst == s0 => {
-                                written = true;
-                                break;
-                            }
-                            // The bounds check between the copy and the dispatch tests the index.
-                            MachOp::CmpRI { a, .. } | MachOp::CmpRR { a, .. } if *a != s0 => break,
-                            _ => {}
-                        }
-                        if writes(op, s0)
-                            || matches!(
-                                op,
-                                MachOp::Label(_)
-                                    | MachOp::Jmp { .. }
-                                    | MachOp::Ret
-                                    | MachOp::TailJmpInd { .. }
-                                    | MachOp::TailJmpFunc { .. }
-                            )
+    let s0 = reg_info(target).s0;
+    let (mut dense, mut bad) = (0usize, Vec::new());
+    for file in &files {
+        let raw = std::fs::read(file).unwrap();
+        let Ok(module) = beamc_core::beam::decode_module(&raw) else { continue };
+        let program = beamc_core::beam::BeamProgram { modules: vec![module] };
+        let Ok(ssa) = beamc_core::ssa::lift_program(&program) else { continue };
+        let oracle = beamc_oracle::analyze_and_optimize_for(&program, &ssa, target);
+        let Ok(low) = beamc_core::lower_rt::lower_program(&oracle.optimized_ssa, target) else {
+            continue;
+        };
+        let Ok(mach) = beamc_core::mach::select_and_validate(&low, target, &oracle.witness.regalloc)
+        else {
+            continue;
+        };
+        for (fi, f) in mach.functions.iter().enumerate() {
+            for table in &f.jump_tables {
+                if !matches!(table.kind, SwitchTableKind::Dense) {
+                    continue;
+                }
+                let Some(p) = f.ops.iter().position(|op| *op == MachOp::Label(table.dispatch))
+                else {
+                    continue;
+                };
+                dense += 1;
+                // Walk back over the straight-line code to the write that defines the
+                // index: `emit_table_index` copies the key into `s0` (`MovRR`; the
+                // peepholes may turn the copy into a reload or an immediate), then only
+                // subtracts the first key and shifts out the tag in place; a bounds check
+                // in between compares `s0` itself.
+                let mut k = p;
+                let mut written = false;
+                while k > 0 {
+                    k -= 1;
+                    let op = &f.ops[k];
+                    match op {
+                        MachOp::AluRI { op: AluOp::Sub, dst, .. }
+                        | MachOp::Shift { op: ShiftOp::Shr, dst, .. }
+                            if *dst == s0 =>
                         {
+                            continue
+                        }
+                        MachOp::MovRR { dst, src } if *dst == s0 && *src != s0 => {
+                            written = true;
                             break;
                         }
+                        MachOp::Load { dst, .. } | MachOp::MovRI { dst, .. } if *dst == s0 => {
+                            written = true;
+                            break;
+                        }
+                        // The bounds check between the copy and the dispatch tests the index.
+                        MachOp::CmpRI { a, .. } | MachOp::CmpRR { a, .. } if *a != s0 => break,
+                        _ => {}
                     }
-                    if !written {
-                        let window = &f.ops[p.saturating_sub(4)..(p + 2).min(f.ops.len())];
-                        bad.push(format!("{} fn {fi}: {window:?}", file.display()));
+                    if writes(op, s0)
+                        || matches!(
+                            op,
+                            MachOp::Label(_)
+                                | MachOp::Jmp { .. }
+                                | MachOp::Ret
+                                | MachOp::TailJmpInd { .. }
+                                | MachOp::TailJmpFunc { .. }
+                        )
+                    {
+                        break;
                     }
+                }
+                if !written {
+                    let window = &f.ops[p.saturating_sub(4)..(p + 2).min(f.ops.len())];
+                    bad.push(format!("{} fn {fi}: {window:?}", file.display()));
                 }
             }
         }
-        eprintln!("{target:?}: {dense} dense dispatches, {} without an index write", bad.len());
-        assert!(dense > 0, "{target:?}: the corpus has no dense dispatch");
-        assert!(bad.is_empty(), "{target:?}: dense dispatches read a stale s0:\n{}", bad.join("\n"));
     }
+    eprintln!("{target:?}: {dense} dense dispatches, {} without an index write", bad.len());
+    assert!(dense > 0, "{target:?}: the corpus has no dense dispatch");
+    assert!(bad.is_empty(), "{target:?}: dense dispatches read a stale s0:\n{}", bad.join("\n"));
+}
+
+#[test]
+fn dense_dispatches_write_their_index_x86_64() {
+    check_dense_dispatches_write_their_index(Target::LinuxX86_64);
+}
+
+#[test]
+fn dense_dispatches_write_their_index_linux_aarch64() {
+    check_dense_dispatches_write_their_index(Target::LinuxAArch64);
 }
