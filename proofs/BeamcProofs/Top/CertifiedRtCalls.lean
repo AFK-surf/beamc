@@ -15,7 +15,7 @@ import BeamcProofs.Top.NativeFinish
 the certified validator refuses a relocation that names neither a defined symbol nor a certified
 runtime callee (E1, CERT-RT-RELOCS, `verify_certified_relocs`), refuses a defined symbol named like
 a runtime thunk (`verify_certified_noThunkNames`), and `beamrt_bif_cmp_thunk` is not the symbol of
-`Yield`, `Raise` or `ApplyMfaPacked` (`CERTIFIED_RT_THUNKS`).
+`Yield`, `Raise`, `ApplyMfaPacked`, `MakeFun` or `ApplyFun` (`CERTIFIED_RT_THUNKS`).
 -/
 
 open Aeneas Aeneas.Std Result
@@ -96,14 +96,15 @@ theorem bifCmp_not_certified {nm : Str} (h : nm.val = bifCmpBytes) : ¬ Certifie
   rintro ⟨i, nt, id, symbol, hnt, hid, hsym, hval⟩
   rw [h] at hval
   unfold Array.index_usize encode.verify.CERTIFIED_RT_THUNKS at hnt
-  have cases3 : i.val = 0 ∨ i.val = 1 ∨ i.val = 2 := by
+  have cases5 : i.val = 0 ∨ i.val = 1 ∨ i.val = 2 ∨ i.val = 3 ∨ i.val = 4 := by
     by_contra c
-    have e : 3 ≤ i.val := by omega
-    have none3 : ([abi_names.native_thunk.NativeThunk.Yield, abi_names.native_thunk.NativeThunk.Raise,
-        abi_names.native_thunk.NativeThunk.ApplyMfaPacked] : List _)[i.val]? = none :=
+    have e : 5 ≤ i.val := by omega
+    have none5 : ([abi_names.native_thunk.NativeThunk.Yield, abi_names.native_thunk.NativeThunk.Raise,
+        abi_names.native_thunk.NativeThunk.ApplyMfaPacked, abi_names.native_thunk.NativeThunk.MakeFun,
+        abi_names.native_thunk.NativeThunk.ApplyFun] : List _)[i.val]? = none :=
       List.getElem?_eq_none (by simp; omega)
-    simp [Array.make, none3] at hnt
-  rcases cases3 with e | e | e <;>
+    simp [Array.make, none5] at hnt
+  rcases cases5 with e | e | e | e | e <;>
   · simp [Array.make, e] at hnt
     subst hnt
     unfold abi_names.native_thunk.NativeThunk.func_id at hid

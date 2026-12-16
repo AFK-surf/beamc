@@ -2,7 +2,7 @@
 **CERT-RT-RELOCS** (E1, a general invariant of the certified build): when the certified build's
 validator (`encode::verify::verify_encoded_layout_certified`) accepts `out`, every relocation of
 `out` (`.text` and `.data.rel.ro`) names a symbol `out` defines or the symbol of one of the
-certified runtime callees `CERTIFIED_RT_THUNKS` (`rt Yield`, `rt Raise`, `thunk applyMfaPacked`:
+certified runtime callees `CERTIFIED_RT_THUNKS` (`rt Yield`, `rt Raise`, `thunk applyMfaPacked`, `rt MakeFun`, `rt ApplyFun`:
 rows of `MachEv.abiTable` the certified row templates call; `grow` is out until `STACK-EXIT`). The
 symbol of a callee is the encoder's own (`NativeThunk::func_symbol`, the one source of the names).
 -/
@@ -133,7 +133,7 @@ theorem defined_symbol_true (out : encode.CompiledProgram) (nm : Str)
 theorem certified_rt_symbol_true (nm : Str)
     (h : encode.verify.certified_rt_symbol nm = ok true) : CertifiedRtName nm := by
   unfold encode.verify.certified_rt_symbol encode.verify.certified_rt_symbol_loop at h
-  refine loop_ind _ (fun (z : Bool × Std.Usize) => 3 - z.2.val)
+  refine loop_ind _ (fun (z : Bool × Std.Usize) => 5 - z.2.val)
     (fun z => z.1 = true → CertifiedRtName nm) (fun y => y = true → CertifiedRtName nm) ?_
     (false, 0#usize) true (fun hf => by cases hf) h rfl
   rintro ⟨found, i⟩ hinv
@@ -141,7 +141,7 @@ theorem certified_rt_symbol_true (nm : Str)
   dsimp only
   simp only [encode.verify.certified_rt_symbol_loop.body]
   try dsimp only
-  have hlen : (Slice.len (Array.to_slice encode.verify.CERTIFIED_RT_THUNKS)).val = 3 := by
+  have hlen : (Slice.len (Array.to_slice encode.verify.CERTIFIED_RT_THUNKS)).val = 5 := by
     simp [Slice.len, Array.to_slice]
   constructor
   · intro y hy hyt
