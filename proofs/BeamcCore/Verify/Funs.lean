@@ -31535,6 +31535,7 @@ def mach_verify.linear.table.RT_ENTRIES
         suspends := true,
         may_exit := true,
         admitted := true,
+        admitted_cut := true,
         fetch_local := true
       },
       {
@@ -31546,6 +31547,7 @@ def mach_verify.linear.table.RT_ENTRIES
         suspends := false,
         may_exit := true,
         admitted := false,
+        admitted_cut := true,
         fetch_local := true
       },
       {
@@ -31557,6 +31559,7 @@ def mach_verify.linear.table.RT_ENTRIES
         suspends := false,
         may_exit := false,
         admitted := true,
+        admitted_cut := true,
         fetch_local := true
       },
       {
@@ -31568,6 +31571,7 @@ def mach_verify.linear.table.RT_ENTRIES
         suspends := false,
         may_exit := true,
         admitted := false,
+        admitted_cut := false,
         fetch_local := true
       },
       {
@@ -31579,6 +31583,7 @@ def mach_verify.linear.table.RT_ENTRIES
         suspends := false,
         may_exit := true,
         admitted := true,
+        admitted_cut := true,
         fetch_local := true
       },
       {
@@ -31590,6 +31595,7 @@ def mach_verify.linear.table.RT_ENTRIES
         suspends := false,
         may_exit := false,
         admitted := false,
+        admitted_cut := false,
         fetch_local := true
       },
       {
@@ -31601,6 +31607,7 @@ def mach_verify.linear.table.RT_ENTRIES
         suspends := false,
         may_exit := true,
         admitted := false,
+        admitted_cut := false,
         fetch_local := false
       },
       {
@@ -31612,6 +31619,7 @@ def mach_verify.linear.table.RT_ENTRIES
         suspends := false,
         may_exit := false,
         admitted := false,
+        admitted_cut := false,
         fetch_local := false
       },
       {
@@ -31623,6 +31631,7 @@ def mach_verify.linear.table.RT_ENTRIES
         suspends := false,
         may_exit := false,
         admitted := false,
+        admitted_cut := false,
         fetch_local := false
       },
       {
@@ -31634,6 +31643,7 @@ def mach_verify.linear.table.RT_ENTRIES
         suspends := true,
         may_exit := true,
         admitted := false,
+        admitted_cut := false,
         fetch_local := false
       }
       ])
