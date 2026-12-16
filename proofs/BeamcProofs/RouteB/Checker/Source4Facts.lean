@@ -11,8 +11,8 @@ facts hold of the values the environment gives (`FactsHold`, from `runtime_progr
 `factsHold_of_reference`), every pushed fact denotes `true` in the final arena (the strong form
 `DecJ`'s `J` takes for source 4).
 
-Premises besides `FactsHold`: the extending arena is well formed (plan A: `arena_facts_ok` on the
-final arena, prefixes inherit it), the start values the seeding reads are defined in `E` (`VDef`; no
+Premises besides `FactsHold`: the extending arena is well formed (src-side `Arena.WF`: `arena_facts_ok`
+gives the "operands below" half; the "first operand not `NONE`" half is OPEN `ARENA-SRC-WF`), the start values the seeding reads are defined in `E` (`VDef`; no
 existing lemma supplies it yet, P2 with the walk-level wiring), and a Term-lane value is not a raw
 register value (`NotRaw`: `.i64` / `.f64` excluded by `ReprOf .Term`, `.bool` by S-BOOLREP, the
 pending `RegsTyped` / `TermShape` tightening). A match context or raw stacktrace needs no premise:
