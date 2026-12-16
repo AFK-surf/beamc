@@ -21,6 +21,9 @@ SYMS = {
     "beamrt_bif_mul": "rt.BifMul",
     # not a MachEv row (unmodeled): probed for C10 only, the collection on a failed heap check
     "beamrt_gc_alloc_thunk": "rt.GcAlloc",
+    # C16 / C17 (U-RT-FUN-ROWS): RowSem.makeFun / applyFun (#1631)
+    "beamrt_make_fun_thunk": "rt.MakeFun",
+    "beamrt_apply_fun_thunk": "rt.ApplyFun",
 }
 REGS_BY_NO = {0: "rax", 1: "rcx", 2: "rdx", 3: "rbx", 4: "rsp", 5: "rbp", 6: "rsi", 7: "rdi", 8: "r8", 9: "r9", 10: "r10", 11: "r11", 12: "r12", 13: "r13", 14: "r14", 15: "r15"}
 REGS = ["rax","rbx","rcx","rdx","rsi","rdi","rbp","rsp","r8","r9","r10","r11","r12","r13","r14","r15","rip"]
@@ -108,6 +111,24 @@ def decode(w):
                 if e is None:
                     trunc = True; break
                 work.append((e, True))
+        elif k == "fun":
+            # FullRepr.closure: the descriptor's code word non-zero, its module word an atom, the
+            # captures FullRepr themselves (walked as nested nodes)
+            # and the descriptor's arity word holding `num_free` = the cell's capture count in its
+            # upper half (`arity + caps.length * 2^32`)
+            fe = rd64(p + 8)
+            code = rd64(fe) if fe is not None else None
+            mod = rd64(fe + 8) if fe is not None else None
+            aw = rd64(fe + 24) if fe is not None else None
+            if code is None or mod is None or aw is None:
+                trunc = True; continue
+            ok = code != 0 and mod & 0x3F == 0x0B and aw >> 32 == max((hw >> 6) - 1, 0) and hw >> 6 >= 1
+            kinds.add(("fun" if ok else "fun?", nested))
+            for i in range(max((hw >> 6) - 1, 0)):
+                e = rd64(p + 16 + 8 * i)
+                if e is None:
+                    trunc = True; break
+                work.append((e, True))
         elif k == "subbin":
             offw, orig = rd64(p + 16), rd64(p + 24)
             rh = rd64(orig - 2) if orig is not None and orig & 3 == 2 else None
@@ -127,6 +148,7 @@ RESULT_ROWS = {"thunk.bifDirect", "thunk.applyMfaPacked"}
 # the final return, as full values (not kinds): check.py's C15 renders them as sfterm lines and
 # compares with `Prim.eval` (proofs/SpecFuzz/Main.lean), never with a Python rewrite of the rule.
 SPEC_ROWS = {"rt.BifAdd": "add", "rt.BifSub": "sub", "rt.BifMul": "mul"}
+FUN_ROWS = {"rt.MakeFun", "rt.ApplyFun"}
 
 def value(w):
     """The value of term `w` as a JSON tree: ["int", n] (small or bignum), ["float", bits],
@@ -423,6 +445,66 @@ def args_of(ctx_hex):
     ctx = bytes.fromhex(ctx_hex)
     return [decode(struct.unpack_from("<Q", ctx, CTXOFF["x%d" % i])[0]) for i in range(4)]
 
+
+# C16 / C17: a fun term's cell (`heap::make_fun_from_x`): header `1 + nfree` with subtag
+# HDR_FUN, the interned `FunEntry` pointer, the captures; the descriptor's words at the offsets
+# `program.rs:209-217` asserts (code +0, module +8, name +16, arity u32 +24, num_free u32 +28,
+# index +32).
+def fun_cell(w):
+    t = w & 3
+    if t != 2:
+        return {"kind": "immediate" if t == 3 else "list" if t == 1 else "header-word"}
+    p = w - 2
+    hw = rd64(p)
+    if hw is None:
+        return {"kind": "unreadable"}
+    sub = hw & 0x3F
+    if sub == 0x1C:
+        return {"kind": "export"}
+    if sub != 0x14:
+        return {"kind": HDR.get(sub, "header?%#x" % sub)}
+    ar = hw >> 6
+    e = rd64(p + 8)
+    caps = [value(rd64(p + 16 + 8 * i)) for i in range(max(ar - 1, 0))]
+    fe = None
+    if e is not None:
+        raw = rd(e, 40)
+        if raw is not None:
+            code, module, name, arity, nfree, index = struct.unpack("<QQQIIQ", raw)
+            fe = {"addr": e, "code": code, "module": module, "name": name, "arity": arity,
+                  "num_free": nfree, "index": index, "code_sym": where(code) if code else None}
+    return {"kind": "fun", "cell": p, "header_arity": ar, "entry": fe, "caps": caps}
+
+def tuple_elem(w, i, arity):
+    """Word i of the boxed tuple w when w is a tuple of that arity, else None."""
+    if w is None or w & 3 != 2:
+        return None
+    hw = rd64(w - 2)
+    if hw is None or hw & 0x3F != 0x00 or hw >> 6 != arity:
+        return None
+    return rd64(w - 2 + 8 + 8 * i)
+
+def fun_regions(ctx):
+    """The allocations OffSeparated keeps a FunEntry apart from (R-RT-SEPARATED): `ctx` itself, the
+    young block and the old block (layout.py offsets) and the process stack reservation
+    `[Process.stack_lo, Process.stack_hi)`."""
+    out = {"ctx": [ctx, ctx + CTX_BYTES]}
+    hb = heap_bounds(ctx)
+    if hb is not None:
+        yw = rd64(ctx + LAYOUT["young_words"])
+        out["young"] = [hb[0][0], hb[0][0] + 8 * yw] if yw else list(hb[0])
+        if hb[1] is not None:
+            out["old"] = list(hb[1])
+    if LAYOUT is not None and "stack_lo" in LAYOUT:
+        lo, hi = rd64(ctx + LAYOUT["stack_lo"]), rd64(ctx + LAYOUT["stack_hi"])
+        if lo is not None and hi is not None:
+            out["stack"] = [lo, hi]
+    return out
+
+def x_values(ctx_hex, n):
+    ctx = bytes.fromhex(ctx_hex)
+    return [value(struct.unpack_from("<Q", ctx, CTXOFF["x%d" % i])[0]) if i < 16 else None for i in range(n)]
+
 class Ret(gdb.Breakpoint):
     def __init__(self, addr):
         super().__init__("*%d" % addr, internal=True)
@@ -459,6 +541,26 @@ class Ret(gdb.Breakpoint):
                     else:
                         s["spec_out"] = {"value": value(rax)}
                     s["spec_blocks"] = spec_blocks.pop(s["regs"]["r15"], [])
+                if sym in FUN_ROWS and s["ctx"]:
+                    ctx = bytes.fromhex(s["ctx"])
+                    fi = pre.get("fun_in", {})
+                    nx = fi.get("n", 0)
+                    if sym == "rt.ApplyFun" and fi.get("fun", {}).get("kind") == "fun":
+                        nx += max(fi["fun"]["header_arity"] - 1, 0)
+                    s["fun_out"] = {"rax": s["regs"]["rax"], "rax_sym": where(s["regs"]["rax"]) if s["regs"]["rax"] else None,
+                                    "x": x_values(s["ctx"], min(nx, 16)),
+                                    "excClass": struct.unpack_from("<Q", ctx, CTXOFF["excClass"])[0],
+                                    "excReason": value(struct.unpack_from("<Q", ctx, CTXOFF["excReason"])[0]),
+                                    "heap_top": struct.unpack_from("<Q", ctx, CTXOFF["heapTop"])[0],
+                                    "gc": gc_hits.get(s["regs"]["r15"], 0),
+                                    "regions": fun_regions(s["regs"]["r15"])}
+                    if sym == "rt.MakeFun":
+                        s["fun_out"]["fun"] = fun_cell(s["regs"]["rax"])
+                    else:
+                        # {badarity, {Fun, Args}}: the Fun in the reason read as a cell (the decoder
+                        # renders funs by kind only), compared with the applied one by C17
+                        fw = tuple_elem(tuple_elem(struct.unpack_from("<Q", ctx, CTXOFF["excReason"])[0], 1, 2), 0, 2)
+                        s["fun_out"]["reason_fun"] = fun_cell(fw) if fw is not None else None
                 if sym in RESULT_ROWS:
                     s["rt"] = rtstate(s["regs"]["r15"])
                 if sym in RESULT_ROWS and s["ctx"]:
@@ -548,6 +650,15 @@ class Entry(gdb.Breakpoint):
                 s["args"] = [decode(s["regs"][r]) for r in ("rdx", "rcx", "r8")]
             elif s["ctx"]:
                 s["args"] = args_of(s["ctx"])
+        if self.callee in FUN_ROWS and s["ctx"]:
+            a1, a2, a3 = s["regs"]["rsi"], s["regs"]["rdx"], s["regs"]["rcx"]
+            n = a3 if self.callee == "rt.MakeFun" else a2
+            s["fun_in"] = {"a1": a1, "a2": a2, "a3": a3, "x": x_values(s["ctx"], min(n, 16)),
+                           "n": n, "heap_top": struct.unpack_from("<Q", bytes.fromhex(s["ctx"]), CTXOFF["heapTop"])[0],
+                           "gc": gc_hits.get(s["regs"]["r15"], 0), "a1_sym": where(a1) if self.callee == "rt.MakeFun" else None}
+            if self.callee == "rt.ApplyFun":
+                s["fun_in"]["fun"] = fun_cell(a1)
+                s["fun_in"]["fun_value"] = value(a1)
         purge_restores(rsp, s["regs"]["r15"])
         if self.callee in COLLECTING:
             sp0 = rsp

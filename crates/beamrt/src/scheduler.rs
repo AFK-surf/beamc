@@ -656,18 +656,43 @@ pub fn register_name(name: Eterm, who: Eterm) -> bool {
     if !name.is_atom() || name == crate::atom!("undefined") {
         return false;
     }
+    // Only a local process or an open local port can be registered (OTP 29 `register/2`:
+    // `badarg` for any other term, `erts/emulator/beam/register.c` `erts_register_name`). The
+    // port check runs before the name lock is taken.
+    if !who.is_local_pid() && !crate::port::is_open(who) {
+        return false;
+    }
     let mut n = runtime().names.lock().unwrap_or_else(|e| e.into_inner());
     if n.contains_key(&name.atom_id()) || n.values().any(|v| *v == who) {
         return false;
     }
     if who.is_local_pid() {
-        match lookup(who.pid_id()) {
-            Some(c) => unsafe { c.proc_mut().name = Some(name) },
-            None => return false,
+        let Some(c) = lookup(who.pid_id()) else {
+            return false;
+        };
+        // A process exiting concurrently clears `alive` and then reads `named` (`finalize`):
+        // set `named` first, then look at `alive` again after the insert. Either this sees the
+        // exit and takes the registration back here, or the exit sees `named` and removes the
+        // name under this lock (both SeqCst: one order).
+        c.sh.named.store(true, Ordering::SeqCst);
+        unsafe { c.proc_mut().name = Some(name) };
+        n.insert(name.atom_id(), who);
+        if !c.sh.alive.load(Ordering::SeqCst) {
+            n.remove(&name.atom_id());
+            unsafe { c.proc_mut().name = None };
+            return false;
         }
+    } else {
+        n.insert(name.atom_id(), who);
     }
-    n.insert(name.atom_id(), who);
     drop(n);
+    // A port that closed between the check above and the insert has already run its name
+    // cleanup (`port.rs`, table removal then unregistration): look again and take the name back,
+    // so a closed port never keeps one.
+    if !who.is_local_pid() && !crate::port::is_open(who) {
+        unregister_name_of(name, who);
+        return false;
+    }
     crate::trace::procs::procs_of(who, "register", name);
     true
 }
@@ -3045,6 +3070,7 @@ fn make_process_on(
             home: AtomicUsize::new(rt.rr.fetch_add(1, Ordering::Relaxed) % rt.schedulers.len()),
             alive: AtomicBool::new(true),
             system: AtomicBool::new(opts.system),
+            named: AtomicBool::new(false),
             literal_generation: AtomicU64::new(pterm::NO_BORROW),
             group_leader: Mutex::new(None),
             trace: Default::default(),
@@ -3134,6 +3160,9 @@ pub(crate) fn spawn_user_io(io: crate::stdio::UserIo) -> Eterm {
     let opts = SpawnOpts {
         stack_reserve: crate::exports::COMPILED_STACK_RESERVE,
         system: true,
+        // As OTP's `group` (`group.erl:133`): an exit signal other than `kill` is a message,
+        // which the server ignores.
+        trap_exit: true,
         ..Default::default()
     };
     let state = Entry::UserIo(Some(Box::new(io)));
@@ -3656,6 +3685,7 @@ impl TestProcGuard {
                 home: AtomicUsize::new(0),
                 alive: AtomicBool::new(true),
                 system: AtomicBool::new(false),
+                named: AtomicBool::new(false),
                 literal_generation: AtomicU64::new(pterm::NO_BORROW),
                 group_leader: Mutex::new(None),
                 trace: Default::default(),
@@ -4729,8 +4759,22 @@ fn finalize(pr: ProcRef, reason: OwnedTerm) {
     crate::system_logger::process_exited(me);
     crate::trace::system::process_exited(me);
     crate::trace::procs::procs(&pr.sh, me, "exit", reason.term);
-    if let Some(n) = p.name.take() {
+    // A registration in flight sets `named` before its last look at `alive` (`register_name`):
+    // after the store of `alive` above, a process that may have a name reads it under the name
+    // lock, so a registration that saw it alive has already inserted (and is removed here).
+    // Unnamed (`named` false): no registration has written `p.name`, so it is not read at all;
+    // every access to `p.name` is under the name lock.
+    let name = if pr.sh.named.load(Ordering::SeqCst) {
+        let _names = runtime().names.lock().unwrap_or_else(|e| e.into_inner());
+        p.name.take()
+    } else {
+        None
+    };
+    if let Some(n) = name {
         unregister_name_of(n, me);
+    }
+    if matches!(p.entry, Entry::UserIo(_)) {
+        crate::stdio::service_exited(me, reason.term);
     }
     crate::ets::forget_super_user(me.0);
     let table = crate::bif::take_trap::<crate::bif_ext::EtsDrain>(p, crate::bif::BIF_ETS_DRAIN)
@@ -6725,6 +6769,7 @@ mod tests {
                     home: AtomicUsize::new(0),
                     alive: AtomicBool::new(true),
                     system: AtomicBool::new(false),
+                    named: AtomicBool::new(false),
                     literal_generation: AtomicU64::new(pterm::NO_BORROW),
                     group_leader: Mutex::new(None),
                     trace: Default::default(),
@@ -6939,6 +6984,7 @@ mod tests {
                 home: AtomicUsize::new(0),
                 alive: AtomicBool::new(true),
                 system: AtomicBool::new(false),
+                named: AtomicBool::new(false),
                 literal_generation: AtomicU64::new(pterm::NO_BORROW),
                 group_leader: Mutex::new(None),
                 trace: Default::default(),
@@ -7138,6 +7184,7 @@ mod tests {
                 home: AtomicUsize::new(0),
                 alive: AtomicBool::new(true),
                 system: AtomicBool::new(false),
+                named: AtomicBool::new(false),
                 literal_generation: AtomicU64::new(pterm::NO_BORROW),
                 group_leader: Mutex::new(None),
                 trace: Default::default(),

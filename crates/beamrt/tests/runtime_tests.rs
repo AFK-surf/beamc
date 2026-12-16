@@ -1800,6 +1800,44 @@ fn links_monitors_and_exit_signals() {
         assert_eq!(scheduler::whereis(a("tester_proc")), Some(p.pid()));
         p.send(a("tester_proc"), Eterm::small(5));
         assert_eq!(p.receive_any(None), Some(Eterm::small(5)));
+        // Only a process or a port can be registered (OTP: `badarg`); the name stays free.
+        for who in [a("not_a_pid"), Eterm::small(7), Eterm::NIL] {
+            assert!(
+                p.call_bif("erlang", "register", &[a("tester_other"), who])
+                    .is_err(),
+                "register(tester_other, {who}) accepted"
+            );
+        }
+        assert_eq!(scheduler::whereis(a("tester_other")), None);
+        // A remote pid is not registrable either.
+        let remote = beamrt::term::make_ext_pid(p.process(), a("remote@host"), 5, 0, 1);
+        assert!(p
+            .call_bif("erlang", "register", &[a("tester_other"), remote])
+            .is_err());
+        // An open local port is; once it has closed it is not.
+        let driver = p.binary(b"tcp_inet");
+        let spec = p.tuple(&[a("spawn_driver"), driver]);
+        let port = p
+            .call_bif("erlang", "open_port", &[spec, Eterm::NIL])
+            .unwrap();
+        assert_eq!(
+            p.call_bif("erlang", "register", &[a("tester_port"), port])
+                .unwrap(),
+            Eterm::TRUE
+        );
+        assert_eq!(scheduler::whereis(a("tester_port")), Some(port));
+        p.call_bif("erlang", "port_close", &[port]).unwrap();
+        // The close has run to its end once the port's own name is gone (table removal, then
+        // unregistration); only then is "refused" about the closed port, not its old name.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while scheduler::whereis(a("tester_port")).is_some() {
+            assert!(Instant::now() < deadline, "the closed port keeps its name");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(p
+            .call_bif("erlang", "register", &[a("tester_port_closed"), port])
+            .is_err());
+        assert_eq!(scheduler::whereis(a("tester_port_closed")), None);
     });
     assert_eq!(r, "normal");
     assert_eq!(

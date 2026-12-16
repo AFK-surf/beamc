@@ -12,7 +12,7 @@ PhysReg roots, C4 regsKept, C5 ctx frame rule, C6 raise, C7 grow, C8 Relocated o
 C11 the oracle rows do not suspend).
 Every failure names the clause and shows the pre / post words.
 """
-import collections, json, os, struct, sys
+import collections, json, os, re, struct, sys
 # C15's events carry bignums up to the 65535-limb limit (~1.26M decimal digits)
 if hasattr(sys, "set_int_max_str_digits"):
     sys.set_int_max_str_digits(0)
@@ -144,6 +144,124 @@ RT_COLS = ["mfa", "calls", "returned", "raised", "collected", "switched", "mbox_
            "pending_exit_set", "signals(calls/hits)", "self_changed", "world_changed", "ctx_fields_written",
            "c9_args_not_fullrepr"]
 
+FUN_ROWS = {"rt.MakeFun", "rt.ApplyFun"}
+
+def sym_module(sym):
+    """The module of an x-entry's symbol (`beamx__<mod>__<fun>__<arity>[__f<id>]`, each name
+    `mangle_into`-escaped, so `__` only separates; encode/mod.rs `xentry_symbol`), or None."""
+    m = re.match(r"beamx__(.*?)__", sym or "")
+    if not m:
+        return None
+    return re.sub(r"_([0-9a-fA-F]{2})", lambda h: chr(int(h.group(1), 16)), m.group(1))
+
+def fun_check(e, stats, fail, atoms, fun_ids, exc_error=None):
+    """C16 `RowSem.makeFun` / C17 `RowSem.applyFun` (#1631, U-RT-FUN-ROWS), against the words the
+    probe read at the call and at its return (`fun_in` / `fun_out`, probe.py `fun_cell`)."""
+    c = e["callee"]
+    fi, fo = e["pre"].get("fun_in"), e["post"].get("fun_out")
+    if fi is None or fo is None:
+        stats[(c, "fun-undecided")] += 1
+        return
+    def atom_is(v, name):
+        return (v is not None and v[0] == "atom" and atoms is not None and v[1] < len(atoms)
+                and atoms[v[1]] == name)
+    def apart(a, n, regs):
+        return all(a + n <= lo or hi <= a for (lo, hi) in regs.values())
+    if "stack" not in fo["regions"] or "young" not in fo["regions"]:
+        stats[(c, "fun-regions-incomplete")] += 1
+    if c == "rt.MakeFun":
+        xentry, arity, nfree = fi["a1"], fi["a2"], fi["a3"]
+        f = fo.get("fun") or {}
+        stats[(c, "c16-checked")] += 1
+        if f.get("kind") != "fun":
+            fail("C16 makeFun result", "result %#x is a %s, not a fun cell" % (fo["rax"], f.get("kind"))); return
+        if f["header_arity"] != 1 + nfree:
+            fail("C16 makeFun cell", "header arity %d, nfree %d" % (f["header_arity"], nfree))
+        fe = f.get("entry")
+        if fe is None:
+            fail("C16 makeFun FunEntry", "descriptor unreadable"); return
+        if fe["code"] != xentry or fe["code"] == 0:
+            fail("C16 makeFun FunEntry", "code %#x, x-entry argument %#x" % (fe["code"], xentry))
+        if fe["arity"] != arity or fe["num_free"] != nfree:
+            fail("C16 makeFun FunEntry", "arity %d / num_free %d, arguments %d / %d" % (fe["arity"], fe["num_free"], arity, nfree))
+        # `prog.modAtom f`: the descriptor's module word is the atom of the module the x-entry
+        # belongs to (named by the executable's symbol for it)
+        sm = sym_module(fe.get("code_sym"))
+        if sm is None or atoms is None or fe["module"] & 0x3F != 0x0B or (fe["module"] >> 6) >= len(atoms):
+            stats[(c, "c16-module-undecided")] += 1
+        elif atoms[fe["module"] >> 6] != sm:
+            fail("C16 makeFun module", "descriptor module %r, x-entry in module %r" % (atoms[fe["module"] >> 6], sm))
+        prev = fun_ids.setdefault(xentry, (fe["module"], fe["index"], fe["addr"]))
+        if prev[:2] != (fe["module"], fe["index"]):
+            fail("C16 funIndexAt", "x-entry %#x: module/index %r then %r" % (xentry, prev[:2], (fe["module"], fe["index"])))
+        if nfree > 16:
+            stats[(c, "c16-caps-beyond-xregs")] += 1
+        elif any(v is None for v in fi["x"]) or any(v is None for v in f["caps"]):
+            stats[(c, "fun-undecided")] += 1
+        elif f["caps"] != fi["x"][:nfree]:
+            fail("C16 makeFun captures", "captures %r, x0..x%d at the call %r" % (f["caps"], nfree - 1, fi["x"][:nfree]))
+        if not apart(fe["addr"], 40, fo["regions"]):
+            fail("C16 OffSeparated", "FunEntry %#x meets %r" % (fe["addr"], fo["regions"]))
+        return
+    # C17 applyFun
+    arity = fi["a2"]
+    fun = fi.get("fun") or {}
+    stats[(c, "c17-checked")] += 1
+    k = fun.get("kind")
+    if k == "export":
+        stats[(c, "c17-export-row-not-covered")] += 1
+        return
+    if k == "fun" and not (fun.get("entry") and fun["entry"]["code"] != 0):
+        # an HDR_FUN without a FullRepr (descriptor unreadable, or `code = 0`: a remote descriptor
+        # the ETF decoder interned): the row has no behaviour for it
+        stats[(c, "c17-fun-no-repr-row-not-covered")] += 1
+        return
+    def raised_error():
+        return exc_error is not None and fo["excClass"] == exc_error
+    if k == "fun":
+        fe, caps = fun["entry"], fun["caps"]
+        if fe["arity"] == arity:
+            if arity + len(caps) > 16:
+                stats[(c, "c17-beyond-xregs")] += 1
+                return
+            stats[(c, "c17-local")] += 1
+            if fo["rax"] != fe["code"]:
+                fail("C17 applyFun entry", "returned %#x, closure code %#x" % (fo["rax"], fe["code"]))
+            if any(v is None for v in fi["x"][:arity] + fo["x"][:arity + len(caps)] + caps):
+                stats[(c, "fun-undecided")] += 1
+            elif fo["x"][:arity + len(caps)] != fi["x"][:arity] + caps:
+                fail("C17 applyFun x registers", "after %r, expected args %r ++ captures %r" % (fo["x"][:arity + len(caps)], fi["x"][:arity], caps))
+            if fo["heap_top"] != fi["heap_top"] or fo["gc"] != fi["gc"]:
+                fail("C17 applyFun allocates", "heap top %#x -> %#x, collections %d -> %d" % (fi["heap_top"], fo["heap_top"], fi["gc"], fo["gc"]))
+            if not apart(fe["addr"], 40, fo["regions"]):
+                fail("C17 OffSeparated", "FunEntry %#x meets %r" % (fe["addr"], fo["regions"]))
+            return
+        stats[(c, "c17-badarity")] += 1
+        r = fo["excReason"]
+        ok = (fo["rax"] == 0 and r is not None and r[0] == "tuple" and len(r[1]) == 2 and atom_is(r[1][0], "badarity")
+              and r[1][1][0] == "tuple" and len(r[1][1][1]) == 2)
+        if ok:
+            lst, args = r[1][1][1][1], []
+            while lst and lst[0] == "cons":
+                args.append(lst[1]); lst = lst[2]
+            ok = lst == ["nil"] and (None in fi["x"][:arity] or args == fi["x"][:arity])
+            rf = fo.get("reason_fun") or {}
+            # the Fun in the reason is the applied closure: same descriptor, same captures
+            ok = ok and rf.get("kind") == "fun" and rf.get("entry") is not None and \
+                rf["entry"]["addr"] == fe["addr"] and rf["caps"] == caps
+        if not ok:
+            fail("C17 applyFun badarity", "rax %#x, reason %r" % (fo["rax"], r))
+        if not raised_error():
+            fail("C17 applyFun badarity class", "exc_class %r, error is %r" % (fo["excClass"], exc_error))
+        return
+    stats[(c, "c17-badfun")] += 1
+    r = fo["excReason"]
+    if not (fo["rax"] == 0 and r is not None and r[0] == "tuple" and len(r[1]) == 2 and atom_is(r[1][0], "badfun")
+            and (fi["fun_value"] is None or r[1][1] == fi["fun_value"])):
+        fail("C17 applyFun badfun", "rax %#x, reason %r, fun %r" % (fo["rax"], r, fi["fun_value"]))
+    if not raised_error():
+        fail("C17 applyFun badfun class", "exc_class %r, error is %r" % (fo["excClass"], exc_error))
+
 def main():
     rows = json.load(open(sys.argv[1]))
     evs = [json.loads(l) for l in open(sys.argv[2])]
@@ -161,6 +279,7 @@ def main():
     maxp = int(sys.argv[sys.argv.index("--max-print") + 1]) if "--max-print" in sys.argv else 5
     tnv = int(rows.get("consts", {}).get("theNonValue", "0"), 0) if rows.get("consts") else None
     nil = int(rows.get("consts", {}).get("termNil", "0"), 0) if rows.get("consts") else None
+    exc_err = int(rows["consts"]["excError"], 0) if "excError" in rows.get("consts", {}) else None
     arch, abi, R = rows["arch"], rows["abi"], rows["rows"]
     off = abi["ctxOff"]
     sp, ctxr, ret = REGNO[arch["spReg"]], REGNO[arch["ctxReg"]], REGNO[arch["retReg"]]
@@ -219,15 +338,18 @@ def main():
             ok = "subBinary" in frc
         elif kind in ("cons", "tuple"):
             ok = kind in frc or (kind in rvc and "legacy" in frc)
+        elif kind == "fun":
+            ok = "closure" in frc
         else:
             return legacy_leaf
         if not ok:
             return False
-        if kind in ("heapbin", "refcbin", "subbin") and nested:
+        if kind in ("heapbin", "refcbin", "subbin", "fun") and nested:
             # a binary inside a cell: only when cells are FullRepr's own constructors
             return "cons" in frc and "tuple" in frc
         return True
     stats = collections.Counter(); fails = collections.defaultdict(list); noret = collections.Counter()
+    fun_ids = {}
     rt_rows = None
     if "--rt-rows" in sys.argv:
         rt_rows = collections.defaultdict(lambda: collections.defaultdict(collections.Counter))
@@ -298,6 +420,9 @@ def main():
                 noret[e["callee"]] += 1
                 continue
             c10_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
+            if e["callee"] in FUN_ROWS:
+                fun_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)),
+                          atoms, fun_ids)
             continue
         row = R[e["callee"]]
         stats[(e["callee"], "events")] += 1
@@ -452,6 +577,10 @@ def main():
         # collection (fingerprint: contents, not addresses). A word that did not move is counted
         # as a non-moving witness, not a pass of the moving case.
         c10_check(e, stats, fail)
+        # C16 / C17: the rows' semantics (`RowSem.makeFun` / `.applyFun`), after C1-C5 / C8 / C10
+        # checked their facts above
+        if e["callee"] in FUN_ROWS:
+            fun_check(e, stats, fail, atoms, fun_ids, exc_err)
         # C7
         if row["sem"] == "grow":
             if cw(cb, "stackLimit") > cw(ca, "stackLimit"):
@@ -481,6 +610,10 @@ def main():
                                              n["mbox_changed"], n["pending_exit_set"], sig, fmt(t["self"]),
                                              fmt(t["world"]), fmt(t["ctx"]), fmt(t["args"])])) + "\n")
     print("# MachEv row check (v1): %d events" % len(evs))
+    for c, pre in (("rt.MakeFun", "c16"), ("rt.ApplyFun", "c17")):
+        ks = sorted(k for (cc, k) in stats if cc == c and (k.startswith(pre) or k.startswith("fun-")))
+        if ks:
+            print("- %s %s: %s" % (pre.upper(), c, ", ".join("%s %d" % (k, stats[(c, k)]) for k in ks)))
     print("- C10 restores checked %d (undecided %d, slot reused by then %d, frames left another way %d)" % (stats[("c10-restore", "n")], stats[("c10-restore", "undecided")], stats[("c10-restore", "slot reused")], abandoned))
     for c in sorted(set(k[0] for k in stats) - {"c10-restore"}):
         n = stats[(c, "events")]

@@ -32,7 +32,7 @@ census() {
     cp "$tmp/$2.own.py" "$dir/proofs/scripts/top_obligations.py"
     (cd "$dir" && python3 proofs/scripts/top_obligations.py proofs/BeamcProofs/Top/Obligations.lean) > "$tmp/$2.out"
   fi
-  grep -E '^(OPEN TOTAL|ASSUMED-DRIVER|TCB-UNTESTED|PREMISES|PROVED ROWS|F0 END TO END|SCOPE|RUNTRACE FIELDS)' "$tmp/$2.out" > "$tmp/$2.head" || true
+  grep -E '^(OPEN TOTAL|ASSUMED-DRIVER|TCB-UNTESTED|PREMISES|PROVED ROWS|F0 END TO END|SCOPE|HELLO-VACUOUS|RUNTRACE FIELDS)' "$tmp/$2.out" > "$tmp/$2.head" || true
 }
 census "$mb" base
 census "$head" head

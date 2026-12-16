@@ -29,6 +29,17 @@
 //! other first lookup). `register/2` has no special case for the name: while it is taken,
 //! registering it is `badarg`, as for any name. It is a system process (it never keeps an
 //! executable alive).
+//!
+//! The servers trap exits, as OTP's `group` (`group.erl:133`): only `kill` ends them by signal.
+//! When the `user` server ends with any reason other than `shutdown` (killed, or ended by
+//! `system_limit` past its stack reservation), the runtime starts a new one and registers it as
+//! `user` unless the name is taken, as OTP's `user_drv` does (29.1.2 `user_drv.erl:582-587`).
+//! Processes keep the group leader they had: one whose leader was the old server gets
+//! `terminated` from `io` calls, as in OTP; `io:format(user, ...)` and kernel's `logger_std_h`
+//! (which writes with `io:put_chars(user, ...)`) reach the new server. The new server answers
+//! input requests `{error, enotsup}`, as OTP's does: `user_drv` keeps the old server as its
+//! current group and refuses reads from any other (29.1.2 `user_drv.erl:496-504`). After a
+//! `shutdown` exit nothing is restarted and the name stays free.
 
 use crate::bif::{self, BifResult, Exc};
 use crate::heap;
@@ -38,20 +49,53 @@ use crate::process::ProcessCtx;
 use crate::scheduler;
 use crate::term::Eterm;
 use beamc_core::abi;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Once, OnceLock};
 
 static USER: OnceLock<Eterm> = OnceLock::new();
+/// The `user` server the runtime restarts when it ends (OTP `user_drv`'s `#state.user`): the
+/// first one, then each restarted one; 0 once none is (after a `shutdown` exit, or when the name
+/// was taken by another process at restart).
+static CURRENT_USER: AtomicU64 = AtomicU64::new(0);
 /// Whether the runtime's `standard_error` server was started.
 static STANDARD_ERROR: Once = Once::new();
 
-/// The `user` I/O server (started on first use).
+/// The first `user` I/O server (started on first use). It stays every process's default group
+/// leader after it ends, as in OTP, where processes inherit the leader they were spawned with:
+/// a restarted server gets the `user` name, not the processes of the old one.
 pub fn user_pid() -> Eterm {
     *USER.get_or_init(|| {
         let pid = scheduler::spawn_user_io(UserIo::new());
+        CURRENT_USER.store(pid.0, Ordering::SeqCst);
         scheduler::register_name(crate::atom!("user"), pid);
         pid
     })
+}
+
+/// A portable service process `pid` ended with `reason`, after its name was released. If it is
+/// the current `user` server and the reason is not `shutdown`, starts a new one and registers it
+/// as `user` unless that name is taken (OTP 29.1.2 kernel `user_drv.erl:582-587` with
+/// `start_user/0` at :376-385). No retry limit or delay: OTP has none.
+pub(crate) fn service_exited(pid: Eterm, reason: Eterm) {
+    if CURRENT_USER
+        .compare_exchange(pid.0, 0, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+        || reason == crate::atom!("shutdown")
+    {
+        return;
+    }
+    let name = crate::atom!("user");
+    if scheduler::whereis(name).is_some() {
+        return;
+    }
+    let new = scheduler::spawn_user_io(UserIo::restarted());
+    let _ = CURRENT_USER.compare_exchange(0, new.0, Ordering::SeqCst, Ordering::SeqCst);
+    if !scheduler::register_name(name, new) {
+        // Another process took the name since the look-up: as in OTP, that process is `user`
+        // and this server is not needed. Its exit finds it is no longer current.
+        let _ = CURRENT_USER.compare_exchange(new.0, 0, Ordering::SeqCst, Ordering::SeqCst);
+        scheduler::send_exit(new, new, crate::atom!("kill"), false);
+    }
 }
 
 /// Starts and registers the runtime's `standard_error` server, unless the program contains a
@@ -147,6 +191,10 @@ pub struct UserIo {
     inpos: usize,
     eof: bool,
     stdin: Option<Eterm>,
+    /// False for a restarted `user`, which answers input requests `{error, enotsup}`: in OTP
+    /// 29.1.2 `user_drv` keeps the old server as its current group, so it refuses the new
+    /// one's reads (`user_drv.erl:496-504`).
+    reads: bool,
     reply_base: usize,
     continuation: Continuation,
 }
@@ -195,8 +243,17 @@ impl UserIo {
             inpos: 0,
             eof: false,
             stdin: None,
+            reads: true,
             reply_base: 0,
             continuation: Continuation::Idle,
+        }
+    }
+
+    /// A restarted `user` server: it writes, and refuses input (see `reads`).
+    pub(crate) fn restarted() -> Self {
+        Self {
+            reads: false,
+            ..Self::new()
         }
     }
 
@@ -218,7 +275,14 @@ impl UserIo {
             (Continuation::Input(_), Event::Ready) => return Action::Receive(self.stdin),
             (Continuation::Input(input), Event::Message(msg)) => {
                 let input = *input;
-                self.stdin_msg(msg.tuple_elems()[1]);
+                if let [_, _, _] = msg.tuple_elems() {
+                    // `{'EXIT', Stdin, _}`: the port was closed by an exit signal; the
+                    // server traps exits (as OTP's `group`), so this is end of input.
+                    self.eof = true;
+                    self.stdin = None;
+                } else {
+                    self.stdin_msg(msg.tuple_elems()[1]);
+                }
                 match self.read(p, input) {
                     Ok(reply) => reply,
                     Err(action) => return action,
@@ -280,6 +344,12 @@ impl UserIo {
                     return self.dispatch(p, Some(*request), Eterm::OK);
                 }
                 [port, what] if Some(*port) == self.stdin => self.stdin_msg(*what),
+                [tag, port, _] if *tag == crate::atom!("EXIT") && Some(*port) == self.stdin => {
+                    // The stdin port was closed by an exit signal while no read waited: end
+                    // of input, as when it happens during a read.
+                    self.eof = true;
+                    self.stdin = None;
+                }
                 _ => {}
             }
         }
@@ -475,6 +545,9 @@ impl UserIo {
     }
 
     fn read(&mut self, p: &mut Process, input: Input) -> Result<Eterm, Action> {
+        if !self.reads {
+            return Ok(error(p, "enotsup"));
+        }
         let start = self.inpos;
         let buf = &self.inbuf[start..];
         let (unicode, bytes) = match input {
@@ -650,7 +723,12 @@ fn poll_message(p: &mut Process, port: Option<Eterm>) -> Option<Eterm> {
                 continue;
             }
             if port.is_none_or(|port| {
-                msg.is_tuple() && matches!(msg.tuple_elems(), [id, _] if *id == port)
+                msg.is_tuple()
+                    && match msg.tuple_elems() {
+                        [id, _] => *id == port,
+                        [tag, id, _] => *tag == crate::atom!("EXIT") && *id == port,
+                        _ => false,
+                    }
             }) {
                 return Some(scheduler::recv_remove(p));
             }

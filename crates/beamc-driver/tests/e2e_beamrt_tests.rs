@@ -1430,6 +1430,12 @@ fn e2e_backtrace_depth_bounds_exception_stacktraces() {
 /// `call_xentry`) that exhausts its stack reservation ends that process with `system_limit`; the
 /// rest of the instance runs on (`exports.rs` `exhaustion_ends_process`). Every target: the
 /// fix does not depend on the platform (on OpenBSD the reservation is 1 MiB, still exhausted).
+/// Then, as OTP 29.1.2 `user_drv` (`user_drv.erl:584-587`), the runtime restarts `user`: a new
+/// pid has the name, `put_chars` requests to `user` (what `io:format(user, ...)` and kernel
+/// `logger_std_h` send) write stdout and are answered `ok`, and a request to the old server ends
+/// `terminated`. The same module on OTP 29.1.2 `erl -noshell`, with `exit(GL, kill)` for the
+/// exhaustion, prints the same lines (`{down,killed}` first). The `io` module path itself is
+/// checked with the OTP boot closure (`docs/OTP29_CONFORMANCE.md`).
 #[test]
 fn e2e_user_io_stack_exhaustion_ends_only_the_io_server() {
     let exe = build_exe(
@@ -1438,7 +1444,86 @@ fn e2e_user_io_stack_exhaustion_ends_only_the_io_server() {
         "e2e_user_io_stack",
         true,
     );
-    assert_eq!(lines(&run_exe(&exe, &[])), ["{down,system_limit}", "after_io"]);
+    assert_eq!(
+        lines(&run_exe(&exe, &[])),
+        [
+            "{down,system_limit}",
+            "after_io",
+            "{new_user,true}",
+            "via_user",
+            "{format_user,ok}",
+            "via_put_chars",
+            "{put_chars_user,ok}",
+            "{group_leader,true}",
+            "{old_gl,{error,terminated}}",
+        ]
+    );
+}
+
+/// The restarted `user` refuses input, as in OTP 29.1.2, where `user_drv` keeps the old server as
+/// its current group and answers reads from any other `{error, enotsup}` (`user_drv.erl:496-504`).
+/// The old server reads `first`, is killed; the test then writes `second` and closes stdin.
+/// Measured on OTP 29.1.2 `erl -noshell` with the same module and input: the same five lines,
+/// and there, at times, a `user_sup` supervisor report from logger, which this test does not link.
+#[test]
+fn e2e_user_io_restarted_user_refuses_input() {
+    use std::io::{BufRead, Write};
+    let exe = build_exe(
+        "e2e_user_stdin_restart",
+        &[e2e_fixture("e2e_user_stdin_restart.beam")],
+        "e2e_user_stdin_restart",
+        true,
+    );
+    let mut child = Command::new(&*exe)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take();
+    stdin.as_mut().unwrap().write_all(b"first\n").unwrap();
+    let mut out = Vec::new();
+    for line in std::io::BufReader::new(child.stdout.take().unwrap()).lines() {
+        let line = line.unwrap();
+        if line == "ready" {
+            let mut w = stdin.take().unwrap();
+            w.write_all(b"second\n").unwrap();
+        }
+        out.push(line);
+    }
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+    assert_eq!(
+        out,
+        [
+            "{first,\"first\\n\"}",
+            "{new_user,true}",
+            "ready",
+            "{second,{error,enotsup}}",
+            "{then,{error,enotsup}}",
+        ]
+    );
+}
+
+/// `user` traps exits, as OTP's `group` (`group.erl:133`): `exit(user, shutdown)` and any other
+/// exit signal but `kill` leave it running under the same pid and name (measured on OTP 29.1.2
+/// `erl -noshell` with the same module: the same four lines).
+#[test]
+fn e2e_user_io_ignores_exit_signals_other_than_kill() {
+    let exe = build_exe(
+        "e2e_user_exit_signals",
+        &[e2e_fixture("e2e_user_exit_signals.beam")],
+        "e2e_user_exit_signals",
+        true,
+    );
+    assert_eq!(
+        lines(&run_exe(&exe, &[])),
+        [
+            "alive",
+            "{same_user,true}",
+            "via_user",
+            "{put_chars_user,ok}",
+        ]
+    );
 }
 
 #[test]
