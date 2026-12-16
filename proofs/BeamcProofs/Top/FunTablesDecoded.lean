@@ -175,6 +175,7 @@ theorem entry_func_info_of_is_entry {m : BeamModule} {ea : alloc.vec.Vec Std.U32
     simpa using (List.getElem?_eq_getElem arg2In).trans (congrArg some arg2Eq.symm)
   · simp at ie
 
+open BeamcProofs.Lift.AtomTable (bind_ok_iff slice_index_ok vec_index_ok cast_u32_usize) in
 /-- `entry_func_info_of_is_entry` with the validator's arity bound (`EntryTable`: at most 255). -/
 theorem entry_func_info_of_is_entry_small {m : BeamModule} {ea : alloc.vec.Vec Std.U32}
     (table : EntryTable m ea.val) {label arity : Std.U32}

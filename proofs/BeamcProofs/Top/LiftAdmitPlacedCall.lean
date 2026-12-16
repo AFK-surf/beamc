@@ -1,3 +1,4 @@
+import BeamcProofs.Top.FunTablesDecoded
 import BeamcProofs.Top.LiftAdmitPlaced
 import BeamcProofs.Top.LiftLocalClosureEntry
 import BeamcProofs.Top.ExportOrigin
