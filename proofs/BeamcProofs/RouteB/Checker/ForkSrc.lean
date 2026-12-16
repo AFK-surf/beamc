@@ -1100,4 +1100,147 @@ theorem bindSpec_exists {f : ssa.SsaFunction} {p0 pM pA : BeamcCore.CertCheck.ce
       rw [hY, dif_pos lt]
       simp [g, hin, hx, e]
 
+
+/-! ## A closed arm (a derived `⊥`) under the run invariant is impossible -/
+
+theorem arm_row_closed_false {E : Env} {Inv : ssa_sym.sym.Arena → BeamcCore.CertCheck.certcheck_mach.path_check.P → Prop} (dec : ArmDecideSound E Inv)
+    {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
+    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P}
+    {b k : Usize} {pre_len : U32} {pre_env : Slice U32} {w w' : U64}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.arm_row ar f px ps b k pre_len pre_env w = ok (some BeamcCore.CertCheck.certcheck_mach.path_check.ArmStep.Closed, ar', ps', w'))
+    (nov : ar'.overflow = false) (bound : (absArena ar').length < NONE)
+    (inv : ∀ a, absArena ar <+: absArena a → Inv a ps) : False := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.arm_row at h
+  bindv h as sb with hsb
+  obtain ⟨lt1, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb
+  bindv h as ins with hins
+  bindv h as work1 with _hh3
+  bindv h as b1 with hb1
+  cases hb1v : b1
+  case true => exact absurd (iteB_t hb1v h) (fun e => by have e' := Result.ok_injective e; simp at e')
+  replace h := iteB_f hb1v h
+  bindv h as uses with hu
+  bindv h as ⟨args, ar1⟩ with hs
+  bad_if ar1.overflow as ov1 in h
+  bindv h as bn with hn
+  bad_if bn as hbn in h
+  bindv h as ⟨s3, ar2⟩ with hq
+  bad_if ar2.overflow as ov2 in h
+  bad_if (alloc.vec.Vec.len s3.defs != 1#usize) as hl1 in h
+  obtain ⟨⟨vi, i1⟩, hd⟩ := len_one (by rw [hl1]; decide)
+  bindv h as ⟨vi', i1'⟩ with hx
+  have e0 := Prod.mk.inj (idx0 hd hx)
+  rw [e0.1, e0.2] at h
+  bad_ifp i1 = BeamcCore.CertCheck.ssa_sym.sym.NONE as hne in h
+  bindv h as ⟨k1, okk⟩ with hk1
+  cases hokk : okk
+  case false => exact absurd (iteB_f hokk h) (fun e => by have e' := Result.ok_injective e; simp at e')
+  replace h := iteB_t hokk h
+  rw [hokk] at hk1
+  bindv h as b3 with hb3
+  cases hb3v : b3
+  case false =>
+    replace h := iteB_f hb3v h
+    bindv h as b4 with hb4
+    bad_if b4 as hb4v in h
+    bindv h as ⟨b5, ww⟩ with _hh4
+    cases hb5 : b5
+    case false => exact absurd (iteB_f hb5 h) (fun e => by have e' := Result.ok_injective e; simp at e')
+    replace h := iteB_t hb5 h
+    bindv h as work2 with _hh5
+    bindv h as i2 with hi2
+    bindv h as ⟨x, back⟩ with hm
+    exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
+  replace h := iteB_t hb3v h
+  bindv h as ⟨⟨val, closed⟩, ar3, ps1, work2⟩ with hdec
+  bad_if ar3.overflow as ov3 in h
+  cases hcl : closed
+  case false =>
+    replace h := iteB_f hcl h
+    bindv h as b4 with hb4
+    bad_if b4 as hb4v in h
+    bindv h as v with hv
+    bindv h as b5 with hb5
+    bad_if b5 as hb5v in h
+    bindv h as ⟨b6, ww⟩ with _hh6
+    cases hb6 : b6
+    case false => exact absurd (iteB_f hb6 h) (fun e => by have e' := Result.ok_injective e; simp at e')
+    replace h := iteB_t hb6 h
+    bindv h as work3 with _hh7
+    bindv h as i2 with hi2
+    bindv h as ⟨x, back⟩ with hm
+    exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
+  replace h := iteB_t hcl h
+  have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+  obtain ⟨-, rfl, rfl, -⟩ := e
+  rw [hcl] at hdec
+  obtain ⟨p, -, dd⟩ := dec _ _ _ _ _ _ _ _ _ _ hdec ov3 bound
+  have bound2 : (absArena ar2).length < NONE := by have := p.length_le; omega
+  have rel := instr_sym_realizes hq ov2 bound2
+  have bound1 : (absArena ar1).length < NONE := by have := rel.1.length_le; omega
+  have pre01 : absArena ar <+: absArena ar1 := by
+    unfold BeamcCore.CertCheck.certcheck_mach.path_check.syms at hs
+    exact syms_loop_prefix ar ar _ _ _ _ (fun _ _ => List.prefix_refl _) hs ov1 bound1
+  exact (dd (inv _ (pre01.trans rel.1))).1 rfl
+
+theorem arm_term_closed_false {E : Env} {Inv : ssa_sym.sym.Arena → BeamcCore.CertCheck.certcheck_mach.path_check.P → Prop} (dec : ArmDecideSound E Inv)
+    {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
+    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b : Usize} {w w' : U64}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.arm_term ar f px ps b w = ok (BeamcCore.CertCheck.certcheck_mach.path_check.ArmStep.Closed, ar', ps', w'))
+    (nov : ar'.overflow = false) (bound : (absArena ar').length < NONE)
+    (inv : ∀ a, absArena ar <+: absArena a → Inv a ps) : False := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.arm_term at h
+  bindv h as sb with hsb
+  bindv h as ⟨tt, jb⟩ with hjb
+  cases hjbv : jb
+  case false => exact absurd (iteB_f hjbv h) (fun e => by have e' := Result.ok_injective e; simp at e')
+  replace h := iteB_t hjbv h
+  bindv h as uses with hu
+  bindv h as ⟨ops, ar1⟩ with hs
+  bad_if ar1.overflow as ov1 in h
+  bindv h as bn with hn
+  bad_if bn as hbn in h
+  bindv h as ts with hts
+  cases ts with
+  | Goto cond edges =>
+    dsimp only at h
+    by_cases hc : cond = BeamcCore.CertCheck.ssa_sym.sym.NONE
+    · replace h := iteP_t hc h
+      bad_if (alloc.vec.Vec.len edges != 1#usize) as hl in h
+      bindv h as ⟨bi, v⟩ with hx
+      bindv h as v1 with hv1
+      exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
+    · replace h := iteP_f hc h
+      bad_if (alloc.vec.Vec.len edges != 2#usize) as hl in h
+      bindv h as ⟨⟨val, closed⟩, ar2, ps1, work1⟩ with hdec
+      bad_if ar2.overflow as ov2 in h
+      cases hcl : closed
+      case false =>
+        replace h := iteB_f hcl h
+        rcases val with _ | bv
+        · exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
+        dsimp only at h
+        cases bv
+        · replace h := iteB_f rfl h
+          bindv h as v with hv
+          bindv h as ⟨bi, v1⟩ with hx
+          bindv h as v2 with hv2
+          exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
+        · replace h := iteB_t rfl h
+          bindv h as v with hv
+          bindv h as ⟨bi, v1⟩ with hx
+          bindv h as v2 with hv2
+          exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
+      replace h := iteB_t hcl h
+      have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+      obtain ⟨-, rfl, rfl, -⟩ := e
+      rw [hcl] at hdec
+      obtain ⟨p, -, dd⟩ := dec _ _ _ _ _ _ _ _ _ _ hdec ov2 bound
+      have bound1 : (absArena ar1).length < NONE := by have := p.length_le; omega
+      have pre01 : absArena ar <+: absArena ar1 := by
+        unfold BeamcCore.CertCheck.certcheck_mach.path_check.syms at hs
+        exact syms_loop_prefix ar ar _ _ _ _ (fun _ _ => List.prefix_refl _) hs ov1 bound1
+      exact (dd (inv _ pre01)).1 rfl
+  | _ => exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
+
 end BeamcProofs.SsaSym.Ext
