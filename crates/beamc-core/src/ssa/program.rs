@@ -1301,8 +1301,10 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
         // `deallocate N`.
         ins.args.len() == 1 && matches!(ins.args[0], BeamArg::Unsigned(_))
     } else if ins.opcode == 2 {
-        // `func_info Module Function Arity`: an arity of at most 255 (`LiftAdmit.funcInfoShape`;
-        // OTP's own `MAX_ARG`), so a function's parameters fit the X area whatever its Y area.
+        // `func_info Module Function Arity`: an arity of at most 255 (`LiftAdmit.funcInfoShape`), the
+        // bound `CALL-ARITY-BELOW` already places on the calls (`arity_below`; registered once there,
+        // `proofs/scoreboard/ABI_ROWSAT.md`): OTP's own `MAX_ARG`, 0 hello88 functions refused. It
+        // makes a function's parameters fit the X area whatever its Y area (`EntryArityF0`).
         ins.args.len() == 3 && arity_below(&ins.args[2])
     } else {
         true

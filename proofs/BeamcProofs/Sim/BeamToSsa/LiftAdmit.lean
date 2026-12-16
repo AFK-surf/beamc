@@ -73,7 +73,9 @@ def localCallShape (ins : beam.BeamInstr) : Prop :=
 def callLastShape (ins : beam.BeamInstr) : Prop :=
   ∃ (a : U64) (l : U32) (n : U64), ins.args.val = [.Unsigned a, .Label l, .Unsigned n] ∧ a.val ≤ 255
 
-/-- `func_info Module Function Arity`: an arity of at most 255 (OTP's `MAX_ARG`). -/
+/-- `func_info Module Function Arity`: an arity of at most 255, the bound `CALL-ARITY-BELOW` places on
+the calls (registered there, `scoreboard/ABI_ROWSAT.md`; OTP's `MAX_ARG`, 0 hello88 functions
+refused). -/
 def funcInfoShape (ins : beam.BeamInstr) : Prop :=
   ∃ (a b : beam.BeamArg) (n : U64), ins.args.val = [a, b, .Unsigned n] ∧ n.val ≤ 255
 
