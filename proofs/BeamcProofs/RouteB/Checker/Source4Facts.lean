@@ -11,10 +11,12 @@ facts hold of the values the environment gives (`FactsHold`, from `runtime_progr
 `factsHold_of_reference`), every pushed fact denotes `true` in the final arena (the strong form
 `DecJ`'s `J` takes for source 4).
 
-Premises besides `FactsHold`: the final arena is well formed (plan A: `arena_facts_ok` on the final
-arena, prefixes inherit it), the start values the seeding reads are defined in `E`, and a Term-lane
-value is a type-test operand (S-BOOLREP: a `Term` register holds booleans as atoms; `RegsTyped` /
-`FullVal.TermShape`).
+Premises besides `FactsHold`: the extending arena is well formed (plan A: `arena_facts_ok` on the
+final arena, prefixes inherit it), the start values the seeding reads are defined in `E` (`VDef`; no
+existing lemma supplies it yet, P2 with the walk-level wiring), and a Term-lane value is not a raw
+register value (`NotRaw`: `.i64` / `.f64` excluded by `ReprOf .Term`, `.bool` by S-BOOLREP, the
+pending `RegsTyped` / `TermShape` tightening). A match context or raw stacktrace needs no premise:
+no fact with a type test holds of it (`factValue` sends it to `.other`).
 -/
 
 namespace BeamcProofs.SsaSym.Ext
@@ -39,11 +41,17 @@ theorem factsTrue_mono {E : Env} {a z : Arena} (pz : a <+: z) {facts : List (U32
   rw [denote_prefix E pz _ (denote_lt d)]
   exact d
 
+/-- Not a raw CoreSSA register value (`.i64` / `.f64` / `.bool`): what a Term-lane value is, by
+`ReprOf .Term` (no `.i64` / `.f64`) and S-BOOLREP (booleans as atoms). -/
+def NotRaw : FullVal → Prop
+  | .i64 _ | .f64 _ | .bool _ => False
+  | _ => True
+
 /-- The type test a verified fact implies holds of a value the fact describes. -/
 theorem fact_test_true {vf : witness.ValFact} {x : FullVal} {code : U16}
     (hc : BeamcCore.CertCheck.certcheck_mach.path_check.fact_test_code vf = ok code)
     (ne : code ≠ BeamcCore.CertCheck.certcheck_mach.path_check.NO_TEST)
-    (g : gamma vf (factValue x)) (op : x.typeTestOperand = true) :
+    (g : gamma vf (factValue x)) (op : NotRaw x) :
     typeTestVal code.val x = some true := by
   cases vf <;>
     simp only [BeamcCore.CertCheck.certcheck_mach.path_check.fact_test_code,
@@ -52,7 +60,7 @@ theorem fact_test_true {vf : witness.ValFact} {x : FullVal} {code : U16}
   · exact absurd rfl ne
   all_goals
     cases x <;> simp_all [gamma, factValue, typeTestVal, TypeTest.check, FullVal.typeTestOperand,
-      atomTrue, atomFalse]
+      atomTrue, atomFalse, NotRaw]
   all_goals omega
 
 /-- The arity a `Tuple { n }` fact implies holds of a tuple it describes. -/
@@ -157,7 +165,7 @@ theorem source4_step {E : Env} {f : ssa.SsaFunction} {vals : Slice witness.ValFa
       ok (cont (ar', ps', u')))
     (hold : ∀ u vf x, vals.val[u]? = some vf → E.val u = some x → gamma vf (factValue x))
     (vd : VDef E f ps)
-    (op : ∀ u x, f.val_types.val[u]? = some .Term → E.val u = some x → x.typeTestOperand = true)
+    (op : ∀ u x, f.val_types.val[u]? = some .Term → E.val u = some x → NotRaw x)
     (small : f.val_types.val.length ≤ 4294967296) :
     ps'.readable = ps.readable ∧ ps'.env = ps.env ∧
     (ar'.overflow = false → (absArena ar').length < NONE →
@@ -345,7 +353,7 @@ theorem source4_facts_true {E : Env} {f : ssa.SsaFunction} {vals : Slice witness
     (nov : arF.overflow = false) (bound : (absArena arF).length < NONE)
     (hold : ∀ u vf x, vals.val[u]? = some vf → E.val u = some x → gamma vf (factValue x))
     (vd : VDef E f ps)
-    (op : ∀ u x, f.val_types.val[u]? = some .Term → E.val u = some x → x.typeTestOperand = true)
+    (op : ∀ u x, f.val_types.val[u]? = some .Term → E.val u = some x → NotRaw x)
     (small : f.val_types.val.length ≤ 4294967296) :
     ar.overflow = false ∧ absArena ar <+: absArena arF ∧ psF.readable = ps.readable ∧
       psF.env = ps.env ∧
