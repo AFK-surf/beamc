@@ -7,6 +7,8 @@ open Aeneas Aeneas.Std beamc_core BeamcCore.Opt Result Spec FullMachine
 open BeamcProofs.Opt.Extracted
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+
 /-- The production dispatcher only appends to the active row. -/
 theorem FramePlacement.row_grows {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : Frame} (site : FramePlacement core s t)
     {skip : Usize} {after : FnLift} {nextRow : ssa.SsaBlock}
@@ -83,7 +85,7 @@ private theorem arithmetic_bif {dst lhs rhs : ssa.ValId} {args : alloc.vec.Vec s
 active row is fetched at the live target position, as the production linker
 lowers it. -/
 theorem FramePlacement.appended_fetch {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : Frame} (site : FramePlacement core s t)
-    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {skip stop : Usize} {after : FnLift} {nextRow : ssa.SsaBlock} {instruction : ssa.SsaInstr}
@@ -94,7 +96,7 @@ theorem FramePlacement.appended_fetch {core : ssa.SsaProgram} [BeamcProofs.Sim.B
     (appended : nextRow.instrs.val = site.prefixRow.instrs.val ++ [instruction])
     (noEdge : ssa.verify.instr_edge instruction = ok none)
     (lowered : CoreToFullSsa.instr site.fn site.base site.entry.params.val instruction
-      (CoreToFullSsa.programLink core) = some body) :
+      (CoreToFullSsa.programLink core funIndex) = some body) :
     program.fetch t.point = some (.reference body) := by
   obtain ⟨_, _, emission⟩ := site.lifted.emitsIn_successor site.emission site.active stopAt within dispatch
   obtain ⟨final, atFinal, _, ⟨rest, complete⟩⟩ := (site.lifted.emitsIn_retained emission).1 _ _ nextAt
@@ -113,7 +115,7 @@ step. The target instruction and the successor placement come from the actual
 emission; the caller supplies the operand reads and the new register relation. R10: the `small` premise (`intFits` of the result) is not instantiated: this theorem has no callers. -/
 theorem FramePlacement.arithmetic_step {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World} (site : FramePlacement core s.frame t.frame)
-    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {skip stop next : Usize} {after : FnLift} {nextRow : ssa.SsaBlock} {instruction : ssa.SsaInstr}
@@ -144,7 +146,7 @@ theorem FramePlacement.arithmetic_step {runtime : Runtime World} {source : LiftG
   .arithmetic kind sourceAt
     (site.appended_fetch projected unique fits stopAt within dispatch nextAt appended
       (by rw [shape]; cases kind <;> rfl)
-      (LiftControl.arithmetic_projection site.fn site.base site.entry.params.val (CoreToFullSsa.programLink core)
+      (LiftControl.arithmetic_projection site.fn site.base site.entry.params.val (CoreToFullSsa.programLink core funIndex)
         dst lhs rhs 0#u32 0#u32 (alloc.vec.Vec.from [lhs, rhs] (by scalar_tac)) kind instruction
         (shape ▸ arithmetic_bif rfl kind) rfl typed))
     sourceRead targetRead small
@@ -156,7 +158,7 @@ literal move. The target instruction and the successor placement come from
 the actual emission; the caller supplies the new register relation. -/
 theorem FramePlacement.small_literal_step {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World} (site : FramePlacement core s.frame t.frame)
-    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {skip stop next : Usize} {after : FnLift} {nextRow : ssa.SsaBlock} {dst : ssa.ValId} {integer : I64}

@@ -16,6 +16,7 @@ import BeamcProofs.Top.LiftHopF0
 import BeamcProofs.Sim.BeamToSsa.LiftF0Rows
 import BeamcProofs.Sim.BeamToSsa.LiftProgram
 import BeamcProofs.Opt.Extracted.CoreToFullSsaF0
+import BeamcProofs.Opt.Extracted.CoreToFullSsaTable
 import BeamcProofs.Ssa.VerifyWF
 
 namespace BeamcProofs.Top
@@ -25,6 +26,8 @@ open BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Opt.Extracted
 
 namespace LiftHopGeneric
+
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
 
 /-- Every direct tail call of the program is one the reference translation accepts under the
 program's link (`CoreToFullSsa.DirectTailOk`): a boxed linked callee of the call's arity, in the
@@ -62,7 +65,7 @@ def F0Functions {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core) : P
 def ReferenceF0 : Prop :=
   ∀ (core : BeamcCore.Opt.ssa.SsaProgram) (real : RealLift core), F0Functions real →
     DirectTailsLinked core → DirectCallsLinked core → ConstTyped core →
-    ∃ std, CoreToFullSsa.program core (linkExternal real.link) = some std
+    ∃ std, CoreToFullSsa.program core (linkExternal real.link) real.funTable = some std
 
 theorem verify_code_of_function {f : BeamcCore.Opt.ssa.SsaFunction}
     (verified : BeamcCore.Lift.ssa.verify.verify_function f = ok (.Ok ())) :
@@ -115,7 +118,7 @@ theorem refFunction_of_rows {link : CoreToFullSsa.Link} {f : BeamcCore.Opt.ssa.S
 /-- **`REFERENCE-F0`, proved.** -/
 theorem referenceF0 : ReferenceF0 := by
   intro core real shapes direct calls typed
-  apply CoreToFullSsa.program_some
+  apply CoreToFullSsa.program_some_with _ real.funTable
   intro f member
   obtain ⟨i, atI⟩ := List.getElem?_of_mem member
   obtain ⟨plan, prepared, planProg, lifted, _⟩ := LiftProgram.lift_program_tables real.lifts

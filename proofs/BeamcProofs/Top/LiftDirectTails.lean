@@ -43,6 +43,8 @@ open BeamcProofs.Opt.Extracted
 
 open private local_callee_row linked_row from BeamcProofs.Sim.BeamToSsa.LiftDirectCallSites
 
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+
 /-- A direct callee `c` of arity `n` in the module of atom `atom`: a boxed linked function with
 `n` parameters (a local call's callee, `DirectTailOk`'s left disjunct). -/
 def LocalDirect (core : BeamcCore.Opt.ssa.SsaProgram) (atom : Nat) (c : BeamcCore.Opt.ssa.FuncId)

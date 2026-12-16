@@ -21,6 +21,8 @@ open BeamcProofs.Opt.Extracted.ProgramSimulation (Reachable)
 
 namespace LiftHopGeneric
 
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+
 /-- **The allowlist (E1).** Every instruction of every module of the real program is in the F0
 fragment. -/
 def F0Only {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core) : Prop :=
@@ -53,7 +55,7 @@ theorem _root_.BeamcProofs.Sim.BeamToSsa.LiftAdmit.Admitted.width {ins : beamc_c
 has no `callApply` row: every `call_ext_only` resolves at link time to a local export or a builtin.
 The narrow certified build refuses, fail-closed, a program with an `Apply` resolution. -/
 def F0NoApply {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core) : Prop :=
-  ∀ lifted, LiftSsaExt.program core (linkExternal real.link) = some lifted →
+  ∀ lifted, LiftSsaExt.program core (linkExternal real.link) real.funTable = some lifted →
     ∀ point modOp funOp operands mode, ¬ LiftMixed.ApplyFetch lifted point modOp funOp operands mode
 
 /-- **Code fits `u32` (E1 #1368, fail-closed).** Every module of the real program has at most

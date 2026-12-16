@@ -637,6 +637,17 @@ def programLink (p : ssa.SsaProgram) (funIndex : Option FunIndexTable := none) :
 
 @[simp] theorem programLink_funIndex (p : ssa.SsaProgram) : (programLink p).funIndex = none := rfl
 
+/-- The callee, export and literal lookups of the link do not read the FunT index table (only the
+closure table and key do): with a table they are the table-less link's. -/
+theorem programLink_callee_table (p : ssa.SsaProgram) (t : Option FunIndexTable) (id : ssa.FuncId) :
+    (programLink p t).callee id = (programLink p).callee id := rfl
+
+theorem programLink_exportId_table (p : ssa.SsaProgram) (t : Option FunIndexTable) (m n a : Nat) :
+    (programLink p t).exportId m n a = (programLink p).exportId m n a := rfl
+
+theorem programLink_literal_table (p : ssa.SsaProgram) (t : Option FunIndexTable) (id : Nat) :
+    (programLink p t).literal id = (programLink p).literal id := rfl
+
 /-- A value that is not a raw machine word (`.i64` / `.f64`): the shape of every literal. -/
 abbrev NotRaw (v : FullVal) : Prop := v.NotRaw
 

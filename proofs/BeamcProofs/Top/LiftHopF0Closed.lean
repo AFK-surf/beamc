@@ -47,6 +47,8 @@ open Aeneas Aeneas.Std Result
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim BeamcProofs.Sim.BeamToSsa
 
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+
 /-- E1's operand conjunct: an F0 operand is a `SimpleArg`. -/
 theorem f0_plain : ∀ ins, LiftAdmit.Admitted ins → ∀ a ∈ ins.args.val, SimpleArg a := by
   intro ins h a mem
@@ -122,8 +124,8 @@ theorem liftHop_f0_closed
     (narrow : BeamcCore.Lift.ssa.program.check_narrow real.beam core true = ok (.Ok ()))
     (exactTable : LiftVisibleExports.BifFirstExactN real.link real.link.names)
     (atoms : RuntimeAtomsAgree real.link.names runtime) :
-    ∃ input, Opt.Extracted.CoreToFullSsa.programExt core (linkExternal real.link) = some input ∧
-      ∃ lifted, LiftSsaExt.program core (linkExternal real.link) = some lifted ∧
+    ∃ input, Opt.Extracted.CoreToFullSsa.programExt core (linkExternal real.link) real.funTable = some input ∧
+      ∃ lifted, LiftSsaExt.program core (linkExternal real.link) real.funTable = some lifted ∧
         LiftVertical.project lifted = input ∧
         ∀ call (process : Process World) start,
           SourceBoot real.canonical call process start →
@@ -176,7 +178,7 @@ theorem liftHop_f0_closed
   obtain ⟨std, accepted⟩ := referenceF0 core real f0Functions
     (directTailsLinked_of_real real narrow) (directCallsLinked_of_real real narrow) constTyped
   have linked := LiftSsaExt.program_reference accepted
-  have full := Opt.Extracted.CoreToFullSsa.programExt_of_program accepted
+  have full := Opt.Extracted.CoreToFullSsa.programExt_of_program_with accepted
   exact liftHop_f0 coverage runtime real allowed noApply tailBif codeFits atoms linked
     (LiftVertical.reference_representable std) full
     (fun call process start boot terms => entryF0_of BootExportNarrow.labelsUniqueF0 uniqueIds core real allowed
