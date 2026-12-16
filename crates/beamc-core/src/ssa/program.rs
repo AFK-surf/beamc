@@ -1935,6 +1935,25 @@ fn call_arity_ok(m: &BeamModule, ins: &crate::beam::BeamInstr) -> bool {
     }
 }
 
+/// A `make_fun3 Index Dst [Free...]` names an entry of the module's lambda table and captures
+/// exactly that entry's `num_free` values (the reference front end lowers it only then; the lifter
+/// checks the same, `lift_apply_or_make_fun`). Other instructions pass.
+fn make_fun_fits(m: &BeamModule, ins: &crate::beam::BeamInstr) -> bool {
+    if ins.opcode == crate::beam::opcodes::OP_MAKE_FUN3 && ins.args.len() == 3 {
+        match ins.args[0] {
+            BeamArg::Unsigned(i) => match &ins.args[2] {
+                BeamArg::List(l) => {
+                    i < m.funs.len() as u64 && l.len() as u64 == m.funs[i as usize].num_free as u64
+                }
+                _ => true,
+            },
+            _ => true,
+        }
+    } else {
+        true
+    }
+}
+
 /// The tables of `m` that the reference front end resolves (`Frontend.tablesAccepted`) are
 /// trivially in bounds: no native record (`Recs`), the atom table starts
 /// with the module name, every import names atoms of the table, every `call_ext_only` has its
@@ -1943,7 +1962,7 @@ fn call_arity_ok(m: &BeamModule, ins: &crate::beam::BeamInstr) -> bool {
 /// (`first_repeated_atoms_module`, `U1`). A lambda table (`FunT`) is accepted when every entry
 /// names an atom of the table and a label some `label` instruction defines, and captures at most
 /// its arity (`tablesAccepted`'s FunT clause; its distinct indices and labels come from decoding,
-/// `FunTablesDecoded.funs_unique_of_decoded`).
+/// `FunTablesDecoded.funs_unique_of_decoded`); every `make_fun3` fits its entry (`make_fun_fits`).
 #[allow(clippy::len_zero)] // `Vec::is_empty` is outside the Aeneas subset.
 pub(crate) fn tables_narrow(m: &BeamModule) -> bool {
     if m.records.len() != 0 || m.atoms.len() == 0 {
@@ -1965,7 +1984,7 @@ pub(crate) fn tables_narrow(m: &BeamModule) -> bool {
     }
     let mut c = 0;
     while ok && c < m.code.len() {
-        if !call_arity_ok(m, &m.code[c]) {
+        if !call_arity_ok(m, &m.code[c]) || !make_fun_fits(m, &m.code[c]) {
             ok = false;
         }
         c += 1;
