@@ -533,16 +533,24 @@ private theorem narrow_fun_shapes {ins : beam.BeamInstr} (h : ssa.program.narrow
     by_cases three : alloc.vec.Vec.len ins.args = 3#usize
     · simp only [three, ↓reduceIte] at h
       obtain ⟨a1, h1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      obtain ⟨n, rfl, le⟩ := arity_below_true h
+      obtain ⟨b2, hb2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      cases b2
+      · simp at h
+      simp only [↓reduceIte] at h
+      obtain ⟨a2, h2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      have fsrc := narrow_src_true h
+      obtain ⟨n, rfl, le⟩ := arity_below_true hb2
       have len := vec_len_eq three
       have g1 := vec_get h1
+      have g2 := vec_get h2
       obtain ⟨x, y, z, hl⟩ : ∃ x y z, ins.args.val = [x, y, z] := by
         match h' : ins.args.val, len with
         | [x, y, z], _ => exact ⟨x, y, z, rfl⟩
-      rw [hl] at g1
+      rw [hl] at g1 g2
       have g1' : y = .Unsigned n := by simpa using g1
-      subst g1'
-      exact ⟨x, z, n, hl, le⟩
+      have g2' : z = a2 := by simpa using g2
+      subst g1' g2'
+      exact ⟨x, z, n, hl, le, fsrc⟩
     · simp [three] at h
 
 /-- `make_fun3` accepted by the narrow check: its shape and scalar free variables. -/
