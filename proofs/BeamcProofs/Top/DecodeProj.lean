@@ -426,7 +426,7 @@ theorem make_fun_fits_true {mm : BeamModule} {ins : BeamInstr}
     obtain ⟨_, rfl⟩ := vidx_ok _ _ _ hfe
     have e := Result.ok_injective h
     simp only [decide_eq_true_eq] at e
-    refine ⟨_, by rw [List.getElem?_eq_getElem ilt']; simp [ci], ?_⟩
+    refine ⟨_, by rw [List.getElem?_eq_getElem ilt'], ?_⟩
     have e2 := congrArg UScalar.val e
     rw [nt_cast_usize_u64, nt_cast_u32_u64, nt_vlen] at e2
     simpa only [ci] using e2
