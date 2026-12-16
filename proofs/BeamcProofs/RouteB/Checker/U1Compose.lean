@@ -2,6 +2,7 @@ import BeamcProofs.RouteB.Checker.Rule6Args
 import BeamcProofs.RouteB.Checker.U1Raised
 import BeamcProofs.Sim.F0.FinishMach
 import BeamcProofs.RouteB.Checker.JustifiesWord
+import BeamcProofs.RouteB.Checker.JustifiesWordProof
 import BeamcProofs.CertCheck.AddSound
 import BeamcProofs.CertCheck.ArenaFacts
 
@@ -265,6 +266,29 @@ theorem nv_of_exc_raised {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.Ss
     (by simp [wArena, hs', ofExtractedLeaf, decodeLeaf, ofExtracted]) rfl (k := BeamcCore.CertCheck.abi.TERM_THE_NON_VALUE)
     (by simp [wArena, u, hn', ofExtractedLeaf, decodeLeaf, ofExtracted])
     (by unfold BeamcCore.CertCheck.abi.TERM_THE_NON_VALUE; rfl) hr (bound i2 hi2)
+
+/-- **U1-NV** with row 9's word layer from B3's `justifiesWord` (#1799 `98c7a7ec2`): the premise
+left from rule 9 is `ValRowsWord f V` (row `DERIVE-VALROWS`, B3; U1 needs its `cmp` field). -/
+theorem nv_of_exc_raised_vr {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env}
+    (VR : BeamcProofs.RouteB.Cut.Word.ValRowsWord f V)
+    {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P}
+    {px : BeamcCore.CertCheck.certfmt.PathExt} {res : Aeneas.Std.Slice Aeneas.Std.U32}
+    {handler : Aeneas.Std.U32} {w w' : Aeneas.Std.U64}
+    (hex : BeamcCore.CertCheck.certcheck_mach.path_check.exc_decide ar ps px res handler true w =
+      .ok (BeamcCore.CertCheck.certcheck_mach.path_check.EXC_RAISED, ar', ps', w'))
+    {Ew : WEnv} {ρ : Nat → BitVec 64} {ep : Aeneas.Std.U32}
+    (dep : ∀ d, BeamcCore.CertCheck.certcheck_mach.path_check.next_dec ps px = .ok (some d, ps') →
+      BeamcProofs.RouteB.Cut.Word.DecisionEpoch ps' d ep)
+    (pv : PathVal (wArena ar') Ew ρ) (hep : Ew.epoch = ep.val) (vsem : ValSem f V ar' Ew)
+    (lits : ∀ e ∈ ps'.lit_at.val, e.2.2.2 = ep → BeamcProofs.RouteB.Cut.Word.LitTrue ρ e.2.1.val e.2.2.1)
+    (decided : ∀ p ∈ ps'.decided.val, BeamcProofs.RouteB.Cut.Word.CondTrue V ar' ρ p.1.val p.2)
+    (facts : ∀ p ∈ ps'.facts.val, BeamcProofs.RouteB.Cut.Word.CondTrue V ar' ρ p.1.val p.2)
+    {φ : Nat → FlagState} {st : BeamcCore.CertCheck.certcheck_mach.MState} {R' : Reads}
+    (hm : HoldsM ρ φ Ew st R') {retReg : Nat}
+    (bound : ∀ i2, Aeneas.Std.Slice.index_usize res 0#usize = .ok i2 → RegHolds st retReg (u i2)) :
+    R'.reg retReg = theNonValue :=
+  nv_of_exc_raised (BeamcProofs.RouteB.Cut.Word.justifiesWord VR) hex dep pv hep vsem lits decided
+    facts hm bound
 
 /-- **`u1raised` at a paired BIF barrier** (the composition, Draft): BAR-ROW from the machine step
 at the `bifDirect` call, the arguments from `BarArgsDenote`, then P1's `u1raised_of_barrier`. The
