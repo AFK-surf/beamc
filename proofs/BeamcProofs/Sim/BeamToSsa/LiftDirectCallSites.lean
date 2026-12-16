@@ -510,6 +510,56 @@ theorem CallRowEmission.effects {row : ssa.SsaInstr} (run : CallRowEmission stat
   · intro i positive above
     rw [regs, List.getElem?_set_ne (by omega), high i above]
 
+/-- Outside a `try` (no active handler) a non-tail call row adds exactly its result's type and
+pushes no literal. -/
+theorem CallRowEmission.unprotected_types {row : ssa.SsaInstr} (run : CallRowEmission state after input row)
+    (empty : state.hstack.val = []) :
+    after.val_types.val = state.val_types.val ++ [.Term] ∧ after.new_lits = state.new_lits := by
+  obtain ⟨index, edge⟩ := run.edge
+  have exc : run.exceptional = state := by
+    unfold FnLift.exc_edge at edge
+    simp only [alloc.vec.Vec.is_empty, bind_ok] at edge
+    split at edge
+    · exact (Prod.mk.inj (Result.ok_injective edge)).2.symm
+    · rename_i nonEmpty
+      simp [empty] at nonEmpty
+  have allocated := LiftRegisters.value_allocation_shape run.fresh
+  have types : run.allocated.val_types.val = run.exceptional.val_types.val ++ [.Term] := by
+    have fresh := run.fresh
+    unfold FnLift.new_val at fresh
+    obtain ⟨types, pushed, fresh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp fresh
+    obtain ⟨_, _, fresh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp fresh
+    simp only [lift, bind_ok] at fresh
+    obtain ⟨_, made⟩ := Prod.mk.inj (Result.ok_injective fresh)
+    rw [← made]
+    exact BeamcProofs.Ssa.push_ok _ _ _ pushed
+  obtain ⟨fields, _⟩ := LiftLiteral.emit_fields run.emit
+  obtain ⟨shape, _⟩ := LiftFrame.clobber_x_fields run.clobber
+  have afterTypes : after.val_types.val = run.allocated.val_types.val := by
+    have e := congrArg (fun x : FnLift => x.val_types.val) run.finish
+    simp only at e
+    rw [e, shape, fields]
+  have afterLits : after.new_lits = run.allocated.new_lits := by
+    have e := congrArg (fun x : FnLift => x.new_lits) run.finish
+    simp only at e
+    rw [e, shape, fields]
+  refine ⟨by rw [afterTypes, types, exc], by rw [afterLits, allocated, exc]⟩
+
+/-- A non-tail call row allocates its result: the value count grows by at least one. -/
+theorem CallRowEmission.values_grow {row : ssa.SsaInstr} (run : CallRowEmission state after input row)
+    (fits : state.blocks.val.length < 2 ^ 32) :
+    state.val_types.val.length + 1 ≤ after.val_types.val.length := by
+  obtain ⟨_, edge⟩ := run.edge
+  obtain ⟨_, lower, _⟩ := exception_edge_fields edge fits
+  have count := (new_value_id run.fresh).1
+  obtain ⟨fields, _⟩ := LiftLiteral.emit_fields run.emit
+  obtain ⟨shape, _⟩ := LiftFrame.clobber_x_fields run.clobber
+  have types : after.val_types.val.length = run.allocated.val_types.val.length := by
+    have e := congrArg (fun x : FnLift => x.val_types.val.length) run.finish
+    simp only at e
+    rw [e, shape, fields]
+  omega
+
 /-- The row emission of a direct call. -/
 def CallEmission.toRow (run : CallEmission state after input arity) :
     CallRowEmission state after input (.CallDirect run.dsts run.callee run.args run.handler) :=

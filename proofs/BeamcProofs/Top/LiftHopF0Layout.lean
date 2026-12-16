@@ -417,6 +417,19 @@ theorem placement_module_mem {World : Type} {runtime : Runtime World} {core : Be
   obtain ⟨_, _, _, _, atM, _⟩ := site.lifted.origin _ setting.prog
   exact List.mem_of_getElem? atM
 
+/-- E1's operand conjunct: an F0 operand is a `SimpleArg`. -/
+theorem f0_plain : ∀ ins, LiftAdmit.Admitted ins → ∀ a ∈ ins.args.val, SimpleArg a := by
+  intro ins h a mem
+  have arg := LiftAdmit.Admitted.args h a mem
+  have leaf : ∀ x, LiftF0Rows.F0Leaf x → SimpleLeaf x := by
+    intro x hx; cases x <;> simp_all [LiftF0Rows.F0Leaf, SimpleLeaf]
+  cases a with
+  | List l =>
+    simp only [LiftF0Rows.F0Arg] at arg
+    simp only [SimpleArg]
+    exact fun x hx => leaf x (arg x hx)
+  | _ => revert arg; simp [LiftF0Rows.F0Arg, LiftF0Rows.F0Leaf, SimpleArg, SimpleLeaf]
+
 /-- The function-wide `simple` premise from `F0Only`, given that F0 operands are plain (E1's
 operand conjunct of `LiftAdmit.Admitted`). -/
 theorem placement_simple {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram}
