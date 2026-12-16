@@ -2480,6 +2480,9 @@ mod path_check {
         heap0: u32,
         /// Result nodes of the paired tgt barriers, by tgt step (`paired_results`).
         bar_res: Vec<(u32, Vec<u32>)>,
+        /// DERIVE source 3: `(cond, value)` of every src decision accepted on this path so far
+        /// (a fork's arm adds its assumption; cut back at `merge`).
+        decided: Vec<(u32, bool)>,
     }
 
     fn loc_node(ar: &mut Arena, l: &MachLoc) -> Option<(u32, u8)> {
@@ -2955,6 +2958,7 @@ mod path_check {
             heap: NONE,
             heap0: NONE,
             bar_res: Vec::new(),
+            decided: Vec::new(),
         };
         ps.env.resize(f.val_types.len(), NONE);
         ps.readable.resize(f.val_types.len(), false);
@@ -3580,18 +3584,29 @@ mod path_check {
     /// `Decision::Derive` (RULES.md "DERIVE"): the derivation `px.derive_steps[first ..
     /// first + count]` replayed over Γ of the epoch `ep` of the target literal at `step`
     /// (`lit_ep_of`, as rule 9's premises): word layer = the path's literals of `ep`; value
-    /// layer = none yet (sources 3 and 4 are wired with the fork, 12-16); `unborn` = the result
-    /// nodes of the paired barriers that ran in `ep` or later (born after `ep`).
+    /// layer = source 3 (`ps.decided`; source 4 not wired); `unborn` = the result nodes of the
+    /// paired barriers that ran in `ep` or later (born after `ep`).
     #[allow(clippy::too_many_arguments)]
     fn derive_decision(ar: &mut Arena, ps: &P, px: &crate::certfmt::PathExt, step: u32, first: u32, count: u32, cond: u32, holds: bool, work: &mut u64) -> bool {
-        use crate::certcheck_derive::{concludes, derive_replay_range, Gamma};
+        match derive_run(ar, ps, px, step, first, count, cond, work) {
+            Some(st) => crate::certcheck_derive::concludes(&st, cond, holds),
+            None => false,
+        }
+    }
+
+    /// The replayed state of a DERIVE derivation for `cond` (`None`: no epoch at `step`, steps
+    /// out of range, or an overflowed arena). Γ: the path's literals of the epoch (source 1),
+    /// the decided src conditions of the path (source 3, `ps.decided`).
+    #[allow(clippy::too_many_arguments)]
+    fn derive_run(ar: &mut Arena, ps: &P, px: &crate::certfmt::PathExt, step: u32, first: u32, count: u32, cond: u32, work: &mut u64) -> Option<crate::certcheck_derive::St> {
+        use crate::certcheck_derive::{derive_replay_range, Gamma};
         let ep = match lit_ep_of(ps, step) {
             Some(x) => x.2,
-            None => return false,
+            None => return None,
         };
         let end = (first as usize).saturating_add(count as usize);
         if end > px.derive_steps.len() {
-            return false;
+            return None;
         }
         let mut g = Gamma { epoch: ep, lits: Lits::new(), vals: Vec::new(), lit_kinds: Vec::new(), unborn: Vec::new(), goal: cond };
         let mut i = 0;
@@ -3600,6 +3615,11 @@ mod path_check {
                 g.lits.push(ps.lit_at[i].1, ps.lit_at[i].2);
             }
             i += 1;
+        }
+        let mut j = 0;
+        while j < ps.decided.len() {
+            g.vals.push(ps.decided[j]);
+            j += 1;
         }
         let mut b = 0;
         while b < ps.bars.len() {
@@ -3610,9 +3630,10 @@ mod path_check {
         }
         let st = derive_replay_range(ar, &g, &px.derive_steps, first as usize, end, work);
         if ar.overflow {
-            return false;
+            None
+        } else {
+            Some(st)
         }
-        concludes(&st, cond, holds)
     }
 
     /// The result nodes of the paired barrier at target step `step` (`ps.bar_res`).
@@ -4273,7 +4294,15 @@ mod path_check {
                 if arm < nfail {
                     SrcOut::Bad(CC_FORMAT)
                 } else {
-                    let r = src_term(ar, f, px, ps, b, arm - nfail, work);
+                    let r = if fork_at(f, px, ps, b) {
+                        if arm == nfail {
+                            src_fork(ar, f, px, ps, b, work)
+                        } else {
+                            SrcOut::Bad(CC_FORMAT)
+                        }
+                    } else {
+                        src_term(ar, f, px, ps, b, arm - nfail, work)
+                    };
                     ps.step += 1;
                     r
                 }
@@ -4292,6 +4321,361 @@ mod path_check {
                 }
             }
             other => (other, false),
+        }
+    }
+
+    /// Is the next decision a `Fork` at block `b`'s `Branch` (RULES.md "DERIVE" §6)?
+    /// A fork arm's def or argument: at most this many nodes walked by `structural`.
+    const FORK_DEF_NODES: usize = 4096;
+
+    fn fork_at(f: &SsaFunction, px: &crate::certfmt::PathExt, ps: &P, b: usize) -> bool {
+        let branch = matches!(f.blocks[b].term, SsaTerm::Branch { .. });
+        let fork = ps.next_dec < px.decisions.len() && matches!(px.decisions[ps.next_dec], Decision::Fork { .. });
+        branch && fork
+    }
+
+    /// Where one arm of a fork ended.
+    enum ArmOut {
+        /// Entered `merge` with these block arguments.
+        Merge(Vec<u32>),
+        /// Derived `⊥`: no run takes this arm.
+        Closed,
+        Bad(u8),
+    }
+
+    /// One block's step inside an arm.
+    enum ArmStep {
+        Next(u32, Vec<u32>),
+        Closed,
+        Bad(u8),
+    }
+
+    /// The src fork (RULES.md "DERIVE" §6) at block `b`'s `Branch`: both arms are walked through
+    /// pure rows to `merge` (the `c` arm's decisions first, then the `¬c` arm's), each with its
+    /// assumption in source 3; at `merge` the environment is the one before the fork and source
+    /// 3 is cut back to it. The cursors (`next_dec`, `step`, …) and the arena keep what the
+    /// arms did. An edge into `merge` with the open arm's arguments (both open: equal node by
+    /// node), bound by the caller on the restored environment.
+    fn src_fork(ar: &mut Arena, f: &SsaFunction, px: &crate::certfmt::PathExt, ps: &mut P, b: usize, work: &mut u64) -> SrcOut {
+        let t = &f.blocks[b].term;
+        let mut uses: Vec<ValId> = Vec::new();
+        term_uses(t, &mut uses);
+        let ops = syms(ar, f, ps, &uses);
+        if ar.overflow {
+            return SrcOut::Bad(REJECT_SIZE);
+        }
+        if has_none(&ops) {
+            return SrcOut::Bad(CC_UNLISTED);
+        }
+        let merge = match next_dec(ps, px) {
+            Some(Decision::Fork { merge }) => merge,
+            _ => return SrcOut::Bad(CC_DECIDE),
+        };
+        let (cond, edges) = match term_sym(t, &ops) {
+            TermSym::Goto { cond, edges } => (cond, edges),
+            _ => return SrcOut::Bad(CC_UNDEF),
+        };
+        if cond == NONE || edges.len() != 2 {
+            return SrcOut::Bad(CC_UNDEF);
+        }
+        let pre_env = ps.env.clone();
+        let pre_dec = ps.decided.len();
+        let pre_len = ar.nodes.len() as u32;
+        ps.decided.push((cond, true));
+        let a0 = fork_arm(ar, f, px, ps, edges[0].0 .0, edges[0].1.clone(), merge, pre_len, &pre_env, work);
+        ps.env = pre_env.clone();
+        cut_decided(ps, pre_dec);
+        ps.decided.push((cond, false));
+        let a1 = fork_arm(ar, f, px, ps, edges[1].0 .0, edges[1].1.clone(), merge, pre_len, &pre_env, work);
+        ps.env = pre_env;
+        cut_decided(ps, pre_dec);
+        if ar.overflow {
+            return SrcOut::Bad(REJECT_SIZE);
+        }
+        match (a0, a1) {
+            (ArmOut::Bad(c), _) => SrcOut::Bad(c),
+            (_, ArmOut::Bad(c)) => SrcOut::Bad(c),
+            (ArmOut::Closed, ArmOut::Closed) => SrcOut::Bad(CC_DECIDE),
+            (ArmOut::Merge(x), ArmOut::Closed) => SrcOut::Edge(merge, x),
+            (ArmOut::Closed, ArmOut::Merge(y)) => SrcOut::Edge(merge, y),
+            (ArmOut::Merge(x), ArmOut::Merge(y)) => {
+                if x == y {
+                    SrcOut::Edge(merge, x)
+                } else {
+                    SrcOut::Bad(CC_STRUCTURE)
+                }
+            }
+        }
+    }
+
+    /// `ps.decided` back to its first `n` entries.
+    fn cut_decided(ps: &mut P, n: usize) {
+        let mut v: Vec<(u32, bool)> = Vec::new();
+        let mut i = 0;
+        while i < n && i < ps.decided.len() {
+            v.push(ps.decided[i]);
+            i += 1;
+        }
+        ps.decided = v;
+    }
+
+    /// One arm, from the edge into `start` with arguments `args`, until it enters `merge`
+    /// (at most one visit per block of `f`).
+    #[allow(clippy::too_many_arguments)]
+    fn fork_arm(ar: &mut Arena, f: &SsaFunction, px: &crate::certfmt::PathExt, ps: &mut P, start: u32, args: Vec<u32>, merge: u32, pre_len: u32, pre_env: &[u32], work: &mut u64) -> ArmOut {
+        let mut out = ArmOut::Bad(CC_STRUCTURE);
+        let mut cur = start;
+        let mut cargs = args;
+        let mut hops: usize = 0;
+        let mut going = true;
+        while going {
+            if cur == merge {
+                out = ArmOut::Merge(cargs.clone());
+                going = false;
+            } else if hops >= f.blocks.len() || (cur as usize) >= f.blocks.len() {
+                out = ArmOut::Bad(CC_STRUCTURE);
+                going = false;
+            } else {
+                hops += 1;
+                if !arm_bind(ar, f, ps, pre_env, pre_len, cur, &cargs) {
+                    out = ArmOut::Bad(CC_STRUCTURE);
+                    going = false;
+                } else {
+                    match arm_block(ar, f, px, ps, cur as usize, pre_len, pre_env, work) {
+                        ArmStep::Next(t, a) => {
+                            cur = t;
+                            cargs = a;
+                        }
+                        ArmStep::Closed => {
+                            out = ArmOut::Closed;
+                            going = false;
+                        }
+                        ArmStep::Bad(c) => {
+                            out = ArmOut::Bad(c);
+                            going = false;
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Was `v` bound before the fork (defined on the path, or readable from the start
+    /// contract)? An arm may not define it again.
+    fn pre_bound(ps: &P, pre_env: &[u32], v: u32) -> bool {
+        let u = v as usize;
+        if u >= pre_env.len() || u >= ps.readable.len() {
+            true
+        } else {
+            pre_env[u] != NONE || ps.readable[u]
+        }
+    }
+
+    /// Is `x` a structural node over pre-fork nodes (ids below `pre_len`), constants and start
+    /// values (`Val(u)`, `u` readable)? No `Fresh`, `CallRet` or machine leaf born in the arm.
+    fn structural(ar: &Arena, ps: &P, x: u32, pre_len: u32, work: &mut u64) -> bool {
+        let mut todo: Vec<u32> = Vec::new();
+        todo.push(x);
+        let mut ok = true;
+        let mut i = 0;
+        while ok && i < todo.len() {
+            let n = todo[i];
+            *work += 1;
+            if todo.len() > FORK_DEF_NODES || n == NONE || !ar.has(n) {
+                ok = false;
+            } else if n >= pre_len {
+                match ar.get(n) {
+                    Node::Int(_) | Node::AtomC(_) | Node::NilC | Node::FloatC(_) | Node::LitC(_) | Node::I64C(_) | Node::BoolC(_) | Node::F64C(_) => {}
+                    Node::Val(u) => {
+                        ok = (u as usize) < ps.readable.len() && ps.readable[u as usize];
+                    }
+                    Node::Op(_, a, c) | Node::Fails(_, a, c) => {
+                        if a != NONE {
+                            todo.push(a);
+                        }
+                        if c != NONE {
+                            todo.push(c);
+                        }
+                    }
+                    _ => ok = false,
+                }
+            }
+            i += 1;
+        }
+        ok
+    }
+
+    /// Bind block `t`'s parameters inside an arm: none may be bound before the fork, and each
+    /// argument must be structural.
+    fn arm_bind(ar: &Arena, f: &SsaFunction, ps: &mut P, pre_env: &[u32], pre_len: u32, t: u32, a: &[u32]) -> bool {
+        let prm = &f.blocks[t as usize].params;
+        let mut ok = prm.len() == a.len();
+        let mut q = 0;
+        let mut w: u64 = 0;
+        while ok && q < prm.len() {
+            if pre_bound(ps, pre_env, prm[q].0) || !structural(ar, ps, a[q], pre_len, &mut w) {
+                ok = false;
+            } else {
+                ps.env[prm[q].0 as usize] = a[q];
+            }
+            q += 1;
+        }
+        ok
+    }
+
+    /// Block `b` inside an arm: its rows (pure, `Line`, a fallible row derived not failing),
+    /// then its terminator (a `Jump`, or a `Branch` whose direction a derivation concludes).
+    #[allow(clippy::too_many_arguments)]
+    fn arm_block(ar: &mut Arena, f: &SsaFunction, px: &crate::certfmt::PathExt, ps: &mut P, b: usize, pre_len: u32, pre_env: &[u32], work: &mut u64) -> ArmStep {
+        let n = f.blocks[b].instrs.len();
+        let mut k = 0;
+        let mut res: Option<ArmStep> = None;
+        while k < n && res.is_none() {
+            res = arm_row(ar, f, px, ps, b, k, pre_len, pre_env, work);
+            ps.step += 1;
+            k += 1;
+        }
+        match res {
+            Some(x) => x,
+            None => {
+                let r = arm_term(ar, f, px, ps, b, work);
+                ps.step += 1;
+                r
+            }
+        }
+    }
+
+    /// The decision of a condition inside an arm: a `Derive` only (no nested fork). `Some(true)`
+    /// / `Some(false)`: the value it concludes; `None` with `closed`: it derives `⊥`.
+    fn arm_decide(ar: &mut Arena, px: &crate::certfmt::PathExt, ps: &mut P, cond: u32, work: &mut u64) -> (Option<bool>, bool) {
+        let d = match next_dec(ps, px) {
+            Some(d) => d,
+            None => return (None, false),
+        };
+        let st = match d {
+            Decision::Derive { step, first, count } => derive_run(ar, ps, px, step, first, count, cond, work),
+            _ => None,
+        };
+        match st {
+            None => (None, false),
+            Some(st) => {
+                if st.bad {
+                    (None, false)
+                } else if st.bottom {
+                    (None, true)
+                } else if crate::certcheck_derive::concludes(&st, cond, true) {
+                    (Some(true), false)
+                } else if crate::certcheck_derive::concludes(&st, cond, false) {
+                    (Some(false), false)
+                } else {
+                    (None, false)
+                }
+            }
+        }
+    }
+
+    /// Row `k` of block `b` inside an arm (`None`: go on).
+    #[allow(clippy::too_many_arguments)]
+    fn arm_row(ar: &mut Arena, f: &SsaFunction, px: &crate::certfmt::PathExt, ps: &mut P, b: usize, k: usize, pre_len: u32, pre_env: &[u32], work: &mut u64) -> Option<ArmStep> {
+        let ins = &f.blocks[b].instrs[k];
+        *work += 1;
+        if matches!(ins, SsaInstr::Line { .. }) {
+            return None;
+        }
+        let mut uses: Vec<ValId> = Vec::new();
+        instr_uses(ins, &mut uses);
+        let args = syms(ar, f, ps, &uses);
+        if ar.overflow {
+            return Some(ArmStep::Bad(REJECT_SIZE));
+        }
+        if has_none(&args) {
+            return Some(ArmStep::Bad(CC_UNLISTED));
+        }
+        let s = instr_sym(ar, f, ins, &args);
+        if ar.overflow {
+            return Some(ArmStep::Bad(REJECT_SIZE));
+        }
+        if s.defs.len() != 1 || s.defs[0].1 == NONE {
+            return Some(ArmStep::Bad(CC_STRUCTURE));
+        }
+        let (v, node) = (s.defs[0].0 .0, s.defs[0].1);
+        let ok_kind = match s.kind {
+            Kind::Pure => true,
+            Kind::Fallible => s.fails != NONE,
+            _ => false,
+        };
+        if !ok_kind {
+            return Some(ArmStep::Bad(CC_STRUCTURE));
+        }
+        if s.kind == Kind::Fallible {
+            let (val, closed) = arm_decide(ar, px, ps, s.fails, work);
+            if ar.overflow {
+                return Some(ArmStep::Bad(REJECT_SIZE));
+            }
+            if closed {
+                return Some(ArmStep::Closed);
+            }
+            if val != Some(false) {
+                return Some(ArmStep::Bad(CC_DECIDE));
+            }
+            ps.decided.push((s.fails, false));
+        }
+        let mut w: u64 = 0;
+        if pre_bound(ps, pre_env, v) || !structural(ar, ps, node, pre_len, &mut w) {
+            return Some(ArmStep::Bad(CC_STRUCTURE));
+        }
+        *work += w;
+        ps.env[v as usize] = node;
+        None
+    }
+
+    /// Block `b`'s terminator inside an arm.
+    fn arm_term(ar: &mut Arena, f: &SsaFunction, px: &crate::certfmt::PathExt, ps: &mut P, b: usize, work: &mut u64) -> ArmStep {
+        let t = &f.blocks[b].term;
+        let jump_or_branch = matches!(t, SsaTerm::Jump { .. } | SsaTerm::Branch { .. });
+        if !jump_or_branch {
+            return ArmStep::Bad(CC_STRUCTURE);
+        }
+        let mut uses: Vec<ValId> = Vec::new();
+        term_uses(t, &mut uses);
+        let ops = syms(ar, f, ps, &uses);
+        if ar.overflow {
+            return ArmStep::Bad(REJECT_SIZE);
+        }
+        if has_none(&ops) {
+            return ArmStep::Bad(CC_UNLISTED);
+        }
+        let (cond, edges) = match term_sym(t, &ops) {
+            TermSym::Goto { cond, edges } => (cond, edges),
+            _ => return ArmStep::Bad(CC_UNDEF),
+        };
+        if cond == NONE {
+            if edges.len() != 1 {
+                return ArmStep::Bad(CC_UNDEF);
+            }
+            return ArmStep::Next(edges[0].0 .0, edges[0].1.clone());
+        }
+        if edges.len() != 2 {
+            return ArmStep::Bad(CC_UNDEF);
+        }
+        let (val, closed) = arm_decide(ar, px, ps, cond, work);
+        if ar.overflow {
+            return ArmStep::Bad(REJECT_SIZE);
+        }
+        if closed {
+            return ArmStep::Closed;
+        }
+        match val {
+            Some(true) => {
+                ps.decided.push((cond, true));
+                ArmStep::Next(edges[0].0 .0, edges[0].1.clone())
+            }
+            Some(false) => {
+                ps.decided.push((cond, false));
+                ArmStep::Next(edges[1].0 .0, edges[1].1.clone())
+            }
+            None => ArmStep::Bad(CC_DECIDE),
         }
     }
 
@@ -4463,6 +4847,7 @@ mod path_check {
                 if !justified {
                     return RowOut::Bad(CC_DECIDE);
                 }
+                ps.decided.push((s.fails, takes));
                 if takes {
                     match s.exit {
                         Some(t) => RowOut::Left(t.0, Vec::new()),
@@ -4632,6 +5017,7 @@ mod path_check {
                     if !justified {
                         return SrcOut::Bad(CC_DECIDE);
                     }
+                    ps.decided.push((*cond, arm == 0));
                 }
                 let (tb, a) = &edges[arm as usize];
                 SrcOut::Edge(tb.0, a.clone())
@@ -4706,7 +5092,9 @@ mod path_check {
             let cond = ar.intern(Node::Op(OP_CMP, v, k));
             match next_dec(ps, px) {
                 Some(d) => {
-                    if !justifies(ar, ps, px, d, cond, j == a, work) {
+                    if justifies(ar, ps, px, d, cond, j == a, work) {
+                        ps.decided.push((cond, j == a));
+                    } else {
                         ok = false;
                     }
                 }
@@ -5127,6 +5515,92 @@ mod path_check {
             Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0 }
         }
 
+        /// `f(a, b)` on `I64`: block 0 branches on `a < b`; arms 1 / 2 jump to block 3 (`arms`
+        /// gives each arm's rows and jump arguments, block 3's parameters `params`), which
+        /// returns `ret`. The target returns `r0` with no compare at all.
+        fn fork_fn(arm1: Vec<SsaInstr>, args1: Vec<ValId>, arm2: Vec<SsaInstr>, args2: Vec<ValId>, params: Vec<ValId>, ret: ValId, nvals: usize) -> SsaFunction {
+            let b0 = SsaBlock {
+                id: BlockId(0),
+                params: alloc::vec![ValId(0), ValId(1)],
+                instrs: alloc::vec![SsaInstr::CmpLt { dst: ValId(2), lhs: ValId(0), rhs: ValId(1) }],
+                term: SsaTerm::Branch { cond: ValId(2), then_bb: BlockId(1), then_args: Vec::new(), else_bb: BlockId(2), else_args: Vec::new() },
+            };
+            let b1 = SsaBlock { id: BlockId(1), params: Vec::new(), instrs: arm1, term: SsaTerm::Jump { target: BlockId(3), args: args1 } };
+            let b2 = SsaBlock { id: BlockId(2), params: Vec::new(), instrs: arm2, term: SsaTerm::Jump { target: BlockId(3), args: args2 } };
+            let b3 = SsaBlock { id: BlockId(3), params, instrs: Vec::new(), term: SsaTerm::Return(alloc::vec![ret]) };
+            let mut ty = alloc::vec![ValType::I64, ValType::I64, ValType::Bool];
+            while ty.len() < nvals {
+                ty.push(ValType::Bool);
+            }
+            func(alloc::vec![b0, b1, b2, b3], ty)
+        }
+
+        fn fork_seg(ar: &mut Arena) -> Segment {
+            let r0 = ar.intern(in_reg(0));
+            Segment { steps: alloc::vec![st(StepKind::End, Vec::new(), NONE)], ends: alloc::vec![(0, SegEnd::Return { vals: alloc::vec![r0] })] }
+        }
+
+        fn fork_cert(d: Decision) -> Cert {
+            Cert {
+                cut: CutCert {
+                    cuts: alloc::vec![(0, 0)],
+                    paths: alloc::vec![PathCert { g_blocks: alloc::vec![0], g_arms: Vec::new(), f_blocks: alloc::vec![0, 3], f_arms: alloc::vec![0, 0], end: PathEnd::Exit }],
+                    inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }],
+                    pure: Vec::new(),
+                },
+                contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), val(0)), (MachLoc::Reg(1), val(1))])],
+                paths: alloc::vec![px(alloc::vec![d])],
+                cut_rank: alloc::vec![0],
+            }
+        }
+
+        fn fork_check(f: &SsaFunction, d: Decision) -> u8 {
+            let mut ar = Arena::new();
+            let seg = fork_seg(&mut ar);
+            check_mach(&mut ar, f, &[seg], &fork_cert(d), &abi())
+        }
+
+        /// RULES.md "DERIVE" §6: a src `Branch` the target never tests, both arms entering block 3
+        /// alike: the fork walks both and goes on at 3; without it the branch is undecided.
+        #[test]
+        fn fork_joins_equal_arms() {
+            let fork = Decision::Fork { merge: 3 };
+            let f = fork_fn(Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), ValId(0), 3);
+            assert_eq!(fork_check(&f, fork), VALID);
+            assert_eq!(fork_check(&f, Decision::Const), CC_DECIDE);
+            // Pure rows inside the arms, equal block arguments (node by node): joined.
+            let add = |d: u32| SsaInstr::CmpLt { dst: ValId(d), lhs: ValId(0), rhs: ValId(1) };
+            let g = fork_fn(alloc::vec![SsaInstr::Line { line: 1 }, add(3)], alloc::vec![ValId(3)], alloc::vec![add(4)], alloc::vec![ValId(4)], alloc::vec![ValId(5)], ValId(0), 6);
+            assert_eq!(fork_check(&g, fork), VALID);
+        }
+
+        #[test]
+        fn fork_refuses_unequal_arms_impure_rows_and_rebinding() {
+            let fork = Decision::Fork { merge: 3 };
+            // The arms pass different values to block 3's parameter.
+            let f = fork_fn(Vec::new(), alloc::vec![ValId(0)], Vec::new(), alloc::vec![ValId(1)], alloc::vec![ValId(3)], ValId(3), 4);
+            assert_eq!(fork_check(&f, fork), CC_STRUCTURE);
+            // A reduction check inside an arm (P1 09:38: refuses the fork).
+            let g = fork_fn(alloc::vec![SsaInstr::RedsCheck { cost: 1 }], Vec::new(), Vec::new(), Vec::new(), Vec::new(), ValId(0), 3);
+            assert_eq!(fork_check(&g, fork), CC_STRUCTURE);
+            // An arm redefines a value bound before the fork (`b`, readable from the contract).
+            let redef = SsaInstr::CmpLt { dst: ValId(1), lhs: ValId(0), rhs: ValId(0) };
+            let h = fork_fn(alloc::vec![redef], Vec::new(), Vec::new(), Vec::new(), Vec::new(), ValId(0), 3);
+            assert_eq!(fork_check(&h, fork), CC_STRUCTURE);
+            // A fork with nothing to join: no further decision is a fork's.
+            let k = fork_fn(Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), ValId(0), 3);
+            assert_eq!(fork_check(&k, Decision::Fork { merge: 2 }), CC_STRUCTURE);
+        }
+
+        /// At `merge` the environment is the one before the fork: a value an arm defined is gone.
+        #[test]
+        fn fork_restores_the_environment() {
+            let fork = Decision::Fork { merge: 3 };
+            let add = |d: u32| SsaInstr::CmpLt { dst: ValId(d), lhs: ValId(0), rhs: ValId(1) };
+            let f = fork_fn(alloc::vec![add(3)], Vec::new(), alloc::vec![add(3)], Vec::new(), Vec::new(), ValId(3), 4);
+            assert_ne!(fork_check(&f, fork), VALID);
+        }
+
         #[test]
         fn accepts_max_and_rejects_wrong_return() {
             let f = max_fn();
@@ -5336,6 +5810,7 @@ mod path_check {
                 heap: NONE,
                 heap0: NONE,
                 bar_res: Vec::new(),
+                decided: Vec::new(),
             };
             let mut x = px(Vec::new());
             x.word_premises = alloc::vec![
@@ -5370,6 +5845,7 @@ mod path_check {
                 heap: NONE,
                 heap0: NONE,
                 bar_res: Vec::new(),
+                decided: Vec::new(),
             };
             ps.env[0] = ar.val(0);
             ps.env[1] = ar.val(1);
