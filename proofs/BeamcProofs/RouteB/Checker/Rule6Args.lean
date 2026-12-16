@@ -84,12 +84,13 @@ theorem vword_at_sound (wsound : WexpandSoundThm)
     (vsem : ValSem f V ar' Ew) (lt : LitsTrue ρ ps.lits) (live : LiveSub Ew ar' w) :
     ∀ x, denote (absArena ar') V v.val = some x → LaneRepr Ew.view (valLane x) (ρ w.val) x := by
   unfold certcheck_mach.path_check.vword_at at h
+  obtain ⟨alive, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨⟨w0, arW, workW⟩, hw, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   try simp only [uncurry_apply_pair] at h
   split at h
   · cases Result.ok_injective h
     obtain ⟨novW, preW⟩ := fr_down fin nov bd
-    exact wsound f V Ew ρ ar' ps.lits ep nov pv hep vsem lt ar v work _ _ _ hw ne
+    exact wsound f V Ew ρ ar' ps.lits ep nov pv hep vsem lt _ ar v work _ _ _ hw ne
       (ext_prefix preW) novW live
   · first
     | (cases Result.ok_injective h; exact absurd rfl ne)
