@@ -2417,16 +2417,16 @@ theorem fork_sound (runtime : Runtime World) (code : Program) (names : ExtCtx)
     · unfold envOf; rw [he, frame.2.1]
   -- the merge: from a pending edge into it, after either arm
   have finish : ∀ (arA : ssa_sym.sym.Arena) (pA : BeamcCore.CertCheck.certcheck_mach.path_check.P), absArena arA <+: absArena arM →
-      Pend runtime code m base f entry E s arA pA merge x →
+      Pend runtime code m base f entry E s arA pA t x →
       Kept pR pA →
       ∃ s' tr, ResSteps runtime code s tr s' ∧ eraseRuntimeEvents tr = [] ∧
-        s'.currentModule = m ∧ s'.frame.point.pc = blockPc f base merge.val ∧
-        EnvDenote (absArena arM) E f entry pM s'.frame.regs (merge.val, 0) ∧ (absArena arM).WF ∧
-        BeamcProofs.Opt.Extracted.Sroa.PReach f (merge.val, 0) := by
+        s'.currentModule = m ∧ s'.frame.point.pc = blockPc f base t.val ∧
+        EnvDenote (absArena arM) E f entry pM s'.frame.regs (t.val, 0) ∧ (absArena arM).WF ∧
+        BeamcProofs.Opt.Extracted.Sroa.PReach f (t.val, 0) := by
     intro arA pA pAM pend kept
     obtain ⟨pA', bA, -⟩ := bindSpec_exists hbind kept.2
     obtain ⟨s', tr, steps, er, md, pc, envA, -, rc, -⟩ := pend pA' bA
-    have envM := envDenote_merge' kept.1 (pnodup merge.val) bA hbind envA
+    have envM := envDenote_merge' kept.1 (pnodup t.val) bA hbind envA
     exact ⟨s', tr, steps, er, md, pc, envDenote_prefix envM pAM, wfM, rc⟩
   cases cb with
   | true =>
@@ -2453,10 +2453,10 @@ theorem fork_sound (runtime : Runtime World) (code : Program) (names : ExtCtx)
       fork_start_pend runtime code names (q := q)
       (arm := 1#u32) rows hb hu hs ov1 hn hts hc he1 hq hqr pA0 wf2 ov2 b2
       (by rw [hcb2, dec1]) at_ env wf uniq pterm reach safe struct dsafe
+    have hq1d : v4.val = ps.decided.val ++ [(cond, false)] := by simpa [d3v] using hv4v
     have inv1 := invStart ar2 _ cond false (pre01.trans pA0)
-      ⟨⟨ps.env, v4, n2, rfl⟩, by show ps.decided.val <+: v4.val; rw [hv4v]; simp only; rw [d3v];
-        exact List.prefix_append _ _⟩ rfl
-      (by show v4.val = _; rw [hv4v]; simp only; rw [d3v]) hcb2
+      ⟨⟨ps.env, v4, n2, rfl⟩, by show ps.decided.val <+: v4.val; rw [hq1d]; exact List.prefix_append _ _⟩ rfl
+      hq1d hcb2
     obtain ⟨a, ha, pendA, keptA, -⟩ := sem1 s (pend1 _ rfl rfl) (keptS _ rfl rfl) inv1
     have hax : a = x := by
       rcases outc with ⟨-, h1 | ⟨y, h1, hxy⟩⟩ | ⟨-, h1⟩
