@@ -121,11 +121,11 @@ theorem tail_after_admitted {core : BeamcCore.Opt.ssa.SsaProgram} [ProgOf core] 
     rcases site.ends_fi site.block.val stop stopAt with ⟨_, atEnd⟩ | ⟨isLabel, _⟩
     · rw [atEnd] at nextAt
       rcases fiEnd next nextAt with e | e <;> rw [e] at isRet <;> revert isRet <;>
-        (unfold beamc_core.beam.opcodes.OP_LABEL beamc_core.beam.opcodes.OP_INT_CODE_END
-          BeamcCore.Lift.beam.opcodes.OP_RETURN; decide)
+        simp [beamc_core.beam.opcodes.OP_LABEL, beamc_core.beam.opcodes.OP_INT_CODE_END,
+          BeamcCore.Lift.beam.opcodes.OP_RETURN]
     · simp only [LiftF0Split.opAt, nextAt, Option.map_some, Option.some.injEq] at isLabel
       rw [isLabel] at isRet; revert isRet
-      unfold beamc_core.beam.opcodes.OP_LABEL BeamcCore.Lift.beam.opcodes.OP_RETURN; decide
+      simp [beamc_core.beam.opcodes.OP_LABEL, BeamcCore.Lift.beam.opcodes.OP_RETURN]
   by_cases lt : j < stop
   · have ltv : j.val < stop.val := lt
     simp only [lt, ↓reduceIte] at run
@@ -139,9 +139,10 @@ theorem tail_after_admitted {core : BeamcCore.Opt.ssa.SsaProgram} [ProgOf core] 
       have member := (f0 bi (List.mem_of_getElem? biAt)).opcode_mem
       rw [e, LiftAdmit.opcodes_eq] at member
       revert member; unfold beamc_core.beam.opcodes.OP_DEALLOCATE; decide
-    simp only [notDealloc, ↓reduceIte, bind_ok] at inner
+    try simp only [notDealloc, ↓reduceIte] at inner
     obtain ⟨rfl, rfl, rfl⟩ : bm = site.lifted.input.m ∧ j1 = j ∧ k = 0#usize := by
-      have e := Result.ok_injective inner
+      have e : (site.lifted.input.m, j, 0#usize) = (bm, j1, k) := by
+        first | exact Result.ok_injective inner | simpa using inner
       simp only [Prod.mk.injEq] at e
       exact ⟨e.1.symm, e.2.1.symm, e.2.2.symm⟩
     simp only [lt, ↓reduceIte] at run
@@ -173,7 +174,8 @@ theorem tail_after_admitted {core : BeamcCore.Opt.ssa.SsaProgram} [ProgOf core] 
     simp only [lt, ↓reduceIte] at run
     obtain ⟨⟨bm, j1, k⟩, inner, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨rfl, rfl, rfl⟩ : bm = site.lifted.input.m ∧ j1 = j ∧ k = 0#usize := by
-      have e := Result.ok_injective inner
+      have e : (site.lifted.input.m, j, 0#usize) = (bm, j1, k) := by
+        first | exact Result.ok_injective inner | simpa using inner
       simp only [Prod.mk.injEq] at e
       exact ⟨e.1.symm, e.2.1.symm, e.2.2.symm⟩
     simp only [lt, ↓reduceIte] at run
@@ -252,7 +254,7 @@ theorem tailSites_exact {core : BeamcCore.Opt.ssa.SsaProgram} [inst : ProgOf cor
     rw [uncaught, plain] at act
     simpa using (List.forall₂_nil_left_iff.mp act)
   have key := tail_after_admitted site empty codeF0 (site.lifted.fi_end named few) insAt op run
-  rw [← key]
+  refine Iff.trans ?_ key.symm
   constructor
   · intro sel
     have sel' : TailSiteAt beam link s.point := by
