@@ -127,7 +127,7 @@ theorem startRun_entry' {f : BeamcCore.Opt.ssa.SsaFunction} {cert : certfmt.Cert
   try dsimp only at frm2
   try dsimp only at reg2
   try dsimp only at terms2
-  obtain ⟨g4, hps⟩ := BeamcProofs.CertCheck.Source4.source4_facts_spec hs4
+  obtain ⟨g4, fs, hps⟩ := BeamcProofs.CertCheck.Source4.source4_facts_spec hs4
   have hl : ps'.lits = l0 := by rw [hps]; rfl
   rw [hl] at hsf
   obtain ⟨rfl, rfl⟩ := start_facts_nil (by simpa using hfacts hic) hsf

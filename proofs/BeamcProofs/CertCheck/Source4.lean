@@ -32,7 +32,7 @@ private theorem step_grows {f : BeamcCore.Opt.ssa.SsaFunction}
     {p : certcheck_mach.path_check.P} {u : Usize} {x' : BeamcCore.Opt.ssa_sym.sym.Arena ×
       certcheck_mach.path_check.P × Usize}
     (step : certcheck_mach.path_check.source4_facts_loop.body f vals a p u = ok (cont x')) :
-    Grows a x'.1 ∧ x'.2.1 = { p with facts := x'.2.1.facts } := by
+    Grows a x'.1 ∧ ∃ fs, x'.2.1 = { p with facts := fs } := by
   unfold certcheck_mach.path_check.source4_facts_loop.body at step
   try dsimp only at step
   split at step
@@ -49,17 +49,17 @@ private theorem step_grows {f : BeamcCore.Opt.ssa.SsaFunction}
   obtain ⟨u1, -, step⟩ := (bind_eq_ok _ _ _).mp step
   ok_inj step
   subst step
-  refine ⟨?_, rfl⟩
+  refine ⟨?_, _, rfl⟩
   dsimp only
   split at hbig
-  case isFalse => ok_inj hbig; exact Grows.refl _
+  case isFalse => ok_inj hbig; obtain ⟨rfl, -⟩ := hbig; exact Grows.refl _
   obtain ⟨i4, -, hbig⟩ := (bind_eq_ok _ _ _).mp hbig
   split at hbig
-  case isFalse => ok_inj hbig; exact Grows.refl _
+  case isFalse => ok_inj hbig; obtain ⟨rfl, -⟩ := hbig; exact Grows.refl _
   obtain ⟨vt, -, hbig⟩ := (bind_eq_ok _ _ _).mp hbig
   obtain ⟨b1, -, hbig⟩ := (bind_eq_ok _ _ _).mp hbig
   split at hbig
-  case isFalse => ok_inj hbig; exact Grows.refl _
+  case isFalse => ok_inj hbig; obtain ⟨rfl, -⟩ := hbig; exact Grows.refl _
   obtain ⟨i5, -, hbig⟩ := (bind_eq_ok _ _ _).mp hbig
   obtain ⟨⟨v1, ar2⟩, hv, hbig⟩ := (bind_eq_ok _ _ _).mp hbig
   try dsimp only at hbig
@@ -100,22 +100,35 @@ theorem source4_facts_spec {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {f : BeamcCore.Opt.ssa.SsaFunction} {vals : Slice BeamcCore.Opt.witness.ValFact}
     {ps ps' : certcheck_mach.path_check.P}
     (h : certcheck_mach.path_check.source4_facts ar f vals ps = ok (ar', ps')) :
-    Grows ar ar' ∧ ps' = { ps with facts := ps'.facts } := by
+    Grows ar ar' ∧ ∃ fs, ps' = { ps with facts := fs } := by
   unfold certcheck_mach.path_check.source4_facts certcheck_mach.path_check.source4_facts_loop at h
   refine BeamcProofs.Opt.Escape.loop_success _
-    (fun x => Grows ar x.1 ∧ x.2.1 = { ps with facts := x.2.1.facts })
-    (fun y => Grows ar y.1 ∧ y.2 = { ps with facts := y.2.facts }) ?_ ?_ _ _
-    ⟨Grows.refl _, rfl⟩ h
-  · rintro ⟨a, p, u⟩ x' ⟨g, hp⟩ step
-    obtain ⟨g', hp'⟩ := step_grows step
-    refine ⟨g.trans g', ?_⟩
-    rw [hp', hp]
-  · rintro ⟨a, p, u⟩ y ⟨g, hp⟩ step
-    unfold certcheck_mach.path_check.source4_facts_loop.body at step
-    try dsimp only at step
-    repeat' (first
-      | (split at step <;> try (ok_inj step; subst step; exact ⟨g, hp⟩))
-      | (obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step))
-    all_goals (ok_inj step; subst step; exact ⟨g, hp⟩)
+    (fun x => Grows ar x.1 ∧ ∃ fs, x.2.1 = { ps with facts := fs })
+    (fun y => Grows ar y.1 ∧ ∃ fs, y.2 = { ps with facts := fs }) ?_ ?_ _ _
+    ⟨Grows.refl _, _, rfl⟩ h
+  · rintro ⟨a, p, u⟩ x' ⟨g, fs, hp⟩ step
+    obtain ⟨g', fs', hp'⟩ := step_grows step
+    dsimp only at hp
+    subst hp
+    exact ⟨g.trans g', fs', hp'⟩
+  · rintro ⟨a, p, u⟩ y hgp step
+    obtain ⟨g, hp⟩ := hgp
+    have hy : y = (a, p) := by
+      unfold certcheck_mach.path_check.source4_facts_loop.body at step
+      try dsimp only at step
+      split at step
+      · split at step
+        · split at step
+          · split at step
+            · obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+              obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+              obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+              ok_inj step
+            · ok_inj step; exact step.symm
+          · ok_inj step; exact step.symm
+        · ok_inj step; exact step.symm
+      · ok_inj step; exact step.symm
+    subst hy
+    exact ⟨g, hp⟩
 
 end BeamcProofs.CertCheck.Source4

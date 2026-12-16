@@ -70,6 +70,7 @@ def pathExt : certfmt.PathExt where
   tgt_decisions := vec []
   infeasible_fact := none32
   word_premises := vec []
+  derive_steps := vec []
 
 def pathCert (arm tb : Std.U32) : opt_verify.cut.PathCert where
   g_blocks := vec [0#u32]
@@ -124,7 +125,7 @@ def run : Result Std.U8 := do
   let (cmp, ar) ← ssa_sym.sym.Arena.intern ar (.Sub r0 r1)
   let (fl, ar) ← ssa_sym.sym.Arena.intern ar inFlags
   let (cond, ar) ← ssa_sym.sym.Arena.intern ar (.SetCC 2#u8 fl fl)
-  let (code, _) ← certcheck_mach.path_check.check_mach ar maxFn
+  let (code, _) ← certcheck_mach.path_check.check_mach ar maxFn (Slice.from [] (by scalar_tac))
     (Slice.from [maxSeg r0 r1 cmp cond] (by scalar_tac)) maxCert abi
   ok code
 
@@ -140,7 +141,7 @@ def runSwapped : Result Std.U8 := do
   let (cmp, ar) ← ssa_sym.sym.Arena.intern ar (.Sub r0 r1)
   let (fl, ar) ← ssa_sym.sym.Arena.intern ar inFlags
   let (cond, ar) ← ssa_sym.sym.Arena.intern ar (.SetCC 2#u8 fl fl)
-  let (code, _) ← certcheck_mach.path_check.check_mach ar maxFn
+  let (code, _) ← certcheck_mach.path_check.check_mach ar maxFn (Slice.from [] (by scalar_tac))
     (Slice.from [maxSeg r1 r0 cmp cond] (by scalar_tac)) maxCert abi
   ok code
 

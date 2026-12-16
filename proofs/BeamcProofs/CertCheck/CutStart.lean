@@ -154,12 +154,11 @@ theorem path_valid_start {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.O
   pb h as ⟨ar6, st4, i7⟩
   pb h as ⟨ar7, st5, i8⟩
   pb h as ⟨fo, ar8, ps1, work3⟩ with hsrc
-  have hps := (BeamcProofs.CertCheck.Source4.source4_facts_spec hs4).2
+  obtain ⟨fs, hps⟩ := (BeamcProofs.CertCheck.Source4.source4_facts_spec hs4).2
   have hstart : StartRun f cert abi bifs vals ci.val ar work work1 ar40 { st2 with epoch_regs := v11 }
       v13 v15 ps0.facts l1 :=
     ⟨hkl, hil, st0, st1, st2, ar1, ar2, ar3, v11, v14, l, v12, ps0, hst0, h1, hheap, hv11,
       rfl, hl, hv12, hv13, hv14, hv15, hs4, rfl, hsf⟩
-  have hl0 : ps0.lits = l := by rw [hps]
   rw [hps] at hloop
   refine ⟨_, _, _, v13, v15, ps0.facts, l1, v12, ar40, br, ar5, work2, st3, ps, cur, tend, v16, i7,
     i8, ar7, fo, ar8, ps1, work3, hstart, hloop, hch', hv13, ⟨v14, hv14, hv15⟩, hv12, hpr, hv16,
