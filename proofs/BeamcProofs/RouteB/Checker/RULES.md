@@ -230,6 +230,22 @@ If the gate cannot keep (1), L1 drops the root slot's `gc_stable` arm.
 
 **Constraint kept** (V2): after `b4d120ef`, no layer below #1689 changes the GC-boundary Rust without telling V2 first. That Rust is `apply_gc` / `gc_boundary`, `reg_keeps`, `gc_stable`, `gc_filter_facts`, the `Gc` arm of `next_event_loop`, `csr_home_slot` and `slot_carries`. V2 is rewriting #1689 → zones → #1733 → #1780 → #1771 against the extraction at `b4d120ef`, to land right above #1754. The one known exception is R3's `termsRooted` (`gc_keeps_node`), whose layer R3 and V2 have agreed.
 
+## STORE-REGION (RC, P1 ruling 12-16 10:00 / tightened 10:42 after Fable on #1780; Lean named premise `StepPrem.vle`, #1780)
+`heapView` reads every word of `[youngLo, heap register)` from memory, so along a step without a
+collection a memory write must lie outside the view as of that step. `certcheck_mach`
+`apply_writes` refuses (fail-closed) any `Store` whose address is not:
+- in `RG_STACK` (the cut ABI's stack region `[SpEntry - (frame + slack), SpEntry + 8)`), or
+- in a ctx x register (`CTX_OFF_X_REGS + 8 i`, `i < CTX_X_REG_COUNT`: the only ctx words compiled
+  code writes; the heap top and limit, the stack limit and the other runtime words are refused), or
+- in this epoch's allocation (`RG_ALLOC`) **at or above the heap register's current node**
+  (same base node, offset at least the register's: initialise, then bump).
+A store to an object of the view (`RG_HEAP`), to an unknown address (`RG_NONE`) or to an ALLOC
+address below the current register is refused. The heap register only rises inside an epoch: a
+write of it is accepted only as `heap0 + k` with `heap0` set (a heap check gave room) and
+`kc <= k <= room`, `kc` the current register's offset (`store_region_ok`, `heap_bump_ok`; P1 ruling
+12-16 16:22 after Fable on #1802). Census (hello88, B2_CUT_SWITCH, oracle `walk_end` seeded
+with the cut ABI's stack region and heap register): accept 2805 -> 2811, lost 0, panic 0.
+
 ## The node invariant (NODE-ID; P1, 12-15 00:30, lead ruling 00:14 from review seat A)
 
 Every Route B soundness fix of 12-14 (`OP_BOX_BOOL`, `gc_stable` on GC-kept locations and carry addresses, the may-collect barrier rule) is an instance of one invariant. The checker (`certcheck_mach`), the producer (`mach_verify::segprod`) and the Lean walk (`Coh` / `PathVal` / `cohCollect`) all target this statement; a change that cannot be argued from it is refused.

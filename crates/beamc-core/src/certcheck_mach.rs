@@ -884,6 +884,93 @@ fn writes_static(ar: &Arena, st: &MState, a: u32, w: &Write) -> bool {
     }
 }
 
+/// The heap register's node before this step (`NONE`: no heap register, or not yet read).
+fn heap_now(st: &MState) -> u32 {
+    if st.heap_reg == NONE {
+        return NONE;
+    }
+    let i = find_reg(&st.regs, st.heap_reg);
+    if i < st.regs.len() && st.regs[i].0 == st.heap_reg {
+        st.regs[i].1
+    } else {
+        NONE
+    }
+}
+
+/// **STORE-REGION** (`RULES.md`; `StepPrem.vle`: the heap view only grows along a step without a
+/// collection). `heapView` reads every word of `[youngLo, heap register)`, so a memory write must
+/// lie outside the view as of this step: in the stack (`RG_STACK`), in a process-context word
+/// (`RG_CTX`), or in this epoch's allocation (`RG_ALLOC`) **at or above the heap register's
+/// current node** (initialise, then bump). Any other store is refused: an object of the heap
+/// view (`RG_HEAP`), an unknown address (`RG_NONE`), an ALLOC address below the current register
+/// (already in the view). Register and flag writes are not stores.
+fn store_region_ok(ar: &Arena, st: &MState, a: u32, w: &Write) -> bool {
+    let width = match &w.loc {
+        Loc::Mem { width, .. } => *width,
+        _ => return true,
+    };
+    let r = region_of(ar, st, a, width);
+    if r == RG_STACK {
+        return true;
+    }
+    if r == RG_CTX {
+        // Compiled code writes only the ctx x registers; the runtime's own words (heap top and
+        // limit, stack limit, saved pc / sp, reductions, the exception words) are not stores of
+        // compiled code (`MachEv.Separated`'s remark, P1 ruling 12-16 16:22).
+        let (_, k) = base_off(ar, a);
+        return ctx_x_reg_offset(k);
+    }
+    if r != RG_ALLOC {
+        return false;
+    }
+    at_or_above_heap(ar, st, a)
+}
+
+/// Is `k` a ctx x register (`CTX_OFF_X_REGS + 8 i`, `i < CTX_X_REG_COUNT`)?
+fn ctx_x_reg_offset(k: i64) -> bool {
+    let x0 = crate::abi::CTX_OFF_X_REGS as i64;
+    k >= x0 && (k - x0) % 8 == 0 && (k - x0) / 8 < crate::abi::CTX_X_REG_COUNT as i64
+}
+
+/// `x` is the heap register's current node plus a non-negative offset (same base node, offset at
+/// least the register's).
+fn at_or_above_heap(ar: &Arena, st: &MState, x: u32) -> bool {
+    let cur = heap_now(st);
+    if cur == NONE {
+        return false;
+    }
+    let (bx, kx) = base_off(ar, x);
+    let (bc, kc) = base_off(ar, cur);
+    bx == bc && kx >= kc
+}
+
+/// **STORE-REGION**, the register half: inside an epoch the heap register only rises, within the
+/// room a heap check gave. A write of the heap register is accepted only as `heap0 + k` with
+/// `heap0` set and `kc <= k <= room` (`heap_bump_ok`); any other value (a reload, a decrease, a
+/// different base, a rise past the room or without one) is refused. Other writes pass.
+fn heap_reg_rises(ar: &Arena, st: &MState, v: u32, w: &Write) -> bool {
+    match &w.loc {
+        Loc::Reg(r) if st.heap_reg != NONE && *r == st.heap_reg => heap_bump_ok(ar, st, v),
+        _ => true,
+    }
+}
+
+/// A new heap-register value inside this epoch's allocation: `heap0 + k` with `heap0` set (a
+/// heap check gave room) and `kc <= k <= room`, `kc` the current register's offset from `heap0`.
+/// So the register neither falls nor passes the room the heap check gave (`Separated`, `vle`).
+fn heap_bump_ok(ar: &Arena, st: &MState, v: u32) -> bool {
+    if st.heap0 == NONE || st.room <= 0 {
+        return false;
+    }
+    let cur = heap_now(st);
+    if cur == NONE {
+        return false;
+    }
+    let (bv, kv) = base_off(ar, v);
+    let (bc, kc) = base_off(ar, cur);
+    bv == st.heap0 && bc == st.heap0 && kv >= kc && kv <= st.room
+}
+
 /// Apply a step's writes: every value is resolved in the state before the step, then all are
 /// written (`NONE`: clobber to a fresh node). `false` when a value cannot be resolved.
 #[allow(clippy::if_same_then_else)] // Separate arms: the shape Aeneas translates (no `||` of calls).
@@ -899,6 +986,10 @@ pub fn apply_writes(ar: &mut Arena, st: &mut MState, ws: &[Write]) -> bool {
             ok = false;
         } else if writes_static(ar, st, a, &ws[i]) {
             // Compiled code never writes a runtime static region (SEP clause 5).
+            ok = false;
+        } else if !store_region_ok(ar, st, a, &ws[i]) {
+            ok = false;
+        } else if !heap_reg_rises(ar, st, v, &ws[i]) {
             ok = false;
         }
         vals.push(v);
@@ -1762,6 +1853,9 @@ mod tests {
         let a = ar.val(10);
         let b = ar.val(11);
         let mut st = MState::new();
+        // The stack bounds `check_mach` takes from the ABI (STORE-REGION: the slot is `RG_STACK`).
+        st.stack_lo = 64;
+        st.stack_hi = 64;
         reg_set(&mut st, 1, a);
         reg_set(&mut st, 2, b);
         let mut cur = Cursor { step: 0, choice: 0 };
@@ -2052,6 +2146,96 @@ mod tests {
             ends: alloc::vec![(1, SegEnd::Unreachable)],
         };
         assert!(check_segment(&ar, &fr));
+    }
+
+    /// STORE-REGION: a store goes to the stack, a ctx x register, or this epoch's allocation at or
+    /// above the heap register's current node; the heap register only rises, within the room.
+    #[test]
+    fn stores_stay_outside_the_heap_view() {
+        let mut ar = Arena::new();
+        let mut st = MState::new();
+        st.stack_lo = 32;
+        st.heap_reg = 13;
+        assert!(apply_gc(&mut ar, &mut st, &[], &[], 32));
+        let h = reg_get(&mut ar, &mut st, 13);
+        let v = ar.val(1);
+        let k8 = ar.imm(8);
+        let k16 = ar.imm(16);
+        let at = |ar: &mut Arena, base: u32, k: u32| ar.intern(Node::Add(base, k));
+        let store = |addr: u32| Write { loc: Loc::Mem { addr, width: 8 }, val: v };
+        // Initialise at the register, then bump by 16: accepted.
+        let w0 = at(&mut ar, h, k8);
+        let bump = at(&mut ar, h, k16);
+        let mut st1 = st.clone();
+        assert!(apply_writes(&mut ar, &mut st1, &[store(h), store(w0)]));
+        assert!(apply_writes(&mut ar, &mut st1, &[Write { loc: Loc::Reg(13), val: bump }]));
+        // After the bump, `[heap0, heap0 + 16)` is in the view: a store at the old register plus
+        // an offset below the new register is refused; at or above the new one it is accepted.
+        let mut st2 = st1.clone();
+        assert!(!apply_writes(&mut ar, &mut st2, &[store(w0)]));
+        let mut st3 = st1.clone();
+        assert!(!apply_writes(&mut ar, &mut st3, &[store(h)]));
+        let k24 = ar.imm(24);
+        let above = at(&mut ar, h, k24);
+        let mut st4 = st1.clone();
+        assert!(apply_writes(&mut ar, &mut st4, &[store(above)]));
+        // The heap register does not go back, nor take another base.
+        let mut st5 = st1.clone();
+        assert!(!apply_writes(&mut ar, &mut st5, &[Write { loc: Loc::Reg(13), val: w0 }]));
+        let other = ar.val(9);
+        let mut st6 = st1.clone();
+        assert!(!apply_writes(&mut ar, &mut st6, &[Write { loc: Loc::Reg(13), val: other }]));
+        // A store into an object of an earlier epoch (a term's field, `RG_HEAP`) is refused, and
+        // so is an unknown address (`RG_NONE`).
+        let t = ar.val(7);
+        st.terms.push(t);
+        st.tags.push((t, crate::abi::TAG_PRIMARY_LIST));
+        let k7 = ar.imm(7);
+        let tail = at(&mut ar, t, k7);
+        assert_eq!(region_of(&ar, &st, tail, 8), RG_HEAP);
+        let mut st7 = st.clone();
+        assert!(!apply_writes(&mut ar, &mut st7, &[store(tail)]));
+        let unknown = ar.val(3);
+        let mut st8 = st.clone();
+        assert!(!apply_writes(&mut ar, &mut st8, &[store(unknown)]));
+        // The stack is writable.
+        let sp = ar.intern(Node::SpEntry);
+        let km8 = ar.imm((-8i64) as u64);
+        let slot = ar.intern(Node::Add(sp, km8));
+        let mut st9 = st.clone();
+        assert!(apply_writes(&mut ar, &mut st9, &[store(slot)]));
+        // The register does not rise past the room the heap check gave (32), nor rise in an
+        // epoch without one (`heap0 == NONE`, after a barrier).
+        let k32 = ar.imm(32);
+        let k40 = ar.imm(40);
+        let to_room = at(&mut ar, h, k32);
+        let past_room = at(&mut ar, h, k40);
+        let mut st10 = st1.clone();
+        assert!(apply_writes(&mut ar, &mut st10, &[Write { loc: Loc::Reg(13), val: to_room }]));
+        let mut st11 = st1.clone();
+        assert!(!apply_writes(&mut ar, &mut st11, &[Write { loc: Loc::Reg(13), val: past_room }]));
+        let mut st12 = st1.clone();
+        st12.heap0 = NONE;
+        st12.room = 0;
+        assert!(!apply_writes(&mut ar, &mut st12, &[Write { loc: Loc::Reg(13), val: to_room }]));
+        // Compiled code stores only into the ctx x registers: a ctx x register is writable, the
+        // runtime's heap limit (and heap top, stack limit) is not.
+        let ctx = ar.intern(Node::Ctx);
+        let kx = ar.imm(crate::abi::CTX_OFF_X_REGS as u64);
+        let x0 = ar.intern(Node::Add(ctx, kx));
+        let kl = ar.imm(crate::abi::CTX_OFF_HEAP_LIMIT as u64);
+        let limit = ar.intern(Node::Add(ctx, kl));
+        let kt = ar.imm(crate::abi::CTX_OFF_HEAP_TOP as u64);
+        let top = ar.intern(Node::Add(ctx, kt));
+        let ks = ar.imm(crate::abi::CTX_OFF_STACK_LIMIT as u64);
+        let slim = ar.intern(Node::Add(ctx, ks));
+        assert_eq!(region_of(&ar, &st, limit, 8), RG_CTX);
+        let mut st13 = st.clone();
+        assert!(apply_writes(&mut ar, &mut st13, &[store(x0)]));
+        for a in [limit, top, slim] {
+            let mut st14 = st.clone();
+            assert!(!apply_writes(&mut ar, &mut st14, &[store(a)]));
+        }
     }
 
     #[test]
@@ -6344,7 +6528,8 @@ mod path_check {
             func(alloc::vec![b0], alloc::vec![ValType::Term, ValType::Term, ValType::Term])
         }
 
-        /// `[h+8] = r0; [h+16] = r1; [h] = header; r13 = h + bump; r0 = h + 2; ret r0`, with the
+        /// A heap check with room 32, then `[h+8] = r0; [h+16] = r1; [h] = header; r13 = h + bump;
+        /// r0 = h + 2; ret r0`, with the
         /// field writes as listed (`(offset, source register)`).
         fn tuple_seg(ar: &mut Arena, fields: &[(u64, u32)], header: u64, bump: u64) -> Segment {
             tuple_seg_at(ar, 13, fields, header, bump)
@@ -6353,6 +6538,9 @@ mod path_check {
         fn tuple_seg_at(ar: &mut Arena, base: u32, fields: &[(u64, u32)], header: u64, bump: u64) -> Segment {
             let h = ar.intern(in_reg(base));
             let mut steps = Vec::new();
+            // The heap check before the allocation (STORE-REGION: the object's words are written
+            // in this epoch's fresh room, at or above the heap register).
+            steps.push(st(StepKind::Gc { sp: 0, roots: alloc::vec![Loc::Reg(0), Loc::Reg(1)], kept: Vec::new(), room: 32 }, Vec::new(), 1));
             for &(off, r) in fields {
                 let k = ar.imm(off);
                 let a = ar.add(h, k, false);
@@ -6393,18 +6581,19 @@ mod path_check {
             // Fields in another order of writes: still the same object.
             assert_eq!(check(&[(16, 1), (8, 0)], hdr, 24, 13), VALID);
             // Fields swapped, a wrong header, a field missing or written twice, the heap top not
-            // past the object, no heap register: no word for the tuple.
+            // past the object: no word for the tuple.
             assert_eq!(check(&[(8, 1), (16, 0)], hdr, 24, 13), CC_END);
             assert_eq!(check(&[(8, 0), (16, 1)], hdr + 64, 24, 13), CC_END);
             assert_eq!(check(&[(8, 0)], hdr, 24, 13), CC_END);
             assert_eq!(check(&[(8, 0), (16, 1), (16, 1)], hdr, 24, 13), CC_END);
             assert_eq!(check(&[(8, 0), (16, 1)], hdr, 16, 13), CC_END);
-            assert_eq!(check(&[(8, 0), (16, 1)], hdr, 24, NONE), CC_END);
+            // No heap register: no fresh room, so STORE-REGION refuses the field stores first.
+            assert_eq!(check(&[(8, 0), (16, 1)], hdr, 24, NONE), CM_ALIAS);
             // Built at another register's address (not the heap top), the heap top then moved
-            // past it: not a fresh object.
+            // past it: not a fresh object; STORE-REGION refuses the stores themselves.
             let mut ar = Arena::new();
             let seg = tuple_seg_at(&mut ar, 5, &[(8, 0), (16, 1)], hdr, 24);
-            assert_eq!(check_mach(&mut ar, &f, &any_facts(&f), &[seg], &cert, &abi(13)), CC_END);
+            assert_eq!(check_mach(&mut ar, &f, &any_facts(&f), &[seg], &cert, &abi(13)), CM_ALIAS);
         }
 
         /// `and t, r0, 3; cmp t, 2; jne L; mov h, [r0-2]; and h, 60; cmp h, sub; jne L; ret r0;
