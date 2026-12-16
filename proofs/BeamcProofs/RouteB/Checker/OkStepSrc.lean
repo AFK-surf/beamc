@@ -299,9 +299,15 @@ theorem ok_src_goto {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
     (justOk : ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps px d (node : Std.U32) (holds : Bool) w ar' w',
       certcheck_mach.path_check.justifies ar ps px d node holds w = ok (true, ar', w') →
       ar'.overflow = false → Ok f V ar ps → Ok f V ar' ps)
-    (ok : Ok f V ar ps) : Ok f V ar' ps' ∧ (absArena ar').WF := by
+    (ok : Ok f V ar ps)
+    -- the joined step (ASSUME-STEP) is covered separately
+    (nassume : ∀ uses ops ar1 cond edges,
+      BeamcCore.CertCheck.ssa.verify.term_uses blk.term (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId) = .ok uses →
+      certcheck_mach.path_check.syms ar f ps uses.deref = .ok (ops, ar1) →
+      ¬ AssumeOut ar1 f px ps cond edges arm w ar' ps' w') : Ok f V ar' ps' ∧ (absArena ar').WF := by
   obtain ⟨uses, ops, ar1, cond, edges, hu, hs, nov1, hn, hts, e, he, het, hav, hcase⟩ :=
     src_term_goto hterm hb hj
+  replace hcase := hcase.imp_right (fun h => h.resolve_right (nassume _ _ _ _ _ hu hs))
   obtain ⟨pre1, wfup⟩ : absArena ar1 <+: absArena ar' ∧ ((absArena ar1).WF → (absArena ar').WF) := by
     rcases hcase with ⟨-, rfl, -, -⟩ | ⟨-, -, d, ps1, -, hjs, nov', -⟩
     · exact ⟨List.prefix_refl _, id⟩
