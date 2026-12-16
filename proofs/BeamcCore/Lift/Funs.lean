@@ -31530,7 +31530,7 @@ def ssa.program.test_shape (args : Slice beam.BeamArg) : Result Bool := do
   then ok false
   else
     let ba ← Slice.index_usize args 0#usize
-    let b ←
+    let labelled ←
       match ba with
       | beam.BeamArg.LiteralInt _ => ok false
       | beam.BeamArg.BigInt _ => ok false
@@ -31538,7 +31538,7 @@ def ssa.program.test_shape (args : Slice beam.BeamArg) : Result Bool := do
       | beam.BeamArg.XReg _ => ok false
       | beam.BeamArg.YReg _ => ok false
       | beam.BeamArg.FReg _ => ok false
-      | beam.BeamArg.Label _ => ok true
+      | beam.BeamArg.Label l => ok (l != 0#u32)
       | beam.BeamArg.LiteralRef _ => ok false
       | beam.BeamArg.FloatBits _ => ok false
       | beam.BeamArg.List _ => ok false
@@ -31547,9 +31547,7 @@ def ssa.program.test_shape (args : Slice beam.BeamArg) : Result Bool := do
       | beam.BeamArg.Unsigned _ => ok false
       | beam.BeamArg.Nil => ok false
       | beam.BeamArg.Char _ => ok false
-    if b
-    then ssa.program.test_shape_loop args true 1#usize
-    else ok false
+    ssa.program.test_shape_loop args labelled 1#usize
 
 /-- [beamc_core::ssa::program::test_opcode]:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
