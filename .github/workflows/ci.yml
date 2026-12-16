@@ -196,8 +196,20 @@ jobs:
         if: steps.check-paths.outputs.skip != 'true'
         run: |
           cargo nextest run --workspace --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1'
-          cargo test --workspace --doc --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1'
-          cargo clippy --workspace --all-targets --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1' -- -D warnings
+          # Pre-build the standalone F0 trace helper while doctests and clippy run (separate target/).
+          cargo build -q --manifest-path tools/diff-fuzz/beamc-fuzz-helper/Cargo.toml > "$RUNNER_TEMP/f0-build.log" 2>&1 &
+          f0_build=$!
+          status=0
+          cargo test --workspace --doc --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1' || status=$?
+          if [[ $status -eq 0 ]]; then
+            cargo clippy --workspace --all-targets --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1' -- -D warnings || status=$?
+          fi
+          f0_status=0
+          wait "$f0_build" || f0_status=$?
+          if [[ $f0_status -ne 0 ]]; then
+            cat "$RUNNER_TEMP/f0-build.log"
+          fi
+          [[ $status -eq 0 && $f0_status -eq 0 ]]
       - name: F0 trace (the non-extracted inputs of proofs/BeamcProofs/Top/F0/RunData.lean) matches a fresh run
         if: steps.check-paths.outputs.skip != 'true'
         run: |
@@ -525,26 +537,27 @@ jobs:
       - name: Set up Wasm toolchain
         if: steps.wasm-paths.outputs.skip != 'true'
         run: |
-          if ! clang --print-targets | grep -q wasm32 || ! command -v llvm-ar; then
-            sudo apt-get update
-            sudo apt-get install -y clang llvm
-          fi
           # Use the LLD shipped with rustc, matching the runtime's LLVM bitcode.
           rust_root="$(rustc --print sysroot)"
           rust_host="$(rustc -vV | sed -n 's/^host: //p')"
           echo "WASM_LD=$rust_root/lib/rustlib/$rust_host/bin/gcc-ld/wasm-ld" >> "$GITHUB_ENV"
-          echo "LLVM_AR=$(command -v llvm-ar)" >> "$GITHUB_ENV"
       - name: Build compiler and runtimes
         if: steps.wasm-paths.outputs.skip != 'true'
         run: |
-          # Fetch the JS host package's tools and browser image while the compiler builds.
+          # Install clang/llvm and fetch the JS host package's tools and browser image while the compiler builds.
+          (
+            if ! clang --print-targets 2>/dev/null | grep -q wasm32 || ! command -v llvm-ar >/dev/null 2>&1; then
+              sudo apt-get update
+              sudo apt-get install -y clang llvm
+            fi
+          ) > "$RUNNER_TEMP/wasm-apt.log" 2>&1 &
+          apt=$!
           (
             npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/js-tools" \
-              workerd@1.20261129.1 playwright-core@1.65.1
+              workerd@1.20261129.1 playwright-core@1.65.1 esbuild@0.28.2
             docker pull --quiet "$PLAYWRIGHT_IMAGE"
           ) > "$RUNNER_TEMP/js-tools.log" 2>&1 &
           fetch=$!
-          cargo check -p beamc-wasm --target wasm32-unknown-unknown
           CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=8 \
             cargo build --release -p beamc-driver -p beamc-core -p beamc-wasm-abi
           rust_host="$(rustc -vV | sed -n 's/^host: //p')"
@@ -555,14 +568,24 @@ jobs:
           mkdir -p target/runtime
           ln -f "target/$rust_host/runtime/libbeamrt.a" target/runtime/libbeamrt.a \
             || cp -f "target/$rust_host/runtime/libbeamrt.a" target/runtime/libbeamrt.a
-          status=0
-          wait "$fetch" || status=$?
+          apt_status=0
+          wait "$apt" || apt_status=$?
+          cat "$RUNNER_TEMP/wasm-apt.log"
+          fetch_status=0
+          wait "$fetch" || fetch_status=$?
           cat "$RUNNER_TEMP/js-tools.log"
-          exit "$status"
+          [[ $apt_status -eq 0 && $fetch_status -eq 0 ]]
+          llvm_ar="$(command -v llvm-ar || true)"
+          if [[ -z "$llvm_ar" ]]; then
+            echo "::error::llvm-ar not found after Wasm toolchain setup"
+            exit 1
+          fi
+          echo "LLVM_AR=$llvm_ar" >> "$GITHUB_ENV"
       # The gates with no timing bound, four at a time: each takes its own temporary directory
       # (and the dist test its own free ports) and only reads target/, and prints its log when
-      # all are done. The timing gates (the JS host package's end-to-end memory sampling, the
-      # crypto soft real-time gate and the single-scheduler latency gate) run alone after them.
+      # all are done. The timing gates (the JS host package's latency and end-to-end memory
+      # sampling, the crypto soft real-time gate and the single-scheduler latency gate) run
+      # alone after them.
       - name: Wasm gates without a timing bound (runtime fixtures, on-load, dist kill, OTP boot, BIF errors, on-load NIF window, standard_error, corpus, host ABI, out of memory)
         if: steps.wasm-paths.outputs.skip != 'true'
         env:
@@ -570,6 +593,9 @@ jobs:
         run: |
           logs="$RUNNER_TEMP/wasm-gates"
           mkdir -p "$logs"
+          tools="$RUNNER_TEMP/js-tools"
+          esbuild="$tools/node_modules/.bin/esbuild"
+          runner="docker run --rm --init --ipc=host -e ESBUILD=$esbuild -v $HOME:$HOME -v /tmp:/tmp -w $PWD $PLAYWRIGHT_IMAGE"
           names=()
           gate() {
             local name=$1; shift
@@ -577,10 +603,20 @@ jobs:
             names+=("$name")
             ( status=0; "$@" > "$logs/$name.log" 2>&1 || status=$?; echo "$status" > "$logs/$name.status" ) &
           }
-          # Longest first. The corpus runs two jobs of its own.
-          gate corpus python3 scripts/test-beamc-wasm.py --no-build --jobs 2 \
-            --case 'wasm_static_nif_*' --case wasm_fast_ops --case wasm_direct_tier --case '*inline_bif*' --case '*bs_web*' \
-            --case 'clbg_binarytrees' --case 'clbg_mandelbrot' --case 'wasm_emitter_*' --case wasm_input_order
+          # Longest first so all four cores stay saturated without a serial tail.
+          gate js-host-shared python3 scripts/test-beamc-wasm-js.py --no-build --phase shared \
+            --guest-wasm "$RUNNER_TEMP/js-host-suite.wasm" --esbuild "$esbuild" --jobs 2 \
+            --node node --node "$NODE22" --browser-runner "$runner" \
+            --bun "$(command -v bun)" --workerd "$tools/node_modules/.bin/workerd" \
+            --browser chromium="$tools/node_modules/playwright-core" \
+            --browser webkit="$tools/node_modules/playwright-core" \
+            --browser firefox="$tools/node_modules/playwright-core" \
+            --require node22,node24,bun,workerd,chromium,webkit,firefox
+          gate corpus-a python3 scripts/test-beamc-wasm.py --no-build --jobs 2 \
+            --case 'wasm_emitter_*' --case wasm_input_order --case 'clbg_mandelbrot'
+          gate corpus-b python3 scripts/test-beamc-wasm.py --no-build --jobs 2 \
+            --case 'wasm_static_nif_*' --case wasm_fast_ops --case wasm_direct_tier \
+            --case '*inline_bif*' --case '*bs_web*' --case 'clbg_binarytrees'
           gate otp-boot python3 scripts/test-beamc-otp-boot.py --no-build
           gate host-abi python3 scripts/test-beamc-wasm-host-abi.py --no-build
           gate standard-error python3 scripts/test-beamc-standard-error.py --no-build
@@ -590,6 +626,7 @@ jobs:
           gate on-load-nif-window python3 scripts/test-beamc-on-load-nif-window.py --no-build
           gate runtime-fixtures bash scripts/test-beamrt-wasm.sh --release --no-build
           gate out-of-memory python3 scripts/test-beamc-out-of-memory.py --no-build
+          gate beamc-wasm-check cargo check -p beamc-wasm --target wasm32-unknown-unknown
           wait
           failed=()
           for name in "${names[@]}"; do
@@ -607,9 +644,11 @@ jobs:
         if: steps.wasm-paths.outputs.skip != 'true'
         run: |
           tools="$RUNNER_TEMP/js-tools"
-          runner="docker run --rm --init --ipc=host -v $HOME:$HOME -v /tmp:/tmp -w $PWD $PLAYWRIGHT_IMAGE"
-          python3 scripts/test-beamc-wasm-js.py --no-build --jobs 4 --node node --node "$NODE22" \
-            --browser-runner "$runner" \
+          esbuild="$tools/node_modules/.bin/esbuild"
+          runner="docker run --rm --init --ipc=host -e ESBUILD=$esbuild -v $HOME:$HOME -v /tmp:/tmp -w $PWD $PLAYWRIGHT_IMAGE"
+          python3 scripts/test-beamc-wasm-js.py --no-build --phase timing \
+            --guest-wasm "$RUNNER_TEMP/js-host-suite.wasm" --esbuild "$esbuild" \
+            --node node --node "$NODE22" --browser-runner "$runner" \
             --bun "$(command -v bun)" --workerd "$tools/node_modules/.bin/workerd" \
             --browser chromium="$tools/node_modules/playwright-core" \
             --browser webkit="$tools/node_modules/playwright-core" \
