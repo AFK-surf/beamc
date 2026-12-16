@@ -227,7 +227,21 @@ jobs:
             | diff -u tests/fixtures/f0/f0-trace.txt -
       - name: verify_encoded mutation check (fixtures, x86-64 / AArch64 / macOS AArch64; any escape fails)
         if: steps.check-paths.outputs.skip != 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
-        run: cargo run -q -p beamc-bench --bin beamc-verify-check --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1' -- tests/fixtures
+        # One process per target, side by side: the targets are independent (each takes its own
+        # seed), so this is the run without `--target` split three ways.
+        run: |
+          cargo build -q -p beamc-bench --bin beamc-verify-check --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1'
+          pids=()
+          for t in linux-x86_64 linux-aarch64 macos-aarch64; do
+            target/debug/beamc-verify-check --target "$t" tests/fixtures > "$RUNNER_TEMP/verify-$t.log" 2>&1 &
+            pids+=($!)
+          done
+          status=0
+          for i in 0 1 2; do
+            wait "${pids[$i]}" || status=1
+          done
+          cat "$RUNNER_TEMP"/verify-linux-x86_64.log "$RUNNER_TEMP"/verify-linux-aarch64.log "$RUNNER_TEMP"/verify-macos-aarch64.log
+          exit "$status"
       - name: Drop Cargo units this build did not use (main)
         if: steps.check-paths.outputs.skip != 'true' && (github.ref == 'refs/heads/main' && steps.check-cargo-cache.outputs.cache-hit != 'true')
         run: bash scripts/ci-prune-cargo-target.sh prune

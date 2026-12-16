@@ -100,13 +100,24 @@ fn validator_on_and_off_produce_identical_objects() {
     let run_all = |verify: bool| -> Vec<Result<Vec<u8>, String>> {
         beamc_driver::set_verify_encoded(verify);
         let mut results: Vec<Option<Result<Vec<u8>, String>>> = vec![None; jobs.len()];
+        // Each thread takes the next job from a shared counter, largest module first: the module
+        // sizes differ a lot, and fixed chunks left cores idle while the thread with the large
+        // modules finished.
+        let mut order: Vec<usize> = (0..jobs.len()).collect();
+        order.sort_by_key(|&k| std::cmp::Reverse(raws[jobs[k].0].len()));
+        let next = std::sync::atomic::AtomicUsize::new(0);
         std::thread::scope(|scope| {
-            let chunk = jobs.len().div_ceil(threads);
-            for (slots, work) in results.chunks_mut(chunk).zip(jobs.chunks(chunk)) {
+            let mut workers = Vec::new();
+            for _ in 0..threads {
                 let raws = &raws;
                 let sites = &sites;
-                scope.spawn(move || {
-                    for (slot, &(i, target)) in slots.iter_mut().zip(work) {
+                let jobs = &jobs;
+                let next = &next;
+                let order = &order;
+                workers.push(scope.spawn(move || {
+                    let mut out = Vec::new();
+                    while let Some(&k) = order.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                        let (i, target) = jobs[k];
                         let r = beamc_driver::compile_beams(&[&raws[i]], target, true)
                             .map_err(|e| format!("{e:?}"))
                             .and_then(|p| {
@@ -151,9 +162,15 @@ fn validator_on_and_off_produce_identical_objects() {
                                 sites.fetch_add(p.reds_sites.len(), std::sync::atomic::Ordering::Relaxed);
                                 beamc_driver::write_object(&p)
                             });
-                        *slot = Some(r);
+                        out.push((k, r));
                     }
-                });
+                    out
+                }));
+            }
+            for w in workers {
+                for (k, r) in w.join().unwrap_or_else(|e| std::panic::resume_unwind(e)) {
+                    results[k] = Some(r);
+                }
             }
         });
         results.into_iter().map(|r| r.expect("build ran")).collect()
