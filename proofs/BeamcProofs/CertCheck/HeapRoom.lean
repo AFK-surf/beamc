@@ -118,4 +118,23 @@ theorem heapPrem_zonesOf {W : Type} (arch : BeamcProofs.Sim.MachEv.Arch) (abi : 
       { st4 with heap0 := i6, room := UScalar.hcast .I64 room } :=
   heapPrem_of_room holds (ZonesOf.fits_of_room abi s hi) (ZonesOf.young_of_room arch abi prog s sep osep lo hi)
 
+/-- **E2-ROOM wired to the machine** (#1603 `RowSem.gcAlloc`, #1777 `Separated` 4th clause): after a
+`CallRt GcAlloc` step `s → s'` whose row holds, the heap register of `s'` is in the young generation
+(`Separated s'`) and `heap reg + 8 * words ≤ heap_limit` (`RowSem.gcAlloc`, `words` the call's
+argument register 1). So the checker's room, when it is at most `8 * words` (`hroom`: segprod's
+`heap_room` reads `words` off the same heap check), gives `HeapPrem` at the machine's zones, with no
+named premise left. `hR`: the walk's reads after the step are the machine's heap register. -/
+theorem heapPrem_gcAlloc {W : Type} (arch : BeamcProofs.Sim.MachEv.Arch) (abi : BeamcProofs.Sim.MachEv.Abi)
+    (prog : BeamcProofs.Sim.MachEv.Prog) {s s' : BeamcProofs.Sim.MachEv.State W}
+    (sep' : BeamcProofs.Sim.MachEv.Separated arch abi s')
+    (osep' : BeamcProofs.Sim.MachEv.OffSeparated abi prog s')
+    (sem : (s'.m.regs arch.heapReg).toNat + 8 * (arch.arg s.m 1).toNat ≤
+      (BeamcProofs.Sim.MachEv.ctxWord abi s' .heapLimit).toNat)
+    {hr : Nat} {i6 : U32} {room : U32} (holds : RegHolds st4 hr i6.val)
+    (hR : R'.reg hr = s'.m.regs arch.heapReg) (hroom : room.val ≤ 8 * (arch.arg s.m 1).toNat) :
+    HeapPrem (ZonesOf.zonesOf arch abi prog s' sep' osep') R' arF st4
+      { st4 with heap0 := i6, room := UScalar.hcast .I64 room } :=
+  heapPrem_zonesOf arch abi prog s' sep' osep' holds (by rw [hR]; exact sep'.2.2.2)
+    (by rw [hR]; omega)
+
 end BeamcProofs.CertCheck.HeapRoom
