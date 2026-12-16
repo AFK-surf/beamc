@@ -522,7 +522,7 @@ theorem switch_step {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
   have boundk : (absArena ar).length < NONE := by have := r2.pre.length_le; omega
   obtain ⟨-, r1⟩ := intern_full hki novk boundk
   have wf0 := ok.2.1.1
-  obtain ⟨okk, -⟩ := Ok.intern hki novk boundk ksrc (by cases h : absNode kn <;> simp_all [IsLeafNode, Node.Below])
+  obtain ⟨okk, -⟩ := Ok.intern hki novk boundk ksrc (by clear * - kleaf; cases h : absNode kn <;> simp_all [IsLeafNode, Node.Below])
     (fun t => r1.typed_leaf kleaf t wf0 (by omega)) envT ok
   have klt : k.val < (absArena ar).length := (List.getElem?_eq_some_iff.mp r1.get).1
   have vlt' : vsym.val < (absArena ar).length := Nat.lt_of_lt_of_le vlt r1.pre.length_le

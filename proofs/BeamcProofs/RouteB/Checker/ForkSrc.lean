@@ -123,7 +123,7 @@ theorem arm_decide_shape {ar ar' : ssa_sym.sym.Arena} {px : BeamcCore.CertCheck.
   · bindv h as ⟨ar1, w1, st⟩ with hd
     rcases st with _ | st
     · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; exact e.2.2.1.symm
-    · try dsimp only at h
+    · simp only [] at h
       split at h
       · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; exact e.2.2.1.symm
       split at h
@@ -192,7 +192,8 @@ theorem arm_row_none {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   bad_if (alloc.vec.Vec.len s3.defs != 1#usize) as hl1 in h
   obtain ⟨⟨vi, i1⟩, hd⟩ := len_one (by rw [hl1]; decide)
   bindv h as ⟨vi', i1'⟩ with hx
-  cases idx0 hd hx
+  have e0 := Prod.mk.inj (idx0 hd hx)
+  rw [e0.1, e0.2] at h
   bad_ifp i1 = BeamcCore.CertCheck.ssa_sym.sym.NONE as hne in h
   refine ⟨uses, args, ar1, s3, ar2, vi, i1, hu, hs, ov1, hn, hq, ov2, hd, hne, ?_⟩
   bindv h as ⟨k1, okk⟩ with hk1
@@ -303,7 +304,7 @@ theorem arm_term_next {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   cases hjbv : jb
   case false => exact absurd (iteB_f hjbv h) (fun e => by have e' := Result.ok_injective e; simp at e')
   replace h := iteB_t hjbv h
-  obtain ⟨hj, rfl⟩ := hj hjbv
+  obtain ⟨hjt, rfl⟩ := hj hjbv
   bindv h as uses with hu
   bindv h as ⟨ops, ar1⟩ with hs
   bad_if ar1.overflow as ov1 in h
@@ -324,7 +325,7 @@ theorem arm_term_next {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       have e := Result.ok_injective h; simp only [Prod.mk.injEq, BeamcCore.CertCheck.certcheck_mach.path_check.ArmStep.Next.injEq] at e
       obtain ⟨⟨hbi, hva⟩, har, hps, -⟩ := e
       obtain ⟨lt0, ex⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hx
-      refine ⟨blk, uses, ops, ar1, cond, edges, (bi, v), 0#u32, hb, hj, hu, hs, ov1, hn, hts,
+      refine ⟨blk, uses, ops, ar1, cond, edges, (bi, v), 0#u32, hb, hjt, hu, hs, ov1, hn, hts,
         ?_, hbi, by rw [← hva, ← hvv], .inl ⟨hc, har.symm, hps.symm⟩⟩
       rw [ex]; exact List.getElem?_eq_getElem lt0
     · replace h := iteP_f hc h
@@ -352,7 +353,7 @@ theorem arm_term_next {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
         obtain ⟨⟨hbi, hva⟩, har, hps, hw⟩ := e
         subst har hw
         obtain ⟨lt0, ex⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hx
-        refine ⟨blk, uses, ops, ar1, cond, edges, (bi, v1), 1#u32, hb, hj, hu, hs, ov1, hn, hts,
+        refine ⟨blk, uses, ops, ar1, cond, edges, (bi, v1), 1#u32, hb, hjt, hu, hs, ov1, hn, hts,
           ?_, hbi, by rw [← hva, ← hvv], .inr ⟨hc, hl2, ps1, v, hdec, ov2, hv, hps.symm⟩⟩
         rw [ex]; exact List.getElem?_eq_getElem lt0
       · replace h := iteB_t rfl h
@@ -365,7 +366,7 @@ theorem arm_term_next {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
         obtain ⟨⟨hbi, hva⟩, har, hps, hw⟩ := e
         subst har hw
         obtain ⟨lt0, ex⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hx
-        refine ⟨blk, uses, ops, ar1, cond, edges, (bi, v1), 0#u32, hb, hj, hu, hs, ov1, hn, hts,
+        refine ⟨blk, uses, ops, ar1, cond, edges, (bi, v1), 0#u32, hb, hjt, hu, hs, ov1, hn, hts,
           ?_, hbi, by rw [← hva, ← hvv], .inr ⟨hc, hl2, ps1, v, hdec, ov2, hv, hps.symm⟩⟩
         rw [ex]; exact List.getElem?_eq_getElem lt0
   | _ => exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
@@ -379,6 +380,7 @@ theorem pre_bound_false {q : BeamcCore.CertCheck.certcheck_mach.path_check.P} {p
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.pre_bound at h
   bindv h as u with hu
   have uv := cast_usize_val hu
+  dsimp only at h
   by_cases c1 : u ≥ Slice.len pre_env
   · rw [if_pos c1] at h; cases Result.ok_injective h
   rw [if_neg c1] at h
@@ -390,16 +392,18 @@ theorem pre_bound_false {q : BeamcCore.CertCheck.certcheck_mach.path_check.P} {p
   have l2 : v.val < q.readable.val.length := by
     rw [← uv]; simp only [ge_iff_le, not_le] at c2; scalar_tac
   bindv h as x with hx
-  obtain ⟨-, hxe⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hx
+  obtain ⟨hlt, hxe⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hx
   refine ⟨l1, l2, ?_⟩
-  rw [← hxe]
   split at h
   · cases Result.ok_injective h
   rename_i hne
-  obtain ⟨-, e⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ h
+  obtain ⟨hlt2, e⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ h
   simp only [bne_iff_ne, ne_eq, Decidable.not_not] at hne
-  exact ⟨by simpa [uv] using hne, by simpa [uv] using e.symm⟩
-
+  refine ⟨?_, ?_⟩
+  · have : pre_env.val[u.val]'hlt = BeamcCore.CertCheck.ssa_sym.sym.NONE := by rw [← hxe]; exact hne
+    simpa [uv] using this
+  · have : q.readable.val[u.val]'hlt2 = false := e.symm
+    simpa [uv] using this
 
 /-- **`arm_bind`** (an arm binding block `t`'s parameters to `a`): like `bind_params`, and every
 parameter passed the "not bound before the fork" check. -/
