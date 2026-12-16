@@ -109,6 +109,13 @@ local macro "bad_ifp " c:term " as " hc:ident " in " h:ident : tactic =>
 local macro "okinj " h:ident : tactic =>
   `(tactic| (have e := Result.ok_injective $h:ident; simp only [Prod.mk.injEq] at e))
 
+theorem ok4 {α β γ δ : Type} {a a' : α} {b b' : β} {c c' : γ} {d d' : δ}
+    (h : (ok (a, b, c, d) : Result (α × β × γ × δ)) = ok (a', b', c', d')) :
+    a = a' ∧ b = b' ∧ c = c' ∧ d = d' := by
+  have e := Result.ok_injective h
+  exact ⟨(Prod.mk.inj e).1, (Prod.mk.inj (Prod.mk.inj e).2).1,
+    (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj e).2).2).1, (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj e).2).2).2⟩
+
 /-- `arm_decide` moves only the decision cursor. -/
 theorem arm_decide_shape {ar ar' : ssa_sym.sym.Arena} {px : BeamcCore.CertCheck.certfmt.PathExt}
     {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {c : U32} {w w' : U64} {r : Option Bool × Bool}
@@ -116,23 +123,28 @@ theorem arm_decide_shape {ar ar' : ssa_sym.sym.Arena} {px : BeamcCore.CertCheck.
     ∃ n, ps' = { ps with next_dec := n } := by
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.arm_decide at h
   bindv h as ⟨o, ps1⟩ with hnd
-  obtain ⟨n, rfl⟩ := next_dec_shape hnd
+  obtain ⟨n, hn⟩ := next_dec_shape hnd
   refine ⟨n, ?_⟩
+  rw [← hn]
   rcases o with _ | d
-  · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; exact e.2.2.1.symm
+  · exact (ok4 h).2.2.1.symm
   · bindv h as ⟨ar1, w1, st⟩ with hd
     rcases st with _ | st
-    · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; exact e.2.2.1.symm
-    · simp only [] at h
-      split at h
-      · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; exact e.2.2.1.symm
-      split at h
-      · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; exact e.2.2.1.symm
-      bindv h as b1 with _hh1
-      split at h
-      · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; exact e.2.2.1.symm
-      bindv h as b2 with _hh2
-      split at h <;> (have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; exact e.2.2.1.symm)
+    · exact (ok4 h).2.2.1.symm
+    · cases hb : st.bad
+      · replace h := iteB_f hb h
+        cases hbt : st.bottom
+        · replace h := iteB_f hbt h
+          bindv h as b1 with _hh1
+          cases b1
+          · replace h := iteB_f rfl h
+            bindv h as b2 with _hh2
+            cases b2
+            · exact (ok4 (iteB_f rfl h)).2.2.1.symm
+            · exact (ok4 (iteB_t rfl h)).2.2.1.symm
+          · exact (ok4 (iteB_t rfl h)).2.2.1.symm
+        · exact (ok4 (iteB_t hbt h)).2.2.1.symm
+      · exact (ok4 (iteB_t hb h)).2.2.1.symm
 
 /-- **An arm row that goes on** (`arm_row … = none`): a `Line` (nothing interned, nothing bound),
 or a row with one destination `vi` not bound before the fork, bound to its structural node `i1`:
@@ -197,19 +209,19 @@ theorem arm_row_none {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   bad_ifp i1 = BeamcCore.CertCheck.ssa_sym.sym.NONE as hne in h
   refine ⟨uses, args, ar1, s3, ar2, vi, i1, hu, hs, ov1, hn, hq, ov2, hd, hne, ?_⟩
   bindv h as ⟨k1, okk⟩ with hk1
-  bad_if okk as hokk in h
+  cases hokk : okk
+  case false => exact absurd (iteB_f hokk h) (fun e => by have e' := Result.ok_injective e; simp at e')
+  replace h := iteB_t hokk h
   subst hokk
   bindv h as b3 with hb3
-  have keq : ∀ (x y : BeamcCore.Opt.ssa_sym.ssa.Kind) (c : Bool),
-      BeamcCore.CertCheck.ssa_sym.ssa.Kind.Insts.CoreCmpPartialEqKind.eq x y = ok c → c = decide (x = y) := by
-    intro x y c hc
-    unfold BeamcCore.CertCheck.ssa_sym.ssa.Kind.Insts.CoreCmpPartialEqKind.eq at hc
-    cases x <;> cases y <;> simp_all [read_discriminant] <;> decide
   cases hkind : s3.kind <;> rw [hkind] at hk1 <;>
     simp only [Result.ok.injEq, Prod.mk.injEq, Bool.false_eq_true, and_false] at hk1
   case Pure =>
     subst hk1
-    have b3f : b3 = false := by rw [keq _ _ _ hb3]; decide
+    have b3f : b3 = false := by
+      unfold BeamcCore.CertCheck.ssa_sym.ssa.Kind.Insts.CoreCmpPartialEqKind.eq at hb3
+      have := Result.ok_injective hb3
+      rw [← this]; decide
     subst b3f
     replace h := iteB_f rfl h
     bindv h as b4 with hb4
@@ -227,7 +239,10 @@ theorem arm_row_none {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     exact ⟨⟨ps, rfl, hb4⟩, .inl ⟨rfl, rfl, envOf_index_mut i1 hi2 hm, rfl⟩⟩
   case Fallible =>
     obtain ⟨rfl, -⟩ := hk1
-    have b3t : b3 = true := by rw [keq _ _ _ hb3]; decide
+    have b3t : b3 = true := by
+      unfold BeamcCore.CertCheck.ssa_sym.ssa.Kind.Insts.CoreCmpPartialEqKind.eq at hb3
+      have := Result.ok_injective hb3
+      rw [← this]; decide
     subst b3t
     replace h := iteB_t rfl h
     bindv h as ⟨⟨val, closed⟩, ar3, ps1, work2⟩ with hdec
