@@ -204,8 +204,9 @@ def Stmt.liftHop : Prop :=
 
 /-- `LIFT-REAL-NONEMPTY` (A / V5, 12-13 12:00): a certified run's lifter output, projected under a
 linkage whose names are the compiler's atom table, is a `RealLift` (`RealOutput`): its fields are
-the run's (`CompileSpec.decoded`, `lifts`, `inFragment`) except the lifter's closure tail-call
-decision `tailSites` (`TailSitesExact`), which must be shown to exist. -/
+the run's (`CompileSpec.decoded`, `lifts`, `inFragment`) and the lifter's closure tail-call
+decision `tailSites = LiftHopGeneric.tailSitesOf` (a `call_fun` / `call_fun2` followed by `return`),
+exact at frame placements with no handler and nothing caught (`TailSitesExact`, `tailSites_exact`). -/
 def Stmt.realLift : Prop :=
   ∀ (prod : Production) (raw : List (Slice Std.U8)) (target : Target)
     (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img : Image),
