@@ -1095,9 +1095,8 @@ theorem proj_test {o : Nat} (member : o ∈ LiftAdmit.testOpcodes) : ProjOk (Lif
     labelOk_of hctx (by simp [stripReflection]) hl arity nz (rng _ (by simp [args]))
   obtain ⟨t, ht⟩ := Option.isSome_iff_exists.mp lab
   have hf : ctx.failTarget (.Label l) = some (some t) := by
-    unfold Context.failTarget
-    unfold Context.jumpTarget at ht
-    split at ht <;> simp_all
+    simp only [Context.jumpTarget, nz, ↓reduceIte] at ht
+    simp [Context.failTarget, nz, ht]
   have srcSome : ∀ a ∈ rest, (ctx.src a).isSome := by
     intro a am
     have srcF0 := srcs a am
@@ -1117,7 +1116,7 @@ theorem proj_test {o : Nat} (member : o ∈ LiftAdmit.testOpcodes) : ProjOk (Lif
       simp [source, register, hr]
     · simp [source, register, immediate]
   simp only [LiftAdmit.testOpcodes, List.mem_cons, List.not_mem_nil, or_false] at member
-  rcases member with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  rcases member with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · rcases rest with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩ <;> simp at len
     obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (srcSome a (by simp))
     obtain ⟨w, hw⟩ := Option.isSome_iff_exists.mp (srcSome b (by simp))
@@ -1171,13 +1170,6 @@ theorem proj_test {o : Nat} (member : o ∈ LiftAdmit.testOpcodes) : ProjOk (Lif
     have e : lowerInstruction ctx pc ins = Option.map (· :: [])
         (do let vs ← [a].mapM ctx.src; let t ← ctx.jumpTarget (.Label l)
             return FullBeam.Instr.exec (.typeTest .integer) vs [] (some t)) := by
-      simp only [lowerInstruction, op, args]; rfl
-    rw [e]; simp [hv, ht]
-  · rcases rest with _ | ⟨a, _ | ⟨b, rest⟩⟩ <;> simp at len
-    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (srcSome a (by simp))
-    have e : lowerInstruction ctx pc ins = Option.map (· :: [])
-        (do let vs ← [a].mapM ctx.src; let t ← ctx.jumpTarget (.Label l)
-            return FullBeam.Instr.exec (.typeTest .float) vs [] (some t)) := by
       simp only [lowerInstruction, op, args]; rfl
     rw [e]; simp [hv, ht]
   · rcases rest with _ | ⟨a, _ | ⟨b, rest⟩⟩ <;> simp at len

@@ -23,7 +23,7 @@ theorem f0_extended_none {ctx : Frontend.Context} {ins : beamc_core.beam.BeamIns
       LiftGuard.decodeSelect ctx ins = none ∧ LiftGuard.decodeRaise ctx ins = none ∧
       LiftGuard.decodeTrim ins = none := by
   simp only [LiftAdmit.opcodes_eq, List.mem_cons, List.not_mem_nil, or_false] at member
-  rcases member with h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h <;>
+  rcases member with h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h <;>
     refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;>
     simp [LiftGuard.decodeTypeGuard, decodeTypeGuardKind, LiftGuard.decodeData, LiftGuard.decodeSelect,
       LiftGuard.decodeRaise, LiftGuard.decodeTrim, h]
@@ -222,7 +222,7 @@ theorem lowered_test {o : Nat} (member : o ∈ LiftAdmit.testOpcodes) {ctx : Fro
     ∃ p srcs fail, is = [.exec p srcs [] fail] ∧ LiftAdmitKinds.AdmittedPrim p := by
   obtain ⟨l, rest, args, _, len, _⟩ := shape
   simp only [LiftAdmit.testOpcodes, List.mem_cons, List.not_mem_nil, or_false] at member
-  rcases member with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  rcases member with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · rcases rest with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩ <;> simp at len
     have e : Frontend.lowerInstruction ctx pc ins = Option.map (· :: [])
         ((do let left ← ctx.src a; let right ← ctx.src b; let d ← ctx.failTarget (.Label l)
@@ -322,16 +322,6 @@ theorem lowered_test {o : Nat} (member : o ∈ LiftAdmit.testOpcodes) {ctx : Fro
     have e : Frontend.lowerInstruction ctx pc ins = Option.map (· :: [])
         (do let vs ← [a].mapM ctx.src; let t ← ctx.jumpTarget (.Label l)
             return FullBeam.Instr.exec (.typeTest .integer) vs [] (some t)) := by
-      simp only [Frontend.lowerInstruction, op, args]; rfl
-    rw [e] at ref
-    obtain ⟨i, hi, rfl⟩ := Option.map_eq_some_iff.mp ref
-    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hi
-    obtain ⟨vs, _, t, _, rfl⟩ := hi
-    exact ⟨_, _, _, rfl, .typeTest _⟩
-  · rcases rest with _ | ⟨a, _ | ⟨b, rest⟩⟩ <;> simp at len
-    have e : Frontend.lowerInstruction ctx pc ins = Option.map (· :: [])
-        (do let vs ← [a].mapM ctx.src; let t ← ctx.jumpTarget (.Label l)
-            return FullBeam.Instr.exec (.typeTest .float) vs [] (some t)) := by
       simp only [Frontend.lowerInstruction, op, args]; rfl
     rw [e] at ref
     obtain ⟨i, hi, rfl⟩ := Option.map_eq_some_iff.mp ref

@@ -761,7 +761,7 @@ theorem lift_guard_f0 (s : FnLift) (input : LiftInput) (a : Slice beam.BeamArg) 
   rintro ⟨res, after⟩ run
   unfold FnLift.lift_guard at run
   simp only [testOpcodes, List.mem_cons, List.not_mem_nil, or_false] at member
-  rcases member with member | member | member | member | member | member | member | member | member | member | member | member | member | member | member | member | member
+  rcases member with member | member | member | member | member | member | member | member | member | member | member | member | member | member | member | member
   · obtain rfl : op = 39#u16 := UScalar.eq_of_val_eq (by simpa using member)
     reduce_at run
     compare_arm
@@ -781,9 +781,6 @@ theorem lift_guard_f0 (s : FnLift) (input : LiftInput) (a : Slice beam.BeamArg) 
     reduce_at run
     compare_arm
   · obtain rfl : op = 45#u16 := UScalar.eq_of_val_eq (by simpa using member)
-    reduce_at run
-    unary_arm
-  · obtain rfl : op = 46#u16 := UScalar.eq_of_val_eq (by simpa using member)
     reduce_at run
     unary_arm
   · obtain rfl : op = 47#u16 := UScalar.eq_of_val_eq (by simpa using member)
@@ -839,7 +836,7 @@ theorem emit_test {o : Nat} (member : o ∈ testOpcodes) : EmitOk (specTest o) :
   have srcs := guard_srcs argsEq sources
   have opv : ins.opcode.val = o := by simpa [specTest] using op
   simp only [testOpcodes, List.mem_cons, List.not_mem_nil, or_false] at member
-  rcases member with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  rcases member with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · have h : ins.opcode = 39#u16 := UScalar.eq_of_val_eq (by simp [opv])
     rw [h] at run
     reduce_at run
@@ -883,13 +880,6 @@ theorem emit_test {o : Nat} (member : o ∈ testOpcodes) : EmitOk (specTest o) :
       (fun k b hb hk => srcs k b hb (by omega)) good _ guardRun
     forward_state <;> exact step
   · have h : ins.opcode = 45#u16 := UScalar.eq_of_val_eq (by simp [opv])
-    rw [h] at run
-    reduce_at run
-    obtain ⟨⟨r, s1⟩, guardRun, run⟩ := (bind_eq_ok _ _ _).mp run
-    have step := lift_guard_f0 (direct := direct) s input _ _ idx (by decide)
-      (fun k b hb hk => srcs k b hb (by omega)) good _ guardRun
-    forward_state <;> exact step
-  · have h : ins.opcode = 46#u16 := UScalar.eq_of_val_eq (by simp [opv])
     rw [h] at run
     reduce_at run
     obtain ⟨⟨r, s1⟩, guardRun, run⟩ := (bind_eq_ok _ _ _).mp run

@@ -105,7 +105,7 @@ theorem opcode_allowed_true_nonlocal {op : U16} (h : ssa.program.opcode_allowed 
             subst this
             exact List.mem_of_getElem? hy
         simp [ssa.program.CERTIFIED_OPCODES, Array.make] at mem
-        rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp [opcodes_eq]
+        rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp [opcodes_eq]
       · simp only [same, ↓reduceIte] at hf
         cases Result.ok_injective hf
         exact inv now
@@ -235,7 +235,7 @@ private theorem admitted_of_conj {ins : beam.BeamInstr} (h : NarrowConj ins) : A
 private theorem test_opcode_of_mem {op : U16} (m : op.val ∈ testOpcodes) :
     ssa.program.test_opcode op = ok true := by
   simp only [testOpcodes, List.mem_cons, List.not_mem_nil, or_false] at m
-  rcases m with m | m | m | m | m | m | m | m | m | m | m | m | m | m | m | m | m
+  rcases m with m | m | m | m | m | m | m | m | m | m | m | m | m | m | m | m
   all_goals
     obtain rfl : op = UScalar.ofNat (op.val) := UScalar.eq_of_val_eq (by simp)
     simp only [m]
