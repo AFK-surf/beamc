@@ -129,8 +129,7 @@ theorem tail_after_admitted {core : BeamcCore.Opt.ssa.SsaProgram} [ProgOf core] 
   by_cases lt : j < stop
   · have ltv : j.val < stop.val := lt
     simp only [lt, ↓reduceIte] at run
-    obtain ⟨⟨bm, j1, k⟩, inner, run⟩ := (bind_eq_ok _ _ _).mp run
-    obtain ⟨bi, biRun, inner⟩ := (bind_eq_ok _ _ _).mp inner
+    obtain ⟨bi, biRun, -⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨biIn, biEq⟩ := vidx_ok _ _ _ biRun
     have biAt : site.lifted.input.m.code.val[site.bytecode.val + 1]? = some bi := by
       rw [← jv, biEq]; exact List.getElem?_eq_getElem biIn
@@ -138,32 +137,14 @@ theorem tail_after_admitted {core : BeamcCore.Opt.ssa.SsaProgram} [ProgOf core] 
       intro e
       have member := (f0 bi (List.mem_of_getElem? biAt)).opcode_mem
       rw [e, LiftAdmit.opcodes_eq] at member
-      revert member; unfold beamc_core.beam.opcodes.OP_DEALLOCATE; decide
-    try simp only [notDealloc, ↓reduceIte] at inner
-    obtain ⟨rfl, rfl, rfl⟩ : bm = site.lifted.input.m ∧ j1 = j ∧ k = 0#usize := by
-      have e : (site.lifted.input.m, j, 0#usize) = (bm, j1, k) := by
-        first | exact Result.ok_injective inner | simpa using inner
-      simp only [Prod.mk.injEq] at e
-      exact ⟨e.1.symm, e.2.1.symm, e.2.2.symm⟩
-    try dsimp only at run
-    try simp only [lt, ↓reduceIte] at run
-    obtain ⟨bi', biRun', run⟩ := (bind_eq_ok _ _ _).mp run
-    obtain ⟨biIn', biEq'⟩ := vidx_ok _ _ _ biRun'
-    have same : bi' = bi := by
-      rw [biEq', biEq]
-    subst same
-    by_cases ret : bi'.opcode = BeamcCore.Lift.beam.opcodes.OP_RETURN
-    · simp only [ret, ↓reduceIte] at run
-      obtain ⟨b1, b1Run, run⟩ := (bind_eq_ok _ _ _).mp run
-      have isEmpty : b1 = true := by
-        simp only [alloc.vec.Vec.is_empty] at b1Run
-        have := Result.ok_injective b1Run
-        rw [← this]; simp [empty]
-      subst isEmpty
-      simp only [↓reduceIte] at run
+      revert member; simp [beamc_core.beam.opcodes.OP_DEALLOCATE]
+    have hempty : alloc.vec.Vec.is_empty site.state.hstack = ok true := by
+      simp [alloc.vec.Vec.is_empty, empty]
+    by_cases ret : bi.opcode = BeamcCore.Lift.beam.opcodes.OP_RETURN
+    · simp only [biRun, bind_ok, notDealloc, ↓reduceIte, lt, ret, hempty] at run
       have nv := add1_ok _ _ run
-      exact ⟨fun _ => ⟨bi', biAt, ret⟩, fun _ => by rw [nv]; simp⟩
-    · simp only [ret, ↓reduceIte] at run
+      exact ⟨fun _ => ⟨bi, biAt, ret⟩, fun _ => by rw [nv]; simp⟩
+    · simp only [biRun, bind_ok, notDealloc, ↓reduceIte, lt, ret] at run
       obtain rfl := (Result.ok_injective run).symm
       refine ⟨fun h => by simp at h, fun ⟨next, nextAt, isRet⟩ => ?_⟩
       rw [biAt] at nextAt
@@ -172,15 +153,7 @@ theorem tail_after_admitted {core : BeamcCore.Opt.ssa.SsaProgram} [ProgOf core] 
   · have stopEqJ : stop.val = site.bytecode.val + 1 := by
       have : ¬ j.val < stop.val := lt
       omega
-    simp only [lt, ↓reduceIte] at run
-    obtain ⟨⟨bm, j1, k⟩, inner, run⟩ := (bind_eq_ok _ _ _).mp run
-    obtain ⟨rfl, rfl, rfl⟩ : bm = site.lifted.input.m ∧ j1 = j ∧ k = 0#usize := by
-      have e : (site.lifted.input.m, j, 0#usize) = (bm, j1, k) := by
-        first | exact Result.ok_injective inner | simpa using inner
-      simp only [Prod.mk.injEq] at e
-      exact ⟨e.1.symm, e.2.1.symm, e.2.2.symm⟩
-    try dsimp only at run
-    try simp only [lt, ↓reduceIte] at run
+    simp only [lt, ↓reduceIte, bind_ok] at run
     obtain rfl := (Result.ok_injective run).symm
     refine ⟨fun h => by simp at h, fun ⟨next, nextAt, isRet⟩ => ?_⟩
     rw [← stopEqJ] at nextAt
