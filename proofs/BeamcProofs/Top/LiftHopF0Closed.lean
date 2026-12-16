@@ -70,7 +70,7 @@ theorem moveDstPlain_of_placed (placed : F0Placed) : LiftF0Sites.MoveDstPlain :=
   intro World runtime core _ real lifted folded s t ins a b setting allowed site found opcode args r isY ty eq
   obtain ⟨x, hx⟩ := (placed runtime core real lifted folded s t ins setting allowed site found).moveDst
     (UScalar.eq_of_val_eq (by simpa using opcode)) a b args
-  rw [hx] at eq; cases eq
+  rcases hx with hx | hx <;> rw [hx] at eq <;> cases eq
 
 /-- `LABEL-DEFS-F0` from E1's `check_labels_defs`. -/
 theorem labelDefsF0 : LabelDefsF0 :=
@@ -115,10 +115,6 @@ theorem entryArityF0 : EntryArityF0 := by
   obtain ⟨plan, info, prepared, infoMem, atM, -, readyFi⟩ := linked.origin _ setting.prog
   obtain ⟨mi, m', rows, fn, hf, atM', moduleIs, scanned, startIs, infoIs, -, -, localName, operands⟩ :=
     BeamcProofs.Sim.BeamToSsa.LiftFuncRows.prepared_rows prepared info infoMem
-  have miSmall : mi < real.beam.modules.val.length := (List.getElem?_eq_some_iff.mp atM').1
-  have sameIndex : info.module.val = mi := by rw [moduleIs]; exact Nat.mod_eq_of_lt (by omega)
-  rw [sameIndex, atM'] at atM
-  cases Option.some.inj atM
   obtain ⟨ins, w, atIns, -, arg2, arityEq⟩ := PrepareExports.func_info_operands_ok operands
   have marker := BeamcProofs.Sim.BeamToSsa.LiftScan.scanned_function_marker scanned (List.getElem_mem hf)
   rw [← infoIs] at marker
