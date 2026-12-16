@@ -3,8 +3,7 @@ import BeamcProofs.Opt.Extracted.CoreToFullSsa
 /-! # The FunT index table is irrelevant without `MakeFun` (`FUNINDEX-TOP`, C3)
 
 `CoreToFullSsa.Link.funIndex` keys closures by FunT index. Its default (`none`) is a transition only;
-on a program with no `MakeFun` (every F0 program, `LiftHopGeneric.noMakeFun_of_f0`) the translation
-with a table equals the one without. -/
+on a program with no `MakeFun` the translation with a table equals the one without. -/
 
 namespace BeamcProofs.Opt.Extracted.CoreToFullSsa
 
@@ -15,8 +14,7 @@ open CoreToFullSsa.Internal (placeFunctions captureCounts closureEntries moduleC
 
 /-! ### The FunT index table is irrelevant without `MakeFun` -/
 
-/-- No function of the program builds a closure. F0 programs have this shape
-(`LiftHopGeneric.noMakeFun_of_f0`). -/
+/-- No function of the program builds a closure. -/
 def NoMakeFun (p : ssa.SsaProgram) : Prop :=
   ∀ f ∈ p.functions.val, ∀ b ∈ f.blocks.val, ∀ d id free, ssa.SsaInstr.MakeFun d id free ∉ b.instrs.val
 

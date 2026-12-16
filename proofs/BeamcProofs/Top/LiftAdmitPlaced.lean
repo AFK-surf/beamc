@@ -2,6 +2,7 @@ import BeamcProofs.Top.LiftHopF0FuncInfo
 import BeamcProofs.Top.LiftB0Heap
 import BeamcProofs.Top.LiftHopF0Jump
 import BeamcProofs.Top.LiftF0Import
+import BeamcProofs.Top.LiftB0Resolve
 
 /-! **The `placed` field of the admission table (C3 design 12-15, Level 0, D r1).** At a frame
 placement whose bytecode is an admitted instruction, the pair is a continuing site when the source
@@ -27,6 +28,62 @@ def PlacedOutcome {World : Type} (runtime : Runtime World) (core : ssa.SsaProgra
     ((∀ events s', LiftGuard.sourceStep runtime folded s ≠ .next events s') →
       LiftReverse.StopSite runtime lifted t (LiftGuard.sourceStep runtime folded s))
 
+/-- **`MAKE-FUN-LINK` at a placement** (`LiftMakeFunLink.makeFun_linked` on a real lift the narrow
+check accepts): the lifted `MakeFun` of a placed `make_fun3` whose FunT entry is `fe` translates,
+under the run's FunT index table, to the closure of `fe`'s index in the placed module. -/
+def MakeFunLinkedF0 : Prop :=
+  ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [LiftMixed.ProgOf core]
+    (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : Frame),
+    Setting runtime core real lifted folded → F0Only real → F0TailBif real → (site : FramePlacement core s t) →
+    ∀ (ins : beam.BeamInstr) (i : U64) (dst : beam.BeamArg) (items : alloc.vec.Vec beam.BeamArg)
+      (fe : beam.FunEntry) (callee : ssa.FuncId) (d : ssa.ValId) (vs : alloc.vec.Vec ssa.ValId),
+    site.lifted.input.m.code.val[site.bytecode.val]? = some ins → ins.opcode.val = 171 →
+    ins.args.val = [.Unsigned i, dst, .List items] →
+    site.lifted.input.m.funs.val[(UScalar.cast .Usize i).val]? = some fe →
+    BeamcCore.Lift.ssa.lift.FnLift.local_callee site.state site.lifted.input fe.label site.bytecode =
+      ok (.Ok callee) →
+    vs.val.length = items.val.length →
+    CoreToFullSsa.instr site.fn site.base site.entry.params.val (.MakeFun d callee vs)
+        (CoreToFullSsa.programLink core real.funTable) =
+      some (.prim ⟨.makeFun (.local site.context.modAtom fe.index.val (fe.arity.val - fe.num_free.val)),
+        vs.val.map (CoreToFullSsa.operand site.entry.params.val),
+        [CoreToFullSsa.slot site.entry.params.val d], none⟩)
+
+/-- **`READ-IMM-LINK` on the narrow build** (`PlacementImmediates` given the narrow check, which
+`F0TailBif.narrow` carries): the atom and literal maps of every placement agree with the link. -/
+def ImmediatesF0 : Prop :=
+  ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [LiftMixed.ProgOf core]
+    (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : State World),
+    Setting runtime core real lifted folded → F0TailBif real →
+    (site : FramePlacement core s.frame t.frame) →
+    (∀ (i : Nat) (g : U32), site.lifted.input.mc.atom_map.val[i]? = some g →
+      Frontend.atomId site.context.link site.context.module i = some g.val) ∧
+    (∀ (i : Nat) (id : U32) (v : FullVal), site.lifted.input.mc.lit_map.val[i]? = some id →
+      site.context.literals[i]? = some (some v) → (CoreToFullSsa.programLink core).literal id.val = some v)
+
+/-- **`CALL-RESOLVES` tables on the narrow build**: the folded source's closure table and the
+lifted program's agree on signatures, the lifted closure table is the reference link's (under the
+run's FunT index table), and the two export tables classify every key alike
+(`LiftB0Resolve.resolution_transfer`'s premises). -/
+def ClosureTablesF0 : Prop :=
+  ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [LiftMixed.ProgOf core]
+    (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram),
+    Setting runtime core real lifted folded → F0Only real → F0TailBif real →
+    (∀ m index e, folded.tables.funs m index = some e →
+      ∃ e', lifted.tables.funs m index = some e' ∧ e'.signature = e.signature) ∧
+    (∀ m index e, lifted.tables.funs m index = some e →
+      (CoreToFullSsa.programLink core real.funTable).funs m index = some e) ∧
+    (∀ m f a, LiftB0Resolve.classify lifted.tables.exports m f a =
+      LiftB0Resolve.classify folded.tables.exports m f a) ∧
+    (∀ (m index spc arity free : Nat), folded.tables.funs m index = some ⟨spc, ⟨arity, free⟩⟩ →
+      ∀ (k : Nat) (mod : beamc_core.beam.BeamModule) (ctx : Frontend.Context),
+      real.beam.modules.val[k]? = some mod →
+      Frontend.moduleContext real.link mod (moduleLiterals real.link real.beam.modules.val k) = some ctx →
+      ctx.modAtom = m → ∃ fe ∈ mod.funs.val, fe.index.val = index ∧ ctx.pc fe.label.val = some spc ∧
+        arity = fe.arity.val - fe.num_free.val ∧ free = fe.num_free.val) ∧
+    (∀ (k : Nat) (mod : beamc_core.beam.BeamModule), real.beam.modules.val[k]? = some mod →
+      Frontend.TablesInBounds mod)
+
 /-- The named inputs the placed cases draw on (assembled in `LiftHopF0Closed`). -/
 structure PlacedInputs : Prop where
   inputs : F0Inputs
@@ -34,6 +91,10 @@ structure PlacedInputs : Prop where
   bridge : PlacementDecodesF0
   jumps : JumpPlacedF0
   funcInfo : FuncInfoStopF0
+  immediates : ImmediatesF0
+  makeFuns : MakeFunLinkedF0
+  closureTables : ClosureTablesF0
+  exportEntry : ExportEntryF0
 
 /-- **The `placed` field**: a frame placement at an instruction of `spec`'s opcode and shape, on a
 reachable agreeing pair of an admitted program from a handler-free entry, is a continuing site or
@@ -58,10 +119,64 @@ def PlacedOk (spec : LiftAdmit.OpSpec) : Prop :=
     folded.fetch s.frame.point = some instruction →
     PlacedOutcome runtime core lifted folded s t
 
+
+/-- The continuing half of `PlacedOk`. -/
+def PlacedCont (spec : LiftAdmit.OpSpec) : Prop :=
+  PlacedInputs →
+  ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [LiftMixed.ProgOf core]
+    (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram)
+    (entry : State World),
+    Setting runtime core real lifted folded → F0Only real → F0NoApply real → F0TailBif real →
+    entry.frame.handlers = [] → entry.frame.caught = none → entry.stack = [] →
+    SafeFrom (LiftGuard.sourceStep runtime folded) entry →
+    ∀ (s t : State World), ProgramSimulation.Reachable (LiftGuard.sourceStep runtime folded) entry s →
+    StatesAgree core lifted s t →
+    ∀ (site : FramePlacement core s.frame t.frame) (ins : beam.BeamInstr)
+      (first : LiftGuard.SourceInstruction) (rest : List LiftGuard.SourceInstruction)
+      (instruction : LiftGuard.SourceInstruction),
+    site.lifted.input.m.code.val[site.bytecode.val]? = some ins →
+    ins.opcode.val = spec.opcode → spec.shape ins →
+    LiftGuard.lowerSource site.context s.frame.point.pc ins = some (first :: rest) →
+    SourceImage real s.frame.point first instruction →
+    folded.fetch s.frame.point = some instruction →
+    ∀ events s', LiftGuard.sourceStep runtime folded s = .next events s' →
+      ∃ width, ContinuingSite runtime folded lifted core s t width
+
+/-- The stop half of `PlacedOk`. -/
+def PlacedStop (spec : LiftAdmit.OpSpec) : Prop :=
+  PlacedInputs →
+  ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [LiftMixed.ProgOf core]
+    (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram)
+    (entry : State World),
+    Setting runtime core real lifted folded → F0Only real → F0NoApply real → F0TailBif real →
+    entry.frame.handlers = [] → entry.frame.caught = none → entry.stack = [] →
+    SafeFrom (LiftGuard.sourceStep runtime folded) entry →
+    ∀ (s t : State World), ProgramSimulation.Reachable (LiftGuard.sourceStep runtime folded) entry s →
+    StatesAgree core lifted s t →
+    ∀ (site : FramePlacement core s.frame t.frame) (ins : beam.BeamInstr)
+      (first : LiftGuard.SourceInstruction) (rest : List LiftGuard.SourceInstruction)
+      (instruction : LiftGuard.SourceInstruction),
+    site.lifted.input.m.code.val[site.bytecode.val]? = some ins →
+    ins.opcode.val = spec.opcode → spec.shape ins →
+    LiftGuard.lowerSource site.context s.frame.point.pc ins = some (first :: rest) →
+    SourceImage real s.frame.point first instruction →
+    folded.fetch s.frame.point = some instruction →
+    (∀ events s', LiftGuard.sourceStep runtime folded s ≠ .next events s') →
+      LiftReverse.StopSite runtime lifted t (LiftGuard.sourceStep runtime folded s)
+
+theorem PlacedOk.of_parts {spec : LiftAdmit.OpSpec} (cont : PlacedCont spec) (stop : PlacedStop spec) :
+    PlacedOk spec := by
+  intro pi World runtime core _inst real lifted folded entry setting allowed noApply tailBif noHandlers uncaught
+    empty safe s t reached agree site ins first rest instruction found op shape lowered image fetched
+  exact ⟨cont pi runtime core real lifted folded entry setting allowed noApply tailBif noHandlers uncaught empty
+      safe s t reached agree site ins first rest instruction found op shape lowered image fetched,
+    stop pi runtime core real lifted folded entry setting allowed noApply tailBif noHandlers uncaught empty
+      safe s t reached agree site ins first rest instruction found op shape lowered image fetched⟩
+
 set_option hygiene false in
 /-- Open a `placed` case: the reference lowering `ref` of `ins`, `op` its opcode's value, the
 handler-free state (`clear`, `stackClear`) and safety (`notStuck`). -/
-local macro "placed_start " mem:term : tactic => `(tactic| (
+scoped macro "placed_start " mem:term : tactic => `(tactic| (
   intro pi World runtime core _inst real lifted folded entry setting allowed noApply tailBif noHandlers uncaught empty
     safe s t reached agree site ins first rest instruction found op shape lowered image fetched
   simp only [LiftAdmit.specLabel, LiftAdmit.specFuncInfo, LiftAdmit.specIntCodeEnd, LiftAdmit.specCall,
@@ -197,7 +312,7 @@ theorem placed_return : PlacedOk LiftAdmit.specReturn := by
 set_option hygiene false in
 /-- A jump-shaped source step (`jump`, a step `simp` reduces to `next`) neither finishes nor
 blocks: the stop branch of `label` / `int_code_end` / `line`. -/
-local macro "jump_never_stops" : tactic => `(tactic| (
+scoped macro "jump_never_stops" : tactic => `(tactic| (
   exfalso
   cases hstep : LiftGuard.sourceStep runtime folded s with
   | next e s' => exact noNext e s' hstep
@@ -427,71 +542,5 @@ theorem placed_callExtOnly : PlacedOk LiftAdmit.specCallExtOnly := by
         stackClear
     exact LiftReverse.StopSite.import_tail_undefined fetchedAt sourceRead targetAt targetRead
       sourceUndefined targetUndefined agree clear targetClear exits
-
-/-- TODO(FunT switch, Front B): WIP stub, must be proved before the switch PR leaves Draft. -/
-theorem placed_callFun : PlacedOk LiftAdmit.specCallFun := by
-  sorry
-
-/-- TODO(FunT switch, Front B): WIP stub, must be proved before the switch PR leaves Draft. -/
-theorem placed_makeFun : PlacedOk LiftAdmit.specMakeFun := by
-  sorry
-
-/-- TODO(FunT switch, Front B): WIP stub, must be proved before the switch PR leaves Draft. -/
-theorem placed_callFun2 : PlacedOk LiftAdmit.specCallFun2 := by
-  sorry
-
-/-- **The `placed` field of every entry.** -/
-theorem placed_all : ∀ spec ∈ LiftAdmit.admittedSpecs, PlacedOk spec :=
-  LiftAdmit.forall_spec placed_label placed_funcInfo placed_intCodeEnd placed_call placed_callLast
-    placed_callOnly placed_return placed_move placed_callExtOnly placed_line placed_testHeap
-    placed_callFun placed_makeFun placed_callFun2
-
-/-- **A placed admitted state** continues as a site or stops as a stop site. -/
-theorem placed_outcome (pi : PlacedInputs) {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram}
-    [LiftMixed.ProgOf core] {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
-    {entry : State World} (setting : Setting runtime core real lifted folded) (allowed : F0Only real)
-    (noApply : F0NoApply real) (tailBif : F0TailBif real) (noHandlers : entry.frame.handlers = []) (uncaught : entry.frame.caught = none)
-    (empty : entry.stack = []) (safe : SafeFrom (LiftGuard.sourceStep runtime folded) entry)
-    {s t : State World} (reached : ProgramSimulation.Reachable (LiftGuard.sourceStep runtime folded) entry s)
-    (agree : StatesAgree core lifted s t) (site : FramePlacement core s.frame t.frame)
-    {instruction : LiftGuard.SourceInstruction} (fetched : folded.fetch s.frame.point = some instruction) :
-    PlacedOutcome runtime core lifted folded s t := by
-  obtain ⟨ins, first, rest, found, lowered, image⟩ :=
-    pi.bridge runtime core real lifted folded s t instruction setting allowed site fetched
-  obtain ⟨spec, mem, op, shape, _⟩ := pi.inputs.placed runtime core real lifted folded s.frame t.frame ins setting
-    allowed site found
-  exact placed_all spec mem pi runtime core real lifted folded entry setting allowed noApply tailBif noHandlers uncaught
-    empty safe s t reached agree site ins first rest instruction found op shape lowered image fetched
-
-/-- **Every family's sites on admitted programs** (`FamilySitesF0`), from the `placed` field: a
-placement is `placed_outcome`'s continuing site, a pending block label is `ContinuingSite.blockLabel`. -/
-theorem familySitesF0_of_placed (pi : PlacedInputs) (placedOrLabel : F0PlacedOrLabel) :
-    ∀ fam, FamilySitesF0 fam := by
-  intro fam _ pending World runtime core _ real lifted folded entry linkedEntry setting allowed noApply tailBif
-    _codeFits noHandlers uncaught empty safe entryAgree s t s' events instruction reached _ fetched _ agree step
-  rcases placedOrLabel runtime core real lifted folded entry linkedEntry setting allowed noHandlers uncaught
-      empty entryAgree s t reached agree with placed | label
-  · obtain ⟨site⟩ := placed
-    exact (placed_outcome pi setting allowed noApply tailBif noHandlers uncaught empty safe reached agree site fetched).1
-      events s' step
-  · exact ⟨some 0, .blockLabel label (pending runtime core real lifted folded s t setting allowed label)⟩
-
-/-- **`STOPS-F0`**, from the `placed` field: a placement is `placed_outcome`'s stop site, and a
-pending block label fetches a jump, which never stops. -/
-theorem stopsF0_of_placed (pi : PlacedInputs) (placedOrLabel : F0PlacedOrLabel) : StopsF0 := by
-  intro World runtime core _inst real lifted folded entry linkedEntry setting allowed noApply tailBif noHandlers
-    uncaught empty safe entryAgree s t reached _targetReached agree noNext
-  have notStuck := safe_not_stuck safe reached
-  rcases placedOrLabel runtime core real lifted folded entry linkedEntry setting allowed noHandlers uncaught
-    empty entryAgree s t reached agree with placed | label
-  · obtain ⟨site⟩ := placed
-    cases fetchedAt : folded.fetch s.frame.point with
-    | none => exact (notStuck (stuck_of_fetch_none fetchedAt)).elim
-    | some instruction =>
-      exact (placed_outcome pi setting allowed noApply tailBif noHandlers uncaught empty safe reached agree site
-        fetchedAt).2 noNext
-  · -- a pending block label fetches a jump, which continues
-    have fetched := pendingDecodesF0 runtime core real lifted folded s t setting allowed label
-    jump_never_stops
 
 end BeamcProofs.Top.LiftF0Sites

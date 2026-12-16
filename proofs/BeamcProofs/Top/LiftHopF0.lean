@@ -94,6 +94,9 @@ structure F0TailBif {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core)
       real.link.builtin m n a = false
   /-- The callee of a direct tail call enters a function whose code fits `u32` (`F0CodeFits`). -/
   codeFits : F0CodeFits real
+  /-- The narrow certified build accepted the program (the source of every fact above; the closure
+  cases read its tables, `TablesNarrow`, and literal scan from it). -/
+  narrow : BeamcCore.Lift.ssa.program.check_narrow real.beam core true = ok (.Ok ())
 
 /-- **`F0Only` at a placement (G3b, Front C).** Under the allowlist, the bytecode instruction at
 any frame placement of the real program is in the F0 fragment (the placement's module is one of

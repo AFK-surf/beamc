@@ -13,7 +13,7 @@ import BeamcProofs.Top.LiftHopF0PlacedOrLabel
 import BeamcProofs.Top.LiftHopF0FuncInfo
 import BeamcProofs.Top.LiftF0Sites
 import BeamcProofs.Top.LiftApplyF0
-import BeamcProofs.Top.LiftAdmitPlaced
+import BeamcProofs.Top.LiftAdmitPlacedAll
 import BeamcProofs.Top.LiftLineSite
 import BeamcProofs.Top.LiftAtomMap
 import BeamcProofs.Top.LiftAtomSite
@@ -33,6 +33,9 @@ import BeamcProofs.Top.LiftCalleeEntry
 import BeamcProofs.Top.LiftLocalEntry
 import BeamcProofs.Top.DirectImports
 import BeamcProofs.Top.LiftDirectTails
+import BeamcProofs.Top.LiftMakeFunRows
+import BeamcProofs.Top.LiftMakeFunPlaced
+import BeamcProofs.Top.LiftClosureTables
 import BeamcProofs.Top.LiftLocalCallSite
 
 /-! **`liftHop_f0_closed` (Front C, the narrow closure of the lift hop).** `liftHop_f0` with every
@@ -140,7 +143,7 @@ theorem liftHop_f0_closed
     exact LiftVisibleExports.otpBifTableN_of_exact exactTable
   have noApplyBif := NarrowFacts.noApplyBif_of_narrow narrow
   have tailBif : F0TailBif real := ⟨bifTable, NarrowFacts.noTailApply_of_narrow narrow, noApplyBif,
-    DirectImports.directImports_of_lift real, exportsNotBuiltin_real real uniqueIds narrow exactTable, codeFits⟩
+    DirectImports.directImports_of_lift real, exportsNotBuiltin_real real uniqueIds narrow exactTable, codeFits, narrow⟩
   have f0Functions : F0Functions real := NarrowFacts.f0Functions_of_narrow real narrow
   have constTyped : ConstTyped core := NarrowFacts.constTyped_of_narrow narrow
   have noErlang : NoErlangModuleF0 real := NarrowFacts.noErlang_of_narrow real real.linkNames narrow
@@ -169,14 +172,17 @@ theorem liftHop_f0_closed
   have jumpSites : JumpPlacedF0 := jumpPlacedF0_of (LiftLineSite.linePlacedF0 uniqueIds placementFits)
     (fallthroughSiteF0 edgeArgsRead placementEntered)
   have placedInputs : LiftF0Sites.PlacedInputs :=
-    ⟨inputs, constInputs, placementDecodesF0, jumpSites, LiftF0Sites.funcInfoStopF0 inputs constInputs⟩
+    ⟨inputs, constInputs, placementDecodesF0, jumpSites, LiftF0Sites.funcInfoStopF0 inputs constInputs,
+      immediatesF0, makeFunLinkedF0, closureTablesF0,
+      exportEntryF0_of atomMapLinkedF0 BootExportNarrow.labelsUniqueF0⟩
   have families : ∀ fam, FamilySitesF0 fam := LiftF0Sites.familySitesF0_of_placed placedInputs f0PlacedOrLabel
   have entries : EntryAgreeF0 := entryAgreeF0_of (exportEntryF0_of atomMapLinkedF0 BootExportNarrow.labelsUniqueF0)
     (entryLiftF0_of f0_plain labelDefsF0 entryFitsF0 entryTypesF0) uniqueIds
   have coverage : CoverageF0 := coverageF0_of placementDecodesF0 pendingDecodesF0 families entries
     (LiftF0Sites.stopsF0_of_placed placedInputs f0PlacedOrLabel) neverBlocksF0
   obtain ⟨std, accepted⟩ := referenceF0 core real f0Functions
-    (directTailsLinked_of_real real narrow) (directCallsLinked_of_real real narrow) constTyped
+    (directTailsLinked_of_real real narrow) (directCallsLinked_of_real real narrow)
+    (makeFunsLinked_of_lift real.lifts real.prepares real.decoded narrow) constTyped
   have linked := LiftSsaExt.program_reference accepted
   have full := Opt.Extracted.CoreToFullSsa.programExt_of_program_with accepted
   exact liftHop_f0 coverage runtime real allowed noApply tailBif codeFits atoms linked

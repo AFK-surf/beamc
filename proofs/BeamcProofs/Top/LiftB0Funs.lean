@@ -2,6 +2,7 @@ import Batteries.Tactic.OpenPrivate
 import BeamcProofs.Top.LiftB0Frame
 import BeamcProofs.Top.LiftPrimDispatchSites
 import BeamcProofs.Top.LiftB0Tuple
+import BeamcProofs.Sim.BeamToSsa.LiftF0Emit
 
 /-! # funs/apply widening: the production dispatch of the dynamic-call opcodes (G4-try, item A)
 
@@ -413,6 +414,8 @@ open BeamcProofs.Sim.BeamToSsa.LiftMixed
 open BeamcProofs.Sim.BeamToSsa.LiftFrame (Register RegistersSized)
 open BeamcProofs.Top.LiftReadPrefix (ImmediatesLinked ArgInRange ReadDone)
 
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+
 variable {World : Type}
 
 set_option maxHeartbeats 1600000 in
@@ -425,7 +428,7 @@ theorem make_fun3_site {runtime : Runtime World} {folded : LiftGuard.SourceProgr
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {external : Exports}
     {s t s' : State World} {events : Trace}
     (site : FramePlacement core s.frame t.frame)
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (rowsFit : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     (agree : StatesAgree core program s t)
@@ -439,14 +442,15 @@ theorem make_fun3_site {runtime : Runtime World} {folded : LiftGuard.SourceProgr
     (inRange : ∀ a ∈ items.val, ArgInRange site.state a)
     (linked : ImmediatesLinked core site.context site.lifted.input site.lifted.emitted)
     (dstRange : dst.inRange site.state) (dstSmall : LiftB0Frame.Small dst)
-    (xNarrow : site.state.lay.nx.val ≤ 1024)
+    (xNarrow : ∀ j, dst = .y j → site.state.lay.nx.val ≤ 1024)
     (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
     (offset : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (funLinked : ∀ (fe : beam.FunEntry) (callee : ssa.FuncId) (d : ssa.ValId) (vs : alloc.vec.Vec ssa.ValId),
       site.lifted.input.m.funs.val[(UScalar.cast .Usize entryIdx).val]? = some fe →
       FnLift.local_callee site.state site.lifted.input fe.label site.bytecode = ok (.Ok callee) →
+      vs.val.length = items.val.length →
       CoreToFullSsa.instr site.fn site.base site.entry.params.val (.MakeFun d callee vs)
-        (CoreToFullSsa.programLink core) = some (.prim ⟨.makeFun funRef,
+        (CoreToFullSsa.programLink core funIndex) = some (.prim ⟨.makeFun funRef,
           vs.val.map (CoreToFullSsa.operand site.entry.params.val),
           [CoreToFullSsa.slot site.entry.params.val d], none⟩)) :
     LocalStepSite runtime folded program s t site := by
@@ -550,7 +554,10 @@ theorem make_fun3_site {runtime : Runtime World} {folded : LiftGuard.SourceProgr
   have feList : site.lifted.input.m.funs.val[(UScalar.cast .Usize entryIdx).val]? = some fe := by
     obtain ⟨inside, feVal⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ feAt
     rw [List.getElem?_eq_getElem inside, feVal]
-  have lowered := funLinked fe callee d vs feList calleeRun
+  have vsLen : vs.val.length = items.val.length := by
+    have := BeamcProofs.Sim.BeamToSsa.LiftF0Rows.read_list_length _ _ _ _ _ read vs rfl
+    simpa only [LiftB0Tuple.deref_val] using this
+  have lowered := funLinked fe callee d vs feList calleeRun vsLen
   have bodyAt := LiftB0Tuple.fetch_after_read site projected unique rowsFit stopAt within dispatch nextAt done.grows
     appendedRow noEdge lowered
   rw [← done.point] at bodyAt
@@ -565,7 +572,9 @@ theorem make_fun3_site {runtime : Runtime World} {folded : LiftGuard.SourceProgr
   have aliasFree : dst.unaliased site.state := by
     cases dst with
     | x i => simp only [LiftFrame.Register.unaliased, LiftB0Frame.Small] at dstSmall ⊢; omega
-    | y i => simp only [LiftFrame.Register.unaliased, LiftB0Frame.Small] at dstSmall ⊢; omega
+    | y i =>
+      have := xNarrow i rfl
+      simp only [LiftFrame.Register.unaliased, LiftB0Frame.Small] at dstSmall ⊢; omega
   have sourcePc : site.context.offsets[next.val]? = some (s.frame.point.pc + 1) := by
     rw [width, skipZero]; simpa using offset
   have targetPc : ready.advance.frame.point = { t.frame.point with pc := t.frame.point.pc +
