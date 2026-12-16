@@ -5840,20 +5840,220 @@ mod path_check {
             let mut c = good();
             c.paths.push(px(Vec::new()));
             assert_ne!(run(&c, true), VALID);
+            // Each of the following is refused by its own check (the exact code): a later check
+            // refusing the same certificate for another reason would hide a missing one.
+            let mut got: Vec<(&str, u8, u8)> = Vec::new();
             // Cuts out of order, or pointing past the function's blocks.
             let mut c = good();
             c.cut.cuts = alloc::vec![(1, 1), (0, 0)];
-            assert_ne!(run(&c, true), VALID);
+            got.push(("cuts out of order", run(&c, true), CC_FORMAT));
+            let mut c = good();
+            c.cut.cuts = alloc::vec![(0, 0), (0, 0)];
+            got.push(("cuts repeated", run(&c, true), CC_FORMAT));
             let mut c = good();
             c.cut.cuts[1] = (1, 5);
-            assert_ne!(run(&c, true), VALID);
-            // A leftover decision on a path is a sync error, not ignored.
+            got.push(("cut past the blocks", run(&c, true), CC_FORMAT));
+            // The entry: a cut at tgt label 0, at src block 0, whose contract is the ABI's.
             let mut c = good();
-            c.paths[0].decisions.push(Decision::FromTgtWord { step: 0, rule: W_I64_CMP, first: 0, count: 0 });
-            assert_ne!(run(&c, true), VALID);
+            c.cut.cuts = alloc::vec![(1, 0), (2, 1)];
+            got.push(("no entry cut", run(&c, true), CC_ENTRY));
             let mut c = good();
-            c.paths[1].decisions.push(Decision::FromTgtWord { step: 0, rule: W_I64_CMP, first: 0, count: 0 });
-            assert_ne!(run(&c, true), VALID);
+            c.cut.cuts[0] = (0, 1);
+            got.push(("entry cut at src block 1", run(&c, true), CC_ENTRY));
+            let mut c = good();
+            c.contracts[0].mach_locs = alloc::vec![(MachLoc::Reg(0), val(1)), (MachLoc::Reg(1), val(0))];
+            got.push(("entry contract not the ABI's", run(&c, true), CC_ENTRY));
+            // A leftover decision or pair on a path is a sync error, not ignored, at an edge
+            // (path 0) and at the exit (path 1).
+            let dec = Decision::FromTgtWord { step: 0, rule: W_I64_CMP, first: 0, count: 0 };
+            let mut c = good();
+            c.paths[0].decisions.push(dec);
+            got.push(("leftover decision at an edge", run(&c, true), CC_SYNC));
+            let mut c = good();
+            c.paths[1].decisions.push(dec);
+            got.push(("leftover decision at the exit", run(&c, true), CC_SYNC));
+            let mut c = good();
+            c.paths[1].pairs.push((0, 0));
+            got.push(("leftover pair at the exit", run(&c, true), CC_SYNC));
+            let mut c = good();
+            c.paths[0].pairs.push((0, 0));
+            got.push(("leftover pair at an edge", run(&c, true), CC_SYNC));
+            // One src arm per src block.
+            let mut c = good();
+            c.cut.paths[1].f_arms = alloc::vec![0, 0];
+            got.push(("an extra src arm", run(&c, true), CC_FORMAT));
+            // A path whose src walks a block needs no rank decrease (only a stutter does).
+            let mut c = good();
+            c.cut_rank = alloc::vec![0, 1];
+            got.push(("rank up on a src step", run(&c, true), VALID));
+            let bad: Vec<_> = got.iter().filter(|g| g.1 != g.2).collect();
+            assert!(bad.is_empty(), "(case, got, want): {:?}", bad);
+        }
+
+        /// A stutter path (the src stays at its block while the tgt moves from one cut to
+        /// another): tgt `L0 -> L2` (both at src block 0), `L2 -> L1` (the swap of `b0 -> b1`),
+        /// `L1: return`. The stutter must end at its start block and lower the cut rank (the
+        /// tgt cannot loop without src progress).
+        #[test]
+        fn stutter_paths_stay_at_their_block_and_lower_the_rank() {
+            let b0 = SsaBlock { id: BlockId(0), params: alloc::vec![ValId(0), ValId(1)], instrs: Vec::new(), term: SsaTerm::Jump { target: BlockId(1), args: alloc::vec![ValId(1), ValId(0)] } };
+            let b1 = SsaBlock { id: BlockId(1), params: alloc::vec![ValId(2), ValId(3)], instrs: Vec::new(), term: SsaTerm::Return(alloc::vec![ValId(2)]) };
+            let f = func(alloc::vec![b0, b1], alloc::vec![ValType::I64; 4]);
+            let segs = |ar: &mut Arena| {
+                let r0 = ar.intern_ck(in_reg(0));
+                let r1 = ar.intern_ck(in_reg(1));
+                let s0 = Segment { steps: alloc::vec![st(StepKind::End, Vec::new(), NONE)], ends: alloc::vec![(0, SegEnd::Edge { block: 2, args: alloc::vec![r0, r1] })] };
+                let s1 = Segment { steps: alloc::vec![st(StepKind::End, Vec::new(), NONE)], ends: alloc::vec![(0, SegEnd::Return { vals: alloc::vec![r0] })] };
+                let s2 = Segment {
+                    steps: alloc::vec![
+                        st(StepKind::Float, alloc::vec![Write { loc: Loc::Reg(0), val: r1 }, Write { loc: Loc::Reg(1), val: r0 }], 1),
+                        st(StepKind::End, Vec::new(), NONE),
+                    ],
+                    ends: alloc::vec![(1, SegEnd::Edge { block: 1, args: alloc::vec![r0, r1] })],
+                };
+                alloc::vec![s0, s1, s2]
+            };
+            let inv = || CutInv { eqs: Vec::new(), facts: Vec::new() };
+            let good = || Cert {
+                cut: CutCert {
+                    cuts: alloc::vec![(0, 0), (1, 1), (2, 0)],
+                    paths: alloc::vec![
+                        PathCert { g_blocks: alloc::vec![0], g_arms: Vec::new(), f_blocks: Vec::new(), f_arms: Vec::new(), end: PathEnd::Block(0) },
+                        PathCert { g_blocks: alloc::vec![1], g_arms: Vec::new(), f_blocks: alloc::vec![1], f_arms: alloc::vec![0], end: PathEnd::Exit },
+                        PathCert { g_blocks: alloc::vec![2], g_arms: Vec::new(), f_blocks: alloc::vec![0], f_arms: alloc::vec![0], end: PathEnd::Block(1) },
+                    ],
+                    inv: alloc::vec![inv(), inv(), inv()],
+                    pure: Vec::new(),
+                },
+                contracts: alloc::vec![
+                    contract(alloc::vec![(MachLoc::Reg(0), val(0)), (MachLoc::Reg(1), val(1))]),
+                    contract(alloc::vec![(MachLoc::Reg(0), val(2)), (MachLoc::Reg(1), val(3))]),
+                    contract(alloc::vec![(MachLoc::Reg(0), val(0)), (MachLoc::Reg(1), val(1))]),
+                ],
+                paths: alloc::vec![px(Vec::new()), px(Vec::new()), px(Vec::new())],
+                cut_rank: alloc::vec![2, 0, 1],
+            };
+            let run = |cert: &Cert| {
+                let mut ar = Arena::new();
+                let ss = segs(&mut ar);
+                check_mach(&mut ar, &f, &ss, cert, &abi())
+            };
+            let mut got: Vec<(&str, u8, u8)> = Vec::new();
+            got.push(("good", run(&good()), VALID));
+            let mut c = good();
+            c.cut_rank = alloc::vec![1, 0, 1];
+            got.push(("stutter to an equal rank", run(&c), CC_RANK));
+            let mut c = good();
+            c.cut_rank = alloc::vec![1, 0, 2];
+            got.push(("stutter to a higher rank", run(&c), CC_RANK));
+            let mut c = good();
+            c.cut.paths[0].end = PathEnd::Block(1);
+            got.push(("stutter ending at another block", run(&c), CC_FORMAT));
+            let mut c = good();
+            c.cut.paths[0].end = PathEnd::Exit;
+            got.push(("stutter ending at the exit", run(&c), CC_END));
+            // The stutter's end contract reads the start block's parameters.
+            let mut c = good();
+            c.contracts[2].mach_locs = alloc::vec![(MachLoc::Reg(0), val(1)), (MachLoc::Reg(1), val(0))];
+            got.push(("stutter end contract swapped", run(&c), CC_END));
+            let bad: Vec<_> = got.iter().filter(|g| g.1 != g.2).collect();
+            assert!(bad.is_empty(), "(case, got, want): {:?}", bad);
+        }
+
+        /// A src walk over two blocks (`b0(a, b) -> b1(b, a)`, `b1(x, y) -> return x`) against
+        /// a tgt `return r1`: each next block of the walk must be the edge's target. `b2` has
+        /// `b1`'s shape (it returns `x`), so walking it after binding `b1`'s parameters would
+        /// give the same result: only the next-block check refuses it.
+        #[test]
+        fn src_walk_follows_the_edges() {
+            let b0 = SsaBlock { id: BlockId(0), params: alloc::vec![ValId(0), ValId(1)], instrs: Vec::new(), term: SsaTerm::Jump { target: BlockId(1), args: alloc::vec![ValId(1), ValId(0)] } };
+            let b1 = SsaBlock { id: BlockId(1), params: alloc::vec![ValId(2), ValId(3)], instrs: Vec::new(), term: SsaTerm::Return(alloc::vec![ValId(2)]) };
+            let b2 = SsaBlock { id: BlockId(2), params: alloc::vec![ValId(4), ValId(5)], instrs: Vec::new(), term: SsaTerm::Return(alloc::vec![ValId(2)]) };
+            let f = func(alloc::vec![b0, b1, b2], alloc::vec![ValType::I64; 6]);
+            let seg = |ar: &mut Arena| {
+                let r1 = ar.intern_ck(in_reg(1));
+                Segment { steps: alloc::vec![st(StepKind::End, Vec::new(), NONE)], ends: alloc::vec![(0, SegEnd::Return { vals: alloc::vec![r1] })] }
+            };
+            let good = || Cert {
+                cut: CutCert {
+                    cuts: alloc::vec![(0, 0)],
+                    paths: alloc::vec![PathCert { g_blocks: alloc::vec![0], g_arms: Vec::new(), f_blocks: alloc::vec![0, 1], f_arms: alloc::vec![0, 0], end: PathEnd::Exit }],
+                    inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }],
+                    pure: Vec::new(),
+                },
+                contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), val(0)), (MachLoc::Reg(1), val(1))])],
+                paths: alloc::vec![px(Vec::new())],
+                cut_rank: alloc::vec![0],
+            };
+            let run = |cert: &Cert| {
+                let mut ar = Arena::new();
+                let sg = seg(&mut ar);
+                check_mach(&mut ar, &f, &[sg], cert, &abi())
+            };
+            let mut got: Vec<(&str, u8, u8)> = Vec::new();
+            got.push(("good", run(&good()), VALID));
+            let mut c = good();
+            c.cut.paths[0].f_blocks = alloc::vec![0, 2];
+            got.push(("next block not the edge's target", run(&c), CC_FORMAT));
+            let mut c = good();
+            c.cut.paths[0].f_arms = alloc::vec![0];
+            got.push(("a src arm missing", run(&c), CC_FORMAT));
+            let mut c = good();
+            c.cut.paths[0].f_blocks = alloc::vec![0];
+            c.cut.paths[0].f_arms = alloc::vec![0];
+            got.push(("walk stops at the edge", run(&c), CC_END));
+            let bad: Vec<_> = got.iter().filter(|g| g.1 != g.2).collect();
+            assert!(bad.is_empty(), "(case, got, want): {:?}", bad);
+        }
+
+        /// `derive_decision`'s Γ: the literal's epoch's literals, and as `unborn` the results of
+        /// the barriers that ran in that epoch or later (a word of the literal's epoch cannot
+        /// name them). `y` is the result of the barrier at tgt step 0 (epoch 0); the literal
+        /// `y == 107` (step 1) decides `y =:= 107` only when it was taken after the barrier's
+        /// epoch. Only that barrier's own results are unborn; a derivation range need not
+        /// reach the end of `derive_steps`.
+        #[test]
+        fn derive_decision_refuses_unborn_barrier_results() {
+            use crate::certcheck_derive::{Step, AX_LIT, AX_WEQ};
+            let mut ar = Arena::new();
+            let y = ar.val(5);
+            let other = ar.val(6);
+            let k = ar.imm(1727);
+            let lit = ar.intern(Node::SetCC(cond_code(Cond::Eq), y, k));
+            let key = ar.intern(Node::Int(107));
+            let cond = ar.intern(Node::Op(OP_CMP, y, key));
+            let s = |row: u16, a: u32, k: u64| Step { row, a, b: 0, c: 0, d: 0, k };
+            let mut x = px(Vec::new());
+            x.derive_steps = alloc::vec![s(AX_LIT, 0, 0), s(AX_WEQ, cond, 1), s(AX_LIT, 0, 0)];
+            let ps = |lit_ep: u32, bar_ep: u32, res: Vec<(u32, Vec<u32>)>| P {
+                env: Vec::new(),
+                readable: Vec::new(),
+                lits: Lits::new(),
+                lit_at: alloc::vec![(1, lit, true, lit_ep)],
+                bars: alloc::vec![Bar { step: 0, op: 0, imm: Vec::new(), args: Vec::new(), results: Vec::new(), epoch: bar_ep }],
+                next_bar: 0,
+                next_pair: 0,
+                next_dec: 0,
+                step: 0,
+                epoch: 0,
+                bifs: Vec::new(),
+                mem: Vec::new(),
+                heap: NONE,
+                heap0: NONE,
+                bar_res: res,
+            };
+            let mut run = |p: &P| {
+                let mut w = 0u64;
+                derive_decision(&mut ar, p, &x, 1, 0, 2, cond, true, &mut w)
+            };
+            let mine = || alloc::vec![(7, alloc::vec![other]), (0, alloc::vec![other, y])];
+            // Taken after the barrier's epoch: `y` is born.
+            assert!(run(&ps(1, 0, mine())));
+            // Taken in the barrier's epoch, or before a later barrier: `y` is unborn.
+            assert!(!run(&ps(0, 0, mine())));
+            assert!(!run(&ps(0, 1, mine())));
+            // `y` the result of a tgt step that is no barrier of the path: not unborn.
+            assert!(run(&ps(0, 0, alloc::vec![(7, alloc::vec![y]), (0, alloc::vec![other])])));
         }
 
         /// A decision on a tuple field read before a GC: the field word is the literal's epoch's
@@ -6567,6 +6767,38 @@ mod path_check {
             let mut ar2 = Arena::new();
             let seg2 = bif_gc_seg(&mut ar2);
             assert_eq!(check_mach(&mut ar2, &f, &any_facts(&f), &[seg2], &c, &bif_abi()), CC_SYNC);
+        }
+
+        /// A pair names the src row by its step on the walk, counting every row and every
+        /// terminator: `b0: a = 'x'; jump b1`, `b1: y = abs(x); return y` puts the call at src
+        /// step 2.
+        #[test]
+        fn pairs_count_src_rows_and_terminators() {
+            let b0 = SsaBlock {
+                id: BlockId(0),
+                params: alloc::vec![ValId(0)],
+                instrs: alloc::vec![SsaInstr::ConstAtom { dst: ValId(2), atom_id: 3 }],
+                term: SsaTerm::Jump { target: BlockId(1), args: Vec::new() },
+            };
+            let b1 = SsaBlock {
+                id: BlockId(1),
+                params: Vec::new(),
+                instrs: alloc::vec![SsaInstr::CallBif { dst: ValId(1), mod_atom: 0, fun_atom: 1, args: alloc::vec![ValId(0)], exc: None }],
+                term: SsaTerm::Return(alloc::vec![ValId(1)]),
+            };
+            let f = func(alloc::vec![b0, b1], alloc::vec![ValType::Term; 3]);
+            let run = |src_step: u32| {
+                let mut c = bif_cert();
+                c.cut.paths[0].f_blocks = alloc::vec![0, 1];
+                c.cut.paths[0].f_arms = alloc::vec![0, 0];
+                c.paths[0].pairs = alloc::vec![(0, src_step)];
+                let mut ar = Arena::new();
+                let seg = bif_seg(&mut ar, 0, 1, 0);
+                check_mach(&mut ar, &f, &[seg], &c, &bif_abi())
+            };
+            assert_eq!(run(2), VALID);
+            assert_eq!(run(1), CC_SYNC);
+            assert_eq!(run(0), CC_SYNC);
         }
 
         #[test]
