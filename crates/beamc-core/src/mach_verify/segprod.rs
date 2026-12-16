@@ -1482,18 +1482,22 @@ fn call_ind(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: 
 /// (`mach_verify::linear::table::RT_ENTRIES`): a `Resolver` row is a clobbering step that
 /// records its barrier, leading operands (the machine arguments) and x-register count for the
 /// `CallInd` that follows; a `Fresh` row (`MakeFun`) is the barrier itself, its immediate the
-/// callee read off the `LeaSym` of the x-entry, its operands the x registers. No row, or an
+/// callee read off the `LeaSym` of the x-entry, its operands the x registers; a `Value` row (the
+/// Spec rows `BifAdd / BifSub / BifMul`) is the barrier on its machine operands, its result in
+/// `cret` (a trap row suspends only inside its thunk, `trap_key`). No row, or an
 /// `Own` row (an entry with its own rule above): `ERR_CALLRT`.
 fn rt_row_call(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64, sym: RtSym) -> Result<Op, u16> {
-    use crate::mach_verify::linear::table::{rt_row, RtResult};
+    use crate::mach_verify::linear::table::{rt_row, trap_key, RtResult};
     let row = match rt_row(crate::abi_names::native_thunk::NativeThunk::from_rt(sym)) {
         Some(r) => r,
         None => return Err(ERR_CALLRT),
     };
     let na = row.args as usize;
     // A row that may switch the process out (`suspends`, K2's `call_suspends` thunk half) is
-    // not a barrier: the producer refuses it.
-    if row.barrier == 0 || row.suspends || na == 0 || na >= p.ri.args.len() {
+    // not a barrier: the producer refuses it. A trap row (`trap_key`) suspends only inside its
+    // thunk's retry, so it is still one call.
+    let switches = row.suspends && !trap_key(row.key);
+    if row.barrier == 0 || switches || na == 0 || na >= p.ri.args.len() {
         return Err(ERR_CALLRT);
     }
     match row.result {
@@ -1539,6 +1543,20 @@ fn rt_row_call(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, 
             let ws = call_clobbers(p, ar, &[cret]);
             let roots = call_roots(p, mf, ar, pos, s);
             Ok(Op::Step(StepKind::Barrier { op: row.barrier, imm: one(callee as u64), args, roots }, ws))
+        }
+        RtResult::Value => {
+            // Arguments `ctx, ops..`: the operand terms; the barrier's result is `cret`, a fresh
+            // result node (the Spec value equation is `SpecRes`, not the producer's).
+            let mut args = Vec::new();
+            let mut i = 1;
+            while i <= na {
+                args.push(reg(p, ar, p.ri.args[i], s));
+                i += 1;
+            }
+            let cret = p.ri.cret as u32;
+            let ws = call_clobbers(p, ar, &[cret]);
+            let roots = call_roots(p, mf, ar, pos, s);
+            Ok(Op::Step(StepKind::Barrier { op: row.barrier, imm: Vec::new(), args, roots }, ws))
         }
         RtResult::Own => Err(ERR_CALLRT),
     }
@@ -2163,6 +2181,41 @@ mod tests {
             let mut body = apply_fun_call();
             body[k] = op;
             assert!(matches!(run(&dyn_fn(body)), Err(ERR_CALLIND_UNRESOLVED)), "op {k} changed in place");
+        }
+    }
+
+
+    /// `x + y` (`- *`) on the slow path: `mov a1, x; mov a2, y; call beamrt_bif_<op>; cmp rax, NV;
+    /// je L1`.
+    fn spec_call(sym: RtSym) -> Vec<MachOp> {
+        let ri = reg_info(Target::LinuxX86_64);
+        let nv = TERM_THE_NON_VALUE;
+        alloc::vec![
+            MachOp::MovRR { dst: ri.args[1], src: 7 },
+            MachOp::MovRR { dst: ri.args[2], src: 6 },
+            MachOp::CallRt { sym, safepoint: 0 },
+            MachOp::CmpRI { a: ri.cret, imm: nv as i32 },
+            MachOp::Jcc { cond: Cond::Eq, label: 1 },
+        ]
+    }
+
+    #[test]
+    fn spec_rows_are_value_barriers() {
+        use crate::mach_verify::linear::table::{BAR_BIF_ADD, BAR_BIF_MUL, BAR_BIF_SUB};
+        // A Spec row (`RtResult::Value`) is the barrier on its two machine operands, no
+        // immediate; `BifMul` suspends only through its trap (`trap_key`), so it is one call too.
+        for (sym, bar) in [(RtSym::BifAdd, BAR_BIF_ADD), (RtSym::BifSub, BAR_BIF_SUB), (RtSym::BifMul, BAR_BIF_MUL)] {
+            let out = run(&dyn_fn(spec_call(sym))).unwrap();
+            assert_eq!(barrier_ops(&out.segs[0]), alloc::vec![bar], "{sym:?}");
+            let mut seen = 0;
+            for st in &out.segs[0].steps {
+                if let StepKind::Barrier { imm, args, .. } = &st.kind {
+                    assert!(imm.is_empty(), "{sym:?}");
+                    assert_eq!(args.len(), 2, "{sym:?}");
+                    seen += 1;
+                }
+            }
+            assert_eq!(seen, 1);
         }
     }
 
