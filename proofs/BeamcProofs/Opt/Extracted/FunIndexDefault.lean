@@ -14,8 +14,10 @@ open Lean Elab Command
 /-- The functions whose `funIndex` argument has the transitional default. -/
 def censusTarget (n : Name) : Bool :=
   n == `BeamcProofs.Opt.Extracted.CoreToFullSsa.Link.mk ||
-  [`programLink, `program, `programExt, `programWith, `closureEntries, `moduleCode,
-    `extendedProgram].any fun s => n.getString! == s.getString!
+  (match n with
+    | .str _ s => ["programLink", "program", "programExt", "programWith", "closureEntries",
+        "moduleCode", "extendedProgram"].contains s
+    | _ => false)
 
 /-- The candidate applications of one info tree: a target function applied to arguments. -/
 def censusCandidates (t : InfoTree) (acc : Array (ContextInfo × TermInfo)) :
@@ -35,7 +37,7 @@ def censusLinter : Linter where
     let cands := trees.toArray.foldl (fun acc t => censusCandidates t acc) #[]
     for (ctx, ti) in cands do
       let e ← if ti.expr.hasExprMVar then
-          liftM (m := IO) (ctx.runMetaM ti.lctx (Meta.instantiateMVars ti.expr))
+          ctx.runMetaM ti.lctx (Meta.instantiateMVars ti.expr)
         else pure ti.expr
       if e.getAppArgs.any (·.isAppOf ``funIndexDefault) && ti.stx.getPos?.isSome then
         logInfoAt ti.stx m!"FUNINDEX-DEFAULT {e.getAppFn.constName!}"
