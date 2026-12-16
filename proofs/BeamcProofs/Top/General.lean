@@ -35,6 +35,7 @@ import BeamcProofs.Top.DecodeProj
 import BeamcProofs.Top.LiftHopF0Wired
 import BeamcProofs.Top.CertifiedX86Only
 import BeamcProofs.Top.FunIndexTop
+import BeamcProofs.Top.TailSitesF0
 
 namespace BeamcProofs.Top.General
 
@@ -575,10 +576,9 @@ private theorem decoded_member {rs : List (Slice Std.U8)} {ms : List beamc_core.
     · exact ih m later
 
 /-- The run's own `RealLift` (`LIFT-REAL-NONEMPTY`, narrow build): its fields are the run's
-(`CompileSpec.decoded` / `lifted`, the fragment premise, the projection); `tailSites` is empty:
-`TailSitesExact` constrains only `call_fun` / `call_fun2` sites (C3 ruling 12-13) and the narrow
-build accepts none (`CompileSpec.f0Instr`, opcodes 75 / 178 are not admitted, `LiftAdmit.admittedSpecs`). Widening the
-narrow build past `call_fun` replaces `fun _ => false` with the lifter's decision. -/
+(`CompileSpec.decoded` / `lifted`, the fragment premise, the projection);
+`tailSites` is the lifter's closure tail-call decision on the admitted program
+(`LiftHopGeneric.tailSitesOf`: a `call_fun` / `call_fun2` followed by `return`, `tailSites_exact`). -/
 noncomputable def realLiftOfRun {prod : Production} {raw : List (Slice Std.U8)} {target : Target}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img : Image}
     (run : CertifiedRun prod raw target witness st img) (link : Frontend.Linkage)
@@ -597,11 +597,24 @@ noncomputable def realLiftOfRun {prod : Production} {raw : List (Slice Std.U8)} 
       have mem' : m ∈ st.modules := by rw [← spec.program]; exact mem
       exact decoded_member spec.decoded m mem'
     lifts := spec.lifted, prepares := prep, inFragment := inFragment
-    projects := projected, linkNames := linkNames, tailSites := fun _ => false
-    -- TODO(FunT switch, Front B): with `call_fun` / `call_fun2` admitted the closure tail fold is
-    -- real; `tailSites` must be the lifter's tail decision (WIP stub).
+    projects := projected, linkNames := linkNames, tailSites := LiftHopGeneric.tailSitesOf st.beam link
     tailExact := by
-      sorry }
+      intro inst named
+      have planProg : plan.prog = st.beam := LiftProgram.prepared_program (deferOnLoad := false) prep
+      have few := LiftHopGeneric.modules_fit projected
+      rw [planProg] at few
+      refine LiftHopGeneric.tailSites_exact named (Narrow.CompileSpec.f0Instr spec) few ?_
+      intro i j m m' ctx ctx' atI atJ ctxI ctxJ same
+      have named' : ∀ {k : Nat} {mk : beamc_core.beam.BeamModule} {c : Frontend.Context},
+          Frontend.moduleContext link mk (moduleLiterals link st.beam.modules.val k) = some c →
+          Frontend.atomId link mk 0 = some c.modAtom := by
+        intro k mk c h
+        unfold Frontend.moduleContext at h
+        simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
+        obtain ⟨a, ha, rfl⟩ := h
+        exact ha
+      rw [← planProg] at atI atJ
+      exact LiftHopGeneric.projected_atoms_distinct projected atI atJ (named' ctxI) (same ▸ named' ctxJ) }
 
 /-- `realLiftOfRun`'s beam program is the run's. -/
 theorem realLiftOfRun_beam {prod : Production} {raw : List (Slice Std.U8)} {target : Target}

@@ -1,6 +1,7 @@
 import BeamcProofs.Top.LiftHopF0AtStop
 import BeamcProofs.Top.ExcEdgeLanding
 import BeamcProofs.Top.LiftHopF0Fetch
+import BeamcProofs.Top.LiftHopF0Decodes
 
 /-!
 # The lifter's closure tail-call decision on admitted programs (`TailSitesExact`)
@@ -177,6 +178,50 @@ theorem tail_after_admitted {core : BeamcCore.Opt.ssa.SsaProgram} [ProgOf core] 
     refine ⟨fun h => by simp at h, fun ⟨next, nextAt, isRet⟩ => ?_⟩
     rw [← stopEqJ] at nextAt
     exact absurd isRet (notAtEnd next nextAt)
+
+/-- The atom a projected module row records is its name's (`preparedModule`). -/
+private theorem prepared_atom {link : Frontend.Linkage} {plan : BeamcCore.Lift.ssa.program.LiftPlan}
+    {literals : Nat → List (Option FullVal)} {i : Nat} {m : beamc_core.beam.BeamModule}
+    {entry : Nat × (LiftGuard.SourceProgram × LiftSourceNames.Names)}
+    (atI : plan.prog.modules.val[i]? = some m)
+    (row : LiftSourceNames.preparedModule link plan literals i = some entry) :
+    Frontend.atomId link m 0 = some entry.1 := by
+  unfold LiftSourceNames.preparedModule at row
+  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, atI, Option.some.injEq] at row
+  obtain ⟨_, rfl, mc, _, atom, hatom, row⟩ := row
+  split at row
+  · cases row
+  · obtain ⟨_, _, row⟩ := Option.bind_eq_some_iff.mp row
+    split at row
+    · obtain rfl := (Option.some.inj row)
+      exact hatom
+    · cases row
+
+/-- **Distinct modules of a projected program have distinct name atoms** (`projectModules` keeps
+its rows only when their atoms are distinct). -/
+theorem projected_atoms_distinct {link : Frontend.Linkage} {plan : BeamcCore.Lift.ssa.program.LiftPlan}
+    {literals : Nat → List (Option FullVal)} {raw : LiftGuard.SourceProgram} {names : LiftSourceNames.ModuleNames}
+    (projected : LiftSourceNames.projectModules link plan literals = some (raw, names))
+    {i j a : Nat} {m m' : beamc_core.beam.BeamModule}
+    (atI : plan.prog.modules.val[i]? = some m) (atJ : plan.prog.modules.val[j]? = some m')
+    (namedI : Frontend.atomId link m 0 = some a) (namedJ : Frontend.atomId link m' 0 = some a) : i = j := by
+  unfold LiftSourceNames.projectModules at projected
+  obtain ⟨rows, assembled, rest⟩ := Option.bind_eq_some_iff.mp projected
+  split at rest
+  · rename_i nodup
+    have rel := List.mapM_eq_some_iff_forall₂.mp assembled
+    obtain ⟨ei, eiAt, eiRun⟩ := forall₂_getElem? rel (List.getElem?_range (List.getElem?_eq_some_iff.mp atI).1)
+    obtain ⟨ej, ejAt, ejRun⟩ := forall₂_getElem? rel (List.getElem?_range (List.getElem?_eq_some_iff.mp atJ).1)
+    have ai := (prepared_atom atI eiRun).symm.trans namedI
+    have aj := (prepared_atom atJ ejRun).symm.trans namedJ
+    have fi : (rows.map Prod.fst)[i]? = some a := by
+      rw [List.getElem?_map, eiAt]; simp [Option.some.inj ai]
+    have fj : (rows.map Prod.fst)[j]? = some a := by
+      rw [List.getElem?_map, ejAt]; simp [Option.some.inj aj]
+    obtain ⟨hi, ei'⟩ := List.getElem?_eq_some_iff.mp fi
+    obtain ⟨hj, ej'⟩ := List.getElem?_eq_some_iff.mp fj
+    exact (List.Nodup.getElem_inj_iff nodup).mp (ei'.trans ej'.symm)
+  · cases rest
 
 /-- **`TailSitesExact` for `tailSitesOf`** on a program of admitted modules whose module atoms are
 distinct, at the source `ProgOf.prog core` names. -/
