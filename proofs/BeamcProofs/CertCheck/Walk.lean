@@ -32,6 +32,7 @@ open BeamcProofs.Sim (cmpCond)
 variable {Zn : BeamcProofs.CertCheck.Region.Zones}
 variable {hv : BeamcProofs.Sim.HeapView}
 variable {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
+variable {pin : Nat → Option (BitVec 64)}
 
 open Classical in
 /-- The word a new `Fresh` node gets at a substitution: its register's word. -/
@@ -213,6 +214,18 @@ theorem belowM_mono {a b : Arena × MState} (s : Step a b) (h : BelowM a) : Belo
   obtain ⟨h1, h2⟩ := h e he
   exact ⟨lt_of_lt_of_le h1 s.1.1.length_le, lt_of_lt_of_le h2 s.1.1.length_le⟩
 
+/-- **Pinned words** (`TERMCMP-OPERAND-WORDS`, P1 12-17): the valuation gives each pinned node
+(below the arena length `n`) its pinned word. A step that only extends the valuation keeps every
+pin (`Pinned.mono`); a collection keeps only pins every coherent valuation after it forces. The
+composer pins a node where `HoldsM` forces its word (a register's node, `Pinned.forced`), e.g. a
+`CallRt BifCmp`'s argument nodes at the call, and reads the word back at a later decision. -/
+def Pinned (pin : Nat → Option (BitVec 64)) (n : Nat) (ρ : Nat → BitVec 64) : Prop :=
+  ∀ x w, pin x = some w → x < n ∧ ρ x = w
+
+theorem Pinned.mono {pin : Nat → Option (BitVec 64)} {n n' : Nat} {ρ ρ' : Nat → BitVec 64}
+    (h : Pinned pin n ρ) (le : n ≤ n') (old : ∀ x, x < n → ρ' x = ρ x) : Pinned pin n' ρ' :=
+  fun x w hx => let ⟨hl, hw⟩ := h x w hx; ⟨lt_of_lt_of_le hl le, (old x hl).trans hw⟩
+
 /-- The walk's state at a point: a coherent valuation and the bookkeeping the steps need.
 **CMPMEM-COH** (P1 12-17, the prophecy form): the term-comparison invariant `CmpInv` (L1's
 `TermCmpVal` and `TERMCMP-OPQ-FREE`), and the environment's comparison memories are the path's
@@ -223,13 +236,14 @@ in the memory the runtime compares in).
 (`MachEv.heapView`) at this point; `Relocated` keeps representations only from the machine's
 view, so a collection needs it (`gcSite_collect`). -/
 def CohAt (Zn : BeamcProofs.CertCheck.Region.Zones) (R : Reads) (hv : BeamcProofs.Sim.HeapView)
-    (cm : Nat → Nat → Option BeamcProofs.Sim.Memory)
+    (cm : Nat → Nat → Option BeamcProofs.Sim.Memory) (pin : Nat → Option (BitVec 64))
     (lits : certcheck_word.Lits) (a : Arena × MState) : Prop :=
   Below a ∧ BelowM a ∧ BeamcProofs.CertCheck.Region.RegionBelow a.2 a.1.nodes.val.length ∧
     (∀ p ∈ lits.v.val, p.1.val < a.1.nodes.val.length) ∧
     ∃ E ρ φ, Coh Zn R a.1 a.2 E ρ φ ∧ OpqFree E ∧ BeamcProofs.CertCheck.LiveWalk.Cov E.live a.1 a.2 ∧
       LitsTrue ρ lits ∧ BeamcProofs.CertCheck.LiveWalk.LitsRL E.live a.1 lits ∧ E.view.Le hv ∧
-      BeamcProofs.CertCheck.TermCmpCoh.CmpInv (wArena a.1) E ρ ∧ E.cmpMem = cm
+      BeamcProofs.CertCheck.TermCmpCoh.CmpInv (wArena a.1) E ρ ∧ E.cmpMem = cm ∧
+      Pinned pin a.1.nodes.val.length ρ
 
 variable {lits : certcheck_word.Lits}
 
@@ -245,10 +259,10 @@ theorem heapViewLe_trans {h1 h2 h3 : BeamcProofs.Sim.HeapView} (a : h1.Le h2) (b
 it, STORE-REGION; the heap register only rises), so `CohAt` moves to the new view. -/
 theorem CohAt.viewMono {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads}
     {hv hv' : BeamcProofs.Sim.HeapView} {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
-    {lits : certcheck_word.Lits} {a : Arena × MState}
-    (le : hv.Le hv') (c : CohAt Zn R hv cm lits a) : CohAt Zn R hv' cm lits a := by
-  obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm⟩ := c
-  exact ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, heapViewLe_trans vw le, ci, ecm⟩
+    {pin : Nat → Option (BitVec 64)} {lits : certcheck_word.Lits} {a : Arena × MState}
+    (le : hv.Le hv') (c : CohAt Zn R hv cm pin lits a) : CohAt Zn R hv' cm pin lits a := by
+  obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, pn⟩ := c
+  exact ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, heapViewLe_trans vw le, ci, ecm, pn⟩
 
 
 theorem regionBelow_mono {a b : Arena × MState} (s : Step a b)
@@ -260,9 +274,29 @@ theorem regionBelow_mono {a b : Arena × MState} (s : Step a b)
   · rw [e7] at hr; rw [e6]; exact lt_of_lt_of_le (h.1 hr) hl
   · rw [e3] at ht; exact lt_of_lt_of_le (h.2 t ht) hl
 
+/-- A node's word that every coherent valuation at a state has (`HoldsM` forces it, e.g. a
+register's node: `HoldsM.regs`). -/
+def Forced (Zn : BeamcProofs.CertCheck.Region.Zones) (R : Reads) (a : Arena × MState) (x : Nat)
+    (w : BitVec 64) : Prop :=
+  x < a.1.nodes.val.length ∧ ∀ E ρ φ, Coh Zn R a.1 a.2 E ρ φ → ρ x = w
+
+/-- **Re-pinning** (`TERMCMP-OPERAND-WORDS`): a new pin set whose pins are old pins or forced
+words keeps `CohAt`. -/
+theorem CohAt.repin {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads}
+    {hv : BeamcProofs.Sim.HeapView} {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
+    {pin pin' : Nat → Option (BitVec 64)} {lits : certcheck_word.Lits} {a : Arena × MState}
+    (c : CohAt Zn R hv cm pin lits a)
+    (h : ∀ x w, pin' x = some w → pin x = some w ∨ Forced Zn R a x w) :
+    CohAt Zn R hv cm pin' lits a := by
+  obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, pn⟩ := c
+  refine ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, fun x w hx => ?_⟩
+  rcases h x w hx with ho | ⟨hl, hf⟩
+  · exact pn x w ho
+  · exact ⟨hl, hf E ρ φ hc⟩
+
 /-- **A substitution keeps `CohAt`** (given the facts of the arena it ends in). -/
 theorem cohAt_substR (R : Reads) {ar ar' : Arena} {st st' : MState} {n r : U32}
-    (h : certcheck_mach.subst ar st n = ok (r, ar', st')) (c : CohAt Zn R hv cm lits (ar, st))
+    (h : certcheck_mach.subst ar st n = ok (r, ar', st')) (c : CohAt Zn R hv cm pin lits (ar, st))
     (fa : Facts ar') :
     Below (ar', st') ∧ BelowM (ar', st') ∧
       BeamcProofs.CertCheck.Region.RegionBelow st' ar'.nodes.val.length ∧
@@ -270,10 +304,11 @@ theorem cohAt_substR (R : Reads) {ar ar' : Arena} {st st' : MState} {n r : U32}
       ∃ E ρ φ, Coh Zn R ar' st' E ρ φ ∧ OpqFree E ∧ BeamcProofs.CertCheck.LiveWalk.Cov E.live ar' st' ∧
         LitsTrue ρ lits ∧ BeamcProofs.CertCheck.LiveWalk.LitsRL E.live ar' lits ∧ E.view.Le hv ∧
         BeamcProofs.CertCheck.TermCmpCoh.CmpInv (wArena ar') E ρ ∧ E.cmpMem = cm ∧
+        Pinned pin ar'.nodes.val.length ρ ∧
         (r ≠ ssa_sym.sym.NONE → ∀ T : Arena, BeamcProofs.CertCheck.AddSound.Grows ar' T →
           T.overflow = false → T.nodes.val.length ≤ 4294967295 → Arena.WF (wArena T) →
           MachTree (wArena T) n.val → BeamcProofs.CertCheck.LiveStep.ReachL E.live (wArena T) r.val) := by
-  obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm⟩ := c
+  obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, pn⟩ := c
   obtain ⟨wf, fu, no, sm⟩ := fa
   have ss := (substS R h).1
   obtain ⟨ba', -⟩ := ss.2 ba no
@@ -283,26 +318,26 @@ theorem cohAt_substR (R : Reads) {ar ar' : Arena} {st st' : MState} {n r : U32}
   exact ⟨ba', belowM_mono ss.1 bm, regionBelow_mono ss.1 rb,
     fun p hp => lt_of_lt_of_le (lb p hp) ss.1.1.1.length_le, E', ρ', φ', hc', opq', cv'.monoL hl,
     lt.extend lb ρold, fun p hp => ((ll p hp).mono ss.1.1).monoL hl, hvw ▸ vw, hci ci,
-    hcm.trans ecm, fun hr T g no sm wf mt y hy hv => hl y (rr hr T g no sm wf mt y hy hv)⟩
+    hcm.trans ecm, pn.mono ss.1.1.1.length_le ρold, fun hr T g no sm wf mt y hy hv => hl y (rr hr T g no sm wf mt y hy hv)⟩
 
 /-- **A substitution keeps `CohAt`** (given the facts of the arena it ends in). -/
 theorem cohAt_subst (R : Reads) {ar ar' : Arena} {st st' : MState} {n r : U32}
-    (h : certcheck_mach.subst ar st n = ok (r, ar', st')) (c : CohAt Zn R hv cm lits (ar, st))
-    (fa : Facts ar') : CohAt Zn R hv cm lits (ar', st') := by
-  obtain ⟨a, b, c', lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, -⟩ := cohAt_substR R h c fa
-  exact ⟨a, b, c', lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm⟩
+    (h : certcheck_mach.subst ar st n = ok (r, ar', st')) (c : CohAt Zn R hv cm pin lits (ar, st))
+    (fa : Facts ar') : CohAt Zn R hv cm pin lits (ar', st') := by
+  obtain ⟨a, b, c', lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, pn, -⟩ := cohAt_substR R h c fa
+  exact ⟨a, b, c', lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, pn⟩
 
 /-- **`resolve_all` keeps `CohAt`**: each argument is a substitution. -/
 theorem cohAt_resolveAll (R : Reads) {ar : Arena} {st : MState} {xs : Slice U32}
     {out : alloc.vec.Vec U32} {ar' : Arena} {st' : MState}
-    (h : certcheck_mach.resolve_all ar st xs = ok (out, ar', st')) (c : CohAt Zn R hv cm lits (ar, st))
-    (fa : Facts ar') : Step (ar, st) (ar', st') ∧ CohAt Zn R hv cm lits (ar', st') := by
+    (h : certcheck_mach.resolve_all ar st xs = ok (out, ar', st')) (c : CohAt Zn R hv cm pin lits (ar, st))
+    (fa : Facts ar') : Step (ar, st) (ar', st') ∧ CohAt Zn R hv cm pin lits (ar', st') := by
   unfold certcheck_mach.resolve_all certcheck_mach.resolve_all_loop at h
   have post := BeamcProofs.Opt.Escape.loop_success
     (fun (x : Arena × MState × alloc.vec.Vec U32 × Usize) =>
       certcheck_mach.resolve_all_loop.body xs x.1 x.2.1 x.2.2.1 x.2.2.2)
-    (fun x => Step (ar, st) (x.1, x.2.1) ∧ (Facts x.1 → CohAt Zn R hv cm lits (x.1, x.2.1)))
-    (fun y => Step (ar, st) (y.2.1, y.2.2) ∧ (Facts y.2.1 → CohAt Zn R hv cm lits (y.2.1, y.2.2)))
+    (fun x => Step (ar, st) (x.1, x.2.1) ∧ (Facts x.1 → CohAt Zn R hv cm pin lits (x.1, x.2.1)))
+    (fun y => Step (ar, st) (y.2.1, y.2.2) ∧ (Facts y.2.1 → CohAt Zn R hv cm pin lits (y.2.1, y.2.2)))
     (by
       rintro ⟨ar1, st1, out1, i⟩ ⟨ar2, st2, out2, i2⟩ ⟨s1, c1⟩ step
       unfold certcheck_mach.resolve_all_loop.body at step
@@ -356,7 +391,7 @@ theorem applyWrites_grows (R : Reads) {ar ar' : Arena} {st st' : MState} {ws : S
 /-- **An accepted `apply_writes` (a machine step) keeps `CohAt`**, the step's `StepEffect` given
 for every coherent environment (P1 12-14 23:40). -/
 theorem cohAt_write (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice SegWrite}
-    (h : certcheck_mach.apply_writes ar st ws = ok (true, ar', st')) (c : CohAt Zn R hv cm lits (ar, st))
+    (h : certcheck_mach.apply_writes ar st ws = ok (true, ar', st')) (c : CohAt Zn R hv cm pin lits (ar, st))
     (fa : Facts ar') (sia : InArena (ar', st'))
     (eff : ∀ {Zn} E ρ φ, Coh Zn R ar st E ρ φ → StepEffect (wArena ar) E R R' ws.val)
     (mtv : ∀ k (hk : k < ws.val.length), ws.val[k].val ≠ ssa_sym.sym.NONE →
@@ -368,8 +403,8 @@ theorem cohAt_write (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slic
     (nfr : ∀ k (hk : k < ws.val.length), ws.val[k].loc = .Flags → ws.val[k].val ≠ ssa_sym.sym.NONE →
       ∀ kk, (wArena ar)[ws.val[k].val.val]? ≠ some (.Fresh kk))
     :
-    CohAt Zn R' hv cm lits (ar', st') := by
-  obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm⟩ := c
+    CohAt Zn R' hv cm pin lits (ar', st') := by
+  obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, pn⟩ := c
   obtain ⟨wf, fu, no, sm⟩ := fa
   obtain ⟨E', ρ', φ', hc', opq', -, hvw, ρold, hl, fv, flv, rfl, rfl⟩ :=
     segStep R R' hc ba bm rb h (eff E ρ φ hc) mtv nfv mta nfr wf fu opq no sm
@@ -379,7 +414,7 @@ theorem cohAt_write (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slic
       (fun k hk an wd hl => (mta k hk an wd hl).1)).monoL hl,
     lt.extend lb ρold, fun p hp => ((ll p hp).mono g).monoL hl, hvw ▸ vw,
     BeamcProofs.CertCheck.TermCmpCoh.cmpInv_extend wf (wArena_prefix g.1) (by simp [wArena]) ci,
-    ecm⟩
+    ecm, pn.mono g.1.length_le ρold⟩
 
 set_option maxHeartbeats 2000000 in
 /-- **`branch_facts` only adds facts**: the arena is unchanged, the state gains tag / size facts. -/
@@ -454,16 +489,16 @@ theorem cohAt_branch (R : Reads) {ar ar1 ar2 : Arena} {st st1 st2 : MState} {con
     {taken : Bool}
     (hs : certcheck_mach.subst ar st cond = ok (c, ar1, st1))
     (hb : certcheck_mach.branch_facts ar1 st1 c taken = ok (ar2, st2))
-    (c0 : CohAt Zn R hv cm lits (ar, st)) (fa : Facts ar1)
+    (c0 : CohAt Zn R hv cm pin lits (ar, st)) (fa : Facts ar1)
     (facts : ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ →
       BeamcProofs.CertCheck.Region.RegionFacts Zn E ρ st2)
     (mt : MachTree (wArena ar) cond.val) :
-    CohAt Zn R hv cm lits (ar2, st2) := by
-  obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, rc⟩ := cohAt_substR R hs c0 fa
+    CohAt Zn R hv cm pin lits (ar2, st2) := by
+  obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, pn, rc⟩ := cohAt_substR R hs c0 fa
   have cv2 := BeamcProofs.CertCheck.LiveWalk.cov_branchFacts hb cv
     (BeamcProofs.CertCheck.LiveWalk.rl_of_subst rc mt (substS R hs).1.1.1.1)
   obtain ⟨rfl, t, z, rfl⟩ := branchFacts_shape hb
-  refine ⟨ba, bm, ⟨rb.1, rb.2⟩, lb, E, ρ, φ, ?_, opq, cv2, lt, ll, vw, ci, ecm⟩
+  refine ⟨ba, bm, ⟨rb.1, rb.2⟩, lb, E, ρ, φ, ?_, opq, cv2, lt, ll, vw, ci, ecm, pn⟩
   exact ⟨hc.pv, hc.fv, ⟨hc.hm.regs, hc.hm.flags, hc.hm.mem⟩, hc.noOvf, hc.small, hc.mem8,
     facts E ρ φ hc⟩
 
@@ -471,18 +506,18 @@ theorem cohAt_branch (R : Reads) {ar ar1 ar2 : Arena} {st st1 st2 : MState} {con
 
 /-- A move of the walk that keeps `CohAt` once its end arena has its facts. -/
 def Chain (R : Reads) (lits : certcheck_word.Lits) (a b : Arena × MState) : Prop :=
-  Step a b ∧ (Facts b.1 → ∀ {Zn hv cm}, CohAt Zn R hv cm lits a → CohAt Zn R hv cm lits b)
+  Step a b ∧ (Facts b.1 → ∀ {Zn hv cm pin}, CohAt Zn R hv cm pin lits a → CohAt Zn R hv cm pin lits b)
 
 theorem chain_refl (R : Reads) (a : Arena × MState) : Chain R lits a a :=
-  ⟨step_refl a, fun _ {_ _ _} c => c⟩
+  ⟨step_refl a, fun _ {_ _ _ _} c => c⟩
 
 theorem chain_trans {R : Reads} {a b c : Arena × MState} (h1 : Chain R lits a b) (h2 : Chain R lits b c) :
     Chain R lits a c :=
-  ⟨step_trans _ _ _ h1.1 h2.1, fun fc {_ _ _} ca => h2.2 fc (h1.2 (facts_back h2.1 fc) ca)⟩
+  ⟨step_trans _ _ _ h1.1 h2.1, fun fc {_ _ _ _} ca => h2.2 fc (h1.2 (facts_back h2.1 fc) ca)⟩
 
 theorem chain_subst (R : Reads) {ar ar' : Arena} {st st' : MState} {n r : U32}
     (h : certcheck_mach.subst ar st n = ok (r, ar', st')) : Chain R lits (ar, st) (ar', st') :=
-  ⟨(substS R h).1.1, fun fa {_ _ _} c => cohAt_subst R h c fa⟩
+  ⟨(substS R h).1.1, fun fa {_ _ _ _} c => cohAt_subst R h c fa⟩
 
 theorem chain_resolveAll (R : Reads) {ar : Arena} {st : MState} {xs : Slice U32}
     {out : alloc.vec.Vec U32} {ar' : Arena} {st' : MState}
@@ -630,10 +665,10 @@ theorem SegWF.mono {A A' : WArena} {ws : Slice SegWrite} (pre : A <+: A') (h : S
 
 /-- A write step's `apply_writes`, accepted, from a `CohAt` state. -/
 theorem cohAt_write' (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice SegWrite}
-    (h : certcheck_mach.apply_writes ar st ws = ok (true, ar', st')) (c : CohAt Zn R hv cm lits (ar, st))
+    (h : certcheck_mach.apply_writes ar st ws = ok (true, ar', st')) (c : CohAt Zn R hv cm pin lits (ar, st))
     (fa : Facts ar') (sia : InArena (ar', st'))
     (eff : ∀ {Zn} A S E ρ φ, Coh Zn R A S E ρ φ → StepEffect (wArena A) E R R' ws.val)
-    (swf : SegWF (wArena ar) ws) : CohAt Zn R' hv cm lits (ar', st') := by
+    (swf : SegWF (wArena ar) ws) : CohAt Zn R' hv cm pin lits (ar', st') := by
   obtain ⟨m1, m2, m3, m4⟩ := swf
   exact cohAt_write R R' h c fa sia (fun E ρ φ hc => eff _ _ E ρ φ hc) m1 m2 m3 m4
 
@@ -649,7 +684,7 @@ theorem cohAt_step (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slice 
     (h : certcheck_mach.next_event_loop.body s choices ar st cur ev true =
       ok (ControlFlow.cont (ar', st', cur', ev', run')))
     (hstp : s.steps.val[cur.step.val]? = some stp)
-    (c : CohAt Zn R hv cm lits (ar, st)) (fa : Facts ar') (sia : InArena (ar', st'))
+    (c : CohAt Zn R hv cm pin lits (ar, st)) (fa : Facts ar') (sia : InArena (ar', st'))
     (nobad : run' = false → ∀ k, ev' ≠ certcheck_mach.Ev.Bad k)
     (eff : ∀ {Zn} A S E ρ φ, Coh Zn R A S E ρ φ →
       StepEffect (wArena A) E R R' (alloc.vec.Vec.deref stp.writes).val)
@@ -658,16 +693,21 @@ theorem cohAt_step (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slice 
     (failR : ∀ p, ev' = certcheck_mach.Ev.Fails cur.step p true → R' = R)
     (branch : ∀ A S E ρ φ, Coh Zn R A S E ρ φ → BeamcProofs.CertCheck.Region.RegionFacts Zn E ρ st')
     {Zn' : BeamcProofs.CertCheck.Region.Zones} {hv' : BeamcProofs.Sim.HeapView}
-    (gc : ∀ k ro ke rm, stp.kind = .Gc k ro ke rm → CohAt Zn' R' hv' cm lits (ar', st'))
+    {pin' : Nat → Option (BitVec 64)}
+    (gc : ∀ k ro ke rm, stp.kind = .Gc k ro ke rm → CohAt Zn' R' hv' cm pin' lits (ar', st'))
     (zn : (∀ k ro ke rm, stp.kind ≠ .Gc k ro ke rm) → Zn' = Zn)
     (vle : (∀ k ro ke rm, stp.kind ≠ .Gc k ro ke rm) → hv.Le hv')
+    (pins : (∀ k ro ke rm, stp.kind ≠ .Gc k ro ke rm) → ∀ x w, pin' x = some w →
+      pin x = some w ∨ Forced Zn' R' (ar', st') x w)
     (bmt : ∀ cond th el, stp.kind = .Branch cond th el → MachTree (wArena ar) cond.val) :
-    CohAt Zn' R' hv' cm lits (ar', st') := by
+    CohAt Zn' R' hv' cm pin' lits (ar', st') := by
   by_cases hgc : ∃ k ro ke rm, stp.kind = .Gc k ro ke rm
   · obtain ⟨k, ro, ke, rm, hk⟩ := hgc
     exact gc k ro ke rm hk
-  obtain rfl := zn (fun k ro ke rm e => hgc ⟨k, ro, ke, rm, e⟩)
-  refine CohAt.viewMono (vle (fun k ro ke rm e => hgc ⟨k, ro, ke, rm, e⟩)) ?_
+  have ngc : ∀ k ro ke rm, stp.kind ≠ .Gc k ro ke rm := fun k ro ke rm e => hgc ⟨k, ro, ke, rm, e⟩
+  refine CohAt.repin (pin := pin) ?_ (pins ngc)
+  obtain rfl := zn ngc
+  refine CohAt.viewMono (vle ngc) ?_
   unfold certcheck_mach.next_event_loop.body at h
   simp only [↓reduceIte, lift, bind_ok] at h
   split at h
