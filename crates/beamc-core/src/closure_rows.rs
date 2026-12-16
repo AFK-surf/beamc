@@ -335,6 +335,15 @@ fn index_ok(fun_index: &[u32], g: usize, v: u32) -> bool {
     }
 }
 
+/// Row `g`'s free count `v` is the FunT's (`fun_free[g]`, a FunT entry exists).
+fn free_ok(fun_free: &[u32], g: usize, v: u32) -> bool {
+    if g < fun_free.len() {
+        (fun_free[g] != crate::ssa::program::NO_FUN_INDEX) & (fun_free[g] == v)
+    } else {
+        false
+    }
+}
+
 /// **The linked local fun rows carry the functions' FunT indices** (FUNINDEX-OF-IMAGE, fail
 /// closed): the rows of `out`'s `.rodata` read as the runtime reads them (the export table's
 /// header word at `+ 4`: `REFLECTION` set, the displacement to the reflection tail, `LOCAL_FUNS`
@@ -344,10 +353,13 @@ fn index_ok(fun_index: &[u32], g: usize, v: u32) -> bool {
 /// checked, so that "the row of an x-entry" is one row: the rows' x-entries strictly increase and
 /// the functions' non-zero x-entries increase with the function index (as `check_local_funs`).
 ///
+/// The row's `num_free` (bytes 4..8) is also checked equal to `fun_free[g]`, the FunT's free count
+/// (IMAGE-FUNS: the image's closure signature is the FunT's).
+///
 /// `beamrt_make_fun` interns a closure of `g` under that `new_index` (`program::local_fun`), the
 /// `Prog.funIndexAt g` of `RowSem.makeFun` (`ProgOfImage.funIndexAt`). No rows (no `REFLECTION`
 /// header, or a tail without a local fun table) is no closure identity to check.
-pub(crate) fn check_linked_indices(out: &CompiledProgram, fun_index: &[u32]) -> bool {
+pub(crate) fn check_linked_indices(out: &CompiledProgram, fun_index: &[u32], fun_free: &[u32]) -> bool {
     let rodata = &out.rodata;
     let off = match crate::encode::verify::export_table_offset(out) {
         Some(off) => off,
@@ -406,6 +418,7 @@ pub(crate) fn check_linked_indices(out: &CompiledProgram, fun_index: &[u32]) -> 
         }
         if g < n && out.funcs[g].xentry == x {
             ok &= index_ok(fun_index, g, rd32(tail, at + 20));
+            ok &= free_ok(fun_free, g, rd32(tail, at + 4));
         }
         r += 1;
     }
