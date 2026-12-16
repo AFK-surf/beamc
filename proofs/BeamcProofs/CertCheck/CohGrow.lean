@@ -20,23 +20,24 @@ open BeamcProofs.CertCheck.Walk
 variable {lits : certcheck_word.Lits}
 variable {Zn : BeamcProofs.CertCheck.Region.Zones}
 variable {hv : BeamcProofs.Sim.HeapView}
+variable {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
 
 /-- **A move with fresh bookkeeping keeps `CohAt`.** -/
 theorem cohAt_sstep (R : Reads) {ar ar' : Arena} {st st' : MState}
-    (ss : SStep (ar, st) (ar', st')) (c : CohAt Zn R hv lits (ar, st)) (fa : Facts ar') :
-    CohAt Zn R hv lits (ar', st') := by
-  obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw⟩ := c
+    (ss : SStep (ar, st) (ar', st')) (c : CohAt Zn R hv cm lits (ar, st)) (fa : Facts ar') :
+    CohAt Zn R hv cm lits (ar', st') := by
+  obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm⟩ := c
   obtain ⟨wf, fu, no, sm⟩ := fa
   obtain ⟨ba', -⟩ := ss.2 ba no
-  obtain ⟨E', ρ', φ', hc', opq', -, hvw, ρold, hl⟩ := cohMove R hc ba bm rb ss wf fu opq no sm
+  obtain ⟨E', ρ', φ', hc', opq', -, hvw, ρold, hl, hci, hcm⟩ := cohMove R hc ba bm rb ss wf fu opq no sm
   have cv' := BeamcProofs.CertCheck.LiveWalk.cov_sstep (fun _ => ba) ss cv
   exact ⟨ba', belowM_mono ss.1 bm, regionBelow_mono ss.1 rb,
     fun p hp => lt_of_lt_of_le (lb p hp) ss.1.1.1.length_le, E', ρ', φ', hc', opq', cv'.monoL hl,
-    lt.extend lb ρold, fun p hp => ((ll p hp).mono ss.1.1).monoL hl, hvw ▸ vw⟩
+    lt.extend lb ρold, fun p hp => ((ll p hp).mono ss.1.1).monoL hl, hvw ▸ vw, hci ci, hcm.trans ecm⟩
 
 /-- **Arena growth with the state fixed keeps `CohAt`** (`paired_results` and the like). -/
-theorem cohAt_grow (R : Reads) {ar ar' : Arena} {st : MState} (c : CohAt Zn R hv lits (ar, st))
-    (g : Grow (ar, st) (ar', st)) (fa : Facts ar') : CohAt Zn R hv lits (ar', st) :=
+theorem cohAt_grow (R : Reads) {ar ar' : Arena} {st : MState} (c : CohAt Zn R hv cm lits (ar, st))
+    (g : Grow (ar, st) (ar', st)) (fa : Facts ar') : CohAt Zn R hv cm lits (ar', st) :=
   cohAt_sstep R (sstep_same (BeamcProofs.CertCheck.Rebuild.step_of_grows g) rfl) c fa
 
 /-- **The same with the environment named**: an extension of `E` that keeps the value nodes and

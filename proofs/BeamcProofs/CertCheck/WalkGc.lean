@@ -28,6 +28,7 @@ open BeamcProofs.CertCheck.SubstState (Below)
 open BeamcProofs.CertCheck.SegStep (BelowM)
 variable {Zn : BeamcProofs.CertCheck.Region.Zones}
 variable {hv : BeamcProofs.Sim.HeapView}
+variable {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
 
 /-- The unboxed value nodes `x` reaches are in `L` (GC-STABLE-UNBOXED: a GC-stable node may
 reach them). -/
@@ -111,23 +112,31 @@ theorem cohAt_collect {R R' : Reads} {ar ar' : Arena} {st st' : MState} {E : WEn
         ∃ k, w = .Csr k))
     {lits : certcheck_word.Lits} (lb : ∀ p ∈ lits.v.val, p.1.val < ar.nodes.val.length)
     (hlt : LitsTrue ρ lits) (kept : ∀ p ∈ lits.v.val, StableFv (wArena ar) ep fv ρ p.1.val)
-    (litsLive : LitsRL live' ar' lits) {hv' : BeamcProofs.Sim.HeapView} (vw : E0.view.Le hv') :
-    CohAt Zn' R' hv' lits (ar', st') :=
+    (litsLive : LitsRL live' ar' lits) {hv' : BeamcProofs.Sim.HeapView} (vw : E0.view.Le hv')
+    (opf : BeamcProofs.CertCheck.TermCmpCoh.TermCmpOpqFree E) (ecm : E0.cmpMem = cm) :
+    CohAt Zn' R' hv' cm lits (ar', st') :=
   ⟨sia.1, sia.2.1, sia.2.2, fun p hp => lt_of_lt_of_le (lb p hp) pre.length_le, _, _, _,
     cohCollect hc pre wf fu noOvf small E0 ag opq fv live' hfv hub hval regs flags memEnv mem region factsLen,
     fun k a b hk => opq k a b hk, cov_collect pre live,
-    litsTrue_collect pre wf hc.pv hc.fv ag hfv kept hlt, litsLive, vw⟩
+    litsTrue_collect pre wf hc.pv hc.fv ag hfv kept hlt, litsLive, vw,
+    -- CMPMEM-COH: the collection evaluates the whole arena afresh (`collectVal` is `ρx` from `0`),
+    -- so `TermCmpVal` holds of every node; `collectEnv` keeps `E0`'s comparison fields.
+    (BeamcProofs.CertCheck.TermCmpCoh.cmpInv_whole wf
+      (fun k wa wb hk => by rw [ag.opaqueOp]; exact opf k wa wb hk)).congr rfl rfl rfl, ecm⟩
 
 /-- **`CohAt` at the walk's start**: before any collection every node is live, so the cover and
 the literals' cover hold for free; the literals are true and in the arena; the valuation's view is
-below the machine's (VIEW-PIN: the path start takes `E.view := heapView s₀`, `vw` by reflexivity). -/
+below the machine's (VIEW-PIN: the path start takes `E.view := heapView s₀`, `vw` by reflexivity);
+CMPMEM-COH: the start takes `E.cmpMem := cm` (`CMPMEM-PROPHECY`) and evaluates the whole arena
+under it (`TermCmpCoh.cmpInv_whole`), so the nodes earlier paths left need no history. -/
 theorem cohAt_start {R : Reads} {lits : certcheck_word.Lits} {ar : Arena} {st : MState}
     {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState}
     (sia : InArena (ar, st)) (lb : ∀ p ∈ lits.v.val, p.1.val < ar.nodes.val.length)
     (hc : Coh Zn R ar st E ρ φ) (opq : OpqFree E) (all : ∀ i, E.live i) (hlt : LitsTrue ρ lits)
-    (vw : E.view.Le hv) :
-    CohAt Zn R hv lits (ar, st) :=
+    (vw : E.view.Le hv) (ci : BeamcProofs.CertCheck.TermCmpCoh.CmpInv (wArena ar) E ρ)
+    (ecm : E.cmpMem = cm) :
+    CohAt Zn R hv cm lits (ar, st) :=
   ⟨sia.1, sia.2.1, sia.2.2, lb, E, ρ, φ, hc, opq,
-    fun _ _ _ _ _ _ _ y _ _ => all y, hlt, fun _ _ _ _ _ _ _ y _ _ => all y, vw⟩
+    fun _ _ _ _ _ _ _ y _ _ => all y, hlt, fun _ _ _ _ _ _ _ y _ _ => all y, vw, ci, ecm⟩
 
 end BeamcProofs.CertCheck.WalkGc
