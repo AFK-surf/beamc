@@ -17,11 +17,17 @@ lits(F) ->
         {ok, {_, Cs}} -> lists:append([dec(Id, B) || {Id, B} <- Cs, is_binary(B)]);
         _ -> []
     end.
-dec("LitT", <<_:32, Z/binary>>) -> tbl(zlib:uncompress(Z));
-dec("LitU", B) -> tbl(B).
+dec(_, B) ->
+    Cands = [fun() -> <<_:32, Z/binary>> = B, zlib:uncompress(Z) end, fun() -> B end,
+             fun() -> <<_:32, R/binary>> = B, R end],
+    first(Cands).
+first([]) -> io:format("litapply: undecodable literal chunk~n"), [];
+first([C | Cs]) ->
+    try tbl(C()) catch _:_ -> first(Cs) end.
 tbl(<<_N:32, R/binary>>) -> each(R).
 each(<<Sz:32, T:Sz/binary, R/binary>>) -> [binary_to_term(T) | each(R)];
-each(<<>>) -> [].
+each(<<>>) -> [];
+each(_) -> erlang:error(trailing).
 funs(T) when is_function(T) ->
     case erlang:fun_info(T, type) of
         {type, external} ->

@@ -49,4 +49,5 @@ for m in $(grep -v '^#' "$root/scripts/headline/hello88.txt"); do
   f=$(ls "$otp"/lib/*/ebin/$m.beam "$otp"/erts-*/ebin/$m.beam 2>/dev/null | head -1)
   [ -n "$f" ] && files+=("$f") || echo "litapply: no beam for $m"
 done
+mkdir -p "$out/hellowd" && erlc -o "$out/hellowd" "$root/scripts/headline/programs/hello.erl" && files+=("$out/hellowd/hello.beam")
 escript "$here/litapply.escript" "${files[@]}"
