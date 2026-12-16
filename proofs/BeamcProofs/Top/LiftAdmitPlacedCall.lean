@@ -242,12 +242,13 @@ theorem placedCont_callFun : PlacedCont LiftAdmit.specCallFun := by
   have opcode16 : ins.opcode = 75#u16 := UScalar.eq_of_val_eq (by simpa using op)
   obtain ⟨stop, stopAt, within⟩ := pi.inputs.inside runtime core real lifted folded s t setting site ins found
     (by rw [opcode16]; with_unfolding_all decide)
-  have xBank : n.val < site.state.lay.nx.val := sorry
-  have valuesFit : site.state.val_types.val.length + 1 < 2 ^ 32 := sorry
   have sameModule : s.currentModule = t.currentModule :=
     site.sourceMod.trans (site.functionMod.trans (congrArg Point.modAtom site.targetPc).symm)
   have unique := pi.inputs.uniqueIds core real
   have fitsRows := pi.inputs.fits runtime core real lifted folded s.frame t.frame setting site
+  have xOnly := LiftClosureFaultStop.placement_x_only setting allowed site
+  obtain ⟨xBank, fitsOf⟩ :=
+    LiftClosureFaultStop.call_fun_facts site fitsRows xOnly stopAt within found opcode16 argsEq byte
   obtain ⟨tail, tailRun⟩ := closure_tail_run site stopAt within found opcode16
   have imageEq : instruction = LiftIndirect.foldInstruction real.canonical real.tailSites s.frame.point
       (.reference (.callFun (.reg n.val) ((List.range n.val).map FullBeam.Src.reg) (.keep 0))) := by
@@ -275,11 +276,12 @@ theorem placedCont_callFun : PlacedCont LiftAdmit.specCallFun := by
     obtain ⟨fn, values, fnRead, valuesRead, dispatch⟩ := callFun_reads exec moves
     have callee := closure_callee pi setting allowed tailBif sameModule clear stackClear dispatch
     have offset := pi.inputs.inBlock runtime core real lifted folded s t ins _ setting allowed site found lowered
-    exact LiftB0FunCalls.closure_call_site site setting.links unique fitsRows valuesFit stopAt within found
-      opcode16 argsEq byte xBank fetched offset
-      (fun tail' run' => by
-        obtain rfl := Result.ok_injective (tailRun.symm.trans run')
-        simpa [UScalar.lt_equiv] using pos)
+    have nonTail : ∀ tail', FnLift.tail_after site.state site.lifted.input site.bytecode site.block = ok tail' →
+        ¬ 0#usize < tail' := fun tail' run' => by
+      obtain rfl := Result.ok_injective (tailRun.symm.trans run')
+      simpa [UScalar.lt_equiv] using pos
+    exact LiftB0FunCalls.closure_call_site site setting.links unique fitsRows (fitsOf nonTail) stopAt within found
+      opcode16 argsEq byte xBank fetched offset nonTail
       clear sUncaught (by simpa [FullBeam.Src.read] using fnRead) valuesRead callee
 
 /-- A constant closure operand of `call_fun2` (an atom, `[]` or a small integer: `F0Src`) is not a
@@ -364,10 +366,11 @@ theorem placedCont_callFun2 : PlacedCont LiftAdmit.specCallFun2 := by
     subst srcEq
     obtain ⟨tail, tailRun⟩ := closure2_tail_run site stopAt within found opcode16 argsEq
     rw [closure_fold setting allowed site clear sUncaught found (.inr op) tailRun] at imageEq
-    -- TODO(L1 shared lemmas, `call_fun2_facts`): `rBank`, `xBank`, `valuesFit`.
-    have rBank : r.val < site.state.lay.nx.val := sorry
-    have xBank : n.val ≤ site.state.lay.nx.val := sorry
-    have valuesFit : site.state.val_types.val.length + 1 < 2 ^ 32 := sorry
+    have xOnly := LiftClosureFaultStop.placement_x_only setting allowed site
+    obtain ⟨xBank, rBank, fitsOf⟩ :=
+      LiftClosureFaultStop.call_fun2_facts site fitsRows xOnly stopAt within found opcode16 argsEq
+        (fun ids run => pi.inputs.xArgs runtime core real lifted folded s.frame t.frame site n ids setting allowed
+          run byte)
     by_cases pos : 0 < tail.val
     · rw [if_pos pos] at imageEq
       subst imageEq
@@ -386,11 +389,12 @@ theorem placedCont_callFun2 : PlacedCont LiftAdmit.specCallFun2 := by
         callFun_reads (LiftGuard.source_fetch_reference runtime folded s fetched) moves
       have callee := closure_callee pi setting allowed tailBif sameModule clear stackClear dispatch
       have offset := pi.inputs.inBlock runtime core real lifted folded s t ins _ setting allowed site found lowered
-      exact LiftB0FunCalls.closure2_call_site site setting.links unique fitsRows valuesFit stopAt within found
-        opcode16 argsEq byte xBank rBank fetched offset
-        (fun tail' run' => by
-          obtain rfl := Result.ok_injective (tailRun.symm.trans run')
-          simpa [UScalar.lt_equiv] using pos)
+      have nonTail : ∀ tail', FnLift.tail_after site.state site.lifted.input site.bytecode site.block = ok tail' →
+          ¬ 0#usize < tail' := fun tail' run' => by
+        obtain rfl := Result.ok_injective (tailRun.symm.trans run')
+        simpa [UScalar.lt_equiv] using pos
+      exact LiftB0FunCalls.closure2_call_site site setting.links unique fitsRows (fitsOf nonTail) stopAt within
+        found opcode16 argsEq byte xBank rBank fetched offset nonTail
         clear sUncaught (by simpa [FullBeam.Src.read] using fnRead) valuesRead callee
   | _ =>
     exfalso
