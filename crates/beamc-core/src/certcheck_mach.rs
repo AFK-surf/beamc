@@ -6264,6 +6264,85 @@ mod path_check {
             assert_eq!(run(cert((3, 0), (5, 0))), CC_DECIDE);
         }
 
+        /// Inside a fork arm (RULES.md "DERIVE" §6): a `Branch` goes the way its derivation
+        /// concludes (here from the arm's own assumption, source 3), and is refused when nothing
+        /// is concluded; a fallible row needs its failure derived false; a block parameter bound
+        /// before the fork may not be bound again; and after `merge` the arms' assumptions are
+        /// gone (source 3 cut back), so the fork's condition is undecided again.
+        #[test]
+        fn fork_arms_decide_bind_and_cut_back() {
+            let cmp = |d: u32, a: u32, b: u32| SsaInstr::CmpLt { dst: ValId(d), lhs: ValId(a), rhs: ValId(b) };
+            let blk = |id: u32, params: Vec<ValId>, instrs: Vec<SsaInstr>, term: SsaTerm| SsaBlock { id: BlockId(id), params, instrs, term };
+            let br = |c: u32, t: u32, e: u32| SsaTerm::Branch { cond: ValId(c), then_bb: BlockId(t), then_args: Vec::new(), else_bb: BlockId(e), else_args: Vec::new() };
+            let jmp = |t: u32, args: Vec<ValId>| SsaTerm::Jump { target: BlockId(t), args };
+            let ret = |v: u32| SsaTerm::Return(alloc::vec![ValId(v)]);
+            // b0(a, b): c = a < b, d = b < a; branch c -> b1 / b2. b3 is the merge.
+            let mk = |rest: Vec<SsaBlock>| {
+                let mut bs = alloc::vec![blk(0, alloc::vec![ValId(0), ValId(1)], alloc::vec![cmp(2, 0, 1), cmp(3, 1, 0)], br(2, 1, 2))];
+                bs.extend(rest);
+                func(bs, alloc::vec![ValType::I64, ValType::I64, ValType::Bool, ValType::Bool, ValType::Bool, ValType::I64, ValType::I64])
+            };
+            // The target branches on something unrelated (its literal anchors the epoch) and
+            // returns `r0` both ways.
+            let seg = |ar: &mut Arena| {
+                let r0 = ar.intern(in_reg(0));
+                let r1 = ar.intern(in_reg(1));
+                let z = ar.intern(Node::Sub(r1, r1));
+                let fl = ar.intern(in_flags());
+                let eq = ar.intern(Node::SetCC(cond_code(Cond::Eq), fl, fl));
+                Segment {
+                    steps: alloc::vec![
+                        st(StepKind::Float, alloc::vec![Write { loc: Loc::Flags, val: z }], 1),
+                        st(StepKind::Branch { cond: eq, then_step: 2, else_step: 3 }, Vec::new(), NONE),
+                        st(StepKind::End, Vec::new(), NONE),
+                        st(StepKind::End, Vec::new(), NONE),
+                    ],
+                    ends: alloc::vec![(2, SegEnd::Return { vals: alloc::vec![r0] }), (3, SegEnd::Return { vals: alloc::vec![r0] })],
+                }
+            };
+            let fork = Decision::Fork { merge: 3 };
+            let derive = Decision::Derive { step: 1, first: 0, count: 0 };
+            let run = |f: &SsaFunction, f_blocks: Vec<u32>, decisions: Vec<Decision>| {
+                let f_arms = alloc::vec![0; f_blocks.len()];
+                let path = |g: u32| PathCert { g_blocks: alloc::vec![0], g_arms: alloc::vec![g], f_blocks: f_blocks.clone(), f_arms: f_arms.clone(), end: PathEnd::Exit };
+                let cert = Cert {
+                    cut: CutCert {
+                        cuts: alloc::vec![(0, 0)],
+                        paths: alloc::vec![path(0), path(1)],
+                        inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }],
+                        pure: Vec::new(),
+                    },
+                    contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), val(0)), (MachLoc::Reg(1), val(1))])],
+                    paths: alloc::vec![px(decisions.clone()), px(decisions.clone())],
+                    cut_rank: alloc::vec![0],
+                };
+                let mut ar = Arena::new();
+                let sg = seg(&mut ar);
+                check_mach(&mut ar, f, &any_facts(f), &[sg], &cert, &abi())
+            };
+            // Arm c tests c again: its assumption decides it (true: b3); the other way (b4)
+            // would return b, not a merge.
+            let again = mk(alloc::vec![blk(1, Vec::new(), Vec::new(), br(2, 3, 4)), blk(2, Vec::new(), Vec::new(), jmp(3, Vec::new())), blk(3, Vec::new(), Vec::new(), ret(0)), blk(4, Vec::new(), Vec::new(), ret(1))]);
+            assert_eq!(run(&again, alloc::vec![0, 3], alloc::vec![fork, derive]), VALID);
+            // Arm c tests d = b < a: not concluded (no fact on d): refused, not taken either way
+            // or treated as closed.
+            let undecided = mk(alloc::vec![blk(1, Vec::new(), Vec::new(), br(3, 3, 4)), blk(2, Vec::new(), Vec::new(), jmp(3, Vec::new())), blk(3, Vec::new(), Vec::new(), ret(0)), blk(4, Vec::new(), Vec::new(), ret(1))]);
+            assert_eq!(run(&undecided, alloc::vec![0, 3], alloc::vec![fork, derive]), CC_DECIDE);
+            // A fallible row in an arm whose failure nothing derives: refused.
+            let add = SsaInstr::Add { dst: ValId(5), lhs: ValId(0), rhs: ValId(1), overflow: Some(BlockId(4)) };
+            let fallible = mk(alloc::vec![blk(1, Vec::new(), alloc::vec![add], jmp(3, Vec::new())), blk(2, Vec::new(), Vec::new(), jmp(3, Vec::new())), blk(3, Vec::new(), Vec::new(), ret(0)), blk(4, Vec::new(), Vec::new(), ret(1))]);
+            assert_eq!(run(&fallible, alloc::vec![0, 3], alloc::vec![fork, derive]), CC_DECIDE);
+            // Arm c enters b7, whose parameter is `b` (bound before the fork: a start value):
+            // refused. The same with a fresh parameter: joined.
+            let rebind = |p: u32| mk(alloc::vec![blk(1, Vec::new(), Vec::new(), jmp(7, alloc::vec![ValId(0)])), blk(2, Vec::new(), Vec::new(), jmp(3, Vec::new())), blk(3, Vec::new(), Vec::new(), ret(0)), blk(4, Vec::new(), Vec::new(), ret(1)), blk(5, Vec::new(), Vec::new(), ret(0)), blk(6, Vec::new(), Vec::new(), ret(0)), blk(7, alloc::vec![ValId(p)], Vec::new(), jmp(3, Vec::new()))]);
+            assert_eq!(run(&rebind(1), alloc::vec![0, 3], alloc::vec![fork]), CC_STRUCTURE);
+            assert_eq!(run(&rebind(6), alloc::vec![0, 3], alloc::vec![fork]), VALID);
+            // After the merge, c is tested again: the arms' assumptions are cut back, so it is
+            // not decided (both would be ⊥).
+            let after = mk(alloc::vec![blk(1, Vec::new(), Vec::new(), jmp(3, Vec::new())), blk(2, Vec::new(), Vec::new(), jmp(3, Vec::new())), blk(3, Vec::new(), Vec::new(), br(2, 5, 6)), blk(4, Vec::new(), Vec::new(), ret(1)), blk(5, Vec::new(), Vec::new(), ret(0)), blk(6, Vec::new(), Vec::new(), ret(0))]);
+            assert_eq!(run(&after, alloc::vec![0, 3, 5], alloc::vec![fork, derive]), CC_DECIDE);
+        }
+
         /// At `merge` the environment is the one before the fork: a value an arm defined is gone.
         #[test]
         fn fork_restores_the_environment() {
