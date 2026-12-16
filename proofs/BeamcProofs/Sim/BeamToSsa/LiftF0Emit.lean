@@ -1318,6 +1318,7 @@ theorem lift_init_yregs_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (
     (Steps.refl good) ?_ _ run
   rintro ⟨cur, k⟩ held out step
   unfold FnLift.lift_init_yregs_loop.body at step
+  dsimp only at step
   split at step
   · obtain ⟨⟨d, s1⟩, valRun, step⟩ := (bind_eq_ok _ _ _).mp step
     have st1 := new_val_steps cur _ held.1 _ valRun
