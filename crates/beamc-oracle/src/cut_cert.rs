@@ -869,106 +869,115 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
             }
             let mut first_code: Option<u8> = None;
             let mut found: Option<(PathCert, PathExt)> = None;
-            let mut tries = 0usize;
-            'cand: for sp in &cands {
-                let pc = PathCert {
-                    g_blocks: vec![l],
-                    g_arms: tp.arms.clone(),
-                    f_blocks: sp.blocks.clone(),
-                    f_arms: sp.arms.clone(),
-                    end: sp.end.clone(),
-                };
-                let pairs: Vec<(u32, u32)> = barriers
-                    .iter()
-                    .copied()
-                    .zip(sp.barrier_rows.iter().copied())
-                    .collect();
-                let premises: Vec<WordPremise> = tp
-                    .lits
-                    .iter()
-                    .map(|&(s, pol)| WordPremise::TgtLit {
-                        step: s,
-                        polarity: pol,
-                    })
-                    .collect();
-                let lit_steps: Vec<u32> = tp.lits.iter().map(|x| x.0).collect();
-                // Enumerate decision assignments: per decision, (rule, step) pairs.
-                let mut options: Vec<Vec<Decision>> = Vec::new();
-                for rules in &sp.decisions {
-                    let mut o = Vec::new();
-                    if rules.is_empty() {
-                        o.push(Decision::Const);
-                    }
-                    for &r in rules {
-                        for &s in &lit_steps {
-                            o.push(Decision::FromTgtWord {
-                                step: s,
-                                rule: r,
-                                first: 0,
-                                count: premises.len() as u32,
-                            });
-                        }
-                    }
-                    if o.is_empty() {
-                        o.push(Decision::Const);
-                    }
-                    options.push(o);
+            // Two passes: the decisions with the path's word premises, then (nothing found) with
+            // none: a premise must be of the decision's epoch, and past an epoch boundary on the
+            // path the full list never holds. Pass 1 only runs where pass 0 found nothing, so the
+            // search finds a superset of the one-pass search's certificates.
+            for pass in 0..2 {
+                if found.is_some() {
+                    break;
                 }
-                let mut idx = vec![0usize; options.len()];
-                loop {
-                    tries += 1;
-                    if tries > MAX_TRIES {
-                        break 'cand;
-                    }
-                    let decisions: Vec<Decision> = idx
+                let mut tries = 0usize;
+                'cand: for sp in &cands {
+                    let pc = PathCert {
+                        g_blocks: vec![l],
+                        g_arms: tp.arms.clone(),
+                        f_blocks: sp.blocks.clone(),
+                        f_arms: sp.arms.clone(),
+                        end: sp.end.clone(),
+                    };
+                    let pairs: Vec<(u32, u32)> = barriers
                         .iter()
-                        .enumerate()
-                        .map(|(i, &k)| options[i][k])
+                        .copied()
+                        .zip(sp.barrier_rows.iter().copied())
                         .collect();
-                    let px = PathExt {
-                        pairs: pairs.clone(),
-                        decisions,
-                        tgt_decisions: Vec::new(),
-                        infeasible_fact: NONE,
-                        word_premises: premises.clone(),
-                    };
-                    let cert = Cert {
-                        cut: CutCert {
-                            cuts: cuts.clone(),
-                            paths: vec![pc.clone()],
-                            inv: inv.clone(),
-                            pure: Vec::new(),
-                        },
-                        contracts: contracts.clone(),
-                        paths: vec![px.clone()],
-                        cut_rank: cut_rank.clone(),
-                    };
-                    let code = check_mach_listed(&mut ar, f, &segs, &cert, &abi);
-                    if code == VALID {
-                        found = Some((pc.clone(), px));
-                        break 'cand;
+                    let premises: Vec<WordPremise> = tp
+                        .lits
+                        .iter()
+                        .map(|&(s, pol)| WordPremise::TgtLit {
+                            step: s,
+                            polarity: pol,
+                        })
+                        .collect();
+                    let lit_steps: Vec<u32> = tp.lits.iter().map(|x| x.0).collect();
+                    // Enumerate decision assignments: per decision, (rule, step) pairs.
+                    let mut options: Vec<Vec<Decision>> = Vec::new();
+                    for rules in &sp.decisions {
+                        let mut o = Vec::new();
+                        if rules.is_empty() {
+                            o.push(Decision::Const);
+                        }
+                        for &r in rules {
+                            for &s in &lit_steps {
+                                o.push(Decision::FromTgtWord {
+                                    step: s,
+                                    rule: r,
+                                    first: 0,
+                                    count: if pass == 0 { premises.len() as u32 } else { 0 },
+                                });
+                            }
+                        }
+                        if o.is_empty() {
+                            o.push(Decision::Const);
+                        }
+                        options.push(o);
                     }
-                    if first_code.is_none() {
-                        first_code = Some(code);
-                    }
-                    // Next assignment (odometer); only `DECIDE` failures are worth another one.
-                    if code != CC_DECIDE {
-                        break;
-                    }
-                    let mut i = 0;
+                    let mut idx = vec![0usize; options.len()];
                     loop {
+                        tries += 1;
+                        if tries > MAX_TRIES {
+                            break 'cand;
+                        }
+                        let decisions: Vec<Decision> = idx
+                            .iter()
+                            .enumerate()
+                            .map(|(i, &k)| options[i][k])
+                            .collect();
+                        let px = PathExt {
+                            pairs: pairs.clone(),
+                            decisions,
+                            tgt_decisions: Vec::new(),
+                            infeasible_fact: NONE,
+                            word_premises: premises.clone(),
+                        };
+                        let cert = Cert {
+                            cut: CutCert {
+                                cuts: cuts.clone(),
+                                paths: vec![pc.clone()],
+                                inv: inv.clone(),
+                                pure: Vec::new(),
+                            },
+                            contracts: contracts.clone(),
+                            paths: vec![px.clone()],
+                            cut_rank: cut_rank.clone(),
+                        };
+                        let code = check_mach_listed(&mut ar, f, &segs, &cert, &abi);
+                        if code == VALID {
+                            found = Some((pc.clone(), px));
+                            break 'cand;
+                        }
+                        if first_code.is_none() {
+                            first_code = Some(code);
+                        }
+                        // Next assignment (odometer); only `DECIDE` failures are worth another one.
+                        if code != CC_DECIDE {
+                            break;
+                        }
+                        let mut i = 0;
+                        loop {
+                            if i == idx.len() {
+                                break;
+                            }
+                            idx[i] += 1;
+                            if idx[i] < options[i].len() {
+                                break;
+                            }
+                            idx[i] = 0;
+                            i += 1;
+                        }
                         if i == idx.len() {
                             break;
                         }
-                        idx[i] += 1;
-                        if idx[i] < options[i].len() {
-                            break;
-                        }
-                        idx[i] = 0;
-                        i += 1;
-                    }
-                    if i == idx.len() {
-                        break;
                     }
                 }
             }
