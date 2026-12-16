@@ -237,7 +237,8 @@ theorem iter_cursor {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
       peel_bind h as ⟨b, ar1, st1⟩
       try (first | change (ite _ _ _) = _ at h | change (Std.bind _ _) = _ at h)
       split at h
-      · peel_bind h as st2
+      · peel_bind h as carry
+        peel_bind h as st2
         ok_inj h
         obtain ⟨-, -, rfl, rfl, rfl⟩ := h
         obtain ⟨tr', rfl, r⟩ := inv_plain run hs (by rw [hk]; trivial)

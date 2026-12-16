@@ -304,6 +304,7 @@ structure certcheck_word.Lits where
     Visibility: public -/
 structure certcheck_derive.Gamma where
   epoch : Std.U32
+  floor : Std.U32
   lits : certcheck_word.Lits
   vals : alloc.vec.Vec (Std.U32 × Bool)
   lit_kinds : alloc.vec.Vec (Std.U32 × Std.U64)
@@ -507,6 +508,7 @@ structure certcheck_mach.path_check.P where
   bar_res : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32))
   decided : alloc.vec.Vec (Std.U32 × Bool)
   term_res : alloc.vec.Vec Std.U32
+  gc_epochs : alloc.vec.Vec Std.U32
 
 /-- [beamc_core::ssa_sym::ssa::TermSym]
     Source: 'crates/beamc-core/src/ssa_sym/ssa.rs'

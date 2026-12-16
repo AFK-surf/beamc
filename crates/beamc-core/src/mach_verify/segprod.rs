@@ -1615,6 +1615,8 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
             args.push(a);
             args.push(b);
             args.push(e);
+            // The stack pointer at the call (NONCOLLECT-FRAME-CARRY: the frame above it is kept).
+            args.push(sp_node(ar, s));
             Ok(Op::Step(StepKind::Barrier { op: B_BIFCMP, imm: one(exact as u64), args, roots: Vec::new() }, ws))
         }
         MachOp::CallRt { .. } => Err(ERR_CALLRT),
@@ -1906,7 +1908,7 @@ mod tests {
                                 StepKind::Barrier { op, imm, args, roots } => {
                                     assert_eq!(*op, B_BIFCMP);
                                     assert_eq!(imm, &alloc::vec![1u64]);
-                                    assert_eq!(args.len(), 3);
+                                    assert_eq!(args.len(), 4);
                                     assert!(roots.is_empty());
                                 }
                                 k => panic!("{k:?}"),

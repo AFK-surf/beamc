@@ -1710,7 +1710,12 @@ pub fn next_event(ar: &mut Arena, s: &Segment, st: &mut MState, choices: &[u32],
                             ev = Ev::Bad(CM_ALIAS);
                         } else {
                             st.flags = NONE;
+                            // NONCOLLECT-FRAME-CARRY: the stack writes of the current frame
+                            // survive a barrier whose row neither collects nor writes a slot.
+                            let carry = noncollect_frame_carry(ar, st, *op, args);
                             new_epoch(st);
+                            st.mem_facts = carry.len();
+                            st.mem = carry;
                             ev = Ev::Gc { step: i };
                             cur.step = stp.next;
                         }
@@ -1778,6 +1783,75 @@ pub fn next_event(ar: &mut Arena, s: &Segment, st: &mut MState, choices: &[u32],
         }
     }
     ev
+}
+
+/// The barriers whose runtime row neither collects nor writes a frame slot
+/// (`MachEv.osBodyRow` with `collects = false`: `writtenSlots = []`, R-RT-OSBODY). Today only
+/// `B_BIFCMP` (R-RT-BifCmp); keyed by the row, not by the barrier (NONCOLLECT-FRAME-CARRY).
+pub fn barrier_keeps_frame(op: u32) -> bool {
+    !barrier_collects(op) && op == crate::mach_verify::segprod::B_BIFCMP
+}
+
+/// NONCOLLECT-FRAME-CARRY: the stack writes a barrier that keeps the frame (`barrier_keeps_frame`)
+/// carries into its new epoch as entry-memory facts (`mem_facts`). A write is carried when its
+/// address is `SpEntry`-based, in the stack region (`region_of`), at or above the stack pointer at
+/// the call (`args[3]`, `SpEntry + sp`) and below `SpEntry + 8`, and no later write of the epoch
+/// may overlap it (`disjoint_in`, region-aware). Writes to the process context, the heap or below the stack pointer
+/// are dropped, as is everything for any other barrier.
+pub fn noncollect_frame_carry(ar: &Arena, st: &MState, op: u32, args: &[u32]) -> Vec<(u32, u8, u32)> {
+    let mut out: Vec<(u32, u8, u32)> = Vec::new();
+    if !barrier_keeps_frame(op) || args.len() < 4 {
+        return out;
+    }
+    let (sb, sk) = base_off(ar, args[3]);
+    if !is_sp_entry(ar, sb) {
+        return out;
+    }
+    let mut i = 0;
+    while i < st.mem.len() {
+        let (a, w, v) = st.mem[i];
+        if frame_write_kept(ar, st, i, a, w, v, sk) {
+            out.push((a, w, v));
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Is node `b` the entry stack pointer?
+fn is_sp_entry(ar: &Arena, b: u32) -> bool {
+    match ar.get(b) {
+        Node::SpEntry => true,
+        _ => false,
+    }
+}
+
+/// Write `i` of `st.mem` (`(a, w, v)`) is carried by `noncollect_frame_carry` (stack pointer
+/// offset `sk` at the call).
+fn frame_write_kept(ar: &Arena, st: &MState, i: usize, a: u32, w: u8, v: u32, sk: i64) -> bool {
+    if v == NONE {
+        return false;
+    }
+    let (b, k) = base_off(ar, a);
+    if !is_sp_entry(ar, b) {
+        return false;
+    }
+    if region_of(ar, st, a, w) != RG_STACK {
+        return false;
+    }
+    if k < sk {
+        return false;
+    }
+    if k.saturating_add(w as i64) > 8 {
+        return false;
+    }
+    let mut keep = true;
+    let mut j = i + 1;
+    while keep && j < st.mem.len() {
+        keep = disjoint_in(ar, st, a, w, st.mem[j].0, st.mem[j].1);
+        j += 1;
+    }
+    keep
 }
 
 /// May the barrier `op` (Mach side) collect garbage? Every call barrier: a direct call to a
@@ -2279,6 +2353,47 @@ mod tests {
         assert!(!barrier_collects(crate::mach_verify::segprod::B_BIFCMP));
     }
 
+    /// NONCOLLECT-FRAME-CARRY: a barrier whose row neither collects nor writes a slot keeps the
+    /// current frame's stack writes (at or above the stack pointer at the call, below SpEntry + 8,
+    /// not overwritten later); a context word, a heap word and a slot below the stack pointer are
+    /// dropped; a collecting barrier, or one without the stack-pointer argument, keeps nothing.
+    #[test]
+    fn noncollect_frame_carry_keeps_the_frame() {
+        let mut ar = Arena::new();
+        let sp = ar.intern(Node::SpEntry);
+        let at = |ar: &mut Arena, b: u32, k: i64| {
+            let kk = ar.imm(k as u64);
+            ar.add(b, kk, false)
+        };
+        let sp_call = at(&mut ar, sp, -32);
+        let s16 = at(&mut ar, sp, -16);
+        let s24 = at(&mut ar, sp, -24);
+        let s40 = at(&mut ar, sp, -40);
+        let ctx = ar.intern(Node::Ctx);
+        let c8 = at(&mut ar, ctx, crate::abi::CTX_OFF_HEAP_TOP as i64);
+        let t = ar.val(7);
+        let h = at(&mut ar, t, -2);
+        let (v1, v2, v3, v4, v5, v6) = (ar.val(1), ar.val(2), ar.val(3), ar.val(4), ar.val(5), ar.val(6));
+        let mut st = MState::new();
+        st.stack_lo = 64;
+        st.stack_hi = 8;
+        st.terms.push(t);
+        st.tags.push((t, crate::abi::TAG_PRIMARY_BOXED));
+        st.mem = alloc::vec![(s16, 8, v1), (s24, 8, v2), (s40, 8, v3), (c8, 8, v4), (h, 8, v5), (s24, 8, v6)];
+        let r = ar.intern(in_reg(1));
+        let bif = crate::mach_verify::segprod::B_BIFCMP;
+        let kept = noncollect_frame_carry(&ar, &st, bif, &[r, r, r, sp_call]);
+        // The frame slot at -16, and the later write of -24 (the earlier one is overwritten).
+        assert_eq!(kept, alloc::vec![(s16, 8, v1), (s24, 8, v6)]);
+        // Below the stack pointer, the context and the heap: not kept.
+        assert!(!kept.iter().any(|e| e.0 == s40 || e.0 == c8 || e.0 == h));
+        // A collecting barrier, or no stack-pointer argument: nothing.
+        assert!(noncollect_frame_carry(&ar, &st, crate::mach_verify::segprod::B_SEND, &[r, r, r, sp_call]).is_empty());
+        assert!(noncollect_frame_carry(&ar, &st, bif, &[r, r, r]).is_empty());
+        assert!(barrier_keeps_frame(bif));
+        assert!(!barrier_keeps_frame(crate::mach_verify::segprod::B_SEND));
+    }
+
     #[test]
     fn term_cmp_reads_the_current_memory() {
         use crate::opt_verify::seg::check_segment;
@@ -2415,28 +2530,37 @@ mod tests {
         let l_eq0 = ar.intern(Node::SetCC(eq, t0, z));
         let l_eq1 = ar.intern(Node::SetCC(eq, t1, z));
         // `<` holds when the literal holds; `>=` when it does not.
-        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_lt, true, true, 0));
-        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 5, a, b, l_lt, true, false, 0));
-        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_lt, true, false, 0));
+        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_lt, true, true, 0, 0));
+        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 5, a, b, l_lt, true, false, 0, 0));
+        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_lt, true, false, 0, 0));
         // Operands in order only.
-        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, b, a, l_lt, true, true, 0));
+        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, b, a, l_lt, true, true, 0, 0));
         // `==` needs the non-exact comparison, `=:=` the exact one.
-        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 2, a, b, l_eq0, true, true, 0));
-        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 2, a, b, l_eq1, true, true, 0));
-        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP, a, b, l_eq1, true, true, 0));
-        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 1, a, b, l_eq1, true, false, 0));
+        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 2, a, b, l_eq0, true, true, 0, 0));
+        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 2, a, b, l_eq1, true, true, 0, 0));
+        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP, a, b, l_eq1, true, true, 0, 0));
+        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 1, a, b, l_eq1, true, false, 0, 0));
         // The sign test against 0 only; another kind of node, no.
         let one = ar.imm(1);
         let l_one = ar.intern(Node::SetCC(lt, t0, one));
-        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_one, true, true, 0));
+        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_one, true, true, 0, 0));
         let l_word = ar.intern(Node::SetCC(lt, a, b));
-        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_word, true, true, 0));
+        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_word, true, true, 0, 0));
         // A comparison of an earlier epoch than the literal's: refused (NODE-ID 2).
-        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_lt, true, true, 1));
+        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_lt, true, true, 1, 1));
         let t_e1 = ar.intern(Node::Opaque(OPQ_TERM_CMP + 2 * (TERM_CMP_WRITES + 3), a, b));
         let l_e1 = ar.intern(Node::SetCC(lt, t_e1, z));
-        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_e1, true, true, 1));
-        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_e1, true, true, 0));
+        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_e1, true, true, 1, 1));
+        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_e1, true, true, 0, 0));
+        // BIFCMP-EPOCH-CARRY: a comparison of an earlier epoch with no collection since (the
+        // floor at or below it: only non-collecting `B_BIFCMP` boundaries between) holds, one or
+        // two epochs on; a collection after it (floor above it) refuses it.
+        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_lt, true, true, 0, 1));
+        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_lt, true, true, 0, 2));
+        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_lt, true, true, 1, 2));
+        assert_eq!(path_check::gc_floor(&[], 3), 0);
+        assert_eq!(path_check::gc_floor(&[2, 5], 3), 2);
+        assert_eq!(path_check::gc_floor(&[2, 5], 1), 0);
     }
 
 
@@ -3754,6 +3878,10 @@ mod path_check {
         /// The paired results that are `Term`-lane values (`f.val_types[dst] == Term`): only
         /// these enter `st.terms` (`finish_barrier`), so every `Val` there is a term.
         term_res: Vec<u32>,
+        /// The epochs a collection started on this path (a `Gc` step or a collecting barrier;
+        /// not a `B_BIFCMP` boundary), in order (BIFCMP-EPOCH-CARRY): a value's representation
+        /// is unchanged from one of them until the next.
+        gc_epochs: Vec<u32>,
     }
 
     fn loc_node(ar: &mut Arena, l: &MachLoc) -> Option<(u32, u8)> {
@@ -4406,6 +4534,7 @@ mod path_check {
             bar_res: Vec::new(),
             decided: Vec::new(),
             term_res: Vec::new(),
+            gc_epochs: Vec::new(),
         };
         ps.env.resize(f.val_types.len(), NONE);
         ps.readable.resize(f.val_types.len(), false);
@@ -4822,6 +4951,7 @@ mod path_check {
                 if finish_barrier(ar, seg, st, step, &res, &terms, cur) {
                     if barrier_collects(op) {
                         filter_lits(ar, &mut ps.lits, st.epoch, &st.unboxed);
+                        ps.gc_epochs.push(st.epoch);
                     }
                     ps.bars.push(Bar { step, op, imm, args, results: res, epoch });
                     (VALID, None)
@@ -4829,8 +4959,11 @@ mod path_check {
                     (CC_SYNC, None)
                 }
             }
-            Ev::Gc { .. } => {
+            Ev::Gc { step } => {
                 filter_lits(ar, &mut ps.lits, st.epoch, &st.unboxed);
+                if !bifcmp_step(seg, step) {
+                    ps.gc_epochs.push(st.epoch);
+                }
                 (VALID, None)
             }
             Ev::End { end: e, .. } => (VALID, Some(e)),
@@ -5131,6 +5264,31 @@ mod path_check {
         }
     }
 
+    /// Is step `i` of `seg` the `B_BIFCMP` boundary (non-collecting, BIFCMP-FLOAT-NOT-BARRIER)?
+    fn bifcmp_step(seg: &Segment, i: u32) -> bool {
+        if (i as usize) >= seg.steps.len() {
+            return false;
+        }
+        match &seg.steps[i as usize].kind {
+            StepKind::Barrier { op, .. } => *op == crate::mach_verify::segprod::B_BIFCMP,
+            _ => false,
+        }
+    }
+
+    /// The epoch of the last collection at or before epoch `ep` (`gc_epochs`; 0 when none): no
+    /// value moved between it and `ep` (BIFCMP-EPOCH-CARRY).
+    pub(super) fn gc_floor(gc_epochs: &[u32], ep: u32) -> u32 {
+        let mut f = 0;
+        let mut i = 0;
+        while i < gc_epochs.len() {
+            if gc_epochs[i] <= ep && gc_epochs[i] > f {
+                f = gc_epochs[i];
+            }
+            i += 1;
+        }
+        f
+    }
+
     /// The replayed state of a DERIVE derivation for `cond` (`None`: no epoch at `step`, steps
     /// out of range, or an overflowed arena). Γ: the path's literals of the epoch (source 1),
     /// the decided src conditions of the path (source 3, `ps.decided`).
@@ -5145,7 +5303,8 @@ mod path_check {
         if end > px.derive_steps.len() {
             return None;
         }
-        let mut g = Gamma { epoch: ep, lits: Lits::new(), vals: Vec::new(), lit_kinds: Vec::new(), unborn: Vec::new(), goal: cond };
+        let floor = gc_floor(&ps.gc_epochs, ep);
+        let mut g = Gamma { epoch: ep, floor, lits: Lits::new(), vals: Vec::new(), lit_kinds: Vec::new(), unborn: Vec::new(), goal: cond };
         let mut i = 0;
         while i < ps.lit_at.len() {
             if ps.lit_at[i].3 == ep {
@@ -5279,7 +5438,7 @@ mod path_check {
     /// The comparison node must be of the literal's epoch `ep` (`TermCmp(.., y, n)` with
     /// `y == ep`): after a collection the operands' words are new addresses while `memAt y` is the
     /// old memory (NODE-ID 2).
-    pub(super) fn term_cmp_rule(ar: &mut Arena, op: u16, wa: u32, wb: u32, lit: u32, pol: bool, holds: bool, ep: u32) -> bool {
+    pub(super) fn term_cmp_rule(ar: &mut Arena, op: u16, wa: u32, wb: u32, lit: u32, pol: bool, holds: bool, floor: u32, ep: u32) -> bool {
         if op < OP_CMP || op > OP_CMP + 5 || wb == NONE {
             return false;
         }
@@ -5290,7 +5449,7 @@ mod path_check {
             _ => return false,
         };
         let shape = match term_cmp_of(ar.get(t)) {
-            Some((x, a, b, y, _)) => x == exact && a == wa && b == wb && y == ep,
+            Some((x, a, b, y, _)) => x == exact && a == wa && b == wb && floor <= y && y <= ep,
             None => false,
         };
         if !shape || ar.imm_of(z) != Some(0) {
@@ -5726,7 +5885,7 @@ mod path_check {
             // The comparison's runtime path, or one of its inline fast paths (two smalls: the
             // word order; an immediate operand of `=:=`: word equality): one decision, whichever
             // path the target took.
-            term_cmp_rule(ar, op, wa, wb, lit, pol, holds, ep)
+            term_cmp_rule(ar, op, wa, wb, lit, pol, holds, gc_floor(&ps.gc_epochs, ep), ep)
                 || term_order_rule(ar, pre, op, wa, wb, lit, pol, holds)
                 || exact_eq_imm_rule(ar, op, wa, wb, lit, pol, holds)
                 || term_eq_fast_rule(ar, op, wa, wb, lit, pol, holds)
@@ -6971,6 +7130,7 @@ mod path_check {
                 bar_res: Vec::new(),
                 decided: Vec::new(),
                 term_res: Vec::new(),
+            gc_epochs: Vec::new(),
             };
             let mut x = px(Vec::new());
             x.word_premises = alloc::vec![
@@ -7007,6 +7167,7 @@ mod path_check {
                 bar_res: Vec::new(),
                 decided: Vec::new(),
                 term_res: Vec::new(),
+            gc_epochs: Vec::new(),
             };
             ps.env[0] = ar.val(0);
             ps.env[1] = ar.val(1);
