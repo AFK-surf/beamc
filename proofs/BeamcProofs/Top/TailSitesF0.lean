@@ -212,12 +212,14 @@ theorem tail_after_admitted {core : BeamcCore.Opt.ssa.SsaProgram} [ProgOf core] 
       obtain ⟨⟨i1, i2⟩, inner, first⟩ := (bind_eq_ok _ _ _).mp first
       obtain ⟨j2, hj2, inner⟩ := (bind_eq_ok _ _ _).mp inner
       obtain ⟨n2, hn2, inner⟩ := (bind_eq_ok _ _ _).mp inner
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective inner)
+      obtain ⟨e1, e2⟩ := Prod.mk.inj (Result.ok_injective inner)
+      subst i1 i2
       try dsimp only at first
-      obtain ⟨rfl, rfl, rfl⟩ : bm = _ ∧ j1 = j2 ∧ n1 = n2 := by
+      obtain ⟨eb, ej, en⟩ : bm = _ ∧ j1 = j2 ∧ n1 = n2 := by
         have := Result.ok_injective first
         simp only [Prod.mk.injEq] at this
         exact ⟨this.1.symm, this.2.1.symm, this.2.2.symm⟩
+      subst bm j1 n1
       try dsimp only at run
       have j2v : j2.val = site.bytecode.val + 2 := by rw [add1_ok _ _ hj2, jv]
       have le : j2.val ≤ stop.val := by
@@ -238,10 +240,11 @@ theorem tail_after_admitted {core : BeamcCore.Opt.ssa.SsaProgram} [ProgOf core] 
       obtain ⟨⟨bm, j1, n1⟩, first, run⟩ := (bind_eq_ok _ _ _).mp run
       rw [bind_ok] at first
       try dsimp only at first
-      obtain ⟨rfl, rfl, rfl⟩ : bm = _ ∧ j1 = j ∧ n1 = 0#usize := by
+      obtain ⟨eb, ej, en⟩ : bm = _ ∧ j1 = j ∧ n1 = 0#usize := by
         have := Result.ok_injective first
         simp only [Prod.mk.injEq] at this
         exact ⟨this.1.symm, this.2.1.symm, this.2.2.symm⟩
+      subst bm j1 n1
       try dsimp only at run
       rw [second j 0#usize (by omega) run]
       constructor
