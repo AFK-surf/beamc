@@ -28,6 +28,7 @@ Usage (PR A/B regression gate on the same runner):
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import glob
 import hashlib
 import json
@@ -284,57 +285,138 @@ def build_popular_exe(tc: Toolchain, beams: list[Path], out_exe: Path) -> dict[s
     return inspect_binary_sections(out_exe)
 
 
+def build_and_verify_one_clbg(
+    tc: Toolchain,
+    task: str,
+    check_arg: str,
+    work_dir: Path,
+) -> tuple[Path, dict[str, int]]:
+    clbg_dir = ROOT / "crates/beamc-driver/tests/clbg_fixtures"
+    exe = work_dir / f"{tc.label}_{task}"
+    beams = clbg_world(task)
+    cmd = [
+        str(tc.beamc),
+        "--emit",
+        "exe",
+        "--entry",
+        f"{task}:main/1",
+        "--runtime",
+        str(tc.beamrt),
+        "-o",
+        str(exe),
+        *[str(b) for b in beams],
+    ]
+    run_timed(cmd)
+    # Verify byte-for-byte correctness against official OTP 29.1.2 expected output.
+    expected = (clbg_dir / "expected" / f"{task}.out").read_bytes()
+    stdin_path = (clbg_dir / f"{task}-input.txt") if check_arg == "0" else None
+    _, _, got = run_timed([str(exe), check_arg], stdin_path=stdin_path, capture_stdout=True)
+    if got != expected:
+        raise RuntimeError(
+            f"CLBG correctness mismatch on {task} ({tc.label}): "
+            f"got {len(got)} bytes vs expected {len(expected)} bytes"
+        )
+    return exe, inspect_binary_sections(exe)
+
+
 def build_and_verify_clbg(tc: Toolchain, work_dir: Path) -> tuple[dict[str, Path], dict[str, dict[str, int]]]:
     exes: dict[str, Path] = {}
     sizes: dict[str, dict[str, int]] = {}
-    clbg_dir = ROOT / "crates/beamc-driver/tests/clbg_fixtures"
     for task, check_arg, _, _ in CLBG_TASKS:
-        exe = work_dir / f"{tc.label}_{task}"
-        beams = clbg_world(task)
-        cmd = [
-            str(tc.beamc),
-            "--emit",
-            "exe",
-            "--entry",
-            f"{task}:main/1",
-            "--runtime",
-            str(tc.beamrt),
-            "-o",
-            str(exe),
-            *[str(b) for b in beams],
-        ]
-        run_timed(cmd)
-        # Verify byte-for-byte correctness against official OTP 29.1.2 expected output.
-        expected = (clbg_dir / "expected" / f"{task}.out").read_bytes()
-        stdin_path = (clbg_dir / f"{task}-input.txt") if check_arg == "0" else None
-        _, _, got = run_timed([str(exe), check_arg], stdin_path=stdin_path, capture_stdout=True)
-        if got != expected:
-            raise RuntimeError(
-                f"CLBG correctness mismatch on {task} ({tc.label}): "
-                f"got {len(got)} bytes vs expected {len(expected)} bytes"
-            )
+        exe, sz = build_and_verify_one_clbg(tc, task, check_arg, work_dir)
         exes[task] = exe
-        sizes[task] = inspect_binary_sections(exe)
+        sizes[task] = sz
     return exes, sizes
+
+
+def measure_one_cross_obj_size(
+    tc: Toolchain,
+    target: str,
+    beams: list[Path],
+    work_dir: Path,
+) -> dict[str, int]:
+    obj = work_dir / f"{tc.label}_corpus40_{target}.o"
+    cmd = [
+        str(tc.beamc),
+        "--emit",
+        "obj",
+        "--target",
+        target,
+        "-o",
+        str(obj),
+        *[str(b) for b in beams],
+    ]
+    run_timed(cmd)
+    return inspect_binary_sections(obj)
 
 
 def measure_cross_obj_sizes(tc: Toolchain, beams: list[Path], work_dir: Path) -> dict[str, dict[str, int]]:
     out: dict[str, dict[str, int]] = {}
     for target in CROSS_TARGETS:
-        obj = work_dir / f"{tc.label}_corpus40_{target}.o"
-        cmd = [
-            str(tc.beamc),
-            "--emit",
-            "obj",
-            "--target",
-            target,
-            "-o",
-            str(obj),
-            *[str(b) for b in beams],
-        ]
-        run_timed(cmd)
-        out[target] = inspect_binary_sections(obj)
+        out[target] = measure_one_cross_obj_size(tc, target, beams, work_dir)
     return out
+
+
+def measure_binary_sizes_parallel(
+    arms: list[tuple[str, Toolchain]],
+    corpora: dict[str, list[Path]],
+    work_dir: Path,
+) -> tuple[dict[str, Any], dict[str, dict[str, Path]]]:
+    """Run all deterministic (0% noise) binary_size builds/verifications concurrently."""
+    max_workers = min(4, max(1, os.cpu_count() or 1))
+    pop_futs: dict[str, concurrent.futures.Future[dict[str, int]]] = {}
+    clbg_futs: dict[tuple[str, str], concurrent.futures.Future[tuple[Path, dict[str, int]]]] = {}
+    cross_futs: dict[tuple[str, str], concurrent.futures.Future[dict[str, int]]] = {}
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
+        for arm, tc in arms:
+            pop_futs[arm] = pool.submit(
+                build_popular_exe,
+                tc,
+                corpora["popular_exe"],
+                work_dir / f"{arm}_popular_apps",
+            )
+            for target in CROSS_TARGETS:
+                cross_futs[(arm, target)] = pool.submit(
+                    measure_one_cross_obj_size,
+                    tc,
+                    target,
+                    corpora["corpus_40"],
+                    work_dir,
+                )
+            for task, check_arg, _, _ in CLBG_TASKS:
+                clbg_futs[(arm, task)] = pool.submit(
+                    build_and_verify_one_clbg,
+                    tc,
+                    task,
+                    check_arg,
+                    work_dir,
+                )
+
+    size_report: dict[str, Any] = {}
+    clbg_exes: dict[str, dict[str, Path]] = {}
+    for arm, _ in arms:
+        pop_sz = pop_futs[arm].result()
+        exes: dict[str, Path] = {}
+        clbg_sz: dict[str, dict[str, int]] = {}
+        for task, _, _, _ in CLBG_TASKS:
+            exe, sz = clbg_futs[(arm, task)].result()
+            exes[task] = exe
+            clbg_sz[task] = sz
+        clbg_exes[arm] = exes
+        clbg_total = {
+            "file_bytes": sum(v["file_bytes"] for v in clbg_sz.values()),
+            "text_bytes": sum(v["text_bytes"] for v in clbg_sz.values()),
+            "rodata_bytes": sum(v["rodata_bytes"] for v in clbg_sz.values()),
+        }
+        cross_obj = {target: cross_futs[(arm, target)].result() for target in CROSS_TARGETS}
+        size_report[arm] = {
+            "popular_exe": pop_sz,
+            "clbg_total": clbg_total,
+            "clbg_each": clbg_sz,
+            "cross_obj": cross_obj,
+        }
+    return size_report, clbg_exes
 
 
 def summarize_samples(samples: list[float]) -> dict[str, float]:
@@ -363,7 +445,7 @@ def measure_compile_speed(
     corpus_40: list[Path],
     work_dir: Path,
     pairs: int,
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], float, float]:
     tcs = {"head": head_tc}
     if base_tc is not None:
         tcs["base"] = base_tc
@@ -375,8 +457,11 @@ def measure_compile_speed(
     corpus_41_body = corpus_40 + [warm_body_mod]
 
     # Pre-warm a seed cache directory per toolchain for warm_noop and warm_body_edit.
+    # This non-timed setup may run concurrently; the pool exits completely before any timed loop.
+    t_seed0 = time.perf_counter()
     seed_caches: dict[str, Path] = {}
-    for arm, tc in tcs.items():
+
+    def _warm_seed(arm: str, tc: Toolchain) -> tuple[str, Path]:
         cdir = work_dir / f"seed_cache_{arm}"
         cdir.mkdir(parents=True, exist_ok=True)
         run_timed([
@@ -389,8 +474,21 @@ def measure_compile_speed(
             str(work_dir / f"seed_{arm}.o"),
             *[str(b) for b in corpus_41_base],
         ])
-        seed_caches[arm] = cdir
+        return arm, cdir
 
+    if len(tcs) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            futs = [pool.submit(_warm_seed, arm, tc) for arm, tc in tcs.items()]
+            for fut in futs:
+                arm_k, cdir = fut.result()
+                seed_caches[arm_k] = cdir
+    else:
+        for arm, tc in tcs.items():
+            arm_k, cdir = _warm_seed(arm, tc)
+            seed_caches[arm_k] = cdir
+    seed_s = time.perf_counter() - t_seed0
+
+    t_compile0 = time.perf_counter()
     results: dict[str, dict[str, dict[str, list[float]]]] = {
         "cold_40mod": {arm: {"wall": [], "cpu": []} for arm in tcs},
         "warm_noop": {arm: {"wall": [], "cpu": []} for arm in tcs},
@@ -457,7 +555,8 @@ def measure_compile_speed(
                 "wall": summarize_samples(series["wall"]),
                 "cpu": summarize_samples(series["cpu"]),
             }
-    return formatted
+    compile_s = time.perf_counter() - t_compile0
+    return formatted, seed_s, compile_s
 
 
 def measure_runtime_speed(
@@ -779,33 +878,28 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="beamc-ci-bench-") as tmp:
         work = Path(tmp)
 
-        size_report: dict[str, Any] = {}
-        clbg_exes: dict[str, dict[str, Path]] = {}
+        arms: list[tuple[str, Toolchain]] = ([("base", base_tc)] if base_tc else []) + [("head", head_tc)]
+        t_size0 = time.perf_counter()
+        size_report, clbg_exes = measure_binary_sizes_parallel(arms, corpora, work)
+        binary_size_s = time.perf_counter() - t_size0
 
-        for arm, tc in ([("base", base_tc)] if base_tc else []) + [("head", head_tc)]:
-            assert tc is not None
-            pop_sz = build_popular_exe(tc, corpora["popular_exe"], work / f"{arm}_popular_apps")
-            exes, clbg_sz = build_and_verify_clbg(tc, work)
-            clbg_exes[arm] = exes
-            clbg_total = {
-                "file_bytes": sum(v["file_bytes"] for v in clbg_sz.values()),
-                "text_bytes": sum(v["text_bytes"] for v in clbg_sz.values()),
-                "rodata_bytes": sum(v["rodata_bytes"] for v in clbg_sz.values()),
-            }
-            cross_obj = measure_cross_obj_sizes(tc, corpora["corpus_40"], work)
-            size_report[arm] = {
-                "popular_exe": pop_sz,
-                "clbg_total": clbg_total,
-                "clbg_each": clbg_sz,
-                "cross_obj": cross_obj,
-            }
+        compile_report, seed_caches_s, compile_speed_s = measure_compile_speed(
+            base_tc, head_tc, corpora["corpus_40"], work, args.pairs
+        )
 
-        compile_report = measure_compile_speed(base_tc, head_tc, corpora["corpus_40"], work, args.pairs)
+        t_rt0 = time.perf_counter()
         runtime_report = measure_runtime_speed(
             clbg_exes.get("base"),
             clbg_exes["head"],
             work,
             args.pairs,
+        )
+        runtime_speed_s = time.perf_counter() - t_rt0
+
+        print(
+            f"[ci-bench] binary_size={binary_size_s:.1f}s seed_caches={seed_caches_s:.1f}s "
+            f"compile_speed={compile_speed_s:.1f}s runtime_speed={runtime_speed_s:.1f}s",
+            file=sys.stderr,
         )
 
     report = {

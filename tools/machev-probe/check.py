@@ -3,14 +3,19 @@
 decidable clauses of its row's `RowSat` (proofs/BeamcProofs/Sim/MachEv.lean:697)?
 
 usage: check.py rows.json events.jsonl [--stackmap sm.json] [--code-start ADDR] [--max-print N]
+                [--rt-rows rt-rows.tsv [--atoms atoms.bin]]
 rows.json: exported from Lean (`tools/machev-probe/RowExport.lean`: `abiTable Arch.x86`, `abiReal`).
 events.jsonl: from probe.py (pre / post snapshots around each call).
 
 Clauses checked (x86-64): see README.md (C1 resume, C2 ctx register, C3 CSRs / StackMap
-PhysReg roots, C4 regsKept, C5 ctx frame rule, C6 raise, C7 grow, C8 Relocated on immediate roots, C9 the result is a FullRepr).
+PhysReg roots, C4 regsKept, C5 ctx frame rule, C6 raise, C7 grow, C8 Relocated on immediate roots, C9 the result is a FullRepr,
+C11 the oracle rows do not suspend).
 Every failure names the clause and shows the pre / post words.
 """
-import json, sys, struct, collections
+import collections, json, os, struct, sys
+# C15's events carry bignums up to the 65535-limb limit (~1.26M decimal digits)
+if hasattr(sys, "set_int_max_str_digits"):
+    sys.set_int_max_str_digits(0)
 
 REGNO = {0: "rax", 1: "rcx", 2: "rdx", 3: "rbx", 4: "rsp", 5: "rbp", 6: "rsi", 7: "rdi",
          8: "r8", 9: "r9", 10: "r10", 11: "r11", 12: "r12", 13: "r13", 14: "r14", 15: "r15"}
@@ -58,6 +63,87 @@ def c10_check(e, stats, add_fail):
                 continue
             stats[(c, "c10-kept")] += 1
 
+def atom_names(path):
+    """The program's static atom table (`beamc_atom_table`, extracted from the executable by
+    run.sh), in the three layouts `beamrt::program::read_atoms` reads: header (count, extra);
+    extra 0: count x {u32 offset, u32 len} then the blob; `PACKED_ATOMS` (1) / `_DEFLATED_DIR` (2):
+    (directory length, name bytes), [u32 raw directory length], the directory (zlib-deflated for 2)
+    of uleb (length << 1 | explicit start, [start]), then the name pool. None if unreadable."""
+    import zlib
+    try:
+        t = open(path, "rb").read()
+        n, extra = struct.unpack_from("<II", t, 0)
+        if extra == 0:
+            blob = 8 + 8 * n
+            return [t[blob + o:blob + o + ln].decode(errors="replace")
+                    for o, ln in (struct.unpack_from("<II", t, 8 + 8 * i) for i in range(n))]
+        dlen, nb = struct.unpack_from("<II", t, 8)
+        if extra == 2:
+            d = zlib.decompress(t[20:20 + dlen]); pool = t[20 + dlen:20 + dlen + nb]
+        elif extra == 1:
+            d = t[16:16 + dlen]; pool = t[16 + dlen:16 + dlen + nb]
+        else:
+            return None
+        out, i, nxt = [], [0], 0
+        def uleb():
+            v = s = 0
+            while True:
+                b = d[i[0]]; i[0] += 1; v |= (b & 127) << s; s += 7
+                if b < 128:
+                    return v
+        for _ in range(n):
+            c = uleb(); ln = c >> 1
+            if c & 1:
+                st = uleb()
+            else:
+                st = nxt; nxt += ln
+            out.append(pool[st:st + ln].decode(errors="replace"))
+        return out
+    except Exception:
+        return None
+
+def admitted_builtins():
+    """The admitted builtins (`mach_verify::linear::table::ADMITTED`, the runtime gate's list and
+    `f0Builtins`), as `m:f/a`."""
+    import re
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../crates/beamc-core/src/mach_verify/linear/table.rs")
+    src = open(p).read() if os.path.exists(p) else ""
+    rows = ["%s:%s/%s" % m.groups() for m in
+            re.finditer(r'Admitted \{ module: "([^"]+)", function: "([^"]+)", arity: (\d+) \}', src)]
+    n = re.search(r"pub const ADMITTED_COUNT: usize = (\d+);", src)
+    # fail closed: a list this parse does not read in full would silently turn C11's gate off
+    if not rows or not n or len(rows) != int(n.group(1)):
+        print("check.py: read %d rows of ADMITTED from %s, ADMITTED_COUNT says %s" % (len(rows), p, n.group(1) if n else "nothing"))
+        sys.exit(2)
+    return set(rows)
+
+def suspend_keys():
+    """NativeThunk keys of the RT_ENTRIES rows with `suspends: true`
+    (crates/beamc-core/src/mach_verify/linear/table.rs); None when the table has no RT_ENTRIES."""
+    import re
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../crates/beamc-core/src/mach_verify/linear/table.rs")
+    src = open(p).read() if os.path.exists(p) else ""
+    if "RT_ENTRIES" not in src:
+        return None
+    rows = re.findall(r"RtEntry \{ key: NativeThunk::(\w+),(.*?)\}", src, re.S)
+    if not rows:
+        print("check.py: RT_ENTRIES present but no row read from %s" % p)
+        sys.exit(2)
+    return {k for k, body in rows if re.search(r"suspends: true", body)}
+
+def direct_bifs():
+    """`call_bif_direct`'s BIF ids (crates/beamc-core/src/abi_names/direct_bif.rs)."""
+    import os, re
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../crates/beamc-core/src/abi_names/direct_bif.rs")
+    src = open(p).read() if os.path.exists(p) else ""
+    return {int(m.group(1)): "%s:%s/%s" % (m.group(2), m.group(3), m.group(4))
+            for m in re.finditer(r'(\d+) => "([^"]+)", "([^"]+)", (\d+);', src)}
+
+# rt-rows report columns (one row per MFA reached through a result row's builtin branch)
+RT_COLS = ["mfa", "calls", "returned", "raised", "collected", "switched", "mbox_changed",
+           "pending_exit_set", "signals(calls/hits)", "self_changed", "world_changed", "ctx_fields_written",
+           "c9_args_not_fullrepr"]
+
 def main():
     rows = json.load(open(sys.argv[1]))
     evs = [json.loads(l) for l in open(sys.argv[2])]
@@ -67,7 +153,11 @@ def main():
         sys.exit(1)
     restores = [e["c10restore"] for e in evs if "c10restore" in e]
     abandoned = sum(e["c10abandoned"] for e in evs if "c10abandoned" in e)
-    evs = [e for e in evs if "meta" not in e and "c10restore" not in e and "c10abandoned" not in e]
+    evs_all = evs
+    sigfuns = next((e["meta_signals"] for e in evs if "meta_signals" in e), None)
+    c12_sets = [e["c12"] for e in evs if "c12" in e]
+    c12_between = [e["c12between"] for e in evs if "c12between" in e]
+    evs = [e for e in evs if "callee" in e]
     maxp = int(sys.argv[sys.argv.index("--max-print") + 1]) if "--max-print" in sys.argv else 5
     tnv = int(rows.get("consts", {}).get("theNonValue", "0"), 0) if rows.get("consts") else None
     nil = int(rows.get("consts", {}).get("termNil", "0"), 0) if rows.get("consts") else None
@@ -138,6 +228,68 @@ def main():
             return "cons" in frc and "tuple" in frc
         return True
     stats = collections.Counter(); fails = collections.defaultdict(list); noret = collections.Counter()
+    rt_rows = None
+    if "--rt-rows" in sys.argv:
+        rt_rows = collections.defaultdict(lambda: collections.defaultdict(collections.Counter))
+    ap = sys.argv[sys.argv.index("--atoms") + 1] if "--atoms" in sys.argv else None
+    atoms = atom_names(ap) if ap and os.path.exists(ap) else None
+    dbif = direct_bifs()
+    admitted = admitted_builtins()
+    name_at = {v: k for k, v in off.items()}
+    def mfa_of(e, row, a):
+        x = a[args[1]]
+        if row["sem"] == "bifDirect":
+            return dbif.get((x & 0xFFFFFFFF) >> 20, "bif#%d" % ((x & 0xFFFFFFFF) >> 20)), 0
+        m, f, n = x & 0xFFFF, (x >> 16) & 0xFFFF, (x >> 32) & 0xFFFF
+        if atoms and m < len(atoms) and f < len(atoms):
+            return "%s:%s/%d" % (atoms[m], atoms[f], n), n
+        return "atom#%d:atom#%d/%d" % (m, f, n), n
+    def rt_note(e, row, a, b, ca, cb, r0, r1):
+        mfa, n = mfa_of(e, row, a)
+        if row["sem"] == "bifDirect":
+            n = int(mfa.rsplit("/", 1)[1]) if "/" in mfa and mfa.rsplit("/", 1)[1].isdigit() else 0
+        t = rt_rows[mfa]
+        t["n"]["calls"] += 1
+        raised = (b[ret] == tnv) if row["sem"] == "bifDirect" else b[ret] == 0
+        t["n"]["raised" if raised else "returned"] += 1
+        if (r0.get("gc_count"), r0.get("gc_hits"), r0.get("young_ptr")) != (r1.get("gc_count"), r1.get("gc_hits"), r1.get("young_ptr")):
+            t["n"]["collected"] += 1
+        if r0.get("context_switches") != r1.get("context_switches"):
+            t["n"]["switched"] += 1
+        if r0.get("mbox_len") != r1.get("mbox_len"):
+            t["n"]["mbox_changed"] += 1
+        if r0.get("pending_exit") != r1.get("pending_exit"):
+            t["n"]["pending_exit_set"] += 1
+        # per calling thread: a call the process was switched out of may return on another
+        # thread, so its count is not measured
+        if "signals" in r0 and "signals" in r1 and r0.get("context_switches") == r1.get("context_switches"):
+            d = r1["signals"] - r0["signals"]
+            t["n"]["signal_hits"] += d
+            t["n"]["signal_calls"] += 1 if d else 0
+        else:
+            t["n"]["signals_unmeasured"] += 1
+        for k in ("dict_len", "monitors_len", "trap_exit", "name"):
+            if r0.get(k) != r1.get(k):
+                t["self"][k] += 1
+        for k in ("atoms_dynamic", "pterm_retired_gen", "ets_next_tid"):
+            if r0.get(k) != r1.get(k):
+                t["world"][k] += 1
+        for i in range(min(len(ca), len(cb))):
+            if ca[i] != cb[i]:
+                t["ctx"][name_at.get(i * 8, "off%d" % (i * 8))] += 1
+        if fr is not None and row["sem"] == "bifDirect" and "/" not in mfa:
+            # an unknown BIF id: its arity, so which of rdx/rcx/r8 are arguments, is not known
+            t["args"]["undecided(arity)"] += 1
+        elif fr is not None:
+            # only the first n decoded words are arguments (bifDirect: rdx, rcx, r8; the rest
+            # hold whatever the caller left there)
+            for j, d in enumerate((e["pre"].get("args") or [])[:n]):
+                if d and d.get("truncated"):
+                    t["args"]["x%d:undecided" % j] += 1
+                elif d:
+                    for k in d["kinds"]:
+                        if not fr_allows(k[0], k[1], d["kinds"]):
+                            t["args"]["x%d:%s" % (j, k[0])] += 1
     for e in evs:
         if e["callee"] not in R:
             # a probed runtime call that is not a MachEv row (rt.GcAlloc): C10 only
@@ -275,6 +427,25 @@ def main():
                              (which, b[ret] if which == "rax" else cw(cb, which),
                               ", ".join("%s%s" % (k[0], " (inside a cell)" if k[1] else "") for k in bad),
                               ",".join(fr["fullRepr"])))
+        # C11 (rt-row family §6) on a result row's builtin branch (bifDirect; applyMfa returned
+        # through xret or raised): the oracle rows do not suspend (`suspends: false` for
+        # CallBifDirect / ApplyMfaPacked): the process's context-switch count is the same at the
+        # return as at the entry. Everything else §6 reads (collects, mailbox, pending exit,
+        # signals pushed, the process's own fields, world counters, ctx fields written, the
+        # arguments' FullRepr) is per MFA, recorded in the rt-rows report (`--rt-rows`).
+        r0, r1 = e["pre"].get("rt"), e["post"].get("rt")
+        builtin = row["sem"] == "bifDirect" or (row["sem"] == "applyMfa" and dec is not None and
+                                                 (b[ret] == 0 or e["post"].get("rax_sym", "").startswith("beamc_xret")))
+        if builtin and r0 and r1 and "context_switches" in r0:
+            stats[(e["callee"], "c11-checked")] += 1
+            if r1["context_switches"] != r0["context_switches"]:
+                mfa = mfa_of(e, row, a)[0]
+                # an admitted builtin (the runtime gate's list, ADMITTED / f0Builtins) that
+                # suspends breaks a trusted row: a gate failure even in report mode
+                cl = "C11 suspends (admitted builtin: GATE)" if mfa in admitted else "C11 suspends"
+                fail(cl, "%s: context switches %d -> %d during the call" % (mfa, r0["context_switches"], r1["context_switches"]))
+            if rt_rows is not None:
+                rt_note(e, row, a, b, ca, cb, r0, r1)
         # C10 R-GC-CSR (machRoots' frameLoc, MachEv): a caller frame's CSR root that a younger frame
         # saved lives in that frame's save slot; a collection relocates it there. Per such root
         # (the probe locates it with the StackMap): the term it stands for is the same after the
@@ -299,21 +470,99 @@ def main():
             stats[("c10-restore", "undecided")] += 1
         elif r["fp_before"] != r["fp_reg"]:
             fails[("rt.c10restore", "C10 R-GC-CSR restore")].append((r["event"], "", "csr %d: restored register %#x stands for a different term" % (r["csr"], r["reg"])))
+    if rt_rows is not None:
+        fmt = lambda c: ", ".join("%s:%d" % kv for kv in sorted(c.items())) or "0"
+        with open(sys.argv[sys.argv.index("--rt-rows") + 1], "w") as o:
+            o.write("\t".join(RT_COLS) + "\n")
+            for mfa in sorted(rt_rows):
+                t = rt_rows[mfa]; n = t["n"]
+                sig = "%d/%d" % (n["signal_calls"], n["signal_hits"]) + (" (+%d unmeasured)" % n["signals_unmeasured"] if n["signals_unmeasured"] else "")
+                o.write("\t".join(map(str, [mfa, n["calls"], n["returned"], n["raised"], n["collected"], n["switched"],
+                                             n["mbox_changed"], n["pending_exit_set"], sig, fmt(t["self"]),
+                                             fmt(t["world"]), fmt(t["ctx"]), fmt(t["args"])])) + "\n")
     print("# MachEv row check (v1): %d events" % len(evs))
     print("- C10 restores checked %d (undecided %d, slot reused by then %d, frames left another way %d)" % (stats[("c10-restore", "n")], stats[("c10-restore", "undecided")], stats[("c10-restore", "slot reused")], abandoned))
     for c in sorted(set(k[0] for k in stats) - {"c10-restore"}):
         n = stats[(c, "events")]
         bad = sum(len(v) for k, v in fails.items() if k[0] == c and "v2" not in k[1])
-        print("- %-22s events %6d  no-return %4d  hard-failures %d  csr-moved-as-root %d  c9-results %d (undecided %d)  c10-roots %d (moved %d, of them weak %d, kept outside the evacuated block %d, undecided %d)" % (c, n, noret[c], bad, stats[(c, "csr-moved-root")], stats[(c, "c9-checked")], stats[(c, "c9-undecided")], stats[(c, "c10-roots")], stats[(c, "c10-moved")], stats[(c, "c10-moved-weak")], stats[(c, "c10-kept")], stats[(c, "c10-undecided")]))
+        print("- %-22s events %6d  no-return %4d  hard-failures %d  csr-moved-as-root %d  c9-results %d (undecided %d)  c11 %d  c10-roots %d (moved %d, of them weak %d, kept outside the evacuated block %d, undecided %d)" % (c, n, noret[c], bad, stats[(c, "csr-moved-root")], stats[(c, "c9-checked")], stats[(c, "c9-undecided")], stats[(c, "c11-checked")], stats[(c, "c10-roots")], stats[(c, "c10-moved")], stats[(c, "c10-moved-weak")], stats[(c, "c10-kept")], stats[(c, "c10-undecided")]))
     if fr is None:
         print("C9 not checked: rows.json has no `fullRepr` (re-export it with RowExport.lean)")
     for (c, cl), lst in sorted(fails.items()):
         print("\n## %s / %s: %d" % (c, cl, len(lst)))
         for eid, site, msg in lst[:maxp]:
             print("  #%d at %s: %s" % (eid, site, msg))
+    # C12 (exit signals as the environment's end): (a) every pending exit is set inside
+    # fetch_signals: a change of pending_exit between two fetches, or a consumed pending exit no
+    # fetch set, fails unless its caller is a scoped end (grow's system_limit: STACK-EXIT);
+    # (b) a killed compiled process's last runtime entry is a row that suspends (RT_ENTRIES
+    # `suspends: true`, read from table.rs; not checked while there is no RT_ENTRIES).
+    # A dispatch thunk's call suspends when its row or the builtin behind it does
+    # (call_suspends(t, b) = t.suspends || b.suspends, P1 12-15): an admitted builtin has the
+    # ADMITTED row (suspends: false), any other builtin (or one this check cannot name) has no row
+    # and counts as suspending.
+    susp = suspend_keys()
+    c12b = {"suspends": 0, "other": 0, "not_compiled": 0}
+    def builtin_of(c):
+        x = c.get("last_arg")
+        if x is None:
+            return None
+        if c["last_entry"] == "CallBifDirect":
+            return dbif.get((x & 0xFFFFFFFF) >> 20)
+        m, f, n = x & 0xFFFF, (x >> 16) & 0xFFFF, (x >> 32) & 0xFFFF
+        return "%s:%s/%d" % (atoms[m], atoms[f], n) if atoms and m < len(atoms) and f < len(atoms) else None
+    dispatch = ("CallBifDirect", "ApplyMfaPacked", "ApplyMfa", "ApplyFun")
+    for c in c12_sets:
+        if c.get("last_entry") is None:
+            c12b["not_compiled"] += 1
+        elif susp is None:
+            pass
+        elif c["last_entry"] in susp:
+            c12b["suspends"] += 1
+        elif c["last_entry"] in dispatch and builtin_of(c) not in admitted:
+            # the builtin has no row (or is not named): suspends
+            c12b["suspends"] += 1
+            stats[("c12", "builtin-suspends")] += 1
+        else:
+            c12b["other"] += 1
+            fails[("c12", "C12b killed outside a suspending entry")].append(
+                (0, "", "process %d: last runtime entry %s%s is not a suspends row (RT_ENTRIES: %s); taken in %s" %
+                 (c["pid"], c["last_entry"], " (" + str(builtin_of(c)) + ", admitted)" if c["last_entry"] in dispatch else "",
+                  ",".join(sorted(susp)), c.get("caller"))))
+    for b in c12_between:
+        bt = b.get("bt", "")
+        # STACK-EXIT: grow's own system_limit only (the pending reason is the atom system_limit,
+        # preassigned id 17: an immediate atom word in the PendingExit bytes)
+        sl = struct.pack("<Q", (17 << 6) | 0x0B).hex()
+        if ("grow_stack" in bt or "stack_exhausted" in bt) and sl in (b.get("pe") or ""):
+            stats[("c12", "stack-exit")] += 1
+            continue
+        frames = [l.split(" in ")[-1].split(" (")[0] for l in bt.splitlines() if l.startswith("#")][:6]
+        fails[("c12", "C12a pending exit set outside fetch_signals")].append(
+            (0, "", "process %d%s: %s" % (b["pid"], " consumed at " + b["consumed_at"] if b.get("consumed_at") else "", " <- ".join(frames))))
+    c12_meta = next((e["meta_c12"] for e in evs_all if "meta_c12" in e), None)
+    if c12_meta is None:
+        print("- C12 not armed (no meta_c12: the probe predates C12 or its layout lacks pending_exit / id)")
+    elif not c12_sets and not c12_between:
+        print("- C12: no exit observed (fetch_signals breakpoints: %d)" % c12_meta.get("fetch", 0))
+    if c12_sets or c12_between:
+        print("- C12 exits set in fetch_signals %d (callers %s); set elsewhere %d (stack-exit %d); killed compiled processes: last entry suspends %d (of them through a builtin without a row %d), other %d, not compiled %d%s" %
+              (len(c12_sets), dict(collections.Counter(c.get("caller") for c in c12_sets)), len(c12_between), stats[("c12", "stack-exit")],
+               c12b["suspends"], stats[("c12", "builtin-suspends")], c12b["other"], c12b["not_compiled"], "" if susp is not None else " (C12b not checked: no RT_ENTRIES in table.rs)"))
+    for k in sorted(k for k in fails if k[0] == "c12"):
+        print("## c12 / %s: %d" % (k[1], len(fails[k])))
+        for eid, site, msg in fails[k][:maxp]:
+            print("  %s" % msg)
+    print("- C11 admitted builtins (ADMITTED): %d; signal functions probed: %s" %
+          (len(admitted), ", ".join(sigfuns) if sigfuns else "none (signals unmeasured)"))
     hard = sum(len(v) for k, v in fails.items() if "v2" not in k[1])
+    gate = sum(len(v) for k, v in fails.items() if "GATE" in k[1])
+    if gate:
+        # 4: a clause that holds for every admitted builtin failed: red in report mode too
+        sys.exit(4)
     # 3: some clause failed (report mode turns only this into a warning); any other non-zero
     # exit is the checker itself failing.
     sys.exit(3 if hard else 0)
 
-main()
+if __name__ == "__main__":
+    main()

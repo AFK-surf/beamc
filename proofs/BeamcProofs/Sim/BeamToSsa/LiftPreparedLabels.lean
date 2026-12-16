@@ -389,6 +389,313 @@ theorem prepared_module_labels {prog : beam.BeamProgram} {plan : ssa.program.Lif
                  exact same.labels labelled)
             | obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared)
 
+/-! ### A function ID names one label of its module
+
+`module_functions` starts every label at `NONE` and writes each new function's row number at its
+entry label only, the row numbers growing and staying below `NONE` (`check_function_count`). So a
+label holding an ID other than `NONE` is the only label of its module holding it. -/
+
+/-- Off `NONE`, a module's labels name each function ID from one label only. -/
+def LabelsInjective (labels : List U32) : Prop :=
+  ∀ (l l' : Nat) (id : U32), id ≠ ssa.program.NONE → labels[l]? = some id → labels[l']? = some id → l = l'
+
+private theorem LabelsInjective.set {labels : List U32} {e : Nat} {v : U32}
+    (inj : LabelsInjective labels) (fresh : ∀ (l : Nat) (id : U32), labels[l]? = some id → id ≠ ssa.program.NONE → id ≠ v) :
+    LabelsInjective (labels.set e v) := by
+  intro l l' id named at1 at2
+  by_cases h1 : e = l <;> by_cases h2 : e = l'
+  · exact h1.symm.trans h2
+  · subst h1
+    rw [List.getElem?_set_self'] at at1
+    obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp at1
+    rw [List.getElem?_set_ne h2] at at2
+    exact absurd rfl (fresh l' _ at2 named)
+  · subst h2
+    rw [List.getElem?_set_self'] at at2
+    obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp at2
+    rw [List.getElem?_set_ne h1] at at1
+    exact absurd rfl (fresh l _ at1 named)
+  · rw [List.getElem?_set_ne h1] at at1
+    rw [List.getElem?_set_ne h2] at at2
+    exact inj l l' id named at1 at2
+
+private theorem labels_none_injective (n : Nat) : LabelsInjective (List.replicate n ssa.program.NONE) := by
+  intro l _ id named found _
+  rw [List.getElem?_replicate] at found
+  split at found
+  · exact (named (Option.some.inj found).symm).elim
+  · cases found
+
+/-- Registering a function keeps the labels injective off `NONE`: its row number is new. -/
+private theorem register_injective {m : beam.BeamModule} {mi start header stop : Usize}
+    {modAtom : U32} {atoms labels updatedLabels : Slice U32}
+    {tables updated : ssa.program.Tables}
+    (run : ssa.program.register_function mi m modAtom atoms labels
+      tables (start, header, stop) = ok (.Ok (), updatedLabels, updated))
+    (held : LabelsOf mi.val labels.val tables.funcs.val) (inj : LabelsInjective labels.val) :
+    LabelsInjective updatedLabels.val := by
+  unfold ssa.program.register_function at run
+  simp only [lift, bind_ok] at run
+  obtain ⟨operands, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases operands with
+  | Err _ =>
+    simp [core.result.Result.Insts.CoreOpsTry.branch,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+  | Ok pair =>
+    obtain ⟨_, _⟩ := pair
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
+    obtain ⟨checked, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases checked with
+    | Err _ =>
+      simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+    | Ok _ =>
+      simp only [bind_ok] at run
+      obtain ⟨counted, countRun, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases counted
+      case Err _ =>
+        simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+      have small := LiftProgram.check_function_count_ok countRun
+      simp only [bind_ok] at run
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨entry, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨⟨_, back⟩, opened, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, pushed, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨packed, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases packed with
+      | Err _ =>
+        simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+      | Ok _ =>
+        simp only [bind_ok] at run
+        obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+        simp at run
+        obtain ⟨rfl, rfl⟩ := run
+        unfold Slice.index_mut_usize at opened
+        obtain ⟨_, _, opened⟩ := (bind_eq_ok _ _ _).mp opened
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective opened)
+        rw [Slice.set_val_eq]
+        refine LabelsInjective.set inj fun l id found named same => ?_
+        obtain ⟨j, _, row, wrap, _⟩ := held l id found named
+        have below := (List.getElem?_eq_some_iff.mp row).1
+        have value := congrArg UScalar.val same
+        have small' : tables.funcs.val.length < 2 ^ 32 - 1 := by simpa using small
+        simp [UScalar.cast_val_eq] at value
+        have : id.val ≤ j := wrap ▸ Nat.mod_le _ _
+        omega
+
+private theorem module_functions_injective {mi : Usize} {m : beam.BeamModule} {modAtom : U32}
+    {atoms : Slice U32} {tab : ssa.program.Tables} :
+    Post (ssa.program.module_functions mi m modAtom atoms tab) (fun out =>
+      match out.1 with
+      | .Ok labels => LabelsInjective labels.val
+      | .Err _ => True) := by
+  intro out run
+  unfold ssa.program.module_functions at run
+  simp only [lift, bind_ok] at run
+  obtain ⟨initial, resized, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨scanned, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases scanned with
+  | Err _ =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
+    obtain ⟨failed, residual, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain rfl := Result.ok_injective run
+    cases failed with
+    | Ok _ => simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at residual
+    | Err _ => trivial
+  | Ok ranges =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
+    have empty : ∃ n, initial.val = List.replicate n ssa.program.NONE := by
+      have spec := alloc.vec.Vec.resize_spec core.clone.CloneU32 (alloc.vec.Vec.new U32)
+        (UScalar.cast .Usize m.label_count) ssa.program.NONE rfl
+      obtain ⟨made, madeAt, value⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp spec
+      obtain rfl := Result.ok_injective (madeAt.symm.trans resized)
+      exact ⟨_, by simpa [List.resize] using value⟩
+    obtain ⟨_, empty⟩ := empty
+    refine post_loop (invariant := fun (state : ssa.program.Tables × alloc.vec.Vec U32 × Usize) =>
+        LabelsOf mi.val state.2.1.val state.1.funcs.val ∧ LabelsInjective state.2.1.val)
+      (property := fun out =>
+        match out.1 with
+        | .Ok labels => LabelsInjective labels.val
+        | .Err _ => True)
+      ⟨by rw [empty]; exact labels_none _ _ _, by rw [empty]; exact labels_none_injective _⟩ ?_ out run
+    rintro ⟨current, labels, f⟩ ⟨held, inj⟩ step stepped
+    dsimp only at stepped
+    unfold ssa.program.module_functions_loop.body at stepped
+    dsimp only at stepped
+    split at stepped
+    · obtain rfl := Result.ok_injective stepped
+      exact inj
+    · obtain ⟨⟨start, header⟩, _, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      obtain ⟨_, _, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      obtain ⟨stop, _, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      simp only [lift, bind_ok] at stepped
+      obtain ⟨⟨result, written, updated⟩, registered, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      cases result with
+      | Ok _ =>
+        obtain rfl := Result.ok_injective stepped
+        exact ⟨(register_labels registered held).1, register_injective registered held inj⟩
+      | Err _ =>
+        obtain rfl := Result.ok_injective stepped
+        trivial
+
+private theorem build_module_injective {mi : Usize} {m : beam.BeamModule} {atoms : ssa.atoms.AtomTable}
+    {base : Usize} {decoded : Slice beam.etf.EtfTerm} {tab after : ssa.program.Tables} {mc : ssa.program.ModCtx}
+    (run : ssa.program.build_module mi m atoms base decoded tab = ok (.Ok mc, after)) :
+    LabelsInjective mc.label_func.val := by
+  unfold ssa.program.build_module at run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨literals, pool⟩, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases literals with
+  | Err _ =>
+    simp [core.result.Result.Insts.CoreOpsTry.branch,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+  | Ok _ =>
+    simp only [uncurry_apply_pair] at run
+    rw [branch_ok, bind_ok] at run
+    obtain ⟨⟨functions, tables⟩, built, run⟩ := (bind_eq_ok _ _ _).mp run
+    have inj := module_functions_injective _ built
+    cases functions with
+    | Err _ =>
+      simp [core.result.Result.Insts.CoreOpsTry.branch,
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+    | Ok labels =>
+      simp only [uncurry_apply_pair] at run
+      rw [branch_ok, bind_ok] at run
+      obtain ⟨⟨exported, keys⟩, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases exported with
+      | Err _ =>
+        simp [core.result.Result.Insts.CoreOpsTry.branch,
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+      | Ok _ =>
+        simp only [uncurry_apply_pair] at run
+        rw [branch_ok, bind_ok] at run
+        obtain ⟨made, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+        obtain rfl := core.result.Result.Ok.inj made
+        exact inj
+
+/-- Every module's labels are injective off `NONE`. -/
+def ModulesInjective (mods : List ssa.program.ModCtx) : Prop :=
+  ∀ (k : Nat) mc, mods[k]? = some mc → LabelsInjective mc.label_func.val
+
+private theorem module_tables_injective {prog : beam.BeamProgram} {atoms : ssa.atoms.AtomTable}
+    {base : Slice U32} {decoded : Slice (alloc.vec.Vec beam.etf.EtfTerm)} {tab : ssa.program.Tables} :
+    Post (ssa.program.build_module_tables prog atoms base decoded tab) (fun out =>
+      match out.1 with
+      | .Ok (mods, _) => ModulesInjective mods.val
+      | .Err _ => True) := by
+  intro out run
+  unfold ssa.program.build_module_tables at run
+  refine post_loop (invariant := fun (state : ssa.program.Tables × alloc.vec.Vec ssa.program.ModCtx ×
+        alloc.vec.Vec (U64 × U32) × Usize) => ModulesInjective state.2.1.val)
+    (property := fun out =>
+      match out.1 with
+      | .Ok (mods, _) => ModulesInjective mods.val
+      | .Err _ => True)
+    (fun _ _ found => by cases found) ?_ out run
+  rintro ⟨current, mods, keys, mi⟩ held step stepped
+  change ModulesInjective mods.val at held
+  dsimp only at stepped
+  unfold ssa.program.build_module_tables_loop.body at stepped
+  dsimp only at stepped
+  split at stepped
+  · obtain rfl := Result.ok_injective stepped
+    exact held
+  · obtain ⟨_, _, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+    obtain ⟨_, _, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+    simp only [lift, bind_ok] at stepped
+    obtain ⟨_, _, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+    obtain ⟨⟨result, updated⟩, built, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+    cases result with
+    | Err _ =>
+      obtain rfl := Result.ok_injective stepped
+      trivial
+    | Ok mc =>
+      obtain ⟨_, _, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      obtain ⟨added, pushed, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      obtain ⟨next, advanced, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      obtain rfl := Result.ok_injective stepped
+      have fresh := build_module_injective built
+      have appended := push_ok _ _ _ pushed
+      intro k module found
+      change added.val[k]? = some module at found
+      rw [appended] at found
+      by_cases old : k < mods.val.length
+      · rw [List.getElem?_append_left old] at found
+        exact held k module found
+      · rw [List.getElem?_append_right (by omega)] at found
+        obtain rfl : module = mc := by
+          rcases h : k - mods.val.length with _ | n
+          · rw [h] at found
+            exact (Option.some.inj found).symm
+          · rw [h] at found
+            cases found
+        exact fresh
+
+/-- **The production preparation names each function from one label of its module**: off `NONE`,
+every module's `label_func` is injective. -/
+theorem prepared_labels_injective {prog : beam.BeamProgram} {plan : ssa.program.LiftPlan}
+    {d : Bool} (prepared : ssa.program.lift_prepare_with_on_load prog d = ok (.Ok plan)) :
+    ModulesInjective plan.ctx.mods.val := by
+  unfold ssa.program.lift_prepare_with_on_load at prepared
+  simp only [lift, bind_ok] at prepared
+  obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+  obtain ⟨⟨_, _⟩, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+  obtain ⟨⟨collected, _⟩, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+  cases collected with
+  | Err _ =>
+    simp [core.result.Result.Insts.CoreOpsTry.branch,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at prepared
+  | Ok result =>
+    obtain ⟨bases, decoded⟩ := result
+    change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue (bases, decoded))) _ = _ at prepared
+    rw [bind_ok] at prepared
+    obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+    obtain ⟨⟨_, _⟩, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+    obtain ⟨⟨built, tab⟩, tables, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+    have inj := module_tables_injective _ tables
+    cases built with
+    | Err _ =>
+      simp [core.result.Result.Insts.CoreOpsTry.branch,
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at prepared
+    | Ok result =>
+      obtain ⟨mods, modKeys⟩ := result
+      change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue (mods, modKeys))) _ = _ at prepared
+      rw [bind_ok] at prepared
+      obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+      obtain ⟨unique, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+      cases unique with
+      | Err _ =>
+        simp [core.result.Result.Insts.CoreOpsTry.branch,
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at prepared
+      | Ok checked =>
+        change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue checked)) _ = _ at prepared
+        rw [bind_ok] at prepared
+        obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+        obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+        obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+        split at prepared
+        all_goals
+          repeat (first
+            | (obtain ⟨⟨resolved, changed, _⟩, resolving, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+               have same := resolve_tables_labels _ resolving
+               cases resolved with
+               | Err _ =>
+                 simp [core.result.Result.Insts.CoreOpsTry.branch,
+                   core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at prepared
+               | Ok records =>
+                 change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue records)) _ = _ at prepared
+                 rw [bind_ok] at prepared
+                 simp at prepared
+                 subst plan
+                 intro k changed' found
+                 obtain ⟨mc, old, labels⟩ := same k changed' found
+                 rw [labels]
+                 exact inj k mc old)
+            | obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared)
+
 /-- Distinct `u32` function IDs bound the number of installed functions. -/
 private theorem functions_fit {program : ssa.SsaProgram}
     (unique : (program.functions.val.map (fun f => f.id.val)).Nodup) : program.functions.val.length ≤ 2 ^ 32 := by

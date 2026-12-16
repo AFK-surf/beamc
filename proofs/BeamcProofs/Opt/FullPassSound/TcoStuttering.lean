@@ -118,20 +118,20 @@ structure TcoPlan {World : Type} (runtime : Runtime World)
     FullSsa.step runtime target t = .next out t' →
     ∃ n tr s', Segment (FullSsa.step runtime source) s n tr s' ∧
       rel t' s' ∧
-      eraseRuntimeEvents tr = eraseRuntimeEvents out ∧
+      eraseInternalEvents tr = eraseInternalEvents out ∧
       (n = 0 → rank t' s' < rank t s)
   done_classify : ∀ {t s out final}, rel t s →
     FullSsa.step runtime target t = .done out final →
     (∃ v, out = [.evReturn v] ∧ final = .returned v ∧ returningFrame s.frame v) ∨
     (∃ n tr last s', Segment (FullSsa.step runtime source) s n tr s' ∧
       FullSsa.step runtime source s' = .done last final ∧
-      eraseRuntimeEvents (tr ++ last) = eraseRuntimeEvents out)
+      eraseInternalEvents (tr ++ last) = eraseInternalEvents out)
   blocked_sim : ∀ {t s out t'}, rel t s →
     FullSsa.step runtime target t = .blocked out t' →
     ∃ n tr last s' s'', Segment (FullSsa.step runtime source) s n tr s' ∧
       FullSsa.step runtime source s' = .blocked last s'' ∧
       rel t' s'' ∧
-      eraseRuntimeEvents (tr ++ last) = eraseRuntimeEvents out
+      eraseInternalEvents (tr ++ last) = eraseInternalEvents out
 
 /-- Generic `k`-step silent tail-return stack unwinding theorem for any `TcoPlan`:
 unwinds all `k` pending `isTailFrame` frames in `k` silent (`[]`) steps and
@@ -144,7 +144,7 @@ theorem TcoPlan.unwind_tailStack {World : Type} {runtime : Runtime World}
     ∃ n tr s',
       Segment (FullSsa.step runtime source) ⟨frame, stack, proc⟩ n tr s' ∧
       FullSsa.step runtime source s' = .done [.evReturn v] (.returned v) ∧
-      eraseRuntimeEvents (tr ++ [.evReturn v]) = eraseRuntimeEvents [.evReturn v] := by
+      eraseInternalEvents (tr ++ [.evReturn v]) = eraseInternalEvents [.evReturn v] := by
   induction stack generalizing frame with
   | nil =>
     exact ⟨0, [], ⟨frame, [], proc⟩, Segment.nil _, plan.baseFrame_return hret, rfl⟩

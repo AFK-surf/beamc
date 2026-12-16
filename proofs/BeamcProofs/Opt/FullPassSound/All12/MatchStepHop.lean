@@ -35,7 +35,7 @@ def StutteringSimulation.ofMatchStep {World : Type} {source target : StepFn (Sta
     (matched : ∀ {s t}, related s t → ProgramSimulation.MatchStep source related s (target t))
     (progress : ∀ {s t}, related s t → ∀ {obs t'}, target t = .next obs t' →
       ∃ n trace s', Segment source s n trace s' ∧ related s' t' ∧
-        eraseRuntimeEvents trace = eraseRuntimeEvents obs ∧ (n = 0 → rank t' s' < rank t s)) :
+        eraseInternalEvents trace = eraseInternalEvents obs ∧ (n = 0 → rank t' s' < rank t s)) :
     StutteringSimulation target source where
   related := fun t s => related s t
   rank := rank
@@ -63,7 +63,7 @@ noncomputable def ResumableHop.ofMatchStep {World : Type} {source target : StepF
     (matched : ∀ {s t}, related s t → ProgramSimulation.MatchStep source related s (target t))
     (progress : ∀ {s t}, related s t → ∀ {obs t'}, target t = .next obs t' →
       ∃ n trace s', Segment source s n trace s' ∧ related s' t' ∧
-        eraseRuntimeEvents trace = eraseRuntimeEvents obs ∧ (n = 0 → rank t' s' < rank t s))
+        eraseInternalEvents trace = eraseInternalEvents obs ∧ (n = 0 → rank t' s' < rank t s))
     (stuck : ∀ {s t}, related s t → target t = .stuck →
       ∃ n trace s', Segment source s n trace s' ∧ source s' = .stuck)
     {s₀ t₀ : State World} (start : related s₀ t₀) :

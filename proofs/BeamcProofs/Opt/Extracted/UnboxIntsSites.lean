@@ -42,7 +42,7 @@ structure IntRankedStep {World : Type} (runtime : Runtime World) (source target 
     ∃ n trace s',
       Segment (FullSsa.step runtime source) s n trace s' ∧
       related s' t' ∧
-      eraseRuntimeEvents trace = eraseRuntimeEvents output ∧
+      eraseInternalEvents trace = eraseInternalEvents output ∧
       (n = 0 → rank t' s' < rank t s)
 
 section Sites
@@ -64,7 +64,7 @@ theorem intStep_done (runtime : Runtime World) (env : UnboxIntsEnv edit hpwf hsr
     {s t : State World} {trS trT : Trace} {final : Final}
     (hS : FullSsa.step runtime source s = .done trS final)
     (hT : FullSsa.step runtime target t = .done trT final)
-    (hobs : eraseRuntimeEvents trS = eraseRuntimeEvents trT) :
+    (hobs : eraseInternalEvents trS = eraseInternalEvents trT) :
     IntRankedStep runtime source target (env.UnboxIntsRel runtime) (env.unboxIntsRank) s t :=
   ⟨by rw [hT]; exact ⟨[], trS, s, .refl s, hS, by simpa only [List.nil_append] using hobs⟩,
    fun hstep => by rw [hT] at hstep; cases hstep⟩
@@ -73,7 +73,7 @@ theorem intStep_one (runtime : Runtime World) (env : UnboxIntsEnv edit hpwf hsrc
     {s t s' t' : State World} {trS trT : Trace}
     (hS : FullSsa.step runtime source s = .next trS s')
     (hT : FullSsa.step runtime target t = .next trT t')
-    (hobs : eraseRuntimeEvents trS = eraseRuntimeEvents trT)
+    (hobs : eraseInternalEvents trS = eraseInternalEvents trT)
     (hrel : env.UnboxIntsRel runtime s' t') :
     IntRankedStep runtime source target (env.UnboxIntsRel runtime) (env.unboxIntsRank) s t :=
   ⟨by rw [hT]; exact ⟨trS ++ [], s', .next hS (.refl _), by simpa only [List.append_nil] using hobs, hrel⟩,
@@ -86,7 +86,7 @@ theorem intStep_one (runtime : Runtime World) (env : UnboxIntsEnv edit hpwf hsrc
 theorem intStep_targetSilent (runtime : Runtime World) (env : UnboxIntsEnv edit hpwf hsrc htgt)
     {s t t' : State World} {trT : Trace}
     (hT : FullSsa.step runtime target t = .next trT t')
-    (hobs : eraseRuntimeEvents trT = [])
+    (hobs : eraseInternalEvents trT = [])
     (hrel : env.UnboxIntsRel runtime s t')
     (hrank : env.unboxIntsRank t' s < env.unboxIntsRank t s) :
     IntRankedStep runtime source target (env.UnboxIntsRel runtime) (env.unboxIntsRank) s t :=

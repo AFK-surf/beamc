@@ -36,6 +36,11 @@ theorem lower_program_functions {prog : ssa.SsaProgram} {target : Target} {mode 
       ∀ i (h : i < low.functions.val.length) (hp : i < prog.functions.val.length),
         lower_rt.lower_function_with_atom_mode prog.functions.val[i] all mode = ok (.Ok low.functions.val[i]) := by
   unfold lower_rt.lower_program_mode lower_rt.lower_program_mode_loop at run
+  obtain ⟨fit, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases fit
+  · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases Result.ok_injective run
+  try simp only [↓reduceIte] at run
   obtain ⟨all, hall, run⟩ := (bind_eq_ok _ _ _).mp run
   refine ⟨all, hall, ?_⟩
   let I : alloc.vec.Vec lower_rt.LowFunction × Usize → Prop := fun p =>
@@ -283,46 +288,91 @@ theorem lower_split_function_checked {split : ssa.SsaFunction} {mode : U64} {low
 /-- In the certified build every lowering stage of L1 / L4 / L5 is unproven, so it is not run. -/
 theorem stage_proven_certified {mode : U64} {stage : U32}
     (cert : mode &&& build_mode.CERTIFIED ≠ 0#u64)
-    (sched : stage ≠ build_mode.OPT_SCHEDULE) (remat : stage ≠ build_mode.OPT_REMAT) :
+    (sched : stage ≠ build_mode.OPT_SCHEDULE) (remat : stage ≠ build_mode.OPT_REMAT)
+    (wide : stage ≠ build_mode.LOWER_SPLIT_WIDE_OPS) :
     build_mode.stage_proven mode stage = ok false := by
   unfold build_mode.stage_proven
-  simp [lift, cert, sched, remat]
+  simp [lift, cert, sched, remat, wide]
 
-/-- **One function, certified build**: a successful `lower_function_with_atom_mode` had no wide
-operations (L1 rejects them), and the lowered SSA is `rebuild_heap_checks` after
-`insert_cycle_reductions` (L4 and L5 are not run), with the checks of `CheckedLowering`. -/
+/-- The function the certified build lowers: `f` itself, or, when `f` has wide operations, its
+checked split (L1, stage 101), after the scans the split's proof reads (`verify_code`,
+`prims_unaliased`, `wide_fails_plain`). -/
+def CertifiedSplit (f : ssa.SsaFunction) (all : U32) (g0 : ssa.SsaFunction) : Prop :=
+  (lower_rt.has_wide_ops f = ok false ∧ g0 = f) ∨
+    (lower_rt.has_wide_ops f = ok true ∧ ssa.verify.verify_code f = ok 0#u8 ∧
+      lower_rt.prims_unaliased f = ok true ∧ lower_rt.wide_fails_plain f = ok true ∧
+      lower_rt.split_wide_ops_checked f all = ok (g0, true))
+
+/-- **One function, certified build**: a successful `lower_function_with_atom_mode` lowers the
+function `g0` of `CertifiedSplit` (L1 splits wide operations only through the checked split), and
+the lowered SSA is `rebuild_heap_checks` after `insert_cycle_reductions` of `g0` (L4 and L5 are
+not run), with the checks of `CheckedLowering`. -/
 theorem lower_function_certified {f : ssa.SsaFunction} {all : U32} {mode : U64}
     {lf : lower_rt.LowFunction} (cert : mode &&& build_mode.CERTIFIED ≠ 0#u64)
     (run : lower_rt.lower_function_with_atom_mode f all mode = ok (.Ok lf)) :
-    lower_rt.has_wide_ops f = ok false ∧
-    ∃ withReds, lower_rt.insert_cycle_reductions f = ok withReds ∧
+    ∃ g0, CertifiedSplit f all g0 ∧
+    ∃ withReds, lower_rt.insert_cycle_reductions g0 = ok withReds ∧
       LowerRtPlacement.rebuildHeapChecks withReds = ok (.Ok lf.ssa) ∧
-      LowerRtPlacement.CheckedLowering f withReds lf.ssa lf.ssa lf.ssa := by
-  have p101 : build_mode.stage_proven mode build_mode.LOWER_SPLIT_WIDE_OPS = ok false :=
-    stage_proven_certified cert (by simp [build_mode.LOWER_SPLIT_WIDE_OPS, build_mode.OPT_SCHEDULE])
-      (by simp [build_mode.LOWER_SPLIT_WIDE_OPS, build_mode.OPT_REMAT])
+      LowerRtPlacement.CheckedLowering g0 withReds lf.ssa lf.ssa lf.ssa := by
   have p102 : build_mode.stage_proven mode build_mode.LOWER_ELIDE_FLOAT_CHECKS = ok false :=
     stage_proven_certified cert
       (by simp [build_mode.LOWER_ELIDE_FLOAT_CHECKS, build_mode.OPT_SCHEDULE])
       (by simp [build_mode.LOWER_ELIDE_FLOAT_CHECKS, build_mode.OPT_REMAT])
+      (by simp [build_mode.LOWER_ELIDE_FLOAT_CHECKS, build_mode.LOWER_SPLIT_WIDE_OPS])
   have p103 : build_mode.stage_proven mode build_mode.LOWER_LARGE_POOL = ok false :=
     stage_proven_certified cert (by simp [build_mode.LOWER_LARGE_POOL, build_mode.OPT_SCHEDULE])
       (by simp [build_mode.LOWER_LARGE_POOL, build_mode.OPT_REMAT])
-  unfold lower_rt.lower_function_with_atom_mode at run
-  obtain ⟨wide, hWide, run⟩ := (bind_eq_ok _ _ _).mp run
-  cases wide
-  · simp only [Bool.false_eq_true, ↓reduceIte] at run
+      (by simp [build_mode.LOWER_LARGE_POOL, build_mode.LOWER_SPLIT_WIDE_OPS])
+  have lowerSplit : ∀ {g0}, lower_rt.lower_split_function_mode g0 mode = ok (.Ok lf) →
+      ∃ withReds, lower_rt.insert_cycle_reductions g0 = ok withReds ∧
+        LowerRtPlacement.rebuildHeapChecks withReds = ok (.Ok lf.ssa) ∧
+        LowerRtPlacement.CheckedLowering g0 withReds lf.ssa lf.ssa lf.ssa := by
+    intro g0 run
     obtain ⟨withReds, rebuilt, floated, checks, skipE, skipP⟩ := lower_split_function_checked run
     have hf : floated = rebuilt := skipE p102
     have hl : lf.ssa = floated := skipP p103
     subst hf
     rw [← hl] at checks
-    exact ⟨hWide, withReds, checks.inserted, checks.rebuiltChecks, checks⟩
+    exact ⟨withReds, checks.inserted, checks.rebuiltChecks, checks⟩
+  have certBit : (mode &&& build_mode.CERTIFIED != 0#u64) = true := by simpa using cert
+  unfold lower_rt.lower_function_with_atom_mode at run
+  obtain ⟨wide, hWide, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases wide
+  · simp only [Bool.false_eq_true, ↓reduceIte] at run
+    exact ⟨f, .inl ⟨hWide, rfl⟩, lowerSplit run⟩
   · simp only [↓reduceIte] at run
-    rw [p101, bind_ok] at run
-    simp only [Bool.false_eq_true, ↓reduceIte] at run
-    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
-    cases Result.ok_injective run
+    obtain ⟨proven, -, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases proven
+    · simp only [Bool.false_eq_true, ↓reduceIte] at run
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases Result.ok_injective run
+    simp only [↓reduceIte] at run
+    obtain ⟨verdict, hVerify, run⟩ := (bind_eq_ok _ _ _).mp run
+    by_cases bad : verdict != ssa.verify.VERIFY_OK
+    · rw [if_pos bad] at run
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases Result.ok_injective run
+    rw [if_neg bad] at run
+    have hv : verdict = ssa.verify.VERIFY_OK := UScalar.eq_of_val_eq (by simpa using bad)
+    subst hv
+    obtain ⟨un, hUn, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases un
+    · simp only [Bool.false_eq_true, ↓reduceIte] at run
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases Result.ok_injective run
+    simp only [↓reduceIte, lift, bind_ok] at run
+    rw [if_pos certBit] at run
+    obtain ⟨plain, hPlain, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases plain
+    · simp only [Bool.false_eq_true, ↓reduceIte] at run
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases Result.ok_injective run
+    simp only [↓reduceIte] at run
+    obtain ⟨⟨g0, okSplit⟩, hSplit, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases okSplit
+    · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases Result.ok_injective run
+    exact ⟨g0, .inr ⟨hWide, by rw [hVerify, BeamcProofs.Ssa.c_ok], hUn, hPlain, hSplit⟩, lowerSplit (g0 := g0) run⟩
 
 /-! ## The domain: functions with checks inserted and literals moved still lower -/
 
@@ -1023,45 +1073,6 @@ theorem certified_function_shape {f withReds g : ssa.SsaFunction}
   obtain ⟨s2, r2⟩ := shape_of_layout .heap heap
   exact ⟨heap.1.trans reds.1, sameShape_trans s1 s2, rows_trans r1 r2,
     (makeFuns_of_layout heap.2).trans (makeFuns_of_layout reds.2)⟩
-
-/-- **`lowLinks` in the certified build**: the lowered program, and every program on the way
-(`prefixed_lowers`), translates under `programExt`, from `functionExtSome` (proved above for every
-program). -/
-theorem lowLinks_certified {p : ssa.SsaProgram} {target : Target}
-    {mode : U64} {low : lower_rt.LowProgram} (cert : mode &&& build_mode.CERTIFIED ≠ 0#u64)
-    (run : lower_rt.lower_program_mode p target mode = ok (.Ok low))
-    {external : Exports} {source : FullSsa.Program} (before : programExt p external = some source) :
-    ∃ lowered, programExt (BeamcProofs.Top.loweredProgram p low) external = some lowered := by
-  obtain ⟨all, _, hlen, each⟩ := lower_program_functions run
-  have hlen' : (low.functions.val.map (fun lf : lower_rt.LowFunction => lf.ssa)).length = p.functions.val.length := by simp [hlen]
-  have shapes : ∀ k (hk : k < p.functions.val.length),
-      LowerRtPlacement.functionHeader ((low.functions.val.map (fun lf : lower_rt.LowFunction => lf.ssa))[k]'(by omega)) =
-          LowerRtPlacement.functionHeader p.functions.val[k] ∧
-        SameShape p.functions.val[k] ((low.functions.val.map (fun lf : lower_rt.LowFunction => lf.ssa))[k]'(by omega)) ∧
-        RowsMovedChecks p.functions.val[k] ((low.functions.val.map (fun lf : lower_rt.LowFunction => lf.ssa))[k]'(by omega)) ∧
-        SameBlockRows p.functions.val[k] ((low.functions.val.map (fun lf : lower_rt.LowFunction => lf.ssa))[k]'(by omega)) ∧
-        ((low.functions.val.map (fun lf : lower_rt.LowFunction => lf.ssa))[k]'(by omega)).blocks.val.flatMap Opt.Extracted.TcoConcrete.blockMakeFuns =
-          p.functions.val[k].blocks.val.flatMap Opt.Extracted.TcoConcrete.blockMakeFuns ∧
-        WaitsLast ((low.functions.val.map (fun lf : lower_rt.LowFunction => lf.ssa))[k]'(by omega)) ∧
-        ∀ e, handlerAt ((low.functions.val.map (fun lf : lower_rt.LowFunction => lf.ssa))[k]'(by omega)) e =
-          handlerAt p.functions.val[k] e := by
-    intro k hk
-    have one := each k (by omega) hk
-    obtain ⟨_, withReds, inserted, rebuilt, _⟩ := lower_function_certified cert one
-    simp only [List.getElem_map]
-    have inP : p.functions.val[k] ∈ p.functions.val := List.getElem_mem _
-    obtain ⟨base, placed⟩ := exists_module_function_at inP
-    obtain ⟨code, _, _⟩ := programExt_function_code before inP placed
-    have waitsF := functionExtWaits _ code.lowered
-    obtain ⟨h1, h2, h3, h4⟩ := certified_function_shape inserted rebuilt
-    have sameRows := sameBlockRows_trans
-      (sameBlockRows_of_layout .reductions (LowerRtPlacement.insert_cycle_reductions_layout inserted).2)
-      (sameBlockRows_of_layout .heap (LowerRtPlacement.rebuild_heap_checks_layout rebuilt).2)
-    exact ⟨h1, h2, h3, sameRows, h4, waitsLast_rebuilt rebuilt (waitsLast_inserted inserted waitsF),
-      fun e => (heapHandlers rebuilt e).trans (handlers_inserted inserted e)⟩
-  obtain ⟨lowered, h⟩ := prefixed_lowers hlen' shapes before p.functions.val.length le_rfl
-  rw [prefixed_all p low hlen] at h
-  exact ⟨lowered, h⟩
 
 /-! ## `lowHop` in the certified build, on the reference translation -/
 

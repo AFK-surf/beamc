@@ -1243,7 +1243,7 @@ theorem ProductionOptStage.ofInlineAuto {contract : ProgramPassContract}
               ∃ n trace u',
                 Segment (FullSsa.step runtime source) u n trace u' ∧
                 related u' v' ∧
-                eraseRuntimeEvents trace = eraseRuntimeEvents output ∧
+                eraseInternalEvents trace = eraseInternalEvents output ∧
                 (n = 0 → rank v' u' < rank v u)))
     (preemption : ∀ {World : Type} (runtime : Runtime World),
       contract runtime → source.RuntimeLinked runtime →
@@ -1295,7 +1295,7 @@ theorem ProductionOptStage.ofInlineResolveAuto {contract : ProgramPassContract}
               ∃ n trace u',
                 Segment (FullSsa.step runtime source) u n trace u' ∧
                 related u' v' ∧
-                eraseRuntimeEvents trace = eraseRuntimeEvents obs ∧
+                eraseInternalEvents trace = eraseInternalEvents obs ∧
                 (n = 0 → rank v' u' < rank v u)))
     (preemption : ∀ {World : Type} (runtime : Runtime World),
       contract runtime → source.RuntimeLinked runtime →
@@ -1398,7 +1398,7 @@ theorem ProductionOptStage.ofSpecretAuto {contract : ProgramPassContract}
               ∃ n trace u',
                 Segment (FullSsa.step runtime source) u n trace u' ∧
                 related u' v' ∧
-                eraseRuntimeEvents trace = eraseRuntimeEvents obs ∧
+                eraseInternalEvents trace = eraseInternalEvents obs ∧
                 (n = 0 → rank v' u' < rank v u)))
     (preemption : ∀ {World : Type} (runtime : Runtime World),
       contract runtime → source.RuntimeLinked runtime →
@@ -1522,7 +1522,7 @@ theorem ProductionOptStage.ofInlineClosed {contract : ProgramPassContract}
               ∃ n trace u',
                 Segment (FullSsa.step runtime source) u n trace u' ∧
                 related u' v' ∧
-                eraseRuntimeEvents trace = eraseRuntimeEvents output ∧
+                eraseInternalEvents trace = eraseInternalEvents output ∧
                 (n = 0 → rank v' u' < rank v u))) :
     ProductionOptStage contract source target :=
   .ofInline run boundary
@@ -1569,7 +1569,7 @@ theorem ProductionOptStage.ofInlineResolveClosed {contract : ProgramPassContract
               ∃ n trace u',
                 Segment (FullSsa.step runtime source) u n trace u' ∧
                 related u' v' ∧
-                eraseRuntimeEvents trace = eraseRuntimeEvents obs ∧
+                eraseInternalEvents trace = eraseInternalEvents obs ∧
                 (n = 0 → rank v' u' < rank v u))) :
     ProductionOptStage contract source target :=
   .ofInlineResolve resolve selected applySite boundary
@@ -1661,7 +1661,7 @@ theorem ProductionOptStage.ofSpecretClosed {contract : ProgramPassContract}
               ∃ n trace u',
                 Segment (FullSsa.step runtime source) u n trace u' ∧
                 related u' v' ∧
-                eraseRuntimeEvents trace = eraseRuntimeEvents obs ∧
+                eraseInternalEvents trace = eraseInternalEvents obs ∧
                 (n = 0 → rank v' u' < rank v u))) :
     ProductionOptStage contract source target :=
   .ofSpecret run boundary

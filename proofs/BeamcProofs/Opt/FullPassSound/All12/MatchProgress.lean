@@ -60,7 +60,7 @@ def PairedStepProgress {World : Type} (runtime : Runtime World)
       ∃ n trace s',
         Segment (FullSsa.step runtime source) s n trace s' ∧
         related s' t' ∧
-        eraseRuntimeEvents trace = eraseRuntimeEvents output ∧
+        eraseInternalEvents trace = eraseInternalEvents output ∧
         (n = 0 → rank t' s' < rank t s)
 
 /-- Non-empty (`1 → ≥ 1`) specialization of `PairedStepProgress`: every
@@ -77,7 +77,7 @@ def PairedStepNonempty {World : Type} (runtime : Runtime World)
       ∃ n trace s',
         Segment (FullSsa.step runtime source) s (n + 1) trace s' ∧
         related s' t' ∧
-        eraseRuntimeEvents trace = eraseRuntimeEvents output
+        eraseInternalEvents trace = eraseInternalEvents output
 
 theorem PairedStepNonempty.toProgress {World : Type} {runtime : Runtime World}
     {source target : FullSsa.Program} {related : State World → State World → Prop}

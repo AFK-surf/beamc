@@ -39,12 +39,12 @@ theorem echoReturnEmission (plan : LiftPlan) (mc : ssa.program.ModCtx)
       (echoAfterInfo l, 1#usize) :=
     .emit .refl ⟨1#u32, rfl, by with_unfolding_all decide⟩ first rfl
   let linked : LiftMixed.LinkedLift (echoCore plan.ctx.atoms.names) echoFn :=
-    ⟨l, echoAnalyzed l, echoEmitted l, by simp [echoCore, vec], ⟨echoInfo, echoAnalysis plan mc⟩,
+    ⟨l, echoAnalyzed l, echoEmitted l, by simp [echoCore, vec], ⟨echoInfo, echoAnalysis plan mc, fun _ h => nomatch h⟩,
       echoEmitAll plan mc, echoCompact, echoScheduled l, rfl, 2#usize,
       .emit schedule ⟨2#u32, rfl, by with_unfolding_all decide⟩ last rfl, echoScheduledRowsNamed,
       slotsDistinct _ rfl twoRowsDistinct, rfl,
       by dsimp only [LiftMixed.NumbersFit, echoScheduled]; with_unfolding_all decide,
-      by first | rfl | with_unfolding_all decide, (fun _ h => nomatch h),
+      by first | rfl | with_unfolding_all decide,
       by refine ⟨?_, ?_⟩ <;> first | with_unfolding_all decide | exact of_decide_eq_true (by with_unfolding_all rfl) | (simp; done),
       by first | with_unfolding_all decide | exact of_decide_eq_true (by with_unfolding_all rfl) | (rw [LiftMixed.verify_none_val]; simp; done),
       by first | rfl | with_unfolding_all decide,

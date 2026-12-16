@@ -14,7 +14,7 @@ import BeamcProofs.Opt.FullPassSound.Licm.Budget
 namespace BeamcProofs.Opt.Extracted.SinkLock
 
 open BeamcProofs.Spec FullMachine FullSsa
-open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents eraseRuntimeEvents_append)
+open BeamcProofs.Opt.FullPassSound (eraseInternalEvents eraseInternalEvents_append)
 open BeamcProofs.Opt.Extracted.ProgramSimulation (SameProcess)
 
 open Lean Elab Tactic in
@@ -53,28 +53,28 @@ structure Related (s t : State World) : Prop where
 /-- One step of each run: the same observable trace and related states, the
 same end, or a stuck second run. -/
 def LockStep : TracedStep (State World) → TracedStep (State World) → Prop
-  | .next a s', .next b t' => eraseRuntimeEvents a = eraseRuntimeEvents b ∧ Related rel live s' t'
-  | .done a f, .done b g => eraseRuntimeEvents a = eraseRuntimeEvents b ∧ f = g
-  | .blocked a s', .blocked b t' => eraseRuntimeEvents a = eraseRuntimeEvents b ∧ Related rel live s' t'
+  | .next a s', .next b t' => eraseInternalEvents a = eraseInternalEvents b ∧ Related rel live s' t'
+  | .done a f, .done b g => eraseInternalEvents a = eraseInternalEvents b ∧ f = g
+  | .blocked a s', .blocked b t' => eraseInternalEvents a = eraseInternalEvents b ∧ Related rel live s' t'
   | _, .stuck => True
   | _, _ => False
 
 variable {rel live}
 
 theorem LockStep.prepend {x y : TracedStep (State World)} (lock : LockStep rel live x y) {a b : Trace}
-    (same : eraseRuntimeEvents a = eraseRuntimeEvents b) :
+    (same : eraseInternalEvents a = eraseInternalEvents b) :
     LockStep rel live (x.prepend a) (y.prepend b) := by
   cases x <;> cases y <;> simp only [LockStep, TracedStep.prepend] at lock ⊢
-  all_goals exact ⟨by rw [eraseRuntimeEvents_append, eraseRuntimeEvents_append, same, lock.1], lock.2⟩
+  all_goals exact ⟨by rw [eraseInternalEvents_append, eraseInternalEvents_append, same, lock.1], lock.2⟩
 
 theorem LockStep.stuck (x : TracedStep (State World)) : LockStep rel live x .stuck := by
   cases x <;> simp [LockStep]
 
 theorem charge_erased (runtime : Runtime World) (s : State World) (cost : Nat) :
-    eraseRuntimeEvents (s.charge runtime cost).1 = [] := by
-  have erased : eraseRuntimeEvents (charge runtime.sliceReds s.process.reds cost).1 = [] := by
+    eraseInternalEvents (s.charge runtime cost).1 = [] := by
+  have erased : eraseInternalEvents (charge runtime.sliceReds s.process.reds cost).1 = [] := by
     unfold charge
-    split <;> simp [yieldTrace, eraseRuntimeEvents]
+    split <;> simp [yieldTrace, eraseInternalEvents]
   simpa only [State.charge] using erased
 
 theorem Related.module {s t : State World} (related : Related rel live s t) :
@@ -151,8 +151,8 @@ theorem Related.jump (runtime : Runtime World) {s t : State World} (related : Re
   rw [jump_eq, jump_eq]
   split <;> split <;> simp only [LockStep, charge_erased]
   · exact ⟨trivial, goto _ _ ((related.chargeSource 1).chargeTarget 1) rfl rfl rfl⟩
-  · exact ⟨by simp [eraseRuntimeEvents], goto _ _ (related.chargeSource 1) rfl rfl rfl⟩
-  · exact ⟨by simp [eraseRuntimeEvents], goto _ _ (related.chargeTarget 1) rfl rfl rfl⟩
+  · exact ⟨by simp [eraseInternalEvents], goto _ _ (related.chargeSource 1) rfl rfl rfl⟩
+  · exact ⟨by simp [eraseInternalEvents], goto _ _ (related.chargeTarget 1) rfl rfl rfl⟩
   · exact ⟨trivial, goto _ _ related rfl rfl rfl⟩
 
 theorem unwind_handlerless (process : Process World) (exc : Exception) (frame : Frame)

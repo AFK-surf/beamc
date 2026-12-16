@@ -566,7 +566,7 @@ private theorem decoded_member {rs : List (Slice Std.U8)} {ms : List beamc_core.
 /-- The run's own `RealLift` (`LIFT-REAL-NONEMPTY`, narrow build): its fields are the run's
 (`CompileSpec.decoded` / `lifted`, the fragment premise, the projection); `tailSites` is empty:
 `TailSitesExact` constrains only `call_fun` / `call_fun2` sites (C3 ruling 12-13) and the narrow
-build accepts none (`CompileSpec.f0Instr`, opcodes 75 / 178 are not in `F0Opcodes`). Widening the
+build accepts none (`CompileSpec.f0Instr`, opcodes 75 / 178 are not admitted, `LiftAdmit.admittedSpecs`). Widening the
 narrow build past `call_fun` replaces `fun _ => false` with the lifter's decision. -/
 noncomputable def realLiftOfRun {prod : Production} {raw : List (Slice Std.U8)} {target : Target}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img : Image}
@@ -594,7 +594,8 @@ noncomputable def realLiftOfRun {prod : Production} {raw : List (Slice Std.U8)} 
       obtain ⟨_, _, _, _, hm, _⟩ := lifted.origin _ hprog
       have mmem : lifted.input.m ∈ st.beam.modules.val := List.mem_of_getElem? hm
       have insMem : ins ∈ lifted.input.m.code.val := List.mem_of_getElem? at_
-      have h := (Narrow.CompileSpec.f0Instr spec _ mmem ins insMem).1
+      have h := (Narrow.CompileSpec.f0Instr spec _ mmem ins insMem).opcode_mem
+      rw [LiftAdmit.opcodes_eq] at h
       rcases op with e | e <;> rw [e] at h <;> revert h <;> decide }
 
 /-- `realLiftOfRun`'s beam program is the run's. -/
@@ -612,8 +613,8 @@ theorem realLift_all : Stmt.realLift := by
 
 /-- `REFERENCE-F0` at a certified run, under any external table: the lifter's output is in
 `CoreToFullSsa.program`'s domain. `referenceF0`'s argument reads only the run's beam program, plan
-and lift, never the linkage; the narrow check gives its three inputs (`NarrowFacts`,
-`directTailsLinked_of_lift`). -/
+and lift, never the linkage; the narrow check gives its inputs (`NarrowFacts`,
+`directTailsLinked_of_lift`, `directCallsLinked_of_lift`). -/
 theorem reference_of_run {prod : Production} {raw : List (Slice Std.U8)} {target : Target}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img : Image}
     (run : CertifiedRun prod raw target witness st img) (external : Exports) :
@@ -628,9 +629,11 @@ theorem reference_of_run {prod : Production} {raw : List (Slice Std.U8)} {target
       st.beam.modules.val[info.module.val]? = some m → LiftF0Rows.F0Function m info := by
     obtain ⟨modules, _, few, ranges⟩ := Narrow.check_narrow_ok narrow
     exact LiftFuncRows.f0Function_of_ranges prepared
-      (fun m mem ins insMem => Narrow.narrow_instr_true ((modules m mem).2.1 ins insMem))
+      (fun m mem ins insMem => Narrow.narrow_instr_true ((modules m mem).1 ins insMem))
       (fun m mem => (ranges m mem).1) few
   have directTails := LiftHopGeneric.directTailsLinked_of_lift spec.lifted prepared
+    (fun m mem => decoded_member spec.decoded m (by rw [← spec.program]; exact mem)) narrow
+  have directCalls := LiftHopGeneric.directCallsLinked_of_lift spec.lifted prepared
     (fun m mem => decoded_member spec.decoded m (by rw [← spec.program]; exact mem)) narrow
   have typed := NarrowFacts.constTyped_of_narrow narrow
   apply CoreToFullSsa.program_some
@@ -653,7 +656,7 @@ theorem reference_of_run {prod : Production} {raw : List (Slice Std.U8)} {target
     exact shapes _ info m atInfo atModule
   have rows := LiftF0Rows.lift_function_f0 shape (fun _ _ _ _ _ _ => LiftF0Rows.callsDirect_true _) run'
   exact LiftHopGeneric.refFunction_of_rows (LiftHopGeneric.verify_code_of_function verified) rows
-    (directTails f member) (typed f member)
+    (directTails f member) (directCalls f member) (typed f member)
 
 /-- **`LIFT-LINK` for every certified run** (narrow build): the lifter takes its reference rows
 (`reference_of_run`, `LiftSsaExt.program_reference`), under any linkage. -/
@@ -804,6 +807,7 @@ theorem lowHop_all : Stmt.lowHop := by
   have hopt := run.optimized_eq
   obtain ⟨_, _, _, spec, _, _⟩ := run
   refine lowHop_generic model.runtime certified_lowerRt spec.lowered (hopt ▸ inLinks) ?_
+    spec.optimizedIds
   intro f _ n arity pc found
   unfold linkExternal at found
   split at found <;> cases found

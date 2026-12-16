@@ -31,6 +31,7 @@ def RowOf (modules : List beam.BeamModule) (info : ssa.program.FuncInfo) : Prop 
     ssa.program.scan_functions m = ok (.Ok rows) ∧
     info.start = rows.val[f].1 ∧ info.info_idx = rows.val[f].2 ∧
     info.«end».val = rowEnd m rows.val f ∧
+    ssa.program.check_function_end m info.«end» = ok (.Ok ()) ∧
     ∃ localName, ssa.program.func_info_operands m info.info_idx = ok (.Ok (localName, info.arity))
 
 private theorem vlen {α : Type} (v : alloc.vec.Vec α) :
@@ -86,6 +87,7 @@ private theorem module_functions_rows {modules : List beam.BeamModule} {mi : Usi
         obtain rfl := Result.ok_injective stepped
         obtain ⟨info, localName, appended, module, rs, rh, re, operands, _⟩ :=
           LiftProgram.registered_function_row registered
+        have ended := LiftProgram.registered_function_end registered
         intro x mem
         change x ∈ updated.funcs.val at mem
         rw [appended] at mem
@@ -95,7 +97,7 @@ private theorem module_functions_rows {modules : List beam.BeamModule} {mi : Usi
           subst new
           obtain ⟨fIn, rowAt⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ atRow
           have f1v := BeamcProofs.Ssa.add1_ok _ _ hf1
-          refine ⟨mi.val, m, ranges, f.val, fIn, atModule, ?_, scanRun, ?_, ?_, ?_, localName, ?_⟩
+          refine ⟨mi.val, m, ranges, f.val, fIn, atModule, ?_, scanRun, ?_, ?_, ?_, by rw [re]; exact ended, localName, ?_⟩
           rotate_right
           · rw [rh]; exact operands
           · rw [module, UScalar.cast_val_eq]; rfl
@@ -289,7 +291,7 @@ module ranges pass `function_ranges_ok`, and whose module count fits `u32` (a ro
 module by the `u32` cast of its index). -/
 theorem f0Function_of_ranges {prog : beam.BeamProgram} {plan : ssa.program.LiftPlan}
     (prepared : ssa.program.lift_prepare prog = ok (.Ok plan))
-    (allowed : ∀ m ∈ prog.modules.val, ∀ ins ∈ m.code.val, LiftF0Rows.F0Instr ins)
+    (allowed : ∀ m ∈ prog.modules.val, ∀ ins ∈ m.code.val, LiftAdmit.Admitted ins)
     (ranges : ∀ m ∈ prog.modules.val, FunctionRanges m)
     (few : prog.modules.val.length ≤ 2 ^ 32 - 1) :
     ∀ (fid : Nat) info m, plan.ctx.funcs.val[fid]? = some info →
@@ -331,6 +333,22 @@ theorem f0Function_of_ranges {prog : beam.BeamProgram} {plan : ssa.program.LiftP
       intro i ins from' before atIns isInfo
       obtain ⟨hi, rfl⟩ := List.getElem?_eq_some_iff.mp atIns
       exact (inside i hi from' before).1 isInfo }
+
+/-- **Every prepared function ends at a label or `int_code_end`** of the module its row names
+(`register_function`'s `check_function_end`), when the module count fits `u32` (a row names its
+module by the `u32` cast of its index). -/
+theorem prepared_function_end {prog : beam.BeamProgram} {plan : ssa.program.LiftPlan}
+    (prepared : ssa.program.lift_prepare prog = ok (.Ok plan))
+    (few : prog.modules.val.length ≤ 2 ^ 32) {info : ssa.program.FuncInfo} {m : beam.BeamModule}
+    (mem : info ∈ plan.ctx.funcs.val) (atModule : prog.modules.val[info.module.val]? = some m) :
+    ∃ ins, m.code.val[info.«end».val]? = some ins ∧
+      (ins.opcode = beam.opcodes.OP_LABEL ∨ ins.opcode = beam.opcodes.OP_INT_CODE_END) := by
+  obtain ⟨mi, m', _, _, _, atM', moduleIs, _, _, _, _, ended, _⟩ := prepared_rows prepared info mem
+  have miSmall : mi < prog.modules.val.length := (List.getElem?_eq_some_iff.mp atM').1
+  have sameIndex : info.module.val = mi := by rw [moduleIs]; exact Nat.mod_eq_of_lt (by omega)
+  rw [sameIndex, atM'] at atModule
+  obtain rfl := Option.some.inj atModule
+  exact LiftProgram.check_function_end_ok ended
 
 end BeamcProofs.Sim.BeamToSsa.LiftFuncRows
 

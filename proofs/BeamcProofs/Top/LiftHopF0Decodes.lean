@@ -78,18 +78,15 @@ theorem projectSource_fetch_eq {link : Frontend.Linkage} {m : beamc_core.beam.Be
 
 /-- An F0 instruction lowers to one piece. -/
 theorem lower_single_f0 {ctx : Frontend.Context} {pc : Nat} {ins : beamc_core.beam.BeamInstr}
-    {l : List LiftGuard.SourceInstruction} (f0 : LiftF0Rows.F0Instr ins)
+    {l : List LiftGuard.SourceInstruction} (f0 : LiftAdmit.Admitted ins)
     (lowered : LiftGuard.lowerSource ctx pc ins = some l) : ∃ x, l = [x] := by
-  rcases f0_lowered f0 lowered with ⟨_, hl⟩ | ⟨_, hl⟩ | ⟨_, _, hl⟩ | ⟨_, _, _, _, _, _, _, _, hl⟩ |
-      ⟨_, _, _, _, _, _, _, _, hl⟩ | ⟨_, _, _, _, _, _, hl⟩ <;> exact ⟨_, hl⟩
+  obtain ⟨x, hl, _⟩ := f0.lowers lowered
+  exact ⟨x, hl⟩
 
 /-- An F0 instruction is one PC wide. -/
 theorem width_f0 {m : beamc_core.beam.BeamModule} {ins : beamc_core.beam.BeamInstr}
-    (f0 : LiftF0Rows.F0Instr ins) : Frontend.instructionWidth m ins = 1 := by
-  have member := f0.1
-  simp only [LiftF0Rows.F0Opcodes, List.mem_cons, List.not_mem_nil, or_false] at member
-  unfold Frontend.instructionWidth
-  split <;> omega
+    (f0 : LiftAdmit.Admitted ins) : Frontend.instructionWidth m ins = 1 :=
+  f0.width m
 
 /-- Running sums of unit widths: the `j`-th is `start + j`. -/
 theorem scanl_unit {α : Type} (w : α → Nat) :
@@ -169,9 +166,10 @@ theorem placement_module_source {World : Type} {runtime : Runtime World} {core :
     {folded : LiftGuard.SourceProgram} {s t : Frame}
     (setting : Setting runtime core real lifted folded) (allowed : F0Only real)
     (site : LiftMixed.FramePlacement core s t) :
-    (∀ ins ∈ site.lifted.input.m.code.val, LiftF0Rows.F0Instr ins) ∧
+    (∀ ins ∈ site.lifted.input.m.code.val, LiftAdmit.Admitted ins) ∧
     site.context.module = site.lifted.input.m ∧
     site.context.offsets = Frontend.instructionOffsets site.lifted.input.m ∧
+    site.context.modAtom = site.lifted.input.mc.mod_atom.val ∧
     ∃ pieces, LiftGuard.sourcePieces site.context = some pieces ∧
       ∀ pc, folded.fetch ⟨site.context.modAtom, pc⟩ = (pieces.flatten[pc]?).map (fun p =>
         LiftIndirect.foldInstruction real.canonical real.tailSites ⟨site.context.modAtom, pc⟩
@@ -227,7 +225,7 @@ theorem placement_module_source {World : Type} {runtime : Runtime World} {core :
       exact (Option.some.inj ha').symm
     obtain ⟨pieces, piecesRun, fetchEq⟩ := projectSource_fetch_eq srcProjected ctxRun
     refine ⟨allowed _ (List.mem_of_getElem? atM), moduleContext_module ctxRun, moduleContext_offsets ctxRun,
-      pieces, piecesRun, fun pc => ?_⟩
+      ctxAtom, pieces, piecesRun, fun pc => ?_⟩
     rw [setting.fold, RealLift.folded, folded_fetch_eq, RealLift.canonical, LiftSourceNames.canonical_fetch,
       ctxAtom, rawFetch, ← ctxAtom, fetchEq]
     cases pieces.flatten[pc]? <;> rfl
@@ -236,7 +234,7 @@ theorem placement_module_source {World : Type} {runtime : Runtime World} {core :
 /-- **`PLACEMENT-DECODES` on F0 programs.** -/
 theorem placementDecodesF0 : PlacementDecodesF0 := by
   intro World runtime core _ real lifted folded s t instruction setting allowed site fetched
-  obtain ⟨allF0, ctxModule, offsetsEq, pieces, piecesRun, fetchEq⟩ := placement_module_source setting allowed site
+  obtain ⟨allF0, ctxModule, offsetsEq, -, pieces, piecesRun, fetchEq⟩ := placement_module_source setting allowed site
   have point : s.frame.point = ⟨site.context.modAtom, s.frame.point.pc⟩ := by
     cases hp : s.frame.point with
     | mk ma pc =>
@@ -301,7 +299,7 @@ the label's lowering, the jump to the next row. -/
 theorem pendingDecodesF0 : PendingDecodesF0 := by
   intro World runtime core _ real lifted folded s t setting allowed label
   obtain ⟨site, index, instr, _, _, offAt, atIns, opcode⟩ := label
-  obtain ⟨allF0, ctxModule, offsetsEq, pieces, piecesRun, fetchEq⟩ := placement_module_source setting allowed site
+  obtain ⟨allF0, ctxModule, offsetsEq, -, pieces, piecesRun, fetchEq⟩ := placement_module_source setting allowed site
   have modAtom : s.frame.point.modAtom = site.context.modAtom := site.sourceMod
   have offsetsAt : ∀ j, j ≤ site.lifted.input.m.code.val.length → site.context.offsets[j]? = some j := by
     intro j hj
@@ -332,10 +330,10 @@ theorem pendingDecodesF0 : PendingDecodesF0 := by
   obtain rfl := Option.some.inj pcAt
   have opcodeVal : instr.opcode.val = 1 := by rw [opcode]; rfl
   have rowEq : row = [.reference (.jump (index.val + 1))] := by
-    rcases f0_lowered (allF0 instr (List.mem_of_getElem? atIns)) low with ⟨_, hl⟩ | ⟨h, _⟩ | ⟨h, _⟩ |
-        ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩
-    · exact hl
-    all_goals omega
+    obtain ⟨is, ref, rfl⟩ := f0_lowered_reference
+      (List.mem_map.mpr ⟨_, LiftAdmit.mem_label, opcodeVal.symm⟩) low
+    rw [lowered_label (.inl opcodeVal) ref]
+    rfl
   have point : s.frame.point = ⟨site.context.modAtom, index.val⟩ := by
     rw [← modAtom, ← pcEq]
   rw [point, fetchEq, flatten_single pieces single, rowAt, rowEq]

@@ -330,7 +330,7 @@ theorem Join.original_jump {before after : Blocks} {a : Usize}
     let charged := if join.b.val ≤ a.val then next.charge runtime 1 else ([], next)
     step runtime program s =
       .next charged.1 (charged.2.atPc (CoreToFullSsa.blockPc f base join.b.val)) ∧
-    eraseRuntimeEvents charged.1 = [] := by
+    eraseInternalEvents charged.1 = [] := by
   have cast := join.indexVal
   have sourceRow : f.blocks.val[a.val]? = some join.predecessor := by rw [rows]; exact join.beforePred
   have targetRow : f.blocks.val[join.b.val]? = some join.successor := by rw [rows]; exact join.beforeSucc
@@ -362,9 +362,9 @@ theorem Join.original_jump {before after : Blocks} {a : Usize}
     · rfl
     · dsimp only
       unfold Spec.charge
-      split <;> simp [Spec.yieldTrace, eraseRuntimeEvents]
+      split <;> simp [Spec.yieldTrace, eraseInternalEvents]
   · have edgeForward : ¬edge.target ≤ s.frame.point.pc := fun h => backward (direction.mp h)
-    simp [FullMachine.jump, State.withRegs, edgeForward, backward, edge, eraseRuntimeEvents]
+    simp [FullMachine.jump, State.withRegs, edgeForward, backward, edge, eraseInternalEvents]
 
 private abbrev JoinStep := ControlFlow (Blocks × U32 × alloc.vec.Vec ssa.ValId × Bool × Usize)
   (Blocks × U32 × alloc.vec.Vec ssa.ValId)
@@ -527,22 +527,22 @@ theorem production_output {input output : ssa.SsaFunction} {count : U32}
 private theorem prepend_hidden {next : State World → TracedStep (State World)}
     {related : State World → State World → Prop} {s t : State World} {tr : Trace}
     {target : TracedStep (State World)}
-    (taken : next s = .next tr t) (hidden : eraseRuntimeEvents tr = []) (matchRest : MatchStep next related t target) :
+    (taken : next s = .next tr t) (hidden : eraseInternalEvents tr = []) (matchRest : MatchStep next related t target) :
     MatchStep next related s target := by
   cases target with
   | stuck => trivial
   | next =>
     obtain ⟨events, finish, path, observed, agrees⟩ := matchRest
     exact ⟨tr ++ events, finish, Steps.next taken path,
-      by simp only [eraseRuntimeEvents_append, hidden, List.nil_append, observed], agrees⟩
+      by simp only [eraseInternalEvents_append, hidden, List.nil_append, observed], agrees⟩
   | done =>
     obtain ⟨events, last, finish, path, done, observed⟩ := matchRest
     exact ⟨tr ++ events, last, finish, Steps.next taken path, done,
-      by rw [List.append_assoc, eraseRuntimeEvents_append, hidden, List.nil_append, observed]⟩
+      by rw [List.append_assoc, eraseInternalEvents_append, hidden, List.nil_append, observed]⟩
   | blocked =>
     obtain ⟨events, last, finish, suspended, path, blocked, observed, agrees⟩ := matchRest
     exact ⟨tr ++ events, last, finish, suspended, Steps.next taken path, blocked,
-      by rw [List.append_assoc, eraseRuntimeEvents_append, hidden, List.nil_append, observed], agrees⟩
+      by rw [List.append_assoc, eraseInternalEvents_append, hidden, List.nil_append, observed], agrees⟩
 
 /-- An eliminated boundary is tied to a splice in the production plan and
 to the original FullSsa projection of its predecessor terminator. -/
@@ -615,7 +615,7 @@ theorem semantic_refinement (runtime : Runtime World) {input output : ssa.SsaFun
     ∀ (fuel : Nat) (trace : Trace) (final : Final),
       TracedStep.run (step runtime target) fuel t₀ = (trace, some (.inl final)) →
       ∃ sourceFuel events, TracedStep.run (step runtime source) sourceFuel s₀ =
-        (events, some (.inl final)) ∧ eraseRuntimeEvents events = eraseRuntimeEvents trace := by
+        (events, some (.inl final)) ∧ eraseInternalEvents events = eraseInternalEvents trace := by
   obtain ⟨rows⟩ := production_output run
   have matched (s t) (paired : PairedReachable (step runtime source) (step runtime target) s₀ t₀ s t)
       (related : StateAgreement layout s t) :=

@@ -38,7 +38,7 @@ namespace BeamcProofs.Top
 open Aeneas Aeneas.Std
 open beamc_core BeamcProofs BeamcProofs.X86 BeamcProofs.Spec BeamcProofs.Spec.Mach
 open BeamcProofs.Sim BeamcProofs.Sim.MachEv
-open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents)
+open BeamcProofs.Opt.FullPassSound (eraseInternalEvents)
 
 variable {W : Type}
 
@@ -66,7 +66,7 @@ function's x-entry (`X86RtRestartAt`). -/
 def X86RtReturn (mabi : Abi) (prog : Prog) (runtime : Runtime W) (tbl : AbiTable W) (c : Callee)
     (ms1 : State W) (out : Trace) (v : EventState X86St W) : Prop :=
   ∃ tr s', RowSat Arch.x86 mabi prog runtime tbl.signals (tbl.row c) ms1 tr s' ∧
-    eraseRuntimeEvents out = eraseRuntimeEvents tr ∧ v.world = s'.proc.world ∧
+    eraseInternalEvents out = eraseInternalEvents tr ∧ v.world = s'.proc.world ∧
     match (tbl.row c).resumes with
     | .next => v.cpu.pc = opAddrOf prog s'.func s'.m.pc ∧ RegsRelX86 s'.m v.cpu
     | .restart => X86RtRestartAt mabi prog s' v.cpu
@@ -102,7 +102,7 @@ def ThunkReturnX86 (code : List Std.U8) (relocs : List Reloc) (abi : EventABI X8
       (∀ value, ¬ abi.returnAt t value) ∧
       (∀ out final, EventFinal abi ⟨t, ms1.proc.world⟩ out final →
         ∃ last, MachEv.Ends Arch.x86 mabi prog tbl ms1 last final ∧
-          eraseRuntimeEvents last = eraseRuntimeEvents out) ∧
+          eraseInternalEvents last = eraseInternalEvents out) ∧
       ((∃ out v, X86Edge code relocs abi runtime reds costs ⟨t, ms1.proc.world⟩ out v) ∨
         (∃ out final, EventFinal abi ⟨t, ms1.proc.world⟩ out final) ∨ abi.failStopAt t)
 

@@ -52,7 +52,7 @@ theorem from_linked_ssa_coupled {runtime : Runtime World} {core : ssa.SsaProgram
   have progress {u v : State World} {events : Trace} {next : State World}
       (rel : related u v) (takes : sourceStep runtime source u = .next events next) :
       ∃ n raw after, Segment (LiftSsaExt.step runtime target) v n raw after ∧ related next after ∧
-        eraseRuntimeEvents raw = eraseRuntimeEvents events ∧
+        eraseInternalEvents raw = eraseInternalEvents events ∧
         (n = 0 → sourceRank source next < sourceRank source u) := by
     obtain ⟨raw, after, observed, span, agrees⟩ :=
       covered.continuing u v next events rel.1 rel.2.1 rel.2.2.1 takes
@@ -61,7 +61,7 @@ theorem from_linked_ssa_coupled {runtime : Runtime World} {core : ssa.SsaProgram
       apply rel.1.extend (trace := events)
       simpa only [List.append_nil] using Steps.next takes (.refl next)
     exact ⟨length, raw, after, path, ⟨reached, rel.2.1.extend observed.runs.2, agrees, rel.2.2.2.after_segment path⟩,
-      (observed_eq covered.fallbackFree rel.1 observed).symm,
+      (observed_eq observed).symm,
       fun zero => Coverage.stutters (stutters zero)⟩
   let sim : StutteringSimulation (sourceStep runtime source) (LiftSsaExt.step runtime target) :=
     { related := related
@@ -154,7 +154,7 @@ theorem from_selected_standard {I : LTS} {abi : EventABI I.St World} {runtime : 
   let choose (n : Nat) (current : Related n) :
       {result : Trace × Related (n + 1) //
         step current.1 = .next result.1 result.2.1 ∧
-          eraseRuntimeEvents result.1 = eraseRuntimeEvents (events n)} :=
+          eraseInternalEvents result.1 = eraseInternalEvents (events n)} :=
     Classical.choice (by
       obtain ⟨after, tr, advances, next, same⟩ :=
         selected.step _ _ _ _ current.2 (groups n)
@@ -162,7 +162,7 @@ theorem from_selected_standard {I : LTS} {abi : EventABI I.St World} {runtime : 
       · change FullSsa.step runtime program current.1 = _
         rw [← SsaToMach.FullTrace.step_correct]
         exact advances
-      · simpa only [eraseRuntimeEvents_eraseYields] using (congrArg eraseRuntimeEvents same).symm)
+      · simpa only [eraseInternalEvents_eraseYields] using (congrArg eraseInternalEvents same).symm)
   let ssa : (n : Nat) → Related n :=
     Nat.rec ⟨entry, start.symm ▸ initial⟩ (fun n prev => (choose n prev).1.2)
   refine ⟨fun n => (ssa n).1, fun n => (choose n (ssa n)).1.1,

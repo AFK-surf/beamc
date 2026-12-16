@@ -17,17 +17,17 @@ open BeamcProofs.Opt.FullPassSound.Licm (withBudget observedResult jump_budget e
 
 variable {World : Type}
 
-private theorem erase_idem (t : Trace) : eraseRuntimeEvents (eraseRuntimeEvents t) = eraseRuntimeEvents t := by
-  simp only [eraseRuntimeEvents, List.filter_filter, Bool.and_self]
+private theorem erase_idem (t : Trace) : eraseInternalEvents (eraseInternalEvents t) = eraseInternalEvents t := by
+  simp only [eraseInternalEvents, List.filter_filter, Bool.and_self]
 
 theorem observed_prepend (trace : Trace) (step : TracedStep (State World)) :
-    observedResult (step.prepend trace) = (observedResult step).prepend (eraseRuntimeEvents trace) := by
-  cases step <;> simp [observedResult, TracedStep.prepend, eraseRuntimeEvents_append]
+    observedResult (step.prepend trace) = (observedResult step).prepend (eraseInternalEvents trace) := by
+  cases step <;> simp [observedResult, TracedStep.prepend, eraseInternalEvents_append]
 
 theorem erase_charge (slice reds cost : Nat) :
-    eraseRuntimeEvents (Spec.charge slice reds cost).1 = [] := by
+    eraseInternalEvents (Spec.charge slice reds cost).1 = [] := by
   unfold Spec.charge
-  split <;> simp [yieldTrace, eraseRuntimeEvents]
+  split <;> simp [yieldTrace, eraseInternalEvents]
 
 theorem waitTimeout_budget (runtime : Runtime World) (s : State World) (budget resume : Nat)
     (timeout : FullVal) :

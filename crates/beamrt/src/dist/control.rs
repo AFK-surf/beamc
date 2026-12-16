@@ -1359,7 +1359,7 @@ impl RemoteSpawn {
         });
         let from = Eterm(self.from);
         let mut connected = false;
-        let child = crate::exports::spawn_remote(mfa.term, opts, Eterm(self.leader), |child| {
+        let spawned = crate::exports::spawn_remote(mfa.term, opts, Eterm(self.leader), |child| {
             let me = child.pid();
             if link {
                 let OwnedTerm { term, frag } = OwnedTerm::copy_of(from);
@@ -1386,6 +1386,11 @@ impl RemoteSpawn {
             drop(table);
             reply(me, link_flag | monitor_flag);
         });
+        // At the process limit OTP replies `system_limit` to the requester (`erl_create_process`).
+        let Some(child) = spawned else {
+            reply(atom("system_limit"), 0);
+            return Some(());
+        };
         if link && !connected {
             // The connection went down as the process was made: the link it took ends.
             let signal = RemoteSignal::Exit {

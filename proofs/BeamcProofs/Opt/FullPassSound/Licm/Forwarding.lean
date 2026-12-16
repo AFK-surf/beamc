@@ -208,7 +208,7 @@ theorem forwarding_jump_steps (runtime : Runtime World) (source target : State W
       execEdge runtime target ⟨preheader, fresh.zip args⟩ = .next two dstMid ∧
       execEdge runtime dstMid ⟨targetHeader, params.zip (fresh.map fun slot => .param (slot + 1))⟩ =
         .next three dst ∧
-      eraseRuntimeEvents one = [] ∧ eraseRuntimeEvents two = [] ∧ eraseRuntimeEvents three = [] ∧
+      eraseInternalEvents one = [] ∧ eraseInternalEvents two = [] ∧ eraseInternalEvents three = [] ∧
       (∀ slot, slot ∉ fresh → dst.frame.regs slot = src.frame.regs slot) := by
   have width := reads_width before
   obtain ⟨direct, normal⟩ := writeMany_exists source.frame.regs params values (oldWidth.trans width)
@@ -266,8 +266,8 @@ theorem forwarding_with_hoists (runtime : Runtime World) (targetProgram : Progra
       Segment (FullSsa.step runtime targetProgram) middle bodies.length [] inserted ∧
       execEdge runtime inserted ⟨targetHeader, params.zip (fresh.map fun slot => .param (slot + 1))⟩ =
         .next lastTrace finish ∧
-      eraseRuntimeEvents oldTrace = [] ∧ eraseRuntimeEvents firstTrace = [] ∧
-      eraseRuntimeEvents lastTrace = [] ∧ inserted.frame.point.pc = preheader + bodies.length ∧
+      eraseInternalEvents oldTrace = [] ∧ eraseInternalEvents firstTrace = [] ∧
+      eraseInternalEvents lastTrace = [] ∧ inserted.frame.point.pc = preheader + bodies.length ∧
       (∀ slot, slot ∉ fresh ++ bodies.flatMap PrimBlock.replacements →
         finish.frame.regs slot = originalPath.frame.regs slot) ∧
       InsertedEvaluations runtime bodies middle inserted ∧
@@ -370,7 +370,7 @@ theorem reuse_with_hoists (runtime : Runtime World) (targetProgram : Program)
         execEdge runtime inserted ⟨targetHeader, params.zip args⟩ = .next targetTrace result →
         ∃ sourceTrace prior,
           execEdge runtime source ⟨sourceHeader, params.zip args⟩ = .next sourceTrace prior ∧
-          eraseRuntimeEvents targetTrace = [] ∧ eraseRuntimeEvents sourceTrace = [] ∧
+          eraseInternalEvents targetTrace = [] ∧ eraseInternalEvents sourceTrace = [] ∧
           (∀ slot, slot ∉ bodies.flatMap PrimBlock.replacements →
             result.frame.regs slot = prior.frame.regs slot) ∧
           RegisterEffect inserted.frame.regs result.frame.regs params := by
@@ -437,7 +437,7 @@ theorem corresponding_branch (runtime : Runtime World) {old new : State World}
       new.frame.regs.writeMany newSlots values = some newRegs ∧
       execEdge runtime old ⟨sourcePc, oldSlots.zip args⟩ = .next sourceTrace sourceState ∧
       execEdge runtime new ⟨targetPc, newSlots.zip args⟩ = .next targetTrace targetState ∧
-      eraseRuntimeEvents sourceTrace = [] ∧ eraseRuntimeEvents targetTrace = [] ∧
+      eraseInternalEvents sourceTrace = [] ∧ eraseInternalEvents targetTrace = [] ∧
       sourceState.frame = ((old.withRegs oldRegs).atPc sourcePc).frame ∧
       targetState.frame = ((new.withRegs newRegs).atPc targetPc).frame ∧
       sourceState.stack = old.stack ∧ targetState.stack = new.stack ∧
@@ -478,7 +478,7 @@ remaining process state agrees once the reduction counter is projected. -/
 theorem execEdge_control (runtime : Runtime World) (state : State World) (edge : Edge)
     {trace : Trace} {after : State World}
     (taken : execEdge runtime state edge = .next trace after) :
-    eraseRuntimeEvents trace = [] ∧
+    eraseInternalEvents trace = [] ∧
       withBudget after 0 = withBudget ((state.withRegs after.frame.regs).atPc edge.target) 0 := by
   unfold execEdge at taken
   cases args : edge.arguments.mapM (fun (dst, operand) =>
@@ -554,7 +554,7 @@ theorem execute_forwarding_suffix (runtime : Runtime World) (program : Program)
         some (.control (.condBr (.constant (.bool true)) next next))) :
     ∃ inserted finish trace,
       Segment (FullSsa.step runtime program) first (bodies.length + 1) trace finish ∧
-      eraseRuntimeEvents trace = [] ∧ InsertedEvaluations runtime bodies first inserted ∧
+      eraseInternalEvents trace = [] ∧ InsertedEvaluations runtime bodies first inserted ∧
       (∀ physical, physical ∉ bodies.flatMap PrimBlock.replacements →
         inserted.frame.regs physical = first.frame.regs physical) ∧
       inserted.frame.regs.writeMany params values = some finish.frame.regs ∧

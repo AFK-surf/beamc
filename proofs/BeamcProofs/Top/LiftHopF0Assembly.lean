@@ -4,8 +4,8 @@ allowlist (`F0Only`), the full-form translation refines its canonical source fro
 export. It is `liftHop_of_all` with `CoverageF0` in place of `CoverageAll`. `coverageF0_of` builds
 `CoverageF0` from the families (`FamilySitesF0`, any width: `coupledOfSites` couples them through
 `ContinuingSite.simulate_span`), with the coverage's own named inputs: the agreement of the booted
-entry pair (`EntryAgreeF0`), the stop sites (`StopsF0`), no `apply` fallback (`F0NoApply`, E1's
-fail-closed check) and no suspension (`NeverBlocksF0`: F0 has no receive).
+entry pair (`EntryAgreeF0`), the stop sites (`StopsF0`) and no suspension (`NeverBlocksF0`: F0 has
+no receive).
 -/
 import BeamcProofs.Top.LiftHopF0Jump
 import BeamcProofs.Top.LiftHopF0Boot
@@ -24,7 +24,6 @@ continuing step is simulated by `ContinuingSite.simulate_span`, whatever its wid
 def coupledOfSites {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
     {source : LiftGuard.SourceProgram} {target : LiftSsaExt.Program} {entry linkedEntry : State World}
     (agreement : LiftMixed.StatesAgree core target entry linkedEntry)
-    (noFallback : LiftReverse.FallbackFree core runtime source target entry)
     (sites : ∀ s t s' events,
       Reachable (LiftGuard.sourceStep runtime source) entry s →
       Reachable (LiftSsaExt.step runtime target) linkedEntry t →
@@ -38,7 +37,6 @@ def coupledOfSites {World : Type} {runtime : Runtime World} {core : BeamcCore.Op
     LiftReverse.CoupledCoverage core runtime source target entry linkedEntry where
   related := LiftMixed.StatesAgree core target
   initial := agreement
-  fallbackFree := noFallback
   continuing := by
     intro s t s' events reached targetReached agrees step
     obtain ⟨width, site⟩ := sites s t s' events reached targetReached agrees step
@@ -74,7 +72,7 @@ def EntryAgreeF0 : Prop :=
       SourceBoot real.canonical call process start → call.entry input = some s →
       ∃ events landed, Opt.Extracted.ProgramSimulation.Steps (LiftSsaExt.step runtime lifted)
           (State.initial s process call.args) events landed ∧
-        BeamcProofs.Opt.FullPassSound.eraseRuntimeEvents events = [] ∧
+        BeamcProofs.Opt.FullPassSound.eraseInternalEvents events = [] ∧
         LiftMixed.StatesAgree core lifted start landed
 
 /-- G5 (Front C): a reachable agreeing pair whose source does not continue is a stop site. -/
@@ -91,14 +89,6 @@ def StopsF0 : Prop :=
       LiftMixed.StatesAgree core lifted s t →
       (∀ events s', LiftGuard.sourceStep runtime folded s ≠ .next events s') →
       LiftReverse.StopSite runtime lifted t (LiftGuard.sourceStep runtime folded s)
-
-/-- G3 (Front C): no `apply` fallback on F0 programs, from `F0NoApply`. -/
-theorem fallbackFreeF0 {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
-    {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
-    (setting : Setting runtime core real lifted folded) (noApply : F0NoApply real) (entry : State World) :
-    LiftReverse.FallbackFree core runtime folded lifted entry := by
-  intro _ t _ _ _ _ modOperand funOperand operands targetMode _ _ _
-  exact noApply lifted setting.links t.frame.point modOperand funOperand operands targetMode
 
 /-- G6 (Front C): an F0 source never suspends (no receive). -/
 def NeverBlocksF0 : Prop :=
@@ -126,7 +116,7 @@ theorem coverageF0_of (bridge : PlacementDecodesF0) (pending : PendingDecodesF0)
     entries runtime core real lifted folded setting allowed codeFits input projected call process start s boot entry
   obtain ⟨noHandlers, uncaught, empty⟩ := sourceBoot_clear boot
   have coupled := coupledOfSites (target := lifted) (runtime := runtime) (source := folded)
-    agreement (fallbackFreeF0 setting noApply start)
+    agreement
     (fun u v u' events reached targetReached agrees step =>
       continuing_of_familiesF0 bridge pending families setting allowed noApply tailBif codeFits noHandlers uncaught empty safe agreement
         u v u' events reached targetReached agrees step)

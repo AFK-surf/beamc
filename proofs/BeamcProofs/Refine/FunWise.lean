@@ -17,7 +17,7 @@ namespace BeamcProofs.Refine.FrameLift
 
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Spec.FullSsa.Frame
-open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents ExportedCall)
+open BeamcProofs.Opt.FullPassSound (eraseInternalEvents ExportedCall)
 
 variable {World : Type}
 
@@ -55,12 +55,12 @@ structure FunSim (runtime : Runtime World) (target source : FullSsa.Program) (ow
   step : ∀ {fg ff : Frame} {πg πf : Process World}, rel fg πg ff πf →
     ∃ n trF ff' πf', FSeg runtime source ff πf n trF ff' πf' ∧
       ((∃ tr fg' πg', frameStep runtime target fg πg = .next tr fg' [] πg' ∧
-          rel fg' πg' ff' πf' ∧ eraseRuntimeEvents trF = eraseRuntimeEvents tr ∧
+          rel fg' πg' ff' πf' ∧ eraseInternalEvents trF = eraseInternalEvents tr ∧
           (n = 0 → rank fg' πg' ff' πf' < rank fg πg ff πf)) ∨
         (OutRel (fun a πa b πb => rel a πa b πb ∨ (Entry a b ∧ proc πa πb)) proc cont (frameStep runtime target fg πg)
             (frameStep runtime source ff' πf') ∧
-          eraseRuntimeEvents (outTrace (frameStep runtime target fg πg)) =
-            eraseRuntimeEvents (trF ++ outTrace (frameStep runtime source ff' πf'))))
+          eraseInternalEvents (outTrace (frameStep runtime target fg πg)) =
+            eraseInternalEvents (trF ++ outTrace (frameStep runtime source ff' πf'))))
   returns : ∀ {cg cf : Continuation} {πg πf : Process World} (values : List FullVal),
     cont cg cf → proc πg πf →
     Option.Rel (fun rg rf => rel { cg.frame with regs := rg } πg { cf.frame with regs := rf } πf)

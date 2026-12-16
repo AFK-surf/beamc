@@ -14,7 +14,7 @@ open BeamToSsa.LiftSsaExt
 open BeamcProofs.Opt.Extracted
 open MergeBlocksEntry
 open ProgramSimulation (Steps)
-open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents eraseRuntimeEvents_append)
+open BeamcProofs.Opt.FullPassSound (eraseInternalEvents eraseInternalEvents_append)
 
 open private linked_return_value from BeamcProofs.Sim.EndToEnd.LiftOptimizerCompactionSites
 
@@ -26,7 +26,7 @@ theorem MergeSegment.append {runtime : Runtime World} {before after : Program}
     (second : MergeSegment runtime before after suffixLeft suffixRight s' t' s'' t'') :
     MergeSegment runtime before after (left ++ suffixLeft) (right ++ suffixRight) s t s'' t'' := by
   refine ⟨first.source.append second.source, first.target.append second.target, ?_⟩
-  rw [eraseRuntimeEvents_append, eraseRuntimeEvents_append, first.visible, second.visible]
+  rw [eraseInternalEvents_append, eraseInternalEvents_append, first.visible, second.visible]
 
 /-- In the fused TRY layout only the source executes the trampoline.
 Its edge writes the original block parameters before either reader consumes
@@ -96,19 +96,19 @@ theorem MergeSegment.terminal {runtime : Runtime World} {before after : Program}
     {s t endS endT : State World} {left right eventsS eventsT : Trace} {final : Final}
     (beforeDone : step runtime before endS = .done eventsS final)
     (afterDone : step runtime after endT = .done eventsT final)
-    (finalVisible : eraseRuntimeEvents eventsS = eraseRuntimeEvents eventsT)
+    (finalVisible : eraseInternalEvents eventsS = eraseInternalEvents eventsT)
     (prefixRun : MergeSegment runtime before after left right s t endS endT) :
     ∃ beforeFuel afterFuel,
       TracedStep.run (step runtime before) beforeFuel s =
         (left ++ eventsS, some (.inl final)) ∧
       TracedStep.run (step runtime after) afterFuel t =
         (right ++ eventsT, some (.inl final)) ∧
-      eraseRuntimeEvents (left ++ eventsS) = eraseRuntimeEvents (right ++ eventsT) := by
+      eraseInternalEvents (left ++ eventsS) = eraseInternalEvents (right ++ eventsT) := by
   obtain ⟨n, hn⟩ := run_after_compaction_prefix prefixRun.source 1
   obtain ⟨m, hm⟩ := run_after_compaction_prefix prefixRun.target 1
   refine ⟨n, m, by simpa [TracedStep.run, beforeDone] using hn,
     by simpa [TracedStep.run, afterDone] using hm, ?_⟩
-  rw [eraseRuntimeEvents_append, eraseRuntimeEvents_append, prefixRun.visible, finalVisible]
+  rw [eraseInternalEvents_append, eraseInternalEvents_append, prefixRun.visible, finalVisible]
 
 /-- Replay a certified source prefix and its linked optimized counterpart.
 The unchanged production branch reuses the original prefix verbatim. -/
@@ -163,7 +163,7 @@ theorem merge_blocks_linked_return {source target : ssa.SsaFunction} {count : U3
         (events ++ [.evReturn value], some (.inl (.returned value))) ∧
       TracedStep.run (step runtime after) rightFuel t =
         (afterEvents ++ [.evReturn value], some (.inl (.returned value))) ∧
-      eraseRuntimeEvents events = eraseRuntimeEvents afterEvents := by
+      eraseInternalEvents events = eraseInternalEvents afterEvents := by
   have leftDone := linked_return_value runtime (.singleton _) leftReturn reads leftTop
   by_cases spliced : 0#u32 < count
   · obtain ⟨plan, _, _, aliases, applied, _⟩ := merge_blocks_substituted_source run spliced

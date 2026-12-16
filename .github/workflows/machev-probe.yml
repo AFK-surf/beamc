@@ -92,5 +92,10 @@ jobs:
           name: machev-probe
           path: |
             target/machev-probe/check.txt
+            target/machev-probe/c15.txt
+            target/machev-probe/c15-cases.txt
+            target/machev-probe/c15-runtime.tsv
+            target/machev-probe/c15-events.jsonl
+            target/machev-probe/gdb.log
             target/machev-probe/xcheck.txt
             target/machev-probe/gccheck.txt

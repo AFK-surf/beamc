@@ -401,7 +401,7 @@ theorem read_map_keys_prefix {runtime : Runtime World} {core : ssa.SsaProgram} [
         intro id ty found
         obtain ⟨more, whole⟩ := allocated.1.types.trans rest'.types
         exact typesKeptF id ty (by rw [← whole, List.getElem?_append_left (List.getElem?_eq_some_iff.mp found).1]; exact found)
-      obtain ⟨u1, events1, run1, done1, read1, grows1⟩ := read_step site projected unique fits done readFull
+      obtain ⟨u1, run1, done1, read1, grows1⟩ := read_step site projected unique fits done readFull
         decoded value argRange linked ((allocated.1.lits.trans rest'.lits).trans litsKeptF) row1At
         (row1Grows.trans laterF) typesKept1 litsFit
         (by have := (second.types.trans rest'.types).length_le; omega)
@@ -436,7 +436,7 @@ theorem read_map_keys_prefix {runtime : Runtime World} {core : ssa.SsaProgram} [
               subst new
               have := grows1.named; omega)
           rest
-      refine ⟨ready, events1 ++ events, run1.append runRest, doneF, readF, fun id small => ?_,
+      refine ⟨ready, [] ++ events, run1.append runRest, doneF, readF, fun id small => ?_,
         vi :: freshRest, ?_, ?_, ?_⟩
       · have := (second.types.length_le)
         rw [keptRest id (by omega), grows1.kept id small]

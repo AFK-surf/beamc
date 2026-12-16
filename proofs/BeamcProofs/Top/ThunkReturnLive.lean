@@ -328,7 +328,7 @@ pushed return address), its result the atom `ok` written over the argument in `x
 Elsewhere it fail-stops at thunk entries as `modelF0` does. -/
 
 open BeamcProofs.Top
-open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents)
+open BeamcProofs.Opt.FullPassSound (eraseInternalEvents)
 open BeamcProofs.Top.F0.RunData (objF0 xretOffF0 objF0_xret)
 open BeamcProofs.Top.LoadsImageWitness (landingReturn landingExit runtimeF0 linkF0 bootRetNat
   bootRetBV noLiterals exportBootF0 text_le_extern bootRetBV_toNat text_below_landing
@@ -909,7 +909,7 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
     (∀ value, ¬ abiLive.returnAt t value) ∧
     (∀ out final, EventFinal abiLive ⟨t, ms1.proc.world⟩ out final →
       ∃ last, MachEv.Ends Arch.x86 abiReal prog tbl ms1 last final ∧
-        eraseRuntimeEvents last = eraseRuntimeEvents out) ∧
+        eraseInternalEvents last = eraseInternalEvents out) ∧
     ((∃ out v, EventEdge (x86LTSR objF0.text objF0.relocs) abiLive runtimeLive
         (x86RedsBackend objF0.text) objF0.redsSites ⟨t, ms1.proc.world⟩ out v) ∨
       (∃ out final, EventFinal abiLive ⟨t, ms1.proc.world⟩ out final) ∨ abiLive.failStopAt t) := by

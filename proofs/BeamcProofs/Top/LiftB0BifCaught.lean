@@ -139,9 +139,6 @@ theorem bif_caught_site
     {real : RealLift core} {s t : State World}
     (setting : Setting runtime core real program source) (codeFits : F0CodeFits real)
     (site : FramePlacement core s.frame t.frame)
-    (fiEnd : ∀ ins, site.lifted.input.m.code.val[site.lifted.ready.fi.end.val]? = some ins →
-      ins.opcode = beamc_core.beam.opcodes.OP_LABEL ∨ ins.opcode = beamc_core.beam.opcodes.OP_INT_CODE_END)
-      -- `FI-END-LABEL` (LIFTHOP_OPEN)
     (uncaught : s.frame.caught = none)
     {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop)
     (within : site.bytecode < stop)
@@ -306,7 +303,7 @@ theorem bif_caught_site
   have litsF : ready.new_lits.val <+: site.lifted.emitted.new_lits.val := litsRA.trans litsKept
   -- the operand prefix
   dsimp only at readRun
-  obtain ⟨readyT, events, setup, doneT, targetRead, _⟩ :=
+  obtain ⟨readyT, setup, doneT, targetRead, _⟩ :=
     LiftReadPrefix.read_list_loop_prefix (runtime := runtime) site projected unique fits operandArgs sources width inRange linked
       rowAtF laterF typesF litsF _ site.state site.prefixRow t
       (alloc.vec.Vec.with_capacity ssa.ValId (Slice.len operandArgs)) 0#usize rfl (by simp)
@@ -341,7 +338,7 @@ theorem bif_caught_site
   have op : ExcEdgeOp site (site.offset + (rowF.instrs.val.length - site.prefixRow.instrs.val.length)) :=
     ⟨ready, edged, after, site.bytecode, site.block, next, old, rowF.instrs.val.length, _, excRun, growsRead,
       hstackR, labelsR, readyActive, growsTail, emission, callAtJ, rfl, by rw [site.offsetEq]; omega⟩
-  obtain ⟨target, caught, kindEq⟩ := exc_edge_row_landing setting codeFits site fiEnd op keptCall
+  obtain ⟨target, caught, kindEq⟩ := exc_edge_row_landing setting codeFits site op keptCall
     (ordinary := .CallBif d mg fg vals none) (edge := new) rfl sourceHandler uncaught
   rw [lower_call_bif_caught caught lowered] at atCode
   have targetAt : program.fetch readyT.frame.point = some (.caughtCall (.callImport mg.val fg.val
@@ -406,9 +403,6 @@ theorem bif_site (argsRead : EdgeArgsRead)
     {real : RealLift core} {s t : State World}
     (setting : Setting runtime core real program source) (codeFits : F0CodeFits real)
     (site : FramePlacement core s.frame t.frame)
-    (fiEnd : ∀ ins, site.lifted.input.m.code.val[site.lifted.ready.fi.end.val]? = some ins →
-      ins.opcode = beamc_core.beam.opcodes.OP_LABEL ∨ ins.opcode = beamc_core.beam.opcodes.OP_INT_CODE_END)
-      -- `FI-END-LABEL` (LIFTHOP_OPEN)
     (uncaught : s.frame.caught = none)
     {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop)
     (within : site.bytecode < stop)
@@ -479,7 +473,7 @@ theorem bif_site (argsRead : EdgeArgsRead)
         · intro exc _
           exact ⟨rfl, handlers, site.handlers.2.1⟩
       | cons handler outer =>
-        exact ⟨none, bif_caught_site setting codeFits site fiEnd uncaught stopAt within found opcode split linked inRange dstRange
+        exact ⟨none, bif_caught_site setting codeFits site uncaught stopAt within found opcode split linked inRange dstRange
           aliasFree fetched sources srcsRead width mfa plain partialCall nextPc targetBuiltin handlers invoked⟩
     · obtain ⟨pc, rfl, failPc⟩ := failOf.2 zero
       exact ⟨_, .placed site (bif_trampoline_site argsRead setting codeFits site stopAt within found opcode split

@@ -3838,7 +3838,7 @@ fn b_system_info(p: &mut Process, a: &[Eterm]) -> BifResult {
                 let (maj, min, patch) = os_version_tuple();
                 return Ok(heap::make_tuple(p, &[n(maj), n(min), n(patch)]));
             }
-            "process_limit" => return Ok(n(1 << 27)),
+            "process_limit" => return Ok(n(crate::exports::process_limit())),
             "port_limit" => return Ok(n(1 << 16)),
             "atom_limit" => return Ok(n(1 << 20)),
             "ets_limit" => return Ok(n(1 << 26)),
@@ -4622,7 +4622,7 @@ impl BifIndex {
             .chain(families.iter().flat_map(|f| f.entries))
             .map(|&entry| {
                 if gated && !crate::certified::admitted(entry.module, entry.name, entry.arity.into()) {
-                    BifEntry { f: gated_bif, ..entry }
+                    BifEntry { f: GATED_BIF, ..entry }
                 } else {
                     entry
                 }
@@ -4725,9 +4725,14 @@ pub(crate) fn rebuild_index() {
 
 /// The stand-in of a builtin a certified image does not admit: [`call_entry`], its only
 /// caller, ends the instance before anything else happens.
+#[inline(never)]
 fn gated_bif(_: &mut Process, _: &[Eterm]) -> BifResult {
     Err(Exc { class: EXC_GATED, reason: Eterm::NIL })
 }
+
+/// Single canonical function pointer for [`gated_bif`] so identity checks in tests do not
+/// observe distinct codegen-unit copies under optimization.
+static GATED_BIF: BifFn = gated_bif;
 
 /// BIF index for `{M, F, A}` (atoms), used by compiled code through `beamrt_call_bif`.
 #[inline]
@@ -4933,8 +4938,8 @@ mod tests {
         let mut admitted = Vec::new();
         for (p, g) in plain.entries.iter().zip(gated.entries.iter()) {
             assert_eq!((p.module, p.name, p.arity), (g.module, g.name, g.arity));
-            assert!(p.f as usize != gated_bif as *const () as usize, "an ungated entry is gated");
-            if g.f as usize == gated_bif as *const () as usize {
+            assert!(p.f as usize != GATED_BIF as usize, "an ungated entry is gated");
+            if g.f as usize == GATED_BIF as usize {
                 assert!(!f0.contains(&(g.module, g.name, g.arity.into())));
             } else {
                 assert_eq!(p.f as usize, g.f as usize);
@@ -5566,6 +5571,30 @@ mod tests {
             Err(Exc::badarg())
         );
         assert_eq!(MAX_TUPLE_ARITY, 16_777_215);
+    }
+
+    /// `erlang:system_info(process_limit)` is the number of process stacks the address space
+    /// holds (`exports::process_limit`), not OTP's largest `+P`. OTP 29.1.2 reports its `+P`
+    /// (1048576 by default) and raises `system_limit` at a spawn beyond it.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn process_limit_is_the_stacks_the_address_space_holds() {
+        let mut p = Process::new(
+            1,
+            crate::process::Entry::Rust(None),
+            crate::process::MIN_HEAP_SIZE,
+            crate::asm_ctx::alloc_stack(64 * 1024),
+        );
+        let limit = crate::exports::process_limit();
+        let reported =
+            b_system_info(&mut p, &[crate::atom!("process_limit")]).expect("process_limit");
+        assert_eq!(reported, Eterm::small(limit as i64));
+        let space = crate::sys::memory::stack_address_space();
+        assert_eq!(limit, (space / crate::exports::COMPILED_STACK_RESERVE).min(1 << 27));
+        // x86-64 Linux with no address-space limit: 128 TiB of 64 MiB stacks.
+        if cfg!(all(target_arch = "x86_64", target_os = "linux")) && space == 1 << 47 {
+            assert_eq!(limit, 1 << 21);
+        }
     }
 
     #[test]

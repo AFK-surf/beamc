@@ -4,6 +4,8 @@ import BeamcProofs.Sim.BeamToSsa.LiftExcEdgeLanding
 import BeamcProofs.Sim.BeamToSsa.LiftClosedRows
 import BeamcProofs.Frontend.FragmentCheck
 import BeamcProofs.Top.LiftTrampolineLanding
+import BeamcProofs.Sim.BeamToSsa.LiftFuncRows
+import BeamcProofs.Top.LiftHopF0ExportEntry
 
 /-!
 # EXC-EDGE-LANDING (LV 12-14)
@@ -239,6 +241,24 @@ theorem FramePlacement.try_target {s t : Frame} (site : FramePlacement core s t)
     exact after_header header [] (fun ins mem => by simp at mem)
   · rw [finalInstrs', hTail]
     exact after_header header' _ (fun ins mem => by simp at mem; subst mem; rfl)
+
+/-- **A linked lift's function ends at a label or `int_code_end`**: `ready` is prepared from the
+row `lift_prepare` built (`LinkedLift.preparedRow`), whose end passed `check_function_end`
+(`LiftFuncRows.prepared_function_end`), when `ProgOf.prog core` names a program whose module count
+fits `u32`. -/
+theorem LinkedLift.fi_end {f : ssa.SsaFunction} (lifted : LinkedLift core f) {src : ProgSource}
+    (named : ProgOf.prog core = some src) (few : src.beam.modules.val.length ≤ 2 ^ 32) :
+    ∀ ins, lifted.input.m.code.val[lifted.ready.fi.end.val]? = some ins →
+      ins.opcode = beamc_core.beam.opcodes.OP_LABEL ∨
+        ins.opcode = beamc_core.beam.opcodes.OP_INT_CODE_END := by
+  intro ins insAt
+  obtain ⟨info, prepared, origin⟩ := lifted.preparedRow
+  obtain ⟨plan, prepareRun, mem, moduleAt, _⟩ := origin src named
+  obtain ⟨_, _, _, _, _, _, _, _, _, readyFi, _⟩ := LiftF0Split.prepared_frame prepared
+  obtain ⟨found, foundAt, ending⟩ := LiftFuncRows.prepared_function_end prepareRun few mem moduleAt
+  rw [readyFi, foundAt] at insAt
+  obtain rfl := Option.some.inj insAt
+  exact ending
 
 end BeamcProofs.Sim.BeamToSsa.LiftMixed
 
@@ -476,13 +496,24 @@ theorem steps_same_index {input : LiftInput} {block : Usize} {start finish : FnL
     have := le prior
     omega
 
+/-- **A placement's function ends at a label or `int_code_end`** (`LinkedLift.fi_end`): the
+placement's program is `real`'s (`Setting.prog`), whose module count fits `u32` (`modules_fit`). -/
+theorem FramePlacement.fi_end {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram}
+    [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {real : RealLift core} {lifted : LiftSsaExt.Program}
+    {folded : LiftGuard.SourceProgram} (setting : Setting runtime core real lifted folded)
+    {s t : Frame} (site : BeamcProofs.Sim.BeamToSsa.LiftMixed.FramePlacement core s t) :
+    ∀ ins, site.lifted.input.m.code.val[site.lifted.ready.fi.end.val]? = some ins →
+      ins.opcode = beamc_core.beam.opcodes.OP_LABEL ∨
+        ins.opcode = beamc_core.beam.opcodes.OP_INT_CODE_END := by
+  have fit := modules_fit real.projects
+  rw [LiftProgram.prepared_program (deferOnLoad := false) real.prepares] at fit
+  exact site.lifted.fi_end setting.prog fit
+
 /-- **The block of a `try`'s handler label starts with `GetException`.** -/
 theorem try_label_row {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram}
     [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
     (setting : Setting runtime core real lifted folded) (codeFits : F0CodeFits real)
     {s t : Frame} (site : BeamcProofs.Sim.BeamToSsa.LiftMixed.FramePlacement core s t)
-    (fiEnd : ∀ ins, site.lifted.input.m.code.val[site.lifted.ready.fi.end.val]? = some ins →
-      ins.opcode = beamc_core.beam.opcodes.OP_LABEL ∨ ins.opcode = beamc_core.beam.opcodes.OP_INT_CODE_END)
     {st : FnLift} {lab : U32} {idx b : Usize}
     (blockOk : FnLift.block_of_label st site.lifted.input lab idx = ok (.Ok b))
     (labels : st.label_block = site.state.label_block)
@@ -492,6 +523,7 @@ theorem try_label_row {World : Type} {runtime : Runtime World} {core : BeamcCore
     ∃ (land : ssa.SsaBlock) (d : alloc.vec.Vec ssa.ValId) (rest : List ssa.SsaInstr),
       site.lifted.emitted.blocks.val[dst.val]? = some land ∧
       land.instrs.val = .Prim d .GetException (alloc.vec.Vec.new ssa.ValId) none :: rest := by
+  have fiEnd := FramePlacement.fi_end setting site
   have member := placement_module_mem setting site
   have width := site.bstart_width (codeFits _ member)
   have labNZ := block_of_label_nonzero blockOk
@@ -660,8 +692,6 @@ theorem exc_edge_landing {World : Type} {runtime : Runtime World} {core : BeamcC
     [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
     (setting : Setting runtime core real lifted folded) (codeFits : F0CodeFits real)
     {s t : Frame} (site : BeamcProofs.Sim.BeamToSsa.LiftMixed.FramePlacement core s t)
-    (fiEnd : ∀ ins, site.lifted.input.m.code.val[site.lifted.ready.fi.end.val]? = some ins →
-      ins.opcode = beamc_core.beam.opcodes.OP_LABEL ∨ ins.opcode = beamc_core.beam.opcodes.OP_INT_CODE_END)
     {state exc after : FnLift} {index blk idx : Usize} {raw : U32}
     (run : FnLift.exc_edge state site.lifted.input index = ok (.Ok (some raw), exc))
     (grownState : LiftEmissionGrowth.Grows site.state state)
@@ -725,7 +755,7 @@ theorem exc_edge_landing {World : Type} {runtime : Runtime World} {core : BeamcC
       exact pushedRows _ mem
     have numbered : site.state.ssa_of.val[b.val]? = some dst := by rw [← grownState.numbers]; exact dstAt
     obtain ⟨land, d, rest, landAt, landInstrs⟩ :=
-      try_label_row setting codeFits site fiEnd labelled labels pushed numbered present
+      try_label_row setting codeFits site labelled labels pushed numbered present
     obtain ⟨dense, rank, target⟩ := site.try_target rowFinal reached empty rowTerm landAt landInstrs
     exact ⟨dense, _, rank, target, by rw [kindEq]; rfl, row, rowFinal⟩
 
@@ -772,8 +802,6 @@ theorem exc_edge_row_landing {World : Type} {runtime : Runtime World} {core : Be
     [LiftMixed.ProgOf core] {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
     (setting : Setting runtime core real lifted folded) (codeFits : F0CodeFits real)
     {s t : Frame} (site : LiftMixed.FramePlacement core s t)
-    (fiEnd : ∀ ins, site.lifted.input.m.code.val[site.lifted.ready.fi.end.val]? = some ins →
-      ins.opcode = beamc_core.beam.opcodes.OP_LABEL ∨ ins.opcode = beamc_core.beam.opcodes.OP_INT_CODE_END)
     {k : Nat} (op : ExcEdgeOp site k) {ins ordinary : ssa.SsaInstr} {edge : ssa.BlockId}
     (insAt : site.row.instrs.val[k]? = some ins) (call : CoreToFullSsa.callEdge ins = some (ordinary, edge))
     {handler : Handler} {outer : List Handler} (active : s.handlers = handler :: outer)
@@ -786,7 +814,7 @@ theorem exc_edge_row_landing {World : Type} {runtime : Runtime World} {core : Be
   have rawReached : LiftReachability.Reachable site.lifted.emitted.blocks raw.val :=
     .edge site.reachable (LiftMixed.instr_successor site.originalAt tsRun cap ins0At ins0Edge)
   obtain ⟨dense, target, rank, found, kind, rawRow, rawAt⟩ :=
-    exc_edge_landing setting codeFits site fiEnd run grownState hstack labels cur grown emission rawReached
+    exc_edge_landing setting codeFits site run grownState hstack labels cur grown emission rawReached
       active uncaught
   -- the row's instruction at `k` is the remapped `ins0`, whose edge is `raw`'s dense number
   obtain ⟨ids, cdense, moved, final, header, _, crank, finalAt, finalInstrs, _, _, mw, same, others⟩ :=
@@ -822,14 +850,12 @@ theorem direct_call_landing {World : Type} {runtime : Runtime World} {core : Bea
     [LiftMixed.ProgOf core] {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
     (setting : Setting runtime core real lifted folded) (codeFits : F0CodeFits real)
     {s t : Frame} (site : LiftMixed.FramePlacement core s t)
-    (fiEnd : ∀ ins, site.lifted.input.m.code.val[site.lifted.ready.fi.end.val]? = some ins →
-      ins.opcode = beamc_core.beam.opcodes.OP_LABEL ∨ ins.opcode = beamc_core.beam.opcodes.OP_INT_CODE_END)
     (op : ExcEdgeOp site site.offset) (uncaught : s.caught = none) :
     ∀ handler outer dsts id args edge target, s.handlers = handler :: outer →
       site.row.instrs.val[site.offset]? = some (.CallDirect dsts id args (some edge)) →
       LiftSsaExt.exceptionTarget site.fn site.base edge = some target → handler.kind = target.kind := by
   intro handler outer dsts id args edge target active insAt found
-  obtain ⟨target', found', kind⟩ := exc_edge_row_landing setting codeFits site fiEnd op insAt
+  obtain ⟨target', found', kind⟩ := exc_edge_row_landing setting codeFits site op insAt
     (ordinary := .CallDirect dsts id args none) (edge := edge) (by simp [CoreToFullSsa.callEdge]) active uncaught
   rw [found] at found'
   rw [Option.some.inj found']

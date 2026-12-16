@@ -34,9 +34,10 @@ pub(crate) fn compress_object_metadata(p: &CompiledProgram) -> CompressedMetadat
     let metadata = metadata_descriptor(p);
     let standalone = metadata.is_some();
     let level = crate::standalone_metadata_compression(standalone);
+    let certified = crate::pipeline::certified_build();
     let (literal_stream, packed_pcln, shared_roots) = if crate::pipeline::worker_threads() > 1 {
         std::thread::scope(|s| {
-            let lit_h = s.spawn(|| LiteralStream::compress(p, level, standalone));
+            let lit_h = s.spawn(|| LiteralStream::compress(p, level, standalone, certified));
             let pcln = PackedPcln::compress(p, level, standalone);
             let stack = metadata.and_then(|descriptor| SharedStackRoots::encode(p, descriptor));
             let lit = lit_h
@@ -46,7 +47,7 @@ pub(crate) fn compress_object_metadata(p: &CompiledProgram) -> CompressedMetadat
         })
     } else {
         (
-            LiteralStream::compress(p, level, standalone),
+            LiteralStream::compress(p, level, standalone, certified),
             PackedPcln::compress(p, level, standalone),
             metadata.and_then(|descriptor| SharedStackRoots::encode(p, descriptor)),
         )
@@ -70,12 +71,16 @@ pub(crate) struct LiteralStream {
 }
 
 impl LiteralStream {
+    /// `None` leaves the stream as core emitted it. A certified build never rewrites it: the
+    /// image is exactly what core returns (DRIVER-PIPELINE), and the certified object-table check
+    /// does not decode the literal stream.
     pub(crate) fn compress(
         p: &CompiledProgram,
         level: Compression,
         standalone: bool,
+        certified: bool,
     ) -> Option<Self> {
-        if p.literal_bss_size == 0 {
+        if certified || p.literal_bss_size == 0 {
             return None;
         }
         let symbol = |name, section| {
@@ -396,7 +401,7 @@ mod tests {
         let encoded = vec![0x35; 8193];
         let p = program(&encoded);
         let stream =
-            LiteralStream::compress(&p, Compression::fast(), false).expect("compressible stream");
+            LiteralStream::compress(&p, Compression::fast(), false, false).expect("compressible stream");
         let mut rodata = Vec::new();
         LiteralStream::write_rodata(Some(&stream), None, None, &p.rodata, &mut rodata);
         assert_eq!(rodata.len(), LiteralStream::rodata_len(Some(&stream), None, None, &p));
@@ -422,6 +427,15 @@ mod tests {
     }
 
     #[test]
+    fn certified_build_leaves_stream_unchanged() {
+        let encoded = vec![0x35; 8193];
+        let p = program(&encoded);
+        assert!(LiteralStream::compress(&p, Compression::fast(), false, false).is_some());
+        assert!(LiteralStream::compress(&p, Compression::fast(), false, true).is_none());
+        assert!(LiteralStream::compress(&p, Compression::fast(), true, true).is_none());
+    }
+
+    #[test]
     fn leaves_tiny_or_incompressible_stream_unchanged() {
         let mut random = 0x18df_e328_7cbe_6733u64;
         let opaque: Vec<_> = (0..8192)
@@ -434,7 +448,7 @@ mod tests {
             .collect();
         for raw in [&[0; 64][..], &opaque] {
             let p = program(raw);
-            assert!(LiteralStream::compress(&p, Compression::fast(), false).is_none());
+            assert!(LiteralStream::compress(&p, Compression::fast(), false, false).is_none());
             let object = crate::obj_elf::write_elf(&p).unwrap();
             assert_eq!(
                 crate::obj_elf::read_section(&object, ".rodata"),

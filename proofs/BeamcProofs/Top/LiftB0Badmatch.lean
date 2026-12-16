@@ -374,7 +374,7 @@ theorem badmatch_stop {runtime : Runtime World} {folded : LiftGuard.SourceProgra
   have later : readRow.instrs.val <+: site.original.instrs.val := by
     rw [rawBody, ← readEq]; exact ⟨_, List.append_assoc _ _ _⟩
   -- the operand prefix
-  obtain ⟨ready, readEvents, pre, done, vRead, grows⟩ := LiftReadPrefix.read_step (runtime := runtime) site projected unique rowsFit
+  obtain ⟨ready, pre, done, vRead, grows⟩ := LiftReadPrefix.read_step (runtime := runtime) site projected unique rowsFit
     (LiftReadPrefix.ReadDone.start site) read decoded value inRange linked litsKept rowAt later
     (types_kept_of_prefix typesPrefix) site.lifted.fits.2 (by have := mono.types.length_le; omega)
   have vNamed := grows.named

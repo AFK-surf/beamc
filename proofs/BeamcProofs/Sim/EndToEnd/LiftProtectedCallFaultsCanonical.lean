@@ -10,7 +10,7 @@ open Spec FullMachine
 open Spec.Mach (LTS)
 open BeamToSsa
 open BeamcProofs.Opt.Extracted.ProgramSimulation (Steps)
-open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents)
+open BeamcProofs.Opt.FullPassSound (eraseInternalEvents)
 
 /-- A call-site fault or an unwind through saved frames has the same CATCH
 consumer once it has restored the protected caller's frame and stack. -/
@@ -45,7 +45,7 @@ theorem SelectedLiftRefinement.canonicalExtended_protected_fault {World : Type} 
     actual = expected ∧
       ∃ fuel events, TracedStep.run (LiftGuard.sourceStep runtime (LiftSourceNames.canonicalModules names raw))
         fuel sourceStart = (events, some (.inl expected)) ∧
-        eraseRuntimeEvents events = eraseRuntimeEvents (prefixTrace ++ jumpTrace ++ liftEvents) := by
+        eraseInternalEvents events = eraseInternalEvents (prefixTrace ++ jumpTrace ++ liftEvents) := by
   intro pending reached atLanding written atJump jumped ran
   exact verified.canonicalExtended_catch_jump projected agreement coverage reached atLanding rfl kind written
     atJump jumped ran completed

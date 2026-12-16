@@ -35,8 +35,8 @@ x-entry offsets `encode/mod.rs:989-995`). They are the ISA form of `ExportBoot.e
     `prepare_main_entry` stores `argv`, a list built on the process heap, in `x[0]` (`:2585-2594`).
     `noExit`: a pending exit is set only by `kill_with` while the signals are handled at the start of
     a slice (`scheduler.rs:3809-3811`, finalized at `:2315-2318` before the slice runs), by the
-    `GrowStack` failure (`exports.rs:897`, followed by `exit_helper`, which does not return), or by
-    `Proc::exit` (`process.rs:1381`, `die_now`); none of them returns to `Boot::advance`.
+    `GrowStack` failure (`exports.rs` `stack_exhausted`, `:999-1008`, followed by `exit_helper`,
+    which does not return), or by `Proc::exit` (`process.rs:1381`, `die_now`); none of them returns to `Boot::advance`.
   - **user I/O** (`stdio.rs:415-422`, `:625-627`): the I/O server, a Rust-native process
     (`Entry::UserIo`, `process.rs:975-977`), calls an exported function with the arguments of a
     request message (on its heap) in `x[0..n]`. `noExit`: since #1215 every path enters compiled

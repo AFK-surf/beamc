@@ -9,9 +9,18 @@ A full slice extraction (`proofs/scripts/extract.sh --slice opt`) runs Aeneas on
 the slice and takes 30+ minutes, so a function Aeneas cannot translate (for instance
 `Could not match the contexts` on a loop) is found only at the end. This probe translates only the
 changed functions: Charon starts from them, every other crate function is opaque (its signature is
-kept, its body is not translated), and `aeneas -borrow-check` symbolically executes the bodies, which
+kept, its body is not translated), and Aeneas symbolically executes and translates the bodies, which
 is where such errors arise. Types stay transparent, so field and index projections are checked as in
 the real slice.
+
+By default it runs Aeneas's full Lean translation (`-backend lean -split-files`, the flags of
+`extract.sh`'s ordinary slices), so the pure micro-passes run too: some internal errors
+(`simplify_let_branching` on a `let` whose value is an `if` / `match` with calls in its branches)
+are raised only there. It fails as `extract.sh` does: on a non-zero exit or any `Error` in the log.
+`--borrow-check` runs only `-borrow-check` (about 3x faster: 122 s against 382 s on five
+`certcheck_mach` functions; it finds `Could not match the contexts`, not the micro-pass crashes).
+`--loops-to-rec` adds that flag, for the slices `extract.sh` translates with it (`beam`,
+`lift-rec`, the template walk).
 
 It is a fast pre-check, not a gate: a pass does not replace `extract.sh` (a slice may still need
 `--opaque` changes or new external models), and it needs the toolchain `setup-aeneas.sh` installs.
@@ -126,6 +135,10 @@ def main():
     ap.add_argument("functions", nargs="*", help="Charon paths (default: functions changed since --base)")
     ap.add_argument("--base", default="origin/main")
     ap.add_argument("--keep", help="keep the LLBC and logs in this directory")
+    ap.add_argument("--borrow-check", action="store_true",
+                    help="run only aeneas -borrow-check (faster; misses micro-pass crashes)")
+    ap.add_argument("--loops-to-rec", action="store_true",
+                    help="translate with -loops-to-rec, as extract.sh does for beam / lift-rec / templates")
     args = ap.parse_args()
 
     targets = args.functions or changed_functions(args.base)
@@ -157,13 +170,27 @@ def main():
         print(f"aeneas-probe: charon failed ({t1 - t0:.0f} s); log {charon_log}")
         return 1
     with open(aeneas_log, "w") as log:
-        rc = subprocess.call(["aeneas", "-borrow-check", str(llbc)], env=env, stdout=log, stderr=subprocess.STDOUT)
+        if args.borrow_check:
+            aeneas = ["aeneas", "-borrow-check", str(llbc)]
+        else:
+            aeneas = ["aeneas", "-backend", "lean", "-split-files", "-no-progress-bar", "-sequential"]
+            if args.loops_to_rec:
+                aeneas.append("-loops-to-rec")
+            aeneas += ["-dest", str(work / "lean"), str(llbc)]
+        rc = subprocess.call(aeneas, env=env, stdout=log, stderr=subprocess.STDOUT)
     t2 = time.time()
     text = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", aeneas_log.read_text()).replace("\r", "\n")
     errors = [m.group(0) for m in re.finditer(r"\[Error\][^\n]*(?:\n(?!\[)[^\n]*)*", text)]
     for e in errors:
         print(e)
-    status = "FAILED" if rc != 0 or errors else "ok"
+    if not errors and not args.borrow_check and "Error" in text:
+        # `extract.sh`'s criterion: show the lines that tripped it.
+        print("\n".join(l for l in text.splitlines() if "Error" in l)[-4000:])
+    if rc != 0 and not errors:
+        # An internal failure (an uncaught exception in a micro-pass) prints no `[Error]` line.
+        print("\n".join(text.strip().splitlines()[-12:]))
+    # As `extract.sh`: any `Error` in the log fails the translation.
+    status = "FAILED" if rc != 0 or errors or (not args.borrow_check and "Error" in text) else "ok"
     print(f"aeneas-probe: {status} (charon {t1 - t0:.0f} s, aeneas {t2 - t1:.0f} s); logs in {work}")
     return 0 if status == "ok" else 1
 

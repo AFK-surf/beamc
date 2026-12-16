@@ -42,6 +42,11 @@ theorem lower_program_atoms {prog : ssa.SsaProgram} {target : Target} {mode : U6
     {low : lower_rt.LowProgram} (run : lower_rt.lower_program_mode prog target mode = ok (.Ok low)) :
     low.atom_table = prog.atom_table := by
   unfold lower_rt.lower_program_mode lower_rt.lower_program_mode_loop at run
+  obtain ⟨fit, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases fit
+  · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases Result.ok_injective run
+  try simp only [↓reduceIte] at run
   obtain ⟨all, -, run⟩ := (bind_eq_ok _ _ _).mp run
   let I : alloc.vec.Vec lower_rt.LowFunction × Usize → Prop := fun _ => True
   let Q : core.result.Result lower_rt.LowProgram CompileError → Prop := fun r =>

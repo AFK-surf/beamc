@@ -65,20 +65,20 @@ structure InlinePlan {World : Type} (runtime : Runtime World)
   outside_step : ∀ {t s out t'}, rel .outside t s →
     FullSsa.step runtime target t = .next out t' →
     ∃ n tr s', Segment (FullSsa.step runtime source) s n tr s' ∧
-      eraseRuntimeEvents tr = eraseRuntimeEvents out ∧
+      eraseInternalEvents tr = eraseInternalEvents out ∧
       ((1 ≤ n ∧ (rel .outside t' s' ∨ rel .inlined t' s')) ∨
        (n = 0 ∧ rel .outside t' s' ∧ stepRank t' s' < stepRank t s))
   outside_done : ∀ {t s out final}, rel .outside t s →
     FullSsa.step runtime target t = .done out final →
     ∃ n tr last s', Segment (FullSsa.step runtime source) s n tr s' ∧
       FullSsa.step runtime source s' = .done last final ∧
-      eraseRuntimeEvents (tr ++ last) = eraseRuntimeEvents out
+      eraseInternalEvents (tr ++ last) = eraseInternalEvents out
   outside_blocked : ∀ {t s out t'}, rel .outside t s →
     FullSsa.step runtime target t = .blocked out t' →
     ∃ n tr last s' s'', Segment (FullSsa.step runtime source) s n tr s' ∧
       FullSsa.step runtime source s' = .blocked last s'' ∧
       (rel .outside t' s'' ∨ rel .inlined t' s'') ∧
-      eraseRuntimeEvents (tr ++ last) = eraseRuntimeEvents out
+      eraseInternalEvents (tr ++ last) = eraseInternalEvents out
   /-- Continuing step inside the inlined callee body:
   - Normal inlined instruction (`1 ≤ n`, staying in `inlined` or exiting to `outside`), OR
   - Silent register copy / jump (`n = 0` staying in `inlined` with `stepRank`
@@ -86,7 +86,7 @@ structure InlinePlan {World : Type} (runtime : Runtime World)
   inlined_step : ∀ {t s out t'}, rel .inlined t s →
     FullSsa.step runtime target t = .next out t' →
     ∃ n tr s', Segment (FullSsa.step runtime source) s n tr s' ∧
-      eraseRuntimeEvents tr = eraseRuntimeEvents out ∧
+      eraseInternalEvents tr = eraseInternalEvents out ∧
       ((1 ≤ n ∧ (rel .inlined t' s' ∨ rel .outside t' s')) ∨
        (n = 0 ∧ rel .inlined t' s' ∧ stepRank t' s' < stepRank t s) ∨
        (n = 0 ∧ rel .outside t' s'))
@@ -94,13 +94,13 @@ structure InlinePlan {World : Type} (runtime : Runtime World)
     FullSsa.step runtime target t = .done out final →
     ∃ n tr last s', Segment (FullSsa.step runtime source) s n tr s' ∧
       FullSsa.step runtime source s' = .done last final ∧
-      eraseRuntimeEvents (tr ++ last) = eraseRuntimeEvents out
+      eraseInternalEvents (tr ++ last) = eraseInternalEvents out
   inlined_blocked : ∀ {t s out t'}, rel .inlined t s →
     FullSsa.step runtime target t = .blocked out t' →
     ∃ n tr last s' s'', Segment (FullSsa.step runtime source) s n tr s' ∧
       FullSsa.step runtime source s' = .blocked last s'' ∧
       rel .inlined t' s'' ∧
-      eraseRuntimeEvents (tr ++ last) = eraseRuntimeEvents out
+      eraseInternalEvents (tr ++ last) = eraseInternalEvents out
 
 private noncomputable def inlineTierOf {World : Type} {runtime : Runtime World}
     {source target : Program} (plan : InlinePlan runtime source target)
@@ -209,10 +209,10 @@ def inlineExampleTarget : Program where
   exports _ _ _ := .undefined
 
 /-- Note: `callDirect 2` in `inlineExampleSource` charges 1 reduction (emitting
-`[.evYield]` or `[]`), and `eraseRuntimeEvents` erases `.evYield` so the
+`[.evYield]` or `[]`), and `eraseInternalEvents` erases `.evYield` so the
 language-visible trace is identically `[]`! -/
-private theorem eraseRuntimeEvents_charge_fst (slice reds cost : Nat) :
-    eraseRuntimeEvents (Spec.charge slice reds cost).1 = [] := by
+private theorem eraseInternalEvents_charge_fst (slice reds cost : Nat) :
+    eraseInternalEvents (Spec.charge slice reds cost).1 = [] := by
   unfold Spec.charge
   split <;> rfl
 
@@ -298,11 +298,11 @@ def inlineExamplePlan {World : Type} (runtime : Runtime World) :
         have hseg : Segment (FullSsa.step runtime inlineExampleSource) s 3
             ((Spec.charge runtime.sliceReds s.process.reds 1).1 ++ ([] ++ ([] ++ []))) s3 :=
           Segment.cons hs1 (Segment.cons hs2 (Segment.cons hs3 (Segment.nil _)))
-        have hobs : eraseRuntimeEvents
+        have hobs : eraseInternalEvents
             ((Spec.charge runtime.sliceReds s.process.reds 1).1 ++ ([] ++ ([] ++ []))) =
-            eraseRuntimeEvents [] := by
+            eraseInternalEvents [] := by
           simp only [List.append_nil]
-          exact eraseRuntimeEvents_charge_fst _ _ _
+          exact eraseInternalEvents_charge_fst _ _ _
         refine ⟨3, _, s3, hseg, hobs, Or.inl ⟨by omega, Or.inl
           ⟨hmt, hms, hst, rfl, hht, hhs, hpw, hph, Or.inr ⟨?_, ?_, r, ?_, ?_⟩⟩⟩⟩
         · change t.frame.point.pc + 1 = 1; omega
@@ -363,7 +363,7 @@ def inlineExamplePlan {World : Type} (runtime : Runtime World) :
           simp [State.raise, unwind, s1, State.advance, State.atPc, hhs, TracedStep.prepend]
         refine ⟨1, (Spec.charge runtime.sliceReds s.process.reds 1).1 ++ [],
           [.evExit exc], s1, Segment.cons hs1 (Segment.nil _), hsDone, ?_⟩
-        simp [eraseRuntimeEvents_append, eraseRuntimeEvents_charge_fst]
+        simp [eraseInternalEvents_append, eraseInternalEvents_charge_fst]
     · -- PC 1: `ret (.param 2)` matches directly
       have hblkT : (inlineExampleTarget.blocks t.currentModule)[t.frame.point.pc]? =
           some (.control (.ret (.param 2))) := by simp [inlineExampleTarget, hmt, hpct]
@@ -547,11 +547,11 @@ def inlineBimodalPlan {World : Type} (runtime : Runtime World) :
         have hseg : Segment (FullSsa.step runtime inlineBimodalSource) s 2
             ((Spec.charge runtime.sliceReds s.process.reds 1).1 ++ ([] ++ [])) s2 :=
           Segment.cons hs1 (Segment.cons hs2 (Segment.nil _))
-        have hobs : eraseRuntimeEvents
+        have hobs : eraseInternalEvents
             ((Spec.charge runtime.sliceReds s.process.reds 1).1 ++ ([] ++ [])) =
-            eraseRuntimeEvents [] := by
+            eraseInternalEvents [] := by
           simp only [List.append_nil]
-          exact eraseRuntimeEvents_charge_fst _ _ _
+          exact eraseInternalEvents_charge_fst _ _ _
         refine ⟨2, _, s2, hseg, hobs, Or.inl ⟨by omega, Or.inr
           ⟨hmt, hms, hst, hht, hpw, hph, Or.inl ⟨?_, rfl, ⟨⟨s.advance.frame, 2, none, none⟩, rfl, ?_, rfl, rfl, hhs, rfl⟩, rfl, r, ?_, ?_⟩⟩⟩⟩
         · change t.frame.point.pc + 1 = 1; omega
@@ -614,7 +614,7 @@ def inlineBimodalPlan {World : Type} (runtime : Runtime World) :
           simp [State.raise, unwind, s1, State.advance, State.atPc, hhs, TracedStep.prepend]
         refine ⟨1, (Spec.charge runtime.sliceReds s.process.reds 1).1 ++ [],
           [.evExit exc], s1, Segment.cons hs1 (Segment.nil _), hsDone, ?_⟩
-        simp [eraseRuntimeEvents_append, eraseRuntimeEvents_charge_fst]
+        simp [eraseInternalEvents_append, eraseInternalEvents_charge_fst]
     · -- PC 3: `ret (.param 3)` matches source PC 1 directly
       have hblkT : (inlineBimodalTarget.blocks t.currentModule)[t.frame.point.pc]? =
           some (.control (.ret (.param 3))) := by simp [inlineBimodalTarget, hmt, hpct]
@@ -910,11 +910,11 @@ def inlineBimodalLoopPlan {World : Type} (runtime : Runtime World) :
       have hseg : Segment (FullSsa.step runtime inlineBimodalLoopSource) s 3
           ((Spec.charge runtime.sliceReds s.process.reds 1).1 ++ ([] ++ ([] ++ []))) s3 :=
         Segment.cons hs1 (Segment.cons hs2 (Segment.cons hs3 (Segment.nil _)))
-      have hobs : eraseRuntimeEvents
+      have hobs : eraseInternalEvents
           ((Spec.charge runtime.sliceReds s.process.reds 1).1 ++ ([] ++ ([] ++ []))) =
-          eraseRuntimeEvents [] := by
+          eraseInternalEvents [] := by
         simp only [List.append_nil]
-        exact eraseRuntimeEvents_charge_fst _ _ _
+        exact eraseInternalEvents_charge_fst _ _ _
       refine ⟨3, _, s3, hseg, hobs, Or.inl ⟨by omega, Or.inr
         ⟨hmt, hms, hst, rfl, hht, hhs, hpw, hph, ?_, ?_, v, ?_, ?_, ?_, ?_⟩⟩⟩
       · change t.frame.point.pc + 1 = 1; omega
@@ -951,7 +951,7 @@ def inlineBimodalLoopPlan {World : Type} (runtime : Runtime World) :
             Or.inl ⟨by omega, Or.inl ⟨hmt, hms, hst, hss, hht, hhs, hpw, hph,
               Or.inl ⟨rfl, rfl, .bool true, hvt0, hvs0⟩⟩⟩⟩
           simp only [List.append_nil]
-          exact (eraseRuntimeEvents_charge_fst _ _ _).trans (eraseRuntimeEvents_charge_fst _ _ _).symm
+          exact (eraseInternalEvents_charge_fst _ _ _).trans (eraseInternalEvents_charge_fst _ _ _).symm
         | false =>
           have hnotleT : ¬(3 ≤ t.frame.point.pc) := by omega
           have hnotleS : ¬(4 ≤ s.frame.point.pc) := by omega

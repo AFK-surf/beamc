@@ -9,6 +9,12 @@ pub fn alloc_stack(reserve: usize) -> Stack {
     Stack::new(reserve)
 }
 
+/// A Wasm stack is a chain of chunks in linear memory, not a reservation: there is no
+/// reservation to refuse, and memory runs out later, as memory exhaustion.
+pub fn try_alloc_stack(reserve: usize) -> Option<Stack> {
+    Some(alloc_stack(reserve))
+}
+
 pub fn free_stack(stack: Stack) {
     drop(stack);
 }

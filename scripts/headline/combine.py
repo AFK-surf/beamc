@@ -12,11 +12,11 @@ The summary leads with the theorem and reading (b) (proofs/README, readings):
 - b2: the functions of hello88 (module_info excluded) the certified build refuses neither for
   themselves nor for their module (`b2-census`'s `#count b2`); the whole-program and module-level
   refusals are listed beside it (`reading_b`), never zeroing the others;
-- b3: where hello88's run halts at the certified build's gate, simulated on the production build
-  (b3.json: functions entered before it @ the MFA refused; measured off the train with gdb, its
-  `beamc_sha` shown when it is not this commit's), `n/a` without the file.
+- b3: where hello88's run halts at the certified image's runtime gate (b3.py, measured in the same run
+  on this commit: the production build under gdb with the gate switched on; functions entered before
+  it @ what the gate refused), `n/a` without the file.
 The per-module count follows in the side column, marked as the single-module world (each module
-alone as one program, calls to other modules external): `1-module world M/T (k fn)`.
+alone as one program, calls to other modules external): `1-mod M/T (k fn)`.
 
 Two numbers, named for what they are:
 - headline: modules of OTP the certified build really compiles, each alone as one program, and
@@ -51,7 +51,7 @@ Since the driver no longer refuses `--certified` (the strict linear checker runs
 build), per-module is what the driver compiles; build_side stays in the JSON beside it, with
 `build_side_equals_driver` saying whether the two module sets agree.
 """
-import collections, json, sys
+import collections, json, re, sys
 
 import os
 
@@ -235,6 +235,7 @@ otp_whole = {
 }
 # Reading (b) (b2-census over hello88; b3.json).
 b2_counts, b2_modules, b2_unmodeled, b2_b1, b2_finish, b2_check = {}, {}, [], None, None, None
+b2_all_modules, b2_reasons = {}, {}
 for line in open(b2_p):
     if not line.startswith("#"):
         continue
@@ -243,6 +244,11 @@ for line in open(b2_p):
         b2_counts[c[1]] = int(c[2])
     elif c[0] == "#module":
         b2_modules[c[1]] = c[2].split(";")
+    elif c[0] == "#module_all":
+        b2_all_modules[c[1]] = {"module": [] if c[2] == "-" else c[2].split(";"),
+                                "functions": {} if c[3] == "-" else {x.rsplit("=", 1)[0]: int(x.rsplit("=", 1)[1]) for x in c[3].split(";")}}
+    elif c[0] == "#reason":
+        b2_reasons[c[1]] = {"modules": int(c[2]), "functions": int(c[3])}
     elif c[0] == "#unmodeled":
         b2_unmodeled.append({"thunk": c[1], "functions": int(c[2])})
     elif c[0] == "#b1":
@@ -269,6 +275,12 @@ reading_b = {
                          "function checks, certified lower_rt, linear_check_certified, the function's own "
                          "unmodelled runtime relocations) and none of their module (check_fragment, on_load, "
                          "check_narrow's module checks); fn_only: no refusal of their own"},
+    # every refusal behind the first, per module and per reason class (b2-census `#module_all`,
+    # `#reason`); the readings above are unchanged
+    "all_refusals": {"modules": b2_all_modules, "reasons": b2_reasons,
+                     "definition": "per module: its module-level refusals and, per reason class, how many of its "
+                                   "functions (module_info excluded) the census refuses for it, every stage "
+                                   "measured independently; per class: modules and functions hit"},
     "whole_program_refusals": {
         "modules": b2_modules,
         "unmodeled_runtime_thunks": b2_unmodeled,
@@ -277,12 +289,18 @@ reading_b = {
                       "on any one): listed, never zeroing other functions",
     },
     "b3": b3,
+    # every call the gate would refuse in one run, by MFA (b3.py --gate log, beside b3.json)
+    "b3_gate_log": (lambda p: {k: v for k, v in json.load(open(p)).items() if k != "admitted"} if os.path.exists(p) else None)(
+        os.path.join(os.path.dirname(b3_p), "b3-gate-log.json")),
 }
 sha = prov.get("beamc_sha", "")
 if b3 is None:
     b3_s = "b3 n/a"
 else:
-    b3_s = "b3 {}@{}".format(b3["functions_before"], b3["halted_at"])
+    if b3.get("halted_at") is None:
+        b3_s = "b3 no halt (exit {})".format(b3.get("exit"))
+    else:
+        b3_s = "b3 {}@{}".format(b3["functions_before"], re.sub(r"^builtin ", "", b3["halted_at"]))
     if not sha.startswith(b3["beamc_sha"]):
         b3_s += " ({})".format(b3["beamc_sha"][:8])
 
@@ -358,12 +376,20 @@ def si(n):
 
 # The theorem and reading (b) lead; the per-module count (the single-module world) follows.
 thm = "proved" if counted else "unproved" if proved["checked"] else "pending" if proved.get("pending") else "unchecked"
-summary = "thm {} · b1 {} · b2 {}/{} · {} | 1-module world {}/{} ({} fn) · prog {}/{} · mut esc {}/{}, {}/{}".format(
-    thm, "yes" if reading_b["b1"]["binary"] else "no", b2_counts["b2"], b2_counts["functions"], b3_s,
-    pm["compiled"], pm["total"], pm["functions_compiled"],
-    programs["passed"], programs["total"],
-    mut["selection"]["escapes"], si(mut["selection"]["result"]["mutants"]),
-    mut["lower_rt"]["escapes"], si(mut["lower_rt"]["result"]["mutants"]))
+def summary_with(b3_text):
+    return "thm {} · b1 {} · b2 {}/{} · {} | 1-mod {}/{} ({} fn) · prog {}/{} · mut esc {}/{}, {}/{}".format(
+        thm, "yes" if reading_b["b1"]["binary"] else "no", b2_counts["b2"], b2_counts["functions"], b3_text,
+        pm["compiled"], pm["total"], pm["functions_compiled"],
+        programs["passed"], programs["total"],
+        mut["selection"]["escapes"], si(mut["selection"]["result"]["mutants"]),
+        mut["lower_rt"]["escapes"], si(mut["lower_rt"]["result"]["mutants"]))
+
+
+summary = summary_with(b3_s)
+if len(summary) > 140:
+    # b3 names whatever the gate stopped at; a long module name gives way first (headline.json
+    # keeps the full name under reading_b.b3)
+    summary = summary_with(re.sub(r"@[^:@ ]+:", "@", b3_s))
 if len(summary) > 140:
     sys.exit(f"combine: summary longer than 140 characters: {summary}")
 with open(summary_p, "w") as f:

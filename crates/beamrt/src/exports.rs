@@ -958,7 +958,7 @@ extern "C" fn grow_stack_impl(ctx: *mut ProcessCtx, need: u64) -> u64 {
         .ok()
         .and_then(|n| n.checked_next_multiple_of(16));
     let Some(need_aligned) = need_aligned.filter(|&n| n <= avail) else {
-        return stack_exhausted(p);
+        return stack_exhausted(p, Caller::Compiled);
     };
     let used = (p.stack_hi() & !15).saturating_sub(limit);
     // Double the committed window while room remains, clamping to `avail` so `used > reserve/2`
@@ -969,12 +969,35 @@ extern "C" fn grow_stack_impl(ctx: *mut ProcessCtx, need: u64) -> u64 {
     p.ctx.set_stack_limit(new_limit as *mut u64);
     new_limit as u64
 }
-/// The process's stack reservation cannot give what it needs. Returns 0 with `system_limit`
-/// pending, or, for beamc code (which does not check the result), ends the process with
-/// `system_limit` instead of letting it run off its reservation.
+/// Who asked for stack that the reservation cannot give.
 #[cfg(not(target_arch = "wasm32"))]
-fn stack_exhausted(p: &mut Process) -> u64 {
-    if !p.ctx.sched_os_sp().is_null() && !p.is_rust_native() {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Caller {
+    /// Compiled code (`beamrt_grow_stack` from a `GrowStack` prologue), which does not check the
+    /// result: it would run off the reservation.
+    Compiled,
+    /// Rust entering compiled code (`call_xentry`), which checks for `NON_VALUE`.
+    Rust,
+}
+
+/// Whether the exhausted reservation ends the process (`system_limit`) rather than returning 0
+/// with `system_limit` pending: always for compiled code, whatever process runs it (the portable
+/// service, a Rust-native process, runs compiled code through `call_xentry` too); from Rust, for a
+/// compiled process (spawned or boot), whose Rust entry has nothing to return to.
+#[cfg(not(target_arch = "wasm32"))]
+fn exhaustion_ends_process(p: &Process, caller: Caller) -> bool {
+    // No scheduler OS stack means nothing to exit to. For `Caller::Compiled` that happens only in
+    // unit tests calling `grow_stack_impl` directly: the grow thunk switches to `sched_os_sp`
+    // before it enters Rust, so production compiled code always has one.
+    !p.ctx.sched_os_sp().is_null() && (caller == Caller::Compiled || !p.is_rust_native())
+}
+
+/// The process's stack reservation cannot give what it needs. Returns 0 with `system_limit`
+/// pending, or, where [`exhaustion_ends_process`], ends the process with `system_limit`
+/// instead of letting it run off its reservation (R-GROW).
+#[cfg(not(target_arch = "wasm32"))]
+fn stack_exhausted(p: &mut Process, caller: Caller) -> u64 {
+    if exhaustion_ends_process(p, caller) {
         p.pending_exit = crate::process::PendingExit::Some(OwnedTerm::immediate(Eterm::from_atom(
             abi::ATOM_SYSTEM_LIMIT,
         )));
@@ -1029,7 +1052,7 @@ pub unsafe fn call_xentry(ctx: *mut ProcessCtx, entry: usize) -> u64 {
         let floor = sp.saturating_sub(XENTRY_FRAME) & !15;
         if p.ctx.stack_limit() as usize > floor {
             if floor < p.stack_lo().saturating_add(STACK_GUARD) {
-                stack_exhausted(p);
+                stack_exhausted(p, Caller::Rust);
                 return NON_VALUE;
             }
             p.ctx.set_stack_limit(floor as *mut u64);
@@ -1042,7 +1065,8 @@ pub unsafe fn call_xentry(ctx: *mut ProcessCtx, entry: usize) -> u64 {
 #[cfg(not(target_arch = "wasm32"))]
 crate::os_thunk!(
     /// `beamrt_grow_stack(ctx, need_bytes) -> new stack_limit` (O(1): the reservation is
-    /// committed lazily). Returns 0 with `system_limit` pending when the reservation is exhausted.
+    /// committed lazily). When the reservation is exhausted it does not return: the process ends
+    /// with `system_limit` (R-GROW, [`exhaustion_ends_process`]).
     beamrt_grow_stack => grow_stack_impl; (ctx: *mut ProcessCtx, need: u64)
 );
 
@@ -2276,6 +2300,32 @@ pub const COMPILED_STACK_RESERVE: usize = 64 << 20;
 #[cfg(target_os = "openbsd")]
 pub const COMPILED_STACK_RESERVE: usize = crate::asm_ctx::STACK_RESERVE_DEFAULT;
 
+/// OTP's largest `+P` (`ERTS_MAX_PROCESSES`, `1 bsl 27`): `erlang:system_info(process_limit)`
+/// is never above it.
+const OTP_MAX_PROCESSES: usize = 1 << 27;
+
+/// The most processes this instance can hold, which `erlang:system_info(process_limit)`
+/// reports: every process running compiled code has its own [`COMPILED_STACK_RESERVE`] of
+/// address space, and once the stacks fill the address space they are reserved in
+/// (`sys::memory::stack_address_space`) the next spawn ends the instance as on memory
+/// exhaustion (`docs/OTP29_CONFORMANCE.md`, "Per-process stack reservation"). An upper bound:
+/// heaps and the init process's larger stack share that space, and on a kernel with fewer
+/// address bits than the default the real limit is lower. It is reported, not checked: a spawn
+/// from Erlang code reaches the limit when its stack cannot be reserved, and then raises
+/// `system_limit` and the instance runs on (`scheduler::spawn_stack`). On Wasm a stack is a chain of chunks in linear memory, not a reservation,
+/// so the stack size bounds nothing there; the value is OTP's largest, not a bound the target
+/// reaches (linear memory, at most 4 GiB, ends the instance much sooner).
+pub fn process_limit() -> usize {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        (crate::sys::memory::stack_address_space() / COMPILED_STACK_RESERVE).min(OTP_MAX_PROCESSES)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        OTP_MAX_PROCESSES
+    }
+}
+
 /// Reservation of the init process of a standalone executable.
 #[cfg(not(target_os = "openbsd"))]
 pub const INIT_STACK_RESERVE: usize = 1 << 30;
@@ -2315,7 +2365,7 @@ pub(crate) fn spawn_remote(
     mut opts: SpawnOpts,
     leader: Eterm,
     setup: impl FnOnce(&mut Process),
-) -> Eterm {
+) -> Option<Eterm> {
     let [module, function, args] = *mfa.tuple_elems() else {
         unreachable!("a spawn request names {{Module, Function, Args}}");
     };
@@ -2359,20 +2409,19 @@ fn spawn_common(
         _ => return Err(Exc::badarg()),
     };
     let target = spawn_target(p, target_args, &mut opts)?;
+    // At the process limit (its stack cannot be reserved) the spawn raises `system_limit` and
+    // the instance runs on, as OTP's (`scheduler::spawn_stack`).
     if node != local_node {
-        return Ok(scheduler::spawn_compiled(
+        return scheduler::try_spawn_compiled(
             exit_noconnection_entry as *const () as usize,
             &[],
             opts,
             Some(p),
-        ));
+        )
+        .ok_or_else(Exc::system_limit);
     }
-    Ok(scheduler::spawn_compiled(
-        apply_entry as *const () as usize,
-        &[target],
-        opts,
-        Some(p),
-    ))
+    scheduler::try_spawn_compiled(apply_entry as *const () as usize, &[target], opts, Some(p))
+        .ok_or_else(Exc::system_limit)
 }
 
 fn fun_arity_of(f: Eterm) -> Option<u32> {
@@ -2555,6 +2604,7 @@ pub(crate) fn spawn_request(p: &mut Process, args: &[Eterm]) -> Result<Eterm, Ex
         opts,
         p,
         on_success.then_some(tag),
+        on_error.then_some(tag),
     ))
 }
 
@@ -2635,6 +2685,7 @@ pub(crate) fn erlang_spawn_request(p: &mut Process, args: &[Eterm]) -> Result<Et
         opts,
         p,
         on_success.then_some(tag),
+        on_error.then_some(tag),
     ))
 }
 
@@ -3288,6 +3339,21 @@ mod resolve_call_tests {
         crate::gc::collect(&mut p, 0, false);
         assert_eq!(p.ctx.stack_limit(), before);
         assert!(p.ctx.stack_limit() as usize - p.stack_lo() >= STACK_GUARD);
+    }
+
+    /// R-GROW: compiled code that hits an exhausted reservation ends its process whatever the
+    /// process is, the portable service (Rust-native, running compiled code through
+    /// `call_xentry`) included; only a Rust caller of a Rust-native process gets 0 back.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn exhausted_stack_ends_the_process_for_compiled_callers() {
+        let mut p = test_proc();
+        assert!(p.is_rust_native());
+        assert!(!exhaustion_ends_process(&p, Caller::Compiled), "no scheduler stack: nothing to exit to");
+        let mut sched = [0u8; 16];
+        p.ctx.sched_os_sp = crate::abi_slot::pack(sched.as_mut_ptr());
+        assert!(exhaustion_ends_process(&p, Caller::Compiled));
+        assert!(!exhaustion_ends_process(&p, Caller::Rust));
     }
 
     #[cfg(not(target_arch = "wasm32"))]
