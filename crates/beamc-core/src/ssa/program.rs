@@ -1210,12 +1210,18 @@ fn test_opcode(op: u16) -> bool {
         || op == 129
 }
 
-/// A test's operands: a fail label, then one or more narrow sources.
+/// A test's operands: a fail label that names a block (not 0: the reference front end lowers a
+/// type test only with a real label, as `beam_validator` requires), then one or more narrow
+/// sources.
 fn test_shape(args: &[BeamArg]) -> bool {
-    if args.len() < 2 || !matches!(args[0], BeamArg::Label(_)) {
+    if args.len() < 2 {
         false
     } else {
-        let mut all = true;
+        let labelled = match &args[0] {
+            BeamArg::Label(l) => *l != 0,
+            _ => false,
+        };
+        let mut all = labelled;
         let mut k = 1;
         while k < args.len() {
             if !narrow_src(&args[k]) {
