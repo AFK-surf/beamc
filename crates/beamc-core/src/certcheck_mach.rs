@@ -7889,6 +7889,10 @@ mod path_check {
             assert!(!hdr_arity_rule(&mut ar, &none, tt, w, p, false, l2, false, 0));
             assert!(hdr_arity_rule(&mut ar, &bxh, tt, w, p, false, la, false, 0));
             assert!(!hdr_arity_rule(&mut ar, &bx, tt, w, p, false, la, false, 0));
+            // "Not this tuple" needs the header word itself to differ: field 0 differing from the
+            // header's value says nothing about the header.
+            let lfh = lit(&mut ar, fw, h2);
+            assert!(!hdr_arity_rule(&mut ar, &bx, tt, w, p, false, lfh, false, 0));
             let p0 = int(&mut ar, 7);
             assert!(!hdr_arity_rule(&mut ar, &bxh, tt, w, p0, true, la, true, 0));
             let pbig = int(&mut ar, (2i64 << 32) | 0x100_0000);
