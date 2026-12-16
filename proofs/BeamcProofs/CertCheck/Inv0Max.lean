@@ -55,7 +55,7 @@ theorem inv0_max (runtime : Runtime World) (process : Process World)
     (gcG : GcGrows)
     (tgtFacts : ∀ pi ci ar0 w0 y psT lits, ci.val = 0 → Accepted (XmaxW runtime) pi ci ar0 w0 →
       TgtAt (XmaxW runtime) pi ci ar0 w0 0 y psT lits → BeamcProofs.CertCheck.Walk.Facts y.1) :
-    Inv (XmaxW runtime) (fun k => σt.m.regs k) 0 π 0 (s0 process (argOf σt 0) (argOf σt 1)) σt :=
+    Inv (XmaxW runtime) (fun k => σt.m.regs k) ⟨0, 0, view⟩ 0 π 0 (s0 process (argOf σt 0) (argOf σt 1)) σt :=
   inv0 (boot_maxW runtime process σt view hf hpc) R gcG tgtFacts
     (Inv0Witness.srcStartBlock (xmaxW_isMax runtime))
 
@@ -80,7 +80,7 @@ theorem inv0_max_fires (runtime : Runtime World) (process : Process World)
   obtain ⟨ar0, hA⟩ := Inv0Witness.accepted hX (pi := 0#usize) (.inl rfl)
   obtain ⟨tr, hT, hlen⟩ := Inv0Witness.pathTrace hX (pi := 0#usize) (.inl rfl)
   obtain ⟨y, psT, lits, ht, hy⟩ := Inv0Witness.tgtAt0 hA
-  obtain ⟨Zn, Ew, ρ, φ, hc, hcsr, hsrc⟩ :=
+  obtain ⟨Zn, Ew, ρ, φ, hc, hcsr, -, -, hsrc⟩ :=
     inv0_max runtime process σt view hf hpc (fun _ => 0) R gcG tgtFacts 0#usize 0#usize ar0 0#u64
       tr (by simp) hA hT hlen (fun j hj => absurd hj (Nat.not_lt_zero _)) y psT lits ht hy
   obtain ⟨arS0, psS0, wS0, hs⟩ := srcStart_of hA (xmaxW_heap runtime)
