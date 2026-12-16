@@ -7059,6 +7059,43 @@ mod path_check {
             assert_eq!(check_mach(&mut ar2, &f, &any_facts(&f), &[seg2], &c, &bif_abi()), CC_SYNC);
         }
 
+        /// `W_TERM_ORDER`: term `<` (`OP_CMP + 4`) / `>=` (`OP_CMP + 5`) of two smalls is the
+        /// signed word order; `>=` holds exactly when the word `<` does not. Any other op, a
+        /// missing or non-small operand, or a literal of the wrong polarity is refused.
+        #[test]
+        fn term_order_rule_is_signed_order_of_smalls() {
+            let mut ar = Arena::new();
+            let mut pre = Lits::new();
+            fix_lit(&mut ar, 1, &mut pre);
+            let wa = ar.val(1);
+            let wb = ar.imm(0x2F);
+            let big = ar.val(2);
+            let boxed = ar.imm(0x10);
+            let lt = ar.intern_ck(Node::SetCC(cond_code(Cond::Lt), wa, wb));
+            let lt_op = OP_CMP + 4;
+            let ge_op = OP_CMP + 5;
+            let cases: [(u16, u32, bool, bool, bool); 10] = [
+                (lt_op, wb, true, true, true),
+                (lt_op, wb, true, false, false),
+                (lt_op, wb, false, false, true),
+                (ge_op, wb, true, false, true),
+                (ge_op, wb, true, true, false),
+                (ge_op, wb, false, true, true),
+                (OP_CMP, wb, true, true, false),
+                (OP_CMP + 6, wb, true, true, false),
+                (lt_op, NONE, true, true, false),
+                (lt_op, boxed, true, true, false),
+            ];
+            let mut i = 0;
+            while i < cases.len() {
+                let (op, b, pol, holds, want) = cases[i];
+                assert_eq!(term_order_rule(&mut ar, &pre, op, wa, b, lt, pol, holds), want, "case {}", i);
+                i += 1;
+            }
+            let lt2 = ar.intern_ck(Node::SetCC(cond_code(Cond::Lt), big, wb));
+            assert!(!term_order_rule(&mut ar, &pre, lt_op, big, wb, lt2, true, true));
+        }
+
         /// A fixnum fact is a `SmallInt` range inside the 60-bit small range `[-2^59, 2^59)`.
         #[test]
         fn fixnum_fact_is_a_small_range_inside_60_bits() {
