@@ -250,10 +250,7 @@ theorem arm_row_none {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     bindv h as ⟨x, back⟩ with hm
     have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
     obtain ⟨-, rfl, rfl, -⟩ := e
-    constructor
-    · exact ⟨ps, rfl, hb4⟩
-    · left
-      exact ⟨rfl, rfl, envOf_index_mut i1 hi2 hm, rfl⟩
+    exact ⟨hb4, ⟨ps, rfl, hb4⟩, .inl ⟨hkind, rfl, envOf_index_mut i1 hi2 hm, rfl⟩⟩
   case Fallible =>
     obtain ⟨hk1a, -⟩ := hk1'
     rw [← hk1a] at hb3
@@ -285,11 +282,11 @@ theorem arm_row_none {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
     obtain ⟨-, rfl, rfl, -⟩ := e
     obtain ⟨n, rfl⟩ := arm_decide_shape hdec
-    constructor
-    · exact ⟨_, rfl, hb5⟩
-    · right
-      refine ⟨rfl, _, work1, work2, v, hdec, ov3, hv, ?_, rfl⟩
-      have := envOf_index_mut (ps := { ps with next_dec := n }) i1 hi2 hm
+    refine ⟨?_, ⟨_, rfl, hb5⟩, .inr ⟨hkind, _, work1, work2, v, hdec, ov3, hv, ?_, rfl⟩⟩
+    · first
+        | exact hb5
+        | (unfold BeamcCore.CertCheck.certcheck_mach.path_check.pre_bound at hb5 ⊢; exact hb5)
+    · have := envOf_index_mut (ps := { ps with next_dec := n }) i1 hi2 hm
       simpa [envOf] using this
 
 
@@ -637,7 +634,7 @@ theorem arm_row_step (runtime : Runtime World) (code : Program) (names : ExtCtx)
       EnvDenote (absArena ar') E f entry ps' s'.frame.regs (b.val, k.val + 1) ∧ (absArena ar').WF ∧
       BeamcProofs.Opt.Extracted.Sroa.PReach f (b.val, k.val + 1) := by
   obtain ⟨blk, ins, hb, hk, ⟨⟨l, rfl⟩, rfl, rfl⟩ | ⟨uses, args, ar1, s3, ar2, vi, i1, hu, hs, nov1, hn,
-    hq, nov2, hd, hne, -, eff⟩⟩ := arm_row_none row
+    hq, nov2, hd, hne, -, -, eff⟩⟩ := arm_row_none row
   · -- a `Line` marker
     have reach' := preach_row hb (List.getElem?_eq_some_iff.mp hk).1 reach
     obtain ⟨blk', rws, hb', hbe, hcode⟩ := rows
