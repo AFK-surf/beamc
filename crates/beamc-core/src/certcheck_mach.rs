@@ -1471,6 +1471,15 @@ mod tests {
         let (mut far, _) = built();
         far.nodes.push(Node::Fresh(u32::MAX));
         assert!(!arena_facts_ok(&far));
+
+        // A value node's operands are kids too: `Op` / `Fails` pointing at themselves.
+        let mks: [fn(u32, u32) -> Node; 2] = [|v, me| Node::Op(3, v, me), |v, me| Node::Fails(3, me, v)];
+        for mk in mks {
+            let (mut vk, a) = built();
+            let me = vk.nodes.len() as u32;
+            vk.nodes.push(mk(a, me));
+            assert!(!arena_facts_ok(&vk));
+        }
     }
 
     /// `no_value_since`: machine-side nodes after `n0` pass; a source-value node after `n0`
@@ -6925,6 +6934,10 @@ mod path_check {
             assert!(!entry_ok(&f, &at(MachLoc::CtxWord(0)), &abi()));
             let wide = contract(alloc::vec![(MachLoc::Reg(0), val(0)), (MachLoc::Reg(1), val(1)), (MachLoc::Reg(259), LocMeaning::EntryWord { reg: 259 })]);
             assert!(!entry_ok(&f, &wide, &abi()));
+            // `Csr(r as u8)`: 255 is the largest register with its own entry word, 256 wraps.
+            let at_r = |r: u32| contract(alloc::vec![(MachLoc::Reg(0), val(0)), (MachLoc::Reg(1), val(1)), (MachLoc::Reg(r), LocMeaning::EntryWord { reg: r })]);
+            assert!(entry_ok(&f, &at_r(255), &abi()));
+            assert!(!entry_ok(&f, &at_r(256), &abi()));
         }
 
         #[test]
