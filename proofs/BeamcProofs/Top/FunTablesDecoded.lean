@@ -175,6 +175,62 @@ theorem entry_func_info_of_is_entry {m : BeamModule} {ea : alloc.vec.Vec Std.U32
     simpa using (List.getElem?_eq_getElem arg2In).trans (congrArg some arg2Eq.symm)
   · simp at ie
 
+/-- `entry_func_info_of_is_entry` with the validator's arity bound (`EntryTable`: at most 255). -/
+theorem entry_func_info_of_is_entry_small {m : BeamModule} {ea : alloc.vec.Vec Std.U32}
+    (table : EntryTable m ea.val) {label arity : Std.U32}
+    (ie : beam.validate.is_entry (alloc.vec.Vec.deref ea) label arity = ok true) :
+    ∃ (i : Usize) (ins : BeamInstr) (n : Std.U64) (i1 : Usize) (l : Std.U32),
+      m.code.val[i.val]? = some ins ∧ ins.opcode = beam.opcodes.OP_FUNC_INFO ∧
+      ins.args.val[2]? = some (.Unsigned n) ∧ i1.val = i.val + 1 ∧
+      beam.validate.label_of m i1 = ok (some l) ∧ l.val = label.val ∧
+      n.val = arity.val ∧ n.val ≤ 255 := by
+  unfold beam.validate.is_entry at ie
+  obtain ⟨li, hli, ie⟩ := (bind_ok_iff _ _ _).mp ie
+  dsimp only at ie
+  split at ie
+  · obtain ⟨i2, hi2, ie⟩ := (bind_ok_iff _ _ _).mp ie
+    obtain ⟨i3, hi3, ie⟩ := (bind_ok_iff _ _ _).mp ie
+    obtain ⟨h3, i3eq⟩ := slice_index_ok hi3
+    obtain ⟨i4, hi4, ie⟩ := (bind_ok_iff _ _ _).mp ie
+    obtain ⟨i5, hi5, ie⟩ := (bind_ok_iff _ _ _).mp ie
+    obtain ⟨i6, hi6, ie⟩ := (bind_ok_iff _ _ _).mp ie
+    have eqv : i4 = i6 := by simpa using Result.ok_injective ie
+    have i2v : i2.val = label.val := by rw [← Result.ok_injective hi2]; exact cast_u32_usize _
+    have i4v : i4.val = i3.val := by
+      rw [← Result.ok_injective hi4]; exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+    have i5v : i5.val = arity.val := by
+      rw [← Result.ok_injective hi5]; exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+    have sum := UScalar.add_equiv i5 1#u64
+    rw [hi6] at sum
+    simp at sum
+    have i6v : i6.val = i5.val + 1 := by omega
+    have vAt : ea.val[label.val]? = some i3 := by
+      have : (alloc.vec.Vec.deref ea).val[i2.val]? = some i3 := by
+        rw [i3eq]; exact List.getElem?_eq_getElem h3
+      simpa [i2v] using this
+    have i3v : i3.val = arity.val + 1 := by rw [← i4v, eqv, i6v, i5v]
+    have vne : i3 ≠ 0#u32 := by
+      intro z
+      have : i3.val = 0 := by rw [z]; rfl
+      omega
+    obtain ⟨i, ins, n, i1, l', insAt, op, arg2, next, lab, l'v, val, small⟩ := table label.val i3 vAt vne
+    have nSmall : n.val ≤ 255 := by
+      have : n.val ≤ (255#u64).val := small
+      simpa using this
+    have castN : (UScalar.cast .U32 n).val = n.val :=
+      UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+    obtain ⟨insIn, rfl⟩ := vec_index_ok insAt
+    have nextV := BeamcProofs.Lift.AtomTable.add_one_val next
+    have valSum := UScalar.add_equiv (UScalar.cast .U32 n) 1#u32
+    rw [val] at valSum
+    obtain ⟨_, cv, _⟩ := valSum
+    have one : (1#u32).val = 1 := rfl
+    refine ⟨i, m.code.val[i.val], n, i1, l', List.getElem?_eq_getElem insIn, op, ?_, nextV, lab, l'v,
+      by omega, nSmall⟩
+    obtain ⟨arg2In, arg2Eq⟩ := vec_index_ok arg2
+    simpa using (List.getElem?_eq_getElem arg2In).trans (congrArg some arg2Eq.symm)
+  · simp at ie
+
 end BeamcProofs.Frontend
 
 namespace BeamcProofs.Top.DecodeProj

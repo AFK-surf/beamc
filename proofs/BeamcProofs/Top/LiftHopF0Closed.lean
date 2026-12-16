@@ -173,7 +173,8 @@ theorem liftHop_f0_closed
     (fallthroughSiteF0 edgeArgsRead placementEntered)
   have placedInputs : LiftF0Sites.PlacedInputs :=
     ⟨inputs, constInputs, placementDecodesF0, jumpSites, LiftF0Sites.funcInfoStopF0 inputs constInputs,
-      immediatesF0, makeFunLinkedF0, closureTablesF0⟩
+      immediatesF0, makeFunLinkedF0, closureTablesF0,
+      exportEntryF0_of atomMapLinkedF0 BootExportNarrow.labelsUniqueF0⟩
   have families : ∀ fam, FamilySitesF0 fam := LiftF0Sites.familySitesF0_of_placed placedInputs f0PlacedOrLabel
   have entries : EntryAgreeF0 := entryAgreeF0_of (exportEntryF0_of atomMapLinkedF0 BootExportNarrow.labelsUniqueF0)
     (entryLiftF0_of f0_plain labelDefsF0 entryFitsF0 entryTypesF0) uniqueIds

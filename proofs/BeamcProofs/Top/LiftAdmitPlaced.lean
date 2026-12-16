@@ -94,6 +94,7 @@ structure PlacedInputs : Prop where
   immediates : ImmediatesF0
   makeFuns : MakeFunLinkedF0
   closureTables : ClosureTablesF0
+  exportEntry : ExportEntryF0
 
 /-- **The `placed` field**: a frame placement at an instruction of `spec`'s opcode and shape, on a
 reachable agreeing pair of an admitted program from a handler-free entry, is a continuing site or
