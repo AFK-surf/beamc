@@ -96,19 +96,27 @@ def SavedRoot (mf : BeamcCore.Mach.mach.PhysMachFunction) (sp : U32) (regs : Lis
   ∃ i, ∃ h1 : i < regs.length, ∃ h2 : i < slots.length,
     l = .Reg regs[i] ∧ mach_verify.segprod.slot_root mf sp slots[i] = ok true
 
-/-- `stub_roots`'s loop 0: every root is a `SavedRoot`, every kept location a saved register. -/
+/-- A kept location of a stub with a safepoint: the `i`-th saved register, its save slot not a
+`StackSlot` root of the stub's row (so the collection leaves the slot, and the restore gives back
+the register unchanged). -/
+def SavedKept (mf : BeamcCore.Mach.mach.PhysMachFunction) (sp : U32) (regs : List U32)
+    (slots : List I32) (l : opt_verify.seg.Loc) : Prop :=
+  ∃ i, ∃ h1 : i < regs.length, ∃ h2 : i < slots.length,
+    l = .Reg regs[i] ∧ mach_verify.segprod.slot_root mf sp slots[i] = ok false
+
+/-- `stub_roots`'s loop 0: every root is a `SavedRoot`, every kept location a `SavedKept`. -/
 theorem stub_roots_loop0_spec {mf : BeamcCore.Mach.mach.PhysMachFunction} {sp : U32}
     {v : alloc.vec.Vec U32} {v1 : alloc.vec.Vec I32} {more : alloc.vec.Vec opt_verify.seg.Loc}
     {y : alloc.vec.Vec opt_verify.seg.Loc × alloc.vec.Vec opt_verify.seg.Loc × Bool}
     (h : mach_verify.segprod.stub_roots_loop0 mf sp v v1 more (alloc.vec.Vec.new _)
       (alloc.vec.Vec.new _) false 0#usize = ok y) :
-    (∀ l ∈ y.1.val, SavedRoot mf sp v.val v1.val l) ∧ (∀ l ∈ y.2.1.val, ∃ r ∈ v.val, l = .Reg r) := by
+    (∀ l ∈ y.1.val, SavedRoot mf sp v.val v1.val l) ∧ (∀ l ∈ y.2.1.val, SavedKept mf sp v.val v1.val l) := by
   unfold mach_verify.segprod.stub_roots_loop0 at h
   refine loop_ind _ (fun x => v.val.length - x.2.2.2.val)
     (fun x => (∀ l ∈ x.1.val, SavedRoot mf sp v.val v1.val l) ∧
-      (∀ l ∈ x.2.1.val, ∃ r ∈ v.val, l = .Reg r))
+      (∀ l ∈ x.2.1.val, SavedKept mf sp v.val v1.val l))
     (fun y => (∀ l ∈ y.1.val, SavedRoot mf sp v.val v1.val l) ∧
-      (∀ l ∈ y.2.1.val, ∃ r ∈ v.val, l = .Reg r)) ?_ _ _ ⟨by simp, by simp⟩ h
+      (∀ l ∈ y.2.1.val, SavedKept mf sp v.val v1.val l)) ?_ _ _ ⟨by simp, by simp⟩ h
   rintro ⟨rs1, kept1, bad1, i⟩ ⟨hrs, hk⟩
   simp only at hrs hk ⊢
   constructor
@@ -184,7 +192,7 @@ theorem stub_roots_loop0_spec {mf : BeamcCore.Mach.mach.PhysMachFunction} {sp : 
           · exact hk l hl
           · simp only [List.mem_singleton] at hl
             subst hl
-            exact ⟨_, List.getElem_mem hi1, rfl⟩
+            exact ⟨i.val, hi1, hi2, rfl, hb⟩
     · simp at hx
 
 /-- `stub_roots`'s loop 1: it adds only register roots of `more` the stub does not save. -/
@@ -276,10 +284,11 @@ def StubRoots (mf : BeamcCore.Mach.mach.PhysMachFunction) (stub : mach_verify.se
   ∀ l ∈ roots, SavedRoot mf stub.sp stub.regs.val stub.slots.val l ∨
     (l ∈ more ∧ ∃ r, l = .Reg r ∧ r ∉ stub.regs.val)
 
-/-- **The kept registers of a cold stub with a safepoint**: saved registers only (the restore
-reloads each unchanged). -/
-def StubKept (stub : mach_verify.segprod.Stub) (kept : List opt_verify.seg.Loc) : Prop :=
-  ∀ l ∈ kept, ∃ r ∈ stub.regs.val, l = .Reg r
+/-- **The kept registers of a cold stub with a safepoint**: saved registers whose save slot is
+not a root (`SavedKept`: the restore reloads each unchanged). -/
+def StubKept (mf : BeamcCore.Mach.mach.PhysMachFunction) (stub : mach_verify.segprod.Stub)
+    (kept : List opt_verify.seg.Loc) : Prop :=
+  ∀ l ∈ kept, SavedKept mf stub.sp stub.regs.val stub.slots.val l
 
 theorem stub_roots_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {ar ar' : XA} {stub : mach_verify.segprod.Stub} {s : I64}
@@ -287,7 +296,7 @@ theorem stub_roots_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach
     (h : mach_verify.segprod.stub_roots p mf ar stub s = ok (.Ok (roots, kept), ar')) :
     ∃ more : alloc.vec.Vec opt_verify.seg.Loc,
       mach_verify.segprod.gc_roots p mf ar stub.sp s = ok (more, ar') ∧
-      StubRoots mf stub more.val roots.val ∧ StubKept stub kept.val := by
+      StubRoots mf stub more.val roots.val ∧ StubKept mf stub kept.val := by
   unfold mach_verify.segprod.stub_roots at h
   obtain ⟨⟨more, ar1⟩, hg, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨rs, kept1, bad⟩, h0, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -359,7 +368,7 @@ theorem e2_gcStubProd {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mac
         kept.val = []) ∧
       (stub.sp ≠ opt_verify.seg.NONE → ∃ more : alloc.vec.Vec opt_verify.seg.Loc,
         mach_verify.segprod.gc_roots p mf ar stub.sp s = ok (more, ar') ∧
-        StubRoots mf stub more.val roots.val ∧ StubKept stub kept.val) := by
+        StubRoots mf stub more.val roots.val ∧ StubKept mf stub kept.val) := by
   unfold mach_verify.segprod.jcc at h
   rw [hs] at h
   simp only [bind_ok] at h
