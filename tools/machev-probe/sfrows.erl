@@ -104,6 +104,22 @@ spawn_rows() ->
     true = erlang:register(sf_reg2, P2),
     true = erlang:unregister(sf_reg2),
     B = (catch E:register(id(sf_reg), not_a_pid)),
+    %% registering the caller itself (its own name: a relation, World) and a registered port
+    %% (whereis returning a port)
+    true = E:register(id(sf_self), self()),
+    SW = E:whereis(id(sf_self)) =:= self(),
+    true = erlang:unregister(sf_self),
+    true = erlang:register(sf_self2, self()),
+    true = E:unregister(id(sf_self2)),
+    PW = case catch open_port({spawn, "cat"}, []) of
+             Port when is_port(Port) ->
+                 true = E:register(id(sf_port), Port),
+                 R = E:whereis(id(sf_port)) =:= Port,
+                 true = E:unregister(id(sf_port)),
+                 catch port_close(Port),
+                 R;
+             Other2 -> {no_port, Other2}
+         end,
     T = ets:new(sf_tab, [named_table]),
     TW = (id(ets)):whereis(id(sf_tab)),
     TW2 = ets:whereis(sf_tab),
@@ -112,7 +128,7 @@ spawn_rows() ->
     receive {'DOWN', M4, process, P4, _} -> ok end,
     %% `register/2` on a non-process: badarg on OTP (#1809 makes beamrt agree)
     BR = case B of {'EXIT', {badarg, _}} -> badarg; Other -> {accepted, Other} end,
-    {S, W =:= P1, W2 =:= P1, U, is_pid(P3), is_pid(P6), is_pid(P7), BR, TW =:= TW2, is_reference(TW2) orelse TW2 =:= T}.
+    {S, W =:= P1, W2 =:= P1, U, is_pid(P3), is_pid(P6), is_pid(P7), SW, PW, BR, TW =:= TW2, is_reference(TW2) orelse TW2 =:= T}.
 sp_wait(0, Acc) -> Acc;
 sp_wait(K, Acc) -> receive {sp, N} -> sp_wait(K - 1, Acc + N) end.
 %% the children stay alive until told to stop, so registering one is deterministic

@@ -44,7 +44,8 @@ definitions.
 - `collected`: GC count, collection hits or young block changed during the call (`collects`);
 - `switched`, `mbox_changed`, `pending_exit_set`;
 - `signals(calls/hits)`: on the calling thread during the call, breakpoint hits of every `beamrt::scheduler::send*` function and of `SignalQueue::push`, wherever these have a symbol of their own (the list is printed in `check.txt`). This is a lower bound. `calls` counts the calls with at least one hit; `hits` counts nested functions once each. A call the process was switched out of is `unmeasured`;
-- `self_changed`: `dict_len`, `monitors_len`, `trap_exit`, `name`;
+- `self_changed`: `dict_len`, `trap_exit`: the caller's own state (`procLocal`, R-RT-ROW-DATA's footprint definition);
+- `relations_changed`: `links_len`, `monitors_len`, `name`: the caller's relations to other processes (links, monitors, its registered name), World under that definition, recorded so a row's World conclusion can be read against them;
 - `world_changed`: dynamic atom count, pterm `RETIRED_GEN`, ETS `NEXT_TID`; global addresses come from `nm` of the probed executable (`globals.json`);
 - `ctx_fields_written`: the `ProcessCtx` fields whose word changed, by `rows.json` name (`ctx_writes`);
 - `c9_args_not_fullrepr`: argument nodes no `FullRepr` constructor covers, decoded at the entry for the MFA's arity.

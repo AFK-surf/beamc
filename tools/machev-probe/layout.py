@@ -67,6 +67,7 @@ for k, p in (("context_switches", ["context_switches"]), ("pending_exit", ["pend
 mb, MB = path(P, ["mbox"]); extra["mbox_len"] = mb + field(MB, "len").bitpos // 8
 dc, DC = path(P, ["dict"]); extra["dict_len"] = dc + field(DC, "len").bitpos // 8
 mo, MO = path(P, ["monitors", "entries"]); extra["monitors_len"] = mo + vec_len_off(MO)
+li, LI = path(P, ["links"]); extra["links_len"] = li + vec_len_off(LI)
 nm_, NM = path(P, ["name"]); extra["name"] = nm_; extra["name_bytes"] = NM.strip_typedefs().sizeof
 pe = field(P, "pending_exit").type.strip_typedefs(); extra["pending_exit_bytes"] = pe.sizeof
 try:

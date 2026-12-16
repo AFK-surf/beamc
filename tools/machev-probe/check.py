@@ -141,7 +141,7 @@ def direct_bifs():
 
 # rt-rows report columns (one row per MFA reached through a result row's builtin branch)
 RT_COLS = ["mfa", "calls", "returned", "raised", "collected", "switched", "mbox_changed",
-           "pending_exit_set", "signals(calls/hits)", "self_changed", "world_changed", "ctx_fields_written",
+           "pending_exit_set", "signals(calls/hits)", "self_changed", "relations_changed", "world_changed", "ctx_fields_written",
            "c9_args_not_fullrepr"]
 
 FUN_ROWS = {"rt.MakeFun", "rt.ApplyFun"}
@@ -398,9 +398,15 @@ def main():
             t["n"]["signal_calls"] += 1 if d else 0
         else:
             t["n"]["signals_unmeasured"] += 1
-        for k in ("dict_len", "monitors_len", "trap_exit", "name"):
+        # R-RT-ROW-DATA footprint: procLocal is the caller's own state that its later code reads
+        # without a shared table or a signal (dictionary, trap_exit); the relations between
+        # processes (links, monitors, the registered name) are World, recorded apart
+        for k in ("dict_len", "trap_exit"):
             if r0.get(k) != r1.get(k):
                 t["self"][k] += 1
+        for k in ("links_len", "monitors_len", "name"):
+            if r0.get(k) != r1.get(k):
+                t["rel"][k] += 1
         for k in ("atoms_dynamic", "pterm_retired_gen", "ets_next_tid"):
             if r0.get(k) != r1.get(k):
                 t["world"][k] += 1
@@ -630,7 +636,7 @@ def main():
                 sig = "%d/%d" % (n["signal_calls"], n["signal_hits"]) + (" (+%d unmeasured)" % n["signals_unmeasured"] if n["signals_unmeasured"] else "")
                 o.write("\t".join(map(str, [mfa, n["calls"], n["returned"], n["raised"], n["collected"], n["switched"],
                                              n["mbox_changed"], n["pending_exit_set"], sig, fmt(t["self"]),
-                                             fmt(t["world"]), fmt(t["ctx"]), fmt(t["args"])])) + "\n")
+                                             fmt(t["rel"]), fmt(t["world"]), fmt(t["ctx"]), fmt(t["args"])])) + "\n")
     print("# MachEv row check (v1): %d events" % len(evs))
     for c, pre in (("rt.MakeFun", "c16"), ("rt.ApplyFun", "c17")):
         ks = sorted(k for (cc, k) in stats if cc == c and (k.startswith(pre) or k.startswith("fun-")))

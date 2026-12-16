@@ -431,7 +431,7 @@ def rtstate(ctx):
     if SIGNALS_ON[0]:
         st["signals"] = signals[gdb.selected_thread().num]
     if LAYOUT is not None and "gc_count" in LAYOUT:
-        for k in ("gc_count", "context_switches", "reductions", "mbox_len", "dict_len", "monitors_len"):
+        for k in ("gc_count", "context_switches", "reductions", "mbox_len", "dict_len", "monitors_len", "links_len"):
             st[k] = rd64(ctx + LAYOUT[k])
         b = rd(ctx + LAYOUT["trap_exit"], 1); st["trap_exit"] = b[0] if b else None
         nb = rd(ctx + LAYOUT["name"], LAYOUT["name_bytes"]); st["name"] = nb.hex() if nb else None
