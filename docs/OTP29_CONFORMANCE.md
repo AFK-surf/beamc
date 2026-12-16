@@ -250,7 +250,10 @@ Who owns the name `standard_error` is decided when the program is linked, so `re
 | `io:format(user, ...)`, `io:put_chars(user, ...)` from a new process | write to stdout and return `ok` | `error:badarg` (no process has the name) |
 | logger output | written to stdout through the new `user` | `logger`'s default handler cannot write to stdout and falls back to stderr (`DEFAULT FORMATTER CRASHED`, `Failed to write log message to stdout, trying stderr`) |
 
-This is a known difference, not a planned change (lead ruling 12-16 18:40). In OTP, the name passing to the tty `group` process comes from `user_drv`'s process structure, not from supervision. beamc's portable service has no such process.
+This is a known difference, not a planned change (lead ruling 12-16 18:40 / 18:52), for three reasons:
+1. In OTP the name passes to the tty `group` process as a side effect of `user_drv`'s process structure under `-noshell`, not through supervision. Another start-up mode need not behave the same.
+2. In beamc `user` ends only by exhausting its stack or by an explicit kill. What follows is deterministic and observable (the beamc column above), not a silent degradation.
+3. The change is to be made when a user depends on it. The smallest one: the runtime starts its portable service again and registers `user` when the old one ends.
 
 ## OTP BIF dispatch coverage
 
