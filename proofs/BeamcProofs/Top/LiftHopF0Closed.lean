@@ -106,12 +106,30 @@ theorem constInputs :
   bound := fun _ _ _ _ _ _ _ _ _ site => site.lifted.emitsIn_bindings site.emission
   atoms := LiftAtomSite.constAtoms
 
-/-- **`F0NyNarrow`** (frames switch): the Y area of an F0 function is at most 1024 slots. WIP (F-A,
-U1): from `allocate*`'s `StackNeed ≤ 1024` (`twoUnsignedShape` / `allocateHeapShape`) and the
-validated Y operands (`y < 1024`) through `compute_layout`, the Y half of L1's
-`compute_layout_arg`. -/
+/-- `compute_layout` caps the Y area at `MAX_REG + 2 = 1026`. -/
+theorem compute_layout_ny_le {self : BeamcCore.Lift.ssa.lift.FnLift} {input : BeamcCore.Lift.ssa.lift.LiftInput}
+    {out : BeamcCore.Lift.ssa.lift.FnLift} (run : BeamcCore.Lift.ssa.lift.FnLift.compute_layout self input = ok out) : out.lay.ny.val ≤ 1026 := by
+  unfold BeamcCore.Lift.ssa.lift.FnLift.compute_layout at run
+  obtain ⟨mx, -, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨mx1, my, mf⟩, -, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+  obtain ⟨cap, capRun, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+  have capV : cap.val = 1026 := by
+    have e := UScalar.add_equiv beamc_core.beam.MAX_REG 2#u32
+    rw [capRun] at e
+    simp [beamc_core.beam.MAX_REG] at e
+    omega
+  obtain ⟨nx, -, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+  obtain ⟨ny, nyRun, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+  have nyLe : ny.val ≤ 1026 := by
+    split at nyRun <;> obtain rfl := (Result.ok_injective nyRun).symm <;> scalar_tac
+  split at run <;> obtain rfl := (Result.ok_injective run).symm <;> exact nyLe
+
+/-- **`F0NyNarrow`** (frames switch): the Y area of every placement is at most `MAX_REG + 2`. -/
 theorem f0NyNarrow : LiftF0Sites.F0NyNarrow := by
-  sorry
+  intro _ _ _ _ _ _ _ _ _ _ _ site
+  obtain ⟨_, _, _, -, -, layoutRun, siteLay⟩ := placement_lay site
+  rw [siteLay]
+  exact compute_layout_ny_le layoutRun
 
 /-- **The narrow lift hop, closed.** Every real lifter output the narrow certified build accepts
 refines its canonical source from every booted export. -/

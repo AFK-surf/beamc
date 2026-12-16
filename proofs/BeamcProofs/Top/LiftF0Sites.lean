@@ -239,15 +239,15 @@ def F0NoY : Prop :=
     Setting runtime core real lifted folded → F0Only real →
     (site : FramePlacement core s t) → site.state.lay.ny.val = 0
 
-/-- **Named input (F-A, frames switch; replaces `F0NoY`):** an F0 function's Y area is bounded,
-`ny ≤ 1024` (`NarrowStackY`). With `allocate*` admitted, `compute_layout` raises `ny` to the
-largest `StackNeed` and Y operand; the bound keeps the register file `nx + ny + nf` inside the
-widths the lift uses. Y operands inside the Y area are `RegistersBelow`'s `.YReg` / list cases. -/
+/-- **Input (F-A, frames switch; replaces `F0NoY`):** an F0 function's Y area is bounded,
+`ny ≤ 1026` (`MAX_REG + 2`): `compute_layout` itself caps every area at `MAX_REG + 2`, so this holds
+of every placement with no admission premise (`LiftHopGeneric.f0NyNarrow`). Y operands inside the Y
+area are `RegistersBelow`'s `.YReg` / list cases. -/
 def F0NyNarrow : Prop :=
   ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : Frame),
     Setting runtime core real lifted folded → F0Only real →
-    (site : FramePlacement core s t) → site.state.lay.ny.val ≤ 1024
+    (site : FramePlacement core s t) → site.state.lay.ny.val ≤ 1026
 
 /-- **Named input (E1, narrow switch):** on an F0 program a `move` destination is a plain X or Y
 register, never a typed register (the admitted `move` shape, `LiftAdmit.Admitted.moveDst`, with

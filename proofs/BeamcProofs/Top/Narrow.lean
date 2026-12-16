@@ -350,11 +350,6 @@ private theorem deref_args' {α} (v : alloc.vec.Vec α) : (alloc.vec.Vec.deref v
   show (Slice.from v.val v.property).val = v.val
   rw [Slice.from_val]
 
-private theorem stack_need_true {a : beam.BeamArg} (h : ssa.program.stack_need_narrow a = ok true) :
-    ∃ n : U64, a = .Unsigned n ∧ n.val ≤ 1024 := by
-  cases a <;> simp [ssa.program.stack_need_narrow] at h
-  case Unsigned n => exact ⟨n, rfl, by scalar_tac⟩
-
 private theorem list_one {α} {l : List α} {a : α} (len : l.length = 1) (h0 : l[0]? = some a) :
     l = [a] := by
   match l, len with
@@ -518,11 +513,12 @@ private theorem narrow_instr_rest {ins : beam.BeamInstr} (not171 : ins.opcode �
       · simp at h
       simp only [↓reduceIte] at h
       obtain ⟨a1, h1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      obtain ⟨n, rfl, le⟩ := stack_need_true hb2
+      have u0 : ∃ k, a0 = .Unsigned k := by cases a0 <;> first | exact ⟨_, rfl⟩ | simp at hb2
       have u1 : ∃ k, a1 = .Unsigned k := by cases a1 <;> first | exact ⟨_, rfl⟩ | simp at h
+      obtain ⟨n, rfl⟩ := u0
       obtain ⟨m, rfl⟩ := u1
       exact adm _ mem_allocate (by simp [o12, BeamcProofs.Sim.BeamToSsa.LiftAdmit.specAllocate])
-        ⟨n, m, list_two (vec_len_eq two) (vec_get h0) (vec_get h1), le⟩
+        ⟨n, m, list_two (vec_len_eq two) (vec_get h0) (vec_get h1)⟩
     · simp only [two, ↓reduceIte] at h
       simp at h
   simp only [o12, ↓reduceIte] at h
@@ -541,13 +537,14 @@ private theorem narrow_instr_rest {ins : beam.BeamInstr} (not171 : ins.opcode �
       · simp at h
       simp only [↓reduceIte] at h
       obtain ⟨a2, h2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      obtain ⟨n, rfl, le⟩ := stack_need_true hb2
+      have u0 : ∃ k, a0 = .Unsigned k := by cases a0 <;> first | exact ⟨_, rfl⟩ | simp at hb2
       have u1 : ∃ k, a1 = .Unsigned k := by cases a1 <;> first | exact ⟨_, rfl⟩ | simp at hb3
       have u2 : ∃ k, a2 = .Unsigned k := by cases a2 <;> first | exact ⟨_, rfl⟩ | simp at h
+      obtain ⟨n, rfl⟩ := u0
       obtain ⟨hp, rfl⟩ := u1
       obtain ⟨m, rfl⟩ := u2
       exact adm _ mem_allocateHeap (by simp [o13, BeamcProofs.Sim.BeamToSsa.LiftAdmit.specAllocateHeap])
-        ⟨n, hp, m, list_three (vec_len_eq three) (vec_get h0) (vec_get h1) (vec_get h2), le⟩
+        ⟨n, hp, m, list_three (vec_len_eq three) (vec_get h0) (vec_get h1) (vec_get h2)⟩
     · simp only [three, ↓reduceIte] at h
       simp at h
   simp only [o13, ↓reduceIte] at h

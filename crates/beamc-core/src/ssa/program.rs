@@ -1287,15 +1287,14 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
             && matches!(ins.args[1], BeamArg::Label(_))
             && matches!(ins.args[2], BeamArg::Unsigned(_))
     } else if ins.opcode == 12 {
-        // `allocate StackNeed Live` (`LiftAdmit.twoUnsignedShape`), `StackNeed <= 1024`.
+        // `allocate StackNeed Live` (`LiftAdmit.twoUnsignedShape`).
         ins.args.len() == 2
-            && stack_need_narrow(&ins.args[0])
+            && matches!(ins.args[0], BeamArg::Unsigned(_))
             && matches!(ins.args[1], BeamArg::Unsigned(_))
     } else if ins.opcode == 13 {
-        // `allocate_heap StackNeed HeapNeed Live`: a heap need in words, no alloc list,
-        // `StackNeed <= 1024`.
+        // `allocate_heap StackNeed HeapNeed Live`: a heap need in words, no alloc list.
         ins.args.len() == 3
-            && stack_need_narrow(&ins.args[0])
+            && matches!(ins.args[0], BeamArg::Unsigned(_))
             && matches!(ins.args[1], BeamArg::Unsigned(_))
             && matches!(ins.args[2], BeamArg::Unsigned(_))
     } else if ins.opcode == 18 {
@@ -1329,15 +1328,6 @@ fn narrow_srcs(args: &[BeamArg]) -> bool {
         k += 1;
     }
     all
-}
-
-/// A frame size of at most 1024 Y slots (`NarrowStackY`): with the validated Y operands
-/// (`y < 1024`), it bounds the Y area `compute_layout` gives an F0 function.
-fn stack_need_narrow(a: &BeamArg) -> bool {
-    match a {
-        BeamArg::Unsigned(n) => *n <= 1024,
-        _ => false,
-    }
 }
 
 /// A plain X or Y register (no typed register).
@@ -2751,9 +2741,6 @@ mod frames_tests {
         let ins = |op: u16, args: Vec<BeamArg>| BeamInstr { opcode: op, args };
         use BeamArg::{List, Unsigned, XReg, YReg};
         assert!(narrow_instr(&ins(12, alloc::vec![Unsigned(2), Unsigned(1)])));
-        assert!(narrow_instr(&ins(12, alloc::vec![Unsigned(1024), Unsigned(1)])));
-        assert!(!narrow_instr(&ins(12, alloc::vec![Unsigned(1025), Unsigned(1)])));
-        assert!(!narrow_instr(&ins(13, alloc::vec![Unsigned(1025), Unsigned(3), Unsigned(1)])));
         assert!(narrow_instr(&ins(13, alloc::vec![Unsigned(2), Unsigned(3), Unsigned(1)])));
         assert!(!narrow_instr(&ins(13, alloc::vec![Unsigned(2), BeamArg::AllocList(alloc::vec![]), Unsigned(1)])));
         assert!(narrow_instr(&ins(18, alloc::vec![Unsigned(2)])));

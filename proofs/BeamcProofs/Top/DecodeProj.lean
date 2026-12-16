@@ -1336,7 +1336,7 @@ theorem proj_callFun2 : ProjOk LiftAdmit.specCallFun2 := by
 
 theorem proj_allocate : ProjOk LiftAdmit.specAllocate := by
   proj_start
-  obtain ⟨n, k, h, -⟩ := shape
+  obtain ⟨n, k, h⟩ := shape
   have e : lowerInstruction ctx pc ins = some [.jump (pc + 1)] := by
     simp only [lowerInstruction, op, h]; rfl
   simp [e]
@@ -1350,7 +1350,7 @@ theorem proj_deallocate : ProjOk LiftAdmit.specDeallocate := by
 
 theorem proj_allocateHeap : ProjOk LiftAdmit.specAllocateHeap := by
   proj_start
-  obtain ⟨n, hp, k, h, -⟩ := shape
+  obtain ⟨n, hp, k, h⟩ := shape
   have e : lowerInstruction ctx pc ins = some [.exec (.gcSafepoint hp.val) [] []] := by
     simp only [lowerInstruction, op, h]; rfl
   simp [e]
