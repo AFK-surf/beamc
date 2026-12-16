@@ -23,6 +23,8 @@ open BeamcProofs.Opt.Extracted
 
 open private vidx_slice_ok usize_succ_ok push_ok' from BeamcProofs.Top.LiftHopF0FallthroughSite
 
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+
 /-- The instruction scan of the verifier's `block_succs` keeps what it had and pushes the target of
 every edged instruction from the cursor on. -/
 theorem verify_succs_scan_mem (b : ssa.SsaBlock) :
@@ -234,7 +236,7 @@ emitted row): after the compacted row's header, the program holds the jump to th
 compacted block with the destination's parameters bound from the arguments. -/
 theorem FramePlacement.row_jump_fetch {core : ssa.SsaProgram} [ProgOf core] {s t : Spec.FullMachine.Frame}
     (site : FramePlacement core s t) {program : LiftSsaExt.Program} {external : Spec.FullMachine.Exports}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program core external funIndex = some program)
     (located : CoreToFullSsa.ModuleFunctionAt core site.fn site.base)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {origin : Nat} {source : ssa.SsaBlock}
@@ -302,7 +304,7 @@ target's dense rank (`set_instr_edge`), and the program holds the renumbered ins
 at its position. -/
 theorem FramePlacement.fetch_edge_instruction {core : ssa.SsaProgram} [ProgOf core] {s t : Spec.FullMachine.Frame}
     (site : FramePlacement core s t) {program : LiftSsaExt.Program} {external : Spec.FullMachine.Exports}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program core external funIndex = some program)
     (located : CoreToFullSsa.ModuleFunctionAt core site.fn site.base)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {instruction : ssa.SsaInstr} {i : Nat}
@@ -314,7 +316,7 @@ theorem FramePlacement.fetch_edge_instruction {core : ssa.SsaProgram} [ProgOf co
       ssa.verify.set_instr_edge instruction ids.deref = ok updated ∧
       ids.val[old.val]? = some new ∧ new.val = LiftNumbering.reachableRank site.visited.val old.val ∧
       program.lowerInstr (.ofProgram core) site.fn site.base site.entry.params.val updated
-        (CoreToFullSsa.programLink core) = some body ∧
+        (CoreToFullSsa.programLink core funIndex) = some body ∧
       program.fetch { t.point with pc := t.point.pc + i } = some body := by
   obtain ⟨visited, ids, _, width, _, _, reachable, _, retained⟩ :=
     LiftLayout.compacted_retained_block fits site.lifted.compaction
