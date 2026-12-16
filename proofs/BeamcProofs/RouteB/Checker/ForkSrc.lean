@@ -368,4 +368,191 @@ theorem arm_term_next {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
         rw [ex]; exact List.getElem?_eq_getElem lt0
   | _ => exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
 
+
+/-- `pre_bound … = false`: the value is in range, unbound before the fork and not readable. -/
+theorem pre_bound_false {q : BeamcCore.CertCheck.certcheck_mach.path_check.P} {pre_env : Slice U32} {v : U32}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.pre_bound q pre_env v = ok false) :
+    ∃ (h1 : v.val < pre_env.val.length) (h2 : v.val < q.readable.val.length),
+      pre_env.val[v.val] = BeamcCore.CertCheck.ssa_sym.sym.NONE ∧ q.readable.val[v.val] = false := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.pre_bound at h
+  bindv h as u with hu
+  have uv := cast_usize_val hu
+  by_cases c1 : u ≥ Slice.len pre_env
+  · rw [if_pos c1] at h; cases Result.ok_injective h
+  rw [if_neg c1] at h
+  by_cases c2 : u ≥ alloc.vec.Vec.len q.readable
+  · rw [if_pos c2] at h; cases Result.ok_injective h
+  rw [if_neg c2] at h
+  have l1 : v.val < pre_env.val.length := by
+    rw [← uv]; simp only [ge_iff_le, not_le] at c1; scalar_tac
+  have l2 : v.val < q.readable.val.length := by
+    rw [← uv]; simp only [ge_iff_le, not_le] at c2; scalar_tac
+  bindv h as x with hx
+  obtain ⟨-, rfl⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hx
+  refine ⟨l1, l2, ?_⟩
+  split at h
+  · cases Result.ok_injective h
+  rename_i hne
+  obtain ⟨-, e⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ h
+  simp only [bne_iff_ne, ne_eq, Decidable.not_not] at hne
+  exact ⟨by simpa [uv] using hne, by simpa [uv] using e.symm⟩
+
+
+/-- **`arm_bind`** (an arm binding block `t`'s parameters to `a`): like `bind_params`, and every
+parameter passed the "not bound before the fork" check. -/
+theorem arm_bind_spec {ar : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
+    {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {pre_env : Slice U32} {pre_len t : U32}
+    {a : Slice U32}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.arm_bind ar f ps pre_env pre_len t a = ok (true, ps')) :
+    ∃ tblk, f.blocks.val[t.val]? = some tblk ∧ tblk.params.val.length = a.val.length ∧
+      ps' = { ps with env := ps'.env } ∧ (envOf ps').length = (envOf ps).length ∧
+      (∀ w : ssa.ValId, w ∉ tblk.params.val → (envOf ps')[w.val]? = (envOf ps)[w.val]?) ∧
+      (tblk.params.val.Nodup → ∀ q (h1 : q < tblk.params.val.length) (h2 : q < a.val.length),
+        (envOf ps')[(tblk.params.val[q]'h1).val]? = some (a.val[q]'h2).val) ∧
+      (∀ w ∈ tblk.params.val, ∃ q : BeamcCore.CertCheck.certcheck_mach.path_check.P,
+        q.readable = ps.readable ∧ BeamcCore.CertCheck.certcheck_mach.path_check.pre_bound q pre_env w = ok false) := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.arm_bind at h
+  bindv h as i with hi
+  have iv := cast_usize_val hi
+  bindv h as sb with hsb
+  obtain ⟨lt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb
+  set prm := (f.blocks.val[i.val]'lt).params with hprm
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.arm_bind_loop at h
+  have key := BeamcProofs.Opt.Escape.loop_success _
+    (fun (st : BeamcCore.CertCheck.certcheck_mach.path_check.P × Bool × Usize × U64) => st.2.1 = true →
+      prm.val.length = a.val.length ∧ st.2.2.1.val ≤ prm.val.length ∧
+      st.1 = { ps with env := st.1.env } ∧ (envOf st.1).length = (envOf ps).length ∧
+      (∀ w : ssa.ValId, w ∉ prm.val.take st.2.2.1.val → (envOf st.1)[w.val]? = (envOf ps)[w.val]?) ∧
+      (prm.val.Nodup → ∀ q (h1 : q < prm.val.length) (h2 : q < a.val.length), q < st.2.2.1.val →
+        (envOf st.1)[(prm.val[q]'h1).val]? = some (a.val[q]'h2).val) ∧
+      (∀ q (h1 : q < prm.val.length), q < st.2.2.1.val → ∃ qq : BeamcCore.CertCheck.certcheck_mach.path_check.P,
+        qq.readable = ps.readable ∧ BeamcCore.CertCheck.certcheck_mach.path_check.pre_bound qq pre_env (prm.val[q]'h1) = ok false))
+    (fun (r : Bool × BeamcCore.CertCheck.certcheck_mach.path_check.P) => r.1 = true →
+      prm.val.length = a.val.length ∧
+      r.2 = { ps with env := r.2.env } ∧ (envOf r.2).length = (envOf ps).length ∧
+      (∀ w : ssa.ValId, w ∉ prm.val → (envOf r.2)[w.val]? = (envOf ps)[w.val]?) ∧
+      (prm.val.Nodup → ∀ q (h1 : q < prm.val.length) (h2 : q < a.val.length),
+        (envOf r.2)[(prm.val[q]'h1).val]? = some (a.val[q]'h2).val) ∧
+      (∀ w ∈ prm.val, ∃ qq : BeamcCore.CertCheck.certcheck_mach.path_check.P,
+        qq.readable = ps.readable ∧ BeamcCore.CertCheck.certcheck_mach.path_check.pre_bound qq pre_env w = ok false))
+    ?_ ?_ (ps, _, 0#usize, 0#u64) (true, ps')
+    (fun hok => ⟨by simpa [alloc.vec.Vec.len, Slice.len] using hok, by simp, rfl, rfl,
+      fun w _ => rfl, fun _ q _ _ hq => absurd hq (by simp), fun q _ hq => absurd hq (by simp)⟩) h
+  · obtain ⟨hlen, e1, e2, e3, e4, e5⟩ := key rfl
+    refine ⟨_, by rw [← iv]; exact List.getElem?_eq_getElem lt, hlen, e1, e2, e3, e4, e5⟩
+  · rintro ⟨p1, ok1, q1, w1⟩ ⟨p2, ok2, q2, w2⟩ inv step
+    dsimp only at inv ⊢
+    unfold BeamcCore.CertCheck.certcheck_mach.path_check.arm_bind_loop.body at step
+    cases hok : ok1
+    case false =>
+      rw [hok] at step; simp at step
+    rw [hok] at step
+    replace step := iteB_t rfl step
+    obtain ⟨hlen, hle, r0, r4, r5, r6, r7⟩ := inv hok
+    by_cases hq : q1 < alloc.vec.Vec.len prm
+    · replace step := iteP_t hq step
+      bindv step as vi with hvi
+      obtain ⟨hvl, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hvi
+      bindv step as bb with hbb
+      bindv step as ⟨ps1, okk, w3⟩ with hm1
+      bindv step as q3 with hq3
+      have e3 := BeamcProofs.Ssa.add1_ok _ _ hq3
+      have st := Result.ok_injective step
+      simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at st
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := st
+      intro hok2
+      cases hbv : bb
+      · rw [hbv] at hm1
+        replace hm1 := iteB_f rfl hm1
+        bindv hm1 as x with hx
+        obtain ⟨hxl, rfl⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hx
+        bindv hm1 as ⟨b1, w4⟩ with -
+        bindv hm1 as ⟨pp, b2⟩ with hpp
+        have e := Result.ok_injective hm1
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨rfl, rfl, rfl⟩ := e
+        cases hb1 : b1
+        · rw [hb1] at hpp
+          have := Result.ok_injective (iteB_f rfl hpp)
+          simp only [Prod.mk.injEq] at this
+          rw [← this.2] at hok2; cases hok2
+        rw [hb1] at hpp
+        replace hpp := iteB_t rfl hpp
+        bindv hpp as i2 with hi2
+        bindv hpp as ⟨z, back⟩ with hm
+        have e := Result.ok_injective hpp
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨rfl, -⟩ := e
+        have eu := envOf_index_mut (a.val[q1.val]'hxl) hi2 hm
+        have i2v := cast_usize_val hi2
+        have mlt : i2.val < (envOf p1).length := by
+          rw [alloc.vec.Vec.index_mut_slice_index] at hm
+          unfold alloc.vec.Vec.index_mut_usize at hm
+          obtain ⟨y, hy, -⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hm
+          obtain ⟨hlt, -⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ (by rw [alloc.vec.Vec.index_slice_index]; exact hy)
+          simpa [envOf] using hlt
+        refine ⟨hlen, by omega, ?_, by rw [eu]; simp [r4], fun w hw => ?_, fun nd q h1 h2 hq' => ?_,
+          fun q h1 hq' => ?_⟩
+        · rw [r0]
+        · rw [eu]
+          have hw' : w ∉ prm.val.take q1.val := fun m => hw (by
+            rw [e3, List.take_add_one]; exact List.mem_append_left _ m)
+          have hne : prm.val[q1.val]'hvl ≠ w := fun e => hw (by
+            rw [e3, List.take_add_one]; simp [List.getElem?_eq_getElem hvl, e])
+          rw [List.getElem?_set_ne (fun e => hne (UScalar.eq_of_val_eq e))]
+          exact r5 w hw'
+        · rw [eu]
+          by_cases hqq : q = q1.val
+          · subst hqq
+            have bl : (prm.val[q1.val]'hvl).val < (envOf p1).length := by rw [← i2v]; exact mlt
+            rw [List.getElem?_set]
+            simp [bl]
+          · have qlt : q < q1.val := by omega
+            have hne : (prm.val[q]'h1).val ≠ (prm.val[q1.val]'hvl).val := fun e =>
+              hqq ((List.Nodup.getElem_inj_iff nd).mp (UScalar.eq_of_val_eq e))
+            rw [List.getElem?_set_ne (fun e => hne e.symm)]
+            exact r6 nd q h1 h2 qlt
+        · by_cases hqq : q = q1.val
+          · subst hqq
+            refine ⟨p1, ?_, hbb.trans (by rw [hbv])⟩
+            rw [r0]
+          · exact r7 q h1 (by omega)
+      · rw [hbv] at hm1
+        have e := Result.ok_injective (iteB_t rfl hm1)
+        simp only [Prod.mk.injEq] at e
+        rw [← e.2.1] at hok2; cases hok2
+    · replace step := iteP_f hq step
+      cases Result.ok_injective step
+  · rintro ⟨p1, ok1, q1, w1⟩ r inv step
+    dsimp only at inv ⊢
+    unfold BeamcCore.CertCheck.certcheck_mach.path_check.arm_bind_loop.body at step
+    cases hok : ok1
+    case false =>
+      rw [hok] at step
+      have := Result.ok_injective step
+      simp only [ControlFlow.done.injEq] at this
+      subst this
+      intro e; cases e
+    rw [hok] at step
+    replace step := iteB_t rfl step
+    obtain ⟨hlen, hle, r0, r4, r5, r6, r7⟩ := inv hok
+    by_cases hq : q1 < alloc.vec.Vec.len prm
+    · replace step := iteP_t hq step
+      bindv step as vi with -
+      bindv step as bb with -
+      bindv step as ⟨ps1, okk, w3⟩ with -
+      bindv step as q3 with -
+      cases Result.ok_injective step
+    · replace step := iteP_f hq step
+      have := Result.ok_injective step
+      simp only [ControlFlow.done.injEq] at this
+      subst this
+      intro _
+      have hge : prm.val.length ≤ q1.val := by simpa [alloc.vec.Vec.len] using hq
+      have tk : prm.val.take q1.val = prm.val := List.take_of_length_le hge
+      refine ⟨hlen, r0, r4, fun w hw => r5 w (by rw [tk]; exact hw),
+        fun nd q h1 h2 => r6 nd q h1 h2 (by omega), fun w hw => ?_⟩
+      obtain ⟨q, h1, rfl⟩ := List.getElem_of_mem hw
+      exact r7 q h1 (by omega)
+
 end BeamcProofs.SsaSym.Ext
