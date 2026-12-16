@@ -1294,7 +1294,7 @@ theorem emit_callFun2 : EmitOk specCallFun2 := by
   exact lift_fun_call_f0 s input _ (.inr rfl) idx b good noHandler (fun _ f at2 => by
     simp only [BeamcProofs.Ssa.deref_val, argsEq] at at2
     obtain rfl := (Option.some.inj at2).symm
-    exact fSrc) _ run
+    exact fSrc.src) _ run
 
 /-- Clearing the Y bindings (`kill_y`) touches only the registers: the rows, the frame and the
 cursor stay. -/
