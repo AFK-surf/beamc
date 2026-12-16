@@ -27,7 +27,7 @@ open BeamcCore.Opt
 open BeamcProofs.SsaSym
 open Spec FullMachine FullSsa
 open BeamcProofs.Opt.Extracted.CoreToFullSsa
-open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents)
+open BeamcProofs.Opt.FullPassSound (eraseInternalEvents)
 
 variable {World : Type}
 
@@ -629,7 +629,7 @@ theorem arm_row_step (runtime : Runtime World) (code : Program) (names : ExtCtx)
     {Inv : ssa_sym.sym.Arena → BeamcCore.CertCheck.certcheck_mach.path_check.P → Prop}
     (dec : ArmDecideSound E Inv) (inv : ∀ a, absArena ar <+: absArena a → Inv a ps) :
     ∃ s' tr, BeamcProofs.Top.resumeStep (FullSsa.step runtime code) s = .next tr s' ∧
-      eraseRuntimeEvents tr = [] ∧ s'.currentModule = m ∧
+      eraseInternalEvents tr = [] ∧ s'.currentModule = m ∧
       s'.frame.point.pc = blockPc f base b.val + (k.val + 1) ∧
       EnvDenote (absArena ar') E f entry ps' s'.frame.regs (b.val, k.val + 1) ∧ (absArena ar').WF ∧
       BeamcProofs.Opt.Extracted.Sroa.PReach f (b.val, k.val + 1) := by
@@ -908,7 +908,7 @@ theorem arm_rows_sound (runtime : Runtime World) (code : Program) (names : ExtCt
     {Inv : ssa_sym.sym.Arena → BeamcCore.CertCheck.certcheck_mach.path_check.P → Prop}
     (dec : ArmDecideSound E Inv) (invRow : ArmInvRow f px pre_len pre_env Inv)
     (inv : ∀ a, absArena ar <+: absArena a → Inv a ps) :
-    ∃ s' tr, ResSteps runtime code s tr s' ∧ eraseRuntimeEvents tr = [] ∧
+    ∃ s' tr, ResSteps runtime code s tr s' ∧ eraseInternalEvents tr = [] ∧
       s'.currentModule = m ∧ s'.frame.point.pc = blockPc f base b.val + k' ∧
       EnvDenote (absArena ar') E f entry ps' s'.frame.regs (b.val, k') ∧ (absArena ar').WF ∧
       BeamcProofs.Opt.Extracted.Sroa.PReach f (b.val, k') ∧ ar'.overflow = false ∧
@@ -920,7 +920,7 @@ theorem arm_rows_sound (runtime : Runtime World) (code : Program) (names : ExtCt
       (∀ a, absArena st.1 <+: absArena a → Inv a st.2.1) →
       BeamcProofs.Opt.Extracted.Sroa.PReach f (b.val, k) →
       (absArena st'.1).length + 4 < NONE →
-      ∃ s' tr, ResSteps runtime code s tr s' ∧ eraseRuntimeEvents tr = [] ∧
+      ∃ s' tr, ResSteps runtime code s tr s' ∧ eraseInternalEvents tr = [] ∧
         s'.currentModule = m ∧ s'.frame.point.pc = blockPc f base b.val + k' ∧
         EnvDenote (absArena st'.1) E f entry st'.2.1 s'.frame.regs (b.val, k') ∧ (absArena st'.1).WF ∧
         BeamcProofs.Opt.Extracted.Sroa.PReach f (b.val, k') ∧ st'.1.overflow = false ∧
@@ -946,7 +946,7 @@ theorem arm_rows_sound (runtime : Runtime World) (code : Program) (names : ExtCt
     obtain ⟨s2, tr2, steps, er2, md2, pc2, env2, wf2, rc2, nov3, p3, inv3⟩ :=
       ih s1 md1 (by rw [pc1]) env1 wf1 (safeFrom_next safe hstep) nov2 inv1 rc1 bound
     exact ⟨s2, tr1 ++ tr2, .step hstep steps, by
-      rw [BeamcProofs.Opt.FullPassSound.eraseRuntimeEvents_append, er1, er2]; rfl, md2, pc2, env2, wf2, rc2,
+      rw [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append, er1, er2]; rfl, md2, pc2, env2, wf2, rc2,
       nov3, p1.trans p3, inv3⟩
 
 
@@ -977,7 +977,7 @@ theorem arm_edge_step (runtime : Runtime World) (code : Program) (names : ExtCtx
     {Inv : ssa_sym.sym.Arena → BeamcCore.CertCheck.certcheck_mach.path_check.P → Prop}
     (dec : ArmDecideSound E Inv) (inv : ∀ a, absArena ar <+: absArena a → Inv a ps) :
     ∃ s' tr, BeamcProofs.Top.resumeStep (FullSsa.step runtime code) s = .next tr s' ∧
-      eraseRuntimeEvents tr = [] ∧
+      eraseInternalEvents tr = [] ∧
       s'.currentModule = m ∧ s'.frame.point.pc = blockPc f base t.val ∧
       EnvDenote (absArena ar') E f entry ps'' s'.frame.regs (t.val, 0) ∧ (absArena ar').WF ∧
       BeamcProofs.Opt.Extracted.Sroa.PReach f (t.val, 0) ∧ absArena ar <+: absArena ar' := by
@@ -1450,7 +1450,7 @@ def Pend (runtime : Runtime World) (code : Program) (m base : Nat) (f : ssa.SsaF
     (entry : List ssa.ValId) (E : Env) (s : State World) (ar : ssa_sym.sym.Arena) (ps : BeamcCore.CertCheck.certcheck_mach.path_check.P)
     (cur : U32) (cargs : alloc.vec.Vec U32) : Prop :=
   ∀ ps'', BindSpec f cur cargs.deref ps ps'' → ∃ s' tr, ResSteps runtime code s tr s' ∧
-    eraseRuntimeEvents tr = [] ∧ s'.currentModule = m ∧ s'.frame.point.pc = blockPc f base cur.val ∧
+    eraseInternalEvents tr = [] ∧ s'.currentModule = m ∧ s'.frame.point.pc = blockPc f base cur.val ∧
     EnvDenote (absArena ar) E f entry ps'' s'.frame.regs (cur.val, 0) ∧ (absArena ar).WF ∧
     BeamcProofs.Opt.Extracted.Sroa.PReach f (cur.val, 0) ∧ BeamcProofs.Top.SafeFrom (FullSsa.step runtime code) s'
 
@@ -1517,7 +1517,7 @@ theorem arm_iter (runtime : Runtime World) (code : Program) (names : ExtCtx)
       safe2 struct dsafe dec inv2
   refine ⟨s3, tr1 ++ (tr2 ++ (tr3 ++ [])), resSteps_append st1 (resSteps_append st2 (.step hstep (.refl _))),
     ?_, md3, pc3, env3, wf3, rc3, safeFrom_next safe2 hstep⟩
-  simp only [BeamcProofs.Opt.FullPassSound.eraseRuntimeEvents_append, er1, er2, er3]
+  simp only [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append, er1, er2, er3]
   rfl
 
 open BeamcProofs.Opt.Extracted.SinkLayout (UniqueDefs) in
@@ -2346,7 +2346,7 @@ theorem fork_sound (runtime : Runtime World) (code : Program) (names : ExtCtx)
     (reach : BeamcProofs.Opt.Extracted.Sroa.PReach f (bF.val, blk.instrs.val.length))
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step runtime code) s)
     (bound : (absArena arM).length + 4 < NONE) :
-    ∃ s' tr, ResSteps runtime code s tr s' ∧ eraseRuntimeEvents tr = [] ∧
+    ∃ s' tr, ResSteps runtime code s tr s' ∧ eraseInternalEvents tr = [] ∧
       s'.currentModule = m ∧ s'.frame.point.pc = blockPc f base t.val ∧
       EnvDenote (absArena arM) E f entry pM s'.frame.regs (t.val, 0) ∧ (absArena arM).WF ∧
       BeamcProofs.Opt.Extracted.Sroa.PReach f (t.val, 0) ∧ absArena ar <+: absArena arM ∧
@@ -2419,7 +2419,7 @@ theorem fork_sound (runtime : Runtime World) (code : Program) (names : ExtCtx)
   have finish : ∀ (arA : ssa_sym.sym.Arena) (pA : BeamcCore.CertCheck.certcheck_mach.path_check.P), absArena arA <+: absArena arM →
       Pend runtime code m base f entry E s arA pA t x →
       Kept pR pA →
-      ∃ s' tr, ResSteps runtime code s tr s' ∧ eraseRuntimeEvents tr = [] ∧
+      ∃ s' tr, ResSteps runtime code s tr s' ∧ eraseInternalEvents tr = [] ∧
         s'.currentModule = m ∧ s'.frame.point.pc = blockPc f base t.val ∧
         EnvDenote (absArena arM) E f entry pM s'.frame.regs (t.val, 0) ∧ (absArena arM).WF ∧
         BeamcProofs.Opt.Extracted.Sroa.PReach f (t.val, 0) := by
