@@ -123,6 +123,9 @@ structure CutCtx (World : Type) where
   bifs : Slice (Std.U32 × Std.U32 × Std.Usize)
   /-- The `MachEv` function index of the compiled `f`. -/
   func : Nat
+  /-- The target's architecture and linked program (the heap view `heapView arch prog` reads). -/
+  arch : BeamcProofs.Sim.MachEv.Arch
+  prog : BeamcProofs.Sim.MachEv.Prog
 
 /-- The src block of cut `c` (`cuts[c].1` is its tgt position). -/
 def cutBlock (X : CutCtx World) (c : Nat) : Nat := ((X.cert.cut.cuts.val[c]?).map (·.2.val)).getD 0
@@ -148,6 +151,9 @@ def CutContract (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPi
   -- src-side carried facts
   BeamcProofs.Opt.Extracted.Sroa.PReach X.f (cutBlock X c, 0) ∧
   BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs ∧
+  -- the pinned heap view is below `σt`'s (VIEW-PIN): a value's representation read through it
+  -- stays readable in `σt`
+  pin.view.Le (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) ∧
   -- every preamble run starts a coherent walk on both sides
   ∀ ar0 work work1 ar st env rd lits, StartRun X.f X.cert X.abi c ar0 work work1 ar st env rd lits →
     Facts ar →
@@ -163,5 +169,9 @@ def CutContract (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPi
       -- the run's value meanings only grow (P1 12-15 19:07): nothing beyond the preamble yet
       (∀ i, Ew.live i → i < ar.nodes.val.length) ∧
       (∀ i, ar.nodes.val.length ≤ i → Ew.valNode i = none)
+
+/-- `HeapView.Le` is reflexive. -/
+theorem viewLe_refl (h : BeamcProofs.Sim.HeapView) : h.Le h :=
+  ⟨fun _ _ x => x, fun _ bs x => ⟨bs, x, List.prefix_refl bs⟩⟩
 
 end BeamcProofs.CertCheck.CutWalk

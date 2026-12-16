@@ -178,6 +178,7 @@ theorem boot_contract {X : CutWalk.CutCtx World} {entryCsr : Nat → BitVec 64} 
     (hpos : σs.currentModule = X.m ∧ σs.frame.point.pc = blockPc X.f X.base 0 ∧
       σt.func = X.func ∧ σt.m.pc = cutPc X c)
     (hsafe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs)
+    (hview : pin.view.Le (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt))
     (hrun : ∀ ar0 work work1 ar st env rd lits,
       StartRun X.f X.cert X.abi c ar0 work work1 ar st env rd lits → Walk.Facts ar →
       ∃ (Zn : BeamcProofs.CertCheck.Region.Zones) (Es : Env) (Ew : WEnv) (ρ : Nat → BitVec 64)
@@ -193,6 +194,6 @@ theorem boot_contract {X : CutWalk.CutCtx World} {entryCsr : Nat → BitVec 64} 
         (∀ i, ar.nodes.val.length ≤ i → Ew.valNode i = none)) :
     CutContract X entryCsr pin c σs σt := by
   obtain ⟨hm, hp, hf, ht⟩ := hpos
-  exact ⟨hc, hm, by rw [hcb]; exact hp, hf, ht, by rw [hcb]; exact Relation.ReflTransGen.refl, hsafe, hrun⟩
+  exact ⟨hc, hm, by rw [hcb]; exact hp, hf, ht, by rw [hcb]; exact Relation.ReflTransGen.refl, hsafe, hview, hrun⟩
 
 end BeamcProofs.CertCheck.BootContract

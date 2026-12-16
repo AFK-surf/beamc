@@ -203,7 +203,7 @@ theorem inv0_tgt {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
   have g := paired_results_grow hpr
   have fa3 : Facts ar3 :=
     facts_back' (a := (ar3, st)) (b := (ar4, st)) ⟨g.1, g.2⟩ fa
-  obtain ⟨-, -, -, -, -, -, -, hstart⟩ := hC
+  obtain ⟨-, -, -, -, -, -, -, -, hstart⟩ := hC
   subst hci
   obtain ⟨Zn, Es, Ew, ρ, φ, hco, -, -, -, -, -, hcsr, -, -, -, hlb, -⟩ :=
     hstart ar0 w0 w1 ar3 st env rd lits hsr fa3
@@ -270,7 +270,7 @@ theorem inv0_src {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
   obtain ⟨hpc, hpx, hsg, w1, ar3, st, env, rd, lits, ar4, br, bf, ar5, st3, ps, cur, tend, mem, ar6,
     st4, heap, st5, heap0, st0, hsr, hpr, hbf, hloop, hmem, hh1, hst0, hh2, rfl⟩ := hs
   subst hci
-  obtain ⟨-, hmod, hpcσ, -, -, hreach, hsafe, hstart⟩ := hC
+  obtain ⟨-, hmod, hpcσ, -, -, hreach, hsafe, -, hstart⟩ := hC
   obtain ⟨-, Es, Ew, ρ, φ, -, henv, htyped, hlit, hnames, -, -⟩ :=
     hstart ar0 w0 w1 ar3 st env rd lits hsr (startFacts w1 ar3 st env rd lits hsr)
   obtain ⟨n, stp, e, -, hw⟩ := path_loop2_walk hloop

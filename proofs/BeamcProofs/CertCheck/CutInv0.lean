@@ -118,12 +118,12 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
   have g := paired_results_grow hpr
   have fa3 : Facts ar3 :=
     facts_back' (a := (ar3, st)) (b := (ar4, st)) ⟨g.1, g.2⟩ fa
-  obtain ⟨-, hmod, hpcσ, -, -, hreach, hsafe, hstart⟩ := hC
+  obtain ⟨-, hmod, hpcσ, -, -, hreach, hsafe, hview, hstart⟩ := hC
   subst hci
-  obtain ⟨Zn, Es, Ew, ρ, φ, hco, henv, htyped, hlit, hnames, hlink, hcsr, hsp, hctx, -, hlb, hvn⟩ :=
+  obtain ⟨Zn, Es, Ew, ρ, φ, hco, henv, htyped, hlit, hnames, hlink, hcsr, hsp, hctx, hvw, hlb, hvn⟩ :=
     hstart ar0 w0 w1 ar3 st env rd lits hsr fa3
-  obtain ⟨E', ρ', φ', hco', -, hval, hcsr', hsp', hctx', -⟩ := cohAtE_grow _ hco ⟨g.1, g.2⟩ fa hlb
-  refine ⟨Zn, E', ρ', φ', hco', ?_, hsp'.trans hsp, hctx'.trans hctx, ?_⟩
+  obtain ⟨E', ρ', φ', hco', -, hval, hcsr', hsp', hctx', hvw'⟩ := cohAtE_grow _ hco ⟨g.1, g.2⟩ fa hlb
+  refine ⟨Zn, E', ρ', φ', hco', ?_, hsp'.trans hsp, hctx'.trans hctx, by rw [hvw', hvw]; exact hview, ?_⟩
   · funext r
     exact hcsr' r (entryCsr r) (by rw [hcsr])
   intro arS0 psS0 wS0 hs
