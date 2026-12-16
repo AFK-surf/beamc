@@ -245,7 +245,7 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
       (osBodyRow true true [.excClass, .excReason, .excTrace]
         (fun _ => 0)
         (.applyMfa unpack exportOf)) sc tr sr from sat)
-  obtain ⟨mA, fA, nA, hun, -, branch⟩ := holds
+  obtain ⟨mA, fA, nA, hun, -, -, -, branch⟩ := holds
   rw [arg1, hunpack] at hun
   obtain ⟨rfl, rfl, rfl⟩ : m = mA ∧ f = fA ∧ args.length = nA := by
     simp only [Option.some.injEq, Prod.mk.injEq] at hun; exact ⟨hun.1, hun.2.1, hun.2.2⟩
