@@ -178,7 +178,7 @@ theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : Ext
       obtain ⟨p01, -, -⟩ := g01 nov1 bd
       have ilt := (env.1 v i hv hn).1
       exact ⟨Nat.lt_of_lt_of_le ilt p01.length_le, by rw [laneOf_prefix p01 ilt]; exact env.2.2.2 v i hv hn⟩
-  obtain ⟨okE, wfE, pre1E, ⟨n, en⟩, a0, vsym, arv, av, alen, hsv, novv, vne, preVE, facts, targs, arL,
+  obtain ⟨okE, wfE, pre1E, ⟨n, dvd, en⟩, a0, vsym, arv, av, alen, hsv, novv, vne, preVE, facts, targs, arL,
     hsel, wfL, pVL, novL, hea⟩ := ok_src_switch hsw1 nov bound lanes1 envT dsafe jframe justOk just ok1
   subst en
   simp only [BeamcProofs.Ssa.deref_val] at facts hsel alen
@@ -266,7 +266,7 @@ theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : Ext
       · simp [BeamcProofs.Ssa.termTargets]
   rw [hse] at hstep
   -- the edge's arguments
-  have envL : EnvDenote (absArena arL) E f entry {ps with next_dec := n} s.frame.regs
+  have envL : EnvDenote (absArena arL) E f entry {ps with next_dec := n, decided := dvd} s.frame.regs
       (b.val, blk.instrs.val.length) :=
     envDenote_keep (envDenote_prefix env1 (p1V.trans pVL)) rfl rfl
   obtain ⟨pLE, -, -, argsD⟩ := syms_args hea nov (by omega) hnone envL domT wfL

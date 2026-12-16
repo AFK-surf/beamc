@@ -66,6 +66,16 @@ theorem next_event_trace {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {s : opt_verify.
   · rw [hn]
     exact last
 
+/-- `step_code` returns `VALID` only on a `VALID` step code. -/
+theorem step_code_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {n0 : Std.Usize} {c : Std.U8}
+    (h : certcheck_mach.step_code ar n0 c = ok opt_verify.VALID) : c = opt_verify.VALID := by
+  unfold certcheck_mach.step_code at h
+  by_cases hc : c = opt_verify.VALID
+  · exact hc
+  · have hb : (c != opt_verify.VALID) = true := by simpa [bne_iff_ne] using hc
+    rw [if_pos hb] at h
+    exact absurd (Result.ok_injective h) hc
+
 /-- **One continuing iteration of `path_loop1`** (the path's target walk): a `next_event` call,
 then `tgt_event` on its event; the loop stops running at an end. -/
 theorem loop2_cont {pc : opt_verify.cut.PathCert} {seg : opt_verify.seg.Segment}
@@ -82,8 +92,9 @@ theorem loop2_cont {pc : opt_verify.cut.PathCert} {seg : opt_verify.seg.Segment}
         ok (ev, ar1, st1, cur1) ∧
       certcheck_mach.path_check.tgt_event ar1 seg st1 ps cur1 ev =
         ok ((c2, e2), ar2, st2, ps1, cur2) ∧
-      w + 1#u64 = ok w1 ∧
-      x' = (ar2, w1, st2, c2, ps1, cur2, (match e2 with | none => e | some _ => e2),
+      w + 1#u64 = ok w1 ∧ ∃ code1,
+      certcheck_mach.step_code ar2 (alloc.vec.Vec.len ar.nodes) c2 = ok code1 ∧
+      x' = (ar2, w1, st2, code1, ps1, cur2, (match e2 with | none => e | some _ => e2),
         e2.isNone) := by
   unfold certcheck_mach.path_check.path_loop1.body at h
   cases running
@@ -94,7 +105,8 @@ theorem loop2_cont {pc : opt_verify.cut.PathCert} {seg : opt_verify.seg.Segment}
       peel_bind h as ⟨ev, ar1, st1, cur1⟩ with hne
       peel_bind h as w1 with hw
       peel_bind h as ⟨⟨c2, e2⟩, ar2, st2, ps1, cur2⟩ with hte
-      refine ⟨ev, ar1, st1, cur1, c2, e2, ar2, st2, ps1, cur2, w1, hne, hte, hw, ?_⟩
+      peel_bind h as code1 with hsc
+      refine ⟨ev, ar1, st1, cur1, c2, e2, ar2, st2, ps1, cur2, w1, hne, hte, hw, code1, hsc, ?_⟩
       rcases e2 with _ | _ <;>
         (simp at h; first | (subst h; rfl) | exact h.symm | exact h)
     · rw [if_pos rfl, if_neg hc] at h
@@ -246,10 +258,13 @@ theorem path_loop1_walk {pc : opt_verify.cut.PathCert} {seg : opt_verify.seg.Seg
       W n (y.1, y.2.2.2.1, y.2.2.2.2.2.2.1, certcheck_mach.Ev.End stp e, false) y.2.2.2.2.2.1)
     ?_ ?_ _ _ (fun _ => ⟨0, .inl ⟨rfl, rfl, .refl⟩⟩) h rfl
   · rintro ⟨ar1, w1, st1, c1, ps1, cur1, e1, r1⟩ x' hI hstep
-    obtain ⟨hr, hc, ev, ar2, st2, cur2, c2, e2, ar3, st3, ps2, cur3, w2, hne, hte, -, rfl⟩ :=
+    obtain ⟨hr, hc, ev, ar2, st2, cur2, c2, e2, ar3, st3, ps2, cur3, w2, hne, hte, -, code1, hsc, rfl⟩ :=
       loop2_cont hstep
     intro hc2
-    subst hr hc hc2
+    simp only at hc2
+    rw [hc2] at hsc
+    have hc2' := step_code_valid hsc
+    subst hr hc hc2'
     obtain ⟨n, ⟨-, he1, hw⟩ | ⟨hf, -⟩⟩ := hI rfl
     · obtain ⟨m, xs, h0, hs, hlast⟩ := next_event_trace hne
       obtain ⟨hrun, hres⟩ := walk_body_done hlast
@@ -280,6 +295,7 @@ theorem path_loop1_walk {pc : opt_verify.cut.PathCert} {seg : opt_verify.seg.Seg
       · peel_bind hdone as ⟨ev, ar2, st2, cur2⟩
         peel_bind hdone
         peel_bind hdone as ⟨⟨c2, e2⟩, ar3, st3, ps2, cur3⟩
+        peel_bind hdone
         rcases e2 with _ | _ <;> simp at hdone
       · ok_inj hdone; subst hdone; exact absurd hcy (by assumption)
 
@@ -355,8 +371,34 @@ theorem finishBarrier_loop2_grow {ws : alloc.vec.Vec opt_verify.seg.Write}
       · ok_inj step; subst step; exact ⟨hp, ho⟩
     · ok_inj step; subst step; exact ⟨hp, ho⟩
 
-/-- **`finish_barrier` only grows the arena.** -/
-theorem finishBarrier_grow {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+/-- A collecting barrier's step (`barrier_gc`) only grows the arena: the named premise. -/
+def BarrierGcGrowsP : Prop :=
+  ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : certcheck_mach.MState) (roots : Slice opt_verify.seg.Loc)
+    o (ar' : BeamcCore.Opt.ssa_sym.sym.Arena) (st' : certcheck_mach.MState),
+    certcheck_mach.barrier_gc ar st roots = ok (o, ar', st') →
+      ar.nodes.val <+: ar'.nodes.val ∧ (ar.overflow = true → ar'.overflow = true)
+
+theorem barrierGcStep_grow (bgc : BarrierGcGrowsP) {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {st st1 : certcheck_mach.MState} {kind : opt_verify.seg.StepKind} {o}
+    (hg : certcheck_mach.barrier_gc_step ar st kind = ok (o, ar1, st1)) :
+    ar.nodes.val <+: ar1.nodes.val ∧ (ar.overflow = true → ar1.overflow = true) := by
+  unfold certcheck_mach.barrier_gc_step at hg
+  cases kind
+  case Barrier op a b roots =>
+    try simp only at hg
+    peel_bind hg as c
+    rw [ite_eq_iff] at hg
+    rcases hg with ⟨-, hg⟩ | ⟨-, hg⟩
+    · exact bgc _ _ _ _ _ _ hg
+    · peel_bind hg as c1
+      rw [ite_eq_iff] at hg
+      rcases hg with ⟨-, hg⟩ | ⟨-, hg⟩ <;>
+        (ok_inj hg; obtain ⟨-, rfl, -⟩ := hg; exact ⟨List.prefix_refl _, id⟩)
+  all_goals (try simp only at hg); (ok_inj hg; obtain ⟨-, rfl, -⟩ := hg; exact ⟨List.prefix_refl _, id⟩)
+
+/-- **`finish_barrier` only grows the arena** (its collection through `barrier_gc`, premise
+`BarrierGcGrowsP`). -/
+theorem finishBarrier_grow (bgc : BarrierGcGrowsP) {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {s : opt_verify.seg.Segment} {st st' : certcheck_mach.MState} {step : Std.U32}
     {results : Slice Std.U32} {cur cur' : certcheck_mach.Cursor} {b : Bool}
     (h : certcheck_mach.finish_barrier ar s st step results cur = ok (b, ar', st', cur')) :
@@ -364,19 +406,28 @@ theorem finishBarrier_grow {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
   unfold certcheck_mach.finish_barrier at h
   peel_bind h as i
   peel_bind h as stp
-  peel_bind h as ⟨i1, ws, k, ok1⟩
+  peel_bind h as ⟨sk, i1, ws, k, ok1⟩
   change (ite _ _ _) = _ at h
   rw [ite_eq_iff] at h
   rcases h with ⟨-, h⟩ | ⟨-, h⟩
   · rw [ite_eq_iff] at h
     rcases h with ⟨-, h⟩ | ⟨-, h⟩
-    · peel_bind h as st1
-      peel_bind h as st2
-      peel_bind h as ⟨ar1, st3, ok2⟩ with hl
-      change ok _ = _ at h
-      ok_inj h
-      obtain ⟨-, rfl, -, -⟩ := h
-      exact finishBarrier_loop2_grow hl
+    · peel_bind h as ⟨o, ar1, st1⟩ with hg
+      have g1 := barrierGcStep_grow bgc hg
+      rcases o with _ | c
+      · have e := Result.ok_injective h
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨-, rfl, -, -⟩ := e
+        exact g1
+      · change (Std.bind _ _) = _ at h
+        peel_bind h as st2
+        peel_bind h as v
+        peel_bind h as ⟨ar2, st3, ok2⟩ with hl
+        peel_bind h as v1
+        ok_inj h
+        obtain ⟨-, rfl, -, -⟩ := h
+        have g2 := finishBarrier_loop2_grow hl
+        exact ⟨g1.1.trans g2.1, fun e => g2.2 (g1.2 e)⟩
     · ok_inj h; obtain ⟨-, rfl, -, -⟩ := h; exact ⟨List.prefix_refl _, id⟩
   · ok_inj h; obtain ⟨-, rfl, -, -⟩ := h; exact ⟨List.prefix_refl _, id⟩
 
@@ -416,7 +467,7 @@ theorem tgt_event_keep {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify.
     peel_bind h as i
     peel_bind h as ss
     peel_bind h as nres
-    peel_bind h as ⟨v, v1, l, v2, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, vals⟩ with h0
+    peel_bind h as ⟨v, v1, l, v2, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', vals⟩ with h0
     have k := tgt_event_loop0_fields h0
     simp only at k
     obtain ⟨rfl, rfl, rfl⟩ := k
@@ -427,7 +478,9 @@ theorem tgt_event_keep {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify.
     change (ite _ _ _) = _ at h
     rw [ite_eq_iff] at h
     rcases h with ⟨-, h⟩ | ⟨-, h⟩
-    · peel_bind h as v7
+    · peel_bind h as b1
+      peel_bind h as ⟨st2, l1⟩
+      peel_bind h as v9
       ok_inj h; subst h; exact ⟨rfl, rfl, rfl⟩
     · ok_inj h; subst h; exact ⟨rfl, rfl, rfl⟩
   | Branch step cond taken =>
@@ -441,7 +494,10 @@ theorem tgt_event_keep {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify.
     peel_bind h as v
     rw [ite_eq_iff] at h
     rcases h with ⟨-, h⟩ | ⟨-, h⟩ <;> (ok_inj h; subst h; exact ⟨rfl, rfl, rfl⟩)
-  | Gc _ => simp only at h; ok_inj h; subst h; exact ⟨rfl, rfl, rfl⟩
+  | Gc _ =>
+    try simp only at h
+    peel_bind h as l
+    ok_inj h; subst h; exact ⟨rfl, rfl, rfl⟩
   | End _ e => simp only at h; ok_inj h; subst h; exact ⟨rfl, rfl, rfl⟩
   | Bad x => simp only at h; ok_inj h; subst h; exact ⟨rfl, rfl, rfl⟩
 

@@ -2,7 +2,7 @@ import BeamcProofs.CertCheck.CutTrace
 
 /-! # The src walk's loops as traces (LV, CUT-SWITCH walk glue)
 
-`src_walk` walks the path's src blocks (`src_walk_loop`), each block its rows
+`src_walk` walks the path's src blocks (`src_walk_loop1`; `src_walk_loop0` is the same body), each block its rows
 (`src_block_loop`, one `src_row` per iteration). A sync point of the cut walk is a row boundary
 of this walk; the per-row facts are P2's (rule 8: `RowsNext` / `src_rows_sound`, barrier rows
 P1's rule 6). This file gives the one-iteration shapes the `Inv` is stated with. -/
@@ -219,9 +219,13 @@ def BlockBody (f : BeamcCore.Opt.ssa.SsaFunction) (px : certfmt.PathExt)
       (ar, ps, w, 0#usize, none) (ar1, ps1, w1, k1, left) ∧
     (alloc.vec.Vec.len sb.instrs ≤ k1 ∨ left ≠ none) ∧
     ((left = some res ∧ ar2 = ar1 ∧ ps2 = ps1 ∧ w2 = w1) ∨
-     (left = none ∧ ¬ arm < nfail ∧ ∃ i2 ps3 st3,
-        arm - nfail = ok i2 ∧
-        certcheck_mach.path_check.src_term ar1 f px ps1 b i2 w1 = ok (res, ar2, ps3, w2) ∧
+     (left = none ∧ ¬ arm < nfail ∧ ∃ ps3 st3,
+        -- a fork block (`fork_at`) leaves through `src_fork` at arm `nfail`; any other block
+        -- through its terminator (`src_term` at arm `arm - nfail`)
+        ((certcheck_mach.path_check.fork_at f px ps1 b = ok true ∧ arm = nfail ∧
+            certcheck_mach.path_check.src_fork ar1 f px ps1 b w1 = ok (res, ar2, ps3, w2)) ∨
+         (certcheck_mach.path_check.fork_at f px ps1 b = ok false ∧ ∃ i2, arm - nfail = ok i2 ∧
+            certcheck_mach.path_check.src_term ar1 f px ps1 b i2 w1 = ok (res, ar2, ps3, w2))) ∧
         ps3.step + 1#u32 = ok st3 ∧ ps2 = { ps3 with step := st3 }))
 
 /-- **A src block that did not fail** (`src_block`'s result is not `Bad`): its body, then at an
@@ -279,12 +283,30 @@ theorem src_block_spec {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt
         ok_inj hmid
         exact hres _ hmid.2.2.2.symm
       · refine .inr ⟨rfl, hc, ?_⟩
-        peel_bind hmid as i2 with hi2
-        peel_bind hmid as ⟨r, ar3, ps3, w3⟩ with hterm
+        peel_bind hmid as fk with hfk
+        peel_bind hmid as ⟨ar3, ps3, w3, res1⟩ with hsel
         peel_bind hmid as st3 with hst
         ok_inj hmid
         obtain ⟨rfl, rfl, rfl, rfl⟩ := hmid
-        exact ⟨i2, ps3, st3, hi2, hterm, hst, rfl⟩
+        refine ⟨ps3, st3, ?_, hst, rfl⟩
+        rw [ite_eq_iff] at hsel
+        rcases hsel with ⟨hfk1, hsel⟩ | ⟨hfk1, hsel⟩
+        · rw [ite_eq_iff] at hsel
+          rcases hsel with ⟨heq, hsel⟩ | ⟨-, hsel⟩
+          · peel_bind hsel as ⟨r, ar4, ps4, w4⟩ with hfork
+            have e := Result.ok_injective hsel
+            simp only [Prod.mk.injEq] at e
+            obtain ⟨rfl, rfl, rfl, rfl⟩ := e
+            exact .inl ⟨by rw [hfk, hfk1], heq, hfork⟩
+          · exfalso
+            ok_inj hsel
+            exact hres _ hsel.2.2.2.symm
+        · peel_bind hsel as i2 with hi2
+          peel_bind hsel as ⟨r, ar4, ps4, w4⟩ with hterm
+          have e := Result.ok_injective hsel
+          simp only [Prod.mk.injEq] at e
+          obtain ⟨rfl, rfl, rfl, rfl⟩ := e
+          exact .inr ⟨by rw [hfk]; simpa using hfk1, i2, hi2, hterm⟩
   cases res with
   | Bad x => exact absurd rfl (hres x)
   | Exit t =>
@@ -334,7 +356,7 @@ def walkBody (f : BeamcCore.Opt.ssa.SsaFunction) (px : certfmt.PathExt)
     (pc : opt_verify.cut.PathCert)
     (x : BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.path_check.P × Std.U64 ×
       certcheck_mach.path_check.SrcOut × Std.Usize × Bool) :=
-  certcheck_mach.path_check.src_walk_loop.body f px pc.g_blocks pc.g_arms pc.f_blocks pc.f_arms
+  certcheck_mach.path_check.src_walk_loop1.body f px pc.g_blocks pc.g_arms pc.f_blocks pc.f_arms
     pc.end x.1 x.2.1 x.2.2.1 x.2.2.2.1 x.2.2.2.2.1 x.2.2.2.2.2
 
 /-- **One block of the src walk**: `src_block` at the next listed block. -/
@@ -349,7 +371,7 @@ theorem walk_cont {f : BeamcCore.Opt.ssa.SsaFunction} {px : certfmt.PathExt}
     ∃ o more ar1 ps1 w1 bi1,
       certcheck_mach.path_check.src_block ar f px pc ps bi w = ok ((o, more), ar1, ps1, w1) ∧
       bi + 1#usize = ok bi1 ∧ x' = (ar1, ps1, w1, o, bi1, more) := by
-  unfold walkBody certcheck_mach.path_check.src_walk_loop.body at h
+  unfold walkBody certcheck_mach.path_check.src_walk_loop1.body at h
   dsimp only at h
   cases going
   · simp at h

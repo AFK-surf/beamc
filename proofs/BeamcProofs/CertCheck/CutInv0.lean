@@ -141,7 +141,7 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
   rw [hbf] at hbf'; obtain rfl := Result.ok_injective hbf'
   obtain ⟨n, stp, e, -, hw2⟩ := path_loop1_walk hloop
   obtain ⟨kenv, krd, knp⟩ := WalkRun.keep hw2
-  have g45 := walkRun_grow R gcG barGrows hw2 (.inr (fun k hk => by cases hk))
+  have g45 := walkRun_grow R gcG (barGrows gcG) hw2 (.inr (fun k hk => by cases hk))
   have pre : ar3.nodes.val <+: arS0.nodes.val :=
     g.1.trans (g45.1.trans ((heapRead_prefix hh1).trans (heapRead2_prefix hh2)))
   have henvr := CutWalk.StartRun.env_eq hsr

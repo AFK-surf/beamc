@@ -192,9 +192,11 @@ open ControlFlow
 /-- **A collection only grows the arena** (V2's `WalkGcStep.applyGc_grow`, from `apply_gc`
 acceptance alone). -/
 def GcGrows : Prop :=
-  ∀ (ar arF : BeamcCore.Opt.ssa_sym.sym.Arena) (st stF : certcheck_mach.MState)
+  (∀ (ar arF : BeamcCore.Opt.ssa_sym.sym.Arena) (st stF : certcheck_mach.MState)
     (roots kept : Slice opt_verify.seg.Loc) (room : Std.U32),
-    certcheck_mach.apply_gc ar st roots kept room = ok (true, arF, stF) → Grow (ar, st) (arF, stF)
+    certcheck_mach.apply_gc ar st roots kept room = ok (true, arF, stF) → Grow (ar, st) (arF, stF)) ∧
+  -- a collecting barrier's `barrier_gc` (207ee2fa extraction) only grows the arena too
+  BarrierGcGrowsP
 
 /-- **An accepted barrier only grows the arena** (`finish_barrier`, P1's barrier). -/
 def BarGrows : Prop :=
@@ -206,8 +208,8 @@ def BarGrows : Prop :=
 
 /-- `BarGrows` holds (`CutTrace.finishBarrier_grow`, on the current extraction; to re-check on
 the joint4 extraction, where `finish_barrier` collects through `barrier_gc`). -/
-theorem barGrows : BarGrows :=
-  fun _ _ _ _ _ _ _ _ _ h => finishBarrier_grow h
+theorem barGrows (gcG : GcGrows) : BarGrows :=
+  fun _ _ _ _ _ _ _ _ _ h => finishBarrier_grow gcG.2 h
 
 /-- An iteration runs only from a running state. -/
 theorem iter_running {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
@@ -298,7 +300,7 @@ theorem tgt_event_grow (bar : BarGrows) {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Aren
     peel_bind h as i
     peel_bind h as ss
     peel_bind h as nres
-    peel_bind h as ⟨v, v1, l, v2, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, vals⟩
+    peel_bind h as ⟨v, v1, l, v2, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', vals⟩
     change (Std.bind _ _) = _ at h
     peel_bind h as ⟨ar1, res⟩ with hl
     change (Std.bind _ _) = _ at h
@@ -306,11 +308,18 @@ theorem tgt_event_grow (bar : BarGrows) {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Aren
     change (ite _ _ _) = _ at h
     rw [ite_eq_iff] at h
     rcases h with ⟨hb, h⟩ | ⟨-, h⟩
-    · peel_bind h as v7
+    · generalize hr : (((opt_verify.VALID, none), ar2, st2, ps1, cur2) :
+          (Std.U8 × Option opt_verify.seg.SegEnd) × BeamcCore.Opt.ssa_sym.sym.Arena ×
+            certcheck_mach.MState × certcheck_mach.path_check.P × certcheck_mach.Cursor) = rr at h
+      peel_bind h as b1
+      peel_bind h as ⟨st2', l1⟩
+      peel_bind h as v9
       ok_inj h
-      obtain ⟨-, rfl, rfl, -⟩ := h
+      subst h
+      obtain rfl : ar2 = ar3 := (Prod.mk.inj (Prod.mk.inj hr).2).1
       subst hb
-      exact grow_trans (tgt_event_loop1_grow (st := st) hl) (bar _ _ _ _ _ _ _ _ _ hf)
+      have g := grow_trans (tgt_event_loop1_grow (st := st) hl) (bar _ _ _ _ _ _ _ _ _ hf)
+      exact ⟨g.1, g.2⟩
     · ok_inj h
       exact absurd h.1.1 (by simp [certcheck.CC_SYNC, opt_verify.VALID])
   | Branch step cond taken =>
@@ -325,7 +334,10 @@ theorem tgt_event_grow (bar : BarGrows) {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Aren
     rw [ite_eq_iff] at h
     rcases h with ⟨-, h⟩ | ⟨-, h⟩ <;>
       (ok_inj h; obtain ⟨-, rfl, rfl, -⟩ := h; exact ⟨List.prefix_refl _, id⟩)
-  | Gc _ => simp only at h; ok_inj h; obtain ⟨-, rfl, rfl, -⟩ := h; exact ⟨List.prefix_refl _, id⟩
+  | Gc _ =>
+    try simp only at h
+    peel_bind h as l
+    ok_inj h; obtain ⟨-, rfl, rfl, -⟩ := h; exact ⟨List.prefix_refl _, id⟩
   | End _ e => simp only at h; ok_inj h; obtain ⟨-, rfl, rfl, -⟩ := h; exact ⟨List.prefix_refl _, id⟩
   | Bad x => simp only at h; ok_inj h; obtain ⟨-, rfl, rfl, -⟩ := h; exact ⟨List.prefix_refl _, id⟩
 
@@ -351,7 +363,7 @@ theorem walkRun_grow (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) (bar : Bar
     · obtain ⟨rfl, rfl⟩ := iter_nostep hi hs
       exact ⟨List.prefix_refl _, id⟩
     · refine iter_grows_v R s choices stp hi hs
-        ?_ (fun roots kept room arF stF hg => gcG _ _ _ _ roots kept room hg)
+        ?_ (fun roots kept room arF stF hg => gcG.1 _ _ _ _ roots kept room hg)
       intro hf k hk
       rcases hy with hy | hy
       · simp only at hy; rw [hy] at hf; cases hf
