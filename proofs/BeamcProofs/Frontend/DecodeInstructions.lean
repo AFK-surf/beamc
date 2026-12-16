@@ -868,6 +868,14 @@ theorem lower_cons_get_isSome (ctx : Context) (pc : Nat) (ins : BeamInstr) (r d 
   rcases op with op | op <;>
     simp [lowerInstruction, op, args, lowerSingle, Context.src, source, register, hr, hd]
 
+/-- `put_tuple2` (164) into an x register, every element resolving, lowers. -/
+theorem lower_make_tuple_isSome (ctx : Context) (pc : Nat) (ins : BeamInstr) (d : U32)
+    (items : alloc.vec.Vec BeamArg) (op : ins.opcode.val = 164) (args : ins.args.val = [.XReg d, .List items])
+    (hs : (items.val.mapM ctx.src).isSome) (hd : d.val < 1024) :
+    (lowerInstruction ctx pc ins).isSome := by
+  obtain ⟨vs, hvs⟩ := Option.isSome_iff_exists.mp hs
+  simp [lowerInstruction, op, args, lowerSingle, register, hd, hvs]
+
 theorem lower_call_ext_only_isSome (ctx : Context) (pc : Nat) (ins : BeamInstr) (n i : U64)
     (op : ins.opcode.val = 78) (args : ins.args.val = [.Unsigned n, .Unsigned i])
     {modAtom funAtom : Nat} (imported : ctx.import i.val = some (modAtom, funAtom, n.val))

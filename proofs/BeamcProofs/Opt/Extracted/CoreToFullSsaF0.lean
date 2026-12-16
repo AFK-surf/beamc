@@ -41,7 +41,7 @@ def RefInstr (link : Link) (f : ssa.SsaFunction) : ssa.SsaInstr → Prop
   | .ConstSmall dst _ => f.val_types.val[dst.val]? = some .Term
   | .ConstLiteral dst id => f.val_types.val[dst.val]? = some .Term ∧ (link.literal id.val).isSome
   | .ConstAtom _ _ | .ConstNil _ | .Line _ | .RedsCheck _ | .HeapCheck _ => True
-  | .TupleGet _ _ _ | .ConsHead _ _ | .ConsTail _ _ => True
+  | .TupleGet _ _ _ | .ConsHead _ _ | .ConsTail _ _ | .MakeTuple _ _ _ => True
   | .CallFun _ _ _ none | .CallApply _ _ _ _ none => True
   | .MakeFun _ id free => ∃ callee pc fnEntry, link.callee id = some (callee, pc) ∧
       link.funs callee.mod_atom.val id.val = some fnEntry ∧

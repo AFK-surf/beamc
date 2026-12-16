@@ -85,6 +85,12 @@ def tupleGetShape (ins : beam.BeamInstr) : Prop :=
 def consGetShape (ins : beam.BeamInstr) : Prop :=
   ∃ (r d : U32), ins.args.val = [.XReg r, .XReg d]
 
+/-- `put_tuple2 Dst {list,[Elements]}`: into an x register, from F0 sources (x registers, atoms, `[]`,
+small integers). -/
+def tupleMakeShape (ins : beam.BeamInstr) : Prop :=
+  ∃ (d : U32) (items : alloc.vec.Vec beam.BeamArg), ins.args.val = [.XReg d, .List items] ∧
+    ∀ b ∈ items.val, F0Src b
+
 /-! ### The table -/
 
 def specLabel : OpSpec := ⟨1, fun _ => True⟩
@@ -101,11 +107,12 @@ def specTestHeap : OpSpec := ⟨16, fun _ => True⟩
 def specTupleGet : OpSpec := ⟨66, tupleGetShape⟩
 def specGetHd : OpSpec := ⟨162, consGetShape⟩
 def specGetTl : OpSpec := ⟨163, consGetShape⟩
+def specTupleMake : OpSpec := ⟨164, tupleMakeShape⟩
 
 /-- **The admitted opcodes.** Order is irrelevant; opcodes are distinct (`opcodes_nodup`). -/
 def admittedSpecs : List OpSpec :=
   [specLabel, specFuncInfo, specIntCodeEnd, specCall, specCallLast, specCallOnly, specReturn, specMove,
-    specCallExtOnly, specLine, specTestHeap, specTupleGet, specGetHd, specGetTl]
+    specCallExtOnly, specLine, specTestHeap, specTupleGet, specGetHd, specGetTl, specTupleMake]
 
 theorem mem_label : specLabel ∈ admittedSpecs := by simp [admittedSpecs]
 theorem mem_funcInfo : specFuncInfo ∈ admittedSpecs := by simp [admittedSpecs]
@@ -121,6 +128,7 @@ theorem mem_testHeap : specTestHeap ∈ admittedSpecs := by simp [admittedSpecs]
 theorem mem_tupleGet : specTupleGet ∈ admittedSpecs := by simp [admittedSpecs]
 theorem mem_getHd : specGetHd ∈ admittedSpecs := by simp [admittedSpecs]
 theorem mem_getTl : specGetTl ∈ admittedSpecs := by simp [admittedSpecs]
+theorem mem_tupleMake : specTupleMake ∈ admittedSpecs := by simp [admittedSpecs]
 
 /-- **An admitted instruction (replaces `F0Instr`).** -/
 def Admitted (ins : beam.BeamInstr) : Prop :=
@@ -132,20 +140,20 @@ theorem forall_spec {P : OpSpec → Prop} (label : P specLabel) (funcInfo : P sp
     (intCodeEnd : P specIntCodeEnd) (call : P specCall) (callLast : P specCallLast)
     (callOnly : P specCallOnly) (ret : P specReturn) (move : P specMove)
     (callExtOnly : P specCallExtOnly) (line : P specLine) (testHeap : P specTestHeap)
-    (tupleGet : P specTupleGet) (getHd : P specGetHd) (getTl : P specGetTl) :
+    (tupleGet : P specTupleGet) (getHd : P specGetHd) (getTl : P specGetTl) (tupleMake : P specTupleMake) :
     ∀ s ∈ admittedSpecs, P s := by
   intro s mem
   simp only [admittedSpecs, List.mem_cons, List.not_mem_nil, or_false] at mem
-  rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> assumption
+  rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> assumption
 
-theorem opcodes_eq : admittedSpecs.map OpSpec.opcode = [1, 2, 3, 4, 5, 6, 19, 64, 78, 153, 16, 66, 162, 163] := rfl
+theorem opcodes_eq : admittedSpecs.map OpSpec.opcode = [1, 2, 3, 4, 5, 6, 19, 64, 78, 153, 16, 66, 162, 163, 164] := rfl
 
 theorem opcodes_nodup : (admittedSpecs.map OpSpec.opcode).Nodup := by
   rw [opcodes_eq]; decide
 
 theorem opcodes_small : ∀ s ∈ admittedSpecs, s.opcode < 2 ^ 16 :=
   forall_spec (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
-    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
 
 /-- Two entries with one opcode are one entry. -/
 theorem spec_eq {s t : OpSpec} (hs : s ∈ admittedSpecs) (ht : t ∈ admittedSpecs)
@@ -175,11 +183,11 @@ theorem opcode_cases (h : Admitted ins) :
     ins.opcode = 1#u16 ∨ ins.opcode = 2#u16 ∨ ins.opcode = 3#u16 ∨ ins.opcode = 4#u16 ∨
       ins.opcode = 5#u16 ∨ ins.opcode = 6#u16 ∨ ins.opcode = 19#u16 ∨
       ins.opcode = 64#u16 ∨ ins.opcode = 78#u16 ∨ ins.opcode = 153#u16 ∨ ins.opcode = 16#u16 ∨
-      ins.opcode = 66#u16 ∨ ins.opcode = 162#u16 ∨ ins.opcode = 163#u16 := by
+      ins.opcode = 66#u16 ∨ ins.opcode = 162#u16 ∨ ins.opcode = 163#u16 ∨ ins.opcode = 164#u16 := by
   have member := h.opcode_mem
   rw [opcodes_eq] at member
   simp only [List.mem_cons, List.not_mem_nil, or_false] at member
-  rcases member with h | h | h | h | h | h | h | h | h | h | h | h | h | h
+  rcases member with h | h | h | h | h | h | h | h | h | h | h | h | h | h | h
   · exact .inl (UScalar.eq_of_val_eq (by simp [h]))
   · exact .inr (.inl (UScalar.eq_of_val_eq (by simp [h])))
   · exact .inr (.inr (.inl (UScalar.eq_of_val_eq (by simp [h]))))
@@ -193,7 +201,8 @@ theorem opcode_cases (h : Admitted ins) :
   · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl (UScalar.eq_of_val_eq (by simp [h]))))))))))))
   · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl (UScalar.eq_of_val_eq (by simp [h])))))))))))))
   · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl (UScalar.eq_of_val_eq (by simp [h]))))))))))))))
-  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (UScalar.eq_of_val_eq (by simp [h]))))))))))))))
+  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl (UScalar.eq_of_val_eq (by simp [h])))))))))))))))
+  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (UScalar.eq_of_val_eq (by simp [h])))))))))))))))
 
 theorem move (h : Admitted ins) (op : ins.opcode.val = 64) : moveShape ins :=
   h.shape_of mem_move op
@@ -228,6 +237,9 @@ theorem getHd (h : Admitted ins) (op : ins.opcode = 162#u16) : consGetShape ins 
 
 theorem getTl (h : Admitted ins) (op : ins.opcode = 163#u16) : consGetShape ins :=
   h.shape_of mem_getTl (by simp [op, specGetTl])
+
+theorem tupleMake (h : Admitted ins) (op : ins.opcode = 164#u16) : tupleMakeShape ins :=
+  h.shape_of mem_tupleMake (by simp [op, specTupleMake])
 
 end Admitted
 

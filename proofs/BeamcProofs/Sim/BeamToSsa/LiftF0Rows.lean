@@ -495,8 +495,8 @@ theorem lift_function_f0_terms {prog : beam.BeamProgram} {ctx : ssa.program.Prog
   fun blk member => (lift_function_f0 shape (fun _ _ _ _ _ _ => callsDirect_true _) lifted blk member).2
 
 /-- (a) Every row of the lift of an F0 function is an F0 row, a non-tail direct call with no
-exception edge (`call`, 4), a module literal's constant (`move {literal, i}`), or a tuple / list read
-(`get_tuple_element`, `get_hd`, `get_tl`). -/
+exception edge (`call`, 4), a module literal's constant (`move {literal, i}`), a tuple / list read
+(`get_tuple_element`, `get_hd`, `get_tl`), or a tuple build (`put_tuple2`). -/
 theorem lift_function_f0_rows {prog : beam.BeamProgram} {ctx : ssa.program.ProgCtx}
     {lits : Slice ssa.LitNode} {fid : ssa.FuncId} {f : ssa.SsaFunction} {lits' : alloc.vec.Vec ssa.LitNode}
     (shape : ∀ info m, ctx.funcs.val[fid.val]? = some info → prog.modules.val[info.module.val]? = some m →
@@ -505,7 +505,7 @@ theorem lift_function_f0_rows {prog : beam.BeamProgram} {ctx : ssa.program.ProgC
     ∀ blk ∈ f.blocks.val, ∀ ins ∈ blk.instrs.val,
       BeamcProofs.SsaSym.F0Row ins ∨ (∃ dsts c args, ins = .CallDirect dsts c args none) ∨
         (∃ d id, ins = .ConstLiteral d id) ∨ (∃ d v i, ins = .TupleGet d v i) ∨
-        (∃ d v, ins = .ConsHead d v) ∨ ∃ d v, ins = .ConsTail d v := by
+        (∃ d v, ins = .ConsHead d v) ∨ (∃ d v, ins = .ConsTail d v) ∨ ∃ d vs e, ins = .MakeTuple d vs e := by
   intro blk member ins inside
   have row := (lift_function_f0 (direct := fun _ _ => True) shape
     (fun _ _ _ _ _ _ => callsDirect_true _) lifted blk member).1 ins inside
@@ -519,7 +519,8 @@ theorem lift_function_f0_rows {prog : beam.BeamProgram} {ctx : ssa.program.ProgC
     | exact .inr (.inr (.inl ⟨_, _, rfl⟩))
     | exact .inr (.inr (.inr (.inl ⟨_, _, _, rfl⟩)))
     | exact .inr (.inr (.inr (.inr (.inl ⟨_, _, rfl⟩))))
-    | exact .inr (.inr (.inr (.inr (.inr ⟨_, _, rfl⟩))))
+    | exact .inr (.inr (.inr (.inr (.inr (.inl ⟨_, _, rfl⟩)))))
+    | exact .inr (.inr (.inr (.inr (.inr (.inr ⟨_, _, _, rfl⟩)))))
     | (rename_i dsts c args exc
        cases exc
        · exact .inr (.inl ⟨dsts, c, args, rfl⟩)

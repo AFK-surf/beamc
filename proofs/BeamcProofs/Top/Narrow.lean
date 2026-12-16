@@ -25,7 +25,7 @@ open BeamcProofs.Opt.Escape (loop_success)
 open BeamcProofs.Sim.BeamToSsa.LiftF0Rows (F0Src F0Atom F0Arg)
 open BeamcProofs.Sim.BeamToSsa.LiftAdmit (Admitted admittedSpecs OpSpec opcodes_eq mem_label mem_funcInfo
   mem_intCodeEnd mem_call mem_callLast mem_callOnly mem_return mem_move mem_callExtOnly mem_line mem_testHeap
-  mem_tupleGet mem_getHd mem_getTl tupleGetShape consGetShape)
+  mem_tupleGet mem_getHd mem_getTl mem_tupleMake tupleGetShape consGetShape tupleMakeShape)
 
 
 private theorem vec_index {α} {v : alloc.vec.Vec α} {i : Usize} {x : α}
@@ -103,7 +103,7 @@ theorem opcode_allowed_true {op : U16} (h : ssa.program.opcode_allowed op = ok t
             subst this
             exact List.mem_of_getElem? hy
         simp [ssa.program.CERTIFIED_OPCODES, Array.make] at mem
-        rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+        rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
           simp [opcodes_eq]
       · simp only [same, ↓reduceIte] at hf
         cases Result.ok_injective hf
@@ -129,9 +129,87 @@ theorem opcode_allowed_true {op : U16} (h : ssa.program.opcode_allowed op = ok t
 theorem narrow_src_true {a : beam.BeamArg} (h : ssa.program.narrow_src a = ok true) : F0Src a := by
   cases a <;> simp_all [ssa.program.narrow_src, F0Src]
 
+theorem narrow_atom_true {a : beam.BeamArg} (h : ssa.program.narrow_atom a = ok true) :
+    F0Atom a := by
+  cases a <;> simp_all [ssa.program.narrow_atom, F0Atom]
+
+private theorem atom_of_src {a : beam.BeamArg} (h : F0Src a) : F0Atom a := by
+  cases a <;> simp_all [F0Src, F0Atom]
+
+theorem narrow_list_true {args : Slice beam.BeamArg} (h : ssa.program.narrow_list args = ok true) :
+    ∀ a ∈ args.val, F0Src a := by
+  unfold ssa.program.narrow_list ssa.program.narrow_list_loop at h
+  have q := loop_success _
+    (fun s : Bool × Usize => (fun all k => all = true → ∀ j (hj : j < args.val.length), j < UScalar.val k →
+      F0Src args.val[j]) s.1 s.2)
+    (fun r : Bool => r = true → ∀ j (hj : j < args.val.length),
+      F0Src args.val[j]) ?_ ?_ (true, 0#usize) _
+    (by (try dsimp only); exact fun _ j _ h2 => by simp at h2) h rfl
+  · intro a mem
+    obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem mem
+    exact q j hj
+  · rintro ⟨all, k⟩ ⟨all', k'⟩ inv step
+    try simp only at inv ⊢
+    try dsimp only at step
+    unfold ssa.program.narrow_list_loop.body at step
+    by_cases lt : k < Slice.len args
+    · simp only [lt, ↓reduceIte] at step
+      have lt' := slt.mp lt
+      rw [sidx_eq lt', bind_ok] at step
+      obtain ⟨b, hb, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨all1, hall1, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨k1, hk1, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      have e := ControlFlow.cont.inj (Result.ok_injective step)
+      simp only [Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl⟩ := e
+      have kv := succ_val hk1
+      intro t j hj h2
+      cases b
+      · simp only [Bool.false_eq_true, ↓reduceIte] at hall1
+        cases Result.ok_injective hall1; cases t
+      · simp only [↓reduceIte] at hall1
+        cases Result.ok_injective hall1
+        rcases Nat.lt_or_ge j k.val with lt2 | ge
+        · exact inv t j hj lt2
+        · have : j = k.val := by omega
+          subst this
+          exact narrow_src_true hb
+    · simp only [lt, ↓reduceIte] at step
+      exact absurd step done_cont
+  · rintro ⟨all, k⟩ y inv step
+    try simp only at inv
+    try dsimp only at step
+    unfold ssa.program.narrow_list_loop.body at step
+    by_cases lt : k < Slice.len args
+    · simp only [lt, ↓reduceIte] at step
+      rw [sidx_eq (slt.mp lt), bind_ok] at step
+      obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      exact absurd step cont_done
+    · simp only [lt, ↓reduceIte] at step
+      have ge : args.val.length ≤ k.val := by have := slt.not.mp lt; omega
+      have e := ControlFlow.done.inj (Result.ok_injective step)
+      subst e
+      intro t j hj
+      exact inv t j hj (by omega)
+
 theorem narrow_arg_true {a : beam.BeamArg} (h : ssa.program.narrow_arg a = ok true) :
     F0Arg a := by
-  cases a <;> simp_all [ssa.program.narrow_arg, F0Arg, F0Atom]
+  cases a
+  case List l =>
+    simp only [ssa.program.narrow_arg] at h
+    intro b mem
+    exact atom_of_src (narrow_list_true h b (by simpa [BeamcProofs.Ssa.deref_val] using mem))
+  all_goals (simp only [ssa.program.narrow_arg] at h; exact narrow_atom_true h)
+
+/-- `listed_sources` answering `true`: an operand list of F0 sources. -/
+theorem listed_sources_true {a : beam.BeamArg} (h : ssa.program.listed_sources a = ok true) :
+    ∃ items, a = .List items ∧ ∀ b ∈ items.val, F0Src b := by
+  cases a <;> simp only [ssa.program.listed_sources] at h
+  all_goals first | (simp at h) | skip
+  rename_i items
+  exact ⟨items, rfl, fun b mem => narrow_list_true h b (by simpa [BeamcProofs.Ssa.deref_val] using mem)⟩
 
 theorem narrow_args_true {args : Slice beam.BeamArg} (h : ssa.program.narrow_args args = ok true) :
     ∀ a ∈ args.val, F0Arg a := by
@@ -203,16 +281,17 @@ private def NarrowConj (ins : beam.BeamInstr) : Prop :=
       ∃ (a : U64) (l : U32), ins.args.val = [.Unsigned a, .Label l, .Unsigned 0#u64] ∧ a.val ≤ 255) ∧
     (ins.opcode = 4#u16 → ∃ (a : U64) (l : U32), ins.args.val = [.Unsigned a, .Label l] ∧ a.val ≤ 255) ∧
     (ins.opcode = 66#u16 → tupleGetShape ins) ∧ (ins.opcode = 162#u16 → consGetShape ins) ∧
-    (ins.opcode = 163#u16 → consGetShape ins)
+    (ins.opcode = 163#u16 → consGetShape ins) ∧
+    (ins.opcode = 164#u16 → tupleMakeShape ins)
 
 /-- **The narrow check's conjuncts give each admitted opcode's shape** (the one case split over the
 table outside its field theorems). -/
 private theorem admitted_of_conj {ins : beam.BeamInstr} (h : NarrowConj ins) : Admitted ins := by
-  obtain ⟨member, src, dst, args, ext, callOnly, last, call, tget, hd, tl⟩ := h
+  obtain ⟨member, src, dst, args, ext, callOnly, last, call, tget, hd, tl, tmake⟩ := h
   have mem := member
   rw [opcodes_eq] at mem
   simp only [List.mem_cons, List.not_mem_nil, or_false] at mem
-  rcases mem with e | e | e | e | e | e | e | e | e | e | e | e | e | e
+  rcases mem with e | e | e | e | e | e | e | e | e | e | e | e | e | e | e
   · exact ⟨_, mem_label, e, trivial, args⟩
   · exact ⟨_, mem_funcInfo, e, trivial, args⟩
   · exact ⟨_, mem_intCodeEnd, e, trivial, args⟩
@@ -228,6 +307,7 @@ private theorem admitted_of_conj {ins : beam.BeamInstr} (h : NarrowConj ins) : A
   · exact ⟨_, mem_tupleGet, e, tget (UScalar.eq_of_val_eq (by simp [e])), args⟩
   · exact ⟨_, mem_getHd, e, hd (UScalar.eq_of_val_eq (by simp [e])), args⟩
   · exact ⟨_, mem_getTl, e, tl (UScalar.eq_of_val_eq (by simp [e])), args⟩
+  · exact ⟨_, mem_tupleMake, e, tmake (UScalar.eq_of_val_eq (by simp [e])), args⟩
 
 private theorem arity_below_true {a : beam.BeamArg} (h : ssa.program.arity_below a = ok true) :
     ∃ n : U64, a = .Unsigned n ∧ n.val ≤ 255 := by
@@ -287,9 +367,9 @@ private theorem narrow_instr_conj {ins : beam.BeamInstr} (h : ssa.program.narrow
         (ins.opcode = 5#u16 → ∃ a l, ins.args.val = [.Unsigned a, .Label l, .Unsigned 0#u64] ∧ a.val ≤ 255) ∧
         (ins.opcode = 4#u16 → ∃ a l, ins.args.val = [.Unsigned a, .Label l] ∧ a.val ≤ 255) ∧
         (ins.opcode = 66#u16 → tupleGetShape ins) ∧ (ins.opcode = 162#u16 → consGetShape ins) ∧
-        (ins.opcode = 163#u16 → consGetShape ins) :=
+        (ins.opcode = 163#u16 → consGetShape ins) ∧ (ins.opcode = 164#u16 → tupleMakeShape ins) :=
       ⟨fun e => absurd (o78.symm.trans e) (by decide), fun e => absurd (o78.symm.trans e) (by decide),
-        fun e => absurd (o78.symm.trans e) (by decide), fun e => absurd (o78.symm.trans e) (by decide), fun e => absurd (o78.symm.trans e) (by decide), fun e => absurd (o78.symm.trans e) (by decide)⟩
+        fun e => absurd (o78.symm.trans e) (by decide), fun e => absurd (o78.symm.trans e) (by decide), fun e => absurd (o78.symm.trans e) (by decide), fun e => absurd (o78.symm.trans e) (by decide), fun e => absurd (o78.symm.trans e) (by decide)⟩
     simp only [o78, ↓reduceIte] at h
     by_cases two78 : alloc.vec.Vec.len ins.args = 2#usize
     · simp only [two78, ↓reduceIte] at h
@@ -312,9 +392,9 @@ private theorem narrow_instr_conj {ins : beam.BeamInstr} (h : ssa.program.narrow
           (ins.opcode = 5#u16 → ∃ a l, ins.args.val = [.Unsigned a, .Label l, .Unsigned 0#u64] ∧ a.val ≤ 255) ∧
           (ins.opcode = 4#u16 → ∃ a l, ins.args.val = [.Unsigned a, .Label l] ∧ a.val ≤ 255) ∧
           (ins.opcode = 66#u16 → tupleGetShape ins) ∧ (ins.opcode = 162#u16 → consGetShape ins) ∧
-          (ins.opcode = 163#u16 → consGetShape ins) :=
+          (ins.opcode = 163#u16 → consGetShape ins) ∧ (ins.opcode = 164#u16 → tupleMakeShape ins) :=
         ⟨fun e => absurd (o64.symm.trans e) (by decide), fun e => absurd (o64.symm.trans e) (by decide),
-          fun e => absurd (o64.symm.trans e) (by decide), fun e => absurd (o64.symm.trans e) (by decide), fun e => absurd (o64.symm.trans e) (by decide), fun e => absurd (o64.symm.trans e) (by decide)⟩
+          fun e => absurd (o64.symm.trans e) (by decide), fun e => absurd (o64.symm.trans e) (by decide), fun e => absurd (o64.symm.trans e) (by decide), fun e => absurd (o64.symm.trans e) (by decide), fun e => absurd (o64.symm.trans e) (by decide)⟩
       simp only [o64, ↓reduceIte] at h
       by_cases two : alloc.vec.Vec.len ins.args = 2#usize
       · simp only [two, ↓reduceIte] at h
@@ -346,7 +426,7 @@ private theorem narrow_instr_conj {ins : beam.BeamInstr} (h : ssa.program.narrow
             ins.args.val = [.Unsigned a, .Label l, .Unsigned 0#u64] ∧ a.val ≤ 255) ∧
           (ins.opcode = 4#u16 → ∃ (a : U64) (l : U32), ins.args.val = [.Unsigned a, .Label l] ∧ a.val ≤ 255) ∧
           (ins.opcode = 66#u16 → tupleGetShape ins) ∧ (ins.opcode = 162#u16 → consGetShape ins) ∧
-          (ins.opcode = 163#u16 → consGetShape ins)) =>
+          (ins.opcode = 163#u16 → consGetShape ins) ∧ (ins.opcode = 164#u16 → tupleMakeShape ins)) =>
         (⟨member, fun e => absurd e o64, fun e => absurd e o64, args, no78, rest⟩ : NarrowConj ins)
       by_cases o4 : ins.opcode = 4#u16
       · simp only [o4, ↓reduceIte] at h
@@ -366,7 +446,7 @@ private theorem narrow_instr_conj {ins : beam.BeamInstr} (h : ssa.program.narrow
           · simp only [two, ↓reduceIte] at h
             simp at h
         exact base ⟨fun e => absurd (o4.symm.trans e) (by decide),
-          fun e => absurd (o4.symm.trans e) (by decide), fun _ => shape, fun e => absurd (o4.symm.trans e) (by decide), fun e => absurd (o4.symm.trans e) (by decide), fun e => absurd (o4.symm.trans e) (by decide)⟩
+          fun e => absurd (o4.symm.trans e) (by decide), fun _ => shape, fun e => absurd (o4.symm.trans e) (by decide), fun e => absurd (o4.symm.trans e) (by decide), fun e => absurd (o4.symm.trans e) (by decide), fun e => absurd (o4.symm.trans e) (by decide)⟩
       · simp only [o4, ↓reduceIte] at h
         by_cases o6 : ins.opcode = 6#u16
         · simp only [o6, ↓reduceIte] at h
@@ -386,7 +466,7 @@ private theorem narrow_instr_conj {ins : beam.BeamInstr} (h : ssa.program.narrow
             · simp only [two, ↓reduceIte] at h
               simp at h
           exact base ⟨fun _ => shape, fun e => absurd (o6.symm.trans e) (by decide),
-            fun e => absurd e o4, fun e => absurd (o6.symm.trans e) (by decide), fun e => absurd (o6.symm.trans e) (by decide), fun e => absurd (o6.symm.trans e) (by decide)⟩
+            fun e => absurd e o4, fun e => absurd (o6.symm.trans e) (by decide), fun e => absurd (o6.symm.trans e) (by decide), fun e => absurd (o6.symm.trans e) (by decide), fun e => absurd (o6.symm.trans e) (by decide)⟩
         · simp only [o6, ↓reduceIte] at h
           by_cases o5 : ins.opcode = 5#u16
           · simp only [o5, ↓reduceIte] at h
@@ -415,12 +495,12 @@ private theorem narrow_instr_conj {ins : beam.BeamInstr} (h : ssa.program.narrow
               subst zero
               exact base ⟨fun e => absurd e o6, fun _ =>
                 ⟨n, l, list_three (vec_len_eq three) (vec_get h0) (vec_get h1) (vec_get h2), le⟩,
-                fun e => absurd e o4, fun e => absurd (o5.symm.trans e) (by decide), fun e => absurd (o5.symm.trans e) (by decide), fun e => absurd (o5.symm.trans e) (by decide)⟩
+                fun e => absurd e o4, fun e => absurd (o5.symm.trans e) (by decide), fun e => absurd (o5.symm.trans e) (by decide), fun e => absurd (o5.symm.trans e) (by decide), fun e => absurd (o5.symm.trans e) (by decide)⟩
             · simp only [three, ↓reduceIte] at h
               simp at h
           · simp only [o5, ↓reduceIte] at h
             have rest := fun (r : (ins.opcode = 66#u16 → tupleGetShape ins) ∧
-                (ins.opcode = 162#u16 → consGetShape ins) ∧ (ins.opcode = 163#u16 → consGetShape ins)) =>
+                (ins.opcode = 162#u16 → consGetShape ins) ∧ (ins.opcode = 163#u16 → consGetShape ins) ∧ (ins.opcode = 164#u16 → tupleMakeShape ins)) =>
               base ⟨fun e => absurd e o6, fun e => absurd e o5, fun e => absurd e o4, r⟩
             by_cases o66 : ins.opcode = 66#u16
             · simp only [o66, ↓reduceIte] at h
@@ -446,7 +526,8 @@ private theorem narrow_instr_conj {ins : beam.BeamInstr} (h : ssa.program.narrow
                   exact ⟨r, o, d, list_three (vec_len_eq three) (vec_get h0) (vec_get h1) (vec_get h2), lt⟩
                 · simp only [three, ↓reduceIte] at h
                   simp at h
-              exact rest ⟨fun _ => shape, fun e => absurd (o66.symm.trans e) (by decide), fun e => absurd (o66.symm.trans e) (by decide)⟩
+              exact rest ⟨fun _ => shape, fun e => absurd (o66.symm.trans e) (by decide), fun e => absurd (o66.symm.trans e) (by decide),
+                fun e => absurd (o66.symm.trans e) (by decide)⟩
             · simp only [o66, ↓reduceIte] at h
               by_cases o162 : ins.opcode = 162#u16
               · simp only [o162, ↓reduceIte] at h
@@ -466,7 +547,8 @@ private theorem narrow_instr_conj {ins : beam.BeamInstr} (h : ssa.program.narrow
                     exact ⟨r, d, list_two (vec_len_eq two) (vec_get h0) (vec_get h1)⟩
                   · simp only [two, ↓reduceIte] at h
                     simp at h
-                exact rest ⟨fun e => absurd e o66, fun _ => shape, fun e => absurd (o162.symm.trans e) (by decide)⟩
+                exact rest ⟨fun e => absurd e o66, fun _ => shape, fun e => absurd (o162.symm.trans e) (by decide),
+                  fun e => absurd (o162.symm.trans e) (by decide)⟩
               · simp only [o162, ↓reduceIte] at h
                 by_cases o163 : ins.opcode = 163#u16
                 · simp only [o163, ↓reduceIte] at h
@@ -486,8 +568,32 @@ private theorem narrow_instr_conj {ins : beam.BeamInstr} (h : ssa.program.narrow
                       exact ⟨r, d, list_two (vec_len_eq two) (vec_get h0) (vec_get h1)⟩
                     · simp only [two, ↓reduceIte] at h
                       simp at h
-                  exact rest ⟨fun e => absurd e o66, fun e => absurd e o162, fun _ => shape⟩
-                · exact rest ⟨fun e => absurd e o66, fun e => absurd e o162, fun e => absurd e o163⟩
+                  exact rest ⟨fun e => absurd e o66, fun e => absurd e o162, fun _ => shape,
+                    fun e => absurd (o163.symm.trans e) (by decide)⟩
+                · simp only [o163, ↓reduceIte] at h
+                  by_cases o164 : ins.opcode = 164#u16
+                  · simp only [o164, ↓reduceIte] at h
+                    have shape : tupleMakeShape ins := by
+                      by_cases two : alloc.vec.Vec.len ins.args = 2#usize
+                      · simp only [two, ↓reduceIte] at h
+                        obtain ⟨a0, h0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+                        obtain ⟨b2, hb2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+                        cases b2
+                        · simp at h
+                        simp only [↓reduceIte] at h
+                        obtain ⟨a1, h1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+                        have x0 : ∃ r, a0 = .XReg r := by cases a0 <;> first | exact ⟨_, rfl⟩ | simp at hb2
+                        have l1 : ∃ items, a1 = .List items ∧ ∀ b ∈ items.val, F0Src b :=
+                          listed_sources_true h
+                        obtain ⟨r, rfl⟩ := x0
+                        obtain ⟨items, rfl, elems⟩ := l1
+                        exact ⟨r, items, list_two (vec_len_eq two) (vec_get h0) (vec_get h1), elems⟩
+                      · simp only [two, ↓reduceIte] at h
+                        simp at h
+                    exact rest ⟨fun e => absurd e o66, fun e => absurd e o162, fun e => absurd e o163,
+                      fun _ => shape⟩
+                  · exact rest ⟨fun e => absurd e o66, fun e => absurd e o162, fun e => absurd e o163,
+                      fun e => absurd e o164⟩
 
 /-- **One accepted instruction is admitted.** -/
 theorem narrow_instr_true {ins : beam.BeamInstr} (h : ssa.program.narrow_instr ins = ok true) :

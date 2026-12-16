@@ -23,7 +23,7 @@ theorem f0_extended_none {ctx : Frontend.Context} {ins : beamc_core.beam.BeamIns
       LiftGuard.decodeSelect ctx ins = none ∧ LiftGuard.decodeRaise ctx ins = none ∧
       LiftGuard.decodeTrim ins = none := by
   simp only [LiftAdmit.opcodes_eq, List.mem_cons, List.not_mem_nil, or_false] at member
-  rcases member with h | h | h | h | h | h | h | h | h | h | h | h | h | h <;>
+  rcases member with h | h | h | h | h | h | h | h | h | h | h | h | h | h | h <;>
     refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;>
     simp [LiftGuard.decodeTypeGuard, decodeTypeGuardKind, LiftGuard.decodeData, LiftGuard.decodeSelect,
       LiftGuard.decodeRaise, LiftGuard.decodeTrim, h]
@@ -113,6 +113,19 @@ theorem lowered_cons_get {ctx : Frontend.Context} {pc : Nat} {ins : beamc_core.b
     · rename_i a b
       cases hs : ctx.src a <;> cases hr : Frontend.register b <;> simp_all
     · simp at ref
+
+theorem lowered_make_tuple {ctx : Frontend.Context} {pc : Nat} {ins : beamc_core.beam.BeamInstr}
+    {is : List FullBeam.Instr} (op : ins.opcode.val = 164)
+    (ref : Frontend.lowerInstruction ctx pc ins = some is) :
+    ∃ b items srcs dst, ins.args.val = [b, .List items] ∧ items.val.mapM ctx.src = some srcs ∧
+      Frontend.register b = some dst ∧ is = [.exec .makeTuple srcs [dst]] := by
+  simp only [Frontend.lowerInstruction, op] at ref
+  generalize ins.args.val = args at ref ⊢
+  simp only [lowerSingle] at ref
+  split at ref
+  · rename_i b items
+    cases hs : items.val.mapM ctx.src <;> cases hr : Frontend.register b <;> simp_all
+  · simp at ref
 
 theorem lowered_call_ext_only {ctx : Frontend.Context} {pc : Nat} {ins : beamc_core.beam.BeamInstr}
     {is : List FullBeam.Instr} (op : ins.opcode.val = 78)
@@ -258,7 +271,7 @@ local macro "lowers_start " mem:term : tactic => `(tactic| (
   simp only [LiftAdmit.specLabel, LiftAdmit.specFuncInfo, LiftAdmit.specIntCodeEnd, LiftAdmit.specCall,
     LiftAdmit.specCallLast, LiftAdmit.specCallOnly, LiftAdmit.specReturn, LiftAdmit.specMove,
     LiftAdmit.specCallExtOnly, LiftAdmit.specLine, LiftAdmit.specTestHeap, LiftAdmit.specTupleGet,
-    LiftAdmit.specGetHd, LiftAdmit.specGetTl] at op
+    LiftAdmit.specGetHd, LiftAdmit.specGetTl, LiftAdmit.specTupleMake] at op
   obtain ⟨is, ref, rfl⟩ := f0_lowered_reference
     (List.mem_map.mpr ⟨_, $mem, op.symm⟩) lowered))
 
@@ -328,11 +341,16 @@ theorem lowers_getTl : LowersOk LiftAdmit.specGetTl := by
   obtain ⟨_, _, _, _, _, _, _, rfl⟩ := lowered_cons_get false op ref
   exact ⟨_, rfl, .exec _ _ _ _ .consTail .noFail⟩
 
+theorem lowers_tupleMake : LowersOk LiftAdmit.specTupleMake := by
+  lowers_start LiftAdmit.mem_tupleMake
+  obtain ⟨_, _, _, _, _, _, _, rfl⟩ := lowered_make_tuple op ref
+  exact ⟨_, rfl, .exec _ _ _ _ .makeTuple .noFail⟩
+
 /-- **The `lowers` field of every entry.** -/
 theorem lowers_all : ∀ spec ∈ LiftAdmit.admittedSpecs, LowersOk spec :=
   LiftAdmit.forall_spec lowers_label lowers_funcInfo lowers_intCodeEnd lowers_call lowers_callLast
     lowers_callOnly lowers_return lowers_move lowers_callExtOnly lowers_line lowers_testHeap
-    lowers_tupleGet lowers_getHd lowers_getTl
+    lowers_tupleGet lowers_getHd lowers_getTl lowers_tupleMake
 
 /-- An admitted instruction lowers to exactly one admitted source instruction. -/
 theorem _root_.BeamcProofs.Sim.BeamToSsa.LiftAdmit.Admitted.lowers {ins : beamc_core.beam.BeamInstr} (h : LiftAdmit.Admitted ins)

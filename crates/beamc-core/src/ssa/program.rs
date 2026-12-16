@@ -1111,9 +1111,9 @@ fn assemble_program(
 /// The BEAM opcodes the certified build accepts: the narrow first closure, `label` 1,
 /// `func_info` 2, `int_code_end` 3, the local calls `call` 4, `call_last` 5 and `call_only` 6,
 /// `test_heap` 16, `return` 19, `move` 64, `get_tuple_element` 66, `call_ext_only` 78, `line` 153,
-/// `get_hd` 162 and `get_tl` 163 (`LiftAdmit.admittedSpecs`).
+/// `get_hd` 162, `get_tl` 163 and `put_tuple2` 164 (`LiftAdmit.admittedSpecs`).
 /// Widening it means adding an opcode here only after its entry of the admission table is proved.
-pub const CERTIFIED_OPCODES: [u16; 14] = [1, 2, 3, 4, 5, 6, 16, 19, 64, 66, 78, 153, 162, 163];
+pub const CERTIFIED_OPCODES: [u16; 15] = [1, 2, 3, 4, 5, 6, 16, 19, 64, 66, 78, 153, 162, 163, 164];
 
 fn opcode_allowed(op: u16) -> bool {
     let mut found = false;
@@ -1137,13 +1137,34 @@ fn narrow_src(a: &BeamArg) -> bool {
     }
 }
 
+/// Every item of an operand list is a narrow source (`narrow_src`): `put_tuple2`'s elements.
+fn narrow_list(l: &[BeamArg]) -> bool {
+    let mut all = true;
+    let mut k = 0;
+    while k < l.len() {
+        if !narrow_src(&l[k]) {
+            all = false;
+        }
+        k += 1;
+    }
+    all
+}
+
 /// An operand of a narrow instruction (`LiftF0Rows.F0Arg`): `u`, an atom, `[]`, an integer, an
-/// x register, a label or a module literal. No y or float register and no list, so
-/// `compute_layout` counts only x registers. A label or a literal stands only where the opcode's
-/// operand kind spec has one: `validate_module` checks every operand against `OpInfo::spec`
-/// (`check_spec`); among the narrow opcodes only `label` and the call target of `call` /
-/// `call_last` / `call_only` take a label, and only the source of `move` a literal.
+/// x register, a label or a module literal, or a list of narrow sources (`narrow_list`). No y or
+/// float register, so `compute_layout` counts only x registers. A label or a literal stands only
+/// where the opcode's operand kind spec has one: `validate_module` checks every operand against
+/// `OpInfo::spec` (`check_spec`); among the narrow opcodes only `label` and the call target of
+/// `call` / `call_last` / `call_only` take a label, and only the source of `move` a literal.
 fn narrow_arg(a: &BeamArg) -> bool {
+    match a {
+        BeamArg::List(l) => narrow_list(l),
+        _ => narrow_atom(a),
+    }
+}
+
+/// A non-list operand of a narrow instruction (`LiftF0Rows.F0Atom`).
+fn narrow_atom(a: &BeamArg) -> bool {
     matches!(
         a,
         BeamArg::Unsigned(_)
@@ -1208,8 +1229,20 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
         ins.args.len() == 2
             && matches!(ins.args[0], BeamArg::XReg(_))
             && matches!(ins.args[1], BeamArg::XReg(_))
+    } else if ins.opcode == 164 {
+        // `put_tuple2 Dst {list,Elements}` (`LiftAdmit.tupleMakeShape`): into an x register, every
+        // element a narrow source.
+        ins.args.len() == 2 && matches!(ins.args[0], BeamArg::XReg(_)) && listed_sources(&ins.args[1])
     } else {
         true
+    }
+}
+
+/// An operand list of narrow sources (`put_tuple2`'s elements).
+fn listed_sources(a: &BeamArg) -> bool {
+    match a {
+        BeamArg::List(l) => narrow_list(l),
+        _ => false,
     }
 }
 
@@ -2718,9 +2751,23 @@ mod local_call_tests {
             assert!(!narrow_instr(&ins(op, alloc::vec![XReg(0), YReg(1)])));
             assert!(!narrow_instr(&ins(op, alloc::vec![XReg(0), XReg(1), XReg(2)])));
         }
-        // get_list / put_list / put_tuple2 stay outside (4b).
+        // get_list / put_list stay outside (4b-2).
         assert!(!narrow_instr(&ins(65, alloc::vec![XReg(0), XReg(1), XReg(2)])));
         assert!(!narrow_instr(&ins(69, alloc::vec![XReg(0), XReg(1), XReg(2)])));
+    }
+
+    #[test]
+    fn put_tuple2_in_the_narrow_fragment() {
+        use BeamArg::{Atom, List, LiteralInt, Nil, XReg, YReg};
+        let ins = |op: u16, args: Vec<BeamArg>| BeamInstr { opcode: op, args };
+        let list = |items: Vec<BeamArg>| List(items);
+        assert!(narrow_instr(&ins(164, alloc::vec![XReg(0), list(alloc::vec![XReg(1), Atom(0), Nil, LiteralInt(7)])])));
+        assert!(narrow_instr(&ins(164, alloc::vec![XReg(0), list(alloc::vec![])])));
+        assert!(!narrow_instr(&ins(164, alloc::vec![YReg(0), list(alloc::vec![XReg(1)])])));
+        assert!(!narrow_instr(&ins(164, alloc::vec![XReg(0), list(alloc::vec![YReg(1)])])));
+        assert!(!narrow_instr(&ins(164, alloc::vec![XReg(0), list(alloc::vec![BeamArg::Unsigned(1)])])));
+        assert!(!narrow_instr(&ins(164, alloc::vec![XReg(0), XReg(1)])));
+        assert!(!narrow_instr(&ins(164, alloc::vec![XReg(0)])));
     }
 }
 

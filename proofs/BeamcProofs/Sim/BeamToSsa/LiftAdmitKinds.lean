@@ -20,6 +20,7 @@ inductive AdmittedPrim : Prim → Prop
   | tupleGet (index : Nat) : AdmittedPrim (.tupleGet index)
   | consHead : AdmittedPrim .consHead
   | consTail : AdmittedPrim .consTail
+  | makeTuple : AdmittedPrim .makeTuple
 
 /-- Failure targets admitted in `exec`: today none. `putMap` / records / BIF-with-fail add
 `some pc` here without changing `AdmittedSource.exec`. -/
