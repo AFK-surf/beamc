@@ -91,8 +91,8 @@ theorem valid_ne_rank : opt_verify.VALID ≠ certcheck.CC_RANK := by
   unfold opt_verify.VALID certcheck.CC_RANK; decide
 
 /-- The start-contract loop returns the contract's own fields. -/
-theorem path_loop0_k {f : BeamcCore.Opt.ssa.SsaFunction} {k : certfmt.ContractExt} {ar work st code i r}
-    (h : certcheck_mach.path_check.path_loop0 ar f work k st code i = ok r) :
+theorem path_loop0_k {f : BeamcCore.Opt.ssa.SsaFunction} {k : certfmt.ContractExt} {ar work st alive0 code i r}
+    (h : certcheck_mach.path_check.path_loop0 ar f work k st alive0 code i = ok r) :
     ∃ ar' w' st' c', r = (ar', w', k.copies, k.claims, k.pending, k.avail, k.live, k.mach,
       k.mach_locs, st', c') := by
   unfold certcheck_mach.path_check.path_loop0 at h
@@ -133,6 +133,7 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
       ∃ (ar4 : BeamcCore.Opt.ssa_sym.sym.Arena) (w1 : Std.U64) (st : certcheck_mach.MState)
         (env : alloc.vec.Vec Std.U32) (rd : alloc.vec.Vec Bool) (lits : certcheck_word.Lits)
         (bf : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize))
+        (va : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32))
         (ar3 : BeamcCore.Opt.ssa_sym.sym.Arena)
         (br : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32))
         (ar5 : BeamcCore.Opt.ssa_sym.sym.Arena) (w2 : Std.U64) (st3 : certcheck_mach.MState)
@@ -149,7 +150,7 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
             next_bar := 0#usize, next_pair := 0#usize, next_dec := 0#usize, step := 0#u32,
             epoch := 0#u32, bifs := bf, mem := alloc.vec.Vec.new (Std.U32 × Std.U8 × Std.U32),
             heap := ssa_sym.sym.NONE, heap0 := ssa_sym.sym.NONE, bar_res := br,
-            decided := alloc.vec.Vec.new (Std.U32 × Bool) }
+            decided := alloc.vec.Vec.new (Std.U32 × Bool), alive := va }
           { step := 0#u32, choice := 0#u32 } none true =
         ok (ar5, w2, cert.cut.paths.val[pi.val], st3, opt_verify.VALID, ps, cur, tend) ∧
       UScalar.cast .Usize cur.choice = alloc.vec.Vec.len cert.cut.paths.val[pi.val].g_arms ∧
@@ -184,6 +185,7 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
   refine ⟨hpcl, hpxl, hsegl, hkl, ?_⟩
   pb h
   pb h as vub
+  pb h as ⟨alive0, ar1a⟩
   pb h as ⟨ar1, work1, v5, v6, v7, v8, v9, mc, v10, st1, code⟩ with h1
   obtain ⟨_, _, _, _, e1⟩ := path_loop0_k h1
   simp only [Prod.mk.injEq] at e1
@@ -197,6 +199,7 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
   pb h as v11
   pb h as l
   pb h as v12 with hv12
+  pb h as va
   pb h as v13 with hv13
   pb h as v14 with hv14
   pb h as v15 with hv15
@@ -225,7 +228,7 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
   pb h as ⟨ar6, st4, i7⟩
   pb h as ⟨ar7, st5, i8⟩
   pb h as ⟨fo, ar8, ps1, work3⟩ with hsrc
-  refine ⟨_, _, _, v13, v15, l1, v12, ar40, br, ar5, work2, st3, ps, cur, tend, v16, i7, i8, ar7,
+  refine ⟨_, _, _, v13, v15, l1, v12, va, ar40, br, ar5, work2, st3, ps, cur, tend, v16, i7, i8, ar7,
     fo, ar8, ps1, work3, hloop, hch', hv13, ⟨v14, hv14, hv15⟩, hv12, hpr, hv16, hsrc, ?_⟩
   rcases fo with ⟨t, a⟩ | ⟨t⟩ | ⟨c, r⟩ | ⟨x⟩
   · -- `Edge t a`
