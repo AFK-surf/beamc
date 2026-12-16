@@ -41,7 +41,7 @@ pub struct Admitted {
 }
 
 /// Number of admitted builtins.
-pub const ADMITTED_COUNT: usize = 5;
+pub const ADMITTED_COUNT: usize = 13;
 
 /// **The admitted builtins**, the one list (lead ruling: a whitelist; BIF model r3, A0): the
 /// builtins certified code may call, the runtime gate's list (`R-RT-BIF-GATE`, beamrt reads it)
@@ -54,6 +54,14 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
     Admitted { module: "erlang", function: "display", arity: 1 },
     Admitted { module: "erlang", function: "halt", arity: 2 },
     Admitted { module: "erlang", function: "load_nif", arity: 2 },
+    Admitted { module: "erlang", function: "spawn", arity: 3 },
+    Admitted { module: "erlang", function: "spawn_link", arity: 3 },
+    Admitted { module: "erlang", function: "spawn_opt", arity: 4 },
+    Admitted { module: "erts_internal", function: "spawn_system_process", arity: 3 },
+    Admitted { module: "erlang", function: "register", arity: 2 },
+    Admitted { module: "erlang", function: "unregister", arity: 1 },
+    Admitted { module: "erlang", function: "whereis", arity: 1 },
+    Admitted { module: "ets", function: "whereis", arity: 1 },
 ];
 
 /// Does row `e` name `module:function/arity`?
