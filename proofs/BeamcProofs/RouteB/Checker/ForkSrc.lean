@@ -119,20 +119,20 @@ theorem arm_decide_shape {ar ar' : ssa_sym.sym.Arena} {px : BeamcCore.CertCheck.
   obtain ⟨n, rfl⟩ := next_dec_shape hnd
   refine ⟨n, ?_⟩
   rcases o with _ | d
-  · okinj h; exact e.2.2.1.symm
+  · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; exact e.2.2.1.symm
   · bindv h as ⟨ar1, w1, st⟩ with hd
     rcases st with _ | st
-    · okinj h; exact e.2.2.1.symm
+    · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; exact e.2.2.1.symm
     · dsimp only at h
       split at h
-      · okinj h; exact e.2.2.1.symm
+      · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; exact e.2.2.1.symm
       split at h
-      · okinj h; exact e.2.2.1.symm
-      bindv h as b1 with -
+      · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; exact e.2.2.1.symm
+      bindv h as b1 with _hh1
       split at h
-      · okinj h; exact e.2.2.1.symm
-      bindv h as b2 with -
-      split at h <;> (okinj h; exact e.2.2.1.symm)
+      · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; exact e.2.2.1.symm
+      bindv h as b2 with _hh2
+      split at h <;> (have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; exact e.2.2.1.symm)
 
 /-- **An arm row that goes on** (`arm_row … = none`): a `Line` (nothing interned, nothing bound),
 or a row with one destination `vi` not bound before the fork, bound to its structural node `i1`:
@@ -165,7 +165,7 @@ theorem arm_row_none {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.arm_row at h
   bindv h as sb with hsb
   bindv h as ins with hins
-  bindv h as work1 with -
+  bindv h as work1 with _hh3
   bindv h as b1 with hb1
   obtain ⟨lt1, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb
   obtain ⟨lt2, hi⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hins
@@ -174,7 +174,7 @@ theorem arm_row_none {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   cases hb1v : b1
   case true =>
     replace h := iteB_t hb1v h
-    okinj h
+    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
     obtain ⟨-, rfl, rfl, -⟩ := e
     subst hb1v
     refine .inl ⟨?_, rfl, rfl⟩
@@ -214,14 +214,14 @@ theorem arm_row_none {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     bindv h as b4 with hb4
     bad_if b4 as hb4v in h
     subst hb4v
-    bindv h as ⟨b5, ww⟩ with -
+    bindv h as ⟨b5, ww⟩ with _hh4
     cases hb5 : b5
     case false => exact absurd (iteB_f hb5 h) (fun e => by have e' := Result.ok_injective e; simp at e')
     replace h := iteB_t hb5 h
-    bindv h as work2 with -
+    bindv h as work2 with _hh5
     bindv h as i2 with hi2
     bindv h as ⟨x, back⟩ with hm
-    okinj h
+    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
     obtain ⟨-, rfl, rfl, -⟩ := e
     exact ⟨⟨ps, rfl, hb4⟩, .inl ⟨rfl, rfl, envOf_index_mut i1 hi2 hm, rfl⟩⟩
   case Fallible =>
@@ -248,14 +248,14 @@ theorem arm_row_none {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     bindv h as b5 with hb5
     bad_if b5 as hb5v in h
     subst hb5v
-    bindv h as ⟨b6, ww⟩ with -
+    bindv h as ⟨b6, ww⟩ with _hh6
     cases hb6 : b6
     case false => exact absurd (iteB_f hb6 h) (fun e => by have e' := Result.ok_injective e; simp at e')
     replace h := iteB_t hb6 h
-    bindv h as work3 with -
+    bindv h as work3 with _hh7
     bindv h as i2 with hi2
     bindv h as ⟨x, back⟩ with hm
-    okinj h
+    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
     obtain ⟨-, rfl, rfl, -⟩ := e
     obtain ⟨n, rfl⟩ := arm_decide_shape hdec
     refine ⟨⟨_, rfl, hb5⟩, .inr ⟨rfl, _, work1, work2, v, hdec, ov3, hv, ?_, rfl⟩⟩
@@ -271,7 +271,7 @@ theorem arm_term_next {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {b : Usize} {w w' : U64} {t : ssa.BlockId} {a : alloc.vec.Vec U32}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.arm_term ar f px ps b w =
       ok (BeamcCore.CertCheck.certcheck_mach.path_check.ArmStep.Next t a, ar', ps', w')) :
-    ∃ blk uses ops ar1 cond edges e (arm : U32), f.blocks.val[b.val]? = some blk ∧
+    ∃ blk uses ops ar1 cond edges e, ∃ arm : U32, f.blocks.val[b.val]? = some blk ∧
       ((∃ d a, blk.term = .Jump d a) ∨ ∃ c t1 a1 t2 a2, blk.term = .Branch c t1 a1 t2 a2) ∧
       BeamcCore.CertCheck.ssa.verify.term_uses blk.term (alloc.vec.Vec.new ssa.ValId) = ok uses ∧
       BeamcCore.CertCheck.certcheck_mach.path_check.syms ar f ps uses.deref = ok (ops, ar1) ∧
@@ -321,7 +321,7 @@ theorem arm_term_next {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       bindv h as v1 with hv1
       rw [clone_u32] at hv1
       cases Result.ok_injective hv1
-      okinj h
+      have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
       obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl⟩ := e
       obtain ⟨lt0, ex⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hx
       refine ⟨blk, uses, ops, ar1, cond, edges, (bi, v1), 0#u32, hb, hj, hu, hs, ov1, hn, hts,
@@ -348,7 +348,7 @@ theorem arm_term_next {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
         bindv h as v2 with hv2
         rw [clone_u32] at hv2
         cases Result.ok_injective hv2
-        okinj h
+        have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
         obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl⟩ := e
         obtain ⟨lt0, ex⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hx
         refine ⟨blk, uses, ops, ar1, cond, edges, (bi, v2), 1#u32, hb, hj, hu, hs, ov1, hn, hts,
@@ -360,7 +360,7 @@ theorem arm_term_next {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
         bindv h as v2 with hv2
         rw [clone_u32] at hv2
         cases Result.ok_injective hv2
-        okinj h
+        have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
         obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl⟩ := e
         obtain ⟨lt0, ex⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hx
         refine ⟨blk, uses, ops, ar1, cond, edges, (bi, v2), 0#u32, hb, hj, hu, hs, ov1, hn, hts,
@@ -466,7 +466,7 @@ theorem arm_bind_spec {ar : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
         replace hm1 := iteB_f rfl hm1
         bindv hm1 as x with hx
         obtain ⟨hxl, rfl⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hx
-        bindv hm1 as ⟨b1, w4⟩ with -
+        bindv hm1 as ⟨b1, w4⟩ with _hh8
         bindv hm1 as ⟨pp, b2⟩ with hpp
         have e := Result.ok_injective hm1
         simp only [Prod.mk.injEq] at e
@@ -538,10 +538,10 @@ theorem arm_bind_spec {ar : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     obtain ⟨hlen, hle, r0, r4, r5, r6, r7⟩ := inv hok
     by_cases hq : q1 < alloc.vec.Vec.len prm
     · replace step := iteP_t hq step
-      bindv step as vi with -
-      bindv step as bb with -
-      bindv step as ⟨ps1, okk, w3⟩ with -
-      bindv step as q3 with -
+      bindv step as vi with _hh9
+      bindv step as bb with _hh10
+      bindv step as ⟨ps1, okk, w3⟩ with _hh11
+      bindv step as q3 with _hh12
       cases Result.ok_injective step
     · replace step := iteP_f hq step
       have := Result.ok_injective step
@@ -620,9 +620,19 @@ theorem arm_row_step (runtime : Runtime World) (code : Program) (names : ExtCtx)
           henv, by rw [hps]⟩)
       · obtain ⟨n, rfl⟩ := arm_decide_shape hdec
         obtain ⟨p, wup, dd⟩ := dec _ _ _ _ _ _ _ _ _ _ hdec ov3 (by omega)
+        have bound2 : (absArena ar2).length < NONE := by have := p.length_le; omega
+        have rel := instr_sym_realizes hq nov2 bound2
+        have bound1 : (absArena ar1).length < NONE := by have := rel.1.length_le; omega
+        have pre01 : absArena ar <+: absArena ar1 := by
+          unfold BeamcCore.CertCheck.certcheck_mach.path_check.syms at hs
+          exact syms_loop_prefix ar ar _ _ _ _ (fun _ _ => List.prefix_refl _) hs nov1 bound1
         refine .inr (.inr ⟨hkd, p, wup, fun hsome => ?_, vi, i1, hd, ?_, by rw [hps]⟩)
-        · have := (dd (inv ar2 (by sorry))).2 false rfl (.inl hsome)
-          sorry
+        · rcases (dd (inv ar2 (pre01.trans rel.1))).2 false rfl (.inl hsome) with h | h
+          · exact h
+          · exfalso
+            obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp hsome
+            rw [denote_none_of_fails hx] at h
+            cases h
         · rw [henv]
     exact row_step_core runtime code names rows hb hk hu hs nov1 hn hq nov2 eff' at_ env wf nov bound
       literals hnames noCaught uniq pscope reach safe dsafe
