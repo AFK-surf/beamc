@@ -308,6 +308,7 @@ structure certcheck_derive.Gamma where
   vals : alloc.vec.Vec (Std.U32 × Bool)
   lit_kinds : alloc.vec.Vec (Std.U32 × Std.U64)
   unborn : alloc.vec.Vec Std.U32
+  alive : alloc.vec.Vec Std.U32
   goal : Std.U32
 
 /-- [beamc_core::certcheck_derive::Dom]
@@ -503,6 +504,7 @@ structure certcheck_mach.path_check.P where
   heap0 : Std.U32
   bar_res : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32))
   decided : alloc.vec.Vec (Std.U32 × Bool)
+  alive : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32))
 
 /-- [beamc_core::ssa_sym::ssa::TermSym]
     Source: 'crates/beamc-core/src/ssa_sym/ssa.rs'
