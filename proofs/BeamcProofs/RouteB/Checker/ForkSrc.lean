@@ -1506,7 +1506,7 @@ theorem arm_iter (runtime : Runtime World) (code : Program) (names : ExtCtx)
   subst hk
   have safe2 := safeFrom_resSteps st2 safe1
   refine ⟨fun ps'' bs => ?_, ⟨⟨by rw [trd]; exact kept2.1.1, fun v y hv hy => by
-      simp only at kept2 ⊢; rw [tenv]; exact kept2.1.2 v y hv hy⟩, by rw [tenv]; exact kept2.2⟩,
+      rw [tenv]; exact kept2.1.2 v y hv hy⟩, by rw [tenv]; exact kept2.2⟩,
     ainv.term _ _ _ _ _ _ _ _ _ term tnov (by omega) inv2⟩
   obtain ⟨s3, tr3, hstep, er3, md3, pc3, env3, wf3, rc3, -⟩ :=
     arm_edge_step runtime code names rowsAt hb term bs ⟨md2, pc2⟩ env2 wf2 tnov bound1 uniq pterm rc2
@@ -1600,5 +1600,85 @@ theorem fork_body_true {f : ssa.SsaFunction} {px : BeamcCore.CertCheck.certfmt.P
   | Next t a => exact .inr (.inr ⟨i3, ps1, ar1, ps2, work1, hops1, i3v, hbind, .inl ⟨t, a, hblk, (Result.ok_injective h).symm⟩⟩)
   | Closed => exact .inr (.inr ⟨i3, ps1, ar1, ps2, work1, hops1, i3v, hbind, .inr ⟨hblk, (Result.ok_injective h).symm⟩⟩)
   | Bad c => exact .inr (.inl ⟨_, _, _, _, _, _, _, (Result.ok_injective h).symm⟩)
+
+
+open BeamcProofs.Opt.Extracted.SinkLayout (UniqueDefs) in
+/-- **An arm** (`fork_arm`, accepted: not `Bad`): the arena only grows, and on the path the source
+runs (a pending edge into `start` under the run invariant) the arm is not closed and ends in a pending
+edge into `merge`, keeping the values bound before the fork. -/
+theorem fork_arm_sound (runtime : Runtime World) (code : Program) (names : ExtCtx)
+    {f : ssa.SsaFunction} {base m : Nat} {entry : List ssa.ValId} {link : Link}
+    {px : BeamcCore.CertCheck.certfmt.PathExt} {pre_len : U32} {pre_env : Slice U32} {p0 : BeamcCore.CertCheck.certcheck_mach.path_check.P}
+    {E : Env} {Inv : ssa_sym.sym.Arena → BeamcCore.CertCheck.certcheck_mach.path_check.P → Prop}
+    (rowsAll : ∀ b : Nat, BeamcProofs.Opt.Extracted.Sroa.PReach f (b, 0) → RowsAt names code m f base entry link b)
+    (noCaught : ∀ b blk ins, f.blocks.val[b]? = some blk → ins ∈ blk.instrs.val → NoCaughtEdge f base ins)
+    (literals : E.literal = link.literal) (hnames : E.names = names.names)
+    (uniq : UniqueDefs f) (pscope : BeamcProofs.Opt.Extracted.Sroa.PScoped f)
+    (pterm : BeamcProofs.Opt.Extracted.Sroa.PTermScoped f) (struct : BeamcProofs.Ssa.StructOK f)
+    (dsafe : DstSafe f) (dec : ArmDecideSound E Inv) (ainv : ArmInv f px pre_len pre_env Inv)
+    (hpre : pre_env.val = p0.env.val)
+    {ar ar' : ssa_sym.sym.Arena} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {w w' : U64} {start merge : U32}
+    {args : alloc.vec.Vec U32} {out : BeamcCore.CertCheck.certcheck_mach.path_check.ArmOut}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.fork_arm ar f px ps start args merge pre_len pre_env w = ok (out, ar', ps', w'))
+    (nov' : ar'.overflow = false) (bound' : (absArena ar').length + 4 < NONE)
+    (notBad : ∀ c, out ≠ .Bad c) (nov0 : ar.overflow = false) :
+    absArena ar <+: absArena ar' ∧ ∀ s, Pend runtime code m base f entry E s ar ps start args →
+      Kept p0 ps → (∀ z, absArena ar <+: absArena z → Inv z ps) →
+      ∃ a, out = .Merge a ∧ Pend runtime code m base f entry E s ar' ps' merge a ∧ Kept p0 ps' ∧
+        (∀ z, absArena ar' <+: absArena z → Inv z ps') := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.fork_arm
+    BeamcCore.CertCheck.certcheck_mach.path_check.fork_arm_loop at h
+  have key := loop_rel _
+    (fun (x : ssa_sym.sym.Arena × BeamcCore.CertCheck.certcheck_mach.path_check.P × U64 × BeamcCore.CertCheck.certcheck_mach.path_check.ArmOut × U32 × alloc.vec.Vec U32 × Usize × Bool)
+      (y : BeamcCore.CertCheck.certcheck_mach.path_check.ArmOut × ssa_sym.sym.Arena × BeamcCore.CertCheck.certcheck_mach.path_check.P × U64) =>
+      (x.2.2.2.2.2.2.2 = true → y.2.1.overflow = false → (absArena y.2.1).length + 4 < NONE →
+        (∀ c, y.1 ≠ .Bad c) → x.1.overflow = false →
+        absArena x.1 <+: absArena y.2.1 ∧ ∀ s, Pend runtime code m base f entry E s x.1 x.2.1 x.2.2.2.2.1 x.2.2.2.2.2.1 →
+          Kept p0 x.2.1 → (∀ z, absArena x.1 <+: absArena z → Inv z x.2.1) →
+          ∃ a, y.1 = .Merge a ∧ Pend runtime code m base f entry E s y.2.1 y.2.2.1 merge a ∧ Kept p0 y.2.2.1 ∧
+            (∀ z, absArena y.2.1 <+: absArena z → Inv z y.2.2.1)) ∧
+      (x.2.2.2.2.2.2.2 = false → y = (x.2.2.2.1, x.1, x.2.1, x.2.2.1)))
+    ?_ ?_ _ _ h
+  · exact key.1 rfl nov' bound' notBad nov0
+  · rintro ⟨xa, xp, xw, xo, xc, xg, xh, xgo⟩ x' y hb hR
+    dsimp only at hb
+    cases xgo with
+    | false =>
+      unfold BeamcCore.CertCheck.certcheck_mach.path_check.fork_arm_loop.body at hb
+      exact absurd (Result.ok_injective (iteB_f rfl hb)) (by simp)
+    | true =>
+      refine ⟨fun _ novy boundy nb nov0 => ?_, fun hg => by cases hg⟩
+      rcases fork_body_true hb with ⟨hm, rfl⟩ | ⟨c, a1, p1, w1, cr, ca, hp, rfl⟩ |
+        ⟨i, ps1, ar1, ps2, w1, hops1, hi, hbind, ⟨t, a, hblk, rfl⟩ | ⟨hblk, rfl⟩⟩
+      · have hy := hR.2 rfl
+        subst hy
+        exact ⟨List.prefix_refl _, fun s pend kept inv => ⟨xg, rfl, hm ▸ pend, kept, inv⟩⟩
+      · have hy := hR.2 rfl
+        subst hy
+        exact absurd rfl (nb c)
+      · have nov1 := arm_block_next_nov dec hblk
+        obtain ⟨pY, semY⟩ := hR.1 rfl novy boundy nb nov1
+        have bound1 : (absArena ar1).length + 4 < NONE := by have := pY.length_le; simp only at this boundy; omega
+        obtain ⟨pI, semI⟩ := arm_iter runtime code names rowsAll noCaught literals hnames uniq pscope pterm
+          struct dsafe dec ainv hpre hi hbind hblk nov0 bound1
+        refine ⟨pI.trans pY, fun s pend kept inv => ?_⟩
+        obtain ⟨p', k', i'⟩ := semI s pend kept inv
+        exact semY s p' k' i'
+      · have hy := hR.2 rfl
+        subst hy
+        obtain ⟨pI, cl⟩ := arm_iter_closed runtime code names rowsAll noCaught literals hnames uniq pscope
+          dsafe dec ainv hi hbind hblk nov0 novy boundy
+        exact ⟨pI, fun s pend _ inv => (cl s pend inv).elim⟩
+  · rintro ⟨xa, xp, xw, xo, xc, xg, xh, xgo⟩ y hb
+    dsimp only at hb
+    cases xgo with
+    | false =>
+      unfold BeamcCore.CertCheck.certcheck_mach.path_check.fork_arm_loop.body at hb
+      have e := ControlFlow.done.inj (Result.ok_injective (iteB_f rfl hb))
+      exact ⟨fun hg => by cases hg, fun _ => e.symm⟩
+    | true =>
+      exfalso
+      rcases fork_body_true hb with ⟨-, e⟩ | ⟨_, _, _, _, _, _, _, e⟩ |
+        ⟨_, _, _, _, _, _, _, _, ⟨_, _, _, e⟩ | ⟨_, e⟩⟩ <;> cases e
 
 end BeamcProofs.SsaSym.Ext
