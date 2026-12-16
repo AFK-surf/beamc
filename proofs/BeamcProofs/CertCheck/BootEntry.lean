@@ -415,10 +415,10 @@ theorem start_loc_entry {ps : List U32} {al : List certfmt.MachLoc}
             exact Or.inl ⟨u, j, r, hj, hal, rfl,
               BeamcProofs.RouteB.Cut.Wexpand.prefix_get (g2.trans g4).1 n1⟩
           · left
-            have e : st4.regs = st.regs := congrArg certcheck_mach.MState.regs frm4
+            have e : st4.regs = st.regs := by rw [frm4]
             obtain ⟨en, hen, h1, h2⟩ := hx
             exact ⟨en, e ▸ hen, h1, h2⟩
-        · have ht4 : t ∈ st4.terms.val := by rw [frm]; exact ht
+        · have ht4 : t ∈ st4.terms.val := by rw [frm] at ht; exact ht
           rcases terms4 t ht4 with ht | ht
           · exact Or.inl ht
           · right
