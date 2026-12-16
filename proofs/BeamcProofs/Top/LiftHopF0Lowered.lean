@@ -207,13 +207,14 @@ theorem lowered_frame_exec {ctx : Frontend.Context} {pc : Nat} {ins : beamc_core
     generalize ins.args.val = args at ref
     simp only [lowerSingle, lowerComparison, lowerBits, lowerStructured, lowerFloat, lowerBitsExtra,
       lowerRecords, lowerFrameAndTypes, Option.orElse_eq_orElse] at ref
-    split at ref <;> (try simp [comparison] at *)
+    split at ref <;> (try simp at ref)
     all_goals first
       | (obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp ref
          exact ⟨_, _, rfl, .gcSafepoint _⟩)
       | (simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at ref
          obtain ⟨_, _, rfl⟩ := ref
          first | exact ⟨_, _, rfl, .gcSafepoint _⟩ | exact ⟨_, _, rfl, .nilFill _⟩)
+      | (exfalso; simp_all [comparison])
 
 /-- What a local tail call (`call_last` 5 / `call_only` 6) lowers to: `callLocal` of the entry PC of
 the function its label enters (the label is resolved to an instruction index after a `func_info`

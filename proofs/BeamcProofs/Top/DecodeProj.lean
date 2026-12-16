@@ -1305,6 +1305,8 @@ theorem proj_makeFun : ProjOk LiftAdmit.specMakeFun := by
       simp [source, register, immediate, hid]
     · have hr : _ < 1024 := srcRng
       simp [source, register, hr]
+    · have hr : _ < 1024 := srcRng
+      simp [source, register, hr]
     · simp [source, register, immediate]
   obtain ⟨vs, hvs⟩ := Option.isSome_iff_exists.mp (mapM_isSome' l.val srcOk)
   have hfe' : ctx.module.funs.val[i.val]? = some fe := by rw [hm]; exact hfe
@@ -1328,6 +1330,8 @@ theorem proj_callFun2 : ProjOk LiftAdmit.specCallFun2 := by
       have hi : i.val < m.atoms.val.length := srcRng
       obtain ⟨id, hid⟩ := Option.isSome_iff_exists.mp (atomId_isSome atomsIn hi)
       simp [source, register, immediate, hid]
+    · have hr : _ < 1024 := srcRng
+      simp [source, register, hr]
     · have hr : _ < 1024 := srcRng
       simp [source, register, hr]
     · simp [source, register, immediate]
