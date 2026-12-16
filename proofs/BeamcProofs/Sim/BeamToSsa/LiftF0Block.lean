@@ -74,7 +74,7 @@ structure BlockFacts (direct made : ssa.FuncId → Nat → Prop) (avoid : Nat) (
 fact, `decide` on each admitted opcode. -/
 theorem admitted_not_handler {ins : beam.BeamInstr} (h : LiftAdmit.Admitted ins) :
     LiftEffectFields.handlerOpcode ins.opcode = false := by
-  rcases h.opcode_cases with e | e | e | e | e | e | e | e | e | e | e | e | e | e <;> rw [e] <;> decide
+  rcases h.opcode_cases with e | e | e | e | e | e | e | e | e | e | e | e | e | e | e <;> rw [e] <;> decide
 
 /-- An F0 instruction opens or closes no handler: the dispatcher keeps the handler stack. -/
 theorem f0_keeps_stack {state after : FnLift} {input : LiftInput} {index block : Usize}
@@ -115,11 +115,7 @@ scoped macro "fall_through" : tactic => `(tactic| (
         obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
         have same : nextId = jumpId := Result.ok_injective (nextRun.symm.trans jumpRun)
         subst same
-        obtain ⟨nextInside, nextEq⟩ := vidx_ok _ _ _ nextRun
-        have target : nextId.val ≠ avoid := by
-          refine others i2.val nextId (by omega) ?_ present
-          rw [← frame.1, nextEq]; exact List.getElem?_eq_getElem nextInside
-        obtain ⟨goodOut, frameOut⟩ := terminate_good current _ kept (fun _ _ => by exact target) t1 termRun
+        obtain ⟨goodOut, frameOut⟩ := terminate_good current _ kept (fun _ _ => by trivial) t1 termRun
         exact ⟨goodOut, frame.trans frameOut⟩
       · simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
         obtain rfl := Result.ok_injective cfRun

@@ -1217,12 +1217,12 @@ fn assemble_program(
 
 /// The BEAM opcodes the certified build accepts: the narrow first closure, `label` 1,
 /// `func_info` 2, `int_code_end` 3, the local calls `call` 4, `call_last` 5 and `call_only` 6,
-/// `test_heap` 16, `return` 19, `move` 64, `call_ext_only` 78, `line` 153 (`LiftAdmit.admittedSpecs`),
-/// and the FunT switch's `call_fun` 75, `make_fun3` 171, `call_fun2` 178 (`apply` 112 /
-/// `apply_last` 113 stay out until APPLY-CALLEE-AGREE; `is_function` 77 / `is_function2` 115 with
-/// the tests family, FUNT-ISFUNCTION-77-115).
+/// `test_heap` 16, `return` 19, `jump` 61, `move` 64, `call_ext_only` 78, `line` 153
+/// (`LiftAdmit.admittedSpecs`), and the FunT switch's `call_fun` 75, `make_fun3` 171, `call_fun2` 178
+/// (`apply` 112 / `apply_last` 113 stay out until APPLY-CALLEE-AGREE; `is_function` 77 /
+/// `is_function2` 115 with the tests family, FUNT-ISFUNCTION-77-115).
 /// Widening it means adding an opcode here only after its entry of the admission table is proved.
-pub const CERTIFIED_OPCODES: [u16; 14] = [1, 2, 3, 4, 5, 6, 16, 19, 64, 75, 78, 153, 171, 178];
+pub const CERTIFIED_OPCODES: [u16; 15] = [1, 2, 3, 4, 5, 6, 16, 19, 61, 64, 75, 78, 153, 171, 178];
 
 fn opcode_allowed(op: u16) -> bool {
     let mut found = false;
@@ -1250,8 +1250,9 @@ fn narrow_src(a: &BeamArg) -> bool {
 /// x register, a label or a module literal. No y or float register and no list, so
 /// `compute_layout` counts only x registers. A label or a literal stands only where the opcode's
 /// operand kind spec has one: `validate_module` checks every operand against `OpInfo::spec`
-/// (`check_spec`); among the narrow opcodes only `label` and the call target of `call` /
-/// `call_last` / `call_only` take a label, and only the source of `move` a literal.
+/// (`check_spec`); among the narrow opcodes only `label`, the call target of `call` /
+/// `call_last` / `call_only` and the target of `jump` take a label, and only the source of `move` a
+/// literal.
 fn narrow_arg(a: &BeamArg) -> bool {
     matches!(
         a,
@@ -1319,6 +1320,9 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
             && arity_below(&ins.args[0])
             && matches!(ins.args[1], BeamArg::Label(_))
             && matches!(ins.args[2], BeamArg::Unsigned(0))
+    } else if ins.opcode == 61 {
+        // `jump Label` (`LiftAdmit.jumpShape`).
+        ins.args.len() == 1 && matches!(ins.args[0], BeamArg::Label(_))
     } else {
         true
     }
@@ -2859,6 +2863,10 @@ mod local_call_tests {
         )));
         assert!(!narrow_instr(&ins(5, alloc::vec![BeamArg::Unsigned(1), BeamArg::Label(7)])));
         assert!(!narrow_instr(&ins(4, alloc::vec![BeamArg::Unsigned(1), BeamArg::Label(7), BeamArg::Unsigned(0)])));
+        // `jump Label` (the jump switch); any other operand is refused.
+        assert!(narrow_instr(&ins(61, alloc::vec![BeamArg::Label(7)])));
+        assert!(!narrow_instr(&ins(61, alloc::vec![BeamArg::XReg(0)])));
+        assert!(!narrow_instr(&ins(61, alloc::vec![BeamArg::Label(7), BeamArg::Label(8)])));
         // Apply stays outside (#1604).
         assert!(!narrow_instr(&ins(112, alloc::vec![BeamArg::Unsigned(3)])));
     }

@@ -3,7 +3,7 @@ import BeamcProofs.Sim.BeamToSsa.LiftFuncRows
 
 /-! # `F0Function` on the real lift (E1, C3 12-13)
 
-`LiftF0Rows.lift_function_f0` (and `_rows`, `_no_raise`, `_terms`) take `F0Function m info` for
+`LiftF0Rows.lift_function_f0` (and `_rows`, `_terms`) take `F0Function m info` for
 the function they lift. On a real lift every function row of the prepared plan meets it, given
 the allowlist (`F0Only`) and the two facts the narrow certified build checks fail-closed:
 function ranges (`CompileSpec.functionRanges`) and at most `u32::MAX` modules

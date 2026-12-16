@@ -27,7 +27,7 @@ theorem placed_callFun2 : PlacedOk LiftAdmit.specCallFun2 :=
 theorem placed_all : ∀ spec ∈ LiftAdmit.admittedSpecs, PlacedOk spec :=
   LiftAdmit.forall_spec placed_label placed_funcInfo placed_intCodeEnd placed_call placed_callLast
     placed_callOnly placed_return placed_move placed_callExtOnly placed_line placed_testHeap
-    placed_callFun placed_makeFun placed_callFun2
+    placed_callFun placed_makeFun placed_callFun2 placed_jump
 
 /-- **A placed admitted state** continues as a site or stops as a stop site. -/
 theorem placed_outcome (pi : PlacedInputs) {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram}

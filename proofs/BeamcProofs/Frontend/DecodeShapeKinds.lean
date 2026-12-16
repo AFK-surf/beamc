@@ -25,6 +25,26 @@ theorem kind_label {m : BeamModule} {op : U16} {a : BeamArg}
     | exact ⟨_, rfl⟩
     | (exfalso; have h2 : false = true := Result.ok_injective h; cases h2)
 
+private theorem label_required_jump : beam.validate.label_required 61#u16 = ok true := by
+  unfold beam.validate.label_required
+  simp only [beam.opcodes.OP_CALL, beam.opcodes.OP_CALL_LAST, beam.opcodes.OP_CALL_ONLY, beam.opcodes.OP_JUMP]
+  rw [if_neg (by decide), if_neg (by decide), if_neg (by decide), if_pos (by decide)]
+
+private theorem zero_bne_zero : (0#u32 != 0#u32) = false := by decide
+
+/-- The `L` operand of `jump` is a label other than 0 (`label_required`). -/
+theorem kind_label_jump {m : BeamModule} {a : BeamArg}
+    (h : beam.validate.operand_kind_ok m 61#u16 76#u8 a = ok true) : ∃ l : U32, a = .Label l ∧ l.val ≠ 0 := by
+  obtain ⟨l, rfl⟩ := kind_label h
+  refine ⟨l, rfl, fun zero => ?_⟩
+  have hl : l = 0#u32 := UScalar.eq_of_val_eq (by simp [zero])
+  subst hl
+  change (if (0#u32 != 0#u32) = true then ok true else do
+      let b ← beam.validate.label_required 61#u16
+      ok (¬ b)) = ok true at h
+  rw [zero_bne_zero, label_required_jump] at h
+  simp at h
+
 theorem kind_source {m : BeamModule} {op : U16} {a : BeamArg}
     (h : beam.validate.operand_kind_ok m op 83#u8 a = ok true) : IsSource a := by
   unfold beam.validate.operand_kind_ok at h

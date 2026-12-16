@@ -1,0 +1,138 @@
+import BeamcCore.Abi.Funs
+import BeamcProofs.Opt.Extracted.CoreToFullSsaF0
+import BeamcProofs.Opt.Extracted.CoreToFullSsaExtAgree
+import BeamcProofs.Opt.Extracted.CoreToFullSsaExtRows
+import BeamcProofs.Opt.Extracted.CoreToFullSsaTable
+
+/-!
+**The full-form translation on F0 rows with the `func_info` raise** (`REFERENCE-F0-RAISE`, E1).
+`CoreToFullSsa.term` has no `Raise` row, so a function whose `func_info` block survives
+compaction (a clause that does not match jumps to it) is outside `CoreToFullSsa.program`.
+`programExt` translates that row (`termExt`: `throwException error reason []`). A program whose
+functions are F0 rows the reference translation accepts, except that a block may end in a raise
+of class `error` (`RefFunctionExt`), is in the domain of `programExt`; with no such raise
+(`RefFunctionExt.ref`) it is `RefFunction`, and `programExt` is `program` there
+(`programExt_of_program`).
+-/
+
+namespace BeamcProofs.Opt.Extracted.CoreToFullSsa
+
+open Aeneas Aeneas.Std Result
+open BeamcCore.Opt
+open Spec FullMachine FullSsa
+open CoreToFullSsa.Internal (placeFunctions moduleLayout)
+
+/-- A terminator `programExt` accepts on F0 rows: one the reference translation accepts, or a
+raise of class `error` (the `func_info` row). -/
+def RefTermExt (link : Link) (f : ssa.SsaFunction) (t : ssa.SsaTerm) : Prop :=
+  RefTerm link f t ∨ ∃ reason, t = .Raise beamc_core.abi.EXC_ERROR reason
+
+/-- A function of F0 rows `programExt` accepts. -/
+def RefFunctionExt (link : Link) (f : ssa.SsaFunction) : Prop :=
+  f.blocks.val ≠ [] ∧ ∀ b ∈ f.blocks.val, (∀ ins ∈ b.instrs.val, RefInstr link f ins) ∧ RefTermExt link f b.term
+
+/-- Without a raise row, `RefFunctionExt` is `RefFunction`. -/
+theorem RefFunctionExt.ref {link : Link} {f : ssa.SsaFunction} (ok : RefFunctionExt link f)
+    (noRaise : ∀ b ∈ f.blocks.val, ∀ cls reason, b.term ≠ .Raise cls reason) : RefFunction link f := by
+  refine ⟨ok.1, fun b member => ⟨(ok.2 b member).1, ?_⟩⟩
+  rcases (ok.2 b member).2 with ref | ⟨reason, raise⟩
+  · exact ref
+  · exact absurd raise (noRaise b member _ reason)
+
+/-- A reference function is a `RefFunctionExt` one. -/
+theorem RefFunction.ext {link : Link} {f : ssa.SsaFunction} (ok : RefFunction link f) :
+    RefFunctionExt link f :=
+  ⟨ok.1, fun b member => ⟨(ok.2 b member).1, .inl (ok.2 b member).2⟩⟩
+
+theorem exceptionClass_error : exceptionClass beamc_core.abi.EXC_ERROR = some .error := by
+  simp [exceptionClass, beamc_core.abi.EXC_ERROR]
+
+/-- F0 rows have no handler block: every handler block starts with `GetException` or
+`CatchValue`, which `RefInstr` rejects. -/
+theorem noHandler_of_rows {link : Link} {f : ssa.SsaFunction}
+    (rows : ∀ b ∈ f.blocks.val, ∀ ins ∈ b.instrs.val, RefInstr link f ins) :
+    ∀ e, handlerAt f e = none := by
+  intro e
+  cases hk : handlerAt f e with
+  | none => rfl
+  | some k =>
+    exfalso
+    obtain ⟨row, rowMem, d, a, landing⟩ := handlerAt_landing hk
+    rcases landing with member | member
+    · have := rows row rowMem _ member
+      simp [RefInstr] at this
+    · have := rows row rowMem _ member
+      simp [RefInstr] at this
+
+theorem blockExt_isSome {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {link : Link} {b : ssa.SsaBlock} {index : Nat} (noHandler : ∀ e, handlerAt f e = none)
+    (instrs : ∀ ins ∈ b.instrs.val, RefInstr link f ins) (last : RefTermExt link f b.term) :
+    (blockExt names f base entry link b index).isSome := by
+  obtain ⟨body, bodyRun⟩ := mapM_isSome (g := fun i => instr f base entry i link)
+    (fun i member => instr_isSome (instrs i member))
+  have bodyExtRun := bodyExt_of_mapM (names := names) (resume := resumeEdge f base entry b.term)
+    noHandler bodyRun
+  rcases last with ref | ⟨reason, raise⟩
+  · obtain ⟨t, tRun⟩ := Option.isSome_iff_exists.mp
+      (term_isSome (base := base) (entry := entry) (localEntry := fun _ => none) (link := link) ref)
+    simp [blockExt, bodyExtRun, termBlockExt_of_term tRun]
+  · rw [raise] at bodyExtRun
+    simp [blockExt, raise, bodyExtRun, termBlockExt_raise exceptionClass_error]
+
+theorem functionExt_isSome {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat} {link : Link}
+    (ok : RefFunctionExt link f) : (functionExt names f base link).isSome := by
+  obtain ⟨nonempty, rows⟩ := ok
+  have noHandler := noHandler_of_rows (fun b member => (rows b member).1)
+  cases hentry : f.blocks.val with
+  | nil => exact absurd hentry nonempty
+  | cons entry rest =>
+    obtain ⟨blocks, run⟩ := mapM_isSome (xs := f.blocks.val.zipIdx)
+      (g := fun (bi : ssa.SsaBlock × Nat) => blockExt names f base entry.params.val link bi.1 bi.2)
+      (fun bi member => by
+        obtain ⟨b, i⟩ := bi
+        obtain ⟨_, lt, eq⟩ := List.mem_zipIdx member
+        have bMem : b ∈ f.blocks.val := by rw [eq]; exact List.getElem_mem _
+        exact blockExt_isSome noHandler (rows b bMem).1 (rows b bMem).2)
+    rw [hentry] at run
+    unfold functionExt
+    rw [hentry]
+    simp only [List.head?_cons, Option.bind_eq_bind, Option.bind_some]
+    rw [run]
+    rfl
+
+/-- **`REFERENCE-F0-RAISE`, the translation part.** A program all of whose functions are F0 rows
+`programExt` accepts under the program's own link is in the domain of `programExt`, whatever
+`external`. -/
+theorem programExt_isSome {p : ssa.SsaProgram} (external : Exports) {funIndex : Option FunIndexTable}
+    (ok : ∀ f ∈ p.functions.val, RefFunctionExt (programLink p funIndex) f) :
+    (programExt p external funIndex).isSome := by
+  have modules : ∀ m ∈ (p.functions.val.map (·.mod_atom.val)).eraseDups,
+      (moduleCodeExt p (programLink p funIndex) m).isSome := by
+    intro m _
+    obtain ⟨members, run⟩ := mapM_isSome (xs := moduleLayout p m)
+      (g := fun fb => functionExt (.ofProgram p) fb.1 fb.2 (programLink p funIndex))
+      (fun fb member => by
+        obtain ⟨g, b⟩ := fb
+        have inFiltered := placeFunctions_mem (fs := p.functions.val.filter
+          (fun f => f.mod_atom.val == m)) (pc := 0) member
+        exact functionExt_isSome (ok g (List.mem_filter.mp inFiltered).1))
+    simp [moduleCodeExt, run]
+  obtain ⟨code, run⟩ := mapM_isSome modules
+  simp [programExt, run]
+
+theorem programExt_some {p : ssa.SsaProgram} (external : Exports) {funIndex : Option FunIndexTable}
+    (ok : ∀ f ∈ p.functions.val, RefFunctionExt (programLink p funIndex) f) :
+    ∃ q, programExt p external funIndex = some q :=
+  Option.isSome_iff_exists.mp (programExt_isSome external ok)
+
+/-- With no raise row, `programExt` is `program` (`programExt_of_program`): the full-form
+translation adds nothing where the reference one is defined. -/
+theorem programExt_eq_program_of_noRaise {p : ssa.SsaProgram} (external : Exports)
+    {funIndex : Option FunIndexTable}
+    (ok : ∀ f ∈ p.functions.val, RefFunctionExt (programLink p funIndex) f)
+    (noRaise : ∀ f ∈ p.functions.val, ∀ b ∈ f.blocks.val, ∀ cls reason, b.term ≠ .Raise cls reason) :
+    ∃ std, program p external funIndex = some std ∧ programExt p external funIndex = some std := by
+  obtain ⟨std, run⟩ := program_some_with external funIndex (fun f member => (ok f member).ref (noRaise f member))
+  exact ⟨std, run, programExt_of_program_with run⟩
+
+end BeamcProofs.Opt.Extracted.CoreToFullSsa

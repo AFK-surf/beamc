@@ -1091,7 +1091,7 @@ theorem emit_funcInfo : EmitOk specFuncInfo := by
   unfold ssa.lift.finish_raise at finRun
   obtain ⟨goodOut, closed⟩ := close_steps step.1 _ (fun c opened => by
     rw [step.2.2] at opened
-    exact allowed c opened) finRun
+    exact ⟨allowed c opened, rfl⟩) finRun
   exact ⟨goodOut, step.2.1.trans ⟨rfl, rfl, rfl, rfl, rfl⟩, .inl closed⟩
 
 /-- `int_code_end`: not lifted. -/
@@ -1290,11 +1290,40 @@ theorem emit_callFun2 : EmitOk specCallFun2 := by
     obtain rfl := (Option.some.inj at2).symm
     exact fSrc.f0Src) _ run
 
+/-- `jump Label`: a `Jump` to the label's block, any block (a clause that does not match may jump
+to the `func_info` block, `REFERENCE-F0-RAISE`). -/
+theorem emit_jump : EmitOk specJump := by
+  emit_start
+  have h : ins.opcode = 61#u16 := UScalar.eq_of_val_eq (by simpa [specJump] using op)
+  rw [h] at run
+  reduce_at run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨r, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨cf, cfRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases r with
+  | Ok val =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+    obtain rfl := Result.ok_injective cfRun
+    reduce_at run
+    simp only [lift, bind_ok] at run
+    obtain ⟨⟨s2, o⟩, finRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    unfold ssa.lift.finish_jump at finRun
+    obtain ⟨goodOut, closed⟩ := close_steps good _ (fun _ _ => by trivial) finRun
+    exact ⟨goodOut, ⟨rfl, rfl, rfl, rfl, rfl⟩, .inl closed⟩
+  | Err _ =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+    obtain rfl := Result.ok_injective cfRun
+    reduce_at run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    exact (Steps.refl good).lifted
 /-- **The `emits` field of every entry.** -/
 theorem emits_all : ∀ spec ∈ admittedSpecs, EmitOk spec :=
   forall_spec emit_label emit_funcInfo emit_intCodeEnd emit_call emit_callLast emit_callOnly emit_return
     emit_move emit_callExtOnly emit_line emit_testHeap
-    emit_callFun emit_makeFun emit_callFun2
+    emit_callFun emit_makeFun emit_callFun2 emit_jump
 
 /-- One admitted instruction keeps the rows good and the frame. Only `func_info` raises, and only
 where the caller allows it. -/

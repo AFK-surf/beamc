@@ -7,9 +7,9 @@ For a function of the F0 fragment (`F0Function`: F0 opcodes, `move` from an
 x register or an immediate, `func_info` once, between a leading label and the
 entry label), the production `lift_function` output
 
-* has no `Raise` terminator: `func_info`'s `function_clause` raise row has no
-  predecessor, so `compact_and_mark_loops` drops it (`lift_function_f0_no_raise`);
-* has only F0 rows (`lift_function_f0_rows`).
+* has only F0 rows (`lift_function_f0_rows`) and F0 terminators (`lift_function_f0_terms`); the
+  only `Raise` is `func_info`'s `function_clause` row, class `error`, kept by
+  `compact_and_mark_loops` when a clause that does not match jumps to it (`REFERENCE-F0-RAISE`).
 
 The premises are the shape `scan_functions` and `validate_module` give every
 decoded function; without the entry label right after `func_info` the entry
@@ -371,10 +371,7 @@ theorem lift_all_f0 {ready emitted : FnLift} {input : LiftInput}
       · obtain rfl := List.mem_singleton.mp new
         trivial
     have good := terminate_good _ (.Jump target args')
-      ⟨entryRows, rfl⟩ (fun c opened => by
-        obtain rfl := Option.some.inj opened
-        change target.val ≠ avoid
-        exact away x.val target xPos (by rw [startShape.1]; exact targetAt) targetPresent) _ finished
+      ⟨entryRows, rfl⟩ (fun _ _ => by trivial) _ finished
     exact ⟨good.1.1, rfl⟩
   -- the block loop
   have loopFacts : ∀ cursor, LiftCfgSim.FunctionEmissionSteps input (start, 0#usize) cursor →
@@ -464,7 +461,7 @@ theorem lift_function_f0 {prog : beam.BeamProgram} {ctx : ssa.program.ProgCtx} {
   rw [← sameStarts, ← sameEnds, ← sameLabels] at bounds
   change Boundaries m.code info ready.bstart ready.bend ready.label_block at bounds
   rw [← sameFi] at bounds
-  obtain ⟨avoid, nonzero, rows, width⟩ := lift_all_f0 blocksEmpty numbersEmpty bounds labelsSmall
+  obtain ⟨avoid, _, rows, width⟩ := lift_all_f0 blocksEmpty numbersEmpty bounds labelsSmall
     (by rw [sameFi]; exact f0.fits) f0.code (calls info m mc atInfo atModule atMc)
     (fun i ins after before atIns isInfo => by
       rw [sameFi] at after before
@@ -472,20 +469,11 @@ theorem lift_function_f0 {prog : beam.BeamProgram} {ctx : ssa.program.ProgCtx} {
       omega)
     (prepared_no_handlers prepared f0.code)
     emission
-  exact LiftF0Compact.compacted_f0 width compacted rows nonzero
-
-/-- (b) The lift of an F0 function has no `Raise` terminator. -/
-theorem lift_function_f0_no_raise {prog : beam.BeamProgram} {ctx : ssa.program.ProgCtx}
-    {lits : Slice ssa.LitNode} {fid : ssa.FuncId} {f : ssa.SsaFunction} {lits' : alloc.vec.Vec ssa.LitNode}
-    (shape : ∀ info m, ctx.funcs.val[fid.val]? = some info → prog.modules.val[info.module.val]? = some m →
-      F0Function m info)
-    (lifted : lift_function prog ctx lits fid = ok (.Ok (f, lits'))) :
-    ∀ blk ∈ f.blocks.val, ∀ cls reason, blk.term ≠ .Raise cls reason :=
-  fun blk member => (lift_function_f0 (direct := fun _ _ => True) shape
-    (fun _ _ _ _ _ _ => callsDirect_true _) lifted blk member).2.not_raise
+  exact LiftF0Compact.compacted_f0 width compacted rows
 
 /-- The terminators of the lift of an F0 function: `Return`, `Jump`, `TailCallDirect`,
-`TailCallBif`, `TailCallApply` or `Unreachable`. -/
+`TailCallBif`, `TailCallApply`, `Unreachable`, or the `func_info` block's `Raise` of class
+`error`. -/
 theorem lift_function_f0_terms {prog : beam.BeamProgram} {ctx : ssa.program.ProgCtx}
     {lits : Slice ssa.LitNode} {fid : ssa.FuncId} {f : ssa.SsaFunction} {lits' : alloc.vec.Vec ssa.LitNode}
     (shape : ∀ info m, ctx.funcs.val[fid.val]? = some info → prog.modules.val[info.module.val]? = some m →
