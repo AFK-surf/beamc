@@ -1515,20 +1515,21 @@ private theorem free_ok_true {s : Slice Std.U32} {g : Std.Usize} {v : Std.U32}
 non-zero x-entries of the functions strictly increase. -/
 theorem linked_rows_ok (v : alloc.vec.Vec BeamcCore.Verify.encode.CompiledFunc) (n : Std.Usize)
     (hn : n.val = v.val.length) (fi ff : Slice Std.U32) (tail : Slice Std.U8) (first rows : Std.Usize)
-    (mono : ∀ (i j : Nat) (ci cj : BeamcCore.Verify.encode.CompiledFunc), i < j → v.val[i]? = some ci →
-      v.val[j]? = some cj → ci.xentry.val ≠ 0 → cj.xentry.val ≠ 0 → ci.xentry.val < cj.xentry.val)
     (ok1 : Bool)
+    (mono : ok1 = true → ∀ (i j : Nat) (ci cj : BeamcCore.Verify.encode.CompiledFunc), i < j →
+      v.val[i]? = some ci → v.val[j]? = some cj → ci.xentry.val ≠ 0 → cj.xentry.val ≠ 0 →
+      ci.xentry.val < cj.xentry.val)
     (h : BeamcCore.Orch.closure_rows.check_linked_indices_loop1 v fi ff tail first rows n ok1 0#u32
       0#usize 0#usize = ok true) :
     ∀ r < rows.val, RowLinked v.val fi.val ff.val tail.val first.val r := by
   unfold BeamcCore.Orch.closure_rows.check_linked_indices_loop1 at h
   refine loop_ind _ (fun (z : Bool × Std.U32 × Std.Usize × Std.Usize) => rows.val + 1 - z.2.2.2.val)
     (fun z => z.2.2.2.val ≤ rows.val ∧ z.2.2.1.val ≤ n.val ∧
-      (z.1 = true → (∀ r < z.2.2.2.val, RowLinked v.val fi.val ff.val tail.val first.val r) ∧
+      (z.1 = true → ok1 = true ∧ (∀ r < z.2.2.2.val, RowLinked v.val fi.val ff.val tail.val first.val r) ∧
         ∀ j (cj : BeamcCore.Verify.encode.CompiledFunc), j < z.2.2.1.val → v.val[j]? = some cj →
           cj.xentry.val < z.2.1.val))
     (fun y => y = true → ∀ r < rows.val, RowLinked v.val fi.val ff.val tail.val first.val r)
-    ?_ _ true ⟨by simp, by simp, fun _ => ⟨fun r hr => by simp at hr, fun j _ hj => by simp at hj⟩⟩ h rfl
+    ?_ _ true ⟨by simp, by simp, fun e => ⟨e, fun r hr => by simp at hr, fun j _ hj => by simp at hj⟩⟩ h rfl
   rintro ⟨o, last, g, r⟩ ⟨hr, hg, hI⟩
   dsimp only at hr hg hI
   simp only [BeamcCore.Orch.closure_rows.check_linked_indices_loop1.body]
@@ -1600,8 +1601,8 @@ theorem linked_rows_ok (v : alloc.vec.Vec BeamcCore.Verify.encode.CompiledFunc) 
           have : n.val ≤ g1.val := by have : ¬ g1.val < n.val := hgn; omega
           rw [List.getElem?_eq_none (by omega)] at hc; cases hc
       obtain ⟨ho1, hlx, hrow⟩ := pass
-      obtain ⟨hprev, hbelow⟩ := hI ho1
-      refine ⟨fun r' hr' => ?_, fun j cj hj hcj => ?_⟩
+      obtain ⟨hok1, hprev, hbelow⟩ := hI ho1
+      refine ⟨hok1, fun r' hr' => ?_, fun j cj hj hcj => ?_⟩
       · rcases Nat.lt_succ_iff_lt_or_eq.mp (show r' < r.val + 1 by omega) with hlt' | heq
         · exact hprev r' hlt'
         · subst heq
@@ -1620,7 +1621,7 @@ theorem linked_rows_ok (v : alloc.vec.Vec BeamcCore.Verify.encode.CompiledFunc) 
               obtain ⟨c1, hc1⟩ : ∃ c1, v.val[g1.val]? = some c1 :=
                 ⟨_, List.getElem?_eq_getElem hg1l⟩
               have hge := sk4 c1 hc1
-              have := mono g1.val g' c1 c hgt hc1 hc (by omega) hxnz
+              have := mono hok1 g1.val g' c1 c hgt hc1 hc (by omega) hxnz
               omega
           subst hgg
           obtain ⟨i20, i4, e20, e4, hb, hb1⟩ := hrow c hc (UScalar.eq_of_val_eq hcx)
@@ -1638,7 +1639,62 @@ theorem linked_rows_ok (v : alloc.vec.Vec BeamcCore.Verify.encode.CompiledFunc) 
       subst hy'
       intro ho r' hr'
       have : rows.val ≤ r.val := by have : ¬ r.val < rows.val := hlt; omega
-      exact (hI ho).1 r' (by omega)
+      exact (hI ho).2.1 r' (by omega)
     · intro x' hx; cases Result.ok_injective hx
+
+
+/-- `meta.table` of the export table succeeding: `export_table_offset` finds the same symbol, at the
+range's start. -/
+theorem export_offset_of_table {out : BeamcCore.Verify.encode.CompiledProgram} {a b : Std.Usize}
+    (ht : BeamcCore.Verify.encode.verify.meta.table out beamc_core.abi.SYM_EXPORT_TABLE = ok (.Ok (a, b))) :
+    BeamcCore.Verify.encode.verify.export_table_offset out = ok (some a) := by
+  have keep := ht
+  unfold BeamcCore.Verify.encode.verify.meta.table at ht
+  unfold BeamcCore.Verify.encode.verify.export_table_offset
+  obtain ⟨i, hi, ht⟩ := (bind_eq_ok _ _ _).mp ht
+  rw [hi, bind_ok]
+  by_cases hil : i = alloc.vec.Vec.len out.symbols
+  · rw [if_pos hil] at ht
+    obtain ⟨_, -, ht⟩ := (bind_eq_ok _ _ _).mp ht
+    cases Result.ok_injective ht
+  · rw [if_neg hil] at ht
+    obtain ⟨s, hs, ht⟩ := (bind_eq_ok _ _ _).mp ht
+    have hlt := vidx_lt hs
+    have hlt' : i < alloc.vec.Vec.len out.symbols := by
+      show i.val < (alloc.vec.Vec.len out.symbols).val
+      simpa [alloc.vec.Vec.len] using hlt
+    simp only [hlt', ↓reduceIte, hs, bind_ok]
+    obtain ⟨a1, ha1, ht⟩ := (bind_eq_ok _ _ _).mp ht
+    have := BeamcProofs.Top.Orch.Exports.export_table_offset_table (out := out) (off := a1)
+      (ab := (a, b)) (by
+        unfold BeamcCore.Verify.encode.verify.export_table_offset
+        rw [hi, bind_ok, if_pos hlt', hs, bind_ok, ha1, bind_ok]) keep
+    have e : a1 = a := this
+    subst e
+    rw [ha1, bind_ok]
+
+
+/-- **(IMAGE-FUNS, rodata reading; E1)** The linked local fun rows `localFunIndexedRows` reads from a
+`finish_checked` image are the rows of the tail it linked, with their FunT indices, and they are the
+rows `check_linked_indices` walks: when that check returns `true` on the image, every row is
+`RowLinked`. Interface fixed with E1; the proof is E1's (`linked_rows_ok`, `export_offset_of_table`,
+and `finish_checked_localFunRows`'s reading of the tail). -/
+theorem finish_checked_linked_rows {E : Type} (ends : BeamcCore.Orch.PipelineEnds E) (e0 e1 : E)
+    (m : mach.PhysMachProgram) (target : Target) (c : Bool)
+    (img : BeamcCore.Verify.encode.CompiledProgram)
+    (h : BeamcCore.Orch.finish_checked ends e0 m target c = ok (.Ok img, e1)) :
+    ∃ (tail : alloc.vec.Vec Std.U8) (first rows : Std.Usize),
+      localFunIndexedRows img =
+        some ((rowsOf tail.val first.val rows.val).zip (rowIndicesOf tail.val first.val rows.val)) ∧
+      (∀ mod fid n, MachClosure m target mod fid n →
+        tailFuns img.funcs.val (rowsOf tail.val first.val rows.val) mod fid = some n) ∧
+      (c = true → ∀ mod fid n,
+        tailFuns img.funcs.val (rowsOf tail.val first.val rows.val) mod fid = some n ↔
+          MachClosure m target mod fid n) ∧
+      (∀ fi ff : Slice Std.U32,
+        BeamcCore.Orch.closure_rows.check_linked_indices img fi ff = ok true →
+        ∀ r < rows.val, RowLinked img.funcs.val fi.val ff.val tail.val first.val r) := by
+  -- TODO(IMAGE-FUNS (a), E1): rodata reading.
+  sorry
 
 end BeamcProofs.Top.Orch.LocalFuns
