@@ -53,16 +53,9 @@ CI_JOB_SPECS: dict[str, dict[str, Any]] = {
             "Test CI main reuse planner",
             "Test and clippy",
             "F0 trace (the non-extracted inputs of proofs/BeamcProofs/Top/F0/RunData.lean) matches a fresh run",
-        ),
-        "cache_prefix": "ci-check-v4-Linux-nodebug-",
-    },
-    "skip_verify_check": {
-        "job_name": "verify-check",
-        "required_steps": (
-            EXACT_TREE_STEP,
             "verify_encoded mutation check (fixtures, x86-64 / AArch64 / macOS AArch64; any escape fails)",
         ),
-        "cache_prefix": None,
+        "cache_prefix": "ci-check-v5-Linux-nodebug-",
     },
     "skip_check_aarch64": {
         "job_name": "check-aarch64",
@@ -71,7 +64,7 @@ CI_JOB_SPECS: dict[str, dict[str, Any]] = {
             "Install x86-64 binutils, and clippy",
             "Test",
         ),
-        "cache_prefix": "ci-check-aarch64-v3-Linux-nodebug-",
+        "cache_prefix": "ci-check-aarch64-v4-Linux-nodebug-",
     },
     "skip_wasm": {
         "job_name": "wasm",

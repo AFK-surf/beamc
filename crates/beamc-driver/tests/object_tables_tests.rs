@@ -71,8 +71,7 @@ fn pcln_mode_of(obj: &[u8]) -> (bool, bool) {
     (true, delta)
 }
 
-#[test]
-fn written_stack_maps_match_the_validated_table() {
+fn check_written_stack_maps_match_the_validated_table(target: Target) {
     let mut checked = 0usize;
     let mut glued = 0usize;
     let mut modes = std::collections::BTreeMap::new();
@@ -80,39 +79,52 @@ fn written_stack_maps_match_the_validated_table() {
     let mut failures = Vec::new();
     for file in corpus() {
         let raw = std::fs::read(&file).expect("read");
-        for target in TARGETS {
-            let Ok(p) = beamc_driver::compile_beams(&[&raw], target, true) else { continue };
-            let obj = beamc_driver::write_object(&p).expect("object");
-            match verify_object_tables(&p, &obj) {
-                Ok(()) => checked += 1,
-                Err(e) => failures.push(format!("{target:?} {}: {}", file.display(), e.message)),
+        let Ok(p) = beamc_driver::compile_beams(&[&raw], target, true) else { continue };
+        let obj = beamc_driver::write_object(&p).expect("object");
+        match verify_object_tables(&p, &obj) {
+            Ok(()) => checked += 1,
+            Err(e) => failures.push(format!("{target:?} {}: {}", file.display(), e.message)),
+        }
+        // With startup glue (an executable's object): versioned descriptor, packed tables.
+        let module = file.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+        for arity in [0u16, 1] {
+            let Ok(x) = beamc_driver::entry_xentry_symbol(&p, module, "main", arity) else { continue };
+            let mut g = p.clone();
+            if beamc_driver::append_entry_glue(&mut g, &x, arity).is_err() {
+                continue;
             }
-            // With startup glue (an executable's object): versioned descriptor, packed tables.
-            let module = file.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
-            for arity in [0u16, 1] {
-                let Ok(x) = beamc_driver::entry_xentry_symbol(&p, module, "main", arity) else { continue };
-                let mut g = p.clone();
-                if beamc_driver::append_entry_glue(&mut g, &x, arity).is_err() {
-                    continue;
+            let obj = beamc_driver::write_object(&g).expect("object");
+            match verify_object_tables(&g, &obj) {
+                Ok(()) => {
+                    glued += 1;
+                    *modes.entry(mode_of(&obj)).or_insert(0usize) += 1;
+                    *pcln_modes.entry(pcln_mode_of(&obj)).or_insert(0usize) += 1;
                 }
-                let obj = beamc_driver::write_object(&g).expect("object");
-                match verify_object_tables(&g, &obj) {
-                    Ok(()) => {
-                        glued += 1;
-                        *modes.entry(mode_of(&obj)).or_insert(0usize) += 1;
-                        *pcln_modes.entry(pcln_mode_of(&obj)).or_insert(0usize) += 1;
-                    }
-                    Err(e) => failures.push(format!("{target:?} {} (glued): {}", file.display(), e.message)),
-                }
-                break;
+                Err(e) => failures.push(format!("{target:?} {} (glued): {}", file.display(), e.message)),
             }
+            break;
         }
     }
     assert!(failures.is_empty(), "{} failures:\n{}", failures.len(), failures.join("\n"));
-    assert!(checked >= 300, "too few objects checked: {checked}");
-    assert!(glued >= 30, "too few glued objects checked: {glued}");
-    eprintln!("checked {checked} plain and {glued} glued objects; glued table forms (packed, compact, deflated): {modes:?}; line tables (packed, delta): {pcln_modes:?}");
-    assert!(modes.keys().any(|m| m.0), "no packed stack-map table exercised");
+    assert!(checked >= 100, "{target:?}: too few objects checked: {checked}");
+    assert!(glued >= 10, "{target:?}: too few glued objects checked: {glued}");
+    eprintln!("{target:?}: checked {checked} plain and {glued} glued objects; glued table forms (packed, compact, deflated): {modes:?}; line tables (packed, delta): {pcln_modes:?}");
+    assert!(modes.keys().any(|m| m.0), "{target:?}: no packed stack-map table exercised");
+}
+
+#[test]
+fn written_stack_maps_match_the_validated_table_x86_64() {
+    check_written_stack_maps_match_the_validated_table(Target::LinuxX86_64);
+}
+
+#[test]
+fn written_stack_maps_match_the_validated_table_linux_aarch64() {
+    check_written_stack_maps_match_the_validated_table(Target::LinuxAArch64);
+}
+
+#[test]
+fn written_stack_maps_match_the_validated_table_macos_aarch64() {
+    check_written_stack_maps_match_the_validated_table(Target::MacOSAArch64);
 }
 
 #[test]

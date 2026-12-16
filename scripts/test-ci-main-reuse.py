@@ -139,14 +139,14 @@ class TestCiMainReuse(unittest.TestCase):
                     "workflow_runs": [make_run(101)]
                 },
                 "/repos/AFK-surf/beamc/actions/runs/101/jobs": {
-                    "total_count": 4,
+                    "total_count": 3,
                     "jobs": full_ci_jobs(),
                 },
-                f"/repos/AFK-surf/beamc/actions/caches?ref=refs%2Fheads%2Fmain&key=ci-check-v4-Linux-nodebug-{RUST_KEY}-{LOCK_HASH}-{TODAY}": {
-                    "actions_caches": [make_cache_entry("ci-check-v4-Linux-nodebug-")]
+                f"/repos/AFK-surf/beamc/actions/caches?ref=refs%2Fheads%2Fmain&key=ci-check-v5-Linux-nodebug-{RUST_KEY}-{LOCK_HASH}-{TODAY}": {
+                    "actions_caches": [make_cache_entry("ci-check-v5-Linux-nodebug-")]
                 },
-                f"/repos/AFK-surf/beamc/actions/caches?ref=refs%2Fheads%2Fmain&key=ci-check-aarch64-v3-Linux-nodebug-{RUST_KEY}-{LOCK_HASH}-{TODAY}": {
-                    "actions_caches": [make_cache_entry("ci-check-aarch64-v3-Linux-nodebug-")]
+                f"/repos/AFK-surf/beamc/actions/caches?ref=refs%2Fheads%2Fmain&key=ci-check-aarch64-v4-Linux-nodebug-{RUST_KEY}-{LOCK_HASH}-{TODAY}": {
+                    "actions_caches": [make_cache_entry("ci-check-aarch64-v4-Linux-nodebug-")]
                 },
                 f"/repos/AFK-surf/beamc/actions/caches?ref=refs%2Fheads%2Fmain&key=ci-wasm-v2-Linux-{RUST_KEY}-{LOCK_HASH}-{TODAY}": {
                     "actions_caches": [make_cache_entry("ci-wasm-v2-Linux-")]
@@ -166,7 +166,6 @@ class TestCiMainReuse(unittest.TestCase):
             out,
             {
                 "skip_check": True,
-                "skip_verify_check": True,
                 "skip_check_aarch64": True,
                 "skip_wasm": True,
             },
@@ -199,7 +198,6 @@ class TestCiMainReuse(unittest.TestCase):
             out,
             {
                 "skip_check": False,
-                "skip_verify_check": False,
                 "skip_check_aarch64": False,
                 "skip_wasm": False,
             },
@@ -211,18 +209,18 @@ class TestCiMainReuse(unittest.TestCase):
         # check: Exact PR head tree on main skipped (e.g. stacked PR or behind main)
         jobs[0]["steps"][0]["conclusion"] = "skipped"
         # wasm: one gate skipped
-        jobs[3]["steps"][3]["conclusion"] = "skipped"
+        jobs[2]["steps"][3]["conclusion"] = "skipped"
         api = FakeGitHubAPI(
             {
                 "/repos/AFK-surf/beamc/actions/workflows/ci.yml/runs": {
                     "workflow_runs": [make_run(202)]
                 },
                 "/repos/AFK-surf/beamc/actions/runs/202/jobs": {
-                    "total_count": 4,
+                    "total_count": 3,
                     "jobs": jobs,
                 },
-                "/repos/AFK-surf/beamc/actions/caches?ref=refs%2Fheads%2Fmain&key=ci-check-aarch64-v3-Linux-nodebug-": {
-                    "actions_caches": [make_cache_entry("ci-check-aarch64-v3-Linux-nodebug-")]
+                "/repos/AFK-surf/beamc/actions/caches?ref=refs%2Fheads%2Fmain&key=ci-check-aarch64-v4-Linux-nodebug-": {
+                    "actions_caches": [make_cache_entry("ci-check-aarch64-v4-Linux-nodebug-")]
                 },
             }
         )
@@ -239,14 +237,13 @@ class TestCiMainReuse(unittest.TestCase):
             out,
             {
                 "skip_check": False,
-                "skip_verify_check": True,
                 "skip_check_aarch64": True,
                 "skip_wasm": False,
             },
         )
 
     def test_cache_is_fresh_exact_rust_cachekey_and_main_ref_only(self) -> None:
-        prefix = "ci-check-v4-Linux-nodebug-"
+        prefix = "ci-check-v5-Linux-nodebug-"
         # Exact match on refs/heads/main -> True
         self.assertTrue(
             mod.cache_is_fresh(
@@ -305,7 +302,7 @@ class TestCiMainReuse(unittest.TestCase):
                     "workflow_runs": [make_run(304)]
                 },
                 "/repos/AFK-surf/beamc/actions/runs/304/jobs": {
-                    "total_count": 4,
+                    "total_count": 3,
                     "jobs": full_ci_jobs(),
                 },
             }
@@ -323,7 +320,6 @@ class TestCiMainReuse(unittest.TestCase):
             out,
             {
                 "skip_check": False,
-                "skip_verify_check": True,
                 "skip_check_aarch64": False,
                 "skip_wasm": False,
             },
@@ -501,7 +497,6 @@ class TestCiMainReuse(unittest.TestCase):
             out,
             {
                 "skip_check": False,
-                "skip_verify_check": False,
                 "skip_check_aarch64": False,
                 "skip_wasm": False,
             },
@@ -547,7 +542,6 @@ class TestCiMainReuse(unittest.TestCase):
                 lines,
                 [
                     "skip_check=false",
-                    "skip_verify_check=false",
                     "skip_check_aarch64=false",
                     "skip_wasm=false",
                 ],
