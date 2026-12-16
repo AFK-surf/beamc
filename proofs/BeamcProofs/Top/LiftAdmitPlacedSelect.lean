@@ -17,7 +17,7 @@ open BeamcProofs.Opt.Extracted
 open BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Sim.BeamToSsa.LiftMixed
 open BeamcProofs.Top.LiftHopGeneric
-open private lowerSingle lowerComparison lowerBits lowerStructured lowerFloat lowerBitsExtra lowerRecords
+open private lowerSingle lowerComparison comparison lowerBits lowerStructured lowerFloat lowerBitsExtra lowerRecords
   lowerFrameAndTypes from BeamcProofs.Frontend.DecodeInstructions
 open private decodeTypeGuardKind from BeamcProofs.Sim.BeamToSsa.LiftGuard
 
@@ -28,7 +28,7 @@ theorem lower_select_val_none {ctx : Frontend.Context} {pc : Nat} {ins : beamc_c
     {r f : U32} {entries : alloc.vec.Vec beamc_core.beam.BeamArg} (op : ins.opcode.val = 59)
     (args : ins.args.val = [.XReg r, .Label f, .List entries]) :
     Frontend.lowerInstruction ctx pc ins = none := by
-  simp [Frontend.lowerInstruction, op, args, lowerSingle, lowerComparison, lowerBits, lowerStructured,
+  simp [Frontend.lowerInstruction, op, args, lowerSingle, lowerComparison, comparison, lowerBits, lowerStructured,
     lowerFloat, lowerBitsExtra, lowerRecords, lowerFrameAndTypes]
 
 /-- On `select_val`, `lowerSource` succeeds only through `decodeSelect`, to one `.select`. -/
@@ -62,7 +62,7 @@ continues; it never stops (the select jumps whenever it reads its operands). -/
 theorem placed_select_core (pi : PlacedInputs) {runtime : Runtime World} {core : ssa.SsaProgram}
     [LiftMixed.ProgOf core] {real : RealLift core} {lifted : LiftSsaExt.Program}
     {folded : LiftGuard.SourceProgram} {entry s t : State World}
-    (setting : Setting runtime core real lifted folded) (allowed : F0Only real)
+    (setting : Setting runtime core real lifted folded) (_allowed : F0Only real)
     (tailBif : F0TailBif real)
     (safe : SafeFrom (LiftGuard.sourceStep runtime folded) entry)
     (reached : ProgramSimulation.Reachable (LiftGuard.sourceStep runtime folded) entry s)
