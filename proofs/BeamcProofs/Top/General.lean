@@ -34,6 +34,7 @@ import BeamcProofs.Top.EntriesRun
 import BeamcProofs.Top.DecodeProj
 import BeamcProofs.Top.LiftHopF0Wired
 import BeamcProofs.Top.CertifiedX86Only
+import BeamcProofs.Sim.BeamToSsa.LiftF0ExtLink
 
 namespace BeamcProofs.Top.General
 
@@ -611,14 +612,14 @@ theorem realLift_all : Stmt.realLift := by
   intro prod raw target witness st img run link linkNames inFragment plan rawMods nms prep projected
   exact ⟨realLiftOfRun run link linkNames inFragment plan rawMods nms prep projected, rfl, rfl, rfl⟩
 
-/-- `REFERENCE-F0` at a certified run, under any external table: the lifter's output is in
-`CoreToFullSsa.program`'s domain. `referenceF0`'s argument reads only the run's beam program, plan
-and lift, never the linkage; the narrow check gives its inputs (`NarrowFacts`,
-`directTailsLinked_of_lift`, `directCallsLinked_of_lift`). -/
-theorem reference_of_run {prod : Production} {raw : List (Slice Std.U8)} {target : Target}
+/-- `REFERENCE-F0` at a certified run, under any external table (`REFERENCE-F0-RAISE`): every
+function of the lifter's output is F0 rows `programExt` accepts (`RefFunctionExt`). The argument
+reads only the run's beam program, plan and lift, never the linkage; the narrow check gives its
+inputs (`NarrowFacts`, `directTailsLinked_of_lift`, `directCallsLinked_of_lift`). -/
+theorem refFunctions_of_run {prod : Production} {raw : List (Slice Std.U8)} {target : Target}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img : Image}
-    (run : CertifiedRun prod raw target witness st img) (external : Exports) :
-    ∃ std, CoreToFullSsa.program st.core external = some std := by
+    (run : CertifiedRun prod raw target witness st img) :
+    ∀ f ∈ st.core.functions.val, CoreToFullSsa.RefFunctionExt (CoreToFullSsa.programLink st.core) f := by
   obtain ⟨_, _, _, spec, _, _⟩ := run
   have narrow : BeamcCore.Lift.ssa.program.check_narrow st.beam st.core true = ok (.Ok ()) := by
     have h := spec.narrow
@@ -636,7 +637,6 @@ theorem reference_of_run {prod : Production} {raw : List (Slice Std.U8)} {target
   have directCalls := LiftHopGeneric.directCallsLinked_of_lift spec.lifted prepared
     (fun m mem => decoded_member spec.decoded m (by rw [← spec.program]; exact mem)) narrow
   have typed := NarrowFacts.constTyped_of_narrow narrow
-  apply CoreToFullSsa.program_some
   intro f member
   obtain ⟨i, atI⟩ := List.getElem?_of_mem member
   obtain ⟨plan', prepared', -, lifted, -⟩ := LiftProgram.lift_program_tables spec.lifted
@@ -655,29 +655,52 @@ theorem reference_of_run {prod : Production} {raw : List (Slice Std.U8)} {target
     intro info m atInfo atModule
     exact shapes _ info m atInfo atModule
   have rows := LiftF0Rows.lift_function_f0 shape (fun _ _ _ _ _ _ => LiftF0Rows.callsDirect_true _) run'
-  exact LiftHopGeneric.refFunction_of_rows (LiftHopGeneric.verify_code_of_function verified) rows
+  exact LiftHopGeneric.refFunctionExt_of_rows (LiftHopGeneric.verify_code_of_function verified) rows
     (directTails f member) (directCalls f member) (typed f member)
 
-/-- **`LIFT-LINK` for every certified run** (narrow build): the lifter takes its reference rows
-(`reference_of_run`, `LiftSsaExt.program_reference`), under any linkage. -/
+/-- **The lift link at a certified run** (`REFERENCE-F0-RAISE`): `LIFT-LINK`, G1 and `LIFT-PROJECT`
+at once, under any external table (`LiftF0ExtLink.f0_ext_link`). -/
+theorem ext_of_run {prod : Production} {raw : List (Slice Std.U8)} {target : Target}
+    {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img : Image}
+    (run : CertifiedRun prod raw target witness st img) (external : Exports) :
+    ∃ input lifted, CoreToFullSsa.programExt st.core external = some input ∧
+      LiftSsaExt.program st.core external = some lifted ∧ LiftVertical.Representable lifted ∧
+      LiftVertical.project lifted = input :=
+  LiftF0ExtLink.f0_ext_link (refFunctions_of_run run)
+
+/-- Where no `func_info` raise survives compaction, the conclusion is `main`'s: the reference
+translation is defined and `programExt` is it (`programExt_eq_program_of_noRaise`). -/
+theorem reference_of_run_noRaise {prod : Production} {raw : List (Slice Std.U8)} {target : Target}
+    {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img : Image}
+    (run : CertifiedRun prod raw target witness st img) (external : Exports)
+    (noRaise : ∀ f ∈ st.core.functions.val, ∀ b ∈ f.blocks.val, ∀ cls reason, b.term ≠ .Raise cls reason) :
+    ∃ std, CoreToFullSsa.program st.core external = some std ∧
+      CoreToFullSsa.programExt st.core external = some std :=
+  CoreToFullSsa.programExt_eq_program_of_noRaise external (refFunctions_of_run run) noRaise
+
+/-- **`LIFT-LINK` for every certified run** (narrow build): the lifter's linked program exists
+(`ext_of_run`), under any linkage. -/
 theorem liftLinks_all : Stmt.liftLinks := by
   intro World isa model prod raw target witness st img run
-  obtain ⟨std, accepted⟩ := reference_of_run run (linkExternal model.link)
-  exact ⟨_, LiftSsaExt.program_reference accepted⟩
+  obtain ⟨_, lifted, _, linked, _⟩ := ext_of_run run (linkExternal model.link)
+  exact ⟨lifted, linked⟩
 
-/-- **`OPT-IN-LINK` for every certified run** (narrow build): `programExt` agrees with the
-reference translation on its domain (`programExt_of_program`). -/
+/-- **`OPT-IN-LINK` for every certified run** (narrow build): `programExt` is defined on the
+lifter's output (`ext_of_run`). -/
 theorem inputLinks_all : Stmt.inputLinks := by
   intro World isa model prod raw target witness st img run
-  obtain ⟨std, accepted⟩ := reference_of_run run (linkExternal model.link)
-  exact ⟨_, CoreToFullSsa.programExt_of_program accepted⟩
+  obtain ⟨input, _, full, _⟩ := ext_of_run run (linkExternal model.link)
+  exact ⟨input, full⟩
 
-/-- **`LIFT-PROJECT` for every certified run** (narrow build): inside the reference translation's
-domain (`liftProject_of_program`). -/
+/-- **`LIFT-PROJECT` for every certified run** (narrow build): the projection of the lifter's
+linked program is `programExt`'s (`ext_of_run`; inside the reference translation's domain it is
+`liftProject_of_program`). -/
 theorem liftProject_all : Stmt.liftProject := by
   intro World isa model prod raw target witness st img run lifted input linked full
-  obtain ⟨std, accepted⟩ := reference_of_run run (linkExternal model.link)
-  exact liftProject_of_program linked accepted full
+  obtain ⟨input', lifted', full', linked', _, projected⟩ := ext_of_run run (linkExternal model.link)
+  obtain rfl : lifted' = lifted := Option.some.inj (linked'.symm.trans linked)
+  obtain rfl : input' = input := Option.some.inj (full'.symm.trans full)
+  exact projected
 
 /-- **`LIFT-HOP` for every certified run** (narrow build): `liftHop_f0_wired` at the run's own
 `RealLift` (`realLiftOfRun`, whose beam program is the run's), narrow from the run's

@@ -6,9 +6,8 @@ of `OpenObligations` (F0 closure table rows 7 and 8'), with `model.link := RunDa
   (`LiftSsaExt.program`), with the concrete linked program `f0Lifted`;
 * row 8', `LIFT-PROJECT` (`liftProject`): its projection to `FullSsa` is the full-form
   translation `f0Input` (`LinksWitness`). `stF0.core` is in the domain of the reference translation
-  `CoreToFullSsa.program` (the lifter's `func_info` raise blocks are removed by
-  `compact_and_mark_loops`, `LiftF0Rows.lift_function_f0_no_raise`), so `liftProject_of_program`
-  gives the field.
+  `CoreToFullSsa.program` (nothing in `stF0` jumps to a `func_info` raise block, so
+  `compact_and_mark_loops` removes them all), so `liftProject_of_program` gives the field.
 
 The AArch64 run (`stF0A64`) shares these stages, and the same fields hold there (last section).
 

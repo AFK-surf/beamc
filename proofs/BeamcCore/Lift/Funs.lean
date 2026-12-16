@@ -31379,10 +31379,10 @@ def ssa.program.append_nodes
     Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
 @[global_simps, irreducible]
-def ssa.program.CERTIFIED_OPCODES : Array Std.U16 11#usize :=
-  Array.make 11#usize [
-    1#u16, 2#u16, 3#u16, 4#u16, 5#u16, 6#u16, 16#u16, 19#u16, 64#u16, 78#u16,
-    153#u16
+def ssa.program.CERTIFIED_OPCODES : Array Std.U16 12#usize :=
+  Array.make 12#usize [
+    1#u16, 2#u16, 3#u16, 4#u16, 5#u16, 6#u16, 16#u16, 19#u16, 61#u16, 64#u16,
+    78#u16, 153#u16
     ]
 
 /-- [beamc_core::ssa::program::opcode_allowed]: loop body 0:
@@ -31708,7 +31708,34 @@ def ssa.program.narrow_instr (ins : beam.BeamInstr) : Result Bool := do
                     else ok false
                   else ok false
                 else ok false
-              else ok true
+              else
+                if ins.opcode = 61#u16
+                then
+                  let i := alloc.vec.Vec.len ins.args
+                  if i = 1#usize
+                  then
+                    let ba ←
+                      alloc.vec.Vec.index
+                        (core.slice.index.SliceIndexUsizeSlice beam.BeamArg)
+                        ins.args 0#usize
+                    match ba with
+                    | beam.BeamArg.LiteralInt _ => ok false
+                    | beam.BeamArg.BigInt _ => ok false
+                    | beam.BeamArg.Atom _ => ok false
+                    | beam.BeamArg.XReg _ => ok false
+                    | beam.BeamArg.YReg _ => ok false
+                    | beam.BeamArg.FReg _ => ok false
+                    | beam.BeamArg.Label _ => ok true
+                    | beam.BeamArg.LiteralRef _ => ok false
+                    | beam.BeamArg.FloatBits _ => ok false
+                    | beam.BeamArg.List _ => ok false
+                    | beam.BeamArg.AllocList _ => ok false
+                    | beam.BeamArg.TypedReg _ _ _ => ok false
+                    | beam.BeamArg.Unsigned _ => ok false
+                    | beam.BeamArg.Nil => ok false
+                    | beam.BeamArg.Char _ => ok false
+                  else ok false
+                else ok true
     else ok false
   else ok false
 

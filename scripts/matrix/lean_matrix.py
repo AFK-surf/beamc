@@ -21,8 +21,10 @@ sub-variants, the evidence lists what is covered):
 * lower: `lowHop_all` (stage `lower`, Top/General.stages.tsv; P-LOWSEM) is one statement for
   the whole lowered program, with no per-construct lemma: status `open` for every construct
   `CoreToFullSsa.instr` / `term` / `prim` lowers (Opt/Extracted/CoreToFullSsa.lean; a `PrimOp`
-  lowered for some sub-variants only is `none`, its covered sub-variants listed), `none` for the rest
-  (they reach FullSsa only as extended rows, `programExt`, whose lowering is not stated).
+  lowered for some sub-variants only is `none`, its covered sub-variants listed); a terminator only
+  `CoreToFullSsaExt.termExt` lowers (`Raise`) is `open` too, since `lowHop_all` is stated over
+  `programExt`; `none` for the rest (extended instruction rows, whose lowering is not stated per
+  construct).
 
 usage: lean_matrix.py <checkout> [stages.tsv]  (prints the TSV)
 """
@@ -92,6 +94,12 @@ lower_instr = set(re.findall(r'\| \.([A-Za-z0-9]+) ', ib))
 tb = c2f[c2f.index('\ndef term '):] if '\ndef term ' in c2f else ''
 tb = tb[:tb.index('\n\n')] if tb else ''
 lower_term = set(re.findall(r'\| \.([A-Za-z0-9]+)', tb))
+# terminators only the extended translation lowers (`termExt`, `programExt`): `lowHop_all` is
+# stated over `programExt`, so they are covered by it like the reference ones
+c2fe = rd('proofs/BeamcProofs/Opt/Extracted/CoreToFullSsaExt.lean')
+teb = c2fe[c2fe.index('\ndef termExt '):] if '\ndef termExt ' in c2fe else ''
+teb = teb[:teb.index('\n\n')] if teb else ''
+lower_term_ext = set(re.findall(r'\| \.([A-Za-z0-9]+)', teb)) - lower_term
 pb = c2f[c2f.index('\ndef prim '):]
 pb = pb[:pb.index('\n\n')]
 prim_lowered = set(re.findall(r'\| \.([A-Za-z0-9]+)', pb)) | {'Bif'}
@@ -132,6 +140,8 @@ for kind, v in rows:
         st, ev = 'none', f'only sub-variants {subs} lowered by CoreToFullSsa.prim; lowHop_all {lowhop}'
     elif lowered:
         st, ev = 'open', f'CoreToFullSsa lowers it; lowHop_all {lowhop} (P-LOWSEM, one whole-program statement, no per-construct lemma)'
+    elif kind == 'SsaTerm' and v in lower_term_ext:
+        st, ev = 'open', f'CoreToFullSsaExt.termExt lowers it (programExt only); lowHop_all {lowhop} is stated over programExt (P-LOWSEM, one whole-program statement, no per-construct lemma)'
     else:
         st, ev = 'none', 'not in CoreToFullSsa.instr/term (extended row only, lowering not stated)'
     out.append(f'{name}\tlower\t{st}\t{ev}')

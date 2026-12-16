@@ -962,7 +962,7 @@ local macro "proj_start" : tactic => `(tactic| (
   intro link m d bytes hd hm atomsIn narrow lits ctx hctx ins mem op shape pc
   simp only [LiftAdmit.specLabel, LiftAdmit.specFuncInfo, LiftAdmit.specIntCodeEnd, LiftAdmit.specCall,
     LiftAdmit.specCallLast, LiftAdmit.specCallOnly, LiftAdmit.specReturn, LiftAdmit.specMove,
-    LiftAdmit.specCallExtOnly, LiftAdmit.specLine, LiftAdmit.specTestHeap] at op shape
+    LiftAdmit.specCallExtOnly, LiftAdmit.specLine, LiftAdmit.specTestHeap, LiftAdmit.specJump] at op shape
   subst hm
   set m := stripReflection d with hmDef
   obtain ⟨dv, hl, ops⟩ := decode_module_operands hd
@@ -1075,10 +1075,46 @@ theorem proj_testHeap : ProjOk LiftAdmit.specTestHeap := by
   exact lower_test_heap_isSome ctx pc ins a0 live op h
     ((heap_need_ok_true pheap).2 op a0 (by simp [h]))
 
+/-- `jump Label`: the validator requires a label other than 0 (`label_required`) that the module
+defines, so the reference front end resolves it to a PC. -/
+theorem proj_jump : ProjOk LiftAdmit.specJump := by
+  proj_start
+  cases Loader.entry_of hoi (X := 61#u32) (by rw [op]; rfl) opInfo_61
+  obtain ⟨l, h⟩ := shape
+  have opc : ins.opcode = 61#u16 := UScalar.eq_of_val_eq (by rw [op]; rfl)
+  have k0 := Loader.kindAt spec_L kinds' 0 (by simp) _ rfl (.Label l) (by simp [h])
+  rw [opc] at k0
+  obtain ⟨l', same, nz⟩ := kind_label_jump k0
+  cases same
+  have inRange : ArgInRange d (alloc.vec.Vec.deref dv) (.Label l) := rng (.Label l) (by simp [h])
+  have defined : LabelDefined d l.val := by
+    rcases inRange with zero | ⟨lt, set⟩
+    · exact absurd zero nz
+    · apply check_labels_defined hl
+      have e : (alloc.vec.Vec.deref dv).val = dv.val := BeamcProofs.Ssa.deref_val dv
+      have got : (alloc.vec.Vec.deref dv).val[l.val]? = some true := by
+        rw [List.getElem?_eq_getElem lt]
+        exact congrArg some set
+      rwa [e] at got
+  have arityAll : ∀ i ∈ d.code.val, ∃ oi, beam.opcodes.op_info (UScalar.cast .U32 i.opcode) =
+      ok (some oi) ∧ i.args.val.length = oi.arity.val := fun i im => by
+    obtain ⟨oi, hoi, len, _⟩ := check_instr_operands_facts (ops i im)
+    exact ⟨oi, hoi, len⟩
+  obtain ⟨index, tgt, inside⟩ := labelDefined_target arityAll defined
+  have off : index < ctx.offsets.size := by
+    rw [hoff]
+    simp [hmDef, instructionOffsets, List.length_scanl, stripReflection]
+    omega
+  have tgtM : target ctx.module l.val = some index := by rw [hm]; exact tgt
+  have resolved : ctx.jumpTarget (.Label l) = some ctx.offsets[index] := by
+    simp [Context.jumpTarget, nz, Context.pc, tgtM, off]
+  rw [BeamcProofs.Opt.Extracted.LiftBridge.lower_jump ctx pc ins (.Label l) _ op h resolved]
+  rfl
+
 /-- **The `projects` field of every entry.** -/
 theorem projects_all : ∀ spec ∈ LiftAdmit.admittedSpecs, ProjOk spec :=
   LiftAdmit.forall_spec proj_label proj_funcInfo proj_intCodeEnd proj_call proj_callLast proj_callOnly
-    proj_return proj_move proj_callExtOnly proj_line proj_testHeap
+    proj_return proj_move proj_callExtOnly proj_line proj_testHeap proj_jump
 
 /-- Every admitted instruction of a decoded module lowers under the reference front end. -/
 theorem lower_f0 (hd : beam.decode_module bytes = ok (.Ok d)) (hm : m = stripReflection d)
