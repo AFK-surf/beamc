@@ -159,11 +159,14 @@ theorem tail_after_admitted {core : BeamcCore.Opt.ssa.SsaProgram} [ProgOf core] 
       revert member; simp [beamc_core.beam.opcodes.OP_DEALLOCATE]
     have hempty : alloc.vec.Vec.is_empty site.state.hstack = ok true := by
       simp [alloc.vec.Vec.is_empty, empty]
+    have biRunU : alloc.vec.Vec.index_usize site.lifted.input.m.code j = ok bi := by
+      rw [← alloc.vec.Vec.index_slice_index]; exact biRun
     have retNe : BeamcCore.Lift.beam.opcodes.OP_RETURN ≠ beamc_core.beam.opcodes.OP_DEALLOCATE := by
       simp [BeamcCore.Lift.beam.opcodes.OP_RETURN, beamc_core.beam.opcodes.OP_DEALLOCATE]
     by_cases ret : bi.opcode = BeamcCore.Lift.beam.opcodes.OP_RETURN
     · have one : n = 1#usize := by
         simp [biRun, notDealloc, lt, ret, retNe, hempty] at run
+        try simp [ltv, biRunU, ret] at run
         first
           | exact (Result.ok_injective run).symm
           | exact run.symm
@@ -173,6 +176,7 @@ theorem tail_after_admitted {core : BeamcCore.Opt.ssa.SsaProgram} [ProgOf core] 
       exact ⟨fun _ => ⟨bi, biAt, ret⟩, fun _ => by decide⟩
     · have zero : n = 0#usize := by
         simp [biRun, notDealloc, lt, ret] at run
+        try simp [ltv, biRunU, ret] at run
         first
           | exact (Result.ok_injective run).symm
           | exact run.symm
@@ -188,6 +192,7 @@ theorem tail_after_admitted {core : BeamcCore.Opt.ssa.SsaProgram} [ProgOf core] 
     simp only [lt, ↓reduceIte, bind_ok] at run
     have zero : n = 0#usize := by
       simp [lt] at run
+      try simp [show ¬ j.val < stop.val from lt] at run
       first
         | exact (Result.ok_injective run).symm
         | exact run.symm
