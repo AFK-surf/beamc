@@ -259,3 +259,19 @@ target walk's final epoch, before the src walk), so only `wexpand`'s soundness i
 `alloc_word`'s soundness (`W_ALLOC`) is not a premise of rule 6. It is owed where `alloc_word` is
 reached, the exit's `vword` in the walk's own epoch (B3), and its statement must carry the memory
 agreement of the epoch's writes at the point the word is used.
+
+## U1 composition: premises of `u1raised_at_barrier` (LV, lead 12-16 10:12 / 10:16)
+
+`u1raised_at_barrier` (`U1Compose.lean`) discharges `src_taken_sound`'s `u1raised` (P2 (b+): no
+`erase`; the src step carries the machine call's trace) from a paired BIF barrier: BAR-ROW is
+proved from `Sim.F0.step_call'` (`barrier_rowSat`; for `abiTable` the row's `sem = .bifDirect` by
+`rfl`), the arguments from `BarArgsDenote` (`args_fullRepr`), then P1's `u1raised_of_barrier`.
+
+| id | premise | carries | owner | date |
+|---|---|---|---|---|
+| `BAR-ROW` | the machine step at the barrier's `CallFunc` (`calleeAt = .thunk .bifDirect`) | `RowSat` + `sem = .bifDirect` | **proved** (`barrier_rowSat`); V2 adds the `one_op_callBifDirect` wrapper in #1771 | closed by this file |
+| `BARRIER-ARGS-AT-EPOCH` | `words`: the valuation's word of argument node `i` is the machine's argument register `2 + i` | `args` | RC (#1680) | (existing row) |
+| `U1-ARGS-PRESENT` | `present` / `term`: every src operand register of the `CallBif` holds a value, of the `Term` lane | `args` | LV (from `SafeFrom` at the row and the call's operand typing) | 12-16 21:00 |
+| `BIF-KEY` | `key`: `prog.bifOfKey (arg 1) = (ma, fa, |xs|)` | `key` | LV (barrier `imm` = the src key via `pair_barrier_args`; the `bifs` table ↔ `prog.bifOfKey` link: E2 if not in the tree) | 12-16 21:00 |
+| `U1-WORLD` | `world`: the src process's world is the machine's | `world` | LV (an `InvBody` conjunct; touches P3's 15:00 SHA, `CutInvStep` #1759, #1744) | 12-16 21:00 |
+| `U1-NV` | `nv`: the return register holds `THE_NON_VALUE` after the call | `nv` | LV (the walk's justified `SetCC(Eq, result, THE_NON_VALUE)` through the coherent valuation) | 12-16 21:00 |

@@ -1,0 +1,124 @@
+import BeamcProofs.RouteB.Checker.Rule6Args
+import BeamcProofs.RouteB.Checker.U1Raised
+import BeamcProofs.Sim.F0.FinishMach
+
+/-!
+# U1, the composition layer (LV): discharging `src_taken_sound`'s `u1raised`
+
+`SsaSym/SrcWalk.lean` `src_taken_sound` takes `u1raised`: at a src `CallBif dst ma fa xs (some t)`
+row whose exception check decided `raised`, the src operands read to `vs` and the src `callBif`
+raises (with some trace; P2 (b+), 12-16). P1's `u1raised_of_barrier` gives that from facts about
+the paired machine call. This file supplies those facts from what the composition layer sees at a
+paired BIF barrier:
+
+* **BAR-ROW** (`barrier_rowSat`): the machine step at a `CallFunc` whose thunk is `bifDirect` is
+  that call and satisfies its row, whose `sem` is `.bifDirect` (`Sim.F0.step_call'`, V2 12-16);
+* **the arguments** (`args_fullRepr`): the barrier pairing's `BarArgsDenote` (P1
+  `pair_barrier_args`) read in the composition's coherent valuation of the barrier's epoch, at the
+  `Term` lane, with the valuation's argument words being the machine's argument registers and the
+  valuation's view below the machine's heap view;
+* `world`, `modm`, `key`, `nv` as `u1raised_of_barrier` takes them.
+
+Named premises of this Draft (OPEN rows, see `RULES.md`):
+* `words` — **BARRIER-ARGS-AT-EPOCH** (RC #1680): at the barrier, the valuation's word of argument
+  node `i` is the machine's argument register `2 + i`;
+* `present` / `term` — **U1-ARGS-PRESENT** (LV): every src operand register holds a value, of the
+  `Term` lane (from `SafeFrom` and the BIF call's typing at the row);
+* `key` — **BIF-KEY** (LV / E2): the machine's key register names the src `(ma, fa, |xs|)`;
+* `world`, `nv` — **U1-WORLD** / **U1-NV** (LV): the src process's world is the machine's (an
+  `InvBody` conjunct to add), and the walk's justified `SetCC(Eq, result, THE_NON_VALUE)` read
+  through the coherent valuation after the call.
+-/
+
+namespace BeamcProofs.RouteB.Checker.U1Compose
+
+open BeamcProofs.Sim BeamcProofs.Sim.MachEv
+open BeamcProofs.Spec (Runtime Trace FullVal)
+open BeamcProofs.Spec.FullMachine (RegFile)
+open BeamcProofs.Spec.FullSsa (Operand Operand.read)
+open BeamcProofs.Opt.Extracted.CoreToFullSsa (slot operand)
+open BeamcProofs.SsaSym (valLane)
+open BeamcProofs.SsaSym.W
+open BeamcProofs.RouteB.Checker.MachInv (wArena PathVal)
+open BeamcProofs.RouteB.Cut.Word
+open BeamcProofs.RouteB.Checker.Rule6Args (BarArgsDenote)
+
+variable {W : Type} {arch : Arch} {abi : Abi} {prog : Prog}
+
+/-- **BAR-ROW.** At a `CallFunc` site whose callee is the `bifDirect` thunk, any machine step is the
+call and satisfies the thunk's row, whose `sem` is `.bifDirect` (for the production table,
+`abiTable`, by `rfl`). -/
+theorem barrier_rowSat {tbl : AbiTable W} {runtime : Runtime W} {s s' : MachEv.State W}
+    {tr : Trace} (hc : tbl.calleeAt prog s.func s.m.pc = some (.thunk .bifDirect))
+    (hsem : (tbl.row (.thunk .bifDirect)).sem = .bifDirect)
+    (e : MachEvStep arch abi prog tbl runtime s tr s') :
+    RowSat arch abi prog runtime tbl.signals (tbl.row (.thunk .bifDirect)) s tr s' ∧
+      (tbl.row (.thunk .bifDirect)).sem = .bifDirect :=
+  ⟨(BeamcProofs.Sim.F0.step_call' hc e).2, hsem⟩
+
+/-- The production table's `bifDirect` row is a `bifDirect` row. -/
+theorem abiTable_bifDirect_sem (thunkOf : Nat → Option ThunkKind)
+    (unpack : BitVec 64 → Option (Nat × Nat × Nat))
+    (exportOf : Nat → Nat → Nat → Option (BitVec 64)) :
+    ((abiTable (W := W) arch thunkOf unpack exportOf).row (.thunk .bifDirect)).sem = .bifDirect :=
+  rfl
+
+/-- **The arguments.** The barrier pairing's `BarArgsDenote`, read in a coherent valuation of the
+barrier's epoch whose argument words are the machine's argument registers and whose view lies
+below the machine's heap view, gives `u1raised_of_barrier`'s `args`. -/
+theorem args_fullRepr {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env}
+    {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {lits : BeamcCore.CertCheck.certcheck_word.Lits}
+    {ep : Aeneas.Std.U32} {entry : List BeamcCore.Opt.ssa.ValId} {regs : RegFile}
+    {xs : List BeamcCore.Opt.ssa.ValId} {bargs : List Aeneas.Std.U32}
+    (bad : BarArgsDenote f V ar lits ep entry regs xs bargs)
+    {Ew : WEnv} {ρ : Nat → BitVec 64} (pv : PathVal (wArena ar) Ew ρ) (hep : Ew.epoch = ep.val)
+    (vsem : ValSem f V ar Ew) (lt : LitsTrue ρ lits)
+    (live : ∀ i (hi : i < bargs.length), LiveSub Ew ar bargs[i])
+    {sm : MachEv.State W}
+    (words : ∀ i (hi : i < bargs.length), arch.arg sm.m (2 + i) = ρ bargs[i].val)
+    (vle : Ew.view.Le (heapView arch prog sm))
+    (present : ∀ i (hi : i < xs.length), ∃ v, regs (slot entry xs[i]) = some v)
+    (term : ∀ i (hi : i < xs.length) v, regs (slot entry xs[i]) = some v → valLane v = .Term) :
+    ∀ i (hi : i < xs.length), ∃ v, regs (slot entry xs[i]) = some v ∧
+      FullRepr (heapView arch prog sm) (arch.arg sm.m (2 + i)) v := by
+  intro i hi
+  have ha : i < bargs.length := bad.1 ▸ hi
+  obtain ⟨v, hv⟩ := present i hi
+  refine ⟨v, hv, ?_⟩
+  have lr := bad.2 Ew ρ pv hep vsem lt i hi ha (live i ha) v hv
+  rw [term i hi v hv] at lr
+  rw [words i ha]
+  exact FullRepr.mono vle lr
+
+/-- **`u1raised` at a paired BIF barrier** (the composition, Draft): BAR-ROW from the machine step
+at the `bifDirect` call, the arguments from `BarArgsDenote`, then P1's `u1raised_of_barrier`. The
+conclusion is `src_taken_sound`'s `u1raised` body, with the machine call's own trace. -/
+theorem u1raised_at_barrier {tbl : AbiTable W} {runtime : Runtime W} {sm sm' : MachEv.State W}
+    {tr : Trace} (hc : tbl.calleeAt prog sm.func sm.m.pc = some (.thunk .bifDirect))
+    (hsem : (tbl.row (.thunk .bifDirect)).sem = .bifDirect)
+    (step : MachEvStep arch abi prog tbl runtime sm tr sm')
+    {s : BeamcProofs.Spec.FullMachine.State W}
+    (world : s.process.world = sm.proc.world) (modm : prog.modAtom sm.func = s.currentModule)
+    {entry : List BeamcCore.Opt.ssa.ValId} {ma fa : Aeneas.Std.U32}
+    {xs : List BeamcCore.Opt.ssa.ValId}
+    (key : prog.bifOfKey (arch.arg sm.m 1).toNat = some (ma.val, fa.val, xs.length))
+    {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env}
+    {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {lits : BeamcCore.CertCheck.certcheck_word.Lits}
+    {ep : Aeneas.Std.U32} {bargs : List Aeneas.Std.U32}
+    (bad : BarArgsDenote f V ar lits ep entry s.frame.regs xs bargs)
+    {Ew : WEnv} {ρ : Nat → BitVec 64} (pv : PathVal (wArena ar) Ew ρ) (hep : Ew.epoch = ep.val)
+    (vsem : ValSem f V ar Ew) (lt : LitsTrue ρ lits)
+    (live : ∀ i (hi : i < bargs.length), LiveSub Ew ar bargs[i])
+    (words : ∀ i (hi : i < bargs.length), arch.arg sm.m (2 + i) = ρ bargs[i].val)
+    (vle : Ew.view.Le (heapView arch prog sm))
+    (present : ∀ i (hi : i < xs.length), ∃ v, s.frame.regs (slot entry xs[i]) = some v)
+    (term : ∀ i (hi : i < xs.length) v, s.frame.regs (slot entry xs[i]) = some v →
+      valLane v = .Term)
+    (nv : sm'.m.regs arch.retReg = theNonValue) :
+    ∃ vs exc process, (xs.map (operand entry)).mapM (Operand.read s.frame.regs) = some vs ∧
+      runtime.callBif s.process s.currentModule ma.val fa.val vs = (.raised exc, process, tr) := by
+  obtain ⟨sat, sem⟩ := barrier_rowSat hc hsem step
+  exact BeamcProofs.RouteB.Checker.Rule6.u1raised_of_barrier sat sem world modm key
+    (args_fullRepr bad pv hep vsem lt live words vle present term) nv
+
+end BeamcProofs.RouteB.Checker.U1Compose
