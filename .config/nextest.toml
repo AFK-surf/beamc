@@ -33,7 +33,8 @@ filter = '''
 threads-required = "num-test-threads"
 priority = -10
 
-# Internal multi-threaded corpus gate: spawns `available_parallelism().min(8)` threads.
+# Internal multi-threaded corpus gate (it also carries the object-table corpus gate on the same
+# builds): spawns `available_parallelism().min(8)` threads.
 # Run it early with all test-thread slots so it saturates all cores cleanly without
 # oversubscribing against other heavy corpus tests.
 [[profile.default.overrides]]
@@ -45,13 +46,10 @@ priority = 25
 # none of them sits in the tail idling 3 cores before the exclusive timing tests.
 [[profile.default.overrides]]
 filter = '''
-  binary_id(beamc-driver::object_tables_tests)
-| binary_id(beamc-oracle::opt_hints_corpus)
+  binary_id(beamc-oracle::opt_hints_corpus)
 | binary_id(beamc-driver::fused_liveness_scan)
 | binary_id(beamc-driver::opt_verify_tests)
-| binary_id(beamc-oracle::certcheck_corpus)
 | binary_id(beamc-oracle::opt_cut_sim)
-| binary_id(beamc-driver::dense_dispatch_index_tests)
 | binary_id(beamc-oracle::same_block_corpus)
 | binary_id(beamc-oracle::opt_cut_structure)
 | binary_id(beamc-oracle::wf_prim_rules)
