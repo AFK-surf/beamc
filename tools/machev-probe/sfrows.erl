@@ -123,12 +123,16 @@ spawn_rows() ->
     T = ets:new(sf_tab, [named_table]),
     TW = (id(ets)):whereis(id(sf_tab)),
     TW2 = ets:whereis(sf_tab),
+    %% the raise paths of the registry rows: unregister of a name nobody holds, ets:whereis of a
+    %% non-atom (both badarg)
+    UB = (catch E:unregister(id(sf_nobody))),
+    EB = (catch (id(ets)):whereis(id("not_an_atom"))),
     S = sp_wait(7, 0),
     [P ! stop || P <- [P1, P2, P3, P4, P5, P6, P7]],
     receive {'DOWN', M4, process, P4, _} -> ok end,
     %% `register/2` on a non-process: badarg on OTP (#1809 makes beamrt agree)
     BR = case B of {'EXIT', {badarg, _}} -> badarg; Other -> {accepted, Other} end,
-    {S, W =:= P1, W2 =:= P1, U, is_pid(P3), is_pid(P6), is_pid(P7), SW, PW, BR, TW =:= TW2, is_reference(TW2) orelse TW2 =:= T}.
+    {S, W =:= P1, W2 =:= P1, U, is_pid(P3), is_pid(P6), is_pid(P7), SW, PW, BR, element(1, element(2, UB)), element(1, element(2, EB)), TW =:= TW2, is_reference(TW2) orelse TW2 =:= T}.
 sp_wait(0, Acc) -> Acc;
 sp_wait(K, Acc) -> receive {sp, N} -> sp_wait(K - 1, Acc + N) end.
 %% the children stay alive until told to stop, so registering one is deterministic
