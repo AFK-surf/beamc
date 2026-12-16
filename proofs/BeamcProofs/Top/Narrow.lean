@@ -393,14 +393,34 @@ private theorem narrow_instr_conj {ins : beam.BeamInstr} (h : ssa.program.narrow
         simp at h
     · simp only [o64, ↓reduceIte] at h
       obtain ⟨t, ht, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      have tests : ins.opcode.val ∈ testOpcodes → testShape ins := by
+      have tests : ins.opcode.val ∈ testOpcodes → testShape ins.opcode.val ins := by
         intro m
         rw [test_opcode_of_mem m] at ht
         cases Result.ok_injective ht
         simp only [↓reduceIte] at h
-        obtain ⟨l, rest, split, nonempty, srcs⟩ := test_shape_true h
-        refine ⟨l, rest, ?_, nonempty, srcs⟩
-        rw [← split, BeamcProofs.Ssa.deref_val]
+        obtain ⟨width, hw, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        by_cases len : alloc.vec.Vec.len ins.args = width
+        · simp only [len, ↓reduceIte] at h
+          obtain ⟨l, rest, split, _, srcs⟩ := test_shape_true h
+          have argsEq : ins.args.val = .Label l :: rest := by rw [← split, BeamcProofs.Ssa.deref_val]
+          refine ⟨l, rest, argsEq, ?_, srcs⟩
+          have lenv : ins.args.val.length = width.val := by
+            have := congrArg UScalar.val len
+            simpa [alloc.vec.Vec.len] using this
+          rw [argsEq, List.length_cons] at lenv
+          by_cases small : ins.opcode ≤ 44#u16
+          · simp only [small, ↓reduceIte] at hw
+            cases Result.ok_injective hw
+            have : ins.opcode.val ≤ 44 := by scalar_tac
+            simp only [this, ↓reduceIte]
+            simp at lenv; omega
+          · simp only [small, ↓reduceIte] at hw
+            cases Result.ok_injective hw
+            have : ¬ ins.opcode.val ≤ 44 := by scalar_tac
+            simp only [this, ↓reduceIte]
+            simp at lenv; omega
+        · simp only [len, ↓reduceIte] at h
+          simp at h
       exact ⟨member, fun e => absurd e o64, fun e => absurd e o64, args, no78, noLocal.1, noLocal.2.1,
         noLocal.2.2, tests⟩
 
