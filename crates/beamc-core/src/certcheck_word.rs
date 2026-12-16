@@ -657,3 +657,374 @@ mod tests {
         assert_eq!(wexpand(&mut ar, &lits, bx, 0, &mut w), want);
     }
 }
+
+/// Every `wexpand` row, premise and helper pinned (mutation-test coverage, RC 2026-12-16).
+#[cfg(test)]
+mod row_tests {
+    use super::*;
+
+    fn op(ar: &mut Arena, o: u16, a: u32, b: u32) -> u32 {
+        ar.intern_ck(Node::Op(o, a, b))
+    }
+
+    fn ex(ar: &mut Arena, lits: &Lits, n: u32) -> u32 {
+        let mut w = 0u64;
+        wexpand(ar, lits, n, 3, &mut w)
+    }
+
+    fn setcc(ar: &mut Arena, c: Cond, a: u32, b: u32) -> u32 {
+        ar.intern_ck(Node::SetCC(cond_code(c), a, b))
+    }
+
+    #[test]
+    fn constant_rows() {
+        let mut ar = Arena::new();
+        let l = Lits::new();
+        let cases: [(Node, Option<u64>); 14] = [
+            (Node::Int(0), Some(15)),
+            (Node::Int(-1), Some(u64::MAX)),
+            (Node::Int((1 << 59) - 1), Some((((1u64 << 59) - 1) << 4) | 15)),
+            (Node::Int(1 << 59), None),
+            (Node::Int(-(1 << 59)), Some(((-(1i64 << 59)) as u64) << 4 | 15)),
+            (Node::Int(-(1 << 59) - 1), None),
+            (Node::AtomC(5), Some((5 << 6) | 0x0B)),
+            (Node::AtomC(0), Some(0x0B)),
+            (Node::NilC, Some(0x1B)),
+            (Node::I64C(-7), Some(-7i64 as u64)),
+            (Node::BoolC(true), Some(1)),
+            (Node::BoolC(false), Some(0)),
+            (Node::F64C(0x4000_0000_0000_0000), Some(0x4000_0000_0000_0000)),
+            (Node::Int(i64::MIN), None),
+        ];
+        for (n, want) in cases {
+            let x = ar.intern_ck(n);
+            let got = ex(&mut ar, &l, x);
+            match want {
+                Some(w) => assert_eq!(ar.imm_of(got), Some(w), "{n:?}"),
+                None => assert_eq!(got, NONE, "{n:?}"),
+            }
+        }
+        // A value leaf, a barrier result: their own word. Other word nodes: no row.
+        let v = ar.val(3);
+        assert_eq!(ex(&mut ar, &l, v), v);
+        let i = ar.imm(5);
+        assert_eq!(ex(&mut ar, &l, i), NONE);
+        let fl = ar.intern_ck(Node::FloatC(1));
+        assert_eq!(ex(&mut ar, &l, fl), NONE);
+        assert_eq!(ex(&mut ar, &l, NONE), NONE);
+    }
+
+    #[test]
+    fn arithmetic_compare_and_load_rows() {
+        let mut ar = Arena::new();
+        let l = Lits::new();
+        let (a, b) = (ar.val(1), ar.val(2));
+        for o in [OP_ADD_I64, OP_ADD_I64_WRAP] {
+            let n = op(&mut ar, o, a, b);
+            let want = ar.add(a, b, false);
+            assert_eq!(ex(&mut ar, &l, n), want);
+        }
+        for o in [OP_SUB_I64, OP_SUB_I64_WRAP] {
+            let n = op(&mut ar, o, a, b);
+            let want = ar.add(a, b, true);
+            assert_eq!(ex(&mut ar, &l, n), want);
+        }
+        let eq = op(&mut ar, OP_EQ_I64, a, b);
+        let want = setcc(&mut ar, Cond::Eq, a, b);
+        assert_eq!(ex(&mut ar, &l, eq), want);
+        let lt = op(&mut ar, OP_LT_I64, a, b);
+        let want = setcc(&mut ar, Cond::Lt, a, b);
+        assert_eq!(ex(&mut ar, &l, lt), want);
+        // Tuple element i: `t + 8(i + 1) - 2`; a negative or non-constant index: no row.
+        for i in [0i64, 1, 5] {
+            let k = ar.intern_ck(Node::Int(i));
+            let g = op(&mut ar, OP_TUPLE_GET, a, k);
+            let d = ar.imm(8 * (i as u64 + 1) - 2);
+            let addr = ar.add(a, d, false);
+            let want = ar.intern_ck(Node::Load(addr, 3));
+            assert_eq!(ex(&mut ar, &l, g), want, "{i}");
+        }
+        let m1 = ar.intern_ck(Node::Int(-1));
+        let g = op(&mut ar, OP_TUPLE_GET, a, m1);
+        assert_eq!(ex(&mut ar, &l, g), NONE);
+        let g2 = op(&mut ar, OP_TUPLE_GET, a, b);
+        assert_eq!(ex(&mut ar, &l, g2), NONE);
+        let h = op(&mut ar, OP_CONS_HEAD, a, NONE);
+        let m = ar.imm(u64::MAX);
+        let ha = ar.add(a, m, false);
+        let want = ar.intern_ck(Node::Load(ha, 3));
+        assert_eq!(ex(&mut ar, &l, h), want);
+        let t = op(&mut ar, OP_CONS_TAIL, a, NONE);
+        let s = ar.imm(7);
+        let ta = ar.add(a, s, false);
+        let want = ar.intern_ck(Node::Load(ta, 3));
+        assert_eq!(ex(&mut ar, &l, t), want);
+        // An operation without a row.
+        let other = op(&mut ar, 0x7FFF, a, b);
+        assert_eq!(ex(&mut ar, &l, other), NONE);
+    }
+
+    #[test]
+    fn term_arith_premises() {
+        for sub in [false, true] {
+            let mut ar = Arena::new();
+            let (a, b) = (ar.val(1), ar.val(2));
+            let n = op(&mut ar, if sub { OP_SUB_TERM } else { OP_ADD_TERM }, a, b);
+            let f = ar.imm(15);
+            let b15 = ar.add(b, f, true);
+            let tag_a = ar.alu(AluOp::And, a, f);
+            let tag_b = ar.alu(AluOp::And, b, f);
+            let sa = setcc(&mut ar, Cond::Eq, tag_a, f);
+            let sb = setcc(&mut ar, Cond::Eq, tag_b, f);
+            let no_ovf_lit = if sub {
+                setcc(&mut ar, Cond::NoOvf, a, b15)
+            } else {
+                let sum = ar.intern_ck(Node::Add(a, b15));
+                let kn = ar.imm(cond_code(Cond::NoOvf) as u64);
+                ar.intern_ck(Node::Opaque(crate::certcheck_mach::OPQ_FLAGS_COND, kn, sum))
+            };
+            let want = ar.add(a, b15, sub);
+            let mut all = Lits::new();
+            all.push(sa, true);
+            all.push(sb, true);
+            all.push(no_ovf_lit, true);
+            assert_eq!(ex(&mut ar, &all, n), want, "sub {sub}");
+            // Each premise missing, or with the wrong polarity: no row.
+            for drop in 0..3 {
+                let mut l = Lits::new();
+                for (k, &(x, p)) in all.v.iter().enumerate() {
+                    l.push(x, if k == drop { !p } else { p });
+                }
+                assert_eq!(ex(&mut ar, &l, n), NONE, "sub {sub} drop {drop}");
+            }
+            // `Ovf` not holding is `NoOvf`.
+            let ovf = if sub {
+                setcc(&mut ar, Cond::Ovf, a, b15)
+            } else {
+                let sum = ar.intern_ck(Node::Add(b15, a));
+                let ko = ar.imm(cond_code(Cond::Ovf) as u64);
+                ar.intern_ck(Node::Opaque(crate::certcheck_mach::OPQ_FLAGS_COND, ko, sum))
+            };
+            let mut l2 = Lits::new();
+            l2.push(sa, true);
+            l2.push(sb, true);
+            l2.push(ovf, false);
+            assert_eq!(ex(&mut ar, &l2, n), want, "sub {sub} ovf");
+            let mut l3 = Lits::new();
+            l3.push(sa, true);
+            l3.push(sb, true);
+            l3.push(ovf, true);
+            assert_eq!(ex(&mut ar, &l3, n), NONE, "sub {sub} ovf holds");
+        }
+    }
+
+    #[test]
+    fn small_tag_forms() {
+        let mut ar = Arena::new();
+        let (x, y) = (ar.val(1), ar.val(2));
+        let f = ar.imm(15);
+        let e = ar.imm(14);
+        let k15 = ar.imm(0x2F);
+        let k14 = ar.imm(0x2E);
+        assert!(is_small(&mut ar, &Lits::new(), k15));
+        assert!(!is_small(&mut ar, &Lits::new(), k14));
+        assert!(!is_small(&mut ar, &Lits::new(), x));
+        let xf = ar.intern_ck(Node::And(x, f));
+        let fx = ar.intern_ck(Node::And(f, x));
+        let xy = ar.intern_ck(Node::And(x, y));
+        let yx = ar.intern_ck(Node::And(y, x));
+        let xyf = ar.intern_ck(Node::And(xy, f));
+        let fyx = ar.intern_ck(Node::And(f, yx));
+        let xe = ar.intern_ck(Node::And(x, e));
+        let yf = ar.intern_ck(Node::And(y, f));
+        let one = |ar: &mut Arena, c: Cond, p: u32, q: u32, pol: bool| {
+            let n = ar.intern_ck(Node::SetCC(cond_code(c), p, q));
+            let mut l = Lits::new();
+            l.push(n, pol);
+            l
+        };
+        let yes = [(Cond::Eq, xf, f, true), (Cond::Eq, f, xf, true), (Cond::Eq, fx, f, true), (Cond::Ne, xf, f, false), (Cond::Ne, f, fx, false), (Cond::Eq, xyf, f, true), (Cond::Eq, f, fyx, true)];
+        for (c, p, q, pol) in yes {
+            let l = one(&mut ar, c, p, q, pol);
+            assert!(is_small(&mut ar, &l, x), "{c:?} {p} {q} {pol}");
+        }
+        let no = [(Cond::Eq, xf, f, false), (Cond::Ne, xf, f, true), (Cond::Lt, xf, f, true), (Cond::Eq, xe, e, true), (Cond::Eq, yf, f, true), (Cond::Eq, xf, e, true), (Cond::Eq, x, f, true), (Cond::Eq, xy, f, true)];
+        for (c, p, q, pol) in no {
+            let l = one(&mut ar, c, p, q, pol);
+            assert!(!is_small(&mut ar, &l, x), "{c:?} {p} {q} {pol}");
+        }
+        // A non-compare literal is skipped, a later one still found.
+        let mut l = Lits::new();
+        l.push(x, true);
+        let s = setcc(&mut ar, Cond::Eq, xf, f);
+        l.push(s, true);
+        assert!(is_small(&mut ar, &l, x));
+    }
+
+    #[test]
+    fn equality_literals() {
+        let mut ar = Arena::new();
+        let (p, q, z) = (ar.val(1), ar.val(2), ar.val(3));
+        for (c, a, b, pol, holds) in [
+            (Cond::Eq, p, q, true, true),
+            (Cond::Eq, q, p, true, true),
+            (Cond::Ne, p, q, false, true),
+            (Cond::Ne, q, p, false, true),
+            (Cond::Eq, p, q, false, false),
+            (Cond::Ne, p, q, true, false),
+            (Cond::Lt, p, q, true, false),
+            (Cond::Eq, p, z, true, false),
+            (Cond::Eq, z, q, true, false),
+        ] {
+            let n = setcc(&mut ar, c, a, b);
+            let mut l = Lits::new();
+            l.push(z, true);
+            l.push(n, pol);
+            assert_eq!(says_eq(&ar, &l, p, q), holds, "{c:?} {a} {b} {pol}");
+            assert_eq!(eq_lit(&mut ar, &l, p, q), holds, "{c:?} {a} {b} {pol}");
+        }
+        let l = Lits::new();
+        assert!(!eq_lit(&mut ar, &l, NONE, q));
+        assert!(!eq_lit(&mut ar, &l, p, NONE));
+        // `BOX_I64`: its range literal in each of the four forms.
+        let bx = op(&mut ar, OP_BOX_I64, p, NONE);
+        let shl = ar.shift(ShiftOp::Shl, p, 4);
+        let back = ar.shift(ShiftOp::Sar, shl, 4);
+        let f = ar.imm(15);
+        let want = ar.alu(AluOp::Or, shl, f);
+        for (c, a, b, pol) in [(Cond::Eq, back, p, true), (Cond::Eq, p, back, true), (Cond::Ne, back, p, false), (Cond::Ne, p, back, false)] {
+            let n = setcc(&mut ar, c, a, b);
+            let mut l = Lits::new();
+            l.push(n, pol);
+            assert_eq!(ex(&mut ar, &l, bx), want);
+            let mut l2 = Lits::new();
+            l2.push(n, !pol);
+            assert_eq!(ex(&mut ar, &l2, bx), NONE);
+        }
+        // A constant operand in range boxes without a literal; out of range it does not.
+        for (c, ok) in [(5i64, true), (-(1 << 59), true), ((1 << 59) - 1, true), (1 << 59, false), (-(1 << 59) - 1, false)] {
+            let k = ar.intern_ck(Node::I64C(c));
+            let n = op(&mut ar, OP_BOX_I64, k, NONE);
+            let got = ex(&mut ar, &Lits::new(), n);
+            if ok {
+                assert_eq!(ar.imm_of(got), Some(((c as u64) << 4) | 15), "{c}");
+            } else {
+                assert_eq!(got, NONE, "{c}");
+            }
+        }
+    }
+
+    /// Shared operands are expanded once (the memo), the work charged per visit, and a
+    /// overflowed arena expands nothing.
+    #[test]
+    fn shared_operands_work_and_overflow() {
+        let mut ar = Arena::new();
+        let l = Lits::new();
+        let mut leaves = Vec::new();
+        for i in 0..6 {
+            leaves.push(ar.val(i));
+        }
+        // A balanced sum over the leaves, every level used twice.
+        let mut level: Vec<u32> = leaves.clone();
+        while level.len() > 1 {
+            let mut next = Vec::new();
+            for c in level.chunks(2) {
+                let b = if c.len() > 1 { c[1] } else { c[0] };
+                next.push(op(&mut ar, OP_ADD_I64_WRAP, c[0], b));
+            }
+            level = next;
+        }
+        let top = level[0];
+        let twice = op(&mut ar, OP_SUB_I64_WRAP, top, top);
+        let mut w1 = 0u64;
+        let s = wexpand(&mut ar, &l, top, 0, &mut w1);
+        assert_ne!(s, NONE);
+        assert!(w1 > 6 && w1 < 64, "{w1}");
+        let mut w = 0u64;
+        let got = wexpand(&mut ar, &l, twice, 0, &mut w);
+        let want = ar.add(s, s, true);
+        assert_eq!(got, want);
+        assert_eq!(ar.imm_of(got), Some(0));
+        let mut w2 = 5u64;
+        let v = ar.val(0);
+        assert_eq!(wexpand(&mut ar, &l, v, 0, &mut w2), v);
+        assert_eq!(w2, 6);
+        // Too large an expansion: refused.
+        let mut chain = ar.val(100);
+        for _ in 0..5000 {
+            let one = ar.intern_ck(Node::I64C(1));
+            chain = op(&mut ar, OP_ADD_I64_WRAP, chain, one);
+        }
+        let mut w3 = 0u64;
+        assert_eq!(wexpand(&mut ar, &l, chain, 0, &mut w3), NONE);
+        assert!(w3 >= 4096);
+        // An overflowed arena: nothing.
+        let mut bad = Arena::new();
+        let x = bad.val(1);
+        let _ = bad.intern_ck(Node::Add(999_999, 0));
+        assert!(bad.overflow);
+        let mut w4 = 0u64;
+        assert_eq!(wexpand(&mut bad, &l, x, 0, &mut w4), NONE);
+    }
+
+    #[test]
+    fn term_cmp_decoding() {
+        use crate::certcheck_mach::{OPQ_TERM_CMP, TERM_CMP_EPOCHS, TERM_CMP_WRITES};
+        for (exact, e, n) in [(0u32, 0u32, 0u32), (1, 0, 0), (1, 3, 7), (0, TERM_CMP_EPOCHS - 1, TERM_CMP_WRITES - 1), (1, 2, TERM_CMP_WRITES - 1)] {
+            let k = OPQ_TERM_CMP + 2 * (e * TERM_CMP_WRITES + n) + exact;
+            assert_eq!(term_cmp_of(Node::Opaque(k, 4, 5)), Some((exact, 4, 5, e, n)), "{exact} {e} {n}");
+        }
+        let past = OPQ_TERM_CMP + 2 * TERM_CMP_EPOCHS * TERM_CMP_WRITES;
+        assert_eq!(term_cmp_of(Node::Opaque(past, 4, 5)), None);
+        assert_eq!(term_cmp_of(Node::Opaque(OPQ_TERM_CMP - 1, 4, 5)), None);
+        assert_eq!(term_cmp_of(Node::Add(4, 5)), None);
+    }
+
+    #[test]
+    fn type_table_rows() {
+        use crate::abi::*;
+        for code in 0..20u16 {
+            let known = matches!(code, 0..=7 | 10..=16);
+            assert_eq!(type_shape(code).is_some(), known, "code {code}");
+        }
+        let (imm, hdr) = type_shape(15).unwrap();
+        assert_eq!(imm, &[(!0x40u64, encode_atom(ATOM_FALSE))]);
+        assert!(hdr.is_empty());
+        assert_eq!(type_shape(12).unwrap().1, &[HDR_TUPLE]);
+        assert_eq!(type_shape(7).unwrap().0, &[(u64::MAX, TERM_NIL)]);
+        assert_eq!(type_shape(0).unwrap().0, &[(TAG_SMALL_MASK, TAG_SMALL)]);
+    }
+
+    /// The words must still read every value leaf the value operands read.
+    #[test]
+    fn value_leaves() {
+        let mut ar = Arena::new();
+        let (a, b, c) = (ar.val(1), ar.val(2), ar.val(3));
+        let ab = op(&mut ar, OP_ADD_I64, a, b);
+        let fa = ar.intern_ck(Node::Fails(OP_ADD_I64, a, c));
+        let wab = ar.add(a, b, false);
+        let wa = ar.alu(AluOp::And, a, a);
+        let f = ar.imm(15);
+        let w_and = ar.alu(AluOp::And, a, f);
+        let shb = ar.shift(ShiftOp::Shl, b, 4);
+        let ldc = ar.intern_ck(Node::Load(c, 0));
+        let cc = setcc(&mut ar, Cond::Eq, a, c);
+        let opq = ar.intern_ck(Node::Opaque(9, b, c));
+        assert!(value_leaves_kept(&ar, ab, NONE, wab, NONE));
+        assert!(value_leaves_kept(&ar, NONE, ab, NONE, wab));
+        assert!(!value_leaves_kept(&ar, ab, NONE, wa, NONE));
+        assert!(value_leaves_kept(&ar, ab, NONE, w_and, shb));
+        assert!(value_leaves_kept(&ar, fa, NONE, ldc, w_and));
+        assert!(!value_leaves_kept(&ar, fa, NONE, ldc, NONE));
+        assert!(value_leaves_kept(&ar, fa, ab, cc, shb));
+        assert!(value_leaves_kept(&ar, fa, ab, opq, w_and));
+        assert!(!value_leaves_kept(&ar, fa, ab, opq, NONE));
+        // A value node on the word side is a leaf there: its operands are not read.
+        assert!(!value_leaves_kept(&ar, ab, NONE, ab, NONE));
+        // Out-of-range ids are skipped, not read.
+        assert!(value_leaves_kept(&ar, 999_999, NONE, NONE, NONE));
+        let mut out = Vec::new();
+        assert!(collect_nodes(&ar, ab, ab, true, &mut out));
+        assert_eq!(out.len(), 3);
+    }
+}

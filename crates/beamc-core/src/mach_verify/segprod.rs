@@ -2055,3 +2055,1146 @@ mod tests {
         assert!(matches!(run(&rt), Err(ERR_CALLRT)));
     }
 }
+
+/// The producer against a concrete machine (mutation-test coverage, RC 2026-12-16): random
+/// straight-line and diamond-shaped T1 / T4 / T5 / T10 code is run on a concrete x86 register
+/// file and word memory, and the produced segment is run from the same initial state by a
+/// concrete reading of its nodes. A word the machine has not defined (a frame word
+/// `FrameEnter` leaves, and whatever is computed from one) is `None` on both sides. Every
+/// location the segment states must hold the machine's value, every register the machine
+/// defines must be stated, every stored word too, and the returned words must be the
+/// machine's return registers / `ctx.x_regs`. The segment's reading of `Opaque` nodes is the
+/// producer's (`in_reg`, `in_mem`, ror); everything else is the `ssa_sym` node meaning.
+#[cfg(test)]
+mod concrete_tests {
+    use super::*;
+    use crate::mach::{RegAllocSource, ShiftOp};
+    use crate::ssa::FuncId;
+    use crate::ssa_sym::sym::shift_code;
+    use crate::witness::FuncRegAllocWitness;
+    use alloc::collections::BTreeMap;
+
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 >> 12;
+            self.0 ^= self.0 << 25;
+            self.0 ^= self.0 >> 27;
+            self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+        }
+        fn below(&mut self, n: u64) -> u64 {
+            self.next() % n
+        }
+    }
+
+    type W = Option<u64>;
+
+    const SP0: u64 = 0x7fff_0000;
+    const CTX0: u64 = 0x5000_0000;
+    const RSP: u8 = 4;
+    const RCTX: u8 = 15;
+    /// Registers the generated code writes (never `sp` / `ctx`).
+    const DSTS: [u8; 13] = [0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13];
+
+    fn mem0(a: u64) -> u64 {
+        let mut z = a ^ 0x9E37_79B9_7F4A_7C15;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    fn cond_holds(c: Cond, a: u64, b: u64) -> bool {
+        match c {
+            Cond::Eq => a == b,
+            Cond::Ne => a != b,
+            Cond::Lt => (a as i64) < (b as i64),
+            Cond::Le => (a as i64) <= (b as i64),
+            Cond::Gt => (a as i64) > (b as i64),
+            Cond::Ge => (a as i64) >= (b as i64),
+            Cond::Ult => a < b,
+            Cond::Ule => a <= b,
+            Cond::Ugt => a > b,
+            Cond::Uge => a >= b,
+            _ => panic!("cond {c:?}"),
+        }
+    }
+
+    fn cond_of_code(c: u8) -> Cond {
+        [Cond::Eq, Cond::Ne, Cond::Lt, Cond::Le, Cond::Gt, Cond::Ge, Cond::Ult, Cond::Ule, Cond::Ugt, Cond::Uge][c as usize]
+    }
+
+    fn narrow(v: u64, size: u8) -> u64 {
+        if size >= 8 {
+            v
+        } else {
+            v & ((1u64 << (8 * size as u32)) - 1)
+        }
+    }
+
+    fn lift2(a: W, b: W, f: fn(u64, u64) -> u64) -> W {
+        Some(f(a?, b?))
+    }
+
+    /// The concrete machine: registers, word memory (`mem0` where never written), the flags as
+    /// the compared pair (`None`: no comparison of defined words known).
+    struct Mach {
+        r: [W; 64],
+        mem: BTreeMap<u64, W>,
+        flags: Option<(u64, u64)>,
+        stored: Vec<u64>,
+    }
+
+    impl Mach {
+        fn rd(&self, a: W) -> W {
+            let a = a?;
+            match self.mem.get(&a) {
+                Some(v) => *v,
+                None => Some(mem0(a)),
+            }
+        }
+    }
+
+    fn saved_of(mask: u8) -> Vec<u8> {
+        let mut out = Vec::new();
+        for (k, &r) in X86_CSR.iter().enumerate() {
+            if mask & (1 << k) != 0 {
+                out.push(r);
+            }
+        }
+        out
+    }
+
+    fn label_pc(ops: &[MachOp], l: u32) -> usize {
+        ops.iter().position(|o| *o == MachOp::Label(l)).unwrap()
+    }
+
+    fn alu(m: &mut Mach, op: AluOp, dst: u8, b: W) {
+        let a = m.r[dst as usize];
+        let r = match op {
+            AluOp::Add => lift2(a, b, u64::wrapping_add),
+            AluOp::Sub => lift2(a, b, u64::wrapping_sub),
+            AluOp::And => lift2(a, b, |x, y| x & y),
+            AluOp::Or => lift2(a, b, |x, y| x | y),
+            AluOp::Xor => lift2(a, b, |x, y| x ^ y),
+            AluOp::Mul => lift2(a, b, u64::wrapping_mul),
+        };
+        m.flags = match op {
+            AluOp::Sub => a.zip(b),
+            AluOp::And | AluOp::Or | AluOp::Xor => r.map(|x| (x, 0)),
+            _ => None,
+        };
+        m.r[dst as usize] = r;
+    }
+
+    /// Run `ops` from op 0 to its `Ret` or its `Jmp` to cut label 1 (that op's index); `None`
+    /// when a branch depends on an undefined word.
+    fn exec(ops: &[MachOp], mask: u8, m: &mut Mach) -> Option<usize> {
+        let mut pc = 0;
+        loop {
+            match ops[pc] {
+                MachOp::Label(_) => {}
+                MachOp::MovRR { dst, src } => m.r[dst as usize] = m.r[src as usize],
+                MachOp::MovRI { dst, imm } => m.r[dst as usize] = Some(imm),
+                MachOp::Load { dst, base, off } => {
+                    let a = m.r[base as usize].map(|b| b.wrapping_add(off as i64 as u64));
+                    m.r[dst as usize] = m.rd(a);
+                }
+                MachOp::Store { src, base, off } => {
+                    let a = m.r[base as usize].expect("generator: store address defined").wrapping_add(off as i64 as u64);
+                    let v = m.r[src as usize];
+                    m.mem.insert(a, v);
+                    m.stored.push(a);
+                }
+                MachOp::Lea { dst, base, off } => m.r[dst as usize] = m.r[base as usize].map(|b| b.wrapping_add(off as i64 as u64)),
+                MachOp::LoadIdx { dst, base, index, size } => {
+                    let a = lift2(m.r[base as usize], m.r[index as usize], u64::wrapping_add);
+                    m.r[dst as usize] = m.rd(a).map(|v| narrow(v, size));
+                }
+                MachOp::AluRR { op, dst, src } => {
+                    let b = m.r[src as usize];
+                    alu(m, op, dst, b);
+                }
+                MachOp::AluRI { op, dst, imm } => alu(m, op, dst, Some(imm as i64 as u64)),
+                MachOp::MulOvf { dst, src } => {
+                    m.r[dst as usize] = lift2(m.r[dst as usize], m.r[src as usize], u64::wrapping_mul);
+                    m.flags = None;
+                }
+                MachOp::Shift { op, dst, amt } => {
+                    let k = (amt % 64) as u32;
+                    m.r[dst as usize] = m.r[dst as usize].map(|x| match op {
+                        ShiftOp::Shl => x << k,
+                        ShiftOp::Shr => x >> k,
+                        ShiftOp::Sar => ((x as i64) >> k) as u64,
+                    });
+                    m.flags = None;
+                }
+                MachOp::RorRI { dst, amt } => {
+                    m.r[dst as usize] = m.r[dst as usize].map(|x| x.rotate_right((amt % 64) as u32));
+                    m.flags = None;
+                }
+                MachOp::CmpRR { a, b } => m.flags = m.r[a as usize].zip(m.r[b as usize]),
+                MachOp::CmpRI { a, imm } => m.flags = m.r[a as usize].map(|x| (x, imm as i64 as u64)),
+                MachOp::SetCC { cond, dst } => m.r[dst as usize] = m.flags.map(|(a, b)| cond_holds(cond, a, b) as u64),
+                MachOp::FrameEnter { frame } => {
+                    let saved = saved_of(mask);
+                    let f = frame as u64;
+                    let sp = m.r[RSP as usize].unwrap().wrapping_sub(f);
+                    m.r[RSP as usize] = Some(sp);
+                    let n = saved.len() as u64;
+                    let mut w = 0;
+                    while w + 8 <= f {
+                        // The saved CSRs in the frame's top words (ascending CSR slot order);
+                        // the other words undefined.
+                        let v = if w >= f - 8 * n { m.r[saved[((w - (f - 8 * n)) / 8) as usize] as usize] } else { None };
+                        m.mem.insert(sp + w, v);
+                        w += 8;
+                    }
+                    m.flags = None;
+                }
+                MachOp::FrameExit { frame } => {
+                    let saved = saved_of(mask);
+                    let f = frame as u64;
+                    let sp = m.r[RSP as usize].unwrap();
+                    let n = saved.len() as u64;
+                    for (k, &r) in saved.iter().enumerate() {
+                        m.r[r as usize] = m.rd(Some(sp + f - 8 * n + 8 * k as u64));
+                    }
+                    m.r[RSP as usize] = Some(sp + f);
+                    m.flags = None;
+                }
+                MachOp::Jcc { cond, label } => {
+                    let (a, b) = m.flags?;
+                    if cond_holds(cond, a, b) {
+                        pc = label_pc(ops, label);
+                    }
+                }
+                MachOp::Jmp { label } => {
+                    if label == 1 {
+                        return Some(pc);
+                    }
+                    pc = label_pc(ops, label);
+                }
+                MachOp::Ret => return Some(pc),
+                ref o => panic!("exec: {o:?}"),
+            }
+            pc += 1;
+        }
+    }
+
+    /// The segment's state: registers and memory as stated (unstated: the initial machine's).
+    struct SegSt {
+        r: BTreeMap<u32, W>,
+        mem: BTreeMap<u64, W>,
+        flags: Option<(u64, u64)>,
+        r0: [W; 64],
+    }
+
+    impl SegSt {
+        fn reg(&self, r: u32) -> W {
+            match self.r.get(&r) {
+                Some(v) => *v,
+                None => self.r0[r as usize],
+            }
+        }
+        fn rd(&self, a: u64) -> W {
+            match self.mem.get(&a) {
+                Some(v) => *v,
+                None => Some(mem0(a)),
+            }
+        }
+    }
+
+    fn ev(ar: &Arena, s: &SegSt, n: u32) -> W {
+        match ar.get(n) {
+            Node::Imm(k) => Some(k),
+            Node::SpEntry => Some(SP0),
+            Node::Ctx => Some(CTX0),
+            Node::Add(a, b) => lift2(ev(ar, s, a), ev(ar, s, b), u64::wrapping_add),
+            Node::Sub(a, b) => lift2(ev(ar, s, a), ev(ar, s, b), u64::wrapping_sub),
+            Node::And(a, b) => lift2(ev(ar, s, a), ev(ar, s, b), |x, y| x & y),
+            Node::Or(a, b) => lift2(ev(ar, s, a), ev(ar, s, b), |x, y| x | y),
+            Node::Xor(a, b) => lift2(ev(ar, s, a), ev(ar, s, b), |x, y| x ^ y),
+            Node::Mul(a, b) => lift2(ev(ar, s, a), ev(ar, s, b), u64::wrapping_mul),
+            Node::Shift(c, a, k) => {
+                let x = ev(ar, s, a)?;
+                let k = (k % 64) as u32;
+                Some(if c == shift_code(ShiftOp::Shl) {
+                    x << k
+                } else if c == shift_code(ShiftOp::Shr) {
+                    x >> k
+                } else {
+                    assert_eq!(c, shift_code(ShiftOp::Sar));
+                    ((x as i64) >> k) as u64
+                })
+            }
+            Node::SetCC(c, a, b) => {
+                let fl = in_flags();
+                let (x, y) = if ar.get(a) == fl && ar.get(b) == fl { s.flags? } else { (ev(ar, s, a)?, ev(ar, s, b)?) };
+                Some(cond_holds(cond_of_code(c), x, y) as u64)
+            }
+            Node::Opaque(k, a, b) => {
+                if k == 0x0E00_0001 {
+                    Some(ev(ar, s, a)?.rotate_right((ev(ar, s, b)? % 64) as u32))
+                } else {
+                    match crate::certcheck_mach::leaf(ar.get(n)) {
+                        Some(crate::certcheck_mach::Leaf::Reg(r)) => s.reg(r),
+                        Some(crate::certcheck_mach::Leaf::Mem(a, w)) => s.rd(ev(ar, s, a)?).map(|v| narrow(v, w)),
+                        other => panic!("ev: opaque {k:#x} {other:?}"),
+                    }
+                }
+            }
+            other => panic!("ev: {other:?}"),
+        }
+    }
+
+    /// Run segment `seg` to its end; the end and the state there (`None`: a branch on an
+    /// undefined word).
+    fn run_seg(ar: &Arena, seg: &Segment, mut s: SegSt) -> Option<(SegEnd, SegSt)> {
+        let mut i = 0u32;
+        let mut fuel = 0;
+        loop {
+            fuel += 1;
+            assert!(fuel < 10_000, "segment loops");
+            let st = &seg.steps[i as usize];
+            match &st.kind {
+                StepKind::Float | StepKind::Stutter => {
+                    // Read every write's value and address before the step, then write.
+                    let mut ws: Vec<(Loc, u64, W, Option<(u64, u64)>)> = Vec::new();
+                    for w in &st.writes {
+                        let v = if w.val == NONE { None } else { ev(ar, &s, w.val) };
+                        let a = match w.loc {
+                            Loc::Mem { addr, width } => {
+                                assert_eq!(width, 8);
+                                ev(ar, &s, addr).expect("store address defined")
+                            }
+                            _ => 0,
+                        };
+                        let fl = if w.loc == Loc::Flags && w.val != NONE {
+                            match ar.get(w.val) {
+                                Node::Sub(a, b) => ev(ar, &s, a).zip(ev(ar, &s, b)),
+                                _ => None,
+                            }
+                        } else {
+                            None
+                        };
+                        ws.push((w.loc.clone(), a, v, fl));
+                    }
+                    for (loc, a, v, fl) in ws {
+                        match loc {
+                            Loc::Reg(r) => {
+                                s.r.insert(r, v);
+                            }
+                            Loc::Mem { .. } => {
+                                s.mem.insert(a, v);
+                            }
+                            Loc::Flags => s.flags = fl,
+                        }
+                    }
+                    i = st.next;
+                }
+                StepKind::Branch { cond, then_step, else_step } => {
+                    i = if ev(ar, &s, *cond)? != 0 { *then_step } else { *else_step };
+                }
+                StepKind::Join => i = st.next,
+                StepKind::End => {
+                    let e = seg.ends.iter().find(|(k, _)| *k == i).expect("end listed").1.clone();
+                    return Some((e, s));
+                }
+                other => panic!("run_seg: {other:?}"),
+            }
+        }
+    }
+
+    fn pf(ops: Vec<MachOp>, frame: u32, mask: u8, nrets: u32) -> PhysMachFunction {
+        PhysMachFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 0,
+            arity: 1,
+            nparams: 1,
+            nrets,
+            frame_size: frame,
+            saved_csr_mask: mask,
+            num_labels: 64,
+            ops,
+            jump_tables: Vec::new(),
+            safepoints: Vec::new(),
+            regalloc: FuncRegAllocWitness { func: FuncId(0), frame_size: frame, assignments: Vec::new() },
+            regalloc_source: RegAllocSource::Baseline,
+            prims: Vec::new(),
+        }
+    }
+
+    fn pick<T: Copy>(r: &mut Rng, xs: &[T]) -> T {
+        xs[r.below(xs.len() as u64) as usize]
+    }
+
+    /// A word for an immediate or a register (small, edge and random values).
+    fn word(r: &mut Rng) -> u64 {
+        match r.below(4) {
+            0 => pick(r, &[0, 1, 2, 7, 8, 63, 64, u64::MAX, 1 << 63, (1 << 63) - 1]),
+            1 => r.below(32),
+            2 => (r.below(64) as i64 - 32) as u64,
+            _ => r.next(),
+        }
+    }
+
+    /// One random straight-line op. Memory goes through `sp`, `ctx` or the heap register only
+    /// (whose values the generated code never changes), so every address is defined.
+    fn gen_op(r: &mut Rng, frame: i32) -> MachOp {
+        let d = pick(r, &DSTS[..12]);
+        let s = pick(r, &[0u8, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, RSP, RCTX]);
+        let off = match r.below(3) {
+            0 => 8 * (r.below(6) as i32) - frame.min(16),
+            1 => 0x68 + 8 * r.below(4) as i32,
+            _ => 8 * (r.below(5) as i32 - 2),
+        };
+        let base = pick(r, &[RSP, RCTX, 13]);
+        let aop = pick(r, &[AluOp::Add, AluOp::Sub, AluOp::And, AluOp::Or, AluOp::Xor, AluOp::Mul]);
+        match r.below(16) {
+            0 => MachOp::MovRR { dst: d, src: s },
+            1 => MachOp::MovRI { dst: d, imm: word(r) },
+            2 => MachOp::Load { dst: d, base, off },
+            3 => MachOp::Store { src: s, base, off },
+            4 => MachOp::Lea { dst: d, base, off },
+            5 => MachOp::AluRR { op: aop, dst: d, src: s },
+            6 => MachOp::AluRI { op: if aop == AluOp::Mul { AluOp::Add } else { aop }, dst: d, imm: word(r) as i32 },
+            7 => MachOp::Shift { op: pick(r, &[ShiftOp::Shl, ShiftOp::Shr, ShiftOp::Sar]), dst: d, amt: r.below(70) as u8 },
+            8 => MachOp::CmpRR { a: d, b: s },
+            9 => MachOp::CmpRI { a: s, imm: word(r) as i32 },
+            10 => MachOp::SetCC { cond: cond_of_code(r.below(10) as u8), dst: d },
+            11 => MachOp::MulOvf { dst: d, src: s },
+            12 => MachOp::RorRI { dst: d, amt: r.below(70) as u8 },
+            13 => MachOp::LoadIdx { dst: d, base, index: pick(r, &[0u8, 1, 2, 6]), size: pick(r, &[1u8, 2, 4, 8]) },
+            14 => MachOp::Lea { dst: d, base: s, off },
+            _ => MachOp::MovRR { dst: d, src: pick(r, &[RSP, RCTX, 13]) },
+        }
+    }
+
+    fn gen_run(r: &mut Rng, ops: &mut Vec<MachOp>, frame: i32, max: u64) {
+        let n = r.below(max);
+        for _ in 0..n {
+            let o = gen_op(r, frame);
+            ops.push(o);
+        }
+    }
+
+    /// A random function: optional frame, straight runs, up to two diamonds, then `Ret` (or a
+    /// `Jmp` to cut label 1 whose segment is `Label 1; Ret`).
+    fn gen_fn(r: &mut Rng) -> (Vec<MachOp>, u32, u8, u32, bool) {
+        let framed = r.below(2) == 0;
+        let mask = if framed { r.below(8) as u8 } else { 0 };
+        let frame: u32 = if framed { 8 * (mask.count_ones() + r.below(3) as u32) + 8 } else { 0 };
+        let mut ops = Vec::new();
+        if framed {
+            ops.push(MachOp::FrameEnter { frame });
+        }
+        let mut next_label = 2;
+        gen_run(r, &mut ops, frame as i32, 5);
+        for _ in 0..r.below(3) {
+            let (a, b) = (pick(r, &DSTS), pick(r, &DSTS));
+            if r.below(2) == 0 {
+                ops.push(MachOp::CmpRR { a, b });
+            } else {
+                ops.push(MachOp::CmpRI { a, imm: word(r) as i32 });
+            }
+            let lt = next_label;
+            let lj = next_label + 1;
+            next_label += 2;
+            ops.push(MachOp::Jcc { cond: cond_of_code(r.below(10) as u8), label: lt });
+            gen_run(r, &mut ops, frame as i32, 4);
+            ops.push(MachOp::Jmp { label: lj });
+            ops.push(MachOp::Label(lt));
+            gen_run(r, &mut ops, frame as i32, 4);
+            ops.push(MachOp::Label(lj));
+            gen_run(r, &mut ops, frame as i32, 3);
+        }
+        if framed {
+            ops.push(MachOp::FrameExit { frame });
+            gen_run(r, &mut ops, 0, 3);
+        }
+        let nrets = 1 + r.below(8) as u32;
+        let edge = r.below(4) == 0;
+        if edge {
+            ops.push(MachOp::Jmp { label: 1 });
+            ops.push(MachOp::Label(1));
+        }
+        ops.push(MachOp::Ret);
+        (ops, frame, mask, nrets, edge)
+    }
+
+    #[test]
+    fn segments_agree_with_the_concrete_machine() {
+        let mut rng = Rng(0x5EC_9D0D);
+        let ri = reg_info(Target::LinuxX86_64);
+        let mut checked = 0usize;
+        let mut defined = 0usize;
+        for case in 0..4000 {
+            let (ops, frame, mask, nrets, edge) = gen_fn(&mut rng);
+            let m = pf(ops.clone(), frame, mask, nrets);
+            let mut ar = Arena::new();
+            let nblocks = if edge { 2 } else { 1 };
+            let out = produce(&mut ar, &m, Target::LinuxX86_64, nblocks, &[(1, 1)], &[]).unwrap_or_else(|e| panic!("case {case}: refused {e} {ops:?}"));
+            assert!(!ar.overflow);
+            assert_eq!(out.segs.len(), nblocks);
+            assert_eq!(out.cut_labels, if edge { alloc::vec![0, 1] } else { alloc::vec![0] });
+            let mut r0: [W; 64] = [None; 64];
+            for x in r0.iter_mut() {
+                *x = Some(word(&mut rng));
+            }
+            r0[RSP as usize] = Some(SP0);
+            r0[RCTX as usize] = Some(CTX0);
+            let mut mach = Mach { r: r0, mem: BTreeMap::new(), flags: None, stored: Vec::new() };
+            let what = alloc::format!("case {case}: {ops:?}");
+            let fresh = || SegSt { r: BTreeMap::new(), mem: BTreeMap::new(), flags: None, r0 };
+            let end_pc = match exec(&ops, mask, &mut mach) {
+                Some(pc) => pc,
+                None => {
+                    // A branch on an undefined word: the segment cannot decide it either.
+                    assert!(run_seg(&ar, &out.segs[0], fresh()).is_none(), "{what}");
+                    continue;
+                }
+            };
+            let (end, s) = run_seg(&ar, &out.segs[0], fresh()).unwrap_or_else(|| panic!("{what}: segment branch undecided"));
+            // Every register: the machine's value, stated exactly when the machine defines it.
+            for &reg in DSTS.iter().chain([14u8].iter()) {
+                assert_eq!(s.reg(reg as u32), mach.r[reg as usize], "{what}: register {reg}");
+                checked += 1;
+                defined += mach.r[reg as usize].is_some() as usize;
+            }
+            // Memory: every stated word is the machine's, every word the machine wrote too.
+            for (a, v) in &s.mem {
+                if v.is_some() {
+                    assert_eq!(*v, mach.rd(Some(*a)), "{what}: memory {a:#x}");
+                }
+            }
+            for a in &mach.stored {
+                assert_eq!(s.rd(*a), mach.rd(Some(*a)), "{what}: stored word {a:#x}");
+            }
+            match end {
+                SegEnd::Return { vals } => {
+                    assert!(!edge, "{what}");
+                    assert!(matches!(ops[end_pc], MachOp::Ret));
+                    assert_eq!(vals.len(), nrets as usize, "{what}");
+                    for (i, v) in vals.iter().enumerate() {
+                        let want = if i < ri.rets.len() { mach.r[ri.rets[i] as usize] } else { mach.rd(Some(CTX0 + 0x68 + 8 * (i - ri.rets.len()) as u64)) };
+                        assert_eq!(ev(&ar, &s, *v), want, "{what}: returned word {i}");
+                    }
+                }
+                SegEnd::Edge { block, args } => {
+                    assert!(edge, "{what}");
+                    assert!(matches!(ops[end_pc], MachOp::Jmp { label: 1 }));
+                    assert_eq!(block, 1);
+                    assert!(args.is_empty());
+                    // The cut label's own segment: its `Ret`.
+                    let (e1, _) = run_seg(&ar, &out.segs[1], fresh()).unwrap();
+                    assert!(matches!(e1, SegEnd::Return { .. }), "{what}");
+                }
+                other => panic!("{what}: end {other:?}"),
+            }
+            // `RorRI`'s `Opaque` is no `MachTree` node: such a segment is refused (fail-closed).
+            let ror = ops.iter().any(|o| matches!(o, MachOp::RorRI { .. }));
+            assert_eq!(crate::opt_verify::seg::check_segment(&ar, &out.segs[0]), !ror, "{what}");
+        }
+        assert!(checked > 30_000 && defined > checked / 2, "{checked} {defined}");
+    }
+
+    /// `sp` / `ctx` are never written (only through `FrameEnter` / `FrameExit`): refused.
+    #[test]
+    fn writes_of_sp_and_ctx_are_refused() {
+        let run1 = |o: MachOp| {
+            let mut ar = Arena::new();
+            produce(&mut ar, &pf(alloc::vec![o, MachOp::Ret], 0, 0, 1), Target::LinuxX86_64, 1, &[(1, 1)], &[]).err()
+        };
+        for d in [RSP, RCTX] {
+            assert_eq!(run1(MachOp::MovRR { dst: d, src: 0 }), Some(ERR_WRITE_SP_CTX));
+            assert_eq!(run1(MachOp::MovRI { dst: d, imm: 0 }), Some(ERR_WRITE_SP_CTX));
+            assert_eq!(run1(MachOp::Load { dst: d, base: 0, off: 0 }), Some(ERR_WRITE_SP_CTX));
+            assert_eq!(run1(MachOp::Lea { dst: d, base: 0, off: 0 }), Some(ERR_WRITE_SP_CTX));
+            assert_eq!(run1(MachOp::AluRR { op: AluOp::Add, dst: d, src: 0 }), Some(ERR_WRITE_SP_CTX));
+            assert_eq!(run1(MachOp::SetCC { cond: Cond::Eq, dst: d }), Some(ERR_WRITE_SP_CTX));
+        }
+        assert_eq!(run1(MachOp::AluRI { op: AluOp::Sub, dst: RSP, imm: 8 }), Some(ERR_SP_ARITH));
+        assert_eq!(run1(MachOp::AluRI { op: AluOp::Add, dst: RCTX, imm: 8 }), Some(ERR_WRITE_SP_CTX));
+        assert_eq!(run1(MachOp::MovRR { dst: 13, src: 0 }), None);
+        let mut ar = Arena::new();
+        let m = pf(alloc::vec![MachOp::Ret], 0, 0, 1);
+        assert_eq!(produce(&mut ar, &m, Target::LinuxAArch64, 1, &[(1, 1)], &[]).err(), Some(ERR_TARGET));
+        assert_eq!(produce(&mut ar, &m, Target::LinuxX86_64, 0, &[(1, 1)], &[]).err(), Some(ERR_NO_BLOCKS));
+    }
+}
+
+/// The producer's call, runtime and stub patterns (T6–T11) against hand-stated segments
+/// (mutation-test coverage, RC 2026-12-16): each pattern's exact barrier, writes and roots, and
+/// each near miss of a folded pattern (stub, propagation block, `TailMfa`, constant operand)
+/// left unfolded or refused.
+#[cfg(test)]
+mod pattern_tests {
+    use super::*;
+    use crate::abi::{GcRootKind, StackMapRoot};
+    use crate::mach::{MachSafepoint, RegAllocSource};
+    use crate::ssa::FuncId;
+    use crate::witness::FuncRegAllocWitness;
+    use alloc::string::ToString;
+
+    const NV: u64 = TERM_THE_NON_VALUE;
+    const APPLY: u32 = u32::MAX - 3;
+    const BIFD: u32 = u32::MAX - 4;
+
+    fn pf(ops: Vec<MachOp>, frame: u32, mask: u8, nrets: u32, sps: Vec<MachSafepoint>) -> PhysMachFunction {
+        PhysMachFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 0,
+            arity: 1,
+            nparams: 1,
+            nrets,
+            frame_size: frame,
+            saved_csr_mask: mask,
+            num_labels: 32,
+            ops,
+            jump_tables: Vec::new(),
+            safepoints: sps,
+            regalloc: FuncRegAllocWitness { func: FuncId(0), frame_size: frame, assignments: Vec::new() },
+            regalloc_source: RegAllocSource::Baseline,
+            prims: Vec::new(),
+        }
+    }
+
+    fn go(ar: &mut Arena, m: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[String]) -> Result<SegOut, u16> {
+        produce(ar, m, Target::LinuxX86_64, 1, sigs, atoms)
+    }
+
+    fn reg_root(i: i16) -> StackMapRoot {
+        StackMapRoot { loc_kind: GcLocKind::PhysReg, root_kind: GcRootKind::TaggedTerm, reg_or_slot: i }
+    }
+
+    fn slot_root(i: i16) -> StackMapRoot {
+        StackMapRoot { loc_kind: GcLocKind::StackSlot, root_kind: GcRootKind::TaggedTerm, reg_or_slot: i }
+    }
+
+    fn sp(roots: Vec<StackMapRoot>) -> MachSafepoint {
+        MachSafepoint { line: 0, roots }
+    }
+
+    fn r(ar: &mut Arena, x: u32) -> u32 {
+        ar.intern_ck(crate::certcheck_mach::in_reg(x))
+    }
+
+    fn xr(ar: &mut Arena, i: u64) -> u32 {
+        let c = ar.intern_ck(Node::Ctx);
+        let k = ar.imm(0x68 + 8 * i);
+        let a = ar.add(c, k, false);
+        ar.intern_ck(crate::certcheck_mach::in_mem(a, 8))
+    }
+
+    fn spn(ar: &mut Arena, d: i64) -> u32 {
+        let b = ar.intern_ck(Node::SpEntry);
+        if d == 0 {
+            b
+        } else {
+            let k = ar.imm(d as u64);
+            ar.add(b, k, false)
+        }
+    }
+
+    fn wr(x: u32, v: u32) -> Write {
+        Write { loc: Loc::Reg(x), val: v }
+    }
+
+    fn fl() -> Write {
+        Write { loc: Loc::Flags, val: NONE }
+    }
+
+    /// The writes of a call returning in `rets`: those take the placeholder, every other
+    /// caller-saved allocatable register (0, 1, 2, 6, 7, 8, 9) is clobbered, then the flags.
+    fn clob(ar: &mut Arena, rets: &[u32]) -> Vec<Write> {
+        let z = ar.imm(0);
+        let mut ws: Vec<Write> = rets.iter().map(|&x| wr(x, z)).collect();
+        for x in [0u32, 1, 2, 6, 7, 8, 9] {
+            if !rets.contains(&x) {
+                ws.push(wr(x, NONE));
+            }
+        }
+        ws.push(fl());
+        ws
+    }
+
+    fn has_branch(o: &SegOut) -> bool {
+        o.segs[0].steps.iter().any(|s| matches!(s.kind, StepKind::Branch { .. }))
+    }
+
+    fn barrier(o: &SegOut) -> (u32, Vec<u64>, Vec<u32>, Vec<Loc>, Vec<Write>) {
+        let st = o.segs[0].steps.iter().find(|s| matches!(s.kind, StepKind::Barrier { .. })).expect("a barrier");
+        match &st.kind {
+            StepKind::Barrier { op, imm, args, roots } => (*op, imm.clone(), args.clone(), roots.clone(), st.writes.clone()),
+            _ => unreachable!(),
+        }
+    }
+
+    fn gc_step(o: &SegOut) -> (u32, Vec<Loc>, u32, Vec<Write>) {
+        let steps = &o.segs[0].steps;
+        let k = steps.iter().position(|s| matches!(s.kind, StepKind::Gc { .. })).expect("a gc step");
+        // The clobbering `Float` right before it.
+        let before = steps.iter().find(|s| s.next == k as u32).expect("linked before").writes.clone();
+        match &steps[k].kind {
+            StepKind::Gc { sp, roots, kept, room } => {
+                assert!(kept.is_empty());
+                (*sp, roots.clone(), *room, before)
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn ret_of(o: &SegOut, c: usize) -> Option<Vec<u32>> {
+        o.ends_of(c)
+    }
+
+    impl SegOut {
+        fn ends_of(&self, c: usize) -> Option<Vec<u32>> {
+            for (_, e) in &self.segs[c].ends {
+                if let SegEnd::Return { vals } = e {
+                    return Some(vals.clone());
+                }
+            }
+            None
+        }
+    }
+
+    #[test]
+    fn err_names_are_distinct() {
+        let mut seen: Vec<&str> = Vec::new();
+        for c in 1..=21u16 {
+            let n = err_name(c);
+            if c != ERR_OP {
+                assert_ne!(n, "op", "code {c}");
+            }
+            assert!(!n.is_empty() && !seen.contains(&n), "code {c}: {n}");
+            seen.push(n);
+        }
+        assert_eq!(err_name(ERR_TARGET), "target");
+        assert_eq!(err_name(ERR_CALLRT), "op:CallRt");
+        assert_eq!(err_name(999), "op");
+    }
+
+    /// T7: the callee's parameters from the argument registers then `ctx.x_regs`, its returns'
+    /// registers given the placeholder, the safepoint's roots (CSRs by index, frame slots).
+    #[test]
+    fn direct_call_barrier() {
+        let sps = alloc::vec![sp(alloc::vec![reg_root(0), slot_root(8), reg_root(2), slot_root(0)]), sp(alloc::vec![reg_root(3)]), sp(alloc::vec![slot_root(-8), reg_root(-1)])];
+        let call = |func: u32, safepoint: u32| pf(alloc::vec![MachOp::FrameEnter { frame: 16 }, MachOp::CallFunc { func, safepoint }, MachOp::FrameExit { frame: 16 }, MachOp::Ret], 16, 0, 1, sps.clone());
+        let sigs = [(8u32, 2u32), (22, 6), (23, 1), (1, 7), (0, 0)];
+        let mut ar = Arena::new();
+        let o = go(&mut ar, &call(0, 0), &sigs, &[]).unwrap();
+        let (op, imm, args, roots, ws) = barrier(&o);
+        assert_eq!(op, B_CALL_DIRECT);
+        assert_eq!(imm, alloc::vec![0]);
+        let mut want = Vec::new();
+        for x in [7u32, 6, 2, 1, 8, 9] {
+            want.push(r(&mut ar, x));
+        }
+        want.push(xr(&mut ar, 0));
+        want.push(xr(&mut ar, 1));
+        assert_eq!(args, want);
+        let s8 = spn(&mut ar, -8);
+        let s16 = spn(&mut ar, -16);
+        assert_eq!(roots, alloc::vec![Loc::Reg(3), Loc::Mem { addr: s8, width: 8 }, Loc::Reg(12), Loc::Mem { addr: s16, width: 8 }]);
+        assert_eq!(ws, clob(&mut ar, &[0, 2]));
+        assert!(crate::opt_verify::seg::check_segment(&ar, &o.segs[0]));
+        // The most registers a call can pass and return; one past them is refused.
+        let o1 = go(&mut ar, &call(1, 1), &sigs, &[]).unwrap();
+        let (_, imm1, args1, roots1, ws1) = barrier(&o1);
+        assert_eq!(imm1, alloc::vec![1]);
+        assert_eq!(args1.len(), 22);
+        assert_eq!(args1[21], xr(&mut ar, 15));
+        // CSR index 3 is out of range (x86-64 has 3): refused through `Reg(NONE)`.
+        assert_eq!(roots1, alloc::vec![Loc::Reg(NONE)]);
+        assert_eq!(ws1, clob(&mut ar, &[0, 2, 1, 6, 7, 8]));
+        assert_eq!(go(&mut ar, &call(2, 0), &sigs, &[]).err(), Some(ERR_ARGS_BEYOND_X));
+        assert_eq!(go(&mut ar, &call(3, 0), &sigs, &[]).err(), Some(ERR_RETS_IN_CTX));
+        // Negative slots and CSR indices: `Reg(NONE)`.
+        let o2 = go(&mut ar, &call(4, 2), &sigs, &[]).unwrap();
+        assert_eq!(barrier(&o2).3, alloc::vec![Loc::Reg(NONE), Loc::Reg(NONE)]);
+        assert_eq!(barrier(&o2).2, Vec::<u32>::new());
+        // No safepoint: no roots; a safepoint index out of range: `Reg(NONE)`.
+        let o3 = go(&mut ar, &call(4, NONE), &sigs, &[]).unwrap();
+        assert!(barrier(&o3).3.is_empty());
+        let o4 = go(&mut ar, &call(4, 3), &sigs, &[]).unwrap();
+        assert_eq!(barrier(&o4).3, alloc::vec![Loc::Reg(NONE)]);
+        assert_eq!(go(&mut ar, &call(5, 0), &sigs, &[]).err(), Some(ERR_CALLEE_UNKNOWN));
+        assert_eq!(go(&mut ar, &call(0xFFFF_FF00, 0), &sigs, &[]).err(), Some(ERR_NATIVE_THUNK));
+        // Returns past the return registers: refused at the `Ret`.
+        assert_eq!(go(&mut ar, &pf(alloc::vec![MachOp::Ret], 0, 0, 23, Vec::new()), &sigs, &[]).err(), Some(ERR_ARGS_BEYOND_X));
+        let o5 = go(&mut ar, &pf(alloc::vec![MachOp::Ret], 0, 0, 22, Vec::new()), &sigs, &[]).unwrap();
+        assert_eq!(ret_of(&o5, 0).unwrap()[21], xr(&mut ar, 15));
+    }
+
+    #[test]
+    fn tail_call_and_exits() {
+        let sigs = [(7u32, 1u32), (23, 1)];
+        let mut ar = Arena::new();
+        let o = go(&mut ar, &pf(alloc::vec![MachOp::TailJmpFunc { func: 0 }], 0, 0, 1, Vec::new()), &sigs, &[]).unwrap();
+        let mut want = Vec::new();
+        for x in [7u32, 6, 2, 1, 8, 9] {
+            want.push(r(&mut ar, x));
+        }
+        want.push(xr(&mut ar, 0));
+        assert_eq!(o.segs[0].ends, alloc::vec![(0, SegEnd::TailCall { callee: Callee::Direct(0), imm: Vec::new(), args: want })]);
+        assert_eq!(go(&mut ar, &pf(alloc::vec![MachOp::TailJmpFunc { func: 1 }], 0, 0, 1, Vec::new()), &sigs, &[]).err(), Some(ERR_ARGS_BEYOND_X));
+        assert_eq!(go(&mut ar, &pf(alloc::vec![MachOp::TailJmpFunc { func: 2 }], 0, 0, 1, Vec::new()), &sigs, &[]).err(), Some(ERR_CALLEE_UNKNOWN));
+        let t = go(&mut ar, &pf(alloc::vec![MachOp::Trap], 0, 0, 1, Vec::new()), &sigs, &[]).unwrap();
+        assert_eq!(t.segs[0].ends, alloc::vec![(0, SegEnd::Unreachable)]);
+        let raise = go(&mut ar, &pf(alloc::vec![MachOp::CallRt { sym: RtSym::Raise, safepoint: NONE }], 0, 0, 1, Vec::new()), &sigs, &[]).unwrap();
+        let (c, rs) = (r(&mut ar, 6), r(&mut ar, 2));
+        assert_eq!(raise.segs[0].ends, alloc::vec![(0, SegEnd::Raise { class: c, reason: rs })]);
+        // Falling off the end, a jump to a missing label, a label met twice on a path.
+        assert_eq!(go(&mut ar, &pf(alloc::vec![MachOp::MovRI { dst: 0, imm: 1 }], 0, 0, 1, Vec::new()), &sigs, &[]).err(), Some(ERR_FALLTHROUGH));
+        assert_eq!(go(&mut ar, &pf(alloc::vec![MachOp::Jmp { label: 9 }], 0, 0, 1, Vec::new()), &sigs, &[]).err(), Some(ERR_MISSING_LABEL));
+        assert_eq!(go(&mut ar, &pf(alloc::vec![MachOp::Label(9), MachOp::Jmp { label: 9 }], 0, 0, 1, Vec::new()), &sigs, &[]).err(), Some(ERR_INTERNAL_LOOP));
+        assert_eq!(go(&mut ar, &pf(alloc::vec![MachOp::CmpRI { a: 0, imm: 0 }, MachOp::Jcc { cond: Cond::Eq, label: 9 }, MachOp::Ret], 0, 0, 1, Vec::new()), &sigs, &[]).err(), Some(ERR_MISSING_LABEL));
+        assert_eq!(go(&mut ar, &pf(alloc::vec![MachOp::TailJmpInd { reg: 0 }], 0, 0, 1, Vec::new()), &sigs, &[]).err(), Some(ERR_OP));
+    }
+
+    /// The `ApplyMfaPacked` resolver, the `CallInd` it resolves, and the `TailMfa` shape.
+    #[test]
+    fn apply_mfa_and_call_ind() {
+        let packed = 5u64 | (6 << 16) | (3 << 32) | (0x77 << 48);
+        let sps = alloc::vec![sp(alloc::vec![reg_root(1)])];
+        let body = |pre: Vec<MachOp>| {
+            let mut ops = alloc::vec![MachOp::FrameEnter { frame: 16 }, MachOp::MovRI { dst: 6, imm: packed }];
+            ops.extend(pre);
+            ops.extend(alloc::vec![MachOp::CallFunc { func: APPLY, safepoint: NONE }, MachOp::CallInd { reg: 0, safepoint: 0 }, MachOp::FrameExit { frame: 16 }, MachOp::Ret]);
+            pf(ops, 16, 0, 1, sps.clone())
+        };
+        let mut ar = Arena::new();
+        let o = go(&mut ar, &body(Vec::new()), &[], &[]).unwrap();
+        let (op, imm, args, roots, ws) = barrier(&o);
+        assert_eq!((op, imm), (B_CALL_BIF, alloc::vec![5, 6]));
+        let want: Vec<u32> = (0..3).map(|i| xr(&mut ar, i)).collect();
+        assert_eq!(args, want);
+        assert_eq!(roots, alloc::vec![Loc::Reg(5)]);
+        assert_eq!(ws, clob(&mut ar, &[0]));
+        // The resolver's step: the code address in `cret`, every caller-saved register clobbered.
+        let res = &o.segs[0].steps[2];
+        assert_eq!(res.kind, StepKind::Float);
+        let mut want_ws = alloc::vec![wr(0, NONE)];
+        want_ws.extend(clob(&mut ar, &[]));
+        assert_eq!(res.writes, want_ws);
+        // Anything that redefines the packed register between: refused.
+        let kills = [
+            MachOp::MovRR { dst: 6, src: 0 },
+            MachOp::Load { dst: 6, base: 4, off: 0 },
+            MachOp::Lea { dst: 6, base: 4, off: 0 },
+            MachOp::AluRR { op: AluOp::Add, dst: 6, src: 0 },
+            MachOp::AluRI { op: AluOp::Add, dst: 6, imm: 1 },
+            MachOp::LeaSym { dst: 6, sym: SymRef::XRet },
+        ];
+        for k in kills {
+            assert_eq!(go(&mut ar, &body(alloc::vec![k.clone()]), &[], &[]).err(), Some(ERR_PACKED_MFA), "{k:?}");
+        }
+        // A label, jump or call between: the constant is not in the same run.
+        let bounds = [alloc::vec![MachOp::Label(9)], alloc::vec![MachOp::Jmp { label: 9 }, MachOp::Label(9)], alloc::vec![MachOp::CallFunc { func: 0, safepoint: NONE }]];
+        for b in bounds {
+            assert_eq!(go(&mut ar, &body(b.clone()), &[(0, 0)], &[]).err(), Some(ERR_PACKED_MFA), "{b:?}");
+        }
+        // Ops that leave it: fine.
+        let ok = [MachOp::MovRI { dst: 7, imm: 1 }, MachOp::Store { src: 6, base: 4, off: 0 }, MachOp::MovRR { dst: 7, src: 6 }, MachOp::CmpRI { a: 6, imm: 0 }];
+        for k in ok {
+            assert!(go(&mut ar, &body(alloc::vec![k.clone()]), &[], &[]).is_ok(), "{k:?}");
+        }
+        // The latest constant wins.
+        let o2 = go(&mut ar, &body(alloc::vec![MachOp::MovRI { dst: 6, imm: 9 | (1 << 32) }]), &[], &[]).unwrap();
+        assert_eq!(barrier(&o2).1, alloc::vec![9, 0]);
+        // An unresolved `CallInd`, a `CallInd` past the x registers.
+        assert_eq!(go(&mut ar, &pf(alloc::vec![MachOp::CallInd { reg: 0, safepoint: NONE }, MachOp::Ret], 0, 0, 1, Vec::new()), &[], &[]).err(), Some(ERR_CALLIND_UNRESOLVED));
+        let big = pf(alloc::vec![MachOp::MovRI { dst: 6, imm: 17 << 32 }, MachOp::CallFunc { func: APPLY, safepoint: NONE }, MachOp::CallInd { reg: 0, safepoint: NONE }, MachOp::Ret], 0, 0, 1, Vec::new());
+        assert_eq!(go(&mut ar, &big, &[], &[]).err(), Some(ERR_ARGS_BEYOND_X));
+        let max = pf(alloc::vec![MachOp::MovRI { dst: 6, imm: 16 << 32 }, MachOp::CallFunc { func: APPLY, safepoint: NONE }, MachOp::CallInd { reg: 0, safepoint: NONE }, MachOp::Ret], 0, 0, 1, Vec::new());
+        assert_eq!(barrier(&go(&mut ar, &max, &[], &[]).unwrap()).2.len(), 16);
+    }
+
+    fn tail_mfa(cmp: MachOp, jcc_label: u32, exit: MachOp, tail: MachOp) -> PhysMachFunction {
+        let packed = 5u64 | (6 << 16) | (2 << 32);
+        pf(
+            alloc::vec![
+                MachOp::FrameEnter { frame: 16 },
+                MachOp::MovRI { dst: 6, imm: packed },
+                MachOp::CallFunc { func: APPLY, safepoint: 0 },
+                cmp,
+                MachOp::Jcc { cond: Cond::Eq, label: jcc_label },
+                exit,
+                tail,
+                MachOp::Label(9),
+                MachOp::MovRI { dst: 0, imm: NV },
+                MachOp::FrameExit { frame: 16 },
+                MachOp::Ret,
+                MachOp::Label(10),
+                MachOp::MovRI { dst: 0, imm: 0 },
+                MachOp::FrameExit { frame: 16 },
+                MachOp::Ret,
+            ],
+            16,
+            0,
+            1,
+            alloc::vec![sp(alloc::vec![reg_root(2)])],
+        )
+    }
+
+    #[test]
+    fn tail_mfa_shape() {
+        let mut ar = Arena::new();
+        let good = tail_mfa(MachOp::CmpRI { a: 0, imm: 0 }, 9, MachOp::FrameExit { frame: 16 }, MachOp::TailJmpInd { reg: 0 });
+        let o = go(&mut ar, &good, &[], &[]).unwrap();
+        let (op, imm, args, roots, ws) = barrier(&o);
+        assert_eq!((op, imm), (B_CALL_BIF, alloc::vec![5, 6]));
+        let want: Vec<u32> = (0..2).map(|i| xr(&mut ar, i)).collect();
+        assert_eq!(args, want);
+        assert_eq!(roots, alloc::vec![Loc::Reg(12)]);
+        assert_eq!(ws, clob(&mut ar, &[0]));
+        let r0 = r(&mut ar, 0);
+        assert_eq!(ret_of(&o, 0), Some(alloc::vec![r0]));
+        assert!(!has_branch(&o));
+        // Every near miss is not `TailMfa`: the walk goes on and meets the `TailJmpInd`.
+        let misses = [
+            tail_mfa(MachOp::CmpRI { a: 1, imm: 0 }, 9, MachOp::FrameExit { frame: 16 }, MachOp::TailJmpInd { reg: 0 }),
+            tail_mfa(MachOp::CmpRI { a: 0, imm: 1 }, 9, MachOp::FrameExit { frame: 16 }, MachOp::TailJmpInd { reg: 0 }),
+            tail_mfa(MachOp::CmpRI { a: 0, imm: 0 }, 10, MachOp::FrameExit { frame: 16 }, MachOp::TailJmpInd { reg: 0 }),
+            tail_mfa(MachOp::CmpRI { a: 0, imm: 0 }, 9, MachOp::MovRI { dst: 1, imm: 0 }, MachOp::TailJmpInd { reg: 0 }),
+            tail_mfa(MachOp::CmpRI { a: 0, imm: 0 }, 9, MachOp::FrameExit { frame: 16 }, MachOp::TailJmpInd { reg: 1 }),
+            tail_mfa(MachOp::CmpRR { a: 0, b: 1 }, 9, MachOp::FrameExit { frame: 16 }, MachOp::TailJmpInd { reg: 0 }),
+        ];
+        for (i, m) in misses.iter().enumerate() {
+            assert_eq!(go(&mut ar, m, &[], &[]).err(), Some(ERR_OP), "miss {i}");
+        }
+        let mut jne = good.clone();
+        jne.ops[4] = MachOp::Jcc { cond: Cond::Ne, label: 9 };
+        assert_eq!(go(&mut ar, &jne, &[], &[]).err(), Some(ERR_OP));
+        let mut tj = good.clone();
+        tj.ops[6] = MachOp::Ret;
+        assert!(go(&mut ar, &tj, &[], &[]).is_ok());
+        // The shape cut short at the end of the function: not `TailMfa` (and no read past it).
+        let short = pf(alloc::vec![MachOp::MovRI { dst: 6, imm: 2 << 32 }, MachOp::CallFunc { func: APPLY, safepoint: NONE }, MachOp::CmpRI { a: 0, imm: 0 }, MachOp::Jcc { cond: Cond::Eq, label: 9 }, MachOp::FrameExit { frame: 16 }], 16, 0, 1, Vec::new());
+        assert_eq!(go(&mut ar, &short, &[], &[]).err(), Some(ERR_MISSING_LABEL));
+    }
+
+    /// T11: a call's exception check folds exactly when the compared value is the call's
+    /// exception result and the target is exactly the propagation block.
+    #[test]
+    fn propagation_fold() {
+        let sigs = [(0u32, 1u32)];
+        let mk = |call: Vec<MachOp>, k: i32, block: Vec<MachOp>, framed: bool| {
+            let mut ops = Vec::new();
+            if framed {
+                ops.push(MachOp::FrameEnter { frame: 16 });
+            }
+            ops.extend(call);
+            ops.push(MachOp::CmpRI { a: 0, imm: k });
+            ops.push(MachOp::Jcc { cond: Cond::Eq, label: 9 });
+            if framed {
+                ops.push(MachOp::FrameExit { frame: 16 });
+            }
+            ops.push(MachOp::Ret);
+            ops.push(MachOp::Label(9));
+            ops.extend(block);
+            pf(ops, if framed { 16 } else { 0 }, 0, 1, Vec::new())
+        };
+        let prop = |framed: bool| {
+            let mut b = alloc::vec![MachOp::MovRI { dst: 0, imm: NV }];
+            if framed {
+                b.push(MachOp::FrameExit { frame: 16 });
+            }
+            b.push(MachOp::Ret);
+            b
+        };
+        let direct = alloc::vec![MachOp::CallFunc { func: 0, safepoint: NONE }];
+        let send = alloc::vec![MachOp::CallRt { sym: RtSym::Send, safepoint: NONE }];
+        let apply = alloc::vec![MachOp::MovRI { dst: 6, imm: 0 }, MachOp::CallFunc { func: APPLY, safepoint: NONE }];
+        let ind = alloc::vec![MachOp::MovRI { dst: 6, imm: 0 }, MachOp::CallFunc { func: APPLY, safepoint: NONE }, MachOp::CallInd { reg: 0, safepoint: NONE }];
+        let nv = NV as i32;
+        let mut ar = Arena::new();
+        let mut folded = |m: PhysMachFunction| -> bool {
+            let o = go(&mut ar, &m, &sigs, &[]).unwrap();
+            !has_branch(&o)
+        };
+        for framed in [false, true] {
+            assert!(folded(mk(direct.clone(), nv, prop(framed), framed)), "direct {framed}");
+            assert!(folded(mk(send.clone(), nv, prop(framed), framed)), "send {framed}");
+            assert!(folded(mk(apply.clone(), 0, prop(framed), framed)), "apply {framed}");
+            assert!(folded(mk(ind.clone(), nv, prop(framed), framed)), "ind {framed}");
+            // The wrong exception value for the call.
+            assert!(!folded(mk(direct.clone(), 0, prop(framed), framed)));
+            assert!(!folded(mk(send.clone(), 0, prop(framed), framed)));
+            assert!(!folded(mk(apply.clone(), nv, prop(framed), framed)));
+            assert!(!folded(mk(ind.clone(), 0, prop(framed), framed)));
+            // Not right after a call.
+            assert!(!folded(mk(alloc::vec![MachOp::MovRI { dst: 1, imm: 0 }], nv, prop(framed), framed)));
+            assert!(!folded(mk(alloc::vec![MachOp::CallFunc { func: 0, safepoint: NONE }, MachOp::MovRI { dst: 1, imm: 0 }], nv, prop(framed), framed)));
+            // The block: another value, register, an extra op, a missing or other frame exit.
+            assert!(!folded(mk(direct.clone(), nv, alloc::vec![MachOp::MovRI { dst: 0, imm: 0 }, MachOp::FrameExit { frame: 16 }, MachOp::Ret], framed)));
+            assert!(!folded(mk(direct.clone(), nv, alloc::vec![MachOp::MovRI { dst: 1, imm: NV }, MachOp::FrameExit { frame: 16 }, MachOp::Ret], framed)));
+            let mut extra = alloc::vec![MachOp::MovRI { dst: 1, imm: 0 }];
+            extra.extend(prop(framed));
+            assert!(!folded(mk(direct.clone(), nv, extra, framed)));
+            assert!(!folded(mk(direct.clone(), nv, alloc::vec![MachOp::MovRI { dst: 0, imm: NV }, MachOp::FrameExit { frame: 8 }, MachOp::Ret], framed)));
+            assert!(!folded(mk(direct.clone(), nv, alloc::vec![MachOp::MovRI { dst: 0, imm: NV }, MachOp::FrameExit { frame: 16 }, MachOp::FrameExit { frame: 16 }, MachOp::Ret], framed)));
+            assert!(!folded(mk(direct.clone(), nv, alloc::vec![MachOp::MovRI { dst: 0, imm: NV }, MachOp::MovRI { dst: 0, imm: NV }, MachOp::Ret], framed)));
+            // A non-cut label inside the block is no instruction.
+            let mut lab = alloc::vec![MachOp::Label(11)];
+            lab.extend(prop(framed));
+            assert!(folded(mk(direct.clone(), nv, lab, framed)));
+        }
+        // A framed function's block must exit the frame; a frameless one must not.
+        assert!(!folded(mk(direct.clone(), nv, prop(false), true)));
+        // A cut label inside the block: not the block.
+        let mut ar2 = Arena::new();
+        let mut m = mk(direct.clone(), nv, alloc::vec![MachOp::Label(1), MachOp::MovRI { dst: 0, imm: NV }, MachOp::Ret], false);
+        m.ops.push(MachOp::Label(12));
+        let o = produce(&mut ar2, &m, Target::LinuxX86_64, 2, &sigs, &[]).unwrap();
+        assert!(has_branch(&o));
+        // The `Ne` jump and a block at a missing label are no fold either.
+        let mut ne = mk(direct.clone(), nv, prop(false), false);
+        ne.ops[2] = MachOp::Jcc { cond: Cond::Ne, label: 9 };
+        assert!(!folded(ne));
+    }
+
+    #[test]
+    fn exception_check_diagnostics() {
+        let sigs = [(0u32, 1u32)];
+        let mut ar = Arena::new();
+        let mut excs = |pre: Vec<MachOp>, cond: Cond| -> usize {
+            let mut ops = pre;
+            ops.push(MachOp::Jcc { cond, label: 9 });
+            ops.push(MachOp::Ret);
+            ops.push(MachOp::Label(9));
+            ops.push(MachOp::Ret);
+            let o = go(&mut ar, &pf(ops, 0, 0, 1, Vec::new()), &sigs, &[]).unwrap();
+            assert!(has_branch(&o));
+            o.exc_branches[0].len()
+        };
+        let nv = NV as i32;
+        assert_eq!(excs(alloc::vec![MachOp::CmpRI { a: 0, imm: nv }], Cond::Eq), 1);
+        assert_eq!(excs(alloc::vec![MachOp::CmpRI { a: 0, imm: 0 }], Cond::Eq), 1);
+        assert_eq!(excs(alloc::vec![MachOp::CmpRI { a: 1, imm: 0 }], Cond::Eq), 0);
+        assert_eq!(excs(alloc::vec![MachOp::CmpRI { a: 1, imm: nv }], Cond::Eq), 0);
+        assert_eq!(excs(alloc::vec![MachOp::CmpRI { a: 0, imm: 1 }], Cond::Eq), 0);
+        assert_eq!(excs(alloc::vec![MachOp::CmpRI { a: 0, imm: nv }], Cond::Ne), 0);
+        assert_eq!(excs(alloc::vec![MachOp::Load { dst: 10, base: 15, off: 8 }, MachOp::CmpRI { a: 10, imm: 0 }], Cond::Ne), 1);
+        assert_eq!(excs(alloc::vec![MachOp::Load { dst: 10, base: 4, off: 8 }, MachOp::CmpRI { a: 10, imm: 0 }], Cond::Ne), 0);
+        assert_eq!(excs(alloc::vec![MachOp::Load { dst: 10, base: 15, off: 8 }, MachOp::CmpRI { a: 10, imm: 1 }], Cond::Ne), 0);
+        assert_eq!(excs(alloc::vec![MachOp::Load { dst: 11, base: 15, off: 8 }, MachOp::CmpRI { a: 11, imm: 0 }], Cond::Ne), 0);
+        assert_eq!(excs(alloc::vec![MachOp::CmpRI { a: 10, imm: 0 }], Cond::Ne), 0);
+        assert_eq!(excs(alloc::vec![MachOp::CmpRR { a: 0, b: 1 }], Cond::Eq), 0);
+    }
+
+    /// T8 `call_bif_direct`: the key's module atom, the first atom the table maps to its id,
+    /// operands from the third argument register on.
+    #[test]
+    fn direct_bif_call() {
+        let atoms: Vec<String> = ["foo", "erlang", "length", "element", "length"].iter().map(|s| s.to_string()).collect();
+        let limit = crate::abi_names::direct_bif::MODULE_LIMIT;
+        assert_eq!(direct_bif_fun(&atoms, 13 * limit + 1), Ok((1, 2, 1)));
+        assert_eq!(direct_bif_fun(&atoms, 35 * limit + 1), Ok((1, 3, 2)));
+        assert_eq!(direct_bif_fun(&atoms, 36 * limit + 1), Err(ERR_DIRECT_BIF_ATOM));
+        assert_eq!(direct_bif_fun(&atoms, 13 * limit), Err(ERR_DIRECT_BIF_ATOM));
+        assert_eq!(direct_bif_fun(&atoms, 13 * limit + 5), Err(ERR_DIRECT_BIF_ID));
+        assert_eq!(direct_bif_fun(&atoms, 13 * limit + 4), Err(ERR_DIRECT_BIF_ATOM));
+        let mk = |key: Option<u64>| {
+            let mut ops = Vec::new();
+            if let Some(k) = key {
+                ops.push(MachOp::MovRI { dst: 6, imm: k });
+            }
+            ops.push(MachOp::CallFunc { func: BIFD, safepoint: 0 });
+            ops.push(MachOp::Ret);
+            pf(ops, 0, 0, 1, alloc::vec![sp(alloc::vec![reg_root(0)])])
+        };
+        let mut ar = Arena::new();
+        let o = go(&mut ar, &mk(Some((35 * limit + 1) as u64)), &[], &atoms).unwrap();
+        let (op, imm, args, roots, ws) = barrier(&o);
+        assert_eq!((op, imm), (B_CALL_BIF, alloc::vec![1, 3]));
+        let want = alloc::vec![r(&mut ar, 2), r(&mut ar, 1)];
+        assert_eq!(args, want);
+        assert_eq!(roots, alloc::vec![Loc::Reg(3)]);
+        assert_eq!(ws, clob(&mut ar, &[0]));
+        assert_eq!(go(&mut ar, &mk(None), &[], &atoms).err(), Some(ERR_DIRECT_BIF_KEY));
+        assert_eq!(go(&mut ar, &mk(Some((36 * limit + 1) as u64)), &[], &atoms).err(), Some(ERR_DIRECT_BIF_ATOM));
+    }
+
+    /// T9 `Send`, T13 `BifCmp`, and the runtime calls that collect.
+    #[test]
+    fn runtime_calls() {
+        let sps = alloc::vec![sp(alloc::vec![reg_root(1), slot_root(0)])];
+        let mut ar = Arena::new();
+        let send = pf(alloc::vec![MachOp::CallRt { sym: RtSym::Send, safepoint: 0 }, MachOp::Ret], 0, 0, 1, sps.clone());
+        let o = go(&mut ar, &send, &[], &[]).unwrap();
+        let (op, imm, args, roots, ws) = barrier(&o);
+        assert_eq!((op, imm), (B_SEND, Vec::new()));
+        let want = alloc::vec![r(&mut ar, 6), r(&mut ar, 2)];
+        assert_eq!(args, want);
+        let s0 = spn(&mut ar, 0);
+        assert_eq!(roots, alloc::vec![Loc::Reg(5), Loc::Mem { addr: s0, width: 8 }]);
+        assert_eq!(ws, clob(&mut ar, &[0]));
+        // `Yield` with its safepoint: every caller-saved register clobbered, then one `Gc`.
+        let y = pf(alloc::vec![MachOp::CallRt { sym: RtSym::Yield, safepoint: 0 }, MachOp::Ret], 0, 0, 1, sps.clone());
+        let oy = go(&mut ar, &y, &[], &[]).unwrap();
+        let (gsp, groots, room, before) = gc_step(&oy);
+        assert_eq!((gsp, room), (0, 0));
+        assert_eq!(groots, alloc::vec![Loc::Reg(5), Loc::Mem { addr: s0, width: 8 }]);
+        let mut all = alloc::vec![wr(0, NONE), wr(1, NONE), wr(2, NONE), wr(6, NONE), wr(7, NONE), wr(8, NONE), wr(9, NONE)];
+        all.push(fl());
+        assert_eq!(before, all);
+        // A `GrowStack` call (no safepoint): the argument registers are kept and are the roots.
+        for g in [MachOp::GrowStack { frame: 16 }, MachOp::CallRt { sym: RtSym::GrowStack, safepoint: NONE }] {
+            let m = pf(alloc::vec![g.clone(), MachOp::Ret], 0, 0, 1, Vec::new());
+            let og = go(&mut ar, &m, &[], &[]).unwrap();
+            let (gsp, groots, _, before) = gc_step(&og);
+            assert_eq!(gsp, NONE, "{g:?}");
+            assert_eq!(groots, [7u32, 6, 2, 1, 8, 9].iter().map(|&x| Loc::Reg(x)).collect::<Vec<_>>());
+            if matches!(g, MachOp::GrowStack { .. }) {
+                assert_eq!(before, alloc::vec![wr(0, NONE), fl()]);
+            } else {
+                assert_eq!(before, all);
+            }
+        }
+        assert_eq!(go(&mut ar, &pf(alloc::vec![MachOp::CallRt { sym: RtSym::GcAlloc, safepoint: 1 }, MachOp::Ret], 0, 0, 1, sps.clone()), &[], &[]).err(), Some(ERR_GC_ROOTS));
+        assert!(go(&mut ar, &pf(alloc::vec![MachOp::CallRt { sym: RtSym::GrowStack, safepoint: 1 }, MachOp::Ret], 0, 0, 1, sps.clone()), &[], &[]).is_ok());
+        // `BifCmp`: `exact` must be the constant 0 or 1.
+        let cmp = |x: Option<u64>| {
+            let mut ops = alloc::vec![MachOp::MovRR { dst: 6, src: 7 }];
+            if let Some(v) = x {
+                ops.push(MachOp::MovRI { dst: 1, imm: v });
+            }
+            ops.push(MachOp::CallRt { sym: RtSym::BifCmp, safepoint: NONE });
+            ops.push(MachOp::Ret);
+            pf(ops, 0, 0, 1, Vec::new())
+        };
+        for e in [0u64, 1] {
+            let oc = go(&mut ar, &cmp(Some(e)), &[], &[]).unwrap();
+            let st = &oc.segs[0].steps[2];
+            let (a, b) = (r(&mut ar, 6), r(&mut ar, 2));
+            let mut want = clob(&mut ar, &[0]);
+            want[0].val = ar.intern_ck(term_cmp_seg(e as u32, a, b));
+            assert_eq!(st.writes, want);
+        }
+        assert_eq!(go(&mut ar, &cmp(Some(2)), &[], &[]).err(), Some(ERR_BIFCMP_EXACT));
+        assert_eq!(go(&mut ar, &cmp(None), &[], &[]).err(), Some(ERR_BIFCMP_EXACT));
+    }
+
+    /// `FrameEnter` / `FrameExit` with saved CSRs (T5).
+    #[test]
+    fn frame_saves_and_restores_csrs() {
+        let mut ar = Arena::new();
+        let m = pf(alloc::vec![MachOp::FrameEnter { frame: 32 }, MachOp::FrameExit { frame: 32 }, MachOp::Ret], 32, 0b101, 1, Vec::new());
+        let o = go(&mut ar, &m, &[], &[]).unwrap();
+        let enter = &o.segs[0].steps[0].writes;
+        let a = |ar: &mut Arena, d: i64| spn(ar, d);
+        let (m32, m24, m16, m8) = (a(&mut ar, -32), a(&mut ar, -24), a(&mut ar, -16), a(&mut ar, -8));
+        let (r3, r12) = (r(&mut ar, 3), r(&mut ar, 12));
+        assert_eq!(
+            enter,
+            &alloc::vec![fl(), Write { loc: Loc::Mem { addr: m32, width: 8 }, val: NONE }, Write { loc: Loc::Mem { addr: m24, width: 8 }, val: NONE }, Write { loc: Loc::Mem { addr: m16, width: 8 }, val: r3 }, Write { loc: Loc::Mem { addr: m8, width: 8 }, val: r12 }]
+        );
+        let exit = &o.segs[0].steps[1].writes;
+        let (l16, l8) = (ar.intern_ck(crate::certcheck_mach::in_mem(m16, 8)), ar.intern_ck(crate::certcheck_mach::in_mem(m8, 8)));
+        assert_eq!(exit, &alloc::vec![fl(), wr(3, l16), wr(12, l8)]);
+    }
+}

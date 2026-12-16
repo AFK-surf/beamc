@@ -2462,3 +2462,623 @@ mod tests {
         }
     }
 }
+
+/// The value layer against a concrete term model (mutation-test coverage, RC 2026-12-16).
+///
+/// A model is a heap and one term word per `Val` leaf: small integers, atoms, `[]`, pids, cons
+/// cells, and boxed objects (tuples with an atom or small in field 0, bignums, floats, maps,
+/// funs, refs, refc / heap / sub binaries with a size word and a match-context flag word).
+/// Raw `I64` leaves sit beside them. The value conditions (type tests, `IS_TAGGED_TUPLE`,
+/// `TEST_ARITY`, the six term compares, the `I64` compares, `Fails` of `UNBOX` / term and `I64`
+/// add and sub) get their truth from the model; `Γ`'s literals are drawn from word templates
+/// over the leaves' words and heap fields with their model polarity, and `Γ.vals` from the
+/// conditions' truth, so `Γ` always holds of the model. Random derivations are replayed: no
+/// replay may reach `⊥`, every value fact concluded must be the model's, and every word fact
+/// left (domains, excluded points, relations) must hold of the model's words.
+#[cfg(test)]
+mod value_model_tests {
+    extern crate std;
+    use super::*;
+    use crate::abi::*;
+    use crate::certcheck_mach::{OPQ_FLAGS_COND, OPQ_TERM_CMP};
+    use crate::mach::{AluOp, Cond};
+    use crate::ssa_sym::sym::cond_code;
+    use alloc::collections::BTreeMap;
+    use alloc::format;
+
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 >> 12;
+            self.0 ^= self.0 << 25;
+            self.0 ^= self.0 >> 27;
+            self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+        }
+        fn below(&mut self, n: u64) -> u64 {
+            self.next() % n
+        }
+        fn pick<T: Copy>(&mut self, xs: &[T]) -> T {
+            xs[self.below(xs.len() as u64) as usize]
+        }
+    }
+
+    fn mem0(a: u64) -> u64 {
+        let mut z = a ^ 0x9E37_79B9_7F4A_7C15;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z ^ (z >> 31)
+    }
+
+    /// The model: each leaf's word, its class for the term order, the heap.
+    struct Model {
+        words: Vec<u64>,
+        class: Vec<u8>,
+        heap: BTreeMap<u64, u64>,
+    }
+
+    impl Model {
+        fn rd(&self, a: u64) -> u64 {
+            match self.heap.get(&a) {
+                Some(v) => *v,
+                None => mem0(a),
+            }
+        }
+        fn boxed(&self, w: u64) -> bool {
+            w & 3 == 2
+        }
+        fn hdr(&self, w: u64) -> u64 {
+            self.rd(w.wrapping_sub(2))
+        }
+    }
+
+    fn small(w: u64) -> bool {
+        w & 15 == 15
+    }
+
+    /// A random term leaf: its word and class (Erlang order: number < atom < ref < fun < port
+    /// < pid < tuple < map < nil < list < bitstring).
+    fn gen_term(r: &mut Rng, m: &mut Model, next_box: &mut u64) {
+        let p = *next_box;
+        *next_box += 0x100;
+        let (w, class) = match r.below(16) {
+            0..=3 => {
+                let n = r.pick(&[0i64, 1, -1, 5, -7, 100, (1 << 59) - 1, -(1 << 59)]) + if r.below(2) == 0 { 0 } else { r.below(8) as i64 };
+                (((n as u64) << 4) | 15, 0)
+            }
+            4 | 5 => ((r.below(6) << 6) | TAG_ATOM, 1),
+            6 => (TERM_NIL, 8),
+            7 => ((r.below(4) << 6) | TAG_PID, 5),
+            8 => (p | 1, 9),
+            9..=11 => {
+                let arity = r.below(4);
+                m.heap.insert(p, make_header(HDR_TUPLE, arity));
+                let f0 = if r.below(2) == 0 { (r.below(6) << 6) | TAG_ATOM } else { (r.below(3) << 4) | 15 };
+                m.heap.insert(p + 8, f0);
+                (p | 2, 6)
+            }
+            12 | 13 => {
+                let sub = r.pick(&[HDR_REFC_BIN, HDR_HEAP_BIN, HDR_SUB_BIN]);
+                m.heap.insert(p, make_header(sub, 2));
+                m.heap.insert(p + 8, r.pick(&[0u64, 8, 16, 3, 13, 64]));
+                m.heap.insert(p + 16, if r.below(2) == 0 { 0 } else { 1 << 62 });
+                (p | 2, 10)
+            }
+            _ => {
+                let (sub, class) = r.pick(&[(HDR_BIGNUM_POS, 0u8), (HDR_BIGNUM_NEG, 0), (HDR_FLOAT, 0), (HDR_MAP, 7), (HDR_FUN, 3), (HDR_REF, 2), (HDR_EXPORT, 3), (HDR_NATIVE_RECORD, 7)]);
+                m.heap.insert(p, make_header(sub, 1));
+                m.heap.insert(p + 8, r.next());
+                (p | 2, class)
+            }
+        };
+        m.words.push(w);
+        m.class.push(class);
+    }
+
+    fn is_bitstring(m: &Model, w: u64) -> bool {
+        if !m.boxed(w) {
+            return false;
+        }
+        let s = m.hdr(w) & HDR_SUBTAG_MASK;
+        let flag = m.rd(w + 14) & (1 << 62) != 0;
+        s == HDR_REFC_BIN || s == HDR_HEAP_BIN || (s == HDR_SUB_BIN && !flag)
+    }
+
+    fn type_holds(m: &Model, code: u16, w: u64) -> bool {
+        if code == 9 {
+            return is_bitstring(m, w);
+        }
+        if code == 8 {
+            let s = m.hdr(w) & HDR_SUBTAG_MASK;
+            return is_bitstring(m, w) && (s == HDR_REFC_BIN || m.rd(w + 6) & 7 == 0);
+        }
+        let (imms, subs) = crate::certcheck_word::type_shape(code).unwrap();
+        imms.iter().any(|&(mask, imm)| w & mask == imm) || (m.boxed(w) && subs.contains(&(m.hdr(w) & HDR_SUBTAG_MASK)))
+    }
+
+    /// The term order of two leaves' terms: numbers by value (smalls; a boxed number by its
+    /// word), everything else by class, then word. Equal exactly when the words are equal.
+    fn term_cmp(m: &Model, a: usize, b: usize) -> i64 {
+        let (wa, wb) = (m.words[a], m.words[b]);
+        if wa == wb {
+            return 0;
+        }
+        let key = |w: u64, c: u8| -> (u8, i64, u64) { (c, if small(w) { (w as i64) >> 4 } else { i64::MAX }, w) };
+        if key(wa, m.class[a]) < key(wb, m.class[b]) {
+            -1
+        } else {
+            1
+        }
+    }
+
+    /// The value conditions: kinds and operands (leaf indices, or the parameter).
+    #[derive(Clone, Copy, Debug)]
+    enum Cnd {
+        Type(u16, usize),
+        Itt(usize, u64, u64),
+        Arity(usize, u64),
+        Cmp(u16, usize, usize),
+        EqI(usize, usize),
+        LtI(usize, usize),
+        FailUnbox(usize),
+        FailTerm(bool, usize, usize),
+        FailI64(bool, usize, usize),
+    }
+
+    fn ovf_add(a: u64, b: u64) -> bool {
+        (a as i64).checked_add(b as i64).is_none()
+    }
+
+    fn ovf_sub(a: u64, b: u64) -> bool {
+        (a as i64).checked_sub(b as i64).is_none()
+    }
+
+    fn truth(m: &Model, c: Cnd) -> bool {
+        let w = |i: usize| m.words[i];
+        match c {
+            Cnd::Type(code, v) => type_holds(m, code, w(v)),
+            Cnd::Itt(v, ar, at) => m.boxed(w(v)) && m.hdr(w(v)) == make_header(HDR_TUPLE, ar) && m.rd(w(v) + 6) == encode_atom(at as u32),
+            Cnd::Arity(v, n) => m.hdr(w(v)) == make_header(HDR_TUPLE, n),
+            Cnd::Cmp(k, a, b) => {
+                let o = term_cmp(m, a, b);
+                match k {
+                    0 | 2 => o == 0,
+                    1 | 3 => o != 0,
+                    4 => o < 0,
+                    _ => o >= 0,
+                }
+            }
+            Cnd::EqI(a, b) => w(a) == w(b),
+            Cnd::LtI(a, b) => (w(a) as i64) < (w(b) as i64),
+            Cnd::FailUnbox(a) => !small(w(a)),
+            Cnd::FailTerm(sub, a, b) => {
+                let b15 = w(b).wrapping_sub(15);
+                !(small(w(a)) && small(w(b)) && !(if sub { ovf_sub(w(a), b15) } else { ovf_add(w(a), b15) }))
+            }
+            Cnd::FailI64(sub, a, b) => {
+                if sub {
+                    ovf_sub(w(a), w(b))
+                } else {
+                    ovf_add(w(a), w(b))
+                }
+            }
+        }
+    }
+
+    fn node_of(ar: &mut Arena, c: Cnd) -> u32 {
+        let v = |ar: &mut Arena, i: usize| ar.val(i as u32);
+        match c {
+            Cnd::Type(code, x) => {
+                let a = v(ar, x);
+                ar.intern_ck(Node::Op(OP_TYPE_TEST + code, a, NONE))
+            }
+            Cnd::Itt(x, arity, atom) => {
+                let a = v(ar, x);
+                let p = ar.intern_ck(Node::Int(((arity << 32) | atom) as i64));
+                ar.intern_ck(Node::Op(OP_IS_TAGGED_TUPLE, a, p))
+            }
+            Cnd::Arity(x, n) => {
+                let a = v(ar, x);
+                let p = ar.intern_ck(Node::Int(n as i64));
+                ar.intern_ck(Node::Op(OP_TEST_ARITY, a, p))
+            }
+            Cnd::Cmp(k, x, y) => {
+                let (a, b) = (v(ar, x), v(ar, y));
+                ar.intern_ck(Node::Op(OP_CMP + k, a, b))
+            }
+            Cnd::EqI(x, y) => {
+                let (a, b) = (v(ar, x), v(ar, y));
+                ar.intern_ck(Node::Op(OP_EQ_I64, a, b))
+            }
+            Cnd::LtI(x, y) => {
+                let (a, b) = (v(ar, x), v(ar, y));
+                ar.intern_ck(Node::Op(OP_LT_I64, a, b))
+            }
+            Cnd::FailUnbox(x) => {
+                let a = v(ar, x);
+                ar.intern_ck(Node::Fails(OP_UNBOX_I64, a, NONE))
+            }
+            Cnd::FailTerm(sub, x, y) => {
+                let (a, b) = (v(ar, x), v(ar, y));
+                ar.intern_ck(Node::Fails(if sub { OP_SUB_TERM } else { OP_ADD_TERM }, a, b))
+            }
+            Cnd::FailI64(sub, x, y) => {
+                let (a, b) = (v(ar, x), v(ar, y));
+                ar.intern_ck(Node::Fails(if sub { OP_SUB_I64 } else { OP_ADD_I64 }, a, b))
+            }
+        }
+    }
+
+    fn holds(c: u8, a: u64, b: u64) -> bool {
+        match c {
+            C_EQ => a == b,
+            C_NE => a != b,
+            C_LT => (a as i64) < (b as i64),
+            C_LE => (a as i64) <= (b as i64),
+            C_GT => (a as i64) > (b as i64),
+            C_GE => (a as i64) >= (b as i64),
+            C_ULT => a < b,
+            C_ULE => a <= b,
+            C_UGT => a > b,
+            C_UGE => a >= b,
+            10 => ovf_sub(a, b),
+            11 => !ovf_sub(a, b),
+            _ => panic!("code {c}"),
+        }
+    }
+
+    /// A word node's value in the model (`Val` leaves: their words; loads: the heap).
+    fn ev(ar: &Arena, m: &Model, n: u32) -> u64 {
+        match ar.get(n) {
+            Node::Val(i) => m.words[i as usize],
+            Node::Imm(k) => k,
+            Node::Add(a, b) => ev(ar, m, a).wrapping_add(ev(ar, m, b)),
+            Node::Sub(a, b) => ev(ar, m, a).wrapping_sub(ev(ar, m, b)),
+            Node::And(a, b) => ev(ar, m, a) & ev(ar, m, b),
+            Node::Or(a, b) => ev(ar, m, a) | ev(ar, m, b),
+            Node::Xor(a, b) => ev(ar, m, a) ^ ev(ar, m, b),
+            Node::Mul(a, b) => ev(ar, m, a).wrapping_mul(ev(ar, m, b)),
+            Node::Shift(s, a, k) => {
+                let x = ev(ar, m, a);
+                let k = (k % 64) as u32;
+                if s == SH_SHL {
+                    x << k
+                } else if s == SH_SHR {
+                    x >> k
+                } else {
+                    ((x as i64) >> k) as u64
+                }
+            }
+            Node::Load(a, e) => {
+                assert_eq!(e, 0);
+                m.rd(ev(ar, m, a))
+            }
+            Node::SetCC(c, a, b) => holds(c, ev(ar, m, a), ev(ar, m, b)) as u64,
+            Node::Opaque(k, a, b) if k == OPQ_FLAGS_COND => {
+                let c = ev(ar, m, a);
+                let (x, y) = match ar.get(b) {
+                    Node::Add(x, y) => (ev(ar, m, x), ev(ar, m, y)),
+                    other => panic!("flags of {other:?}"),
+                };
+                (if c == 10 { ovf_add(x, y) } else { !ovf_add(x, y) }) as u64
+            }
+            Node::Opaque(k, a, b) => {
+                let (exact, xa, xb, e, _) = crate::certcheck_word::term_cmp_of(Node::Opaque(k, a, b)).expect("a term compare");
+                assert_eq!(e, 0);
+                let _ = exact;
+                let (ia, ib) = match (ar.get(xa), ar.get(xb)) {
+                    (Node::Val(i), Node::Val(j)) => (i as usize, j as usize),
+                    other => panic!("term compare of {other:?}"),
+                };
+                term_cmp(m, ia, ib) as u64
+            }
+            other => panic!("ev: {other:?}"),
+        }
+    }
+
+    /// A random literal over the leaves' words, with its model polarity.
+    fn gen_lit(r: &mut Rng, ar: &mut Arena, m: &Model, terms: &[usize], ints: &[usize], focus: &[usize]) -> (u32, bool) {
+        let t = if !focus.is_empty() && r.below(4) != 0 { r.pick(focus) } else { r.pick(terms) };
+        let w = ar.val(t as u32);
+        let wv = m.words[t];
+        let imm = |ar: &mut Arena, k: u64| ar.imm(k);
+        let ld = |ar: &mut Arena, off: i64| {
+            let k = ar.imm(off as u64);
+            let a = ar.add(w, k, false);
+            ar.intern_ck(Node::Load(a, 0))
+        };
+        let (c, x, y) = match r.below(13) {
+            0 => {
+                let k = imm(ar, 3);
+                let a = ar.alu(AluOp::And, w, k);
+                let t = imm(ar, r.pick(&[0u64, 1, 2, 3]));
+                (C_EQ, a, t)
+            }
+            1 => {
+                let k = imm(ar, 15);
+                let a = ar.alu(AluOp::And, w, k);
+                (C_EQ, a, k)
+            }
+            2 => {
+                let k = imm(ar, 0x3F);
+                let a = ar.alu(AluOp::And, w, k);
+                let t = imm(ar, r.pick(&[TAG_ATOM, TAG_PID, TAG_PORT, 0x3F]));
+                (C_EQ, a, t)
+            }
+            3 => {
+                let h = ld(ar, -2);
+                let k = imm(ar, HDR_SUBTAG_MASK);
+                let a = ar.alu(AluOp::And, h, k);
+                let s = imm(ar, r.pick(&[HDR_TUPLE, HDR_REFC_BIN, HDR_HEAP_BIN, HDR_SUB_BIN, HDR_FLOAT, HDR_MAP, HDR_BIGNUM_POS]));
+                (C_EQ, a, s)
+            }
+            4 => {
+                let h = ld(ar, -2);
+                let s = imm(ar, make_header(HDR_TUPLE, r.below(4)));
+                (r.pick(&[C_EQ, C_NE]), h, s)
+            }
+            5 => {
+                let f = ld(ar, 6);
+                let s = imm(ar, if r.below(2) == 0 { encode_atom(r.below(6) as u32) } else { (r.below(3) << 4) | 15 });
+                (C_EQ, f, s)
+            }
+            6 => {
+                let f = ld(ar, 14);
+                let k = imm(ar, 1 << 62);
+                let a = ar.alu(AluOp::And, f, k);
+                let z = imm(ar, 0);
+                (C_EQ, a, z)
+            }
+            7 => {
+                let f = ld(ar, 6);
+                let k = imm(ar, 7);
+                let a = ar.alu(AluOp::And, f, k);
+                let z = imm(ar, 0);
+                (C_EQ, a, z)
+            }
+            8 => {
+                let u = if !focus.is_empty() && r.below(2) == 0 { r.pick(focus) } else { r.pick(terms) };
+                let wu = ar.val(u as u32);
+                if r.below(3) == 0 {
+                    // `NoOvf` / `Ovf` of a term subtraction's compare.
+                    let f = imm(ar, 15);
+                    let b15 = ar.add(wu, f, true);
+                    (r.pick(&[10u8, 11]), w, b15)
+                } else {
+                    (r.pick(&[C_EQ, C_NE, C_LT, C_GE, C_ULT]), w, wu)
+                }
+            }
+            9 => {
+                let u = if !focus.is_empty() && r.below(2) == 0 { r.pick(focus) } else { r.pick(terms) };
+                let wu = ar.val(u as u32);
+                let exact = r.below(2) as u32;
+                let tc = ar.intern_ck(Node::Opaque(OPQ_TERM_CMP + exact, w, wu));
+                let z = imm(ar, 0);
+                (r.pick(&[C_EQ, C_LT]), tc, z)
+            }
+            10 => {
+                let (i, j) = (r.pick(ints), r.pick(ints));
+                let (a, b) = (ar.val(i as u32), ar.val(j as u32));
+                (r.pick(&[C_EQ, C_NE, C_LT, C_GE, 10, 11]), a, b)
+            }
+            11 => {
+                // `NoOvf` / `Ovf` of an addition (the flags of `Add`), for the term rows.
+                let (x, y) = if r.below(2) == 0 {
+                    let u = r.pick(terms);
+                    let wu = ar.val(u as u32);
+                    let f = imm(ar, 15);
+                    (w, ar.add(wu, f, true))
+                } else {
+                    let (i, j) = (r.pick(ints), r.pick(ints));
+                    (ar.val(i as u32), ar.val(j as u32))
+                };
+                let sum = if r.below(2) == 0 { ar.intern_ck(Node::Add(x, y)) } else { ar.intern_ck(Node::Add(y, x)) };
+                let code = r.pick(&[10u64, 11]);
+                let k = imm(ar, code);
+                let n = ar.intern_ck(Node::Opaque(OPQ_FLAGS_COND, k, sum));
+                let pol = ev(ar, m, n) != 0;
+                return (n, pol);
+            }
+            _ => {
+                let k = imm(ar, r.pick(&[wv, wv ^ 16, 15, TERM_NIL, encode_atom(1)]));
+                (r.pick(&[C_EQ, C_NE, C_LT, C_UGE]), w, k)
+            }
+        };
+        let n = ar.intern_ck(Node::SetCC(c, x, y));
+        let pol = ev(ar, m, n) != 0;
+        (n, pol)
+    }
+
+    fn gen_cnd(r: &mut Rng, terms: &[usize], ints: &[usize], tuples: &[(usize, u64, u64)]) -> Cnd {
+        let t = r.pick(terms);
+        let u = r.pick(terms);
+        match r.below(12) {
+            0 | 1 => Cnd::Type(r.pick(&[0u16, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]), t),
+            2 => match tuples.get(r.below(tuples.len() as u64 + 1) as usize) {
+                Some(&(v, ar, at)) => Cnd::Itt(v, if r.below(3) == 0 { r.below(4) } else { ar }, if r.below(3) == 0 { r.below(6) } else { at }),
+                None => Cnd::Itt(t, r.below(4), r.below(6)),
+            },
+            3 => match tuples.get(r.below(tuples.len() as u64 + 1) as usize) {
+                Some(&(v, ar, _)) => Cnd::Arity(v, if r.below(2) == 0 { ar } else { r.below(4) }),
+                None => Cnd::Itt(t, 1 + r.below(3), r.below(6)),
+            },
+            4..=6 => Cnd::Cmp(r.below(6) as u16, t, if r.below(4) == 0 { t } else { u }),
+            7 => Cnd::EqI(r.pick(ints), r.pick(ints)),
+            8 => Cnd::LtI(r.pick(ints), r.pick(ints)),
+            9 => Cnd::FailUnbox(t),
+            10 => Cnd::FailTerm(r.below(2) == 0, t, u),
+            _ => Cnd::FailI64(r.below(2) == 0, r.pick(ints), r.pick(ints)),
+        }
+    }
+
+    #[test]
+    fn value_rows_sound_on_term_models() {
+        let mut rng = Rng(0xD5_7E2A_11);
+        let mut concluded = 0usize;
+        let mut panics = 0usize;
+        let mut by_kind: BTreeMap<u8, usize> = BTreeMap::new();
+        for case in 0..200_000 {
+            let mut m = Model { words: Vec::new(), class: Vec::new(), heap: BTreeMap::new() };
+            let mut next_box = 0x10_0000u64;
+            let nt = 2 + rng.below(4) as usize;
+            for _ in 0..nt {
+                gen_term(&mut rng, &mut m, &mut next_box);
+            }
+            let terms: Vec<usize> = (0..nt).collect();
+            let mut ints = Vec::new();
+            for _ in 0..2 {
+                ints.push(m.words.len());
+                let x = rng.pick(&[0u64, 1, u64::MAX, 1 << 63, (1 << 63) - 1, 7, 15]) ^ if rng.below(2) == 0 { 0 } else { rng.below(4) };
+                m.words.push(x);
+                m.class.push(0);
+            }
+            let mut tuples = Vec::new();
+            for &t in &terms {
+                let w = m.words[t];
+                if m.boxed(w) && m.hdr(w) & HDR_SUBTAG_MASK == HDR_TUPLE {
+                    let f0 = m.rd(w + 6);
+                    tuples.push((t, m.hdr(w) >> HDR_ARITY_SHIFT, if f0 & 0x3F == TAG_ATOM { f0 >> 6 } else { 0 }));
+                }
+            }
+            let mut ar = Arena::new();
+            let mut cnds = Vec::new();
+            for _ in 0..4 {
+                cnds.push(gen_cnd(&mut rng, &terms, &ints, &tuples));
+            }
+            let gi = rng.below(4) as usize;
+            let focus: Vec<usize> = match cnds[gi] {
+                Cnd::Type(_, v) | Cnd::Itt(v, _, _) | Cnd::Arity(v, _) | Cnd::FailUnbox(v) => alloc::vec![v],
+                Cnd::Cmp(_, a, b) | Cnd::FailTerm(_, a, b) => alloc::vec![a, b],
+                _ => Vec::new(),
+            };
+            let mut lits = Lits::new();
+            for _ in 0..rng.below(8) {
+                let (n, p) = gen_lit(&mut rng, &mut ar, &m, &terms, &ints, &focus);
+                lits.push(n, p);
+            }
+            let nodes: Vec<u32> = cnds.iter().map(|&c| node_of(&mut ar, c)).collect();
+            let mut vals = Vec::new();
+            for (i, &c) in cnds.iter().enumerate() {
+                if rng.below(3) == 0 {
+                    vals.push((nodes[i], truth(&m, c)));
+                }
+            }
+            let goal = nodes[gi];
+            let g = Gamma { epoch: 0, lits, vals, lit_kinds: Vec::new(), unborn: Vec::new(), goal };
+            // Header / field loads the rows may be handed.
+            let mut loads = alloc::vec![NONE];
+            for &t in if focus.is_empty() { &terms } else { &focus } {
+                let w = ar.val(t as u32);
+                for off in [-2i64, 6, 14] {
+                    let k = ar.imm(off as u64);
+                    let a = ar.add(w, k, false);
+                    loads.push(ar.intern_ck(Node::Load(a, 0)));
+                }
+            }
+            let mut steps = Vec::new();
+            if rng.below(4) != 0 {
+                steps.push(Step { row: AX_SEED, a: NONE, b: NONE, c: NONE, d: NONE, k: 0 });
+            }
+            if rng.below(3) == 0 {
+                steps.push(Step { row: AX_SATURATE, a: NONE, b: NONE, c: NONE, d: NONE, k: 0 });
+            }
+            for j in 0..1 + rng.below(2) {
+                // Mostly a row that speaks about the goal's kind, on the goal, with its truth.
+                let fitting: &[u16] = match cnds[gi] {
+                    Cnd::Type(..) => &[AX_TYPE, AX_TYPE_INV],
+                    Cnd::Itt(..) | Cnd::Arity(..) => &[AX_HDR, AX_HDR_INV],
+                    Cnd::Cmp(..) => &[AX_WEQ, AX_IMM_NE, AX_TAG_NE, AX_IMM_ARITH, AX_SMALL_ORD, AX_TERMCMP],
+                    _ => &[AX_PRIM],
+                };
+                let all = [AX_TYPE, AX_TYPE_INV, AX_HDR, AX_HDR_INV, AX_WEQ, AX_IMM_NE, AX_TAG_NE, AX_IMM_ARITH, AX_SMALL_ORD, AX_TERMCMP, AX_PRIM, AX_SATURATE, AX_LIT_TAG];
+                let row = if rng.below(4) != 0 { rng.pick(fitting) } else { rng.pick(&all) };
+                let a = if j == 0 && rng.below(3) != 0 {
+                    if rng.below(2) == 0 { NONE } else { goal }
+                } else {
+                    nodes[rng.below(4) as usize]
+                };
+                let ci = if a == NONE { gi } else { nodes.iter().position(|&x| x == a).unwrap() };
+                let k = if rng.below(5) < 3 { truth(&m, cnds[ci]) as u64 } else { rng.below(2) };
+                let (b, c, d) = (rng.pick(&loads), rng.pick(&loads), rng.pick(&loads));
+                steps.push(Step { row, a, b, c, d, k });
+            }
+            let mut work = 0u64;
+            let what = format!("case {case}: words {:x?} lits {:?} cnds {cnds:?} steps {steps:?}", m.words, g.lits.v);
+            let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| derive_replay(&mut ar, &g, &steps, &mut work)));
+            let st = match run {
+                Ok(st) => st,
+                Err(_) => {
+                    // The two known `ar.get(NONE)` panics (`derive_panics_on_missing_operands`):
+                    // `AX_TERMCMP` searching for a compare that is not there, `AX_HDR_INV` on a
+                    // one-operand condition. Anything else is a new one.
+                    let known = steps.iter().any(|s| (s.row == AX_TERMCMP && s.b == NONE) || s.row == AX_HDR_INV);
+                    assert!(known, "{what}: unexpected panic");
+                    panics += 1;
+                    continue;
+                }
+            };
+            assert!(!st.bottom, "{what}: ⊥ on a Γ that holds");
+            if st.bad {
+                continue;
+            }
+            for &(n, b) in &st.vals {
+                let i = nodes.iter().position(|&x| x == n).expect("a condition node");
+                assert_eq!(truth(&m, cnds[i]), b, "{what}: concluded {:?} = {b}", cnds[i]);
+            }
+            for &(n, d) in &st.doms {
+                let v = ev(&ar, &m, n);
+                assert!(v & d.z == 0 && v & d.o == d.o && d.slo <= v as i64 && v as i64 <= d.shi && d.ulo <= v && v <= d.uhi, "{what}: node {:?} = {v:#x} outside {d:?}", ar.get(n));
+            }
+            for &(n, k) in &st.ex {
+                assert_ne!(ev(&ar, &m, n), k, "{what}: excluded {k:#x}");
+            }
+            for &(c, x, y) in &st.rel {
+                assert!(holds(c, ev(&ar, &m, x), ev(&ar, &m, y)), "{what}: relation {c}");
+            }
+            for &(n, _) in &st.vals[g.vals.len()..] {
+                concluded += 1;
+                let i = nodes.iter().position(|&x| x == n).unwrap();
+                let kind = match cnds[i] {
+                    Cnd::Type(..) => 0u8,
+                    Cnd::Itt(..) | Cnd::Arity(..) => 1,
+                    Cnd::Cmp(..) => 2,
+                    Cnd::EqI(..) | Cnd::LtI(..) => 3,
+                    _ => 4,
+                };
+                *by_kind.entry(kind).or_insert(0) += 1;
+            }
+        }
+        // Every kind of condition is concluded in some case (the test is not vacuous).
+        for kind in 0..5u8 {
+            assert!(by_kind.get(&kind).copied().unwrap_or(0) > 0, "kind {kind} never concluded: {by_kind:?}");
+        }
+        assert!(concluded > 3000, "{concluded} {by_kind:?}");
+        assert!(panics < 20_000, "{panics}");
+        let _ = cond_code(Cond::Eq);
+    }
+
+    /// Two steps index the arena with `NONE` and panic instead of refusing the step: an
+    /// `AX_TERMCMP` without operand `b` whose search finds no compare (`row_cmp`: `dom_of(tb)`
+    /// before `shape` is tested), and an `AX_HDR_INV` whose fact is a one-operand condition
+    /// (`row_hdr_inv`: `ar.get(p)` with `p == NONE`). A certificate is untrusted input: both
+    /// should leave `st.bad` set. Reported to R3 (RC 2026-12-16); un-ignore once fixed.
+    #[test]
+    #[ignore = "derive panics on NONE operands (reported to R3)"]
+    fn derive_panics_on_missing_operands() {
+        let mut ar = Arena::new();
+        let (x, y) = (ar.val(0), ar.val(1));
+        let cmp = ar.intern_ck(Node::Op(OP_CMP + 4, x, y));
+        let g = Gamma { epoch: 0, lits: Lits::new(), vals: Vec::new(), lit_kinds: Vec::new(), unborn: Vec::new(), goal: cmp };
+        let mut work = 0u64;
+        let st = derive_replay(&mut ar, &g, &[Step { row: AX_TERMCMP, a: NONE, b: NONE, c: NONE, d: NONE, k: 1 }], &mut work);
+        assert!(st.bad);
+        let ty = ar.intern_ck(Node::Op(OP_TYPE_TEST + 12, x, NONE));
+        let k = ar.imm(u64::MAX - 1);
+        let a = ar.add(x, k, false);
+        let h = ar.intern_ck(Node::Load(a, 0));
+        let lit = ar.intern_ck(Node::SetCC(C_EQ, h, k));
+        let mut lits = Lits::new();
+        lits.push(lit, true);
+        let g2 = Gamma { epoch: 0, lits, vals: alloc::vec![(ty, true)], lit_kinds: Vec::new(), unborn: Vec::new(), goal: ty };
+        let st2 = derive_replay(&mut ar, &g2, &[Step { row: AX_HDR_INV, a: NONE, b: NONE, c: NONE, d: NONE, k: 0 }], &mut work);
+        assert!(st2.bad);
+    }
+}
