@@ -1276,7 +1276,7 @@ theorem emit_makeFun : EmitOk specMakeFun := by
     (fun l' at2 x member => by
       simp only [BeamcProofs.Ssa.deref_val, argsEq] at at2
       obtain rfl := beam.BeamArg.List.inj (Option.some.inj at2).symm
-      exact freeSrc x member)
+      exact (freeSrc x member).src)
     (fun x at2 => by
       simp only [BeamcProofs.Ssa.deref_val, argsEq] at at2
       exact ⟨l, (Option.some.inj at2).symm⟩)

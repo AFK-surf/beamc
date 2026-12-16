@@ -248,7 +248,7 @@ theorem closure2_const_stop {World : Type} {runtime : Runtime World} {core : ssa
     (pi.inputs.uniqueIds core real) (pi.inputs.fits runtime core real lifted folded s.frame t.frame setting site)
     stopAt within found opcode16 args byte constant linked
     (fun ids xRun => pi.inputs.xArgs runtime core real lifted folded s.frame t.frame site n ids ins stop _ setting allowed
-        found stopAt within (ImplicitX.implicit_x_call_fun2 opcode16 (by simp [args]))
+        found stopAt within (ImplicitX.implicit_x_call_fun2 (n := n) opcode16 (by simp [args]))
         (by rw [UScalar.cast_val_eq]; simp only [UScalarTy.U32_numBits_eq]; omega)
         (by rw [UScalar.cast_val_eq]; simp only [UScalarTy.U32_numBits_eq]; omega) xRun byte)
     clear caught decoded fnRead valuesRead
@@ -316,12 +316,14 @@ theorem placedStop_callFun2 : PlacedStop LiftAdmit.specCallFun2 := by
       · simpa using srcOk.symm
       · simp [Frontend.immediate] at srcOk
     subst srcEq
+    have rBelow : r.val < site.state.lay.nx.val := by
+      simpa [RegisterBelow] using pi.inputs.below runtime core real lifted folded s t ins setting site
+        stop stopAt within found (.XReg r) (by simp [args])
     have target := LiftClosureFaultStop.closure2_target site setting.links (pi.inputs.uniqueIds core real)
       (pi.inputs.fits runtime core real lifted folded s.frame t.frame setting site) stopAt within found opcode16
-      args byte (by simpa [RegisterBelow] using pi.inputs.below runtime core real lifted folded s t ins setting site
-        stop stopAt within found (.XReg r) (by simp [args]))
+      args byte rBelow
       (fun ids xRun => pi.inputs.xArgs runtime core real lifted folded s.frame t.frame site n ids ins stop _ setting allowed
-        found stopAt within (ImplicitX.implicit_x_call_fun2 opcode16 (by simp [args]))
+        found stopAt within (ImplicitX.implicit_x_call_fun2 (n := n) opcode16 (by simp [args]))
         (by rw [UScalar.cast_val_eq]; simp only [UScalarTy.U32_numBits_eq]; omega)
         (by rw [UScalar.cast_val_eq]; simp only [UScalarTy.U32_numBits_eq]; omega) xRun byte)
       clear caught (by simpa [FullBeam.Src.read] using fnRead) valuesRead

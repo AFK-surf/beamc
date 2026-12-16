@@ -287,7 +287,7 @@ theorem placedCont_callFun : PlacedCont LiftAdmit.specCallFun := by
 
 /-- A constant closure operand of `call_fun2` (an atom, `[]` or a small integer: `F0Src`) is not a
 closure. -/
-theorem src_const_not_fn {ctx : Frontend.Context} {f : beam.BeamArg} (f0 : LiftF0Rows.F0Src f)
+theorem src_const_not_fn {ctx : Frontend.Context} {f : beam.BeamArg} (f0 : LiftF0Rows.F0SrcX f)
     (notReg : ∀ r, f ≠ .XReg r) {src : FullBeam.Src} (decoded : ctx.src f = some src)
     {regs : RegFile} {v : FullVal} (read : src.read regs = some v) : ∀ target captures, v ≠ .fn target captures := by
   intro target captures isFn
@@ -373,7 +373,7 @@ theorem placedCont_callFun2 : PlacedCont LiftAdmit.specCallFun2 := by
     obtain ⟨xBank, rBank, fitsOf⟩ :=
       LiftClosureFaultStop.call_fun2_facts site fitsRows stopAt within found opcode16 argsEq rBelow
         (fun ids run => pi.inputs.xArgs runtime core real lifted folded s.frame t.frame site n ids ins stop _ setting allowed
-        found stopAt within (ImplicitX.implicit_x_call_fun2 opcode16 (by simp [argsEq]))
+        found stopAt within (ImplicitX.implicit_x_call_fun2 (n := n) opcode16 (by simp [argsEq]))
         (by rw [UScalar.cast_val_eq]; simp only [UScalarTy.U32_numBits_eq]; omega)
         (by rw [UScalar.cast_val_eq]; simp only [UScalarTy.U32_numBits_eq]; omega) run byte)
     by_cases pos : 0 < tail.val

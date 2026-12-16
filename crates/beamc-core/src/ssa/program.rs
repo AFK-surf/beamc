@@ -1206,6 +1206,17 @@ fn narrow_src(a: &BeamArg) -> bool {
     }
 }
 
+/// A closure operand of the narrow fragment (`LiftF0Rows.F0SrcX`: `call_fun2`'s function,
+/// `make_fun3`'s free variables): an x register, an atom, `[]`, or a small integer; not a y register
+/// (erlc writes typed x registers there, 0 hello88 functions: NARROW item (1)).
+fn narrow_src_x(a: &BeamArg) -> bool {
+    match a {
+        BeamArg::XReg(_) | BeamArg::Atom(_) | BeamArg::Nil => true,
+        BeamArg::LiteralInt(v) => small_fits(*v),
+        _ => false,
+    }
+}
+
 /// An operand of a narrow instruction (`LiftF0Rows.F0Arg`): `u`, an atom, `[]`, an integer, an
 /// x register or a label. No y or float register and no list, so `compute_layout` counts only x
 /// registers. A label stands only where the opcode's operand kind spec has one: `validate_module`
@@ -1278,7 +1289,7 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
     } else if ins.opcode == 178 {
         // `call_fun2 Tag Arity Func`: at most 255 arguments, the function a narrow source
         // (`LiftAdmit.callFun2Shape`).
-        ins.args.len() == 3 && arity_below(&ins.args[1]) && narrow_src(&ins.args[2])
+        ins.args.len() == 3 && arity_below(&ins.args[1]) && narrow_src_x(&ins.args[2])
     } else if ins.opcode == 5 {
         // `call_last Arity Label N`: a local tail call after `deallocate N`
         // (`LiftAdmit.callLastShape`).
@@ -1328,7 +1339,7 @@ fn narrow_srcs(args: &[BeamArg]) -> bool {
     let mut all = true;
     let mut k = 0;
     while k < args.len() {
-        if !narrow_src(&args[k]) {
+        if !narrow_src_x(&args[k]) {
             all = false;
         }
         k += 1;

@@ -22,7 +22,7 @@ namespace BeamcProofs.Top.Narrow
 open Aeneas Aeneas.Std Result ControlFlow beamc_core BeamcCore.Opt
 open BeamcCore.Lift
 open BeamcProofs.Opt.Escape (loop_success)
-open BeamcProofs.Sim.BeamToSsa.LiftF0Rows (F0Src F0Arg)
+open BeamcProofs.Sim.BeamToSsa.LiftF0Rows (F0Src F0Arg F0SrcX)
 open BeamcProofs.Sim.BeamToSsa.LiftAdmit (Admitted admittedSpecs OpSpec opcodes_eq mem_label mem_funcInfo
   mem_intCodeEnd mem_call mem_callLast mem_callOnly mem_return mem_move mem_callExtOnly mem_line mem_testHeap
   mem_allocate mem_allocateHeap mem_deallocate mem_initYregs mem_callFun mem_callFun2)
@@ -128,6 +128,9 @@ theorem opcode_allowed_true {op : U16} (h : ssa.program.opcode_allowed op = ok t
 theorem narrow_src_true {a : beam.BeamArg} (h : ssa.program.narrow_src a = ok true) : F0Src a := by
   cases a <;> simp_all [ssa.program.narrow_src, F0Src]
 
+theorem narrow_src_x_true {a : beam.BeamArg} (h : ssa.program.narrow_src_x a = ok true) : F0SrcX a := by
+  cases a <;> simp_all [ssa.program.narrow_src_x, F0SrcX]
+
 theorem narrow_arg_true {a : beam.BeamArg} (h : ssa.program.narrow_arg a = ok true) :
     BeamcProofs.Sim.BeamToSsa.LiftF0Rows.F0Leaf a := by
   cases a <;> simp_all [ssa.program.narrow_arg, BeamcProofs.Sim.BeamToSsa.LiftF0Rows.F0Leaf]
@@ -197,13 +200,13 @@ theorem narrow_args_true {args : Slice beam.BeamArg} (h : ssa.program.narrow_arg
 
 /-- `narrow_srcs`: every operand is an F0 source. -/
 theorem narrow_srcs_true {args : Slice beam.BeamArg} (h : ssa.program.narrow_srcs args = ok true) :
-    ∀ a ∈ args.val, F0Src a := by
+    ∀ a ∈ args.val, F0SrcX a := by
   unfold ssa.program.narrow_srcs ssa.program.narrow_srcs_loop at h
   have q := loop_success _
     (fun s : Bool × Usize => (fun all k => all = true → ∀ j (hj : j < args.val.length), j < UScalar.val k →
-      F0Src args.val[j]) s.1 s.2)
+      F0SrcX args.val[j]) s.1 s.2)
     (fun r : Bool => r = true → ∀ j (hj : j < args.val.length),
-      F0Src args.val[j]) ?_ ?_ (true, 0#usize) _
+      F0SrcX args.val[j]) ?_ ?_ (true, 0#usize) _
     (by (try dsimp only); exact fun _ j _ h2 => by simp at h2) h rfl
   · intro a mem
     obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem mem
@@ -233,7 +236,7 @@ theorem narrow_srcs_true {args : Slice beam.BeamArg} (h : ssa.program.narrow_src
         · exact inv t j hj lt2
         · have : j = k.val := by omega
           subst this
-          exact narrow_src_true hb
+          exact narrow_src_x_true hb
     · simp only [lt, ↓reduceIte] at step
       exact absurd step done_cont
   · rintro ⟨all, k⟩ y inv step
@@ -654,7 +657,7 @@ private theorem narrow_fun_shapes {ins : beam.BeamInstr} (h : ssa.program.narrow
       · simp at h
       simp only [↓reduceIte] at h
       obtain ⟨a2, h2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      have fsrc := narrow_src_true h
+      have fsrc := narrow_src_x_true h
       obtain ⟨n, rfl, le⟩ := arity_below_true hb2
       have len := vec_len_eq three
       have g1 := vec_get h1
@@ -673,7 +676,7 @@ private theorem narrow_fun_shapes {ins : beam.BeamInstr} (h : ssa.program.narrow
 private theorem make_fun_narrow_true {args : Slice beam.BeamArg}
     (h : ssa.program.make_fun_narrow args = ok true) :
     ∃ (i : U64) (r : U32) (l : alloc.vec.Vec beam.BeamArg),
-      args.val = [.Unsigned i, .XReg r, .List l] ∧ ∀ a ∈ l.val, F0Src a := by
+      args.val = [.Unsigned i, .XReg r, .List l] ∧ ∀ a ∈ l.val, F0SrcX a := by
   unfold ssa.program.make_fun_narrow at h
   by_cases three : Slice.len args = 3#usize
   · simp only [three, ↓reduceIte] at h
@@ -728,7 +731,7 @@ private theorem narrow_instr_conj {ins : beam.BeamInstr} (h : ssa.program.narrow
     · simp only [F0Arg]
       intro x hx
       have := leaves x hx
-      cases x <;> simp_all [F0Src, BeamcProofs.Sim.BeamToSsa.LiftF0Rows.F0Leaf]
+      cases x <;> simp_all [F0SrcX, BeamcProofs.Sim.BeamToSsa.LiftF0Rows.F0Leaf]
   · exact narrow_instr_rest o171 (narrow_fun_shapes h) h
 
 

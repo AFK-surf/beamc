@@ -32,6 +32,16 @@ def F0Src : beam.BeamArg → Prop
   | .LiteralInt v => ssa.program.small_fits v = ok true
   | _ => False
 
+/-- A closure operand of F0 (`call_fun2`'s function, `make_fun3`'s free variables): an x register,
+an atom, `[]`, or a small integer; not a y register (`narrow_src_x`). -/
+def F0SrcX : beam.BeamArg → Prop
+  | .XReg _ | .Atom _ | .Nil => True
+  | .LiteralInt v => ssa.program.small_fits v = ok true
+  | _ => False
+
+theorem F0SrcX.src {a : beam.BeamArg} (h : F0SrcX a) : F0Src a := by
+  cases a <;> simp_all [F0SrcX, F0Src]
+
 /-- A scalar operand of an F0 instruction: `u`, an atom, `[]`, an integer, a plain x or y register
 or a label (no float or typed register: `compute_layout` counts x and y registers only). -/
 def F0Leaf : beam.BeamArg → Prop
@@ -49,7 +59,7 @@ end BeamcProofs.Sim.BeamToSsa.LiftF0Rows
 namespace BeamcProofs.Sim.BeamToSsa.LiftAdmit
 
 open Aeneas Aeneas.Std Result beamc_core
-open BeamcProofs.Sim.BeamToSsa.LiftF0Rows (F0Src F0Arg)
+open BeamcProofs.Sim.BeamToSsa.LiftF0Rows (F0Src F0Arg F0SrcX)
 
 /-- One admitted BEAM opcode: its number and the operand shape the proofs rely on. -/
 structure OpSpec where
@@ -103,7 +113,7 @@ def callExtOnlyShape (ins : beam.BeamInstr) : Prop :=
 free variables, each an F0 source (`ssa::program::make_fun_narrow`). -/
 def makeFunShape (ins : beam.BeamInstr) : Prop :=
   ∃ (i : U64) (r : U32) (l : alloc.vec.Vec beam.BeamArg), ins.args.val = [.Unsigned i, .XReg r, .List l] ∧
-    ∀ a ∈ l.val, F0Src a
+    ∀ a ∈ l.val, F0SrcX a
 
 /-- `call_fun Arity`: a closure call of at most 255 arguments. -/
 def callFunShape (ins : beam.BeamInstr) : Prop :=
@@ -111,7 +121,7 @@ def callFunShape (ins : beam.BeamInstr) : Prop :=
 
 /-- `call_fun2 Tag Arity Func`: a closure call of at most 255 arguments of an F0 source. -/
 def callFun2Shape (ins : beam.BeamInstr) : Prop :=
-  ∃ (tag f : beam.BeamArg) (n : U64), ins.args.val = [tag, .Unsigned n, f] ∧ n.val ≤ 255 ∧ F0Src f
+  ∃ (tag f : beam.BeamArg) (n : U64), ins.args.val = [tag, .Unsigned n, f] ∧ n.val ≤ 255 ∧ F0SrcX f
 
 /-! ### The table -/
 
