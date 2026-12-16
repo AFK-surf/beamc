@@ -18,11 +18,12 @@ open BeamcProofs.CertCheck.SubstState
 open BeamcProofs.CertCheck.Walk
 
 variable {lits : certcheck_word.Lits}
+variable {Zn : BeamcProofs.CertCheck.Region.Zones}
 
 /-- **A move with fresh bookkeeping keeps `CohAt`.** -/
 theorem cohAt_sstep (R : Reads) {ar ar' : Arena} {st st' : MState}
-    (ss : SStep (ar, st) (ar', st')) (c : CohAt R lits (ar, st)) (fa : Facts ar') :
-    CohAt R lits (ar', st') := by
+    (ss : SStep (ar, st) (ar', st')) (c : CohAt Zn R lits (ar, st)) (fa : Facts ar') :
+    CohAt Zn R lits (ar', st') := by
   obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll⟩ := c
   obtain ⟨wf, fu, no, sm⟩ := fa
   obtain ⟨ba', -⟩ := ss.2 ba no
@@ -33,16 +34,16 @@ theorem cohAt_sstep (R : Reads) {ar ar' : Arena} {st st' : MState}
     lt.extend lb ρold, fun p hp => ((ll p hp).mono ss.1.1).monoL hl⟩
 
 /-- **Arena growth with the state fixed keeps `CohAt`** (`paired_results` and the like). -/
-theorem cohAt_grow (R : Reads) {ar ar' : Arena} {st : MState} (c : CohAt R lits (ar, st))
-    (g : Grow (ar, st) (ar', st)) (fa : Facts ar') : CohAt R lits (ar', st) :=
+theorem cohAt_grow (R : Reads) {ar ar' : Arena} {st : MState} (c : CohAt Zn R lits (ar, st))
+    (g : Grow (ar, st) (ar', st)) (fa : Facts ar') : CohAt Zn R lits (ar', st) :=
   cohAt_sstep R (sstep_same (BeamcProofs.CertCheck.Rebuild.step_of_grows g) rfl) c fa
 
 /-- **The same with the environment named**: an extension of `E` that keeps the value nodes and
 the CSR words `E` has on the old nodes (`Extend.Ex`). -/
 theorem cohGrow_env (R : Reads) {ar ar' : Arena} {st : MState} {E : WEnv}
-    {ρ : Nat → BitVec 64} {φ : Nat → FlagState} (hc : Coh R ar st E ρ φ)
+    {ρ : Nat → BitVec 64} {φ : Nat → FlagState} (hc : Coh Zn R ar st E ρ φ)
     (opq : BeamcProofs.CertCheck.Extend.OpqFree E) (ia : InArena (ar, st)) (g : Grow (ar, st) (ar', st)) (fa : Facts ar') :
-    ∃ E' ρ' φ', Coh R ar' st E' ρ' φ' ∧ BeamcProofs.CertCheck.Extend.OpqFree E' ∧
+    ∃ E' ρ' φ', Coh Zn R ar' st E' ρ' φ' ∧ BeamcProofs.CertCheck.Extend.OpqFree E' ∧
       E'.memAt = E.memAt ∧
       (∀ x, x < ar.nodes.val.length → ρ' x = ρ x) ∧ (∀ i, E.live i → E'.live i) ∧
       (∀ i, i < ar.nodes.val.length → E'.valNode i = E.valNode i) ∧
