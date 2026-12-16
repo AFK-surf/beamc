@@ -33,12 +33,13 @@ open BeamcProofs.Opt.Extracted.CoreToFullSsa.Internal (moduleLayout findEntry)
 /-- **The linked target's export table has code only where the link exports.** A function at
 `m:n/a` comes from the export row the link selects (the external part has no code). -/
 theorem lifted_exports_function {core : ssa.SsaProgram} {external : Exports}
-    {lifted : LiftSsaExt.Program} (projected : LiftSsaExt.program core external = some lifted)
+    {lifted : LiftSsaExt.Program} {funIndex : Option Opt.Extracted.CoreToFullSsa.FunIndexTable}
+    (projected : LiftSsaExt.program core external funIndex = some lifted)
     (outside : BeamcProofs.Opt.Extracted.ScalarPost.ExternalWithoutCode external) {m n a pc : Nat}
     (found : lifted.tables.exports m n a = .function pc) :
     ∃ id, (programLink core).exportId m n a = some id ∧ findEntry (moduleLayout core m) id = some pc := by
   have read : ∀ (link : Opt.Extracted.CoreToFullSsa.Link),
-      link = programLink core →
+      link = programLink core funIndex →
       (match link.exportId m n a with
         | some id => ((findEntry (moduleLayout core m) id).map Export.function).getD .undefined
         | none => external m n a) = .function pc →

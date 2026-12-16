@@ -2,6 +2,7 @@ import BeamcProofs.Top.LiftHopF0FuncInfo
 import BeamcProofs.Top.LiftB0Heap
 import BeamcProofs.Top.LiftHopF0Jump
 import BeamcProofs.Top.LiftF0Import
+import BeamcProofs.Top.LiftB0Resolve
 
 /-! **The `placed` field of the admission table (C3 design 12-15, Level 0, D r1).** At a frame
 placement whose bytecode is an admitted instruction, the pair is a continuing site when the source
@@ -60,6 +61,29 @@ def ImmediatesF0 : Prop :=
     (∀ (i : Nat) (id : U32) (v : FullVal), site.lifted.input.mc.lit_map.val[i]? = some id →
       site.context.literals[i]? = some (some v) → (CoreToFullSsa.programLink core).literal id.val = some v)
 
+/-- **`CALL-RESOLVES` tables on the narrow build**: the folded source's closure table and the
+lifted program's agree on signatures, the lifted closure table is the reference link's (under the
+run's FunT index table), and the two export tables classify every key alike
+(`LiftB0Resolve.resolution_transfer`'s premises). -/
+def ClosureTablesF0 : Prop :=
+  ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [LiftMixed.ProgOf core]
+    (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram),
+    Setting runtime core real lifted folded → F0Only real → F0TailBif real →
+    (∀ m index e, folded.tables.funs m index = some e →
+      ∃ e', lifted.tables.funs m index = some e' ∧ e'.signature = e.signature) ∧
+    (∀ m index e, lifted.tables.funs m index = some e →
+      (CoreToFullSsa.programLink core real.funTable).funs m index = some e) ∧
+    (∀ m f a, LiftB0Resolve.classify lifted.tables.exports m f a =
+      LiftB0Resolve.classify folded.tables.exports m f a) ∧
+    (∀ (m index spc arity free : Nat), folded.tables.funs m index = some ⟨spc, ⟨arity, free⟩⟩ →
+      ∀ (k : Nat) (mod : beamc_core.beam.BeamModule) (ctx : Frontend.Context),
+      real.beam.modules.val[k]? = some mod →
+      Frontend.moduleContext real.link mod (moduleLiterals real.link real.beam.modules.val k) = some ctx →
+      ctx.modAtom = m → ∃ fe ∈ mod.funs.val, fe.index.val = index ∧ ctx.pc fe.label.val = some spc ∧
+        arity = fe.arity.val - fe.num_free.val ∧ free = fe.num_free.val) ∧
+    (∀ (k : Nat) (mod : beamc_core.beam.BeamModule), real.beam.modules.val[k]? = some mod →
+      Frontend.TablesInBounds mod)
+
 /-- The named inputs the placed cases draw on (assembled in `LiftHopF0Closed`). -/
 structure PlacedInputs : Prop where
   inputs : F0Inputs
@@ -69,6 +93,8 @@ structure PlacedInputs : Prop where
   funcInfo : FuncInfoStopF0
   immediates : ImmediatesF0
   makeFuns : MakeFunLinkedF0
+  closureTables : ClosureTablesF0
+  exportEntry : ExportEntryF0
 
 /-- **The `placed` field**: a frame placement at an instruction of `spec`'s opcode and shape, on a
 reachable agreeing pair of an admitted program from a handler-free entry, is a continuing site or
