@@ -159,30 +159,25 @@ theorem tail_after_admitted {core : BeamcCore.Opt.ssa.SsaProgram} [ProgOf core] 
       revert member; simp [beamc_core.beam.opcodes.OP_DEALLOCATE]
     have hempty : alloc.vec.Vec.is_empty site.state.hstack = ok true := by
       simp [alloc.vec.Vec.is_empty, empty]
+    have retNe : BeamcCore.Lift.beam.opcodes.OP_RETURN ≠ beamc_core.beam.opcodes.OP_DEALLOCATE := by
+      simp [BeamcCore.Lift.beam.opcodes.OP_RETURN, beamc_core.beam.opcodes.OP_DEALLOCATE]
     by_cases ret : bi.opcode = BeamcCore.Lift.beam.opcodes.OP_RETURN
-    · simp only [biRun, bind_ok, notDealloc, ↓reduceIte, lt, ret, hempty] at run
-      change (if j < stop then (do
-          let bi ← alloc.vec.Vec.index (Std.core.slice.index.SliceIndexUsizeSlice beamc_core.beam.BeamInstr)
-            site.lifted.input.m.code j
-          if bi.opcode = BeamcCore.Lift.beam.opcodes.OP_RETURN then (do
-              let b1 ← alloc.vec.Vec.is_empty site.state.hstack
-              if b1 = true then 0#usize + 1#usize else ok 0#usize)
-            else ok 0#usize)
-        else ok 0#usize) = ok n at run
-      simp only [biRun, bind_ok, ↓reduceIte, lt, ret, hempty] at run
-      have nv := add1_ok _ _ run
-      exact ⟨fun _ => ⟨bi, biAt, ret⟩, fun _ => by rw [nv]; simp⟩
-    · simp only [biRun, bind_ok, notDealloc, ↓reduceIte, lt, ret] at run
-      change (if j < stop then (do
-          let bi ← alloc.vec.Vec.index (Std.core.slice.index.SliceIndexUsizeSlice beamc_core.beam.BeamInstr)
-            site.lifted.input.m.code j
-          if bi.opcode = BeamcCore.Lift.beam.opcodes.OP_RETURN then (do
-              let b1 ← alloc.vec.Vec.is_empty site.state.hstack
-              if b1 = true then 0#usize + 1#usize else ok 0#usize)
-            else ok 0#usize)
-        else ok 0#usize) = ok n at run
-      simp only [biRun, bind_ok, ↓reduceIte, lt, ret] at run
-      obtain rfl := (Result.ok_injective run).symm
+    · have one : n = 1#usize := by
+        simp [biRun, notDealloc, lt, ret, retNe, hempty] at run
+        first
+          | exact (Result.ok_injective run).symm
+          | exact run.symm
+          | exact run
+          | (have := add1_ok _ _ run; apply UScalar.eq_of_val_eq; simpa using this)
+      subst one
+      exact ⟨fun _ => ⟨bi, biAt, ret⟩, fun _ => by decide⟩
+    · have zero : n = 0#usize := by
+        simp [biRun, notDealloc, lt, ret] at run
+        first
+          | exact (Result.ok_injective run).symm
+          | exact run.symm
+          | exact run
+      subst zero
       refine ⟨fun h => by simp at h, fun ⟨next, nextAt, isRet⟩ => ?_⟩
       rw [biAt] at nextAt
       obtain rfl := Option.some.inj nextAt
@@ -192,9 +187,11 @@ theorem tail_after_admitted {core : BeamcCore.Opt.ssa.SsaProgram} [ProgOf core] 
       omega
     simp only [lt, ↓reduceIte, bind_ok] at run
     have zero : n = 0#usize := by
-      change (if j < stop then _ else ok 0#usize) = ok n at run
-      simp only [lt, ↓reduceIte] at run
-      exact (Result.ok_injective run).symm
+      simp [lt] at run
+      first
+        | exact (Result.ok_injective run).symm
+        | exact run.symm
+        | exact run
     subst zero
     refine ⟨fun h => by simp at h, fun ⟨next, nextAt, isRet⟩ => ?_⟩
     rw [← stopEqJ] at nextAt
