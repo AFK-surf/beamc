@@ -252,9 +252,9 @@ target walk's final epoch, before the src walk), so only `wexpand`'s soundness i
 | id | premise | carries | owner | date |
 |---|---|---|---|---|
 | `WEXPAND-SOUND` | `WexpandSoundThm` (`WordRule.lean`) | every argument word | B3 | (existing row) |
-| `BARS-BEFORE-END` | `BarsBeforeEnd ps` (`Rule6Args.lean`): every recorded barrier's epoch ≠ `ps.epoch` | excludes the `alloc_word` branch | LV (composition layer, from the target walk) | with LV's composition |
-| per-argument `LiveSub` | a precondition inside `BarArgsDenote` | `WexpandSound`'s `LiveSub` | LV (from the barrier's argument liveness) | with LV's composition |
-| `LitsTrue ρ ps.lits` | a precondition inside `BarArgsDenote`: the src walk's literal set at the pair, true under the barrier-epoch valuation | `WexpandSound`'s `LitsTrue` | LV | with LV's composition |
+| `BARS-BEFORE-END` | `BarsBeforeEnd ps` (`Rule6Args.lean`): every recorded barrier's epoch ≠ `ps.epoch` | excludes the `alloc_word` branch | LV (composition layer, from the target walk) | 12-17 00:00 (LV full wiring) |
+| per-argument `LiveSub` | a precondition inside `BarArgsDenote` | `WexpandSound`'s `LiveSub` | LV (from the barrier's argument liveness) | 12-17 00:00 (LV full wiring) |
+| `LitsTrue ρ ps.lits` | a precondition inside `BarArgsDenote`: the src walk's literal set at the pair, true under the barrier-epoch valuation | `WexpandSound`'s `LitsTrue` | LV | 12-17 00:00 (LV full wiring) |
 
 `alloc_word`'s soundness (`W_ALLOC`) is not a premise of rule 6. It is owed where `alloc_word` is
 reached, the exit's `vword` in the walk's own epoch (B3), and its statement must carry the memory
