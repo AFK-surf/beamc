@@ -95,6 +95,7 @@ spawn_rows() ->
     {P4, M4} = E:spawn_opt(?MODULE, sp_child, [Self, 4], [monitor]),
     P5 = E:spawn_opt(?MODULE, sp_child, [Self, 5], [link]),
     P6 = erlang:spawn_link(?MODULE, sp_child, [Self, 6]),
+    P7 = (id(erts_internal)):spawn_system_process(?MODULE, sp_child, [Self, 7]),
     true = E:register(id(sf_reg), P1),
     W = E:whereis(id(sf_reg)),
     W2 = erlang:whereis(sf_reg),
@@ -106,12 +107,12 @@ spawn_rows() ->
     T = ets:new(sf_tab, [named_table]),
     TW = (id(ets)):whereis(id(sf_tab)),
     TW2 = ets:whereis(sf_tab),
-    S = sp_wait(6, 0),
-    [P ! stop || P <- [P1, P2, P3, P4, P5, P6]],
+    S = sp_wait(7, 0),
+    [P ! stop || P <- [P1, P2, P3, P4, P5, P6, P7]],
     receive {'DOWN', M4, process, P4, _} -> ok end,
     %% `register/2` on a non-process: badarg on OTP (#1809 makes beamrt agree)
     BR = case B of {'EXIT', {badarg, _}} -> badarg; Other -> {accepted, Other} end,
-    {S, W =:= P1, W2 =:= P1, U, is_pid(P3), is_pid(P6), BR, TW =:= TW2, is_reference(TW2) orelse TW2 =:= T}.
+    {S, W =:= P1, W2 =:= P1, U, is_pid(P3), is_pid(P6), is_pid(P7), BR, TW =:= TW2, is_reference(TW2) orelse TW2 =:= T}.
 sp_wait(0, Acc) -> Acc;
 sp_wait(K, Acc) -> receive {sp, N} -> sp_wait(K - 1, Acc + N) end.
 %% the children stay alive until told to stop, so registering one is deterministic
