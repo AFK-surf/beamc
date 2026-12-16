@@ -1071,11 +1071,15 @@ theorem bindSpec_exists {f : ssa.SsaFunction} {p0 pM pA : BeamcCore.CertCheck.ce
   obtain ⟨tb, htb, hlen, -, -, -, lenM, oM, pM2⟩ := bind_params_spec hM
   let g : Fin pA.env.val.length → U32 := fun i =>
     if ∃ p ∈ tb.params.val, p.val = i.val then (pM.env.val[i.val]?.getD 0#u32) else pA.env.val[i.val]
-  let Y : alloc.vec.Vec U32 := ⟨List.ofFn g, by simpa using pA.env.property⟩
+  have hb : (List.ofFn g).length ≤ Usize.max := by rw [List.length_ofFn]; exact pA.env.slice.property
+  let Y : alloc.vec.Vec U32 := { slice := Slice.from (List.ofFn g) hb }
+  have hYv : Y.val = List.ofFn g := by
+    show (Slice.from (List.ofFn g) hb).val = _
+    exact Slice.from_val _ _
   have hY : ∀ i : Nat, (Y.val.map (·.val))[i]? =
       if h : i < pA.env.val.length then some (g ⟨i, h⟩).val else none := by
     intro i
-    simp only [Y, List.getElem?_map, List.getElem?_ofFn]
+    rw [hYv, List.getElem?_map, List.getElem?_ofFn]
     split <;> simp
   refine ⟨{ pA with env := Y }, ⟨tb, htb, hlen, rfl, fun w hw => ?_, fun nd q h1 h2 => ?_⟩, rfl⟩
   · show (Y.val.map (·.val))[w.val]? = (envOf pA)[w.val]?
