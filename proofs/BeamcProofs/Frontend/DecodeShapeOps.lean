@@ -326,6 +326,19 @@ theorem opInfo_153 :
   · apply UScalar.eq_of_val_eq; simp
   · unfold beam.opcodes.OPCODES; rfl
 
+set_option maxRecDepth 4096 in
+theorem opInfo_61 :
+    beam.opcodes.op_info 61#u32 = ok (some
+      { «name» := toStr "jump", arity := 1#u8, spec := toStr "L", obsolete := false }) := by
+  apply lookupOp _ 61#usize
+  · scalar_tac
+  · rw [beam.opcodes.MAX_GENERIC_OPCODE]; scalar_tac
+  · apply UScalar.eq_of_val_eq; simp
+  · unfold beam.opcodes.OPCODES; rfl
+
+theorem spec_L : (toStr "L").val = [76#u8] := by
+  first | rfl | decide +kernel
+
 theorem spec_U : (toStr "U").val = [85#u8] := by
   first | rfl | decide +kernel
 

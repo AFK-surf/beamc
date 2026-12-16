@@ -15,7 +15,7 @@ module, or an export under its own id; for the real output, `directTailsLinked_o
 import BeamcProofs.Top.LiftHopF0
 import BeamcProofs.Sim.BeamToSsa.LiftF0Rows
 import BeamcProofs.Sim.BeamToSsa.LiftProgram
-import BeamcProofs.Opt.Extracted.CoreToFullSsaF0
+import BeamcProofs.Opt.Extracted.CoreToFullSsaF0Ext
 import BeamcProofs.Ssa.VerifyWF
 
 namespace BeamcProofs.Top
@@ -58,11 +58,13 @@ def F0Functions {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core) : P
   ∀ (fid : Nat) info m, real.plan.ctx.funcs.val[fid]? = some info →
     real.beam.modules.val[info.module.val]? = some m → LiftF0Rows.F0Function m info
 
-/-- **`REFERENCE-F0`.** -/
+/-- **`REFERENCE-F0`** (`REFERENCE-F0-RAISE`, E1): the real lifter output of an F0 program is in
+the domain of the full-form translation `programExt`. Where no `func_info` raise survives
+compaction it is `CoreToFullSsa.program`'s (`programExt_eq_program_of_noRaise`). -/
 def ReferenceF0 : Prop :=
   ∀ (core : BeamcCore.Opt.ssa.SsaProgram) (real : RealLift core), F0Functions real →
     DirectTailsLinked core → DirectCallsLinked core → ConstTyped core →
-    ∃ std, CoreToFullSsa.program core (linkExternal real.link) = some std
+    ∀ f ∈ core.functions.val, CoreToFullSsa.RefFunctionExt (CoreToFullSsa.programLink core) f
 
 theorem verify_code_of_function {f : BeamcCore.Opt.ssa.SsaFunction}
     (verified : BeamcCore.Lift.ssa.verify.verify_function f = ok (.Ok ())) :
@@ -75,8 +77,9 @@ theorem verify_code_of_function {f : BeamcCore.Opt.ssa.SsaFunction}
     obtain ⟨_, _, verified⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp verified
     cases Result.ok_injective verified
 
-/-- A verified function whose rows are F0 output rows is accepted by the reference translation. -/
-theorem refFunction_of_rows {link : CoreToFullSsa.Link} {f : BeamcCore.Opt.ssa.SsaFunction}
+/-- A verified function whose rows are F0 output rows is accepted by the full-form translation: the
+reference translation's rows, and the `func_info` block's raise of class `error`. -/
+theorem refFunctionExt_of_rows {link : CoreToFullSsa.Link} {f : BeamcCore.Opt.ssa.SsaFunction}
     (verified : BeamcCore.Opt.ssa.verify.verify_code f = ok 0#u8)
     (rows : ∀ b ∈ f.blocks.val, (∀ ins ∈ b.instrs.val, LiftF0Compact.F0Emit (fun _ _ => True) ins) ∧
       LiftF0Compact.F0TermOut (fun _ _ => True) b.term)
@@ -87,7 +90,7 @@ theorem refFunction_of_rows {link : CoreToFullSsa.Link} {f : BeamcCore.Opt.ssa.S
       CoreToFullSsa.DirectCallOk link f c args.val)
     (typed : ∀ b ∈ f.blocks.val, ∀ d n, BeamcCore.Opt.ssa.SsaInstr.ConstSmall d n ∈ b.instrs.val →
       f.val_types.val[d.val]? = some .Term) :
-    CoreToFullSsa.RefFunction link f := by
+    CoreToFullSsa.RefFunctionExt link f := by
   obtain ⟨⟨nonempty, _⟩, blocksOk⟩ := BeamcProofs.Ssa.verify_struct f verified
   refine ⟨List.ne_nil_of_length_pos nonempty, fun b member => ⟨?_, ?_⟩⟩
   · intro ins inside
@@ -106,17 +109,18 @@ theorem refFunction_of_rows {link : CoreToFullSsa.Link} {f : BeamcCore.Opt.ssa.S
     have out := (rows b member).2
     have nd := direct b member
     generalize b.term = t at out termOk nd
-    cases t <;> simp only [LiftF0Compact.F0TermOut] at out <;> simp only [CoreToFullSsa.RefTerm]
+    cases t <;> simp only [LiftF0Compact.F0TermOut] at out <;>
+      simp only [CoreToFullSsa.RefTermExt, CoreToFullSsa.RefTerm, reduceCtorEq, exists_false, or_false,
+        true_or, false_or]
     case Jump target args =>
       obtain ⟨ht, arity, _⟩ := termOk
       exact ⟨_, List.getElem?_eq_getElem ht, arity⟩
     case TailCallDirect c args => exact nd c args rfl
+    case Raise cls reason => exact ⟨reason, by rw [out]⟩
 
 /-- **`REFERENCE-F0`, proved.** -/
 theorem referenceF0 : ReferenceF0 := by
-  intro core real shapes direct calls typed
-  apply CoreToFullSsa.program_some
-  intro f member
+  intro core real shapes direct calls typed f member
   obtain ⟨i, atI⟩ := List.getElem?_of_mem member
   obtain ⟨plan, prepared, planProg, lifted, _⟩ := LiftProgram.lift_program_tables real.lifts
   obtain rfl : plan = real.plan := by
@@ -134,7 +138,7 @@ theorem referenceF0 : ReferenceF0 := by
     intro info m atInfo atModule
     exact shapes _ info m atInfo atModule
   have rows := LiftF0Rows.lift_function_f0 shape (fun _ _ _ _ _ _ => LiftF0Rows.callsDirect_true _) run
-  exact refFunction_of_rows (verify_code_of_function verified) rows (direct f member)
+  exact refFunctionExt_of_rows (verify_code_of_function verified) rows (direct f member)
     (calls f member) (typed f member)
 
 end LiftHopGeneric

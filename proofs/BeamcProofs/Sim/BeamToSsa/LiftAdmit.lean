@@ -64,6 +64,10 @@ def localCallShape (ins : beam.BeamInstr) : Prop :=
 def callLastShape (ins : beam.BeamInstr) : Prop :=
   ∃ (a : U64) (l : U32), ins.args.val = [.Unsigned a, .Label l, .Unsigned 0#u64] ∧ a.val ≤ 255
 
+/-- `jump Label`: one label operand. -/
+def jumpShape (ins : beam.BeamInstr) : Prop :=
+  ∃ l : U32, ins.args.val = [.Label l]
+
 /-- `call_ext_only Arity Import`: at most 255 arguments (`CALL-ARITY-BELOW`). -/
 def callExtOnlyShape (ins : beam.BeamInstr) : Prop :=
   ∀ n i, ins.args.val = [.Unsigned n, .Unsigned i] → n.val ≤ 255
@@ -81,11 +85,12 @@ def specMove : OpSpec := ⟨64, moveShape⟩
 def specCallExtOnly : OpSpec := ⟨78, callExtOnlyShape⟩
 def specLine : OpSpec := ⟨153, fun _ => True⟩
 def specTestHeap : OpSpec := ⟨16, fun _ => True⟩
+def specJump : OpSpec := ⟨61, jumpShape⟩
 
 /-- **The admitted opcodes.** Order is irrelevant; opcodes are distinct (`opcodes_nodup`). -/
 def admittedSpecs : List OpSpec :=
   [specLabel, specFuncInfo, specIntCodeEnd, specCall, specCallLast, specCallOnly, specReturn, specMove,
-    specCallExtOnly, specLine, specTestHeap]
+    specCallExtOnly, specLine, specTestHeap, specJump]
 
 theorem mem_label : specLabel ∈ admittedSpecs := by simp [admittedSpecs]
 theorem mem_funcInfo : specFuncInfo ∈ admittedSpecs := by simp [admittedSpecs]
@@ -98,6 +103,7 @@ theorem mem_move : specMove ∈ admittedSpecs := by simp [admittedSpecs]
 theorem mem_callExtOnly : specCallExtOnly ∈ admittedSpecs := by simp [admittedSpecs]
 theorem mem_line : specLine ∈ admittedSpecs := by simp [admittedSpecs]
 theorem mem_testHeap : specTestHeap ∈ admittedSpecs := by simp [admittedSpecs]
+theorem mem_jump : specJump ∈ admittedSpecs := by simp [admittedSpecs]
 
 /-- **An admitted instruction (replaces `F0Instr`).** -/
 def Admitted (ins : beam.BeamInstr) : Prop :=
@@ -108,20 +114,21 @@ applied to one lemma per opcode. -/
 theorem forall_spec {P : OpSpec → Prop} (label : P specLabel) (funcInfo : P specFuncInfo)
     (intCodeEnd : P specIntCodeEnd) (call : P specCall) (callLast : P specCallLast)
     (callOnly : P specCallOnly) (ret : P specReturn) (move : P specMove)
-    (callExtOnly : P specCallExtOnly) (line : P specLine) (testHeap : P specTestHeap) :
+    (callExtOnly : P specCallExtOnly) (line : P specLine) (testHeap : P specTestHeap)
+    (jump : P specJump) :
     ∀ s ∈ admittedSpecs, P s := by
   intro s mem
   simp only [admittedSpecs, List.mem_cons, List.not_mem_nil, or_false] at mem
-  rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> assumption
+  rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> assumption
 
-theorem opcodes_eq : admittedSpecs.map OpSpec.opcode = [1, 2, 3, 4, 5, 6, 19, 64, 78, 153, 16] := rfl
+theorem opcodes_eq : admittedSpecs.map OpSpec.opcode = [1, 2, 3, 4, 5, 6, 19, 64, 78, 153, 16, 61] := rfl
 
 theorem opcodes_nodup : (admittedSpecs.map OpSpec.opcode).Nodup := by
   rw [opcodes_eq]; decide
 
 theorem opcodes_small : ∀ s ∈ admittedSpecs, s.opcode < 2 ^ 16 :=
   forall_spec (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
-    (by decide) (by decide) (by decide) (by decide)
+    (by decide) (by decide) (by decide) (by decide) (by decide)
 
 /-- Two entries with one opcode are one entry. -/
 theorem spec_eq {s t : OpSpec} (hs : s ∈ admittedSpecs) (ht : t ∈ admittedSpecs)
@@ -150,11 +157,12 @@ theorem shape_of (h : Admitted ins) {s : OpSpec} (mem : s ∈ admittedSpecs) (op
 theorem opcode_cases (h : Admitted ins) :
     ins.opcode = 1#u16 ∨ ins.opcode = 2#u16 ∨ ins.opcode = 3#u16 ∨ ins.opcode = 4#u16 ∨
       ins.opcode = 5#u16 ∨ ins.opcode = 6#u16 ∨ ins.opcode = 19#u16 ∨
-      ins.opcode = 64#u16 ∨ ins.opcode = 78#u16 ∨ ins.opcode = 153#u16 ∨ ins.opcode = 16#u16 := by
+      ins.opcode = 64#u16 ∨ ins.opcode = 78#u16 ∨ ins.opcode = 153#u16 ∨ ins.opcode = 16#u16 ∨
+      ins.opcode = 61#u16 := by
   have member := h.opcode_mem
   rw [opcodes_eq] at member
   simp only [List.mem_cons, List.not_mem_nil, or_false] at member
-  rcases member with h | h | h | h | h | h | h | h | h | h | h
+  rcases member with h | h | h | h | h | h | h | h | h | h | h | h
   · exact .inl (UScalar.eq_of_val_eq (by simp [h]))
   · exact .inr (.inl (UScalar.eq_of_val_eq (by simp [h])))
   · exact .inr (.inr (.inl (UScalar.eq_of_val_eq (by simp [h]))))
@@ -165,7 +173,8 @@ theorem opcode_cases (h : Admitted ins) :
   · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl (UScalar.eq_of_val_eq (by simp [h])))))))))
   · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl (UScalar.eq_of_val_eq (by simp [h]))))))))))
   · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl (UScalar.eq_of_val_eq (by simp [h])))))))))))
-  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ((UScalar.eq_of_val_eq (by simp [h]))))))))))))
+  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl (UScalar.eq_of_val_eq (by simp [h]))))))))))))
+  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (UScalar.eq_of_val_eq (by simp [h]))))))))))))
 
 theorem move (h : Admitted ins) (op : ins.opcode.val = 64) : moveShape ins :=
   h.shape_of mem_move op
@@ -191,6 +200,9 @@ theorem callOnly (h : Admitted ins) (op : ins.opcode = 6#u16) : localCallShape i
 
 theorem callLast (h : Admitted ins) (op : ins.opcode = 5#u16) : callLastShape ins :=
   h.shape_of mem_callLast (by simp [op, specCallLast])
+
+theorem jump (h : Admitted ins) (op : ins.opcode = 61#u16) : jumpShape ins :=
+  h.shape_of mem_jump (by simp [op, specJump])
 
 end Admitted
 

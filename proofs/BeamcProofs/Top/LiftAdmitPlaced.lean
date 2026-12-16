@@ -2,6 +2,9 @@ import BeamcProofs.Top.LiftHopF0FuncInfo
 import BeamcProofs.Top.LiftB0Heap
 import BeamcProofs.Top.LiftHopF0Jump
 import BeamcProofs.Top.LiftF0Import
+import BeamcProofs.Top.LiftEdgeLabelLanding
+import BeamcProofs.Sim.BeamToSsa.LiftJumpEdges
+import BeamcProofs.Top.LiftHopF0EntryRow
 
 /-! **The `placed` field of the admission table (C3 design 12-15, Level 0, D r1).** At a frame
 placement whose bytecode is an admitted instruction, the pair is a continuing site when the source
@@ -17,6 +20,8 @@ open BeamcProofs.Opt.Extracted
 open BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Sim.BeamToSsa.LiftMixed
 open BeamcProofs.Top.LiftHopGeneric
+open BeamcProofs.Ssa (bind_eq_ok vidx_ok)
+open scoped BeamcProofs.Sim.BeamToSsa.LiftSelectEdges
 
 /-- What a placed admitted instruction gives the hop: a continuing site if the source continues,
 a stop site if it does not. -/
@@ -66,7 +71,7 @@ local macro "placed_start " mem:term : tactic => `(tactic| (
     safe s t reached agree site ins first rest instruction found op shape lowered image fetched
   simp only [LiftAdmit.specLabel, LiftAdmit.specFuncInfo, LiftAdmit.specIntCodeEnd, LiftAdmit.specCall,
     LiftAdmit.specCallLast, LiftAdmit.specCallOnly, LiftAdmit.specReturn, LiftAdmit.specMove,
-    LiftAdmit.specCallExtOnly, LiftAdmit.specLine, LiftAdmit.specTestHeap] at op shape
+    LiftAdmit.specCallExtOnly, LiftAdmit.specLine, LiftAdmit.specTestHeap, LiftAdmit.specJump] at op shape
   obtain ⟨is, ref, pieces⟩ := f0_lowered_reference (List.mem_map.mpr ⟨_, $mem, op.symm⟩) lowered
   obtain ⟨clear, stackClear⟩ :=
     f0Unhandled runtime core real lifted folded entry setting allowed noHandlers empty s reached
@@ -426,10 +431,167 @@ theorem placed_callExtOnly : PlacedOk LiftAdmit.specCallExtOnly := by
     exact LiftReverse.StopSite.import_tail_undefined fetchedAt sourceRead targetAt targetRead
       sourceUndefined targetUndefined agree clear targetClear exits
 
+/-- The dispatch of an admitted `jump Label` that closed nothing in error resolved the label. -/
+theorem jump_resolved {state after : BeamcCore.Lift.ssa.lift.FnLift} {input : BeamcCore.Lift.ssa.lift.LiftInput} {index block skip : Usize}
+    {ins : beam.BeamInstr} {l : U32}
+    (found : input.m.code.val[index.val]? = some ins) (opcode : ins.opcode = 61#u16)
+    (argsL : ins.args.val = [.Label l])
+    (run : BeamcCore.Lift.ssa.lift.FnLift.lift_instr state input index block = ok (.Ok skip, after)) :
+    ∃ dest args, BeamcCore.Lift.ssa.lift.FnLift.target state input l index = ok (.Ok (dest, args)) := by
+  unfold BeamcCore.Lift.ssa.lift.FnLift.lift_instr at run
+  obtain ⟨ins', indexed, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨inside, insEq⟩ := vidx_ok _ _ _ indexed
+  obtain rfl : ins = ins' := Option.some.inj (found.symm.trans (by rw [insEq]; exact List.getElem?_eq_getElem inside))
+  rw [opcode] at run
+  reduce_at run
+  obtain ⟨ba, baRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨lab, labRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨r, rRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨cf, cfRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, baEq⟩ := vidx_ok _ _ _ baRun
+  have baIs : ba = .Label l := by
+    have : ins.args.val[0]? = some (.Label l) := by rw [argsL]; rfl
+    rw [List.getElem?_eq_getElem (by rw [argsL]; simp)] at this
+    exact baEq.trans (Option.some.inj this)
+  subst baIs
+  simp only [BeamcCore.Lift.ssa.lift.label_of] at labRun
+  obtain rfl := Result.ok_injective labRun
+  cases r with
+  | Ok val => exact ⟨val.1, val.2, rRun⟩
+  | Err _ =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+    obtain rfl := Result.ok_injective cfRun
+    reduce_at run
+    simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+
+/-- A lifted `jump Label` resolves the label's target and closes the active row with the jump. -/
+private theorem jump_terminates {state after : BeamcCore.Lift.ssa.lift.FnLift}
+    {input : BeamcCore.Lift.ssa.lift.LiftInput} {index block skip : Usize} {ins : beam.BeamInstr} {l : U32}
+    (found : input.m.code.val[index.val]? = some ins) (opcode : ins.opcode = 61#u16)
+    (operand : ins.args.val = [.Label l])
+    (run : BeamcCore.Lift.ssa.lift.FnLift.lift_instr state input index block = ok (.Ok skip, after)) :
+    ∃ target args, BeamcCore.Lift.ssa.lift.FnLift.target state input l index = ok (.Ok (target, args)) ∧
+      BeamcCore.Lift.ssa.lift.FnLift.terminate state (.Jump target args) = ok after := by
+  have indexed := LiftRegisters.indexed_of_getElem? input.m.code index ins found
+  rw [BeamcCore.Lift.ssa.lift.FnLift.lift_instr, indexed, bind_ok, opcode] at run
+  obtain ⟨arg, argAt, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨label, decoded, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨status, resolved, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, argEq⟩ := vidx_ok _ _ _ argAt
+  have argIs : arg = .Label l := by
+    have : ins.args.val[0]? = some (.Label l) := by rw [operand]; rfl
+    rw [List.getElem?_eq_getElem (by rw [operand]; simp)] at this
+    exact argEq.trans (Option.some.inj this)
+  subst argIs
+  simp only [BeamcCore.Lift.ssa.lift.label_of] at decoded
+  obtain rfl := Result.ok_injective decoded
+  cases status with
+  | Err err =>
+    simp [core.result.Result.Insts.CoreOpsTry.branch,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+  | Ok edge =>
+    obtain ⟨target, args⟩ := edge
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok, lift, alloc.vec.Vec.deref_mut,
+      ssa.lift.finish_jump, uncurry_apply_pair] at run
+    obtain ⟨⟨out, cur⟩, closed, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    refine ⟨target, args, resolved, ?_⟩
+    simp only [BeamcCore.Lift.ssa.lift.FnLift.terminate, lift, bind_ok, alloc.vec.Vec.deref_mut,
+      uncurry_apply_pair]
+    rw [closed, bind_ok]
+    rfl
+
+/-- `jump Label`: the placed row ends in a `Jump` to the label's block, and source and lifted land
+at the label (`EDGE-LABEL-LANDING`, as the fall-through edge does); any label, the `func_info` one
+included (`REFERENCE-F0-RAISE`). A jump never stops. -/
+theorem placed_jump : PlacedOk LiftAdmit.specJump := by
+  placed_start LiftAdmit.mem_jump
+  obtain ⟨arg, pcT, argsEq, jt, rfl⟩ := lowered_jump op ref
+  simp only [List.map_cons, List.map_nil, List.cons.injEq] at pieces
+  obtain ⟨rfl, rfl⟩ := pieces
+  obtain rfl := sourceImage_jump image
+  obtain ⟨l, argsL⟩ := shape
+  have argIs : arg = .Label l := by
+    rw [argsL] at argsEq
+    exact (List.cons.inj argsEq).1.symm
+  subst argIs
+  refine ⟨fun _ _ _ => ?_, fun noNext => by jump_never_stops⟩
+  have opcode16 : ins.opcode = 61#u16 := UScalar.eq_of_val_eq (by simpa using op)
+  obtain ⟨stop, stopAt, within⟩ := pi.inputs.inside runtime core real lifted folded s t setting site ins found
+    (by rw [opcode16]; with_unfolding_all decide)
+  obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
+  obtain ⟨id, arguments, resolved⟩ := jump_resolved found opcode16 argsL dispatch
+  have rowInside : site.current.val < site.state.blocks.val.length :=
+    (List.getElem?_eq_some_iff.mp site.prefixAt).1
+  obtain ⟨after', output, dispatched, finished, closedAt, termIs⟩ :=
+    LiftRegisters.jump_dispatch site.state site.lifted.input site.bytecode site.block found opcode16
+      (by rw [argsL]; rfl) site.active rowInside resolved
+  obtain rfl : after' = after := by
+    have h := dispatched.symm.trans dispatch
+    exact (Prod.mk.inj (Result.ok_injective h)).2
+  have fits := pi.inputs.fits runtime core real lifted folded s.frame t.frame setting site
+  have bounded : site.lifted.emitted.blocks.val.length < 2 ^ 32 := by
+    have := fits
+    rw [BeamcProofs.Ssa.none_val] at this
+    simp [U32.max, U32.rMax, U32.numBits] at this
+    omega
+  have final := LiftClosedRows.closed_row_final site.lifted site.emission site.active stopAt within dispatch
+    (by rw [finished]; nofun) (List.getElem?_eq_some_iff.mp closedAt).1 bounded
+  -- the jump closes the active row: the prefix row with the jump
+  obtain ⟨id', arguments', resolved', terminated⟩ := jump_terminates found opcode16 argsL dispatch
+  rw [resolved] at resolved'
+  cases Result.ok_injective resolved'
+  obtain ⟨rowOut, _, _, _⟩ := LiftMixed.terminate_row terminated site.active site.prefixAt
+  rw [← final, site.originalAt] at rowOut
+  have shapeEq : site.original = { site.prefixRow with term := .Jump id arguments } := Option.some.inj rowOut
+  obtain ⟨b, named, idAt, present, edge⟩ := LiftF0Rows.target_edge resolved
+  obtain ⟨destination, destRow, destReached⟩ := site.jump_target_reached shapeEq idAt present
+  have unique : (core.functions.val.map (fun g => g.id.val)).Nodup := pi.inputs.uniqueIds core real
+  have located : CoreToFullSsa.ModuleFunctionAt core site.fn site.base :=
+    LiftSsaExt.module_function_at_of_callee unique site.linked
+  obtain ⟨dest', finalDest, moved, header, rankEq, finalDestRow, params, finalInstrs, movedLen, arity,
+    targetAt⟩ := site.stop_fetch_landing setting.links located fits shapeEq destRow destReached
+  have edgeAt : (LiftMixed.termEdges site.original.term)[0]? = some (id, arguments) := by
+    simp [shapeEq, LiftMixed.termEdges]
+  have listed : ∀ (st : BeamcCore.Lift.ssa.lift.FnLift) (e0 : BeamcCore.Lift.ssa.lift.Eff),
+      BeamcCore.Lift.ssa.lift.FnLift.effect_of st site.lifted.input site.bytecode = ok (.Ok e0) → l ∈ e0.edges.val :=
+    fun _ _ run => LiftJumpEdges.jump_edges found opcode16 run (a := .Label l) (by rw [argsL]; rfl)
+      (by simp [BeamcCore.Lift.ssa.lift.label_of])
+  obtain ⟨pc, destination', final, dense, writes, pcAt, destRow', _, rankD, finalRow, _, _, readOk, path,
+      pending⟩ :=
+    LiftHopGeneric.edge_label_landing LiftHopGeneric.edgeArgsRead LiftHopGeneric.placementEntered setting
+      tailBif.codeFits site stopAt within found (by rw [opcode16]; decide) (by rw [opcode16]; decide) named
+      idAt present edge listed edgeAt t.frame.regs (fun _ _ => rfl)
+  obtain rfl := Option.some.inj (destRow.symm.trans destRow')
+  have denseEq : dense = dest' := UScalar.eq_of_val_eq (by rw [rankD, rankEq])
+  subst denseEq
+  obtain rfl := Option.some.inj (finalRow.symm.trans finalDestRow)
+  have pcEq : pc = pcT := by
+    have : site.context.jumpTarget (.Label l) = some pc := by
+      simp only [Frontend.Context.jumpTarget]
+      split
+      · rename_i zero
+        exfalso
+        simp [Frontend.Context.jumpTarget, zero] at jt
+      · exact pcAt
+    exact Option.some.inj (this.symm.trans jt)
+  subst pcEq
+  have startAt : (((t.withRegs (writes.foldl (fun rs (slot, value) => rs.write slot value) t.frame.regs)).atPc
+      (CoreToFullSsa.blockPc site.fn site.base dense.val)).frame).point =
+        ⟨site.fn.mod_atom.val, CoreToFullSsa.blockPc site.fn site.base dense.val⟩ := by
+    simp only [State.atPc, State.withRegs]
+    rw [site.targetPc]
+  have destination'' : LiftMixed.PendingBlockLabel core (s.atPc pc).frame _ := pending
+  refine ⟨some ((final.instrs.val.length - destination.instrs.val.length) + 1), .placed site
+    (.jumpToLabel (count := final.instrs.val.length - destination.instrs.val.length) fetched targetAt readOk ?_
+      (Or.inr destination''))⟩
+  convert path _ startAt using 2
+  all_goals simp only [State.atPc, State.withRegs]
+
 /-- **The `placed` field of every entry.** -/
 theorem placed_all : ∀ spec ∈ LiftAdmit.admittedSpecs, PlacedOk spec :=
   LiftAdmit.forall_spec placed_label placed_funcInfo placed_intCodeEnd placed_call placed_callLast
-    placed_callOnly placed_return placed_move placed_callExtOnly placed_line placed_testHeap
+    placed_callOnly placed_return placed_move placed_callExtOnly placed_line placed_testHeap placed_jump
 
 /-- **A placed admitted state** continues as a site or stops as a stop site. -/
 theorem placed_outcome (pi : PlacedInputs) {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram}

@@ -24,7 +24,7 @@ open BeamcCore.Lift
 open BeamcProofs.Opt.Escape (loop_success)
 open BeamcProofs.Sim.BeamToSsa.LiftF0Rows (F0Src F0Arg)
 open BeamcProofs.Sim.BeamToSsa.LiftAdmit (Admitted admittedSpecs OpSpec opcodes_eq mem_label mem_funcInfo
-  mem_intCodeEnd mem_call mem_callLast mem_callOnly mem_return mem_move mem_callExtOnly mem_line mem_testHeap)
+  mem_intCodeEnd mem_call mem_callLast mem_callOnly mem_return mem_move mem_callExtOnly mem_line mem_testHeap mem_jump)
 
 
 private theorem vec_index {α} {v : alloc.vec.Vec α} {i : Usize} {x : α}
@@ -102,7 +102,7 @@ theorem opcode_allowed_true {op : U16} (h : ssa.program.opcode_allowed op = ok t
             subst this
             exact List.mem_of_getElem? hy
         simp [ssa.program.CERTIFIED_OPCODES, Array.make] at mem
-        rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp [opcodes_eq]
+        rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp [opcodes_eq]
       · simp only [same, ↓reduceIte] at hf
         cases Result.ok_injective hf
         exact inv now
@@ -203,12 +203,13 @@ private def NarrowConj (ins : beam.BeamInstr) : Prop :=
 
 /-- **The narrow check's conjuncts give each admitted opcode's shape** (the one case split over the
 table outside its field theorems). -/
-private theorem admitted_of_conj {ins : beam.BeamInstr} (h : NarrowConj ins) : Admitted ins := by
+private theorem admitted_of_conj {ins : beam.BeamInstr} (h : NarrowConj ins)
+    (jump : ins.opcode = 61#u16 → ∃ l : U32, ins.args.val = [.Label l]) : Admitted ins := by
   obtain ⟨member, src, dst, args, ext, callOnly, last, call⟩ := h
   have mem := member
   rw [opcodes_eq] at mem
   simp only [List.mem_cons, List.not_mem_nil, or_false] at mem
-  rcases mem with e | e | e | e | e | e | e | e | e | e | e
+  rcases mem with e | e | e | e | e | e | e | e | e | e | e | e
   · exact ⟨_, mem_label, e, trivial, args⟩
   · exact ⟨_, mem_funcInfo, e, trivial, args⟩
   · exact ⟨_, mem_intCodeEnd, e, trivial, args⟩
@@ -221,6 +222,7 @@ private theorem admitted_of_conj {ins : beam.BeamInstr} (h : NarrowConj ins) : A
   · exact ⟨_, mem_callExtOnly, e, ext (UScalar.eq_of_val_eq (by simp [e])), args⟩
   · exact ⟨_, mem_line, e, trivial, args⟩
   · exact ⟨_, mem_testHeap, e, trivial, args⟩
+  · exact ⟨_, mem_jump, e, jump (UScalar.eq_of_val_eq (by simp [e])), args⟩
 
 private theorem arity_below_true {a : beam.BeamArg} (h : ssa.program.arity_below a = ok true) :
     ∃ n : U64, a = .Unsigned n ∧ n.val ≤ 255 := by
@@ -248,6 +250,11 @@ private theorem list_three {α} {l : List α} {a b c : α} (len : l.length = 3) 
     (h1 : l[1]? = some b) (h2 : l[2]? = some c) : l = [a, b, c] := by
   match l, len with
   | [x, y, z], _ => simp_all
+
+private theorem list_one {α} {l : List α} {a : α} (len : l.length = 1) (h0 : l[0]? = some a) :
+    l = [a] := by
+  match l, len with
+  | [x], _ => simp_all
 
 private theorem narrow_instr_conj {ins : beam.BeamInstr} (h : ssa.program.narrow_instr ins = ok true) :
     NarrowConj ins := by
@@ -399,10 +406,37 @@ private theorem narrow_instr_conj {ins : beam.BeamInstr} (h : ssa.program.narrow
               simp at h
           · exact base ⟨fun e => absurd e o6, fun e => absurd e o5, fun e => absurd e o4⟩
 
+/-- A `jump` the narrow check accepts has one label operand (`LiftAdmit.jumpShape`). -/
+private theorem narrow_instr_jump {ins : beam.BeamInstr} (h : ssa.program.narrow_instr ins = ok true)
+    (o61 : ins.opcode = 61#u16) : ∃ l : U32, ins.args.val = [.Label l] := by
+  have n78 : ¬ ins.opcode = 78#u16 := by rw [o61]; decide
+  have n64 : ¬ ins.opcode = 64#u16 := by rw [o61]; decide
+  have n4 : ¬ ins.opcode = 4#u16 := by rw [o61]; decide
+  have n6 : ¬ ins.opcode = 6#u16 := by rw [o61]; decide
+  have n5 : ¬ ins.opcode = 5#u16 := by rw [o61]; decide
+  unfold ssa.program.narrow_instr at h
+  obtain ⟨allowed, _, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  cases allowed
+  · simp at h
+  simp only [↓reduceIte] at h
+  obtain ⟨narrowArgs, _, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  cases narrowArgs
+  · simp at h
+  simp only [↓reduceIte] at h
+  rw [if_neg n78, if_neg n64, if_neg n4, if_neg n6, if_neg n5, if_pos o61] at h
+  by_cases one : alloc.vec.Vec.len ins.args = 1#usize
+  · rw [if_pos one] at h
+    obtain ⟨a0, h0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    have lab : ∃ l, a0 = .Label l := by cases a0 <;> first | exact ⟨_, rfl⟩ | simp at h
+    obtain ⟨l, rfl⟩ := lab
+    exact ⟨l, list_one (vec_len_eq one) (vec_get h0)⟩
+  · rw [if_neg one] at h
+    simp at h
+
 /-- **One accepted instruction is admitted.** -/
 theorem narrow_instr_true {ins : beam.BeamInstr} (h : ssa.program.narrow_instr ins = ok true) :
     Admitted ins :=
-  admitted_of_conj (narrow_instr_conj h)
+  admitted_of_conj (narrow_instr_conj h) (narrow_instr_jump h)
 
 /-! ### No fallthrough into a label -/
 
