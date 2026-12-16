@@ -62,7 +62,7 @@ extra = {}
 gc, _ = path(H, ["gc_count"]); extra["gc_count"] = heap + gc
 for k, p in (("context_switches", ["context_switches"]), ("pending_exit", ["pending_exit"]),
              ("trap_exit", ["trap_exit"]), ("reductions", ["reductions"]), ("id", ["id"]),
-             ("yield_reason", ["yield_reason"])):
+             ("yield_reason", ["yield_reason"]), ("stack_lo", ["stack_lo"]), ("stack_hi", ["stack_hi"])):
     extra[k], _ = path(P, p)
 mb, MB = path(P, ["mbox"]); extra["mbox_len"] = mb + field(MB, "len").bitpos // 8
 dc, DC = path(P, ["dict"]); extra["dict_len"] = dc + field(DC, "len").bitpos // 8

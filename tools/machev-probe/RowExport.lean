@@ -27,9 +27,16 @@ def sfSample : MState := { pc := 0, regs := fun r => if r = 6 then BitVec.ofNat 
 
 def sfSem : RowSem → String
   | .yield => "yield" | .raise => "raise" | .bifDirect => "bifDirect"
-  | .applyMfa _ _ => "applyMfa" | .grow => "grow" | .unmodeled => "unmodeled"
+  | .applyMfa _ _ => "applyMfa" | .grow => "grow" | .makeFun => "makeFun" | .applyFun => "applyFun"
+  | .unmodeled => "unmodeled"
 
 def sfRes : Resume → String | .next => "next" | .restart => "restart"
+
+/-- The `ctx.exc_class` word `abiReal.excClassOf` reads as `.error` (the class of the `badarity` /
+`badfun` rows, C17); none when no small word reads as `.error`, and then `consts` has no
+`excError` (C17's class check fails closed). -/
+def sfExcError : Option Nat :=
+  (List.range 8).find? (fun n => abiReal.excClassOf (BitVec.ofNat 64 n) = some .error)
 
 def sfQ (s : String) : String := "\"" ++ s ++ "\""
 
@@ -43,12 +50,13 @@ def sfRow (nm : String) (r : AbiRow) : String :=
 def sfJson (rmw : Bool) (fr : String) : String :=
   let rows := [("rt.Yield", sfTbl.row (.rt .Yield)), ("rt.Raise", sfTbl.row (.rt .Raise)),
     ("thunk.bifDirect", sfTbl.row (.thunk .bifDirect)),
-    ("thunk.applyMfaPacked", sfTbl.row (.thunk .applyMfaPacked)), ("grow", sfTbl.row .grow)]
+    ("thunk.applyMfaPacked", sfTbl.row (.thunk .applyMfaPacked)), ("grow", sfTbl.row .grow),
+    ("rt.MakeFun", sfTbl.row (.rt .MakeFun)), ("rt.ApplyFun", sfTbl.row (.rt .ApplyFun))]
   let offs := (sfFields abiReal).map (fun p => sfQ p.1 ++ ": " ++ toString (abiReal.ctxOff p.2))
   "{\"arch\": {\"spReg\": " ++ toString Arch.x86.spReg ++ ", \"retReg\": " ++ toString Arch.x86.retReg ++
     ", \"ctxReg\": " ++ toString Arch.x86.ctxReg ++ ", \"csrs\": " ++ toString Arch.x86.csrs ++
     ", \"cArgs\": " ++ toString Arch.x86.cArgs ++ ", \"raPush\": " ++ toString Arch.x86.raPush ++
-    "}, \"consts\": {\"theNonValue\": \"" ++ toString theNonValue.toNat ++ "\", \"termNil\": \"" ++ toString BeamcProofs.Spec.termNil.toNat ++ "\"}, \"abi\": {\"xRegs\": " ++ toString abiReal.xRegs ++ ", \"stackGuard\": " ++
+    "}, \"consts\": {\"theNonValue\": \"" ++ toString theNonValue.toNat ++ "\", \"termNil\": \"" ++ toString BeamcProofs.Spec.termNil.toNat ++ "\"" ++ (match sfExcError with | some n => ", \"excError\": \"" ++ toString n ++ "\"" | none => "") ++ "}, \"abi\": {\"xRegs\": " ++ toString abiReal.xRegs ++ ", \"stackGuard\": " ++
     toString abiReal.stackGuard ++ ", \"ctxOff\": {" ++ String.intercalate ", " offs ++ "}}, \"rows\": {" ++
     String.intercalate ", " (rows.map (fun p => sfRow p.1 p.2)) ++ "}, \"machRootsMinusWrites\": " ++
     toString rmw ++ ", \"fullRepr\": " ++ fr ++ "}"
