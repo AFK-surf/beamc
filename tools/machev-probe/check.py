@@ -9,7 +9,7 @@ events.jsonl: from probe.py (pre / post snapshots around each call).
 
 Clauses checked (x86-64): see README.md (C1 resume, C2 ctx register, C3 CSRs / StackMap
 PhysReg roots, C4 regsKept, C5 ctx frame rule, C6 raise, C7 grow, C8 Relocated on immediate roots, C9 the result is a FullRepr,
-C11 the oracle rows do not suspend).
+C11 an oracle-row call suspends only when its thunk row or its builtin's row says so).
 Every failure names the clause and shows the pre / post words.
 """
 import collections, json, os, re, struct, sys
@@ -104,18 +104,21 @@ def atom_names(path):
 
 def admitted_builtins():
     """The admitted builtins (`mach_verify::linear::table::ADMITTED`, the runtime gate's list and
-    `f0Builtins`), as `m:f/a`."""
+    `f0Builtins`): `m:f/a` -> the BIF row's `suspends`."""
     import re
     p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../crates/beamc-core/src/mach_verify/linear/table.rs")
     src = open(p).read() if os.path.exists(p) else ""
-    rows = ["%s:%s/%s" % m.groups() for m in
-            re.finditer(r'Admitted \{ module: "([^"]+)", function: "([^"]+)", arity: (\d+) \}', src)]
+    # `Admitted { module, function, arity[, footprint, collects, suspends, ...] }`: the BIF row's
+    # `suspends` column (rt-row-family v2.1 §1); a row without one says false (admitted rows must)
+    rows = {}
+    for m in re.finditer(r'Admitted \{\s*module:\s*"([^"]+)",\s*function:\s*"([^"]+)",\s*arity:\s*(\d+)([^}]*)\}', src):
+        rows["%s:%s/%s" % m.groups()[:3]] = re.search(r"suspends: true", m.group(4)) is not None
     n = re.search(r"pub const ADMITTED_COUNT: usize = (\d+);", src)
     # fail closed: a list this parse does not read in full would silently turn C11's gate off
     if not rows or not n or len(rows) != int(n.group(1)):
         print("check.py: read %d rows of ADMITTED from %s, ADMITTED_COUNT says %s" % (len(rows), p, n.group(1) if n else "nothing"))
         sys.exit(2)
-    return set(rows)
+    return rows
 
 def suspend_keys():
     """NativeThunk keys of the RT_ENTRIES rows with `suspends: true`
@@ -386,6 +389,7 @@ def main():
             funtab = {"code_start": meta["code_start"], "rows": {(r[0], r[1]): (r[2], r[3], r[4]) for r in ft["rows"]}}
     dbif = direct_bifs()
     admitted = admitted_builtins()
+    susp = suspend_keys()
     name_at = {v: k for k, v in off.items()}
     def mfa_of(e, row, a):
         x = a[args[1]]
@@ -594,10 +598,18 @@ def main():
             stats[(e["callee"], "c11-checked")] += 1
             if r1["context_switches"] != r0["context_switches"]:
                 mfa = mfa_of(e, row, a)[0]
-                # an admitted builtin (the runtime gate's list, ADMITTED / f0Builtins) that
-                # suspends breaks a trusted row: a gate failure even in report mode
-                cl = "C11 suspends (admitted builtin: GATE)" if mfa in admitted else "C11 suspends"
-                fail(cl, "%s: context switches %d -> %d during the call" % (mfa, r0["context_switches"], r1["context_switches"]))
+                # The combined test, as C12b (call_suspends(t, b) = t.suspends || b.suspends, P1
+                # 12-15 / 12-16): the call may switch the process out when the thunk row
+                # (RT_ENTRIES) or the builtin's row (ADMITTED `suspends`) says so; a builtin
+                # without a row (not admitted, or not named) counts as suspending. Only an
+                # admitted builtin whose row says false, behind a thunk row that says false,
+                # breaks a trusted row: a gate failure even in report mode.
+                thunk = "CallBifDirect" if row["sem"] == "bifDirect" else "ApplyMfaPacked"
+                if (susp is not None and thunk in susp) or admitted.get(mfa, True):
+                    stats[(e["callee"], "c11-suspends-allowed")] += 1
+                else:
+                    fail("C11 suspends (admitted builtin: GATE)", "%s: context switches %d -> %d during the call (thunk row %s and the builtin's row say suspends: false)" %
+                         (mfa, r0["context_switches"], r1["context_switches"], thunk))
             if rt_rows is not None:
                 rt_note(e, row, a, b, ca, cb, r0, r1)
         # C10 R-GC-CSR (machRoots' frameLoc, MachEv): a caller frame's CSR root that a younger frame
@@ -663,7 +675,6 @@ def main():
     # (call_suspends(t, b) = t.suspends || b.suspends, P1 12-15): an admitted builtin has the
     # ADMITTED row (suspends: false), any other builtin (or one this check cannot name) has no row
     # and counts as suspending.
-    susp = suspend_keys()
     c12b = {"suspends": 0, "other": 0, "not_compiled": 0}
     def builtin_of(c):
         x = c.get("last_arg")
@@ -681,8 +692,8 @@ def main():
             pass
         elif c["last_entry"] in susp:
             c12b["suspends"] += 1
-        elif c["last_entry"] in dispatch and builtin_of(c) not in admitted:
-            # the builtin has no row (or is not named): suspends
+        elif c["last_entry"] in dispatch and admitted.get(builtin_of(c), True):
+            # the builtin's row says suspends, or it has no row (or is not named): suspends
             c12b["suspends"] += 1
             stats[("c12", "builtin-suspends")] += 1
         else:
