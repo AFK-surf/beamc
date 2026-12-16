@@ -5944,6 +5944,26 @@ mod path_check {
             assert!(!contains(&st.terms, ar.val(0)));
         }
 
+        /// `src_row_at`: src step `ss` numbers the path's rows block by block, each block's
+        /// terminator one step after its rows; a step past the first block is a row of a later
+        /// block (the row whose results a paired barrier binds).
+        #[test]
+        fn src_row_at_counts_across_blocks() {
+            let blk = |id: u32, n: u32, term: SsaTerm| SsaBlock { id: BlockId(id), params: Vec::new(), instrs: (0..n).map(|_| SsaInstr::RedsCheck { cost: 1 }).collect(), term };
+            let jmp = |t: u32| SsaTerm::Jump { target: BlockId(t), args: Vec::new() };
+            let f = func(alloc::vec![blk(0, 3, jmp(2)), blk(1, 5, jmp(2)), blk(2, 2, SsaTerm::Return(alloc::vec![ValId(0)]))], alloc::vec![ValType::Term]);
+            let pc = PathCert { g_blocks: alloc::vec![0], g_arms: Vec::new(), f_blocks: alloc::vec![0, 2], f_arms: alloc::vec![0, 0], end: PathEnd::Exit };
+            // Block 0: steps 0..3 rows, 3 its terminator; block 2: steps 4, 5 rows, 6 its terminator.
+            assert_eq!(src_row_at(&f, &pc, 0), Some((0, 0)));
+            assert_eq!(src_row_at(&f, &pc, 2), Some((0, 2)));
+            assert_eq!(src_row_at(&f, &pc, 3), None);
+            assert_eq!(src_row_at(&f, &pc, 4), Some((2, 0)));
+            assert_eq!(src_row_at(&f, &pc, 5), Some((2, 1)));
+            assert_eq!(src_row_at(&f, &pc, 6), None);
+            let bad = PathCert { g_blocks: alloc::vec![0], g_arms: Vec::new(), f_blocks: alloc::vec![0, 9], f_arms: alloc::vec![0, 0], end: PathEnd::Exit };
+            assert_eq!(src_row_at(&f, &bad, 5), None);
+        }
+
         /// `handler_at` is Lean `handlerAt`: a landing row (after runtime checks) or an empty
         /// trampoline into a `GetException` landing; an ordinary failure block is not.
         #[test]
@@ -5969,6 +5989,13 @@ mod path_check {
             );
             let got: Vec<bool> = (0..7).map(|b| handler_at(&f, b)).collect();
             assert_eq!(got, alloc::vec![false, true, true, true, false, false, false]);
+            // A row's failure edge into a landing is refused by `src_row` (`edge_into_handler`);
+            // an edge into an ordinary failure block, or no edge, is not such a row.
+            let failing = |to: Option<u32>| SsaInstr::Prim { dsts: alloc::vec![ValId(0)], op: crate::ssa::PrimOp::BuildStacktrace, args: Vec::new(), fail: to.map(BlockId) };
+            assert!(edge_into_handler(&f, &failing(Some(1))));
+            assert!(edge_into_handler(&f, &failing(Some(3))));
+            assert!(!edge_into_handler(&f, &failing(Some(5))));
+            assert!(!edge_into_handler(&f, &failing(None)));
         }
 
         /// `max(a, b)` on `I64`: block 0 compares and branches; blocks 1 / 2 return a / b.
