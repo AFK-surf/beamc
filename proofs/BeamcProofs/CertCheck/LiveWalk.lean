@@ -98,7 +98,7 @@ theorem cov_sstep {L : Nat → Prop} {ar ar' : Arena} {st st' : MState}
   have gT : Grows ar T := grows_trans ss.1.1 g0
   have old : StateNodeF st x → ReachL L (wArena T) x := fun hx => h x hx T gT no sm wf
   obtain ⟨-, -, -, hmem, -, rs⟩ := ss.1
-  obtain ⟨-, -, e3, e4, -, -, -, e8⟩ := rs
+  obtain ⟨-, -, e3, e4, -, -, -, e8, -⟩ := rs
   rcases hx with ((⟨e, he, rfl⟩ | ⟨e, he, hx⟩ | ⟨e, he, rfl⟩ | ⟨e, he, rfl⟩ | ⟨t, ht, rfl⟩) | ⟨hne, rfl⟩)
   · rcases af.1 e.1.val e.2.val ⟨e, he, rfl, rfl⟩ with ⟨e', he', -, hx'⟩ | ⟨-, k, hk⟩
     · exact old (.inl (.inl ⟨e', he', hx'⟩))
@@ -392,8 +392,13 @@ theorem cov_loop0 (R : Reads) {L : Nat → Prop} {ar : Arena} {st : MState} {ws 
           · split at hok2
             · okc hok2; exact ⟨rfl, rfl⟩
             · obtain ⟨_, -, hok2⟩ := (bind_eq_ok _ _ _).mp hok2
-              obtain ⟨_, -, hok2⟩ := (bind_eq_ok _ _ _).mp hok2
-              okc hok2; exact ⟨rfl, rfl⟩
+              obtain ⟨⟨m, b1⟩, hb1, hok2⟩ := (bind_eq_ok _ _ _).mp hok2
+              okc hok2
+              split at hb1
+              · okc hb1; exact ⟨rfl, rfl⟩
+              · obtain ⟨_, -, hb1⟩ := (bind_eq_ok _ _ _).mp hb1
+                obtain ⟨_, -, hb1⟩ := (bind_eq_ok _ _ _).mp hb1
+                okc hb1; exact ⟨rfl, rfl⟩
         obtain ⟨rfl, rfl⟩ := hst
         have hv1' := push_ok _ _ _ hv1
         have ha1' := push_ok _ _ _ ha1
@@ -451,7 +456,7 @@ theorem cov_applyWrites (R : Reads) {L : Nat → Prop} {ar ar' : Arena} {st st' 
   have b1 : Below (ar', st1) := (s01.2 (ba no0) no').1
   obtain ⟨-, ⟨-, rs⟩, -, hmem, hreg, hfl⟩ :=
     BeamcProofs.CertCheck.ApplyWrites.loop1_spec b1.1 hlv hla h1
-  obtain ⟨-, -, e3, e4, -, -, -, e8⟩ := rs
+  obtain ⟨-, -, e3, e4, -, -, -, e8, -⟩ := rs
   have old : StateNodeF st1 x → ReachL L (wArena T) x := fun hx => c1 x hx T g no sm wf
   have val : ∀ k (hk : k < vals.val.length), ReachL L (wArena T) vals.val[k].val :=
     fun k hk => rv k _ (List.getElem?_eq_getElem hk) T g no sm wf

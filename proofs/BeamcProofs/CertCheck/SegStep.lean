@@ -184,7 +184,7 @@ theorem segStep (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice Se
   have reg2 := hc.region.extend (E' := E') (ρ' := ρ') rfl rfl rb ρold rs2
   -- coherence after loop 0, for the reads before the step
   have coh1 : Coh R ar' st1 E' ρ' φ' := by
-    refine ⟨pv', fv', ⟨fun r x hx => ?_, fun hne => ?_, ?_⟩, noOvf, small, ?_, reg1⟩
+    refine ⟨pv', fv', ⟨fun r x hx => ?_, fun hne => ?_, ?_, ?_⟩, noOvf, small, ?_, reg1⟩
     · rcases af.1 r x hx with h0 | nf
       · rw [ρold x (ba.2.1 r x h0)]; exact hc.hm.regs r x h0
       · obtain ⟨hx0, k, hk⟩ := nf
@@ -212,6 +212,18 @@ theorem segStep (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice Se
     · obtain ⟨M, hM, hmem⟩ := hc.hm.mem
       refine ⟨M, by rw [step_]; exact hM, ?_⟩
       rw [hmem, stmem, memOld]
+    · -- HOLDSM-FACTS: loop 0 moves neither the write list nor `mem_facts`
+      obtain ⟨hlen, hf⟩ := hc.hm.facts
+      have ef1 : st1.mem_facts = st.mem_facts := rs1.2.2.2.2.2.2.2.2
+      refine ⟨by rw [stmem, ef1]; exact hlen, fun M hM j hj hjf => ?_⟩
+      have hv : st1.mem.val = st.mem.val := by rw [stmem]
+      have hj0 : j < st.mem.val.length := by rw [← hv]; exact hj
+      have hjf0 : j < st.mem_facts.val := by rw [← ef1]; exact hjf
+      have hb := hf M (by rw [step_] at hM; exact hM) j hj0 hjf0
+      have bj := bm _ (List.getElem_mem hj0)
+      simp only [hv]
+      rw [ρold _ bj.1, ρold _ bj.2]
+      exact hb
     · rw [stmem]; exact hc.mem8
   -- a write's word: `Good` after loop 0, read at the step
   have wordAt : ∀ (n v : U32), Good R ar' st1 n v → MachTree (wArena ar) n.val →
@@ -227,10 +239,26 @@ theorem segStep (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice Se
     unfold evalC
     rw [evalW_stable preW mt _ (by omega)]
     exact evalW_congr (fun x hx => ρold x (by omega)) mt _
-  refine ⟨E', ρ', φ', ⟨pv', fv', ⟨?regs, ?flags, ?mem⟩, noOvf, small, ?mem8, reg2⟩, ?opq, rfl, ρold, fun i h => Or.inl h⟩
+  refine ⟨E', ρ', φ', ⟨pv', fv', ⟨?regs, ?flags, ?mem, ?facts⟩, noOvf, small, ?mem8, reg2⟩, ?opq, rfl, ρold, fun i h => Or.inl h⟩
   case opq =>
     intro k a b hk
     exact opq k a b hk
+  case facts =>
+    -- HOLDSM-FACTS: loop 1 only appends to the write list and keeps `mem_facts`
+    obtain ⟨hlen, hf⟩ := hc.hm.facts
+    have ef2 : st'.mem_facts = st.mem_facts := rs2.2.2.2.2.2.2.2.2
+    have hpre : st.mem.val <+: st'.mem.val := by
+      rw [hmem2, List.take_of_length_le (by omega), List.take_of_length_le (by omega),
+        List.take_of_length_le (by omega), stmem]
+      exact List.prefix_append _ _
+    refine ⟨by rw [ef2]; exact le_trans hlen hpre.length_le, fun M hM j hj hjf => ?_⟩
+    have hjf0 : j < st.mem_facts.val := by rw [← ef2]; exact hjf
+    have hj0 : j < st.mem.val.length := by omega
+    have hb := hf M (by rw [hep.1, step_] at hM; exact hM) j hj0 hjf0
+    have bj := bm _ (List.getElem_mem hj0)
+    have he : st'.mem.val[j] = st.mem.val[j] := (hpre.getElem hj0).symm
+    rw [he, ρold _ bj.1, ρold _ bj.2]
+    exact hb
   case mem8 =>
     rw [hmem2, List.take_of_length_le (by omega), List.take_of_length_le (by omega),
       List.take_of_length_le (by omega)]

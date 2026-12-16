@@ -140,7 +140,7 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
         (tend : Option opt_verify.seg.SegEnd) (mem : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32))
         (heap heap0 : Std.U32) (ar7 : BeamcCore.Opt.ssa_sym.sym.Arena)
         (fo : certcheck_mach.path_check.SrcOut) (ar8 : BeamcCore.Opt.ssa_sym.sym.Arena)
-        (ps1 : certcheck_mach.path_check.P) (w3 : Std.U64),
+        (ps1 : certcheck_mach.path_check.P) (w3 : Std.U64) (tr : alloc.vec.Vec Std.U32),
       certcheck_mach.path_check.path_loop1 ar4 w1 cert.cut.paths.val[pi.val] segs.val[ci.val] st
           opt_verify.VALID
           { env := env, readable := rd, lits := lits,
@@ -149,7 +149,7 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
             next_bar := 0#usize, next_pair := 0#usize, next_dec := 0#usize, step := 0#u32,
             epoch := 0#u32, bifs := bf, mem := alloc.vec.Vec.new (Std.U32 × Std.U8 × Std.U32),
             heap := ssa_sym.sym.NONE, heap0 := ssa_sym.sym.NONE, bar_res := br,
-            decided := alloc.vec.Vec.new (Std.U32 × Bool) }
+            decided := alloc.vec.Vec.new (Std.U32 × Bool), term_res := tr }
           { step := 0#u32, choice := 0#u32 } none true =
         ok (ar5, w2, cert.cut.paths.val[pi.val], st3, opt_verify.VALID, ps, cur, tend) ∧
       UScalar.cast .Usize cur.choice = alloc.vec.Vec.len cert.cut.paths.val[pi.val].g_arms ∧
@@ -161,6 +161,7 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
       alloc.slice.Slice.to_vec (BuiltinClone (Std.U32 × Std.U32 × Std.Usize)) bifs = ok bf ∧
       certcheck_mach.path_check.paired_results ar3 f cert.cut.paths.val[pi.val]
         cert.paths.val[pi.val] = ok (some br, ar4) ∧
+      certcheck_mach.path_check.term_results ar4 f (alloc.vec.Vec.deref br) = ok tr ∧
       alloc.vec.CloneVec.clone (BuiltinClone (Std.U32 × Std.U8 × Std.U32)) st3.mem = ok mem ∧
       certcheck_mach.path_check.src_walk ar7 f cert ci cert.paths.val[pi.val]
         cert.cut.paths.val[pi.val]
@@ -184,6 +185,7 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
   refine ⟨hpcl, hpxl, hsegl, hkl, ?_⟩
   pb h
   pb h as vub
+  pb h as ⟨homes, ar0⟩
   pb h as ⟨ar1, work1, v5, v6, v7, v8, v9, mc, v10, st1, code⟩ with h1
   obtain ⟨_, _, _, _, e1⟩ := path_loop0_k h1
   simp only [Prod.mk.injEq] at e1
@@ -205,6 +207,7 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
   pb h as ⟨o, ar4⟩ with hpr
   rcases o with _ | br
   · change ok _ = _ at h; ok_inj h; exact absurd h.1 valid_ne_sync.symm
+  pb h as tr with htr
   pb h as ⟨ar5, work2, pc1, st3, code1, ps, cur, tend⟩ with hloop
   have hpc1 := path_loop1_pc hloop
   simp only at hpc1
@@ -226,7 +229,7 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
   pb h as ⟨ar7, st5, i8⟩
   pb h as ⟨fo, ar8, ps1, work3⟩ with hsrc
   refine ⟨_, _, _, v13, v15, l1, v12, ar40, br, ar5, work2, st3, ps, cur, tend, v16, i7, i8, ar7,
-    fo, ar8, ps1, work3, hloop, hch', hv13, ⟨v14, hv14, hv15⟩, hv12, hpr, hv16, hsrc, ?_⟩
+    fo, ar8, ps1, work3, tr, hloop, hch', hv13, ⟨v14, hv14, hv15⟩, hv12, hpr, htr, hv16, hsrc, ?_⟩
   rcases fo with ⟨t, a⟩ | ⟨t⟩ | ⟨c, r⟩ | ⟨x⟩
   · -- `Edge t a`
     change (ite _ _ _) = _ at h

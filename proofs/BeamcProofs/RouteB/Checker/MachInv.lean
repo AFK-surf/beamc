@@ -220,6 +220,12 @@ structure HoldsM (ρ : Nat → BitVec 64) (φ : Nat → FlagState) (E : WEnv)
   /-- The flags: while the checker has a flags node, the machine's flag state reads as `φ` of it. -/
   flags : st.flags.val ≠ 4294967295 → R'.flagState.Equiv (φ st.flags.val)
   mem : ∃ M, E.memAt st.epoch.val = some M ∧ R'.mem = applyWrites ρ M st.mem.val
+  /-- The first `mem_facts` entries of the write list are facts about the epoch's entry memory
+  (#1754: the start contract's memory locations, the frame slots a collection carried): they hold
+  in it. -/
+  facts : st.mem_facts.val ≤ st.mem.val.length ∧
+    ∀ M, E.memAt st.epoch.val = some M → ∀ j (hj : j < st.mem.val.length),
+    j < st.mem_facts.val → M.read64 (ρ st.mem.val[j].1.val) = ρ st.mem.val[j].2.2.val
 
 /-- **The pinned registers** at a path index (P1 12-14 01:27): SP is the entry SP plus the
 producer's offset `d` at this point (segment data), the context register is the entry `ctx`.
