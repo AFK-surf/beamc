@@ -233,12 +233,9 @@ theorem exc_decide_raised_nodes {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
 
 /-- **U1-NV**, composed: `exc_decide` deciding `raised`, row 9's word layer (`JustifiesWord`, B3)
 on the check node, and the walk's coherence after the barrier with the result in `retReg`, give
-`retReg = THE_NON_VALUE`. `jgrow`: `justifies` only appends (B3's frame, nodes form). -/
+`retReg = THE_NON_VALUE`. The valuation premises are `JustifiesWord`'s, at the decision state `ps'`. -/
 theorem nv_of_exc_raised {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env}
     (jw : BeamcProofs.RouteB.Cut.Word.JustifiesWord f V)
-    (jgrow : ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps px d (node : Aeneas.Std.U32) (holds : Bool) w ar' w',
-      BeamcCore.CertCheck.certcheck_mach.path_check.justifies ar ps px d node holds w = .ok (true, ar', w') →
-      ar.nodes.val <+: ar'.nodes.val)
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P}
     {px : BeamcCore.CertCheck.certfmt.PathExt} {res : Aeneas.Std.Slice Aeneas.Std.U32}
     {handler : Aeneas.Std.U32} {w w' : Aeneas.Std.U64}
@@ -248,18 +245,18 @@ theorem nv_of_exc_raised {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.Ss
     (dep : ∀ d, BeamcCore.CertCheck.certcheck_mach.path_check.next_dec ps px = .ok (some d, ps') →
       BeamcProofs.RouteB.Cut.Word.DecisionEpoch ps' d ep)
     (pv : PathVal (wArena ar') Ew ρ) (hep : Ew.epoch = ep.val) (vsem : ValSem f V ar' Ew)
-    (lits : ∀ step (l : Aeneas.Std.U32) pol,
-      BeamcCore.CertCheck.certcheck_mach.path_check.lit_ep_of ps' step = .ok (some (l, pol, ep)) →
-      LitTrue ρ l.val pol)
+    (lits : ∀ e ∈ ps'.lit_at.val, e.2.2.2 = ep → BeamcProofs.RouteB.Cut.Word.LitTrue ρ e.2.1.val e.2.2.1)
+    (decided : ∀ p ∈ ps'.decided.val, BeamcProofs.RouteB.Cut.Word.CondTrue V ar' ρ p.1.val p.2)
+    (facts : ∀ p ∈ ps'.facts.val, BeamcProofs.RouteB.Cut.Word.CondTrue V ar' ρ p.1.val p.2)
     {φ : Nat → FlagState} {st : BeamcCore.CertCheck.certcheck_mach.MState} {R' : Reads}
     (hm : HoldsM ρ φ Ew st R') {retReg : Nat}
     (bound : ∀ i2, Aeneas.Std.Slice.index_usize res 0#usize = .ok i2 → RegHolds st retReg (u i2)) :
     R'.reg retReg = theNonValue := by
   obtain ⟨arm, d, raised, nv, i2, i1, -, hnd, hj, nov', hi1, hi2, hs, hn⟩ := exc_decide_raised_nodes hex
-  have pre := jgrow _ _ _ _ _ _ _ _ _ hj
+  obtain ⟨pre, hr⟩ := jw _ _ _ _ _ _ _ _ _ hj nov' ⟨_, _, hs, rfl⟩ Ew ρ ep (dep d hnd) pv hep vsem
+    lits decided facts
   have hs' := BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hs
   have hn' := BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hn
-  have hr := jw _ _ _ _ _ _ _ _ _ hj nov' ⟨_, _, hs', rfl⟩ Ew ρ ep (dep d hnd) pv hep vsem lits
   have e1 : i1 = 0#u8 := by
     simp only [BeamcCore.CertCheck.ssa_sym.sym.cond_code] at hi1
     exact (Aeneas.Std.Result.ok_injective hi1).symm
