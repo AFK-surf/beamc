@@ -1696,8 +1696,6 @@ theorem branch_cond_value (runtime : Runtime World) (code : Program) (names : Ex
     {b : Usize} {ar ar1 : ssa_sym.sym.Arena} {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P} {E : Env} {s : State World} {blk : ssa.SsaBlock}
     (rows : RowsAt names code m f base entry link b.val)
     (hb : f.blocks.val[b.val]? = some blk)
-    {c : ssa.ValId} {t1 t2 : ssa.BlockId} {a1 a2 : alloc.vec.Vec ssa.ValId}
-    (hbr : blk.term = .Branch c t1 a1 t2 a2)
     {uses : alloc.vec.Vec ssa.ValId} {ops : alloc.vec.Vec U32} {cond : U32}
     {edges : alloc.vec.Vec (ssa.BlockId × alloc.vec.Vec U32)}
     (hu : BeamcCore.CertCheck.ssa.verify.term_uses blk.term (alloc.vec.Vec.new ssa.ValId) = ok uses)
@@ -1712,7 +1710,15 @@ theorem branch_cond_value (runtime : Runtime World) (code : Program) (names : Ex
     (pterm : BeamcProofs.Opt.Extracted.Sroa.PTermScoped f)
     (reach : BeamcProofs.Opt.Extracted.Sroa.PReach f (b.val, blk.instrs.val.length))
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step runtime code) s) :
-    cond ≠ BeamcCore.CertCheck.ssa_sym.sym.NONE ∧ ∃ cb, denote (absArena ar1) E cond.val = some (.bool cb) := by
+    (hc : cond ≠ BeamcCore.CertCheck.ssa_sym.sym.NONE) :
+    ∃ cb, denote (absArena ar1) E cond.val = some (.bool cb) := by
+  obtain ⟨c, t1, a1, t2, a2, hbr⟩ : ∃ c t1 a1 t2 a2, blk.term = .Branch c t1 a1 t2 a2 := by
+    have teq0 := term_sym_eq hts
+    cases hterm : blk.term <;> rw [hterm] at teq0 <;> simp only [absTermSym, termSym] at teq0 <;>
+      first
+        | exact ⟨_, _, _, _, _, rfl⟩
+        | (exfalso; exact hc (UScalar.eq_of_val_eq (by rw [none_val]; exact (TermSym.goto.inj teq0).1)))
+        | (exfalso; simp at teq0)
   have hj : (∃ d a, blk.term = .Jump d a) ∨ ∃ c t1 a1 t2 a2, blk.term = .Branch c t1 a1 t2 a2 :=
     .inr ⟨_, _, _, _, _, hbr⟩
   have dom := term_scoped pterm reach hb hj hu
@@ -1764,7 +1770,6 @@ theorem branch_cond_value (runtime : Runtime World) (code : Program) (names : Ex
   have cne : cond ≠ BeamcCore.CertCheck.ssa_sym.sym.NONE := fun h => by
     rw [h, none_val] at cin; omega
   have cnv : cond.val ≠ NONE := fun h => cne (UScalar.eq_of_val_eq (by rw [h, none_val]))
-  refine ⟨cne, ?_⟩
   cases hd0 : denote (absArena ar1) E cond.val with
   | none => simp [cnv, hd0] at nost
   | some v =>
@@ -1832,7 +1837,7 @@ theorem shaped_row_closed {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {b k : Usize} {pre_len : U32} {pre_env : Slice U32} {w w' : U64}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.arm_row ar f px ps b k pre_len pre_env w = ok (some BeamcCore.CertCheck.certcheck_mach.path_check.ArmStep.Closed, ar', ps', w'))
  :
-    Shaped ps ps' := by
+    Shaped ps ps' ∧ ar'.overflow = false := by
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.arm_row at h
   bindv h as sb with hsb
   obtain ⟨lt1, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb
@@ -1897,13 +1902,13 @@ theorem shaped_row_closed {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
   obtain ⟨-, rfl, rfl, -⟩ := e
   obtain ⟨n, hn⟩ := arm_decide_shape hdec
-  exact ⟨⟨_, _, n, hn⟩, by rw [hn]; exact List.prefix_refl _⟩
+  exact ⟨⟨⟨_, _, n, hn⟩, by rw [hn]; exact List.prefix_refl _⟩, ov3⟩
 
 theorem shaped_term_closed {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b : Usize} {w w' : U64}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.arm_term ar f px ps b w = ok (BeamcCore.CertCheck.certcheck_mach.path_check.ArmStep.Closed, ar', ps', w'))
  :
-    Shaped ps ps' := by
+    Shaped ps ps' ∧ ar'.overflow = false := by
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.arm_term at h
   bindv h as sb with hsb
   bindv h as ⟨tt, jb⟩ with hjb
@@ -1950,35 +1955,37 @@ theorem shaped_term_closed {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
       obtain ⟨-, rfl, rfl, -⟩ := e
       obtain ⟨n, hn⟩ := arm_decide_shape hdec
-      exact ⟨⟨_, _, n, hn⟩, by rw [hn]; exact List.prefix_refl _⟩
+      exact ⟨⟨⟨_, _, n, hn⟩, by rw [hn]; exact List.prefix_refl _⟩, ov2⟩
   | _ => exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
 
-theorem shaped_block {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
+theorem shaped_block {E : Env} {Inv : ssa_sym.sym.Arena → BeamcCore.CertCheck.certcheck_mach.path_check.P → Prop} (dec : ArmDecideSound E Inv)
+    {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b : Usize} {pre_len : U32}
     {pre_env : Slice U32} {w w' : U64} {r : BeamcCore.CertCheck.certcheck_mach.path_check.ArmStep}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.arm_block ar f px ps b pre_len pre_env w = ok (r, ar', ps', w'))
-    (hr : r = .Closed ∨ ∃ t a, r = .Next t a) : Shaped ps ps' := by
+    (hr : r = .Closed ∨ ∃ t a, r = .Next t a) : Shaped ps ps' ∧ ar'.overflow = false := by
   obtain ⟨blkd, hb, k, st, rows, fin⟩ := arm_block_spec h
   have s1 := shaped_rows rows
   rcases fin with ⟨-, term⟩ | ⟨kk, -, hrow⟩ <;> rcases hr with rfl | ⟨t, a, rfl⟩
-  · exact shaped_trans s1 (shaped_term_closed term)
-  · exact shaped_trans s1 (shaped_term term)
-  · exact shaped_trans s1 (shaped_row_closed hrow)
+  · exact ⟨shaped_trans s1 (shaped_term_closed term).1, (shaped_term_closed term).2⟩
+  · exact ⟨shaped_trans s1 (shaped_term term), (arm_term_next_facts dec term).1⟩
+  · exact ⟨shaped_trans s1 (shaped_row_closed hrow).1, (shaped_row_closed hrow).2⟩
   · exact (arm_row_next_false hrow).elim
 
 /-- **An arm** (not `Bad`) moves only `env`, `decided` and `next_dec`. -/
-theorem shaped_fork_arm {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
+theorem shaped_fork_arm {E : Env} {Inv : ssa_sym.sym.Arena → BeamcCore.CertCheck.certcheck_mach.path_check.P → Prop} (dec : ArmDecideSound E Inv)
+    {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {w w' : U64} {start merge pre_len : U32}
     {pre_env : Slice U32} {args : alloc.vec.Vec U32} {out : BeamcCore.CertCheck.certcheck_mach.path_check.ArmOut}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.fork_arm ar f px ps start args merge pre_len pre_env w = ok (out, ar', ps', w'))
-    (notBad : ∀ c, out ≠ .Bad c) : Shaped ps ps' := by
+    (notBad : ∀ c, out ≠ .Bad c) (nov0 : ar.overflow = false) : Shaped ps ps' ∧ ar'.overflow = false := by
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.fork_arm
     BeamcCore.CertCheck.certcheck_mach.path_check.fork_arm_loop at h
   have key := BeamcProofs.Opt.Escape.loop_success _
     (fun (x : ssa_sym.sym.Arena × BeamcCore.CertCheck.certcheck_mach.path_check.P × U64 × BeamcCore.CertCheck.certcheck_mach.path_check.ArmOut × U32 × alloc.vec.Vec U32 × Usize × Bool) =>
-      (x.2.2.2.2.2.2.2 = false ∧ ∃ c, x.2.2.2.1 = .Bad c) ∨ Shaped ps x.2.1)
-    (fun (y : BeamcCore.CertCheck.certcheck_mach.path_check.ArmOut × ssa_sym.sym.Arena × BeamcCore.CertCheck.certcheck_mach.path_check.P × U64) => (∃ c, y.1 = .Bad c) ∨ Shaped ps y.2.2.1)
-    ?_ ?_ _ _ (.inr (shaped_refl ps)) h
+      (x.2.2.2.2.2.2.2 = false ∧ ∃ c, x.2.2.2.1 = .Bad c) ∨ (Shaped ps x.2.1 ∧ x.1.overflow = false))
+    (fun (y : BeamcCore.CertCheck.certcheck_mach.path_check.ArmOut × ssa_sym.sym.Arena × BeamcCore.CertCheck.certcheck_mach.path_check.P × U64) => (∃ c, y.1 = .Bad c) ∨ (Shaped ps y.2.2.1 ∧ y.2.1.overflow = false))
+    ?_ ?_ _ _ (.inr ⟨shaped_refl ps, nov0⟩) h
   · rcases key with ⟨c, hc⟩ | hs
     · exact absurd hc (notBad c)
     · exact hs
@@ -1989,7 +1996,7 @@ theorem shaped_fork_arm {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       unfold BeamcCore.CertCheck.certcheck_mach.path_check.fork_arm_loop.body at hb
       exact absurd (Result.ok_injective (iteB_f rfl hb)) (by simp)
     | true =>
-      have sx : Shaped ps xp := by
+      have sx : Shaped ps xp ∧ xa.overflow = false := by
         rcases inv with ⟨h1, -⟩ | h1
         · cases h1
         · exact h1
@@ -1997,8 +2004,10 @@ theorem shaped_fork_arm {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
         ⟨i, ps1, ar1, ps2, w1, hops1, hi, hbind, ⟨t, a, hblk, e⟩ | ⟨hblk, e⟩⟩ <;> cases e
       · exact .inr sx
       · exact .inl ⟨rfl, c, rfl⟩
-      · exact .inr (shaped_trans sx (shaped_trans (shaped_bind hbind) (shaped_block hblk (.inr ⟨t, a, rfl⟩))))
-      · exact .inr (shaped_trans sx (shaped_trans (shaped_bind hbind) (shaped_block hblk (.inl rfl))))
+      · have hb2 := shaped_block dec hblk (.inr ⟨t, a, rfl⟩)
+        exact .inr ⟨shaped_trans sx.1 (shaped_trans (shaped_bind hbind) hb2.1), hb2.2⟩
+      · have hb2 := shaped_block dec hblk (.inl rfl)
+        exact .inr ⟨shaped_trans sx.1 (shaped_trans (shaped_bind hbind) hb2.1), hb2.2⟩
   · rintro ⟨xa, xp, xw, xo, xc, xg, xh, xgo⟩ y inv hb
     dsimp only at hb inv
     cases xgo with
