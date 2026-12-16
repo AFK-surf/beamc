@@ -148,7 +148,18 @@ theorem lowered_call_fun {ctx : Frontend.Context} {pc : Nat} {ins : beamc_core.b
     {is : List FullBeam.Instr} (op : ins.opcode.val = 75 ∨ ins.opcode.val = 178)
     (ref : Frontend.lowerInstruction ctx pc ins = some is) :
     ∃ fn args, is = [.callFun fn args (.keep 0)] := by
-  sorry -- TODO(FunT switch, Front B): WIP stub
+  rcases op with op | op <;> simp only [Frontend.lowerInstruction, op] at ref <;>
+    generalize ins.args.val = args at ref ⊢ <;> simp only [lowerSingle] at ref
+  · split at ref
+    · rename_i n
+      cases ha : arguments n.val <;> simp_all
+      exact ⟨_, _, ref.symm⟩
+    · simp at ref
+  · split at ref
+    · rename_i n f
+      cases hf : ctx.src f <;> cases ha : arguments n.val <;> simp_all
+      exact ⟨_, _, ref.symm⟩
+    · simp at ref
 
 /-- What a local tail call (`call_last` 5 / `call_only` 6) lowers to: `callLocal` of the entry PC of
 the function its label enters (the label is resolved to an instruction index after a `func_info`
