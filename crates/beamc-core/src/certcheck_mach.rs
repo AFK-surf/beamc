@@ -8048,6 +8048,12 @@ mod path_check {
             let want_c = at(&mut ar, h, 1);
             assert_eq!(run(&mut ar, &mk(h, h64, alloc::vec![(h, 8u8, wx), (h8, 8, wy)]), cons, 0), want_c);
             assert_eq!(run(&mut ar, &mk(h, h64, alloc::vec![(h, 8u8, wx)]), cons, 0), NONE);
+            // A field with no word is no match even for a write of an unknown value (`NONE`).
+            let opaque = ar.intern(Node::Op(OP_MAKE_CONS + 101, x, y));
+            let cons_o = ar.intern(Node::Op(OP_MAKE_CONS, opaque, y));
+            assert_eq!(run(&mut ar, &mk(h, h64, alloc::vec![(h, 8u8, NONE), (h8, 8, wy)]), cons_o, 0), NONE);
+            let cons_o2 = ar.intern(Node::Op(OP_MAKE_CONS, x, opaque));
+            assert_eq!(run(&mut ar, &mk(h, h64, alloc::vec![(h, 8u8, wx), (h8, 8, NONE)]), cons_o2, 0), NONE);
             // Other ops are no allocation.
             let other = ar.intern(Node::Op(OP_MAKE_CONS + 100, x, y));
             assert_eq!(run(&mut ar, &mk(h, h64, alloc::vec![(h, 8u8, wx), (h8, 8, wy)]), other, 0), NONE);
