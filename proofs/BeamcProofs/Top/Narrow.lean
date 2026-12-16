@@ -24,7 +24,8 @@ open BeamcCore.Lift
 open BeamcProofs.Opt.Escape (loop_success)
 open BeamcProofs.Sim.BeamToSsa.LiftF0Rows (F0Src F0Arg)
 open BeamcProofs.Sim.BeamToSsa.LiftAdmit (Admitted admittedSpecs OpSpec opcodes_eq mem_label mem_funcInfo
-  mem_intCodeEnd mem_call mem_callLast mem_callOnly mem_return mem_move mem_callExtOnly mem_line mem_testHeap)
+  mem_intCodeEnd mem_call mem_callLast mem_callOnly mem_return mem_move mem_callExtOnly mem_line mem_testHeap
+  mem_allocate mem_allocateHeap mem_deallocate mem_trim mem_swap mem_initYregs)
 
 
 private theorem vec_index {α} {v : alloc.vec.Vec α} {i : Usize} {x : α}
@@ -102,7 +103,8 @@ theorem opcode_allowed_true {op : U16} (h : ssa.program.opcode_allowed op = ok t
             subst this
             exact List.mem_of_getElem? hy
         simp [ssa.program.CERTIFIED_OPCODES, Array.make] at mem
-        rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp [opcodes_eq]
+        rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+          rfl | rfl | rfl <;> simp [opcodes_eq]
       · simp only [same, ↓reduceIte] at hf
         cases Result.ok_injective hf
         exact inv now
@@ -189,39 +191,6 @@ theorem narrow_args_true {args : Slice beam.BeamArg} (h : ssa.program.narrow_arg
       intro t j hj
       exact inv t j hj (by omega)
 
-/-- What the narrow check establishes of one instruction, conjunct by conjunct (the operand
-constraints of each admitted opcode, as `implication from the opcode`). -/
-private def NarrowConj (ins : beam.BeamInstr) : Prop :=
-  ins.opcode.val ∈ admittedSpecs.map OpSpec.opcode ∧ (ins.opcode = 64#u16 → ∀ a, ins.args.val[0]? = some a → F0Src a) ∧
-    (ins.opcode = 64#u16 → ∀ a b, ins.args.val = [a, b] → ∃ r, b = .XReg r) ∧
-    (∀ a ∈ ins.args.val, F0Arg a) ∧
-    (ins.opcode = 78#u16 → ∀ n i, ins.args.val = [.Unsigned n, .Unsigned i] → n.val ≤ 255) ∧
-    (ins.opcode = 6#u16 → ∃ (a : U64) (l : U32), ins.args.val = [.Unsigned a, .Label l] ∧ a.val ≤ 255) ∧
-    (ins.opcode = 5#u16 →
-      ∃ (a : U64) (l : U32), ins.args.val = [.Unsigned a, .Label l, .Unsigned 0#u64] ∧ a.val ≤ 255) ∧
-    (ins.opcode = 4#u16 → ∃ (a : U64) (l : U32), ins.args.val = [.Unsigned a, .Label l] ∧ a.val ≤ 255)
-
-/-- **The narrow check's conjuncts give each admitted opcode's shape** (the one case split over the
-table outside its field theorems). -/
-private theorem admitted_of_conj {ins : beam.BeamInstr} (h : NarrowConj ins) : Admitted ins := by
-  obtain ⟨member, src, dst, args, ext, callOnly, last, call⟩ := h
-  have mem := member
-  rw [opcodes_eq] at mem
-  simp only [List.mem_cons, List.not_mem_nil, or_false] at mem
-  rcases mem with e | e | e | e | e | e | e | e | e | e | e
-  · exact ⟨_, mem_label, e, trivial, args⟩
-  · exact ⟨_, mem_funcInfo, e, trivial, args⟩
-  · exact ⟨_, mem_intCodeEnd, e, trivial, args⟩
-  · exact ⟨_, mem_call, e, call (UScalar.eq_of_val_eq (by simp [e])), args⟩
-  · exact ⟨_, mem_callLast, e, last (UScalar.eq_of_val_eq (by simp [e])), args⟩
-  · exact ⟨_, mem_callOnly, e, callOnly (UScalar.eq_of_val_eq (by simp [e])), args⟩
-  · exact ⟨_, mem_return, e, trivial, args⟩
-  · have o : ins.opcode = 64#u16 := UScalar.eq_of_val_eq (by simp [e])
-    exact ⟨_, mem_move, e, ⟨src o, dst o⟩, args⟩
-  · exact ⟨_, mem_callExtOnly, e, ext (UScalar.eq_of_val_eq (by simp [e])), args⟩
-  · exact ⟨_, mem_line, e, trivial, args⟩
-  · exact ⟨_, mem_testHeap, e, trivial, args⟩
-
 private theorem arity_below_true {a : beam.BeamArg} (h : ssa.program.arity_below a = ok true) :
     ∃ n : U64, a = .Unsigned n ∧ n.val ≤ 255 := by
   cases a <;> simp [ssa.program.arity_below] at h
@@ -249,160 +218,317 @@ private theorem list_three {α} {l : List α} {a b c : α} (len : l.length = 3) 
   match l, len with
   | [x, y, z], _ => simp_all
 
-private theorem narrow_instr_conj {ins : beam.BeamInstr} (h : ssa.program.narrow_instr ins = ok true) :
-    NarrowConj ins := by
+private theorem list_one {α} {l : List α} {a : α} (len : l.length = 1) (h0 : l[0]? = some a) :
+    l = [a] := by
+  match l, len with
+  | [x], _ => simp_all
+
+private theorem plain_reg_true {a : beam.BeamArg} (h : ssa.program.plain_reg a = ok true) :
+    ∃ r, a = .XReg r ∨ a = .YReg r := by
+  cases a <;> simp [ssa.program.plain_reg] at h
+  · exact ⟨_, .inl rfl⟩
+  · exact ⟨_, .inr rfl⟩
+
+/-- `all_y`: every item is a plain y register. -/
+private theorem all_y_true {items : Slice beam.BeamArg} (h : ssa.program.all_y items = ok true) :
+    ∀ a ∈ items.val, ∃ r, a = .YReg r := by
+  unfold ssa.program.all_y ssa.program.all_y_loop at h
+  have q := loop_success _
+    (fun s : Bool × Usize => (fun all k => all = true → ∀ j (hj : j < items.val.length), j < UScalar.val k →
+      ∃ r, items.val[j] = .YReg r) s.1 s.2)
+    (fun r : Bool => r = true → ∀ j (hj : j < items.val.length), ∃ r, items.val[j] = .YReg r) ?_ ?_
+    (true, 0#usize) _ (by (try dsimp only); exact fun _ j _ h2 => by simp at h2) h rfl
+  · intro a mem
+    obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem mem
+    exact q j hj
+  · rintro ⟨all, k⟩ ⟨all', k'⟩ inv step
+    try simp only at inv ⊢
+    try dsimp only at step
+    unfold ssa.program.all_y_loop.body at step
+    by_cases lt : k < Slice.len items
+    · simp only [lt, ↓reduceIte] at step
+      have lt' := slt.mp lt
+      rw [sidx_eq lt', bind_ok] at step
+      obtain ⟨all1, hall1, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨k1, hk1, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      have e := ControlFlow.cont.inj (Result.ok_injective step)
+      simp only [Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl⟩ := e
+      have kv := succ_val hk1
+      intro t j hj h2
+      rcases Nat.lt_or_ge j k.val with lt2 | ge
+      · have t' : all = true := by
+          revert hall1 t; generalize items.val[k.val] = x
+          intro hall1 t; cases x <;> simp_all
+        exact inv t' j hj lt2
+      · have : j = k.val := by omega
+        subst this
+        generalize ex : items.val[k.val] = x at hall1 ⊢
+        cases x <;> simp_all
+    · simp only [lt, ↓reduceIte] at step
+      exact absurd step done_cont
+  · rintro ⟨all, k⟩ y inv step
+    try simp only at inv
+    try dsimp only at step
+    unfold ssa.program.all_y_loop.body at step
+    by_cases lt : k < Slice.len items
+    · simp only [lt, ↓reduceIte] at step
+      rw [sidx_eq (slt.mp lt), bind_ok] at step
+      obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      exact absurd step cont_done
+    · simp only [lt, ↓reduceIte] at step
+      have ge : items.val.length ≤ k.val := by have := slt.not.mp lt; omega
+      have e := ControlFlow.done.inj (Result.ok_injective step)
+      subst e
+      intro t j hj
+      exact inv t j hj (by omega)
+
+private theorem deref_args (ins : beam.BeamInstr) : (alloc.vec.Vec.deref ins.args).val = ins.args.val := by
+  show (Slice.from ins.args.val ins.args.property).val = ins.args.val
+  rw [Slice.from_val]
+
+set_option maxHeartbeats 1000000 in
+/-- **One accepted instruction is admitted**: each branch of `narrow_instr` gives its entry's shape. -/
+theorem narrow_instr_true {ins : beam.BeamInstr} (h : ssa.program.narrow_instr ins = ok true) :
+    Admitted ins := by
   unfold ssa.program.narrow_instr at h
   obtain ⟨allowed, ha, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   cases allowed
   · simp at h
   simp only [↓reduceIte] at h
+  have member := opcode_allowed_true ha
+  by_cases o172 : ins.opcode = 172#u16
+  · -- `init_yregs [y...]`
+    simp only [o172, ↓reduceIte] at h
+    by_cases one : alloc.vec.Vec.len ins.args = 1#usize
+    · simp only [one, ↓reduceIte] at h
+      obtain ⟨a0, h0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      cases a0 <;> simp at h
+      rename_i items
+      have ys := all_y_true h
+      have dv : (alloc.vec.Vec.deref items).val = items.val := by
+        show (Slice.from items.val items.property).val = items.val
+        rw [Slice.from_val]
+      rw [dv] at ys
+      have hargs := list_one (vec_len_eq one) (vec_get h0)
+      refine ⟨_, mem_initYregs, by simp [o172, LiftAdmit.specInitYregs], ⟨items, hargs, ys⟩, ?_⟩
+      intro a mem
+      rw [hargs] at mem
+      simp only [List.mem_singleton] at mem
+      subst mem
+      exact ys
+    · simp only [one, ↓reduceIte] at h
+      simp at h
+  simp only [o172, ↓reduceIte] at h
   obtain ⟨narrowArgs, hn, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   cases narrowArgs
   · simp at h
   simp only [↓reduceIte] at h
   have args : ∀ a ∈ ins.args.val, F0Arg a := by
     have := narrow_args_true hn
-    have dv : (alloc.vec.Vec.deref ins.args).val = ins.args.val := by
-      show (Slice.from ins.args.val ins.args.property).val = ins.args.val
-      rw [Slice.from_val]
-    rwa [dv] at this
-  have member := opcode_allowed_true ha
+    rwa [deref_args] at this
+  have adm := fun (s : OpSpec) (mem : s ∈ admittedSpecs) (op : ins.opcode.val = s.opcode) (sh : s.shape ins) =>
+    (⟨s, mem, op, sh, args⟩ : Admitted ins)
   by_cases o78 : ins.opcode = 78#u16
-  · have noLocal : (ins.opcode = 6#u16 → ∃ a l, ins.args.val = [.Unsigned a, .Label l] ∧ a.val ≤ 255) ∧
-        (ins.opcode = 5#u16 → ∃ a l, ins.args.val = [.Unsigned a, .Label l, .Unsigned 0#u64] ∧ a.val ≤ 255) ∧
-        (ins.opcode = 4#u16 → ∃ a l, ins.args.val = [.Unsigned a, .Label l] ∧ a.val ≤ 255) :=
-      ⟨fun e => absurd (o78.symm.trans e) (by decide), fun e => absurd (o78.symm.trans e) (by decide),
-        fun e => absurd (o78.symm.trans e) (by decide)⟩
-    simp only [o78, ↓reduceIte] at h
-    by_cases two78 : alloc.vec.Vec.len ins.args = 2#usize
-    · simp only [two78, ↓reduceIte] at h
+  · simp only [o78, ↓reduceIte] at h
+    refine adm _ mem_callExtOnly (by simp [o78, LiftAdmit.specCallExtOnly]) (fun n i hargs => ?_)
+    by_cases two : alloc.vec.Vec.len ins.args = 2#usize
+    · simp only [two, ↓reduceIte] at h
       obtain ⟨ba, hba, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      obtain ⟨hlt, e0⟩ := vec_index hba
-      refine ⟨member, fun e => absurd (o78.symm.trans e) (by decide),
-        fun e => absurd (o78.symm.trans e) (by decide), args, fun _ n i hargs => ?_, noLocal⟩
-      have g0 : ins.args.val[0]? = some ba := by rw [e0]; exact List.getElem?_eq_getElem hlt
-      have eb : ba = .Unsigned n := by
-        rw [hargs] at g0; exact (Option.some.inj g0).symm
+      have g0 := vec_get hba
+      have eb : ba = .Unsigned n := by rw [hargs] at g0; exact (Option.some.inj g0).symm
       subst eb
       simpa using h
-    · simp only [two78, ↓reduceIte] at h
-      simp at h
-  · simp only [o78, ↓reduceIte] at h
-    have no78 : ins.opcode = 78#u16 → ∀ n i, ins.args.val = [.Unsigned n, .Unsigned i] →
-        n.val ≤ 255 := fun e => absurd e o78
-    by_cases o64 : ins.opcode = 64#u16
-    · have noLocal : (ins.opcode = 6#u16 → ∃ a l, ins.args.val = [.Unsigned a, .Label l] ∧ a.val ≤ 255) ∧
-          (ins.opcode = 5#u16 → ∃ a l, ins.args.val = [.Unsigned a, .Label l, .Unsigned 0#u64] ∧ a.val ≤ 255) ∧
-          (ins.opcode = 4#u16 → ∃ a l, ins.args.val = [.Unsigned a, .Label l] ∧ a.val ≤ 255) :=
-        ⟨fun e => absurd (o64.symm.trans e) (by decide), fun e => absurd (o64.symm.trans e) (by decide),
-          fun e => absurd (o64.symm.trans e) (by decide)⟩
-      simp only [o64, ↓reduceIte] at h
-      by_cases two : alloc.vec.Vec.len ins.args = 2#usize
-      · simp only [two, ↓reduceIte] at h
-        obtain ⟨a0, h0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-        obtain ⟨s, hs, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-        cases s
-        · simp at h
-        simp only [↓reduceIte] at h
-        obtain ⟨a1, h1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-        obtain ⟨lt0, e0⟩ := vec_index h0
-        obtain ⟨lt1, e1⟩ := vec_index h1
-        refine ⟨member, fun _ a arg => ?_, fun _ a b ab => ?_, args, no78, noLocal⟩
-        · have g0 : ins.args.val[0]? = some a0 := by
-            rw [e0]; exact List.getElem?_eq_getElem lt0
-          have : a = a0 := Option.some.inj (arg.symm.trans g0)
-          subst this
-          exact narrow_src_true hs
-        · have g1 : ins.args.val[1]? = some a1 := by rw [e1]; exact List.getElem?_eq_getElem lt1
-          have eb : a1 = b := by
-            rw [ab] at g1; exact (Option.some.inj g1).symm
-          subst eb
-          cases a1 <;> first | exact ⟨_, rfl⟩ | simp at h
-      · simp only [two, ↓reduceIte] at h
-        simp at h
-    · simp only [o64, ↓reduceIte] at h
-      have base := fun (rest : (ins.opcode = 6#u16 → ∃ (a : U64) (l : U32),
-            ins.args.val = [.Unsigned a, .Label l] ∧ a.val ≤ 255) ∧
-          (ins.opcode = 5#u16 → ∃ (a : U64) (l : U32),
-            ins.args.val = [.Unsigned a, .Label l, .Unsigned 0#u64] ∧ a.val ≤ 255) ∧
-          (ins.opcode = 4#u16 → ∃ (a : U64) (l : U32), ins.args.val = [.Unsigned a, .Label l] ∧ a.val ≤ 255)) =>
-        (⟨member, fun e => absurd e o64, fun e => absurd e o64, args, no78, rest⟩ : NarrowConj ins)
-      by_cases o4 : ins.opcode = 4#u16
-      · simp only [o4, ↓reduceIte] at h
-        have shape : ∃ (a : U64) (l : U32), ins.args.val = [.Unsigned a, .Label l] ∧ a.val ≤ 255 := by
-          by_cases two : alloc.vec.Vec.len ins.args = 2#usize
-          · simp only [two, ↓reduceIte] at h
-            obtain ⟨a0, h0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-            obtain ⟨b2, hb2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-            cases b2
-            · simp at h
-            simp only [↓reduceIte] at h
-            obtain ⟨a1, h1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-            obtain ⟨n, rfl, le⟩ := arity_below_true hb2
-            have lab : ∃ l, a1 = .Label l := by cases a1 <;> first | exact ⟨_, rfl⟩ | simp at h
-            obtain ⟨l, rfl⟩ := lab
-            exact ⟨n, l, list_two (vec_len_eq two) (vec_get h0) (vec_get h1), le⟩
-          · simp only [two, ↓reduceIte] at h
-            simp at h
-        exact base ⟨fun e => absurd (o4.symm.trans e) (by decide),
-          fun e => absurd (o4.symm.trans e) (by decide), fun _ => shape⟩
-      · simp only [o4, ↓reduceIte] at h
-        by_cases o6 : ins.opcode = 6#u16
-        · simp only [o6, ↓reduceIte] at h
-          have shape : ∃ (a : U64) (l : U32), ins.args.val = [.Unsigned a, .Label l] ∧ a.val ≤ 255 := by
-            by_cases two : alloc.vec.Vec.len ins.args = 2#usize
-            · simp only [two, ↓reduceIte] at h
-              obtain ⟨a0, h0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-              obtain ⟨b2, hb2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-              cases b2
-              · simp at h
-              simp only [↓reduceIte] at h
-              obtain ⟨a1, h1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-              obtain ⟨n, rfl, le⟩ := arity_below_true hb2
-              have lab : ∃ l, a1 = .Label l := by cases a1 <;> first | exact ⟨_, rfl⟩ | simp at h
-              obtain ⟨l, rfl⟩ := lab
-              exact ⟨n, l, list_two (vec_len_eq two) (vec_get h0) (vec_get h1), le⟩
-            · simp only [two, ↓reduceIte] at h
-              simp at h
-          exact base ⟨fun _ => shape, fun e => absurd (o6.symm.trans e) (by decide),
-            fun e => absurd e o4⟩
-        · simp only [o6, ↓reduceIte] at h
-          by_cases o5 : ins.opcode = 5#u16
-          · simp only [o5, ↓reduceIte] at h
-            by_cases three : alloc.vec.Vec.len ins.args = 3#usize
-            · simp only [three, ↓reduceIte] at h
-              obtain ⟨a0, h0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-              obtain ⟨b2, hb2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-              cases b2
-              · simp at h
-              simp only [↓reduceIte] at h
-              obtain ⟨a1, h1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-              obtain ⟨b3, hb3, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-              cases b3
-              · simp at h
-              simp only [↓reduceIte] at h
-              obtain ⟨a2, h2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-              obtain ⟨n, rfl, le⟩ := arity_below_true hb2
-              have lab : ∃ l, a1 = .Label l := by cases a1 <;> first | exact ⟨_, rfl⟩ | simp at hb3
-              obtain ⟨l, rfl⟩ := lab
-              have zero : a2 = .Unsigned 0#u64 := by
-                cases a2 <;> (try simp at h)
-                case Unsigned i1 =>
-                  first
-                    | exact congrArg _ h
-                    | (split at h <;> first | rfl | simp at h)
-              subst zero
-              exact base ⟨fun e => absurd e o6, fun _ =>
-                ⟨n, l, list_three (vec_len_eq three) (vec_get h0) (vec_get h1) (vec_get h2), le⟩,
-                fun e => absurd e o4⟩
-            · simp only [three, ↓reduceIte] at h
-              simp at h
-          · exact base ⟨fun e => absurd e o6, fun e => absurd e o5, fun e => absurd e o4⟩
-
-/-- **One accepted instruction is admitted.** -/
-theorem narrow_instr_true {ins : beam.BeamInstr} (h : ssa.program.narrow_instr ins = ok true) :
-    Admitted ins :=
-  admitted_of_conj (narrow_instr_conj h)
+    · simp only [two, ↓reduceIte] at h; simp at h
+  simp only [o78, ↓reduceIte] at h
+  by_cases o64 : ins.opcode = 64#u16
+  · simp only [o64, ↓reduceIte] at h
+    by_cases two : alloc.vec.Vec.len ins.args = 2#usize
+    · simp only [two, ↓reduceIte] at h
+      obtain ⟨a0, h0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      obtain ⟨s, hs, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      cases s
+      · simp at h
+      simp only [↓reduceIte] at h
+      obtain ⟨a1, h1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      have hargs := list_two (vec_len_eq two) (vec_get h0) (vec_get h1)
+      refine adm _ mem_move (by simp [o64, LiftAdmit.specMove]) ⟨fun a at0 => ?_, fun a b ab => ?_⟩
+      · rw [hargs] at at0
+        obtain rfl := (Option.some.inj at0).symm
+        exact narrow_src_true hs
+      · rw [hargs] at ab
+        simp only [List.cons.injEq, and_true] at ab
+        obtain ⟨-, rfl⟩ := ab
+        exact plain_reg_true h
+    · simp only [two, ↓reduceIte] at h; simp at h
+  simp only [o64, ↓reduceIte] at h
+  by_cases o4 : ins.opcode = 4#u16
+  · simp only [o4, ↓reduceIte] at h
+    by_cases two : alloc.vec.Vec.len ins.args = 2#usize
+    · simp only [two, ↓reduceIte] at h
+      obtain ⟨a0, h0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      obtain ⟨b2, hb2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      cases b2
+      · simp at h
+      simp only [↓reduceIte] at h
+      obtain ⟨a1, h1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      obtain ⟨n, rfl, le⟩ := arity_below_true hb2
+      have lab : ∃ l, a1 = .Label l := by cases a1 <;> first | exact ⟨_, rfl⟩ | simp at h
+      obtain ⟨l, rfl⟩ := lab
+      exact adm _ mem_call (by simp [o4, LiftAdmit.specCall])
+        ⟨n, l, list_two (vec_len_eq two) (vec_get h0) (vec_get h1), le⟩
+    · simp only [two, ↓reduceIte] at h; simp at h
+  simp only [o4, ↓reduceIte] at h
+  by_cases o6 : ins.opcode = 6#u16
+  · simp only [o6, ↓reduceIte] at h
+    by_cases two : alloc.vec.Vec.len ins.args = 2#usize
+    · simp only [two, ↓reduceIte] at h
+      obtain ⟨a0, h0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      obtain ⟨b2, hb2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      cases b2
+      · simp at h
+      simp only [↓reduceIte] at h
+      obtain ⟨a1, h1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      obtain ⟨n, rfl, le⟩ := arity_below_true hb2
+      have lab : ∃ l, a1 = .Label l := by cases a1 <;> first | exact ⟨_, rfl⟩ | simp at h
+      obtain ⟨l, rfl⟩ := lab
+      exact adm _ mem_callOnly (by simp [o6, LiftAdmit.specCallOnly])
+        ⟨n, l, list_two (vec_len_eq two) (vec_get h0) (vec_get h1), le⟩
+    · simp only [two, ↓reduceIte] at h; simp at h
+  simp only [o6, ↓reduceIte] at h
+  by_cases o5 : ins.opcode = 5#u16
+  · simp only [o5, ↓reduceIte] at h
+    by_cases three : alloc.vec.Vec.len ins.args = 3#usize
+    · simp only [three, ↓reduceIte] at h
+      obtain ⟨a0, h0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      obtain ⟨b2, hb2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      cases b2
+      · simp at h
+      simp only [↓reduceIte] at h
+      obtain ⟨a1, h1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      obtain ⟨b3, hb3, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      cases b3
+      · simp at h
+      simp only [↓reduceIte] at h
+      obtain ⟨a2, h2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      obtain ⟨n, rfl, le⟩ := arity_below_true hb2
+      have lab : ∃ l, a1 = .Label l := by cases a1 <;> first | exact ⟨_, rfl⟩ | simp at hb3
+      obtain ⟨l, rfl⟩ := lab
+      have un : ∃ m, a2 = .Unsigned m := by cases a2 <;> first | exact ⟨_, rfl⟩ | simp at h
+      obtain ⟨m, rfl⟩ := un
+      exact adm _ mem_callLast (by simp [o5, LiftAdmit.specCallLast])
+        ⟨n, l, m, list_three (vec_len_eq three) (vec_get h0) (vec_get h1) (vec_get h2), le⟩
+    · simp only [three, ↓reduceIte] at h; simp at h
+  simp only [o5, ↓reduceIte] at h
+  -- `allocate` (12) and `trim` (136): two unsigned counts
+  have twoU : (alloc.vec.Vec.len ins.args = 2#usize → ∀ (a0 a1 : beam.BeamArg),
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamArg) ins.args 0#usize = ok a0 →
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamArg) ins.args 1#usize = ok a1 →
+      (∃ n, a0 = .Unsigned n) → (∃ m, a1 = .Unsigned m) → LiftAdmit.twoUnsignedShape ins) := by
+    intro two a0 a1 h0 h1 ⟨n, e0⟩ ⟨m, e1⟩
+    subst e0; subst e1
+    exact ⟨n, m, list_two (vec_len_eq two) (vec_get h0) (vec_get h1)⟩
+  by_cases o12 : ins.opcode = 12#u16
+  · simp only [o12, ↓reduceIte] at h
+    by_cases two : alloc.vec.Vec.len ins.args = 2#usize
+    · simp only [two, ↓reduceIte] at h
+      obtain ⟨a0, h0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      obtain ⟨b2, hb2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      cases b2
+      · simp at h
+      simp only [↓reduceIte] at h
+      obtain ⟨a1, h1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      exact adm _ mem_allocate (by simp [o12, LiftAdmit.specAllocate]) (twoU two a0 a1 h0 h1
+        (by cases a0 <;> first | exact ⟨_, rfl⟩ | simp at hb2)
+        (by cases a1 <;> first | exact ⟨_, rfl⟩ | simp at h))
+    · simp only [two, ↓reduceIte] at h; simp at h
+  simp only [o12, ↓reduceIte] at h
+  by_cases o136 : ins.opcode = 136#u16
+  · simp only [o136, ↓reduceIte] at h
+    by_cases two : alloc.vec.Vec.len ins.args = 2#usize
+    · simp only [two, ↓reduceIte] at h
+      obtain ⟨a0, h0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      obtain ⟨b2, hb2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      cases b2
+      · simp at h
+      simp only [↓reduceIte] at h
+      obtain ⟨a1, h1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      exact adm _ mem_trim (by simp [o136, LiftAdmit.specTrim]) (twoU two a0 a1 h0 h1
+        (by cases a0 <;> first | exact ⟨_, rfl⟩ | simp at hb2)
+        (by cases a1 <;> first | exact ⟨_, rfl⟩ | simp at h))
+    · simp only [two, ↓reduceIte] at h; simp at h
+  simp only [o136, ↓reduceIte] at h
+  by_cases o13 : ins.opcode = 13#u16
+  · simp only [o13, ↓reduceIte] at h
+    by_cases three : alloc.vec.Vec.len ins.args = 3#usize
+    · simp only [three, ↓reduceIte] at h
+      obtain ⟨a0, h0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      obtain ⟨b2, hb2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      cases b2
+      · simp at h
+      simp only [↓reduceIte] at h
+      obtain ⟨a1, h1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      obtain ⟨b3, hb3, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      cases b3
+      · simp at h
+      simp only [↓reduceIte] at h
+      obtain ⟨a2, h2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      have u0 : ∃ n, a0 = .Unsigned n := by cases a0 <;> first | exact ⟨_, rfl⟩ | simp at hb2
+      have u1 : ∃ n, a1 = .Unsigned n := by cases a1 <;> first | exact ⟨_, rfl⟩ | simp at hb3
+      have u2 : ∃ n, a2 = .Unsigned n := by cases a2 <;> first | exact ⟨_, rfl⟩ | simp at h
+      obtain ⟨n, rfl⟩ := u0; obtain ⟨hp, rfl⟩ := u1; obtain ⟨m, rfl⟩ := u2
+      exact adm _ mem_allocateHeap (by simp [o13, LiftAdmit.specAllocateHeap])
+        ⟨n, hp, m, list_three (vec_len_eq three) (vec_get h0) (vec_get h1) (vec_get h2)⟩
+    · simp only [three, ↓reduceIte] at h; simp at h
+  simp only [o13, ↓reduceIte] at h
+  by_cases o18 : ins.opcode = 18#u16
+  · simp only [o18, ↓reduceIte] at h
+    by_cases one : alloc.vec.Vec.len ins.args = 1#usize
+    · simp only [one, ↓reduceIte] at h
+      obtain ⟨a0, h0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      have u0 : ∃ n, a0 = .Unsigned n := by cases a0 <;> first | exact ⟨_, rfl⟩ | simp at h
+      obtain ⟨n, rfl⟩ := u0
+      exact adm _ mem_deallocate (by simp [o18, LiftAdmit.specDeallocate])
+        ⟨n, list_one (vec_len_eq one) (vec_get h0)⟩
+    · simp only [one, ↓reduceIte] at h; simp at h
+  simp only [o18, ↓reduceIte] at h
+  by_cases o169 : ins.opcode = 169#u16
+  · simp only [o169, ↓reduceIte] at h
+    by_cases two : alloc.vec.Vec.len ins.args = 2#usize
+    · simp only [two, ↓reduceIte] at h
+      obtain ⟨a0, h0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      obtain ⟨b2, hb2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      cases b2
+      · simp at h
+      simp only [↓reduceIte] at h
+      obtain ⟨a1, h1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      exact adm _ mem_swap (by simp [o169, LiftAdmit.specSwap])
+        ⟨a0, a1, list_two (vec_len_eq two) (vec_get h0) (vec_get h1), plain_reg_true hb2, plain_reg_true h⟩
+    · simp only [two, ↓reduceIte] at h; simp at h
+  simp only [o169, ↓reduceIte] at h
+  -- the rest: `label`, `func_info`, `int_code_end`, `return`, `line`, `test_heap` (no shape)
+  have mem := member
+  rw [opcodes_eq] at mem
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at mem
+  rcases mem with e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e
+  · exact adm _ mem_label e trivial
+  · exact adm _ mem_funcInfo e trivial
+  · exact adm _ mem_intCodeEnd e trivial
+  · exact absurd (UScalar.eq_of_val_eq (by simp [e])) o4
+  · exact absurd (UScalar.eq_of_val_eq (by simp [e])) o5
+  · exact absurd (UScalar.eq_of_val_eq (by simp [e])) o6
+  · exact adm _ mem_return e trivial
+  · exact absurd (UScalar.eq_of_val_eq (by simp [e])) o64
+  · exact absurd (UScalar.eq_of_val_eq (by simp [e])) o78
+  · exact adm _ mem_line e trivial
+  · exact adm _ mem_testHeap e trivial
+  · exact absurd (UScalar.eq_of_val_eq (by simp [e])) o12
+  · exact absurd (UScalar.eq_of_val_eq (by simp [e])) o13
+  · exact absurd (UScalar.eq_of_val_eq (by simp [e])) o18
+  · exact absurd (UScalar.eq_of_val_eq (by simp [e])) o136
+  · exact absurd (UScalar.eq_of_val_eq (by simp [e])) o169
+  · exact absurd (UScalar.eq_of_val_eq (by simp [e])) o172
 
 /-! ### No fallthrough into a label -/
 
