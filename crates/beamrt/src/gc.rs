@@ -2675,6 +2675,37 @@ mod mailbox_collection_tests {
         assert!(seen > 0, "no refc binary was checked");
     }
 
+    /// R-RT-GcAlloc (`MachEv` `RowSat`, `GC-HEAP-AFTER`): after every collection the young
+    /// generation starts at or below the heap top (`youngLo ≤ heap_top ≤ heap_limit`), and a
+    /// collection asked for `need` words leaves them free (`heap_top + 8·need ≤ heap_limit`, what
+    /// `gc_alloc_impl` returns on), over minor, major and growing collections.
+    #[test]
+    fn a_collection_leaves_the_heap_top_in_the_young_block_with_need_words_free() {
+        fn check(p: &Process, need: usize, when: &str) {
+            let lo = p.heap.young.start() as usize;
+            let top = p.ctx.heap_top() as usize;
+            let lim = p.ctx.heap_limit() as usize;
+            assert!(lo <= top, "{when}: youngLo {lo:#x} above heap_top {top:#x}");
+            assert!(top + 8 * need <= lim, "{when}: heap_top {top:#x} + {need} words past heap_limit {lim:#x}");
+        }
+        let mut p = test_process();
+        let mut kept = Eterm::NIL;
+        for (round, need) in [0usize, 1, 64, 4_096, 1 << 16, 1 << 20].into_iter().enumerate() {
+            for i in 0..3_000 {
+                let garbage = heap::make_list(&mut p, &[Eterm::small(i)]);
+                let _ = garbage;
+                if i % 50 == 0 {
+                    kept = heap::make_list_with_tail(&mut p, &[Eterm::small(i)], kept);
+                }
+            }
+            p.roots.push(kept);
+            let major = round % 2 == 1;
+            collect(&mut p, need, major);
+            check(&p, need, &format!("round {round}, need {need}, major {major}"));
+            kept = p.roots.pop().unwrap();
+        }
+    }
+
     #[test]
     fn fullsweep_after_promotion_fits_old_data_in_one_pass() {
         // A long-lived list promoted to the old generation, then a fullsweep: its to-space

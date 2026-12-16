@@ -745,7 +745,11 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
       s.stackLo.toNat + abi.stackGuard + 16 ≤ (ctxWord abi s' .stackLimit).toNat
   | .gcAlloc, s, tr, w₁, s' =>
     tr = [] ∧ w₁ = s.proc.world ∧
-    (s'.m.regs arch.heapReg).toNat + 8 * (arch.arg s.m 1).toNat ≤ (ctxWord abi s' .heapLimit).toNat
+    (s'.m.regs arch.heapReg).toNat + 8 * (arch.arg s.m 1).toNat ≤ (ctxWord abi s' .heapLimit).toNat ∧
+    -- The heap register lies in the young generation (`young.start() ≤ heap_top`, every
+    -- collection; `gc.rs` test `a_collection_leaves_the_heap_top_in_the_young_block_with_need_words_free`).
+    -- Consumed by #1725 (E2-ROOM) only.
+    s'.proc.youngLo.toNat ≤ (s'.m.regs arch.heapReg).toNat
   | .unmodeled, _, _, _, _ => False
 
 /-- The words of the stack written by a row. -/
