@@ -1773,14 +1773,15 @@ theorem branch_cond_value (runtime : Runtime World) (code : Program) (names : Ex
 
 /-! ## What an arm does to the walk state: only `env`, `decided` and `next_dec` move -/
 
-def Shaped (ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P) : Prop := ∃ e d n, ps' = { ps with env := e, decided := d, next_dec := n }
+def Shaped (ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P) : Prop :=
+  (∃ e d n, ps' = { ps with env := e, decided := d, next_dec := n }) ∧ ps.decided.val <+: ps'.decided.val
 
-theorem shaped_refl (ps : BeamcCore.CertCheck.certcheck_mach.path_check.P) : Shaped ps ps := ⟨ps.env, ps.decided, ps.next_dec, rfl⟩
+theorem shaped_refl (ps : BeamcCore.CertCheck.certcheck_mach.path_check.P) : Shaped ps ps := ⟨⟨ps.env, ps.decided, ps.next_dec, rfl⟩, List.prefix_refl _⟩
 
 theorem shaped_trans {a b c : BeamcCore.CertCheck.certcheck_mach.path_check.P} (h1 : Shaped a b) (h2 : Shaped b c) : Shaped a c := by
-  obtain ⟨e, d, n, rfl⟩ := h1
-  obtain ⟨e', d', n', rfl⟩ := h2
-  exact ⟨e', d', n', rfl⟩
+  obtain ⟨⟨e, d, n, rfl⟩, p1⟩ := h1
+  obtain ⟨⟨e', d', n', rfl⟩, p2⟩ := h2
+  exact ⟨⟨e', d', n', rfl⟩, p1.trans p2⟩
 
 theorem shaped_row {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P}
@@ -1790,9 +1791,13 @@ theorem shaped_row {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     hq, nov2, hd, hne, -, -, eff⟩⟩ := arm_row_none row
   · exact shaped_refl _
   · rcases eff with ⟨-, -, -, hps⟩ | ⟨-, ps1, w0, w1, v, hdec, ov3, hv, -, hps⟩
-    · exact ⟨_, _, _, hps⟩
+    · exact ⟨⟨_, _, _, hps⟩, by rw [hps]; exact List.prefix_refl _⟩
     · obtain ⟨n, rfl⟩ := arm_decide_shape hdec
-      exact ⟨_, _, _, hps⟩
+      refine ⟨⟨_, _, _, hps⟩, ?_⟩
+      rw [hps]
+      show ps.decided.val <+: v.val
+      rw [BeamcProofs.Ssa.push_ok _ _ _ hv]
+      exact List.prefix_append _ _
 
 theorem shaped_rows {f : ssa.SsaFunction} {px : BeamcCore.CertCheck.certfmt.PathExt} {b : Usize}
     {pre_len : U32} {pre_env : Slice U32} :
@@ -1811,13 +1816,16 @@ theorem shaped_term {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   rcases eff with ⟨hc, rfl, rfl⟩ | ⟨hc, hl2, ps1, v, hdec, ov3, hv, rfl⟩
   · exact shaped_refl _
   · obtain ⟨n, rfl⟩ := arm_decide_shape hdec
-    exact ⟨_, _, _, rfl⟩
+    refine ⟨⟨_, _, _, rfl⟩, ?_⟩
+    show ps.decided.val <+: v.val
+    rw [BeamcProofs.Ssa.push_ok _ _ _ hv]
+    exact List.prefix_append _ _
 
 theorem shaped_bind {ar : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P}
     {pre_env : Slice U32} {pre_len t : U32} {a : Slice U32}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.arm_bind ar f ps pre_env pre_len t a = ok (true, ps')) : Shaped ps ps' := by
   obtain ⟨tblk, htb, hlen, hps, -⟩ := arm_bind_spec h
-  exact ⟨_, _, _, hps⟩
+  exact ⟨⟨_, _, _, hps⟩, by rw [hps]; exact List.prefix_refl _⟩
 
 theorem shaped_row_closed {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P}
@@ -1889,7 +1897,7 @@ theorem shaped_row_closed {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
   obtain ⟨-, rfl, rfl, -⟩ := e
   obtain ⟨n, hn⟩ := arm_decide_shape hdec
-  exact ⟨_, _, n, hn⟩
+  exact ⟨⟨_, _, n, hn⟩, by rw [hn]; exact List.prefix_refl _⟩
 
 theorem shaped_term_closed {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b : Usize} {w w' : U64}
@@ -1942,7 +1950,7 @@ theorem shaped_term_closed {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
       obtain ⟨-, rfl, rfl, -⟩ := e
       obtain ⟨n, hn⟩ := arm_decide_shape hdec
-      exact ⟨_, _, n, hn⟩
+      exact ⟨⟨_, _, n, hn⟩, by rw [hn]; exact List.prefix_refl _⟩
   | _ => exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
 
 theorem shaped_block {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
@@ -2008,29 +2016,63 @@ theorem shaped_fork_arm {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
 
 /-- `cut_decided` changes only `decided`. -/
 theorem cut_decided_shape {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {n : Usize}
-    (h : BeamcCore.CertCheck.certcheck_mach.path_check.cut_decided ps n = ok ps') : ∃ d, ps' = { ps with decided := d } := by
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.cut_decided ps n = ok ps') :
+    ∃ d, ps' = { ps with decided := d } ∧ d.val = ps.decided.val.take n.val := by
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.cut_decided at h
   bindv h as ⟨ps1, v⟩ with hl
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.cut_decided_loop at hl
   have key := BeamcProofs.Opt.Escape.loop_success _
-    (fun (_ : alloc.vec.Vec (U32 × Bool) × Usize) => True)
-    (fun (y : BeamcCore.CertCheck.certcheck_mach.path_check.P × alloc.vec.Vec (U32 × Bool)) => y.1 = ps)
-    ?_ ?_ _ _ trivial hl
-  · simp only at key
-    subst key
-    exact ⟨v, (Result.ok_injective h).symm⟩
-  · intros; trivial
-  · rintro ⟨v1, i1⟩ y - hb
-    dsimp only at hb
+    (fun (x : alloc.vec.Vec (U32 × Bool) × Usize) => x.1.val = ps.decided.val.take x.2.val ∧ x.2.val ≤ n.val)
+    (fun (y : BeamcCore.CertCheck.certcheck_mach.path_check.P × alloc.vec.Vec (U32 × Bool)) => y.1 = ps ∧ y.2.val = ps.decided.val.take n.val)
+    ?_ ?_ _ _ ⟨by simp [alloc.vec.Vec.new], by simp⟩ hl
+  · obtain ⟨k1, k2⟩ := key
+    simp only at k1 k2
+    subst k1
+    exact ⟨v, (Result.ok_injective h).symm, k2⟩
+  · rintro ⟨v1, i1⟩ x' ⟨hv1, hi1⟩ hb
+    dsimp only at hb hv1 hi1
     unfold BeamcCore.CertCheck.certcheck_mach.path_check.cut_decided_loop.body at hb
     split at hb
-    · split at hb
+    · rename_i hlt
+      split at hb
+      · rename_i hlt2
+        bindv hb as p with hp
+        bindv hb as v2 with hv2
+        bindv hb as i2 with hi2
+        have e := ControlFlow.cont.inj (Result.ok_injective hb)
+        subst e
+        obtain ⟨lt, hpe⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hp
+        have i2v := BeamcProofs.Ssa.add1_ok _ _ hi2
+        have hlt' : i1.val < n.val := hlt
+        refine ⟨?_, by simp only; omega⟩
+        simp only
+        rw [BeamcProofs.Ssa.push_ok _ _ _ hv2, hv1, i2v, hpe, List.take_succ, List.getElem?_eq_getElem lt]
+        rfl
+      · exact absurd (Result.ok_injective hb) (by simp)
+    · exact absurd (Result.ok_injective hb) (by simp)
+  · rintro ⟨v1, i1⟩ y ⟨hv1, hi1⟩ hb
+    dsimp only at hb hv1 hi1
+    unfold BeamcCore.CertCheck.certcheck_mach.path_check.cut_decided_loop.body at hb
+    split at hb
+    · rename_i hlt
+      split at hb
       · bindv hb as p with hp
         bindv hb as v2 with hv2
         bindv hb as i2 with hi2
         exact absurd (Result.ok_injective hb) (by simp)
-      · rw [← ControlFlow.done.inj (Result.ok_injective hb)]
-    · rw [← ControlFlow.done.inj (Result.ok_injective hb)]
+      · rename_i hge
+        rw [← ControlFlow.done.inj (Result.ok_injective hb)]
+        refine ⟨rfl, ?_⟩
+        simp only
+        have hge' : ¬ i1.val < ps.decided.val.length := hge
+        rw [hv1, List.take_of_length_le (by omega), List.take_of_length_le (by have : i1.val < n.val := hlt; omega)]
+    · rename_i hge
+      rw [← ControlFlow.done.inj (Result.ok_injective hb)]
+      refine ⟨rfl, ?_⟩
+      simp only
+      have hge' : ¬ i1.val < n.val := hge
+      have : i1.val = n.val := by omega
+      rw [hv1, this]
 
 
 /-! ## `src_fork`, decomposed -/
