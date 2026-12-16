@@ -2,24 +2,34 @@
 # MachEv row check (report mode): build the corpus with the production pipeline (plus symbols),
 # record every runtime-call transition of the five modelled rows under gdb, check each against
 # its row (rows.json, exported from Lean by RowExport.lean).
-# usage: tools/machev-probe/run.sh [--no-build]   (from the repository root; needs gdb, erlc, nm)
+# usage: tools/machev-probe/run.sh [--no-build | --build-only]   (from the repository root; needs gdb, erlc, nm)
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 target=${CARGO_TARGET_DIR:-$root/target}
 out=${MACHEV_PROBE_OUT:-$target/machev-probe}
 mkdir -p "$out"
+# The runtime builds in a target directory of its own (MACHEV_RUNTIME_TARGET_DIR, default
+# $target/machev-rt; xrun.sh and gcrun.sh read it from the same place), so the three builds below
+# hold no common cargo lock and run in parallel.
+rt_target=${MACHEV_RUNTIME_TARGET_DIR:-$target/machev-rt}
+if [ "${1:-}" != "--no-build" ]; then
+  (cd "$root" && cargo build --release -q -p beamc-driver --bin beamc -p beamc-bench --bin sm-dump) & b1=$!
+  (cd "$root" && CARGO_TARGET_DIR="$rt_target" cargo build --profile runtime -q -p beamrt-static) & b2=$!
+  # C10's Process offsets: the same runtime built with debug info, read by layout.py (type layout
+  # does not depend on debug info, nor on LTO or codegen units, which only this build turns off to
+  # build faster; the probed program links the build above, without it)
+  (cd "$root" && CARGO_PROFILE_RUNTIME_DEBUG=2 CARGO_PROFILE_RUNTIME_LTO=off CARGO_PROFILE_RUNTIME_CODEGEN_UNITS=16 \
+    cargo build --profile runtime -q -p beamrt-static --target-dir "$target/machev-dw") & b3=$!
+  rc=0
+  for p in $b1 $b2 $b3; do wait "$p" || rc=$?; done
+  [ "$rc" -eq 0 ] || exit "$rc"
+fi
+[ "${1:-}" = "--build-only" ] && exit 0
 # C16 / C17 negative control on recorded events (no gdb, seconds)
 python3 "$here/test_fun_check.py"
-if [ "${1:-}" != "--no-build" ]; then
-  (cd "$root" && cargo build --release -q -p beamc-driver --bin beamc -p beamc-bench --bin sm-dump &&
-    cargo build --profile runtime -q -p beamrt-static &&
-    # C10's Process offsets: the same runtime built with debug info, read by layout.py (type layout
-    # does not depend on debug info; the probed program links the build above, without it)
-    CARGO_PROFILE_RUNTIME_DEBUG=2 cargo build --profile runtime -q -p beamrt-static --target-dir "$target/machev-dw")
-fi
 beamc=$target/release/beamc
-rt=$target/runtime/libbeamrt.a
+rt=$rt_target/runtime/libbeamrt.a
 erlc -o "$out" "$here/sfrows.erl"
 "$beamc" --target x86_64-linux --emit exe --keep-symbols --entry sfrows:main/0 --runtime "$rt" \
   -o "$out/sfrows.exe" "$out/sfrows.beam"
