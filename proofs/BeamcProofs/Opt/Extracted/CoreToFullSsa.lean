@@ -1,3 +1,4 @@
+import BeamcProofs.Opt.Extracted.FunIndexDefault
 import BeamcProofs.Opt.Extracted.Fold
 import BeamcProofs.Opt.Extracted.TcoLayout
 import BeamcProofs.Opt.FullPassSound.Trace
@@ -207,7 +208,7 @@ structure Link where
   (`FunRef.local m index`) is its FunT index, as the source's `make_fun3` and the runtime's
   `fun_info` (`bif_apps.rs`) report, with the FunT's capture count. `none` is the transition
   default and fail-closed: the closure table is then empty (`FUNINDEX-TOP`). -/
-  funIndex : Option FunIndexTable := none
+  funIndex : Option FunIndexTable := by funindex_default
 
 /-- The key a closure of the function `id` of module `m` carries: its FunT index when the link has
 a FunT index table, its `FuncId` otherwise. -/
@@ -610,7 +611,7 @@ def closureFunction (p : ssa.SsaProgram) (funIndex : Option FunIndexTable) (m ke
 /-- The closure table, keyed as `MakeFun` names closures: by FunT index, with the FunT's capture
 count, when `funIndex` is given (the module's FunT, outside `SsaProgram`), so every lambda the FunT
 lists has an entry; empty without the table (fail-closed, `FUNINDEX-TOP`). -/
-private def closureEntries (p : ssa.SsaProgram) (funIndex : Option FunIndexTable := none) :
+private def closureEntries (p : ssa.SsaProgram) (funIndex : Option FunIndexTable := by funindex_default) :
     FunEntries :=
   fun m key => do
     -- Fail-closed (`FUNINDEX-TOP`): without the FunT index table no closure has its runtime
@@ -627,7 +628,7 @@ private def closureEntries (p : ssa.SsaProgram) (funIndex : Option FunIndexTable
       let pc ← findEntry (moduleLayout p m) f.id
       return ⟨pc, ⟨f.param_types.val.length - n, n⟩⟩
 
-def programLink (p : ssa.SsaProgram) (funIndex : Option FunIndexTable := none) : Link :=
+def programLink (p : ssa.SsaProgram) (funIndex : Option FunIndexTable := by funindex_default) : Link :=
   let literals := literalTable p
   ⟨callee p, exportId p, closureEntries p funIndex, fun id => literals[id]?.join, funIndex⟩
 
@@ -1017,7 +1018,7 @@ private def moduleCode (p : ssa.SsaProgram) (link : Link) (modAtom : Nat) :
 spaces. The external resolver supplies BIFs and declarations outside this
 closed-world program. -/
 def program (p : ssa.SsaProgram) (external : Exports)
-    (funIndex : Option FunIndexTable := none) : Option Program := do
+    (funIndex : Option FunIndexTable := by funindex_default) : Option Program := do
   let modules := (p.functions.val.map (·.mod_atom.val)).eraseDups
   let link := programLink p funIndex
   let code ← modules.mapM (moduleCode p link)
