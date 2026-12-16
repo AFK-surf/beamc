@@ -86,11 +86,11 @@ theorem entry_inner {v : alloc.vec.Vec certfmt.MachLoc} {ps : alloc.vec.Vec U32}
     · ok_inj step; subst step; exact inv
 
 /-- What `entry_ok` accepts at one entry location: `Val(u)` of a parameter `u` whose argument
-location is this one, or an `EntryWord`. -/
+location is this one, or an `EntryWord reg` in `Reg reg`, a register below 256 (R3 `a717dbdc`). -/
 def EntryLoc (ps : List U32) (al : List certfmt.MachLoc)
     (e : certfmt.MachLoc × certfmt.LocMeaning) : Prop :=
   (∃ lane u, e.2 = .Val lane (.Val u) ∧ ∃ j : Nat, ps[j]? = some u ∧ al[j]? = some e.1) ∨
-    ∃ reg, e.2 = .EntryWord reg
+    ∃ reg : U32, e.2 = .EntryWord reg ∧ e.1 = .Reg reg ∧ reg.val < 256
 
 /-- **`entry_ok`**: every entry location is an `EntryLoc`. -/
 theorem entry_ok_spec {f : BeamcCore.Opt.ssa.SsaFunction} {k : certfmt.ContractExt}
@@ -152,10 +152,15 @@ theorem entry_ok_spec {f : BeamcCore.Opt.ssa.SsaFunction} {k : certfmt.ContractE
             exact next (fun hf => by cases hf) (BeamcProofs.Ssa.add1_ok _ _ hi2) (fun _ => hok1)
         | EntryWord reg =>
           try dsimp only at step
+          obtain ⟨at', hat, step⟩ := (bind_eq_ok _ _ _).mp step
           obtain ⟨i2, hi2, step⟩ := (bind_eq_ok _ _ _).mp step
           ok_inj step
           obtain ⟨rfl, rfl⟩ := step
-          exact next (fun _ => Or.inr ⟨reg, rfl⟩) (BeamcProofs.Ssa.add1_ok _ _ hi2) (fun _ => hok1)
+          refine next (fun hf => ?_) (BeamcProofs.Ssa.add1_ok _ _ hi2) (fun _ => hok1)
+          simp only [Bool.and_eq_true, decide_eq_true_eq] at hf
+          obtain ⟨hlt, hat'⟩ := hf
+          subst hat'
+          exact Or.inr ⟨reg, rfl, machLoc_eq_true hat, by scalar_tac⟩
       · rw [if_neg hok1] at step; ok_inj step
     · ok_inj step
   · rintro ⟨ok1, i⟩ r inv step
@@ -176,6 +181,7 @@ theorem entry_ok_spec {f : BeamcCore.Opt.ssa.SsaFunction} {k : certfmt.ContractE
                ok_inj step)
         | EntryWord reg =>
           try dsimp only at step
+          obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
           obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
           ok_inj step
       · ok_inj step; subst step; intro h; simp_all
@@ -245,23 +251,15 @@ is a register. -/
 def ArgsInRegs (abi : certcheck_mach.path_check.Abi) : Prop :=
   ∀ l ∈ abi.arg_locs.val, ∃ r, l = .Reg r
 
-/-- **`EntryWordAtReg`** (named premise until R3's `entry_ok` checks it, P1 12-15 22:09): an
-entry `EntryWord reg` sits in `Reg reg`, a register below 256 (its `Csr` node is
-`Csr (reg as u8)`). -/
-def EntryWordAtReg (k : certfmt.ContractExt) : Prop :=
-  ∀ l reg, (l, certfmt.LocMeaning.EntryWord reg) ∈ k.mach_locs.val → l = .Reg reg ∧ reg.val < 256
-
 theorem entryLocR_of {ps : List U32} {abi : certcheck_mach.path_check.Abi}
-    {k : certfmt.ContractExt} (ar : ArgsInRegs abi) (ew : EntryWordAtReg k)
-    {e : certfmt.MachLoc × certfmt.LocMeaning} (he : e ∈ k.mach_locs.val)
+    {k : certfmt.ContractExt} (ar : ArgsInRegs abi)
+    {e : certfmt.MachLoc × certfmt.LocMeaning} (_he : e ∈ k.mach_locs.val)
     (h : EntryLoc ps abi.arg_locs.val e) : EntryLocR ps abi.arg_locs.val e := by
   obtain ⟨l, mng⟩ := e
   rcases h with ⟨lane, u, h2, j, hj, hal⟩ | ⟨reg, h2⟩
   · obtain ⟨r, rfl⟩ := ar l (List.mem_of_getElem? hal)
     exact Or.inl ⟨lane, u, h2, j, r, hj, hal, rfl⟩
-  · try dsimp only at h2; subst h2
-    obtain ⟨e1, e2⟩ := ew l reg he
-    exact Or.inr ⟨reg, rfl, e1, e2⟩
+  · exact Or.inr ⟨reg, h2.1, h2.2.1, h2.2.2⟩
 
 /-- A register binding of the entry start state: the `Val u` node of a parameter whose argument
 location is the register, or the register's own `Csr` node. -/
