@@ -313,10 +313,10 @@ theorem ok_src_goto {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
   obtain ⟨p01, ns01, w01⟩ := g01 nov1 bound1
   have ok1 : Ok f V ar1 ps := Ok.grow (SrcGrowW.of_abs p01 ns01) (w01 wf).1
     (by simp [absArena] at bound1; omega) ok (w01 wf).2 envT
-  rcases hcase with ⟨-, rfl, rfl, -⟩ | ⟨-, -, d, ps1, hnd, hjs, nov', rfl⟩
+  rcases hcase with ⟨-, rfl, rfl, -⟩ | ⟨-, -, d, ps1, hnd, hjs, nov', _, rfl⟩
   · exact ⟨ok1, (w01 wf).1⟩
   · obtain ⟨n, rfl⟩ := next_dec_shape hnd
-    exact ⟨justOk _ _ _ _ _ _ _ _ _ hjs nov' (Ok.lits rfl rfl ok1), wfup (w01 wf).1⟩
+    exact ⟨Ok.lits rfl rfl (justOk _ _ _ _ _ _ _ _ _ hjs nov' (Ok.lits rfl rfl ok1)), wfup (w01 wf).1⟩
 
 open BeamcProofs.SsaSym BeamcProofs.SsaSym.Ext in
 /-- `Ok` across a taken failure row (`src_row … true = Left t a`). -/
@@ -339,7 +339,7 @@ theorem ok_src_taken {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
     (ok : Ok f V ar ps) : Ok f V ar' ps' ∧ (absArena ar').WF := by
   obtain ⟨blk, ins, uses, args, ar1, hb, hk, hu, hs, nov1, hn, -, s3, ar2, hq, nov2, tk, -⟩ :=
     src_row_taken row
-  obtain ⟨hk', vi, i1, d, ps1, hdefs, hnd, hj, nov', hx, rfl⟩ := tk
+  obtain ⟨hk', vi, i1, d, ps1, hdefs, hnd, hj, nov', hx, _, rfl⟩ := tk
   have huses : uses.val = symOperands ins := cc_uses_eq hu
   obtain ⟨pre2, wfup⟩ := jframe _ _ _ _ _ _ _ _ _ hj nov' (by omega)
   have bound2 : (absArena ar2).length < NONE := by have := pre2.length_le; omega
