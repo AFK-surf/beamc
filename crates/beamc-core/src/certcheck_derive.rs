@@ -3150,6 +3150,13 @@ mod value_model_tests {
                 let s = ar.imm(m.rd(wv + 6));
                 push(ar, &mut lits, C_EQ, f, s);
             }
+            // The word between the header and field 0 (no row's operand): a row that reads the
+            // wrong offset meets a fact on it and contradicts this literal.
+            if all || r.below(2) == 0 {
+                let f = ld(ar, 2);
+                let s = ar.imm(m.rd(wv + 2));
+                push(ar, &mut lits, C_EQ, f, s);
+            }
             if all || r.below(2) == 0 {
                 let f = ld(ar, 14);
                 let s = ar.imm(m.rd(wv + 14));
@@ -3183,6 +3190,7 @@ mod value_model_tests {
         let mut rng = Rng(0x7E57_B1A5_0D15);
         let mut concluded = [0usize; 2];
         let mut refused_false = 0usize;
+        let mut inverted = 0usize;
         for case in 0..40_000 {
             let mut m = Model { words: Vec::new(), class: Vec::new(), heap: BTreeMap::new() };
             let mut next_box = 0x10_0000u64;
@@ -3231,8 +3239,35 @@ mod value_model_tests {
                     concluded[t as usize] += 1;
                 }
             }
+            // A true fact given as a value fact: the inverse row (alone, after the seed, and
+            // inside `AX_SATURATE`) adds only facts that hold, and never ⊥.
+            if t {
+                let mut ar = Arena::new();
+                let mut r2 = Rng(rng.next() | 1);
+                let lits = fact_lits(&mut r2, &mut ar, &m, 0, all);
+                let goal = node_of(&mut ar, c);
+                let g = Gamma { epoch: 0, lits, vals: alloc::vec![(goal, true)], lit_kinds: Vec::new(), unborn: Vec::new(), goal };
+                let inv = if matches!(c, Cnd::Type(..)) { AX_TYPE_INV } else { AX_HDR_INV };
+                let seed = Step { row: AX_SEED, a: NONE, b: NONE, c: NONE, d: NONE, k: 0 };
+                let sat = Step { row: AX_SATURATE, a: NONE, b: NONE, c: NONE, d: NONE, k: 0 };
+                let row = Step { row: inv, a: goal, b: NONE, c: NONE, d: NONE, k: 0 };
+                for steps in [alloc::vec![row], alloc::vec![seed, row], alloc::vec![seed, sat]] {
+                    let mut work = 0u64;
+                    let what = format!("case {case}: word {wv:#x} {c:?} inverse all={all} steps {}", steps.len());
+                    let st = derive_replay(&mut ar, &g, &steps, &mut work);
+                    assert!(!st.bottom, "{what}: ⊥");
+                    for &(n, d) in &st.doms {
+                        let v = ev(&ar, &m, n);
+                        assert!(v & d.z == 0 && v & d.o == d.o && d.slo <= v as i64 && v as i64 <= d.shi && d.ulo <= v && v <= d.uhi, "{what}: node {:?} = {v:#x} outside {d:?}", ar.get(n));
+                    }
+                    if !st.bad {
+                        inverted += 1;
+                    }
+                }
+            }
         }
         assert!(concluded[0] > 1000 && concluded[1] > 1000 && refused_false > 30_000, "{concluded:?} {refused_false}");
+        assert!(inverted > 2000, "{inverted}");
     }
 
     /// `AX_PRIM` on the Bool primitives and the `Fails` forms, over leaves whose words are
@@ -3441,6 +3476,32 @@ mod value_model_tests {
             }
         }
         assert!(concluded.iter().all(|&n| n > 100) && refused_false > 40_000, "{concluded:?} {refused_false}");
+    }
+
+    /// `AX_HDR_INV` reads a header only from a true `IS_TAGGED_TUPLE` / `TEST_ARITY` fact: the
+    /// same shape with any other op (an integer parameter, a header literal to meet) is refused
+    /// and adds no fact.
+    #[test]
+    fn header_inverse_only_for_header_tests() {
+        let ops = [OP_CMP, OP_CMP + 2, OP_CMP + 4, OP_EQ_I64, OP_LT_I64, OP_TYPE_TEST + 12, OP_UNBOX_I64, OP_ADD_I64];
+        for op in ops {
+            let mut ar = Arena::new();
+            let v = ar.val(0);
+            let p = ar.intern_ck(Node::Int(2));
+            let a = ar.intern_ck(Node::Op(op, v, p));
+            let k = ar.imm((-2i64) as u64);
+            let ha = ar.add(v, k, false);
+            let h = ar.intern_ck(Node::Load(ha, 0));
+            let hk = ar.imm(make_header(HDR_MAP, 3));
+            let lit = ar.intern_ck(Node::SetCC(C_NE, h, hk));
+            let mut lits = Lits::new();
+            lits.push(lit, true);
+            let g = Gamma { epoch: 0, lits, vals: alloc::vec![(a, true)], lit_kinds: Vec::new(), unborn: Vec::new(), goal: a };
+            let mut work = 0u64;
+            let st = derive_replay(&mut ar, &g, &[Step { row: AX_HDR_INV, a, b: h, c: NONE, d: NONE, k: 0 }], &mut work);
+            assert!(st.bad, "op {op}");
+            assert!(!st.doms.iter().any(|&(n, _)| n == h), "op {op}: a header fact");
+        }
     }
 
     /// Two steps index the arena with `NONE` and panic instead of refusing the step: an
