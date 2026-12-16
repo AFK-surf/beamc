@@ -2068,6 +2068,9 @@ mod tests {
             C_ULE => a <= b,
             C_UGT => a > b,
             C_UGE => a >= b,
+            // `Ovf` / `NoOvf` of the compare `a - b` (signed).
+            10 => (a as i64).checked_sub(b as i64).is_none(),
+            11 => (a as i64).checked_sub(b as i64).is_some(),
             _ => panic!("code {c}"),
         }
     }
@@ -2170,7 +2173,9 @@ mod tests {
                     };
                     ar.imm(k)
                 };
-                let c = r.below(10) as u8;
+                // The ten orders, and now and then an overflow condition (no word order: the
+                // domain must learn nothing from it).
+                let c = r.below(12) as u8;
                 let n = ar.intern(Node::SetCC(c, x, y));
                 let pol = cond_holds(c, eval(&ar, &rho, x), eval(&ar, &rho, y));
                 g.lits.push(n, pol);
