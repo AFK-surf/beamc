@@ -145,7 +145,8 @@ theorem tail_after_admitted {core : BeamcCore.Opt.ssa.SsaProgram} [ProgOf core] 
         first | exact Result.ok_injective inner | simpa using inner
       simp only [Prod.mk.injEq] at e
       exact ⟨e.1.symm, e.2.1.symm, e.2.2.symm⟩
-    simp only [lt, ↓reduceIte] at run
+    try dsimp only at run
+    try simp only [lt, ↓reduceIte] at run
     obtain ⟨bi', biRun', run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨biIn', biEq'⟩ := vidx_ok _ _ _ biRun'
     have same : bi' = bi := by
@@ -178,7 +179,8 @@ theorem tail_after_admitted {core : BeamcCore.Opt.ssa.SsaProgram} [ProgOf core] 
         first | exact Result.ok_injective inner | simpa using inner
       simp only [Prod.mk.injEq] at e
       exact ⟨e.1.symm, e.2.1.symm, e.2.2.symm⟩
-    simp only [lt, ↓reduceIte] at run
+    try dsimp only at run
+    try simp only [lt, ↓reduceIte] at run
     obtain rfl := (Result.ok_injective run).symm
     refine ⟨fun h => by simp at h, fun ⟨next, nextAt, isRet⟩ => ?_⟩
     rw [← stopEqJ] at nextAt
