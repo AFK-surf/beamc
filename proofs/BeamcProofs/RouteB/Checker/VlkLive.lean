@@ -3,7 +3,7 @@ import BeamcProofs.CertCheck.Tactics
 
 /-! # `value_leaves_kept`'s liveness (rule 9, B3; P1 12-15 04:27)
 
-`certcheck_mach.path_check.value_leaves_kept ar2 a b wa wb` (V1b #1665) collects the value nodes
+`certcheck_word.value_leaves_kept ar2 a b wa wb` (V1b #1665) collects the value nodes
 reachable from the operands `a` / `b` through value operands (`push_value_operands`, the `Op` /
 `Fails` operands: `VKid`) and the word nodes reachable from the operand words `wa` / `wb` through
 machine children (`push_word_operands`, which stops at value nodes: `Live.Kid`), and accepts when
@@ -77,11 +77,11 @@ theorem cast_val {n : U32} {i : Usize} (h : lift (UScalar.cast .Usize n) = ok i)
 
 /-- `node_list` adds `n` (when it is a node) and nothing else. -/
 theorem node_list_spec {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {out out' : alloc.vec.Vec U32} {n : U32}
-    (h : certcheck_mach.path_check.node_list ar out n = ok out') :
+    (h : certcheck_word.node_list ar out n = ok out') :
     out.val <+: out'.val ∧
     (∀ y ∈ out'.val, y ∈ out.val ∨ (y = n ∧ n ≠ ssa_sym.sym.NONE ∧ n.val < ar.nodes.val.length)) ∧
     (n ≠ ssa_sym.sym.NONE → n.val < ar.nodes.val.length → n ∈ out'.val) := by
-  unfold certcheck_mach.path_check.node_list at h
+  unfold certcheck_word.node_list at h
   by_cases hn : n = ssa_sym.sym.NONE
   · have hb : ¬ ((n != ssa_sym.sym.NONE) = true) := by simp [hn]
     rw [if_neg hb] at h
@@ -119,8 +119,8 @@ theorem node_list_spec {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {out out' : alloc.
 /-- Two `node_list`s. -/
 theorem node_list2_spec {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {out out' : alloc.vec.Vec U32}
     {a b : U32}
-    (h : (do let o1 ← certcheck_mach.path_check.node_list ar out a
-             certcheck_mach.path_check.node_list ar o1 b) = ok out') :
+    (h : (do let o1 ← certcheck_word.node_list ar out a
+             certcheck_word.node_list ar o1 b) = ok out') :
     out.val <+: out'.val ∧
     (∀ y ∈ out'.val, y ∈ out.val ∨ ((y = a ∨ y = b) ∧ y ≠ ssa_sym.sym.NONE ∧ y.val < ar.nodes.val.length)) ∧
     (a ≠ ssa_sym.sym.NONE → a.val < ar.nodes.val.length → a ∈ out'.val) ∧
@@ -136,8 +136,8 @@ theorem node_list2_spec {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {out out' : alloc
   · exact .inr ⟨.inr rfl, hne, hl⟩
 
 theorem node_list2_spec' {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {out o1 out' : alloc.vec.Vec U32}
-    {a b : U32} (h1 : certcheck_mach.path_check.node_list ar out a = ok o1)
-    (h2 : certcheck_mach.path_check.node_list ar o1 b = ok out') :
+    {a b : U32} (h1 : certcheck_word.node_list ar out a = ok o1)
+    (h2 : certcheck_word.node_list ar o1 b = ok out') :
     out.val <+: out'.val ∧
     (∀ y ∈ out'.val, y ∈ out.val ∨ ((y = a ∨ y = b) ∧ y ≠ ssa_sym.sym.NONE ∧ y.val < ar.nodes.val.length)) ∧
     (a ≠ ssa_sym.sym.NONE → a.val < ar.nodes.val.length → a ∈ out'.val) ∧
@@ -156,13 +156,13 @@ theorem Closed.mono {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {l l' : List U32} {y 
 
 /-- Pushing the value operands: the new entries are nodes, and `n` is closed after. -/
 theorem push_value_spec {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {n : U32} {out out' : alloc.vec.Vec U32}
-    (h : certcheck_mach.path_check.push_operands ar n true out = ok out') :
+    (h : certcheck_word.push_operands ar n true out = ok out') :
     out.val <+: out'.val ∧
     (∀ y ∈ out'.val, y ∈ out.val ∨ (y ≠ ssa_sym.sym.NONE ∧ y.val < ar.nodes.val.length)) ∧
     Closed ar out'.val n := by
-  unfold certcheck_mach.path_check.push_operands at h
+  unfold certcheck_word.push_operands at h
   rw [if_pos rfl] at h
-  unfold certcheck_mach.path_check.push_value_operands at h
+  unfold certcheck_word.push_value_operands at h
   obtain ⟨nd, hg, h⟩ := (bind_eq_ok _ _ _).mp h
   have hn := BeamcProofs.CertCheck.ArenaOk.get_ok hg
   cases nd
@@ -186,12 +186,12 @@ theorem kid_of {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {x : U32} {nd : BeamcCore.
 
 /-- Pushing the machine children: every new entry is a `Live.Kid` of `n`. -/
 theorem push_word_spec {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {n : U32} {out out' : alloc.vec.Vec U32}
-    (h : certcheck_mach.path_check.push_operands ar n false out = ok out') :
+    (h : certcheck_word.push_operands ar n false out = ok out') :
     out.val <+: out'.val ∧
     ∀ y ∈ out'.val, y ∈ out.val ∨ BeamcProofs.CertCheck.Live.Kid (wArena ar) n.val y.val := by
-  unfold certcheck_mach.path_check.push_operands at h
+  unfold certcheck_word.push_operands at h
   rw [if_neg (by simp)] at h
-  unfold certcheck_mach.path_check.push_word_operands at h
+  unfold certcheck_word.push_word_operands at h
   obtain ⟨nd, hg, h⟩ := (bind_eq_ok _ _ _).mp h
   have hn := BeamcProofs.CertCheck.ArenaOk.get_ok hg
   cases nd
@@ -230,7 +230,7 @@ theorem push_word_spec {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {n : U32} {out out
 /-- `collect_nodes`' loop keeps a property of the entries that each push keeps. -/
 theorem collect_loop {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {values : Bool} (P : U32 → Prop)
     (hstep : ∀ y (o o' : alloc.vec.Vec U32), P y → (∀ z ∈ o.val, P z) →
-      certcheck_mach.path_check.push_operands ar y values o = ok o' → ∀ z ∈ o'.val, P z)
+      certcheck_word.push_operands ar y values o = ok o' → ∀ z ∈ o'.val, P z)
     {out : alloc.vec.Vec U32} {okb : Bool} {i : Usize} {r : Bool × alloc.vec.Vec U32}
     (hinit : ∀ z ∈ out.val, P z)
     (h : certcheck_mach.path_check.collect_nodes_loop ar values out okb i = ok r) :
@@ -273,7 +273,7 @@ theorem collect_loop {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {values : Bool} (P :
 /-- `collect_nodes`' loop keeps a prefix of its list. -/
 theorem collect_loop_prefix {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {values : Bool}
     (hpre : ∀ y (o o' : alloc.vec.Vec U32),
-      certcheck_mach.path_check.push_operands ar y values o = ok o' → o.val <+: o'.val)
+      certcheck_word.push_operands ar y values o = ok o' → o.val <+: o'.val)
     {out : alloc.vec.Vec U32} {okb : Bool} {i : Usize} {r : Bool × alloc.vec.Vec U32}
     (h : certcheck_mach.path_check.collect_nodes_loop ar values out okb i = ok r) :
     out.val <+: r.2.val := by
@@ -378,9 +378,9 @@ theorem collect_closed {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
   · intro _ k y hk; simp at hk
 
 theorem is_val_leaf_true {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {y : U32} {b : Bool} {k : U32}
-    (h : certcheck_mach.path_check.is_val_leaf ar y = ok b)
+    (h : certcheck_word.is_val_leaf ar y = ok b)
     (hv : ar.nodes.val[y.val]? = some (.Val k)) : b = true := by
-  unfold certcheck_mach.path_check.is_val_leaf at h
+  unfold certcheck_word.is_val_leaf at h
   obtain ⟨nd, hg, h⟩ := (bind_eq_ok _ _ _).mp h
   have hn := BeamcProofs.CertCheck.ArenaOk.get_ok hg
   rw [hv] at hn; cases hn
@@ -493,13 +493,13 @@ open Vlk in
 `b` of a value node `x` passes the operand words' `LiveSub` (in the final arena `T`, which extends
 `ar2` and is `ArenaWF`) to the operands' `LiveVals`. -/
 theorem vlk_live {E : WEnv} {T ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {a b wa wb : U32} {x : Nat}
-    (hvk : certcheck_mach.path_check.value_leaves_kept ar2 a b wa wb = ok true)
+    (hvk : certcheck_word.value_leaves_kept ar2 a b wa wb = ok true)
     (pre : ar2.nodes.val <+: T.nodes.val) (wf : ArenaWF T)
     (hxa : VKid ar2 x a.val) (hxb : VKid ar2 x b.val)
     (la : LiveSub E T wa) (lb : wb ≠ ssa_sym.sym.NONE → LiveSub E T wb) :
     LiveVals E T a ∧ LiveVals E T b := by
   obtain ⟨wfT, small⟩ := wf
-  unfold certcheck_mach.path_check.value_leaves_kept at hvk
+  unfold certcheck_word.value_leaves_kept at hvk
   obtain ⟨⟨ok1, vals⟩, hv, hvk⟩ := (bind_eq_ok _ _ _).mp hvk
   try dsimp only at hvk
   obtain ⟨⟨ok2, words⟩, hw, hvk⟩ := (bind_eq_ok _ _ _).mp hvk
@@ -511,7 +511,7 @@ theorem vlk_live {E : WEnv} {T ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {a b wa wb
     simpa using hvk
   have leaves := leaves_loop hvk2
   -- the value walk
-  unfold certcheck_mach.path_check.collect_nodes at hv
+  unfold certcheck_word.collect_nodes at hv
   obtain ⟨vo1, hvo1, hv⟩ := (bind_eq_ok _ _ _).mp hv
   obtain ⟨vo, hvo2, hv⟩ := (bind_eq_ok _ _ _).mp hv
   have vnodes : ∀ z ∈ vals.val, z ≠ ssa_sym.sym.NONE ∧ z.val < ar2.nodes.val.length := by
@@ -530,7 +530,7 @@ theorem vlk_live {E : WEnv} {T ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {a b wa wb
   have vclosed := collect_closed hv rfl
   have vpre2 := collect_loop_prefix (fun y o o' h => (push_value_spec h).1) hv
   -- the word walk
-  unfold certcheck_mach.path_check.collect_nodes at hw
+  unfold certcheck_word.collect_nodes at hw
   obtain ⟨wo1, hwo1, hw⟩ := (bind_eq_ok _ _ _).mp hw
   obtain ⟨wo, hwo2, hw⟩ := (bind_eq_ok _ _ _).mp hw
   let R : U32 → Prop := fun z => BeamcProofs.CertCheck.Live.Reaches (wArena ar2) wa.val z.val ∨

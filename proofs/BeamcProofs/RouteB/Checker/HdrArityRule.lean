@@ -180,7 +180,7 @@ theorem rule_sound_W_HDR_ARITY (hprem : Wexpand.WexpandPremises) (hvl : VlkLive)
     split at h
     · ok_inj h; exact h.1.elim
     rename_i hwa0
-    have key : certcheck_mach.path_check.value_leaves_kept ar2 a b wa wb = ok true ∧
+    have key : certcheck_word.value_leaves_kept ar2 a b wa wb = ok true ∧
         certcheck_mach.path_check.hdr_arity_rule ar2 pre op wa b holds lit pol ep = ok (true, ar') := by
       split at h
       all_goals first

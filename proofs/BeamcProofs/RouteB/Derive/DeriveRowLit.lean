@@ -22,14 +22,6 @@ def SetSem (ρ : Nat → BitVec 64) (ar : BeamcCore.Opt.ssa_sym.sym.Arena) : Pro
   ∀ i c (a b : U32) cond r, ar.nodes.val[i]? = some (.SetCC c a b) → condOfCode c.val = some cond →
     cmpCond cond (ρ a.val) (ρ b.val) = some r → ρ i = boolWord r
 
-theorem imm_of_some {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {n : U32} {k : U64}
-    (ho : ssa_sym.sym.Arena.imm_of ar n = ok (some k)) : ar.nodes.val[n.val]? = some (.Imm k) := by
-  unfold ssa_sym.sym.Arena.imm_of at ho
-  obtain ⟨m, hm, ho⟩ := (bind_eq_ok _ _ _).mp ho
-  have hg := BeamcProofs.CertCheck.ArenaOk.get_ok hm
-  cases m <;> simp at ho
-  subst ho; exact hg
-
 /-- The compares of codes `0..11` always have a value. -/
 theorem cmpCond_some {c : Nat} {cond : beamc_core.mach.Cond} (hc : condOfCode c = some cond)
     (h11 : c ≤ 11) (a b : BitVec 64) : ∃ r, cmpCond cond a b = some r := by
@@ -132,8 +124,9 @@ theorem row_lit_ok {ρ : Nat → BitVec 64} {ar : BeamcCore.Opt.ssa_sym.sym.Aren
     rw [he]; exact List.getElem_mem hlt
   have ht := hlits _ hmem
   obtain ⟨nd, hnd, h⟩ := (bind_eq_ok _ _ _).mp h
-  have hn := BeamcProofs.CertCheck.ArenaOk.get_ok hnd
+  have hn0 := node_in_ok hnd
   cases nd
+  all_goals try have hn := hn0.resolve_right (by simp)
   case SetCC c x y =>
     obtain ⟨c1, hc1, h⟩ := (bind_eq_ok _ _ _).mp h
     split at h
@@ -165,12 +158,12 @@ theorem row_lit_ok {ρ : Nat → BitVec 64} {ar : BeamcCore.Opt.ssa_sym.sym.Aren
         · exact hr t ht' cond r hc hcr
         · simp at ht'; subst ht'; exact hct cond r hc hcr
       | some k =>
-        have hk := imm_of_some ho1
+        have hk := imm_in_some ho1
         have hy : ρ y.val = k.bv := hw.imm _ _ hk
         obtain ⟨D1, X1, R1, V1, B1⟩ := constrain_ok hd hx (hw.imm x) (by rw [← hy]; exact hct) h
         exact ⟨⟨D1, X1, by unfold RelOk; rw [R1]; exact hr⟩, V1, B1⟩
     | some kx =>
-      have hkx := imm_of_some ho
+      have hkx := imm_in_some ho
       have hxv : ρ x.val = kx.bv := hw.imm _ _ hkx
       cases o1 with
       | none =>
@@ -179,7 +172,7 @@ theorem row_lit_ok {ρ : Nat → BitVec 64} {ar : BeamcCore.Opt.ssa_sym.sym.Aren
         obtain ⟨D1, X1, R1, V1, B1⟩ := constrain_ok hd hx (hw.imm y) (by rw [← hxv]; exact hsw) h
         exact ⟨⟨D1, X1, by unfold RelOk; rw [R1]; exact hr⟩, V1, B1⟩
       | some ky =>
-        have hky := imm_of_some ho1
+        have hky := imm_in_some ho1
         have hyv : ρ y.val = ky.bv := hw.imm _ _ hky
         obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
         have bt := const_cond_true (by rw [← hxv, ← hyv]; exact hct) hb

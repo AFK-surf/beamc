@@ -17,7 +17,7 @@ open BeamcProofs.Ssa (bind_eq_ok)
 def VK (ar2 : BeamcCore.Opt.ssa_sym.sym.Arena) (a b wa wb : Std.U32) (work2 : Std.U64)
     (X : Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64)) :
     Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64) := do
-  let b1 ← certcheck_mach.path_check.value_leaves_kept ar2 a b wa wb
+  let b1 ← certcheck_word.value_leaves_kept ar2 a b wa wb
   if b1 then X else ok (false, ar2, work2)
 
 theorem vk_false {A A' : BeamcCore.Opt.ssa_sym.sym.Arena} {W W' : Std.U64} {X : Result Bool}
@@ -29,7 +29,7 @@ theorem vk_false {A A' : BeamcCore.Opt.ssa_sym.sym.Arena} {W W' : Std.U64} {X : 
 theorem vk_true {ar2 A : BeamcCore.Opt.ssa_sym.sym.Arena} {a b wa wb : Std.U32} {w2 W : Std.U64}
     {X : Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64)}
     (h : VK ar2 a b wa wb w2 X = ok (true, A, W)) :
-    certcheck_mach.path_check.value_leaves_kept ar2 a b wa wb = ok true := by
+    certcheck_word.value_leaves_kept ar2 a b wa wb = ok true := by
   unfold VK at h
   obtain ⟨vk, hv, h⟩ := (bind_eq_ok _ _ _).mp h
   cases vk
@@ -42,7 +42,7 @@ theorem vk_of3 {c1 c2 c3 : Prop} {d1 : Decidable c1} {d2 : Decidable c2} {d3 : D
     {X1 X2 : Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64)}
     (h : (if c1 then ok (false, A, W) else if c2 then VK A a b wa wb W X1
       else if c3 then ok (false, A, W) else VK A a b wa wb W X2) = ok (true, A', W')) :
-    certcheck_mach.path_check.value_leaves_kept A a b wa wb = ok true := by
+    certcheck_word.value_leaves_kept A a b wa wb = ok true := by
   split at h
   · ok_inj h; exact h.1.elim
   split at h
@@ -57,7 +57,7 @@ theorem vk_of_to {c1 c2 c3 : Prop} {d1 : Decidable c1} {d2 : Decidable c2} {d3 :
     (h : (if c1 then ok (false, A, W) else if c2 then
         (if c3 then ok (false, A, W) else VK A a b wa wb W X1)
       else VK A a b wa wb W X2) = ok (true, A', W')) :
-    certcheck_mach.path_check.value_leaves_kept A a b wa wb = ok true := by
+    certcheck_word.value_leaves_kept A a b wa wb = ok true := by
   split at h
   · ok_inj h; exact h.1.elim
   split at h

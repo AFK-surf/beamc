@@ -1183,7 +1183,7 @@ theorem rule_sound_W_TYPE_SET (hprem : Wexpand.WexpandPremises) (hvl : VlkLive) 
     have g12 := second_grows hb2
     have p1 := hfr _ _ _ _ _ _ _ _ hwa
     have fin : wa ≠ ssa_sym.sym.NONE →
-        certcheck_mach.path_check.value_leaves_kept ar2 a b wa wb = ok true → ∀ all2 (i1 : Std.U16),
+        certcheck_word.value_leaves_kept ar2 a b wa wb = ok true → ∀ all2 (i1 : Std.U16),
         (∀ p ∈ all2.v.val, p ∈ pre.v.val ∨ p = (lit, pol)) → i1.val + 100 = op.val → i1.val < 100 →
         certcheck_mach.path_check.type_set_rule ar2 all2 i1 wa holds ep = ok (true, ar') →
         CondDen V ar' cond.val holds := by

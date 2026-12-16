@@ -106,25 +106,44 @@ theorem dom_of_loop_gam {ρ : Nat → BitVec 64} {st : certcheck_derive.St} {n :
       ok_inj hb
     · ok_inj hb; subst hb; exact inv
 
-/-- **`dom_of`** reads a domain holding `ρ n` (an `Imm k` node's word is `k`: `PathVal.imm`). -/
+/-- `node_in` reads the arena's node, or `Fresh NONE` for an id outside it. -/
+theorem node_in_ok {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {n : U32} {x : BeamcCore.Opt.ssa_sym.sym.Node}
+    (h : certcheck_derive.node_in ar n = ok x) :
+    ar.nodes.val[n.val]? = some x ∨ x = .Fresh ssa_sym.sym.NONE := by
+  unfold certcheck_derive.node_in at h
+  obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · exact .inl (BeamcProofs.CertCheck.ArenaOk.get_ok h)
+  · ok_inj h; subst h; exact .inr rfl
+
+/-- `imm_in` finds a constant only at an `Imm` node of the arena. -/
+theorem imm_in_some {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {n : U32} {k : U64}
+    (ho : certcheck_derive.imm_in ar n = ok (some k)) : ar.nodes.val[n.val]? = some (.Imm k) := by
+  unfold certcheck_derive.imm_in at ho
+  obtain ⟨m, hm, ho⟩ := (bind_eq_ok _ _ _).mp ho
+  cases m <;> simp at ho
+  subst ho
+  rcases node_in_ok hm with hg | hg
+  · exact hg
+  · cases hg
+
+/-- **`dom_of`** reads a domain holding `ρ n` (an `Imm k` node's word is `k`: `PathVal.imm`;
+an id outside the arena is top). -/
 theorem dom_of_gam {ρ : Nat → BitVec 64} {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     {st : certcheck_derive.St} {n : U32} {d : certcheck_derive.Dom} (hd : DomsOk ρ st)
     (himm : ∀ k, ar.nodes.val[n.val]? = some (.Imm k) → ρ n.val = k.bv)
     (h : certcheck_derive.dom_of ar st n = ok d) : (absD d).gam (ρ n.val) := by
   unfold certcheck_derive.dom_of at h
-  obtain ⟨o, ho, h⟩ := (bind_eq_ok _ _ _).mp h
-  cases o with
-  | none =>
-    obtain ⟨t, ht, h⟩ := (bind_eq_ok _ _ _).mp h
-    exact dom_of_loop_gam hd (top_gam ht _) h
-  | some k =>
-    have hk : ar.nodes.val[n.val]? = some (.Imm k) := by
-      unfold ssa_sym.sym.Arena.imm_of at ho
-      obtain ⟨m, hm, ho⟩ := (bind_eq_ok _ _ _).mp ho
-      have hg := BeamcProofs.CertCheck.ArenaOk.get_ok hm
-      cases m <;> simp at ho
-      subst ho; exact hg
-    rw [himm k hk]; exact exact_gam h
+  obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · obtain ⟨o, ho, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases o with
+    | none =>
+      obtain ⟨t, ht, h⟩ := (bind_eq_ok _ _ _).mp h
+      exact dom_of_loop_gam hd (top_gam ht _) h
+    | some k =>
+      rw [himm k (imm_in_some ho)]; exact exact_gam h
+  · exact top_gam h _
 
 /-! ## `is_excluded` -/
 
@@ -583,6 +602,9 @@ theorem meet_ok {ρ : Nat → BitVec 64} {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
   unfold certcheck_derive.meet at h
   split at h
   · ok_inj h; subst h; exact ⟨hd, rfl, rfl, rfl, rfl⟩
+  obtain ⟨hb0, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  case isFalse => ok_inj h; subst h; exact ⟨hd, rfl, rfl, rfl, rfl⟩
   obtain ⟨old, hold, h⟩ := (bind_eq_ok _ _ _).mp h
   have ho := dom_of_gam hd himm hold
   obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h; simp only [lift] at hi; ok_inj hi; subst hi

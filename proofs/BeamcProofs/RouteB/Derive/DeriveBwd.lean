@@ -83,9 +83,10 @@ theorem row_w_bwd_ok {ρ : Nat → BitVec 64} {ar : BeamcCore.Opt.ssa_sym.sym.Ar
   obtain ⟨r, hr, h⟩ := (bind_eq_ok _ _ _).mp h
   have gr := dom_of_gam hd (ws.imm n) hr
   obtain ⟨nd, hnd, h⟩ := (bind_eq_ok _ _ _).mp h
-  have hg := BeamcProofs.CertCheck.ArenaOk.get_ok hnd
+  have hg0 := node_in_ok hnd
   cases nd
   all_goals first | (ok_inj h; subst h; exact I0) | skip
+  all_goals try have hg := hg0.resolve_right (by simp)
   case Add a b =>
     have e := ws.add _ _ _ hg
     obtain ⟨o, ho, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -95,7 +96,7 @@ theorem row_w_bwd_ok {ρ : Nat → BitVec 64} {ar : BeamcCore.Opt.ssa_sym.sym.Ar
       cases o1 with
       | none => ok_inj h; subst h; exact I0
       | some k =>
-        have hk := ws.imm _ _ (imm_of_some ho1)
+        have hk := ws.imm _ _ (imm_in_some ho1)
         obtain ⟨ks, hks, h⟩ := (bind_eq_ok _ _ _).mp h; simp only [lift] at hks; ok_inj hks
         split at h
         · rename_i hmin
@@ -106,7 +107,7 @@ theorem row_w_bwd_ok {ρ : Nat → BitVec 64} {ar : BeamcCore.Opt.ssa_sym.sym.Ar
           exact BwdInv.meet ws I0 (top_s hdt s) h
         · ok_inj h; subst h; exact I0
     | some k =>
-      have hk := ws.imm _ _ (imm_of_some ho)
+      have hk := ws.imm _ _ (imm_in_some ho)
       cases o1 with
       | none =>
         obtain ⟨ks, hks, h⟩ := (bind_eq_ok _ _ _).mp h; simp only [lift] at hks; ok_inj hks
@@ -128,7 +129,7 @@ theorem row_w_bwd_ok {ρ : Nat → BitVec 64} {ar : BeamcCore.Opt.ssa_sym.sym.Ar
       cases o1 with
       | none => ok_inj h; subst h; exact I0
       | some k =>
-        have hk := ws.imm _ _ (imm_of_some ho1)
+        have hk := ws.imm _ _ (imm_in_some ho1)
         obtain ⟨ks, hks, h⟩ := (bind_eq_ok _ _ _).mp h; simp only [lift] at hks; ok_inj hks; subst hks
         obtain ⟨⟨lo, hi'⟩, hs, h⟩ := (bind_eq_ok _ _ _).mp h
         obtain ⟨d, hdt, h⟩ := (bind_eq_ok _ _ _).mp h

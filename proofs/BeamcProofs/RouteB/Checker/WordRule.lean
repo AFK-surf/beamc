@@ -175,7 +175,7 @@ accepted check of the operands `a` / `b` of a value node `x` of `ar2` passes the
 `LiveSub` (in an `ArenaWF` extension `T`) to the value operands' `LiveVals`. -/
 def VlkLive : Prop :=
   ∀ (E : WEnv) (T ar2 : BeamcCore.Opt.ssa_sym.sym.Arena) (a b wa wb : Std.U32) (x : Nat),
-    certcheck_mach.path_check.value_leaves_kept ar2 a b wa wb = ok true →
+    certcheck_word.value_leaves_kept ar2 a b wa wb = ok true →
     ar2.nodes.val <+: T.nodes.val → ArenaWF T → VKid ar2 x a.val → VKid ar2 x b.val →
     LiveSub E T wa → (wb ≠ ssa_sym.sym.NONE → LiveSub E T wb) → LiveVals E T a ∧ LiveVals E T b
 
@@ -368,6 +368,10 @@ theorem lit_says_sticky {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena} {lit : Std.U3
     (h : certcheck_mach.path_check.lit_says ar lit pol c a b holds = ok (r, ar1))
     (ho : ar.overflow = true) : ar1.overflow = true := by
   unfold certcheck_mach.path_check.lit_says at h
+  split at h
+  · ok_inj h; obtain ⟨-, rfl⟩ := h; exact ho
+  split at h
+  · ok_inj h; obtain ⟨-, rfl⟩ := h; exact ho
   peel_bind h as ⟨x, arx⟩ with hx
   peel_bind h as nc with hnc
   have ox := (BeamcProofs.CertCheck.ArenaOk.intern_ok hx).2.2 ho
@@ -398,6 +402,10 @@ theorem lit_says_spec {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena} {lit : Std.U32}
       ar1.nodes.val[lit.val]? = some (.SetCC c' a b) ∧
       ((c' = c ∧ pol = holds) ∨ ((c.val, c'.val) ∈ negPairs ∧ pol ≠ holds)) := by
   unfold certcheck_mach.path_check.lit_says at h
+  split at h
+  · simp at h
+  split at h
+  · simp at h
   peel_bind h as ⟨x, arx⟩ with hx
   peel_bind h as nc with hnc
   obtain ⟨px, gx, ox⟩ := BeamcProofs.CertCheck.ArenaOk.intern_ok hx
@@ -563,7 +571,7 @@ theorem i64cmp_core {ar ar1 ar2 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     (vs : ValSem f V ar' E) (hlits : LitsTrue ρ ps.lits)
     (hlit : LitTrue ρ lit.val pol) (hsome : DenSome V ar' cond.val)
     (hll : LiveSub E ar' lit)
-    (hvk : certcheck_mach.path_check.value_leaves_kept ar2 a b wa wb = ok true)
+    (hvk : certcheck_word.value_leaves_kept ar2 a b wa wb = ok true)
     (hawf : ArenaWF ar') :
     CondDen V ar' cond.val holds := by
   have p01 := (hfr _ _ _ _ _ _ _ _ hwa).1
@@ -686,7 +694,7 @@ theorem rule_sound_W_I64_CMP (hfr : WexpandFrameThm) (hwx : WexpandSoundThm) (hv
         (op.val = 5 ∧ cc = .Eq ∨ op.val = 6 ∧ cc = .Lt) →
         certcheck_mach.path_check.lit_says ar2 lit pol i wa wb holds = ok (true, ar') →
         (b = ssa_sym.sym.NONE ∨ wb ≠ ssa_sym.sym.NONE) →
-        certcheck_mach.path_check.value_leaves_kept ar2 a b wa wb = ok true →
+        certcheck_word.value_leaves_kept ar2 a b wa wb = ok true →
         CondDen V ar' cond.val holds := by
       intro i cc hik hci hop hls hb hvk
       have hwb' : b = ssa_sym.sym.NONE ∨ (b ≠ ssa_sym.sym.NONE ∧ wb ≠ ssa_sym.sym.NONE ∧

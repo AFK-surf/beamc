@@ -190,7 +190,7 @@ theorem rule_sound_W_EXACT_EQ_IMM (hprem : Wexpand.WexpandPremises) (hvl : VlkLi
     split at h
     · ok_inj h; exact h.1.elim
     rename_i hwa0
-    have key : certcheck_mach.path_check.value_leaves_kept ar2 a b wa wb = ok true ∧
+    have key : certcheck_word.value_leaves_kept ar2 a b wa wb = ok true ∧
         certcheck_mach.path_check.exact_eq_imm_rule ar2 op wa wb lit pol holds = ok (true, ar') ∧
         (wb = ssa_sym.sym.NONE → b = ssa_sym.sym.NONE) := by
       split at h

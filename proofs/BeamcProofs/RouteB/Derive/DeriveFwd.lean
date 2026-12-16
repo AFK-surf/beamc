@@ -142,12 +142,13 @@ theorem row_w_fwd_ok {ρ : Nat → BitVec 64} {ar : BeamcCore.Opt.ssa_sym.sym.Ar
   obtain ⟨d, hdt, h⟩ := (bind_eq_ok _ _ _).mp h
   have dt := top_gam hdt
   obtain ⟨nd, hnd, h⟩ := (bind_eq_ok _ _ _).mp h
-  have hg := BeamcProofs.CertCheck.ArenaOk.get_ok hnd
+  have hg0 := node_in_ok hnd
   have bad : ∀ s : certcheck_derive.St, s = { st with bad := true } →
       DomsOk ρ s ∧ ExOk ρ s ∧ SameBut st s := by
     rintro s rfl; exact ⟨hd, hx, rfl, rfl, rfl, rfl⟩
   cases nd
   all_goals first | (ok_inj h; exact bad _ h.symm) | skip
+  all_goals try have hg := hg0.resolve_right (by simp)
   case Add a b =>
     obtain ⟨x, hxd, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨y, hyd, h⟩ := (bind_eq_ok _ _ _).mp h
