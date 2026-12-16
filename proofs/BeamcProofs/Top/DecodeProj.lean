@@ -1557,11 +1557,11 @@ theorem atomMap_linked' {beam' : BeamcCore.Lift.beam.BeamProgram} {core : BeamcC
 
 /-- The closure names of a module (`LiftIndirect.closureNames`) are distinct both ways: the FunT
 indices are distinct, and the FunT labels are distinct and `label_func` names each function from
-one label (`LiftPreparedLabels.prepared_labels_injective`). -/
-theorem closureNames_nodup {m : BeamModule} {mc : BeamcCore.Lift.ssa.program.ModCtx}
+one label (`LiftReachableFrames.prepared_labels_injective`). -/
+theorem closureNames_nodup {m : BeamModule} {mc : BeamcCore.Opt.ssa.program.ModCtx}
     (ids : (m.funs.val.map fun f => f.index.val).Nodup)
     (labels : (m.funs.val.map fun f => f.label.val).Nodup)
-    (inj : LiftPreparedLabels.LabelsInjective mc.label_func.val) :
+    (inj : LiftReachableFrames.LabelsInjective mc.label_func.val) :
     ((LiftIndirect.closureNames m mc).map Prod.fst).Nodup ∧
       ((LiftIndirect.closureNames m mc).map Prod.snd).Nodup := by
   unfold LiftIndirect.closureNames
@@ -1577,7 +1577,7 @@ theorem closureNames_nodup {m : BeamModule} {mc : BeamcCore.Lift.ssa.program.Mod
     | some id =>
       by_cases hn : id = BeamcCore.Lift.ssa.program.NONE
       · simpa [hn] using ⟨ih1, ih2⟩
-      · simp only [Option.bind_eq_bind, Option.some_bind, hn, if_false, List.map_cons,
+      · simp only [Option.bind_eq_bind, Option.bind_some, hn, ite_false, List.map_cons,
           List.nodup_cons]
         refine ⟨⟨?_, ih1⟩, ⟨?_, ih2⟩⟩
         · intro mem
@@ -1683,7 +1683,7 @@ theorem sourceProjects_narrow {raw : List (Slice Std.U8)} {target : BeamcCore.Op
     obtain ⟨m, hm⟩ : ∃ m, st.beam.modules.val[k]? = some m := ⟨_, List.getElem?_eq_getElem hk⟩
     obtain ⟨mc, hmc, named, ⟨p, hp⟩, idsUnique, labelsUnique⟩ := facts k m hm
     have hm' : plan.prog.modules.val[k]? = some m := by rw [planProg]; exact hm
-    have inj := LiftPreparedLabels.prepared_labels_injective (d := false) prepared k mc hmc
+    have inj := LiftReachableFrames.prepared_labels_injective (d := false) prepared k mc hmc
     obtain ⟨forward, backward⟩ := closureNames_nodup idsUnique labelsUnique inj
     refine ⟨_, LiftSourceNames.prepared_module_at hm' hmc named hp forward backward⟩
   · intro k k' e e' he he' same

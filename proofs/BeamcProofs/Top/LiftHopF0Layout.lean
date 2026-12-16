@@ -79,8 +79,7 @@ theorem max_reg_in_loop_leaf {items : alloc.vec.Vec beamc_core.beam.BeamArg}
       obtain ⟨⟨r1, r2, r3⟩, hr, run⟩ := (bind_eq_ok _ _ _).mp run
       obtain ⟨i2, hi2, run⟩ := (bind_eq_ok _ _ _).mp run
       obtain ⟨m1, rfl, rfl⟩ := max_reg_in_leaf (simple a (List.mem_of_getElem? (index_some ha))) hr
-      have i2v : i2.val = i.val + 1 := by
-        have := hi2; scalar_tac
+      have i2v : i2.val = i.val + 1 := BeamcProofs.Lift.AtomTable.add_one_val hi2
       obtain ⟨m2, e2, e3⟩ := ih (by omega) run
       exact ⟨le_trans m1 m2, e2, e3⟩
     · obtain rfl := (Result.ok_injective run).symm
@@ -93,7 +92,7 @@ theorem max_reg_in_simple {a : beamc_core.beam.BeamArg} {mx my mf : U32} {r : U3
   | List l =>
     rw [BeamcCore.Lift.ssa.lift.max_reg_in] at run
     exact max_reg_in_loop_leaf simple _ rfl run
-  | _ => exact max_reg_in_leaf simple run
+  | _ => exact max_reg_in_leaf (by revert simple; simp [SimpleArg, SimpleLeaf]) run
 
 theorem instruction_layout_loop_simple {ins : beamc_core.beam.BeamInstr} {mx my mf : U32} {k : Usize}
     {out : U16 × alloc.vec.Vec beamc_core.beam.BeamArg × U32 × U32 × U32}
