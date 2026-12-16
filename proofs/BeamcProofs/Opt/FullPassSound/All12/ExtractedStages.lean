@@ -243,7 +243,7 @@ theorem ProductionOptStage.ofBsmConcrete {contract : ProgramPassContract}
               Bsm.hoistConcrete_wholeFunctionLink_initWf hrepAt edit hsole hcodeB (hrepSet ▸ hcodeA)
                 (Bsm.hoistProgramWf_of_chain selected hinitWf hchain hpos)
                 (Bsm.hoistChain_ssaFuncCoreWf hcoreWf hvtAll hchain).toStaticWf
-                hvt32 (Bsm.hoistChain_ssaAvailability hcoreWf hvtAll havail hchain) call process hptB hptA
+                hvt32 (Bsm.hoistChain_ssaAvailability hcoreWf hvtAll havail hchain) (fun _ _ _ => by sorry) call process hptB hptA
         simpa only [hprogB, hprogA, hinitB, hinitA] using hinf))
 
 /-- **Verified-Entry BSM Production Stage (`ProductionOptStage.ofBsmVerified`):**

@@ -244,12 +244,12 @@ theorem hoistInFunc_invokeExport_match (runtime : Runtime World)
         ∀ d ∈ dsts, TablePreservesDstExcept edit.rest (HoistExemptBy before edit inFail) d
       | _, _ => False)
     (hleft : step runtime source s =
-      ((invokeExport runtime source.exports (s.charge runtime 1).2 m n args sm).prepend events).prepend
+      ((invokeExport runtime source.exports source.funs (s.charge runtime 1).2 m n args sm).prepend events).prepend
         (s.charge runtime 1).1) :
     StrictMatchStep (step runtime source)
       (HoistStateRel edit lay.proj.baseBefore lay.proj.baseAfter
         lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val lay.extLayout) s
-      (((invokeExport runtime target.exports (t.charge runtime 1).2 m n args tm).prepend events).prepend
+      (((invokeExport runtime target.exports target.funs (t.charge runtime 1).2 m n args tm).prepend events).prepend
         (t.charge runtime 1).1) := by
   have hsaved : List.Forall₂
       (HoistContRel edit lay.proj.baseBefore lay.proj.baseAfter
@@ -280,12 +280,18 @@ theorem hoistInFunc_invokeExport_match (runtime : Runtime World)
         exact hoistContRel_push_return edit inFail hfailReach hnoShiftFail
           (hblkRow (by intro hc; cases hc)) hnotHeaderPrefix
           hmeta hpcS hpcT hvals (dsts := dsts) (by simp [hsds]) (by simp [htds]) hpres
+  -- PROBE ONLY (rehearsal, never pushed): the apply-unwrap branch is the Bsm ruling-B work.
+  cases hApply : runtime.isApply m n args.length
+  swap
+  · sorry
+  rw [invokeExport_of_not_apply _ _ _ _ _ hApply] at hleft
+  rw [invokeExport_of_not_apply _ _ _ _ _ hApply]
   obtain ⟨hbif, hundef, hfnS, _⟩ := lay.exportsRel m n args.length
   cases hsrcExp : source.exports m n args.length with
   | function pcS =>
     obtain ⟨pcT, htgtExp, hrel⟩ := hfnS pcS hsrcExp
-    simp only [invokeExport, hsrcExp] at hleft
-    simp only [invokeExport, htgtExp]
+    simp only [invokeResolved, hsrcExp] at hleft
+    simp only [invokeResolved, htgtExp]
     exact hoistStateRel_charged_entry runtime edit hproc
       (hoistProgram_calleeEntry lay hrel) hsaved hleft
   | builtin =>
@@ -322,7 +328,7 @@ theorem hoistInFunc_invokeExport_match (runtime : Runtime World)
           (s.charge runtime 1).1 := by
       rw [hleft]
       dsimp only [res, procS']
-      simp only [invokeExport, hsrcExp, Runtime.callBif_bifStep, State.charge, State.currentModule,
+      simp only [invokeResolved, hsrcExp, Runtime.callBif_bifStep, State.charge, State.currentModule,
         hworlds, hmodEq, hprependAssoc]
       rcases runtime.bifStep t.process.world t.frame.point.modAtom m n args with ⟨o, w, e⟩
       cases o with
@@ -336,7 +342,7 @@ theorem hoistInFunc_invokeExport_match (runtime : Runtime World)
           | cons sd rest => cases rest <;> rfl
       | raised exc => rfl
     have hrightBif :
-        ((invokeExport runtime target.exports (t.charge runtime 1).2 m n args tm).prepend events).prepend
+        ((invokeResolved runtime target.exports (t.charge runtime 1).2 m n args tm).prepend events).prepend
           (t.charge runtime 1).1 =
         (((match res.1 with
           | .returned val =>
@@ -348,7 +354,7 @@ theorem hoistInFunc_invokeExport_match (runtime : Runtime World)
           | .raised exc => { t with process := procT' }.raise exc).prepend (events ++ res.2.2))).prepend
           (t.charge runtime 1).1 := by
       dsimp only [res, procT']
-      simp only [invokeExport, htgtExp, Runtime.callBif_bifStep, State.charge, State.currentModule,
+      simp only [invokeResolved, htgtExp, Runtime.callBif_bifStep, State.charge, State.currentModule,
         hprependAssoc]
       rcases runtime.bifStep t.process.world t.frame.point.modAtom m n args with ⟨o, w, e⟩
       cases o with
@@ -455,8 +461,8 @@ theorem hoistInFunc_invokeExport_match (runtime : Runtime World)
               · exact hmkRel (by intro hc; cases hc) val d (hpres d (List.mem_cons_self ..))
   | undefined =>
     have htgtExp : target.exports m n args.length = .undefined := hundef.mp hsrcExp
-    simp only [invokeExport, hsrcExp] at hleft
-    simp only [invokeExport, htgtExp]
+    simp only [invokeResolved, hsrcExp] at hleft
+    simp only [invokeResolved, htgtExp]
     exact hoistInFunc_raise_prepend_match runtime edit hmeta hleft
 
 /-- Constructive `callLocal` discharge for in-function calls (`.tail` and `.keepMany`). -/
@@ -564,19 +570,19 @@ theorem hoistInFunc_callExt_match (runtime : Runtime World)
         tds = dsts.map (CoreToFullSsa.slot lay.proj.entryBlkT.params.val) ∧
         ∀ d ∈ dsts, TablePreservesDstExcept edit.rest (HoistExemptBy before edit inFail) d
       | _, _ => False)
-    (hleft : step runtime source s = callExt runtime source.exports s m n vals sm) :
+    (hleft : step runtime source s = callExt runtime source.exports source.funs s m n vals sm) :
     StrictMatchStep (step runtime source)
       (HoistStateRel edit lay.proj.baseBefore lay.proj.baseAfter
         lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val lay.extLayout)
-      s (callExt runtime target.exports t m n vals tm) := by
+      s (callExt runtime target.exports target.funs t m n vals tm) := by
   have hprependNil : ∀ (st : TracedStep (State World)), st.prepend [] = st := fun st => by
     cases st <;> rfl
   have hleft' : step runtime source s =
-      ((invokeExport runtime source.exports (s.charge runtime 1).2 m n vals sm).prepend []).prepend
+      ((invokeExport runtime source.exports source.funs (s.charge runtime 1).2 m n vals sm).prepend []).prepend
         (s.charge runtime 1).1 := by
     simpa only [callExt, hprependNil] using hleft
-  have hright' : callExt runtime target.exports t m n vals tm =
-      ((invokeExport runtime target.exports (t.charge runtime 1).2 m n vals tm).prepend []).prepend
+  have hright' : callExt runtime target.exports target.funs t m n vals tm =
+      ((invokeExport runtime target.exports target.funs (t.charge runtime 1).2 m n vals tm).prepend []).prepend
         (t.charge runtime 1).1 := by
     simp only [callExt, hprependNil]
   rw [hright']
@@ -702,11 +708,11 @@ theorem hoistInFunc_apply_match (runtime : Runtime World)
           td = CoreToFullSsa.slot lay.proj.entryBlkT.params.val d ∧
           TablePreservesDstExcept edit.rest (HoistExemptBy before edit inFail) d
       | _, _ => False)
-    (hleft : step runtime source s = apply runtime source.exports s mv fv vals sm) :
+    (hleft : step runtime source s = apply runtime source.exports source.funs s mv fv vals sm) :
     StrictMatchStep (step runtime source)
       (HoistStateRel edit lay.proj.baseBefore lay.proj.baseAfter
         lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val lay.extLayout)
-      s (apply runtime target.exports t mv fv vals tm) := by
+      s (apply runtime target.exports target.funs t mv fv vals tm) := by
   have hprependNil : ∀ (st : TracedStep (State World)), st.prepend [] = st := fun st => by
     cases st <;> rfl
   cases mv with

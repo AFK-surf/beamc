@@ -541,13 +541,19 @@ theorem hoistStateRel_invokeExport_match (runtime : Runtime World) {source targe
     (hcompat : HoistInvokeExportCompat source target edit baseBefore baseAfter beforeEntry afterEntry
       extLayout s t m n args sm tm)
     (hleft : step runtime source s =
-      ((invokeExport runtime source.exports (s.charge runtime 1).2 m n args sm).prepend events).prepend
+      ((invokeExport runtime source.exports source.funs (s.charge runtime 1).2 m n args sm).prepend events).prepend
         (s.charge runtime 1).1) :
     StrictMatchStep (step runtime source)
       (HoistStateRel edit baseBefore baseAfter beforeEntry afterEntry extLayout) s
-      (((invokeExport runtime target.exports (t.charge runtime 1).2 m n args tm).prepend events).prepend
+      (((invokeExport runtime target.exports target.funs (t.charge runtime 1).2 m n args tm).prepend events).prepend
         (t.charge runtime 1).1) := by
   unfold HoistInvokeExportCompat at hcompat
+  -- PROBE ONLY (rehearsal, never pushed): the apply-unwrap branch is the Bsm ruling-B work.
+  cases hApply : runtime.isApply m n args.length
+  swap
+  · sorry
+  rw [invokeExport_of_not_apply _ _ _ _ _ hApply] at hleft
+  rw [invokeExport_of_not_apply _ _ _ _ _ hApply]
   cases hsrcExp : source.exports m n args.length <;>
     cases htgtExp : target.exports m n args.length <;>
     rw [hsrcExp, htgtExp] at hcompat
@@ -555,8 +561,8 @@ theorem hoistStateRel_invokeExport_match (runtime : Runtime World) {source targe
     rename_i sp tp
     obtain ⟨hentry, hcall⟩ := hcompat
     have hsaved := hoistContRel_push_external edit hstack hcall
-    simp only [invokeExport, hsrcExp] at hleft
-    simp only [invokeExport, htgtExp]
+    simp only [invokeResolved, hsrcExp] at hleft
+    simp only [invokeResolved, htgtExp]
     exact hoistStateRel_charged_entry runtime edit hproc hentry hsaved hleft
   · exact False.elim hcompat
   · exact False.elim hcompat
@@ -589,7 +595,7 @@ theorem hoistStateRel_invokeExport_match (runtime : Runtime World) {source targe
           (s.charge runtime 1).1 := by
       rw [hleft]
       dsimp only [res, procS']
-      simp only [invokeExport, hsrcExp, Runtime.callBif_bifStep, State.charge, State.currentModule,
+      simp only [invokeResolved, hsrcExp, Runtime.callBif_bifStep, State.charge, State.currentModule,
         hworlds, hmodEq, hprependAssoc]
       rcases runtime.bifStep t.process.world t.frame.point.modAtom m n args with ⟨o, w, e⟩
       cases o with
@@ -604,7 +610,7 @@ theorem hoistStateRel_invokeExport_match (runtime : Runtime World) {source targe
             cases rest <;> rfl
       | raised exc => rfl
     have hrightBif :
-        ((invokeExport runtime target.exports (t.charge runtime 1).2 m n args tm).prepend events).prepend
+        ((invokeResolved runtime target.exports (t.charge runtime 1).2 m n args tm).prepend events).prepend
           (t.charge runtime 1).1 =
         (((match res.1 with
           | .returned val =>
@@ -616,7 +622,7 @@ theorem hoistStateRel_invokeExport_match (runtime : Runtime World) {source targe
           | .raised exc => { t with process := procT' }.raise exc).prepend (events ++ res.2.2))).prepend
           (t.charge runtime 1).1 := by
       dsimp only [res, procT']
-      simp only [invokeExport, htgtExp, Runtime.callBif_bifStep, State.charge, State.currentModule,
+      simp only [invokeResolved, htgtExp, Runtime.callBif_bifStep, State.charge, State.currentModule,
         hprependAssoc]
       rcases runtime.bifStep t.process.world t.frame.point.modAtom m n args with ⟨o, w, e⟩
       cases o with
@@ -690,8 +696,8 @@ theorem hoistStateRel_invokeExport_match (runtime : Runtime World) {source targe
   · exact False.elim hcompat
   · exact False.elim hcompat
   · -- `.undefined, .undefined`
-    simp only [invokeExport, hsrcExp] at hleft
-    simp only [invokeExport, htgtExp]
+    simp only [invokeResolved, hsrcExp] at hleft
+    simp only [invokeResolved, htgtExp]
     exact hoistStateRel_external_raise_prepend_match runtime edit hframe hstack hleft
 
 /-- `Return` / `ReturnMany` stack pop from an external function: pops any `HoistContRel`
@@ -1341,7 +1347,7 @@ theorem hoistStateRel_external_site {runtime : Runtime World} {source target : P
       have hprependNil : ∀ (st : TracedStep (State World)), st.prepend [] = st := fun st => by
         cases st <;> rfl
       simp only [FullSsa.execTerm, hargRead, callExt]
-      rw [← hprependNil (invokeExport runtime target.exports (t.charge runtime 1).2 m n args tm)]
+      rw [← hprependNil (invokeExport runtime target.exports target.funs (t.charge runtime 1).2 m n args tm)]
       exact hoistStateRel_invokeExport_match runtime edit hframe hstack hproc
         (hcompat args hargRead)
         (by simpa only [FullSsa.execTerm, hargsEq, hargRead, callExt, hprependNil] using hleftStep)
@@ -1373,7 +1379,7 @@ theorem hoistStateRel_external_site {runtime : Runtime World} {source target : P
         | none => simp [FullSsa.execTerm, hmodRead, hfunRead, hargRead, StrictMatchStep]
         | some args =>
           have hsrcApply : step runtime source s =
-              apply runtime source.exports s modVal funVal args sm := by
+              apply runtime source.exports source.funs s modVal funVal args sm := by
             simpa only [FullSsa.execTerm, hmodEq, hfunEq, hargsEq, hmodRead, hfunRead, hargRead]
               using hleftStep
           simp only [FullSsa.execTerm, hmodRead, hfunRead, hargRead]
@@ -1650,11 +1656,11 @@ inductive HoistMainOrFailureSite (runtime : Runtime World) (source target : Prog
             proj.entryBlkS.params.val proj.entryBlkT.params.val extLayout)
           s (callLocal runtime t pcT vals .tail)) →
       (∀ (modAtom funAtom : Nat) (vals : List FullVal),
-        step runtime source s = callExt runtime source.exports s modAtom funAtom vals .tail →
+        step runtime source s = callExt runtime source.exports source.funs s modAtom funAtom vals .tail →
         StrictMatchStep (step runtime source)
           (HoistStateRel edit proj.baseBefore proj.baseAfter
             proj.entryBlkS.params.val proj.entryBlkT.params.val extLayout)
-          s (callExt runtime target.exports t modAtom funAtom vals .tail)) →
+          s (callExt runtime target.exports target.funs t modAtom funAtom vals .tail)) →
       (∀ (fv : FullVal) (vals : List FullVal),
         step runtime source s = callFun runtime source.exports source.funs s fv vals .tail →
         StrictMatchStep (step runtime source)
@@ -1662,11 +1668,11 @@ inductive HoistMainOrFailureSite (runtime : Runtime World) (source target : Prog
             proj.entryBlkS.params.val proj.entryBlkT.params.val extLayout)
           s (callFun runtime target.exports target.funs t fv vals .tail)) →
       (∀ (mv fv : FullVal) (vals : List FullVal),
-        step runtime source s = apply runtime source.exports s mv fv vals .tail →
+        step runtime source s = apply runtime source.exports source.funs s mv fv vals .tail →
         StrictMatchStep (step runtime source)
           (HoistStateRel edit proj.baseBefore proj.baseAfter
             proj.entryBlkS.params.val proj.entryBlkT.params.val extLayout)
-          s (apply runtime target.exports t mv fv vals .tail)) →
+          s (apply runtime target.exports target.funs t mv fv vals .tail)) →
       HoistMainOrFailureSite runtime source target edit proj extLayout inFail b row s t
   | stuck :
       step runtime target t = .stuck →

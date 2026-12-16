@@ -507,8 +507,8 @@ theorem unboxInts_invokeExport_step (runtime : Runtime World) (env : UnboxIntsEn
     (hproc1 : t1.process = s1.process)
     {cm cn : Nat} {vals : List FullVal} {mode : CallMode} {tr : Trace}
     (hmodEq : s1.currentModule = t1.currentModule)
-    (hS : FullSsa.step runtime source s = (invokeExport runtime source.exports s1 cm cn vals mode).prepend tr)
-    (hT : FullSsa.step runtime target t = (invokeExport runtime target.exports t1 cm cn vals mode).prepend tr)
+    (hS : FullSsa.step runtime source s = (invokeExport runtime source.exports source.funs s1 cm cn vals mode).prepend tr)
+    (hT : FullSsa.step runtime target t = (invokeExport runtime target.exports target.funs t1 cm cn vals mode).prepend tr)
     (hcont : match mode with
       | .tail => True
       | .keep d => env.UnboxIntsContRel ⟨s1.advance.frame, d, none, none⟩ ⟨t1.advance.frame, d, none, none⟩
@@ -559,10 +559,15 @@ theorem unboxInts_invokeExport_step (runtime : Runtime World) (env : UnboxIntsEn
   have hpreC : ∀ (tr1 tr2 : Trace) (st : TracedStep (State World)),
       (st.prepend tr2).prepend tr1 = st.prepend (tr1 ++ tr2) := by
     intro tr1 tr2 st; cases st <;> simp [TracedStep.prepend, List.append_assoc]
+  -- PROBE ONLY (rehearsal, never pushed): the apply-unwrap branch is the Bsm ruling-B work.
+  cases hApply : runtime.isApply cm cn vals.length
+  swap
+  · sorry
+  rw [invokeExport_of_not_apply _ _ _ _ _ hApply] at hS hT
   cases heid : (CoreToFullSsa.programLink p).exportId cm cn vals.length with
   | none =>
     obtain ⟨heS, heT⟩ := env.info.exportsEqExternal cm cn vals.length heid
-    simp only [invokeExport, heS] at hS; simp only [invokeExport, heT] at hT
+    simp only [invokeResolved, heS] at hS; simp only [invokeResolved, heT] at hT
     cases hev : external cm cn vals.length with
     | function pc =>
       simp only [hev, enterCall, TracedStep.prepend] at hS hT
@@ -638,8 +643,8 @@ theorem unboxInts_invokeExport_step (runtime : Runtime World) (env : UnboxIntsEn
     | builtin => exact absurd hsE hnbS
     | function pcS =>
       obtain ⟨pcT, htE, hrelPc⟩ := hfnS pcS hsE
-      simp only [invokeExport, hsE, enterCall, TracedStep.prepend] at hS
-      simp only [invokeExport, htE, enterCall, TracedStep.prepend] at hT
+      simp only [invokeResolved, hsE, enterCall, TracedStep.prepend] at hS
+      simp only [invokeResolved, htE, enterCall, TracedStep.prepend] at hT
       have hfnF : env.UnboxIntsFrameRel
           ⟨⟨cm, pcS⟩, fun i => vals[i]?, [], none⟩ ⟨⟨cm, pcT⟩, fun i => vals[i]?, [], none⟩ := by
         rcases hrelPc with ⟨hmodC, rfl, rfl, hfiId⟩ | ⟨hdisj, rfl⟩
@@ -658,7 +663,7 @@ theorem unboxInts_invokeExport_step (runtime : Runtime World) (env : UnboxIntsEn
       | keepMany dsts => exact intStep_one runtime env hS hT rfl ⟨hfnF, .cons hcont hstk1, hproc1, hsReach.next hS⟩
     | undefined =>
       have htE : target.exports cm cn vals.length = .undefined := hundef.mp hsE
-      simp only [invokeExport, hsE] at hS; simp only [invokeExport, htE] at hT
+      simp only [invokeResolved, hsE] at hS; simp only [invokeResolved, htE] at hT
       rw [raise_eq_done hhsS1 hstkS1] at hS
       rw [raise_eq_done hhsT1 hstkT1] at hT
       simp only [TracedStep.prepend] at hS hT

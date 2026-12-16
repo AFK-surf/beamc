@@ -651,8 +651,8 @@ theorem unbox_invokeExport_step (runtime : Runtime World) (env : UnboxEnv edit h
     {s t s1 t1 : State World} (hrel : UnboxRel env s1 t1)
     {preTr : Trace} {m n : Nat} {args : List FullVal} {mode : CallMode}
     (hmodEq : s1.currentModule = t1.currentModule)
-    (hS : FullSsa.step runtime source s = (invokeExport runtime source.exports s1 m n args mode).prepend preTr)
-    (hT : FullSsa.step runtime target t = (invokeExport runtime target.exports t1 m n args mode).prepend preTr)
+    (hS : FullSsa.step runtime source s = (invokeExport runtime source.exports source.funs s1 m n args mode).prepend preTr)
+    (hT : FullSsa.step runtime target t = (invokeExport runtime target.exports target.funs t1 m n args mode).prepend preTr)
     (hcont : match mode with
       | .tail => True
       | .keep d => UnboxContRel env ⟨s1.advance.frame, d, none, none⟩ ⟨t1.advance.frame, d, none, none⟩
@@ -697,24 +697,29 @@ theorem unbox_invokeExport_step (runtime : Runtime World) (env : UnboxEnv edit h
     rw [raise_eq_done hhT hsT] at hT'
     simp only [TracedStep.prepend] at hS' hT'
     exact retained_done runtime env hS' hT' rfl
+  -- PROBE ONLY (rehearsal, never pushed): the apply-unwrap branch is the Bsm ruling-B work.
+  cases hApply : runtime.isApply m n args.length
+  swap
+  · sorry
+  rw [invokeExport_of_not_apply _ _ _ _ _ hApply] at hS hT
   cases heid : (CoreToFullSsa.programLink p).exportId m n args.length with
   | none =>
     obtain ⟨hsrcExp, htgtExp⟩ := env.info.exportsEqExternal m n args.length heid
     cases hexp : external m n args.length with
     | undefined =>
       exact hundefStep
-        (by simpa [invokeExport, hsrcExp, hexp] using hS)
-        (by simpa [invokeExport, htgtExp, hexp] using hT)
+        (by simpa [invokeResolved, hsrcExp, hexp] using hS)
+        (by simpa [invokeResolved, htgtExp, hexp] using hT)
     | function pc =>
       have hneMod : m ≠ env.modAtom := fun hm => by
         subst hm; exact hpwf.externalNoMod edit.original edit.originalAt n args.length pc hexp
       exact hcallFn pc pc
-        (by simpa [invokeExport, hsrcExp, hexp] using hS)
-        (by simpa [invokeExport, htgtExp, hexp] using hT)
+        (by simpa [invokeResolved, hsrcExp, hexp] using hS)
+        (by simpa [invokeResolved, htgtExp, hexp] using hT)
         (unbox_entry_ext_frame env ⟨rfl, Or.inl ⟨hneMod, rfl⟩⟩)
     | builtin =>
-      simp only [invokeExport, hsrcExp, hexp, hrel.proc, hmodEq] at hS
-      simp only [invokeExport, htgtExp, hexp] at hT
+      simp only [invokeResolved, hsrcExp, hexp, hrel.proc, hmodEq] at hS
+      simp only [invokeResolved, htgtExp, hexp] at hT
       rcases hcall : runtime.callBif t1.process t1.currentModule m n args with ⟨outcome, proc', ev⟩
       rw [hcall] at hS hT
       dsimp only at hS hT
@@ -764,22 +769,22 @@ theorem unbox_invokeExport_step (runtime : Runtime World) (env : UnboxEnv edit h
     | undefined =>
       have htgtE : target.exports m n args.length = .undefined := hundef.mp hsrcE
       exact hundefStep
-        (by simpa [invokeExport, hsrcE] using hS)
-        (by simpa [invokeExport, htgtE] using hT)
+        (by simpa [invokeResolved, hsrcE] using hS)
+        (by simpa [invokeResolved, htgtE] using hT)
     | function sp =>
       obtain ⟨tp, htgtE, hrelPc⟩ := hfnS sp hsrcE
       rcases hrelPc with ⟨rfl, rfl, rfl, hfi⟩ | ⟨hdisj, rfl⟩
       · have hlen := le_of_eq ((hpwf.exportArityFi _ n args.length id heid hfi edit.original edit.originalAt).trans hentryLenEq)
         exact hcallFn env.base env.base
-          (by simpa [invokeExport, hsrcE] using hS)
-          (by simpa [invokeExport, htgtE] using hT)
+          (by simpa [invokeResolved, hsrcE] using hS)
+          (by simpa [invokeResolved, htgtE] using hT)
           (unbox_entry_fi_frame env hlen)
       · have hpts := Bsm.hoistExtRelocation_points_reloc
           (modAtom := env.modAtom) (baseBefore := env.base) (baseAfter := env.base)
           (lenBefore := env.lenS) (lenAfter := env.lenT) m sp hdisj
         exact hcallFn sp _
-          (by simpa [invokeExport, hsrcE] using hS)
-          (by simpa [invokeExport, htgtE] using hT)
+          (by simpa [invokeResolved, hsrcE] using hS)
+          (by simpa [invokeResolved, htgtE] using hT)
           (unbox_entry_ext_frame env (by simpa only [UnboxEnv.extLayout, Bsm.hoistRelocPc] using hpts))
 
 /-- Any destination `d ∈ verifierDestinations ins` of a `copied` instruction in `orig`

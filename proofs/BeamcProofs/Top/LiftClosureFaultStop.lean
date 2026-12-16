@@ -151,7 +151,7 @@ theorem unwrapped_stop {runtime : Runtime World} {source : LiftGuard.SourceProgr
     exact noNext e s' h
   | fault exc =>
     have ssaFault := LiftB0Resolve.resolution_transfer_unwrapped_other (tgtFuns := program.tables.funs)
-      (fun _ _ h => nomatch h) unwrapped classes
+      (by intro _ _ h; cases h) unwrapped classes
     obtain ⟨tr, final, done⟩ := LiftF0Sites.unwind_done ((s.charge runtime 1).2.charge runtime cost).2.process exc s.stack s.frame sourceClear stackClear
     have exits : LiftGuard.sourceStep runtime source s =
         .done ((s.charge runtime 1).1 ++ (callee.events values ++ (((s.charge runtime 1).2.charge runtime cost).1 ++ (evs ++ tr)))) final := by
@@ -165,7 +165,7 @@ theorem unwrapped_stop {runtime : Runtime World} {source : LiftGuard.SourceProgr
       targetClear agree exits
   | builtin m f xs =>
     have ssaBuiltin := LiftB0Resolve.resolution_transfer_unwrapped_other (tgtFuns := program.tables.funs)
-      (fun _ _ h => nomatch h) unwrapped classes
+      (by intro _ _ h; cases h) unwrapped classes
     have worldEq : t.process.world = s.process.world := (congrArg Process.world agree.process).symm
     cases invoked : runtime.bifStep s.process.world s.currentModule m f xs with
     | mk outcome rest =>
@@ -984,9 +984,9 @@ theorem closure2_const_target {runtime : Runtime World} {core : ssa.SsaProgram} 
     exact fetched
 
 /-- A constant (anything but a function) called as a closure faults with `badfun`. -/
-theorem not_fn_faults (exports : Exports) (funs : FunEntries) (values : List FullVal) {fn : FullVal}
+theorem not_fn_faults {runtime : Runtime World} (exports : Exports) (funs : FunEntries) (values : List FullVal) {fn : FullVal}
     (notFn : ∀ target env, fn ≠ .fn target env) :
-    ∃ exc, LiftIndirect.Resolution exports funs values (.closure fn) (.fault exc) :=
+    ∃ exc, LiftIndirect.Resolution runtime exports funs values (.closure fn) (.fault exc) :=
   ⟨_, .badFun notFn⟩
 
 /-- **A faulting closure dispatch behind a quiet target prefix is a stop site** (`fault_stop` with
@@ -998,7 +998,7 @@ theorem fault_stop_behind {runtime : Runtime World} {source : LiftGuard.SourcePr
     (prelude : LiftBranchTrace.Prefix runtime program t u setup)
     (pair : LiftIndirect.CallPair source s u values sourceMode targetMode callee call)
     (fetched : program.fetch u.frame.point = some (.reference (.control call)))
-    (beamFault : LiftIndirect.Resolution source.tables.exports source.tables.funs values callee (.fault exc))
+    (beamFault : LiftIndirect.Resolution runtime source.tables.exports source.tables.funs values callee (.fault exc))
     (classes : ∀ m f a, LiftB0Resolve.classify program.tables.exports m f a =
       LiftB0Resolve.classify source.tables.exports m f a)
     (sourceClear : s.frame.handlers = []) (targetClear : t.frame.handlers = [])

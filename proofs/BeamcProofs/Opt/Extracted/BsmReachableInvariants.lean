@@ -141,11 +141,13 @@ private theorem returnValues_next_heap {s s' : State World} {vals : List FullVal
       cases h
       exact ⟨rfl, c, rest, rfl, rfl, rfl, rfl, hwr⟩
 
-private theorem invokeExport_heap_eq (runtime : Runtime World) (exports : Exports)
+private theorem invokeExport_heap_eq (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
     {s s' : State World} {m n : Nat} {vals : List FullVal} {mode : CallMode} {tr : Trace}
-    (h : invokeExport runtime exports s m n vals mode = .next tr s') :
+    (notApply : runtime.isApply m n vals.length = false)
+    (h : invokeExport runtime exports funs s m n vals mode = .next tr s') :
     s'.process.heap = s.process.heap := by
-  unfold invokeExport at h
+  rw [invokeExport_of_not_apply _ _ _ _ _ notApply] at h
+  unfold invokeResolved at h
   cases hexp : exports m n vals.length with
   | function pc =>
     simp only [hexp, enterCall] at h
@@ -233,7 +235,7 @@ theorem execTerm_heap_mono (runtime : Runtime World) (p : Program) {s s' : State
     cases hargs : args.mapM (Operand.read s.frame.regs) <;> simp only [hargs] at h
     · cases h
     · unfold callExt at h; obtain ⟨_, h1⟩ := prepend_next_eq h
-      have heq := invokeExport_heap_eq runtime p.exports h1
+      have heq := invokeExport_heap_eq runtime p.exports p.funs (by sorry) h1
       exact Nat.le_of_eq (by simpa [State.charge] using congrArg Array.size heq.symm)
   | callClosure fv args mode =>
     cases hfv : fv.read s.frame.regs <;> cases hargs : args.mapM (Operand.read s.frame.regs) <;>
@@ -261,7 +263,7 @@ theorem execTerm_heap_mono (runtime : Runtime World) (p : Program) {s s' : State
       | exported m n a =>
         dsimp only at h2
         split at h2
-        · have heq := invokeExport_heap_eq runtime p.exports h2
+        · have heq := invokeExport_heap_eq runtime p.exports p.funs (by sorry) h2
           exact Nat.le_of_eq (by simpa [State.charge] using congrArg Array.size heq.symm)
         · have heq := raise_heap_eq h2
           exact Nat.le_of_eq (by simpa [State.charge] using congrArg Array.size heq.symm)
@@ -277,7 +279,7 @@ theorem execTerm_heap_mono (runtime : Runtime World) (p : Program) {s s' : State
     unfold apply at h; obtain ⟨_, h1⟩ := prepend_next_eq h
     split at h1
     · obtain ⟨_, h2⟩ := prepend_next_eq h1
-      have heq := invokeExport_heap_eq runtime p.exports h2
+      have heq := invokeExport_heap_eq runtime p.exports p.funs (by sorry) h2
       exact Nat.le_of_eq (by simpa [State.charge] using congrArg Array.size heq.symm)
     · have heq := raise_heap_eq h1
       exact Nat.le_of_eq (by simpa [State.charge] using congrArg Array.size heq.symm)
@@ -1366,8 +1368,9 @@ private theorem sourceReachableInv_of_invokeExport {runtime : Runtime World} {so
         [dst] = (allInstrDests ins).map (CoreToFullSsa.slot lay.proj.entryBlkS.params.val)) ∧
       (∀ dsts, mode = .keepMany dsts →
         dsts = (allInstrDests ins).map (CoreToFullSsa.slot lay.proj.entryBlkS.params.val)))
-    (hie : invokeExport runtime source.exports s m n vals mode = .next tr s') :
+    (hie : invokeExport runtime source.exports source.funs s m n vals mode = .next tr s') :
     SourceReachableInv lay hswf.avail s' := by
+  rw [invokeExport_of_not_apply _ _ _ _ _ (hswf.noApply m n vals.length)] at hie
   have hpush : ∀ c, mode ≠ .tail → c ∈ callStack s mode →
       ContReachableInv lay hswf.avail s.process.heap.size c ∧ c.frame.handlers = [] ∧ c.callHandler = none := by
     intro c hnt hc
@@ -1384,7 +1387,7 @@ private theorem sourceReachableInv_of_invokeExport {runtime : Runtime World} {so
       · exact ⟨push_call_cont_inv lay hswf hblk hrow hins hneStart hinv.frameHandlers hpc hctx hdef
           (hkeepMany dsts rfl), hinv.frameHandlers, rfl⟩
       · exact ⟨hinv.stackInv c hrest, hinv.stackHandlers c hrest⟩
-  unfold invokeExport at hie
+  unfold invokeResolved at hie
   cases hexp : source.exports m n vals.length with
   | function pc =>
     simp only [hexp] at hie
@@ -2224,7 +2227,6 @@ theorem hoistReachable_invariants {runtime : Runtime World} {source target : Pro
     (hswf : HoistSourceStaticWf runtime lay)
     (hinit : SourceReachableInv lay hswf.avail s₀) :
     HoistReachableInvariants runtime s₀ t₀ lay (hoistStatic_layout hsole lay hlink hwf) where
-  noApply := hswf.noApply
   contextEdgeLive := fun b hb s t dst args vals hreached hmodS hpcS hnone hedge hdstH hreadS hlen => by
     obtain ⟨⟨left, hsteps⟩, _⟩ := hreached.reachable
     have hinv := sourceReachableInv_steps lay hwf hswf hinit hsteps

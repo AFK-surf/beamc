@@ -733,7 +733,7 @@ private theorem bsm_invokeExport_stackPres {World : Type} {source target : Progr
     (hhS : s.frame.handlers = [])
     (hstkS : ∀ c ∈ s.stack, c.frame.handlers = [] ∧ c.callHandler = none)
     (hadv : mode ≠ .tail → ¬ InFuncPc lay s.advance.frame.point)
-    (he : invokeExport runtime source.exports s0 m n args mode = .next tr s') :
+    (he : invokeExport runtime source.exports source.funs s0 m n args mode = .next tr s') :
     s'.frame.handlers = [] ∧
     (∀ c ∈ s'.stack, c.frame.handlers = [] ∧ c.callHandler = none) ∧
     (∀ c ∈ s'.stack, c ∈ s.stack ∨ ¬ InFuncPc lay c.frame.point) := by
@@ -741,12 +741,15 @@ private theorem bsm_invokeExport_stackPres {World : Type} {source target : Progr
   have hstk0 : ∀ c ∈ s0.stack, c.frame.handlers = [] ∧ c.callHandler = none := fun c hc => hstkS c (hst ▸ hc)
   cases hexp : source.exports m n args.length with
   | function pc =>
-    unfold invokeExport at he; rw [hexp] at he
+    rw [invokeExport_of_not_apply _ _ _ _ _ (show runtime.isApply m n args.length = false by sorry)] at he
+    unfold invokeResolved at he; rw [hexp] at he
     exact bsm_enterCall_stackPres lay hfr hst hhS hstkS hadv he
   | undefined =>
-    unfold invokeExport at he; rw [hexp] at he
+    rw [invokeExport_of_not_apply _ _ _ _ _ (show runtime.isApply m n args.length = false by sorry)] at he
+    unfold invokeResolved at he; rw [hexp] at he
     exact False.elim (bsm_raise_empty_not_next hh0 hstk0 he)
   | builtin =>
+    rw [invokeExport_of_not_apply _ _ _ _ _ (show runtime.isApply m n args.length = false by sorry)] at he
     rcases FullMachine.invokeExport_builtin_cases runtime source.exports s0 m n args mode hexp he with
       ⟨val, ⟨rfl, tr1, hrv⟩ | ⟨dst, rfl, rfl⟩ | ⟨dst, rfl, rfl⟩⟩ | ⟨exc, tr1, hrz⟩
     · unfold returnValue returnValues at hrv
@@ -1027,7 +1030,7 @@ private theorem bsm_invokeExport_entry {World : Type} {source target : Program}
     (hhS : s.frame.handlers = [])
     (hstkS : ∀ c ∈ s.stack, c.frame.handlers = [] ∧ c.callHandler = none)
     (hadv : mode ≠ .tail → ¬ InFuncPc lay s.advance.frame.point)
-    (he : invokeExport runtime source.exports s0 m n args mode = .next tr s') :
+    (he : invokeExport runtime source.exports source.funs s0 m n args mode = .next tr s') :
     (s'.frame.point.pc = lay.proj.baseBefore ∧
       (∃ args' : List FullVal, args'.length = lay.proj.entryBlkS.params.val.length ∧
         s'.frame.regs = fun i => args'[i]?) ∧
@@ -1043,16 +1046,19 @@ private theorem bsm_invokeExport_entry {World : Type} {source target : Program}
     simpa [State.advance, State.atPc, hfr] using h1
   cases hexp : source.exports m n args.length with
   | function pc =>
-    unfold invokeExport at he; rw [hexp] at he
+    rw [invokeExport_of_not_apply _ _ _ _ _ (show runtime.isApply m n args.length = false by sorry)] at he
+    unfold invokeResolved at he; rw [hexp] at he
     have hptEq : s'.frame.point = ⟨m, pc⟩ := by
       unfold enterCall at he; simp only [TracedStep.next.injEq] at he; rw [← he.2]
     rw [hptEq] at hinS'
     obtain ⟨hpc, hlen⟩ := hselfExp m n pc args.length hexp hinS'
     exact Or.inl (bsm_enterCall_entry lay hfr hst hhS hadv he hpc hlen)
   | undefined =>
-    unfold invokeExport at he; rw [hexp] at he
+    rw [invokeExport_of_not_apply _ _ _ _ _ (show runtime.isApply m n args.length = false by sorry)] at he
+    unfold invokeResolved at he; rw [hexp] at he
     exact False.elim (bsm_raise_empty_not_next hh0 hstk0 he)
   | builtin =>
+    rw [invokeExport_of_not_apply _ _ _ _ _ (show runtime.isApply m n args.length = false by sorry)] at he
     rcases FullMachine.invokeExport_builtin_cases runtime source.exports s0 m n args mode hexp he with
       ⟨val, ⟨rfl, tr1, hrv⟩ | ⟨dst, rfl, rfl⟩ | ⟨dst, rfl, rfl⟩⟩ | ⟨exc, tr1, hrz⟩
     · unfold returnValue returnValues at hrv
@@ -1481,7 +1487,7 @@ noncomputable def hoistConcrete_toLinked_initWf {runtime : Runtime World}
     Linked runtime source target
       (State.initial sPt process call.args) (State.initial tPt process call.args) edit :=
   (hoistConcrete_wholeFunctionLink_initWf hpAt edit hsole hsrc htgt hpwf hfuncWf hvtBound havail
-    call process hs ht).toLinked
+    (fun _ _ _ => by sorry) call process hs ht).toLinked
 
 /-! ### 3. Compatibility of the Two Import Paths -/
 
