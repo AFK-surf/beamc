@@ -2662,6 +2662,27 @@ mod concrete_tests {
         assert!(checked > 30_000 && defined > checked / 2, "{checked} {defined}");
     }
 
+    /// Falling through into a cut label ends the segment there with the edge to that block
+    /// (the next block's code is its own segment, never inlined into this one).
+    #[test]
+    fn fallthrough_into_a_cut_label_ends_the_segment() {
+        let ops = alloc::vec![MachOp::MovRI { dst: 0, imm: 5 }, MachOp::Label(1), MachOp::MovRI { dst: 0, imm: 7 }, MachOp::Ret];
+        let m = pf(ops, 0, 0, 1);
+        let mut ar = Arena::new();
+        let out = produce(&mut ar, &m, Target::LinuxX86_64, 2, &[(1, 1)], &[]).unwrap();
+        assert_eq!(out.cut_labels, alloc::vec![0, 1]);
+        let mut r0: [W; 64] = [Some(0); 64];
+        r0[RSP as usize] = Some(SP0);
+        r0[RCTX as usize] = Some(CTX0);
+        let fresh = || SegSt { r: BTreeMap::new(), mem: BTreeMap::new(), flags: None, r0 };
+        let (e0, s0) = run_seg(&ar, &out.segs[0], fresh()).unwrap();
+        assert!(matches!(e0, SegEnd::Edge { block: 1, .. }), "{e0:?}");
+        assert_eq!(s0.reg(0), Some(5));
+        let (e1, s1) = run_seg(&ar, &out.segs[1], fresh()).unwrap();
+        assert!(matches!(e1, SegEnd::Return { .. }), "{e1:?}");
+        assert_eq!(s1.reg(0), Some(7));
+    }
+
     /// `sp` / `ctx` are never written (only through `FrameEnter` / `FrameExit`): refused.
     #[test]
     fn writes_of_sp_and_ctx_are_refused() {
