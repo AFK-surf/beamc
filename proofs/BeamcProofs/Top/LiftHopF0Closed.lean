@@ -106,6 +106,13 @@ theorem constInputs :
   bound := fun _ _ _ _ _ _ _ _ _ site => site.lifted.emitsIn_bindings site.emission
   atoms := LiftAtomSite.constAtoms
 
+/-- **`F0NyNarrow`** (frames switch): the Y area of an F0 function is at most 1024 slots. WIP (F-A,
+U1): from `allocate*`'s `StackNeed ≤ 1024` (`twoUnsignedShape` / `allocateHeapShape`) and the
+validated Y operands (`y < 1024`) through `compute_layout`, the Y half of L1's
+`compute_layout_arg`. -/
+theorem f0NyNarrow : LiftF0Sites.F0NyNarrow := by
+  sorry
+
 /-- **The narrow lift hop, closed.** Every real lifter output the narrow certified build accepts
 refines its canonical source from every booted export. -/
 theorem liftHop_f0_closed
@@ -140,6 +147,7 @@ theorem liftHop_f0_closed
       inBlock := inBlockF0
       below := registersBelow
       noY := f0NoY_of f0_plain
+      nyNarrow := f0NyNarrow
       dstPlain := moveDstPlain_of_placed f0Placed
       uniqueIds := uniqueIds
       fits := placementFits

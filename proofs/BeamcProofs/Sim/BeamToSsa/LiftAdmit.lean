@@ -75,11 +75,11 @@ def callLastShape (ins : beam.BeamInstr) : Prop :=
 
 /-- `allocate StackNeed Live`: two unsigned counts. -/
 def twoUnsignedShape (ins : beam.BeamInstr) : Prop :=
-  ∃ (n m : U64), ins.args.val = [.Unsigned n, .Unsigned m]
+  ∃ (n m : U64), ins.args.val = [.Unsigned n, .Unsigned m] ∧ n.val ≤ 1024
 
 /-- `allocate_heap StackNeed HeapNeed Live`: three unsigned counts (a heap need in words). -/
 def allocateHeapShape (ins : beam.BeamInstr) : Prop :=
-  ∃ (n h m : U64), ins.args.val = [.Unsigned n, .Unsigned h, .Unsigned m]
+  ∃ (n h m : U64), ins.args.val = [.Unsigned n, .Unsigned h, .Unsigned m] ∧ n.val ≤ 1024
 
 /-- `deallocate N`. -/
 def deallocateShape (ins : beam.BeamInstr) : Prop :=

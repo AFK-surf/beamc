@@ -103,7 +103,7 @@ theorem opcode_allowed_true {op : U16} (h : ssa.program.opcode_allowed op = ok t
             subst this
             exact List.mem_of_getElem? hy
         simp [ssa.program.CERTIFIED_OPCODES, Array.make] at mem
-        rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp [opcodes_eq]
+        rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp [opcodes_eq]
       · simp only [same, ↓reduceIte] at hf
         cases Result.ok_injective hf
         exact inv now
@@ -307,6 +307,7 @@ private theorem all_y_true {items : Slice beam.BeamArg} (h : ssa.program.all_y i
     · simp only [lt, ↓reduceIte] at step
       have lt' := slt.mp lt
       rw [sidx_eq lt', bind_ok] at step
+      obtain ⟨b, hb, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
       obtain ⟨all1, hall1, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
       obtain ⟨k1, hk1, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
       have e := ControlFlow.cont.inj (Result.ok_injective step)
@@ -314,14 +315,16 @@ private theorem all_y_true {items : Slice beam.BeamArg} (h : ssa.program.all_y i
       obtain ⟨rfl, rfl⟩ := e
       have kv := succ_val hk1
       intro t j hj h2
+      have both : b = true ∧ all = true := by
+        cases b <;> simp only [Bool.false_eq_true, ↓reduceIte] at hall1 <;>
+          cases Result.ok_injective hall1 <;> simp_all
       rcases Nat.lt_or_ge j k.val with lt2 | ge
-      · have t' : all = true := by
-          revert hall1 t; generalize items.val[k.val] = x
-          intro hall1 t; cases x <;> simp_all
-        exact inv t' j hj lt2
+      · exact inv both.2 j hj lt2
       · have : j = k.val := by omega
         subst this
-        generalize ex : items.val[k.val] = x at hall1 ⊢
+        have hb' := both.1
+        subst hb'
+        generalize ex : items.val[k.val] = x at hb ⊢
         cases x <;> simp_all
     · simp only [lt, ↓reduceIte] at step
       exact absurd step done_cont
@@ -332,6 +335,7 @@ private theorem all_y_true {items : Slice beam.BeamArg} (h : ssa.program.all_y i
     by_cases lt : k < Slice.len items
     · simp only [lt, ↓reduceIte] at step
       rw [sidx_eq (slt.mp lt), bind_ok] at step
+      obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
       obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
       obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
       exact absurd step cont_done
@@ -345,6 +349,11 @@ private theorem all_y_true {items : Slice beam.BeamArg} (h : ssa.program.all_y i
 private theorem deref_args' {α} (v : alloc.vec.Vec α) : (alloc.vec.Vec.deref v).val = v.val := by
   show (Slice.from v.val v.property).val = v.val
   rw [Slice.from_val]
+
+private theorem stack_need_true {a : beam.BeamArg} (h : ssa.program.stack_need_narrow a = ok true) :
+    ∃ n : U64, a = .Unsigned n ∧ n.val ≤ 1024 := by
+  cases a <;> simp [ssa.program.stack_need_narrow] at h
+  case Unsigned n => exact ⟨n, rfl, by scalar_tac⟩
 
 private theorem list_one {α} {l : List α} {a : α} (len : l.length = 1) (h0 : l[0]? = some a) :
     l = [a] := by
@@ -509,12 +518,11 @@ private theorem narrow_instr_rest {ins : beam.BeamInstr} (not171 : ins.opcode �
       · simp at h
       simp only [↓reduceIte] at h
       obtain ⟨a1, h1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      have u0 : ∃ k, a0 = .Unsigned k := by cases a0 <;> first | exact ⟨_, rfl⟩ | simp at hb2
+      obtain ⟨n, rfl, le⟩ := stack_need_true hb2
       have u1 : ∃ k, a1 = .Unsigned k := by cases a1 <;> first | exact ⟨_, rfl⟩ | simp at h
-      obtain ⟨n, rfl⟩ := u0
       obtain ⟨m, rfl⟩ := u1
       exact adm _ mem_allocate (by simp [o12, BeamcProofs.Sim.BeamToSsa.LiftAdmit.specAllocate])
-        ⟨n, m, list_two (vec_len_eq two) (vec_get h0) (vec_get h1)⟩
+        ⟨n, m, list_two (vec_len_eq two) (vec_get h0) (vec_get h1), le⟩
     · simp only [two, ↓reduceIte] at h
       simp at h
   simp only [o12, ↓reduceIte] at h
@@ -533,14 +541,13 @@ private theorem narrow_instr_rest {ins : beam.BeamInstr} (not171 : ins.opcode �
       · simp at h
       simp only [↓reduceIte] at h
       obtain ⟨a2, h2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      have u0 : ∃ k, a0 = .Unsigned k := by cases a0 <;> first | exact ⟨_, rfl⟩ | simp at hb2
+      obtain ⟨n, rfl, le⟩ := stack_need_true hb2
       have u1 : ∃ k, a1 = .Unsigned k := by cases a1 <;> first | exact ⟨_, rfl⟩ | simp at hb3
       have u2 : ∃ k, a2 = .Unsigned k := by cases a2 <;> first | exact ⟨_, rfl⟩ | simp at h
-      obtain ⟨n, rfl⟩ := u0
       obtain ⟨hp, rfl⟩ := u1
       obtain ⟨m, rfl⟩ := u2
       exact adm _ mem_allocateHeap (by simp [o13, BeamcProofs.Sim.BeamToSsa.LiftAdmit.specAllocateHeap])
-        ⟨n, hp, m, list_three (vec_len_eq three) (vec_get h0) (vec_get h1) (vec_get h2)⟩
+        ⟨n, hp, m, list_three (vec_len_eq three) (vec_get h0) (vec_get h1) (vec_get h2), le⟩
     · simp only [three, ↓reduceIte] at h
       simp at h
   simp only [o13, ↓reduceIte] at h

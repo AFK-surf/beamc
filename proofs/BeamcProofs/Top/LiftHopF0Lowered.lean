@@ -13,7 +13,7 @@ open Aeneas Aeneas.Std
 open BeamcProofs.Spec
 open BeamcProofs.Sim BeamcProofs.Sim.BeamToSsa
 open private lowerSingle inert callExt callLocal arguments lowerComparison lowerBits lowerStructured
-  lowerFloat lowerBitsExtra lowerRecords lowerFrameAndTypes typeTest from BeamcProofs.Frontend.DecodeInstructions
+  lowerFloat lowerBitsExtra lowerRecords lowerFrameAndTypes typeTest comparison from BeamcProofs.Frontend.DecodeInstructions
 open private decodeTypeGuardKind from BeamcProofs.Sim.BeamToSsa.LiftGuard
 
 /-- The extended decoders (`.guard` / `.data` / `.select` / `.raise` / `.trim`) never decode an
@@ -207,7 +207,7 @@ theorem lowered_frame_exec {ctx : Frontend.Context} {pc : Nat} {ins : beamc_core
     generalize ins.args.val = args at ref
     simp only [lowerSingle, lowerComparison, lowerBits, lowerStructured, lowerFloat, lowerBitsExtra,
       lowerRecords, lowerFrameAndTypes, Option.orElse_eq_orElse] at ref
-    split at ref <;> (try simp at ref)
+    split at ref <;> (try simp [comparison] at *)
     all_goals first
       | (obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp ref
          exact ⟨_, _, rfl, .gcSafepoint _⟩)
