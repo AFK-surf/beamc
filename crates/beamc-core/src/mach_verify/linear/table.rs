@@ -139,6 +139,8 @@ pub enum RtKind {
     /// The receive thunks (`recv_peek` / `recv_next` / `recv_remove` / `recv_wait`): the
     /// mailbox rows of Front C (#1704, `RowSem.recvPeek` …); `recv_wait` suspends.
     RtRecv,
+    /// `CallRt Send` (Front C #1704).
+    RtSend,
 }
 
 impl RtKind {
@@ -208,19 +210,25 @@ pub(crate) fn call_suspends(t: RtEntry, b: Admitted) -> bool {
 /// R-RT-XENTRY / ApplyMfaPacked, R-GROW, R-RT-MakeFun, R-RT-ApplyFun, R-RT-MAILBOX / RT-RECVWAIT).
 /// Every other thunk has no row (`unmodeledRow`). A row with no `MachEv` row yet (the receive
 /// rows until Front C's #1704 moves onto this table) is not admitted.
-pub(crate) const RT_ENTRIES: [RtEntry; 12] = [
+pub(crate) const RT_ENTRIES: [RtEntry; 13] = [
     RtEntry { key: NativeThunk::Yield, kind: RtKind::RtYield, footprint: 0, collects: true,
         ctx_writes: 0, suspends: true, may_exit: true, admitted: true, fetch_local: false },
     RtEntry { key: NativeThunk::GcAlloc, kind: RtKind::RtGcAlloc, footprint: 0, collects: true,
         ctx_writes: 0, suspends: false, may_exit: true, admitted: false, fetch_local: true },
     RtEntry { key: NativeThunk::Raise, kind: RtKind::RtRaise, footprint: 0, collects: false,
         ctx_writes: CTX_EXC, suspends: false, may_exit: false, admitted: true, fetch_local: true },
+    // The dispatching thunks' `suspends` / `collects` are the thunk's own: a call's value is
+    // `call_suspends` / `call_collects` with the builtin row it reaches (a builtin with no row
+    // counts as suspending; a trapping BIF such as a long `term_to_binary` does suspend, SF's
+    // sfenv4/5).
     RtEntry { key: NativeThunk::CallBifDirect, kind: RtKind::OracleValue, footprint: FP_WORLD,
         collects: true, ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: false, fetch_local: true },
     RtEntry { key: NativeThunk::ApplyMfaPacked, kind: RtKind::OracleXRet, footprint: FP_WORLD,
         collects: true, ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: true, fetch_local: true },
+    // `grow_stack_impl` reads no pending exit: it lowers the stack limit and returns, or ends the
+    // process through `stack_exhausted` (`system_limit`), which is `STACK-EXIT`, not `may_exit`.
     RtEntry { key: NativeThunk::GrowStack, kind: RtKind::RtGrow, footprint: 0, collects: false,
-        ctx_writes: CTX_STACK_LIMIT | CTX_SAVED_SP, suspends: false, may_exit: true,
+        ctx_writes: CTX_STACK_LIMIT | CTX_SAVED_SP, suspends: false, may_exit: false,
         admitted: false, fetch_local: true },
     // R-RT-MakeFun / R-RT-ApplyFun (Front B, #1631): resolvers, not admitted (`U-RT-FUN-ROWS`);
     // neither reads the inbound queue.
@@ -230,6 +238,18 @@ pub(crate) const RT_ENTRIES: [RtEntry; 12] = [
         ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: false, fetch_local: true },
     // The receive rows (Front C #1704's table; SF's C12: 11 of hello88's 12 exits happen inside a
     // suspended `recv_wait`). They read the inbound queue, so none is fetch-local; none admitted.
+    // `CallRt Send` (R-RT-SEND, Front C #1704; not admitted). Source: `exports.rs:1940-1952`
+    // `send_impl` (`os_thunk!`): `reds_left -= 1`, `scheduler::send(Some(p), dest, msg, false)`,
+    // `badarg` through `fail` (CTX_EXC) on a bad destination. Footprint world and mailbox, as RC's
+    // classification (`data/rc-rt-rows` `erlang:send/2`): a message to `self()` lands in the
+    // caller's own queue. collects false (the message is copied into the receiver, the caller's
+    // heap is not allocated), suspends false (no trap / wait in `send_impl`; native targets and
+    // WASI, where `port::port_message` drops `from`, `port.rs:2005-2011`: on the bare wasm reactor a
+    // busy host port suspends the sender, `enqueue_command` -> `host_queue::send_host`), may_exit
+    // false (no pending exit is read), fetch_local true (it does not read the inbound queue).
+    RtEntry { key: NativeThunk::Send, kind: RtKind::RtSend, footprint: FP_WORLD | FP_MAILBOX,
+        collects: false, ctx_writes: CTX_EXC, suspends: false, may_exit: false, admitted: false,
+        fetch_local: true },
     RtEntry { key: NativeThunk::RecvPeek, kind: RtKind::RtRecv, footprint: FP_MAILBOX,
         collects: false, ctx_writes: 0, suspends: false, may_exit: true, admitted: false,
         fetch_local: false },
