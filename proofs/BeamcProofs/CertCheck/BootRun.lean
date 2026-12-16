@@ -115,8 +115,8 @@ theorem startRun_entry' {f : BeamcCore.Opt.ssa.SsaFunction} {cert : certfmt.Cert
       sf lits) :
     EntryStart ps abi.arg_locs.val abi.heap_reg ar0 ar st lits ∧ TermsP f ps ar st ∧
       st.stack_lo = abi.stack_lo ∧ st.stack_hi = abi.stack_hi := by
-  obtain ⟨hkc, hic, st0, st1, st2, ar1, ar2, ar3, v11, v14, l0, bf, ps', hnew, hl0, hhr, hcl, rfl,
-    hlits, -, -, -, -, hs4, -, hsf⟩ := h
+  obtain ⟨hkc, hic, st0, st1, st2, ar1, ar2, ar3, v11, v14, l0, bf, ps', vub, hnew, -, hl0, hhr, hcl,
+    rfl, hlits, -, -, -, -, hs4, -, hsf⟩ := h
   unfold certcheck_mach.MState.new at hnew
   have e0 := Result.ok_injective hnew
   subst e0

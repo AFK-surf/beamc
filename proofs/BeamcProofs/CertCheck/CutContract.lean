@@ -77,10 +77,13 @@ def StartRun (f : BeamcCore.Opt.ssa.SsaFunction) (cert : certfmt.Cert) (abi : ce
   ∃ (hk : c < cert.contracts.val.length) (hi : c < cert.cut.inv.val.length)
     (st0 st1 st2 : certcheck_mach.MState) (ar1 ar2 ar3 : BeamcCore.Opt.ssa_sym.sym.Arena)
     (v11 : alloc.vec.Vec (Std.U32 × Std.U32)) (v14 : alloc.vec.Vec Bool) (l0 : certcheck_word.Lits)
-    (bf : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize)) (ps : certcheck_mach.path_check.P),
+    (bf : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize)) (ps : certcheck_mach.path_check.P)
+    (vub : alloc.vec.Vec Bool),
     certcheck_mach.MState.new = ok st0 ∧
+    certcheck_mach.path_check.unboxed_lanes f = ok vub ∧
     certcheck_mach.path_check.path_loop0 ar0 f work cert.contracts.val[c]
-        { st0 with stack_lo := abi.stack_lo, stack_hi := abi.stack_hi, heap_reg := abi.heap_reg }
+        { st0 with stack_lo := abi.stack_lo, stack_hi := abi.stack_hi, unboxed := vub,
+                   heap_reg := abi.heap_reg }
         opt_verify.VALID 0#usize =
       Result.ok (ar1, work1, cert.contracts.val[c].copies, cert.contracts.val[c].claims,
         cert.contracts.val[c].pending, cert.contracts.val[c].avail, cert.contracts.val[c].live,
@@ -112,7 +115,7 @@ theorem StartRun.env_eq {f : BeamcCore.Opt.ssa.SsaFunction} {cert : certfmt.Cert
     (h : StartRun f cert abi bifs vals c ar0 work work1 ar st env rd sf lits) :
     alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32)
       (alloc.vec.Vec.len f.val_types) ssa_sym.sym.NONE = ok env := by
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, he, -⟩ := h
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, he, -⟩ := h
   exact he
 
 /-- V2's `CohAt` with its valuation named (so the src side can be tied to it). -/
