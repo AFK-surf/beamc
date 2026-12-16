@@ -27,6 +27,10 @@ set_option maxRecDepth 8192
 private def vec (xs : List α) (fits : xs.length ≤ Usize.max := by scalar_tac) : alloc.vec.Vec α :=
   alloc.vec.Vec.from xs fits
 
+@[simp] private theorem vec_val (xs : List α) (fits : xs.length ≤ Usize.max) : (vec xs fits).val = xs := by
+  show (Slice.from xs fits).val = xs
+  rw [Slice.from_val]
+
 /-- `erl_parse:ret_err/2` as `beam::decode_module` returns it. -/
 def retErrCode : List BeamInstr := [
     ⟨153#u16, vec [.Unsigned 104#u64]⟩,
@@ -48,20 +52,20 @@ theorem retErr_admitted : ∀ ins ∈ retErrCode, Admitted ins := by
   intro ins mem
   simp only [retErrCode, List.mem_cons, List.not_mem_nil, or_false] at mem
   rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
-  · exact ⟨_, mem_line, rfl, trivial, by simp [vec, alloc.vec.Vec.from, F0Arg, F0Leaf]⟩
-  · exact ⟨_, mem_funcInfo, rfl, ⟨_, _, 2#u64, rfl, by decide⟩, by simp [vec, alloc.vec.Vec.from, F0Arg, F0Leaf]⟩
-  · exact ⟨_, mem_label, rfl, trivial, by simp [vec, alloc.vec.Vec.from, F0Arg, F0Leaf]⟩
-  · exact ⟨_, mem_allocate, rfl, ⟨1#u64, 2#u64, rfl⟩, by simp [vec, alloc.vec.Vec.from, F0Arg, F0Leaf]⟩
-  · refine ⟨_, mem_move, rfl, ⟨fun a h => ?_, fun a b h => ?_⟩, by simp [vec, alloc.vec.Vec.from, F0Arg, F0Leaf]⟩
-    · simp [vec, alloc.vec.Vec.from] at h; subst h; trivial
-    · simp [vec, alloc.vec.Vec.from] at h; obtain ⟨-, rfl⟩ := h; exact ⟨_, .inr rfl⟩
-  · exact ⟨_, mem_line, rfl, trivial, by simp [vec, alloc.vec.Vec.from, F0Arg, F0Leaf]⟩
-  · exact ⟨_, mem_call, rfl, ⟨1#u64, 210#u32, rfl, by decide⟩, by simp [vec, alloc.vec.Vec.from, F0Arg, F0Leaf]⟩
-  · refine ⟨_, mem_move, rfl, ⟨fun a h => ?_, fun a b h => ?_⟩, by simp [vec, alloc.vec.Vec.from, F0Arg, F0Leaf]⟩
-    · simp [vec, alloc.vec.Vec.from] at h; subst h; trivial
-    · simp [vec, alloc.vec.Vec.from] at h; obtain ⟨-, rfl⟩ := h; exact ⟨_, .inl rfl⟩
+  · exact ⟨_, mem_line, rfl, trivial, by simp [F0Arg, F0Leaf]⟩
+  · exact ⟨_, mem_funcInfo, rfl, ⟨_, _, 2#u64, rfl, by decide⟩, by simp [F0Arg, F0Leaf]⟩
+  · exact ⟨_, mem_label, rfl, trivial, by simp [F0Arg, F0Leaf]⟩
+  · exact ⟨_, mem_allocate, rfl, ⟨1#u64, 2#u64, rfl⟩, by simp [F0Arg, F0Leaf]⟩
+  · refine ⟨_, mem_move, rfl, ⟨fun a h => ?_, fun a b h => ?_⟩, by simp [F0Arg, F0Leaf]⟩
+    · simp at h; subst h; trivial
+    · simp at h; obtain ⟨-, rfl⟩ := h; exact ⟨_, .inr rfl⟩
+  · exact ⟨_, mem_line, rfl, trivial, by simp [F0Arg, F0Leaf]⟩
+  · exact ⟨_, mem_call, rfl, ⟨1#u64, 210#u32, rfl, by decide⟩, by simp [F0Arg, F0Leaf]⟩
+  · refine ⟨_, mem_move, rfl, ⟨fun a h => ?_, fun a b h => ?_⟩, by simp [F0Arg, F0Leaf]⟩
+    · simp at h; subst h; trivial
+    · simp at h; obtain ⟨-, rfl⟩ := h; exact ⟨_, .inl rfl⟩
   · exact ⟨_, mem_callLast, rfl, ⟨2#u64, 417#u32, 1#u64, rfl, by decide⟩,
-      by simp [vec, alloc.vec.Vec.from, F0Arg, F0Leaf]⟩
+      by simp [F0Arg, F0Leaf]⟩
 
 /-- The witness has a frame: an `allocate` of one Y slot and `move`s to and from `y0`. -/
 theorem retErr_framed :
