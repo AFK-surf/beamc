@@ -1472,7 +1472,7 @@ theorem arm_iter (runtime : Runtime World) (code : Program) (names : ExtCtx)
     {px : BeamcCore.CertCheck.certfmt.PathExt} {pre_len : U32} {pre_env : Slice U32} {p0 : BeamcCore.CertCheck.certcheck_mach.path_check.P}
     {E : Env} {Inv : ssa_sym.sym.Arena → BeamcCore.CertCheck.certcheck_mach.path_check.P → Prop}
     (rowsAll : ∀ b : Nat, BeamcProofs.Opt.Extracted.Sroa.PReach f (b, 0) → RowsAt names code m f base entry link b)
-    (noCaught : ∀ b blk ins, f.blocks.val[b]? = some blk → ins ∈ blk.instrs.val → NoCaughtEdge f base ins)
+    (noCaught : ∀ (b : Nat) (blk : ssa.SsaBlock) (ins : ssa.SsaInstr), f.blocks.val[b]? = some blk → ins ∈ blk.instrs.val → NoCaughtEdge f base ins)
     (literals : E.literal = link.literal) (hnames : E.names = names.names)
     (uniq : UniqueDefs f) (pscope : BeamcProofs.Opt.Extracted.Sroa.PScoped f)
     (pterm : BeamcProofs.Opt.Extracted.Sroa.PTermScoped f) (struct : BeamcProofs.Ssa.StructOK f)
@@ -1527,7 +1527,7 @@ theorem arm_iter_closed (runtime : Runtime World) (code : Program) (names : ExtC
     {px : BeamcCore.CertCheck.certfmt.PathExt} {pre_len : U32} {pre_env : Slice U32}
     {E : Env} {Inv : ssa_sym.sym.Arena → BeamcCore.CertCheck.certcheck_mach.path_check.P → Prop}
     (rowsAll : ∀ b : Nat, BeamcProofs.Opt.Extracted.Sroa.PReach f (b, 0) → RowsAt names code m f base entry link b)
-    (noCaught : ∀ b blk ins, f.blocks.val[b]? = some blk → ins ∈ blk.instrs.val → NoCaughtEdge f base ins)
+    (noCaught : ∀ (b : Nat) (blk : ssa.SsaBlock) (ins : ssa.SsaInstr), f.blocks.val[b]? = some blk → ins ∈ blk.instrs.val → NoCaughtEdge f base ins)
     (literals : E.literal = link.literal) (hnames : E.names = names.names)
     (uniq : UniqueDefs f) (pscope : BeamcProofs.Opt.Extracted.Sroa.PScoped f)
     (dsafe : DstSafe f) (dec : ArmDecideSound E Inv) (ainv : ArmInv f px pre_len pre_env Inv)
@@ -1567,7 +1567,7 @@ theorem fork_body_true {f : ssa.SsaFunction} {px : BeamcCore.CertCheck.certfmt.P
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.fork_arm_loop.body f px merge pre_len pre_env ar ps w out cur cargs hops true = ok r) :
     (cur = merge ∧ r = .cont (ar, ps, w, .Merge cargs, cur, cargs, hops, false)) ∨
     (∃ c a1 p1 w1 cr ca hp, r = .cont (a1, p1, w1, .Bad c, cr, ca, hp, false)) ∨
-    (∃ (i : Usize) ps1 ar1 ps2 w1 hops1, i.val = cur.val ∧
+    (∃ (i : Usize) (ps1 : BeamcCore.CertCheck.certcheck_mach.path_check.P) (ar1 : ssa_sym.sym.Arena) (ps2 : BeamcCore.CertCheck.certcheck_mach.path_check.P) (w1 : U64) (hops1 : Usize), i.val = cur.val ∧
       BeamcCore.CertCheck.certcheck_mach.path_check.arm_bind ar f ps pre_env pre_len cur cargs.deref = ok (true, ps1) ∧
       ((∃ t a, BeamcCore.CertCheck.certcheck_mach.path_check.arm_block ar f px ps1 i pre_len pre_env w = ok (.Next t a, ar1, ps2, w1) ∧
           r = .cont (ar1, ps2, w1, out, t, a, hops1, true)) ∨
@@ -1615,7 +1615,7 @@ theorem fork_arm_sound (runtime : Runtime World) (code : Program) (names : ExtCt
     {px : BeamcCore.CertCheck.certfmt.PathExt} {pre_len : U32} {pre_env : Slice U32} {p0 : BeamcCore.CertCheck.certcheck_mach.path_check.P}
     {E : Env} {Inv : ssa_sym.sym.Arena → BeamcCore.CertCheck.certcheck_mach.path_check.P → Prop}
     (rowsAll : ∀ b : Nat, BeamcProofs.Opt.Extracted.Sroa.PReach f (b, 0) → RowsAt names code m f base entry link b)
-    (noCaught : ∀ b blk ins, f.blocks.val[b]? = some blk → ins ∈ blk.instrs.val → NoCaughtEdge f base ins)
+    (noCaught : ∀ (b : Nat) (blk : ssa.SsaBlock) (ins : ssa.SsaInstr), f.blocks.val[b]? = some blk → ins ∈ blk.instrs.val → NoCaughtEdge f base ins)
     (literals : E.literal = link.literal) (hnames : E.names = names.names)
     (uniq : UniqueDefs f) (pscope : BeamcProofs.Opt.Extracted.Sroa.PScoped f)
     (pterm : BeamcProofs.Opt.Extracted.Sroa.PTermScoped f) (struct : BeamcProofs.Ssa.StructOK f)
@@ -1651,7 +1651,7 @@ theorem fork_arm_sound (runtime : Runtime World) (code : Program) (names : ExtCt
       unfold BeamcCore.CertCheck.certcheck_mach.path_check.fork_arm_loop.body at hb
       exact absurd (Result.ok_injective (iteB_f rfl hb)) (by simp)
     | true =>
-      refine ⟨fun _ novy boundy nb nov0 => ?_, fun hg => by cases hg⟩
+      refine ⟨fun _ novy boundy nb nov0 => ?_, fun hg => absurd hg (by simp)⟩
       rcases fork_body_true hb with ⟨hm, e⟩ | ⟨c, a1, p1, w1, cr, ca, hp, e⟩ |
         ⟨i, ps1, ar1, ps2, w1, hops1, hi, hbind, ⟨t, a, hblk, e⟩ | ⟨hblk, e⟩⟩ <;> cases e
       · have hy := hR.2 rfl
@@ -1679,10 +1679,95 @@ theorem fork_arm_sound (runtime : Runtime World) (code : Program) (names : ExtCt
     | false =>
       unfold BeamcCore.CertCheck.certcheck_mach.path_check.fork_arm_loop.body at hb
       have e := ControlFlow.done.inj (Result.ok_injective (iteB_f rfl hb))
-      exact ⟨fun hg => by cases hg, fun _ => e.symm⟩
+      exact ⟨fun hg => absurd hg (by simp), fun _ => e.symm⟩
     | true =>
       exfalso
       rcases fork_body_true hb with ⟨-, e⟩ | ⟨_, _, _, _, _, _, _, e⟩ |
         ⟨_, _, _, _, _, _, _, _, ⟨_, _, _, e⟩ | ⟨_, e⟩⟩ <;> cases e
+
+
+/-! ## The fork's own `Branch` -/
+
+open BeamcProofs.Opt.Extracted.SinkLayout (UniqueDefs) in
+/-- **The value the source branches on**: at a `Branch` whose operands the walk interned, in a safe
+state, the condition node denotes a `Bool`. -/
+theorem branch_cond_value (runtime : Runtime World) (code : Program) (names : ExtCtx)
+    {f : ssa.SsaFunction} {base m : Nat} {entry : List ssa.ValId} {link : Link}
+    {b : Usize} {ar ar1 : ssa_sym.sym.Arena} {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P} {E : Env} {s : State World} {blk : ssa.SsaBlock}
+    (rows : RowsAt names code m f base entry link b.val)
+    (hb : f.blocks.val[b.val]? = some blk)
+    {c : ssa.ValId} {t1 t2 : ssa.BlockId} {a1 a2 : alloc.vec.Vec ssa.ValId}
+    (hbr : blk.term = .Branch c t1 a1 t2 a2)
+    {uses : alloc.vec.Vec ssa.ValId} {ops : alloc.vec.Vec U32} {cond : U32}
+    {edges : alloc.vec.Vec (ssa.BlockId × alloc.vec.Vec U32)}
+    (hu : BeamcCore.CertCheck.ssa.verify.term_uses blk.term (alloc.vec.Vec.new ssa.ValId) = ok uses)
+    (hs : BeamcCore.CertCheck.certcheck_mach.path_check.syms ar f ps uses.deref = ok (ops, ar1))
+    (nov1 : ar1.overflow = false)
+    (hn : BeamcCore.CertCheck.certcheck_mach.path_check.has_none ops.deref = ok false)
+    (hts : BeamcCore.CertCheck.ssa_sym.ssa.term_sym blk.term ops.deref =
+      ok (BeamcCore.CertCheck.ssa_sym.ssa.TermSym.Goto cond edges))
+    (at_ : s.currentModule = m ∧ s.frame.point.pc = blockPc f base b.val + blk.instrs.val.length)
+    (env : EnvDenote (absArena ar) E f entry ps s.frame.regs (b.val, blk.instrs.val.length))
+    (wf : (absArena ar).WF) (bound1 : (absArena ar1).length < NONE)
+    (pterm : BeamcProofs.Opt.Extracted.Sroa.PTermScoped f)
+    (reach : BeamcProofs.Opt.Extracted.Sroa.PReach f (b.val, blk.instrs.val.length))
+    (safe : BeamcProofs.Top.SafeFrom (FullSsa.step runtime code) s) :
+    cond ≠ BeamcCore.CertCheck.ssa_sym.sym.NONE ∧ ∃ cb, denote (absArena ar1) E cond.val = some (.bool cb) := by
+  have hj : (∃ d a, blk.term = .Jump d a) ∨ ∃ c t1 a1 t2 a2, blk.term = .Branch c t1 a1 t2 a2 :=
+    .inr ⟨_, _, _, _, _, hbr⟩
+  have dom := term_scoped pterm reach hb hj hu
+  obtain ⟨pre01, wf1, inA, ops'⟩ := syms_args hs nov1 bound1 hn env
+    (fun u hu' => dom u (by simpa using hu')) wf
+  rw [BeamcProofs.Ssa.deref_val, term_uses_jb hj hu] at ops'
+  have inS : ∀ x ∈ ops.val.map (·.val), x < (absArena ar1).length :=
+    fun x hx => by obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx; exact inA y hy
+  obtain ⟨blk', rws, hb', hbe, hcode⟩ := rows
+  rw [hb] at hb'
+  cases hb'
+  obtain ⟨hrl, -, back⟩ := BeamcProofs.Opt.Extracted.CoreToFullSsa.blockExt_rows hbe
+  obtain ⟨row, hrow⟩ : ∃ row, rws[blk.instrs.val.length]? = some row :=
+    ⟨_, List.getElem?_eq_getElem (by omega)⟩
+  have htb : termBlockExt f base entry blk.term link
+      (blockPc f base b.val + blk.instrs.val.length) = some row := by
+    rcases back _ row hrow with ⟨i, hi, -⟩ | ⟨-, htb⟩
+    · simp at hi
+    · exact htb
+  obtain ⟨lt, hlt, rfl⟩ : ∃ lt, BeamcProofs.Opt.Extracted.CoreToFullSsa.term f base entry (fun _ => none) blk.term link = some lt ∧
+      row = .control lt := by
+    rw [hbr] at htb ⊢
+    simp only [termBlockExt, termExt, Option.map_eq_some_iff] at htb
+    exact (let ⟨lt, h1, h2⟩ := htb; ⟨lt, h1, h2.symm⟩)
+  have hat := hcode _ _ hrow
+  have hstep : FullSsa.step runtime code s = execTerm runtime code s lt := by
+    rw [step_at (by rw [at_.1, at_.2]; exact hat)]; rfl
+  have ts := termSym_sound runtime code s (localEntry := fun _ => none) bound1 inS hlt ops'
+  have teq := term_sym_eq hts
+  rw [BeamcProofs.Ssa.deref_val] at teq
+  rw [← teq] at ts
+  unfold TermSound at ts
+  simp only [absTermSym] at ts
+  have nost := safeFrom_now safe
+  rw [hstep, ts] at nost
+  rw [hbr] at teq
+  simp only [absTermSym, termSym, TermSym.goto.injEq] at teq
+  obtain ⟨hcv, hLs⟩ := teq
+  have cin : cond.val < (absArena ar1).length := by
+    rw [hcv]; unfold arg
+    cases h : (ops.val.map (·.val))[0]? with
+    | none =>
+      exfalso
+      have hl := List.Forall₂.length_eq ops'
+      rw [hbr] at hl
+      simp at h
+      simp [h, termOperands] at hl
+    | some x => simpa [h] using inS x (List.mem_of_getElem? h)
+  have cne : cond ≠ BeamcCore.CertCheck.ssa_sym.sym.NONE := fun h => by
+    rw [h, none_val] at cin; omega
+  have cnv : cond.val ≠ NONE := fun h => cne (UScalar.eq_of_val_eq (by rw [h, none_val]))
+  refine ⟨cne, ?_⟩
+  cases hd0 : denote (absArena ar1) E cond.val with
+  | none => simp [cnv, hd0] at nost
+  | some v =>
+    cases v <;> first | exact ⟨_, rfl⟩ | (simp [cnv, hd0] at nost)
 
 end BeamcProofs.SsaSym.Ext
