@@ -7,11 +7,20 @@
 //!   (any rejection is incompleteness, not unsoundness, and is listed);
 //! * mutations that change behaviour (a constant changed, `Branch` arms swapped, a call
 //!   dropped, a returned value replaced) are rejected.
+//!
+//! The same walk (one load of each module, one run of each pass) also checks the small checker
+//! (`certcheck`, SSA → SSA side) against the certificates the engine emits (`emit`):
+//! * every identity certificate `sim` accepts, and every CFG-preserving pass output it accepts,
+//!   is accepted by the checker with the certificate built from `sim`'s trace (completeness
+//!   of the checker against the engine on these inputs);
+//! * behaviour-changing mutants checked with the unmutated run's certificate are rejected.
 
 use beamc_core::beam::{decode_module, BeamProgram};
+use beamc_core::certfmt::{self, Cert};
+use beamc_core::certcheck;
 use beamc_core::opt::{self, rewrite};
-use beamc_core::opt_verify::cut::{self, CutCert};
-use beamc_core::opt_verify::{sim, VALID};
+use beamc_core::opt_verify::cut::{self, CutCert, REJECT_RANK};
+use beamc_core::opt_verify::{emit, sim, VALID};
 use beamc_core::ssa::{lift_program, PrimOp, SsaFunction, SsaInstr, SsaTerm, ValType};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -97,11 +106,89 @@ fn arith_dst(i: &SsaInstr) -> beamc_core::ssa::ValId {
 
 type Pass = fn(&mut SsaFunction);
 
+/// What `sim::check_paths_trace_frames` returns.
+type Run = (sim::Diag, Vec<sim::PathTrace>, Vec<Vec<bool>>, Vec<sim::CutFrame>);
+
+/// The checker's side of the walk (`certcheck`).
+#[derive(Default)]
+struct CcCount {
+    /// Identity certificates: work charged / (rows + blocks of f and g), with the function.
+    work: Vec<(f64, u32, usize)>,
+    codes: BTreeMap<(String, u8), u64>,
+    notes: Vec<String>,
+}
+
+fn cc_tally(c: &mut CcCount, what: &str, code: u8) {
+    *c.codes.entry((what.to_string(), code)).or_default() += 1;
+}
+
+/// The checker's verdict `r` on `g` against `f` with the certificate the engine emitted.
+fn cc_verdict(c: &mut CcCount, what: &str, f: &SsaFunction, r: u8) {
+    cc_tally(c, what, r);
+    if r != VALID && c.notes.len() < 40 {
+        c.notes.push(format!("{what} f{} ({} blocks): checker {r}", f.id.0, f.blocks.len()));
+    }
+}
+
+/// `check(f, g, c)` from what `emit::emit_cert(f, g, c)` returned: its code is the engine's
+/// (`check_structure`, then `sim::check_paths` on the same run), except that it reports
+/// `REJECT_RANK` for an accepted run whose rank or trace does not fit; that code is recomputed.
+fn check_of_emit(f: &SsaFunction, g: &SsaFunction, c: &CutCert, code: u8) -> u8 {
+    if code == REJECT_RANK {
+        check(f, g, c)
+    } else {
+        code
+    }
+}
+
+/// The checker's mutants of `f`, checked with the identity run's certificate `e`: never
+/// accepted unless the engine accepts the mutant too (it may be behaviour-preserving, e.g. an
+/// unused constant).
+fn cc_mutants(c: &mut CcCount, f: &SsaFunction, id: &CutCert, e: &Cert) {
+    let mut muts: Vec<(&str, SsaFunction)> = Vec::new();
+    'outer: for (b, blk) in f.blocks.iter().enumerate() {
+        for (k, ins) in blk.instrs.iter().enumerate() {
+            if let SsaInstr::ConstSmall { .. } = ins {
+                let mut g = f.clone();
+                if let SsaInstr::ConstSmall { val, .. } = &mut g.blocks[b].instrs[k] {
+                    *val = val.wrapping_add(1);
+                }
+                muts.push(("const+1", g));
+                break 'outer;
+            }
+        }
+    }
+    if let Some(b) = f.blocks.iter().position(|x| matches!(x.term, SsaTerm::Return(ref v) if !v.is_empty())) {
+        let mut g = f.clone();
+        let p = g.blocks[0].params.first().copied();
+        if let SsaTerm::Return(vs) = &mut g.blocks[b].term {
+            if let Some(p) = p {
+                if vs[0] != p {
+                    vs[0] = p;
+                    muts.push(("ret param", g));
+                }
+            }
+        }
+    }
+    for (what, g) in muts {
+        let r = certcheck::check_ssa(f, &g, e);
+        // The engine's verdict only matters when the checker accepts.
+        let engine_rejects = r == VALID && check(f, &g, id) != VALID;
+        let key = if engine_rejects { format!("MUTANT {what} accepted, engine rejects") } else { format!("mutant {what}") };
+        cc_tally(c, &key, r);
+    }
+}
+
 /// The certificate trace of an accepted run (E⁺ emission): one entry per path, barrier pairs
 /// strictly increasing on both sides, every owed exit discharged, every decision but a constant
 /// or a resume naming its source.
 fn trace_ok(c: &mut Count, f: &SsaFunction, g: &SsaFunction, cert: &CutCert) {
-    let (d, traces, _, frames) = sim::check_paths_trace_frames(f, g, cert);
+    trace_ok_of(c, f, cert, sim::check_paths_trace_frames(f, g, cert));
+}
+
+/// `trace_ok` on the result of `sim::check_paths_trace_frames(f, g, cert)`.
+fn trace_ok_of(c: &mut Count, f: &SsaFunction, cert: &CutCert, run: Run) {
+    let (d, traces, _, frames) = run;
     let mut bad = d.code != VALID || traces.len() != cert.paths.len() || frames.len() != cert.cuts.len();
     for (live, avail) in &frames {
         bad |= live.windows(2).any(|w| w[0] >= w[1]) || avail.windows(2).any(|w| w[0] >= w[1]);
@@ -131,13 +218,33 @@ fn trace_ok(c: &mut Count, f: &SsaFunction, g: &SsaFunction, cert: &CutCert) {
     }
 }
 
-fn one(c: &mut Count, f: &SsaFunction) {
+fn one(c: &mut Count, cc: &mut CcCount, f: &SsaFunction) {
     c.funcs += 1;
     let id = cut::identity_cert(f);
-    let r = check(f, f, &id);
+    // `check(f, f, &id)`, with the accepted run's trace checked (`trace_ok`) from the same run.
+    let r = match cut::check_structure(f, f, &id) {
+        VALID => {
+            let run = sim::check_paths_trace_frames(f, f, &id);
+            let r = run.0.code;
+            if r == VALID {
+                trace_ok_of(c, f, &id, run);
+            }
+            r
+        }
+        s => s,
+    };
     tally(c, "identity", r);
-    if r == VALID {
-        trace_ok(c, f, f, &id);
+    // The checker on the identity certificate the engine emits. One run without a budget gives
+    // the work charged and `check_ssa`'s verdict: the budgeted run is the same run up to the
+    // first path whose charge exceeds the budget, where it stops with `CC_WORK`; the charge only
+    // grows, so it is `CC_WORK` exactly when the total charge exceeds the budget.
+    let e = emit::emit_cert(f, f, &id).1;
+    if let Some(e) = &e {
+        let (code, w) = certcheck::check_ssa_work(f, f, e, u64::MAX);
+        let size = certcheck::work_size(f, f);
+        let budgeted = if w <= certfmt::MAX_WORK_FACTOR.saturating_mul(size) { code } else { certcheck::CC_WORK };
+        cc_verdict(cc, "identity", f, budgeted);
+        cc.work.push((w as f64 / size as f64, f.id.0, f.blocks.len()));
     }
     if r != VALID && c.notes.len() < 30 {
         c.notes.push(format!("identity f{} ({} blocks) rejected {r}", f.id.0, f.blocks.len()));
@@ -156,12 +263,19 @@ fn one(c: &mut Count, f: &SsaFunction) {
         let mut g = f.clone();
         pass(&mut g);
         if g != *f {
-            let r = check(f, &g, &id);
+            let (code, cert) = emit::emit_cert(f, &g, &id);
+            let r = check_of_emit(f, &g, &id, code);
             tally(c, name, r);
             if r != VALID && c.notes.len() < 30 {
                 c.notes.push(format!("{name} f{} rejected {r}", f.id.0));
             }
+            if let Some(cert) = cert {
+                cc_verdict(cc, name, f, certcheck::check_ssa(f, &g, &cert));
+            }
         }
+    }
+    if let Some(e) = &e {
+        cc_mutants(cc, f, &id, e);
     }
     if r != VALID {
         return;
@@ -330,11 +444,12 @@ fn beams(root: &Path) -> Vec<std::path::PathBuf> {
 fn identity_and_cfg_preserving_passes_validate() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut c = Count::default();
+    let mut cc = CcCount::default();
     let t0 = std::time::Instant::now();
     for p in beams(&root) {
         if let Some((lifted, optimized)) = load(&p) {
             for f in lifted.iter().chain(optimized.iter()) {
-                one(&mut c, f);
+                one(&mut c, &mut cc, f);
             }
         }
     }
@@ -352,6 +467,29 @@ fn identity_and_cfg_preserving_passes_validate() {
     // Identity certificates and every mutant are decided exactly.
     assert_eq!(c.codes.get(&("identity".to_string(), VALID)).copied().unwrap_or(0), c.funcs);
     assert!(c.misses.is_empty());
+
+    // The checker against the engine's certificates.
+    eprintln!("certcheck corpus: {} functions", c.funcs);
+    for ((what, code), n) in &cc.codes {
+        eprintln!("  {what:>40} code {code:>2}: {n}");
+    }
+    for m in &cc.notes {
+        eprintln!("  NOTE {m}");
+    }
+    let mut w = cc.work.clone();
+    w.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    if !w.is_empty() {
+        let q = |x: f64| w[((w.len() - 1) as f64 * x) as usize].0;
+        let over = w.iter().filter(|x| x.0 > certfmt::MAX_WORK_FACTOR as f64).count();
+        let top = &w[w.len() - 1];
+        eprintln!("  work/size (identity, {} fns): p50 {:.2}, p99 {:.2}, p99.9 {:.2}, max {:.2} (f{} {} blocks), over {}: {} ({:.3}%)",
+            w.len(), q(0.5), q(0.99), q(0.999), top.0, top.1, top.2, certfmt::MAX_WORK_FACTOR, over, 100.0 * over as f64 / w.len() as f64);
+        for x in w.iter().rev().take(5) {
+            eprintln!("    top: {:.2} f{} ({} blocks)", x.0, x.1, x.2);
+        }
+    }
+    let bad: u64 = cc.codes.iter().filter(|((w, code), _)| (!w.starts_with("mutant") && !w.starts_with("MUTANT") && *code != VALID) || w.starts_with("MUTANT")).map(|(_, n)| *n).sum();
+    assert_eq!(bad, 0, "the checker disagrees with the engine");
 }
 
 /// bsm (`opt::bsm::hoist_starts`) through its certificate (`cert::cert_bsm_hoist`) on the
