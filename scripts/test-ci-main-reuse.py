@@ -142,11 +142,11 @@ class TestCiMainReuse(unittest.TestCase):
                     "total_count": 4,
                     "jobs": full_ci_jobs(),
                 },
-                f"/repos/AFK-surf/beamc/actions/caches?ref=refs%2Fheads%2Fmain&key=ci-check-v2-Linux-lines-{RUST_KEY}-{LOCK_HASH}-{TODAY}": {
-                    "actions_caches": [make_cache_entry("ci-check-v2-Linux-lines-")]
+                f"/repos/AFK-surf/beamc/actions/caches?ref=refs%2Fheads%2Fmain&key=ci-check-v3-Linux-lines-{RUST_KEY}-{LOCK_HASH}-{TODAY}": {
+                    "actions_caches": [make_cache_entry("ci-check-v3-Linux-lines-")]
                 },
-                f"/repos/AFK-surf/beamc/actions/caches?ref=refs%2Fheads%2Fmain&key=ci-check-aarch64-v1-Linux-lines-{RUST_KEY}-{LOCK_HASH}-{TODAY}": {
-                    "actions_caches": [make_cache_entry("ci-check-aarch64-v1-Linux-lines-")]
+                f"/repos/AFK-surf/beamc/actions/caches?ref=refs%2Fheads%2Fmain&key=ci-check-aarch64-v2-Linux-lines-{RUST_KEY}-{LOCK_HASH}-{TODAY}": {
+                    "actions_caches": [make_cache_entry("ci-check-aarch64-v2-Linux-lines-")]
                 },
                 f"/repos/AFK-surf/beamc/actions/caches?ref=refs%2Fheads%2Fmain&key=ci-wasm-v2-Linux-{RUST_KEY}-{LOCK_HASH}-{TODAY}": {
                     "actions_caches": [make_cache_entry("ci-wasm-v2-Linux-")]
@@ -221,8 +221,8 @@ class TestCiMainReuse(unittest.TestCase):
                     "total_count": 4,
                     "jobs": jobs,
                 },
-                "/repos/AFK-surf/beamc/actions/caches?ref=refs%2Fheads%2Fmain&key=ci-check-aarch64-v1-Linux-lines-": {
-                    "actions_caches": [make_cache_entry("ci-check-aarch64-v1-Linux-lines-")]
+                "/repos/AFK-surf/beamc/actions/caches?ref=refs%2Fheads%2Fmain&key=ci-check-aarch64-v2-Linux-lines-": {
+                    "actions_caches": [make_cache_entry("ci-check-aarch64-v2-Linux-lines-")]
                 },
             }
         )
@@ -246,7 +246,7 @@ class TestCiMainReuse(unittest.TestCase):
         )
 
     def test_cache_is_fresh_exact_rust_cachekey_and_main_ref_only(self) -> None:
-        prefix = "ci-check-v2-Linux-lines-"
+        prefix = "ci-check-v3-Linux-lines-"
         # Exact match on refs/heads/main -> True
         self.assertTrue(
             mod.cache_is_fresh(

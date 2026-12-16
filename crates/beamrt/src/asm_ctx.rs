@@ -5070,7 +5070,7 @@ mod tests {
                 in("rdi") poison,
                 thunk = sym beamrt_recv_next_thunk,
                 lateout("rax") ret,
-                out("r10") _, out("r11") _,
+                out("rcx") _, out("r10") _, out("r11") _,
             );
         }
         #[cfg(target_arch = "aarch64")]
