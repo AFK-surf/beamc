@@ -24,8 +24,8 @@ variable {World : Type}
 
 /-- One stage of the chain, resumably: the `FullSsa` meanings `A` of `a` and `B` of `b` exist
 (through the full-form translation `CoreToFullSsa.programExt` under the run's FunT index table
-`funIndex`, the same on both sides: `lower_rt` and the optimizer keep every function's module and
-`FuncId`; a stage proved on the reference
+`funIndex`, the same on both sides: `lower_rt` and the optimizer keep the module and `FuncId` of
+every existing function (a function they add has no FunT row); a stage proved on the reference
 translation `CoreToFullSsa.program` carries over by `programExt_of_program`),
 `b` keeps the atom table, function signatures and exported entries of `a`, and from every valid
 exported call `B` refines `A` through a `ResumableHop` between the two entry states, owed when
