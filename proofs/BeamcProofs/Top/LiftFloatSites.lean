@@ -376,7 +376,7 @@ theorem float_prim_site
     {sop : Prim}
     (lowerOf : ∀ (dsts : alloc.vec.Vec ssa.ValId) (fail : Option ssa.BlockId) (rowBody : LiftSsaExt.Block),
       program.lowerInstr (.ofProgram core) site.fn site.base site.entry.params.val
-        (.Prim dsts op (alloc.slice.Slice.into_vec args) fail) (CoreToFullSsa.programLink core funIndex) = some rowBody →
+        (.Prim dsts op (alloc.slice.Slice.into_vec args) fail) (CoreToFullSsa.programLink core real.funTable) = some rowBody →
       (fail = none → LiftSsaExt.PrimitiveBlock (.reference sop)
         ((alloc.slice.Slice.into_vec args).val.map (CoreToFullSsa.operand site.entry.params.val))
         (dsts.val.map (CoreToFullSsa.slot site.entry.params.val)) none rowBody) ∧

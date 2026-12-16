@@ -109,8 +109,9 @@ theorem boundary_flight {tails : Prop}
     · obtain ⟨blk, row, lowered⟩ := wf.term_row tat
       rw [lowered_tail lowered] at row
       exact flight_tail ok.toHopCore hHalt at_ row rok f0 builtin
-    · exact flight_tailDirect ok.toHopCore hHalt hEnter at_ hfc'
-        (tailSrc_of wf (ok.certWf callee fc' hfc').2 (ok.linked htails) tat hl boxed) rok
+    · obtain ⟨e, funIndex, linked⟩ := ok.linked htails
+      exact flight_tailDirect ok.toHopCore hHalt hEnter at_ hfc'
+        (tailSrc_of wf (ok.certWf callee fc' hfc').2 ⟨e, linked⟩ tat hl boxed) rok
 
 /-- **The entry template finishes**, from the boot state to the first row's boundary. -/
 theorem init_flight {tails : Prop}

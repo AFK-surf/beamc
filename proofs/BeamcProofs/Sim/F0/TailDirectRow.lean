@@ -177,7 +177,7 @@ structure HopOkT (tails : Prop) (W : Type) (arch : Arch) (abi : Abi) (prog : Pro
     extends HopCore W arch abi prog cert p code thunkOf unpack exportOf where
   rows : F0RowsT tails arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) unpack p
     code cert
-  linked : tails → ∃ e, programExt p e = some code
+  linked : tails → ∃ e funIndex, programExt p e funIndex = some code
 
 /-- **`HopOk` is `HopOkT False`**: its rows have no tail calls. -/
 theorem HopOk.toT {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {p : ssa.SsaProgram}

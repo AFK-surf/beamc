@@ -80,7 +80,7 @@ theorem hopOkT_of_checked {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFul
   entries := chk.entries
   xretNe := xretNe
   rows := chk.rows
-  linked := fun _ => linked
+  linked := fun _ => let ⟨e, h⟩ := linked; ⟨e, funIndex, h⟩
 
 /-- `FrameEnterTotal` on the two native targets, from `FrameFits`. -/
 theorem frameEnterTotal_of {arch : Arch} {prog : Prog} (real : arch = Arch.x86 ∨ arch = Arch.a64)
