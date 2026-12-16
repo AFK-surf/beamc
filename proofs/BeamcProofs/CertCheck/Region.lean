@@ -3237,26 +3237,26 @@ registers (`LiveCover` reads them; only `new_epoch` sets them). -/
 def RegionSame (st st' : certcheck_mach.MState) : Prop :=
   st'.stack_lo = st.stack_lo ∧ st'.stack_hi = st.stack_hi ∧ st'.terms = st.terms ∧
     st'.tags = st.tags ∧ st'.sizes = st.sizes ∧ st'.heap0 = st.heap0 ∧ st'.room = st.room ∧
-    st'.epoch_regs = st.epoch_regs
+    st'.epoch_regs = st.epoch_regs ∧ st'.mem_facts = st.mem_facts
 
 theorem RegionSame.refl (st : certcheck_mach.MState) : RegionSame st st :=
-  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem RegionSame.symm {a b : certcheck_mach.MState} (h : RegionSame a b) : RegionSame b a := by
-  obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8⟩ := h
-  exact ⟨a1.symm, a2.symm, a3.symm, a4.symm, a5.symm, a6.symm, a7.symm, a8.symm⟩
+  obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9⟩ := h
+  exact ⟨a1.symm, a2.symm, a3.symm, a4.symm, a5.symm, a6.symm, a7.symm, a8.symm, a9.symm⟩
 
 theorem RegionSame.trans {a b c : certcheck_mach.MState} (h1 : RegionSame a b)
     (h2 : RegionSame b c) : RegionSame a c := by
-  obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8⟩ := h1
-  obtain ⟨b1, b2, b3, b4, b5, b6, b7, b8⟩ := h2
+  obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9⟩ := h1
+  obtain ⟨b1, b2, b3, b4, b5, b6, b7, b8, b9⟩ := h2
   exact ⟨b1.trans a1, b2.trans a2, b3.trans a3, b4.trans a4, b5.trans a5, b6.trans a6, b7.trans a7,
-    b8.trans a8⟩
+    b8.trans a8, b9.trans a9⟩
 
 theorem regionAt_congr {st st' : certcheck_mach.MState} (h : RegionSame st st')
     (n : BeamcCore.Opt.ssa_sym.sym.Node) (b : Std.U32) (k : Std.I64) (w : Std.U8) :
     regionAt n b k w st' = regionAt n b k w st := by
-  obtain ⟨h1, h2, h3, h4, h5, h6, h7, -⟩ := h
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, -, -⟩ := h
   cases st; cases st'
   simp only at h1 h2 h3 h4 h5 h6 h7
   subst h1 h2 h3 h4 h5 h6 h7

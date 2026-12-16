@@ -318,6 +318,59 @@ theorem end_tail {p : mach_verify.segprod.Prod} {e : opt_verify.seg.SegEnd} {fir
       obtain ⟨c'', rfl⟩ := residual_err hr
       simp at h
 
+/-- `push_edge` accepting: the segment end it pushes is `push_end`'s (the offset check passed). -/
+theorem push_edge_ok_end {p p1 : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {block : Std.U32} {s : Std.I64} {v : Std.U32}
+    (h : mach_verify.segprod.push_edge p mf block s = ok (.Ok v, p1)) :
+    mach_verify.segprod.push_end p (.Edge block (alloc.vec.Vec.new Std.U32)) = ok (.Ok v, p1) := by
+  unfold mach_verify.segprod.push_edge at h
+  obtain ⟨o, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · simp at h
+  · exact h
+
+/-- `end_tail` for a segment end through `push_edge` (`Edge block []`, the offset checked). -/
+theorem edge_tail {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {block first prev : Std.U32}
+    {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {sp : Std.I64} {on_path : alloc.vec.Vec Std.U32}
+    {sub : alloc.vec.Vec mach_verify.segprod.Task}
+    {o : mach_verify.segprod.Op} {p' : mach_verify.segprod.Prod}
+    {ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {sp' : Std.I64} {on' : alloc.vec.Vec Std.U32}
+    {first' prev' : Std.U32} {sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    (h : (do
+      let (r, p1) ← mach_verify.segprod.push_edge p mf block sp
+      let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue val =>
+        let (p2, first1) ← mach_verify.segprod.link p1 first prev val
+        ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p2, ar, sp, on_path, first1, prev,
+          sub)
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let r1 ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          mach_verify.segprod.Op (core.convert.FromSame Std.U16) residual
+        ok (r1, p1, ar, sp, on_path, first, prev, sub)) =
+      ok (core.result.Result.Ok o, p', ar', sp', on', first', prev', sub')) :
+    o = .Done ∧ ar' = ar ∧ sp' = sp ∧ prev' = prev ∧
+      ∃ i, p'.ends.val = p.ends.val ++ [(i, .Edge block (alloc.vec.Vec.new Std.U32))] := by
+  obtain ⟨⟨r, p1⟩, hpe, h2⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h2
+  obtain ⟨cf, hcf, h2⟩ := (bind_eq_ok _ _ _).mp h2
+  rcases branch_cases hcf with ⟨v, rfl, rfl⟩ | ⟨c, rfl, rfl⟩
+  · have hpe' := push_edge_ok_end hpe
+    obtain ⟨⟨p2, f1⟩, hl, h2⟩ := (bind_eq_ok _ _ _).mp h2
+    try dsimp only at h2
+    have h' := Result.ok_injective h2
+    simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at h'
+    obtain ⟨rfl, rfl, rfl, rfl, -, -, rfl, -⟩ := h'
+    rcases push_end_ok hpe' with ⟨i, hi, ends⟩ | ⟨c', hc'⟩
+    · cases hi
+      exact ⟨rfl, rfl, rfl, rfl, _, by rw [link_ends hl, ends]⟩
+    · cases hc'
+  · dsimp only at h2
+    obtain ⟨r1, hr, h2⟩ := (bind_eq_ok _ _ _).mp h2
+    obtain ⟨c'', rfl⟩ := residual_err hr
+    simp at h2
+
 variable {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
   {sigs : Slice (Std.U32 × Std.U32)} {atoms : Slice String} {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
   {pos : Std.Usize} {sp : Std.I64} {start : Std.Usize} {on_path : alloc.vec.Vec Std.U32}
@@ -423,7 +476,7 @@ theorem one_op_jmp {label : Std.U32}
       obtain ⟨rfl, rfl, rfl, rfl, -⟩ := h'
       exact ⟨rfl, rfl, .inr ⟨at_, rfl, hat, hne, hb, rfl⟩⟩
     · simp only [↓reduceIte] at h
-      obtain ⟨h1, h2, h3, -, h5⟩ := end_tail h
+      obtain ⟨h1, h2, h3, -, h5⟩ := edge_tail h
       exact ⟨h2, h3, .inl ⟨h1, hb, h5⟩⟩
 
 /-- **T4 `Label l`**: at a cut label other than the segment's own start the segment ends with
@@ -455,7 +508,7 @@ theorem one_op_label {l : Std.U32}
           have e := Result.ok_injective h
           simp at e
       · simp only [↓reduceIte] at h
-        obtain ⟨h1, h2, h3, -, h5⟩ := end_tail h
+        obtain ⟨h1, h2, h3, -, h5⟩ := edge_tail h
         exact ⟨h2, h3, .inl ⟨h1, hbc, h5⟩⟩
     ·
       obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -617,9 +670,10 @@ theorem jcc_branch {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
       have e := Result.ok_injective h
       simp at e
     try dsimp only at h
-    have at5 := push_end_prefix hpe val.val st4 at4
+    have hpe' := push_edge_ok_end hpe
+    have at5 := push_end_prefix hpe' val.val st4 at4
     have ends5 : p5.ends.val = p.ends.val ++ [(val1, .Edge label (alloc.vec.Vec.new Std.U32))] := by
-      rcases push_end_ok hpe with ⟨i, hi, e5⟩ | ⟨c', hc'⟩
+      rcases push_end_ok hpe' with ⟨i, hi, e5⟩ | ⟨c', hc'⟩
       · cases hi
         rw [e5, ends4]
       · cases hc'

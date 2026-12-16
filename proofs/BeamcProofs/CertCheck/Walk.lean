@@ -93,7 +93,7 @@ theorem cohMove_ex (R : Reads) {ar ar' : Arena} {st st1 : MState}
   have stmem : st1.mem = st.mem := s01.1.2.2.2.1
   have step_ : st1.epoch = st.epoch := s01.1.2.2.2.2.1
   have reg1 := hc.region.extend (E' := E') (ρ' := ρ') rfl rfl rb ρold s01.1.2.2.2.2.2
-  refine ⟨⟨pv', fv', ⟨fun r x hx => ?_, fun hne => ?_, ?_⟩, noOvf, small, ?_, reg1⟩,
+  refine ⟨⟨pv', fv', ⟨fun r x hx => ?_, fun hne => ?_, ?_, ?_⟩, noOvf, small, ?_, reg1⟩,
     fun k a b hk => opq k a b hk, rfl, ρold, fun i h => Or.inl h⟩
   · rcases af.1 r x hx with h0 | nf
     · rw [ρold x (ba.2.1 r x h0)]; exact hc.hm.regs r x h0
@@ -122,6 +122,18 @@ theorem cohMove_ex (R : Reads) {ar ar' : Arena} {st st1 : MState}
   · obtain ⟨M, hM, hmem⟩ := hc.hm.mem
     refine ⟨M, by rw [step_]; exact hM, ?_⟩
     rw [hmem, stmem, memOld]
+  · -- HOLDSM-FACTS: a move keeps the write list and `mem_facts`
+    obtain ⟨hlen, hf⟩ := hc.hm.facts
+    have ef1 : st1.mem_facts = st.mem_facts := s01.1.2.2.2.2.2.2.2.2.2.2.2.2.2
+    refine ⟨by rw [stmem, ef1]; exact hlen, fun M hM j hj hjf => ?_⟩
+    have hv : st1.mem.val = st.mem.val := by rw [stmem]
+    have hj0 : j < st.mem.val.length := by rw [← hv]; exact hj
+    have hjf0 : j < st.mem_facts.val := by rw [← ef1]; exact hjf
+    have hb := hf M (by rw [step_] at hM; exact hM) j hj0 hjf0
+    have bj := bm _ (List.getElem_mem hj0)
+    simp only [hv]
+    rw [ρold _ bj.1, ρold _ bj.2]
+    exact hb
   · rw [stmem]; exact hc.mem8
 
 /-- **A substituting move keeps a coherent valuation** (same reads). -/
@@ -417,7 +429,7 @@ theorem cohAt_branch (R : Reads) {ar ar1 ar2 : Arena} {st st1 st2 : MState} {con
     (BeamcProofs.CertCheck.LiveWalk.rl_of_subst rc mt (substS R hs).1.1.1.1)
   obtain ⟨rfl, t, z, rfl⟩ := branchFacts_shape hb
   refine ⟨ba, bm, ⟨rb.1, rb.2⟩, lb, E, ρ, φ, ?_, opq, cv2, lt, ll⟩
-  exact ⟨hc.pv, hc.fv, ⟨hc.hm.regs, hc.hm.flags, hc.hm.mem⟩, hc.noOvf, hc.small, hc.mem8,
+  exact ⟨hc.pv, hc.fv, ⟨hc.hm.regs, hc.hm.flags, hc.hm.mem, hc.hm.facts⟩, hc.noOvf, hc.small, hc.mem8,
     facts E ρ φ hc⟩
 
 /-! ### Chains of substitutions -/
