@@ -97,13 +97,20 @@ theorem _root_.BeamcProofs.Sim.BeamToSsa.LiftMixed.FramePlacement.ends_fi {core 
 theorem tail_after_admitted {core : BeamcCore.Opt.ssa.SsaProgram} [ProgOf core] {s t : Frame}
     (site : FramePlacement core s t) (empty : site.state.hstack.val = [])
     (f0 : ∀ ins ∈ site.lifted.input.m.code.val, LiftAdmit.Admitted ins)
-    (fiEnd : ∀ ins, site.lifted.input.m.code.val[site.lifted.ready.fi.end.val]? = some ins →
-      ins.opcode = beamc_core.beam.opcodes.OP_LABEL ∨ ins.opcode = beamc_core.beam.opcodes.OP_INT_CODE_END)
+    (fiEx : ∃ ins, site.lifted.input.m.code.val[site.lifted.ready.fi.end.val]? = some ins ∧
+      (ins.opcode = beamc_core.beam.opcodes.OP_LABEL ∨ ins.opcode = beamc_core.beam.opcodes.OP_INT_CODE_END))
     {ins : beamc_core.beam.BeamInstr} (insAt : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
     (op : ins.opcode = 75#u16 ∨ ins.opcode = 178#u16) {n : Usize}
     (run : FnLift.tail_after site.state site.lifted.input site.bytecode site.block = ok n) :
     0 < n.val ↔ ∃ next, site.lifted.input.m.code.val[site.bytecode.val + 1]? = some next ∧
       next.opcode = BeamcCore.Lift.beam.opcodes.OP_RETURN := by
+  obtain ⟨endIns, endAt, endOp⟩ := fiEx
+  have fiEnd : ∀ ins, site.lifted.input.m.code.val[site.lifted.ready.fi.end.val]? = some ins →
+      ins.opcode = beamc_core.beam.opcodes.OP_LABEL ∨ ins.opcode = beamc_core.beam.opcodes.OP_INT_CODE_END := by
+    intro ins insAt'
+    rw [endAt] at insAt'
+    obtain rfl := Option.some.inj insAt'
+    exact endOp
   unfold FnLift.tail_after at run
   obtain ⟨j, hj, run⟩ := (bind_eq_ok _ _ _).mp run
   have jv : j.val = site.bytecode.val + 1 := add1_ok _ _ hj
@@ -128,11 +135,23 @@ theorem tail_after_admitted {core : BeamcCore.Opt.ssa.SsaProgram} [ProgOf core] 
       simp [beamc_core.beam.opcodes.OP_LABEL, BeamcCore.Lift.beam.opcodes.OP_RETURN]
   by_cases lt : j < stop
   · have ltv : j.val < stop.val := lt
-    simp only [lt, ↓reduceIte] at run
-    obtain ⟨bi, biRun, -⟩ := (bind_eq_ok _ _ _).mp run
-    obtain ⟨biIn, biEq⟩ := vidx_ok _ _ _ biRun
+    have stopLen : stop.val < site.lifted.input.m.code.val.length := by
+      rcases site.ends_fi site.block.val stop stopAt with ⟨_, atEnd⟩ | ⟨isLabel, _⟩
+      · rw [atEnd]; exact (List.getElem?_eq_some_iff.mp endAt).1
+      · simp only [LiftF0Split.opAt, Option.map_eq_some_iff] at isLabel
+        obtain ⟨x, xAt, _⟩ := isLabel
+        exact (List.getElem?_eq_some_iff.mp xAt).1
+    have biIn : j.val < site.lifted.input.m.code.val.length := by omega
+    set bi := site.lifted.input.m.code.val[j.val] with biDef
+    have biRun : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beamc_core.beam.BeamInstr)
+        site.lifted.input.m.code j = ok bi := by
+      rw [alloc.vec.Vec.index_slice_index]
+      unfold alloc.vec.Vec.index_usize
+      have e : site.lifted.input.m.code[j.val]? = site.lifted.input.m.code.val[j.val]? := rfl
+      rw [e, List.getElem?_eq_getElem biIn]
+      try rfl
     have biAt : site.lifted.input.m.code.val[site.bytecode.val + 1]? = some bi := by
-      rw [← jv, biEq]; exact List.getElem?_eq_getElem biIn
+      rw [← jv]; exact List.getElem?_eq_getElem biIn
     have notDealloc : bi.opcode ≠ beamc_core.beam.opcodes.OP_DEALLOCATE := by
       intro e
       have member := (f0 bi (List.mem_of_getElem? biAt)).opcode_mem
@@ -228,7 +247,15 @@ theorem tailSites_exact {core : BeamcCore.Opt.ssa.SsaProgram} [inst : ProgOf cor
     have act := site.handlers.1
     rw [uncaught, plain] at act
     simpa using (List.forall₂_nil_left_iff.mp act)
-  have key := tail_after_admitted site empty codeF0 (site.lifted.fi_end named few) insAt op run
+  have fiEx : ∃ ins, site.lifted.input.m.code.val[site.lifted.ready.fi.end.val]? = some ins ∧
+      (ins.opcode = beamc_core.beam.opcodes.OP_LABEL ∨ ins.opcode = beamc_core.beam.opcodes.OP_INT_CODE_END) := by
+    obtain ⟨info, prepared, origin⟩ := site.lifted.preparedRow
+    obtain ⟨plan, prepareRun, mem, moduleAt, _⟩ := origin _ named
+    obtain ⟨_, _, _, _, _, _, _, _, _, readyFi, _⟩ := LiftF0Split.prepared_frame prepared
+    obtain ⟨found, foundAt, ending⟩ := LiftFuncRows.prepared_function_end prepareRun few mem moduleAt
+    rw [readyFi]
+    exact ⟨found, foundAt, ending⟩
+  have key := tail_after_admitted site empty codeF0 fiEx insAt op run
   refine Iff.trans ?_ key.symm
   constructor
   · intro sel
