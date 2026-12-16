@@ -794,6 +794,17 @@ def closure_rows.index_ok
     ok ((i1 != ssa.program.NO_FUN_INDEX) && (i1 = v))
   else ok false
 
+/-- [beamc_core::closure_rows::free_ok]:
+    Source: 'crates/beamc-core/src/closure_rows.rs' -/
+def closure_rows.free_ok
+  (fun_free : Slice Std.U32) (g : Std.Usize) (v : Std.U32) : Result Bool := do
+  let i := Slice.len fun_free
+  if g < i
+  then
+    let i1 ← Slice.index_usize fun_free g
+    ok ((i1 != ssa.program.NO_FUN_INDEX) && (i1 = v))
+  else ok false
+
 /-- [beamc_core::closure_rows::check_linked_indices]: loop body 0:
     Source: 'crates/beamc-core/src/closure_rows.rs' -/
 @[rust_loop_body]
@@ -868,8 +879,9 @@ def closure_rows.check_linked_indices_loop1_loop0
 @[rust_loop_body]
 def closure_rows.check_linked_indices_loop1.body
   (v : alloc.vec.Vec BeamcCore.Verify.encode.CompiledFunc) (fun_index : Slice Std.U32)
-  (tail : Slice Std.U8) (first : Std.Usize) (rows : Std.Usize) (n : Std.Usize)
-  (ok1 : Bool) (last : Std.U32) (g : Std.Usize) (r : Std.Usize) :
+  (fun_free : Slice Std.U32) (tail : Slice Std.U8) (first : Std.Usize)
+  (rows : Std.Usize) (n : Std.Usize) (ok1 : Bool) (last : Std.U32)
+  (g : Std.Usize) (r : Std.Usize) :
   Result (ControlFlow (Bool × Std.U32 × Std.Usize × Std.Usize) Bool)
   := do
   if r < rows
@@ -890,7 +902,10 @@ def closure_rows.check_linked_indices_loop1.body
           let i1 ← «at» + 20#usize
           let i2 ← closure_rows.rd32 tail i1
           let b ← closure_rows.index_ok fun_index g1 i2
-          ok ((ok1 && (last < x)) && b)
+          let i3 ← «at» + 4#usize
+          let i4 ← closure_rows.rd32 tail i3
+          let b1 ← closure_rows.free_ok fun_free g1 i4
+          ok (((ok1 && (last < x)) && b) && b1)
         else ok (ok1 && (last < x))
       else ok (ok1 && (last < x))
     let r1 ← r + 1#usize
@@ -902,19 +917,21 @@ def closure_rows.check_linked_indices_loop1.body
 @[rust_loop]
 def closure_rows.check_linked_indices_loop1
   (v : alloc.vec.Vec BeamcCore.Verify.encode.CompiledFunc) (fun_index : Slice Std.U32)
-  (tail : Slice Std.U8) (first : Std.Usize) (rows : Std.Usize) (n : Std.Usize)
-  (ok1 : Bool) (last : Std.U32) (g : Std.Usize) (r : Std.Usize) :
+  (fun_free : Slice Std.U32) (tail : Slice Std.U8) (first : Std.Usize)
+  (rows : Std.Usize) (n : Std.Usize) (ok1 : Bool) (last : Std.U32)
+  (g : Std.Usize) (r : Std.Usize) :
   Result Bool
   := do
   loop
     (fun (ok2, last1, g1, r1) => closure_rows.check_linked_indices_loop1.body v
-      fun_index tail first rows n ok2 last1 g1 r1)
+      fun_index fun_free tail first rows n ok2 last1 g1 r1)
     (ok1, last, g, r)
 
 /-- [beamc_core::closure_rows::check_linked_indices]:
     Source: 'crates/beamc-core/src/closure_rows.rs' -/
 def closure_rows.check_linked_indices
-  (out : BeamcCore.Verify.encode.CompiledProgram) (fun_index : Slice Std.U32) :
+  (out : BeamcCore.Verify.encode.CompiledProgram) (fun_index : Slice Std.U32)
+  (fun_free : Slice Std.U32) :
   Result Bool
   := do
   let o ← encode.verify.export_table_offset out
@@ -961,8 +978,8 @@ def closure_rows.check_linked_indices
               let ok1 ←
                 closure_rows.check_linked_indices_loop0 out.funcs n true 0#u32
                   0#usize
-              closure_rows.check_linked_indices_loop1 out.funcs fun_index tail
-                first rows n ok1 0#u32 0#usize 0#usize
+              closure_rows.check_linked_indices_loop1 out.funcs fun_index
+                fun_free tail first rows n ok1 0#u32 0#usize 0#usize
 
 /-- [beamc_core::{impl core::cmp::PartialEq<beamc_core::BeamcCore.Opt.Target> for beamc_core::BeamcCore.Opt.Target}::eq]:
     Source: 'crates/beamc-core/src/lib.rs'
@@ -1729,22 +1746,24 @@ def compile_program_with_loop.body
                                   match cf10 with
                                   | core.ops.control_flow.ControlFlow.Continue
                                     val4 =>
-                                    let s11 := alloc.vec.Vec.deref val4
+                                    let (fun_index, fun_free) := val4
+                                    let s11 := alloc.vec.Vec.deref fun_index
+                                    let s12 := alloc.vec.Vec.deref fun_free
                                     let b2 ←
                                       closure_rows.check_linked_indices val3
-                                        s11
+                                        s11 s12
                                     if b2
                                     then
                                       ok (done (core.result.Result.Ok val3,
                                         ends1))
                                     else
-                                      let s12 ←
+                                      let s13 ←
                                         alloc.string.String.Insts.CoreConvertFromShared0Str.from
                                           (toStr
-                                          "local fun table\'s FunT indices differ from the program\'s")
+                                          "local fun table\'s FunT indices or free counts differ from the program\'s")
                                       let ce ←
                                         CompileError.new (toStr
-                                          "module reflection") s12
+                                          "module reflection") s13
                                       ok (done (core.result.Result.Err ce,
                                         ends1))
                                   | core.ops.control_flow.ControlFlow.Break
@@ -1813,21 +1832,24 @@ def compile_program_with_loop.body
                                 match cf9 with
                                 | core.ops.control_flow.ControlFlow.Continue
                                   val4 =>
-                                  let s9 := alloc.vec.Vec.deref val4
+                                  let (fun_index, fun_free) := val4
+                                  let s9 := alloc.vec.Vec.deref fun_index
+                                  let s10 := alloc.vec.Vec.deref fun_free
                                   let b2 ←
                                     closure_rows.check_linked_indices val3 s9
+                                      s10
                                   if b2
                                   then
                                     ok (done (core.result.Result.Ok val3,
                                       ends1))
                                   else
-                                    let s10 ←
+                                    let s11 ←
                                       alloc.string.String.Insts.CoreConvertFromShared0Str.from
                                         (toStr
-                                        "local fun table\'s FunT indices differ from the program\'s")
+                                        "local fun table\'s FunT indices or free counts differ from the program\'s")
                                     let ce ←
                                       CompileError.new (toStr
-                                        "module reflection") s10
+                                        "module reflection") s11
                                     ok (done (core.result.Result.Err ce,
                                       ends1))
                                 | core.ops.control_flow.ControlFlow.Break
@@ -1927,21 +1949,24 @@ def compile_program_with_loop.body
                                 match cf9 with
                                 | core.ops.control_flow.ControlFlow.Continue
                                   val4 =>
-                                  let s11 := alloc.vec.Vec.deref val4
+                                  let (fun_index, fun_free) := val4
+                                  let s11 := alloc.vec.Vec.deref fun_index
+                                  let s12 := alloc.vec.Vec.deref fun_free
                                   let b2 ←
                                     closure_rows.check_linked_indices val3 s11
+                                      s12
                                   if b2
                                   then
                                     ok (done (core.result.Result.Ok val3,
                                       ends1))
                                   else
-                                    let s12 ←
+                                    let s13 ←
                                       alloc.string.String.Insts.CoreConvertFromShared0Str.from
                                         (toStr
-                                        "local fun table\'s FunT indices differ from the program\'s")
+                                        "local fun table\'s FunT indices or free counts differ from the program\'s")
                                     let ce ←
                                       CompileError.new (toStr
-                                        "module reflection") s12
+                                        "module reflection") s13
                                     ok (done (core.result.Result.Err ce,
                                       ends1))
                                 | core.ops.control_flow.ControlFlow.Break
@@ -2009,20 +2034,22 @@ def compile_program_with_loop.body
                               match cf8 with
                               | core.ops.control_flow.ControlFlow.Continue val4
                                 =>
-                                let s9 := alloc.vec.Vec.deref val4
+                                let (fun_index, fun_free) := val4
+                                let s9 := alloc.vec.Vec.deref fun_index
+                                let s10 := alloc.vec.Vec.deref fun_free
                                 let b2 ←
-                                  closure_rows.check_linked_indices val3 s9
+                                  closure_rows.check_linked_indices val3 s9 s10
                                 if b2
                                 then
                                   ok (done (core.result.Result.Ok val3, ends1))
                                 else
-                                  let s10 ←
+                                  let s11 ←
                                     alloc.string.String.Insts.CoreConvertFromShared0Str.from
                                       (toStr
-                                      "local fun table\'s FunT indices differ from the program\'s")
+                                      "local fun table\'s FunT indices or free counts differ from the program\'s")
                                   let ce ←
                                     CompileError.new (toStr
-                                      "module reflection") s10
+                                      "module reflection") s11
                                   ok (done (core.result.Result.Err ce, ends1))
                               | core.ops.control_flow.ControlFlow.Break
                                 residual =>
@@ -2142,22 +2169,24 @@ def compile_program_with_loop.body
                                   match cf10 with
                                   | core.ops.control_flow.ControlFlow.Continue
                                     val5 =>
-                                    let s11 := alloc.vec.Vec.deref val5
+                                    let (fun_index, fun_free) := val5
+                                    let s11 := alloc.vec.Vec.deref fun_index
+                                    let s12 := alloc.vec.Vec.deref fun_free
                                     let b2 ←
                                       closure_rows.check_linked_indices val4
-                                        s11
+                                        s11 s12
                                     if b2
                                     then
                                       ok (done (core.result.Result.Ok val4,
                                         ends1))
                                     else
-                                      let s12 ←
+                                      let s13 ←
                                         alloc.string.String.Insts.CoreConvertFromShared0Str.from
                                           (toStr
-                                          "local fun table\'s FunT indices differ from the program\'s")
+                                          "local fun table\'s FunT indices or free counts differ from the program\'s")
                                       let ce ←
                                         CompileError.new (toStr
-                                          "module reflection") s12
+                                          "module reflection") s13
                                       ok (done (core.result.Result.Err ce,
                                         ends1))
                                   | core.ops.control_flow.ControlFlow.Break
@@ -2226,21 +2255,24 @@ def compile_program_with_loop.body
                                 match cf9 with
                                 | core.ops.control_flow.ControlFlow.Continue
                                   val5 =>
-                                  let s9 := alloc.vec.Vec.deref val5
+                                  let (fun_index, fun_free) := val5
+                                  let s9 := alloc.vec.Vec.deref fun_index
+                                  let s10 := alloc.vec.Vec.deref fun_free
                                   let b2 ←
                                     closure_rows.check_linked_indices val4 s9
+                                      s10
                                   if b2
                                   then
                                     ok (done (core.result.Result.Ok val4,
                                       ends1))
                                   else
-                                    let s10 ←
+                                    let s11 ←
                                       alloc.string.String.Insts.CoreConvertFromShared0Str.from
                                         (toStr
-                                        "local fun table\'s FunT indices differ from the program\'s")
+                                        "local fun table\'s FunT indices or free counts differ from the program\'s")
                                     let ce ←
                                       CompileError.new (toStr
-                                        "module reflection") s10
+                                        "module reflection") s11
                                     ok (done (core.result.Result.Err ce,
                                       ends1))
                                 | core.ops.control_flow.ControlFlow.Break
@@ -2340,21 +2372,24 @@ def compile_program_with_loop.body
                                 match cf9 with
                                 | core.ops.control_flow.ControlFlow.Continue
                                   val5 =>
-                                  let s11 := alloc.vec.Vec.deref val5
+                                  let (fun_index, fun_free) := val5
+                                  let s11 := alloc.vec.Vec.deref fun_index
+                                  let s12 := alloc.vec.Vec.deref fun_free
                                   let b2 ←
                                     closure_rows.check_linked_indices val4 s11
+                                      s12
                                   if b2
                                   then
                                     ok (done (core.result.Result.Ok val4,
                                       ends1))
                                   else
-                                    let s12 ←
+                                    let s13 ←
                                       alloc.string.String.Insts.CoreConvertFromShared0Str.from
                                         (toStr
-                                        "local fun table\'s FunT indices differ from the program\'s")
+                                        "local fun table\'s FunT indices or free counts differ from the program\'s")
                                     let ce ←
                                       CompileError.new (toStr
-                                        "module reflection") s12
+                                        "module reflection") s13
                                     ok (done (core.result.Result.Err ce,
                                       ends1))
                                 | core.ops.control_flow.ControlFlow.Break
@@ -2422,20 +2457,22 @@ def compile_program_with_loop.body
                               match cf8 with
                               | core.ops.control_flow.ControlFlow.Continue val5
                                 =>
-                                let s9 := alloc.vec.Vec.deref val5
+                                let (fun_index, fun_free) := val5
+                                let s9 := alloc.vec.Vec.deref fun_index
+                                let s10 := alloc.vec.Vec.deref fun_free
                                 let b2 ←
-                                  closure_rows.check_linked_indices val4 s9
+                                  closure_rows.check_linked_indices val4 s9 s10
                                 if b2
                                 then
                                   ok (done (core.result.Result.Ok val4, ends1))
                                 else
-                                  let s10 ←
+                                  let s11 ←
                                     alloc.string.String.Insts.CoreConvertFromShared0Str.from
                                       (toStr
-                                      "local fun table\'s FunT indices differ from the program\'s")
+                                      "local fun table\'s FunT indices or free counts differ from the program\'s")
                                   let ce ←
                                     CompileError.new (toStr
-                                      "module reflection") s10
+                                      "module reflection") s11
                                   ok (done (core.result.Result.Err ce, ends1))
                               | core.ops.control_flow.ControlFlow.Break
                                 residual =>

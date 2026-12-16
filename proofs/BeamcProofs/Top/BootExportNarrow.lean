@@ -49,7 +49,7 @@ def MachCoreExports : Prop :=
 after `check_exports` matched its export table with `mach.exports` (`finish_checked_exports`). -/
 theorem entriesExported : EntriesExported := by
   intro prod raw target witness st img run m f a x found
-  obtain ⟨eR, extra, e1, -, -, out, finished, rfl⟩ := run
+  obtain ⟨eR, extra, e1, -, -, out, finished, rfl, -⟩ := run
   obtain ⟨row, member, key⟩ :=
     (BeamcProofs.Top.finish_checked_exports prod.ends eR e1 st.mach target _ out finished).2 m f a x found
   simp only [Prod.mk.injEq] at key
