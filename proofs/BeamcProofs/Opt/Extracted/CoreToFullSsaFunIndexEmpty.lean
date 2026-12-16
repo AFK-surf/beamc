@@ -4,7 +4,7 @@ import BeamcProofs.Opt.Extracted.CoreToFullSsaExt
 
 The top-level statements pass the FunT index table explicitly (`some (Stages.funIndex st)`,
 `Top/FunIndexTop.lean`). When the table names no lambda (every module's FunT is empty, as in the
-certified build, `DecodeProj.TablesNarrow.funsEmpty`), the closure table it builds is empty, as
+certified build before the switch that admits `make_fun3`, `DecodeProj.TablesNarrow.funsEmpty`), the closure table it builds is empty, as
 without a table, and the table is never read: the translation with it is the translation without it.
 Unlike `program_funIndex_noMakeFun`, this needs no `NoMakeFun`: a `MakeFun` row is refused either
 way, since its closure-table lookup fails. -/

@@ -8,6 +8,8 @@ open BeamcProofs.Opt.Extracted
 open BeamcProofs.Opt.FullPassSound (Segment eraseInternalEvents eraseInternalEvents_append)
 open ProgramSimulation (Steps)
 
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+
 /-- Closing the active block fixes the output of that scheduled block.
 Later scheduled blocks start from this actual output. -/
 theorem LinkedLift.emitsIn_terminator {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction}
@@ -32,7 +34,7 @@ theorem LinkedLift.emitsIn_terminator {core : ssa.SsaProgram} [BeamcProofs.Sim.B
 
 theorem LinkedLift.jump_site {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction}
     (lifted : LinkedLift core f) {external : Exports} {target : LiftSsaExt.Program}
-    (projected : LiftSsaExt.program core external = some target)
+    (projected : LiftSsaExt.program core external funIndex = some target)
     (fits : lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {i j : Nat} {original destination : ssa.SsaBlock} {dst : ssa.BlockId}
     {args : alloc.vec.Vec ssa.ValId}
@@ -75,7 +77,7 @@ theorem LinkedLift.jump_site {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.
 position even when comparisons elsewhere require the extended projection. -/
 theorem LinkedLift.arithmetic_site {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction}
     (lifted : LinkedLift core f) {external : Exports} {target : LiftSsaExt.Program}
-    (projected : LiftSsaExt.program core external = some target)
+    (projected : LiftSsaExt.program core external funIndex = some target)
     (fits : lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {i offset : Nat} {original : ssa.SsaBlock} {instruction : ssa.SsaInstr}
     {kind : ssa.lift.ArithmeticOp} {dst lhs rhs : ssa.ValId} {m n : U32}
@@ -97,7 +99,7 @@ theorem LinkedLift.arithmetic_site {core : ssa.SsaProgram} [BeamcProofs.Sim.Beam
   obtain ⟨base, entry, _, _, _, _, atBody⟩ := LiftSsaExt.linked_row projected lifted.installed atRow
   obtain ⟨actual, translated, placed⟩ := atBody (offset + shift) instruction atIndex
   rw [LiftSsaExt.Program.lower_reference (target := target) (LiftControl.arithmetic_projection f base entry.params.val
-    (CoreToFullSsa.programLink core) dst lhs rhs m n args kind instruction emitted arguments typed) noException] at translated
+    (CoreToFullSsa.programLink core funIndex) dst lhs rhs m n args kind instruction emitted arguments typed) noException] at translated
   exact ⟨_, entry.params.val, (Option.some.inj translated).symm ▸ placed⟩
 
 theorem source_type_guard (runtime : Runtime World) (source : LiftGuard.SourceProgram)
@@ -460,7 +462,7 @@ private theorem split_landing_header (body : List ssa.SsaInstr) :
 
 private theorem linked_checks {core : ssa.SsaProgram} {f : ssa.SsaFunction}
     {program : LiftSsaExt.Program} {base index : Nat} {entry row : ssa.SsaBlock}
-    (linked : LinkedBody program core f base index entry row) :
+    (linked : LinkedBody program core funIndex f base index entry row) :
     ∀ (header : List ssa.SsaInstr) (k : Nat) (frame : Frame),
       (∀ j (i : ssa.SsaInstr), header[j]? = some i → row.instrs.val[k + j]? = some i) →
       (∀ i ∈ header, LiftSsaExt.isRuntimeCheck i = true) →
@@ -520,7 +522,7 @@ private theorem linked_checks {core : ssa.SsaProgram} {f : ssa.SsaFunction}
 private theorem linked_header_path {core : ssa.SsaProgram} {f : ssa.SsaFunction}
     {program : LiftSsaExt.Program} {base index : Nat} {entry row : ssa.SsaBlock}
     {header : List ssa.SsaInstr}
-    (linked : LinkedBody program core f base index entry row)
+    (linked : LinkedBody program core funIndex f base index entry row)
     (split : row.instrs.val = header ++ LiftSsaExt.afterReductionHeader row.instrs.val)
     (layout : ∀ i ∈ header, LiftSsaExt.isRuntimeCheck i = true)
     (frame : Frame) (atEntry : frame.point = ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base index⟩) :
@@ -536,7 +538,7 @@ private theorem linked_header_path {core : ssa.SsaProgram} {f : ssa.SsaFunction}
 private theorem linked_reader {core : ssa.SsaProgram} {f : ssa.SsaFunction}
     {program : LiftSsaExt.Program} {base index : Nat} {entry row : ssa.SsaBlock}
     {header rest : List ssa.SsaInstr} {kind : HandlerKind} {dsts : alloc.vec.Vec ssa.ValId}
-    (linked : LinkedBody program core f base index entry row)
+    (linked : LinkedBody program core funIndex f base index entry row)
     (shape : row.instrs.val = header ++ .Prim dsts (match kind with
       | .tryHandler => .GetException
       | .catchHandler => .CatchValue) (alloc.vec.Vec.new ssa.ValId) none :: rest) :
@@ -562,8 +564,8 @@ private theorem linked_reader {core : ssa.SsaProgram} {f : ssa.SsaFunction}
 private theorem linked_jump_prefix {core : ssa.SsaProgram} {f : ssa.SsaFunction}
     {program : LiftSsaExt.Program} {base index : Nat} {pad : ssa.BlockId}
     {entry row landing : ssa.SsaBlock} {args : alloc.vec.Vec ssa.ValId} {dest : FullSsa.Edge}
-    (source : LinkedBody program core f base index entry row)
-    (target : LinkedBody program core f base pad.val entry landing)
+    (source : LinkedBody program core funIndex f base index entry row)
+    (target : LinkedBody program core funIndex f base pad.val entry landing)
     (padAt : f.blocks.val[pad.val]? = some landing)
     (empty : LiftSsaExt.afterReductionHeader row.instrs.val = [])
     (lowered : CoreToFullSsa.edge f base entry.params.val pad args.val = some dest)
@@ -606,7 +608,7 @@ body row, including any reduction check inserted there. -/
 theorem linked_callee_entry {core : ssa.SsaProgram} {f : ssa.SsaFunction} {external : Exports}
     {program : LiftSsaExt.Program} {pad : ssa.BlockId} {entry body : ssa.SsaBlock}
     {args : alloc.vec.Vec ssa.ValId}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program core external funIndex = some program)
     (member : f ∈ core.functions.val)
     (entryAt : f.blocks.val[0]? = some entry) (bodyAt : f.blocks.val[pad.val]? = some body)
     (onlyReduction : LiftSsaExt.afterReductionHeader entry.instrs.val = [])
@@ -643,7 +645,7 @@ theorem linked_callee_entry {core : ssa.SsaProgram} {f : ssa.SsaFunction} {exter
 theorem linked_callee_entry_at {core : ssa.SsaProgram} {f : ssa.SsaFunction} {external : Exports}
     {program : LiftSsaExt.Program} {pad : ssa.BlockId} {entry body : ssa.SsaBlock}
     {args : alloc.vec.Vec ssa.ValId}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program core external funIndex = some program)
     (member : f ∈ core.functions.val)
     (entryAt : f.blocks.val[0]? = some entry) (bodyAt : f.blocks.val[pad.val]? = some body)
     (onlyReduction : LiftSsaExt.afterReductionHeader entry.instrs.val = [])
@@ -680,8 +682,8 @@ theorem linked_callee_entry_at {core : ssa.SsaProgram} {f : ssa.SsaFunction} {ex
 private theorem linked_jump_prefix_to {core : ssa.SsaProgram} {f : ssa.SsaFunction}
     {program : LiftSsaExt.Program} {base index : Nat} {pad : ssa.BlockId}
     {entry row landing : ssa.SsaBlock} {args : alloc.vec.Vec ssa.ValId} {dest : FullSsa.Edge}
-    (source : LinkedBody program core f base index entry row)
-    (target : LinkedBody program core f base pad.val entry landing)
+    (source : LinkedBody program core funIndex f base index entry row)
+    (target : LinkedBody program core funIndex f base pad.val entry landing)
     (padAt : f.blocks.val[pad.val]? = some landing)
     (empty : LiftSsaExt.afterReductionHeader row.instrs.val = [])
     (lowered : CoreToFullSsa.edge f base entry.params.val pad args.val = some dest)
@@ -727,7 +729,7 @@ private theorem linked_jump_prefix_to {core : ssa.SsaProgram} {f : ssa.SsaFuncti
 theorem linked_callee_landing {core : ssa.SsaProgram} {f : ssa.SsaFunction} {external : Exports}
     {program : LiftSsaExt.Program} {pad : ssa.BlockId} {entry body : ssa.SsaBlock}
     {args : alloc.vec.Vec ssa.ValId}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program core external funIndex = some program)
     (member : f ∈ core.functions.val)
     (entryAt : f.blocks.val[0]? = some entry) (bodyAt : f.blocks.val[pad.val]? = some body)
     (onlyReduction : LiftSsaExt.afterReductionHeader entry.instrs.val = [])
@@ -765,7 +767,7 @@ bindings. -/
 theorem linked_try_landing {core : ssa.SsaProgram} {f : ssa.SsaFunction} {external : Exports}
     {program : LiftSsaExt.Program} {edge pad : ssa.BlockId} {row landing : ssa.SsaBlock}
     {args dsts : alloc.vec.Vec ssa.ValId} {rest : List ssa.SsaInstr}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program core external funIndex = some program)
     (member : f ∈ core.functions.val)
     (rowAt : f.blocks.val[edge.val]? = some row) (padAt : f.blocks.val[pad.val]? = some landing)
     (empty : LiftSsaExt.afterReductionHeader row.instrs.val = [])
@@ -809,9 +811,9 @@ private theorem linked_catch_landing_from_rows {core : ssa.SsaProgram} {f : ssa.
     (rows : ∀ index block, f.blocks.val[index]? = some block →
       ∃ (entry : ssa.SsaBlock) (term : LiftSsaExt.Block),
         f.blocks.val.head? = some entry ∧
-        LiftSsaExt.termBlock f base entry.params.val block.term (CoreToFullSsa.programLink core) = some term ∧
+        LiftSsaExt.termBlock f base entry.params.val block.term (CoreToFullSsa.programLink core funIndex) = some term ∧
         program.fetch ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base index + block.instrs.val.length⟩ = some term ∧
-        LinkedBody program core f base index entry block)
+        LinkedBody program core funIndex f base index entry block)
     (rowAt : f.blocks.val[edge.val]? = some row)
     (bodyAt : f.blocks.val[pad.val]? = some body)
     (reader : LiftSsaExt.afterReductionHeader row.instrs.val =
@@ -868,7 +870,7 @@ function base and entry layout. -/
 theorem linked_catch_landing {core : ssa.SsaProgram} {f : ssa.SsaFunction} {external : Exports}
     {program : LiftSsaExt.Program} {edge pad : ssa.BlockId} {row body : ssa.SsaBlock}
     {args dsts : alloc.vec.Vec ssa.ValId}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program core external funIndex = some program)
     (member : f ∈ core.functions.val)
     (rowAt : f.blocks.val[edge.val]? = some row)
     (bodyAt : f.blocks.val[pad.val]? = some body)
@@ -904,7 +906,7 @@ function base and entry layout. -/
 theorem linked_catch_landing_at {core : ssa.SsaProgram} {f : ssa.SsaFunction} {external : Exports}
     {program : LiftSsaExt.Program} {base : Nat} {edge pad : ssa.BlockId} {row body : ssa.SsaBlock}
     {args dsts : alloc.vec.Vec ssa.ValId}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program core external funIndex = some program)
     (member : f ∈ core.functions.val)
     (placed : CoreToFullSsa.ModuleFunctionAt core f base)
     (rowAt : f.blocks.val[edge.val]? = some row)
@@ -934,7 +936,7 @@ directly from the extended whole program. -/
 theorem linked_reduction_header {core : ssa.SsaProgram} {external : Exports}
     {target : LiftSsaExt.Program} {f : ssa.SsaFunction}
     {row : Nat} {block : ssa.SsaBlock} {cost : U32}
-    (projection : LiftSsaExt.program core external = some target)
+    (projection : LiftSsaExt.program core external funIndex = some target)
     (installed : f ∈ core.functions.val) (placed : f.blocks.val[row]? = some block)
     (check : block.instrs.val[0]? = some (.RedsCheck cost)) :
     ∃ base, target.fetch ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base row⟩ =
@@ -943,7 +945,7 @@ theorem linked_reduction_header {core : ssa.SsaProgram} {external : Exports}
     LiftSsaExt.linked_block projection installed placed check
   have same := (LiftSsaExt.Program.lower_reference
     (target := target) (names := .ofProgram core) (f := f) (base := base)
-    (entry := _ ) (link := CoreToFullSsa.programLink core)
+    (entry := _ ) (link := CoreToFullSsa.programLink core funIndex)
     (instruction := .RedsCheck cost) rfl rfl).symm.trans translated
   rw [← Option.some.inj same] at fetch
   exact ⟨base, by simpa only [Nat.add_zero] using fetch⟩

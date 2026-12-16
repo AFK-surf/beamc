@@ -23,6 +23,8 @@ open BeamcProofs.Sim.BeamToSsa.LiftFrame (RegistersAgree RegistersSized Register
 open BeamcProofs.Ssa (bind_eq_ok)
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+
 variable {World : Type}
 
 open private return_lift_parts from BeamcProofs.Sim.BeamToSsa.LiftLiteral
@@ -158,7 +160,7 @@ is `move [constant value]` into the fresh id's slot. Generalizes `small_literal_
 constant row. -/
 theorem constant_move_step {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World} (site : FramePlacement core s.frame t.frame)
-    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {skip stop next : Usize} {after : FnLift} {nextRow : ssa.SsaBlock} {dst : ssa.ValId}
@@ -170,7 +172,7 @@ theorem constant_move_step {runtime : Runtime World} {source : LiftGuard.SourceP
     (appended : nextRow.instrs.val = site.prefixRow.instrs.val ++ [instruction])
     (noEdge : ssa.verify.instr_edge instruction = ok none)
     (lowered : CoreToFullSsa.instr site.fn site.base site.entry.params.val instruction
-      (CoreToFullSsa.programLink core) =
+      (CoreToFullSsa.programLink core funIndex) =
         some (.prim ⟨.move, [.constant value], [CoreToFullSsa.slot site.entry.params.val dst], none⟩))
     {sourceDst : Nat}
     (sourceAt : source.fetch s.frame.point = some (.reference (.exec .move [.lit value] [sourceDst])))
@@ -556,7 +558,7 @@ its instances. -/
 theorem move_constant_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame)
-    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fitsRows : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     (valuesFit : site.state.val_types.val.length < 2 ^ 32)
@@ -573,7 +575,7 @@ theorem move_constant_site {runtime : Runtime World} {source : LiftGuard.SourceP
       FnLift.emit_constant site.state constant = ok (id, readState))
     (lowered : ∀ (id : ssa.ValId) instruction, ssa.lift.constant_instr id constant = ok instruction →
       site.fn.val_types.val[id.val]? = some .Term →
-      CoreToFullSsa.instr site.fn site.base site.entry.params.val instruction (CoreToFullSsa.programLink core) =
+      CoreToFullSsa.instr site.fn site.base site.entry.params.val instruction (CoreToFullSsa.programLink core funIndex) =
         some (.prim ⟨.move, [.constant value], [CoreToFullSsa.slot site.entry.params.val id], none⟩))
     (fetched : source.fetch s.frame.point = some (.reference (.exec .move [.lit value] [d.val]))) :
     LocalStepSite runtime source program s t site (some 1) := by
@@ -744,7 +746,7 @@ theorem return_closes {input : LiftInput} {before after : FnLift} {block index s
 row with terminator `term`, the row survives emission and compaction with that terminator, and
 the placement's target point (the row's end) fetches the linked terminator. -/
 theorem closed_target {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : Frame} (site : FramePlacement core s t)
-    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {skip stop : Usize} {after : FnLift} {term : ssa.SsaTerm}
@@ -753,7 +755,7 @@ theorem closed_target {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMix
     (finished : after.cur = none)
     (closedAt : after.blocks.val[site.current.val]? = some { site.prefixRow with term := term })
     (fixed : ∀ map : Slice U32, ssa.verify.remap_term term map = ok term) :
-    ∃ tail, LiftSsaExt.termBlock site.fn site.base site.entry.params.val term (CoreToFullSsa.programLink core) =
+    ∃ tail, LiftSsaExt.termBlock site.fn site.base site.entry.params.val term (CoreToFullSsa.programLink core funIndex) =
         some tail ∧ program.fetch t.point = some tail := by
   have bounded : site.lifted.emitted.blocks.val.length < 2 ^ 32 := by
     have := fits
@@ -799,7 +801,7 @@ theorem closed_target {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMix
 
 /-- **The linked `return` at a placement.** The placement's target point fetches `retMany [X0]`. -/
 theorem return_target {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : Frame} (site : FramePlacement core s t)
-    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {ins : beam.BeamInstr} {skip stop : Usize} {after : FnLift}
@@ -1094,7 +1096,7 @@ theorem call_ext_f0 (inputs : F0Inputs)
     obtain ⟨gAt, -, -⟩ := programLink_callee_parts calleeAt
     have boxed := function_boxed_of_lift real.lifts gAt
     rw [← width] at sourceExport targetExport
-    rcases term_tailCallDirect_boxed calleeAt boxed lowerTerm with ⟨same, rfl⟩ | ⟨other, rfl⟩
+    rcases term_tailCallDirect_boxed (link := CoreToFullSsa.programLink core real.funTable) calleeAt boxed lowerTerm with ⟨same, rfl⟩ | ⟨other, rfl⟩
     · have here : t.currentModule = m := by
         change t.frame.point.modAtom = m
         rw [site.targetPc]
@@ -1245,7 +1247,7 @@ theorem local_tail_f0 (inputs : F0Inputs)
   have arity := inputs.xArgs runtime core real lifted folded s.frame t.frame site n ids setting allowed collected byte
   have targetRead := (LiftReachableFrames.collected_reads (LiftReachableFrames.collected_args collected)
     site.registers byte arity).trans sourceRead
-  rcases term_tailCallDirect_boxed calleeAt boxed lowerTerm with ⟨_, rfl⟩ | ⟨other, _⟩
+  rcases term_tailCallDirect_boxed (link := CoreToFullSsa.programLink core real.funTable) calleeAt boxed lowerTerm with ⟨_, rfl⟩ | ⟨other, _⟩
   · have sMod : s.currentModule = site.fn.mod_atom.val := site.sourceMod.trans site.functionMod
     have tMod : t.currentModule = site.fn.mod_atom.val := by
       change t.frame.point.modAtom = _

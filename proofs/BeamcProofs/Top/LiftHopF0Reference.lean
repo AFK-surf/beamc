@@ -16,6 +16,7 @@ import BeamcProofs.Top.LiftHopF0
 import BeamcProofs.Sim.BeamToSsa.LiftF0Rows
 import BeamcProofs.Sim.BeamToSsa.LiftProgram
 import BeamcProofs.Opt.Extracted.CoreToFullSsaF0
+import BeamcProofs.Opt.Extracted.CoreToFullSsaTable
 import BeamcProofs.Ssa.VerifyWF
 
 namespace BeamcProofs.Top
@@ -25,6 +26,8 @@ open BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Opt.Extracted
 
 namespace LiftHopGeneric
+
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
 
 /-- Every direct tail call of the program is one the reference translation accepts under the
 program's link (`CoreToFullSsa.DirectTailOk`): a boxed linked callee of the call's arity, in the
@@ -49,10 +52,11 @@ theorem directTailsLinked_of_none {core : BeamcCore.Opt.ssa.SsaProgram}
 
 /-- Every `MakeFun` row names a function whose closure entry captures exactly the free values
 given, under the reference link (`MAKE-FUN-LINK`). -/
-def MakeFunsLinked (core : BeamcCore.Opt.ssa.SsaProgram) : Prop :=
+def MakeFunsLinked (core : BeamcCore.Opt.ssa.SsaProgram) (funIndex : Option CoreToFullSsa.FunIndexTable) :
+    Prop :=
   ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ d id free,
     BeamcCore.Opt.ssa.SsaInstr.MakeFun d id free ∈ b.instrs.val →
-    CoreToFullSsa.RefInstr (CoreToFullSsa.programLink core) f (.MakeFun d id free)
+    CoreToFullSsa.RefInstr (CoreToFullSsa.programLink core funIndex) f (.MakeFun d id free)
 
 /-- Every `ConstSmall` destination is typed `Term` (the narrow build's fail-closed check). -/
 def ConstTyped (core : BeamcCore.Opt.ssa.SsaProgram) : Prop :=
@@ -68,8 +72,8 @@ def F0Functions {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core) : P
 /-- **`REFERENCE-F0`.** -/
 def ReferenceF0 : Prop :=
   ∀ (core : BeamcCore.Opt.ssa.SsaProgram) (real : RealLift core), F0Functions real →
-    DirectTailsLinked core → DirectCallsLinked core → MakeFunsLinked core → ConstTyped core →
-    ∃ std, CoreToFullSsa.program core (linkExternal real.link) = some std
+    DirectTailsLinked core → DirectCallsLinked core → MakeFunsLinked core real.funTable → ConstTyped core →
+    ∃ std, CoreToFullSsa.program core (linkExternal real.link) real.funTable = some std
 
 theorem verify_code_of_function {f : BeamcCore.Opt.ssa.SsaFunction}
     (verified : BeamcCore.Lift.ssa.verify.verify_function f = ok (.Ok ())) :
@@ -85,7 +89,7 @@ theorem verify_code_of_function {f : BeamcCore.Opt.ssa.SsaFunction}
 /-- A verified function whose rows are F0 output rows is accepted by the reference translation. -/
 theorem refFunction_of_rows {link : CoreToFullSsa.Link} {f : BeamcCore.Opt.ssa.SsaFunction}
     (verified : BeamcCore.Opt.ssa.verify.verify_code f = ok 0#u8)
-    (rows : ∀ b ∈ f.blocks.val, (∀ ins ∈ b.instrs.val, LiftF0Compact.F0Emit (fun _ _ => True) ins) ∧
+    (rows : ∀ b ∈ f.blocks.val, (∀ ins ∈ b.instrs.val, LiftF0Compact.F0Emit (fun _ _ => True) (fun _ _ => True) ins) ∧
       LiftF0Compact.F0TermOut (fun _ _ => True) b.term)
     (direct : ∀ b ∈ f.blocks.val, ∀ c args, b.term = .TailCallDirect c args →
       CoreToFullSsa.DirectTailOk link f c args.val)
@@ -127,18 +131,24 @@ theorem refFunction_of_rows {link : CoreToFullSsa.Link} {f : BeamcCore.Opt.ssa.S
       exact ⟨_, List.getElem?_eq_getElem ht, arity⟩
     case TailCallDirect c args => exact nd c args rfl
 
-/-- TODO(FunT switch, G4-try `_with` chain): false once `make_fun3` is admitted, since the table-free
-link has no closure entry. `ReferenceF0` / `General.reference_of_run` move to the FunT index link
-(`programLink core (some table)`), where `LiftMakeFunLink.makeFun_linked` gives each row; then this
-stub goes. WIP stub. -/
-theorem makeFunsLinked_todo {beam : BeamcCore.Lift.beam.BeamProgram} {core : BeamcCore.Opt.ssa.SsaProgram}
-    (_lifts : BeamcCore.Lift.ssa.program.lift_program beam = ok (.Ok core)) : MakeFunsLinked core := by
+/-- TODO(FunT switch, Front B, REFERENCE-MAKEFUN): every lifted `MakeFun` row is accepted under the
+plan's FunT index table. Per row: `LiftF0Rows.lift_function_f0` with `made` the reference condition,
+whose `make_fun3` premise (`CallsDirect`, third conjunct) `FunIndexTable.refInstr_makeFun_funIndexOf`
+gives from `LiftFunTEntry.funT_entry_function`, `DecodeProj.funs_func_info_of_decoded` and
+`TablesNarrow.makeFunFits`; its `first` premise needs the plan's module atoms distinct
+(`check_unique_modules` after `sort_pairs`). WIP stub. -/
+theorem makeFunsLinked_of_lift {beam : BeamcCore.Lift.beam.BeamProgram} {core : BeamcCore.Opt.ssa.SsaProgram}
+    {plan : BeamcCore.Lift.ssa.program.LiftPlan}
+    (_lifts : BeamcCore.Lift.ssa.program.lift_program beam = ok (.Ok core))
+    (_prepares : BeamcCore.Lift.ssa.program.lift_prepare beam = ok (.Ok plan))
+    (_narrow : BeamcCore.Lift.ssa.program.check_narrow beam core true = ok (.Ok ())) :
+    MakeFunsLinked core (some (LiftFunIndex.funIndexOf plan)) := by
   sorry
 
 /-- **`REFERENCE-F0`, proved.** -/
 theorem referenceF0 : ReferenceF0 := by
   intro core real shapes direct calls makeFuns typed
-  apply CoreToFullSsa.program_some
+  apply CoreToFullSsa.program_some_with _ real.funTable
   intro f member
   obtain ⟨i, atI⟩ := List.getElem?_of_mem member
   obtain ⟨plan, prepared, planProg, lifted, _⟩ := LiftProgram.lift_program_tables real.lifts

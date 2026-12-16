@@ -31,6 +31,8 @@ open BeamcCore.Lift.ssa.lift (FnLift)
 
 namespace LiftHopGeneric
 
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+
 /-- The final state of an in-block dispatch keeps prefixes of the installed function's value types
 and of the emitted literal nodes: its successor cursor is live (`emitsIn_successor`). -/
 theorem dispatch_kept {core : ssa.SsaProgram} [LiftMixed.ProgOf core] {f : ssa.SsaFunction} (lifted : LiftMixed.LinkedLift core f)

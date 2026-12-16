@@ -23,6 +23,8 @@ open BeamcProofs.Sim BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Top.LiftHopGeneric
 open BeamcProofs.Opt.Extracted
 
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+
 /-- **The `line` dispatch:** it skips nothing and either leaves the state or appends one `Line`. -/
 theorem line_dispatch {state : FnLift} {input : LiftInput} {index block : Usize}
     {ins : beam.BeamInstr} (bytecode : input.m.code.val[index.val]? = some ins)
@@ -106,7 +108,7 @@ theorem f0_offsets {m : beamc_core.beam.BeamModule} (code : ∀ ins ∈ m.code.v
 theorem line_local_step {World : Type} {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core] {program : LiftSsaExt.Program}
     {s t : State World} (site : LiftMixed.FramePlacement core s.frame t.frame)
-    {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    {external : Exports} (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < BeamcCore.Opt.ssa.verify.NONE.val)
     {ins : beam.BeamInstr} {stop : Usize}

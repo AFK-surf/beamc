@@ -1,4 +1,5 @@
 import BeamcProofs.Top.LiftFunIndex
+import BeamcProofs.Top.FunIndexDef
 import BeamcProofs.Top.DecodeProj
 import BeamcProofs.Top.Narrow
 import BeamcProofs.Opt.Extracted.CoreToFullSsaFunIndexEmpty
@@ -13,11 +14,11 @@ The reference translations take the FunT index table as `funIndex` (`CoreToFullS
 audit rule (`scripts/audit.sh` `funindex-explicit`, RULES.md) fails a top-level statement file that
 calls a reference translation without an explicit table.
 
-In the certified build every module's FunT is empty (`check_narrow` → `TablesNarrow.funsEmpty`), so the
-table names no lambda (`CompileSpec.funIndex_empty`) and the translations with it are the translations
-without it (`program_funIndex_run` / `programExt_funIndex_run` / `liftProgram_funIndex_run`): every
-narrow proof carries over unchanged. Admitting `make_fun3` removes that equality; the statements then
-use the `_with` forms, where the reference translation and the run read the same table. -/
+With the FunT switch the run's table names the lambdas `make_fun3` creates, so the statements use
+the `_with` forms throughout, where the reference translation and the run read the same table; the
+lift hop carries it as `RealLift.funTable` (`realLiftOfRun_funTable`). The equalities below hold for an
+empty table only and stay as tools for programs without lambdas (`program_funIndex_run` /
+`programExt_funIndex_run` / `liftProgram_funIndex_run`). -/
 
 namespace BeamcProofs.Top
 
@@ -26,15 +27,7 @@ open BeamcProofs.Spec FullMachine
 open BeamcProofs.Opt.Extracted
 open BeamcProofs.Sim.BeamToSsa
 
-/-- **The run's FunT index table**: `LiftFunIndex.funIndexOf` of the plan the lifter prepares from the
-run's beam program (by module atom and `FuncId`: the FunT index and `num_free` of the lambda). Every
-certified run prepares (`CompileSpec.lifted`); a program the lifter does not prepare has the empty
-table. -/
-def Stages.funIndex (st : Stages) : CoreToFullSsa.FunIndexTable :=
-  fun m id =>
-    match (BeamcCore.Lift.ssa.program.lift_prepare st.beam).match with
-    | .ok (.Ok plan) => LiftFunIndex.funIndexOf plan m id
-    | _ => none
+-- `Stages.funIndex` is defined in `Top/FunIndexDef.lean` (below `Top/Obligations.lean`).
 
 /-- At the run's plan, the run's table is that plan's `funIndexOf` (the form `LiftMakeFunLink`
 reads). -/
@@ -58,32 +51,6 @@ theorem funIndexOf_empty {plan : BeamcCore.Lift.ssa.program.LiftPlan}
     have mem := List.mem_of_find?_eq_some h
     have noFuns := empty mod (List.of_mem_zip mem).1
     simp [h, noFuns]
-
-/-- **The certified build's FunT index table is empty**: `check_narrow` accepts only modules with an
-empty FunT (`first_untabled_module`, `TablesNarrow.funsEmpty`). -/
-theorem CompileSpec.funIndex_empty {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
-    {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
-    {st : Stages} (compiled : CompileSpec certifiedMode raw target witness extra st) :
-    st.funIndex.Empty := by
-  intro m id
-  unfold Stages.funIndex
-  split
-  · rename_i plan matched
-    have prepared := Result.match.isOk.mp matched
-    have planProg : plan.prog = st.beam :=
-      LiftProgram.prepared_program (deferOnLoad := false) prepared
-    have h := compiled.narrow
-    rw [certified_certifiedMode] at h
-    obtain ⟨_, _, t, ht, tge, -⟩ := Narrow.check_narrow_ok' h
-    have untabled := DecodeProj.first_untabled_module_ok ht tge
-    refine funIndexOf_empty (fun m' mem => ?_) m id
-    rw [planProg] at mem
-    obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem mem
-    -- TODO(FunT switch: liftHop (Front B) / lowLinks, lowHop (C2) / openObligations (V5) owners):
-    -- `funIndex_empty` no longer holds with a FunT; delete it once those four General sites use the
-    -- `_with` forms on `feat/g4try-funindex-nonempty`. WIP stub.
-    sorry
-  · rfl
 
 /-- The reference translation at an empty table is the one without. -/
 theorem program_funIndex_run {core : BeamcCore.Opt.ssa.SsaProgram} {external : Exports}

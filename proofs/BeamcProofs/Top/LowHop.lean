@@ -1,10 +1,11 @@
 /-
 **`lowHop` for every program** (workstream D): the certified build's `lower_rt` is one
 `StageResumable` stage from `p` to `loweredProgram p low` whenever `lower_program_mode` succeeds in a
-certified mode, `p` is in the domain of `programExt`, and no function of `p` sits in a module the
+certified mode, `p` is in the domain of `programExt` under a FunT index table (the same on both sides), every function of `p` sits at its own row
+(`FunctionIds`, from the lift: `CompileSpec.optimizedIds`), and no function of `p` sits in a module the
 link layer's external table names (`ExternalOutside`). No per-program premise.
 -/
-import BeamcProofs.Sim.SsaToMach.LowerRtProgramExt
+import BeamcProofs.Top.FunctionIds
 
 namespace BeamcProofs.Top
 
@@ -17,11 +18,13 @@ theorem lowHop_generic {World : Type}
     (runtime : Runtime World) {p : ssa.SsaProgram} {target : Target}
     {mode : U64} {low : lower_rt.LowProgram} (cert : mode &&& build_mode.CERTIFIED ≠ 0#u64)
     (run : lower_rt.lower_program_mode p target mode = ok (.Ok low))
-    {external : Exports} {source : FullSsa.Program}
-    (before : programExt p external = some source)
+    {external : Exports} {funIndex : Option Opt.Extracted.CoreToFullSsa.FunIndexTable}
+    {source : FullSsa.Program}
+    (before : programExt p external funIndex = some source)
     (outside : ∀ f ∈ p.functions.val,
-      Sim.SsaToMach.LowerRtReductionLink.ExternalOutside external f.mod_atom.val) :
-    StageResumable runtime external p (loweredProgram p low) :=
-  Sim.SsaToMach.LowerRtProgram.DomainShape.lowHop_certified_ext runtime cert run before outside
+      Sim.SsaToMach.LowerRtReductionLink.ExternalOutside external f.mod_atom.val)
+    (ids : BeamcProofs.Opt.FullPassSound.Gvn.FunctionIds p) :
+    StageResumable runtime external funIndex p (loweredProgram p low) :=
+  Sim.SsaToMach.LowerRtProgram.DomainShape.lowHop_certified_ext runtime cert run before outside ids
 
 end BeamcProofs.Top

@@ -23,13 +23,17 @@ open BeamcProofs.Opt.Extracted
 variable {World : Type}
 
 /-- One stage of the chain, resumably: the `FullSsa` meanings `A` of `a` and `B` of `b` exist
-(through the full-form translation `CoreToFullSsa.programExt`; a stage proved on the reference
+(through the full-form translation `CoreToFullSsa.programExt` under the run's FunT index table
+`funIndex`, the same on both sides: `lower_rt` and the optimizer keep the module and `FuncId` of
+every existing function (a function they add has no FunT row); a stage proved on the reference
 translation `CoreToFullSsa.program` carries over by `programExt_of_program`),
 `b` keeps the atom table, function signatures and exported entries of `a`, and from every valid
 exported call `B` refines `A` through a `ResumableHop` between the two entry states, owed when
 `A` is safe from that entry (`SafeHop`: a stage may change behavior BEAM leaves undefined). -/
-def StageResumable (runtime : Runtime World) (external : Exports) (a b : ssa.SsaProgram) : Prop :=
-  ∃ A B, CoreToFullSsa.programExt a external = some A ∧ CoreToFullSsa.programExt b external = some B ∧
+def StageResumable (runtime : Runtime World) (external : Exports)
+    (funIndex : Option CoreToFullSsa.FunIndexTable) (a b : ssa.SsaProgram) : Prop :=
+  ∃ A B, CoreToFullSsa.programExt a external funIndex = some A ∧
+    CoreToFullSsa.programExt b external funIndex = some B ∧
     B.atomTable = A.atomTable ∧ funSignatures B.funs = funSignatures A.funs ∧
     (∀ call : ExportedCall, (call.entry B).isSome = (call.entry A).isSome) ∧
     ∀ (call : ExportedCall) (process : Process World) s t, A.RuntimeLinked runtime →
@@ -37,9 +41,11 @@ def StageResumable (runtime : Runtime World) (external : Exports) (a b : ssa.Ssa
       SafeHop (FullSsa.step runtime B) (FullSsa.step runtime A)
         (State.initial t process call.args) (State.initial s process call.args)
 
-theorem StageResumable.trans {runtime : Runtime World} {external : Exports} {a b c : ssa.SsaProgram}
-    (first : StageResumable runtime external a b) (second : StageResumable runtime external b c) :
-    StageResumable runtime external a c := by
+theorem StageResumable.trans {runtime : Runtime World} {external : Exports}
+    {funIndex : Option CoreToFullSsa.FunIndexTable} {a b c : ssa.SsaProgram}
+    (first : StageResumable runtime external funIndex a b)
+    (second : StageResumable runtime external funIndex b c) :
+    StageResumable runtime external funIndex a c := by
   obtain ⟨A, B, ha, hb, atomsAB, sigAB, entriesAB, hopAB⟩ := first
   obtain ⟨B', C, hb', hc, atomsBC, sigBC, entriesBC, hopBC⟩ := second
   obtain rfl := Option.some.inj (hb.symm.trans hb')
@@ -57,9 +63,10 @@ theorem StageResumable.trans {runtime : Runtime World} {external : Exports} {a b
     (hopBC call process t u linkedB validB ht hu)
 
 /-- A stage that leaves the program unchanged: every valid entry refines itself. -/
-theorem StageResumable.refl {runtime : Runtime World} {external : Exports} {a : ssa.SsaProgram}
-    {A : FullSsa.Program} (lowered : CoreToFullSsa.programExt a external = some A) :
-    StageResumable runtime external a a := by
+theorem StageResumable.refl {runtime : Runtime World} {external : Exports}
+    {funIndex : Option CoreToFullSsa.FunIndexTable} {a : ssa.SsaProgram}
+    {A : FullSsa.Program} (lowered : CoreToFullSsa.programExt a external funIndex = some A) :
+    StageResumable runtime external funIndex a a := by
   refine ⟨A, A, lowered, lowered, rfl, rfl, fun _ => rfl, ?_⟩
   intro call process s t _ _ hs ht
   rw [hs] at ht

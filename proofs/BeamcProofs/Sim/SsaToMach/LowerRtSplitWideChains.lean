@@ -123,8 +123,8 @@ theorem site_chainOut (hT : program (replaceFunction p slot g) external = some T
 
 /-- The chain of a site. -/
 noncomputable def siteChain {World : Type} {runtime : Runtime World} {base : Nat} {eb : ssa.SsaBlock}
-    {site : Site} (b : Nat)
-    (co : ChainOut runtime g.mod_atom.val g base eb.params.val (programLink (replaceFunction p slot g))
+    {site : Site} {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} (b : Nat)
+    (co : ChainOut runtime g.mod_atom.val g base eb.params.val (programLink (replaceFunction p slot g) funIndex)
       site.n0.val site.i (alloc.vec.Vec.deref site.chunk).val) : ChainSite :=
   ⟨g.mod_atom.val, blockPc g base b + site.k, co.prows, wideAt site.i (alloc.vec.Vec.deref site.chunk).val.length,
     co.wide, co.fresh⟩

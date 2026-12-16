@@ -24,6 +24,8 @@ open BeamcProofs.Sim BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Opt.FullPassSound (ExportedCall)
 open BeamcCore.Lift.ssa.lift (FnLift)
 
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+
 /-- **The entry of a function of the program is a `CalleeEntry`.** A function `g`, linked at `tpc`,
 whose row `info` was registered from the `func_info` before the label at `info_idx + 1` of its module
 (the source's PC `spc` of that label), entered with `values` (as many as its arity) in the X

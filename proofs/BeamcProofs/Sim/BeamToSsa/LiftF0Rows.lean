@@ -29,7 +29,7 @@ open BeamcProofs.Sim.BeamToSsa.LiftEmissionGrowth (Post)
 open BeamcProofs.Sim.BeamToSsa.LiftF0Compact (F0Emit F0TermOk RowsOk)
 open BeamcProofs.Sim.BeamToSsa.LiftF0Split (Boundaries EntryLabeled opAt)
 
-variable {direct : ssa.FuncId → Nat → Prop}
+variable {direct made : ssa.FuncId → Nat → Prop}
 
 /-- The shape of an F0 function in its module, as `scan_functions` and
 `validate_module` give it. -/
@@ -167,12 +167,12 @@ theorem lift_all_f0 {ready emitted : FnLift} {input : LiftInput}
     (blocksEmpty : ready.blocks.val = []) (numbersEmpty : ready.ssa_of.val = [])
     (bounds : Boundaries input.m.code ready.fi ready.bstart ready.bend ready.label_block)
     (labelsSmall : ready.label_block.val.length < 2 ^ 32) (fits : ready.fi.end.val + 2 < 2 ^ 32)
-    (code : ∀ ins ∈ input.m.code.val, LiftAdmit.Admitted ins) (calls : CallsDirect direct input)
+    (code : ∀ ins ∈ input.m.code.val, LiftAdmit.Admitted ins) (calls : CallsDirect direct made input)
     (infoOnly : ∀ (i : Nat) ins, ready.fi.info_idx.val < i → i < ready.fi.end.val →
       input.m.code.val[i]? = some ins → ins.opcode ≠ 2#u16)
     (noHandlers : ∀ (k : Nat) st, ready.entry_state.val[k]? = some (some st) → st.val = [])
     (run : FnLift.lift_all ready input = ok (.Ok (), emitted)) :
-    ∃ avoid, avoid ≠ 0 ∧ RowsOk direct avoid emitted.blocks.val ∧ emitted.blocks.val.length < ssa.verify.NONE.val := by
+    ∃ avoid, avoid ≠ 0 ∧ RowsOk direct made avoid emitted.blocks.val ∧ emitted.blocks.val.length < ssa.verify.NONE.val := by
   obtain ⟨start, entry, initialized, params, args, before, scheduled, total, allocated, arguments, installed,
     planned, jump, _, walk⟩ := LiftLiteral.lift_all_start_run run
   have tables := LiftStartTables.lift_all_start_tables allocated arguments installed planned jump
@@ -342,14 +342,14 @@ theorem lift_all_f0 {ready emitted : FnLift} {input : LiftInput}
         (found.trans first.symm) (by rw [found]; exact fun h => present (Option.some.inj h))
       omega
   -- the rows before the block loop
-  have rowsStart : Good direct avoid start.blocks.val.length start := by
-    have entryRows : RowsOk direct avoid (LiftLiteral.entryWithRegisters scheduled
+  have rowsStart : Good direct made avoid start.blocks.val.length start := by
+    have entryRows : RowsOk direct made avoid (LiftLiteral.entryWithRegisters scheduled
         (Slice.set (alloc.vec.Vec.deref scheduled.blocks) (UScalar.cast .Usize (UScalar.cast .U32
           (alloc.vec.Vec.len ready.blocks))) { picked with instrs := einstrs })
         regs' (some (UScalar.cast .U32 (alloc.vec.Vec.len ready.blocks)))).blocks.val := by
-      change RowsOk direct avoid (Slice.set _ _ _).val
+      change RowsOk direct made avoid (Slice.set _ _ _).val
       rw [Slice.set_val_eq, BeamcProofs.Ssa.deref_val]
-      have blankRows : RowsOk direct avoid scheduled.blocks.val := by
+      have blankRows : RowsOk direct made avoid scheduled.blocks.val := by
         intro k blk found
         obtain ⟨noInstrs, unreachable⟩ := schedBlank blk (List.mem_of_getElem? found)
         refine ⟨fun ins member => ?_, by rw [unreachable]; trivial⟩
@@ -378,7 +378,7 @@ theorem lift_all_f0 {ready emitted : FnLift} {input : LiftInput}
     exact ⟨good.1.1, rfl⟩
   -- the block loop
   have loopFacts : ∀ cursor, LiftCfgSim.FunctionEmissionSteps input (start, 0#usize) cursor →
-      Good direct avoid start.blocks.val.length cursor.1 ∧ Frame start cursor.1 := by
+      Good direct made avoid start.blocks.val.length cursor.1 ∧ Frame start cursor.1 := by
     intro cursor steps
     induction steps with
     | refl => exact ⟨rowsStart, Frame.refl _⟩
@@ -387,7 +387,7 @@ theorem lift_all_f0 {ready emitted : FnLift} {input : LiftInput}
       obtain ⟨good, frame⟩ := ih
       have entries : state.entry_state = ready.entry_state :=
         (LiftEmissionEffects.function_emission_frame pre).entries.trans sameEntries
-      have facts : BlockFacts direct avoid input state b := by
+      have facts : BlockFacts direct made avoid input state b := by
         refine ⟨code, calls, fun y found => ?_, fun k y pos found present => ?_,
           fun pos i p q ins atP atQ low high atIns => ?_, fun k st held => noHandlers k st (entries ▸ held)⟩
         · rw [frame.1] at found
@@ -433,9 +433,9 @@ theorem lift_function_f0 {prog : beam.BeamProgram} {ctx : ssa.program.ProgCtx} {
       F0Function m info)
     (calls : ∀ info m mc, ctx.funcs.val[fid.val]? = some info → prog.modules.val[info.module.val]? = some m →
       ctx.mods.val[info.module.val]? = some mc →
-      CallsDirect direct ⟨alloc.vec.Vec.deref ctx.atoms.names, ctx.extra, m, mc, lits⟩)
+      CallsDirect direct made ⟨alloc.vec.Vec.deref ctx.atoms.names, ctx.extra, m, mc, lits⟩)
     (lifted : lift_function prog ctx lits fid = ok (.Ok (f, lits'))) :
-    ∀ blk ∈ f.blocks.val, (∀ ins ∈ blk.instrs.val, F0Emit direct ins) ∧ LiftF0Compact.F0TermOut direct blk.term := by
+    ∀ blk ∈ f.blocks.val, (∀ ins ∈ blk.instrs.val, F0Emit direct made ins) ∧ LiftF0Compact.F0TermOut direct blk.term := by
   obtain ⟨info, m, mc, atInfo, atModule, atMc, _, _, _, _, _, _, _, ready, emitted, prepared, emission,
     compacted, _, _⟩ := LiftFunction.lift_function_emission lifted
   have f0 := shape info m atInfo atModule

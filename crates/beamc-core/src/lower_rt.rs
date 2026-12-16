@@ -3259,8 +3259,8 @@ pub fn split_wide_ops(f: &SsaFunction, all_atom_id: u32) -> SsaFunction {
 
 /// `split_wide_ops` with every rewritten instruction checked against the chunk rows written for
 /// it (`split_chunks_ok`): the shape stage 101's Route B proof covers (`LowerRtSplitWideStage`).
-/// Returns the split function and whether every check passed. No build calls it yet: the
-/// certified build rejects wide operations until the proof covers `programExt`.
+/// Returns the split function and whether every check passed. The certified build lowers this
+/// split (`lower_function_with_atom_mode`); it is `split_wide_ops`'s output.
 /// Each wide instruction is split into its own row list and value-type copy, so the check sees
 /// exactly what was written for it, and the old value types must be a prefix of the new ones.
 pub fn split_wide_ops_checked(f: &SsaFunction, all_atom_id: u32) -> (SsaFunction, bool) {
@@ -3295,6 +3295,83 @@ pub fn split_wide_ops_checked(f: &SsaFunction, all_atom_id: u32) -> (SsaFunction
         b += 1;
     }
     (out, ok)
+}
+
+/// Every `Prim` of a kind the checked split rewrites (`split_chunks_ok`: map update, record
+/// update, two-pass map lookup) fails, if it can, into an ordinary block: past its leading runtime
+/// checks the block starts with a row that is not an exception landing (`GetException` /
+/// `CatchValue`). The certified split moves such a failing operation into a row chain, whose
+/// failure the proof (`ChainsExt.NoHandlerFail`) takes as an ordinary jump. It looks at every
+/// operation of those kinds, wide or not, so the proof needs no fact about which ones are split.
+fn wide_fails_plain(f: &SsaFunction) -> bool {
+    let mut ok = true;
+    let mut b = 0;
+    while b < f.blocks.len() {
+        let mut k = 0;
+        while k < f.blocks[b].instrs.len() {
+            if let Some(t) = split_kind_fail(&f.blocks[b].instrs[k]) {
+                if !block_plain(f, t) {
+                    ok = false;
+                }
+            }
+            k += 1;
+        }
+        b += 1;
+    }
+    ok
+}
+
+/// The failure target of a `Prim` of a split kind (`is_split_kind`) that can fail.
+fn split_kind_fail(ins: &SsaInstr) -> Option<usize> {
+    match ins {
+        SsaInstr::Prim { op, fail: Some(t), .. } => {
+            if is_split_kind(op) {
+                Some(t.0 as usize)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// An operation kind `split_chunks_ok` accepts a split of.
+fn is_split_kind(op: &PrimOp) -> bool {
+    match op {
+        PrimOp::UpdateRecord { .. } | PrimOp::MapGetElements => true,
+        _ => map_put_kind(op) != 0,
+    }
+}
+
+/// Block `t` exists and its first row past the leading `RedsCheck` / `HeapCheck` rows is not an
+/// exception landing.
+fn block_plain(f: &SsaFunction, t: usize) -> bool {
+    let mut ok = false;
+    if t < f.blocks.len() {
+        let instrs = &f.blocks[t].instrs;
+        let mut k = 0;
+        while k < instrs.len() && is_runtime_check(&instrs[k]) {
+            k += 1;
+        }
+        if k < instrs.len() {
+            ok = !is_landing(&instrs[k]);
+        }
+    }
+    ok
+}
+
+fn is_runtime_check(ins: &SsaInstr) -> bool {
+    match ins {
+        SsaInstr::RedsCheck { .. } | SsaInstr::HeapCheck { .. } => true,
+        _ => false,
+    }
+}
+
+fn is_landing(ins: &SsaInstr) -> bool {
+    match ins {
+        SsaInstr::Prim { op: PrimOp::GetException | PrimOp::CatchValue, .. } => true,
+        _ => false,
+    }
 }
 
 /// `old` is a prefix of `new`.
@@ -3621,9 +3698,10 @@ pub fn lower_function_with_atom(
 }
 
 /// `lower_function_with_atom` in build mode `mode` (`build_mode`). A certified build runs only
-/// the lowering stages with a merged proof: it rejects a function with wide operations (stage
-/// 101) and skips float-check elision (102) and literal placement (103). Production (`mode`
-/// without `CERTIFIED`) runs every stage.
+/// the lowering stages with a merged proof: it splits wide operations (stage 101) only through
+/// `split_wide_ops_checked`, rejecting a function whose split fails its check or whose wide
+/// operation fails into an exception landing, and skips float-check elision (102) and literal
+/// placement (103). Production (`mode` without `CERTIFIED`) runs every stage.
 pub fn lower_function_with_atom_mode(
     f: &SsaFunction,
     all_atom_id: u32,
@@ -3641,6 +3719,18 @@ pub fn lower_function_with_atom_mode(
         }
         if !prims_unaliased(f) {
             return Err(err("split_wide_ops: a Prim destination aliases an operand or another destination"));
+        }
+        if mode & crate::build_mode::CERTIFIED != 0 {
+            // The certified split (`LowerRtSplitWideStageExt.wide_stage_ext`): every rewritten
+            // instruction checked against its rows, and no failure edge into an exception landing.
+            if !wide_fails_plain(f) {
+                return Err(err("certified build: a wide operation fails into an exception landing (stage 101)"));
+            }
+            let (split, ok) = split_wide_ops_checked(f, all_atom_id);
+            if !ok {
+                return Err(err("certified build: a wide operation has no checked split (stage 101)"));
+            }
+            return lower_split_function_mode(&split, mode);
         }
         let split = split_wide_ops(f, all_atom_id);
         lower_split_function_mode(&split, mode)
@@ -3868,12 +3958,41 @@ pub fn lower_program(prog: &SsaProgram, target: Target) -> Result<LowProgram, Co
     lower_program_mode(prog, target, 0)
 }
 
+/// Every export row naming a function of the program has that function's parameter count as its
+/// arity (`ExportRowsArity`): an export enters the function with as many values as it has
+/// parameters, which the certified split's proof reads (`EntryFitExt.ef`).
+fn export_rows_arity(prog: &SsaProgram) -> bool {
+    let mut ok = true;
+    let mut i = 0;
+    while i < prog.exports.len() {
+        let id = prog.exports[i].3 .0 as usize;
+        if id < prog.functions.len() && prog.functions[id].param_types.len() != prog.exports[i].2 as usize {
+            ok = false;
+        }
+        i += 1;
+    }
+    ok
+}
+
+/// The certified build's export check (`export_rows_arity`); other builds skip it. A helper
+/// returning from each branch, so `lower_program_mode` has no join before its loop (Aeneas would
+/// duplicate the loop into each branch of a `&&`).
+fn exports_fit_mode(prog: &SsaProgram, mode: u64) -> bool {
+    if mode & crate::build_mode::CERTIFIED == 0 {
+        return true;
+    }
+    export_rows_arity(prog)
+}
+
 /// `lower_program` in build mode `mode` (`lower_function_with_atom_mode`).
 pub fn lower_program_mode(
     prog: &SsaProgram,
     _target: Target,
     mode: u64,
 ) -> Result<LowProgram, CompileError> {
+    if !exports_fit_mode(prog, mode) {
+        return Err(err("certified build: an export row's arity is not its function's parameter count"));
+    }
     let all_atom_id = program_all_atom_id(prog);
     let mut functions = Vec::with_capacity(prog.functions.len());
     let mut i = 0;
@@ -4018,19 +4137,63 @@ mod tests {
     }
 
     #[test]
-    fn certified_lowering_rejects_checked_wide_operations_too() {
-        // Stage 101 is closed in the certified build: a checked wide operation is rejected as
-        // well; only `split_wide_ops_checked` accepts it, with the production split.
+    fn certified_lowering_splits_checked_wide_operations() {
+        // Stage 101 is open in the certified build for a checked split: it lowers the split
+        // function, which is the production split.
         for f in checked_wide_fns() {
             assert!(has_wide_ops(&f));
             let (split, ok) = split_wide_ops_checked(&f, 0);
             assert!(ok, "{:?}", f.blocks[0].instrs[0]);
             assert_eq!(split, split_wide_ops(&f, 0));
-            let certified = lower_function_with_atom_mode(&f, 0, crate::build_mode::CERTIFIED);
-            let message = certified.expect_err("certified build rejects it").message;
-            assert!(message.contains("stage 101"), "{message}");
+            let certified = lower_function_with_atom_mode(&f, 0, crate::build_mode::CERTIFIED)
+                .expect("certified build splits it");
+            let direct = lower_split_function_mode(&split, crate::build_mode::CERTIFIED)
+                .expect("the split function lowers");
+            assert_eq!(certified.ssa, direct.ssa);
+            assert!(!has_wide_ops(&certified.ssa));
             let production = lower_function_with_atom(&f, 0).expect("production splits it");
             assert!(!has_wide_ops(&production.ssa));
+        }
+    }
+
+    #[test]
+    fn export_rows_arity_checks_each_named_function() {
+        let mut prog = SsaProgram::default();
+        let mut f = wide_map_put();
+        f.id = FuncId(0);
+        let params = f.param_types.len() as u32;
+        prog.functions.push(f);
+        prog.exports.push((1, 2, params, FuncId(0)));
+        assert!(export_rows_arity(&prog));
+        prog.exports.push((1, 3, params + 1, FuncId(0)));
+        assert!(!export_rows_arity(&prog));
+        prog.exports[1] = (1, 3, params + 1, FuncId(7));
+        assert!(export_rows_arity(&prog), "a row naming no function of the program is not checked");
+    }
+
+    #[test]
+    fn certified_lowering_rejects_a_wide_failure_into_a_landing() {
+        for f in checked_wide_fns() {
+            let mut g = f.clone();
+            let landing = BlockId(g.blocks.len() as u32);
+            let mut blk = g.blocks[0].clone();
+            blk.id = landing;
+            blk.instrs = alloc::vec![SsaInstr::Prim {
+                dsts: alloc::vec![],
+                op: PrimOp::GetException,
+                args: alloc::vec![],
+                fail: None,
+            }];
+            g.blocks.push(blk);
+            if let SsaInstr::Prim { fail, .. } = &mut g.blocks[0].instrs[0] {
+                *fail = Some(landing);
+            }
+            assert!(!wide_fails_plain(&g));
+            if let Err(e) = lower_function_with_atom_mode(&g, 0, crate::build_mode::CERTIFIED) {
+                assert!(e.message.contains("stage 101") || e.message.contains("verify"), "{}", e.message);
+            } else {
+                panic!("certified build accepted a wide failure into a landing");
+            }
         }
     }
 
