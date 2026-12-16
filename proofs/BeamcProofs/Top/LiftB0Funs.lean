@@ -2,6 +2,7 @@ import Batteries.Tactic.OpenPrivate
 import BeamcProofs.Top.LiftB0Frame
 import BeamcProofs.Top.LiftPrimDispatchSites
 import BeamcProofs.Top.LiftB0Tuple
+import BeamcProofs.Sim.BeamToSsa.LiftF0Emit
 
 /-! # funs/apply widening: the production dispatch of the dynamic-call opcodes (G4-try, item A)
 
@@ -447,6 +448,7 @@ theorem make_fun3_site {runtime : Runtime World} {folded : LiftGuard.SourceProgr
     (funLinked : ∀ (fe : beam.FunEntry) (callee : ssa.FuncId) (d : ssa.ValId) (vs : alloc.vec.Vec ssa.ValId),
       site.lifted.input.m.funs.val[(UScalar.cast .Usize entryIdx).val]? = some fe →
       FnLift.local_callee site.state site.lifted.input fe.label site.bytecode = ok (.Ok callee) →
+      vs.val.length = items.val.length →
       CoreToFullSsa.instr site.fn site.base site.entry.params.val (.MakeFun d callee vs)
         (CoreToFullSsa.programLink core funIndex) = some (.prim ⟨.makeFun funRef,
           vs.val.map (CoreToFullSsa.operand site.entry.params.val),
@@ -552,7 +554,10 @@ theorem make_fun3_site {runtime : Runtime World} {folded : LiftGuard.SourceProgr
   have feList : site.lifted.input.m.funs.val[(UScalar.cast .Usize entryIdx).val]? = some fe := by
     obtain ⟨inside, feVal⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ feAt
     rw [List.getElem?_eq_getElem inside, feVal]
-  have lowered := funLinked fe callee d vs feList calleeRun
+  have vsLen : vs.val.length = items.val.length := by
+    have := BeamcProofs.Sim.BeamToSsa.LiftF0Rows.read_list_length _ _ _ _ _ read vs rfl
+    simpa only [LiftB0Tuple.deref_val] using this
+  have lowered := funLinked fe callee d vs feList calleeRun vsLen
   have bodyAt := LiftB0Tuple.fetch_after_read site projected unique rowsFit stopAt within dispatch nextAt done.grows
     appendedRow noEdge lowered
   rw [← done.point] at bodyAt

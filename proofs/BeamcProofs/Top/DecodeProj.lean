@@ -1686,9 +1686,8 @@ theorem atomMap_linked' {beam' : BeamcCore.Lift.beam.BeamProgram} {core : BeamcC
   have := List.pairwise_iff_getElem.mp nd j g.val (by omega) gLt hj
   exact this (same.trans gName.symm)
 
-/-- The closure names of a module (`LiftIndirect.closureNames`) are distinct both ways: the FunT
-indices are distinct, and the FunT labels are distinct and `label_func` names each function from
-one label (`LiftReachableFrames.prepared_labels_injective`). -/
+/-- The closure names of a module (`LiftIndirect.closureNames`) are distinct both ways: both
+components are the FunT index, and the FunT indices are distinct. -/
 theorem closureNames_nodup {m : BeamModule} {mc : BeamcCore.Opt.ssa.program.ModCtx}
     (ids : (m.funs.val.map fun f => f.index.val).Nodup)
     (labels : (m.funs.val.map fun f => f.label.val).Nodup)
@@ -1733,10 +1732,7 @@ theorem closureNames_nodup {m : BeamModule} {mc : BeamcCore.Opt.ssa.program.ModC
             · simp [hr', hn'] at hr
               obtain ⟨-, rfl⟩ := hr
               simp only at hj
-              have same : id' = id := UScalar.eq_of_val_eq hj
-              subst same
-              have := inj _ _ id' hn hr' hid
-              exact labels.1 ⟨r, rm, this⟩
+              exact ids.1 ⟨r, rm, hj⟩
 
 /-- **`DECODE-PROJ` on the narrow build**, from the narrow check's table facts. -/
 theorem sourceProjects_narrow {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
