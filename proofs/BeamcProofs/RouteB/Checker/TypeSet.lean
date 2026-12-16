@@ -851,7 +851,7 @@ def HdrSays (ρ : Nat → BitVec 64) (T ar : Arena) (w ep : U32) (subs : Slice U
     (∃ lit, certcheck_mach.path_check.header_subtag_of ar lit w ep = ok (some hdr, ar)) ∧
     (if yes then ∃ s ∈ subs.val, ρ hdr.val = s.bv else ∀ s ∈ subs.val, ρ hdr.val ≠ s.bv)
 
-set_option maxHeartbeats 4000000 in
+set_option maxHeartbeats 3000000 in
 /-- **`type_set_rule`, the word level**: what an accepted rule says about `w`'s word (the tag /
 mask patterns and the header subtag), and that `w`'s subgraph is live when the literals' are. -/
 theorem type_set_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤ 4294967295)
@@ -1189,7 +1189,7 @@ theorem evalOpX_tt {names : List String} {o : Nat} (h1 : 100 ≤ o) (h2 : o < 20
     | none => rw [ht] at h; cases h
     | some b => rw [ht] at h; simp only [Option.map_some, Option.some.injEq] at h; exact ⟨b, rfl, h.symm⟩
 
-set_option maxHeartbeats 4000000 in
+set_option maxHeartbeats 3000000 in
 /-- **`W_TYPE_SET`**: a type test `Op(OP_TYPE_TEST + c, a)` is the literals' tag / mask and
 header-subtag verdict (`type_set_words`), by F-A's `typeShape_sound`. -/
 theorem rule_sound_W_TYPE_SET (hprem : Wexpand.WexpandPremises) (hbinS : Wexpand.BinaryRuleSound) :
