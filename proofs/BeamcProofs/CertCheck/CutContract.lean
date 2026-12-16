@@ -130,8 +130,16 @@ def cutBlock (X : CutCtx World) (c : Nat) : Nat := ((X.cert.cut.cuts.val[c]?).ma
 /-- The tgt position of cut `c`. -/
 def cutPc (X : CutCtx World) (c : Nat) : Nat := ((X.cert.cut.cuts.val[c]?).map (·.1.val)).getD 0
 
+/-- **The activation's entry pins** (P3 12-16 00:45): the entry stack pointer, the `ctx` word and
+the heap view the walk's valuation fixes at the cut, as `entryCsr` for the CSRs. Downstream: E2's
+`PinInv` (`spEntry`), #1733 VIEW-PIN (`view`). -/
+structure EntryPin where
+  sp : BitVec 64
+  ctx : BitVec 64
+  view : BeamcProofs.Sim.HeapView
+
 /-- **The contract of cut `c`.** -/
-def CutContract (X : CutCtx World) (entryCsr : Nat → BitVec 64) (c : Nat) (σs : State World) (σt : BeamcProofs.Sim.MachEv.State World) :
+def CutContract (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin) (c : Nat) (σs : State World) (σt : BeamcProofs.Sim.MachEv.State World) :
     Prop :=
   c < X.cert.cut.cuts.val.length ∧
   -- positions
@@ -151,6 +159,7 @@ def CutContract (X : CutCtx World) (entryCsr : Nat → BitVec 64) (c : Nat) (σs
           (cutBlock X c, 0)) ∧
       EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ Es.names = X.names.names ∧
       ValLink ar ar Ew Es ∧ Ew.csr = (fun i => some (entryCsr i)) ∧
+      Ew.spEntry = pin.sp ∧ Ew.ctx = pin.ctx ∧ Ew.view = pin.view ∧
       -- the run's value meanings only grow (P1 12-15 19:07): nothing beyond the preamble yet
       (∀ i, Ew.live i → i < ar.nodes.val.length) ∧
       (∀ i, ar.nodes.val.length ≤ i → Ew.valNode i = none)

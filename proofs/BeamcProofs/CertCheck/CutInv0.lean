@@ -102,14 +102,14 @@ theorem heapRead2_prefix {heapReg : Std.U32} {ar ar' : BeamcCore.Opt.ssa_sym.sym
     exact (BeamcProofs.CertCheck.Rebuild.reg_get_holds hr).1.1.1
 
 /-- **`Inv` at index 0** (`StartOb`). -/
-theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {c : Nat} {π : Nat → Nat}
+theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat} {π : Nat → Nat}
     {σs : State World} {σt : BeamcProofs.Sim.MachEv.State World}
-    (hC : CutContract X entryCsr c σs σt) (R : Reads) (gcG : GcGrows)
+    (hC : CutContract X entryCsr pin c σs σt) (R : Reads) (gcG : GcGrows)
     (tgtFacts : ∀ pi ci ar0 w0 y psT lits, ci.val = c → Accepted X pi ci ar0 w0 →
       TgtAt X pi ci ar0 w0 0 y psT lits → Facts y.1)
     (srcStartBlock : ∀ (pi : Std.Usize) (hpc : pi.val < X.cert.cut.paths.val.length) b,
       X.cert.cut.paths.val[pi.val].f_blocks.val[0]? = some b → b.val = cutBlock X c) :
-    Inv X entryCsr c π 0 σs σt := by
+    Inv X entryCsr pin c π 0 σs σt := by
   intro pi ci ar0 w0 tr hci hacc _ _ _ y psT lits ht _
   have fa := tgtFacts pi ci ar0 w0 y psT lits hci hacc ht
   unfold TgtAt at ht
@@ -120,10 +120,10 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {c : Nat} {π : N
     facts_back' (a := (ar3, st)) (b := (ar4, st)) ⟨g.1, g.2⟩ fa
   obtain ⟨-, hmod, hpcσ, -, -, hreach, hsafe, hstart⟩ := hC
   subst hci
-  obtain ⟨Zn, Es, Ew, ρ, φ, hco, henv, htyped, hlit, hnames, hlink, hcsr, hlb, hvn⟩ :=
+  obtain ⟨Zn, Es, Ew, ρ, φ, hco, henv, htyped, hlit, hnames, hlink, hcsr, hsp, hctx, -, hlb, hvn⟩ :=
     hstart ar0 w0 w1 ar3 st env rd lits hsr fa3
-  obtain ⟨E', ρ', φ', hco', -, hval, hcsr'⟩ := cohAtE_grow _ hco ⟨g.1, g.2⟩ fa hlb
-  refine ⟨Zn, E', ρ', φ', hco', ?_, ?_⟩
+  obtain ⟨E', ρ', φ', hco', -, hval, hcsr', hsp', hctx', -⟩ := cohAtE_grow _ hco ⟨g.1, g.2⟩ fa hlb
+  refine ⟨Zn, E', ρ', φ', hco', ?_, hsp'.trans hsp, hctx'.trans hctx, ?_⟩
   · funext r
     exact hcsr' r (entryCsr r) (by rw [hcsr])
   intro arS0 psS0 wS0 hs

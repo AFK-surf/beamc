@@ -32,9 +32,10 @@ theorem cohAtE_grow {Zn : BeamcProofs.CertCheck.Region.Zones} (R : Reads) {lits 
     (hlb : ∀ i, E.live i → i < ar.nodes.val.length) :
     ∃ E' ρ' φ', CohAtE Zn R lits (ar', st) E' ρ' φ' ∧ E'.live = E.live ∧
       E'.valNode = E.valNode ∧
-      (∀ k v, E.csr k = some v → E'.csr k = some v) := by
+      (∀ k v, E.csr k = some v → E'.csr k = some v) ∧
+      E'.spEntry = E.spEntry ∧ E'.ctx = E.ctx ∧ E'.view = E.view := by
   obtain ⟨b, bm, rb, lb, hc, opq, cov, lt, lrl⟩ := c
-  obtain ⟨E', ρ', φ', hc', opq', -, hρ, hl, hval, hcsr⟩ :=
+  obtain ⟨E', ρ', φ', hc', opq', -, hρ, hl, hval, hcsr, hsp, hctx, hview⟩ :=
     BeamcProofs.CertCheck.CohGrow.cohGrow_dead R hc opq ⟨b, bm, rb⟩ g fa hlb
   have hlive : ∀ i, E.live i → E'.live i := fun i h => by rw [hl]; exact h
   have hlen : ar.nodes.val.length ≤ ar'.nodes.val.length := g.1.length_le
@@ -45,7 +46,7 @@ theorem cohAtE_grow {Zn : BeamcProofs.CertCheck.Region.Zones} (R : Reads) {lits 
     fun p hp => lt_of_lt_of_le (lb p hp) hlen, hc', opq',
     fun x hx => ((cov x hx).mono gs).monoL hlive,
     LitsTrue.extend lt lb hρ,
-    fun p hp => ((lrl p hp).mono gs).monoL hlive⟩, hl, hval, hcsr⟩
+    fun p hp => ((lrl p hp).mono gs).monoL hlive⟩, hl, hval, hcsr, hsp, hctx, hview⟩
   rcases b.2.2 with h | h
   · exact .inl h
   · exact .inr (lt_of_lt_of_le h hlen)
@@ -186,8 +187,8 @@ variable {World : Type}
 /-- **`StartOb`, target side**: at index `0` of an accepted path of cut `c`, the contract's
 valuation, carried across `paired_results`, is coherent with the walk's start state, with the
 entry CSRs. -/
-theorem inv0_tgt {X : CutCtx World} {entryCsr : Nat → BitVec 64} {c : Nat} {σs : State World}
-    {σt : BeamcProofs.Sim.MachEv.State World} (hC : CutContract X entryCsr c σs σt)
+theorem inv0_tgt {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat} {σs : State World}
+    {σt : BeamcProofs.Sim.MachEv.State World} (hC : CutContract X entryCsr pin c σs σt)
     {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
     {lits : certcheck_word.Lits} (hci : ci.val = c) (ht : TgtAt X pi ci ar0 w0 0 y psT lits)
@@ -204,9 +205,9 @@ theorem inv0_tgt {X : CutCtx World} {entryCsr : Nat → BitVec 64} {c : Nat} {σ
     facts_back' (a := (ar3, st)) (b := (ar4, st)) ⟨g.1, g.2⟩ fa
   obtain ⟨-, -, -, -, -, -, -, hstart⟩ := hC
   subst hci
-  obtain ⟨Zn, Es, Ew, ρ, φ, hco, -, -, -, -, -, hcsr, hlb, -⟩ :=
+  obtain ⟨Zn, Es, Ew, ρ, φ, hco, -, -, -, -, -, hcsr, -, -, -, hlb, -⟩ :=
     hstart ar0 w0 w1 ar3 st env rd lits hsr fa3
-  obtain ⟨E', ρ', φ', hco', -, -, hcsr'⟩ := cohAtE_grow _ hco ⟨g.1, g.2⟩ fa hlb
+  obtain ⟨E', ρ', φ', hco', -, -, hcsr', -⟩ := cohAtE_grow _ hco ⟨g.1, g.2⟩ fa hlb
   refine ⟨Zn, E', ρ', φ', hco', ?_⟩
   funext r
   exact hcsr' r (entryCsr r) (by rw [hcsr])
@@ -248,8 +249,8 @@ theorem envDenote_unbound {ar ar' : BeamcProofs.SsaSym.Arena} {E : BeamcProofs.S
 `V`): the src walk of an accepted path of cut `c` starts at the sync point `0` of the cut's block,
 with the contract's src facts. Premises: `startFacts` (the preamble's arena satisfies `Facts`,
 from acceptance) and `srcStartBlock` (R3 #1707: the src walk starts at the cut's block). -/
-theorem inv0_src {X : CutCtx World} {entryCsr : Nat → BitVec 64} {c : Nat} {σs : State World}
-    {σt : BeamcProofs.Sim.MachEv.State World} (hC : CutContract X entryCsr c σs σt)
+theorem inv0_src {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat} {σs : State World}
+    {σt : BeamcProofs.Sim.MachEv.State World} (hC : CutContract X entryCsr pin c σs σt)
     {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
     {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 : certcheck_mach.path_check.P} {wS0 : Std.U64}
     (hci : ci.val = c) (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0)

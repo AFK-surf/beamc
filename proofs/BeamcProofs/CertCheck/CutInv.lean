@@ -3,13 +3,14 @@ import BeamcProofs.CertCheck.SrcTrace
 
 /-! # The cut walk invariant (LV, CUT-SWITCH `Checked.Inv`)
 
-`Inv X entryCsr c π i σs σt`: for **every accepted path** of cut `c` that made the choices `π`
+`Inv X entryCsr pin c π i σs σt`: for **every accepted path** of cut `c` that made the choices `π`
 before its step `i` (its arm trace `tr`, rule 3), the run's walk state at index `i` is coherent
 with the two states:
 
 * tgt: the target walk after `i` iterations (`WalkRun`, from the run's `StartRun` and
   `paired_results`) satisfies V2's `CohAtE` with the reads of `σt.m`, the entry CSRs being
-  `entryCsr`;
+  `entryCsr`, the entry stack pointer and `ctx` word those of `pin` (the heap view changes at each
+  collection: only the contract fixes it);
 * src: the src walk of the same run has reached the row boundary after the barrier pairs the tgt
   walk recorded so far (`SrcSync`), whose environment denotes `σs`'s registers (`EnvDenote`, P2),
   is typed, linked to the tgt valuation (`ValLink`), satisfies the decision invariant `Ok` (B3),
@@ -128,7 +129,7 @@ def SrcSync (X : CutCtx World) (pi : Std.Usize) (b0 : Nat) (arS0 : BeamcCore.Opt
           (arB, psB, wB, 0#usize, none) (arS, psS, wS, kk, none) ∧ kk.val = k)
 
 /-- **The cut walk invariant.** -/
-def Inv (X : CutCtx World) (entryCsr : Nat → BitVec 64) (c : Nat) (π : Nat → Nat) (i : Nat)
+def Inv (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin) (c : Nat) (π : Nat → Nat) (i : Nat)
     (σs : State World) (σt : BeamcProofs.Sim.MachEv.State World) : Prop :=
   ∀ pi ci ar0 w0 tr, ci.val = c → Accepted X pi ci ar0 w0 → PathTrace X pi ci tr →
     i < tr.length → (∀ j < i, choiceAt tr j = π j) →
@@ -136,7 +137,7 @@ def Inv (X : CutCtx World) (entryCsr : Nat → BitVec 64) (c : Nat) (π : Nat �
       (∃ (Zn : BeamcProofs.CertCheck.Region.Zones) (Ew : WEnv) (ρ : Nat → BitVec 64)
         (φ : Nat → FlagState),
         CohAtE Zn (Reads.ofState σt.m) lits (y.1, y.2.1) Ew ρ φ ∧
-        Ew.csr = (fun r => some (entryCsr r)) ∧
+        Ew.csr = (fun r => some (entryCsr r)) ∧ Ew.spEntry = pin.sp ∧ Ew.ctx = pin.ctx ∧
         ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 →
           ∃ b k arS psS, ∃ (Es : Env),
             SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS ∧
