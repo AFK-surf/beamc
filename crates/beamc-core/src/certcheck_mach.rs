@@ -5760,6 +5760,102 @@ mod path_check {
             assert_eq!(check_mach(&mut ar2, &f, &any_facts(&f), &[bad], &max_cert(W_I64_CMP), &abi()), CC_END);
         }
 
+        /// A path ending at a cut: `b0(a, b) -> b1(b, a)`, `b1(x, y) -> return x`. The edge
+        /// is checked against the end cut's contract (each location holds the end block's
+        /// parameter bound by the edge), the edge's arguments bind the end block's parameters
+        /// in order, the end block must be the cut's, and every certificate list must match
+        /// the function's cuts. The correct swap is accepted; each corruption is rejected.
+        #[test]
+        fn edge_paths_check_the_end_contract_and_the_certificate_shape() {
+            let b0 = SsaBlock { id: BlockId(0), params: alloc::vec![ValId(0), ValId(1)], instrs: Vec::new(), term: SsaTerm::Jump { target: BlockId(1), args: alloc::vec![ValId(1), ValId(0)] } };
+            let b1 = SsaBlock { id: BlockId(1), params: alloc::vec![ValId(2), ValId(3)], instrs: Vec::new(), term: SsaTerm::Return(alloc::vec![ValId(2)]) };
+            let f = func(alloc::vec![b0, b1], alloc::vec![ValType::I64; 4]);
+            // `swap`: the edge segment exchanges r0 / r1 (else leaves them).
+            let segs = |ar: &mut Arena, swap: bool| {
+                let r0 = ar.intern_ck(in_reg(0));
+                let r1 = ar.intern_ck(in_reg(1));
+                let (w0, w1) = if swap { (r1, r0) } else { (r0, r1) };
+                let s0 = Segment {
+                    steps: alloc::vec![
+                        st(StepKind::Float, alloc::vec![Write { loc: Loc::Reg(0), val: w0 }, Write { loc: Loc::Reg(1), val: w1 }], 1),
+                        st(StepKind::End, Vec::new(), NONE),
+                    ],
+                    ends: alloc::vec![(1, SegEnd::Edge { block: 1, args: alloc::vec![r0, r1] })],
+                };
+                let s1 = Segment { steps: alloc::vec![st(StepKind::End, Vec::new(), NONE)], ends: alloc::vec![(0, SegEnd::Return { vals: alloc::vec![r0] })] };
+                alloc::vec![s0, s1]
+            };
+            let good = || Cert {
+                cut: CutCert {
+                    cuts: alloc::vec![(0, 0), (1, 1)],
+                    paths: alloc::vec![
+                        PathCert { g_blocks: alloc::vec![0], g_arms: Vec::new(), f_blocks: alloc::vec![0], f_arms: alloc::vec![0], end: PathEnd::Block(1) },
+                        PathCert { g_blocks: alloc::vec![1], g_arms: Vec::new(), f_blocks: alloc::vec![1], f_arms: alloc::vec![0], end: PathEnd::Exit },
+                    ],
+                    inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }, CutInv { eqs: Vec::new(), facts: Vec::new() }],
+                    pure: Vec::new(),
+                },
+                contracts: alloc::vec![
+                    contract(alloc::vec![(MachLoc::Reg(0), val(0)), (MachLoc::Reg(1), val(1))]),
+                    contract(alloc::vec![(MachLoc::Reg(0), val(2)), (MachLoc::Reg(1), val(3))]),
+                ],
+                paths: alloc::vec![px(Vec::new()), px(Vec::new())],
+                cut_rank: alloc::vec![1, 0],
+            };
+            let run = |cert: &Cert, swap: bool| {
+                let mut ar = Arena::new();
+                let ss = segs(&mut ar, swap);
+                check_mach(&mut ar, &f, &ss, cert, &abi())
+            };
+            assert_eq!(run(&good(), true), VALID);
+            // The edge without the swap: r0 holds `a`, the contract wants `x = b`.
+            assert_ne!(run(&good(), false), VALID);
+            // The end contract read in the other order.
+            let mut c = good();
+            c.contracts[1].mach_locs = alloc::vec![(MachLoc::Reg(0), val(3)), (MachLoc::Reg(1), val(2))];
+            assert_ne!(run(&c, true), VALID);
+            // One end-contract location wrong (the loop over the end contract checks each).
+            let mut c = good();
+            c.contracts[1].mach_locs[1] = (MachLoc::Reg(1), val(2));
+            assert_ne!(run(&c, true), VALID);
+            // The path claims to end at block 0 (not the end cut's block).
+            let mut c = good();
+            c.cut.paths[0].end = PathEnd::Block(0);
+            assert_ne!(run(&c, true), VALID);
+            // The path claims to end at the exit.
+            let mut c = good();
+            c.cut.paths[0].end = PathEnd::Exit;
+            assert_ne!(run(&c, true), VALID);
+            // The cut pairs tgt label 1 with src block 0.
+            let mut c = good();
+            c.cut.cuts[1] = (1, 0);
+            assert_ne!(run(&c, true), VALID);
+            // Certificate lists that do not match the cuts.
+            let mut c = good();
+            c.contracts.push(c.contracts[1].clone());
+            assert_ne!(run(&c, true), VALID);
+            let mut c = good();
+            c.cut_rank.push(0);
+            assert_ne!(run(&c, true), VALID);
+            let mut c = good();
+            c.paths.push(px(Vec::new()));
+            assert_ne!(run(&c, true), VALID);
+            // Cuts out of order, or pointing past the function's blocks.
+            let mut c = good();
+            c.cut.cuts = alloc::vec![(1, 1), (0, 0)];
+            assert_ne!(run(&c, true), VALID);
+            let mut c = good();
+            c.cut.cuts[1] = (1, 5);
+            assert_ne!(run(&c, true), VALID);
+            // A leftover decision on a path is a sync error, not ignored.
+            let mut c = good();
+            c.paths[0].decisions.push(Decision::FromTgtWord { step: 0, rule: W_I64_CMP, first: 0, count: 0 });
+            assert_ne!(run(&c, true), VALID);
+            let mut c = good();
+            c.paths[1].decisions.push(Decision::FromTgtWord { step: 0, rule: W_I64_CMP, first: 0, count: 0 });
+            assert_ne!(run(&c, true), VALID);
+        }
+
         /// A decision on a tuple field read before a GC: the field word is the literal's epoch's
         /// memory (`Load(t + 6, 0)`), not the path's last epoch's (the GC started epoch 1).
         #[test]
