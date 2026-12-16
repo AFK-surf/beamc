@@ -3,11 +3,12 @@
 // BeamDurableObject and handleRequest. Samples the server process's RSS, and on Node and Bun
 // its live memory, during 700 MB uploads and downloads.
 // node test/run-e2e.mjs SUITE.wasm --server node|bun|workerd [--runtime PATH]
-import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { connect, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import * as zlib from 'node:zlib';
 import { bundle, start } from './tools.mjs';
 
 const args = process.argv.slice(2);
@@ -17,12 +18,14 @@ const kind = option('server') ?? 'node';
 const runtime = option('runtime') ?? (kind === 'workerd' ? process.env.WORKERD ?? 'workerd' : kind);
 const HUNDRED_MB = Number(process.env.E2E_BYTES ?? 100 * 1000 * 1000);
 
-const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
+const nativeCrc32 = typeof zlib.crc32 === 'function' ? zlib.crc32 : null;
+const CRC_TABLE = nativeCrc32 ? null : Array.from({ length: 256 }, (_, n) => {
   let c = n;
   for (let k = 0; k < 8; ++k) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
   return c >>> 0;
 });
 function crc32(crc, bytes) {
+  if (nativeCrc32) return nativeCrc32(bytes, crc) >>> 0;
   let c = ~crc >>> 0;
   for (let i = 0; i < bytes.length; ++i) c = CRC_TABLE[(c ^ bytes[i]) & 255] ^ (c >>> 8);
   return ~c >>> 0;
@@ -44,8 +47,14 @@ const freePort = () => new Promise(resolve => {
 
 /** RSS in bytes of a process and its children, sampled until stopped. */
 function rssSampler(pid) {
+  const procStatus = process.platform === 'linux' ? `/proc/${pid}/status` : null;
   const rss = () => {
     try {
+      if (procStatus) {
+        const text = readFileSync(procStatus, 'utf8');
+        const match = /^VmRSS:\s+(\d+)\s+kB$/m.exec(text);
+        if (match) return Number(match[1]) * 1024;
+      }
       const out = execFileSync('ps', ['-o', 'rss=', '-p', String(pid)], { encoding: 'utf8' });
       return Number(out.trim()) * 1024;
     } catch {

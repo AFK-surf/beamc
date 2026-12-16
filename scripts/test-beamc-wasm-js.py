@@ -75,7 +75,7 @@ def run(command, timeout=600, stream=False, check=True, **kwargs):
     return out
 
 
-def import_hygiene(scratch):
+def import_hygiene(scratch, esbuild=ESBUILD):
     """No cross-platform import in the package source or its build output."""
     pattern = re.compile(r"""(?:from\s+|import\s*\(\s*|import\s+|require\s*\(\s*)['"]([a-z]+):""")
     checked = 0
@@ -96,10 +96,15 @@ def import_hygiene(scratch):
                 if resolved.startswith("platform/") and resolved[:-3] != importer:
                     raise SystemExit(f"{path.relative_to(ROOT)} imports the platform entry {target}")
             checked += 1
-    for entry in BROWSER_ENTRIES:
+
+    def bundle_entry(entry):
         # cloudflare:workers is the Workers runtime's own module: external, never bundled.
-        run([*ESBUILD, PACKAGE / f"dist/{entry}.js", "--bundle", "--format=esm", "--platform=browser",
+        run([*esbuild, PACKAGE / f"dist/{entry}.js", "--bundle", "--format=esm", "--platform=browser",
              "--external:cloudflare:*", "--log-level=warning", f"--outfile={scratch / 'bundle' / (entry + '.js')}"])
+
+    with ThreadPoolExecutor(max_workers=len(BROWSER_ENTRIES)) as pool:
+        for future in [pool.submit(bundle_entry, entry) for entry in BROWSER_ENTRIES]:
+            future.result()
     print(f"ok import hygiene: {checked} source and build files; {', '.join(BROWSER_ENTRIES)} "
           "bundle for the browser without platform modules")
 
@@ -181,11 +186,11 @@ def free_port():
         return s.getsockname()[1]
 
 
-def example_on_workerd(scratch, workerd):
+def example_on_workerd(scratch, workerd, esbuild=ESBUILD):
     """The Durable Object example, bundled as Wrangler would, answers a POST."""
     work = scratch / "example-workerd"
     work.mkdir()
-    run([*ESBUILD, EXAMPLE / "worker.mjs", "--bundle", "--format=esm", "--platform=browser",
+    run([*esbuild, EXAMPLE / "worker.mjs", "--bundle", "--format=esm", "--platform=browser",
          "--conditions=workerd,worker", "--external:./guest.wasm", "--external:cloudflare:*", "--log-level=warning",
          f"--outfile={work / 'worker.js'}"])
     shutil.copy(EXAMPLE / "guest.wasm", work / "guest.wasm")
@@ -248,7 +253,17 @@ def main():
     parser.add_argument("--only", action="append", default=[], help="run suite cases matching NAME")
     parser.add_argument("--jobs", type=int, default=1,
                         help="run up to this many runtimes' suites at once (not the end-to-end runs)")
+    parser.add_argument("--esbuild", default=os.environ.get("ESBUILD", ""),
+                        help="path to a preinstalled esbuild binary (default: $ESBUILD or npx)")
+    parser.add_argument("--phase", choices=("all", "shared", "timing"), default="all",
+                        help="run all checks, only non-timing checks (shared), or only timing-sensitive checks (timing)")
+    parser.add_argument("--guest-wasm", type=Path,
+                        help="write compiled suite.wasm here (shared/all) or reuse it from here (timing)")
     args = parser.parse_args()
+
+    esbuild = [args.esbuild] if args.esbuild else ESBUILD
+    if args.esbuild:
+        os.environ["ESBUILD"] = str(Path(args.esbuild).resolve())
 
     spec = importlib.util.spec_from_file_location("wasm_corpus", ROOT / "scripts/test-beamc-wasm.py")
     corpus = importlib.util.module_from_spec(spec)
@@ -264,12 +279,30 @@ def main():
     passed = set()
     only = [arg for name in args.only for arg in ("--only", name)]
 
-    run(["npm", "ci", "--no-audit", "--no-fund"], cwd=PACKAGE)
-    run(["npm", "run", "build"], cwd=PACKAGE)
+    reuse_built = args.phase == "timing" and args.guest_wasm is not None
+    if reuse_built:
+        if not args.guest_wasm.is_file():
+            raise SystemExit(f"--guest-wasm not found: {args.guest_wasm}")
+        if not (PACKAGE / "dist/index.js").is_file():
+            raise SystemExit(f"built package missing: {PACKAGE / 'dist/index.js'}")
+    else:
+        run(["npm", "ci", "--no-audit", "--no-fund"], cwd=PACKAGE)
+        run(["npm", "run", "build"], cwd=PACKAGE)
+
     with TemporaryDirectory(prefix="beamc-wasm-js-") as temp:
         scratch = Path(temp)
-        import_hygiene(scratch)
-        wasm = build_guest(scratch, host, target_dir, erlc, env)
+        if reuse_built:
+            wasm = args.guest_wasm.resolve()
+        else:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                hygiene_future = pool.submit(import_hygiene, scratch, esbuild)
+                guest_future = pool.submit(build_guest, scratch, host, target_dir, erlc, env)
+                hygiene_future.result()
+                wasm = guest_future.result()
+            if args.guest_wasm is not None:
+                args.guest_wasm.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(wasm, args.guest_wasm)
+                wasm = args.guest_wasm.resolve()
 
         # Side by side, the timing case is skipped and then run alone on each runtime. With
         # --only, a selection that takes the timing case runs every runtime alone.
@@ -277,7 +310,7 @@ def main():
         if only and any(part in LATENCY_CASE for part in args.only):
             jobs = 1
         alone = ["--only", LATENCY_CASE]
-        if jobs > 1 and not only:
+        if (jobs > 1 or args.phase == "shared") and not only:
             shared = ["--skip", LATENCY_CASE]
         else:
             shared = only
@@ -289,6 +322,7 @@ def main():
 
         nodes = args.node or ["node"]
         suites = []
+        non_browser_suites = []
         for node in nodes:
             major = node_major(node)
 
@@ -301,6 +335,7 @@ def main():
                 suite.say(f"ok Node {major}: {what(selection)} passed")
 
             suites.append((f"node{major}", node_suite))
+            non_browser_suites.append((f"node{major}", node_suite))
 
         bun = args.bun or shutil.which("bun") or (str(Path.home() / ".bun/bin/bun")
                                                    if (Path.home() / ".bun/bin/bun").exists() else None)
@@ -311,6 +346,7 @@ def main():
                 suite.say(f"ok Bun {version}: {what(selection)} passed")
 
             suites.append(("bun", bun_suite))
+            non_browser_suites.append(("bun", bun_suite))
         else:
             print("skip Bun: not installed")
 
@@ -321,11 +357,14 @@ def main():
                 suite.say(f"ok {json.loads(out.stdout)['workerd']}: {what(selection)} passed in a Worker and a Durable Object")
 
             suites.append(("workerd", workerd_suite))
+            non_browser_suites.append(("workerd", workerd_suite))
         else:
             print("skip workerd: not installed")
 
+        browser_specs = []
         for spec_text in args.browser:
             name, _, directory = spec_text.partition("=")
+            browser_specs.append((name, directory))
 
             def browser_suite(suite, selection, name=name, directory=directory):
                 out = suite.run([*shlex.split(args.browser_runner), "node", PACKAGE / "test/run-browser.mjs", wasm,
@@ -335,64 +374,110 @@ def main():
 
             suites.append((name, browser_suite))
 
-        suite_passed, suite_failed = run_suites(suites, jobs, shared)
-        if shared is not only and not suite_failed:
+        def run_alone_all():
             # The timing case, one runtime at a time with nothing else running.
-            alone_passed, suite_failed = run_suites(suites, 1, alone)
-            suite_passed = [name for name in suite_passed if name in alone_passed]
-        passed.update(suite_passed)
-        if suite_failed:
-            raise SystemExit(f"suite failed on {', '.join(suite_failed)}")
+            # When multiple browsers share a Playwright directory and container runner, run
+            # them sequentially inside one container invocation to avoid redundant startup.
+            if (len(browser_specs) > 1 and args.browser_runner
+                    and len({directory for _, directory in browser_specs}) == 1):
+                alone_passed, alone_failed = run_suites(non_browser_suites, 1, alone)
+                directory = browser_specs[0][1]
+                browser_flags = [arg for name, _ in browser_specs for arg in ("--browser", name)]
+                out = run([*shlex.split(args.browser_runner), "node", PACKAGE / "test/run-browser.mjs", wasm,
+                           *browser_flags, "--playwright", directory, *alone], check=False)
+                sys.stdout.write((out.stderr or b"").decode(errors="replace"))
+                by_name = {}
+                for line in out.stdout.decode(errors="replace").splitlines():
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        row = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(row, dict) and "browser" in row:
+                        by_name[row["browser"]] = row
+                for name, _ in browser_specs:
+                    row = by_name.get(name)
+                    if row and row.get("ok"):
+                        print(f"ok {name} {row['version']}: {what(alone)} passed "
+                              "on the main thread and in a Worker")
+                        alone_passed.append(name)
+                    else:
+                        print(f"not ok {name}: {what(alone)} failed (exit {out.returncode})")
+                        alone_failed.append(name)
+                if out.returncode != 0 and not alone_failed:
+                    alone_failed.extend(name for name, _ in browser_specs)
+                sys.stdout.flush()
+                return alone_passed, alone_failed
+            return run_suites(suites, 1, alone)
 
-        # Real HTTP: 100 concurrent requests, 700 MB of uploads and of downloads with the
-        # server's RSS (and live memory) sampled, Range, SSE disconnect, set-cookie (and
-        # handleRequest on workerd).
-        servers = [("node", nodes[0])] + ([("bun", bun)] if bun else []) + ([("workerd", workerd)] if workerd else [])
-        e2e_failures = []
-        for server, binary in servers:
-            out = run(["node", PACKAGE / "test/run-e2e.mjs", wasm, "--server", server, "--runtime", binary],
-                      timeout=900, stream=True, check=False)
-            lines = out.stdout.decode(errors="replace").strip().splitlines()
-            try:
-                report = json.loads(lines[-1])
-            except (IndexError, ValueError):
-                report = {"ok": False, "line": f"not ok {server} end to end: exited {out.returncode} without a report"}
-            if out.returncode != 0 or not report.get("ok"):
-                # run-e2e.mjs has printed its not ok line (the step and the error's cause) on
-                # the stderr passed through; only without a report is there none. Then the
-                # other servers go on.
-                if "server" not in report:
-                    print(report["line"])
-                e2e_failures.append(server)
-                continue
-            results = report["results"]
-            upload, download = results["upload"], results["download"]
-            live = "".join(f", {name} live {r['live_baseline_mib']} -> {r['live_peak_mib']}"
-                           for name, r in (("upload", upload), ("download", download)) if "live_peak_mib" in r)
-            control = (f"; the live measure saw {results['live_control_64mib_seen_mib']} MiB of a 64 MiB buffer"
-                       if "live_control_64mib_seen_mib" in results else "")
-            print(f"ok {server} end to end: 100 concurrent requests on distinct processes; memory peaks "
-                  f"(MiB) at 100/400/700 MB: upload RSS {upload['rss_baseline_mib']} -> {upload['rss_peak_mib']}/"
-                  f"{upload['rss_peak_after_400mb_mib']}/{upload['rss_peak_after_700mb_mib']}, download RSS "
-                  f"{download['rss_baseline_mib']} -> {download['rss_peak_mib']}/"
-                  f"{download['rss_peak_after_400mb_mib']}/{download['rss_peak_after_700mb_mib']}{live}{control}; "
-                  f"413 before the body; Range 206, "
-                  f"SSE handler ended with econnreset within {results['sse_handler_exit']['observed_within_ms']} ms "
-                  f"(an event every 20 ms) and {results['sse_handler_exit']['every_2s_observed_within_ms']} ms "
-                  f"(every 2 s)"
-                  + (", handleRequest" if server == "workerd" else ""))
-            passed.add(f"e2e-{server}")
-        if e2e_failures:
-            raise SystemExit(f"end to end failed on {', '.join(e2e_failures)}")
+        if args.phase in ("all", "shared"):
+            suite_passed, suite_failed = run_suites(suites, jobs, shared)
+            if args.phase == "all" and shared is not only and not suite_failed:
+                alone_passed, suite_failed = run_alone_all()
+                suite_passed = [name for name in suite_passed if name in alone_passed]
+            passed.update(suite_passed)
+            if suite_failed:
+                raise SystemExit(f"suite failed on {', '.join(suite_failed)}")
 
-        run(["npm", "install", "--no-package-lock", "--no-audit", "--no-fund"], cwd=EXAMPLE)
-        run([erlc, "+deterministic", "-o", EXAMPLE, EXAMPLE / "guest.erl"])
-        run([host / "beamc", "--target", "wasm32-unknown-unknown", "--emit", "exe", "--entry", "guest:main/0",
-             "--runtime", target_dir / "wasm32-unknown-unknown/runtime/libbeamrt.a", "--cache-dir", scratch / "cas",
-             "-o", EXAMPLE / "guest.wasm", EXAMPLE / "guest.beam"], env={**env, "BEAMC_WASM_MAX_MEMORY": str(MAX_MEMORY)})
-        print("ok " + run(["node", EXAMPLE / "test.mjs"]).stdout.decode().strip())
-        if workerd:
-            example_on_workerd(scratch, workerd)
+        if args.phase == "timing":
+            alone_passed, alone_failed = run_alone_all()
+            passed.update(alone_passed)
+            if alone_failed:
+                raise SystemExit(f"suite failed on {', '.join(alone_failed)}")
+
+        if args.phase in ("all", "timing"):
+            # Real HTTP: 100 concurrent requests, 700 MB of uploads and of downloads with the
+            # server's RSS (and live memory) sampled, Range, SSE disconnect, set-cookie (and
+            # handleRequest on workerd).
+            servers = [("node", nodes[0])] + ([("bun", bun)] if bun else []) + ([("workerd", workerd)] if workerd else [])
+            e2e_failures = []
+            for server, binary in servers:
+                out = run(["node", PACKAGE / "test/run-e2e.mjs", wasm, "--server", server, "--runtime", binary],
+                          timeout=900, stream=True, check=False)
+                lines = out.stdout.decode(errors="replace").strip().splitlines()
+                try:
+                    report = json.loads(lines[-1])
+                except (IndexError, ValueError):
+                    report = {"ok": False, "line": f"not ok {server} end to end: exited {out.returncode} without a report"}
+                if out.returncode != 0 or not report.get("ok"):
+                    # run-e2e.mjs has printed its not ok line (the step and the error's cause) on
+                    # the stderr passed through; only without a report is there none. Then the
+                    # other servers go on.
+                    if "server" not in report:
+                        print(report["line"])
+                    e2e_failures.append(server)
+                    continue
+                results = report["results"]
+                upload, download = results["upload"], results["download"]
+                live = "".join(f", {name} live {r['live_baseline_mib']} -> {r['live_peak_mib']}"
+                               for name, r in (("upload", upload), ("download", download)) if "live_peak_mib" in r)
+                control = (f"; the live measure saw {results['live_control_64mib_seen_mib']} MiB of a 64 MiB buffer"
+                           if "live_control_64mib_seen_mib" in results else "")
+                print(f"ok {server} end to end: 100 concurrent requests on distinct processes; memory peaks "
+                      f"(MiB) at 100/400/700 MB: upload RSS {upload['rss_baseline_mib']} -> {upload['rss_peak_mib']}/"
+                      f"{upload['rss_peak_after_400mb_mib']}/{upload['rss_peak_after_700mb_mib']}, download RSS "
+                      f"{download['rss_baseline_mib']} -> {download['rss_peak_mib']}/"
+                      f"{download['rss_peak_after_400mb_mib']}/{download['rss_peak_after_700mb_mib']}{live}{control}; "
+                      f"413 before the body; Range 206, "
+                      f"SSE handler ended with econnreset within {results['sse_handler_exit']['observed_within_ms']} ms "
+                      f"(an event every 20 ms) and {results['sse_handler_exit']['every_2s_observed_within_ms']} ms "
+                      f"(every 2 s)"
+                      + (", handleRequest" if server == "workerd" else ""))
+                passed.add(f"e2e-{server}")
+            if e2e_failures:
+                raise SystemExit(f"end to end failed on {', '.join(e2e_failures)}")
+
+        if args.phase in ("all", "shared"):
+            run(["npm", "install", "--no-package-lock", "--no-audit", "--no-fund"], cwd=EXAMPLE)
+            run([erlc, "+deterministic", "-o", EXAMPLE, EXAMPLE / "guest.erl"])
+            run([host / "beamc", "--target", "wasm32-unknown-unknown", "--emit", "exe", "--entry", "guest:main/0",
+                 "--runtime", target_dir / "wasm32-unknown-unknown/runtime/libbeamrt.a", "--cache-dir", scratch / "cas",
+                 "-o", EXAMPLE / "guest.wasm", EXAMPLE / "guest.beam"], env={**env, "BEAMC_WASM_MAX_MEMORY": str(MAX_MEMORY)})
+            print("ok " + run(["node", EXAMPLE / "test.mjs"]).stdout.decode().strip())
+            if workerd:
+                example_on_workerd(scratch, workerd, esbuild)
 
     missing = sorted(required - passed)
     if missing:

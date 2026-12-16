@@ -14,7 +14,8 @@ import { bundle, printReport } from './tools.mjs';
 const args = process.argv.slice(2);
 const option = name => args.flatMap((arg, i) => (args[i - 1] === `--${name}` ? [arg] : []));
 const [wasmPath] = args;
-const browserName = option('browser')[0] ?? 'chromium';
+const browserNames = option('browser');
+if (browserNames.length === 0) browserNames.push('chromium');
 const playwrightDir = option('playwright')[0] ?? process.env.PLAYWRIGHT_CORE;
 const executablePath = option('executable')[0];
 const only = option('only');
@@ -23,7 +24,6 @@ const bench = args.includes('--bench');
 
 const scratch = mkdtempSync(join(tmpdir(), 'beamc-wasm-browser-'));
 let server;
-let browser;
 let peers;
 try {
   bundle(new URL('./browser-entry.mjs', import.meta.url).pathname, join(scratch, 'bundle.js'),
@@ -64,35 +64,43 @@ try {
   const core = playwrightDir
     ? await import(pathToFileURL(join(playwrightDir, 'index.mjs')))
     : await import('playwright-core');
-  const type = core[browserName] ?? core.default?.[browserName];
-  browser = await type.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
-  const page = await browser.newPage();
-  page.on('pageerror', error => console.error(`[${browserName}] page error: ${error}`));
-  page.on('console', message => {
-    if (message.text().startsWith('[suite] ')) console.error(`[${browserName}] ${message.text().slice(8)}`);
-  });
   const query = [...only.map(name => `only=${encodeURIComponent(name)}`),
     ...skip.map(name => `skip=${encodeURIComponent(name)}`), ...(bench ? ['bench'] : [])].join('&');
-  await page.goto(`${origin}/${query ? `?${query}` : ''}`);
-  await page.waitForFunction(() => globalThis.__suite !== undefined);
-  // Fail with the progress so far rather than hang the caller.
   const limitMs = Number(option('timeout')[0] ?? 480) * 1000;
-  let timer;
-  const { page: main, worker } = await Promise.race([
-    page.evaluate(() => globalThis.__suite),
-    new Promise((_resolve, reject) => {
-      timer = setTimeout(() => reject(new Error(`${browserName}: the suite did not finish in ${limitMs / 1000} s`)), limitMs);
-    }),
-  ]).finally(() => clearTimeout(timer));
-  const version = browser.version();
-  printReport(`${browserName} ${version} page`, main);
-  printReport(`${browserName} ${version} worker`, worker);
-  if (bench) console.table([...main.bench ?? [], ...worker.bench ?? []]);
-  const ok = main.ok && worker.ok;
-  console.log(JSON.stringify({ browser: browserName, version, ok, page: main, worker }));
-  process.exitCode = ok ? 0 : 1;
+  let allOk = true;
+  for (const browserName of browserNames) {
+    const type = core[browserName] ?? core.default?.[browserName];
+    let browser;
+    try {
+      browser = await type.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
+      const page = await browser.newPage();
+      page.on('pageerror', error => console.error(`[${browserName}] page error: ${error}`));
+      page.on('console', message => {
+        if (message.text().startsWith('[suite] ')) console.error(`[${browserName}] ${message.text().slice(8)}`);
+      });
+      await page.goto(`${origin}/${query ? `?${query}` : ''}`);
+      await page.waitForFunction(() => globalThis.__suite !== undefined);
+      // Fail with the progress so far rather than hang the caller.
+      let timer;
+      const { page: main, worker } = await Promise.race([
+        page.evaluate(() => globalThis.__suite),
+        new Promise((_resolve, reject) => {
+          timer = setTimeout(() => reject(new Error(`${browserName}: the suite did not finish in ${limitMs / 1000} s`)), limitMs);
+        }),
+      ]).finally(() => clearTimeout(timer));
+      const version = browser.version();
+      printReport(`${browserName} ${version} page`, main);
+      printReport(`${browserName} ${version} worker`, worker);
+      if (bench) console.table([...main.bench ?? [], ...worker.bench ?? []]);
+      const ok = main.ok && worker.ok;
+      if (!ok) allOk = false;
+      console.log(JSON.stringify({ browser: browserName, version, ok, page: main, worker }));
+    } finally {
+      await browser?.close();
+    }
+  }
+  process.exitCode = allOk ? 0 : 1;
 } finally {
-  await browser?.close();
   server?.close();
   await peers?.stop();
   rmSync(scratch, { recursive: true, force: true });
