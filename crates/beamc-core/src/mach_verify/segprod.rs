@@ -1544,22 +1544,27 @@ fn jcc(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64, 
                 rs.push(Loc::Reg(stub.regs[i]));
                 i += 1;
             }
+            // The safepoint's own roots after the stub's registers, in their order: its
+            // registers not already listed, and its frame slots (a slot root must reach the
+            // `Gc` step, or the collection drops the word the code reloads after it).
             let more = gc_roots(p, mf, ar, stub.sp, s);
             let mut j = 0;
             while j < more.len() {
-                if let Loc::Reg(r) = more[j] {
-                    if !has_u32(&stub.regs, r) {
-                        let mut dup = false;
-                        let mut k = 0;
-                        while k < rs.len() {
-                            if rs[k] == Loc::Reg(r) {
-                                dup = true;
-                            }
-                            k += 1;
+                let skip = match &more[j] {
+                    Loc::Reg(r) => has_u32(&stub.regs, *r),
+                    _ => false,
+                };
+                if !skip {
+                    let mut dup = false;
+                    let mut k = 0;
+                    while k < rs.len() {
+                        if rs[k] == more[j] {
+                            dup = true;
                         }
-                        if !dup {
-                            rs.push(Loc::Reg(r));
-                        }
+                        k += 1;
+                    }
+                    if !dup {
+                        rs.push(more[j].clone());
                     }
                 }
                 j += 1;
@@ -1857,6 +1862,75 @@ mod tests {
             assert_eq!(roots, &alloc::vec![Loc::Reg(NONE)]);
         }
         assert!(!check_segment(&ar, &out.segs[0]));
+    }
+
+    /// A frame slot among a stub safepoint's roots is a root of the stub's one-sided `Gc` too
+    /// (`gb_sets:merge/2`, P1/R3 2026-12-16): a value stored in the slot before the collection
+    /// is the value reloaded after it on the target walk. The same segment with the slot left
+    /// out of the `Gc` roots loses the word: the reload is a fresh word of the new epoch (a
+    /// `Load` of it), not the stored value, so the walk no longer returns what the source does.
+    #[test]
+    fn stub_gc_keeps_frame_slot_roots() {
+        use crate::abi::{GcRootKind, StackMapRoot};
+        use crate::certcheck_mach::{next_event, reg_set, Cursor, Ev, MState};
+        use crate::opt_verify::seg::check_segment;
+        let slot_root = MachSafepoint { line: 0, roots: alloc::vec![StackMapRoot { loc_kind: GcLocKind::StackSlot, root_kind: GcRootKind::TaggedTerm, reg_or_slot: 8 }] };
+        let ops = alloc::vec![
+            MachOp::FrameEnter { frame: 16 },
+            MachOp::Store { src: 3, base: 4, off: 8 },
+            MachOp::CmpRR { a: 10, b: 11 },
+            MachOp::Jcc { cond: Cond::Ugt, label: 1 },
+            MachOp::Label(2),
+            MachOp::Load { dst: 3, base: 4, off: 8 },
+            MachOp::MovRR { dst: 0, src: 3 },
+            MachOp::FrameExit { frame: 16 },
+            MachOp::Ret,
+            MachOp::Label(1),
+            MachOp::MovRI { dst: 6, imm: 3 },
+            MachOp::CallRt { sym: RtSym::GcAlloc, safepoint: 0 },
+            MachOp::Jmp { label: 2 },
+        ];
+        let mut ar = Arena::new();
+        let out = produce(&mut ar, &mf(ops, 16, 1, alloc::vec![slot_root]), Target::LinuxX86_64, 1, &[(0, 1)], &[]).unwrap();
+        let seg = out.segs[0].clone();
+        assert!(check_segment(&ar, &seg));
+        let gi = seg.steps.iter().position(|s| matches!(s.kind, StepKind::Gc { .. })).expect("one Gc step");
+        if let StepKind::Gc { roots, .. } = &seg.steps[gi].kind {
+            assert!(roots.iter().any(|l| matches!(l, Loc::Mem { width: 8, .. })), "{roots:?}");
+        }
+        // The walk: the value in `r3` goes to the slot, through the collection, back to `rax`.
+        let walk = |ar: &mut Arena, s: &Segment| -> Ev {
+            let v = ar.val(0);
+            let mut st = MState::new();
+            reg_set(&mut st, 3, v);
+            let mut cur = Cursor { step: 0, choice: 0 };
+            let mut ev = Ev::Bad(0);
+            for _ in 0..16 {
+                ev = next_event(ar, s, &mut st, &[0, 0, 0, 0], &mut cur);
+                if !matches!(ev, Ev::Gc { .. } | Ev::Branch { .. }) {
+                    break;
+                }
+            }
+            ev
+        };
+        let v = ar.val(0);
+        match walk(&mut ar, &seg) {
+            Ev::End { end: SegEnd::Return { vals }, .. } => assert_eq!(vals[0], v),
+            other => panic!("walk: {other:?}"),
+        }
+        // Negative: the same `Gc` without its frame-slot roots.
+        let mut cut = seg.clone();
+        if let StepKind::Gc { roots, .. } = &mut cut.steps[gi].kind {
+            let regs: Vec<Loc> = roots.iter().filter(|l| !matches!(l, Loc::Mem { .. })).cloned().collect();
+            *roots = regs;
+        }
+        match walk(&mut ar, &cut) {
+            Ev::End { end: SegEnd::Return { vals }, .. } => {
+                assert_ne!(vals[0], v);
+                assert!(matches!(ar.get(vals[0]), Node::Load(_, 1)), "{:?}", ar.get(vals[0]));
+            }
+            other => panic!("walk without the slot root: {other:?}"),
+        }
     }
 
     #[test]
