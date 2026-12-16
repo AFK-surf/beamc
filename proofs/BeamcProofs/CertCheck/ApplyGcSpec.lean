@@ -88,10 +88,10 @@ def GcOut (R : Reads) (lits : certcheck_word.Lits) (ar : Arena) (st : MState)
         ∃ f, nd = .Fresh f)) ∧
     v.val.length = st1.regs.val.length ∧
     (∀ j (hj : j < st1.regs.val.length) (hj' : j < v.val.length),
-      RegOK ar1 ar2 roots kept true st1.regs.val[j] v.val[j]) ∧
-    (∀ e ∈ G.val, e ∈ st1.tags.val ∧ Held ar2 v.val carry.val e.1) ∧
-    (∀ e ∈ T.val, e ∈ st1.terms.val ∧ Held ar2 v.val carry.val e) ∧
-    (∀ e ∈ Z.val, e ∈ st1.sizes.val ∧ Held ar2 v.val carry.val e.1) ∧
+      RegOK ar1 ar2 st1.epoch.val roots kept true st1.regs.val[j] v.val[j]) ∧
+    (∀ e ∈ G.val, e ∈ st1.tags.val ∧ Held ar2 st1.epoch.val v.val carry.val e.1) ∧
+    (∀ e ∈ T.val, e ∈ st1.terms.val ∧ Held ar2 st1.epoch.val v.val carry.val e) ∧
+    (∀ e ∈ Z.val, e ∈ st1.sizes.val ∧ Held ar2 st1.epoch.val v.val carry.val e.1) ∧
     er.val = v.val ∧ ep.val = st1.epoch.val + 1 ∧
     ((arF = ar2 ∧ stF = st2) ∨
       ((st1.heap_reg != ssa_sym.sym.NONE) = true ∧ room > 0#u32 ∧

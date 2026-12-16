@@ -45,8 +45,9 @@ def Slots8 (roots kept : Slice Loc) : Prop :=
   ∀ ad w, opt_verify.seg.Loc.Mem ad w ∈ roots.val ∨ opt_verify.seg.Loc.Mem ad w ∈ kept.val → w = 8#u8
 
 /-- **The machine side of a collection** (`roots` / `kept` the safepoint's) at the checker's
-states: the base `(ar1, st1)` after loop 0, the collected `(ar2, st')`. For every coherent
-valuation of the base: a new environment `E0` agreeing on what old nodes read, the moved words `fv`
+states (the collected arena's `Facts`, the base's registers below its arena): the base `(ar1, st1)` after loop 0, the collected `(ar2, st')`. For every coherent
+valuation of the base (its live set covering the base state and literals, `Cov` / `LitsRL`; the literals true): a
+new environment `E0` agreeing on what old nodes read, the moved words `fv`
 (ρ off value nodes), the live set `live'`, such that
 
 * a `kept` register, and a root register holding an immediate word, keep their machine word;
@@ -56,9 +57,11 @@ valuation of the base: a new environment `E0` agreeing on what old nodes read, t
 * the regions; the path literals across the collection. -/
 def GcMach (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads) (lits : certcheck_word.Lits) (roots kept : Slice Loc) (ar1 : Arena)
     (st1 : MState) (ar2 : Arena) (st' : MState) : Prop :=
-  ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → OpqFree E →
+  Facts ar2 → Below (ar1, st1) → BeamcProofs.CertCheck.Region.RegionBelow st1 ar1.nodes.val.length →
+  ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → OpqFree E → BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 →
+    LitsTrue ρ lits → BeamcProofs.CertCheck.LiveWalk.LitsRL E.live ar1 lits →
     ∃ (E0 : WEnv) (fv : Nat → BitVec 64) (live' : Nat → Prop),
-      EnvAgree (wArena ar1) E E0 ∧ OpqFree E0 ∧
+      EnvAgree (wArena ar1) st'.epoch.val E E0 ∧ OpqFree E0 ∧
       (∀ i w, (wArena ar1)[i]? = some w → isValueNode w = false → fv i = ρ i) ∧
       (∀ i w, (wArena ar2)[i]? = some w → isValueNode w = true → live' i →
         ∃ t v, E0.valNode i = some (t, v) ∧ BeamcProofs.Sim.LaneRepr E0.view t (fv i) v) ∧
@@ -75,7 +78,7 @@ def GcMach (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads) (lits : 
           collectVal (wArena ar2) E0 ρ φ fv e.2.2.val) ∧
       BeamcProofs.CertCheck.Region.RegionFacts Zn'
         (collectEnv (wArena ar2) E0 ρ φ fv live') (collectVal (wArena ar2) E0 ρ φ fv) st' ∧
-      (∀ p ∈ lits.v.val, StableFv (wArena ar1) fv ρ p.1.val) ∧
+      (∀ p ∈ lits.v.val, StableFv (wArena ar1) st'.epoch.val fv ρ p.1.val) ∧
       BeamcProofs.CertCheck.LiveWalk.LitsRL live' ar2 lits
 
 /-- The new heap region after the heap register read `st4` (E2-ROOM), in the collection's zones
@@ -95,8 +98,8 @@ def GcPrem (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads) (lits : 
         HeapPrem Zn' R' arF st4 stF)
 
 /-- What a node the collected state names is: GC-stable in the base, a value node, or a `Fresh`. -/
-def Cls (ar1 ar2 : Arena) (x : Nat) : Prop :=
-  Stable (wArena ar1) x ∨ ∃ w, (wArena ar2)[x]? = some w ∧ (isValueNode w = true ∨ ∃ k, w = .Fresh k)
+def Cls (ar1 ar2 : Arena) (ep : Nat) (x : Nat) : Prop :=
+  Stable (wArena ar1) ep x ∨ ∃ w, (wArena ar2)[x]? = some w ∧ (isValueNode w = true ∨ ∃ k, w = .Fresh k)
 
 section classify
 
@@ -106,11 +109,11 @@ variable {ar1 ar2 : Arena} (pre : ar1.nodes.val <+: ar2.nodes.val)
 
 include pre wf nf in
 /-- A node stable in the collected arena: stable in the base, or a new `Fresh`. -/
-theorem cls_stable {x : Nat} (h : Stable (wArena ar2) x) : Cls ar1 ar2 x := by
+theorem cls_stable {ep x : Nat} (h : Stable (wArena ar2) ep x) : Cls ar1 ar2 ep x := by
   have preW := wArena_prefix pre
   by_cases hx : x < (wArena ar1).length
   · exact .inl (Stable.down preW wf hx h)
-  · obtain ⟨w, hw, -, -⟩ := h x .refl
+  · obtain ⟨w, hw, -, -, -⟩ := h x .refl
     have hl : ar1.nodes.val.length ≤ x := by simpa [wArena] using hx
     rw [BeamcProofs.CertCheck.PathValBridge.wArena_getElem?] at hw
     obtain ⟨nd, hnd, rfl⟩ := Option.map_eq_some_iff.mp hw
@@ -119,8 +122,9 @@ theorem cls_stable {x : Nat} (h : Stable (wArena ar2) x) : Cls ar1 ar2 x := by
       .inr ⟨f, rfl⟩⟩
 
 /-- A `Keep` node that is not a value node is stable. -/
-theorem keep_stable {ar : Arena} {roots kept : Slice Loc} {e : U32 × U32} (h : Keep ar roots kept e) :
-    (∃ w, (wArena ar)[e.2.val]? = some w ∧ isValueNode w = true) ∨ Stable (wArena ar) e.2.val := by
+theorem keep_stable {ar : Arena} {ep : Nat} {roots kept : Slice Loc} {e : U32 × U32}
+    (h : Keep ar ep roots kept e) :
+    (∃ w, (wArena ar)[e.2.val]? = some w ∧ isValueNode w = true) ∨ Stable (wArena ar) ep e.2.val := by
   rcases h with ⟨-, hv⟩ | ⟨-, c, hc, -⟩ | ⟨-, hs⟩
   · exact .inl hv
   · exact .inr (stable_leaf hc rfl rfl rfl)
@@ -128,8 +132,8 @@ theorem keep_stable {ar : Arena} {roots kept : Slice Loc} {e : U32 × U32} (h : 
 
 include pre wf nf in
 /-- A register node after the register loop. -/
-theorem cls_reg {roots kept : Slice Loc} {e0 e : U32 × U32}
-    (h : RegOK ar1 ar2 roots kept true e0 e) (no : ar2.overflow = false) : Cls ar1 ar2 e.2.val := by
+theorem cls_reg {ep : Nat} {roots kept : Slice Loc} {e0 e : U32 × U32}
+    (h : RegOK ar1 ar2 ep roots kept true e0 e) (no : ar2.overflow = false) : Cls ar1 ar2 ep e.2.val := by
   obtain ⟨-, ⟨-, hk⟩ | hf⟩ := h
   · rcases keep_stable (hk rfl) with ⟨w, hw, hv⟩ | hs
     · exact .inr ⟨w, hw, .inl hv⟩
@@ -142,7 +146,7 @@ include pre in
 /-- A carried word's address and word. -/
 theorem cls_carry {R : Reads} {st1 : MState} {roots kept : Slice Loc} {e : U32 × U8 × U32}
     (h : CarryOK R ar1 st1 roots kept e) :
-    Cls ar1 ar2 e.1.val ∧ Cls ar1 ar2 e.2.2.val := by
+    Cls ar1 ar2 st1.epoch.val e.1.val ∧ Cls ar1 ar2 st1.epoch.val e.2.2.val := by
   have preW := wArena_prefix pre
   obtain ⟨ha, -, ⟨-, -, -, w, hw, hv⟩ | ⟨-, -, -, hs⟩⟩ := h
   · exact ⟨.inl ha, .inr ⟨w, BeamcProofs.CertCheck.AddSound.prefix_getElem? preW hw, .inl hv⟩⟩
@@ -154,8 +158,8 @@ end classify
 theorem regOK_of_mem {ar1 ar2 : Arena} {roots kept : Slice Loc} {st1 : MState}
     {v : alloc.vec.Vec (U32 × U32)} (hlen : v.val.length = st1.regs.val.length)
     (hreg : ∀ j (hj : j < st1.regs.val.length) (hj' : j < v.val.length),
-      RegOK ar1 ar2 roots kept true st1.regs.val[j] v.val[j]) {e : U32 × U32} (he : e ∈ v.val) :
-    ∃ e0 ∈ st1.regs.val, RegOK ar1 ar2 roots kept true e0 e := by
+      RegOK ar1 ar2 st1.epoch.val roots kept true st1.regs.val[j] v.val[j]) {e : U32 × U32} (he : e ∈ v.val) :
+    ∃ e0 ∈ st1.regs.val, RegOK ar1 ar2 st1.epoch.val roots kept true e0 e := by
   obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem he
   exact ⟨_, List.getElem_mem (hlen ▸ hj), hreg j (hlen ▸ hj) hj⟩
 
@@ -180,10 +184,10 @@ theorem cohAt_gcState (R R' : Reads) {ar1 ar2 : Arena} {st1 : MState}
         ∃ f, nd = .Fresh f))
     (hlen : v.val.length = st1.regs.val.length)
     (hreg : ∀ j (hj : j < st1.regs.val.length) (hj' : j < v.val.length),
-      RegOK ar1 ar2 roots kept true st1.regs.val[j] v.val[j])
-    (hG : ∀ e ∈ G.val, e ∈ st1.tags.val ∧ Held ar2 v.val carry.val e.1)
-    (hT : ∀ e ∈ T.val, e ∈ st1.terms.val ∧ Held ar2 v.val carry.val e)
-    (her : er.val = v.val)
+      RegOK ar1 ar2 st1.epoch.val roots kept true st1.regs.val[j] v.val[j])
+    (hG : ∀ e ∈ G.val, e ∈ st1.tags.val ∧ Held ar2 st1.epoch.val v.val carry.val e.1)
+    (hT : ∀ e ∈ T.val, e ∈ st1.terms.val ∧ Held ar2 st1.epoch.val v.val carry.val e)
+    (her : er.val = v.val) (hep : st1.epoch.val ≤ ep.val)
     (sia : InArena (ar2, gcState st1 v carry ep er T G Z))
     {Zn' : BeamcProofs.CertCheck.Region.Zones}
     (mach : GcMach Zn Zn' R R' lits roots kept ar1 st1 ar2 (gcState st1 v carry ep er T G Z)) :
@@ -193,17 +197,17 @@ theorem cohAt_gcState (R R' : Reads) {ar1 ar2 : Arena} {st1 : MState}
   obtain ⟨pre, -, nf0⟩ := g12
   have nf := nf0 no
   obtain ⟨E0, fv, live', ag, opq0, hfv, hval, rKept, rImm, rMoved, liveV, memEnv, mem, region, kept',
-    litsLive⟩ := mach E ρ φ hc opq
+    litsLive⟩ := mach ⟨wf, fu, no, sm⟩ ba rb E ρ φ hc opq cv lt ll
   set st' := gcState st1 v carry ep er T G Z
-  have regCls : ∀ e ∈ v.val, Cls ar1 ar2 e.2.val := fun e he => by
+  have regCls : ∀ e ∈ v.val, Cls ar1 ar2 st1.epoch.val e.2.val := fun e he => by
     obtain ⟨e0, -, hok⟩ := regOK_of_mem hlen hreg he
     exact cls_reg pre wf nf hok no
-  have heldCls : ∀ x, Held ar2 v.val carry.val x → Cls ar1 ar2 x.val := by
+  have heldCls : ∀ x, Held ar2 st1.epoch.val v.val carry.val x → Cls ar1 ar2 st1.epoch.val x.val := by
     rintro x (⟨e, he, rfl⟩ | ⟨e, he, rfl⟩ | hs)
     · exact regCls e he
     · exact (cls_carry pre (hcar e he)).2
     · exact cls_stable pre wf nf hs
-  have nodeCls : ∀ x, StateNode st' x → Cls ar1 ar2 x := by
+  have nodeCls : ∀ x, StateNode st' x → Cls ar1 ar2 st1.epoch.val x := by
     rintro x (⟨e, he, rfl⟩ | ⟨e, he, rfl | rfl⟩ | ⟨e, he, rfl⟩ | ⟨e, he, rfl⟩ | ⟨t, ht, rfl⟩)
     · exact regCls e he
     · exact (cls_carry pre (hcar e he)).1
@@ -216,7 +220,7 @@ theorem cohAt_gcState (R R' : Reads) {ar1 ar2 : Arena} {st1 : MState}
     · exact heldCls _ (hT t ht).2
   -- the registers
   have regs : ∀ r x, RegHolds st' r x →
-      (Stable (wArena ar1) x ∧ R'.reg r = R.reg r ∧ RegHolds st1 r x) ∨
+      (Stable (wArena ar1) ep.val x ∧ R'.reg r = R.reg r ∧ RegHolds st1 r x) ∨
       (R'.reg r = fv x ∧ ∃ w, (wArena ar2)[x]? = some w ∧
         (isValueNode w = true ∨ ∃ k, w = .Fresh k)) := by
     rintro r x ⟨e, he, rfl, rfl⟩
@@ -229,17 +233,17 @@ theorem cohAt_gcState (R R' : Reads) {ar1 ar2 : Arena} {st1 : MState}
       · have hcc1 : (wArena ar1)[e.2.val]? = some (.Imm cc) := by
           rw [← BeamcProofs.CertCheck.Extend.old_at (wArena_prefix pre) hx]; exact hcc
         exact .inl ⟨stable_leaf hcc1 rfl rfl rfl, rImm e he hr ⟨cc, hcc1, himm⟩, hold⟩
-      · exact .inl ⟨Stable.down (wArena_prefix pre) wf hx hs, rKept e.1 hk, hold⟩
+      · exact .inl ⟨Stable.ep_mono hep (Stable.down (wArena_prefix pre) wf hx hs), rKept e.1 hk, hold⟩
     · obtain ⟨-, k, hk⟩ := hf no
       have hw : (wArena ar2)[e.2.val]? = some (.Fresh k) := by
         rw [BeamcProofs.CertCheck.PathValBridge.wArena_getElem?, hk]; rfl
       exact .inr ⟨rMoved e he ⟨_, hw, .inr ⟨k, rfl⟩⟩, _, hw, .inr ⟨k, rfl⟩⟩
   -- the cover
-  have live : ∀ x, BeamcProofs.CertCheck.LiveWalk.StateNodeF st' x → Stable (wArena ar1) x ∨
+  have live : ∀ x, BeamcProofs.CertCheck.LiveWalk.StateNodeF st' x → Stable (wArena ar1) ep.val x ∨
       ∃ w, (wArena ar2)[x]? = some w ∧ ((isValueNode w = true ∧ live' x) ∨ ∃ k, w = .Fresh k) := by
     rintro x (hx | ⟨hne, -⟩)
     · rcases nodeCls x hx with hs | ⟨w, hw, hv | hk⟩
-      · exact .inl hs
+      · exact .inl (Stable.ep_mono hep hs)
       · exact .inr ⟨w, hw, .inl ⟨hv, liveV x hx w hw hv⟩⟩
       · exact .inr ⟨w, hw, .inr hk⟩
     · exact absurd rfl hne
@@ -301,13 +305,13 @@ theorem inArena_gcState {ar1 ar2 : Arena} {st1 : MState}
     (hcar : ∀ e ∈ carry.val, CarryOK R ar1 st1 roots kept e) (pre : ar1.nodes.val <+: ar2.nodes.val)
     (hlen : v.val.length = st1.regs.val.length)
     (hreg : ∀ j (hj : j < st1.regs.val.length) (hj' : j < v.val.length),
-      RegOK ar1 ar2 roots kept true st1.regs.val[j] v.val[j])
-    (hT : ∀ e ∈ T.val, e ∈ st1.terms.val ∧ Held ar2 v.val carry.val e) :
+      RegOK ar1 ar2 st1.epoch.val roots kept true st1.regs.val[j] v.val[j])
+    (hT : ∀ e ∈ T.val, e ∈ st1.terms.val ∧ Held ar2 st1.epoch.val v.val carry.val e) :
     InArena (ar2, gcState st1 v carry ep er T G Z) := by
   obtain ⟨⟨srt, rb1, -⟩, -, rb⟩ := ia
   have hl := pre.length_le
-  have inA : ∀ {A : WArena} {x : Nat}, Stable A x → x < A.length := fun hs => by
-    obtain ⟨w, hw, -, -⟩ := hs _ .refl
+  have inA : ∀ {A : WArena} {ep x : Nat}, Stable A ep x → x < A.length := fun hs => by
+    obtain ⟨w, hw, -, -, -⟩ := hs _ .refl
     exact (List.getElem?_eq_some_iff.mp hw).1
   refine ⟨⟨?_, ?_, .inl rfl⟩, ?_, ⟨fun h => by simp [gcState] at h, ?_⟩⟩
   · show List.Pairwise (fun a b => a.1.val < b.1.val) v.val
@@ -353,19 +357,20 @@ theorem cohAt_applyGc (R R' : Reads) {ar arF : Arena} {st stF : MState}
     CohAt Zn' R' lits (arF, stF) := by
   obtain ⟨ar1, st1, ar2, st2, out⟩ := apply_gc_spec (lits := lits) R h
   obtain ⟨mach, heap⟩ := prem.2 ar1 st1 ar2 st2 out
-  obtain ⟨carry, v, ep, er, T, G, Z, rfl, -, -, -, -, ch, hcar, g12, hlen, hreg, hG, hT, -, her, -,
+  obtain ⟨carry, v, ep, er, T, G, Z, rfl, -, -, -, -, ch, hcar, g12, hlen, hreg, hG, hT, -, her, hep0,
     fin⟩ := out
+  have hep : st1.epoch.val ≤ ep.val := by omega
   rcases fin with ⟨e1, e2⟩ | ⟨hne, hroom, i6, st4, hrg, -, rfl⟩
   · subst e1 e2
     have fa1 : Facts ar1 := facts_back' (a := (ar1, st1)) (b := (arF, st1)) ⟨g12.1, g12.2.1⟩ fa
-    exact cohAt_gcState R R' (ch.2 fa1 c) fa prem.1 hcar g12 hlen hreg hG hT her sia mach
+    exact cohAt_gcState R R' (ch.2 fa1 c) fa prem.1 hcar g12 hlen hreg hG hT her hep sia mach
   · have ss := sstep_regGet hrg
     have fa2 : Facts ar2 := facts_back' ss.1.1 fa
     have fa1 : Facts ar1 := facts_back' (a := (ar1, st1)) (b := (ar2, st1)) ⟨g12.1, g12.2.1⟩ fa2
     have c1 := ch.2 fa1 c
     have ia2 := inArena_gcState (ep := ep) (er := er) (G := G) (Z := Z) ⟨c1.1, c1.2.1, c1.2.2.1⟩
       fa2.2.2.1 hcar g12.1 hlen hreg hT
-    have c2 := cohAt_gcState R R' c1 fa2 prem.1 hcar g12 hlen hreg hG hT her ia2 mach
+    have c2 := cohAt_gcState R R' c1 fa2 prem.1 hcar g12 hlen hreg hG hT her hep ia2 mach
     have c4 := cohAt_sstep R' ss c2 fa
     exact cohAt_heapSet R' c4 sia (heap hne hroom i6 st4 hrg)
 

@@ -100,23 +100,26 @@ slot `Loc.Mem ad` of that width whose address node `ad` the carried address is (
 a value node, or such a `kept` slot holding a GC-stable word. -/
 def CarryOK (R : Reads) (ar : Arena) (st : MState) (roots kept : Slice Loc)
     (e : U32 × U8 × U32) : Prop :=
-  Stable (wArena ar) e.1.val ∧
+  Stable (wArena ar) st.epoch.val e.1.val ∧
     (e.2.1 = 8#u8 → ∀ {Zn} E ρ φ, Coh Zn R ar st E ρ φ → R.mem.read64 (ρ e.1.val) = ρ e.2.2.val) ∧
     ((∃ ad, opt_verify.seg.Loc.Mem ad e.2.1 ∈ roots.val ∧ Good R ar st ad e.1 ∧
         ∃ w, (wArena ar)[e.2.2.val]? = some w ∧ BeamcProofs.SsaSym.W.isValueNode w = true) ∨
       (∃ ad, opt_verify.seg.Loc.Mem ad e.2.1 ∈ kept.val ∧ Good R ar st ad e.1 ∧
-        Stable (wArena ar) e.2.2.val))
+        Stable (wArena ar) st.epoch.val e.2.2.val))
 
 theorem CarryOK.mono {R : Reads} {ar ar' : Arena} {st st' : MState} {roots kept : Slice Loc}
     {e : U32 × U8 × U32} (hs : Step (ar, st) (ar', st'))
     (h : CarryOK R ar st roots kept e) : CarryOK R ar' st' roots kept e := by
   have preW := wArena_prefix hs.1.1
+  have hep : st'.epoch = st.epoch := hs.2.2.2.2.1
+  have up : ∀ x, Stable (wArena ar) st.epoch.val x → Stable (wArena ar') st'.epoch.val x :=
+    fun x h => by rw [hep]; exact Stable.up preW h
   obtain ⟨ha, hm8, ⟨ad, hm, hg, w, hw, hv⟩ | ⟨ad, hm, hg, hsv⟩⟩ := h
-  · exact ⟨Stable.up preW ha, fun h8 {_} E ρ φ hc => hm8 h8 E ρ φ (Coh.back hs hc),
+  · exact ⟨up _ ha, fun h8 {_} E ρ φ hc => hm8 h8 E ρ φ (Coh.back hs hc),
       .inl ⟨ad, hm, good_mono R ar st ar' st' ad e.1 hs hg, w,
         BeamcProofs.CertCheck.AddSound.prefix_getElem? preW hw, hv⟩⟩
-  · exact ⟨Stable.up preW ha, fun h8 {_} E ρ φ hc => hm8 h8 E ρ φ (Coh.back hs hc),
-      .inr ⟨ad, hm, good_mono R ar st ar' st' ad e.1 hs hg, Stable.up preW hsv⟩⟩
+  · exact ⟨up _ ha, fun h8 {_} E ρ φ hc => hm8 h8 E ρ φ (Coh.back hs hc),
+      .inr ⟨ad, hm, good_mono R ar st ar' st' ad e.1 hs hg, up _ hsv⟩⟩
 
 set_option maxHeartbeats 3000000 in
 /-- **An 8-byte `mem_read`'s word is the reads' memory at the address.** -/
@@ -191,7 +194,7 @@ theorem slot_spec {ar3 : Arena} {roots : Slice Loc} {i : Usize} {o : Bool} {a v1
       (v2.val = carry.val ++ [(a, w, v1)] ∧ v1 ≠ ssa_sym.sym.NONE ∧
         ((¬ i ≥ Slice.len roots ∧
             ∃ x, (wArena ar3)[v1.val]? = some x ∧ BeamcProofs.SsaSym.W.isValueNode x = true) ∨
-          (i ≥ Slice.len roots ∧ Stable (wArena ar3) v1.val)))) := by
+          (i ≥ Slice.len roots ∧ Stable (wArena ar3) ep.val v1.val)))) := by
   by_cases hv0 : v1 = ssa_sym.sym.NONE
   · rw [if_pos hv0] at h; okc h; simp
   rw [if_neg hv0] at h

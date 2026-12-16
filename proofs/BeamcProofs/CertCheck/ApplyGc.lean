@@ -41,11 +41,12 @@ theorem isValue_of {ar : Arena} {x : U32} (h : certcheck_mach.is_value_node ar x
     exact ⟨_, BeamcProofs.CertCheck.Rebuild.w_plain hn rfl, rfl⟩
 
 /-- A leaf without children that is neither a value node nor a read leaf is stable. -/
-theorem stable_leaf {A : WArena} {x : Nat} {w : WNode} (hw : A[x]? = some w) (hk : kidsW w = [])
-    (hv : isValueNode w = false) (hr : isReadLeaf w = false) : Stable A x := by
+theorem stable_leaf {A : WArena} {ep x : Nat} {w : WNode} (hw : A[x]? = some w) (hk : kidsW w = [])
+    (hv : isValueNode w = false) (hr : isReadLeaf w = false)
+    (he : epOK ep w = true := by first | rfl | decide) : Stable A ep x := by
   intro y hy
   rcases Relation.ReflTransGen.cases_head hy with rfl | ⟨c, ⟨w', hw', -, k, hk', -⟩, -⟩
-  · exact ⟨w, hw, hv, hr⟩
+  · exact ⟨w, hw, hv, hr, he⟩
   · rw [hw] at hw'; cases hw'; rw [hk] at hk'; cases hk'
 
 theorem isImm_node {ar : Arena} {x : U32} (h : certcheck_mach.is_immediate_word ar x = ok true) :
@@ -61,8 +62,8 @@ theorem isImm_node {ar : Arena} {x : U32} (h : certcheck_mach.is_immediate_word 
     simpa using this
   | _ => simp at h
 
-theorem isImm_stable {ar : Arena} {x : U32} (h : certcheck_mach.is_immediate_word ar x = ok true) :
-    Stable (wArena ar) x.val := by
+theorem isImm_stable {ar : Arena} {ep : Nat} {x : U32}
+    (h : certcheck_mach.is_immediate_word ar x = ok true) : Stable (wArena ar) ep x.val := by
   unfold certcheck_mach.is_immediate_word at h
   obtain ⟨n, hg, h⟩ := (bind_eq_ok _ _ _).mp h
   have hn := BeamcProofs.CertCheck.ArenaFacts.get_ok hg
@@ -71,7 +72,8 @@ theorem isImm_stable {ar : Arena} {x : U32} (h : certcheck_mach.is_immediate_wor
   | _ => simp at h
 
 /-- A node stable in a prefix is stable in the longer arena. -/
-theorem Stable.up {A A' : WArena} (pre : A <+: A') {x : Nat} (h : Stable A x) : Stable A' x := by
+theorem Stable.up {A A' : WArena} (pre : A <+: A') {ep x : Nat} (h : Stable A ep x) :
+    Stable A' ep x := by
   have reach : ∀ y, Reaches A' x y → Reaches A x y := by
     intro y hy
     induction hy with
@@ -79,38 +81,38 @@ theorem Stable.up {A A' : WArena} (pre : A <+: A') {x : Nat} (h : Stable A x) : 
     | tail hr hk ih =>
       rename_i b c
       obtain ⟨w', hw', nv, k, hk, rfl⟩ := hk
-      obtain ⟨w, hw, -, -⟩ := h b ih
+      obtain ⟨w, hw, -, -, -⟩ := h b ih
       have e : w = w' := by
         have := BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hw
         rw [this] at hw'; exact Option.some.inj hw'
       exact .tail ih ⟨w', e ▸ hw, nv, k, hk, rfl⟩
   intro y hy
-  obtain ⟨w, hw, hv, hr⟩ := h y (reach y hy)
-  exact ⟨w, BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hw, hv, hr⟩
+  obtain ⟨w, hw, hv, hr, he⟩ := h y (reach y hy)
+  exact ⟨w, BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hw, hv, hr, he⟩
 
 /-- A node stable in a longer well-formed arena is stable in a prefix that holds it. -/
 theorem Stable.down {A A' : WArena} (pre : A <+: A') (wf : BeamcProofs.SsaSym.W.Arena.WF A')
-    {x : Nat} (hx : x < A.length) (h : Stable A' x) : Stable A x := by
+    {ep x : Nat} (hx : x < A.length) (h : Stable A' ep x) : Stable A ep x := by
   intro y hy
   have hy' := Reaches.of_prefix pre hy
   have hyl : y < A.length := lt_of_le_of_lt (BeamcProofs.CertCheck.LiveStep.Reaches.le wf hy') hx
-  obtain ⟨w, hw, hv, hr⟩ := h y hy'
+  obtain ⟨w, hw, hv, hr, he⟩ := h y hy'
   rw [BeamcProofs.CertCheck.Extend.old_at pre hyl] at hw
-  exact ⟨w, hw, hv, hr⟩
+  exact ⟨w, hw, hv, hr, he⟩
 
 /-! ## The register loop -/
 
 /-- Why a register keeps its node (`apply_gc`'s rule, P1 (R)): a root holding a value node, a
 root holding an immediate word, or a `kept` location holding a GC-stable word. -/
-def Keep (ar : Arena) (roots kept : Slice Loc) (e : U32 × U32) : Prop :=
+def Keep (ar : Arena) (ep : Nat) (roots kept : Slice Loc) (e : U32 × U32) : Prop :=
   (certcheck_mach.loc_in roots (.Reg e.1) = ok true ∧
     ∃ w, (wArena ar)[e.2.val]? = some w ∧ isValueNode w = true) ∨
   (certcheck_mach.loc_in roots (.Reg e.1) = ok true ∧
     ∃ c, (wArena ar)[e.2.val]? = some (.Imm c) ∧ c &&& abi.TAG_PRIMARY_MASK = abi.TAG_PRIMARY_IMMED) ∨
-  (certcheck_mach.loc_in kept (.Reg e.1) = ok true ∧ Stable (wArena ar) e.2.val)
+  (certcheck_mach.loc_in kept (.Reg e.1) = ok true ∧ Stable (wArena ar) ep e.2.val)
 
-theorem Keep.mono {ar ar' : Arena} {roots kept : Slice Loc} {e : U32 × U32}
-    (pre : ar.nodes.val <+: ar'.nodes.val) (h : Keep ar roots kept e) : Keep ar' roots kept e := by
+theorem Keep.mono {ar ar' : Arena} {ep : Nat} {roots kept : Slice Loc} {e : U32 × U32}
+    (pre : ar.nodes.val <+: ar'.nodes.val) (h : Keep ar ep roots kept e) : Keep ar' ep roots kept e := by
   have preW := BeamcProofs.CertCheck.Coh.wArena_prefix pre
   rcases h with ⟨hl, w, hw, hv⟩ | ⟨hl, c, hc, hi⟩ | ⟨hl, hs⟩
   · exact .inl ⟨hl, w, BeamcProofs.CertCheck.AddSound.prefix_getElem? preW hw, hv⟩
@@ -119,15 +121,15 @@ theorem Keep.mono {ar ar' : Arena} {roots kept : Slice Loc} {e : U32 × U32}
 
 /-- One register after the loop: same id; its old node kept (with `Keep` when the check
 passed), or a new `Fresh`. -/
-def RegOK (ar1 ar : Arena) (roots kept : Slice Loc) (o : Bool) (e0 e : U32 × U32) : Prop :=
-  e.1 = e0.1 ∧ ((e.2 = e0.2 ∧ (o = true → Keep ar roots kept e)) ∨
+def RegOK (ar1 ar : Arena) (ep : Nat) (roots kept : Slice Loc) (o : Bool) (e0 e : U32 × U32) : Prop :=
+  e.1 = e0.1 ∧ ((e.2 = e0.2 ∧ (o = true → Keep ar ep roots kept e)) ∨
     (ar.overflow = false → ar1.nodes.val.length ≤ e.2.val ∧
       ∃ k, ar.nodes.val[e.2.val]? = some (.Fresh k)))
 
-theorem RegOK.mono {ar1 ar ar' : Arena} {roots kept : Slice Loc} {o o' : Bool} {e0 e : U32 × U32}
+theorem RegOK.mono {ar1 ar ar' : Arena} {ep : Nat} {roots kept : Slice Loc} {o o' : Bool} {e0 e : U32 × U32}
     (pre : ar.nodes.val <+: ar'.nodes.val) (ov : ar.overflow = true → ar'.overflow = true)
-    (oo : o' = true → o = true) (h : RegOK ar1 ar roots kept o e0 e) :
-    RegOK ar1 ar' roots kept o' e0 e := by
+    (oo : o' = true → o = true) (h : RegOK ar1 ar ep roots kept o e0 e) :
+    RegOK ar1 ar' ep roots kept o' e0 e := by
   obtain ⟨h1, h2 | h2⟩ := h
   · exact ⟨h1, .inl ⟨h2.1, fun ho => (h2.2 (oo ho)).mono pre⟩⟩
   · refine ⟨h1, .inr fun hno => ?_⟩
@@ -147,7 +149,7 @@ def Inv1 (ar1 : Arena) (st1 : MState) (roots kept : Slice Loc) (o0 : Bool)
   s.2.1.regs.val.length = st1.regs.val.length ∧
   ∀ j (hj : j < st1.regs.val.length) (hj' : j < s.2.1.regs.val.length),
     (s.2.2.2.val ≤ j → s.2.1.regs.val[j] = st1.regs.val[j]) ∧
-    (j < s.2.2.2.val → RegOK ar1 s.1 roots kept s.2.2.1 st1.regs.val[j] s.2.1.regs.val[j])
+    (j < s.2.2.2.val → RegOK ar1 s.1 st1.epoch.val roots kept s.2.2.1 st1.regs.val[j] s.2.1.regs.val[j])
 
 theorem vec_index_mut_ok' {α} {v : alloc.vec.Vec α} {i : Usize} {p : α × (α → alloc.vec.Vec α)}
     (h : alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice α) v i = ok p) :
@@ -172,8 +174,8 @@ theorem keep_spec {ar : Arena} {roots kept : Slice Loc} {i x ep : U32} {o b asr 
         let b1 ← certcheck_mach.gc_stable ar x ep
         if b1 then ok o else ok false)) else ok o) = ok o2)
     (hkpd : (if asr then ok true else certcheck_mach.loc_in kept (.Reg i)) = ok kp) :
-    (o2 = true → o = true) ∧ (kp = true → o2 = true → Keep ar roots kept (i, x)) := by
-  have hroot : asr = true → Keep ar roots kept (i, x) := by
+    (o2 = true → o = true) ∧ (kp = true → o2 = true → Keep ar ep.val roots kept (i, x)) := by
+  have hroot : asr = true → Keep ar ep.val roots kept (i, x) := by
     intro ha
     split at hasr
     · rename_i hbt
@@ -246,6 +248,8 @@ theorem loop1_step {roots kept : Slice Loc} {ar1 : Arena} {st1 : MState}
       · exact (hall j hj hj').2 hj2 |>.mono List.prefix_rfl id oo
       · refine ⟨by rw [e0], .inl ⟨by rw [e0], fun ho => ?_⟩⟩
         rw [← hixe]
+        have hep : st.epoch = st1.epoch := congrArg (·.epoch) hst
+        rw [← hep]
         exact keep hk ho
   · -- a fresh node
     obtain ⟨⟨i3, arF⟩, hf, hv⟩ := (bind_eq_ok _ _ _).mp hv
@@ -307,7 +311,7 @@ theorem loop1_spec {roots kept : Slice Loc} {ar1 : Arena} {st1 : MState}
     i2 = st1.stack_hi ∧ v3 = st1.terms ∧ v4 = st1.tags ∧ v5 = st1.sizes ∧ i3 = st1.heap_reg ∧
     i4 = st1.heap0 ∧ i5 = st1.room ∧ v.val.length = st1.regs.val.length ∧
     ∀ j (hj : j < st1.regs.val.length) (hj' : j < v.val.length),
-      RegOK ar1 ar2 roots kept ok2 st1.regs.val[j] v.val[j] := by
+      RegOK ar1 ar2 st1.epoch.val roots kept ok2 st1.regs.val[j] v.val[j] := by
   unfold certcheck_mach.apply_gc_loop1 at h
   refine BeamcProofs.Opt.Escape.loop_success
     (fun (x : Arena × MState × Bool × Usize) =>
@@ -325,7 +329,7 @@ theorem loop1_spec {roots kept : Slice Loc} {ar1 : Arena} {st1 : MState}
       y.2.2.2.2.2.2.2.2.2.2.2.1 = st1.heap0 ∧ y.2.2.2.2.2.2.2.2.2.2.2.2.1 = st1.room ∧
       y.2.1.val.length = st1.regs.val.length ∧
       ∀ j (hj : j < st1.regs.val.length) (hj' : j < y.2.1.val.length),
-        RegOK ar1 y.1 roots kept y.2.2.2.2.2.2.2.2.2.2.2.2.2 st1.regs.val[j] y.2.1.val[j])
+        RegOK ar1 y.1 st1.epoch.val roots kept y.2.2.2.2.2.2.2.2.2.2.2.2.2 st1.regs.val[j] y.2.1.val[j])
     (fun s s' inv step => loop1_step s s' inv step) ?_ _ _ ?_ h
   · rintro ⟨ar, ⟨regs, fl, mem, ep, er, lo, hi, terms, tags, sizes, hreg, h0, room⟩, o, r⟩ y
       ⟨ho0, ⟨pre, ov, nf⟩, hst, hlen, hall⟩ step
@@ -359,8 +363,9 @@ theorem loop1_spec {roots kept : Slice Loc} {ar1 : Arena} {st1 : MState}
 /-! ## Which facts survive (`gc_filter_facts`) -/
 
 /-- A node the collection keeps: held by a register, by a carried word, or GC-stable. -/
-def Held (ar : Arena) (regs : List (U32 × U32)) (carry : List (U32 × U8 × U32)) (x : U32) : Prop :=
-  (∃ e ∈ regs, e.2 = x) ∨ (∃ c ∈ carry, c.2.2 = x) ∨ Stable (wArena ar) x.val
+def Held (ar : Arena) (ep : Nat) (regs : List (U32 × U32)) (carry : List (U32 × U8 × U32))
+    (x : U32) : Prop :=
+  (∃ e ∈ regs, e.2 = x) ∨ (∃ c ∈ carry, c.2.2 = x) ∨ Stable (wArena ar) ep x.val
 
 theorem keeps_loop0 {st : MState} {x : U32} {held : Bool} {r : Usize} {out : Bool}
     (h : certcheck_mach.gc_keeps_node_loop0 st x held r = ok out)
@@ -434,7 +439,7 @@ theorem keeps_loop1 {carry : Slice (U32 × U8 × U32)} {x : U32} {held : Bool} {
 /-- **`gc_keeps_node` accepts only held nodes.** -/
 theorem keeps_spec {ar : Arena} {st : MState} {carry : Slice (U32 × U8 × U32)} {x ep : U32}
     (h : certcheck_mach.gc_keeps_node ar st carry x ep = ok true) :
-    Held ar st.regs.val carry.val x := by
+    Held ar ep.val st.regs.val carry.val x := by
   unfold certcheck_mach.gc_keeps_node at h
   obtain ⟨h0, hh0, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨h1, hh1, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -455,15 +460,15 @@ theorem filter_tags {ar : Arena} {v : alloc.vec.Vec (U32 × U32)} {i : U32}
     {ep1 : U32} {tags out : alloc.vec.Vec (U32 × U64)} {k : Usize}
     (h : certcheck_mach.gc_filter_facts_loop0 ar v i v1 ep v2 i1 i2 v3 v4 v5 i3 i4 i5 carry ep1
       tags k = ok out)
-    (hi : ∀ e ∈ tags.val, e ∈ v4.val ∧ Held ar v.val carry.val e.1) :
-    ∀ e ∈ out.val, e ∈ v4.val ∧ Held ar v.val carry.val e.1 := by
+    (hi : ∀ e ∈ tags.val, e ∈ v4.val ∧ Held ar ep1.val v.val carry.val e.1) :
+    ∀ e ∈ out.val, e ∈ v4.val ∧ Held ar ep1.val v.val carry.val e.1 := by
   unfold certcheck_mach.gc_filter_facts_loop0 at h
   refine BeamcProofs.Opt.Escape.loop_success
     (fun (y : alloc.vec.Vec (U32 × U64) × Usize) => certcheck_mach.gc_filter_facts_loop0.body ar v
       i v1 ep v2 i1 i2 v3 v4 v5 i3 i4 i5 carry ep1 y.1 y.2)
     (fun (y : alloc.vec.Vec (U32 × U64) × Usize) =>
-      ∀ e ∈ y.1.val, e ∈ v4.val ∧ Held ar v.val carry.val e.1)
-    (fun r => ∀ e ∈ r.val, e ∈ v4.val ∧ Held ar v.val carry.val e.1) ?_ ?_ _ _ hi h
+      ∀ e ∈ y.1.val, e ∈ v4.val ∧ Held ar ep1.val v.val carry.val e.1)
+    (fun r => ∀ e ∈ r.val, e ∈ v4.val ∧ Held ar ep1.val v.val carry.val e.1) ?_ ?_ _ _ hi h
   · rintro ⟨tg, kk⟩ y' inv step
     unfold certcheck_mach.gc_filter_facts_loop0.body at step
     try dsimp only at step inv
@@ -505,15 +510,15 @@ theorem filter_sizes {ar : Arena} {v : alloc.vec.Vec (U32 × U32)} {i : U32}
     {ep1 : U32} {tags out : alloc.vec.Vec (U32 × I64)} {k : Usize}
     (h : certcheck_mach.gc_filter_facts_loop2 ar v i v1 ep v2 i1 i2 v3 v4 v5 i3 i4 i5 carry ep1
       tags k = ok out)
-    (hi : ∀ e ∈ tags.val, e ∈ v5.val ∧ Held ar v.val carry.val e.1) :
-    ∀ e ∈ out.val, e ∈ v5.val ∧ Held ar v.val carry.val e.1 := by
+    (hi : ∀ e ∈ tags.val, e ∈ v5.val ∧ Held ar ep1.val v.val carry.val e.1) :
+    ∀ e ∈ out.val, e ∈ v5.val ∧ Held ar ep1.val v.val carry.val e.1 := by
   unfold certcheck_mach.gc_filter_facts_loop2 at h
   refine BeamcProofs.Opt.Escape.loop_success
     (fun (y : alloc.vec.Vec (U32 × I64) × Usize) => certcheck_mach.gc_filter_facts_loop2.body ar v
       i v1 ep v2 i1 i2 v3 v4 v5 i3 i4 i5 carry ep1 y.1 y.2)
     (fun (y : alloc.vec.Vec (U32 × I64) × Usize) =>
-      ∀ e ∈ y.1.val, e ∈ v5.val ∧ Held ar v.val carry.val e.1)
-    (fun r => ∀ e ∈ r.val, e ∈ v5.val ∧ Held ar v.val carry.val e.1) ?_ ?_ _ _ hi h
+      ∀ e ∈ y.1.val, e ∈ v5.val ∧ Held ar ep1.val v.val carry.val e.1)
+    (fun r => ∀ e ∈ r.val, e ∈ v5.val ∧ Held ar ep1.val v.val carry.val e.1) ?_ ?_ _ _ hi h
   · rintro ⟨tg, kk⟩ y' inv step
     unfold certcheck_mach.gc_filter_facts_loop2.body at step
     try dsimp only at step inv
@@ -555,14 +560,14 @@ theorem filter_terms {ar : Arena} {v : alloc.vec.Vec (U32 × U32)} {i : U32}
     {ep1 : U32} {terms out : alloc.vec.Vec U32} {k : Usize}
     (h : certcheck_mach.gc_filter_facts_loop1 ar v i v1 ep v2 i1 i2 v3 v4 v5 i3 i4 i5 carry ep1
       terms k = ok out)
-    (hi : ∀ e ∈ terms.val, e ∈ v3.val ∧ Held ar v.val carry.val e) :
-    ∀ e ∈ out.val, e ∈ v3.val ∧ Held ar v.val carry.val e := by
+    (hi : ∀ e ∈ terms.val, e ∈ v3.val ∧ Held ar ep1.val v.val carry.val e) :
+    ∀ e ∈ out.val, e ∈ v3.val ∧ Held ar ep1.val v.val carry.val e := by
   unfold certcheck_mach.gc_filter_facts_loop1 at h
   refine BeamcProofs.Opt.Escape.loop_success
     (fun (y : alloc.vec.Vec U32 × Usize) => certcheck_mach.gc_filter_facts_loop1.body ar v
       i v1 ep v2 i1 i2 v3 v4 v5 i3 i4 i5 carry ep1 y.1 y.2)
-    (fun (y : alloc.vec.Vec U32 × Usize) => ∀ e ∈ y.1.val, e ∈ v3.val ∧ Held ar v.val carry.val e)
-    (fun r => ∀ e ∈ r.val, e ∈ v3.val ∧ Held ar v.val carry.val e) ?_ ?_ _ _ hi h
+    (fun (y : alloc.vec.Vec U32 × Usize) => ∀ e ∈ y.1.val, e ∈ v3.val ∧ Held ar ep1.val v.val carry.val e)
+    (fun r => ∀ e ∈ r.val, e ∈ v3.val ∧ Held ar ep1.val v.val carry.val e) ?_ ?_ _ _ hi h
   · rintro ⟨tg, kk⟩ y' inv step
     unfold certcheck_mach.gc_filter_facts_loop1.body at step
     try dsimp only at step inv

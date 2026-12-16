@@ -592,8 +592,29 @@ def WordsKeep (h h' : HeapView) (ws ws' : List (BitVec 64)) : Prop :=
   ws.length ≤ ws'.length ∧ ∀ (i : Nat) w v, ws[i]? = some w → FullRepr h w v →
     ∃ w', ws'[i]? = some w' ∧ FullRepr h' w' v
 
+/-- **The collection moves words by one function** (META-RT, P3 12-15, `RELOC-FN`): a word-level
+relocation `g` gives every machine root's new word from its old one, and fixes every word with an
+immediate primary tag (`w &&& 3 = 3`). beamrt's copying collector evacuates a root slot by the
+object its word points to (`gc.rs:1104-1165` `evacuate` / `evacuate_non_immed_impl`): an
+immediate is left as it is (`:1105`, `:1127`), an object is copied once and its old header
+replaced by the forwarding word (`:1145-1148` cons, `:1160-1163` boxed), which every later root
+pointing at it reads (`:1139-1141`, `:1155-1158`); every root kind (registers,
+`ctx` x registers, tagged StackMap slots, saved CSR slots) goes through the same `evacuate`. So two
+such roots holding the same word hold the same word after.
+The claim is made only for a root whose word is an immediate or represents a value in the old
+view. A `RawHeapPtr` StackMap root holds an untagged pointer (primary tag `00`, which no `FullRepr`
+word has), re-tagged, evacuated and untagged (`gc.rs:2203-2210`); `evacuate` would leave the same
+bits alone (`:1127-1129`), and `machRoots` does not carry the root kind (`G-GC-ROOTKIND`). -/
+def RelocFn (arch : Arch) (abi : Abi) (prog : Prog) (k liveX : Nat) (s s' : State W)
+    (written : CtxField → Bool := fun _ => false) : Prop :=
+  ∃ g : BitVec 64 → BitVec 64, (∀ w, w &&& 3#64 = 3#64 → g w = w) ∧
+    ∀ l ∈ machRoots arch abi prog s k liveX written,
+      (s.read l &&& 3#64 = 3#64 ∨ ∃ v, FullRepr (heapView arch prog s) (s.read l) v) →
+        s'.read l = g (s.read l)
+
 /-- **The one notion of a collection** (`Relocated`): every root that represented a value before
-represents the same value after, at the same machine location or the same process-part position.
+represents the same value after, at the same machine location or the same process-part position,
+the roots' words moved by one function (`RelocFn`).
 Immediates represent the same value in every view, so an unchanged word is a special case. -/
 def Relocated (arch : Arch) (abi : Abi) (prog : Prog) (k liveX : Nat) (s s' : State W)
     (written : CtxField → Bool := fun _ => false) : Prop :=
@@ -605,7 +626,8 @@ def Relocated (arch : Arch) (abi : Abi) (prog : Prog) (k liveX : Nat) (s s' : St
   WordsKeep h h' (s.proc.dict.map Prod.fst) (s'.proc.dict.map Prod.fst) ∧
   WordsKeep h h' (s.proc.dict.map Prod.snd) (s'.proc.dict.map Prod.snd) ∧
   WordsKeep h h' s.proc.peers s'.proc.peers ∧
-  WordsKeep h h' (s.proc.xExtra.take (liveX - abi.xRegs)) s'.proc.xExtra
+  WordsKeep h h' (s.proc.xExtra.take (liveX - abi.xRegs)) s'.proc.xExtra ∧
+  RelocFn arch abi prog k liveX s s' written
 
 /-- A non-collecting runtime step keeps every representation (design §1 monotonicity, stated on
 the representations themselves; `FullRepr.mono` proves it from view growth) and only adds binaries. -/
