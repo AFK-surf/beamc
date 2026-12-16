@@ -497,6 +497,13 @@ def BinsSeparated (abi : Abi) (s : State W) : Prop :=
 from `proc.bins`. The live stack is not in the view: frame-allocated tuples (`stack_alloc`) are
 off in the certified build, and when they are enabled they come with their own `FullRepr`
 constructor carrying their frame's lifetime, so that a representation survives `FrameExit`. -/
+/-- The word `beamrt_bif_cmp` returns for an order (`cmp_impl`, `exports.rs:1161`:
+`Ordering as i64 as u64`): −1, 0 or 1. -/
+def termCmpCanon : Ordering → BitVec 64
+  | .lt => BitVec.allOnes 64
+  | .eq => 0#64
+  | .gt => 1#64
+
 def heapView (arch : Arch) (prog : Prog) (s : State W) : HeapView where
   stable a :=
     if s.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (s.m.regs arch.heapReg).toNat then
@@ -755,6 +762,9 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
     (s'.m.regs arch.heapReg).toNat + 8 * (arch.arg s.m 1).toNat ≤ (ctxWord abi s' .heapLimit).toNat
   | .termCmp, s, tr, w₁, s' =>
     tr = [] ∧ w₁ = s.proc.world ∧
+    -- Deterministic (R-RT-BifCmp): a function of `exact`, the raw memory and the two words.
+    s'.m.regs arch.retReg =
+      runtime.termCmpWord (arch.arg s.m 3) s.m.mem (arch.arg s.m 1) (arch.arg s.m 2) ∧
     ∃ va vb, FullRepr (heapView arch prog s) (arch.arg s.m 1) va ∧
       FullRepr (heapView arch prog s) (arch.arg s.m 2) vb ∧
       -- The term order over the linked atom table: any name list that agrees with
@@ -763,8 +773,12 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
         (∀ i n, names[i]? = some n → n = prog.atomName i) →
         ∀ o, va.compareTerm names vb = some o →
           (s'.m.regs arch.retReg).slt 0#64 = (o == .lt) ∧
-            (s'.m.regs arch.retReg == 0#64) = (o == .eq)) ∧
-      (arch.arg s.m 3 ≠ 0 → (s'.m.regs arch.retReg == 0#64) = va.exactEq vb)
+            (s'.m.regs arch.retReg == 0#64) = (o == .eq) ∧
+            -- The canonical value (`cmp_impl`: `Ordering as i64`).
+            s'.m.regs arch.retReg = termCmpCanon o) ∧
+      (arch.arg s.m 3 ≠ 0 → (s'.m.regs arch.retReg == 0#64) = va.exactEq vb ∧
+        -- The canonical value (`cmp_impl`: `!eq_exact as u64`).
+        s'.m.regs arch.retReg = if va.exactEq vb then 0#64 else 1#64)
   | .unmodeled, _, _, _, _ => False
 
 /-- The words of the stack written by a row. -/

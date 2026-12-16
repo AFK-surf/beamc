@@ -305,11 +305,11 @@ theorem bifCmpResult_of_termCmp {W : Type} {arch : MachEv.Arch} {abi : MachEv.Ab
     ∃ va vb, FullRepr (MachEv.heapView arch prog s) (arch.arg s.m 1) va ∧
       FullRepr (MachEv.heapView arch prog s) (arch.arg s.m 2) vb ∧
       BifCmpResult names (decide (arch.arg s.m 3 ≠ 0)) va vb (s'.m.regs arch.retReg) := by
-  obtain ⟨-, -, va, vb, ra, rb, ord, ex⟩ := h
+  obtain ⟨-, -, -, va, vb, ra, rb, ord, ex⟩ := h
   refine ⟨va, vb, ra, rb, ⟨fun e o ho => ?_, fun e => ?_⟩⟩
   · have z : arch.arg s.m 3 = 0 := by simpa using e
-    exact ord z names hn o ho
+    exact ⟨(ord z names hn o ho).1, (ord z names hn o ho).2.1⟩
   · have nz : arch.arg s.m 3 ≠ 0 := by simpa using e
-    exact ex nz
+    exact (ex nz).1
 
 end BeamcProofs.Sim.ReprRules

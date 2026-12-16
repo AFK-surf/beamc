@@ -120,6 +120,14 @@ structure Runtime (World : Type) where
   `on_load` still runs. The default (no NIF anywhere) is the runtime of a program without
   `-nifs` stubs, for which `nif_start` is inert. -/
   nifLoaded : World → Nat → Nat → Nat → Bool := fun _ _ _ _ => false
+  /-- R-RT-BifCmp (`TCB-ORACLE`). The word `beamrt_bif_cmp(ctx, a, b, exact)` returns, as a
+  function of `exact`, the raw memory (byte map) and the two operand words: `cmp_impl`
+  (`exports.rs:1157`) only reads the terms reachable from the two words and the linked atom
+  table, which only grows (an existing atom's name never changes), and allocates or writes
+  nothing. Its values where the term order is defined are `MachEv.termCmpCanon`'s
+  (`RowSem.termCmp`). The default serves only programs that compare no boxed terms. -/
+  termCmpWord : BitVec 64 → (BitVec 64 → BitVec 8) → BitVec 64 → BitVec 64 → BitVec 64 :=
+    fun _ _ _ _ => 0
 
 /-- A BIF call on the world. A table MFA (`pureBif`) is a value: its outcome is
 `inlineBifOutcome`, the world is unchanged and no event is emitted. Every other call asks the
