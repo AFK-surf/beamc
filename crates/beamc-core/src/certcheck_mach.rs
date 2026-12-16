@@ -3610,7 +3610,7 @@ mod path_check {
     /// The replayed state of a DERIVE derivation for `cond` (`None`: no epoch at `step`, steps
     /// out of range, or an overflowed arena). Γ: the path's literals of the epoch (source 1),
     /// the decided src conditions of the path (source 3, `ps.decided`).
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments, clippy::question_mark)] // the early return stays a `match` (no `?` in this file)
     fn derive_run(ar: &mut Arena, ps: &P, px: &crate::certfmt::PathExt, step: u32, first: u32, count: u32, cond: u32, work: &mut u64) -> Option<crate::certcheck_derive::St> {
         use crate::certcheck_derive::{derive_replay_range, Gamma};
         let ep = match lit_ep_of(ps, step) {
