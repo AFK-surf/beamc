@@ -67,6 +67,13 @@ def opqVal (g : Nat → BitVec 64) (dflt : BitVec 64) (k a b : U32) : BitVec 64 
         | none => dflt
       else dflt
     | _ => dflt
+  else if 2097152000 ≤ k.val ∧ k.val - 2097152000 < 67108864 then
+    -- A resolved term comparison `TermCmp(x, a, b, e, n)` (`OPQ_TERM_CMP + 2 (e·65536 + n) + x`,
+    -- `RouteB/E2/TermCmp.lean`): the runtime's comparison word of the memory `subst` recorded for
+    -- `(e, n)` (`E.cmpMem`, CMPMEM-COH) and the operands' words.
+    match E.cmpMem ((k.val - 2097152000) / 2 / 65536) ((k.val - 2097152000) / 2 % 65536) with
+    | some M => E.termCmpWord (BitVec.ofNat 64 ((k.val - 2097152000) % 2)) M (g (u a)) (g (u b))
+    | none => dflt
   else dflt
 
 /-- A node's word from its children's words `g`. -/
@@ -171,12 +178,13 @@ theorem nodeVal_congr {g g' : Nat → BitVec 64} {i : Nat} (wf : Arena.WF A)
       | skip
     case Opaque k a b =>
       have ha := h _ hw.1
+      have hb := h _ hw.2
       have hphi := phiOf_congr (n0 := n0) (φ := φ) (flv := flv) wf
         (fun c hc => h c (lt_trans hc hw.2))
       unfold opqVal
       first
-        | (rw [ha, hphi])
-        | (simp only [ha, hphi])
+        | (rw [ha, hb, hphi])
+        | (simp only [ha, hb, hphi])
 
 theorem ext_stable (wf : Arena.WF A) :
     ∀ i f, i < f → ext A n0 E ρ φ fv flv f i = ρx A n0 E ρ φ fv flv i := by
