@@ -213,6 +213,23 @@ The `check_mach` verdict runs `arena_facts_ok` once, after `check_mach_listed` r
 ## GC-STABLE-UNBOXED (R3, main 12-16 06:58; proof P3 #1733; before E2 enters the gate)
 `gc_stable(ar, x, epoch, unboxed)` (`certcheck_mach.rs`) also admits, as leaves, (1) `Val(u)` with `unboxed[u]`, and (2) the unboxed constants `I64C` / `BoolC` / `F64C`. `unboxed` is `MState.unboxed`, filled once per path from `f.val_types` (`unboxed_lanes`: `I64`, `F64`, `Bool` ⇒ true; `Term`, `RawHeapPtr` ⇒ false; never from the certificate); an index at or past its length is not stable. *Why sound*: an unboxed-lane value's word is a raw integer / float bits / 0–1, no heap reference, so the collection leaves it unchanged (Lean: the GC relation fixes every non-term word; P3 #1733). Every caller (`apply_gc` kept slots / registers, `barrier_gc` carries, `gc_keeps_node`, `filter_lits` at epoch boundaries) gains only these leaves; `Term` / `RawHeapPtr` values, `Op`, `Fails` and term constants stay refused (fail-closed). Test: `gc_stable_refuses_heap_dependent_words`.
 
+## The GC / SEP chain: between layers (lead rulings 12-16 22:25 and 22:31 UTC; Fable's review of L1)
+
+The chain lands as single-commit layers in this order: L1 (#1680 content, `feat/r3-layer1-1680`), L2 joint base, L3 #1765, L4 the main-merge adaptations, #1717, #1718, #1720, #1802, #1754 (V1b). The freeze on these GC rules is lifted for the whole chain (22:25).
+
+**Too wide in L1, closed in #1717** (layer order kept and L1 left unchanged, 22:31; #1754 later names the root-slot test `slot_carries`):
+- `barrier_gc` carries a root frame slot holding a `gc_stable` word that is not a value node. The collector rewrites a root slot, so this leaves a false memory fact. #1717 closes it: `gc_boundary` carries a root slot only when it holds a `Term`-lane value node (`is_term_value`).
+- `barrier_gc`'s register rule lets a root register keep a `gc_stable` word (already on main). #1717 closes it: `reg_keeps` → `root_word_kept`, which keeps a `Term`-lane value node or an immediate word.
+- `is_value_node` ignores the lane (already on main), so a raw i64/f64/bool value node at a root counts as relocating with its value. #1717 closes it with `is_term_value`.
+
+**Landing conditions** (the merge gate enforces both):
+1. L1 … #1754 land in one train, and main's tip never stops at a layer in between.
+2. #1651 (CUT-SWITCH, the checker wired into the certified build's accept path) is held until #1754 is on main.
+
+If the gate cannot keep (1), L1 drops the root slot's `gc_stable` arm.
+
+**Constraint kept** (V2): after `b4d120ef`, no layer below #1689 changes the GC-boundary Rust without telling V2 first. That Rust is `apply_gc` / `gc_boundary`, `reg_keeps`, `gc_stable`, `gc_filter_facts`, the `Gc` arm of `next_event_loop`, `csr_home_slot` and `slot_carries`. V2 is rewriting #1689 → zones → #1733 → #1780 → #1771 against the extraction at `b4d120ef`, to land right above #1754. The one known exception is R3's `termsRooted` (`gc_keeps_node`), whose layer R3 and V2 have agreed.
+
 ## The node invariant (NODE-ID; P1, 12-15 00:30, lead ruling 00:14 from review seat A)
 
 Every Route B soundness fix of 12-14 (`OP_BOX_BOOL`, `gc_stable` on GC-kept locations and carry addresses, the may-collect barrier rule) is an instance of one invariant. The checker (`certcheck_mach`), the producer (`mach_verify::segprod`) and the Lean walk (`Coh` / `PathVal` / `cohCollect`) all target this statement; a change that cannot be argued from it is refused.

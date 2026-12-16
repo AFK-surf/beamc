@@ -1898,11 +1898,14 @@ mod tests {
         if let StepKind::Gc { roots, .. } = &seg.steps[gi].kind {
             assert!(roots.iter().any(|l| matches!(l, Loc::Mem { width: 8, .. })), "{roots:?}");
         }
-        // The walk: the value in `r3` goes to the slot, through the collection, back to `rax`.
+        // The walk: the term value in `r3` goes to the slot, through the collection, back to
+        // `rax` (a root keeps a `Term`-lane value node: `v` is in `st.terms`, as a Term-lane start
+        // value is on a real path).
         let walk = |ar: &mut Arena, s: &Segment| -> Ev {
             let v = ar.val(0);
             let mut st = MState::new();
             reg_set(&mut st, 3, v);
+            st.terms.push(v);
             let mut cur = Cursor { step: 0, choice: 0 };
             let mut ev = Ev::Bad(0);
             for _ in 0..16 {

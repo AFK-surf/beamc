@@ -20,10 +20,13 @@
 //!   the flags are `Sub(a, b)`; any other flags give the uninterpreted literal
 //!   `Opaque(OPQ_FLAGS_COND, c, flags)` (decided, if at all, by a word rule the certificate names).
 //! * **Epochs**: every `Barrier` and `Gc` step starts a new epoch: the write list is dropped,
-//!   except (`Gc`) the frame slots it keeps as roots / `kept`.
-//! * **Gc** (one-sided): a root or `kept` location keeps its node when the node is a value-layer
-//!   node (`Node::Val` and the value constants denote "the representation in the current heap",
-//!   so they survive relocation); every other location becomes fresh.
+//!   except the frame slots a collection carries.
+//! * **Collections** (a `Gc` step, a barrier that may collect) share one epoch boundary
+//!   (`gc_boundary`): a root keeps a `Term`-lane value node (`is_term_value`: a term value
+//!   denotes "the representation in the current heap", so it survives relocation) or an
+//!   immediate word; a saved register (`Gc`'s `kept`, a barrier's unwritten registers) that is
+//!   not a root keeps a GC-stable word; a root frame slot holding a `Term`-lane value node is
+//!   carried; every other location becomes fresh or is dropped with the epoch.
 //!
 //! The walk follows the certificate's branch choices (`PathCert.g_arms`: 0 = `then`, 1 = `else`)
 //! and stops at each event the path checker must see (`Ev`): a barrier (its arguments resolved;
@@ -873,6 +876,45 @@ pub fn is_value_node(ar: &Arena, x: u32) -> bool {
     }
 }
 
+/// Is `x` a **`Term`-lane** value node? Only a term is relocated with its value by a
+/// collection (`MachEv.Relocated` keeps `FullRepr`); a raw-lane value (`I64C`, `BoolC`, `F64C`,
+/// an `I64` / `Bool` / `F64` `Val`, an `Op` with a raw result) held at a root has no such
+/// guarantee. A `Val` is a term when it is in `st.terms` (every `Term`-lane value of the
+/// function at the path's start, kept by `gc_filter_facts` while a register or carried slot
+/// holds it); the term constants (`Int`, `AtomC`, `NilC`, `FloatC`, `LitC`); an `Op` whose
+/// result is a term (`term_result_op`). Anything else: not a term (fail-closed).
+pub fn is_term_value(ar: &Arena, st: &MState, x: u32) -> bool {
+    match ar.get(x) {
+        Node::Val(_) => contains(&st.terms, x),
+        Node::Int(_) => true,
+        Node::AtomC(_) => true,
+        Node::NilC => true,
+        Node::FloatC(_) => true,
+        Node::LitC(_) => true,
+        Node::Op(op, _, _) => term_result_op(op),
+        _ => false,
+    }
+}
+
+/// The value operations (`ssa_sym::ssa::OP_*`) whose result is a `Term`: term arithmetic, tuple
+/// and cons field reads, tuple / cons construction, and the boxings (`BoxI64`, `FloatBox`,
+/// `BoxBool`). Every other operation's result is a raw lane (`I64`, `Bool`, `F64`), a match
+/// context or an operand list.
+fn term_result_op(op: u16) -> bool {
+    use crate::ssa_sym::ssa::*;
+    op == OP_ADD_TERM
+        || op == OP_SUB_TERM
+        || op == OP_MUL_TERM
+        || op == OP_TUPLE_GET
+        || op == OP_CONS_HEAD
+        || op == OP_CONS_TAIL
+        || op == OP_MAKE_TUPLE
+        || op == OP_MAKE_CONS
+        || op == OP_BOX_I64
+        || op == OP_FLOAT_BOX
+        || op == OP_BOX_BOOL
+}
+
 fn loc_in(ls: &[Loc], l: &Loc) -> bool {
     let mut found = false;
     let mut i = 0;
@@ -885,32 +927,61 @@ fn loc_in(ls: &[Loc], l: &Loc) -> bool {
     found
 }
 
-/// A one-sided GC step: roots and `kept` locations keep value-layer nodes, every other
-/// register and the flags become fresh; frame slots among roots / `kept` carry over into the new
-/// epoch, every other write is dropped. `false` when a root's address cannot be resolved.
+/// A one-sided GC step: the epoch boundary (`gc_boundary`) with `kept` as the saved locations,
+/// then the flags become fresh, a new epoch starts holding the carried frame slots, and (with a
+/// heap register and `room > 0`) the new allocation region. `false` when the boundary refuses.
 pub fn apply_gc(ar: &mut Arena, st: &mut MState, roots: &[Loc], kept: &[Loc], room: u32) -> bool {
+    let carry = match gc_boundary(ar, st, roots, kept) {
+        Some(c) => c,
+        None => return false,
+    };
+    st.flags = NONE;
+    new_epoch(st);
+    st.mem = carry;
+    if st.heap_reg != NONE && room > 0 {
+        st.heap0 = reg_get(ar, st, st.heap_reg);
+        st.room = room as i64;
+    }
+    true
+}
+
+/// The epoch boundary of a collection (a `Gc` step, or a barrier that may collect), before the
+/// epoch changes. One rule for both (NODE-ID 2):
+/// * **Memory** (the frame-slot roots): the slot's address must resolve and be GC-stable, and its
+///   word must read, or the boundary is refused. A root slot is carried when it holds a
+///   `Term`-lane value node (the collector relocates the root and the value's representation moves with it). Every
+///   other memory word is dropped with the epoch: `saved` is read for registers only (no producer
+///   emits a saved slot: `segprod`'s `Gc` steps have no `kept`, a barrier's saved set is its
+///   unwritten registers), so a memory location in `saved` carries nothing.
+/// * **Registers**: a root keeps its node when it is a `Term`-lane value node (`is_term_value`)
+///   or an immediate word (the
+///   collector rewrites a root's word as a term, so a GC-stable word that may be a heap pointer,
+///   `Load(p, e_old)`, is not kept); a saved register that is not a root keeps a GC-stable word.
+///   Every other register is bound to a fresh node.
+/// * The facts about nodes the collection may free are dropped (`gc_filter_facts`).
+///
+/// The carried slots, or `None` when refused.
+#[allow(clippy::if_same_then_else)] // Separate arms: the shape Aeneas translates (no `||` of calls).
+pub fn gc_boundary(ar: &mut Arena, st: &mut MState, roots: &[Loc], saved: &[Loc]) -> Option<Vec<(u32, u8, u32)>> {
+    let epoch = st.epoch;
     let mut ok = true;
-    // Memory roots, resolved before the epoch changes.
     let mut carry: Vec<(u32, u8, u32)> = Vec::new();
+    let root_slots = mem_locs(roots);
     let mut i = 0;
-    while i < roots.len() + kept.len() && ok {
-        let l = if i < roots.len() { &roots[i] } else { &kept[i - roots.len()] };
-        if let Loc::Mem { addr, width } = l {
-            let a = subst(ar, st, *addr);
-            // The slot does not move with the collection: its address must be GC-stable.
-            if a == NONE || !gc_stable(ar, a, st.epoch, &st.unboxed) {
+    while i < root_slots.len() && ok {
+        let (addr, w) = root_slots[i];
+        let a = subst(ar, st, addr);
+        // The slot does not move with the collection: its address must be GC-stable.
+        if a == NONE {
+            ok = false;
+        } else if !gc_stable(ar, a, epoch, &st.unboxed) {
+            ok = false;
+        } else {
+            let v = mem_read(ar, st, a, w);
+            if v == NONE {
                 ok = false;
-            } else {
-                let v = mem_read(ar, st, a, *width);
-                if v == NONE {
-                    ok = false;
-                } else if is_value_node(ar, v) || i >= roots.len() {
-                    // A kept slot keeps its word: only a GC-stable node may stand for it.
-                    if i >= roots.len() && !gc_stable(ar, v, st.epoch, &st.unboxed) {
-                        ok = false;
-                    }
-                    carry.push((a, *width, v));
-                }
+            } else if is_term_value(ar, st, v) {
+                carry.push((a, w, v));
             }
         }
         i += 1;
@@ -918,26 +989,19 @@ pub fn apply_gc(ar: &mut Arena, st: &mut MState, roots: &[Loc], kept: &[Loc], ro
     let mut r = 0;
     while r < st.regs.len() {
         let l = Loc::Reg(st.regs[r].0);
-        let as_root = loc_in(roots, &l) && (is_value_node(ar, st.regs[r].1) || is_immediate_word(ar, st.regs[r].1));
-        let keep = as_root || loc_in(kept, &l);
-        // A kept register keeps its word: only a GC-stable node may stand for it.
-        if keep && !as_root && !gc_stable(ar, st.regs[r].1, st.epoch, &st.unboxed) {
-            ok = false;
-        }
+        let v = st.regs[r].1;
+        let keep = reg_keeps(ar, st, roots, saved, &l, v, epoch);
         if !keep {
             st.regs[r].1 = ar.fresh();
         }
         r += 1;
     }
-    st.flags = NONE;
     gc_filter_facts(ar, st, &carry);
-    new_epoch(st);
-    st.mem = carry;
-    if st.heap_reg != NONE && room > 0 {
-        st.heap0 = reg_get(ar, st, st.heap_reg);
-        st.room = room as i64;
+    if ok {
+        Some(carry)
+    } else {
+        None
     }
-    ok
 }
 
 /// Most nodes `gc_stable` visits (more: not stable, fail-closed).
@@ -1262,24 +1326,22 @@ pub fn barrier_collects(op: u32) -> bool {
     true
 }
 
-/// `finish_barrier`'s collection rule for barrier step `kind` (P1, rule (R)): if the barrier may
-/// collect, every register keeps its node only if that node
-/// cannot be moved by the collection: at a root location, a value node (the collector relocates
-/// the root and the value's representation moves with it) or a GC-stable word; elsewhere, a
-/// GC-stable word (`gc_stable`). Any other register is bound to a fresh node. A frame slot among
-/// the roots carries its node into the barrier's new epoch (`carry`, as `apply_gc`'s) when that
-/// node is a value node or GC-stable and its address is GC-stable; every other memory word is
-/// dropped with the epoch. A barrier that does not collect must have no roots. False: refused
-/// (a root's address cannot be resolved, or is not GC-stable).
+/// `finish_barrier`'s collection rule for barrier step `kind` writing `ws`: a barrier that may
+/// collect is an epoch boundary (`gc_boundary`) with its safepoint `roots` and, as the saved
+/// locations, the registers it does not write (the callee-saved ones: the barrier's writes list
+/// every caller-saved register as a clobber). A barrier that does not collect must have no roots.
+/// The carried frame slots, or `None` when refused.
 pub fn barrier_gc_step(
     ar: &mut Arena,
     st: &mut MState,
     kind: &StepKind,
+    ws: &[Write],
 ) -> Option<Vec<(u32, u8, u32)>> {
     match kind {
         StepKind::Barrier { op, roots, .. } => {
             if barrier_collects(*op) {
-                barrier_gc(ar, st, roots)
+                let saved = unwritten_regs(st, ws);
+                gc_boundary(ar, st, roots, &saved)
             } else if roots.is_empty() {
                 Some(Vec::new())
             } else {
@@ -1290,62 +1352,59 @@ pub fn barrier_gc_step(
     }
 }
 
-/// The rule of `barrier_gc_step` for a collecting barrier with safepoint `roots`: the frame-slot
-/// roots it carries (`carry`, resolved before the registers change), then the register rule.
-/// False: a root's address cannot be resolved or is not GC-stable.
-#[allow(clippy::if_same_then_else)] // Separate arms: the shape Aeneas translates (no `||` of calls).
-pub fn barrier_gc(
-    ar: &mut Arena,
-    st: &mut MState,
-    roots: &[Loc],
-) -> Option<Vec<(u32, u8, u32)>> {
-    let epoch = st.epoch;
-    let mut ok = true;
-    let mut carry: Vec<(u32, u8, u32)> = Vec::new();
-    let slots = mem_locs(roots);
-    let mut i = 0;
-    while i < slots.len() && ok {
-        let (addr, w) = slots[i];
-        let a = subst(ar, st, addr);
-        // The slot does not move with the collection: its address must be GC-stable.
-        if a == NONE {
-            ok = false;
-        } else if !gc_stable(ar, a, epoch, &st.unboxed) {
-            ok = false;
-        } else {
-            let v = mem_read(ar, st, a, w);
-            if v == NONE {
-                ok = false;
-            } else if is_value_node(ar, v) {
-                carry.push((a, w, v));
-            } else if gc_stable(ar, v, epoch, &st.unboxed) {
-                carry.push((a, w, v));
-            }
-        }
-        i += 1;
-    }
+/// The registers of `st` that `ws` does not write, as locations.
+fn unwritten_regs(st: &MState, ws: &[Write]) -> Vec<Loc> {
+    let mut out: Vec<Loc> = Vec::new();
     let mut r = 0;
     while r < st.regs.len() {
-        // Registers the barrier writes too: their old node must not keep facts (the filter
-        // below reads the registers), and the write binds them afterwards anyway.
+        // A register the barrier writes is not saved: `gc_boundary` binds it to a fresh node, so
+        // its old node keeps no facts (the write binds it afterwards anyway).
         let l = Loc::Reg(st.regs[r].0);
-        let v = st.regs[r].1;
-        let keep = if loc_in(roots, &l) {
-            is_value_node(ar, v) || gc_stable(ar, v, epoch, &st.unboxed)
-        } else {
-            gc_stable(ar, v, epoch, &st.unboxed)
-        };
-        if !keep {
-            st.regs[r].1 = ar.fresh();
+        if !written_at(ws, &l) {
+            out.push(l);
         }
         r += 1;
     }
-    gc_filter_facts(ar, st, &carry);
-    if ok {
-        Some(carry)
-    } else {
-        None
+    out
+}
+
+/// Does `ws` write location `l`?
+fn written_at(ws: &[Write], l: &Loc) -> bool {
+    let mut found = false;
+    let mut i = 0;
+    while i < ws.len() {
+        if write_is_at(&ws[i], l) {
+            found = true;
+        }
+        i += 1;
     }
+    found
+}
+
+/// Is `w` a write at location `l`? (A helper outside the loop of `written_at`, for Aeneas.)
+fn write_is_at(w: &Write, l: &Loc) -> bool {
+    w.loc == *l
+}
+
+/// `gc_boundary`'s register rule for register `l` holding `v`: a root keeps a `Term`-lane value
+/// node or an immediate word; a saved register that is not a root keeps a GC-stable word;
+/// nothing else is kept. (A helper outside the loop, each branch one expression, for Aeneas.)
+fn reg_keeps(ar: &Arena, st: &MState, roots: &[Loc], saved: &[Loc], l: &Loc, v: u32, epoch: u32) -> bool {
+    if loc_in(roots, l) {
+        return root_word_kept(ar, st, v);
+    }
+    if loc_in(saved, l) {
+        return gc_stable(ar, v, epoch, &st.unboxed);
+    }
+    false
+}
+
+/// A root keeps `v`: a `Term`-lane value node or an immediate word.
+fn root_word_kept(ar: &Arena, st: &MState, v: u32) -> bool {
+    if is_term_value(ar, st, v) {
+        return true;
+    }
+    is_immediate_word(ar, v)
 }
 
 /// The memory locations among `ls`, as `(address node, width)`.
@@ -1420,8 +1479,9 @@ fn gc_keeps_node(ar: &Arena, st: &MState, carry: &[(u32, u8, u32)], x: u32, epoc
 
 /// Finish barrier step `step` after pairing: its writes take the shared result nodes `results`
 /// (one per non-clobber write, in order; clobbers become fresh on this side only), then a new
-/// epoch starts. `false` when the counts differ.
-pub fn finish_barrier(ar: &mut Arena, s: &Segment, st: &mut MState, step: u32, results: &[u32], cur: &mut Cursor) -> bool {
+/// epoch starts; `terms` (the results that are terms: `Term`-lane paired values and unpaired
+/// fresh results) enter `st.terms`. `false` when the counts differ.
+pub fn finish_barrier(ar: &mut Arena, s: &Segment, st: &mut MState, step: u32, results: &[u32], terms: &[u32], cur: &mut Cursor) -> bool {
     let stp = &s.steps[step as usize];
     let mut ws: Vec<Write> = Vec::new();
     let mut k = 0;
@@ -1440,9 +1500,9 @@ pub fn finish_barrier(ar: &mut Arena, s: &Segment, st: &mut MState, step: u32, r
         i += 1;
     }
     if ok && k == results.len() {
-        // A barrier that may collect: the registers keep their node only if
-        // the collection cannot change their word (`barrier_gc`), before the epoch changes.
-        let carry = match barrier_gc_step(ar, st, &stp.kind) {
+        // A barrier that may collect: the registers it does not write keep their node only if
+        // the collection cannot change their word (`gc_boundary`), before the epoch changes.
+        let carry = match barrier_gc_step(ar, st, &stp.kind, &ws) {
             Some(c) => c,
             None => return false,
         };
@@ -1454,8 +1514,8 @@ pub fn finish_barrier(ar: &mut Arena, s: &Segment, st: &mut MState, step: u32, r
         st.mem = carry;
         st.flags = NONE;
         let mut t = 0;
-        while t < results.len() {
-            st.terms.push(results[t]);
+        while t < terms.len() {
+            st.terms.push(terms[t]);
             t += 1;
         }
         let mut j = 0;
@@ -2082,7 +2142,7 @@ mod tests {
         assert_eq!(st.sizes, alloc::vec![(live, 3)]);
     }
 
-    /// The same at a collecting barrier (`barrier_gc`): the root value keeps its tag, a value
+    /// The same at a collecting barrier (`gc_boundary`): the root value keeps its tag, a value
     /// only a clobbered register held loses it.
     #[test]
     fn barrier_gc_drops_facts_of_dead_nodes() {
@@ -2090,21 +2150,23 @@ mod tests {
         let live = ar.val(1);
         let dead = ar.val(2);
         let mut st = MState::new();
+        st.terms.push(live);
+        st.terms.push(dead);
         reg_set(&mut st, 3, live);
         reg_set(&mut st, 4, dead);
         st.tags.push((live, crate::abi::TAG_PRIMARY_BOXED));
         st.tags.push((dead, crate::abi::TAG_PRIMARY_BOXED));
         st.sizes.push((live, 3));
         st.sizes.push((dead, 3));
-        let carry = barrier_gc(&mut ar, &mut st, &[Loc::Reg(3)]).expect("barrier_gc");
+        let carry = gc_boundary(&mut ar, &mut st, &[Loc::Reg(3)], &[]).expect("gc_boundary");
         assert!(carry.is_empty());
         assert_eq!(st.tags, alloc::vec![(live, crate::abi::TAG_PRIMARY_BOXED)]);
         assert_eq!(st.sizes, alloc::vec![(live, 3)]);
     }
 
-    /// A collecting barrier carries a frame-slot root that holds a value node or a GC-stable word
-    /// into its new epoch (BARRIER-ROOT-CARRY); a slot that is not a root, or a root holding a
-    /// current-epoch load, is dropped with the epoch.
+    /// A collecting barrier carries a frame-slot root that holds a value node into its new epoch
+    /// (BARRIER-ROOT-CARRY); a slot that is not a root, or a root holding a current-epoch load,
+    /// is dropped with the epoch.
     #[test]
     fn barrier_carries_frame_slot_roots() {
         let mut ar = Arena::new();
@@ -2138,6 +2200,7 @@ mod tests {
             ends: alloc::vec![(1, SegEnd::Return { vals: alloc::vec![r0] })],
         };
         let mut st = MState::new();
+        st.terms.push(v);
         reg_set(&mut st, 0, v);
         st.mem.push((root, 8, v));
         st.mem.push((other, 8, w));
@@ -2145,7 +2208,7 @@ mod tests {
         let mut cur = Cursor { step: 0, choice: 0 };
         let _ = next_event(&mut ar, &s, &mut st, &[], &mut cur);
         let res = ar.fresh();
-        assert!(finish_barrier(&mut ar, &s, &mut st, 0, &[res], &mut cur));
+        assert!(finish_barrier(&mut ar, &s, &mut st, 0, &[res], &[res], &mut cur));
         assert_eq!(st.epoch, 1);
         assert_eq!(st.mem, alloc::vec![(root, 8, v)]);
         assert_eq!(mem_read(&mut ar, &st, root, 8), v);
@@ -2172,7 +2235,7 @@ mod tests {
         reg_set(&mut st2, 0, v);
         let mut cur2 = Cursor { step: 0, choice: 0 };
         let _ = next_event(&mut ar, &bad, &mut st2, &[], &mut cur2);
-        assert!(!finish_barrier(&mut ar, &bad, &mut st2, 0, &[res], &mut cur2));
+        assert!(!finish_barrier(&mut ar, &bad, &mut st2, 0, &[res], &[res], &mut cur2));
     }
 
     /// A kept location's node must not depend on the heap the GC moves: an interior pointer
@@ -2221,10 +2284,11 @@ mod tests {
         assert!(gc_stable(&ar, i64c, 1, &[]) && gc_stable(&ar, boolc, 1, &[]) && gc_stable(&ar, f64c, 1, &[]));
         let intc = ar.intern(Node::Int(7));
         assert!(!gc_stable(&ar, intc, 1, &[]));
-        // A kept register holding an interior pointer fails the GC step.
+        // A kept register holding an interior pointer is not kept: it becomes fresh.
         let mut st = MState::new();
         reg_set(&mut st, 3, interior);
-        assert!(!apply_gc(&mut ar, &mut st, &[], &[Loc::Reg(3)], 0));
+        assert!(apply_gc(&mut ar, &mut st, &[], &[Loc::Reg(3)], 0));
+        assert_ne!(reg_get(&mut ar, &mut st, 3), interior);
         let mut st2 = MState::new();
         reg_set(&mut st2, 3, slot);
         assert!(apply_gc(&mut ar, &mut st2, &[], &[Loc::Reg(3)], 0));
@@ -2233,12 +2297,99 @@ mod tests {
         assert!(!apply_gc(&mut ar, &mut st3, &[Loc::Mem { addr: interior, width: 8 }], &[], 0));
     }
 
+    /// The collector rewrites a root's word as a term: a root register or slot holding a
+    /// GC-stable word that is not a value node or an immediate (`Load(p, e_old)`, a pointer read
+    /// in an earlier epoch) is not kept across a collecting barrier, while the same word in a
+    /// saved register that is not a root is; an immediate root is kept.
+    #[test]
+    fn barrier_roots_keep_values_and_immediates_only() {
+        let mut ar = Arena::new();
+        let sp = ar.intern(Node::SpEntry);
+        let k8 = ar.imm(8);
+        let k16 = ar.imm(16);
+        let p = ar.intern(Node::Add(sp, k8));
+        let old = ar.intern(Node::Load(p, 0));
+        let slot = ar.intern(Node::Add(sp, k16));
+        let small = ar.imm(0x2f);
+        let s = Segment {
+            steps: alloc::vec![
+                step(
+                    StepKind::Barrier {
+                        op: 1,
+                        imm: alloc::vec![0],
+                        args: Vec::new(),
+                        roots: alloc::vec![Loc::Reg(13), Loc::Reg(14), Loc::Mem { addr: slot, width: 8 }],
+                    },
+                    alloc::vec![Write { loc: Loc::Reg(0), val: 0 }],
+                    1,
+                ),
+                step(StepKind::End, alloc::vec![], NONE),
+            ],
+            ends: alloc::vec![],
+        };
+        let mut st = MState::new();
+        st.epoch = 1;
+        reg_set(&mut st, 13, old);
+        reg_set(&mut st, 14, small);
+        reg_set(&mut st, 15, old);
+        st.mem.push((slot, 8, old));
+        // A slot both a root and saved follows the root rule: its stable word is not carried
+        // (`saved` carries no memory at all).
+        let mut st0 = st.clone();
+        let both = Loc::Mem { addr: slot, width: 8 };
+        assert_eq!(gc_boundary(&mut ar, &mut st0, core::slice::from_ref(&both), core::slice::from_ref(&both)), Some(Vec::new()));
+        let mut st1 = st.clone();
+        assert_eq!(gc_boundary(&mut ar, &mut st1, &[], core::slice::from_ref(&both)), Some(Vec::new()));
+        let mut cur = Cursor { step: 0, choice: 0 };
+        let res = ar.fresh();
+        assert!(gc_stable(&ar, old, 1, &[]));
+        assert!(finish_barrier(&mut ar, &s, &mut st, 0, &[res], &[res], &mut cur));
+        assert_ne!(reg_get(&mut ar, &mut st, 13), old);
+        assert_eq!(reg_get(&mut ar, &mut st, 14), small);
+        assert_eq!(reg_get(&mut ar, &mut st, 15), old);
+        assert!(st.mem.is_empty());
+    }
+
+    /// A root keeps only a `Term`-lane value node: a raw-lane value (`I64C`, an `I64` `Val` not
+    /// in `st.terms`, an `Op` with a raw result) is not relocated with a value and becomes fresh.
+    /// GC-stable is not enough for a root (R3, GC-ROOT-LANE): `root_word_kept` does not use
+    /// `gc_stable`.
+    #[test]
+    fn roots_keep_term_lane_values_only() {
+        let mut ar = Arena::new();
+        let t = ar.val(1);
+        let raw = ar.val(2);
+        let k = ar.intern(Node::I64C(5));
+        let boxed = ar.intern(Node::Op(crate::ssa_sym::ssa::OP_BOX_I64, raw, NONE));
+        let sum = ar.intern(Node::Op(crate::ssa_sym::ssa::OP_ADD_I64, raw, raw));
+        let mut st = MState::new();
+        st.terms.push(t);
+        // GC-STABLE-UNBOXED: `raw` is an `I64`-lane value, so it and `k` are GC-stable words; a
+        // root still does not keep them (the collector would rewrite a pointer-like raw word).
+        st.unboxed = alloc::vec![false, false, true];
+        assert!(gc_stable(&ar, raw, st.epoch, &st.unboxed));
+        assert!(gc_stable(&ar, k, st.epoch, &st.unboxed));
+        reg_set(&mut st, 0, t);
+        reg_set(&mut st, 1, raw);
+        reg_set(&mut st, 2, k);
+        reg_set(&mut st, 3, boxed);
+        reg_set(&mut st, 4, sum);
+        let roots = [Loc::Reg(0), Loc::Reg(1), Loc::Reg(2), Loc::Reg(3), Loc::Reg(4)];
+        assert!(gc_boundary(&mut ar, &mut st, &roots, &[]).is_some());
+        assert_eq!(reg_get(&mut ar, &mut st, 0), t);
+        assert_ne!(reg_get(&mut ar, &mut st, 1), raw);
+        assert_ne!(reg_get(&mut ar, &mut st, 2), k);
+        assert_eq!(reg_get(&mut ar, &mut st, 3), boxed);
+        assert_ne!(reg_get(&mut ar, &mut st, 4), sum);
+    }
+
     #[test]
     fn gc_keeps_value_roots_only() {
         let mut ar = Arena::new();
         let v = ar.val(5);
         let w = ar.intern(Node::Load(v, 0));
         let mut st = MState::new();
+        st.terms.push(v);
         reg_set(&mut st, 0, v);
         reg_set(&mut st, 1, w);
         reg_set(&mut st, 2, v);
@@ -2268,13 +2419,14 @@ mod tests {
             ends: alloc::vec![],
         };
         let mut st = MState::new();
+        st.terms.push(v);
         reg_set(&mut st, 12, interior);
         reg_set(&mut st, 13, v);
         reg_set(&mut st, 14, slot);
         reg_set(&mut st, 15, v);
         let mut cur = Cursor { step: 0, choice: 0 };
         let res = ar.fresh();
-        assert!(finish_barrier(&mut ar, &s, &mut st, 0, &[res], &mut cur));
+        assert!(finish_barrier(&mut ar, &s, &mut st, 0, &[res], &[res], &mut cur));
         assert_ne!(reg_get(&mut ar, &mut st, 12), interior);
         assert_eq!(reg_get(&mut ar, &mut st, 13), v);
         assert_eq!(reg_get(&mut ar, &mut st, 14), slot);
@@ -2301,11 +2453,11 @@ mod tests {
         let ev = next_event(&mut ar, &s, &mut st, &[], &mut cur);
         assert_eq!(ev, Ev::Barrier { step: 0, op: 7, imm: alloc::vec![1], args: alloc::vec![a] });
         let res = ar.fresh();
-        assert!(finish_barrier(&mut ar, &s, &mut st, 0, &[res], &mut cur));
+        assert!(finish_barrier(&mut ar, &s, &mut st, 0, &[res], &[res], &mut cur));
         assert!(st.mem.is_empty());
         let ev2 = next_event(&mut ar, &s, &mut st, &[], &mut cur);
         assert_eq!(ev2, Ev::End { step: 1, end: SegEnd::Return { vals: alloc::vec![res] } });
-        assert!(!finish_barrier(&mut ar, &s, &mut st, 0, &[], &mut Cursor { step: 0, choice: 0 }));
+        assert!(!finish_barrier(&mut ar, &s, &mut st, 0, &[], &[], &mut Cursor { step: 0, choice: 0 }));
     }
 
     /// A collecting barrier that writes a register drops the facts of the node that register
@@ -2331,7 +2483,7 @@ mod tests {
         let mut cur = Cursor { step: 0, choice: 0 };
         let _ = next_event(&mut ar, &s, &mut st, &[], &mut cur);
         let res = ar.fresh();
-        assert!(finish_barrier(&mut ar, &s, &mut st, 0, &[res], &mut cur));
+        assert!(finish_barrier(&mut ar, &s, &mut st, 0, &[res], &[res], &mut cur));
         assert!(st.tags.is_empty());
         assert!(st.sizes.is_empty());
         assert_eq!(st.terms, alloc::vec![res]);
@@ -2566,6 +2718,9 @@ mod path_check {
         bar_res: Vec<(u32, Vec<u32>)>,
         /// DERIVE source 3: `(cond, value)` of every src decision accepted on this path so far.
         decided: Vec<(u32, bool)>,
+        /// The paired results that are `Term`-lane values (`f.val_types[dst] == Term`): only
+        /// these enter `st.terms` (`finish_barrier`), so every `Val` there is a term.
+        term_res: Vec<u32>,
     }
 
     fn loc_node(ar: &mut Arena, l: &MachLoc) -> Option<(u32, u8)> {
@@ -3052,6 +3207,7 @@ mod path_check {
             heap0: NONE,
             bar_res: Vec::new(),
             decided: Vec::new(),
+            term_res: Vec::new(),
         };
         ps.env.resize(f.val_types.len(), NONE);
         ps.readable.resize(f.val_types.len(), false);
@@ -3063,6 +3219,7 @@ mod path_check {
             Some(r) => ps.bar_res = r,
             None => return CC_SYNC,
         }
+        ps.term_res = term_results(ar, f, &ps.bar_res);
         // 1. The whole tgt walk: barriers get shared results, literals are recorded.
         let mut cur = Cursor { step: 0, choice: 0 };
         let mut end: Option<SegEnd> = None;
@@ -3314,6 +3471,69 @@ mod path_check {
         }
     }
 
+    /// The `Term`-lane `Val` nodes among the paired results `bar_res`.
+    fn term_results(ar: &Arena, f: &SsaFunction, bar_res: &[(u32, Vec<u32>)]) -> Vec<u32> {
+        let mut out: Vec<u32> = Vec::new();
+        let mut i = 0;
+        while i < bar_res.len() {
+            let tv = term_vals_of(ar, f, &bar_res[i].1);
+            out = concat_u32(&out, &tv);
+            i += 1;
+        }
+        out
+    }
+
+    /// The `Term`-lane `Val` nodes among `vs` (one loop, for Aeneas).
+    fn term_vals_of(ar: &Arena, f: &SsaFunction, vs: &[u32]) -> Vec<u32> {
+        let mut out: Vec<u32> = Vec::new();
+        let mut k = 0;
+        while k < vs.len() {
+            if term_lane_val(ar, f, vs[k]) {
+                out.push(vs[k]);
+            }
+            k += 1;
+        }
+        out
+    }
+
+    /// `xs` followed by `ys`.
+    fn concat_u32(xs: &[u32], ys: &[u32]) -> Vec<u32> {
+        let mut out: Vec<u32> = xs.to_vec();
+        let mut k = 0;
+        while k < ys.len() {
+            out.push(ys[k]);
+            k += 1;
+        }
+        out
+    }
+
+    /// Is `v` a `Val` of a `Term`-lane value of `f`? (A helper outside the loop of
+    /// `term_results`, for Aeneas.)
+    fn term_lane_val(ar: &Arena, f: &SsaFunction, v: u32) -> bool {
+        match ar.get(v) {
+            Node::Val(u) => (u as usize) < f.val_types.len() && f.val_types[u as usize] == crate::ssa::ValType::Term,
+            _ => false,
+        }
+    }
+
+    /// The results of a barrier that enter `st.terms`: a paired `Val` only when it is a
+    /// `Term`-lane value (`term_res`); an unpaired fresh result as before.
+    #[allow(clippy::if_same_then_else)] // Separate arms: the shape Aeneas translates.
+    fn term_subset(ar: &Arena, res: &[u32], term_res: &[u32]) -> Vec<u32> {
+        let mut out: Vec<u32> = Vec::new();
+        let mut i = 0;
+        while i < res.len() {
+            let is_val = matches!(ar.get(res[i]), Node::Val(_));
+            if !is_val {
+                out.push(res[i]);
+            } else if contains_u32(term_res, res[i]) {
+                out.push(res[i]);
+            }
+            i += 1;
+        }
+        out
+    }
+
     fn contains_u32(xs: &[u32], x: u32) -> bool {
         let mut found = false;
         let mut i = 0;
@@ -3393,7 +3613,8 @@ mod path_check {
                     r += 1;
                 }
                 let epoch = st.epoch;
-                if finish_barrier(ar, seg, st, step, &res, cur) {
+                let terms = term_subset(ar, &res, &ps.term_res);
+                if finish_barrier(ar, seg, st, step, &res, &terms, cur) {
                     if barrier_collects(op) {
                         filter_lits(ar, &mut ps.lits, st.epoch, &st.unboxed);
                     }
@@ -5478,6 +5699,7 @@ mod path_check {
                 heap0: NONE,
                 bar_res: Vec::new(),
                 decided: Vec::new(),
+                term_res: Vec::new(),
             };
             let mut x = px(Vec::new());
             x.word_premises = alloc::vec![
@@ -5513,6 +5735,7 @@ mod path_check {
                 heap0: NONE,
                 bar_res: Vec::new(),
                 decided: Vec::new(),
+                term_res: Vec::new(),
             };
             ps.env[0] = ar.val(0);
             ps.env[1] = ar.val(1);
