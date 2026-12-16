@@ -111,12 +111,12 @@ structure FuncCert.WellFormed (arch : Arch) (prog : Prog) (p : ssa.SsaProgram) (
   modAtom : fc.modAtom = fc.fn.mod_atom.val ∧ prog.modAtom g = fc.modAtom
   entryParams : ∃ blk, fc.fn.blocks.val.head? = some blk ∧ blk.params.val = fc.entry
   /-- The `FullSsa` rows are the full-form lowering (`programExt`). -/
-  loweredInstr : ∀ pc ins, fc.InstrAt pc ins → ∃ blk resume,
+  loweredInstr : ∀ pc ins, fc.InstrAt pc ins → ∃ t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable, ∃ blk resume,
     (code.blocks fc.modAtom)[pc]? = some blk ∧
-      instrExt (.ofProgram p) fc.fn fc.base fc.entry ins (programLink p) resume = some blk
-  loweredTerm : ∀ pc term, fc.TermAt pc term → ∃ blk,
+      instrExt (.ofProgram p) fc.fn fc.base fc.entry ins (programLink p t) resume = some blk
+  loweredTerm : ∀ pc term, fc.TermAt pc term → ∃ t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable, ∃ blk,
     (code.blocks fc.modAtom)[pc]? = some blk ∧
-      termBlockExt fc.fn fc.base fc.entry term (programLink p) pc = some blk
+      termBlockExt fc.fn fc.base fc.entry term (programLink p t) pc = some blk
   /-- Boundaries are rows; return points follow call rows. -/
   boundaries : ∀ pc k, fc.opAt pc = some k → fc.RowAt pc
   returnPoints : ∀ pc k, fc.retOpAt pc = some k →
@@ -159,15 +159,15 @@ variable {arch : Arch} {prog : Prog} {p : ssa.SsaProgram} {code : Program} {g : 
 /-- The `FullSsa` row of a certified instruction is its lowering. -/
 theorem instr_row (wf : fc.WellFormed arch prog p code g) {pc : Nat} {ins : ssa.SsaInstr}
     (at_ : fc.InstrAt pc ins) :
-    ∃ blk resume, (code.blocks fc.modAtom)[pc]? = some blk ∧
-      instrExt (.ofProgram p) fc.fn fc.base fc.entry ins (programLink p) resume = some blk :=
+    ∃ t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable, ∃ blk resume, (code.blocks fc.modAtom)[pc]? = some blk ∧
+      instrExt (.ofProgram p) fc.fn fc.base fc.entry ins (programLink p t) resume = some blk :=
   wf.loweredInstr pc ins at_
 
 /-- The `FullSsa` row of a certified terminator is its lowering. -/
 theorem term_row (wf : fc.WellFormed arch prog p code g) {pc : Nat} {term : ssa.SsaTerm}
     (at_ : fc.TermAt pc term) :
-    ∃ blk, (code.blocks fc.modAtom)[pc]? = some blk ∧
-      termBlockExt fc.fn fc.base fc.entry term (programLink p) pc = some blk :=
+    ∃ t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable, ∃ blk, (code.blocks fc.modAtom)[pc]? = some blk ∧
+      termBlockExt fc.fn fc.base fc.entry term (programLink p t) pc = some blk :=
   wf.loweredTerm pc term at_
 
 end FuncCert.WellFormed

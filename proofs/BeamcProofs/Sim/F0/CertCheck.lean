@@ -2401,12 +2401,12 @@ structure Placed (prog : Prog) (p : ssa.SsaProgram) (code : Program) (g : Nat) (
   member : fc.fn ∈ p.functions.val
   placed : ModuleFunctionAt p fc.fn fc.base
   modAtom : fc.modAtom = fc.fn.mod_atom.val ∧ prog.modAtom g = fc.modAtom
-  loweredInstr : ∀ pc ins, fc.InstrAt pc ins → ∃ blk resume,
+  loweredInstr : ∀ pc ins, fc.InstrAt pc ins → ∃ t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable, ∃ blk resume,
     (code.blocks fc.modAtom)[pc]? = some blk ∧
-      instrExt (.ofProgram p) fc.fn fc.base fc.entry ins (programLink p) resume = some blk
-  loweredTerm : ∀ pc term, fc.TermAt pc term → ∃ blk,
+      instrExt (.ofProgram p) fc.fn fc.base fc.entry ins (programLink p t) resume = some blk
+  loweredTerm : ∀ pc term, fc.TermAt pc term → ∃ t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable, ∃ blk,
     (code.blocks fc.modAtom)[pc]? = some blk ∧
-      termBlockExt fc.fn fc.base fc.entry term (programLink p) pc = some blk
+      termBlockExt fc.fn fc.base fc.entry term (programLink p t) pc = some blk
 
 /-- **`check_func_cert` is sound** (mirror layer): a function the mirror accepts has a well-formed
 certificate, its entry template, and every certified boundary is an F0 row (`RowCert`) or the

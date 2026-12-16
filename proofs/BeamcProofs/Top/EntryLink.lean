@@ -138,7 +138,9 @@ theorem programExt_export_callee {funIndex : Option BeamcProofs.Opt.Extracted.Co
   simp only [Option.bind_eq_bind, Option.pure_def, Option.bind_eq_some_iff,
     Option.some.injEq] at built
   obtain ⟨code, -, rfl⟩ := built
-  simp only [hid] at hexp
+  -- The export lookup does not read the FunT table (`programLink_exportId_table`).
+  have hidT : (programLink p funIndex).exportId m n a = some id := hid
+  simp only [hidT] at hexp
   cases hf : findEntry (moduleLayout p m) id with
   | none => simp [hf] at hexp
   | some pc' =>

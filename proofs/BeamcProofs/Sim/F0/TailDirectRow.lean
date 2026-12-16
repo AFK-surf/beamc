@@ -71,22 +71,24 @@ def TailSrc (code : Program) (fc fc' : FuncCert) (args : List ssa.ValId) (pc : N
 `callDirect` to the entry when `g` is of the caller's module, else a `callImport` of `g`'s name,
 which the program exports as `id`. -/
 theorem lowered_tailDirect {f g : ssa.SsaFunction} {base gpc pc : Nat} {entry : List ssa.ValId}
-    {p : ssa.SsaProgram} {id : ssa.FuncId} {args : alloc.vec.Vec ssa.ValId} {blk : Block}
+    {p : ssa.SsaProgram} {tbl : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {id : ssa.FuncId}
+    {args : alloc.vec.Vec ssa.ValId} {blk : Block}
     (hl : (programLink p).callee id = some (g, gpc)) (boxed : g.conv = .Boxed)
-    (h : termBlockExt f base entry (.TailCallDirect id args) (programLink p) pc = some blk) :
+    (h : termBlockExt f base entry (.TailCallDirect id args) (programLink p tbl) pc = some blk) :
     (g.mod_atom.val = f.mod_atom.val ∧
         blk = .control (.callDirect gpc (args.val.map (operand entry)) .tail)) ∨
       ((programLink p).exportId g.mod_atom.val g.fun_atom.val args.val.length = some id ∧
         blk = .control (.callImport g.mod_atom.val g.fun_atom.val
           (args.val.map (operand entry)) .tail)) := by
-  have e : termBlockExt f base entry (.TailCallDirect id args) (programLink p) pc =
-      (term f base entry (fun _ => none) (.TailCallDirect id args) (programLink p)).map
+  have e : termBlockExt f base entry (.TailCallDirect id args) (programLink p tbl) pc =
+      (term f base entry (fun _ => none) (.TailCallDirect id args) (programLink p tbl)).map
         .control := by
     first | rfl | simp [termBlockExt, termExt]
   rw [e] at h
   obtain ⟨t, ht, rfl⟩ := Option.map_eq_some_iff.mp h
-  have hd := term_tailCallDirect hl ht
-  simp only [directCall, hl, Option.bind_eq_bind, Option.bind] at hd
+  have hl' : (programLink p tbl).callee id = some (g, gpc) := hl
+  have hd := term_tailCallDirect hl' ht
+  simp only [directCall, hl', Option.bind_eq_bind, Option.bind] at hd
   rw [boxed] at hd
   try simp only [] at hd
   split_ifs at hd
@@ -148,7 +150,7 @@ theorem tailSrc_of {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.Fu
     (tat : fc.TermAt pc (.TailCallDirect id args))
     (hl : (programLink p).callee id = some (fc'.fn, fc'.base)) (boxed : fc'.fn.conv = .Boxed) :
     TailSrc code fc fc' args.val pc := by
-  obtain ⟨blk, row, low⟩ := wf.term_row tat
+  obtain ⟨_, blk, row, low⟩ := wf.term_row tat
   have hm := wf.modAtom.1
   have hm' := wf'.modAtom.1
   rcases lowered_tailDirect hl boxed low with ⟨same, rfl⟩ | ⟨hx, rfl⟩

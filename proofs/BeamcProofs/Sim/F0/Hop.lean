@@ -89,24 +89,24 @@ theorem boundary_flight {tails : Prop}
       ⟨tag, reason, cls0, tat, hc0, rok⟩ |
       ⟨m, f, args, tat, rok, f0, builtin⟩) |
       ⟨htails, callee, id, args, fc', hfc', tat, hl, boxed, rok⟩
-    · obtain ⟨blk, resume, row, lowered⟩ := wf.instr_row iat
+    · obtain ⟨_, blk, resume, row, lowered⟩ := wf.instr_row iat
       exact flight_line at_ ih row lowered sok rk
-    · obtain ⟨blk, resume, row, lowered⟩ := wf.instr_row iat
+    · obtain ⟨_, blk, resume, row, lowered⟩ := wf.instr_row iat
       exact flight_const at_ ih kind typed row lowered sok rk
-    · obtain ⟨blk, resume, row, lowered⟩ := wf.instr_row iat
+    · obtain ⟨_, blk, resume, row, lowered⟩ := wf.instr_row iat
       rw [lowered_reds lowered] at row
       exact flight_reds ok.toHopCore hHalt at_ ih row rok coldOk rk
-    · obtain ⟨blk, row, lowered⟩ := wf.term_row tat
+    · obtain ⟨_, blk, row, lowered⟩ := wf.term_row tat
       obtain ⟨len, rfl⟩ := lowered_jump hb lowered
       exact flight_jump ok.toHopCore at_ ih row jok nodup len typedEdge rk
-    · obtain ⟨blk, row, lowered⟩ := wf.term_row tat
+    · obtain ⟨_, blk, row, lowered⟩ := wf.term_row tat
       rw [lowered_return lowered, hv] at row
       exact flight_return ok.toHopCore at_ row rok
-    · obtain ⟨blk, row, lowered⟩ := wf.term_row tat
+    · obtain ⟨_, blk, row, lowered⟩ := wf.term_row tat
       obtain ⟨cls, hc, rfl⟩ := lowered_raise lowered
       obtain rfl : cls0 = cls := Option.some.inj (hc0.symm.trans hc)
       exact flight_raise ok.toHopCore hHalt hTrace at_ row rok
-    · obtain ⟨blk, row, lowered⟩ := wf.term_row tat
+    · obtain ⟨_, blk, row, lowered⟩ := wf.term_row tat
       rw [lowered_tail lowered] at row
       exact flight_tail ok.toHopCore hHalt at_ row rok f0 builtin
     · obtain ⟨e, funIndex, linked⟩ := ok.linked htails

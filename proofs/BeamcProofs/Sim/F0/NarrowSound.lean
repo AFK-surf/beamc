@@ -129,7 +129,7 @@ theorem checked_of_prog {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullS
     obtain ⟨li, lt⟩ := lowered_of_placed (fc := toFuncCert fx.f modAtom base entry fx.rows) built
       member placed hmod (entry_head hentry)
     have pl : Placed prog p code g (toFuncCert fx.f modAtom base entry fx.rows) :=
-      ⟨member, placed, ⟨hmod, hpm⟩, li, lt⟩
+      ⟨member, placed, ⟨hmod, hpm⟩, fun pc ins h => ⟨_, li pc ins h⟩, fun pc term h => ⟨_, lt pc term h⟩⟩
     obtain ⟨wf, ent, rows⟩ := checkFunc_sound (W := W) (thunkOf := thunkOf) (unpack := unpack)
       (exportOf := exportOf) fits pc.pf pc.ff pc.hexp hentry pl hc
     subst harch

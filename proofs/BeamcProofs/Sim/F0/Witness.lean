@@ -338,12 +338,12 @@ theorem wf0 : fc0.WellFormed Arch.x86 prog0 p0 code0 0 where
   entryParams := ⟨block0, rfl, rfl⟩
   loweredInstr pc ins h := by
     rcases instrAt_cases h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-    · exact ⟨_, none, rfl, rfl⟩
-    · exact ⟨_, none, rfl, rfl⟩
+    · exact ⟨none, _, none, rfl, rfl⟩
+    · exact ⟨none, _, none, rfl, rfl⟩
   loweredTerm pc term h := by
     rcases termAt_cases h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-    · exact ⟨_, rfl, rfl⟩
-    · exact ⟨_, rfl, rfl⟩
+    · exact ⟨none, _, rfl, rfl⟩
+    · exact ⟨none, _, rfl, rfl⟩
   boundaries pc k h := by
     simp only [fc0] at h
     split_ifs at h with h4 h5 h6 h7
@@ -678,19 +678,19 @@ theorem f0_hop_module_info0 (hv : HeapViewWriteOutside) (functional : FullReprFu
 /-! ## The source is safe from its entry -/
 
 theorem row4 : (code0.blocks 31)[4]? = some (.control (.checkReductions (1#u32).val)) := by
-  obtain ⟨blk, res, hrow, hlow⟩ := wf0.instr_row instrAt4
+  obtain ⟨_, blk, res, hrow, hlow⟩ := wf0.instr_row instrAt4
   rw [lowered_reds hlow] at hrow
   exact hrow
 
 theorem row5 : (code0.blocks 31)[5]? =
     some (.control (.condBr (.constant (.bool true)) ⟨6, []⟩ ⟨6, []⟩)) := by
-  obtain ⟨blk, hrow, hlow⟩ := wf0.term_row termAt5
+  obtain ⟨_, blk, hrow, hlow⟩ := wf0.term_row termAt5
   rw [(lowered_jump (b := block1) rfl hlow).2] at hrow
   exact hrow
 
 theorem row6 : ∃ v, (code0.blocks 31)[6]? =
     some (.prim ⟨.move, [.constant v], [slot [] 1#u32], none⟩) := by
-  obtain ⟨blk, res, hrow, hlow⟩ := wf0.instr_row instrAt6
+  obtain ⟨_, blk, res, hrow, hlow⟩ := wf0.instr_row instrAt6
   obtain ⟨v, rfl, -⟩ := const_cases (sigs := sigs0) (f := fn0) (d := 1#u32)
     (ins := .ConstAtom 1#u32 31#u32) (.inr (.inl ⟨31#u32, rfl⟩))
     (show SsaSym.RowTyped sigs0 fn0 (.ConstAtom 1#u32 31#u32) from rfl) hlow
@@ -698,7 +698,7 @@ theorem row6 : ∃ v, (code0.blocks 31)[6]? =
 
 theorem row7 : (code0.blocks 31)[7]? = some (.control (.callImport (25#u32).val (34#u32).val
     ([1#u32].map (operand [])) .tail)) := by
-  obtain ⟨blk, hrow, hlow⟩ := wf0.term_row termAt7
+  obtain ⟨_, blk, hrow, hlow⟩ := wf0.term_row termAt7
   rw [lowered_tail hlow] at hrow
   exact hrow
 
