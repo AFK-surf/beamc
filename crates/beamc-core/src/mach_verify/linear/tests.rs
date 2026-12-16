@@ -1719,6 +1719,9 @@ fn rt_entries_match_the_lean_table() {
         ".rt .Yield" => T::Yield,
         ".rt .GcAlloc" => T::GcAlloc,
         ".rt .Raise" => T::Raise,
+        ".rt .BifAdd" => T::BifAdd,
+        ".rt .BifSub" => T::BifSub,
+        ".rt .BifMul" => T::BifMul,
         ".thunk .bifDirect" => T::CallBifDirect,
         ".thunk .applyMfaPacked" => T::ApplyMfaPacked,
         ".grow" => T::GrowStack,
@@ -1820,7 +1823,7 @@ fn rt_entries_invariants() {
         if e.admitted {
             assert_eq!(e.footprint & CERTIFIED_FOOTPRINT, e.footprint, "{:?}", e.key);
         }
-        assert!(!(e.kind.is_spec() && e.suspends), "{:?}", e.key);
+        assert!(!(e.kind.is_spec() && e.suspends && !trap_key(e.key)), "{:?}", e.key);
         for f in &RT_ENTRIES[i + 1..] {
             assert_ne!(e.key, f.key);
         }

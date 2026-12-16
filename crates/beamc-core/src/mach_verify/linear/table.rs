@@ -29,6 +29,7 @@
 //! every op consumed, machine safepoint indices a strictly increasing map onto LowerRt
 //! entries.
 
+use crate::abi::TERM_THE_NON_VALUE;
 use crate::abi_names::native_thunk::NativeThunk;
 use crate::mach::{Cond, RtSym};
 use alloc::string::String;
@@ -180,12 +181,21 @@ pub enum RtResult {
     /// A fresh term (the barrier's result). Machine arguments: the callee's x-entry, an
     /// immediate, the immediate count of x-register operands (`MakeFun`).
     Fresh,
+    /// A term value in `cret` (the barrier's result, a fresh result node: the value equation is
+    /// R3's `SpecRes`, not the producer's), or the row's `fail_sentinel` with an exception
+    /// pending. Machine arguments: the `args` operand terms (`BifAdd / BifSub / BifMul`).
+    Value,
 }
 
 /// The source barriers a producer row stands for (`certcheck_mach::path_check::B_*`).
 pub const BAR_CALL_APPLY: u32 = 3;
 pub const BAR_CALL_FUN: u32 = 5;
 pub const BAR_MAKE_FUN: u32 = 6;
+/// The Spec rows' barriers (after `B_*` 1..6). The certificate checker does not pair them
+/// (P1 12-16 03:50: a Spec barrier is a value equation, `SpecRes` / `W_SPEC`, not a pairing).
+pub const BAR_BIF_ADD: u32 = 7;
+pub const BAR_BIF_SUB: u32 = 8;
+pub const BAR_BIF_MUL: u32 = 9;
 
 /// One runtime entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -248,6 +258,13 @@ fn rt_entry_at(i: usize) -> RtEntry {
 /// The row of runtime entry `k`, if the table has one: a scan of `RT_ENTRIES` (the shape of
 /// `f0_builtin`'s scan; a conditional assignment into an `Option` inside the loop does not
 /// translate, Aeneas "Could not match the contexts").
+/// The trap entries: a `blocking_thunk` around a `trapping_arith_helper` (beamrt `exports.rs`).
+/// They suspend only through a reduction trap (`Y_YIELD`), and the retry happens inside the thunk,
+/// so a call is still one `CallRt` (P1 12-16 03:50; `rtEntries_ok`'s `trapKeys`).
+pub(crate) fn trap_key(k: NativeThunk) -> bool {
+    matches!(k, NativeThunk::BifMul | NativeThunk::BifDiv | NativeThunk::BifRem)
+}
+
 pub(crate) fn rt_row(k: NativeThunk) -> Option<RtEntry> {
     let mut i = 0;
     loop {
@@ -266,7 +283,7 @@ pub(crate) fn rt_row(k: NativeThunk) -> Option<RtEntry> {
 /// R-RT-XENTRY / ApplyMfaPacked, R-GROW, R-RT-MAILBOX / RT-RECVWAIT). Every other thunk has no
 /// row (`unmodeledRow`). A row with no `MachEv` row yet (the receive rows until Front C's #1704
 /// moves onto this table) is not admitted.
-pub(crate) const RT_ENTRIES: [RtEntry; 13] = [
+pub(crate) const RT_ENTRIES: [RtEntry; 16] = [
     RtEntry { key: NativeThunk::Yield, kind: RtKind::RtYield, footprint: 0, collects: true,
         ctx_writes: 0, suspends: true, may_exit: true, admitted: true, fetch_local: true, args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },
     RtEntry { key: NativeThunk::GcAlloc, kind: RtKind::RtGcAlloc, footprint: 0, collects: true,
@@ -307,6 +324,22 @@ pub(crate) const RT_ENTRIES: [RtEntry; 13] = [
         collects: true, ctx_writes: 0, suspends: false, may_exit: true, admitted: false, fetch_local: false,
         args: 3, results: 1, result: RtResult::Fresh, writes_heap: true,
         fail_sentinel: None, barrier: BAR_MAKE_FUN },
+    // The Spec rows of Term `+ - *`'s slow path (`MachEv.specFnOf`: `arithSpec`, the answer of
+    // `Prim.eval .add / .sub / .mul` on the operands; R-RT-SpecArith). They allocate (bignums,
+    // floats), so they collect; `BifMul` suspends only through a reduction trap (`trap_key`,
+    // R-RT-SpecTrap). Not admitted until the Spec barrier is checked (`SpecRes` / `W_SPEC`).
+    RtEntry { key: NativeThunk::BifAdd, kind: RtKind::SpecValue, footprint: 0, collects: true,
+        ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: false, fetch_local: true,
+        args: 2, results: 1, result: RtResult::Value, writes_heap: true,
+        fail_sentinel: Some(TERM_THE_NON_VALUE), barrier: BAR_BIF_ADD },
+    RtEntry { key: NativeThunk::BifSub, kind: RtKind::SpecValue, footprint: 0, collects: true,
+        ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: false, fetch_local: true,
+        args: 2, results: 1, result: RtResult::Value, writes_heap: true,
+        fail_sentinel: Some(TERM_THE_NON_VALUE), barrier: BAR_BIF_SUB },
+    RtEntry { key: NativeThunk::BifMul, kind: RtKind::SpecValue, footprint: 0, collects: true,
+        ctx_writes: CTX_EXC, suspends: true, may_exit: true, admitted: false, fetch_local: true,
+        args: 2, results: 1, result: RtResult::Value, writes_heap: true,
+        fail_sentinel: Some(TERM_THE_NON_VALUE), barrier: BAR_BIF_MUL },
 ];
 
 /// SSA forms of the F0 fragment (plus the function entry and the out-of-line fragments a

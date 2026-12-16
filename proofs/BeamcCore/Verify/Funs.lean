@@ -31461,6 +31461,24 @@ def encode.verify.defined_symbol
   (out : encode.CompiledProgram) («name» : Str) : Result Bool := do
   encode.verify.defined_symbol_loop out «name» false 0#usize
 
+/-- [beamc_core::mach_verify::linear::table::BAR_BIF_MUL]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.BAR_BIF_MUL : Std.U32 := 9#u32
+
+/-- [beamc_core::mach_verify::linear::table::BAR_BIF_SUB]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.BAR_BIF_SUB : Std.U32 := 8#u32
+
+/-- [beamc_core::mach_verify::linear::table::BAR_BIF_ADD]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.BAR_BIF_ADD : Std.U32 := 7#u32
+
 /-- [beamc_core::mach_verify::linear::table::BAR_MAKE_FUN]
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
     Visibility: public -/
@@ -31537,13 +31555,13 @@ def mach_verify.linear.table.FP_WORLD : Std.U8 := 1#u8
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
 @[global_simps, irreducible]
 def mach_verify.linear.table.RT_ENTRIES
-  : Result (Array mach_verify.linear.table.RtEntry 13#usize) := do
+  : Result (Array mach_verify.linear.table.RtEntry 16#usize) := do
   let i ← mach_verify.linear.table.CTX_EXC
   let i1 ← mach_verify.linear.table.CTX_STACK_LIMIT
   let i2 ← mach_verify.linear.table.CTX_SAVED_SP
   let i3 ← lift (i1 ||| i2)
   ok
-    (Array.make 13#usize [
+    (Array.make 16#usize [
       {
         key := abi_names.native_thunk.NativeThunk.Yield,
         kind := mach_verify.linear.table.RtKind.RtYield,
@@ -31764,6 +31782,57 @@ def mach_verify.linear.table.RT_ENTRIES
         writes_heap := true,
         fail_sentinel := none,
         barrier := mach_verify.linear.table.BAR_MAKE_FUN
+      },
+      {
+        key := abi_names.native_thunk.NativeThunk.BifAdd,
+        kind := mach_verify.linear.table.RtKind.SpecValue,
+        footprint := 0#u8,
+        collects := true,
+        ctx_writes := i,
+        suspends := false,
+        may_exit := true,
+        admitted := false,
+        fetch_local := true,
+        args := 2#u8,
+        results := 1#u8,
+        result := mach_verify.linear.table.RtResult.Value,
+        writes_heap := true,
+        fail_sentinel := (some beamc_core.abi.TERM_THE_NON_VALUE),
+        barrier := mach_verify.linear.table.BAR_BIF_ADD
+      },
+      {
+        key := abi_names.native_thunk.NativeThunk.BifSub,
+        kind := mach_verify.linear.table.RtKind.SpecValue,
+        footprint := 0#u8,
+        collects := true,
+        ctx_writes := i,
+        suspends := false,
+        may_exit := true,
+        admitted := false,
+        fetch_local := true,
+        args := 2#u8,
+        results := 1#u8,
+        result := mach_verify.linear.table.RtResult.Value,
+        writes_heap := true,
+        fail_sentinel := (some beamc_core.abi.TERM_THE_NON_VALUE),
+        barrier := mach_verify.linear.table.BAR_BIF_SUB
+      },
+      {
+        key := abi_names.native_thunk.NativeThunk.BifMul,
+        kind := mach_verify.linear.table.RtKind.SpecValue,
+        footprint := 0#u8,
+        collects := true,
+        ctx_writes := i,
+        suspends := true,
+        may_exit := true,
+        admitted := false,
+        fetch_local := true,
+        args := 2#u8,
+        results := 1#u8,
+        result := mach_verify.linear.table.RtResult.Value,
+        writes_heap := true,
+        fail_sentinel := (some beamc_core.abi.TERM_THE_NON_VALUE),
+        barrier := mach_verify.linear.table.BAR_BIF_MUL
       }
       ])
 

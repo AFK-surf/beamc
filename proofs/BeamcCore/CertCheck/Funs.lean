@@ -47531,17 +47531,35 @@ def mach_verify.linear.table.BAR_CALL_FUN : Std.U32 := 5#u32
 @[global_simps, irreducible]
 def mach_verify.linear.table.BAR_MAKE_FUN : Std.U32 := 6#u32
 
+/-- [beamc_core::mach_verify::linear::table::BAR_BIF_ADD]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.BAR_BIF_ADD : Std.U32 := 7#u32
+
+/-- [beamc_core::mach_verify::linear::table::BAR_BIF_SUB]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.BAR_BIF_SUB : Std.U32 := 8#u32
+
+/-- [beamc_core::mach_verify::linear::table::BAR_BIF_MUL]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.BAR_BIF_MUL : Std.U32 := 9#u32
+
 /-- [beamc_core::mach_verify::linear::table::RT_ENTRIES]
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
 @[global_simps, irreducible]
 def mach_verify.linear.table.RT_ENTRIES
-  : Result (Array BeamcCore.Verify.mach_verify.linear.table.RtEntry 13#usize) := do
+  : Result (Array BeamcCore.Verify.mach_verify.linear.table.RtEntry 16#usize) := do
   let i ← mach_verify.linear.table.CTX_EXC
   let i1 ← mach_verify.linear.table.CTX_STACK_LIMIT
   let i2 ← mach_verify.linear.table.CTX_SAVED_SP
   let i3 ← lift (i1 ||| i2)
   ok
-    (Array.make 13#usize [
+    (Array.make 16#usize [
       {
         key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.Yield,
         kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.RtYield,
@@ -47762,6 +47780,57 @@ def mach_verify.linear.table.RT_ENTRIES
         writes_heap := true,
         fail_sentinel := none,
         barrier := mach_verify.linear.table.BAR_MAKE_FUN
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.BifAdd,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.SpecValue,
+        footprint := 0#u8,
+        collects := true,
+        ctx_writes := i,
+        suspends := false,
+        may_exit := true,
+        admitted := false,
+        fetch_local := true,
+        args := 2#u8,
+        results := 1#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Value,
+        writes_heap := true,
+        fail_sentinel := (some abi.TERM_THE_NON_VALUE),
+        barrier := mach_verify.linear.table.BAR_BIF_ADD
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.BifSub,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.SpecValue,
+        footprint := 0#u8,
+        collects := true,
+        ctx_writes := i,
+        suspends := false,
+        may_exit := true,
+        admitted := false,
+        fetch_local := true,
+        args := 2#u8,
+        results := 1#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Value,
+        writes_heap := true,
+        fail_sentinel := (some abi.TERM_THE_NON_VALUE),
+        barrier := mach_verify.linear.table.BAR_BIF_SUB
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.BifMul,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.SpecValue,
+        footprint := 0#u8,
+        collects := true,
+        ctx_writes := i,
+        suspends := true,
+        may_exit := true,
+        admitted := false,
+        fetch_local := true,
+        args := 2#u8,
+        results := 1#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Value,
+        writes_heap := true,
+        fail_sentinel := (some abi.TERM_THE_NON_VALUE),
+        barrier := mach_verify.linear.table.BAR_BIF_MUL
       }
       ])
 
@@ -47771,6 +47840,37 @@ def mach_verify.linear.table.rt_entry_at
   (i : Std.Usize) : Result BeamcCore.Verify.mach_verify.linear.table.RtEntry := do
   let a ← mach_verify.linear.table.RT_ENTRIES
   Array.index_usize a i
+
+/-- [beamc_core::mach_verify::linear::table::trap_key]:
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
+def mach_verify.linear.table.trap_key
+  (k : BeamcCore.Mach.abi_names.native_thunk.NativeThunk) : Result Bool := do
+  match k with
+  | BeamcCore.Mach.abi_names.native_thunk.NativeThunk.GrowStack => ok false
+  | BeamcCore.Mach.abi_names.native_thunk.NativeThunk.Yield => ok false
+  | BeamcCore.Mach.abi_names.native_thunk.NativeThunk.GcAlloc => ok false
+  | BeamcCore.Mach.abi_names.native_thunk.NativeThunk.Raise => ok false
+  | BeamcCore.Mach.abi_names.native_thunk.NativeThunk.ApplyMfa => ok false
+  | BeamcCore.Mach.abi_names.native_thunk.NativeThunk.Send => ok false
+  | BeamcCore.Mach.abi_names.native_thunk.NativeThunk.RecvPeek => ok false
+  | BeamcCore.Mach.abi_names.native_thunk.NativeThunk.RecvWait => ok false
+  | BeamcCore.Mach.abi_names.native_thunk.NativeThunk.RecvRemove => ok false
+  | BeamcCore.Mach.abi_names.native_thunk.NativeThunk.BifAdd => ok false
+  | BeamcCore.Mach.abi_names.native_thunk.NativeThunk.BifSub => ok false
+  | BeamcCore.Mach.abi_names.native_thunk.NativeThunk.BifMul => ok true
+  | BeamcCore.Mach.abi_names.native_thunk.NativeThunk.BifDiv => ok true
+  | BeamcCore.Mach.abi_names.native_thunk.NativeThunk.BifRem => ok true
+  | BeamcCore.Mach.abi_names.native_thunk.NativeThunk.BifCmp => ok false
+  | BeamcCore.Mach.abi_names.native_thunk.NativeThunk.ApplyFun => ok false
+  | BeamcCore.Mach.abi_names.native_thunk.NativeThunk.MakeFun => ok false
+  | BeamcCore.Mach.abi_names.native_thunk.NativeThunk.Prim => ok false
+  | BeamcCore.Mach.abi_names.native_thunk.NativeThunk.BsStartMatch => ok false
+  | BeamcCore.Mach.abi_names.native_thunk.NativeThunk.BsMatch => ok false
+  | BeamcCore.Mach.abi_names.native_thunk.NativeThunk.CallBifDirect => ok false
+  | BeamcCore.Mach.abi_names.native_thunk.NativeThunk.ApplyMfaPacked => ok false
+  | BeamcCore.Mach.abi_names.native_thunk.NativeThunk.RecvNext => ok false
+  | BeamcCore.Mach.abi_names.native_thunk.NativeThunk.FlatMapPut1 => ok false
+  | BeamcCore.Mach.abi_names.native_thunk.NativeThunk.FlatMapGet1 => ok false
 
 /-- [beamc_core::mach_verify::linear::table::rt_row]: loop body 0:
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
@@ -51213,6 +51313,82 @@ def mach_verify.segprod.rt_row_call_loop1
     (fun (ws1, j1) => mach_verify.segprod.rt_row_call_loop1.body rest ws1 j1)
     (ws, j)
 
+/-- [beamc_core::mach_verify::segprod::rt_row_call]: loop body 2:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+@[rust_loop_body]
+def mach_verify.segprod.rt_row_call_loop2.body
+  (v : alloc.vec.Vec Std.U8) (v1 : alloc.vec.Vec Std.U8)
+  (v2 : alloc.vec.Vec Std.U8) (i : Std.U8) (i1 : Std.U8) (i2 : Std.U8)
+  (i3 : Std.U8) (i4 : Std.U8) (i5 : Std.U8) (i6 : Std.U8)
+  (v3 : alloc.vec.Vec Std.Usize) (v4 : alloc.vec.Vec Bool) (o : Option Std.U32)
+  (v5 : alloc.vec.Vec opt_verify.seg.SymStep)
+  (v6 : alloc.vec.Vec (Std.U32 × opt_verify.seg.SegEnd))
+  (o1 : Option (Std.U32 × Std.U32 × Std.U32))
+  (o2 : Option (Std.U32 × (alloc.vec.Vec Std.U32) × Std.U32))
+  (i7 : Std.Usize) (i8 : Std.Usize) (v7 : alloc.vec.Vec Std.U32) (s : Std.I64)
+  (na : Std.Usize) (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (args : alloc.vec.Vec Std.U32)
+  (i9 : Std.Usize) :
+  Result (ControlFlow (BeamcCore.Opt.ssa_sym.sym.Arena × (alloc.vec.Vec Std.U32) ×
+    Std.Usize) (BeamcCore.Opt.ssa_sym.sym.Arena × (alloc.vec.Vec Std.U32)))
+  := do
+  if i9 <= na
+  then
+    let i10 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) v1 i9
+    let (i11, ar1) ←
+      mach_verify.segprod.reg
+        {
+          ri :=
+            {
+              pool := v,
+              args := v1,
+              rets := v2,
+              s0 := i,
+              s1 := i1,
+              sp := i2,
+              ctx := i3,
+              heap := i4,
+              cret := i5,
+              fs1 := i6
+            },
+          label_pos := v3,
+          is_cut := v4,
+          frame := o,
+          steps := v5,
+          ends := v6,
+          resolved := o1,
+          dyn_call := o2,
+          resolver_pos := i7,
+          last_callind := i8,
+          exc_branches := v7
+        } ar i10 s
+    let args1 ← alloc.vec.Vec.push args i11
+    let i12 ← i9 + 1#usize
+    ok (cont (ar1, args1, i12))
+  else ok (done (ar, args))
+
+/-- [beamc_core::mach_verify::segprod::rt_row_call]: loop 2:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+@[rust_loop]
+def mach_verify.segprod.rt_row_call_loop2
+  (v : alloc.vec.Vec Std.U8) (v1 : alloc.vec.Vec Std.U8)
+  (v2 : alloc.vec.Vec Std.U8) (i : Std.U8) (i1 : Std.U8) (i2 : Std.U8)
+  (i3 : Std.U8) (i4 : Std.U8) (i5 : Std.U8) (i6 : Std.U8)
+  (v3 : alloc.vec.Vec Std.Usize) (v4 : alloc.vec.Vec Bool) (o : Option Std.U32)
+  (v5 : alloc.vec.Vec opt_verify.seg.SymStep)
+  (v6 : alloc.vec.Vec (Std.U32 × opt_verify.seg.SegEnd))
+  (o1 : Option (Std.U32 × Std.U32 × Std.U32))
+  (o2 : Option (Std.U32 × (alloc.vec.Vec Std.U32) × Std.U32))
+  (i7 : Std.Usize) (i8 : Std.Usize) (v7 : alloc.vec.Vec Std.U32)
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (s : Std.I64) (na : Std.Usize)
+  (args : alloc.vec.Vec Std.U32) (i9 : Std.Usize) :
+  Result (BeamcCore.Opt.ssa_sym.sym.Arena × (alloc.vec.Vec Std.U32))
+  := do
+  loop
+    (fun (ar1, args1, i10) => mach_verify.segprod.rt_row_call_loop2.body v v1
+      v2 i i1 i2 i3 i4 i5 i6 v3 v4 o v5 v6 o1 o2 i7 i8 v7 s na ar1 args1 i10)
+    (ar, args, i9)
+
 /-- [beamc_core::mach_verify::segprod::rt_row_call]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 def mach_verify.segprod.rt_row_call
@@ -51227,10 +51403,16 @@ def mach_verify.segprod.rt_row_call
   | none => ok (core.result.Result.Err mach_verify.segprod.ERR_CALLRT, p, ar)
   | some r =>
     let na ← lift (UScalar.cast .Usize r.args)
+    let switches ←
+      if r.suspends
+      then do
+           let b ← mach_verify.linear.table.trap_key r.key
+           ok (¬ b)
+      else ok false
     if r.barrier = 0#u32
     then ok (core.result.Result.Err mach_verify.segprod.ERR_CALLRT, p, ar)
     else
-      if r.suspends
+      if switches
       then ok (core.result.Result.Err mach_verify.segprod.ERR_CALLRT, p, ar)
       else
         if na = 0#usize
@@ -51342,6 +51524,21 @@ def mach_verify.segprod.rt_row_call
                   else
                     ok (core.result.Result.Err mach_verify.segprod.ERR_CALLRT,
                       p, ar)
+            | BeamcCore.Verify.mach_verify.linear.table.RtResult.Value =>
+              let (ar1, args) ←
+                mach_verify.segprod.rt_row_call_loop2 p.ri.pool p.ri.args
+                  p.ri.rets p.ri.s0 p.ri.s1 p.ri.sp p.ri.ctx p.ri.heap
+                  p.ri.cret p.ri.fs1 p.label_pos p.is_cut p.frame p.steps
+                  p.ends p.resolved p.dyn_call p.resolver_pos p.last_callind
+                  p.exc_branches ar s na (alloc.vec.Vec.new Std.U32) 1#usize
+              let cret ← lift (UScalar.cast .U32 p.ri.cret)
+              let s1 ← lift (Array.to_slice (Array.make 1#usize [ cret ]))
+              let (ws, ar2) ← mach_verify.segprod.call_clobbers p ar1 s1
+              let (roots, ar3) ←
+                mach_verify.segprod.call_roots p mf ar2 pos s
+              ok (core.result.Result.Ok (mach_verify.segprod.Op.Step
+                (opt_verify.seg.StepKind.Barrier r.barrier (alloc.vec.Vec.new
+                Std.U64) args roots) ws), p, ar3)
 
 /-- [beamc_core::mach_verify::segprod::call_ind]: loop body 0:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
