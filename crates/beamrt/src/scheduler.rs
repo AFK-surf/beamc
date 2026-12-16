@@ -656,6 +656,12 @@ pub fn register_name(name: Eterm, who: Eterm) -> bool {
     if !name.is_atom() || name == crate::atom!("undefined") {
         return false;
     }
+    // Only a local process or an open local port can be registered (OTP 29 `register/2`:
+    // `badarg` for any other term, `erts/emulator/beam/register.c` `erts_register_name`). The
+    // port check runs before the name lock is taken.
+    if !who.is_local_pid() && !crate::port::is_open(who) {
+        return false;
+    }
     let mut n = runtime().names.lock().unwrap_or_else(|e| e.into_inner());
     if n.contains_key(&name.atom_id()) || n.values().any(|v| *v == who) {
         return false;
@@ -668,6 +674,13 @@ pub fn register_name(name: Eterm, who: Eterm) -> bool {
     }
     n.insert(name.atom_id(), who);
     drop(n);
+    // A port that closed between the check above and the insert has already run its name
+    // cleanup (`port.rs`, table removal then unregistration): look again and take the name back,
+    // so a closed port never keeps one.
+    if !who.is_local_pid() && !crate::port::is_open(who) {
+        unregister_name_of(name, who);
+        return false;
+    }
     crate::trace::procs::procs_of(who, "register", name);
     true
 }
