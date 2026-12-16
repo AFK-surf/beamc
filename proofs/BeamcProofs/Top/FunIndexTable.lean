@@ -22,6 +22,7 @@ open BeamcCore.Opt BeamcCore.Mach
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Opt.Extracted
 open BeamcProofs.Sim BeamcProofs.Sim.BeamToSsa
+open BeamcProofs.Opt.FullPassSound (ExportedCall)
 
 /-- The lifter takes the reference rows under a table. -/
 theorem program_reference_with {core : ssa.SsaProgram} {external : Exports}
@@ -56,7 +57,7 @@ theorem liftProject_of_program_with {core : ssa.SsaProgram} {external : Exports}
 /-- A `MakeFun` row the translation lowers is one `RefInstr` accepts. -/
 theorem refInstr_of_instr_makeFun {link : CoreToFullSsa.Link} {f : ssa.SsaFunction} {base : Nat}
     {entryParams : List ssa.ValId} {d : ssa.ValId} {id : ssa.FuncId} {free : alloc.vec.Vec ssa.ValId}
-    {x : FullSsa.Instr}
+    {x : FullSsa.Block}
     (lowered : CoreToFullSsa.instr f base entryParams (.MakeFun d id free) link = some x) :
     CoreToFullSsa.RefInstr link f (.MakeFun d id free) := by
   cases hc : link.callee id with
@@ -72,18 +73,18 @@ theorem refInstr_of_instr_makeFun {link : CoreToFullSsa.Link} {f : ssa.SsaFuncti
 
 /-- **A lifted `MakeFun` is accepted under the plan's table** (`makeFun_linked`): the row the
 reference translation needs for `make_fun3` once the switch admits it into the F0 rows. -/
-theorem refInstr_makeFun_funIndexOf {plan : ssa.program.LiftPlan} {core : ssa.SsaProgram} {k : Nat}
+theorem refInstr_makeFun_funIndexOf {plan : BeamcCore.Lift.ssa.program.LiftPlan} {core : ssa.SsaProgram} {k : Nat}
     {m : beamc_core.beam.BeamModule} {mc : ssa.program.ModCtx}
     (atK : (plan.prog.modules.val.zip plan.ctx.mods.val)[k]? = some (m, mc))
     (first : ∀ j < k, ∀ m' mc', (plan.prog.modules.val.zip plan.ctx.mods.val)[j]? = some (m', mc') →
       mc'.mod_atom.val ≠ mc.mod_atom.val)
     (labelsDistinct : (m.funs.val.map fun f => f.label.val).Nodup)
     (indicesDistinct : (m.funs.val.map fun f => f.index.val).Nodup)
-    (labelInjective : ∀ (l l' : Nat) (id : Std.U32), id ≠ ssa.program.NONE →
+    (labelInjective : ∀ (l l' : Nat) (id : Std.U32), id ≠ BeamcCore.Lift.ssa.program.NONE →
       mc.label_func.val[l]? = some id → mc.label_func.val[l']? = some id → l = l')
     {fe : beamc_core.beam.FunEntry} (entry : fe ∈ m.funs.val)
     {callee : ssa.FuncId} (named : mc.label_func.val[fe.label.val]? = some callee)
-    (real : callee ≠ ssa.program.NONE)
+    (real : callee ≠ BeamcCore.Lift.ssa.program.NONE)
     {g : ssa.SsaFunction} (row : core.functions.val[callee.val]? = some g)
     (same : g.id = callee) (module : g.mod_atom.val = mc.mod_atom.val)
     (boxed : g.conv = .Boxed) (params : g.param_types.val.length = fe.arity.val)
@@ -118,7 +119,9 @@ theorem programExt_export_of_lift_with {beam : BeamcCore.Lift.beam.BeamProgram} 
   simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at built
   obtain ⟨code, -, built⟩ := built
   cases built
-  simp [CoreToFullSsa.programLink, selected, found]
+  have sameExport : (CoreToFullSsa.programLink core funIndex).exportId m n a =
+      (CoreToFullSsa.programLink core).exportId m n a := rfl
+  simp [sameExport, selected, found]
 
 /-- **A booted call has an entry in the full-form translation under a table**
 (`EntriesRun.entry_of_run`; entries and exports read no table). -/
