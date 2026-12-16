@@ -8,8 +8,8 @@ name: PR conflict CI
 # `pull_request_target` cannot do it here: its runs end in startup_failure in this repository
 # (#1793, #1794). The script is checked out from main and reads the pull request only through
 # the API. Limits: it runs on a push, so a pull request opened on a branch already in conflict gets
-# its checks at the branch's next push; only pull requests into main are covered (a stacked pull
-# request into another branch gets no PR workflows anyway).
+# its checks at the branch's next push; only pull requests into main are covered: a stacked pull
+# request in conflict with its own base still gets no checks.
 on:
   push:
     branches-ignore: [main, 'gh-readonly-queue/**']
