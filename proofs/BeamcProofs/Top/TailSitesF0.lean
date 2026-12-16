@@ -174,15 +174,9 @@ theorem tail_after_admitted {core : BeamcCore.Opt.ssa.SsaProgram} [ProgOf core] 
       omega
     simp only [lt, ↓reduceIte, bind_ok] at run
     have zero : n = 0#usize := by
-      revert run
-      split
-      · rename_i heq
-        simp only [Prod.mk.injEq] at heq
-        obtain ⟨h1, h2, h3⟩ := heq
-        subst h1 h2 h3
-        intro run
-        simp only [lt, ↓reduceIte] at run
-        exact (Result.ok_injective run).symm
+      change (if j < stop then _ else ok 0#usize) = ok n at run
+      simp only [lt, ↓reduceIte] at run
+      exact (Result.ok_injective run).symm
     subst zero
     refine ⟨fun h => by simp at h, fun ⟨next, nextAt, isRet⟩ => ?_⟩
     rw [← stopEqJ] at nextAt
