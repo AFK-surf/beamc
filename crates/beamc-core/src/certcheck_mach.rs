@@ -7489,6 +7489,120 @@ mod path_check {
             assert!(!hdr_arity_rule(&mut ar, &bxh, tt, w, pbig, true, labig, true, 0));
         }
 
+        /// `W_ALLOC` (`alloc_word` / `alloc_at`): a fresh tuple's word is `h + 2` (cons: `h + 1`)
+        /// for a base `h` at which the epoch wrote the header and each field exactly once, as
+        /// aligned 8-byte words, inside `[heap0, heap)`; a write on another base after the
+        /// object's first word must be provably apart from it. Every way to miss is `NONE`.
+        #[test]
+        fn alloc_word_needs_one_exact_fresh_object() {
+            use crate::abi::{make_header, HDR_TUPLE};
+            use crate::ssa_sym::ssa::{OP_LIST, OP_MAKE_CONS, OP_MAKE_TUPLE};
+            let mut ar = Arena::new();
+            let h = ar.fresh();
+            let at = |ar: &mut Arena, b: u32, k: i64| {
+                let kk = ar.imm(k as u64);
+                ar.add(b, kk, false)
+            };
+            let x = ar.val(1);
+            let y = ar.val(2);
+            let mut w0 = 0u64;
+            let wx = crate::certcheck_word::wexpand(&mut ar, &Lits::new(), x, 0, &mut w0);
+            let wy = crate::certcheck_word::wexpand(&mut ar, &Lits::new(), y, 0, &mut w0);
+            assert!(wx != NONE && wy != NONE);
+            let tail = ar.intern(Node::Op(OP_LIST, y, NONE));
+            let list = ar.intern(Node::Op(OP_LIST, x, tail));
+            let int = |ar: &mut Arena, n: i64| ar.intern_ck(Node::Int(n));
+            let two = int(&mut ar, 2);
+            let tup = ar.intern(Node::Op(OP_MAKE_TUPLE, list, two));
+            let hdr = ar.imm(make_header(HDR_TUPLE, 2));
+            let mk = |heap0: u32, heap: u32, mem: Vec<(u32, u8, u32)>| P {
+                env: Vec::new(),
+                readable: Vec::new(),
+                lits: Lits::new(),
+                lit_at: Vec::new(),
+                bars: Vec::new(),
+                next_bar: 0,
+                next_pair: 0,
+                next_dec: 0,
+                step: 0,
+                epoch: 0,
+                bifs: Vec::new(),
+                mem,
+                heap,
+                heap0,
+                bar_res: Vec::new(),
+            };
+            let h8 = at(&mut ar, h, 8);
+            let h16 = at(&mut ar, h, 16);
+            let h24 = at(&mut ar, h, 24);
+            let h64 = at(&mut ar, h, 64);
+            let good = alloc::vec![(h, 8u8, hdr), (h8, 8, wx), (h16, 8, wy)];
+            let run = |ar: &mut Arena, p: &P, v: u32, depth: u32| {
+                let mut w = 0u64;
+                alloc_word(ar, p, v, depth, &mut w)
+            };
+            let want = at(&mut ar, h, 2);
+            assert_eq!(run(&mut ar, &mk(h, h64, good.clone()), tup, 0), want);
+            // The heap top exactly at the object's end; one word short; the object below heap0.
+            assert_eq!(run(&mut ar, &mk(h, h24, good.clone()), tup, 0), want);
+            assert_eq!(run(&mut ar, &mk(h, h16, good.clone()), tup, 0), NONE);
+            assert_eq!(run(&mut ar, &mk(h8, h64, good.clone()), tup, 0), NONE);
+            // No heap registers; too deep.
+            assert_eq!(run(&mut ar, &mk(NONE, h64, good.clone()), tup, 0), NONE);
+            assert_eq!(run(&mut ar, &mk(h, NONE, good.clone()), tup, 0), NONE);
+            assert_eq!(run(&mut ar, &mk(h, h64, good.clone()), tup, 9), NONE);
+            assert_eq!(run(&mut ar, &mk(h, h64, good.clone()), tup, 8), want);
+            // Arity disagreeing with the list, or out of range.
+            let three = int(&mut ar, 3);
+            let neg = int(&mut ar, -1);
+            let t3 = ar.intern(Node::Op(OP_MAKE_TUPLE, list, three));
+            let tn = ar.intern(Node::Op(OP_MAKE_TUPLE, list, neg));
+            assert_eq!(run(&mut ar, &mk(h, h64, good.clone()), t3, 0), NONE);
+            assert_eq!(run(&mut ar, &mk(h, h64, good.clone()), tn, 0), NONE);
+            // Missing, doubled, misaligned or wrong words.
+            let mut m = good.clone();
+            m.truncate(2);
+            assert_eq!(run(&mut ar, &mk(h, h64, m), tup, 0), NONE);
+            let mut m = good.clone();
+            m.push((h8, 8, wx));
+            assert_eq!(run(&mut ar, &mk(h, h64, m), tup, 0), NONE);
+            let h12 = at(&mut ar, h, 12);
+            let mut m = good.clone();
+            m.push((h12, 4, wx));
+            assert_eq!(run(&mut ar, &mk(h, h64, m), tup, 0), NONE);
+            let m = alloc::vec![(h, 8u8, hdr), (h8, 8, wy), (h16, 8, wy)];
+            assert_eq!(run(&mut ar, &mk(h, h64, m), tup, 0), NONE);
+            // Writes outside the object on its base are fine; a write on an unknown base after the
+            // object began may alias it, before it began it is overwritten.
+            let mut m = good.clone();
+            m.push((h24, 8, wx));
+            assert_eq!(run(&mut ar, &mk(h, h64, m), tup, 0), want);
+            let u = ar.val(9);
+            let mut m = good.clone();
+            m.push((u, 8, wx));
+            assert_eq!(run(&mut ar, &mk(h, h64, m), tup, 0), NONE);
+            let mut m = alloc::vec![(u, 8u8, wx)];
+            m.extend(good.iter().cloned());
+            assert_eq!(run(&mut ar, &mk(h, h64, m), tup, 0), want);
+            // At an offset from heap0: `h + 16 + 2`.
+            let h40 = at(&mut ar, h, 40);
+            let m = alloc::vec![(h16, 8u8, hdr), (h24, 8, wx), (h40, 8, wy)];
+            let h32 = at(&mut ar, h, 32);
+            let m2 = alloc::vec![(h16, 8u8, hdr), (h24, 8, wx), (h32, 8, wy)];
+            assert_eq!(run(&mut ar, &mk(h, h64, m), tup, 0), NONE);
+            let want16 = at(&mut ar, h, 18);
+            assert_eq!(run(&mut ar, &mk(h, h64, m2.clone()), tup, 0), want16);
+            assert_eq!(run(&mut ar, &mk(h, h32, m2), tup, 0), NONE);
+            // A cons: head at `h`, tail at `h + 8`, word `h + 1`.
+            let cons = ar.intern_ck(Node::Op(OP_MAKE_CONS, x, y));
+            let want_c = at(&mut ar, h, 1);
+            assert_eq!(run(&mut ar, &mk(h, h64, alloc::vec![(h, 8u8, wx), (h8, 8, wy)]), cons, 0), want_c);
+            assert_eq!(run(&mut ar, &mk(h, h64, alloc::vec![(h, 8u8, wx)]), cons, 0), NONE);
+            // Other ops are no allocation.
+            let other = ar.intern_ck(Node::Op(OP_MAKE_CONS + 100, x, y));
+            assert_eq!(run(&mut ar, &mk(h, h64, alloc::vec![(h, 8u8, wx), (h8, 8, wy)]), other, 0), NONE);
+        }
+
         /// A fixnum fact is a `SmallInt` range inside the 60-bit small range `[-2^59, 2^59)`.
         #[test]
         fn fixnum_fact_is_a_small_range_inside_60_bits() {
