@@ -3645,7 +3645,9 @@ mod resolve_call_tests {
 /// Probe for R-RT-BifCmp's determinism clause (`Runtime.termCmpWord`, `RowSem.termCmp`): the
 /// word `cmp_impl` returns is canonical (−1 / 0 / 1 for the order, 0 / 1 when exact) and the same
 /// on repeated calls with the same memory and words, also after new atoms are created in between
-/// (the atom table only grows; an existing atom's name never changes).
+/// (the atom table only grows; an existing atom's name never changes). Covers atoms, smalls,
+/// floats (NaN included), tuples, lists, `[]`, bignums, heap and refc binaries and maps; not
+/// program atoms (`cmp_program_atoms`), funs, refs, pids, nor atoms created by another thread.
 #[cfg(test)]
 mod bif_cmp_determinism_tests {
     use super::*;
@@ -3659,7 +3661,15 @@ mod bif_cmp_determinism_tests {
         let t1 = crate::heap::make_tuple(p, &[a, Eterm::small(1)]);
         let t2 = crate::heap::make_tuple(p, &[b, f]);
         let l = crate::heap::make_list(p, &[a, b, t1]);
-        vec![a, b, Eterm::small(-3), Eterm::small(7), f, nan_bits, t1, t2, l, Eterm::NIL]
+        let big = crate::heap::make_bignum(p, false, &[0, 1]);
+        let nbig = crate::heap::make_bignum(p, true, &[5, 0, 1]);
+        let heap_bin = crate::heap::make_binary(p, b"abc");
+        let ref_bin = crate::heap::make_binary(p, &[7u8; 200]);
+        let map = crate::map::from_pairs(p, &[(a, Eterm::small(1)), (b, t1)]);
+        vec![
+            a, b, Eterm::small(-3), Eterm::small(7), f, nan_bits, t1, t2, l, Eterm::NIL, big, nbig,
+            heap_bin, ref_bin, map,
+        ]
     }
 
     #[test]
