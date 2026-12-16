@@ -13,7 +13,7 @@ import BeamcProofs.Top.LiftHopF0PlacedOrLabel
 import BeamcProofs.Top.LiftHopF0FuncInfo
 import BeamcProofs.Top.LiftF0Sites
 import BeamcProofs.Top.LiftApplyF0
-import BeamcProofs.Top.LiftAdmitPlaced
+import BeamcProofs.Top.LiftAdmitPlacedAll
 import BeamcProofs.Top.LiftLineSite
 import BeamcProofs.Top.LiftAtomMap
 import BeamcProofs.Top.LiftAtomSite

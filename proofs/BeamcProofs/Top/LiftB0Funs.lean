@@ -413,6 +413,8 @@ open BeamcProofs.Sim.BeamToSsa.LiftMixed
 open BeamcProofs.Sim.BeamToSsa.LiftFrame (Register RegistersSized)
 open BeamcProofs.Top.LiftReadPrefix (ImmediatesLinked ArgInRange ReadDone)
 
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+
 variable {World : Type}
 
 set_option maxHeartbeats 1600000 in
@@ -425,7 +427,7 @@ theorem make_fun3_site {runtime : Runtime World} {folded : LiftGuard.SourceProgr
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {external : Exports}
     {s t s' : State World} {events : Trace}
     (site : FramePlacement core s.frame t.frame)
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (rowsFit : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     (agree : StatesAgree core program s t)
@@ -446,7 +448,7 @@ theorem make_fun3_site {runtime : Runtime World} {folded : LiftGuard.SourceProgr
       site.lifted.input.m.funs.val[(UScalar.cast .Usize entryIdx).val]? = some fe →
       FnLift.local_callee site.state site.lifted.input fe.label site.bytecode = ok (.Ok callee) →
       CoreToFullSsa.instr site.fn site.base site.entry.params.val (.MakeFun d callee vs)
-        (CoreToFullSsa.programLink core) = some (.prim ⟨.makeFun funRef,
+        (CoreToFullSsa.programLink core funIndex) = some (.prim ⟨.makeFun funRef,
           vs.val.map (CoreToFullSsa.operand site.entry.params.val),
           [CoreToFullSsa.slot site.entry.params.val d], none⟩)) :
     LocalStepSite runtime folded program s t site := by
