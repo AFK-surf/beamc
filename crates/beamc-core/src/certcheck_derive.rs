@@ -154,6 +154,11 @@ pub fn derive_replay_range(ar: &mut Arena, g: &Gamma, steps: &[Step], first: usi
     if end > steps.len() || first > end {
         st.bad = true;
     }
+    // Every node id the checker reads is one of the arena's (the goal, and each step's
+    // arguments in `apply_step`): a certificate never makes the replay index past the arena.
+    if g.goal != NONE && !ar.has(g.goal) {
+        st.bad = true;
+    }
     let mut s = first;
     while s < end && !st.bad && !st.bottom && !ar.overflow {
         *work = work.saturating_add(1);
@@ -187,9 +192,21 @@ fn has_val(v: &[(u32, bool)], cond: u32, b: bool) -> bool {
     found
 }
 
+/// `NONE` (absent) or a node of the arena.
+fn opt_node(ar: &Arena, n: u32) -> bool {
+    n == NONE || ar.has(n)
+}
+
 /// One step: the closed `match` on the row id.
 fn apply_step(ar: &mut Arena, g: &Gamma, st: &mut St, s0: Step, work: &mut u64) {
     let s = Step { row: s0.row, a: if s0.a == NONE { g.goal } else { s0.a }, b: s0.b, c: s0.c, d: s0.d, k: s0.k };
+    // `AX_SEED` / `AX_SATURATE` take no argument; every other row reads `a` (the goal when
+    // absent), and `b` / `c` / `d` when given. An id outside the arena is refused.
+    let needs_a = s.row != AX_SEED && s.row != AX_SATURATE;
+    if (needs_a && (s.a == NONE || !ar.has(s.a))) || !opt_node(ar, s.b) || !opt_node(ar, s.c) || !opt_node(ar, s.d) {
+        st.bad = true;
+        return;
+    }
     match s.row {
         AX_SEED => row_seed(ar, g, st),
         AX_SATURATE => row_saturate(ar, g, st, work),
@@ -211,9 +228,31 @@ fn apply_step(ar: &mut Arena, g: &Gamma, st: &mut St, s0: Step, work: &mut u64) 
 // The word domain
 // ---------------------------------------------------------------------------------------------
 
-/// The domain of `n` (a constant is exact; an unknown node is top).
+/// Node `n`, or `Fresh(NONE)` (a word nothing is known about) for an id outside the arena:
+/// `NONE` operands (`Op(_, v, NONE)`, absent hints) are read, never indexed.
+fn node_in(ar: &Arena, n: u32) -> Node {
+    if ar.has(n) {
+        ar.get(n)
+    } else {
+        Node::Fresh(NONE)
+    }
+}
+
+/// `imm_of` over `node_in`.
+fn imm_in(ar: &Arena, n: u32) -> Option<u64> {
+    match node_in(ar, n) {
+        Node::Imm(c) => Some(c),
+        _ => None,
+    }
+}
+
+/// The domain of `n` (a constant is exact; an unknown node is top). An id outside the arena
+/// (`NONE`, an absent operand) knows nothing: top, never indexed.
 pub fn dom_of(ar: &Arena, st: &St, n: u32) -> Dom {
-    match ar.imm_of(n) {
+    if !ar.has(n) {
+        return top();
+    }
+    match imm_in(ar, n) {
         Some(k) => exact(k),
         None => {
             let mut d = top();
@@ -241,7 +280,7 @@ fn is_excluded(st: &St, n: u32, k: u64) -> bool {
 
 /// Meet `d` into `n`'s domain, then reduce; an empty result is `⊥`.
 fn meet(ar: &Arena, st: &mut St, n: u32, d: Dom) {
-    if n == NONE {
+    if n == NONE || !ar.has(n) {
         st.bad = true;
         return;
     }
@@ -478,7 +517,7 @@ fn row_lit(ar: &Arena, g: &Gamma, st: &mut St, i: u32) {
         return;
     }
     let (n, pol) = g.lits.v[i as usize];
-    let (c0, x, y) = match ar.get(n) {
+    let (c0, x, y) = match node_in(ar, n) {
         Node::SetCC(c, x, y) => (c, x, y),
         _ => {
             st.bad = true;
@@ -495,7 +534,7 @@ fn row_lit(ar: &Arena, g: &Gamma, st: &mut St, i: u32) {
     if c > C_UGE {
         return;
     }
-    match (ar.imm_of(x), ar.imm_of(y)) {
+    match (imm_in(ar, x), imm_in(ar, y)) {
         (Some(kx), Some(ky)) => {
             if !const_cond(c, kx, ky) {
                 st.bottom = true;
@@ -557,7 +596,7 @@ fn uadd(alo: u64, ahi: u64, blo: u64, bhi: u64) -> (u64, u64) {
 /// `AX_W_FWD`: the domain of node `n` from its operands'.
 fn row_w_fwd(ar: &Arena, st: &mut St, n: u32) {
     let mut d = top();
-    match ar.get(n) {
+    match node_in(ar, n) {
         Node::And(a, b) => {
             let (x, y) = (dom_of(ar, st, a), dom_of(ar, st, b));
             d.z = x.z | y.z;
@@ -637,7 +676,7 @@ fn low_mask(k: u32) -> u64 {
 /// `AX_W_BWD`: operands' domains from node `n`'s.
 fn row_w_bwd(ar: &Arena, st: &mut St, n: u32) {
     let r = dom_of(ar, st, n);
-    match ar.get(n) {
+    match node_in(ar, n) {
         Node::And(a, b) => {
             let (x, y) = (dom_of(ar, st, a), dom_of(ar, st, b));
             // A 1 of the result is a 1 of both; a 0 of the result with a known 1 of the other
@@ -648,10 +687,10 @@ fn row_w_bwd(ar: &Arena, st: &mut St, n: u32) {
             let mut db = top();
             db.o = r.o;
             db.z = r.z & x.o;
-            if ar.imm_of(a).is_none() {
+            if imm_in(ar, a).is_none() {
                 meet(ar, st, a, da);
             }
-            if ar.imm_of(b).is_none() {
+            if imm_in(ar, b).is_none() {
                 meet(ar, st, b, db);
             }
         }
@@ -663,10 +702,10 @@ fn row_w_bwd(ar: &Arena, st: &mut St, n: u32) {
             let mut db = top();
             db.z = r.z;
             db.o = r.o & x.z;
-            if ar.imm_of(a).is_none() {
+            if imm_in(ar, a).is_none() {
                 meet(ar, st, a, da);
             }
-            if ar.imm_of(b).is_none() {
+            if imm_in(ar, b).is_none() {
                 meet(ar, st, b, db);
             }
         }
@@ -684,16 +723,16 @@ fn row_w_bwd(ar: &Arena, st: &mut St, n: u32) {
             let mut db = top();
             db.o = ob;
             db.z = kb & !ob;
-            if ar.imm_of(a).is_none() {
+            if imm_in(ar, a).is_none() {
                 meet(ar, st, a, da);
             }
-            if ar.imm_of(b).is_none() {
+            if imm_in(ar, b).is_none() {
                 meet(ar, st, b, db);
             }
         }
         Node::Add(a, b) => {
             // One constant operand: the other is `r - k` (signed, no wrap).
-            match (ar.imm_of(a), ar.imm_of(b)) {
+            match (imm_in(ar, a), imm_in(ar, b)) {
                 (None, Some(k)) => {
                     let ks = k as i64;
                     if ks != i64::MIN {
@@ -719,7 +758,7 @@ fn row_w_bwd(ar: &Arena, st: &mut St, n: u32) {
         }
         Node::Sub(a, b) => {
             // `r = a - k`: `a = r + k`.
-            if let (None, Some(k)) = (ar.imm_of(a), ar.imm_of(b)) {
+            if let (None, Some(k)) = (imm_in(ar, a), imm_in(ar, b)) {
                 let ks = k as i64;
                 let (lo, hi) = sadd(r.slo, r.shi, ks, ks);
                 let mut d = top();
@@ -744,7 +783,7 @@ fn row_w_bwd(ar: &Arena, st: &mut St, n: u32) {
                 st.bad = true;
                 return;
             }
-            if ar.imm_of(a).is_none() {
+            if imm_in(ar, a).is_none() {
                 meet(ar, st, a, d);
             }
         }
@@ -754,7 +793,7 @@ fn row_w_bwd(ar: &Arena, st: &mut St, n: u32) {
 
 /// `AX_LIT_TAG`: `Literal n`'s primary tag, from `Γ.lit_kinds`.
 fn row_lit_tag(ar: &Arena, g: &Gamma, st: &mut St, w: u32) {
-    let n = match ar.get(w) {
+    let n = match node_in(ar, w) {
         Node::Literal(n) => n,
         _ => {
             st.bad = true;
@@ -816,7 +855,7 @@ fn unborn_leaf(ar: &Arena, g: &Gamma, v: u32) -> bool {
     let mut i = 0;
     while i < todo.len() && !hit && i < 4096 {
         let n = todo[i];
-        match ar.get(n) {
+        match node_in(ar, n) {
             Node::Val(_) => {
                 let mut j = 0;
                 while j < g.unborn.len() {
@@ -847,19 +886,19 @@ fn load_at(ar: &Arena, g: &Gamma, x: u32, w: u32, off: i64) -> bool {
     if x == NONE {
         return false;
     }
-    match ar.get(x) {
+    match node_in(ar, x) {
         Node::Load(a, e) => e == g.epoch && base_off(ar, a) == (w, off),
         _ => false,
     }
 }
 
 fn base_off(ar: &Arena, addr: u32) -> (u32, i64) {
-    match ar.get(addr) {
-        Node::Add(b, k) => match ar.get(k) {
+    match node_in(ar, addr) {
+        Node::Add(b, k) => match node_in(ar, k) {
             Node::Imm(c) => (b, c as i64),
             _ => (addr, 0),
         },
-        Node::Sub(b, k) => match ar.get(k) {
+        Node::Sub(b, k) => match node_in(ar, k) {
             Node::Imm(c) => (b, (c as i64).wrapping_neg()),
             _ => (addr, 0),
         },
@@ -897,7 +936,7 @@ fn find_term_cmp(ar: &Arena, g: &Gamma, wa: u32, wb: u32) -> u32 {
     let mut i = 0;
     while i < todo.len() && found == NONE && i < WALK_MAX {
         let n = todo[i];
-        let hit = match crate::certcheck_word::term_cmp_of(ar.get(n)) {
+        let hit = match crate::certcheck_word::term_cmp_of(node_in(ar, n)) {
             Some((_, a, b, y, _)) => a == wa && b == wb && y == g.epoch,
             None => false,
         };
@@ -918,7 +957,7 @@ const WALK_MAX: usize = 4096;
 fn lit_operands(ar: &Arena, g: &Gamma, out: &mut Vec<u32>) {
     let mut i = 0;
     while i < g.lits.v.len() {
-        if let Node::SetCC(_, a, b) = ar.get(g.lits.v[i].0) {
+        if let Node::SetCC(_, a, b) = node_in(ar, g.lits.v[i].0) {
             list_push(out, a);
             list_push(out, b);
         }
@@ -934,7 +973,7 @@ fn list_push(out: &mut Vec<u32>, n: u32) {
 
 /// The operands of a word node (not through value nodes).
 fn push_word_kids(ar: &Arena, n: u32, out: &mut Vec<u32>) {
-    match ar.get(n) {
+    match node_in(ar, n) {
         Node::Add(a, b) | Node::Sub(a, b) | Node::And(a, b) | Node::Or(a, b) | Node::Xor(a, b) | Node::Mul(a, b) | Node::SetCC(_, a, b) => {
             list_push(out, a);
             list_push(out, b);
@@ -955,7 +994,7 @@ fn row_seed(ar: &Arena, g: &Gamma, st: &mut St) {
 
 /// Is `n` a word operation with a transfer rule?
 fn has_transfer(ar: &Arena, n: u32) -> bool {
-    match ar.get(n) {
+    match node_in(ar, n) {
         Node::And(_, _) | Node::Or(_, _) | Node::Xor(_, _) | Node::Add(_, _) | Node::Sub(_, _) => true,
         Node::Shift(s, _, _) => s == SH_SHL || s == SH_SHR || s == SH_SAR,
         _ => false,
@@ -986,7 +1025,7 @@ fn row_saturate(ar: &mut Arena, g: &Gamma, st: &mut St, work: &mut u64) {
     let mut nodes: Vec<u32> = Vec::new();
     lit_operands(ar, g, &mut nodes);
     if g.goal != NONE {
-        let (x, y) = match ar.get(g.goal) {
+        let (x, y) = match node_in(ar, g.goal) {
             Node::Op(_, x, y) | Node::Fails(_, x, y) => (x, y),
             _ => (NONE, NONE),
         };
@@ -1031,7 +1070,7 @@ fn row_saturate(ar: &mut Arena, g: &Gamma, st: &mut St, work: &mut u64) {
         if b {
             let s = Step { row: AX_TYPE_INV, a: c, b: NONE, c: NONE, d: NONE, k: 0 };
             let was = st.bad;
-            match ar.get(c) {
+            match node_in(ar, c) {
                 Node::Op(op, _, _) if op >= OP_TYPE_TEST && op < OP_TYPE_TEST + 100 => row_type_inv(ar, g, st, s, work),
                 Node::Op(op, _, _) if op == OP_IS_TAGGED_TUPLE || op == OP_TEST_ARITY => row_hdr_inv(ar, g, st, Step { row: AX_HDR_INV, a: c, b: NONE, c: NONE, d: NONE, k: 0 }, work),
                 _ => {}
@@ -1060,7 +1099,7 @@ fn shape(code: u16) -> Option<crate::certcheck_word::TypeShape> {
 /// `AX_TYPE`: type test `s.a` is `s.k != 0`.
 fn row_type(ar: &mut Arena, g: &Gamma, st: &mut St, s: Step, work: &mut u64) {
     use crate::abi::{HDR_HEAP_BIN, HDR_REFC_BIN, HDR_SUBTAG_MASK, HDR_SUB_BIN};
-    let (op, v) = match ar.get(s.a) {
+    let (op, v) = match node_in(ar, s.a) {
         Node::Op(op, v, b) if b == NONE => (op, v),
         _ => {
             st.bad = true;
@@ -1167,7 +1206,7 @@ fn row_type_inv(ar: &mut Arena, g: &Gamma, st: &mut St, s: Step, work: &mut u64)
         st.bad = true;
         return;
     }
-    let (op, v) = match ar.get(s.a) {
+    let (op, v) = match node_in(ar, s.a) {
         Node::Op(op, v, b) if b == NONE => (op, v),
         _ => {
             st.bad = true;
@@ -1216,7 +1255,7 @@ fn row_type_inv(ar: &mut Arena, g: &Gamma, st: &mut St, s: Step, work: &mut u64)
 /// the header load `s.b` and the field-0 load `s.c`.
 fn row_hdr(ar: &mut Arena, g: &Gamma, st: &mut St, s: Step, work: &mut u64) {
     use crate::abi::{encode_atom, make_header, HDR_TUPLE};
-    let (op, v, p) = match ar.get(s.a) {
+    let (op, v, p) = match node_in(ar, s.a) {
         Node::Op(op, v, p) => (op, v, p),
         _ => {
             st.bad = true;
@@ -1233,7 +1272,7 @@ fn row_hdr(ar: &mut Arena, g: &Gamma, st: &mut St, s: Step, work: &mut u64) {
     let dw = dom_of(ar, st, w);
     let dh = dom_of(ar, st, hb);
     let ok = if op == OP_IS_TAGGED_TUPLE {
-        let pk = match ar.get(p) {
+        let pk = match node_in(ar, p) {
             Node::Int(x) => x as u64,
             _ => {
                 st.bad = true;
@@ -1263,7 +1302,7 @@ fn row_hdr(ar: &mut Arena, g: &Gamma, st: &mut St, s: Step, work: &mut u64) {
         }
     } else if op == OP_TEST_ARITY {
         // On a non-tuple `TestArity` is malformed in the src (`SafeFrom`), as `W_HDR_ARITY`.
-        let n = match ar.get(p) {
+        let n = match node_in(ar, p) {
             Node::Int(x) if x >= 0 && x < 0x4000_0000 => x as u64,
             _ => {
                 st.bad = true;
@@ -1294,7 +1333,7 @@ fn row_hdr_inv(ar: &mut Arena, g: &Gamma, st: &mut St, s: Step, work: &mut u64) 
         st.bad = true;
         return;
     }
-    let (op, v, p) = match ar.get(s.a) {
+    let (op, v, p) = match node_in(ar, s.a) {
         Node::Op(op, v, p) => (op, v, p),
         _ => {
             st.bad = true;
@@ -1307,7 +1346,7 @@ fn row_hdr_inv(ar: &mut Arena, g: &Gamma, st: &mut St, s: Step, work: &mut u64) 
         st.bad = true;
         return;
     }
-    let pk = match ar.get(p) {
+    let pk = match node_in(ar, p) {
         Node::Int(x) if x >= 0 => x as u64,
         _ => {
             st.bad = true;
@@ -1379,7 +1418,7 @@ fn has_rel(st: &St, c: u8, x: u32, y: u32) -> bool {
 
 /// `AX_WEQ` … `AX_TERMCMP`: Term compare `s.a` (`Op(OP_CMP + c, x, y)`) is `s.k != 0`.
 fn row_cmp(ar: &mut Arena, g: &Gamma, st: &mut St, s: Step, work: &mut u64) {
-    let (op, x, y) = match ar.get(s.a) {
+    let (op, x, y) = match node_in(ar, s.a) {
         Node::Op(op, x, y) => (op, x, y),
         _ => {
             st.bad = true;
@@ -1446,7 +1485,7 @@ fn row_cmp(ar: &mut Arena, g: &Gamma, st: &mut St, s: Step, work: &mut u64) {
         let shape = if tb == NONE {
             false
         } else {
-            match crate::certcheck_word::term_cmp_of(ar.get(tb)) {
+            match crate::certcheck_word::term_cmp_of(node_in(ar, tb)) {
                 Some((xe, a, b, ye, _)) => {
                     let xe_want = if exact_cmp { 1 } else { 0 };
                     if xe == xe_want && a == wa && b == wb && ye == g.epoch {
@@ -1487,15 +1526,15 @@ fn row_cmp(ar: &mut Arena, g: &Gamma, st: &mut St, s: Step, work: &mut u64) {
 
 /// `And(x, y)` as `Arena::alu` interns it (operands ordered, constants folded).
 fn and_node(ar: &mut Arena, x: u32, y: u32) -> u32 {
-    match (ar.imm_of(x), ar.imm_of(y)) {
+    match (imm_in(ar, x), imm_in(ar, y)) {
         (Some(a), Some(b)) => ar.imm(a & b),
         _ => {
             if x == y {
                 x
             } else if x <= y {
-                ar.intern_ck(Node::And(x, y))
+                ar.intern(Node::And(x, y))
             } else {
-                ar.intern_ck(Node::And(y, x))
+                ar.intern(Node::And(y, x))
             }
         }
     }
@@ -1520,7 +1559,7 @@ fn sge_known(ar: &Arena, st: &St, a: u32, b: u32) -> bool {
 /// `AX_PRIM`: src primitive `s.a` with a Bool result or a `Fails` form is `s.k != 0`.
 fn row_prim(ar: &mut Arena, g: &Gamma, st: &mut St, s: Step, work: &mut u64) {
     let holds = s.k != 0;
-    let ok = match ar.get(s.a) {
+    let ok = match node_in(ar, s.a) {
         Node::Op(op, x, y) if op == OP_EQ_I64 || op == OP_LT_I64 => {
             let wa = word(ar, g, x, work);
             let wb = word(ar, g, y, work);
@@ -1639,6 +1678,45 @@ mod tests {
                 assert!(!concludes(&r, goal, true) && !concludes(&r, goal, false));
             }
         }
+    }
+
+    /// A step whose node ids are outside the arena (or a row needing `a` with no goal) is refused,
+    /// never indexed: the oracle's census found `a = NONE` with `goal = NONE` panicking.
+    #[test]
+    fn foreign_node_ids_are_refused_not_indexed() {
+        let mut ar = Arena::new();
+        let v = ar.val(0);
+        let far = 1_000_000u32;
+        let mut w = 0u64;
+        let g = gamma(&[]);
+        for &r in [AX_LIT, AX_W_FWD, AX_W_BWD, AX_LIT_TAG, AX_TYPE, AX_TYPE_INV, AX_HDR, AX_HDR_INV, AX_WEQ, AX_PRIM].iter() {
+            let st0 = derive_replay(&mut ar, &g, &[st(r, NONE, NONE, NONE, NONE, 0)], &mut w);
+            assert!(st0.bad && !st0.bottom, "row {} no goal", r);
+            let st1 = derive_replay(&mut ar, &g, &[st(r, far, NONE, NONE, NONE, 0)], &mut w);
+            assert!(st1.bad, "row {} a out of arena", r);
+            let st2 = derive_replay(&mut ar, &g, &[st(r, v, far, NONE, NONE, 0)], &mut w);
+            assert!(st2.bad, "row {} b out of arena", r);
+        }
+        let mut g2 = gamma(&[]);
+        g2.goal = far;
+        let st3 = derive_replay(&mut ar, &g2, &[st(AX_SATURATE, NONE, NONE, NONE, NONE, 0)], &mut w);
+        assert!(st3.bad && !concludes(&st3, far, true));
+    }
+
+    /// A word node with an absent operand (`NONE`): the transfer reads the operand's domain as
+    /// top instead of indexing the arena (the oracle census panicked in `dom_of`).
+    #[test]
+    fn absent_operand_domain_is_top_not_indexed() {
+        let mut ar = Arena::new();
+        let n = ar.intern(Node::Shift(SH_SHL, NONE, 3));
+        assert!(!ar.overflow);
+        let st0 = St { doms: Vec::new(), ex: Vec::new(), rel: Vec::new(), vals: Vec::new(), bottom: false, bad: false };
+        let t = dom_of(&ar, &st0, NONE);
+        assert!(t.z == 0 && t.o == 0 && t.slo == i64::MIN && t.uhi == u64::MAX);
+        let mut w = 0u64;
+        let g = gamma(&[]);
+        let r = derive_replay(&mut ar, &g, &[st(AX_W_FWD, n, NONE, NONE, NONE, 0), st(AX_W_BWD, n, NONE, NONE, NONE, 0)], &mut w);
+        assert!(!r.bottom);
     }
 
     /// D3: `is_tagged_tuple(v, 2, a)` is false when the header differs, without a boxed literal.
