@@ -3504,7 +3504,8 @@ theorem src_taken_exc_sound (runtime : Runtime World) (code : Program) (names : 
       BeamcCore.CertCheck.certcheck_mach.path_check.pair_barrier ar2 f px ps key w = ok (some r, ar3, ps1, w1) →
       BeamcCore.CertCheck.certcheck_mach.path_check.exc_decide ar3 ps1 px r.deref t true w1 =
         ok (BeamcCore.CertCheck.certcheck_mach.path_check.EXC_RAISED, ar', ps', w') →
-      absArena ar2 <+: absArena ar' ∧ ((absArena ar2).WF → (absArena ar').WF))
+      (absArena ar').length + 4 < NONE → absArena ar2 <+: absArena ar')
+    (wfEnd : (absArena ar').WF)
     (raised : ∀ dst ma fa (xs : alloc.vec.Vec ssa.ValId) key r ar3 ps1 w1,
       ins = .CallBif dst ma fa xs (some t) →
       BeamcCore.CertCheck.certcheck_mach.path_check.pair_barrier ar2 f px ps key w = ok (some r, ar3, ps1, w1) →
@@ -3519,7 +3520,7 @@ theorem src_taken_exc_sound (runtime : Runtime World) (code : Program) (names : 
       EnvDenote (absArena ar') E f entry ps'' s'.frame.regs (t.val, 0) ∧ (absArena ar').WF ∧
       BeamcProofs.Opt.Extracted.Sroa.PReach f (t.val, 0) := by
   obtain ⟨hkind, hx, key, r, ar3, ps1, w1, hkey, hp, hov3, hlen, hex⟩ := tk
-  obtain ⟨pre2, wfup⟩ := frame key r ar3 ps1 w1 hp hex
+  have pre2 := frame key r ar3 ps1 w1 hp hex bound
   have bound2 : (absArena ar2).length < NONE := by have := pre2.length_le; omega
   have rel := instr_sym_realizes hq nov2 bound2
   have bound1 : (absArena ar1).length < NONE := by have := rel.1.length_le; omega
@@ -3528,7 +3529,7 @@ theorem src_taken_exc_sound (runtime : Runtime World) (code : Program) (names : 
     intro u hu'
     rw [BeamcProofs.Ssa.deref_val, huses] at hu'
     exact row_scoped pscope reach hb hk hu u hu'
-  obtain ⟨pre01, wf1, -, -⟩ := syms_args hs nov1 bound1 hn env dom wf
+  obtain ⟨pre01, -, -, -⟩ := syms_args hs nov1 bound1 hn env dom wf
   -- the row is a `CallBif` with the edge `t`
   have hkA : (absInstrSym s3).kind = .effect ∨ (absInstrSym s3).kind = .raising := by
     rcases hkind with h | h <;> simp [absInstrSym, absKind, h]
@@ -3581,7 +3582,7 @@ theorem src_taken_exc_sound (runtime : Runtime World) (code : Program) (names : 
   obtain ⟨nb, np, rfl⟩ := pair_barrier_shape hp
   obtain ⟨nd, rfl⟩ := exc_decide_shape hex
   refine ⟨s', trace ++ tr, hres, by rw [BeamcProofs.Opt.FullPassSound.eraseRuntimeEvents_append, herase, er]; rfl,
-    by rw [md']; exact at_.1, pc', ?_, wfup (by rw [harr]; exact wf1), Relation.ReflTransGen.tail reach edge⟩
+    by rw [md']; exact at_.1, pc', ?_, wfEnd, Relation.ReflTransGen.tail reach edge⟩
   rw [regs']
   refine envDenote_edge (envDenote_keep env rfl rfl) (pre01.trans (by rw [← harr]; exact pre2)) edge ht uniq
     (fun w hw => by rw [nop] at hw; cases hw) (fun w hw => ⟨by rw [bothers w hw]; rfl, rfl⟩) br
@@ -3608,12 +3609,15 @@ theorem src_taken_sound (runtime : Runtime World) (code : Program) (names : ExtC
     (okT : Ok ar' ps)
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step runtime code) s)
     -- U1 (a BIF call whose exception check decided it raised), `src_taken_exc_sound`: the arena
-    -- frame of the barrier pairing and the check, and rule 6's `raised` outcome (P1).
+    -- frame of the barrier pairing and the check (`RouteB/Checker/U1Frame.lean` `u1frame_of`, P1),
+    -- the end arena's WF (from the final arena's `arena_facts_ok`, RULES §238), and rule 6's
+    -- `raised` outcome (P1).
     (u1frame : ∀ (ar2 : ssa_sym.sym.Arena) key r ar3 ps1 w1,
       BeamcCore.CertCheck.certcheck_mach.path_check.pair_barrier ar2 f px ps key w = ok (some r, ar3, ps1, w1) →
       BeamcCore.CertCheck.certcheck_mach.path_check.exc_decide ar3 ps1 px r.deref t true w1 =
         ok (BeamcCore.CertCheck.certcheck_mach.path_check.EXC_RAISED, ar', ps', w') →
-      absArena ar2 <+: absArena ar' ∧ ((absArena ar2).WF → (absArena ar').WF))
+      (absArena ar').length + 4 < NONE → absArena ar2 <+: absArena ar')
+    (u1wf : (absArena ar').WF)
     (u1raised : ∀ blk dst ma fa (xs : alloc.vec.Vec ssa.ValId) (ar2 : ssa_sym.sym.Arena) key r ar3 ps1 w1,
       f.blocks.val[b.val]? = some blk →
       blk.instrs.val[k.val]? = some (.CallBif dst ma fa xs (some t)) →
@@ -3633,7 +3637,7 @@ theorem src_taken_sound (runtime : Runtime World) (code : Program) (names : ExtC
   rcases tk with tk | tk
   case inr =>
     exact src_taken_exc_sound runtime code names rows hb hk hu hs nov1 hn hq nov2 tk ha bind at_ env
-      wf bound noCaught uniq pscope reach (u1frame ar2)
+      wf bound noCaught uniq pscope reach (u1frame ar2) u1wf
       (fun dst ma fa xs key r ar3 ps1 w1 he => u1raised blk dst ma fa xs ar2 key r ar3 ps1 w1 hb
         (he ▸ hk))
   obtain ⟨hk', vi, i1, d, ps1, hdefs, hnd, hj, nov', hx, rfl⟩ := tk
