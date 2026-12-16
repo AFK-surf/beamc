@@ -32,6 +32,8 @@ open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open BeamcProofs.Ssa (bind_eq_ok)
 open BeamcProofs.Sim.BeamToSsa.LiftBranchTrace (Prefix)
 
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+
 variable {World : Type}
 
 /-! ### The dispatch -/
@@ -287,7 +289,7 @@ open BeamcProofs.Top.LiftReadPrefix in
 that ends in a read point) and allocates one fresh, increasing destination id per key. -/
 theorem read_map_keys_prefix {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core]
     {s t : State World} (site : FramePlacement core s.frame t.frame)
-    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     (entries : Slice beam.BeamArg) {keyXs : List FullVal}

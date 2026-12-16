@@ -22,6 +22,8 @@ open BeamcProofs.Sim.BeamToSsa.LiftMixed
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open BeamcProofs.Ssa (bind_eq_ok)
 
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+
 variable {World : Type}
 
 open private native_call_dispatch_parts named_bif_parts named_bif_operands select_bif_arithmetic
@@ -162,7 +164,7 @@ theorem callBif_lowered {program : LiftSsaExt.Program} {core : ssa.SsaProgram} {
     {base : Nat} {entry : List ssa.ValId} {d : ssa.ValId} {m n : U32} {args : alloc.vec.Vec ssa.ValId}
     {body : LiftSsaExt.Block}
     (lowered : program.lowerInstr (.ofProgram core) f base entry (.CallBif d m n args none)
-      (CoreToFullSsa.programLink core) = some body) :
+      (CoreToFullSsa.programLink core funIndex) = some body) :
     body = .reference (.control (.callImport m.val n.val (args.val.map (CoreToFullSsa.operand entry))
       (.keep (CoreToFullSsa.slot entry d)))) := by
   cases program with
