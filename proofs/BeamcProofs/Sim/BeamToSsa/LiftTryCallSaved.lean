@@ -187,6 +187,7 @@ private def call_cursor (value : FullVal) (extra : Nat) :
     DirectCallCursor raw Stage.lifted.code (s := sourceState value extra 5) (t := ssaBeforeCall .lifted value extra)
       (placement value extra) where
   external := external
+  funIndex := none
   projected := code_projected .lifted
   boxed := by
     intro id f row
