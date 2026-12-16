@@ -1,0 +1,292 @@
+#!/usr/bin/env python3
+"""hv_probe: the trusted assertions a real run of hello88 could falsify, listed mechanically, each with
+the probe that decides it on hello88 or none (lead 12-15: hello-vacuous counts every trusted clause
+no probe decides, fail closed).
+
+usage: tools/machev-probe/hv_probe.py [--tsv out.tsv] [--check]
+  (run from anywhere; reads the tree the script sits in)
+
+Sources, read from the Lean / scoreboard text (nothing here is typed in by hand except the verdicts):
+  LoadsImage.<field>       the fields of `NativeModel.LoadsImage` (Top/General.lean): the runtime /
+                           loader conventions of the headline, one per field;
+  RowSem.<ctor>.<i>        the top-level conjuncts of each `RowSem.holds` branch (Sim/MachEv.lean),
+                           an `if` split into its `then` conjuncts and its `else`;
+  RowSat.<i>               the top-level conjuncts of `RowSat` (Sim/MachEv.lean), the `∃ w₁,` body's
+                           conjuncts numbered on;
+  TCB.<id>                 the rows of proofs/scoreboard/TCB.jsonl (trusted rows).
+Each assertion gets a verdict from VERDICTS below, keyed by its id AND the first words of its text,
+so an assertion whose text changes, or a new one, has no verdict until someone gives it one:
+  probe:<clauses>          a probe decides it on hello88's real run (machev-probe clauses C1..C12,
+                           fs.py, vprobe.py, the A1 differential, xprobe.py), result in the row's note;
+  hv:<HELLO_VACUOUS id>    decided false on hello88 (a HELLO_VACUOUS.jsonl row);
+  untested:<TCB_UNTESTED id>  no probe decides it on hello88; a TCB_UNTESTED row registers it (so
+                           hello-vacuous already counts it, fail closed);
+  untested                 no probe decides it and no row registers it: hello-vacuous should count it
+                           but does not yet (listed under "unregistered");
+  model                    a statement about the model alone (the machine state's own bookkeeping,
+                           with no beamrt counterpart a run could falsify).
+Output: one line per assertion (id, verdict, source file:line, text), then the counts and the
+unregistered list. --check exits 1 when an assertion has no verdict (new, or its text changed) or
+a verdict cites an id that does not exist in HELLO_VACUOUS / TCB_UNTESTED.
+"""
+import json, os, re, sys
+
+ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+GENERAL = "proofs/BeamcProofs/Top/General.lean"
+MACHEV = "proofs/BeamcProofs/Sim/MachEv.lean"
+SB = "proofs/scoreboard"
+
+# id -> (first words of the text it was given for, verdict, note). The words pin the verdict to the
+# text: a changed conjunct loses its verdict (--check fails) until it is looked at again.
+VERDICTS = {
+    "LoadsImage.coherent": ("model.Coherent", "hv:F0-ONE-PROCESS",
+        "TCB-ORACLE single process: fs.py on hello88 counts 313 messages / 54 exit signals into 47 processes"),
+    "LoadsImage.interned": ("model.InternedAtomsAgree", "untested:U-RT-EVENTS",
+        "no probe compares beamrt's interned erlang / load_nif atoms with the loader table"),
+    "LoadsImage.booting": ("model.BootsAtExports", "untested:U-LOAD-STACK-BOUNDS",
+        "xprobe.py checks entry states in report mode (U-LOAD-*), not decided on hello88"),
+    "LoadsImage.marks": ("model.MarksRuntime", "untested:U-RT-EVENTS",
+        "the ABI's marks (bifAt / gcAt / otherEvent) are not compared with beamrt's call sites"),
+    "LoadsImage.loads": ("model.link.names = obj.atoms", "untested:U-LINK-RESOLVE",
+        "no probe reads beamrt's registered atom table against the object's"),
+    "LoadsImage.bifTable": ("Sim.BeamToSsa.LiftVisibleExports.BifFirstExactN", "hv:APPLY-NIF-FIRST",
+        "nifbt.py (DWARF runtime, hello88): 19 resolve_mfa_impl -> call_nif_xregs_ref before the BIF"),
+    "LoadsImage.thunkReturn": ("thunkRet", "hv:ROW-REPR-BIFDIRECT-APPLY",
+        "C9: 352 bifDirect / 195 applyMfa calls with a non-FullRepr argument or result (hello88)"),
+    "RowSem.yield.1": ("tr = [.evYield]", "untested:U-RT-CALLS", "no probe compares the trace event"),
+    "RowSem.yield.2": ("w₁ = s.proc.world", "untested:U-RT-CALLS", ""),
+    "RowSem.raise.1": ("tr = []", "probe:C6", ""),
+    "RowSem.raise.2": ("w₁ = s.proc.world", "untested:U-RT-CALLS", ""),
+    "RowSem.raise.3": ("s'.m.regs arch.retReg = theNonValue", "probe:C6", ""),
+    "RowSem.raise.4": ("(if arch.arg s.m 1 = 0", "probe:C6", "class / reason / trace words against the arguments"),
+    "RowSem.raise.4.then": ("ctxWord abi s' .excClass = ctxWord abi s .excClass", "probe:C6", ""),
+    "RowSem.raise.4.else": ("ctxWord abi s' .excClass = arch.arg s.m 1", "probe:C6", ""),
+    "RowSem.makeFun.1": ("tr = []", "untested:U-RT-CALLS", "no probe compares the trace event"),
+    "RowSem.makeFun.2": ("w₁ = s.proc.world", "untested:U-RT-CALLS", ""),
+    "RowSem.makeFun.3": ("∃ f index caps, prog.funcAt", "probe:C16", "the returned HDR_FUN cell: FunEntry code = x-entry, arity / num_free, captures = x0..x(nfree-1), module and index per x-entry, OffSeparated"),
+    "RowSem.applyFun.1": ("FullRepr (heapView arch prog s) (arch.arg s.m 1) fv", "probe:C17", "Fun classified through FullRepr.closure (HDR_FUN without a FullRepr: counted, not checked)"),
+    "RowSem.applyFun.2": ("(arch.arg s.m 2).toNat = vals.length", "probe:C17", ""),
+    "RowSem.applyFun.3": ("vals.length ≤ abi.xRegs", "probe:C17", "arity + nfree > 16: counted, the row has no behaviour there"),
+    "RowSem.applyFun.4": ("ArgsRepr (heapView arch prog s)", "probe:C17", "x0..x(arity-1) unchanged at the return"),
+    "RowSem.applyFun.5": ("match fv with | .fn (.local m index arity) caps", "probe:C17", "local closure / badarity / badfun; an exported fun is the row's False case (counted)"),
+    "RowSem.bifDirect.1": ("prog.bifOfKey", "probe:C11", "the key decodes to a direct_bif.rs id on every call (rt-rows)"),
+    "RowSem.bifDirect.2": ("2 + arity ≤ arch.cArgs.length", "probe:C9", "hello88: at most 3 arguments (BIFDIRECT-ARGS-4 measured)"),
+    "RowSem.bifDirect.3": ("F0Builtin", "probe:C11", "the gate / ADMITTED check (b3 --gate log: 122 MFAs refused)"),
+    "RowSem.bifDirect.4": ("ArgsRepr", "hv:ROW-REPR-BIFDIRECT-APPLY", "C9 arguments (rdx, rcx, r8)"),
+    "RowSem.bifDirect.5": ("runtime.bifStep", "untested:U-ORACLE-BEAMRT",
+        "the A1 boundary differential covers 13 MFAs, not hello88's calls"),
+    "RowSem.bifDirect.6": ("match outcome with", "hv:ROW-REPR-BIFDIRECT-APPLY", "C9 result"),
+    "RowSem.applyMfa.1": ("unpack (arch.arg s.m 1)", "probe:C11", ""),
+    "RowSem.applyMfa.2": ("arity ≤ abi.xRegs", "probe:C9", "hello88: at most 4 arguments (APPLY-ARGS-XREGS measured)"),
+    "RowSem.applyMfa.3": ("if F0Builtin", "hv:APPLY-NIF-FIRST", "the resolver's order: a NIF first"),
+    "RowSem.applyMfa.3.then": ("∃ vals outcome", "hv:ROW-REPR-BIFDIRECT-APPLY", "C9 arguments / result"),
+    "RowSem.applyMfa.3.else": ("match exportOf", "hv:ROW-APPLY-UNDEF", "2 calls to an undefined export on hello88"),
+    "RowSem.grow.1": ("tr = []", "probe:C7", ""),
+    "RowSem.grow.2": ("w₁ = s.proc.world", "untested:U-RT-CALLS", ""),
+    "RowSem.grow.3": ("∃ frame", "probe:C7", "a GrowStack op; stack_limit lowered by the frame, never under the guard"),
+    "RowSat.1": ("(match row.resumes with", "probe:C1", "resumes = next; restart (hibernate) not seen on hello88"),
+    "RowSat.2": ("s'.outcome = .running", "model", ""),
+    "RowSat.3": ("s'.stackTop = s.stackTop", "untested:U-RT-CALLS", "decidable from the probe's snapshots (stack_lo / stack_hi before and after the call), to add"),
+    "RowSat.4": ("s'.stackLo = s.stackLo", "untested:U-RT-CALLS", "decidable from the probe's snapshots, to add"),
+    "RowSat.5": ("s'.m.env = prog.consts s'.func", "model",
+        "MState.env is MachConsts (prim ids, symbol addresses, div / float config): link-time constants in the code bytes, no register (TCB-LINK / U-IMAGE-LINKED)"),
+    "RowSat.6": ("s'.m.flags = none", "model", ""),
+    "RowSat.7": ("s'.m.mulOverflow = none", "model", ""),
+    "RowSat.8": ("s'.m.xflags = none", "model", ""),
+    "RowSat.9": ("s'.proc.ctxAddr = s.proc.ctxAddr", "probe:C2", ""),
+    "RowSat.10": ("s'.m.regs arch.ctxReg = s.m.regs arch.ctxReg", "probe:C2", ""),
+    "RowSat.11": ("(∀ r ∈ row.regsKept", "probe:C4", ""),
+    "RowSat.12": ("(∀ f, CtxReal abi f", "probe:C5", ""),
+    "RowSat.13": ("(row.resumes = .next → ∀ a, InStack", "probe:C10", "stack words: rt-rows stack_words_changed, C10 roots"),
+    "RowSat.14": ("(if row.collects then", "probe:C3,C8,C10", "CSRs, relocated roots, non-collecting rows keep dict / peers / mailbox (rt-rows self_changed)"),
+    "RowSat.15": ("∃ w₁, RowSem.holds", "probe:C6,C7,C9,C11", "the row's own effect: RowSem.* above"),
+    "RowSat.16": ("(if row.mayExhaust then", "hv:F0-ONE-PROCESS", "signals arrive during rows (fs.py); C12 exits set in fetch_signals"),
+    "RowSat.17": ("s'.proc.cursor = s.proc.cursor", "untested:U-RT-CALLS", ""),
+    "RowSat.18": ("(Separated arch abi s → Separated arch abi s')", "untested:U-RT-SEPARATED", "R-RT-SEPARATED"),
+    "RowSat.19": ("(OffInMem prog s", "untested:U-RT-SEPARATED", "R-RT-SEPARATED"),
+    "RowSat.20": ("(BinsInMem s", "untested:U-RT-SEPARATED", "R-RT-SEPARATED, MACHEV-BINS-IN-MEM"),
+    "TCB.TCB-LINK": ("the system linker", "untested:U-LINK-RESOLVE", ""),
+    "TCB.META-LOAD": ("ExportBoot.entered", "untested:U-LOAD-NOEXIT", "xprobe.py report mode"),
+    "TCB.TCB-ORACLE": ("single-process semantics", "hv:F0-ONE-PROCESS", ""),
+    "TCB.META-RT": ("NativeModel.abi / .runtime", "untested:U-RT-CALLS", "partly probed: C1-C12 on hello88"),
+    "TCB.RT-COLLECT-CONTRACT": ("META-RT, Front B (b)", "untested:RT-COLLECT-DIFF", ""),
+    "TCB.TCB-ISA": ("the Lean ISA models", "untested:U-ISA-X86-CI", "no run-dependent behaviour of hello88"),
+    "TCB.TCB-REFSEM": ("the reference semantics", "untested:U-REFSEM-CI", ""),
+    "TCB.TCB-AENEAS": ("Charon / Aeneas extraction", "untested:U-AENEAS-BREADTH", ""),
+    "TCB.TCB-LEAN": ("the Lean 4 kernel", "untested:U-LEAN-RECHECK", ""),
+    "TCB.TCB-RT-INFLATE": ("beamrt's zlib decoding", "untested:U-RT-INFLATE", ""),
+    "TCB.N-CLOSED": ("in a process of a certified image", "untested:U-N-CLOSED", "no probe runs a certified hello88 (b1 no(binary))"),
+}
+
+
+def read(rel):
+    return open(os.path.join(ROOT, rel), encoding="utf-8").read().split("\n")
+
+
+def one_line(s):
+    return re.sub(r"\s+", " ", re.sub(r"--[^\n]*", "", s)).strip()
+
+
+OPEN, CLOSE = "([{⟨", ")]}⟩"
+
+
+TAIL = re.compile(r"\s*(if|match|∀|∃|fun|let)\b|\s*[∀∃λ]")
+
+
+def split_top(s, sep="∧"):
+    """`s` split at its top-level `∧`, by Lean's precedence: `∧` binds tighter than `→`, `↔` and `∨`,
+    so a top-level one of those (before any tail below) makes the whole of `s` one assertion; a
+    conjunct that starts with `if` / `match` / `∀` / `∃` / `fun` / `let` runs to the end (their scope
+    does). Brackets are the only other structure read."""
+    out, depth, cur, i = [], 0, "", 0
+    tail = TAIL.match(s) is not None
+    if tail:
+        return [s.strip()]
+    while i < len(s):
+        c = s[i]
+        if c in OPEN:
+            depth += 1
+        elif c in CLOSE:
+            depth -= 1
+        if depth == 0 and c in "→↔∨":
+            return [s.strip()]
+        if depth == 0 and s.startswith(sep, i):
+            out.append(cur.strip()); cur = ""; i += len(sep)
+            if TAIL.match(s[i:]):
+                # the rest is one assertion, unless an implication / disjunction stands before it
+                out.append(s[i:].strip()); return out
+            continue
+        cur += c; i += 1
+    if cur.strip():
+        out.append(cur.strip())
+    return out
+
+
+def strip_exists(s):
+    m = re.match(r"∃\s+[^,]+,\s*(.*)$", s, re.S)
+    return m.group(1) if m else s
+
+
+def if_parts(s):
+    """`if C then A else B` (at depth 0, possibly in one pair of parentheses) -> (A, B), else None."""
+    t = s.strip()
+    if t.startswith("(") and t.endswith(")"):
+        t = t[1:-1].strip()
+    if not t.startswith("if "):
+        return None
+    depth, th, el = 0, None, None
+    for i, c in enumerate(t):
+        if c in OPEN:
+            depth += 1
+        elif c in CLOSE:
+            depth -= 1
+        elif depth == 0 and th is None and t.startswith(" then", i):
+            th = i
+        elif depth == 0 and th is not None and el is None and t.startswith(" else", i):
+            el = i
+    if th is None or el is None:
+        return None
+    return t[th + 5:el].strip(), t[el + 5:].strip()
+
+
+def assertions():
+    rows = []
+    # LoadsImage fields
+    g = read(GENERAL)
+    start = next(i for i, l in enumerate(g) if "structure _root_.BeamcProofs.Top.NativeModel.LoadsImage" in l)
+    i = start + 1
+    while i < len(g) and not g[i].startswith(("/--", "theorem", "def", "abbrev")):
+        m = re.match(r"  (\w+) : (.*)$", g[i])
+        if m:
+            rows.append(("LoadsImage." + m.group(1), "%s:%d" % (GENERAL, i + 1), m.group(2).strip()))
+        i += 1
+    # RowSem.holds branches
+    mv = read(MACHEV)
+    hs = next(i for i, l in enumerate(mv) if l.startswith("def RowSem.holds"))
+    he = next(i for i in range(hs + 1, len(mv)) if mv[i].startswith(("/--", "def ", "theorem ")))
+    branch, bline, buf = None, None, []
+    def flush():
+        if branch is None:
+            return
+        body = one_line("\n".join(buf))
+        for k, c in enumerate(split_top(strip_exists(body)), 1):
+            rid = "RowSem.%s.%d" % (branch, k)
+            rows.append((rid, "%s:%d" % (MACHEV, bline + 1), c))
+            ip = if_parts(c)
+            if ip:
+                rows.append((rid + ".then", "%s:%d" % (MACHEV, bline + 1), ip[0]))
+                rows.append((rid + ".else", "%s:%d" % (MACHEV, bline + 1), ip[1]))
+    for i in range(hs, he):
+        m = re.match(r"  \| \.(\w+)[^=]*=>\s*(.*)$", mv[i])
+        if m:
+            flush()
+            branch, bline, buf = m.group(1), i, [m.group(2)]
+        elif branch is not None:
+            buf.append(mv[i])
+    flush()
+    rows = [r for r in rows if not r[0].startswith("RowSem.unmodeled")]
+    # RowSat conjuncts
+    ss = next(i for i, l in enumerate(mv) if l.startswith("def RowSat"))
+    se = next(i for i in range(ss + 1, len(mv)) if mv[i].startswith(("/--", "def ", "theorem ")))
+    body_start = next(i for i in range(ss, se) if mv[i].rstrip().endswith(":= by") or re.match(r"\s+let k", mv[i]))
+    body = one_line("\n".join(mv[body_start + 1:se]))
+    k = 0
+    for c in split_top(body):
+        if c.startswith("∃ w₁,"):
+            parts = split_top(strip_exists(c))
+            rows.append(("RowSat.%d" % (k + 1), "%s:%d" % (MACHEV, ss + 1), "∃ w₁, " + parts[0])); k += 1
+            for p in parts[1:]:
+                rows.append(("RowSat.%d" % (k + 1), "%s:%d" % (MACHEV, ss + 1), p)); k += 1
+        else:
+            rows.append(("RowSat.%d" % (k + 1), "%s:%d" % (MACHEV, ss + 1), c)); k += 1
+    # TCB rows
+    for n, l in enumerate(read(SB + "/TCB.jsonl"), 1):
+        if l.strip() and not l.startswith("#"):
+            r = json.loads(l)
+            rows.append(("TCB." + r[0], "%s/TCB.jsonl:%d" % (SB, n), r[1]))
+    return rows
+
+
+def ids_of(name):
+    p = os.path.join(ROOT, SB, name)
+    if not os.path.exists(p):
+        return set()
+    return {json.loads(l)[0] for l in open(p) if l.strip() and not l.startswith("#")}
+
+
+def main():
+    hv_ids, unt_ids = ids_of("HELLO_VACUOUS.jsonl"), ids_of("TCB_UNTESTED.jsonl")
+    rows, out, bad, unreg = assertions(), [], [], []
+    counts = {}
+    for rid, src, text in rows:
+        v = VERDICTS.get(rid)
+        if v is None or not text.startswith(v[0]):
+            verdict, note = "none", "no verdict for this text" if v else "new assertion"
+            bad.append(rid)
+        else:
+            verdict, note = v[1], v[2]
+            kind, _, ref = verdict.partition(":")
+            if kind == "hv" and ref not in hv_ids or kind == "untested" and ref and ref not in unt_ids:
+                note = "cites %s, not in %s" % (ref, "HELLO_VACUOUS" if kind == "hv" else "TCB_UNTESTED")
+                bad.append(rid)
+            if verdict == "untested":
+                unreg.append(rid)
+        counts[verdict.split(":")[0]] = counts.get(verdict.split(":")[0], 0) + 1
+        out.append((rid, verdict, src, text[:160], note))
+    if "--tsv" in sys.argv:
+        with open(sys.argv[sys.argv.index("--tsv") + 1], "w") as f:
+            f.write("id\tverdict\tsource\ttext\tnote\n")
+            for r in out:
+                f.write("\t".join(r) + "\n")
+    for r in out:
+        print("%-28s %-34s %s  %s" % (r[0], r[1], r[2], r[3][:70]))
+    print("\n%d assertions: %s" % (len(out), ", ".join("%s %d" % kv for kv in sorted(counts.items()))))
+    print("unregistered (no probe, no TCB_UNTESTED row; hello-vacuous should count them): %s" % (", ".join(unreg) or "none"))
+    if bad:
+        print("no valid verdict: %s" % ", ".join(bad))
+    if "--check" in sys.argv and bad:
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
