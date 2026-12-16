@@ -104,7 +104,7 @@ pub enum StepKind {
     /// No observable effect: its writes are its value semantics. `fails != NONE`: the step
     /// leaves to `exit` when the failure predicate `fails` holds (a fallible arithmetic row).
     Float,
-    /// Erasable: no value semantics and no observable event after `eraseRuntimeEvents`
+    /// Erasable: no value semantics and no observable event after `eraseInternalEvents`
     /// (`Line`, an SSA `HeapCheck`, a yield / `RedsCheck` under `Side::SsaSsa`); either side
     /// may have any number.
     Stutter,
@@ -112,7 +112,13 @@ pub enum StepKind {
     /// identify it (SSA: instruction shape class and its non-operand fields; Mach: the call /
     /// runtime entry and its immediates), `args` are its operand nodes; its results are the
     /// step's `writes`, which the engine rebinds to fresh nodes shared by both sides.
-    Barrier { op: u32, imm: Vec<u64>, args: Vec<u32> },
+    ///
+    /// `roots` (Mach side): for a barrier that may collect (`certcheck_mach::barrier_collects`),
+    /// the call site's safepoint roots, the same locations a `Gc` step carries; the engine keeps
+    /// a register the barrier does not write only if it is a root holding a value or a GC-stable
+    /// word, or a GC-stable word (`certcheck_mach::gc_stable`). Empty for a barrier that does
+    /// not collect, and on the SSA side.
+    Barrier { op: u32, imm: Vec<u64>, args: Vec<u32>, roots: Vec<Loc> },
     /// A GC safepoint (Mach side, one-sided under `Side::SsaMach`; a Mach yield included):
     /// `roots` are the stack-map row's term locations (registers, frame slots), `kept` the
     /// locations of non-term lanes (`I64` / `Bool` / `F64`) the safepoint preserves. The engine

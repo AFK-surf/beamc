@@ -4,7 +4,7 @@ import BeamcProofs.Opt.Extracted.MergeBlocks
 namespace BeamcProofs.Sim.BeamToSsa.LiftOptimized
 
 open Spec FullMachine LiftGuard LiftReverse
-open BeamcProofs.Opt.FullPassSound (Segment eraseRuntimeEvents)
+open BeamcProofs.Opt.FullPassSound (Segment eraseInternalEvents)
 open BeamcProofs.Opt.Extracted
 open ProgramSimulation (Reachable Steps)
 open Aeneas Aeneas.Std Result BeamcCore.Opt
@@ -63,8 +63,8 @@ first shared instruction site. Both paths retain their actual observations. -/
 def EntryAlignment (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] (runtime : Runtime World) (source : SourceProgram)
     (target : LiftSsaExt.Program) (beam abiEntry : State World) : Prop :=
   ∃ s t ns nt sourceEvents targetEvents,
-    Segment (sourceStep runtime source) beam ns sourceEvents s ∧ eraseRuntimeEvents sourceEvents = [] ∧
-    Segment (LiftSsaExt.step runtime target) abiEntry nt targetEvents t ∧ eraseRuntimeEvents targetEvents = [] ∧
+    Segment (sourceStep runtime source) beam ns sourceEvents s ∧ eraseInternalEvents sourceEvents = [] ∧
+    Segment (LiftSsaExt.step runtime target) abiEntry nt targetEvents t ∧ eraseInternalEvents targetEvents = [] ∧
     Nonempty (CoupledCoverage core runtime source target s t)
 
 theorem EntryAlignment.atSite {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {runtime : Runtime World}

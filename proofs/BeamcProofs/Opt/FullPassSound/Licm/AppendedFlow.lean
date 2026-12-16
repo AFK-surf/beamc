@@ -62,7 +62,7 @@ theorem AppendedReference.advance {insertion : LinkedInsertion linked} (rows : L
     (silent : SilentInsertion runtime target round.result.mod_atom.val insertion.start insertion.bodies) :
     ∃ finish trace,
       Segment (FullSsa.step runtime target) middle (insertion.bodies.length + 1) trace finish ∧
-      eraseRuntimeEvents trace = [] ∧
+      eraseInternalEvents trace = [] ∧
       PairedRound insertion runtime oldAfter (withBudget finish oldAfter.process.reds) := by
   let params := details.prepared.originalHeader.params.val.map (slot linked.original.entry.params.val)
   let fresh := details.prepared.fresh.val.map (slot linked.original.entry.params.val)

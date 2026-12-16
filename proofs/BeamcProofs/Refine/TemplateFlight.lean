@@ -34,7 +34,7 @@ import BeamcProofs.Refine.TemplateSim
 namespace BeamcProofs.Top
 
 open BeamcProofs.Spec FullMachine
-open BeamcProofs.Opt.FullPassSound (StepFn Segment eraseRuntimeEvents eraseRuntimeEvents_append)
+open BeamcProofs.Opt.FullPassSound (StepFn Segment eraseInternalEvents eraseInternalEvents_append)
 
 /-! ## Ranks -/
 
@@ -81,14 +81,14 @@ variable {M S : Type} (midEdge : M → Trace → M → Prop) (midEnds : M → Tr
 was owed and the step's events, to a boundary. -/
 def Completes (s : S) (owed : Trace) (m' : M) : Prop :=
   ∃ n sourceTrace s', 0 < n ∧ Segment (resumeStep low) s n sourceTrace s' ∧
-    eraseRuntimeEvents sourceTrace = eraseRuntimeEvents owed ∧ R m' s'
+    eraseInternalEvents sourceTrace = eraseInternalEvents owed ∧ R m' s'
 
 /-- A middle end is matched by a source run ending in the same result, up to exit stack traces
 (`EndsUpTo`, `SCOPE-STACKTRACE`); the events before the end are matched exactly. -/
 def EndMatched (s : S) (owed output : Trace) (final : Final) : Prop :=
   ∃ n before last s', Segment (resumeStep low) s n before s' ∧
     EndsUpTo (stepEnds (resumeStep low)) s' last final ∧
-    eraseRuntimeEvents (before ++ last) = eraseRuntimeEvents (owed ++ output)
+    eraseInternalEvents (before ++ last) = eraseInternalEvents (owed ++ output)
 
 /-- **An instance in flight that finishes**, at rank `r`: every middle step completes the
 instance or stays in flight at a smaller rank (`next` assigns the successors their ranks), every
@@ -210,39 +210,39 @@ section Prepend
 variable {t t₁ : S} {tr₀ : Trace}
 
 theorem Completes.prepend (first : resumeStep low t = .next tr₀ t₁)
-    (silent : eraseRuntimeEvents tr₀ = []) {owed : Trace} {m' : M}
+    (silent : eraseInternalEvents tr₀ = []) {owed : Trace} {m' : M}
     (h : Completes low R t₁ owed m') : Completes low R t owed m' := by
   obtain ⟨n, st, s', _, seg, er, r⟩ := h
   refine ⟨n + 1, tr₀ ++ st, s', Nat.succ_pos _, .cons first seg, ?_, r⟩
-  rw [eraseRuntimeEvents_append, silent, List.nil_append, er]
+  rw [eraseInternalEvents_append, silent, List.nil_append, er]
 
 theorem EndMatched.prepend (first : resumeStep low t = .next tr₀ t₁)
-    (silent : eraseRuntimeEvents tr₀ = []) {owed output : Trace} {final : Final}
+    (silent : eraseInternalEvents tr₀ = []) {owed output : Trace} {final : Final}
     (h : EndMatched low t₁ owed output final) : EndMatched low t owed output final := by
   obtain ⟨n, before, last, s', seg, done, er⟩ := h
   refine ⟨n + 1, tr₀ ++ before, last, s', .cons first seg, done, ?_⟩
-  rw [List.append_assoc, eraseRuntimeEvents_append, silent, List.nil_append]
+  rw [List.append_assoc, eraseInternalEvents_append, silent, List.nil_append]
   exact er
 
 theorem Realized.prepend (first : resumeStep low t = .next tr₀ t₁)
-    (silent : eraseRuntimeEvents tr₀ = []) {owed : Trace}
+    (silent : eraseInternalEvents tr₀ = []) {owed : Trace}
     (h : Realized (stepEdge (resumeStep low)) (stepEnds (resumeStep low)) t₁ owed) :
     Realized (stepEdge (resumeStep low)) (stepEnds (resumeStep low)) t owed := by
   obtain ⟨k, trace, m', path, h⟩ := h
   refine ⟨k + 1, tr₀ ++ trace, m', .cons first path, ?_⟩
   rcases h with h | ⟨last, final, e, h⟩
   · left
-    rw [eraseRuntimeEvents_append, silent, List.nil_append]
+    rw [eraseInternalEvents_append, silent, List.nil_append]
     exact h
   · right
     refine ⟨last, final, e, ?_⟩
-    rw [List.append_assoc, eraseRuntimeEvents_append, silent, List.nil_append]
+    rw [List.append_assoc, eraseInternalEvents_append, silent, List.nil_append]
     exact h
 
 /-- **A source step without language-level events before an in-flight state** keeps it in
 flight at the same rank. -/
 theorem Flight.prepend (first : resumeStep low t = .next tr₀ t₁)
-    (silent : eraseRuntimeEvents tr₀ = []) {r : Nat × Nat} {m : M} {owed : Trace}
+    (silent : eraseInternalEvents tr₀ = []) {r : Nat × Nat} {m : M} {owed : Trace}
     (h : Flight midEdge midEnds low R stop inv r m t₁ owed) : Flight midEdge midEnds low R stop inv r m t owed := by
   -- `t₁` is an index of `Flight`: generalize it.
   suffices key : ∀ {r m t₁' owed}, Flight midEdge midEnds low R stop inv r m t₁' owed → t₁' = t₁ →

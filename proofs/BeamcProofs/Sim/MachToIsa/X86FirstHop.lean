@@ -27,7 +27,7 @@ namespace BeamcProofs.Sim
 
 open beamc_core BeamcProofs BeamcProofs.X86 BeamcProofs.Spec BeamcProofs.Spec.Mach MachEv
 open BeamcProofs.Top (Lane BlockExit BlockCover RelSeg RankedSimulationRel)
-open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents)
+open BeamcProofs.Opt.FullPassSound (eraseInternalEvents)
 
 variable {W : Type}
 

@@ -630,4 +630,127 @@ theorem literalValues_at {link : Frontend.Linkage} :
       simp only [List.getElem?_cons_succ] at found ⊢
       exact ih tailRun found
 
+/-! ### Every literal converts (`DECODE-LIT-TOTAL`) -/
+
+/-- What the narrow build's literal scan adds (`ssa::program::literal_shapes`): a map has as many
+values as keys, a bitstring's size fits its bytes, and an export's module and function atoms sit
+before it. -/
+def LiteralShapes (term : EtfTerm) : Prop :=
+  ∀ (i : Nat) (node : EtfNode), term.nodes.val[i]? = some node →
+    (∀ keys values, node = .Map keys values → keys.val.length = values.val.length) ∧
+    (∀ bytes size, node = .Binary bytes size → size.val ≤ bytes.val.length * 8) ∧
+    (∀ m f a, node = .Export m f a → m.val < i ∧ f.val < i)
+
+private theorem mapM_isSome {α β : Type} {f : α → Option β} :
+    ∀ {l : List α}, (∀ a ∈ l, (f a).isSome) → (l.mapM f).isSome := by
+  intro l
+  induction l with
+  | nil => intro _; simp
+  | cons a rest ih =>
+    intro each
+    rw [List.mapM_cons]
+    obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp (each a (by simp))
+    obtain ⟨xs, hxs⟩ := Option.isSome_iff_exists.mp (ih (fun b hb => each b (by simp [hb])))
+    rw [hx, hxs]
+    rfl
+
+/-- **Every node of a converted arena has its reference value.** The arena is post-ordered
+without native records, has `LiteralShapes`, and the lifter converted every node against the
+atom table whose duplicate-free names the linkage reads: then `Frontend.etfValue` is defined at
+node `k` with any fuel above `k`. -/
+theorem etfValue_total {link : Frontend.Linkage} {atoms : BeamcCore.Lift.ssa.atoms.AtomTable}
+    (names : link.names = atoms.names.val) (nodup : atoms.names.val.Nodup)
+    {term : EtfTerm} {base : U32}
+    (ordered : DecodedChildrenOrdered term) (recordFree : RecordFree term)
+    (shapes : LiteralShapes term)
+    (converts : ∀ k : Usize, k.val < term.nodes.val.length → ∃ node,
+      convert_node term k atoms base = ok (.Ok node)) :
+    ∀ (fuel k : Nat), k < fuel → k < term.nodes.val.length →
+      (Frontend.etfValue link term fuel k).isSome := by
+  -- an atom node has a value at any positive fuel
+  have atomSome : ∀ (fuel : Nat) (i : U32) (text : String) (id : U32),
+      term.nodes.val[i.val]? = some (.Atom text) → atoms.names.val[id.val]? = some text →
+      Frontend.etfValue link term (fuel + 1) i.val = some (.atom id.val) := by
+    intro fuel i text id atI named
+    simp only [Frontend.etfValue, atI, Option.bind_eq_bind, Option.bind_some]
+    rw [names, idxOf_of_nodup nodup named]
+    rfl
+  intro fuel
+  induction fuel with
+  | zero => intro k h; omega
+  | succ fuel ih =>
+    intro k hk inside
+    obtain ⟨source, atK⟩ : ∃ s, term.nodes.val[k]? = some s :=
+      ⟨_, List.getElem?_eq_getElem inside⟩
+    have child : ∀ c ∈ decodedChildren source, (Frontend.etfValue link term fuel c.val).isSome := by
+      intro c mem
+      have below := ordered k source atK c mem
+      exact ih c.val (by omega) (by omega)
+    obtain ⟨k', kVal⟩ : ∃ k' : Usize, k'.val = k :=
+      ⟨⟨BitVec.ofNat _ k⟩, by
+        simp only [UScalar.val]
+        rw [BitVec.toNat_ofNat]
+        exact Nat.mod_eq_of_lt (by have := term.nodes.property; scalar_tac)⟩
+    subst kVal
+    obtain ⟨node, converted⟩ := converts k' inside
+    obtain ⟨source', atK', shape⟩ := convert_node_spec converted
+    rw [atK] at atK'
+    obtain rfl := Option.some.inj atK'
+    obtain ⟨mapShape, binShape, exportShape⟩ := shapes k'.val source atK
+    simp only [Frontend.etfValue, atK, Option.bind_eq_bind, Option.bind_some]
+    cases shape with
+    | int _ => dsimp only; rfl
+    | bigInt _ => dsimp only; rfl
+    | @atom text id named =>
+      dsimp only
+      rw [names, idxOf_of_nodup nodup named]
+      rfl
+    | nil => dsimp only; rfl
+    | floatBits => dsimp only; rfl
+    | @tuple el out _ =>
+      dsimp only
+      obtain ⟨xs, hxs⟩ := Option.isSome_iff_exists.mp
+        (mapM_isSome (f := fun i : U32 => Frontend.etfValue link term fuel i.val)
+          (fun c mem => child c (by simpa [decodedChildren] using mem)))
+      simp [hxs]
+    | @cons head tail head' tail' _ _ =>
+      dsimp only
+      obtain ⟨h, hh⟩ := Option.isSome_iff_exists.mp (child head (by simp [decodedChildren]))
+      obtain ⟨t, ht⟩ := Option.isSome_iff_exists.mp (child tail (by simp [decodedChildren]))
+      simp [hh, ht]
+    | @binary bytes bytes' size _ =>
+      dsimp only
+      have fits := binShape bytes size rfl
+      simp only [BitSlice.extract, BitSlice.ofBytes, List.length_flatMap, List.length_map,
+        List.length_range, List.map_const', List.sum_replicate, smul_eq_mul]
+      rw [if_pos (by simp; omega)]
+      rfl
+    | @map keys values ks vs _ =>
+      dsimp only
+      have lengths := mapShape keys values rfl
+      simp only [alloc.vec.Vec.length, lengths, ne_eq, not_true_eq_false, ite_false]
+      obtain ⟨xs, hxs⟩ := Option.isSome_iff_exists.mp
+        (mapM_isSome (l := keys.val.zip values.val)
+          (f := fun (p : U32 × U32) => do
+            return (← Frontend.etfValue link term fuel p.1.val, ← Frontend.etfValue link term fuel p.2.val))
+          (by
+            rintro ⟨kk, vv⟩ mem
+            obtain ⟨a, ha⟩ := Option.isSome_iff_exists.mp
+              (child kk (by simp [decodedChildren, List.of_mem_zip mem |>.1]))
+            obtain ⟨b, hb⟩ := Option.isSome_iff_exists.mp
+              (child vv (by simp [decodedChildren, List.of_mem_zip mem |>.2]))
+            simp [ha, hb]))
+      have bindSome : ∀ o : Option (List (FullVal × FullVal)), o = some xs →
+          (o.bind fun a => some (FullVal.map a)).isSome = true := by
+        rintro _ rfl; rfl
+      exact bindSome _ hxs
+    | @exported m f m' f' arity mText fText mAt mNamed fAt fNamed =>
+      dsimp only
+      obtain ⟨mBelow, fBelow⟩ := exportShape m f arity rfl
+      obtain ⟨fuel', rfl⟩ : ∃ fuel', fuel = fuel' + 1 := ⟨fuel - 1, by omega⟩
+      simp only [atomSome fuel' m mText m' mAt mNamed, atomSome fuel' f fText f' fAt fNamed]
+      rfl
+    | record =>
+      exact (recordFree _ (List.mem_of_getElem? atK) _ _ _ _ _ rfl).elim
+
 end BeamcProofs.Sim.BeamToSsa.LiftLiteralValue

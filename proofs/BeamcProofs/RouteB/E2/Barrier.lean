@@ -97,14 +97,15 @@ theorem one_op_send {k : Std.U32}
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallRt .Send k) pos sp start on_path
       first prev sub = ok (.Ok o, p', ar', sp', on', first', prev', sub')) :
     p' = p ∧ sp' = sp ∧
-    ∃ a1 a2 pid msg ar1 ar2 args ws,
+    ∃ a1 a2 pid msg ar1 ar2 args ws ar3 roots,
       p.ri.args.val[1]? = some a1 ∧ p.ri.args.val[2]? = some a2 ∧
       mach_verify.segprod.reg p ar a1 sp = ok (pid, ar1) ∧
       mach_verify.segprod.reg p ar1 a2 sp = ok (msg, ar2) ∧
       mach_verify.segprod.call_clobbers p ar2
-        (Array.to_slice (Array.make 1#usize [UScalar.cast .U32 p.ri.cret])) = ok (ws, ar') ∧
+        (Array.to_slice (Array.make 1#usize [UScalar.cast .U32 p.ri.cret])) = ok (ws, ar3) ∧
+      mach_verify.segprod.call_roots p mf ar3 pos sp = ok (roots, ar') ∧
       args.val = [pid, msg] ∧
-      o = .Step (.Barrier mach_verify.segprod.B_SEND (alloc.vec.Vec.new Std.U64) args) ws := by
+      o = .Step (.Barrier mach_verify.segprod.B_SEND (alloc.vec.Vec.new Std.U64) args roots) ws := by
   unfold mach_verify.segprod.one_op at h
   try dsimp only at h
   obtain ⟨a1, ha1, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -117,6 +118,8 @@ theorem one_op_send {k : Std.U32}
   obtain ⟨sl, hsl, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨ws, ar3⟩, hws, h⟩ := (bind_eq_ok _ _ _).mp h
   try dsimp only at h
+  obtain ⟨⟨roots, arR⟩, hroots, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
   obtain ⟨v, hv, h⟩ := (bind_eq_ok _ _ _).mp h
   have e := Result.ok_injective h
   simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at e
@@ -126,8 +129,8 @@ theorem one_op_send {k : Std.U32}
   have es : Array.to_slice (Array.make 1#usize [c]) = sl := by
     first | exact Result.ok_injective hsl | (simp only [lift] at hsl; exact Result.ok_injective hsl)
   subst ec es
-  exact ⟨rfl, rfl, a1, a2, pid, msg, ar1, ar2, v, ws, vidx_some ha1, vidx_some ha2, hpid, hmsg, hws,
-    two_val hv, rfl⟩
+  exact ⟨rfl, rfl, a1, a2, pid, msg, ar1, ar2, v, ws, ar3, roots, vidx_some ha1, vidx_some ha2, hpid,
+    hmsg, hws, hroots, two_val hv, rfl⟩
 
 /-! ## T13 -/
 
@@ -261,9 +264,11 @@ theorem one_op_callFunc {func k : Std.U32} (direct : func.val < 4294967040)
     p' = p ∧ sp' = sp ∧ ∃ np nr, sigs.val[func.val]? = some (np, nr) ∧
       ∃ args ar1, mach_verify.segprod.arg_words p ar np sp = ok (.Ok args, ar1) ∧
       ∃ rets, mach_verify.segprod.ret_regs p nr = ok (.Ok rets) ∧
-      ∃ ws imm, mach_verify.segprod.call_clobbers p ar1 (alloc.vec.Vec.deref rets) = ok (ws, ar') ∧
+      ∃ ws ar2 roots imm,
+        mach_verify.segprod.call_clobbers p ar1 (alloc.vec.Vec.deref rets) = ok (ws, ar2) ∧
+        mach_verify.segprod.call_roots p mf ar2 pos sp = ok (roots, ar') ∧
         imm.val = [UScalar.cast .U64 func] ∧
-        o = .Step (.Barrier mach_verify.segprod.B_CALL_DIRECT imm args) ws := by
+        o = .Step (.Barrier mach_verify.segprod.B_CALL_DIRECT imm args roots) ws := by
   unfold mach_verify.segprod.one_op at h
   try dsimp only at h
   obtain ⟨t1, ht1, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -315,6 +320,8 @@ theorem one_op_callFunc {func k : Std.U32} (direct : func.val < 4294967040)
   try dsimp only at h
   obtain ⟨⟨ws, ar2⟩, hws, h⟩ := (bind_eq_ok _ _ _).mp h
   try dsimp only at h
+  obtain ⟨⟨roots, arR⟩, hroots, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
   obtain ⟨i5, hi5, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨v, hv, h⟩ := (bind_eq_ok _ _ _).mp h
   have e := Result.ok_injective h
@@ -328,7 +335,8 @@ theorem one_op_callFunc {func k : Std.U32} (direct : func.val < 4294967040)
   have hv4 : i4.val = func.val := by
     rw [← e4]; exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
   obtain ⟨hlt, hx⟩ := sidx_ok hp1
-  refine ⟨rfl, rfl, np, nr, ?_, args, ar1, haw, rets, hrr, ws, v, hws, one_val hv, rfl⟩
+  refine ⟨rfl, rfl, np, nr, ?_, args, ar1, haw, rets, hrr, ws, ar2, roots, v, hws, hroots, one_val hv,
+    rfl⟩
   rw [← hv4, List.getElem?_eq_getElem hlt, hx]
 
 /-! ## T8: `call_bif_direct` -/
@@ -443,10 +451,11 @@ theorem call_bif_direct_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.m
     ∃ m f n, mach_verify.segprod.direct_bif_fun atoms (UScalar.cast .U32 k) = ok (.Ok (m, f, n)) ∧
     2 + n.val ≤ p.ri.args.val.length ∧
     ∃ args ar1, args.val.length = n.val ∧ BifArgs p s ar ar1 args.val ∧
-    ∃ ws imm, mach_verify.segprod.call_clobbers p ar1
-        (Array.to_slice (Array.make 1#usize [UScalar.cast .U32 p.ri.cret])) = ok (ws, ar') ∧
+    ∃ ws ar2 roots imm, mach_verify.segprod.call_clobbers p ar1
+        (Array.to_slice (Array.make 1#usize [UScalar.cast .U32 p.ri.cret])) = ok (ws, ar2) ∧
+      mach_verify.segprod.call_roots p mf ar2 pos s = ok (roots, ar') ∧
       imm.val = [UScalar.cast .U64 m, UScalar.cast .U64 f] ∧
-      o = .Step (.Barrier mach_verify.segprod.B_CALL_BIF imm args) ws := by
+      o = .Step (.Barrier mach_verify.segprod.B_CALL_BIF imm args roots) ws := by
   unfold mach_verify.segprod.call_bif_direct at h
   obtain ⟨a1, ha1, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨ok1, hk, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -488,6 +497,8 @@ theorem call_bif_direct_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.m
   obtain ⟨sl, hsl, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨ws, ar2⟩, hws, h⟩ := (bind_eq_ok _ _ _).mp h
   try dsimp only at h
+  obtain ⟨⟨roots, arR⟩, hroots, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
   obtain ⟨i4, hi4, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨i5, hi5, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨v, hv, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -506,8 +517,8 @@ theorem call_bif_direct_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.m
     first | exact Result.ok_injective hi5 | (simp only [lift] at hi5; exact Result.ok_injective hi5)
   subst ekey ec es e4 e5
   obtain ⟨hlen, hall⟩ := call_bif_direct_loop_ok hl
-  exact ⟨a1, k, vidx_some ha1, hk, m, f, n, hr, guard, args, ar1, hlen, hall, ws, v, hws, two_val hv,
-    rfl⟩
+  exact ⟨a1, k, vidx_some ha1, hk, m, f, n, hr, guard, args, ar1, hlen, hall, ws, ar2, roots, v, hws,
+    hroots, two_val hv, rfl⟩
 
 /-- **T8, dispatch**: `CallFunc` on the direct-BIF thunk id is `call_bif_direct`'s step, the
 producer otherwise unchanged. -/

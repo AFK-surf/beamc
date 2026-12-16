@@ -75,7 +75,7 @@ theorem replayable_primitive_effect (runtime : Runtime World) (caller : Nat) (pr
 for scheduler reductions. It records the actual FullSsa transition. -/
 structure ReplayStep (runtime : Runtime World) (program : Program)
     (before after : State World) : Prop where
-  transition : ∃ tr, step runtime program before = .next tr after ∧ eraseRuntimeEvents tr = []
+  transition : ∃ tr, step runtime program before = .next tr after ∧ eraseInternalEvents tr = []
   process : after.process = { before.process with reds := after.process.reds }
 
 theorem ReplayStep.control {runtime : Runtime World} {program : Program} {before after : State World}
@@ -202,14 +202,14 @@ inductive Replay (runtime : Runtime World) (program : Program) : State World →
 
 theorem Replay.run {runtime : Runtime World} {program : Program} {before after : State World}
     (replay : Replay runtime program before after) :
-    (∃ tr, Steps (FullSsa.step runtime program) before tr after ∧ eraseRuntimeEvents tr = []) ∧
+    (∃ tr, Steps (FullSsa.step runtime program) before tr after ∧ eraseInternalEvents tr = []) ∧
     after.process = { before.process with reds := after.process.reds } := by
   induction replay with
   | refl state => exact ⟨⟨[], .refl state, rfl⟩, rfl⟩
   | step first _ ih =>
     obtain ⟨⟨events, transition, hidden⟩, process⟩ := first
     obtain ⟨⟨rest, suffix, invisible⟩, restored⟩ := ih
-    refine ⟨⟨events ++ rest, .next transition suffix, by simp [eraseRuntimeEvents_append, hidden, invisible]⟩, ?_⟩
+    refine ⟨⟨events ++ rest, .next transition suffix, by simp [eraseInternalEvents_append, hidden, invisible]⟩, ?_⟩
     conv_lhs => rw [restored, process]
 
 /-- After a failed attempt and a replayed original body, the composed
@@ -219,8 +219,8 @@ theorem Replay.before_original {runtime : Runtime World} {program : Program}
     (attempt : Replay runtime program before retry)
     (original : Steps (FullSsa.step runtime program) retry events after) :
     ∃ combined, Steps (FullSsa.step runtime program) before combined after ∧
-      eraseRuntimeEvents combined = eraseRuntimeEvents events := by
+      eraseInternalEvents combined = eraseInternalEvents events := by
   obtain ⟨⟨seen, prefixRun, hidden⟩, _⟩ := attempt.run
-  exact ⟨seen ++ events, prefixRun.append original, by simp [eraseRuntimeEvents_append, hidden]⟩
+  exact ⟨seen ++ events, prefixRun.append original, by simp [eraseInternalEvents_append, hidden]⟩
 
 end BeamcProofs.Opt.Extracted.Specret

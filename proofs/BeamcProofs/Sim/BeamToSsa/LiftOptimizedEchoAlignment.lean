@@ -146,12 +146,7 @@ theorem echoAlignment (atoms : alloc.vec.Vec String) (raw : SourceProgram)
     .cons debit (.cons jump (.nil _)), rfl, ?_⟩
   apply Nonempty.intro
   apply Coverage.couple (agreement := agree)
-  refine ⟨?_, ?_, ?_⟩
-  · intro s _ _ _ m f args mode _ _ _ _ reached _ _ fetched
-    obtain rfl := reachable_done last reached
-    change (echoFolded raw ids).fetch ⟨31, 3⟩ = _ at fetched
-    rw [foldedRows.2] at fetched
-    cases fetched
+  refine ⟨?_, ?_⟩
   · intro s _ _ _ reached _ _ step
     obtain rfl := reachable_done last reached
     rw [last] at step
@@ -371,9 +366,9 @@ theorem echoResumableHop (atoms : alloc.vec.Vec String) (raw : SourceProgram)
     (site : LiftMixed.FrameSite (echoCore atoms) echoSourceBody.frame echoSSABody.frame) :
     ∃ s t ns nt sourceEvents targetEvents,
       Segment (sourceStep echoRuntime (echoFolded raw ids)) echoSourceStart ns sourceEvents s ∧
-      eraseRuntimeEvents sourceEvents = [] ∧
+      eraseInternalEvents sourceEvents = [] ∧
       Segment (LiftSsaExt.step echoRuntime (echoTarget atoms)) echoSSAStart nt targetEvents t ∧
-      eraseRuntimeEvents targetEvents = [] ∧
+      eraseInternalEvents targetEvents = [] ∧
       Nonempty (BeamcProofs.Top.ResumableHop (LiftSsaExt.step echoRuntime (echoTarget atoms))
         (sourceStep echoRuntime (echoFolded raw ids)) t s) := by
   obtain ⟨s, t, ns, nt, sourceEvents, targetEvents, path, sourceQuiet, targetPath, targetQuiet,

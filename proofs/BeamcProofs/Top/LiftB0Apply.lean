@@ -539,7 +539,7 @@ structure ApplyTailCursor (source : LiftGuard.SourceProgram) (program : LiftSsaE
   projected : LiftSsaExt.program core external = some program
   uniqueFunctionIds : (core.functions.val.map (fun f => f.id.val)).Nodup
   fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val
-  valuesFit : site.state.val_types.val.length + 4 < 2 ^ 32
+  valuesFit : site.state.val_types.val.length + 1 < 2 ^ 32
   ins : beam.BeamInstr
   arity : U64
   importIndex : U64
@@ -616,7 +616,7 @@ theorem ApplyTailCursor.placed {runtime : Runtime World} {source : LiftGuard.Sou
   obtain rfl := Option.some.inj found4
   have rowAt : resolved.blocks.val[site.current.val]? = some { site.prefixRow with instrs := i4 } := by
     rw [upd4, rows3, upd2, List.set_set, List.getElem?_set_self inside]
-  obtain ⟨after', ran', closed, closedAt⟩ := LiftCall.external_tail_dispatch site.state resolved
+  obtain ⟨after', ran', closed, closedAt, -⟩ := LiftCall.external_tail_dispatch site.state resolved
     site.lifted.input site.bytecode site.block cursor.bytecode cursor.opcode
     cursor.arityArg cursor.importArg readArgs cursor.imported selected c4 rowAt
   obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective (dispatch.symm.trans ran'))

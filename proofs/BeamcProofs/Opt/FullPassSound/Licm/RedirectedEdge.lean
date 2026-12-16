@@ -81,9 +81,9 @@ theorem AppendedReference.take_redirected_edge {insertion : LinkedInsertion link
     change middle.frame.regs = sampleAfter.frame.regs at midReg
     have newReg : sampleAfter.frame.regs = newRegs := congrArg Frame.regs targetFrame
     rw [newReg] at midReg
-    have notices : eraseRuntimeEvents (trace ++ oldTrace) = eraseRuntimeEvents observed := by
+    have notices : eraseInternalEvents (trace ++ oldTrace) = eraseInternalEvents observed := by
       rw [← sameEvents]
-      simp [eraseRuntimeEvents_append, quiet, quietTarget]
+      simp [eraseInternalEvents_append, quiet, quietTarget]
     have freshUnique := (details.fresh_bounds conditions.checked conditions.instructionsFit conditions.typeFits).1
     have enoughValues := (List.mapM_eq_some_iff_forall₂.mp oldRead).length_eq
     obtain ⟨regs, installs, fetched, _⟩ := forwarded_arguments (regs := new.frame.regs)

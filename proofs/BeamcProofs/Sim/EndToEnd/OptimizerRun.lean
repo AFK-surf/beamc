@@ -10,7 +10,7 @@ namespace BeamcProofs.Sim.EndToEnd
 open Aeneas.Std Result
 open BeamcProofs.Spec
 open FullMachine (State)
-open Opt.FullPassSound (eraseRuntimeEvents eraseRuntimeEvents_append eraseRuntimeEvents_eraseYields)
+open Opt.FullPassSound (eraseInternalEvents eraseInternalEvents_append eraseInternalEvents_eraseYields)
 open Opt.Extracted
 
 inductive SelectedTermination {S : Type} (group : S → Trace → S → Prop)
@@ -28,20 +28,20 @@ theorem TraceSelection.terminates {World : Type} {isa : Mach.LTS} {abi : EventAB
     (run : SelectedTermination selected.group selected.stops native trace final)
     {start : State World} (initial : selected.represents start native) :
     ∃ fuel events, TracedStep.run machStep fuel start = (events, some (.inl final)) ∧
-      eraseRuntimeEvents events = eraseRuntimeEvents trace := by
+      eraseInternalEvents events = eraseInternalEvents trace := by
   induction run generalizing start with
   | finish stops =>
     obtain ⟨events, returned, same⟩ := selected.finish _ _ _ _ initial stops
-    have observes := congrArg eraseRuntimeEvents same
-    rw [eraseRuntimeEvents_eraseYields, eraseRuntimeEvents_eraseYields] at observes
+    have observes := congrArg eraseInternalEvents same
+    rw [eraseInternalEvents_eraseYields, eraseInternalEvents_eraseYields] at observes
     exact ⟨1, events, by simp only [TracedStep.run, returned], observes.symm⟩
   | step group _ ih =>
     obtain ⟨next, first, advanced, related, same⟩ := selected.step _ _ _ _ initial group
     obtain ⟨fuel, rest, finished, agrees⟩ := ih related
-    have head := congrArg eraseRuntimeEvents same
-    rw [eraseRuntimeEvents_eraseYields, eraseRuntimeEvents_eraseYields] at head
+    have head := congrArg eraseInternalEvents same
+    rw [eraseInternalEvents_eraseYields, eraseInternalEvents_eraseYields] at head
     exact ⟨fuel + 1, first ++ rest, by simp only [TracedStep.run, advanced, finished],
-      by rw [eraseRuntimeEvents_append, eraseRuntimeEvents_append, ← head, agrees]⟩
+      by rw [eraseInternalEvents_append, eraseInternalEvents_append, ← head, agrees]⟩
 
 /-- Success of either public extracted optimizer entry point. -/
 inductive OptimizerResult (p : BeamcCore.Opt.ssa.SsaProgram) (plan : BeamcCore.Opt.witness.ProgramWitness)

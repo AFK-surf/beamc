@@ -256,7 +256,7 @@ theorem f0Functions_of_narrow (real : RealLift core)
       real.beam.modules.val[info.module.val]? = some m → BeamcProofs.Sim.BeamToSsa.LiftF0Rows.F0Function m info := by
   obtain ⟨modules, _, few, ranges⟩ := check_narrow_ok narrow
   exact BeamcProofs.Sim.BeamToSsa.LiftFuncRows.f0Function_of_ranges real.prepares
-    (fun m mem ins insMem => narrow_instr_true ((modules m mem).2.1 ins insMem))
+    (fun m mem ins insMem => narrow_instr_true ((modules m mem).1 ins insMem))
     (fun m mem => (ranges m mem).1) few
 
 /-- **`ConstTyped core`** from the narrow check. -/

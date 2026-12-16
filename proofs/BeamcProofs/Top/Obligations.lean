@@ -33,7 +33,7 @@ open BeamcProofs.Sim
 open BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Sim.EndToEnd
 open BeamcProofs.Opt.FullPassSound (ExportedCall ProgramPipelineSound ProgramReachable InfiniteRun
-  VisiblePrefix InfiniteTraceRefinesAt eraseRuntimeEvents)
+  VisiblePrefix InfiniteTraceRefinesAt eraseInternalEvents)
 open BeamcProofs.Opt.Extracted
 
 /-! ## The backend -/

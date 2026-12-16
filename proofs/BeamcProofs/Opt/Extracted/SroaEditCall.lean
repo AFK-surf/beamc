@@ -91,7 +91,7 @@ theorem CallEdit.edited_call (entries : ReferenceExternalEntries { p0 with funct
       Segment (step runtime source) s 2 trace s' ∧
       Related (edit.rel p0 source) (edit.view p0 code.original.entry.params.val) (edit.WrapCont wB resW)
         (edit.EditCont p0 code.original.entry.params.val) (Flagged source) s' t' ∧
-      eraseRuntimeEvents trace = eraseRuntimeEvents output := by
+      eraseInternalEvents trace = eraseInternalEvents output := by
   obtain ⟨unique, below, inScope, _, _⟩ := ready
   let entry := code.original.entry.params.val
   obtain ⟨sameModule, tpc, _⟩ := related.frame.point
@@ -247,7 +247,7 @@ theorem CallEdit.edited_call (entries : ReferenceExternalEntries { p0 with funct
           · exact ⟨related.frame.targetHandlers, rfl⟩
           · exact related.savedTarget c later
       · simp only [List.append_nil]
-        rw [eraseRuntimeEvents_append, charge_erased, charge_erased, charge_erased]
+        rw [eraseInternalEvents_append, charge_erased, charge_erased, charge_erased]
         rfl
     · left
       rw [stepT]

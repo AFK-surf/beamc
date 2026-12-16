@@ -92,7 +92,7 @@ inductive InlineRankedSite {World : Type} (runtime : Runtime World)
         ∃ n trace s',
           Segment (FullSsa.step runtime source) s n trace s' ∧
           related s' t' ∧
-          eraseRuntimeEvents trace = eraseRuntimeEvents obs ∧
+          eraseInternalEvents trace = eraseInternalEvents obs ∧
           (n = 0 → rank t' s' < rank t s)) →
       InlineRankedSite runtime source target out related rank s t
 
@@ -110,9 +110,9 @@ theorem InlineRankedSite.toSite {World : Type} {runtime : Runtime World}
   | retained m _ => exact .retained m
 
 private theorem charge_erase_eq_ft {World : Type} (runtime : Runtime World) (reds cost : Nat) :
-    eraseRuntimeEvents (Spec.charge runtime.sliceReds reds cost).1 = [] := by
+    eraseInternalEvents (Spec.charge runtime.sliceReds reds cost).1 = [] := by
   unfold Spec.charge
-  split <;> simp [eraseRuntimeEvents, yieldTrace]
+  split <;> simp [eraseInternalEvents, yieldTrace]
 
 theorem inlineRankedSite_progress {World : Type} {runtime : Runtime World}
     {source target : Program} {p q : ssa.SsaProgram} {facts next : opt.facts.Facts}
@@ -125,7 +125,7 @@ theorem inlineRankedSite_progress {World : Type} {runtime : Runtime World}
     ∃ n trace s',
       Segment (FullSsa.step runtime source) s n trace s' ∧
       related s' t' ∧
-      eraseRuntimeEvents trace = eraseRuntimeEvents obs ∧
+      eraseInternalEvents trace = eraseInternalEvents obs ∧
       (n = 0 → rank t' s' < rank t s) := by
   cases site with
   | enter enterSite =>
@@ -168,7 +168,7 @@ theorem inlineRankedSite_progress {World : Type} {runtime : Runtime World}
     obtain ⟨n, seg⟩ := steps_to_segment steps
     refine ⟨n + 1, (s.charge runtime cost).1 ++ actual, next, Segment.cons sStep seg, rel, ?_,
       fun h => by omega⟩
-    simp only [eraseRuntimeEvents_append, State.charge, charge_erase_eq_ft, List.nil_append, hobs]
+    simp only [eraseInternalEvents_append, State.charge, charge_erase_eq_ft, List.nil_append, hobs]
   | retained _ progress => exact progress targetStep
 
 /-- Named constructor-dispatched ranked link for `InlineRefinement.Site`, matching
@@ -216,7 +216,7 @@ inductive SpecretRankedSite {World : Type} (runtime : Runtime World)
         ∃ n trace s',
           Segment (FullSsa.step runtime source) s n trace s' ∧
           related s' t' ∧
-          eraseRuntimeEvents trace = eraseRuntimeEvents obs ∧
+          eraseInternalEvents trace = eraseInternalEvents obs ∧
           (n = 0 → rank t' s' < rank t s)) →
       SpecretRankedSite runtime source target out related rank s t
 
@@ -244,7 +244,7 @@ theorem specretRankedSite_progress {World : Type} {runtime : Runtime World}
     ∃ n trace s',
       Segment (FullSsa.step runtime source) s n trace s' ∧
       related s' t' ∧
-      eraseRuntimeEvents trace = eraseRuntimeEvents obs ∧
+      eraseInternalEvents trace = eraseInternalEvents obs ∧
       (n = 0 → rank t' s' < rank t s) := by
   cases site with
   | attempt hstep rel hrank =>
@@ -284,7 +284,7 @@ theorem specretRankedSite_progress {World : Type} {runtime : Runtime World}
       obtain ⟨n, seg⟩ := steps_to_segment path
       refine ⟨n + 1, events ++ ([] ++ []), reached,
         Segment.append seg (Segment.cons takes (.nil reached)), next, ?_, fun h => by omega⟩
-      simpa only [List.append_nil, eraseRuntimeEvents, List.filter_nil] using hidden
+      simpa only [List.append_nil, eraseInternalEvents, List.filter_nil] using hidden
   | retained _ progress =>
     exact progress targetStep
 

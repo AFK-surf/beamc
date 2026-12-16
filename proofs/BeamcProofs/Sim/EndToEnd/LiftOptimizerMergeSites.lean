@@ -12,7 +12,7 @@ open Spec FullMachine
 open BeamToSsa.LiftSsaExt
 open BeamcProofs.Opt.Extracted
 open BeamcProofs.Opt.Extracted.ProgramSimulation (Steps)
-open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents)
+open BeamcProofs.Opt.FullPassSound (eraseInternalEvents)
 
 variable {World : Type}
 
@@ -67,13 +67,13 @@ structure MergeSegment (runtime : Runtime World) (before after : Program)
     (leftEvents rightEvents : Trace) (s t s' t' : State World) : Prop where
   source : Steps (step runtime before) s leftEvents s'
   target : Steps (step runtime after) t rightEvents t'
-  visible : eraseRuntimeEvents leftEvents = eraseRuntimeEvents rightEvents
+  visible : eraseInternalEvents leftEvents = eraseInternalEvents rightEvents
 
 theorem MergeSegment.single {runtime : Runtime World} {before after : Program}
     {leftEvents rightEvents : Trace} {s t s' t' : State World}
     (left : step runtime before s = .next leftEvents s')
     (right : step runtime after t = .next rightEvents t')
-    (visible : eraseRuntimeEvents leftEvents = eraseRuntimeEvents rightEvents) :
+    (visible : eraseInternalEvents leftEvents = eraseInternalEvents rightEvents) :
     MergeSegment runtime before after leftEvents rightEvents s t s' t' :=
   ⟨by simpa only [List.append_nil] using Steps.next left (.refl s'),
    by simpa only [List.append_nil] using Steps.next right (.refl t'), visible⟩
@@ -124,12 +124,12 @@ theorem MergeSegment.primitive (runtime : Runtime World) {before after : Program
 
 private theorem merge_jump (runtime : Runtime World) (state : State World) (destination : Nat) :
     ∃ events next, jump runtime state destination = .next events next ∧
-      eraseRuntimeEvents events = [] ∧ next.frame.regs = state.frame.regs ∧
+      eraseInternalEvents events = [] ∧ next.frame.regs = state.frame.regs ∧
       next.frame.caught = state.frame.caught ∧ next.frame.point = ⟨state.currentModule, destination⟩ := by
   unfold jump
   split
   · refine ⟨(state.charge runtime 1).1, (state.charge runtime 1).2.atPc destination, rfl, ?_, rfl, rfl, rfl⟩
-    change eraseRuntimeEvents (Spec.charge runtime.sliceReds state.process.reds 1).1 = []
+    change eraseInternalEvents (Spec.charge runtime.sliceReds state.process.reds 1).1 = []
     unfold Spec.charge
     split <;> rfl
   · exact ⟨[], _, rfl, rfl, rfl, rfl, rfl⟩

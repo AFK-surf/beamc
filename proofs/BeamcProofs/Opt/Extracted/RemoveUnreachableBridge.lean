@@ -169,7 +169,7 @@ structure RuStepResult {World : Type} (runtime : Runtime World)
     ∃ n trace s',
       Segment (FullSsa.step runtime source) s n trace s' ∧
       env.RuRel s' t' ∧
-      eraseRuntimeEvents trace = eraseRuntimeEvents obs ∧
+      eraseInternalEvents trace = eraseInternalEvents obs ∧
       (n = 0 → (0 : Nat) < 0)
   /-- The lockstep also covers stuck targets: the source is stuck at the same pair. -/
   stuck : FullSsa.step runtime target t = .stuck → FullSsa.step runtime source s = .stuck
