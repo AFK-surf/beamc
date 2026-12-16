@@ -1788,12 +1788,19 @@ fn rt_entries_match_the_lean_table() {
             suspends: flag(fields[5]),
             may_exit: flag(fields[6]),
             admitted: false,
+            fetch_local: true,
         });
     }
-    assert_eq!(lean.len(), RT_ENTRIES.len(), "Lean rows {lean:?}");
+    // Every Lean row is the Rust row of its key; a Rust row with no Lean row (no `MachEv`
+    // semantics yet) is not admitted.
+    for l in lean.iter() {
+        let e = RT_ENTRIES.iter().find(|e| e.key == l.key).unwrap_or_else(|| panic!("{:?} not in Rust", l.key));
+        assert_eq!(RtEntry { admitted: false, fetch_local: true, ..*e }, *l, "row {:?}", e.key);
+    }
     for e in RT_ENTRIES.iter() {
-        let l = lean.iter().find(|l| l.key == e.key).unwrap_or_else(|| panic!("{:?} not in Lean", e.key));
-        assert_eq!(RtEntry { admitted: false, ..*e }, *l, "row {:?}", e.key);
+        if !lean.iter().any(|l| l.key == e.key) {
+            assert!(!e.admitted, "{:?} admitted without a MachEv row", e.key);
+        }
     }
 }
 
@@ -1805,11 +1812,27 @@ fn rt_entries_invariants() {
     use super::table::*;
     use crate::abi_names::native_thunk::NativeThunk as T;
     for (i, e) in RT_ENTRIES.iter().enumerate() {
-        assert_eq!(e.footprint & CERTIFIED_FOOTPRINT, e.footprint, "{:?}", e.key);
+        if e.admitted {
+            assert_eq!(e.footprint & CERTIFIED_FOOTPRINT, e.footprint, "{:?}", e.key);
+        }
         assert!(!(e.kind.is_spec() && e.suspends), "{:?}", e.key);
         for f in &RT_ENTRIES[i + 1..] {
             assert_ne!(e.key, f.key);
         }
+    }
+    // FETCH-LOCAL is a property of builtin requests, not of thunk rows (Front C, 12-16): `Yield`
+    // is the row that fetches signals, so it says false.
+    assert!(!RT_ENTRIES.iter().find(|e| e.key == T::Yield).unwrap().fetch_local);
+    // The builtin rows: every admitted builtin is non-suspending and fetch-local, within the
+    // certified footprint (v2.1 §4; Front C's FETCH-LOCAL), and a call's collect / suspend is
+    // the thunk's or the builtin's.
+    let packed = RT_ENTRIES.iter().find(|e| e.key == T::ApplyMfaPacked).copied().unwrap();
+    for b in ADMITTED.iter() {
+        assert!(!b.suspends, "{}:{}/{} suspends", b.module, b.function, b.arity);
+        assert!(b.fetch_local, "{}:{}/{} not fetch-local", b.module, b.function, b.arity);
+        assert_eq!(b.footprint & CERTIFIED_FOOTPRINT, b.footprint);
+        assert_eq!(call_collects(packed, *b), packed.collects || b.collects);
+        assert!(!call_suspends(packed, *b));
     }
     let admitted: Vec<_> = RT_ENTRIES.iter().filter(|e| e.admitted).map(|e| e.key).collect();
     assert_eq!(admitted, [T::Yield, T::Raise, T::ApplyMfaPacked]);
