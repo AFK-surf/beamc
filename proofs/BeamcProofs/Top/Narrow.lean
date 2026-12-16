@@ -476,12 +476,13 @@ private theorem narrow_fun_shapes {ins : beam.BeamInstr} (h : ssa.program.narrow
       obtain ⟨n, rfl, le⟩ := arity_below_true h
       have len := vec_len_eq three
       have g1 := vec_get h1
-      generalize ins.args.val = args at len g1 ⊢
-      match args, len with
-      | [x, y, z], _ =>
-        have g1' : y = .Unsigned n := by simpa using g1
-        subst g1'
-        exact ⟨x, z, n, rfl, le⟩
+      obtain ⟨x, y, z, hl⟩ : ∃ x y z, ins.args.val = [x, y, z] := by
+        match h' : ins.args.val, len with
+        | [x, y, z], _ => exact ⟨x, y, z, h'⟩
+      rw [hl] at g1
+      have g1' : y = .Unsigned n := by simpa using g1
+      subst g1'
+      exact ⟨x, z, n, hl, le⟩
     · simp [three] at h
 
 /-- `make_fun3` accepted by the narrow check: its shape and scalar free variables. -/
