@@ -79,7 +79,8 @@ theorem CompileSpec.funIndex_empty {raw : List (Slice Std.U8)} {target : BeamcCo
     refine funIndexOf_empty (fun m' mem => ?_) m id
     rw [planProg] at mem
     obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem mem
-    -- TODO(FunT switch, G4-try): `funIndex_empty` no longer holds with a FunT; its sites move to the
+    -- TODO(FunT switch: liftHop (Front B) / lowLinks, lowHop (C2) / openObligations (V5) owners):
+    -- `funIndex_empty` no longer holds with a FunT; delete it once those four General sites use the
     -- `_with` forms on `feat/g4try-funindex-nonempty`. WIP stub.
     sorry
   · rfl
