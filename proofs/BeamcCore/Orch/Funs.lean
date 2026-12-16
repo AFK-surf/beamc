@@ -717,7 +717,7 @@ def closure_rows.check_local_funs_loop1
     Source: 'crates/beamc-core/src/closure_rows.rs' -/
 @[rust_loop_body]
 def closure_rows.check_local_funs_loop2.body
-  (certified : Bool) (n : Std.Usize) (counts : alloc.vec.Vec Std.U32)
+  (n : Std.Usize) (counts : alloc.vec.Vec Std.U32)
   (row_free : alloc.vec.Vec Std.U32) (ok1 : Bool) (g : Std.Usize) :
   Result (ControlFlow (Bool × Std.Usize) Bool)
   := do
@@ -730,21 +730,20 @@ def closure_rows.check_local_funs_loop2.body
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
         row_free g
     let g1 ← g + 1#usize
-    ok (cont (ok1 && (((i = closure_rows.NO_COUNT) || (i1 = i)) && ((¬
-      certified) || (i = closure_rows.NO_COUNT))), g1))
+    ok (cont (ok1 && ((i = closure_rows.NO_COUNT) || (i1 = i)), g1))
   else ok (done ok1)
 
 /-- [beamc_core::closure_rows::check_local_funs]: loop 3:
     Source: 'crates/beamc-core/src/closure_rows.rs' -/
 @[rust_loop]
 def closure_rows.check_local_funs_loop2
-  (certified : Bool) (n : Std.Usize) (counts : alloc.vec.Vec Std.U32)
-  (ok1 : Bool) (row_free : alloc.vec.Vec Std.U32) (g : Std.Usize) :
+  (n : Std.Usize) (counts : alloc.vec.Vec Std.U32) (ok1 : Bool)
+  (row_free : alloc.vec.Vec Std.U32) (g : Std.Usize) :
   Result Bool
   := do
   loop
-    (fun (ok2, g1) => closure_rows.check_local_funs_loop2.body certified n
-      counts row_free ok2 g1)
+    (fun (ok2, g1) => closure_rows.check_local_funs_loop2.body n counts
+      row_free ok2 g1)
     (ok1, g)
 
 /-- [beamc_core::closure_rows::check_local_funs]:
@@ -776,8 +775,7 @@ def closure_rows.check_local_funs
         let (ok2, row_free1) ←
           closure_rows.check_local_funs_loop1 prog.functions out.funcs tail
             certified n counts first rows ok1 row_free 0#u32 0#usize 0#usize
-        closure_rows.check_local_funs_loop2 certified n counts ok2 row_free1
-          0#usize
+        closure_rows.check_local_funs_loop2 n counts ok2 row_free1 0#usize
 
 /-- [beamc_core::ssa::program::NO_FUN_INDEX]
     Source: 'crates/beamc-core/src/ssa/program.rs'
