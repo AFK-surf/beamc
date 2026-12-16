@@ -106,6 +106,7 @@ theorem programExt_exports_callee {funIndex : Option BeamcProofs.Opt.Extracted.C
     (hx : (programLink p).exportId g.mod_atom.val n a = some id) :
     c.exports g.mod_atom.val n a = .function gpc := by
   have hx' : exportId p g.mod_atom.val n a = some id := hx
+  have hxT : (programLink p funIndex).exportId g.mod_atom.val n a = some id := hx
   have hl' : callee p id = some (g, gpc) := hl
   unfold callee at hl'
   simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at hl'
@@ -122,6 +123,7 @@ theorem programExt_exports_callee {funIndex : Option BeamcProofs.Opt.Extracted.C
     obtain ⟨code, -, hc⟩ := hc
     cases hc
     first
+    | simp [hxT, hfe]
     | simp [hx, hfe]
     | simp [hx', hfe]
     | simp [programLink, hx', hfe]

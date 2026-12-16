@@ -32,10 +32,10 @@ theorem lowered_of_placed {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFul
     (entryParams : ∃ blk, fc.fn.blocks.val.head? = some blk ∧ blk.params.val = fc.entry) :
     (∀ pc ins, fc.InstrAt pc ins → ∃ blk resume,
       (code.blocks fc.modAtom)[pc]? = some blk ∧
-        instrExt (.ofProgram p) fc.fn fc.base fc.entry ins (programLink p) resume = some blk) ∧
+        instrExt (.ofProgram p) fc.fn fc.base fc.entry ins (programLink p funIndex) resume = some blk) ∧
     (∀ pc term, fc.TermAt pc term → ∃ blk,
       (code.blocks fc.modAtom)[pc]? = some blk ∧
-        termBlockExt fc.fn fc.base fc.entry term (programLink p) pc = some blk) := by
+        termBlockExt fc.fn fc.base fc.entry term (programLink p funIndex) pc = some blk) := by
   obtain ⟨fcode, hlink, hnames⟩ := programExt_function_code built member placed
   have hentry : fcode.entry.params.val = fc.entry := by
     obtain ⟨blk, hh, hp⟩ := entryParams
