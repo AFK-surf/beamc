@@ -743,9 +743,10 @@ mod certified_build_tests {
         assert!(!direct_imports_exported(&prog, &mods, &[row, (1 << 28, 0, 0, FuncId(1))]));
     }
 
-    /// The narrow certified build refuses, fail-closed, a module with a lambda (`FunT` entry).
+    /// The narrow certified build accepts a module's lambda table (`FunT` entry) and refuses,
+    /// fail-closed, an entry capturing more than its arity.
     #[test]
-    fn certified_build_refuses_a_lambda_table() {
+    fn certified_build_checks_a_lambda_table() {
         let m = f0_module();
         let prog = beam::BeamProgram { modules: alloc::vec![m] };
         let core_ssa = ssa::program::lift_program(&prog).expect("lifts");
@@ -760,6 +761,8 @@ mod certified_build_tests {
             num_free: 0,
             old_uniq: 0,
         });
+        assert!(ssa::program::check_narrow(&wide, &core_ssa, true).is_ok());
+        wide.modules[0].funs[0].num_free = e.arity + 1;
         let refused = ssa::program::check_narrow(&wide, &core_ssa, true).expect_err("refused");
         assert!(refused.message.contains("lambda, native record"), "{refused:?}");
     }
