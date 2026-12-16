@@ -7148,6 +7148,140 @@ mod path_check {
             assert_ne!(run(2), VALID);
         }
 
+        /// Target coverage with nested branches: arms `[0, 0]`, `[0, 1]`, `[1]`. A certificate
+        /// listing `[0, 0]` and `[1]` leaves `[0, 1]` unchecked: refused before any path is
+        /// walked; with all three listed, coverage passes (whatever the paths then say).
+        #[test]
+        fn nested_target_arms_must_all_be_covered() {
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0 };
+            let f = atom_test_fn(crate::ssa::TypeTest::Atom);
+            let mut ar = Arena::new();
+            let r0 = ar.intern_ck(in_reg(0));
+            let k = ar.imm(5);
+            let cmp = ar.intern_ck(Node::Sub(r0, k));
+            let fl = ar.intern_ck(in_flags());
+            let cond = ar.intern_ck(Node::SetCC(cond_code(Cond::Eq), fl, fl));
+            let seg = Segment {
+                steps: alloc::vec![
+                    st(StepKind::Float, alloc::vec![Write { loc: Loc::Flags, val: cmp }], 1),
+                    st(StepKind::Branch { cond, then_step: 2, else_step: 6 }, Vec::new(), NONE),
+                    st(StepKind::Float, alloc::vec![Write { loc: Loc::Flags, val: cmp }], 3),
+                    st(StepKind::Branch { cond, then_step: 4, else_step: 5 }, Vec::new(), NONE),
+                    st(StepKind::End, Vec::new(), NONE),
+                    st(StepKind::End, Vec::new(), NONE),
+                    st(StepKind::End, Vec::new(), NONE),
+                ],
+                ends: alloc::vec![(4, SegEnd::Return { vals: alloc::vec![r0] }), (5, SegEnd::Return { vals: alloc::vec![r0] }), (6, SegEnd::Return { vals: alloc::vec![r0] })],
+            };
+            let cert = |arms: Vec<Vec<u32>>| {
+                let mut c = atom_cert();
+                let path = |g: Vec<u32>| PathCert { g_blocks: alloc::vec![0], g_arms: g, f_blocks: alloc::vec![0, 1], f_arms: alloc::vec![0, 0], end: PathEnd::Exit };
+                c.cut.paths = arms.iter().map(|a| path(a.clone())).collect();
+                c.paths = arms.iter().map(|_| px(Vec::new())).collect();
+                c
+            };
+            let segs = core::slice::from_ref(&seg);
+            assert_eq!(tgt_cover(segs, &cert(alloc::vec![alloc::vec![0, 0], alloc::vec![1]])), CC_COVER);
+            assert_eq!(tgt_cover(segs, &cert(alloc::vec![alloc::vec![0, 1], alloc::vec![1]])), CC_COVER);
+            assert_eq!(tgt_cover(segs, &cert(alloc::vec![alloc::vec![0, 0], alloc::vec![0, 1]])), CC_COVER);
+            assert_eq!(tgt_cover(segs, &cert(alloc::vec![alloc::vec![0, 0], alloc::vec![0, 1], alloc::vec![1], alloc::vec![1]])), CC_COVER);
+            assert_eq!(tgt_cover(segs, &cert(alloc::vec![alloc::vec![0, 0], alloc::vec![0, 1], alloc::vec![1]])), VALID);
+            assert_eq!(tgt_cover(segs, &cert(alloc::vec![alloc::vec![1], alloc::vec![0, 1], alloc::vec![0, 0]])), VALID);
+            let _ = (&f, &one, &mut ar);
+        }
+
+        /// `W_TYPE_SET` for binaries: the match-context flag only matters for a sub binary, the
+        /// size only for heap and sub binaries; masked payload words need their own mask; a
+        /// header premise must be about this word's header and say equal.
+        #[test]
+        fn binary_rule_reads_each_field_for_its_subtag() {
+            use crate::abi::{HDR_HEAP_BIN, HDR_REFC_BIN, HDR_SUBTAG_MASK, HDR_SUB_BIN};
+            let mut ar = Arena::new();
+            let eqc = cond_code(Cond::Eq);
+            let w = ar.val(1);
+            let v = ar.val(2);
+            let at = |ar: &mut Arena, b: u32, off: i64| {
+                let k = ar.imm(off as u64);
+                let a = ar.add(b, k, false);
+                ar.intern_ck(Node::Load(a, 0))
+            };
+            let k3 = ar.imm(3);
+            let tag = ar.alu(AluOp::And, w, k3);
+            let two = ar.imm(2);
+            let boxed = ar.intern_ck(Node::SetCC(eqc, tag, two));
+            let hw = at(&mut ar, w, -2);
+            let sm = ar.imm(HDR_SUBTAG_MASK);
+            let hs = ar.alu(AluOp::And, hw, sm);
+            let hdr = |ar: &mut Arena, sub: u64| {
+                let k = ar.imm(sub);
+                ar.intern_ck(Node::SetCC(eqc, hs, k))
+            };
+            let fw = at(&mut ar, w, 14);
+            let fsh = ar.intern_ck(Node::Shift(shift_code(crate::mach::ShiftOp::Shr), fw, 62));
+            let one_k = ar.imm(1);
+            let fm = ar.alu(AluOp::And, fsh, one_k);
+            let z = ar.imm(0);
+            let flag_zero = ar.intern_ck(Node::SetCC(eqc, fm, z));
+            let sw = at(&mut ar, w, 6);
+            let k7 = ar.imm(7);
+            let sz = ar.alu(AluOp::And, sw, k7);
+            let size_whole = ar.intern_ck(Node::SetCC(eqc, sz, z));
+            let lits = |xs: &[(u32, bool)]| {
+                let mut l = Lits::new();
+                for &(n, p) in xs {
+                    l.push(n, p);
+                }
+                l
+            };
+            let heap = hdr(&mut ar, HDR_HEAP_BIN);
+            let refc = hdr(&mut ar, HDR_REFC_BIN);
+            let sub = hdr(&mut ar, HDR_SUB_BIN);
+            // A heap binary with bit 62 of `[w + 14]` set is still a bitstring.
+            let l = lits(&[(boxed, true), (heap, true), (flag_zero, false)]);
+            assert!(!binary_rule(&mut ar, &l, false, w, false, 0));
+            assert!(binary_rule(&mut ar, &l, false, w, true, 0));
+            // A sub binary with the flag set is a match context: no bitstring.
+            let l = lits(&[(boxed, true), (sub, true), (flag_zero, false)]);
+            assert!(binary_rule(&mut ar, &l, false, w, false, 0));
+            assert!(!binary_rule(&mut ar, &l, false, w, true, 0));
+            // A refc binary with an odd `[w + 6]` is still a binary; a heap binary is not.
+            let l = lits(&[(boxed, true), (refc, true), (size_whole, false)]);
+            assert!(!binary_rule(&mut ar, &l, true, w, false, 0));
+            assert!(binary_rule(&mut ar, &l, true, w, true, 0));
+            let l = lits(&[(boxed, true), (heap, true), (size_whole, false)]);
+            assert!(binary_rule(&mut ar, &l, true, w, false, 0));
+            assert!(!binary_rule(&mut ar, &l, true, w, true, 0));
+            // Without the boxed premise nothing about the header counts.
+            let l = lits(&[(heap, true), (size_whole, true)]);
+            assert!(!binary_rule(&mut ar, &l, true, w, true, 0));
+            // `masked_word`: the mask itself must match, in either operand order.
+            let sz3 = ar.alu(AluOp::And, sw, k3);
+            assert!(masked_word(&ar, sz, w, 6, 0, 7, 0));
+            let sz_rev = ar.intern_ck(Node::And(k7, sw));
+            assert!(masked_word(&ar, sz_rev, w, 6, 0, 7, 0));
+            assert!(!masked_word(&ar, sz3, w, 6, 0, 7, 0));
+            let both = ar.intern_ck(Node::And(k3, k7));
+            assert!(!masked_word(&ar, both, w, 6, 0, 7, 0));
+            assert!(!masked_word(&ar, sz, v, 6, 0, 7, 0));
+            assert!(!masked_word(&ar, sz, w, 14, 0, 7, 0));
+            assert!(masked_word(&ar, fm, w, 14, 62, 1, 0));
+            assert!(!masked_word(&ar, fm, w, 14, 61, 1, 0));
+            // `pre_header_is`: this word's header, equal, that value.
+            let h2 = crate::abi::make_header(crate::abi::HDR_TUPLE, 2);
+            let k_h2 = ar.imm(h2);
+            let eq_h2 = ar.intern_ck(Node::SetCC(eqc, hw, k_h2));
+            let hv = at(&mut ar, v, -2);
+            let eq_v = ar.intern_ck(Node::SetCC(eqc, hv, k_h2));
+            let ne_h2 = ar.intern_ck(Node::SetCC(cond_code(Cond::Ne), hw, k_h2));
+            assert!(pre_header_is(&mut ar, &lits(&[(eq_h2, true)]), w, h2, 0));
+            assert!(!pre_header_is(&mut ar, &lits(&[(eq_h2, true)]), w, h2 + 64, 0));
+            assert!(!pre_header_is(&mut ar, &lits(&[(eq_h2, false)]), w, h2, 0));
+            assert!(!pre_header_is(&mut ar, &lits(&[(eq_v, true)]), w, h2, 0));
+            assert!(!pre_header_is(&mut ar, &lits(&[(ne_h2, true)]), w, h2, 0));
+            assert!(pre_header_is(&mut ar, &lits(&[(ne_h2, false)]), w, h2, 0));
+            assert!(!pre_header_is(&mut ar, &lits(&[(eq_h2, true)]), w, h2, 1));
+        }
+
         fn atom_test_fn(test: crate::ssa::TypeTest) -> SsaFunction {
             let b0 = SsaBlock {
                 id: BlockId(0),
