@@ -235,9 +235,8 @@ pub(crate) fn table_rows(tail: &[u8], local_funs: bool) -> Option<(usize, usize)
 ///   non-zero x-entries increase with `g`), with `g`'s module and name, and a free count at most
 ///   `g`'s parameters;
 /// - every `MakeFun g free` of `prog` has the row `(xentry g, free)`;
-/// - in the certified build (`certified`), every row's function is a `MakeFun` target, and (the
-///   narrow build's scope, widened together with the proofs' Mach-to-core `MakeFun`
-///   correspondence) the program has no `MakeFun` at all, so there are no rows.
+/// - in the certified build (`certified`), every row's function is a `MakeFun` target, so the
+///   rows are exactly the program's closures.
 ///
 /// The function's user arity is `nparams - free`, as `beamrt_make_fun` builds the closure.
 ///
@@ -320,8 +319,7 @@ pub(crate) fn check_local_funs(
     }
     let mut g = 0;
     while g < n {
-        ok &= ((counts[g] == NO_COUNT) | (row_free[g] == counts[g]))
-            & (!certified | (counts[g] == NO_COUNT));
+        ok &= (counts[g] == NO_COUNT) | (row_free[g] == counts[g]);
         g += 1;
     }
     ok
