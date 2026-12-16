@@ -10935,6 +10935,12 @@ def mach_verify.linear.table.admitted_row
     else ok false
   else ok false
 
+/-- [beamc_core::mach_verify::linear::table::FP_WORLD]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.FP_WORLD : Std.U8 := 1#u8
+
 /-- [beamc_core::mach_verify::linear::table::ADMITTED]
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
     Visibility: public -/
@@ -10945,24 +10951,52 @@ def mach_verify.linear.table.ADMITTED
     ({
        module := (toStr "erlang"),
        function := (toStr "get_module_info"),
-       arity := 1#usize
+       arity := 1#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
      } : mach_verify.linear.table.Admitted),
     ({
        module := (toStr "erlang"),
        function := (toStr "get_module_info"),
-       arity := 2#usize
+       arity := 2#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
      } : mach_verify.linear.table.Admitted),
     ({
        module := (toStr "erlang"),
        function := (toStr "display"),
-       arity := 1#usize
+       arity := 1#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
      } : mach_verify.linear.table.Admitted),
-    ({ module := (toStr "erlang"), function := (toStr "halt"), arity := 2#usize
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "halt"),
+       arity := 2#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
      } : mach_verify.linear.table.Admitted),
     ({
        module := (toStr "erlang"),
        function := (toStr "load_nif"),
-       arity := 2#usize
+       arity := 2#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
      } : mach_verify.linear.table.Admitted)
     ]
 
