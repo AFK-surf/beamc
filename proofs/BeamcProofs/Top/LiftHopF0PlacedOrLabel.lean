@@ -144,11 +144,11 @@ theorem enterCall_uncaught {World : Type} {s t : State World} {point : Point} {v
     · exact clear.caught
     · exact clear.stack c rest
 
-theorem invokeExport_uncaught {World : Type} {runtime : Runtime World} {exports : FullMachine.Exports}
+theorem invokeResolved_uncaught_any {World : Type} {runtime : Runtime World} {exports : FullMachine.Exports}
     {s t : State World} {m f : Nat} {values : List FullVal} {mode : FullMachine.CallMode} {tr : Trace}
     (unhandled : Unhandled s) (clear : Uncaught s)
-    (h : FullMachine.invokeExport runtime exports s m f values mode = .next tr t) : Uncaught t := by
-  unfold FullMachine.invokeExport at h
+    (h : FullMachine.invokeResolved runtime exports s m f values mode = .next tr t) : Uncaught t := by
+  unfold FullMachine.invokeResolved at h
   split at h
   · exact enterCall_uncaught clear h
   · generalize hb : runtime.callBif s.process s.currentModule m f values = called at h
@@ -172,6 +172,50 @@ theorem invokeExport_uncaught {World : Type} {runtime : Runtime World} {exports 
       · cases h
     · exact (raise_unhandled afterUnhandled _ h).elim
   · exact (raise_unhandled unhandled _ h).elim
+
+theorem enterLocalFun_uncaught_any {World : Type} {funs : FullMachine.FunEntries} {next t : State World}
+    {funVal : FullVal} {m index arity : Nat} {captures values : List FullVal} {mode : FullMachine.CallMode}
+    {tr : Trace} (nextClear : Uncaught next) (nextUnhandled : Unhandled next)
+    (h : FullMachine.enterLocalFun funs next funVal m index arity captures values mode = .next tr t) :
+    Uncaught t := by
+  unfold FullMachine.enterLocalFun at h
+  split at h
+  · exact (raise_unhandled nextUnhandled _ h).elim
+  · split at h
+    · split at h
+      · exact enterCall_uncaught nextClear h
+      · cases h
+    · cases h
+
+/-- `invokeExport` (`erlang:apply/2,3` unwrapped first) keeps an uncaught state uncaught, in any mode. -/
+theorem invokeExport_uncaught {World : Type} {runtime : Runtime World} {exports : FullMachine.Exports}
+    {funs : FullMachine.FunEntries}
+    {s t : State World} {m f : Nat} {values : List FullVal} {mode : FullMachine.CallMode} {tr : Trace}
+    (unhandled : Unhandled s) (clear : Uncaught s)
+    (h : FullMachine.invokeExport runtime exports funs s m f values mode = .next tr t) : Uncaught t := by
+  unfold FullMachine.invokeExport at h
+  split at h
+  · revert h
+    cases FullMachine.unwrapApply runtime m f values with
+    | stuck => intro h; cases h
+    | call m' f' xs evs cost =>
+      intro h
+      obtain ⟨_, h⟩ := prepend_next h
+      obtain ⟨_, h⟩ := prepend_next h
+      exact invokeResolved_uncaught_any (s := (s.charge runtime cost).2) (unhandled.of_same rfl rfl)
+        (clear.of_same rfl rfl) h
+    | localFun funVal m' index arity captures xs evs cost =>
+      intro h
+      obtain ⟨_, h⟩ := prepend_next h
+      obtain ⟨_, h⟩ := prepend_next h
+      exact enterLocalFun_uncaught_any (next := (s.charge runtime cost).2) (clear.of_same rfl rfl)
+        (unhandled.of_same rfl rfl) h
+    | raise exc evs cost =>
+      intro h
+      obtain ⟨_, h⟩ := prepend_next h
+      obtain ⟨_, h⟩ := prepend_next h
+      exact (raise_unhandled (s := (s.charge runtime cost).2) (unhandled.of_same rfl rfl) _ h).elim
+  · exact invokeResolved_uncaught_any unhandled clear h
 
 theorem callFun_uncaught {World : Type} {runtime : Runtime World} {exports : FullMachine.Exports}
     {funs : FullMachine.FunEntries} {s t : State World} {fv : FullVal} {values : List FullVal}
