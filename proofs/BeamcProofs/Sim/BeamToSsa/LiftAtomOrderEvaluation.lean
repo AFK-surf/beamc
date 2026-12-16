@@ -7,12 +7,12 @@ open BeamcProofs.Ssa (spec_iff_ok deref_val)
 
 -- Reuse a kernel-checked bounded prefix comparison in every merge pass.
 -- The extracted loop is proved equivalent for all byte slices.
-private def comparePrefix : Nat → List U8 → List U8 → I32
+def comparePrefix : Nat → List U8 → List U8 → I32
   | n + 1, a :: restA, b :: restB =>
     if a < b then (-1)#i32 else if b < a then 1#i32 else comparePrefix n restA restB
   | _, _, _ => 0#i32
 
-private theorem compareLoopStopped (a b : Slice U8) (n i : Usize) (res : I32)
+theorem compareLoopStopped (a b : Slice U8) (n i : Usize) (res : I32)
     (nonzero : res ≠ 0#i32) :
     ssa.atoms.cmp_bytes_loop a b n i res = ok res := by
   unfold ssa.atoms.cmp_bytes_loop
@@ -20,7 +20,7 @@ private theorem compareLoopStopped (a b : Slice U8) (n i : Usize) (res : I32)
   by_cases inside : i < n <;>
     simp [ssa.atoms.cmp_bytes_loop.body, inside, nonzero, bind_ok]
 
-private theorem compareLoop (a b : Slice U8) (n i : Usize)
+theorem compareLoop (a b : Slice U8) (n i : Usize)
     (fitsA : n.val ≤ a.val.length) (fitsB : n.val ≤ b.val.length) :
     ssa.atoms.cmp_bytes_loop a b n i 0#i32 =
       ok (comparePrefix (n.val - i.val) (a.val.drop i.val) (b.val.drop i.val)) := by
@@ -61,7 +61,7 @@ namespace AtomComparison
 
 attribute [scoped cbv_opaque] ssa.atoms.cmp_bytes
 
-@[scoped cbv_eval] private theorem compareBytes (a b : Slice U8) :
+@[scoped cbv_eval] theorem compareBytes (a b : Slice U8) :
     ssa.atoms.cmp_bytes a b =
       let res := comparePrefix (min a.val.length b.val.length) a.val b.val
       if res != 0#i32 then ok res else

@@ -12,8 +12,10 @@ The linear checker and the runtime gate (`beamrt` `certified::admitted`) both ca
 list by the theorem `f0_builtin_ok` (`Sim/F0/CertBridgeRows.lean`), so a mismatch fails the build.
 That theorem says only which names are admitted, not that a name's runtime behaviour matches its
 row: entries are added in audited batches, each with its runtime row checked against RC's
-`proofs/rt-rows/rt-rows.tsv` (columns `collects`, `suspends`, `may_exit`, `ctx_writes`,
-`footprint`, with their `file:line` sources):
+`proofs/rt-rows/rt-rows.tsv` (on branch `data/rc-rt-rows`, not on main; columns `collects`,
+`suspends`, `may_exit`, `ctx_writes`, `footprint`, `unrepr`, `raises`, with their `file:line`
+sources). The checked values are the builtin columns of `ADMITTED`
+(`mach_verify::linear::table`):
 * `erlang:get_module_info/1,2` (`beamrt/src/bif.rs` `b_get_module_info`): reads the export table.
 * `erlang:display/1` (`b_display`): writes the term's ERTS `display` text and a newline to stdout
   and returns `true`; it never raises. The write is a world effect the oracle answers, observed as

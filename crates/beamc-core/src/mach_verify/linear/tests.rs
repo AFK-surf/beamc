@@ -1724,6 +1724,11 @@ fn rt_entries_match_the_lean_table() {
         ".grow" => T::GrowStack,
         ".rt .MakeFun" => T::MakeFun,
         ".rt .ApplyFun" => T::ApplyFun,
+        ".rt .Send" => T::Send,
+        ".rt .RecvPeek" => T::RecvPeek,
+        ".thunk .recvNext" => T::RecvNext,
+        ".rt .RecvRemove" => T::RecvRemove,
+        ".rt .RecvWait" => T::RecvWait,
         other => panic!("unknown Lean key {other:?}"),
     };
     let kind = |k: &str| match k {
@@ -1737,6 +1742,8 @@ fn rt_entries_match_the_lean_table() {
         ".rtRaise" => RtKind::RtRaise,
         ".rtGcAlloc" => RtKind::RtGcAlloc,
         ".rtGrow" => RtKind::RtGrow,
+        ".rtSend" => RtKind::RtSend,
+        ".rtRecv" => RtKind::RtRecv,
         other => panic!("unknown Lean kind {other:?}"),
     };
     let footprint = |f: &str| match f {
@@ -1744,6 +1751,7 @@ fn rt_entries_match_the_lean_table() {
         "fpWorld" => FP_WORLD,
         "fpProcLocal" => FP_PROC_LOCAL,
         "fpMailbox" => FP_MAILBOX,
+        "fpWorld ||| fpMailbox" => FP_WORLD | FP_MAILBOX,
         other => panic!("unknown Lean footprint {other:?}"),
     };
     let ctx = |c: &str| match c {
@@ -1757,7 +1765,7 @@ fn rt_entries_match_the_lean_table() {
         "false" => false,
         other => panic!("not a Bool {other:?}"),
     };
-    // Rows: `some ⟨key, kind, footprint, collects, ctxWrites, suspends, mayExit⟩`, possibly
+    // Rows: `some ⟨key, kind, footprint, collects, ctxWrites, suspends, mayExit, admitted⟩`, possibly
     // wrapped onto the next line.
     let flat: String = body.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut lean = Vec::new();
@@ -1778,7 +1786,7 @@ fn rt_entries_match_the_lean_table() {
             }
         }
         fields.push(row[from..].trim());
-        assert_eq!(fields.len(), 7, "row {row:?}");
+        assert_eq!(fields.len(), 8, "row {row:?}");
         lean.push(RtEntry {
             key: key(fields[0]),
             kind: kind(fields[1]),
@@ -1787,7 +1795,7 @@ fn rt_entries_match_the_lean_table() {
             ctx_writes: ctx(fields[4]),
             suspends: flag(fields[5]),
             may_exit: flag(fields[6]),
-            admitted: false,
+            admitted: flag(fields[7]),
             fetch_local: true,
         });
     }
@@ -1795,7 +1803,7 @@ fn rt_entries_match_the_lean_table() {
     // semantics yet) is not admitted.
     for l in lean.iter() {
         let e = RT_ENTRIES.iter().find(|e| e.key == l.key).unwrap_or_else(|| panic!("{:?} not in Rust", l.key));
-        assert_eq!(RtEntry { admitted: false, fetch_local: true, ..*e }, *l, "row {:?}", e.key);
+        assert_eq!(RtEntry { fetch_local: true, ..*e }, *l, "row {:?}", e.key);
     }
     for e in RT_ENTRIES.iter() {
         if !lean.iter().any(|l| l.key == e.key) {
