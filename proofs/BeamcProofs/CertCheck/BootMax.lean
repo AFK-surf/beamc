@@ -257,7 +257,7 @@ theorem boot_max (runtime : Runtime World) (segs : Slice opt_verify.seg.Segment)
     (show 0 < Witness.maxCert.cut.cuts.val.length by decide) rfl
     ⟨rfl, rfl, hf, by rw [hpc]; rfl⟩ (maxSafe runtime process _ _) hview ?_
   refine BeamcProofs.CertCheck.BootContract.boot_run (ps := [(0#u32 : Std.U32), (1#u32 : Std.U32)])
-    (pin := ⟨spE, ctxW, view⟩) (w := fun u => σt.m.regs u) hk hfacts ?_ ?_ (fun _ _ => rfl) ?_ ?_ rfl ?_ ?_
+    (pin := ⟨spE, ctxW, view⟩) (w := fun u => σt.m.regs u) hk hfacts ?_ ?_ (fun _ _ => rfl) ?_ rfl ?_ ?_
     (fun _ _ h => by cases h)
   · -- hP
     rintro u ⟨j, u', hj, rfl⟩
