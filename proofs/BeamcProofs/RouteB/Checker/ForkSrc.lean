@@ -2032,6 +2032,7 @@ theorem cut_decided_shape {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_chec
   · rintro ⟨v1, i1⟩ x' ⟨hv1, hi1⟩ hb
     dsimp only at hb hv1 hi1
     unfold BeamcCore.CertCheck.certcheck_mach.path_check.cut_decided_loop.body at hb
+    dsimp only at hb
     split at hb
     · rename_i hlt
       split at hb
@@ -2053,6 +2054,7 @@ theorem cut_decided_shape {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_chec
   · rintro ⟨v1, i1⟩ y ⟨hv1, hi1⟩ hb
     dsimp only at hb hv1 hi1
     unfold BeamcCore.CertCheck.certcheck_mach.path_check.cut_decided_loop.body at hb
+    dsimp only at hb
     split at hb
     · rename_i hlt
       split at hb
