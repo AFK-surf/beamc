@@ -117,7 +117,7 @@ theorem x86_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
     intro a k hk ha
     rw [ha, h4, slot_toNat _ k hk hsp]
     omega
-  obtain ⟨hheap, hyoung, hctxs⟩ := hsep
+  obtain ⟨hheap, hyoung, hctxs, hyl⟩ := hsep
   simp only [Arch.x86] at hheap
   have h13 : t'.r 13 = ms.m.regs 13 := by
     rw [keep 13 (by decide), hreg 13 (by decide)]
@@ -216,13 +216,15 @@ theorem x86_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
   · rw [if_pos trivial]
     refine ⟨[], none, ⟨rfl, rfl, rfl⟩, by simp [ArgsRepr], le_refl _, ?_⟩
     cases ms.proc.pendingExit <;> rfl
-  · intro ⟨h1, h2, h3⟩
-    refine ⟨?_, ?_, fun f hf => ?_⟩
+  · intro ⟨h1, h2, h3, h4⟩
+    refine ⟨?_, ?_, fun f hf => ?_, ?_⟩
     · show (t'.r 13).toNat ≤ _
       rw [h13, heapLim]; exact h1
     · rw [heapLim]; exact h2
     · obtain ⟨a1, a2, a3⟩ := h3 f hf
       exact ⟨a1, by rw [heapLim]; exact a2, a3⟩
+    · show _ ≤ (t'.r 13).toNat
+      rw [h13]; exact h4
   · -- The old words: the thunk wrote the stack, two `ctx` words and its own memory, all apart
     -- from them (`OffSeparated`, `hownOff`); `off`, `youngLo`, the stack and `heap_limit` stay.
     rintro ⟨hin, hos⟩
@@ -312,7 +314,7 @@ theorem x86_growStack_machEv {abi : Abi} {prog : Prog} {runtime : Runtime W}
   have hsp : 8 ≤ (ms.m.regs 4).toNat := by omega
   -- The site call wrote only the return-address slot, which is not the `stack_limit` word.
   have tlim : t.mem.read64 (ctxAt abi ms .stackLimit) = s.mem.read64 (ctxAt abi ms .stackLimit) := by
-    obtain ⟨_, _, hctxs⟩ := hsep
+    obtain ⟨_, _, hctxs, hyl⟩ := hsep
     obtain ⟨hn, _, hs⟩ := hctxs .stackLimit trivial
     rw [tmem]
     refine read64_keep hn (fun a h1 h2 => write64_byte_outside _ _ _ _ (fun k hk ha => ?_))

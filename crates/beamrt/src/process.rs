@@ -1088,6 +1088,20 @@ impl Process {
             || self.heap.binary_gc_due()
     }
     /// Words still free in the young heap.
+    /// `R-RT-SEPARATED` probe (`MachEv.Separated`, `youngLo ≤ heap reg`): every runtime write of
+    /// `ctx.heap_top` keeps it inside the young block. Checked (debug builds, so every test run)
+    /// after each runtime write of `heap_top`; a runtime call that writes none returns the heap
+    /// register it was given (the thunk stores it to `ctx.heap_top` and reloads it,
+    /// `asm_ctx.rs` `return_to_compiled`).
+    #[inline]
+    pub(crate) fn debug_check_heap_top(&self) {
+        debug_assert!(
+            self.heap.young.start() as usize <= self.ctx.heap_top() as usize,
+            "heap_top {:p} below the young block start {:p}",
+            self.ctx.heap_top(),
+            self.heap.young.start()
+        );
+    }
     pub fn heap_free(&self) -> usize {
         (self.ctx.heap_limit() as usize - self.ctx.heap_top() as usize) / 8
     }
@@ -1188,6 +1202,7 @@ impl TermAlloc for Process {
         let avail = (self.ctx.heap_limit() as usize - top as usize) / 8;
         if words <= avail {
             self.ctx.set_heap_top(unsafe { top.add(words) });
+            self.debug_check_heap_top();
             return top;
         }
         // Young heap full: allocate in an overflow fragment (never GC inside Rust code);

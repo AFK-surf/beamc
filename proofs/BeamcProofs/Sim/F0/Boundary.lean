@@ -91,14 +91,16 @@ theorem sep_after {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {bootSp 
   have notXhl : ∀ i, CtxField.heapLimit ≠ .xReg i := fun _ h => by cases h
   have hlKept : ctxWord abi { s with m := m' } .heapLimit = ctxWord abi s .heapLimit :=
     untouched' _ (untouched_ctx abiOk env notXhl)
-  obtain ⟨s1, s2, s3⟩ := rel.sep
-  refine ⟨?_, ?_, ?_⟩
+  obtain ⟨s1, s2, s3, hyl⟩ := rel.sep
+  refine ⟨?_, ?_, ?_, ?_⟩
   · show (m'.regs arch.heapReg).toNat ≤ _
     rw [pinned' _ heapP, hlKept]; exact s1
   · rw [hlKept]; exact s2
   · intro f hf
     obtain ⟨f1, f2, f3⟩ := s3 f hf
     exact ⟨f1, by rw [hlKept]; exact f2, f3⟩
+  · show _ ≤ (m'.regs arch.heapReg).toNat
+    rw [pinned' _ heapP]; exact hyl
 
 /-- Separation survives moves that keep the pinned registers and the untouched words (any start
 state with a move environment). -/
@@ -111,14 +113,16 @@ theorem sep_kept {arch : Arch} {abi : Abi} {prog : Prog} {u : MachEv.State W} {l
   have notXhl : ∀ i, CtxField.heapLimit ≠ .xReg i := fun _ h => by cases h
   have hlKept : ctxWord abi { u with m := m' } .heapLimit = ctxWord abi u .heapLimit :=
     untouched' _ (untouched_ctx abiOk env notXhl)
-  obtain ⟨s1, s2, s3⟩ := sep
-  refine ⟨?_, ?_, ?_⟩
+  obtain ⟨s1, s2, s3, hyl⟩ := sep
+  refine ⟨?_, ?_, ?_, ?_⟩
   · show (m'.regs arch.heapReg).toNat ≤ _
     rw [pinned' _ heapP, hlKept]; exact s1
   · rw [hlKept]; exact s2
   · intro f hf
     obtain ⟨f1, f2, f3⟩ := s3 f hf
     exact ⟨f1, by rw [hlKept]; exact f2, f3⟩
+  · show _ ≤ (m'.regs arch.heapReg).toNat
+    rw [pinned' _ heapP]; exact hyl
 
 /-- Where `MachRel` keeps the entry function's return address, when the function has a frame on
 AArch64: a stack word above the frame's slot area. -/
@@ -217,14 +221,16 @@ theorem machRel_after {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {boo
         rw [pinned' _ ctxP]; exact c1
       entered := rel.entered
       sep := by
-        obtain ⟨s1, s2, s3⟩ := rel.sep
-        refine ⟨?_, ?_, ?_⟩
+        obtain ⟨s1, s2, s3, hyl⟩ := rel.sep
+        refine ⟨?_, ?_, ?_, ?_⟩
         · show (m'.regs arch.heapReg).toNat ≤ _
           rw [pinned' _ heapP, hlKept]; exact s1
         · rw [hlKept]; exact s2
         · intro f hf
           obtain ⟨f1, f2, f3⟩ := s3 f hf
           exact ⟨f1, by rw [hlKept]; exact f2, f3⟩
+        · show _ ≤ (m'.regs arch.heapReg).toNat
+          rw [pinned' _ heapP]; exact hyl
       plain := by rw [handlers', caught']; exact rel.plain
       world := by rw [world']; exact rel.world
       mailbox := by rw [view', mailbox']; exact rel.mailbox
