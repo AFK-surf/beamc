@@ -4885,8 +4885,8 @@ mod path_check {
     /// shape does not match: T has parameters or the edge arguments, T has a row other than a
     /// marker (`Line`) or a pure one-def row, T does not end in a Branch, or that Branch's false
     /// edge is not F with the same argument symbols. T's pure rows are evaluated into `ps.env`
-    /// for this check only and restored after it (they have no effect: running them or not
-    /// changes no state the walk relates).
+    /// for this check only and unbound (`NONE`) after it (they have no effect; a later read of
+    /// one of T's values is refused).
     fn assume_cond(ar: &mut Arena, f: &SsaFunction, ps: &mut P, edges: &[(crate::ssa::BlockId, Vec<u32>)]) -> u32 {
         let t = edges[0].0 .0 as usize;
         if t >= f.blocks.len() || !edges[0].1.is_empty() || !f.blocks[t].params.is_empty() {
@@ -4913,16 +4913,19 @@ mod path_check {
                 c2 = branch_join(term_sym(tt, &ops), &edges[1]);
             }
         }
-        let mut j = saved.len();
-        while j > 0 {
-            j -= 1;
-            ps.env[saved[j].0] = saved[j].1;
+        // T's defs are left unbound (`NONE`), not restored: the walk does not run T on this
+        // step, so no value of T may be read after it (a read is refused, `has_none`; under SSA
+        // dominance none occurs), and the walk's env relation holds on both arms (B3).
+        let mut j = 0;
+        while j < saved.len() {
+            ps.env[saved[j].0] = NONE;
+            j += 1;
         }
         c2
     }
 
     /// One row of ASSUME-STEP's block T: a marker, or a pure one-def row whose symbol is bound
-    /// into `ps.env` (the old entry saved in `saved`); `false` for any other row.
+    /// into `ps.env` (its index recorded in `saved`); `false` for any other row.
     fn assume_row(ar: &mut Arena, f: &SsaFunction, ps: &mut P, ins: &SsaInstr, saved: &mut Vec<(usize, u32)>) -> bool {
         let mut uses: Vec<ValId> = Vec::new();
         instr_uses(ins, &mut uses);
