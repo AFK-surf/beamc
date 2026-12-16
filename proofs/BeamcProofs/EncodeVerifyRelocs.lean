@@ -55,7 +55,7 @@ private theorem add1_u32 (k k1 : Std.U32) (h : k + 1#u32 = ok k1) : k1.val = k.v
 /-- `nm` is the symbol of a certified runtime callee: the encoder's symbol
 (`NativeThunk::func_symbol` of its reserved id) of an admitted row of `RT_ENTRIES`. -/
 def CertifiedRtName (nm : Str) : Prop :=
-  ∃ (a : Array mach_verify.linear.table.RtEntry 10#usize) (i : Std.Usize)
+  ∃ (a : Array mach_verify.linear.table.RtEntry 11#usize) (i : Std.Usize)
     (e : mach_verify.linear.table.RtEntry) (id : Std.U32) (symbol : Str),
     mach_verify.linear.table.RT_ENTRIES = ok a ∧ Array.index_usize a i = ok e ∧
     e.admitted = true ∧
