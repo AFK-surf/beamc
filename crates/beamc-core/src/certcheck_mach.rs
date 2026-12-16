@@ -174,6 +174,11 @@ pub struct MState {
     /// Term words (`region_of`): the function's `Term`-lane src values (`Val`) and barrier
     /// results (`finish_barrier`).
     pub terms: Vec<u32>,
+    /// `unboxed[u]`: src value `u` has an unboxed lane (`I64`, `F64`, `Bool`; not `Term`, not
+    /// `RawHeapPtr`), so its word is no heap reference and a collection cannot change it
+    /// (`gc_stable`, GC-STABLE-UNBOXED). Filled from `f.val_types`, never from the certificate;
+    /// empty: no value is unboxed.
+    pub unboxed: Vec<bool>,
     /// `(word, primary tag)`: this path's branches showed `word & 3 == tag` (`branch_facts`).
     pub tags: Vec<(u32, u64)>,
     /// `(word, words)`: this path's branches showed the header at `word - 2` is exactly a
@@ -198,6 +203,7 @@ impl MState {
             stack_lo: 0,
             stack_hi: 0,
             terms: Vec::new(),
+            unboxed: Vec::new(),
             tags: Vec::new(),
             sizes: Vec::new(),
             heap_reg: NONE,
@@ -892,7 +898,7 @@ pub fn apply_gc(ar: &mut Arena, st: &mut MState, roots: &[Loc], kept: &[Loc], ro
         if let Loc::Mem { addr, width } = l {
             let a = subst(ar, st, *addr);
             // The slot does not move with the collection: its address must be GC-stable.
-            if a == NONE || !gc_stable(ar, a, st.epoch) {
+            if a == NONE || !gc_stable(ar, a, st.epoch, &st.unboxed) {
                 ok = false;
             } else {
                 let v = mem_read(ar, st, a, *width);
@@ -900,7 +906,7 @@ pub fn apply_gc(ar: &mut Arena, st: &mut MState, roots: &[Loc], kept: &[Loc], ro
                     ok = false;
                 } else if is_value_node(ar, v) || i >= roots.len() {
                     // A kept slot keeps its word: only a GC-stable node may stand for it.
-                    if i >= roots.len() && !gc_stable(ar, v, st.epoch) {
+                    if i >= roots.len() && !gc_stable(ar, v, st.epoch, &st.unboxed) {
                         ok = false;
                     }
                     carry.push((a, *width, v));
@@ -915,7 +921,7 @@ pub fn apply_gc(ar: &mut Arena, st: &mut MState, roots: &[Loc], kept: &[Loc], ro
         let as_root = loc_in(roots, &l) && (is_value_node(ar, st.regs[r].1) || is_immediate_word(ar, st.regs[r].1));
         let keep = as_root || loc_in(kept, &l);
         // A kept register keeps its word: only a GC-stable node may stand for it.
-        if keep && !as_root && !gc_stable(ar, st.regs[r].1, st.epoch) {
+        if keep && !as_root && !gc_stable(ar, st.regs[r].1, st.epoch, &st.unboxed) {
             ok = false;
         }
         if !keep {
@@ -939,13 +945,14 @@ pub const GC_STABLE_MAX: usize = 256;
 
 /// Is node `x` (kept unchanged across a GC in epoch `epoch`) a word the collection cannot change:
 /// built only from the leaves `Imm`, `Fresh`, `SpEntry`, `Ctx`, `Csr`, `XRet`, `XEntry`,
-/// `PrimDesc`, `Literal` and loads of an earlier epoch, through word arithmetic (`Add`, `Sub`,
-/// `And`, `Or`, `Xor`, `Mul`, `Shift`, `SetCC`)? A value node (`Val`, `Op`, `Fails`, a
-/// constant) depends on the heap the GC moves (an interior pointer `Add(Val x, 8)`), and so does
+/// `PrimDesc`, `Literal`, unboxed-lane values (`Val(u)` with `unboxed[u]` and the constants
+/// `I64C`/`BoolC`/`F64C`: GC-STABLE-UNBOXED) and loads of an earlier epoch, through word
+/// arithmetic (`Add`, `Sub`, `And`, `Or`, `Xor`, `Mul`, `Shift`, `SetCC`)? Any other value node
+/// (a `Term`/`RawHeapPtr`-lane `Val`, `Op`, `Fails`, a term constant) depends on the heap the GC moves (an interior pointer `Add(Val x, 8)`), and so does
 /// a load of the current epoch; anything else (`CallRet`, `CallExc`, `Opaque`) is not known
 /// stable. Iterative (an explicit work list, children first in arena order), bounded by
 /// `GC_STABLE_MAX`.
-pub fn gc_stable(ar: &Arena, x: u32, epoch: u32) -> bool {
+pub fn gc_stable(ar: &Arena, x: u32, epoch: u32, unboxed: &[bool]) -> bool {
     let mut work: Vec<u32> = Vec::new();
     work.push(x);
     let mut ok = true;
@@ -954,7 +961,7 @@ pub fn gc_stable(ar: &Arena, x: u32, epoch: u32) -> bool {
         if work.len() > GC_STABLE_MAX {
             ok = false;
         } else {
-            ok = gc_stable_node(ar, work[i], epoch, &mut work);
+            ok = gc_stable_node(ar, work[i], epoch, unboxed, &mut work);
         }
         i += 1;
     }
@@ -963,13 +970,24 @@ pub fn gc_stable(ar: &Arena, x: u32, epoch: u32) -> bool {
 
 /// One node of `gc_stable`: false if it is not allowed; its operands (not yet listed) are
 /// appended to `work`.
-fn gc_stable_node(ar: &Arena, n: u32, epoch: u32, work: &mut Vec<u32>) -> bool {
+fn gc_stable_node(ar: &Arena, n: u32, epoch: u32, unboxed: &[bool], work: &mut Vec<u32>) -> bool {
     if n == NONE || (n as usize) >= ar.nodes.len() {
         return false;
     }
     match ar.get(n) {
         Node::Imm(_) | Node::Fresh(_) | Node::SpEntry | Node::Ctx | Node::Csr(_) | Node::XRet => true,
         Node::XEntry(_) | Node::PrimDesc(_) | Node::Literal(_) => true,
+        // GC-STABLE-UNBOXED: an unboxed-lane value (`I64`, `F64`, `Bool`) is a raw word, no
+        // heap reference, and so is an unboxed constant; the collection changes neither.
+        Node::I64C(_) | Node::BoolC(_) | Node::F64C(_) => true,
+        Node::Val(u) => {
+            let ui = u as usize;
+            if ui < unboxed.len() {
+                unboxed[ui]
+            } else {
+                false
+            }
+        }
         // A load of an earlier epoch reads memory the collection did not change, but only at an
         // address that did not move: its address must be stable too.
         Node::Load(a, e) => {
@@ -1292,7 +1310,7 @@ pub fn barrier_gc(
         // The slot does not move with the collection: its address must be GC-stable.
         if a == NONE {
             ok = false;
-        } else if !gc_stable(ar, a, epoch) {
+        } else if !gc_stable(ar, a, epoch, &st.unboxed) {
             ok = false;
         } else {
             let v = mem_read(ar, st, a, w);
@@ -1300,7 +1318,7 @@ pub fn barrier_gc(
                 ok = false;
             } else if is_value_node(ar, v) {
                 carry.push((a, w, v));
-            } else if gc_stable(ar, v, epoch) {
+            } else if gc_stable(ar, v, epoch, &st.unboxed) {
                 carry.push((a, w, v));
             }
         }
@@ -1313,9 +1331,9 @@ pub fn barrier_gc(
         let l = Loc::Reg(st.regs[r].0);
         let v = st.regs[r].1;
         let keep = if loc_in(roots, &l) {
-            is_value_node(ar, v) || gc_stable(ar, v, epoch)
+            is_value_node(ar, v) || gc_stable(ar, v, epoch, &st.unboxed)
         } else {
-            gc_stable(ar, v, epoch)
+            gc_stable(ar, v, epoch, &st.unboxed)
         };
         if !keep {
             st.regs[r].1 = ar.fresh();
@@ -1397,7 +1415,7 @@ fn gc_keeps_node(ar: &Arena, st: &MState, carry: &[(u32, u8, u32)], x: u32, epoc
         }
         c += 1;
     }
-    held || gc_stable(ar, x, epoch)
+    held || gc_stable(ar, x, epoch, &st.unboxed)
 }
 
 /// Finish barrier step `step` after pairing: its writes take the shared result nodes `results`
@@ -2171,21 +2189,38 @@ mod tests {
         let old = ar.intern(Node::Load(slot, 0));
         let cur = ar.intern(Node::Load(slot, 1));
         let opq = ar.intern(Node::Opaque(1, sp, NONE));
-        assert!(!gc_stable(&ar, v, 1));
-        assert!(!gc_stable(&ar, interior, 1));
-        assert!(gc_stable(&ar, slot, 1));
-        assert!(gc_stable(&ar, old, 1));
-        assert!(!gc_stable(&ar, cur, 1));
-        assert!(!gc_stable(&ar, opq, 1));
+        assert!(!gc_stable(&ar, v, 1, &[]));
+        assert!(!gc_stable(&ar, interior, 1, &[]));
+        assert!(gc_stable(&ar, slot, 1, &[]));
+        assert!(gc_stable(&ar, old, 1, &[]));
+        assert!(!gc_stable(&ar, cur, 1, &[]));
+        assert!(!gc_stable(&ar, opq, 1, &[]));
         // An earlier-epoch load through an address that depends on a value is not stable.
         let field = ar.intern(Node::Load(interior, 0));
-        assert!(!gc_stable(&ar, field, 1));
+        assert!(!gc_stable(&ar, field, 1, &[]));
         let km2 = ar.imm((-2i64) as u64);
         let hdr_addr = ar.intern(Node::Add(v, km2));
         let hdr = ar.intern(Node::Load(hdr_addr, 0));
-        assert!(!gc_stable(&ar, hdr, 1));
+        assert!(!gc_stable(&ar, hdr, 1, &[]));
         let frame_word = ar.intern(Node::Load(slot, 0));
-        assert!(gc_stable(&ar, frame_word, 1));
+        assert!(gc_stable(&ar, frame_word, 1, &[]));
+        // GC-STABLE-UNBOXED: an unboxed-lane value and words built from it are stable; a
+        // term-lane value, an index past `unboxed` and a term constant are not.
+        let unboxed = [false, false, false, false, false, true];
+        assert!(gc_stable(&ar, v, 1, &unboxed));
+        assert!(gc_stable(&ar, interior, 1, &unboxed));
+        let t = ar.val(4);
+        assert!(!gc_stable(&ar, t, 1, &unboxed));
+        let past = ar.val(6);
+        assert!(!gc_stable(&ar, past, 1, &unboxed));
+        let mix = ar.intern(Node::Add(v, t));
+        assert!(!gc_stable(&ar, mix, 1, &unboxed));
+        let i64c = ar.intern(Node::I64C(7));
+        let boolc = ar.intern(Node::BoolC(true));
+        let f64c = ar.intern(Node::F64C(0));
+        assert!(gc_stable(&ar, i64c, 1, &[]) && gc_stable(&ar, boolc, 1, &[]) && gc_stable(&ar, f64c, 1, &[]));
+        let intc = ar.intern(Node::Int(7));
+        assert!(!gc_stable(&ar, intc, 1, &[]));
         // A kept register holding an interior pointer fails the GC step.
         let mut st = MState::new();
         reg_set(&mut st, 3, interior);
@@ -2983,6 +3018,7 @@ mod path_check {
         let seg = &segs[ci];
         // Target start state from the contract.
         let mut st = MState::new();
+        st.unboxed = unboxed_lanes(f);
         st.stack_lo = abi.stack_lo;
         st.heap_reg = abi.heap_reg;
         st.stack_hi = abi.stack_hi;
@@ -3162,6 +3198,24 @@ mod path_check {
                 None => CC_FORMAT,
             },
         }
+    }
+
+    /// `unboxed[u]` for each src value: its lane is `I64`, `F64` or `Bool` (`MState.unboxed`).
+    fn unboxed_lanes(f: &SsaFunction) -> Vec<bool> {
+        let mut v: Vec<bool> = Vec::new();
+        let mut i = 0;
+        while i < f.val_types.len() {
+            let b = match f.val_types[i] {
+                crate::ssa::ValType::I64 => true,
+                crate::ssa::ValType::F64 => true,
+                crate::ssa::ValType::Bool => true,
+                crate::ssa::ValType::Term => false,
+                crate::ssa::ValType::RawHeapPtr => false,
+            };
+            v.push(b);
+            i += 1;
+        }
+        v
     }
 
     /// A location bound to a term value `Val(u)` makes `Val(u)` a term of the start state (once).
@@ -3346,7 +3400,7 @@ mod path_check {
                 let epoch = st.epoch;
                 if finish_barrier(ar, seg, st, step, &res, cur) {
                     if barrier_collects(op) {
-                        filter_lits(ar, &mut ps.lits, st.epoch);
+                        filter_lits(ar, &mut ps.lits, st.epoch, &st.unboxed);
                     }
                     ps.bars.push(Bar { step, op, imm, args, results: res, epoch });
                     (VALID, None)
@@ -3355,7 +3409,7 @@ mod path_check {
                 }
             }
             Ev::Gc { .. } => {
-                filter_lits(ar, &mut ps.lits, st.epoch);
+                filter_lits(ar, &mut ps.lits, st.epoch, &st.unboxed);
                 (VALID, None)
             }
             Ev::End { end: e, .. } => (VALID, Some(e)),
@@ -3368,12 +3422,12 @@ mod path_check {
     /// leaves, a load of an earlier epoch included), or it compares a masked word with an
     /// immediate where both the mask and the constant keep the primary tag's two low bits set
     /// (`relocation_invariant_tag_test`). Every other literal is dropped (fail-closed).
-    fn filter_lits(ar: &Arena, lits: &mut Lits, epoch: u32) {
+    fn filter_lits(ar: &Arena, lits: &mut Lits, epoch: u32, unboxed: &[bool]) {
         let mut kept: Vec<(u32, bool)> = Vec::new();
         let mut i = 0;
         while i < lits.v.len() {
             let n = lits.v[i].0;
-            if gc_stable(ar, n, epoch) || relocation_invariant_tag_test(ar, n, lits.v[i].1) {
+            if gc_stable(ar, n, epoch, unboxed) || relocation_invariant_tag_test(ar, n, lits.v[i].1) {
                 kept.push(lits.v[i]);
             }
             i += 1;
@@ -5907,7 +5961,7 @@ mod path_check {
             }
             // "Not this immediate tag" (the word may be a non-root pointer the GC kills).
             lits.push(tag_test, false);
-            filter_lits(&ar, &mut lits, 1);
+            filter_lits(&ar, &mut lits, 1, &[]);
             assert_eq!(lits.v, alloc::vec![(tag_test, true), (old_cmp, true)]);
         }
 
@@ -5977,7 +6031,7 @@ mod path_check {
             lits.push(ne, false);
             lits.push(eq, true);
             lits.push(ne, true);
-            filter_lits(&ar, &mut lits, 1);
+            filter_lits(&ar, &mut lits, 1, &[]);
             assert_eq!(lits.v, alloc::vec![(ne, false), (eq, true)]);
         }
 
