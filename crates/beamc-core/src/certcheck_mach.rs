@@ -9207,6 +9207,26 @@ mod state_tests {
         let mut st2 = MState::new();
         assert!(!apply_writes(&mut ar, &mut st2, &[Write { loc: Loc::Mem { addr: a, width: 4 }, val: v }]));
         assert!(apply_writes(&mut ar, &mut st2, &[Write { loc: Loc::Mem { addr: a, width: 8 }, val: v }]));
+        // A write whose address, or whose value, reads memory a write in between may alias
+        // (`NONE`) is refused, whatever the other one resolves to: a write to an unknown address
+        // is never applied and forgotten.
+        let mut st3 = MState::new();
+        let (x1, x2) = (ar.val(1), ar.val(2));
+        reg_set(&mut st3, 1, x1);
+        reg_set(&mut st3, 2, x2);
+        st3.mem.push((x1, 8, v));
+        let r1 = ar.intern(in_reg(1));
+        let r2 = ar.intern(in_reg(2));
+        let at_r2 = ar.intern(in_mem(r2, 8));
+        assert_eq!(subst(&mut ar, &mut st3, at_r2), NONE);
+        let mut s4 = st3.clone();
+        assert!(!apply_writes(&mut ar, &mut s4, &[Write { loc: Loc::Mem { addr: at_r2, width: 8 }, val: r1 }]));
+        let mut s5 = st3.clone();
+        assert!(!apply_writes(&mut ar, &mut s5, &[Write { loc: Loc::Mem { addr: r1, width: 8 }, val: at_r2 }]));
+        let mut s6 = st3.clone();
+        assert!(!apply_writes(&mut ar, &mut s6, &[Write { loc: Loc::Reg(3), val: at_r2 }]));
+        let mut s7 = st3.clone();
+        assert!(apply_writes(&mut ar, &mut s7, &[Write { loc: Loc::Mem { addr: r1, width: 8 }, val: r2 }]));
     }
 
     #[test]
