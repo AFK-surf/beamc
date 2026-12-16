@@ -992,6 +992,11 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
       -- (`:1612`); a NIF call has no behaviour here yet (no NIF row), so the row asks that none is
       -- installed (`Runtime.nifLoaded`, R-RT-NIF).
       runtime.nifLoaded s.proc.world modAtom funAtom arity = false ∧
+      -- Then `erlang:apply/2,3`, which the resolver unwraps before any lookup (`is_apply`,
+      -- `exports.rs:1626`), whatever the export table says (an `erlang` module exports a stub of
+      -- it, #1649): not modelled yet (APPLY-ERLANG-STUB, R2c-b), so no behaviour for these names.
+      ¬ (prog.atomName modAtom = "erlang" ∧ prog.atomName funAtom = "apply" ∧
+        (arity = 2 ∨ arity = 3)) ∧
       -- Then a builtin before the exports (`lookup_target_miss`: an OTP module's export of a BIF
       -- is a stub). The OTP boot's export-first names (`BOOT_EXPORT_FIRST`, `:1729`) are no F0
       -- builtin (`bootExportFirst_not_f0Builtin`), so this order is the runtime's in a boot
