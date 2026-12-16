@@ -360,6 +360,13 @@ def main():
     name_at = {v: k for k, v in off.items()}
     def mfa_of(e, row, a):
         x = a[args[1]]
+        if e["callee"] == "rt.ApplyMfa":
+            # beamrt_apply_mfa(ctx, M, F, Arity): an atom, an atom, a small integer
+            m, f, nw = x, a[args[2]], a[args[3]]
+            n = nw >> 4 if nw & 0xF == 0xF else -1
+            if atoms and m & 0x3F == 0x0B and f & 0x3F == 0x0B and m >> 6 < len(atoms) and f >> 6 < len(atoms):
+                return "%s:%s/%d" % (atoms[m >> 6], atoms[f >> 6], n), max(n, 0)
+            return "word%#x:word%#x/%d" % (m, f, n), max(n, 0)
         if row["sem"] == "bifDirect":
             return dbif.get((x & 0xFFFFFFFF) >> 20, "bif#%d" % ((x & 0xFFFFFFFF) >> 20)), 0
         m, f, n = x & 0xFFFF, (x >> 16) & 0xFFFF, (x >> 32) & 0xFFFF
@@ -420,6 +427,20 @@ def main():
                 noret[e["callee"]] += 1
                 continue
             c10_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
+            if e["callee"] == "rt.ApplyMfa":
+                # its builtin branch (returned through beamc_xret, or raised) is an oracle branch
+                # as ApplyMfaPacked's: C11, and the rt-rows report per MFA
+                a, b = e["pre"]["regs"], e["post"]["regs"]
+                r0, r1 = e["pre"].get("rt"), e["post"].get("rt")
+                if (b[ret] == 0 or e["post"].get("rax_sym", "").startswith("beamc_xret")) and r0 and r1 and "context_switches" in r0:
+                    pseudo = {"sem": "applyMfa"}
+                    stats[(e["callee"], "c11-checked")] += 1
+                    if r1["context_switches"] != r0["context_switches"]:
+                        mfa = mfa_of(e, pseudo, a)[0]
+                        cl = "C11 suspends (admitted builtin: GATE)" if mfa in admitted else "C11 suspends"
+                        fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), "%s: context switches %d -> %d during the call" % (mfa, r0["context_switches"], r1["context_switches"])))
+                    if rt_rows is not None and e["pre"].get("ctx") and e["post"].get("ctx"):
+                        rt_note(e, pseudo, a, b, words(e["pre"]["ctx"]), words(e["post"]["ctx"]), r0, r1)
             if e["callee"] in FUN_ROWS:
                 fun_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)),
                           atoms, fun_ids)

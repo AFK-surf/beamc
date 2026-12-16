@@ -14,6 +14,11 @@ SYMS = {
     "beamrt_raise_thunk": "rt.Raise",
     "beamrt_call_bif_direct": "thunk.bifDirect",
     "beamrt_apply_mfa_packed_thunk": "thunk.applyMfaPacked",
+    # CallRt ApplyMfa (`beamrt_apply_mfa(ctx, M, F, Arity)`, the same resolver `resolve_mfa_impl`
+    # as ApplyMfaPacked with the MFA unpacked; remote calls with a dynamic module, apply/3, BIFs
+    # without a direct slot): its row is R2c-a's (#1773), not in rows.json yet, so C10 / C11 and
+    # the rt-rows report only
+    "beamrt_apply_mfa_thunk": "rt.ApplyMfa",
     "beamrt_grow_stack_thunk": "grow",
     # C15: the Spec rows (`RtKind.specValue`, `MachEv.specFnOf`), the slow paths of Term + - *
     "beamrt_bif_add": "rt.BifAdd",
@@ -142,7 +147,7 @@ def decode(w):
             kinds.add((k, nested))
     return {"kinds": sorted([list(x) for x in kinds]), "truncated": trunc}
 
-RESULT_ROWS = {"thunk.bifDirect", "thunk.applyMfaPacked"}
+RESULT_ROWS = {"thunk.bifDirect", "thunk.applyMfaPacked", "rt.ApplyMfa"}
 
 # C15 (Spec rows, rt-row-family §6 "Spec kinds"): the operands at the first entry and the answer at
 # the final return, as full values (not kinds): check.py's C15 renders them as sfterm lines and
@@ -220,7 +225,7 @@ def yield_reason(ctx):
     if LAYOUT is None or "yield_reason" not in LAYOUT:
         return None
     return rd64(ctx + LAYOUT["yield_reason"])
-COLLECTING = {k for k, v in _ROWS["rows"].items() if v["collects"]} | {"rt.GcAlloc"}
+COLLECTING = {k for k, v in _ROWS["rows"].items() if v["collects"]} | {"rt.GcAlloc", "rt.ApplyMfa"}
 
 # C10 (R-GC-CSR): the value of a term, independent of where it lives: immediates by word,
 # binaries by bit size and bytes, cells and other boxes by their contents (iterative, bounded by
