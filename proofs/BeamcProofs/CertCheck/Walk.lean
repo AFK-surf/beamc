@@ -172,9 +172,9 @@ theorem cohMove (R : Reads) {ar ar' : Arena} {st st1 : MState}
     (noOvf : ar'.overflow = false) (small : ar'.nodes.val.length ≤ 4294967295)
     (nnv : NoNewVal (wArena ar) (wArena ar')) :
     ∃ E' ρ' φ', Coh Zn R ar' st1 E' ρ' φ' ∧ OpqFree E' ∧ E'.memAt = E.memAt ∧
-      (∀ x, x < ar.nodes.val.length → ρ' x = ρ x) ∧ (∀ i, E.live i → E'.live i) :=
-  ⟨_, _, _, cohMove_ex R hc ba bm rb s01 wf fu opq noOvf small
-    (nnv.hnv (by simp [wArena]))⟩
+      (∀ x, x < ar.nodes.val.length → ρ' x = ρ x) ∧ (∀ i, E.live i → E'.live i) ∧ Keeps E E' :=
+  let h := cohMove_ex R hc ba bm rb s01 wf fu opq noOvf small (nnv.hnv (by simp [wArena]))
+  ⟨_, _, _, h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2, keeps_Ex _ _ _ _ _ _ _⟩
 
 /-- **`subst` keeps a coherent valuation**, and the substituted node's `Good` holds against it. -/
 theorem cohSubst (R : Reads) {ar ar' : Arena} {st st' : MState} {n r : U32}
@@ -187,7 +187,7 @@ theorem cohSubst (R : Reads) {ar ar' : Arena} {st st' : MState} {n r : U32}
     (nnv : NoNewVal (wArena ar) (wArena ar')) :
     (r ≠ ssa_sym.sym.NONE → Good R ar' st' n r) ∧
     ∃ E' ρ' φ', Coh Zn R ar' st' E' ρ' φ' ∧ OpqFree E' ∧ E'.memAt = E.memAt ∧
-      (∀ x, x < ar.nodes.val.length → ρ' x = ρ x) ∧ (∀ i, E.live i → E'.live i) := by
+      (∀ x, x < ar.nodes.val.length → ρ' x = ρ x) ∧ (∀ i, E.live i → E'.live i) ∧ Keeps E E' := by
   obtain ⟨hs, hg⟩ := substS R h
   exact ⟨hg, cohMove R hc ba bm rb hs wf fu opq noOvf small nnv⟩
 
@@ -274,7 +274,7 @@ theorem cohAt_substR (R : Reads) {ar ar' : Arena} {st st' : MState} {n r : U32}
   obtain ⟨wf, fu, no, sm⟩ := fa
   have ss := (substS R h).1
   obtain ⟨ba', -⟩ := ss.2 ba no
-  obtain ⟨-, E', ρ', φ', hc', opq', -, ρold, hl⟩ := cohSubst R hc ba bm rb h wf fu opq no sm nnv
+  obtain ⟨-, E', ρ', φ', hc', opq', -, ρold, hl, -⟩ := cohSubst R hc ba bm rb h wf fu opq no sm nnv
   obtain ⟨cv', rr⟩ := BeamcProofs.CertCheck.LiveWalk.cov_subst R (fun _ => ba) h cv
   exact ⟨ba', belowM_mono ss.1 bm, regionBelow_mono ss.1 rb,
     fun p hp => lt_of_lt_of_le (lb p hp) ss.1.1.1.length_le, E', ρ', φ', hc', opq', cv'.monoL hl,
@@ -371,7 +371,7 @@ theorem cohAt_write (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slic
     CohAt Zn R' lits (ar', st') := by
   obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll⟩ := c
   obtain ⟨wf, fu, no, sm⟩ := fa
-  obtain ⟨E', ρ', φ', hc', opq', -, ρold, hl⟩ :=
+  obtain ⟨E', ρ', φ', hc', opq', -, ρold, hl, -⟩ :=
     segStep R R' hc ba bm rb h (eff E ρ φ hc) mtv nfv mta nfr wf fu opq no sm nnv
   have g := applyWrites_grows R h
   exact ⟨sia.1, sia.2.1, sia.2.2, fun p hp => lt_of_lt_of_le (lb p hp) g.1.length_le, E', ρ', φ',
