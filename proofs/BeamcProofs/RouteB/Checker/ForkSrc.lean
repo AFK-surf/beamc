@@ -90,4 +90,176 @@ theorem envDenote_merge {ar : Arena} {E : Env} {f : ssa.SsaFunction} {entry : Li
   refine envDenote_restore h (fun v i hv ne => same v i hv (.inl ne)) (fun v hv hr => ?_)
   exact ⟨same v NONE hv (.inr hr), by rw [← read]; exact hr⟩
 
+
+/-! ## The arm functions, decomposed -/
+
+local macro "bindv " h:ident " as " x:rcasesPat " with " hx:ident : tactic =>
+  `(tactic| obtain ⟨$x, $hx:ident, $h:ident⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp $h:ident)
+
+local macro "bad_if " c:term " as " hc:ident " in " h:ident : tactic =>
+  `(tactic| (cases $hc:ident : $c
+             case true => exact absurd (iteB_t $hc:ident $h:ident) (fun e => by have e' := Result.ok_injective e; simp at e')
+             replace $h:ident := iteB_f $hc:ident $h:ident))
+
+local macro "bad_ifp " c:term " as " hc:ident " in " h:ident : tactic =>
+  `(tactic| (by_cases $hc:ident : $c
+             · exact absurd (iteP_t $hc:ident $h:ident) (fun e => by have e' := Result.ok_injective e; simp at e')
+             replace $h:ident := iteP_f $hc:ident $h:ident))
+
+local macro "okinj " h:ident : tactic =>
+  `(tactic| (have e := Result.ok_injective $h:ident; simp only [Prod.mk.injEq] at e))
+
+/-- `arm_decide` moves only the decision cursor. -/
+theorem arm_decide_shape {ar ar' : ssa_sym.sym.Arena} {px : BeamcCore.CertCheck.certfmt.PathExt}
+    {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {c : U32} {w w' : U64} {r : Option Bool × Bool}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.arm_decide ar px ps c w = ok (r, ar', ps', w')) :
+    ∃ n, ps' = { ps with next_dec := n } := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.arm_decide at h
+  bindv h as ⟨o, ps1⟩ with hnd
+  obtain ⟨n, rfl⟩ := next_dec_shape hnd
+  refine ⟨n, ?_⟩
+  rcases o with _ | d
+  · okinj h; exact e.2.2.1.symm
+  · bindv h as ⟨ar1, w1, st⟩ with hd
+    rcases st with _ | st
+    · okinj h; exact e.2.2.1.symm
+    · dsimp only at h
+      split at h
+      · okinj h; exact e.2.2.1.symm
+      split at h
+      · okinj h; exact e.2.2.1.symm
+      bindv h as b1 with -
+      split at h
+      · okinj h; exact e.2.2.1.symm
+      bindv h as b2 with -
+      split at h <;> (okinj h; exact e.2.2.1.symm)
+
+/-- **An arm row that goes on** (`arm_row … = none`): a `Line` (nothing interned, nothing bound),
+or a row with one destination `vi` not bound before the fork, bound to its structural node `i1`:
+pure, or fallible after a decision (`arm_decide`) that its failure node is false, recorded in
+source 3. -/
+theorem arm_row_none {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
+    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P}
+    {b k : Usize} {pre_len : U32} {pre_env : Slice U32} {w w' : U64}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.arm_row ar f px ps b k pre_len pre_env w =
+      ok (none, ar', ps', w')) :
+    ∃ blk ins, f.blocks.val[b.val]? = some blk ∧ blk.instrs.val[k.val]? = some ins ∧
+      (((∃ l, ins = .Line l) ∧ ar' = ar ∧ ps' = ps) ∨
+       ∃ uses args ar1 s3 ar2 vi i1,
+        BeamcCore.CertCheck.ssa.verify.instr_uses ins (alloc.vec.Vec.new _) = ok uses ∧
+        BeamcCore.CertCheck.certcheck_mach.path_check.syms ar f ps uses.deref = ok (args, ar1) ∧
+        ar1.overflow = false ∧
+        BeamcCore.CertCheck.certcheck_mach.path_check.has_none args.deref = ok false ∧
+        BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym ar1 f ins args.deref = ok (s3, ar2) ∧
+        ar2.overflow = false ∧ s3.defs.val = [(vi, i1)] ∧ i1 ≠ BeamcCore.CertCheck.ssa_sym.sym.NONE ∧
+        BeamcCore.CertCheck.certcheck_mach.path_check.pre_bound ps pre_env vi = ok false ∧
+        (∃ q : BeamcCore.CertCheck.certcheck_mach.path_check.P, q.readable = ps.readable ∧
+          BeamcCore.CertCheck.certcheck_mach.path_check.pre_bound q pre_env vi = ok false) ∧
+        ((s3.kind = .Pure ∧ ar' = ar2 ∧ envOf ps' = (envOf ps).set vi.val i1.val ∧
+            ps' = { ps with env := ps'.env }) ∨
+         (s3.kind = .Fallible ∧ ∃ ps1 w0 w1 v,
+            BeamcCore.CertCheck.certcheck_mach.path_check.arm_decide ar2 px ps s3.fails w0 =
+              ok ((some false, false), ar', ps1, w1) ∧ ar'.overflow = false ∧
+            alloc.vec.Vec.push ps1.decided (s3.fails, false) = ok v ∧
+            envOf ps' = (envOf ps1).set vi.val i1.val ∧ ps' = { ps1 with env := ps'.env, decided := v }))) := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.arm_row at h
+  bindv h as sb with hsb
+  bindv h as ins with hins
+  bindv h as work1 with -
+  bindv h as b1 with hb1
+  obtain ⟨lt1, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb
+  obtain ⟨lt2, hi⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hins
+  refine ⟨_, ins, List.getElem?_eq_getElem lt1, by rw [hi]; exact List.getElem?_eq_getElem lt2, ?_⟩
+  clear hsb hins hi
+  cases hb1v : b1
+  case true =>
+    replace h := iteB_t hb1v h
+    okinj h
+    obtain ⟨-, rfl, rfl, -⟩ := e
+    subst hb1v
+    refine .inl ⟨?_, rfl, rfl⟩
+    cases ins <;> first | exact ⟨_, rfl⟩ | (simp at hb1)
+  replace h := iteB_f hb1v h
+  refine .inr ?_
+  bindv h as uses with hu
+  bindv h as ⟨args, ar1⟩ with hs
+  bad_if ar1.overflow as ov1 in h
+  bindv h as bn with hn
+  bad_if bn as hbn in h
+  subst hbn
+  bindv h as ⟨s3, ar2⟩ with hq
+  bad_if ar2.overflow as ov2 in h
+  bad_if (alloc.vec.Vec.len s3.defs != 1#usize) as hl1 in h
+  obtain ⟨⟨vi, i1⟩, hd⟩ := len_one (by rw [hl1]; decide)
+  bindv h as ⟨vi', i1'⟩ with hx
+  cases idx0 hd hx
+  bad_ifp i1 = BeamcCore.CertCheck.ssa_sym.sym.NONE as hne in h
+  refine ⟨uses, args, ar1, s3, ar2, vi, i1, hu, hs, ov1, hn, hq, ov2, hd, hne, ?_⟩
+  bindv h as ⟨k1, okk⟩ with hk1
+  bad_if okk as hokk in h
+  subst hokk
+  bindv h as b3 with hb3
+  have keq : ∀ (x y : BeamcCore.Opt.ssa_sym.ssa.Kind) (c : Bool),
+      BeamcCore.CertCheck.ssa_sym.ssa.Kind.Insts.CoreCmpPartialEqKind.eq x y = ok c → c = decide (x = y) := by
+    intro x y c hc
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.Kind.Insts.CoreCmpPartialEqKind.eq at hc
+    cases x <;> cases y <;> simp_all [read_discriminant] <;> decide
+  cases hkind : s3.kind <;> rw [hkind] at hk1 <;>
+    simp only [Result.ok.injEq, Prod.mk.injEq, Bool.false_eq_true, and_false] at hk1
+  case Pure =>
+    subst hk1
+    have b3f : b3 = false := by rw [keq _ _ _ hb3]; decide
+    subst b3f
+    replace h := iteB_f rfl h
+    bindv h as b4 with hb4
+    bad_if b4 as hb4v in h
+    subst hb4v
+    bindv h as ⟨b5, ww⟩ with -
+    cases hb5 : b5
+    case false => exact absurd (iteB_f hb5 h) (fun e => by have e' := Result.ok_injective e; simp at e')
+    replace h := iteB_t hb5 h
+    bindv h as work2 with -
+    bindv h as i2 with hi2
+    bindv h as ⟨x, back⟩ with hm
+    okinj h
+    obtain ⟨-, rfl, rfl, -⟩ := e
+    exact ⟨⟨ps, rfl, hb4⟩, .inl ⟨rfl, rfl, envOf_index_mut i1 hi2 hm, rfl⟩⟩
+  case Fallible =>
+    obtain ⟨rfl, -⟩ := hk1
+    have b3t : b3 = true := by rw [keq _ _ _ hb3]; decide
+    subst b3t
+    replace h := iteB_t rfl h
+    bindv h as ⟨⟨val, closed⟩, ar3, ps1, work2⟩ with hdec
+    bad_if ar3.overflow as ov3 in h
+    bad_if closed as hcl in h
+    subst hcl
+    bindv h as b4 with hb4
+    bad_if b4 as hb4v in h
+    subst hb4v
+    have hval : val = some false := by
+      unfold core.cmp.PartialEq.ne.trait_default core.cmp.PartialEq.ne.default at hb4
+      rcases val with _ | ⟨_ | _⟩ <;>
+        simp_all [BeamcCore.CertCheck.core.option.Option.Insts.CoreCmpPartialEqOption,
+          BeamcCore.CertCheck.core.option.Option.Insts.CoreCmpPartialEqOption.eq,
+          BeamcCore.LowerRt.core.option.Option.Insts.CoreCmpPartialEqOption.eq,
+          core.cmp.PartialEqBool, core.cmp.impls.PartialEqBool.eq, read_discriminant, liftFun2]
+    subst hval
+    bindv h as v with hv
+    bindv h as b5 with hb5
+    bad_if b5 as hb5v in h
+    subst hb5v
+    bindv h as ⟨b6, ww⟩ with -
+    cases hb6 : b6
+    case false => exact absurd (iteB_f hb6 h) (fun e => by have e' := Result.ok_injective e; simp at e')
+    replace h := iteB_t hb6 h
+    bindv h as work3 with -
+    bindv h as i2 with hi2
+    bindv h as ⟨x, back⟩ with hm
+    okinj h
+    obtain ⟨-, rfl, rfl, -⟩ := e
+    obtain ⟨n, rfl⟩ := arm_decide_shape hdec
+    refine ⟨⟨_, rfl, hb5⟩, .inr ⟨rfl, _, work1, work2, v, hdec, ov3, hv, ?_, rfl⟩⟩
+    have := envOf_index_mut (ps := { ps with next_dec := n }) i1 hi2 hm
+    simpa [envOf] using this
+
 end BeamcProofs.SsaSym.Ext
