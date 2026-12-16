@@ -1,5 +1,6 @@
 import BeamcProofs.Spec.FullSsaFunsIrrelevant
 import BeamcProofs.Top.LiftFunIndex
+import BeamcProofs.Top.FunIndexDef
 import BeamcProofs.Top.DecodeProj
 import BeamcProofs.Top.Narrow
 import BeamcProofs.Opt.Extracted.CoreToFullSsaFunIndexEmpty
@@ -28,15 +29,7 @@ open BeamcProofs.Spec FullMachine
 open BeamcProofs.Opt.Extracted
 open BeamcProofs.Sim.BeamToSsa
 
-/-- **The run's FunT index table**: `LiftFunIndex.funIndexOf` of the plan the lifter prepares from the
-run's beam program (by module atom and `FuncId`: the FunT index and `num_free` of the lambda). Every
-certified run prepares (`CompileSpec.lifted`); a program the lifter does not prepare has the empty
-table. -/
-def Stages.funIndex (st : Stages) : CoreToFullSsa.FunIndexTable :=
-  fun m id =>
-    match (BeamcCore.Lift.ssa.program.lift_prepare st.beam).match with
-    | .ok (.Ok plan) => LiftFunIndex.funIndexOf plan m id
-    | _ => none
+-- `Stages.funIndex` is defined in `Top/FunIndexDef.lean` (below `Top/Obligations.lean`).
 
 /-- At the run's plan, the run's table is that plan's `funIndexOf` (the form `LiftMakeFunLink`
 reads). -/

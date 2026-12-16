@@ -1,4 +1,5 @@
 import BeamcProofs.Top.LiftB0Funs
+import BeamcProofs.Top.FunIndexDef
 
 /-! # A closure's identity is its FunT index (funs/apply item F, C3 route b)
 
@@ -17,12 +18,7 @@ open BeamcCore.Lift
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open BeamcProofs.Ssa (bind_eq_ok)
 
-/-- **The FunT row of a lifted function**, by module atom and `FuncId`: its FunT index and the
-FunT's own `num_free` (the same decoded `FunEntry`, so a closure's capture count is the FunT's). -/
-def funIndexOf (plan : ssa.program.LiftPlan) (modAtom id : Nat) : Option (Nat × Nat) := do
-  let (m, mc) ← (plan.prog.modules.val.zip plan.ctx.mods.val).find? fun p => p.2.mod_atom.val = modAtom
-  let fe ← m.funs.val.find? fun fe => (mc.label_func.val[fe.label.val]?).map (·.val) = some id
-  return (fe.index.val, fe.num_free.val)
+-- `funIndexOf` is defined in `Top/FunIndexDef.lean` (below `Top/Obligations.lean`).
 
 /-- `find?` returns the first element satisfying the test. -/
 private theorem find?_of_first {α : Type} {p : α → Bool} :
