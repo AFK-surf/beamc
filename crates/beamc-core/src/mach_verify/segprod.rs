@@ -1816,6 +1816,11 @@ mod tests {
         if let StepKind::Gc { roots, .. } = &gc.kind {
             assert_eq!(roots, &alloc::vec![Loc::Reg(7), Loc::Reg(5)]);
         }
+        // The runtime call keeps only the stub's saved registers: an argument register it set up
+        // (rsi) is clobbered before the `Gc`, the saved one (rdi) is not.
+        let clobbers = |r: u32| out.segs[0].steps.iter().any(|s| s.writes.iter().any(|w| w.loc == Loc::Reg(r) && w.val == NONE));
+        assert!(clobbers(6));
+        assert!(!clobbers(7));
         // A restore into another register: not the stub pattern, an explicit branch.
         let out2 = run(&stub_fn(stub(1), csr)).unwrap();
         assert!(kinds(&out2.segs[0]).contains(&4));
