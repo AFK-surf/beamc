@@ -875,6 +875,9 @@ mod row_tests {
             (Cond::Lt, p, q, true, false),
             (Cond::Eq, p, z, true, false),
             (Cond::Eq, z, q, true, false),
+            // Each operand pair matched as a whole: `q == z` / `z == p` say nothing of `p == q`.
+            (Cond::Eq, q, z, true, false),
+            (Cond::Eq, z, p, true, false),
         ] {
             let n = setcc(&mut ar, c, a, b);
             let mut l = Lits::new();
