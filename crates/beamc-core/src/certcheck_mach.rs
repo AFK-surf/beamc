@@ -6396,6 +6396,11 @@ mod path_check {
             let rebind = |p: u32| mk(alloc::vec![blk(1, Vec::new(), Vec::new(), jmp(7, alloc::vec![ValId(0)])), blk(2, Vec::new(), Vec::new(), jmp(3, Vec::new())), blk(3, Vec::new(), Vec::new(), ret(0)), blk(4, Vec::new(), Vec::new(), ret(1)), blk(5, Vec::new(), Vec::new(), ret(0)), blk(6, Vec::new(), Vec::new(), ret(0)), blk(7, alloc::vec![ValId(p)], Vec::new(), jmp(3, Vec::new()))]);
             assert_eq!(run(&rebind(1), alloc::vec![0, 3], alloc::vec![fork]), CC_STRUCTURE);
             assert_eq!(run(&rebind(6), alloc::vec![0, 3], alloc::vec![fork]), VALID);
+            // A row in arm c redefines d (defined in b0 before the fork, not a start value):
+            // refused; the same row defining a fresh value: joined.
+            let redef = |dst: u32| mk(alloc::vec![blk(1, Vec::new(), alloc::vec![cmp(dst, 0, 1)], jmp(3, Vec::new())), blk(2, Vec::new(), Vec::new(), jmp(3, Vec::new())), blk(3, Vec::new(), Vec::new(), ret(0))]);
+            assert_eq!(run(&redef(3), alloc::vec![0, 3], alloc::vec![fork]), CC_STRUCTURE);
+            assert_eq!(run(&redef(4), alloc::vec![0, 3], alloc::vec![fork]), VALID);
             // After the merge, c is tested again: the arms' assumptions are cut back, so it is
             // not decided (both would be ⊥).
             let after = mk(alloc::vec![blk(1, Vec::new(), Vec::new(), jmp(3, Vec::new())), blk(2, Vec::new(), Vec::new(), jmp(3, Vec::new())), blk(3, Vec::new(), Vec::new(), br(2, 5, 6)), blk(4, Vec::new(), Vec::new(), ret(1)), blk(5, Vec::new(), Vec::new(), ret(0)), blk(6, Vec::new(), Vec::new(), ret(0))]);
@@ -7702,6 +7707,65 @@ mod path_check {
                 paths: alloc::vec![px(alloc::vec![d(1)]), px(alloc::vec![d(1), d(4)]), px(alloc::vec![d(1), d(4)])],
                 cut_rank: alloc::vec![0],
             }
+        }
+
+        /// A switch's decided compares enter source 3 with their polarity: in the `a5` arm a
+        /// second switch on the same value takes `a5` by derivation alone (and the `a6` arm
+        /// only `a6`, its `a5` compare being false).
+        #[test]
+        fn switch_decisions_keep_their_polarity() {
+            use crate::abi::TAG_ATOM;
+            use crate::ssa::{SwitchCase, SwitchKey};
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0 };
+            let sw = |id: u32, t1: u32, t2: u32, d: u32| SsaBlock {
+                id: BlockId(id),
+                params: if id == 0 { alloc::vec![ValId(0)] } else { Vec::new() },
+                instrs: Vec::new(),
+                term: SsaTerm::Switch {
+                    val: ValId(0),
+                    kind: crate::ssa::SwitchKind::Exact,
+                    cases: alloc::vec![
+                        SwitchCase { key: SwitchKey::Atom(5), target: BlockId(t1), args: Vec::new() },
+                        SwitchCase { key: SwitchKey::Atom(6), target: BlockId(t2), args: Vec::new() },
+                    ],
+                    default: BlockId(d),
+                    default_args: Vec::new(),
+                },
+            };
+            let ret = |i: u32| SsaBlock { id: BlockId(i), params: Vec::new(), instrs: Vec::new(), term: SsaTerm::Return(alloc::vec![ValId(0)]) };
+            // b0: switch x {a5 -> b1; a6 -> b2; _ -> b3}; b1: switch x {a5 -> b4; a6 -> b5; _ -> b6}.
+            let f = func(alloc::vec![sw(0, 1, 2, 3), sw(1, 4, 5, 6), ret(2), ret(3), ret(4), ret(5), ret(6)], alloc::vec![ValType::Term]);
+            let d = |step: u32| Decision::FromTgtWord { step, rule: W_EXACT_EQ_IMM, first: 0, count: 0 };
+            let src3 = Decision::Derive { step: 1, first: 0, count: 0 };
+            let cert = |inner_arm: u32, inner_blk: u32| {
+                let path = |g: Vec<u32>, fb: Vec<u32>, fa: Vec<u32>| PathCert { g_blocks: alloc::vec![0], g_arms: g, f_blocks: fb, f_arms: fa, end: PathEnd::Exit };
+                let term = LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(0) };
+                let inner = if inner_arm == 0 { alloc::vec![d(1), src3] } else { alloc::vec![d(1), src3, src3] };
+                Cert {
+                    cut: CutCert {
+                        cuts: alloc::vec![(0, 0)],
+                        paths: alloc::vec![
+                            path(alloc::vec![0], alloc::vec![0, 1, inner_blk], alloc::vec![0, inner_arm, 0]),
+                            path(alloc::vec![1, 0], alloc::vec![0, 2], alloc::vec![1, 0]),
+                            path(alloc::vec![1, 1], alloc::vec![0, 3], alloc::vec![2, 0]),
+                        ],
+                        inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }],
+                        pure: Vec::new(),
+                    },
+                    contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term)])],
+                    paths: alloc::vec![px(inner), px(alloc::vec![d(1), d(4)]), px(alloc::vec![d(1), d(4)])],
+                    cut_rank: alloc::vec![0],
+                }
+            };
+            let (w5, w6) = ((5u64 << 6) | TAG_ATOM, (6u64 << 6) | TAG_ATOM);
+            let run = |c: Cert| {
+                let mut ar = Arena::new();
+                let seg = switch_seg(&mut ar, w5, w6);
+                check_mach(&mut ar, &f, &any_facts(&f), &[seg], &c, &one)
+            };
+            assert_eq!(run(cert(0, 4)), VALID);
+            // The inner switch's `a6` arm needs its `a5` compare false: source 3 says true.
+            assert_eq!(run(cert(1, 5)), CC_DECIDE);
         }
 
         #[test]
