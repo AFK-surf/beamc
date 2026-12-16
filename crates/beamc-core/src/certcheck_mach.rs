@@ -6184,6 +6184,65 @@ mod path_check {
             assert_eq!(check_mach_listed(&mut ar, &f, &[tuple], &[sg], &cert, &abi()), CC_FORMAT);
         }
 
+        /// DERIVE source 4 for a tuple fact also states its arity: `Tuple { arity: 2 }` decides
+        /// `test_arity(v, 2)` true, and nothing about `test_arity(v, 3)`.
+        #[test]
+        fn source4_tuple_fact_decides_its_arity() {
+            let mk = |n: u32| {
+                let ta = SsaInstr::Prim { dsts: alloc::vec![ValId(2)], op: crate::ssa::PrimOp::TestArity(n), args: alloc::vec![ValId(0)], fail: None };
+                let b0 = SsaBlock {
+                    id: BlockId(0),
+                    params: alloc::vec![ValId(0), ValId(1)],
+                    instrs: alloc::vec![ta],
+                    term: SsaTerm::Branch { cond: ValId(2), then_bb: BlockId(1), then_args: Vec::new(), else_bb: BlockId(2), else_args: Vec::new() },
+                };
+                let b1 = SsaBlock { id: BlockId(1), params: Vec::new(), instrs: Vec::new(), term: SsaTerm::Return(alloc::vec![ValId(0)]) };
+                let b2 = SsaBlock { id: BlockId(2), params: Vec::new(), instrs: Vec::new(), term: SsaTerm::Return(alloc::vec![ValId(0)]) };
+                func(alloc::vec![b0, b1, b2], alloc::vec![ValType::Term, ValType::Term, ValType::Bool])
+            };
+            let seg = |ar: &mut Arena| {
+                let r0 = ar.intern(in_reg(0));
+                let r1 = ar.intern(in_reg(1));
+                let cmp = ar.intern(Node::Sub(r1, r1));
+                let fl = ar.intern(in_flags());
+                let eq = ar.intern(Node::SetCC(cond_code(Cond::Eq), fl, fl));
+                Segment {
+                    steps: alloc::vec![
+                        st(StepKind::Float, alloc::vec![Write { loc: Loc::Flags, val: cmp }], 1),
+                        st(StepKind::Branch { cond: eq, then_step: 2, else_step: 3 }, Vec::new(), NONE),
+                        st(StepKind::End, Vec::new(), NONE),
+                        st(StepKind::End, Vec::new(), NONE),
+                    ],
+                    ends: alloc::vec![(2, SegEnd::Return { vals: alloc::vec![r0] }), (3, SegEnd::Return { vals: alloc::vec![r0] })],
+                }
+            };
+            let cert = Cert {
+                cut: CutCert {
+                    cuts: alloc::vec![(0, 0)],
+                    paths: alloc::vec![PathCert { g_blocks: alloc::vec![0], g_arms: alloc::vec![0], f_blocks: alloc::vec![0, 1], f_arms: alloc::vec![0, 0], end: PathEnd::Exit }],
+                    inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }],
+                    pure: Vec::new(),
+                },
+                contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), val(0)), (MachLoc::Reg(1), val(1))])],
+                paths: alloc::vec![px(alloc::vec![Decision::Derive { step: 1, first: 0, count: 0 }])],
+                cut_rank: alloc::vec![0],
+            };
+            let run = |n: u32, fact: crate::witness::ValFact| {
+                let f = mk(n);
+                let mut vals = any_facts(&f);
+                vals[0] = fact;
+                let mut ar = Arena::new();
+                let sg = seg(&mut ar);
+                check_mach_listed(&mut ar, &f, &vals, &[sg], &cert, &abi())
+            };
+            let t2 = crate::witness::ValFact::Tuple { arity: 2 };
+            assert_eq!(run(2, t2), VALID);
+            assert_eq!(run(3, t2), CC_DECIDE);
+            assert_eq!(run(0, t2), CC_DECIDE);
+            assert_eq!(run(1, t2), CC_DECIDE);
+            assert_eq!(run(0, crate::witness::ValFact::Atom { id: 1 }), CC_DECIDE);
+        }
+
         /// RULES.md "DERIVE" §6: a src `Branch` the target never tests, both arms entering block 3
         /// alike: the fork walks both and goes on at 3; without it the branch is undecided.
         #[test]
