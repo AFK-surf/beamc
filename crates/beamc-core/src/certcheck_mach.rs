@@ -2661,17 +2661,22 @@ mod path_check {
     }
 
     /// WORD-ALIVE at a boundary (a `Gc` step or a collecting barrier; `st` the state after it,
-    /// `prev` the leaves alive in the epoch before): a leaf of `prev` stays alive when the
-    /// boundary kept it, i.e. it is the node of a register or of a carried memory word
-    /// (`apply_gc` / `barrier_gc`: a root the collector relocates with its value), or it is
-    /// GC-stable (an unboxed-lane value, GC-STABLE-UNBOXED); the barrier's results `res` are
-    /// born in the new epoch. Every other leaf is dead from here on.
+    /// `prev` the leaves alive in the epoch before): a `Val(u)` leaf of `prev` stays alive when
+    /// `unboxed[u]` (GC-STABLE-UNBOXED: its word is a raw number the collection leaves alone),
+    /// or a register or a carried memory word holds exactly that node (`apply_gc` /
+    /// `barrier_gc`: for a Term-lane value only a root the collector relocates with its value,
+    /// since a non-root kept word must be `gc_stable`). A `Fresh` leaf of `prev` (an earlier
+    /// barrier's result) never survives a collecting boundary: it is never a relocated root
+    /// (`is_value_node` is false for it), and a non-root kept word keeps its bits while the heap
+    /// object it may point to moves (review B, #1818). The barrier's results `res` are born in
+    /// the new epoch. Every other leaf is dead from here on.
     fn boundary_alive(ar: &Arena, st: &MState, prev: &[u32], res: &[u32]) -> Vec<u32> {
         let mut out: Vec<u32> = Vec::new();
         let mut i = 0;
         while i < prev.len() {
             let n = prev[i];
-            let mut held = gc_stable(ar, n, st.epoch, &st.unboxed);
+            let is_val = matches!(ar.get(n), Node::Val(_));
+            let mut held = unboxed_val(ar, n, &st.unboxed);
             let mut r = 0;
             while r < st.regs.len() {
                 if st.regs[r].1 == n {
@@ -2686,7 +2691,7 @@ mod path_check {
                 }
                 m += 1;
             }
-            if held && !contains(&out, n) {
+            if held && is_val && !contains(&out, n) {
                 out.push(n);
             }
             i += 1;
@@ -2699,6 +2704,14 @@ mod path_check {
             j += 1;
         }
         out
+    }
+
+    /// Is `n` a `Val(u)` leaf with `unboxed[u]` (an index past the end: not unboxed)?
+    fn unboxed_val(ar: &Arena, n: u32, unboxed: &[bool]) -> bool {
+        match ar.get(n) {
+            Node::Val(u) => (u as usize) < unboxed.len() && unboxed[u as usize],
+            _ => false,
+        }
     }
 
     fn loc_node(ar: &mut Arena, l: &MachLoc) -> Option<(u32, u8)> {
@@ -5801,18 +5814,22 @@ mod path_check {
             let dead = ar.val(2);
             let unboxed = ar.val(3);
             let res = ar.fresh();
+            // An earlier barrier's result, alive before and held by a kept non-root register.
+            let r0 = ar.fresh();
             let mut st = MState::new();
             st.epoch = 1;
-            st.regs = alloc::vec![(0, held), (1, res)];
+            st.regs = alloc::vec![(0, held), (1, res), (2, r0)];
             let sp = ar.intern(Node::SpEntry);
             st.mem = alloc::vec![(sp, 8, slot)];
             st.unboxed = alloc::vec![false, false, false, true];
-            let now = boundary_alive(&ar, &st, &[held, slot, dead, unboxed], &[res]);
+            let now = boundary_alive(&ar, &st, &[held, slot, dead, unboxed, r0], &[res]);
             assert_eq!(now, alloc::vec![held, slot, unboxed, res]);
-            // A dead leaf's word is refused in the new epoch, a held one is its own word.
+            // A dead leaf's word is refused in the new epoch, a held one is its own word; an
+            // earlier result never survives a collecting boundary, held or not.
             let lits = Lits::new();
             let mut w = 0u64;
             assert_eq!(wexpand(&mut ar, &lits, &now, dead, 1, &mut w), NONE);
+            assert_eq!(wexpand(&mut ar, &lits, &now, r0, 1, &mut w), NONE);
             assert_eq!(wexpand(&mut ar, &lits, &now, held, 1, &mut w), held);
         }
 
