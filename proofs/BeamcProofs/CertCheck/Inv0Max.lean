@@ -35,11 +35,11 @@ theorem srcStart_of {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.
     {w0 : Std.U64} (hA : Accepted X pi ci ar0 w0) (hheap : X.abi.heap_reg = ssa_sym.sym.NONE) :
     ∃ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 := by
   obtain ⟨a, w, h⟩ := hA
-  obtain ⟨hpc, hpx, hseg, hk, ar4, w1, st, env, rd, lits, bf, ar3, br, ar5, w2, st3, ps, cur,
+  obtain ⟨hpc, hpx, hseg, hk, ar4, w1, st, env, rd, sf, lits, bf, ar3, br, ar5, w2, st3, ps, cur,
     tend, mem, heap, heap0, ar7, fo, ar8, ps1, w3, hsr, hl2, -, -, -, hbf, hpr, hmem, -⟩ :=
     path_valid_start h
   obtain ⟨st0, h0⟩ := mstate_new
-  exact ⟨ar5, _, w2, hpc, hpx, hseg, w1, ar3, st, env, rd, lits, ar4, br, bf, ar5, st3, ps, cur,
+  exact ⟨ar5, _, w2, hpc, hpx, hseg, w1, ar3, st, env, rd, sf, lits, ar4, br, bf, ar5, st3, ps, cur,
     tend, mem, ar5, st3, ssa_sym.sym.NONE, st3, ssa_sym.sym.NONE, st0, hsr, hpr, hbf, hl2, hmem,
     by rw [if_pos hheap], h0, by rw [if_pos hheap], rfl⟩
 

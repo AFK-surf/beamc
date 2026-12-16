@@ -47,20 +47,6 @@ def PathTrace (X : CutCtx World) (pi ci : Std.Usize) (tr : List (Nat × Nat)) : 
   ∃ (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length),
     ArmRun X.segs.val[ci.val] 0 (X.cert.cut.paths.val[pi.val]).g_arms.val tr
 
-/-- The walk's starting `P` (`path`'s record after `source4_facts` and `start_facts`: the src
-facts `sf`, the start literals, the paired results). -/
-def startP (env : alloc.vec.Vec Std.U32) (rd : alloc.vec.Vec Bool) (lits : certcheck_word.Lits)
-    (bf : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize))
-    (br : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32))
-    (sf : alloc.vec.Vec (Std.U32 × Bool)) : certcheck_mach.path_check.P :=
-  { env := env, readable := rd, lits := lits,
-    lit_at := alloc.vec.Vec.new (Std.U32 × Std.U32 × Bool × Std.U32),
-    bars := alloc.vec.Vec.new certcheck_mach.path_check.Bar,
-    next_bar := 0#usize, next_pair := 0#usize, next_dec := 0#usize, step := 0#u32,
-    epoch := 0#u32, bifs := bf, mem := alloc.vec.Vec.new (Std.U32 × Std.U8 × Std.U32),
-    heap := ssa_sym.sym.NONE, heap0 := ssa_sym.sym.NONE, bar_res := br,
-    decided := alloc.vec.Vec.new (Std.U32 × Bool), facts := sf }
-
 /-- **The tgt walk of path `pi` from `(ar0, w0)` at index `i`**: state `y` and record `psT` after
 `i` walk iterations from the run's start (`StartRun`, then `paired_results`). -/
 def TgtAt (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena)
