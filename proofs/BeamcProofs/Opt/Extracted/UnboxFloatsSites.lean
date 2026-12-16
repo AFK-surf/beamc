@@ -645,18 +645,43 @@ theorem unbox_returnValues_step (runtime : Runtime World) (env : UnboxEnv edit h
         simp only [returnValues, hdstsMap, hwrS, hproc, TracedStep.prepend] at hS
         exact retained_step_one runtime env hS hT rfl ⟨hmk rS' rT' hregs', htail, rfl⟩
 
-/-- Unified `invokeExport` step (with optional prepended trace and post-charge state)
-for both in-`fi` and external callers. -/
-theorem unbox_invokeExport_step (runtime : Runtime World) (env : UnboxEnv edit hpwf hsrc htgt)
+/-- Entering a function (`enterCall`) on both sides, at points whose fresh frames are related:
+one related step, whatever the mode (the continuation of a non-tail call is related by `hcont`). -/
+theorem unbox_enterCall_step (runtime : Runtime World) (env : UnboxEnv edit hpwf hsrc htgt)
     {s t s1 t1 : State World} (hrel : UnboxRel env s1 t1)
-    {preTr : Trace} {m n : Nat} {args : List FullVal} {mode : CallMode}
-    (hmodEq : s1.currentModule = t1.currentModule)
-    (hS : FullSsa.step runtime source s = (invokeExport runtime source.exports source.funs s1 m n args mode).prepend preTr)
-    (hT : FullSsa.step runtime target t = (invokeExport runtime target.exports target.funs t1 m n args mode).prepend preTr)
+    {preTr : Trace} {pS pT : Point} {args : List FullVal} {mode : CallMode}
     (hcont : match mode with
       | .tail => True
       | .keep d => UnboxContRel env ⟨s1.advance.frame, d, none, none⟩ ⟨t1.advance.frame, d, none, none⟩
       | .keepMany ds => UnboxContRel env ⟨s1.advance.frame, 0, some ds, none⟩ ⟨t1.advance.frame, 0, some ds, none⟩)
+    (hS : FullSsa.step runtime source s = (enterCall s1 pS args mode).prepend preTr)
+    (hT : FullSsa.step runtime target t = (enterCall t1 pT args mode).prepend preTr)
+    (hfn : UnboxFrameRel env ⟨pS, fun i => args[i]?, [], none⟩ ⟨pT, fun i => args[i]?, [], none⟩) :
+    UnboxRankedSite runtime source target edit (UnboxRel env) (unboxRank env) s t := by
+  cases mode with
+  | tail =>
+    simp only [enterCall, TracedStep.prepend, hrel.proc] at hS hT
+    exact retained_step_one runtime env hS hT rfl ⟨hfn, hrel.stack, rfl⟩
+  | keep d =>
+    simp only [enterCall, TracedStep.prepend, hrel.proc] at hS hT
+    exact retained_step_one runtime env hS hT rfl ⟨hfn, .cons hcont hrel.stack, rfl⟩
+  | keepMany ds =>
+    simp only [enterCall, TracedStep.prepend, hrel.proc] at hS hT
+    exact retained_step_one runtime env hS hT rfl ⟨hfn, .cons hcont hrel.stack, rfl⟩
+
+/-- The non-apply part of `unbox_invokeExport_step`: a call through the export table (`invokeResolved`) for
+any key and any state the relation holds at (the apply branch resolves a key after charging).
+-/
+theorem unbox_invokeResolved_step (runtime : Runtime World) (env : UnboxEnv edit hpwf hsrc htgt)
+    {s t s1 t1 : State World} (hrel : UnboxRel env s1 t1)
+    {preTr : Trace} {m n : Nat} {args : List FullVal} {mode : CallMode}
+    (hmodEq : s1.currentModule = t1.currentModule)
+    (hcont : match mode with
+      | .tail => True
+      | .keep d => UnboxContRel env ⟨s1.advance.frame, d, none, none⟩ ⟨t1.advance.frame, d, none, none⟩
+      | .keepMany ds => UnboxContRel env ⟨s1.advance.frame, 0, some ds, none⟩ ⟨t1.advance.frame, 0, some ds, none⟩)
+    (hS : FullSsa.step runtime source s = (invokeResolved runtime source.exports s1 m n args mode).prepend preTr)
+    (hT : FullSsa.step runtime target t = (invokeResolved runtime target.exports t1 m n args mode).prepend preTr)
     (hret : ∀ val,
       match mode with
       | .tail => True
@@ -697,11 +722,6 @@ theorem unbox_invokeExport_step (runtime : Runtime World) (env : UnboxEnv edit h
     rw [raise_eq_done hhT hsT] at hT'
     simp only [TracedStep.prepend] at hS' hT'
     exact retained_done runtime env hS' hT' rfl
-  -- PROBE ONLY (rehearsal, never pushed): the apply-unwrap branch is the Bsm ruling-B work.
-  cases hApply : runtime.isApply m n args.length
-  swap
-  · sorry
-  rw [invokeExport_of_not_apply _ _ _ _ _ hApply] at hS hT
   cases heid : (CoreToFullSsa.programLink p).exportId m n args.length with
   | none =>
     obtain ⟨hsrcExp, htgtExp⟩ := env.info.exportsEqExternal m n args.length heid
@@ -786,6 +806,107 @@ theorem unbox_invokeExport_step (runtime : Runtime World) (env : UnboxEnv edit h
           (by simpa [invokeResolved, hsrcE] using hS)
           (by simpa [invokeResolved, htgtE] using hT)
           (unbox_entry_ext_frame env (by simpa only [UnboxEnv.extLayout, Bsm.hoistRelocPc] using hpts))
+
+/-- Unified `invokeExport` step (with optional prepended trace and post-charge state)
+for both in-`fi` and external callers. -/
+theorem unbox_invokeExport_step (runtime : Runtime World) (env : UnboxEnv edit hpwf hsrc htgt)
+    {s t s1 t1 : State World} (hrel : UnboxRel env s1 t1)
+    {preTr : Trace} {m n : Nat} {args : List FullVal} {mode : CallMode}
+    (hmodEq : s1.currentModule = t1.currentModule)
+    (hS : FullSsa.step runtime source s = (invokeExport runtime source.exports source.funs s1 m n args mode).prepend preTr)
+    (hT : FullSsa.step runtime target t = (invokeExport runtime target.exports target.funs t1 m n args mode).prepend preTr)
+    (hcont : match mode with
+      | .tail => True
+      | .keep d => UnboxContRel env ⟨s1.advance.frame, d, none, none⟩ ⟨t1.advance.frame, d, none, none⟩
+      | .keepMany ds => UnboxContRel env ⟨s1.advance.frame, 0, some ds, none⟩ ⟨t1.advance.frame, 0, some ds, none⟩)
+    (hret : ∀ val,
+      match mode with
+      | .tail => True
+      | .keep d => UnboxFrameRel env
+          (s1.advance.withRegs (s1.frame.regs.write d val)).frame
+          (t1.advance.withRegs (t1.frame.regs.write d val)).frame
+      | .keepMany [d] => UnboxFrameRel env
+          (s1.advance.withRegs (s1.frame.regs.write d val)).frame
+          (t1.advance.withRegs (t1.frame.regs.write d val)).frame
+      | .keepMany _ => True) :
+    UnboxRankedSite runtime source target edit (UnboxRel env) (unboxRank env) s t := by
+  have hentryLenEq : edit.original.param_types.val.length = env.entry.length :=
+    hpwf.entryParamLenEq edit.original env.entryBlkS edit.originalAt
+      (by simpa [List.head?_eq_getElem?] using env.entryS)
+  cases hApply : runtime.isApply m n args.length with
+  | false =>
+    rw [invokeExport_of_not_apply _ _ _ _ _ hApply] at hS hT
+    exact unbox_invokeResolved_step runtime env hrel hmodEq (by cases mode <;> exact hcont) hS hT hret
+  | true =>
+    rw [invokeExport_of_apply _ _ _ _ _ hApply] at hS hT
+    have hpreC : ∀ (tr1 tr2 : Trace) (st : TracedStep (State World)),
+        (st.prepend tr2).prepend tr1 = st.prepend (tr1 ++ tr2) := by
+      intro tr1 tr2 st; cases st <;> simp [TracedStep.prepend, List.append_assoc]
+    have hch : ∀ cost, (s1.charge runtime cost).1 = (t1.charge runtime cost).1 := by
+      intro cost; simp [State.charge, hrel.proc]
+    have hrelC : ∀ cost, UnboxRel env (s1.charge runtime cost).2 (t1.charge runtime cost).2 :=
+      fun cost => ⟨hrel.frame, hrel.stack, by simp [State.charge, hrel.proc]⟩
+    have ⟨hhS, hhT⟩ := unboxFrameRel_handlers env hrel.frame
+    have ⟨hsS, hsT⟩ := unboxStack_handlers env hrel.stack
+    cases hu : unwrapApply runtime m n args with
+    | call m' f' xs evs cost =>
+      rw [hu] at hS hT
+      dsimp only at hS hT
+      rw [hpreC, hpreC] at hS hT
+      rw [← hch cost] at hT
+      exact unbox_invokeResolved_step runtime env (s1 := (s1.charge runtime cost).2) (t1 := (t1.charge runtime cost).2)
+        (hrelC cost) hmodEq (by cases mode <;> exact hcont) hS hT hret
+    | raise exc evs cost =>
+      rw [hu] at hS hT
+      dsimp only at hS hT
+      rw [raise_eq_done (s := (s1.charge runtime cost).2) hhS hsS] at hS
+      rw [raise_eq_done (s := (t1.charge runtime cost).2) hhT hsT] at hT
+      rw [← hch cost] at hT
+      simp only [TracedStep.prepend] at hS hT
+      exact retained_done runtime env hS hT rfl
+    | stuck =>
+      rw [hu] at hT
+      simp only [TracedStep.prepend] at hT
+      exact retained_stuck runtime env hT
+    | localFun funVal m' index arity captures xs evs cost =>
+      rw [hu] at hS hT
+      dsimp only at hS hT
+      rw [hpreC, hpreC] at hS hT
+      rw [← hch cost] at hT
+      unfold enterLocalFun at hS hT
+      by_cases har : xs.length ≠ arity
+      · rw [if_pos har] at hS hT
+        rw [raise_eq_done (s := (s1.charge runtime cost).2) hhS hsS] at hS
+        rw [raise_eq_done (s := (t1.charge runtime cost).2) hhT hsT] at hT
+        simp only [TracedStep.prepend] at hS hT
+        exact retained_done runtime env hS hT rfl
+      · rw [if_neg har] at hS hT
+        cases hft : target.funs m' index with
+        | none =>
+          apply retained_stuck runtime env
+          simp only [hft, TracedStep.prepend] at hT; exact hT
+        | some te =>
+          obtain ⟨se, hfs, hsig, hrelPc⟩ := env.info.funsRelT m' index te hft
+          simp only [hfs, hsig] at hS
+          simp only [hft] at hT
+          by_cases hsigOk : te.signature = ⟨arity, captures.length⟩
+          · simp only [hsigOk, ↓reduceIte] at hS hT
+            have hlenApp : (xs ++ captures).length = te.signature.arity + te.signature.captures := by
+              have haEq : xs.length = arity := Classical.not_not.mp har
+              rw [List.length_append, haEq, hsigOk]
+            have hfnFrame : UnboxFrameRel env
+                ⟨⟨m', se.pc⟩, fun i => (xs ++ captures)[i]?, [], none⟩
+                ⟨⟨m', te.pc⟩, fun i => (xs ++ captures)[i]?, [], none⟩ := by
+              rcases hrelPc with ⟨rfl, hpcSe, hpcTe, _, hsum⟩ | ⟨hdisj, hpcTe⟩
+              · rw [hpcSe, hpcTe]
+                exact unbox_entry_fi_frame env (le_of_eq (hlenApp.trans (hsum.trans hentryLenEq)))
+              · have hpts := Bsm.hoistExtRelocation_points_reloc
+                  (modAtom := env.modAtom) (baseBefore := env.base) (baseAfter := env.base)
+                  (lenBefore := env.lenS) (lenAfter := env.lenT) m' se.pc hdisj
+                exact unbox_entry_ext_frame env (by simpa only [UnboxEnv.extLayout, Bsm.hoistRelocPc, ← hpcTe] using hpts)
+            exact unbox_enterCall_step runtime env (hrelC cost) (by cases mode <;> exact hcont) hS hT hfnFrame
+          · apply retained_stuck runtime env
+            simp only [hsigOk, ↓reduceIte, TracedStep.prepend] at hT; exact hT
 
 /-- Any destination `d ∈ verifierDestinations ins` of a `copied` instruction in `orig`
 (whose `opt.ir.instr_defs` succeeds) is in bounds and is either NOT `Known edit.certain`
