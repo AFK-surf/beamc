@@ -31842,6 +31842,26 @@ def ssa.program.narrow_src (a : beam.BeamArg) : Result Bool := do
   | beam.BeamArg.Nil => ok true
   | beam.BeamArg.Char _ => ok false
 
+/-- [beamc_core::ssa::program::narrow_src_x]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.narrow_src_x (a : beam.BeamArg) : Result Bool := do
+  match a with
+  | beam.BeamArg.LiteralInt v => ssa.program.small_fits v
+  | beam.BeamArg.BigInt _ => ok false
+  | beam.BeamArg.Atom _ => ok true
+  | beam.BeamArg.XReg _ => ok true
+  | beam.BeamArg.YReg _ => ok false
+  | beam.BeamArg.FReg _ => ok false
+  | beam.BeamArg.Label _ => ok false
+  | beam.BeamArg.LiteralRef _ => ok false
+  | beam.BeamArg.FloatBits _ => ok false
+  | beam.BeamArg.List _ => ok false
+  | beam.BeamArg.AllocList _ => ok false
+  | beam.BeamArg.TypedReg _ _ _ => ok false
+  | beam.BeamArg.Unsigned _ => ok false
+  | beam.BeamArg.Nil => ok true
+  | beam.BeamArg.Char _ => ok false
+
 /-- [beamc_core::ssa::program::narrow_arg]:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.narrow_arg (a : beam.BeamArg) : Result Bool := do
@@ -31997,7 +32017,7 @@ def ssa.program.narrow_srcs_loop.body
   if k < i
   then
     let ba ← Slice.index_usize args k
-    let b ← ssa.program.narrow_src ba
+    let b ← ssa.program.narrow_src_x ba
     let all1 ← if b
                  then ok all
                  else ok false
@@ -32272,7 +32292,7 @@ def ssa.program.narrow_instr (ins : beam.BeamInstr) : Result Bool := do
                             alloc.vec.Vec.index
                               (core.slice.index.SliceIndexUsizeSlice
                               beam.BeamArg) ins.args 2#usize
-                          ssa.program.narrow_src ba1
+                          ssa.program.narrow_src_x ba1
                         else ok false
                       else ok false
                     else
