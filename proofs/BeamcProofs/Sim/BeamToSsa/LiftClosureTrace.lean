@@ -32,10 +32,11 @@ def decoded (table : ssa.atoms.AtomTable) : LiftGuard.SourceProgram × LiftSourc
 def source (table : ssa.atoms.AtomTable) : LiftGuard.SourceProgram :=
   LiftSourceNames.canonicalModules (decoded table).2 (decoded table).1
 
-/-- The FunT index table of the target: the canonical source names (`LiftSourceNames`) key a
-closure by its `FuncId`, so the table is the identity. Without a table the reference translation
-refuses `MakeFun` (fail-closed, `FUNINDEX-TOP`). -/
-def funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable := some fun _ id => if id = 1 then some (1, 1) else none
+/-- The FunT index table of the target: the lambda (`FuncId` 1) is the module's FunT entry 0 with
+one free variable. The canonical source names (`LiftSourceNames`, `closureNames` the identity on
+FunT indices) key the closure by the same index. Without a table the reference translation refuses
+`MakeFun` (fail-closed, `FUNINDEX-TOP`). -/
+def funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable := some fun _ id => if id = 1 then some (0, 1) else none
 
 def target : LiftSsaExt.Program :=
   (LiftSsaExt.program compiledProgram external funIndex).get (by with_unfolding_all rfl)
@@ -61,21 +62,21 @@ def result (index : Nat) (capture : Int) : Trace × Option (Final ⊕ State Unit
 lambda's sole parameter and a saved continuation for the caller. -/
 def Entered (step : State Unit → TracedStep (State Unit)) (fuel entry lambda resume : Nat)
     (capture : Int) : Prop :=
-  ∃ callee, TracedStep.run step fuel (initial entry capture) = (callTrace 1, some (.inr callee)) ∧
+  ∃ callee, TracedStep.run step fuel (initial entry capture) = (callTrace 0, some (.inr callee)) ∧
     callee.frame.point = ⟨31, lambda⟩ ∧ callee.frame.regs 0 = some (.int capture) ∧
     callee.stack.length = 1 ∧
     (callee.stack.head?.map fun saved => saved.frame.point) = some ⟨31, resume⟩
 
 theorem source_entries (table : ssa.atoms.AtomTable) :
     (source table).tables.exports 31 32 1 = .function 2 ∧
-    (decoded table).2 31 = [(0, 1)] ∧
-    ((source table).tables.funs 31 1).map (fun entry => (entry.pc, entry.signature)) =
+    (decoded table).2 31 = [(0, 0)] ∧
+    ((source table).tables.funs 31 0).map (fun entry => (entry.pc, entry.signature)) =
       some (9, ⟨0, 1⟩) := by
   exact ⟨by with_unfolding_all rfl, by with_unfolding_all rfl, by with_unfolding_all rfl⟩
 
 theorem target_entries :
     target.tables.exports 31 32 1 = .function 0 ∧
-    (target.tables.funs 31 1).map (fun entry => (entry.pc, entry.signature)) = some (7, ⟨0, 1⟩) := by
+    (target.tables.funs 31 0).map (fun entry => (entry.pc, entry.signature)) = some (7, ⟨0, 1⟩) := by
   exact ⟨by with_unfolding_all rfl, by with_unfolding_all rfl⟩
 
 theorem raw_returns (table : ssa.atoms.AtomTable) (capture : Int) :
@@ -92,7 +93,7 @@ theorem source_enters (table : ssa.atoms.AtomTable) (capture : Int) :
 
 theorem source_returns (table : ssa.atoms.AtomTable) (capture : Int) :
     TracedStep.run (LiftGuard.sourceStep runtime (source table)) 7 (initial 2 capture) =
-      result 1 capture := by
+      result 0 capture := by
   conv_lhs => cbv
   with_unfolding_all rfl
 
@@ -103,7 +104,7 @@ theorem target_enters (capture : Int) :
     with_unfolding_all rfl, rfl, rfl, rfl, rfl⟩
 
 theorem target_returns (capture : Int) :
-    TracedStep.run (LiftSsaExt.step runtime target) 10 (initial 0 capture) = result 1 capture := by
+    TracedStep.run (LiftSsaExt.step runtime target) 10 (initial 0 capture) = result 0 capture := by
   conv_lhs => cbv
   with_unfolding_all rfl
 

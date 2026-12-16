@@ -825,12 +825,12 @@ theorem function_arity_site {runtime : Runtime World} {source : LiftGuard.Source
     have := kept.length_le
     omega
   -- the operand prefix
-  obtain ⟨middle, leftEvents, leftRun, leftDone, leftRead, leftGrows⟩ :=
+  obtain ⟨middle, leftRun, leftDone, leftRead, leftGrows⟩ :=
     LiftReadPrefix.read_step site projected unique fits (LiftReadPrefix.ReadDone.start site) readF fDecoded
       fValue fRange linked (secondMono.lits.trans nLits) fRowAt (nGrown.trans nLater)
       (LiftMixed.types_kept_of_prefix ((secondMono.types.trans nTypes).trans typesKept)) site.lifted.fits.2
       (valuesBelow _ ((firstMono.types.trans secondMono.types).trans nTypes))
-  obtain ⟨ready, rightEvents, rightRun, rightDone, rightRead, rightGrows⟩ :=
+  obtain ⟨ready, rightRun, rightDone, rightRead, rightGrows⟩ :=
     LiftReadPrefix.read_step site projected unique fits leftDone readN nDecoded nValue
       (LiftB0Test.argInRange_of_lay firstMono.fields.2.1 nRange) linked nLits nRowAt nLater
       (LiftMixed.types_kept_of_prefix (nTypes.trans typesKept)) site.lifted.fits.2

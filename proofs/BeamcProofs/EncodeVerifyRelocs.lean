@@ -161,7 +161,7 @@ theorem certified_rt_symbol_true (nm : Str)
     simp only [lift, bind_ok] at hx
     split at hx
     · rename_i hlt
-      have hil : i.val < 3 := by rw [← hlen]; exact hlt
+      have hil : i.val < 5 := by rw [← hlen]; exact hlt
       obtain ⟨nt, hnt, hx⟩ := (bind_eq_ok _ _ _).mp hx
       obtain ⟨id, hid, hx⟩ := (bind_eq_ok _ _ _).mp hx
       obtain ⟨o, ho, hx⟩ := (bind_eq_ok _ _ _).mp hx
