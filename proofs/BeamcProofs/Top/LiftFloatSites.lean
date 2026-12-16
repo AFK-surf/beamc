@@ -776,7 +776,8 @@ theorem float_convert_site
       site.lifted.installed located caught)
     (.inr (.inr (.inl rfl))) fetched (values := [x]) srcsRead
     (fun readRow rowAt later typesP litsP => by
-      obtain ⟨ready, events, run, done, operandRead⟩ := LiftReadPrefix.read_prefix site projected unique fits
+      let events : Trace := []
+      obtain ⟨ready, run, done, operandRead⟩ := LiftReadPrefix.read_prefix site projected unique fits
         readRun decoded value inRange linked litsP rowAt later typesP
       refine ⟨ready, events, run, done, ?_⟩
       show ([v].map (CoreToFullSsa.operand site.entry.params.val)).mapM (FullSsa.Operand.read ready.frame.regs) = _
@@ -1094,7 +1095,8 @@ theorem float_load_site
     keptAfter.2.2.2.2.2.2.2.1.trans typesKept
   have litsF : readState.new_lits.val <+: site.lifted.emitted.new_lits.val :=
     keptAfter.2.2.2.2.2.2.2.2.trans litsKept
-  obtain ⟨ready, events, setup, done, operandRead⟩ := LiftReadPrefix.read_prefix (runtime := runtime) site projected unique fits
+  let events : Trace := []
+  obtain ⟨ready, setup, done, operandRead⟩ := LiftReadPrefix.read_prefix (runtime := runtime) site projected unique fits
     readRun decoded value inRange linked litsF rowAtF laterF typesF
   obtain ⟨ids, updated, rowBody, step, _, lowered, atCode⟩ :=
     LiftB0BifCaught.FramePlacement.installed_at site projected located fits primAt

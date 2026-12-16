@@ -816,7 +816,8 @@ theorem closure2_const_target {runtime : Runtime World} {core : ssa.SsaProgram} 
     have litsPrefix : ready.new_lits.val <+: site.lifted.emitted.new_lits.val := by
       rw [← afterLits]; exact litsKept
     have later : readRow.instrs.val <+: site.original.instrs.val := by rw [instrsEq]
-    obtain ⟨u, setup, pre, done, funRead⟩ := LiftReadPrefix.read_prefix site projected unique fits readRun
+    let setup : Trace := []
+    obtain ⟨u, pre, done, funRead⟩ := LiftReadPrefix.read_prefix site projected unique fits readRun
       decoded fnRead inRange linked litsPrefix rowAt later typesPrefix
     have reads := collected_reads collectedReady done.registers byte (by rw [sameLay]; exact xBelow)
     refine ⟨u, setup, _, _, pre, funRead, reads.trans valuesRead, .inl ⟨tail, tailRunState, pos, ?_⟩⟩
@@ -852,7 +853,8 @@ theorem closure2_const_target {runtime : Runtime World} {core : ssa.SsaProgram} 
       exact body
     have later : readRow.instrs.val <+: site.original.instrs.val :=
       (show readRow.instrs.val <+: nextRow.instrs.val by rw [nextBody]; exact List.prefix_append _ _).trans kept
-    obtain ⟨u, setup, pre, done, funRead⟩ := LiftReadPrefix.read_prefix site projected unique fits readRun
+    let setup : Trace := []
+    obtain ⟨u, pre, done, funRead⟩ := LiftReadPrefix.read_prefix site projected unique fits readRun
       decoded fnRead inRange linked litsPrefix rowAt later typesPrefix
     have reads := collected_reads collectedReady done.registers byte (by rw [sameLay]; exact xBelow)
     have fetched := LiftB0Tuple.fetch_after_read site projected unique fits stopAt within dispatch nextAt grows

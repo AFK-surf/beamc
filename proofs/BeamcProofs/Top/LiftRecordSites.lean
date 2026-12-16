@@ -278,7 +278,8 @@ theorem record_loop_prefix {runtime : Runtime World} {core : ssa.SsaProgram} [Pr
         intro id ty found
         obtain ⟨more, whole⟩ := rest'.types
         exact typesKeptF id ty (by rw [← whole, List.getElem?_append_left (List.getElem?_eq_some_iff.mp found).1]; exact found)
-      obtain ⟨u1, events1, run1, done1, read1, grows1⟩ := read_step site projected unique fits done readFull
+      let events1 : Trace := []
+      obtain ⟨u1, run1, done1, read1, grows1⟩ := read_step site projected unique fits done readFull
         decoded value argRange linked (rest'.lits.trans litsKeptF) row1At (row1Grows.trans laterF) typesKept1
         litsFit (by have := (first.types.trans rest'.types).length_le
                     have := site.lifted.values_fit typesPrefixF
@@ -634,7 +635,8 @@ theorem update_record_site
     have pre := monoF.types.trans typesF
     obtain ⟨more, whole⟩ := pre
     rw [← whole, List.getElem?_append_left (List.getElem?_eq_some_iff.mp found).1]; exact found
-  obtain ⟨u1, events1, run1, done1, read1, grows1⟩ := read_step (runtime := runtime) site projected unique fits
+  let events1 : Trace := []
+  obtain ⟨u1, run1, done1, read1, grows1⟩ := read_step (runtime := runtime) site projected unique fits
     (ReadDone.start site) readRun recordSrc recordValue recordRange linked (monoF.lits.trans litsF) row1At
     (row1Grows.trans laterF) typesKept1 site.lifted.fits.2 (site.lifted.values_fit
       ((monoR.types.trans monoF.types).trans typesF) |> fun h => by

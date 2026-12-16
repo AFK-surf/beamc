@@ -850,7 +850,8 @@ theorem record_field_raise_site
     (fun p q => record_field_reprocess runtime _ _ [x] _ p q)
     (record_field_shape runtime _ _ [x] _ _)
     (fun readRow rowAt later typesP litsP => by
-      obtain ⟨ready, events, run, done, operandRead⟩ := LiftReadPrefix.read_prefix site projected unique fits
+      let events : Trace := []
+      obtain ⟨ready, run, done, operandRead⟩ := LiftReadPrefix.read_prefix site projected unique fits
         readRun decoded value inRange linked litsP rowAt later typesP
       refine ⟨ready, events, run, done, ?_⟩
       rw [argsVal]
@@ -986,7 +987,8 @@ theorem record_field_jump_site (argsRead : EdgeArgsRead)
         intro id ty found'
         obtain ⟨more, whole⟩ := typesP
         rw [← whole, List.getElem?_append_left (List.getElem?_eq_some_iff.mp found').1]; exact found'
-      obtain ⟨ready, events, run, done, operandRead, grows⟩ := LiftReadPrefix.read_step (runtime := runtime) site
+      let events : Trace := []
+      obtain ⟨ready, run, done, operandRead, grows⟩ := LiftReadPrefix.read_step (runtime := runtime) site
         projected unique fits (LiftReadPrefix.ReadDone.start site) readRun decoded value inRange linked litsP rowAt
         later typesKept1 site.lifted.fits.2 (site.lifted.values_fit typesP |> fun h => by
           have := readMono.types.length_le; omega)
@@ -1554,7 +1556,8 @@ theorem put_record_update_site (argsRead : EdgeArgsRead)
         intro id ty found'
         obtain ⟨more, whole⟩ := monoF.types.trans typesP
         rw [← whole, List.getElem?_append_left (List.getElem?_eq_some_iff.mp found').1]; exact found'
-      obtain ⟨u1, events1, run1, done1, read1, grows1⟩ := LiftReadPrefix.read_step (runtime := runtime) site
+      let events1 : Trace := []
+      obtain ⟨u1, run1, done1, read1, grows1⟩ := LiftReadPrefix.read_step (runtime := runtime) site
         projected unique fits (LiftReadPrefix.ReadDone.start site) readRun recordSrc recordValue containerRange
         linked (monoF.lits.trans litsP) row1At (row1Grows.trans later) typesKept1 site.lifted.fits.2
         (site.lifted.values_fit ((monoR.types.trans monoF.types).trans typesP) |> fun h => by
@@ -2102,7 +2105,8 @@ theorem get_record_elements_site (argsRead : EdgeArgsRead)
   have preStack : keysState.hstack = site.state.hstack := by rw [keysShape]; exact readMono.fields.2.2.2.2.1
   -- the record read
   have recTypes : recState.val_types.val <+: site.fn.val_types.val := keysGrown.trans typesPrefixF
-  obtain ⟨ready, events, runAll, done0, recRead0, grows0⟩ := LiftReadPrefix.read_step (runtime := runtime) site
+  let events : Trace := []
+  obtain ⟨ready, runAll, done0, recRead0, grows0⟩ := LiftReadPrefix.read_step (runtime := runtime) site
     setting.links unique fits (LiftReadPrefix.ReadDone.start site) recRead recDecoded recValue recRange linked
     (by rw [show recState.new_lits = keysState.new_lits by rw [keysShape]]; exact litsKeptF) recRowAt
     laterF (LiftMixed.types_kept_of_prefix recTypes) site.lifted.fits.2
