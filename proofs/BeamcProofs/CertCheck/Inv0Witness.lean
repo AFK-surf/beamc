@@ -129,10 +129,11 @@ theorem pathTrace {X : CutCtx World} (hX : IsMax X) {pi : Std.Usize}
 
 /-- **`srcStartBlock` holds**: each path's src walk starts at block 0, the block of cut 0. -/
 theorem srcStartBlock {X : CutCtx World} (hX : IsMax X) :
-    ∀ (pi : Std.Usize) (hpc : pi.val < X.cert.cut.paths.val.length) b,
+    ∀ (pi ci : Std.Usize) ar0 w0 (hpc : pi.val < X.cert.cut.paths.val.length),
+      ci.val = 0 → Accepted X pi ci ar0 w0 → ∀ b,
       X.cert.cut.paths.val[pi.val].f_blocks.val[0]? = some b → b.val = cutBlock X 0 := by
   obtain ⟨-, hc, -, -, -⟩ := hX
-  intro pi hpc b hb
+  intro pi _ _ _ hpc _ _ b hb
   unfold cutBlock
   simp only [hc] at hpc hb ⊢
   have : pi.val = 0 ∨ pi.val = 1 := by

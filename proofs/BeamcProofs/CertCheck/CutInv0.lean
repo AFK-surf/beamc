@@ -10,8 +10,10 @@ invariant from one preamble run: the tgt valuation (`inv0_tgt`'s `cohAtE_grow` a
 (`ValLink`): the preamble's value nodes keep their meaning in the src walk's arena, which
 extends the tgt walk's (`walkRun_grow`).
 
-Named premises: `tgtFacts` (the tgt walk's start arena satisfies `Facts`: from `arena_facts_ok`
-in the `check_mach` verdict, R3 `c1770924`), `srcStartBlock` (R3 #1707), `gcG` (V2
+`Facts y.1` (the tgt walk's arena at the index) is an antecedent of `Inv` itself, as in
+`CutContract`: `arena_facts_ok` checks only the final arena of one `check_mach` run, so the
+user supplies it for that run's arenas by prefix (`facts_back`), not for every accepted `ar0`.
+Named premises: `srcStartBlock` (R3 #1707, for paths accepted at cut `c`), `gcG` (V2
 `WalkGcStep.applyGc_grow`). `finish_barrier`'s growth is proved (`barGrows`).
 -/
 
@@ -105,13 +107,12 @@ theorem heapRead2_prefix {heapReg : Std.U32} {ar ar' : BeamcCore.Opt.ssa_sym.sym
 theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat} {π : Nat → Nat}
     {σs : State World} {σt : BeamcProofs.Sim.MachEv.State World}
     (hC : CutContract X entryCsr pin c σs σt) (R : Reads) (gcG : GcGrows)
-    (tgtFacts : ∀ pi ci ar0 w0 y psT lits, ci.val = c → Accepted X pi ci ar0 w0 →
-      TgtAt X pi ci ar0 w0 0 y psT lits → Facts y.1)
-    (srcStartBlock : ∀ (pi : Std.Usize) (hpc : pi.val < X.cert.cut.paths.val.length) b,
+    (srcStartBlock : ∀ (pi ci : Std.Usize) ar0 w0 (hpc : pi.val < X.cert.cut.paths.val.length),
+      ci.val = c → Accepted X pi ci ar0 w0 → ∀ b,
       X.cert.cut.paths.val[pi.val].f_blocks.val[0]? = some b → b.val = cutBlock X c) :
     Inv X entryCsr pin c π 0 σs σt := by
-  intro pi ci ar0 w0 tr hci hacc _ _ _ y psT lits ht _
-  have fa := tgtFacts pi ci ar0 w0 y psT lits hci hacc ht
+  intro pi ci ar0 w0 tr hci hacc _ _ _ y psT lits ht fa _
+  have hsb := fun hpc => srcStartBlock pi ci ar0 w0 hpc hci hacc
   unfold TgtAt at ht
   obtain ⟨hpc, hpx, hsg, w1, ar3, st, env, rd, ar4, br, bf, hsr, hpr, hbf, hw⟩ := ht
   obtain ⟨rfl, rfl⟩ := WalkRun.zero hw rfl
@@ -147,7 +148,7 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
   · rcases hfb : X.cert.cut.paths.val[pi.val].f_blocks.val with _ | ⟨b, rest⟩
     · exact .inl ⟨rfl, rfl, rfl, rfl, rfl⟩
     · refine .inr ⟨arS0, _, wS0, _, 0#usize, .refl, ?_, .inl ⟨rfl, rfl, rfl⟩⟩
-      have hb := srcStartBlock pi hpc b (by rw [hfb]; rfl)
+      have hb := hsb hpc b (by rw [hfb]; rfl)
       simp [hb]
   · simp only
     rw [knp]

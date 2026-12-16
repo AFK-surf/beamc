@@ -16,7 +16,9 @@ with the two states:
   is typed, linked to the tgt valuation (`ValLink`), satisfies the decision invariant `Ok` (B3),
   and `σs` is at that row (`PReach`, `SafeFrom`).
 
-As the contract, it quantifies over runs: each path reruns the walk in its own arena. -/
+As the contract, it quantifies over runs: each path reruns the walk in its own arena, and, as the
+contract, it assumes `Facts` of the run's arena (`arena_facts_ok` checks the final arena of one
+`check_mach` run; its prefixes inherit it, an arbitrary accepted start arena does not). -/
 
 open Aeneas Aeneas.Std Result ControlFlow
 
@@ -133,7 +135,8 @@ def Inv (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin) (c : 
     (σs : State World) (σt : BeamcProofs.Sim.MachEv.State World) : Prop :=
   ∀ pi ci ar0 w0 tr, ci.val = c → Accepted X pi ci ar0 w0 → PathTrace X pi ci tr →
     i < tr.length → (∀ j < i, choiceAt tr j = π j) →
-    ∀ y psT lits, TgtAt X pi ci ar0 w0 i y psT lits → y.2.2.2.2 = true →
+    ∀ y psT lits, TgtAt X pi ci ar0 w0 i y psT lits →
+      BeamcProofs.CertCheck.Walk.Facts y.1 → y.2.2.2.2 = true →
       (∃ (Zn : BeamcProofs.CertCheck.Region.Zones) (Ew : WEnv) (ρ : Nat → BitVec 64)
         (φ : Nat → FlagState),
         CohAtE Zn (Reads.ofState σt.m) lits (y.1, y.2.1) Ew ρ φ ∧
