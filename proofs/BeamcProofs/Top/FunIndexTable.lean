@@ -132,7 +132,7 @@ theorem entry_of_run_with {World : Type} {isa : Spec.Mach.LTS} {model : NativeMo
     {funs : FunSignatures} {bootRet : BitVec 64}
     {enteredAt : Nat → List FullVal → Process World → isa.St → Prop} {textLength : Nat}
     (compiled : CompileSpec mode raw target witness extra st)
-    (finished : prod.Finished mode eR st.mach target img e1)
+    (finished : prod.Finished mode eR st.beam st.mach target img e1)
     (agrees : DriverAgrees obj img)
     (booting : model.BootsAtExports pc ret funs bootRet enteredAt textLength)
     {funIndex : Option CoreToFullSsa.FunIndexTable} {input : FullSsa.Program}
@@ -146,7 +146,7 @@ theorem entry_of_run_with {World : Type} {isa : Spec.Mach.LTS} {model : NativeMo
   have accepted : call.args.all (CallRep.accepts .term) = true :=
     List.all_eq_true.mpr fun v inside => EntriesRun.accepts_term_of_valid (b.entered_valid entered v inside)
   rw [agrees.2.2.1] at found
-  obtain ⟨out, finishRun, rfl⟩ := finished
+  obtain ⟨out, finishRun, rfl, -⟩ := finished
   obtain ⟨-, exported⟩ := finish_checked_exports prod.ends eR e1 st.mach target _ out finishRun
   obtain ⟨row, member, rowEq⟩ := exported _ _ _ _ found
   simp only [Prod.mk.injEq] at rowEq

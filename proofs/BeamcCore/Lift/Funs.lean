@@ -30408,6 +30408,102 @@ def ssa.program.fun_index_of
       ssa.program.fun_index_in s1 s2 id
     else ok ssa.program.NO_FUN_INDEX
 
+/-- [beamc_core::ssa::program::fun_free_in]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop_body]
+def ssa.program.fun_free_in_loop.body
+  (funs : Slice beam.FunEntry) (label_func : Slice Std.U32) (id : Std.U32)
+  (free : Std.U32) (found : Bool) (e : Std.Usize) :
+  Result (ControlFlow (Std.U32 × Bool × Std.Usize) Std.U32)
+  := do
+  let i := Slice.len funs
+  if e < i
+  then
+    let fe ← Slice.index_usize funs e
+    let label ← lift (UScalar.cast .Usize fe.label)
+    let (free1, found1) ←
+      if found
+      then ok (free, found)
+      else
+        let i1 := Slice.len label_func
+        if label < i1
+        then
+          do
+          let i2 ← Slice.index_usize label_func label
+          if i2 = id
+          then ok (fe.num_free, true)
+          else ok (free, found)
+        else ok (free, found)
+    let e1 ← e + 1#usize
+    ok (cont (free1, found1, e1))
+  else ok (done free)
+
+/-- [beamc_core::ssa::program::fun_free_in]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop]
+def ssa.program.fun_free_in_loop
+  (funs : Slice beam.FunEntry) (label_func : Slice Std.U32) (id : Std.U32)
+  (free : Std.U32) (found : Bool) (e : Std.Usize) :
+  Result Std.U32
+  := do
+  loop
+    (fun (free1, found1, e1) => ssa.program.fun_free_in_loop.body funs
+      label_func id free1 found1 e1)
+    (free, found, e)
+
+/-- [beamc_core::ssa::program::fun_free_in]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[reducible]
+def ssa.program.fun_free_in
+  (funs : Slice beam.FunEntry) (label_func : Slice Std.U32) (id : Std.U32) :
+  Result Std.U32
+  := do
+  ssa.program.fun_free_in_loop funs label_func id ssa.program.NO_FUN_INDEX
+    false 0#usize
+
+/-- [beamc_core::ssa::program::fun_free_of]:
+    Source: 'crates/beamc-core/src/ssa/program.rs'
+    Visibility: public -/
+def ssa.program.fun_free_of
+  (plan : ssa.program.LiftPlan) (mod_atom : Std.U32) (id : Std.U32) :
+  Result Std.U32
+  := do
+  let i := alloc.vec.Vec.len plan.prog.modules
+  let i1 := alloc.vec.Vec.len plan.ctx.mods
+  if i < i1
+  then
+    let n := alloc.vec.Vec.len plan.prog.modules
+    let s := alloc.vec.Vec.deref plan.ctx.mods
+    let k ← ssa.program.first_module_with_atom s n mod_atom
+    if k < n
+    then
+      let bm ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          beam.BeamModule) plan.prog.modules k
+      let s1 := alloc.vec.Vec.deref bm.funs
+      let mc ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          ssa.program.ModCtx) plan.ctx.mods k
+      let s2 := alloc.vec.Vec.deref mc.label_func
+      ssa.program.fun_free_in s1 s2 id
+    else ok ssa.program.NO_FUN_INDEX
+  else
+    let n := alloc.vec.Vec.len plan.ctx.mods
+    let s := alloc.vec.Vec.deref plan.ctx.mods
+    let k ← ssa.program.first_module_with_atom s n mod_atom
+    if k < n
+    then
+      let bm ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          beam.BeamModule) plan.prog.modules k
+      let s1 := alloc.vec.Vec.deref bm.funs
+      let mc ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          ssa.program.ModCtx) plan.ctx.mods k
+      let s2 := alloc.vec.Vec.deref mc.label_func
+      ssa.program.fun_free_in s1 s2 id
+    else ok ssa.program.NO_FUN_INDEX
+
 /-- [beamc_core::ssa::program::check_unique_modules]: loop body 0:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
@@ -31023,10 +31119,10 @@ def ssa.program.fun_index_table_loop.body
   (pc : ssa.program.ProgCtx) (v : alloc.vec.Vec ssa.LitNode)
   (v1 : alloc.vec.Vec (Std.U64 × Std.U32))
   (v2 : alloc.vec.Vec (Std.U64 × Std.U32))
-  (v3 : alloc.vec.Vec ssa.SsaRecordDef) (out : alloc.vec.Vec Std.U32)
-  (g : Std.Usize) :
-  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize) (alloc.vec.Vec
-    Std.U32))
+  (v3 : alloc.vec.Vec ssa.SsaRecordDef) (index : alloc.vec.Vec Std.U32)
+  (free : alloc.vec.Vec Std.U32) (g : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) ×
+    Std.Usize) ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32)))
   := do
   let i := Slice.len funcs
   if g < i
@@ -31042,10 +31138,21 @@ def ssa.program.fun_index_table_loop.body
           fun_keys := v2,
           records := v3
         } i1 i2
-    let out1 ← alloc.vec.Vec.push out i3
+    let index1 ← alloc.vec.Vec.push index i3
+    let i4 ←
+      ssa.program.fun_free_of
+        {
+          prog := bp,
+          ctx := pc,
+          literals := v,
+          exports_in_order := v1,
+          fun_keys := v2,
+          records := v3
+        } i1 i2
+    let free1 ← alloc.vec.Vec.push free i4
     let g1 ← g + 1#usize
-    ok (cont (out1, g1))
-  else ok (done out)
+    ok (cont (index1, free1, g1))
+  else ok (done (index, free))
 
 /-- [beamc_core::ssa::program::fun_index_table]: loop 0:
     Source: 'crates/beamc-core/src/ssa/program.rs'
@@ -31056,35 +31163,39 @@ def ssa.program.fun_index_table_loop
   (pc : ssa.program.ProgCtx) (v : alloc.vec.Vec ssa.LitNode)
   (v1 : alloc.vec.Vec (Std.U64 × Std.U32))
   (v2 : alloc.vec.Vec (Std.U64 × Std.U32))
-  (v3 : alloc.vec.Vec ssa.SsaRecordDef) (out : alloc.vec.Vec Std.U32)
-  (g : Std.Usize) :
-  Result (alloc.vec.Vec Std.U32)
+  (v3 : alloc.vec.Vec ssa.SsaRecordDef) (index : alloc.vec.Vec Std.U32)
+  (free : alloc.vec.Vec Std.U32) (g : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))
   := do
   loop
-    (fun (out1, g1) => ssa.program.fun_index_table_loop.body funcs bp pc v v1
-      v2 v3 out1 g1)
-    (out, g)
+    (fun (index1, free1, g1) => ssa.program.fun_index_table_loop.body funcs bp
+      pc v v1 v2 v3 index1 free1 g1)
+    (index, free, g)
 
 /-- [beamc_core::ssa::program::fun_index_table]:
     Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
 def ssa.program.fun_index_table
   (prog : beam.BeamProgram) (funcs : Slice (Std.U32 × Std.U32)) :
-  Result (core.result.Result (alloc.vec.Vec Std.U32) CompileError)
+  Result (core.result.Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec
+    Std.U32)) CompileError)
   := do
   let r ← ssa.program.lift_prepare prog
   let cf ← core.result.Result.Insts.CoreOpsTry.branch r
   match cf with
   | core.ops.control_flow.ControlFlow.Continue lp =>
     let i := Slice.len funcs
-    let out := alloc.vec.Vec.with_capacity Std.U32 i
-    let out1 ←
+    let index := alloc.vec.Vec.with_capacity Std.U32 i
+    let i1 := Slice.len funcs
+    let free := alloc.vec.Vec.with_capacity Std.U32 i1
+    let (index1, free1) ←
       ssa.program.fun_index_table_loop funcs lp.prog lp.ctx lp.literals
-        lp.exports_in_order lp.fun_keys lp.records out 0#usize
-    ok (core.result.Result.Ok out1)
+        lp.exports_in_order lp.fun_keys lp.records index free 0#usize
+    ok (core.result.Result.Ok (index1, free1))
   | core.ops.control_flow.ControlFlow.Break residual =>
     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-      (alloc.vec.Vec Std.U32) (core.convert.FromSame CompileError) residual
+      ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))
+      (core.convert.FromSame CompileError) residual
 
 /-- [beamc_core::ssa::verify::verify_message]:
     Source: 'crates/beamc-core/src/ssa/verify.rs'
