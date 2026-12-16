@@ -1111,9 +1111,10 @@ fn assemble_program(
 /// The BEAM opcodes the certified build accepts: the narrow first closure, `label` 1,
 /// `func_info` 2, `int_code_end` 3, the local calls `call` 4, `call_last` 5 and `call_only` 6,
 /// `test_heap` 16, `return` 19, `jump` 61, `move` 64, `call_ext_only` 78, `line` 153
-/// (`LiftAdmit.admittedSpecs`).
+/// (`LiftAdmit.admittedSpecs`), and `select_val` 59 on an x register with table keys
+/// (`LiftAdmit.selectValShape`).
 /// Widening it means adding an opcode here only after its entry of the admission table is proved.
-pub const CERTIFIED_OPCODES: [u16; 12] = [1, 2, 3, 4, 5, 6, 16, 19, 61, 64, 78, 153];
+pub const CERTIFIED_OPCODES: [u16; 13] = [1, 2, 3, 4, 5, 6, 16, 19, 59, 61, 64, 78, 153];
 
 fn opcode_allowed(op: u16) -> bool {
     let mut found = false;
@@ -1171,7 +1172,11 @@ fn narrow_args(args: &[BeamArg]) -> bool {
 /// narrow source into an x register (`MOVE-DST-PLAIN`, narrowed to x: the fragment has no frame, so a y
 /// destination would make `compute_layout` count y registers, `F0NoY`).
 fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
-    if !opcode_allowed(ins.opcode) || !narrow_args(&ins.args) {
+    if ins.opcode == 59 {
+        // `select_val Src Fail [Key Label ...]`: the narrow instruction with a list operand
+        // (`LiftAdmit.selectValShape`).
+        select_val_narrow(&ins.args)
+    } else if !opcode_allowed(ins.opcode) || !narrow_args(&ins.args) {
         false
     } else if ins.opcode == 78 {
         // `call_ext_only Arity Import`: the arity is inside the X bank (`CALL-ARITY-BELOW`;
@@ -1200,6 +1205,42 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
         ins.args.len() == 1 && matches!(ins.args[0], BeamArg::Label(_))
     } else {
         true
+    }
+}
+
+/// A `select_val` case key the lifter's table takes (`switch_key` gives `Some`,
+/// `LiftAdmit.SwitchKeyShape`): an atom, an integer literal that fits a small, or an unsigned
+/// integer below `2^59`.
+fn switch_key_narrow(a: &BeamArg) -> bool {
+    match a {
+        BeamArg::Atom(_) => true,
+        BeamArg::LiteralInt(v) => small_fits(*v),
+        BeamArg::Unsigned(n) => *n < (1u64 << 59),
+        _ => false,
+    }
+}
+
+/// `select_val Src Fail [Key Label ...]` in the narrow fragment (`LiftAdmit.selectValShape`): the
+/// subject an x register, the fail target a label, and an even list of key/label pairs whose
+/// keys all take the lifter's table path (`switch_key_narrow`), so it lowers to one `Switch`.
+fn select_val_narrow(args: &[BeamArg]) -> bool {
+    if args.len() != 3 || !matches!(args[0], BeamArg::XReg(_)) || !matches!(args[1], BeamArg::Label(_))
+    {
+        return false;
+    }
+    match &args[2] {
+        BeamArg::List(entries) => {
+            let mut ok = entries.len() % 2 == 0;
+            let mut k = 0;
+            while k + 1 < entries.len() {
+                if !switch_key_narrow(&entries[k]) || !matches!(entries[k + 1], BeamArg::Label(_)) {
+                    ok = false;
+                }
+                k += 2;
+            }
+            ok
+        }
+        _ => false,
     }
 }
 
@@ -2552,5 +2593,45 @@ mod local_call_tests {
         assert!(!narrow_instr(&ins(61, alloc::vec![BeamArg::Label(7), BeamArg::Label(8)])));
         // Apply stays outside (#1604).
         assert!(!narrow_instr(&ins(112, alloc::vec![BeamArg::Unsigned(3)])));
+    }
+}
+
+#[cfg(test)]
+mod select_val_tests {
+    use super::*;
+    use crate::beam::BeamInstr;
+
+    /// `select_val` on an x register with table keys and label targets is in the narrow fragment;
+    /// a y-register subject, a key off the table path, an odd case list or a non-label target is
+    /// refused.
+    #[test]
+    fn select_val_in_the_narrow_fragment() {
+        let sel = |src: BeamArg, cases: Vec<BeamArg>| BeamInstr {
+            opcode: 59,
+            args: alloc::vec![src, BeamArg::Label(9), BeamArg::List(cases)],
+        };
+        let ok = alloc::vec![
+            BeamArg::Atom(1),
+            BeamArg::Label(3),
+            BeamArg::LiteralInt(-4),
+            BeamArg::Label(4),
+            BeamArg::Unsigned((1 << 59) - 1),
+            BeamArg::Label(5),
+        ];
+        assert!(narrow_instr(&sel(BeamArg::XReg(0), ok.clone())));
+        assert!(!narrow_instr(&sel(BeamArg::YReg(0), ok)));
+        assert!(!narrow_instr(&sel(
+            BeamArg::XReg(0),
+            alloc::vec![BeamArg::Unsigned(1 << 59), BeamArg::Label(3)]
+        )));
+        assert!(!narrow_instr(&sel(BeamArg::XReg(0), alloc::vec![BeamArg::Atom(1)])));
+        assert!(!narrow_instr(&sel(
+            BeamArg::XReg(0),
+            alloc::vec![BeamArg::Atom(1), BeamArg::Unsigned(3)]
+        )));
+        assert!(!narrow_instr(&sel(
+            BeamArg::XReg(0),
+            alloc::vec![BeamArg::LiteralInt(i64::MAX), BeamArg::Label(3)]
+        )));
     }
 }
