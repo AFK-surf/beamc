@@ -165,7 +165,7 @@ theorem CertifiedRun.funs_empty {prod : Production} {raw : List (Slice Std.U8)} 
 
 /-! ## Closed statements (`Stmt.*`), what `General.stages.tsv` checks the lemmas against -/
 
-/-- `LIFT-HOP` in Front C's G0 shape (`Top/LiftHopGeneric.lean`, `liftHop_of_all`): for every
+/-- `LIFT-HOP` in Front C's G0 shape (`Top/LiftHopGeneric.lean`, `liftHop_generic`): for every
 certified run and every linked lifter output, from the lifter's initial state of a valid exported
 call to the canonical source start, under `SourceBoot` only (no native model). As in G0, the
 linkage is the run's own: named by the run's atom table, the run's modules in the fragment under it

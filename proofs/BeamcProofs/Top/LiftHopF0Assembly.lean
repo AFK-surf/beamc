@@ -1,7 +1,7 @@
 /-
 **The narrow lift hop, assembled (Front C).** `liftHop_f0`: for every real lifter output under the
 allowlist (`F0Only`), the full-form translation refines its canonical source from every booted
-export. It is `liftHop_of_all` with `CoverageF0` in place of `CoverageAll`. `coverageF0_of` builds
+export. It is `liftHop_generic`'s assembly with `CoverageF0` in place of `CoverageAll`. `coverageF0_of` builds
 `CoverageF0` from the families (`FamilySitesF0`, any width: `coupledOfSites` couples them through
 `ContinuingSite.simulate_span`), with the coverage's own named inputs: the agreement of the booted
 entry pair (`EntryAgreeF0`), the stop sites (`StopsF0`) and no suspension (`NeverBlocksF0`: F0 has
