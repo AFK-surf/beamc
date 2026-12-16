@@ -54,8 +54,11 @@ theorem f0_plain : ∀ ins, LiftAdmit.Admitted ins → ∀ a ∈ ins.args.val, S
   have leaf : ∀ x, LiftF0Rows.F0Leaf x → SimpleLeaf x := by
     intro x hx; cases x <;> simp_all [LiftF0Rows.F0Leaf, SimpleLeaf]
   cases a with
-  | List l => exact fun x hx => leaf x (arg x hx)
-  | _ => exact leaf _ arg
+  | List l =>
+    simp only [LiftF0Rows.F0Arg] at arg
+    simp only [SimpleArg]
+    exact fun x hx => leaf x (arg x hx)
+  | _ => revert arg; simp [LiftF0Rows.F0Arg, LiftF0Rows.F0Leaf, SimpleArg, SimpleLeaf]
 
 /-- The allowlist facts of a real lifter output the narrow certified build accepted. -/
 theorem narrow_facts {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core)
