@@ -717,7 +717,7 @@ def ClosureTargetBehind (runtime : Runtime World) (core : ssa.SsaProgram) [ProgO
       ∃ dst, program.fetch u.frame.point =
         some (.reference (.control (.callClosure funOp operands (.keep dst))))))
 
-set_option maxHeartbeats 3200000 in
+set_option maxHeartbeats 1600000 in
 /-- **`call_fun2` (178) of a constant at a frame placement outside a `try`: the target's call row
 behind the constant's read.** -/
 theorem closure2_const_target {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
