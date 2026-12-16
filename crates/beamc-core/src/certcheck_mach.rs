@@ -7028,6 +7028,49 @@ mod path_check {
             assert_eq!(check_mach(&mut ar, &f, &[seg], &c, &one), CC_SYNC);
         }
 
+        /// A fallible src row (`UnboxI64`) runs as not failing only by a decision that
+        /// justifies it: with no target literal to justify it (a straight `ret r0`), every
+        /// decision is refused, and so is a missing one.
+        #[test]
+        fn an_unjustified_fallible_row_is_refused() {
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0 };
+            let b0 = SsaBlock {
+                id: BlockId(0),
+                params: alloc::vec![ValId(0)],
+                instrs: alloc::vec![SsaInstr::UnboxI64 { dst: ValId(1), src: ValId(0), fail: BlockId(1) }],
+                term: SsaTerm::Return(alloc::vec![ValId(0)]),
+            };
+            let b1 = SsaBlock { id: BlockId(1), params: Vec::new(), instrs: Vec::new(), term: SsaTerm::Unreachable };
+            let f = func(alloc::vec![b0, b1], alloc::vec![ValType::Term, ValType::I64]);
+            let seg = |ar: &mut Arena| {
+                let r0 = ar.intern_ck(in_reg(0));
+                Segment { steps: alloc::vec![st(StepKind::End, Vec::new(), NONE)], ends: alloc::vec![(0, SegEnd::Return { vals: alloc::vec![r0] })] }
+            };
+            let term = LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(0) };
+            let cert = |decisions: Vec<Decision>| Cert {
+                cut: CutCert {
+                    cuts: alloc::vec![(0, 0)],
+                    paths: alloc::vec![PathCert { g_blocks: alloc::vec![0], g_arms: Vec::new(), f_blocks: alloc::vec![0], f_arms: alloc::vec![1], end: PathEnd::Exit }],
+                    inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }],
+                    pure: Vec::new(),
+                },
+                contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term.clone())])],
+                paths: alloc::vec![px(decisions)],
+                cut_rank: alloc::vec![0],
+            };
+            let decs = [
+                alloc::vec![Decision::Const],
+                alloc::vec![Decision::FromTgtWord { step: 0, rule: crate::certcheck_word::W_UNBOX, first: 0, count: 0 }],
+                alloc::vec![Decision::Derive { step: 0, first: 0, count: 0 }],
+                Vec::new(),
+            ];
+            for d in decs {
+                let mut ar = Arena::new();
+                let s0 = seg(&mut ar);
+                assert_eq!(check_mach(&mut ar, &f, &[s0], &cert(d.clone()), &one), CC_DECIDE, "{d:?}");
+            }
+        }
+
         fn atom_test_fn(test: crate::ssa::TypeTest) -> SsaFunction {
             let b0 = SsaBlock {
                 id: BlockId(0),
