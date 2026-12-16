@@ -1062,7 +1062,9 @@ local macro "proj_start" : tactic => `(tactic| (
   intro link m d bytes hd hm atomsIn narrow lits ctx hctx ins mem op shape pc
   simp only [LiftAdmit.specLabel, LiftAdmit.specFuncInfo, LiftAdmit.specIntCodeEnd, LiftAdmit.specCall,
     LiftAdmit.specCallLast, LiftAdmit.specCallOnly, LiftAdmit.specReturn, LiftAdmit.specMove,
-    LiftAdmit.specCallExtOnly, LiftAdmit.specLine, LiftAdmit.specTestHeap] at op shape
+    LiftAdmit.specCallExtOnly, LiftAdmit.specLine, LiftAdmit.specTestHeap,
+      LiftAdmit.specCallFun, LiftAdmit.specIsFunction, LiftAdmit.specIsFunction2, LiftAdmit.specMakeFun,
+      LiftAdmit.specCallFun2] at op shape
   subst hm
   set m := stripReflection d with hmDef
   obtain ⟨dv, hl, ops⟩ := decode_module_operands hd
