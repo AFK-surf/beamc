@@ -60,14 +60,14 @@ structure Checked (W : Type) (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cer
   fits : prog.FrameFits arch
 
 /-- **The hop's premises for a strictly checked program.** -/
-theorem hopOkT_of_checked {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
+theorem hopOkT_of_checked {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
     {p : ssa.SsaProgram} {code : FullSsa.Program} {thunkOf : Nat → Option ThunkKind}
     {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
     (archOk : ArchOk arch) (abiOk : AbiOk abi) (xretNotEntry : prog.funcAt prog.xret = none)
     (chk : Checked W arch abi prog cert p code thunkOf unpack exportOf)
     (xretNe : prog.xret ≠ 0)
-    (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e = some code) :
+    (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e funIndex = some code) :
     HopOkT True W arch abi prog cert p code thunkOf unpack exportOf where
   archOk := archOk
   abiOk := abiOk
@@ -93,7 +93,7 @@ theorem frameEnterTotal_of {arch : Arch} {prog : Prog} (real : arch = Arch.x86 �
 simulation of `MachEv` into the resumed lowered program, related at the boot state and the initial
 source state with nothing owed, whose related states satisfy the call-site guard (`f0_hopT`'s
 conclusion, the second hop of `BackendSim.simulates`). -/
-theorem machSim_narrow {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
+theorem machSim_narrow {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
     {p : ssa.SsaProgram} {code : FullSsa.Program} {thunkOf : Nat → Option ThunkKind}
     {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {runtime : Runtime W}
@@ -101,7 +101,7 @@ theorem machSim_narrow {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
     (xretNotEntry : prog.funcAt prog.xret = none)
     (chk : Checked W arch abi prog cert p code thunkOf unpack exportOf)
     (xretNe : prog.xret ≠ 0)
-    (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e = some code)
+    (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e funIndex = some code)
     {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
     (boot : BootOk arch abi prog s0 fc process args)
@@ -122,7 +122,7 @@ theorem machSim_narrow {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
 related states each take a step, end, or are at a permitted middle terminal (`MidStop`: a
 runtime fail-stop `Halts` or the stack-reservation exit `StackExit`); otherwise the lowered
 program gets stuck, which `SafeFrom` excludes. -/
-theorem machSim_narrow_live {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
+theorem machSim_narrow_live {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
     {p : ssa.SsaProgram} {code : FullSsa.Program} {thunkOf : Nat → Option ThunkKind}
     {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {runtime : Runtime W}
@@ -130,7 +130,7 @@ theorem machSim_narrow_live {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert
     (xretNotEntry : prog.funcAt prog.xret = none)
     (chk : Checked W arch abi prog cert p code thunkOf unpack exportOf)
     (xretNe : prog.xret ≠ 0)
-    (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e = some code)
+    (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e funIndex = some code)
     (traces : TraceReprTotal abi)
     {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}

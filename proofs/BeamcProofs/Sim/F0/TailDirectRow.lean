@@ -100,8 +100,8 @@ theorem lowered_tailDirect {f g : ssa.SsaFunction} {base gpc pc : Nat} {entry : 
 
 /-- **A name the program exports resolves to its function's entry** in `programExt p e`,
 whatever the imports `e`. -/
-theorem programExt_exports_callee {p : ssa.SsaProgram} {e : Exports} {c : Program}
-    (hc : programExt p e = some c) {id : ssa.FuncId} {g : ssa.SsaFunction} {gpc n a : Nat}
+theorem programExt_exports_callee {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {p : ssa.SsaProgram} {e : Exports} {c : Program}
+    (hc : programExt p e funIndex = some c) {id : ssa.FuncId} {g : ssa.SsaFunction} {gpc n a : Nat}
     (hl : (programLink p).callee id = some (g, gpc))
     (hx : (programLink p).exportId g.mod_atom.val n a = some id) :
     c.exports g.mod_atom.val n a = .function gpc := by
@@ -139,10 +139,10 @@ def TailRowCert (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W) (p : 
 
 /-- **The lowered row of a certified tail call** (`TailSrc`), from `Cert.WellFormed` and the
 closed-world link: the program is `programExt p e` for some imports `e`. -/
-theorem tailSrc_of {arch : Arch} {prog : Prog} {p : ssa.SsaProgram} {code : Program} {g g' : Nat}
+theorem tailSrc_of {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {arch : Arch} {prog : Prog} {p : ssa.SsaProgram} {code : Program} {g g' : Nat}
     {fc fc' : FuncCert} {pc : Nat} {id : ssa.FuncId} {args : alloc.vec.Vec ssa.ValId}
     (wf : fc.WellFormed arch prog p code g) (wf' : fc'.WellFormed arch prog p code g')
-    (lowered : ∃ e, programExt p e = some code)
+    (lowered : ∃ e, programExt p e funIndex = some code)
     (tat : fc.TermAt pc (.TailCallDirect id args))
     (hl : (programLink p).callee id = some (fc'.fn, fc'.base)) (boxed : fc'.fn.conv = .Boxed) :
     TailSrc code fc fc' args.val pc := by

@@ -25,13 +25,13 @@ variable {W : Type}
 /-- **Every `MachEv` path from a narrow boot state ends guarded** (`GuardAhead` unfolded): for a
 program the certified run checked, a boot state of a certified function whose source is safe from
 the call's initial state. -/
-theorem guardAhead_of_progChecked {arch : Arch} {prog : Prog} {cert : Cert} {p : ssa.SsaProgram}
+theorem guardAhead_of_progChecked {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {arch : Arch} {prog : Prog} {cert : Cert} {p : ssa.SsaProgram}
     {code : FullSsa.Program} {atoms : List String} {fns : List ssa.SsaFunction}
     {thunkOf : Nat → Option ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {e : Exports} {runtime : Runtime W}
     (archOk : ArchOk arch) (real : arch = Arch.x86 ∨ arch = Arch.a64)
     (xretNotEntry : prog.funcAt prog.xret = none)
-    (built : programExt p e = some code)
+    (built : programExt p e funIndex = some code)
     (chk : ProgChecked arch prog cert p code atoms fns thunkOf unpack)
     (xretNe : prog.xret ≠ 0)
     {s0 : MachEv.State W} {f : Nat} (init : Init arch AbiWitness.abiReal prog f s0) {fc : FuncCert}
@@ -114,13 +114,13 @@ argument registers and the process's world and mailbox, has every `MachEv` path 
 for a program the certified run checked whose certified functions' entry parameters are `Term`.
 `entryLink` (ENTRY-LINK, the general `f0_entry_cert`) says the call enters the boot function's
 certificate at its base with as many arguments as entry parameters. -/
-theorem guardAhead_of_call {arch : Arch} {prog : Prog} {cert : Cert} {p : ssa.SsaProgram}
+theorem guardAhead_of_call {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {arch : Arch} {prog : Prog} {cert : Cert} {p : ssa.SsaProgram}
     {code : FullSsa.Program} {atoms : List String} {fns : List ssa.SsaFunction}
     {thunkOf : Nat → Option ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {e : Exports} {runtime : Runtime W}
     (archOk : ArchOk arch) (real : arch = Arch.x86 ∨ arch = Arch.a64)
     (xretNotEntry : prog.funcAt prog.xret = none)
-    (built : programExt p e = some code)
+    (built : programExt p e funIndex = some code)
     (chk : ProgChecked arch prog cert p code atoms fns thunkOf unpack)
     (terms : ∀ g fc, cert.funcs g = some fc → EntryParamsTerm fc)
     (xretNe : prog.xret ≠ 0)

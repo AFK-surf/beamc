@@ -25,8 +25,8 @@ open MachRel
 certificate's module and entry are the function's, reads in `programExt p e` the full-form
 lowering of each of its instructions and terminators: `FuncCert.WellFormed`'s `loweredInstr` and
 `loweredTerm`. -/
-theorem lowered_of_placed {p : ssa.SsaProgram} {e : Exports} {code : FullSsa.Program}
-    {fc : FuncCert} (built : programExt p e = some code) (member : fc.fn ∈ p.functions.val)
+theorem lowered_of_placed {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {p : ssa.SsaProgram} {e : Exports} {code : FullSsa.Program}
+    {fc : FuncCert} (built : programExt p e funIndex = some code) (member : fc.fn ∈ p.functions.val)
     (placed : ModuleFunctionAt p fc.fn fc.base)
     (modAtom : fc.modAtom = fc.fn.mod_atom.val)
     (entryParams : ∃ blk, fc.fn.blocks.val.head? = some blk ∧ blk.params.val = fc.entry) :
