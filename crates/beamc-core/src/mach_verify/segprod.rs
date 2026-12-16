@@ -3197,4 +3197,143 @@ mod pattern_tests {
         let (l16, l8) = (ar.intern_ck(crate::certcheck_mach::in_mem(m16, 8)), ar.intern_ck(crate::certcheck_mach::in_mem(m8, 8)));
         assert_eq!(exit, &alloc::vec![fl(), wr(3, l16), wr(12, l8)]);
     }
+
+    /// `Jcc Ugt L9` over a cold stub at `L9` that jumps back to `L8` (`mov rax, rdi; ret`).
+    fn stub_fn(stub: Vec<MachOp>, pre: Vec<MachOp>) -> PhysMachFunction {
+        let mut ops = alloc::vec![MachOp::FrameEnter { frame: 16 }];
+        ops.extend(pre);
+        ops.extend(alloc::vec![MachOp::Jcc { cond: Cond::Ugt, label: 9 }, MachOp::Label(8), MachOp::MovRR { dst: 0, src: 7 }, MachOp::FrameExit { frame: 16 }, MachOp::Ret, MachOp::Label(9)]);
+        ops.extend(stub);
+        pf(ops, 16, 0, 1, alloc::vec![sp(alloc::vec![reg_root(1)])])
+    }
+
+    fn cmp_pre() -> Vec<MachOp> {
+        alloc::vec![MachOp::CmpRR { a: 10, b: 11 }]
+    }
+
+    /// T6: the stub shapes that fold into one `Gc`, and every near miss that does not.
+    #[test]
+    fn stub_shapes() {
+        let st7 = MachOp::Store { src: 7, base: 4, off: 0 };
+        let ld7 = MachOp::Load { dst: 7, base: 4, off: 0 };
+        let words = MachOp::MovRI { dst: 6, imm: 3 };
+        let ctx = MachOp::MovRR { dst: 7, src: 15 };
+        let call = MachOp::CallRt { sym: RtSym::GcAlloc, safepoint: 0 };
+        let back = MachOp::Jmp { label: 8 };
+        let folds = |stub: Vec<MachOp>| -> Option<(Vec<Loc>, u32)> {
+            let mut ar = Arena::new();
+            let o = go(&mut ar, &stub_fn(stub, cmp_pre()), &[], &[]).ok()?;
+            if has_branch(&o) {
+                None
+            } else {
+                let (_, roots, room, _) = gc_step(&o);
+                Some((roots, room))
+            }
+        };
+        let good = alloc::vec![st7.clone(), ctx.clone(), words.clone(), call.clone(), ld7.clone(), back.clone()];
+        assert_eq!(folds(good.clone()), Some((alloc::vec![Loc::Reg(7), Loc::Reg(5)], 0)));
+        // Other legal shapes: `Yield`; a stack-growth call; a slot at the frame's top. (A jump
+        // back before any restore is taken as a hop into a shared restore tail, so a stub with
+        // no saves does not fold: it scans on into the code after `L8`.)
+        assert!(folds(alloc::vec![words.clone(), call.clone(), back.clone()]).is_none());
+        assert!(folds(alloc::vec![st7.clone(), MachOp::CallRt { sym: RtSym::Yield, safepoint: 0 }, ld7.clone(), back.clone()]).is_some());
+        assert!(folds(alloc::vec![st7.clone(), MachOp::CallRt { sym: RtSym::GrowStack, safepoint: NONE }, ld7.clone(), back.clone()]).is_some());
+        assert!(folds(alloc::vec![st7.clone(), MachOp::GrowStack { frame: 16 }, ld7.clone(), back.clone()]).is_some());
+        assert!(folds(alloc::vec![MachOp::Store { src: 7, base: 4, off: 8 }, call.clone(), MachOp::Load { dst: 7, base: 4, off: 8 }, back.clone()]).is_some());
+        let misses: Vec<(&str, Vec<MachOp>)> = alloc::vec![
+            ("store after the call", alloc::vec![words.clone(), call.clone(), st7.clone(), ld7.clone(), back.clone()]),
+            ("store off the frame base", alloc::vec![MachOp::Store { src: 7, base: 13, off: 0 }, call.clone(), ld7.clone(), back.clone()]),
+            ("store below the frame", alloc::vec![MachOp::Store { src: 7, base: 4, off: -8 }, call.clone(), MachOp::Load { dst: 7, base: 4, off: -8 }, back.clone()]),
+            ("store past the frame", alloc::vec![MachOp::Store { src: 7, base: 4, off: 16 }, call.clone(), MachOp::Load { dst: 7, base: 4, off: 16 }, back.clone()]),
+            ("move into a non-argument register", alloc::vec![st7.clone(), MachOp::MovRR { dst: 0, src: 15 }, call.clone(), ld7.clone(), back.clone()]),
+            ("move after the call", alloc::vec![st7.clone(), call.clone(), ctx.clone(), ld7.clone(), back.clone()]),
+            ("constant into a non-argument register", alloc::vec![st7.clone(), MachOp::MovRI { dst: 0, imm: 3 }, call.clone(), ld7.clone(), back.clone()]),
+            ("constant after the call", alloc::vec![st7.clone(), call.clone(), words.clone(), ld7.clone(), back.clone()]),
+            ("a non-runtime call", alloc::vec![st7.clone(), MachOp::CallRt { sym: RtSym::Send, safepoint: 0 }, ld7.clone(), back.clone()]),
+            ("two calls", alloc::vec![st7.clone(), call.clone(), call.clone(), ld7.clone(), back.clone()]),
+            ("stack growth after a call", alloc::vec![st7.clone(), call.clone(), MachOp::GrowStack { frame: 16 }, ld7.clone(), back.clone()]),
+            ("a call after stack growth", alloc::vec![st7.clone(), MachOp::GrowStack { frame: 16 }, call.clone(), ld7.clone(), back.clone()]),
+            ("restore before the call", alloc::vec![st7.clone(), ld7.clone(), call.clone(), back.clone()]),
+            ("restore off the frame base", alloc::vec![st7.clone(), call.clone(), MachOp::Load { dst: 7, base: 13, off: 0 }, back.clone()]),
+            ("jump back before the call", alloc::vec![st7.clone(), ld7.clone(), back.clone()]),
+            ("another op", alloc::vec![st7.clone(), MachOp::AluRR { op: AluOp::Add, dst: 6, src: 7 }, call.clone(), ld7.clone(), back.clone()]),
+            ("restore from another slot", alloc::vec![st7.clone(), call.clone(), MachOp::Load { dst: 7, base: 4, off: 8 }, back.clone()]),
+            ("restore into another register", alloc::vec![st7.clone(), call.clone(), MachOp::Load { dst: 6, base: 4, off: 0 }, back.clone()]),
+            ("a save not restored", alloc::vec![st7.clone(), call.clone(), back.clone()]),
+            ("a restore without a save", alloc::vec![call.clone(), ld7.clone(), back.clone()]),
+            ("no jump back", alloc::vec![st7.clone(), call.clone(), ld7.clone(), MachOp::Ret]),
+        ];
+        let mut bad = Vec::new();
+        for (what, stub) in misses {
+            if folds(stub).is_some() {
+                bad.push(what);
+            }
+        }
+        assert!(bad.is_empty(), "folded: {bad:?}");
+        // Longer than the scan's bound (64 ops): not a stub.
+        let mut long = alloc::vec![st7.clone()];
+        long.extend(alloc::vec![words.clone(); 70]);
+        long.extend(alloc::vec![call.clone(), ld7.clone(), back.clone()]);
+        assert!(folds(long).is_none());
+        let mut ok_len = alloc::vec![st7.clone()];
+        ok_len.extend(alloc::vec![words.clone(); 58]);
+        ok_len.extend(alloc::vec![call.clone(), ld7.clone(), back.clone()]);
+        assert!(folds(ok_len).is_some());
+        // A shared restore tail (one hop, before any restore), as OTP code has.
+        let shared = |extra_hop: bool| {
+            let mut ops = alloc::vec![st7.clone(), words.clone(), call.clone(), MachOp::Jmp { label: 12 }];
+            if extra_hop {
+                ops.extend(alloc::vec![MachOp::Label(12), MachOp::Jmp { label: 13 }, MachOp::Label(13), ld7.clone(), back.clone()]);
+            } else {
+                ops.extend(alloc::vec![MachOp::Label(12), ld7.clone(), back.clone()]);
+            }
+            ops
+        };
+        assert!(folds(shared(false)).is_some());
+        assert!(folds(shared(true)).is_none());
+        // A cut label inside the stub: not a stub.
+        let mut ar = Arena::new();
+        let m = stub_fn(alloc::vec![st7.clone(), words.clone(), MachOp::Label(1), call.clone(), ld7.clone(), back.clone()], cmp_pre());
+        let o = produce(&mut ar, &m, Target::LinuxX86_64, 2, &[], &[]).unwrap();
+        assert!(has_branch(&o));
+    }
+
+    /// The heap room a `GcAlloc` stub guarantees: exactly the inline check `lea t, [heap + n];
+    /// load l, [ctx + HEAP_LIMIT]; cmp t, l; ja stub` with the stub asking for `n / 8` words.
+    #[test]
+    fn gc_alloc_heap_room() {
+        let lim = crate::abi::CTX_OFF_HEAP_LIMIT;
+        let check = |base: u8, off: i32, c: u8, l_off: i32, a: u8, b: u8| alloc::vec![MachOp::Lea { dst: 1, base, off }, MachOp::Load { dst: 2, base: c, off: l_off }, MachOp::CmpRR { a, b }];
+        let stub = |n: Option<u64>| {
+            let mut s = Vec::new();
+            if let Some(n) = n {
+                s.push(MachOp::MovRI { dst: 6, imm: n });
+            }
+            s.extend(alloc::vec![MachOp::CallRt { sym: RtSym::GcAlloc, safepoint: 0 }, MachOp::Load { dst: 7, base: 4, off: 0 }, MachOp::Jmp { label: 8 }]);
+            s.insert(0, MachOp::Store { src: 7, base: 4, off: 0 });
+            s
+        };
+        let room = |pre: Vec<MachOp>, n: Option<u64>| -> u32 {
+            let mut ar = Arena::new();
+            let o = go(&mut ar, &stub_fn(stub(n), pre), &[], &[]).unwrap();
+            assert!(!has_branch(&o));
+            gc_step(&o).2
+        };
+        assert_eq!(room(check(13, 24, 15, lim, 1, 2), Some(3)), 24);
+        assert_eq!(room(check(13, 24, 15, lim, 1, 2), Some(2)), 0);
+        assert_eq!(room(check(13, 24, 15, lim, 1, 2), None), 0);
+        assert_eq!(room(check(12, 24, 15, lim, 1, 2), Some(3)), 0);
+        assert_eq!(room(check(13, 24, 12, lim, 1, 2), Some(3)), 0);
+        assert_eq!(room(check(13, 24, 15, lim + 8, 1, 2), Some(3)), 0);
+        assert_eq!(room(check(13, 24, 15, lim, 2, 1), Some(3)), 0);
+        assert_eq!(room(check(13, 24, 15, lim, 1, 3), Some(3)), 0);
+        assert_eq!(room(check(13, 0, 15, lim, 1, 2), Some(0)), 0);
+        assert_eq!(room(alloc::vec![MachOp::Load { dst: 2, base: 15, off: lim }, MachOp::CmpRR { a: 1, b: 2 }], Some(3)), 0);
+        assert_eq!(room(alloc::vec![MachOp::CmpRR { a: 1, b: 2 }], Some(3)), 0);
+        // A `Yield` stub asks for no words: no room even after the check.
+        let mut ar = Arena::new();
+        let y = alloc::vec![MachOp::Store { src: 7, base: 4, off: 0 }, MachOp::MovRI { dst: 6, imm: 3 }, MachOp::CallRt { sym: RtSym::Yield, safepoint: 0 }, MachOp::Load { dst: 7, base: 4, off: 0 }, MachOp::Jmp { label: 8 }];
+        let o = go(&mut ar, &stub_fn(y, check(13, 24, 15, lim, 1, 2)), &[], &[]).unwrap();
+        assert_eq!(gc_step(&o).2, 0);
+    }
 }
