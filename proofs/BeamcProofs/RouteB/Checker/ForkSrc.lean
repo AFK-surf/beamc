@@ -212,7 +212,7 @@ theorem arm_row_none {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   bad_if ar1.overflow as ov1 in h
   bindv h as bn with hn
   bad_if bn as hbn in h
-  subst hbn
+  rw [hbn] at hn
   bindv h as ⟨s3, ar2⟩ with hq
   bad_if ar2.overflow as ov2 in h
   bad_if (alloc.vec.Vec.len s3.defs != 1#usize) as hl1 in h
@@ -226,22 +226,21 @@ theorem arm_row_none {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   cases hokk : okk
   case false => exact absurd (iteB_f hokk h) (fun e => by have e' := Result.ok_injective e; simp at e')
   replace h := iteB_t hokk h
-  subst hokk
+  rw [hokk] at hk1
   bindv h as b3 with hb3
   cases hkind : s3.kind <;> rw [hkind] at hk1 <;> have hk1' := Prod.mk.inj (Result.ok_injective hk1) <;>
     (try exact absurd hk1'.2 Bool.false_ne_true)
   case Pure =>
     obtain ⟨hk1a, -⟩ := hk1'
-    subst hk1a
+    rw [← hk1a] at hb3
     have b3f : b3 = false := by
       unfold BeamcCore.CertCheck.ssa_sym.ssa.Kind.Insts.CoreCmpPartialEqKind.eq at hb3
       have := Result.ok_injective hb3
-      rw [← this]; simp [read_discriminant]
-    subst b3f
-    replace h := iteB_f rfl h
+      rw [← this]; simp [read_discriminant, BeamcCore.Opt.ssa_sym.ssa.Kind.read_discriminant]
+    replace h := iteB_f b3f h
     bindv h as b4 with hb4
     bad_if b4 as hb4v in h
-    subst hb4v
+    rw [hb4v] at hb4
     bindv h as ⟨b5, ww⟩ with _hh4
     cases hb5 : b5
     case false => exact absurd (iteB_f hb5 h) (fun e => by have e' := Result.ok_injective e; simp at e')
@@ -254,26 +253,25 @@ theorem arm_row_none {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     exact ⟨⟨ps, rfl, hb4⟩, .inl ⟨rfl, rfl, envOf_index_mut i1 hi2 hm, rfl⟩⟩
   case Fallible =>
     obtain ⟨hk1a, -⟩ := hk1'
-    subst hk1a
+    rw [← hk1a] at hb3
     have b3t : b3 = true := by
       unfold BeamcCore.CertCheck.ssa_sym.ssa.Kind.Insts.CoreCmpPartialEqKind.eq at hb3
       have := Result.ok_injective hb3
       rw [← this]; simp
-    subst b3t
-    replace h := iteB_t rfl h
+    replace h := iteB_t b3t h
     bindv h as ⟨⟨val, closed⟩, ar3, ps1, work2⟩ with hdec
     bad_if ar3.overflow as ov3 in h
     bad_if closed as hcl in h
-    subst hcl
+    rw [hcl] at hdec
     bindv h as b4 with hb4
     bad_if b4 as hb4v in h
-    subst hb4v
+    rw [hb4v] at hb4
     have hval : val = some false := opt_ne_false_bool hb4
-    subst hval
+    rw [hval] at hdec
     bindv h as v with hv
     bindv h as b5 with hb5
     bad_if b5 as hb5v in h
-    subst hb5v
+    rw [hb5v] at hb5
     bindv h as ⟨b6, ww⟩ with _hh6
     cases hb6 : b6
     case false => exact absurd (iteB_f hb6 h) (fun e => by have e' := Result.ok_injective e; simp at e')
@@ -335,7 +333,7 @@ theorem arm_term_next {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   bad_if ar1.overflow as ov1 in h
   bindv h as bn with hn
   bad_if bn as hbn in h
-  subst hbn
+  rw [hbn] at hn
   bindv h as ts with hts
   cases ts with
   | Goto cond edges =>
@@ -363,7 +361,7 @@ theorem arm_term_next {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       bindv h as ⟨⟨val, closed⟩, ar2, ps1, work1⟩ with hdec
       bad_if ar2.overflow as ov2 in h
       bad_if closed as hcl in h
-      subst hcl
+      rw [hcl] at hdec
       rcases val with _ | bv
       · exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
       dsimp only at h
