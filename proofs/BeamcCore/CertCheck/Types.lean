@@ -429,6 +429,7 @@ structure certcheck_mach.path_check.Bar where
   imm : alloc.vec.Vec Std.U64
   args : alloc.vec.Vec Std.U32
   results : alloc.vec.Vec Std.U32
+  epoch : Std.U32
 
 /-- [beamc_core::certcheck_word::Lits]
     Source: 'crates/beamc-core/src/certcheck_word.rs'
