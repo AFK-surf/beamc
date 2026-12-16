@@ -198,6 +198,15 @@ theorem packed_inj {a b c d : Nat} (ha : a < 2 ^ 32) (hb : b < 2 ^ 32) (hc : c <
   have := uint64_ofNat_inj (by omega) (by omega) e
   omega
 
+/-- An export-fun header is no other boxed header. -/
+theorem hdr_export_ne {st ar : Nat} (hs : st ≠ hdrExport) (hst : st < 64) (ha : ar < 2 ^ 58) :
+    makeHeader hdrExport 3 ≠ makeHeader st ar := by
+  intro e
+  exact hs (makeHeader_injective (by decide) hst (by decide) ha e).1.symm
+
+theorem arity_fixnum {n : Nat} (h : n < 256) : IsFixnum (n : Int) := by
+  unfold IsFixnum fixMin fixMax; omega
+
 theorem encodeAtom_inj {m m' : Nat} (hm : m < 2 ^ 57) (hm' : m' < 2 ^ 57)
     (e : encodeAtom m = encodeAtom m') : m = m' := by
   have := uint64_ofNat_inj (by omega) (by omega) e
@@ -355,6 +364,59 @@ theorem FullRepr.functional' {h : HeapView} :
       (hdr_fun_ne (by rcases hs with rfl | rfl | rfl | rfl <;> decide)
         (by rcases hs with rfl | rfl | rfl | rfl <;> decide) ha (by omega))
 
+  -- An export fun: its header is no other boxed header, its tag no cons tag.
+  | _, _, _, _, .exportFun al lt _ ml hm fl hf ar ha, .exportFun al' lt' _ ml' hm' fl' hf' ar' ha', e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    obtain rfl := encodeAtom_inj ml ml' (some_eq_of hm hm')
+    obtain rfl := encodeAtom_inj fl fl' (some_eq_of hf hf')
+    have := encodeSmall_inj (arity_fixnum ar) (arity_fixnum ar') (some_eq_of ha ha')
+    obtain rfl : _ = _ := Int.ofNat.inj this
+    rfl
+  | _, _, _, _, .exportFun al lt hd .., .closure al' lt' ln' hd' .., e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    exact absurd (some_eq_of hd hd') (hdr_export_ne (by decide) (by decide) (by omega))
+  | _, _, _, _, .closure al lt ln hd .., .exportFun al' lt' hd' .., e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    exact absurd (some_eq_of hd' hd) (hdr_export_ne (by decide) (by decide) (by omega))
+  | _, _, _, _, .exportFun al lt hd .., .tuple al' lt' ln' hd' _, e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    exact absurd (some_eq_of hd hd') (hdr_export_ne (by decide) (by decide) (by omega))
+  | _, _, _, _, .tuple al lt ln hd _, .exportFun al' lt' hd' .., e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    exact absurd (some_eq_of hd' hd) (hdr_export_ne (by decide) (by decide) (by omega))
+  | _, _, _, _, .exportFun al lt hd .., .binary al' lt' b, e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    obtain ⟨st, ar, hs, ha, hd'⟩ := b.hdr
+    exact absurd (some_eq_of hd hd')
+      (hdr_export_ne (by rcases hs with rfl | rfl <;> decide) (by rcases hs with rfl | rfl <;> decide) ha)
+  | _, _, _, _, .binary al lt b, .exportFun al' lt' hd .., e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    obtain ⟨st, ar, hs, ha, hd'⟩ := b.hdr
+    exact absurd (some_eq_of hd hd')
+      (hdr_export_ne (by rcases hs with rfl | rfl <;> decide) (by rcases hs with rfl | rfl <;> decide) ha)
+  | _, _, _, _, .exportFun al lt hd .., .subBinary al' lt' _ _ _ _ hd' .., e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    exact absurd (some_eq_of hd hd') (hdr_export_ne (by decide) (by decide) (by decide))
+  | _, _, _, _, .subBinary al lt _ _ _ _ hd' .., .exportFun al' lt' hd .., e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    exact absurd (some_eq_of hd hd') (hdr_export_ne (by decide) (by decide) (by decide))
+  | _, _, _, _, .exportFun al lt .., .cons al' lt' .., e =>
+    absurd e (bv_tag_ne al lt al' lt' (by decide) (by decide) (by decide))
+  | _, _, _, _, .cons al lt .., .exportFun al' lt' .., e =>
+    absurd e (bv_tag_ne al lt al' lt' (by decide) (by decide) (by decide))
+  | _, _, _, _, .legacy r _, .exportFun al lt hd .., e => by
+    obtain ⟨o, ro, -⟩ := r
+    obtain ⟨st, ar, hs, ha, hd'⟩ := ro.boxed_hdr al lt (by rw [e, wordU_ptr al lt (by decide)])
+    exact absurd (some_eq_of hd hd')
+      (hdr_export_ne (by rcases hs with rfl | rfl | rfl | rfl <;> decide)
+        (by rcases hs with rfl | rfl | rfl | rfl <;> decide) ha)
+  | _, _, _, _, .exportFun al lt hd .., .legacy r _, e => by
+    obtain ⟨o, ro, -⟩ := r
+    obtain ⟨st, ar, hs, ha, hd'⟩ := ro.boxed_hdr al lt (by rw [← e, wordU_ptr al lt (by decide)])
+    exact absurd (some_eq_of hd hd')
+      (hdr_export_ne (by rcases hs with rfl | rfl | rfl | rfl <;> decide)
+        (by rcases hs with rfl | rfl | rfl | rfl <;> decide) ha)
+
 theorem FullReprElems.functional' {h : HeapView} :
     ∀ {a : Nat} {es es' : List FullVal}, FullReprElems h a es → FullReprElems h a es' →
       es.length = es'.length → es = es'
@@ -397,6 +459,7 @@ theorem FullRepr.toLegacy {h : HeapView} :
   | _, _, .binary .., hb => by simp [binFree] at hb
   | _, _, .subBinary .., hb => by simp [binFree] at hb
   | _, _, .closure .., hb => by simp [binFree] at hb
+  | _, _, .exportFun .., hb => by simp [binFree] at hb
   | _, _, .cons al lt hh ht rh rt, hb => by
     simp only [binFree, Bool.and_eq_true] at hb
     obtain ⟨oh, roh, rfl⟩ := FullRepr.toLegacy rh hb.1
@@ -460,6 +523,10 @@ theorem FullRepr.not_nonValue {h : HeapView} {v : FullVal} :
     rw [bv_ptr_toNat al lt (by decide)] at this
     simp at this; omega
   | closure al lt =>
+    have := congrArg BitVec.toNat e
+    rw [bv_ptr_toNat al lt (by decide)] at this
+    simp at this; omega
+  | exportFun al lt =>
     have := congrArg BitVec.toNat e
     rw [bv_ptr_toNat al lt (by decide)] at this
     simp at this; omega
