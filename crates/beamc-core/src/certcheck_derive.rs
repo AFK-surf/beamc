@@ -1342,7 +1342,7 @@ fn row_hdr_inv(ar: &mut Arena, g: &Gamma, st: &mut St, s: Step, work: &mut u64) 
     };
     let w = word(ar, g, v, work);
     let hb = if w == NONE { NONE } else { pick(ar, g, s.b, w, -2) };
-    if hb == NONE {
+    if hb == NONE || p == NONE {
         st.bad = true;
         return;
     }
@@ -1497,9 +1497,10 @@ fn row_cmp(ar: &mut Arena, g: &Gamma, st: &mut St, s: Step, work: &mut u64) {
                 None => false,
             }
         };
-        let dt = dom_of(ar, st, tb);
-        let zero_is = if known(dt) == Some(0) { true } else { false };
-        let zero_ne = word_ne(st, tb, dt, 0);
+        // `tb` is read only once its shape holds (so it is a node of the arena, never `NONE`).
+        let dt = if shape { dom_of(ar, st, tb) } else { top() };
+        let zero_is = if shape && known(dt) == Some(0) { true } else { false };
+        let zero_ne = if shape { word_ne(st, tb, dt, 0) } else { false };
         if !shape {
             false
         } else if c == 4 || c == 5 {
@@ -1701,6 +1702,36 @@ mod tests {
         g2.goal = far;
         let st3 = derive_replay(&mut ar, &g2, &[st(AX_SATURATE, NONE, NONE, NONE, NONE, 0)], &mut w);
         assert!(st3.bad && !concludes(&st3, far, true));
+    }
+
+    /// RC's mutation shapes: `AX_TERMCMP` with no resolved compare (`b = NONE`, none among
+    /// `Γ`), and `AX_HDR_INV` on a one-operand true fact (`Op(op, v, NONE)`) whose header load is
+    /// in `Γ`: both refused (`bad`), never an arena read at `NONE`.
+    #[test]
+    fn derive_refuses_missing_operands() {
+        let mut ar = Arena::new();
+        let x = ar.val(0);
+        let y = ar.val(1);
+        let cmp = ar.intern(Node::Op(OP_CMP, x, y));
+        let mut w = 0u64;
+        let g = gamma(&[]);
+        for &k in [0u64, 1].iter() {
+            let r = derive_replay(&mut ar, &g, &[st(AX_TERMCMP, cmp, NONE, NONE, NONE, k)], &mut w);
+            assert!(r.bad && !concludes(&r, cmp, k != 0));
+        }
+        let v = ar.val(6);
+        let h = load(&mut ar, v, -2);
+        let hk = ar.imm(0x80);
+        let lit = ar.intern(Node::SetCC(C_NE, h, hk));
+        for &op in [OP_IS_TAGGED_TUPLE, OP_TEST_ARITY, OP_TYPE_TEST + 3].iter() {
+            let c = ar.intern(Node::Op(op, v, NONE));
+            let mut g2 = gamma(&[(lit, true)]);
+            g2.vals.push((c, true));
+            let r = derive_replay(&mut ar, &g2, &[st(AX_LIT, 0, 0, 0, 0, 0), st(AX_HDR_INV, c, NONE, NONE, NONE, 1)], &mut w);
+            assert!(r.bad, "op {}", op);
+            let r2 = derive_replay(&mut ar, &g2, &[st(AX_LIT, 0, 0, 0, 0, 0), st(AX_SATURATE, NONE, NONE, NONE, NONE, 0)], &mut w);
+            assert!(!r2.bottom, "op {}", op);
+        }
     }
 
     /// A word node with an absent operand (`NONE`): the transfer reads the operand's domain as

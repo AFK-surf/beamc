@@ -1216,8 +1216,8 @@ pub fn barrier_collects(op: u32) -> bool {
     true
 }
 
-/// `finish_barrier`'s collection rule for barrier step `kind` writing `ws` (P1, rule (R)): if the
-/// barrier may collect, every register it does not write keeps its node only if that node
+/// `finish_barrier`'s collection rule for barrier step `kind` (P1, rule (R)): if the barrier may
+/// collect, every register keeps its node only if that node
 /// cannot be moved by the collection: at a root location, a value node (the collector relocates
 /// the root and the value's representation moves with it) or a GC-stable word; elsewhere, a
 /// GC-stable word (`gc_stable`). Any other register is bound to a fresh node. A frame slot among
@@ -1229,12 +1229,11 @@ pub fn barrier_gc_step(
     ar: &mut Arena,
     st: &mut MState,
     kind: &StepKind,
-    ws: &[Write],
 ) -> Option<Vec<(u32, u8, u32)>> {
     match kind {
         StepKind::Barrier { op, roots, .. } => {
             if barrier_collects(*op) {
-                barrier_gc(ar, st, roots, ws)
+                barrier_gc(ar, st, roots)
             } else if roots.is_empty() {
                 Some(Vec::new())
             } else {
@@ -1253,7 +1252,6 @@ pub fn barrier_gc(
     ar: &mut Arena,
     st: &mut MState,
     roots: &[Loc],
-    ws: &[Write],
 ) -> Option<Vec<(u32, u8, u32)>> {
     let epoch = st.epoch;
     let mut ok = true;
@@ -1282,17 +1280,17 @@ pub fn barrier_gc(
     }
     let mut r = 0;
     while r < st.regs.len() {
+        // Registers the barrier writes too: their old node must not keep facts (the filter
+        // below reads the registers), and the write binds them afterwards anyway.
         let l = Loc::Reg(st.regs[r].0);
-        if !written_at(ws, &l) {
-            let v = st.regs[r].1;
-            let keep = if loc_in(roots, &l) {
-                is_value_node(ar, v) || gc_stable(ar, v, epoch)
-            } else {
-                gc_stable(ar, v, epoch)
-            };
-            if !keep {
-                st.regs[r].1 = ar.fresh();
-            }
+        let v = st.regs[r].1;
+        let keep = if loc_in(roots, &l) {
+            is_value_node(ar, v) || gc_stable(ar, v, epoch)
+        } else {
+            gc_stable(ar, v, epoch)
+        };
+        if !keep {
+            st.regs[r].1 = ar.fresh();
         }
         r += 1;
     }
@@ -1374,24 +1372,6 @@ fn gc_keeps_node(ar: &Arena, st: &MState, carry: &[(u32, u8, u32)], x: u32, epoc
     held || gc_stable(ar, x, epoch)
 }
 
-/// Does `ws` write location `l`?
-fn written_at(ws: &[Write], l: &Loc) -> bool {
-    let mut found = false;
-    let mut i = 0;
-    while i < ws.len() {
-        if write_is_at(&ws[i], l) {
-            found = true;
-        }
-        i += 1;
-    }
-    found
-}
-
-/// Is `w` a write at location `l`? (A helper outside the loop of `written_at`, for Aeneas.)
-fn write_is_at(w: &Write, l: &Loc) -> bool {
-    w.loc == *l
-}
-
 /// Finish barrier step `step` after pairing: its writes take the shared result nodes `results`
 /// (one per non-clobber write, in order; clobbers become fresh on this side only), then a new
 /// epoch starts. `false` when the counts differ.
@@ -1414,16 +1394,19 @@ pub fn finish_barrier(ar: &mut Arena, s: &Segment, st: &mut MState, step: u32, r
         i += 1;
     }
     if ok && k == results.len() {
-        // A barrier that may collect: the registers it does not write keep their node only if
+        // A barrier that may collect: the registers keep their node only if
         // the collection cannot change their word (`barrier_gc`), before the epoch changes.
-        let carry = match barrier_gc_step(ar, st, &stp.kind, &ws) {
+        let carry = match barrier_gc_step(ar, st, &stp.kind) {
             Some(c) => c,
             None => return false,
         };
         // Barrier writes go to registers / flags (results are fresh shared nodes, no leaves);
         // memory written by the callee is covered by the new epoch, except the carried roots.
+        // The callee may change the flags (both ABIs clobber them): unknown after the call, as
+        // after a `Gc` step, whether or not the step lists a flags write.
         new_epoch(st);
         st.mem = carry;
+        st.flags = NONE;
         let mut t = 0;
         while t < results.len() {
             st.terms.push(results[t]);
@@ -1434,11 +1417,13 @@ pub fn finish_barrier(ar: &mut Arena, s: &Segment, st: &mut MState, step: u32, r
             let v = if ws[j].val == NONE { ar.fresh() } else { ws[j].val };
             match &ws[j].loc {
                 Loc::Reg(r) => reg_set(st, *r, v),
-                Loc::Flags => st.flags = v,
+                Loc::Flags => st.flags = NONE,
                 Loc::Mem { .. } => ok = false,
             }
             j += 1;
         }
+        // The new epoch starts with the registers as the call returns them (its writes bound).
+        st.epoch_regs = st.regs.clone();
         cur.step = stp.next;
         ok
     } else {
@@ -2044,7 +2029,7 @@ mod tests {
         st.tags.push((dead, crate::abi::TAG_PRIMARY_BOXED));
         st.sizes.push((live, 3));
         st.sizes.push((dead, 3));
-        let carry = barrier_gc(&mut ar, &mut st, &[Loc::Reg(3)], &[]).expect("barrier_gc");
+        let carry = barrier_gc(&mut ar, &mut st, &[Loc::Reg(3)]).expect("barrier_gc");
         assert!(carry.is_empty());
         assert_eq!(st.tags, alloc::vec![(live, crate::abi::TAG_PRIMARY_BOXED)]);
         assert_eq!(st.sizes, alloc::vec![(live, 3)]);
@@ -2237,6 +2222,38 @@ mod tests {
         let ev2 = next_event(&mut ar, &s, &mut st, &[], &mut cur);
         assert_eq!(ev2, Ev::End { step: 1, end: SegEnd::Return { vals: alloc::vec![res] } });
         assert!(!finish_barrier(&mut ar, &s, &mut st, 0, &[], &mut Cursor { step: 0, choice: 0 }));
+    }
+
+    /// A collecting barrier that writes a register drops the facts of the node that register
+    /// held before the call (not a root, so the collection may move it), and the new epoch starts
+    /// from the registers as the call returns them.
+    #[test]
+    fn barrier_drops_facts_of_written_registers() {
+        let mut ar = Arena::new();
+        let r0 = ar.intern(in_reg(0));
+        let s = Segment {
+            steps: alloc::vec![
+                step(StepKind::Barrier { op: 7, imm: alloc::vec![1], args: alloc::vec![r0], roots: Vec::new() }, alloc::vec![Write { loc: Loc::Reg(0), val: 0 }], 1),
+                step(StepKind::End, alloc::vec![], NONE),
+            ],
+            ends: alloc::vec![(1, SegEnd::Return { vals: alloc::vec![r0] })],
+        };
+        let a = ar.val(1);
+        let mut st = MState::new();
+        reg_set(&mut st, 0, a);
+        st.tags.push((a, crate::abi::TAG_PRIMARY_BOXED));
+        st.sizes.push((a, 3));
+        st.terms.push(a);
+        let mut cur = Cursor { step: 0, choice: 0 };
+        let _ = next_event(&mut ar, &s, &mut st, &[], &mut cur);
+        let res = ar.fresh();
+        assert!(finish_barrier(&mut ar, &s, &mut st, 0, &[res], &mut cur));
+        assert!(st.tags.is_empty());
+        assert!(st.sizes.is_empty());
+        assert_eq!(st.terms, alloc::vec![res]);
+        assert_eq!(st.flags, NONE);
+        assert_eq!(st.epoch_regs, st.regs);
+        assert_eq!(st.regs, alloc::vec![(0, res)]);
     }
 }
 
@@ -2471,6 +2488,12 @@ mod path_check {
         heap0: u32,
         /// Result nodes of the paired tgt barriers, by tgt step (`paired_results`).
         bar_res: Vec<(u32, Vec<u32>)>,
+        /// DERIVE source 3: `(cond, value)` of every src decision accepted on this path so far
+        /// (a fork's arm adds its assumption; cut back at `merge`).
+        decided: Vec<(u32, bool)>,
+        /// DERIVE source 4: `(type test node of Val(u), true)` for the start values `u` whose
+        /// verified fact (`vals[u]`, `facts::check`) says the test holds.
+        facts: Vec<(u32, bool)>,
     }
 
     fn loc_node(ar: &mut Arena, l: &MachLoc) -> Option<(u32, u8)> {
@@ -2570,7 +2593,8 @@ mod path_check {
     }
 
     /// Entry cut: parameter `i` sits in `abi.arg_locs[i]` as `Val(param i)`; every other entry
-    /// location is an `EntryWord`.
+    /// location is the `EntryWord` of its own register (only `Reg(r)` holds `r`'s entry word at
+    /// entry; a slot or another register does not), `r < 256` (its node is `Csr(r as u8)`).
     fn entry_ok(f: &SsaFunction, k: &ContractExt, abi: &Abi) -> bool {
         let ps = &f.blocks[0].params;
         let mut ok = ps.len() <= abi.arg_locs.len();
@@ -2578,7 +2602,12 @@ mod path_check {
         while i < k.mach_locs.len() && ok {
             let (l, mng) = &k.mach_locs[i];
             ok = match mng {
-                LocMeaning::EntryWord { .. } => true,
+                LocMeaning::EntryWord { reg } => {
+                    // Both conjuncts evaluated (`&`, no short-circuit branch: Aeneas contexts).
+                    let small = *reg < 256;
+                    let at = *l == MachLoc::Reg(*reg);
+                    small & at
+                }
                 LocMeaning::Val { e: ValExpr::Val(u), .. } => {
                     let mut found = false;
                     let mut j = 0;
@@ -2624,8 +2653,12 @@ mod path_check {
     /// in this process**, never taken from the certificate or any other input: the checker reads
     /// no `MachOp`, so a segment's steps (roots, exits, barrier arguments, write values, a `Gc`
     /// step's `room`) are trusted as the code's denotation, which E2's translation lemmas prove.
-    pub fn check_mach(ar: &mut Arena, f: &SsaFunction, segs: &[Segment], cert: &Cert, abi: &Abi) -> u8 {
-        let code = check_mach_listed(ar, f, segs, cert, abi);
+    ///
+    /// **`vals` must be `facts::check(prog, w).vals[fi]` with `f == &prog.functions[fi]`, computed
+    /// in this process** (the same convention as `segs`), never taken from the certificate: they
+    /// are DERIVE source 4 (RULES.md "DERIVE" §2), read as true type facts of the start values.
+    pub fn check_mach(ar: &mut Arena, f: &SsaFunction, vals: &[crate::witness::ValFact], segs: &[Segment], cert: &Cert, abi: &Abi) -> u8 {
+        let code = check_mach_listed(ar, f, vals, segs, cert, abi);
         if code != VALID {
             code
         } else if arena_facts_ok(ar) {
@@ -2640,9 +2673,13 @@ mod path_check {
 
     /// The listed paths only (format, entry and each listed path's walk), **not a verdict**: a
     /// producer probing one candidate path at a time uses it; acceptance is `check_mach`.
-    pub fn check_mach_listed(ar: &mut Arena, f: &SsaFunction, segs: &[Segment], cert: &Cert, abi: &Abi) -> u8 {
+    /// `vals`: as `check_mach`'s (verified `facts::check` values of `f`, in-process).
+    pub fn check_mach_listed(ar: &mut Arena, f: &SsaFunction, vals: &[crate::witness::ValFact], segs: &[Segment], cert: &Cert, abi: &Abi) -> u8 {
         let c = &cert.cut;
         let n = c.cuts.len();
+        if vals.len() != f.val_types.len() {
+            return CC_FORMAT;
+        }
         if segs.len() != n
             || cert.contracts.len() != n
             || cert.cut_rank.len() != n
@@ -2696,7 +2733,7 @@ mod path_check {
         let mut work: u64 = 0;
         let mut p = 0;
         while p < c.paths.len() && code == VALID {
-            code = path_code(ar, f, segs, cert, p, budget, &bifs, abi, &mut work);
+            code = path_code(ar, f, vals, segs, cert, p, budget, &bifs, abi, &mut work);
             p += 1;
         }
         // An overflowed arena interns every new node as node 0, so node equality (and every
@@ -2875,7 +2912,7 @@ mod path_check {
     }
 
     /// Path `p`: its start cut, its work charged before the walk, then the walk.
-    fn path_code(ar: &mut Arena, f: &SsaFunction, segs: &[Segment], cert: &Cert, p: usize, budget: u64, bifs: &[(u32, u32, usize)], abi: &Abi, work: &mut u64) -> u8 {
+    fn path_code(ar: &mut Arena, f: &SsaFunction, vals: &[crate::witness::ValFact], segs: &[Segment], cert: &Cert, p: usize, budget: u64, bifs: &[(u32, u32, usize)], abi: &Abi, work: &mut u64) -> u8 {
         let pc = &cert.cut.paths[p];
         if pc.g_blocks.len() != 1 {
             return CC_FORMAT;
@@ -2888,7 +2925,7 @@ mod path_check {
         if *work > budget {
             return CC_WORK;
         }
-        let code = path(ar, f, segs, cert, p, ci as usize, bifs, abi, work);
+        let code = path(ar, f, vals, segs, cert, p, ci as usize, bifs, abi, work);
         if code == VALID && *work > budget {
             CC_WORK
         } else {
@@ -2896,7 +2933,7 @@ mod path_check {
         }
     }
 
-    fn path(ar: &mut Arena, f: &SsaFunction, segs: &[Segment], cert: &Cert, pi: usize, ci: usize, bifs: &[(u32, u32, usize)], abi: &Abi, work: &mut u64) -> u8 {
+    fn path(ar: &mut Arena, f: &SsaFunction, vals: &[crate::witness::ValFact], segs: &[Segment], cert: &Cert, pi: usize, ci: usize, bifs: &[(u32, u32, usize)], abi: &Abi, work: &mut u64) -> u8 {
         let heap_reg = abi.heap_reg;
         let c = &cert.cut;
         let pc = &c.paths[pi];
@@ -2908,13 +2945,8 @@ mod path_check {
         st.stack_lo = abi.stack_lo;
         st.heap_reg = abi.heap_reg;
         st.stack_hi = abi.stack_hi;
-        let mut u = 0;
-        while u < f.val_types.len() {
-            if f.val_types[u] == crate::ssa::ValType::Term {
-                st.terms.push(ar.val(u as u32));
-            }
-            u += 1;
-        }
+        // `st.terms` starts with the term values `start_loc` binds (LV): a term value no
+        // location carries has no word here, so no fact about one is made up.
         let mut code = VALID;
         let mut i = 0;
         while i < k.mach_locs.len() && code == VALID {
@@ -2945,10 +2977,13 @@ mod path_check {
             heap: NONE,
             heap0: NONE,
             bar_res: Vec::new(),
+            decided: Vec::new(),
+            facts: Vec::new(),
         };
         ps.env.resize(f.val_types.len(), NONE);
         ps.readable.resize(f.val_types.len(), false);
         mark_readable(f, k, &mut ps.readable);
+        source4_facts(ar, f, vals, &mut ps);
         // Start facts: a fixnum fact on a value is the tag-test literal on its word.
         start_facts(ar, &c.inv[ci].facts, &mut ps.lits);
         // Barrier results: `Val(dst)` of the src row each tgt barrier is paired with.
@@ -3072,6 +3107,7 @@ mod path_check {
         if w == NONE {
             return CC_UNDEF;
         }
+        start_term(ar, f, mng, st);
         match l {
             MachLoc::Reg(r) => {
                 reg_set(st, *r, w);
@@ -3084,6 +3120,19 @@ mod path_check {
                 }
                 None => CC_FORMAT,
             },
+        }
+    }
+
+    /// A location bound to a term value `Val(u)` makes `Val(u)` a term of the start state (once).
+    fn start_term(ar: &mut Arena, f: &SsaFunction, mng: &LocMeaning, st: &mut MState) {
+        if let LocMeaning::Val { e: ValExpr::Val(u), .. } = mng {
+            let ui = *u as usize;
+            if ui < f.val_types.len() && f.val_types[ui] == crate::ssa::ValType::Term {
+                let x = ar.val(*u);
+                if !contains(&st.terms, x) {
+                    st.terms.push(x);
+                }
+            }
         }
     }
 
@@ -3556,18 +3605,29 @@ mod path_check {
     /// `Decision::Derive` (RULES.md "DERIVE"): the derivation `px.derive_steps[first ..
     /// first + count]` replayed over Γ of the epoch `ep` of the target literal at `step`
     /// (`lit_ep_of`, as rule 9's premises): word layer = the path's literals of `ep`; value
-    /// layer = none yet (sources 3 and 4 are wired with the fork, 12-16); `unborn` = the result
-    /// nodes of the paired barriers that ran in `ep` or later (born after `ep`).
+    /// layer = source 3 (`ps.decided`; source 4 not wired); `unborn` = the result nodes of the
+    /// paired barriers that ran in `ep` or later (born after `ep`).
     #[allow(clippy::too_many_arguments)]
     fn derive_decision(ar: &mut Arena, ps: &P, px: &crate::certfmt::PathExt, step: u32, first: u32, count: u32, cond: u32, holds: bool, work: &mut u64) -> bool {
-        use crate::certcheck_derive::{concludes, derive_replay_range, Gamma};
+        match derive_run(ar, ps, px, step, first, count, cond, work) {
+            Some(st) => crate::certcheck_derive::concludes(&st, cond, holds),
+            None => false,
+        }
+    }
+
+    /// The replayed state of a DERIVE derivation for `cond` (`None`: no epoch at `step`, steps
+    /// out of range, or an overflowed arena). Γ: the path's literals of the epoch (source 1),
+    /// the decided src conditions of the path (source 3, `ps.decided`).
+    #[allow(clippy::too_many_arguments)]
+    fn derive_run(ar: &mut Arena, ps: &P, px: &crate::certfmt::PathExt, step: u32, first: u32, count: u32, cond: u32, work: &mut u64) -> Option<crate::certcheck_derive::St> {
+        use crate::certcheck_derive::{derive_replay_range, Gamma};
         let ep = match lit_ep_of(ps, step) {
             Some(x) => x.2,
-            None => return false,
+            None => return None,
         };
         let end = (first as usize).saturating_add(count as usize);
         if end > px.derive_steps.len() {
-            return false;
+            return None;
         }
         let mut g = Gamma { epoch: ep, lits: Lits::new(), vals: Vec::new(), lit_kinds: Vec::new(), unborn: Vec::new(), goal: cond };
         let mut i = 0;
@@ -3576,6 +3636,16 @@ mod path_check {
                 g.lits.push(ps.lit_at[i].1, ps.lit_at[i].2);
             }
             i += 1;
+        }
+        let mut j = 0;
+        while j < ps.decided.len() {
+            g.vals.push(ps.decided[j]);
+            j += 1;
+        }
+        let mut q = 0;
+        while q < ps.facts.len() {
+            g.vals.push(ps.facts[q]);
+            q += 1;
         }
         let mut b = 0;
         while b < ps.bars.len() {
@@ -3586,9 +3656,10 @@ mod path_check {
         }
         let st = derive_replay_range(ar, &g, &px.derive_steps, first as usize, end, work);
         if ar.overflow {
-            return false;
+            None
+        } else {
+            Some(st)
         }
-        concludes(&st, cond, holds)
     }
 
     /// The result nodes of the paired barrier at target step `step` (`ps.bar_res`).
@@ -4253,7 +4324,15 @@ mod path_check {
                 if arm < nfail {
                     SrcOut::Bad(CC_FORMAT)
                 } else {
-                    let r = src_term(ar, f, px, ps, b, arm - nfail, work);
+                    let r = if fork_at(f, px, ps, b) {
+                        if arm == nfail {
+                            src_fork(ar, f, px, ps, b, work)
+                        } else {
+                            SrcOut::Bad(CC_FORMAT)
+                        }
+                    } else {
+                        src_term(ar, f, px, ps, b, arm - nfail, work)
+                    };
                     ps.step += 1;
                     r
                 }
@@ -4272,6 +4351,420 @@ mod path_check {
                 }
             }
             other => (other, false),
+        }
+    }
+
+    /// DERIVE source 4 (RULES.md "DERIVE" §2; P2 `FactsSound.gamma`): for each start value `u`
+    /// (readable, not bound on the path) whose verified fact `vals[u]` implies a type test, that
+    /// test's src node on `Val(u)` (as `instr_sym` builds it) as a true value fact:
+    /// `SmallInt` → is_integer, `Atom` → is_atom, `Nil` → is_nil, `Float` → is_float,
+    /// `Boolean` → is_boolean, `Tuple { n }` → is_tuple and `TestArity(n)`; `Any` gives none.
+    /// Term-lane values only.
+    fn source4_facts(ar: &mut Arena, f: &SsaFunction, vals: &[crate::witness::ValFact], ps: &mut P) {
+        let mut u = 0;
+        while u < vals.len() && u < ps.readable.len() && u < ps.env.len() && u < f.val_types.len() {
+            // Term lane only (P2): `facts` also holds for I64 / Bool / F64 values, whose type
+            // tests mean something else (`is_float` of an `.f64` is false).
+            if ps.readable[u] && ps.env[u] == NONE && f.val_types[u] == crate::ssa::ValType::Term {
+                let v = ar.val(u as u32);
+                let code = fact_test_code(vals[u]);
+                if code != NO_TEST {
+                    let c = ar.intern(Node::Op(OP_TYPE_TEST + code, v, NONE));
+                    ps.facts.push((c, true));
+                }
+                let n = fact_arity(vals[u]);
+                if n != NONE {
+                    let i = ar.intern(Node::Int(n as i64));
+                    let c = ar.intern(Node::Op(OP_TEST_ARITY, v, i));
+                    ps.facts.push((c, true));
+                }
+            }
+            u += 1;
+        }
+    }
+
+    /// No type test (`fact_test_code`).
+    const NO_TEST: u16 = 0xFFFF;
+
+    /// The `type_test_code` a verified fact implies (`NO_TEST`: none).
+    fn fact_test_code(x: crate::witness::ValFact) -> u16 {
+        use crate::ssa::TypeTest as T;
+        use crate::ssa_sym::ssa::type_test_code;
+        match x {
+            crate::witness::ValFact::Any => NO_TEST,
+            crate::witness::ValFact::SmallInt { .. } => type_test_code(T::Integer),
+            crate::witness::ValFact::Atom { .. } => type_test_code(T::Atom),
+            crate::witness::ValFact::Boolean => type_test_code(T::Boolean),
+            crate::witness::ValFact::Nil => type_test_code(T::Nil),
+            crate::witness::ValFact::Tuple { .. } => type_test_code(T::Tuple),
+            crate::witness::ValFact::Float => type_test_code(T::Float),
+        }
+    }
+
+    /// The tuple arity a verified fact implies (`NONE`: none).
+    fn fact_arity(x: crate::witness::ValFact) -> u32 {
+        match x {
+            crate::witness::ValFact::Tuple { arity } => arity,
+            _ => NONE,
+        }
+    }
+
+    /// Is the next decision a `Fork` at block `b`'s `Branch` (RULES.md "DERIVE" §6)?
+    /// A fork arm's def or argument: at most this many nodes walked by `structural`.
+    const FORK_DEF_NODES: usize = 4096;
+
+    fn fork_at(f: &SsaFunction, px: &crate::certfmt::PathExt, ps: &P, b: usize) -> bool {
+        let branch = matches!(f.blocks[b].term, SsaTerm::Branch { .. });
+        let fork = ps.next_dec < px.decisions.len() && matches!(px.decisions[ps.next_dec], Decision::Fork { .. });
+        branch && fork
+    }
+
+    /// Where one arm of a fork ended.
+    enum ArmOut {
+        /// Entered `merge` with these block arguments.
+        Merge(Vec<u32>),
+        /// Derived `⊥`: no run takes this arm.
+        Closed,
+        Bad(u8),
+    }
+
+    /// One block's step inside an arm.
+    enum ArmStep {
+        Next(u32, Vec<u32>),
+        Closed,
+        Bad(u8),
+    }
+
+    /// The src fork (RULES.md "DERIVE" §6) at block `b`'s `Branch`: both arms are walked through
+    /// pure rows to `merge` (the `c` arm's decisions first, then the `¬c` arm's), each with its
+    /// assumption in source 3; at `merge` the environment is the one before the fork and source
+    /// 3 is cut back to it. The arms move only `next_dec` (and `work`, the arena): `next_bar`,
+    /// `next_pair`, `epoch`, `step` (arm rows are not counted) and the literals stay the fork's.
+    /// An edge into `merge` with the open arm's arguments (both open: equal node by node), bound
+    /// by the caller on the restored environment.
+    fn src_fork(ar: &mut Arena, f: &SsaFunction, px: &crate::certfmt::PathExt, ps: &mut P, b: usize, work: &mut u64) -> SrcOut {
+        let t = &f.blocks[b].term;
+        let mut uses: Vec<ValId> = Vec::new();
+        term_uses(t, &mut uses);
+        let ops = syms(ar, f, ps, &uses);
+        if ar.overflow {
+            return SrcOut::Bad(REJECT_SIZE);
+        }
+        if has_none(&ops) {
+            return SrcOut::Bad(CC_UNLISTED);
+        }
+        let merge = match next_dec(ps, px) {
+            Some(Decision::Fork { merge }) => merge,
+            _ => return SrcOut::Bad(CC_DECIDE),
+        };
+        let (cond, edges) = match term_sym(t, &ops) {
+            TermSym::Goto { cond, edges } => (cond, edges),
+            _ => return SrcOut::Bad(CC_UNDEF),
+        };
+        if cond == NONE || edges.len() != 2 {
+            return SrcOut::Bad(CC_UNDEF);
+        }
+        let pre_env = ps.env.clone();
+        let pre_dec = ps.decided.len();
+        let pre_len = ar.nodes.len() as u32;
+        let (bar0, pair0, ep0, step0, lits0) = (ps.next_bar, ps.next_pair, ps.epoch, ps.step, ps.lit_at.len());
+        ps.decided.push((cond, true));
+        let a0 = fork_arm(ar, f, px, ps, edges[0].0 .0, edges[0].1.clone(), merge, pre_len, &pre_env, work);
+        ps.env = pre_env.clone();
+        cut_decided(ps, pre_dec);
+        ps.decided.push((cond, false));
+        let a1 = fork_arm(ar, f, px, ps, edges[1].0 .0, edges[1].1.clone(), merge, pre_len, &pre_env, work);
+        ps.env = pre_env;
+        cut_decided(ps, pre_dec);
+        if ar.overflow {
+            return SrcOut::Bad(REJECT_SIZE);
+        }
+        // The arms move only `next_dec` (and `work`): the pairing cursors, the epoch, the src
+        // row counter and the tgt literals are the fork's (P2 `fork_sound`; by construction,
+        // checked anyway).
+        let same = ps.next_bar == bar0 && ps.next_pair == pair0 && ps.epoch == ep0 && ps.step == step0 && ps.lit_at.len() == lits0;
+        if !same {
+            return SrcOut::Bad(CC_STRUCTURE);
+        }
+        match (a0, a1) {
+            (ArmOut::Bad(c), _) => SrcOut::Bad(c),
+            (_, ArmOut::Bad(c)) => SrcOut::Bad(c),
+            (ArmOut::Closed, ArmOut::Closed) => SrcOut::Bad(CC_DECIDE),
+            (ArmOut::Merge(x), ArmOut::Closed) => SrcOut::Edge(merge, x),
+            (ArmOut::Closed, ArmOut::Merge(y)) => SrcOut::Edge(merge, y),
+            (ArmOut::Merge(x), ArmOut::Merge(y)) => {
+                if x == y {
+                    SrcOut::Edge(merge, x)
+                } else {
+                    SrcOut::Bad(CC_STRUCTURE)
+                }
+            }
+        }
+    }
+
+    /// `ps.decided` back to its first `n` entries.
+    fn cut_decided(ps: &mut P, n: usize) {
+        let mut v: Vec<(u32, bool)> = Vec::new();
+        let mut i = 0;
+        while i < n && i < ps.decided.len() {
+            v.push(ps.decided[i]);
+            i += 1;
+        }
+        ps.decided = v;
+    }
+
+    /// One arm, from the edge into `start` with arguments `args`, until it enters `merge`
+    /// (at most one visit per block of `f`).
+    #[allow(clippy::too_many_arguments)]
+    fn fork_arm(ar: &mut Arena, f: &SsaFunction, px: &crate::certfmt::PathExt, ps: &mut P, start: u32, args: Vec<u32>, merge: u32, pre_len: u32, pre_env: &[u32], work: &mut u64) -> ArmOut {
+        let mut out = ArmOut::Bad(CC_STRUCTURE);
+        let mut cur = start;
+        let mut cargs = args;
+        let mut hops: usize = 0;
+        let mut going = true;
+        while going {
+            if cur == merge {
+                out = ArmOut::Merge(cargs.clone());
+                going = false;
+            } else if hops >= f.blocks.len() || (cur as usize) >= f.blocks.len() {
+                out = ArmOut::Bad(CC_STRUCTURE);
+                going = false;
+            } else {
+                hops += 1;
+                if !arm_bind(ar, f, ps, pre_env, pre_len, cur, &cargs) {
+                    out = ArmOut::Bad(CC_STRUCTURE);
+                    going = false;
+                } else {
+                    match arm_block(ar, f, px, ps, cur as usize, pre_len, pre_env, work) {
+                        ArmStep::Next(t, a) => {
+                            cur = t;
+                            cargs = a;
+                        }
+                        ArmStep::Closed => {
+                            out = ArmOut::Closed;
+                            going = false;
+                        }
+                        ArmStep::Bad(c) => {
+                            out = ArmOut::Bad(c);
+                            going = false;
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Was `v` bound before the fork (defined on the path, or readable from the start
+    /// contract)? An arm may not define it again.
+    fn pre_bound(ps: &P, pre_env: &[u32], v: u32) -> bool {
+        let u = v as usize;
+        if u >= pre_env.len() || u >= ps.readable.len() {
+            true
+        } else {
+            pre_env[u] != NONE || ps.readable[u]
+        }
+    }
+
+    /// Is `x` a structural node over pre-fork nodes (ids below `pre_len`), constants and start
+    /// values (`Val(u)`, `u` readable)? No `Fresh`, `CallRet` or machine leaf born in the arm.
+    fn structural(ar: &Arena, ps: &P, x: u32, pre_len: u32, work: &mut u64) -> bool {
+        let mut todo: Vec<u32> = Vec::new();
+        todo.push(x);
+        let mut ok = true;
+        let mut i = 0;
+        while ok && i < todo.len() {
+            let n = todo[i];
+            *work += 1;
+            if todo.len() > FORK_DEF_NODES || n == NONE || !ar.has(n) {
+                ok = false;
+            } else if n >= pre_len {
+                match ar.get(n) {
+                    Node::Int(_) | Node::AtomC(_) | Node::NilC | Node::FloatC(_) | Node::LitC(_) | Node::I64C(_) | Node::BoolC(_) | Node::F64C(_) => {}
+                    Node::Val(u) => {
+                        ok = (u as usize) < ps.readable.len() && ps.readable[u as usize];
+                    }
+                    Node::Op(_, a, c) | Node::Fails(_, a, c) => {
+                        if a != NONE {
+                            todo.push(a);
+                        }
+                        if c != NONE {
+                            todo.push(c);
+                        }
+                    }
+                    _ => ok = false,
+                }
+            }
+            i += 1;
+        }
+        ok
+    }
+
+    /// Bind block `t`'s parameters inside an arm: none may be bound before the fork, and each
+    /// argument must be structural.
+    fn arm_bind(ar: &Arena, f: &SsaFunction, ps: &mut P, pre_env: &[u32], pre_len: u32, t: u32, a: &[u32]) -> bool {
+        let prm = &f.blocks[t as usize].params;
+        let mut ok = prm.len() == a.len();
+        let mut q = 0;
+        let mut w: u64 = 0;
+        while ok && q < prm.len() {
+            if pre_bound(ps, pre_env, prm[q].0) || !structural(ar, ps, a[q], pre_len, &mut w) {
+                ok = false;
+            } else {
+                ps.env[prm[q].0 as usize] = a[q];
+            }
+            q += 1;
+        }
+        ok
+    }
+
+    /// Block `b` inside an arm: its rows (pure, `Line`, a fallible row derived not failing),
+    /// then its terminator (a `Jump`, or a `Branch` whose direction a derivation concludes).
+    #[allow(clippy::too_many_arguments)]
+    fn arm_block(ar: &mut Arena, f: &SsaFunction, px: &crate::certfmt::PathExt, ps: &mut P, b: usize, pre_len: u32, pre_env: &[u32], work: &mut u64) -> ArmStep {
+        let n = f.blocks[b].instrs.len();
+        let mut k = 0;
+        let mut res: Option<ArmStep> = None;
+        while k < n && res.is_none() {
+            res = arm_row(ar, f, px, ps, b, k, pre_len, pre_env, work);
+            k += 1;
+        }
+        match res {
+            Some(x) => x,
+            None => arm_term(ar, f, px, ps, b, work),
+        }
+    }
+
+    /// The decision of a condition inside an arm: a `Derive` only (no nested fork). `Some(true)`
+    /// / `Some(false)`: the value it concludes; `None` with `closed`: it derives `⊥`.
+    fn arm_decide(ar: &mut Arena, px: &crate::certfmt::PathExt, ps: &mut P, cond: u32, work: &mut u64) -> (Option<bool>, bool) {
+        let d = match next_dec(ps, px) {
+            Some(d) => d,
+            None => return (None, false),
+        };
+        let st = match d {
+            Decision::Derive { step, first, count } => derive_run(ar, ps, px, step, first, count, cond, work),
+            _ => None,
+        };
+        match st {
+            None => (None, false),
+            Some(st) => {
+                if st.bad {
+                    (None, false)
+                } else if st.bottom {
+                    (None, true)
+                } else if crate::certcheck_derive::concludes(&st, cond, true) {
+                    (Some(true), false)
+                } else if crate::certcheck_derive::concludes(&st, cond, false) {
+                    (Some(false), false)
+                } else {
+                    (None, false)
+                }
+            }
+        }
+    }
+
+    /// Row `k` of block `b` inside an arm (`None`: go on).
+    #[allow(clippy::too_many_arguments)]
+    fn arm_row(ar: &mut Arena, f: &SsaFunction, px: &crate::certfmt::PathExt, ps: &mut P, b: usize, k: usize, pre_len: u32, pre_env: &[u32], work: &mut u64) -> Option<ArmStep> {
+        let ins = &f.blocks[b].instrs[k];
+        *work += 1;
+        if matches!(ins, SsaInstr::Line { .. }) {
+            return None;
+        }
+        let mut uses: Vec<ValId> = Vec::new();
+        instr_uses(ins, &mut uses);
+        let args = syms(ar, f, ps, &uses);
+        if ar.overflow {
+            return Some(ArmStep::Bad(REJECT_SIZE));
+        }
+        if has_none(&args) {
+            return Some(ArmStep::Bad(CC_UNLISTED));
+        }
+        let s = instr_sym(ar, f, ins, &args);
+        if ar.overflow {
+            return Some(ArmStep::Bad(REJECT_SIZE));
+        }
+        if s.defs.len() != 1 || s.defs[0].1 == NONE {
+            return Some(ArmStep::Bad(CC_STRUCTURE));
+        }
+        let (v, node) = (s.defs[0].0 .0, s.defs[0].1);
+        let ok_kind = match s.kind {
+            Kind::Pure => true,
+            Kind::Fallible => s.fails != NONE,
+            _ => false,
+        };
+        if !ok_kind {
+            return Some(ArmStep::Bad(CC_STRUCTURE));
+        }
+        if s.kind == Kind::Fallible {
+            let (val, closed) = arm_decide(ar, px, ps, s.fails, work);
+            if ar.overflow {
+                return Some(ArmStep::Bad(REJECT_SIZE));
+            }
+            if closed {
+                return Some(ArmStep::Closed);
+            }
+            if val != Some(false) {
+                return Some(ArmStep::Bad(CC_DECIDE));
+            }
+            ps.decided.push((s.fails, false));
+        }
+        let mut w: u64 = 0;
+        if pre_bound(ps, pre_env, v) || !structural(ar, ps, node, pre_len, &mut w) {
+            return Some(ArmStep::Bad(CC_STRUCTURE));
+        }
+        *work += w;
+        ps.env[v as usize] = node;
+        None
+    }
+
+    /// Block `b`'s terminator inside an arm.
+    fn arm_term(ar: &mut Arena, f: &SsaFunction, px: &crate::certfmt::PathExt, ps: &mut P, b: usize, work: &mut u64) -> ArmStep {
+        let t = &f.blocks[b].term;
+        let jump_or_branch = matches!(t, SsaTerm::Jump { .. } | SsaTerm::Branch { .. });
+        if !jump_or_branch {
+            return ArmStep::Bad(CC_STRUCTURE);
+        }
+        let mut uses: Vec<ValId> = Vec::new();
+        term_uses(t, &mut uses);
+        let ops = syms(ar, f, ps, &uses);
+        if ar.overflow {
+            return ArmStep::Bad(REJECT_SIZE);
+        }
+        if has_none(&ops) {
+            return ArmStep::Bad(CC_UNLISTED);
+        }
+        let (cond, edges) = match term_sym(t, &ops) {
+            TermSym::Goto { cond, edges } => (cond, edges),
+            _ => return ArmStep::Bad(CC_UNDEF),
+        };
+        if cond == NONE {
+            if edges.len() != 1 {
+                return ArmStep::Bad(CC_UNDEF);
+            }
+            return ArmStep::Next(edges[0].0 .0, edges[0].1.clone());
+        }
+        if edges.len() != 2 {
+            return ArmStep::Bad(CC_UNDEF);
+        }
+        let (val, closed) = arm_decide(ar, px, ps, cond, work);
+        if ar.overflow {
+            return ArmStep::Bad(REJECT_SIZE);
+        }
+        if closed {
+            return ArmStep::Closed;
+        }
+        match val {
+            Some(true) => {
+                ps.decided.push((cond, true));
+                ArmStep::Next(edges[0].0 .0, edges[0].1.clone())
+            }
+            Some(false) => {
+                ps.decided.push((cond, false));
+                ArmStep::Next(edges[1].0 .0, edges[1].1.clone())
+            }
+            None => ArmStep::Bad(CC_DECIDE),
         }
     }
 
@@ -4507,6 +5000,7 @@ mod path_check {
                 if !justified {
                     return RowOut::Bad(CC_DECIDE);
                 }
+                ps.decided.push((s.fails, takes));
                 if takes {
                     match s.exit {
                         Some(t) => RowOut::Left(t.0, Vec::new()),
@@ -4686,6 +5180,7 @@ mod path_check {
                     if !justified {
                         return SrcOut::Bad(CC_DECIDE);
                     }
+                    ps.decided.push((*cond, arm == 0));
                 }
                 let (tb, a) = &edges[arm as usize];
                 SrcOut::Edge(tb.0, a.clone())
@@ -4760,7 +5255,9 @@ mod path_check {
             let cond = ar.intern(Node::Op(OP_CMP, v, k));
             match next_dec(ps, px) {
                 Some(d) => {
-                    if !justifies(ar, ps, px, d, cond, j == a, work) {
+                    if justifies(ar, ps, px, d, cond, j == a, work) {
+                        ps.decided.push((cond, j == a));
+                    } else {
                         ok = false;
                     }
                 }
@@ -5084,6 +5581,24 @@ mod path_check {
             LocMeaning::Val { lane: crate::certfmt::LANE_I64, e: ValExpr::Val(u) }
         }
 
+        /// `start_term` (LV): only a term value a start location binds is a start term (once);
+        /// an unbound term value, a non-term value and an entry word are not.
+        #[test]
+        fn start_terms_are_the_bound_term_values() {
+            let blk = SsaBlock { id: BlockId(0), params: Vec::new(), instrs: Vec::new(), term: SsaTerm::Return(alloc::vec![ValId(0)]) };
+            let f = func(alloc::vec![blk], alloc::vec![ValType::Term, ValType::Term, ValType::I64]);
+            let mut ar = Arena::new();
+            let mut st = MState::new();
+            start_term(&mut ar, &f, &val(1), &mut st);
+            start_term(&mut ar, &f, &val(1), &mut st);
+            start_term(&mut ar, &f, &val(2), &mut st);
+            start_term(&mut ar, &f, &val(9), &mut st);
+            start_term(&mut ar, &f, &LocMeaning::EntryWord { reg: 3 }, &mut st);
+            let v1 = ar.val(1);
+            assert_eq!(st.terms, alloc::vec![v1]);
+            assert!(!contains(&st.terms, ar.val(0)));
+        }
+
         /// `handler_at` is Lean `handlerAt`: a landing row (after runtime checks) or an empty
         /// trampoline into a `GetException` landing; an ordinary failure block is not.
         #[test]
@@ -5112,6 +5627,11 @@ mod path_check {
         }
 
         /// `max(a, b)` on `I64`: block 0 compares and branches; blocks 1 / 2 return a / b.
+        /// No verified facts (`Any` for every value): DERIVE source 4 empty.
+        fn any_facts(f: &SsaFunction) -> Vec<crate::witness::ValFact> {
+            alloc::vec![crate::witness::ValFact::Any; f.val_types.len()]
+        }
+
         fn max_fn() -> SsaFunction {
             let b0 = SsaBlock {
                 id: BlockId(0),
@@ -5163,15 +5683,205 @@ mod path_check {
             Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0 }
         }
 
+        /// `f(a, b)` on `I64`: block 0 branches on `a < b`; arms 1 / 2 jump to block 3 (`arms`
+        /// gives each arm's rows and jump arguments, block 3's parameters `params`), which
+        /// returns `ret`. The target returns `r0` with no compare at all.
+        fn fork_fn(arm1: Vec<SsaInstr>, args1: Vec<ValId>, arm2: Vec<SsaInstr>, args2: Vec<ValId>, params: Vec<ValId>, ret: ValId, nvals: usize) -> SsaFunction {
+            let b0 = SsaBlock {
+                id: BlockId(0),
+                params: alloc::vec![ValId(0), ValId(1)],
+                instrs: alloc::vec![SsaInstr::CmpLt { dst: ValId(2), lhs: ValId(0), rhs: ValId(1) }],
+                term: SsaTerm::Branch { cond: ValId(2), then_bb: BlockId(1), then_args: Vec::new(), else_bb: BlockId(2), else_args: Vec::new() },
+            };
+            let b1 = SsaBlock { id: BlockId(1), params: Vec::new(), instrs: arm1, term: SsaTerm::Jump { target: BlockId(3), args: args1 } };
+            let b2 = SsaBlock { id: BlockId(2), params: Vec::new(), instrs: arm2, term: SsaTerm::Jump { target: BlockId(3), args: args2 } };
+            let b3 = SsaBlock { id: BlockId(3), params, instrs: Vec::new(), term: SsaTerm::Return(alloc::vec![ret]) };
+            let mut ty = alloc::vec![ValType::I64, ValType::I64, ValType::Bool];
+            while ty.len() < nvals {
+                ty.push(ValType::Bool);
+            }
+            func(alloc::vec![b0, b1, b2, b3], ty)
+        }
+
+        fn fork_seg(ar: &mut Arena) -> Segment {
+            let r0 = ar.intern(in_reg(0));
+            Segment { steps: alloc::vec![st(StepKind::End, Vec::new(), NONE)], ends: alloc::vec![(0, SegEnd::Return { vals: alloc::vec![r0] })] }
+        }
+
+        fn fork_cert(d: Decision) -> Cert {
+            Cert {
+                cut: CutCert {
+                    cuts: alloc::vec![(0, 0)],
+                    paths: alloc::vec![PathCert { g_blocks: alloc::vec![0], g_arms: Vec::new(), f_blocks: alloc::vec![0, 3], f_arms: alloc::vec![0, 0], end: PathEnd::Exit }],
+                    inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }],
+                    pure: Vec::new(),
+                },
+                contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), val(0)), (MachLoc::Reg(1), val(1))])],
+                paths: alloc::vec![px(alloc::vec![d])],
+                cut_rank: alloc::vec![0],
+            }
+        }
+
+        fn fork_check(f: &SsaFunction, d: Decision) -> u8 {
+            let mut ar = Arena::new();
+            let seg = fork_seg(&mut ar);
+            check_mach(&mut ar, f, &any_facts(f), &[seg], &fork_cert(d), &abi())
+        }
+
+        /// DERIVE source 4: a verified fact (`vals`, in-process) decides a type test of a start
+        /// value the target never tests; `Any`, or a non-Term value, gives no fact.
+        #[test]
+        fn source4_fact_decides_a_type_test() {
+            let tt = |test| SsaInstr::Prim { dsts: alloc::vec![ValId(2)], op: crate::ssa::PrimOp::TypeTest(test), args: alloc::vec![ValId(0)], fail: None };
+            let mk = |lane: ValType| {
+                let b0 = SsaBlock {
+                    id: BlockId(0),
+                    params: alloc::vec![ValId(0), ValId(1)],
+                    instrs: alloc::vec![tt(crate::ssa::TypeTest::Tuple)],
+                    term: SsaTerm::Branch { cond: ValId(2), then_bb: BlockId(1), then_args: Vec::new(), else_bb: BlockId(2), else_args: Vec::new() },
+                };
+                let b1 = SsaBlock { id: BlockId(1), params: Vec::new(), instrs: Vec::new(), term: SsaTerm::Return(alloc::vec![ValId(0)]) };
+                let b2 = SsaBlock { id: BlockId(2), params: Vec::new(), instrs: Vec::new(), term: SsaTerm::Return(alloc::vec![ValId(0)]) };
+                func(alloc::vec![b0, b1, b2], alloc::vec![lane, ValType::Term, ValType::Bool])
+            };
+            // The target branches on something unrelated (its literal only anchors the epoch).
+            let seg = |ar: &mut Arena| {
+                let r0 = ar.intern(in_reg(0));
+                let r1 = ar.intern(in_reg(1));
+                let cmp = ar.intern(Node::Sub(r1, r1));
+                let fl = ar.intern(in_flags());
+                let eq = ar.intern(Node::SetCC(cond_code(Cond::Eq), fl, fl));
+                Segment {
+                    steps: alloc::vec![
+                        st(StepKind::Float, alloc::vec![Write { loc: Loc::Flags, val: cmp }], 1),
+                        st(StepKind::Branch { cond: eq, then_step: 2, else_step: 3 }, Vec::new(), NONE),
+                        st(StepKind::End, Vec::new(), NONE),
+                        st(StepKind::End, Vec::new(), NONE),
+                    ],
+                    ends: alloc::vec![(2, SegEnd::Return { vals: alloc::vec![r0] }), (3, SegEnd::Return { vals: alloc::vec![r0] })],
+                }
+            };
+            let cert = Cert {
+                cut: CutCert {
+                    cuts: alloc::vec![(0, 0)],
+                    paths: alloc::vec![PathCert { g_blocks: alloc::vec![0], g_arms: alloc::vec![0], f_blocks: alloc::vec![0, 1], f_arms: alloc::vec![0, 0], end: PathEnd::Exit }],
+                    inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }],
+                    pure: Vec::new(),
+                },
+                contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), val(0)), (MachLoc::Reg(1), val(1))])],
+                paths: alloc::vec![px(alloc::vec![Decision::Derive { step: 1, first: 0, count: 0 }])],
+                cut_rank: alloc::vec![0],
+            };
+            let tuple = crate::witness::ValFact::Tuple { arity: 2 };
+            let run = |lane: ValType, v0: crate::witness::ValFact| {
+                let f = mk(lane);
+                let mut vals = any_facts(&f);
+                vals[0] = v0;
+                let mut ar = Arena::new();
+                let sg = seg(&mut ar);
+                check_mach_listed(&mut ar, &f, &vals, &[sg], &cert, &abi())
+            };
+            assert_eq!(run(ValType::Term, tuple), VALID);
+            assert_eq!(run(ValType::Term, crate::witness::ValFact::Any), CC_DECIDE);
+            assert_eq!(run(ValType::Term, crate::witness::ValFact::Atom { id: 1 }), CC_DECIDE);
+            assert_ne!(run(ValType::I64, tuple), VALID);
+            // `vals` of the wrong length: refused.
+            let f = mk(ValType::Term);
+            let mut ar = Arena::new();
+            let sg = seg(&mut ar);
+            assert_eq!(check_mach_listed(&mut ar, &f, &[tuple], &[sg], &cert, &abi()), CC_FORMAT);
+        }
+
+        /// DERIVE source 4 seeds facts only on readable, unbound, Term-lane start values: an I64 /
+        /// Bool / F64 value's type tests mean something else, so a verified fact on it seeds nothing
+        /// (RC mutation 4796 `&&`→`||`: a SmallInt fact on an I64 word would put tag bits in Γ).
+        #[test]
+        fn source4_facts_term_lane_only() {
+            let seed = |lane: ValType, readable: bool, bound: bool| {
+                let b0 = SsaBlock { id: BlockId(0), params: alloc::vec![ValId(0)], instrs: Vec::new(), term: SsaTerm::Return(alloc::vec![ValId(0)]) };
+                let f = func(alloc::vec![b0], alloc::vec![lane]);
+                let mut ar = Arena::new();
+                let mut ps = P {
+                    env: alloc::vec![if bound { 0 } else { NONE }],
+                    readable: alloc::vec![readable],
+                    lits: Lits::new(),
+                    lit_at: Vec::new(),
+                    bars: Vec::new(),
+                    next_bar: 0,
+                    next_pair: 0,
+                    next_dec: 0,
+                    step: 0,
+                    epoch: 0,
+                    bifs: Vec::new(),
+                    mem: Vec::new(),
+                    heap: NONE,
+                    heap0: NONE,
+                    bar_res: Vec::new(),
+                    decided: Vec::new(),
+                    facts: Vec::new(),
+                };
+                let small = crate::witness::ValFact::SmallInt { lo: 0, hi: 7 };
+                source4_facts(&mut ar, &f, &[small], &mut ps);
+                ps.facts.len()
+            };
+            assert_eq!(seed(ValType::Term, true, false), 1);
+            assert_eq!(seed(ValType::I64, true, false), 0);
+            assert_eq!(seed(ValType::Bool, true, false), 0);
+            assert_eq!(seed(ValType::F64, true, false), 0);
+            assert_eq!(seed(ValType::Term, false, false), 0);
+            assert_eq!(seed(ValType::Term, true, true), 0);
+        }
+
+        /// RULES.md "DERIVE" §6: a src `Branch` the target never tests, both arms entering block 3
+        /// alike: the fork walks both and goes on at 3; without it the branch is undecided.
+        #[test]
+        fn fork_joins_equal_arms() {
+            let fork = Decision::Fork { merge: 3 };
+            let f = fork_fn(Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), ValId(0), 3);
+            assert_eq!(fork_check(&f, fork), VALID);
+            assert_eq!(fork_check(&f, Decision::Const), CC_DECIDE);
+            // Pure rows inside the arms, equal block arguments (node by node): joined.
+            let add = |d: u32| SsaInstr::CmpLt { dst: ValId(d), lhs: ValId(0), rhs: ValId(1) };
+            let g = fork_fn(alloc::vec![SsaInstr::Line { line: 1 }, add(3)], alloc::vec![ValId(3)], alloc::vec![add(4)], alloc::vec![ValId(4)], alloc::vec![ValId(5)], ValId(0), 6);
+            assert_eq!(fork_check(&g, fork), VALID);
+        }
+
+        #[test]
+        fn fork_refuses_unequal_arms_impure_rows_and_rebinding() {
+            let fork = Decision::Fork { merge: 3 };
+            // The arms pass different values to block 3's parameter.
+            let f = fork_fn(Vec::new(), alloc::vec![ValId(0)], Vec::new(), alloc::vec![ValId(1)], alloc::vec![ValId(3)], ValId(3), 4);
+            assert_eq!(fork_check(&f, fork), CC_STRUCTURE);
+            // A reduction check inside an arm (P1 09:38: refuses the fork).
+            let g = fork_fn(alloc::vec![SsaInstr::RedsCheck { cost: 1 }], Vec::new(), Vec::new(), Vec::new(), Vec::new(), ValId(0), 3);
+            assert_eq!(fork_check(&g, fork), CC_STRUCTURE);
+            // An arm redefines a value bound before the fork (`b`, readable from the contract).
+            let redef = SsaInstr::CmpLt { dst: ValId(1), lhs: ValId(0), rhs: ValId(0) };
+            let h = fork_fn(alloc::vec![redef], Vec::new(), Vec::new(), Vec::new(), Vec::new(), ValId(0), 3);
+            assert_eq!(fork_check(&h, fork), CC_STRUCTURE);
+            // A fork with nothing to join: no further decision is a fork's.
+            let k = fork_fn(Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), ValId(0), 3);
+            assert_eq!(fork_check(&k, Decision::Fork { merge: 2 }), CC_STRUCTURE);
+        }
+
+        /// At `merge` the environment is the one before the fork: a value an arm defined is gone.
+        #[test]
+        fn fork_restores_the_environment() {
+            let fork = Decision::Fork { merge: 3 };
+            let add = |d: u32| SsaInstr::CmpLt { dst: ValId(d), lhs: ValId(0), rhs: ValId(1) };
+            let f = fork_fn(alloc::vec![add(3)], Vec::new(), alloc::vec![add(3)], Vec::new(), Vec::new(), ValId(3), 4);
+            assert_ne!(fork_check(&f, fork), VALID);
+        }
+
         #[test]
         fn accepts_max_and_rejects_wrong_return() {
             let f = max_fn();
             let mut ar = Arena::new();
             let seg = max_seg(&mut ar, false);
-            assert_eq!(check_mach(&mut ar, &f, &[seg], &max_cert(W_I64_CMP), &abi()), VALID);
+            assert_eq!(check_mach(&mut ar, &f, &any_facts(&f), &[seg], &max_cert(W_I64_CMP), &abi()), VALID);
             let mut ar2 = Arena::new();
             let bad = max_seg(&mut ar2, true);
-            assert_eq!(check_mach(&mut ar2, &f, &[bad], &max_cert(W_I64_CMP), &abi()), CC_END);
+            assert_eq!(check_mach(&mut ar2, &f, &any_facts(&f), &[bad], &max_cert(W_I64_CMP), &abi()), CC_END);
         }
 
         /// A decision on a tuple field read before a GC: the field word is the literal's epoch's
@@ -5232,10 +5942,10 @@ mod path_check {
             let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0 };
             let mut ar = Arena::new();
             let plain = seg(&mut ar, false);
-            assert_eq!(check_mach(&mut ar, &f, &[plain], &cert, &one), VALID);
+            assert_eq!(check_mach(&mut ar, &f, &any_facts(&f), &[plain], &cert, &one), VALID);
             let mut ar2 = Arena::new();
             let with_gc = seg(&mut ar2, true);
-            assert_eq!(check_mach(&mut ar2, &f, &[with_gc], &cert, &one), VALID);
+            assert_eq!(check_mach(&mut ar2, &f, &any_facts(&f), &[with_gc], &cert, &one), VALID);
         }
 
         /// At an epoch boundary only relocation-invariant literals survive: an immediate tag test
@@ -5372,6 +6082,8 @@ mod path_check {
                 heap: NONE,
                 heap0: NONE,
                 bar_res: Vec::new(),
+                decided: Vec::new(),
+                facts: Vec::new(),
             };
             let mut x = px(Vec::new());
             x.word_premises = alloc::vec![
@@ -5406,6 +6118,8 @@ mod path_check {
                 heap: NONE,
                 heap0: NONE,
                 bar_res: Vec::new(),
+                decided: Vec::new(),
+                facts: Vec::new(),
             };
             ps.env[0] = ar.val(0);
             ps.env[1] = ar.val(1);
@@ -5422,7 +6136,20 @@ mod path_check {
             let mut ar = Arena::new();
             let seg = max_seg(&mut ar, false);
             ar.overflow = true;
-            assert_eq!(check_mach(&mut ar, &f, &[seg], &max_cert(W_I64_CMP), &abi()), REJECT_SIZE);
+            assert_eq!(check_mach(&mut ar, &f, &any_facts(&f), &[seg], &max_cert(W_I64_CMP), &abi()), REJECT_SIZE);
+        }
+
+        #[test]
+        fn entry_ok_refuses_entry_word_elsewhere() {
+            let f = max_fn();
+            let ew = LocMeaning::EntryWord { reg: 3 };
+            let at = |l: MachLoc| contract(alloc::vec![(MachLoc::Reg(0), val(0)), (MachLoc::Reg(1), val(1)), (l, ew.clone())]);
+            assert!(entry_ok(&f, &at(MachLoc::Reg(3)), &abi()));
+            assert!(!entry_ok(&f, &at(MachLoc::Reg(5)), &abi()));
+            assert!(!entry_ok(&f, &at(MachLoc::Slot(-8)), &abi()));
+            assert!(!entry_ok(&f, &at(MachLoc::CtxWord(0)), &abi()));
+            let wide = contract(alloc::vec![(MachLoc::Reg(0), val(0)), (MachLoc::Reg(1), val(1)), (MachLoc::Reg(259), LocMeaning::EntryWord { reg: 259 })]);
+            assert!(!entry_ok(&f, &wide, &abi()));
         }
 
         #[test]
@@ -5430,9 +6157,9 @@ mod path_check {
             let f = max_fn();
             let mut ar = Arena::new();
             let seg = max_seg(&mut ar, false);
-            assert_eq!(check_mach(&mut ar, &f, core::slice::from_ref(&seg), &max_cert(W_TERM_ORDER), &abi()), CC_DECIDE);
+            assert_eq!(check_mach(&mut ar, &f, &any_facts(&f), core::slice::from_ref(&seg), &max_cert(W_TERM_ORDER), &abi()), CC_DECIDE);
             let swapped = Abi { arg_locs: alloc::vec![MachLoc::Reg(1), MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0 };
-            assert_eq!(check_mach(&mut ar, &f, &[seg], &max_cert(W_I64_CMP), &swapped), CC_ENTRY);
+            assert_eq!(check_mach(&mut ar, &f, &any_facts(&f), &[seg], &max_cert(W_I64_CMP), &swapped), CC_ENTRY);
         }
 
         /// `raise error, r0`: the function raises class `EXC` with the reason in its argument.
@@ -5488,19 +6215,19 @@ mod path_check {
             let mut half = atom_cert();
             half.cut.paths = alloc::vec![half.cut.paths[0].clone()];
             half.paths = alloc::vec![half.paths[0].clone()];
-            assert_eq!(check_mach(&mut ar, &f, core::slice::from_ref(&seg), &half, &one), CC_COVER);
+            assert_eq!(check_mach(&mut ar, &f, &any_facts(&f), core::slice::from_ref(&seg), &half, &one), CC_COVER);
             // The same arms twice.
             let mut ar2 = Arena::new();
             let seg2 = atom_test_seg(&mut ar2);
             let mut dup = atom_cert();
             dup.cut.paths[1] = dup.cut.paths[0].clone();
-            assert_eq!(check_mach(&mut ar2, &f, core::slice::from_ref(&seg2), &dup, &one), CC_COVER);
+            assert_eq!(check_mach(&mut ar2, &f, &any_facts(&f), core::slice::from_ref(&seg2), &dup, &one), CC_COVER);
             // Arms that stop short of an end.
             let mut ar3 = Arena::new();
             let seg3 = atom_test_seg(&mut ar3);
             let mut short = atom_cert();
             short.cut.paths[0].g_arms = Vec::new();
-            assert_ne!(check_mach(&mut ar3, &f, core::slice::from_ref(&seg3), &short, &one), VALID);
+            assert_ne!(check_mach(&mut ar3, &f, &any_facts(&f), core::slice::from_ref(&seg3), &short, &one), VALID);
             // A call with an exception handler: refused (the handler edge is not walked).
             let mut ar5 = Arena::new();
             let mut seg5 = atom_test_seg(&mut ar5);
@@ -5515,7 +6242,7 @@ mod path_check {
             let mut half4 = atom_cert();
             half4.cut.paths = alloc::vec![half4.cut.paths[0].clone()];
             half4.paths = alloc::vec![half4.paths[0].clone()];
-            assert_eq!(check_mach_listed(&mut ar4, &f, core::slice::from_ref(&seg4), &half4, &one), VALID);
+            assert_eq!(check_mach_listed(&mut ar4, &f, &any_facts(&f), core::slice::from_ref(&seg4), &half4, &one), VALID);
         }
 
         #[test]
@@ -5524,14 +6251,14 @@ mod path_check {
             let f = raise_fn();
             let mut ar = Arena::new();
             let seg = raise_seg(&mut ar, 1, 0);
-            assert_eq!(check_mach(&mut ar, &f, &[seg], &raise_cert(), &one), VALID);
+            assert_eq!(check_mach(&mut ar, &f, &any_facts(&f), &[seg], &raise_cert(), &one), VALID);
             // Another class, or another reason word: rejected.
             let mut ar2 = Arena::new();
             let wrong_class = raise_seg(&mut ar2, 2, 0);
-            assert_eq!(check_mach(&mut ar2, &f, &[wrong_class], &raise_cert(), &one), CC_END);
+            assert_eq!(check_mach(&mut ar2, &f, &any_facts(&f), &[wrong_class], &raise_cert(), &one), CC_END);
             let mut ar3 = Arena::new();
             let wrong_reason = raise_seg(&mut ar3, 1, 1);
-            assert_eq!(check_mach(&mut ar3, &f, &[wrong_reason], &raise_cert(), &one), CC_END);
+            assert_eq!(check_mach(&mut ar3, &f, &any_facts(&f), &[wrong_reason], &raise_cert(), &one), CC_END);
         }
 
         fn atom_test_fn(test: crate::ssa::TypeTest) -> SsaFunction {
@@ -5657,26 +6384,26 @@ mod path_check {
             let f = switch_fn(crate::ssa::SwitchKind::Exact);
             let mut ar = Arena::new();
             let seg = switch_seg(&mut ar, w5, w6);
-            assert_eq!(check_mach(&mut ar, &f, &[seg], &switch_cert(), &one), VALID);
+            assert_eq!(check_mach(&mut ar, &f, &any_facts(&f), &[seg], &switch_cert(), &one), VALID);
             // The target tests another key: the arm (and the default) are not justified.
             let mut ar2 = Arena::new();
             let wrong = switch_seg(&mut ar2, w5, w7);
-            assert_eq!(check_mach(&mut ar2, &f, &[wrong], &switch_cert(), &one), CC_DECIDE);
+            assert_eq!(check_mach(&mut ar2, &f, &any_facts(&f), &[wrong], &switch_cert(), &one), CC_DECIDE);
             // Arms swapped against the target's order of tests.
             let mut ar3 = Arena::new();
             let swapped = switch_seg(&mut ar3, w6, w5);
-            assert_eq!(check_mach(&mut ar3, &f, &[swapped], &switch_cert(), &one), CC_DECIDE);
+            assert_eq!(check_mach(&mut ar3, &f, &any_facts(&f), &[swapped], &switch_cert(), &one), CC_DECIDE);
             // A tuple-arity switch is not related.
             let g = switch_fn(crate::ssa::SwitchKind::TupleArity);
             let mut ar4 = Arena::new();
             let seg4 = switch_seg(&mut ar4, w5, w6);
-            assert_eq!(check_mach(&mut ar4, &g, &[seg4], &switch_cert(), &one), CC_UNDEF);
+            assert_eq!(check_mach(&mut ar4, &g, &any_facts(&g), &[seg4], &switch_cert(), &one), CC_UNDEF);
             // An exact switch on a non-`Term` value is not related.
             let mut h = switch_fn(crate::ssa::SwitchKind::Exact);
             h.val_types[0] = ValType::I64;
             let mut ar5 = Arena::new();
             let seg5 = switch_seg(&mut ar5, w5, w6);
-            assert_eq!(check_mach(&mut ar5, &h, &[seg5], &switch_cert(), &one), CC_UNDEF);
+            assert_eq!(check_mach(&mut ar5, &h, &any_facts(&h), &[seg5], &switch_cert(), &one), CC_UNDEF);
         }
 
         /// The atom table of the BIF tests: `erlang:abs/1` resolves BIF first, `lists:reverse/1`
@@ -5743,30 +6470,30 @@ mod path_check {
             let f = bif_fn(0, 1, true);
             let mut ar = Arena::new();
             let seg = bif_seg(&mut ar, 0, 1, 0);
-            assert_eq!(check_mach(&mut ar, &f, &[seg], &bif_cert(), &bif_abi()), VALID);
+            assert_eq!(check_mach(&mut ar, &f, &any_facts(&f), &[seg], &bif_cert(), &bif_abi()), VALID);
             // Another BIF name on the target, or another argument word: no pair.
             let mut ar2 = Arena::new();
             let other = bif_seg(&mut ar2, 0, 3, 0);
-            assert_eq!(check_mach(&mut ar2, &f, &[other], &bif_cert(), &bif_abi()), CC_SYNC);
+            assert_eq!(check_mach(&mut ar2, &f, &any_facts(&f), &[other], &bif_cert(), &bif_abi()), CC_SYNC);
             let mut ar3 = Arena::new();
             let wrong_arg = bif_seg(&mut ar3, 0, 1, 1);
-            assert_eq!(check_mach(&mut ar3, &f, &[wrong_arg], &bif_cert(), &bif_abi()), CC_SYNC);
+            assert_eq!(check_mach(&mut ar3, &f, &any_facts(&f), &[wrong_arg], &bif_cert(), &bif_abi()), CC_SYNC);
             // A tail call to a name that does not resolve BIF first (`lists:reverse/1`), or one the
             // atom table does not name: unrelated, even against a matching barrier.
             let g = bif_fn(2, 3, true);
             let mut ar4 = Arena::new();
             let seg4 = bif_seg(&mut ar4, 2, 3, 0);
-            assert_eq!(check_mach(&mut ar4, &g, &[seg4], &bif_cert(), &bif_abi()), CC_UNDEF);
+            assert_eq!(check_mach(&mut ar4, &g, &any_facts(&g), &[seg4], &bif_cert(), &bif_abi()), CC_UNDEF);
             let no_names = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0 };
             let mut ar5 = Arena::new();
             let seg5 = bif_seg(&mut ar5, 0, 1, 0);
-            assert_eq!(check_mach(&mut ar5, &f, &[seg5], &bif_cert(), &no_names), CC_UNDEF);
+            assert_eq!(check_mach(&mut ar5, &f, &any_facts(&f), &[seg5], &bif_cert(), &no_names), CC_UNDEF);
             // The target returns something other than the barrier's result.
             let mut ar6 = Arena::new();
             let mut seg6 = bif_seg(&mut ar6, 0, 1, 0);
             let r1 = ar6.intern(in_reg(1));
             seg6.ends = alloc::vec![(1, SegEnd::Return { vals: alloc::vec![r1] })];
-            assert_eq!(check_mach(&mut ar6, &f, &[seg6], &bif_cert(), &bif_abi()), CC_END);
+            assert_eq!(check_mach(&mut ar6, &f, &any_facts(&f), &[seg6], &bif_cert(), &bif_abi()), CC_END);
         }
 
         /// `bif_seg` with a GC (`r0` its only root) between the barrier and the return.
@@ -5786,13 +6513,13 @@ mod path_check {
             let f = bif_fn(0, 1, false);
             let mut ar = Arena::new();
             let seg = bif_gc_seg(&mut ar);
-            assert_eq!(check_mach(&mut ar, &f, &[seg], &bif_cert(), &bif_abi()), VALID);
+            assert_eq!(check_mach(&mut ar, &f, &any_facts(&f), &[seg], &bif_cert(), &bif_abi()), VALID);
             // The same row paired twice would name `y` twice: refused.
             let mut c = bif_cert();
             c.paths[0].pairs = alloc::vec![(0, 0), (0, 0)];
             let mut ar2 = Arena::new();
             let seg2 = bif_gc_seg(&mut ar2);
-            assert_eq!(check_mach(&mut ar2, &f, &[seg2], &c, &bif_abi()), CC_SYNC);
+            assert_eq!(check_mach(&mut ar2, &f, &any_facts(&f), &[seg2], &c, &bif_abi()), CC_SYNC);
         }
 
         #[test]
@@ -5800,13 +6527,13 @@ mod path_check {
             let f = bif_fn(0, 1, false);
             let mut ar = Arena::new();
             let seg = bif_seg(&mut ar, 0, 1, 0);
-            assert_eq!(check_mach(&mut ar, &f, &[seg], &bif_cert(), &bif_abi()), VALID);
+            assert_eq!(check_mach(&mut ar, &f, &any_facts(&f), &[seg], &bif_cert(), &bif_abi()), VALID);
             let mut ar2 = Arena::new();
             let other = bif_seg(&mut ar2, 0, 3, 0);
-            assert_eq!(check_mach(&mut ar2, &f, &[other], &bif_cert(), &bif_abi()), CC_SYNC);
+            assert_eq!(check_mach(&mut ar2, &f, &any_facts(&f), &[other], &bif_cert(), &bif_abi()), CC_SYNC);
             let mut ar3 = Arena::new();
             let wrong_arg = bif_seg(&mut ar3, 0, 1, 1);
-            assert_eq!(check_mach(&mut ar3, &f, &[wrong_arg], &bif_cert(), &bif_abi()), CC_SYNC);
+            assert_eq!(check_mach(&mut ar3, &f, &any_facts(&f), &[wrong_arg], &bif_cert(), &bif_abi()), CC_SYNC);
             // With an exception edge the row needs its exception check decided (U1): a target
             // with no such check gives no decision.
             let mut g = bif_fn(0, 1, false);
@@ -5815,12 +6542,12 @@ mod path_check {
             }
             let mut ar4 = Arena::new();
             let seg4 = bif_seg(&mut ar4, 0, 1, 0);
-            assert_eq!(check_mach(&mut ar4, &g, &[seg4], &bif_cert(), &bif_abi()), CC_DECIDE);
+            assert_eq!(check_mach(&mut ar4, &g, &any_facts(&g), &[seg4], &bif_cert(), &bif_abi()), CC_DECIDE);
             // A call into a module (`lists:reverse/1`), even against a matching barrier.
             let h = bif_fn(2, 3, false);
             let mut ar5 = Arena::new();
             let seg5 = bif_seg(&mut ar5, 2, 3, 0);
-            assert_eq!(check_mach(&mut ar5, &h, &[seg5], &bif_cert(), &bif_abi()), CC_UNDEF);
+            assert_eq!(check_mach(&mut ar5, &h, &any_facts(&h), &[seg5], &bif_cert(), &bif_abi()), CC_UNDEF);
         }
 
         /// U1: `y = CallBif erlang:abs(x) [handler b1]; return y`, b1 a `GetException` landing
@@ -5887,15 +6614,15 @@ mod path_check {
             let nv = crate::abi::TERM_THE_NON_VALUE;
             let mut ar = Arena::new();
             let (s0, s1) = (seg0(&mut ar, nv), seg1(&mut ar));
-            assert_eq!(check_mach_listed(&mut ar, &f, &[s0, s1], &cert(crate::certcheck_word::W_LIT_SAME), &bif_abi()), VALID);
+            assert_eq!(check_mach_listed(&mut ar, &f, &any_facts(&f), &[s0, s1], &cert(crate::certcheck_word::W_LIT_SAME), &bif_abi()), VALID);
             // Another rule does not decide a word condition.
             let mut ar2 = Arena::new();
             let (s0, s1) = (seg0(&mut ar2, nv), seg1(&mut ar2));
-            assert_eq!(check_mach_listed(&mut ar2, &f, &[s0, s1], &cert(W_EXACT_EQ_IMM), &bif_abi()), CC_DECIDE);
+            assert_eq!(check_mach_listed(&mut ar2, &f, &any_facts(&f), &[s0, s1], &cert(W_EXACT_EQ_IMM), &bif_abi()), CC_DECIDE);
             // A check against another word is not the call's exception check.
             let mut ar3 = Arena::new();
             let (s0, s1) = (seg0(&mut ar3, 0), seg1(&mut ar3));
-            assert_eq!(check_mach_listed(&mut ar3, &f, &[s0, s1], &cert(crate::certcheck_word::W_LIT_SAME), &bif_abi()), CC_DECIDE);
+            assert_eq!(check_mach_listed(&mut ar3, &f, &any_facts(&f), &[s0, s1], &cert(crate::certcheck_word::W_LIT_SAME), &bif_abi()), CC_DECIDE);
         }
 
         #[test]
@@ -5938,18 +6665,18 @@ mod path_check {
             cert.contracts = alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term(0)), (MachLoc::Reg(1), term(1))])];
             let mut ar = Arena::new();
             let ok = seg(&mut ar, B_SEND, 0, 1, 1);
-            assert_eq!(check_mach(&mut ar, &f, &[ok], &cert, &two), VALID);
+            assert_eq!(check_mach(&mut ar, &f, &any_facts(&f), &[ok], &cert, &two), VALID);
             // Pid and message swapped, or another barrier op: no pair.
             let mut ar2 = Arena::new();
             let swapped = seg(&mut ar2, B_SEND, 1, 0, 1);
-            assert_eq!(check_mach(&mut ar2, &f, &[swapped], &cert, &two), CC_SYNC);
+            assert_eq!(check_mach(&mut ar2, &f, &any_facts(&f), &[swapped], &cert, &two), CC_SYNC);
             let mut ar3 = Arena::new();
             let other = seg(&mut ar3, B_CALL_BIF, 0, 1, 1);
-            assert_eq!(check_mach(&mut ar3, &f, &[other], &cert, &two), CC_SYNC);
+            assert_eq!(check_mach(&mut ar3, &f, &any_facts(&f), &[other], &cert, &two), CC_SYNC);
             // The send's value is the message: the runtime's result word is not it.
             let mut ar4 = Arena::new();
             let result = seg(&mut ar4, B_SEND, 0, 1, 0);
-            assert_eq!(check_mach(&mut ar4, &f, &[result], &cert, &two), CC_END);
+            assert_eq!(check_mach(&mut ar4, &f, &any_facts(&f), &[result], &cert, &two), CC_END);
         }
 
         /// `f(x, y) -> {x, y}` (`MakeTuple`), the target allocating it at the heap top r13.
@@ -6006,7 +6733,7 @@ mod path_check {
             let check = |fields: &[(u64, u32)], header: u64, bump: u64, heap_reg: u32| {
                 let mut ar = Arena::new();
                 let seg = tuple_seg(&mut ar, fields, header, bump);
-                check_mach(&mut ar, &f, &[seg], &cert, &abi(heap_reg))
+                check_mach(&mut ar, &f, &any_facts(&f), &[seg], &cert, &abi(heap_reg))
             };
             assert_eq!(check(&[(8, 0), (16, 1)], hdr, 24, 13), VALID);
             // Fields in another order of writes: still the same object.
@@ -6023,7 +6750,7 @@ mod path_check {
             // past it: not a fresh object.
             let mut ar = Arena::new();
             let seg = tuple_seg_at(&mut ar, 5, &[(8, 0), (16, 1)], hdr, 24);
-            assert_eq!(check_mach(&mut ar, &f, &[seg], &cert, &abi(13)), CC_END);
+            assert_eq!(check_mach(&mut ar, &f, &any_facts(&f), &[seg], &cert, &abi(13)), CC_END);
         }
 
         /// `and t, r0, 3; cmp t, 2; jne L; mov h, [r0-2]; and h, 60; cmp h, sub; jne L; ret r0;
@@ -6086,33 +6813,33 @@ mod path_check {
             let f = atom_test_fn(crate::ssa::TypeTest::Tuple);
             let mut ar = Arena::new();
             let seg = boxed_test_seg(&mut ar, crate::abi::HDR_TUPLE);
-            assert_eq!(check_mach(&mut ar, &f, &[seg], &boxed_test_cert(), &one), VALID);
+            assert_eq!(check_mach(&mut ar, &f, &any_facts(&f), &[seg], &boxed_test_cert(), &one), VALID);
             let g = atom_test_fn(crate::ssa::TypeTest::Map);
             let mut ar2 = Arena::new();
             let seg2 = boxed_test_seg(&mut ar2, crate::abi::HDR_MAP);
-            assert_eq!(check_mach(&mut ar2, &g, &[seg2], &boxed_test_cert(), &one), VALID);
+            assert_eq!(check_mach(&mut ar2, &g, &any_facts(&g), &[seg2], &boxed_test_cert(), &one), VALID);
             // The map subtag does not decide `is_tuple`.
             let mut ar3 = Arena::new();
             let seg3 = boxed_test_seg(&mut ar3, crate::abi::HDR_MAP);
-            assert_eq!(check_mach(&mut ar3, &f, &[seg3], &boxed_test_cert(), &one), CC_DECIDE);
+            assert_eq!(check_mach(&mut ar3, &f, &any_facts(&f), &[seg3], &boxed_test_cert(), &one), CC_DECIDE);
             // Without the boxed-tag premise the subtag decides nothing.
             let mut ar4 = Arena::new();
             let seg4 = boxed_test_seg(&mut ar4, crate::abi::HDR_TUPLE);
             let mut c4 = boxed_test_cert();
             c4.paths[0].word_premises = Vec::new();
             c4.paths[0].decisions = alloc::vec![Decision::FromTgtWord { step: 3, rule: W_TYPE_SET, first: 0, count: 0 }];
-            assert_eq!(check_mach(&mut ar4, &f, &[seg4], &c4, &one), CC_DECIDE);
+            assert_eq!(check_mach(&mut ar4, &f, &any_facts(&f), &[seg4], &c4, &one), CC_DECIDE);
             // `is_function` (subtags FUN, EXPORT): one subtag compare decides true, but false
             // needs every subtag of the set ruled out.
             let fu = atom_test_fn(crate::ssa::TypeTest::Function);
             let mut ar6 = Arena::new();
             let seg6 = boxed_test_seg(&mut ar6, crate::abi::HDR_FUN);
-            assert_eq!(check_mach(&mut ar6, &fu, &[seg6], &boxed_test_cert(), &one), CC_DECIDE);
+            assert_eq!(check_mach(&mut ar6, &fu, &any_facts(&fu), &[seg6], &boxed_test_cert(), &one), CC_DECIDE);
             // `is_binary` true needs the bit-size test after a heap-binary subtag.
             let h = atom_test_fn(crate::ssa::TypeTest::Binary);
             let mut ar5 = Arena::new();
             let seg5 = boxed_test_seg(&mut ar5, crate::abi::HDR_HEAP_BIN);
-            assert_eq!(check_mach(&mut ar5, &h, &[seg5], &boxed_test_cert(), &one), CC_DECIDE);
+            assert_eq!(check_mach(&mut ar5, &h, &any_facts(&h), &[seg5], &boxed_test_cert(), &one), CC_DECIDE);
         }
 
         /// A certificate's cut facts are not trusted: any non-empty `inv.facts` is refused, so an
@@ -6123,18 +6850,18 @@ mod path_check {
             let f = atom_test_fn(crate::ssa::TypeTest::Tuple);
             let mut ar = Arena::new();
             let seg = boxed_test_seg(&mut ar, crate::abi::HDR_TUPLE);
-            assert_eq!(check_mach(&mut ar, &f, core::slice::from_ref(&seg), &boxed_test_cert(), &one), VALID);
+            assert_eq!(check_mach(&mut ar, &f, &any_facts(&f), core::slice::from_ref(&seg), &boxed_test_cert(), &one), VALID);
             let mut c = boxed_test_cert();
             c.cut.inv[0].facts = alloc::vec![(0, crate::witness::ValFact::SmallInt { lo: 0, hi: 1 })];
             let mut ar2 = Arena::new();
             let seg2 = boxed_test_seg(&mut ar2, crate::abi::HDR_TUPLE);
-            assert_eq!(check_mach(&mut ar2, &f, &[seg2], &c, &one), CC_FORMAT);
+            assert_eq!(check_mach(&mut ar2, &f, &any_facts(&f), &[seg2], &c, &one), CC_FORMAT);
             // An `inv` list of the wrong length is refused, not indexed out of range.
             let mut c3 = boxed_test_cert();
             c3.cut.inv = Vec::new();
             let mut ar3 = Arena::new();
             let seg3 = boxed_test_seg(&mut ar3, crate::abi::HDR_TUPLE);
-            assert_eq!(check_mach(&mut ar3, &f, &[seg3], &c3, &one), CC_FORMAT);
+            assert_eq!(check_mach(&mut ar3, &f, &any_facts(&f), &[seg3], &c3, &one), CC_FORMAT);
         }
 
         /// `check_segment` refuses a `Gc` / barrier root or kept location `Reg(NONE)` (the
@@ -6166,14 +6893,14 @@ mod path_check {
             let f = atom_test_fn(crate::ssa::TypeTest::Tuple);
             let mut ar = Arena::new();
             let seg = boxed_test_seg(&mut ar, crate::abi::HDR_TUPLE);
-            assert_eq!(check_mach(&mut ar, &f, core::slice::from_ref(&seg), &boxed_test_cert(), &one), VALID);
+            assert_eq!(check_mach(&mut ar, &f, &any_facts(&f), core::slice::from_ref(&seg), &boxed_test_cert(), &one), VALID);
             // A forged start: the src path begins at block 1 (the `then` block), not block 0.
             let mut c = boxed_test_cert();
             c.cut.paths[0].f_blocks = alloc::vec![1];
             c.cut.paths[0].f_arms = alloc::vec![0];
             let mut ar2 = Arena::new();
             let seg2 = boxed_test_seg(&mut ar2, crate::abi::HDR_TUPLE);
-            assert_eq!(check_mach(&mut ar2, &f, &[seg2], &c, &one), CC_FORMAT);
+            assert_eq!(check_mach(&mut ar2, &f, &any_facts(&f), &[seg2], &c, &one), CC_FORMAT);
             // A forged stutter: no src block walked, but the path claims to end at block 1.
             let mut c3 = boxed_test_cert();
             c3.cut.paths[0].f_blocks = Vec::new();
@@ -6181,7 +6908,7 @@ mod path_check {
             c3.cut.paths[0].end = PathEnd::Block(1);
             let mut ar3 = Arena::new();
             let seg3 = boxed_test_seg(&mut ar3, crate::abi::HDR_TUPLE);
-            assert_eq!(check_mach(&mut ar3, &f, &[seg3], &c3, &one), CC_FORMAT);
+            assert_eq!(check_mach(&mut ar3, &f, &any_facts(&f), &[seg3], &c3, &one), CC_FORMAT);
         }
 
         /// `W_TYPE_SET` reads the header subtag only from a header load of the literal's own
@@ -6402,7 +7129,7 @@ mod path_check {
             let check = |k: u64, shifted: bool| {
                 let mut ar = Arena::new();
                 let seg = arity_seg(&mut ar, k, shifted);
-                check_mach(&mut ar, &f, &[seg], &arity_cert(), &one)
+                check_mach(&mut ar, &f, &any_facts(&f), &[seg], &arity_cert(), &one)
             };
             assert_eq!(check(make_header(HDR_TUPLE, 2), false), VALID);
             assert_eq!(check(2, true), VALID);
@@ -6491,7 +7218,7 @@ mod path_check {
             let check = |hdr: u64, atom: u64, premises: u32| {
                 let mut ar = Arena::new();
                 let seg = tagged_seg(&mut ar, hdr, atom);
-                check_mach(&mut ar, &f, &[seg], &tagged_cert(premises), &one)
+                check_mach(&mut ar, &f, &any_facts(&f), &[seg], &tagged_cert(premises), &one)
             };
             let (h3, a7) = (make_header(HDR_TUPLE, 3), encode_atom(7));
             assert_eq!(check(h3, a7, 2), VALID);
@@ -6563,16 +7290,16 @@ mod path_check {
             let f = atom_test_fn(crate::ssa::TypeTest::List);
             let mut ar = Arena::new();
             let seg = list_test_seg(&mut ar);
-            assert_eq!(check_mach(&mut ar, &f, core::slice::from_ref(&seg), &list_cert(true), &one), VALID);
+            assert_eq!(check_mach(&mut ar, &f, &any_facts(&f), core::slice::from_ref(&seg), &list_cert(true), &one), VALID);
             // False needs both tests ruled out: without the `!= NIL` premise it is not decided.
             let mut ar2 = Arena::new();
             let seg2 = list_test_seg(&mut ar2);
-            assert_eq!(check_mach(&mut ar2, &f, &[seg2], &list_cert(false), &one), CC_DECIDE);
+            assert_eq!(check_mach(&mut ar2, &f, &any_facts(&f), &[seg2], &list_cert(false), &one), CC_DECIDE);
             // `is_nonempty_list` is not true on the `== NIL` arm.
             let g = atom_test_fn(crate::ssa::TypeTest::NonEmptyList);
             let mut ar3 = Arena::new();
             let seg3 = list_test_seg(&mut ar3);
-            assert_eq!(check_mach(&mut ar3, &g, &[seg3], &list_cert(true), &one), CC_DECIDE);
+            assert_eq!(check_mach(&mut ar3, &g, &any_facts(&g), &[seg3], &list_cert(true), &one), CC_DECIDE);
         }
 
         #[test]
@@ -6581,10 +7308,10 @@ mod path_check {
             let mut ar = Arena::new();
             let seg = atom_test_seg(&mut ar);
             let f = atom_test_fn(crate::ssa::TypeTest::Atom);
-            assert_eq!(check_mach(&mut ar, &f, core::slice::from_ref(&seg), &atom_cert(), &one), VALID);
+            assert_eq!(check_mach(&mut ar, &f, &any_facts(&f), core::slice::from_ref(&seg), &atom_cert(), &one), VALID);
             // `is_pid` has boxed forms (external pids): a failed tag test does not decide false.
             let g = atom_test_fn(crate::ssa::TypeTest::Pid);
-            assert_eq!(check_mach(&mut ar, &g, &[seg], &atom_cert(), &one), CC_DECIDE);
+            assert_eq!(check_mach(&mut ar, &g, &any_facts(&g), &[seg], &atom_cert(), &one), CC_DECIDE);
         }
     }
 }
