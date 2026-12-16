@@ -182,16 +182,25 @@ theorem closure_callee (pi : PlacedInputs) {runtime : Runtime World} {core : ssa
     (step : (LiftIndirect.Callee.closure fn).call runtime folded.tables.exports folded.tables.funs s values mode =
       .next events s') :
     LiftB0FunCalls.ClosureCallee runtime core folded lifted s t values fn := by
+  obtain ⟨signatures, _, classes, _, _⟩ := pi.closureTables runtime core real lifted folded setting allowed tailBif
   rcases closure_next_cases clear stackClear step with ⟨entry, passed, enters⟩ |
-    ⟨m, f, captures, value, world, bifTrace, isFn, builtin, invoked⟩
+    ⟨m, f, captures, value, world, bifTrace, isFn, builtin, notApply, invoked⟩ |
+    ⟨cost, evs, entry, passed, enters⟩ | ⟨cost, evs, m, f, xs, value, world, bifTrace, unwrapped, invoked⟩
   · obtain ⟨targetEntry, targetResolves, calleeEntry⟩ := closure_enter pi setting allowed tailBif enters
     exact .enters enters targetResolves calleeEntry
-  · obtain ⟨_, _, classes, _, _⟩ := pi.closureTables runtime core real lifted folded setting allowed tailBif
-    have targetBuiltin : lifted.tables.exports m f values.length = .builtin := by
+  · have targetBuiltin : lifted.tables.exports m f values.length = .builtin := by
       have same := classes m f values.length
       simp only [LiftB0Resolve.classify, builtin] at same
       cases e : lifted.tables.exports m f values.length <;> rw [e] at same <;> first | rfl | cases same
-    exact .builtin isFn builtin targetBuiltin sameModule invoked
+    exact .builtin isFn builtin targetBuiltin sameModule invoked notApply
+  · obtain ⟨targetEntry, _, targetResolves⟩ :=
+      LiftB0Resolve.resolution_transfer_unwrapped_enter enters signatures classes
+    exact .unwrapEnters enters targetResolves
+      (calleeEntry_of_unwrapped pi.exportEntry uniqueIds setting tailBif.codeFits tailBif.exportsNotBuiltin
+        (localEntry_of_tables pi.closureTables setting allowed tailBif) enters targetResolves)
+  · exact .unwrapBuiltin unwrapped
+      (LiftB0Resolve.resolution_transfer_unwrapped_other (fun _ _ h => nomatch h) unwrapped classes)
+      sameModule invoked
 
 /-- The folded source instruction of a placed closure call (`callFun … (.keep 0)`): the tail closure
 exactly when the lifter took the call as a tail call. -/
@@ -347,9 +356,12 @@ theorem not_fn_no_next {runtime : Runtime World} {exports : Exports} {funs : Fun
     (notFn : ∀ target captures, fn ≠ .fn target captures)
     (step : (LiftIndirect.Callee.closure fn).call runtime exports funs s values mode = .next events s') : False := by
   rcases closure_next_cases clear stackClear step with ⟨entry, passed, enters⟩ |
-    ⟨m, f, captures, value, world, bifTrace, isFn, _, _⟩
+    ⟨m, f, captures, value, world, bifTrace, isFn, _, _, _⟩ | ⟨_, _, _, _, enters⟩ |
+    ⟨_, _, _, _, _, _, _, _, enters, _⟩
   · cases enters <;> exact notFn _ _ rfl
   · exact notFn _ _ isFn
+  · cases enters <;> exact notFn _ _ rfl
+  · cases enters <;> exact notFn _ _ rfl
 
 /-- **`call_fun2` (178), continuing half.** As `call_fun`: the closure operand is an X register
 (a constant operand is not a closure, so the source does not continue). -/
