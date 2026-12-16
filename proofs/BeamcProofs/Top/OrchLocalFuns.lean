@@ -1129,19 +1129,6 @@ theorem finish_checked_local_funs_certified {E : Type} (ends : BeamcCore.Orch.Pi
   rw [hfuncs, ← deref_val_orch tail, ← htarget]
   exact ⟨hfrom rfl mod fid n, hto mod fid n⟩
 
-/-- **No closures in the certified build** (the narrow build's scope: `check_local_funs` refuses a
-certified program with a `MakeFun`; widened together with the Mach-to-core `MakeFun`
-correspondence, when `finish_checked_local_funs_certified`'s iff is what is needed). -/
-theorem finish_checked_no_closures_certified {E : Type} (ends : BeamcCore.Orch.PipelineEnds E)
-    (e0 e1 : E) (m : mach.PhysMachProgram) (target : Target)
-    (img : BeamcCore.Verify.encode.CompiledProgram)
-    (h : BeamcCore.Orch.finish_checked ends e0 m target true = ok (.Ok img, e1)) :
-    ∀ mod fid n, ¬ MachClosure m target mod fid n := by
-  -- TODO(FunT switch, Front B): false once the certified build admits `make_fun3`; its consumers
-  -- (the boot closure table, `ImageFuns`) move to `finish_checked_local_funs_certified`'s iff and
-  -- this theorem is deleted. WIP stub.
-  sorry
-
 /-! ## Reading the rows back from the linked `.rodata` -/
 
 /-- Four bytes `fmt.bv.toLEBytes` read little-endian are `fmt`. -/
@@ -1202,12 +1189,11 @@ theorem finish_checked_localFunRows {E : Type} (ends : BeamcCore.Orch.PipelineEn
         tailFuns img.funcs.val (rowsOf tail.val first.val rows.val) mod fid = some n) ∧
       (c = true → ∀ mod fid n,
         tailFuns img.funcs.val (rowsOf tail.val first.val rows.val) mod fid = some n ↔
-          MachClosure m target mod fid n) ∧
-      (c = true → ∀ mod fid n, ¬ MachClosure m target mod fid n) := by
+          MachClosure m target mod fid n) := by
   obtain ⟨out, atoms, tail, lf, hag, htarget, hfuncs, off, hoff, hlink, hlen, hsym⟩ :=
     finish_checked_agrees ends e0 e1 m target c img h
   obtain ⟨first, rows, hrows, hto, hfrom⟩ := check_local_funs_ok m out _ lf c (agrees_check hag)
-  refine ⟨tail, first, rows, ?_, ?_, ?_, ?_⟩
+  refine ⟨tail, first, rows, ?_, ?_, ?_⟩
   rotate_left
   · intro mod fid n hmc
     rw [hfuncs, ← deref_val_orch tail]
@@ -1215,10 +1201,6 @@ theorem finish_checked_localFunRows {E : Type} (ends : BeamcCore.Orch.PipelineEn
   · intro hc mod fid n
     rw [hfuncs, ← deref_val_orch tail, ← htarget]
     exact ⟨hfrom hc mod fid n, hto mod fid n⟩
-  · intro hc
-    -- TODO(FunT switch, Front B): false with `make_fun3` admitted; drop this conjunct with the
-    -- boot closure table rekey. WIP stub.
-    sorry
   -- the export table of `img`
   obtain ⟨o, w, x, hv, off', tail', lf', ho', hlen', hlink', hsym'⟩ :=
     BeamcProofs.Top.Orch.Exports.finish_checked_link ends e0 e1 m target c img h

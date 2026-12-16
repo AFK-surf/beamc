@@ -58,11 +58,12 @@ def ssa.program.check_narrow (prog : BeamcCore.Lift.beam.BeamProgram)
   | .Ok u => ok (.Ok u)
   | .Err e => ok (.Err { stage := e.stage, message := e.message })
 
-/-- `ssa::program::fun_index_table` (Lift slice), the FunT index of each selected function
-(FUNINDEX-OF-IMAGE); `CompileError` converted as for `lift_program`. -/
+/-- `ssa::program::fun_index_table` (Lift slice), the FunT index and free count of each selected
+function (FUNINDEX-OF-IMAGE, IMAGE-FUNS); `CompileError` converted as for `lift_program`. -/
 def ssa.program.fun_index_table (prog : BeamcCore.Lift.beam.BeamProgram)
     (funcs : Slice (Std.U32 × Std.U32)) :
-    Result (core.result.Result (alloc.vec.Vec Std.U32) BeamcCore.Opt.CompileError) := do
+    Result (core.result.Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))
+      BeamcCore.Opt.CompileError) := do
   let r ← BeamcCore.Lift.ssa.program.fun_index_table prog funcs
   match r with
   | .Ok t => ok (.Ok t)

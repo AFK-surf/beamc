@@ -147,20 +147,23 @@ def CertifiedRun (prod : Production) (raw : List (Slice Std.U8)) (target : Targe
     CompileSpec certifiedMode (prod.canonicalOrder raw) target witness
       (alloc.vec.Vec.deref extra) st ∧
     prod.ends.extra_external eR st.low = ok extra ∧
-    prod.Finished certifiedMode eR st.mach target img e1
+    prod.Finished certifiedMode eR st.beam st.mach target img e1
 
 /-- **`IMAGE-DATA` (`Image.funs`) for every certified run**: the loaded object's local fun signature
-table is the compiled image's (`DriverAgrees`), which `finish_checked` leaves empty in the certified
-build (`ImageFuns.programFuns_certified`). -/
-theorem CertifiedRun.funs_empty {prod : Production} {raw : List (Slice Std.U8)} {target : Target}
+table is the compiled image's (`DriverAgrees`), keyed by FunT index (`programFuns`); every closure it
+names, the run's full-form translation names with the same signature (`ImageFuns.programFuns_included`:
+the linked rows' `new_index` and `num_free` are the FunT's, `check_linked_indices`). -/
+theorem CertifiedRun.funs_included {prod : Production} {raw : List (Slice Std.U8)} {target : Target}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img obj : Image}
-    (run : CertifiedRun prod raw target witness st img) (agrees : DriverAgrees obj img) :
-    obj.funs = fun _ _ => none := by
-  obtain ⟨_, _, _, _, _, out, hfin, rfl⟩ := run
+    (run : CertifiedRun prod raw target witness st img) (agrees : DriverAgrees obj img)
+    {external : Exports} {input : FullSsa.Program}
+    (full : CoreToFullSsa.programExt st.core external (some st.funIndex) = some input) :
+    ImageFuns.FunsIncluded obj.funs (funSignatures input.funs) := by
+  obtain ⟨_, _, _, spec, _, out, hfin, rfl, linked⟩ := run
   rw [certified_certifiedMode] at hfin
   obtain ⟨-, -, -, -, _, -, -, -, -, -, hfuns⟩ := agrees
   rw [hfuns]
-  exact ImageFuns.programFuns_certified hfin
+  exact ImageFuns.programFuns_included spec hfin linked full
 
 /-! ## Closed statements (`Stmt.*`), what `General.stages.tsv` checks the lemmas against -/
 
@@ -553,7 +556,7 @@ theorem entries_general (run : CertifiedRun prod raw target witness st img)
       ⟨ret, obj.funs, bootRet, entered, textLength, hb⟩ full
   refine ⟨linkedStart, fun call process native booted => ?_⟩
   obtain ⟨s, hs, hstart⟩ := h call process native booted
-  exact ⟨s, ImageFuns.boot_valid (run.funs_empty agrees) hb booted _, hs, hstart⟩
+  exact ⟨s, ImageFuns.boot_valid (run.funs_included agrees full) hb booted, hs, hstart⟩
 
 private theorem decoded_member {rs : List (Slice Std.U8)} {ms : List beamc_core.beam.BeamModule}
     (h : List.Forall₂ (fun r m => ∃ decoded, beamc_core.beam.decode_module r = ok (.Ok decoded) ∧
@@ -1072,7 +1075,8 @@ AArch64. Its premises are program-independent only:
 
 `funs`, the signature table `BootsAtExports` checks a booted process's arguments against, is the
 object's own (`obj.funs`, the local fun rows the loader reads, `IMAGE-DATA`): `DriverAgrees` ties it
-to the compiled image's, which `finish_checked` checked (`CertifiedRun.funs_empty`).
+to the compiled image's, which `finish_checked` and `check_linked_indices` checked
+(`CertifiedRun.funs_included`).
 
 The per-program premises of `compile_program_sound_x86_64` / `_aarch64` are derived, not assumed:
 `LinkAgrees` (on the certified run) from the loader clause, `DriverAgrees` and

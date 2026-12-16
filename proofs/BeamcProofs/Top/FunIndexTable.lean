@@ -132,7 +132,7 @@ theorem entry_of_run_with {World : Type} {isa : Spec.Mach.LTS} {model : NativeMo
     {funs : FunSignatures} {bootRet : BitVec 64}
     {enteredAt : Nat → List FullVal → Process World → isa.St → Prop} {textLength : Nat}
     (compiled : CompileSpec mode raw target witness extra st)
-    (finished : prod.Finished mode eR st.mach target img e1)
+    (finished : prod.Finished mode eR st.beam st.mach target img e1)
     (agrees : DriverAgrees obj img)
     (booting : model.BootsAtExports pc ret funs bootRet enteredAt textLength)
     {funIndex : Option CoreToFullSsa.FunIndexTable} {input : FullSsa.Program}
