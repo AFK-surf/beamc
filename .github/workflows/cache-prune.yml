@@ -55,7 +55,7 @@ jobs:
           # Group across toolchain and lockfile changes. Only daily Cargo keys
           # have a date suffix. Bench base binaries are keyed by commit.
           daily = re.compile(
-              r"((?:ci-check-v3|ci-check-aarch64-v2|ci-wasm-v2)-[^-]+|bench-v2-linux-(?:x86_64|aarch64))"
+              r"((?:ci-check-v4|ci-check-aarch64-v3|ci-wasm-v2)-[^-]+|bench-v2-linux-(?:x86_64|aarch64))"
               r"-.+-\d{4}-\d{2}-\d{2}"
           )
           base = re.compile(r"(bench-base-bin-v1-linux-(?:x86_64|aarch64))-.+")
