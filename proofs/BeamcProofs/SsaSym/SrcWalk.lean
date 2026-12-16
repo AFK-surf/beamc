@@ -2584,6 +2584,8 @@ theorem row_step_core (runtime : Runtime World) (code : Program) (names : ExtCtx
       s'.frame.point.pc = blockPc f base b.val + (k.val + 1) ∧
       EnvDenote (absArena ar') E f entry ps' s'.frame.regs (b.val, k.val + 1) ∧ (absArena ar').WF ∧
       BeamcProofs.Opt.Extracted.Sroa.PReach f (b.val, k.val + 1) := by
+  have reach' := preach_row hb (List.getElem?_eq_some_iff.mp hk).1 reach
+  have huses : uses.val = symOperands ins := cc_uses_eq hu
   obtain ⟨pre2, wfup, fails⟩ : absArena ar2 <+: absArena ar' ∧
       ((absArena ar2).WF → (absArena ar').WF) ∧
       (s3.kind = .Fallible → (denoteFails (absArena ar') E s3.fails.val).isSome →
