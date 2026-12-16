@@ -353,6 +353,7 @@ structure certcheck_mach.MState where
   stack_lo : Std.I64
   stack_hi : Std.I64
   terms : alloc.vec.Vec Std.U32
+  unboxed : alloc.vec.Vec Bool
   tags : alloc.vec.Vec (Std.U32 × Std.U64)
   sizes : alloc.vec.Vec (Std.U32 × Std.I64)
   heap_reg : Std.U32
@@ -501,6 +502,7 @@ structure certcheck_mach.path_check.P where
   heap : Std.U32
   heap0 : Std.U32
   bar_res : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32))
+  decided : alloc.vec.Vec (Std.U32 × Bool)
 
 /-- [beamc_core::ssa_sym::ssa::TermSym]
     Source: 'crates/beamc-core/src/ssa_sym/ssa.rs'
