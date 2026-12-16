@@ -543,12 +543,12 @@ theorem comparison_site {runtime : Runtime World} {source : LiftGuard.SourceProg
     have := kept.length_le
     omega
   -- the operand prefix
-  obtain ⟨middle, leftEvents, leftRun, leftDone, leftRead, leftGrows⟩ :=
+  obtain ⟨middle, leftRun, leftDone, leftRead, leftGrows⟩ :=
     LiftReadPrefix.read_step site projected unique fits (LiftReadPrefix.ReadDone.start site) readL lhsDecoded
       lhsValue lhsRange linked (second.lits.trans rhsLits) lhsRowAt (rhsGrown.trans rhsLater)
       (LiftMixed.types_kept_of_prefix ((second.types.trans rhsTypes).trans typesKept)) site.lifted.fits.2
       (valuesBelow _ ((first.types.trans second.types).trans rhsTypes))
-  obtain ⟨ready, rightEvents, rightRun, rightDone, rightRead, rightGrows⟩ :=
+  obtain ⟨ready, rightRun, rightDone, rightRead, rightGrows⟩ :=
     LiftReadPrefix.read_step site projected unique fits leftDone readR rhsDecoded rhsValue
       (LiftB0Test.argInRange_of_lay first.fields.2.1 rhsRange) linked rhsLits rhsRowAt rhsLater
       (LiftMixed.types_kept_of_prefix (rhsTypes.trans typesKept)) site.lifted.fits.2

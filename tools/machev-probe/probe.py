@@ -1,7 +1,10 @@
 """gdb -q -batch -x probe.py --args <exe built with --keep-symbols>   (env PROBE_OUT, PROBE_ERR)
 External probe: breakpoints at the entries of the five MachEv rows and at each return address;
 one JSON line per call with the registers, ProcessCtx words and stack top before and after."""
-import collections, gdb, json, os, re, struct, traceback
+import collections, gdb, json, os, re, struct, traceback, sys
+# C15 decodes bignums up to the 65535-limb limit (~1.26M decimal digits)
+if hasattr(sys, "set_int_max_str_digits"):
+    sys.set_int_max_str_digits(0)
 ERR = open(os.environ.get('PROBE_ERR', 'probe.err'), 'w')
 OUT = open(os.environ.get("PROBE_OUT", "events.jsonl"), "w")
 SYMS = {
@@ -12,6 +15,10 @@ SYMS = {
     "beamrt_call_bif_direct": "thunk.bifDirect",
     "beamrt_apply_mfa_packed_thunk": "thunk.applyMfaPacked",
     "beamrt_grow_stack_thunk": "grow",
+    # C15: the Spec rows (`RtKind.specValue`, `MachEv.specFnOf`), the slow paths of Term + - *
+    "beamrt_bif_add": "rt.BifAdd",
+    "beamrt_bif_sub": "rt.BifSub",
+    "beamrt_bif_mul": "rt.BifMul",
     # not a MachEv row (unmodeled): probed for C10 only, the collection on a failed heap check
     "beamrt_gc_alloc_thunk": "rt.GcAlloc",
 }
@@ -115,6 +122,82 @@ def decode(w):
     return {"kinds": sorted([list(x) for x in kinds]), "truncated": trunc}
 
 RESULT_ROWS = {"thunk.bifDirect", "thunk.applyMfaPacked"}
+
+# C15 (Spec rows, rt-row-family §6 "Spec kinds"): the operands at the first entry and the answer at
+# the final return, as full values (not kinds): check.py's C15 renders them as sfterm lines and
+# compares with `Prim.eval` (proofs/SpecFuzz/Main.lean), never with a Python rewrite of the rule.
+SPEC_ROWS = {"rt.BifAdd": "add", "rt.BifSub": "sub", "rt.BifMul": "mul"}
+
+def value(w):
+    """The value of term `w` as a JSON tree: ["int", n] (small or bignum), ["float", bits],
+    ["atom", index], ["nil"], ["cons", h, t], ["tuple", [..]], ["other", kind] for every other node
+    (binaries, maps, funs, pids, ...: an arithmetic operand of such a kind is a non-number, and
+    `Prim.eval .add` raises `badarith` on any non-number whatever it holds,
+    `mixedArithmetic_none_of_nonNumber`), None when truncated or unreadable. Iterative (explicit
+    work stack, DEC_LIMIT nodes)."""
+    root = [None]
+    work, n = [(w, root, 0)], 0
+    while work:
+        w, slot, i = work.pop()
+        n += 1
+        if n > DEC_LIMIT:
+            return None
+        t = w & 3
+        if t == 3:
+            if w & 0xF == 0xF:
+                v = w if w < 1 << 63 else w - (1 << 64)
+                slot[i] = ["int", v >> 4]
+            elif w == 0x1B:
+                slot[i] = ["nil"]
+            elif w & 0x3F == 0x0B:
+                slot[i] = ["atom", w >> 6]
+            else:
+                slot[i] = ["other", "immediate"]
+            continue
+        if t == 0:
+            return None
+        p = w - t
+        if t == 1:
+            hd, tl = rd64(p), rd64(p + 8)
+            if hd is None or tl is None:
+                return None
+            node = ["cons", None, None]
+            slot[i] = node
+            work += [(tl, node, 2), (hd, node, 1)]
+            continue
+        hw = rd64(p)
+        if hw is None:
+            return None
+        k = HDR.get(hw & 0x3F)
+        ar = hw >> 6
+        if k == "tuple":
+            es = [None] * ar
+            slot[i] = ["tuple", es]
+            for j in range(ar - 1, -1, -1):
+                e = rd64(p + 8 + 8 * j)
+                if e is None:
+                    return None
+                work.append((e, es, j))
+        elif k == "bignum":
+            limbs = [rd64(p + 8 + 8 * j) for j in range(ar)]
+            if any(l is None for l in limbs):
+                return None
+            mag = sum(l << (64 * j) for j, l in enumerate(limbs))
+            slot[i] = ["int", -mag if hw & 0x3F == 0x0C else mag]
+        elif k == "float":
+            b = rd64(p + 8)
+            if b is None:
+                return None
+            slot[i] = ["float", b]
+        else:
+            slot[i] = ["other", k or "header"]
+    return root[0]
+
+def yield_reason(ctx):
+    """`Process::yield_reason` of the process whose ctx is `ctx` (`from_ctx`: same address)."""
+    if LAYOUT is None or "yield_reason" not in LAYOUT:
+        return None
+    return rd64(ctx + LAYOUT["yield_reason"])
 COLLECTING = {k for k, v in _ROWS["rows"].items() if v["collects"]} | {"rt.GcAlloc"}
 
 # C10 (R-GC-CSR): the value of a term, independent of where it lives: immediates by word,
@@ -354,7 +437,9 @@ class Ret(gdb.Breakpoint):
         s = snap()
         lst = pending.get(self.addr, [])
         for i, (eid, sym, r15, rsp, pre) in enumerate(lst):
-            if r15 == s["regs"]["r15"] and rsp == s["regs"]["rsp"]:
+            # a Spec row that suspended (BifMul's trap) may come back on another stack position;
+            # a process has at most one Spec call in flight, so its ctx alone pairs it
+            if r15 == s["regs"]["r15"] and (rsp == s["regs"]["rsp"] or sym in SPEC_ROWS):
                 del lst[i]
                 if pre.get("c10"):
                     s["c10_collected"] = gc_hits.get(s["regs"]["r15"], 0) > pre.get("c10_gc", 0)
@@ -365,6 +450,15 @@ class Ret(gdb.Breakpoint):
                                  "fp": fingerprint(rd64(s["regs"]["rsp"] - 8 + c["off"]))} for c in pre["c10"]]
                     for c, cq in zip(pre["c10"], s["c10"]):
                         arm_restore(eid, sp_pre, c, s["regs"]["r15"], cq["word"])
+                if sym in SPEC_ROWS:
+                    rax = s["regs"]["rax"]
+                    if rax == 0x13 and s["ctx"]:
+                        ctx = bytes.fromhex(s["ctx"])
+                        s["spec_out"] = {"raised": struct.unpack_from("<Q", ctx, CTXOFF["excClass"])[0],
+                                         "reason": value(struct.unpack_from("<Q", ctx, CTXOFF["excReason"])[0])}
+                    else:
+                        s["spec_out"] = {"value": value(rax)}
+                    s["spec_blocks"] = spec_blocks.pop(s["regs"]["r15"], [])
                 if sym in RESULT_ROWS:
                     s["rt"] = rtstate(s["regs"]["r15"])
                 if sym in RESULT_ROWS and s["ctx"]:
@@ -381,10 +475,27 @@ class Ret(gdb.Breakpoint):
         return False
 
 retbps = {}
+spec_blocks, spec_reentries = {}, {}
+
+class SpecBlock(gdb.Breakpoint):
+    """C15 (ii): a Spec call in flight that suspends (`beamrt_t2_suspend` from the helper, or the
+    legacy thunk's `beamrt_ctx_switch_out`) does so for a reduction trap only: the process's
+    `yield_reason` is `Y_YIELD` (1), never a wait or hibernate (R-RT-SpecTrap)."""
+    def stop(self):
+        try:
+            ctx = int(gdb.selected_frame().read_register("rdi")) & MASK
+            if any(p[2] == ctx and p[1] in SPEC_ROWS for l in pending.values() for p in l):
+                spec_blocks.setdefault(ctx, []).append(yield_reason(ctx))
+        except Exception:
+            ERR.write('specblock\n' + traceback.format_exc()); ERR.flush()
+        return False
 
 class Entry(gdb.Breakpoint):
     def __init__(self, name):
-        super().__init__(name, internal=True)
+        # The Spec rows' helpers are `os_thunk!`s, which start with `push rbp; mov rbp, rsp`: a
+        # breakpoint by name lands after that prologue (gdb's prologue skip on a symbol without
+        # debug info), where [rsp] is not the return address. `*name` is the first instruction.
+        super().__init__(("*" + name) if SYMS[name] in SPEC_ROWS else name, internal=True)
         self.callee = SYMS[name]
     def stop(self):
         try:
@@ -401,11 +512,32 @@ class Entry(gdb.Breakpoint):
         if raw is None:
             return False
         ra = struct.unpack("<Q", raw)[0]
+        if self.callee in SPEC_ROWS and s["ctx"] and where(ra).split(" ")[0].endswith("_thunk"):
+            # Called from its native thunk (`beamrt_bif_*_thunk`, `compiled_thunks!` @os_body): the
+            # thunk popped the compiled call site's return address into `ctx.saved_pc` and comes back
+            # there through `return_to_compiled`; after a trap the helper tail-jumps to
+            # `beamrt_t2_suspend` and the resumed call returns there too, never to the thunk.
+            s["thunk_ra"] = ra
+            ra = struct.unpack_from("<Q", bytes.fromhex(s["ctx"]), CTXOFF["savedPc"])[0]
         counter[0] += 1
         eid = counter[0]
         if ra not in retbps:
             retbps[ra] = Ret(ra)
-        s["sym"] = self.location
+        s["sym"] = self.location.lstrip("*")
+        if self.callee in SPEC_ROWS:
+            r15 = s["regs"]["r15"]
+            if any(p[2] == r15 and p[1] in SPEC_ROWS for l in pending.values() for p in l):
+                # a re-entry of a call in flight (the resume continuation re-enters the helper at
+                # its start after a trap): the answer pairs with the FIRST entry's operands (P1
+                # 12-16 03:50; the retry's raw words may be stale after a collection), not these
+                counter[0] -= 1
+                spec_reentries[r15] = spec_reentries.get(r15, 0) + 1
+                if spec_reentries[r15] <= 20:
+                    OUT.write(json.dumps({"c15dbg": "reentry", "sym": self.location, "ra": ra, "site": where(ra),
+                                          "rsp": rsp, "pending": [[p[0], p[1], a] for a, l in pending.items() for p in l if p[2] == r15]}) + "\n")
+                return False
+            # beamrt_bif_*(ctx, a, b): the operands are C arguments 1, 2
+            s["spec_args"] = [value(s["regs"]["rsi"]), value(s["regs"]["rdx"])]
         if self.callee in RESULT_ROWS:
             s["rt"] = rtstate(s["regs"]["r15"])
             if self.callee == "thunk.bifDirect":
@@ -590,6 +722,11 @@ if C12_ON:
                 C12Entry(_sym, _key)
     except Exception as e:
         ERR.write("C12: setup failed (%s)\n" % e); ERR.flush()
+for _sb in ("beamrt_t2_suspend", "beamrt_ctx_switch_out"):
+    try:
+        SpecBlock(_sb, internal=True)
+    except Exception as e:
+        ERR.write("C15: no breakpoint on %s (%s)\n" % (_sb, e)); ERR.flush()
 for _gc in ("beamrt::gc::collect_at_call", "beamrt::gc::collect_wanted_at_call", "beamrt::gc::collect_at_suspend"):
     try:
         GcCount(_gc, internal=True)

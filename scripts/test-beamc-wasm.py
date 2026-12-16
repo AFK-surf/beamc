@@ -218,6 +218,8 @@ CLBG_CASES += [
 SKIPS = {
     "e2e_beamrt": {
         "e2e_check_io_reports_the_inherited_file_descriptor_limit": "OS RLIMIT_NOFILE",
+        "e2e_user_io_stack_exhaustion_ends_only_the_io_server": (
+            "native stack reservation and GrowStack (R-GROW); Wasm runs on stack chunks in linear memory"),
         "e2e_executable_arguments_precede_linked_init_server_calls": "on-disk OTP release and ERTS bindir",
         "e2e_dynamic_so_nif_loaded_and_called_from_compiled_beam": "dynamic NIF",
         "e2e_nif_load_preserves_module_across_optimized_calls": "dynamic NIF",
@@ -575,12 +577,15 @@ def static_nif_fixtures(root, erlc, cases):
 def check_reductions(args, scratch, abi, target_dir, module="wasm_direct_tier",
                      tiers=("direct", "cps")):
     case = scratch / f"{module}.beam"
+    work = scratch / f"reductions-{module}"
+    work.mkdir(exist_ok=True)
     beamc = target_dir / args.profile / "beamc"
+    lines = []
     for target in WASM_TARGETS:
         outputs = {"normal": [], "reds": []}
         runtime = runtime_archive(target_dir, target, args.profile)
         for tier in tiers:
-            artifact = scratch / f"reductions-{module}-{target}-{tier}.wasm"
+            artifact = work / f"reductions-{module}-{target}-{tier}.wasm"
             env = os.environ.copy()
             env.pop("BEAMC_WASM_TIER", None)
             if tier != "direct":
@@ -599,7 +604,8 @@ def check_reductions(args, scratch, abi, target_dir, module="wasm_direct_tier",
                 compare(value, values[0])
             if int(values[0]) <= 0:
                 raise ValueError("non-positive reductions")
-            print(f"PASS {module} {target} {mode} reductions parity: {int(values[0])}", flush=True)
+            lines.append(f"PASS {module} {target} {mode} reductions parity: {int(values[0])}")
+    return lines
 
 
 
@@ -607,9 +613,12 @@ def check_input_order(args, scratch, abi, target_dir):
     """The compiler numbers modules by name, so neither the order of the inputs nor their
     directory changes an executable. The command line still orders the on_load
     functions and names the default entry."""
+    work = scratch / "input-order"
+    work.mkdir(exist_ok=True)
     host_build = target_dir / args.profile
     beamc = host_build / "beamc"
     env = {**os.environ, "BEAMRT_SCHEDULERS": "1"}
+    lines = []
 
     def build(target, out, beams, entry, cwd=ROOT):
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -635,7 +644,7 @@ def check_input_order(args, scratch, abi, target_dir):
     # executable's UUID depends on it.
     modules = ["pidigits", "lists", "io_lib", "io_lib_format", "io_real"]
     sources = [CLBG / "pidigits.beam", *(CLBG / f"otp29/{m}.beam" for m in modules[1:])]
-    plain, mixed = scratch / "order-plain", scratch / "order-mixed"
+    plain, mixed = work / "order-plain", work / "order-mixed"
     for directory in (plain, mixed):
         directory.mkdir()
         for source in sources:
@@ -650,16 +659,16 @@ def check_input_order(args, scratch, abi, target_dir):
         name = "prog" if target == "native" else "prog.wasm"
         products = []
         for index, (cwd, beams) in enumerate(layouts):
-            out = scratch / f"order-{target}-{index}" / name
+            out = work / f"order-{target}-{index}" / name
             build(target, out, beams, "pidigits:main/1", cwd)
             products.append(out.read_bytes())
         if any(product != products[0] for product in products[1:]):
             raise ValueError(f"{target}: the executable depends on the order or directory "
                              "of the inputs")
-        print(f"PASS wasm_input_order {target}: {len(layouts)} layouts, "
-              f"{len(products[0])} identical bytes", flush=True)
+        lines.append(f"PASS wasm_input_order {target}: {len(layouts)} layouts, "
+                     f"{len(products[0])} identical bytes")
 
-    fixtures = scratch / "order-fixtures"
+    fixtures = work / "order-fixtures"
     fixtures.mkdir()
     for module in ("main", "a", "b", "x", "y"):
         checked([args.erlc, "+deterministic", "-o", fixtures,
@@ -678,11 +687,12 @@ def check_input_order(args, scratch, abi, target_dir):
     ]
     for target in ("native", *WASM_TARGETS):
         for index, (label, entry, modules, expected) in enumerate(expectations):
-            out = scratch / f"order-semantics-{target}-{index}" / (
+            out = work / f"order-semantics-{target}-{index}" / (
                 "prog" if target == "native" else "prog.wasm")
             build(target, out, [beam(m) for m in modules], entry)
             compare(execute(target, out), expected)
-            print(f"PASS wasm_input_order {target} {label}", flush=True)
+            lines.append(f"PASS wasm_input_order {target} {label}")
+    return lines
 
 
 def main():
@@ -764,16 +774,14 @@ def main():
             cases.append(Case("wasm", "wasm_fast_ops", "wasm_fast_ops:main/0",
                               (scratch / "wasm_fast_ops.beam", E2E / "otp29_lists.beam"),
                               flags=("--tree-shake",)))
+        extra_checks = []
         if direct_tier:
             source = TESTS / "wasm_fixtures/wasm_direct_tier.erl"
             checked([args.erlc, "+deterministic", "-o", scratch, source])
             cases.append(Case("wasm", "wasm_direct_tier", "wasm_direct_tier:main/0",
                               (scratch / "wasm_direct_tier.beam",), modes=(*MODES, "liftoff")))
-            try:
-                check_reductions(args, scratch, abi, target_dir)
-            except (OSError, subprocess.TimeoutExpired, ValueError) as error:
-                totals["wasm", "reductions", "FAIL"] += 1
-                print(f"FAIL wasm_direct_tier reductions parity: {error}", flush=True)
+            extra_checks.append(("reductions", "wasm_direct_tier reductions parity",
+                                 check_reductions, (args, scratch, abi, target_dir)))
         if chunk_entry:
             cases.extend(chunk_entry_fixtures(scratch, args.erlc))
         if base_clause:
@@ -784,18 +792,13 @@ def main():
                               modes=(*MODES, "liftoff")))
             # Inlined base clauses charge what their calls charged. The
             # min-budget tier makes every call instead.
-            try:
-                check_reductions(args, scratch, abi, target_dir, "wasm_base_clause",
-                                 ("direct", "cps", "min-budget"))
-            except (OSError, subprocess.TimeoutExpired, ValueError) as error:
-                totals["wasm", "reductions", "FAIL"] += 1
-                print(f"FAIL wasm_base_clause reductions parity: {error}", flush=True)
+            extra_checks.append(("reductions", "wasm_base_clause reductions parity",
+                                 check_reductions,
+                                 (args, scratch, abi, target_dir, "wasm_base_clause",
+                                  ("direct", "cps", "min-budget"))))
         if input_order:
-            try:
-                check_input_order(args, scratch, abi, target_dir)
-            except (OSError, subprocess.TimeoutExpired, ValueError) as error:
-                totals["wasm", "input-order", "FAIL"] += 1
-                print(f"FAIL wasm_input_order: {error}", flush=True)
+            extra_checks.append(("input-order", "wasm_input_order",
+                                 check_input_order, (args, scratch, abi, target_dir)))
         if static_nifs:
             cases.extend(static_nif_fixtures(scratch, args.erlc, static_nifs))
         if static_nif_leaf:
@@ -803,19 +806,32 @@ def main():
         cases.extend(emitter_fixtures(scratch, args.erlc, emitter_cases))
         if any(case.label == "wasm_emitter_call_protocol" for case in emitter_cases):
             # Forwarder calls that enter their workers charge the same reductions.
-            try:
-                check_reductions(args, scratch, abi, target_dir, "wasm_call_protocol")
-            except (OSError, subprocess.TimeoutExpired, ValueError) as error:
-                totals["wasm", "reductions", "FAIL"] += 1
-                print(f"FAIL wasm_call_protocol reductions parity: {error}", flush=True)
+            extra_checks.append(("reductions", "wasm_call_protocol reductions parity",
+                                 check_reductions,
+                                 (args, scratch, abi, target_dir, "wasm_call_protocol")))
         for case in cases:
             for beam in case.beams:
                 if not beam.is_file():
                     parser.error(f"{case.label}: missing BEAM {beam}")
+
+        def run_extra(category, fail_prefix, fn, fn_args):
+            try:
+                return category, fail_prefix, fn(*fn_args), None
+            except (OSError, subprocess.TimeoutExpired, ValueError) as error:
+                return category, fail_prefix, [], error
+
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-            results = [pool.submit(run_case, case, args, scratch, abi, target_dir) for case in cases]
-            for finished in as_completed(results):
-                case, rows = finished.result()
+            extra_futures = [pool.submit(run_extra, *item) for item in extra_checks]
+            case_futures = [pool.submit(run_case, case, args, scratch, abi, target_dir) for case in cases]
+            for future in extra_futures:
+                category, fail_prefix, lines, error = future.result()
+                for line in lines:
+                    print(line, flush=True)
+                if error is not None:
+                    totals["wasm", category, "FAIL"] += 1
+                    print(f"FAIL {fail_prefix}: {error}", flush=True)
+            for future in case_futures:
+                case, rows = future.result()
                 for target, mode, status, detail in rows:
                     totals[target, mode.split("/", 1)[0], status] += 1
                     print(f"{status} {case.label} {target} {mode}: {detail}", flush=True)

@@ -27,24 +27,58 @@ filter = '''
 | (binary_id(beamrt) & test(/(^|::)(dirty_queue_spins_after_sub_2ms_job_and_parks_after_long_job|dirty_parked_short_gap_adapts_next_budget|dirty_yield_phase_hit_decays_budget_without_ratchet|dirty_lockfree_handoff_stress_multi_producer_multi_worker|poll_blocking_invokes_on_wake_before_callback_and_breaks_on_signal_wake|integrated_poll_nonblocking_fires_due_timer_even_without_wake_token|concurrent_full_duplex_read_write_and_send_close_stress|spin_preemption_cooldown_suppresses_spin_until_expiry|runtime_oversubscription_backoff_triggers_on_repeated_or_severe_slow_wakes|scheduler_yield_phase_contention_threshold_and_hit_exit|spin_for_work_preserves_deadline_across_steal_race_retries|mixed_cpu_bound_and_io_wakeup_keeps_bounded_p99_latency)$/))
 | (binary_id(beamc-driver::e2e_beamrt_tests) & test(=e2e_hibernate_with_otp_preloaded_erlang))
 | (binary_id(beamc-driver::net_tls_e2e_tests) & test(=otp29_start_clean_sigterm_graceful_shutdown))
+| (binary_id(beamc-driver::popular_apps_tests) & test(=gap_p2_binary_append_quadratic))
 | (binary_id(beamrt::failstop_tests) & test(=the_out_of_memory_exit_does_not_wait_for_a_full_stderr))
 '''
 threads-required = "num-test-threads"
+priority = -10
+
+# Internal multi-threaded corpus gate: spawns `available_parallelism().min(8)` threads.
+# Run it early with all test-thread slots so it saturates all cores cleanly without
+# oversubscribing against other heavy corpus tests.
+[[profile.default.overrides]]
+filter = 'binary_id(beamc-driver::verify_switch_tests)'
+threads-required = "num-test-threads"
+priority = 25
+
+# Heavy corpus tests: start them before the serial tmpdir groups and fast unit tests so
+# none of them sits in the tail idling 3 cores before the exclusive timing tests.
+[[profile.default.overrides]]
+filter = '''
+  binary_id(beamc-driver::object_tables_tests)
+| binary_id(beamc-oracle::opt_hints_corpus)
+| binary_id(beamc-driver::fused_liveness_scan)
+| binary_id(beamc-driver::opt_verify_tests)
+| binary_id(beamc-oracle::certcheck_corpus)
+| binary_id(beamc-oracle::opt_cut_sim)
+| binary_id(beamc-driver::dense_dispatch_index_tests)
+| binary_id(beamc-oracle::same_block_corpus)
+| binary_id(beamc-oracle::opt_cut_structure)
+| binary_id(beamc-oracle::wf_prim_rules)
+| binary_id(beamc-oracle::whole_program_fallback)
+| binary_id(beamc-driver::otp_suites_tests)
+| (binary_id(beamc-driver::float_opt_tests) & test(=t10a_eex_like_and_wide_ops_e2e_match_otp))
+'''
+priority = 20
 
 # Fixed work directories under CARGO_TARGET_TMPDIR (work_dir, tmp_dir): one test at a time
-# per binary.
+# per binary. Run them first so their serial chains do not become a tail at the end of the run.
 [[profile.default.overrides]]
 filter = 'binary_id(beamc-driver::backend_tests)'
 test-group = 'backend-tests-tmpdir'
+priority = 10
 
 [[profile.default.overrides]]
 filter = 'binary_id(beamc-driver::corpus_tests)'
 test-group = 'corpus-tests-tmpdir'
+priority = 10
 
 [[profile.default.overrides]]
 filter = 'binary_id(beamc-driver::perf_tests)'
 test-group = 'perf-tests-tmpdir'
+priority = 10
 
 [[profile.default.overrides]]
 filter = 'binary_id(beamrt::nif_ets_dist_tests)'
 test-group = 't5-nif-tmpdir'
+priority = 10

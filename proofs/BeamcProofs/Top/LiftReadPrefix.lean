@@ -597,7 +597,7 @@ theorem constant_read_row {runtime : Runtime World} {core : ssa.SsaProgram} [Bea
     {row' : ssa.SsaBlock} (rowAt : st'.blocks.val[site.current.val]? = some row')
     (later : row'.instrs.val <+: site.original.instrs.val)
     (typesKept : ∀ (id : ssa.ValId) (ty : ssa.ValType), st'.val_types.val[id.val]? = some ty → site.fn.val_types.val[id.val]? = some ty) :
-    ∃ u' events, Prefix runtime program u u' events ∧ RowReadDone site st' row' u' ∧
+    ∃ u', Prefix runtime program u u' [] ∧ RowReadDone site st' row' u' ∧
       (CoreToFullSsa.operand site.entry.params.val v).read u'.frame.regs = some x ∧
       ReadGrows site.entry.params.val st st' v u u' := by
   have preActive : pre.cur = some site.current := by rw [preFields, done.frame.1]; exact site.active
@@ -631,7 +631,7 @@ theorem constant_read_row {runtime : Runtime World} {core : ssa.SsaProgram} [Bea
   have bound : ∀ (i : Nat) (id : ssa.ValId), st'.regs.val[i]? = some (some id) → id.val < st.val_types.val.length :=
     fun i id found => done.below i id (kept.1 ▸ found)
   have growsLen := done.grows.length_le
-  refine ⟨_, [], run, ⟨atRow, ?_, ?_, ⟨?_, ?_, ?_, ?_, ?_, ?_⟩, ?_, ?_, run.handlers.trans done.handlersTarget.1,
+  refine ⟨_, run, ⟨atRow, ?_, ?_, ⟨?_, ?_, ?_, ?_, ?_, ?_⟩, ?_, ?_, run.handlers.trans done.handlersTarget.1,
     run.caught.trans done.handlersTarget.2⟩, ?_, ⟨?_, ?_, ?_, ?_⟩⟩
   · obtain ⟨rest, whole⟩ := done.grows
     exact ⟨rest ++ [instruction], by rw [appended, ← whole, List.append_assoc]⟩
@@ -708,7 +708,7 @@ theorem pushed_read_row {runtime : Runtime World} {core : ssa.SsaProgram} [Beamc
     {row' : ssa.SsaBlock} (rowAt : st'.blocks.val[site.current.val]? = some row')
     (later : row'.instrs.val <+: site.original.instrs.val)
     (typesKept : ∀ (id : ssa.ValId) (ty : ssa.ValType), st'.val_types.val[id.val]? = some ty → site.fn.val_types.val[id.val]? = some ty) :
-    ∃ u' events, Prefix runtime program u u' events ∧ RowReadDone site st' row' u' ∧
+    ∃ u', Prefix runtime program u u' [] ∧ RowReadDone site st' row' u' ∧
       (CoreToFullSsa.operand site.entry.params.val v).read u'.frame.regs = some x ∧
       ReadGrows site.entry.params.val st st' v u u' := by
   obtain ⟨preFields, lits, litId⟩ := LiftLiteral.push_literal_shape pushRun
@@ -756,7 +756,7 @@ theorem small_read_row {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcP
     {row' : ssa.SsaBlock} (rowAt : st'.blocks.val[site.current.val]? = some row')
     (later : row'.instrs.val <+: site.original.instrs.val)
     (typesKept : ∀ (id : ssa.ValId) (ty : ssa.ValType), st'.val_types.val[id.val]? = some ty → site.fn.val_types.val[id.val]? = some ty) :
-    ∃ u' events, Prefix runtime program u u' events ∧ RowReadDone site st' row' u' ∧
+    ∃ u', Prefix runtime program u u' [] ∧ RowReadDone site st' row' u' ∧
       (CoreToFullSsa.operand site.entry.params.val v).read u'.frame.regs = some (.int n.val) ∧
       ReadGrows site.entry.params.val st st' v u u' := by
   unfold FnLift.const_small at run
@@ -831,7 +831,7 @@ theorem literal_ref_read_row {runtime : Runtime World} {core : ssa.SsaProgram} [
     (later : readRow.instrs.val <+: site.original.instrs.val)
     (typesKept : ∀ (id : ssa.ValId) (ty : ssa.ValType), readState.val_types.val[id.val]? = some ty → site.fn.val_types.val[id.val]? = some ty)
     (valuesFit : st.val_types.val.length < 2 ^ 32) :
-    ∃ ready events, Prefix runtime program u ready events ∧ RowReadDone site readState readRow ready ∧
+    ∃ ready, Prefix runtime program u ready [] ∧ RowReadDone site readState readRow ready ∧
       (CoreToFullSsa.operand site.entry.params.val v).read ready.frame.regs = some x ∧
       ReadGrows site.entry.params.val st readState v u ready := by
   obtain ⟨lit, mapped, run⟩ := literal_ref_parts read
@@ -874,7 +874,7 @@ theorem read_step_row {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcPr
     (typesKept : ∀ (id : ssa.ValId) (ty : ssa.ValType), readState.val_types.val[id.val]? = some ty → site.fn.val_types.val[id.val]? = some ty)
     (litsFit : site.lifted.emitted.new_lits.val.length < 2 ^ 32)
     (valuesFit : st.val_types.val.length < 2 ^ 32) :
-    ∃ ready events, Prefix runtime program u ready events ∧ RowReadDone site readState readRow ready ∧
+    ∃ ready, Prefix runtime program u ready [] ∧ RowReadDone site readState readRow ready ∧
       (CoreToFullSsa.operand site.entry.params.val v).read ready.frame.regs = some x ∧
       ReadGrows site.entry.params.val st readState v u ready := by
   have leaves := row_pushed_leaves site linked
@@ -886,7 +886,7 @@ theorem read_step_row {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcPr
   | some r =>
     obtain ⟨rfl, named, operandRead⟩ := register_read_row site done ridRun read decoded value inRange
     obtain rfl := Option.some.inj (done.rowAt.symm.trans rowAt)
-    exact ⟨u, [], Prefix.refl runtime program u, done, operandRead,
+    exact ⟨u, Prefix.refl runtime program u, done, operandRead,
       ⟨List.prefix_refl _, List.prefix_refl _, named, fun _ _ => rfl⟩⟩
   | none =>
     -- the source value of an immediate operand
@@ -1018,7 +1018,7 @@ theorem read_step_row {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcPr
       cases (Prod.mk.inj (Result.ok_injective finish)).1
 
 
-/-- **One operand.** X/Y: `events = []`, `ready = t`, `readState = site.state`.
+/-- **One operand.** X/Y: `ready = t`, `readState = site.state`.
 Literal: one silent `move` of the linked constant into `slot entry v`. -/
 theorem read_prefix_row {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
     (site : RowSite core s.frame t.frame)
@@ -1034,14 +1034,14 @@ theorem read_prefix_row {runtime : Runtime World} {core : ssa.SsaProgram} [Beamc
     {readRow : ssa.SsaBlock} (rowAt : readState.blocks.val[site.current.val]? = some readRow)
     (later : readRow.instrs.val <+: site.original.instrs.val)
     (typesPrefix : readState.val_types.val <+: site.fn.val_types.val) :
-    ∃ ready events, Prefix runtime program t ready events ∧ RowReadDone site readState readRow ready ∧
+    ∃ ready, Prefix runtime program t ready [] ∧ RowReadDone site readState readRow ready ∧
       (CoreToFullSsa.operand site.entry.params.val v).read ready.frame.regs = some x := by
   have grown := (read_mono read site.active).types.length_le
   have valuesFit := site.lifted.values_fit typesPrefix
-  obtain ⟨ready, events, run, done, operandRead, _⟩ := read_step_row site projected unique fits
+  obtain ⟨ready, run, done, operandRead, _⟩ := read_step_row site projected unique fits
     (RowReadDone.start site) read decoded value inRange linked litsKept rowAt later
     (types_kept_of_prefix typesPrefix) site.lifted.fits.2 (by omega)
-  exact ⟨ready, events, run, done, operandRead⟩
+  exact ⟨ready, run, done, operandRead⟩
 
 
 private theorem operands_kept {entry : List ssa.ValId} {ids : List ssa.ValId} {bound : Nat}
@@ -1138,7 +1138,7 @@ theorem read_list_loop_prefix_row {runtime : Runtime World} {core : ssa.SsaProgr
       (∀ id ∈ acc.val, id.val < st.val_types.val.length) →
       FnLift.read_list_loop st site.lifted.input.atoms site.lifted.input.extra site.lifted.input.m
         site.lifted.input.mc site.lifted.input.lits args site.bytecode acc k = ok (.Ok vs, final) →
-      ∃ ready events, Prefix runtime program u ready events ∧ RowReadDone site final rowF ready ∧
+      ∃ ready, Prefix runtime program u ready [] ∧ RowReadDone site final rowF ready ∧
         (vs.val.map (CoreToFullSsa.operand site.entry.params.val)).mapM (FullSsa.Operand.read ready.frame.regs) =
           some xs ∧
         ∀ id : ssa.ValId, id.val < st.val_types.val.length →
@@ -1212,7 +1212,7 @@ theorem read_list_loop_prefix_row {runtime : Runtime World} {core : ssa.SsaProgr
         intro id ty found
         obtain ⟨more, whole⟩ := rest'.types
         exact typesKeptF id ty (by rw [← whole, List.getElem?_append_left (List.getElem?_eq_some_iff.mp found).1]; exact found)
-      obtain ⟨u1, events1, run1, done1, read1, grows1⟩ := read_step_row site projected unique fits done readFull
+      obtain ⟨u1, run1, done1, read1, grows1⟩ := read_step_row site projected unique fits done readFull
         decoded value argRange linked (rest'.lits.trans litsKeptF) row1At (row1Grows.trans laterF) typesKept1
         litsFit (by have := (first.types.trans rest'.types).length_le; omega)
       have k1Val : k1.val = k.val + 1 := by
@@ -1220,7 +1220,7 @@ theorem read_list_loop_prefix_row {runtime : Runtime World} {core : ssa.SsaProgr
         rw [bumped] at this
         simpa using this.2.1
       have acc1Val : acc1.val = acc.val ++ [val] := push_ok _ _ _ pushed
-      obtain ⟨ready, events, runRest, doneF, readF, keptF⟩ := ih (m - 1) (by omega) st1 row1 u1 acc1 k1
+      obtain ⟨ready, runRest, doneF, readF, keptF⟩ := ih (m - 1) (by omega) st1 row1 u1 acc1 k1
         (by omega) (by omega) done1
         (by
           rw [acc1Val, List.map_append, List.mapM_append,
@@ -1237,7 +1237,7 @@ theorem read_list_loop_prefix_row {runtime : Runtime World} {core : ssa.SsaProgr
             subst new
             exact grows1.named)
         rest
-      exact ⟨ready, events1 ++ events, run1.append runRest, doneF, readF, fun id small =>
+      exact ⟨ready, run1.append runRest, doneF, readF, fun id small =>
         (keptF id (Nat.lt_of_lt_of_le small grows1.types.length_le)).trans (grows1.kept id small)⟩
   · rename_i over
     have over' : args.val.length ≤ k.val := by simpa using over
@@ -1247,7 +1247,7 @@ theorem read_list_loop_prefix_row {runtime : Runtime World} {core : ssa.SsaProgr
     obtain ⟨vsEq, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
     obtain rfl := Aeneas.Std.core.result.Result.Ok.inj vsEq
     obtain rfl := Option.some.inj (done.rowAt.symm.trans rowAtF)
-    refine ⟨u, [], Prefix.refl runtime program u, done, ?_, fun _ _ => rfl⟩
+    refine ⟨u, Prefix.refl runtime program u, done, ?_, fun _ _ => rfl⟩
     rw [accRead, List.take_of_length_le (by omega)]
 
 
@@ -1295,7 +1295,7 @@ theorem read_prefix_list_row {runtime : Runtime World} {core : ssa.SsaProgram} [
     {readRow : ssa.SsaBlock} (rowAt : readState.blocks.val[site.current.val]? = some readRow)
     (later : readRow.instrs.val <+: site.original.instrs.val)
     (typesPrefix : readState.val_types.val <+: site.fn.val_types.val) :
-    ∃ ready events, Prefix runtime program t ready events ∧ RowReadDone site readState readRow ready ∧
+    ∃ ready, Prefix runtime program t ready [] ∧ RowReadDone site readState readRow ready ∧
       (vs.val.map (CoreToFullSsa.operand site.entry.params.val)).mapM (FullSsa.Operand.read ready.frame.regs) = some xs ∧
       ∀ id : ssa.ValId, id.val < site.state.val_types.val.length →
         ready.frame.regs (CoreToFullSsa.slot site.entry.params.val id) =
@@ -1371,7 +1371,7 @@ theorem constant_read {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcPr
     {row' : ssa.SsaBlock} (rowAt : st'.blocks.val[site.current.val]? = some row')
     (later : row'.instrs.val <+: site.original.instrs.val)
     (typesKept : ∀ (id : ssa.ValId) (ty : ssa.ValType), st'.val_types.val[id.val]? = some ty → site.fn.val_types.val[id.val]? = some ty) :
-    ∃ u' events, Prefix runtime program u u' events ∧ ReadDone site st' row' u' ∧
+    ∃ u', Prefix runtime program u u' [] ∧ ReadDone site st' row' u' ∧
       (CoreToFullSsa.operand site.entry.params.val v).read u'.frame.regs = some x ∧
       ReadGrows site.entry.params.val st st' v u u' :=
   constant_read_row site.toRowSite (projected := projected) (unique := unique) (fits := fits) (done := done) (preFields := preFields) (preLits := preLits) (emitted := emitted) (valuesFit := valuesFit) (lowered := lowered) (rowAt := rowAt) (later := later) (typesKept := typesKept)
@@ -1394,7 +1394,7 @@ theorem pushed_read {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProo
     {row' : ssa.SsaBlock} (rowAt : st'.blocks.val[site.current.val]? = some row')
     (later : row'.instrs.val <+: site.original.instrs.val)
     (typesKept : ∀ (id : ssa.ValId) (ty : ssa.ValType), st'.val_types.val[id.val]? = some ty → site.fn.val_types.val[id.val]? = some ty) :
-    ∃ u' events, Prefix runtime program u u' events ∧ ReadDone site st' row' u' ∧
+    ∃ u', Prefix runtime program u u' [] ∧ ReadDone site st' row' u' ∧
       (CoreToFullSsa.operand site.entry.params.val v).read u'.frame.regs = some x ∧
       ReadGrows site.entry.params.val st st' v u u' :=
   pushed_read_row site.toRowSite (projected := projected) (unique := unique) (fits := fits) (done := done) (pushRun := pushRun) (emitted := emitted) (leaf := leaf) (leaves := leaves) (litsKept := litsKept) (litsFit := litsFit) (valuesFit := valuesFit) (rowAt := rowAt) (later := later) (typesKept := typesKept)
@@ -1415,7 +1415,7 @@ theorem small_read {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProof
     {row' : ssa.SsaBlock} (rowAt : st'.blocks.val[site.current.val]? = some row')
     (later : row'.instrs.val <+: site.original.instrs.val)
     (typesKept : ∀ (id : ssa.ValId) (ty : ssa.ValType), st'.val_types.val[id.val]? = some ty → site.fn.val_types.val[id.val]? = some ty) :
-    ∃ u' events, Prefix runtime program u u' events ∧ ReadDone site st' row' u' ∧
+    ∃ u', Prefix runtime program u u' [] ∧ ReadDone site st' row' u' ∧
       (CoreToFullSsa.operand site.entry.params.val v).read u'.frame.regs = some (.int n.val) ∧
       ReadGrows site.entry.params.val st st' v u u' :=
   small_read_row site.toRowSite (projected := projected) (unique := unique) (fits := fits) (done := done) (run := run) (leaves := leaves) (encodings := encodings) (litsKept := litsKept) (litsFit := litsFit) (valuesFit := valuesFit) (rowAt := rowAt) (later := later) (typesKept := typesKept)
@@ -1436,7 +1436,7 @@ theorem literal_ref_read {runtime : Runtime World} {core : ssa.SsaProgram} [Beam
     (later : readRow.instrs.val <+: site.original.instrs.val)
     (typesKept : ∀ (id : ssa.ValId) (ty : ssa.ValType), readState.val_types.val[id.val]? = some ty → site.fn.val_types.val[id.val]? = some ty)
     (valuesFit : st.val_types.val.length < 2 ^ 32) :
-    ∃ ready events, Prefix runtime program u ready events ∧ ReadDone site readState readRow ready ∧
+    ∃ ready, Prefix runtime program u ready [] ∧ ReadDone site readState readRow ready ∧
       (CoreToFullSsa.operand site.entry.params.val v).read ready.frame.regs = some x ∧
       ReadGrows site.entry.params.val st readState v u ready :=
   literal_ref_read_row site.toRowSite (projected := projected) (unique := unique) (fits := fits) (done := done) (read := read) (decoded := decoded) (value := value) (literals := literals) (rowAt := rowAt) (later := later) (typesKept := typesKept) (valuesFit := valuesFit)
@@ -1459,7 +1459,7 @@ theorem read_step {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs
     (typesKept : ∀ (id : ssa.ValId) (ty : ssa.ValType), readState.val_types.val[id.val]? = some ty → site.fn.val_types.val[id.val]? = some ty)
     (litsFit : site.lifted.emitted.new_lits.val.length < 2 ^ 32)
     (valuesFit : st.val_types.val.length < 2 ^ 32) :
-    ∃ ready events, Prefix runtime program u ready events ∧ ReadDone site readState readRow ready ∧
+    ∃ ready, Prefix runtime program u ready [] ∧ ReadDone site readState readRow ready ∧
       (CoreToFullSsa.operand site.entry.params.val v).read ready.frame.regs = some x ∧
       ReadGrows site.entry.params.val st readState v u ready :=
   read_step_row site.toRowSite (projected := projected) (unique := unique) (fits := fits) (done := done) (read := read) (decoded := decoded) (value := value) (inRange := inRange) (linked := linked) (litsKept := litsKept) (rowAt := rowAt) (later := later) (typesKept := typesKept) (litsFit := litsFit) (valuesFit := valuesFit)
@@ -1479,7 +1479,7 @@ theorem read_prefix {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProo
     {readRow : ssa.SsaBlock} (rowAt : readState.blocks.val[site.current.val]? = some readRow)
     (later : readRow.instrs.val <+: site.original.instrs.val)
     (typesPrefix : readState.val_types.val <+: site.fn.val_types.val) :
-    ∃ ready events, Prefix runtime program t ready events ∧ ReadDone site readState readRow ready ∧
+    ∃ ready, Prefix runtime program t ready [] ∧ ReadDone site readState readRow ready ∧
       (CoreToFullSsa.operand site.entry.params.val v).read ready.frame.regs = some x :=
   read_prefix_row site.toRowSite (projected := projected) (unique := unique) (fits := fits) (read := read) (decoded := decoded) (value := value) (inRange := inRange) (linked := linked) (litsKept := litsKept) (rowAt := rowAt) (later := later) (typesPrefix := typesPrefix)
 
@@ -1508,7 +1508,7 @@ theorem read_list_loop_prefix {runtime : Runtime World} {core : ssa.SsaProgram} 
       (∀ id ∈ acc.val, id.val < st.val_types.val.length) →
       FnLift.read_list_loop st site.lifted.input.atoms site.lifted.input.extra site.lifted.input.m
         site.lifted.input.mc site.lifted.input.lits args site.bytecode acc k = ok (.Ok vs, final) →
-      ∃ ready events, Prefix runtime program u ready events ∧ ReadDone site final rowF ready ∧
+      ∃ ready, Prefix runtime program u ready [] ∧ ReadDone site final rowF ready ∧
         (vs.val.map (CoreToFullSsa.operand site.entry.params.val)).mapM (FullSsa.Operand.read ready.frame.regs) =
           some xs ∧
         ∀ id : ssa.ValId, id.val < st.val_types.val.length →
@@ -1532,7 +1532,7 @@ theorem read_prefix_list {runtime : Runtime World} {core : ssa.SsaProgram} [Beam
     {readRow : ssa.SsaBlock} (rowAt : readState.blocks.val[site.current.val]? = some readRow)
     (later : readRow.instrs.val <+: site.original.instrs.val)
     (typesPrefix : readState.val_types.val <+: site.fn.val_types.val) :
-    ∃ ready events, Prefix runtime program t ready events ∧ ReadDone site readState readRow ready ∧
+    ∃ ready, Prefix runtime program t ready [] ∧ ReadDone site readState readRow ready ∧
       (vs.val.map (CoreToFullSsa.operand site.entry.params.val)).mapM (FullSsa.Operand.read ready.frame.regs) = some xs ∧
       ∀ id : ssa.ValId, id.val < site.state.val_types.val.length →
         ready.frame.regs (CoreToFullSsa.slot site.entry.params.val id) =

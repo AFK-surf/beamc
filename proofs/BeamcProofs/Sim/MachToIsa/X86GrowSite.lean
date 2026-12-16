@@ -16,12 +16,12 @@ field).
 * `x86_grow_site_run`: from the site, `call` + `mov r10, frame` + `jmp` reach the thunk entry
   (`externPc off`, `RelocAtX86 relocs off "beamrt_grow_stack_thunk"`) with RSP − 8, the return
   address `pc + 5` at the new RSP, `r10 = frame`.
-* `X86GrowThunk`: **trusted** — R-GROW (`proofs/README.md`) at the ISA level, for a process running
-  compiled code (beamrt's Rust-native processes, `Process::is_rust_native`, never reach a compiled
-  `GrowStack` site; for them `grow_stack_impl` would return with `stack_limit` unchanged,
-  `exports.rs:894-903`), the behaviour of
+* `X86GrowThunk`: **trusted** — R-GROW (`proofs/README.md`) at the ISA level, for any process
+  running compiled code, the portable service included (it is Rust-native but runs compiled code
+  through `call_xentry`; a `GrowStack` its reservation cannot meet ends it with `system_limit` as
+  any other process, `exports.rs` `exhaustion_ends_process`, `Caller::Compiled`), the behaviour of
   the runtime thunk (`asm_ctx.rs:3733-3758`, `naked_asm`, outside the extracted code) together
-  with `beamrt_grow_stack` (`exports.rs:887-921`) when it returns.
+  with `beamrt_grow_stack` (`exports.rs:952-970`) when it returns.
 * `x86_grow_resume`: site → thunk → back at `pc + 5` with RSP and the kept registers as before
   and memory changed only in the return-address slot, the two `ctx` words and runtime-owned
   memory.

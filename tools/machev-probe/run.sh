@@ -63,6 +63,21 @@ status=0
 python3 "$here/check.py" "$here/rows.json" "$out/events.jsonl" --stackmap "$out/sm.json" \
   --rt-rows "$out/rt-rows.tsv" --atoms "$out/atoms.bin" > "$out/check.txt" || status=$?
 cat "$out/check.txt"
+# C15 (Spec rows): the operands and answers become sfterm cases; the specification side is
+# `Prim.eval` through proofs/SpecFuzz/Main.lean (needs the Lean build). MACHEV_PROBE_SPEC names a
+# command that reads the cases file and prints SpecFuzz's lines (e.g. `lake env lean --run
+# SpecFuzz/Main.lean` run under proofs/); without it the cases are written and C15 is not decided.
+python3 "$here/c15.py" cases "$out/events.jsonl" "$out/atoms.bin" "$out/c15"
+grep -E '"(rt\.Bif|c15dbg)' "$out/events.jsonl" > "$out/c15-events.jsonl" || true
+if [ -n "${MACHEV_PROBE_SPEC:-}" ]; then
+  $MACHEV_PROBE_SPEC "$out/c15-cases.txt" > "$out/c15-spec.txt"
+  c15=0
+  python3 "$here/c15.py" check "$out/c15-runtime.tsv" "$out/c15-spec.txt" | tee "$out/c15.txt" || c15=$?
+  [ "$c15" -eq 0 ] || { echo "::error title=MachEv row check::C15 (Spec rows) red, see c15.txt"; exit 4; }
+else
+  echo "C15 undecided: $(wc -l < "$out/c15-cases.txt") Spec-row calls written to c15-cases.txt; MACHEV_PROBE_SPEC unset, the specification side (SpecFuzz/Main.lean) did not run" | tee "$out/c15.txt" >> "$out/check.txt"
+  echo "::warning title=MachEv row check::C15 (Spec rows) undecided: MACHEV_PROBE_SPEC unset, run the specification side off GitHub Actions (tools/machev-probe/c15.py)"
+fi
 if [ "$status" -eq 3 ]; then
   # Report mode: failed clauses are a warning annotation, not a red check, until the job becomes
   # a gate (MACHEV_PROBE_STRICT=1). Any other non-zero status is the checker failing.

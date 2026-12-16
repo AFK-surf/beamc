@@ -312,7 +312,7 @@ theorem bif_import_site {runtime : Runtime World} {source : LiftGuard.SourceProg
     rw [← this]; exact litsKept
   -- the operand prefix
   dsimp only at readRun
-  obtain ⟨readyT, events, setup, doneT, targetRead, _⟩ :=
+  obtain ⟨readyT, setup, doneT, targetRead, _⟩ :=
     LiftReadPrefix.read_list_loop_prefix site projected unique fits operandArgs sources width inRange linked
       rowAtF laterF typesF litsF _ site.state site.prefixRow t
       (alloc.vec.Vec.with_capacity ssa.ValId (Slice.len operandArgs)) 0#usize rfl (by simp)
