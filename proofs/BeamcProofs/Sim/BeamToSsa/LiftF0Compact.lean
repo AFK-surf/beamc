@@ -22,7 +22,8 @@ A closure creation (`make_fun3`, 171) meets `made` (callee, capture count), and 
 closure call with no exception edge (`call_fun` / `call_fun2`, 75 / 178) is a row too; a caller that
 needs nothing of closure creations takes `fun _ _ => True`. -/
 def F0Emit (direct made : ssa.FuncId → Nat → Prop) : ssa.SsaInstr → Prop
-  | .ConstSmall _ _ | .ConstAtom _ _ | .ConstNil _ | .Line _ | .RedsCheck _ | .HeapCheck _ => True
+  | .ConstSmall _ _ | .ConstAtom _ _ | .ConstNil _ | .ConstLiteral _ _ | .Line _ | .RedsCheck _
+  | .HeapCheck _ => True
   | .CallDirect dsts c args none => dsts.val.length = 1 ∧ direct c args.val.length
   | .MakeFun _ id free => made id free.val.length
   | .CallFun _ _ _ none => True

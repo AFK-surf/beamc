@@ -8,11 +8,17 @@
 //! own successor relation, its own read / write tables (conservative: an op it does not know
 //! reads everything and writes nothing), and its own reading of which fusion drops what.
 //!
+//! The same scan also runs the dense-dispatch gate on the selected code (`dense_index_writes`):
+//! every dense jump-table dispatch defines its index register `s0` from the key in the
+//! straight-line code before the dispatch label.
+//!
 //! Corpus: the repository's `.beam` fixtures; `SCAN_DIRS` (`:`-separated) adds more, e.g. the
 //! OTP 29 `lib` tree for the full run.
 
 use beamc_core::encode::verify::{Step, STEP_A64_PAIR, STEP_SITES};
-use beamc_core::mach::{reg_info, AluOp, Cond, MachOp, PhysMachFunction, PhysMachProgram, RegInfo};
+use beamc_core::mach::{
+    reg_info, AluOp, Cond, MachOp, PhysMachFunction, PhysMachProgram, RegInfo, ShiftOp, SwitchTableKind,
+};
 use beamc_core::Target;
 use std::path::{Path, PathBuf};
 
@@ -307,6 +313,91 @@ fn encode_steps(prog: &PhysMachProgram, fi: usize, f: &PhysMachFunction, target:
     std::mem::take(&mut w.steps[fi])
 }
 
+/// `op` writes register `reg` (the dense-dispatch gate's own table).
+fn writes_reg(op: &MachOp, reg: u8) -> bool {
+    match op {
+        MachOp::MovRR { dst, .. }
+        | MachOp::MovRI { dst, .. }
+        | MachOp::Load { dst, .. }
+        | MachOp::Lea { dst, .. }
+        | MachOp::AluRR { dst, .. }
+        | MachOp::AluRI { dst, .. }
+        | MachOp::Shift { dst, .. }
+        | MachOp::LoadIdx { dst, .. }
+        | MachOp::SetCC { dst, .. }
+        | MachOp::LeaSym { dst, .. }
+        | MachOp::PrimDesc { dst, .. } => *dst == reg,
+        _ => false,
+    }
+}
+
+/// Dense-dispatch gate: every dense jump-table dispatch (`Label(dispatch); TailJmpInd`) defines
+/// its index register `s0` from the key in the straight-line code before the dispatch label.
+///
+/// A dense dispatch is encoded as a load from `table[s0]`, so the selector's copy of the key into
+/// `s0` must survive the Mach peepholes. They once took `s0` for dead at the `TailJmpInd` and
+/// folded the copy into the bounds check, leaving a stale index (pgo's PostgreSQL authentication
+/// decoder took the catch-all clause). This inspects the selected code directly; it does not
+/// call the liveness checks it guards. Counts the dense dispatches into `dense` and pushes each
+/// without an index write onto `bad`.
+fn dense_index_writes(file: &Path, mach: &PhysMachProgram, s0: u8, dense: &mut usize, bad: &mut Vec<String>) {
+    for (fi, f) in mach.functions.iter().enumerate() {
+        for table in &f.jump_tables {
+            if !matches!(table.kind, SwitchTableKind::Dense) {
+                continue;
+            }
+            let Some(p) = f.ops.iter().position(|op| *op == MachOp::Label(table.dispatch)) else {
+                continue;
+            };
+            *dense += 1;
+            // Walk back over the straight-line code to the write that defines the index:
+            // `emit_table_index` copies the key into `s0` (`MovRR`; the peepholes may turn the
+            // copy into a reload or an immediate), then only subtracts the first key and shifts
+            // out the tag in place; a bounds check in between compares `s0` itself.
+            let mut k = p;
+            let mut written = false;
+            while k > 0 {
+                k -= 1;
+                let op = &f.ops[k];
+                match op {
+                    MachOp::AluRI { op: AluOp::Sub, dst, .. } | MachOp::Shift { op: ShiftOp::Shr, dst, .. }
+                        if *dst == s0 =>
+                    {
+                        continue
+                    }
+                    MachOp::MovRR { dst, src } if *dst == s0 && *src != s0 => {
+                        written = true;
+                        break;
+                    }
+                    MachOp::Load { dst, .. } | MachOp::MovRI { dst, .. } if *dst == s0 => {
+                        written = true;
+                        break;
+                    }
+                    // The bounds check between the copy and the dispatch tests the index.
+                    MachOp::CmpRI { a, .. } | MachOp::CmpRR { a, .. } if *a != s0 => break,
+                    _ => {}
+                }
+                if writes_reg(op, s0)
+                    || matches!(
+                        op,
+                        MachOp::Label(_)
+                            | MachOp::Jmp { .. }
+                            | MachOp::Ret
+                            | MachOp::TailJmpInd { .. }
+                            | MachOp::TailJmpFunc { .. }
+                    )
+                {
+                    break;
+                }
+            }
+            if !written {
+                let window = &f.ops[p.saturating_sub(4)..(p + 2).min(f.ops.len())];
+                bad.push(format!("{} fn {fi}: {window:?}", file.display()));
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 struct Tally {
     modules: usize,
@@ -315,6 +406,9 @@ struct Tally {
     bad: Vec<String>,
     planted: bool,
     planted_flags: bool,
+    /// Dense dispatches seen, and those without an index write (`dense_index_writes`).
+    dense: usize,
+    dense_bad: Vec<String>,
 }
 
 fn scan(target: Target) -> Tally {
@@ -329,6 +423,7 @@ fn scan(target: Target) -> Tally {
         let o = beamc_oracle::analyze_and_optimize_for(&bp, &ssa, target);
         let Ok(low) = beamc_core::lower_rt::lower_program(&o.optimized_ssa, target) else { continue };
         let Ok(mach) = beamc_core::mach::select_and_validate(&low, target, &o.witness.regalloc) else { continue };
+        dense_index_writes(&file, &mach, ri.s0, &mut t.dense, &mut t.dense_bad);
         let Ok((_, w)) = beamc_core::encode::encode_program_witness(&mach, target) else { continue };
         t.modules += 1;
         for (fi, f) in mach.functions.iter().enumerate() {
@@ -399,6 +494,7 @@ fn scan(target: Target) -> Tally {
     for b in t.bad.iter().take(40) {
         eprintln!("{b}");
     }
+    eprintln!("{target:?}: {} dense dispatches, {} without an index write", t.dense, t.dense_bad.len());
     t
 }
 
@@ -407,6 +503,8 @@ fn gate(target: Target) {
     assert!(t.modules > 0 && t.flag_steps > 0 && t.reg_steps > 0, "empty corpus");
     assert!(t.planted && t.planted_flags, "no step for a planted reader");
     assert!(t.bad.is_empty(), "{} fused steps with a live value", t.bad.len());
+    assert!(t.dense > 0, "{target:?}: the corpus has no dense dispatch");
+    assert!(t.dense_bad.is_empty(), "{target:?}: dense dispatches read a stale s0:\n{}", t.dense_bad.join("\n"));
 }
 
 #[test]

@@ -7,6 +7,14 @@
 //! The mutation gate (corrupted outputs must be rejected) is in
 //! `crates/beamc-bench/src/bin/beamc-verify-check.rs`. One test per binary: the switch is
 //! process-wide.
+//!
+//! The builds with the switch off also carry the `verify_object_tables` (V1.7d) corpus gate
+//! (`objtab`): for every module of the object-table corpus on every native target, the written
+//! stack-map, line and primitive tables are the validated ones, plain and with startup glue.
+//! It reuses these builds rather than compiling the corpus a second time; the mutation tests of
+//! the decoder are in `object_tables_tests`.
+
+mod objtab;
 
 use beamc_core::Target;
 use std::path::{Path, PathBuf};
@@ -92,21 +100,44 @@ fn validator_on_and_off_produce_identical_objects() {
     let corpus = repo_corpus();
     assert!(corpus.len() >= 100, "repository corpus not found ({} files)", corpus.len());
     let raws: Vec<Vec<u8>> = corpus.iter().map(|f| std::fs::read(f).expect("read")).collect();
+    // The object-table gate covers `objtab::corpus()`, a subset of this corpus (no module of it
+    // is left out).
+    let tables_corpus: std::collections::BTreeSet<PathBuf> = objtab::corpus().into_iter().collect();
+    let missing: Vec<_> = tables_corpus.iter().filter(|f| !corpus.contains(f)).collect();
+    assert!(missing.is_empty(), "object-table corpus modules outside the repository corpus: {missing:?}");
+    let in_tables: Vec<bool> = corpus.iter().map(|f| tables_corpus.contains(f)).collect();
     let jobs: Vec<(usize, Target)> =
         (0..raws.len()).flat_map(|i| TARGETS.into_iter().map(move |t| (i, t))).collect();
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
     // Reduction-check sites the validated builds hand out (`CompiledProgram.reds_sites`).
     let sites = std::sync::atomic::AtomicUsize::new(0);
-    let run_all = |verify: bool| -> Vec<Result<Vec<u8>, String>> {
+    // Each build's object, and with the switch off, for a module of the object-table corpus, what
+    // the object-table gate found.
+    type Built = (Result<Vec<u8>, String>, Option<objtab::Outcome>);
+    let run_all = |verify: bool| -> Vec<Built> {
         beamc_driver::set_verify_encoded(verify);
-        let mut results: Vec<Option<Result<Vec<u8>, String>>> = vec![None; jobs.len()];
+        let mut results: Vec<Option<Built>> = (0..jobs.len()).map(|_| None).collect();
+        // Each thread takes the next job from a shared counter, largest module first: the module
+        // sizes differ a lot, and fixed chunks left cores idle while the thread with the large
+        // modules finished.
+        let mut order: Vec<usize> = (0..jobs.len()).collect();
+        order.sort_by_key(|&k| std::cmp::Reverse(raws[jobs[k].0].len()));
+        let next = std::sync::atomic::AtomicUsize::new(0);
         std::thread::scope(|scope| {
-            let chunk = jobs.len().div_ceil(threads);
-            for (slots, work) in results.chunks_mut(chunk).zip(jobs.chunks(chunk)) {
+            let mut workers = Vec::new();
+            for _ in 0..threads {
                 let raws = &raws;
                 let sites = &sites;
-                scope.spawn(move || {
-                    for (slot, &(i, target)) in slots.iter_mut().zip(work) {
+                let jobs = &jobs;
+                let next = &next;
+                let order = &order;
+                let corpus = &corpus;
+                let in_tables = &in_tables;
+                workers.push(scope.spawn(move || {
+                    let mut out = Vec::new();
+                    while let Some(&k) = order.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                        let (i, target) = jobs[k];
+                        let mut tables = None;
                         let r = beamc_driver::compile_beams(&[&raws[i]], target, true)
                             .map_err(|e| format!("{e:?}"))
                             .and_then(|p| {
@@ -149,11 +180,27 @@ fn validator_on_and_off_produce_identical_objects() {
                                     assert!(ok, "{target:?}: reds site {a:#x} (cost {c}) is not the plain decrement: {:02x?}", &b[..b.len().min(8)]);
                                 }
                                 sites.fetch_add(p.reds_sites.len(), std::sync::atomic::Ordering::Relaxed);
-                                beamc_driver::write_object(&p)
+                                let obj = beamc_driver::write_object(&p).map_err(|e| format!("{e:?}"));
+                                if !verify && in_tables[i] {
+                                    tables = Some(match &obj {
+                                        Ok(obj) => objtab::check(&corpus[i], target, &p, obj),
+                                        Err(e) => objtab::Outcome {
+                                            failures: vec![format!("{target:?} {}: object: {e}", corpus[i].display())],
+                                            ..Default::default()
+                                        },
+                                    });
+                                }
+                                obj
                             });
-                        *slot = Some(r);
+                        out.push((k, (r, tables)));
                     }
-                });
+                    out
+                }));
+            }
+            for w in workers {
+                for (k, r) in w.join().unwrap_or_else(|e| std::panic::resume_unwind(e)) {
+                    results[k] = Some(r);
+                }
             }
         });
         results.into_iter().map(|r| r.expect("build ran")).collect()
@@ -166,8 +213,8 @@ fn validator_on_and_off_produce_identical_objects() {
     let mut checked = 0usize;
     let mut failures = Vec::new();
     for (k, &(i, target)) in jobs.iter().enumerate() {
-        let Ok(off) = &off[k] else { continue };
-        match &on[k] {
+        let Ok(off) = &off[k].0 else { continue };
+        match &on[k].0 {
             Ok(on) if on == off => checked += 1,
             Ok(_) => failures.push(format!("{target:?} {}: object bytes differ", corpus[i].display())),
             Err(e) => failures.push(format!("{target:?} {}: rejected: {e}", corpus[i].display())),
@@ -178,6 +225,17 @@ fn validator_on_and_off_produce_identical_objects() {
     assert!(checked >= 300, "too few module builds checked: {checked}");
     // Every successful build with the switch on went through the validator (none was served
     // unvalidated, e.g. from a cache).
-    let succeeded = on.iter().filter(|r| r.is_ok()).count() as u64;
+    let succeeded = on.iter().filter(|r| r.0.is_ok()).count() as u64;
     assert_eq!(ran, succeeded, "validator runs {ran} != successful verified builds {succeeded}");
+
+    // Object-table gate, per target, over the modules of its corpus that compile.
+    for target in TARGETS {
+        let outcomes: Vec<&objtab::Outcome> = jobs
+            .iter()
+            .zip(&off)
+            .filter(|((_, t), _)| *t == target)
+            .filter_map(|(_, built)| built.1.as_ref())
+            .collect();
+        objtab::gate(target, &outcomes);
+    }
 }

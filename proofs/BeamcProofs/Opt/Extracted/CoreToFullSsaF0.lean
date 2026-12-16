@@ -4,7 +4,8 @@ import BeamcProofs.Opt.Extracted.CoreToFullSsa
 /-!
 **The reference translation on F0 rows** (C3, `REFERENCE-F0`). A program whose functions are
 nonempty and whose rows are the ones the lifter emits for the F0 fragment after compaction
-(constants typed `Term`, `line`, reduction checks; `Return`, an arity-correct `Jump`, a builtin
+(constants typed `Term`, a module literal's constant of a literal the link resolves, `line`,
+reduction checks; `Return`, an arity-correct `Jump`, a builtin
 or `apply` tail call, a direct tail call to a linked boxed callee, `Unreachable`), and the closure
 rows of the funs/apply package (`MakeFun`, a non-raising `CallFun` / `CallApply`, `TailCallFun`), is
 in the domain of `CoreToFullSsa.program`, for any `external`. Three rows read the program link:
@@ -38,6 +39,7 @@ names a function of the link whose closure entry captures exactly the free value
 non-tail direct call names a callee `DirectCallOk` accepts. -/
 def RefInstr (link : Link) (f : ssa.SsaFunction) : ssa.SsaInstr → Prop
   | .ConstSmall dst _ => f.val_types.val[dst.val]? = some .Term
+  | .ConstLiteral dst id => f.val_types.val[dst.val]? = some .Term ∧ (link.literal id.val).isSome
   | .ConstAtom _ _ | .ConstNil _ | .Line _ | .RedsCheck _ | .HeapCheck _ => True
   | .CallFun _ _ _ none | .CallApply _ _ _ _ none => True
   | .MakeFun _ id free => ∃ callee pc fnEntry, link.callee id = some (callee, pc) ∧
@@ -74,6 +76,10 @@ theorem instr_isSome {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
   cases ins <;> try simp only [RefInstr] at ok
   case ConstSmall dst n =>
     simp [instr, smallValue, valueType, ok]
+  case ConstLiteral dst id =>
+    obtain ⟨typed, linked⟩ := ok
+    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp linked
+    simp [instr, valueType, typed, hv]
   case CallFun dst fn args fail =>
     cases fail with
     | none => simp [instr]

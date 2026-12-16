@@ -1122,14 +1122,15 @@ theorem lower_local_tail (hd : beam.decode_module bytes = ok (.Ok d)) {ctx : Con
 def ProjOk (spec : LiftAdmit.OpSpec) : Prop :=
   ∀ {link : Linkage} {m d : BeamModule} {bytes : Slice U8}, beam.decode_module bytes = ok (.Ok d) →
     m = stripReflection d → (∀ a ∈ m.atoms.val, a ∈ link.names) → TablesNarrow m →
-    ∀ {lits : List (Option FullVal)} {ctx : Context}, moduleContext link m lits = some ctx →
+    ∀ {lits : List (Option FullVal)}, (∀ i, i < m.literals.val.length → ∃ v, lits[i]? = some (some v)) →
+    ∀ {ctx : Context}, moduleContext link m lits = some ctx →
     ∀ {ins : BeamInstr}, ins ∈ m.code.val → ins.opcode.val = spec.opcode → spec.shape ins →
       ∀ pc : Nat, (lowerInstruction ctx pc ins).isSome
 
 set_option hygiene false in
 /-- The decoded operand facts of `ins` every `projects` case starts from. -/
 local macro "proj_start" : tactic => `(tactic| (
-  intro link m d bytes hd hm atomsIn narrow lits ctx hctx ins mem op shape pc
+  intro link m d bytes hd hm atomsIn narrow lits litsTotal ctx hctx ins mem op shape pc
   simp only [LiftAdmit.specLabel, LiftAdmit.specFuncInfo, LiftAdmit.specIntCodeEnd, LiftAdmit.specCall,
     LiftAdmit.specCallLast, LiftAdmit.specCallOnly, LiftAdmit.specReturn, LiftAdmit.specMove,
     LiftAdmit.specCallExtOnly, LiftAdmit.specLine, LiftAdmit.specTestHeap,
@@ -1212,6 +1213,11 @@ theorem proj_move : ProjOk LiftAdmit.specMove := by
     simp [source, register, immediate, hid]
   · have hr : _ < 1024 := srcRng
     simp [source, register, hr]
+  · -- a module literal (the literal-move switch): every literal of the module converts
+    rename_i i
+    have hi : i.val < m.literals.val.length := srcRng
+    obtain ⟨v, hv⟩ := litsTotal i.val hi
+    simp [source, register, immediate, hv]
   · simp [source, register, immediate]
 
 theorem proj_callExtOnly : ProjOk LiftAdmit.specCallExtOnly := by
@@ -1337,11 +1343,12 @@ theorem projects_all : ∀ spec ∈ LiftAdmit.admittedSpecs, ProjOk spec :=
 /-- Every admitted instruction of a decoded module lowers under the reference front end. -/
 theorem lower_f0 (hd : beam.decode_module bytes = ok (.Ok d)) (hm : m = stripReflection d)
     (atomsIn : ∀ a ∈ m.atoms.val, a ∈ link.names) (narrow : TablesNarrow m)
-    {lits : List (Option FullVal)} {ctx : Context} (hctx : moduleContext link m lits = some ctx)
+    {lits : List (Option FullVal)} (litsTotal : ∀ i, i < m.literals.val.length → ∃ v, lits[i]? = some (some v))
+    {ctx : Context} (hctx : moduleContext link m lits = some ctx)
     {ins : BeamInstr} (mem : ins ∈ m.code.val) (f0 : LiftAdmit.Admitted ins) (pc : Nat) :
     (lowerInstruction ctx pc ins).isSome := by
   obtain ⟨spec, specMem, op, shape, _⟩ := f0
-  exact projects_all spec specMem hd hm atomsIn narrow hctx mem op shape pc
+  exact projects_all spec specMem hd hm atomsIn narrow litsTotal hctx mem op shape pc
 
 end Lower
 
@@ -1362,7 +1369,8 @@ theorem projectModule_some {link : Linkage} {m d : BeamModule} {bytes : Slice U8
     (atomsIn : ∀ a ∈ m.atoms.val, a ∈ link.names) (narrow : TablesNarrow m)
     (atomsUnique : m.atoms.val.Nodup)
     (exportsUnique : (m.exports.val.map fun e => (e.fun_atom.val, e.arity.val)).Nodup)
-    (f0 : ∀ ins ∈ m.code.val, LiftAdmit.Admitted ins) (literals : List (Option FullVal)) :
+    (f0 : ∀ ins ∈ m.code.val, LiftAdmit.Admitted ins) (literals : List (Option FullVal))
+    (litsTotal : ∀ i, i < m.literals.val.length → ∃ v, literals[i]? = some (some v)) :
     ∃ p, projectModule link m literals = some p := by
   subst hm
   set m := stripReflection d with hmDef
@@ -1395,7 +1403,7 @@ theorem projectModule_some {link : Linkage} {m d : BeamModule} {bytes : Slice U8
     obtain ⟨pc, hpc⟩ : ∃ pc, ctx.offsets[i]? = some pc :=
       ⟨_, Array.getElem?_eq_getElem (by omega)⟩
     obtain ⟨out, hout⟩ := Option.isSome_iff_exists.mp
-      (lower_f0 hd rfl atomsIn narrow hctx insMem (f0 ins insMem) pc)
+      (lower_f0 hd rfl atomsIn narrow litsTotal hctx insMem (f0 ins insMem) pc)
     simp [hpc, hout]
   have exportOne : ∀ e ∈ m.exports.val, ∃ atom pc, atomId link m e.fun_atom.val = some atom ∧
       ctx.pc e.label.val = some pc := by
@@ -1744,6 +1752,8 @@ theorem sourceProjects_narrow {raw : List (Slice Std.U8)} {target : BeamcCore.Op
     (inFragment : ∀ i m, st.beam.modules.val[i]? = some m →
       Fragment.InFragment link m (moduleLiterals link st.beam.modules.val i))
     (tables : ∀ m ∈ st.beam.modules.val, TablesNarrow m)
+    (litsTotal : ∀ k m, st.beam.modules.val[k]? = some m → ∀ i, i < m.literals.val.length →
+      ∃ v, (moduleLiterals link st.beam.modules.val k)[i]? = some (some v))
     (namesDistinct : ∀ (i j : Nat) (m m' : BeamModule), st.beam.modules.val[i]? = some m →
       st.beam.modules.val[j]? = some m' → m.«name» = m'.«name» → i = j) :
     ∃ raw names, LiftSourceNames.projectModules link plan
@@ -1799,6 +1809,7 @@ theorem sourceProjects_narrow {raw : List (Slice Std.U8)} {target : BeamcCore.Op
     have uniq := (inFragment k m hm).exportsUnique
     obtain ⟨p, hp⟩ := projectModule_some hd hmd atomsIn (tables m mem)
       (inFragment k m hm).atomsUnique uniq (f0 m mem) (moduleLiterals link st.beam.modules.val k)
+      (litsTotal k m hm)
     have funsUnique := ConformanceUnique.check_conformance_unique
       (ConformanceUnique.validate_module_conformance (decode_module_validated hd))
     subst hmd
@@ -1850,7 +1861,9 @@ theorem CompileSpec.sourceProjects {raw : List (Slice Std.U8)} {target : BeamcCo
     {plan : BeamcCore.Lift.ssa.program.LiftPlan}
     (prepared : BeamcCore.Lift.ssa.program.lift_prepare st.beam = ok (.Ok plan))
     (inFragment : ∀ i m, st.beam.modules.val[i]? = some m →
-      Fragment.InFragment link m (moduleLiterals link st.beam.modules.val i)) :
+      Fragment.InFragment link m (moduleLiterals link st.beam.modules.val i))
+    (litsTotal : ∀ k m, st.beam.modules.val[k]? = some m → ∀ i, i < m.literals.val.length →
+      ∃ v, (moduleLiterals link st.beam.modules.val k)[i]? = some (some v)) :
     ∃ raw names, LiftSourceNames.projectModules link plan
       (moduleLiterals link st.beam.modules.val) = some (raw, names) := by
   have h := compiled.narrow
@@ -1858,7 +1871,7 @@ theorem CompileSpec.sourceProjects {raw : List (Slice Std.U8)} {target : BeamcCo
   obtain ⟨⟨narrow, _, _, _⟩, _, t, ht, tge, -⟩ := Narrow.check_narrow_ok' h
   have untabled := first_untabled_module_ok ht tge
   refine sourceProjects_narrow compiled linked prepared inFragment
-    (fun m mem => ?_) (fun i j m m' hm hm' same => ?_)
+    (fun m mem => ?_) litsTotal (fun i j m m' hm hm' same => ?_)
   · obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem mem
     exact (untabled i hi).1
   · obtain ⟨hi, rfl⟩ := List.getElem?_eq_some_iff.mp hm

@@ -124,8 +124,14 @@ row missing from `General.stages.tsv` counts as not proved).
 **Headline reading (b)**, measured and never part of the theorem (item 12), on hello's boot
 closure (today 88 modules / 8,285 functions; the denominator follows the closure SF / P2 report
 for the train), three parts, reported by SF for every train:
-- **(b1) Binary.** Does the whole-program certified build produce a binary (`yes` / `no`)? If
-  yes: does it run to completion, and is its stdout byte-equal to `erl`'s (`yes` / `no`)?
+- **(b1) Certified and running** (lead 12-15): `yes` only when all four hold, checked in this
+  order: the whole-program certified build produces a binary; it exits 0; its output is
+  byte-equal to `erl`'s; the runtime gate never fired (`R-RT-BIF-GATE`, exit 78). Otherwise
+  `no(<first that fails>)`, a gated run as `gate@<what the gate refused>`
+  (`scripts/headline/b1.py`). **hello is verified-compiled only when (b1) is `yes` and
+  `hello-vacuous` is 0** (`proofs/scoreboard/HELLO_VACUOUS.jsonl` plus every TCB-UNTESTED row
+  not in `HELLO_VACUOUS_EXCLUDED.jsonl`; status line `hv N`, `hv N(prod)` while its rows are
+  judged on the production build because there is no certified binary).
 - **(b2) Per-function acceptance** `N / denominator` (`beamc-bench` `b2-census`, #1601): the
   functions (no `module_info`) the certified build refuses neither for themselves (lift fragment,
   the function part of `check_narrow`, certified `lower_rt`, the linear / cert check, own
@@ -149,7 +155,7 @@ only.
 - `model.LoadsImage obj …`, seven trusted clauses about the runtime / loader (each a TCB / META row): `coherent` (TCB-ORACLE), `interned` (META-RT), `booting` (META-LOAD: G1 entry state, boot frame, `entered_args`), `marks` (META-RT), `loads` (META-LOAD: the object's atom table), `bifTable` (R-RT-BIFTABLE), `thunkReturn` (THUNK-RETURN, META-RT).
 - `SafeFrom (sourceStep …) start` (inside `EndToEndRefines`): the refinement is promised only for source entries from which the reference semantics never gets stuck. Where the source BEAM program has no defined behaviour (the reference step is stuck: e.g. an operation outside the modelled fragment, or a case the reference semantics leaves undefined), the statement says nothing about that call (CONCLUSION_ANTECEDENTS; non-emptiness: `F0Safe.f0Module_safeFrom`).
 - linux-x86_64 only (AArch64: by refusal, item 3).
-- only programs the narrow certified build accepts (item 2); a module with a literal table is accepted when its code reads no literal (literal-reading opcodes are outside the narrow fragment).
+- only programs the narrow certified build accepts (item 2); a module's literals are read only by `move {literal, i} -> x` (#1743), with every pool node narrow; a pointer literal is then refused by selection's linear check (uncovered `ConstLiteral`) before cert-69, so only immediate literals pass until ISA-DATA-RELOC (SCOPE_REJECT cert-69).
 
 Reservations, each with its row:
 
@@ -246,8 +252,12 @@ Reservations, each with its row:
 12. **Acceptance today** (measured, not part of the theorem; reading (b) on hello's OTP boot
     closure, 88 modules / 8,285 functions: the 82 of hello plus `erl_init`, `zlib`, `erl_tracer`,
     `prim_buffer`, `prim_socket`, `prim_net`):
-    - **(b1)** no: the whole-program certified build refuses (`ssa_lift`: an instruction outside
-      the allowlist, or a fallthrough into a label);
+    - **(b1)** `no(binary)`: the whole-program certified build refuses (`ssa_lift`: an
+      instruction outside the allowlist, or a fallthrough into a label); `hello-vacuous` 28 on the
+      production build (6 rows decided against hello88 by SF's probes, and the 22 TCB-UNTESTED rows
+      not in `HELLO_VACUOUS_EXCLUDED.jsonl`, which fail closed: `U-RT-FUN-ROWS` of #1631 and #1724's
+      `U-N-CLOSED` / `U-RT-SEPARATED` among them; 26 before #1724, which lands in the same train;
+      #1693, #1724, 12-16);
     - **(b2)** **1 / 8,285** (`hello:main/0`), `fn_only` 51; module-level refusals in 85 of 88
       modules (literal table 85, on_load, tables, `erlang` module 1) (`b2-census`, #1601, at main
       `ee7ed785`);

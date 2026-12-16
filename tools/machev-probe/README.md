@@ -123,3 +123,18 @@ mode as `run.sh`; it writes `gccheck.txt` itself, and exits non-zero (not 3) whe
 the gdb probe fails.
 This checks the value the roots represent, not the heap words: a collector that copied a binary
 child to a wrong but equal-looking place would pass.
+
+## Trusted assertions and their probes (`hv_probe.py`)
+
+`hv_probe.py` lists, mechanically, what a real run of hello88 could falsify: the fields of
+`NativeModel.LoadsImage` (Top/General.lean), the top-level conjuncts of every `RowSem.holds` branch and
+of `RowSat` (Sim/MachEv.lean), and the rows of `proofs/scoreboard/TCB.jsonl`. Each gets a verdict
+pinned to its text: `probe:<clauses>` (a probe decides it on hello88), `hv:<id>` (decided false, a
+HELLO_VACUOUS row), `untested:<id>` (no probe; a TCB_UNTESTED row registers it, so hello-vacuous counts
+it), `untested` (no probe and no row: hello-vacuous should count it and does not yet) or `model`
+(the model's own bookkeeping, nothing a run could falsify). `--check` fails on an assertion without a
+verdict (new, or its text changed) and on a verdict citing an id that does not exist; `--tsv` writes
+the table. Conjuncts are split by Lean's precedence: a top-level `→` / `↔` / `∨` keeps the whole
+statement one assertion, and a conjunct starting with `if` / `match` / `∀` / `∃` / `fun` / `let` runs to
+the end. On #1693's tree: 60 assertions, probe 20, hv 10, untested 25 (each under its TCB_UNTESTED
+row; U-N-CLOSED and U-RT-SEPARATED added here), model 5.

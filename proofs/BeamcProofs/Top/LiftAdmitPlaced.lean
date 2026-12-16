@@ -3,6 +3,7 @@ import BeamcProofs.Top.LiftB0Heap
 import BeamcProofs.Top.LiftHopF0Jump
 import BeamcProofs.Top.LiftF0Import
 import BeamcProofs.Top.LiftB0Resolve
+import BeamcProofs.Top.LiftB0Literal
 
 /-! **The `placed` field of the admission table (C3 design 12-15, Level 0, D r1).** At a frame
 placement whose bytecode is an admitted instruction, the pair is a continuing site when the source
@@ -205,8 +206,12 @@ theorem placed_move : PlacedOk LiftAdmit.specMove := by
     · obtain ⟨r, rfl⟩ := register
       exact move_register_f0 pi.inputs pi.bridge setting allowed site fetched family moves found op args srcOk
         dstOk lowered rfl
-    · exact move_literal_f0 pi.inputs pi.consts setting allowed site fetched family moves found op args f0src
-        (fun r same => register ⟨r, same⟩) srcOk dstOk lowered rfl
+    · by_cases literal : ∃ i, a = .LiteralRef i
+      · obtain ⟨i, rfl⟩ := literal
+        exact LiftB0Literal.move_literal_ref_f0 pi.inputs pi.consts setting allowed tailBif.recordFree site
+          fetched found op args srcOk dstOk lowered rfl
+      · exact move_literal_f0 pi.inputs pi.consts setting allowed site fetched family moves found op args f0src
+          (fun r same => register ⟨r, same⟩) (fun i same => literal ⟨i, same⟩) srcOk dstOk lowered rfl
   · -- a `move` continues or is stuck
     exfalso
     cases r : FullBeam.Src.read s.frame.regs src with

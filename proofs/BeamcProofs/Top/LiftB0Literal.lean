@@ -8,8 +8,8 @@ pushed), whose linked form is `move [constant (programLink.literal lit_map[i])]`
 (`LiftLiteralSite.placement_literals`, premise `RecordFreeLiterals`). The rest is the shared
 constant-move core `LiftF0Sites.move_constant_site`, as for the F0 immediates.
 
-The F0 fragment does not admit `LiteralRef` (`LiftF0Rows.F0Src`); when the narrow switch admits it,
-this site joins the F0 `move` family.
+The literal-move switch admits `LiteralRef` (`LiftF0Rows.F0Src`): `move_literal_ref_f0` is this site
+in the F0 hop, the `LiteralRef` branch of `LiftAdmitPlaced.placed_move`.
 -/
 import BeamcProofs.Top.LiftF0Sites
 import BeamcProofs.Top.LiftLiteralSite
@@ -65,5 +65,52 @@ theorem move_literal_ref (consts : ConstInputs) (uniqueIds : UniqueIds) (placeme
       obtain rfl := (Result.ok_injective built).symm
       exact LiftReadPrefix.literal_lowered typed linked)
     fetched
+
+/-- **L14 in the F0 hop** (the literal-move switch): a placed `move {literal, i} → dst` of an
+admitted program, from the hop's inputs (`F0Inputs`, `ConstInputs`) and the narrow check's
+record-free literals, is a continuing site, as `LiftF0Sites.move_literal_f0` is for the immediates. -/
+theorem move_literal_ref_f0 (inputs : F0Inputs) (consts : ConstInputs)
+    {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
+    {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram} {s t : State World}
+    {instruction : LiftGuard.SourceInstruction}
+    (setting : Setting runtime core real lifted folded) (allowed : F0Only real)
+    (recordFree : LiftLiteralValue.RecordFreeLiterals real.beam)
+    (site : FramePlacement core s.frame t.frame)
+    (fetched : folded.fetch s.frame.point = some instruction)
+    {ins : beam.BeamInstr} {i : U32} {b : beam.BeamArg} {src : FullBeam.Src} {dst : Nat}
+    (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins) (opcode : ins.opcode.val = 64)
+    (args : ins.args.val = [.LiteralRef i, b]) (srcOk : site.context.src (.LiteralRef i) = some src)
+    (dstOk : Frontend.register b = some dst)
+    (lowered : LiftGuard.lowerSource site.context s.frame.point.pc ins =
+      some [.reference (.exec .move [src] [dst])])
+    (isMove : instruction = .reference (.exec .move [src] [dst])) :
+    ∃ width, ContinuingSite runtime folded lifted core s t width := by
+  have opcode16 : ins.opcode = 64#u16 := UScalar.eq_of_val_eq (by simpa using opcode)
+  obtain ⟨stop, stopAt, within⟩ := inputs.inside runtime core real lifted folded s t setting site ins found
+    (by rw [opcode16]; with_unfolding_all decide)
+  have offset := inputs.inBlock runtime core real lifted folded s t ins _ setting allowed site found lowered
+  have regs := inputs.below runtime core real lifted folded s t ins setting site stop stopAt within found
+  have dstBelow : RegisterBelow site.state.lay b := regs b (by simp [args])
+  have noY := inputs.noY runtime core real lifted folded s.frame t.frame setting allowed site
+  rcases register_dst dstOk with ⟨d, rfl, small, rfl⟩ | ⟨d, rfl, _, rfl⟩ | ⟨d, isY, ty, rfl⟩
+  rotate_left
+  · exfalso
+    simp only [RegisterBelow, noY] at dstBelow
+    omega
+  · exact absurd rfl (inputs.dstPlain runtime core real lifted folded s.frame t.frame ins _ _ setting allowed
+      site found opcode args d isY ty)
+  have dstRange : (Register.x d).inRange site.state := dstBelow
+  -- the source is the context's literal `i`
+  obtain ⟨value, rfl, resolved⟩ : ∃ value, src = .lit value ∧
+      site.context.literals[i.val]? = some (some value) := by
+    have e : site.context.src (.LiteralRef i) = (Frontend.immediate site.context.link site.context.module
+        site.context.literals (.LiteralRef i)).map FullBeam.Src.lit := by
+      simp [Frontend.Context.src, Frontend.source, Frontend.register]
+    rw [e] at srcOk
+    obtain ⟨value, imm, rfl⟩ := Option.map_eq_some_iff.mp srcOk
+    exact ⟨value, rfl, Frontend.literalValue_resolves imm⟩
+  rw [isMove] at fetched
+  exact ⟨some 1, .placed site (move_literal_ref consts inputs.uniqueIds inputs.fits setting recordFree site
+    found opcode16 args small dstRange stopAt within offset resolved fetched)⟩
 
 end BeamcProofs.Top.LiftB0Literal

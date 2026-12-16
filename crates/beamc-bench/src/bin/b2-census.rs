@@ -139,7 +139,8 @@ fn main() {
     let nr = narrow_report(&beam, &lifted);
     let clear = nr.module.iter().all(|b| *b == 0)
         && nr.functions.iter().all(|fs| fs.iter().all(|f| f.1 == 0))
-        && nr.lifted.iter().all(|b| !*b);
+        && nr.lifted.iter().all(|b| !*b)
+        && !nr.pool;
     if clear != beamc_core::ssa::check_narrow(&beam, &lifted, true).is_ok() {
         fail(format!("narrow_report (clear: {clear}) disagrees with check_narrow: a check is missing from it"));
     }
@@ -150,7 +151,10 @@ fn main() {
         let one = BeamProgram { modules: vec![m.clone()] };
         if let Ok(l1) = beamc_core::ssa::lift_program(&one) {
             let r = narrow_report(&one, &l1);
-            let c = r.module[0] == 0 && r.functions[0].iter().all(|f| f.1 == 0) && r.lifted.iter().all(|b| !*b);
+            let c = r.module[0] == 0
+                && r.functions[0].iter().all(|f| f.1 == 0)
+                && r.lifted.iter().all(|b| !*b)
+                && !r.pool;
             if c != beamc_core::ssa::check_narrow(&one, &l1, true).is_ok() {
                 fail(format!("narrow_report (clear: {c}) disagrees with check_narrow on module {}", m.name));
             }
@@ -332,6 +336,7 @@ fn main() {
         let _ = writeln!(o, "#count\tstage:{n}\t{}", stage_ok[k]);
     }
     let _ = writeln!(o, "#check\tnarrow_report agrees with check_narrow on the program and on {} modules alone ({} clear)", agree.0, agree.1);
+    let _ = writeln!(o, "#pool\t{}\t(literal pool nodes: {})", if nr.pool { "refused" } else { "clear" }, lifted.literals.len());
     let _ = writeln!(o, "#count\tcsr_sp\t{n_csr}\t(saved_csr_mask != 0 and a safepoint)");
     for (k, m) in beam.modules.iter().enumerate() {
         if !mod_why[k].is_empty() {

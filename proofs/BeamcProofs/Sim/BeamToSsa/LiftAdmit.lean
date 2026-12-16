@@ -26,16 +26,17 @@ namespace BeamcProofs.Sim.BeamToSsa.LiftF0Rows
 open Aeneas Aeneas.Std Result beamc_core
 open BeamcCore.Lift
 
-/-- The sources an F0 `move` reads: an x register, an atom, `[]`, or a small integer. -/
+/-- The sources an F0 `move` reads: an x register, an atom, `[]`, a small integer, or a module
+literal (`move {literal, i}`, the literal-move switch). -/
 def F0Src : beam.BeamArg → Prop
-  | .XReg _ | .Atom _ | .Nil => True
+  | .XReg _ | .Atom _ | .Nil | .LiteralRef _ => True
   | .LiteralInt v => ssa.program.small_fits v = ok true
   | _ => False
 
-/-- A scalar operand of an F0 instruction: `u`, an atom, `[]`, an integer, an x register or a label
-(no y or float register: `compute_layout` then counts only x registers). -/
+/-- A scalar operand of an F0 instruction: `u`, an atom, `[]`, an integer, an x register, a label or a
+module literal (no y or float register: `compute_layout` then counts only x registers). -/
 def F0Leaf : beam.BeamArg → Prop
-  | .Unsigned _ | .Atom _ | .Nil | .LiteralInt _ | .XReg _ | .Label _ => True
+  | .Unsigned _ | .Atom _ | .Nil | .LiteralInt _ | .XReg _ | .Label _ | .LiteralRef _ => True
   | _ => False
 
 /-- An operand of an F0 instruction: a scalar operand, or a list of them (`make_fun3`'s free
@@ -84,9 +85,20 @@ def makeFunShape (ins : beam.BeamInstr) : Prop :=
 def callFunShape (ins : beam.BeamInstr) : Prop :=
   ∃ n : U64, ins.args.val = [.Unsigned n] ∧ n.val ≤ 255
 
-/-- `call_fun2 Tag Arity Func`: a closure call of at most 255 arguments of an F0 source. -/
+/-- The closure operand of an F0 `call_fun2`: an F0 source that is not a module literal (an x
+register, an atom, `[]` or a small integer; a literal closure call is not admitted). -/
+def F0FunSrc : beam.BeamArg → Prop
+  | .XReg _ | .Atom _ | .Nil => True
+  | .LiteralInt v => ssa.program.small_fits v = ok true
+  | _ => False
+
+theorem F0FunSrc.f0Src {f : beam.BeamArg} (h : F0FunSrc f) : LiftF0Rows.F0Src f := by
+  cases f <;> simp_all [F0FunSrc, LiftF0Rows.F0Src]
+
+/-- `call_fun2 Tag Arity Func`: a closure call of at most 255 arguments of an F0 closure operand
+(`F0FunSrc`). -/
 def callFun2Shape (ins : beam.BeamInstr) : Prop :=
-  ∃ (tag f : beam.BeamArg) (n : U64), ins.args.val = [tag, .Unsigned n, f] ∧ n.val ≤ 255 ∧ F0Src f
+  ∃ (tag f : beam.BeamArg) (n : U64), ins.args.val = [tag, .Unsigned n, f] ∧ n.val ≤ 255 ∧ F0FunSrc f
 
 /-! ### The table -/
 

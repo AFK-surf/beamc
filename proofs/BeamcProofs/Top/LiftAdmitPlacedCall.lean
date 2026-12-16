@@ -286,12 +286,12 @@ theorem placedCont_callFun : PlacedCont LiftAdmit.specCallFun := by
 
 /-- A constant closure operand of `call_fun2` (an atom, `[]` or a small integer: `F0Src`) is not a
 closure. -/
-theorem src_const_not_fn {ctx : Frontend.Context} {f : beam.BeamArg} (f0 : LiftF0Rows.F0Src f)
+theorem src_const_not_fn {ctx : Frontend.Context} {f : beam.BeamArg} (f0 : LiftAdmit.F0FunSrc f)
     (notReg : ∀ r, f ≠ .XReg r) {src : FullBeam.Src} (decoded : ctx.src f = some src)
     {regs : RegFile} {v : FullVal} (read : src.read regs = some v) : ∀ target captures, v ≠ .fn target captures := by
   intro target captures isFn
   subst isFn
-  cases f <;> (try simp only [LiftF0Rows.F0Src] at f0)
+  cases f <;> (try simp only [LiftAdmit.F0FunSrc] at f0)
   all_goals first
     | exact notReg _ rfl
     | (simp only [Frontend.Context.src, Frontend.source, Frontend.register, Frontend.immediate] at decoded

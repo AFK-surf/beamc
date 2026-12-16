@@ -21,7 +21,7 @@ open scoped BeamcProofs.Sim.BeamToSsa.LiftF0Rows
 
 /-- A scalar operand `compute_layout` reads only into the X area, if at all. -/
 def SimpleLeaf : beamc_core.beam.BeamArg → Prop
-  | .Unsigned _ | .Atom _ | .Nil | .LiteralInt _ | .XReg _ | .Label _ => True
+  | .Unsigned _ | .Atom _ | .Nil | .LiteralInt _ | .XReg _ | .Label _ | .LiteralRef _ => True
   | _ => False
 
 /-- An operand `compute_layout` reads only into the X area, if at all: a scalar one, or a list of

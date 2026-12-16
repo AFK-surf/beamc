@@ -227,7 +227,21 @@ jobs:
             | diff -u tests/fixtures/f0/f0-trace.txt -
       - name: verify_encoded mutation check (fixtures, x86-64 / AArch64 / macOS AArch64; any escape fails)
         if: steps.check-paths.outputs.skip != 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
-        run: cargo run -q -p beamc-bench --bin beamc-verify-check --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1' -- tests/fixtures
+        # One process per target, side by side: the targets are independent (each takes its own
+        # seed), so this is the run without `--target` split three ways.
+        run: |
+          cargo build -q -p beamc-bench --bin beamc-verify-check --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1'
+          pids=()
+          for t in linux-x86_64 linux-aarch64 macos-aarch64; do
+            target/debug/beamc-verify-check --target "$t" tests/fixtures > "$RUNNER_TEMP/verify-$t.log" 2>&1 &
+            pids+=($!)
+          done
+          status=0
+          for i in 0 1 2; do
+            wait "${pids[$i]}" || status=1
+          done
+          cat "$RUNNER_TEMP"/verify-linux-x86_64.log "$RUNNER_TEMP"/verify-linux-aarch64.log "$RUNNER_TEMP"/verify-macos-aarch64.log
+          exit "$status"
       - name: Drop Cargo units this build did not use (main)
         if: steps.check-paths.outputs.skip != 'true' && (github.ref == 'refs/heads/main' && steps.check-cargo-cache.outputs.cache-hit != 'true')
         run: bash scripts/ci-prune-cargo-target.sh prune
@@ -523,13 +537,38 @@ jobs:
             docker pull --quiet "$PLAYWRIGHT_IMAGE"
           ) > "$RUNNER_TEMP/js-tools.log" 2>&1 &
           fetch=$!
-          CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=8 \
-            cargo build --release -p beamc-driver -p beamc-core -p beamc-wasm-abi
+          # The compiler (release), the runtimes (runtime, per target) and the beamc-wasm check
+          # (dev, wasm32-unknown-unknown) build side by side: each profile and target has its
+          # own build directory, so no build waits on another's lock. The runtimes are the
+          # longest (each target's beamrt is one codegen unit, as released), so the other two
+          # run niced on the cores those leave idle.
+          # The compiler links with rust-lld, as in the check job (host only: the Wasm targets
+          # keep their own linker).
           rust_host="$(rustc -vV | sed -n 's/^host: //p')"
+          gcc_ld_dir="$(rustc --print sysroot)/lib/rustlib/$rust_host/bin/gcc-ld"
+          host_rustflags_var="CARGO_TARGET_$(printf '%s' "$rust_host" | tr '[:lower:]-' '[:upper:]_')_RUSTFLAGS"
+          nice -n 10 env CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=8 \
+            "$host_rustflags_var=-C link-arg=-Wl,--export-dynamic-symbol=enif_* -C link-arg=-B$gcc_ld_dir -C link-arg=-fuse-ld=lld" \
+            cargo build --release -p beamc-driver -p beamc-core -p beamc-wasm-abi \
+            > "$RUNNER_TEMP/compiler-build.log" 2>&1 &
+          compiler=$!
+          nice -n 10 cargo check -p beamc-wasm --target wasm32-unknown-unknown \
+            > "$RUNNER_TEMP/beamc-wasm-check.log" 2>&1 &
+          wasm_check=$!
+          runtime_status=0
           cargo build --profile runtime -p beamrt-static \
             --target "$rust_host" \
             --target wasm32-wasip1 \
-            --target wasm32-unknown-unknown
+            --target wasm32-unknown-unknown || runtime_status=$?
+          compiler_status=0
+          wait "$compiler" || compiler_status=$?
+          echo "compiler build (exit $compiler_status):"
+          cat "$RUNNER_TEMP/compiler-build.log"
+          wasm_check_status=0
+          wait "$wasm_check" || wasm_check_status=$?
+          echo "beamc-wasm check for wasm32-unknown-unknown (exit $wasm_check_status):"
+          cat "$RUNNER_TEMP/beamc-wasm-check.log"
+          [[ $runtime_status -eq 0 && $compiler_status -eq 0 && $wasm_check_status -eq 0 ]]
           mkdir -p target/runtime
           ln -f "target/$rust_host/runtime/libbeamrt.a" target/runtime/libbeamrt.a \
             || cp -f "target/$rust_host/runtime/libbeamrt.a" target/runtime/libbeamrt.a
@@ -566,9 +605,14 @@ jobs:
             local name=$1; shift
             while (( $(jobs -rp | wc -l) >= 4 )); do wait -n || true; done
             names+=("$name")
-            ( t0=$SECONDS; status=0; "$@" > "$logs/$name.log" 2>&1 || status=$?; echo "$status" > "$logs/$name.status"; echo "$((SECONDS - t0))" > "$logs/$name.secs" ) &
+            # Wall, user and system seconds of the gate and everything it ran.
+            ( TIMEFORMAT='%0R %1U %1S'; status=0
+              { time "$@" > "$logs/$name.log" 2>&1; } 2> "$logs/$name.time" || status=$?
+              echo "$status" > "$logs/$name.status" ) &
           }
-          # Longest first so all four cores stay saturated without a serial tail.
+          # Longest first (by their times on the 4-core runner) so the cores stay saturated
+          # without a serial tail.
+          gate otp-boot python3 scripts/test-beamc-otp-boot.py --no-build
           gate js-host-shared python3 scripts/test-beamc-wasm-js.py --no-build --phase shared \
             --guest-wasm "$RUNNER_TEMP/js-host-suite.wasm" --esbuild "$esbuild" --jobs 2 \
             --node node --node "$NODE22" --browser-runner "$runner" \
@@ -577,31 +621,33 @@ jobs:
             --browser webkit="$tools/node_modules/playwright-core" \
             --browser firefox="$tools/node_modules/playwright-core" \
             --require node22,node24,bun,workerd,chromium,webkit,firefox
-          gate corpus-a python3 scripts/test-beamc-wasm.py --no-build --jobs 2 \
-            --case 'wasm_emitter_*' --case wasm_input_order --case 'clbg_mandelbrot'
           gate corpus-b python3 scripts/test-beamc-wasm.py --no-build --jobs 2 \
             --case 'wasm_static_nif_*' --case wasm_fast_ops --case wasm_direct_tier \
             --case '*inline_bif*' --case '*bs_web*' --case 'clbg_binarytrees'
-          gate otp-boot python3 scripts/test-beamc-otp-boot.py --no-build
-          gate host-abi python3 scripts/test-beamc-wasm-host-abi.py --no-build
+          gate corpus-a python3 scripts/test-beamc-wasm.py --no-build --jobs 2 \
+            --case 'wasm_emitter_*' --case wasm_input_order --case 'clbg_mandelbrot'
           gate standard-error python3 scripts/test-beamc-standard-error.py --no-build
+          gate host-abi python3 scripts/test-beamc-wasm-host-abi.py --no-build
           gate dist-kill python3 scripts/test-beamc-dist-kill.py --no-build
           gate on-load python3 scripts/test-beamc-on-load.py --no-build
-          gate bif-errors python3 scripts/test-beamc-bif-errors.py --no-build
           gate on-load-nif-window python3 scripts/test-beamc-on-load-nif-window.py --no-build
+          gate bif-errors python3 scripts/test-beamc-bif-errors.py --no-build
           gate runtime-fixtures bash scripts/test-beamrt-wasm.sh --release --no-build
           gate out-of-memory python3 scripts/test-beamc-out-of-memory.py --no-build
-          gate beamc-wasm-check cargo check -p beamc-wasm --target wasm32-unknown-unknown
           wait
           failed=()
+          cpu_total=0
           for name in "${names[@]}"; do
             status=$(cat "$logs/$name.status" 2>/dev/null || echo missing)
-            secs=$(cat "$logs/$name.secs" 2>/dev/null || echo "?")
-            echo "::group::$name (exit $status, ${secs}s)"
+            read -r secs user sys < "$logs/$name.time" 2>/dev/null || secs="?" user=0 sys=0
+            cpu=$(awk -v u="$user" -v s="$sys" 'BEGIN { printf "%.0f", u + s }')
+            cpu_total=$((cpu_total + cpu))
+            echo "::group::$name (exit $status, ${secs}s, ${cpu}s CPU)"
             cat "$logs/$name.log"
             echo "::endgroup::"
             [[ $status == 0 ]] || failed+=("$name")
           done
+          echo "gates: ${cpu_total}s CPU over $(nproc) cores ($(sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo | head -1))"
           if (( ${#failed[@]} )); then
             echo "::error::failed: ${failed[*]}"
             exit 1

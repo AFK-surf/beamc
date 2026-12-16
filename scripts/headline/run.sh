@@ -20,6 +20,7 @@
 #        <out-dir>/libbeamrt.a     the runtime archive the programs link (its SHA-256 is baked into beamc)
 #        <out-dir>/mutants.json    mutation escapes of the selection and lower_rt checkers (mutants.py)
 #        <out-dir>/b2.tsv          reading (b): b2-census over hello88 (one row per function, `#` lines)
+#        <out-dir>/b1/b1.json      reading (b1): hello88's certified binary, its run against erl, the gate (b1.py)
 #        <out-dir>/b3/b3.json      reading (b3): where hello88 halts at the runtime gate (b3.py; needs gdb)
 #        <out-dir>/b3/b3-gate-log.{json,tsv}  every call the gate would refuse, by MFA (b3.py --gate log)
 #        <out-dir>/summary.txt     the one-line summary, also the last line on stdout (<= 140 chars)
@@ -61,7 +62,7 @@ else
   [ -z "$(git status --porcelain --untracked-files=no | head -1)" ] || sha="$sha-dirty"
 fi
 mkdir -p "$out"
-rm -rf "$out"/alone; rm -f "$out"/{b2.tsv,headline.json,headline.json.tmp,summary.txt,raw.json,functions.tsv,functions-alone.tsv,truth.json,proved.json,provenance.json,mutants.json,programs.json,mutants-selection.json,mutants-selection.tsv,mutants-lower_rt.log}
+rm -rf "$out"/alone "$out"/b1; rm -f "$out"/{b2.tsv,headline.json,headline.json.tmp,summary.txt,raw.json,functions.tsv,functions-alone.tsv,truth.json,proved.json,provenance.json,mutants.json,programs.json,mutants-selection.json,mutants-selection.tsv,mutants-lower_rt.log}
 
 stage="census (headline bin)"
 FNS="$out/functions.tsv" cargo run --release -q -p beamc-bench --bin headline -- "${beams[@]}" > "$out/raw.json"
@@ -127,6 +128,9 @@ while read -r m; do
   h88+=("${f[0]}")
 done < "$here/hello88.txt"
 cargo run --release -q -p beamc-bench --bin b2-census -- "${h88[@]}" > "$out/b2.tsv"
+stage="reading (b1): hello88's certified binary run against erl (b1.py)"
+# b1 = binary ∧ exit 0 ∧ stdout == erl ∧ gate 0 (lead 12-15), the first condition that fails named.
+python3 "$here/b1.py" "$root/target/release/beamc" "$rt" "$OTP" "$out/b1" "$sha" "${h88[@]}"
 stage="reading (b3): hello88 under the runtime gate (b3.py)"
 # (b3): where hello88's production build halts once the runtime's certified gate is on, measured on
 # this commit (its F0_BUILTINS), not a stored file.
@@ -145,6 +149,6 @@ json.dump({"beamc_sha": sha, "otp_version": otp, "otp_root": root, "corpus_sha25
 EOF
 python3 "$here/combine.py" "$out/raw.json" "$out/functions.tsv" "$out/truth.json" "$out/proved.json" \
   "$out/provenance.json" "$out/mutants.json" "$out/summary.txt" "$out/functions-alone.tsv" "$out/programs.json" \
-  "$out/b2.tsv" "$out/b3/b3.json" > "$out/headline.json.tmp"
+  "$out/b2.tsv" "$out/b3/b3.json" "$out/b1/b1.json" > "$out/headline.json.tmp"
 mv "$out/headline.json.tmp" "$out/headline.json"
 cat "$out/summary.txt"

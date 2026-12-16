@@ -24,6 +24,7 @@ GC and encoding correctness of the certified build is carried by the hops `compo
 -/
 import BeamcProofs.Top.LowHop
 import BeamcProofs.Top.Narrow
+import BeamcProofs.Top.NarrowLiteralsTotal
 import BeamcProofs.Top
 import BeamcProofs.Top.OrchAtoms
 import BeamcProofs.Sim.BeamToSsa.LiftVisibleExports
@@ -476,6 +477,7 @@ theorem sourceProjects_all : Stmt.sourceProjects := by
   intro World isa model prod raw target witness st img run names plan prepared inFragment
   obtain ⟨_, _, _, compiled, _, _⟩ := run
   exact DecodeProj.CompileSpec.sourceProjects compiled names prepared inFragment
+    (Narrow.CompileSpec.moduleLiteralsTotal compiled model.link names)
 
 section Fields
 
@@ -691,6 +693,7 @@ theorem reference_of_run_with {prod : Production} {raw : List (Slice Std.U8)} {t
       (fun m mem => decoded_member spec.decoded m (by rw [← spec.program]; exact mem)) narrow
   exact LiftHopGeneric.refFunction_of_rows (LiftHopGeneric.verify_code_of_function verified) rows
     (directTails f member) (directCalls f member) (makeFuns f member) (typed f member)
+    (NarrowLiterals.literalsLinked_of_narrow narrow f member)
 
 /-- **`LIFT-LINK` for every certified run** (narrow build): the lifter takes its reference rows
 under the run's FunT index table (`reference_of_run_with`, `FunIndexTable.program_reference_with`),
