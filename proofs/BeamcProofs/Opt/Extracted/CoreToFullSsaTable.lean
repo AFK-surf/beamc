@@ -47,6 +47,9 @@ theorem refInstr_with_of_none {p : ssa.SsaProgram} {f : ssa.SsaFunction} {ins : 
   case MakeFun d id free =>
     obtain ⟨_, _, _, _, funsAt, _⟩ := ok
     simp [programLink, CoreToFullSsa.Internal.closureEntries] at funsAt
+  case CallFun d fn args fail => cases fail <;> exact ok
+  case CallApply d m fn args fail => cases fail <;> exact ok
+  case CallDirect dsts c args exc => cases exc <;> exact ok
   all_goals exact ok
 
 /-- A terminator reads no table. -/
