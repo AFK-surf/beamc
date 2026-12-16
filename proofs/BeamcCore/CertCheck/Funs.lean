@@ -30702,26 +30702,81 @@ def certcheck_mach.subst
       let i ← certcheck_mach.memo_get s n
       ok (i, ar1, st1)
 
+/-- [beamc_core::certcheck_mach::kids_needed]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.kids_needed (n : BeamcCore.Opt.ssa_sym.sym.Node) : Result Std.U32 := do
+  match n with
+  | BeamcCore.Opt.ssa_sym.sym.Node.Val _ => ok 0#u32
+  | BeamcCore.Opt.ssa_sym.sym.Node.Int _ => ok 0#u32
+  | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ => ok 0#u32
+  | BeamcCore.Opt.ssa_sym.sym.Node.NilC => ok 0#u32
+  | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ => ok 0#u32
+  | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ => ok 0#u32
+  | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ => ok 0#u32
+  | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ => ok 0#u32
+  | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ => ok 0#u32
+  | BeamcCore.Opt.ssa_sym.sym.Node.Op _ _ _ => ok 0#u32
+  | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ => ok 0#u32
+  | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ => ok 0#u32
+  | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ => ok 0#u32
+  | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry => ok 0#u32
+  | BeamcCore.Opt.ssa_sym.sym.Node.Ctx => ok 0#u32
+  | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ => ok 0#u32
+  | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ => ok 0#u32
+  | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ => ok 0#u32
+  | BeamcCore.Opt.ssa_sym.sym.Node.Add _ _ => ok 3#u32
+  | BeamcCore.Opt.ssa_sym.sym.Node.Sub _ _ => ok 3#u32
+  | BeamcCore.Opt.ssa_sym.sym.Node.And _ _ => ok 3#u32
+  | BeamcCore.Opt.ssa_sym.sym.Node.Or _ _ => ok 3#u32
+  | BeamcCore.Opt.ssa_sym.sym.Node.Xor _ _ => ok 3#u32
+  | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ => ok 3#u32
+  | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ _ _ => ok 1#u32
+  | BeamcCore.Opt.ssa_sym.sym.Node.Load _ _ => ok 1#u32
+  | BeamcCore.Opt.ssa_sym.sym.Node.SetCC _ _ _ => ok 3#u32
+  | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ => ok 0#u32
+  | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ => ok 0#u32
+  | BeamcCore.Opt.ssa_sym.sym.Node.XRet => ok 0#u32
+  | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ => ok 0#u32
+  | BeamcCore.Opt.ssa_sym.sym.Node.Opaque _ _ _ =>
+    let o ← certcheck_mach.leaf n
+    match o with
+    | none => ok 3#u32
+    | some l =>
+      match l with
+      | certcheck_mach.Leaf.Reg _ => ok 0#u32
+      | certcheck_mach.Leaf.Flags => ok 0#u32
+      | certcheck_mach.Leaf.Mem _ _ => ok 1#u32
+
 /-- [beamc_core::certcheck_mach::arena_facts_ok]: loop body 1:
     Source: 'crates/beamc-core/src/certcheck_mach.rs'
     Visibility: public -/
 @[rust_loop_body]
 def certcheck_mach.arena_facts_ok_loop0_loop0.body
-  (i : Std.Usize) (k : Array Std.U32 3#usize) (ok1 : Bool) (j : Std.Usize) :
+  (i : Std.Usize) (k : Array Std.U32 3#usize) (need : Std.U32) (ok1 : Bool)
+  (j : Std.Usize) :
   Result (ControlFlow (Bool × Std.Usize) Bool)
   := do
   if j < 3#usize
   then
     let i1 ← Array.index_usize k j
     let ok2 ←
-      if i1 != ssa_sym.sym.NONE
+      if i1 = ssa_sym.sym.NONE
       then
+        if j < 2#usize
+        then
+          do
+          let i2 ← need >>> j
+          let i3 ← lift (i2 &&& 1#u32)
+          if i3 = 1#u32
+          then ok false
+          else ok ok1
+        else ok ok1
+      else
         do
         let i2 ← lift (UScalar.cast .Usize i1)
         if i2 >= i
         then ok false
         else ok ok1
-      else ok ok1
     let j1 ← j + 1#usize
     ok (cont (ok2, j1))
   else ok (done ok1)
@@ -30731,12 +30786,13 @@ def certcheck_mach.arena_facts_ok_loop0_loop0.body
     Visibility: public -/
 @[rust_loop]
 def certcheck_mach.arena_facts_ok_loop0_loop0
-  (ok1 : Bool) (i : Std.Usize) (k : Array Std.U32 3#usize) (j : Std.Usize) :
+  (ok1 : Bool) (i : Std.Usize) (k : Array Std.U32 3#usize) (need : Std.U32)
+  (j : Std.Usize) :
   Result Bool
   := do
   loop
-    (fun (ok2, j1) => certcheck_mach.arena_facts_ok_loop0_loop0.body i k ok2
-      j1)
+    (fun (ok2, j1) => certcheck_mach.arena_facts_ok_loop0_loop0.body i k need
+      ok2 j1)
     (ok1, j)
 
 /-- [beamc_core::certcheck_mach::arena_facts_ok]: loop body 0:
@@ -30756,7 +30812,9 @@ def certcheck_mach.arena_facts_ok_loop0.body
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
           BeamcCore.Opt.ssa_sym.sym.Node) v i1
       let k ← certcheck_mach.children n
-      let ok2 ← certcheck_mach.arena_facts_ok_loop0_loop0 ok1 i1 k 0#usize
+      let need ← certcheck_mach.kids_needed n
+      let ok2 ←
+        certcheck_mach.arena_facts_ok_loop0_loop0 ok1 i1 k need 0#usize
       let (bits1, ok3) ←
         match n with
         | BeamcCore.Opt.ssa_sym.sym.Node.Val _ => ok (bits, ok2)
