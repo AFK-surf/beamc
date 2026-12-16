@@ -48567,8 +48567,14 @@ def mach_verify.segprod.stub_scan_op
           if b6
           then ok sc.ok
           else ok false
-      ok (sc.i, sc.hopped, b5, sc.called, sc.gc_alloc, sc.has_words,
-        sc.words, sc.sp, sc.back, sc.saves, sc.loads)
+      let i5 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
+          p.ri.args 1#usize
+      let b6 ← if dst = i5
+                 then ok false
+                 else ok sc.has_words
+      ok (sc.i, sc.hopped, b5, sc.called, sc.gc_alloc, b6, sc.words,
+        sc.sp, sc.back, sc.saves, sc.loads)
     | beamc_core.mach.MachOp.MovRI dst imm =>
       do
       let b5 ←
@@ -48797,6 +48803,42 @@ def mach_verify.segprod.stub_scan_op
       loads := v1
     }
 
+/-- [beamc_core::mach_verify::segprod::has_i32]: loop body 0:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+@[rust_loop_body]
+def mach_verify.segprod.has_i32_loop.body
+  (v : Slice Std.I32) (x : Std.I32) (found : Bool) (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i1 := Slice.len v
+  if i < i1
+  then
+    let i2 ← Slice.index_usize v i
+    let found1 ← if i2 = x
+                   then ok true
+                   else ok found
+    let i3 ← i + 1#usize
+    ok (cont (found1, i3))
+  else ok (done found)
+
+/-- [beamc_core::mach_verify::segprod::has_i32]: loop 0:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+@[rust_loop]
+def mach_verify.segprod.has_i32_loop
+  (v : Slice Std.I32) (x : Std.I32) (found : Bool) (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (found1, i1) => mach_verify.segprod.has_i32_loop.body v x found1 i1)
+    (found, i)
+
+/-- [beamc_core::mach_verify::segprod::has_i32]:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+@[reducible]
+def mach_verify.segprod.has_i32
+  (v : Slice Std.I32) (x : Std.I32) : Result Bool := do
+  mach_verify.segprod.has_i32_loop v x false 0#usize
+
 /-- [beamc_core::mach_verify::segprod::stub_at]: loop body 0:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 @[rust_loop_body]
@@ -48950,12 +48992,17 @@ def mach_verify.segprod.stub_at_loop1.body
         if hit
         then
           do
+          let s1 := alloc.vec.Vec.deref slots
           let (i1, i2) ←
             alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32
               × Std.I32)) saves s
-          let regs2 ← alloc.vec.Vec.push regs i1
-          let slots2 ← alloc.vec.Vec.push slots i2
-          ok (ok1, regs2, slots2)
+          let b ← mach_verify.segprod.has_i32 s1 i2
+          if b
+          then ok (false, regs, slots)
+          else
+            let regs2 ← alloc.vec.Vec.push regs i1
+            let slots2 ← alloc.vec.Vec.push slots i2
+            ok (ok1, regs2, slots2)
         else ok (false, regs, slots)
       let s1 ← s + 1#usize
       ok (cont (ok2, used1, regs1, slots1, s1))

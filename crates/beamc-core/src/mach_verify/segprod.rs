@@ -608,6 +608,18 @@ fn is_csr(r: u32) -> bool {
     found
 }
 
+fn has_i32(v: &[i32], x: i32) -> bool {
+    let mut found = false;
+    let mut i = 0;
+    while i < v.len() {
+        if v[i] == x {
+            found = true;
+        }
+        i += 1;
+    }
+    found
+}
+
 fn has_u32(v: &[u32], x: u32) -> bool {
     let mut found = false;
     let mut i = 0;
@@ -862,6 +874,10 @@ fn stub_scan_op(p: &Prod, mf: &PhysMachFunction, frame: i64, sc: &mut StubScan) 
             if sc.called || !is_arg_reg(p, dst) {
                 sc.ok = false;
             }
+            // The words argument is no longer the recorded immediate.
+            if dst == p.ri.args[1] {
+                sc.has_words = false;
+            }
         }
         MachOp::MovRI { dst, imm } => {
             if sc.called || !is_arg_reg(p, dst) {
@@ -960,7 +976,8 @@ fn stub_at(p: &Prod, mf: &PhysMachFunction, l: u32) -> Option<Stub> {
     if !ok || back == NONE || saves.len() != loads.len() {
         return None;
     }
-    // Every save is undone by exactly one restore of the same register and slot.
+    // Every save is undone by exactly one restore of the same register and slot, and no two
+    // saves share a slot (the later one would overwrite the earlier register's word).
     let mut used: Vec<bool> = Vec::new();
     used.resize(loads.len(), false);
     let mut regs: Vec<u32> = Vec::new();
@@ -976,7 +993,7 @@ fn stub_at(p: &Prod, mf: &PhysMachFunction, l: u32) -> Option<Stub> {
             }
             t += 1;
         }
-        if hit {
+        if hit && !has_i32(&slots, saves[s].1) {
             regs.push(saves[s].0);
             slots.push(saves[s].1);
         } else {
@@ -1851,8 +1868,19 @@ mod tests {
         ];
         assert_eq!(run(&stub_fn(saved_csr, csr.clone())).err(), Some(ERR_STUB_SAVED_REG_ROOT));
         // A restore into another register: not the stub pattern, an explicit branch.
-        let out2 = run(&stub_fn(stub(1), csr)).unwrap();
+        let out2 = run(&stub_fn(stub(1), csr.clone())).unwrap();
         assert!(kinds(&out2.segs[0]).contains(&4));
+        // Two saves into one slot (each restored from it): not the stub pattern.
+        let shared_slot = alloc::vec![
+            MachOp::Store { src: 7, base: 4, off: 0 },
+            MachOp::Store { src: 6, base: 4, off: 0 },
+            MachOp::CallRt { sym: RtSym::GcAlloc, safepoint: 0 },
+            MachOp::Load { dst: 7, base: 4, off: 0 },
+            MachOp::Load { dst: 6, base: 4, off: 0 },
+            MachOp::Jmp { label: 2 },
+        ];
+        let out3 = run(&stub_fn(shared_slot, csr)).unwrap();
+        assert!(kinds(&out3.segs[0]).contains(&4));
     }
 
     #[test]
@@ -1962,6 +1990,10 @@ mod tests {
         assert_eq!(gc_room(&run(&heap_check_fn(3)).unwrap()), Some(24));
         // The stub asks for another size: no room known.
         assert_eq!(gc_room(&run(&heap_check_fn(2)).unwrap()), Some(0));
+        // A later `MovRR rsi, rdx` replaces the recorded words: no room known.
+        let mut m = heap_check_fn(3);
+        m.ops.insert(11, MachOp::MovRR { dst: 6, src: 2 });
+        assert_eq!(gc_room(&run(&m).unwrap()), Some(0));
     }
 
     #[test]
