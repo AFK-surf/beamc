@@ -123,7 +123,7 @@ theorem arm_decide_shape {ar ar' : ssa_sym.sym.Arena} {px : BeamcCore.CertCheck.
   · bindv h as ⟨ar1, w1, st⟩ with hd
     rcases st with _ | st
     · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; exact e.2.2.1.symm
-    · dsimp only at h
+    · try dsimp only at h
       split at h
       · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; exact e.2.2.1.symm
       split at h
@@ -164,11 +164,11 @@ theorem arm_row_none {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
             envOf ps' = (envOf ps1).set vi.val i1.val ∧ ps' = { ps1 with env := ps'.env, decided := v }))) := by
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.arm_row at h
   bindv h as sb with hsb
+  obtain ⟨lt1, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb
   bindv h as ins with hins
+  obtain ⟨lt2, hi⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hins
   bindv h as work1 with _hh3
   bindv h as b1 with hb1
-  obtain ⟨lt1, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb
-  obtain ⟨lt2, hi⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hins
   refine ⟨_, ins, List.getElem?_eq_getElem lt1, by rw [hi]; exact List.getElem?_eq_getElem lt2, ?_⟩
   clear hsb hins hi
   cases hb1v : b1
@@ -320,12 +320,12 @@ theorem arm_term_next {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       bindv h as ⟨bi, v⟩ with hx
       bindv h as v1 with hv1
       rw [clone_u32] at hv1
-      cases Result.ok_injective hv1
-      have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
-      obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl⟩ := e
+      have hvv := Result.ok_injective hv1
+      have e := Result.ok_injective h; simp only [Prod.mk.injEq, BeamcCore.CertCheck.certcheck_mach.path_check.ArmStep.Next.injEq] at e
+      obtain ⟨⟨hbi, hva⟩, har, hps, -⟩ := e
       obtain ⟨lt0, ex⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hx
-      refine ⟨blk, uses, ops, ar1, cond, edges, (bi, v1), 0#u32, hb, hj, hu, hs, ov1, hn, hts,
-        ?_, rfl, rfl, .inl ⟨hc, rfl, rfl⟩⟩
+      refine ⟨blk, uses, ops, ar1, cond, edges, (bi, v), 0#u32, hb, hj, hu, hs, ov1, hn, hts,
+        ?_, hbi, by rw [← hva, ← hvv], .inl ⟨hc, har.symm, hps.symm⟩⟩
       rw [ex]; exact List.getElem?_eq_getElem lt0
     · replace h := iteP_f hc h
       bad_if (alloc.vec.Vec.len edges != 2#usize) as hl in h
@@ -347,24 +347,26 @@ theorem arm_term_next {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
         bindv h as ⟨bi, v1⟩ with hx
         bindv h as v2 with hv2
         rw [clone_u32] at hv2
-        cases Result.ok_injective hv2
-        have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
-        obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl⟩ := e
+        have hvv := Result.ok_injective hv2
+        have e := Result.ok_injective h; simp only [Prod.mk.injEq, BeamcCore.CertCheck.certcheck_mach.path_check.ArmStep.Next.injEq] at e
+        obtain ⟨⟨hbi, hva⟩, har, hps, hw⟩ := e
+        subst har hw
         obtain ⟨lt0, ex⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hx
-        refine ⟨blk, uses, ops, ar1, cond, edges, (bi, v2), 1#u32, hb, hj, hu, hs, ov1, hn, hts,
-          ?_, rfl, rfl, .inr ⟨hc, hl2, ps1, v, hdec, ov2, hv, rfl⟩⟩
+        refine ⟨blk, uses, ops, ar1, cond, edges, (bi, v1), 1#u32, hb, hj, hu, hs, ov1, hn, hts,
+          ?_, hbi, by rw [← hva, ← hvv], .inr ⟨hc, hl2, ps1, v, hdec, ov2, hv, hps.symm⟩⟩
         rw [ex]; exact List.getElem?_eq_getElem lt0
       · replace h := iteB_t rfl h
         bindv h as v with hv
         bindv h as ⟨bi, v1⟩ with hx
         bindv h as v2 with hv2
         rw [clone_u32] at hv2
-        cases Result.ok_injective hv2
-        have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
-        obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl⟩ := e
+        have hvv := Result.ok_injective hv2
+        have e := Result.ok_injective h; simp only [Prod.mk.injEq, BeamcCore.CertCheck.certcheck_mach.path_check.ArmStep.Next.injEq] at e
+        obtain ⟨⟨hbi, hva⟩, har, hps, hw⟩ := e
+        subst har hw
         obtain ⟨lt0, ex⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hx
-        refine ⟨blk, uses, ops, ar1, cond, edges, (bi, v2), 0#u32, hb, hj, hu, hs, ov1, hn, hts,
-          ?_, rfl, rfl, .inr ⟨hc, hl2, ps1, v, hdec, ov2, hv, rfl⟩⟩
+        refine ⟨blk, uses, ops, ar1, cond, edges, (bi, v1), 0#u32, hb, hj, hu, hs, ov1, hn, hts,
+          ?_, hbi, by rw [← hva, ← hvv], .inr ⟨hc, hl2, ps1, v, hdec, ov2, hv, hps.symm⟩⟩
         rw [ex]; exact List.getElem?_eq_getElem lt0
   | _ => exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
 
@@ -388,8 +390,9 @@ theorem pre_bound_false {q : BeamcCore.CertCheck.certcheck_mach.path_check.P} {p
   have l2 : v.val < q.readable.val.length := by
     rw [← uv]; simp only [ge_iff_le, not_le] at c2; scalar_tac
   bindv h as x with hx
-  obtain ⟨-, rfl⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hx
+  obtain ⟨-, hxe⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hx
   refine ⟨l1, l2, ?_⟩
+  rw [← hxe]
   split at h
   · cases Result.ok_injective h
   rename_i hne
@@ -436,7 +439,10 @@ theorem arm_bind_spec {ar : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       (∀ w ∈ prm.val, ∃ qq : BeamcCore.CertCheck.certcheck_mach.path_check.P,
         qq.readable = ps.readable ∧ BeamcCore.CertCheck.certcheck_mach.path_check.pre_bound qq pre_env w = ok false))
     ?_ ?_ (ps, _, 0#usize, 0#u64) (true, ps')
-    (fun hok => ⟨by simpa [alloc.vec.Vec.len, Slice.len] using hok, by simp, rfl, rfl,
+    (fun hok => ⟨by
+        have h' : alloc.vec.Vec.len prm = Slice.len a := by simpa using hok
+        have := congrArg (·.val) h'
+        simpa [alloc.vec.Vec.len, Slice.len] using this, by simp, rfl, rfl,
       fun w _ => rfl, fun _ q _ _ hq => absurd hq (by simp), fun q _ hq => absurd hq (by simp)⟩) h
   · obtain ⟨hlen, e1, e2, e3, e4, e5⟩ := key rfl
     refine ⟨_, by rw [← iv]; exact List.getElem?_eq_getElem lt, hlen, e1, e2, e3, e4, e5⟩

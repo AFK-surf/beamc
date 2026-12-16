@@ -316,7 +316,9 @@ theorem ok_src_goto {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
   rcases hcase with ⟨-, rfl, rfl, -⟩ | ⟨-, -, d, ps1, hnd, hjs, nov', _, rfl⟩
   · exact ⟨ok1, (w01 wf).1⟩
   · obtain ⟨n, rfl⟩ := next_dec_shape hnd
-    exact ⟨Ok.lits rfl rfl (justOk _ _ _ _ _ _ _ _ _ hjs nov' (Ok.lits rfl rfl ok1)), wfup (w01 wf).1⟩
+    have o1 : Ok f V ar1 { ps with next_dec := n } := Ok.lits rfl rfl ok1
+    have o2 := justOk _ _ _ _ _ _ _ _ _ hjs nov' o1
+    exact ⟨Ok.lits (q := { ps with next_dec := n }) rfl rfl o2, wfup (w01 wf).1⟩
 
 open BeamcProofs.SsaSym BeamcProofs.SsaSym.Ext in
 /-- `Ok` across a taken failure row (`src_row … true = Left t a`). -/
@@ -372,7 +374,9 @@ theorem ok_src_taken {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
   have ok2 : Ok f V ar2 ps := Ok.grow gW wf2 (by simp [absArena] at bound2; omega) ok
     (fun t => (w12 (w01 wf).1).2 ((w01 wf).2 t)) envT
   obtain ⟨n, rfl⟩ := next_dec_shape hnd
-  exact ⟨Ok.lits rfl rfl (justOk _ _ _ _ _ _ _ _ _ hj nov' (Ok.lits rfl rfl ok2)), wfup wf2⟩
+  have o1 : Ok f V ar2 { ps with next_dec := n } := Ok.lits rfl rfl ok2
+  have o2 := justOk _ _ _ _ _ _ _ _ _ hj nov' o1
+  exact ⟨Ok.lits (q := { ps with next_dec := n }) rfl rfl o2, wfup wf2⟩
 
 open BeamcProofs.SsaSym BeamcProofs.SsaSym.Ext in
 /-- One src intern keeps `Ok` (a value node over existing operands, typed if the arena was). -/
@@ -503,6 +507,7 @@ theorem switch_step {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
   have ep := Result.ok_injective hb2
   simp only [Prod.mk.injEq] at ep
   obtain ⟨rfl, -⟩ := ep
+  clear hb2 hdv3
   have nov3 : (⟨n1, t1, i1, false⟩ : BeamcCore.Opt.ssa_sym.sym.Arena).overflow = false := rfl
   obtain ⟨pre13, wf13, nov1⟩ := jframe _ _ _ _ _ _ _ _ _ hjust nov3 bound
   have l13 := pre13.length_le
@@ -611,6 +616,7 @@ theorem switch_body_nov {px : BeamcCore.CertCheck.certfmt.PathExt} {cases : Slic
   have ep := Result.ok_injective hb2
   simp only [Prod.mk.injEq] at ep
   obtain ⟨rfl, -⟩ := ep
+  clear hb2 hdv3
   obtain ⟨pre13, -, nov1⟩ := jframe _ _ _ _ _ _ _ _ _ hjust rfl bound
   have bound1 : (absArena ar1).length < NONE := by have := pre13.length_le; omega
   obtain ⟨kn, hki, -, -, -, -⟩ := switchKey_intern hk
