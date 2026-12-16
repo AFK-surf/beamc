@@ -1730,6 +1730,8 @@ fn rt_entries_match_the_lean_table() {
         ".rt .RecvRemove" => T::RecvRemove,
         ".rt .RecvWait" => T::RecvWait,
         ".rt .BifCmp" => T::BifCmp,
+        ".rt .BsStartMatch" => T::BsStartMatch,
+        ".rt .BsMatch" => T::BsMatch,
         other => panic!("unknown Lean key {other:?}"),
     };
     let kind = |k: &str| match k {
@@ -1745,6 +1747,7 @@ fn rt_entries_match_the_lean_table() {
         ".rtGrow" => RtKind::RtGrow,
         ".rtSend" => RtKind::RtSend,
         ".rtRecv" => RtKind::RtRecv,
+        ".rtBsMatch" => RtKind::RtBsMatch,
         other => panic!("unknown Lean kind {other:?}"),
     };
     let footprint = |f: &str| match f {

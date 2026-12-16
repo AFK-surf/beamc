@@ -33,6 +33,8 @@ import BeamcProofs.Sim.MachToIsa.EventTrace
 import BeamcProofs.Sim.FullRepr
 import BeamcProofs.Spec.F0Builtins
 import BeamcProofs.Spec.FullCompare
+import BeamcProofs.Spec.FullBinary
+import BeamcProofs.Spec.FullPrim
 
 open Aeneas Aeneas.Std
 
@@ -674,6 +676,28 @@ inductive RowSem where
   that order is defined), with `exact ≠ 0` it is zero iff the terms are `=:=`. No source event, the
   world unchanged; the row neither collects nor raises nor suspends (its `RtEntry`). -/
   | termCmp
+  /-- `CallRt BsStartMatch` (R-RT-BsStartMatch, `beamrt_bs_start_match(ctx, ms, bin)`, `exports.rs`
+  `bs_start_match_impl`, `binary.rs` `BsMatchState::start`): on a bitstring, writes the 32-byte
+  match state at argument 1 over its
+  bits and returns `true`; on any other term returns `false` and writes nothing. No allocation,
+  no exception, no event. The runtime writes wherever argument 1 points: the row's
+  `writtenSlots = [(arg 1, 32)]` is what lets the stack frame rule allow it, and that argument is a
+  slot of the caller's own frame because the selector passes `RtArg::FrameAddr(ms)` (`mach.rs`
+  `bs_match_call` / `sel_bs_start_match`), a checker-side fact the admitting PR states (Fable P2-2).
+  The row has a domain (argument 2 represents a term): the admitting PR states it under
+  `THUNK-RETURN-ROWPRE`. -/
+  | bsStartMatch
+  /-- `CallRt BsMatch` (R-RT-BsMatch, `beamrt_bs_match(ctx, ms, op, size, flags)`, `exports.rs`
+  `bs_match_impl`, `binary.rs` `bs_match`): one step of the match state at argument 1 by op code
+  argument 2 (`BSM_*`) with size argument 3 and BEAM field flags argument 4 (`ssa::BS_FLAG_*`,
+  translated by `prim::rt_flags`). A match returns the extracted term and advances the state; a
+  failed match returns `THE_NON_VALUE` and leaves the state unchanged (`bsmStep`). No exception, no
+  event. The ops `bsmStep` does not model (`GET_UTF16/32`, which admission refuses, and every op
+  the compiler never passes) have no behaviour. `op` is compared as the whole 64-bit argument
+  register while the runtime reads a `u32`: dirty upper bits give no behaviour, the conservative
+  direction (Fable P2-4). The row has a domain (`MatchStateAt` at argument 1, a modeled op code):
+  the admitting PR states it under `THUNK-RETURN-ROWPRE`. -/
+  | bsMatch
   | unmodeled
 
 /-- One row of the table: one `R-RT-*` row of `proofs/README.md`. -/
@@ -714,6 +738,73 @@ def AbiTable.calleeAt (tbl : AbiTable W) (prog : Prog) (f pc : Nat) : Option Cal
 /-- The arguments of a BIF call decoded from words. -/
 def ArgsRepr (h : HeapView) (ws : List (BitVec 64)) (vs : List FullVal) : Prop :=
   List.Forall₂ (FullRepr h) ws vs
+
+/-- **The data address of a root binary** at `p` (`binary.rs` `parts`): a heap binary's data words
+at `p + 16` (`HEAP_BIN_DATA = 2`); a ProcBin's payload, the `data` word at `rc + 32`
+(`RC_BINARY_DATA_OFFSET`) of the `RcBinary` its third word names. -/
+def RootData (h : HeapView) (mem : Memory) (p : Nat) (d : BitVec 64) : Prop :=
+  (∃ n, h.stable p = some (makeHeader hdrHeapBin n) ∧ d = BitVec.ofNat 64 (p + 16)) ∨
+  (h.stable p = some (makeHeader hdrRefcBin 2) ∧ ∃ rc, h.stable (p + 16) = some (UInt64.ofNat rc) ∧
+    Memory.words mem (rc + 32) = some (UInt64.ofNat d.toNat))
+
+/-- **A match state** (`binary.rs` `BsMatchState`, `#[repr(C)]`, 32 bytes: `bin` at 0, `base` at 8,
+`offset` at 16, `end` at 24) at address `a` whose unread bits are `rest`: `bin` is a boxed root
+binary (`BinRoot`, never a sub-binary: `BsMatchState::start` unwraps it) holding `root`; `base` is
+that root's data address (`RootData`), the word `bs_match` reads the integer, float and UTF-8 bits
+through (`ms.base()`, Fable P1-1 on #1846); and `rest` is `root`'s bits `[offset, end)` (absolute
+bit offsets into the root). -/
+def MatchStateAt (h : HeapView) (mem : Memory) (a : BitVec 64) (rest : BitSlice) : Prop :=
+  ∃ p root, p % 8 = 0 ∧ p < 2 ^ 64 ∧ mem.read64 a = BitVec.ofNat 64 (p + 2) ∧ BinRoot h p root ∧
+    RootData h mem p (mem.read64 (a + 8)) ∧
+    (mem.read64 (a + 16)).toNat ≤ (mem.read64 (a + 24)).toNat ∧
+    root.extract (mem.read64 (a + 16)).toNat
+      ((mem.read64 (a + 24)).toNat - (mem.read64 (a + 16)).toNat) = some rest
+
+/-- The `BSM_*` op codes the compiler passes to `beamrt_bs_match` (`lower_rt.rs` `bs_match_code`,
+`binary.rs`). -/
+def bsmGetInteger : Nat := 0
+def bsmGetFloat : Nat := 1
+def bsmGetBinary : Nat := 2
+def bsmGetUtf8 : Nat := 3
+def bsmGetTail : Nat := 8
+/-- `BSM_SIZE_ALL` (`binary.rs`): all remaining bits. -/
+def bsmSizeAll : Nat := 2 ^ 64 - 1
+/-- `BIG_ARITY_MAX` (`erl_term.h:466`): an integer of more 64-bit digits fails the match
+(`read_integer`, as OTP's `erts_bs_get_integer_2`). -/
+def bsmBigArityMax : Nat := 65535
+
+/-- **One `bs_match` step** on the unread bits `rest` (`binary.rs` `bs_match`), BEAM field flags
+`flags` (`ssa::BS_FLAG_LITTLE = 0x02`, `SIGNED = 0x04`, `NATIVE = 0x10`; native is little-endian on
+every target). `none`: an op this row does not model (no behaviour). `some none`: no match
+(`THE_NON_VALUE`, the state unchanged). `some (some (v, rest'))`: the value and the bits left.
+`GET_INTEGER` of `n` bits reads `rest`'s first `n` bits as `BitSlice.integer`; a width past
+`BIG_ARITY_MAX` digits is not modeled (the runtime may fail it by value). `GET_FLOAT` is the
+specification's `floatDecode` (`Spec/FullPrim.lean`, OTP's `erts_bs_get_float_2`: width 0 is `0.0`
+consuming nothing, else 16 / 32 / 64 widened to a double, an infinity or NaN no match); `GET_UTF8`
+is the specification's `utf8Decode` (OTP's `erts_bs_get_utf8`: overlong forms, surrogates and
+values above `10FFFF` no match), the code point as an integer. `GET_BINARY` of `n` bits
+(`SIZE_ALL`: all) returns them as a bitstring, `GET_TAIL` all of them. `SKIP` (code 6) and
+`GET_UTF16` / `GET_UTF32` (codes 4, 5) are not modeled: admission refuses them. The compiler never
+passes `SKIP` to the thunk (`mach.rs` `sel_bs_skip` is inline; hello88 has no such call site, R3
+12-17; SF's probe of `sfrows:bs_thunk_rows/0`, 12-17), nor UTF16 / UTF32 in hello88. -/
+def bsmStep (op size flags : Nat) (rest : BitSlice) : Option (Option (FullVal × BitSlice)) :=
+  let little := flags &&& 0x12 != 0
+  let signed := flags &&& 0x04 != 0
+  let take (n : Nat) (v : BitSlice → FullVal) : Option (FullVal × BitSlice) :=
+    if n ≤ rest.bits.length then some (v ⟨rest.bits.take n⟩, ⟨rest.bits.drop n⟩) else none
+  if op = bsmGetInteger then
+    if size ≤ 64 * bsmBigArityMax then
+      some (take size fun b => .int (b.integer (if little then .little else .big) signed))
+    else none
+  else if op = bsmGetFloat then
+    some ((floatDecode (if little then .little else .big) size rest.bits).map fun (v, w) =>
+      (.floatBits v, ⟨rest.bits.drop w⟩))
+  else if op = bsmGetUtf8 then
+    some ((utf8Decode rest.bits).map fun (cp, w) => (.int cp, ⟨rest.bits.drop w⟩))
+  else if op = bsmGetBinary then
+    some (take (if size = bsmSizeAll then rest.bits.length else size) .bitstring)
+  else if op = bsmGetTail then some (take rest.bits.length .bitstring)
+  else none
 
 /-- **The interpretation of `RowSem`** (design §2): one definition, against FullSsa's `Runtime W`.
 `w₁` is the world after the row's own effect (signals may then arrive, `RowSat`). -/
@@ -826,6 +917,26 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
       (arch.arg s.m 3 ≠ 0 → (s'.m.regs arch.retReg == 0#64) = va.exactEq vb ∧
         -- The canonical value (`cmp_impl`: `!eq_exact as u64`).
         s'.m.regs arch.retReg = if va.exactEq vb then 0#64 else 1#64)
+  | .bsStartMatch, s, tr, w₁, s' =>
+    tr = [] ∧ w₁ = s.proc.world ∧
+    ∃ v, FullRepr (heapView arch prog s) (arch.arg s.m 2) v ∧
+      match v with
+      | .bitstring b =>
+        FullRepr (heapView arch prog s') (s'.m.regs arch.retReg) (.atom atomTrue) ∧
+        MatchStateAt (heapView arch prog s') s'.m.mem (arch.arg s.m 1) b
+      | _ => FullRepr (heapView arch prog s') (s'.m.regs arch.retReg) (.atom atomFalse) ∧
+        ∀ i < 32, s'.m.mem (arch.arg s.m 1 + BitVec.ofNat 64 i) = s.m.mem (arch.arg s.m 1 + BitVec.ofNat 64 i)
+  | .bsMatch, s, tr, w₁, s' =>
+    tr = [] ∧ w₁ = s.proc.world ∧
+    ∃ rest, MatchStateAt (heapView arch prog s) s.m.mem (arch.arg s.m 1) rest ∧
+      match bsmStep (arch.arg s.m 2).toNat (arch.arg s.m 3).toNat (arch.arg s.m 4).toNat rest with
+      | some (some (v, rest')) =>
+        FullRepr (heapView arch prog s') (s'.m.regs arch.retReg) v ∧
+        MatchStateAt (heapView arch prog s') s'.m.mem (arch.arg s.m 1) rest'
+      | some none =>
+        s'.m.regs arch.retReg = theNonValue ∧
+        MatchStateAt (heapView arch prog s') s'.m.mem (arch.arg s.m 1) rest
+      | none => False
   | .unmodeled, _, _, _, _ => False
 
 /-- The words of the stack written by a row. -/
@@ -1027,6 +1138,9 @@ inductive RtKind where
   /-- The receive thunks (`RecvPeek` / `recvNext` / `RecvRemove` / `RecvWait`, Front C's #1704
   rows; `rowOf` dispatches on the key, as for `resolver`). -/
   | rtRecv
+  /-- The binary-match thunks (`BsStartMatch` / `BsMatch`, G4-bsmatch; `rowOf` dispatches on the
+  key, as for `resolver`): they write the caller's 32-byte match-state slot (argument 1). -/
+  | rtBsMatch
   deriving DecidableEq
 
 /-- The `Spec*` kinds. -/
@@ -1101,12 +1215,25 @@ def entryOf : Callee → Option RtEntry
   | .rt .MakeFun => some ⟨.rt .MakeFun, .resolver, 0, true, [], false, true, false⟩
   | .rt .ApplyFun => some ⟨.rt .ApplyFun, .resolver, 0, true, excFields, false, true, false⟩
   | .rt .BifCmp => some ⟨.rt .BifCmp, .specSign, 0, false, [], false, false, false⟩
+  -- R-RT-BsStartMatch / R-RT-BsMatch (G4-bsmatch): footprint 0 (the match state is a slot of the
+  -- caller's frame, the extracted terms are built on the caller's heap); no exception fields;
+  -- neither collects: `BsStartMatch` allocates nothing, and every allocation of `bs_match`
+  -- (`make_int` / `make_uint` / `make_bignum` / `make_float` / `make_binary` / `make_sub_binary`)
+  -- goes through `TermAlloc for Process::alloc_words` (`process.rs:1188-1201`), which on a full
+  -- young heap allocates in an overflow fragment (`proc.off`, as BifAdd / BifSub) and lowers
+  -- `heap_limit`, never collecting inside Rust code (machev-probe C19: the GC count is the same
+  -- before and after every call; lead 12-17 04:11);
+  -- `mayExit` false: `@os_body` (`asm_ctx.rs:3682-3713`) and `return_to_compiled` (`asm_ctx.rs:1029`) switch stacks, call and return
+  -- without reading a pending exit, as for Send, Raise and GrowStack (Fable P2-1 on #1846, lead
+  -- 12-17 04:12; machev-probe: every call of both rows returns). Not admitted.
+  | .rt .BsStartMatch => some ⟨.rt .BsStartMatch, .rtBsMatch, 0, false, [], false, false, false⟩
+  | .rt .BsMatch => some ⟨.rt .BsMatch, .rtBsMatch, 0, false, [], false, false, false⟩
   | _ => none
 
 /-- The table as a list (the mirror the Rust table is checked against row by row). -/
 def rtEntries : List RtEntry :=
   [.rt .Yield, .rt .GcAlloc, .rt .Raise, .thunk .bifDirect, .thunk .applyMfaPacked, .grow,
-    .rt .MakeFun, .rt .ApplyFun, .rt .BifCmp].filterMap entryOf
+    .rt .MakeFun, .rt .ApplyFun, .rt .BifCmp, .rt .BsStartMatch, .rt .BsMatch].filterMap entryOf
 
 /-- **The row of an entry**: the kind gives the interpretation (`RowSem`), the entry its machine
 fields; for `resolver` the key does (`MakeFun` → `.makeFun`, `ApplyFun` → `.applyFun`, any other
@@ -1135,6 +1262,15 @@ def rowOf (arch : Arch) (unpack : BitVec 64 → Option (Nat × Nat × Nat))
       | _ => unmodeledRow
     | .specSign => osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) .termCmp
     | .specValue | .specBool | .rtSend | .rtRecv => unmodeledRow
+    | .rtBsMatch =>
+      match e.key with
+      | .rt .BsStartMatch =>
+        { osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) .bsStartMatch with
+          writtenSlots := fun m => [(arch.arg m 1, 32)] }
+      | .rt .BsMatch =>
+        { osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) .bsMatch with
+          writtenSlots := fun m => [(arch.arg m 1, 32)] }
+      | _ => unmodeledRow
 
 /-- **The concrete table**: every row is `rowOf` of its entry (`entryOf`). -/
 def abiTable (arch : Arch) (thunkOf : Nat → Option ThunkKind)
