@@ -161,9 +161,27 @@ theorem tail_after_admitted {core : BeamcCore.Opt.ssa.SsaProgram} [ProgOf core] 
       simp [alloc.vec.Vec.is_empty, empty]
     by_cases ret : bi.opcode = BeamcCore.Lift.beam.opcodes.OP_RETURN
     · simp only [biRun, bind_ok, notDealloc, ↓reduceIte, lt, ret, hempty] at run
+      change (if j < stop then (do
+          let bi ← alloc.vec.Vec.index (Std.core.slice.index.SliceIndexUsizeSlice beamc_core.beam.BeamInstr)
+            site.lifted.input.m.code j
+          if bi.opcode = BeamcCore.Lift.beam.opcodes.OP_RETURN then (do
+              let b1 ← alloc.vec.Vec.is_empty site.state.hstack
+              if b1 = true then 0#usize + 1#usize else ok 0#usize)
+            else ok 0#usize)
+        else ok 0#usize) = ok n at run
+      simp only [biRun, bind_ok, ↓reduceIte, lt, ret, hempty] at run
       have nv := add1_ok _ _ run
       exact ⟨fun _ => ⟨bi, biAt, ret⟩, fun _ => by rw [nv]; simp⟩
     · simp only [biRun, bind_ok, notDealloc, ↓reduceIte, lt, ret] at run
+      change (if j < stop then (do
+          let bi ← alloc.vec.Vec.index (Std.core.slice.index.SliceIndexUsizeSlice beamc_core.beam.BeamInstr)
+            site.lifted.input.m.code j
+          if bi.opcode = BeamcCore.Lift.beam.opcodes.OP_RETURN then (do
+              let b1 ← alloc.vec.Vec.is_empty site.state.hstack
+              if b1 = true then 0#usize + 1#usize else ok 0#usize)
+            else ok 0#usize)
+        else ok 0#usize) = ok n at run
+      simp only [biRun, bind_ok, ↓reduceIte, lt, ret] at run
       obtain rfl := (Result.ok_injective run).symm
       refine ⟨fun h => by simp at h, fun ⟨next, nextAt, isRet⟩ => ?_⟩
       rw [biAt] at nextAt
