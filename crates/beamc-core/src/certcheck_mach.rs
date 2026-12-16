@@ -6448,6 +6448,101 @@ mod path_check {
             assert_eq!(run(&after, alloc::vec![0, 3, 5], alloc::vec![fork, derive]), CC_DECIDE);
         }
 
+        /// A src condition decided before a fork is still decided after its merge (source 3 is
+        /// cut back to the fork's entries, not cleared): `a < b` decided by the target's compare,
+        /// then a fork on `b < a`, then `a < b` again, decided by source 3 alone.
+        #[test]
+        fn source3_keeps_pre_fork_facts_past_the_merge() {
+            let blk = |id: u32, instrs: Vec<SsaInstr>, term: SsaTerm| SsaBlock { id: BlockId(id), params: if id == 0 { alloc::vec![ValId(0), ValId(1)] } else { Vec::new() }, instrs, term };
+            let br = |c: u32, t: u32, e: u32| SsaTerm::Branch { cond: ValId(c), then_bb: BlockId(t), then_args: Vec::new(), else_bb: BlockId(e), else_args: Vec::new() };
+            let jmp = |t: u32| SsaTerm::Jump { target: BlockId(t), args: Vec::new() };
+            let ret = |v: u32| SsaTerm::Return(alloc::vec![ValId(v)]);
+            let cmp = |d: u32, a: u32, b: u32| SsaInstr::CmpLt { dst: ValId(d), lhs: ValId(a), rhs: ValId(b) };
+            // b0: c = a < b, d = b < a; branch c -> b1 / b2. b1: fork on d (b6 / b7 -> b5).
+            // b5: branch c -> b8 (return b) / b9 (return a).
+            let f = func(
+                alloc::vec![
+                    blk(0, alloc::vec![cmp(2, 0, 1), cmp(3, 1, 0)], br(2, 1, 2)),
+                    blk(1, Vec::new(), br(3, 6, 7)),
+                    blk(2, Vec::new(), ret(0)),
+                    blk(3, Vec::new(), ret(0)),
+                    blk(4, Vec::new(), ret(0)),
+                    blk(5, Vec::new(), br(2, 8, 9)),
+                    blk(6, Vec::new(), jmp(5)),
+                    blk(7, Vec::new(), jmp(5)),
+                    blk(8, Vec::new(), ret(1)),
+                    blk(9, Vec::new(), ret(0)),
+                ],
+                alloc::vec![ValType::I64, ValType::I64, ValType::Bool, ValType::Bool],
+            );
+            let tgt = Decision::FromTgtWord { step: 1, rule: W_I64_CMP, first: 0, count: 0 };
+            let src3 = Decision::Derive { step: 1, first: 0, count: 0 };
+            let cert = |last: u32, arm: u32| Cert {
+                cut: CutCert {
+                    cuts: alloc::vec![(0, 0)],
+                    paths: alloc::vec![
+                        PathCert { g_blocks: alloc::vec![0], g_arms: alloc::vec![0], f_blocks: alloc::vec![0, 1, 5, last], f_arms: alloc::vec![0, 0, arm, 0], end: PathEnd::Exit },
+                        PathCert { g_blocks: alloc::vec![0], g_arms: alloc::vec![1], f_blocks: alloc::vec![0, 2], f_arms: alloc::vec![1, 0], end: PathEnd::Exit },
+                    ],
+                    inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }],
+                    pure: Vec::new(),
+                },
+                contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), val(0)), (MachLoc::Reg(1), val(1))])],
+                paths: alloc::vec![px(alloc::vec![tgt, Decision::Fork { merge: 5 }, src3]), px(alloc::vec![tgt])],
+                cut_rank: alloc::vec![0],
+            };
+            let run = |c: Cert| {
+                let mut ar = Arena::new();
+                let seg = max_seg(&mut ar, false);
+                check_mach(&mut ar, &f, &any_facts(&f), &[seg], &c, &abi())
+            };
+            assert_eq!(run(cert(8, 0)), VALID);
+            assert_eq!(run(cert(9, 1)), CC_DECIDE);
+        }
+
+        /// `structural` itself: pre-fork nodes, constants, readable start values and value
+        /// operations over them are structural; a node born in the arm that is a machine leaf
+        /// (`Fresh`), an unreadable start value, `NONE`, or a walk past `FORK_DEF_NODES` is not.
+        #[test]
+        fn structural_refuses_leaves_unreadable_values_and_overlong_walks() {
+            let mut ar = Arena::new();
+            let pre = ar.val(0);
+            let pre_len = ar.nodes.len() as u32;
+            let mut ps = test_p(Lits::new());
+            ps.readable = alloc::vec![true, true, false];
+            let mut w = 0u64;
+            let k = ar.intern(Node::Int(3));
+            let v1 = ar.val(1);
+            let v2 = ar.val(2);
+            let op = ar.intern(Node::Op(crate::ssa_sym::ssa::OP_ADD_TERM, pre, k));
+            let op1 = ar.intern(Node::Op(crate::ssa_sym::ssa::OP_ADD_TERM, op, v1));
+            assert!(structural(&ar, &ps, pre, pre_len, &mut w));
+            assert!(structural(&ar, &ps, k, pre_len, &mut w));
+            assert!(structural(&ar, &ps, op1, pre_len, &mut w));
+            let fresh = ar.fresh();
+            let bad = ar.intern(Node::Op(crate::ssa_sym::ssa::OP_ADD_TERM, op, fresh));
+            assert!(!structural(&ar, &ps, fresh, pre_len, &mut w));
+            assert!(!structural(&ar, &ps, bad, pre_len, &mut w));
+            assert!(!structural(&ar, &ps, v2, pre_len, &mut w));
+            let v9 = ar.val(9);
+            assert!(!structural(&ar, &ps, v9, pre_len, &mut w));
+            assert!(!structural(&ar, &ps, NONE, pre_len, &mut w));
+            // x_k = op(x_{k-1}, x_{k-1}) over x_0 = op: the walk does not dedup, so x_k lists
+            // 2^(k+2) - 1 nodes: x_9 (2047) is within FORK_DEF_NODES, x_13 (32767) is not.
+            let mut x = op;
+            let mut depth = 0;
+            let mut at9 = NONE;
+            while depth < 13 {
+                x = ar.intern(Node::Op(crate::ssa_sym::ssa::OP_ADD_TERM, x, x));
+                depth += 1;
+                if depth == 9 {
+                    at9 = x;
+                }
+            }
+            assert!(structural(&ar, &ps, at9, pre_len, &mut w));
+            assert!(!structural(&ar, &ps, x, pre_len, &mut w));
+        }
+
         /// At `merge` the environment is the one before the fork: a value an arm defined is gone.
         #[test]
         fn fork_restores_the_environment() {
