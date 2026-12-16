@@ -301,9 +301,9 @@ theorem lit_says_spec {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena} {lit : Std.U32}
   unfold certcheck_mach.path_check.lit_says at h
   -- a `NONE` operand: refused (`2f09121e`), so not this accepted call
   split at h
-  · ok_inj h
+  · simp at h
   split at h
-  · ok_inj h
+  · simp at h
   peel_bind h as ⟨x, arx⟩ with hx
   peel_bind h as nc with hnc
   obtain ⟨px, gx, ox⟩ := BeamcProofs.CertCheck.ArenaOk.intern_ok hx
