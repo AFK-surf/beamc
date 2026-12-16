@@ -10,17 +10,18 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 target=${CARGO_TARGET_DIR:-$root/target}
 out=${MACHEV_PROBE_OUT:-$target/machev-probe}
+rt_target=${MACHEV_RUNTIME_TARGET_DIR:-$target/machev-rt}   # as run.sh
 mkdir -p "$out/xwd"
 if [ "${1:-}" != "--no-build" ]; then
   (cd "$root" && cargo build --release -q -p beamc-driver --bin beamc &&
-    cargo build --profile runtime -q -p beamrt-static)
+    CARGO_TARGET_DIR="$rt_target" cargo build --profile runtime -q -p beamrt-static)
 fi
 otp=$(erl -noshell -eval 'io:format("~s", [code:root_dir()]), halt().')
 erlc -o "$out/xwd" "$here/xhello.erl"
 ins=("$out/xwd/xhello.beam")
 for app in erts kernel stdlib; do ins+=("$otp"/lib/$app-*/ebin/*.beam); done
 "$target/release/beamc" --target x86_64-linux --emit exe --keep-symbols --entry init:boot/1 \
-  --runtime "$target/runtime/libbeamrt.a" -o "$out/otpboot.exe" \
+  --runtime "$rt_target/runtime/libbeamrt.a" -o "$out/otpboot.exe" \
   --keep-boot "$otp/bin/start.boot" --keep-module xhello \
   --boot-arg -noshell --boot-arg -s --boot-arg xhello --boot-arg main --boot-arg -s --boot-arg init --boot-arg stop \
   "${ins[@]}"

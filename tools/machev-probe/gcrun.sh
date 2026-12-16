@@ -11,10 +11,11 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 target=${CARGO_TARGET_DIR:-$root/target}
 out=${MACHEV_PROBE_OUT:-$target/machev-probe}
+rt_target=${MACHEV_RUNTIME_TARGET_DIR:-$target/machev-rt}   # as run.sh
 mkdir -p "$out"
 erlc -o "$out" "$here/sfgc.erl"
 "$target/release/beamc" --target x86_64-linux --emit exe --keep-symbols --entry sfgc:main/0 \
-  --runtime "$target/runtime/libbeamrt.a" -o "$out/sfgc.exe" "$out/sfgc.beam"
+  --runtime "$rt_target/runtime/libbeamrt.a" -o "$out/sfgc.exe" "$out/sfgc.beam"
 erl -noshell -pa "$out" -eval 'sfgc:main(), halt().' > "$out/sfgc.otp.raw"
 rc=0; (cd "$out" && ./sfgc.exe) > "$out/sfgc.beamc.raw" 2> "$out/sfgc.beamc.err" || rc=$?
 (tr -d '\r' < "$out/sfgc.otp.raw" | grep '^{' || true) > "$out/sfgc.otp.txt"
