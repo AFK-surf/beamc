@@ -361,7 +361,7 @@ theorem closure_call_site {runtime : Runtime World} {source : LiftGuard.SourcePr
     subst isFn
     exact ⟨none, .placed site (.builtin (.closure _ _ _ _ _ sourceAt valuesRead (reads.trans valuesRead)
       (by simpa [FullBeam.Src.read] using fnRead) funRead) fetched sameModule sourceBuiltin targetBuiltin
-      invoked (by simpa using resume _))⟩
+      invoked (resume _))⟩
 
 set_option maxHeartbeats 1600000 in
 /-- **C: a non-tail `call_fun2` (178) on an X register outside a `try`, at a frame placement.** The
@@ -481,7 +481,7 @@ theorem closure2_call_site {runtime : Runtime World} {source : LiftGuard.SourceP
     subst isFn
     exact ⟨none, .placed site (.builtin (.closure _ _ _ _ _ sourceAt valuesRead (reads.trans valuesRead)
       (by simpa [FullBeam.Src.read] using fnRead) funRead) fetched sameModule sourceBuiltin targetBuiltin
-      invoked (by simpa using resume _))⟩
+      invoked (resume _))⟩
 
 set_option maxHeartbeats 1600000 in
 /-- **D: a non-tail `apply` (112) outside a `try`, at a frame placement.** The lifter reads the
