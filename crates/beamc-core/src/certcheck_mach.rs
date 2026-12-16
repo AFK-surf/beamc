@@ -8550,9 +8550,165 @@ mod path_check {
             let g = atom_test_fn(crate::ssa::TypeTest::Pid);
             assert_eq!(check_mach(&mut ar, &g, &any_facts(&g), &[seg], &atom_cert(), &one), CC_DECIDE);
         }
+
+        /// The decision rules' guards (mutation-test coverage, RC 2026-12-16): operations out of
+        /// a rule's range, missing operands, the literal-pool shortcut of `=:=`, the bounds of
+        /// `W_HDR_ARITY`, negated literals, constant decisions and `W_TERM_ADD`'s operation.
+        #[test]
+        fn rule_guards() {
+            use crate::abi::{encode_atom, make_header, HDR_TUPLE};
+            let mut ar = Arena::new();
+            let eqc = cond_code(Cond::Eq);
+            let (wa, wb) = (ar.val(1), ar.val(2));
+            let same = ar.intern_ck(Node::SetCC(eqc, wa, wb));
+            // `>=` (code 5) is no equality op: the equal-words literal decides nothing about it.
+            for op in [OP_CMP + 4, OP_CMP + 5, OP_CMP + 6, OP_CMP - 1] {
+                assert!(!term_eq_fast_rule(&mut ar, op, wa, wb, same, true, false), "op {op}");
+                assert!(!term_eq_fast_rule(&mut ar, op, wa, wb, same, true, true), "op {op}");
+            }
+            assert!(term_eq_fast_rule(&mut ar, OP_CMP, wa, wb, same, true, true));
+            assert!(!term_eq_fast_rule(&mut ar, OP_CMP, wa, NONE, same, true, true));
+            // `=:=` of a literal-pool term: different only by a literal that the other word is an
+            // immediate, not by the literal-pool word alone.
+            let lp = ar.intern_ck(Node::Literal(3));
+            let three = ar.imm(3);
+            let tb = ar.alu(AluOp::And, wb, three);
+            let ta = ar.alu(AluOp::And, wa, three);
+            let imm_b = ar.intern_ck(Node::SetCC(eqc, tb, three));
+            let imm_a = ar.intern_ck(Node::SetCC(eqc, ta, three));
+            let other = ar.intern_ck(Node::SetCC(eqc, wa, three));
+            assert!(term_eq_fast_rule(&mut ar, OP_CMP, lp, wb, imm_b, true, false));
+            assert!(term_eq_fast_rule(&mut ar, OP_CMP, wa, lp, imm_a, true, false));
+            assert!(!term_eq_fast_rule(&mut ar, OP_CMP, lp, wb, other, true, false));
+            assert!(!term_eq_fast_rule(&mut ar, OP_CMP, wa, lp, other, true, false));
+            assert!(!term_eq_fast_rule(&mut ar, OP_CMP, lp, wb, imm_a, true, false));
+            assert!(!term_eq_fast_rule(&mut ar, OP_CMP + 2, lp, wb, imm_b, true, false));
+            // `term_cmp_rule`: compare ops 0..=5 only.
+            let tc = ar.intern_ck(Node::Opaque(OPQ_TERM_CMP, wa, wb));
+            let z = ar.imm(0);
+            let tz = ar.intern_ck(Node::SetCC(eqc, tc, z));
+            assert!(term_cmp_rule(&mut ar, OP_CMP + 2, wa, wb, tz, true, true, 0));
+            assert!(!term_cmp_rule(&mut ar, OP_CMP + 6, wa, wb, tz, true, true, 0));
+            assert!(!term_cmp_rule(&mut ar, OP_CMP + 6, wa, wb, tz, true, false, 0));
+            assert!(!term_cmp_rule(&mut ar, OP_CMP + 2, wa, NONE, tz, true, true, 0));
+            // `lit_says`: a missing operand says nothing, whatever the literal (here node 0,
+            // the id a refused intern returns); a negated literal is the complementary compare.
+            let mut a0 = Arena::new();
+            let x0 = a0.val(1);
+            let n0 = a0.intern_ck(Node::SetCC(eqc, x0, x0));
+            assert!(!lit_says(&mut a0, 0, true, eqc, NONE, x0, true));
+            assert!(!lit_says(&mut a0, 0, true, eqc, x0, NONE, true));
+            assert!(lit_says(&mut a0, n0, true, eqc, x0, x0, true));
+            let ltc = cond_code(Cond::Lt);
+            let ne = ar.intern_ck(Node::SetCC(cond_code(Cond::Ne), wa, wb));
+            let ge = ar.intern_ck(Node::SetCC(cond_code(Cond::Ge), wa, wb));
+            assert!(!lit_says(&mut ar, ne, false, ltc, wa, wb, true));
+            assert!(!lit_says(&mut ar, ne, true, ltc, wa, wb, false));
+            assert!(lit_says(&mut ar, ge, false, ltc, wa, wb, true));
+            assert!(lit_says(&mut ar, ne, false, eqc, wa, wb, true));
+            assert_eq!(negate(cond_code(Cond::Lt)), cond_code(Cond::Ge));
+            assert_eq!(negate(cond_code(Cond::Ult)), cond_code(Cond::Uge));
+            assert_eq!(negate(cond_code(Cond::Gt)), cond_code(Cond::Le));
+            // `says_ne`: `Ne` true or `Eq` false, either operand order, those two words only.
+            let mut l = Lits::new();
+            l.push(ne, true);
+            assert!(says_ne(&ar, &l, wa, wb) && says_ne(&ar, &l, wb, wa));
+            assert!(!says_ne(&ar, &l, wa, wa) && !says_ne(&ar, &l, wb, wb));
+            let wc = ar.val(3);
+            assert!(!says_ne(&ar, &l, wa, wc) && !says_ne(&ar, &l, wc, wb));
+            let mut l2 = Lits::new();
+            l2.push(same, false);
+            assert!(says_ne(&ar, &l2, wb, wa));
+            let mut l3 = Lits::new();
+            l3.push(same, true);
+            l3.push(ne, false);
+            assert!(!says_ne(&ar, &l3, wa, wb));
+            // `W_HDR_ARITY`: `TestArity` sizes outside `0 .. 2^30`, `IsTaggedTuple` arity 0 or
+            // past 2^24, refused even with a matching header literal.
+            let km2 = ar.imm((-2i64) as u64);
+            let ha = ar.add(wa, km2, false);
+            let hw = ar.intern_ck(Node::Load(ha, 0));
+            let k6 = ar.imm(6);
+            let fa = ar.add(wa, k6, false);
+            let fw = ar.intern_ck(Node::Load(fa, 0));
+            let lit = |ar: &mut Arena, x: u32, k: u64| {
+                let kn = ar.imm(k);
+                ar.intern_ck(Node::SetCC(eqc, x, kn))
+            };
+            let int = |ar: &mut Arena, n: i64| ar.intern_ck(Node::Int(n));
+            let none = Lits::new();
+            for n in [-1i64, 0x4000_0000] {
+                let p = int(&mut ar, n);
+                let lh = lit(&mut ar, hw, make_header(HDR_TUPLE, n as u64));
+                assert!(!hdr_arity_rule(&mut ar, &none, OP_TEST_ARITY, wa, p, true, lh, true, 0), "{n}");
+                assert!(!hdr_arity_rule(&mut ar, &none, OP_TEST_ARITY, wa, p, false, lh, false, 0), "{n}");
+            }
+            let p_ok = int(&mut ar, 0x3FFF_FFFF);
+            let l_ok = lit(&mut ar, hw, make_header(HDR_TUPLE, 0x3FFF_FFFF));
+            assert!(hdr_arity_rule(&mut ar, &none, OP_TEST_ARITY, wa, p_ok, true, l_ok, true, 0));
+            let k3 = ar.imm(3);
+            let tag = ar.alu(AluOp::And, wa, k3);
+            let bxk = ar.imm(2);
+            let tag_lit = ar.intern_ck(Node::SetCC(eqc, tag, bxk));
+            for (arity, atom) in [(0u64, 7u64), (0x100_0000, 7), (2, 0x100_0000)] {
+                let p = int(&mut ar, ((arity << 32) | atom) as i64);
+                let lh = lit(&mut ar, hw, make_header(HDR_TUPLE, arity));
+                let lf = lit(&mut ar, fw, encode_atom((atom & 0xFF_FFFF) as u32));
+                let mut pre = Lits::new();
+                pre.push(tag_lit, true);
+                pre.push(lh, true);
+                assert!(!hdr_arity_rule(&mut ar, &pre, OP_IS_TAGGED_TUPLE, wa, p, true, lf, true, 0), "{arity} {atom}");
+                assert!(!hdr_arity_rule(&mut ar, &pre, OP_IS_TAGGED_TUPLE, wa, p, false, lh, false, 0), "{arity} {atom}");
+            }
+            // `W_TERM_ADD` decides `Fails(ADD_TERM / SUB_TERM)` only, not `Fails(ADD_I64)`.
+            let ps = test_p(Lits::new());
+            let f15 = ar.imm(15);
+            let sa = ar.alu(AluOp::And, wa, f15);
+            let sb = ar.alu(AluOp::And, wb, f15);
+            let la = ar.intern_ck(Node::SetCC(eqc, sa, f15));
+            let lb = ar.intern_ck(Node::SetCC(eqc, sb, f15));
+            let b15 = ar.add(wb, f15, true);
+            let sum = ar.intern_ck(Node::Add(wa, b15));
+            let kn = ar.imm(cond_code(Cond::NoOvf) as u64);
+            let nov = ar.intern_ck(Node::Opaque(OPQ_FLAGS_COND, kn, sum));
+            let mut pre = Lits::new();
+            pre.push(la, true);
+            pre.push(lb, true);
+            pre.push(nov, true);
+            let mut w = 0u64;
+            for (op, ok) in [(OP_ADD_TERM, true), (OP_ADD_I64, false), (OP_SUB_I64, false)] {
+                let cnd = ar.intern_ck(Node::Fails(op, wa, wb));
+                assert_eq!(word_rule(&mut ar, &ps, &pre, crate::certcheck_word::W_TERM_ADD, cnd, false, nov, true, 0, &mut w), ok, "op {op}");
+            }
+            // A constant decision: the constant's own value only.
+            let t = ar.intern_ck(Node::BoolC(true));
+            let px0 = px(Vec::new());
+            assert!(justifies(&mut ar, &ps, &px0, Decision::Const, t, true, &mut w));
+            assert!(!justifies(&mut ar, &ps, &px0, Decision::Const, t, false, &mut w));
+            assert!(!justifies(&mut ar, &ps, &px0, Decision::Const, wa, true, &mut w));
+        }
+
+        fn test_p(lits: Lits) -> P {
+            P {
+                env: Vec::new(),
+                readable: Vec::new(),
+                lits,
+                lit_at: Vec::new(),
+                bars: Vec::new(),
+                next_bar: 0,
+                next_pair: 0,
+                next_dec: 0,
+                step: 0,
+                epoch: 0,
+                bifs: Vec::new(),
+                mem: Vec::new(),
+                heap: NONE,
+                heap0: NONE,
+                bar_res: Vec::new(),
+            }
+        }
     }
 }
-
 
 /// State helpers pinned (mutation-test coverage, RC 2026-12-16): the register file's sorted
 /// search, read leaves, narrow reads and writes, object sizes, raw flags shapes, and the memo of
