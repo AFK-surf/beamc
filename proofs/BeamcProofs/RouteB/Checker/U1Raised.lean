@@ -34,7 +34,6 @@ open BeamcProofs.Spec (Runtime Trace BifOutcome Process FullVal)
 open BeamcProofs.Spec.FullMachine (RegFile)
 open BeamcProofs.Spec.FullSsa (Operand Operand.read)
 open BeamcProofs.Opt.Extracted.CoreToFullSsa (slot operand)
-open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents)
 
 variable {W : Type} {arch : MachEv.Arch} {abi : MachEv.Abi} {prog : MachEv.Prog}
 
@@ -54,7 +53,8 @@ theorem operands_read {regs : RegFile} {entry : List BeamcCore.Opt.ssa.ValId} :
 /-- **U1, the raised outcome at the composition layer.** At a paired `bifDirect` row whose
 argument registers represent the src operands and whose return register holds `THE_NON_VALUE`
 after the call, the src operands read to `vs` and the src `callBif` raises with the machine call's
-trace. The conclusion is `u1raised`'s (`SrcWalk.lean`, `src_taken_sound`). -/
+trace `tr` itself (P2 (b+), 12-16: the src side carries the trace; the composition layer pairs it
+with the machine barrier's event, so no `eraseRuntimeEvents` premise or conclusion). The conclusion is `u1raised`'s (`SrcWalk.lean`, `src_taken_sound`). -/
 theorem u1raised_of_barrier {runtime : Runtime W} {sig} {row : AbiRow} {sm sm' : MachEv.State W}
     {tr : Trace} (h : RowSat arch abi prog runtime sig row sm tr sm') (sem : row.sem = .bifDirect)
     {s : BeamcProofs.Spec.FullMachine.State W}
@@ -64,11 +64,9 @@ theorem u1raised_of_barrier {runtime : Runtime W} {sig} {row : AbiRow} {sm sm' :
     (key : prog.bifOfKey (arch.arg sm.m 1).toNat = some (ma.val, fa.val, xs.length))
     (args : ∀ i (hi : i < xs.length), ∃ v, s.frame.regs (slot entry xs[i]) = some v ∧
       FullRepr (heapView arch prog sm) (arch.arg sm.m (2 + i)) v)
-    (nv : sm'.m.regs arch.retReg = theNonValue)
-    (erase : eraseRuntimeEvents tr = []) :
-    ∃ vs exc process trace, (xs.map (operand entry)).mapM (Operand.read s.frame.regs) = some vs ∧
-      runtime.callBif s.process s.currentModule ma.val fa.val vs = (.raised exc, process, trace) ∧
-      eraseRuntimeEvents trace = [] := by
+    (nv : sm'.m.regs arch.retReg = theNonValue) :
+    ∃ vs exc process, (xs.map (operand entry)).mapM (Operand.read s.frame.regs) = some vs ∧
+      runtime.callBif s.process s.currentModule ma.val fa.val vs = (.raised exc, process, tr) := by
   obtain ⟨vs, hvs, hf⟩ := operands_read (regs := s.frame.regs) (entry := entry) xs (by
     intro x hx
     obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hx
@@ -91,6 +89,6 @@ theorem u1raised_of_barrier {runtime : Runtime W} {sig} {row : AbiRow} {sm sm' :
   rw [hlen] at key
   obtain ⟨e, w₁, hcb⟩ := barrier_raised_of_nonValue h sem world key rep nv
   rw [modm] at hcb
-  exact ⟨vs, e, _, tr, hvs, hcb, erase⟩
+  exact ⟨vs, e, _, hvs, hcb⟩
 
 end BeamcProofs.RouteB.Checker.Rule6
