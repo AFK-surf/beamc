@@ -114,6 +114,8 @@ Ruling: main control approved mechanism 1 (Fable review `routeb-rules-review.md`
 
 At a src decision `c` (a `Branch` condition, a fallible row's `Fails` predicate, a switch key compare) with required value `b`, the certificate gives `Decision::Derive { step, first, count }` (`step` names a target literal; its epoch is the derivation's, §2): a derivation `px.steps[first .. first + count]`. The checker replays it over the fact set `Γ` (§2) and accepts iff the derivation concludes `c = b`, or concludes `⊥` (Γ contradictory: every fact of Γ is true on every run of the path, so a contradiction means no run takes it, and the decision may take any value). The checker searches nothing except the word domain's own propagation (§4), a fixed procedure, not a search over rows.
 
+**`FromTgtWord` conditions are src nodes** (general invariant, lead 12-16 11:55; not a scope narrowing): a `Decision::FromTgtWord` is accepted only through `word_rule` (`certcheck_mach.rs`, `justifies`), whose first step accepts a condition node only if it is `Node::Op` or `Node::Fails`; any word-layer node (`SetCC`, `Imm`, `Load`, …, `absNode = .word`) is refused (`_ => return false`, CC_DECIDE). So the word-layer conjunct `JustifiesWord`'s `FromTgtWord` branch is vacuous (B3). hello88: 932/932 FromTgtWord rejections have an `Op` condition; no code change.
+
 ### 2. The fact set Γ: four sources, two layers
 
 **Word layer, epoch `e`** (facts about `ρ_e`, NODE-ID 4; each a `(SetCC node, polarity)` read as `ρ_e(node) = boolWord(pol)`, Lean `LitTrue ρ_e`):
