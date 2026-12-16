@@ -12,10 +12,14 @@ namespace BeamcProofs.Sim.BeamToSsa.LiftAdmitKinds
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim.BeamToSsa
 
-/-- Primitives admitted in `exec`: today `move` and `gcSafepoint`. Record / map prims join here. -/
+/-- Primitives admitted in `exec`: `move`, `gcSafepoint`, and the tuple / list reads
+(`get_tuple_element`, `get_hd`, `get_tl`). Record / map prims join here. -/
 inductive AdmittedPrim : Prim → Prop
   | move : AdmittedPrim .move
   | gcSafepoint (w : Nat) : AdmittedPrim (.gcSafepoint w)
+  | tupleGet (index : Nat) : AdmittedPrim (.tupleGet index)
+  | consHead : AdmittedPrim .consHead
+  | consTail : AdmittedPrim .consTail
 
 /-- Failure targets admitted in `exec`: today none. `putMap` / records / BIF-with-fail add
 `some pc` here without changing `AdmittedSource.exec`. -/

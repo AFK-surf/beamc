@@ -69,14 +69,17 @@ theorem max_reg_in_loop_simple {items : alloc.vec.Vec beamc_core.beam.BeamArg}
     intro i mx my mf r hn run
     rw [BeamcCore.Lift.ssa.lift.max_reg_in_loop] at run
     split at run
-    · obtain ⟨ba, hba, run⟩ := (bind_eq_ok _ _ _).mp run
-      obtain ⟨⟨mx1, my1, mf1⟩, hr, run⟩ := (bind_eq_ok _ _ _).mp run
-      obtain ⟨i2, hi2, run⟩ := (bind_eq_ok _ _ _).mp run
+    · obtain ⟨ba, hba, run1⟩ := (bind_eq_ok _ _ _).mp run
+      clear run
+      obtain ⟨⟨mx1, my1, mf1⟩, hr, run2⟩ := (bind_eq_ok _ _ _).mp run1
+      clear run1
+      obtain ⟨i2, hi2, run⟩ := (bind_eq_ok _ _ _).mp run2
+      clear run2
       obtain ⟨m1, rfl, rfl⟩ := max_reg_in_atom (simple ba (List.mem_of_getElem? (index_some hba))) hr
       have e := UScalar.add_equiv i 1#usize
       rw [hi2] at e
       have i2v : i2.val = i.val + 1 := by simp at e; omega
-      obtain ⟨m2, h2, h3⟩ := ih i2 mx1 my mf r (by omega) run
+      obtain ⟨m2, h2, h3⟩ := ih i2 mx1 _ _ r (by omega) run
       exact ⟨le_trans m1 m2, h2, h3⟩
     · obtain rfl := (Result.ok_injective run).symm; exact ⟨le_refl _, rfl, rfl⟩
 

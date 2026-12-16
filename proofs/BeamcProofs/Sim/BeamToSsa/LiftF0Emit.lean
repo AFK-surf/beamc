@@ -596,6 +596,114 @@ theorem lift_local_call_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (
         have v : s2 = { s with val_types := s2.val_types } := valShape
         rw [emitShape, v]
 
+/-- The tail of a one-row read (`get_tuple_element` / `get_hd` / `get_tl`): the destination write
+after the row, then the `?` on its result. -/
+private theorem write_tail_steps {avoid rows : Nat} {s s3 : FnLift} (input : LiftInput) (a : Slice beam.BeamArg)
+    (k : Usize) (d : ssa.ValId) (idx : Usize) (pre : Steps direct avoid rows s s3)
+    {out : core.result.Result Unit CompileError × FnLift}
+    (run : (do
+      let ba ← Slice.index_usize a k
+      let (r1, s4) ← FnLift.write s3 input ba d idx
+      let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+      match cf1 with
+      | core.ops.control_flow.ControlFlow.Continue _ => ok (core.result.Result.Ok (), s4)
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let r2 ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame CompileError) residual
+        ok (r2, s4)) = ok out) :
+    Steps direct avoid rows s out.2 := by
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨r1, s4⟩, writeRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have all := pre.trans (write_steps s3 input _ d idx pre.1 _ writeRun)
+  obtain ⟨cf1, cf1Run, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases r1 with
+  | Ok _ =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch] at cf1Run
+    obtain rfl := Result.ok_injective cf1Run
+    reduce_at run
+    obtain rfl := Result.ok_injective run
+    exact all
+  | Err _ =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch] at cf1Run
+    obtain rfl := Result.ok_injective cf1Run
+    reduce_at run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain rfl := Result.ok_injective run
+    exact all
+
+/-- `get_tuple_element` (66) in `lift_data`: read the source, allocate, emit one `TupleGet`, write. -/
+theorem lift_data_tupleGet_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (a : Slice beam.BeamArg)
+    (idx : Usize) (src : ∀ b, a.val[0]? = some b → F0Src b) (good : Good direct avoid rows s) :
+    Post (FnLift.lift_data s input a 66#u16 idx) (fun out => Steps direct avoid rows s out.2) := by
+  rintro out run
+  simp only [FnLift.lift_data] at run
+  obtain ⟨ba, baAt, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨baInside, baEq⟩ := vidx_ok _ _ _ baAt
+  have srcOk : F0Src ba := src ba (by rw [baEq]; exact List.getElem?_eq_getElem baInside)
+  obtain ⟨⟨r, s1⟩, readRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have first := read_f0 s input ba idx srcOk good _ readRun
+  obtain ⟨cf, cfRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases r with
+  | Ok val =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+    obtain rfl := Result.ok_injective cfRun
+    reduce_at run
+    obtain ⟨⟨d, s2⟩, valRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    have second := first.trans (new_val_steps s1 _ first.1 _ valRun)
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    simp only [lift, bind_ok, ssa.lift.tuple_element_instr] at run
+    obtain ⟨s3, emitRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    have third := second.trans (emit_f0 s2 _ (by simp [F0Emit]) second.1 _ emitRun)
+    exact write_tail_steps input a 2#usize d idx third run
+  | Err _ =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+    obtain rfl := Result.ok_injective cfRun
+    reduce_at run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain rfl := Result.ok_injective run
+    exact first
+
+/-- `get_hd` (162) / `get_tl` (163) in `lift_data`: read the source, allocate, emit one
+`ConsHead` / `ConsTail`, write. -/
+theorem lift_data_consGet_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (a : Slice beam.BeamArg)
+    (idx : Usize) (head : Bool) (src : ∀ b, a.val[0]? = some b → F0Src b) (good : Good direct avoid rows s) :
+    Post (FnLift.lift_data s input a (if head then 162#u16 else 163#u16) idx)
+      (fun out => Steps direct avoid rows s out.2) := by
+  rintro out run
+  cases head <;> simp only [Bool.false_eq_true, ↓reduceIte, FnLift.lift_data] at run <;>
+  · obtain ⟨ba, baAt, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨baInside, baEq⟩ := vidx_ok _ _ _ baAt
+    have srcOk : F0Src ba := src ba (by rw [baEq]; exact List.getElem?_eq_getElem baInside)
+    obtain ⟨⟨r, s1⟩, readRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    have first := read_f0 s input ba idx srcOk good _ readRun
+    obtain ⟨cf, cfRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases r with
+    | Ok val =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+      obtain rfl := Result.ok_injective cfRun
+      reduce_at run
+      obtain ⟨⟨d, s2⟩, valRun, run⟩ := (bind_eq_ok _ _ _).mp run
+      have second := first.trans (new_val_steps s1 _ first.1 _ valRun)
+      try simp only [lift, bind_ok] at run
+      obtain ⟨ins, insRun, run⟩ := (bind_eq_ok _ _ _).mp run
+      have insEq : ins = .ConsHead d val ∨ ins = .ConsTail d val := by
+        try simp only [ssa.lift.cons_element_instr] at insRun
+        split at insRun
+        · exact Or.inl (Result.ok_injective insRun).symm
+        · exact Or.inr (Result.ok_injective insRun).symm
+      obtain ⟨s3, emitRun, run⟩ := (bind_eq_ok _ _ _).mp run
+      have third := second.trans
+        (emit_f0 s2 _ (by rcases insEq with rfl | rfl <;> simp [F0Emit]) second.1 _ emitRun)
+      exact write_tail_steps input a 1#usize d idx third run
+    | Err _ =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+      obtain rfl := Result.ok_injective cfRun
+      reduce_at run
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain rfl := Result.ok_injective run
+      exact first
+
 /-! ## One instruction (the `emits` field of the admission table)
 
 `EmitOk spec`: the lifter's dispatcher on an instruction of `spec`'s opcode and shape keeps the
@@ -816,10 +924,44 @@ theorem emit_testHeap : EmitOk specTestHeap := by
     obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
     exact step.lifted
 
+set_option hygiene false in
+/-- Close an `emits` case whose dispatch is one `lift_data` call (`step` its steps). -/
+scoped macro "emit_data " step:term : tactic => `(tactic| (
+  obtain ⟨⟨r, s1⟩, dataRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have step := $step _ dataRun
+  forward_state <;> exact step.lifted))
+
+theorem emit_tupleGet : EmitOk specTupleGet := by
+  emit_start
+  have h : ins.opcode = 66#u16 := UScalar.eq_of_val_eq (by simpa [specTupleGet] using op)
+  obtain ⟨_, _, _, args, _⟩ := shape
+  rw [h] at run
+  reduce_at run
+  emit_data (lift_data_tupleGet_f0 s input _ idx
+    (fun b at0 => by simp [BeamcProofs.Ssa.deref_val, args] at at0; subst at0; simp [F0Src]) good)
+
+theorem emit_getHd : EmitOk specGetHd := by
+  emit_start
+  have h : ins.opcode = 162#u16 := UScalar.eq_of_val_eq (by simpa [specGetHd] using op)
+  obtain ⟨_, _, args⟩ := shape
+  rw [h] at run
+  reduce_at run
+  emit_data (lift_data_consGet_f0 s input _ idx true
+    (fun b at0 => by simp [BeamcProofs.Ssa.deref_val, args] at at0; subst at0; simp [F0Src]) good)
+
+theorem emit_getTl : EmitOk specGetTl := by
+  emit_start
+  have h : ins.opcode = 163#u16 := UScalar.eq_of_val_eq (by simpa [specGetTl] using op)
+  obtain ⟨_, _, args⟩ := shape
+  rw [h] at run
+  reduce_at run
+  emit_data (lift_data_consGet_f0 s input _ idx false
+    (fun b at0 => by simp [BeamcProofs.Ssa.deref_val, args] at at0; subst at0; simp [F0Src]) good)
+
 /-- **The `emits` field of every entry.** -/
 theorem emits_all : ∀ spec ∈ admittedSpecs, EmitOk spec :=
   forall_spec emit_label emit_funcInfo emit_intCodeEnd emit_call emit_callLast emit_callOnly emit_return
-    emit_move emit_callExtOnly emit_line emit_testHeap
+    emit_move emit_callExtOnly emit_line emit_testHeap emit_tupleGet emit_getHd emit_getTl
 
 /-- One admitted instruction keeps the rows good and the frame. Only `func_info` raises, and only
 where the caller allows it. -/

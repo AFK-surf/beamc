@@ -1110,9 +1110,10 @@ fn assemble_program(
 
 /// The BEAM opcodes the certified build accepts: the narrow first closure, `label` 1,
 /// `func_info` 2, `int_code_end` 3, the local calls `call` 4, `call_last` 5 and `call_only` 6,
-/// `test_heap` 16, `return` 19, `move` 64, `call_ext_only` 78, `line` 153 (`LiftAdmit.admittedSpecs`).
+/// `test_heap` 16, `return` 19, `move` 64, `get_tuple_element` 66, `call_ext_only` 78, `line` 153,
+/// `get_hd` 162 and `get_tl` 163 (`LiftAdmit.admittedSpecs`).
 /// Widening it means adding an opcode here only after its entry of the admission table is proved.
-pub const CERTIFIED_OPCODES: [u16; 11] = [1, 2, 3, 4, 5, 6, 16, 19, 64, 78, 153];
+pub const CERTIFIED_OPCODES: [u16; 14] = [1, 2, 3, 4, 5, 6, 16, 19, 64, 66, 78, 153, 162, 163];
 
 fn opcode_allowed(op: u16) -> bool {
     let mut found = false;
@@ -1195,8 +1196,28 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
             && arity_below(&ins.args[0])
             && matches!(ins.args[1], BeamArg::Label(_))
             && matches!(ins.args[2], BeamArg::Unsigned(0))
+    } else if ins.opcode == 66 {
+        // `get_tuple_element Src Index Dst` (`LiftAdmit.tupleGetShape`): x register to x register,
+        // the index fits `u32` (`TUPLE-INDEX-U32`: the lifter casts it to `u32`).
+        ins.args.len() == 3
+            && matches!(ins.args[0], BeamArg::XReg(_))
+            && index_u32(&ins.args[1])
+            && matches!(ins.args[2], BeamArg::XReg(_))
+    } else if ins.opcode == 162 || ins.opcode == 163 {
+        // `get_hd Src Dst` / `get_tl Src Dst` (`LiftAdmit.consGetShape`): x register to x register.
+        ins.args.len() == 2
+            && matches!(ins.args[0], BeamArg::XReg(_))
+            && matches!(ins.args[1], BeamArg::XReg(_))
     } else {
         true
+    }
+}
+
+/// An unsigned tuple index that fits `u32` (`TUPLE-INDEX-U32`).
+fn index_u32(a: &BeamArg) -> bool {
+    match a {
+        BeamArg::Unsigned(n) => *n <= u32::MAX as u64,
+        _ => false,
     }
 }
 
@@ -2678,6 +2699,28 @@ mod local_call_tests {
         assert!(!narrow_instr(&ins(4, alloc::vec![BeamArg::Unsigned(1), BeamArg::Label(7), BeamArg::Unsigned(0)])));
         // Apply stays outside (#1604).
         assert!(!narrow_instr(&ins(112, alloc::vec![BeamArg::Unsigned(3)])));
+    }
+
+    #[test]
+    fn tuple_and_list_reads_in_the_narrow_fragment() {
+        use BeamArg::{Unsigned, XReg, YReg};
+        let ins = |op: u16, args: Vec<BeamArg>| BeamInstr { opcode: op, args };
+        assert!(narrow_instr(&ins(66, alloc::vec![XReg(0), Unsigned(1), XReg(1)])));
+        assert!(narrow_instr(&ins(66, alloc::vec![XReg(0), Unsigned(u32::MAX as u64), XReg(0)])));
+        assert!(!narrow_instr(&ins(66, alloc::vec![XReg(0), Unsigned(1 << 32), XReg(1)])));
+        assert!(!narrow_instr(&ins(66, alloc::vec![YReg(0), Unsigned(1), XReg(1)])));
+        assert!(!narrow_instr(&ins(66, alloc::vec![XReg(0), Unsigned(1), YReg(1)])));
+        assert!(!narrow_instr(&ins(66, alloc::vec![BeamArg::Atom(0), Unsigned(1), XReg(1)])));
+        assert!(!narrow_instr(&ins(66, alloc::vec![XReg(0), Unsigned(1)])));
+        for op in [162u16, 163] {
+            assert!(narrow_instr(&ins(op, alloc::vec![XReg(0), XReg(1)])));
+            assert!(!narrow_instr(&ins(op, alloc::vec![BeamArg::Nil, XReg(1)])));
+            assert!(!narrow_instr(&ins(op, alloc::vec![XReg(0), YReg(1)])));
+            assert!(!narrow_instr(&ins(op, alloc::vec![XReg(0), XReg(1), XReg(2)])));
+        }
+        // get_list / put_list / put_tuple2 stay outside (4b).
+        assert!(!narrow_instr(&ins(65, alloc::vec![XReg(0), XReg(1), XReg(2)])));
+        assert!(!narrow_instr(&ins(69, alloc::vec![XReg(0), XReg(1), XReg(2)])));
     }
 }
 

@@ -1337,7 +1337,8 @@ local macro "proj_start" : tactic => `(tactic| (
   intro link m d bytes hd hm atomsIn narrow lits litsTotal ctx hctx ins mem op shape pc
   simp only [LiftAdmit.specLabel, LiftAdmit.specFuncInfo, LiftAdmit.specIntCodeEnd, LiftAdmit.specCall,
     LiftAdmit.specCallLast, LiftAdmit.specCallOnly, LiftAdmit.specReturn, LiftAdmit.specMove,
-    LiftAdmit.specCallExtOnly, LiftAdmit.specLine, LiftAdmit.specTestHeap] at op shape
+    LiftAdmit.specCallExtOnly, LiftAdmit.specLine, LiftAdmit.specTestHeap, LiftAdmit.specTupleGet,
+    LiftAdmit.specGetHd, LiftAdmit.specGetTl] at op shape
   subst hm
   set m := stripReflection d with hmDef
   obtain ⟨dv, hl, ops⟩ := decode_module_operands hd
@@ -1455,10 +1456,28 @@ theorem proj_testHeap : ProjOk LiftAdmit.specTestHeap := by
   exact lower_test_heap_isSome ctx pc ins a0 live op h
     ((heap_need_ok_true pheap).2 op a0 (by simp [h]))
 
+theorem proj_tupleGet : ProjOk LiftAdmit.specTupleGet := by
+  proj_start
+  obtain ⟨r, o, dst, h, _⟩ := shape
+  exact lower_tuple_get_isSome ctx pc ins r dst o op h (rng (.XReg r) (by simp [h]))
+    (rng (.XReg dst) (by simp [h]))
+
+theorem proj_getHd : ProjOk LiftAdmit.specGetHd := by
+  proj_start
+  obtain ⟨r, dst, h⟩ := shape
+  exact lower_cons_get_isSome ctx pc ins r dst (.inl op) h (rng (.XReg r) (by simp [h]))
+    (rng (.XReg dst) (by simp [h]))
+
+theorem proj_getTl : ProjOk LiftAdmit.specGetTl := by
+  proj_start
+  obtain ⟨r, dst, h⟩ := shape
+  exact lower_cons_get_isSome ctx pc ins r dst (.inr op) h (rng (.XReg r) (by simp [h]))
+    (rng (.XReg dst) (by simp [h]))
+
 /-- **The `projects` field of every entry.** -/
 theorem projects_all : ∀ spec ∈ LiftAdmit.admittedSpecs, ProjOk spec :=
   LiftAdmit.forall_spec proj_label proj_funcInfo proj_intCodeEnd proj_call proj_callLast proj_callOnly
-    proj_return proj_move proj_callExtOnly proj_line proj_testHeap
+    proj_return proj_move proj_callExtOnly proj_line proj_testHeap proj_tupleGet proj_getHd proj_getTl
 
 /-- Every admitted instruction of a decoded module lowers under the reference front end. -/
 theorem lower_f0 (hd : beam.decode_module bytes = ok (.Ok d)) (hm : m = stripReflection d)

@@ -56,7 +56,7 @@ def SwitchKeysOk (beam : BeamcCore.Lift.beam.BeamProgram) : Prop :=
 
 /-- **`TAGGED-ARITY-U32`**: every `is_tagged_tuple` names its arity as an unsigned within `u32`. -/
 def TaggedArityU32 (beam : BeamcCore.Lift.beam.BeamProgram) : Prop :=
-  ∀ m ∈ beam.modules.val, ∀ ins ∈ m.code.val, ins.opcode = BeamcCore.Lift.beam.opcodes.OP_IS_TAGGED_TUPLE →
+  ∀ m ∈ beam.modules.val, ∀ ins ∈ m.code.val, ins.opcode = beamc_core.beam.opcodes.OP_IS_TAGGED_TUPLE →
     ∃ x : U64, ins.args.val[2]? = some (.Unsigned x) ∧ x.val < 2 ^ 32
 
 /-! ### The checks answering `true` -/
@@ -174,7 +174,7 @@ theorem select_keys_narrow_true {ins : beamc_core.beam.BeamInstr}
 /-- `tagged_arity_narrow` answering `true`. -/
 theorem tagged_arity_narrow_true {ins : beamc_core.beam.BeamInstr}
     (h : BeamcCore.Lift.ssa.program.tagged_arity_narrow ins = ok true) :
-    ins.opcode = BeamcCore.Lift.beam.opcodes.OP_IS_TAGGED_TUPLE →
+    ins.opcode = beamc_core.beam.opcodes.OP_IS_TAGGED_TUPLE →
       ∃ x : U64, ins.args.val[2]? = some (.Unsigned x) ∧ x.val < 2 ^ 32 := by
   intro op
   unfold BeamcCore.Lift.ssa.program.tagged_arity_narrow at h
