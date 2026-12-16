@@ -79,7 +79,7 @@ theorem tail_site_returns {World : Type} {runtime : Runtime World}
   -- the canonical source at the PC of bytecode index `k` is its reference lowering
   have canonAt : ∀ (k : Nat) (x : beamc_core.beam.BeamInstr), site.lifted.input.m.code.val[k]? = some x →
       ∃ is, Frontend.lowerInstruction site.context k x = some is ∧
-        ∀ r, is = [r] → (∀ fn args, r ≠ .callFun fn args (.keep 0)) →
+        ∀ r, is = [r] → ((∃ a, r = .ret a) ∨ ∃ p, r = .jump p) →
           real.canonical.fetch ⟨s.point.modAtom, k⟩ = some (.reference r) := by
     intro k x xAt
     have kIn : k < site.lifted.input.m.code.val.length := (List.getElem?_eq_some_iff.mp xAt).1
@@ -98,11 +98,8 @@ theorem tail_site_returns {World : Type} {runtime : Runtime World}
     have foldedAt : folded.fetch ⟨site.context.modAtom, k⟩ = some (.reference r) := by
       rw [fetchEq, flatten_single pieces single, rowAt]
       simp only [List.map_cons, List.map_nil, List.head?_cons, Option.map_some]
-      unfold LiftIndirect.foldInstruction
-      split
-      · rename_i fn args same
-        exact absurd (by injection same) (notCall fn args)
-      · simp [LiftSourceNames.canonicalInstruction, LiftSourceNames.resolveRecords]
+      rcases notCall with ⟨a, rfl⟩ | ⟨p, rfl⟩ <;>
+        simp [LiftIndirect.foldInstruction, LiftSourceNames.canonicalInstruction, LiftSourceNames.resolveRecords]
     have point : (⟨s.point.modAtom, k⟩ : Point) = ⟨site.context.modAtom, k⟩ := by
       rw [← site.sourceMod]
     rw [point]
@@ -121,19 +118,19 @@ theorem tail_site_returns {World : Type} {runtime : Runtime World}
       rw [ret]; with_unfolding_all rfl
     obtain ⟨is, ref, canon⟩ := canonAt _ next nextAt
     obtain ⟨_, rfl⟩ := lowered_return retOp ref
-    have at1 := canon _ rfl (by intro fn args h; cases h)
+    have at1 := canon _ rfl (.inl ⟨_, rfl⟩)
     rw [← bytecodeEq]
     simp [LiftIndirect.forwardingReturn, at1]
   · have deOp : next.opcode.val = 12 ∨ next.opcode.val = 18 := by
       right; rw [isDe]; with_unfolding_all rfl
     obtain ⟨is, ref, canon⟩ := canonAt _ next nextAt
     obtain rfl := lowered_frame_inert deOp ref
-    have at1 := canon _ rfl (by intro fn args h; cases h)
+    have at1 := canon _ rfl (.inr ⟨_, rfl⟩)
     have retOp : after.opcode.val = 19 := by
       rw [isRet]; with_unfolding_all rfl
     obtain ⟨is2, ref2, canon2⟩ := canonAt _ after afterAt
     obtain ⟨_, rfl⟩ := lowered_return retOp ref2
-    have at2 := canon2 _ rfl (by intro fn args h; cases h)
+    have at2 := canon2 _ rfl (.inl ⟨_, rfl⟩)
     rw [← bytecodeEq]
     simp only [LiftIndirect.forwardingReturn, at1]
     have : site.bytecode.val + 1 + 1 = site.bytecode.val + 2 := by omega
