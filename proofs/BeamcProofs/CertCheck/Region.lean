@@ -3452,4 +3452,15 @@ theorem RegionFactsE.extend {E E' : WEnv} {ρ ρ' : Nat → BitVec 64} {st st' :
     · exact below.1 hr
     · exact below.2 _ (by simpa [alloc.vec.Vec.deref] using contains_mem hc))) hst
 
+/-- `RegionFacts.mono` when the valuation only grows above the region's base nodes (zones fixed). -/
+theorem RegionFacts.extend {Zn : Zones} {E E' : WEnv} {ρ ρ' : Nat → BitVec 64}
+    {st st' : certcheck_mach.MState} {n0 : Nat} (h : RegionFacts Zn E ρ st)
+    (hsp : E'.spEntry = E.spEntry) (hctx : E'.ctx = E.ctx)
+    (below : RegionBelow st n0) (hold : ∀ x, x < n0 → ρ' x = ρ x) (hst : RegionSame st st') :
+    RegionFacts Zn E' ρ' st' :=
+  RegionFacts.mono h hsp hctx (fun b hb => hold _ (by
+    rcases hb with ⟨rfl, hr⟩ | hc
+    · exact below.1 hr
+    · exact below.2 _ (by simpa [alloc.vec.Vec.deref] using contains_mem hc))) hst
+
 end BeamcProofs.CertCheck.Region

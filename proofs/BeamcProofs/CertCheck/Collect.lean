@@ -23,6 +23,7 @@ open BeamcProofs.CertCheck.Extend
 open BeamcProofs.CertCheck.Live
 open BeamcCore.CertCheck
 open BeamcProofs.CertCheck.Coh
+variable {Zn : BeamcProofs.CertCheck.Region.Zones}
 
 /-- A read leaf (`InReg` / `InFlags` / `InMem`), as a test. -/
 def isReadLeaf : WNode → Bool
@@ -363,7 +364,7 @@ relocated; a clobber's `Fresh`); its flags are unknown; its memory writes are wo
 memory holds; the new environment `E0` agrees with the old one on what old nodes read. The new
 valuation re-evaluates the whole arena (`collectVal`). -/
 theorem cohCollect {R R' : Reads} {ar ar' : Arena} {st st' : MState} {E : WEnv}
-    {ρ : Nat → BitVec 64} {φ : Nat → FlagState} (hc : Coh R ar st E ρ φ)
+    {ρ : Nat → BitVec 64} {φ : Nat → FlagState} (hc : Coh Zn R ar st E ρ φ)
     (pre : ar.nodes.val <+: ar'.nodes.val)
     (wf : Arena.WF (wArena ar')) (fu : FreshUnique (wArena ar'))
     (noOvf : ar'.overflow = false) (small : ar'.nodes.val.length ≤ 4294967295)
@@ -381,9 +382,10 @@ theorem cohCollect {R R' : Reads} {ar ar' : Arena} {st st' : MState} {E : WEnv}
     (mem : ∀ e ∈ st'.mem.val, e.2.1 = 8#u8 ∧
       R'.mem.read64 (collectVal (wArena ar') E0 ρ φ fv e.1.val) =
         collectVal (wArena ar') E0 ρ φ fv e.2.2.val)
-    (region : BeamcProofs.CertCheck.Region.RegionFactsE
+    {Zn' : BeamcProofs.CertCheck.Region.Zones}
+    (region : BeamcProofs.CertCheck.Region.RegionFacts Zn'
       (collectEnv (wArena ar') E0 ρ φ fv live') (collectVal (wArena ar') E0 ρ φ fv) st') :
-    Coh R' ar' st' (collectEnv (wArena ar') E0 ρ φ fv live') (collectVal (wArena ar') E0 ρ φ fv)
+    Coh Zn' R' ar' st' (collectEnv (wArena ar') E0 ρ φ fv live') (collectVal (wArena ar') E0 ρ φ fv)
       (collectFlags (wArena ar') E0 ρ φ fv) := by
   refine ⟨collect_pathVal wf fu opq hval, collect_flagsVal wf opq,
     ⟨fun r x hx => ?_, fun hne => ?_, ?_⟩, noOvf, small, fun e he => (mem e he).1, region⟩
