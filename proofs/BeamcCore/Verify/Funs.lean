@@ -31503,6 +31503,12 @@ def mach_verify.linear.table.CTX_STACK_LIMIT : Result Std.U16 :=
 @[global_simps, irreducible]
 def mach_verify.linear.table.CTX_SAVED_SP : Result Std.U16 := 1#u16 <<< 1#i32
 
+/-- [beamc_core::mach_verify::linear::table::FP_MAILBOX]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.FP_MAILBOX : Std.U8 := 4#u8
+
 /-- [beamc_core::mach_verify::linear::table::FP_WORLD]
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
     Visibility: public -/
@@ -31513,13 +31519,13 @@ def mach_verify.linear.table.FP_WORLD : Std.U8 := 1#u8
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
 @[global_simps, irreducible]
 def mach_verify.linear.table.RT_ENTRIES
-  : Result (Array mach_verify.linear.table.RtEntry 8#usize) := do
+  : Result (Array mach_verify.linear.table.RtEntry 12#usize) := do
   let i ← mach_verify.linear.table.CTX_EXC
   let i1 ← mach_verify.linear.table.CTX_STACK_LIMIT
   let i2 ← mach_verify.linear.table.CTX_SAVED_SP
   let i3 ← lift (i1 ||| i2)
   ok
-    (Array.make 8#usize [
+    (Array.make 12#usize [
       {
         key := abi_names.native_thunk.NativeThunk.Yield,
         kind := mach_verify.linear.table.RtKind.RtYield,
@@ -31528,7 +31534,8 @@ def mach_verify.linear.table.RT_ENTRIES
         ctx_writes := 0#u16,
         suspends := true,
         may_exit := true,
-        admitted := true
+        admitted := true,
+        fetch_local := false
       },
       {
         key := abi_names.native_thunk.NativeThunk.GcAlloc,
@@ -31538,7 +31545,8 @@ def mach_verify.linear.table.RT_ENTRIES
         ctx_writes := 0#u16,
         suspends := false,
         may_exit := true,
-        admitted := false
+        admitted := false,
+        fetch_local := true
       },
       {
         key := abi_names.native_thunk.NativeThunk.Raise,
@@ -31548,7 +31556,8 @@ def mach_verify.linear.table.RT_ENTRIES
         ctx_writes := i,
         suspends := false,
         may_exit := false,
-        admitted := true
+        admitted := true,
+        fetch_local := true
       },
       {
         key := abi_names.native_thunk.NativeThunk.CallBifDirect,
@@ -31558,7 +31567,8 @@ def mach_verify.linear.table.RT_ENTRIES
         ctx_writes := i,
         suspends := false,
         may_exit := true,
-        admitted := false
+        admitted := false,
+        fetch_local := true
       },
       {
         key := abi_names.native_thunk.NativeThunk.ApplyMfaPacked,
@@ -31568,7 +31578,8 @@ def mach_verify.linear.table.RT_ENTRIES
         ctx_writes := i,
         suspends := false,
         may_exit := true,
-        admitted := true
+        admitted := true,
+        fetch_local := true
       },
       {
         key := abi_names.native_thunk.NativeThunk.GrowStack,
@@ -31578,7 +31589,8 @@ def mach_verify.linear.table.RT_ENTRIES
         ctx_writes := i3,
         suspends := false,
         may_exit := true,
-        admitted := false
+        admitted := false,
+        fetch_local := true
       },
       {
         key := abi_names.native_thunk.NativeThunk.MakeFun,
@@ -31588,7 +31600,8 @@ def mach_verify.linear.table.RT_ENTRIES
         ctx_writes := 0#u16,
         suspends := false,
         may_exit := true,
-        admitted := false
+        admitted := false,
+        fetch_local := true
       },
       {
         key := abi_names.native_thunk.NativeThunk.ApplyFun,
@@ -31598,7 +31611,52 @@ def mach_verify.linear.table.RT_ENTRIES
         ctx_writes := i,
         suspends := false,
         may_exit := true,
-        admitted := false
+        admitted := false,
+        fetch_local := true
+      },
+      {
+        key := abi_names.native_thunk.NativeThunk.RecvPeek,
+        kind := mach_verify.linear.table.RtKind.RtRecv,
+        footprint := mach_verify.linear.table.FP_MAILBOX,
+        collects := false,
+        ctx_writes := 0#u16,
+        suspends := false,
+        may_exit := true,
+        admitted := false,
+        fetch_local := false
+      },
+      {
+        key := abi_names.native_thunk.NativeThunk.RecvNext,
+        kind := mach_verify.linear.table.RtKind.RtRecv,
+        footprint := mach_verify.linear.table.FP_MAILBOX,
+        collects := false,
+        ctx_writes := 0#u16,
+        suspends := false,
+        may_exit := false,
+        admitted := false,
+        fetch_local := false
+      },
+      {
+        key := abi_names.native_thunk.NativeThunk.RecvRemove,
+        kind := mach_verify.linear.table.RtKind.RtRecv,
+        footprint := mach_verify.linear.table.FP_MAILBOX,
+        collects := false,
+        ctx_writes := 0#u16,
+        suspends := false,
+        may_exit := false,
+        admitted := false,
+        fetch_local := false
+      },
+      {
+        key := abi_names.native_thunk.NativeThunk.RecvWait,
+        kind := mach_verify.linear.table.RtKind.RtRecv,
+        footprint := mach_verify.linear.table.FP_MAILBOX,
+        collects := true,
+        ctx_writes := 0#u16,
+        suspends := true,
+        may_exit := true,
+        admitted := false,
+        fetch_local := false
       }
       ])
 
