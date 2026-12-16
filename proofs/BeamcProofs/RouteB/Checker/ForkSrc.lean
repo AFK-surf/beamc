@@ -250,7 +250,7 @@ theorem arm_row_none {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     bindv h as ⟨x, back⟩ with hm
     have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
     obtain ⟨-, rfl, rfl, -⟩ := e
-    exact ⟨hb4, ⟨ps, rfl, hb4⟩, .inl ⟨hkind, rfl, envOf_index_mut i1 hi2 hm, rfl⟩⟩
+    exact ⟨hb4, ⟨ps, rfl, hb4⟩, .inl ⟨rfl, rfl, envOf_index_mut i1 hi2 hm, rfl⟩⟩
   case Fallible =>
     obtain ⟨hk1a, -⟩ := hk1'
     rw [← hk1a] at hb3
@@ -282,7 +282,7 @@ theorem arm_row_none {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
     obtain ⟨-, rfl, rfl, -⟩ := e
     obtain ⟨n, rfl⟩ := arm_decide_shape hdec
-    refine ⟨?_, ⟨_, rfl, hb5⟩, .inr ⟨hkind, _, work1, work2, v, hdec, ov3, hv, ?_, rfl⟩⟩
+    refine ⟨?_, ⟨_, rfl, hb5⟩, .inr ⟨rfl, _, work1, work2, v, hdec, ov3, hv, ?_, rfl⟩⟩
     · first
         | exact hb5
         | (unfold BeamcCore.CertCheck.certcheck_mach.path_check.pre_bound at hb5 ⊢; exact hb5)
@@ -669,7 +669,7 @@ theorem arm_row_step (runtime : Runtime World) (code : Program) (names : ExtCtx)
             obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp hsome
             rw [denote_none_of_fails hx] at h
             cases h
-        · rw [henv]
+        · rw [henv]; first | rfl | simp [envOf]
     exact row_step_core runtime code names rows hb hk hu hs nov1 hn hq nov2 eff' at_ env wf nov bound
       literals hnames noCaught uniq pscope reach safe dsafe
 
