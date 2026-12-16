@@ -57,10 +57,6 @@ pub enum Decision {
     /// derivation `PathExt.derive_steps[first .. first + count]`, replayed over the path's fact
     /// set of the epoch of the target literal at `step` (`lit_ep_of`).
     Derive { step: u32, first: u32, count: u32 },
-    /// SSA → Mach, the src fork (`RULES.md` "DERIVE" §6), at a src `Branch` only: the checker
-    /// walks both arms (pure rows only) to block `merge`, the `c` arm's decisions first, then the
-    /// `¬c` arm's, all from this same decision list; the walk goes on at `merge`.
-    Fork { merge: u32 },
 }
 
 /// A premise of a word rule (SSA → Mach).
