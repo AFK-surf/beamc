@@ -1533,6 +1533,48 @@ mod tests {
     fn r2(ar: &mut Arena) -> u32 {
         ar.intern(in_reg(2))
     }
+
+    /// A fallible float step takes one choice: 0 applies its writes and goes on, 1 takes the
+    /// failure exit with no writes and ends the walk; the event carries the resolved failure
+    /// predicate. A missing or out-of-range choice, and a cursor past the steps, are refused.
+    #[test]
+    fn fallible_float_step_takes_a_choice() {
+        let mut ar = Arena::new();
+        let r0 = ar.intern_ck(in_reg(0));
+        let rr2 = r2(&mut ar);
+        let s = Segment {
+            steps: alloc::vec![
+                SymStep { kind: StepKind::Float, writes: alloc::vec![Write { loc: Loc::Reg(2), val: r0 }], fails: r0, exit: NONE, next: 1 },
+                step(StepKind::End, alloc::vec![], NONE),
+            ],
+            ends: alloc::vec![(1, SegEnd::Return { vals: alloc::vec![rr2] })],
+        };
+        let a = ar.val(10);
+        let start = || {
+            let mut st = MState::new();
+            reg_set(&mut st, 0, a);
+            st
+        };
+        // No failure: writes applied, walk goes on to the end.
+        let mut st = start();
+        let mut cur = Cursor { step: 0, choice: 0 };
+        assert_eq!(next_event(&mut ar, &s, &mut st, &[0], &mut cur), Ev::Fails { step: 0, fails: a, failed: false });
+        assert_eq!((cur.step, cur.choice), (1, 1));
+        assert_eq!(reg_get(&mut ar, &mut st, 2), a);
+        assert_eq!(next_event(&mut ar, &s, &mut st, &[0], &mut cur), Ev::End { step: 1, end: SegEnd::Return { vals: alloc::vec![a] } });
+        // Failure: no writes, the walk ends.
+        let mut st = start();
+        let mut cur = Cursor { step: 0, choice: 0 };
+        assert_eq!(next_event(&mut ar, &s, &mut st, &[1], &mut cur), Ev::Fails { step: 0, fails: a, failed: true });
+        assert_eq!((cur.step, cur.choice), (NONE, 1));
+        assert_ne!(reg_get(&mut ar, &mut st, 2), a);
+        assert_eq!(next_event(&mut ar, &s, &mut st, &[1], &mut cur), Ev::Bad(CM_SEGMENT));
+        // Bad choices, and a cursor past the steps.
+        let mut st = start();
+        assert_eq!(next_event(&mut ar, &s, &mut st, &[], &mut Cursor { step: 0, choice: 0 }), Ev::Bad(CM_CHOICE));
+        assert_eq!(next_event(&mut ar, &s, &mut st, &[2], &mut Cursor { step: 0, choice: 0 }), Ev::Bad(CM_CHOICE));
+        assert_eq!(next_event(&mut ar, &s, &mut st, &[0], &mut Cursor { step: 5, choice: 0 }), Ev::Bad(CM_SEGMENT));
+    }
     /// A term comparison reads the current memory: the result is `TermCmp(exact, a, b, e, n)`
     /// with `n` the writes of the epoch so far; no epoch boundary, so reads before and after it
     /// keep their epoch, and the branch takes the sign test of exactly that node.
@@ -1908,6 +1950,130 @@ mod tests {
             branch_facts(&mut ar, &mut st, eq, true);
             assert_eq!(st.tags, alloc::vec![(t, crate::abi::TAG_PRIMARY_BOXED)]);
         }
+    }
+
+    /// `region_of` at its boundaries: the stack reaches `min(stack_lo, STACK_GUARD + 16)` below
+    /// the entry stack pointer and `stack_hi` above it; the fresh heap is `[heap0, heap0 +
+    /// room)` only when `room > 0` (else `heap0` is just a term); a boxed object's words run
+    /// from its header `t - 2` up to its established size, a cons cell's are `t - 1` and
+    /// `t + 7`.
+    #[test]
+    fn region_of_boundaries() {
+        let mut ar = Arena::new();
+        let sp = ar.intern_ck(Node::SpEntry);
+        let at = |ar: &mut Arena, b: u32, k: i64| {
+            let kk = ar.imm(k as u64);
+            ar.add(b, kk, false)
+        };
+        let guard = crate::mach_verify::cert::STACK_GUARD as i64 + 16;
+        // Stack: a deep `stack_lo` is capped at the guard.
+        let mut st = MState::new();
+        st.stack_lo = (guard + 100) as _;
+        st.stack_hi = 0;
+        let a = at(&mut ar, sp, -guard);
+        assert_eq!(region_of(&ar, &st, a, 8), RG_STACK);
+        let a = at(&mut ar, sp, -guard - 50);
+        assert_eq!(region_of(&ar, &st, a, 8), RG_NONE);
+        // Only `stack_hi` declared.
+        let mut st = MState::new();
+        st.stack_hi = 16;
+        let a = at(&mut ar, sp, 0);
+        assert_eq!(region_of(&ar, &st, a, 8), RG_STACK);
+        // Terms: `t` boxed with 3 words, `c` a cons cell, `h` the epoch's heap top.
+        let t = ar.val(1);
+        let c = ar.val(2);
+        let h = ar.val(3);
+        let mut st = MState::new();
+        st.terms = alloc::vec![t, c, h];
+        st.tags = alloc::vec![(t, crate::abi::TAG_PRIMARY_BOXED), (c, crate::abi::TAG_PRIMARY_LIST), (h, crate::abi::TAG_PRIMARY_BOXED)];
+        st.sizes = alloc::vec![(t, 3), (h, 1)];
+        let cases: [(u32, i64, u8); 6] = [
+            (t, -2, RG_HEAP), // header
+            (t, 14, RG_HEAP), // last word below the size
+            (t, 22, RG_NONE), // at the size
+            (t, 7, RG_NONE),  // misaligned for a boxed object
+            (c, 7, RG_HEAP),  // a cons cell's tail
+            (c, -1, RG_HEAP), // its head
+        ];
+        let mut i = 0;
+        while i < cases.len() {
+            let (b, k, want) = cases[i];
+            let a = at(&mut ar, b, k);
+            assert_eq!(region_of(&ar, &st, a, 8), want, "base {} off {}", b, k);
+            i += 1;
+        }
+        // `heap0` with no room is an ordinary term; with room, the fresh range only, and
+        // other terms keep their object words.
+        st.heap0 = h;
+        st.room = 0;
+        let a = at(&mut ar, h, -2);
+        assert_eq!(region_of(&ar, &st, a, 8), RG_HEAP);
+        st.room = 16;
+        assert_eq!(region_of(&ar, &st, a, 8), RG_NONE);
+        let a = at(&mut ar, h, 8);
+        assert_eq!(region_of(&ar, &st, a, 8), RG_HEAP);
+        let a = at(&mut ar, t, -2);
+        assert_eq!(region_of(&ar, &st, a, 8), RG_HEAP);
+    }
+
+    /// `CtxReal` offsets: every named field, and the in-ctx x registers `0..CTX_X_REG_COUNT`
+    /// at 8-byte steps; nothing past the last x register, between two, or unnamed.
+    #[test]
+    fn ctx_real_offsets_are_named_fields_and_x_regs() {
+        use crate::abi::*;
+        let named = [
+            CTX_OFF_SAVED_PC,
+            CTX_OFF_SAVED_SP,
+            CTX_OFF_HEAP_TOP,
+            CTX_OFF_HEAP_LIMIT,
+            CTX_OFF_STACK_LIMIT,
+            CTX_OFF_REDS_LEFT,
+            CTX_OFF_EXC_CLASS,
+            CTX_OFF_EXC_REASON,
+            CTX_OFF_EXC_TRACE,
+        ];
+        let mut i = 0;
+        while i < named.len() {
+            assert!(ctx_real_offset(named[i] as i64), "named {}", named[i]);
+            i += 1;
+        }
+        let x0 = CTX_OFF_X_REGS as i64;
+        let n = CTX_X_REG_COUNT as i64;
+        assert!(ctx_real_offset(x0));
+        assert!(ctx_real_offset(x0 + 8));
+        assert!(ctx_real_offset(x0 + 8 * (n - 1)));
+        assert!(!ctx_real_offset(x0 + 8 * n));
+        assert!(!ctx_real_offset(x0 + 4));
+        assert!(!ctx_real_offset(CTX_OFF_PID as i64));
+    }
+
+    /// Value-layer nodes: values, constants of every kind and value ops; machine words are not.
+    #[test]
+    fn value_nodes_are_values_constants_and_ops() {
+        let mut ar = Arena::new();
+        let v = ar.val(1);
+        let w = ar.val(2);
+        let yes = [
+            Node::Val(1),
+            Node::Int(3),
+            Node::AtomC(4),
+            Node::NilC,
+            Node::LitC(0),
+            Node::I64C(-1),
+            Node::BoolC(true),
+            Node::F64C(0x3ff0_0000_0000_0000),
+            Node::Op(0, v, w),
+        ];
+        let mut i = 0;
+        while i < yes.len() {
+            let x = ar.intern_ck(yes[i].clone());
+            assert!(is_value_node(&ar, x), "{:?}", yes[i]);
+            i += 1;
+        }
+        let r0 = ar.intern_ck(in_reg(0));
+        let sum = ar.intern_ck(Node::Add(r0, r0));
+        assert!(!is_value_node(&ar, r0));
+        assert!(!is_value_node(&ar, sum));
     }
 
     #[test]
@@ -6767,6 +6933,115 @@ mod path_check {
             let mut ar2 = Arena::new();
             let seg2 = bif_gc_seg(&mut ar2);
             assert_eq!(check_mach(&mut ar2, &f, &any_facts(&f), &[seg2], &c, &bif_abi()), CC_SYNC);
+        }
+
+        /// A fixnum fact is a `SmallInt` range inside the 60-bit small range `[-2^59, 2^59)`.
+        #[test]
+        fn fixnum_fact_is_a_small_range_inside_60_bits() {
+            use crate::witness::ValFact;
+            let m = 1i64 << 59;
+            assert!(fixnum_fact(ValFact::SmallInt { lo: -m, hi: m - 1 }));
+            assert!(fixnum_fact(ValFact::SmallInt { lo: 0, hi: 0 }));
+            assert!(!fixnum_fact(ValFact::SmallInt { lo: -m - 1, hi: 0 }));
+            assert!(!fixnum_fact(ValFact::SmallInt { lo: 0, hi: m }));
+            assert!(!fixnum_fact(ValFact::Any));
+            assert!(!fixnum_fact(ValFact::Nil));
+        }
+
+        /// `arms_reach_end`: one arm per branch and per fallible float step, every arm used, a
+        /// fallible step's arm 1 ends the walk, an arm above 1 or a step past the segment is
+        /// refused. `s0` an infallible float, `s1` a fallible one, `s2` a branch to `s3` / `s4`.
+        #[test]
+        fn arms_reach_end_counts_branch_and_failure_arms() {
+            let mut ar = Arena::new();
+            let x = ar.val(1);
+            let fl = |fails: u32, next: u32| SymStep { kind: StepKind::Float, writes: Vec::new(), fails, exit: NONE, next };
+            let end = || SymStep { kind: StepKind::End, writes: Vec::new(), fails: NONE, exit: NONE, next: NONE };
+            let br = |then_step: u32, else_step: u32| SymStep { kind: StepKind::Branch { cond: x, then_step, else_step }, writes: Vec::new(), fails: NONE, exit: NONE, next: NONE };
+            let s = Segment { steps: alloc::vec![fl(NONE, 1), fl(x, 2), br(3, 4), end(), end()], ends: Vec::new() };
+            let cases: [(&[u32], bool); 9] = [
+                (&[0, 0], true),
+                (&[0, 1], true),
+                (&[1], true),
+                (&[1, 0], false),
+                (&[0], false),
+                (&[], false),
+                (&[2], false),
+                (&[0, 2], false),
+                (&[0, 0, 0], false),
+            ];
+            let mut i = 0;
+            while i < cases.len() {
+                assert_eq!(arms_reach_end(&s, cases[i].0), cases[i].1, "arms {:?}", cases[i].0);
+                i += 1;
+            }
+            // A branch arm past the segment's steps.
+            let s2 = Segment { steps: alloc::vec![br(1, 9), end()], ends: Vec::new() };
+            assert!(arms_reach_end(&s2, &[0]));
+            assert!(!arms_reach_end(&s2, &[1]));
+        }
+
+        /// The pairing key of each src effect row: its op, its immediates and its operands in
+        /// order (callee or names first); rows that are no barrier have none.
+        #[test]
+        fn barrier_keys_name_op_imm_and_operands() {
+            let v = |n: u32| ValId(n);
+            let k = |ins: SsaInstr| barrier_key(&ins);
+            assert_eq!(
+                k(SsaInstr::CallDirect { dsts: alloc::vec![v(9)], callee: FuncId(4), args: alloc::vec![v(1), v(2)], exc: None }),
+                Some((B_CALL_DIRECT, alloc::vec![4], alloc::vec![v(1), v(2)]))
+            );
+            assert_eq!(
+                k(SsaInstr::CallBif { dst: v(9), mod_atom: 5, fun_atom: 6, args: alloc::vec![v(3)], exc: None }),
+                Some((B_CALL_BIF, alloc::vec![5, 6], alloc::vec![v(3)]))
+            );
+            assert_eq!(
+                k(SsaInstr::CallApply { dst: v(9), mod_val: v(1), fun_val: v(2), args: alloc::vec![v(3), v(4)], exc: None }),
+                Some((B_CALL_APPLY, Vec::new(), alloc::vec![v(1), v(2), v(3), v(4)]))
+            );
+            assert_eq!(
+                k(SsaInstr::CallFun { dst: v(9), fun_val: v(1), args: alloc::vec![v(3), v(4)], exc: None }),
+                Some((B_CALL_FUN, Vec::new(), alloc::vec![v(1), v(3), v(4)]))
+            );
+            assert_eq!(
+                k(SsaInstr::MakeFun { dst: v(9), callee: FuncId(7), free: alloc::vec![v(2), v(1)] }),
+                Some((B_MAKE_FUN, alloc::vec![7], alloc::vec![v(2), v(1)]))
+            );
+            assert_eq!(k(SsaInstr::Send { dst: v(9), pid: v(1), msg: v(2), move_unique: false }).map(|x| x.0), Some(B_SEND));
+            assert_eq!(k(SsaInstr::ConstNil { dst: v(9) }), None);
+        }
+
+        /// A contract's `Const(u)` is the node of the constant row defining `u`, in whichever
+        /// block and position it is; a value no constant row defines has none.
+        #[test]
+        fn const_node_finds_the_defining_constant_row() {
+            let rows0 = alloc::vec![
+                SsaInstr::ConstSmall { dst: ValId(1), val: 7 },
+                SsaInstr::ConstAtom { dst: ValId(2), atom_id: 3 },
+            ];
+            let rows1 = alloc::vec![
+                SsaInstr::ConstNil { dst: ValId(3) },
+                SsaInstr::ConstFloatBits { dst: ValId(4), bits: 0x4000_0000_0000_0000 },
+                SsaInstr::ConstLiteral { dst: ValId(5), lit: 0 },
+            ];
+            let all: Vec<SsaInstr> = rows0.iter().chain(rows1.iter()).cloned().collect();
+            let b0 = SsaBlock { id: BlockId(0), params: alloc::vec![ValId(0)], instrs: rows0, term: SsaTerm::Jump { target: BlockId(1), args: Vec::new() } };
+            let b1 = SsaBlock { id: BlockId(1), params: Vec::new(), instrs: rows1, term: SsaTerm::Return(alloc::vec![ValId(0)]) };
+            let f = func(alloc::vec![b0, b1], alloc::vec![ValType::Term; 6]);
+            let mut ar = Arena::new();
+            let mut i = 0;
+            while i < all.len() {
+                let u = i as u32 + 1;
+                assert!(defines_const(&all[i], u));
+                assert!(!defines_const(&all[i], u + 1));
+                let want = instr_sym(&mut ar, &f, &all[i], &[]).defs[0].1;
+                assert_ne!(want, NONE);
+                assert_eq!(const_node(&mut ar, &f, u), want, "value {}", u);
+                i += 1;
+            }
+            // The parameter and a value nothing defines.
+            assert_eq!(const_node(&mut ar, &f, 0), NONE);
+            assert_eq!(const_node(&mut ar, &f, 9), NONE);
         }
 
         /// A pair names the src row by its step on the walk, counting every row and every
