@@ -460,7 +460,10 @@ def fun_cell(w):
         return {"kind": "unreadable"}
     sub = hw & 0x3F
     if sub == 0x1C:
-        return {"kind": "export"}
+        # HDR_EXPORT (`term.rs:17`, `heap.rs` `make_export`): header arity 3, the module atom, the
+        # function atom, the arity as a small (FullRepr.exportFun)
+        return {"kind": "export", "cell": p, "header_arity": hw >> 6, "m": rd64(p + 8),
+                "f": rd64(p + 16), "arity_word": rd64(p + 24)}
     if sub != 0x14:
         return {"kind": HDR.get(sub, "header?%#x" % sub)}
     ar = hw >> 6

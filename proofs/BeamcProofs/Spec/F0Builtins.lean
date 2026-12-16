@@ -14,7 +14,12 @@ That theorem says only which names are admitted, not that a name's runtime behav
 row: entries are added in audited batches, each with its runtime row checked against RC's
 `proofs/rt-rows/rt-rows.tsv` (columns `collects`, `suspends`, `may_exit`, `ctx_writes`,
 `footprint`, with their `file:line` sources):
-* `erlang:get_module_info/1,2` (`beamrt/src/bif.rs` `b_get_module_info`): reads the export table.
+* `erlang:get_module_info/1,2` (`beamrt/src/bif.rs` `b_get_module_info`): reads the export table,
+  and for `attributes` / `compile` decodes the module's `Attr` / `CInf` chunk with the generic
+  external-term decoder (`module_info_etf`), which would build funs from `NEW_FUN_EXT` /
+  `EXPORT_EXT`; the certified build accepts only `Attr` / `CInf` ETF of the allowlisted tags, none
+  of them a fun (#1732, `reflection_etf`, `compileProgram_etfAllowed`; META-RT
+  RT-MODULE-INFO-ETF), so in a certified image its result holds no fun (APPLY-VIA-CALLFUN-MACH).
 * `erlang:display/1` (`b_display`): writes the term's ERTS `display` text and a newline to stdout
   and returns `true`; it never raises. The write is a world effect the oracle answers, observed as
   the call's `evBif` (it is not a pure-BIF table MFA). It charges reductions by text length
