@@ -67,11 +67,11 @@ section
 variable (s : Setup p slot f g u) {external : FullMachine.Exports} {TT UU : FullSsa.Program}
 
 /-- **Each site has its chain** (read through `programExt`). -/
-theorem site_chainOut (hT : programExt (replaceFunction p slot g) external = some TT) (ff : FFacts f)
+theorem site_chainOut {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} (hT : programExt (replaceFunction p slot g) external funIndex = some TT) (ff : FFacts f)
     {base : Nat} (placed : ModuleFunctionAt (replaceFunction p slot g) g base)
     {eb : ssa.SsaBlock} (heb : g.blocks.val.head? = some eb) {b : Nat} (hb : b < f.blocks.val.length)
     {site : Site} (hs : site ∈ s.sitesAt b) {World : Type} (runtime : Runtime World) :
-    Nonempty (ChainOut runtime g.mod_atom.val g base eb.params.val (programLink (replaceFunction p slot g))
+    Nonempty (ChainOut runtime g.mod_atom.val g base eb.params.val (programLink (replaceFunction p slot g) funIndex)
       site.n0.val site.i (alloc.vec.Vec.deref site.chunk).val) := by
   have hg : b < g.blocks.val.length := by rw [s.glen]; exact hb
   have hu : b < u.blocks.val.length := by rw [s.ulen]; exact hg
@@ -102,7 +102,7 @@ theorem site_chainOut (hT : programExt (replaceFunction p slot g) external = som
   exact ⟨fb, hfb⟩
 
 /-- **The chains of the split program** (full form). -/
-def chainsOf (hT : programExt (replaceFunction p slot g) external = some TT) (ff : FFacts f)
+def chainsOf {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} (hT : programExt (replaceFunction p slot g) external funIndex = some TT) (ff : FFacts f)
     {World : Type} (runtime : Runtime World) (c : ChainSite) : Prop :=
   ∃ (base : Nat) (placed : ModuleFunctionAt (replaceFunction p slot g) g base)
     (placedU : ModuleFunctionAt (replaceFunction p slot u) u base)
@@ -111,7 +111,7 @@ def chainsOf (hT : programExt (replaceFunction p slot g) external = some TT) (ff
     c = siteChain b (Classical.choice (site_chainOut s hT ff placed heb hb hs runtime))
 
 /-- **`T` holds the chain rows** (full form). -/
-theorem chain_tRow (hT : programExt (replaceFunction p slot g) external = some TT) (ff : FFacts f)
+theorem chain_tRow {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} (hT : programExt (replaceFunction p slot g) external funIndex = some TT) (ff : FFacts f)
     (nh : NoHandlerFail s)
     {World : Type} {runtime : Runtime World} {c : ChainSite} (hc : chainsOf s hT ff runtime c) :
     ∀ i (h : i < c.rows.length), (TT.blocks c.m)[c.a + i]? = some (.prim c.rows[i]) := by
@@ -133,7 +133,7 @@ theorem chain_tRow (hT : programExt (replaceFunction p slot g) external = some T
   obtain ⟨dsts, op, args, fail, hi', -, rowsShape⟩ := split_chunks_shape sok.ok
   obtain ⟨rd, op', ra, hrow, notBif'⟩ := rowsShape (site.chunk.val[i]'il)
     (by rw [deref_val]; exact List.getElem_mem il)
-  have hpi : instr g base eb.params.val (site.chunk.val[i]'il) (programLink (replaceFunction p slot g)) =
+  have hpi : instr g base eb.params.val (site.chunk.val[i]'il) (programLink (replaceFunction p slot g) funIndex) =
       some (.prim co.prows[i]) := by
     rw [hmap]; simp
   have noH : (rawFailure (site.chunk.val[i]'il)).bind (exceptionTarget g base) = none := by
@@ -146,8 +146,8 @@ theorem chain_tRow (hT : programExt (replaceFunction p slot g) external = some T
   rw [Nat.add_assoc, hT', ← hx]
 
 /-- **`U` holds the padding with the wide row in place** (full form). -/
-theorem chain_uRow (hT : programExt (replaceFunction p slot g) external = some TT)
-    (hU : programExt (replaceFunction p slot u) external = some UU) (ff : FFacts f)
+theorem chain_uRow {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} (hT : programExt (replaceFunction p slot g) external funIndex = some TT)
+    (hU : programExt (replaceFunction p slot u) external funIndex = some UU) (ff : FFacts f)
     (nh : NoHandlerFail s)
     {World : Type} {runtime : Runtime World} {c : ChainSite} (hc : chainsOf s hT ff runtime c) :
     ∀ i < c.rows.length, (UU.blocks c.m)[c.a + i]? = some (.prim (c.uRow i)) := by
@@ -176,7 +176,7 @@ theorem chain_uRow (hT : programExt (replaceFunction p slot g) external = some T
   by_cases e : i = wideAt site.i (alloc.vec.Vec.deref site.chunk).val.length
   · rw [if_pos e] at hy ⊢
     have f0 := ff.prim (List.getElem?_eq_getElem hb) sok.orig sok.ok
-    have hw : instr u base eb.params.val site.i (programLink (replaceFunction p slot u)) = some (.prim co.wide) := by
+    have hw : instr u base eb.params.val site.i (programLink (replaceFunction p slot u) funIndex) = some (.prim co.wide) := by
       rw [instr_congr s.sameLayout s.typesAgree base eb.params.val _ site.i f0.below,
         instr_link_congr s.twinProgs.link]
       exact co.wideTranslated

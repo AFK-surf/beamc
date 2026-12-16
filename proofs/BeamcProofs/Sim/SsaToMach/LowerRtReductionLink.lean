@@ -3,6 +3,7 @@ import BeamcProofs.Opt.FullPassSound.Gvn.ReferenceLowering
 import BeamcProofs.Opt.FullPassSound.Gvn.Coordinates
 import BeamcProofs.Sim.SsaToMach.LowerRtHeap
 import BeamcProofs.Sim.SsaToMach.LowerRtReductionTrace
+import BeamcProofs.Opt.FullPassSound.Shared.ReferenceTablesWith
 
 namespace BeamcProofs.Sim.SsaToMach.LowerRtReductionLink
 
@@ -134,49 +135,20 @@ local elab "referenceHelper%" helper:ident : term => do
 private abbrev moduleLayout := referenceHelper% moduleLayout
 private abbrev placeFunctions := referenceHelper% placeFunctions
 
-private theorem strip_block_captures (b : ssa.SsaBlock) :
-    (stripBlock policy b).instrs.val.filterMap (fun
-      | .MakeFun _ id free => some (id.val, free.val.length) | _ => none) =
-      b.instrs.val.filterMap (fun
-      | .MakeFun _ id free => some (id.val, free.val.length) | _ => none) := by
-  rw [strip_instrs]
-  induction b.instrs.val with
-  | nil => rfl
-  | cons head rest ih =>
-    cases head <;> simp [List.filter_cons, policy.keepClosure, ih]
-    all_goals split <;> simpa using ih
-
-private theorem strip_captures {p : ssa.SsaProgram} {slot : Usize} {f : ssa.SsaFunction}
+theorem strip_closures {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {p : ssa.SsaProgram} {slot : Usize} {f : ssa.SsaFunction}
     (atSlot : p.functions.val[slot.val]? = some f) :
-    referenceCaptureCounts (replaceFunction p slot (strip policy f)) = referenceCaptureCounts p := by
+    (CoreToFullSsa.programLink (replaceFunction p slot (strip policy f)) funIndex).funs =
+      (stripEdit policy atSlot).pcLayout.closures (CoreToFullSsa.programLink p funIndex).funs := by
   let edit := stripEdit policy atSlot
-  obtain ⟨before, after⟩ := edit.replacement.source_target_function_lists
-  unfold referenceCaptureCounts
-  change List.flatMap _ (replaceFunction p slot (strip policy f)).functions.val = List.flatMap _ p.functions.val
-  rw [before, after, List.flatMap_append, List.flatMap_append, List.flatMap_cons, List.flatMap_cons]
-  dsimp only [FunctionEdit.replacement, edit, stripEdit]
-  rw [strip_rows, List.flatMap_map]
-  congr 2
-  apply List.flatMap_congr
-  exact fun b _ => strip_block_captures policy b
+  exact reference_closures_with edit.pcLayout (fun _ _ found => edit.paired_functions found)
+    (fun _ absent => edit.no_function_lookup absent) edit.linked_entry funIndex
 
-theorem strip_closures {p : ssa.SsaProgram} {slot : Usize} {f : ssa.SsaFunction}
-    (atSlot : p.functions.val[slot.val]? = some f) :
-    (CoreToFullSsa.programLink (replaceFunction p slot (strip policy f))).funs =
-      (stripEdit policy atSlot).pcLayout.closures (CoreToFullSsa.programLink p).funs := by
-  let edit := stripEdit policy atSlot
-  apply reference_closures_of_preserved_counts edit.pcLayout
-  · exact fun _ _ found => edit.paired_functions found
-  · exact fun _ absent => edit.no_function_lookup absent
-  · exact edit.linked_entry
-  · intros
-    rw [strip_captures policy atSlot]
-
-private theorem relocation {p : ssa.SsaProgram} {slot : Usize} {f : ssa.SsaFunction}
+private theorem relocation {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {p : ssa.SsaProgram} {slot : Usize} {f : ssa.SsaFunction}
     (atSlot : p.functions.val[slot.val]? = some f) :
     let edit := stripEdit policy atSlot
     ReferenceRelocation edit.pcLayout f (strip policy f) edit.referenceBase edit.referenceBase
-      (CoreToFullSsa.programLink p) (CoreToFullSsa.programLink (replaceFunction p slot (strip policy f))) := by
+      (CoreToFullSsa.programLink p funIndex)
+      (CoreToFullSsa.programLink (replaceFunction p slot (strip policy f)) funIndex) := by
   let edit := stripEdit policy atSlot
   refine ⟨rfl, rfl, strip_params policy f, ?_, edit.linked_callee, edit.linked_export_ids, ?_,
     edit.linked_literals, by first | rfl | (exact moved.funIndex) | (exact relocation.funIndex)⟩
@@ -193,7 +165,7 @@ theorem strip_reference {p : ssa.SsaProgram} {slot : Usize} {f : ssa.SsaFunction
   apply Gvn.reference_program_after_edit edit run (strip_closures policy atSlot)
   obtain ⟨original, resolve, link⟩ := linked_reference_function_at run (List.mem_of_getElem? atSlot)
     edit.selected_locations.1
-  have moved := relocation policy atSlot
+  have moved := relocation (funIndex := none) policy atSlot
   change ∃ body, CoreToFullSsa.function (strip policy f) edit.referenceBase (fun _ => none)
     (CoreToFullSsa.programLink (replaceFunction p slot (strip policy f))) = some body
   apply Gvn.reference_function_success (entry := stripBlock policy original.entry)
@@ -275,17 +247,17 @@ theorem pair_of_member {l r : List α} {rel : α → α → Prop}
     · obtain ⟨b, found, h⟩ := ih tail
       exact ⟨b, List.mem_cons_of_mem _ found, h⟩
 
-theorem linked_relocation {g g' : ssa.SsaFunction} {base base' : Nat}
+theorem linked_relocation {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {g g' : ssa.SsaFunction} {base base' : Nat}
     (paired : FunctionPlacement (edit).replacement (g, base) (g', base')) :
-    ReferenceRelocation place g g' base base' (CoreToFullSsa.programLink p)
-      (CoreToFullSsa.programLink normalized) := by
+    ReferenceRelocation place g g' base base' (CoreToFullSsa.programLink p funIndex)
+      (CoreToFullSsa.programLink normalized funIndex) := by
   have placeBlock := FunctionPlacement.block_location (run := edit) paired
-  have sameSigs : funSignatures (CoreToFullSsa.programLink normalized).funs =
-      funSignatures (CoreToFullSsa.programLink p).funs := by
+  have sameSigs : funSignatures (CoreToFullSsa.programLink normalized funIndex).funs =
+      funSignatures (CoreToFullSsa.programLink p funIndex).funs := by
     rw [strip_closures policy atSlot]
     exact (place).closure_signatures _
   have rule (same : g' = g) : ReferenceRelocation place g g' base base'
-      (CoreToFullSsa.programLink p) (CoreToFullSsa.programLink normalized) := by
+      (CoreToFullSsa.programLink p funIndex) (CoreToFullSsa.programLink normalized funIndex) := by
     subst g'
     exact ⟨rfl, rfl, fun _ => rfl, placeBlock, (edit).linked_callee, (edit).linked_export_ids,
       sameSigs, (edit).linked_literals, by first | rfl | (exact moved.funIndex) | (exact relocation.funIndex)⟩
@@ -295,10 +267,10 @@ theorem linked_relocation {g g' : ssa.SsaFunction} {base base' : Nat}
   · exact rule rfl
   · exact relocation policy atSlot
 
-theorem entry_params {source target : FullSsa.Program}
+theorem entry_params {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {source target : FullSsa.Program}
     {g g' : ssa.SsaFunction} {base base' : Nat}
     (moved : ReferenceRelocation place g g' base base'
-      (CoreToFullSsa.programLink p) (CoreToFullSsa.programLink normalized))
+      (CoreToFullSsa.programLink p funIndex) (CoreToFullSsa.programLink normalized funIndex))
     (old : ReferenceFunctionCode source g base) (new : ReferenceFunctionCode target g' base') :
     new.entry.params = old.entry.params := by
   have params := moved.blockParams 0
@@ -446,7 +418,7 @@ theorem relocated_read {m pc : Nat} {block : FullSsa.Block}
     linked_reference_pc_origin before read
   obtain ⟨⟨g', base'⟩, targetLocation, paired⟩ :=
     pair_of_member ((edit).located_functions m) location
-  have move := linked_relocation policy atSlot paired
+  have move := linked_relocation (funIndex := none) policy atSlot paired
   have ⟨inTarget, targetModule⟩ := member_of_placement targetLocation
   have targetAt : CoreToFullSsa.ModuleFunctionAt normalized g' base' := by
     change (g', base') ∈ moduleLayout normalized g'.mod_atom.val
@@ -523,9 +495,9 @@ private theorem functions_end_shift (functions : List ssa.SsaFunction) (base : N
 
 /-- The linked code of every module shrinks by exactly the omitted rows, for any member
 translation whose rows fill their function's PC range. -/
-theorem relocated_size_with {member : CoreToFullSsa.Member} (sized : member.Sized)
-    (before : CoreToFullSsa.programWith member p external = some source)
-    (after : CoreToFullSsa.programWith member normalized (PcLayout.exports place external) = some target)
+theorem relocated_size_with {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {member : CoreToFullSsa.Member} (sized : member.Sized)
+    (before : CoreToFullSsa.programWith member p external funIndex = some source)
+    (after : CoreToFullSsa.programWith member normalized (PcLayout.exports place external) funIndex = some target)
     (m : Nat) :
     (target.blocks m).size = place m (source.blocks m).size := by
   rw [show (target.blocks m).size = functionsEnd (moduleFunctions normalized m) 0 from
@@ -586,9 +558,9 @@ theorem keep_outside_with
 stripped function, for any member translation: the rows it keeps move by `place`
 (`relocatedRead`), the rows it omits are inside the source code (`omittedInside`), and
 the tables move with the edit. -/
-theorem strip_compact_with {member : CoreToFullSsa.Member} (sized : member.Sized)
-    (before : CoreToFullSsa.programWith member p external = some source)
-    (after : CoreToFullSsa.programWith member normalized (PcLayout.exports place external) = some target)
+theorem strip_compact_with {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {member : CoreToFullSsa.Member} (sized : member.Sized)
+    (before : CoreToFullSsa.programWith member p external funIndex = some source)
+    (after : CoreToFullSsa.programWith member normalized (PcLayout.exports place external) funIndex = some target)
     (tables : target.exports = PcLayout.exports place source.exports ∧
       target.funs = PcLayout.closures place source.funs ∧ target.atomTable = source.atomTable)
     (relocatedRead : ∀ {m pc : Nat} {block : FullSsa.Block},
@@ -637,8 +609,8 @@ private theorem relocated_size (after : CoreToFullSsa.program normalized
 
 /-- A row the strip edit omits lies in the selected function's code, for any member
 translation whose rows fill their function's PC range. -/
-theorem omitted_inside_with {member : CoreToFullSsa.Member} (sized : member.Sized)
-    (before : CoreToFullSsa.programWith member p external = some source)
+theorem omitted_inside_with {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {member : CoreToFullSsa.Member} (sized : member.Sized)
+    (before : CoreToFullSsa.programWith member p external funIndex = some source)
     (m pc : Nat) (kept : keepPc m pc = false) : pc < (source.blocks m).size := by
   have sameModule : m = f.mod_atom.val := by
     by_contra different
