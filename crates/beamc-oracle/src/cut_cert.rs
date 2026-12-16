@@ -537,9 +537,15 @@ fn walk_end(
     k: &ContractExt,
     tp: &TgtPath,
     f: &SsaFunction,
+    abi: &beamc_core::certcheck_mach::Abi,
 ) -> Option<(SegEnd, beamc_core::certcheck_mach::MState)> {
-    use beamc_core::certcheck_mach::{finish_barrier, next_event, reg_set, Cursor, Ev, MState};
+    use beamc_core::certcheck_mach::{finish_barrier, next_event, reg_get, reg_set, Cursor, Ev, MState};
+    // The stack region and heap register `check_mach` starts from (`path_check::path`): without
+    // them a frame-slot store is outside every region and STORE-REGION refuses it.
     let mut st = MState::new();
+    st.stack_lo = abi.stack_lo;
+    st.stack_hi = abi.stack_hi;
+    st.heap_reg = abi.heap_reg;
     // The Term-lane values, as `check_mach` seeds them (`st.terms`), so a GC boundary keeps the
     // same roots here as in the checker.
     for (u, t) in f.val_types.iter().enumerate() {
@@ -583,6 +589,11 @@ fn walk_end(
             }
         }
     }
+    let heap_reg = st.heap_reg;
+    if heap_reg != NONE {
+        let _ = reg_get(ar, &mut st, heap_reg);
+    }
+    st.epoch_regs = st.regs.clone();
     let mut cur = Cursor { step: 0, choice: 0 };
     for _ in 0..100_000 {
         match next_event(ar, seg, &mut st, &tp.arms, &mut cur) {
@@ -804,12 +815,13 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
     let root = same_value_roots(f, &cx_cut_blocks(f, &cut_labels));
     let base: Vec<Vec<(MachLoc, LocMeaning)>> =
         contracts.iter().map(|c| c.mach_locs.clone()).collect();
+    let walk_abi = beamc_core::certcheck_mach::cut_abi(Target::LinuxX86_64, &low.atom_table, mf.frame_size, f.blocks[0].params.len());
     for _round in 0..4 {
         // Per cut: per live value, the locations holding its word on every incoming path.
         let mut seen: Vec<Option<Vec<(u32, Vec<MachLoc>)>>> = vec![None; cut_labels.len()];
         for (ci, _) in cut_labels.iter().enumerate() {
             for tp in &tps_all[ci] {
-                let (end, st) = match walk_end(&mut ar, &segs[ci], &contracts[ci], tp, f) {
+                let (end, st) = match walk_end(&mut ar, &segs[ci], &contracts[ci], tp, f, &walk_abi) {
                     Some(x) => x,
                     None => continue,
                 };

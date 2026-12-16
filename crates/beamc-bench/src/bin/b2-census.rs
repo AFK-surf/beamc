@@ -5,7 +5,7 @@
 //! Runs the certified build's checks on the program (as `compile_program_with` in
 //! `CERTIFIED_BUILD` runs them) and attributes each to the module or function it fails in:
 //!   module level:   `check_fragment` (per module), the `-on_load` refusal, and `check_narrow`'s
-//!                   module checks (`ssa::narrow_report`: literal table, `erlang` /
+//!                   module checks (`ssa::narrow_report`: code length, `erlang` /
 //!                   override exports, repeated atoms, `tables_narrow`, code outside functions);
 //!   function level: `check_narrow`'s function checks (narrow instructions, fallthrough,
 //!                   `range_ok`, refused calls / constants of the lifted function), the certified
@@ -37,7 +37,7 @@ use beamc_core::beam::{check_fragment, decode_module, opcodes::OP_FUNC_INFO, tak
 use beamc_core::mach_verify::linear::{linear_check_certified, LinearVerdict};
 use beamc_core::ssa::{
     narrow_report, NARROW_FN_FALLTHROUGH, NARROW_FN_INSTR, NARROW_FN_RANGE, NARROW_FN_REGS, NARROW_MOD_ATOMS, NARROW_MOD_CODE,
-    NARROW_MOD_LITERALS, NARROW_MOD_NAME, NARROW_MOD_SCAN, NARROW_MOD_TABLES,
+    NARROW_MOD_CODE_LEN, NARROW_MOD_NAME, NARROW_MOD_SCAN, NARROW_MOD_TABLES,
 };
 use beamc_core::Target;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -59,6 +59,14 @@ fn prim_kind(op: &beamc_core::ssa::PrimOp) -> String {
     d.split([' ', '(', '{']).next().unwrap_or("").to_string()
 }
 
+/// Functions of module `m` in the census (module_info excluded).
+fn fn_count_of(s: &beamc_bench::headline::Selected, m: &str) -> usize {
+    s.low.functions.iter().filter(|f| {
+        let f = &f.ssa;
+        s.low.atom_table[f.mod_atom as usize] == m && s.low.atom_table[f.fun_atom as usize] != "module_info"
+    }).count()
+}
+
 fn fail(msg: String) -> ! {
     eprintln!("b2-census: {msg}");
     std::process::exit(1);
@@ -74,7 +82,7 @@ fn names_of(b: u8, names: &[(u8, &'static str)]) -> String {
 }
 
 const MOD_NAMES: [(u8, &str); 6] = [
-    (NARROW_MOD_LITERALS, "narrow:literal_table"),
+    (NARROW_MOD_CODE_LEN, "narrow:code_too_long"),
     (NARROW_MOD_CODE, "narrow:code_outside_functions"),
     (NARROW_MOD_NAME, "narrow:erlang_module_or_override_export"),
     (NARROW_MOD_ATOMS, "narrow:repeated_atom"),
@@ -131,7 +139,8 @@ fn main() {
     let nr = narrow_report(&beam, &lifted);
     let clear = nr.module.iter().all(|b| *b == 0)
         && nr.functions.iter().all(|fs| fs.iter().all(|f| f.1 == 0))
-        && nr.lifted.iter().all(|b| !*b);
+        && nr.lifted.iter().all(|b| !*b)
+        && !nr.pool;
     if clear != beamc_core::ssa::check_narrow(&beam, &lifted, true).is_ok() {
         fail(format!("narrow_report (clear: {clear}) disagrees with check_narrow: a check is missing from it"));
     }
@@ -142,7 +151,10 @@ fn main() {
         let one = BeamProgram { modules: vec![m.clone()] };
         if let Ok(l1) = beamc_core::ssa::lift_program(&one) {
             let r = narrow_report(&one, &l1);
-            let c = r.module[0] == 0 && r.functions[0].iter().all(|f| f.1 == 0) && r.lifted.iter().all(|b| !*b);
+            let c = r.module[0] == 0
+                && r.functions[0].iter().all(|f| f.1 == 0)
+                && r.lifted.iter().all(|b| !*b)
+                && !r.pool;
             if c != beamc_core::ssa::check_narrow(&one, &l1, true).is_ok() {
                 fail(format!("narrow_report (clear: {c}) disagrees with check_narrow on module {}", m.name));
             }
@@ -263,6 +275,11 @@ fn main() {
     // PrimOp kind -> (functions relocating against PRIM with it, of which PRIM is their only
     // unmodelled relocation, of which PRIM is their only refusal at all, of which also the module is clean).
     let mut by_prim: BTreeMap<String, [usize; 4]> = BTreeMap::new();
+    // Every refusal of every function, by module (`#module_all`, `#reason`): the stages are
+    // measured independently, so a module stopped by its first refusal (its literal table, say)
+    // still shows everything behind it. Reasons are classes: the narrow bits, the lower_rt and
+    // selection verdict up to its first space, one per unmodelled relocation symbol.
+    let mut all_by_mod: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
     for i in 0..s.low.functions.len() {
         let f = &s.low.functions[i].ssa;
         let (mname, fun) = (&s.low.atom_table[f.mod_atom as usize], &s.low.atom_table[f.fun_atom as usize]);
@@ -334,6 +351,28 @@ fn main() {
                 }
             }
         }
+        if !mi {
+            let mut cls: BTreeSet<String> = BTreeSet::new();
+            if nb != 0 {
+                for c in names_of(nb, &FN_NAMES).split(';') {
+                    cls.insert(c.to_string());
+                }
+            }
+            let class = |stage: &str, v: &str| format!("{stage}:{}", v.split(' ').next().unwrap_or(v).chars().take(80).collect::<String>());
+            if lower != "accept" {
+                cls.insert(class("lower_rt", &lower));
+            }
+            if sel != "accept" {
+                cls.insert(class("selection", &sel));
+            }
+            for sym in &relocs[i] {
+                cls.insert(format!("reloc:{sym}"));
+            }
+            let e = all_by_mod.entry(mname.to_string()).or_default();
+            for c in cls {
+                *e.entry(c).or_default() += 1;
+            }
+        }
         let rel = if relocs[i].is_empty() { "-".to_string() } else { relocs[i].iter().cloned().collect::<Vec<_>>().join(";") };
         let _ = writeln!(
             o,
@@ -362,11 +401,46 @@ fn main() {
         let _ = writeln!(o, "#cut\t{k}\t{n}\t(functions, module_info excluded)");
     }
     let _ = writeln!(o, "#check\tnarrow_report agrees with check_narrow on the program and on {} modules alone ({} clear)", agree.0, agree.1);
+    let _ = writeln!(o, "#pool\t{}\t(literal pool nodes: {})", if nr.pool { "refused" } else { "clear" }, lifted.literals.len());
     let _ = writeln!(o, "#count\tcsr_sp\t{n_csr}\t(saved_csr_mask != 0 and a safepoint)");
     for (k, m) in beam.modules.iter().enumerate() {
         if !mod_why[k].is_empty() {
             let _ = writeln!(o, "#module\t{}\t{}", m.name, mod_why[k].join(";"));
         }
+    }
+    // `#module_all <module> <module-level reasons> <class>=<functions>;...` and
+    // `#reason <class> <modules> <functions>`: every refusal, not the first (module-level reasons
+    // count their module's functions).
+    let mut reason_mods: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+    for (k, m) in beam.modules.iter().enumerate() {
+        let fns = all_by_mod.get(&m.name).cloned().unwrap_or_default();
+        let nfn = fn_count_of(&s, &m.name);
+        for r in &mod_why[k] {
+            for c in r.split(';') {
+                let e = reason_mods.entry(format!("module:{c}")).or_default();
+                e.0 += 1;
+                e.1 += nfn;
+            }
+        }
+        for (c, n) in &fns {
+            let e = reason_mods.entry(c.clone()).or_default();
+            e.0 += 1;
+            e.1 += n;
+        }
+        let mut v: Vec<(&String, &usize)> = fns.iter().collect();
+        v.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+        let _ = writeln!(
+            o,
+            "#module_all\t{}\t{}\t{}",
+            m.name,
+            if mod_why[k].is_empty() { "-".to_string() } else { mod_why[k].join(";") },
+            if v.is_empty() { "-".to_string() } else { v.iter().map(|(c, n)| format!("{c}={n}")).collect::<Vec<_>>().join(";") }
+        );
+    }
+    let mut rv: Vec<(&String, &(usize, usize))> = reason_mods.iter().collect();
+    rv.sort_by(|a, b| b.1 .0.cmp(&a.1 .0).then(b.1 .1.cmp(&a.1 .1)).then(a.0.cmp(b.0)));
+    for (c, (nm, nf)) in rv {
+        let _ = writeln!(o, "#reason\t{c}\t{nm}\t{nf}\t(modules hit / functions hit, module_info excluded)");
     }
     let mut syms: Vec<(&String, &usize)> = by_sym.iter().collect();
     syms.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));

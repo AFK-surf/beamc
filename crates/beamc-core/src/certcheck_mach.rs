@@ -2836,7 +2836,9 @@ mod path_check {
         let mut fi = 0;
         let mut code = VALID;
         while fi < n && code == VALID {
-            code = check_function_cut(low, target, mach, certs, &sigs, fi);
+            let mut any: Vec<crate::witness::ValFact> = Vec::new();
+            any.resize(low.functions[fi].ssa.val_types.len(), crate::witness::ValFact::Any);
+            code = check_function_cut(low, target, mach, certs, &sigs, fi, &any);
             if code == VALID {
                 fi += 1;
             }
@@ -2876,6 +2878,7 @@ mod path_check {
         certs: &[Cert],
         sigs: &[(u32, u32)],
         fi: usize,
+        vals: &[crate::witness::ValFact],
     ) -> u8 {
         let f = &low.functions[fi].ssa;
         let mf = &mach.functions[fi];
@@ -2899,7 +2902,7 @@ mod path_check {
             return CUT_ABI;
         }
         let abi = cut_abi(target, &low.atom_table, mf.frame_size, nparams);
-        check_mach(&mut ar, f, &out.segs, cert, &abi)
+        check_mach(&mut ar, f, vals, &out.segs, cert, &abi)
     }
 
     /// The listed paths only (format, entry and each listed path's walk), **not a verdict**: a
