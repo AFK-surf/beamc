@@ -117,6 +117,113 @@ private theorem not_next_of {runtime : Runtime World} {source : LiftGuard.Source
     {events : Trace} {s' : State World} (h : LiftGuard.sourceStep runtime source s = .next events s') : False :=
   noNext events s' h
 
+/-- **A call unwrapped as `erlang:apply/2,3` that does not continue is a stop site**
+(`APPLY-VIA-CALLFUN`): the unwrapped call faults, calls a builtin that raises, or (a tail call with
+no caller left) calls a builtin that returns. Entering code, a kept builtin returning and the stuck
+returns continue or are excluded. -/
+theorem unwrapped_stop {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
+    {values : List FullVal} {sourceMode targetMode : CallMode} {callee : LiftIndirect.Callee}
+    {call : FullSsa.Term} {cost : Nat} {evs : Trace} {inner : LiftIndirect.Outcome}
+    (pair : LiftIndirect.CallPair source s t values sourceMode targetMode callee call)
+    (fetched : program.fetch t.frame.point = some (.reference (.control call)))
+    (unwrapped : LiftIndirect.Resolution runtime source.tables.exports source.tables.funs values callee
+      (.unwrapped cost evs inner))
+    (classes : ∀ m f a, LiftB0Resolve.classify program.tables.exports m f a =
+      LiftB0Resolve.classify source.tables.exports m f a)
+    (sourceClear : s.frame.handlers = []) (targetClear : t.frame.handlers = [])
+    (stackClear : ∀ c ∈ s.stack, c.callHandler = none ∧ c.frame.handlers = [])
+    (agree : StatesAgree core program s t) (sameModule : s.currentModule = t.currentModule)
+    (noNext : ∀ events s', LiftGuard.sourceStep runtime source s ≠ .next events s')
+    (notStuck : LiftGuard.sourceStep runtime source s ≠ .stuck)
+    (tailBoth : sourceMode = .tail → targetMode = .tail) :
+    LiftReverse.StopSite runtime program t (LiftGuard.sourceStep runtime source s) := by
+  have step := pair.source_step (runtime := runtime)
+  rw [unwrapped.execute] at step
+  -- The unwrapped levels' charge keeps the frame and the stack.
+  have scFrame : ((s.charge runtime 1).2.charge runtime cost).2.frame = s.frame := rfl
+  have scStack : ((s.charge runtime 1).2.charge runtime cost).2.stack = s.stack := rfl
+  cases inner with
+  | enter entry passed =>
+    exfalso
+    obtain ⟨e, s', h⟩ : ∃ e s', LiftGuard.sourceStep runtime source s = .next e s' := by
+      rw [step]; cases sourceMode <;> simp [LiftIndirect.Outcome.exec, enterCall, TracedStep.prepend]
+    exact noNext e s' h
+  | fault exc =>
+    have ssaFault := LiftB0Resolve.resolution_transfer_unwrapped_other (tgtFuns := program.tables.funs)
+      (fun _ _ h => nomatch h) unwrapped classes
+    obtain ⟨tr, final, done⟩ := LiftF0Sites.unwind_done ((s.charge runtime 1).2.charge runtime cost).2.process exc s.stack s.frame sourceClear stackClear
+    have exits : LiftGuard.sourceStep runtime source s =
+        .done ((s.charge runtime 1).1 ++ (callee.events values ++ (((s.charge runtime 1).2.charge runtime cost).1 ++ (evs ++ tr)))) final := by
+      rw [step]
+      simp only [LiftIndirect.Outcome.exec, State.raise, scFrame, scStack]
+      change TracedStep.prepend _ (TracedStep.prepend _ (TracedStep.prepend _ (TracedStep.prepend _
+        (unwind ((s.charge runtime 1).2.charge runtime cost).2.process exc s.frame s.stack)))) = _
+      rw [done]
+      simp [TracedStep.prepend]
+    exact LiftReverse.StopSite.indirect_unwrapped_fault_exit pair fetched unwrapped ssaFault sourceClear
+      targetClear agree exits
+  | builtin m f xs =>
+    have ssaBuiltin := LiftB0Resolve.resolution_transfer_unwrapped_other (tgtFuns := program.tables.funs)
+      (fun _ _ h => nomatch h) unwrapped classes
+    have worldEq : t.process.world = s.process.world := (congrArg Process.world agree.process).symm
+    cases invoked : runtime.bifStep s.process.world s.currentModule m f xs with
+    | mk outcome rest =>
+      obtain ⟨world, bifTrace⟩ := rest
+      have sourceCall : runtime.callBif ((s.charge runtime 1).2.charge runtime cost).2.process ((s.charge runtime 1).2.charge runtime cost).2.currentModule m f xs =
+          (outcome, { ((s.charge runtime 1).2.charge runtime cost).2.process with world }, bifTrace) := Runtime.callBif_of_bifStep invoked
+      cases outcome with
+      | raised exc =>
+        obtain ⟨events, final, exits⟩ :=
+          LiftF0Sites.unwind_done { ((s.charge runtime 1).2.charge runtime cost).2.process with world } exc s.stack s.frame sourceClear stackClear
+        exact LiftReverse.StopSite.indirect_unwrapped_builtin_raise pair fetched unwrapped ssaBuiltin agree
+          sameModule sourceClear targetClear invoked exits
+      | returned value =>
+        cases sourceMode with
+        | tail =>
+          have targetTail := tailBoth rfl
+          subst targetTail
+          cases stack : s.stack with
+          | nil =>
+            exact LiftReverse.StopSite.indirect_unwrapped_tail_return pair fetched unwrapped ssaBuiltin agree
+              sameModule invoked stack
+          | cons caller callers =>
+            exfalso
+            simp only [LiftIndirect.Outcome.exec] at step
+            rw [sourceCall] at step
+            cases writes : caller.frame.regs.writeMany (caller.workerDsts.getD [caller.dst]) [value] with
+            | none =>
+              apply notStuck
+              rw [step]
+              simp [returnCall, returnValue, returnValues, scStack, stack, writes, TracedStep.prepend]
+            | some regs =>
+              obtain ⟨e, s', h⟩ : ∃ e s', LiftGuard.sourceStep runtime source s = .next e s' := by
+                rw [step]
+                simp [returnCall, returnValue, returnValues, scStack, stack, writes, TracedStep.prepend]
+              exact noNext e s' h
+        | keep dst =>
+          exfalso
+          simp only [LiftIndirect.Outcome.exec] at step
+          rw [sourceCall] at step
+          obtain ⟨e, s', h⟩ : ∃ e s', LiftGuard.sourceStep runtime source s = .next e s' := by
+            rw [step]; simp [returnCall, TracedStep.prepend]
+          exact noNext e s' h
+        | keepMany dsts =>
+          exfalso
+          simp only [LiftIndirect.Outcome.exec] at step
+          rw [sourceCall] at step
+          cases dsts with
+          | nil => exact notStuck (by rw [step]; simp [returnCall, TracedStep.prepend])
+          | cons d ds =>
+            cases ds with
+            | nil =>
+              obtain ⟨e, s', h⟩ : ∃ e s', LiftGuard.sourceStep runtime source s = .next e s' := by
+                rw [step]; simp [returnCall, TracedStep.prepend]
+              exact noNext e s' h
+            | cons _ _ => exact notStuck (by rw [step]; simp [returnCall, TracedStep.prepend])
+  | unwrapped _ _ _ => cases unwrapped with
+    | appliedUnwrap _ u | closureUnwrap _ u => cases u
+
 /-- **A non-tail closure call (`callFun … (.keep 0)`) that does not continue is a stop site.** The
 callee faults (`fault_stop`) or is an exported closure of a BIF that raises
 (`StopSite.export_builtin_raise`); entering code, a BIF returning and the stuck dispatches continue
@@ -143,7 +250,8 @@ theorem keep_closure_stop {runtime : Runtime World} {source : LiftGuard.SourcePr
       (.callClosure funOp operands (.keep dst)) := .closure sourceAt fnRead funRead valuesRead targetRead
   have step := pair.source_step (runtime := runtime)
   rcases closure_call_cases runtime source.tables.exports source.tables.funs s values fn (.keep 0) with
-    ⟨entry, passed, enters⟩ | ⟨exc, fault⟩ | ⟨m, f, target, exported⟩ | stuck
+    ⟨entry, passed, enters⟩ | ⟨exc, fault⟩ | ⟨m, f, target, exported, notApply⟩ |
+      ⟨cost, evs, inner, unwrapped⟩ | stuck
   · exfalso
     obtain ⟨e, s', h⟩ : ∃ e s', LiftGuard.sourceStep runtime source s = .next e s' := by
       rw [step, enters.execute]
@@ -165,8 +273,8 @@ theorem keep_closure_stop {runtime : Runtime World} {source : LiftGuard.SourcePr
           exfalso
           have src := step.trans ((LiftIndirect.ExportTarget.closure (values := values) m f captures).execute
             runtime source.tables.exports source.tables.funs s (.keep 0))
-          rw [invokeExport, exported, show (s.charge runtime 1).2.currentModule = s.currentModule from rfl,
-            called] at src
+          rw [invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved, exported,
+            show (s.charge runtime 1).2.currentModule = s.currentModule from rfl, called] at src
           obtain ⟨e, s', h⟩ : ∃ e s', LiftGuard.sourceStep runtime source s = .next e s' := by
             rw [src]; simp [returnCall, TracedStep.prepend]
           exact noNext e s' h
@@ -175,8 +283,10 @@ theorem keep_closure_stop {runtime : Runtime World} {source : LiftGuard.SourcePr
             LiftF0Sites.unwind_done { (s.charge runtime 1).2.process with world } exc s.stack s.frame
               sourceClear stackClear
           exact LiftReverse.StopSite.export_builtin_raise
-            (.closure funArg funOp args operands captures sourceAt valuesRead targetRead fnRead funRead)
+            (.closure funArg funOp args operands captures sourceAt valuesRead targetRead fnRead funRead notApply)
             fetched agree sameModule exported targetBuiltin sourceClear targetClear invoked rfl exits
+  · exact unwrapped_stop pair fetched unwrapped classes sourceClear targetClear stackClear agree sameModule
+      noNext notStuck (fun h => nomatch h)
   · exact absurd (step.trans stuck) notStuck
 
 /-- **A closure tail call (the folded `tailClosure`) that does not continue is a stop site.** The
@@ -205,7 +315,8 @@ theorem tail_closure_stop {runtime : Runtime World} {source : LiftGuard.SourcePr
     .foldedClosure sourceAt sourceClear rfl fnRead funRead valuesRead targetRead
   have step := pair.source_step (runtime := runtime)
   rcases closure_call_cases runtime source.tables.exports source.tables.funs s values fn .tail with
-    ⟨entry, passed, enters⟩ | ⟨exc, fault⟩ | ⟨m, f, target, exported⟩ | stuck
+    ⟨entry, passed, enters⟩ | ⟨exc, fault⟩ | ⟨m, f, target, exported, notApply⟩ |
+      ⟨cost, evs, inner, unwrapped⟩ | stuck
   · exfalso
     obtain ⟨e, s', h⟩ : ∃ e s', LiftGuard.sourceStep runtime source s = .next e s' := by
       rw [step, enters.execute]
@@ -229,12 +340,12 @@ theorem tail_closure_stop {runtime : Runtime World} {source : LiftGuard.SourcePr
           cases stack : s.stack with
           | nil =>
             exact LiftReverse.StopSite.indirect_tail_return pair exportTarget fetched exported targetBuiltin
-              invoked agree sameModule stack
+              notApply invoked agree sameModule stack
           | cons caller callers =>
             exfalso
             have src := step.trans (exportTarget.execute runtime source.tables.exports source.tables.funs s .tail)
-            rw [invokeExport, exported, show (s.charge runtime 1).2.currentModule = s.currentModule from rfl,
-              called] at src
+            rw [invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved, exported,
+              show (s.charge runtime 1).2.currentModule = s.currentModule from rfl, called] at src
             have chargedStack : (s.charge runtime 1).2.stack = s.stack := rfl
             cases writes : caller.frame.regs.writeMany (caller.workerDsts.getD [caller.dst]) [value] with
             | none =>
@@ -251,7 +362,9 @@ theorem tail_closure_stop {runtime : Runtime World} {source : LiftGuard.SourcePr
             LiftF0Sites.unwind_done { (s.charge runtime 1).2.process with world } exc s.stack s.frame
               sourceClear stackClear
           exact LiftReverse.StopSite.indirect_tail_raise pair exportTarget fetched exported targetBuiltin
-            invoked agree sameModule sourceClear targetClear exits
+            notApply invoked agree sameModule sourceClear targetClear exits
+  · exact unwrapped_stop pair fetched unwrapped classes sourceClear targetClear stackClear agree sameModule
+      noNext notStuck (fun _ => rfl)
   · exact absurd (step.trans stuck) notStuck
 
 /-! ## Shared facts at a placed closure call (also used by the continuing half) -/

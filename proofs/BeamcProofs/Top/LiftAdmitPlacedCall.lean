@@ -44,10 +44,10 @@ theorem closure_enter (pi : LiftF0Sites.PlacedInputs) {World : Type} {runtime : 
     {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
     (setting : Setting runtime core real lifted folded) (allowed : F0Only real) (tailBif : F0TailBif real)
     {values : List FullVal} {fn : FullVal} {entry : Point} {passed : List FullVal}
-    (sourceResolves : LiftIndirect.Resolution folded.tables.exports folded.tables.funs values (.closure fn)
+    (sourceResolves : LiftIndirect.Resolution runtime folded.tables.exports folded.tables.funs values (.closure fn)
       (.enter entry passed)) :
     ∃ targetEntry : Point,
-      LiftIndirect.Resolution lifted.tables.exports lifted.tables.funs values (.closure fn)
+      LiftIndirect.Resolution runtime lifted.tables.exports lifted.tables.funs values (.closure fn)
         (.enter targetEntry passed) ∧
       LiftMixed.CalleeEntry core lifted ⟨entry, fun i => passed[i]?, [], none⟩
         ⟨targetEntry, fun i => passed[i]?, [], none⟩ := by
@@ -97,12 +97,18 @@ theorem closure_next_cases {runtime : Runtime World} {exports : Exports} {funs :
     {s s' : State World} {events : Trace} {values : List FullVal} {fn : FullVal} {mode : CallMode}
     (clear : s.frame.handlers = []) (stackClear : ∀ c ∈ s.stack, c.callHandler = none ∧ c.frame.handlers = [])
     (step : (LiftIndirect.Callee.closure fn).call runtime exports funs s values mode = .next events s') :
-    (∃ entry passed, LiftIndirect.Resolution exports funs values (.closure fn) (.enter entry passed)) ∨
+    (∃ entry passed, LiftIndirect.Resolution runtime exports funs values (.closure fn) (.enter entry passed)) ∨
     (∃ m f captures value world bifTrace, fn = .fn (.exported m f values.length) captures ∧
-      exports m f values.length = .builtin ∧
-      runtime.bifStep s.process.world s.currentModule m f values = (.returned value, world, bifTrace)) := by
+      exports m f values.length = .builtin ∧ runtime.isApply m f values.length = false ∧
+      runtime.bifStep s.process.world s.currentModule m f values = (.returned value, world, bifTrace)) ∨
+    (∃ cost evs entry passed, LiftIndirect.Resolution runtime exports funs values (.closure fn)
+      (.unwrapped cost evs (.enter entry passed))) ∨
+    (∃ cost evs m f xs value world bifTrace, LiftIndirect.Resolution runtime exports funs values (.closure fn)
+      (.unwrapped cost evs (.builtin m f xs)) ∧
+      runtime.bifStep s.process.world s.currentModule m f xs = (.returned value, world, bifTrace)) := by
   rcases LiftClosureFaultStop.closure_call_cases runtime exports funs s values fn mode with
-    ⟨entry, passed, enters⟩ | ⟨exc, fault⟩ | ⟨m, f, target, exported⟩ | stuck
+    ⟨entry, passed, enters⟩ | ⟨exc, fault⟩ | ⟨m, f, target, exported, notApply⟩ |
+      ⟨cost, evs, inner, unwrapped⟩ | stuck
   · exact .inl ⟨entry, passed, enters⟩
   · exfalso
     rw [fault.execute] at step
@@ -118,16 +124,49 @@ theorem closure_next_cases {runtime : Runtime World} {exports : Exports} {funs :
       | mk outcome rest =>
         obtain ⟨world, bifTrace⟩ := rest
         cases outcome with
-        | returned value => exact .inr ⟨m, f, captures, value, world, bifTrace, rfl, exported, invoked⟩
+        | returned value =>
+          exact .inr (.inl ⟨m, f, captures, value, world, bifTrace, rfl, exported, notApply, invoked⟩)
         | raised exc =>
           exfalso
           have callResult : runtime.callBif (s.charge runtime 1).2.process (s.charge runtime 1).2.currentModule
               m f values = (.raised exc, { (s.charge runtime 1).2.process with world }, bifTrace) :=
             Runtime.callBif_of_bifStep invoked
-          simp only [invokeExport, exported, callResult] at step
+          simp only [invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved, exported, callResult] at step
           obtain ⟨_, step⟩ := prepend_next step
           exact raise_exits (s := { (s.charge runtime 1).2 with process := { (s.charge runtime 1).2.process with world } })
             clear stackClear step
+  · rw [unwrapped.execute] at step
+    obtain ⟨_, step⟩ := prepend_next step
+    obtain ⟨_, step⟩ := prepend_next step
+    cases inner with
+    | enter entry passed => exact .inr (.inr (.inl ⟨cost, evs, entry, passed, unwrapped⟩))
+    | fault exc =>
+      exfalso
+      simp only [LiftIndirect.Outcome.exec] at step
+      obtain ⟨_, step⟩ := prepend_next step
+      obtain ⟨_, step⟩ := prepend_next step
+      exact raise_exits (s := ((s.charge runtime 1).2.charge runtime cost).2) clear stackClear step
+    | builtin m f xs =>
+      cases invoked : runtime.bifStep s.process.world s.currentModule m f xs with
+      | mk outcome rest =>
+        obtain ⟨world, bifTrace⟩ := rest
+        cases outcome with
+        | returned value =>
+          exact .inr (.inr (.inr ⟨cost, evs, m, f, xs, value, world, bifTrace, unwrapped, invoked⟩))
+        | raised exc =>
+          exfalso
+          have callResult : runtime.callBif ((s.charge runtime 1).2.charge runtime cost).2.process
+              ((s.charge runtime 1).2.charge runtime cost).2.currentModule m f xs =
+              (.raised exc, { ((s.charge runtime 1).2.charge runtime cost).2.process with world }, bifTrace) :=
+            Runtime.callBif_of_bifStep invoked
+          simp only [LiftIndirect.Outcome.exec, callResult] at step
+          obtain ⟨_, step⟩ := prepend_next step
+          obtain ⟨_, step⟩ := prepend_next step
+          obtain ⟨_, step⟩ := prepend_next step
+          exact raise_exits (s := { ((s.charge runtime 1).2.charge runtime cost).2 with
+            process := { ((s.charge runtime 1).2.charge runtime cost).2.process with world } }) clear stackClear step
+    | unwrapped _ _ _ => cases unwrapped with
+      | appliedUnwrap _ u | closureUnwrap _ u => cases u
   · rw [stuck] at step
     cases step
 

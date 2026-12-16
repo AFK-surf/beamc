@@ -181,21 +181,105 @@ theorem calleeEntry_of_resolutions (exports : ExportEntryF0) (unique : UniqueIds
     (localEntry : LocalEntry core lifted folded)
     {values : List FullVal} {callee : LiftIndirect.Callee} {entry targetEntry : Point}
     {passed : List FullVal}
-    (sourceResolves : LiftIndirect.Resolution folded.tables.exports folded.tables.funs values callee
+    (sourceResolves : LiftIndirect.Resolution runtime folded.tables.exports folded.tables.funs values callee
       (.enter entry passed))
-    (targetResolves : LiftIndirect.Resolution lifted.tables.exports lifted.tables.funs values callee
+    (targetResolves : LiftIndirect.Resolution runtime lifted.tables.exports lifted.tables.funs values callee
       (.enter targetEntry passed)) :
     LiftMixed.CalleeEntry core lifted ⟨entry, fun i => passed[i]?, [], none⟩
       ⟨targetEntry, fun i => passed[i]?, [], none⟩ := by
   cases sourceResolves with
-  | applyEntry hs =>
+  | applyEntry _ hs =>
     cases targetResolves with
-    | applyEntry ht => exact calleeEntry_export_resolved exports unique setting codeFits notBuiltin hs ht
-  | exportEntry hs =>
+    | applyEntry _ ht => exact calleeEntry_export_resolved exports unique setting codeFits notBuiltin hs ht
+  | exportEntry _ hs =>
     cases targetResolves with
-    | exportEntry ht => exact calleeEntry_export_resolved exports unique setting codeFits notBuiltin hs ht
+    | exportEntry _ ht => exact calleeEntry_export_resolved exports unique setting codeFits notBuiltin hs ht
   | localEntry hs =>
     cases targetResolves with
     | localEntry ht => exact localEntry _ _ _ _ _ _ _ (List.length_append ..) hs ht
+
+/-- `calleeEntry_of_resolutions` for a call both sides unwrap as `erlang:apply/2,3` into an entry
+(`APPLY-VIA-CALLFUN`): `unwrapApply` reads only the runtime and the values, so both sides unwrap
+to the same call; its export or local fun entry is a callee entry as a resolved one is. -/
+theorem calleeEntry_of_unwraps (exports : ExportEntryF0) (unique : UniqueIds)
+    {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram} [LiftMixed.ProgOf core]
+    {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    (setting : Setting runtime core real lifted folded) (codeFits : F0CodeFits real)
+    (notBuiltin : ∀ m n a id, (programLink core).exportId m n a = some id →
+      real.link.builtin m n a = false)
+    (localEntry : LocalEntry core lifted folded)
+    {m f cost cost' : Nat} {evs evs' : Trace} {values : List FullVal} {entry targetEntry : Point}
+    {passed : List FullVal}
+    (hs : LiftIndirect.Unwraps runtime folded.tables.exports folded.tables.funs m f values cost evs
+      (.enter entry passed))
+    (ht : LiftIndirect.Unwraps runtime lifted.tables.exports lifted.tables.funs m f values cost' evs'
+      (.enter targetEntry passed)) :
+    LiftMixed.CalleeEntry core lifted ⟨entry, fun i => passed[i]?, [], none⟩
+      ⟨targetEntry, fun i => passed[i]?, [], none⟩ := by
+  generalize hOut : (LiftIndirect.Outcome.enter entry passed) = out at hs
+  generalize hOut' : (LiftIndirect.Outcome.enter targetEntry passed) = out' at ht
+  cases hs with
+  | function us fs =>
+    cases hOut
+    cases ht with
+    | function ut ft =>
+      cases hOut'
+      rw [us] at ut
+      cases ut
+      exact calleeEntry_export_resolved exports unique setting codeFits notBuiltin fs ft
+    | localEntry ut _ _ _ => rw [us] at ut; cases ut
+    | builtin _ _ => cases hOut'
+    | undefined _ _ => cases hOut'
+    | localBadArity _ _ => cases hOut'
+    | raise _ => cases hOut'
+  | @localEntry funVal m' index ar c captures xs ev e us arity es sig =>
+    cases hOut
+    cases ht with
+    | function ut _ => rw [us] at ut; cases ut
+    | @localEntry funVal2 m2 index2 ar2 c2 captures2 xs2 ev2 e' ut arity' et sig' =>
+      rw [us] at ut
+      cases ut
+      cases hOut'
+      have shape : e = ⟨e.pc, ⟨ar, captures.length⟩⟩ := by
+        cases e; simp only at sig; rw [sig]
+      have shape' : e' = ⟨e'.pc, ⟨ar, captures.length⟩⟩ := by
+        cases e'; simp only at sig'; rw [sig']
+      rw [shape] at es
+      rw [shape'] at et
+      exact localEntry _ _ _ _ _ _ _ (by simp [arity]) es et
+    | builtin _ _ => cases hOut'
+    | undefined _ _ => cases hOut'
+    | localBadArity _ _ => cases hOut'
+    | raise _ => cases hOut'
+  | builtin _ _ => cases hOut
+  | undefined _ _ => cases hOut
+  | localBadArity _ _ => cases hOut
+  | raise _ => cases hOut
+
+/-- `calleeEntry_of_unwraps` on the two resolutions. -/
+theorem calleeEntry_of_unwrapped (exports : ExportEntryF0) (unique : UniqueIds)
+    {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram} [LiftMixed.ProgOf core]
+    {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    (setting : Setting runtime core real lifted folded) (codeFits : F0CodeFits real)
+    (notBuiltin : ∀ m n a id, (programLink core).exportId m n a = some id →
+      real.link.builtin m n a = false)
+    (localEntry : LocalEntry core lifted folded)
+    {values : List FullVal} {callee : LiftIndirect.Callee} {entry targetEntry : Point}
+    {passed : List FullVal} {cost cost' : Nat} {evs evs' : Trace}
+    (sourceResolves : LiftIndirect.Resolution runtime folded.tables.exports folded.tables.funs values callee
+      (.unwrapped cost evs (.enter entry passed)))
+    (targetResolves : LiftIndirect.Resolution runtime lifted.tables.exports lifted.tables.funs values callee
+      (.unwrapped cost' evs' (.enter targetEntry passed))) :
+    LiftMixed.CalleeEntry core lifted ⟨entry, fun i => passed[i]?, [], none⟩
+      ⟨targetEntry, fun i => passed[i]?, [], none⟩ := by
+  cases sourceResolves with
+  | appliedUnwrap _ hs =>
+    cases targetResolves with
+    | appliedUnwrap _ ht =>
+      exact calleeEntry_of_unwraps exports unique setting codeFits notBuiltin localEntry hs ht
+  | closureUnwrap _ hs =>
+    cases targetResolves with
+    | closureUnwrap _ ht =>
+      exact calleeEntry_of_unwraps exports unique setting codeFits notBuiltin localEntry hs ht
 
 end BeamcProofs.Top.LiftHopGeneric
