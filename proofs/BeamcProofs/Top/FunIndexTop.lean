@@ -1,4 +1,3 @@
-import BeamcProofs.Spec.FullSsaFunsIrrelevant
 import BeamcProofs.Top.LiftFunIndex
 import BeamcProofs.Top.DecodeProj
 import BeamcProofs.Top.Narrow
@@ -17,9 +16,8 @@ calls a reference translation without an explicit table.
 In the certified build every module's FunT is empty (`check_narrow` → `TablesNarrow.funsEmpty`), so the
 table names no lambda (`CompileSpec.funIndex_empty`) and the translations with it are the translations
 without it (`program_funIndex_run` / `programExt_funIndex_run` / `liftProgram_funIndex_run`): every
-narrow proof carries over unchanged. Admitting `make_fun3` removes that equality; the closure is then
-carried by `FullSsa.step_funs_irrelevant` (`Spec/FullSsaFunsIrrelevant.lean`) on the code that builds
-no closure. -/
+narrow proof carries over unchanged. Admitting `make_fun3` removes that equality; the statements then
+use the `_with` forms, where the reference translation and the run read the same table. -/
 
 namespace BeamcProofs.Top
 
