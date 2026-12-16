@@ -399,12 +399,11 @@ theorem lowers_allocateHeap : LowersOk LiftAdmit.specAllocateHeap := by
   obtain rfl := (Option.some.inj ref).symm
   exact ⟨_, rfl, .exec _ _ _ _ (.gcSafepoint _) .noFail⟩
 
-open private yRegister from BeamcProofs.Frontend.DecodeInstructions in
 theorem lowers_initYregs : LowersOk LiftAdmit.specInitYregs := by
   lowers_start LiftAdmit.mem_initYregs
   obtain ⟨items, h, _⟩ := _shape
   have e : Frontend.lowerInstruction ctx pc ins = Option.map (· :: [])
-      (do let dsts ← items.val.mapM yRegister; return FullBeam.Instr.exec (.nilFill dsts.length) [] dsts) := by
+      (do let dsts ← items.val.mapM Frontend.yRegister; return FullBeam.Instr.exec (.nilFill dsts.length) [] dsts) := by
     simp only [Frontend.lowerInstruction, op, h]; rfl
   rw [e] at ref
   simp only [Option.map_eq_some_iff, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
