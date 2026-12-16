@@ -2106,6 +2106,7 @@ theorem allM_eq_true : ∀ (l1 l2 : List U32), l1.length = l2.length →
         simp [List.allM] at h
         rw [ih u (by simpa using hl) h]
       · simp [List.allM, hxy] at h
+        exact absurd (Result.ok_injective h) Bool.false_ne_true
 
 theorem vec_eq_true {a b : alloc.vec.Vec U32}
     (h : alloc.vec.partial_eq.PartialEqVec.eq core.cmp.PartialEqU32 a b = ok true) : a.val = b.val := by
