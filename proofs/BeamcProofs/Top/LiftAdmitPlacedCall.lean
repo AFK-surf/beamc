@@ -356,8 +356,11 @@ theorem placedCont_callFun2 : PlacedCont LiftAdmit.specCallFun2 := by
   cases f with
   | XReg r =>
     have srcEq : fnSrc = .reg r.val := by
-      simp [Frontend.Context.src, Frontend.source, Frontend.register] at decoded
-      first | exact decoded.2.symm | exact decoded.symm | (obtain ⟨_, rfl⟩ := decoded; rfl)
+      simp only [Frontend.Context.src, Frontend.source, Frontend.register] at decoded
+      split at decoded
+      · simp only [Option.map_some, Option.some_orElse, Option.some.injEq] at decoded
+        exact decoded.symm
+      · simp [Frontend.immediate] at decoded
     subst srcEq
     obtain ⟨tail, tailRun⟩ := closure2_tail_run site stopAt within found opcode16 argsEq
     rw [closure_fold setting allowed site clear sUncaught found (.inr op) tailRun] at imageEq
