@@ -12,6 +12,8 @@ This driver merges entry by entry instead:
     append after the same entry); one id added on both sides must be the same line;
   - one id changed differently on the two sides, or deleted on one side and changed on the other,
     is a conflict;
+  - a commented-out entry (`# ["ID", ...]`, a switch-gate row) is an entry with that id too, so
+    two sides adding different gate rows merge, and uncommenting one is a change of that entry;
   - the other lines (comments, `#kind`, blank lines) are kept as they are: if both
     sides changed them differently, that is a conflict.
 On a conflict (or a file it cannot read) it leaves an ordinary text merge with conflict markers in
@@ -35,9 +37,24 @@ class Conflict(Exception):
     pass
 
 
+def commented_entry_key(line):
+    """The id of a commented-out entry (`# ["ID", ...]`, a switch-gate row), else None."""
+    if not line.startswith("# ["):
+        return None
+    try:
+        v = json.loads(line[2:])
+    except ValueError:
+        return None
+    if isinstance(v, list) and v and isinstance(v[0], str):
+        return v[0]
+    return None
+
+
 def entry_key(line, scalar):
     """The id of the entry on `line`, or None for a line that is not an entry."""
-    if not line.strip() or line.startswith("#"):
+    if line.startswith("#"):
+        return None if scalar else commented_entry_key(line)
+    if not line.strip():
         return None
     try:
         v = json.loads(line)
