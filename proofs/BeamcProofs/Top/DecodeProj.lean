@@ -50,6 +50,9 @@ structure TablesNarrow (m : BeamModule) : Prop where
   callArity : ∀ ins ∈ m.code.val, ins.opcode.val = 78 → ∀ a i : U64,
     ins.args.val = [.Unsigned a, .Unsigned i] →
       ∃ e, m.imports.val[i.val]? = some e ∧ e.arity.val = a.val
+  makeFunFits : ∀ ins ∈ m.code.val, ins.opcode.val = 171 → ∀ (i : U64) (d : BeamArg) (l : alloc.vec.Vec BeamArg),
+    ins.args.val = [.Unsigned i, d, .List l] →
+      ∃ fe, m.funs.val[i.val]? = some fe ∧ l.val.length = fe.num_free.val
   exportAtoms : ∀ e ∈ m.exports.val, e.fun_atom.val < m.atoms.val.length
   exportLabels : ∀ e ∈ m.exports.val, LabelDefined m e.label.val
   labelsUnique : ((labels m).map Prod.fst).Nodup
@@ -368,6 +371,67 @@ theorem call_arity_true {mm : BeamModule} {ins : BeamInstr}
     simp only [ci]
   · cases Result.ok_injective h
 
+/-- A `make_fun3` with an unsigned index and a list of free variables names a FunT entry and
+captures that entry's `num_free` values. -/
+def MakeFunFits (funs : alloc.vec.Vec FunEntry) (ins : BeamInstr) : Prop :=
+  ins.opcode.val = 171 → ∀ (i : U64) (d : BeamArg) (l : alloc.vec.Vec BeamArg),
+    ins.args.val = [.Unsigned i, d, .List l] →
+      ∃ fe, funs.val[i.val]? = some fe ∧ l.val.length = fe.num_free.val
+
+private theorem nt_op_make_fun3 : BeamcCore.Lift.beam.opcodes.OP_MAKE_FUN3 = 171#u16 := by
+  rw [BeamcCore.Lift.beam.opcodes.OP_MAKE_FUN3]
+
+private theorem nt_cast_usize_u64 (x : Usize) : (UScalar.cast .U64 x).val = x.val := by
+  have := x.hBounds
+  rw [UScalar.cast_val_eq]
+  apply Nat.mod_eq_of_lt
+  rcases System.Platform.numBits_eq with bits | bits <;>
+    simp only [UScalarTy.Usize_numBits_eq, UScalarTy.U64_numBits_eq, bits] at * <;> omega
+
+/-- `make_fun_fits` answers `true` only on an instruction meeting `MakeFunFits`. -/
+theorem make_fun_fits_true {mm : BeamModule} {ins : BeamInstr}
+    (h : BeamcCore.Lift.ssa.program.make_fun_fits mm ins = ok true) : MakeFunFits mm.funs ins := by
+  intro op i d l args
+  unfold BeamcCore.Lift.ssa.program.make_fun_fits at h
+  have opE : ins.opcode = BeamcCore.Lift.beam.opcodes.OP_MAKE_FUN3 := by
+    rw [nt_op_make_fun3]; exact UScalar.eq_of_val_eq op
+  rw [if_pos opE] at h
+  have lenE : alloc.vec.Vec.len ins.args = 3#usize :=
+    UScalar.eq_of_val_eq (by rw [nt_vlen, args]; rfl)
+  rw [if_pos lenE] at h
+  obtain ⟨b0, hb0, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, e0⟩ := vidx_ok _ _ _ hb0
+  have : b0 = .Unsigned i := by rw [e0]; simp [args]
+  subst this
+  dsimp only at h
+  obtain ⟨b2, hb2, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, e2⟩ := vidx_ok _ _ _ hb2
+  have : b2 = .List l := by rw [e2]; simp [args]
+  subst this
+  dsimp only at h
+  simp only [lift, bind_ok] at h
+  split at h
+  · rename_i ilt
+    have ilt' : i.val < mm.funs.val.length := by
+      have : i.val < (UScalar.cast .U64 (alloc.vec.Vec.len mm.funs)).val := ilt
+      rw [nt_cast_usize_u64, nt_vlen] at this
+      exact this
+    have ci : (UScalar.cast .Usize i).val = i.val := by
+      rw [UScalar.cast_val_eq]
+      apply Nat.mod_eq_of_lt
+      have := (alloc.vec.Vec.len mm.funs).hBounds
+      rw [nt_vlen] at this
+      omega
+    obtain ⟨fe, hfe, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, rfl⟩ := vidx_ok _ _ _ hfe
+    have e := Result.ok_injective h
+    simp only [decide_eq_true_eq] at e
+    refine ⟨_, by rw [List.getElem?_eq_getElem ilt'], ?_⟩
+    have e2 := congrArg UScalar.val e
+    rw [nt_cast_usize_u64, nt_cast_u32_u64, nt_vlen] at e2
+    simpa only [ci] using e2
+  · cases Result.ok_injective h
+
 /-- The import loop of `tables_narrow`: `true` only when every import names atoms of the table. -/
 theorem tables_loop0_true {v : alloc.vec.Vec String} {v1 : alloc.vec.Vec ImportEntry} {ok1 r : Bool}
     (h : BeamcCore.Lift.ssa.program.tables_narrow_loop0 v v1 ok1 0#usize = ok r) :
@@ -442,12 +506,12 @@ theorem tables_loop1_true {s v v1 v2 v3 v4 v5 v6 v7 v8 i i1 i2 v9 v10 v11 v12 v1
     {ok1 r : Bool}
     (h : BeamcCore.Lift.ssa.program.tables_narrow_loop1 s v v1 v2 v3 v4 v5 v6 v7 v8 i i1 i2 v9 v10
       v11 v12 v13 v14 o v15 i3 ok1 0#usize = ok r) :
-    r = true → ok1 = true ∧ ∀ ins ∈ v8.val, CallArity v2 ins := by
+    r = true → ok1 = true ∧ ∀ ins ∈ v8.val, CallArity v2 ins ∧ MakeFunFits v3 ins := by
   unfold BeamcCore.Lift.ssa.program.tables_narrow_loop1 at h
   have done := post_loop (invariant := fun (st : Bool × Usize) => st.1 = true → ok1 = true ∧
-      ∀ j (hj : j < v8.val.length), j < st.2.val → CallArity v2 v8.val[j])
+      ∀ j (hj : j < v8.val.length), j < st.2.val → CallArity v2 v8.val[j] ∧ MakeFunFits v3 v8.val[j])
     (property := fun r : Bool => r = true → ok1 = true ∧
-      ∀ j (hj : j < v8.val.length), CallArity v2 v8.val[j])
+      ∀ j (hj : j < v8.val.length), CallArity v2 v8.val[j] ∧ MakeFunFits v3 v8.val[j])
     (by dsimp only; exact fun e => ⟨e, fun j _ lt => absurd lt (by simp)⟩) ?_ r h
   · intro rt
     obtain ⟨o, all⟩ := done rt
@@ -486,7 +550,12 @@ theorem tables_loop1_true {s v v1 v2 v3 v4 v5 v6 v7 v8 i i1 i2 v9 v10 v11 v12 v1
           subst this
           cases b
           · simp at hok2
-          · exact call_arity_true hb
+          · simp only [↓reduceIte] at hok2
+            obtain ⟨b1, hb1, hok2⟩ := (bind_eq_ok _ _ _).mp hok2
+            cases b1
+            · simp only [Bool.false_eq_true, ↓reduceIte] at hok2
+              cases Result.ok_injective hok2
+            · exact ⟨call_arity_true hb, make_fun_fits_true hb1⟩
       · rename_i ge
         obtain rfl := Result.ok_injective stepped
         dsimp only [flow]
@@ -699,7 +768,8 @@ theorem tables_narrow_true {m : BeamModule}
         recordsEmpty := recsE
         moduleAtom := List.getElem?_eq_some_iff.mpr ⟨s0, nameE⟩
         imports := imps
-        callArity := fun ins mem => calls ins mem
+        callArity := fun ins mem => (calls ins mem).1
+        makeFunFits := fun ins mem => (calls ins mem).2
         exportAtoms := fun e mem => (exps e mem).1
         exportLabels := fun e mem => by
           obtain ⟨j, hj, lab⟩ := (exps e mem).2
@@ -1177,17 +1247,86 @@ theorem proj_testHeap : ProjOk LiftAdmit.specTestHeap := by
   exact lower_test_heap_isSome ctx pc ins a0 live op h
     ((heap_need_ok_true pheap).2 op a0 (by simp [h]))
 
-/-- TODO(FunT switch, Front B): WIP stub, must be proved before the switch PR leaves Draft. -/
+open private lowerSingle arguments from BeamcProofs.Frontend.DecodeInstructions in
 theorem proj_callFun : ProjOk LiftAdmit.specCallFun := by
-  sorry
+  proj_start
+  obtain ⟨n, h, le⟩ := shape
+  simp [lowerInstruction, op, h, lowerSingle, arguments, le]
 
-/-- TODO(FunT switch, Front B): WIP stub, must be proved before the switch PR leaves Draft. -/
+private theorem mapM_isSome' {α β : Type} {f : α → Option β} :
+    ∀ (l : List α), (∀ a ∈ l, (f a).isSome) → (l.mapM f).isSome
+  | [], _ => by simp
+  | x :: xs, h => by
+    obtain ⟨y, hy⟩ := Option.isSome_iff_exists.mp (h x (by simp))
+    obtain ⟨ys, hys⟩ := Option.isSome_iff_exists.mp (mapM_isSome' xs (fun a m => h a (by simp [m])))
+    simp [List.mapM_cons, hy, hys]
+
+open private lowerSingle from BeamcProofs.Frontend.DecodeInstructions in
 theorem proj_makeFun : ProjOk LiftAdmit.specMakeFun := by
-  sorry
+  proj_start
+  obtain ⟨i, r, l, h, srcs⟩ := shape
+  obtain ⟨fe, hfe, len'⟩ := narrow.makeFunFits ins mem op i (.XReg r) l h
+  have dstRng : r.val < 1024 := rng (.XReg r) (by simp [h])
+  have itemsIn : ∀ a ∈ l.val, ArgInRange d (alloc.vec.Vec.deref dv) a := by
+    unfold beam.validate.check_args_ranges at hr
+    obtain ⟨err, run, hr'⟩ := (bind_tc_ok_iff _ _ _).mp hr
+    cases err with
+    | some ce => simp at hr'
+    | none =>
+      have dv' : (alloc.vec.Vec.deref ins.args).val = ins.args.val := by
+        show (Slice.from ins.args.val ins.args.property).val = ins.args.val
+        rw [Slice.from_val]
+      have j2 : 2 < (alloc.vec.Vec.deref ins.args).val.length := by rw [dv', h]; simp
+      have this := check_args_ranges_loop_none _ none 0#usize rfl run 2 j2 (by simp)
+      have at2 : (alloc.vec.Vec.deref ins.args).val[2] = .List l := by
+        simp only [dv', h]; rfl
+      rw [at2] at this
+      exact check_arg_ranges_list_items this
+  have srcOk : ∀ a ∈ l.val, (ctx.src a).isSome := by
+    intro a am
+    have srcF0 := srcs a am
+    have srcRng := itemsIn a am
+    unfold Context.src
+    rw [hlink, hm, hlit]
+    cases a
+    all_goals first
+      | (exfalso; exact srcF0)
+      | skip
+    · simp [source, register, immediate]
+    · rename_i i
+      have hi : i.val < m.atoms.val.length := srcRng
+      obtain ⟨id, hid⟩ := Option.isSome_iff_exists.mp (atomId_isSome atomsIn hi)
+      simp [source, register, immediate, hid]
+    · have hr : _ < 1024 := srcRng
+      simp [source, register, hr]
+    · simp [source, register, immediate]
+  obtain ⟨vs, hvs⟩ := Option.isSome_iff_exists.mp (mapM_isSome' l.val srcOk)
+  have hfe' : ctx.module.funs.val[i.val]? = some fe := by rw [hm]; exact hfe
+  simp [lowerInstruction, op, h, lowerSingle, hfe', len', hvs, register, dstRng]
 
-/-- TODO(FunT switch, Front B): WIP stub, must be proved before the switch PR leaves Draft. -/
+
+open private lowerSingle arguments from BeamcProofs.Frontend.DecodeInstructions in
 theorem proj_callFun2 : ProjOk LiftAdmit.specCallFun2 := by
-  sorry
+  proj_start
+  obtain ⟨tag, f, n, h, le, srcF0⟩ := shape
+  have srcRng := rng f (by simp [h])
+  have srcOk : (ctx.src f).isSome := by
+    unfold Context.src
+    rw [hlink, hm, hlit]
+    cases f
+    all_goals first
+      | (exfalso; exact srcF0)
+      | skip
+    · simp [source, register, immediate]
+    · rename_i i
+      have hi : i.val < m.atoms.val.length := srcRng
+      obtain ⟨id, hid⟩ := Option.isSome_iff_exists.mp (atomId_isSome atomsIn hi)
+      simp [source, register, immediate, hid]
+    · have hr : _ < 1024 := srcRng
+      simp [source, register, hr]
+    · simp [source, register, immediate]
+  obtain ⟨fs, hfs⟩ := Option.isSome_iff_exists.mp srcOk
+  simp [lowerInstruction, op, h, lowerSingle, arguments, le, hfs]
 
 /-- **The `projects` field of every entry.** -/
 theorem projects_all : ∀ spec ∈ LiftAdmit.admittedSpecs, ProjOk spec :=

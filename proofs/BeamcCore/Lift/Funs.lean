@@ -323,6 +323,11 @@ def beam.opcodes.OP_BS_START_MATCH3 : Std.U16 := 166#u16
 @[global_simps, irreducible]
 def beam.opcodes.OP_BS_GET_POSITION : Std.U16 := 167#u16
 
+/-- [beamc_core::beam::opcodes::OP_MAKE_FUN3]
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def beam.opcodes.OP_MAKE_FUN3 : Std.U16 := 171#u16
+
 /-- [beamc_core::beam::opcodes::OP_RECV_MARKER_RESERVE]
     Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
@@ -31911,6 +31916,40 @@ def ssa.program.arity_below (a : beam.BeamArg) : Result Bool := do
   | beam.BeamArg.Nil => ok false
   | beam.BeamArg.Char _ => ok false
 
+/-- [beamc_core::ssa::program::narrow_srcs]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop_body]
+def ssa.program.narrow_srcs_loop.body
+  (args : Slice beam.BeamArg) (all : Bool) (k : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := Slice.len args
+  if k < i
+  then
+    let ba ← Slice.index_usize args k
+    let b ← ssa.program.narrow_src ba
+    let all1 ← if b
+                 then ok all
+                 else ok false
+    let k1 ← k + 1#usize
+    ok (cont (all1, k1))
+  else ok (done all)
+
+/-- [beamc_core::ssa::program::narrow_srcs]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop]
+def ssa.program.narrow_srcs_loop
+  (args : Slice beam.BeamArg) (all : Bool) (k : Std.Usize) : Result Bool := do
+  loop
+    (fun (all1, k1) => ssa.program.narrow_srcs_loop.body args all1 k1)
+    (all, k)
+
+/-- [beamc_core::ssa::program::narrow_srcs]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[reducible]
+def ssa.program.narrow_srcs (args : Slice beam.BeamArg) : Result Bool := do
+  ssa.program.narrow_srcs_loop args true 0#usize
+
 /-- [beamc_core::ssa::program::make_fun_narrow]:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.make_fun_narrow (args : Slice beam.BeamArg) : Result Bool := do
@@ -31970,7 +32009,7 @@ def ssa.program.make_fun_narrow (args : Slice beam.BeamArg) : Result Bool := do
         | beam.BeamArg.FloatBits _ => ok false
         | beam.BeamArg.List l =>
           let s := alloc.vec.Vec.deref l
-          ssa.program.narrow_args s
+          ssa.program.narrow_srcs s
         | beam.BeamArg.AllocList _ => ok false
         | beam.BeamArg.TypedReg _ _ _ => ok false
         | beam.BeamArg.Unsigned _ => ok false
@@ -32141,7 +32180,15 @@ def ssa.program.narrow_instr (ins : beam.BeamInstr) : Result Bool := do
                         alloc.vec.Vec.index
                           (core.slice.index.SliceIndexUsizeSlice beam.BeamArg)
                           ins.args 1#usize
-                      ssa.program.arity_below ba
+                      let b2 ← ssa.program.arity_below ba
+                      if b2
+                      then
+                        let ba1 ←
+                          alloc.vec.Vec.index
+                            (core.slice.index.SliceIndexUsizeSlice
+                            beam.BeamArg) ins.args 2#usize
+                        ssa.program.narrow_src ba1
+                      else ok false
                     else ok false
                   else
                     if ins.opcode = 5#u16
@@ -34261,6 +34308,69 @@ def ssa.program.call_arity_ok
     else ok true
   else ok true
 
+/-- [beamc_core::ssa::program::make_fun_fits]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.make_fun_fits
+  (m : beam.BeamModule) (ins : beam.BeamInstr) : Result Bool := do
+  if ins.opcode = beam.opcodes.OP_MAKE_FUN3
+  then
+    let i := alloc.vec.Vec.len ins.args
+    if i = 3#usize
+    then
+      let ba ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          beam.BeamArg) ins.args 0#usize
+      match ba with
+      | beam.BeamArg.LiteralInt _ => ok true
+      | beam.BeamArg.BigInt _ => ok true
+      | beam.BeamArg.Atom _ => ok true
+      | beam.BeamArg.XReg _ => ok true
+      | beam.BeamArg.YReg _ => ok true
+      | beam.BeamArg.FReg _ => ok true
+      | beam.BeamArg.Label _ => ok true
+      | beam.BeamArg.LiteralRef _ => ok true
+      | beam.BeamArg.FloatBits _ => ok true
+      | beam.BeamArg.List _ => ok true
+      | beam.BeamArg.AllocList _ => ok true
+      | beam.BeamArg.TypedReg _ _ _ => ok true
+      | beam.BeamArg.Unsigned i1 =>
+        let ba1 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            beam.BeamArg) ins.args 2#usize
+        match ba1 with
+        | beam.BeamArg.LiteralInt _ => ok true
+        | beam.BeamArg.BigInt _ => ok true
+        | beam.BeamArg.Atom _ => ok true
+        | beam.BeamArg.XReg _ => ok true
+        | beam.BeamArg.YReg _ => ok true
+        | beam.BeamArg.FReg _ => ok true
+        | beam.BeamArg.Label _ => ok true
+        | beam.BeamArg.LiteralRef _ => ok true
+        | beam.BeamArg.FloatBits _ => ok true
+        | beam.BeamArg.List l =>
+          let i2 := alloc.vec.Vec.len m.funs
+          let i3 ← lift (UScalar.cast .U64 i2)
+          if i1 < i3
+          then
+            let i4 := alloc.vec.Vec.len l
+            let i5 ← lift (UScalar.cast .U64 i4)
+            let i6 ← lift (UScalar.cast .Usize i1)
+            let fe ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                beam.FunEntry) m.funs i6
+            let i7 ← lift (UScalar.cast .U64 fe.num_free)
+            ok (i5 = i7)
+          else ok false
+        | beam.BeamArg.AllocList _ => ok true
+        | beam.BeamArg.TypedReg _ _ _ => ok true
+        | beam.BeamArg.Unsigned _ => ok true
+        | beam.BeamArg.Nil => ok true
+        | beam.BeamArg.Char _ => ok true
+      | beam.BeamArg.Nil => ok true
+      | beam.BeamArg.Char _ => ok true
+    else ok true
+  else ok true
+
 /-- [beamc_core::ssa::program::tables_narrow]: loop body 0:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
@@ -34357,9 +34467,40 @@ def ssa.program.tables_narrow_loop1.body
             nifs := v15,
             code_format := i3
           } bi
-      let ok2 ← if b
-                  then ok ok1
-                  else ok false
+      let ok2 ←
+        if b
+        then
+          do
+          let b1 ←
+            ssa.program.make_fun_fits
+              {
+                «name» := s,
+                atoms := v,
+                exports := v1,
+                imports := v2,
+                funs := v3,
+                literals := v4,
+                records := v5,
+                lines := v6,
+                type_chunk := v7,
+                code := v8,
+                max_opcode := i,
+                label_count := i1,
+                function_count := i2,
+                locals := v9,
+                strings := v10,
+                line_files := v11,
+                meta_chunk := v12,
+                attr_chunk := v13,
+                cinf_chunk := v14,
+                on_load := o,
+                nifs := v15,
+                code_format := i3
+              } bi
+          if b1
+          then ok ok1
+          else ok false
+        else ok false
       let c1 ← c + 1#usize
       ok (cont (ok2, c1))
     else ok (done ok1)
