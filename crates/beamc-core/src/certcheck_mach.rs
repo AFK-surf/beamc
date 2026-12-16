@@ -6243,6 +6243,47 @@ mod path_check {
             assert_eq!(run(0, crate::witness::ValFact::Atom { id: 1 }), CC_DECIDE);
         }
 
+
+        /// DERIVE source 4 seeds facts only on readable, unbound, Term-lane start values: an I64 /
+        /// Bool / F64 value's type tests mean something else, so a verified fact on it seeds nothing
+        /// (RC mutation 4796 `&&`→`||`: a SmallInt fact on an I64 word would put tag bits in Γ).
+        #[test]
+        fn source4_facts_term_lane_only() {
+            let seed = |lane: ValType, readable: bool, bound: bool| {
+                let b0 = SsaBlock { id: BlockId(0), params: alloc::vec![ValId(0)], instrs: Vec::new(), term: SsaTerm::Return(alloc::vec![ValId(0)]) };
+                let f = func(alloc::vec![b0], alloc::vec![lane]);
+                let mut ar = Arena::new();
+                let mut ps = P {
+                    env: alloc::vec![if bound { 0 } else { NONE }],
+                    readable: alloc::vec![readable],
+                    lits: Lits::new(),
+                    lit_at: Vec::new(),
+                    bars: Vec::new(),
+                    next_bar: 0,
+                    next_pair: 0,
+                    next_dec: 0,
+                    step: 0,
+                    epoch: 0,
+                    bifs: Vec::new(),
+                    mem: Vec::new(),
+                    heap: NONE,
+                    heap0: NONE,
+                    bar_res: Vec::new(),
+                    decided: Vec::new(),
+                    facts: Vec::new(),
+                };
+                let small = crate::witness::ValFact::SmallInt { lo: 0, hi: 7 };
+                source4_facts(&mut ar, &f, &[small], &mut ps);
+                ps.facts.len()
+            };
+            assert_eq!(seed(ValType::Term, true, false), 1);
+            assert_eq!(seed(ValType::I64, true, false), 0);
+            assert_eq!(seed(ValType::Bool, true, false), 0);
+            assert_eq!(seed(ValType::F64, true, false), 0);
+            assert_eq!(seed(ValType::Term, false, false), 0);
+            assert_eq!(seed(ValType::Term, true, true), 0);
+        }
+
         /// RULES.md "DERIVE" §6: a src `Branch` the target never tests, both arms entering block 3
         /// alike: the fork walks both and goes on at 3; without it the branch is undecided.
         #[test]
