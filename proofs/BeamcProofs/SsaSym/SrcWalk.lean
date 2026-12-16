@@ -3619,12 +3619,14 @@ theorem src_taken_exc_sound (runtime : Runtime World) (code : Program) (names : 
         ok (BeamcCore.CertCheck.certcheck_mach.path_check.EXC_RAISED, ar', ps', w') →
       (absArena ar').length + 4 < NONE → absArena ar2 <+: absArena ar')
     (wfEnd : (absArena ar').WF)
-    (raised : ∀ dst ma fa (xs : alloc.vec.Vec ssa.ValId) key r ar3 ps1 w1,
+    (safe : BeamcProofs.Top.SafeFrom (FullSsa.step runtime code) s)
+    (raised : ∀ dst ma fa (xs : alloc.vec.Vec ssa.ValId) key r ar3 ps1 w1 vs,
       ins = .CallBif dst ma fa xs (some t) →
       BeamcCore.CertCheck.certcheck_mach.path_check.pair_barrier ar2 f px ps key w = ok (some r, ar3, ps1, w1) →
       BeamcCore.CertCheck.certcheck_mach.path_check.exc_decide ar3 ps1 px r.deref t true w1 =
         ok (BeamcCore.CertCheck.certcheck_mach.path_check.EXC_RAISED, ar', ps', w') →
-      ∃ vs exc process trace, (xs.val.map (operand entry)).mapM (Operand.read s.frame.regs) = some vs ∧
+      (xs.val.map (operand entry)).mapM (Operand.read s.frame.regs) = some vs →
+      ∃ exc process trace,
         runtime.callBif s.process s.currentModule ma.val fa.val vs = (.raised exc, process, trace)) :
     ∃ s' tr, BeamcProofs.Top.resumeStep (FullSsa.step runtime code) s = .next tr s' ∧
       (∃ dst ma fa, ∃ xs : alloc.vec.Vec ssa.ValId, ∃ vs exc process trace, ins = .CallBif dst ma fa xs (some t) ∧
@@ -3652,7 +3654,6 @@ theorem src_taken_exc_sound (runtime : Runtime World) (code : Program) (names : 
   obtain ⟨dd, hrc, harr, -⟩ := recipeR_exit
     (rel.2.resolve_left (by rcases hkA with h | h <;> rw [h] <;> simp)) hxA hkA
   obtain ⟨ma, fa, xs, rfl⟩ := recipe_effectExit hrc
-  obtain ⟨vs, exc, process, trace, hrd, hcb⟩ := raised dd ma fa xs key r ar3 ps1 w1 rfl hp hex
   -- the lowered row: the BIF call primitive failing to `t`
   obtain ⟨blk', rws, hb', hbe, hcode⟩ := rows
   rw [hb] at hb'
@@ -3684,6 +3685,16 @@ theorem src_taken_exc_sound (runtime : Runtime World) (code : Program) (names : 
     simp only [nop, List.isEmpty_nil, if_true, Option.some.injEq] at hfail
     rw [← hfail]
   rw [hrow] at hstep
+  -- the operands read: a failed read is a stuck step, and the source is safe here
+  obtain ⟨vs, hrd⟩ : ∃ vs, (xs.val.map (operand entry)).mapM (Operand.read s.frame.regs) = some vs := by
+    cases h : (xs.val.map (operand entry)).mapM (Operand.read s.frame.regs) with
+    | some vs => exact ⟨vs, rfl⟩
+    | none =>
+      exfalso
+      have nostuck := safeFrom_now safe
+      rw [hstep] at nostuck
+      exact nostuck (by simp [FullSsa.exec, FullSsa.execPrim, h])
+  obtain ⟨exc, process, trace, hcb⟩ := raised dd ma fa xs key r ar3 ps1 w1 vs rfl hp hex hrd
   have ex : exec runtime code s (.prim ⟨.callBif ma.val fa.val, xs.val.map (operand entry),
       [slot entry dd], some (blockPc f base t.val)⟩) =
       (jump runtime { s with process } (blockPc f base t.val)).prepend trace := by
@@ -3734,13 +3745,14 @@ theorem src_taken_sound (runtime : Runtime World) (code : Program) (names : ExtC
         ok (BeamcCore.CertCheck.certcheck_mach.path_check.EXC_RAISED, ar', ps', w') →
       (absArena ar').length + 4 < NONE → absArena ar2 <+: absArena ar')
     (u1wf : (absArena ar').WF)
-    (u1raised : ∀ blk dst ma fa (xs : alloc.vec.Vec ssa.ValId) (ar2 : ssa_sym.sym.Arena) key r ar3 ps1 w1,
+    (u1raised : ∀ blk dst ma fa (xs : alloc.vec.Vec ssa.ValId) (ar2 : ssa_sym.sym.Arena) key r ar3 ps1 w1 vs,
       f.blocks.val[b.val]? = some blk →
       blk.instrs.val[k.val]? = some (.CallBif dst ma fa xs (some t)) →
       BeamcCore.CertCheck.certcheck_mach.path_check.pair_barrier ar2 f px ps key w = ok (some r, ar3, ps1, w1) →
       BeamcCore.CertCheck.certcheck_mach.path_check.exc_decide ar3 ps1 px r.deref t true w1 =
         ok (BeamcCore.CertCheck.certcheck_mach.path_check.EXC_RAISED, ar', ps', w') →
-      ∃ vs exc process trace, (xs.val.map (operand entry)).mapM (Operand.read s.frame.regs) = some vs ∧
+      (xs.val.map (operand entry)).mapM (Operand.read s.frame.regs) = some vs →
+      ∃ exc process trace,
         runtime.callBif s.process s.currentModule ma.val fa.val vs = (.raised exc, process, trace)) :
     ∃ s' tr, BeamcProofs.Top.resumeStep (FullSsa.step runtime code) s = .next tr s' ∧
       (eraseRuntimeEvents tr = [] ∨
@@ -3758,8 +3770,8 @@ theorem src_taken_sound (runtime : Runtime World) (code : Program) (names : ExtC
   case inr =>
     obtain ⟨s', tr, h1, ⟨dst, ma, fa, xs, vs, exc, process, trace, hins, hrd, hcb, her⟩, rest⟩ :=
       src_taken_exc_sound runtime code names rows hb hk hu hs nov1 hn hq nov2 tk ha bind at_ env
-      wf bound noCaught uniq pscope reach (u1frame ar2) u1wf
-      (fun dst ma fa xs key r ar3 ps1 w1 he => u1raised blk dst ma fa xs ar2 key r ar3 ps1 w1 hb
+      wf bound noCaught uniq pscope reach (u1frame ar2) u1wf safe
+      (fun dst ma fa xs key r ar3 ps1 w1 vs he => u1raised blk dst ma fa xs ar2 key r ar3 ps1 w1 vs hb
         (he ▸ hk))
     exact ⟨s', tr, h1, .inr ⟨blk, dst, ma, fa, xs, vs, exc, process, trace, hb, hins ▸ hk, hrd, hcb, her⟩, rest⟩
   obtain ⟨hk', vi, i1, d, ps1, hdefs, hnd, hj, nov', hx, _, rfl⟩ := tk
