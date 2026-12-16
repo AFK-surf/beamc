@@ -1177,17 +1177,38 @@ theorem proj_testHeap : ProjOk LiftAdmit.specTestHeap := by
   exact lower_test_heap_isSome ctx pc ins a0 live op h
     ((heap_need_ok_true pheap).2 op a0 (by simp [h]))
 
-/-- TODO(FunT switch, Front B): WIP stub, must be proved before the switch PR leaves Draft. -/
+open private lowerSingle arguments from BeamcProofs.Frontend.DecodeInstructions in
 theorem proj_callFun : ProjOk LiftAdmit.specCallFun := by
-  sorry
+  proj_start
+  obtain ⟨n, h, le⟩ := shape
+  simp [lowerInstruction, op, h, lowerSingle, arguments, le]
 
 /-- TODO(FunT switch, Front B): WIP stub, must be proved before the switch PR leaves Draft. -/
 theorem proj_makeFun : ProjOk LiftAdmit.specMakeFun := by
   sorry
 
-/-- TODO(FunT switch, Front B): WIP stub, must be proved before the switch PR leaves Draft. -/
+open private lowerSingle arguments from BeamcProofs.Frontend.DecodeInstructions in
 theorem proj_callFun2 : ProjOk LiftAdmit.specCallFun2 := by
-  sorry
+  proj_start
+  obtain ⟨tag, f, n, h, le, srcF0⟩ := shape
+  have srcRng := rng f (by simp [h])
+  have srcOk : (ctx.src f).isSome := by
+    unfold Context.src
+    rw [hlink, hm, hlit]
+    cases f
+    all_goals first
+      | (exfalso; exact srcF0)
+      | skip
+    · simp [source, register, immediate]
+    · rename_i i
+      have hi : i.val < m.atoms.val.length := srcRng
+      obtain ⟨id, hid⟩ := Option.isSome_iff_exists.mp (atomId_isSome atomsIn hi)
+      simp [source, register, immediate, hid]
+    · have hr : _ < 1024 := srcRng
+      simp [source, register, hr]
+    · simp [source, register, immediate]
+  obtain ⟨fs, hfs⟩ := Option.isSome_iff_exists.mp srcOk
+  simp [lowerInstruction, op, h, lowerSingle, arguments, le, hfs]
 
 /-- **The `projects` field of every entry.** -/
 theorem projects_all : ∀ spec ∈ LiftAdmit.admittedSpecs, ProjOk spec :=

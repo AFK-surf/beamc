@@ -83,9 +83,9 @@ def makeFunShape (ins : beam.BeamInstr) : Prop :=
 def callFunShape (ins : beam.BeamInstr) : Prop :=
   ∃ n : U64, ins.args.val = [.Unsigned n] ∧ n.val ≤ 255
 
-/-- `call_fun2 Tag Arity Func`: a closure call of at most 255 arguments. -/
+/-- `call_fun2 Tag Arity Func`: a closure call of at most 255 arguments of an F0 source. -/
 def callFun2Shape (ins : beam.BeamInstr) : Prop :=
-  ∃ (tag f : beam.BeamArg) (n : U64), ins.args.val = [tag, .Unsigned n, f] ∧ n.val ≤ 255
+  ∃ (tag f : beam.BeamArg) (n : U64), ins.args.val = [tag, .Unsigned n, f] ∧ n.val ≤ 255 ∧ F0Src f
 
 /-! ### The table -/
 
