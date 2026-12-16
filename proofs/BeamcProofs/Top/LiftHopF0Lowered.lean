@@ -220,7 +220,7 @@ theorem lowered_test {o : Nat} (member : o ∈ LiftAdmit.testOpcodes) {ctx : Fro
     {ins : beamc_core.beam.BeamInstr} {is : List FullBeam.Instr} (op : ins.opcode.val = o)
     (shape : LiftAdmit.testShape o ins) (ref : Frontend.lowerInstruction ctx pc ins = some is) :
     ∃ p srcs fail, is = [.exec p srcs [] fail] ∧ LiftAdmitKinds.AdmittedPrim p := by
-  obtain ⟨l, rest, args, len, _⟩ := shape
+  obtain ⟨l, rest, args, _, len, _⟩ := shape
   simp only [LiftAdmit.testOpcodes, List.mem_cons, List.not_mem_nil, or_false] at member
   rcases member with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · rcases rest with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩ <;> simp at len

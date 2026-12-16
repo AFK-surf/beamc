@@ -835,7 +835,7 @@ private theorem guard_srcs {ins : beam.BeamInstr} {l : U32} {rest : List beam.Be
 
 theorem emit_test {o : Nat} (member : o ∈ testOpcodes) : EmitOk (specTest o) := by
   emit_start
-  obtain ⟨l, rest, argsEq, _, sources⟩ := shape
+  obtain ⟨l, rest, argsEq, _, _, sources⟩ := shape
   have srcs := guard_srcs argsEq sources
   have opv : ins.opcode.val = o := by simpa [specTest] using op
   simp only [testOpcodes, List.mem_cons, List.not_mem_nil, or_false] at member

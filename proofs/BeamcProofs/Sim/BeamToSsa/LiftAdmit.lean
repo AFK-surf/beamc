@@ -68,10 +68,11 @@ def callLastShape (ins : beam.BeamInstr) : Prop :=
 def callExtOnlyShape (ins : beam.BeamInstr) : Prop :=
   ∀ n i, ins.args.val = [.Unsigned n, .Unsigned i] → n.val ≤ 255
 
-/-- A test of opcode `op` of the tests/branches family: a fail label, then the F0 sources the lifter
-reads into one value each, two for a comparison (`op ≤ 44`) and one for a type test. -/
+/-- A test of opcode `op` of the tests/branches family: a fail label naming a block (not 0), then the
+F0 sources the lifter reads into one value each, two for a comparison (`op ≤ 44`) and one for a type
+test. -/
 def testShape (op : Nat) (ins : beam.BeamInstr) : Prop :=
-  ∃ (l : U32) (rest : List beam.BeamArg), ins.args.val = .Label l :: rest ∧
+  ∃ (l : U32) (rest : List beam.BeamArg), ins.args.val = .Label l :: rest ∧ l.val ≠ 0 ∧
     rest.length = (if op ≤ 44 then 2 else 1) ∧ ∀ a ∈ rest, F0Src a
 
 /-- The comparisons (`is_lt` .. `is_ne_exact`, 39–44) and type tests the narrow build admits
