@@ -2791,13 +2791,13 @@ def lower_rt.has_wide_ops_loop0
 def lower_rt.has_wide_ops (f : ssa.SsaFunction) : Result Bool := do
   lower_rt.has_wide_ops_loop0 f false 0#usize
 
-/-- [beamc_core::lower_rt::map_get_unaliased]: loop body 0:
+/-- [beamc_core::lower_rt::prim_unaliased]: loop body 1:
     Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
-def lower_rt.map_get_unaliased_loop0.body
-  (args : alloc.vec.Vec ssa.ValId) (stamp : Std.U32) (mark : Slice Std.U32)
-  (i : Std.Usize) :
-  Result (ControlFlow ((Slice Std.U32) × Std.Usize) (Slice Std.U32))
+def lower_rt.prim_unaliased_loop0_loop0.body
+  (dsts : alloc.vec.Vec ssa.ValId) (args : alloc.vec.Vec ssa.ValId)
+  (j : Std.Usize) (ok1 : Bool) (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
   := do
   let i1 := alloc.vec.Vec.len args
   if i < i1
@@ -2805,168 +2805,138 @@ def lower_rt.map_get_unaliased_loop0.body
     let vi ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValId)
         args i
-    let i2 ← lift (UScalar.cast .Usize vi)
-    let s ← Slice.update mark i2 stamp
-    let i3 ← i + 1#usize
-    ok (cont (s, i3))
-  else ok (done mark)
+    let vi1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValId)
+        dsts j
+    let ok2 ← if vi = vi1
+                then ok false
+                else ok ok1
+    let i2 ← i + 1#usize
+    ok (cont (ok2, i2))
+  else ok (done ok1)
 
-/-- [beamc_core::lower_rt::map_get_unaliased]: loop 0:
+/-- [beamc_core::lower_rt::prim_unaliased]: loop 1:
     Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
-def lower_rt.map_get_unaliased_loop0
-  (args : alloc.vec.Vec ssa.ValId) (mark : Slice Std.U32) (stamp : Std.U32)
-  (i : Std.Usize) :
-  Result (Slice Std.U32)
+def lower_rt.prim_unaliased_loop0_loop0
+  (dsts : alloc.vec.Vec ssa.ValId) (args : alloc.vec.Vec ssa.ValId)
+  (ok1 : Bool) (j : Std.Usize) (i : Std.Usize) :
+  Result Bool
   := do
   loop
-    (fun (mark1, i1) => lower_rt.map_get_unaliased_loop0.body args stamp mark1
+    (fun (ok2, i1) => lower_rt.prim_unaliased_loop0_loop0.body dsts args j ok2
       i1)
-    (mark, i)
+    (ok1, i)
 
-/-- [beamc_core::lower_rt::map_get_unaliased]: loop body 1:
+/-- [beamc_core::lower_rt::prim_unaliased]: loop body 2:
     Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
-def lower_rt.map_get_unaliased_loop1.body
-  (dsts : alloc.vec.Vec ssa.ValId) (mark : Slice Std.U32) (stamp : Std.U32)
+def lower_rt.prim_unaliased_loop0_loop1.body
+  (dsts : alloc.vec.Vec ssa.ValId) (j : Std.Usize) (ok1 : Bool) (k : Std.Usize)
+  :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  if k < j
+  then
+    let vi ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValId)
+        dsts k
+    let vi1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValId)
+        dsts j
+    let ok2 ← if vi = vi1
+                then ok false
+                else ok ok1
+    let k1 ← k + 1#usize
+    ok (cont (ok2, k1))
+  else ok (done ok1)
+
+/-- [beamc_core::lower_rt::prim_unaliased]: loop 2:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+@[rust_loop]
+def lower_rt.prim_unaliased_loop0_loop1
+  (dsts : alloc.vec.Vec ssa.ValId) (ok1 : Bool) (j : Std.Usize) (k : Std.Usize)
+  :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, k1) => lower_rt.prim_unaliased_loop0_loop1.body dsts j ok2 k1)
+    (ok1, k)
+
+/-- [beamc_core::lower_rt::prim_unaliased]: loop body 0:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+@[rust_loop_body]
+def lower_rt.prim_unaliased_loop0.body
+  (dsts : alloc.vec.Vec ssa.ValId) (args : alloc.vec.Vec ssa.ValId)
   (ok1 : Bool) (j : Std.Usize) :
   Result (ControlFlow (Bool × Std.Usize) Bool)
   := do
   let i := alloc.vec.Vec.len dsts
   if j < i
   then
-    let vi ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValId)
-        dsts j
-    let i1 ← lift (UScalar.cast .Usize vi)
-    let i2 ← Slice.index_usize mark i1
-    let ok2 ← if i2 = stamp
-                then ok false
-                else ok ok1
+    let ok2 ← lower_rt.prim_unaliased_loop0_loop0 dsts args ok1 j 0#usize
+    let ok3 ← lower_rt.prim_unaliased_loop0_loop1 dsts ok2 j 0#usize
     let j1 ← j + 1#usize
-    ok (cont (ok2, j1))
+    ok (cont (ok3, j1))
   else ok (done ok1)
 
-/-- [beamc_core::lower_rt::map_get_unaliased]: loop 1:
+/-- [beamc_core::lower_rt::prim_unaliased]: loop 0:
     Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
-def lower_rt.map_get_unaliased_loop1
-  (dsts : alloc.vec.Vec ssa.ValId) (mark : Slice Std.U32) (stamp : Std.U32)
+def lower_rt.prim_unaliased_loop0
+  (dsts : alloc.vec.Vec ssa.ValId) (args : alloc.vec.Vec ssa.ValId)
   (ok1 : Bool) (j : Std.Usize) :
   Result Bool
   := do
   loop
-    (fun (ok2, j1) => lower_rt.map_get_unaliased_loop1.body dsts mark stamp ok2
-      j1)
+    (fun (ok2, j1) => lower_rt.prim_unaliased_loop0.body dsts args ok2 j1)
     (ok1, j)
 
-/-- [beamc_core::lower_rt::map_get_unaliased]:
+/-- [beamc_core::lower_rt::prim_unaliased]:
     Source: 'crates/beamc-core/src/lower_rt.rs' -/
-def lower_rt.map_get_unaliased
-  (ins : ssa.SsaInstr) (mark : Slice Std.U32) (stamp : Std.U32) :
-  Result (Bool × (Slice Std.U32))
-  := do
+def lower_rt.prim_unaliased (ins : ssa.SsaInstr) : Result Bool := do
   match ins with
-  | ssa.SsaInstr.ConstSmall _ _ => ok (true, mark)
-  | ssa.SsaInstr.ConstAtom _ _ => ok (true, mark)
-  | ssa.SsaInstr.ConstNil _ => ok (true, mark)
-  | ssa.SsaInstr.ConstFloatBits _ _ => ok (true, mark)
-  | ssa.SsaInstr.BoxI64 _ _ => ok (true, mark)
-  | ssa.SsaInstr.UnboxI64 _ _ _ => ok (true, mark)
-  | ssa.SsaInstr.Add _ _ _ _ => ok (true, mark)
-  | ssa.SsaInstr.Sub _ _ _ _ => ok (true, mark)
-  | ssa.SsaInstr.Mul _ _ _ _ => ok (true, mark)
-  | ssa.SsaInstr.IntDiv _ _ _ _ => ok (true, mark)
-  | ssa.SsaInstr.IntRem _ _ _ _ => ok (true, mark)
-  | ssa.SsaInstr.CmpEq _ _ _ => ok (true, mark)
-  | ssa.SsaInstr.CmpLt _ _ _ => ok (true, mark)
-  | ssa.SsaInstr.MakeTuple _ _ _ => ok (true, mark)
-  | ssa.SsaInstr.TupleGet _ _ _ => ok (true, mark)
-  | ssa.SsaInstr.MakeCons _ _ _ => ok (true, mark)
-  | ssa.SsaInstr.ConsHead _ _ => ok (true, mark)
-  | ssa.SsaInstr.ConsTail _ _ => ok (true, mark)
-  | ssa.SsaInstr.CallDirect _ _ _ _ => ok (true, mark)
-  | ssa.SsaInstr.CallBif _ _ _ _ _ => ok (true, mark)
-  | ssa.SsaInstr.CallApply _ _ _ _ _ => ok (true, mark)
-  | ssa.SsaInstr.Send _ _ _ _ => ok (true, mark)
-  | ssa.SsaInstr.RecvPeek _ _ => ok (true, mark)
-  | ssa.SsaInstr.RecvWait _ _ => ok (true, mark)
-  | ssa.SsaInstr.RecvRemove => ok (true, mark)
-  | ssa.SsaInstr.RedsCheck _ => ok (true, mark)
-  | ssa.SsaInstr.HeapCheck _ => ok (true, mark)
-  | ssa.SsaInstr.Line _ => ok (true, mark)
-  | ssa.SsaInstr.ConstLiteral _ _ => ok (true, mark)
-  | ssa.SsaInstr.MakeFun _ _ _ => ok (true, mark)
-  | ssa.SsaInstr.CallFun _ _ _ _ => ok (true, mark)
-  | ssa.SsaInstr.Prim dsts po args _ =>
-    match po with
-    | ssa.PrimOp.TypeTest _ => ok (true, mark)
-    | ssa.PrimOp.IsFunctionArity => ok (true, mark)
-    | ssa.PrimOp.TestArity _ => ok (true, mark)
-    | ssa.PrimOp.IsTaggedTuple _ _ => ok (true, mark)
-    | ssa.PrimOp.IsNativeRecord _ => ok (true, mark)
-    | ssa.PrimOp.IsRecordAccessible _ => ok (true, mark)
-    | ssa.PrimOp.Cmp _ => ok (true, mark)
-    | ssa.PrimOp.HasMapFields => ok (true, mark)
-    | ssa.PrimOp.TupleSetElement _ => ok (true, mark)
-    | ssa.PrimOp.UpdateRecord _ _ _ => ok (true, mark)
-    | ssa.PrimOp.MapGetElements =>
-      let mark1 ← lower_rt.map_get_unaliased_loop0 args mark stamp 0#usize
-      let ok1 ←
-        lower_rt.map_get_unaliased_loop1 dsts mark1 stamp true 0#usize
-      ok (ok1, mark1)
-    | ssa.PrimOp.MapPutAssoc => ok (true, mark)
-    | ssa.PrimOp.MapPutExact => ok (true, mark)
-    | ssa.PrimOp.PutRecord _ _ _ => ok (true, mark)
-    | ssa.PrimOp.GetRecordElements _ => ok (true, mark)
-    | ssa.PrimOp.GetRecordField _ _ => ok (true, mark)
-    | ssa.PrimOp.GetException => ok (true, mark)
-    | ssa.PrimOp.CatchValue => ok (true, mark)
-    | ssa.PrimOp.BuildStacktrace => ok (true, mark)
-    | ssa.PrimOp.RawRaise => ok (true, mark)
-    | ssa.PrimOp.ReRaise => ok (true, mark)
-    | ssa.PrimOp.Raise _ => ok (true, mark)
-    | ssa.PrimOp.FloatFromTerm => ok (true, mark)
-    | ssa.PrimOp.FloatUnbox => ok (true, mark)
-    | ssa.PrimOp.FloatBox => ok (true, mark)
-    | ssa.PrimOp.FloatArith _ => ok (true, mark)
-    | ssa.PrimOp.FloatArithUnchecked _ => ok (true, mark)
-    | ssa.PrimOp.FloatCmp _ => ok (true, mark)
-    | ssa.PrimOp.FloatTrunc _ _ => ok (true, mark)
-    | ssa.PrimOp.IntBitOp _ => ok (true, mark)
-    | ssa.PrimOp.Bif _ _ _ => ok (true, mark)
-    | ssa.PrimOp.CheckTimeout => ok (true, mark)
-    | ssa.PrimOp.RecvNext => ok (true, mark)
-    | ssa.PrimOp.RecvTimeout => ok (true, mark)
-    | ssa.PrimOp.RecvMarkerReserve => ok (true, mark)
-    | ssa.PrimOp.RecvMarkerBind => ok (true, mark)
-    | ssa.PrimOp.RecvMarkerUse => ok (true, mark)
-    | ssa.PrimOp.RecvMarkerClear => ok (true, mark)
-    | ssa.PrimOp.BsStartMatch => ok (true, mark)
-    | ssa.PrimOp.BsGetPosition => ok (true, mark)
-    | ssa.PrimOp.BsSetPosition => ok (true, mark)
-    | ssa.PrimOp.BsGetTail => ok (true, mark)
-    | ssa.PrimOp.BsTestTail _ => ok (true, mark)
-    | ssa.PrimOp.BsTestUnit _ => ok (true, mark)
-    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok (true, mark)
-    | ssa.PrimOp.BsEnsureExactly _ => ok (true, mark)
-    | ssa.PrimOp.BsMatchString _ _ => ok (true, mark)
-    | ssa.PrimOp.BsEqual _ _ => ok (true, mark)
-    | ssa.PrimOp.BsGet _ _ _ => ok (true, mark)
-    | ssa.PrimOp.BsSkip _ _ _ => ok (true, mark)
-    | ssa.PrimOp.BsInitWritable => ok (true, mark)
-    | ssa.PrimOp.BsCreateBin _ _ => ok (true, mark)
-    | ssa.PrimOp.NifStart => ok (true, mark)
+  | ssa.SsaInstr.ConstSmall _ _ => ok true
+  | ssa.SsaInstr.ConstAtom _ _ => ok true
+  | ssa.SsaInstr.ConstNil _ => ok true
+  | ssa.SsaInstr.ConstFloatBits _ _ => ok true
+  | ssa.SsaInstr.BoxI64 _ _ => ok true
+  | ssa.SsaInstr.UnboxI64 _ _ _ => ok true
+  | ssa.SsaInstr.Add _ _ _ _ => ok true
+  | ssa.SsaInstr.Sub _ _ _ _ => ok true
+  | ssa.SsaInstr.Mul _ _ _ _ => ok true
+  | ssa.SsaInstr.IntDiv _ _ _ _ => ok true
+  | ssa.SsaInstr.IntRem _ _ _ _ => ok true
+  | ssa.SsaInstr.CmpEq _ _ _ => ok true
+  | ssa.SsaInstr.CmpLt _ _ _ => ok true
+  | ssa.SsaInstr.MakeTuple _ _ _ => ok true
+  | ssa.SsaInstr.TupleGet _ _ _ => ok true
+  | ssa.SsaInstr.MakeCons _ _ _ => ok true
+  | ssa.SsaInstr.ConsHead _ _ => ok true
+  | ssa.SsaInstr.ConsTail _ _ => ok true
+  | ssa.SsaInstr.CallDirect _ _ _ _ => ok true
+  | ssa.SsaInstr.CallBif _ _ _ _ _ => ok true
+  | ssa.SsaInstr.CallApply _ _ _ _ _ => ok true
+  | ssa.SsaInstr.Send _ _ _ _ => ok true
+  | ssa.SsaInstr.RecvPeek _ _ => ok true
+  | ssa.SsaInstr.RecvWait _ _ => ok true
+  | ssa.SsaInstr.RecvRemove => ok true
+  | ssa.SsaInstr.RedsCheck _ => ok true
+  | ssa.SsaInstr.HeapCheck _ => ok true
+  | ssa.SsaInstr.Line _ => ok true
+  | ssa.SsaInstr.ConstLiteral _ _ => ok true
+  | ssa.SsaInstr.MakeFun _ _ _ => ok true
+  | ssa.SsaInstr.CallFun _ _ _ _ => ok true
+  | ssa.SsaInstr.Prim dsts _ args _ =>
+    lower_rt.prim_unaliased_loop0 dsts args true 0#usize
 
-/-- [beamc_core::lower_rt::wide_map_gets_unaliased]: loop body 1:
+/-- [beamc_core::lower_rt::prims_unaliased]: loop body 1:
     Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
-def lower_rt.wide_map_gets_unaliased_loop0_loop0.body
-  (v : alloc.vec.Vec ssa.SsaBlock) (b : Std.Usize)
-  (mark : alloc.vec.Vec Std.U32) (stamp : Std.U32) (ok1 : Bool) (k : Std.Usize)
+def lower_rt.prims_unaliased_loop0_loop0.body
+  (v : alloc.vec.Vec ssa.SsaBlock) (b : Std.Usize) (ok1 : Bool) (k : Std.Usize)
   :
-  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.U32 × Bool × Std.Usize)
-    ((alloc.vec.Vec Std.U32) × Std.U32 × Bool))
+  Result (ControlFlow (Bool × Std.Usize) Bool)
   := do
   let sb ←
     alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock) v
@@ -2974,83 +2944,58 @@ def lower_rt.wide_map_gets_unaliased_loop0_loop0.body
   let i := alloc.vec.Vec.len sb.instrs
   if k < i
   then
-    let (mark1, stamp1, ok2) ←
-      if ok1
-      then
-        do
-        let si ←
-          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-            ssa.SsaInstr) sb.instrs k
-        let b1 ← lower_rt.instr_is_wide si
-        if b1
-        then
-          let stamp2 ← stamp + 1#u32
-          let si1 ←
-            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-              ssa.SsaInstr) sb.instrs k
-          let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut mark)
-          let (ok3, s1) ← lower_rt.map_get_unaliased si1 s stamp2
-          let mark2 := deref_mut_back s1
-          ok (mark2, stamp2, ok3)
-        else ok (mark, stamp, ok1)
-      else ok (mark, stamp, ok1)
+    let si ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr)
+        sb.instrs k
+    let b1 ← lower_rt.prim_unaliased si
+    let ok2 ← if b1
+                then ok ok1
+                else ok false
     let k1 ← k + 1#usize
-    ok (cont (mark1, stamp1, ok2, k1))
-  else ok (done (mark, stamp, ok1))
-
-/-- [beamc_core::lower_rt::wide_map_gets_unaliased]: loop 1:
-    Source: 'crates/beamc-core/src/lower_rt.rs' -/
-@[rust_loop]
-def lower_rt.wide_map_gets_unaliased_loop0_loop0
-  (v : alloc.vec.Vec ssa.SsaBlock) (mark : alloc.vec.Vec Std.U32)
-  (stamp : Std.U32) (ok1 : Bool) (b : Std.Usize) (k : Std.Usize) :
-  Result ((alloc.vec.Vec Std.U32) × Std.U32 × Bool)
-  := do
-  loop
-    (fun (mark1, stamp1, ok2, k1) =>
-      lower_rt.wide_map_gets_unaliased_loop0_loop0.body v b mark1 stamp1 ok2
-      k1)
-    (mark, stamp, ok1, k)
-
-/-- [beamc_core::lower_rt::wide_map_gets_unaliased]: loop body 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs' -/
-@[rust_loop_body]
-def lower_rt.wide_map_gets_unaliased_loop0.body
-  (v : alloc.vec.Vec ssa.SsaBlock) (mark : alloc.vec.Vec Std.U32)
-  (stamp : Std.U32) (ok1 : Bool) (b : Std.Usize) :
-  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.U32 × Bool × Std.Usize)
-    Bool)
-  := do
-  let i := alloc.vec.Vec.len v
-  if b < i
-  then
-    let (mark1, stamp1, ok2) ←
-      lower_rt.wide_map_gets_unaliased_loop0_loop0 v mark stamp ok1 b 0#usize
-    let b1 ← b + 1#usize
-    ok (cont (mark1, stamp1, ok2, b1))
+    ok (cont (ok2, k1))
   else ok (done ok1)
 
-/-- [beamc_core::lower_rt::wide_map_gets_unaliased]: loop 0:
+/-- [beamc_core::lower_rt::prims_unaliased]: loop 1:
     Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
-def lower_rt.wide_map_gets_unaliased_loop0
-  (v : alloc.vec.Vec ssa.SsaBlock) (mark : alloc.vec.Vec Std.U32)
-  (stamp : Std.U32) (ok1 : Bool) (b : Std.Usize) :
+def lower_rt.prims_unaliased_loop0_loop0
+  (v : alloc.vec.Vec ssa.SsaBlock) (ok1 : Bool) (b : Std.Usize) (k : Std.Usize)
+  :
   Result Bool
   := do
   loop
-    (fun (mark1, stamp1, ok2, b1) =>
-      lower_rt.wide_map_gets_unaliased_loop0.body v mark1 stamp1 ok2 b1)
-    (mark, stamp, ok1, b)
+    (fun (ok2, k1) => lower_rt.prims_unaliased_loop0_loop0.body v b ok2 k1)
+    (ok1, k)
 
-/-- [beamc_core::lower_rt::wide_map_gets_unaliased]:
+/-- [beamc_core::lower_rt::prims_unaliased]: loop body 0:
     Source: 'crates/beamc-core/src/lower_rt.rs' -/
-def lower_rt.wide_map_gets_unaliased (f : ssa.SsaFunction) : Result Bool := do
-  let i := alloc.vec.Vec.len f.val_types
-  let mark ←
-    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) i
-      0#u32
-  lower_rt.wide_map_gets_unaliased_loop0 f.blocks mark 0#u32 true 0#usize
+@[rust_loop_body]
+def lower_rt.prims_unaliased_loop0.body
+  (f : ssa.SsaFunction) (ok1 : Bool) (b : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := alloc.vec.Vec.len f.blocks
+  if b < i
+  then
+    let ok2 ← lower_rt.prims_unaliased_loop0_loop0 f.blocks ok1 b 0#usize
+    let b1 ← b + 1#usize
+    ok (cont (ok2, b1))
+  else ok (done ok1)
+
+/-- [beamc_core::lower_rt::prims_unaliased]: loop 0:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+@[rust_loop]
+def lower_rt.prims_unaliased_loop0
+  (f : ssa.SsaFunction) (ok1 : Bool) (b : Std.Usize) : Result Bool := do
+  loop
+    (fun (ok2, b1) => lower_rt.prims_unaliased_loop0.body f ok2 b1)
+    (ok1, b)
+
+/-- [beamc_core::lower_rt::prims_unaliased]:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+@[reducible]
+def lower_rt.prims_unaliased (f : ssa.SsaFunction) : Result Bool := do
+  lower_rt.prims_unaliased_loop0 f true 0#usize
 
 /-- [beamc_core::lower_rt::split_wide_instr]:
     Source: 'crates/beamc-core/src/lower_rt.rs' -/
@@ -3635,6 +3580,1532 @@ def lower_rt.split_wide_ops
       val_types := v3
     }
 
+/-- [beamc_core::lower_rt::map_get_dsts_ok]: loop body 0:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+@[rust_loop_body]
+def lower_rt.map_get_dsts_ok_loop.body
+  (rd : alloc.vec.Vec ssa.ValId) (dsts : Slice ssa.ValId) (q : Std.Usize)
+  (temp : Bool) (n0 : Std.Usize) (ok1 : Bool) (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  if ok1
+  then
+    let i1 := alloc.vec.Vec.len rd
+    if i < i1
+    then
+      let ok2 ←
+        if temp
+        then
+          do
+          let vi ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              ssa.ValId) rd i
+          let i2 ← lift (UScalar.cast .Usize vi)
+          let i3 ← n0 + q
+          let i4 ← i3 + i
+          if i2 != i4
+          then ok false
+          else ok ok1
+        else
+          do
+          let vi ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              ssa.ValId) rd i
+          let i2 ← q + i
+          let vi1 ← Slice.index_usize dsts i2
+          if vi != vi1
+          then ok false
+          else ok ok1
+      let i2 ← i + 1#usize
+      ok (cont (ok2, i2))
+    else ok (done ok1)
+  else ok (done ok1)
+
+/-- [beamc_core::lower_rt::map_get_dsts_ok]: loop 0:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+@[rust_loop]
+def lower_rt.map_get_dsts_ok_loop
+  (rd : alloc.vec.Vec ssa.ValId) (dsts : Slice ssa.ValId) (q : Std.Usize)
+  (temp : Bool) (n0 : Std.Usize) (ok1 : Bool) (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, i1) => lower_rt.map_get_dsts_ok_loop.body rd dsts q temp n0 ok2
+      i1)
+    (ok1, i)
+
+/-- [beamc_core::lower_rt::map_get_dsts_ok]:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+def lower_rt.map_get_dsts_ok
+  (row : ssa.SsaInstr) (dsts : Slice ssa.ValId) (q : Std.Usize) (temp : Bool)
+  (n0 : Std.Usize) :
+  Result Bool
+  := do
+  match row with
+  | ssa.SsaInstr.ConstSmall _ _ => ok false
+  | ssa.SsaInstr.ConstAtom _ _ => ok false
+  | ssa.SsaInstr.ConstNil _ => ok false
+  | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+  | ssa.SsaInstr.BoxI64 _ _ => ok false
+  | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+  | ssa.SsaInstr.Add _ _ _ _ => ok false
+  | ssa.SsaInstr.Sub _ _ _ _ => ok false
+  | ssa.SsaInstr.Mul _ _ _ _ => ok false
+  | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+  | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+  | ssa.SsaInstr.CmpEq _ _ _ => ok false
+  | ssa.SsaInstr.CmpLt _ _ _ => ok false
+  | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+  | ssa.SsaInstr.TupleGet _ _ _ => ok false
+  | ssa.SsaInstr.MakeCons _ _ _ => ok false
+  | ssa.SsaInstr.ConsHead _ _ => ok false
+  | ssa.SsaInstr.ConsTail _ _ => ok false
+  | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+  | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+  | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+  | ssa.SsaInstr.Send _ _ _ _ => ok false
+  | ssa.SsaInstr.RecvPeek _ _ => ok false
+  | ssa.SsaInstr.RecvWait _ _ => ok false
+  | ssa.SsaInstr.RecvRemove => ok false
+  | ssa.SsaInstr.RedsCheck _ => ok false
+  | ssa.SsaInstr.HeapCheck _ => ok false
+  | ssa.SsaInstr.Line _ => ok false
+  | ssa.SsaInstr.ConstLiteral _ _ => ok false
+  | ssa.SsaInstr.MakeFun _ _ _ => ok false
+  | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+  | ssa.SsaInstr.Prim rd _ _ _ =>
+    let i := alloc.vec.Vec.len rd
+    let i1 ← q + i
+    let i2 := Slice.len dsts
+    lower_rt.map_get_dsts_ok_loop rd dsts q temp n0 (i1 <= i2) 0#usize
+
+/-- [beamc_core::lower_rt::same_fail]:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+def lower_rt.same_fail
+  (a : Option ssa.BlockId) (b : Option ssa.BlockId) : Result Bool := do
+  match a with
+  | none => match b with
+            | none => ok true
+            | some _ => ok false
+  | some x => match b with
+              | none => ok false
+              | some y => ok (x = y)
+
+/-- [beamc_core::lower_rt::map_get_row]: loop body 0:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+@[rust_loop_body]
+def lower_rt.map_get_row_loop.body
+  (rd : alloc.vec.Vec ssa.ValId) (ra : alloc.vec.Vec ssa.ValId)
+  (args : Slice ssa.ValId) (q : Std.Usize) (same : Bool) (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i1 := alloc.vec.Vec.len rd
+  if i < i1
+  then
+    let i2 ← i + 1#usize
+    let vi ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValId) ra
+        i2
+    let i3 ← 1#usize + q
+    let i4 ← i3 + i
+    let vi1 ← Slice.index_usize args i4
+    let same1 ← if vi != vi1
+                  then ok false
+                  else ok same
+    ok (cont (same1, i2))
+  else ok (done same)
+
+/-- [beamc_core::lower_rt::map_get_row]: loop 0:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+@[rust_loop]
+def lower_rt.map_get_row_loop
+  (rd : alloc.vec.Vec ssa.ValId) (ra : alloc.vec.Vec ssa.ValId)
+  (args : Slice ssa.ValId) (q : Std.Usize) (same : Bool) (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (same1, i1) => lower_rt.map_get_row_loop.body rd ra args q same1 i1)
+    (same, i)
+
+/-- [beamc_core::lower_rt::map_get_row]:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+def lower_rt.map_get_row
+  (row : ssa.SsaInstr) (map : ssa.ValId) (args : Slice ssa.ValId)
+  (q : Std.Usize) (fail1 : Option ssa.BlockId) :
+  Result (Option Std.Usize)
+  := do
+  match row with
+  | ssa.SsaInstr.ConstSmall _ _ => ok none
+  | ssa.SsaInstr.ConstAtom _ _ => ok none
+  | ssa.SsaInstr.ConstNil _ => ok none
+  | ssa.SsaInstr.ConstFloatBits _ _ => ok none
+  | ssa.SsaInstr.BoxI64 _ _ => ok none
+  | ssa.SsaInstr.UnboxI64 _ _ _ => ok none
+  | ssa.SsaInstr.Add _ _ _ _ => ok none
+  | ssa.SsaInstr.Sub _ _ _ _ => ok none
+  | ssa.SsaInstr.Mul _ _ _ _ => ok none
+  | ssa.SsaInstr.IntDiv _ _ _ _ => ok none
+  | ssa.SsaInstr.IntRem _ _ _ _ => ok none
+  | ssa.SsaInstr.CmpEq _ _ _ => ok none
+  | ssa.SsaInstr.CmpLt _ _ _ => ok none
+  | ssa.SsaInstr.MakeTuple _ _ _ => ok none
+  | ssa.SsaInstr.TupleGet _ _ _ => ok none
+  | ssa.SsaInstr.MakeCons _ _ _ => ok none
+  | ssa.SsaInstr.ConsHead _ _ => ok none
+  | ssa.SsaInstr.ConsTail _ _ => ok none
+  | ssa.SsaInstr.CallDirect _ _ _ _ => ok none
+  | ssa.SsaInstr.CallBif _ _ _ _ _ => ok none
+  | ssa.SsaInstr.CallApply _ _ _ _ _ => ok none
+  | ssa.SsaInstr.Send _ _ _ _ => ok none
+  | ssa.SsaInstr.RecvPeek _ _ => ok none
+  | ssa.SsaInstr.RecvWait _ _ => ok none
+  | ssa.SsaInstr.RecvRemove => ok none
+  | ssa.SsaInstr.RedsCheck _ => ok none
+  | ssa.SsaInstr.HeapCheck _ => ok none
+  | ssa.SsaInstr.Line _ => ok none
+  | ssa.SsaInstr.ConstLiteral _ _ => ok none
+  | ssa.SsaInstr.MakeFun _ _ _ => ok none
+  | ssa.SsaInstr.CallFun _ _ _ _ => ok none
+  | ssa.SsaInstr.Prim rd po ra rf =>
+    match po with
+    | ssa.PrimOp.TypeTest _ => ok none
+    | ssa.PrimOp.IsFunctionArity => ok none
+    | ssa.PrimOp.TestArity _ => ok none
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok none
+    | ssa.PrimOp.IsNativeRecord _ => ok none
+    | ssa.PrimOp.IsRecordAccessible _ => ok none
+    | ssa.PrimOp.Cmp _ => ok none
+    | ssa.PrimOp.HasMapFields => ok none
+    | ssa.PrimOp.TupleSetElement _ => ok none
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok none
+    | ssa.PrimOp.MapGetElements =>
+      let b ← alloc.vec.Vec.is_empty ra
+      if b
+      then ok none
+      else
+        let i := alloc.vec.Vec.len rd
+        let i1 := alloc.vec.Vec.len ra
+        let i2 ← i1 - 1#usize
+        if i = i2
+        then
+          let vi ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              ssa.ValId) ra 0#usize
+          if vi = map
+          then
+            let b1 ← lower_rt.same_fail rf fail1
+            if b1
+            then
+              let i3 ← 1#usize + q
+              let i4 := alloc.vec.Vec.len rd
+              let i5 ← i3 + i4
+              let i6 := Slice.len args
+              if i5 <= i6
+              then
+                let same ←
+                  lower_rt.map_get_row_loop rd ra args q true 0#usize
+                if same
+                then let i7 := alloc.vec.Vec.len rd
+                     ok (some i7)
+                else ok none
+              else ok none
+            else ok none
+          else ok none
+        else ok none
+    | ssa.PrimOp.MapPutAssoc => ok none
+    | ssa.PrimOp.MapPutExact => ok none
+    | ssa.PrimOp.PutRecord _ _ _ => ok none
+    | ssa.PrimOp.GetRecordElements _ => ok none
+    | ssa.PrimOp.GetRecordField _ _ => ok none
+    | ssa.PrimOp.GetException => ok none
+    | ssa.PrimOp.CatchValue => ok none
+    | ssa.PrimOp.BuildStacktrace => ok none
+    | ssa.PrimOp.RawRaise => ok none
+    | ssa.PrimOp.ReRaise => ok none
+    | ssa.PrimOp.Raise _ => ok none
+    | ssa.PrimOp.FloatFromTerm => ok none
+    | ssa.PrimOp.FloatUnbox => ok none
+    | ssa.PrimOp.FloatBox => ok none
+    | ssa.PrimOp.FloatArith _ => ok none
+    | ssa.PrimOp.FloatArithUnchecked _ => ok none
+    | ssa.PrimOp.FloatCmp _ => ok none
+    | ssa.PrimOp.FloatTrunc _ _ => ok none
+    | ssa.PrimOp.IntBitOp _ => ok none
+    | ssa.PrimOp.Bif _ _ _ => ok none
+    | ssa.PrimOp.CheckTimeout => ok none
+    | ssa.PrimOp.RecvNext => ok none
+    | ssa.PrimOp.RecvTimeout => ok none
+    | ssa.PrimOp.RecvMarkerReserve => ok none
+    | ssa.PrimOp.RecvMarkerBind => ok none
+    | ssa.PrimOp.RecvMarkerUse => ok none
+    | ssa.PrimOp.RecvMarkerClear => ok none
+    | ssa.PrimOp.BsStartMatch => ok none
+    | ssa.PrimOp.BsGetPosition => ok none
+    | ssa.PrimOp.BsSetPosition => ok none
+    | ssa.PrimOp.BsGetTail => ok none
+    | ssa.PrimOp.BsTestTail _ => ok none
+    | ssa.PrimOp.BsTestUnit _ => ok none
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok none
+    | ssa.PrimOp.BsEnsureExactly _ => ok none
+    | ssa.PrimOp.BsMatchString _ _ => ok none
+    | ssa.PrimOp.BsEqual _ _ => ok none
+    | ssa.PrimOp.BsGet _ _ _ => ok none
+    | ssa.PrimOp.BsSkip _ _ _ => ok none
+    | ssa.PrimOp.BsInitWritable => ok none
+    | ssa.PrimOp.BsCreateBin _ _ => ok none
+    | ssa.PrimOp.NifStart => ok none
+
+/-- [beamc_core::lower_rt::fresh_terms]: loop body 0:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+@[rust_loop_body]
+def lower_rt.fresh_terms_loop.body
+  (types : Slice ssa.ValType) (ok1 : Bool) (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  if ok1
+  then
+    let i1 := Slice.len types
+    if i < i1
+    then
+      let vt ← Slice.index_usize types i
+      let b ←
+        core.cmp.PartialEq.ne.trait_default
+          ssa.ValType.Insts.CoreCmpPartialEqValType vt ssa.ValType.Term
+      let ok2 ← if b
+                  then ok false
+                  else ok ok1
+      let i2 ← i + 1#usize
+      ok (cont (ok2, i2))
+    else ok (done ok1)
+  else ok (done ok1)
+
+/-- [beamc_core::lower_rt::fresh_terms]: loop 0:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+@[rust_loop]
+def lower_rt.fresh_terms_loop
+  (types : Slice ssa.ValType) (ok1 : Bool) (i : Std.Usize) : Result Bool := do
+  loop
+    (fun (ok2, i1) => lower_rt.fresh_terms_loop.body types ok2 i1)
+    (ok1, i)
+
+/-- [beamc_core::lower_rt::fresh_terms]:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+def lower_rt.fresh_terms
+  (types : Slice ssa.ValType) (n0 : Std.Usize) (count : Std.Usize) :
+  Result Bool
+  := do
+  let i := Slice.len types
+  let i1 ← n0 + count
+  lower_rt.fresh_terms_loop types (i = i1) n0
+
+/-- [beamc_core::lower_rt::map_get_chunks_ok]: loop body 0:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+@[rust_loop_body]
+def lower_rt.map_get_chunks_ok_loop.body
+  (rows : Slice ssa.SsaInstr) (dsts : Slice ssa.ValId) (args : Slice ssa.ValId)
+  (fail1 : Option ssa.BlockId) (n0 : Std.Usize) (lead : Std.Usize)
+  (map : ssa.ValId) (ok1 : Bool) (q : Std.Usize) (c : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize × Std.Usize) (Bool × Std.Usize))
+  := do
+  if ok1
+  then
+    if c < lead
+    then
+      let si ← Slice.index_usize rows c
+      let o ← lower_rt.map_get_row si map args q fail1
+      let (ok2, q1) ←
+        match o with
+        | none => ok (false, q)
+        | some len =>
+          do
+          let i ← lead + 1#usize
+          let i1 ← i + c
+          let si1 ← Slice.index_usize rows i1
+          let o1 ← lower_rt.map_get_row si1 map args q fail1
+          let again ←
+            match o1 with
+            | none => ok false
+            | some len2 => ok (len2 = len)
+          if again
+          then
+            let b ← lower_rt.map_get_dsts_ok si dsts q true n0
+            if b
+            then
+              let i2 ← i + c
+              let si2 ← Slice.index_usize rows i2
+              let b1 ← lower_rt.map_get_dsts_ok si2 dsts q false n0
+              if b1
+              then let q2 ← q + len
+                   ok (ok1, q2)
+              else ok (false, q)
+            else ok (false, q)
+          else ok (false, q)
+      let c1 ← c + 1#usize
+      ok (cont (ok2, q1, c1))
+    else ok (done (ok1, q))
+  else ok (done (ok1, q))
+
+/-- [beamc_core::lower_rt::map_get_chunks_ok]: loop 0:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+@[rust_loop]
+def lower_rt.map_get_chunks_ok_loop
+  (rows : Slice ssa.SsaInstr) (dsts : Slice ssa.ValId) (args : Slice ssa.ValId)
+  (fail1 : Option ssa.BlockId) (n0 : Std.Usize) (ok1 : Bool) (lead : Std.Usize)
+  (map : ssa.ValId) (q : Std.Usize) (c : Std.Usize) :
+  Result (Bool × Std.Usize)
+  := do
+  loop
+    (fun (ok2, q1, c1) => lower_rt.map_get_chunks_ok_loop.body rows dsts args
+      fail1 n0 lead map ok2 q1 c1)
+    (ok1, q, c)
+
+/-- [beamc_core::lower_rt::map_get_chunks_ok]:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+def lower_rt.map_get_chunks_ok
+  (rows : Slice ssa.SsaInstr) (dsts : Slice ssa.ValId) (args : Slice ssa.ValId)
+  (fail1 : Option ssa.BlockId) (n0 : Std.Usize) (types : Slice ssa.ValType) :
+  Result Bool
+  := do
+  let n := Slice.len rows
+  let i ← n % 2#usize
+  let ok1 ←
+    if i = 1#usize
+    then
+      do
+      let b ← core.slice.Slice.is_empty args
+      if b
+      then ok false
+      else
+        let i1 := Slice.len args
+        let i2 := Slice.len dsts
+        let i3 ← i2 + 1#usize
+        ok (i1 = i3)
+    else ok false
+  let lead ← n / 2#usize
+  let map ← if ok1
+              then Slice.index_usize args 0#usize
+              else ok 0#u32
+  let (ok2, q) ←
+    lower_rt.map_get_chunks_ok_loop rows dsts args fail1 n0 ok1 lead map
+      0#usize 0#usize
+  let ok3 ←
+    if ok2
+    then
+      do
+      let si ← Slice.index_usize rows lead
+      let o ← lower_rt.map_get_row si map args q fail1
+      match o with
+      | none => ok false
+      | some len =>
+        let i1 ← q + len
+        let i2 := Slice.len dsts
+        if i1 = i2
+        then lower_rt.map_get_dsts_ok si dsts q false n0
+        else ok false
+    else ok ok2
+  if ok3
+  then lower_rt.fresh_terms types n0 q
+  else ok false
+
+/-- [beamc_core::lower_rt::chain_dst_ok]:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+def lower_rt.chain_dst_ok
+  (dst : ssa.ValId) (c : Std.Usize) (count : Std.Usize) (n0 : Std.Usize)
+  (last : ssa.ValId) :
+  Result Bool
+  := do
+  let i ← c + 1#usize
+  if i = count
+  then ok (dst = last)
+  else let i1 ← lift (UScalar.cast .Usize dst)
+       let i2 ← n0 + c
+       ok (i1 = i2)
+
+/-- [beamc_core::lower_rt::update_record_chain_ok]: loop body 1:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+@[rust_loop_body]
+def lower_rt.update_record_chain_ok_loop0_loop0.body
+  (idxs : Slice Std.U32) (args : Slice ssa.ValId) (pos : Std.Usize)
+  (ri : alloc.vec.Vec Std.U32) (ra : alloc.vec.Vec ssa.ValId) (ok1 : Bool)
+  (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i1 := alloc.vec.Vec.len ri
+  if i < i1
+  then
+    let i2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) ri i
+    let i3 ← pos + i
+    let i4 ← Slice.index_usize idxs i3
+    let ok2 ←
+      if i2 != i4
+      then ok false
+      else
+        do
+        let i5 ← i + 1#usize
+        let vi ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValId)
+            ra i5
+        let i6 ← i3 + 1#usize
+        let vi1 ← Slice.index_usize args i6
+        if vi != vi1
+        then ok false
+        else ok ok1
+    let i5 ← i + 1#usize
+    ok (cont (ok2, i5))
+  else ok (done ok1)
+
+/-- [beamc_core::lower_rt::update_record_chain_ok]: loop 1:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+@[rust_loop]
+def lower_rt.update_record_chain_ok_loop0_loop0
+  (idxs : Slice Std.U32) (args : Slice ssa.ValId) (ok1 : Bool)
+  (pos : Std.Usize) (ri : alloc.vec.Vec Std.U32) (ra : alloc.vec.Vec ssa.ValId)
+  (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, i1) => lower_rt.update_record_chain_ok_loop0_loop0.body idxs
+      args pos ri ra ok2 i1)
+    (ok1, i)
+
+/-- [beamc_core::lower_rt::update_record_chain_ok]: loop body 0:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+@[rust_loop_body]
+def lower_rt.update_record_chain_ok_loop0.body
+  (rows : Slice ssa.SsaInstr) (size : Std.U32) (idxs : Slice Std.U32)
+  (dsts : Slice ssa.ValId) (args : Slice ssa.ValId)
+  (fail1 : Option ssa.BlockId) (n0 : Std.Usize) (ok1 : Bool) (cur : Std.U32)
+  (pos : Std.Usize) (c : Std.Usize) :
+  Result (ControlFlow (Bool × Std.U32 × Std.Usize × Std.Usize) (Bool ×
+    Std.Usize))
+  := do
+  if ok1
+  then
+    let i := Slice.len rows
+    if c < i
+    then
+      let si ← Slice.index_usize rows c
+      match si with
+      | ssa.SsaInstr.ConstSmall _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.ConstAtom _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.ConstNil _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.ConstFloatBits _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.BoxI64 _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.UnboxI64 _ _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.Add _ _ _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.Sub _ _ _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.Mul _ _ _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.IntDiv _ _ _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.IntRem _ _ _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.CmpEq _ _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.CmpLt _ _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.MakeTuple _ _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.TupleGet _ _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.MakeCons _ _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.ConsHead _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.ConsTail _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.CallDirect _ _ _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.CallBif _ _ _ _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.CallApply _ _ _ _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.Send _ _ _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.RecvPeek _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.RecvWait _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.RecvRemove =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.RedsCheck _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.HeapCheck _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.Line _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.ConstLiteral _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.MakeFun _ _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.CallFun _ _ _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.Prim rd po ra rf =>
+        match po with
+        | ssa.PrimOp.TypeTest _ =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.IsFunctionArity =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.TestArity _ =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.IsTaggedTuple _ _ =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.IsNativeRecord _ =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.IsRecordAccessible _ =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.Cmp _ =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.HasMapFields =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.TupleSetElement _ =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.UpdateRecord rs ri _ =>
+          if rs = size
+          then
+            let i1 := alloc.vec.Vec.len rd
+            if i1 = 1#usize
+            then
+              let vi ←
+                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                  ssa.ValId) rd 0#usize
+              let i2 := Slice.len rows
+              let vi1 ← Slice.index_usize dsts 0#usize
+              let b ← lower_rt.chain_dst_ok vi c i2 n0 vi1
+              if b
+              then
+                let i3 := alloc.vec.Vec.len ra
+                let i4 := alloc.vec.Vec.len ri
+                let i5 ← i4 + 1#usize
+                if i3 = i5
+                then
+                  let vi2 ←
+                    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                      ssa.ValId) ra 0#usize
+                  if vi2 = cur
+                  then
+                    let b1 ← lower_rt.same_fail rf fail1
+                    if b1
+                    then
+                      let i6 := alloc.vec.Vec.len ri
+                      let i7 ← pos + i6
+                      let i8 := Slice.len idxs
+                      if i7 <= i8
+                      then
+                        let ok2 ←
+                          lower_rt.update_record_chain_ok_loop0_loop0 idxs args
+                            ok1 pos ri ra 0#usize
+                        let i9 := alloc.vec.Vec.len ri
+                        let pos1 ← pos + i9
+                        let vi3 ←
+                          alloc.vec.Vec.index
+                            (core.slice.index.SliceIndexUsizeSlice ssa.ValId)
+                            rd 0#usize
+                        let c1 ← c + 1#usize
+                        ok (cont (ok2, vi3, pos1, c1))
+                      else
+                        let c1 ← c + 1#usize
+                        ok (cont (false, cur, pos, c1))
+                    else let c1 ← c + 1#usize
+                         ok (cont (false, cur, pos, c1))
+                  else let c1 ← c + 1#usize
+                       ok (cont (false, cur, pos, c1))
+                else let c1 ← c + 1#usize
+                     ok (cont (false, cur, pos, c1))
+              else let c1 ← c + 1#usize
+                   ok (cont (false, cur, pos, c1))
+            else let c1 ← c + 1#usize
+                 ok (cont (false, cur, pos, c1))
+          else let c1 ← c + 1#usize
+               ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.MapGetElements =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.MapPutAssoc =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.MapPutExact =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.PutRecord _ _ _ =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.GetRecordElements _ =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.GetRecordField _ _ =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.GetException =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.CatchValue =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.BuildStacktrace =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.RawRaise =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.ReRaise =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.Raise _ =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.FloatFromTerm =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.FloatUnbox =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.FloatBox =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.FloatArith _ =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.FloatArithUnchecked _ =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.FloatCmp _ =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.FloatTrunc _ _ =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.IntBitOp _ =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.Bif _ _ _ =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.CheckTimeout =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.RecvNext =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.RecvTimeout =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.RecvMarkerReserve =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.RecvMarkerBind =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.RecvMarkerUse =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.RecvMarkerClear =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.BsStartMatch =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.BsGetPosition =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.BsSetPosition =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.BsGetTail =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.BsTestTail _ =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.BsTestUnit _ =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.BsEnsureAtLeast _ _ =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.BsEnsureExactly _ =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.BsMatchString _ _ =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.BsEqual _ _ =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.BsGet _ _ _ =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.BsSkip _ _ _ =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.BsInitWritable =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.BsCreateBin _ _ =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+        | ssa.PrimOp.NifStart =>
+          let c1 ← c + 1#usize
+          ok (cont (false, cur, pos, c1))
+    else ok (done (ok1, pos))
+  else ok (done (ok1, pos))
+
+/-- [beamc_core::lower_rt::update_record_chain_ok]: loop 0:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+@[rust_loop]
+def lower_rt.update_record_chain_ok_loop0
+  (rows : Slice ssa.SsaInstr) (size : Std.U32) (idxs : Slice Std.U32)
+  (dsts : Slice ssa.ValId) (args : Slice ssa.ValId)
+  (fail1 : Option ssa.BlockId) (n0 : Std.Usize) (ok1 : Bool) (cur : Std.U32)
+  (pos : Std.Usize) (c : Std.Usize) :
+  Result (Bool × Std.Usize)
+  := do
+  loop
+    (fun (ok2, cur1, pos1, c1) => lower_rt.update_record_chain_ok_loop0.body
+      rows size idxs dsts args fail1 n0 ok2 cur1 pos1 c1)
+    (ok1, cur, pos, c)
+
+/-- [beamc_core::lower_rt::update_record_chain_ok]:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+def lower_rt.update_record_chain_ok
+  (rows : Slice ssa.SsaInstr) (size : Std.U32) (idxs : Slice Std.U32)
+  (dsts : Slice ssa.ValId) (args : Slice ssa.ValId)
+  (fail1 : Option ssa.BlockId) (n0 : Std.Usize) (types : Slice ssa.ValType) :
+  Result Bool
+  := do
+  let b ← core.slice.Slice.is_empty rows
+  let ok1 ←
+    if b
+    then ok false
+    else
+      let i := Slice.len dsts
+      if i = 1#usize
+      then
+        do
+        let i1 := Slice.len args
+        let i2 := Slice.len idxs
+        let i3 ← i2 + 1#usize
+        if i1 = i3
+        then
+          let i4 := Slice.len rows
+          let i5 ← i4 - 1#usize
+          lower_rt.fresh_terms types n0 i5
+        else ok false
+      else ok false
+  let cur ← if ok1
+              then Slice.index_usize args 0#usize
+              else ok 0#u32
+  let (ok2, pos) ←
+    lower_rt.update_record_chain_ok_loop0 rows size idxs dsts args fail1 n0 ok1
+      cur 0#usize 0#usize
+  if ok2
+  then let i := Slice.len idxs
+       ok (pos = i)
+  else ok false
+
+/-- [beamc_core::lower_rt::map_put_kind]:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+def lower_rt.map_put_kind (op : ssa.PrimOp) : Result Std.U8 := do
+  match op with
+  | ssa.PrimOp.TypeTest _ => ok 0#u8
+  | ssa.PrimOp.IsFunctionArity => ok 0#u8
+  | ssa.PrimOp.TestArity _ => ok 0#u8
+  | ssa.PrimOp.IsTaggedTuple _ _ => ok 0#u8
+  | ssa.PrimOp.IsNativeRecord _ => ok 0#u8
+  | ssa.PrimOp.IsRecordAccessible _ => ok 0#u8
+  | ssa.PrimOp.Cmp _ => ok 0#u8
+  | ssa.PrimOp.HasMapFields => ok 0#u8
+  | ssa.PrimOp.TupleSetElement _ => ok 0#u8
+  | ssa.PrimOp.UpdateRecord _ _ _ => ok 0#u8
+  | ssa.PrimOp.MapGetElements => ok 0#u8
+  | ssa.PrimOp.MapPutAssoc => ok 1#u8
+  | ssa.PrimOp.MapPutExact => ok 2#u8
+  | ssa.PrimOp.PutRecord _ _ _ => ok 0#u8
+  | ssa.PrimOp.GetRecordElements _ => ok 0#u8
+  | ssa.PrimOp.GetRecordField _ _ => ok 0#u8
+  | ssa.PrimOp.GetException => ok 0#u8
+  | ssa.PrimOp.CatchValue => ok 0#u8
+  | ssa.PrimOp.BuildStacktrace => ok 0#u8
+  | ssa.PrimOp.RawRaise => ok 0#u8
+  | ssa.PrimOp.ReRaise => ok 0#u8
+  | ssa.PrimOp.Raise _ => ok 0#u8
+  | ssa.PrimOp.FloatFromTerm => ok 0#u8
+  | ssa.PrimOp.FloatUnbox => ok 0#u8
+  | ssa.PrimOp.FloatBox => ok 0#u8
+  | ssa.PrimOp.FloatArith _ => ok 0#u8
+  | ssa.PrimOp.FloatArithUnchecked _ => ok 0#u8
+  | ssa.PrimOp.FloatCmp _ => ok 0#u8
+  | ssa.PrimOp.FloatTrunc _ _ => ok 0#u8
+  | ssa.PrimOp.IntBitOp _ => ok 0#u8
+  | ssa.PrimOp.Bif _ _ _ => ok 0#u8
+  | ssa.PrimOp.CheckTimeout => ok 0#u8
+  | ssa.PrimOp.RecvNext => ok 0#u8
+  | ssa.PrimOp.RecvTimeout => ok 0#u8
+  | ssa.PrimOp.RecvMarkerReserve => ok 0#u8
+  | ssa.PrimOp.RecvMarkerBind => ok 0#u8
+  | ssa.PrimOp.RecvMarkerUse => ok 0#u8
+  | ssa.PrimOp.RecvMarkerClear => ok 0#u8
+  | ssa.PrimOp.BsStartMatch => ok 0#u8
+  | ssa.PrimOp.BsGetPosition => ok 0#u8
+  | ssa.PrimOp.BsSetPosition => ok 0#u8
+  | ssa.PrimOp.BsGetTail => ok 0#u8
+  | ssa.PrimOp.BsTestTail _ => ok 0#u8
+  | ssa.PrimOp.BsTestUnit _ => ok 0#u8
+  | ssa.PrimOp.BsEnsureAtLeast _ _ => ok 0#u8
+  | ssa.PrimOp.BsEnsureExactly _ => ok 0#u8
+  | ssa.PrimOp.BsMatchString _ _ => ok 0#u8
+  | ssa.PrimOp.BsEqual _ _ => ok 0#u8
+  | ssa.PrimOp.BsGet _ _ _ => ok 0#u8
+  | ssa.PrimOp.BsSkip _ _ _ => ok 0#u8
+  | ssa.PrimOp.BsInitWritable => ok 0#u8
+  | ssa.PrimOp.BsCreateBin _ _ => ok 0#u8
+  | ssa.PrimOp.NifStart => ok 0#u8
+
+/-- [beamc_core::lower_rt::map_put_chain_ok]: loop body 1:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+@[rust_loop_body]
+def lower_rt.map_put_chain_ok_loop0_loop0.body
+  (args : Slice ssa.ValId) (pos : Std.Usize) (ra : alloc.vec.Vec ssa.ValId)
+  (ok1 : Bool) (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i1 := alloc.vec.Vec.len ra
+  if i < i1
+  then
+    let vi ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValId) ra
+        i
+    let i2 ← pos + i
+    let i3 ← i2 - 1#usize
+    let vi1 ← Slice.index_usize args i3
+    let ok2 ← if vi != vi1
+                then ok false
+                else ok ok1
+    let i4 ← i + 1#usize
+    ok (cont (ok2, i4))
+  else ok (done ok1)
+
+/-- [beamc_core::lower_rt::map_put_chain_ok]: loop 1:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+@[rust_loop]
+def lower_rt.map_put_chain_ok_loop0_loop0
+  (args : Slice ssa.ValId) (ok1 : Bool) (pos : Std.Usize)
+  (ra : alloc.vec.Vec ssa.ValId) (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, i1) => lower_rt.map_put_chain_ok_loop0_loop0.body args pos ra
+      ok2 i1)
+    (ok1, i)
+
+/-- [beamc_core::lower_rt::map_put_chain_ok]: loop body 0:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+@[rust_loop_body]
+def lower_rt.map_put_chain_ok_loop0.body
+  (rows : Slice ssa.SsaInstr) (kind : Std.U8) (dsts : Slice ssa.ValId)
+  (args : Slice ssa.ValId) (fail1 : Option ssa.BlockId) (n0 : Std.Usize)
+  (ok1 : Bool) (cur : Std.U32) (pos : Std.Usize) (c : Std.Usize) :
+  Result (ControlFlow (Bool × Std.U32 × Std.Usize × Std.Usize) (Bool ×
+    Std.Usize))
+  := do
+  if ok1
+  then
+    let i := Slice.len rows
+    if c < i
+    then
+      let si ← Slice.index_usize rows c
+      match si with
+      | ssa.SsaInstr.ConstSmall _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.ConstAtom _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.ConstNil _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.ConstFloatBits _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.BoxI64 _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.UnboxI64 _ _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.Add _ _ _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.Sub _ _ _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.Mul _ _ _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.IntDiv _ _ _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.IntRem _ _ _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.CmpEq _ _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.CmpLt _ _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.MakeTuple _ _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.TupleGet _ _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.MakeCons _ _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.ConsHead _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.ConsTail _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.CallDirect _ _ _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.CallBif _ _ _ _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.CallApply _ _ _ _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.Send _ _ _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.RecvPeek _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.RecvWait _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.RecvRemove =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.RedsCheck _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.HeapCheck _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.Line _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.ConstLiteral _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.MakeFun _ _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.CallFun _ _ _ _ =>
+        let c1 ← c + 1#usize
+        ok (cont (false, cur, pos, c1))
+      | ssa.SsaInstr.Prim rd rop ra rf =>
+        let i1 ← lower_rt.map_put_kind rop
+        if i1 = kind
+        then
+          let i2 := alloc.vec.Vec.len rd
+          if i2 = 1#usize
+          then
+            let vi ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                ssa.ValId) rd 0#usize
+            let i3 := Slice.len rows
+            let vi1 ← Slice.index_usize dsts 0#usize
+            let b ← lower_rt.chain_dst_ok vi c i3 n0 vi1
+            if b
+            then
+              let b1 ← alloc.vec.Vec.is_empty ra
+              if b1
+              then let c1 ← c + 1#usize
+                   ok (cont (false, cur, pos, c1))
+              else
+                let i4 := alloc.vec.Vec.len ra
+                let i5 ← i4 - 1#usize
+                let i6 ← i5 % 2#usize
+                if i6 = 0#usize
+                then
+                  let vi2 ←
+                    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                      ssa.ValId) ra 0#usize
+                  if vi2 = cur
+                  then
+                    let b2 ← lower_rt.same_fail rf fail1
+                    if b2
+                    then
+                      let i7 := alloc.vec.Vec.len ra
+                      let i8 ← i7 - 1#usize
+                      let i9 ← pos + i8
+                      let i10 := Slice.len args
+                      if i9 <= i10
+                      then
+                        let ok2 ←
+                          lower_rt.map_put_chain_ok_loop0_loop0 args ok1 pos ra
+                            1#usize
+                        let i11 := alloc.vec.Vec.len ra
+                        let i12 ← i11 - 1#usize
+                        let pos1 ← pos + i12
+                        let vi3 ←
+                          alloc.vec.Vec.index
+                            (core.slice.index.SliceIndexUsizeSlice ssa.ValId)
+                            rd 0#usize
+                        let c1 ← c + 1#usize
+                        ok (cont (ok2, vi3, pos1, c1))
+                      else
+                        let c1 ← c + 1#usize
+                        ok (cont (false, cur, pos, c1))
+                    else let c1 ← c + 1#usize
+                         ok (cont (false, cur, pos, c1))
+                  else let c1 ← c + 1#usize
+                       ok (cont (false, cur, pos, c1))
+                else let c1 ← c + 1#usize
+                     ok (cont (false, cur, pos, c1))
+            else let c1 ← c + 1#usize
+                 ok (cont (false, cur, pos, c1))
+          else let c1 ← c + 1#usize
+               ok (cont (false, cur, pos, c1))
+        else let c1 ← c + 1#usize
+             ok (cont (false, cur, pos, c1))
+    else ok (done (ok1, pos))
+  else ok (done (ok1, pos))
+
+/-- [beamc_core::lower_rt::map_put_chain_ok]: loop 0:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+@[rust_loop]
+def lower_rt.map_put_chain_ok_loop0
+  (rows : Slice ssa.SsaInstr) (kind : Std.U8) (dsts : Slice ssa.ValId)
+  (args : Slice ssa.ValId) (fail1 : Option ssa.BlockId) (n0 : Std.Usize)
+  (ok1 : Bool) (cur : Std.U32) (pos : Std.Usize) (c : Std.Usize) :
+  Result (Bool × Std.Usize)
+  := do
+  loop
+    (fun (ok2, cur1, pos1, c1) => lower_rt.map_put_chain_ok_loop0.body rows
+      kind dsts args fail1 n0 ok2 cur1 pos1 c1)
+    (ok1, cur, pos, c)
+
+/-- [beamc_core::lower_rt::map_put_chain_ok]:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+def lower_rt.map_put_chain_ok
+  (rows : Slice ssa.SsaInstr) (kind : Std.U8) (dsts : Slice ssa.ValId)
+  (args : Slice ssa.ValId) (fail1 : Option ssa.BlockId) (n0 : Std.Usize)
+  (types : Slice ssa.ValType) :
+  Result Bool
+  := do
+  let b ← core.slice.Slice.is_empty rows
+  let ok1 ←
+    if b
+    then ok false
+    else
+      let i := Slice.len dsts
+      if i = 1#usize
+      then
+        do
+        let b1 ← core.slice.Slice.is_empty args
+        if b1
+        then ok false
+        else
+          let i1 := Slice.len rows
+          let i2 ← i1 - 1#usize
+          lower_rt.fresh_terms types n0 i2
+      else ok false
+  let cur ← if ok1
+              then Slice.index_usize args 0#usize
+              else ok 0#u32
+  let (ok2, pos) ←
+    lower_rt.map_put_chain_ok_loop0 rows kind dsts args fail1 n0 ok1 cur
+      1#usize 0#usize
+  if ok2
+  then let i := Slice.len args
+       ok (pos = i)
+  else ok false
+
+/-- [beamc_core::lower_rt::split_chunks_ok]:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+def lower_rt.split_chunks_ok
+  (ins : ssa.SsaInstr) (rows : Slice ssa.SsaInstr) (n0 : Std.Usize)
+  (types : Slice ssa.ValType) :
+  Result Bool
+  := do
+  match ins with
+  | ssa.SsaInstr.ConstSmall _ _ => ok false
+  | ssa.SsaInstr.ConstAtom _ _ => ok false
+  | ssa.SsaInstr.ConstNil _ => ok false
+  | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+  | ssa.SsaInstr.BoxI64 _ _ => ok false
+  | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+  | ssa.SsaInstr.Add _ _ _ _ => ok false
+  | ssa.SsaInstr.Sub _ _ _ _ => ok false
+  | ssa.SsaInstr.Mul _ _ _ _ => ok false
+  | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+  | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+  | ssa.SsaInstr.CmpEq _ _ _ => ok false
+  | ssa.SsaInstr.CmpLt _ _ _ => ok false
+  | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+  | ssa.SsaInstr.TupleGet _ _ _ => ok false
+  | ssa.SsaInstr.MakeCons _ _ _ => ok false
+  | ssa.SsaInstr.ConsHead _ _ => ok false
+  | ssa.SsaInstr.ConsTail _ _ => ok false
+  | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+  | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+  | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+  | ssa.SsaInstr.Send _ _ _ _ => ok false
+  | ssa.SsaInstr.RecvPeek _ _ => ok false
+  | ssa.SsaInstr.RecvWait _ _ => ok false
+  | ssa.SsaInstr.RecvRemove => ok false
+  | ssa.SsaInstr.RedsCheck _ => ok false
+  | ssa.SsaInstr.HeapCheck _ => ok false
+  | ssa.SsaInstr.Line _ => ok false
+  | ssa.SsaInstr.ConstLiteral _ _ => ok false
+  | ssa.SsaInstr.MakeFun _ _ _ => ok false
+  | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+  | ssa.SsaInstr.Prim dsts op args fail1 =>
+    let kind ← lower_rt.map_put_kind op
+    if kind != 0#u8
+    then
+      let s := alloc.vec.Vec.deref dsts
+      let s1 := alloc.vec.Vec.deref args
+      lower_rt.map_put_chain_ok rows kind s s1 fail1 n0 types
+    else
+      match op with
+      | ssa.PrimOp.TypeTest _ => ok false
+      | ssa.PrimOp.IsFunctionArity => ok false
+      | ssa.PrimOp.TestArity _ => ok false
+      | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+      | ssa.PrimOp.IsNativeRecord _ => ok false
+      | ssa.PrimOp.IsRecordAccessible _ => ok false
+      | ssa.PrimOp.Cmp _ => ok false
+      | ssa.PrimOp.HasMapFields => ok false
+      | ssa.PrimOp.TupleSetElement _ => ok false
+      | ssa.PrimOp.UpdateRecord size idxs _ =>
+        let s := alloc.vec.Vec.deref idxs
+        let s1 := alloc.vec.Vec.deref dsts
+        let s2 := alloc.vec.Vec.deref args
+        lower_rt.update_record_chain_ok rows size s s1 s2 fail1 n0 types
+      | ssa.PrimOp.MapGetElements =>
+        let s := alloc.vec.Vec.deref dsts
+        let s1 := alloc.vec.Vec.deref args
+        lower_rt.map_get_chunks_ok rows s s1 fail1 n0 types
+      | ssa.PrimOp.MapPutAssoc => ok false
+      | ssa.PrimOp.MapPutExact => ok false
+      | ssa.PrimOp.PutRecord _ _ _ => ok false
+      | ssa.PrimOp.GetRecordElements _ => ok false
+      | ssa.PrimOp.GetRecordField _ _ => ok false
+      | ssa.PrimOp.GetException => ok false
+      | ssa.PrimOp.CatchValue => ok false
+      | ssa.PrimOp.BuildStacktrace => ok false
+      | ssa.PrimOp.RawRaise => ok false
+      | ssa.PrimOp.ReRaise => ok false
+      | ssa.PrimOp.Raise _ => ok false
+      | ssa.PrimOp.FloatFromTerm => ok false
+      | ssa.PrimOp.FloatUnbox => ok false
+      | ssa.PrimOp.FloatBox => ok false
+      | ssa.PrimOp.FloatArith _ => ok false
+      | ssa.PrimOp.FloatArithUnchecked _ => ok false
+      | ssa.PrimOp.FloatCmp _ => ok false
+      | ssa.PrimOp.FloatTrunc _ _ => ok false
+      | ssa.PrimOp.IntBitOp _ => ok false
+      | ssa.PrimOp.Bif _ _ _ => ok false
+      | ssa.PrimOp.CheckTimeout => ok false
+      | ssa.PrimOp.RecvNext => ok false
+      | ssa.PrimOp.RecvTimeout => ok false
+      | ssa.PrimOp.RecvMarkerReserve => ok false
+      | ssa.PrimOp.RecvMarkerBind => ok false
+      | ssa.PrimOp.RecvMarkerUse => ok false
+      | ssa.PrimOp.RecvMarkerClear => ok false
+      | ssa.PrimOp.BsStartMatch => ok false
+      | ssa.PrimOp.BsGetPosition => ok false
+      | ssa.PrimOp.BsSetPosition => ok false
+      | ssa.PrimOp.BsGetTail => ok false
+      | ssa.PrimOp.BsTestTail _ => ok false
+      | ssa.PrimOp.BsTestUnit _ => ok false
+      | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+      | ssa.PrimOp.BsEnsureExactly _ => ok false
+      | ssa.PrimOp.BsMatchString _ _ => ok false
+      | ssa.PrimOp.BsEqual _ _ => ok false
+      | ssa.PrimOp.BsGet _ _ _ => ok false
+      | ssa.PrimOp.BsSkip _ _ _ => ok false
+      | ssa.PrimOp.BsInitWritable => ok false
+      | ssa.PrimOp.BsCreateBin _ _ => ok false
+      | ssa.PrimOp.NifStart => ok false
+
+/-- [beamc_core::lower_rt::types_extend]: loop body 0:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+@[rust_loop_body]
+def lower_rt.types_extend_loop.body
+  (old : Slice ssa.ValType) (new : Slice ssa.ValType) (ok1 : Bool)
+  (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  if ok1
+  then
+    let i1 := Slice.len old
+    if i < i1
+    then
+      let vt ← Slice.index_usize old i
+      let vt1 ← Slice.index_usize new i
+      let b ←
+        core.cmp.PartialEq.ne.trait_default
+          ssa.ValType.Insts.CoreCmpPartialEqValType vt vt1
+      let ok2 ← if b
+                  then ok false
+                  else ok ok1
+      let i2 ← i + 1#usize
+      ok (cont (ok2, i2))
+    else ok (done ok1)
+  else ok (done ok1)
+
+/-- [beamc_core::lower_rt::types_extend]: loop 0:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+@[rust_loop]
+def lower_rt.types_extend_loop
+  (old : Slice ssa.ValType) (new : Slice ssa.ValType) (ok1 : Bool)
+  (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, i1) => lower_rt.types_extend_loop.body old new ok2 i1)
+    (ok1, i)
+
+/-- [beamc_core::lower_rt::types_extend]:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+def lower_rt.types_extend
+  (old : Slice ssa.ValType) (new : Slice ssa.ValType) : Result Bool := do
+  let i := Slice.len old
+  let i1 := Slice.len new
+  lower_rt.types_extend_loop old new (i <= i1) 0#usize
+
+/-- [beamc_core::lower_rt::split_wide_ops_checked]: loop body 2:
+    Source: 'crates/beamc-core/src/lower_rt.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def lower_rt.split_wide_ops_checked_loop0_loop0_loop0.body
+  (chunk : alloc.vec.Vec ssa.SsaInstr) (ni : alloc.vec.Vec ssa.SsaInstr)
+  (r : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec ssa.SsaInstr) × Std.Usize)
+    (alloc.vec.Vec ssa.SsaInstr))
+  := do
+  let i := alloc.vec.Vec.len chunk
+  if r < i
+  then
+    let si ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr)
+        chunk r
+    let si1 ← ssa.SsaInstr.Insts.CoreCloneClone.clone si
+    let ni1 ← alloc.vec.Vec.push ni si1
+    let r1 ← r + 1#usize
+    ok (cont (ni1, r1))
+  else ok (done ni)
+
+/-- [beamc_core::lower_rt::split_wide_ops_checked]: loop 2:
+    Source: 'crates/beamc-core/src/lower_rt.rs'
+    Visibility: public -/
+@[rust_loop]
+def lower_rt.split_wide_ops_checked_loop0_loop0_loop0
+  (ni : alloc.vec.Vec ssa.SsaInstr) (chunk : alloc.vec.Vec ssa.SsaInstr)
+  (r : Std.Usize) :
+  Result (alloc.vec.Vec ssa.SsaInstr)
+  := do
+  loop
+    (fun (ni1, r1) => lower_rt.split_wide_ops_checked_loop0_loop0_loop0.body
+      chunk ni1 r1)
+    (ni, r)
+
+/-- [beamc_core::lower_rt::split_wide_ops_checked]: loop body 1:
+    Source: 'crates/beamc-core/src/lower_rt.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def lower_rt.split_wide_ops_checked_loop0_loop0.body
+  (all_atom_id : Std.U32) (old : alloc.vec.Vec ssa.SsaInstr)
+  (v : alloc.vec.Vec ssa.ValType) (ok1 : Bool)
+  (ni : alloc.vec.Vec ssa.SsaInstr) (k : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec ssa.ValType) × Bool × (alloc.vec.Vec
+    ssa.SsaInstr) × Std.Usize) ((alloc.vec.Vec ssa.ValType) × Bool ×
+    (alloc.vec.Vec ssa.SsaInstr)))
+  := do
+  let i := alloc.vec.Vec.len old
+  if k < i
+  then
+    let types ← alloc.vec.CloneVec.clone ssa.ValType.Insts.CoreCloneClone v
+    let si ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr)
+        old k
+    let (b, types1, chunk) ←
+      lower_rt.split_wide_instr types (alloc.vec.Vec.new ssa.SsaInstr)
+        all_atom_id si
+    if b
+    then
+      let s := alloc.vec.Vec.deref v
+      let s1 := alloc.vec.Vec.deref types1
+      let b1 ← lower_rt.types_extend s s1
+      let ok2 ←
+        if b1
+        then
+          do
+          let s2 := alloc.vec.Vec.deref chunk
+          let i1 := alloc.vec.Vec.len v
+          let s3 := alloc.vec.Vec.deref types1
+          let b2 ← lower_rt.split_chunks_ok si s2 i1 s3
+          if b2
+          then ok ok1
+          else ok false
+        else ok false
+      let ni1 ←
+        lower_rt.split_wide_ops_checked_loop0_loop0_loop0 ni chunk 0#usize
+      let k1 ← k + 1#usize
+      ok (cont (types1, ok2, ni1, k1))
+    else
+      let si1 ← ssa.SsaInstr.Insts.CoreCloneClone.clone si
+      let ni1 ← alloc.vec.Vec.push ni si1
+      let k1 ← k + 1#usize
+      ok (cont (v, ok1, ni1, k1))
+  else ok (done (v, ok1, ni))
+
+/-- [beamc_core::lower_rt::split_wide_ops_checked]: loop 1:
+    Source: 'crates/beamc-core/src/lower_rt.rs'
+    Visibility: public -/
+@[rust_loop]
+def lower_rt.split_wide_ops_checked_loop0_loop0
+  (all_atom_id : Std.U32) (v : alloc.vec.Vec ssa.ValType) (ok1 : Bool)
+  (old : alloc.vec.Vec ssa.SsaInstr) (ni : alloc.vec.Vec ssa.SsaInstr)
+  (k : Std.Usize) :
+  Result ((alloc.vec.Vec ssa.ValType) × Bool × (alloc.vec.Vec ssa.SsaInstr))
+  := do
+  loop
+    (fun (v1, ok2, ni1, k1) => lower_rt.split_wide_ops_checked_loop0_loop0.body
+      all_atom_id old v1 ok2 ni1 k1)
+    (v, ok1, ni, k)
+
+/-- [beamc_core::lower_rt::split_wide_ops_checked]: loop body 0:
+    Source: 'crates/beamc-core/src/lower_rt.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def lower_rt.split_wide_ops_checked_loop0.body
+  (all_atom_id : Std.U32) (out : ssa.SsaFunction) (ok1 : Bool) (b : Std.Usize)
+  :
+  Result (ControlFlow (ssa.SsaFunction × Bool × Std.Usize) (ssa.FuncId ×
+    Std.U32 × Std.U32 × Std.U16 × ssa.CallConv × (alloc.vec.Vec
+    ssa.ValType) × (alloc.vec.Vec ssa.ValType) × (alloc.vec.Vec ssa.SsaBlock)
+    × (alloc.vec.Vec ssa.ValType) × Bool))
+  := do
+  let i := alloc.vec.Vec.len out.blocks
+  if b < i
+  then
+    let sb ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+        out.blocks b
+    let old ←
+      alloc.vec.CloneVec.clone ssa.SsaInstr.Insts.CoreCloneClone sb.instrs
+    let i1 := alloc.vec.Vec.len old
+    let ni := alloc.vec.Vec.with_capacity ssa.SsaInstr i1
+    let (v, ok2, ni1) ←
+      lower_rt.split_wide_ops_checked_loop0_loop0 all_atom_id out.val_types ok1
+        old ni 0#usize
+    let (sb1, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+        ssa.SsaBlock) out.blocks b
+    let b1 ← b + 1#usize
+    let v1 := index_mut_back { sb1 with instrs := ni1 }
+    ok (cont ({ out with blocks := v1, val_types := v }, ok2, b1))
+  else
+    ok (done (out.id, out.mod_atom, out.fun_atom, out.arity, out.conv,
+      out.param_types, out.ret_types, out.blocks, out.val_types, ok1))
+
+/-- [beamc_core::lower_rt::split_wide_ops_checked]: loop 0:
+    Source: 'crates/beamc-core/src/lower_rt.rs'
+    Visibility: public -/
+@[rust_loop]
+def lower_rt.split_wide_ops_checked_loop0
+  (all_atom_id : Std.U32) (out : ssa.SsaFunction) (ok1 : Bool) (b : Std.Usize)
+  :
+  Result (ssa.FuncId × Std.U32 × Std.U32 × Std.U16 × ssa.CallConv ×
+    (alloc.vec.Vec ssa.ValType) × (alloc.vec.Vec ssa.ValType) ×
+    (alloc.vec.Vec ssa.SsaBlock) × (alloc.vec.Vec ssa.ValType) × Bool)
+  := do
+  loop
+    (fun (out1, ok2, b1) => lower_rt.split_wide_ops_checked_loop0.body
+      all_atom_id out1 ok2 b1)
+    (out, ok1, b)
+
+/-- [beamc_core::lower_rt::split_wide_ops_checked]:
+    Source: 'crates/beamc-core/src/lower_rt.rs'
+    Visibility: public -/
+def lower_rt.split_wide_ops_checked
+  (f : ssa.SsaFunction) (all_atom_id : Std.U32) :
+  Result (ssa.SsaFunction × Bool)
+  := do
+  let out ← ssa.SsaFunction.Insts.CoreCloneClone.clone f
+  let (fi, i, i1, i2, cc, v, v1, v2, v3, ok1) ←
+    lower_rt.split_wide_ops_checked_loop0 all_atom_id out true 0#usize
+  ok
+    ({
+       id := fi,
+       mod_atom := i,
+       fun_atom := i1,
+       arity := i2,
+       conv := cc,
+       param_types := v,
+       ret_types := v1,
+       blocks := v2,
+       val_types := v3
+     }, ok1)
+
 /-- [beamc_core::lower_rt::lower_split_function_mode]:
     Source: 'crates/beamc-core/src/lower_rt.rs' -/
 def lower_rt.lower_split_function_mode
@@ -3750,7 +5221,7 @@ def lower_rt.lower_function_with_atom_mode
           lower_rt.err (toStr "split_wide_ops: function fails ssa::verify")
         ok (core.result.Result.Err ce)
       else
-        let b2 ← lower_rt.wide_map_gets_unaliased f
+        let b2 ← lower_rt.prims_unaliased f
         if b2
         then
           let split ← lower_rt.split_wide_ops f all_atom_id
@@ -3758,7 +5229,7 @@ def lower_rt.lower_function_with_atom_mode
         else
           let ce ←
             lower_rt.err (toStr
-              "split_wide_ops: MapGetElements destination aliases an operand")
+              "split_wide_ops: a Prim destination aliases an operand or another destination")
           ok (core.result.Result.Err ce)
     else
       let ce ←
