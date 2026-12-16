@@ -7060,6 +7060,12 @@ mod path_check {
             let mut ar3 = Arena::new();
             let wrong_reason = raise_seg(&mut ar3, 1, 1);
             assert_eq!(check_mach(&mut ar3, &f, &any_facts(&f), &[wrong_reason], &raise_cert(), &one), CC_END);
+            // A raise has one arm: a certificate naming arm 1 of it is malformed.
+            let mut c = raise_cert();
+            c.cut.paths[0].f_arms = alloc::vec![1];
+            let mut ar4 = Arena::new();
+            let seg4 = raise_seg(&mut ar4, 1, 0);
+            assert_eq!(check_mach(&mut ar4, &f, &any_facts(&f), &[seg4], &c, &one), CC_FORMAT);
         }
 
         /// A raise ends the path like a return: a certificate decision or pair left unused at
@@ -8020,6 +8026,17 @@ mod path_check {
             assert_eq!(run(&mut ar, &mk(h, NONE, good.clone()), tup, 0), NONE);
             assert_eq!(run(&mut ar, &mk(h, h64, good.clone()), tup, 9), NONE);
             assert_eq!(run(&mut ar, &mk(h, h64, good.clone()), tup, 8), want);
+            // A write on another base between two of the object's words is not provably outside
+            // the object: refused (`first` is the object's earliest word, not a later one). The
+            // same write before the object's first word is not checked.
+            let other = ar.fresh();
+            let o8 = at(&mut ar, other, 8);
+            let mid = alloc::vec![(h, 8u8, hdr), (o8, 8, wx), (h8, 8, wx), (h16, 8, wy)];
+            assert_eq!(run(&mut ar, &mk(h, h64, mid), tup, 0), NONE);
+            let mid2 = alloc::vec![(h, 8u8, hdr), (h8, 8, wx), (o8, 8, wx), (h16, 8, wy)];
+            assert_eq!(run(&mut ar, &mk(h, h64, mid2), tup, 0), NONE);
+            let before = alloc::vec![(o8, 8u8, wx), (h, 8, hdr), (h8, 8, wx), (h16, 8, wy)];
+            assert_eq!(run(&mut ar, &mk(h, h64, before), tup, 0), want);
             // Arity disagreeing with the list, or out of range.
             let three = int(&mut ar, 3);
             let neg = int(&mut ar, -1);

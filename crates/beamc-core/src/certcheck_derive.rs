@@ -1925,6 +1925,38 @@ mod tests {
         assert!(derive_replay(&mut ar, &g, &steps, &mut w).bad);
     }
 
+    /// `is_tagged_tuple(v, arity, atom)` with the header and field 0 known equal to that arity's
+    /// header and that atom, and `v` boxed: true for a real arity and atom; refused for arity 0
+    /// (no 0-tuple has a field 0: the source test is false), arity `2^24` and atom `2^24`.
+    #[test]
+    fn tagged_tuple_arity_and_atom_ranges() {
+        use crate::abi::{make_header, HDR_TUPLE};
+        let run = |arity: u64, atom: u64| {
+            let mut ar = Arena::new();
+            let v = ar.val(6);
+            let h = load(&mut ar, v, -2);
+            let f0 = load(&mut ar, v, 6);
+            let hk = ar.imm(make_header(HDR_TUPLE, arity));
+            let ak = ar.imm(crate::abi::encode_atom(atom as u32));
+            let l1 = ar.intern(Node::SetCC(C_EQ, h, hk));
+            let l2 = ar.intern(Node::SetCC(C_EQ, f0, ak));
+            let is_tuple = ar.intern(Node::Op(OP_TYPE_TEST + 12, v, NONE));
+            let p = ar.intern(Node::Int(((arity << 32) | atom) as i64));
+            let cond = ar.intern(Node::Op(OP_IS_TAGGED_TUPLE, v, p));
+            let mut g = gamma(&[(l1, true), (l2, true)]);
+            g.vals.push((is_tuple, true));
+            let mut w = 0u64;
+            let steps = [st(AX_LIT, 0, 0, 0, 0, 0), st(AX_LIT, 1, 0, 0, 0, 0), st(AX_TYPE_INV, is_tuple, h, NONE, NONE, 0), st(AX_HDR, cond, h, f0, NONE, 1)];
+            let r = derive_replay(&mut ar, &g, &steps, &mut w);
+            (concludes(&r, cond, true), r.bad)
+        };
+        assert_eq!(run(2, 3), (true, false));
+        assert_eq!(run(1, 3), (true, false));
+        assert_eq!(run(0, 3), (false, true));
+        assert_eq!(run(1 << 24, 3), (false, true));
+        assert_eq!(run(2, 1 << 24), (false, true));
+    }
+
     /// Transfer rules: shifts and masks, forward and backward.
     #[test]
     fn transfer_rules() {

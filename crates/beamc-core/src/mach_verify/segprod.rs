@@ -3128,6 +3128,14 @@ mod pattern_tests {
         for (i, m) in misses.iter().enumerate() {
             assert_eq!(go(&mut ar, m, &[], &[]).err(), Some(ERR_OP), "miss {i}");
         }
+        // The shape is found by position from the call (here at 3, not 2): an op before the
+        // call changes nothing.
+        let mut later = good.clone();
+        later.ops.insert(1, MachOp::MovRI { dst: 3, imm: 0 });
+        let o2 = go(&mut ar, &later, &[], &[]).unwrap();
+        assert!(!has_branch(&o2));
+        assert_eq!(barrier(&o2).0, B_CALL_BIF);
+        assert_eq!(ret_of(&o2, 0), Some(alloc::vec![r0]));
         let mut jne = good.clone();
         jne.ops[4] = MachOp::Jcc { cond: Cond::Ne, label: 9 };
         assert_eq!(go(&mut ar, &jne, &[], &[]).err(), Some(ERR_OP));
@@ -3402,6 +3410,18 @@ mod pattern_tests {
         assert!(folds(alloc::vec![st7.clone(), MachOp::CallRt { sym: RtSym::GrowStack, safepoint: NONE }, ld7.clone(), back.clone()]).is_some());
         assert!(folds(alloc::vec![st7.clone(), MachOp::GrowStack { frame: 16 }, ld7.clone(), back.clone()]).is_some());
         assert!(folds(alloc::vec![MachOp::Store { src: 7, base: 4, off: 8 }, call.clone(), MachOp::Load { dst: 7, base: 4, off: 8 }, back.clone()]).is_some());
+        // A stub that folds (a save, a restore, the jump back) but whose collecting call has no
+        // valid safepoint is refused (`ERR_GC_ROOTS`), not given the argument registers as roots
+        // kept across the collection; a stack-growth call without one folds (it does not collect).
+        let no_sp = |sym: RtSym, safepoint: u32| {
+            let mut ar = Arena::new();
+            go(&mut ar, &stub_fn(alloc::vec![st7.clone(), MachOp::CallRt { sym, safepoint }, ld7.clone(), back.clone()], cmp_pre()), &[], &[]).err()
+        };
+        assert_eq!(no_sp(RtSym::Yield, NONE), Some(ERR_GC_ROOTS));
+        assert_eq!(no_sp(RtSym::GcAlloc, NONE), Some(ERR_GC_ROOTS));
+        assert_eq!(no_sp(RtSym::Yield, 7), Some(ERR_GC_ROOTS));
+        assert_eq!(no_sp(RtSym::GrowStack, NONE), None);
+        assert_eq!(no_sp(RtSym::Yield, 0), None);
         let misses: Vec<(&str, Vec<MachOp>)> = alloc::vec![
             ("store after the call", alloc::vec![words.clone(), call.clone(), st7.clone(), ld7.clone(), back.clone()]),
             ("store off the frame base", alloc::vec![MachOp::Store { src: 7, base: 13, off: 0 }, call.clone(), ld7.clone(), back.clone()]),
@@ -3492,6 +3512,19 @@ mod pattern_tests {
         assert_eq!(room(check(13, 0, 15, lim, 1, 2), Some(0)), 0);
         assert_eq!(room(alloc::vec![MachOp::Load { dst: 2, base: 15, off: lim }, MachOp::CmpRR { a: 1, b: 2 }], Some(3)), 0);
         assert_eq!(room(alloc::vec![MachOp::CmpRR { a: 1, b: 2 }], Some(3)), 0);
+        // The check found by position relative to the `Jcc` (at 5 and 6 here, not 4): one or two
+        // ops before it change nothing; an op between its parts is not the check.
+        let mut pre = alloc::vec![MachOp::MovRI { dst: 3, imm: 0 }];
+        pre.extend(check(13, 24, 15, lim, 1, 2));
+        assert_eq!(room(pre.clone(), Some(3)), 24);
+        pre.insert(0, MachOp::MovRI { dst: 3, imm: 1 });
+        assert_eq!(room(pre, Some(3)), 24);
+        let mut gap = check(13, 24, 15, lim, 1, 2);
+        gap.insert(1, MachOp::MovRI { dst: 3, imm: 0 });
+        assert_eq!(room(gap, Some(3)), 0);
+        let mut gap2 = check(13, 24, 15, lim, 1, 2);
+        gap2.insert(2, MachOp::MovRI { dst: 3, imm: 0 });
+        assert_eq!(room(gap2, Some(3)), 0);
         // A `Yield` stub asks for no words: no room even after the check.
         let mut ar = Arena::new();
         let y = alloc::vec![MachOp::Store { src: 7, base: 4, off: 0 }, MachOp::MovRI { dst: 6, imm: 3 }, MachOp::CallRt { sym: RtSym::Yield, safepoint: 0 }, MachOp::Load { dst: 7, base: 4, off: 0 }, MachOp::Jmp { label: 8 }];
