@@ -1591,7 +1591,7 @@ theorem fork_body_true {f : ssa.SsaFunction} {px : BeamcCore.CertCheck.certfmt.P
   · exact .inr (.inl ⟨_, _, _, _, _, _, _, (Result.ok_injective (iteP_t h2 h)).symm⟩)
   replace h := iteP_f h2 h
   bindv h as hops1 with hh1
-  dsimp only at h
+  try dsimp only at h
   bindv h as ⟨bb, ps1⟩ with hbind
   cases hbb : bb
   · exact .inr (.inl ⟨_, _, _, _, _, _, _, (Result.ok_injective (iteB_f hbb h)).symm⟩)
@@ -1709,7 +1709,7 @@ theorem branch_cond_value (runtime : Runtime World) (code : Program) (names : Ex
     (wf : (absArena ar).WF) (bound1 : (absArena ar1).length < NONE)
     (pterm : BeamcProofs.Opt.Extracted.Sroa.PTermScoped f)
     (reach : BeamcProofs.Opt.Extracted.Sroa.PReach f (b.val, blk.instrs.val.length))
-    (safe : BeamcProofs.Top.SafeFrom (FullSsa.step runtime code) s) :
+    (safe : BeamcProofs.Top.SafeFrom (FullSsa.step runtime code) s)
     (hc : cond ≠ BeamcCore.CertCheck.ssa_sym.sym.NONE) :
     ∃ cb, denote (absArena ar1) E cond.val = some (.bool cb) := by
   obtain ⟨c, t1, a1, t2, a2, hbr⟩ : ∃ c t1 a1 t2 a2, blk.term = .Branch c t1 a1 t2 a2 := by
@@ -1796,7 +1796,7 @@ theorem shaped_row {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     hq, nov2, hd, hne, -, -, eff⟩⟩ := arm_row_none row
   · exact shaped_refl _
   · rcases eff with ⟨-, -, -, hps⟩ | ⟨-, ps1, w0, w1, v, hdec, ov3, hv, -, hps⟩
-    · exact ⟨⟨_, _, _, hps⟩, by rw [hps]; exact List.prefix_refl _⟩
+    · exact ⟨⟨_, _, _, hps⟩, by rw [hps]; try exact List.prefix_refl _⟩
     · obtain ⟨n, rfl⟩ := arm_decide_shape hdec
       refine ⟨⟨_, _, _, hps⟩, ?_⟩
       rw [hps]
@@ -1830,7 +1830,7 @@ theorem shaped_bind {ar : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ps ps' : Bea
     {pre_env : Slice U32} {pre_len t : U32} {a : Slice U32}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.arm_bind ar f ps pre_env pre_len t a = ok (true, ps')) : Shaped ps ps' := by
   obtain ⟨tblk, htb, hlen, hps, -⟩ := arm_bind_spec h
-  exact ⟨⟨_, _, _, hps⟩, by rw [hps]; exact List.prefix_refl _⟩
+  exact ⟨⟨_, _, _, hps⟩, by rw [hps]; try exact List.prefix_refl _⟩
 
 theorem shaped_row_closed {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P}
@@ -1902,7 +1902,7 @@ theorem shaped_row_closed {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
   obtain ⟨-, rfl, rfl, -⟩ := e
   obtain ⟨n, hn⟩ := arm_decide_shape hdec
-  exact ⟨⟨⟨_, _, n, hn⟩, by rw [hn]; exact List.prefix_refl _⟩, ov3⟩
+  exact ⟨⟨⟨_, _, n, hn⟩, by rw [hn]; try exact List.prefix_refl _⟩, ov3⟩
 
 theorem shaped_term_closed {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b : Usize} {w w' : U64}
@@ -1955,7 +1955,7 @@ theorem shaped_term_closed {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
       obtain ⟨-, rfl, rfl, -⟩ := e
       obtain ⟨n, hn⟩ := arm_decide_shape hdec
-      exact ⟨⟨⟨_, _, n, hn⟩, by rw [hn]; exact List.prefix_refl _⟩, ov2⟩
+      exact ⟨⟨⟨_, _, n, hn⟩, by rw [hn]; try exact List.prefix_refl _⟩, ov2⟩
   | _ => exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
 
 theorem shaped_block {E : Env} {Inv : ssa_sym.sym.Arena → BeamcCore.CertCheck.certcheck_mach.path_check.P → Prop} (dec : ArmDecideSound E Inv)
@@ -2036,8 +2036,9 @@ theorem cut_decided_shape {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_chec
     ?_ ?_ _ _ ⟨by simp [alloc.vec.Vec.new], by simp⟩ hl
   · obtain ⟨k1, k2⟩ := key
     simp only at k1 k2
+    have e := Result.ok_injective h
     subst k1
-    exact ⟨v, (Result.ok_injective h).symm, k2⟩
+    exact ⟨v, e.symm, k2⟩
   · rintro ⟨v1, i1⟩ x' ⟨hv1, hi1⟩ hb
     dsimp only at hb hv1 hi1
     unfold BeamcCore.CertCheck.certcheck_mach.path_check.cut_decided_loop.body at hb
@@ -2056,7 +2057,7 @@ theorem cut_decided_shape {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_chec
         have hlt' : i1.val < n.val := hlt
         refine ⟨?_, by simp only; omega⟩
         simp only
-        rw [BeamcProofs.Ssa.push_ok _ _ _ hv2, hv1, i2v, hpe, List.take_succ, List.getElem?_eq_getElem lt]
+        rw [BeamcProofs.Ssa.push_ok _ _ _ hv2, hv1, i2v, hpe, List.take_add_one, List.getElem?_eq_getElem lt]
         rfl
       · exact absurd (Result.ok_injective hb) (by simp)
     · exact absurd (Result.ok_injective hb) (by simp)
@@ -2088,28 +2089,32 @@ theorem cut_decided_shape {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_chec
 
 /-! ## `src_fork`, decomposed -/
 
+theorem allM_eq_true : ∀ (l1 l2 : List U32), l1.length = l2.length →
+    List.allM (fun p : U32 × U32 => (ok (decide (p.1 = p.2)) : Result Bool)) (l1.zip l2) = ok true → l1 = l2 := by
+  intro l1
+  induction l1 with
+  | nil => intro l2 hl _; cases l2 with
+    | nil => rfl
+    | cons _ _ => simp at hl
+  | cons x t ih =>
+    intro l2 hl h
+    cases l2 with
+    | nil => simp at hl
+    | cons y u =>
+      by_cases hxy : x = y
+      · subst hxy
+        simp [List.allM] at h
+        rw [ih u (by simpa using hl) h]
+      · simp [List.allM, hxy] at h
+
 theorem vec_eq_true {a b : alloc.vec.Vec U32}
     (h : alloc.vec.partial_eq.PartialEqVec.eq core.cmp.PartialEqU32 a b = ok true) : a.val = b.val := by
   unfold alloc.vec.partial_eq.PartialEqVec.eq at h
   split at h
   · rename_i hl
-    have hl' : a.val.length = b.val.length := hl
-    clear hl
-    revert h hl'
-    generalize a.val = l1
-    generalize b.val = l2
-    induction l1 generalizing l2 with
-    | nil => intro _ hl; cases l2 with
-      | nil => rfl
-      | cons _ _ => simp at hl
-    | cons x t ih =>
-      intro h hl
-      cases l2 with
-      | nil => simp at hl
-      | cons y u =>
-        simp [List.allM, core.cmp.PartialEqU32] at h
-        obtain ⟨h1, h2⟩ := h
-        rw [h1, ih u h2 (by simpa using hl)]
+    have h' : List.allM (fun p : U32 × U32 => (ok (decide (p.1 = p.2)) : Result Bool)) (a.val.zip b.val) = ok true := by
+      simpa [core.cmp.PartialEqU32] using h
+    exact allM_eq_true _ _ hl h'
   · simp at h
 
 /-- **`src_fork` accepted** (`Edge merge x`), in its pieces. -/
@@ -2144,7 +2149,7 @@ theorem src_fork_spec {ar arM : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   have hb : f.blocks.val[b.val]? = some (f.blocks.val[b.val]'lt) := List.getElem?_eq_getElem lt
   generalize f.blocks.val[b.val]'lt = blk at hb h
   bindv h as uses with hu
-  dsimp only at h
+  try dsimp only at h
   bindv h as ⟨ops, ar1⟩ with hs
   bad_if ar1.overflow as ov1 in h
   bindv h as bn with hn
@@ -2155,11 +2160,11 @@ theorem src_fork_spec {ar arM : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   · exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
   cases d with
   | Fork merge =>
-    dsimp only at h
+    try dsimp only at h
     bindv h as ts with hts
     cases ts with
     | Goto cond edges =>
-      dsimp only at h
+      try dsimp only at h
       by_cases hc : cond = BeamcCore.CertCheck.ssa_sym.sym.NONE
       · exact absurd (iteP_t hc h) (fun e => by have e' := Result.ok_injective e; simp at e')
       replace h := iteP_f hc h
@@ -2198,7 +2203,7 @@ theorem src_fork_spec {ar arM : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       | Merge x0 =>
         cases a1 with
         | Merge y0 =>
-          dsimp only at h
+          try dsimp only at h
           bindv h as b2 with hb2
           cases hb2v : b2
           · exact absurd (iteB_f hb2v h) (fun e => by have e' := Result.ok_injective e; simp at e')
