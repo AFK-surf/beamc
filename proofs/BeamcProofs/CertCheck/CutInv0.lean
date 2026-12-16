@@ -12,7 +12,7 @@ extends the tgt walk's (`walkRun_grow`).
 
 Named premises: `tgtFacts` (the tgt walk's start arena satisfies `Facts`: from `arena_facts_ok`
 in the `check_mach` verdict, R3 `c1770924`), `srcStartBlock` (R3 #1707), `gcG` (V2
-`WalkGcStep.applyGc_grow`), `bar` (`finish_barrier` grows the arena).
+`WalkGcStep.applyGc_grow`). `finish_barrier`'s growth is proved (`barGrows`).
 -/
 
 open Aeneas Aeneas.Std Result
@@ -104,7 +104,7 @@ theorem heapRead2_prefix {heapReg : Std.U32} {ar ar' : BeamcCore.Opt.ssa_sym.sym
 /-- **`Inv` at index 0** (`StartOb`). -/
 theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {c : Nat} {π : Nat → Nat}
     {σs : State World} {σt : BeamcProofs.Sim.MachEv.State World}
-    (hC : CutContract X entryCsr c σs σt) (R : Reads) (gcG : GcGrows) (bar : BarGrows)
+    (hC : CutContract X entryCsr c σs σt) (R : Reads) (gcG : GcGrows)
     (tgtFacts : ∀ pi ci ar0 w0 y psT lits, ci.val = c → Accepted X pi ci ar0 w0 →
       TgtAt X pi ci ar0 w0 0 y psT lits → Facts y.1)
     (srcStartBlock : ∀ (pi : Std.Usize) (hpc : pi.val < X.cert.cut.paths.val.length) b,
@@ -136,7 +136,7 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {c : Nat} {π : N
   rw [hbf] at hbf'; obtain rfl := Result.ok_injective hbf'
   obtain ⟨n, stp, e, -, hw2⟩ := path_loop2_walk hloop
   obtain ⟨kenv, krd, knp⟩ := WalkRun.keep hw2
-  have g45 := walkRun_grow R gcG bar hw2 (.inr (fun k hk => by cases hk))
+  have g45 := walkRun_grow R gcG barGrows hw2 (.inr (fun k hk => by cases hk))
   have pre : ar3.nodes.val <+: arS0.nodes.val :=
     g.1.trans (g45.1.trans ((heapRead_prefix hh1).trans (heapRead2_prefix hh2)))
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, henvr, _, _, _⟩ := hsr

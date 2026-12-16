@@ -204,6 +204,11 @@ def BarGrows : Prop :=
     certcheck_mach.finish_barrier ar s st step res cur = ok (true, ar2, st1, cur1) →
       Grow (ar, st) (ar2, st1)
 
+/-- `BarGrows` holds (`CutTrace.finishBarrier_grow`, on the current extraction; to re-check on
+the joint4 extraction, where `finish_barrier` collects through `barrier_gc`). -/
+theorem barGrows : BarGrows :=
+  fun _ _ _ _ _ _ _ _ _ h => finishBarrier_grow h
+
 /-- An iteration runs only from a running state. -/
 theorem iter_running {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     {y z : BeamcProofs.RouteB.Checker.Walk.WState}
