@@ -419,6 +419,38 @@ theorem Unwraps.invokeExport {runtime : Runtime World} {exports : Exports} {funs
   | raise unwrapped =>
     simp only [FullMachine.invokeExport, isApply, ↓reduceIte, unwrapped, Outcome.exec]
 
+/-- **Every `erlang:apply/2,3` unwraps or is stuck**: `invokeExport` of an apply key either has an
+`Unwraps` outcome or takes no step. -/
+theorem Unwraps.cases_or_stuck (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
+    (m f : Nat) (values : List FullVal) (s : State World) (mode : CallMode)
+    (isApply : runtime.isApply m f values.length = true) :
+    (∃ cost evs inner, Unwraps runtime exports funs m f values cost evs inner) ∨
+    FullMachine.invokeExport runtime exports funs s m f values mode = .stuck := by
+  cases unwrapped : unwrapApply runtime m f values with
+  | call m' f' xs evs cost =>
+    cases found : exports m' f' xs.length with
+    | function pc => exact .inl ⟨_, _, _, .function unwrapped found⟩
+    | builtin => exact .inl ⟨_, _, _, .builtin unwrapped found⟩
+    | undefined => exact .inl ⟨_, _, _, .undefined unwrapped found⟩
+  | localFun funVal m' index arity captures xs evs cost =>
+    by_cases arity' : xs.length = arity
+    · cases entryAt : funs m' index with
+      | none =>
+        refine .inr ?_
+        simp [FullMachine.invokeExport, isApply, unwrapped, enterLocalFun, arity', entryAt,
+          TracedStep.prepend]
+      | some entry =>
+        by_cases sig : entry.signature = ⟨arity, captures.length⟩
+        · exact .inl ⟨_, _, _, .localEntry unwrapped arity' entryAt sig⟩
+        · refine .inr ?_
+          simp [FullMachine.invokeExport, isApply, unwrapped, enterLocalFun, arity', entryAt, sig,
+            TracedStep.prepend]
+    · exact .inl ⟨_, _, _, .localBadArity unwrapped arity'⟩
+  | raise exc evs cost => exact .inl ⟨_, _, _, .raise unwrapped⟩
+  | stuck =>
+    refine .inr ?_
+    simp [FullMachine.invokeExport, isApply, unwrapped, TracedStep.prepend]
+
 /-- Resolved code and immediate call faults. Signature checks retain the
 original explicit-argument and captured-environment lengths. -/
 inductive Resolution (runtime : Runtime World) (exports : Exports) (funs : FunEntries) (values : List FullVal) :
