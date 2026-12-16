@@ -78,17 +78,7 @@ theorem callArityBelow_frames : LiftF0Sites.CallArityBelow := by
   intro World runtime core _ real lifted folded s t ins n i stop setting f0 site atIns op operands small stopAt within
   obtain ⟨lo, hi⟩ := placement_in_range site stopAt within
   have op16 : ins.opcode = 78#u16 := UScalar.eq_of_val_eq (by simpa using op)
-  have implicit : BeamcCore.Lift.ssa.lift.implicit_x ins = ok (UScalar.cast .U32 n) := by
-    unfold BeamcCore.Lift.ssa.lift.implicit_x
-    have ne : (alloc.vec.Vec.is_empty ins.args) = ok false := by
-      simp [alloc.vec.Vec.is_empty, operands]
-    have at0 : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beamc_core.beam.BeamArg) ins.args 0#usize =
-        ok (.Unsigned n) := by
-      rw [alloc.vec.Vec.index_slice_index]
-      unfold alloc.vec.Vec.index_usize
-      have e : ins.args[(0#usize : Usize).val]? = ins.args.val[0]? := rfl
-      rw [e, operands]; rfl
-    simp [ne, at0, BeamcCore.Lift.ssa.lift.uval, op16]
+  have implicit := ImplicitX.implicit_x_first (.inr (.inr (.inr op16))) (by simp [operands])
   have castV : (UScalar.cast .U32 n).val = n.val := by
     rw [UScalar.cast_val_eq]; simp only [UScalarTy.U32_numBits_eq]; exact Nat.mod_eq_of_lt (by omega)
   have := LayoutXOperand.placement_implicit_x site (placement_layoutArgs setting f0 site) lo hi atIns implicit
