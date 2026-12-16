@@ -146,6 +146,20 @@ theorem arm_decide_shape {ar ar' : ssa_sym.sym.Arena} {px : BeamcCore.CertCheck.
         · exact (ok4 (iteB_t hbt h)).2.2.1.symm
       · exact (ok4 (iteB_t hb h)).2.2.1.symm
 
+theorem opt_ne_false_bool {o : Option Bool} {x : Bool}
+    (h : core.cmp.PartialEq.ne.trait_default
+      (BeamcCore.CertCheck.core.option.Option.Insts.CoreCmpPartialEqOption core.cmp.PartialEqBool) o (some x) = ok false) :
+    o = some x := by
+  unfold core.cmp.PartialEq.ne.trait_default core.cmp.PartialEq.ne.default at h
+  obtain ⟨b, hb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  have hbt : b = true := by cases b <;> simp_all
+  subst hbt
+  rcases o with _ | ⟨_ | _⟩ <;> cases x <;>
+    simp_all [BeamcCore.CertCheck.core.option.Option.Insts.CoreCmpPartialEqOption,
+      BeamcCore.CertCheck.core.option.Option.Insts.CoreCmpPartialEqOption.eq,
+      BeamcCore.LowerRt.core.option.Option.Insts.CoreCmpPartialEqOption.eq,
+      core.cmp.PartialEqBool, core.cmp.impls.PartialEqBool.eq, read_discriminant, liftFun2]
+
 /-- **An arm row that goes on** (`arm_row … = none`): a `Line` (nothing interned, nothing bound),
 or a row with one destination `vi` not bound before the fork, bound to its structural node `i1`:
 pure, or fallible after a decision (`arm_decide`) that its failure node is false, recorded in
@@ -214,14 +228,15 @@ theorem arm_row_none {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   replace h := iteB_t hokk h
   subst hokk
   bindv h as b3 with hb3
-  cases hkind : s3.kind <;> rw [hkind] at hk1 <;>
-    simp only [Result.ok.injEq, Prod.mk.injEq, Bool.false_eq_true, and_false] at hk1
+  cases hkind : s3.kind <;> rw [hkind] at hk1 <;> have hk1' := Prod.mk.inj (Result.ok_injective hk1) <;>
+    (try exact absurd hk1'.2 Bool.false_ne_true)
   case Pure =>
-    subst hk1
+    obtain ⟨hk1a, -⟩ := hk1'
+    subst hk1a
     have b3f : b3 = false := by
       unfold BeamcCore.CertCheck.ssa_sym.ssa.Kind.Insts.CoreCmpPartialEqKind.eq at hb3
       have := Result.ok_injective hb3
-      rw [← this]; decide
+      rw [← this]; simp [read_discriminant]
     subst b3f
     replace h := iteB_f rfl h
     bindv h as b4 with hb4
@@ -238,11 +253,12 @@ theorem arm_row_none {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     obtain ⟨-, rfl, rfl, -⟩ := e
     exact ⟨⟨ps, rfl, hb4⟩, .inl ⟨rfl, rfl, envOf_index_mut i1 hi2 hm, rfl⟩⟩
   case Fallible =>
-    obtain ⟨rfl, -⟩ := hk1
+    obtain ⟨hk1a, -⟩ := hk1'
+    subst hk1a
     have b3t : b3 = true := by
       unfold BeamcCore.CertCheck.ssa_sym.ssa.Kind.Insts.CoreCmpPartialEqKind.eq at hb3
       have := Result.ok_injective hb3
-      rw [← this]; decide
+      rw [← this]; simp
     subst b3t
     replace h := iteB_t rfl h
     bindv h as ⟨⟨val, closed⟩, ar3, ps1, work2⟩ with hdec
@@ -252,13 +268,7 @@ theorem arm_row_none {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     bindv h as b4 with hb4
     bad_if b4 as hb4v in h
     subst hb4v
-    have hval : val = some false := by
-      unfold core.cmp.PartialEq.ne.trait_default core.cmp.PartialEq.ne.default at hb4
-      rcases val with _ | ⟨_ | _⟩ <;>
-        simp_all [BeamcCore.CertCheck.core.option.Option.Insts.CoreCmpPartialEqOption,
-          BeamcCore.CertCheck.core.option.Option.Insts.CoreCmpPartialEqOption.eq,
-          BeamcCore.LowerRt.core.option.Option.Insts.CoreCmpPartialEqOption.eq,
-          core.cmp.PartialEqBool, core.cmp.impls.PartialEqBool.eq, read_discriminant, liftFun2]
+    have hval : val = some false := opt_ne_false_bool hb4
     subst hval
     bindv h as v with hv
     bindv h as b5 with hb5
