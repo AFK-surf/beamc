@@ -18,18 +18,18 @@ theorem production_captured_closure_returns :
       lift_program beamProgram = ok (.Ok compiledProgram) ∧
       LiftSourceNames.projectModules linkage (planFromAtoms table) literals = some (decoded table) ∧
       LiftSsaExt.program compiledProgram external funIndex = some target ∧
-      (decoded table).2 31 = [(0, 1)] ∧
+      (decoded table).2 31 = [(0, 0)] ∧
       (source table).tables.exports 31 32 1 = .function 2 ∧
       target.tables.exports 31 32 1 = .function 0 ∧
-      ((source table).tables.funs 31 1).map (fun entry => (entry.pc, entry.signature)) =
+      ((source table).tables.funs 31 0).map (fun entry => (entry.pc, entry.signature)) =
         some (9, ⟨0, 1⟩) ∧
-      (target.tables.funs 31 1).map (fun entry => (entry.pc, entry.signature)) = some (7, ⟨0, 1⟩) ∧
+      (target.tables.funs 31 0).map (fun entry => (entry.pc, entry.signature)) = some (7, ⟨0, 1⟩) ∧
       ∀ capture : Int,
         Entered (LiftGuard.sourceStep runtime (source table)) 3 2 9 5 capture ∧
         Entered (LiftSsaExt.step runtime target) 4 0 7 4 capture ∧
         TracedStep.run (LiftGuard.sourceStep runtime (decoded table).1) 7 (initial 2 capture) = result 0 capture ∧
-        TracedStep.run (LiftGuard.sourceStep runtime (source table)) 7 (initial 2 capture) = result 1 capture ∧
-        TracedStep.run (LiftSsaExt.step runtime target) 10 (initial 0 capture) = result 1 capture := by
+        TracedStep.run (LiftGuard.sourceStep runtime (source table)) 7 (initial 2 capture) = result 0 capture ∧
+        TracedStep.run (LiftSsaExt.step runtime target) 10 (initial 0 capture) = result 0 capture := by
   obtain ⟨table, ready, names⟩ := prepare
   exact ⟨table, ready, compiles table ready names, source_projected table, target_projected,
     (source_entries table).2.1, (source_entries table).1, target_entries.1,

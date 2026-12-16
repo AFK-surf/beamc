@@ -110,7 +110,7 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
           lo top) .stackLimit).toNat)
     (ahead : ∀ call process s0 (lowered : FullSsa.Program) point,
       Opt.Extracted.CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
-        (linkExternal model.link) = some lowered →
+        (linkExternal model.link) (some st.funIndex) = some lowered →
       call.entry lowered = some point →
       SafeFrom (FullSsa.step model.runtime lowered) (State.initial point process call.args) →
       MachBoot (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)) st call
