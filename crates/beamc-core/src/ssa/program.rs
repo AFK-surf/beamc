@@ -1265,8 +1265,9 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
         // `call_fun Arity`: at most 255 arguments (`LiftAdmit.callFunShape`).
         ins.args.len() == 1 && arity_below(&ins.args[0])
     } else if ins.opcode == 178 {
-        // `call_fun2 Tag Arity Func`: at most 255 arguments (`LiftAdmit.callFun2Shape`).
-        ins.args.len() == 3 && arity_below(&ins.args[1])
+        // `call_fun2 Tag Arity Func`: at most 255 arguments, the function a narrow source
+        // (`LiftAdmit.callFun2Shape`).
+        ins.args.len() == 3 && arity_below(&ins.args[1]) && narrow_src(&ins.args[2])
     } else if ins.opcode == 5 {
         // `call_last Arity Label 0`: a local tail call that frees no stack (F0 has no frame,
         // `LiftAdmit.callLastShape`).
