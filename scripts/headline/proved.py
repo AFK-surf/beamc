@@ -13,6 +13,15 @@ env:   HEADLINE_PROOFS=1  build the proofs here and check them (needs `lake` and
        HEADLINE_TREE=<tree sha>  this checkout's tree when it is not a git work tree (in a git work
                           tree git's answer is used; a different HEADLINE_TREE makes it pending).
                           BEAMC_TREE, its old name, is still read (run.sh moves it to HEADLINE_TREE).
+       HEADLINE_EXTRACT_CHECK=<file>[:<file>...]  results `proofs/scripts/extract-check.sh` wrote
+                          (`extract.sh --check`, run where the Aeneas tools are: the Lean gate's
+                          runner; the slices may be split across runs). `extract_check.ok` is true
+                          only when each is for this tree, exited 0 and saw no uncommitted change
+                          to an extraction input, and together they cover every slice of this
+                          checkout's extract.sh; anything else is false
+                          with `why`. Without it, the one in HEADLINE_PROVED_JSON (same tree) is
+                          used. The models the proofs are about are this tree's Rust only when it
+                          is true: combine.py says `thm proved` only then.
 
 The rows come from `proofs/BeamcProofs/Top/General.stages.tsv`, maintained with the statements
 (columns: stage, lemma, statement, rust, obligation). A row is proved only when, at this commit,
@@ -157,6 +166,54 @@ def tree_of(repo):
 EXTRA = {}
 
 
+def all_slices(repo):
+    """`ALL_SLICES` of this checkout's extract.sh (None if it has none)."""
+    p = os.path.join(repo, "proofs", "scripts", "extract.sh")
+    m = re.search(r"^ALL_SLICES=\(([^)]*)\)$", open(p).read(), re.M) if os.path.exists(p) else None
+    return m.group(1).split() if m else None
+
+
+def extract_check(repo, tree, given=None):
+    """`extract_check`: whether every slice's `extract.sh --check` passed on this tree, read from
+    HEADLINE_EXTRACT_CHECK (one result, or several of the same tree separated by `:`, whose
+    slices together cover ALL_SLICES), else from the runner's proved.json `given` (whose tree is
+    already this one). Fails closed: anything missing or different is `ok: false` with `why`."""
+    paths = [p for p in os.environ.get("HEADLINE_EXTRACT_CHECK", "").split(":") if p]
+    if not paths:
+        g = (given or {}).get("extract_check")
+        if isinstance(g, dict) and g.get("ok") is True and g.get("tree") == tree and tree:
+            return {**g, "from": "HEADLINE_PROVED_JSON"}
+        return {"ok": False, "why": "no extraction check for this tree (HEADLINE_EXTRACT_CHECK: "
+                "proofs/scripts/extract-check.sh's result)"}
+    want = all_slices(repo)
+    got, started, why = set(), [], None
+    for path in paths:
+        try:
+            r = json.load(open(path))
+        except Exception as e:
+            why = f"HEADLINE_EXTRACT_CHECK {os.path.basename(path)} unreadable ({type(e).__name__})"
+            break
+        if not isinstance(r, dict) or not isinstance(r.get("slices"), list):
+            why = f"HEADLINE_EXTRACT_CHECK {os.path.basename(path)} is not an extract-check.sh result"
+        elif not tree or r.get("tree") != tree:
+            why = f"{os.path.basename(path)} is for tree {r.get('tree')}, not this tree {tree}"
+        elif r.get("inputs_clean") is not True:
+            why = (f"{os.path.basename(path)}: an extraction input had uncommitted changes: "
+                   + "; ".join(map(str, r.get("uncommitted") or [])))[:300]
+        elif r.get("status") != 0:
+            why = f"{os.path.basename(path)}: extract.sh --check exited {r.get('status')}"
+        if why:
+            break
+        got |= {str(x) for x in r["slices"]}
+        started.append(r.get("started"))
+    if why is None and want is None:
+        why = "this checkout's extract.sh has no ALL_SLICES"
+    if why is None and set(want) - got:
+        why = "slices not checked: " + " ".join(sorted(set(want) - got))
+    return {"ok": why is None, "why": why, "tree": tree, "slices": len(got), "started": started,
+            "from": "HEADLINE_EXTRACT_CHECK"}
+
+
 # Headline reading (a) (proofs/README.md, "The headline and its reservations"): the headline row,
 # its axioms, and how many of the six fields of `GeneralObligations` (the statements
 # `endToEnd_all` is assembled from, `Top/Closure.lean`) are proved, by their `_all` rows. A field
@@ -215,6 +272,7 @@ if not any(r["stage"] == "headline" for r in rows):
     done(rows, f"{TABLE} has no headline row")
 src = open(os.path.join(repo, SOURCE)).read() if os.path.exists(os.path.join(repo, SOURCE)) else ""
 EXTRA["tree"] = tree_of(repo)
+EXTRA["extract_check"] = extract_check(repo, EXTRA["tree"])
 for r in rows:
     lemma, stmt = r["lemma"], r["statement"]
     if not (NAME.fullmatch(lemma) and NAME.fullmatch(stmt)):
@@ -247,6 +305,7 @@ if given:
         done(rows, f"pending: HEADLINE_PROVED_JSON has closure {g.get('closure_sha256')}, not the pinned {CLOSURE_SHA256}")
     EXTRA["pending"] = False
     EXTRA["checked_by"] = "HEADLINE_PROVED_JSON"
+    EXTRA["extract_check"] = extract_check(repo, EXTRA["tree"], g)
     theirs = {(x["stage"], x["lemma"], x["statement"]): x for x in g.get("rows", [])}
     for r in rows:
         x = theirs.get((r["stage"], r["lemma"], r["statement"]))
