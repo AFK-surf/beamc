@@ -34,7 +34,7 @@ variable {direct : ssa.FuncId → Nat → Prop}
 /-- The shape of an F0 function in its module, as `scan_functions` and
 `validate_module` give it. -/
 structure F0Function (m : beam.BeamModule) (info : ssa.program.FuncInfo) : Prop where
-  code : ∀ ins ∈ m.code.val, F0Instr ins
+  code : ∀ ins ∈ m.code.val, LiftAdmit.Admitted ins
   noLabel : ∀ p, info.start.val < p → p ≤ info.info_idx.val → opAt m.code p ≠ some beam.opcodes.OP_LABEL
   entryLabel : opAt m.code (info.info_idx.val + 1) = some beam.opcodes.OP_LABEL
   order : info.start.val < info.info_idx.val ∧ info.info_idx.val + 1 < info.end.val
@@ -115,7 +115,7 @@ theorem label_cast {v : U64} (small : (UScalar.cast .Usize v).val < 2 ^ 32) :
 pushed by a `try` (104) or `catch` (62) of the module (`LiftHandlerOrigin.handler_analysis_ok`),
 and F0 code has neither. -/
 theorem prepared_no_handlers {input : LiftInput} {info : ssa.program.FuncInfo} {ready : FnLift}
-    (prepared : LiftFunction.Prepared input info ready) (code : ∀ ins ∈ input.m.code.val, F0Instr ins) :
+    (prepared : LiftFunction.Prepared input info ready) (code : ∀ ins ∈ input.m.code.val, LiftAdmit.Admitted ins) :
     ∀ (k : Nat) st, ready.entry_state.val[k]? = some (some st) → st.val = [] := by
   obtain ⟨labels, split, layout, effects, pruned, handlers, _, splitRun, layoutRun, effectsRun, pruneRun,
     handlerRun, liveRun⟩ := prepared
@@ -158,9 +158,8 @@ theorem prepared_no_handlers {input : LiftInput} {info : ssa.program.FuncInfo} {
   apply List.eq_nil_iff_forall_not_mem.mpr
   intro r member
   obtain ⟨j, ins, _, atJ, op, _⟩ := rows r member
-  have member' := (code ins (List.mem_of_getElem? atJ)).opcode
-  rcases opcode_cases member' with h | h | h | h | h | h | h | h | h | h | h <;>
-    rcases op with o | o <;> (rw [h] at o; exact absurd o (by decide))
+  have other := admitted_not_handler (code ins (List.mem_of_getElem? atJ))
+  rcases op with o | o <;> (rw [o] at other; exact absurd other (by decide))
 
 /-! ## `lift_all` -/
 
@@ -168,7 +167,7 @@ theorem lift_all_f0 {ready emitted : FnLift} {input : LiftInput}
     (blocksEmpty : ready.blocks.val = []) (numbersEmpty : ready.ssa_of.val = [])
     (bounds : Boundaries input.m.code ready.fi ready.bstart ready.bend ready.label_block)
     (labelsSmall : ready.label_block.val.length < 2 ^ 32) (fits : ready.fi.end.val + 2 < 2 ^ 32)
-    (code : ∀ ins ∈ input.m.code.val, F0Instr ins) (calls : CallsDirect direct input)
+    (code : ∀ ins ∈ input.m.code.val, LiftAdmit.Admitted ins) (calls : CallsDirect direct input)
     (infoOnly : ∀ (i : Nat) ins, ready.fi.info_idx.val < i → i < ready.fi.end.val →
       input.m.code.val[i]? = some ins → ins.opcode ≠ 2#u16)
     (noHandlers : ∀ (k : Nat) st, ready.entry_state.val[k]? = some (some st) → st.val = [])

@@ -1,6 +1,6 @@
 /-
 **The narrow lift hop (workstream D, Front C; C3 ruling 12-12).** The first closure accepts only
-programs whose every instruction is in the F0 fragment (`LiftF0Rows.F0Instr`: `label` 1,
+programs whose every instruction is admitted (`LiftAdmit.Admitted`, the admission table: `label` 1,
 `func_info` 2, `int_code_end` 3, `return` 19, `move` 64 from an F0 source, `call_ext_only` 78,
 `line` 153), the certified build's fail-closed allowlist (E1). Under that premise (`F0Only`) each
 family proves `FamilySitesF0 fam`, the family's site totality restricted to such programs; a family
@@ -24,7 +24,28 @@ namespace LiftHopGeneric
 /-- **The allowlist (E1).** Every instruction of every module of the real program is in the F0
 fragment. -/
 def F0Only {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core) : Prop :=
-  ∀ m ∈ real.beam.modules.val, ∀ ins ∈ m.code.val, LiftF0Rows.F0Instr ins
+  ∀ m ∈ real.beam.modules.val, ∀ ins ∈ m.code.val, LiftAdmit.Admitted ins
+
+/-- The `width` field of the admission table: an instruction of `spec`'s opcode is one PC wide. -/
+def WidthOk (spec : LiftAdmit.OpSpec) : Prop :=
+  ∀ (m : beamc_core.beam.BeamModule) (ins : beamc_core.beam.BeamInstr), ins.opcode.val = spec.opcode →
+    Frontend.instructionWidth m ins = 1
+
+/-- **The `width` field of every entry** (an opcode-only fact, one tactic for every entry). -/
+theorem width_all : ∀ spec ∈ LiftAdmit.admittedSpecs, WidthOk spec := by
+  refine LiftAdmit.forall_spec ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ <;>
+  · intro m ins op
+    simp only [LiftAdmit.specLabel, LiftAdmit.specFuncInfo, LiftAdmit.specIntCodeEnd, LiftAdmit.specCall,
+      LiftAdmit.specCallLast, LiftAdmit.specCallOnly, LiftAdmit.specReturn, LiftAdmit.specMove,
+      LiftAdmit.specCallExtOnly, LiftAdmit.specLine, LiftAdmit.specTestHeap] at op
+    unfold Frontend.instructionWidth
+    split <;> omega
+
+/-- An admitted instruction is one PC wide. -/
+theorem _root_.BeamcProofs.Sim.BeamToSsa.LiftAdmit.Admitted.width {ins : beamc_core.beam.BeamInstr}
+    (h : LiftAdmit.Admitted ins) (m : beamc_core.beam.BeamModule) : Frontend.instructionWidth m ins = 1 := by
+  obtain ⟨spec, mem, op, _⟩ := h
+  exact width_all spec mem m ins op
 
 /-- **No `apply` fallback (E1, C3 ruling 12-12).** The linked lifted program of the real output
 has no `callApply` row: every `call_ext_only` resolves at link time to a local export or a builtin.
@@ -81,7 +102,7 @@ def F0Placed : Prop :=
     Setting runtime core real lifted folded → F0Only real →
     (site : LiftMixed.FramePlacement core s t) →
     site.lifted.input.m.code.val[site.bytecode.val]? = some ins →
-    LiftF0Rows.F0Instr ins
+    LiftAdmit.Admitted ins
 
 /-- **`PLACEMENT-DECODES` on F0 programs.** `PlacementDecodes` with `F0Only real`: what the F0
 families use (proved by `placementDecodesF0`, `Top/LiftHopF0Decodes.lean`). -/

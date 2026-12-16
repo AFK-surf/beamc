@@ -3,12 +3,12 @@ The narrow certified build (C3 ruling 12-12, first closure): `compile_program` i
 mode runs `ssa::program::check_narrow` after lifting (`CompileSpec.narrow`). It refuses,
 fail-closed, a program with
 * a module with a literal table, or an instruction outside the allowlist
-  (`CERTIFIED_OPCODES` = `LiftF0Rows.F0Opcodes`, a `move` from an F0 source into an x register);
+  (`CERTIFIED_OPCODES` ⊆ the admission table, `LiftAdmit.certified_sub_admitted`, a `move` from an F0 source into an x register);
 * a fallback `apply` in the lifted program (`CallApply` / `TailCallApply`);
 * a caught `send` (`CallBif erlang:'!'/2` with an exception edge, `RECV-SEND-CAUGHT`).
 
 This file proves what an accepted run gives: every instruction of every compiled module is an
-`F0Instr` (`CompileSpec.f0Instr`, which `F0Only real` is), every literal table is empty
+admitted (`CompileSpec.f0Instr`, which `F0Only real` is), every literal table is empty
 (`CompileSpec.literalsTotal`, `DECODE-LIT-TOTAL` on the narrow scope), and the lifted program has
 no fallback `apply` and no caught `send` (`CompileSpec.noApply`).
 -/
@@ -23,7 +23,10 @@ namespace BeamcProofs.Top.Narrow
 open Aeneas Aeneas.Std Result ControlFlow beamc_core BeamcCore.Opt
 open BeamcCore.Lift
 open BeamcProofs.Opt.Escape (loop_success)
-open BeamcProofs.Sim.BeamToSsa.LiftF0Rows (F0Instr F0Src F0Opcodes)
+open BeamcProofs.Sim.BeamToSsa.LiftF0Rows (F0Src F0Arg)
+open BeamcProofs.Sim.BeamToSsa.LiftAdmit (Admitted admittedSpecs OpSpec opcodes_eq mem_label mem_funcInfo
+  mem_intCodeEnd mem_call mem_callLast mem_callOnly mem_return mem_move mem_callExtOnly mem_line mem_testHeap)
+
 
 private theorem vec_index {α} {v : alloc.vec.Vec α} {i : Usize} {x : α}
     (h : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice α) v i = ok x) :
@@ -72,10 +75,10 @@ private theorem done_cont {α β : Type} {a : α} {b : β} :
 /-- An allowed opcode is F0 and, until the local-call switch adds them to `CERTIFIED_OPCODES`,
 neither `call` (4), `call_last` (5) nor `call_only` (6). -/
 theorem opcode_allowed_true_nonlocal {op : U16} (h : ssa.program.opcode_allowed op = ok true) :
-    op.val ∈ F0Opcodes ∧ op.val ≠ 4 ∧ op.val ≠ 5 ∧ op.val ≠ 6 := by
+    op.val ∈ admittedSpecs.map OpSpec.opcode ∧ op.val ≠ 4 ∧ op.val ≠ 5 ∧ op.val ≠ 6 := by
   unfold ssa.program.opcode_allowed ssa.program.opcode_allowed_loop at h
-  refine loop_success _ (fun s : Bool × Usize => (fun found _ => found = true → op.val ∈ F0Opcodes ∧ op.val ≠ 4 ∧ op.val ≠ 5 ∧ op.val ≠ 6) s.1 s.2)
-    (fun r => r = true → op.val ∈ F0Opcodes ∧ op.val ≠ 4 ∧ op.val ≠ 5 ∧ op.val ≠ 6) ?_ ?_ _ _ (by simp) h rfl
+  refine loop_success _ (fun s : Bool × Usize => (fun found _ => found = true → op.val ∈ admittedSpecs.map OpSpec.opcode ∧ op.val ≠ 4 ∧ op.val ≠ 5 ∧ op.val ≠ 6) s.1 s.2)
+    (fun r => r = true → op.val ∈ admittedSpecs.map OpSpec.opcode ∧ op.val ≠ 4 ∧ op.val ≠ 5 ∧ op.val ≠ 6) ?_ ?_ _ _ (by simp) h rfl
   · rintro ⟨found, k⟩ ⟨found', k'⟩ inv step
     try simp only at inv ⊢
     try dsimp only at step
@@ -101,7 +104,7 @@ theorem opcode_allowed_true_nonlocal {op : U16} (h : ssa.program.opcode_allowed 
             subst this
             exact List.mem_of_getElem? hy
         simp [ssa.program.CERTIFIED_OPCODES, Array.make] at mem
-        rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp [F0Opcodes]
+        rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp [opcodes_eq]
       · simp only [same, ↓reduceIte] at hf
         cases Result.ok_injective hf
         exact inv now
@@ -124,24 +127,24 @@ theorem opcode_allowed_true_nonlocal {op : U16} (h : ssa.program.opcode_allowed 
       exact inv
 
 theorem opcode_allowed_true {op : U16} (h : ssa.program.opcode_allowed op = ok true) :
-    op.val ∈ F0Opcodes :=
+    op.val ∈ admittedSpecs.map OpSpec.opcode :=
   (opcode_allowed_true_nonlocal h).1
 
 theorem narrow_src_true {a : beam.BeamArg} (h : ssa.program.narrow_src a = ok true) : F0Src a := by
   cases a <;> simp_all [ssa.program.narrow_src, F0Src]
 
 theorem narrow_arg_true {a : beam.BeamArg} (h : ssa.program.narrow_arg a = ok true) :
-    BeamcProofs.Sim.BeamToSsa.LiftF0Rows.F0Arg a := by
-  cases a <;> simp_all [ssa.program.narrow_arg, BeamcProofs.Sim.BeamToSsa.LiftF0Rows.F0Arg]
+    F0Arg a := by
+  cases a <;> simp_all [ssa.program.narrow_arg, F0Arg]
 
 theorem narrow_args_true {args : Slice beam.BeamArg} (h : ssa.program.narrow_args args = ok true) :
-    ∀ a ∈ args.val, BeamcProofs.Sim.BeamToSsa.LiftF0Rows.F0Arg a := by
+    ∀ a ∈ args.val, F0Arg a := by
   unfold ssa.program.narrow_args ssa.program.narrow_args_loop at h
   have q := loop_success _
     (fun s : Bool × Usize => (fun all k => all = true → ∀ j (hj : j < args.val.length), j < UScalar.val k →
-      BeamcProofs.Sim.BeamToSsa.LiftF0Rows.F0Arg args.val[j]) s.1 s.2)
+      F0Arg args.val[j]) s.1 s.2)
     (fun r : Bool => r = true → ∀ j (hj : j < args.val.length),
-      BeamcProofs.Sim.BeamToSsa.LiftF0Rows.F0Arg args.val[j]) ?_ ?_ (true, 0#usize) _
+      F0Arg args.val[j]) ?_ ?_ (true, 0#usize) _
     (by (try dsimp only); exact fun _ j _ h2 => by simp at h2) h rfl
   · intro a mem
     obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem mem
@@ -192,9 +195,41 @@ theorem narrow_args_true {args : Slice beam.BeamArg} (h : ssa.program.narrow_arg
       intro t j hj
       exact inv t j hj (by omega)
 
-/-- **One accepted instruction is an `F0Instr`.** -/
-theorem narrow_instr_true {ins : beam.BeamInstr} (h : ssa.program.narrow_instr ins = ok true) :
-    F0Instr ins := by
+/-- What the narrow check establishes of one instruction, conjunct by conjunct (the operand
+constraints of each admitted opcode, as `implication from the opcode`). -/
+private def NarrowConj (ins : beam.BeamInstr) : Prop :=
+  ins.opcode.val ∈ admittedSpecs.map OpSpec.opcode ∧ (ins.opcode = 64#u16 → ∀ a, ins.args.val[0]? = some a → F0Src a) ∧
+    (ins.opcode = 64#u16 → ∀ a b, ins.args.val = [a, b] → ∃ r, b = .XReg r) ∧
+    (∀ a ∈ ins.args.val, F0Arg a) ∧
+    (ins.opcode = 78#u16 → ∀ n i, ins.args.val = [.Unsigned n, .Unsigned i] → n.val ≤ 255) ∧
+    (ins.opcode = 6#u16 → ∃ (a : U64) (l : U32), ins.args.val = [.Unsigned a, .Label l] ∧ a.val ≤ 255) ∧
+    (ins.opcode = 5#u16 →
+      ∃ (a : U64) (l : U32), ins.args.val = [.Unsigned a, .Label l, .Unsigned 0#u64] ∧ a.val ≤ 255) ∧
+    (ins.opcode = 4#u16 → ∃ (a : U64) (l : U32), ins.args.val = [.Unsigned a, .Label l] ∧ a.val ≤ 255)
+
+/-- **The narrow check's conjuncts give each admitted opcode's shape** (the one case split over the
+table outside its field theorems). -/
+private theorem admitted_of_conj {ins : beam.BeamInstr} (h : NarrowConj ins) : Admitted ins := by
+  obtain ⟨member, src, dst, args, ext, callOnly, last, call⟩ := h
+  have mem := member
+  rw [opcodes_eq] at mem
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at mem
+  rcases mem with e | e | e | e | e | e | e | e | e | e | e
+  · exact ⟨_, mem_label, e, trivial, args⟩
+  · exact ⟨_, mem_funcInfo, e, trivial, args⟩
+  · exact ⟨_, mem_intCodeEnd, e, trivial, args⟩
+  · exact ⟨_, mem_call, e, call (UScalar.eq_of_val_eq (by simp [e])), args⟩
+  · exact ⟨_, mem_callLast, e, last (UScalar.eq_of_val_eq (by simp [e])), args⟩
+  · exact ⟨_, mem_callOnly, e, callOnly (UScalar.eq_of_val_eq (by simp [e])), args⟩
+  · exact ⟨_, mem_return, e, trivial, args⟩
+  · have o : ins.opcode = 64#u16 := UScalar.eq_of_val_eq (by simp [e])
+    exact ⟨_, mem_move, e, ⟨src o, dst o⟩, args⟩
+  · exact ⟨_, mem_callExtOnly, e, ext (UScalar.eq_of_val_eq (by simp [e])), args⟩
+  · exact ⟨_, mem_line, e, trivial, args⟩
+  · exact ⟨_, mem_testHeap, e, trivial, args⟩
+
+private theorem narrow_instr_conj {ins : beam.BeamInstr} (h : ssa.program.narrow_instr ins = ok true) :
+    NarrowConj ins := by
   unfold ssa.program.narrow_instr at h
   obtain ⟨allowed, ha, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   cases allowed
@@ -204,7 +239,7 @@ theorem narrow_instr_true {ins : beam.BeamInstr} (h : ssa.program.narrow_instr i
   cases narrowArgs
   · simp at h
   simp only [↓reduceIte] at h
-  have args : ∀ a ∈ ins.args.val, BeamcProofs.Sim.BeamToSsa.LiftF0Rows.F0Arg a := by
+  have args : ∀ a ∈ ins.args.val, F0Arg a := by
     have := narrow_args_true hn
     have dv : (alloc.vec.Vec.deref ins.args).val = ins.args.val := by
       show (Slice.from ins.args.val ins.args.property).val = ins.args.val
@@ -260,6 +295,11 @@ theorem narrow_instr_true {ins : beam.BeamInstr} (h : ssa.program.narrow_instr i
       · simp only [two, ↓reduceIte] at h
         simp at h
     · exact ⟨member, fun e => absurd e o64, fun e => absurd e o64, args, no78, noLocal⟩
+
+/-- **One accepted instruction is admitted.** -/
+theorem narrow_instr_true {ins : beam.BeamInstr} (h : ssa.program.narrow_instr ins = ok true) :
+    Admitted ins :=
+  admitted_of_conj (narrow_instr_conj h)
 
 /-! ### No fallthrough into a label -/
 
@@ -937,11 +977,11 @@ theorem CompileSpec.atomsUnique {raw : List (Slice Std.U8)} {target : BeamcCore.
   exact (check_narrow_all h).2
 
 /-- **`F0Only` (E1)**: in the certified build every instruction of every compiled module is an
-`F0Instr` (`LiftHopGeneric.F0Only real` for a `real` with `real.beam = st.beam`). -/
+admitted (`LiftHopGeneric.F0Only real` for a `real` with `real.beam = st.beam`). -/
 theorem CompileSpec.f0Instr {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
     {st : Stages} (compiled : CompileSpec certifiedMode raw target witness extra st) :
-    ∀ m ∈ st.beam.modules.val, ∀ ins ∈ m.code.val, F0Instr ins := by
+    ∀ m ∈ st.beam.modules.val, ∀ ins ∈ m.code.val, Admitted ins := by
   have h := compiled.narrow
   rw [certified_certifiedMode] at h
   intro m mem ins insMem

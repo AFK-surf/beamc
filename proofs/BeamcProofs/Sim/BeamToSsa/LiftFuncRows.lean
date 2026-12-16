@@ -291,7 +291,7 @@ module ranges pass `function_ranges_ok`, and whose module count fits `u32` (a ro
 module by the `u32` cast of its index). -/
 theorem f0Function_of_ranges {prog : beam.BeamProgram} {plan : ssa.program.LiftPlan}
     (prepared : ssa.program.lift_prepare prog = ok (.Ok plan))
-    (allowed : ∀ m ∈ prog.modules.val, ∀ ins ∈ m.code.val, LiftF0Rows.F0Instr ins)
+    (allowed : ∀ m ∈ prog.modules.val, ∀ ins ∈ m.code.val, LiftAdmit.Admitted ins)
     (ranges : ∀ m ∈ prog.modules.val, FunctionRanges m)
     (few : prog.modules.val.length ≤ 2 ^ 32 - 1) :
     ∀ (fid : Nat) info m, plan.ctx.funcs.val[fid]? = some info →
