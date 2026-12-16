@@ -2041,6 +2041,7 @@ fn collect_inner(
     p.ctx.set_heap_limit(block.end());
     p.heap.high_water = top as usize;
     let prev_young = std::mem::replace(&mut p.heap.young, block);
+    p.debug_check_heap_top();
     // Steady-state GC keeps the same ladder rung and reuses `prev_young` via the
     // block pool; drop immediately in both branches so a recursive retry below
     // sees the returned block in the pool.
@@ -2673,6 +2674,82 @@ mod mailbox_collection_tests {
         assert!(p.heap.young.words() > words, "the collection grew the young block");
         seen += check(&mut p, "after a growing collection");
         assert!(seen > 0, "no refc binary was checked");
+    }
+
+    /// R-RT-GcAlloc (`MachEv` `RowSat`, `GC-HEAP-AFTER`): after every collection the young
+    /// generation starts at or below the heap top (`youngLo ≤ heap_top ≤ heap_limit`), and a
+    /// collection asked for `need` words leaves them free (`heap_top + 8·need ≤ heap_limit`, what
+    /// `gc_alloc_impl` returns on), over minor, major and growing collections.
+    /// R-RT-SEPARATED probe (`MachEv.Separated`'s 4th clause, `youngLo ≤ heap reg`): every kind
+    /// of runtime write of `heap_top` leaves it at or above the young block's start, asserted
+    /// after each: the bump allocator (`alloc_words`: lists, tuples), a heap bignum
+    /// (`make_bignum`), a heap binary (`make_binary`), the overflow path (allocation past the
+    /// block), and minor, major and growing collections. A runtime call that writes none returns
+    /// the heap register it got (the os-body thunk stores it to `ctx.heap_top` on entry and
+    /// `return_to_compiled` reloads it, `asm_ctx.rs`), so these writes are the whole set
+    /// (`Process::debug_check_heap_top` also asserts it at each of them in every debug run).
+    #[test]
+    fn every_runtime_heap_top_write_stays_in_the_young_block() {
+        fn young(p: &Process, when: &str) {
+            let lo = p.heap.young.start() as usize;
+            let top = p.ctx.heap_top() as usize;
+            assert!(lo <= top, "{when}: youngLo {lo:#x} above heap_top {top:#x}");
+        }
+        let mut p = test_process();
+        young(&p, "at process creation");
+        let mut kept = Eterm::NIL;
+        for round in 0..6 {
+            for i in 0..2_000 {
+                let l = heap::make_list(&mut p, &[Eterm::small(i)]);
+                let _ = l;
+                if i % 97 == 0 {
+                    let t = heap::make_tuple(&mut p, &[Eterm::small(i), Eterm::small(round)]);
+                    kept = heap::make_list_with_tail(&mut p, &[t], kept);
+                }
+            }
+            young(&p, &format!("after bump allocation, round {round}"));
+            let b = heap::make_bignum(&mut p, round % 2 == 0, &[u64::MAX, 7, 9]);
+            kept = heap::make_list_with_tail(&mut p, &[b], kept);
+            young(&p, &format!("after a heap bignum, round {round}"));
+            let bin = heap::make_binary(&mut p, &[round as u8; 40]);
+            kept = heap::make_list_with_tail(&mut p, &[bin], kept);
+            young(&p, &format!("after a heap binary, round {round}"));
+            p.roots.push(kept);
+            collect(&mut p, if round == 5 { 1 << 20 } else { 0 }, round % 3 == 2);
+            kept = p.roots.pop().unwrap();
+            young(&p, &format!("after a collection, round {round}"));
+        }
+        let free = (p.ctx.heap_limit() as usize - p.ctx.heap_top() as usize) / 8;
+        let big = heap::make_tuple(&mut p, &vec![Eterm::small(1); free + 64]);
+        let _ = big;
+        young(&p, "after an allocation past the block (overflow fragment)");
+    }
+
+    #[test]
+    fn a_collection_leaves_the_heap_top_in_the_young_block_with_need_words_free() {
+        fn check(p: &Process, need: usize, when: &str) {
+            let lo = p.heap.young.start() as usize;
+            let top = p.ctx.heap_top() as usize;
+            let lim = p.ctx.heap_limit() as usize;
+            assert!(lo <= top, "{when}: youngLo {lo:#x} above heap_top {top:#x}");
+            assert!(top + 8 * need <= lim, "{when}: heap_top {top:#x} + {need} words past heap_limit {lim:#x}");
+        }
+        let mut p = test_process();
+        let mut kept = Eterm::NIL;
+        for (round, need) in [0usize, 1, 64, 4_096, 1 << 16, 1 << 20].into_iter().enumerate() {
+            for i in 0..3_000 {
+                let garbage = heap::make_list(&mut p, &[Eterm::small(i)]);
+                let _ = garbage;
+                if i % 50 == 0 {
+                    kept = heap::make_list_with_tail(&mut p, &[Eterm::small(i)], kept);
+                }
+            }
+            p.roots.push(kept);
+            let major = round % 2 == 1;
+            collect(&mut p, need, major);
+            check(&p, need, &format!("round {round}, need {need}, major {major}"));
+            kept = p.roots.pop().unwrap();
+        }
     }
 
     #[test]

@@ -183,7 +183,7 @@ theorem yield_collect_consistent (runtime : Runtime Unit) {thunkOf : Nat → Opt
       simp only [rowY, osBodyRow, ite_true]
       exact ⟨[], none, ⟨rfl, rfl, rfl⟩, by simp [ArgsRepr], le_refl _, rfl⟩
     · unfold Separated at h ⊢
-      obtain ⟨h1, h2, h3⟩ := h
+      obtain ⟨h1, h2, h3, h4⟩ := h
       have hctx : ∀ f, CtxReal abiReal f →
           ctxWord abiReal ({ ms1 with m := a64GrowM ms1.m tW', proc := ms1.proc } : State Unit) f =
             ctxWord abiReal ms1 f := by
@@ -194,11 +194,13 @@ theorem yield_collect_consistent (runtime : Runtime Unit) {thunkOf : Nat → Opt
         exact switch_read _ (by simp only [ms1, procW] at *; omega)
           (by simp only [ms1, procW] at *; omega)
       have h26 : (a64GrowM ms1.m tW').regs Arch.a64.heapReg = ms1.m.regs Arch.a64.heapReg := rfl
-      refine ⟨?_, ?_, fun f hf => ?_⟩
+      refine ⟨?_, ?_, fun f hf => ?_, ?_⟩
       · rw [hctx .heapLimit trivial, h26]; exact h1
       · rw [hctx .heapLimit trivial]; exact h2
       · obtain ⟨a1, a2, a3⟩ := h3 f hf
         exact ⟨a1, by rw [hctx .heapLimit trivial]; exact a2, a3⟩
+      · show _ ≤ ((a64GrowM ms1.m tW').regs Arch.a64.heapReg).toNat
+        rw [h26]; exact h4
     · -- No heap outside the young generation and no constant area: both clauses hold vacuously.
       refine ⟨fun a x hx => ?_, fun a ha => ?_⟩
       · simp [ms1, procW, progWA, Option.orElse] at hx

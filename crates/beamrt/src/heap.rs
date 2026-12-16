@@ -2212,6 +2212,8 @@ impl<'a> BignumSlot<'a> {
         let len = limbs.len();
         unsafe {
             top.write(bignum_header(neg, len));
+            // Advances `heap_top` within `[top, limit)` of the young heap (the borrow's SAFETY
+            // contract), so it stays at or above the young block's start.
             self.ctx.set_heap_top(top.add(1 + len));
         }
         Eterm::make_boxed(top)

@@ -5299,6 +5299,7 @@ mod tests {
             p.heap.young = heap::Block::new(next_heap_size(700_000));
             p.ctx.set_heap_top(p.heap.young.start());
             p.ctx.set_heap_limit(p.heap.young.end());
+            p.debug_check_heap_top();
             p.heap.high_water = p.ctx.heap_top() as usize;
 
             let dead = heap::make_list(p, &vec![Eterm::small(9); 300_000]);

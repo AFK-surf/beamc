@@ -314,7 +314,7 @@ theorem bootEntered {World : Type} (args : List FullVal) (ws : List (BitVec 64))
       offSep := fun _ h => by simp [bootProc, noLiterals] at h
       binsMem := fun _ _ h => by simp [bootProc] at h
       binsSep := fun _ _ h => by simp [bootProc] at h }
-  · refine ⟨?_, Or.inl ?_, fun f real => ?_⟩
+  · refine ⟨?_, Or.inl ?_, fun f real => ?_, ?_⟩
     · rw [heapLimit]; exact le_refl _
     · show (BitVec.ofNat 64 stackEnd).toNat ≤ (BitVec.ofNat 64 youngBase).toNat
       rw [yb]; norm_num [youngBase, stackEnd]
@@ -324,6 +324,9 @@ theorem bootEntered {World : Type} (args : List FullVal) (ws : List (BitVec 64))
       simp only [abiReal, ctxBase, youngBase, stackBase, stackEnd] at lt ⊢
       have p64 : (2 : Nat) ^ 64 = 18446744073709551616 := by norm_num
       refine ⟨by omega, Or.inl (by simp; omega), Or.inl (by simp; omega)⟩
+    · -- `Separated`'s 4th clause at boot: the heap register is the young block's top.
+      show (BitVec.ofNat 64 youngBase).toNat ≤ (heapTop hs).toNat
+      rw [yb, top]; omega
   · rw [List.forall₂_iff_get]
     refine ⟨by simp [len], fun i h₁ h₂ => ?_⟩
     simp only [List.get_eq_getElem, List.getElem_range]

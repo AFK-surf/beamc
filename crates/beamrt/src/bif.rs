@@ -988,6 +988,7 @@ fn b_reverse2(p: &mut Process, a: &[Eterm]) -> BifResult {
         steps += 1;
         if steps.is_multiple_of(ELEMS_PER_RED) {
             p.ctx.set_heap_top(top);
+            p.debug_check_heap_top();
             charge(p, 1);
             if p.ctx.reds_left <= 0 && st.cur.is_cons() {
                 return Err(set_trap(p, BIF_REVERSE, st));
@@ -995,6 +996,7 @@ fn b_reverse2(p: &mut Process, a: &[Eterm]) -> BifResult {
         }
     }
     p.ctx.set_heap_top(top);
+    p.debug_check_heap_top();
     while st.cur.is_cons() {
         st.acc = heap::make_cons(p, st.cur.head(), st.acc);
         st.cur = st.cur.tail();
@@ -1937,6 +1939,7 @@ fn short_iolist_to_binary(p: &mut Process, mut cur: Eterm) -> BifResult {
         let term = unsafe {
             let (term, total_words) = crate::binary::commit_heap_binary(top, len);
             p.ctx.set_heap_top(top.add(total_words));
+            p.debug_check_heap_top();
             term
         };
         return Ok(term);
@@ -5211,6 +5214,64 @@ mod tests {
             assert_eq!(p.ctx.reds_left, 1);
             assert!(p.trap.is_none());
         }
+    }
+
+    /// Trap probe P-T2 (`trap-row-design.md`; R-RT-SEPARATED / R-RT-CallBifDirect T2, T4): a
+    /// trapping BIF sliced at every budget point, with a major collection requested between
+    /// every two slices, (a) never collects while its continuation is pending (the request is
+    /// deferred: `heap_limit := heap_top`), (b) keeps `youngLo <= heap_top <= heap_limit` after
+    /// every slice (`b_reverse2`'s direct young-heap bump runs in the first slice and the
+    /// unsliced call; after the first deferral `heap_limit == heap_top` sends it to the overflow
+    /// path), and
+    /// (c) returns the result of the unsliced call.
+    #[test]
+    fn a_trapped_reverse_defers_collection_and_keeps_the_heap_top_in_the_young_block() {
+        fn young(p: &Process, when: &str) {
+            let lo = p.heap.young.start() as usize;
+            let top = p.ctx.heap_top() as usize;
+            let lim = p.ctx.heap_limit() as usize;
+            assert!(lo <= top && top <= lim, "{when}: youngLo {lo:#x}, heap_top {top:#x}, heap_limit {lim:#x}");
+        }
+        let mut p = Process::new(
+            1,
+            crate::process::Entry::Rust(None),
+            crate::process::MIN_HEAP_SIZE,
+            crate::asm_ctx::alloc_stack(64 * 1024),
+        );
+        let n = ELEMS_PER_RED * 40;
+        let elems: Vec<Eterm> = (0..n as i64).map(Eterm::small).collect();
+        let list = heap::make_list(&mut p, &elems);
+        p.ctx.reds_left = abi::CONTEXT_REDS;
+        let unsliced = b_reverse2(&mut p, &[list, Eterm::NIL]).expect("unsliced reverse");
+        let expected: Vec<Eterm> = unsliced.list_iter().collect();
+
+        let mut slices = 0;
+        let out = loop {
+            p.ctx.reds_left = 1;
+            match b_reverse2(&mut p, &[list, Eterm::NIL]) {
+                Ok(t) => break t,
+                Err(e) => {
+                    assert!(e.is_trap(), "reverse/2 failed with {e:?}");
+                    slices += 1;
+                    young(&p, &format!("after slice {slices}"));
+                    let words = p.heap_words();
+                    assert!(!crate::gc::collect_at_suspend(&mut p, true), "collected with a pending continuation");
+                    assert_eq!(p.heap_words(), words, "the heap changed under a pending continuation");
+                    assert_eq!(p.ctx.heap_limit(), p.ctx.heap_top(), "deferral sets heap_limit := heap_top");
+                    young(&p, &format!("after the deferred collection, slice {slices}"));
+                }
+            }
+        };
+        assert!(slices > 1, "the probe must trap more than once");
+        young(&p, "after the last slice");
+        assert!(p.trap.is_none(), "the continuation is consumed");
+        assert_eq!(out.list_iter().collect::<Vec<_>>(), expected, "sliced result differs from unsliced");
+        // The short-iolist fast path bumps `heap_top` directly too (`short_iolist_to_binary`).
+        p.ctx.reds_left = abi::CONTEXT_REDS;
+        let small = heap::make_list(&mut p, &[Eterm::small(1), Eterm::small(2), Eterm::small(3)]);
+        let bin = b_iolist_to_binary(&mut p, &[small]).expect("short iolist");
+        assert_eq!(crate::binary::as_bytes(bin), Some(&[1u8, 2, 3][..]));
+        young(&p, "after the short-iolist fast path");
     }
 
     /// Past the presize point, both sizings give the same binary across slices, whichever the

@@ -458,6 +458,7 @@ jobs:
           [[ -s "$changed" ]] || exit 0
           while IFS= read -r -d '' path; do
             case "$path" in
+              crates/beamc-bench/*|scripts/ci-bench.py|scripts/check-aeneas-subset.sh|tests/fixtures/f0/*) ;;
               crates/*|scripts/*|examples/*|js/*|Cargo.*|.github/workflows/ci.yml) exit 0 ;;
               proofs/*|docs/*|*.md|.github/workflows/release.yml|.github/workflows/crater.yml|.github/workflows/bench.yml) ;;
               *) exit 0 ;;
@@ -468,6 +469,8 @@ jobs:
       - id: rust
         uses: dtolnay/rust-toolchain@stable
         if: steps.wasm-paths.outputs.skip != 'true'
+        with:
+          targets: wasm32-wasip1,wasm32-unknown-unknown
       - name: Compute daily Cargo cache bucket
         id: cache-day
         if: steps.wasm-paths.outputs.skip != 'true'
@@ -513,7 +516,6 @@ jobs:
       - name: Set up Wasm toolchain
         if: steps.wasm-paths.outputs.skip != 'true'
         run: |
-          rustup target add wasm32-wasip1 wasm32-unknown-unknown
           if ! clang --print-targets | grep -q wasm32 || ! command -v llvm-ar; then
             sudo apt-get update
             sudo apt-get install -y clang llvm
@@ -534,9 +536,16 @@ jobs:
           ) > "$RUNNER_TEMP/js-tools.log" 2>&1 &
           fetch=$!
           cargo check -p beamc-wasm --target wasm32-unknown-unknown
-          cargo build --release -p beamc-driver -p beamc-core -p beamc-wasm-abi
-          cargo build --profile runtime -p beamrt-static
-          cargo build --profile runtime -p beamrt-static --target wasm32-wasip1 --target wasm32-unknown-unknown
+          CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=8 \
+            cargo build --release -p beamc-driver -p beamc-core -p beamc-wasm-abi
+          rust_host="$(rustc -vV | sed -n 's/^host: //p')"
+          cargo build --profile runtime -p beamrt-static \
+            --target "$rust_host" \
+            --target wasm32-wasip1 \
+            --target wasm32-unknown-unknown
+          mkdir -p target/runtime
+          ln -f "target/$rust_host/runtime/libbeamrt.a" target/runtime/libbeamrt.a \
+            || cp -f "target/$rust_host/runtime/libbeamrt.a" target/runtime/libbeamrt.a
           status=0
           wait "$fetch" || status=$?
           cat "$RUNNER_TEMP/js-tools.log"
@@ -547,6 +556,8 @@ jobs:
       # crypto soft real-time gate and the single-scheduler latency gate) run alone after them.
       - name: Wasm gates without a timing bound (runtime fixtures, on-load, dist kill, OTP boot, BIF errors, on-load NIF window, standard_error, corpus, host ABI, out of memory)
         if: steps.wasm-paths.outputs.skip != 'true'
+        env:
+          CARGO_PROFILE_RELEASE_LTO: off
         run: |
           logs="$RUNNER_TEMP/wasm-gates"
           mkdir -p "$logs"
@@ -597,9 +608,13 @@ jobs:
             --require node22,node24,bun,workerd,chromium,webkit,firefox,e2e-node,e2e-bun,e2e-workerd
       - name: Wasm crypto subset gate
         if: steps.wasm-paths.outputs.skip != 'true'
+        env:
+          CARGO_PROFILE_RELEASE_LTO: off
         run: python3 scripts/test-beamc-wasm-crypto.py --no-build --require-gleam
       - name: Single-scheduler latency and frozen-clock gate
         if: steps.wasm-paths.outputs.skip != 'true'
+        env:
+          CARGO_PROFILE_RELEASE_LTO: off
         run: python3 scripts/test-beamc-wasm-soft-rt.py --no-build
       - name: Save Cargo registry and build artifacts (main)
         if: steps.wasm-paths.outputs.skip != 'true' && github.ref == 'refs/heads/main' && steps.wasm-cargo-cache.outputs.cache-hit != 'true'

@@ -614,7 +614,7 @@ theorem off_le {f : CtxField} (hf : CtxReal abi0 f) : abi0.ctxOff f ≤ 224 := b
   cases f <;> simp_all [abi0, abiReal, CtxReal] <;> omega
 
 theorem sep0 : Separated Arch.x86 abi0 s0 := by
-  refine ⟨?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_⟩
   · show (regs0 13).toNat ≤ (mem0.read64 (ctx0 + BitVec.ofNat 64 8)).toNat
     rw [read_hl]; decide
   · left; decide
@@ -635,6 +635,8 @@ theorem sep0 : Separated Arch.x86 abi0 s0 := by
     have : young0.toNat = 0x20000000000 := by decide
     have : (sp0 + 8).toNat = 4296015872 := by decide
     omega
+  · show young0.toNat ≤ (regs0 13).toNat
+    decide
 
 /-- The boot state has no heap outside the young generation and `prog0` no constant area, so the
 old words are in memory and separated vacuously. -/

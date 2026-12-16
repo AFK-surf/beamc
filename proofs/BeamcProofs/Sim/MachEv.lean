@@ -427,19 +427,24 @@ lies below `ctx.heap_limit` and is disjoint from the process stack `[stackLo, st
 every `ctx` word; the `ctx` words do not wrap and lie outside the process stack. This is the
 disjointness of beamrt's simultaneously live allocations (README `R-RT-SEPARATED`), not an address
 order, so the bounds have no gap (`heap_limit ≤ stackLo`): `heapView` reads only words that end at
-or below the heap top. Compiled code
+or below the heap top, and the heap register lies in the young generation (`youngLo ≤ heap reg`).
+Compiled code
 stores only into its frame and the `ctx` x registers, so a store keeps `heapView`; the runtime
 rows keep it (`RowSat`), and the boot trampoline establishes it (`Init`). -/
 def Separated (arch : Arch) (abi : Abi) (s : State W) : Prop :=
   (s.m.regs arch.heapReg).toNat ≤ (ctxWord abi s .heapLimit).toNat ∧
   (s.stackTop.toNat ≤ s.proc.youngLo.toNat ∨
     (ctxWord abi s .heapLimit).toNat ≤ s.stackLo.toNat) ∧
-  ∀ f, CtxReal abi f → (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤ 2 ^ 64 ∧
+  (∀ f, CtxReal abi f → (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤ 2 ^ 64 ∧
     ((s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤ s.proc.youngLo.toNat ∨
       (ctxWord abi s .heapLimit).toNat ≤
         (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat) ∧
     ((s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤ s.stackLo.toNat ∨
-      s.stackTop.toNat ≤ (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat)
+      s.stackTop.toNat ≤ (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat)) ∧
+  -- The heap register lies in the young generation (R-RT-SEPARATED, 12-16): compiled code only
+  -- bumps it inside the block (the heap check), the runtime returns it unchanged or reinstalls it
+  -- inside a new young block after a collection (`gc.rs` install).
+  s.proc.youngLo.toNat ≤ (s.m.regs arch.heapReg).toNat
 
 /-- **The heap outside the young generation is in memory** (README `R-RT-OSBODY`,
 `R-RT-CallBifDirect`, `R-GROW`, `R-RT-SEPARATED`): every word of `proc.off` (else the constant
@@ -639,6 +644,11 @@ inductive RowSem where
   /-- `GrowStack frame` (R-GROW): lower `stack_limit` by at least `frame` rounded up to 16
   (`exports.rs:889-913`), never below the guard above `stackLo`. -/
   | grow
+  /-- `CallRt GcAlloc` (R-RT-GcAlloc, `beamrt_gc_alloc(ctx, words)`): returns with room for `words`
+  (argument 1) words above the heap top, `heap_top + 8 · words ≤ heap_limit`; the heap top is the
+  pinned register (OSBODY writes `heap_top` back and reloads it). No event: the source side's
+  `evGcSafepoint` is erased (`eraseRuntimeEvents`). Its fail-stop ends have no edge. -/
+  | gcAlloc
   | unmodeled
 
 /-- One row of the table: one `R-RT-*` row of `proofs/README.md`. -/
@@ -738,6 +748,9 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
       (ctxWord abi s' .stackLimit).toNat + (frame.val + 15) / 16 * 16 ≤
         (ctxWord abi s .stackLimit).toNat ∧
       s.stackLo.toNat + abi.stackGuard + 16 ≤ (ctxWord abi s' .stackLimit).toNat
+  | .gcAlloc, s, tr, w₁, s' =>
+    tr = [] ∧ w₁ = s.proc.world ∧
+    (s'.m.regs arch.heapReg).toNat + 8 * (arch.arg s.m 1).toNat ≤ (ctxWord abi s' .heapLimit).toNat
   | .unmodeled, _, _, _, _ => False
 
 /-- The words of the stack written by a row. -/
@@ -924,6 +937,9 @@ def abiTable (arch : Arch) (thunkOf : Nat → Option ThunkKind)
   signals w msgs exit w' := msgs = [] ∧ exit = none ∧ w' = w
   row
     | .rt .Yield => osBodyRow true true [] (fun _ => 0) .yield
+    -- R-RT-GcAlloc: may collect, a pending exit leaves through `exit_helper`, and the x registers
+    -- are set to NIL with `live_x = 0` before any collection (no x root).
+    | .rt .GcAlloc => osBodyRow true true [] (fun _ => 0) .gcAlloc
     | .rt .Raise => osBodyRow false false [.excClass, .excReason, .excTrace] (fun _ => 0) .raise
     | .thunk .bifDirect =>
       osBodyRow true true [.excClass, .excReason, .excTrace] (fun _ => 0) .bifDirect
