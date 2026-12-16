@@ -1621,6 +1621,22 @@ mod tests {
     use alloc::format;
     use crate::ssa_sym::sym::{cond_code, shift_code};
 
+    /// `and_node` of two constants is the constant of their bitwise and (not `^` or `|`, which
+    /// differ when the low bits differ), and of a constant with itself is that constant.
+    #[test]
+    fn and_node_of_constants_is_their_and() {
+        let mut ar = Arena::new();
+        let a = ar.imm(0b1010);
+        let b = ar.imm(0b0110);
+        let r = and_node(&mut ar, a, b);
+        assert_eq!(imm_in(&ar, r), Some(0b0010));
+        assert_eq!(r, ar.imm(0b0010));
+        let r2 = and_node(&mut ar, b, a);
+        assert_eq!(r2, r);
+        let m = ar.imm(u64::MAX);
+        assert_eq!(and_node(&mut ar, m, a), a);
+    }
+
     #[test]
     fn codes_are_pinned() {
         assert_eq!(cond_code(Cond::Eq), C_EQ);
