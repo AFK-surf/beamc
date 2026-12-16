@@ -448,6 +448,27 @@ def invokeExport (runtime : Runtime World) (exports : Exports) (funs : FunEntrie
     | .stuck => .stuck
   else invokeResolved runtime exports s modAtom funAtom args mode
 
+/-- **`invokeExport` of `erlang:apply/2,3`, unfolded**: the unwrapped levels' charge and events,
+then the unwrapped call resolved (`invokeResolved`), a local fun entered (`enterLocalFun`) or a
+raise, from the state the unwrapped levels charged. The shared shape every pass simulation
+proves its apply branch from (`APPLY-VIA-CALLFUN`, Bsm/Unbox ruling B). -/
+theorem invokeExport_of_apply (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
+    (s : State World) {modAtom funAtom : Nat} {args : List FullVal} (mode : CallMode)
+    (h : runtime.isApply modAtom funAtom args.length = true) :
+    invokeExport runtime exports funs s modAtom funAtom args mode =
+      match unwrapApply runtime modAtom funAtom args with
+      | .call m f xs evs cost =>
+        TracedStep.prepend (s.charge runtime cost).1 <| TracedStep.prepend evs <|
+          invokeResolved runtime exports (s.charge runtime cost).2 m f xs mode
+      | .localFun funVal m index arity captures xs evs cost =>
+        TracedStep.prepend (s.charge runtime cost).1 <| TracedStep.prepend evs <|
+          enterLocalFun funs (s.charge runtime cost).2 funVal m index arity captures xs mode
+      | .raise exc evs cost =>
+        TracedStep.prepend (s.charge runtime cost).1 <| TracedStep.prepend evs <|
+          (s.charge runtime cost).2.raise exc
+      | .stuck => .stuck := by
+  simp only [invokeExport, h, ↓reduceIte]
+
 theorem invokeExport_of_not_apply (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
     (s : State World) {modAtom funAtom : Nat} {args : List FullVal} (mode : CallMode)
     (h : runtime.isApply modAtom funAtom args.length = false) :
