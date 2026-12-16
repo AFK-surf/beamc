@@ -32,7 +32,7 @@ def moduleCodeWith (member : Member) (p : ssa.SsaProgram) (link : Link) (modAtom
 
 /-- The linker shared by `program` and `programExt`. -/
 def programWith (member : Member) (p : ssa.SsaProgram) (external : Exports)
-    (funIndex : Option FunIndexTable := by funindex_default) : Option Program := do
+    (funIndex : Option FunIndexTable := BeamcProofs.FunIndexCensus.funIndexDefault) : Option Program := do
   let modules := (p.functions.val.map (·.mod_atom.val)).eraseDups
   let link := programLink p funIndex
   let code ← modules.mapM (moduleCodeWith member p link)
