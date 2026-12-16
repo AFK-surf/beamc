@@ -4348,6 +4348,8 @@ mod path_check {
     /// `SmallInt` → is_integer, `Atom` → is_atom, `Nil` → is_nil, `Float` → is_float,
     /// `Boolean` → is_boolean, `Tuple { n }` → is_tuple and `TestArity(n)`; `Any` gives none.
     /// Term-lane values only.
+    /// Premise CHECKMACH-VALS-FROM-FACTS (RULES.md DERIVE §3): `vals` is `facts::check` of the
+    /// walked program, computed in-process by the caller; not checked here.
     fn source4_facts(ar: &mut Arena, f: &SsaFunction, vals: &[crate::witness::ValFact], ps: &mut P) {
         let mut u = 0;
         while u < vals.len() && u < ps.readable.len() && u < ps.env.len() && u < f.val_types.len() {
