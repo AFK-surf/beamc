@@ -141,12 +141,10 @@ private theorem returnValues_next_heap {s s' : State World} {vals : List FullVal
       cases h
       exact ⟨rfl, c, rest, rfl, rfl, rfl, rfl, hwr⟩
 
-private theorem invokeExport_heap_eq (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
+private theorem invokeResolved_heap_eq (runtime : Runtime World) (exports : Exports)
     {s s' : State World} {m n : Nat} {vals : List FullVal} {mode : CallMode} {tr : Trace}
-    (notApply : runtime.isApply m n vals.length = false)
-    (h : invokeExport runtime exports funs s m n vals mode = .next tr s') :
+    (h : invokeResolved runtime exports s m n vals mode = .next tr s') :
     s'.process.heap = s.process.heap := by
-  rw [invokeExport_of_not_apply _ _ _ _ _ notApply] at h
   unfold invokeResolved at h
   cases hexp : exports m n vals.length with
   | function pc =>
@@ -163,6 +161,44 @@ private theorem invokeExport_heap_eq (runtime : Runtime World) (exports : Export
   | undefined =>
     simp only [hexp] at h
     exact raise_heap_eq h
+
+/-- `invokeExport`, `erlang:apply/2,3` unwrapping included, keeps the heap: the unwrapped levels
+only charge reductions and emit events. -/
+private theorem invokeExport_heap_eq (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
+    {s s' : State World} {m n : Nat} {vals : List FullVal} {mode : CallMode} {tr : Trace}
+    (h : invokeExport runtime exports funs s m n vals mode = .next tr s') :
+    s'.process.heap = s.process.heap := by
+  cases hApply : runtime.isApply m n vals.length
+  · rw [invokeExport_of_not_apply _ _ _ _ _ hApply] at h
+    exact invokeResolved_heap_eq runtime exports h
+  · rw [invokeExport_of_apply _ _ _ _ _ hApply] at h
+    have chargeHeap : ∀ cost, ((s.charge runtime cost).2).process.heap = s.process.heap := by
+      intro cost; simp [State.charge]
+    cases hu : unwrapApply runtime m n vals with
+    | call m' f' xs evs cost =>
+      rw [hu] at h
+      obtain ⟨_, h⟩ := prepend_next_eq h
+      obtain ⟨_, h⟩ := prepend_next_eq h
+      rw [invokeResolved_heap_eq runtime exports h, chargeHeap]
+    | localFun funVal m' index arity captures xs evs cost =>
+      rw [hu] at h
+      obtain ⟨_, h⟩ := prepend_next_eq h
+      obtain ⟨_, h⟩ := prepend_next_eq h
+      unfold enterLocalFun at h
+      split at h
+      · rw [raise_heap_eq h, chargeHeap]
+      · split at h
+        · split at h
+          · unfold enterCall at h
+            cases mode <;> simp only at h <;> cases h <;> exact chargeHeap cost
+          · cases h
+        · cases h
+    | raise exc evs cost =>
+      rw [hu] at h
+      obtain ⟨_, h⟩ := prepend_next_eq h
+      obtain ⟨_, h⟩ := prepend_next_eq h
+      rw [raise_heap_eq h, chargeHeap]
+    | stuck => rw [hu] at h; cases h
 
 /-- Every continuing control step preserves or grows `process.heap.size`. -/
 theorem execTerm_heap_mono (runtime : Runtime World) (p : Program) {s s' : State World} {tr : Trace}
@@ -235,7 +271,7 @@ theorem execTerm_heap_mono (runtime : Runtime World) (p : Program) {s s' : State
     cases hargs : args.mapM (Operand.read s.frame.regs) <;> simp only [hargs] at h
     · cases h
     · unfold callExt at h; obtain ⟨_, h1⟩ := prepend_next_eq h
-      have heq := invokeExport_heap_eq runtime p.exports p.funs (by sorry) h1
+      have heq := invokeExport_heap_eq runtime p.exports p.funs h1
       exact Nat.le_of_eq (by simpa [State.charge] using congrArg Array.size heq.symm)
   | callClosure fv args mode =>
     cases hfv : fv.read s.frame.regs <;> cases hargs : args.mapM (Operand.read s.frame.regs) <;>
@@ -263,7 +299,7 @@ theorem execTerm_heap_mono (runtime : Runtime World) (p : Program) {s s' : State
       | exported m n a =>
         dsimp only at h2
         split at h2
-        · have heq := invokeExport_heap_eq runtime p.exports p.funs (by sorry) h2
+        · have heq := invokeExport_heap_eq runtime p.exports p.funs h2
           exact Nat.le_of_eq (by simpa [State.charge] using congrArg Array.size heq.symm)
         · have heq := raise_heap_eq h2
           exact Nat.le_of_eq (by simpa [State.charge] using congrArg Array.size heq.symm)
@@ -279,7 +315,7 @@ theorem execTerm_heap_mono (runtime : Runtime World) (p : Program) {s s' : State
     unfold apply at h; obtain ⟨_, h1⟩ := prepend_next_eq h
     split at h1
     · obtain ⟨_, h2⟩ := prepend_next_eq h1
-      have heq := invokeExport_heap_eq runtime p.exports p.funs (by sorry) h2
+      have heq := invokeExport_heap_eq runtime p.exports p.funs h2
       exact Nat.le_of_eq (by simpa [State.charge] using congrArg Array.size heq.symm)
     · have heq := raise_heap_eq h1
       exact Nat.le_of_eq (by simpa [State.charge] using congrArg Array.size heq.symm)
