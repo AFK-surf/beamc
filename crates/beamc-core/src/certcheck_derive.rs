@@ -1957,6 +1957,33 @@ mod tests {
         assert_eq!(run(2, 1 << 24), (false, true));
     }
 
+    /// `test_arity(v, n)` with the header known equal to `n`'s tuple header: true for `n` in
+    /// `0 .. 2^30`; refused for a negative `n` and for `n >= 2^30` (no tuple has that arity, and
+    /// the header of so large an arity may wrap onto a real one).
+    #[test]
+    fn test_arity_range() {
+        use crate::abi::{make_header, HDR_TUPLE};
+        let run = |n: i64| {
+            let mut ar = Arena::new();
+            let v = ar.val(6);
+            let h = load(&mut ar, v, -2);
+            let hk = ar.imm(make_header(HDR_TUPLE, n as u64));
+            let l1 = ar.intern(Node::SetCC(C_EQ, h, hk));
+            let p = ar.intern(Node::Int(n));
+            let cond = ar.intern(Node::Op(OP_TEST_ARITY, v, p));
+            let g = gamma(&[(l1, true)]);
+            let mut w = 0u64;
+            let r = derive_replay(&mut ar, &g, &[st(AX_LIT, 0, 0, 0, 0, 0), st(AX_HDR, cond, h, NONE, NONE, 1)], &mut w);
+            (concludes(&r, cond, true), r.bad)
+        };
+        assert_eq!(run(2), (true, false));
+        assert_eq!(run(0), (true, false));
+        assert_eq!(run((1 << 30) - 1), (true, false));
+        assert_eq!(run(1 << 30), (false, true));
+        assert_eq!(run(-1), (false, true));
+        assert_eq!(run((1 << 58) + 2), (false, true));
+    }
+
     /// Transfer rules: shifts and masks, forward and backward.
     #[test]
     fn transfer_rules() {
