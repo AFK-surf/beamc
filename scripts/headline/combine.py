@@ -29,9 +29,11 @@ Two numbers, named for what they are:
 - headline: modules of OTP the certified build really compiles, each alone as one program, and
   their functions (module_info/0,1 excluded): `per_module_certified` below (`truth.py` units
   `mod:<m>`, the driver's `beamc --certified`, i.e. core `compile_program_certified`), counted
-  only when the top theorem `endToEnd_all` is proved at this commit (`proved.py`). Otherwise 0,
-  with the reason. All of OTP as one program is a column beside it (`otp_whole`, summary
-  `otp whole ok/k fn` or `otp whole rejected`), not the headline.
+  only when the top theorem `endToEnd_all` is proved at this commit (`proved.py`) and every
+  slice's `extract.sh --check` passed on this tree (`proved.py` `extract_check`). Otherwise 0,
+  with the reason; `thm pending` when only the extraction check is missing. All of OTP as one
+  program is a column beside it (`otp_whole`, summary `otp whole ok/k fn` or `otp whole
+  rejected`), not the headline.
 - upper_bound_counterfactual: functions every stage checker the census measures accepts, one
   function at a time (`beamc_bench::headline`). The certified build is all or nothing, so this is
   NOT what it compiles: it is how far the stage checkers would let it get.
@@ -219,6 +221,12 @@ reasons = []
 if not proved["headline_proved"]:
     why = proved["reason"] or next((x["why"] for x in proved["rows"] if x["stage"] == "headline"), "unproved")
     reasons.append(f"endToEnd_all is not proved at this commit: {why}")
+# The proofs are about the Aeneas models: they speak for this commit's Rust only when every slice's
+# `extract.sh --check` passed on this tree (proved.py `extract_check`, from extract-check.sh).
+extract_ok = (proved.get("extract_check") or {}).get("ok") is True
+if not extract_ok:
+    reasons.append("the extracted models are not checked against this commit's Rust: "
+                   + str((proved.get("extract_check") or {}).get("why") or "no extract_check"))
 counted = not reasons
 headline = {
     "functions": pm["functions_compiled"] if counted else 0,
@@ -228,7 +236,7 @@ headline = {
                   "compile_program_certified) compiles each alone as one program, and their functions "
                   "(module_info/0,1 excluded): per_module_certified, not its build side. Counted only when "
                   "endToEnd_all is proved at this commit (axioms only propext, Classical.choice, "
-                  "Quot.sound)",
+                  "Quot.sound) and every slice's extract.sh --check passed on this tree",
     "why_zero": reasons,
 }
 otp_whole = {
@@ -385,7 +393,8 @@ out = {
         "stages_not_measured": [s["stage"] for s in stages if not s["measured"] and s["on_certified_path"]],
     },
     "proofs": {**{k: proved[k] for k in ("table", "checked", "reason", "headline_proved")},
-               **{k: proved.get(k) for k in ("tree", "closure_sha256", "closure_pinned", "pending", "checked_by")}},
+               **{k: proved.get(k) for k in ("tree", "closure_sha256", "closure_pinned", "pending", "checked_by",
+                                     "extract_check")}},
     "stages": stages,
     "per_module_certified": {
         "modules": truth["modules"]["compiled"],
@@ -441,7 +450,9 @@ def si(n):
 
 
 # The theorem and reading (b) lead; the per-module count (the single-module world) follows.
-thm = "proved" if counted else "unproved" if proved["checked"] else "pending" if proved.get("pending") else "unchecked"
+# A proved theorem whose models are not checked against this commit's Rust is pending, not proved.
+thm = ("proved" if counted else "pending" if proved["checked"] and proved["headline_proved"]
+       else "unproved" if proved["checked"] else "pending" if proved.get("pending") else "unchecked")
 def summary_with(b3_text, b1_text=None):
     return "thm {} · b1 {} · b2 {}/{} · {} · hv {} | 1-mod {}/{} ({} fn) · prog {}/{} · mut esc {}/{}, {}/{}".format(
         thm, b1_text or b1_s, b2_counts["b2"], b2_counts["functions"], b3_text, hv_s,

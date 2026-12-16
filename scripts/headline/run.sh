@@ -11,6 +11,8 @@
 #        accept set (CERTIFIED-CLOSED-INPUTS), so nothing this script starts sees them
 #        HEADLINE_PROOFS=1 also builds the proofs and checks the theorems (proved.py); otherwise
 #        every theorem counts as unproved and the headline is 0
+#        HEADLINE_EXTRACT_CHECK=<file>  proofs/scripts/extract-check.sh's result for this tree (see
+#        proved.py); without a passing one the theorem is at most `pending` and the headline is 0
 # out:   <out-dir>/headline.json   the measurement (see combine.py)
 #        <out-dir>/functions.tsv   one row per function: name, index, module, module_info, then one
 #                                  verdict per census stage (accept or reject:<class>), then every
