@@ -76,4 +76,46 @@ theorem funIndexOf_of_closure {E : Type} (ends : BeamcCore.Orch.PipelineEnds E) 
         (fun e => (fun r : Nat × Nat × Nat => r.1 == cf.xentry.val) e.1) from rfl, hk]
       rfl
 
+/-- **The linked rows' x-entries are distinct** (FUNINDEX-OF-IMAGE uniqueness, Fable on #1831): when
+the rows' x-entries strictly increase (`check_local_funs` / `check_linked_indices`, `RowLinked`),
+no two rows share an x-entry. So the row `Image.funIndexOf` finds by x-entry (`List.find?`) is the
+one row with that x-entry: the row beamrt's `program::local_fun` binary-searches by
+`(x-entry, num_free)` (the rows are sorted by x-entry, and the free count is that row's). -/
+theorem rowsOf_xentries_nodup (t : List Std.U8) (first rows : Nat)
+    (mono : ∀ r < rows, ∀ r' < r, rdv t (first + 28 * r') < rdv t (first + 28 * r)) :
+    ((rowsOf t first rows).map (·.1)).Nodup := by
+  unfold rowsOf
+  rw [List.map_map]
+  refine List.Nodup.map_on ?_ List.nodup_range
+  intro a ha b hb e
+  simp only [List.mem_range] at ha hb
+  simp only [Function.comp] at e
+  rcases Nat.lt_trichotomy a b with h | h | h
+  · have := mono b hb a h; omega
+  · exact h
+  · have := mono a ha b h; omega
+
+/-- **Uniqueness on the image** `finish_checked` returns, once `check_linked_indices` accepted it
+(`LinkedRowsChecked`): the linked local fun rows' x-entries are distinct. -/
+theorem linked_rows_xentries_nodup {E : Type} (ends : BeamcCore.Orch.PipelineEnds E) (e0 e1 : E)
+    (m : mach.PhysMachProgram) (target : Target) (c : Bool)
+    (img : BeamcCore.Verify.encode.CompiledProgram)
+    (h : BeamcCore.Orch.finish_checked ends e0 m target c = ok (.Ok img, e1))
+    {fi ff : Slice Std.U32}
+    (linked : BeamcCore.Orch.closure_rows.check_linked_indices img fi ff = ok true) :
+    ∃ rows : List ((Nat × Nat × Nat) × Nat), localFunIndexedRows img = some rows ∧
+      (rows.map (·.1.1)).Nodup := by
+  obtain ⟨tail, first, rows, hL, -, -, hlink⟩ := finish_checked_linked_rows ends e0 e1 m target c img h
+  refine ⟨_, hL, ?_⟩
+  have hn := rowsOf_xentries_nodup tail.val first.val rows.val
+    (fun r hr => (hlink fi ff linked r hr).1)
+  have hlen : (rowsOf tail.val first.val rows.val).length ≤
+      (rowIndicesOf tail.val first.val rows.val).length := by
+    simp [rowsOf, rowIndicesOf]
+  have hz : ((rowsOf tail.val first.val rows.val).zip (rowIndicesOf tail.val first.val rows.val)).map
+      (·.1.1) = (rowsOf tail.val first.val rows.val).map (·.1) := by
+    rw [← List.map_map (g := (·.1)) (f := Prod.fst), List.map_fst_zip _ _ hlen]
+  rw [hz]
+  exact hn
+
 end BeamcProofs.Top.Orch.LocalFuns
