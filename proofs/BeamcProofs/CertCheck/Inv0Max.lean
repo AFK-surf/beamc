@@ -43,53 +43,53 @@ theorem srcStart_of {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.
     tend, mem, ar5, st3, ssa_sym.sym.NONE, st3, ssa_sym.sym.NONE, st0, hsr, hpr, hbf, hl2, hmem,
     by rw [if_pos hheap], h0, by rw [if_pos hheap], rfl⟩
 
-theorem xmaxW_heap (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.Arch) (prog : BeamcProofs.Sim.MachEv.Prog) :
-    (XmaxW runtime arch prog).abi.heap_reg = ssa_sym.sym.NONE := by
-  rw [(xmaxW_isMax runtime arch prog).abi]
+theorem xmaxW_heap (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.Arch) (prog : BeamcProofs.Sim.MachEv.Prog) (tbl : BeamcProofs.Sim.MachEv.AbiTable World) :
+    (XmaxW runtime arch prog tbl).abi.heap_reg = ssa_sym.sym.NONE := by
+  rw [(xmaxW_isMax runtime arch prog tbl).abi]
   simp only [Witness.abi, Witness.none32, ssa_sym.sym.NONE]
   first | rfl | (simp [core.num.U32.MAX]) | (unfold core.num.U32.MAX; rfl) | decide
 
 /-- **`Inv` at index 0 on `max`.** -/
-theorem inv0_max (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.Arch) (prog : BeamcProofs.Sim.MachEv.Prog) (process : Process World)
+theorem inv0_max (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.Arch) (prog : BeamcProofs.Sim.MachEv.Prog) (tbl : BeamcProofs.Sim.MachEv.AbiTable World) (process : Process World)
     (σt : BeamcProofs.Sim.MachEv.State World)
     (hf : σt.func = 0) (hpc : σt.m.pc = 0) (π : Nat → Nat) (R : BeamcProofs.SsaSym.W.Reads)
     (gcG : GcGrows) :
-    Inv (XmaxW runtime arch prog) (fun k => σt.m.regs k) ⟨0, 0, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ 0 π 0 (s0 process (argOf σt 0) (argOf σt 1)) σt :=
-  inv0 (boot_maxW runtime arch prog process σt hf hpc) R gcG
-    (Inv0Witness.srcStartBlock (xmaxW_isMax runtime arch prog))
+    Inv (XmaxW runtime arch prog tbl) (fun k => σt.m.regs k) ⟨0, 0, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ 0 π 0 (s0 process (argOf σt 0) (argOf σt 1)) σt :=
+  inv0 (boot_maxW runtime arch prog tbl process σt hf hpc) R gcG
+    (Inv0Witness.srcStartBlock (xmaxW_isMax runtime arch prog tbl))
 
 /-- **Its conclusion is reached**: on path 0 of cut 0, an accepted run with an arm trace and a
 walk state at index 0, whose target valuation is coherent with `σt` and has the entry CSRs. -/
-theorem inv0_max_fires (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.Arch) (prog : BeamcProofs.Sim.MachEv.Prog) (process : Process World)
+theorem inv0_max_fires (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.Arch) (prog : BeamcProofs.Sim.MachEv.Prog) (tbl : BeamcProofs.Sim.MachEv.AbiTable World) (process : Process World)
     (σt : BeamcProofs.Sim.MachEv.State World)
     (hf : σt.func = 0) (hpc : σt.m.pc = 0) (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) :
-    ∃ ar0 tr y psT lits, Accepted (XmaxW runtime arch prog) 0#usize 0#usize ar0 0#u64 ∧
-      PathTrace (XmaxW runtime arch prog) 0#usize 0#usize tr ∧ 0 < tr.length ∧
-      TgtAt (XmaxW runtime arch prog) 0#usize 0#usize ar0 0#u64 0 y psT lits ∧
+    ∃ ar0 tr y psT lits, Accepted (XmaxW runtime arch prog tbl) 0#usize 0#usize ar0 0#u64 ∧
+      PathTrace (XmaxW runtime arch prog tbl) 0#usize 0#usize tr ∧ 0 < tr.length ∧
+      TgtAt (XmaxW runtime arch prog tbl) 0#usize 0#usize ar0 0#u64 0 y psT lits ∧
       (BeamcProofs.CertCheck.Walk.Facts y.1 →
       ∃ (Zn : BeamcProofs.CertCheck.Region.Zones) (Ew : BeamcProofs.SsaSym.W.WEnv)
         (ρ : Nat → BitVec 64) (φ : Nat → BeamcProofs.RouteB.Checker.MachInv.FlagState),
         CohAtE Zn (BeamcProofs.SsaSym.W.Reads.ofState σt.m) lits (y.1, y.2.1) Ew ρ φ ∧
         Ew.csr = (fun r => some (σt.m.regs r)) ∧
-        ∃ arS0 psS0 wS0, SrcStart (XmaxW runtime arch prog) 0#usize 0#usize ar0 0#u64 arS0 psS0 wS0 ∧
+        ∃ arS0 psS0 wS0, SrcStart (XmaxW runtime arch prog tbl) 0#usize 0#usize ar0 0#u64 arS0 psS0 wS0 ∧
           ∃ (b k : Nat) (arS : BeamcCore.Opt.ssa_sym.sym.Arena) (psS : certcheck_mach.path_check.P)
             (Es : BeamcProofs.SsaSym.Env),
-            SrcSync (XmaxW runtime arch prog) 0#usize (cutBlock (XmaxW runtime arch prog) 0) arS0 psS0 wS0
+            SrcSync (XmaxW runtime arch prog tbl) 0#usize (cutBlock (XmaxW runtime arch prog tbl) 0) arS0 psS0 wS0
               b k arS psS ∧
             BeamcProofs.SsaSym.Ext.EnvDenote (BeamcProofs.SsaSym.Ext.absArena arS) Es
-              (XmaxW runtime arch prog).f (XmaxW runtime arch prog).entry psS
+              (XmaxW runtime arch prog tbl).f (XmaxW runtime arch prog tbl).entry psS
               (s0 process (argOf σt 0) (argOf σt 1)).frame.regs (b, k) ∧
-            ValLink y.1 arS Ew Es ∧
-            BeamcProofs.SsaSym.EnvTyped (XmaxW runtime arch prog).f Es) := by
-  have hX := xmaxW_isMax (World := World) runtime arch prog
+            ValLink arS arS Ew Es ∧
+            BeamcProofs.SsaSym.EnvTyped (XmaxW runtime arch prog tbl).f Es) := by
+  have hX := xmaxW_isMax (World := World) runtime arch prog tbl
   obtain ⟨ar0, hA⟩ := Inv0Witness.accepted hX (pi := 0#usize) (.inl rfl)
   obtain ⟨tr, hT, hlen⟩ := Inv0Witness.pathTrace hX (pi := 0#usize) (.inl rfl)
   obtain ⟨y, psT, lits, ht, hy⟩ := Inv0Witness.tgtAt0 hA
   refine ⟨ar0, tr, y, psT, lits, hA, hT, hlen, ht, fun fa => ?_⟩
   obtain ⟨Zn, Ew, ρ, φ, hc, hcsr, -, -, -, hsrc⟩ :=
-    inv0_max runtime arch prog process σt hf hpc (fun _ => 0) R gcG 0#usize 0#usize ar0 0#u64
+    inv0_max runtime arch prog tbl process σt hf hpc (fun _ => 0) R gcG 0#usize 0#usize ar0 0#u64
       tr (by simp) hA hT hlen (fun j hj => absurd hj (Nat.not_lt_zero _)) y psT lits ht fa hy
-  obtain ⟨arS0, psS0, wS0, hs⟩ := srcStart_of hA (xmaxW_heap runtime arch prog)
+  obtain ⟨arS0, psS0, wS0, hs⟩ := srcStart_of hA (xmaxW_heap runtime arch prog tbl)
   obtain ⟨b, k, arS, psS, Es, hsync, -, -, -, henv, hty, -, -, hlink, -⟩ := hsrc arS0 psS0 wS0 hs
   exact ⟨Zn, Ew, ρ, φ, hc, hcsr, arS0, psS0, wS0, hs, b, k, arS, psS, Es, hsync, henv, hlink, hty⟩
 

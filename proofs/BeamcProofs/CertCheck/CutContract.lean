@@ -161,6 +161,9 @@ structure CutCtx (World : Type) where
   /-- The target's architecture and linked program (the heap view `heapView arch prog` reads). -/
   arch : BeamcProofs.Sim.MachEv.Arch
   prog : BeamcProofs.Sim.MachEv.Prog
+  /-- The runtime-call table of the linked image: the one `ProgOfImage` binds with `prog` (its
+  thunks are the certified ones, `EncodeVerifyRelocs.certified_rt_symbol_true`). -/
+  tbl : BeamcProofs.Sim.MachEv.AbiTable World
 
 /-- **The linked program's facts the cut walk does not check** (`CUTCTX-LINK`, owner V5): the
 compiled function's defining module is the cut's module. The BIF-key half is stated where the
