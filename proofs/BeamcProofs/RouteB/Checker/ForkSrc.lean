@@ -673,4 +673,138 @@ theorem arm_row_step (runtime : Runtime World) (code : Program) (names : ExtCtx)
     exact row_step_core runtime code names rows hb hk hu hs nov1 hn hq nov2 eff' at_ env wf nov bound
       literals hnames noCaught uniq pscope reach safe dsafe
 
+
+/-! ## The arm walk over a block, decomposed -/
+
+section ArmLoops
+open Lean.Order Aeneas.Data.Coinductive ControlFlow
+unseal Result in
+/-- Loop executions that succeed, related to their start state (the relation is built from the end,
+so a bound known of the final state reaches every earlier one). -/
+theorem loop_rel {α β : Type} (body : α → Result (ControlFlow α β)) (R : α → β → Prop)
+    (hcont : ∀ x x' y, body x = ok (cont x') → R x' y → R x y)
+    (hdone : ∀ x y, body x = ok (done y) → R x y) :
+    ∀ x y, loop body x = ok y → R x y := by
+  refine loop.fixpoint_induct body (fun run => ∀ x y, run x = ok y → R x y) ?_ ?_
+  · refine admissible_pi_apply (fun x (r : Result β) => ∀ y, r = ok y → R x y) ?_
+    intro x c hc hgood y hret
+    have hmem := ITree.csup_ret_mem (E := RustEffect) (R := β) (c := c) (value := y) hc hret
+    exact hgood _ hmem y rfl
+  · intro run ih x y hr
+    rw [BeamcProofs.Ssa.bind_eq_ok] at hr
+    obtain ⟨step, hstep, hr⟩ := hr
+    cases step with
+    | cont x' => exact hcont x x' y hstep (ih x' y hr)
+    | done z =>
+      simp at hr
+      subst y
+      exact hdone x z hstep
+end ArmLoops
+
+/-- Rows `k … m-1` of block `b` inside an arm each go on (`arm_row … = none`). -/
+inductive ArmRows (f : ssa.SsaFunction) (px : BeamcCore.CertCheck.certfmt.PathExt) (b : Usize)
+    (pre_len : U32) (pre_env : Slice U32) :
+    Nat → ssa_sym.sym.Arena × BeamcCore.CertCheck.certcheck_mach.path_check.P × U64 → Nat →
+      ssa_sym.sym.Arena × BeamcCore.CertCheck.certcheck_mach.path_check.P × U64 → Prop
+  | refl (k : Nat) (st) : ArmRows f px b pre_len pre_env k st k st
+  | step {k m : Nat} {ar ar' : ssa_sym.sym.Arena} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P}
+      {w w' : U64} {st} (kk : Usize) (hk : kk.val = k)
+      (row : BeamcCore.CertCheck.certcheck_mach.path_check.arm_row ar f px ps b kk pre_len pre_env w =
+        ok (none, ar', ps', w'))
+      (rest : ArmRows f px b pre_len pre_env (k + 1) (ar', ps', w') m st) :
+      ArmRows f px b pre_len pre_env k (ar, ps, w) m st
+
+/-- **`arm_block`**: rows `0 … k-1` go on, then either the terminator (`k` = all rows) gives the
+result, or row `k` does. -/
+theorem arm_block_spec {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
+    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P}
+    {b : Usize} {pre_len : U32} {pre_env : Slice U32} {w w' : U64}
+    {r : BeamcCore.CertCheck.certcheck_mach.path_check.ArmStep}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.arm_block ar f px ps b pre_len pre_env w =
+      ok (r, ar', ps', w')) :
+    ∃ blk, f.blocks.val[b.val]? = some blk ∧ ∃ k st, ArmRows f px b pre_len pre_env 0 (ar, ps, w) k st ∧
+      ((k = blk.instrs.val.length ∧
+          BeamcCore.CertCheck.certcheck_mach.path_check.arm_term st.1 f px st.2.1 b st.2.2 = ok (r, ar', ps', w')) ∨
+       ∃ kk : Usize, kk.val = k ∧
+          BeamcCore.CertCheck.certcheck_mach.path_check.arm_row st.1 f px st.2.1 b kk pre_len pre_env st.2.2 =
+            ok (some r, ar', ps', w')) := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.arm_block at h
+  bindv h as sb with hsb
+  obtain ⟨lt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb
+  refine ⟨_, List.getElem?_eq_getElem lt, ?_⟩
+  bindv h as ⟨ar1, ps1, w1, res⟩ with hl
+  set n := alloc.vec.Vec.len (f.blocks.val[b.val]'lt).instrs with hn
+  have nv : n.val = (f.blocks.val[b.val]'lt).instrs.val.length := by simp [hn, alloc.vec.Vec.len]
+  have key := loop_rel _
+    (fun (x : ssa_sym.sym.Arena × BeamcCore.CertCheck.certcheck_mach.path_check.P × U64 × Usize ×
+        Option BeamcCore.CertCheck.certcheck_mach.path_check.ArmStep)
+      (y : ssa_sym.sym.Arena × BeamcCore.CertCheck.certcheck_mach.path_check.P × U64 ×
+        Option BeamcCore.CertCheck.certcheck_mach.path_check.ArmStep) =>
+      (x.2.2.2.2 = none → x.2.2.2.1.val ≤ n.val →
+        ∃ k st, ArmRows f px b pre_len pre_env x.2.2.2.1.val (x.1, x.2.1, x.2.2.1) k st ∧
+          ((y.2.2.2 = none ∧ k = n.val ∧ (y.1, y.2.1, y.2.2.1) = st) ∨
+           ∃ r kk, y.2.2.2 = some r ∧ kk.val = k ∧
+             BeamcCore.CertCheck.certcheck_mach.path_check.arm_row st.1 f px st.2.1 b kk pre_len pre_env st.2.2 =
+               ok (some r, y.1, y.2.1, y.2.2.1))) ∧
+      (∀ r, x.2.2.2.2 = some r → y = (x.1, x.2.1, x.2.2.1, some r)))
+    ?_ ?_ _ _ hl
+  · obtain ⟨k, st, rows, fin⟩ := key.1 rfl (by simp)
+    refine ⟨k, st, rows, ?_⟩
+    rcases fin with ⟨hres, hk, hst⟩ | ⟨r', kk, hres, hkk, hrow⟩
+    · subst hres; subst hst
+      exact .inl ⟨by rw [hk, nv], h⟩
+    · subst hres
+      exact .inr ⟨kk, hkk, by have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e;
+        obtain ⟨rfl, rfl, rfl, rfl⟩ := e; exact hrow⟩
+  · rintro ⟨xa, xp, xw, xk, xr⟩ x' y hb hR
+    unfold BeamcCore.CertCheck.certcheck_mach.path_check.arm_block_loop.body at hb
+    by_cases hlt : xk < n
+    · rw [if_pos hlt] at hb
+      cases xr with
+      | some r0 =>
+        exact absurd hb (by simp [core.option.Option.is_none])
+      | none =>
+        simp only [core.option.Option.is_none, if_true] at hb
+        bindv hb as ⟨res1, ar2, ps2, w2⟩ with hrow
+        bindv hb as k1 with hk1
+        have e := Result.ok_injective hb; simp only [ControlFlow.cont.injEq] at e; subst e
+        have k1v : k1.val = xk.val + 1 := by scalar_tac
+        refine ⟨fun _ _ => ?_, fun r h => by cases h⟩
+        cases res1 with
+        | none =>
+          obtain ⟨k, st, rows, fin⟩ := hR.1 rfl (by simp only; rw [k1v]; scalar_tac)
+          simp only at rows
+          rw [k1v] at rows
+          exact ⟨k, st, .step xk rfl hrow rows, fin⟩
+        | some r1 =>
+          have hy := hR.2 r1 rfl
+          subst hy
+          exact ⟨xk.val, _, .refl _ _, .inr ⟨r1, xk, rfl, rfl, hrow⟩⟩
+    · rw [if_neg hlt] at hb
+      cases hb
+  · rintro ⟨xa, xp, xw, xk, xr⟩ y hb
+    unfold BeamcCore.CertCheck.certcheck_mach.path_check.arm_block_loop.body at hb
+    have hy : y = (xa, xp, xw, xr) := by
+      by_cases hlt : xk < n
+      · rw [if_pos hlt] at hb
+        cases xr with
+        | none => simp only [core.option.Option.is_none, if_true] at hb
+                  bindv hb as ⟨res1, ar2, ps2, w2⟩ with hrow
+                  bindv hb as k1 with hk1
+                  cases hb
+        | some r0 =>
+          simp only [core.option.Option.is_none] at hb
+          exact (ControlFlow.done.inj (Result.ok_injective hb)).symm
+      · rw [if_neg hlt] at hb
+        exact (ControlFlow.done.inj (Result.ok_injective hb)).symm
+    subst hy
+    refine ⟨fun hr hle => ⟨xk.val, _, .refl _ _, .inl ⟨hr, ?_, rfl⟩⟩, fun r hr => by rw [hr]⟩
+    by_cases hlt : xk < n
+    · rw [if_pos hlt] at hb; rw [hr] at hb
+      simp only [core.option.Option.is_none, if_true] at hb
+      bindv hb as ⟨res1, ar2, ps2, w2⟩ with hrow
+      bindv hb as k1 with hk1
+      cases hb
+    · simp only [not_lt] at hlt; have : n.val ≤ xk.val := hlt; omega
+
 end BeamcProofs.SsaSym.Ext
