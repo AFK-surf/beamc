@@ -3625,10 +3625,12 @@ theorem src_taken_exc_sound (runtime : Runtime World) (code : Program) (names : 
       BeamcCore.CertCheck.certcheck_mach.path_check.exc_decide ar3 ps1 px r.deref t true w1 =
         ok (BeamcCore.CertCheck.certcheck_mach.path_check.EXC_RAISED, ar', ps', w') →
       ∃ vs exc process trace, (xs.val.map (operand entry)).mapM (Operand.read s.frame.regs) = some vs ∧
-        runtime.callBif s.process s.currentModule ma.val fa.val vs = (.raised exc, process, trace) ∧
-        eraseRuntimeEvents trace = []) :
+        runtime.callBif s.process s.currentModule ma.val fa.val vs = (.raised exc, process, trace)) :
     ∃ s' tr, BeamcProofs.Top.resumeStep (FullSsa.step runtime code) s = .next tr s' ∧
-      eraseRuntimeEvents tr = [] ∧
+      (∃ dst ma fa, ∃ xs : alloc.vec.Vec ssa.ValId, ∃ vs exc process trace, ins = .CallBif dst ma fa xs (some t) ∧
+        (xs.val.map (operand entry)).mapM (Operand.read s.frame.regs) = some vs ∧
+        runtime.callBif s.process s.currentModule ma.val fa.val vs = (.raised exc, process, trace) ∧
+        eraseRuntimeEvents tr = eraseRuntimeEvents trace) ∧
       s'.currentModule = m ∧ s'.frame.point.pc = blockPc f base t.val ∧
       EnvDenote (absArena ar') E f entry ps'' s'.frame.regs (t.val, 0) ∧ (absArena ar').WF ∧
       BeamcProofs.Opt.Extracted.Sroa.PReach f (t.val, 0) := by
@@ -3650,7 +3652,7 @@ theorem src_taken_exc_sound (runtime : Runtime World) (code : Program) (names : 
   obtain ⟨dd, hrc, harr, -⟩ := recipeR_exit
     (rel.2.resolve_left (by rcases hkA with h | h <;> rw [h] <;> simp)) hxA hkA
   obtain ⟨ma, fa, xs, rfl⟩ := recipe_effectExit hrc
-  obtain ⟨vs, exc, process, trace, hrd, hcb, herase⟩ := raised dd ma fa xs key r ar3 ps1 w1 rfl hp hex
+  obtain ⟨vs, exc, process, trace, hrd, hcb⟩ := raised dd ma fa xs key r ar3 ps1 w1 rfl hp hex
   -- the lowered row: the BIF call primitive failing to `t`
   obtain ⟨blk', rws, hb', hbe, hcode⟩ := rows
   rw [hb] at hb'
@@ -3694,7 +3696,8 @@ theorem src_taken_exc_sound (runtime : Runtime World) (code : Program) (names : 
   -- the walk state: the pairing and the check move only cursors
   obtain ⟨nb, np, rfl⟩ := pair_barrier_shape hp
   obtain ⟨nd, rfl⟩ := exc_decide_shape hex
-  refine ⟨s', trace ++ tr, hres, by rw [BeamcProofs.Opt.FullPassSound.eraseRuntimeEvents_append, herase, er]; rfl,
+  refine ⟨s', trace ++ tr, hres, ⟨dd, ma, fa, xs, vs, exc, process, trace, rfl, hrd, hcb,
+      by rw [BeamcProofs.Opt.FullPassSound.eraseRuntimeEvents_append, er, List.append_nil]⟩,
     by rw [md']; exact at_.1, pc', ?_, wfEnd, Relation.ReflTransGen.tail reach edge⟩
   rw [regs']
   refine envDenote_edge (envDenote_keep env rfl rfl) (pre01.trans (by rw [← harr]; exact pre2)) edge ht uniq
@@ -3738,10 +3741,14 @@ theorem src_taken_sound (runtime : Runtime World) (code : Program) (names : ExtC
       BeamcCore.CertCheck.certcheck_mach.path_check.exc_decide ar3 ps1 px r.deref t true w1 =
         ok (BeamcCore.CertCheck.certcheck_mach.path_check.EXC_RAISED, ar', ps', w') →
       ∃ vs exc process trace, (xs.val.map (operand entry)).mapM (Operand.read s.frame.regs) = some vs ∧
-        runtime.callBif s.process s.currentModule ma.val fa.val vs = (.raised exc, process, trace) ∧
-        eraseRuntimeEvents trace = []) :
+        runtime.callBif s.process s.currentModule ma.val fa.val vs = (.raised exc, process, trace)) :
     ∃ s' tr, BeamcProofs.Top.resumeStep (FullSsa.step runtime code) s = .next tr s' ∧
-      eraseRuntimeEvents tr = [] ∧
+      (eraseRuntimeEvents tr = [] ∨
+        ∃ blk dst ma fa, ∃ xs : alloc.vec.Vec ssa.ValId, ∃ vs exc process trace, f.blocks.val[b.val]? = some blk ∧
+          blk.instrs.val[k.val]? = some (.CallBif dst ma fa xs (some t)) ∧
+          (xs.val.map (operand entry)).mapM (Operand.read s.frame.regs) = some vs ∧
+          runtime.callBif s.process s.currentModule ma.val fa.val vs = (.raised exc, process, trace) ∧
+          eraseRuntimeEvents tr = eraseRuntimeEvents trace) ∧
       s'.currentModule = m ∧ s'.frame.point.pc = blockPc f base t.val ∧
       EnvDenote (absArena ar') E f entry ps'' s'.frame.regs (t.val, 0) ∧ (absArena ar').WF ∧
       BeamcProofs.Opt.Extracted.Sroa.PReach f (t.val, 0) := by
@@ -3749,10 +3756,12 @@ theorem src_taken_sound (runtime : Runtime World) (code : Program) (names : ExtC
     src_row_taken row
   rcases tk with tk | tk
   case inr =>
-    exact src_taken_exc_sound runtime code names rows hb hk hu hs nov1 hn hq nov2 tk ha bind at_ env
+    obtain ⟨s', tr, h1, ⟨dst, ma, fa, xs, vs, exc, process, trace, hins, hrd, hcb, her⟩, rest⟩ :=
+      src_taken_exc_sound runtime code names rows hb hk hu hs nov1 hn hq nov2 tk ha bind at_ env
       wf bound noCaught uniq pscope reach (u1frame ar2) u1wf
       (fun dst ma fa xs key r ar3 ps1 w1 he => u1raised blk dst ma fa xs ar2 key r ar3 ps1 w1 hb
         (he ▸ hk))
+    exact ⟨s', tr, h1, .inr ⟨blk, dst, ma, fa, xs, vs, exc, process, trace, hb, hins ▸ hk, hrd, hcb, her⟩, rest⟩
   obtain ⟨hk', vi, i1, d, ps1, hdefs, hnd, hj, nov', hx, _, rfl⟩ := tk
   have huses : uses.val = symOperands ins := cc_uses_eq hu
   obtain ⟨n, rfl⟩ := next_dec_shape hnd
@@ -3824,7 +3833,7 @@ theorem src_taken_sound (runtime : Runtime World) (code : Program) (names : ExtC
   have hside := recipe_fallible_exit hrc
   have edge : BeamcProofs.Opt.Extracted.Sroa.PosEdge f (b.val, k.val) (t.val, 0) :=
     ⟨blk, hb, Or.inr (Or.inl ⟨ins, t, hk, hside, rfl, (List.getElem?_eq_some_iff.mp ht).1⟩)⟩
-  refine ⟨s', tr, hres, er, by rw [md']; exact at_.1, pc', ?_, wfup (realized_wf_of rel wf1
+  refine ⟨s', tr, hres, .inl er, by rw [md']; exact at_.1, pc', ?_, wfup (realized_wf_of rel wf1
     (List.Forall₂.length_eq ops) inS (by simp [absInstrSym, absKind, hk'])
     (by simp [absInstrSym, absKind, hk'])), Relation.ReflTransGen.tail reach edge⟩
   rw [regs']
