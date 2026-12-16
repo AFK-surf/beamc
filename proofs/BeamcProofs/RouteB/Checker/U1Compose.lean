@@ -22,8 +22,9 @@ paired BIF barrier:
 Named premises of this Draft (OPEN rows, see `RULES.md`):
 * `words` — **BARRIER-ARGS-AT-EPOCH** (RC #1680): at the barrier, the valuation's word of argument
   node `i` is the machine's argument register `2 + i`;
-* `present` / `term` — **U1-ARGS-PRESENT** (LV): every src operand register holds a value, of the
-  `Term` lane (from `SafeFrom` and the BIF call's typing at the row);
+* `term` — **U1-ARGS-PRESENT** (`term` half): every src operand value is of the `Term` lane (the
+  pending `NotRaw` typing tightening, #1774); the read itself is `u1raised`'s input (`hvs`, P2
+  `f365c6f0`: `src_taken_exc_sound` derives it from `safe`);
 * `key` — **BIF-KEY** (LV / E2): the machine's key register names the src `(ma, fa, |xs|)`;
 * `world`, `nv` — **U1-WORLD** / **U1-NV** (LV): the src process's world is the machine's (an
   `InvBody` conjunct to add), and the walk's justified `SetCC(Eq, result, THE_NON_VALUE)` read
@@ -62,6 +63,24 @@ theorem abiTable_bifDirect_sem (thunkOf : Nat → Option ThunkKind)
     (exportOf : Nat → Nat → Nat → Option (BitVec 64)) :
     ((abiTable (W := W) arch thunkOf unpack exportOf).row (.thunk .bifDirect)).sem = .bifDirect :=
   rfl
+
+/-- A successful operand read gives each operand register a value. -/
+theorem present_of_read {regs : RegFile} {entry : List BeamcCore.Opt.ssa.ValId} :
+    ∀ (xs : List BeamcCore.Opt.ssa.ValId) {vs : List FullVal},
+      (xs.map (operand entry)).mapM (Operand.read regs) = some vs →
+      ∀ i (hi : i < xs.length), ∃ v, regs (slot entry xs[i]) = some v
+  | [], _, _, i, hi => absurd hi (by simp)
+  | x :: xs, vs, h, i, hi => by
+    simp only [List.map_cons, List.mapM_cons] at h
+    cases ha : Operand.read regs (operand entry x) with
+    | none => simp [ha] at h
+    | some a =>
+      cases hb : (xs.map (operand entry)).mapM (Operand.read regs) with
+      | none => simp [ha, hb] at h
+      | some rest =>
+        cases i with
+        | zero => exact ⟨a, by simpa [operand, Operand.read] using ha⟩
+        | succ i => exact present_of_read xs hb i (by simpa using hi)
 
 /-- **The arguments.** The barrier pairing's `BarArgsDenote`, read in a coherent valuation of the
 barrier's epoch whose argument words are the machine's argument registers and whose view lies
@@ -111,14 +130,18 @@ theorem u1raised_at_barrier {tbl : AbiTable W} {runtime : Runtime W} {sm sm' : M
     (live : ∀ i (hi : i < bargs.length), LiveSub Ew ar bargs[i])
     (words : ∀ i (hi : i < bargs.length), arch.arg sm.m (2 + i) = ρ bargs[i].val)
     (vle : Ew.view.Le (heapView arch prog sm))
-    (present : ∀ i (hi : i < xs.length), ∃ v, s.frame.regs (slot entry xs[i]) = some v)
+    {vs : List FullVal} (hvs : (xs.map (operand entry)).mapM (Operand.read s.frame.regs) = some vs)
     (term : ∀ i (hi : i < xs.length) v, s.frame.regs (slot entry xs[i]) = some v →
       valLane v = .Term)
     (nv : sm'.m.regs arch.retReg = theNonValue) :
-    ∃ vs exc process, (xs.map (operand entry)).mapM (Operand.read s.frame.regs) = some vs ∧
+    ∃ exc process,
       runtime.callBif s.process s.currentModule ma.val fa.val vs = (.raised exc, process, tr) := by
   obtain ⟨sat, sem⟩ := barrier_rowSat hc hsem step
-  exact BeamcProofs.RouteB.Checker.Rule6.u1raised_of_barrier sat sem world modm key
-    (args_fullRepr bad pv hep vsem lt live words vle present term) nv
+  obtain ⟨vs', exc, process, hvs', hcb⟩ :=
+    BeamcProofs.RouteB.Checker.Rule6.u1raised_of_barrier sat sem world modm key
+      (args_fullRepr bad pv hep vsem lt live words vle (present_of_read xs hvs) term) nv
+  have e : vs' = vs := Option.some.inj (hvs'.symm.trans hvs)
+  subst e
+  exact ⟨exc, process, hcb⟩
 
 end BeamcProofs.RouteB.Checker.U1Compose
