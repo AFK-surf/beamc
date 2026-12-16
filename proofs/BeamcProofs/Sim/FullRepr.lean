@@ -16,8 +16,8 @@
   `RefinesVal.tuple` whose words represent any value, a binary included (FULLREPR-NESTED-BIN).
   `FullRepr.of_legacy` has the old `legacy` constructor's type: every `RefinesVal` encoding is
   a `FullRepr`; on bitstring-free values the two coincide (`FullRepr.iff_legacy`,
-  `FullReprFacts`). Match contexts, references and remote identities are added as constructors
-  later.
+  `FullReprFacts`). `closure` / `export`: local and export funs. Match contexts, references and
+  remote identities are added as constructors later.
 * `LaneRepr`: raw lanes. `I64` is the word's two's-complement value, `F64` its bits, `Bool` is
   `0` / `1` (the only lane that uses `.bool`; a `Term` boolean is an atom, `fullRepr_not_bool`).
   `RawHeapPtr` is never related.
@@ -172,6 +172,19 @@ inductive FullRepr (h : HeapView) : BitVec 64 → FullVal → Prop where
       h.stable fe = some code → code ≠ 0 →
       FullReprElems h (p + 16) caps →
       FullRepr h (BitVec.ofNat 64 (p + 2)) (.fn (.local m index arity) caps)
+  /-- An export fun `fun M:F/A` at `p + 2` (`TAG_PRIMARY_BOXED`, `term.rs` `HDR_EXPORT`, the
+  layout table at `term.rs:17`): the header with arity `3`, then the module atom, the function
+  atom and the arity as a small integer (`heap.rs` `make_export`; the literal `LitNode::ExternalFun` of
+  `encode/mod.rs`). It captures nothing. The arity is below `256`, the
+  bound of `erlang:make_fun/3` and of a BEAM function's arity; `resolve_call`'s `CallTarget::Fun`
+  branch (`exports.rs:1607-1619`) reads exactly these three words. -/
+  | exportFun {p m f arity : Nat} :
+      p % 8 = 0 → p < 2 ^ 64 →
+      h.stable p = some (makeHeader hdrExport 3) →
+      m < 2 ^ 57 → h.stable (p + 8) = some (encodeAtom m) →
+      f < 2 ^ 57 → h.stable (p + 16) = some (encodeAtom f) →
+      arity < 256 → h.stable (p + 24) = some (encodeSmall arity) →
+      FullRepr h (BitVec.ofNat 64 (p + 2)) (.fn (.exported m f arity) [])
 
 /-- `es` stored in consecutive words of `h.stable` from address `a` (the shape of `RefinesElems`). -/
 inductive FullReprElems (h : HeapView) : Nat → List FullVal → Prop where
@@ -251,6 +264,8 @@ theorem FullRepr.mono {h h' : HeapView} (le : h.Le h') :
   | _, _, .closure al lt ln hd fl hf ml hm ar ha ix hh hx hc hc0 cs =>
     .closure al lt ln (le.1 _ _ hd) fl (le.1 _ _ hf) ml (le.1 _ _ hm) ar (le.1 _ _ ha) ix hh
       (le.1 _ _ hx) (le.1 _ _ hc) hc0 (FullReprElems.mono le cs)
+  | _, _, .exportFun al lt hd ml hm fl hf ar ha =>
+    .exportFun al lt (le.1 _ _ hd) ml (le.1 _ _ hm) fl (le.1 _ _ hf) ar (le.1 _ _ ha)
 
 theorem FullReprElems.mono {h h' : HeapView} (le : h.Le h') :
     ∀ {a : Nat} {es : List FullVal}, FullReprElems h a es → FullReprElems h' a es

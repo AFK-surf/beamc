@@ -107,6 +107,7 @@ theorem fullRepr_tag {h : HeapView} {w : BitVec 64} {v : FullVal} (r : FullRepr 
   | @cons p hw tw hv tv al lt => rw [ptr_mod4 (k := 1) al lt (by decide)]; rfl
   | @tuple p es al lt => rw [ptr_mod4 (k := 2) al lt (by decide)]; rfl
   | closure al lt => rw [ptr_mod4 (k := 2) al lt (by decide)]; rfl
+  | exportFun al lt => rw [ptr_mod4 (k := 2) al lt (by decide)]; rfl
 
 /-- **TAG-EXACT.** Two representations of exactly equal (`=:=`) values have the same primary
 tag. -/
@@ -171,6 +172,8 @@ theorem FullRepr.exactEq_self {h : HeapView} :
   | _, _, .closure _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ cs => by
     rw [FullVal.exactEq.eq_def]; simp only [beq_self_eq_true, Bool.true_and]
     exact FullReprElems.exactEqList_self cs
+  | _, _, .exportFun .. => by
+    rw [FullVal.exactEq.eq_def]; simp [FullVal.exactEqList]
 
 theorem FullReprElems.exactEqList_self {h : HeapView} :
     ∀ {a : Nat} {es : List FullVal}, FullReprElems h a es → FullVal.exactEqList es es = true
@@ -289,6 +292,7 @@ theorem imm_word {h : HeapView} {w : BitVec 64} {v : FullVal} (r : FullRepr h w 
   | cons => simp [reprTag] at t
   | tuple => simp [reprTag] at t
   | closure => simp [reprTag] at t
+  | exportFun => simp [reprTag] at t
 
 /-- `=:=` on an immediate value is equality. -/
 theorem exactEq_imm_eq {v v' : FullVal} (h : v.exactEq v' = true) (t : reprTag v = 3) : v = v' := by

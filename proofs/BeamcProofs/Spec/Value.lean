@@ -248,6 +248,8 @@ def hdrTuple : Nat := 0x00
 def hdrBignumPos : Nat := 0x08
 def hdrBignumNeg : Nat := 0x0C
 def hdrFun : Nat := 0x14
+/-- `abi::HDR_EXPORT` (`0x07 << 2`): an export fun `fun M:F/A` (`term.rs` `HDR_EXPORT`). -/
+def hdrExport : Nat := 0x1C
 def hdrFloat : Nat := 0x18
 def hdrRefcBin : Nat := 0x20
 def hdrHeapBin : Nat := 0x24

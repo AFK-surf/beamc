@@ -652,9 +652,12 @@ inductive RowSem where
   /-- `CallRt ApplyFun` (R-RT-ApplyFun, `beamrt_apply_fun(ctx, Fun, Arity)`, `exports.rs`
   `resolve_fun_impl` / `resolve_local_fun`): a local closure of that arity returns its x-entry
   with its captures loaded into `x_regs[Arity..]` and the arguments kept; a wrong arity is
-  `badarity`, a non-closure `badfun` (return `0`, exception pending). An exported fun
-  (`HDR_EXPORT`) has no behaviour yet (no `FullRepr` for it). No event (`evFunCall` erased). -/
-  | applyFun
+  `badarity`, a non-closure `badfun` (return `0`, exception pending). An export fun
+  (`HDR_EXPORT`, `FullRepr.exportFun`) of that arity is its `M:F/A` resolved as `ApplyMfa` resolves
+  it (`resolveMfa`: `resolve_call`'s `CallTarget::Fun` export branch falls into the same MFA loop,
+  `exports.rs:1607-1619`), of another arity `badarity`. `exportOf` is `applyMfa`'s. No event
+  (`evFunCall` erased). -/
+  | applyFun (exportOf : Nat → Nat → Nat → Option (BitVec 64))
   /-- `CallRt GcAlloc` (R-RT-GcAlloc, `beamrt_gc_alloc(ctx, words)`): returns with room for `words`
   (argument 1) words above the heap top, `heap_top + 8 · words ≤ heap_limit`; the heap top is the
   pinned register (OSBODY writes `heap_top` back and reloads it). No event: the source side's
@@ -700,6 +703,52 @@ def AbiTable.calleeAt (tbl : AbiTable W) (prog : Prog) (f pc : Nat) : Option Cal
 /-- The arguments of a BIF call decoded from words. -/
 def ArgsRepr (h : HeapView) (ws : List (BitVec 64)) (vs : List FullVal) : Prop :=
   List.Forall₂ (FullRepr h) ws vs
+
+/-- **The resolution of `M:F/A`** with the `A` arguments in the `ctx` x registers, after the
+resolver has its target (`exports.rs` `resolve_call`'s MFA loop, `:1620-1760`): the export arm of
+`RowSem.applyFun` (an export fun of the right arity, `CallTarget::Fun`'s export branch,
+`:1607-1619`, falls into this loop). One definition for every row that reaches the loop
+(`applyMfa` takes it over with R2c-a, #1773). Its clauses in the resolver's order:
+* the arguments are the `ctx` x registers only (from `xRegs` on they are in `x_extra`, which no
+  row reads yet: no behaviour past it);
+* an installed NIF of the MFA first (`:1631`): no NIF row yet, so none is installed
+  (`Runtime.nifLoaded`, R-RT-NIF; ROW-APPLY-NIF). `on_load::can_call_nif` is false only for a
+  module behind an `-on_load` hook, and a certified image has none
+  (`certified::gate_on_load_hooks`);
+* then `erlang:apply/2,3`, which the resolver unwraps before any lookup (`is_apply`, `:1645`):
+  no behaviour here (APPLY-VIA-CALLFUN-MACH; the lift unwraps it, `Resolution.closureUnwrap`,
+  APPLY-VIA-CALLFUN);
+* the `on_load` control calls a certified image fail-stops on (`gate_on_load_control`, allowed by
+  `mayExhaust`), not modelled;
+* then a builtin before the exports (`lookup_target_miss`), its result in `x_regs[0]` and
+  `beamc_xret` returned, or `0` with the exception;
+* else the export's x-entry, the arguments kept;
+* else `undef` (`:1405`): `error:undef`, `0` returned, no event, the world unchanged. -/
+def resolveMfa (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
+    (exportOf : Nat → Nat → Nat → Option (BitVec 64)) (s : State W) (tr : Trace) (w₁ : W)
+    (s' : State W) (modAtom funAtom arity : Nat) : Prop :=
+  arity ≤ abi.xRegs ∧
+  runtime.nifLoaded s.proc.world modAtom funAtom arity = false ∧
+  ¬ (prog.atomName modAtom = "erlang" ∧ prog.atomName funAtom = "apply" ∧
+    (arity = 2 ∨ arity = 3)) ∧
+  if F0Builtin (prog.atomName modAtom) (prog.atomName funAtom) arity then
+    ∃ vals outcome,
+      ArgsRepr (heapView arch prog s)
+        ((List.range arity).map (fun i => ctxWord abi s (.xReg i))) vals ∧
+      runtime.bifStep s.proc.world (prog.modAtom s.func) modAtom funAtom vals = (outcome, w₁, tr) ∧
+      match outcome with
+      | .returned v => s'.m.regs arch.retReg = prog.xret ∧
+          FullRepr (heapView arch prog s') (ctxWord abi s' (.xReg 0)) v
+      | .raised e => s'.m.regs arch.retReg = 0 ∧ ExcOf arch abi prog s' e
+  else
+    match exportOf modAtom funAtom arity with
+    | some entry =>
+      tr = [] ∧ w₁ = s.proc.world ∧ s'.m.regs arch.retReg = entry ∧
+      (∀ i < arity, ∀ v, FullRepr (heapView arch prog s) (ctxWord abi s (.xReg i)) v →
+        FullRepr (heapView arch prog s') (ctxWord abi s' (.xReg i)) v)
+    | none =>
+      tr = [] ∧ w₁ = s.proc.world ∧ s'.m.regs arch.retReg = 0 ∧
+        ExcOf arch abi prog s' ⟨.error, .atom atomUndef, .nil⟩
 
 /-- **The interpretation of `RowSem`** (design §2): one definition, against FullSsa's `Runtime W`.
 `w₁` is the world after the row's own effect (signals may then arrive, `RowSat`). -/
@@ -768,7 +817,7 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
         caps ∧
       FullRepr (heapView arch prog s') (s'.m.regs arch.retReg)
         (.fn (.local (prog.modAtom f) index (arch.arg s.m 2).toNat) caps)
-  | .applyFun, s, tr, w₁, s' =>
+  | .applyFun exportOf, s, tr, w₁, s' =>
     ∃ fv vals,
       FullRepr (heapView arch prog s) (arch.arg s.m 1) fv ∧
       (arch.arg s.m 2).toNat = vals.length ∧ vals.length ≤ abi.xRegs ∧
@@ -787,7 +836,15 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
           s'.m.regs arch.retReg = 0 ∧
           ExcOf arch abi prog s' ⟨.error, .tuple [.atom atomBadarity,
             .tuple [fv, vals.foldr FullVal.cons .nil]], .nil⟩
-      | .fn _ _ => False
+      -- An export fun: `fun.word_term(2) != arity` is `badarity` (`exports.rs:1616`), else
+      -- `M:F/A` goes through the MFA loop (`resolveMfa`).
+      | .fn (.exported m f arity) _ =>
+        if arity = vals.length then resolveMfa arch abi prog runtime exportOf s tr w₁ s' m f arity
+        else
+          s'.m.regs arch.retReg = 0 ∧
+          ExcOf arch abi prog s' ⟨.error, .tuple [.atom atomBadarity,
+            .tuple [fv, vals.foldr FullVal.cons .nil]], .nil⟩
+      | .fn (.legacy _) _ => False
       | _ => s'.m.regs arch.retReg = 0 ∧
           ExcOf arch abi prog s' ⟨.error, .tuple [.atom atomBadfun, fv], .nil⟩
   | .gcAlloc, s, tr, w₁, s' =>
@@ -1082,7 +1139,7 @@ def rowOf (arch : Arch) (unpack : BitVec 64 → Option (Nat × Nat × Nat))
     | .resolver =>
       match e.key with
       | .rt .MakeFun => osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) .makeFun
-      | .rt .ApplyFun => osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) .applyFun
+      | .rt .ApplyFun => osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) (.applyFun exportOf)
       | _ => unmodeledRow
     | .specValue | .specBool | .specSign => unmodeledRow
 

@@ -154,6 +154,93 @@ def sym_module(sym):
         return None
     return re.sub(r"_([0-9a-fA-F]{2})", lambda h: chr(int(h.group(1), 16)), m.group(1))
 
+_ADMITTED = None
+
+def export_check(c, fi, fo, fun, arity, stats, fail, atoms, atom_is, exc_error):
+    """C17's export arm (`RowSem.applyFun` on `FullRepr.exportFun`): a wrong arity is `badarity`; the
+    right one is `resolveMfa` of the cell's `M:F/A` (MachEv.lean): no NIF, not `erlang:apply/2,3`,
+    an admitted builtin returns through `beamc_xret` (or `0` with its exception), any other MFA
+    returns its export's x-entry with `x0..x(A-1)` unchanged, else `0` with `error:undef`."""
+    def atom_id(w):
+        return w >> 6 if w is not None and w & 0x3F == 0x0B else None
+    m, f, aw = atom_id(fun.get("m")), atom_id(fun.get("f")), fun.get("arity_word")
+    if (fun.get("header_arity") != 3 or m is None or f is None or aw is None or aw & 0xF != 0xF
+            or (aw >> 4) >= 256):
+        # no FullRepr.exportFun for this cell: the row has no behaviour
+        stats[(c, "c17-export-no-repr-row-not-covered")] += 1
+        return
+    a = aw >> 4
+    if atoms is None or m >= len(atoms) or f >= len(atoms):
+        stats[(c, "fun-undecided")] += 1
+        return
+    mn, fn = atoms[m], atoms[f]
+    raised = exc_error is not None and fo["excClass"] == exc_error
+    if a != arity:
+        stats[(c, "c17-export-badarity")] += 1
+        r = fo["excReason"]
+        ok = (fo["rax"] == 0 and r is not None and r[0] == "tuple" and len(r[1]) == 2 and atom_is(r[1][0], "badarity")
+              and r[1][1][0] == "tuple" and len(r[1][1][1]) == 2)
+        if ok:
+            lst, args = r[1][1][1][1], []
+            while lst and lst[0] == "cons":
+                args.append(lst[1]); lst = lst[2]
+            rf = fo.get("reason_fun") or {}
+            ok = (lst == ["nil"] and (None in fi["x"][:arity] or args == fi["x"][:arity])
+                  and rf.get("kind") == "export" and (rf.get("m"), rf.get("f"), rf.get("arity_word")) == (fun["m"], fun["f"], aw))
+        if not ok:
+            fail("C17 applyFun export badarity", "rax %#x, reason %r" % (fo["rax"], r))
+        if not raised:
+            fail("C17 applyFun export badarity class", "exc_class %r, error is %r" % (fo["excClass"], exc_error))
+        return
+    if mn == "erlang" and fn == "apply" and a in (2, 3):
+        # the resolver unwraps it (`is_apply`); no machine behaviour (APPLY-VIA-CALLFUN-MACH)
+        stats[(c, "c17-export-apply-row-not-covered")] += 1
+        return
+    if a > 16:
+        stats[(c, "c17-beyond-xregs")] += 1
+        return
+    rs = (fo.get("rax_sym") or "").split(" in section")[0]
+    global _ADMITTED
+    if _ADMITTED is None:
+        _ADMITTED = admitted_builtins()
+    builtin = "%s:%s/%d" % (mn, fn, a) in _ADMITTED
+    if fo["rax"] == 0:
+        r = fo["excReason"]
+        if not raised:
+            fail("C17 applyFun export raise class", "exc_class %r, error is %r" % (fo["excClass"], exc_error))
+        if builtin:
+            stats[(c, "c17-export-builtin-raised")] += 1
+        elif atom_is(r, "undef"):
+            stats[(c, "c17-export-undef")] += 1
+        else:
+            fail("C17 applyFun export undef", "%s:%s/%d raised %r, not undef (no admitted builtin)" % (mn, fn, a, r))
+        return
+    if rs == "beamc_xret":
+        if builtin:
+            stats[(c, "c17-export-builtin")] += 1
+        else:
+            # a builtin outside the admitted list: the row's export / undef arms do not cover it
+            stats[(c, "c17-export-nonadmitted-builtin-row-not-covered")] += 1
+        return
+    if builtin:
+        fail("C17 applyFun export order", "%s:%s/%d is an admitted builtin, returned %s" % (mn, fn, a, rs or hex(fo["rax"])))
+        return
+    stats[(c, "c17-export-entry")] += 1
+    # the export's x-entry (`encode/mod.rs` `xentry_symbol`, `beamx__<mod>__<fun>__<arity>`, names
+    # `mangle_into`-escaped) or, for a function gdb names by its dotted alias, `beamx.<mod>.<fun>`
+    dotted = "beamx.%s.%s" % (mn, fn)
+    if not (rs == dotted or (sym_module(rs) == mn and
+            re.fullmatch(r"beamx__.*?__%s__%d" % (re.escape(mangle(fn)), a), rs, re.I))):
+        fail("C17 applyFun export entry", "%s:%s/%d returned %s" % (mn, fn, a, rs or hex(fo["rax"])))
+    if any(v is None for v in fi["x"][:a] + fo["x"][:a]):
+        stats[(c, "fun-undecided")] += 1
+    elif fo["x"][:a] != fi["x"][:a]:
+        fail("C17 applyFun export x registers", "after %r, arguments %r" % (fo["x"][:a], fi["x"][:a]))
+
+def mangle(name):
+    """`encode/mod.rs` `mangle_into`: alphanumerics kept, every other byte `_%02x`."""
+    return "".join(ch if ch.isascii() and ch.isalnum() else "".join("_%02x" % b for b in ch.encode()) for ch in name)
+
 def fun_check(e, stats, fail, atoms, fun_ids, exc_error=None):
     """C16 `RowSem.makeFun` / C17 `RowSem.applyFun` (#1631, U-RT-FUN-ROWS), against the words the
     probe read at the call and at its return (`fun_in` / `fun_out`, probe.py `fun_cell`)."""
@@ -209,7 +296,7 @@ def fun_check(e, stats, fail, atoms, fun_ids, exc_error=None):
     stats[(c, "c17-checked")] += 1
     k = fun.get("kind")
     if k == "export":
-        stats[(c, "c17-export-row-not-covered")] += 1
+        export_check(c, fi, fo, fun, arity, stats, fail, atoms, atom_is, exc_error)
         return
     if k == "fun" and not (fun.get("entry") and fun["entry"]["code"] != 0):
         # an HDR_FUN without a FullRepr (descriptor unreadable, or `code = 0`: a remote descriptor
@@ -340,11 +427,13 @@ def main():
             ok = kind in frc or (kind in rvc and "legacy" in frc)
         elif kind == "fun":
             ok = "closure" in frc
+        elif kind == "export":
+            ok = "exportFun" in frc
         else:
             return legacy_leaf
         if not ok:
             return False
-        if kind in ("heapbin", "refcbin", "subbin", "fun") and nested:
+        if kind in ("heapbin", "refcbin", "subbin", "fun", "export") and nested:
             # a binary inside a cell: only when cells are FullRepr's own constructors
             return "cons" in frc and "tuple" in frc
         return True

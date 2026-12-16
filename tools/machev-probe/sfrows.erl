@@ -79,5 +79,11 @@ fun_rows() ->
     B1 = (catch (id(F1))(1, 2)),
     B2 = (catch (id(not_a_fun))(1)),
     EX = (catch (id(fun ?MODULE:id/1))(9)),
+    %% export funs (C17's export arm, RowSem.applyFun on FullRepr.exportFun): an admitted builtin,
+    %% a wrong arity, a missing function (undef)
+    EB = (catch (id(fun erlang:get_module_info/1))(?MODULE)),
+    EA = (catch (id(fun ?MODULE:id/1))(1, 2)),
+    EU = (catch (id(fun sfrows_missing:nothing/0))()),
     %% `element/2` on the reasons returns a fun inside a cell: C9 on FullRepr.closure
-    {R0, R1, element(4, R3), element(1, element(2, B1)), element(1, element(2, B2)), EX}.
+    {R0, R1, element(4, R3), element(1, element(2, B1)), element(1, element(2, B2)), EX,
+     length(EB), element(1, element(2, EA)), element(1, element(2, EU))}.
