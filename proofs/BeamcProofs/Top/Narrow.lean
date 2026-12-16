@@ -208,7 +208,7 @@ private def NarrowConj (ins : beam.BeamInstr) : Prop :=
 /-- **The narrow check's conjuncts give each admitted opcode's shape** (the one case split over the
 table outside its field theorems). -/
 private theorem admitted_of_conj {ins : beam.BeamInstr} (h : NarrowConj ins)
-    (funs : (ins.opcode = 75#u16 → LiftAdmit.callFunShape ins) ∧ (ins.opcode = 178#u16 → LiftAdmit.callFun2Shape ins))
+    (funs : (ins.opcode = 75#u16 → BeamcProofs.Sim.BeamToSsa.LiftAdmit.callFunShape ins) ∧ (ins.opcode = 178#u16 → BeamcProofs.Sim.BeamToSsa.LiftAdmit.callFun2Shape ins))
     (not171 : ins.opcode ≠ 171#u16) : Admitted ins := by
   obtain ⟨member, src, dst, args, ext, callOnly, last, call⟩ := h
   have mem := member
@@ -227,9 +227,9 @@ private theorem admitted_of_conj {ins : beam.BeamInstr} (h : NarrowConj ins)
   · exact ⟨_, mem_callExtOnly, e, ext (UScalar.eq_of_val_eq (by simp [e])), args⟩
   · exact ⟨_, mem_line, e, trivial, args⟩
   · exact ⟨_, mem_testHeap, e, trivial, args⟩
-  · exact ⟨_, LiftAdmit.mem_callFun, e, funs.1 (UScalar.eq_of_val_eq (by simp [e])), args⟩
+  · exact ⟨_, BeamcProofs.Sim.BeamToSsa.LiftAdmit.mem_callFun, e, funs.1 (UScalar.eq_of_val_eq (by simp [e])), args⟩
   · exact absurd (UScalar.eq_of_val_eq (by simp [e])) not171
-  · exact ⟨_, LiftAdmit.mem_callFun2, e, funs.2 (UScalar.eq_of_val_eq (by simp [e])), args⟩
+  · exact ⟨_, BeamcProofs.Sim.BeamToSsa.LiftAdmit.mem_callFun2, e, funs.2 (UScalar.eq_of_val_eq (by simp [e])), args⟩
 
 
 
@@ -437,8 +437,8 @@ private theorem slice_get {α} {v : Slice α} {i : Usize} {x : α} (h : Slice.in
 
 /-- `call_fun` / `call_fun2` accepted by the narrow check have their admitted shapes. -/
 private theorem narrow_fun_shapes {ins : beam.BeamInstr} (h : ssa.program.narrow_instr ins = ok true) :
-    (ins.opcode = 75#u16 → LiftAdmit.callFunShape ins) ∧
-      (ins.opcode = 178#u16 → LiftAdmit.callFun2Shape ins) := by
+    (ins.opcode = 75#u16 → BeamcProofs.Sim.BeamToSsa.LiftAdmit.callFunShape ins) ∧
+      (ins.opcode = 178#u16 → BeamcProofs.Sim.BeamToSsa.LiftAdmit.callFun2Shape ins) := by
   unfold ssa.program.narrow_instr at h
   constructor
   · intro o
@@ -533,7 +533,7 @@ private theorem narrow_instr_conj {ins : beam.BeamInstr} (h : ssa.program.narrow
     simp only [o171, ↓reduceIte] at h'
     obtain ⟨i, r, l, shape, leaves⟩ := make_fun_narrow_true h'
     rw [vec_deref_val] at shape
-    refine ⟨_, LiftAdmit.mem_makeFun, by simp [o171, LiftAdmit.specMakeFun], ⟨i, r, l, shape⟩, ?_⟩
+    refine ⟨_, BeamcProofs.Sim.BeamToSsa.LiftAdmit.mem_makeFun, by simp [o171, BeamcProofs.Sim.BeamToSsa.LiftAdmit.specMakeFun], ⟨i, r, l, shape⟩, ?_⟩
     rw [shape]
     intro a mem
     simp only [List.mem_cons, List.not_mem_nil, or_false] at mem
