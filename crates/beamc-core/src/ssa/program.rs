@@ -1300,6 +1300,10 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
     } else if ins.opcode == 18 {
         // `deallocate N`.
         ins.args.len() == 1 && matches!(ins.args[0], BeamArg::Unsigned(_))
+    } else if ins.opcode == 2 {
+        // `func_info Module Function Arity`: an arity of at most 255 (`LiftAdmit.funcInfoShape`;
+        // OTP's own `MAX_ARG`), so a function's parameters fit the X area whatever its Y area.
+        ins.args.len() == 3 && arity_below(&ins.args[2])
     } else {
         true
     }
@@ -2744,6 +2748,8 @@ mod frames_tests {
         assert!(narrow_instr(&ins(13, alloc::vec![Unsigned(2), Unsigned(3), Unsigned(1)])));
         assert!(!narrow_instr(&ins(13, alloc::vec![Unsigned(2), BeamArg::AllocList(alloc::vec![]), Unsigned(1)])));
         assert!(narrow_instr(&ins(18, alloc::vec![Unsigned(2)])));
+        assert!(narrow_instr(&ins(2, alloc::vec![BeamArg::Atom(0), BeamArg::Atom(1), Unsigned(255)])));
+        assert!(!narrow_instr(&ins(2, alloc::vec![BeamArg::Atom(0), BeamArg::Atom(1), Unsigned(256)])));
         assert!(!narrow_instr(&ins(136, alloc::vec![Unsigned(1), Unsigned(1)])));
         assert!(narrow_instr(&ins(64, alloc::vec![YReg(0), XReg(1)])));
         assert!(narrow_instr(&ins(64, alloc::vec![XReg(0), YReg(1)])));

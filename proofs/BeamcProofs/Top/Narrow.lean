@@ -560,13 +560,31 @@ private theorem narrow_instr_rest {ins : beam.BeamInstr} (not171 : ins.opcode �
     · simp only [one, ↓reduceIte] at h
       simp at h
   simp only [o18, ↓reduceIte] at h
+  by_cases o2 : ins.opcode = 2#u16
+  · simp only [o2, ↓reduceIte] at h
+    by_cases three : alloc.vec.Vec.len ins.args = 3#usize
+    · simp only [three, ↓reduceIte] at h
+      obtain ⟨a2, h2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      obtain ⟨n, rfl, le⟩ := arity_below_true h
+      have len := vec_len_eq three
+      have g2 := vec_get h2
+      obtain ⟨x, y, z, hl⟩ : ∃ x y z, ins.args.val = [x, y, z] := by
+        match h' : ins.args.val, len with
+        | [x, y, z], _ => exact ⟨x, y, z, rfl⟩
+      rw [hl] at g2
+      have g2' : z = .Unsigned n := by simpa using g2
+      subst g2'
+      exact adm _ mem_funcInfo (by simp [o2, BeamcProofs.Sim.BeamToSsa.LiftAdmit.specFuncInfo]) ⟨x, y, n, hl, le⟩
+    · simp only [three, ↓reduceIte] at h
+      simp at h
+  simp only [o2, ↓reduceIte] at h
   -- The opcodes with no shape: `label`, `func_info`, `int_code_end`, `return`, `line`, `test_heap`.
   have mem := member
   rw [opcodes_eq] at mem
   simp only [List.mem_cons, List.not_mem_nil, or_false] at mem
   rcases mem with e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e
   · exact adm _ mem_label e trivial
-  · exact adm _ mem_funcInfo e trivial
+  · exact absurd (UScalar.eq_of_val_eq (by simp [e])) o2
   · exact adm _ mem_intCodeEnd e trivial
   · exact absurd (UScalar.eq_of_val_eq (by simp [e])) o4
   · exact absurd (UScalar.eq_of_val_eq (by simp [e])) o5
