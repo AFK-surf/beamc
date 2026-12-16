@@ -161,6 +161,30 @@ theorem lowered_call_fun {ctx : Frontend.Context} {pc : Nat} {ins : beamc_core.b
       exact ⟨_, _, ref.symm⟩
     · simp at ref
 
+/-- `call_fun n` (75) lowers to the closure call of `x[n]` on `x[0..n)`, kept into `x0`. -/
+theorem lowered_call_fun_exact {ctx : Frontend.Context} {pc : Nat} {ins : beamc_core.beam.BeamInstr}
+    {is : List FullBeam.Instr} {n : Std.U64} (op : ins.opcode.val = 75) (args : ins.args.val = [.Unsigned n])
+    (byte : n.val ≤ 255) (ref : Frontend.lowerInstruction ctx pc ins = some is) :
+    is = [.callFun (.reg n.val) ((List.range n.val).map FullBeam.Src.reg) (.keep 0)] := by
+  simp only [Frontend.lowerInstruction, op] at ref
+  simp only [lowerSingle, args] at ref
+  simp [arguments, byte] at ref
+  exact ref.symm
+
+/-- `call_fun2 Tag n f` (178) lowers to the closure call of `f` on `x[0..n)`, kept into `x0`. -/
+theorem lowered_call_fun2_exact {ctx : Frontend.Context} {pc : Nat} {ins : beamc_core.beam.BeamInstr}
+    {is : List FullBeam.Instr} {tag f : beamc_core.beam.BeamArg} {n : Std.U64} (op : ins.opcode.val = 178)
+    (args : ins.args.val = [tag, .Unsigned n, f]) (byte : n.val ≤ 255)
+    (ref : Frontend.lowerInstruction ctx pc ins = some is) :
+    ∃ fn, ctx.src f = some fn ∧ is = [.callFun fn ((List.range n.val).map FullBeam.Src.reg) (.keep 0)] := by
+  simp only [Frontend.lowerInstruction, op] at ref
+  simp only [lowerSingle, args] at ref
+  cases hf : ctx.src f with
+  | none => simp [hf] at ref
+  | some fn =>
+    simp [hf, arguments, byte] at ref
+    exact ⟨fn, rfl, ref.symm⟩
+
 /-- What a local tail call (`call_last` 5 / `call_only` 6) lowers to: `callLocal` of the entry PC of
 the function its label enters (the label is resolved to an instruction index after a `func_info`
 of the call's arity, `Frontend.callLocal`), with the X registers as arguments. -/
