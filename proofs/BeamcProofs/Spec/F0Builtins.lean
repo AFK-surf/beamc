@@ -85,7 +85,10 @@ namespace BeamcProofs.Spec
 /-- `(module, function, arity)` of every builtin F0 may call. -/
 def f0Builtins : List (String × String × Nat) :=
   [("erlang", "get_module_info", 1), ("erlang", "get_module_info", 2), ("erlang", "display", 1),
-    ("erlang", "halt", 2), ("erlang", "load_nif", 2)]
+    ("erlang", "halt", 2), ("erlang", "load_nif", 2),
+    ("erlang", "spawn", 3),
+    ("erts_internal", "spawn_system_process", 3),
+    ("erlang", "unregister", 1), ("ets", "whereis", 1)]
 
 /-- The builtin `m:f/n` is in the F0 fragment. -/
 def F0Builtin (m f : String) (n : Nat) : Prop := (m, f, n) ∈ f0Builtins
