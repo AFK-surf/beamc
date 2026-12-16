@@ -1531,11 +1531,20 @@ theorem opnd_b (small : T.nodes.val.length ≤ 4294967295) {ar : Arena}
 Named premises (P1 12-14 rulings): the meaning of the `LitC`, `Fresh` and load rows, and of the
 `no_ovf` flag literal. Their frames (`Grows`) are proved here. -/
 
+/-- `alive_leaf` (WORD-ALIVE) returns the leaf itself or `NONE`. -/
+theorem alive_leaf_eq {alive : Slice U32} {n i : U32}
+    (h : certcheck_word.alive_leaf alive n = ok i) : i = n ∨ i = ssa_sym.sym.NONE := by
+  unfold certcheck_word.alive_leaf at h
+  obtain ⟨found, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases found
+  · exact .inr (Result.ok_injective h).symm
+  · exact .inl (Result.ok_injective h).symm
+
 /-- The value part of `RowSound` on the rows whose node satisfies `P`. -/
 def RowSem (lits : certcheck_word.Lits) (epoch : U32)
     (P : BeamcCore.Opt.ssa_sym.sym.Node → Prop) : Prop :=
-  ∀ ar (memo : Slice (U32 × U32)) top r ar' n, ar.nodes.val[top.val]? = some n → P n →
-    certcheck_word.row ar lits memo top epoch = ok (r, ar') → r ≠ ssa_sym.sym.NONE →
+  ∀ (alive : Slice U32) ar (memo : Slice (U32 × U32)) top r ar' n, ar.nodes.val[top.val]? = some n →
+    P n → certcheck_word.row ar lits alive memo top epoch = ok (r, ar') → r ≠ ssa_sym.sym.NONE →
     (∀ p ∈ memo.val, Good T E V ρ ar p.1 p.2) → KidsDone ar memo top → Good T E V ρ ar' top r
 
 /-- **`AddLive`** (P1 12-15 01:29, (i)): `Arena::add` keeps its operands' value nodes live.
@@ -1573,12 +1582,12 @@ set_option maxHeartbeats 1600000 in
 theorem row_sound (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤ 4294967295)
     (hovT : T.overflow = false) {f' : BeamcCore.Opt.ssa.SsaFunction}
     (vs : BeamcProofs.RouteB.Cut.Word.ValSem f' V T E)
-    {lits : certcheck_word.Lits} {epoch : U32}
+    {lits : certcheck_word.Lits} {alive : Slice U32} {epoch : U32}
     (hlits : BeamcProofs.RouteB.Cut.Word.LitsTrue ρ lits)
     (litc : @RowSem T E V ρ lits epoch IsLitC) (fresh : @RowSem T E V ρ lits epoch IsFresh)
     (load : @RowSem T E V ρ lits epoch IsLoadOp) (novf : @NoOvfSem T E ρ lits)
     (addlive : @AddLive T E) :
-    RowSound lits epoch (Good T E V ρ) := by
+    RowSound lits alive epoch (Good T E V ρ) := by
   intro ar memo top r ar' h
   have hrow := h
   unfold certcheck_word.row at h
@@ -1587,14 +1596,20 @@ theorem row_sound (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
   have ovT : ∀ x : Arena, Grows x T → x.overflow = false := fun x h => not_overflow_of_grows h hovT
   cases n1 <;> try (dsimp only at h; exact none_row (Grows.refl _) h)
   case Val k =>
-    dsimp only at h; ok_inj h; obtain ⟨rfl, rfl⟩ := h
-    exact ⟨Grows.refl _, fun _ _ _ => row_val hp vs hn⟩
+    dsimp only at h
+    obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+    ok_inj h; obtain ⟨rfl, rfl⟩ := h
+    rcases alive_leaf_eq hi with rfl | rfl
+    · exact ⟨Grows.refl _, fun _ _ _ => row_val hp vs hn⟩
+    · exact ⟨Grows.refl _, fun hr => absurd rfl hr⟩
   case Fresh k =>
-    dsimp only at h; ok_inj h; obtain ⟨rfl, rfl⟩ := h
-    exact ⟨Grows.refl _, fun hr hm hk => fresh _ _ _ _ _ _ hn trivial hrow hr hm hk⟩
+    dsimp only at h
+    obtain ⟨i, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    ok_inj h; obtain ⟨rfl, rfl⟩ := h
+    exact ⟨Grows.refl _, fun hr hm hk => fresh _ _ _ _ _ _ _ hn trivial hrow hr hm hk⟩
   case LitC k =>
     dsimp only at h
-    exact ⟨intern_grows h, fun hr hm hk => litc _ _ _ _ _ _ hn trivial hrow hr hm hk⟩
+    exact ⟨intern_grows h, fun hr hm hk => litc _ _ _ _ _ _ _ hn trivial hrow hr hm hk⟩
   case NilC =>
     dsimp only at h
     obtain ⟨g, gd⟩ := row_imm hp hovT (val_nilC hn) h
@@ -1790,7 +1805,7 @@ theorem row_sound (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
     have loadG : ∀ k, (k = 7 ∨ k = 8 ∨ k = 9) → o.val = k → Grows ar ar' →
         Grows ar ar' ∧ (r ≠ ssa_sym.sym.NONE → (∀ p ∈ memo.val, Good T E V ρ ar p.1 p.2) →
           KidsDone ar memo top → Good T E V ρ ar' top r) :=
-      fun k hk ok g => ⟨g, fun hr hm hkd => load _ _ _ _ _ _ hn (by show o.val = 7 ∨ o.val = 8 ∨ o.val = 9; omega) hrow hr hm hkd⟩
+      fun k hk ok g => ⟨g, fun hr hm hkd => load _ _ _ _ _ _ _ hn (by show o.val = 7 ∨ o.val = 8 ∨ o.val = 9; omega) hrow hr hm hkd⟩
     by_cases t7 : o.val = 7
     · rw [if_pos ((op_iff c7).2 t7)] at h
       refine loadG 7 (.inl rfl) t7 ?_
@@ -1927,7 +1942,7 @@ theorem wexpand_sound (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length
     (load : @RowSem T E V ρ lits ep IsLoadOp) (novf : @NoOvfSem T E ρ lits)
     (addlive : @AddLive T E) :
     BeamcProofs.RouteB.Cut.Word.WexpandSound V E ρ T lits ep := by
-  intro ar0 n work wn ar1 work1 h hwn pre ov1 hl v hv
+  intro alive ar0 n work wn ar1 work1 h hwn pre ov1 hl v hv
   have hs := (wexpand_sound_of (lits := lits) (epoch := ep) (Good := Good T E V ρ)
     (fun _ _ _ _ g x => good_mono g x)
     (row_sound hp small hovT vs hlits litc fresh load novf addlive) h).2 hwn
@@ -2015,13 +2030,18 @@ theorem none_grows {ar0 ar ar' : Arena} {r : U32} (g : Grows ar0 ar)
 set_option maxHeartbeats 1600000 in
 /-- **Every row grows the arena** (prefix, sticky overflow). -/
 theorem row_grows {ar ar' : Arena} {lits : certcheck_word.Lits} {memo : Slice (U32 × U32)}
-    {top r epoch : U32} (h : certcheck_word.row ar lits memo top epoch = ok (r, ar')) :
+    {alive : Slice U32} {top r epoch : U32}
+    (h : certcheck_word.row ar lits alive memo top epoch = ok (r, ar')) :
     Grows ar ar' := by
   unfold certcheck_word.row at h
   obtain ⟨n1, -, h⟩ := (bind_eq_ok _ _ _).mp h
   cases n1 <;> try (dsimp only at h; exact none_grows (Grows.refl _) h)
-  case Val k => dsimp only at h; ok_inj h; obtain ⟨-, rfl⟩ := h; exact Grows.refl _
-  case Fresh k => dsimp only at h; ok_inj h; obtain ⟨-, rfl⟩ := h; exact Grows.refl _
+  case Val k =>
+    dsimp only at h; obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    ok_inj h; obtain ⟨-, rfl⟩ := h; exact Grows.refl _
+  case Fresh k =>
+    dsimp only at h; obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    ok_inj h; obtain ⟨-, rfl⟩ := h; exact Grows.refl _
   case LitC k => dsimp only at h; exact intern_grows h
   case NilC => dsimp only at h; exact BeamcProofs.CertCheck.AddSound.imm_grows h
   case F64C b => dsimp only at h; exact BeamcProofs.CertCheck.AddSound.imm_grows h
@@ -2211,7 +2231,7 @@ theorem row_grows {ar ar' : Arena} {lits : certcheck_word.Lits} {memo : Slice (U
 
 /-- **`WexpandFrameThm`**: `wexpand` only appends to the arena and keeps `overflow` set. -/
 theorem wexpandFrameThm : BeamcProofs.RouteB.Cut.Word.WexpandFrameThm := by
-  intro ar0 lits n ep work wn ar1 work1 h
+  intro ar0 lits alive n ep work wn ar1 work1 h
   exact (wexpand_sound_of (lits := lits) (epoch := ep) (Good := fun _ _ _ => True)
     (fun _ _ _ _ _ _ => trivial) (fun _ _ _ _ _ h => ⟨row_grows h, fun _ _ _ => trivial⟩) h).1
 

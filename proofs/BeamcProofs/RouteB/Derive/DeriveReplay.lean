@@ -236,7 +236,7 @@ theorem sat_vals_ok {ρ : Nat → BitVec 64} {σ : Nat → Bool → Prop} {g : c
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_derive.St} {w w' : U64} {j : Usize}
     {d : alloc.vec.Vec (U32 × certcheck_derive.Dom)} {x : alloc.vec.Vec (U32 × U64)}
     {r : alloc.vec.Vec (U8 × U32 × U32)} {v : alloc.vec.Vec (U32 × Bool)} {b bd : Bool}
-    (h : certcheck_derive.row_saturate_loop3 ar g.epoch g.lits g.vals g.lit_kinds g.unborn g.goal
+    (h : certcheck_derive.row_saturate_loop3 ar g.epoch g.lits g.vals g.lit_kinds g.unborn g.alive g.goal
       st w j = ok (ar', d, x, r, v, b, bd, w')) :
     ar'.nodes.val <+: T.nodes.val →
     ar.nodes.val <+: ar'.nodes.val ∧ (Sem ρ ar' → Inv ρ σ st → Inv ρ σ ⟨d, x, r, v, b, bd⟩) := by
@@ -329,7 +329,7 @@ theorem sat_vals2_mono {ρ : Nat → BitVec 64} {σ : Nat → Bool → Prop} {g 
     {T : BeamcCore.Opt.ssa_sym.sym.Arena} (VR : ValRows ρ σ g T) {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {w w' : U64} {j : Usize}
     {d d' : alloc.vec.Vec (U32 × certcheck_derive.Dom)} {x x' : alloc.vec.Vec (U32 × U64)}
     {r r' : alloc.vec.Vec (U8 × U32 × U32)} {v v' : alloc.vec.Vec (U32 × Bool)} {b bd b' bd' : Bool}
-    (h : certcheck_derive.row_saturate_loop2 ar g.epoch g.lits g.vals g.lit_kinds g.unborn g.goal
+    (h : certcheck_derive.row_saturate_loop2 ar g.epoch g.lits g.vals g.lit_kinds g.unborn g.alive g.goal
       d x r v b bd w j = ok (ar', d', x', r', v', b', bd', w')) :
     ar'.nodes.val <+: T.nodes.val → ar.nodes.val <+: ar'.nodes.val := by
   unfold certcheck_derive.row_saturate_loop2 at h
@@ -592,18 +592,20 @@ theorem vec_push_ok' {α} {v : alloc.vec.Vec α} {x : α} {w : alloc.vec.Vec α}
 /-- The copy of `Γ.vals` into the start state (and `Γ`'s fields, returned unchanged). -/
 theorem replay_vals_ok {g : certcheck_derive.Gamma} {v : alloc.vec.Vec (U32 × Bool)} {i : Usize}
     {e : U32} {l : certcheck_word.Lits} {gv : alloc.vec.Vec (U32 × Bool)}
-    {lk : alloc.vec.Vec (U32 × U64)} {ub : alloc.vec.Vec U32} {goal : U32}
+    {lk : alloc.vec.Vec (U32 × U64)} {ub al : alloc.vec.Vec U32} {goal : U32}
     {v3 : alloc.vec.Vec (U32 × Bool)} (hv : ∀ p ∈ v.val, p ∈ g.vals.val)
-    (h : certcheck_derive.derive_replay_range_loop0 g v i = ok (e, l, gv, lk, ub, goal, v3)) :
-    e = g.epoch ∧ l = g.lits ∧ gv = g.vals ∧ lk = g.lit_kinds ∧ ub = g.unborn ∧ goal = g.goal ∧
+    (h : certcheck_derive.derive_replay_range_loop0 g v i = ok (e, l, gv, lk, ub, al, goal, v3)) :
+    e = g.epoch ∧ l = g.lits ∧ gv = g.vals ∧ lk = g.lit_kinds ∧ ub = g.unborn ∧ al = g.alive ∧
+      goal = g.goal ∧
       ∀ p ∈ v3.val, p ∈ g.vals.val := by
   unfold certcheck_derive.derive_replay_range_loop0 at h
   refine BeamcProofs.Opt.Escape.loop_success _
     (fun (q : alloc.vec.Vec (U32 × Bool) × Usize) => ∀ p ∈ q.1.val, p ∈ g.vals.val)
     (fun (r : U32 × certcheck_word.Lits × alloc.vec.Vec (U32 × Bool) × alloc.vec.Vec (U32 × U64) ×
-        alloc.vec.Vec U32 × U32 × alloc.vec.Vec (U32 × Bool)) =>
+        alloc.vec.Vec U32 × alloc.vec.Vec U32 × U32 × alloc.vec.Vec (U32 × Bool)) =>
       r.1 = g.epoch ∧ r.2.1 = g.lits ∧ r.2.2.1 = g.vals ∧ r.2.2.2.1 = g.lit_kinds ∧
-        r.2.2.2.2.1 = g.unborn ∧ r.2.2.2.2.2.1 = g.goal ∧ ∀ p ∈ r.2.2.2.2.2.2.val, p ∈ g.vals.val)
+        r.2.2.2.2.1 = g.unborn ∧ r.2.2.2.2.2.1 = g.alive ∧ r.2.2.2.2.2.2.1 = g.goal ∧
+        ∀ p ∈ r.2.2.2.2.2.2.2.val, p ∈ g.vals.val)
     ?_ ?_ _ _ hv h
   · rintro ⟨v1, i1⟩ ⟨v2, i2⟩ inv hb
     unfold certcheck_derive.derive_replay_range_loop0.body at hb
@@ -629,7 +631,7 @@ theorem replay_vals_ok {g : certcheck_derive.Gamma} {v : alloc.vec.Vec (U32 × B
       peel_bind hb as v1'
       peel_bind hb as i3
       simp at hb
-    · ok_inj hb; subst hb; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, inv⟩
+    · ok_inj hb; subst hb; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, inv⟩
 
 /-- The step loop: `Inv` guarded by the current arena being a prefix of `T`. -/
 theorem replay_steps_ok {ρ : Nat → BitVec 64} {σ : Nat → Bool → Prop} {g : certcheck_derive.Gamma}
@@ -638,7 +640,7 @@ theorem replay_steps_ok {ρ : Nat → BitVec 64} {σ : Nat → Bool → Prop} {g
     {w w' : U64} {st st' : certcheck_derive.St}
     (hI : ar.nodes.val <+: T.nodes.val → Inv ρ σ st)
     (h : certcheck_derive.derive_replay_range_loop1 ar g.epoch g.lits g.vals g.lit_kinds g.unborn
-      g.goal steps e w st s = ok (ar', w', st')) :
+      g.alive g.goal steps e w st s = ok (ar', w', st')) :
     ar'.nodes.val <+: T.nodes.val → Inv ρ σ st' := by
   unfold certcheck_derive.derive_replay_range_loop1 at h
   refine BeamcProofs.Opt.Escape.loop_success _
@@ -690,7 +692,7 @@ theorem replay_steps_prefix {ρ : Nat → BitVec 64} {σ : Nat → Bool → Prop
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {steps : Slice certcheck_derive.Step} {e s : Usize}
     {w w' : U64} {st st' : certcheck_derive.St}
     (h : certcheck_derive.derive_replay_range_loop1 ar g.epoch g.lits g.vals g.lit_kinds g.unborn
-      g.goal steps e w st s = ok (ar', w', st')) :
+      g.alive g.goal steps e w st s = ok (ar', w', st')) :
     ar'.nodes.val <+: T.nodes.val → ar.nodes.val <+: ar'.nodes.val := by
   unfold certcheck_derive.derive_replay_range_loop1 at h
   refine BeamcProofs.Opt.Escape.loop_success _
@@ -745,12 +747,12 @@ theorem derive_prefix {ρ : Nat → BitVec 64} {σ : Nat → Bool → Prop} {g :
     (h : certcheck_derive.derive_replay_range ar g steps first e w = ok (st, T, w')) :
     ar.nodes.val <+: T.nodes.val := by
   unfold certcheck_derive.derive_replay_range at h
-  obtain ⟨⟨i, l, v, v1, v2, i1, v3⟩, h0, h2⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨i, l, v, v1, v2, va, i1, v3⟩, h0, h2⟩ := (bind_eq_ok _ _ _).mp h
   clear h
   try simp only [uncurry_apply_pair] at h2
-  obtain ⟨e0, e1, e2, e3, e4, e5, -⟩ := replay_vals_ok (by intro p hp; simp at hp) h0
+  obtain ⟨e0, e1, e2, e3, e4, e6, e5, -⟩ := replay_vals_ok (by intro p hp; simp at hp) h0
   clear h0
-  subst e0 e1 e2 e3 e4 e5
+  subst e0 e1 e2 e3 e4 e6 e5
   obtain ⟨b, -, h3⟩ := (bind_eq_ok _ _ _).mp h2
   clear h2
   obtain ⟨b1, -, h4⟩ := (bind_eq_ok _ _ _).mp h3
@@ -773,12 +775,12 @@ theorem derive_inv {ρ : Nat → BitVec 64} {σ : Nat → Bool → Prop} {g : ce
     (h : certcheck_derive.derive_replay_range ar g steps first e w = ok (st, T, w')) :
     Inv ρ σ st := by
   unfold certcheck_derive.derive_replay_range at h
-  obtain ⟨⟨i, l, v, v1, v2, i1, v3⟩, h0, h2⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨i, l, v, v1, v2, va, i1, v3⟩, h0, h2⟩ := (bind_eq_ok _ _ _).mp h
   clear h
   try simp only [uncurry_apply_pair] at h2
-  obtain ⟨e0, e1, e2, e3, e4, e5, hv3⟩ := replay_vals_ok (by intro p hp; simp at hp) h0
+  obtain ⟨e0, e1, e2, e3, e4, e6, e5, hv3⟩ := replay_vals_ok (by intro p hp; simp at hp) h0
   clear h0
-  subst e0 e1 e2 e3 e4 e5
+  subst e0 e1 e2 e3 e4 e6 e5
   obtain ⟨b, -, h3⟩ := (bind_eq_ok _ _ _).mp h2
   clear h2
   obtain ⟨b1, -, h4⟩ := (bind_eq_ok _ _ _).mp h3
