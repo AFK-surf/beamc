@@ -479,8 +479,8 @@ private theorem narrow_fun_shapes {ins : beam.BeamInstr} (h : ssa.program.narrow
       generalize ins.args.val = args at len g1 ⊢
       match args, len with
       | [x, y, z], _ =>
-        simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at g1
-        subst g1
+        have g1' : y = .Unsigned n := by simpa using g1
+        subst g1'
         exact ⟨x, z, n, rfl, le⟩
     · simp [three] at h
 
