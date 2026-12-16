@@ -940,4 +940,164 @@ theorem arm_rows_sound (runtime : Runtime World) (code : Program) (names : ExtCt
       rw [BeamcProofs.Opt.FullPassSound.eraseRuntimeEvents_append, er1, er2]; rfl, md2, pc2, env2, wf2, rc2,
       nov3, p1.trans p3, inv3⟩
 
+
+/-! ## An arm's edges -/
+
+open BeamcProofs.Opt.Extracted.SinkLayout (UniqueDefs) in
+/-- **An arm's terminator, then the binding into its target** (`arm_term … = Next t a`, then
+`arm_bind` at the next block): one resumed src step to row 0 of `t`. -/
+theorem arm_edge_step (runtime : Runtime World) (code : Program) (names : ExtCtx)
+    {f : ssa.SsaFunction} {base m : Nat} {entry : List ssa.ValId} {link : Link}
+    {px : BeamcCore.CertCheck.certfmt.PathExt} {b : Usize} {pre_len : U32} {pre_env : Slice U32}
+    {ar ar' : ssa_sym.sym.Arena} {ps ps' ps'' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {w w' : U64} {t : U32}
+    {a : alloc.vec.Vec U32} {E : Env} {s : State World} {blk : ssa.SsaBlock}
+    (rows : RowsAt names code m f base entry link b.val) (hb : f.blocks.val[b.val]? = some blk)
+    (term : BeamcCore.CertCheck.certcheck_mach.path_check.arm_term ar f px ps b w = ok (BeamcCore.CertCheck.certcheck_mach.path_check.ArmStep.Next t a, ar', ps', w'))
+    (bspec : ∃ tblk, f.blocks.val[t.val]? = some tblk ∧ tblk.params.val.length = a.deref.val.length ∧
+      ps''.readable = ps'.readable ∧
+      (∀ w : ssa.ValId, w ∉ tblk.params.val → (envOf ps'')[w.val]? = (envOf ps')[w.val]?) ∧
+      (tblk.params.val.Nodup → ∀ q (h1 : q < tblk.params.val.length) (h2 : q < a.deref.val.length),
+        (envOf ps'')[(tblk.params.val[q]'h1).val]? = some (a.deref.val[q]'h2).val))
+    (at_ : s.currentModule = m ∧ s.frame.point.pc = blockPc f base b.val + blk.instrs.val.length)
+    (env : EnvDenote (absArena ar) E f entry ps s.frame.regs (b.val, blk.instrs.val.length))
+    (wf : (absArena ar).WF) (nov : ar'.overflow = false) (bound : (absArena ar').length + 4 < NONE)
+    (uniq : UniqueDefs f) (pterm : BeamcProofs.Opt.Extracted.Sroa.PTermScoped f)
+    (reach : BeamcProofs.Opt.Extracted.Sroa.PReach f (b.val, blk.instrs.val.length))
+    (safe : BeamcProofs.Top.SafeFrom (FullSsa.step runtime code) s)
+    (struct : BeamcProofs.Ssa.StructOK f) (dsafe : DstSafe f)
+    {Inv : ssa_sym.sym.Arena → BeamcCore.CertCheck.certcheck_mach.path_check.P → Prop}
+    (dec : ArmDecideSound E Inv) (inv : ∀ a, absArena ar <+: absArena a → Inv a ps) :
+    ∃ s' tr, BeamcProofs.Top.resumeStep (FullSsa.step runtime code) s = .next tr s' ∧
+      eraseRuntimeEvents tr = [] ∧
+      s'.currentModule = m ∧ s'.frame.point.pc = blockPc f base t.val ∧
+      EnvDenote (absArena ar') E f entry ps'' s'.frame.regs (t.val, 0) ∧ (absArena ar').WF ∧
+      BeamcProofs.Opt.Extracted.Sroa.PReach f (t.val, 0) ∧ absArena ar <+: absArena ar' := by
+  obtain ⟨blk', uses, ops, ar1, cond, edges, e, arm, hb', hj, hu, hs, nov1, hn, hts, he, het, hav, eff⟩ :=
+    arm_term_next term
+  rw [hb] at hb'
+  cases hb'
+  have bound' : (absArena ar').length < NONE := by omega
+  have H : absArena ar1 <+: absArena ar' ∧ ((absArena ar1).WF → (absArena ar').WF) ∧
+      envOf ps' = envOf ps ∧ ps'.readable = ps.readable ∧
+      (Inv ar1 ps → cond ≠ BeamcCore.CertCheck.ssa_sym.sym.NONE →
+        ((denoteFails (absArena ar') E cond.val).isSome ∨ (denote (absArena ar') E cond.val).isSome) →
+        denoteFails (absArena ar') E cond.val = some (decide (arm = 0#u32)) ∨
+        denote (absArena ar') E cond.val = some (.bool (decide (arm = 0#u32)))) := by
+    rcases eff with ⟨hc, rfl, rfl⟩ | ⟨hc, hl2, ps1, v, hdec, ov3, hv, rfl⟩
+    · exact ⟨List.prefix_refl _, id, rfl, rfl, fun _ h => absurd hc h⟩
+    · obtain ⟨n, rfl⟩ := arm_decide_shape hdec
+      obtain ⟨p, wup, dd⟩ := dec _ _ _ _ _ _ _ _ _ _ hdec ov3 bound'
+      exact ⟨p, wup, rfl, rfl, fun hi _ hs' => (dd hi).2 _ rfl hs'⟩
+  obtain ⟨p1, wup, envps, readps, condv⟩ := H
+  have bound1 : (absArena ar1).length < NONE := by have := p1.length_le; omega
+  have pre01 : absArena ar <+: absArena ar1 := by
+    unfold BeamcCore.CertCheck.certcheck_mach.path_check.syms at hs
+    exact syms_loop_prefix ar ar _ _ _ _ (fun _ _ => List.prefix_refl _) hs nov1 bound1
+  obtain ⟨s', tr, hstep, er, md, pc, env', wf', rc⟩ :=
+    edge_step_core runtime code names rows hb hj hu hs nov1 hn hts he het hav
+      ⟨p1, wup, envps, readps, condv (inv _ pre01)⟩ bspec
+      at_ env wf nov bound uniq pterm reach safe struct dsafe
+  exact ⟨s', tr, hstep, er, md, pc, env', wf', rc, pre01.trans p1⟩
+
+/-- `arm_bind`'s result, in the form `edge_step_core` takes. -/
+theorem arm_bind_bspec {ar : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
+    {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {pre_env : Slice U32} {pre_len t : U32} {a : alloc.vec.Vec U32}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.arm_bind ar f ps pre_env pre_len t a.deref = ok (true, ps')) :
+    ∃ tblk, f.blocks.val[t.val]? = some tblk ∧ tblk.params.val.length = a.deref.val.length ∧
+      ps'.readable = ps.readable ∧
+      (∀ w : ssa.ValId, w ∉ tblk.params.val → (envOf ps')[w.val]? = (envOf ps)[w.val]?) ∧
+      (tblk.params.val.Nodup → ∀ q (h1 : q < tblk.params.val.length) (h2 : q < a.deref.val.length),
+        (envOf ps')[(tblk.params.val[q]'h1).val]? = some (a.deref.val[q]'h2).val) := by
+  obtain ⟨tblk, htb, hlen, hps, -, keep, param, -⟩ := arm_bind_spec h
+  exact ⟨tblk, htb, hlen, by rw [hps], keep, param⟩
+
+
+/-! ## At `merge` -/
+
+/-- `ps''` is `ps` with block `t`'s parameters bound to `a` (what `bind_params` / `arm_bind` do to
+the environment, as `edge_step_core` takes it). -/
+def BindSpec (f : ssa.SsaFunction) (t : U32) (a : Slice U32) (ps ps'' : BeamcCore.CertCheck.certcheck_mach.path_check.P) : Prop :=
+  ∃ tblk, f.blocks.val[t.val]? = some tblk ∧ tblk.params.val.length = a.val.length ∧
+    ps''.readable = ps.readable ∧
+    (∀ w : ssa.ValId, w ∉ tblk.params.val → (envOf ps'')[w.val]? = (envOf ps)[w.val]?) ∧
+    (tblk.params.val.Nodup → ∀ q (h1 : q < tblk.params.val.length) (h2 : q < a.val.length),
+      (envOf ps'')[(tblk.params.val[q]'h1).val]? = some (a.val[q]'h2).val)
+
+/-- `envDenote_merge` with the arm's binding given by its effect (`BindSpec`). -/
+theorem envDenote_merge' {ar : Arena} {E : Env} {f : ssa.SsaFunction} {entry : List ssa.ValId}
+    {regs : RegFile} {pos : Nat × Nat}
+    {p0 pA pA' pM : BeamcCore.CertCheck.certcheck_mach.path_check.P} {t : U32} {a : Slice U32}
+    (keep : ArmKeeps p0 pA)
+    (nodup : ∀ tb, f.blocks.val[t.val]? = some tb → tb.params.val.Nodup)
+    (bA : BindSpec f t a pA pA')
+    (hM : BeamcCore.CertCheck.certcheck_mach.path_check.bind_params f p0 t a = ok (true, pM))
+    (h : EnvDenote ar E f entry pA' regs pos) :
+    EnvDenote ar E f entry pM regs pos := by
+  obtain ⟨tb, htb, hlen, rA, oA, pA2⟩ := bA
+  obtain ⟨tb', htb', -, rM, -, -, -, oM, pM2⟩ := bind_params_spec hM
+  rw [htb] at htb'
+  cases htb'
+  have nd := nodup tb htb
+  have param : ∀ (v : ssa.ValId), v ∈ tb.params.val →
+      (envOf pM)[v.val]? = (envOf pA')[v.val]? := by
+    intro v hv
+    obtain ⟨q, h1, rfl⟩ := List.getElem_of_mem hv
+    have h2 : q < a.val.length := by omega
+    rw [pM2 nd q h1 h2, pA2 nd q h1 h2]
+  have read : pM.readable = pA'.readable := by rw [rM, rA, keep.1]
+  have same : ∀ (v : ssa.ValId) (x : Nat), (envOf pM)[v.val]? = some x →
+      (x ≠ NONE ∨ pM.readable.val[v.val]? = some true) → (envOf pA')[v.val]? = some x := by
+    intro v x hv hx
+    by_cases hp : v ∈ tb.params.val
+    · rw [← param v hp]; exact hv
+    · rw [oA v hp]; rw [oM v hp] at hv; rw [rM] at hx; exact keep.2 v x hv hx
+  refine envDenote_restore h (fun v i hv ne => same v i hv (.inl ne)) (fun v hv hr => ?_)
+  exact ⟨same v NONE hv (.inr hr), by rw [← read]; exact hr⟩
+
+/-- Some `P` binds `t`'s parameters to `a` on `pA`'s environment, when `bind_params` does so on an
+environment of the same length. -/
+theorem bindSpec_exists {f : ssa.SsaFunction} {p0 pM pA : BeamcCore.CertCheck.certcheck_mach.path_check.P} {t : U32} {a : Slice U32}
+    (hM : BeamcCore.CertCheck.certcheck_mach.path_check.bind_params f p0 t a = ok (true, pM)) (len : (envOf pA).length = (envOf p0).length) :
+    ∃ pA', BindSpec f t a pA pA' ∧ pA' = { pA with env := pA'.env } := by
+  obtain ⟨tb, htb, hlen, -, -, -, lenM, oM, pM2⟩ := bind_params_spec hM
+  let g : Fin pA.env.val.length → U32 := fun i =>
+    if ∃ p ∈ tb.params.val, p.val = i.val then (pM.env.val[i.val]?.getD 0#u32) else pA.env.val[i.val]
+  let Y : alloc.vec.Vec U32 := ⟨List.ofFn g, by simpa using pA.env.property⟩
+  have hY : ∀ i : Nat, (Y.val.map (·.val))[i]? =
+      if h : i < pA.env.val.length then some (g ⟨i, h⟩).val else none := by
+    intro i
+    simp only [Y, List.getElem?_map, List.getElem?_ofFn]
+    split <;> simp
+  refine ⟨{ pA with env := Y }, ⟨tb, htb, hlen, rfl, fun w hw => ?_, fun nd q h1 h2 => ?_⟩, rfl⟩
+  · show (Y.val.map (·.val))[w.val]? = (envOf pA)[w.val]?
+    rw [hY]
+    unfold envOf
+    rw [List.getElem?_map]
+    split
+    · rename_i hl
+      have hn : ¬ ∃ p ∈ tb.params.val, p.val = w.val := by
+        rintro ⟨p, hp, e⟩
+        exact hw (by rw [← UScalar.eq_of_val_eq e]; exact hp)
+      simp [g, hn, List.getElem?_eq_getElem hl]
+    · rename_i hl
+      rw [List.getElem?_eq_none (by omega)]
+      rfl
+  · show (Y.val.map (·.val))[(tb.params.val[q]'h1).val]? = some (a.val[q]'h2).val
+    have e := pM2 nd q h1 h2
+    have lt : (tb.params.val[q]'h1).val < pA.env.val.length := by
+      have := (List.getElem?_eq_some_iff.mp e).1
+      have l1 : (envOf pA).length = pA.env.val.length := by simp [envOf]
+      omega
+    have hin : ∃ p ∈ tb.params.val, p.val = (tb.params.val[q]'h1).val :=
+      ⟨_, List.getElem_mem h1, rfl⟩
+    unfold envOf at e
+    rw [List.getElem?_map] at e
+    cases hx : pM.env.val[(tb.params.val[q]'h1).val]? with
+    | none => rw [hx] at e; simp at e
+    | some x =>
+      rw [hx] at e
+      simp only [Option.map_some, Option.some.injEq] at e
+      rw [hY, dif_pos lt]
+      simp [g, hin, hx, e]
+
 end BeamcProofs.SsaSym.Ext
