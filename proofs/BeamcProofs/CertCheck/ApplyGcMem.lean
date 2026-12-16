@@ -24,6 +24,7 @@ open BeamcProofs.CertCheck.Walk
 open BeamcProofs.CertCheck.ApplyGc (Stable.up isValue_of)
 open BeamcProofs.CertCheck.GcStable (gc_stable_sound)
 open BeamcProofs.CertCheck.AddSound (Grows grows_refl intern_grows imm_grows)
+open BeamcProofs.CertCheck.Extend (NoNewVal)
 variable {Zn : BeamcProofs.CertCheck.Region.Zones}
 variable {hv : BeamcProofs.Sim.HeapView}
 
@@ -38,12 +39,13 @@ variable {lits : certcheck_word.Lits}
 
 /-- **A move with fresh bookkeeping keeps `CohAt`.** -/
 theorem cohAt_sstep (R : Reads) {ar ar' : Arena} {st st' : MState}
-    (ss : SStep (ar, st) (ar', st')) (c : CohAt Zn R hv lits (ar, st)) (fa : Facts ar') :
+    (ss : SStep (ar, st) (ar', st')) (c : CohAt Zn R hv lits (ar, st)) (fa : Facts ar')
+    (nnv : NoNewVal (wArena ar) (wArena ar')) :
     CohAt Zn R hv lits (ar', st') := by
   obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw⟩ := c
   obtain ⟨wf, fu, no, sm⟩ := fa
   obtain ⟨ba', -⟩ := ss.2 ba no
-  obtain ⟨E', ρ', φ', hc', opq', -, hvw, ρold, hl⟩ := cohMove R hc ba bm rb ss wf fu opq no sm
+  obtain ⟨E', ρ', φ', hc', opq', -, hvw, ρold, hl⟩ := cohMove R hc ba bm rb ss wf fu opq no sm nnv
   have cv' := BeamcProofs.CertCheck.LiveWalk.cov_sstep (fun _ => ba) ss cv
   exact ⟨ba', belowM_mono ss.1 bm, regionBelow_mono ss.1 rb,
     fun p hp => lt_of_lt_of_le (lb p hp) ss.1.1.1.length_le, E', ρ', φ', hc', opq', cv'.monoL hl,
@@ -69,19 +71,24 @@ theorem mem_read_grows {ar ar1 : Arena} {st : MState} {a : U32} {w : U8} {x : U3
 
 theorem chain_grows (R : Reads) {ar ar1 : Arena} {st : MState} (g : Grows ar ar1) :
     Chain R lits (ar, st) (ar1, st) :=
-  ⟨BeamcProofs.CertCheck.Rebuild.step_of_grows g, fun fa {_ _} c =>
-    cohAt_sstep R (sstep_same (BeamcProofs.CertCheck.Rebuild.step_of_grows g) rfl) c fa⟩
+  ⟨BeamcProofs.CertCheck.Rebuild.step_of_grows g, fun fa nnv {_ _} c =>
+    cohAt_sstep R (sstep_same (BeamcProofs.CertCheck.Rebuild.step_of_grows g) rfl) c fa nnv⟩
 
 /-- **Arena growth with the state fixed keeps `CohAt`** (`paired_results` and the like). -/
 theorem cohAt_grow (R : Reads) {ar ar' : Arena} {st : MState} (c : CohAt Zn R hv lits (ar, st))
-    (g : Grow (ar, st) (ar', st)) (fa : Facts ar') : CohAt Zn R hv lits (ar', st) :=
-  (chain_grows (lits := lits) R (st := st) (ar := ar) (ar1 := ar') g).2 fa c
+    (g : Grow (ar, st) (ar', st)) (fa : Facts ar') (nnv : NoNewVal (wArena ar) (wArena ar')) :
+    CohAt Zn R hv lits (ar', st) :=
+  (chain_grows (lits := lits) R (st := st) (ar := ar) (ar1 := ar') g).2 fa nnv c
 
 /-- **The same with the environment named**: an extension of `E` that keeps the value nodes and
 the CSR words `E` has on the old nodes (`Extend.Ex`). -/
 theorem cohGrow_env (R : Reads) {ar ar' : Arena} {st : MState} {E : WEnv}
     {ρ : Nat → BitVec 64} {φ : Nat → FlagState} (hc : Coh Zn R ar st E ρ φ)
-    (opq : BeamcProofs.CertCheck.Extend.OpqFree E) (ia : InArena (ar, st)) (g : Grow (ar, st) (ar', st)) (fa : Facts ar') :
+    (opq : BeamcProofs.CertCheck.Extend.OpqFree E) (ia : InArena (ar, st)) (g : Grow (ar, st) (ar', st)) (fa : Facts ar')
+    (hnv : ∀ i w, ar.nodes.val.length ≤ i → (wArena ar')[i]? = some w →
+      BeamcProofs.SsaSym.W.isValueNode w = true →
+      ∃ t v, E.valNode i = some (t, v) ∧
+        BeamcProofs.Sim.LaneRepr E.view t (moveWord R ar.nodes.val.length st i) v) :
     ∃ E' ρ' φ', Coh Zn R ar' st E' ρ' φ' ∧ BeamcProofs.CertCheck.Extend.OpqFree E' ∧
       E'.memAt = E.memAt ∧ E'.view = E.view ∧
       (∀ x, x < ar.nodes.val.length → ρ' x = ρ x) ∧ (∀ i, E.live i → E'.live i) ∧
@@ -90,7 +97,7 @@ theorem cohGrow_env (R : Reads) {ar ar' : Arena} {st : MState} {E : WEnv}
   obtain ⟨wf, fu, no, sm⟩ := fa
   have ss : SStep (ar, st) (ar', st) :=
     sstep_same (BeamcProofs.CertCheck.Rebuild.step_of_grows (st := st) g) rfl
-  obtain ⟨h1, h2, h3, h3v, h4, h5⟩ := cohMove_ex R hc ia.1 ia.2.1 ia.2.2 ss wf fu opq no sm
+  obtain ⟨h1, h2, h3, h3v, h4, h5⟩ := cohMove_ex R hc ia.1 ia.2.1 ia.2.2 ss wf fu opq no sm hnv
   refine ⟨_, _, _, h1, h2, h3, h3v, h4, h5, fun i hi => ?_, fun k v hk => ?_⟩
   · simp [BeamcProofs.CertCheck.Extend.Ex, hi]
   · simp [BeamcProofs.CertCheck.Extend.Ex, hk]

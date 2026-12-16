@@ -89,6 +89,10 @@ structure StepPrem (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads)
       (alloc.vec.Vec.deref ke) rm x'.1 x'.2.1
   /-- A branch's condition is a machine tree (`check_segment`'s `mach_tree_ok`). -/
   bmt : ∀ cond th el, stp.kind = .Branch cond th el → MachTree (wArena x.1) cond.val
+  /-- **`NO-NEW-VALUE`**: a target step appends no value node (R3's fail-closed `no_value_since`
+  after each target step, P1 12-15 18:07): the value layer's meanings are the global `V`, never
+  chosen by the walk (`Extend.Ex`). -/
+  nnv : BeamcProofs.CertCheck.Extend.NoNewVal (wArena x.1) (wArena x'.1)
 
 /-- An iteration that continues was running. -/
 theorem iter_running {s : opt_verify.seg.Segment} {choices : Slice U32} {x x' : WState}
@@ -110,10 +114,10 @@ theorem cohAt_iter {R R' : Reads} {s : opt_verify.seg.Segment} {choices : Slice 
   obtain ⟨ar', st', cur', ev', run'⟩ := x'
   have hr : run = true := iter_running h
   subst hr
-  exact cohAt_step R R' s choices stp h p.hstp c fa p.sia p.nobad p.eff p.swf p.keep p.failR
+  exact cohAt_step R R' s choices stp h p.hstp c fa p.sia p.nnv p.nobad p.eff p.swf p.keep p.failR
     p.branch (fun k ro ke rm hk => BeamcProofs.CertCheck.WalkGcStep.cohAt_applyGc R R'
-      (BeamcProofs.CertCheck.WalkGcStep.iter_applyGc s choices stp h p.hstp p.nobad hk) c fa p.sia
-      (p.gc k ro ke rm hk)) p.zn p.vle p.bmt
+      (BeamcProofs.CertCheck.WalkGcStep.iter_applyGc s choices stp h p.hstp p.nobad hk) c fa p.nnv
+      p.sia (p.gc k ro ke rm hk)) p.zn p.vle p.bmt
 
 /-- One iteration only grows the arena. -/
 theorem grow_iter {R R' : Reads} {s : opt_verify.seg.Segment} {choices : Slice U32}

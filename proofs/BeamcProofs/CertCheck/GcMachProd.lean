@@ -600,7 +600,7 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
         | some w => exact ⟨w, rfl⟩
       have hv' : isValueNode w = true := by rw [hw] at hv; simpa using hv
       show ρx (wArena ar2) 0 E0 ρ φ fv φ x = _
-      rw [ρx_new wf2 (Nat.zero_le x), old hx, hw, nodeVal_of_value hv', fv_old hx]
+      rw [ρx_new wf2 (Nat.zero_le x), old hx, hw, BeamcProofs.CertCheck.Extend.nodeVal_of_value hv', fv_old hx]
   -- the value nodes the collected state holds are live
   have heldLive : ∀ x : U32, Held ar2 st1.epoch.val v.val carry.val x →
       ((wArena ar2)[x.val]?.any isValueNode) = true → live' x.val := by
