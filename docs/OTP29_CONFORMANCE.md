@@ -237,6 +237,21 @@ Who owns the name `standard_error` is decided when the program is linked, so `re
 - A program with the module gets no runtime server. As in OTP, the name is there once kernel's `standard_error` server runs. Before that, `whereis(standard_error)` is `undefined` and `io:format(standard_error, ...)` is `badarg`.
 - A program that does not start kernel should therefore not have kernel's `standard_error.beam` among its inputs.
 
+## When the `user` I/O server ends
+
+`user` can end: killed by another process, or, since #1763 (`v2026.12.24`), when compiled code it runs for a `{put_chars, Enc, M, F, A}` request exhausts its stack reservation (`system_limit`, the instance continues). What follows was measured on both sides with the same program (`erl -noshell` in the official OTP 29.1.2 image, and its beamc build): kill `user`, wait for its `'DOWN'`, then call I/O from a new process.
+
+| After `user` ends | OTP 29.1.2 | beamc |
+| --- | --- | --- |
+| fd 1 | stays open | stays open |
+| restart by a supervisor | no: kernel's `user` child is `temporary` (`kernel.erl`), `user_sup` exits | no |
+| a process whose group leader was `user` | `io:format/2` raises `error:terminated` (`io.erl` `execute_request`: monitor, `'DOWN'`, `{error, terminated}`) | the same |
+| `whereis(user)` | a pid: the tty `group` process the old `user` had started takes the name | `undefined` |
+| `io:format(user, ...)`, `io:put_chars(user, ...)` from a new process | write to stdout and return `ok` | `error:badarg` (no process has the name) |
+| logger output | written to stdout through the new `user` | `logger`'s default handler cannot write to stdout and falls back to stderr (`DEFAULT FORMATTER CRASHED`, `Failed to write log message to stdout, trying stderr`) |
+
+This is a known difference, not a planned change (lead ruling 12-16 18:40). In OTP, the name passing to the tty `group` process comes from `user_drv`'s process structure, not from supervision. beamc's portable service has no such process.
+
 ## OTP BIF dispatch coverage
 
 The live matrix on `d8155678` found **554/556 (99.6%)** entries in the runtime BIF registry, up from 331/556 (59.5%) on `c19ba2e5` and 528/556 (95.0%) on `e4f61d9b`. The compiler lowers `erlang:apply/2` and `erlang:apply/3` through the apply primitives. Including those two entries gives **556/556 (100.0%)** dispatch coverage for the inventory in `beamc_core::ssa::bifs::BIFS`. The suite results above measure semantic behavior separately.
