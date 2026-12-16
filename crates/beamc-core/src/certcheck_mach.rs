@@ -575,9 +575,14 @@ pub fn arena_facts_ok(ar: &Arena) -> bool {
     while i < len && ok {
         let n = ar.nodes[i];
         let k = children(n);
+        let need = kids_needed(n);
         let mut j = 0;
         while j < 3 {
-            if k[j] != NONE && (k[j] as usize) >= i {
+            if k[j] == NONE {
+                if j < 2 && (need >> j) & 1 == 1 {
+                    ok = false;
+                }
+            } else if (k[j] as usize) >= i {
                 ok = false;
             }
             j += 1;
@@ -637,6 +642,29 @@ fn step_code(ar: &Arena, n0: usize, c: u8) -> u8 {
         crate::opt_verify::VALID
     } else {
         crate::opt_verify::REJECT_SIZE
+    }
+}
+
+/// The operand slots node `n`'s word shape reads (bit 0: `a`, bit 1: `b`), which
+/// `arena_facts_ok` requires to be a real earlier node (LV, P1 12-16 04:10: a slot may be `NONE`
+/// iff the shape does not read it; Lean `Arena.WF`, `SsaSym/DenoteW.lean`). `Op` / `Fails` keep
+/// both slots optional (value nodes, one-operand operations); the read leaves `in_reg` /
+/// `in_flags` read neither, `in_mem` reads `a`; `Add`..`Mul`, `SetCC` and any other `Opaque`
+/// read both; `Shift` / `Load` read `a`; the rest have no operands.
+fn kids_needed(n: Node) -> u32 {
+    match n {
+        Node::Add(_, _) | Node::Sub(_, _) | Node::And(_, _) => 3,
+        Node::Or(_, _) | Node::Xor(_, _) | Node::Mul(_, _) => 3,
+        Node::SetCC(_, _, _) => 3,
+        Node::Shift(_, _, _) => 1,
+        Node::Load(_, _) => 1,
+        Node::Opaque(_, _, _) => match leaf(n) {
+            Some(Leaf::Reg(_)) => 0,
+            Some(Leaf::Flags) => 0,
+            Some(Leaf::Mem(_, _)) => 1,
+            None => 3,
+        },
+        _ => 0,
     }
 }
 
@@ -1471,6 +1499,27 @@ mod tests {
         let (mut far, _) = built();
         far.nodes.push(Node::Fresh(u32::MAX));
         assert!(!arena_facts_ok(&far));
+
+        // A slot the shape reads may not be `NONE` (LV, P1 12-16 04:10; Lean `Arena.WF`).
+        let (mut half_add, a) = built();
+        half_add.nodes.push(Node::Add(a, NONE));
+        assert!(!arena_facts_ok(&half_add));
+        let (mut half_opq, a) = built();
+        half_opq.nodes.push(Node::Opaque(1, a, NONE));
+        assert!(!arena_facts_ok(&half_opq));
+        let (mut mem_none, _) = built();
+        mem_none.nodes.push(Node::Opaque(OPQ_IN_MEM + 8, NONE, NONE));
+        assert!(!arena_facts_ok(&mem_none));
+        let (mut shift_none, _) = built();
+        shift_none.nodes.push(Node::Shift(0, NONE, 3));
+        assert!(!arena_facts_ok(&shift_none));
+        // Read leaves and one-operand value nodes keep their unread `NONE` slots.
+        let (mut leaves, a) = built();
+        leaves.nodes.push(Node::Opaque(OPQ_IN_REG + 3, NONE, NONE));
+        leaves.nodes.push(Node::Opaque(OPQ_IN_FLAGS, NONE, NONE));
+        leaves.nodes.push(Node::Opaque(OPQ_IN_MEM + 8, a, NONE));
+        leaves.nodes.push(Node::Op(2, a, NONE));
+        assert!(arena_facts_ok(&leaves));
     }
 
     /// `no_value_since`: machine-side nodes after `n0` pass; a source-value node after `n0`
