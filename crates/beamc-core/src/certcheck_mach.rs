@@ -7288,6 +7288,122 @@ mod path_check {
             }
         }
 
+        /// `word_rule` dispatch: each rule relates only its own ops (a `Fails` op is the op with
+        /// bit 15 set) in its own direction. `W_I64_CMP`: the word compare; `W_TERM_CMP`: any of
+        /// the runtime / small-order / immediate-equality / equal-words paths; `W_UNBOX`,
+        /// `W_I64_ARITH`, `W_TERM_ADD`: only "does not fail", from a small / no-overflow fact.
+        #[test]
+        fn word_rule_relates_each_rule_to_its_ops() {
+            use crate::certcheck_word::{W_I64_ARITH, W_TERM_ADD, W_UNBOX};
+            use crate::ssa_sym::ssa::{OP_ADD_I64, OP_ADD_TERM, OP_EQ_I64, OP_LT_I64, OP_SUB_I64, OP_SUB_TERM, OP_UNBOX_I64};
+            let mut ar = Arena::new();
+            let ps = P {
+                env: Vec::new(),
+                readable: Vec::new(),
+                lits: Lits::new(),
+                lit_at: Vec::new(),
+                bars: Vec::new(),
+                next_bar: 0,
+                next_pair: 0,
+                next_dec: 0,
+                step: 0,
+                epoch: 0,
+                bifs: Vec::new(),
+                mem: Vec::new(),
+                heap: NONE,
+                heap0: NONE,
+                bar_res: Vec::new(),
+            };
+            let x = ar.val(1);
+            let y = ar.val(2);
+            let eqc = cond_code(Cond::Eq);
+            let ltc = cond_code(Cond::Lt);
+            let op = |ar: &mut Arena, o: u16, a: u32, b: u32| ar.intern(Node::Op(o, a, b));
+            let fl = |ar: &mut Arena, o: u16, a: u32, b: u32| ar.intern(Node::Fails(o, a, b));
+            let none = Lits::new();
+            let wr = |ar: &mut Arena, pre: &Lits, rule: u16, cond: u32, holds: bool, lit: u32, pol: bool| {
+                let mut w = 0u64;
+                word_rule(ar, &ps, pre, rule, cond, holds, lit, pol, 0, &mut w)
+            };
+            // W_I64_CMP.
+            let lit_eq = ar.intern_ck(Node::SetCC(eqc, x, y));
+            let lit_lt = ar.intern_ck(Node::SetCC(ltc, x, y));
+            let c_eq = op(&mut ar, OP_EQ_I64, x, y);
+            let c_lt = op(&mut ar, OP_LT_I64, x, y);
+            let c_sub = op(&mut ar, OP_SUB_I64, x, y);
+            assert!(wr(&mut ar, &none, W_I64_CMP, c_eq, true, lit_eq, true));
+            assert!(!wr(&mut ar, &none, W_I64_CMP, c_eq, false, lit_eq, true));
+            assert!(wr(&mut ar, &none, W_I64_CMP, c_lt, true, lit_lt, true));
+            assert!(!wr(&mut ar, &none, W_I64_CMP, c_lt, true, lit_eq, true));
+            assert!(!wr(&mut ar, &none, W_I64_CMP, c_sub, true, lit_eq, true));
+            // W_TERM_CMP: one path each.
+            let mut smalls = Lits::new();
+            fix_lit(&mut ar, 1, &mut smalls);
+            fix_lit(&mut ar, 2, &mut smalls);
+            let c_tlt = op(&mut ar, OP_CMP + 4, x, y);
+            assert!(wr(&mut ar, &smalls, W_TERM_CMP, c_tlt, true, lit_lt, true));
+            assert!(!wr(&mut ar, &none, W_TERM_CMP, c_tlt, true, lit_lt, true));
+            let c_teq = op(&mut ar, OP_CMP, x, y);
+            assert!(wr(&mut ar, &none, W_TERM_CMP, c_teq, true, lit_eq, true));
+            let k = ar.intern_ck(Node::Int(5));
+            let mut w0 = 0u64;
+            let wk = crate::certcheck_word::wexpand(&mut ar, &none, k, 0, &mut w0);
+            assert_eq!(ar.imm_of(wk).map(|c| c & 3), Some(3));
+            let lit_k = ar.intern_ck(Node::SetCC(eqc, x, wk));
+            let c_tk = op(&mut ar, OP_CMP, x, k);
+            // `x =:= 5` false from "x's word is not 5's": only the immediate-equality path.
+            assert!(wr(&mut ar, &none, W_TERM_CMP, c_tk, false, lit_k, false));
+            assert!(!wr(&mut ar, &none, W_EXACT_EQ_IMM, c_tk, true, lit_k, false));
+            // W_UNBOX: "does not fail" of a small only.
+            let mut sx = Lits::new();
+            fix_lit(&mut ar, 1, &mut sx);
+            let c_unbox = fl(&mut ar, OP_UNBOX_I64, x, NONE);
+            let o_unbox = op(&mut ar, OP_UNBOX_I64, x, NONE);
+            let c_unbox_y = fl(&mut ar, OP_UNBOX_I64, y, NONE);
+            assert!(wr(&mut ar, &sx, W_UNBOX, c_unbox, false, NONE, true));
+            assert!(!wr(&mut ar, &sx, W_UNBOX, c_unbox, true, NONE, true));
+            assert!(!wr(&mut ar, &sx, W_UNBOX, o_unbox, false, NONE, true));
+            assert!(!wr(&mut ar, &sx, W_UNBOX, c_unbox_y, false, NONE, true));
+            // W_I64_ARITH: no overflow of the add / sub.
+            let kn = ar.imm(cond_code(Cond::NoOvf) as u64);
+            let sum = ar.intern_ck(Node::Add(x, y));
+            let no_add = ar.intern_ck(Node::Opaque(OPQ_FLAGS_COND, kn, sum));
+            let no_sub = ar.intern_ck(Node::SetCC(cond_code(Cond::NoOvf), x, y));
+            let mut nov = Lits::new();
+            nov.push(no_add, true);
+            nov.push(no_sub, true);
+            let c_add = fl(&mut ar, OP_ADD_I64, x, y);
+            let c_sbi = fl(&mut ar, OP_SUB_I64, x, y);
+            let c_lt_f = fl(&mut ar, OP_LT_I64, x, y);
+            assert!(wr(&mut ar, &nov, W_I64_ARITH, c_add, false, NONE, true));
+            assert!(wr(&mut ar, &nov, W_I64_ARITH, c_sbi, false, NONE, true));
+            assert!(!wr(&mut ar, &nov, W_I64_ARITH, c_add, true, NONE, true));
+            assert!(!wr(&mut ar, &none, W_I64_ARITH, c_add, false, NONE, true));
+            assert!(!wr(&mut ar, &nov, W_I64_ARITH, c_lt_f, false, NONE, true));
+            // W_TERM_ADD: both small and no overflow of `a + (b - 15)`.
+            let f15 = ar.imm(15);
+            let b15 = ar.add(y, f15, true);
+            let tsum = ar.intern_ck(Node::Add(x, b15));
+            let no_t = ar.intern_ck(Node::Opaque(OPQ_FLAGS_COND, kn, tsum));
+            let no_ts = ar.intern_ck(Node::SetCC(cond_code(Cond::NoOvf), x, b15));
+            let mut tl = Lits::new();
+            fix_lit(&mut ar, 1, &mut tl);
+            fix_lit(&mut ar, 2, &mut tl);
+            let mut tl_only_x = Lits::new();
+            fix_lit(&mut ar, 1, &mut tl_only_x);
+            tl.push(no_t, true);
+            tl.push(no_ts, true);
+            tl_only_x.push(no_t, true);
+            let c_tadd = fl(&mut ar, OP_ADD_TERM, x, y);
+            let c_tsub = fl(&mut ar, OP_SUB_TERM, x, y);
+            let c_tmul = fl(&mut ar, OP_ADD_I64, x, y);
+            assert!(wr(&mut ar, &tl, W_TERM_ADD, c_tadd, false, NONE, true));
+            assert!(wr(&mut ar, &tl, W_TERM_ADD, c_tsub, false, NONE, true));
+            assert!(!wr(&mut ar, &tl, W_TERM_ADD, c_tadd, true, NONE, true));
+            assert!(!wr(&mut ar, &tl_only_x, W_TERM_ADD, c_tadd, false, NONE, true));
+            assert!(!wr(&mut ar, &tl, W_TERM_ADD, c_tmul, false, NONE, true));
+        }
+
         /// A fixnum fact is a `SmallInt` range inside the 60-bit small range `[-2^59, 2^59)`.
         #[test]
         fn fixnum_fact_is_a_small_range_inside_60_bits() {
