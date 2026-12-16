@@ -3082,3 +3082,77 @@ mod value_model_tests {
         assert!(st2.bad);
     }
 }
+
+/// `Γ.unborn` and literal-pool tags (mutation-test coverage, RC 2026-12-16).
+#[cfg(test)]
+mod unborn_tests {
+    use super::*;
+    use crate::mach::Cond;
+    use crate::ssa_sym::sym::cond_code;
+
+    /// A value read by a row (directly, or through value operations) that is unborn in
+    /// `Γ.epoch` has no word there: the row is refused; the same derivation with the leaf born
+    /// concludes.
+    #[test]
+    fn unborn_values_have_no_word() {
+        let mut ar = Arena::new();
+        let (x, y, z) = (ar.val(0), ar.val(1), ar.val(2));
+        // `x` is an atom: the 6-bit tag literal.
+        let m = ar.imm(0x3F);
+        let t = ar.intern(Node::And(x, m));
+        let atom = ar.imm(crate::abi::TAG_ATOM);
+        let lit = ar.intern(Node::SetCC(cond_code(Cond::Eq), t, atom));
+        let is_atom = ar.intern(Node::Op(OP_TYPE_TEST + 3, x, NONE));
+        let mk = |unborn: Vec<u32>, goal: u32| {
+            let mut lits = Lits::new();
+            lits.push(lit, true);
+            Gamma { epoch: 0, lits, vals: Vec::new(), lit_kinds: Vec::new(), unborn, goal }
+        };
+        let steps = [Step { row: AX_SEED, a: NONE, b: NONE, c: NONE, d: NONE, k: 0 }, Step { row: AX_W_BWD, a: t, b: NONE, c: NONE, d: NONE, k: 0 }, Step { row: AX_TYPE, a: NONE, b: NONE, c: NONE, d: NONE, k: 1 }];
+        let mut w = 0u64;
+        let born = derive_replay(&mut ar, &mk(Vec::new(), is_atom), &steps, &mut w);
+        assert!(concludes(&born, is_atom, true));
+        for unborn in [alloc::vec![x], alloc::vec![y, x], alloc::vec![z, y, x]] {
+            let st = derive_replay(&mut ar, &mk(unborn.clone(), is_atom), &steps, &mut w);
+            assert!(!concludes(&st, is_atom, true), "{unborn:?}");
+        }
+        let other = derive_replay(&mut ar, &mk(alloc::vec![y, z], is_atom), &steps, &mut w);
+        assert!(concludes(&other, is_atom, true));
+        // Through value operations (both operands, `Op` and `Fails`).
+        for (n, leaf) in [(ar.intern(Node::Op(OP_ADD_I64, x, y)), y), (ar.intern(Node::Op(OP_ADD_I64, y, x)), y), (ar.intern(Node::Fails(OP_ADD_I64, y, x)), y), (ar.intern(Node::Fails(OP_ADD_I64, x, y)), y), (ar.intern(Node::Op(OP_SUB_I64, x, x)), x)] {
+            let g = mk(alloc::vec![leaf], is_atom);
+            assert!(unborn_leaf(&ar, &g, n), "{:?}", ar.get(n));
+            let g2 = mk(alloc::vec![z], is_atom);
+            assert!(!unborn_leaf(&ar, &g2, n), "{:?}", ar.get(n));
+            assert_eq!(word(&mut ar, &g, n, &mut w), NONE);
+        }
+        assert!(listed(&[3, 4, 5], 5) && listed(&[5], 5) && !listed(&[3, 4], 5) && !listed(&[], 5));
+    }
+
+    /// `AX_LIT_TAG`: a literal-pool word has the primary tag `Γ.lit_kinds` gives it, list (1) or
+    /// boxed (2) only; any other kind, an unlisted literal or a non-literal word is refused.
+    #[test]
+    fn literal_tags() {
+        let mut ar = Arena::new();
+        let l3 = ar.intern(Node::Literal(3));
+        let l4 = ar.intern(Node::Literal(4));
+        let v = ar.val(0);
+        let g = Gamma { epoch: 0, lits: Lits::new(), vals: Vec::new(), lit_kinds: alloc::vec![(3, 2), (4, 1), (5, 3), (4, 1)], unborn: Vec::new(), goal: NONE };
+        let mut w = 0u64;
+        let one = |ar: &mut Arena, a: u32, w: &mut u64| derive_replay(ar, &g, &[Step { row: AX_LIT_TAG, a, b: NONE, c: NONE, d: NONE, k: 0 }], w);
+        let st = one(&mut ar, l3, &mut w);
+        assert!(!st.bad);
+        let d = dom_of(&ar, &st, l3);
+        assert_eq!((d.o & 3, d.z & 3), (2, 1));
+        let st = one(&mut ar, l4, &mut w);
+        let d = dom_of(&ar, &st, l4);
+        assert_eq!((d.o & 3, d.z & 3), (1, 2));
+        assert_eq!(d.o & !3, 0);
+        assert_eq!(d.z & !3, 0);
+        let l5 = ar.intern(Node::Literal(5));
+        let l6 = ar.intern(Node::Literal(6));
+        assert!(one(&mut ar, l5, &mut w).bad);
+        assert!(one(&mut ar, l6, &mut w).bad);
+        assert!(one(&mut ar, v, &mut w).bad);
+    }
+}
