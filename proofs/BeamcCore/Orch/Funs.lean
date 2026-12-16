@@ -779,6 +779,193 @@ def closure_rows.check_local_funs
         closure_rows.check_local_funs_loop2 certified n counts ok2 row_free1
           0#usize
 
+/-- [beamc_core::ssa::program::NO_FUN_INDEX]
+    Source: 'crates/beamc-core/src/ssa/program.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def ssa.program.NO_FUN_INDEX : Std.U32 := core.num.U32.MAX
+
+/-- [beamc_core::closure_rows::index_ok]:
+    Source: 'crates/beamc-core/src/closure_rows.rs' -/
+def closure_rows.index_ok
+  (fun_index : Slice Std.U32) (g : Std.Usize) (v : Std.U32) : Result Bool := do
+  let i := Slice.len fun_index
+  if g < i
+  then
+    let i1 ← Slice.index_usize fun_index g
+    ok ((i1 != ssa.program.NO_FUN_INDEX) && (i1 = v))
+  else ok false
+
+/-- [beamc_core::closure_rows::check_linked_indices]: loop body 0:
+    Source: 'crates/beamc-core/src/closure_rows.rs' -/
+@[rust_loop_body]
+def closure_rows.check_linked_indices_loop0.body
+  (v : alloc.vec.Vec BeamcCore.Verify.encode.CompiledFunc) (n : Std.Usize) (ok1 : Bool)
+  (prev : Std.U32) (g : Std.Usize) :
+  Result (ControlFlow (Bool × Std.U32 × Std.Usize) Bool)
+  := do
+  if g < n
+  then
+    let cf ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        BeamcCore.Verify.encode.CompiledFunc) v g
+    let (ok2, prev1) ←
+      if cf.xentry != 0#u32
+      then ok (ok1 && (prev < cf.xentry), cf.xentry)
+      else ok (ok1, prev)
+    let g1 ← g + 1#usize
+    ok (cont (ok2, prev1, g1))
+  else ok (done ok1)
+
+/-- [beamc_core::closure_rows::check_linked_indices]: loop 0:
+    Source: 'crates/beamc-core/src/closure_rows.rs' -/
+@[rust_loop]
+def closure_rows.check_linked_indices_loop0
+  (v : alloc.vec.Vec BeamcCore.Verify.encode.CompiledFunc) (n : Std.Usize) (ok1 : Bool)
+  (prev : Std.U32) (g : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, prev1, g1) => closure_rows.check_linked_indices_loop0.body v n
+      ok2 prev1 g1)
+    (ok1, prev, g)
+
+/-- [beamc_core::closure_rows::check_linked_indices]: loop body 2:
+    Source: 'crates/beamc-core/src/closure_rows.rs' -/
+@[rust_loop_body]
+def closure_rows.check_linked_indices_loop1_loop0.body
+  (v : alloc.vec.Vec BeamcCore.Verify.encode.CompiledFunc) (n : Std.Usize) (x : Std.U32)
+  (g : Std.Usize) (seek : Bool) :
+  Result (ControlFlow (Std.Usize × Bool) Std.Usize)
+  := do
+  if seek
+  then
+    if g < n
+    then
+      let cf ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          BeamcCore.Verify.encode.CompiledFunc) v g
+      if cf.xentry < x
+      then let g1 ← g + 1#usize
+           ok (cont (g1, seek))
+      else ok (cont (g, false))
+    else ok (cont (g, false))
+  else ok (done g)
+
+/-- [beamc_core::closure_rows::check_linked_indices]: loop 2:
+    Source: 'crates/beamc-core/src/closure_rows.rs' -/
+@[rust_loop]
+def closure_rows.check_linked_indices_loop1_loop0
+  (v : alloc.vec.Vec BeamcCore.Verify.encode.CompiledFunc) (n : Std.Usize) (g : Std.Usize)
+  (x : Std.U32) (seek : Bool) :
+  Result Std.Usize
+  := do
+  loop
+    (fun (g1, seek1) => closure_rows.check_linked_indices_loop1_loop0.body v n
+      x g1 seek1)
+    (g, seek)
+
+/-- [beamc_core::closure_rows::check_linked_indices]: loop body 1:
+    Source: 'crates/beamc-core/src/closure_rows.rs' -/
+@[rust_loop_body]
+def closure_rows.check_linked_indices_loop1.body
+  (v : alloc.vec.Vec BeamcCore.Verify.encode.CompiledFunc) (fun_index : Slice Std.U32)
+  (tail : Slice Std.U8) (first : Std.Usize) (rows : Std.Usize) (n : Std.Usize)
+  (ok1 : Bool) (last : Std.U32) (g : Std.Usize) (r : Std.Usize) :
+  Result (ControlFlow (Bool × Std.U32 × Std.Usize × Std.Usize) Bool)
+  := do
+  if r < rows
+  then
+    let i ← closure_rows.ROW * r
+    let «at» ← first + i
+    let x ← closure_rows.rd32 tail «at»
+    let g1 ← closure_rows.check_linked_indices_loop1_loop0 v n g x true
+    let ok2 ←
+      if g1 < n
+      then
+        do
+        let cf ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            BeamcCore.Verify.encode.CompiledFunc) v g1
+        if cf.xentry = x
+        then
+          let i1 ← «at» + 20#usize
+          let i2 ← closure_rows.rd32 tail i1
+          let b ← closure_rows.index_ok fun_index g1 i2
+          ok ((ok1 && (last < x)) && b)
+        else ok (ok1 && (last < x))
+      else ok (ok1 && (last < x))
+    let r1 ← r + 1#usize
+    ok (cont (ok2, x, g1, r1))
+  else ok (done ok1)
+
+/-- [beamc_core::closure_rows::check_linked_indices]: loop 1:
+    Source: 'crates/beamc-core/src/closure_rows.rs' -/
+@[rust_loop]
+def closure_rows.check_linked_indices_loop1
+  (v : alloc.vec.Vec BeamcCore.Verify.encode.CompiledFunc) (fun_index : Slice Std.U32)
+  (tail : Slice Std.U8) (first : Std.Usize) (rows : Std.Usize) (n : Std.Usize)
+  (ok1 : Bool) (last : Std.U32) (g : Std.Usize) (r : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, last1, g1, r1) => closure_rows.check_linked_indices_loop1.body v
+      fun_index tail first rows n ok2 last1 g1 r1)
+    (ok1, last, g, r)
+
+/-- [beamc_core::closure_rows::check_linked_indices]:
+    Source: 'crates/beamc-core/src/closure_rows.rs' -/
+def closure_rows.check_linked_indices
+  (out : BeamcCore.Verify.encode.CompiledProgram) (fun_index : Slice Std.U32) :
+  Result Bool
+  := do
+  let o ← encode.verify.export_table_offset out
+  match o with
+  | none => ok true
+  | some off =>
+    let i := alloc.vec.Vec.len out.rodata
+    if off > i
+    then ok true
+    else
+      let i1 := alloc.vec.Vec.len out.rodata
+      let i2 ← i1 - off
+      if i2 < 8#usize
+      then ok true
+      else
+        let s := alloc.vec.Vec.deref out.rodata
+        let i3 ← off + 4#usize
+        let fmt ← closure_rows.rd32 s i3
+        let i4 ← fmt >>> 31#i32
+        if i4 = 0#u32
+        then ok true
+        else
+          let i5 ← lift (fmt &&& 2147483647#u32)
+          let i6 ← lift (UScalar.cast .Usize i5)
+          let i7 ← fmt % 8#u32
+          let i8 ← lift (UScalar.cast .Usize i7)
+          let disp ← i6 - i8
+          let i9 := alloc.vec.Vec.len out.rodata
+          let i10 ← i9 - off
+          if disp > i10
+          then ok true
+          else
+            let i11 ← off + disp
+            let tail ←
+              alloc.vec.Vec.index
+                (core.slice.index.SliceIndexRangeFromUsizeSlice Std.U8)
+                out.rodata { start := i11 }
+            let o1 ← closure_rows.table_rows tail (i7 = 1#u32)
+            match o1 with
+            | none => ok true
+            | some p =>
+              let (first, rows) := p
+              let n := alloc.vec.Vec.len out.funcs
+              let ok1 ←
+                closure_rows.check_linked_indices_loop0 out.funcs n true 0#u32
+                  0#usize
+              closure_rows.check_linked_indices_loop1 out.funcs fun_index tail
+                first rows n ok1 0#u32 0#usize 0#usize
+
 /-- [beamc_core::{impl core::cmp::PartialEq<beamc_core::BeamcCore.Opt.Target> for beamc_core::BeamcCore.Opt.Target}::eq]:
     Source: 'crates/beamc-core/src/lib.rs'
     Visibility: public -/
@@ -1374,6 +1561,48 @@ def same_exports
   then ok false
   else same_exports_loop a b true 0#usize
 
+/-- [beamc_core::fun_keys]: loop body 0:
+    Source: 'crates/beamc-core/src/lib.rs' -/
+@[rust_loop_body]
+def fun_keys_loop.body
+  (v : alloc.vec.Vec BeamcCore.Mach.mach.PhysMachFunction) (n : Std.Usize)
+  (keys : alloc.vec.Vec (Std.U32 × Std.U32)) (g : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec (Std.U32 × Std.U32)) × Std.Usize)
+    (alloc.vec.Vec (Std.U32 × Std.U32)))
+  := do
+  if g < n
+  then
+    let pmf ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        BeamcCore.Mach.mach.PhysMachFunction) v g
+    let i := pmf.id
+    let keys1 ← alloc.vec.Vec.push keys (pmf.mod_atom, i)
+    let g1 ← g + 1#usize
+    ok (cont (keys1, g1))
+  else ok (done keys)
+
+/-- [beamc_core::fun_keys]: loop 0:
+    Source: 'crates/beamc-core/src/lib.rs' -/
+@[rust_loop]
+def fun_keys_loop
+  (v : alloc.vec.Vec BeamcCore.Mach.mach.PhysMachFunction) (n : Std.Usize)
+  (keys : alloc.vec.Vec (Std.U32 × Std.U32)) (g : Std.Usize) :
+  Result (alloc.vec.Vec (Std.U32 × Std.U32))
+  := do
+  loop
+    (fun (keys1, g1) => fun_keys_loop.body v n keys1 g1)
+    (keys, g)
+
+/-- [beamc_core::fun_keys]:
+    Source: 'crates/beamc-core/src/lib.rs' -/
+def fun_keys
+  (mach_prog : BeamcCore.Mach.mach.PhysMachProgram) :
+  Result (alloc.vec.Vec (Std.U32 × Std.U32))
+  := do
+  let n := alloc.vec.Vec.len mach_prog.functions
+  let keys := alloc.vec.Vec.with_capacity (Std.U32 × Std.U32) n
+  fun_keys_loop mach_prog.functions n keys 0#usize
+
 /-- [beamc_core::compile_program_with]: loop body 0:
     Source: 'crates/beamc-core/src/lib.rs' -/
 @[rust_loop_body]
@@ -1487,7 +1716,55 @@ def compile_program_with_loop.body
                                 let (r9, ends1) ←
                                   finish_checked PipelineEndsInst ends val2
                                     target (i7 != 0#u64)
-                                ok (done (r9, ends1))
+                                let cf9 ←
+                                  core.result.Result.Insts.CoreOpsTry.branch r9
+                                match cf9 with
+                                | core.ops.control_flow.ControlFlow.Continue
+                                  val3 =>
+                                  let keys ← fun_keys val2
+                                  let s10 := alloc.vec.Vec.deref keys
+                                  let r10 ←
+                                    ssa.program.fun_index_table { modules } s10
+                                  let cf10 ←
+                                    core.result.Result.Insts.CoreOpsTry.branch
+                                      r10
+                                  match cf10 with
+                                  | core.ops.control_flow.ControlFlow.Continue
+                                    val4 =>
+                                    let s11 := alloc.vec.Vec.deref val4
+                                    let b2 ←
+                                      closure_rows.check_linked_indices val3
+                                        s11
+                                    if b2
+                                    then
+                                      ok (done (core.result.Result.Ok val3,
+                                        ends1))
+                                    else
+                                      let s12 ←
+                                        alloc.string.String.Insts.CoreConvertFromShared0Str.from
+                                          (toStr
+                                          "local fun table\'s FunT indices differ from the program\'s")
+                                      let ce ←
+                                        CompileError.new (toStr
+                                          "module reflection") s12
+                                      ok (done (core.result.Result.Err ce,
+                                        ends1))
+                                  | core.ops.control_flow.ControlFlow.Break
+                                    residual =>
+                                    let r11 ←
+                                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                        BeamcCore.Verify.encode.CompiledProgram
+                                        (core.convert.FromSame BeamcCore.Opt.CompileError)
+                                        residual
+                                    ok (done (r11, ends1))
+                                | core.ops.control_flow.ControlFlow.Break
+                                  residual =>
+                                  let r10 ←
+                                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                      BeamcCore.Verify.encode.CompiledProgram
+                                      (core.convert.FromSame BeamcCore.Opt.CompileError)
+                                      residual
+                                  ok (done (r10, ends1))
                               else
                                 let s10 ←
                                   alloc.string.String.Insts.CoreConvertFromShared0Str.from
@@ -1524,7 +1801,53 @@ def compile_program_with_loop.body
                               let (r8, ends1) ←
                                 finish_checked PipelineEndsInst ends val2
                                   target (i7 != 0#u64)
-                              ok (done (r8, ends1))
+                              let cf8 ←
+                                core.result.Result.Insts.CoreOpsTry.branch r8
+                              match cf8 with
+                              | core.ops.control_flow.ControlFlow.Continue val3
+                                =>
+                                let keys ← fun_keys val2
+                                let s8 := alloc.vec.Vec.deref keys
+                                let r9 ←
+                                  ssa.program.fun_index_table { modules } s8
+                                let cf9 ←
+                                  core.result.Result.Insts.CoreOpsTry.branch r9
+                                match cf9 with
+                                | core.ops.control_flow.ControlFlow.Continue
+                                  val4 =>
+                                  let s9 := alloc.vec.Vec.deref val4
+                                  let b2 ←
+                                    closure_rows.check_linked_indices val3 s9
+                                  if b2
+                                  then
+                                    ok (done (core.result.Result.Ok val3,
+                                      ends1))
+                                  else
+                                    let s10 ←
+                                      alloc.string.String.Insts.CoreConvertFromShared0Str.from
+                                        (toStr
+                                        "local fun table\'s FunT indices differ from the program\'s")
+                                    let ce ←
+                                      CompileError.new (toStr
+                                        "module reflection") s10
+                                    ok (done (core.result.Result.Err ce,
+                                      ends1))
+                                | core.ops.control_flow.ControlFlow.Break
+                                  residual =>
+                                  let r10 ←
+                                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                      BeamcCore.Verify.encode.CompiledProgram
+                                      (core.convert.FromSame BeamcCore.Opt.CompileError)
+                                      residual
+                                  ok (done (r10, ends1))
+                              | core.ops.control_flow.ControlFlow.Break
+                                residual =>
+                                let r9 ←
+                                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                    BeamcCore.Verify.encode.CompiledProgram
+                                    (core.convert.FromSame BeamcCore.Opt.CompileError)
+                                    residual
+                                ok (done (r9, ends1))
                             else
                               let s8 ←
                                 alloc.string.String.Insts.CoreConvertFromShared0Str.from
@@ -1592,7 +1915,53 @@ def compile_program_with_loop.body
                               let (r8, ends1) ←
                                 finish_checked PipelineEndsInst ends val2
                                   target (i7 != 0#u64)
-                              ok (done (r8, ends1))
+                              let cf8 ←
+                                core.result.Result.Insts.CoreOpsTry.branch r8
+                              match cf8 with
+                              | core.ops.control_flow.ControlFlow.Continue val3
+                                =>
+                                let keys ← fun_keys val2
+                                let s10 := alloc.vec.Vec.deref keys
+                                let r9 ←
+                                  ssa.program.fun_index_table { modules } s10
+                                let cf9 ←
+                                  core.result.Result.Insts.CoreOpsTry.branch r9
+                                match cf9 with
+                                | core.ops.control_flow.ControlFlow.Continue
+                                  val4 =>
+                                  let s11 := alloc.vec.Vec.deref val4
+                                  let b2 ←
+                                    closure_rows.check_linked_indices val3 s11
+                                  if b2
+                                  then
+                                    ok (done (core.result.Result.Ok val3,
+                                      ends1))
+                                  else
+                                    let s12 ←
+                                      alloc.string.String.Insts.CoreConvertFromShared0Str.from
+                                        (toStr
+                                        "local fun table\'s FunT indices differ from the program\'s")
+                                    let ce ←
+                                      CompileError.new (toStr
+                                        "module reflection") s12
+                                    ok (done (core.result.Result.Err ce,
+                                      ends1))
+                                | core.ops.control_flow.ControlFlow.Break
+                                  residual =>
+                                  let r10 ←
+                                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                      BeamcCore.Verify.encode.CompiledProgram
+                                      (core.convert.FromSame BeamcCore.Opt.CompileError)
+                                      residual
+                                  ok (done (r10, ends1))
+                              | core.ops.control_flow.ControlFlow.Break
+                                residual =>
+                                let r9 ←
+                                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                    BeamcCore.Verify.encode.CompiledProgram
+                                    (core.convert.FromSame BeamcCore.Opt.CompileError)
+                                    residual
+                                ok (done (r9, ends1))
                             else
                               let s10 ←
                                 alloc.string.String.Insts.CoreConvertFromShared0Str.from
@@ -1628,7 +1997,50 @@ def compile_program_with_loop.body
                             let (r7, ends1) ←
                               finish_checked PipelineEndsInst ends val2 target
                                 (i7 != 0#u64)
-                            ok (done (r7, ends1))
+                            let cf7 ←
+                              core.result.Result.Insts.CoreOpsTry.branch r7
+                            match cf7 with
+                            | core.ops.control_flow.ControlFlow.Continue val3
+                              =>
+                              let keys ← fun_keys val2
+                              let s8 := alloc.vec.Vec.deref keys
+                              let r8 ←
+                                ssa.program.fun_index_table { modules } s8
+                              let cf8 ←
+                                core.result.Result.Insts.CoreOpsTry.branch r8
+                              match cf8 with
+                              | core.ops.control_flow.ControlFlow.Continue val4
+                                =>
+                                let s9 := alloc.vec.Vec.deref val4
+                                let b2 ←
+                                  closure_rows.check_linked_indices val3 s9
+                                if b2
+                                then
+                                  ok (done (core.result.Result.Ok val3, ends1))
+                                else
+                                  let s10 ←
+                                    alloc.string.String.Insts.CoreConvertFromShared0Str.from
+                                      (toStr
+                                      "local fun table\'s FunT indices differ from the program\'s")
+                                  let ce ←
+                                    CompileError.new (toStr
+                                      "module reflection") s10
+                                  ok (done (core.result.Result.Err ce, ends1))
+                              | core.ops.control_flow.ControlFlow.Break
+                                residual =>
+                                let r9 ←
+                                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                    BeamcCore.Verify.encode.CompiledProgram
+                                    (core.convert.FromSame BeamcCore.Opt.CompileError)
+                                    residual
+                                ok (done (r9, ends1))
+                            | core.ops.control_flow.ControlFlow.Break residual
+                              =>
+                              let r8 ←
+                                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                  BeamcCore.Verify.encode.CompiledProgram (core.convert.FromSame
+                                  BeamcCore.Opt.CompileError) residual
+                              ok (done (r8, ends1))
                           else
                             let s8 ←
                               alloc.string.String.Insts.CoreConvertFromShared0Str.from
@@ -1717,7 +2129,55 @@ def compile_program_with_loop.body
                                 let (r9, ends1) ←
                                   finish_checked PipelineEndsInst ends val3
                                     target (i7 != 0#u64)
-                                ok (done (r9, ends1))
+                                let cf9 ←
+                                  core.result.Result.Insts.CoreOpsTry.branch r9
+                                match cf9 with
+                                | core.ops.control_flow.ControlFlow.Continue
+                                  val4 =>
+                                  let keys ← fun_keys val3
+                                  let s10 := alloc.vec.Vec.deref keys
+                                  let r10 ←
+                                    ssa.program.fun_index_table { modules } s10
+                                  let cf10 ←
+                                    core.result.Result.Insts.CoreOpsTry.branch
+                                      r10
+                                  match cf10 with
+                                  | core.ops.control_flow.ControlFlow.Continue
+                                    val5 =>
+                                    let s11 := alloc.vec.Vec.deref val5
+                                    let b2 ←
+                                      closure_rows.check_linked_indices val4
+                                        s11
+                                    if b2
+                                    then
+                                      ok (done (core.result.Result.Ok val4,
+                                        ends1))
+                                    else
+                                      let s12 ←
+                                        alloc.string.String.Insts.CoreConvertFromShared0Str.from
+                                          (toStr
+                                          "local fun table\'s FunT indices differ from the program\'s")
+                                      let ce ←
+                                        CompileError.new (toStr
+                                          "module reflection") s12
+                                      ok (done (core.result.Result.Err ce,
+                                        ends1))
+                                  | core.ops.control_flow.ControlFlow.Break
+                                    residual =>
+                                    let r11 ←
+                                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                        BeamcCore.Verify.encode.CompiledProgram
+                                        (core.convert.FromSame BeamcCore.Opt.CompileError)
+                                        residual
+                                    ok (done (r11, ends1))
+                                | core.ops.control_flow.ControlFlow.Break
+                                  residual =>
+                                  let r10 ←
+                                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                      BeamcCore.Verify.encode.CompiledProgram
+                                      (core.convert.FromSame BeamcCore.Opt.CompileError)
+                                      residual
+                                  ok (done (r10, ends1))
                               else
                                 let s10 ←
                                   alloc.string.String.Insts.CoreConvertFromShared0Str.from
@@ -1754,7 +2214,53 @@ def compile_program_with_loop.body
                               let (r8, ends1) ←
                                 finish_checked PipelineEndsInst ends val3
                                   target (i7 != 0#u64)
-                              ok (done (r8, ends1))
+                              let cf8 ←
+                                core.result.Result.Insts.CoreOpsTry.branch r8
+                              match cf8 with
+                              | core.ops.control_flow.ControlFlow.Continue val4
+                                =>
+                                let keys ← fun_keys val3
+                                let s8 := alloc.vec.Vec.deref keys
+                                let r9 ←
+                                  ssa.program.fun_index_table { modules } s8
+                                let cf9 ←
+                                  core.result.Result.Insts.CoreOpsTry.branch r9
+                                match cf9 with
+                                | core.ops.control_flow.ControlFlow.Continue
+                                  val5 =>
+                                  let s9 := alloc.vec.Vec.deref val5
+                                  let b2 ←
+                                    closure_rows.check_linked_indices val4 s9
+                                  if b2
+                                  then
+                                    ok (done (core.result.Result.Ok val4,
+                                      ends1))
+                                  else
+                                    let s10 ←
+                                      alloc.string.String.Insts.CoreConvertFromShared0Str.from
+                                        (toStr
+                                        "local fun table\'s FunT indices differ from the program\'s")
+                                    let ce ←
+                                      CompileError.new (toStr
+                                        "module reflection") s10
+                                    ok (done (core.result.Result.Err ce,
+                                      ends1))
+                                | core.ops.control_flow.ControlFlow.Break
+                                  residual =>
+                                  let r10 ←
+                                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                      BeamcCore.Verify.encode.CompiledProgram
+                                      (core.convert.FromSame BeamcCore.Opt.CompileError)
+                                      residual
+                                  ok (done (r10, ends1))
+                              | core.ops.control_flow.ControlFlow.Break
+                                residual =>
+                                let r9 ←
+                                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                    BeamcCore.Verify.encode.CompiledProgram
+                                    (core.convert.FromSame BeamcCore.Opt.CompileError)
+                                    residual
+                                ok (done (r9, ends1))
                             else
                               let s8 ←
                                 alloc.string.String.Insts.CoreConvertFromShared0Str.from
@@ -1822,7 +2328,53 @@ def compile_program_with_loop.body
                               let (r8, ends1) ←
                                 finish_checked PipelineEndsInst ends val3
                                   target (i7 != 0#u64)
-                              ok (done (r8, ends1))
+                              let cf8 ←
+                                core.result.Result.Insts.CoreOpsTry.branch r8
+                              match cf8 with
+                              | core.ops.control_flow.ControlFlow.Continue val4
+                                =>
+                                let keys ← fun_keys val3
+                                let s10 := alloc.vec.Vec.deref keys
+                                let r9 ←
+                                  ssa.program.fun_index_table { modules } s10
+                                let cf9 ←
+                                  core.result.Result.Insts.CoreOpsTry.branch r9
+                                match cf9 with
+                                | core.ops.control_flow.ControlFlow.Continue
+                                  val5 =>
+                                  let s11 := alloc.vec.Vec.deref val5
+                                  let b2 ←
+                                    closure_rows.check_linked_indices val4 s11
+                                  if b2
+                                  then
+                                    ok (done (core.result.Result.Ok val4,
+                                      ends1))
+                                  else
+                                    let s12 ←
+                                      alloc.string.String.Insts.CoreConvertFromShared0Str.from
+                                        (toStr
+                                        "local fun table\'s FunT indices differ from the program\'s")
+                                    let ce ←
+                                      CompileError.new (toStr
+                                        "module reflection") s12
+                                    ok (done (core.result.Result.Err ce,
+                                      ends1))
+                                | core.ops.control_flow.ControlFlow.Break
+                                  residual =>
+                                  let r10 ←
+                                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                      BeamcCore.Verify.encode.CompiledProgram
+                                      (core.convert.FromSame BeamcCore.Opt.CompileError)
+                                      residual
+                                  ok (done (r10, ends1))
+                              | core.ops.control_flow.ControlFlow.Break
+                                residual =>
+                                let r9 ←
+                                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                    BeamcCore.Verify.encode.CompiledProgram
+                                    (core.convert.FromSame BeamcCore.Opt.CompileError)
+                                    residual
+                                ok (done (r9, ends1))
                             else
                               let s10 ←
                                 alloc.string.String.Insts.CoreConvertFromShared0Str.from
@@ -1858,7 +2410,50 @@ def compile_program_with_loop.body
                             let (r7, ends1) ←
                               finish_checked PipelineEndsInst ends val3 target
                                 (i7 != 0#u64)
-                            ok (done (r7, ends1))
+                            let cf7 ←
+                              core.result.Result.Insts.CoreOpsTry.branch r7
+                            match cf7 with
+                            | core.ops.control_flow.ControlFlow.Continue val4
+                              =>
+                              let keys ← fun_keys val3
+                              let s8 := alloc.vec.Vec.deref keys
+                              let r8 ←
+                                ssa.program.fun_index_table { modules } s8
+                              let cf8 ←
+                                core.result.Result.Insts.CoreOpsTry.branch r8
+                              match cf8 with
+                              | core.ops.control_flow.ControlFlow.Continue val5
+                                =>
+                                let s9 := alloc.vec.Vec.deref val5
+                                let b2 ←
+                                  closure_rows.check_linked_indices val4 s9
+                                if b2
+                                then
+                                  ok (done (core.result.Result.Ok val4, ends1))
+                                else
+                                  let s10 ←
+                                    alloc.string.String.Insts.CoreConvertFromShared0Str.from
+                                      (toStr
+                                      "local fun table\'s FunT indices differ from the program\'s")
+                                  let ce ←
+                                    CompileError.new (toStr
+                                      "module reflection") s10
+                                  ok (done (core.result.Result.Err ce, ends1))
+                              | core.ops.control_flow.ControlFlow.Break
+                                residual =>
+                                let r9 ←
+                                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                    BeamcCore.Verify.encode.CompiledProgram
+                                    (core.convert.FromSame BeamcCore.Opt.CompileError)
+                                    residual
+                                ok (done (r9, ends1))
+                            | core.ops.control_flow.ControlFlow.Break residual
+                              =>
+                              let r8 ←
+                                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                  BeamcCore.Verify.encode.CompiledProgram (core.convert.FromSame
+                                  BeamcCore.Opt.CompileError) residual
+                              ok (done (r8, ends1))
                           else
                             let s8 ←
                               alloc.string.String.Insts.CoreConvertFromShared0Str.from
