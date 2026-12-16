@@ -1648,17 +1648,17 @@ theorem fork_arm_sound (runtime : Runtime World) (code : Program) (names : ExtCt
       exact absurd (Result.ok_injective (iteB_f rfl hb)) (by simp)
     | true =>
       refine ⟨fun _ novy boundy nb nov0 => ?_, fun hg => by cases hg⟩
-      rcases fork_body_true hb with ⟨hm, rfl⟩ | ⟨c, a1, p1, w1, cr, ca, hp, rfl⟩ |
-        ⟨i, ps1, ar1, ps2, w1, hops1, hi, hbind, ⟨t, a, hblk, rfl⟩ | ⟨hblk, rfl⟩⟩
+      rcases fork_body_true hb with ⟨hm, e⟩ | ⟨c, a1, p1, w1, cr, ca, hp, e⟩ |
+        ⟨i, ps1, ar1, ps2, w1, hops1, hi, hbind, ⟨t, a, hblk, e⟩ | ⟨hblk, e⟩⟩ <;> cases e
       · have hy := hR.2 rfl
         subst hy
-        exact ⟨List.prefix_refl _, fun s pend kept inv => ⟨xg, rfl, hm ▸ pend, kept, inv⟩⟩
+        exact ⟨List.prefix_refl _, fun s pend kept inv => ⟨xg, rfl, by subst hm; exact pend, kept, inv⟩⟩
       · have hy := hR.2 rfl
         subst hy
         exact absurd rfl (nb c)
       · have nov1 := arm_block_next_nov dec hblk
         obtain ⟨pY, semY⟩ := hR.1 rfl novy boundy nb nov1
-        have bound1 : (absArena ar1).length + 4 < NONE := by have := pY.length_le; simp only at this boundy; omega
+        have bound1 : (absArena ar1).length + 4 < NONE := by have := pY.length_le; simp only at this; omega
         obtain ⟨pI, semI⟩ := arm_iter runtime code names rowsAll noCaught literals hnames uniq pscope pterm
           struct dsafe dec ainv hpre hi hbind hblk nov0 bound1
         refine ⟨pI.trans pY, fun s pend kept inv => ?_⟩
