@@ -429,7 +429,7 @@ theorem make_fun_fits_true {mm : BeamModule} {ins : BeamInstr}
     refine ⟨_, by rw [List.getElem?_eq_getElem ilt']; simp [ci], ?_⟩
     have e2 := congrArg UScalar.val e
     rw [nt_cast_usize_u64, nt_cast_u32_u64, nt_vlen] at e2
-    exact e2
+    simpa only [ci] using e2
   · cases Result.ok_injective h
 
 /-- The import loop of `tables_narrow`: `true` only when every import names atoms of the table. -/
