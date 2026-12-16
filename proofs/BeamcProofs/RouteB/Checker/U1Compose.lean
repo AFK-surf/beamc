@@ -169,7 +169,9 @@ theorem exc_decide_raised_nodes {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       BeamcCore.CertCheck.ssa_sym.sym.cond_code beamc_core.mach.Cond.Eq = .ok i1 ∧
       Aeneas.Std.Slice.index_usize res 0#usize = .ok i2 ∧
       arm.nodes.val[raised.val]? = some (.SetCC i1 i2 nv) ∧
-      arm.nodes.val[nv.val]? = some (.Imm BeamcCore.CertCheck.abi.TERM_THE_NON_VALUE) := by
+      arm.nodes.val[nv.val]? = some (.Imm BeamcCore.CertCheck.abi.TERM_THE_NON_VALUE) ∧
+      -- only a target-word decision is admitted (`is_from_tgt_word`, R3)
+      (∃ s r fi c, d = BeamcCore.CertCheck.certfmt.Decision.FromTgtWord s r fi c) := by
   have ne : ∀ {c : Aeneas.Std.U8} {a : BeamcCore.Opt.ssa_sym.sym.Arena}
       {q : BeamcCore.CertCheck.certcheck_mach.path_check.P} {d : Aeneas.Std.U64},
       c ≠ BeamcCore.CertCheck.certcheck_mach.path_check.EXC_RAISED →
@@ -208,6 +210,13 @@ theorem exc_decide_raised_nodes {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       obtain ⟨⟨o, ps1⟩, hnd, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       rcases o with _ | x
       · exact absurd h (ne nD)
+      obtain ⟨fb, hfb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      cases cfb : fb
+      · exact absurd (BeamcProofs.SsaSym.Ext.iteB_f cfb h) (ne nD)
+      replace h := BeamcProofs.SsaSym.Ext.iteB_t cfb h
+      have hftw : ∃ s r fi c, x = BeamcCore.CertCheck.certfmt.Decision.FromTgtWord s r fi c := by
+        subst cfb
+        cases x <;> simp [BeamcCore.CertCheck.certcheck_mach.path_check.is_from_tgt_word] at hfb ⊢
       obtain ⟨⟨j, ar3, w1⟩, hj, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       cases c3 : ar3.overflow
       · replace h := BeamcProofs.SsaSym.Ext.iteB_f c3 h
@@ -227,7 +236,7 @@ theorem exc_decide_raised_nodes {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
             · rfl
             · rw [s2 e1] at c2; cases c2
           exact ⟨ar2, x, raised, nv, i2, i1, c2, hnd, hj, c3, hi1, hi2, n2 c2,
-            BeamcProofs.CertCheck.AddSound.prefix_getElem? p2 (n1 o1)⟩
+            BeamcProofs.CertCheck.AddSound.prefix_getElem? p2 (n1 o1), hftw⟩
       · exact absurd (BeamcProofs.SsaSym.Ext.iteB_t c3 h) (ne nR)
     · exact absurd (BeamcProofs.SsaSym.Ext.iteB_t c2 h) (ne nR)
   · exact absurd (BeamcProofs.SsaSym.Ext.iteB_t c1 h) (ne nS)
@@ -236,8 +245,7 @@ theorem exc_decide_raised_nodes {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
 on the check node, and the walk's coherence after the barrier with the result in `retReg`, give
 `retReg = THE_NON_VALUE`. The valuation premises are `JustifiesWord`'s, at the decision state `ps'`. -/
 theorem nv_of_exc_raised {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env}
-    {Alive : BeamcCore.CertCheck.certcheck_mach.path_check.P → Aeneas.Std.U32 → Nat → Prop}
-    (jw : BeamcProofs.RouteB.Cut.Word.JustifiesWord f V Alive)
+    (jw : BeamcProofs.RouteB.Cut.Word.JustifiesWord f V)
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P}
     {px : BeamcCore.CertCheck.certfmt.PathExt} {res : Aeneas.Std.Slice Aeneas.Std.U32}
     {handler : Aeneas.Std.U32} {w w' : Aeneas.Std.U64}
@@ -247,17 +255,49 @@ theorem nv_of_exc_raised {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.Ss
     (dep : ∀ d, BeamcCore.CertCheck.certcheck_mach.path_check.next_dec ps px = .ok (some d, ps') →
       BeamcProofs.RouteB.Cut.Word.DecisionEpoch ps' d ep)
     (pv : PathVal (wArena ar') Ew ρ) (hep : Ew.epoch = ep.val) (vsem : ValSem f V ar' Ew)
-    (al : BeamcProofs.RouteB.Cut.Word.AliveLive Alive ps' ep Ew)
+    (al : BeamcProofs.RouteB.Cut.Word.AliveLive ps' ep Ew)
     (lits : ∀ e ∈ ps'.lit_at.val, e.2.2.2 = ep → BeamcProofs.RouteB.Cut.Word.LitTrue ρ e.2.1.val e.2.2.1)
     (decided : ∀ p ∈ ps'.decided.val, BeamcProofs.RouteB.Cut.Word.CondTrue V ar' ρ p.1.val p.2)
-    (facts : ∀ p ∈ ps'.facts.val, BeamcProofs.RouteB.Cut.Word.CondTrue V ar' ρ p.1.val p.2)
     {φ : Nat → FlagState} {st : BeamcCore.CertCheck.certcheck_mach.MState} {R' : Reads}
     (hm : HoldsM ρ φ Ew st R') {retReg : Nat}
     (bound : ∀ i2, Aeneas.Std.Slice.index_usize res 0#usize = .ok i2 → RegHolds st retReg (u i2)) :
     R'.reg retReg = theNonValue := by
-  obtain ⟨arm, d, raised, nv, i2, i1, -, hnd, hj, nov', hi1, hi2, hs, hn⟩ := exc_decide_raised_nodes hex
+  obtain ⟨arm, d, raised, nv, i2, i1, -, hnd, hj, nov', hi1, hi2, hs, hn, -⟩ := exc_decide_raised_nodes hex
   obtain ⟨pre, hr⟩ := jw _ _ _ _ _ _ _ _ _ hj nov' ⟨_, _, hs, rfl⟩ Ew ρ ep (dep d hnd) pv hep vsem al
-    lits decided facts
+    lits decided
+  have hs' := BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hs
+  have hn' := BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hn
+  have e1 : i1 = 0#u8 := by
+    simp only [BeamcCore.CertCheck.ssa_sym.sym.cond_code] at hi1
+    exact (Aeneas.Std.Result.ok_injective hi1).symm
+  subst e1
+  refine nv_of_raised pv hm (raised := raised.val) (c := 0#u8) (res₀ := i2) (nv := nv)
+    (by simp [wArena, hs', ofExtractedLeaf, decodeLeaf, ofExtracted]) rfl (k := BeamcCore.CertCheck.abi.TERM_THE_NON_VALUE)
+    (by simp [wArena, u, hn', ofExtractedLeaf, decodeLeaf, ofExtracted])
+    (by unfold BeamcCore.CertCheck.abi.TERM_THE_NON_VALUE; rfl) hr (bound i2 hi2)
+
+/-- **U1-NV (a) closed**: `exc_decide` admits only a `FromTgtWord` decision (`is_from_tgt_word`,
+R3), and on it row 9's word layer is B3's `justifiesWord_fromTgtWord`, with no `ValRows` and no
+liveness premise; the rest is `nv_of_raised` as in `nv_of_exc_raised`. -/
+theorem nv_of_exc_raised_ftw
+    {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P}
+    {px : BeamcCore.CertCheck.certfmt.PathExt} {res : Aeneas.Std.Slice Aeneas.Std.U32}
+    {handler : Aeneas.Std.U32} {w w' : Aeneas.Std.U64}
+    (hex : BeamcCore.CertCheck.certcheck_mach.path_check.exc_decide ar ps px res handler true w =
+      .ok (BeamcCore.CertCheck.certcheck_mach.path_check.EXC_RAISED, ar', ps', w'))
+    {Ew : WEnv} {ρ : Nat → BitVec 64} {ep : Aeneas.Std.U32}
+    (dep : ∀ d, BeamcCore.CertCheck.certcheck_mach.path_check.next_dec ps px = .ok (some d, ps') →
+      BeamcProofs.RouteB.Cut.Word.DecisionEpoch ps' d ep)
+    (pv : PathVal (wArena ar') Ew ρ)
+    (lits : ∀ e ∈ ps'.lit_at.val, e.2.2.2 = ep → BeamcProofs.RouteB.Cut.Word.LitTrue ρ e.2.1.val e.2.2.1)
+    {φ : Nat → FlagState} {st : BeamcCore.CertCheck.certcheck_mach.MState} {R' : Reads}
+    (hm : HoldsM ρ φ Ew st R') {retReg : Nat}
+    (bound : ∀ i2, Aeneas.Std.Slice.index_usize res 0#usize = .ok i2 → RegHolds st retReg (u i2)) :
+    R'.reg retReg = theNonValue := by
+  obtain ⟨arm, d, raised, nv, i2, i1, -, hnd, hj, nov', hi1, hi2, hs, hn, ⟨s, r, fi, c, rfl⟩⟩ :=
+    exc_decide_raised_nodes hex
+  obtain ⟨pre, hr⟩ := BeamcProofs.RouteB.Cut.Word.justifiesWord_fromTgtWord hj ⟨_, _, hs, rfl⟩ ρ ep
+    (dep _ hnd) lits
   have hs' := BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hs
   have hn' := BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hn
   have e1 : i1 = 0#u8 := by
@@ -270,10 +310,9 @@ theorem nv_of_exc_raised {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.Ss
     (by unfold BeamcCore.CertCheck.abi.TERM_THE_NON_VALUE; rfl) hr (bound i2 hi2)
 
 /-- **U1-NV** with row 9's word layer from B3's `justifiesWord` (#1799 `98c7a7ec2`): the premise
-left from rule 9 is `ValRowsWord f V Alive` (and `AliveLive`, #1799 `ffd83b77a`) (row `DERIVE-VALROWS`, B3; U1 needs its `cmp` field). -/
+left from rule 9 is `ValRowsWord f V` (and `AliveLive`, B3 #1819 `5fcacbc1c`) (row `DERIVE-VALROWS`, B3; U1 needs its `cmp` field). -/
 theorem nv_of_exc_raised_vr {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env}
-    {Alive : BeamcCore.CertCheck.certcheck_mach.path_check.P → Aeneas.Std.U32 → Nat → Prop}
-    (VR : BeamcProofs.RouteB.Cut.Word.ValRowsWord f V Alive)
+    (VR : BeamcProofs.RouteB.Cut.Word.ValRowsWord f V)
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P}
     {px : BeamcCore.CertCheck.certfmt.PathExt} {res : Aeneas.Std.Slice Aeneas.Std.U32}
     {handler : Aeneas.Std.U32} {w w' : Aeneas.Std.U64}
@@ -283,16 +322,15 @@ theorem nv_of_exc_raised_vr {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs
     (dep : ∀ d, BeamcCore.CertCheck.certcheck_mach.path_check.next_dec ps px = .ok (some d, ps') →
       BeamcProofs.RouteB.Cut.Word.DecisionEpoch ps' d ep)
     (pv : PathVal (wArena ar') Ew ρ) (hep : Ew.epoch = ep.val) (vsem : ValSem f V ar' Ew)
-    (al : BeamcProofs.RouteB.Cut.Word.AliveLive Alive ps' ep Ew)
+    (al : BeamcProofs.RouteB.Cut.Word.AliveLive ps' ep Ew)
     (lits : ∀ e ∈ ps'.lit_at.val, e.2.2.2 = ep → BeamcProofs.RouteB.Cut.Word.LitTrue ρ e.2.1.val e.2.2.1)
     (decided : ∀ p ∈ ps'.decided.val, BeamcProofs.RouteB.Cut.Word.CondTrue V ar' ρ p.1.val p.2)
-    (facts : ∀ p ∈ ps'.facts.val, BeamcProofs.RouteB.Cut.Word.CondTrue V ar' ρ p.1.val p.2)
     {φ : Nat → FlagState} {st : BeamcCore.CertCheck.certcheck_mach.MState} {R' : Reads}
     (hm : HoldsM ρ φ Ew st R') {retReg : Nat}
     (bound : ∀ i2, Aeneas.Std.Slice.index_usize res 0#usize = .ok i2 → RegHolds st retReg (u i2)) :
     R'.reg retReg = theNonValue :=
   nv_of_exc_raised (BeamcProofs.RouteB.Cut.Word.justifiesWord VR) hex dep pv hep vsem al lits decided
-    facts hm bound
+    hm bound
 
 /-- **`u1raised` at a paired BIF barrier** (the composition, Draft): BAR-ROW from the machine step
 at the `bifDirect` call, the arguments from `BarArgsDenote`, then P1's `u1raised_of_barrier`. The
