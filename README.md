@@ -237,10 +237,22 @@ SHA-256 is baked into this beamc shape the image. Non-certified builds are unaff
   and the function is accepted on `cert::check_func_cert`'s verdict alone. Any other verdict
   (uncovered, mismatch, a refused certificate) is a `linear_check` error, and the whole
   program fails.
-- **Wide operations (stage 101).** `split_wide_ops` has no merged proof, so `lower_rt` rejects
-  a function with wide operations ("certified build: wide operations are not lowered (stage
-  101)") and the whole program fails. In OTP 29.1.2 that is 31 functions in 26 modules,
-  among them `gen_server`, `gen_statem` and the logger handlers (`proofs/F0.md`, coverage).
+- **Wide operations (stage 101).** A certified build splits wide operations only through
+  `split_wide_ops_checked`, whose proof is `LowerRtSplitWideStageExt.wide_stage_ext`. It rejects
+  a function, and so the whole program, in two cases:
+  - some wide operation has no checked split (a record update by name, a binary construction):
+    "certified build: a wide operation has no checked split (stage 101)";
+  - a wide operation's failure edge enters an exception landing: "certified build: a wide
+    operation fails into an exception landing (stage 101)".
+
+  In OTP 29.1.2 the first case rejects 12 functions and the second 8. Before the checked split,
+  31 functions in 26 modules were rejected (`proofs/F0.md`, coverage).
+- **An export row whose arity is not its function's parameter count.** `lower_program_mode`
+  checks every export row in a certified build (`exports_fit_mode`) and rejects the program:
+  "certified build: an export row's arity is not its function's parameter count". The proof
+  (`ExportArity`) rests on this check instead of on the lift. In OTP 29.1.2 it rejects nothing:
+  0 of the 45,424 export rows of the 1,321 modules, lifted as one program, differ from their
+  function's parameter count.
 - `BEAMC_LINEAR_CHECK` is accepted and redundant: core always runs the checker strictly in a
   certified build. `verify_encoded` always runs inside core.
 - **`--cache-dir`.** A certified build uses no build cache. All caches live in the one CAS

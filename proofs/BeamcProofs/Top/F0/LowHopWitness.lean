@@ -30,7 +30,7 @@ theorem f0_lowHop {World St : Type} {plan : BeamcCore.Lift.ssa.program.LiftPlan}
       some (LinkAny.f0InputAt model.link) := by
     rw [LinksWitness.stF0_optimized]; exact LinkAny.f0_inputLinks_at model.link
   refine lowHop_generic model.runtime
-    certifiedMode_lowerRt compiled.lowered before ?_
+    certifiedMode_lowerRt compiled.lowered before ?_ compiled.optimizedIds
   intro f _ n arity pc found
   unfold linkExternal at found
   split at found <;> cases found

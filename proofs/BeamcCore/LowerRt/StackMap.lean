@@ -85,14 +85,17 @@ def build_mode.stage_proven
   if i = 0#u64
   then ok true
   else
-    if stage = build_mode.OPT_SCHEDULE
-    then let i1 ← lift (mode &&& build_mode.OPT_VERIFY)
-         ok (i1 != 0#u64)
+    if stage = build_mode.LOWER_SPLIT_WIDE_OPS
+    then ok true
     else
-      if stage = build_mode.OPT_REMAT
+      if stage = build_mode.OPT_SCHEDULE
       then let i1 ← lift (mode &&& build_mode.OPT_VERIFY)
            ok (i1 != 0#u64)
-      else ok false
+      else
+        if stage = build_mode.OPT_REMAT
+        then let i1 ← lift (mode &&& build_mode.OPT_VERIFY)
+             ok (i1 != 0#u64)
+        else ok false
 
 /-- [beamc_core::lower_rt::literal_placement::sink]:
     Source: 'crates/beamc-core/src/lower_rt/literal_placement.rs' -/
@@ -5106,6 +5109,479 @@ def lower_rt.split_wide_ops_checked
        val_types := v3
      }, ok1)
 
+/-- [beamc_core::lower_rt::is_landing]:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+def lower_rt.is_landing (ins : ssa.SsaInstr) : Result Bool := do
+  match ins with
+  | ssa.SsaInstr.ConstSmall _ _ => ok false
+  | ssa.SsaInstr.ConstAtom _ _ => ok false
+  | ssa.SsaInstr.ConstNil _ => ok false
+  | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+  | ssa.SsaInstr.BoxI64 _ _ => ok false
+  | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+  | ssa.SsaInstr.Add _ _ _ _ => ok false
+  | ssa.SsaInstr.Sub _ _ _ _ => ok false
+  | ssa.SsaInstr.Mul _ _ _ _ => ok false
+  | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+  | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+  | ssa.SsaInstr.CmpEq _ _ _ => ok false
+  | ssa.SsaInstr.CmpLt _ _ _ => ok false
+  | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+  | ssa.SsaInstr.TupleGet _ _ _ => ok false
+  | ssa.SsaInstr.MakeCons _ _ _ => ok false
+  | ssa.SsaInstr.ConsHead _ _ => ok false
+  | ssa.SsaInstr.ConsTail _ _ => ok false
+  | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+  | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+  | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+  | ssa.SsaInstr.Send _ _ _ _ => ok false
+  | ssa.SsaInstr.RecvPeek _ _ => ok false
+  | ssa.SsaInstr.RecvWait _ _ => ok false
+  | ssa.SsaInstr.RecvRemove => ok false
+  | ssa.SsaInstr.RedsCheck _ => ok false
+  | ssa.SsaInstr.HeapCheck _ => ok false
+  | ssa.SsaInstr.Line _ => ok false
+  | ssa.SsaInstr.ConstLiteral _ _ => ok false
+  | ssa.SsaInstr.MakeFun _ _ _ => ok false
+  | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+  | ssa.SsaInstr.Prim _ po _ _ =>
+    match po with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok true
+    | ssa.PrimOp.CatchValue => ok true
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+
+/-- [beamc_core::lower_rt::is_runtime_check]:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+def lower_rt.is_runtime_check (ins : ssa.SsaInstr) : Result Bool := do
+  match ins with
+  | ssa.SsaInstr.ConstSmall _ _ => ok false
+  | ssa.SsaInstr.ConstAtom _ _ => ok false
+  | ssa.SsaInstr.ConstNil _ => ok false
+  | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+  | ssa.SsaInstr.BoxI64 _ _ => ok false
+  | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+  | ssa.SsaInstr.Add _ _ _ _ => ok false
+  | ssa.SsaInstr.Sub _ _ _ _ => ok false
+  | ssa.SsaInstr.Mul _ _ _ _ => ok false
+  | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+  | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+  | ssa.SsaInstr.CmpEq _ _ _ => ok false
+  | ssa.SsaInstr.CmpLt _ _ _ => ok false
+  | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+  | ssa.SsaInstr.TupleGet _ _ _ => ok false
+  | ssa.SsaInstr.MakeCons _ _ _ => ok false
+  | ssa.SsaInstr.ConsHead _ _ => ok false
+  | ssa.SsaInstr.ConsTail _ _ => ok false
+  | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+  | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+  | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+  | ssa.SsaInstr.Send _ _ _ _ => ok false
+  | ssa.SsaInstr.RecvPeek _ _ => ok false
+  | ssa.SsaInstr.RecvWait _ _ => ok false
+  | ssa.SsaInstr.RecvRemove => ok false
+  | ssa.SsaInstr.RedsCheck _ => ok true
+  | ssa.SsaInstr.HeapCheck _ => ok true
+  | ssa.SsaInstr.Line _ => ok false
+  | ssa.SsaInstr.ConstLiteral _ _ => ok false
+  | ssa.SsaInstr.MakeFun _ _ _ => ok false
+  | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+  | ssa.SsaInstr.Prim _ _ _ _ => ok false
+
+/-- [beamc_core::lower_rt::block_plain]: loop body 0:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+@[rust_loop_body]
+def lower_rt.block_plain_loop.body
+  (instrs : alloc.vec.Vec ssa.SsaInstr) (k : Std.Usize) :
+  Result (ControlFlow Std.Usize Std.Usize)
+  := do
+  let i := alloc.vec.Vec.len instrs
+  if k < i
+  then
+    let si ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr)
+        instrs k
+    let b ← lower_rt.is_runtime_check si
+    if b
+    then let k1 ← k + 1#usize
+         ok (cont k1)
+    else ok (done k)
+  else ok (done k)
+
+/-- [beamc_core::lower_rt::block_plain]: loop 0:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+@[rust_loop]
+def lower_rt.block_plain_loop
+  (instrs : alloc.vec.Vec ssa.SsaInstr) (k : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun k1 => lower_rt.block_plain_loop.body instrs k1)
+    k
+
+/-- [beamc_core::lower_rt::block_plain]:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+def lower_rt.block_plain
+  (f : ssa.SsaFunction) (t : Std.Usize) : Result Bool := do
+  let i := alloc.vec.Vec.len f.blocks
+  if t < i
+  then
+    let sb ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+        f.blocks t
+    let k ← lower_rt.block_plain_loop sb.instrs 0#usize
+    let i1 := alloc.vec.Vec.len sb.instrs
+    if k < i1
+    then
+      let si ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          ssa.SsaInstr) sb.instrs k
+      let b ← lower_rt.is_landing si
+      ok (¬ b)
+    else ok false
+  else ok false
+
+/-- [beamc_core::lower_rt::is_split_kind]:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+def lower_rt.is_split_kind (op : ssa.PrimOp) : Result Bool := do
+  match op with
+  | ssa.PrimOp.TypeTest _ => let i ← lower_rt.map_put_kind op
+                             ok (i != 0#u8)
+  | ssa.PrimOp.IsFunctionArity =>
+    let i ← lower_rt.map_put_kind ssa.PrimOp.IsFunctionArity
+    ok (i != 0#u8)
+  | ssa.PrimOp.TestArity _ => let i ← lower_rt.map_put_kind op
+                              ok (i != 0#u8)
+  | ssa.PrimOp.IsTaggedTuple _ _ =>
+    let i ← lower_rt.map_put_kind op
+    ok (i != 0#u8)
+  | ssa.PrimOp.IsNativeRecord _ =>
+    let i ← lower_rt.map_put_kind op
+    ok (i != 0#u8)
+  | ssa.PrimOp.IsRecordAccessible _ =>
+    let i ← lower_rt.map_put_kind op
+    ok (i != 0#u8)
+  | ssa.PrimOp.Cmp _ => let i ← lower_rt.map_put_kind op
+                        ok (i != 0#u8)
+  | ssa.PrimOp.HasMapFields =>
+    let i ← lower_rt.map_put_kind ssa.PrimOp.HasMapFields
+    ok (i != 0#u8)
+  | ssa.PrimOp.TupleSetElement _ =>
+    let i ← lower_rt.map_put_kind op
+    ok (i != 0#u8)
+  | ssa.PrimOp.UpdateRecord _ _ _ => ok true
+  | ssa.PrimOp.MapGetElements => ok true
+  | ssa.PrimOp.MapPutAssoc =>
+    let i ← lower_rt.map_put_kind ssa.PrimOp.MapPutAssoc
+    ok (i != 0#u8)
+  | ssa.PrimOp.MapPutExact =>
+    let i ← lower_rt.map_put_kind ssa.PrimOp.MapPutExact
+    ok (i != 0#u8)
+  | ssa.PrimOp.PutRecord _ _ _ =>
+    let i ← lower_rt.map_put_kind op
+    ok (i != 0#u8)
+  | ssa.PrimOp.GetRecordElements _ =>
+    let i ← lower_rt.map_put_kind op
+    ok (i != 0#u8)
+  | ssa.PrimOp.GetRecordField _ _ =>
+    let i ← lower_rt.map_put_kind op
+    ok (i != 0#u8)
+  | ssa.PrimOp.GetException =>
+    let i ← lower_rt.map_put_kind ssa.PrimOp.GetException
+    ok (i != 0#u8)
+  | ssa.PrimOp.CatchValue =>
+    let i ← lower_rt.map_put_kind ssa.PrimOp.CatchValue
+    ok (i != 0#u8)
+  | ssa.PrimOp.BuildStacktrace =>
+    let i ← lower_rt.map_put_kind ssa.PrimOp.BuildStacktrace
+    ok (i != 0#u8)
+  | ssa.PrimOp.RawRaise =>
+    let i ← lower_rt.map_put_kind ssa.PrimOp.RawRaise
+    ok (i != 0#u8)
+  | ssa.PrimOp.ReRaise =>
+    let i ← lower_rt.map_put_kind ssa.PrimOp.ReRaise
+    ok (i != 0#u8)
+  | ssa.PrimOp.Raise _ => let i ← lower_rt.map_put_kind op
+                          ok (i != 0#u8)
+  | ssa.PrimOp.FloatFromTerm =>
+    let i ← lower_rt.map_put_kind ssa.PrimOp.FloatFromTerm
+    ok (i != 0#u8)
+  | ssa.PrimOp.FloatUnbox =>
+    let i ← lower_rt.map_put_kind ssa.PrimOp.FloatUnbox
+    ok (i != 0#u8)
+  | ssa.PrimOp.FloatBox =>
+    let i ← lower_rt.map_put_kind ssa.PrimOp.FloatBox
+    ok (i != 0#u8)
+  | ssa.PrimOp.FloatArith _ =>
+    let i ← lower_rt.map_put_kind op
+    ok (i != 0#u8)
+  | ssa.PrimOp.FloatArithUnchecked _ =>
+    let i ← lower_rt.map_put_kind op
+    ok (i != 0#u8)
+  | ssa.PrimOp.FloatCmp _ => let i ← lower_rt.map_put_kind op
+                             ok (i != 0#u8)
+  | ssa.PrimOp.FloatTrunc _ _ =>
+    let i ← lower_rt.map_put_kind op
+    ok (i != 0#u8)
+  | ssa.PrimOp.IntBitOp _ => let i ← lower_rt.map_put_kind op
+                             ok (i != 0#u8)
+  | ssa.PrimOp.Bif _ _ _ => let i ← lower_rt.map_put_kind op
+                            ok (i != 0#u8)
+  | ssa.PrimOp.CheckTimeout =>
+    let i ← lower_rt.map_put_kind ssa.PrimOp.CheckTimeout
+    ok (i != 0#u8)
+  | ssa.PrimOp.RecvNext =>
+    let i ← lower_rt.map_put_kind ssa.PrimOp.RecvNext
+    ok (i != 0#u8)
+  | ssa.PrimOp.RecvTimeout =>
+    let i ← lower_rt.map_put_kind ssa.PrimOp.RecvTimeout
+    ok (i != 0#u8)
+  | ssa.PrimOp.RecvMarkerReserve =>
+    let i ← lower_rt.map_put_kind ssa.PrimOp.RecvMarkerReserve
+    ok (i != 0#u8)
+  | ssa.PrimOp.RecvMarkerBind =>
+    let i ← lower_rt.map_put_kind ssa.PrimOp.RecvMarkerBind
+    ok (i != 0#u8)
+  | ssa.PrimOp.RecvMarkerUse =>
+    let i ← lower_rt.map_put_kind ssa.PrimOp.RecvMarkerUse
+    ok (i != 0#u8)
+  | ssa.PrimOp.RecvMarkerClear =>
+    let i ← lower_rt.map_put_kind ssa.PrimOp.RecvMarkerClear
+    ok (i != 0#u8)
+  | ssa.PrimOp.BsStartMatch =>
+    let i ← lower_rt.map_put_kind ssa.PrimOp.BsStartMatch
+    ok (i != 0#u8)
+  | ssa.PrimOp.BsGetPosition =>
+    let i ← lower_rt.map_put_kind ssa.PrimOp.BsGetPosition
+    ok (i != 0#u8)
+  | ssa.PrimOp.BsSetPosition =>
+    let i ← lower_rt.map_put_kind ssa.PrimOp.BsSetPosition
+    ok (i != 0#u8)
+  | ssa.PrimOp.BsGetTail =>
+    let i ← lower_rt.map_put_kind ssa.PrimOp.BsGetTail
+    ok (i != 0#u8)
+  | ssa.PrimOp.BsTestTail _ =>
+    let i ← lower_rt.map_put_kind op
+    ok (i != 0#u8)
+  | ssa.PrimOp.BsTestUnit _ =>
+    let i ← lower_rt.map_put_kind op
+    ok (i != 0#u8)
+  | ssa.PrimOp.BsEnsureAtLeast _ _ =>
+    let i ← lower_rt.map_put_kind op
+    ok (i != 0#u8)
+  | ssa.PrimOp.BsEnsureExactly _ =>
+    let i ← lower_rt.map_put_kind op
+    ok (i != 0#u8)
+  | ssa.PrimOp.BsMatchString _ _ =>
+    let i ← lower_rt.map_put_kind op
+    ok (i != 0#u8)
+  | ssa.PrimOp.BsEqual _ _ => let i ← lower_rt.map_put_kind op
+                              ok (i != 0#u8)
+  | ssa.PrimOp.BsGet _ _ _ => let i ← lower_rt.map_put_kind op
+                              ok (i != 0#u8)
+  | ssa.PrimOp.BsSkip _ _ _ =>
+    let i ← lower_rt.map_put_kind op
+    ok (i != 0#u8)
+  | ssa.PrimOp.BsInitWritable =>
+    let i ← lower_rt.map_put_kind ssa.PrimOp.BsInitWritable
+    ok (i != 0#u8)
+  | ssa.PrimOp.BsCreateBin _ _ =>
+    let i ← lower_rt.map_put_kind op
+    ok (i != 0#u8)
+  | ssa.PrimOp.NifStart =>
+    let i ← lower_rt.map_put_kind ssa.PrimOp.NifStart
+    ok (i != 0#u8)
+
+/-- [beamc_core::lower_rt::split_kind_fail]:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+def lower_rt.split_kind_fail
+  (ins : ssa.SsaInstr) : Result (Option Std.Usize) := do
+  match ins with
+  | ssa.SsaInstr.ConstSmall _ _ => ok none
+  | ssa.SsaInstr.ConstAtom _ _ => ok none
+  | ssa.SsaInstr.ConstNil _ => ok none
+  | ssa.SsaInstr.ConstFloatBits _ _ => ok none
+  | ssa.SsaInstr.BoxI64 _ _ => ok none
+  | ssa.SsaInstr.UnboxI64 _ _ _ => ok none
+  | ssa.SsaInstr.Add _ _ _ _ => ok none
+  | ssa.SsaInstr.Sub _ _ _ _ => ok none
+  | ssa.SsaInstr.Mul _ _ _ _ => ok none
+  | ssa.SsaInstr.IntDiv _ _ _ _ => ok none
+  | ssa.SsaInstr.IntRem _ _ _ _ => ok none
+  | ssa.SsaInstr.CmpEq _ _ _ => ok none
+  | ssa.SsaInstr.CmpLt _ _ _ => ok none
+  | ssa.SsaInstr.MakeTuple _ _ _ => ok none
+  | ssa.SsaInstr.TupleGet _ _ _ => ok none
+  | ssa.SsaInstr.MakeCons _ _ _ => ok none
+  | ssa.SsaInstr.ConsHead _ _ => ok none
+  | ssa.SsaInstr.ConsTail _ _ => ok none
+  | ssa.SsaInstr.CallDirect _ _ _ _ => ok none
+  | ssa.SsaInstr.CallBif _ _ _ _ _ => ok none
+  | ssa.SsaInstr.CallApply _ _ _ _ _ => ok none
+  | ssa.SsaInstr.Send _ _ _ _ => ok none
+  | ssa.SsaInstr.RecvPeek _ _ => ok none
+  | ssa.SsaInstr.RecvWait _ _ => ok none
+  | ssa.SsaInstr.RecvRemove => ok none
+  | ssa.SsaInstr.RedsCheck _ => ok none
+  | ssa.SsaInstr.HeapCheck _ => ok none
+  | ssa.SsaInstr.Line _ => ok none
+  | ssa.SsaInstr.ConstLiteral _ _ => ok none
+  | ssa.SsaInstr.MakeFun _ _ _ => ok none
+  | ssa.SsaInstr.CallFun _ _ _ _ => ok none
+  | ssa.SsaInstr.Prim _ op _ o =>
+    match o with
+    | none => ok none
+    | some t =>
+      let b ← lower_rt.is_split_kind op
+      if b
+      then let i ← lift (UScalar.cast .Usize t)
+           ok (some i)
+      else ok none
+
+/-- [beamc_core::lower_rt::wide_fails_plain]: loop body 1:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+@[rust_loop_body]
+def lower_rt.wide_fails_plain_loop0_loop0.body
+  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
+  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
+  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
+  (v3 : alloc.vec.Vec ssa.ValType) (b : Std.Usize) (ok1 : Bool) (k : Std.Usize)
+  :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let sb ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock) v2
+      b
+  let i3 := alloc.vec.Vec.len sb.instrs
+  if k < i3
+  then
+    let si ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr)
+        sb.instrs k
+    let o ← lower_rt.split_kind_fail si
+    let ok2 ←
+      match o with
+      | none => ok ok1
+      | some t =>
+        do
+        let b1 ←
+          lower_rt.block_plain
+            {
+              id := fi,
+              mod_atom := i,
+              fun_atom := i1,
+              arity := i2,
+              conv := cc,
+              param_types := v,
+              ret_types := v1,
+              blocks := v2,
+              val_types := v3
+            } t
+        if b1
+        then ok ok1
+        else ok false
+    let k1 ← k + 1#usize
+    ok (cont (ok2, k1))
+  else ok (done ok1)
+
+/-- [beamc_core::lower_rt::wide_fails_plain]: loop 1:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+@[rust_loop]
+def lower_rt.wide_fails_plain_loop0_loop0
+  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
+  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
+  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
+  (v3 : alloc.vec.Vec ssa.ValType) (ok1 : Bool) (b : Std.Usize) (k : Std.Usize)
+  :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, k1) => lower_rt.wide_fails_plain_loop0_loop0.body fi i i1 i2 cc
+      v v1 v2 v3 b ok2 k1)
+    (ok1, k)
+
+/-- [beamc_core::lower_rt::wide_fails_plain]: loop body 0:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+@[rust_loop_body]
+def lower_rt.wide_fails_plain_loop0.body
+  (f : ssa.SsaFunction) (ok1 : Bool) (b : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := alloc.vec.Vec.len f.blocks
+  if b < i
+  then
+    let ok2 ←
+      lower_rt.wide_fails_plain_loop0_loop0 f.id f.mod_atom f.fun_atom
+        f.arity f.conv f.param_types f.ret_types f.blocks f.val_types ok1 b
+        0#usize
+    let b1 ← b + 1#usize
+    ok (cont (ok2, b1))
+  else ok (done ok1)
+
+/-- [beamc_core::lower_rt::wide_fails_plain]: loop 0:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+@[rust_loop]
+def lower_rt.wide_fails_plain_loop0
+  (f : ssa.SsaFunction) (ok1 : Bool) (b : Std.Usize) : Result Bool := do
+  loop
+    (fun (ok2, b1) => lower_rt.wide_fails_plain_loop0.body f ok2 b1)
+    (ok1, b)
+
+/-- [beamc_core::lower_rt::wide_fails_plain]:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+@[reducible]
+def lower_rt.wide_fails_plain (f : ssa.SsaFunction) : Result Bool := do
+  lower_rt.wide_fails_plain_loop0 f true 0#usize
+
 /-- [beamc_core::lower_rt::lower_split_function_mode]:
     Source: 'crates/beamc-core/src/lower_rt.rs' -/
 def lower_rt.lower_split_function_mode
@@ -5224,8 +5700,29 @@ def lower_rt.lower_function_with_atom_mode
         let b2 ← lower_rt.prims_unaliased f
         if b2
         then
-          let split ← lower_rt.split_wide_ops f all_atom_id
-          lower_rt.lower_split_function_mode split mode
+          let i1 ← lift (mode &&& build_mode.CERTIFIED)
+          if i1 != 0#u64
+          then
+            let b3 ← lower_rt.wide_fails_plain f
+            if b3
+            then
+              let (split, ok1) ←
+                lower_rt.split_wide_ops_checked f all_atom_id
+              if ok1
+              then lower_rt.lower_split_function_mode split mode
+              else
+                let ce ←
+                  lower_rt.err (toStr
+                    "certified build: a wide operation has no checked split (stage 101)")
+                ok (core.result.Result.Err ce)
+            else
+              let ce ←
+                lower_rt.err (toStr
+                  "certified build: a wide operation fails into an exception landing (stage 101)")
+              ok (core.result.Result.Err ce)
+          else
+            let split ← lower_rt.split_wide_ops f all_atom_id
+            lower_rt.lower_split_function_mode split mode
         else
           let ce ←
             lower_rt.err (toStr
@@ -5328,6 +5825,62 @@ def lower_rt.low_program_from
     lower_rt.low_program_from_loop prog.atom_table prog.functions prog.exports
       prog.literals prog.on_load prog.records functions 0#usize
 
+/-- [beamc_core::lower_rt::export_rows_arity]: loop body 0:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+@[rust_loop_body]
+def lower_rt.export_rows_arity_loop.body
+  (prog : ssa.SsaProgram) (ok1 : Bool) (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i1 := alloc.vec.Vec.len prog.exports
+  if i < i1
+  then
+    let (_, _, i2, fi) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
+        Std.U32 × Std.U32 × ssa.FuncId)) prog.exports i
+    let id ← lift (UScalar.cast .Usize fi)
+    let i3 := alloc.vec.Vec.len prog.functions
+    let ok2 ←
+      if id < i3
+      then
+        do
+        let sf ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            ssa.SsaFunction) prog.functions id
+        let i4 := alloc.vec.Vec.len sf.param_types
+        let i5 ← lift (UScalar.cast .Usize i2)
+        if i4 != i5
+        then ok false
+        else ok ok1
+      else ok ok1
+    let i4 ← i + 1#usize
+    ok (cont (ok2, i4))
+  else ok (done ok1)
+
+/-- [beamc_core::lower_rt::export_rows_arity]: loop 0:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+@[rust_loop]
+def lower_rt.export_rows_arity_loop
+  (prog : ssa.SsaProgram) (ok1 : Bool) (i : Std.Usize) : Result Bool := do
+  loop
+    (fun (ok2, i1) => lower_rt.export_rows_arity_loop.body prog ok2 i1)
+    (ok1, i)
+
+/-- [beamc_core::lower_rt::export_rows_arity]:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+@[reducible]
+def lower_rt.export_rows_arity (prog : ssa.SsaProgram) : Result Bool := do
+  lower_rt.export_rows_arity_loop prog true 0#usize
+
+/-- [beamc_core::lower_rt::exports_fit_mode]:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+def lower_rt.exports_fit_mode
+  (prog : ssa.SsaProgram) (mode : Std.U64) : Result Bool := do
+  let i ← lift (mode &&& build_mode.CERTIFIED)
+  if i = 0#u64
+  then ok true
+  else lower_rt.export_rows_arity prog
+
 /-- [beamc_core::lower_rt::lower_program_mode]: loop body 0:
     Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
@@ -5412,11 +5965,20 @@ def lower_rt.lower_program_mode
   (prog : ssa.SsaProgram) (_target : Target) (mode : Std.U64) :
   Result (core.result.Result lower_rt.LowProgram CompileError)
   := do
-  let all_atom_id ← lower_rt.program_all_atom_id prog
-  let i := alloc.vec.Vec.len prog.functions
-  let functions := alloc.vec.Vec.with_capacity lower_rt.LowFunction i
-  lower_rt.lower_program_mode_loop prog.atom_table prog.functions prog.exports
-    prog.literals prog.on_load prog.records mode all_atom_id functions 0#usize
+  let b ← lower_rt.exports_fit_mode prog mode
+  if b
+  then
+    let all_atom_id ← lower_rt.program_all_atom_id prog
+    let i := alloc.vec.Vec.len prog.functions
+    let functions := alloc.vec.Vec.with_capacity lower_rt.LowFunction i
+    lower_rt.lower_program_mode_loop prog.atom_table prog.functions
+      prog.exports prog.literals prog.on_load prog.records mode all_atom_id
+      functions 0#usize
+  else
+    let ce ←
+      lower_rt.err (toStr
+        "certified build: an export row\'s arity is not its function\'s parameter count")
+    ok (core.result.Result.Err ce)
 
 /-- [beamc_core::lower_rt::lower_program]:
     Source: 'crates/beamc-core/src/lower_rt.rs'

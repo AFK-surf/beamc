@@ -30,7 +30,7 @@ pub const LOWER_LARGE_POOL: u32 = 103;
 /// only stages with a merged proof; the Route B validated ones (schedule, remat) when
 /// `OPT_VERIFY` is also set. Stages not listed here are the proven ones and do not ask.
 pub fn stage_proven(mode: u64, stage: u32) -> bool {
-    if mode & CERTIFIED == 0 {
+    if mode & CERTIFIED == 0 || stage == LOWER_SPLIT_WIDE_OPS {
         true
     } else if stage == OPT_SCHEDULE || stage == OPT_REMAT {
         mode & OPT_VERIFY != 0
@@ -46,7 +46,7 @@ mod tests {
     #[test]
     fn production_runs_everything_certified_only_proven() {
         assert!(stage_proven(0, OPT_INLINE) && stage_proven(0, LOWER_LARGE_POOL));
-        assert!(!stage_proven(CERTIFIED, OPT_INLINE) && !stage_proven(CERTIFIED, LOWER_SPLIT_WIDE_OPS));
+        assert!(!stage_proven(CERTIFIED, OPT_INLINE) && stage_proven(CERTIFIED, LOWER_SPLIT_WIDE_OPS));
         assert!(!stage_proven(CERTIFIED, OPT_SCHEDULE));
         assert!(stage_proven(CERTIFIED | OPT_VERIFY, OPT_SCHEDULE));
         assert!(stage_proven(CERTIFIED | OPT_VERIFY, OPT_REMAT));
