@@ -236,7 +236,8 @@ theorem exc_decide_raised_nodes {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
 on the check node, and the walk's coherence after the barrier with the result in `retReg`, give
 `retReg = THE_NON_VALUE`. The valuation premises are `JustifiesWord`'s, at the decision state `ps'`. -/
 theorem nv_of_exc_raised {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env}
-    (jw : BeamcProofs.RouteB.Cut.Word.JustifiesWord f V)
+    {Alive : BeamcCore.CertCheck.certcheck_mach.path_check.P → Aeneas.Std.U32 → Nat → Prop}
+    (jw : BeamcProofs.RouteB.Cut.Word.JustifiesWord f V Alive)
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P}
     {px : BeamcCore.CertCheck.certfmt.PathExt} {res : Aeneas.Std.Slice Aeneas.Std.U32}
     {handler : Aeneas.Std.U32} {w w' : Aeneas.Std.U64}
@@ -246,6 +247,7 @@ theorem nv_of_exc_raised {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.Ss
     (dep : ∀ d, BeamcCore.CertCheck.certcheck_mach.path_check.next_dec ps px = .ok (some d, ps') →
       BeamcProofs.RouteB.Cut.Word.DecisionEpoch ps' d ep)
     (pv : PathVal (wArena ar') Ew ρ) (hep : Ew.epoch = ep.val) (vsem : ValSem f V ar' Ew)
+    (al : BeamcProofs.RouteB.Cut.Word.AliveLive Alive ps' ep Ew)
     (lits : ∀ e ∈ ps'.lit_at.val, e.2.2.2 = ep → BeamcProofs.RouteB.Cut.Word.LitTrue ρ e.2.1.val e.2.2.1)
     (decided : ∀ p ∈ ps'.decided.val, BeamcProofs.RouteB.Cut.Word.CondTrue V ar' ρ p.1.val p.2)
     (facts : ∀ p ∈ ps'.facts.val, BeamcProofs.RouteB.Cut.Word.CondTrue V ar' ρ p.1.val p.2)
@@ -254,7 +256,7 @@ theorem nv_of_exc_raised {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.Ss
     (bound : ∀ i2, Aeneas.Std.Slice.index_usize res 0#usize = .ok i2 → RegHolds st retReg (u i2)) :
     R'.reg retReg = theNonValue := by
   obtain ⟨arm, d, raised, nv, i2, i1, -, hnd, hj, nov', hi1, hi2, hs, hn⟩ := exc_decide_raised_nodes hex
-  obtain ⟨pre, hr⟩ := jw _ _ _ _ _ _ _ _ _ hj nov' ⟨_, _, hs, rfl⟩ Ew ρ ep (dep d hnd) pv hep vsem
+  obtain ⟨pre, hr⟩ := jw _ _ _ _ _ _ _ _ _ hj nov' ⟨_, _, hs, rfl⟩ Ew ρ ep (dep d hnd) pv hep vsem al
     lits decided facts
   have hs' := BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hs
   have hn' := BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hn
@@ -268,9 +270,10 @@ theorem nv_of_exc_raised {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.Ss
     (by unfold BeamcCore.CertCheck.abi.TERM_THE_NON_VALUE; rfl) hr (bound i2 hi2)
 
 /-- **U1-NV** with row 9's word layer from B3's `justifiesWord` (#1799 `98c7a7ec2`): the premise
-left from rule 9 is `ValRowsWord f V` (row `DERIVE-VALROWS`, B3; U1 needs its `cmp` field). -/
+left from rule 9 is `ValRowsWord f V Alive` (and `AliveLive`, #1799 `ffd83b77a`) (row `DERIVE-VALROWS`, B3; U1 needs its `cmp` field). -/
 theorem nv_of_exc_raised_vr {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env}
-    (VR : BeamcProofs.RouteB.Cut.Word.ValRowsWord f V)
+    {Alive : BeamcCore.CertCheck.certcheck_mach.path_check.P → Aeneas.Std.U32 → Nat → Prop}
+    (VR : BeamcProofs.RouteB.Cut.Word.ValRowsWord f V Alive)
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P}
     {px : BeamcCore.CertCheck.certfmt.PathExt} {res : Aeneas.Std.Slice Aeneas.Std.U32}
     {handler : Aeneas.Std.U32} {w w' : Aeneas.Std.U64}
@@ -280,6 +283,7 @@ theorem nv_of_exc_raised_vr {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs
     (dep : ∀ d, BeamcCore.CertCheck.certcheck_mach.path_check.next_dec ps px = .ok (some d, ps') →
       BeamcProofs.RouteB.Cut.Word.DecisionEpoch ps' d ep)
     (pv : PathVal (wArena ar') Ew ρ) (hep : Ew.epoch = ep.val) (vsem : ValSem f V ar' Ew)
+    (al : BeamcProofs.RouteB.Cut.Word.AliveLive Alive ps' ep Ew)
     (lits : ∀ e ∈ ps'.lit_at.val, e.2.2.2 = ep → BeamcProofs.RouteB.Cut.Word.LitTrue ρ e.2.1.val e.2.2.1)
     (decided : ∀ p ∈ ps'.decided.val, BeamcProofs.RouteB.Cut.Word.CondTrue V ar' ρ p.1.val p.2)
     (facts : ∀ p ∈ ps'.facts.val, BeamcProofs.RouteB.Cut.Word.CondTrue V ar' ρ p.1.val p.2)
@@ -287,7 +291,7 @@ theorem nv_of_exc_raised_vr {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs
     (hm : HoldsM ρ φ Ew st R') {retReg : Nat}
     (bound : ∀ i2, Aeneas.Std.Slice.index_usize res 0#usize = .ok i2 → RegHolds st retReg (u i2)) :
     R'.reg retReg = theNonValue :=
-  nv_of_exc_raised (BeamcProofs.RouteB.Cut.Word.justifiesWord VR) hex dep pv hep vsem lits decided
+  nv_of_exc_raised (BeamcProofs.RouteB.Cut.Word.justifiesWord VR) hex dep pv hep vsem al lits decided
     facts hm bound
 
 /-- **`u1raised` at a paired BIF barrier** (the composition, Draft): BAR-ROW from the machine step
