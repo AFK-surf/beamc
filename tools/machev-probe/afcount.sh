@@ -41,3 +41,12 @@ for (m, f, a, ar), n in d["exports"]:
     print("afcount export: %s:%s/%s applied with arity %s: %d" % (mn, fn, a, ar, n))
 print("afcount RESULT: ApplyFun on export erlang:apply/2,3 = %d (atom names %s)" % (apply_n, "resolved" if names else "UNRESOLVED"))
 PY
+
+# literal tables of hello88's modules (scripts/headline/hello88.txt) in the OTP install
+otp=$(erl -noshell -eval 'io:format("~s", [code:root_dir()]), halt().')
+files=()
+for m in $(grep -v '^#' "$root/scripts/headline/hello88.txt"); do
+  f=$(ls "$otp"/lib/*/ebin/$m.beam "$otp"/erts-*/ebin/$m.beam 2>/dev/null | head -1)
+  [ -n "$f" ] && files+=("$f") || echo "litapply: no beam for $m"
+done
+escript "$here/litapply.escript" "${files[@]}"
