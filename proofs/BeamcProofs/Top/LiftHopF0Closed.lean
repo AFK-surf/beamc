@@ -130,7 +130,8 @@ theorem liftHop_f0_closed
     exact LiftVisibleExports.otpBifTableN_of_exact exactTable
   have noApplyBif := NarrowFacts.noApplyBif_of_narrow narrow
   have tailBif : F0TailBif real := ⟨bifTable, NarrowFacts.noTailApply_of_narrow narrow, noApplyBif,
-    DirectImports.directImports_of_lift real, exportsNotBuiltin_real real uniqueIds narrow exactTable, codeFits⟩
+    DirectImports.directImports_of_lift real, exportsNotBuiltin_real real uniqueIds narrow exactTable, codeFits,
+    fun m hm bytes hb term hd => NarrowLiterals.recordFreeLiterals_of_narrow narrow m hm bytes hb term hd⟩
   have f0Functions : F0Functions real := NarrowFacts.f0Functions_of_narrow real narrow
   have constTyped : ConstTyped core := NarrowFacts.constTyped_of_narrow narrow
   have noErlang : NoErlangModuleF0 real := NarrowFacts.noErlang_of_narrow real real.linkNames narrow
