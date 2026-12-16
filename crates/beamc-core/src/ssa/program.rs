@@ -1260,6 +1260,18 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
     } else if ins.opcode == 4 || ins.opcode == 6 {
         // `call Arity Label` / `call_only Arity Label` (`LiftAdmit.localCallShape`).
         ins.args.len() == 2 && arity_below(&ins.args[0]) && matches!(ins.args[1], BeamArg::Label(_))
+    } else if ins.opcode == 75 {
+        // `call_fun Arity`: at most 255 arguments (`LiftAdmit.callFunShape`).
+        ins.args.len() == 1 && arity_below(&ins.args[0])
+    } else if ins.opcode == 178 {
+        // `call_fun2 Tag Arity Func`: at most 255 arguments (`LiftAdmit.callFun2Shape`).
+        ins.args.len() == 3 && arity_below(&ins.args[1])
+    } else if ins.opcode == 77 {
+        // `is_function Fail Src` (`LiftAdmit.isFunctionShape`).
+        ins.args.len() == 2 && matches!(ins.args[0], BeamArg::Label(_))
+    } else if ins.opcode == 115 {
+        // `is_function2 Fail Src Arity` (`LiftAdmit.isFunction2Shape`).
+        ins.args.len() == 3 && matches!(ins.args[0], BeamArg::Label(_))
     } else if ins.opcode == 5 {
         // `call_last Arity Label 0`: a local tail call that frees no stack (F0 has no frame,
         // `LiftAdmit.callLastShape`).
