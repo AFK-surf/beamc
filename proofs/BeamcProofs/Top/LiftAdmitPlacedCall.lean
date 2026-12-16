@@ -108,7 +108,7 @@ theorem closure_next_cases {runtime : Runtime World} {exports : Exports} {funs :
     rw [fault.execute] at step
     obtain ⟨_, step⟩ := prepend_next step
     obtain ⟨_, step⟩ := prepend_next step
-    exact raise_exits clear stackClear step
+    exact raise_exits (s := (s.charge runtime 1).2) clear stackClear step
   · cases target with
     | closure m f captures =>
       rw [(LiftIndirect.ExportTarget.closure (values := values) m f captures).execute] at step
