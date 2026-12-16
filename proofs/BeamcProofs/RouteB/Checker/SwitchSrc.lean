@@ -5,11 +5,11 @@ import BeamcProofs.Opt.Extracted.FactSegments
 
 /-! # Rule 8, the `Switch` edge (P2)
 
-`src_term` on a block ending in an exact `Switch` relates the edge `src_switch` picks: the
+`src_term` on a block ending in a `Switch` (exact, or tuple-arity after its value is decided a tuple) relates the edge `src_switch` picks: the
 selector's symbol, one decided `OP_CMP` per case up to the picked one (`switch_loop`), and the
 picked edge's arguments. The lowered select row (ext `select`, `requireExact` or
 `requireComparison neExact`, all `execEdge (selectDestination …)` by `exec_lowerSelect`) takes that
-edge: the selector's value equals key `j ≤ a` exactly at `j = a` (`select_exact`). Forward in `Ok`
+edge: the selector's value equals key `j ≤ a` exactly at `j = a` (`select_sel`). Forward in `Ok`
 (`ok_src_switch`): `Ok ar ps` before, `Ok ar' ps''` after.
 -/
 
@@ -117,6 +117,12 @@ theorem edge_arg_lanes {f : BeamcCore.Opt.ssa.SsaFunction} {A : Arena}
     (fun q hq => by simp [List.getElem?_eq_getElem hq]) eok ht q (by rw [take_all hl]; exact hq) p hp
   simpa only [take_all hl] using this
 
+/-- `swMatch` is the lowered select's match of the switch's kind. -/
+theorem swMatch_kind (k : BeamcCore.Opt.ssa.SwitchKind) (v : BeamcProofs.Spec.FullVal)
+    (key : BeamcCore.Opt.ssa.SwitchKey) :
+    swMatch (decide (k = .TupleArity)) v key = (selectKind k).matches v (switchKey key) := by
+  cases k <;> rfl
+
 open BeamcProofs.Opt.Extracted.SinkLayout (UniqueDefs) in
 /-- **Rule 8, the `Switch` edge** (`src_term = Edge t a` on an exact `Switch`, then `bind_params`),
 forward in `Ok`: one step of the lowered select row to row 0 of block `t`, the parameters bound to
@@ -156,11 +162,9 @@ theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : Ext
       EnvDenote (absArena ar') E f entry ps'' s'.frame.regs (t.val, 0) ∧ (absArena ar').WF ∧
       BeamcProofs.Opt.Extracted.Sroa.PReach f (t.val, 0) ∧ Ok f E ar' ps'' := by
   obtain ⟨uses, ops, ar1, hu, hs, nov1, hsw1⟩ := src_term_switch hterm hb hsw
-  have hk : kind = .Exact := (src_switch_edge hsw1).1
   have hnone : certcheck_mach.path_check.has_none a.deref = ok false := by
-    obtain ⟨-, -, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, -, hn, -⟩ := src_switch_edge hsw1
+    obtain ⟨-, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, -, -, -, hn, -⟩ := src_switch_edge hsw1
     exact hn
-  subst hk
   have dom := switch_dom pterm reach hb hsw hu
   have wf : (absArena ar).WF := okA.2.1.1
   have g01 : SGrow f ar ar1 := by
@@ -209,7 +213,7 @@ theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : Ext
   have hat := hcode _ _ hrow
   rw [← at_.2] at hat
   have hstep : FullSsa.step runtime code s = exec runtime code s
-      (lowerSelect (selectKind .Exact) (operand entry val) lowered fallback s.frame.point.pc) :=
+      (lowerSelect (selectKind kind) (operand entry val) lowered fallback s.frame.point.pc) :=
     step_at (by rw [at_.1]; exact hat)
   -- the selector's value
   have nost := safeFrom_now safe
@@ -225,12 +229,11 @@ theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : Ext
   have dv : denote (absArena arv) E vsym.val = some vval := by rw [vden, hvval]
   -- the select picks case `a0` (or the fallback)
   obtain ⟨llen, lget⟩ := mapM_get hlow
-  have sel := select_exact vval fallback lowered a0.val (fun j hj hja => by
+  have sel := select_sel (selectKind kind) vval fallback lowered a0.val (fun j hj hja => by
     have hc : j < cases.val.length := by omega
     obtain ⟨e', -, heq⟩ := Option.map_eq_some_iff.mp (lget j hc hj)
-    rw [← heq]
+    rw [← heq, ← swMatch_kind]
     exact facts vval dv j hja hc)
-  simp only [selectKind] at hstep
   rw [sel] at hstep
   have tok : BeamcProofs.Ssa.TermOK f blk.term := by
     have hbl : b.val < f.blocks.val.length := (List.getElem?_eq_some_iff.mp hb).1
