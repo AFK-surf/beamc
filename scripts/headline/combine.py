@@ -2,16 +2,23 @@
 """Put the headline measurement together (`run.sh`).
 
 usage: combine.py <raw.json> <functions.tsv> <truth.json> <proved.json> <provenance.json> <mutants.json>
-                  <summary.txt> <functions-alone.tsv> <programs.json> <b2.tsv> <b3.json>
+                  <summary.txt> <functions-alone.tsv> <programs.json> <b2.tsv> <b3.json> <b1.json>
   writes headline.json on stdout and the one-line summary (<= 140 characters) to <summary.txt>.
 
 The summary leads with the theorem and reading (b) (proofs/README, readings):
-  `thm proved|pending|unproved|unchecked · b1 yes|no · b2 N/M · b3 <n>@<MFA> · hv N`
-- b1: does the certified build (`compile_program_certified`) make a binary of hello88
-  (hello88.txt, `b2-census`'s `#b1`);
+  `thm proved|pending|unproved|unchecked · b1 yes|no(<first failed>) · b2 N/M · b3 <n>@<MFA> · hv N[(prod)]`
+- b1 (lead 12-15): binary ∧ exit 0 ∧ stdout == erl ∧ gate 0 for hello88 (hello88.txt), measured by
+  b1.py in the same run: the certified build (`beamc --certified`) makes an executable, it exits 0,
+  prints what erl prints, and the runtime's certified gate never fires. `no(...)` names the first
+  condition that fails: `binary`, `exit`, `stdout` or `gate@<what the gate refused>`. b2-census's
+  `#b1` (compile_program_certified's own verdict) stays in headline.json beside it;
 - b2: the functions of hello88 (module_info excluded) the certified build refuses neither for
   themselves nor for their module (`b2-census`'s `#count b2`); the whole-program and module-level
   refusals are listed beside it (`reading_b`), never zeroing the others;
+- hv: rows false for hello88's real run or making the headline vacuous for it (HELLO_VACUOUS.jsonl);
+  `(prod)` unless HELLO_VACUOUS.jsonl's `#judged_on` line says `certified`: the rows were decided
+  on the production build's run (b1 never changes this; `rejudge_due` says a certified binary
+  exists while the rows are still judged on production);
 - b3: where hello88's run halts at the certified image's runtime gate (b3.py, measured in the same run
   on this commit: the production build under gdb with the gate switched on; functions entered before
   it @ what the gate refused), `n/a` without the file.
@@ -55,7 +62,7 @@ import collections, json, re, sys
 
 import os
 
-raw_p, fns_p, truth_p, proved_p, prov_p, mut_p, summary_p, alone_p, prog_p, b2_p, b3_p = sys.argv[1:12]
+raw_p, fns_p, truth_p, proved_p, prov_p, mut_p, summary_p, alone_p, prog_p, b2_p, b3_p, b1_p = sys.argv[1:13]
 raw = json.load(open(raw_p))
 truth = json.load(open(truth_p))
 proved = json.load(open(proved_p))
@@ -263,11 +270,21 @@ for k in ("functions", "b2", "fn_only"):
 if b2_b1 is None:
     sys.exit("combine: b2.tsv has no #b1")
 b3 = json.load(open(b3_p)) if os.path.exists(b3_p) else None
+# b1 is measured (b1.py) or the headline is not: a missing file is never read as yes or no
+if not os.path.exists(b1_p):
+    sys.exit("combine: no b1.json (b1.py)")
+b1 = json.load(open(b1_p))
+if b1.get("failed") not in (None, "binary", "exit", "stdout", "gate") or bool(b1.get("yes")) != (b1.get("failed") is None):
+    sys.exit("combine: b1.json is neither yes nor a named failure: %r" % {k: b1.get(k) for k in ("yes", "failed")})
 reading_b = {
     "program": "hello88 (scripts/headline/hello88.txt), x86-64, the certified build (b2-census)",
-    "b1": {"binary": b2_b1 == "binary", "verdict": b2_b1, "finish_certified": b2_finish,
-           "definition": "compile_program_certified on hello88 as one program makes a binary (then: its run "
-                         "against erl, not measured yet)"},
+    "b1": {"yes": b1["yes"], "failed": b1["failed"], "gate_at": b1.get("gate_at"),
+           "binary": b1["failed"] != "binary", "census_verdict": b2_b1, "finish_certified": b2_finish,
+           "build": b1.get("build"), "run": b1.get("run"), "erl": b1.get("erl"),
+           "definition": "binary ∧ exit 0 ∧ stdout == erl ∧ gate 0 (b1.py): beamc --certified builds hello88, the "
+                         "executable exits 0, prints what erl prints, and the runtime's certified gate never fires; "
+                         "`failed` is the first condition that does not hold. census_verdict: b2-census's #b1 "
+                         "(compile_program_certified on hello88 as one program)"},
     "b2": {"functions": b2_counts["b2"], "of": b2_counts["functions"], "fn_only": b2_counts["fn_only"],
            "stages": {k[len("stage:"):]: v for k, v in b2_counts.items() if k.startswith("stage:")},
            "csr_sp": b2_counts.get("csr_sp"), "narrow_report_check": b2_check,
@@ -336,6 +353,21 @@ if os.path.exists(hv_p):
                                    "or making the headline vacuous for it; hello is verified-compiled when b1 = yes "
                                    "and this count = 0"}
 hv_s = str(hello_vacuous["count"]) if hello_vacuous else "n/a"
+# The build whose run the rows were decided on is what the file says (`#judged_on`, written by whoever
+# decides them), not what b1 measured: anything but `certified` (or no such line) is the production
+# build, `hv N(prod)`. A certified binary with rows still judged on production says they are due again.
+if hello_vacuous:
+    jo = [l.split(None, 1)[1].strip() for l in open(hv_p) if l.startswith("#judged_on ") and len(l.split()) > 1]
+    hello_vacuous["judged_on"] = "certified build" if jo == ["certified"] else "production build"
+    if hello_vacuous["judged_on"] != "certified build":
+        hv_s += "(prod)"
+        hello_vacuous["rejudge_due"] = b1["failed"] != "binary"
+if b1["failed"] is None:
+    b1_s = "yes"
+elif b1["failed"] == "gate":
+    b1_s = "no(gate@{})".format(re.sub(r"^builtin ", "", b1.get("gate_at") or "?"))
+else:
+    b1_s = "no({})".format(b1["failed"])
 
 out = {
     "reading_b": reading_b,
@@ -410,9 +442,9 @@ def si(n):
 
 # The theorem and reading (b) lead; the per-module count (the single-module world) follows.
 thm = "proved" if counted else "unproved" if proved["checked"] else "pending" if proved.get("pending") else "unchecked"
-def summary_with(b3_text):
+def summary_with(b3_text, b1_text=None):
     return "thm {} · b1 {} · b2 {}/{} · {} · hv {} | 1-mod {}/{} ({} fn) · prog {}/{} · mut esc {}/{}, {}/{}".format(
-        thm, "yes" if reading_b["b1"]["binary"] else "no", b2_counts["b2"], b2_counts["functions"], b3_text, hv_s,
+        thm, b1_text or b1_s, b2_counts["b2"], b2_counts["functions"], b3_text, hv_s,
         pm["compiled"], pm["total"], pm["functions_compiled"],
         programs["passed"], programs["total"],
         mut["selection"]["escapes"], si(mut["selection"]["result"]["mutants"]),
@@ -424,6 +456,9 @@ if len(summary) > 140:
     # b3 names whatever the gate stopped at; a long module name gives way first (headline.json
     # keeps the full name under reading_b.b3)
     summary = summary_with(re.sub(r"@[^:@ ]+:", "@", b3_s))
+if len(summary) > 140:
+    # then the module of what b1's gate refused (headline.json keeps it under reading_b.b1)
+    summary = summary_with(re.sub(r"@[^:@ ]+:", "@", b3_s), re.sub(r"@[^:@ )]+:", "@", b1_s))
 if len(summary) > 140:
     sys.exit(f"combine: summary longer than 140 characters: {summary}")
 with open(summary_p, "w") as f:
