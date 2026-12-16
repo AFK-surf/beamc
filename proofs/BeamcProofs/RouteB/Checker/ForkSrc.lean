@@ -2405,7 +2405,8 @@ only in `next_dec` (the environment and the decided facts are restored).
 Named premises: `dec` (B3's `derive_sound` for an arm's decisions), `ainv` (the run invariant over an
 arm's rows, terminators and bindings), `invStart` (the run invariant at an arm's start: the fork's
 state with the arm's assumption added, true on the path taken), `wfM` (the final arena is well
-formed: the walk's closing `arena_facts_ok`). Block parameters being distinct follows from `uniq`
+formed, src-side `Arena.WF`: `arena_facts_ok` gives the "operands below" half only; the "first operand
+not `NONE`" half is the OPEN row `ARENA-SRC-WF`). Block parameters being distinct follows from `uniq`
 (`params_nodup_of_uniq`).
 
 For `Inv` = `DecJ E J` (the decided facts true, and any `Shaped`-invariant `J`, in use source 1's
