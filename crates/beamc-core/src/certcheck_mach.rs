@@ -2567,9 +2567,6 @@ mod path_check {
         /// DERIVE source 3: `(cond, value)` of every src decision accepted on this path so far
         /// (a fork's arm adds its assumption; cut back at `merge`).
         decided: Vec<(u32, bool)>,
-        /// DERIVE source 4: `(type test node of Val(u), true)` for the start values `u` whose
-        /// verified fact (`vals[u]`, `facts::check`) says the test holds.
-        facts: Vec<(u32, bool)>,
     }
 
     fn loc_node(ar: &mut Arena, l: &MachLoc) -> Option<(u32, u8)> {
@@ -2731,8 +2728,9 @@ mod path_check {
     /// step's `room`) are trusted as the code's denotation, which E2's translation lemmas prove.
     ///
     /// **`vals` must be `facts::check(prog, w).vals[fi]` with `f == &prog.functions[fi]`, computed
-    /// in this process** (the same convention as `segs`), never taken from the certificate: they
-    /// are DERIVE source 4 (RULES.md "DERIVE" §2), read as true type facts of the start values.
+    /// in this process** (the same convention as `segs`), never taken from the certificate. Only
+    /// their length is checked: DERIVE source 4 (start-value facts from `vals`) is not active
+    /// (P1 12-16 10:57: no `rule_sound` behind AX_FACT yet, measured gain 0).
     pub fn check_mach(ar: &mut Arena, f: &SsaFunction, vals: &[crate::witness::ValFact], segs: &[Segment], cert: &Cert, abi: &Abi) -> u8 {
         let code = check_mach_listed(ar, f, vals, segs, cert, abi);
         if code != VALID {
@@ -2809,7 +2807,7 @@ mod path_check {
         let mut work: u64 = 0;
         let mut p = 0;
         while p < c.paths.len() && code == VALID {
-            code = path_code(ar, f, vals, segs, cert, p, budget, &bifs, abi, &mut work);
+            code = path_code(ar, f, segs, cert, p, budget, &bifs, abi, &mut work);
             p += 1;
         }
         // An overflowed arena interns every new node as node 0, so node equality (and every
@@ -2988,7 +2986,7 @@ mod path_check {
     }
 
     /// Path `p`: its start cut, its work charged before the walk, then the walk.
-    fn path_code(ar: &mut Arena, f: &SsaFunction, vals: &[crate::witness::ValFact], segs: &[Segment], cert: &Cert, p: usize, budget: u64, bifs: &[(u32, u32, usize)], abi: &Abi, work: &mut u64) -> u8 {
+    fn path_code(ar: &mut Arena, f: &SsaFunction, segs: &[Segment], cert: &Cert, p: usize, budget: u64, bifs: &[(u32, u32, usize)], abi: &Abi, work: &mut u64) -> u8 {
         let pc = &cert.cut.paths[p];
         if pc.g_blocks.len() != 1 {
             return CC_FORMAT;
@@ -3001,7 +2999,7 @@ mod path_check {
         if *work > budget {
             return CC_WORK;
         }
-        let code = path(ar, f, vals, segs, cert, p, ci as usize, bifs, abi, work);
+        let code = path(ar, f, segs, cert, p, ci as usize, bifs, abi, work);
         if code == VALID && *work > budget {
             CC_WORK
         } else {
@@ -3009,7 +3007,7 @@ mod path_check {
         }
     }
 
-    fn path(ar: &mut Arena, f: &SsaFunction, vals: &[crate::witness::ValFact], segs: &[Segment], cert: &Cert, pi: usize, ci: usize, bifs: &[(u32, u32, usize)], abi: &Abi, work: &mut u64) -> u8 {
+    fn path(ar: &mut Arena, f: &SsaFunction, segs: &[Segment], cert: &Cert, pi: usize, ci: usize, bifs: &[(u32, u32, usize)], abi: &Abi, work: &mut u64) -> u8 {
         let heap_reg = abi.heap_reg;
         let c = &cert.cut;
         let pc = &c.paths[pi];
@@ -3055,12 +3053,10 @@ mod path_check {
             heap0: NONE,
             bar_res: Vec::new(),
             decided: Vec::new(),
-            facts: Vec::new(),
         };
         ps.env.resize(f.val_types.len(), NONE);
         ps.readable.resize(f.val_types.len(), false);
         mark_readable(f, k, &mut ps.readable);
-        source4_facts(ar, f, vals, &mut ps);
         // Start facts: a fixnum fact on a value is the tag-test literal on its word.
         start_facts(ar, &c.inv[ci].facts, &mut ps.lits);
         // Barrier results: `Val(dst)` of the src row each tgt barrier is paired with.
@@ -3700,7 +3696,7 @@ mod path_check {
     /// `Decision::Derive` (RULES.md "DERIVE"): the derivation `px.derive_steps[first ..
     /// first + count]` replayed over Γ of the epoch `ep` of the target literal at `step`
     /// (`lit_ep_of`, as rule 9's premises): word layer = the path's literals of `ep`; value
-    /// layer = source 3 (`ps.decided`; source 4 not wired); `unborn` = the result nodes of the
+    /// layer = source 3 (`ps.decided`; source 4 not active); `unborn` = the result nodes of the
     /// paired barriers that ran in `ep` or later (born after `ep`).
     #[allow(clippy::too_many_arguments)]
     fn derive_decision(ar: &mut Arena, ps: &P, px: &crate::certfmt::PathExt, step: u32, first: u32, count: u32, cond: u32, holds: bool, work: &mut u64) -> bool {
@@ -3736,11 +3732,6 @@ mod path_check {
         while j < ps.decided.len() {
             g.vals.push(ps.decided[j]);
             j += 1;
-        }
-        let mut q = 0;
-        while q < ps.facts.len() {
-            g.vals.push(ps.facts[q]);
-            q += 1;
         }
         let mut b = 0;
         while b < ps.bars.len() {
@@ -4442,63 +4433,6 @@ mod path_check {
                 }
             }
             other => (other, false),
-        }
-    }
-
-    /// DERIVE source 4 (RULES.md "DERIVE" §2; P2 `FactsSound.gamma`): for each start value `u`
-    /// (readable, not bound on the path) whose verified fact `vals[u]` implies a type test, that
-    /// test's src node on `Val(u)` (as `instr_sym` builds it) as a true value fact:
-    /// `SmallInt` → is_integer, `Atom` → is_atom, `Nil` → is_nil, `Float` → is_float,
-    /// `Boolean` → is_boolean, `Tuple { n }` → is_tuple and `TestArity(n)`; `Any` gives none.
-    /// Term-lane values only.
-    /// Premise CHECKMACH-VALS-FROM-FACTS (RULES.md DERIVE §3): `vals` is `facts::check` of the
-    /// walked program, computed in-process by the caller; not checked here.
-    fn source4_facts(ar: &mut Arena, f: &SsaFunction, vals: &[crate::witness::ValFact], ps: &mut P) {
-        let mut u = 0;
-        while u < vals.len() && u < ps.readable.len() && u < ps.env.len() && u < f.val_types.len() {
-            // Term lane only (P2): `facts` also holds for I64 / Bool / F64 values, whose type
-            // tests mean something else (`is_float` of an `.f64` is false).
-            if ps.readable[u] && ps.env[u] == NONE && f.val_types[u] == crate::ssa::ValType::Term {
-                let v = ar.val(u as u32);
-                let code = fact_test_code(vals[u]);
-                if code != NO_TEST {
-                    let c = ar.intern(Node::Op(OP_TYPE_TEST + code, v, NONE));
-                    ps.facts.push((c, true));
-                }
-                let n = fact_arity(vals[u]);
-                if n != NONE {
-                    let i = ar.intern(Node::Int(n as i64));
-                    let c = ar.intern(Node::Op(OP_TEST_ARITY, v, i));
-                    ps.facts.push((c, true));
-                }
-            }
-            u += 1;
-        }
-    }
-
-    /// No type test (`fact_test_code`).
-    const NO_TEST: u16 = 0xFFFF;
-
-    /// The `type_test_code` a verified fact implies (`NO_TEST`: none).
-    fn fact_test_code(x: crate::witness::ValFact) -> u16 {
-        use crate::ssa::TypeTest as T;
-        use crate::ssa_sym::ssa::type_test_code;
-        match x {
-            crate::witness::ValFact::Any => NO_TEST,
-            crate::witness::ValFact::SmallInt { .. } => type_test_code(T::Integer),
-            crate::witness::ValFact::Atom { .. } => type_test_code(T::Atom),
-            crate::witness::ValFact::Boolean => type_test_code(T::Boolean),
-            crate::witness::ValFact::Nil => type_test_code(T::Nil),
-            crate::witness::ValFact::Tuple { .. } => type_test_code(T::Tuple),
-            crate::witness::ValFact::Float => type_test_code(T::Float),
-        }
-    }
-
-    /// The tuple arity a verified fact implies (`NONE`: none).
-    fn fact_arity(x: crate::witness::ValFact) -> u32 {
-        match x {
-            crate::witness::ValFact::Tuple { arity } => arity,
-            _ => NONE,
         }
     }
 
@@ -5747,70 +5681,6 @@ mod path_check {
             check_mach(&mut ar, f, &any_facts(f), &[seg], &fork_cert(d), &abi())
         }
 
-        /// DERIVE source 4: a verified fact (`vals`, in-process) decides a type test of a start
-        /// value the target never tests; `Any`, or a non-Term value, gives no fact.
-        #[test]
-        fn source4_fact_decides_a_type_test() {
-            let tt = |test| SsaInstr::Prim { dsts: alloc::vec![ValId(2)], op: crate::ssa::PrimOp::TypeTest(test), args: alloc::vec![ValId(0)], fail: None };
-            let mk = |lane: ValType| {
-                let b0 = SsaBlock {
-                    id: BlockId(0),
-                    params: alloc::vec![ValId(0), ValId(1)],
-                    instrs: alloc::vec![tt(crate::ssa::TypeTest::Tuple)],
-                    term: SsaTerm::Branch { cond: ValId(2), then_bb: BlockId(1), then_args: Vec::new(), else_bb: BlockId(2), else_args: Vec::new() },
-                };
-                let b1 = SsaBlock { id: BlockId(1), params: Vec::new(), instrs: Vec::new(), term: SsaTerm::Return(alloc::vec![ValId(0)]) };
-                let b2 = SsaBlock { id: BlockId(2), params: Vec::new(), instrs: Vec::new(), term: SsaTerm::Return(alloc::vec![ValId(0)]) };
-                func(alloc::vec![b0, b1, b2], alloc::vec![lane, ValType::Term, ValType::Bool])
-            };
-            // The target branches on something unrelated (its literal only anchors the epoch).
-            let seg = |ar: &mut Arena| {
-                let r0 = ar.intern(in_reg(0));
-                let r1 = ar.intern(in_reg(1));
-                let cmp = ar.intern(Node::Sub(r1, r1));
-                let fl = ar.intern(in_flags());
-                let eq = ar.intern(Node::SetCC(cond_code(Cond::Eq), fl, fl));
-                Segment {
-                    steps: alloc::vec![
-                        st(StepKind::Float, alloc::vec![Write { loc: Loc::Flags, val: cmp }], 1),
-                        st(StepKind::Branch { cond: eq, then_step: 2, else_step: 3 }, Vec::new(), NONE),
-                        st(StepKind::End, Vec::new(), NONE),
-                        st(StepKind::End, Vec::new(), NONE),
-                    ],
-                    ends: alloc::vec![(2, SegEnd::Return { vals: alloc::vec![r0] }), (3, SegEnd::Return { vals: alloc::vec![r0] })],
-                }
-            };
-            let cert = Cert {
-                cut: CutCert {
-                    cuts: alloc::vec![(0, 0)],
-                    paths: alloc::vec![PathCert { g_blocks: alloc::vec![0], g_arms: alloc::vec![0], f_blocks: alloc::vec![0, 1], f_arms: alloc::vec![0, 0], end: PathEnd::Exit }],
-                    inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }],
-                    pure: Vec::new(),
-                },
-                contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), val(0)), (MachLoc::Reg(1), val(1))])],
-                paths: alloc::vec![px(alloc::vec![Decision::Derive { step: 1, first: 0, count: 0 }])],
-                cut_rank: alloc::vec![0],
-            };
-            let tuple = crate::witness::ValFact::Tuple { arity: 2 };
-            let run = |lane: ValType, v0: crate::witness::ValFact| {
-                let f = mk(lane);
-                let mut vals = any_facts(&f);
-                vals[0] = v0;
-                let mut ar = Arena::new();
-                let sg = seg(&mut ar);
-                check_mach_listed(&mut ar, &f, &vals, &[sg], &cert, &abi())
-            };
-            assert_eq!(run(ValType::Term, tuple), VALID);
-            assert_eq!(run(ValType::Term, crate::witness::ValFact::Any), CC_DECIDE);
-            assert_eq!(run(ValType::Term, crate::witness::ValFact::Atom { id: 1 }), CC_DECIDE);
-            assert_ne!(run(ValType::I64, tuple), VALID);
-            // `vals` of the wrong length: refused.
-            let f = mk(ValType::Term);
-            let mut ar = Arena::new();
-            let sg = seg(&mut ar);
-            assert_eq!(check_mach_listed(&mut ar, &f, &[tuple], &[sg], &cert, &abi()), CC_FORMAT);
-        }
-
         /// RULES.md "DERIVE" §6: a src `Branch` the target never tests, both arms entering block 3
         /// alike: the fork walks both and goes on at 3; without it the branch is undecided.
         #[test]
@@ -6062,7 +5932,6 @@ mod path_check {
                 heap0: NONE,
                 bar_res: Vec::new(),
                 decided: Vec::new(),
-                facts: Vec::new(),
             };
             let mut x = px(Vec::new());
             x.word_premises = alloc::vec![
@@ -6098,7 +5967,6 @@ mod path_check {
                 heap0: NONE,
                 bar_res: Vec::new(),
                 decided: Vec::new(),
-                facts: Vec::new(),
             };
             ps.env[0] = ar.val(0);
             ps.env[1] = ar.val(1);
