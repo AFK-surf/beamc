@@ -54,7 +54,7 @@ CI_JOB_SPECS: dict[str, dict[str, Any]] = {
             "Test and clippy",
             "F0 trace (the non-extracted inputs of proofs/BeamcProofs/Top/F0/RunData.lean) matches a fresh run",
         ),
-        "cache_prefix": "ci-check-v2-Linux-lines-",
+        "cache_prefix": "ci-check-v3-Linux-lines-",
     },
     "skip_verify_check": {
         "job_name": "verify-check",
@@ -71,7 +71,7 @@ CI_JOB_SPECS: dict[str, dict[str, Any]] = {
             "Install x86-64 binutils, and clippy",
             "Test",
         ),
-        "cache_prefix": "ci-check-aarch64-v1-Linux-lines-",
+        "cache_prefix": "ci-check-aarch64-v2-Linux-lines-",
     },
     "skip_wasm": {
         "job_name": "wasm",

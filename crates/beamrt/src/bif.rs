@@ -4622,7 +4622,7 @@ impl BifIndex {
             .chain(families.iter().flat_map(|f| f.entries))
             .map(|&entry| {
                 if gated && !crate::certified::admitted(entry.module, entry.name, entry.arity.into()) {
-                    BifEntry { f: gated_bif, ..entry }
+                    BifEntry { f: GATED_BIF, ..entry }
                 } else {
                     entry
                 }
@@ -4725,9 +4725,14 @@ pub(crate) fn rebuild_index() {
 
 /// The stand-in of a builtin a certified image does not admit: [`call_entry`], its only
 /// caller, ends the instance before anything else happens.
+#[inline(never)]
 fn gated_bif(_: &mut Process, _: &[Eterm]) -> BifResult {
     Err(Exc { class: EXC_GATED, reason: Eterm::NIL })
 }
+
+/// Single canonical function pointer for [`gated_bif`] so identity checks in tests do not
+/// observe distinct codegen-unit copies under optimization.
+static GATED_BIF: BifFn = gated_bif;
 
 /// BIF index for `{M, F, A}` (atoms), used by compiled code through `beamrt_call_bif`.
 #[inline]
@@ -4933,8 +4938,8 @@ mod tests {
         let mut admitted = Vec::new();
         for (p, g) in plain.entries.iter().zip(gated.entries.iter()) {
             assert_eq!((p.module, p.name, p.arity), (g.module, g.name, g.arity));
-            assert!(p.f as usize != gated_bif as *const () as usize, "an ungated entry is gated");
-            if g.f as usize == gated_bif as *const () as usize {
+            assert!(p.f as usize != GATED_BIF as usize, "an ungated entry is gated");
+            if g.f as usize == GATED_BIF as usize {
                 assert!(!f0.contains(&(g.module, g.name, g.arity.into())));
             } else {
                 assert_eq!(p.f as usize, g.f as usize);
