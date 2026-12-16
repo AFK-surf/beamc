@@ -253,8 +253,6 @@ theorem gcSite_stub {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Runtime W
         machRoots Arch.x86 abi P s (s.m.pc + 1) (row.liveX s.m) row.ctxWrites →
       mach_verify.segprod.slot_root mf stub.sp stub.slots.val[i] = ok true)
     {Zn Zn' : Zones} {ar1 : Arena} {st1 st' : Coh.MState}
-    (viewPin : ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 →
-      E.view.Le (heapView Arch.x86 P s))
     (heapZone : ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 →
       ∀ g : BitVec 64 → BitVec 64, (∀ w, w &&& 3#64 = 3#64 → g w = w) →
       (∀ l ∈ machRoots Arch.x86 abi P s (s.m.pc + 1) (row.liveX s.m) row.ctxWrites,
@@ -262,10 +260,10 @@ theorem gcSite_stub {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Runtime W
           s'.read l = g (s.read l)) →
       HeapZone Zn' ar1 st' E ρ g)
     (zStack : Zn'.stack = Zn.stack) (zCtx : Zn'.ctx = Zn.ctx) :
-    GcSite Zn Zn' R R' roots kept ar1 st1 st' := by
+    GcSite Zn Zn' R R' (heapView Arch.x86 P s) (heapView Arch.x86 P s') roots kept ar1 st1 st' := by
   obtain ⟨hsp, -, -, -, -, -⟩ := rowSat_frame sat hres hws
   have rootsAll := (gc_roots_row hmore hn hl).2
-  refine gcSite_collect_at sat hc hres hws ?_ ?_ ?_ viewPin heapZone zStack zCtx
+  refine gcSite_collect_at sat hc hres hws ?_ ?_ ?_ heapZone zStack zCtx
   · -- keptAt: a kept register's save slot is no root, so the call keeps it.
     intro r hr
     obtain ⟨i, h1, h2, e, hsr⟩ := hkept _ (loc_in_reg hr)
