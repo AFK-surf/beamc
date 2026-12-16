@@ -17,7 +17,7 @@ import BeamcProofs.Top.Narrow
 
 namespace BeamcProofs.Top.FramesWitness
 
-open Aeneas.Std
+open Aeneas Aeneas.Std Result
 open beamc_core.beam (BeamArg BeamInstr)
 
 set_option maxHeartbeats 3000000
