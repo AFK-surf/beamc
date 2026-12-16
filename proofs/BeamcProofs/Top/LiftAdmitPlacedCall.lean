@@ -358,8 +358,8 @@ theorem placedCont_callFun2 : PlacedCont LiftAdmit.specCallFun2 := by
     have srcEq : fnSrc = .reg r.val := by
       simp only [Frontend.Context.src, Frontend.source, Frontend.register] at decoded
       split at decoded
-      · simp only [Option.map_some, Option.some_orElse, Option.some.injEq] at decoded
-        exact decoded.symm
+      · simp only [Option.map_some] at decoded
+        exact (Option.some.inj (show some (FullBeam.Src.reg r.val) = some fnSrc from decoded)).symm
       · simp [Frontend.immediate] at decoded
     subst srcEq
     obtain ⟨tail, tailRun⟩ := closure2_tail_run site stopAt within found opcode16 argsEq
