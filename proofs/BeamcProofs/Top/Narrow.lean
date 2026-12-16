@@ -478,7 +478,7 @@ private theorem narrow_fun_shapes {ins : beam.BeamInstr} (h : ssa.program.narrow
       have g1 := vec_get h1
       obtain ⟨x, y, z, hl⟩ : ∃ x y z, ins.args.val = [x, y, z] := by
         match h' : ins.args.val, len with
-        | [x, y, z], _ => exact ⟨x, y, z, h'⟩
+        | [x, y, z], _ => exact ⟨x, y, z, rfl⟩
       rw [hl] at g1
       have g1' : y = .Unsigned n := by simpa using g1
       subst g1'
