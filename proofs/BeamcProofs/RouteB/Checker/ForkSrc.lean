@@ -262,4 +262,110 @@ theorem arm_row_none {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     have := envOf_index_mut (ps := { ps with next_dec := n }) i1 hi2 hm
     simpa [envOf] using this
 
+
+/-- **An arm terminator that goes on** (`arm_term … = Next t a`): a `Jump` (edge 0, no condition)
+or a `Branch` whose condition a decision concludes (`arm_decide`), edge 0 for true, 1 for false,
+the conclusion recorded in source 3. -/
+theorem arm_term_next {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
+    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P}
+    {b : Usize} {w w' : U64} {t : ssa.BlockId} {a : alloc.vec.Vec U32}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.arm_term ar f px ps b w =
+      ok (BeamcCore.CertCheck.certcheck_mach.path_check.ArmStep.Next t a, ar', ps', w')) :
+    ∃ blk uses ops ar1 cond edges e (arm : U32), f.blocks.val[b.val]? = some blk ∧
+      ((∃ d a, blk.term = .Jump d a) ∨ ∃ c t1 a1 t2 a2, blk.term = .Branch c t1 a1 t2 a2) ∧
+      BeamcCore.CertCheck.ssa.verify.term_uses blk.term (alloc.vec.Vec.new ssa.ValId) = ok uses ∧
+      BeamcCore.CertCheck.certcheck_mach.path_check.syms ar f ps uses.deref = ok (ops, ar1) ∧
+      ar1.overflow = false ∧
+      BeamcCore.CertCheck.certcheck_mach.path_check.has_none ops.deref = ok false ∧
+      BeamcCore.CertCheck.ssa_sym.ssa.term_sym blk.term ops.deref =
+        ok (BeamcCore.CertCheck.ssa_sym.ssa.TermSym.Goto cond edges) ∧
+      edges.val[arm.val]? = some e ∧ e.1 = t ∧ a = e.2 ∧
+      ((cond = BeamcCore.CertCheck.ssa_sym.sym.NONE ∧ ar' = ar1 ∧ ps' = ps) ∨
+       (cond ≠ BeamcCore.CertCheck.ssa_sym.sym.NONE ∧ edges.val.length = 2 ∧ ∃ ps1 v,
+          BeamcCore.CertCheck.certcheck_mach.path_check.arm_decide ar1 px ps cond w =
+            ok ((some (decide (arm = 0#u32)), false), ar', ps1, w') ∧ ar'.overflow = false ∧
+          alloc.vec.Vec.push ps1.decided (cond, decide (arm = 0#u32)) = ok v ∧
+          ps' = { ps1 with decided := v })) := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.arm_term at h
+  bindv h as sb with hsb
+  obtain ⟨lt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb
+  have hb : f.blocks.val[b.val]? = some (f.blocks.val[b.val]'lt) := List.getElem?_eq_getElem lt
+  generalize f.blocks.val[b.val]'lt = blk at hb h
+  bindv h as ⟨tt, jb⟩ with hjb
+  have hj : jb = true → ((∃ d a, blk.term = .Jump d a) ∨ ∃ c t1 a1 t2 a2, blk.term = .Branch c t1 a1 t2 a2) ∧ tt = blk.term := by
+    intro hjbt
+    subst hjbt
+    cases hterm : blk.term <;> rw [hterm] at hjb <;> simp only [Result.ok.injEq, Prod.mk.injEq] at hjb <;>
+      first
+        | (exfalso; exact Bool.false_ne_true hjb.2)
+        | exact ⟨.inl ⟨_, _, rfl⟩, hjb.1.symm⟩
+        | exact ⟨.inr ⟨_, _, _, _, _, rfl⟩, hjb.1.symm⟩
+  cases hjbv : jb
+  case false => exact absurd (iteB_f hjbv h) (fun e => by have e' := Result.ok_injective e; simp at e')
+  replace h := iteB_t hjbv h
+  obtain ⟨hj, rfl⟩ := hj hjbv
+  bindv h as uses with hu
+  bindv h as ⟨ops, ar1⟩ with hs
+  bad_if ar1.overflow as ov1 in h
+  bindv h as bn with hn
+  bad_if bn as hbn in h
+  subst hbn
+  bindv h as ts with hts
+  cases ts with
+  | Goto cond edges =>
+    dsimp only at h
+    by_cases hc : cond = BeamcCore.CertCheck.ssa_sym.sym.NONE
+    · replace h := iteP_t hc h
+      bad_if (alloc.vec.Vec.len edges != 1#usize) as hl in h
+      bindv h as ⟨bi, v⟩ with hx
+      bindv h as v1 with hv1
+      rw [clone_u32] at hv1
+      cases Result.ok_injective hv1
+      okinj h
+      obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl⟩ := e
+      obtain ⟨lt0, ex⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hx
+      refine ⟨blk, uses, ops, ar1, cond, edges, (bi, v1), 0#u32, hb, hj, hu, hs, ov1, hn, hts,
+        ?_, rfl, rfl, .inl ⟨hc, rfl, rfl⟩⟩
+      rw [ex]; exact List.getElem?_eq_getElem lt0
+    · replace h := iteP_f hc h
+      bad_if (alloc.vec.Vec.len edges != 2#usize) as hl in h
+      have hl2 : edges.val.length = 2 := by
+        have : ¬ (alloc.vec.Vec.len edges != 2#usize) = true := by rw [hl]; decide
+        simp only [bne_iff_ne, ne_eq, Decidable.not_not] at this
+        have := congrArg (·.val) this
+        simpa [alloc.vec.Vec.len] using this
+      bindv h as ⟨⟨val, closed⟩, ar2, ps1, work1⟩ with hdec
+      bad_if ar2.overflow as ov2 in h
+      bad_if closed as hcl in h
+      subst hcl
+      rcases val with _ | bv
+      · exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
+      dsimp only at h
+      cases bv
+      · replace h := iteB_f rfl h
+        bindv h as v with hv
+        bindv h as ⟨bi, v1⟩ with hx
+        bindv h as v2 with hv2
+        rw [clone_u32] at hv2
+        cases Result.ok_injective hv2
+        okinj h
+        obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl⟩ := e
+        obtain ⟨lt0, ex⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hx
+        refine ⟨blk, uses, ops, ar1, cond, edges, (bi, v2), 1#u32, hb, hj, hu, hs, ov1, hn, hts,
+          ?_, rfl, rfl, .inr ⟨hc, hl2, ps1, v, hdec, ov2, hv, rfl⟩⟩
+        rw [ex]; exact List.getElem?_eq_getElem lt0
+      · replace h := iteB_t rfl h
+        bindv h as v with hv
+        bindv h as ⟨bi, v1⟩ with hx
+        bindv h as v2 with hv2
+        rw [clone_u32] at hv2
+        cases Result.ok_injective hv2
+        okinj h
+        obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl⟩ := e
+        obtain ⟨lt0, ex⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hx
+        refine ⟨blk, uses, ops, ar1, cond, edges, (bi, v2), 0#u32, hb, hj, hu, hs, ov1, hn, hts,
+          ?_, rfl, rfl, .inr ⟨hc, hl2, ps1, v, hdec, ov2, hv, rfl⟩⟩
+        rw [ex]; exact List.getElem?_eq_getElem lt0
+  | _ => exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
+
 end BeamcProofs.SsaSym.Ext

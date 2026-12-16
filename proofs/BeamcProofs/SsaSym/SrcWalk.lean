@@ -1325,6 +1325,7 @@ theorem srcTail_next {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     cases just
     · exact absurd (iteB_f rfl h) bad_ne
     replace h := iteB_t rfl h
+    bindv h as dv with hdv
     replace h := iteB_f (c := false) rfl h
     bindv h as ⟨vi, i1⟩ with hx
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (idx0 hv hx)
@@ -1333,7 +1334,8 @@ theorem srcTail_next {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     obtain ⟨rfl, rfl, rfl⟩ := ok_next h
     obtain ⟨e1, e2, -⟩ := next_dec_keeps hnd
     refine Or.inr (Or.inr ⟨hk, _, _, d, ps1, hv, hnd, hj, hov3, ?_, e2, ?_⟩)
-    · rw [envOf_index_mut _ hi2 hm]
+    · change envOf { ps1 with env := back i1 } = _
+      rw [envOf_index_mut _ hi2 hm]
       simp [envOf, e1]
     · obtain ⟨n, rfl⟩ := next_dec_shape hnd
       exact ⟨rfl, rfl⟩
@@ -1468,6 +1470,7 @@ theorem srcTailSend_next {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     cases just
     · exact absurd (iteB_f rfl h) bad_ne
     replace h := iteB_t rfl h
+    bindv h as dv with hdv
     replace h := iteB_f (c := false) rfl h
     bindv h as ⟨vi, i1⟩ with hx
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (idx0 hv hx)
@@ -1476,7 +1479,8 @@ theorem srcTailSend_next {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     obtain ⟨rfl, rfl, rfl⟩ := ok_next h
     obtain ⟨e1, e2, -⟩ := next_dec_keeps hnd
     refine Or.inr (Or.inr ⟨hk, _, _, d, ps1, hv, hnd, hj, hov3, ?_, e2, ?_⟩)
-    · rw [envOf_index_mut _ hi2 hm]
+    · change envOf { ps1 with env := back i1 } = _
+      rw [envOf_index_mut _ hi2 hm]
       simp [envOf, e1]
     · obtain ⟨n, rfl⟩ := next_dec_shape hnd
       exact ⟨rfl, rfl⟩
@@ -1537,7 +1541,7 @@ def TakenOut (px : BeamcCore.CertCheck.certfmt.PathExt) (ps : BeamcCore.CertChec
     (s3 : ssa_sym.ssa.InstrSym) (ar2 ar' : ssa_sym.sym.Arena) (ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P) (w' : U64) (t : U32) : Prop :=
   s3.kind = .Fallible ∧ ∃ vi i1 d ps1, s3.defs.val = [(vi, i1)] ∧ BeamcCore.CertCheck.certcheck_mach.path_check.next_dec ps px = ok (some d, ps1) ∧
     BeamcCore.CertCheck.certcheck_mach.path_check.justifies ar2 ps1 px d s3.fails true w = ok (true, ar', w') ∧ ar'.overflow = false ∧
-    s3.exit = some t ∧ ps' = ps1
+    s3.exit = some t ∧ ∃ v, ps' = { ps1 with decided := v }
 
 /-- U1: a BIF call with an exception edge `t` whose exception check decided it raised: the
 row paired its barrier (rule 6) and `exc_decide` justified `SetCC(Eq, result, THE_NON_VALUE)`
@@ -1580,6 +1584,7 @@ theorem srcTail_taken {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     cases just
     · exact absurd (iteB_f rfl h) (fun e => by have e' := Result.ok_injective e; simp at e')
     replace h := iteB_t rfl h
+    bindv h as dv with hdv
     replace h := iteB_t (c := true) rfl h
     cases hx : s3.exit with
     | none => rw [hx] at h; exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
@@ -1588,7 +1593,7 @@ theorem srcTail_taken {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       have e := Result.ok_injective h
       simp only [Prod.mk.injEq, BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Left.injEq] at e
       obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl⟩ := e
-      exact ⟨Or.inl ⟨hk, _, _, d, ps1, hv, hnd, hj, hov3, hx, rfl⟩, rfl⟩
+      exact ⟨Or.inl ⟨hk, _, _, d, ps1, hv, hnd, hj, hov3, hx, dv, rfl⟩, rfl⟩
   · rename_i hk
     bindv h as handler with hh
     bindv h as b3 with hb3
@@ -1697,6 +1702,7 @@ theorem srcTailSend_taken {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     cases just
     · exact absurd (iteB_f rfl h) (fun e => by have e' := Result.ok_injective e; simp at e')
     replace h := iteB_t rfl h
+    bindv h as dv with hdv
     replace h := iteB_t (c := true) rfl h
     cases hx : s3.exit with
     | none => rw [hx] at h; exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
@@ -1705,7 +1711,7 @@ theorem srcTailSend_taken {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       have e := Result.ok_injective h
       simp only [Prod.mk.injEq, BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Left.injEq] at e
       obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl⟩ := e
-      exact ⟨Or.inl ⟨hk, _, _, d, ps1, hv, hnd, hj, hov3, hx, rfl⟩, rfl⟩
+      exact ⟨Or.inl ⟨hk, _, _, d, ps1, hv, hnd, hj, hov3, hx, dv, rfl⟩, rfl⟩
   · rename_i hk
     bindv h as handler with hh
     bindv h as b3 with hb3
@@ -2919,7 +2925,7 @@ def GotoOut (ar1 : ssa_sym.sym.Arena) (px : BeamcCore.CertCheck.certfmt.PathExt)
      (cond ≠ BeamcCore.CertCheck.ssa_sym.sym.NONE ∧ edges.val.length = 2 ∧ ∃ d ps1,
         BeamcCore.CertCheck.certcheck_mach.path_check.next_dec ps px = ok (some d, ps1) ∧
         BeamcCore.CertCheck.certcheck_mach.path_check.justifies ar1 ps1 px d cond (decide (arm = 0#u32)) w = ok (true, ar', w') ∧
-        ar'.overflow = false ∧ ps' = ps1))
+        ar'.overflow = false ∧ ∃ dv, ps' = { ps1 with decided := dv }))
 
 theorem srcGoto_edge {ar1 ar' : ssa_sym.sym.Arena} {px : BeamcCore.CertCheck.certfmt.PathExt}
     {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {cond : U32} {edges : alloc.vec.Vec (ssa.BlockId × alloc.vec.Vec U32)}
@@ -2958,6 +2964,7 @@ theorem srcGoto_edge {ar1 ar' : ssa_sym.sym.Arena} {px : BeamcCore.CertCheck.cer
     cases just
     · exact absurd (iteB_f rfl h) (fun e => by have e' := Result.ok_injective e; simp at e')
     replace h := iteB_t rfl h
+    bindv h as dv with hdv
     bindv h as i3 with hi3
     bindv h as ⟨tb', a⟩ with hx
     bindv h as v' with hv
@@ -2967,7 +2974,7 @@ theorem srcGoto_edge {ar1 ar' : ssa_sym.sym.Arena} {px : BeamcCore.CertCheck.cer
     have e := Result.ok_injective h
     simp only [Prod.mk.injEq, BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Edge.injEq] at e
     obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl⟩ := e
-    refine ⟨(tb', a), ?_, rfl, rfl, .inr ⟨by simpa using hcn, ?_, d, ps1, hnd, hj, hov, rfl⟩⟩
+    refine ⟨(tb', a), ?_, rfl, rfl, .inr ⟨by simpa using hcn, ?_, d, ps1, hnd, hj, hov, dv, rfl⟩⟩
     · have := cast_usize_val hi3
       rw [ex]
       simp only [this]
@@ -3496,7 +3503,7 @@ theorem src_edge_sound (runtime : Runtime World) (code : Program) (names : ExtCt
         ((denoteFails (absArena ar') E cond.val).isSome ∨ (denote (absArena ar') E cond.val).isSome) →
         denoteFails (absArena ar') E cond.val = some (decide (arm = 0#u32)) ∨
         denote (absArena ar') E cond.val = some (.bool (decide (arm = 0#u32)))) := by
-    rcases hcase with ⟨hc, rfl, rfl, -⟩ | ⟨hc, -, d, ps1, hnd, hjs, nov', rfl⟩
+    rcases hcase with ⟨hc, rfl, rfl, -⟩ | ⟨hc, -, d, ps1, hnd, hjs, nov', -, rfl⟩
     · exact ⟨List.prefix_refl _, id, rfl, rfl, fun h _ => absurd hc h⟩
     · obtain ⟨p, wk, -, dn⟩ := just _ _ _ _ _ _ _ _ _ hjs nov' (by omega)
       obtain ⟨n, rfl⟩ := next_dec_shape hnd
@@ -3738,7 +3745,7 @@ theorem src_taken_sound (runtime : Runtime World) (code : Program) (names : ExtC
       wf bound noCaught uniq pscope reach (u1frame ar2)
       (fun dst ma fa xs key r ar3 ps1 w1 he => u1raised blk dst ma fa xs ar2 key r ar3 ps1 w1 hb
         (he ▸ hk))
-  obtain ⟨hk', vi, i1, d, ps1, hdefs, hnd, hj, nov', hx, rfl⟩ := tk
+  obtain ⟨hk', vi, i1, d, ps1, hdefs, hnd, hj, nov', hx, -, rfl⟩ := tk
   have huses : uses.val = symOperands ins := cc_uses_eq hu
   obtain ⟨n, rfl⟩ := next_dec_shape hnd
   obtain ⟨pre2, wfup, -, dn⟩ := just _ _ _ _ _ _ _ _ _ hj nov' (by omega)

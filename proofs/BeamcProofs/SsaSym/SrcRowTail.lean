@@ -92,15 +92,19 @@ def certcheck_mach.path_check.srcTail
               else
                 if justified
                 then
+                  let v ←
+                    alloc.vec.Vec.push ps1.decided (s3.fails, takes)
                   if takes
                   then
                     match s3.exit with
                     | none =>
                       ok (certcheck_mach.path_check.RowOut.Bad
-                        certcheck.CC_END, ar3, ps1, work1)
+                        certcheck.CC_END, ar3, { ps1 with decided := v },
+                        work1)
                     | some t =>
                       ok (certcheck_mach.path_check.RowOut.Left t
-                        (alloc.vec.Vec.new Std.U32), ar3, ps1, work1)
+                        (alloc.vec.Vec.new Std.U32), ar3,
+                        { ps1 with decided := v }, work1)
                   else
                     let (vi, i1) ←
                       alloc.vec.Vec.index
@@ -111,9 +115,9 @@ def certcheck_mach.path_check.srcTail
                       alloc.vec.Vec.index_mut
                         (core.slice.index.SliceIndexUsizeSlice Std.U32)
                         ps1.env i2
-                    let v := index_mut_back i1
+                    let v1 := index_mut_back i1
                     ok (certcheck_mach.path_check.RowOut.Next, ar3,
-                      { ps1 with env := v }, work1)
+                      { ps1 with env := v1, decided := v }, work1)
                 else
                   ok (certcheck_mach.path_check.RowOut.Bad
                     certcheck.CC_DECIDE, ar3, ps1, work1)
@@ -312,15 +316,19 @@ def certcheck_mach.path_check.srcTailSend
               else
                 if justified
                 then
+                  let v ←
+                    alloc.vec.Vec.push ps1.decided (s3.fails, takes)
                   if takes
                   then
                     match s3.exit with
                     | none =>
                       ok (certcheck_mach.path_check.RowOut.Bad
-                        certcheck.CC_END, ar3, ps1, work1)
+                        certcheck.CC_END, ar3, { ps1 with decided := v },
+                        work1)
                     | some t =>
                       ok (certcheck_mach.path_check.RowOut.Left t
-                        (alloc.vec.Vec.new Std.U32), ar3, ps1, work1)
+                        (alloc.vec.Vec.new Std.U32), ar3,
+                        { ps1 with decided := v }, work1)
                   else
                     let (vi, i1) ←
                       alloc.vec.Vec.index
@@ -331,9 +339,9 @@ def certcheck_mach.path_check.srcTailSend
                       alloc.vec.Vec.index_mut
                         (core.slice.index.SliceIndexUsizeSlice Std.U32)
                         ps1.env i2
-                    let v := index_mut_back i1
+                    let v1 := index_mut_back i1
                     ok (certcheck_mach.path_check.RowOut.Next, ar3,
-                      { ps1 with env := v }, work1)
+                      { ps1 with env := v1, decided := v }, work1)
                 else
                   ok (certcheck_mach.path_check.RowOut.Bad
                     certcheck.CC_DECIDE, ar3, ps1, work1)
@@ -495,14 +503,16 @@ def certcheck_mach.path_check.srcGoto
           else
             if justified
             then
+              let v ←
+                alloc.vec.Vec.push ps1.decided (cond, arm = 0#u32)
               let i3 ← lift (UScalar.cast .Usize arm)
               let (tb, a) ←
                 alloc.vec.Vec.index
                   (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.BlockId
                   × (alloc.vec.Vec Std.U32))) edges i3
-              let v ← alloc.vec.CloneVec.clone core.clone.CloneU32 a
-              ok (certcheck_mach.path_check.SrcOut.Edge tb v, ar2, ps1,
-                work1)
+              let v1 ← alloc.vec.CloneVec.clone core.clone.CloneU32 a
+              ok (certcheck_mach.path_check.SrcOut.Edge tb v1, ar2,
+                { ps1 with decided := v }, work1)
             else
               ok (certcheck_mach.path_check.SrcOut.Bad
                 certcheck.CC_DECIDE, ar2, ps1, work1)
