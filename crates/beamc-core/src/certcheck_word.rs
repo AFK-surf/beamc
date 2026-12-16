@@ -664,7 +664,7 @@ mod row_tests {
     use super::*;
 
     fn op(ar: &mut Arena, o: u16, a: u32, b: u32) -> u32 {
-        ar.intern_ck(Node::Op(o, a, b))
+        ar.intern(Node::Op(o, a, b))
     }
 
     fn ex(ar: &mut Arena, lits: &Lits, n: u32) -> u32 {
@@ -673,7 +673,7 @@ mod row_tests {
     }
 
     fn setcc(ar: &mut Arena, c: Cond, a: u32, b: u32) -> u32 {
-        ar.intern_ck(Node::SetCC(cond_code(c), a, b))
+        ar.intern(Node::SetCC(cond_code(c), a, b))
     }
 
     #[test]
@@ -697,7 +697,7 @@ mod row_tests {
             (Node::Int(i64::MIN), None),
         ];
         for (n, want) in cases {
-            let x = ar.intern_ck(n);
+            let x = ar.intern(n);
             let got = ex(&mut ar, &l, x);
             match want {
                 Some(w) => assert_eq!(ar.imm_of(got), Some(w), "{n:?}"),
@@ -709,7 +709,7 @@ mod row_tests {
         assert_eq!(ex(&mut ar, &l, v), v);
         let i = ar.imm(5);
         assert_eq!(ex(&mut ar, &l, i), NONE);
-        let fl = ar.intern_ck(Node::FloatC(1));
+        let fl = ar.intern(Node::FloatC(1));
         assert_eq!(ex(&mut ar, &l, fl), NONE);
         assert_eq!(ex(&mut ar, &l, NONE), NONE);
     }
@@ -737,14 +737,14 @@ mod row_tests {
         assert_eq!(ex(&mut ar, &l, lt), want);
         // Tuple element i: `t + 8(i + 1) - 2`; a negative or non-constant index: no row.
         for i in [0i64, 1, 5] {
-            let k = ar.intern_ck(Node::Int(i));
+            let k = ar.intern(Node::Int(i));
             let g = op(&mut ar, OP_TUPLE_GET, a, k);
             let d = ar.imm(8 * (i as u64 + 1) - 2);
             let addr = ar.add(a, d, false);
-            let want = ar.intern_ck(Node::Load(addr, 3));
+            let want = ar.intern(Node::Load(addr, 3));
             assert_eq!(ex(&mut ar, &l, g), want, "{i}");
         }
-        let m1 = ar.intern_ck(Node::Int(-1));
+        let m1 = ar.intern(Node::Int(-1));
         let g = op(&mut ar, OP_TUPLE_GET, a, m1);
         assert_eq!(ex(&mut ar, &l, g), NONE);
         let g2 = op(&mut ar, OP_TUPLE_GET, a, b);
@@ -752,12 +752,12 @@ mod row_tests {
         let h = op(&mut ar, OP_CONS_HEAD, a, NONE);
         let m = ar.imm(u64::MAX);
         let ha = ar.add(a, m, false);
-        let want = ar.intern_ck(Node::Load(ha, 3));
+        let want = ar.intern(Node::Load(ha, 3));
         assert_eq!(ex(&mut ar, &l, h), want);
         let t = op(&mut ar, OP_CONS_TAIL, a, NONE);
         let s = ar.imm(7);
         let ta = ar.add(a, s, false);
-        let want = ar.intern_ck(Node::Load(ta, 3));
+        let want = ar.intern(Node::Load(ta, 3));
         assert_eq!(ex(&mut ar, &l, t), want);
         // An operation without a row.
         let other = op(&mut ar, 0x7FFF, a, b);
@@ -779,9 +779,9 @@ mod row_tests {
             let no_ovf_lit = if sub {
                 setcc(&mut ar, Cond::NoOvf, a, b15)
             } else {
-                let sum = ar.intern_ck(Node::Add(a, b15));
+                let sum = ar.intern(Node::Add(a, b15));
                 let kn = ar.imm(cond_code(Cond::NoOvf) as u64);
-                ar.intern_ck(Node::Opaque(crate::certcheck_mach::OPQ_FLAGS_COND, kn, sum))
+                ar.intern(Node::Opaque(crate::certcheck_mach::OPQ_FLAGS_COND, kn, sum))
             };
             let want = ar.add(a, b15, sub);
             let mut all = Lits::new();
@@ -801,9 +801,9 @@ mod row_tests {
             let ovf = if sub {
                 setcc(&mut ar, Cond::Ovf, a, b15)
             } else {
-                let sum = ar.intern_ck(Node::Add(b15, a));
+                let sum = ar.intern(Node::Add(b15, a));
                 let ko = ar.imm(cond_code(Cond::Ovf) as u64);
-                ar.intern_ck(Node::Opaque(crate::certcheck_mach::OPQ_FLAGS_COND, ko, sum))
+                ar.intern(Node::Opaque(crate::certcheck_mach::OPQ_FLAGS_COND, ko, sum))
             };
             let mut l2 = Lits::new();
             l2.push(sa, true);
@@ -829,16 +829,16 @@ mod row_tests {
         assert!(is_small(&mut ar, &Lits::new(), k15));
         assert!(!is_small(&mut ar, &Lits::new(), k14));
         assert!(!is_small(&mut ar, &Lits::new(), x));
-        let xf = ar.intern_ck(Node::And(x, f));
-        let fx = ar.intern_ck(Node::And(f, x));
-        let xy = ar.intern_ck(Node::And(x, y));
-        let yx = ar.intern_ck(Node::And(y, x));
-        let xyf = ar.intern_ck(Node::And(xy, f));
-        let fyx = ar.intern_ck(Node::And(f, yx));
-        let xe = ar.intern_ck(Node::And(x, e));
-        let yf = ar.intern_ck(Node::And(y, f));
+        let xf = ar.intern(Node::And(x, f));
+        let fx = ar.intern(Node::And(f, x));
+        let xy = ar.intern(Node::And(x, y));
+        let yx = ar.intern(Node::And(y, x));
+        let xyf = ar.intern(Node::And(xy, f));
+        let fyx = ar.intern(Node::And(f, yx));
+        let xe = ar.intern(Node::And(x, e));
+        let yf = ar.intern(Node::And(y, f));
         let one = |ar: &mut Arena, c: Cond, p: u32, q: u32, pol: bool| {
-            let n = ar.intern_ck(Node::SetCC(cond_code(c), p, q));
+            let n = ar.intern(Node::SetCC(cond_code(c), p, q));
             let mut l = Lits::new();
             l.push(n, pol);
             l
@@ -903,7 +903,7 @@ mod row_tests {
         }
         // A constant operand in range boxes without a literal; out of range it does not.
         for (c, ok) in [(5i64, true), (-(1 << 59), true), ((1 << 59) - 1, true), (1 << 59, false), (-(1 << 59) - 1, false)] {
-            let k = ar.intern_ck(Node::I64C(c));
+            let k = ar.intern(Node::I64C(c));
             let n = op(&mut ar, OP_BOX_I64, k, NONE);
             let got = ex(&mut ar, &Lits::new(), n);
             if ok {
@@ -952,7 +952,7 @@ mod row_tests {
         // Too large an expansion: refused.
         let mut chain = ar.val(100);
         for _ in 0..5000 {
-            let one = ar.intern_ck(Node::I64C(1));
+            let one = ar.intern(Node::I64C(1));
             chain = op(&mut ar, OP_ADD_I64_WRAP, chain, one);
         }
         let mut w3 = 0u64;
@@ -961,7 +961,7 @@ mod row_tests {
         // An overflowed arena: nothing.
         let mut bad = Arena::new();
         let x = bad.val(1);
-        let _ = bad.intern_ck(Node::Add(999_999, 0));
+        bad.overflow = true;
         assert!(bad.overflow);
         let mut w4 = 0u64;
         assert_eq!(wexpand(&mut bad, &l, x, 0, &mut w4), NONE);
@@ -1001,15 +1001,15 @@ mod row_tests {
         let mut ar = Arena::new();
         let (a, b, c) = (ar.val(1), ar.val(2), ar.val(3));
         let ab = op(&mut ar, OP_ADD_I64, a, b);
-        let fa = ar.intern_ck(Node::Fails(OP_ADD_I64, a, c));
+        let fa = ar.intern(Node::Fails(OP_ADD_I64, a, c));
         let wab = ar.add(a, b, false);
         let wa = ar.alu(AluOp::And, a, a);
         let f = ar.imm(15);
         let w_and = ar.alu(AluOp::And, a, f);
         let shb = ar.shift(ShiftOp::Shl, b, 4);
-        let ldc = ar.intern_ck(Node::Load(c, 0));
+        let ldc = ar.intern(Node::Load(c, 0));
         let cc = setcc(&mut ar, Cond::Eq, a, c);
-        let opq = ar.intern_ck(Node::Opaque(9, b, c));
+        let opq = ar.intern(Node::Opaque(9, b, c));
         assert!(value_leaves_kept(&ar, ab, NONE, wab, NONE));
         assert!(value_leaves_kept(&ar, NONE, ab, NONE, wab));
         assert!(!value_leaves_kept(&ar, ab, NONE, wa, NONE));

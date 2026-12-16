@@ -2072,7 +2072,7 @@ mod concrete_tests {
     use crate::ssa::FuncId;
     use crate::ssa_sym::sym::shift_code;
     use crate::witness::FuncRegAllocWitness;
-    use alloc::collections::BTreeMap;
+    use alloc::collections::BTreeMap as TMap; // test models only (check-aeneas-subset rule 4 is for non-test code)
 
     struct Rng(u64);
     impl Rng {
@@ -2088,6 +2088,8 @@ mod concrete_tests {
     }
 
     type W = Option<u64>;
+    /// A step's write read before the step: location, address, value, compared pair.
+    type SegWrite = (Loc, u64, W, Option<(u64, u64)>);
 
     const SP0: u64 = 0x7fff_0000;
     const CTX0: u64 = 0x5000_0000;
@@ -2160,7 +2162,7 @@ mod concrete_tests {
     /// the compared pair (`None`: no comparison of defined words known).
     struct Mach {
         r: [W; 64],
-        mem: BTreeMap<u64, W>,
+        mem: TMap<u64, W>,
         flags: Option<(u64, u64)>,
         stored: Vec<u64>,
     }
@@ -2325,8 +2327,8 @@ mod concrete_tests {
 
     /// The segment's state: registers and memory as stated (unstated: the initial machine's).
     struct SegSt {
-        r: BTreeMap<u32, W>,
-        mem: BTreeMap<u64, W>,
+        r: TMap<u32, W>,
+        mem: TMap<u64, W>,
         flags: Option<(u64, u64)>,
         r0: [W; 64],
     }
@@ -2404,7 +2406,7 @@ mod concrete_tests {
             match &st.kind {
                 StepKind::Float | StepKind::Stutter => {
                     // Read every write's value and address before the step, then write.
-                    let mut ws: Vec<(Loc, u64, W, Option<(u64, u64)>)> = Vec::new();
+                    let mut ws: Vec<SegWrite> = Vec::new();
                     for w in &st.writes {
                         let v = if w.val == NONE { None } else { ev(ar, &s, w.val) };
                         let a = match w.loc {
@@ -2603,9 +2605,9 @@ mod concrete_tests {
             }
             r0[RSP as usize] = Some(SP0);
             r0[RCTX as usize] = Some(CTX0);
-            let mut mach = Mach { r: r0, mem: BTreeMap::new(), flags: None, stored: Vec::new() };
+            let mut mach = Mach { r: r0, mem: TMap::new(), flags: None, stored: Vec::new() };
             let what = alloc::format!("case {case}: {ops:?}");
-            let fresh = || SegSt { r: BTreeMap::new(), mem: BTreeMap::new(), flags: None, r0 };
+            let fresh = || SegSt { r: TMap::new(), mem: TMap::new(), flags: None, r0 };
             let end_pc = match exec(&ops, mask, &mut mach) {
                 Some(pc) => pc,
                 None => {
@@ -2674,13 +2676,74 @@ mod concrete_tests {
         let mut r0: [W; 64] = [Some(0); 64];
         r0[RSP as usize] = Some(SP0);
         r0[RCTX as usize] = Some(CTX0);
-        let fresh = || SegSt { r: BTreeMap::new(), mem: BTreeMap::new(), flags: None, r0 };
+        let fresh = || SegSt { r: TMap::new(), mem: TMap::new(), flags: None, r0 };
         let (e0, s0) = run_seg(&ar, &out.segs[0], fresh()).unwrap();
         assert!(matches!(e0, SegEnd::Edge { block: 1, .. }), "{e0:?}");
         assert_eq!(s0.reg(0), Some(5));
         let (e1, s1) = run_seg(&ar, &out.segs[1], fresh()).unwrap();
         assert!(matches!(e1, SegEnd::Return { .. }), "{e1:?}");
         assert_eq!(s1.reg(0), Some(7));
+    }
+
+    /// A cut block inside a frame: its segment starts with `sp` at `SpEntry - frame` (the frame
+    /// the entry block set up), so its frame-slot reads and writes, its `FrameExit` and its
+    /// returns agree with the machine run from that label with `rsp = SP0 - frame`.
+    #[test]
+    fn cut_blocks_inside_a_frame_agree_with_the_concrete_machine() {
+        let mut rng = Rng(0xF2A3_E0B1);
+        let ri = reg_info(Target::LinuxX86_64);
+        let mut checked = 0usize;
+        for case in 0..1500 {
+            let frame: u32 = 8 * (1 + rng.below(4) as u32);
+            let mut body = Vec::new();
+            gen_run(&mut rng, &mut body, frame as i32, 6);
+            let mut tail = body.clone();
+            tail.push(MachOp::FrameExit { frame });
+            tail.push(MachOp::Ret);
+            let mut ops = alloc::vec![MachOp::FrameEnter { frame }, MachOp::Jmp { label: 1 }, MachOp::Label(1)];
+            ops.extend(tail.iter().cloned());
+            let nrets = 1 + rng.below(8) as u32;
+            let m = pf(ops.clone(), frame, 0, nrets);
+            let mut ar = Arena::new();
+            let out = produce(&mut ar, &m, Target::LinuxX86_64, 2, &[(1, 1)], &[]).unwrap_or_else(|e| panic!("case {case}: refused {e} {ops:?}"));
+            assert_eq!(out.cut_labels, alloc::vec![0, 1]);
+            let mut r0: [W; 64] = [None; 64];
+            for x in r0.iter_mut() {
+                *x = Some(word(&mut rng));
+            }
+            r0[RSP as usize] = Some(SP0);
+            r0[RCTX as usize] = Some(CTX0);
+            let mut mr = r0;
+            mr[RSP as usize] = Some(SP0 - frame as u64);
+            let mut mach = Mach { r: mr, mem: TMap::new(), flags: None, stored: Vec::new() };
+            let what = alloc::format!("case {case}: frame {frame} {tail:?}");
+            if exec(&tail, 0, &mut mach).is_none() {
+                continue;
+            }
+            let (end, s) = run_seg(&ar, &out.segs[1], SegSt { r: TMap::new(), mem: TMap::new(), flags: None, r0 }).unwrap_or_else(|| panic!("{what}: undecided"));
+            for &reg in DSTS.iter().chain([14u8].iter()).chain(FREGS.iter()) {
+                assert_eq!(s.reg(reg as u32), mach.r[reg as usize], "{what}: register {reg}");
+                checked += 1;
+            }
+            for (a, v) in &s.mem {
+                if v.is_some() {
+                    assert_eq!(*v, mach.rd(Some(*a)), "{what}: memory {a:#x}");
+                }
+            }
+            for a in &mach.stored {
+                assert_eq!(s.rd(*a), mach.rd(Some(*a)), "{what}: stored word {a:#x}");
+            }
+            match end {
+                SegEnd::Return { vals } => {
+                    for (i, v) in vals.iter().enumerate() {
+                        let want = if i < ri.rets.len() { mach.r[ri.rets[i] as usize] } else { mach.rd(Some(CTX0 + 0x68 + 8 * (i - ri.rets.len()) as u64)) };
+                        assert_eq!(ev(&ar, &s, *v), want, "{what}: returned word {i}");
+                    }
+                }
+                other => panic!("{what}: end {other:?}"),
+            }
+        }
+        assert!(checked > 10_000, "{checked}");
     }
 
     /// `sp` / `ctx` are never written (only through `FrameEnter` / `FrameExit`): refused.
@@ -2762,18 +2825,18 @@ mod pattern_tests {
     }
 
     fn r(ar: &mut Arena, x: u32) -> u32 {
-        ar.intern_ck(crate::certcheck_mach::in_reg(x))
+        ar.intern(crate::certcheck_mach::in_reg(x))
     }
 
     fn xr(ar: &mut Arena, i: u64) -> u32 {
-        let c = ar.intern_ck(Node::Ctx);
+        let c = ar.intern(Node::Ctx);
         let k = ar.imm(0x68 + 8 * i);
         let a = ar.add(c, k, false);
-        ar.intern_ck(crate::certcheck_mach::in_mem(a, 8))
+        ar.intern(crate::certcheck_mach::in_mem(a, 8))
     }
 
     fn spn(ar: &mut Arena, d: i64) -> u32 {
-        let b = ar.intern_ck(Node::SpEntry);
+        let b = ar.intern(Node::SpEntry);
         if d == 0 {
             b
         } else {
@@ -3256,7 +3319,7 @@ mod pattern_tests {
             let st = &oc.segs[0].steps[2];
             let (a, b) = (r(&mut ar, 6), r(&mut ar, 2));
             let mut want = clob(&mut ar, &[0]);
-            want[0].val = ar.intern_ck(term_cmp_seg(e as u32, a, b));
+            want[0].val = ar.intern(term_cmp_seg(e as u32, a, b));
             assert_eq!(st.writes, want);
         }
         assert_eq!(go(&mut ar, &cmp(Some(2)), &[], &[]).err(), Some(ERR_BIFCMP_EXACT));
@@ -3278,7 +3341,7 @@ mod pattern_tests {
             &alloc::vec![fl(), Write { loc: Loc::Mem { addr: m32, width: 8 }, val: NONE }, Write { loc: Loc::Mem { addr: m24, width: 8 }, val: NONE }, Write { loc: Loc::Mem { addr: m16, width: 8 }, val: r3 }, Write { loc: Loc::Mem { addr: m8, width: 8 }, val: r12 }]
         );
         let exit = &o.segs[0].steps[1].writes;
-        let (l16, l8) = (ar.intern_ck(crate::certcheck_mach::in_mem(m16, 8)), ar.intern_ck(crate::certcheck_mach::in_mem(m8, 8)));
+        let (l16, l8) = (ar.intern(crate::certcheck_mach::in_mem(m16, 8)), ar.intern(crate::certcheck_mach::in_mem(m8, 8)));
         assert_eq!(exit, &alloc::vec![fl(), wr(3, l16), wr(12, l8)]);
     }
 

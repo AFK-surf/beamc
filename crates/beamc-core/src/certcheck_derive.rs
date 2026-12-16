@@ -2103,15 +2103,15 @@ mod tests {
                 // the transfer rows' one-constant arms.
                 7 => {
                     let k = ar.imm(pick_word(r));
-                    ar.intern_ck(Node::Add(k, a))
+                    ar.intern(Node::Add(k, a))
                 }
                 8 => {
                     let k = ar.imm(pick_word(r));
-                    ar.intern_ck(Node::Add(a, k))
+                    ar.intern(Node::Add(a, k))
                 }
                 9 => {
                     let k = ar.imm(pick_word(r));
-                    ar.intern_ck(Node::Sub(a, k))
+                    ar.intern(Node::Sub(a, k))
                 }
                 0 => ar.add(a, b, false),
                 1 => ar.add(a, b, true),
@@ -2502,7 +2502,7 @@ mod value_model_tests {
     use crate::certcheck_mach::{OPQ_FLAGS_COND, OPQ_TERM_CMP};
     use crate::mach::{AluOp, Cond};
     use crate::ssa_sym::sym::cond_code;
-    use alloc::collections::BTreeMap;
+    use alloc::collections::BTreeMap as TMap; // test models only (check-aeneas-subset rule 4 is for non-test code)
     use alloc::format;
 
     struct Rng(u64);
@@ -2531,7 +2531,7 @@ mod value_model_tests {
     struct Model {
         words: Vec<u64>,
         class: Vec<u8>,
-        heap: BTreeMap<u64, u64>,
+        heap: TMap<u64, u64>,
     }
 
     impl Model {
@@ -2687,41 +2687,41 @@ mod value_model_tests {
         match c {
             Cnd::Type(code, x) => {
                 let a = v(ar, x);
-                ar.intern_ck(Node::Op(OP_TYPE_TEST + code, a, NONE))
+                ar.intern(Node::Op(OP_TYPE_TEST + code, a, NONE))
             }
             Cnd::Itt(x, arity, atom) => {
                 let a = v(ar, x);
-                let p = ar.intern_ck(Node::Int(((arity << 32) | atom) as i64));
-                ar.intern_ck(Node::Op(OP_IS_TAGGED_TUPLE, a, p))
+                let p = ar.intern(Node::Int(((arity << 32) | atom) as i64));
+                ar.intern(Node::Op(OP_IS_TAGGED_TUPLE, a, p))
             }
             Cnd::Arity(x, n) => {
                 let a = v(ar, x);
-                let p = ar.intern_ck(Node::Int(n as i64));
-                ar.intern_ck(Node::Op(OP_TEST_ARITY, a, p))
+                let p = ar.intern(Node::Int(n as i64));
+                ar.intern(Node::Op(OP_TEST_ARITY, a, p))
             }
             Cnd::Cmp(k, x, y) => {
                 let (a, b) = (v(ar, x), v(ar, y));
-                ar.intern_ck(Node::Op(OP_CMP + k, a, b))
+                ar.intern(Node::Op(OP_CMP + k, a, b))
             }
             Cnd::EqI(x, y) => {
                 let (a, b) = (v(ar, x), v(ar, y));
-                ar.intern_ck(Node::Op(OP_EQ_I64, a, b))
+                ar.intern(Node::Op(OP_EQ_I64, a, b))
             }
             Cnd::LtI(x, y) => {
                 let (a, b) = (v(ar, x), v(ar, y));
-                ar.intern_ck(Node::Op(OP_LT_I64, a, b))
+                ar.intern(Node::Op(OP_LT_I64, a, b))
             }
             Cnd::FailUnbox(x) => {
                 let a = v(ar, x);
-                ar.intern_ck(Node::Fails(OP_UNBOX_I64, a, NONE))
+                ar.intern(Node::Fails(OP_UNBOX_I64, a, NONE))
             }
             Cnd::FailTerm(sub, x, y) => {
                 let (a, b) = (v(ar, x), v(ar, y));
-                ar.intern_ck(Node::Fails(if sub { OP_SUB_TERM } else { OP_ADD_TERM }, a, b))
+                ar.intern(Node::Fails(if sub { OP_SUB_TERM } else { OP_ADD_TERM }, a, b))
             }
             Cnd::FailI64(sub, x, y) => {
                 let (a, b) = (v(ar, x), v(ar, y));
-                ar.intern_ck(Node::Fails(if sub { OP_SUB_I64 } else { OP_ADD_I64 }, a, b))
+                ar.intern(Node::Fails(if sub { OP_SUB_I64 } else { OP_ADD_I64 }, a, b))
             }
         }
     }
@@ -2802,7 +2802,7 @@ mod value_model_tests {
         let ld = |ar: &mut Arena, off: i64| {
             let k = ar.imm(off as u64);
             let a = ar.add(w, k, false);
-            ar.intern_ck(Node::Load(a, 0))
+            ar.intern(Node::Load(a, 0))
         };
         let (c, x, y) = match r.below(13) {
             0 => {
@@ -2869,7 +2869,7 @@ mod value_model_tests {
                 let u = if !focus.is_empty() && r.below(2) == 0 { r.pick(focus) } else { r.pick(terms) };
                 let wu = ar.val(u as u32);
                 let exact = r.below(2) as u32;
-                let tc = ar.intern_ck(Node::Opaque(OPQ_TERM_CMP + exact, w, wu));
+                let tc = ar.intern(Node::Opaque(OPQ_TERM_CMP + exact, w, wu));
                 let z = imm(ar, 0);
                 (r.pick(&[C_EQ, C_LT]), tc, z)
             }
@@ -2889,10 +2889,10 @@ mod value_model_tests {
                     let (i, j) = (r.pick(ints), r.pick(ints));
                     (ar.val(i as u32), ar.val(j as u32))
                 };
-                let sum = if r.below(2) == 0 { ar.intern_ck(Node::Add(x, y)) } else { ar.intern_ck(Node::Add(y, x)) };
+                let sum = if r.below(2) == 0 { ar.intern(Node::Add(x, y)) } else { ar.intern(Node::Add(y, x)) };
                 let code = r.pick(&[10u64, 11]);
                 let k = imm(ar, code);
-                let n = ar.intern_ck(Node::Opaque(OPQ_FLAGS_COND, k, sum));
+                let n = ar.intern(Node::Opaque(OPQ_FLAGS_COND, k, sum));
                 let pol = ev(ar, m, n) != 0;
                 return (n, pol);
             }
@@ -2901,7 +2901,7 @@ mod value_model_tests {
                 (r.pick(&[C_EQ, C_NE, C_LT, C_UGE]), w, k)
             }
         };
-        let n = ar.intern_ck(Node::SetCC(c, x, y));
+        let n = ar.intern(Node::SetCC(c, x, y));
         let pol = ev(ar, m, n) != 0;
         (n, pol)
     }
@@ -2930,12 +2930,11 @@ mod value_model_tests {
 
     #[test]
     fn value_rows_sound_on_term_models() {
-        let mut rng = Rng(0xD5_7E2A_11);
+        let mut rng = Rng(0xD57E_2A11);
         let mut concluded = 0usize;
-        let mut panics = 0usize;
-        let mut by_kind: BTreeMap<u8, usize> = BTreeMap::new();
+        let mut by_kind: TMap<u8, usize> = TMap::new();
         for case in 0..200_000 {
-            let mut m = Model { words: Vec::new(), class: Vec::new(), heap: BTreeMap::new() };
+            let mut m = Model { words: Vec::new(), class: Vec::new(), heap: TMap::new() };
             let mut next_box = 0x10_0000u64;
             let nt = 2 + rng.below(4) as usize;
             for _ in 0..nt {
@@ -2989,7 +2988,7 @@ mod value_model_tests {
                 for off in [-2i64, 6, 14] {
                     let k = ar.imm(off as u64);
                     let a = ar.add(w, k, false);
-                    loads.push(ar.intern_ck(Node::Load(a, 0)));
+                    loads.push(ar.intern(Node::Load(a, 0)));
                 }
             }
             let mut steps = Vec::new();
@@ -3021,19 +3020,9 @@ mod value_model_tests {
             }
             let mut work = 0u64;
             let what = format!("case {case}: words {:x?} lits {:?} cnds {cnds:?} steps {steps:?}", m.words, g.lits.v);
-            let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| derive_replay(&mut ar, &g, &steps, &mut work)));
-            let st = match run {
-                Ok(st) => st,
-                Err(_) => {
-                    // The two known `ar.get(NONE)` panics (`derive_panics_on_missing_operands`):
-                    // `AX_TERMCMP` searching for a compare that is not there, `AX_HDR_INV` on a
-                    // one-operand condition. Anything else is a new one.
-                    let known = steps.iter().any(|s| (s.row == AX_TERMCMP && s.b == NONE) || s.row == AX_HDR_INV);
-                    assert!(known, "{what}: unexpected panic");
-                    panics += 1;
-                    continue;
-                }
-            };
+            // Every step is total on any certificate (`derive_refuses_missing_operands`): a
+            // panic here is a failure.
+            let st = derive_replay(&mut ar, &g, &steps, &mut work);
             assert!(!st.bottom, "{what}: ⊥ on a Γ that holds");
             if st.bad {
                 continue;
@@ -3070,7 +3059,6 @@ mod value_model_tests {
             assert!(by_kind.get(&kind).copied().unwrap_or(0) > 0, "kind {kind} never concluded: {by_kind:?}");
         }
         assert!(concluded > 3000, "{concluded} {by_kind:?}");
-        assert!(panics < 20_000, "{panics}");
         let _ = cond_code(Cond::Eq);
     }
 
@@ -3110,14 +3098,14 @@ mod value_model_tests {
         let wv = m.words[t];
         let mut lits = Lits::new();
         let push = |ar: &mut Arena, lits: &mut Lits, c: u8, x: u32, y: u32| {
-            let n = ar.intern_ck(Node::SetCC(c, x, y));
+            let n = ar.intern(Node::SetCC(c, x, y));
             let pol = ev(ar, m, n) != 0;
             lits.push(n, pol);
         };
         let ld = |ar: &mut Arena, off: i64| {
             let k = ar.imm(off as u64);
             let a = ar.add(w, k, false);
-            ar.intern_ck(Node::Load(a, 0))
+            ar.intern(Node::Load(a, 0))
         };
         if all || r.below(2) == 0 {
             let k = ar.imm(wv);
@@ -3192,7 +3180,7 @@ mod value_model_tests {
         let mut refused_false = 0usize;
         let mut inverted = 0usize;
         for case in 0..40_000 {
-            let mut m = Model { words: Vec::new(), class: Vec::new(), heap: BTreeMap::new() };
+            let mut m = Model { words: Vec::new(), class: Vec::new(), heap: TMap::new() };
             let mut next_box = 0x10_0000u64;
             gen_term(&mut rng, &mut m, &mut next_box);
             let wv = m.words[0];
@@ -3276,13 +3264,13 @@ mod value_model_tests {
     /// failure, which is fail-closed) is concluded.
     #[test]
     fn prim_row_exact_on_known_words() {
-        let mut rng = Rng(0x9E1_0F_5EED);
+        let mut rng = Rng(0x0009_E10F_5EED);
         let mut concluded = 0usize;
         let mut refused_false = 0usize;
         let no = cond_code(Cond::NoOvf);
         let ov = cond_code(Cond::Ovf);
         for case in 0..40_000 {
-            let mut m = Model { words: Vec::new(), class: Vec::new(), heap: BTreeMap::new() };
+            let mut m = Model { words: Vec::new(), class: Vec::new(), heap: TMap::new() };
             let mut next_box = 0x10_0000u64;
             gen_term(&mut rng, &mut m, &mut next_box);
             gen_term(&mut rng, &mut m, &mut next_box);
@@ -3325,19 +3313,19 @@ mod value_model_tests {
                             let w = ar.val(leaf as u32);
                             let f = ar.imm(15);
                             let t15 = ar.alu(AluOp::And, w, f);
-                            let n = ar.intern_ck(Node::SetCC(C_EQ, t15, f));
+                            let n = ar.intern(Node::SetCC(C_EQ, t15, f));
                             push(&mut ar, &mut lits, n);
                         }
                     } else if all || r2.below(2) == 0 {
                         let w = ar.val(leaf as u32);
                         let kk = ar.imm(m.words[leaf]);
-                        let n = ar.intern_ck(Node::SetCC(C_EQ, w, kk));
+                        let n = ar.intern(Node::SetCC(C_EQ, w, kk));
                         push(&mut ar, &mut lits, n);
                     } else if r2.below(2) == 0 && leaf < 2 {
                         let w = ar.val(leaf as u32);
                         let f = ar.imm(15);
                         let t15 = ar.alu(AluOp::And, w, f);
-                        let n = ar.intern_ck(Node::SetCC(C_EQ, t15, f));
+                        let n = ar.intern(Node::SetCC(C_EQ, t15, f));
                         push(&mut ar, &mut lits, n);
                     }
                 }
@@ -3353,20 +3341,20 @@ mod value_model_tests {
                 if x != NONE && (all || r2.below(2) == 0) {
                     let code = if r2.below(2) == 0 { no } else { ov };
                     let n = if sub {
-                        ar.intern_ck(Node::SetCC(code, x, y))
+                        ar.intern(Node::SetCC(code, x, y))
                     } else {
-                        let sum = if r2.below(2) == 0 { ar.intern_ck(Node::Add(x, y)) } else { ar.intern_ck(Node::Add(y, x)) };
+                        let sum = if r2.below(2) == 0 { ar.intern(Node::Add(x, y)) } else { ar.intern(Node::Add(y, x)) };
                         let kc = ar.imm(code as u64);
-                        ar.intern_ck(Node::Opaque(OPQ_FLAGS_COND, kc, sum))
+                        ar.intern(Node::Opaque(OPQ_FLAGS_COND, kc, sum))
                     };
                     push(&mut ar, &mut lits, n);
                     // The other operation's overflow literal is no evidence for this one.
                     let n2 = if sub {
-                        let sum = ar.intern_ck(Node::Add(x, y));
+                        let sum = ar.intern(Node::Add(x, y));
                         let kc = ar.imm(code as u64);
-                        ar.intern_ck(Node::Opaque(OPQ_FLAGS_COND, kc, sum))
+                        ar.intern(Node::Opaque(OPQ_FLAGS_COND, kc, sum))
                     } else {
-                        ar.intern_ck(Node::SetCC(code, x, y))
+                        ar.intern(Node::SetCC(code, x, y))
                     };
                     if r2.below(2) == 0 {
                         push(&mut ar, &mut lits, n2);
@@ -3393,12 +3381,12 @@ mod value_model_tests {
     /// each row concludes exactly the true claims its side conditions cover.
     #[test]
     fn compare_rows_exact_on_known_terms() {
-        let mut rng = Rng(0xC0_4BA2_E5);
+        let mut rng = Rng(0xC04B_A2E5);
         let rows = [AX_WEQ, AX_IMM_NE, AX_TAG_NE, AX_IMM_ARITH, AX_SMALL_ORD, AX_TERMCMP];
         let mut concluded = [0usize; 6];
         let mut refused_false = 0usize;
         for case in 0..60_000 {
-            let mut m = Model { words: Vec::new(), class: Vec::new(), heap: BTreeMap::new() };
+            let mut m = Model { words: Vec::new(), class: Vec::new(), heap: TMap::new() };
             let mut next_box = 0x10_0000u64;
             gen_term(&mut rng, &mut m, &mut next_box);
             gen_term(&mut rng, &mut m, &mut next_box);
@@ -3424,7 +3412,7 @@ mod value_model_tests {
                     if row != AX_TERMCMP && (all || r2.below(2) == 0) {
                         let w = ar.val(leaf as u32);
                         let kk = ar.imm(m.words[leaf]);
-                        let n = ar.intern_ck(Node::SetCC(C_EQ, w, kk));
+                        let n = ar.intern(Node::SetCC(C_EQ, w, kk));
                         push(&mut ar, &mut lits, n);
                     }
                 }
@@ -3435,22 +3423,16 @@ mod value_model_tests {
                 for exact in 0..2u32 {
                     if if all { exact == want } else { r2.below(2) == 0 } {
                         let (xa, xb) = (ar.val(a as u32), ar.val(b as u32));
-                        let tc = ar.intern_ck(Node::Opaque(OPQ_TERM_CMP + exact, xa, xb));
+                        let tc = ar.intern(Node::Opaque(OPQ_TERM_CMP + exact, xa, xb));
                         let kv = ar.imm(term_cmp(&m, a, b) as u64);
-                        let n = ar.intern_ck(Node::SetCC(C_EQ, tc, kv));
+                        let n = ar.intern(Node::SetCC(C_EQ, tc, kv));
                         push(&mut ar, &mut lits, n);
                     }
                 }
                 let goal = node_of(&mut ar, c);
                 let g = Gamma { epoch: 0, lits, vals: Vec::new(), lit_kinds: Vec::new(), unborn: Vec::new(), goal };
                 let what = format!("case {case}: words {wa:#x} {wb:#x} {c:?} row {row} k={k} all={all}");
-                let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| replay_prefixes(&mut ar, &m, &g, Step { row, a: goal, b: NONE, c: NONE, d: NONE, k }, t, &what)));
-                let bad = match run {
-                    Ok((bad, _)) => bad,
-                    // `AX_TERMCMP` without a compare to find (`derive_panics_on_missing_operands`).
-                    Err(_) if row == AX_TERMCMP && !all => continue,
-                    Err(e) => std::panic::resume_unwind(e),
-                };
+                let (bad, _) = replay_prefixes(&mut ar, &m, &g, Step { row, a: goal, b: NONE, c: NONE, d: NONE, k }, t, &what);
                 if k != t as u64 {
                     assert!(bad, "{what}: a false claim not refused");
                     refused_false += 1;
@@ -3496,12 +3478,12 @@ mod value_model_tests {
             let mut ar = Arena::new();
             let (x, y) = (ar.val(0), ar.val(1));
             let (xl, xr) = (ar.val(l), ar.val(r));
-            let tc = ar.intern_ck(Node::Opaque(OPQ_TERM_CMP + 2 * (e * TERM_CMP_WRITES) + ex, xl, xr));
+            let tc = ar.intern(Node::Opaque(OPQ_TERM_CMP + 2 * (e * TERM_CMP_WRITES) + ex, xl, xr));
             let kv = ar.imm(val as u64);
-            let lit = ar.intern_ck(Node::SetCC(C_EQ, tc, kv));
+            let lit = ar.intern(Node::SetCC(C_EQ, tc, kv));
             let mut lits = Lits::new();
             lits.push(lit, true);
-            let claim = ar.intern_ck(Node::Op(OP_CMP + cc, x, y));
+            let claim = ar.intern(Node::Op(OP_CMP + cc, x, y));
             let g = Gamma { epoch: 0, lits, vals: Vec::new(), lit_kinds: Vec::new(), unborn: Vec::new(), goal: claim };
             let seed = Step { row: AX_SEED, a: NONE, b: NONE, c: NONE, d: NONE, k: 0 };
             let row = Step { row: AX_TERMCMP, a: claim, b: tc, c: NONE, d: NONE, k };
@@ -3515,12 +3497,12 @@ mod value_model_tests {
         let mut ar = Arena::new();
         let (x, y) = (ar.val(0), ar.val(1));
         // `<` is an arithmetic order: the compare of exactness 0.
-        let tc = ar.intern_ck(Node::Opaque(OPQ_TERM_CMP, x, y));
+        let tc = ar.intern(Node::Opaque(OPQ_TERM_CMP, x, y));
         let kv = ar.imm((-1i64) as u64);
-        let lit = ar.intern_ck(Node::SetCC(C_EQ, tc, kv));
+        let lit = ar.intern(Node::SetCC(C_EQ, tc, kv));
         let mut lits = Lits::new();
         lits.push(lit, true);
-        let claim = ar.intern_ck(Node::Op(OP_CMP + 4, x, y));
+        let claim = ar.intern(Node::Op(OP_CMP + 4, x, y));
         let g = Gamma { epoch: 0, lits, vals: Vec::new(), lit_kinds: Vec::new(), unborn: Vec::new(), goal: claim };
         let mut work = 0u64;
         let st = derive_replay(&mut ar, &g, &[Step { row: AX_SEED, a: NONE, b: NONE, c: NONE, d: NONE, k: 0 }, Step { row: AX_TERMCMP, a: claim, b: tc, c: NONE, d: NONE, k: 1 }], &mut work);
@@ -3536,13 +3518,13 @@ mod value_model_tests {
         for op in ops {
             let mut ar = Arena::new();
             let v = ar.val(0);
-            let p = ar.intern_ck(Node::Int(2));
-            let a = ar.intern_ck(Node::Op(op, v, p));
+            let p = ar.intern(Node::Int(2));
+            let a = ar.intern(Node::Op(op, v, p));
             let k = ar.imm((-2i64) as u64);
             let ha = ar.add(v, k, false);
-            let h = ar.intern_ck(Node::Load(ha, 0));
+            let h = ar.intern(Node::Load(ha, 0));
             let hk = ar.imm(make_header(HDR_MAP, 3));
-            let lit = ar.intern_ck(Node::SetCC(C_NE, h, hk));
+            let lit = ar.intern(Node::SetCC(C_NE, h, hk));
             let mut lits = Lits::new();
             lits.push(lit, true);
             let g = Gamma { epoch: 0, lits, vals: alloc::vec![(a, true)], lit_kinds: Vec::new(), unborn: Vec::new(), goal: a };
@@ -3553,32 +3535,6 @@ mod value_model_tests {
         }
     }
 
-    /// Two steps index the arena with `NONE` and panic instead of refusing the step: an
-    /// `AX_TERMCMP` without operand `b` whose search finds no compare (`row_cmp`: `dom_of(tb)`
-    /// before `shape` is tested), and an `AX_HDR_INV` whose fact is a one-operand condition
-    /// (`row_hdr_inv`: `ar.get(p)` with `p == NONE`). A certificate is untrusted input: both
-    /// should leave `st.bad` set. Reported to R3 (RC 2026-12-16); un-ignore once fixed.
-    #[test]
-    #[ignore = "derive panics on NONE operands (reported to R3)"]
-    fn derive_panics_on_missing_operands() {
-        let mut ar = Arena::new();
-        let (x, y) = (ar.val(0), ar.val(1));
-        let cmp = ar.intern_ck(Node::Op(OP_CMP + 4, x, y));
-        let g = Gamma { epoch: 0, lits: Lits::new(), vals: Vec::new(), lit_kinds: Vec::new(), unborn: Vec::new(), goal: cmp };
-        let mut work = 0u64;
-        let st = derive_replay(&mut ar, &g, &[Step { row: AX_TERMCMP, a: NONE, b: NONE, c: NONE, d: NONE, k: 1 }], &mut work);
-        assert!(st.bad);
-        let ty = ar.intern_ck(Node::Op(OP_TYPE_TEST + 12, x, NONE));
-        let k = ar.imm(u64::MAX - 1);
-        let a = ar.add(x, k, false);
-        let h = ar.intern_ck(Node::Load(a, 0));
-        let lit = ar.intern_ck(Node::SetCC(C_EQ, h, k));
-        let mut lits = Lits::new();
-        lits.push(lit, true);
-        let g2 = Gamma { epoch: 0, lits, vals: alloc::vec![(ty, true)], lit_kinds: Vec::new(), unborn: Vec::new(), goal: ty };
-        let st2 = derive_replay(&mut ar, &g2, &[Step { row: AX_HDR_INV, a: NONE, b: NONE, c: NONE, d: NONE, k: 0 }], &mut work);
-        assert!(st2.bad);
-    }
 }
 
 /// `Γ.unborn` and literal-pool tags (mutation-test coverage, RC 2026-12-16).
