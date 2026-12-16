@@ -957,7 +957,7 @@ open BeamcProofs.Opt.Extracted.SinkLayout (UniqueDefs) in
 `arm_bind` at the next block): one resumed src step to row 0 of `t`. -/
 theorem arm_edge_step (runtime : Runtime World) (code : Program) (names : ExtCtx)
     {f : ssa.SsaFunction} {base m : Nat} {entry : List ssa.ValId} {link : Link}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {b : Usize} {pre_len : U32} {pre_env : Slice U32}
+    {px : BeamcCore.CertCheck.certfmt.PathExt} {b : Usize}
     {ar ar' : ssa_sym.sym.Arena} {ps ps' ps'' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {w w' : U64} {t : U32}
     {a : alloc.vec.Vec U32} {E : Env} {s : State World} {blk : ssa.SsaBlock}
     (rows : RowsAt names code m f base entry link b.val) (hb : f.blocks.val[b.val]? = some blk)
