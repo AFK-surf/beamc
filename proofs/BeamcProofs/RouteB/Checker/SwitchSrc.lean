@@ -21,7 +21,7 @@ open BeamcCore.CertCheck
 open BeamcProofs.SsaSym BeamcProofs.SsaSym.Ext
 open BeamcProofs.Spec BeamcProofs.Spec.FullMachine BeamcProofs.Spec.FullSsa
 open BeamcProofs.Opt.Extracted.CoreToFullSsa
-open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents)
+open BeamcProofs.Opt.FullPassSound (eraseInternalEvents)
 
 /-- `src_term` on a `Switch` block: the terminator's uses symbolised (no `NONE`), then
 `src_switch`. -/
@@ -151,7 +151,7 @@ theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : Ext
     (just : JustifiesFails E (Ok f E)) (okA : Ok f E ar ps)
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step runtime code) s) :
     ∃ s' tr, BeamcProofs.Top.resumeStep (FullSsa.step runtime code) s = .next tr s' ∧
-      eraseRuntimeEvents tr = [] ∧
+      eraseInternalEvents tr = [] ∧
       s'.currentModule = m ∧ s'.frame.point.pc = blockPc f base t.val ∧
       EnvDenote (absArena ar') E f entry ps'' s'.frame.regs (t.val, 0) ∧ (absArena ar').WF ∧
       BeamcProofs.Opt.Extracted.Sroa.PReach f (t.val, 0) ∧ Ok f E ar' ps'' := by
