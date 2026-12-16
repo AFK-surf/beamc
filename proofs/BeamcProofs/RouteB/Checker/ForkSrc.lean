@@ -714,6 +714,9 @@ inductive ArmRows (f : ssa.SsaFunction) (px : BeamcCore.CertCheck.certfmt.PathEx
       (rest : ArmRows f px b pre_len pre_env (k + 1) (ar', ps', w') m st) :
       ArmRows f px b pre_len pre_env k (ar, ps, w) m st
 
+theorem isnone_none {α : Type} : core.option.Option.is_none (none : Option α) = true := rfl
+theorem isnone_some {α : Type} (r : α) : core.option.Option.is_none (some r) = false := rfl
+
 /-- **`arm_block`**: rows `0 … k-1` go on, then either the terminator (`k` = all rows) gives the
 result, or row `k` does. -/
 theorem arm_block_spec {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
@@ -768,9 +771,9 @@ theorem arm_block_spec {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     · rw [if_pos hlt] at hb
       cases xr with
       | some r0 =>
-        exact absurd hb (by simp [core.option.Option.is_none])
+        exact absurd (Result.ok_injective (iteB_f (isnone_some r0) hb)) (by simp)
       | none =>
-        simp only [core.option.Option.is_none, if_true] at hb
+        replace hb := iteB_t isnone_none hb
         bindv hb as ⟨res1, ar2, ps2, w2⟩ with hrow
         bindv hb as k1 with hk1
         have e := Result.ok_injective hb; simp only [ControlFlow.cont.injEq] at e; subst e
@@ -787,7 +790,7 @@ theorem arm_block_spec {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
           subst hy
           exact ⟨xk.val, _, .refl _ _, .inr ⟨r1, xk, rfl, rfl, hrow⟩⟩
     · rw [if_neg hlt] at hb
-      cases hb
+      exact absurd (Result.ok_injective hb) (by simp)
   · rintro ⟨xa, xp, xw, xk, xr⟩ y hb
     dsimp only at hb
     unfold BeamcCore.CertCheck.certcheck_mach.path_check.arm_block_loop.body at hb
@@ -795,12 +798,13 @@ theorem arm_block_spec {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       by_cases hlt : xk < n
       · rw [if_pos hlt] at hb
         cases xr with
-        | none => simp only [core.option.Option.is_none, if_true] at hb
-                  bindv hb as ⟨res1, ar2, ps2, w2⟩ with hrow
-                  bindv hb as k1 with hk1
-                  cases hb
+        | none =>
+          replace hb := iteB_t isnone_none hb
+          bindv hb as ⟨res1, ar2, ps2, w2⟩ with hrow
+          bindv hb as k1 with hk1
+          exact absurd (Result.ok_injective hb) (by simp)
         | some r0 =>
-          simp only [core.option.Option.is_none] at hb
+          replace hb := iteB_f (isnone_some r0) hb
           exact (ControlFlow.done.inj (Result.ok_injective hb)).symm
       · rw [if_neg hlt] at hb
         exact (ControlFlow.done.inj (Result.ok_injective hb)).symm
@@ -808,10 +812,10 @@ theorem arm_block_spec {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     refine ⟨fun hr hle => ⟨xk.val, _, .refl _ _, .inl ⟨hr, ?_, rfl⟩⟩, fun r hr => by rw [hr]⟩
     by_cases hlt : xk < n
     · rw [if_pos hlt] at hb; rw [hr] at hb
-      simp only [core.option.Option.is_none, if_true] at hb
+      replace hb := iteB_t isnone_none hb
       bindv hb as ⟨res1, ar2, ps2, w2⟩ with hrow
       bindv hb as k1 with hk1
-      cases hb
+      exact absurd (Result.ok_injective hb) (by simp)
     · simp only [not_lt] at hlt; have : n.val ≤ xk.val := hlt; omega
 
 end BeamcProofs.SsaSym.Ext
