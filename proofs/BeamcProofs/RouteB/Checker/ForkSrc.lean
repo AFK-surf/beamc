@@ -818,4 +818,126 @@ theorem arm_block_spec {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       exact absurd (Result.ok_injective hb) (by simp)
     · simp only [not_lt] at hlt; have : n.val ≤ xk.val := hlt; omega
 
+
+/-! ## An arm's rows, walked -/
+
+theorem arm_row_nov {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
+    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P}
+    {b k : Usize} {pre_len : U32} {pre_env : Slice U32} {w w' : U64}
+    (row : BeamcCore.CertCheck.certcheck_mach.path_check.arm_row ar f px ps b k pre_len pre_env w = ok (none, ar', ps', w'))
+    (nov0 : ar.overflow = false) : ar'.overflow = false := by
+  obtain ⟨blk, ins, hb, hk, ⟨-, rfl, -⟩ | ⟨uses, args, ar1, s3, ar2, vi, i1, hu, hs, nov1, hn,
+    hq, nov2, hd, hne, -, -, ⟨-, rfl, -, -⟩ | ⟨-, ps1, w0, w1, v, hdec, ov3, -⟩⟩⟩ := arm_row_none row
+  · exact nov0
+  · exact nov2
+  · exact ov3
+
+theorem arm_row_prefix {E : Env} {Inv : ssa_sym.sym.Arena → BeamcCore.CertCheck.certcheck_mach.path_check.P → Prop} (dec : ArmDecideSound E Inv)
+    {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
+    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P}
+    {b k : Usize} {pre_len : U32} {pre_env : Slice U32} {w w' : U64}
+    (row : BeamcCore.CertCheck.certcheck_mach.path_check.arm_row ar f px ps b k pre_len pre_env w = ok (none, ar', ps', w'))
+    (nov : ar'.overflow = false) (bound : (absArena ar').length < NONE) :
+    absArena ar <+: absArena ar' := by
+  obtain ⟨blk, ins, hb, hk, ⟨-, rfl, -⟩ | ⟨uses, args, ar1, s3, ar2, vi, i1, hu, hs, nov1, hn,
+    hq, nov2, hd, hne, -, -, eff⟩⟩ := arm_row_none row
+  · exact List.prefix_refl _
+  · have pre2 : absArena ar2 <+: absArena ar' := by
+      rcases eff with ⟨-, rfl, -, -⟩ | ⟨-, ps1, w0, w1, v, hdec, ov3, -⟩
+      · exact List.prefix_refl _
+      · exact (dec _ _ _ _ _ _ _ _ _ _ hdec ov3 bound).1
+    have bound2 : (absArena ar2).length < NONE := by have := pre2.length_le; omega
+    have rel := instr_sym_realizes hq nov2 bound2
+    have bound1 : (absArena ar1).length < NONE := by have := rel.1.length_le; omega
+    have pre01 : absArena ar <+: absArena ar1 := by
+      unfold BeamcCore.CertCheck.certcheck_mach.path_check.syms at hs
+      exact syms_loop_prefix ar ar _ _ _ _ (fun _ _ => List.prefix_refl _) hs nov1 bound1
+    exact pre01.trans (rel.1.trans pre2)
+
+theorem arm_rows_prefix {E : Env} {Inv : ssa_sym.sym.Arena → BeamcCore.CertCheck.certcheck_mach.path_check.P → Prop} (dec : ArmDecideSound E Inv)
+    {f : ssa.SsaFunction} {px : BeamcCore.CertCheck.certfmt.PathExt} {b : Usize} {pre_len : U32}
+    {pre_env : Slice U32} :
+    ∀ {k st k' st'}, ArmRows f px b pre_len pre_env k st k' st' → st.1.overflow = false →
+      (absArena st'.1).length < NONE → absArena st.1 <+: absArena st'.1 ∧ st'.1.overflow = false := by
+  intro k st k' st' run
+  induction run with
+  | refl k st => intro nov _; exact ⟨List.prefix_refl _, nov⟩
+  | @step k k2 ar1 ar2 ps1 ps2 w1 w2 st kk hk row rest ih =>
+    intro nov bound
+    have nov2 := arm_row_nov row nov
+    obtain ⟨p2, novf⟩ := ih nov2 bound
+    have b2 : (absArena ar2).length < NONE := by have := p2.length_le; simp only at this; omega
+    exact ⟨(arm_row_prefix dec row nov2 b2).trans p2, novf⟩
+
+/-- **The run invariant goes on over an arm row** (named: B3's `Ok` step for the row, and the
+decided facts, the pushed one from the row's own decision). -/
+def ArmInvRow (f : ssa.SsaFunction) (px : BeamcCore.CertCheck.certfmt.PathExt) (pre_len : U32)
+    (pre_env : Slice U32) (Inv : ssa_sym.sym.Arena → BeamcCore.CertCheck.certcheck_mach.path_check.P → Prop) : Prop :=
+  ∀ ar ps b k w ar' ps' w',
+    BeamcCore.CertCheck.certcheck_mach.path_check.arm_row ar f px ps b k pre_len pre_env w = ok (none, ar', ps', w') →
+    ar'.overflow = false → (absArena ar').length < NONE →
+    (∀ a, absArena ar <+: absArena a → Inv a ps) → ∀ a, absArena ar' <+: absArena a → Inv a ps'
+
+open BeamcProofs.Opt.Extracted.SinkLayout (UniqueDefs) in
+/-- **An arm's rows**: rows `k … k'-1` that go on are resumed src steps, `EnvDenote` carried. -/
+theorem arm_rows_sound (runtime : Runtime World) (code : Program) (names : ExtCtx)
+    {f : ssa.SsaFunction} {base m : Nat} {entry : List ssa.ValId} {link : Link}
+    {px : BeamcCore.CertCheck.certfmt.PathExt} {b : Usize} {pre_len : U32} {pre_env : Slice U32}
+    {k k' : Nat} {ar ar' : ssa_sym.sym.Arena} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {w w' : U64}
+    {E : Env} {s : State World}
+    (rows : RowsAt names code m f base entry link b.val)
+    (run : ArmRows f px b pre_len pre_env k (ar, ps, w) k' (ar', ps', w'))
+    (at_ : s.currentModule = m ∧ s.frame.point.pc = blockPc f base b.val + k)
+    (env : EnvDenote (absArena ar) E f entry ps s.frame.regs (b.val, k))
+    (wf : (absArena ar).WF) (nov0 : ar.overflow = false) (bound : (absArena ar').length + 4 < NONE)
+    (literals : E.literal = link.literal) (hnames : E.names = names.names)
+    (noCaught : ∀ blk ins, f.blocks.val[b.val]? = some blk → ins ∈ blk.instrs.val →
+      NoCaughtEdge f base ins)
+    (uniq : UniqueDefs f)
+    (pscope : BeamcProofs.Opt.Extracted.Sroa.PScoped f) (reach : BeamcProofs.Opt.Extracted.Sroa.PReach f (b.val, k))
+    (safe : BeamcProofs.Top.SafeFrom (FullSsa.step runtime code) s) (dsafe : DstSafe f)
+    {Inv : ssa_sym.sym.Arena → BeamcCore.CertCheck.certcheck_mach.path_check.P → Prop}
+    (dec : ArmDecideSound E Inv) (invRow : ArmInvRow f px pre_len pre_env Inv)
+    (inv : ∀ a, absArena ar <+: absArena a → Inv a ps) :
+    ∃ s' tr, ResSteps runtime code s tr s' ∧ eraseRuntimeEvents tr = [] ∧
+      s'.currentModule = m ∧ s'.frame.point.pc = blockPc f base b.val + k' ∧
+      EnvDenote (absArena ar') E f entry ps' s'.frame.regs (b.val, k') ∧ (absArena ar').WF ∧
+      BeamcProofs.Opt.Extracted.Sroa.PReach f (b.val, k') ∧ ar'.overflow = false ∧
+      absArena ar <+: absArena ar' ∧ (∀ a, absArena ar' <+: absArena a → Inv a ps') := by
+  suffices H : ∀ {k st k' st'}, ArmRows f px b pre_len pre_env k st k' st' → ∀ s : State World,
+      s.currentModule = m → s.frame.point.pc = blockPc f base b.val + k →
+      EnvDenote (absArena st.1) E f entry st.2.1 s.frame.regs (b.val, k) → (absArena st.1).WF →
+      BeamcProofs.Top.SafeFrom (FullSsa.step runtime code) s → st.1.overflow = false →
+      (∀ a, absArena st.1 <+: absArena a → Inv a st.2.1) →
+      BeamcProofs.Opt.Extracted.Sroa.PReach f (b.val, k) →
+      (absArena st'.1).length + 4 < NONE →
+      ∃ s' tr, ResSteps runtime code s tr s' ∧ eraseRuntimeEvents tr = [] ∧
+        s'.currentModule = m ∧ s'.frame.point.pc = blockPc f base b.val + k' ∧
+        EnvDenote (absArena st'.1) E f entry st'.2.1 s'.frame.regs (b.val, k') ∧ (absArena st'.1).WF ∧
+        BeamcProofs.Opt.Extracted.Sroa.PReach f (b.val, k') ∧ st'.1.overflow = false ∧
+        absArena st.1 <+: absArena st'.1 ∧ (∀ a, absArena st'.1 <+: absArena a → Inv a st'.2.1) from
+    H run s at_.1 at_.2 env wf safe nov0 inv reach bound
+  intro k st k' st' run
+  induction run with
+  | refl k st =>
+    intro s md pc env wf _ nov inv rc _
+    exact ⟨s, [], .refl s, rfl, md, pc, env, wf, rc, nov, List.prefix_refl _, inv⟩
+  | @step k k2 ar1 ar2 ps1 ps2 w1 w2 st kk hk row rest ih =>
+    intro s md pc env wf safe nov inv rc bound
+    have nov2 := arm_row_nov row nov
+    obtain ⟨p2, -⟩ := arm_rows_prefix dec rest nov2 (by omega)
+    have bmid : (absArena ar2).length + 4 < NONE := by
+      have := p2.length_le; simp only at this; omega
+    subst hk
+    obtain ⟨s1, tr1, hstep, er1, md1, pc1, env1, wf1, rc1⟩ :=
+      arm_row_step runtime code names rows row ⟨md, pc⟩ env wf nov2 bmid literals hnames
+        noCaught uniq pscope rc safe dsafe dec inv
+    have inv1 := invRow _ _ _ _ _ _ _ _ row nov2 (by omega) inv
+    have p1 := arm_row_prefix dec row nov2 (by omega)
+    obtain ⟨s2, tr2, steps, er2, md2, pc2, env2, wf2, rc2, nov3, p3, inv3⟩ :=
+      ih s1 md1 (by rw [pc1]) env1 wf1 (safeFrom_next safe hstep) nov2 inv1 rc1 bound
+    exact ⟨s2, tr1 ++ tr2, .step hstep steps, by
+      rw [BeamcProofs.Opt.FullPassSound.eraseRuntimeEvents_append, er1, er2]; rfl, md2, pc2, env2, wf2, rc2,
+      nov3, p1.trans p3, inv3⟩
+
 end BeamcProofs.SsaSym.Ext
