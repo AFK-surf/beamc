@@ -144,6 +144,23 @@ def callFun2Shape (ins : beam.BeamInstr) : Prop :=
 def swapShape (ins : beam.BeamInstr) : Prop :=
   ∃ (a b : U32), ins.args.val = [.XReg a, .XReg b]
 
+/-- The update list of `update_record`: pairs `Index, Value` with `1 ≤ Index ≤ size` and an F0
+source as the value (the reference front end's `pairs` and index check succeed). -/
+def UpdatePairs (size : U64) : List beam.BeamArg → Prop
+  | [] => True
+  | key :: value :: rest =>
+      (∃ u : U64, key = .Unsigned u ∧ 0 < u.val ∧ u.val ≤ size.val) ∧ F0Src value ∧ UpdatePairs size rest
+  | [_] => False
+
+/-- `update_record Hint Size Src Dst Updates` (181): an atom hint, the record size, an F0 source
+record, an x register destination and an update list of `UpdatePairs`. The narrow build does not let
+181 through yet (`SCOPE_REJECT`, owner P2: the downstream hops do not cover the `UpdateRecord` row);
+its check will have to imply this shape when it does. -/
+def updateRecordShape (ins : beam.BeamInstr) : Prop :=
+  ∃ (i : U32) (size : U64) (record dst : beam.BeamArg) (updates : alloc.vec.Vec beam.BeamArg),
+    ins.args.val = [.Atom i, .Unsigned size, record, dst, .List updates] ∧ F0Src record ∧
+      (∃ r, dst = .XReg r) ∧ UpdatePairs size updates.val
+
 /-! ### The table -/
 
 def specLabel : OpSpec := ⟨1, fun _ => True⟩
@@ -167,11 +184,13 @@ def specDeallocate : OpSpec := ⟨18, deallocateShape⟩
 def specInitYregs : OpSpec := ⟨172, initYregsShape⟩
 def specSwap : OpSpec := ⟨169, swapShape⟩
 
+def specUpdateRecord : OpSpec := ⟨181, updateRecordShape⟩
+
 /-- **The admitted opcodes.** Order is irrelevant; opcodes are distinct (`opcodes_nodup`). -/
 def admittedSpecs : List OpSpec :=
   [specLabel, specFuncInfo, specIntCodeEnd, specCall, specCallLast, specCallOnly, specReturn, specMove,
     specCallExtOnly, specLine, specTestHeap, specCallFun, specMakeFun, specCallFun2, specJump,
-    specAllocate, specAllocateHeap, specDeallocate, specInitYregs, specSwap]
+    specAllocate, specAllocateHeap, specDeallocate, specInitYregs, specSwap, specUpdateRecord]
 
 /-- **The admitted opcodes the reference front end does not lower** (`Frontend.lowerInstruction` is
 `none` on them): they lower only through `LiftGuard.decodeData` to a `.data` source instruction.
@@ -199,6 +218,8 @@ theorem mem_deallocate : specDeallocate ∈ admittedSpecs := by simp [admittedSp
 theorem mem_initYregs : specInitYregs ∈ admittedSpecs := by simp [admittedSpecs]
 theorem mem_swap : specSwap ∈ admittedSpecs := by simp [admittedSpecs]
 
+theorem mem_updateRecord : specUpdateRecord ∈ admittedSpecs := by simp [admittedSpecs]
+
 /-- **An admitted instruction (replaces `F0Instr`).** -/
 def Admitted (ins : beam.BeamInstr) : Prop :=
   ∃ s ∈ admittedSpecs, ins.opcode.val = s.opcode ∧ s.shape ins ∧ ∀ a ∈ ins.args.val, F0Arg a
@@ -212,15 +233,15 @@ theorem forall_spec {P : OpSpec → Prop} (label : P specLabel) (funcInfo : P sp
     (callFun : P specCallFun) (makeFun : P specMakeFun) (callFun2 : P specCallFun2)
     (jump : P specJump) (allocate : P specAllocate) (allocateHeap : P specAllocateHeap)
     (deallocate : P specDeallocate) (initYregs : P specInitYregs)
-    (swap : P specSwap) :
+    (swap : P specSwap) (updateRecord : P specUpdateRecord) :
     ∀ s ∈ admittedSpecs, P s := by
   intro s mem
   simp only [admittedSpecs, List.mem_cons, List.not_mem_nil, or_false] at mem
   rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-    rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> assumption
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> assumption
 
 theorem opcodes_eq : admittedSpecs.map OpSpec.opcode =
-    [1, 2, 3, 4, 5, 6, 19, 64, 78, 153, 16, 75, 171, 178, 61, 12, 13, 18, 172, 169] := rfl
+    [1, 2, 3, 4, 5, 6, 19, 64, 78, 153, 16, 75, 171, 178, 61, 12, 13, 18, 172, 169, 181] := rfl
 
 theorem opcodes_nodup : (admittedSpecs.map OpSpec.opcode).Nodup := by
   rw [opcodes_eq]; decide
@@ -228,7 +249,7 @@ theorem opcodes_nodup : (admittedSpecs.map OpSpec.opcode).Nodup := by
 theorem opcodes_small : ∀ s ∈ admittedSpecs, s.opcode < 2 ^ 16 :=
   forall_spec (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
     (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
-    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
 
 /-- Two entries with one opcode are one entry. -/
 theorem spec_eq {s t : OpSpec} (hs : s ∈ admittedSpecs) (ht : t ∈ admittedSpecs)
@@ -255,31 +276,32 @@ theorem shape_of (h : Admitted ins) {s : OpSpec} (mem : s ∈ admittedSpecs) (op
 
 /-- The admitted opcodes as `u16` literals, for opcode-only facts (`rw` then `decide`). -/
 theorem opcode_cases (h : Admitted ins) :
-    ins.opcode = 1#u16 ∨ ins.opcode = 2#u16 ∨ ins.opcode = 3#u16 ∨ ins.opcode = 4#u16 ∨ ins.opcode = 5#u16 ∨ ins.opcode = 6#u16 ∨ ins.opcode = 19#u16 ∨ ins.opcode = 64#u16 ∨ ins.opcode = 78#u16 ∨ ins.opcode = 153#u16 ∨ ins.opcode = 16#u16 ∨ ins.opcode = 75#u16 ∨ ins.opcode = 171#u16 ∨ ins.opcode = 178#u16 ∨ ins.opcode = 61#u16 ∨ ins.opcode = 12#u16 ∨ ins.opcode = 13#u16 ∨ ins.opcode = 18#u16 ∨ ins.opcode = 172#u16 ∨ ins.opcode = 169#u16 := by
+    ins.opcode = 1#u16 ∨ ins.opcode = 2#u16 ∨ ins.opcode = 3#u16 ∨ ins.opcode = 4#u16 ∨ ins.opcode = 5#u16 ∨ ins.opcode = 6#u16 ∨ ins.opcode = 19#u16 ∨ ins.opcode = 64#u16 ∨ ins.opcode = 78#u16 ∨ ins.opcode = 153#u16 ∨ ins.opcode = 16#u16 ∨ ins.opcode = 75#u16 ∨ ins.opcode = 171#u16 ∨ ins.opcode = 178#u16 ∨ ins.opcode = 61#u16 ∨ ins.opcode = 12#u16 ∨ ins.opcode = 13#u16 ∨ ins.opcode = 18#u16 ∨ ins.opcode = 172#u16 ∨ ins.opcode = 169#u16 ∨ ins.opcode = 181#u16 := by
   have member := h.opcode_mem
   rw [opcodes_eq] at member
   simp only [List.mem_cons, List.not_mem_nil, or_false] at member
-  rcases member with h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h
-  · exact .inl ((UScalar.eq_of_val_eq (by simp [h])))
-  · exact .inr (.inl ((UScalar.eq_of_val_eq (by simp [h]))))
-  · exact .inr (.inr (.inl ((UScalar.eq_of_val_eq (by simp [h])))))
-  · exact .inr (.inr (.inr (.inl ((UScalar.eq_of_val_eq (by simp [h]))))))
-  · exact .inr (.inr (.inr (.inr (.inl ((UScalar.eq_of_val_eq (by simp [h])))))))
-  · exact .inr (.inr (.inr (.inr (.inr (.inl ((UScalar.eq_of_val_eq (by simp [h]))))))))
-  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inl ((UScalar.eq_of_val_eq (by simp [h])))))))))
-  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ((UScalar.eq_of_val_eq (by simp [h]))))))))))
-  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ((UScalar.eq_of_val_eq (by simp [h])))))))))))
-  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ((UScalar.eq_of_val_eq (by simp [h]))))))))))))
-  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ((UScalar.eq_of_val_eq (by simp [h])))))))))))))
-  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ((UScalar.eq_of_val_eq (by simp [h]))))))))))))))
-  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ((UScalar.eq_of_val_eq (by simp [h])))))))))))))))
-  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ((UScalar.eq_of_val_eq (by simp [h]))))))))))))))))
-  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ((UScalar.eq_of_val_eq (by simp [h])))))))))))))))))
-  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ((UScalar.eq_of_val_eq (by simp [h]))))))))))))))))))
-  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ((UScalar.eq_of_val_eq (by simp [h])))))))))))))))))))
-  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ((UScalar.eq_of_val_eq (by simp [h]))))))))))))))))))))
-  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ((UScalar.eq_of_val_eq (by simp [h])))))))))))))))))))))
-  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (UScalar.eq_of_val_eq (by simp [h]))))))))))))))))))))
+  rcases member with h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h
+  · exact .inl (UScalar.eq_of_val_eq (by simp [h]))
+  · exact .inr (.inl (UScalar.eq_of_val_eq (by simp [h])))
+  · exact .inr (.inr (.inl (UScalar.eq_of_val_eq (by simp [h]))))
+  · exact .inr (.inr (.inr (.inl (UScalar.eq_of_val_eq (by simp [h])))))
+  · exact .inr (.inr (.inr (.inr (.inl (UScalar.eq_of_val_eq (by simp [h]))))))
+  · exact .inr (.inr (.inr (.inr (.inr (.inl (UScalar.eq_of_val_eq (by simp [h])))))))
+  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inl (UScalar.eq_of_val_eq (by simp [h]))))))))
+  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl (UScalar.eq_of_val_eq (by simp [h])))))))))
+  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl (UScalar.eq_of_val_eq (by simp [h]))))))))))
+  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl (UScalar.eq_of_val_eq (by simp [h])))))))))))
+  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl (UScalar.eq_of_val_eq (by simp [h]))))))))))))
+  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl (UScalar.eq_of_val_eq (by simp [h])))))))))))))
+  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl (UScalar.eq_of_val_eq (by simp [h]))))))))))))))
+  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl (UScalar.eq_of_val_eq (by simp [h])))))))))))))))
+  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl (UScalar.eq_of_val_eq (by simp [h]))))))))))))))))
+  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl (UScalar.eq_of_val_eq (by simp [h])))))))))))))))))
+  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl (UScalar.eq_of_val_eq (by simp [h]))))))))))))))))))
+  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl (UScalar.eq_of_val_eq (by simp [h])))))))))))))))))))
+  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl (UScalar.eq_of_val_eq (by simp [h]))))))))))))))))))))
+  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl (UScalar.eq_of_val_eq (by simp [h])))))))))))))))))))))
+  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ((UScalar.eq_of_val_eq (by simp [h]))))))))))))))))))))))
 
 theorem move (h : Admitted ins) (op : ins.opcode.val = 64) : moveShape ins :=
   h.shape_of mem_move op
@@ -332,18 +354,34 @@ theorem jump (h : Admitted ins) (op : ins.opcode = 61#u16) : jumpShape ins :=
 theorem swap (h : Admitted ins) (op : ins.opcode = 169#u16) : swapShape ins :=
   h.shape_of mem_swap (by simp [op, specSwap])
 
+theorem updateRecord (h : Admitted ins) (op : ins.opcode = 181#u16) : updateRecordShape ins :=
+  h.shape_of mem_updateRecord (by simp [op, specUpdateRecord])
+
 end Admitted
 
 /-! ### The certified build's allowlist
 
-Every opcode the narrow build's `CERTIFIED_OPCODES` lets through has an entry (the direction
-soundness needs; `narrow_instr_true` proves `Admitted` with each entry's shape). Today the two
-lists are equal; an entry the build does not let through would be harmless. -/
+`certifiedOpcodes` is the extracted `CERTIFIED_OPCODES`, read as naturals (not a copy of it). Every
+opcode in it has an entry (the direction soundness needs; `narrow_instr_true` proves `Admitted` with
+each entry's shape). Entries the build does not let through yet (today `update_record`, whose
+`UpdateRecord` row the downstream hops do not cover yet: `SCOPE_REJECT`, owner P2) are harmless: consumers of the narrow build reason about
+`certifiedOpcodes`, so a switch PR changes the Rust array and adds a table entry, nothing else. -/
+
+open BeamcCore.Lift in
+/-- The narrow build's allowlist: the extracted `CERTIFIED_OPCODES` as naturals. -/
+def certifiedOpcodes : List Nat := ssa.program.CERTIFIED_OPCODES.val.map (·.val)
+
+open BeamcCore.Lift in
+theorem certifiedOpcodes_eq :
+    certifiedOpcodes = [1, 2, 3, 4, 5, 6, 12, 13, 16, 18, 19, 61, 64, 75, 78, 153, 169, 171, 172, 178] := by
+  simp [certifiedOpcodes, ssa.program.CERTIFIED_OPCODES, Array.make]
+
+theorem certifiedOpcodes_sub : ∀ n ∈ certifiedOpcodes, n ∈ admittedSpecs.map OpSpec.opcode := by
+  rw [certifiedOpcodes_eq, opcodes_eq]; decide
 
 open BeamcCore.Lift in
 theorem certified_sub_admitted :
-    ∀ o ∈ ssa.program.CERTIFIED_OPCODES.val, o.val ∈ admittedSpecs.map OpSpec.opcode := by
-  rw [opcodes_eq]
-  simp [ssa.program.CERTIFIED_OPCODES, Array.make]
+    ∀ o ∈ ssa.program.CERTIFIED_OPCODES.val, o.val ∈ admittedSpecs.map OpSpec.opcode :=
+  fun o mem => certifiedOpcodes_sub _ (List.mem_map_of_mem mem)
 
 end BeamcProofs.Sim.BeamToSsa.LiftAdmit

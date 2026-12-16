@@ -10,6 +10,10 @@ import BeamcProofs.Top.LiftHopF0EntryRow
 import BeamcProofs.Top.LiftB0Frame
 import BeamcProofs.Top.NarrowRegisters
 
+import BeamcProofs.Top.LiftHopF0PlacedOrLabel
+import BeamcProofs.Top.LiftRecordFamilySites
+import BeamcProofs.Top.Narrow
+
 /-! **The `placed` field of the admission table (C3 design 12-15, Level 0, D r1).** At a frame
 placement whose bytecode is an admitted instruction, the pair is a continuing site when the source
 continues and a stop site when it does not (`PlacedOutcome`). The site depends on what the lifter
@@ -192,7 +196,7 @@ scoped macro "placed_start " mem:term : tactic => `(tactic| (
     LiftAdmit.specCallExtOnly, LiftAdmit.specLine, LiftAdmit.specTestHeap,
       LiftAdmit.specCallFun, LiftAdmit.specMakeFun,
       LiftAdmit.specCallFun2, LiftAdmit.specJump, LiftAdmit.specAllocate, LiftAdmit.specAllocateHeap,
-      LiftAdmit.specDeallocate, LiftAdmit.specInitYregs] at op shape
+      LiftAdmit.specDeallocate, LiftAdmit.specInitYregs, LiftAdmit.specUpdateRecord] at op shape
   obtain ⟨is, ref, pieces⟩ := f0_lowered_reference (List.mem_map.mpr ⟨_, $mem, op.symm⟩)
     (by simp [LiftAdmit.dataOpcodes, op]) lowered
   obtain ⟨clear, stackClear⟩ :=
@@ -638,6 +642,37 @@ theorem jump_resolved {state after : BeamcCore.Lift.ssa.lift.FnLift} {input : Be
     obtain rfl := Result.ok_injective cfRun
     reduce_at run
     simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+
+/-- `update_record` (181): the continuing site is `update_record_site` from its decoding
+(`LiftRecordFamilySites.update_record_decoded`). The stop branch (the update raises `badarg` with no
+handler open) is closed by the allowlist only: 181 is not in `CERTIFIED_OPCODES`
+(`F0TailBif.narrowCode`, `Narrow.narrow_instr_certified`), so no placement of a certified
+program is at one (`UPDATE-RECORD-STOP-F0`, LIFTHOP_OPEN, F-B: proved before 181 joins the
+allowlist). -/
+theorem placed_updateRecord : PlacedOk LiftAdmit.specUpdateRecord := by
+  placed_start LiftAdmit.mem_updateRecord
+  obtain ⟨i, size, record, dst, updates, args, _, ⟨reg, rfl⟩, _⟩ := shape
+  obtain ⟨indices, srcs, d, rfl⟩ := lowered_update_record op args ref
+  simp only [List.map_cons, List.map_nil, List.cons.injEq] at pieces
+  obtain ⟨rfl, rfl⟩ := pieces
+  refine ⟨fun events s' moves => ?_, fun _ => ?_⟩
+  · have opcode : ins.opcode = 181#u16 := UScalar.eq_of_val_eq (by simpa using op)
+    obtain ⟨stop, stopAt, within⟩ := pi.inputs.inside runtime core real lifted folded s t setting site ins found
+      (by rw [opcode]; with_unfolding_all decide)
+    have below := pi.inputs.below runtime core real lifted folded s t ins setting site stop stopAt within found
+    have linked : LiftReadPrefix.ImmediatesLinked core site.context site.lifted.input site.lifted.emitted :=
+      ⟨LiftAtomSite.constAtoms runtime core real lifted folded s.frame t.frame setting site,
+        tailBif.literals runtime lifted folded s.frame t.frame setting site, site.lifted.pushed⟩
+    have nextPc := pi.inputs.inBlock runtime core real lifted folded s t ins _ setting allowed site found lowered
+    exact LiftRecordFamilySites.update_record_decoded setting tailBif.codeFits site
+      (f0_uncaught setting allowed noHandlers uncaught empty reached) linked stopAt within found op args below
+      (tailBif.xNarrow runtime lifted folded s.frame t.frame setting site) (fun r isY ty h => by cases h)
+      ref rfl image fetched nextPc agree.process moves
+  · exfalso
+    have mem := Narrow.narrow_instr_certified
+      (tailBif.narrowCode _ (placement_module_mem setting site) ins (List.mem_of_getElem? found))
+    rw [LiftAdmit.certifiedOpcodes_eq] at mem
+    simp [op] at mem
 
 /-- A lifted `jump Label` resolves the label's target and closes the active row with the jump. -/
 private theorem jump_terminates {state after : BeamcCore.Lift.ssa.lift.FnLift}
