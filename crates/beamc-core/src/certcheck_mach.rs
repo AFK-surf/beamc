@@ -2076,6 +2076,130 @@ mod tests {
         assert!(!is_value_node(&ar, sum));
     }
 
+    /// `subst` rebuilds each word operation over the substituted operands through the arena's
+    /// canonical constructors; value-side nodes are never rebuilt; a flags branch on a compare
+    /// becomes the compare's condition only when both operands are the flags; a term compare
+    /// is numbered by the current epoch and write count, within their bounds.
+    #[test]
+    fn subst_rebuilds_word_ops_and_numbers_term_compares() {
+        let mut ar = Arena::new();
+        let r0 = ar.intern_ck(in_reg(0));
+        let r1 = ar.intern_ck(in_reg(1));
+        let a = ar.val(10);
+        let b = ar.val(11);
+        let mut st = MState::new();
+        reg_set(&mut st, 0, a);
+        reg_set(&mut st, 1, b);
+        let ops = [
+            (Node::Add(r0, r1), 0u8),
+            (Node::Sub(r0, r1), 1),
+            (Node::And(r0, r1), 2),
+            (Node::Or(r0, r1), 3),
+            (Node::Xor(r0, r1), 4),
+            (Node::Mul(r0, r1), 5),
+        ];
+        let mut i = 0;
+        while i < ops.len() {
+            let x = ar.intern_ck(ops[i].0.clone());
+            let want = match ops[i].1 {
+                0 => ar.add(a, b, false),
+                1 => ar.add(a, b, true),
+                2 => ar.alu(AluOp::And, a, b),
+                3 => ar.alu(AluOp::Or, a, b),
+                4 => ar.alu(AluOp::Xor, a, b),
+                _ => ar.alu(AluOp::Mul, a, b),
+            };
+            assert_eq!(subst(&mut ar, &mut st, x), want, "{:?}", ops[i].0);
+            i += 1;
+        }
+        let ld = ar.intern_ck(Node::Load(r0, 3));
+        let want = ar.intern_ck(Node::Load(a, 3));
+        assert_eq!(subst(&mut ar, &mut st, ld), want);
+        // Value-side nodes.
+        let op = ar.intern_ck(Node::Op(0, r0, r1));
+        assert_eq!(subst(&mut ar, &mut st, op), NONE);
+        // A flags branch: on a compare only when both operands are the flags.
+        let fl = ar.intern_ck(in_flags());
+        let cmp = ar.intern_ck(Node::Sub(a, b));
+        st.flags = cmp;
+        let both = ar.intern_ck(Node::SetCC(2, fl, fl));
+        let want = ar.intern_ck(Node::SetCC(2, a, b));
+        assert_eq!(subst(&mut ar, &mut st, both), want);
+        let one = ar.intern_ck(Node::SetCC(2, fl, r1));
+        let want = ar.intern_ck(Node::SetCC(2, cmp, b));
+        assert_eq!(subst(&mut ar, &mut st, one), want);
+        // Term compares: `OPQ_TERM_CMP + 2 * (epoch * TERM_CMP_WRITES + writes) + exact`.
+        let tc = |ar: &mut Arena, e: u32| ar.intern_ck(Node::Opaque(OPQ_TERM_CMP_SEG + e, r0, r1));
+        let cases: [(u32, usize, u32); 4] = [(0, 0, 0), (0, 2, 1), (1, 0, 0), (3, 1, 1)];
+        let mut i = 0;
+        while i < cases.len() {
+            let (ep, nw, e) = cases[i];
+            let mut s2 = st.clone();
+            s2.epoch = ep;
+            s2.mem = alloc::vec![(a, 8, b); nw];
+            let x = tc(&mut ar, e);
+            let want = ar.intern_ck(Node::Opaque(OPQ_TERM_CMP + 2 * (ep * TERM_CMP_WRITES + nw as u32) + e, a, b));
+            assert_eq!(subst(&mut ar, &mut s2, x), want, "epoch {} writes {} exact {}", ep, nw, e);
+            i += 1;
+        }
+        let x = tc(&mut ar, 0);
+        let mut s2 = st.clone();
+        s2.epoch = TERM_CMP_EPOCHS;
+        assert_eq!(subst(&mut ar, &mut s2, x), NONE);
+    }
+
+    /// `apply_gc` on frame slots: a root slot carries a value word and drops any other; a kept
+    /// slot carries its word if it is GC-stable and fails otherwise; a slot whose address is
+    /// not GC-stable fails. The epoch's fresh heap starts at the heap register's new word only
+    /// for a positive `room`.
+    #[test]
+    fn gc_carries_root_and_kept_slots() {
+        let mut ar = Arena::new();
+        let sp = ar.intern_ck(Node::SpEntry);
+        let at = |ar: &mut Arena, k: i64| {
+            let kk = ar.imm(k as u64);
+            ar.add(sp, kk, false)
+        };
+        let root = at(&mut ar, -8);
+        let drop = at(&mut ar, -16);
+        let kept = at(&mut ar, -24);
+        let v = ar.val(5);
+        let w = ar.intern_ck(Node::Load(v, 0));
+        let imm = ar.imm(42);
+        let base = || {
+            let mut st = MState::new();
+            st.stack_lo = 64;
+            st.mem = alloc::vec![(root, 8, v), (drop, 8, w), (kept, 8, imm)];
+            st
+        };
+        let m = |addr: u32| Loc::Mem { addr, width: 8 };
+        let mut st = base();
+        assert!(apply_gc(&mut ar, &mut st, &[m(root), m(drop)], &[m(kept)], 0));
+        assert_eq!(st.mem, alloc::vec![(root, 8, v), (kept, 8, imm)]);
+        assert_eq!((st.epoch, st.heap0, st.room), (1, NONE, 0));
+        // A kept slot holding a word that moves with the collection.
+        let mut st = base();
+        assert!(!apply_gc(&mut ar, &mut st, &[], &[m(root)], 0));
+        // A root slot at an address that is not GC-stable (a value plus an offset).
+        let k8 = ar.imm(8);
+        let moving = ar.add(v, k8, false);
+        let mut st = base();
+        assert!(!apply_gc(&mut ar, &mut st, &[m(moving)], &[], 0));
+        // The fresh heap: only for a positive room, from the heap register's new word.
+        let mut st = base();
+        st.heap_reg = 3;
+        reg_set(&mut st, 3, v);
+        assert!(apply_gc(&mut ar, &mut st, &[], &[], 0));
+        assert_eq!((st.heap0, st.room), (NONE, 0));
+        let mut st = base();
+        st.heap_reg = 3;
+        reg_set(&mut st, 3, v);
+        assert!(apply_gc(&mut ar, &mut st, &[], &[], 32));
+        let h = reg_get(&mut ar, &mut st, 3);
+        assert_ne!(h, v);
+        assert_eq!((st.heap0, st.room), (h, 32));
+    }
+
     #[test]
     fn regions_separate_stack_ctx_and_term_objects() {
         let mut ar = Arena::new();
