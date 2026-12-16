@@ -323,7 +323,8 @@ def generate_abi(scratch, host_build):
     output = scratch / "abi.mjs"
     # Use rustc's LLVM on release archives built with thin LTO. The system
     # linker can carry a different LLVM version (e.g. Xcode's libLTO).
-    lto = ["-C", "lto=thin"] if host_build.name == "release" else []
+    release_lto = os.environ.get("CARGO_PROFILE_RELEASE_LTO", "thin").lower()
+    lto = ["-C", "lto=thin"] if host_build.name == "release" and release_lto not in ("off", "false") else []
     checked(["rustc", "--edition=2021", *lto, "-L", f"dependency={host_build / 'deps'}",
              "--extern", f"beamc_core={host_build / 'libbeamc_core.rlib'}",
              "--extern", f"beamc_wasm_abi={host_build / 'libbeamc_wasm_abi.rlib'}",
