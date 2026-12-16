@@ -108,7 +108,7 @@ theorem projectModule_isSome {link : Linkage} {m : BeamModule} {literals : List 
     (hctx : moduleContext link m literals = some ctx) (pieces : (instructionPieces ctx).isSome)
     (exports : ∀ e ∈ m.exports.val, ∃ atom pc, atomId link m e.fun_atom.val = some atom ∧
       ctx.pc e.label.val = some pc)
-    (funsEmpty : m.funs.val = [])
+    (funsPc : ∀ f ∈ m.funs.val, (ctx.pc f.label.val).isSome)
     (keysUnique : (m.exports.val.map fun e => (e.fun_atom.val, e.arity.val)).Nodup)
     (atomsUnique : m.atoms.val.Nodup) :
     (projectModule link m literals).isSome := by
@@ -146,8 +146,23 @@ theorem projectModule_isSome {link : Linkage} {m : BeamModule} {literals : List 
     unfold exportEntries
     rw [show ctx.module.exports = m.exports by rw [hmod]]
     exact hentries
-  have hfuns : localFunEntries ctx = some [] := by
-    unfold localFunEntries; simp [hmod, funsEmpty]
+  have hfuns : ∃ fs, localFunEntries ctx = some fs := by
+    unfold localFunEntries
+    rw [hmod]
+    have gen : ∀ (l : List FunEntry), (∀ f ∈ l, (ctx.pc f.label.val).isSome) →
+        ∃ fs, l.mapM (fun f => do
+          let pc ← ctx.pc f.label.val
+          return (f.index.val, (⟨pc, ⟨f.arity.val - f.num_free.val, f.num_free.val⟩⟩ :
+            FullMachine.LocalFunEntry))) = some fs := by
+      intro l hl
+      induction l with
+      | nil => exact ⟨[], rfl⟩
+      | cons f rest ih =>
+        obtain ⟨pc, hpc⟩ := Option.isSome_iff_exists.mp (hl f (by simp))
+        obtain ⟨fs, hfs⟩ := ih (fun x xm => hl x (by simp [xm]))
+        exact ⟨_, by rw [List.mapM_cons, hfs]; simp [hpc]⟩
+    exact gen _ funsPc
+  obtain ⟨fs, hfuns⟩ := hfuns
   -- distinct export keys name distinct linked keys
   have nodup : (entries.map Prod.fst).Nodup := by
     rw [hkeys]

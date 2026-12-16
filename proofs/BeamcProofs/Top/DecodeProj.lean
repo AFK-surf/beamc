@@ -25,6 +25,9 @@ import BeamcProofs.Sim.BeamToSsa.LiftSourceNames
 import BeamcProofs.Top.LiftHopF0CallArity
 import BeamcProofs.Frontend.LabelsUnique
 import BeamcProofs.Frontend.DecodeSoundness
+import BeamcProofs.Frontend.ConformanceUnique
+import BeamcProofs.Frontend.DecodeLiterals
+import BeamcProofs.Sim.BeamToSsa.LiftPreparedLabels
 
 namespace BeamcProofs.Top.DecodeProj
 
@@ -37,7 +40,9 @@ open BeamcProofs.Sim.BeamToSsa
 
 /-- What `tables_narrow` checks of a module (`crates/beamc-core/src/ssa/program.rs`). -/
 structure TablesNarrow (m : BeamModule) : Prop where
-  funsEmpty : m.funs.val = []
+  funAtoms : ∀ e ∈ m.funs.val, e.fun_atom.val < m.atoms.val.length
+  funLabels : ∀ e ∈ m.funs.val, LabelDefined m e.label.val
+  funFree : ∀ e ∈ m.funs.val, e.num_free.val ≤ e.arity.val
   recordsEmpty : m.records.val = []
   moduleAtom : m.atoms.val[0]? = some m.«name»
   imports : ∀ e ∈ m.imports.val, e.mod_atom.val < m.atoms.val.length ∧
@@ -794,9 +799,20 @@ theorem atomId_first_ne {link : Linkage} {m m' : BeamModule} {x : Nat}
 theorem tablesAccepted_of_narrow {m : BeamModule} (narrow : TablesNarrow m)
     (atomsUnique : m.atoms.val.Nodup)
     (exportsUnique : (m.exports.val.map fun e => (e.fun_atom.val, e.arity.val)).Nodup)
+    (funIdsUnique : (m.funs.val.map fun f => f.index.val).Nodup)
+    (funLabelsUnique : (m.funs.val.map fun f => f.label.val).Nodup)
     (arity : ∀ ins ∈ m.code.val, ∃ oi, beam.opcodes.op_info (UScalar.cast .U32 ins.opcode) =
       ok (some oi) ∧ ins.args.val.length = oi.arity.val) :
     tablesAccepted m = true := by
+  have funsOk : m.funs.val.all (fun e => e.fun_atom.val < m.atoms.length &&
+      (target m e.label.val).isSome && decide (e.num_free.val ≤ e.arity.val)) = true := by
+    apply List.all_eq_true.mpr
+    intro e em
+    obtain ⟨index, ht, _⟩ := labelDefined_target arity (narrow.funLabels e em)
+    have a := narrow.funAtoms e em
+    have f := narrow.funFree e em
+    simp only [alloc.vec.Vec.length] at *
+    simp [a, f, ht]
   have exportsIn : ∀ e ∈ m.exports.val, (target m e.label.val).isSome := by
     intro e em
     obtain ⟨index, ht, _⟩ := labelDefined_target arity (narrow.exportLabels e em)
@@ -820,9 +836,9 @@ theorem tablesAccepted_of_narrow {m : BeamModule} (narrow : TablesNarrow m)
   have h3 := narrow.labelsUnique
   unfold tablesAccepted
   simp only [Bool.and_eq_true, decide_eq_true_eq]
-  exact ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, exportsUnique⟩, by simp [narrow.funsEmpty]⟩,
-    by simp [narrow.funsEmpty]⟩, by simp [narrow.recordsEmpty]⟩, imps⟩, exps⟩, by simp [narrow.funsEmpty]⟩,
-    by simp [narrow.recordsEmpty]⟩
+  refine ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, exportsUnique⟩, funIdsUnique⟩,
+    funLabelsUnique⟩, by simp [narrow.recordsEmpty]⟩, imps⟩, exps⟩, ?_⟩, by simp [narrow.recordsEmpty]⟩
+  simpa [Bool.and_assoc] using funsOk
 
 /-! ### Instructions -/
 
@@ -1076,7 +1092,10 @@ theorem projectModule_some {link : Linkage} {m d : BeamModule} {bytes : Slice U8
   set m := stripReflection d with hmDef
   obtain ⟨dv, hl, ops⟩ := decode_module_operands hd
   have arity := fun ins mem => check_instr_operands_arity (ops ins mem)
-  have accepted := tablesAccepted_of_narrow narrow atomsUnique exportsUnique arity
+  have funsUnique := ConformanceUnique.check_conformance_unique
+    (ConformanceUnique.validate_module_conformance (decode_module_validated hd))
+  have accepted := tablesAccepted_of_narrow narrow atomsUnique exportsUnique funsUnique.2.1
+    funsUnique.2.2.1 arity
   have atoms0 : 0 < m.atoms.val.length := by
     have := narrow.moduleAtom
     rcases h : m.atoms.val with _ | ⟨a, rest⟩
@@ -1116,8 +1135,16 @@ theorem projectModule_some {link : Linkage} {m d : BeamModule} {bytes : Slice U8
       simp [Array.getElem?_eq_getElem hlt]
     obtain ⟨pc, hpc⟩ := Option.isSome_iff_exists.mp pcSome
     exact ⟨atom, pc, hatom, hpc⟩
+  have funPc : ∀ f ∈ m.funs.val, (ctx.pc f.label.val).isSome := by
+    intro f fm
+    obtain ⟨index, ht, hlen⟩ := labelDefined_target arity (narrow.funLabels f fm)
+    have codeLen : m.code.val.length = d.code.val.length := rfl
+    have hlt : index < ctx.offsets.size := by omega
+    unfold Context.pc
+    rw [show ctx.module = m from rfl, show target m f.label.val = target d f.label.val from rfl, ht]
+    simp [Array.getElem?_eq_getElem hlt]
   exact Option.isSome_iff_exists.mp (projectModule_isSome accepted hctx pieces exportOne
-    narrow.funsEmpty exportsUnique atomsUnique)
+    funPc exportsUnique atomsUnique)
 
 /-! ### Every module has a context -/
 
@@ -1383,6 +1410,58 @@ theorem atomMap_linked' {beam' : BeamcCore.Lift.beam.BeamProgram} {core : BeamcC
   have := List.pairwise_iff_getElem.mp nd j g.val (by omega) gLt hj
   exact this (same.trans gName.symm)
 
+/-- The closure names of a module (`LiftIndirect.closureNames`) are distinct both ways: the FunT
+indices are distinct, and the FunT labels are distinct and `label_func` names each function from
+one label (`LiftPreparedLabels.prepared_labels_injective`). -/
+theorem closureNames_nodup {m : BeamModule} {mc : BeamcCore.Lift.ssa.program.ModCtx}
+    (ids : (m.funs.val.map fun f => f.index.val).Nodup)
+    (labels : (m.funs.val.map fun f => f.label.val).Nodup)
+    (inj : LiftPreparedLabels.LabelsInjective mc.label_func.val) :
+    ((LiftIndirect.closureNames m mc).map Prod.fst).Nodup ∧
+      ((LiftIndirect.closureNames m mc).map Prod.snd).Nodup := by
+  unfold LiftIndirect.closureNames
+  generalize m.funs.val = rows at ids labels
+  induction rows with
+  | nil => simp
+  | cons row rest ih =>
+    simp only [List.map_cons, List.nodup_cons, List.mem_map] at ids labels
+    obtain ⟨ih1, ih2⟩ := ih ids.2 labels.2
+    rw [List.filterMap_cons]
+    cases hid : mc.label_func.val[row.label.val]? with
+    | none => simpa using ⟨ih1, ih2⟩
+    | some id =>
+      by_cases hn : id = BeamcCore.Lift.ssa.program.NONE
+      · simpa [hn] using ⟨ih1, ih2⟩
+      · simp only [Option.bind_eq_bind, Option.some_bind, hn, if_false, List.map_cons,
+          List.nodup_cons]
+        refine ⟨⟨?_, ih1⟩, ⟨?_, ih2⟩⟩
+        · intro mem
+          obtain ⟨⟨i, j⟩, pm, rfl⟩ := List.mem_map.mp mem
+          obtain ⟨r, rm, hr⟩ := List.mem_filterMap.mp pm
+          cases hr' : mc.label_func.val[r.label.val]? with
+          | none => simp [hr'] at hr
+          | some id' =>
+            by_cases hn' : id' = BeamcCore.Lift.ssa.program.NONE
+            · simp [hr', hn'] at hr
+            · simp [hr', hn'] at hr
+              obtain ⟨rfl, -⟩ := hr
+              exact ids.1 ⟨r, rm, rfl⟩
+        · intro mem
+          obtain ⟨⟨i, j⟩, pm, hj⟩ := List.mem_map.mp mem
+          obtain ⟨r, rm, hr⟩ := List.mem_filterMap.mp pm
+          cases hr' : mc.label_func.val[r.label.val]? with
+          | none => simp [hr'] at hr
+          | some id' =>
+            by_cases hn' : id' = BeamcCore.Lift.ssa.program.NONE
+            · simp [hr', hn'] at hr
+            · simp [hr', hn'] at hr
+              obtain ⟨-, rfl⟩ := hr
+              simp only at hj
+              have same : id' = id := UScalar.eq_of_val_eq hj
+              subst same
+              have := inj _ _ id' hn hr' hid
+              exact labels.1 ⟨r, rm, this⟩
+
 /-- **`DECODE-PROJ` on the narrow build**, from the narrow check's table facts. -/
 theorem sourceProjects_narrow {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
@@ -1404,7 +1483,8 @@ theorem sourceProjects_narrow {raw : List (Slice Std.U8)} {target : BeamcCore.Op
   have facts : ∀ k m, st.beam.modules.val[k]? = some m →
       ∃ mc, plan.ctx.mods.val[k]? = some mc ∧ atomId link m 0 = some mc.mod_atom.val ∧
         moduleLiterals link st.beam.modules.val k = [] ∧
-        ∃ p, LiftGuard.projectSource link m [] = some p := by
+        (∃ p, LiftGuard.projectSource link m [] = some p) ∧
+        (m.funs.val.map fun f => f.index.val).Nodup ∧ (m.funs.val.map fun f => f.label.val).Nodup := by
     intro k m hm
     have mem : m ∈ st.beam.modules.val := List.mem_of_getElem? hm
     have hk : k < st.beam.modules.val.length := (List.getElem?_eq_some_iff.mp hm).1
@@ -1462,17 +1542,21 @@ theorem sourceProjects_narrow {raw : List (Slice Std.U8)} {target : BeamcCore.Op
     have uniq := (inFragment k m hm).exportsUnique
     obtain ⟨p, hp⟩ := projectModule_some hd hmd atomsIn (tables m mem)
       (inFragment k m hm).atomsUnique uniq (f0 m mem)
-    exact ⟨mc, hmc, named, lits, _, LiftGuard.project_source_reference hp⟩
+    have funsUnique := ConformanceUnique.check_conformance_unique
+      (ConformanceUnique.validate_module_conformance (decode_module_validated hd))
+    subst hmd
+    exact ⟨mc, hmc, named, lits, ⟨_, LiftGuard.project_source_reference hp⟩, funsUnique.2.1,
+      funsUnique.2.2.1⟩
   apply projectModules_some
   · intro k hk
     rw [planProg] at hk
     obtain ⟨m, hm⟩ : ∃ m, st.beam.modules.val[k]? = some m := ⟨_, List.getElem?_eq_getElem hk⟩
-    obtain ⟨mc, hmc, named, lits, p, hp⟩ := facts k m hm
+    obtain ⟨mc, hmc, named, lits, ⟨p, hp⟩, idsUnique, labelsUnique⟩ := facts k m hm
     have hm' : plan.prog.modules.val[k]? = some m := by rw [planProg]; exact hm
-    have noFuns : LiftIndirect.closureNames m mc = [] := by
-      simp [LiftIndirect.closureNames, (tables m (List.mem_of_getElem? hm)).funsEmpty]
+    have inj := LiftPreparedLabels.prepared_labels_injective (d := false) prepared k mc hmc
+    obtain ⟨forward, backward⟩ := closureNames_nodup idsUnique labelsUnique inj
     refine ⟨_, LiftSourceNames.prepared_module_at hm' hmc named (by rw [lits]; exact hp)
-      (by rw [noFuns]; exact List.nodup_nil) (by rw [noFuns]; exact List.nodup_nil)⟩
+      forward backward⟩
   · intro k k' e e' he he' same
     have row : ∀ j entry, LiftSourceNames.preparedModule link plan
         (moduleLiterals link st.beam.modules.val) j = some entry →
