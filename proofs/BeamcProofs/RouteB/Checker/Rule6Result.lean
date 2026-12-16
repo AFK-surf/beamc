@@ -72,4 +72,26 @@ theorem barrier_result_agree {runtime : Runtime W} {sig} {row : AbiRow} {s s' : 
   rw [← world] at hstep
   exact Runtime.callBif_of_bifStep hstep
 
+/-- **Rule 6, the raised outcome (U1, P2's `u1raised`).** At a paired BIF row whose return
+register holds `THE_NON_VALUE` after the call (what the walk's justified
+`SetCC(Eq, result, THE_NON_VALUE)` says through the coherent valuation, the barrier result node
+being the return register's word), the src `callBif` raised, with the machine call's trace: a
+returned value would be represented by `THE_NON_VALUE`, which represents nothing. -/
+theorem barrier_raised_of_nonValue {runtime : Runtime W} {sig} {row : AbiRow} {s s' : State W}
+    {tr : Trace} (h : RowSat arch abi prog runtime sig row s tr s') (sem : row.sem = .bifDirect)
+    {P : Process W} (world : P.world = s.proc.world) {m f : Nat} {args : List FullVal}
+    (key : prog.bifOfKey (arch.arg s.m 1).toNat = some (m, f, args.length))
+    (rep : ArgsRepr (heapView arch prog s)
+      ((List.range args.length).map (fun i => arch.arg s.m (2 + i))) args)
+    (nv : s'.m.regs arch.retReg = theNonValue) :
+    ∃ e w₁, runtime.callBif P (prog.modAtom s.func) m f args =
+      (.raised e, { P with world := w₁ }, tr) := by
+  obtain ⟨outcome, w₁, hcb, hout, -⟩ := barrier_result_agree h sem world key rep
+  cases outcome with
+  | returned v =>
+    dsimp only at hout
+    rw [nv] at hout
+    exact absurd hout FullRepr.not_theNonValue
+  | raised e => exact ⟨e, w₁, hcb⟩
+
 end BeamcProofs.RouteB.Checker.Rule6
