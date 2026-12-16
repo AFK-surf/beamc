@@ -6216,6 +6216,54 @@ mod path_check {
             assert_eq!(fork_check(&k, Decision::Fork { merge: 2 }), CC_STRUCTURE);
         }
 
+        /// DERIVE source 3 keeps the polarity of a decided src condition: `a < b` decided by the
+        /// target's compare (arm 0: true, arm 1: false) decides a second `Branch` on the same
+        /// condition the same way (`Decision::Derive` with no steps), and never the other way.
+        #[test]
+        fn source3_keeps_the_decided_polarity() {
+            let br = |id: u32, t: u32, e: u32| SsaBlock {
+                id: BlockId(id),
+                params: Vec::new(),
+                instrs: Vec::new(),
+                term: SsaTerm::Branch { cond: ValId(2), then_bb: BlockId(t), then_args: Vec::new(), else_bb: BlockId(e), else_args: Vec::new() },
+            };
+            let ret = |id: u32, v: u32| SsaBlock { id: BlockId(id), params: Vec::new(), instrs: Vec::new(), term: SsaTerm::Return(alloc::vec![ValId(v)]) };
+            let b0 = SsaBlock {
+                id: BlockId(0),
+                params: alloc::vec![ValId(0), ValId(1)],
+                instrs: alloc::vec![SsaInstr::CmpLt { dst: ValId(2), lhs: ValId(0), rhs: ValId(1) }],
+                term: SsaTerm::Branch { cond: ValId(2), then_bb: BlockId(1), then_args: Vec::new(), else_bb: BlockId(2), else_args: Vec::new() },
+            };
+            // b1 (a < b) and b2 (a >= b) test `a < b` again; b3 / b5 return b, b4 / b6 return a.
+            let f = func(alloc::vec![b0, br(1, 3, 4), br(2, 5, 6), ret(3, 1), ret(4, 0), ret(5, 1), ret(6, 0)], alloc::vec![ValType::I64, ValType::I64, ValType::Bool]);
+            let tgt = Decision::FromTgtWord { step: 1, rule: W_I64_CMP, first: 0, count: 0 };
+            let src3 = Decision::Derive { step: 1, first: 0, count: 0 };
+            let cert = |lt: (u32, u32), ge: (u32, u32)| {
+                let path = |g: u32, arms: (u32, u32), blk: u32| PathCert { g_blocks: alloc::vec![0], g_arms: alloc::vec![g], f_blocks: alloc::vec![0, 1 + g, blk], f_arms: alloc::vec![g, arms.1, 0], end: PathEnd::Exit };
+                Cert {
+                    cut: CutCert {
+                        cuts: alloc::vec![(0, 0)],
+                        paths: alloc::vec![path(0, lt, lt.0), path(1, ge, ge.0)],
+                        inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }],
+                        pure: Vec::new(),
+                    },
+                    contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), val(0)), (MachLoc::Reg(1), val(1))])],
+                    paths: alloc::vec![px(alloc::vec![tgt, src3]), px(alloc::vec![tgt, src3])],
+                    cut_rank: alloc::vec![0],
+                }
+            };
+            let run = |c: Cert| {
+                let mut ar = Arena::new();
+                let seg = max_seg(&mut ar, false);
+                check_mach(&mut ar, &f, &any_facts(&f), &[seg], &c, &abi())
+            };
+            // `a < b` then the same test true (b3); `a >= b` then the same test false (b6).
+            assert_eq!(run(cert((3, 0), (6, 1))), VALID);
+            // The second test taken the other way on either side: not decided by source 3.
+            assert_eq!(run(cert((4, 1), (6, 1))), CC_DECIDE);
+            assert_eq!(run(cert((3, 0), (5, 0))), CC_DECIDE);
+        }
+
         /// At `merge` the environment is the one before the fork: a value an arm defined is gone.
         #[test]
         fn fork_restores_the_environment() {
