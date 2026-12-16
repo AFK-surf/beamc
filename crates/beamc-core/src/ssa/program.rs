@@ -1220,12 +1220,20 @@ fn switch_key_narrow(a: &BeamArg) -> bool {
     }
 }
 
+/// A real label: `Label(0)` is the "no label" operand, which no jump target resolves.
+fn nonzero_label(a: &BeamArg) -> bool {
+    match a {
+        BeamArg::Label(l) => *l != 0,
+        _ => false,
+    }
+}
+
 /// `select_val Src Fail [Key Label ...]` in the narrow fragment (`LiftAdmit.selectValShape`): the
-/// subject an x register, the fail target a label, and an even list of key/label pairs whose
-/// keys all take the lifter's table path (`switch_key_narrow`), so it lowers to one `Switch`.
+/// subject an x register, the fail target a nonzero label, and an even list of key/label pairs
+/// whose targets are nonzero labels and whose keys all take the lifter's table path
+/// (`switch_key_narrow`), so it lowers to one `Switch`.
 fn select_val_narrow(args: &[BeamArg]) -> bool {
-    if args.len() != 3 || !matches!(args[0], BeamArg::XReg(_)) || !matches!(args[1], BeamArg::Label(_))
-    {
+    if args.len() != 3 || !matches!(args[0], BeamArg::XReg(_)) || !nonzero_label(&args[1]) {
         return false;
     }
     match &args[2] {
@@ -1233,7 +1241,7 @@ fn select_val_narrow(args: &[BeamArg]) -> bool {
             let mut ok = entries.len() % 2 == 0;
             let mut k = 0;
             while k + 1 < entries.len() {
-                if !switch_key_narrow(&entries[k]) || !matches!(entries[k + 1], BeamArg::Label(_)) {
+                if !switch_key_narrow(&entries[k]) || !nonzero_label(&entries[k + 1]) {
                     ok = false;
                 }
                 k += 2;
@@ -2633,5 +2641,13 @@ mod select_val_tests {
             BeamArg::XReg(0),
             alloc::vec![BeamArg::LiteralInt(i64::MAX), BeamArg::Label(3)]
         )));
+        assert!(!narrow_instr(&sel(
+            BeamArg::XReg(0),
+            alloc::vec![BeamArg::Atom(1), BeamArg::Label(0)]
+        )));
+        assert!(!narrow_instr(&BeamInstr {
+            opcode: 59,
+            args: alloc::vec![BeamArg::XReg(0), BeamArg::Label(0), BeamArg::List(alloc::vec![])],
+        }));
     }
 }
