@@ -37,8 +37,10 @@ def CondTrue (V : BeamcProofs.SsaSym.Env) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
       BeamcProofs.SsaSym.denote (BeamcProofs.SsaSym.Ext.absArena ar) V c = some (.bool b))) ∨
   (IsWordNode ar c ∧ ρ c = BeamcProofs.Sim.boolWord b)
 
-/-- A leaf the checker counts as alive in epoch `ep`: an entry of R3's `P.alive` for `ep` (WORD-ALIVE,
-#1818: written once when the epoch opens, at the cut start, a GC or a barrier). -/
+/-- A leaf the checker counts as alive in epoch `ep`: in some entry of R3's `P.alive` for `ep`
+(WORD-ALIVE, #1818; an entry is pushed when an epoch opens: the cut start, a GC, a barrier, collecting
+or not). `alive_at` returns the last entry for `ep`; `PAlive` covers every entry for `ep`, so
+`AliveLive` is at least as strong as what `alive_at` needs. -/
 def PAlive (ps : certcheck_mach.path_check.P) (ep : Std.U32) (u : Nat) : Prop :=
   ∃ e ∈ ps.alive.val, e.1 = ep ∧ ∃ x ∈ e.2.val, x.val = u
 
@@ -48,6 +50,14 @@ outside `alive_at ps ep` (WORD-ALIVE), so every leaf whose word a row reads is p
 `PathVal.value`. -/
 def AliveLive (ps : certcheck_mach.path_check.P) (ep : Std.U32) (Ew : WEnv) : Prop :=
   ∀ u, PAlive ps ep u → Ew.live u
+
+/-- **`ViewAgrees`** (Fable #1819 P1-1): the heap view agrees with the memory of `Ew`'s epoch, young
+generation and the rest (`WEnv.ViewAgreesYoung` / `ViewAgreesOld`), the memory premise `W_TYPE_SET`
+already reads under (`TypeSetRun`). The header rows (`row_hdr`, `row_hdr_inv`) move a fact from a
+loaded header word (`PathVal.load`: `memAt ep`) to a value (`PathVal.value`: `view`); without this,
+a view showing a tuple where `memAt ep` holds another header satisfies every other premise. -/
+def ViewAgrees (Ew : WEnv) : Prop :=
+  ∃ lo top, Ew.ViewAgreesYoung lo top ∧ Ew.ViewAgreesOld lo top
 
 /-- **`JustifiesWord`** (rule 9, word layer). The premises are `derive_run`'s Γ: the epoch's
 literals (`ps.lit_at` entries `(step, lit, pol, ep)`), and the value entries `ps.decided` (Fable
@@ -59,15 +69,16 @@ def JustifiesWord (f : BeamcCore.Opt.ssa.SsaFunction) (V : BeamcProofs.SsaSym.En
     ar'.overflow = false → IsWordNode ar node.val →
     ∀ (Ew : WEnv) (ρ : Nat → BitVec 64) (ep : Std.U32),
       DecisionEpoch ps d ep →
-      PathVal (wArena ar') Ew ρ → Ew.epoch = ep.val → ValSem f V ar' Ew → AliveLive ps ep Ew →
+      PathVal (wArena ar') Ew ρ → Ew.epoch = ep.val → ValSem f V ar' Ew → ViewAgrees Ew →
+      AliveLive ps ep Ew →
       (∀ e ∈ ps.lit_at.val, e.2.2.2 = ep → LitTrue ρ e.2.1.val e.2.2.1) →
       (∀ p ∈ ps.decided.val, CondTrue V ar' ρ p.1.val p.2) →
       ar.nodes.val <+: ar'.nodes.val ∧ ρ node.val = BeamcProofs.Sim.boolWord holds
 
 /-! ## Vacuous branches -/
 
-/-- What an accepted `word_rule` looked at: the transitional `W_LIT_SAME` (P2's #1712: the decision
-literal is the condition itself, same polarity; removed on R3's `2fdcefd4a`), or an `Op` / `Fails`
+/-- What an accepted `word_rule` looked at: `W_LIT_SAME` (P2's #1712, permanent per lead 12-16 16:37:
+the decision literal is the condition itself, same polarity), or an `Op` / `Fails`
 condition (the head `match`; `certcheck_mach.rs` `word_rule`, `_ => return false`). -/
 theorem word_rule_cond {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps : certcheck_mach.path_check.P}
     {pre : certcheck_word.Lits} {r : Std.U16} {cond lit ep : Std.U32} {holds pol : Bool}
@@ -110,7 +121,7 @@ theorem getElem?_of_prefix {α} {l l' : List α} (p : l <+: l') {i : Nat} {x : �
   obtain ⟨hi, -⟩ := List.getElem?_eq_some_iff.mp h
   rw [List.getElem?_append_left hi]; exact h
 
-/-- **`FromTgtWord` on a word node:** only the transitional `W_LIT_SAME` accepts it, and then the
+/-- **`FromTgtWord` on a word node:** only `W_LIT_SAME` accepts it, and then the
 condition is the decision literal itself, with `holds` its polarity, the arena unchanged. -/
 theorem justifies_fromTgtWord_word
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps : certcheck_mach.path_check.P}

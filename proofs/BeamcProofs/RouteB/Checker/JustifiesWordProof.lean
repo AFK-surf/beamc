@@ -193,7 +193,7 @@ theorem alive_at_mem {ps : certcheck_mach.path_check.P} {ep : Std.U32} {v : allo
 
 /-- **`justifiesWord_fromTgtWord`** (lead 16:31: U1-NV (a) through R3's restriction of `exc_decide`
 to `FromTgtWord` decisions): `JustifiesWord` for a `FromTgtWord` decision, with **no** value-row
-premise. On a word node only the transitional `W_LIT_SAME` accepts, and the condition is then the
+premise. On a word node only `W_LIT_SAME` accepts, and the condition is then the
 decision literal itself, so the literal premise gives its word; the arena is unchanged. -/
 theorem justifiesWord_fromTgtWord
     {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {ps : certcheck_mach.path_check.P} {px : certfmt.PathExt}
@@ -219,7 +219,8 @@ theorem justifiesWord_fromTgtWord
 
 /-- **Named premise `ValRowsWord f V`** (row `DERIVE-VALROWS`, RULES §DERIVE.10): the value rows,
 run on arenas below the final arena `T` of an accepted replay, keep `CondTrue V T ρ`, for every
-valuation `(Ew, ρ)` coherent over `T` (`PathVal`) in epoch `ep` with `ValSem f V T Ew`, and for the
+valuation `(Ew, ρ)` coherent over `T` (`PathVal`) in epoch `ep` with `ValSem f V T Ew` and the view
+agreeing with the epoch's memory (`ViewAgrees`, Fable #1819 P1-1), and for the
 Γ `derive_run` builds: its literals true under `ρ` and no literal-pool kinds (`lit_kinds = []`,
 `certcheck_mach.rs` `derive_run`; Fable 16:03 P1-1). Expected to
 hold because `PathVal` + `ValSem` tie `ρ` on every live value node of the epoch to the word of `V`'s
@@ -228,7 +229,7 @@ arena-prefix restriction keeps every row's node indices those of `T`. -/
 def ValRowsWord (f : BeamcCore.Opt.ssa.SsaFunction) (V : BeamcProofs.SsaSym.Env) : Prop :=
   ∀ (T : BeamcCore.Opt.ssa_sym.sym.Arena) (Ew : WEnv) (ρ : Nat → BitVec 64) (ep : Std.U32)
     (g : certcheck_derive.Gamma),
-    PathVal (wArena T) Ew ρ → Ew.epoch = ep.val → ValSem f V T Ew →
+    PathVal (wArena T) Ew ρ → Ew.epoch = ep.val → ValSem f V T Ew → ViewAgrees Ew →
     (∀ x ∈ g.alive.val, Ew.live x.val) → g.epoch = ep →
     (∀ p ∈ g.lits.v.val, ρ p.1.val = BeamcProofs.Sim.boolWord p.2) → g.lit_kinds.val = [] →
     ValRows ρ (CondTrue V T ρ) g T
@@ -237,7 +238,7 @@ def ValRowsWord (f : BeamcCore.Opt.ssa.SsaFunction) (V : BeamcProofs.SsaSym.Env)
 theorem justifiesWord {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env}
     (VR : ValRowsWord f V) :
     JustifiesWord f V := by
-  intro ar ps px d node holds w ar' w' h nov hw Ew ρ ep hep pv hEw vs hal hlit hdec
+  intro ar ps px d node holds w ar' w' h nov hw Ew ρ ep hep pv hEw vs hva hal hlit hdec
   cases d with
   | Const => exact absurd hw (justifies_const_not_word h)
   | FromTgtWord step rule first count =>
@@ -311,8 +312,8 @@ theorem justifiesWord {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSy
           · exact hdec p hp
         have galive : ∀ x ∈ av.val, Ew.live x.val := fun x hx => hal _ (alive_at_mem hav x hx)
         have hT := sem_of_pathVal pv
-        have hs := derive_sound (VR ar2 Ew ρ ep _ pv hEw vs (by exact galive) (by rfl) (by exact hl) (by rfl)) (by exact hl) (by exact hv) hT hrep hc
-        have hpre := derive_prefix (VR ar2 Ew ρ ep _ pv hEw vs (by exact galive) (by rfl) (by exact hl) (by rfl)) (by exact hl) hrep
+        have hs := derive_sound (VR ar2 Ew ρ ep _ pv hEw vs hva (by exact galive) (by rfl) (by exact hl) (by rfl)) (by exact hl) (by exact hv) hT hrep hc
+        have hpre := derive_prefix (VR ar2 Ew ρ ep _ pv hEw vs hva (by exact galive) (by rfl) (by exact hl) (by rfl)) (by exact hl) hrep
         refine ⟨hpre, ?_⟩
         obtain ⟨n, wd, hn, ha⟩ := hw
         have hw' : IsWordNode ar2 node.val := ⟨n, wd, getElem?_of_prefix hpre hn, ha⟩
