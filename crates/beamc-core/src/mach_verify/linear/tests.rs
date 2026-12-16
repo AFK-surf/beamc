@@ -1796,6 +1796,7 @@ fn rt_entries_match_the_lean_table() {
             suspends: flag(fields[5]),
             may_exit: flag(fields[6]),
             admitted: flag(fields[7]),
+            admitted_cut: false,
             fetch_local: true,
         });
     }
@@ -1803,11 +1804,12 @@ fn rt_entries_match_the_lean_table() {
     // semantics yet) is not admitted.
     for l in lean.iter() {
         let e = RT_ENTRIES.iter().find(|e| e.key == l.key).unwrap_or_else(|| panic!("{:?} not in Rust", l.key));
-        assert_eq!(RtEntry { fetch_local: true, ..*e }, *l, "row {:?}", e.key);
+        assert_eq!(RtEntry { admitted_cut: false, fetch_local: true, ..*e }, *l, "row {:?}", e.key);
     }
     for e in RT_ENTRIES.iter() {
         if !lean.iter().any(|l| l.key == e.key) {
             assert!(!e.admitted, "{:?} admitted without a MachEv row", e.key);
+            assert!(!e.admitted_cut, "{:?} admitted on the cut route without a MachEv row", e.key);
         }
     }
 }
@@ -1844,4 +1846,11 @@ fn rt_entries_invariants() {
     }
     let admitted: Vec<_> = RT_ENTRIES.iter().filter(|e| e.admitted).map(|e| e.key).collect();
     assert_eq!(admitted, [T::Yield, T::Raise, T::ApplyMfaPacked]);
+    // The cut route admits a superset (P1, 12-16: a thunk enters the relocs gate only where the
+    // call site's function carries a Route B certificate, never as a Route A callee).
+    for e in RT_ENTRIES.iter().filter(|e| e.admitted) {
+        assert!(e.admitted_cut, "{:?} admitted on Route A but not on the cut route", e.key);
+    }
+    let cut: Vec<_> = RT_ENTRIES.iter().filter(|e| e.admitted_cut).map(|e| e.key).collect();
+    assert_eq!(cut, [T::Yield, T::GcAlloc, T::Raise, T::ApplyMfaPacked]);
 }

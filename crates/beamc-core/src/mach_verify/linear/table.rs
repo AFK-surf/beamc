@@ -189,6 +189,18 @@ pub(crate) struct RtEntry {
     /// Lean row lemma, `CALLBIFDIRECT-NOT-ADMITTED`),
     /// `GcAlloc` (`GCALLOC-NOT-INSTANTIATED`), `GrowStack` (`CERTIFIED-NO-GROW` until `STACK-EXIT`).
     pub(crate) admitted: bool,
+    /// The cut route (Route B, `CUT_SWITCH`) may call it: the row has a `MachEv` row and the
+    /// call site's function carries a Route B certificate (`check_program_cut`, the paired
+    /// barrier of rule 6). Never read by the Route A gate (`check_program_strict`): a row with
+    /// `admitted_cut` and not `admitted` stays out of today's certified build, and the relocs gate
+    /// reads it only once `CUT_SWITCH` is the certified gate (#1651; P1's soundness condition,
+    /// 12-16). `admitted` implies `admitted_cut`. A gate that reads it must map each relocation
+    /// to the function it sits in (today's relocs gate looks at symbol names over the whole
+    /// object), and the cut route needs its own Lean counterpart of `certifiedRtName_three`; a
+    /// row's trusted clauses with no witness (`GCALLOC-NOT-INSTANTIATED`) are discharged by the
+    /// PR that makes a gate read this column, not by setting it.
+    #[allow(dead_code)] // read by the relocs gate under CUT_SWITCH (#1651)
+    pub(crate) admitted_cut: bool,
     /// `fetchLocal` (as `Admitted::fetch_local`); only builtin rows must say true, so `Yield` says false.
     pub(crate) fetch_local: bool,
 }
@@ -212,30 +224,32 @@ pub(crate) fn call_suspends(t: RtEntry, b: Admitted) -> bool {
 /// rows until Front C's #1704 moves onto this table) is not admitted.
 pub(crate) const RT_ENTRIES: [RtEntry; 13] = [
     RtEntry { key: NativeThunk::Yield, kind: RtKind::RtYield, footprint: 0, collects: true,
-        ctx_writes: 0, suspends: true, may_exit: true, admitted: true, fetch_local: false },
+        ctx_writes: 0, suspends: true, may_exit: true, admitted: true, admitted_cut: true, fetch_local: false },
+    // Admitted on the cut route only (12-16): R-RT-GcAlloc (`RowSem.gcAlloc`, #1603); the inline
+    // heap check's slow path is instantiated by the E2 T6 template lemma (P3, stacked on this).
     RtEntry { key: NativeThunk::GcAlloc, kind: RtKind::RtGcAlloc, footprint: 0, collects: true,
-        ctx_writes: 0, suspends: false, may_exit: true, admitted: false, fetch_local: true },
+        ctx_writes: 0, suspends: false, may_exit: true, admitted: false, admitted_cut: true, fetch_local: true },
     RtEntry { key: NativeThunk::Raise, kind: RtKind::RtRaise, footprint: 0, collects: false,
-        ctx_writes: CTX_EXC, suspends: false, may_exit: false, admitted: true, fetch_local: true },
+        ctx_writes: CTX_EXC, suspends: false, may_exit: false, admitted: true, admitted_cut: true, fetch_local: true },
     // The dispatching thunks' `suspends` / `collects` are the thunk's own: a call's value is
     // `call_suspends` / `call_collects` with the builtin row it reaches (a builtin with no row
     // counts as suspending; a trapping BIF such as a long `term_to_binary` does suspend, SF's
     // sfenv4/5).
     RtEntry { key: NativeThunk::CallBifDirect, kind: RtKind::OracleValue, footprint: FP_WORLD,
-        collects: true, ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: false, fetch_local: true },
+        collects: true, ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: false, admitted_cut: false, fetch_local: true },
     RtEntry { key: NativeThunk::ApplyMfaPacked, kind: RtKind::OracleXRet, footprint: FP_WORLD,
-        collects: true, ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: true, fetch_local: true },
+        collects: true, ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: true, admitted_cut: true, fetch_local: true },
     // `grow_stack_impl` reads no pending exit: it lowers the stack limit and returns, or ends the
     // process through `stack_exhausted` (`system_limit`), which is `STACK-EXIT`, not `may_exit`.
     RtEntry { key: NativeThunk::GrowStack, kind: RtKind::RtGrow, footprint: 0, collects: false,
         ctx_writes: CTX_STACK_LIMIT | CTX_SAVED_SP, suspends: false, may_exit: false,
-        admitted: false, fetch_local: true },
+        admitted: false, admitted_cut: false, fetch_local: true },
     // R-RT-MakeFun / R-RT-ApplyFun (Front B, #1631): resolvers, not admitted (`U-RT-FUN-ROWS`);
     // neither reads the inbound queue.
     RtEntry { key: NativeThunk::MakeFun, kind: RtKind::Resolver, footprint: 0, collects: true,
-        ctx_writes: 0, suspends: false, may_exit: true, admitted: false, fetch_local: true },
+        ctx_writes: 0, suspends: false, may_exit: true, admitted: false, admitted_cut: false, fetch_local: true },
     RtEntry { key: NativeThunk::ApplyFun, kind: RtKind::Resolver, footprint: 0, collects: true,
-        ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: false, fetch_local: true },
+        ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: false, admitted_cut: false, fetch_local: true },
     // The receive rows (Front C #1704's table; SF's C12: 11 of hello88's 12 exits happen inside a
     // suspended `recv_wait`). They read the inbound queue, so none is fetch-local; none admitted.
     // `CallRt Send` (R-RT-SEND, Front C #1704; not admitted). Source: `exports.rs:1940-1952`
@@ -248,19 +262,19 @@ pub(crate) const RT_ENTRIES: [RtEntry; 13] = [
     // busy host port suspends the sender, `enqueue_command` -> `host_queue::send_host`), may_exit
     // false (no pending exit is read), fetch_local true (it does not read the inbound queue).
     RtEntry { key: NativeThunk::Send, kind: RtKind::RtSend, footprint: FP_WORLD | FP_MAILBOX,
-        collects: false, ctx_writes: CTX_EXC, suspends: false, may_exit: false, admitted: false,
+        collects: false, ctx_writes: CTX_EXC, suspends: false, may_exit: false, admitted: false, admitted_cut: false,
         fetch_local: true },
     RtEntry { key: NativeThunk::RecvPeek, kind: RtKind::RtRecv, footprint: FP_MAILBOX,
-        collects: false, ctx_writes: 0, suspends: false, may_exit: true, admitted: false,
+        collects: false, ctx_writes: 0, suspends: false, may_exit: true, admitted: false, admitted_cut: false,
         fetch_local: false },
     RtEntry { key: NativeThunk::RecvNext, kind: RtKind::RtRecv, footprint: FP_MAILBOX,
-        collects: false, ctx_writes: 0, suspends: false, may_exit: false, admitted: false,
+        collects: false, ctx_writes: 0, suspends: false, may_exit: false, admitted: false, admitted_cut: false,
         fetch_local: false },
     RtEntry { key: NativeThunk::RecvRemove, kind: RtKind::RtRecv, footprint: FP_MAILBOX,
-        collects: false, ctx_writes: 0, suspends: false, may_exit: false, admitted: false,
+        collects: false, ctx_writes: 0, suspends: false, may_exit: false, admitted: false, admitted_cut: false,
         fetch_local: false },
     RtEntry { key: NativeThunk::RecvWait, kind: RtKind::RtRecv, footprint: FP_MAILBOX,
-        collects: true, ctx_writes: 0, suspends: true, may_exit: true, admitted: false,
+        collects: true, ctx_writes: 0, suspends: true, may_exit: true, admitted: false, admitted_cut: false,
         fetch_local: false },
 ];
 
