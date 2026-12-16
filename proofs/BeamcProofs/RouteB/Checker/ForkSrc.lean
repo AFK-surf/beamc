@@ -609,7 +609,8 @@ def ArmDecideSound (E : Env)
 
 /-- **The fact a step pushes onto `decided` is true** (strong form): if `ps'`'s decided facts are
 `ps`'s plus one `(c, bv)`, then `c` denotes `bv` (as a `Fails` node or as a Boolean value) in `ar'`.
-What a step that pushes nothing satisfies vacuously. -/
+What a step that pushes nothing satisfies vacuously; a step pushing more than one fact is not
+constrained by it (arm rows and terminators push at most one). -/
 def PushTrue (E : Env) (ar' : ssa_sym.sym.Arena)
     (ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P) : Prop :=
   ∀ (c : U32) (bv : Bool), ps'.decided.val = ps.decided.val ++ [(c, bv)] →
@@ -2407,9 +2408,11 @@ state with the arm's assumption added, true on the path taken), `wfM` (the final
 formed: the walk's closing `arena_facts_ok`). Block parameters being distinct follows from `uniq`
 (`params_nodup_of_uniq`).
 
-For `Inv` = `DecTrue` (the decided part of the run invariant), `decTrue_armInv` and
-`decTrue_invStart` discharge `ainv` and `invStart`, leaving `dec` = B3's `derive_sound`; and
-`decTrue_merge` gives `DecTrue` at `merge` from the conclusion's `pR.decided = ps.decided`. -/
+For `Inv` = `DecJ E J` (the decided facts true, and any `Shaped`-invariant `J`, in use source 1's
+literals and source 4's facts true), `decJ_armInv` and `decJ_invStart` discharge `ainv` and
+`invStart`, leaving `dec` = B3's `derive_sound` with Γ = source 1 + source 3 + source 4; and
+`decJ_merge` gives it back at `merge` from the conclusion's `Shaped ps pR` and
+`pR.decided = ps.decided`. -/
 theorem fork_sound (runtime : Runtime World) (code : Program) (names : ExtCtx)
     {f : ssa.SsaFunction} {base m : Nat} {entry : List ssa.ValId} {link : Link}
     {px : BeamcCore.CertCheck.certfmt.PathExt} {bF : Usize}
@@ -2560,18 +2563,24 @@ theorem fork_sound (runtime : Runtime World) (code : Program) (names : ExtCtx)
     obtain ⟨s', tr, steps, er, md, pc, envM, wfM', rc⟩ := finish _ _ (List.prefix_refl _) pendA keptA
     exact ⟨s', tr, steps, er, md, pc, envM, wfM', rc, pre01.trans pM2, frame⟩
 
-/-! ## The premises can hold together: `Inv` = every decided fact is true
+/-! ## The premises can hold together: `Inv` = the decided facts are true, and `J`
 
 `fork_sound`'s named premises `dec`, `ainv` and `invStart` are about one `Inv`. Here they are
-instantiated with the decided part of the run invariant, `DecTrue` (every fact on `decided` holds in
-the strong form). `ainv` and `invStart` are proved for it (`invStart` from the walk's own
-`DecTrue` at the fork), so for this `Inv` the only premise left is `dec`, which is exactly B3's
-`derive_sound` with `DecTrue` as Γ. -/
+instantiated with `DecJ E J`: every fact on `decided` holds in the strong form (`DecTrue`), and `J`,
+any predicate an arm cannot break (`Shaped`-invariant: an arm moves only `env`, `decided` and
+`next_dec`). In use `J` is "source 1's path literals (`lit_at`) and source 4's `facts` are true",
+the rest of `derive_run`'s Γ. `ainv` and `invStart` are proved for every such `J` (`invStart` from
+the walk's own `DecJ` at the fork), and `decJ_merge` gives it back at `merge`; for this `Inv` the
+only premise left is `dec`, `derive_sound` with Γ = source 1 + source 3 + source 4. -/
 
 /-- **Every decided fact is true** (strong form) in arena `a`. -/
 def DecTrue (E : Env) (a : ssa_sym.sym.Arena) (q : BeamcCore.CertCheck.certcheck_mach.path_check.P) : Prop :=
   ∀ (c : U32) (bv : Bool), (c, bv) ∈ q.decided.val →
     denoteFails (absArena a) E c.val = some bv ∨ denote (absArena a) E c.val = some (.bool bv)
+
+/-- The instance: the decided facts are true, and `J`. -/
+def DecJ (E : Env) (J : ssa_sym.sym.Arena → BeamcCore.CertCheck.certcheck_mach.path_check.P → Prop) (a : ssa_sym.sym.Arena) (q : BeamcCore.CertCheck.certcheck_mach.path_check.P) : Prop :=
+  DecTrue E a q ∧ J a q
 
 theorem denoteFails_lt' {ar : Arena} {E : Env} {i : Nat} {b : Bool} (h : denoteFails ar E i = some b) :
     i < ar.length := by
@@ -2601,13 +2610,17 @@ theorem decTrue_step {E : Env} {ar ar' : ssa_sym.sym.Arena} {ps ps' : BeamcCore.
     · exact inv z (pre.trans pz) c bv hm
     · exact fact_mono pz (pt c bv d)
 
-/-- **`ainv` holds for `DecTrue`** (given `dec`, which only supplies that arenas grow). -/
-theorem decTrue_armInv {E : Env} {f : ssa.SsaFunction} {px : BeamcCore.CertCheck.certfmt.PathExt}
-    {pre_len : U32} {pre_env : Slice U32} (dec : ArmDecideSound E (DecTrue E)) :
-    ArmInv E f px pre_len pre_env (DecTrue E) where
+/-- **`ainv` holds for `DecJ E J`** (given `dec`, which only supplies that arenas grow), for any `J`
+an arm step cannot break. -/
+theorem decJ_armInv {E : Env} {f : ssa.SsaFunction} {px : BeamcCore.CertCheck.certfmt.PathExt}
+    {pre_len : U32} {pre_env : Slice U32} {J : ssa_sym.sym.Arena → BeamcCore.CertCheck.certcheck_mach.path_check.P → Prop}
+    (jshape : ∀ a q q', Shaped q q' → J a q → J a q') (dec : ArmDecideSound E (DecJ E J)) :
+    ArmInv E f px pre_len pre_env (DecJ E J) where
   row := by
     intro ar ps b k w ar' ps' w' row nov bound pt inv
-    refine decTrue_step (arm_row_prefix dec row nov bound) ?_ pt inv
+    have pre := arm_row_prefix dec row nov bound
+    refine fun z pz => ⟨decTrue_step pre ?_ pt (fun z hz => (inv z hz).1) z pz,
+      jshape _ _ _ (shaped_row row) (inv z (pre.trans pz)).2⟩
     obtain ⟨blk, ins, hb, hk, ⟨-, -, rfl⟩ | ⟨uses, args, ar1, s3, ar2, vi, i1, hu, hs, nov1, hn,
       hq, nov2, hd, hne, -, -, eff⟩⟩ := arm_row_none row
     · exact .inl rfl
@@ -2617,7 +2630,9 @@ theorem decTrue_armInv {E : Env} {f : ssa.SsaFunction} {px : BeamcCore.CertCheck
         exact .inr ⟨_, by rw [hps]; exact BeamcProofs.Ssa.push_ok _ _ _ hv⟩
   term := by
     intro ar ps b w t a ar' ps' w' term nov bound pt inv
-    refine decTrue_step ((arm_term_next_facts dec term).2.2.2 bound) ?_ pt inv
+    have pre := (arm_term_next_facts dec term).2.2.2 bound
+    refine fun z pz => ⟨decTrue_step pre ?_ pt (fun z hz => (inv z hz).1) z pz,
+      jshape _ _ _ (shaped_term term) (inv z (pre.trans pz)).2⟩
     obtain ⟨blk', uses, ops, ar1, cond, edges, e, arm, hb', hj, hu, hs, nov1, hn, hts, he, het, hav, eff⟩ :=
       arm_term_next term
     rcases eff with ⟨-, -, rfl⟩ | ⟨-, -, ps1, v, hdec, -, hv, rfl⟩
@@ -2625,35 +2640,39 @@ theorem decTrue_armInv {E : Env} {f : ssa.SsaFunction} {px : BeamcCore.CertCheck
     · obtain ⟨n, rfl⟩ := arm_decide_shape hdec
       exact .inr ⟨_, BeamcProofs.Ssa.push_ok _ _ _ hv⟩
   bind := by
-    intro ar ps t a ps' bind inv z pz c bv hm
+    intro ar ps t a ps' bind inv z pz
+    refine ⟨fun c bv hm => ?_, jshape _ _ _ (shaped_bind bind) (inv z pz).2⟩
     obtain ⟨-, -, -, hps, -⟩ := arm_bind_spec bind
     rw [hps] at hm
-    exact inv z pz c bv hm
+    exact (inv z pz).1 c bv hm
 
-/-- **`invStart` holds for `DecTrue`**, given the walk's own `DecTrue` at the fork. -/
-theorem decTrue_invStart {E : Env} {ar : ssa_sym.sym.Arena} {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P}
-    (h0 : ∀ z, absArena ar <+: absArena z → DecTrue E z ps) :
+/-- **`invStart` holds for `DecJ E J`**, given the walk's own `DecJ` at the fork. -/
+theorem decJ_invStart {E : Env} {ar : ssa_sym.sym.Arena} {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P} {J : ssa_sym.sym.Arena → BeamcCore.CertCheck.certcheck_mach.path_check.P → Prop}
+    (jshape : ∀ a q q', Shaped q q' → J a q → J a q')
+    (h0 : ∀ z, absArena ar <+: absArena z → DecJ E J z ps) :
     ∀ (a : ssa_sym.sym.Arena) (q : BeamcCore.CertCheck.certcheck_mach.path_check.P) (c : U32) (bv : Bool),
       absArena ar <+: absArena a → Shaped ps q → q.env = ps.env →
       q.decided.val = ps.decided.val ++ [(c, bv)] → denote (absArena a) E c.val = some (.bool bv) →
-      ∀ z, absArena a <+: absArena z → DecTrue E z q := by
-  intro a q c bv pa _ _ d hc z pz c' bv' hm
+      ∀ z, absArena a <+: absArena z → DecJ E J z q := by
+  intro a q c bv pa sh _ d hc z pz
+  refine ⟨fun c' bv' hm => ?_, jshape _ _ _ sh (h0 z (pa.trans pz)).2⟩
   rw [d, List.mem_append, List.mem_singleton] at hm
   rcases hm with hm | e
-  · exact h0 z (pa.trans pz) c' bv' hm
+  · exact (h0 z (pa.trans pz)).1 c' bv' hm
   · obtain ⟨rfl, rfl⟩ := Prod.mk.inj e
     exact fact_mono pz (.inr hc)
 
-/-- **`DecTrue` at `merge`**: `fork_sound` restores `decided` (`pR.decided = ps.decided`) and
-returns `ar <+: arM`, so the walk's `DecTrue` at the fork holds after it, on every larger arena. The
-decided part of the run invariant does not read `next_dec`, the only field the fork leaves
-changed. -/
-theorem decTrue_merge {E : Env} {ar arM : ssa_sym.sym.Arena} {ps pR : BeamcCore.CertCheck.certcheck_mach.path_check.P}
-    (h0 : ∀ z, absArena ar <+: absArena z → DecTrue E z ps) (pre : absArena ar <+: absArena arM)
-    (d : pR.decided.val = ps.decided.val) :
-    ∀ z, absArena arM <+: absArena z → DecTrue E z pR := by
-  intro z pz c bv hm
+/-- **`DecJ` at `merge`**: `fork_sound` restores `decided` (`pR.decided = ps.decided`), returns
+`Shaped ps pR` and `ar <+: arM`, so the walk's `DecJ` at the fork holds after it, on every larger
+arena. -/
+theorem decJ_merge {E : Env} {ar arM : ssa_sym.sym.Arena} {ps pR : BeamcCore.CertCheck.certcheck_mach.path_check.P} {J : ssa_sym.sym.Arena → BeamcCore.CertCheck.certcheck_mach.path_check.P → Prop}
+    (jshape : ∀ a q q', Shaped q q' → J a q → J a q')
+    (h0 : ∀ z, absArena ar <+: absArena z → DecJ E J z ps) (pre : absArena ar <+: absArena arM)
+    (sh : Shaped ps pR) (d : pR.decided.val = ps.decided.val) :
+    ∀ z, absArena arM <+: absArena z → DecJ E J z pR := by
+  intro z pz
+  refine ⟨fun c bv hm => ?_, jshape _ _ _ sh (h0 z (pre.trans pz)).2⟩
   rw [d] at hm
-  exact h0 z (pre.trans pz) c bv hm
+  exact (h0 z (pre.trans pz)).1 c bv hm
 
 end BeamcProofs.SsaSym.Ext
