@@ -7,6 +7,7 @@ import BeamcProofs.Top.NativeFrameJumpX86
 import BeamcProofs.Top.NativeRedsInstX86
 import BeamcProofs.Top.NativeRedsAtInstX86
 import BeamcProofs.Top.RegLtStrict
+import BeamcProofs.Top.NoLiteralLeaCut
 import BeamcProofs.Top.NativeCallFieldX86
 import BeamcProofs.Top.NativeAheadInstX86
 import BeamcProofs.Top.NativeSitePlainX86
@@ -162,7 +163,7 @@ theorem nativeMachEv_x86 {World : Type} {obj : Image}
     (Sim.F0.CertBridge.hreg_of_strict hstrict rfl) (Sim.F0.CertBridge.hfreg_of_strict hstrict)
     (Sim.F0.CertBridge.hpreg_of_strict hstrict rfl) (Sim.F0.CertBridge.hmask_of_strict hstrict rfl)
     (Sim.F0.CertBridge.hfr_of_strict hstrict) (Sim.F0.CertBridge.hleaSym_of_strict hstrict rfl)
-    (Sim.F0.CertBridge.noLiteralLea_of_strict hstrict) quietI (fun _ => rfl) P D
+    (BeamcProofs.Top.NoLiteralLeaCut.noLiteralLea_of_compileSpec cs certified_certifiedMode) quietI (fun _ => rfl) P D
     (LeaSymXZoneX86.leaSymXZone_instX86 ht hv hdj.2)
   have F : X86OpFacts (Image.ofProgram final).text (Image.ofProgram final).relocs obj.redsSites
       Sim.F0.AbiWitness.abiReal

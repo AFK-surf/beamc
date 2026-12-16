@@ -1979,7 +1979,7 @@ mod tests {
 
 pub use path_check::{
     barrier_key, bif_first, check_function_cut, check_mach, check_mach_listed, check_program_cut, cut_abi, cut_arg_loc, cut_args_fit,
-    instr_sym as instr_sym_mach, Abi, CUT_ABI, CUT_NO_CERT, CUT_NO_SEGMENTS,
+    instr_sym as instr_sym_mach, Abi, CUT_ABI, CUT_LITERAL_LEA, CUT_NO_CERT, CUT_NO_SEGMENTS,
 };
 
 mod path_check {
@@ -2369,6 +2369,12 @@ mod path_check {
     /// a BEAM argument location the contract format can name (register or process-context x
     /// register).
     pub const CUT_ABI: u8 = 72;
+    /// Refusal code of `check_program_cut` when the function takes a literal-pool address
+    /// (`LeaSym _ (Literal _)`, `mach_verify::cert::no_literal_lea`, the strict route's reason 69).
+    /// Route B proves only that the symbol `beamc_lit_n` is loaded, not that the object there is
+    /// literal `n` (ISA-DATA-RELOC); until that is proved, the certified build refuses it here too
+    /// (CUT-NO-LITERAL-LEA).
+    pub const CUT_LITERAL_LEA: u8 = 73;
 
     /// Do all `nparams` BEAM arguments have an entry location the contract format names (one of
     /// `ri.args`, else an x-register word of the process context)?
@@ -2422,7 +2428,7 @@ mod path_check {
     /// exactly the producer's cut labels, and `check_mach` must return `VALID`.
     ///
     /// `(fi, code)` of the first function refused (`code` a `check_mach` code or one of
-    /// `CUT_NO_SEGMENTS` / `CUT_NO_CERT` / `CUT_ABI`); `(n, VALID)` when all `n` are accepted.
+    /// `CUT_LITERAL_LEA` / `CUT_NO_SEGMENTS` / `CUT_NO_CERT` / `CUT_ABI`); `(n, VALID)` when all `n` are accepted.
     pub fn check_program_cut(
         low: &crate::lower_rt::LowProgram,
         target: crate::Target,
@@ -2487,6 +2493,9 @@ mod path_check {
         let mf = &mach.functions[fi];
         if fi >= certs.len() {
             return CUT_NO_CERT;
+        }
+        if !crate::mach_verify::cert::no_literal_lea(mf) {
+            return CUT_LITERAL_LEA;
         }
         let cert = &certs[fi];
         let mut ar = Arena::new();

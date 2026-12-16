@@ -40,3 +40,31 @@ fn missing_or_mislabelled_certificates_are_refused() {
     let bad = beamc_core::compile_program_certified_cut(&[F0], Target::LinuxX86_64, &w);
     assert_eq!(bad.map(|_| ()).map_err(|e| e.stage), Err("cut_check"));
 }
+
+/// CUT-NO-LITERAL-LEA: Route B proves only that a literal's symbol `beamc_lit_n` is loaded, not
+/// that the object there is literal `n` (ISA-DATA-RELOC), so a function that takes a literal-pool
+/// address (`LeaSym _ (Literal _)`) is refused (`CUT_LITERAL_LEA`), as the strict route refuses
+/// it (reason 69). F0's selection with a dead scratch write put before a `Ret`: as a `MovRI` it is
+/// accepted, as a literal's `LeaSym` it is refused (without the check Route B accepted it too).
+#[test]
+fn a_literal_pool_address_is_refused_by_route_b() {
+    use beamc_core::certcheck_mach::{check_function_cut, CUT_LITERAL_LEA};
+    use beamc_core::mach::{MachOp, SymRef};
+    let (low, mach) =
+        beamc_core::certified_selection(&[F0], Target::LinuxX86_64, &ProgramWitness::default()).expect("certified selection");
+    let fi = 0;
+    let ret = mach.functions[fi].ops.iter().position(|op| matches!(op, MachOp::Ret)).expect("a Ret");
+    let with = |op: MachOp| {
+        let mut m = mach.clone();
+        m.functions[fi].ops.insert(ret, op);
+        let (certs, why) = beamc_oracle::cut_cert::cut_certs(&low, &m);
+        let sigs: Vec<(u32, u32)> = m.functions.iter().map(|f| (f.nparams, f.nrets)).collect();
+        (check_function_cut(&low, Target::LinuxX86_64, &m, &certs, &sigs, fi), why[fi].clone())
+    };
+    let dst = 11;
+    let (mov, why) = with(MachOp::MovRI { dst, imm: 0 });
+    assert_eq!((mov, why), (beamc_core::opt_verify::VALID, None), "a dead scratch write is accepted");
+    let (lea, why) = with(MachOp::LeaSym { dst, sym: SymRef::Literal(0) });
+    eprintln!("literal lea: code {lea}, oracle {why:?}");
+    assert_eq!(lea, CUT_LITERAL_LEA);
+}

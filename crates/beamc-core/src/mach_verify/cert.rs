@@ -623,8 +623,10 @@ fn export_arities_ok(prog: &LowProgram, f: &SsaFunction) -> bool {
     ok
 }
 
-/// No op of `mf` is `LeaSym _ (Literal _)` (reason 69).
-fn no_literal_lea(mf: &PhysMachFunction) -> bool {
+/// No op of `mf` is `LeaSym _ (Literal _)` (reason 69). Shared with Route B
+/// (`certcheck_mach::check_function_cut`, `CUT_LITERAL_LEA`): neither route models the image's
+/// data relocation for a literal-pool address yet (ISA-DATA-RELOC).
+pub fn no_literal_lea(mf: &PhysMachFunction) -> bool {
     let mut ok = true;
     let mut k = 0;
     while ok && k < mf.ops.len() {
