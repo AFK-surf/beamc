@@ -201,6 +201,19 @@ inductive certfmt.Decision where
   Std.U32 →
   Std.U32 →
   certfmt.Decision
+| Derive : Std.U32 → Std.U32 → Std.U32 → certfmt.Decision
+| Fork : Std.U32 → certfmt.Decision
+
+/-- [beamc_core::certcheck_derive::Step]
+    Source: 'crates/beamc-core/src/certcheck_derive.rs'
+    Visibility: public -/
+structure certcheck_derive.Step where
+  row : Std.U16
+  a : Std.U32
+  b : Std.U32
+  c : Std.U32
+  d : Std.U32
+  k : Std.U64
 
 /-- [beamc_core::certfmt::PathExt]
     Source: 'crates/beamc-core/src/certfmt.rs'
@@ -211,6 +224,7 @@ structure certfmt.PathExt where
   tgt_decisions : alloc.vec.Vec (Std.U32 × certfmt.Decision)
   infeasible_fact : Std.U32
   word_premises : alloc.vec.Vec certfmt.WordPremise
+  derive_steps : alloc.vec.Vec certcheck_derive.Step
 
 /-- [beamc_core::certfmt::Claim]
     Source: 'crates/beamc-core/src/certfmt.rs'
@@ -279,6 +293,45 @@ structure opt_verify.cut.Edges where
   edges : alloc.vec.Vec (alloc.vec.Vec Std.U32)
   base : alloc.vec.Vec Std.Usize
   total : Std.Usize
+
+/-- [beamc_core::certcheck_word::Lits]
+    Source: 'crates/beamc-core/src/certcheck_word.rs'
+    Visibility: public -/
+structure certcheck_word.Lits where
+  v : alloc.vec.Vec (Std.U32 × Bool)
+
+/-- [beamc_core::certcheck_derive::Gamma]
+    Source: 'crates/beamc-core/src/certcheck_derive.rs'
+    Visibility: public -/
+structure certcheck_derive.Gamma where
+  epoch : Std.U32
+  lits : certcheck_word.Lits
+  vals : alloc.vec.Vec (Std.U32 × Bool)
+  lit_kinds : alloc.vec.Vec (Std.U32 × Std.U64)
+  unborn : alloc.vec.Vec Std.U32
+  goal : Std.U32
+
+/-- [beamc_core::certcheck_derive::Dom]
+    Source: 'crates/beamc-core/src/certcheck_derive.rs'
+    Visibility: public -/
+structure certcheck_derive.Dom where
+  z : Std.U64
+  o : Std.U64
+  slo : Std.I64
+  shi : Std.I64
+  ulo : Std.U64
+  uhi : Std.U64
+
+/-- [beamc_core::certcheck_derive::St]
+    Source: 'crates/beamc-core/src/certcheck_derive.rs'
+    Visibility: public -/
+structure certcheck_derive.St where
+  doms : alloc.vec.Vec (Std.U32 × certcheck_derive.Dom)
+  ex : alloc.vec.Vec (Std.U32 × Std.U64)
+  rel : alloc.vec.Vec (Std.U8 × Std.U32 × Std.U32)
+  vals : alloc.vec.Vec (Std.U32 × Bool)
+  bottom : Bool
+  bad : Bool
 
 /-- [beamc_core::certcheck_mach::Leaf]
     Source: 'crates/beamc-core/src/certcheck_mach.rs'
@@ -382,6 +435,7 @@ inductive opt_verify.seg.StepKind where
   Std.U32 →
   alloc.vec.Vec Std.U64 →
   alloc.vec.Vec Std.U32 →
+  alloc.vec.Vec opt_verify.seg.Loc →
   opt_verify.seg.StepKind
 | Gc :
   Std.U32 →
@@ -428,12 +482,7 @@ structure certcheck_mach.path_check.Bar where
   imm : alloc.vec.Vec Std.U64
   args : alloc.vec.Vec Std.U32
   results : alloc.vec.Vec Std.U32
-
-/-- [beamc_core::certcheck_word::Lits]
-    Source: 'crates/beamc-core/src/certcheck_word.rs'
-    Visibility: public -/
-structure certcheck_word.Lits where
-  v : alloc.vec.Vec (Std.U32 × Bool)
+  epoch : Std.U32
 
 /-- [beamc_core::certcheck_mach::path_check::P]
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
@@ -453,6 +502,8 @@ structure certcheck_mach.path_check.P where
   heap : Std.U32
   heap0 : Std.U32
   bar_res : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32))
+  decided : alloc.vec.Vec (Std.U32 × Bool)
+  facts : alloc.vec.Vec (Std.U32 × Bool)
 
 /-- [beamc_core::ssa_sym::ssa::TermSym]
     Source: 'crates/beamc-core/src/ssa_sym/ssa.rs'
@@ -490,6 +541,25 @@ inductive certcheck_mach.path_check.RowOut where
 | Left : Std.U32 → alloc.vec.Vec Std.U32 → certcheck_mach.path_check.RowOut
 | Bad : Std.U8 → certcheck_mach.path_check.RowOut
 
+/-- [beamc_core::certcheck_mach::path_check::ArmStep]
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[discriminant isize]
+inductive certcheck_mach.path_check.ArmStep where
+| Next :
+  Std.U32 →
+  alloc.vec.Vec Std.U32 →
+  certcheck_mach.path_check.ArmStep
+| Closed : certcheck_mach.path_check.ArmStep
+| Bad : Std.U8 → certcheck_mach.path_check.ArmStep
+
+/-- [beamc_core::certcheck_mach::path_check::ArmOut]
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[discriminant isize]
+inductive certcheck_mach.path_check.ArmOut where
+| Merge : alloc.vec.Vec Std.U32 → certcheck_mach.path_check.ArmOut
+| Closed : certcheck_mach.path_check.ArmOut
+| Bad : Std.U8 → certcheck_mach.path_check.ArmOut
+
 /-- [beamc_core::mach_verify::segprod::SegOut]
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
     Visibility: public -/
@@ -512,6 +582,7 @@ structure mach_verify.segprod.Task where
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 structure mach_verify.segprod.Stub where
   sp : Std.U32
+  collects : Bool
   regs : alloc.vec.Vec Std.U32
   back : Std.U32
   alloc_words : Option Std.U64
@@ -562,6 +633,7 @@ structure mach_verify.segprod.StubScan where
   ok : Bool
   called : Bool
   gc_alloc : Bool
+  collects : Bool
   has_words : Bool
   words : Std.U64
   sp : Std.U32
