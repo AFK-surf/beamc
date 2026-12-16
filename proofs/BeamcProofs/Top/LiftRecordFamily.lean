@@ -2262,7 +2262,7 @@ subject. `listed`: the instruction's effect lists the fail label. -/
 theorem subject_guard_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame) {external : Exports}
-    (projected : LiftSsaExt.program core external funIndex = some program)
+    (projected : LiftSsaExt.program core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop)
@@ -2289,7 +2289,7 @@ theorem subject_guard_site {runtime : Runtime World} {source : LiftGuard.SourceP
       ssa.lift.result_primitive cond op (LiftGuard.singletonArgument subject) none = ok instruction →
       site.fn.val_types.val[cond.val]? = some .Bool →
       ∀ body, program.lowerInstr (.ofProgram core) site.fn site.base site.entry.params.val instruction
-        (CoreToFullSsa.programLink core real.funTable) = some body →
+        (CoreToFullSsa.programLink core) = some body →
       body = .primitive P [CoreToFullSsa.operand site.entry.params.val subject]
         [CoreToFullSsa.slot site.entry.params.val cond] none)
     (agree : ∀ (caller : Nat) (proc : Process World), P.eval runtime caller proc [value] = .values [.bool passes] proc [])
@@ -2335,7 +2335,8 @@ theorem subject_guard_site {runtime : Runtime World} {source : LiftGuard.SourceP
     rw [appended]; exact List.prefix_append _ _
   have afterBelow : after.val_types.val.length < 2 ^ 32 := valuesFit
   -- the subject read
-  obtain ⟨ready, events, readPrefix, done, subjectRead, grows⟩ :=
+  let events : Trace := []
+  obtain ⟨ready, readPrefix, done, subjectRead, grows⟩ :=
     LiftReadPrefix.read_step site projected unique fits (LiftReadPrefix.ReadDone.start site) readRun decoded
       read range linked readLits readRowAt readLater
       (LiftMixed.types_kept_of_prefix (readTypes.trans typesKept)) site.lifted.fits.2
