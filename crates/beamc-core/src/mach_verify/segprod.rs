@@ -81,6 +81,9 @@ pub const ERR_NATIVE_THUNK: u16 = 18;
 pub const ERR_CALLRT: u16 = 19;
 pub const ERR_OP: u16 = 20;
 pub const ERR_BIFCMP_EXACT: u16 = 21;
+/// A cold stub saves a register that its row roots in the register, not at the save slot (the
+/// restore would reload the stale word over the relocated one).
+pub const ERR_STUB_SAVED_REG_ROOT: u16 = 22;
 
 /// A short name of refusal `c` (census tables).
 pub fn err_name(c: u16) -> &'static str {
@@ -105,6 +108,7 @@ pub fn err_name(c: u16) -> &'static str {
         ERR_NATIVE_THUNK => "native-thunk",
         ERR_CALLRT => "op:CallRt",
         ERR_BIFCMP_EXACT => "bifcmp-exact-not-constant",
+        ERR_STUB_SAVED_REG_ROOT => "stub-saved-reg-root",
         _ => "op",
     }
 }
@@ -135,6 +139,8 @@ struct Task {
 struct Stub {
     sp: u32,
     regs: Vec<u32>,
+    /// The save slot (`[sp + off]`) of each of `regs`.
+    slots: Vec<i32>,
     back: u32,
     /// A `GcAlloc` stub: the words it asks for (`MovRI` into the second argument register).
     alloc_words: Option<u64>,
@@ -958,6 +964,7 @@ fn stub_at(p: &Prod, mf: &PhysMachFunction, l: u32) -> Option<Stub> {
     let mut used: Vec<bool> = Vec::new();
     used.resize(loads.len(), false);
     let mut regs: Vec<u32> = Vec::new();
+    let mut slots: Vec<i32> = Vec::new();
     let mut s = 0;
     while s < saves.len() && ok {
         let mut hit = false;
@@ -971,13 +978,14 @@ fn stub_at(p: &Prod, mf: &PhysMachFunction, l: u32) -> Option<Stub> {
         }
         if hit {
             regs.push(saves[s].0);
+            slots.push(saves[s].1);
         } else {
             ok = false;
         }
         s += 1;
     }
     if ok {
-        Some(Stub { sp, regs, back, alloc_words: if gc_alloc { words } else { None } })
+        Some(Stub { sp, regs, slots, back, alloc_words: if gc_alloc { words } else { None } })
     } else {
         None
     }
@@ -1494,46 +1502,93 @@ fn exc_check(p: &Prod, mf: &PhysMachFunction, pos: usize, cond: Cond) -> bool {
     out
 }
 
+/// Is the 8-byte slot `[sp + off]` a `StackSlot` root of safepoint `safepoint`'s row?
+fn slot_root(mf: &PhysMachFunction, safepoint: u32, off: i32) -> bool {
+    let mut found = false;
+    if safepoint != NONE && (safepoint as usize) < mf.safepoints.len() {
+        let rs = &mf.safepoints[safepoint as usize].roots;
+        let mut i = 0;
+        while i < rs.len() {
+            match rs[i].loc_kind {
+                GcLocKind::StackSlot => {
+                    if rs[i].reg_or_slot as i32 == off {
+                        found = true;
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+    }
+    found
+}
+
+fn has_loc(v: &[Loc], x: Loc) -> bool {
+    let mut found = false;
+    let mut i = 0;
+    while i < v.len() {
+        if v[i] == x {
+            found = true;
+        }
+        i += 1;
+    }
+    found
+}
+
+/// **T6**: the roots and kept registers of a cold stub with a safepoint. A saved register is a
+/// root exactly when its save slot is a `StackSlot` root of the stub's row (`mach` roots a live
+/// `Term` in a caller-saved register at its save slot); any other saved register holds an unboxed
+/// scalar and is kept (the restore reloads it unchanged, and an unboxed integer may equal a live
+/// tagged pointer, so it must not be relocated). A saved register the row roots in the register
+/// itself (`PhysReg`) with a non-root slot: refused (the restore would reload the stale word over
+/// the relocated one). Then every register root of the row the stub does not save; its slot roots
+/// are dropped (the restores reload the saved registers).
+fn stub_roots(p: &Prod, mf: &PhysMachFunction, ar: &mut Arena, stub: &Stub, s: i64) -> Result<(Vec<Loc>, Vec<Loc>), u16> {
+    let more = gc_roots(p, mf, ar, stub.sp, s);
+    let mut rs: Vec<Loc> = Vec::new();
+    let mut kept: Vec<Loc> = Vec::new();
+    let mut bad = false;
+    let mut i = 0;
+    while i < stub.regs.len() {
+        let r = stub.regs[i];
+        if slot_root(mf, stub.sp, stub.slots[i]) {
+            rs.push(Loc::Reg(r));
+        } else if has_loc(&more, Loc::Reg(r)) {
+            bad = true;
+        } else {
+            kept.push(Loc::Reg(r));
+        }
+        i += 1;
+    }
+    let mut j = 0;
+    while j < more.len() {
+        if let Loc::Reg(r) = more[j] {
+            if !has_u32(&stub.regs, r) && !has_loc(&rs, Loc::Reg(r)) {
+                rs.push(Loc::Reg(r));
+            }
+        }
+        j += 1;
+    }
+    if bad {
+        return Err(ERR_STUB_SAVED_REG_ROOT);
+    }
+    Ok((rs, kept))
+}
+
 /// `Jcc cond label` at `pos` (T4, T6, T11).
 fn jcc(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64, cond: Cond, label: u32, on_path: &Vec<u32>, first: &mut u32, prev: &mut u32, sub: &mut Vec<Task>) -> Result<Op, u16> {
     if let Some(stub) = stub_at(p, mf, label) {
         // T6: one one-sided `Gc` (taken on every path: an over-approximation of the hot path
         // that skips it), then the code it jumps back to.
-        let roots = if stub.sp == NONE {
-            gc_roots(p, mf, ar, NONE, s)
+        let (roots, kept) = if stub.sp == NONE {
+            (gc_roots(p, mf, ar, NONE, s), Vec::new())
         } else {
-            let mut rs: Vec<Loc> = Vec::new();
-            let mut i = 0;
-            while i < stub.regs.len() {
-                rs.push(Loc::Reg(stub.regs[i]));
-                i += 1;
-            }
-            let more = gc_roots(p, mf, ar, stub.sp, s);
-            let mut j = 0;
-            while j < more.len() {
-                if let Loc::Reg(r) = more[j] {
-                    if !has_u32(&stub.regs, r) {
-                        let mut dup = false;
-                        let mut k = 0;
-                        while k < rs.len() {
-                            if rs[k] == Loc::Reg(r) {
-                                dup = true;
-                            }
-                            k += 1;
-                        }
-                        if !dup {
-                            rs.push(Loc::Reg(r));
-                        }
-                    }
-                }
-                j += 1;
-            }
-            rs
+            stub_roots(p, mf, ar, &stub, s)?
         };
         let keep: Vec<u32> = if stub.sp == NONE { arg_regs(p) } else { stub.regs.clone() };
         push_rt_clobbers(p, first, prev, &keep)?;
         let room = heap_room(p, mf, pos, &stub);
-        let g = push_step(p, StepKind::Gc { sp: stub.sp, roots, kept: Vec::new(), room }, Vec::new())?;
+        let g = push_step(p, StepKind::Gc { sp: stub.sp, roots, kept, room }, Vec::new())?;
         link(p, first, *prev, g);
         *prev = g;
         if cut_label(p, stub.back) && stub.back != 0 {
@@ -1771,10 +1826,30 @@ mod tests {
         let k = kinds(&out.segs[0]);
         assert!(!k.contains(&4));
         let gc = out.segs[0].steps.iter().find(|s| matches!(s.kind, StepKind::Gc { .. })).unwrap();
-        // Roots: the saved register, and rbp (CSR index 1).
-        if let StepKind::Gc { roots, .. } = &gc.kind {
-            assert_eq!(roots, &alloc::vec![Loc::Reg(7), Loc::Reg(5)]);
+        // Roots: rbp (CSR index 1). The saved register's slot is not a root of the row (an
+        // unboxed scalar): kept, not relocated.
+        if let StepKind::Gc { roots, kept, .. } = &gc.kind {
+            assert_eq!(roots, &alloc::vec![Loc::Reg(5)]);
+            assert_eq!(kept, &alloc::vec![Loc::Reg(7)]);
         }
+        // Its save slot a `StackSlot` root (a live `Term`): the saved register is a root.
+        let mut term = csr.clone();
+        term.roots.push(StackMapRoot { loc_kind: GcLocKind::StackSlot, root_kind: GcRootKind::TaggedTerm, reg_or_slot: 0 });
+        let out1 = run(&stub_fn(stub(7), term)).unwrap();
+        let gc1 = out1.segs[0].steps.iter().find(|s| matches!(s.kind, StepKind::Gc { .. })).unwrap();
+        if let StepKind::Gc { roots, kept, .. } = &gc1.kind {
+            assert_eq!(roots, &alloc::vec![Loc::Reg(7), Loc::Reg(5)]);
+            assert!(kept.is_empty());
+        }
+        // A saved register (rbp) the row roots in the register, its slot not a root: refused.
+        let saved_csr = alloc::vec![
+            MachOp::Store { src: 5, base: 4, off: 0 },
+            MachOp::MovRI { dst: 6, imm: 3 },
+            MachOp::CallRt { sym: RtSym::GcAlloc, safepoint: 0 },
+            MachOp::Load { dst: 5, base: 4, off: 0 },
+            MachOp::Jmp { label: 2 },
+        ];
+        assert_eq!(run(&stub_fn(saved_csr, csr.clone())).err(), Some(ERR_STUB_SAVED_REG_ROOT));
         // A restore into another register: not the stub pattern, an explicit branch.
         let out2 = run(&stub_fn(stub(1), csr)).unwrap();
         assert!(kinds(&out2.segs[0]).contains(&4));

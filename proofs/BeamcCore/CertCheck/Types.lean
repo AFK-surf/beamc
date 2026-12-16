@@ -514,6 +514,7 @@ structure mach_verify.segprod.Task where
 structure mach_verify.segprod.Stub where
   sp : Std.U32
   regs : alloc.vec.Vec Std.U32
+  slots : alloc.vec.Vec Std.I32
   back : Std.U32
   alloc_words : Option Std.U64
 
