@@ -35,6 +35,14 @@ writes and the same memory (`HoldsM.mem`). -/
 def CmpProphecyAt (cm : Nat → Nat → Option Memory) (R : Reads) (st : MState) : Prop :=
   cm st.epoch.val st.mem.val.length = some R.mem
 
+/-- **`CMPMEM-PROPHECY` over a path** (the start condition's Lean form, OPEN, owner LV): at every
+point `j ≤ i` of the walk (`R j` its reads, `st j` its checker state), the prophecy at the point's
+slot is the point's memory. The decision's consumer reads it at the earlier point of the
+substitution whose result it decides on. -/
+def CmpProphecy (cm : Nat → Nat → Option Memory) (R : Nat → Reads) (st : Nat → MState) (i : Nat) :
+    Prop :=
+  ∀ j ≤ i, CmpProphecyAt cm (R j) (st j)
+
 /-- **`TERMCMP-PROVENANCE` at one substitution** (named premise, OPEN, P1): a path-code node the
 substitution adds or reuses for its result is at the current slot `(epoch, writes so far)`
 (`certcheck_mach.rs:644-653`: `subst` makes one only from a segment's term comparison, with
