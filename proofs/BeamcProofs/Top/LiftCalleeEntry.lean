@@ -94,30 +94,6 @@ theorem exportId_arity_le {beam : BeamcCore.Lift.beam.BeamProgram} {core : Beamc
     le_trans (by simp only [UScalar.val_and]; exact Nat.and_le_right) (by decide)
   exact le_trans (Nat.mod_le _ _) byte
 
-/-- `compute_layout` starts the X area at the arity (at least three), only raises it, and caps it at
-`MAX_REG + 2`: an arity below the cap fits the X area. -/
-theorem compute_layout_arity {self : FnLift} {input : BeamcCore.Lift.ssa.lift.LiftInput} {out : FnLift}
-    (run : FnLift.compute_layout self input = ok out) (small : self.fi.arity.val ≤ 1026) :
-    self.fi.arity.val ≤ out.lay.nx.val := by
-  unfold FnLift.compute_layout at run
-  obtain ⟨mx, mxRun, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
-  have start : self.fi.arity.val ≤ mx.val := by
-    split at mxRun <;> (obtain rfl := (Result.ok_injective mxRun).symm) <;> scalar_tac
-  obtain ⟨⟨mx1, my, mf⟩, loopRun, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
-  obtain ⟨grown, -⟩ := SharedRegisters.compute_layout_loop_spec _ _ _ _ _ _ _ loopRun
-  have raised : mx.val ≤ mx1.val := grown.1
-  obtain ⟨cap, capRun, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
-  have capVal : cap.val = 1026 := by
-    have := UScalar.add_equiv beamc_core.beam.MAX_REG 2#u32
-    rw [capRun] at this
-    simp [beamc_core.beam.MAX_REG] at this
-    omega
-  obtain ⟨nx, nxRun, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
-  obtain ⟨ny, nyRun, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
-  have wide : self.fi.arity.val ≤ nx.val := by
-    split at nxRun <;> (obtain rfl := (Result.ok_injective nxRun).symm) <;> omega
-  split at run <;> (obtain rfl := (Result.ok_injective run).symm) <;> exact wide
-
 /-- **`EntryLiftFacts.setup` on any code.** The synthetic entry binds the arity's parameters, as many
 as the X area holds when the arity is below the cap (`compute_layout_arity`), into an empty register
 file. -/

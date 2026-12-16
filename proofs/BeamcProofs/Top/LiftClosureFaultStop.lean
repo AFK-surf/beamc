@@ -250,22 +250,6 @@ theorem tail_closure_stop {runtime : Runtime World} {source : LiftGuard.SourcePr
 
 /-! ## Shared facts at a placed closure call (also used by the continuing half) -/
 
-/-- On an F0 program a placement's register file is the X bank alone (`F0-NO-Y`, no F area). -/
-theorem placement_x_only {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core]
-    {real : LiftHopGeneric.RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
-    (setting : LiftHopGeneric.Setting runtime core real lifted folded) (allowed : LiftHopGeneric.F0Only real)
-    {s t : Frame} (site : FramePlacement core s t) :
-    site.state.lay.ny.val = 0 ∧ site.state.lay.nf.val = 0 :=
-  LiftHopGeneric.placement_no_y site (LiftHopGeneric.placement_simple LiftHopGeneric.f0_plain setting allowed site)
-
-/-- A bound register of an X-only register file is inside the X bank. -/
-theorem x_bank_of_bound {core : ssa.SsaProgram} [ProgOf core] {s t : Frame} (site : FramePlacement core s t)
-    (xOnly : site.state.lay.ny.val = 0 ∧ site.state.lay.nf.val = 0) {i : Nat} {id : ssa.ValId}
-    (bound : site.state.regs.val[i]? = some (some id)) : i < site.state.lay.nx.val := by
-  have inside := (List.getElem?_eq_some_iff.mp bound).1
-  have sized := site.registerWidth.1
-  omega
-
 /-- A non-tail closure dispatch whose read left the state as it was allocates its result, so one
 more value fits (`CallRowEmission.values_grow` against `LiftB0Test.dispatch_bounds`). -/
 theorem closure_values_fit {core : ssa.SsaProgram} [ProgOf core] {s t : Frame} (site : FramePlacement core s t)
@@ -300,7 +284,7 @@ theorem closure_values_fit {core : ssa.SsaProgram} [ProgOf core] {s t : Frame} (
 non-tail call leaves room for its result value. -/
 theorem call_fun_facts {core : ssa.SsaProgram} [ProgOf core] {s t : Frame} (site : FramePlacement core s t)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
-    (xOnly : site.state.lay.ny.val = 0 ∧ site.state.lay.nf.val = 0)
+    (xBank : n.val < site.state.lay.nx.val)
     {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
     {ins : beam.BeamInstr} {n : U64}
     (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins) (opcode : ins.opcode = 75#u16)
@@ -326,13 +310,13 @@ theorem call_fun_facts {core : ssa.SsaProgram} [ProgOf core] {s t : Frame} (site
   have bound := LiftReadPrefix.reg_val_binding regRead
   have nVal : n32.val = n.val := by rw [← castEq]; exact arity_cast byte
   rw [nVal] at bound
-  exact ⟨x_bank_of_bound site xOnly bound, closure_values_fit site fits stopAt within dispatch tailCase⟩
+  exact ⟨xBank, closure_values_fit site fits stopAt within dispatch tailCase⟩
 
 /-- **`call_fun2` (178) of an X register at a placement**: the closure register is inside the X
 bank, and a non-tail call leaves room for its result value. -/
 theorem call_fun2_facts {core : ssa.SsaProgram} [ProgOf core] {s t : Frame} (site : FramePlacement core s t)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
-    (xOnly : site.state.lay.ny.val = 0 ∧ site.state.lay.nf.val = 0)
+    (xBank : r.val < site.state.lay.nx.val)
     {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
     {ins : beam.BeamInstr} {tag : beam.BeamArg} {n : U64} {r : U32}
     (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins) (opcode : ins.opcode = 178#u16)
@@ -361,7 +345,7 @@ theorem call_fun2_facts {core : ssa.SsaProgram} [ProgOf core] {s t : Frame} (sit
   obtain rfl := Result.ok_injective (closureAt.symm.trans closureIs)
   obtain ⟨rfl, bound⟩ := LiftB0Test.read_x readRun
   rw [← castEq] at xArgs
-  exact ⟨xArgsBelow _ xArgs, x_bank_of_bound site xOnly bound,
+  exact ⟨xArgsBelow _ xArgs, xBank,
     closure_values_fit site fits stopAt within dispatch tailCase⟩
 
 /-! ## The target's call row at a placed closure call -/
@@ -479,7 +463,7 @@ theorem closure_target {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
     {ins : beam.BeamInstr} {n : U64}
     (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins) (opcode : ins.opcode = 75#u16)
     (args : ins.args.val = [.Unsigned n]) (byte : n.val ≤ 255)
-    (xOnly : site.state.lay.ny.val = 0 ∧ site.state.lay.nf.val = 0)
+    (xBank : n.val < site.state.lay.nx.val)
     (plain : s.frame.handlers = []) (uncaught : s.frame.caught = none)
     {fn : FullVal} (fnRead : s.frame.regs n.val = some fn)
     {values : List FullVal}
@@ -503,11 +487,6 @@ theorem closure_target {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
   have bound := LiftReadPrefix.reg_val_binding regRead
   have nVal : n32.val = n.val := by rw [← castEq]; exact arity_cast byte
   rw [nVal] at bound
-  -- the closure register `x[n]` is bound, and the register file is the X bank alone
-  have xBank : n.val < site.state.lay.nx.val := by
-    have inside := (List.getElem?_eq_some_iff.mp bound).1
-    have sized := site.registerWidth.1
-    omega
   have collected := collected_args xArgs
   rw [← castEq] at collected
   have reads := collected_reads collected site.registers byte (by omega)
@@ -530,7 +509,7 @@ theorem closure2_target {core : ssa.SsaProgram} [ProgOf core] {s t : State World
     {ins : beam.BeamInstr} {tag : beam.BeamArg} {n : U64} {r : U32}
     (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins) (opcode : ins.opcode = 178#u16)
     (args : ins.args.val = [tag, .Unsigned n, .XReg r]) (byte : n.val ≤ 255)
-    (xOnly : site.state.lay.ny.val = 0 ∧ site.state.lay.nf.val = 0)
+    (xBank : r.val < site.state.lay.nx.val)
     (xArgsBelow : ∀ ids, FnLift.x_args site.state site.lifted.input (UScalar.cast .U32 n) site.bytecode =
       ok (.Ok ids) → n.val ≤ site.state.lay.nx.val)
     (plain : s.frame.handlers = []) (uncaught : s.frame.caught = none)
@@ -556,10 +535,7 @@ theorem closure2_target {core : ssa.SsaProgram} [ProgOf core] {s t : State World
     simp [BeamcCore.Lift.ssa.lift.uval] at uvalRun
     exact uvalRun.symm
   subst i
-  have rBank : r.val < site.state.lay.nx.val := by
-    have inside := (List.getElem?_eq_some_iff.mp bound).1
-    have sized := site.registerWidth.1
-    omega
+  have rBank : r.val < site.state.lay.nx.val := xBank
   rw [← castEq] at xArgs
   have collected := collected_args xArgs
   have reads := collected_reads collected site.registers byte (xArgsBelow _ xArgs)

@@ -6,6 +6,7 @@ import BeamcProofs.Sim.BeamToSsa.LiftLinkedSites
 import BeamcProofs.Sim.BeamToSsa.LiftCall
 import BeamcProofs.Top.LiftHopF0Fetch
 import BeamcProofs.Top.ImportResolvesExportTerm
+import BeamcProofs.Top.ImplicitX
 
 /-! Narrow first closure (F0 opcode allowlist), C3's sites: `move` (64), `return` (19) and
 `call_ext_only` (78) at a frame placement, as `LiftMixed.LocalStepSite`s built from the production
@@ -353,13 +354,20 @@ def CalleeEntryF0 : Prop :=
         CalleeEntry core lifted ⟨⟨m, sourcePc⟩, fun i => values[i]?, [], none⟩
           ⟨⟨m, targetPc⟩, fun i => values[i]?, [], none⟩
 
-/-- **Named input (`X-ARGS-BELOW`, C2; proved by `LiftHopF0Layout.xArgsBelow_of`):** the X registers a
-placement's dispatch collects (`x_args`, at most 255) lie inside the X bank. -/
+/-- **Input (`X-ARGS-BELOW`, C2; frames switch: proved by `LiftHopGeneric.xArgsBelow_frames`):** the
+X registers a placement's dispatch collects (`x_args`, at most 255) lie inside the X bank, when the
+placed instruction's implicit X count (`implicit_x`, what `compute_layout` raises `nx` to) covers
+them. With a Y area the register file is no longer the X bank alone, so the bound comes from the
+instruction, not from the file's width. -/
 def XArgsBelow : Prop :=
   ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
     (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : Frame)
-    (site : FramePlacement core s t) (n : U64) (ids : alloc.vec.Vec ssa.ValId),
+    (site : FramePlacement core s t) (n : U64) (ids : alloc.vec.Vec ssa.ValId) (ins : beam.BeamInstr)
+    (stop : Usize) (ix : U32),
     Setting runtime core real lifted folded → F0Only real →
+    site.lifted.input.m.code.val[site.bytecode.val]? = some ins →
+    site.state.bend.val[site.block.val]? = some stop → site.bytecode < stop →
+    BeamcCore.Lift.ssa.lift.implicit_x ins = ok ix → n.val ≤ ix.val → ix.val ≤ n.val + 1 →
     FnLift.x_args site.state site.lifted.input (UScalar.cast .U32 n) site.bytecode = ok (.Ok ids) →
     n.val ≤ 255 → n.val ≤ site.state.lay.nx.val
 
@@ -1243,7 +1251,11 @@ theorem local_tail_f0 (inputs : F0Inputs)
   have width : values.length = n.val := by
     rw [mapM_some_length sourceRead]
     simp
-  have arity := inputs.xArgs runtime core real lifted folded s.frame t.frame site n ids setting allowed collected byte
+  have arity := inputs.xArgs runtime core real lifted folded s.frame t.frame site n ids ins stop _ setting allowed
+    found stopAt within
+    (ImplicitX.implicit_x_first (by rcases opcode16 with h | h <;> simp [h]) arg0)
+    (by rw [UScalar.cast_val_eq]; simp only [UScalarTy.U32_numBits_eq]; omega)
+    (by rw [UScalar.cast_val_eq]; simp only [UScalarTy.U32_numBits_eq]; omega) collected byte
   have targetRead := (LiftReachableFrames.collected_reads (LiftReachableFrames.collected_args collected)
     site.registers byte arity).trans sourceRead
   rcases term_tailCallDirect_boxed (link := CoreToFullSsa.programLink core real.funTable) calleeAt boxed lowerTerm with ⟨_, rfl⟩ | ⟨other, _⟩

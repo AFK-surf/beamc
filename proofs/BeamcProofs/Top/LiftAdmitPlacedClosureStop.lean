@@ -1,3 +1,4 @@
+import BeamcProofs.Top.LiftHopF0FrameLayout
 import BeamcProofs.Top.LiftAdmitPlaced
 import BeamcProofs.Top.LiftClosureFaultStop
 import BeamcProofs.Top.TailSiteReturns
@@ -247,8 +248,10 @@ theorem closure2_const_stop {World : Type} {runtime : Runtime World} {core : ssa
   have behind := LiftClosureFaultStop.closure2_const_target (runtime := runtime) site setting.links
     (pi.inputs.uniqueIds core real) (pi.inputs.fits runtime core real lifted folded s.frame t.frame setting site)
     stopAt within found opcode16 args byte constant linked
-    (fun ids xRun => pi.inputs.xArgs runtime core real lifted folded s.frame t.frame site n ids setting allowed
-      xRun byte)
+    (fun ids xRun => pi.inputs.xArgs runtime core real lifted folded s.frame t.frame site n ids ins stop _ setting allowed
+        found stopAt within (ImplicitX.implicit_x_call_fun2 opcode16 (by simp [args]))
+        (by rw [UScalar.cast_val_eq]; simp only [UScalarTy.U32_numBits_eq]; omega)
+        (by rw [UScalar.cast_val_eq]; simp only [UScalarTy.U32_numBits_eq]; omega) xRun byte)
     clear caught decoded fnRead valuesRead
   have classes := (pi.closureTables runtime core real lifted folded setting allowed tailBif).2.2.1
   have targetClear : t.frame.handlers = [] := site.handlers.2.1
@@ -283,7 +286,8 @@ theorem placedStop_callFun : PlacedStop LiftAdmit.specCallFun := by
     (by rw [img]; exact fold_callFun_cases _ _ _ _ _) notStuck
   have target := LiftClosureFaultStop.closure_target site setting.links (pi.inputs.uniqueIds core real)
     (pi.inputs.fits runtime core real lifted folded s.frame t.frame setting site) stopAt within found opcode16
-    args byte (LiftClosureFaultStop.placement_x_only setting allowed site) clear caught
+    args byte (LiftHopGeneric.placed_call_fun_bank setting allowed site stopAt within found opcode16 args byte)
+    clear caught
     (by simpa [FullBeam.Src.read] using fnRead) valuesRead
   exact closure_call_stop setting allowed tailBif pi.closureTables agree site found (.inl op) clear caught
     stackClear img fetched fnRead valuesRead target noNext notStuck
@@ -315,9 +319,12 @@ theorem placedStop_callFun2 : PlacedStop LiftAdmit.specCallFun2 := by
     subst srcEq
     have target := LiftClosureFaultStop.closure2_target site setting.links (pi.inputs.uniqueIds core real)
       (pi.inputs.fits runtime core real lifted folded s.frame t.frame setting site) stopAt within found opcode16
-      args byte (LiftClosureFaultStop.placement_x_only setting allowed site)
-      (fun ids xRun => pi.inputs.xArgs runtime core real lifted folded s.frame t.frame site n ids setting allowed
-        xRun byte)
+      args byte (by simpa [RegisterBelow] using pi.inputs.below runtime core real lifted folded s t ins setting site
+        stop stopAt within found (.XReg r) (by simp [args]))
+      (fun ids xRun => pi.inputs.xArgs runtime core real lifted folded s.frame t.frame site n ids ins stop _ setting allowed
+        found stopAt within (ImplicitX.implicit_x_call_fun2 opcode16 (by simp [args]))
+        (by rw [UScalar.cast_val_eq]; simp only [UScalarTy.U32_numBits_eq]; omega)
+        (by rw [UScalar.cast_val_eq]; simp only [UScalarTy.U32_numBits_eq]; omega) xRun byte)
       clear caught (by simpa [FullBeam.Src.read] using fnRead) valuesRead
     exact closure_call_stop setting allowed tailBif pi.closureTables agree site found (.inr op) clear caught
       stackClear img fetched fnRead valuesRead target noNext notStuck

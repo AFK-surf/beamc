@@ -6,6 +6,7 @@ admitted an F0 function may have Y registers, so the facts that came from `ny = 
 function's code range, and `call_ext_only`'s arity is inside the X bank by its implicit X count.
 -/
 import BeamcProofs.Top.LayoutXOperand
+import BeamcProofs.Top.ImplicitX
 import BeamcProofs.Top.LiftHopSharedFacts
 import BeamcProofs.Top.LiftF0Sites
 
@@ -91,6 +92,34 @@ theorem callArityBelow_frames : LiftF0Sites.CallArityBelow := by
   have castV : (UScalar.cast .U32 n).val = n.val := by
     rw [UScalar.cast_val_eq]; simp only [UScalarTy.U32_numBits_eq]; exact Nat.mod_eq_of_lt (by omega)
   have := LayoutXOperand.placement_implicit_x site (placement_layoutArgs setting f0 site) lo hi atIns implicit
+    (by omega)
+  omega
+
+/-- **`X-ARGS-BELOW` for any Y area.** The collected X registers are at most the placed
+instruction's implicit X count, which `compute_layout` puts inside the X bank. -/
+theorem xArgsBelow_frames : LiftF0Sites.XArgsBelow := by
+  intro World runtime core _ real lifted folded s t site n ids ins stop ix setting f0 found stopAt within
+    implicit le le' _ small
+  obtain ⟨lo, hi⟩ := placement_in_range site stopAt within
+  have := LayoutXOperand.placement_implicit_x site (placement_layoutArgs setting f0 site) lo hi found implicit
+    (by omega)
+  omega
+
+/-- **The closure register of a placed `call_fun Arity` is inside the X bank** (any Y area):
+`compute_layout` raises `nx` past the implicit `Arity + 1`. -/
+theorem placed_call_fun_bank {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram}
+    [LiftMixed.ProgOf core] {real : RealLift core} {lifted : LiftSsaExt.Program}
+    {folded : LiftGuard.SourceProgram} {s t : BeamcProofs.Spec.FullMachine.Frame}
+    (setting : Setting runtime core real lifted folded) (f0 : F0Only real)
+    (site : LiftMixed.FramePlacement core s t) {stop : Usize}
+    (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
+    {ins : beamc_core.beam.BeamInstr} {n : U64}
+    (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins) (op : ins.opcode = 75#u16)
+    (args : ins.args.val = [.Unsigned n]) (byte : n.val ≤ 255) :
+    n.val < site.state.lay.nx.val := by
+  obtain ⟨lo, hi⟩ := placement_in_range site stopAt within
+  obtain ⟨ix, implicit, ixv⟩ := ImplicitX.implicit_x_call_fun op (by simp [args]) byte
+  have := LayoutXOperand.placement_implicit_x site (placement_layoutArgs setting f0 site) lo hi found implicit
     (by omega)
   omega
 

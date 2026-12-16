@@ -107,6 +107,12 @@ theorem constInputs :
   bound := fun _ _ _ _ _ _ _ _ _ site => site.lifted.emitsIn_bindings site.emission
   atoms := LiftAtomSite.constAtoms
 
+/-- **`ENTRY-ARITY-F0`** (frames switch): a linked lift's arity is inside the X cap. WIP (F-A, U1):
+from the `func_info`'s third operand under the narrow build's register window
+(`NarrowRegisters.arity_le_of_registers`, `registers_of_narrow`). -/
+theorem entryArityF0 : EntryArityF0 := by
+  sorry
+
 /-- `compute_layout` caps the Y area at `MAX_REG + 2 = 1026`. -/
 theorem compute_layout_ny_le {self : BeamcCore.Lift.ssa.lift.FnLift} {input : BeamcCore.Lift.ssa.lift.LiftInput}
     {out : BeamcCore.Lift.ssa.lift.FnLift} (run : BeamcCore.Lift.ssa.lift.FnLift.compute_layout self input = ok out) : out.lay.ny.val ≤ 1026 := by
@@ -175,12 +181,12 @@ theorem liftHop_f0_closed
       calleeEntry := fun _ _ _ _ _ _ setting _ narrowTail _ _ _ _ _ _ resolves values width =>
         calleeEntry_real (exportEntryF0_of atomMapLinkedF0 BootExportNarrow.labelsUniqueF0) uniqueIds setting
           narrowTail.codeFits resolves values width
-      localEntry := localCalleeEntryF0 (entryLiftF0_of f0_plain labelDefsF0 entryFitsF0 entryTypesF0) uniqueIds
+      localEntry := localCalleeEntryF0 (entryLiftF0_of entryArityF0 labelDefsF0 entryFitsF0 entryTypesF0) uniqueIds
         BootExportNarrow.labelsUniqueF0
-      xArgs := xArgsBelow_of f0_plain
+      xArgs := xArgsBelow_frames
       localCall := localCallSiteF0_of placementInsideF0 inBlockF0 uniqueIds placementFits layoutWide entryTypesF0
-        (localCalleeEntryF0 (entryLiftF0_of f0_plain labelDefsF0 entryFitsF0 entryTypesF0) uniqueIds
-          BootExportNarrow.labelsUniqueF0) (xArgsBelow_of f0_plain)
+        (localCalleeEntryF0 (entryLiftF0_of entryArityF0 labelDefsF0 entryFitsF0 entryTypesF0) uniqueIds
+          BootExportNarrow.labelsUniqueF0) xArgsBelow_frames
       applyTail := applyTailF0 uniqueIds placementFits entryTypesF0 }
   have jumpSites : JumpPlacedF0 := jumpPlacedF0_of (LiftLineSite.linePlacedF0 uniqueIds placementFits)
     (fallthroughSiteF0 edgeArgsRead placementEntered)
@@ -190,7 +196,7 @@ theorem liftHop_f0_closed
       exportEntryF0_of atomMapLinkedF0 BootExportNarrow.labelsUniqueF0⟩
   have families : ∀ fam, FamilySitesF0 fam := LiftF0Sites.familySitesF0_of_placed placedInputs f0PlacedOrLabel
   have entries : EntryAgreeF0 := entryAgreeF0_of (exportEntryF0_of atomMapLinkedF0 BootExportNarrow.labelsUniqueF0)
-    (entryLiftF0_of f0_plain labelDefsF0 entryFitsF0 entryTypesF0) uniqueIds
+    (entryLiftF0_of entryArityF0 labelDefsF0 entryFitsF0 entryTypesF0) uniqueIds
   have coverage : CoverageF0 := coverageF0_of placementDecodesF0 pendingDecodesF0 families entries
     (LiftF0Sites.stopsF0_of_placed placedInputs f0PlacedOrLabel) neverBlocksF0
   obtain ⟨std, accepted⟩ := referenceF0 core real f0Functions

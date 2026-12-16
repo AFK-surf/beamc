@@ -1,3 +1,4 @@
+import BeamcProofs.Top.LiftHopF0FrameLayout
 import BeamcProofs.Top.LiftHopF0PlacedOrLabel
 import BeamcProofs.Top.LiftClosureFaultStop
 import BeamcProofs.Top.TailSiteReturns
@@ -246,9 +247,9 @@ theorem placedCont_callFun : PlacedCont LiftAdmit.specCallFun := by
     site.sourceMod.trans (site.functionMod.trans (congrArg Point.modAtom site.targetPc).symm)
   have unique := pi.inputs.uniqueIds core real
   have fitsRows := pi.inputs.fits runtime core real lifted folded s.frame t.frame setting site
-  have xOnly := LiftClosureFaultStop.placement_x_only setting allowed site
+  have xBankFun := LiftHopGeneric.placed_call_fun_bank setting allowed site stopAt within found opcode16 argsEq byte
   obtain ⟨xBank, fitsOf⟩ :=
-    LiftClosureFaultStop.call_fun_facts site fitsRows xOnly stopAt within found opcode16 argsEq byte
+    LiftClosureFaultStop.call_fun_facts site fitsRows xBankFun stopAt within found opcode16 argsEq byte
   obtain ⟨tail, tailRun⟩ := closure_tail_run site stopAt within found opcode16
   have imageEq : instruction = LiftIndirect.foldInstruction real.canonical real.tailSites s.frame.point
       (.reference (.callFun (.reg n.val) ((List.range n.val).map FullBeam.Src.reg) (.keep 0))) := by
@@ -366,11 +367,15 @@ theorem placedCont_callFun2 : PlacedCont LiftAdmit.specCallFun2 := by
     subst srcEq
     obtain ⟨tail, tailRun⟩ := closure2_tail_run site stopAt within found opcode16 argsEq
     rw [closure_fold setting allowed site clear sUncaught found (.inr op) tailRun] at imageEq
-    have xOnly := LiftClosureFaultStop.placement_x_only setting allowed site
+    have rBelow : r.val < site.state.lay.nx.val := by
+      simpa [RegisterBelow] using pi.inputs.below runtime core real lifted folded s t ins setting site stop stopAt
+        within found (.XReg r) (by simp [argsEq])
     obtain ⟨xBank, rBank, fitsOf⟩ :=
-      LiftClosureFaultStop.call_fun2_facts site fitsRows xOnly stopAt within found opcode16 argsEq
-        (fun ids run => pi.inputs.xArgs runtime core real lifted folded s.frame t.frame site n ids setting allowed
-          run byte)
+      LiftClosureFaultStop.call_fun2_facts site fitsRows rBelow stopAt within found opcode16 argsEq
+        (fun ids run => pi.inputs.xArgs runtime core real lifted folded s.frame t.frame site n ids ins stop _ setting allowed
+        found stopAt within (ImplicitX.implicit_x_call_fun2 opcode16 (by simp [argsEq]))
+        (by rw [UScalar.cast_val_eq]; simp only [UScalarTy.U32_numBits_eq]; omega)
+        (by rw [UScalar.cast_val_eq]; simp only [UScalarTy.U32_numBits_eq]; omega) run byte)
     by_cases pos : 0 < tail.val
     · rw [if_pos pos] at imageEq
       subst imageEq
