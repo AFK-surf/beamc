@@ -735,6 +735,7 @@ theorem arm_block_spec {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   bindv h as ⟨ar1, ps1, w1, res⟩ with hl
   set n := alloc.vec.Vec.len (f.blocks.val[b.val]'lt).instrs with hn
   have nv : n.val = (f.blocks.val[b.val]'lt).instrs.val.length := by simp [hn, alloc.vec.Vec.len]
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.arm_block_loop at hl
   have key := loop_rel _
     (fun (x : ssa_sym.sym.Arena × BeamcCore.CertCheck.certcheck_mach.path_check.P × U64 × Usize ×
         Option BeamcCore.CertCheck.certcheck_mach.path_check.ArmStep)
@@ -751,12 +752,15 @@ theorem arm_block_spec {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   · obtain ⟨k, st, rows, fin⟩ := key.1 rfl (by simp)
     refine ⟨k, st, rows, ?_⟩
     rcases fin with ⟨hres, hk, hst⟩ | ⟨r', kk, hres, hkk, hrow⟩
-    · subst hres; subst hst
+    · simp only at hres hst
+      subst hres; subst hst
       exact .inl ⟨by rw [hk, nv], h⟩
-    · subst hres
+    · simp only at hres
+      subst hres
       exact .inr ⟨kk, hkk, by have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e;
         obtain ⟨rfl, rfl, rfl, rfl⟩ := e; exact hrow⟩
   · rintro ⟨xa, xp, xw, xk, xr⟩ x' y hb hR
+    dsimp only at hb
     unfold BeamcCore.CertCheck.certcheck_mach.path_check.arm_block_loop.body at hb
     by_cases hlt : xk < n
     · rw [if_pos hlt] at hb
@@ -783,6 +787,7 @@ theorem arm_block_spec {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     · rw [if_neg hlt] at hb
       cases hb
   · rintro ⟨xa, xp, xw, xk, xr⟩ y hb
+    dsimp only at hb
     unfold BeamcCore.CertCheck.certcheck_mach.path_check.arm_block_loop.body at hb
     have hy : y = (xa, xp, xw, xr) := by
       by_cases hlt : xk < n
