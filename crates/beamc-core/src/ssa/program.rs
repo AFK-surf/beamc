@@ -676,29 +676,40 @@ pub fn fun_index_of(plan: &LiftPlan<'_>, mod_atom: u32, id: u32) -> u32 {
     } else {
         plan.ctx.mods.len()
     };
-    // The first module with that atom (`n` if none).
+    let k = first_module_with_atom(&plan.ctx.mods, n, mod_atom);
+    if k < n {
+        fun_index_in(&plan.prog.modules[k].funs, &plan.ctx.mods[k].label_func, id)
+    } else {
+        NO_FUN_INDEX
+    }
+}
+
+/// The first of the first `n` module contexts with atom `mod_atom` (`n` if none).
+fn first_module_with_atom(mods: &[ModCtx], n: usize, mod_atom: u32) -> usize {
     let mut k = n;
     let mut j = 0;
-    while j < n {
-        if k == n && plan.ctx.mods[j].mod_atom == mod_atom {
+    while j < n && j < mods.len() {
+        if k == n && mods[j].mod_atom == mod_atom {
             k = j;
         }
         j += 1;
     }
+    k
+}
+
+/// The `index` of the first FunT entry of `funs` whose label `label_func` maps to `id`
+/// (`NO_FUN_INDEX` if none).
+fn fun_index_in(funs: &[crate::beam::FunEntry], label_func: &[u32], id: u32) -> u32 {
     let mut index = NO_FUN_INDEX;
-    if k < n {
-        let funs = &plan.prog.modules[k].funs;
-        let label_func = &plan.ctx.mods[k].label_func;
-        let mut e = 0;
-        let mut found = false;
-        while e < funs.len() {
-            let label = funs[e].label as usize;
-            if !found && label < label_func.len() && label_func[label] == id {
-                index = funs[e].index;
-                found = true;
-            }
-            e += 1;
+    let mut found = false;
+    let mut e = 0;
+    while e < funs.len() {
+        let label = funs[e].label as usize;
+        if !found && label < label_func.len() && label_func[label] == id {
+            index = funs[e].index;
+            found = true;
         }
+        e += 1;
     }
     index
 }
