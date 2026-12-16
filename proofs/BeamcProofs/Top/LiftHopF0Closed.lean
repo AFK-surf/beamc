@@ -1,3 +1,4 @@
+import BeamcProofs.Top.LiftHopF0FrameLayout
 import BeamcProofs.Top.LiftHopF0Assembly
 import BeamcProofs.Top.LiftHopF0EntryAgree
 import BeamcProofs.Top.LiftHopF0EntryLift
@@ -164,13 +165,12 @@ theorem liftHop_f0_closed
       inside := placementInsideF0
       inBlock := inBlockF0
       below := registersBelow
-      noY := f0NoY_of f0_plain
       nyNarrow := f0NyNarrow
       dstPlain := moveDstPlain_of_placed f0Placed
       uniqueIds := uniqueIds
       fits := placementFits
       wide := layoutWide
-      arity := callArityBelow_of f0_plain
+      arity := callArityBelow_frames
       importResolves := LiftF0Import.importResolvesF0
       calleeEntry := fun _ _ _ _ _ _ setting _ narrowTail _ _ _ _ _ _ resolves values width =>
         calleeEntry_real (exportEntryF0_of atomMapLinkedF0 BootExportNarrow.labelsUniqueF0) uniqueIds setting

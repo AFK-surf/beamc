@@ -231,14 +231,6 @@ theorem register_dst {b : beam.BeamArg} {slot : Nat} (decoded : Frontend.registe
 
 open BeamcProofs.Top.LiftHopGeneric
 
-/-- **Named input (Front C, F0 facts):** F0 functions keep no Y frame. F0 has no `allocate*`, so
-`compute_layout` gives `ny = 0`. -/
-def F0NoY : Prop :=
-  ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] (real : RealLift core)
-    (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : Frame),
-    Setting runtime core real lifted folded → F0Only real →
-    (site : FramePlacement core s t) → site.state.lay.ny.val = 0
-
 /-- **Input (F-A, frames switch; replaces `F0NoY`):** an F0 function's Y area is bounded,
 `ny ≤ 1026` (`MAX_REG + 2`): `compute_layout` itself caps every area at `MAX_REG + 2`, so this holds
 of every placement with no admission premise (`LiftHopGeneric.f0NyNarrow`). Y operands inside the Y
@@ -441,7 +433,6 @@ structure F0Inputs : Prop where
   inside : PlacementInsideF0
   inBlock : InBlockF0
   below : RegistersBelow
-  noY : F0NoY
   nyNarrow : F0NyNarrow
   dstPlain : MoveDstPlain
   uniqueIds : UniqueIds
@@ -487,20 +478,18 @@ theorem move_register_f0 (inputs : F0Inputs) (bridge : PlacementDecodesF0)
   obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
   rw [isMove] at fetched
   obtain ⟨value, sourceRead⟩ := move_read fetched moves
-  have noY := inputs.noY runtime core real lifted folded s.frame t.frame setting allowed site
   rcases register_dst dstOk with ⟨d, rfl, small, rfl⟩ | ⟨d, rfl, _, rfl⟩ | ⟨d, isY, ty, rfl⟩
   · refine ⟨some 0, .placed site ?_⟩
     exact move_register_site (dst := .x d) site found opcode16 args dispatch fetched sourceRead srcRange
       dstBelow ⟨Or.inl small, by omega⟩ stopAt within offset
-  · exfalso
-    simp only [RegisterBelow, noY] at dstBelow
-    omega
+  · sorry /- E1 (placed move-Y): a move into a Y register -/
   · exact absurd rfl (inputs.dstPlain runtime core real lifted folded s.frame t.frame ins _ _ setting allowed site
       found opcode args d isY ty)
 
 /-- Reading an F0 immediate (`[]`, a small integer, an atom) emits one constant row. -/
 theorem read_constant {state readState : FnLift} {input : LiftInput} {index : Usize} {a : beam.BeamArg}
     {id : ssa.ValId} (src : LiftF0Rows.F0Src a) (immediate : ∀ r, a ≠ .XReg r)
+    (immediateY : ∀ r, a ≠ .YReg r)
     (run : FnLift.read state input a index = ok (.Ok id, readState)) :
     ∃ constant, FnLift.emit_constant state constant = ok (id, readState) ∧
       (a = .Nil → constant = .Nil) ∧ (∀ v, a = .LiteralInt v → constant = .Small v) ∧
@@ -528,6 +517,7 @@ theorem read_constant {state readState : FnLift} {input : LiftInput} {index : Us
     rintro j ⟨⟩
     exact ⟨_, by simp [BeamcProofs.Ssa.cast_usize], rfl⟩
   · exact absurd rfl (immediate _)
+  · exact absurd rfl (immediateY _)
   · -- Nil
     simp only [FnLift.rid, bind_ok] at run
     obtain ⟨⟨vi, s1⟩, nilRun, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -660,7 +650,7 @@ theorem move_literal_f0 (inputs : F0Inputs) (consts : ConstInputs)
   have aEq : a' = a := Result.ok_injective
     (aAt.symm.trans (LiftRegisters.indexed_of_getElem? ins.args 0#usize a (by simp [args])))
   subst a'
-  obtain ⟨constant, emitRun, isNil, isSmall, isAtom⟩ := read_constant f0src immediate read
+  obtain ⟨constant, emitRun, isNil, isSmall, isAtom⟩ := read_constant f0src immediate (fun _ _ => by sorry /- E1 (placed move-Y): a Y source -/) read
   have constantRead : ∀ id' readState', FnLift.read site.state site.lifted.input a site.bytecode =
       ok (.Ok id', readState') → FnLift.emit_constant site.state constant = ok (id', readState') := by
     intro id' readState' again
@@ -671,12 +661,9 @@ theorem move_literal_f0 (inputs : F0Inputs) (consts : ConstInputs)
   have fits := consts.valuesFit runtime core real lifted folded s.frame t.frame setting site
   have regs := inputs.below runtime core real lifted folded s t ins setting site stop stopAt within found
   have dstBelow : RegisterBelow site.state.lay b := regs b (by simp [args])
-  have noY := inputs.noY runtime core real lifted folded s.frame t.frame setting allowed site
   rcases register_dst dstOk with ⟨d, rfl, small, rfl⟩ | ⟨d, rfl, _, rfl⟩ | ⟨d, isY, ty, rfl⟩
   rotate_left
-  · exfalso
-    simp only [RegisterBelow, noY] at dstBelow
-    omega
+  · sorry /- E1 (placed move-Y): a move into a Y register -/
   · exact absurd rfl (inputs.dstPlain runtime core real lifted folded s.frame t.frame ins _ _ setting allowed site
       found opcode args d isY ty)
   have dstRange : (Register.x d).inRange site.state := dstBelow
@@ -726,6 +713,7 @@ theorem move_literal_f0 (inputs : F0Inputs) (consts : ConstInputs)
         obtain rfl := (Result.ok_injective built).symm
         rfl) fetched
   | XReg r => exact absurd rfl (immediate r)
+  | YReg r => sorry /- E1 (placed move-Y): a Y source -/
   | _ => simp [LiftF0Rows.F0Src] at f0src
 
 /-- A `return` (19) dispatch reads X0's binding and closes the active row with `Return [X0]`. -/

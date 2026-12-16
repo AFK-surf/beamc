@@ -258,6 +258,39 @@ private theorem keeps_self (state : FnLift) : LiftEmissionGrowth.Keeps (2 ^ 32) 
   have : id.val < 2 ^ 32 := by scalar_tac
   exact lt_max_of_lt_left this
 
+/-- A prepared function's `fi` is the info it was prepared for (the analysis passes after
+`split_blocks` keep `fi`). -/
+theorem prepared_ready_fi {input : LiftInput} {info : BeamcCore.Opt.ssa.program.FuncInfo} {ready : FnLift}
+    (prepared : LiftFunction.Prepared input info ready) : ready.fi = info := by
+  obtain ⟨labels, split, layout, effects, pruned, handlers, _, splitRun, layoutRun, effectsRun,
+    pruneRun, handlerRun, liveRun⟩ := prepared
+  have layoutShape := LiftEmissionGrowth.Worker.compute_layout_shape split input _ layoutRun
+  have effectsShape : effects = { layout with effs := effects.effs } := by
+    unfold FnLift.compute_effects at effectsRun
+    obtain ⟨⟨_, _⟩, _, run⟩ := (bind_eq_ok _ _ _).mp effectsRun
+    obtain rfl := (Prod.mk.inj (Result.ok_injective run)).2.symm
+    rfl
+  have pruneShape := LiftPreparedFrames.guard_pruning_frame pruneRun
+  have liveShape : ready = { handlers with live := ready.live } := by
+    unfold FnLift.liveness at liveRun
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp liveRun
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    rw [← Result.ok_injective run]
+  have handlersFi : handlers.fi = pruned.fi := by
+    have := LiftRowsFixed.Worker.handler_analysis pruned input (LiftRowsFixed.Same.refl pruned) _ handlerRun
+    exact this.2.2.2.2.2.1
+  have splitInfo : split.fi = info := by
+    unfold FnLift.split_blocks at splitRun
+    obtain ⟨⟨_, _, _, _⟩, _, run⟩ := (bind_eq_ok _ _ _).mp splitRun
+    obtain rfl := (Prod.mk.inj (Result.ok_injective run)).2.symm
+    rfl
+  rw [liveShape]
+  change handlers.fi = info
+  rw [handlersFi, pruneShape, effectsShape, layoutShape]
+  exact splitInfo
+
 /-- The register layout at a frame placement is the one `compute_layout` produced for the placed
 function: the passes after it (effects, pruning, handler analysis, liveness), the `lift_all` prefix
 up to the schedule start and emission up to the site all keep `lay`. -/
@@ -399,15 +432,6 @@ theorem placement_no_y {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf c
   rw [siteLay]
   exact ⟨ny0, nf0⟩
 
-/-- F0 opcodes never allocate. -/
-theorem f0_no_alloc {ins : beamc_core.beam.BeamInstr} (f0 : LiftAdmit.Admitted ins) :
-    ¬ AllocOpcode ins.opcode := by
-  intro alloc
-  have member := f0.opcode_mem
-  rcases alloc with e | e | e | e <;> rw [e] at member <;>
-    simp [LiftAdmit.opcodes_eq, beamc_core.beam.opcodes.OP_ALLOCATE, beamc_core.beam.opcodes.OP_ALLOCATE_ZERO,
-      beamc_core.beam.opcodes.OP_ALLOCATE_HEAP, beamc_core.beam.opcodes.OP_ALLOCATE_HEAP_ZERO] at member
-
 /-- Under `Setting`, a placement lifts a module of the real program (`LinkedLift.origin`). -/
 theorem placement_module_mem {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram}
     [LiftMixed.ProgOf core] {real : RealLift core} {lifted : LiftSsaExt.Program}
@@ -416,86 +440,6 @@ theorem placement_module_mem {World : Type} {runtime : Runtime World} {core : Be
     site.lifted.input.m ∈ real.beam.modules.val := by
   obtain ⟨_, _, _, _, atM, _⟩ := site.lifted.origin _ setting.prog
   exact List.mem_of_getElem? atM
-
-/-- E1's operand conjunct: an F0 operand is a `SimpleArg`. -/
-theorem f0_plain : ∀ ins, LiftAdmit.Admitted ins → ∀ a ∈ ins.args.val, SimpleArg a := by
-  intro ins h a mem
-  have arg := LiftAdmit.Admitted.args h a mem
-  have leaf : ∀ x, LiftF0Rows.F0Leaf x → SimpleLeaf x := by
-    intro x hx; cases x <;> simp_all [LiftF0Rows.F0Leaf, SimpleLeaf]
-  cases a with
-  | List l =>
-    simp only [LiftF0Rows.F0Arg] at arg
-    simp only [SimpleArg]
-    exact fun x hx => leaf x (arg x hx)
-  | _ => revert arg; simp [LiftF0Rows.F0Arg, LiftF0Rows.F0Leaf, SimpleArg, SimpleLeaf]
-
-/-- The function-wide `simple` premise from `F0Only`, given that F0 operands are plain (E1's
-operand conjunct of `LiftAdmit.Admitted`). -/
-theorem placement_simple {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram}
-    [LiftMixed.ProgOf core] {real : RealLift core} {lifted : LiftSsaExt.Program}
-    {folded : LiftGuard.SourceProgram} {s t : BeamcProofs.Spec.FullMachine.Frame}
-    (plain : ∀ ins, LiftAdmit.Admitted ins → ∀ a ∈ ins.args.val, SimpleArg a)
-    (setting : Setting runtime core real lifted folded) (f0 : F0Only real)
-    (site : LiftMixed.FramePlacement core s t) :
-    ∀ ins ∈ site.lifted.input.m.code.val, (∀ a ∈ ins.args.val, SimpleArg a) ∧ ¬ AllocOpcode ins.opcode :=
-  fun ins member =>
-    have f0ins := f0 _ (placement_module_mem setting site) ins member
-    ⟨plain ins f0ins, f0_no_alloc f0ins⟩
-
-/-- `F0NoY`'s statement, given E1's operand conjunct. -/
-theorem f0NoY_of (plain : ∀ ins, LiftAdmit.Admitted ins → ∀ a ∈ ins.args.val, SimpleArg a)
-    {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
-    (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram)
-    (s t : BeamcProofs.Spec.FullMachine.Frame)
-    (setting : Setting runtime core real lifted folded) (f0 : F0Only real)
-    (site : LiftMixed.FramePlacement core s t) : site.state.lay.ny.val = 0 :=
-  (placement_no_y site (placement_simple plain setting f0 site)).1
-
-/-- `CallArityBelow`'s statement (C3 ruling 12-12 11:36), given E1's operand conjunct. -/
-theorem callArityBelow_of (plain : ∀ ins, LiftAdmit.Admitted ins → ∀ a ∈ ins.args.val, SimpleArg a)
-    {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
-    (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram)
-    (s t : BeamcProofs.Spec.FullMachine.Frame) (ins : beamc_core.beam.BeamInstr) (n i : U64) (stop : Usize)
-    (setting : Setting runtime core real lifted folded) (f0 : F0Only real)
-    (site : LiftMixed.FramePlacement core s t)
-    (atIns : site.lifted.input.m.code.val[site.bytecode.val]? = some ins) (op : ins.opcode.val = 78)
-    (operands : ins.args.val = [.Unsigned n, .Unsigned i]) (small : n.val ≤ 255)
-    (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop) :
-    n.val ≤ site.state.lay.nx.val :=
-  placement_call_arity site (placement_simple plain setting f0 site) atIns op operands (by omega) stopAt within
-
-/-- `X-ARGS-BELOW` (`LiftF0Sites.XArgsBelow`), given E1's operand conjunct: the X registers a
-placement's dispatch collects lie in the register file (`x_args` reads each), which is the X bank
-alone (`compute_layout` leaves no Y and no F area). -/
-theorem xArgsBelow_of (plain : ∀ ins, LiftAdmit.Admitted ins → ∀ a ∈ ins.args.val, SimpleArg a)
-    {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
-    (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram)
-    (s t : BeamcProofs.Spec.FullMachine.Frame) (site : LiftMixed.FramePlacement core s t) (n : U64)
-    (ids : alloc.vec.Vec BeamcCore.Opt.ssa.ValId)
-    (setting : Setting runtime core real lifted folded) (f0 : F0Only real)
-    (collected : BeamcCore.Lift.ssa.lift.FnLift.x_args site.state site.lifted.input (UScalar.cast .U32 n)
-      site.bytecode = ok (.Ok ids))
-    (small : n.val ≤ 255) : n.val ≤ site.state.lay.nx.val := by
-  have castV : (UScalar.cast .U32 n).val = n.val := by
-    rw [UScalar.cast_val_eq]; simp only [UScalarTy.U32_numBits_eq]; exact Nat.mod_eq_of_lt (by omega)
-  have bound : (UScalar.cast .U32 n).val ≤ site.state.regs.val.length := by
-    obtain ⟨len, bound⟩ := LiftReachableFrames.collected_bindings (LiftReachableFrames.collected_args collected)
-    by_cases zero : (UScalar.cast .U32 n).val = 0
-    · omega
-    · obtain ⟨id, hid⟩ : ∃ id, ids.val[(UScalar.cast .U32 n).val - 1]? = some id :=
-        ⟨_, List.getElem?_eq_getElem (by omega)⟩
-      have hreg := bound _ id hid
-      simp only [BeamcProofs.Ssa.deref_val] at hreg
-      have := (List.getElem?_eq_some_iff.mp hreg).1
-      omega
-  have simple := placement_simple plain setting f0 site
-  obtain ⟨info, split, layout, splitFi, -, layoutRun, siteLay⟩ := placement_lay site
-  obtain ⟨ny0, nf0, -⟩ := compute_layout_simple (self := split)
-    (fun j ins' _ _ at' => simple ins' (List.mem_of_getElem? at')) layoutRun
-  have sized := site.registerWidth.1
-  rw [siteLay] at sized ⊢
-  omega
 
 /-- **`F0-PLACED`.** Under `Setting` and `F0Only`, the bytecode instruction at any placement is
 in the F0 fragment: the placement lifts a module of `real.beam` (`placement_module_mem`). -/
