@@ -143,7 +143,7 @@ theorem tail_after_admitted {core : BeamcCore.Opt.ssa.SsaProgram} [ProgOf core] 
         exact (List.getElem?_eq_some_iff.mp xAt).1
     have biIn : j.val < site.lifted.input.m.code.val.length := by omega
     set bi := site.lifted.input.m.code.val[j.val] with biDef
-    have biRun : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beamc_core.beam.BeamInstr)
+    have biRun : alloc.vec.Vec.index (Std.core.slice.index.SliceIndexUsizeSlice beamc_core.beam.BeamInstr)
         site.lifted.input.m.code j = ok bi := by
       rw [alloc.vec.Vec.index_slice_index]
       unfold alloc.vec.Vec.index_usize
