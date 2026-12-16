@@ -1873,6 +1873,33 @@ mod tests {
         assert!(concludes(&r, cond, false), "{:?} {:?}", r.doms, r.ex);
     }
 
+    /// `AX_TAG_NE` with an immediate constant on one side (an atom, a small, nil: primary tag 3)
+    /// and the other side known immediate (`X & 3 == 3`): both tags are 3, so `X =:= ok` is not
+    /// decided false, in either operand order. (The constant's tag node is `and_node(w, 3)`.)
+    #[test]
+    fn tag_ne_refuses_equal_immediate_tags() {
+        for k in 0..3 {
+            let mut ar = Arena::new();
+            let v = ar.val(5);
+            let three = ar.imm(3);
+            let t = ar.alu(AluOp::And, v, three);
+            let lit = ar.intern(Node::SetCC(C_EQ, t, three));
+            let c = match k {
+                0 => ar.intern(Node::AtomC(7)),
+                1 => ar.intern(Node::Int(42)),
+                _ => ar.intern(Node::NilC),
+            };
+            let g = gamma(&[(lit, true)]);
+            let mut w = 0u64;
+            for &(x, y) in [(v, c), (c, v)].iter() {
+                let cond = ar.intern(Node::Op(OP_CMP, x, y));
+                let steps = [st(AX_LIT, 0, 0, 0, 0, 0), st(AX_W_BWD, t, 0, 0, 0, 0), st(AX_TAG_NE, cond, 0, 0, 0, 0)];
+                let r = derive_replay(&mut ar, &g, &steps, &mut w);
+                assert!(!concludes(&r, cond, false), "constant {k}: {:?}", r.doms);
+            }
+        }
+    }
+
     /// D5 through the domain: REFC is a binary; a missing boxed fact decides nothing.
     #[test]
     fn binary_rows() {
