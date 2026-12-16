@@ -81,6 +81,11 @@ pub const AX_PRIM: u16 = 30;
 pub struct Gamma {
     /// The decision's epoch (`lit_ep_of`).
     pub epoch: u32,
+    /// The epoch of the last collection at or before `epoch` (BIFCMP-EPOCH-CARRY): no value
+    /// moved since it, so a runtime term comparison resolved in any epoch from `floor` to
+    /// `epoch` still holds (`AX_TERMCMP`; a non-collecting boundary such as `B_BIFCMP` lies
+    /// between them). Memory reads stay of `epoch` only.
+    pub floor: u32,
     /// Word layer: the path's literals of `epoch` (also `wexpand`'s premises).
     pub lits: Lits,
     /// Value layer: `(cond node, value)`: decided src conditions and verified type facts.
@@ -928,7 +933,8 @@ fn pick(ar: &Arena, g: &Gamma, hint: u32, w: u32, off: i64) -> u32 {
     found
 }
 
-/// The resolved term comparison `TermCmp(_, wa, wb, Γ.epoch, _)` among the subterms of `Γ.lits`.
+/// The resolved term comparison `TermCmp(_, wa, wb, e, _)`, `Γ.floor ≤ e ≤ Γ.epoch`, among the
+/// subterms of `Γ.lits`.
 fn find_term_cmp(ar: &Arena, g: &Gamma, wa: u32, wb: u32) -> u32 {
     let mut todo: Vec<u32> = Vec::new();
     lit_operands(ar, g, &mut todo);
@@ -937,7 +943,7 @@ fn find_term_cmp(ar: &Arena, g: &Gamma, wa: u32, wb: u32) -> u32 {
     while i < todo.len() && found == NONE && i < WALK_MAX {
         let n = todo[i];
         let hit = match crate::certcheck_word::term_cmp_of(node_in(ar, n)) {
-            Some((_, a, b, y, _)) => a == wa && b == wb && y == g.epoch,
+            Some((_, a, b, y, _)) => a == wa && b == wb && g.floor <= y && y <= g.epoch,
             None => false,
         };
         if hit {
@@ -1480,7 +1486,8 @@ fn row_cmp(ar: &mut Arena, g: &Gamma, st: &mut St, s: Step, work: &mut u64) {
         (lt || ge) && small && decided
     } else {
         // `AX_TERMCMP`: the resolved runtime compare `s.b` = `TermCmp(exact, wa, wb, e, n)`,
-        // of this epoch, against 0.
+        // of an epoch since the last collection (`Γ.floor ≤ e ≤ Γ.epoch`, BIFCMP-EPOCH-CARRY),
+        // against 0.
         let tb = if s.b == NONE { find_term_cmp(ar, g, wa, wb) } else { s.b };
         let shape = if tb == NONE {
             false
@@ -1488,7 +1495,7 @@ fn row_cmp(ar: &mut Arena, g: &Gamma, st: &mut St, s: Step, work: &mut u64) {
             match crate::certcheck_word::term_cmp_of(node_in(ar, tb)) {
                 Some((xe, a, b, ye, _)) => {
                     let xe_want = if exact_cmp { 1 } else { 0 };
-                    if xe == xe_want && a == wa && b == wb && ye == g.epoch {
+                    if xe == xe_want && a == wa && b == wb && g.floor <= ye && ye <= g.epoch {
                         true
                     } else {
                         false
@@ -1642,7 +1649,7 @@ mod tests {
         for &(n, p) in lits {
             l.push(n, p);
         }
-        Gamma { epoch: 0, lits: l, vals: Vec::new(), lit_kinds: Vec::new(), unborn: Vec::new(), goal: NONE }
+        Gamma { epoch: 0, floor: 0, lits: l, vals: Vec::new(), lit_kinds: Vec::new(), unborn: Vec::new(), goal: NONE }
     }
 
     fn st(row: u16, a: u32, b: u32, c: u32, d: u32, k: u64) -> Step {

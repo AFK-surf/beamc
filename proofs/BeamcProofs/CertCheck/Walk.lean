@@ -863,7 +863,8 @@ theorem iter_grows (R : Reads) (s : opt_verify.seg.Segment) (choices : Slice U32
       obtain ⟨⟨b, ar1, st1⟩, hw, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       change (if b = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', ev', run')) at h
       split at h
-      · obtain ⟨st2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      · obtain ⟨carry, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        obtain ⟨st2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
         have e := Result.ok_injective h
         simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
         obtain ⟨rfl, rfl, -, hev, -⟩ := e
