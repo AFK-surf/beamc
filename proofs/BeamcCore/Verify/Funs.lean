@@ -31519,13 +31519,13 @@ def mach_verify.linear.table.FP_WORLD : Std.U8 := 1#u8
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
 @[global_simps, irreducible]
 def mach_verify.linear.table.RT_ENTRIES
-  : Result (Array mach_verify.linear.table.RtEntry 10#usize) := do
+  : Result (Array mach_verify.linear.table.RtEntry 11#usize) := do
   let i ← mach_verify.linear.table.CTX_EXC
   let i1 ← mach_verify.linear.table.CTX_STACK_LIMIT
   let i2 ← mach_verify.linear.table.CTX_SAVED_SP
   let i3 ← lift (i1 ||| i2)
   ok
-    (Array.make 10#usize [
+    (Array.make 11#usize [
       {
         key := abi_names.native_thunk.NativeThunk.Yield,
         kind := mach_verify.linear.table.RtKind.RtYield,
@@ -31645,6 +31645,18 @@ def mach_verify.linear.table.RT_ENTRIES
         admitted := false,
         admitted_cut := false,
         fetch_local := false
+      },
+      {
+        key := abi_names.native_thunk.NativeThunk.BifCmp,
+        kind := mach_verify.linear.table.RtKind.SpecSign,
+        footprint := 0#u8,
+        collects := false,
+        ctx_writes := 0#u16,
+        suspends := false,
+        may_exit := false,
+        admitted := false,
+        admitted_cut := false,
+        fetch_local := true
       }
       ])
 

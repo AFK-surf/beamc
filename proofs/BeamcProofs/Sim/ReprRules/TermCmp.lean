@@ -258,7 +258,7 @@ def cmpExact : ExtCmp → Bool
 /-- **R-RT-BifCmp**, the result contract of `beamrt_bif_cmp(ctx, a, b, exact)` on the terms `va`,
 `vb` of its operands: with `exact = 0` the sign of `r` is the term order (whenever it is
 defined); with `exact ≠ 0`, `r = 0` iff `=:=`. An explicit premise (no axiom), discharged by the
-BifCmp row's `RowSem` (K2's runtime row family) / V2's `PathVal.termCmp`. -/
+BifCmp row's `RowSem` (`MachEv.RowSem.termCmp`, `bifCmpResult_of_termCmp`) / V2's `PathVal.termCmp`. -/
 structure BifCmpResult (names : List String) (exact : Bool) (va vb : FullVal) (r : BitVec 64) :
     Prop where
   order : exact = false → ∀ o, va.compareTerm names vb = some o →
@@ -294,5 +294,22 @@ theorem term_cmp_sound {names : List String} {op : ExtCmp} {va vb : FullVal} {r 
       have ⟨hl, he⟩ := row.order rfl o hc
       simp [ExtCmp.result, Comparison.test, hc] at hr
       simp [termCmpDecision, hl, he, ← hr] <;> cases o <;> rfl
+
+/-- **The BifCmp row discharges `BifCmpResult`**: a step satisfying `RowSem.termCmp` has operands
+representing two terms whose comparison word is the row's, for every name list agreeing with the
+linked atom table, the `exact` flag being argument 3 `≠ 0`. -/
+theorem bifCmpResult_of_termCmp {W : Type} {arch : MachEv.Arch} {abi : MachEv.Abi}
+    {prog : MachEv.Prog} {runtime : Runtime W} {s s' : MachEv.State W} {tr : Trace}
+    {w₁ : W} (h : MachEv.RowSem.holds arch abi prog runtime .termCmp s tr w₁ s')
+    (names : List String) (hn : ∀ i n, names[i]? = some n → n = prog.atomName i) :
+    ∃ va vb, FullRepr (MachEv.heapView arch prog s) (arch.arg s.m 1) va ∧
+      FullRepr (MachEv.heapView arch prog s) (arch.arg s.m 2) vb ∧
+      BifCmpResult names (decide (arch.arg s.m 3 ≠ 0)) va vb (s'.m.regs arch.retReg) := by
+  obtain ⟨-, -, va, vb, ra, rb, ord, ex⟩ := h
+  refine ⟨va, vb, ra, rb, ⟨fun e o ho => ?_, fun e => ?_⟩⟩
+  · have z : arch.arg s.m 3 = 0 := by simpa using e
+    exact ord z names hn o ho
+  · have nz : arch.arg s.m 3 ≠ 0 := by simpa using e
+    exact ex nz
 
 end BeamcProofs.Sim.ReprRules

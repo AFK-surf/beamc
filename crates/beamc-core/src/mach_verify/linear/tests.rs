@@ -1722,6 +1722,7 @@ fn rt_entries_match_the_lean_table() {
         ".thunk .bifDirect" => T::CallBifDirect,
         ".thunk .applyMfaPacked" => T::ApplyMfaPacked,
         ".grow" => T::GrowStack,
+        ".rt .BifCmp" => T::BifCmp,
         other => panic!("unknown Lean key {other:?}"),
     };
     let kind = |k: &str| match k {

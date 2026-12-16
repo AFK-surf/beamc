@@ -5,7 +5,7 @@ import BeamcProofs.Sim.MachEv
 
 `abiTable` reads its rows from the table (`rowOf ∘ entryOf`). This file keeps the hand-written
 table it replaced (`abiTableRowV0`, main `ee7ed785` plus #1603's GcAlloc row and R2b-b's
-`GrowStack` `mayExit := false`) and shows every
+`GrowStack` `mayExit := false`, R2b-c's `BifCmp` row) and shows every
 callee's row is the same, so the refactor changes no `MachEv` edge and no accepted program.
 -/
 
@@ -26,6 +26,7 @@ def abiTableRowV0 (arch : Arch) (unpack : BitVec 64 → Option (Nat × Nat × Na
       ctxWrites := fun f => decide (f = .stackLimit ∨ f = .savedSp),
       writtenSlots := fun _ => [], liveX := fun _ => 0, mayExit := false, mayExhaust := true,
       resumes := .next, sem := .grow }
+  | .rt .BifCmp => osBodyRow false false [] (fun _ => 0) .termCmp
   | _ => unmodeledRow
 
 /-- **Every row is unchanged.** -/

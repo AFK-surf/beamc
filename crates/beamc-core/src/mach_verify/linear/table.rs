@@ -213,10 +213,10 @@ pub(crate) fn call_suspends(t: RtEntry, b: Admitted) -> bool {
 }
 
 /// **The table** (R-RT-Yield, R-RT-GcAlloc, R-RT-Raise, R-RT-CallBifDirect,
-/// R-RT-XENTRY / ApplyMfaPacked, R-GROW, R-RT-MAILBOX / RT-RECVWAIT). Every other thunk has no
+/// R-RT-XENTRY / ApplyMfaPacked, R-GROW, R-RT-MAILBOX / RT-RECVWAIT, R-RT-BifCmp). Every other thunk has no
 /// row (`unmodeledRow`). A row with no `MachEv` row yet (the receive rows until Front C's #1704
 /// moves onto this table) is not admitted.
-pub(crate) const RT_ENTRIES: [RtEntry; 10] = [
+pub(crate) const RT_ENTRIES: [RtEntry; 11] = [
     RtEntry { key: NativeThunk::Yield, kind: RtKind::RtYield, footprint: 0, collects: true,
         ctx_writes: 0, suspends: true, may_exit: true, admitted: true, admitted_cut: true, fetch_local: true },
     // Admitted on the cut route only (12-16): R-RT-GcAlloc (`RowSem.gcAlloc`, #1603); the inline
@@ -253,6 +253,12 @@ pub(crate) const RT_ENTRIES: [RtEntry; 10] = [
     RtEntry { key: NativeThunk::RecvWait, kind: RtKind::RtRecv, footprint: FP_MAILBOX,
         collects: true, ctx_writes: 0, suspends: true, may_exit: true, admitted: false, admitted_cut: false,
         fetch_local: false },
+    // R-RT-BifCmp (`RowSem.termCmp`, the `SpecSign` kind): the term order's sign; it allocates,
+    // collects, raises and suspends nothing and reads no pending exit. Not admitted on either
+    // route until the E2-T13 producer step and W_TERM_CMP's Lean side land (L1, LV / V1b).
+    RtEntry { key: NativeThunk::BifCmp, kind: RtKind::SpecSign, footprint: 0, collects: false,
+        ctx_writes: 0, suspends: false, may_exit: false, admitted: false, admitted_cut: false,
+        fetch_local: true },
 ];
 
 /// SSA forms of the F0 fragment (plus the function entry and the out-of-line fragments a
