@@ -2771,4 +2771,26 @@ mod frames_tests {
         assert!(!narrow_instr(&ins(172, alloc::vec![List(alloc::vec![XReg(0)])])));
         assert!(!narrow_instr(&ins(172, alloc::vec![YReg(0)])));
     }
+
+    /// R10 witness (`Top/FramesWitness.lean`): `erl_parse:ret_err/2` of hello88 (OTP 29.1.2
+    /// stdlib), a framed function, passes the narrow check instruction by instruction.
+    #[test]
+    fn frames_witness_ret_err() {
+        use BeamArg::{Atom, Label, Unsigned, XReg, YReg};
+        let ins = |op: u16, args: Vec<BeamArg>| crate::beam::BeamInstr { opcode: op, args };
+        let code = [
+            ins(153, alloc::vec![Unsigned(104)]),
+            ins(2, alloc::vec![Atom(0), Atom(115), Unsigned(2)]),
+            ins(1, alloc::vec![Unsigned(191)]),
+            ins(12, alloc::vec![Unsigned(1), Unsigned(2)]),
+            ins(64, alloc::vec![XReg(1), YReg(0)]),
+            ins(153, alloc::vec![Unsigned(105)]),
+            ins(4, alloc::vec![Unsigned(1), Label(210)]),
+            ins(64, alloc::vec![YReg(0), XReg(1)]),
+            ins(5, alloc::vec![Unsigned(2), Label(417), Unsigned(1)]),
+        ];
+        for i in code.iter() {
+            assert!(narrow_instr(i), "{:?}", i);
+        }
+    }
 }

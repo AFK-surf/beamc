@@ -10,10 +10,11 @@ line 104; func_info erl_parse ret_err 2; label 191
 allocate 1 2; move x1 y0; line 105; call 1 f210; move y0 x1; call_last 2 f417 1
 ```
 
-Every instruction passes the certified build's check (`narrow_instr`), so it is `LiftAdmit.Admitted`
-(`Narrow.narrow_instr_true`): `F0Only` with a Y frame is satisfiable by real code.
+Every instruction is `LiftAdmit.Admitted` (`retErr_admitted`), so `F0Only` with a Y frame is satisfiable
+by real code; the certified build's check accepts the same instructions (`narrow_instr`, Rust test
+`frames_witness_ret_err`).
 -/
-import BeamcProofs.Top.Narrow
+import BeamcProofs.Sim.BeamToSsa.LiftAdmit
 
 namespace BeamcProofs.Top.FramesWitness
 
@@ -38,15 +39,29 @@ def retErrCode : List BeamInstr := [
     ⟨64#u16, vec [.YReg 0#u32, .XReg 1#u32]⟩,
     ⟨5#u16, vec [.Unsigned 2#u64, .Label 417#u32, .Unsigned 1#u64]⟩]
 
-/-- Every instruction of `ret_err/2` passes `narrow_instr`. -/
-theorem retErr_narrow : ∀ ins ∈ retErrCode, BeamcCore.Lift.ssa.program.narrow_instr ins = ok true := by
+open BeamcProofs.Sim.BeamToSsa.LiftAdmit in
+open BeamcProofs.Sim.BeamToSsa.LiftF0Rows in
+/-- **R10**: every instruction of a real framed hello88 function is admitted (`LiftAdmit.Admitted`,
+the shape the certified build's `narrow_instr` establishes, `Narrow.narrow_instr_true`; that the
+Rust check accepts these instructions is `ssa::program` test `frames_witness_ret_err`). -/
+theorem retErr_admitted : ∀ ins ∈ retErrCode, Admitted ins := by
   intro ins mem
   simp only [retErrCode, List.mem_cons, List.not_mem_nil, or_false] at mem
-  rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
-
-/-- **R10**: every instruction of a real framed hello88 function is admitted. -/
-theorem retErr_admitted : ∀ ins ∈ retErrCode, BeamcProofs.Sim.BeamToSsa.LiftAdmit.Admitted ins :=
-  fun ins mem => Narrow.narrow_instr_true (retErr_narrow ins mem)
+  rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  · exact ⟨_, mem_line, rfl, trivial, by simp [vec, alloc.vec.Vec.from, F0Arg, F0Leaf]⟩
+  · exact ⟨_, mem_funcInfo, rfl, ⟨_, _, 2#u64, rfl, by decide⟩, by simp [vec, alloc.vec.Vec.from, F0Arg, F0Leaf]⟩
+  · exact ⟨_, mem_label, rfl, trivial, by simp [vec, alloc.vec.Vec.from, F0Arg, F0Leaf]⟩
+  · exact ⟨_, mem_allocate, rfl, ⟨1#u64, 2#u64, rfl⟩, by simp [vec, alloc.vec.Vec.from, F0Arg, F0Leaf]⟩
+  · refine ⟨_, mem_move, rfl, ⟨fun a h => ?_, fun a b h => ?_⟩, by simp [vec, alloc.vec.Vec.from, F0Arg, F0Leaf]⟩
+    · simp [vec, alloc.vec.Vec.from] at h; subst h; trivial
+    · simp [vec, alloc.vec.Vec.from] at h; obtain ⟨-, rfl⟩ := h; exact ⟨_, .inr rfl⟩
+  · exact ⟨_, mem_line, rfl, trivial, by simp [vec, alloc.vec.Vec.from, F0Arg, F0Leaf]⟩
+  · exact ⟨_, mem_call, rfl, ⟨1#u64, 210#u32, rfl, by decide⟩, by simp [vec, alloc.vec.Vec.from, F0Arg, F0Leaf]⟩
+  · refine ⟨_, mem_move, rfl, ⟨fun a h => ?_, fun a b h => ?_⟩, by simp [vec, alloc.vec.Vec.from, F0Arg, F0Leaf]⟩
+    · simp [vec, alloc.vec.Vec.from] at h; subst h; trivial
+    · simp [vec, alloc.vec.Vec.from] at h; obtain ⟨-, rfl⟩ := h; exact ⟨_, .inl rfl⟩
+  · exact ⟨_, mem_callLast, rfl, ⟨2#u64, 417#u32, 1#u64, rfl, by decide⟩,
+      by simp [vec, alloc.vec.Vec.from, F0Arg, F0Leaf]⟩
 
 /-- The witness has a frame: an `allocate` of one Y slot and `move`s to and from `y0`. -/
 theorem retErr_framed :
