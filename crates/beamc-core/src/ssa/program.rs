@@ -714,19 +714,59 @@ fn fun_index_in(funs: &[crate::beam::FunEntry], label_func: &[u32], id: u32) -> 
     index
 }
 
-/// **The FunT index table of a program's functions**: `fun_index_of` of each `(module atom,
-/// FuncId)` of `funcs` (the selected functions, in order), on `prog`'s lift plan (`lift_prepare`,
-/// the plan `lift_program` lifts with). What `compile_program_with` checks the linked local fun
-/// rows' `new_index` against (`closure_rows::check_linked_indices`, FUNINDEX-OF-IMAGE).
-pub fn fun_index_table(prog: &BeamProgram, funcs: &[(u32, u32)]) -> Result<Vec<u32>, CompileError> {
+/// **The FunT free count of function `id` of module `mod_atom`** (`NO_FUN_INDEX` if none): the
+/// `num_free` of the FunT entry `fun_index_of` reads (same module, same first entry). The Lean
+/// `LiftFunIndex.funIndexOf plan`'s second component.
+pub fn fun_free_of(plan: &LiftPlan<'_>, mod_atom: u32, id: u32) -> u32 {
+    let n = if plan.prog.modules.len() < plan.ctx.mods.len() {
+        plan.prog.modules.len()
+    } else {
+        plan.ctx.mods.len()
+    };
+    let k = first_module_with_atom(&plan.ctx.mods, n, mod_atom);
+    if k < n {
+        fun_free_in(&plan.prog.modules[k].funs, &plan.ctx.mods[k].label_func, id)
+    } else {
+        NO_FUN_INDEX
+    }
+}
+
+/// The `num_free` of the first FunT entry of `funs` whose label `label_func` maps to `id`
+/// (`NO_FUN_INDEX` if none), the entry `fun_index_in` reads.
+fn fun_free_in(funs: &[crate::beam::FunEntry], label_func: &[u32], id: u32) -> u32 {
+    let mut free = NO_FUN_INDEX;
+    let mut found = false;
+    let mut e = 0;
+    while e < funs.len() {
+        let label = funs[e].label as usize;
+        if !found && label < label_func.len() && label_func[label] == id {
+            free = funs[e].num_free;
+            found = true;
+        }
+        e += 1;
+    }
+    free
+}
+
+/// **The FunT index and free-count tables of a program's functions**: `fun_index_of` and
+/// `fun_free_of` of each `(module atom, FuncId)` of `funcs` (the selected functions, in order), on
+/// `prog`'s lift plan (`lift_prepare`, the plan `lift_program` lifts with). What
+/// `compile_program_with` checks the linked local fun rows' `new_index` and `num_free` against
+/// (`closure_rows::check_linked_indices`, FUNINDEX-OF-IMAGE, IMAGE-FUNS).
+pub fn fun_index_table(
+    prog: &BeamProgram,
+    funcs: &[(u32, u32)],
+) -> Result<(Vec<u32>, Vec<u32>), CompileError> {
     let plan = lift_prepare(prog)?;
-    let mut out = Vec::with_capacity(funcs.len());
+    let mut index = Vec::with_capacity(funcs.len());
+    let mut free = Vec::with_capacity(funcs.len());
     let mut g = 0;
     while g < funcs.len() {
-        out.push(fun_index_of(&plan, funcs[g].0, funcs[g].1));
+        index.push(fun_index_of(&plan, funcs[g].0, funcs[g].1));
+        free.push(fun_free_of(&plan, funcs[g].0, funcs[g].1));
         g += 1;
     }
-    Ok(out)
+    Ok((index, free))
 }
 
 pub fn lift_prepare(prog: &BeamProgram) -> Result<LiftPlan<'_>, CompileError> {

@@ -305,7 +305,7 @@ theorem finish_checked_layout {E : Type} (ends : BeamcCore.Orch.PipelineEnds E) 
     (img : BeamcCore.Verify.encode.CompiledProgram)
     (h : BeamcCore.Orch.finish_checked ends e0 m target c = ok (.Ok img, e1)) :
     ∃ out w x, BeamcCore.Verify.encode.verify.verify_encoded_layout m out w = ok (.Ok x) ∧
-      img.atom_table = out.atom_table := by
+      img.atom_table = out.atom_table ∧ img.funcs = out.funcs := by
   unfold BeamcCore.Orch.finish_checked at h
   try dsimp only at h
   obtain ⟨⟨rr, ends1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -385,7 +385,7 @@ theorem finish_checked_layout {E : Type} (ends : BeamcCore.Orch.PipelineEnds E) 
                 cases r3
                 · have h' := Result.ok_injective h
                   simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at h'
-                  rw [← h'.1]
+                  rw [← h'.1]; exact ⟨rfl, rfl⟩
                 · exfalso
                   obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
                   obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -452,7 +452,7 @@ theorem finish_checked_layout {E : Type} (ends : BeamcCore.Orch.PipelineEnds E) 
                 cases r3
                 · have h' := Result.ok_injective h
                   simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at h'
-                  rw [← h'.1]
+                  rw [← h'.1]; exact ⟨rfl, rfl⟩
                 · exfalso
                   obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
                   obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -469,7 +469,7 @@ theorem finish_checked_atoms {E : Type} (ends : BeamcCore.Orch.PipelineEnds E) (
     (img : BeamcCore.Verify.encode.CompiledProgram)
     (h : BeamcCore.Orch.finish_checked ends e0 m target c = ok (.Ok img, e1)) :
     img.atom_table.val = m.atom_table.val := by
-  obtain ⟨out, w, x, hv, himg⟩ := finish_checked_layout ends e0 e1 m target c img h
+  obtain ⟨out, w, x, hv, himg, -⟩ := finish_checked_layout ends e0 e1 m target c img h
   obtain ⟨a, b, e, hm⟩ := verify_encoded_layout_meta m out w x hv
   rw [himg]
   exact BeamcProofs.EncodeVerify.Atoms.check_atoms_sound m out (meta_check_atoms m out a b e hm)

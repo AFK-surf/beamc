@@ -185,14 +185,15 @@ pub(crate) fn compile_program_with<I: RawModules, E: PipelineEnds>(
         ));
     }
     let out = finish_checked(ends, &mach_prog, target, mode & build_mode::CERTIFIED != 0)?;
-    // The linked local fun rows' `new_index` is each function's FunT index, the identity
-    // `beamrt_make_fun` gives its closures (FUNINDEX-OF-IMAGE, fail closed).
+    // The linked local fun rows' `new_index` and `num_free` are each function's FunT index and
+    // free count, the identity and signature `beamrt_make_fun` gives its closures
+    // (FUNINDEX-OF-IMAGE, IMAGE-FUNS, fail closed).
     let keys = fun_keys(&mach_prog);
-    let fun_index = ssa::program::fun_index_table(&beam_prog, &keys)?;
-    if !closure_rows::check_linked_indices(&out, &fun_index) {
+    let (fun_index, fun_free) = ssa::program::fun_index_table(&beam_prog, &keys)?;
+    if !closure_rows::check_linked_indices(&out, &fun_index, &fun_free) {
         return Err(CompileError::new(
             "module reflection",
-            String::from("local fun table's FunT indices differ from the program's"),
+            String::from("local fun table's FunT indices or free counts differ from the program's"),
         ));
     }
     Ok(out)
@@ -1094,8 +1095,19 @@ mod local_funs_tests {
     #[test]
     fn tampered_new_index_is_refused() {
         match build(|tail, table| tail[table + 8 + 20] ^= 1) {
-            Err(e) => assert_eq!(e.message, "local fun table's FunT indices differ from the program's", "{e:?}"),
+            Err(e) => assert_eq!(e.message, "local fun table's FunT indices or free counts differ from the program's", "{e:?}"),
             Ok(_) => panic!("a row with another FunT index must be refused"),
+        }
+    }
+
+    #[test]
+    fn tampered_num_free_is_refused() {
+        // The end-to-end build refuses it already at the reflection check (the row key is
+        // (xentry, num_free)); `linked_new_index_is_checked` covers check_linked_indices' own
+        // num_free comparison on an image that passed the earlier checks.
+        match build(|tail, table| tail[table + 8 + 4] ^= 1) {
+            Err(e) => assert_eq!(e.message, "reflection atoms or local fun table differ from the program's", "{e:?}"),
+            Ok(_) => panic!("a row with another free count must be refused"),
         }
     }
 
@@ -1103,17 +1115,21 @@ mod local_funs_tests {
     fn linked_new_index_is_checked() {
         let mut out = build(|_, _| {}).expect("proc_ring compiles");
         let keys = fun_keys_of(&out);
-        let fun_index = ssa::program::fun_index_table(&ring_program(), &keys).expect("plan");
-        assert!(closure_rows::check_linked_indices(&out, &fun_index));
+        let (fun_index, fun_free) = ssa::program::fun_index_table(&ring_program(), &keys).expect("plan");
+        assert!(closure_rows::check_linked_indices(&out, &fun_index, &fun_free));
         let row = linked_row(&out);
         out.rodata[row + 20] ^= 1;
-        assert!(!closure_rows::check_linked_indices(&out, &fun_index));
+        assert!(!closure_rows::check_linked_indices(&out, &fun_index, &fun_free));
         out.rodata[row + 20] ^= 1;
+        out.rodata[row + 4] ^= 1;
+        assert!(!closure_rows::check_linked_indices(&out, &fun_index, &fun_free), "a row's num_free is the FunT's");
+        out.rodata[row + 4] ^= 1;
         out.rodata[row + 16] ^= 1;
         out.rodata[row + 24] ^= 1;
-        assert!(closure_rows::check_linked_indices(&out, &fun_index), "old_index / old_uniq are not read");
+        assert!(closure_rows::check_linked_indices(&out, &fun_index, &fun_free), "old_index / old_uniq are not read");
         let none = alloc::vec![ssa::program::NO_FUN_INDEX; fun_index.len()];
-        assert!(!closure_rows::check_linked_indices(&out, &none));
+        assert!(!closure_rows::check_linked_indices(&out, &none, &fun_free));
+        assert!(!closure_rows::check_linked_indices(&out, &fun_index, &none));
     }
 
     fn ring_program() -> beam::BeamProgram {
