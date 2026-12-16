@@ -448,6 +448,18 @@ def main():
                         fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), "%s: context switches %d -> %d during the call" % (mfa, r0["context_switches"], r1["context_switches"])))
                     if rt_rows is not None and e["pre"].get("ctx") and e["post"].get("ctx"):
                         rt_note(e, pseudo, a, b, words(e["pre"]["ctx"]), words(e["post"]["ctx"]), r0, r1)
+                        # C9 on the result too (R-RT-ROW-DATA condition (4)): x0 when the builtin
+                        # returned through beamc_xret, excReason when it raised
+                        dec = e["post"].get("decoded") or {}
+                        d = dec.get("excReason" if b[ret] == 0 else "x0")
+                        if fr is not None and d:
+                            t = rt_rows[mfa_of(e, pseudo, a)[0]]
+                            if d.get("truncated"):
+                                t["args"]["result:undecided"] += 1
+                            else:
+                                for k in d["kinds"]:
+                                    if not fr_allows(k[0], k[1], d["kinds"]):
+                                        t["args"]["result:%s" % k[0]] += 1
             if e["callee"] in FUN_ROWS:
                 fun_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)),
                           atoms, fun_ids)

@@ -48,7 +48,7 @@ definitions.
 - `relations_changed`: `links_len`, `monitors_len`, `name`: the caller's relations to other processes (links, monitors, its registered name), World under that definition, recorded so a row's World conclusion can be read against them;
 - `world_changed`: dynamic atom count, pterm `RETIRED_GEN`, ETS `NEXT_TID`; global addresses come from `nm` of the probed executable (`globals.json`);
 - `ctx_fields_written`: the `ProcessCtx` fields whose word changed, by `rows.json` name (`ctx_writes`);
-- `c9_args_not_fullrepr`: argument nodes no `FullRepr` constructor covers, decoded at the entry for the MFA's arity.
+- `c9_args_not_fullrepr`: argument nodes no `FullRepr` constructor covers, decoded at the entry for the MFA's arity. For `CallRt ApplyMfa` calls the result is decoded too (`result:<kind>`: `x0` after `beamc_xret`, `excReason` after a raise).
 
 The report decides nothing by itself: the expected values are `RT_ENTRIES`' rows, and the per-MFA admission is the admitting PR's to read against it.
 
