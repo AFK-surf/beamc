@@ -691,7 +691,7 @@ theorem live_yield (prog : Prog) (tbl : AbiTable Unit)
       t.mem.read64 (ms1.proc.ctxAddr + BitVec.ofNat 64 (abiReal.ctxOff f)) =
         ms1.m.mem.read64 (ms1.proc.ctxAddr + BitVec.ofNat 64 (abiReal.ctxOff f)) := by
     intro f hf
-    obtain ⟨hw, -, hs⟩ := sep.2.2 f hf
+    obtain ⟨hw, -, hs⟩ := sep.2.2.1 f hf
     rw [hmem]
     apply read64_ret_write h8 hw
     rcases hs with hs | hs <;> omega
@@ -842,8 +842,8 @@ theorem live_yield (prog : Prog) (tbl : AbiTable Unit)
       · change ms1.proc.pendingExit = _
         cases ms1.proc.pendingExit <;> rfl
     · intro hs
-      obtain ⟨hs1, hs2, hs3⟩ := hs
-      refine ⟨?_, ?_, ?_⟩
+      obtain ⟨hs1, hs2, hs3, hs4⟩ := hs
+      refine ⟨?_, ?_, ?_, ?_⟩
       · change (s'.m.regs 13).toNat ≤ (ctxWord abiReal s' .heapLimit).toNat
         rw [heap13, cwH]; exact hs1
       · change _ ∨ (ctxWord abiReal s' .heapLimit).toNat ≤ _
@@ -853,6 +853,9 @@ theorem live_yield (prog : Prog) (tbl : AbiTable Unit)
         refine ⟨a1, ?_, a3⟩
         change _ ∨ (ctxWord abiReal s' .heapLimit).toNat ≤ _
         rw [cwH]; exact a2
+      · -- 4th clause: the yield/return keeps the heap register (`heap13`) and the young block.
+        change s'.proc.youngLo.toNat ≤ (s'.m.regs 13).toNat
+        rw [heap13]; exact hs4
     · rintro ⟨hin, hsep⟩
       refine ⟨fun a x hx => ?_, fun a ha => ?_⟩
       · obtain ⟨w1, -, w3, -⟩ := hsep a (by rw [hx]; rfl)
@@ -982,7 +985,7 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
       t.mem.read64 (ms1.proc.ctxAddr + BitVec.ofNat 64 (abiReal.ctxOff f)) =
         ms1.m.mem.read64 (ms1.proc.ctxAddr + BitVec.ofNat 64 (abiReal.ctxOff f)) := by
     intro f hf
-    obtain ⟨hw, -, hs⟩ := sep.2.2 f hf
+    obtain ⟨hw, -, hs⟩ := sep.2.2.1 f hf
     rw [hmem]
     apply read64_ret_write h8 hw
     rcases hs with hs | hs <;> omega
@@ -993,7 +996,7 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
     rw [treg 15 (by decide) (by decide), hctx']
   have wBound : ∀ p ∈ writtenFields (gmiOut v0),
       (ms1.proc.ctxAddr + BitVec.ofNat 64 (abiReal.ctxOff p.1)).toNat + 8 ≤ 2 ^ 64 :=
-    fun p hp => (sep.2.2 p.1 (writtenFields_real _ p hp).1).1
+    fun p hp => (sep.2.2.1 p.1 (writtenFields_real _ p hp).1).1
   have farKeep : ∀ x : BitVec 64, x.toNat + 8 ≤ 2 ^ 64 →
       (∀ f, CtxReal abiReal f →
         x.toNat + 8 ≤ (ms1.proc.ctxAddr + BitVec.ofNat 64 (abiReal.ctxOff f)).toNat ∨
@@ -1006,13 +1009,13 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
       x.toNat + 8 ≤ ms1.stackTop.toNat →
       (popRet t (gmiOut v0)).mem.read64 x = t.mem.read64 x :=
     fun x h1 h2 => farKeep x (by omega) (fun f hf => by
-      rcases (sep.2.2 f hf).2.2 with h | h <;> omega)
+      rcases (sep.2.2.1 f hf).2.2 with h | h <;> omega)
   -- `heap_limit` and `stack_limit` lie below the written words
   have ctxFar : ∀ f, CtxReal abiReal f → abiReal.ctxOff f + 8 ≤ 0x30 →
       ctxWord abiReal ms1 f =
         (popRet t (gmiOut v0)).mem.read64 (ms1.proc.ctxAddr + BitVec.ofNat 64 (abiReal.ctxOff f)) := by
     intro f hf ho
-    obtain ⟨hw, -, -⟩ := sep.2.2 f hf
+    obtain ⟨hw, -, -⟩ := sep.2.2.1 f hf
     rw [memPop, ctxFold_read hw _ _ ?_, ctxKeep f hf]
     · rfl
     intro p hp
@@ -1068,7 +1071,7 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
       have hsep2 := sep.2.1
       change (ms1.m.regs 13).toNat ≤ _ at hhl
       rw [memPop, ctxFold_words (by omega) _ _ (fun p hp => ⟨wBound p hp, by
-        rcases (sep.2.2 p.1 (writtenFields_real _ p hp).1).2.1 with h | h <;> omega⟩), hmem]
+        rcases (sep.2.2.1 p.1 (writtenFields_real _ p hp).1).2.1 with h | h <;> omega⟩), hmem]
       apply words_ret_write h8 (by omega)
       rcases hsep2 with hs | hs <;> omega
     · rfl
@@ -1204,8 +1207,8 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
       · exact List.Forall₂.cons hrepr List.Forall₂.nil
       · exact (bifStep_callerMod _ _ 0 _).trans (bifStep_gmi hm hf _ _ _)
       · -- the outcome: `ok` over `x_regs[0]`, or `error:badarg` in the exception words
-        have hcA := (sep.2.2 .excClass trivial).1
-        have hrA := (sep.2.2 .excReason trivial).1
+        have hcA := (sep.2.2.1 .excClass trivial).1
+        have hrA := (sep.2.2.1 .excReason trivial).1
         rcases gmiOut_cases v0 with hg | hg
         · rw [hg]
           refine ⟨?_, ?_⟩
@@ -1240,8 +1243,8 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
       · change ms1.proc.pendingExit = _
         cases ms1.proc.pendingExit <;> rfl
     · intro hs
-      obtain ⟨hs1, hs2, hs3⟩ := hs
-      refine ⟨?_, ?_, ?_⟩
+      obtain ⟨hs1, hs2, hs3, hs4⟩ := hs
+      refine ⟨?_, ?_, ?_, ?_⟩
       · change (s'.m.regs 13).toNat ≤ (ctxWord abiReal s' .heapLimit).toNat
         rw [heap13, cwH]; exact hs1
       · change _ ∨ (ctxWord abiReal s' .heapLimit).toNat ≤ _
@@ -1251,6 +1254,9 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
         refine ⟨a1, ?_, a3⟩
         change _ ∨ (ctxWord abiReal s' .heapLimit).toNat ≤ _
         rw [cwH]; exact a2
+      · -- 4th clause: the yield/return keeps the heap register (`heap13`) and the young block.
+        change s'.proc.youngLo.toNat ≤ (s'.m.regs 13).toNat
+        rw [heap13]; exact hs4
     · rintro ⟨hin, hsep⟩
       refine ⟨fun a x hx => ?_, fun a ha => ?_⟩
       · obtain ⟨w1, -, w3, w4⟩ := hsep a (by rw [hx]; rfl)

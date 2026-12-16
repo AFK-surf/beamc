@@ -427,19 +427,24 @@ lies below `ctx.heap_limit` and is disjoint from the process stack `[stackLo, st
 every `ctx` word; the `ctx` words do not wrap and lie outside the process stack. This is the
 disjointness of beamrt's simultaneously live allocations (README `R-RT-SEPARATED`), not an address
 order, so the bounds have no gap (`heap_limit ≤ stackLo`): `heapView` reads only words that end at
-or below the heap top. Compiled code
+or below the heap top, and the heap register lies in the young generation (`youngLo ≤ heap reg`).
+Compiled code
 stores only into its frame and the `ctx` x registers, so a store keeps `heapView`; the runtime
 rows keep it (`RowSat`), and the boot trampoline establishes it (`Init`). -/
 def Separated (arch : Arch) (abi : Abi) (s : State W) : Prop :=
   (s.m.regs arch.heapReg).toNat ≤ (ctxWord abi s .heapLimit).toNat ∧
   (s.stackTop.toNat ≤ s.proc.youngLo.toNat ∨
     (ctxWord abi s .heapLimit).toNat ≤ s.stackLo.toNat) ∧
-  ∀ f, CtxReal abi f → (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤ 2 ^ 64 ∧
+  (∀ f, CtxReal abi f → (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤ 2 ^ 64 ∧
     ((s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤ s.proc.youngLo.toNat ∨
       (ctxWord abi s .heapLimit).toNat ≤
         (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat) ∧
     ((s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤ s.stackLo.toNat ∨
-      s.stackTop.toNat ≤ (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat)
+      s.stackTop.toNat ≤ (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat)) ∧
+  -- The heap register lies in the young generation (R-RT-SEPARATED, 12-16): compiled code only
+  -- bumps it inside the block (the heap check), the runtime returns it unchanged or reinstalls it
+  -- inside a new young block after a collection (`gc.rs` install).
+  s.proc.youngLo.toNat ≤ (s.m.regs arch.heapReg).toNat
 
 /-- **The heap outside the young generation is in memory** (README `R-RT-OSBODY`,
 `R-RT-CallBifDirect`, `R-GROW`, `R-RT-SEPARATED`): every word of `proc.off` (else the constant
