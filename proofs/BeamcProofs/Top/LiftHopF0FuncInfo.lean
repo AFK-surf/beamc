@@ -216,8 +216,4 @@ theorem funcInfoStopF0 (inputs : F0Inputs) (consts : ConstInputs) : FuncInfoStop
   rw [done]
   exact raise_step_exit beam target agree done
 
-/-- **`STOPS-F0`** over the F0 sites' named inputs and `F0PlacedOrLabel`. -/
-theorem stopsF0 (inputs : F0Inputs) (consts : ConstInputs) (placedOrLabel : F0PlacedOrLabel) : StopsF0 :=
-  stopsF0_of inputs placedOrLabel (funcInfoStopF0 inputs consts)
-
 end BeamcProofs.Top.LiftF0Sites

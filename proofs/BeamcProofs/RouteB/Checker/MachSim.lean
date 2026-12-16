@@ -14,7 +14,7 @@ states carry the first hop's guard.
 
 **The side (`machSem`).** L3 (`certSimM_of_obligations`, `RouteB/Checker/Sim.lean`) is generic
 over a `Sem`. The Mach side instantiates it with the lowered program's resumed step (`src`) and
-`MachEvStep` (`tgt`), traces compared up to `eraseRuntimeEvents`. In the narrow build there are no
+`MachEvStep` (`tgt`), traces compared up to `eraseInternalEvents`. In the narrow build there are no
 non-tail calls (`frames = []` throughout, P1 `narrow_chainHere`): `Ret` / `TailJmp` / `Raise` end a
 segment, and a runtime call (BIF, yield, GC) is a `Barrier` / `Gc` step inside one, so one `Sem`
 over whole states covers the program, every function's paths in one `Checked`.
@@ -54,7 +54,7 @@ namespace BeamcProofs.RouteB.Checker
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim
 open BeamcProofs.Top
-open BeamcProofs.Opt.FullPassSound (StepFn eraseRuntimeEvents eraseRuntimeEvents_append)
+open BeamcProofs.Opt.FullPassSound (StepFn eraseInternalEvents eraseInternalEvents_append)
 
 variable {World : Type}
 
@@ -67,9 +67,9 @@ def machSem (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog) (tbl : 
   Ev := Event
   srcStep s e s' := resumeStep (FullSsa.step runtime code) s = .next e s'
   tgtStep t e t' := MachEvStep arch abi prog tbl runtime t e t'
-  erase := eraseRuntimeEvents
-  erase_nil := by simp [eraseRuntimeEvents]
-  erase_append := eraseRuntimeEvents_append
+  erase := eraseInternalEvents
+  erase_nil := by simp [eraseInternalEvents]
+  erase_append := eraseInternalEvents_append
 
 variable {arch : MachEv.Arch} {abi : MachEv.Abi} {prog : MachEv.Prog} {tbl : MachEv.AbiTable World}
   {runtime : Runtime World} {code : FullSsa.Program}
@@ -95,7 +95,7 @@ structure CheckMachSound (accepted : Prop) (arch : MachEv.Arch) (abi : MachEv.Ab
     (∀ x σs σt output final, RelI C x σs σt → MachEv.Ends arch abi prog tbl σt output final →
       ∃ k before σs' last, RelSeg (stepEdge (resumeStep (FullSsa.step runtime code))) σs k before σs' ∧
         resumeStep (FullSsa.step runtime code) σs' = .done last final ∧
-        eraseRuntimeEvents (before ++ last) = eraseRuntimeEvents output) ∧
+        eraseInternalEvents (before ++ last) = eraseInternalEvents output) ∧
     ∀ (s0 : MachEv.State World) (f : Nat) (fc : MachRel.FuncCert) (process : Process World)
       (args : List FullVal), MachEv.Init arch abi prog f s0 → cert.funcs s0.func = some fc →
       Sim.F0.BootOk arch abi prog s0 fc process args →
@@ -122,7 +122,7 @@ theorem machSim_of_certSim (C : Checked (machSem arch abi prog tbl runtime code)
     (ends : ∀ x σs σt output final, RelI C x σs σt → MachEv.Ends arch abi prog tbl σt output final →
       ∃ k before σs' last, RelSeg (stepEdge (resumeStep (FullSsa.step runtime code))) σs k before σs' ∧
         resumeStep (FullSsa.step runtime code) σs' = .done last final ∧
-        eraseRuntimeEvents (before ++ last) = eraseRuntimeEvents output)
+        eraseInternalEvents (before ++ last) = eraseInternalEvents output)
     {guard : MachEv.State World → Prop}
     (guarded : ∀ t σs x, ReachFromM arch abi prog tbl runtime s0 t → RelI C x σs t → guard t) :
     ∃ hop : RankedSimulationRel (MachEvStep arch abi prog tbl runtime) (MachEv.Ends arch abi prog tbl)

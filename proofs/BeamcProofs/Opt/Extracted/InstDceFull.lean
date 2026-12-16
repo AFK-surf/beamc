@@ -104,15 +104,15 @@ theorem skipped_primitive (runtime : Runtime World) (s : State World) (body : Pr
 
 private theorem jump_observation (runtime : Runtime World) (s : State World) (pc : Nat) :
     ∃ trace next, jump runtime s pc = .next trace next ∧
-      FullPassSound.eraseRuntimeEvents trace = [] ∧
+      FullPassSound.eraseInternalEvents trace = [] ∧
       next.frame.point.pc = pc ∧ next.frame.regs = s.frame.regs := by
   unfold jump
   split
   · refine ⟨(s.charge runtime 1).1, (s.charge runtime 1).2.atPc pc, rfl, ?_, rfl, rfl⟩
-    have erased : FullPassSound.eraseRuntimeEvents
+    have erased : FullPassSound.eraseInternalEvents
         (Spec.charge runtime.sliceReds s.process.reds 1).1 = [] := by
       unfold Spec.charge
-      split <;> simp [Spec.yieldTrace, FullPassSound.eraseRuntimeEvents]
+      split <;> simp [Spec.yieldTrace, FullPassSound.eraseInternalEvents]
     cases run : Spec.charge runtime.sliceReds s.process.reds 1 with
     | mk trace reds => simpa only [State.charge, run] using erased
   · exact ⟨[], s.atPc pc, rfl, rfl, rfl, rfl⟩
@@ -129,8 +129,8 @@ theorem filtered_edge_step (runtime : Runtime World) (s t : State World)
     ∃ sourceTrace targetTrace sourceNext targetNext,
       execEdge runtime s before = .next sourceTrace sourceNext ∧
       execEdge runtime t after = .next targetTrace targetNext ∧
-      FullPassSound.eraseRuntimeEvents sourceTrace =
-        FullPassSound.eraseRuntimeEvents targetTrace ∧
+      FullPassSound.eraseInternalEvents sourceTrace =
+        FullPassSound.eraseInternalEvents targetTrace ∧
       sourceNext.frame.point.pc = before.target ∧ targetNext.frame.point.pc = after.target ∧
       Agree live sourceNext.frame.regs targetNext.frame.regs := by
   have targetRead := filtered_argument_reads live read arguments
@@ -186,8 +186,8 @@ theorem rust_arm_edge_step (runtime : Runtime World) (s t : State World)
     ∃ sourceTrace targetTrace sourceNext targetNext,
       execEdge runtime s before = .next sourceTrace sourceNext ∧
       execEdge runtime t after = .next targetTrace targetNext ∧
-      FullPassSound.eraseRuntimeEvents sourceTrace =
-        FullPassSound.eraseRuntimeEvents targetTrace ∧
+      FullPassSound.eraseInternalEvents sourceTrace =
+        FullPassSound.eraseInternalEvents targetTrace ∧
       sourceNext.frame.point.pc = before.target ∧ targetNext.frame.point.pc = after.target ∧
       Agree liveSlot sourceNext.frame.regs targetNext.frame.regs := by
   obtain ⟨kept, actual, pairs⟩ := InstDce.filter_arm_bindings live selected arity maskBits run
@@ -227,8 +227,8 @@ theorem rust_jump_edge_step (runtime : Runtime World) (s t : State World)
     ∃ sourceTrace targetTrace sourceNext targetNext,
       execEdge runtime s before = .next sourceTrace sourceNext ∧
       execEdge runtime t after = .next targetTrace targetNext ∧
-      FullPassSound.eraseRuntimeEvents sourceTrace =
-        FullPassSound.eraseRuntimeEvents targetTrace ∧
+      FullPassSound.eraseInternalEvents sourceTrace =
+        FullPassSound.eraseInternalEvents targetTrace ∧
       sourceNext.frame.point.pc = before.target ∧ targetNext.frame.point.pc = after.target ∧
       Agree liveSlot sourceNext.frame.regs targetNext.frame.regs := by
   have selected : opt.ir.arm_args_mut (.Jump destination args) opt.ir.ARM_JUMP =

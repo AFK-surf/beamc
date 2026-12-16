@@ -35,3 +35,49 @@ out = {"young_ptr": heap + yptr, "young_words": heap + ywords, "old_tag": heap +
        "old_ptr": heap + old + some.bitpos // 8 + optr, "old_words": heap + old + some.bitpos // 8 + owords}
 json.dump(out, open(os.environ.get("LAYOUT_OUT", "layout.json"), "w"))
 print("LAYOUT", out)
+
+# SF rt-rows (§6 of the runtime-entry table design): more Process words, read at every result-row
+# call's entry and return; the dynamic atom count's place inside beamrt::atom::TABLE.
+def vec_len_off(t):
+    """Offset of `len` inside a Vec<T>."""
+    return field(t, "len").bitpos // 8
+
+def find_path(t, pred, depth=0, seen=None):
+    """First field path from t (through structs, unions, enum variants) to a type satisfying pred."""
+    t = t.strip_typedefs()
+    if depth > 12 or t.code not in (gdb.TYPE_CODE_STRUCT, gdb.TYPE_CODE_UNION):
+        return None
+    for f in t.fields():
+        if f.bitpos is None or not hasattr(f, "type") or f.type is None:
+            continue
+        ft = f.type.strip_typedefs()
+        if pred(ft):
+            return [f.name], f.bitpos // 8, ft
+        r = find_path(ft, pred, depth + 1)
+        if r:
+            return [f.name] + r[0], f.bitpos // 8 + r[1], r[2]
+    return None
+
+extra = {}
+gc, _ = path(H, ["gc_count"]); extra["gc_count"] = heap + gc
+for k, p in (("context_switches", ["context_switches"]), ("pending_exit", ["pending_exit"]),
+             ("trap_exit", ["trap_exit"]), ("reductions", ["reductions"]), ("id", ["id"]),
+             ("yield_reason", ["yield_reason"])):
+    extra[k], _ = path(P, p)
+mb, MB = path(P, ["mbox"]); extra["mbox_len"] = mb + field(MB, "len").bitpos // 8
+dc, DC = path(P, ["dict"]); extra["dict_len"] = dc + field(DC, "len").bitpos // 8
+mo, MO = path(P, ["monitors", "entries"]); extra["monitors_len"] = mo + vec_len_off(MO)
+nm_, NM = path(P, ["name"]); extra["name"] = nm_; extra["name_bytes"] = NM.strip_typedefs().sizeof
+pe = field(P, "pending_exit").type.strip_typedefs(); extra["pending_exit_bytes"] = pe.sizeof
+try:
+    tab = gdb.lookup_static_symbol("beamrt::atom::TABLE") or gdb.lookup_global_symbol("beamrt::atom::TABLE")
+    r = find_path(tab.type, lambda t: t.name is not None and t.name.endswith("atom::Inner"))
+    off_inner = r[1]; inner = r[2]
+    nf = field(inner, "names")
+    extra["atoms_names_len"] = off_inner + nf.bitpos // 8 + vec_len_off(nf.type.strip_typedefs())
+    extra["atoms_table_sym"] = tab.linkage_name
+except Exception as e:
+    extra["atoms_error"] = str(e)
+out.update(extra)
+json.dump(out, open(os.environ.get("LAYOUT_OUT", "layout.json"), "w"))
+print("LAYOUT+", extra)

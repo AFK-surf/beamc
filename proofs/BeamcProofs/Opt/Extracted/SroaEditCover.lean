@@ -35,7 +35,7 @@ def EditProgress (paired : State World → State World → Prop) (runtime : Runt
   MatchStep (step runtime source) paired s (step runtime target t) ∧
     ∀ {output t'}, step runtime target t = .next output t' →
       ∃ n trace s', Segment (step runtime source) s (n + 1) trace s' ∧ paired s' t' ∧
-        eraseRuntimeEvents trace = eraseRuntimeEvents output
+        eraseInternalEvents trace = eraseInternalEvents output
 
 variable {rel : Point → Point → Prop} {view : Point → RegFile → RegFile → Prop} {wrapC : Continuation → Prop}
   {editC : Continuation → Continuation → Prop} {flagged : Point → Prop} {runtime : Runtime World}
@@ -75,7 +75,7 @@ theorem progress_of_lock {s t : State World} (reached : ProgramReachable runtime
 theorem progress_of_segment {s t : State World} (reached : ProgramReachable runtime source s)
     (matched : step runtime target t = .stuck ∨ ∃ output t' trace s' k, step runtime target t = .next output t' ∧
       Segment (step runtime source) s (k + 1) trace s' ∧ Related rel view wrapC editC flagged s' t' ∧
-      eraseRuntimeEvents trace = eraseRuntimeEvents output) :
+      eraseInternalEvents trace = eraseInternalEvents output) :
     EditProgress (EditPaired rel view wrapC editC flagged runtime source) runtime source target s t := by
   rcases matched with stuck | ⟨output, t', trace, s', k, stepT, segment, related, events⟩
   · refine ⟨by rw [stuck]; trivial, fun next => ?_⟩

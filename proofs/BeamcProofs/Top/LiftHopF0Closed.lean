@@ -12,7 +12,8 @@ import BeamcProofs.Top.LiftHopF0Layout
 import BeamcProofs.Top.LiftHopF0PlacedOrLabel
 import BeamcProofs.Top.LiftHopF0FuncInfo
 import BeamcProofs.Top.LiftF0Sites
-import BeamcProofs.Top.LiftF0Frame
+import BeamcProofs.Top.LiftApplyF0
+import BeamcProofs.Top.LiftAdmitPlaced
 import BeamcProofs.Top.LiftLineSite
 import BeamcProofs.Top.LiftAtomMap
 import BeamcProofs.Top.LiftAtomSite
@@ -22,7 +23,6 @@ import BeamcProofs.Top.NarrowApply
 import BeamcProofs.Frontend.LabelsUnique
 import BeamcProofs.Top.LiftHopF0EntryExists
 import BeamcProofs.Top.LiftHopF0Inside
-import BeamcProofs.Top.LiftHopF0Try
 import BeamcProofs.Sim.BeamToSsa.LiftVisibleExports
 import BeamcProofs.Top.LiftHopF0Reference
 import BeamcProofs.Top.LiftHopReads
@@ -48,9 +48,9 @@ open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim BeamcProofs.Sim.BeamToSsa
 
 /-- E1's operand conjunct: an F0 operand is a `SimpleArg`. -/
-theorem f0_plain : ∀ ins, LiftF0Rows.F0Instr ins → ∀ a ∈ ins.args.val, SimpleArg a := by
+theorem f0_plain : ∀ ins, LiftAdmit.Admitted ins → ∀ a ∈ ins.args.val, SimpleArg a := by
   intro ins h a mem
-  have arg := LiftF0Rows.F0Instr.args h a mem
+  have arg := LiftAdmit.Admitted.args h a mem
   cases a <;> simp_all [LiftF0Rows.F0Arg, SimpleArg]
 
 /-- The allowlist facts of a real lifter output the narrow certified build accepted. -/
@@ -60,11 +60,11 @@ theorem narrow_facts {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core
   obtain ⟨modules, kept, _⟩ := Narrow.check_narrow_ok narrow
   refine ⟨?_, fun _ built => Narrow.no_applyFetch kept built, ?_⟩
   · intro m mem ins insMem
-    exact Narrow.narrow_instr_true ((modules m mem).2.1 ins insMem)
+    exact Narrow.narrow_instr_true ((modules m mem).1 ins insMem)
   · intro m mem
-    exact (modules m mem).2.2
+    exact (modules m mem).2
 
-/-- `MOVE-DST-PLAIN` on F0 from E1's `F0Instr` move clause (`F0Instr.moveDst`) and `F0Placed`. -/
+/-- `MOVE-DST-PLAIN` on F0 from the admission table's `move` shape (`LiftAdmit.Admitted.moveDst`) and `F0Placed`. -/
 theorem moveDstPlain_of_placed (placed : F0Placed) : LiftF0Sites.MoveDstPlain := by
   intro World runtime core _ real lifted folded s t ins a b setting allowed site found opcode args r isY ty eq
   obtain ⟨x, hx⟩ := (placed runtime core real lifted folded s t ins setting allowed site found).moveDst
@@ -156,23 +156,17 @@ theorem liftHop_f0_closed
       xArgs := xArgsBelow_of f0_plain
       localCall := localCallSiteF0_of placementInsideF0 inBlockF0 uniqueIds placementFits layoutWide entryTypesF0
         (localCalleeEntryF0 (entryLiftF0_of f0_plain labelDefsF0 entryFitsF0 entryTypesF0) uniqueIds
-          BootExportNarrow.labelsUniqueF0) (xArgsBelow_of f0_plain) }
+          BootExportNarrow.labelsUniqueF0) (xArgsBelow_of f0_plain)
+      applyTail := applyTailF0 uniqueIds placementFits entryTypesF0 }
   have jumpSites : JumpPlacedF0 := jumpPlacedF0_of (LiftLineSite.linePlacedF0 uniqueIds placementFits)
     (fallthroughSiteF0 edgeArgsRead placementEntered)
-  have families : ∀ fam, FamilySitesF0 fam := by
-    intro fam
-    cases fam
-    case jump => exact jump_f0 f0PlacedOrLabel f0Placed jumpSites
-    case arith => exact LiftF0Sites.arith_f0 inputs constInputs f0PlacedOrLabel
-    case call => exact LiftF0Sites.call_f0 inputs f0PlacedOrLabel
-    case «try» => exact try_f0 f0PlacedOrLabel f0Placed
-    case frame => exact LiftF0Sites.frame_f0 inputs f0PlacedOrLabel
-    all_goals
-      exact vacuous_f0 f0PlacedOrLabel f0Placed (by decide) (by decide) (by decide) (by decide) (by decide)
+  have placedInputs : LiftF0Sites.PlacedInputs :=
+    ⟨inputs, constInputs, placementDecodesF0, jumpSites, LiftF0Sites.funcInfoStopF0 inputs constInputs⟩
+  have families : ∀ fam, FamilySitesF0 fam := LiftF0Sites.familySitesF0_of_placed placedInputs f0PlacedOrLabel
   have entries : EntryAgreeF0 := entryAgreeF0_of (exportEntryF0_of atomMapLinkedF0 BootExportNarrow.labelsUniqueF0)
     (entryLiftF0_of f0_plain labelDefsF0 entryFitsF0 entryTypesF0) uniqueIds
   have coverage : CoverageF0 := coverageF0_of placementDecodesF0 pendingDecodesF0 families entries
-    (LiftF0Sites.stopsF0 inputs constInputs f0PlacedOrLabel) neverBlocksF0
+    (LiftF0Sites.stopsF0_of_placed placedInputs f0PlacedOrLabel) neverBlocksF0
   obtain ⟨std, accepted⟩ := referenceF0 core real f0Functions
     (directTailsLinked_of_real real narrow) (directCallsLinked_of_real real narrow) constTyped
   have linked := LiftSsaExt.program_reference accepted

@@ -31,8 +31,8 @@ open Opt.FullPassSound (rewriteBlock)
 
 variable {World : Type}
 
-theorem erase_idem (t : Trace) : eraseRuntimeEvents (eraseRuntimeEvents t) = eraseRuntimeEvents t := by
-  simp only [eraseRuntimeEvents, List.filter_filter, Bool.and_self]
+theorem erase_idem (t : Trace) : eraseInternalEvents (eraseInternalEvents t) = eraseInternalEvents t := by
+  simp only [eraseInternalEvents, List.filter_filter, Bool.and_self]
 
 /-- An observed step from a normalized state is the observation of the raw step. -/
 theorem observed_of_raw (runtime : Runtime World) {p : FullSsa.Program}
@@ -45,7 +45,7 @@ theorem lift_segment (runtime : Runtime World) {q : FullSsa.Program}
     {n : Nat} {tr : Trace} {a s' : FullMachine.State World}
     (seg : Segment (observedStep runtime q) a n tr s') :
     ∀ s : FullMachine.State World, withBudget s 0 = a →
-    ∃ raw s0, Segment (FullSsa.step runtime q) s n raw s0 ∧ eraseRuntimeEvents raw = tr ∧
+    ∃ raw s0, Segment (FullSsa.step runtime q) s n raw s0 ∧ eraseInternalEvents raw = tr ∧
       withBudget s0 0 = s' := by
   induction seg with
   | nil st => intro s h; exact ⟨[], s, .nil s, rfl, h⟩
@@ -59,14 +59,14 @@ theorem lift_segment (runtime : Runtime World) {q : FullSsa.Program}
       simp only [observedResult, TracedStep.next.injEq] at first
       obtain ⟨rfl, rfl⟩ := first
       obtain ⟨raw, s0, seg', e, w⟩ := ih s1 rfl
-      exact ⟨tr1 ++ raw, s0, .cons hs seg', by rw [eraseRuntimeEvents_append, e], w⟩
+      exact ⟨tr1 ++ raw, s0, .cons hs seg', by rw [eraseInternalEvents_append, e], w⟩
     | done => rw [hs] at first; simp [observedResult] at first
     | blocked => rw [hs] at first; simp [observedResult] at first
     | stuck => rw [hs] at first; simp [observedResult] at first
 
-private theorem erase_eq_of {raw out tr : Trace} (e : eraseRuntimeEvents raw = tr)
-    (eq : eraseRuntimeEvents tr = eraseRuntimeEvents (eraseRuntimeEvents out)) :
-    eraseRuntimeEvents raw = eraseRuntimeEvents out := by
+private theorem erase_eq_of {raw out tr : Trace} (e : eraseInternalEvents raw = tr)
+    (eq : eraseInternalEvents tr = eraseInternalEvents (eraseInternalEvents out)) :
+    eraseInternalEvents raw = eraseInternalEvents out := by
   rw [← erase_idem raw, e, eq, erase_idem]
 
 /-- A stuttering simulation of the observed semantics is one of the raw semantics, relating
@@ -79,7 +79,7 @@ def lift (runtime : Runtime World) {p q : FullSsa.Program}
   continuing := by
     intro t s rel out t' takes
     have obs : observedStep runtime p (withBudget t 0) =
-        .next (eraseRuntimeEvents out) (withBudget t' 0) := by
+        .next (eraseInternalEvents out) (withBudget t' 0) := by
       rw [observed_of_raw runtime, takes]; rfl
     obtain ⟨n, trace, s'', seg, rel', eq, dec⟩ := sim.continuing rel obs
     obtain ⟨raw, s0, seg0, e, w⟩ := lift_segment runtime seg s rfl
@@ -90,7 +90,7 @@ def lift (runtime : Runtime World) {p q : FullSsa.Program}
       rw [w]; exact dec hn
   finished := by
     intro t s rel out final takes
-    have obs : observedStep runtime p (withBudget t 0) = .done (eraseRuntimeEvents out) final := by
+    have obs : observedStep runtime p (withBudget t 0) = .done (eraseInternalEvents out) final := by
       rw [observed_of_raw runtime, takes]; rfl
     obtain ⟨n, before, last, s'', seg, srcDone, eq⟩ := sim.finished rel obs
     obtain ⟨raw, s0, seg0, e, w⟩ := lift_segment runtime seg s rfl
@@ -101,8 +101,8 @@ def lift (runtime : Runtime World) {p q : FullSsa.Program}
       simp only [observedResult, TracedStep.done.injEq] at srcDone
       obtain ⟨rfl, rfl⟩ := srcDone
       refine ⟨n, raw, last0, s0, seg0, hs, ?_⟩
-      apply erase_eq_of (tr := before ++ eraseRuntimeEvents last0)
-      · rw [eraseRuntimeEvents_append, e]
+      apply erase_eq_of (tr := before ++ eraseInternalEvents last0)
+      · rw [eraseInternalEvents_append, e]
       · exact eq
     | next => rw [hs] at srcDone; simp [observedResult] at srcDone
     | blocked => rw [hs] at srcDone; simp [observedResult] at srcDone
@@ -110,7 +110,7 @@ def lift (runtime : Runtime World) {p q : FullSsa.Program}
   suspended := by
     intro t s rel out t' takes
     have obs : observedStep runtime p (withBudget t 0) =
-        .blocked (eraseRuntimeEvents out) (withBudget t' 0) := by
+        .blocked (eraseInternalEvents out) (withBudget t' 0) := by
       rw [observed_of_raw runtime, takes]; rfl
     obtain ⟨n, before, last, s'', s''', seg, srcBlocked, rel', eq⟩ := sim.suspended rel obs
     obtain ⟨raw, s0, seg0, e, w⟩ := lift_segment runtime seg s rfl
@@ -121,8 +121,8 @@ def lift (runtime : Runtime World) {p q : FullSsa.Program}
       simp only [observedResult, TracedStep.blocked.injEq] at srcBlocked
       obtain ⟨rfl, rfl⟩ := srcBlocked
       refine ⟨n, raw, last0, s0, s3, seg0, hs, rel', ?_⟩
-      apply erase_eq_of (tr := before ++ eraseRuntimeEvents last0)
-      · rw [eraseRuntimeEvents_append, e]
+      apply erase_eq_of (tr := before ++ eraseInternalEvents last0)
+      · rw [eraseInternalEvents_append, e]
       · exact eq
     | next => rw [hs] at srcBlocked; simp [observedResult] at srcBlocked
     | done => rw [hs] at srcBlocked; simp [observedResult] at srcBlocked

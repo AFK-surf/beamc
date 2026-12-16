@@ -3106,26 +3106,22 @@ pub fn has_wide_ops(f: &SsaFunction) -> bool {
     found
 }
 
-/// `true` iff no wide `MapGetElements` of `f` names one of its own operands as a destination.
-/// `split_map_get_elements` reads the map and the keys again after it has written some
-/// destinations, so it is only sound when they are disjoint. `ssa::verify::verify_code` rejects
-/// such an instruction, but what its Lean model proves (path dominance of every use) says nothing
-/// about a use in an unreachable segment, and the destinations of an instruction with a failure
-/// edge are defined in the next segment; so the proof of `split_wide_ops` reads disjointness off
-/// this scan. Expects every `ValId` of `f` to be below `val_types.len()` (which `verify_code`
-/// checks).
-fn wide_map_gets_unaliased(f: &SsaFunction) -> bool {
-    let mut mark: Vec<u32> = Vec::new();
-    mark.resize(f.val_types.len(), 0);
-    let mut stamp: u32 = 0;
+/// `true` iff every `Prim` of `f` has pairwise distinct destinations, none of them one of its own
+/// operands (every `Prim` rather than the wide ones only, so the proof needs no fact about which
+/// instructions the split rewrites; SSA form already guarantees it). The split rows read the operands again after they have written some
+/// destinations (`split_map_get_elements`) and write each destination once, so they are only
+/// sound then. `ssa::verify::verify_code` rejects an aliased instruction, but what its Lean model
+/// proves (path dominance of every use) says nothing about a use in an unreachable segment, and
+/// the destinations of an instruction with a failure edge are defined in the next segment; so the
+/// proof of `split_wide_ops` reads these facts off this scan.
+fn prims_unaliased(f: &SsaFunction) -> bool {
     let mut ok = true;
     let mut b = 0;
     while b < f.blocks.len() {
         let mut k = 0;
         while k < f.blocks[b].instrs.len() {
-            if ok && instr_is_wide(&f.blocks[b].instrs[k]) {
-                stamp += 1;
-                ok = map_get_unaliased(&f.blocks[b].instrs[k], &mut mark, stamp);
+            if !prim_unaliased(&f.blocks[b].instrs[k]) {
+                ok = false;
             }
             k += 1;
         }
@@ -3134,26 +3130,26 @@ fn wide_map_gets_unaliased(f: &SsaFunction) -> bool {
     ok
 }
 
-/// One instruction of `wide_map_gets_unaliased`: marks the operands with `stamp`, then checks
-/// that no destination carries it. Other instructions pass.
-fn map_get_unaliased(ins: &SsaInstr, mark: &mut [u32], stamp: u32) -> bool {
+/// One instruction of `prims_unaliased`: a `Prim`'s destinations are pairwise distinct and
+/// none is an operand. Other instructions pass.
+fn prim_unaliased(ins: &SsaInstr) -> bool {
     let mut ok = true;
-    if let SsaInstr::Prim {
-        dsts,
-        op: PrimOp::MapGetElements,
-        args,
-        ..
-    } = ins
-    {
-        let mut i = 0;
-        while i < args.len() {
-            mark[args[i].0 as usize] = stamp;
-            i += 1;
-        }
+    if let SsaInstr::Prim { dsts, args, .. } = ins {
         let mut j = 0;
         while j < dsts.len() {
-            if mark[dsts[j].0 as usize] == stamp {
-                ok = false;
+            let mut i = 0;
+            while i < args.len() {
+                if args[i].0 == dsts[j].0 {
+                    ok = false;
+                }
+                i += 1;
+            }
+            let mut k = 0;
+            while k < j {
+                if dsts[k].0 == dsts[j].0 {
+                    ok = false;
+                }
+                k += 1;
             }
             j += 1;
         }
@@ -3261,6 +3257,432 @@ pub fn split_wide_ops(f: &SsaFunction, all_atom_id: u32) -> SsaFunction {
     out
 }
 
+/// `split_wide_ops` with every rewritten instruction checked against the chunk rows written for
+/// it (`split_chunks_ok`): the shape stage 101's Route B proof covers (`LowerRtSplitWideStage`).
+/// Returns the split function and whether every check passed. The certified build lowers this
+/// split (`lower_function_with_atom_mode`); it is `split_wide_ops`'s output.
+/// Each wide instruction is split into its own row list and value-type copy, so the check sees
+/// exactly what was written for it, and the old value types must be a prefix of the new ones.
+pub fn split_wide_ops_checked(f: &SsaFunction, all_atom_id: u32) -> (SsaFunction, bool) {
+    let mut out = f.clone();
+    let mut ok = true;
+    let mut b = 0;
+    while b < out.blocks.len() {
+        let old = out.blocks[b].instrs.clone();
+        let mut ni: Vec<SsaInstr> = Vec::with_capacity(old.len());
+        let mut k = 0;
+        while k < old.len() {
+            let mut chunk: Vec<SsaInstr> = Vec::new();
+            let mut types = out.val_types.clone();
+            if split_wide_instr(&mut types, &mut chunk, all_atom_id, &old[k]) {
+                if !(types_extend(&out.val_types, &types)
+                    && split_chunks_ok(&old[k], &chunk, out.val_types.len(), &types))
+                {
+                    ok = false;
+                }
+                let mut r = 0;
+                while r < chunk.len() {
+                    ni.push(chunk[r].clone());
+                    r += 1;
+                }
+                out.val_types = types;
+            } else {
+                ni.push(old[k].clone());
+            }
+            k += 1;
+        }
+        out.blocks[b].instrs = ni;
+        b += 1;
+    }
+    (out, ok)
+}
+
+/// Every `Prim` of a kind the checked split rewrites (`split_chunks_ok`: map update, record
+/// update, two-pass map lookup) fails, if it can, into an ordinary block: past its leading runtime
+/// checks the block starts with a row that is not an exception landing (`GetException` /
+/// `CatchValue`). The certified split moves such a failing operation into a row chain, whose
+/// failure the proof (`ChainsExt.NoHandlerFail`) takes as an ordinary jump. It looks at every
+/// operation of those kinds, wide or not, so the proof needs no fact about which ones are split.
+fn wide_fails_plain(f: &SsaFunction) -> bool {
+    let mut ok = true;
+    let mut b = 0;
+    while b < f.blocks.len() {
+        let mut k = 0;
+        while k < f.blocks[b].instrs.len() {
+            if let Some(t) = split_kind_fail(&f.blocks[b].instrs[k]) {
+                if !block_plain(f, t) {
+                    ok = false;
+                }
+            }
+            k += 1;
+        }
+        b += 1;
+    }
+    ok
+}
+
+/// The failure target of a `Prim` of a split kind (`is_split_kind`) that can fail.
+fn split_kind_fail(ins: &SsaInstr) -> Option<usize> {
+    match ins {
+        SsaInstr::Prim { op, fail: Some(t), .. } => {
+            if is_split_kind(op) {
+                Some(t.0 as usize)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// An operation kind `split_chunks_ok` accepts a split of.
+fn is_split_kind(op: &PrimOp) -> bool {
+    match op {
+        PrimOp::UpdateRecord { .. } | PrimOp::MapGetElements => true,
+        _ => map_put_kind(op) != 0,
+    }
+}
+
+/// Block `t` exists and its first row past the leading `RedsCheck` / `HeapCheck` rows is not an
+/// exception landing.
+fn block_plain(f: &SsaFunction, t: usize) -> bool {
+    let mut ok = false;
+    if t < f.blocks.len() {
+        let instrs = &f.blocks[t].instrs;
+        let mut k = 0;
+        while k < instrs.len() && is_runtime_check(&instrs[k]) {
+            k += 1;
+        }
+        if k < instrs.len() {
+            ok = !is_landing(&instrs[k]);
+        }
+    }
+    ok
+}
+
+fn is_runtime_check(ins: &SsaInstr) -> bool {
+    match ins {
+        SsaInstr::RedsCheck { .. } | SsaInstr::HeapCheck { .. } => true,
+        _ => false,
+    }
+}
+
+fn is_landing(ins: &SsaInstr) -> bool {
+    match ins {
+        SsaInstr::Prim { op: PrimOp::GetException | PrimOp::CatchValue, .. } => true,
+        _ => false,
+    }
+}
+
+/// `old` is a prefix of `new`.
+fn types_extend(old: &[ValType], new: &[ValType]) -> bool {
+    let mut ok = old.len() <= new.len();
+    let mut i = 0;
+    while ok && i < old.len() {
+        if old[i] != new[i] {
+            ok = false;
+        }
+        i += 1;
+    }
+    ok
+}
+
+/// `types` has exactly `count` entries past `n0`, all `Term`: the temporaries a split added.
+fn fresh_terms(types: &[ValType], n0: usize, count: usize) -> bool {
+    let mut ok = types.len() == n0 + count;
+    let mut i = n0;
+    while ok && i < types.len() {
+        if types[i] != ValType::Term {
+            ok = false;
+        }
+        i += 1;
+    }
+    ok
+}
+
+#[allow(clippy::redundant_pattern_matching)]
+fn same_fail(a: Option<BlockId>, b: Option<BlockId>) -> bool {
+    match a {
+        None => match b {
+            None => true,
+            Some(_) => false,
+        },
+        Some(x) => match b {
+            None => false,
+            Some(y) => x.0 == y.0,
+        },
+    }
+}
+
+/// `MapPutAssoc` 1, `MapPutExact` 2, anything else 0.
+fn map_put_kind(op: &PrimOp) -> u8 {
+    match op {
+        PrimOp::MapPutAssoc => 1,
+        PrimOp::MapPutExact => 2,
+        _ => 0,
+    }
+}
+
+/// Do `rows` (and the value types `types`, whose first `n0` entries are the function's before
+/// the split) implement the wide instruction `ins`? The accepted shapes are exactly what the
+/// semantics splits (`LowerRtSplitWide`): a map update or a record update as a chain of
+/// updates of the same kind whose operands, read in order, are the original's; a map lookup as
+/// lookups into temporaries, the last chunk into its destinations, then the leading chunks again
+/// into theirs. Every temporary is a fresh `Term` value numbered in order from `n0`, every row
+/// keeps the original failure edge. Any other instruction (`PutRecord`, `BsCreateBin`, …) is
+/// rejected.
+fn split_chunks_ok(ins: &SsaInstr, rows: &[SsaInstr], n0: usize, types: &[ValType]) -> bool {
+    let mut ok = false;
+    if let SsaInstr::Prim {
+        dsts,
+        op,
+        args,
+        fail,
+    } = ins
+    {
+        let kind = map_put_kind(op);
+        if kind != 0 {
+            ok = map_put_chain_ok(rows, kind, dsts, args, *fail, n0, types);
+        } else if let PrimOp::UpdateRecord { size, idxs, .. } = op {
+            ok = update_record_chain_ok(rows, *size, idxs, dsts, args, *fail, n0, types);
+        } else if let PrimOp::MapGetElements = op {
+            ok = map_get_chunks_ok(rows, dsts, args, *fail, n0, types);
+        }
+    }
+    ok
+}
+
+/// The destination of chain row `c` of `count`: `last` for the last row, else temporary `n0 + c`.
+fn chain_dst_ok(dst: ValId, c: usize, count: usize, n0: usize, last: ValId) -> bool {
+    if c + 1 == count {
+        dst.0 == last.0
+    } else {
+        dst.0 as usize == n0 + c
+    }
+}
+
+fn map_put_chain_ok(
+    rows: &[SsaInstr],
+    kind: u8,
+    dsts: &[ValId],
+    args: &[ValId],
+    fail: Option<BlockId>,
+    n0: usize,
+    types: &[ValType],
+) -> bool {
+    let mut ok = !rows.is_empty()
+        && dsts.len() == 1
+        && !args.is_empty()
+        && fresh_terms(types, n0, rows.len() - 1);
+    let mut cur: u32 = 0;
+    if ok {
+        cur = args[0].0;
+    }
+    let mut pos: usize = 1;
+    let mut c = 0;
+    while ok && c < rows.len() {
+        if let SsaInstr::Prim {
+            dsts: rd,
+            op: rop,
+            args: ra,
+            fail: rf,
+        } = &rows[c]
+        {
+            if map_put_kind(rop) == kind
+                && rd.len() == 1
+                && chain_dst_ok(rd[0], c, rows.len(), n0, dsts[0])
+                && !ra.is_empty()
+                && (ra.len() - 1) % 2 == 0
+                && ra[0].0 == cur
+                && same_fail(*rf, fail)
+                && pos + (ra.len() - 1) <= args.len()
+            {
+                let mut i = 1;
+                while i < ra.len() {
+                    if ra[i].0 != args[pos + i - 1].0 {
+                        ok = false;
+                    }
+                    i += 1;
+                }
+                pos += ra.len() - 1;
+                cur = rd[0].0;
+            } else {
+                ok = false;
+            }
+        } else {
+            ok = false;
+        }
+        c += 1;
+    }
+    ok && pos == args.len()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn update_record_chain_ok(
+    rows: &[SsaInstr],
+    size: u32,
+    idxs: &[u32],
+    dsts: &[ValId],
+    args: &[ValId],
+    fail: Option<BlockId>,
+    n0: usize,
+    types: &[ValType],
+) -> bool {
+    let mut ok = !rows.is_empty()
+        && dsts.len() == 1
+        && args.len() == idxs.len() + 1
+        && fresh_terms(types, n0, rows.len() - 1);
+    let mut cur: u32 = 0;
+    if ok {
+        cur = args[0].0;
+    }
+    let mut pos: usize = 0;
+    let mut c = 0;
+    while ok && c < rows.len() {
+        if let SsaInstr::Prim {
+            dsts: rd,
+            op: PrimOp::UpdateRecord {
+                size: rs,
+                idxs: ri,
+                ..
+            },
+            args: ra,
+            fail: rf,
+        } = &rows[c]
+        {
+            if *rs == size
+                && rd.len() == 1
+                && chain_dst_ok(rd[0], c, rows.len(), n0, dsts[0])
+                && ra.len() == ri.len() + 1
+                && ra[0].0 == cur
+                && same_fail(*rf, fail)
+                && pos + ri.len() <= idxs.len()
+            {
+                let mut i = 0;
+                while i < ri.len() {
+                    if ri[i] != idxs[pos + i] || ra[i + 1].0 != args[pos + i + 1].0 {
+                        ok = false;
+                    }
+                    i += 1;
+                }
+                pos += ri.len();
+                cur = rd[0].0;
+            } else {
+                ok = false;
+            }
+        } else {
+            ok = false;
+        }
+        c += 1;
+    }
+    ok && pos == idxs.len()
+}
+
+/// `MapGetElements` row `row`: reads map `map` and keys `args[1 + q ..]`, failure edge `fail`;
+/// returns its key count, or `None` when it is not such a row.
+fn map_get_row(row: &SsaInstr, map: ValId, args: &[ValId], q: usize, fail: Option<BlockId>) -> Option<usize> {
+    let mut out: Option<usize> = None;
+    if let SsaInstr::Prim {
+        dsts: rd,
+        op: PrimOp::MapGetElements,
+        args: ra,
+        fail: rf,
+    } = row
+    {
+        if !ra.is_empty()
+            && rd.len() == ra.len() - 1
+            && ra[0].0 == map.0
+            && same_fail(*rf, fail)
+            && 1 + q + rd.len() <= args.len()
+        {
+            let mut same = true;
+            let mut i = 0;
+            while i < rd.len() {
+                if ra[i + 1].0 != args[1 + q + i].0 {
+                    same = false;
+                }
+                i += 1;
+            }
+            if same {
+                out = Some(rd.len());
+            }
+        }
+    }
+    out
+}
+
+/// The destinations of `row` (a `MapGetElements`) are `dsts[q ..]` (`temp` false) or the
+/// temporaries `n0 + q ..` (`temp` true). Either way the row's keys end within the original's
+/// (`q + rd.len() <= dsts.len()`).
+fn map_get_dsts_ok(row: &SsaInstr, dsts: &[ValId], q: usize, temp: bool, n0: usize) -> bool {
+    let mut ok = false;
+    if let SsaInstr::Prim { dsts: rd, .. } = row {
+        ok = q + rd.len() <= dsts.len();
+        let mut i = 0;
+        while ok && i < rd.len() {
+            if temp {
+                if rd[i].0 as usize != n0 + q + i {
+                    ok = false;
+                }
+            } else if rd[i].0 != dsts[q + i].0 {
+                ok = false;
+            }
+            i += 1;
+        }
+    }
+    ok
+}
+
+fn map_get_chunks_ok(
+    rows: &[SsaInstr],
+    dsts: &[ValId],
+    args: &[ValId],
+    fail: Option<BlockId>,
+    n0: usize,
+    types: &[ValType],
+) -> bool {
+    let n = rows.len();
+    let mut ok = n % 2 == 1 && !args.is_empty() && args.len() == dsts.len() + 1;
+    let lead = n / 2;
+    let mut map = ValId(0);
+    if ok {
+        map = args[0];
+    }
+    // Leading chunks into temporaries, then again into their destinations.
+    let mut q: usize = 0;
+    let mut c = 0;
+    while ok && c < lead {
+        match map_get_row(&rows[c], map, args, q, fail) {
+            Some(len) => {
+                let again = match map_get_row(&rows[lead + 1 + c], map, args, q, fail) {
+                    Some(len2) => len2 == len,
+                    None => false,
+                };
+                if again
+                    && map_get_dsts_ok(&rows[c], dsts, q, true, n0)
+                    && map_get_dsts_ok(&rows[lead + 1 + c], dsts, q, false, n0)
+                {
+                    q += len;
+                } else {
+                    ok = false;
+                }
+            }
+            None => ok = false,
+        }
+        c += 1;
+    }
+    // The last chunk, into its destinations, ends the keys.
+    if ok {
+        match map_get_row(&rows[lead], map, args, q, fail) {
+            Some(len) => {
+                ok = q + len == dsts.len() && map_get_dsts_ok(&rows[lead], dsts, q, false, n0);
+            }
+            None => ok = false,
+        }
+    }
+    ok && fresh_terms(types, n0, q)
+}
+
 /// Full V4 lowering of one function.
 pub fn lower_function(f: &SsaFunction) -> Result<LowFunction, CompileError> {
     lower_function_with_atom(f, 0)
@@ -3276,9 +3698,10 @@ pub fn lower_function_with_atom(
 }
 
 /// `lower_function_with_atom` in build mode `mode` (`build_mode`). A certified build runs only
-/// the lowering stages with a merged proof: it rejects a function with wide operations
-/// (`split_wide_ops`, stage 101, cannot be skipped) and skips float-check elision (102) and
-/// literal placement (103). Production (`mode` without `CERTIFIED`) runs every stage.
+/// the lowering stages with a merged proof: it splits wide operations (stage 101) only through
+/// `split_wide_ops_checked`, rejecting a function whose split fails its check or whose wide
+/// operation fails into an exception landing, and skips float-check elision (102) and literal
+/// placement (103). Production (`mode` without `CERTIFIED`) runs every stage.
 pub fn lower_function_with_atom_mode(
     f: &SsaFunction,
     all_atom_id: u32,
@@ -3289,13 +3712,25 @@ pub fn lower_function_with_atom_mode(
             return Err(err("certified build: wide operations are not lowered (stage 101)"));
         }
         // The proof of `split_wide_ops` reads SSA well-formedness off the verifier: every
-        // `ValId` in range (so the new temporaries are fresh) and duplicate-free destinations;
-        // and off `wide_map_gets_unaliased`, operands disjoint from their own destinations.
+        // `ValId` in range (so the new temporaries are fresh); and off `prims_unaliased`,
+        // distinct destinations disjoint from the operands.
         if crate::ssa::verify::verify_code(f) != crate::ssa::verify::VERIFY_OK {
             return Err(err("split_wide_ops: function fails ssa::verify"));
         }
-        if !wide_map_gets_unaliased(f) {
-            return Err(err("split_wide_ops: MapGetElements destination aliases an operand"));
+        if !prims_unaliased(f) {
+            return Err(err("split_wide_ops: a Prim destination aliases an operand or another destination"));
+        }
+        if mode & crate::build_mode::CERTIFIED != 0 {
+            // The certified split (`LowerRtSplitWideStageExt.wide_stage_ext`): every rewritten
+            // instruction checked against its rows, and no failure edge into an exception landing.
+            if !wide_fails_plain(f) {
+                return Err(err("certified build: a wide operation fails into an exception landing (stage 101)"));
+            }
+            let (split, ok) = split_wide_ops_checked(f, all_atom_id);
+            if !ok {
+                return Err(err("certified build: a wide operation has no checked split (stage 101)"));
+            }
+            return lower_split_function_mode(&split, mode);
         }
         let split = split_wide_ops(f, all_atom_id);
         lower_split_function_mode(&split, mode)
@@ -3523,12 +3958,41 @@ pub fn lower_program(prog: &SsaProgram, target: Target) -> Result<LowProgram, Co
     lower_program_mode(prog, target, 0)
 }
 
+/// Every export row naming a function of the program has that function's parameter count as its
+/// arity (`ExportRowsArity`): an export enters the function with as many values as it has
+/// parameters, which the certified split's proof reads (`EntryFitExt.ef`).
+fn export_rows_arity(prog: &SsaProgram) -> bool {
+    let mut ok = true;
+    let mut i = 0;
+    while i < prog.exports.len() {
+        let id = prog.exports[i].3 .0 as usize;
+        if id < prog.functions.len() && prog.functions[id].param_types.len() != prog.exports[i].2 as usize {
+            ok = false;
+        }
+        i += 1;
+    }
+    ok
+}
+
+/// The certified build's export check (`export_rows_arity`); other builds skip it. A helper
+/// returning from each branch, so `lower_program_mode` has no join before its loop (Aeneas would
+/// duplicate the loop into each branch of a `&&`).
+fn exports_fit_mode(prog: &SsaProgram, mode: u64) -> bool {
+    if mode & crate::build_mode::CERTIFIED == 0 {
+        return true;
+    }
+    export_rows_arity(prog)
+}
+
 /// `lower_program` in build mode `mode` (`lower_function_with_atom_mode`).
 pub fn lower_program_mode(
     prog: &SsaProgram,
     _target: Target,
     mode: u64,
 ) -> Result<LowProgram, CompileError> {
+    if !exports_fit_mode(prog, mode) {
+        return Err(err("certified build: an export row's arity is not its function's parameter count"));
+    }
     let all_atom_id = program_all_atom_id(prog);
     let mut functions = Vec::with_capacity(prog.functions.len());
     let mut i = 0;
@@ -3567,14 +4031,12 @@ mod tests {
     }
 
     #[test]
-    fn map_get_unaliased_rejects_a_destination_that_is_an_operand() {
-        let mut mark: Vec<u32> = Vec::new();
-        mark.resize(8, 0);
-        assert!(map_get_unaliased(&map_get(&[4, 5], &[0, 1, 2]), &mut mark, 1));
-        assert!(!map_get_unaliased(&map_get(&[4, 2], &[0, 1, 2]), &mut mark, 2));
-        assert!(!map_get_unaliased(&map_get(&[0], &[0, 1]), &mut mark, 3));
-        // A stale mark from an earlier instruction does not count.
-        assert!(map_get_unaliased(&map_get(&[1], &[3, 6]), &mut mark, 4));
+    fn prim_unaliased_rejects_an_aliased_destination() {
+        assert!(prim_unaliased(&map_get(&[4, 5], &[0, 1, 2])));
+        assert!(!prim_unaliased(&map_get(&[4, 2], &[0, 1, 2])));
+        assert!(!prim_unaliased(&map_get(&[0], &[0, 1])));
+        assert!(!prim_unaliased(&map_get(&[4, 4], &[0, 1])));
+        assert!(prim_unaliased(&map_get(&[1], &[3, 6])));
     }
 
     /// `m#{k1 => v1, …, k10 => v10}`: one `MapPutAssoc` with 21 operands, more than the
@@ -3604,15 +4066,215 @@ mod tests {
         }
     }
 
+    /// One block: `n` `Term` parameters, the instruction `ins` defining `defs` more values
+    /// (`n ..`), returning value `ret`.
+    fn wide_fn(n: u32, defs: u32, ins: SsaInstr, ret: u32) -> SsaFunction {
+        let mut f = wide_map_put();
+        f.arity = n as u16;
+        f.param_types = alloc::vec![ValType::Term; n as usize];
+        f.blocks[0].params = (0..n).map(ValId).collect();
+        f.blocks[0].instrs = alloc::vec![ins];
+        f.blocks[0].term = SsaTerm::Return(alloc::vec![ValId(ret)]);
+        f.val_types = alloc::vec![ValType::Term; (n + defs) as usize];
+        f
+    }
+
+    fn prim(dsts: core::ops::Range<u32>, op: PrimOp, args: core::ops::Range<u32>) -> SsaInstr {
+        SsaInstr::Prim {
+            dsts: dsts.map(ValId).collect(),
+            op,
+            args: args.map(ValId).collect(),
+            fail: None,
+        }
+    }
+
+    /// The wide operations the check accepts: a map update of each kind (3 chunks), a record
+    /// update (3 chunks) and a map lookup (40 keys: 2 leading chunks and the last).
+    fn checked_wide_fns() -> Vec<SsaFunction> {
+        alloc::vec![
+            wide_map_put(),
+            wide_fn(41, 1, prim(41..42, PrimOp::MapPutExact, 0..41), 41),
+            wide_fn(
+                36,
+                1,
+                prim(
+                    36..37,
+                    PrimOp::UpdateRecord { size: 40, idxs: (0..35).collect(), inplace: true },
+                    0..36,
+                ),
+                36,
+            ),
+            wide_fn(41, 40, prim(41..81, PrimOp::MapGetElements, 0..41), 80),
+        ]
+    }
+
+    /// The wide operations the check rejects for now: a record update by name and a binary
+    /// construction (`BsCreateBin`, whose chunk semantics is not written yet).
+    fn unchecked_wide_fns() -> Vec<SsaFunction> {
+        let seg = BsSegment { kind: BsKind::Binary, unit: 8, flags: 0, bytes: Vec::new() };
+        alloc::vec![
+            wide_fn(
+                21,
+                1,
+                prim(
+                    21..22,
+                    PrimOp::PutRecord {
+                        record: crate::ssa::RecordRef::Any,
+                        create: false,
+                        keys: (0..20).collect(),
+                    },
+                    0..21,
+                ),
+                21,
+            ),
+            wide_fn(
+                20,
+                1,
+                prim(20..21, PrimOp::BsCreateBin { unit: 1, segments: alloc::vec![seg; 10] }, 0..20),
+                20,
+            ),
+        ]
+    }
+
     #[test]
-    fn certified_lowering_rejects_wide_operations_and_production_splits_them() {
-        let f = wide_map_put();
-        assert!(has_wide_ops(&f));
-        let certified = lower_function_with_atom_mode(&f, 0, crate::build_mode::CERTIFIED);
-        let message = certified.expect_err("certified build rejects a wide operation").message;
-        assert!(message.contains("stage 101"), "{message}");
-        let production = lower_function_with_atom(&f, 0).expect("production splits it");
-        assert!(!has_wide_ops(&production.ssa));
+    fn certified_lowering_splits_checked_wide_operations() {
+        // Stage 101 is open in the certified build for a checked split: it lowers the split
+        // function, which is the production split.
+        for f in checked_wide_fns() {
+            assert!(has_wide_ops(&f));
+            let (split, ok) = split_wide_ops_checked(&f, 0);
+            assert!(ok, "{:?}", f.blocks[0].instrs[0]);
+            assert_eq!(split, split_wide_ops(&f, 0));
+            let certified = lower_function_with_atom_mode(&f, 0, crate::build_mode::CERTIFIED)
+                .expect("certified build splits it");
+            let direct = lower_split_function_mode(&split, crate::build_mode::CERTIFIED)
+                .expect("the split function lowers");
+            assert_eq!(certified.ssa, direct.ssa);
+            assert!(!has_wide_ops(&certified.ssa));
+            let production = lower_function_with_atom(&f, 0).expect("production splits it");
+            assert!(!has_wide_ops(&production.ssa));
+        }
+    }
+
+    #[test]
+    fn export_rows_arity_checks_each_named_function() {
+        let mut prog = SsaProgram::default();
+        let mut f = wide_map_put();
+        f.id = FuncId(0);
+        let params = f.param_types.len() as u32;
+        prog.functions.push(f);
+        prog.exports.push((1, 2, params, FuncId(0)));
+        assert!(export_rows_arity(&prog));
+        prog.exports.push((1, 3, params + 1, FuncId(0)));
+        assert!(!export_rows_arity(&prog));
+        prog.exports[1] = (1, 3, params + 1, FuncId(7));
+        assert!(export_rows_arity(&prog), "a row naming no function of the program is not checked");
+    }
+
+    #[test]
+    fn certified_lowering_rejects_a_wide_failure_into_a_landing() {
+        for f in checked_wide_fns() {
+            let mut g = f.clone();
+            let landing = BlockId(g.blocks.len() as u32);
+            let mut blk = g.blocks[0].clone();
+            blk.id = landing;
+            blk.instrs = alloc::vec![SsaInstr::Prim {
+                dsts: alloc::vec![],
+                op: PrimOp::GetException,
+                args: alloc::vec![],
+                fail: None,
+            }];
+            g.blocks.push(blk);
+            if let SsaInstr::Prim { fail, .. } = &mut g.blocks[0].instrs[0] {
+                *fail = Some(landing);
+            }
+            assert!(!wide_fails_plain(&g));
+            if let Err(e) = lower_function_with_atom_mode(&g, 0, crate::build_mode::CERTIFIED) {
+                assert!(e.message.contains("stage 101") || e.message.contains("verify"), "{}", e.message);
+            } else {
+                panic!("certified build accepted a wide failure into a landing");
+            }
+        }
+    }
+
+    #[test]
+    fn certified_lowering_rejects_unchecked_wide_operations_and_production_splits_them() {
+        for f in unchecked_wide_fns() {
+            assert!(has_wide_ops(&f));
+            let certified = lower_function_with_atom_mode(&f, 0, crate::build_mode::CERTIFIED);
+            let message = certified.expect_err("certified build rejects it").message;
+            assert!(message.contains("stage 101"), "{message}");
+            let (split, ok) = split_wide_ops_checked(&f, 0);
+            assert!(!ok);
+            assert_eq!(split, split_wide_ops(&f, 0));
+        }
+    }
+
+    /// Every one-field change of a checked split is rejected: each operand or destination id
+    /// moved by one, a failure edge added, the operation kind changed, a row dropped or
+    /// duplicated, two rows swapped, and a temporary's type changed or an extra type added.
+    #[test]
+    fn split_check_rejects_every_mutant() {
+        let mut mutants = 0;
+        for f in checked_wide_fns() {
+            let ins = &f.blocks[0].instrs[0];
+            let mut rows: Vec<SsaInstr> = Vec::new();
+            let mut types = f.val_types.clone();
+            assert!(split_wide_instr(&mut types, &mut rows, 0, ins));
+            let n0 = f.val_types.len();
+            assert!(split_chunks_ok(ins, &rows, n0, &types));
+            let mut reject = |rows: &[SsaInstr], types: &[ValType]| {
+                mutants += 1;
+                assert!(!split_chunks_ok(ins, rows, n0, types), "{rows:?}");
+            };
+            for r in 0..rows.len() {
+                let SsaInstr::Prim { dsts, args, .. } = &rows[r] else { unreachable!() };
+                for (field, len) in [(0, dsts.len()), (1, args.len())] {
+                    for i in 0..len {
+                        let mut m = rows.clone();
+                        if let SsaInstr::Prim { dsts, args, .. } = &mut m[r] {
+                            let v = if field == 0 { &mut dsts[i] } else { &mut args[i] };
+                            v.0 += 1;
+                        }
+                        reject(&m, &types);
+                    }
+                }
+                let mut m = rows.clone();
+                if let SsaInstr::Prim { fail, .. } = &mut m[r] {
+                    *fail = Some(crate::ssa::BlockId(7));
+                }
+                reject(&m, &types);
+                let mut m = rows.clone();
+                if let SsaInstr::Prim { op, .. } = &mut m[r] {
+                    *op = match op {
+                        PrimOp::MapPutAssoc => PrimOp::MapPutExact,
+                        PrimOp::MapPutExact | PrimOp::MapGetElements => PrimOp::MapPutAssoc,
+                        _ => PrimOp::MapGetElements,
+                    };
+                }
+                reject(&m, &types);
+                let m: Vec<SsaInstr> =
+                    rows.iter().enumerate().filter(|(i, _)| *i != r).map(|(_, x)| x.clone()).collect();
+                reject(&m, &types);
+                let mut m = rows.clone();
+                m.insert(r, rows[r].clone());
+                reject(&m, &types);
+                if r + 1 < rows.len() && rows[r] != rows[r + 1] {
+                    let mut m = rows.clone();
+                    m.swap(r, r + 1);
+                    reject(&m, &types);
+                }
+            }
+            for t in n0..types.len() {
+                let mut m = types.clone();
+                m[t] = ValType::I64;
+                reject(&rows, &m);
+            }
+            let mut m = types.clone();
+            m.push(ValType::Term);
+            reject(&rows, &m);
+        }
+        assert!(mutants > 300, "{mutants}");
     }
 
     #[test]

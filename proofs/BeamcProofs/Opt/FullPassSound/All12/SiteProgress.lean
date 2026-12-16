@@ -18,14 +18,14 @@ open Mach (QuietRun)
 section ProgramSiteLockstep
 
 private theorem charge_erase_eq {World : Type} (runtime : Runtime World) (reds cost : Nat) :
-    eraseRuntimeEvents (Spec.charge runtime.sliceReds reds cost).1 = [] := by
+    eraseInternalEvents (Spec.charge runtime.sliceReds reds cost).1 = [] := by
   unfold Spec.charge
-  split <;> simp [Spec.yieldTrace, eraseRuntimeEvents]
+  split <;> simp [Spec.yieldTrace, eraseInternalEvents]
 
 private theorem jump_one_step {World : Type} (runtime : Runtime World) (s : State World) (pc : Nat) :
     ∃ trace next,
       jump runtime s pc = .next trace next ∧
-      eraseRuntimeEvents trace = [] ∧
+      eraseInternalEvents trace = [] ∧
       next.frame = (s.atPc pc).frame ∧
       next.stack = s.stack ∧
       ProgramSimulation.SameProcess next.process s.process := by
@@ -51,7 +51,7 @@ private theorem enterCall_one_step {World : Type} {layout : ProgramSimulation.Re
         (enterCall (s.charge runtime 1).2 sourcePoint args sm) = .next st sn ∧
       TracedStep.prepend (t.charge runtime 1).1
         (enterCall (t.charge runtime 1).2 targetPoint args tm) = .next tt tn ∧
-      eraseRuntimeEvents st = eraseRuntimeEvents tt ∧
+      eraseInternalEvents st = eraseInternalEvents tt ∧
       ProgramSimulation.StateAgreement layout sn tn := by
   have enterS : ∃ sn, enterCall (s.charge runtime 1).2 sourcePoint args sm = .next [] sn ∧
       sn.frame = ⟨sourcePoint, fun i => args[i]?, [], none⟩ ∧
@@ -185,7 +185,7 @@ theorem programSite_one_step {World : Type} {runtime : Runtime World}
     ∃ trace s',
       FullSsa.step runtime source s = .next trace s' ∧
       ProgramSimulation.StateAgreement layout s' t' ∧
-      eraseRuntimeEvents trace = eraseRuntimeEvents output := by
+      eraseInternalEvents trace = eraseInternalEvents output := by
   cases site with
   | missing absent =>
     change (match CoreToFullSsa.codeAt target t with
@@ -340,7 +340,7 @@ theorem programSite_one_step {World : Type} {runtime : Runtime World}
         obtain ⟨rfl, rfl⟩ := targetStep
         refine ⟨(s.charge runtime 1).1 ++ (ev ++ eS), sn', ?_, hRel, ?_⟩
         · simp only [hLeft, hEnterS, TracedStep.prepend]
-        · simp only [eraseRuntimeEvents_append, State.charge, charge_erase_eq, List.nil_append] at hObs ⊢
+        · simp only [eraseInternalEvents_append, State.charge, charge_erase_eq, List.nil_append] at hObs ⊢
           rw [hObs]
   | @importCall m n sp tp sa ta sm tm args sourceCode targetCode operands argRead
       sourceExport targetExport entry saved =>
@@ -410,7 +410,7 @@ theorem programSite_one_step {World : Type} {runtime : Runtime World}
             related.frame.sourceCaught, related.frame.targetCaught⟩,
             related.stack, ?_⟩, ?_⟩
         · exact congrArg (fun p : Process World => { p with world := world' }) same
-        · simp only [eraseRuntimeEvents_append, State.charge, charge_erase_eq, List.nil_append]
+        · simp only [eraseInternalEvents_append, State.charge, charge_erase_eq, List.nil_append]
       | raised exc =>
         have hUnw := unwind_done_of_empty tProc exc t.frame t.stack
           related.frame.targetHandlers (target_stack_handlers_empty related.stack)
@@ -490,7 +490,7 @@ theorem programSite_one_step {World : Type} {runtime : Runtime World}
       exact ⟨landed, regs, related.frame.sourceHandlers, related.frame.targetHandlers,
         related.frame.sourceCaught, related.frame.targetCaught⟩
     · simpa only [sStack, tStack] using related.stack
-    · simp only [eraseRuntimeEvents_append, sObs, tObs, events]
+    · simp only [eraseInternalEvents_append, sObs, tObs, events]
   | @conditional sourceCond targetCond sy sn ty tn choose targetArgs
       sourceCode targetCode test selected edge =>
     obtain ⟨read, paired, landed, preserved⟩ := edge
@@ -571,7 +571,7 @@ theorem mergeBlocksSite_nonempty {World : Type} {runtime : Runtime World}
     ∃ n trace s',
       Segment (FullSsa.step runtime source) s (n + 1) trace s' ∧
       ProgramSimulation.StateAgreement layout s' t' ∧
-      eraseRuntimeEvents trace = eraseRuntimeEvents output := by
+      eraseInternalEvents trace = eraseInternalEvents output := by
   induction site with
   | unchanged localSite =>
     obtain ⟨trace, s', hSrc, hRel, hObs⟩ := programSite_one_step localSite related targetStep
@@ -581,8 +581,8 @@ theorem mergeBlocksSite_nonempty {World : Type} {runtime : Runtime World}
       edge.base edge.entry edge.localEntry edge.point edge.arity edge.code edge.read
     obtain ⟨n, trace, s', seg, hRel, hObs⟩ := ih relatedAtEdge targetStep
     refine ⟨n + 1, (edge.transfer runtime).1 ++ trace, s', Segment.cons executed seg, hRel, ?_⟩
-    change eraseRuntimeEvents (edge.transfer runtime).1 = [] at hidden
-    rw [eraseRuntimeEvents_append, hidden, List.nil_append, hObs]
+    change eraseInternalEvents (edge.transfer runtime).1 = [] at hidden
+    rw [eraseInternalEvents_append, hidden, List.nil_append, hObs]
 
 /-- `MergeBlocks`'s existing `MergeBlocks.Site` coverage automatically proves
 `InfiniteTraceRefinesAt` with zero extra progress premises. -/
@@ -617,7 +617,7 @@ theorem sinkSite_progress {World : Type} {runtime : Runtime World}
     ∃ n trace s',
       Segment (FullSsa.step runtime source) s n trace s' ∧
       ProgramSimulation.StateAgreement layout s' t' ∧
-      eraseRuntimeEvents trace = eraseRuntimeEvents output ∧
+      eraseInternalEvents trace = eraseInternalEvents output ∧
       (n = 0 → rank t' s' < rank t s) := by
   induction site with
   | aligned localSite =>
@@ -651,14 +651,14 @@ theorem inlineSite_progress {World : Type} {runtime : Runtime World}
       ∃ n trace s',
         Segment (FullSsa.step runtime source) s n trace s' ∧
         related s' t' ∧
-        eraseRuntimeEvents trace = eraseRuntimeEvents output ∧
+        eraseInternalEvents trace = eraseInternalEvents output ∧
         (n = 0 → rank t' s' < rank t s))
     {output : Trace} {t' : State World}
     (targetStep : FullSsa.step runtime target t = .next output t') :
     ∃ n trace s',
       Segment (FullSsa.step runtime source) s n trace s' ∧
       related s' t' ∧
-      eraseRuntimeEvents trace = eraseRuntimeEvents output ∧
+      eraseInternalEvents trace = eraseInternalEvents output ∧
       (n = 0 → rank t' s' < rank t s) := by
   cases site with
   | enter enterSite =>
@@ -701,7 +701,7 @@ theorem inlineSite_progress {World : Type} {runtime : Runtime World}
     obtain ⟨n, seg⟩ := steps_to_segment steps
     refine ⟨n + 1, (s.charge runtime cost).1 ++ actual, next, Segment.cons sStep seg, rel, ?_,
       fun h => by omega⟩
-    simp only [eraseRuntimeEvents_append, State.charge, charge_erase_eq, List.nil_append, obs]
+    simp only [eraseInternalEvents_append, State.charge, charge_erase_eq, List.nil_append, obs]
   | retained matched => exact retainedProgress matched targetStep
 
 /-- `Specret.Site` automatically produces `≥ 1` source steps at `success`;
@@ -721,14 +721,14 @@ theorem specretSite_progress {World : Type} {runtime : Runtime World}
       ∃ n trace s',
         Segment (FullSsa.step runtime source) s n trace s' ∧
         related s' t' ∧
-        eraseRuntimeEvents trace = eraseRuntimeEvents output ∧
+        eraseInternalEvents trace = eraseInternalEvents output ∧
         (n = 0 → rank t' s' < rank t s))
     {output : Trace} {t' : State World}
     (targetStep : FullSsa.step runtime target t = .next output t') :
     ∃ n trace s',
       Segment (FullSsa.step runtime source) s n trace s' ∧
       related s' t' ∧
-      eraseRuntimeEvents trace = eraseRuntimeEvents output ∧
+      eraseInternalEvents trace = eraseInternalEvents output ∧
       (n = 0 → rank t' s' < rank t s) := by
   cases site with
   | attempt step rel =>
@@ -785,7 +785,7 @@ theorem specretSite_progress {World : Type} {runtime : Runtime World}
       obtain ⟨k, seg⟩ := steps_to_segment path
       refine ⟨k + 1, events ++ [], reached, seg.append (Segment.cons takes (.nil reached)), next,
         ?_, fun h => by omega⟩
-      simpa only [List.append_nil, eraseRuntimeEvents, List.filter_nil] using hidden
+      simpa only [List.append_nil, eraseInternalEvents, List.filter_nil] using hidden
   | retained matched => exact retainedProgress matched targetStep
 
 /-- `NativeTco.NativeSite` automatically produces `1` source step at `ordinary`;
@@ -804,7 +804,7 @@ theorem nativeTcoSite_progress {World : Type} {runtime : Runtime World}
     ∃ n trace s',
       Segment (FullSsa.step runtime source) s n trace s' ∧
       ProgramSimulation.StateAgreement layout s' t' ∧
-      eraseRuntimeEvents trace = eraseRuntimeEvents obs ∧
+      eraseInternalEvents trace = eraseInternalEvents obs ∧
       (n = 0 → rank t' s' < rank t s) := by
   cases site with
   | existing tcoSite =>
@@ -860,7 +860,7 @@ theorem canonCmpsGuardSite_one_step {World : Type} {runtime : Runtime World}
     ∃ trace s',
       FullSsa.step runtime source s = .next trace s' ∧
       related s' t' ∧
-      eraseRuntimeEvents trace = eraseRuntimeEvents output := by
+      eraseInternalEvents trace = eraseInternalEvents output := by
   have sCode : CoreToFullSsa.codeAt source s = some (.prim ⟨LiftCompare.comparisonPrim site.names site.old,
       [CoreToFullSsa.operand site.sourceEntry site.lhs, CoreToFullSsa.operand site.sourceEntry site.rhs],
       [], some site.sourceFail.target⟩) := by

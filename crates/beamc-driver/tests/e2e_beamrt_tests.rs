@@ -1426,6 +1426,21 @@ fn e2e_backtrace_depth_bounds_exception_stacktraces() {
     assert_eq!(lines(&run_exe(&exe, &[])), ["{true,true,true}"]);
 }
 
+/// R-GROW: compiled code run by the portable service (`user`, a Rust-native process, through
+/// `call_xentry`) that exhausts its stack reservation ends that process with `system_limit`; the
+/// rest of the instance runs on (`exports.rs` `exhaustion_ends_process`). Every target: the
+/// fix does not depend on the platform (on OpenBSD the reservation is 1 MiB, still exhausted).
+#[test]
+fn e2e_user_io_stack_exhaustion_ends_only_the_io_server() {
+    let exe = build_exe(
+        "e2e_user_io_stack",
+        &[e2e_fixture("e2e_user_io_stack.beam")],
+        "e2e_user_io_stack",
+        true,
+    );
+    assert_eq!(lines(&run_exe(&exe, &[])), ["{down,system_limit}", "after_io"]);
+}
+
 #[test]
 fn e2e_beamc_cli_emits_standalone_executable() {
     let dir = TempDir::new("e2e-cli-arith");

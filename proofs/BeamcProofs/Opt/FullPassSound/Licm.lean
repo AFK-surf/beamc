@@ -396,7 +396,7 @@ theorem forward_jump_via_appended_preheader (runtime : Runtime World) (state : S
     ∃ trace budget,
       jump runtime (state.atPc preheader) header =
         .next trace { state.atPc header with process := { state.process with reds := budget } } ∧
-      eraseRuntimeEvents trace = [] ∧
+      eraseInternalEvents trace = [] ∧
       (trace, budget) = Spec.charge runtime.sliceReds state.process.reds 1 := by
   have forwardToPreheader := Nat.lt_trans forward appended
   refine ⟨by simp only [jump, ite_eq_right (Nat.not_le_of_gt forward)],

@@ -403,7 +403,7 @@ theorem bif_trampoline_site (argsRead : EdgeArgsRead)
     rw [← this]; exact litsKept
   -- the operand prefix
   dsimp only at readRun
-  obtain ⟨readyT, events, setup, doneT, targetRead, readKeptT⟩ :=
+  obtain ⟨readyT, setup, doneT, targetRead, readKeptT⟩ :=
     LiftReadPrefix.read_list_loop_prefix site projected unique fits operandArgs sources width inRange linked
       rowAtF laterF typesF litsF _ site.state site.prefixRow t
       (alloc.vec.Vec.with_capacity ssa.ValId (Slice.len operandArgs)) 0#usize rfl (by simp)

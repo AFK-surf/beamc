@@ -9,7 +9,7 @@ namespace BeamcProofs.Sim.EndToEnd
 open Spec FullMachine
 open Spec.Mach (LTS)
 open BeamToSsa
-open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents)
+open BeamcProofs.Opt.FullPassSound (eraseInternalEvents)
 
 /-- Either a hit or the default edge of the linked production switch can
 supply the final result for the canonical source and selected native run. -/
@@ -40,7 +40,7 @@ theorem SelectedLiftRefinement.canonicalExtended_select {World : Type} {isa : LT
     actual = expected ∧
       ∃ fuel events, TracedStep.run (LiftGuard.sourceStep runtime (LiftSourceNames.canonicalModules names raw))
         fuel sourceStart = (events, some (.inl expected)) ∧
-        eraseRuntimeEvents events = eraseRuntimeEvents (branchEvents ++ liftEvents) :=
+        eraseInternalEvents events = eraseInternalEvents (branchEvents ++ liftEvents) :=
   verified.canonicalExtended_terminal projected agreement coverage
     (LiftSsaExt.select_terminal_run runtime lifted fetched read taken ran) completed
 

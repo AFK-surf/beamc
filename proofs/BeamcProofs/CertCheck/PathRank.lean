@@ -13,7 +13,7 @@ above every path length (`Checked.M`, the walk interface).
 
 `path_valid` reads an accepted `path` run off `= ok`: the run it reads (the tgt walk with its
 initial state, consuming every arm, and the src walk on the function and the certificate's own
-path, `path_loop0_f` / `path_loop1_k` / `path_loop2_pc`), the src walk's result, and, when it ends
+path, `path_loop0_k` / `path_loop1_pc`), the src walk's result, and, when it ends
 at a block edge, the end cut and the rank comparison. The src walk ends in one of four ways:
 
 * `Exit` / `Raise`: an exit path (rule 10); its `RankOk` comes from the src walk taking the exit
@@ -24,7 +24,7 @@ at a block edge, the end cut and the rank comparison. The src walk ends in one o
   rejection constant (`certcheck_mach.rs` `src_walk` / `src_block` / `src_row`), which the src
   walk lemma (rule 8) states.
 
-The tgt walk (`path_loop2`) hands back the path certificate it was given (`path_loop2_pc`), so the
+The tgt walk (`path_loop1`) hands back the path certificate it was given (`path_loop1_pc`), so the
 src walk and the comparison read the certificate's own path. -/
 
 open Aeneas Aeneas.Std Result ControlFlow
@@ -36,23 +36,24 @@ open BeamcProofs.Ssa (bind_eq_ok vidx_ok)
 open BeamcProofs.Opt.Escape (loop_success)
 
 /-- The tgt walk loop returns the path certificate it was given. -/
-theorem path_loop2_pc {ar work pc seg st code ps cur e running}
+theorem path_loop1_pc {ar work pc seg st code ps cur e running}
     {r : BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64 × opt_verify.cut.PathCert ×
       certcheck_mach.MState × Std.U8 × certcheck_mach.path_check.P × certcheck_mach.Cursor ×
       Option opt_verify.seg.SegEnd}
-    (h : certcheck_mach.path_check.path_loop2 ar work pc seg st code ps cur e running = ok r) :
+    (h : certcheck_mach.path_check.path_loop1 ar work pc seg st code ps cur e running = ok r) :
     r.2.2.1 = pc := by
-  unfold certcheck_mach.path_check.path_loop2 at h
+  unfold certcheck_mach.path_check.path_loop1 at h
   refine loop_success _ (fun _ => True) (fun r => r.2.2.1 = pc) (fun _ _ _ _ => trivial) ?_ _ _
     trivial h
   rintro ⟨ar1, work1, st1, code1, ps1, cur1, end1, running1⟩ y - step
-  unfold certcheck_mach.path_check.path_loop2.body at step
+  unfold certcheck_mach.path_check.path_loop1.body at step
   dsimp only at step
   split at step
   · split at step
     · peel_bind step as ⟨ev, ar2, st2, cur2⟩
       peel_bind step
       peel_bind step as ⟨⟨c2, e2⟩, ar3, st3, ps2, cur3⟩
+      peel_bind step
       rcases e2 with _ | _ <;> simp at step
     · ok_inj step; subst step; rfl
   · ok_inj step; subst step; rfl
@@ -89,37 +90,17 @@ theorem valid_ne_end : opt_verify.VALID ≠ certcheck.CC_END := by
 theorem valid_ne_rank : opt_verify.VALID ≠ certcheck.CC_RANK := by
   unfold opt_verify.VALID certcheck.CC_RANK; decide
 
-/-- The type-scan loop returns the function's own fields. -/
-theorem path_loop0_f {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
-    {v u r} (h : certcheck_mach.path_check.path_loop0 ar f v u = ok r) :
-    ∃ ar' v', r = (ar', f.id, f.mod_atom, f.fun_atom, f.arity, f.conv, f.param_types,
-      f.ret_types, f.blocks, f.val_types, v') := by
-  unfold certcheck_mach.path_check.path_loop0 at h
-  refine loop_success _ (fun _ => True) (fun r => ∃ ar' v', r = (ar', f.id, f.mod_atom, f.fun_atom,
-    f.arity, f.conv, f.param_types, f.ret_types, f.blocks, f.val_types, v'))
-    (fun _ _ _ _ => trivial) ?_ _ _ trivial h
-  rintro ⟨ar1, v1, u1⟩ y - step
-  unfold certcheck_mach.path_check.path_loop0.body at step
-  dsimp only at step
-  split at step
-  · peel_bind step
-    peel_bind step
-    peel_bind step as ⟨ar2, v2⟩
-    peel_bind step
-    simp at step
-  · ok_inj step; subst step; exact ⟨_, _, rfl⟩
-
 /-- The start-contract loop returns the contract's own fields. -/
-theorem path_loop1_k {fi i i1 i2 cc v v1 v2 v3} {k : certfmt.ContractExt} {ar work st code i3 r}
-    (h : certcheck_mach.path_check.path_loop1 ar fi i i1 i2 cc v v1 v2 v3 work k st code i3 = ok r) :
+theorem path_loop0_k {f : BeamcCore.Opt.ssa.SsaFunction} {k : certfmt.ContractExt} {ar work st code i r}
+    (h : certcheck_mach.path_check.path_loop0 ar f work k st code i = ok r) :
     ∃ ar' w' st' c', r = (ar', w', k.copies, k.claims, k.pending, k.avail, k.live, k.mach,
       k.mach_locs, st', c') := by
-  unfold certcheck_mach.path_check.path_loop1 at h
+  unfold certcheck_mach.path_check.path_loop0 at h
   refine loop_success _ (fun _ => True) (fun r => ∃ ar' w' st' c', r = (ar', w', k.copies, k.claims,
     k.pending, k.avail, k.live, k.mach, k.mach_locs, st', c'))
     (fun _ _ _ _ => trivial) ?_ _ _ trivial h
   rintro ⟨ar1, w1, st1, c1, j⟩ y - step
-  unfold certcheck_mach.path_check.path_loop1.body at step
+  unfold certcheck_mach.path_check.path_loop0.body at step
   dsimp only at step
   split at step
   · split at step
@@ -135,10 +116,10 @@ theorem bne_false {α} [BEq α] [LawfulBEq α] {a b : α} (h : ¬ (a != b) = tru
 
 /-- **Rule 2**, with the run it reads: an accepted `path` run for path `pi` from cut `ci`. The
 conclusion names what `path` builds before the src walk, so the src walk lemma (rule 8) and the
-walk interface apply to the same run: the tgt walk (`path_loop2`) from the start state `st` on
+walk interface apply to the same run: the tgt walk (`path_loop1`) from the start state `st` on
 segment `segs[ci]` with the certificate's arms, its initial `P` (env all `NONE`, `readable` from
-`mark_readable` of the start contract, start-fact literals `lits`, no barriers, the paired barrier
-results `br` from `paired_results`, cursors at 0),
+`mark_readable` of the start contract, start-fact literals `lits`, no barriers, no decided
+conditions, the paired barrier results `br` from `paired_results`, cursors at 0),
 consuming every arm; and the src walk on `f`, the certificate's own path, from the tgt walk's `P`
 with its epoch, memory and heap words. -/
 theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
@@ -160,14 +141,15 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
         (heap heap0 : Std.U32) (ar7 : BeamcCore.Opt.ssa_sym.sym.Arena)
         (fo : certcheck_mach.path_check.SrcOut) (ar8 : BeamcCore.Opt.ssa_sym.sym.Arena)
         (ps1 : certcheck_mach.path_check.P) (w3 : Std.U64),
-      certcheck_mach.path_check.path_loop2 ar4 w1 cert.cut.paths.val[pi.val] segs.val[ci.val] st
+      certcheck_mach.path_check.path_loop1 ar4 w1 cert.cut.paths.val[pi.val] segs.val[ci.val] st
           opt_verify.VALID
           { env := env, readable := rd, lits := lits,
             lit_at := alloc.vec.Vec.new (Std.U32 × Std.U32 × Bool × Std.U32),
             bars := alloc.vec.Vec.new certcheck_mach.path_check.Bar,
             next_bar := 0#usize, next_pair := 0#usize, next_dec := 0#usize, step := 0#u32,
             epoch := 0#u32, bifs := bf, mem := alloc.vec.Vec.new (Std.U32 × Std.U8 × Std.U32),
-            heap := ssa_sym.sym.NONE, heap0 := ssa_sym.sym.NONE, bar_res := br }
+            heap := ssa_sym.sym.NONE, heap0 := ssa_sym.sym.NONE, bar_res := br,
+            decided := alloc.vec.Vec.new (Std.U32 × Bool) }
           { step := 0#u32, choice := 0#u32 } none true =
         ok (ar5, w2, cert.cut.paths.val[pi.val], st3, opt_verify.VALID, ps, cur, tend) ∧
       UScalar.cast .Usize cur.choice = alloc.vec.Vec.len cert.cut.paths.val[pi.val].g_arms ∧
@@ -201,12 +183,9 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
   obtain ⟨hsegl, rfl⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hseg
   refine ⟨hpcl, hpxl, hsegl, hkl, ?_⟩
   pb h
-  pb h as ⟨ar1, fi, i, i1, i2, cc, v, v1, v2, v3, v4⟩ with h0
-  obtain ⟨_, _, e0⟩ := path_loop0_f h0
-  simp only [Prod.mk.injEq] at e0
-  obtain ⟨-, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, -⟩ := e0
-  pb h as ⟨ar2, work1, v5, v6, v7, v8, v9, mc, v10, st1, code⟩ with h1
-  obtain ⟨_, _, _, _, e1⟩ := path_loop1_k h1
+  pb h as vub
+  pb h as ⟨ar1, work1, v5, v6, v7, v8, v9, mc, v10, st1, code⟩ with h1
+  obtain ⟨_, _, _, _, e1⟩ := path_loop0_k h1
   simp only [Prod.mk.injEq] at e1
   obtain ⟨-, -, rfl, rfl, rfl, rfl, rfl, rfl, rfl, -, -⟩ := e1
   isplit h
@@ -214,7 +193,7 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
   rename_i hcode
   have hcode' := bne_false hcode
   subst hcode'
-  pb h as ⟨ar3, st2⟩
+  pb h as ⟨ar2, st2⟩
   pb h as v11
   pb h as l
   pb h as v12 with hv12
@@ -227,7 +206,7 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
   rcases o with _ | br
   · change ok _ = _ at h; ok_inj h; exact absurd h.1 valid_ne_sync.symm
   pb h as ⟨ar5, work2, pc1, st3, code1, ps, cur, tend⟩ with hloop
-  have hpc1 := path_loop2_pc hloop
+  have hpc1 := path_loop1_pc hloop
   simp only at hpc1
   subst hpc1
   isplit h

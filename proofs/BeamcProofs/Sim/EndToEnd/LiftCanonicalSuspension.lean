@@ -90,12 +90,12 @@ theorem lifted_suspension_to_folded {runtime : Runtime World} {core : BeamcCore.
     (related : coverage.related s t)
     (paused : SuspendedTrace (LiftSsaExt.step runtime target) fuel t trace suspended) :
     ∃ n events waiting, SuspendedTrace (LiftGuard.sourceStep runtime source) n s events waiting ∧
-      eraseRuntimeEvents events = eraseRuntimeEvents trace := by
+      eraseInternalEvents events = eraseInternalEvents trace := by
   cases sourceStep : LiftGuard.sourceStep runtime source s with
   | next first next =>
     obtain ⟨raw, after, observed, span, agreement⟩ :=
       coverage.continuing s t next first reached targetReached related sourceStep
-    have same := LiftReverse.observed_eq coverage.fallbackFree reached observed
+    have same := LiftReverse.observed_eq observed
     obtain ⟨n, segment, advance, _⟩ := LiftReverse.Coverage.atomic span
     obtain ⟨remaining, suffix, fuelEq, traceEq, waiting⟩ := paused.drop_segment segment
     have progress (zero : n = 0) : LiftReverse.sourceRank source next < LiftReverse.sourceRank source s :=
@@ -103,7 +103,7 @@ theorem lifted_suspension_to_folded {runtime : Runtime World} {core : BeamcCore.
     obtain ⟨sourceFuel, events, atWait, rest, visible⟩ := lifted_suspension_to_folded coverage remaining next after
       (reached.extend observed.runs.1) (targetReached.extend observed.runs.2) agreement waiting
     exact ⟨sourceFuel + 1, first ++ events, atWait, .next sourceStep rest,
-      by simp only [traceEq, eraseRuntimeEvents_append, same, visible]⟩
+      by simp only [traceEq, eraseInternalEvents_append, same, visible]⟩
   | stuck =>
     have stopped := coverage.stops s t reached targetReached related (by simp [sourceStep])
     rw [sourceStep] at stopped
@@ -135,7 +135,7 @@ theorem lifted_suspension_to_folded {runtime : Runtime World} {core : BeamcCore.
       rw [stop] at found
       cases found
       exact ⟨0, events, waiting, .blocked sourceStep,
-        by simp only [traceEq, eraseRuntimeEvents_append, quiet, List.nil_append, same]⟩
+        by simp only [traceEq, eraseInternalEvents_append, quiet, List.nil_append, same]⟩
 termination_by (fuel, LiftReverse.sourceRank source s)
 decreasing_by
   by_cases zero : n = 0
@@ -151,7 +151,7 @@ theorem folded_suspension_to_canonical {runtime : Runtime World} {source : LiftG
       n folded trace foldedWait)
     (related : LiftTailSource.States source raw folded) :
     ∃ n events waiting, SuspendedTrace (LiftGuard.sourceStep runtime source) n raw events waiting ∧
-      eraseRuntimeEvents events = eraseRuntimeEvents trace ∧ LiftTailSource.States source waiting foldedWait := by
+      eraseInternalEvents events = eraseInternalEvents trace ∧ LiftTailSource.States source waiting foldedWait := by
   induction pause generalizing raw with
   | blocked last =>
     have aligned := LiftTailSource.match_folded_step (runtime := runtime) (selected := foldSites) related
@@ -165,6 +165,6 @@ theorem folded_suspension_to_canonical {runtime : Runtime World} {source : LiftG
     obtain ⟨events, after, before, same, relation⟩ := aligned
     obtain ⟨_, _, waiting, stopped, visible, ends⟩ := ih relation
     obtain ⟨n, path⟩ := stopped.prepend before
-    exact ⟨n, _, waiting, path, by simp only [eraseRuntimeEvents_append, same, visible], ends⟩
+    exact ⟨n, _, waiting, path, by simp only [eraseInternalEvents_append, same, visible], ends⟩
 
 end BeamcProofs.Sim.EndToEnd

@@ -71,7 +71,7 @@ structure SelectedCanonicalRefinement {World : Type} {isa : LTS} {abi : EventABI
     (fun trace => ∃ fuel, (TracedStep.run (LiftGuard.sourceStep runtime source) fuel start).1 = trace)
   terminal : ∀ {trace final}, SelectedTermination selected.group selected.stops native trace final →
     ∃ fuel events, TracedStep.run (LiftGuard.sourceStep runtime source) fuel start =
-      (events, some (.inl final)) ∧ eraseRuntimeEvents events = eraseRuntimeEvents trace
+      (events, some (.inl final)) ∧ eraseInternalEvents events = eraseInternalEvents trace
 
 /-- Recover the canonical final result directly from the linked lift trace,
 including executions through caught calls, primitives, and landings. -/
@@ -94,7 +94,7 @@ theorem SelectedLiftRefinement.canonicalExtended {World : Type} {isa : LTS}
   refine ⟨finite, ?_⟩
   intro trace final completed
   obtain ⟨events, ⟨fuel, before⟩, agrees⟩ :=
-    finite (eraseRuntimeEvents trace) ⟨trace, completed.toTrace, rfl⟩
+    finite (eraseInternalEvents trace) ⟨trace, completed.toTrace, rfl⟩
   obtain ⟨liftFuel, liftTrace, liftRun, liftAgrees⟩ := verified.terminal completed
   exact ⟨fuel, events,
     match_terminal (source_step_terminal runtime _) (LiftSsaExt.step_terminal runtime _)
@@ -172,7 +172,7 @@ theorem SelectedLiftRefinement.canonicalExtended_terminal {World : Type} {isa : 
     actual = expected ∧
       ∃ fuel events, TracedStep.run (LiftGuard.sourceStep runtime (LiftSourceNames.canonicalModules names raw))
         fuel sourceStart = (events, some (.inl expected)) ∧
-        eraseRuntimeEvents events = eraseRuntimeEvents liftEvents := by
+        eraseInternalEvents events = eraseInternalEvents liftEvents := by
   obtain ⟨otherFuel, otherTrace, otherRun, visible⟩ := verified.terminal completed
   obtain ⟨rfl, rfl⟩ := terminal_run_unique _ _ _ _ otherRun ran
   refine ⟨rfl, ?_⟩

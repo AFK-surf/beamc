@@ -29,16 +29,38 @@ cargo_profile=dev
 runtime_profile=dev
 runtime_dir=debug
 rustc_lto=off
-if [ "${1:-}" = --release ]; then
-    shift
-    profile=release
-    cargo_profile=release
-    runtime_profile=runtime
-    runtime_dir=runtime
-    rustc_lto=thin
-fi
+objects_only=0
+no_build=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --release)
+            shift
+            profile=release
+            cargo_profile=release
+            runtime_profile=runtime
+            runtime_dir=runtime
+            case "${CARGO_PROFILE_RELEASE_LTO:-thin}" in
+                off|false|OFF|FALSE) rustc_lto=off ;;
+                *) rustc_lto=thin ;;
+            esac
+            ;;
+        --objects-only)
+            shift
+            objects_only=1
+            ;;
+        --no-build)
+            shift
+            no_build=1
+            ;;
+        *)
+            break
+            ;;
+    esac
+done
 
-cargo build --profile "$cargo_profile" -p beamc-core -p beamc-wasm-abi
+if [ "$no_build" -eq 0 ]; then
+    cargo build --profile "$cargo_profile" -p beamc-core -p beamc-wasm-abi
+fi
 rustc --edition=2021 -C "lto=$rustc_lto" \
     -L "dependency=$target_dir/$profile/deps" \
     --extern "beamc_core=$target_dir/$profile/libbeamc_core.rlib" \
@@ -53,13 +75,11 @@ for target in wasm32-wasip1 wasm32-unknown-unknown; do
     "$wasm_clang" --target="$target" -mtail-call -I "$out" \
         -c "$fixture_dir/xret.S" -o "$out/$target.xret.o"
 done
-if [ "${1:-}" = --objects-only ]; then
+if [ "$objects_only" -eq 1 ]; then
     exit 0
 fi
 
-if [ "${1:-}" = --no-build ]; then
-    shift
-else
+if [ "$no_build" -eq 0 ]; then
     cargo build --profile "$runtime_profile" -p beamrt-static --target wasm32-wasip1
     cargo build --profile "$runtime_profile" -p beamrt-static --target wasm32-unknown-unknown
 fi

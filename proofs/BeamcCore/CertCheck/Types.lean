@@ -202,7 +202,6 @@ inductive certfmt.Decision where
   Std.U32 →
   certfmt.Decision
 | Derive : Std.U32 → Std.U32 → Std.U32 → certfmt.Decision
-| Fork : Std.U32 → certfmt.Decision
 
 /-- [beamc_core::certcheck_derive::Step]
     Source: 'crates/beamc-core/src/certcheck_derive.rs'
@@ -309,6 +308,7 @@ structure certcheck_derive.Gamma where
   vals : alloc.vec.Vec (Std.U32 × Bool)
   lit_kinds : alloc.vec.Vec (Std.U32 × Std.U64)
   unborn : alloc.vec.Vec Std.U32
+  alive : alloc.vec.Vec Std.U32
   goal : Std.U32
 
 /-- [beamc_core::certcheck_derive::Dom]
@@ -354,6 +354,7 @@ structure certcheck_mach.MState where
   stack_lo : Std.I64
   stack_hi : Std.I64
   terms : alloc.vec.Vec Std.U32
+  unboxed : alloc.vec.Vec Bool
   tags : alloc.vec.Vec (Std.U32 × Std.U64)
   sizes : alloc.vec.Vec (Std.U32 × Std.I64)
   heap_reg : Std.U32
@@ -503,7 +504,7 @@ structure certcheck_mach.path_check.P where
   heap0 : Std.U32
   bar_res : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32))
   decided : alloc.vec.Vec (Std.U32 × Bool)
-  facts : alloc.vec.Vec (Std.U32 × Bool)
+  alive : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32))
 
 /-- [beamc_core::ssa_sym::ssa::TermSym]
     Source: 'crates/beamc-core/src/ssa_sym/ssa.rs'
@@ -540,25 +541,6 @@ inductive certcheck_mach.path_check.RowOut where
 | Next : certcheck_mach.path_check.RowOut
 | Left : Std.U32 → alloc.vec.Vec Std.U32 → certcheck_mach.path_check.RowOut
 | Bad : Std.U8 → certcheck_mach.path_check.RowOut
-
-/-- [beamc_core::certcheck_mach::path_check::ArmStep]
-    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
-@[discriminant isize]
-inductive certcheck_mach.path_check.ArmStep where
-| Next :
-  Std.U32 →
-  alloc.vec.Vec Std.U32 →
-  certcheck_mach.path_check.ArmStep
-| Closed : certcheck_mach.path_check.ArmStep
-| Bad : Std.U8 → certcheck_mach.path_check.ArmStep
-
-/-- [beamc_core::certcheck_mach::path_check::ArmOut]
-    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
-@[discriminant isize]
-inductive certcheck_mach.path_check.ArmOut where
-| Merge : alloc.vec.Vec Std.U32 → certcheck_mach.path_check.ArmOut
-| Closed : certcheck_mach.path_check.ArmOut
-| Bad : Std.U8 → certcheck_mach.path_check.ArmOut
 
 /-- [beamc_core::mach_verify::segprod::SegOut]
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs'

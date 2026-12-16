@@ -592,16 +592,16 @@ theorem linked_arithmetic_step (runtime : Runtime World) (beam : FullBeam.Progra
     _ _ _ _ _ _ beamCode placed beamRead reads (LiftControl.arithmeticPrim_eval_int small)
     (LiftControl.arithmeticPrim_eval_int small)
 
-open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents eraseRuntimeEvents_append)
+open BeamcProofs.Opt.FullPassSound (eraseInternalEvents eraseInternalEvents_append)
 open ProgramSimulation (Steps)
 
 private theorem charge_observation (runtime : Runtime World) (state : State World) (cost : Nat) :
-    eraseRuntimeEvents (state.charge runtime cost).1 = [] := by
+    eraseInternalEvents (state.charge runtime cost).1 = [] := by
   simp only [State.charge, Spec.charge]
   split <;> rfl
 
 private theorem jump_observation (runtime : Runtime World) (state : State World) (pc : Nat) :
-    ∃ events next, jump runtime state pc = .next events next ∧ eraseRuntimeEvents events = [] ∧
+    ∃ events next, jump runtime state pc = .next events next ∧ eraseInternalEvents events = [] ∧
       next.frame.point.pc = pc ∧ next.currentModule = state.currentModule ∧ next.stack = state.stack ∧
       next.frame.regs = state.frame.regs ∧ next.process.world = state.process.world := by
   unfold jump
@@ -621,7 +621,7 @@ private theorem empty_block_prefix (runtime : Runtime World) {code : FullSsa.Pro
     (atModule : target.currentModule = f.mod_atom.val)
     (atEntry : target.frame.point.pc = CoreToFullSsa.blockPc f base row) :
     ∃ state events, Steps (FullSsa.step runtime code) target events state ∧
-      eraseRuntimeEvents events = [] ∧ state.currentModule = f.mod_atom.val ∧
+      eraseInternalEvents events = [] ∧ state.currentModule = f.mod_atom.val ∧
       state.frame.point.pc = CoreToFullSsa.blockPc f base row + b.instrs.val.length ∧
       state.stack = target.stack ∧ state.frame.regs = target.frame.regs ∧
       state.process.world = target.process.world := by
@@ -669,7 +669,7 @@ def JumpSimulation (runtime : Runtime World) (beam : FullBeam.Program)
       pcOf s.frame.point.pc = some t.frame.point.pc →
       Steps (FullBeam.step runtime beam) s events sEnd →
       ∃ observed tEnd, Steps (FullSsa.step runtime code) t observed tEnd ∧
-        eraseRuntimeEvents observed = eraseRuntimeEvents events ∧
+        eraseInternalEvents observed = eraseInternalEvents events ∧
         tEnd.currentModule = moduleAtom ∧
         tEnd.stack = t.stack ∧ sEnd.stack = s.stack ∧
         tEnd.frame.regs = t.frame.regs ∧ sEnd.frame.regs = s.frame.regs ∧
@@ -783,7 +783,7 @@ theorem jump_region_steps (runtime : Runtime World) {beam : FullBeam.Program}
         finishStack.trans (targetStack.trans atStack), endStack.trans sourceStack,
         finishRegs.trans (targetRegs.trans atRegs), endRegs.trans sourceRegs,
         finishWorld.trans (targetWorld.trans atWorld), endWorld.trans sourceWorld, finishPlaced⟩
-      simp only [eraseRuntimeEvents_append, beforeObs, targetObs, sourceObs, finishObs, List.nil_append]
+      simp only [eraseInternalEvents_append, beforeObs, targetObs, sourceObs, finishObs, List.nil_append]
 
 /-- Lift and link an arbitrary installed production function. Regions of
 its actual emitted CFG can use the trace theorem with no supplied target
@@ -864,7 +864,7 @@ theorem empty_return_block (runtime : Runtime World) (beamProgram : FullBeam.Pro
         Steps (FullSsa.step runtime code) (target.atPc pc) events targetAt ∧
         FullBeam.step runtime beamProgram source = .done [.evReturn value] (.returned value) ∧
         FullSsa.step runtime code targetAt = .done [.evReturn value] (.returned value) ∧
-        eraseRuntimeEvents (events ++ [.evReturn value]) = [.evReturn value] := by
+        eraseInternalEvents (events ++ [.evReturn value]) = [.evReturn value] := by
   obtain ⟨_, _, _, _, _, _, _, _, retained⟩ := LiftLayout.compacted_retained_block fits compacted
   obtain ⟨dense, moved, final, _, _, _, remapped, atFinal, _, _, finalTerm, body⟩ :=
     retained i original row reached
@@ -898,6 +898,6 @@ theorem empty_return_block (runtime : Runtime World) (beamProgram : FullBeam.Pro
     LiftBridge.return_steps runtime beamProgram code source atTerm linked.entry.params.val id value
       sourceCode placed sourceValue targetValue sourceTop (saved.trans targetTop)
   exact ⟨events, atTerm, beforeReturn, sourceStep, targetStep,
-    by rw [eraseRuntimeEvents_append, silent]; rfl⟩
+    by rw [eraseInternalEvents_append, silent]; rfl⟩
 
 end BeamcProofs.Sim.BeamToSsa.LiftCfgSim

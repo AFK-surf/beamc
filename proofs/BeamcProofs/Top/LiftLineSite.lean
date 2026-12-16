@@ -75,11 +75,8 @@ A copy of Front C's `LiftHopGeneric.f0_offsets` (`Top/LiftHopF0EntryAgree.lean`,
 PRs lands later replaces these by the originals. -/
 
 theorem width_f0 {m : beamc_core.beam.BeamModule} {ins : beamc_core.beam.BeamInstr}
-    (f0 : LiftF0Rows.F0Instr ins) : Frontend.instructionWidth m ins = 1 := by
-  have member := f0.1
-  simp only [LiftF0Rows.F0Opcodes, List.mem_cons, List.not_mem_nil, or_false] at member
-  unfold Frontend.instructionWidth
-  split <;> omega
+    (f0 : LiftAdmit.Admitted ins) : Frontend.instructionWidth m ins = 1 :=
+  f0.width m
 
 theorem scanl_unit {α : Type} (w : α → Nat) :
     ∀ (xs : List α), (∀ x ∈ xs, w x = 1) → ∀ (start j : Nat), j ≤ xs.length →
@@ -97,7 +94,7 @@ theorem scanl_unit {α : Type} (w : α → Nat) :
       congr 1
       omega
 
-theorem f0_offsets {m : beamc_core.beam.BeamModule} (code : ∀ ins ∈ m.code.val, LiftF0Rows.F0Instr ins)
+theorem f0_offsets {m : beamc_core.beam.BeamModule} (code : ∀ ins ∈ m.code.val, LiftAdmit.Admitted ins)
     {j : Nat} (inside : j ≤ m.code.val.length) : (Frontend.instructionOffsets m)[j]? = some j := by
   simp only [Frontend.instructionOffsets, List.getElem?_toArray]
   rw [scanl_unit _ _ (fun ins member => width_f0 (code ins member)) 0 j inside, Nat.zero_add]
@@ -178,7 +175,7 @@ theorem linePlacedF0 (unique : UniqueIds) (placementFits : PlacementFits) : Line
   have opcode16 : ins.opcode = 153#u16 := UScalar.eq_of_val_eq (by simpa using opcode)
   -- The placement's module is one of `real.beam`'s, so its code is F0 and one PC per instruction.
   obtain ⟨_, _, _, _, atModule, _⟩ := site.lifted.origin _ setting.prog
-  have code : ∀ i ∈ site.lifted.input.m.code.val, LiftF0Rows.F0Instr i :=
+  have code : ∀ i ∈ site.lifted.input.m.code.val, LiftAdmit.Admitted i :=
     allowed _ (List.mem_of_getElem? atModule)
   obtain ⟨_, _, ctxOf⟩ := site.contextOrigin _ setting.prog
   have offsets := moduleContext_offsets ctxOf

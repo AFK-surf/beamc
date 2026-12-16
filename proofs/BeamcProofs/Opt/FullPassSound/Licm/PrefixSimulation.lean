@@ -51,14 +51,14 @@ noncomputable def simulateWithTargetPrefixes {target : StepFn T} {source : StepF
     (ready : T → S → Prop) (bound : Nat)
     (advance : ∀ {t s t' output}, ready t s → target t = .next output t' →
       ∃ n trace s', 0 < n ∧ Segment source s n trace s' ∧
-        BeforePairedStep target ready bound t' s' ∧ eraseRuntimeEvents trace = eraseRuntimeEvents output)
+        BeforePairedStep target ready bound t' s' ∧ eraseInternalEvents trace = eraseInternalEvents output)
     (finish : ∀ {t s output final}, ready t s → target t = .done output final →
       ∃ n traceBefore last s', Segment source s n traceBefore s' ∧ source s' = .done last final ∧
-        eraseRuntimeEvents (traceBefore ++ last) = eraseRuntimeEvents output)
+        eraseInternalEvents (traceBefore ++ last) = eraseInternalEvents output)
     (suspend : ∀ {t s t' output}, ready t s → target t = .blocked output t' →
       ∃ n traceBefore last s' s'', Segment source s n traceBefore s' ∧ source s' = .blocked last s'' ∧
         BeforePairedStep target ready bound t' s'' ∧
-        eraseRuntimeEvents (traceBefore ++ last) = eraseRuntimeEvents output) :
+        eraseInternalEvents (traceBefore ++ last) = eraseInternalEvents output) :
     StutteringSimulation target source where
   related := BeforePairedStep target ready bound
   rank := prefixRank target ready bound

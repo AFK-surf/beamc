@@ -13,7 +13,7 @@ namespace BeamcProofs.Sim.BeamToSsa.LiftMixed
 open Aeneas Aeneas.Std beamc_core BeamcCore.Opt Result Spec FullMachine
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput lift_function)
 open BeamcProofs.Opt.Extracted
-open BeamcProofs.Opt.FullPassSound (Segment eraseRuntimeEvents eraseRuntimeEvents_append)
+open BeamcProofs.Opt.FullPassSound (Segment eraseInternalEvents eraseInternalEvents_append)
 open ProgramSimulation (Steps)
 
 /-- The tables the handler analysis reads and writes: function start,
@@ -350,7 +350,7 @@ theorem LinkedLift.raise_site {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa
 
 private theorem advance_jump (runtime : Runtime World) (state : State World) (pc : Nat) :
     ∃ trace next, jump runtime state pc = .next trace next ∧
-      eraseRuntimeEvents trace = [] ∧ next.frame = (state.atPc pc).frame ∧
+      eraseInternalEvents trace = [] ∧ next.frame = (state.atPc pc).frame ∧
       next.stack = state.stack ∧ next.process = { state.process with reds := next.process.reds } := by
   unfold jump
   split
@@ -359,13 +359,13 @@ private theorem advance_jump (runtime : Runtime World) (state : State World) (pc
   · exact ⟨[], state.atPc pc, rfl, rfl, rfl, rfl, by cases state; rfl⟩
 
 private theorem charge_events (runtime : Runtime World) (state : State World) :
-    eraseRuntimeEvents (state.charge runtime 1).1 = [] := by
+    eraseInternalEvents (state.charge runtime 1).1 = [] := by
   simp only [State.charge, Spec.charge]
   split <;> rfl
 
 private theorem observed_jump (runtime : Runtime World) (state : State World) {pc : Nat}
     {trace : Trace} {next : State World} (run : jump runtime state pc = .next trace next) :
-    eraseRuntimeEvents trace = [] := by
+    eraseInternalEvents trace = [] := by
   obtain ⟨_, _, actual, observed, _⟩ := advance_jump runtime state pc
   rw [run] at actual
   exact (TracedStep.next.inj actual).1.symm ▸ observed
@@ -385,7 +385,7 @@ theorem jump_with_arguments (runtime : Runtime World) (source : LiftGuard.Source
     ∃ (left right : Trace) (sourceNext targetNext : State World),
       LiftGuard.sourceStep runtime source before = .next left sourceNext ∧
       LiftSsaExt.step runtime program target = .next right targetNext ∧
-      eraseRuntimeEvents left = eraseRuntimeEvents right ∧
+      eraseInternalEvents left = eraseInternalEvents right ∧
       sourceNext.frame = (before.atPc pc).frame ∧ targetNext.frame = (written.atPc edge.target).frame ∧
       sourceNext.stack = before.stack ∧ targetNext.stack = target.stack ∧
       sourceNext.process = { before.process with reds := sourceNext.process.reds } ∧
@@ -581,7 +581,7 @@ theorem guard_transfer (runtime : Runtime World) (source : LiftGuard.SourceProgr
     ∃ (left right : Trace) (s t : State World),
       LiftGuard.sourceStep runtime source before = .next left s ∧
       Steps (LiftSsaExt.step runtime program) target right t ∧
-      eraseRuntimeEvents left = eraseRuntimeEvents right ∧
+      eraseInternalEvents left = eraseInternalEvents right ∧
       (if passes then s = before.advance else jump runtime before failure = .next left s) ∧
       jump runtime (target.advance.withRegs (values.foldl (fun rs (slot, value) => rs.write slot value)
         (target.frame.regs.write dst (.bool passes)))) (if passes then yes else no).target = .next right t ∧
@@ -1523,12 +1523,12 @@ inductive ObservedSteps (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftM
   | ordinary {beam s beam' t : State World} {left right : Trace} :
       Steps (LiftGuard.sourceStep runtime source) beam left beam' →
       Steps (LiftSsaExt.step runtime target) s right t →
-      eraseRuntimeEvents left = eraseRuntimeEvents right →
+      eraseInternalEvents left = eraseInternalEvents right →
       ObservedSteps core runtime source target beam s left right beam' t
-  | fallback {beam s beam' t : State World} {m f : Nat} {args : List FullBeam.Src}
+  | fallback {beam s0 s beam' t : State World} {m f : Nat} {args : List FullBeam.Src}
       {mode targetMode : CallMode} {modOperand funOperand : FullSsa.Operand}
-      {operands : List FullSsa.Operand} {values : List FullVal} {events : Trace} :
-      StatesAgree core target beam s →
+      {operands : List FullSsa.Operand} {values : List FullVal} {events pre : Trace} :
+      StatesAgree core target beam s0 → LiftBranchTrace.Prefix runtime target s0 s pre →
       source.fetch beam.frame.point = some (.reference (.callExt m f args mode)) →
       ApplyFetch target s.frame.point modOperand funOperand operands targetMode →
       args.mapM (FullBeam.Src.read beam.frame.regs) = some values →
@@ -1553,7 +1553,7 @@ theorem ObservedSteps.runs {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.Li
       Steps (LiftSsaExt.step runtime target) s right t := by
   induction observed with
   | ordinary actual raw _ => exact ⟨actual, raw⟩
-  | fallback _ _ _ _ _ _ _ _ sourceRun targetRun =>
+  | fallback _ _ _ _ _ _ _ _ _ sourceRun targetRun =>
     exact ⟨by simpa only [List.append_nil] using Steps.next sourceRun (.refl _),
       by simpa only [List.append_nil] using Steps.next targetRun (.refl _)⟩
   | append _ _ ih rest => exact ⟨ih.1.append rest.1, ih.2.append rest.2⟩
@@ -1563,7 +1563,7 @@ private theorem ObservedSteps.pair_step {core : ssa.SsaProgram} [BeamcProofs.Sim
     {beam s beam' t : State World} {left right : Trace}
     (sourceStep : LiftGuard.sourceStep runtime source beam = .next left beam')
     (targetStep : LiftSsaExt.step runtime target s = .next right t)
-    (observed : eraseRuntimeEvents left = eraseRuntimeEvents right) :
+    (observed : eraseInternalEvents left = eraseInternalEvents right) :
     ObservedSteps core runtime source target beam s left right beam' t :=
   .ordinary
     (by simpa only [List.append_nil] using Steps.next sourceStep (.refl _))
@@ -1635,7 +1635,7 @@ theorem observed_call (runtime : Runtime World) {core : ssa.SsaProgram} [BeamcPr
   | fallback m f modOperand funOperand =>
     obtain ⟨mRead, fRead, _, _⟩ := resolves
     simpa only [List.append_nil, CallSite.extraEvents] using
-      (ObservedSteps.fallback agreement sourceAt (.inl targetAt) sourceArgs targetArgs mRead fRead .entry
+      (ObservedSteps.fallback agreement (LiftBranchTrace.Prefix.refl _ _ _) sourceAt (.inl targetAt) sourceArgs targetArgs mRead fRead .entry
         (by simpa only [List.append_nil] using sourceStep)
         (by simpa only [List.append_nil, CallSite.extraEvents] using targetStep))
 
@@ -1645,24 +1645,24 @@ private theorem ObservedSteps.pair_charged_step {runtime : Runtime World} {sourc
     (right : LiftSsaExt.step runtime program t = .next ((t.charge runtime 1).1 ++ events) t') :
     ObservedSteps core runtime source program s t ((s.charge runtime 1).1 ++ events)
       ((t.charge runtime 1).1 ++ events) s' t' :=
-  ObservedSteps.pair_step left right (by rw [eraseRuntimeEvents_append, eraseRuntimeEvents_append,
+  ObservedSteps.pair_step left right (by rw [eraseInternalEvents_append, eraseInternalEvents_append,
     charge_events runtime s, charge_events runtime t])
 
 /-- **An uncharged source step against a silent target prefix and one target step that first
 charges one reduction.** The prefix's events and the charge's events are runtime events
-(`charge_events`), which `eraseRuntimeEvents` drops, so both sides observe the same events; the
+(`charge_events`), which `eraseInternalEvents` drops, so both sides observe the same events; the
 reduction count itself is outside `StatesAgree` (its `process` field compares processes with
 `reds := 0`). -/
 theorem ObservedSteps.prefixed_target_charged_step {runtime : Runtime World}
     {source : LiftGuard.SourceProgram} {program : LiftSsaExt.Program} {core : ssa.SsaProgram}
     [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t ready s' t' : State World} {setup events : Trace}
     (left : LiftGuard.sourceStep runtime source s = .next events s')
-    (prelude : Steps (LiftSsaExt.step runtime program) t setup ready) (quiet : eraseRuntimeEvents setup = [])
+    (prelude : Steps (LiftSsaExt.step runtime program) t setup ready) (quiet : eraseInternalEvents setup = [])
     (right : LiftSsaExt.step runtime program ready = .next ((ready.charge runtime 1).1 ++ events) t') :
     ObservedSteps core runtime source program s t events (setup ++ ((ready.charge runtime 1).1 ++ events)) s' t' :=
   .ordinary (by simpa only [List.append_nil] using Steps.next left (.refl _))
     (prelude.append (by simpa only [List.append_nil] using Steps.next right (.refl _)))
-    (by rw [eraseRuntimeEvents_append, quiet, List.nil_append, eraseRuntimeEvents_append,
+    (by rw [eraseInternalEvents_append, quiet, List.nil_append, eraseInternalEvents_append,
       charge_events runtime ready, List.nil_append])
 
 /-- Source and target operand reads for the three ways to reach an exported
@@ -1750,7 +1750,7 @@ theorem ExportCallPair.observe {runtime : Runtime World} {source : LiftGuard.Sou
     exact ObservedSteps.pair_charged_step beam ssa
   | fallback _ _ _ _ sourceAt sourceRead targetRead readMod readFun =>
     simp only [List.append_nil] at beam ⊢
-    exact .fallback agreement sourceAt fetched sourceRead targetRead readMod readFun events beam ssa
+    exact .fallback agreement (LiftBranchTrace.Prefix.refl _ _ _) sourceAt fetched sourceRead targetRead readMod readFun events beam ssa
 
 /-- A fetched protected call enters a linked function with the decoded
 arguments and, for local closures, the original captured environment. -/
@@ -2240,7 +2240,7 @@ theorem matched_saved_raise {runtime : Runtime World} {core : ssa.SsaProgram} [B
       (({ s with process := beamProcess } : State World).raise exception).prepend left)
     (targetFault : LiftSsaExt.step runtime program t =
       (({ t with process := ssaProcess } : State World).raise exception).prepend right)
-    (visible : eraseRuntimeEvents left = eraseRuntimeEvents right)
+    (visible : eraseInternalEvents left = eraseInternalEvents right)
     (process : { beamProcess with reds := 0 } = { ssaProcess with reds := 0 })
     (step : LiftGuard.sourceStep runtime source s = .next trace s') :
     ∃ raw t', ObservedSteps core runtime source program s t trace raw s' t' ∧
@@ -2264,7 +2264,7 @@ theorem matched_saved_raise {runtime : Runtime World} {core : ssa.SsaProgram} [B
       change (unwind ssaProcess exception t.frame t.stack).prepend right = _
       rw [targetRun, TracedStep.prepend]
     exact ⟨_, arrival, ObservedSteps.pair_step beam ssa
-      (by rw [eraseRuntimeEvents_append, eraseRuntimeEvents_append, visible]), .single ssa,
+      (by rw [eraseInternalEvents_append, eraseInternalEvents_append, visible]), .single ssa,
       .inr (.inl landing), suffix, by simpa only [leftProcess, rightProcess] using process⟩
   | done events final => rw [beamRun] at step; cases step
   | blocked events suspended => rw [beamRun] at step; cases step
@@ -2426,7 +2426,7 @@ theorem LandingPrefixAt.run {program : LiftSsaExt.Program} {frame final : Frame}
     (path : LandingPrefixAt program frame final count) (runtime : Runtime World)
     (state : State World) (start : state.frame = frame) :
     ∃ events finish, Segment (LiftSsaExt.step runtime program) state count events finish ∧
-      eraseRuntimeEvents events = [] ∧ finish.frame = final ∧ finish.stack = state.stack ∧
+      eraseInternalEvents events = [] ∧ finish.frame = final ∧ finish.stack = state.stack ∧
       finish.process = { state.process with reds := finish.process.reds } := by
   induction path generalizing state with
   | done => exact ⟨[], state, .nil _, rfl, start, rfl, by cases state; rfl⟩
@@ -2442,7 +2442,7 @@ theorem LandingPrefixAt.run {program : LiftSsaExt.Program} {frame final : Frame}
       rw [State.advance, State.atPc, start]
     obtain ⟨tail, finish, steps, silent, placed, stack, process⟩ := ih arrived frameAt
     refine ⟨_, finish, .cons first steps, ?_, placed, stack, ?_⟩
-    · rw [eraseRuntimeEvents_append, silent]
+    · rw [eraseInternalEvents_append, silent]
       simp only [State.charge, Spec.charge]
       split <;> rfl
     · exact process
@@ -2458,7 +2458,7 @@ theorem LandingPrefixAt.run {program : LiftSsaExt.Program} {frame final : Frame}
       rw [State.advance, State.atPc, start]
     obtain ⟨tail, finish, steps, silent, placed, stack, process⟩ := ih state.advance frameAt
     refine ⟨_, finish, .cons first steps, ?_, placed, stack, ?_⟩
-    · rw [eraseRuntimeEvents_append, silent]
+    · rw [eraseInternalEvents_append, silent]
       rfl
     · exact process
   | @jump frame final edge writes count fetched arguments rest ih =>
@@ -2481,7 +2481,7 @@ theorem LandingPrefixAt.run {program : LiftSsaExt.Program} {frame final : Frame}
       simp only [passed, State.withRegs, State.atPc, start]
     obtain ⟨tail, finish, steps, silent, placed, saved, outcome⟩ := ih arrived actual
     refine ⟨events ++ tail, finish, .cons (jumped.trans ran) steps, ?_, placed, saved.trans stack, ?_⟩
-    · rw [eraseRuntimeEvents_append, erased, silent, List.nil_append]
+    · rw [eraseInternalEvents_append, erased, silent, List.nil_append]
     · rw [outcome, process]
       rfl
 
@@ -2496,7 +2496,7 @@ theorem LandingPrefix.run {program : LiftSsaExt.Program} {frame final : Frame}
     (path : LandingPrefix program frame final) (runtime : Runtime World)
     (state : State World) (start : state.frame = frame) :
     ∃ events finish, Steps (LiftSsaExt.step runtime program) state events finish ∧
-      eraseRuntimeEvents events = [] ∧ finish.frame = final ∧ finish.stack = state.stack ∧
+      eraseInternalEvents events = [] ∧ finish.frame = final ∧ finish.stack = state.stack ∧
       finish.process = { state.process with reds := finish.process.reds } := by
   obtain ⟨_, path⟩ := path
   obtain ⟨events, finish, ran, silent, frameAt, saved, process⟩ := path.run runtime state start
@@ -2526,11 +2526,11 @@ theorem prefix_landing {runtime : Runtime World} {program : LiftSsaExt.Program} 
     (silentPrefix : LiftBranchTrace.Prefix runtime program t next raw)
     (path : LandingPrefixAt program next.frame landing count) :
     ∃ events finish, LiftBranchTrace.Prefix runtime program t finish (raw ++ events) ∧ finish.frame = landing ∧
-      Segment (LiftSsaExt.step runtime program) next count events finish ∧ eraseRuntimeEvents events = [] := by
+      Segment (LiftSsaExt.step runtime program) next count events finish ∧ eraseInternalEvents events = [] := by
   obtain ⟨events, finish, ran, silent, frameAt, stack, process⟩ := path.run runtime next rfl
   obtain ⟨handlers, caught⟩ := path.frame_fields
   refine ⟨events, finish, ⟨silentPrefix.steps.append (steps_of_segment ran), ?_, ?_, ?_, ?_, ?_⟩, frameAt, ran, silent⟩
-  · rw [eraseRuntimeEvents_append, silentPrefix.silent, silent, List.nil_append]
+  · rw [eraseInternalEvents_append, silentPrefix.silent, silent, List.nil_append]
   · rw [stack, silentPrefix.stack]
   · rw [silentPrefix.process] at process
     exact process
@@ -2564,7 +2564,7 @@ theorem matched_jump_landing {runtime : Runtime World} {source : LiftGuard.Sourc
     .ordinary ?_ (.next ssaRun (steps_of_segment ran)) ?_, .emit ssaRun (steps_of_segment ran) silent,
     ⟨?_, ?_, ?_⟩, .cons ssaRun ran⟩
   · simpa only [List.append_nil] using Steps.next beamRun (.refl _)
-  · rw [eraseRuntimeEvents_append, silent, List.append_nil]
+  · rw [eraseInternalEvents_append, silent, List.append_nil]
     exact observe
   · rw [sourceFrame, frameAt]
     exact destination.elim .inl (fun label => .inr (.inr (.inl label)))
@@ -2625,7 +2625,7 @@ theorem matched_guard_landing (runtime : Runtime World) {core : ssa.SsaProgram} 
     .ordinary ?_ (setup.steps.append (targetRun.append (steps_of_segment ran))) ?_,
     .before setup.steps setup.silent (span.after (steps_of_segment ran) silent), ⟨?_, ?_, ?_⟩⟩
   · simpa only [List.append_nil] using Steps.next beamRun (.refl _)
-  · rw [eraseRuntimeEvents_append, setup.silent, List.nil_append, eraseRuntimeEvents_append, silent,
+  · rw [eraseInternalEvents_append, setup.silent, List.nil_append, eraseInternalEvents_append, silent,
       List.append_nil]
     exact observe
   · rw [sourceFrame, frameAt]
@@ -2891,7 +2891,7 @@ theorem matched_catch_trampoline {runtime : Runtime World} {core : ssa.SsaProgra
   obtain ⟨last, final, lastSteps, silentLast, finalFrame, lastStack, lastProcess⟩ := suffix.run runtime read rfl
   have targetSteps := firstSteps.append (Steps.next landingRun lastSteps)
   refine ⟨first ++ last, _, final, beamRun, .ordinary (.next beamRun (.refl _)) targetSteps ?_, ?_, ?_⟩
-  · rw [eraseRuntimeEvents_append, silentFirst, silentLast]
+  · rw [eraseInternalEvents_append, silentFirst, silentLast]
     rfl
   · exact .before firstSteps silentFirst (.emit landingRun lastSteps silentLast)
   · refine restore_frame_agreement agreement ?_ rfl (lastStack.trans stack) ?_ ?_
@@ -3548,7 +3548,7 @@ structure DataStepSite (runtime : Runtime World) (source : LiftGuard.SourceProgr
   readOperands : Steps (LiftSsaExt.step runtime program) t [] ready
   readyPoint : ready.frame.point = { t.frame.point with pc := t.frame.point.pc + prelude.length }
   readyStack : ready.stack = t.stack
-  readyProcess : ready.process = t.process
+  readyProcess : ready.process = { t.process with reds := ready.process.reds }
   sourceArgs : List FullBeam.Src
   sourceWrites : List Nat
   sourceFetch : source.fetch s.frame.point = some (operation.source sourceArgs sourceWrites)
@@ -3720,6 +3720,20 @@ theorem matched_select {runtime : Runtime World} {source : LiftGuard.SourceProgr
       StatesAgree core program s' t' :=
   matched_select_to_entry atSource subject keys selected (.inl destination) agreement
 
+/-- **`APPLY-CALLEE-AGREE` (named row, V5's link contract, 12-14 10:00).** At an external call the
+lifter lowers to `apply` (`Callee::Apply`), the source `callExt m f args` from `s` and the target
+`callApply m f args` from `ready` take one step each with the same events beyond the target's
+`evApply`, to agreeing states. Neutral as to meaning: a linked external function (both enter it,
+`CalleeEntry`) and a missing one (both raise the same exception) are its two instances. -/
+def ApplyCalleeAgree (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
+    (runtime : Runtime World) (source : LiftGuard.SourceProgram) (program : LiftSsaExt.Program)
+    (s ready : State World) (m f : Nat) (values : List FullVal) : Prop :=
+  ∃ events s' t', ExportCallEvents runtime.atoms s.currentModule m f values events ∧
+    LiftGuard.sourceStep runtime source s = .next ((s.charge runtime 1).1 ++ events) s' ∧
+    LiftSsaExt.step runtime program ready =
+      .next ((ready.charge runtime 1).1 ++ [.evApply m f values] ++ events) t' ∧
+    StatesAgree core program s' t'
+
 inductive LocalStepSite (runtime : Runtime World) (source : LiftGuard.SourceProgram) (program : LiftSsaExt.Program)
     {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] (s t : State World) (site : FramePlacement core s.frame t.frame) : (width : Option Nat := none) → Prop
   | registers : RegisterStepSite source s site → LocalStepSite runtime source program s t site (some 0)
@@ -3878,7 +3892,7 @@ inductive LocalStepSite (runtime : Runtime World) (source : LiftGuard.SourceProg
       LiftSsaExt.PrimitiveBlock top operands writes targetFail body →
       operands.mapM (FullSsa.Operand.read ready.frame.regs) = some args →
       top.eval runtime ready.currentModule ready.process args = .values results ssaProcess right →
-      eraseRuntimeEvents left = eraseRuntimeEvents right →
+      eraseInternalEvents left = eraseInternalEvents right →
       { beamProcess with reds := 0 } = { ssaProcess with reds := 0 } →
       FullSsa.bindResults ready.frame.regs writes results = some targetRegs →
       FrameSite core (s.advance.withRegs sourceRegs).frame (ready.advance.withRegs targetRegs).frame →
@@ -3898,7 +3912,7 @@ inductive LocalStepSite (runtime : Runtime World) (source : LiftGuard.SourceProg
       LiftSsaExt.PrimitiveBlock top operands writes (some label) body →
       operands.mapM (FullSsa.Operand.read ready.frame.regs) = some args →
       top.eval runtime ready.currentModule ready.process args = .failed exc' ssaProcess right →
-      eraseRuntimeEvents left = eraseRuntimeEvents right →
+      eraseInternalEvents left = eraseInternalEvents right →
       { beamProcess with reds := 0 } = { ssaProcess with reds := 0 } →
       LandingPrefixAt program (ready.atPc label).frame landing count →
       (FrameSite core (s.atPc pc).frame landing ∨ PendingBlockLabel core (s.atPc pc).frame landing) →
@@ -3920,7 +3934,7 @@ inductive LocalStepSite (runtime : Runtime World) (source : LiftGuard.SourceProg
       LiftSsaExt.PrimitiveBlock top operands writes targetFail body →
       operands.mapM (FullSsa.Operand.read ready.frame.regs) = some args →
       top.eval runtime ready.currentModule ready.process args = .values results ssaProcess right →
-      eraseRuntimeEvents left = eraseRuntimeEvents right →
+      eraseInternalEvents left = eraseInternalEvents right →
       { beamProcess with reds := 0 } = { ssaProcess with reds := 0 } →
       FullSsa.bindResults ready.frame.regs writes results = some targetRegs →
       PendingPieces core (s.advance.withRegs sourceRegs).frame (ready.advance.withRegs targetRegs).frame →
@@ -4011,6 +4025,22 @@ inductive LocalStepSite (runtime : Runtime World) (source : LiftGuard.SourceProg
       s.frame.regs.writeMany [dst] [value] = some sourceRegs →
       FrameSite core (s.advance.withRegs sourceRegs).frame
         (ready.advance.withRegs (ready.frame.regs.write slot value)).frame →
+      LocalStepSite runtime source program s t site
+  /-- **An external call lowered to `apply` (G4-try, batch 3a).** The target first materializes
+  `m` and `f` (a silent prefix to `ready`), then `callApply`, tail or not; where the call goes is
+  the named row `APPLY-CALLEE-AGREE`. -/
+  | applyCall {ready : State World} {events : Trace} {m f : Nat} {args : List FullBeam.Src}
+      {modOp funOp : FullSsa.Operand} {operands : List FullSsa.Operand} {values : List FullVal}
+      {sourceMode targetMode : CallMode} :
+      source.fetch s.frame.point = some (.reference (.callExt m f args sourceMode)) →
+      LiftBranchTrace.Prefix runtime program t ready events →
+      program.fetch ready.frame.point =
+        some (.reference (.control (.callApply modOp funOp operands targetMode))) →
+      args.mapM (FullBeam.Src.read s.frame.regs) = some values →
+      operands.mapM (FullSsa.Operand.read ready.frame.regs) = some values →
+      modOp.read ready.frame.regs = some (.atom m) → funOp.read ready.frame.regs = some (.atom f) →
+      StatesAgree core program s t →
+      ApplyCalleeAgree core runtime source program s ready m f values →
       LocalStepSite runtime source program s t site
 
 /-- A primitive row (reference or extended, any failure continuation) that returns values
@@ -4176,7 +4206,7 @@ theorem LocalStepSite.simulate {runtime : Runtime World} {source : LiftGuard.Sou
     refine ⟨events ++ right, _, .ordinary
       (by simpa only [List.append_nil] using Steps.next beamRun (.refl _))
       (by simpa only [List.append_nil] using setup.steps.append (Steps.next ssaRun (.refl _)))
-      (by rw [eraseRuntimeEvents_append, setup.silent, List.nil_append]; exact observe),
+      (by rw [eraseInternalEvents_append, setup.silent, List.nil_append]; exact observe),
       .emitted (.before setup.steps setup.silent (.single ssaRun)), ⟨.inl destination, ?_, processes⟩,
       trivial⟩
     change List.Forall₂ _ s.stack ready.stack
@@ -4203,7 +4233,7 @@ theorem LocalStepSite.simulate {runtime : Runtime World} {source : LiftGuard.Sou
       (setup.steps.append (.next ssaRun (steps_of_segment ran))) ?_,
       .emitted (.before setup.steps setup.silent (.emit ssaRun (steps_of_segment ran) silent)),
       ⟨?_, ?_, ?_⟩, trivial⟩
-    · simp only [eraseRuntimeEvents_append, setup.silent, beamSilent, ssaSilent, silent,
+    · simp only [eraseInternalEvents_append, setup.silent, beamSilent, ssaSilent, silent,
         List.nil_append, List.append_nil]
       exact observe
     · rw [beamFrame, frameAt]
@@ -4229,7 +4259,7 @@ theorem LocalStepSite.simulate {runtime : Runtime World} {source : LiftGuard.Sou
     refine ⟨events ++ right, _, .ordinary
       (by simpa only [List.append_nil] using Steps.next beamRun (.refl _))
       (by simpa only [List.append_nil] using setup.steps.append (Steps.next ssaRun (.refl _)))
-      (by rw [eraseRuntimeEvents_append, setup.silent, List.nil_append]; exact observe),
+      (by rw [eraseInternalEvents_append, setup.silent, List.nil_append]; exact observe),
       .emitted (.before setup.steps setup.silent (.single ssaRun)), ⟨.inr (.inr (.inr destination)), ?_, processes⟩,
       trivial⟩
     change List.Forall₂ _ s.stack ready.stack
@@ -4320,6 +4350,17 @@ theorem LocalStepSite.simulate {runtime : Runtime World} {source : LiftGuard.Sou
     rw [ran] at step
     cases step
     exact ⟨_, next, observed, .emitted span, agrees, trivial⟩
+  | @applyCall ready events m f args modOp funOp operands values sourceMode targetMode
+      sourceAt setup targetAt sourceArgs targetArgs mRead fRead readyAgree callee =>
+    obtain ⟨evs, next, final, callEvents, beamRun, ssaRun, agrees⟩ := callee
+    obtain ⟨rfl, rfl⟩ := TracedStep.next_deterministic step beamRun
+    have head : ObservedSteps core runtime source program s t [] events s ready :=
+      .ordinary (.refl _) setup.steps setup.silent.symm
+    have call := ObservedSteps.fallback readyAgree setup sourceAt (.inl targetAt) sourceArgs targetArgs
+      mRead fRead callEvents beamRun ssaRun
+    exact ⟨events ++ ((ready.charge runtime 1).1 ++ [.evApply m f values] ++ evs), final,
+      by simpa only [List.nil_append] using head.append call,
+      .emitted (.before setup.steps setup.silent (.single ssaRun)), agrees, trivial⟩
 
 /-- A raise can first materialize its reason, then use a current
 compiled exception edge or the shared saved-frame unwinder. -/
@@ -4348,7 +4389,7 @@ theorem matched_raise_site {runtime : Runtime World} {source : LiftGuard.SourceP
     refine ⟨setupEvents ++ trace, arrival, .ordinary ?_ (setup.steps.append ?_) ?_, ?_, .inr (.inl landing), suffix, ?_⟩
     · simpa only [List.append_nil] using Steps.next step (.refl _)
     · simpa only [List.append_nil] using Steps.next targetStep (.refl _)
-    · simp only [eraseRuntimeEvents_append, setup.silent, List.nil_append]
+    · simp only [eraseInternalEvents_append, setup.silent, List.nil_append]
     · exact .before setup.steps setup.silent (.single targetStep)
     · rw [sourceProcess, targetProcess, setup.process]
       exact agreement.process
@@ -4421,7 +4462,7 @@ theorem matched_raise_site_exit {runtime : Runtime World} {source : LiftGuard.So
     (exits : LiftGuard.sourceStep runtime source s = .done trace final) :
     ∃ raw ready, Steps (LiftSsaExt.step runtime program) t raw ready ∧
       LiftSsaExt.step runtime program ready = .done trace final ∧
-      eraseRuntimeEvents (raw ++ trace) = eraseRuntimeEvents trace := by
+      eraseInternalEvents (raw ++ trace) = eraseInternalEvents trace := by
   have beam : s.raise exception = .done trace final := beamSite.run.symm.trans exits
   cases ssaSite with
   | @saved ready setupEvents setup sourceClear targetClear raised =>
@@ -4431,7 +4472,7 @@ theorem matched_raise_site_exit {runtime : Runtime World} {source : LiftGuard.So
     have targetExit := paired_saved_exit saved s.process ready.process exception s.frame ready.frame
       sourceClear (setup.handlers.trans targetClear) beam
     refine ⟨_, ready, setup.steps, raised.run.trans targetExit, ?_⟩
-    simp only [eraseRuntimeEvents_append, setup.silent, List.nil_append]
+    simp only [eraseInternalEvents_append, setup.silent, List.nil_append]
   | current _ handler _ _ _ =>
     rw [State.raise, unwind.eq_def] at beam
     simp only [handler] at beam
@@ -4645,7 +4686,7 @@ inductive ContinuingSite (runtime : Runtime World) (source : LiftGuard.SourcePro
         (({ s with process := beamProcess } : State World).raise exception).prepend left →
       LiftSsaExt.step runtime program t =
         (({ t with process := ssaProcess } : State World).raise exception).prepend right →
-      eraseRuntimeEvents left = eraseRuntimeEvents right →
+      eraseInternalEvents left = eraseInternalEvents right →
       { beamProcess with reds := 0 } = { ssaProcess with reds := 0 } →
       ContinuingSite runtime source program core s t
   | tryLanding {landing : Frame} {handler targetHandler : Handler} {exc : Exception} {slot : Nat}
@@ -4751,7 +4792,7 @@ theorem ContinuingSite.indirectFault {runtime : Runtime World} {core : ssa.SsaPr
     ContinuingSite runtime source program core s t := by
   refine .raising (beamProcess := (s.charge runtime 1).2.process) (ssaProcess := (t.charge runtime 1).2.process)
     sourceClear targetClear (pair.source_fault beamFault) (pair.target_fault fetched ssaFault) ?_ agreement.process
-  simp only [LiftIndirect.Callee.faultTrace, eraseRuntimeEvents_append, charge_events, List.nil_append]
+  simp only [LiftIndirect.Callee.faultTrace, eraseInternalEvents_append, charge_events, List.nil_append]
 
 /-- An uncaught indirect dispatch failure exits with the same exception,
 even when the source call retained a mode that production folded. -/
@@ -4767,7 +4808,7 @@ theorem matched_indirect_fault_exit {runtime : Runtime World} {core : ssa.SsaPro
     (agreement : StatesAgree core program s t)
     (exits : LiftGuard.sourceStep runtime source s = .done trace final) :
     ∃ raw, LiftSsaExt.step runtime program t = .done raw final ∧
-      eraseRuntimeEvents raw = eraseRuntimeEvents trace := by
+      eraseInternalEvents raw = eraseInternalEvents trace := by
   rw [pair.source_fault beamFault] at exits
   cases beam : (s.charge runtime 1).2.raise exc with
   | next _ _ | blocked _ _ | stuck => rw [beam] at exits; cases exits
@@ -4780,7 +4821,7 @@ theorem matched_indirect_fault_exit {runtime : Runtime World} {core : ssa.SsaPro
     · rw [pair.target_fault fetched ssaFault]
       change (unwind (t.charge runtime 1).2.process exc t.frame t.stack).prepend _ = _
       rw [ssa, TracedStep.prepend]
-    · simp only [LiftIndirect.Callee.faultTrace, eraseRuntimeEvents_append, charge_events]
+    · simp only [LiftIndirect.Callee.faultTrace, eraseInternalEvents_append, charge_events]
 
 /-- A raised synchronous tail BIF leaves all saved handlers available to
 the unwinder. Its BIF event cannot trigger the normal-return cleanup. -/
@@ -4821,7 +4862,7 @@ theorem ContinuingSite.indirectTailBuiltinRaise {runtime : Runtime World} {core 
     ((({ t with process := ssaProcess } : State World).raise exc).prepend right) at ssa
   exact .raising (left := left) (right := right) (beamProcess := beamProcess) (ssaProcess := ssaProcess)
     (exception := exc) sourceClear targetClear beam ssa
-    (by simp only [left, right, eraseRuntimeEvents_append, charge_events]) processes
+    (by simp only [left, right, eraseInternalEvents_append, charge_events]) processes
 
 theorem ContinuingSite.simulate_span {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t s' : State World} {trace : Trace} {width : Option Nat}

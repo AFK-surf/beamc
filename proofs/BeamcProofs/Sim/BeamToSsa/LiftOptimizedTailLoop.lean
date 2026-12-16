@@ -186,10 +186,7 @@ private theorem aligned (prep : Prepared) (raw : SourceProgram) (names : LiftSou
       exact Option.some.inj exactWidth
   refine ⟨beamState false, ssaState 2, 0, 2, [], [.evYield],
     .nil _, rfl, .cons (run 0 (by decide)) (.cons (run 1 (by decide)) (.nil _)), rfl,
-    ⟨CoupledCoverage.ofContinuingSites pairs ⟨false, rfl, rfl⟩ ?_ ?_ ?_ ?_⟩⟩
-  · intro s _ _ _ _ _ _ _ _ _ reached _ atCall
-    obtain ⟨choice, rfl⟩ := beam_reachable rows reached
-    cases choice <;> rw [rows _] at atCall <;> cases atCall
+    ⟨CoupledCoverage.ofContinuingSites pairs ⟨false, rfl, rfl⟩ ?_ ?_ ?_⟩⟩
   · rintro _ _ ⟨choice, rfl, rfl⟩
     cases choice
     · exact ⟨.inr (.inr (.inl pending)), .nil, rfl⟩

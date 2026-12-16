@@ -42,7 +42,7 @@ theorem ReusedPreheader.advance {insertion : LinkedInsertion linked} (reused : R
     ∃ oldTrace targetTrace oldAfter targetAfter,
       FullSsa.step runtime source old = .next oldTrace oldAfter ∧
       FullSsa.step runtime target inserted = .next targetTrace targetAfter ∧
-      eraseRuntimeEvents oldTrace = [] ∧ eraseRuntimeEvents targetTrace = [] ∧
+      eraseInternalEvents oldTrace = [] ∧ eraseInternalEvents targetTrace = [] ∧
       PairedRound insertion runtime oldAfter (withBudget targetAfter oldAfter.process.reds) := by
   obtain ⟨initial, args, history⟩ := active.selected_run selected
   have oldModule : old.currentModule = round.source.mod_atom.val := history.functionRun.inModule

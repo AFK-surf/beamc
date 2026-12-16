@@ -420,7 +420,7 @@ private def inlinedBif : Option (Trace × Trace) := do
   let after ← CoreToFullSsa.program optimized external
   let source ← atEntry before false environment
   let target ← atEntry after true environment
-  return (eraseRuntimeEvents source, eraseRuntimeEvents target)
+  return (eraseInternalEvents source, eraseInternalEvents target)
 
 private def observesBnot : Trace → Bool
   | [.evBif none 27 28 [.int 2] (.returned (.int (-3))), .evReturn (.int (-3))] => true
@@ -489,7 +489,7 @@ private def foldedTupleSize (returned : FullVal) (overridden : Bool := false) : 
   if before.atomTable[27]? ≠ some "erlang" ∨ before.atomTable[29]? ≠ some "load_nif" then none else
   let source ← atEntry before false environment
   let target ← atEntry after (!overridden) environment
-  return (eraseRuntimeEvents source, eraseRuntimeEvents target)
+  return (eraseInternalEvents source, eraseInternalEvents target)
 
 example : BifFactResult .TupleSize (.int 0) := ⟨0, rfl, by decide, by decide⟩
 
@@ -547,7 +547,7 @@ private def foldedTupleSizePure (returned : FullVal) : Option (Trace × Trace) :
   let after ← CoreToFullSsa.program optimized external
   let source ← atEntry before false environment
   let target ← atEntry after true environment
-  return (eraseRuntimeEvents source, eraseRuntimeEvents target)
+  return (eraseInternalEvents source, eraseInternalEvents target)
 
 #guard match foldedTupleSizePure (.atom 1) with
   | some ([.evReturn (.int 0)], [.evReturn (.int 0)]) => true

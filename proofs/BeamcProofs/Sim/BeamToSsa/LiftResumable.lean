@@ -131,17 +131,17 @@ private theorem segment_run_prefix {step : State World → TracedStep (State Wor
     (TracedStep.run step n a).1 = trace := by
   simpa [TracedStep.run] using congrArg Prod.fst (segment.run 0)
 
-private theorem erase_nil : eraseRuntimeEvents ([] : Trace) = [] := rfl
+private theorem erase_nil : eraseInternalEvents ([] : Trace) = [] := rfl
 
 private theorem erase_suffix {pre output whole : Trace}
-    (before : eraseRuntimeEvents pre = []) (total : eraseRuntimeEvents (pre ++ output) = whole) :
-    eraseRuntimeEvents output = whole := by
-  simpa [eraseRuntimeEvents_append, before] using total
+    (before : eraseInternalEvents pre = []) (total : eraseInternalEvents (pre ++ output) = whole) :
+    eraseInternalEvents output = whole := by
+  simpa [eraseInternalEvents_append, before] using total
 
 private theorem erase_quiet_after {pre output : Trace}
-    (same : eraseRuntimeEvents (pre ++ output) = eraseRuntimeEvents pre) :
-    eraseRuntimeEvents output = [] := by
-  rw [eraseRuntimeEvents_append] at same
+    (same : eraseInternalEvents (pre ++ output) = eraseInternalEvents pre) :
+    eraseInternalEvents output = [] := by
+  rw [eraseInternalEvents_append] at same
   exact List.append_right_eq_self.mp same
 
 /-! ## Pairs and spans -/
@@ -158,20 +158,20 @@ target step `j` (the one that emits the visible group, or the last one if the gr
 structure Span (s0 t0 s' t' : State World) (events raw : Trace) (n j : Nat) : Prop where
   sourceStep : src s0 = .next events s'
   segment : Segment tgt t0 n raw t'
-  same : eraseRuntimeEvents events = eraseRuntimeEvents raw
+  same : eraseInternalEvents events = eraseInternalEvents raw
   index : j < n
-  before : ∀ {k pre tk}, k ≤ j → Segment tgt t0 k pre tk → eraseRuntimeEvents pre = []
+  before : ∀ {k pre tk}, k ≤ j → Segment tgt t0 k pre tk → eraseInternalEvents pre = []
   after : ∀ {k pre tk}, j < k → k ≤ n → Segment tgt t0 k pre tk →
-    eraseRuntimeEvents pre = eraseRuntimeEvents raw
+    eraseInternalEvents pre = eraseInternalEvents raw
 
 /-- The source outcome at a stop and the target's, after a quiet prelude. -/
 def StopMatch (outcome final : TracedStep (State World)) : Prop :=
   match outcome, final with
   | .stuck, .stuck => True
   | .done events last, .done raw last' =>
-      last = last' ∧ eraseRuntimeEvents raw = eraseRuntimeEvents events
+      last = last' ∧ eraseInternalEvents raw = eraseInternalEvents events
   | .blocked events sourceWait, .blocked raw resumed =>
-      eraseRuntimeEvents raw = eraseRuntimeEvents events ∧ Pair rc sourceWait resumed
+      eraseInternalEvents raw = eraseInternalEvents events ∧ Pair rc sourceWait resumed
   | _, _ => False
 
 /-- The relation with its rank: target steps before the source must move again. -/
@@ -188,11 +188,11 @@ inductive RelR : Nat → State World → State World → Prop
   /-- A source stop, matched after a quiet target prelude of `r` steps. -/
   | stop {s t atEnd : State World} {setup : Trace} {r : Nat} :
       (∀ events s', src s ≠ .next events s') →
-      Segment tgt t r setup atEnd → eraseRuntimeEvents setup = [] →
+      Segment tgt t r setup atEnd → eraseInternalEvents setup = [] →
       StopMatch rc (src s) (tgt atEnd) → RelR r t s
   /-- A source step the target does not take (an erased span). -/
   | erased {s s' t : State World} {events : Trace} :
-      Pair rc s t → src s = .next events s' → eraseRuntimeEvents events = [] → Pair rc s' t →
+      Pair rc s t → src s = .next events s' → eraseInternalEvents events = [] → Pair rc s' t →
       sourceRank source s' < sourceRank source s → RelR 0 t s
 
 /-! ## Reading a pair -/
@@ -200,28 +200,28 @@ inductive RelR : Nat → State World → State World → Prop
 /-- The source moves at one target step of a nonempty span. -/
 private theorem span_index {s0 t0 s' t' : State World} {events raw : Trace} {n : Nat}
     (step : src s0 = .next events s') (segment : Segment tgt t0 n raw t')
-    (same : eraseRuntimeEvents events = eraseRuntimeEvents raw) (positive : 0 < n)
-    (cuts : ∀ k ≤ n, eraseRuntimeEvents (TracedStep.run tgt k t0).1 = [] ∨
-      eraseRuntimeEvents (TracedStep.run tgt k t0).1 = eraseRuntimeEvents raw) :
+    (same : eraseInternalEvents events = eraseInternalEvents raw) (positive : 0 < n)
+    (cuts : ∀ k ≤ n, eraseInternalEvents (TracedStep.run tgt k t0).1 = [] ∨
+      eraseInternalEvents (TracedStep.run tgt k t0).1 = eraseInternalEvents raw) :
     ∃ j, Span (runtime := runtime) (source := source) (target := target)
       s0 t0 s' t' events raw n j := by
-  by_cases quiet : eraseRuntimeEvents raw = []
+  by_cases quiet : eraseInternalEvents raw = []
   · refine ⟨n - 1, step, segment, same, by omega, ?_, ?_⟩
     · intro k pre tk within prefix_
       obtain ⟨_, _, _, before, _, eq⟩ := segment_split segment (by omega : k ≤ n)
       obtain ⟨rfl, rfl⟩ := segment_unique prefix_ before
-      have := congrArg eraseRuntimeEvents eq
-      rw [eraseRuntimeEvents_append, quiet] at this
+      have := congrArg eraseInternalEvents eq
+      rw [eraseInternalEvents_append, quiet] at this
       exact List.append_eq_nil_iff.mp this.symm |>.1
     · intro k pre tk _ within prefix_
       obtain ⟨_, _, _, before, _, eq⟩ := segment_split segment within
       obtain ⟨rfl, rfl⟩ := segment_unique prefix_ before
-      have := congrArg eraseRuntimeEvents eq
-      rw [eraseRuntimeEvents_append, quiet] at this
+      have := congrArg eraseInternalEvents eq
+      rw [eraseInternalEvents_append, quiet] at this
       rw [quiet]
       exact List.append_eq_nil_iff.mp this.symm |>.1
-  · have exists_full : ∃ k, k ≤ n ∧ eraseRuntimeEvents (TracedStep.run tgt k t0).1 =
-        eraseRuntimeEvents raw := ⟨n, le_refl n, by rw [segment_run_prefix segment]⟩
+  · have exists_full : ∃ k, k ≤ n ∧ eraseInternalEvents (TracedStep.run tgt k t0).1 =
+        eraseInternalEvents raw := ⟨n, le_refl n, by rw [segment_run_prefix segment]⟩
     classical
     obtain ⟨firstLe, firstFull⟩ := Nat.find_spec exists_full
     have firstPos : 0 < Nat.find exists_full := by
@@ -232,8 +232,8 @@ private theorem span_index {s0 t0 s' t' : State World} {events raw : Trace} {n :
     refine ⟨Nat.find exists_full - 1, step, segment, same, by omega, ?_, ?_⟩
     · intro k pre tk within prefix_
       have kn : k ≤ n := by omega
-      have notFull : ¬ (k ≤ n ∧ eraseRuntimeEvents (TracedStep.run tgt k t0).1 =
-          eraseRuntimeEvents raw) := Nat.find_min exists_full (by omega)
+      have notFull : ¬ (k ≤ n ∧ eraseInternalEvents (TracedStep.run tgt k t0).1 =
+          eraseInternalEvents raw) := Nat.find_min exists_full (by omega)
       rw [← segment_run_prefix prefix_]
       rcases cuts k kn with empty | full
       · exact empty
@@ -244,7 +244,7 @@ private theorem span_index {s0 t0 s' t' : State World} {events raw : Trace} {n :
       · -- The prefix up to the first full cut already shows the whole group.
         obtain ⟨p1, m1, p2, upto, _, eq⟩ := segment_split prefix_ (show Nat.find exists_full ≤ k by omega)
         rw [segment_run_prefix upto] at firstFull
-        rw [segment_run_prefix prefix_, eq, eraseRuntimeEvents_append, firstFull] at empty
+        rw [segment_run_prefix prefix_, eq, eraseInternalEvents_append, firstFull] at empty
         exact (quiet (List.append_eq_nil_iff.mp empty).1).elim
       · exact full
 
@@ -256,14 +256,14 @@ private theorem pair_rel {s t : State World} (pair : Pair rc s t) : ∃ r, RelR 
   | next events s' =>
     obtain ⟨raw, t', observed, span, related'⟩ :=
       coverage.continuing s t s' events reached targetReached related left
-    have same := observed_eq coverage.fallbackFree reached observed
+    have same := observed_eq observed
     have pair' : Pair rc s' t' := ⟨e, l, entry, reached.extend (Steps.next left (.refl _)),
       targetReached.extend observed.runs.2, related'⟩
     obtain ⟨n, segment, advance, cuts⟩ := Coverage.atomic span
     rcases Nat.eq_zero_or_pos n with zero | positive
     · subst n
       cases segment
-      have quiet : eraseRuntimeEvents events = [] := by simpa [erase_nil] using same
+      have quiet : eraseInternalEvents events = [] := by simpa [erase_nil] using same
       exact ⟨0, .erased ⟨e, l, entry, reached, targetReached, related⟩ left quiet pair'
         (Coverage.stutters (advance rfl))⟩
     · obtain ⟨j, spanJ⟩ := span_index left segment same positive cuts
@@ -310,7 +310,7 @@ private theorem segment_prepend_one {step : State World → TracedStep (State Wo
 private theorem rel_continuing : ∀ (rank : Nat) {r : Nat} {t s t1 : State World} {output : Trace},
     sourceRank source s = rank → RelR rc r t s → tgt t = .next output t1 →
     ∃ m trace s1 r1, Segment src s m trace s1 ∧ RelR rc r1 t1 s1 ∧
-      eraseRuntimeEvents trace = eraseRuntimeEvents output ∧ (m = 0 → r1 < r) := by
+      eraseInternalEvents trace = eraseInternalEvents output ∧ (m = 0 → r1 < r) := by
   intro rank
   induction rank using Nat.strong_induction_on with
   | _ rank ih =>
@@ -324,12 +324,12 @@ private theorem rel_continuing : ∀ (rank : Nat) {r : Nat} {t s t1 : State Worl
     · have quiet := span.before (Nat.succ_le_of_lt earlier) extended
       refine ⟨0, [], _, j - (k + 1), .nil _, .pre pair pair' span (Nat.succ_le_of_lt earlier) extended,
         ?_, fun _ => by omega⟩
-      rw [eraseRuntimeEvents_append] at quiet
+      rw [eraseInternalEvents_append] at quiet
       exact (List.append_eq_nil_iff.mp quiet).2.symm
     · have later : j < k + 1 := by omega
       have shows := span.after later (Nat.succ_le_of_lt inside) extended
-      have emitted : eraseRuntimeEvents events = eraseRuntimeEvents output := by
-        rw [span.same, ← shows, eraseRuntimeEvents_append, quietBefore, List.nil_append]
+      have emitted : eraseInternalEvents events = eraseInternalEvents output := by
+        rw [span.same, ← shows, eraseInternalEvents_append, quietBefore, List.nil_append]
       have sourceMoves : Segment src s 1 events s' := by
         simpa using Segment.cons span.sourceStep (.nil s')
       obtain ⟨r', rel'⟩ := pair_rel rc pair'
@@ -343,7 +343,7 @@ private theorem rel_continuing : ∀ (rank : Nat) {r : Nat} {t s t1 : State Worl
     have extended := segment_next prefix_ moves
     have shown := span.after later (Nat.le_of_lt inside) prefix_
     have still := span.after (Nat.lt_succ_of_lt later) (Nat.succ_le_of_lt inside) extended
-    have quiet : eraseRuntimeEvents output = [] :=
+    have quiet : eraseInternalEvents output = [] :=
       erase_quiet_after (still.trans shown.symm)
     rcases Nat.lt_or_eq_of_le (Nat.succ_le_of_lt inside) with more | last
     · exact ⟨0, [], _, n - (k + 1) + r', .nil _, .post span (Nat.lt_succ_of_lt later) more extended rel',
@@ -356,7 +356,7 @@ private theorem rel_continuing : ∀ (rank : Nat) {r : Nat} {t s t1 : State Worl
     | nil => exact (stopMatch_next rc (by rwa [moves] at matched)).elim
     | cons first rest =>
       obtain ⟨rfl, rfl⟩ := TracedStep.next_deterministic first moves
-      rw [eraseRuntimeEvents_append] at quiet
+      rw [eraseInternalEvents_append] at quiet
       obtain ⟨quietHead, quietRest⟩ := List.append_eq_nil_iff.mp quiet
       exact ⟨0, [], s, _, .nil _, .stop noNext rest quietRest matched,
         by rw [quietHead, erase_nil], fun _ => by omega⟩
@@ -365,13 +365,13 @@ private theorem rel_continuing : ∀ (rank : Nat) {r : Nat} {t s t1 : State Worl
     obtain ⟨m, trace, s1, r1, path, rel1, same, _⟩ :=
       ih (sourceRank source s') (ranked ▸ smaller) rfl rel' moves
     refine ⟨m + 1, events ++ trace, s1, r1, segment_prepend_one step path, rel1, ?_, fun h => by omega⟩
-    rw [eraseRuntimeEvents_append, quiet, List.nil_append, same]
+    rw [eraseInternalEvents_append, quiet, List.nil_append, same]
 
 /-- A finishing target step from related states. -/
 private theorem rel_finished : ∀ (rank : Nat) {r : Nat} {t s : State World} {output : Trace}
     {final : Final}, sourceRank source s = rank → RelR rc r t s → tgt t = .done output final →
     ∃ n traceBefore last s', Segment src s n traceBefore s' ∧ src s' = .done last final ∧
-      eraseRuntimeEvents (traceBefore ++ last) = eraseRuntimeEvents output := by
+      eraseInternalEvents (traceBefore ++ last) = eraseInternalEvents output := by
   intro rank
   induction rank using Nat.strong_induction_on with
   | _ rank ih =>
@@ -400,14 +400,14 @@ private theorem rel_finished : ∀ (rank : Nat) {r : Nat} {t s : State World} {o
     obtain ⟨n, before, last, s1, path, ends1, same⟩ :=
       ih (sourceRank source s') (ranked ▸ smaller) rfl rel' ends
     refine ⟨n + 1, events ++ before, last, s1, segment_prepend_one step path, ends1, ?_⟩
-    rw [List.append_assoc, eraseRuntimeEvents_append, quiet, List.nil_append, same]
+    rw [List.append_assoc, eraseInternalEvents_append, quiet, List.nil_append, same]
 
 /-- A suspending target step from related states. -/
 private theorem rel_suspended : ∀ (rank : Nat) {r : Nat} {t s t' : State World} {output : Trace},
     sourceRank source s = rank → RelR rc r t s → tgt t = .blocked output t' →
     ∃ n traceBefore last s' s'', Segment src s n traceBefore s' ∧ src s' = .blocked last s'' ∧
       (∃ r', RelR rc r' t' s'') ∧
-      eraseRuntimeEvents (traceBefore ++ last) = eraseRuntimeEvents output := by
+      eraseInternalEvents (traceBefore ++ last) = eraseInternalEvents output := by
   intro rank
   induction rank using Nat.strong_induction_on with
   | _ rank ih =>
@@ -436,7 +436,7 @@ private theorem rel_suspended : ∀ (rank : Nat) {r : Nat} {t s t' : State World
     obtain ⟨n, before, last, s1, s2, path, waits1, rel2, same⟩ :=
       ih (sourceRank source s') (ranked ▸ smaller) rfl rel' waits
     refine ⟨n + 1, events ++ before, last, s1, s2, segment_prepend_one step path, waits1, rel2, ?_⟩
-    rw [List.append_assoc, eraseRuntimeEvents_append, quiet, List.nil_append, same]
+    rw [List.append_assoc, eraseInternalEvents_append, quiet, List.nil_append, same]
 
 /-- The target is stuck only where the source gets stuck. -/
 private theorem rel_stuck : ∀ (rank : Nat) {r : Nat} {t s : State World},
@@ -527,18 +527,18 @@ variable {S T : Type} {target : StepFn T} {source : StepFn S}
 
 /-- The target, from `t`, takes `r` quiet steps to `stop`. -/
 def QuietTo (target : StepFn T) (stop : T) (r : Nat) (t : T) : Prop :=
-  ∃ trace, Segment target t r trace stop ∧ eraseRuntimeEvents trace = []
+  ∃ trace, Segment target t r trace stop ∧ eraseInternalEvents trace = []
 
 private theorem quietTo_step {stop t t1 : T} {r : Nat} {output : Trace} {final : Final} {last : Trace}
     (ends : target stop = .done last final) (quiet : QuietTo target stop r t)
     (moves : target t = .next output t1) :
-    ∃ r', r = r' + 1 ∧ QuietTo target stop r' t1 ∧ eraseRuntimeEvents output = [] := by
+    ∃ r', r = r' + 1 ∧ QuietTo target stop r' t1 ∧ eraseInternalEvents output = [] := by
   obtain ⟨trace, path, silent⟩ := quiet
   cases path with
   | nil => rw [ends] at moves; cases moves
   | cons first rest =>
     obtain ⟨rfl, rfl⟩ := TracedStep.next_deterministic first moves
-    rw [eraseRuntimeEvents_append] at silent
+    rw [eraseInternalEvents_append] at silent
     obtain ⟨head, tail⟩ := List.append_eq_nil_iff.mp silent
     exact ⟨_, rfl, ⟨_, rest, tail⟩, head⟩
 
@@ -557,11 +557,11 @@ outcome with the same visible events. -/
 noncomputable def ResumableHop.ofQuietRun {start stop : T} {sourceStart sourceEnd : S}
     {n m : Nat} {targetTrace sourceTrace last sourceLast : Trace} {final : Final}
     (targetPath : Segment target start n targetTrace stop)
-    (targetQuiet : eraseRuntimeEvents targetTrace = [])
+    (targetQuiet : eraseInternalEvents targetTrace = [])
     (targetEnds : target stop = .done last final)
     (sourcePath : Segment source sourceStart m sourceTrace sourceEnd)
     (sourceEnds : source sourceEnd = .done sourceLast final)
-    (same : eraseRuntimeEvents (sourceTrace ++ sourceLast) = eraseRuntimeEvents last) :
+    (same : eraseInternalEvents (sourceTrace ++ sourceLast) = eraseInternalEvents last) :
     ResumableHop target source start sourceStart :=
   ResumableHop.ofStuttering
     { related := fun t s => s = sourceStart ∧ ∃ r, QuietTo target stop r t

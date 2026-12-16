@@ -37,10 +37,10 @@ private theorem segment_prefix {step : State World → TracedStep (State World)}
 
 private theorem quiet_prefix {n fuel : Nat} {step : State World → TracedStep (State World)}
     {start ready : State World} {setup : Trace} (segment : Segment step start n setup ready)
-    (quiet : eraseRuntimeEvents setup = []) (inside : fuel ≤ n) :
-    eraseRuntimeEvents (TracedStep.run step fuel start).1 = [] := by
+    (quiet : eraseInternalEvents setup = []) (inside : fuel ≤ n) :
+    eraseInternalEvents (TracedStep.run step fuel start).1 = [] := by
   obtain ⟨rest, eq⟩ := segment_prefix segment inside
-  rw [eq, eraseRuntimeEvents_append] at quiet
+  rw [eq, eraseInternalEvents_append] at quiet
   exact (List.append_eq_nil_iff.mp quiet).1
 
 /-- The actual target segment emits all visible events in one step, with
@@ -48,12 +48,12 @@ silent setup and cleanup. One instruction can emit several call events. -/
 inductive AtomicSegment (step : State World → TracedStep (State World)) :
     State World → Nat → Trace → State World → Prop
   | silent {s mid finish : State World} {n : Nat} {head rest : Trace}
-      (first : step s = .next head mid) (quiet : eraseRuntimeEvents head = [])
+      (first : step s = .next head mid) (quiet : eraseInternalEvents head = [])
       (tail : AtomicSegment step mid n rest finish) :
       AtomicSegment step s (n + 1) (head ++ rest) finish
   | emit {s mid finish : State World} {n : Nat} {head rest : Trace}
       (first : step s = .next head mid) (tail : Segment step mid n rest finish)
-      (quiet : eraseRuntimeEvents rest = []) :
+      (quiet : eraseInternalEvents rest = []) :
       AtomicSegment step s (n + 1) (head ++ rest) finish
 
 theorem AtomicSegment.single {step : State World → TracedStep (State World)}
@@ -64,31 +64,31 @@ theorem AtomicSegment.single {step : State World → TracedStep (State World)}
 theorem AtomicSegment.cut {step : State World → TracedStep (State World)}
     {s t : State World} {events : Trace} {n k : Nat}
     (atomic : AtomicSegment step s n events t) (inside : k ≤ n) :
-    eraseRuntimeEvents (TracedStep.run step k s).1 = [] ∨
-      eraseRuntimeEvents (TracedStep.run step k s).1 = eraseRuntimeEvents events := by
+    eraseInternalEvents (TracedStep.run step k s).1 = [] ∨
+      eraseInternalEvents (TracedStep.run step k s).1 = eraseInternalEvents events := by
   induction atomic generalizing k with
   | silent first quiet _ ih =>
     cases k with
     | zero => exact .inl rfl
     | succ k =>
-      simpa only [TracedStep.run, first, eraseRuntimeEvents_append, quiet, List.nil_append] using
+      simpa only [TracedStep.run, first, eraseInternalEvents_append, quiet, List.nil_append] using
         ih (show k ≤ _ by omega)
   | emit first tail quiet =>
     cases k with
     | zero => exact .inl rfl
     | succ k =>
       have cutQuiet := quiet_prefix tail quiet (show k ≤ _ by omega)
-      exact .inr (by simp only [TracedStep.run, first, eraseRuntimeEvents_append, cutQuiet, quiet])
+      exact .inr (by simp only [TracedStep.run, first, eraseInternalEvents_append, cutQuiet, quiet])
 
 private theorem AtomicSegment.prepend {step : State World → TracedStep (State World)}
     {s middle t : State World} {k n : Nat} {before events : Trace}
-    (prelude : Segment step s k before middle) (quiet : eraseRuntimeEvents before = [])
+    (prelude : Segment step s k before middle) (quiet : eraseInternalEvents before = [])
     (atomic : AtomicSegment step middle n events t) :
     AtomicSegment step s (k + n) (before ++ events) t := by
   induction prelude with
   | nil => simpa only [Nat.zero_add, List.nil_append] using atomic
   | cons first _ ih =>
-    rw [eraseRuntimeEvents_append] at quiet
+    rw [eraseInternalEvents_append] at quiet
     obtain ⟨head, tail⟩ := List.append_eq_nil_iff.mp quiet
     simpa only [Nat.succ_add, List.append_assoc] using AtomicSegment.silent first head (ih tail atomic)
 
@@ -111,28 +111,20 @@ private theorem emitted_atomic {step : State World → TracedStep (State World)}
     obtain ⟨n, tail⟩ := ih
     exact ⟨k + n, AtomicSegment.prepend (k := k) (n := n + 1) head quiet tail⟩
 
-/-- Fallback apply adds a language-level event. The exact-observation
-bridge only uses runs for which no such source/target pair is reachable. -/
-def FallbackFree (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] (runtime : Runtime World)
-    (source : LiftGuard.SourceProgram) (target : LiftSsaExt.Program) (entry : State World) : Prop :=
-  ∀ s t m f args mode modOperand funOperand operands targetMode,
-    Reachable (LiftGuard.sourceStep runtime source) entry s →
-    StatesAgree core target s t →
-    source.fetch s.frame.point = some (.reference (.callExt m f args mode)) →
-    ¬ ApplyFetch target t.frame.point modOperand funOperand operands targetMode
-
+/-- Paired observations agree on the observable events. A fallback `apply` pairs the source's
+external call with the target's `callApply`, whose only extra event is the `evApply` dispatch
+marker, which the observation erases (`eraseInternalEvents`). -/
 theorem observed_eq {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {runtime : Runtime World}
-    {source : LiftGuard.SourceProgram} {target : LiftSsaExt.Program} {entry s t s' t' : State World}
-    {left right : Trace} (free : FallbackFree core runtime source target entry)
-    (reached : Reachable (LiftGuard.sourceStep runtime source) entry s)
-    (runs : ObservedSteps core runtime source target s t left right s' t') :
-    eraseRuntimeEvents left = eraseRuntimeEvents right := by
+    {source : LiftGuard.SourceProgram} {target : LiftSsaExt.Program} {s t s' t' : State World}
+    {left right : Trace} (runs : ObservedSteps core runtime source target s t left right s' t') :
+    eraseInternalEvents left = eraseInternalEvents right := by
   induction runs with
   | ordinary _ _ eq => exact eq
-  | fallback agree fetch apply _ _ _ _ _ _ _ =>
-    exact (free _ _ _ _ _ _ _ _ _ _ reached agree fetch apply).elim
-  | append first _ ihFirst ihSecond =>
-    simp only [eraseRuntimeEvents_append, ihFirst reached, ihSecond (reached.extend first.runs.1)]
+  | fallback =>
+    simp only [eraseInternalEvents_append, State.charge, eraseInternalEvents_charge]
+    simp [eraseInternalEvents]
+  | append _ _ ihFirst ihSecond =>
+    simp only [eraseInternalEvents_append, ihFirst, ihSecond]
 
 /-- The source's last outcome is matched at the next standard SSA terminal
 or suspension boundary. Any setup instructions on the way are silent. -/
@@ -140,19 +132,19 @@ inductive StopSite (runtime : Runtime World) (target : LiftSsaExt.Program) (t : 
     TracedStep (State World) → Prop
   | stuck {setup : Trace} {atEnd : State World}
       (prelude : Steps (LiftSsaExt.step runtime target) t setup atEnd)
-      (quiet : eraseRuntimeEvents setup = [])
+      (quiet : eraseInternalEvents setup = [])
       (stops : LiftSsaExt.step runtime target atEnd = .stuck) : StopSite runtime target t .stuck
   | done {events raw setup : Trace} {atEnd : State World} {final : Final}
       (prelude : Steps (LiftSsaExt.step runtime target) t setup atEnd)
-      (quiet : eraseRuntimeEvents setup = [])
+      (quiet : eraseInternalEvents setup = [])
       (last : LiftSsaExt.step runtime target atEnd = .done raw final)
-      (same : eraseRuntimeEvents raw = eraseRuntimeEvents events) :
+      (same : eraseInternalEvents raw = eraseInternalEvents events) :
       StopSite runtime target t (.done events final)
   | blocked {events raw setup : Trace} {atEnd resumed sourceWait : State World}
       (prelude : Steps (LiftSsaExt.step runtime target) t setup atEnd)
-      (quiet : eraseRuntimeEvents setup = [])
+      (quiet : eraseInternalEvents setup = [])
       (last : LiftSsaExt.step runtime target atEnd = .blocked raw resumed)
-      (same : eraseRuntimeEvents raw = eraseRuntimeEvents events) :
+      (same : eraseInternalEvents raw = eraseInternalEvents events) :
       StopSite runtime target t (.blocked events sourceWait)
 
 theorem StopSite.raise_exit {runtime : Runtime World} {target : LiftSsaExt.Program}
@@ -165,7 +157,7 @@ theorem StopSite.raise_exit {runtime : Runtime World} {target : LiftSsaExt.Progr
     StopSite runtime target t (.done trace final) := by
   obtain ⟨setup, ready, steps, exit, eq⟩ := matched_raise_site_exit beamSite ssaSite agreement exits
   refine .done steps ?_ exit rfl
-  rw [eraseRuntimeEvents_append] at eq
+  rw [eraseInternalEvents_append] at eq
   exact List.append_left_eq_self.mp eq
 
 /-- Scope coverage to target states reached from the chosen linked entry.
@@ -179,7 +171,6 @@ The sites themselves determine event boundaries and source-only progress. -/
 structure Coverage (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] (runtime : Runtime World)
     (source : LiftGuard.SourceProgram) (target : LiftSsaExt.Program) (entry : State World)
     (targetOrigin : Option (State World) := none) : Prop where
-  fallbackFree : FallbackFree core runtime source target entry
   continuing : ∀ s t s' events,
     Reachable (LiftGuard.sourceStep runtime source) entry s → CoverageTarget runtime target targetOrigin t →
     StatesAgree core target s t → LiftGuard.sourceStep runtime source s = .next events s' →
@@ -193,8 +184,7 @@ theorem Coverage.restrict {runtime : Runtime World} {core : ssa.SsaProgram} [Bea
     {source : LiftGuard.SourceProgram} {target : LiftSsaExt.Program} {s t : State World}
     (coverage : Coverage core runtime source target s) :
     Coverage core runtime source target s (some t) :=
-  ⟨coverage.fallbackFree,
-    fun s t next events source _ => coverage.continuing s t next events source trivial,
+  ⟨fun s t next events source _ => coverage.continuing s t next events source trivial,
     fun s t source _ => coverage.stops s t source trivial⟩
 
 /-- A simulation can keep the two reached states synchronized by an
@@ -205,7 +195,6 @@ structure CoupledCoverage (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.Lif
     (entry linkedEntry : State World) where
   related : State World → State World → Prop
   initial : related entry linkedEntry
-  fallbackFree : FallbackFree core runtime source target entry
   continuing : ∀ s t s' events,
     Reachable (LiftGuard.sourceStep runtime source) entry s →
     Reachable (LiftSsaExt.step runtime target) linkedEntry t →
@@ -224,7 +213,6 @@ def Coverage.couple {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProo
     (agreement : StatesAgree core target s t) : CoupledCoverage core runtime source target s t where
   related := StatesAgree core target
   initial := agreement
-  fallbackFree := coverage.fallbackFree
   continuing := by
     intro u v next events reached targetReached agrees step
     obtain ⟨raw, after, observed, span, related, _⟩ :=
@@ -252,7 +240,6 @@ mixed site supplies the trace and the successor frame agreement. -/
 def CoupledCoverage.ofContinuingSites {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
     {source : LiftGuard.SourceProgram} {target : LiftSsaExt.Program} {entry linkedEntry : State World}
     (pairs : State World → State World → Prop) (start : pairs entry linkedEntry)
-    (noFallback : FallbackFree core runtime source target entry)
     (agrees : ∀ s t, pairs s t → StatesAgree core target s t)
     (continues : ∀ s t s' events,
       Reachable (LiftGuard.sourceStep runtime source) entry s →
@@ -269,7 +256,6 @@ def CoupledCoverage.ofContinuingSites {runtime : Runtime World} {core : ssa.SsaP
     CoupledCoverage core runtime source target entry linkedEntry where
   related := pairs
   initial := start
-  fallbackFree := noFallback
   continuing := by
     intro s t s' events reached targetReached paired step
     obtain ⟨_, _, endpoint, atSite, expected, link⟩ := continues s t s' events reached targetReached paired step
@@ -309,8 +295,8 @@ theorem Coverage.atomic {source : LiftGuard.SourceProgram}
     {targetStep : State World → TracedStep (State World)} {s s' t t' : State World}
     {events : Trace} (span : LocalSpan source targetStep s s' t events t') :
     ∃ n, Segment targetStep t n events t' ∧ (n = 0 → SourceAdvance source s s') ∧
-      ∀ k ≤ n, eraseRuntimeEvents (TracedStep.run targetStep k t).1 = [] ∨
-        eraseRuntimeEvents (TracedStep.run targetStep k t).1 = eraseRuntimeEvents events := by
+      ∀ k ≤ n, eraseInternalEvents (TracedStep.run targetStep k t).1 = [] ∨
+        eraseInternalEvents (TracedStep.run targetStep k t).1 = eraseInternalEvents events := by
   cases span with
   | erased advance =>
     refine ⟨0, .nil _, fun _ => advance, fun k within => ?_⟩
@@ -324,17 +310,17 @@ theorem Coverage.atomic {source : LiftGuard.SourceProgram}
 
 private theorem stopped_prefix {sourceStep targetStep : State World → TracedStep (State World)}
     {s t ready : State World} {n fuel : Nat} {setup left right : Trace}
-    (segment : Segment targetStep t n setup ready) (quiet : eraseRuntimeEvents setup = [])
+    (segment : Segment targetStep t n setup ready) (quiet : eraseInternalEvents setup = [])
     (source : (TracedStep.run sourceStep 1 s).1 = left)
     (target : ∀ k, (TracedStep.run targetStep (k + 1) ready).1 = right)
-    (same : eraseRuntimeEvents right = eraseRuntimeEvents left) :
-    ∃ k, eraseRuntimeEvents (TracedStep.run sourceStep k s).1 =
-      eraseRuntimeEvents (TracedStep.run targetStep fuel t).1 := by
+    (same : eraseInternalEvents right = eraseInternalEvents left) :
+    ∃ k, eraseInternalEvents (TracedStep.run sourceStep k s).1 =
+      eraseInternalEvents (TracedStep.run targetStep fuel t).1 := by
   by_cases inside : fuel ≤ n
   · exact ⟨0, (quiet_prefix segment quiet inside).symm⟩
   · have eq : fuel = n + (fuel - n - 1 + 1) := by omega
     refine ⟨1, ?_⟩
-    rw [eq, segment.run, eraseRuntimeEvents_append, quiet, List.nil_append, source, target, same]
+    rw [eq, segment.run, eraseInternalEvents_append, quiet, List.nil_append, source, target, same]
 
 private theorem reverse_run {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
     {source : LiftGuard.SourceProgram} {target : LiftSsaExt.Program}
@@ -343,8 +329,8 @@ private theorem reverse_run {runtime : Runtime World} {core : ssa.SsaProgram} [B
     (reachable : Reachable (LiftGuard.sourceStep runtime source) entry s)
     (targetReached : Reachable (LiftSsaExt.step runtime target) linkedEntry t)
     (related : coverage.related s t) :
-    ∃ total, eraseRuntimeEvents (TracedStep.run (LiftGuard.sourceStep runtime source) total s).1 =
-      eraseRuntimeEvents (TracedStep.run (LiftSsaExt.step runtime target) fuel t).1 := by
+    ∃ total, eraseInternalEvents (TracedStep.run (LiftGuard.sourceStep runtime source) total s).1 =
+      eraseInternalEvents (TracedStep.run (LiftSsaExt.step runtime target) fuel t).1 := by
   by_cases empty : fuel = 0
   · subst fuel
     exact ⟨0, rfl⟩
@@ -352,7 +338,7 @@ private theorem reverse_run {runtime : Runtime World} {core : ssa.SsaProgram} [B
   | next events s' =>
     obtain ⟨raw, t', observed, span, related'⟩ :=
       coverage.continuing s t s' events reachable targetReached related left
-    have same := observed_eq coverage.fallbackFree reachable observed
+    have same := observed_eq observed
     obtain ⟨length, segment, advance, cuts⟩ := Coverage.atomic span
     by_cases inside : fuel ≤ length
     · rcases cuts fuel inside with quiet | complete
@@ -367,8 +353,8 @@ private theorem reverse_run {runtime : Runtime World} {core : ssa.SsaProgram} [B
         (targetReached.extend observed.runs.2) related'
       refine ⟨rest + 1, ?_⟩
       have fuelEq : fuel = length + (fuel - length) := by omega
-      rw [fuelEq, segment.run, TracedStep.run, left, eraseRuntimeEvents_append,
-        eraseRuntimeEvents_append, same, suffix]
+      rw [fuelEq, segment.run, TracedStep.run, left, eraseInternalEvents_append,
+        eraseInternalEvents_append, same, suffix]
   | stuck =>
     have matched := coverage.stops s t reachable targetReached related (by simp [left])
     rw [left] at matched
@@ -379,7 +365,7 @@ private theorem reverse_run {runtime : Runtime World} {core : ssa.SsaProgram} [B
       by_cases inside : fuel ≤ n
       · exact (quiet_prefix segment quiet inside).symm
       · have eq : fuel = n + (fuel - n - 1 + 1) := by omega
-        rw [eq, segment.run, eraseRuntimeEvents_append, quiet, List.nil_append]
+        rw [eq, segment.run, eraseInternalEvents_append, quiet, List.nil_append]
         simp only [TracedStep.run, stop]
   | done events final =>
     have matched := coverage.stops s t reachable targetReached related (by simp [left])
@@ -411,7 +397,7 @@ theorem folded_refines_coupled {runtime : Runtime World} {core : ssa.SsaProgram}
       (fun trace => ∃ fuel, (TracedStep.run (LiftGuard.sourceStep runtime source) fuel s).1 = trace) := by
   rintro visible ⟨trace, ⟨fuel, ran⟩, projected⟩
   obtain ⟨total, same⟩ := reverse_run coverage fuel s t ⟨[], .refl _⟩ ⟨[], .refl _⟩ coverage.initial
-  exact ⟨_, ⟨total, rfl⟩, same.trans ((congrArg eraseRuntimeEvents ran).trans projected)⟩
+  exact ⟨_, ⟨total, rfl⟩, same.trans ((congrArg eraseInternalEvents ran).trans projected)⟩
 
 theorem folded_refines_reachable {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
     {source : LiftGuard.SourceProgram} {target : LiftSsaExt.Program} {s t : State World}

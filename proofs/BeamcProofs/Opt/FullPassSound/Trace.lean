@@ -25,26 +25,39 @@ theorem ExternalTraceRefines.of_traceRefines {target source : Trace → Prop}
   rintro visible ⟨trace, valid, projection⟩
   exact ⟨trace, refines trace valid, projection⟩
 
-/-- Language-level observations omit scheduler yields and internal GC checks.
-The remaining events retain their payloads, including caller provenance. -/
-def eraseRuntimeEvents (trace : Trace) : Trace :=
+/-- **The observation: world interactions and results only** (V5's APPLY-CALLEE-AGREE v3 §7 after
+review, 12-14). Language-level observations omit the events that record how the program runs rather
+than what it does to the world: scheduler yields, internal GC checks, and the call-path markers of
+dynamic calls (`evApply`, the `apply` dispatch, and `evFunCall`, a fun call): a call through `apply`
+or a fun resolves and enters its callee on the call path, and only the callee's effects are
+observed, as for an external call (`callExt` emits no event of its own). The remaining events (BIF
+requests and outcomes, sends, receives, exit and return) retain their payloads, including caller
+provenance. The erasure filters the previous one (yields and GC checks only) once more, so equality
+of the previously erased traces implies equality of these. -/
+def eraseInternalEvents (trace : Trace) : Trace :=
   trace.filter fun
-    | .evYield | .evGcSafepoint _ => false
+    | .evYield | .evGcSafepoint _ | .evApply _ _ _ | .evFunCall _ _ => false
     | _ => true
 
-theorem eraseRuntimeEvents_append (left right : Trace) :
-    eraseRuntimeEvents (left ++ right) = eraseRuntimeEvents left ++ eraseRuntimeEvents right := by
-  simp [eraseRuntimeEvents]
+/-- A scheduler charge is unobservable. -/
+theorem eraseInternalEvents_charge (slice budget cost : Nat) :
+    eraseInternalEvents (charge slice budget cost).1 = [] := by
+  unfold charge
+  split <;> simp [yieldTrace, eraseInternalEvents]
 
-theorem eraseRuntimeEvents_eraseYields (trace : Trace) :
-    eraseRuntimeEvents (eraseYields trace) = eraseRuntimeEvents trace := by
+theorem eraseInternalEvents_append (left right : Trace) :
+    eraseInternalEvents (left ++ right) = eraseInternalEvents left ++ eraseInternalEvents right := by
+  simp [eraseInternalEvents]
+
+theorem eraseInternalEvents_eraseYields (trace : Trace) :
+    eraseInternalEvents (eraseYields trace) = eraseInternalEvents trace := by
   induction trace with
   | nil => rfl
   | cons event rest ih =>
-    cases event <;> simp [eraseYields, eraseRuntimeEvents] at ih ⊢ <;> rw [ih]
+    cases event <;> simp [eraseYields, eraseInternalEvents] at ih ⊢ <;> rw [ih]
 
 def observableTraces (traces : Trace → Prop) (visible : Trace) : Prop :=
-  ∃ trace, traces trace ∧ eraseRuntimeEvents trace = visible
+  ∃ trace, traces trace ∧ eraseInternalEvents trace = visible
 
 def ObservableTraceRefines (target source : Trace → Prop) : Prop :=
   TraceRefines (observableTraces target) (observableTraces source)
@@ -59,7 +72,7 @@ theorem ObservableTraceRefines.of_externalTraceRefines {target source : Trace �
   rintro visible ⟨trace, valid, projection⟩
   obtain ⟨origin, originValid, same⟩ := refines (eraseYields trace) ⟨trace, valid, rfl⟩
   refine ⟨origin, originValid, ?_⟩
-  rw [← eraseRuntimeEvents_eraseYields origin, same, eraseRuntimeEvents_eraseYields, projection]
+  rw [← eraseInternalEvents_eraseYields origin, same, eraseInternalEvents_eraseYields, projection]
 
 /-- All finite trace prefixes, including a prefix before suspension or divergence. -/
 def executionTraces (runtime : Runtime World) (program : FullSsa.Program)
