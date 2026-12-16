@@ -495,7 +495,8 @@ theorem lift_function_f0_terms {prog : beam.BeamProgram} {ctx : ssa.program.Prog
   fun blk member => (lift_function_f0 shape (fun _ _ _ _ _ _ => callsDirect_true _) lifted blk member).2
 
 /-- (a) Every row of the lift of an F0 function is an F0 row, a non-tail direct call with no
-exception edge (`call`, 4), or a module literal's constant (`move {literal, i}`). -/
+exception edge (`call`, 4), a module literal's constant (`move {literal, i}`), or an `update_record`
+row with no exception edge (181). -/
 theorem lift_function_f0_rows {prog : beam.BeamProgram} {ctx : ssa.program.ProgCtx}
     {lits : Slice ssa.LitNode} {fid : ssa.FuncId} {f : ssa.SsaFunction} {lits' : alloc.vec.Vec ssa.LitNode}
     (shape : ∀ info m, ctx.funcs.val[fid.val]? = some info → prog.modules.val[info.module.val]? = some m →
@@ -503,7 +504,8 @@ theorem lift_function_f0_rows {prog : beam.BeamProgram} {ctx : ssa.program.ProgC
     (lifted : lift_function prog ctx lits fid = ok (.Ok (f, lits'))) :
     ∀ blk ∈ f.blocks.val, ∀ ins ∈ blk.instrs.val,
       BeamcProofs.SsaSym.F0Row ins ∨ (∃ dsts c args, ins = .CallDirect dsts c args none) ∨
-        ∃ d id, ins = .ConstLiteral d id := by
+        (∃ d id, ins = .ConstLiteral d id) ∨
+        ∃ dsts size idxs inplace args, ins = .Prim dsts (.UpdateRecord size idxs inplace) args none := by
   intro blk member ins inside
   have row := (lift_function_f0 (direct := fun _ _ => True) shape
     (fun _ _ _ _ _ _ => callsDirect_true _) lifted blk member).1 ins inside
@@ -514,10 +516,13 @@ theorem lift_function_f0_rows {prog : beam.BeamProgram} {ctx : ssa.program.ProgC
     | exact .inl (.inr (.inl ⟨_, _, rfl⟩))
     | exact .inl (.inr (.inr (.inl ⟨_, rfl⟩)))
     | exact .inl (.inr (.inr (.inr rfl)))
-    | exact .inr (.inr ⟨_, _, rfl⟩)
+    | exact .inr (.inr (.inl ⟨_, _, rfl⟩))
     | (rename_i dsts c args exc
        cases exc
        · exact .inr (.inl ⟨dsts, c, args, rfl⟩)
        · simp only [F0Emit] at row)
+    | (rename_i dsts op args fail
+       cases op <;> cases fail <;> simp only [F0Emit] at row
+       exact .inr (.inr (.inr ⟨dsts, _, _, _, args, rfl⟩)))
 
 end BeamcProofs.Sim.BeamToSsa.LiftF0Rows

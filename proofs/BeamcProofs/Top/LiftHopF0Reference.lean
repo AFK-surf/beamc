@@ -110,6 +110,9 @@ theorem refFunction_of_rows {link : CoreToFullSsa.Link} {f : BeamcCore.Opt.ssa.S
       cases exc
       · exact ⟨emit.1, calls b member dsts c args inside⟩
       · simp only [LiftF0Compact.F0Emit] at emit
+    case Prim dsts op args fail =>
+      cases op <;> cases fail <;> simp only [LiftF0Compact.F0Emit] at emit
+      trivial
   · obtain ⟨k, atK⟩ := List.getElem?_of_mem member
     have inside := (List.getElem?_eq_some_iff.mp atK).1
     have termOk := (blocksOk k inside).1

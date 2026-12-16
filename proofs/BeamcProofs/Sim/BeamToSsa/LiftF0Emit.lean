@@ -1,6 +1,8 @@
 import BeamcProofs.Sim.BeamToSsa.LiftF0Compact
 import BeamcProofs.Sim.BeamToSsa.LiftF0Split
 import BeamcProofs.Sim.BeamToSsa.LiftAdmit
+import BeamcProofs.Sim.BeamToSsa.LiftStackFields
+import BeamcProofs.Sim.BeamToSsa.LiftRelocData
 
 /-! The lifter's emitters on instructions of the F0 fragment: they append only
 F0 rows, write only `Return`, tail-call, `Raise` (at `func_info`) or jump
@@ -816,10 +818,272 @@ theorem emit_testHeap : EmitOk specTestHeap := by
     obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
     exact step.lifted
 
+/-! ### `update_record` (181) -/
+
+/-- The values of an `UpdatePairs` list (its odd positions) are F0 sources. -/
+theorem UpdatePairs.values {size : U64} :
+    ∀ {xs : List beam.BeamArg}, UpdatePairs size xs → ∀ (j : Nat) (v : beam.BeamArg),
+      xs[2 * j + 1]? = some v → F0Src v
+  | [], _, _, _, h => by simp at h
+  | [_], h, _, _, _ => h.elim
+  | _ :: value :: rest, ⟨_, f0, more⟩, j, v, h => by
+    cases j with
+    | zero => simp at h; subst h; exact f0
+    | succ j =>
+      have e : 2 * (j + 1) + 1 = (2 * j + 1) + 2 := by omega
+      rw [e] at h
+      simp only [List.getElem?_cons_succ] at h
+      exact UpdatePairs.values more j v h
+
+/-- `read_record_fields` over an update list whose values are F0 sources keeps the rows good and
+the frame (`record_field_key` only reads). -/
+theorem read_record_fields_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput)
+    (entries : Slice beam.BeamArg) (size : Option U32) (args : alloc.vec.Vec ssa.ValId) (idx : Usize)
+    (values : ∀ (j : Nat) (v : beam.BeamArg), entries.val[2 * j + 1]? = some v → F0Src v)
+    (good : Good direct avoid rows s) :
+    Post (FnLift.read_record_fields s input entries size args idx)
+      (fun out => Steps direct avoid rows s out.2.1) := by
+  intro out run
+  unfold FnLift.read_record_fields FnLift.read_record_fields_loop at run
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun (st : FnLift × alloc.vec.Vec ssa.ValId × alloc.vec.Vec U32 × Usize) =>
+      Steps direct avoid rows s st.1 ∧ st.2.2.2.val % 2 = 0)
+    (fun o => Steps direct avoid rows s o.2.1) ?_ ?_ (s, args, alloc.vec.Vec.new U32, 0#usize) out
+    ⟨Steps.refl good, by simp⟩ run
+  · rintro ⟨st, vs, ks, k⟩ next ⟨inv, even⟩ step
+    dsimp only at inv even
+    simp only [FnLift.read_record_fields_loop.body] at step
+    obtain ⟨i, iRun, step⟩ := (bind_eq_ok _ _ _).mp step
+    split at step
+    · obtain ⟨ba, baRun, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨r, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨cf, cfRun, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases r with
+      | Ok key => ?_
+      | Err _ => ?_
+      · try simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+        obtain rfl := Result.ok_injective cfRun
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨ba1, ba1Run, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨r1, st1⟩, readRun, step⟩ := (bind_eq_ok _ _ _).mp step
+        have iv : i.val = k.val + 1 := by
+          have e := UScalar.add_equiv k 1#usize
+          rw [iRun] at e; simp at e; omega
+        obtain ⟨hi1, e1⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ ba1Run
+        have f0 : F0Src ba1 := by
+          rw [e1]
+          exact values (k.val / 2) _ (by
+            have : 2 * (k.val / 2) + 1 = i.val := by omega
+            rw [this]; exact List.getElem?_eq_getElem hi1)
+        have read := read_f0 st input _ idx f0 inv.1 _ readRun
+        obtain ⟨cf1, cf1Run, step⟩ := (bind_eq_ok _ _ _).mp step
+        cases r1 with
+        | Ok v => ?_
+        | Err _ => ?_
+        · try simp only [core.result.Result.Insts.CoreOpsTry.branch] at cf1Run
+          obtain rfl := Result.ok_injective cf1Run
+          obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+          obtain ⟨k1, k1Run, step⟩ := (bind_eq_ok _ _ _).mp step
+          obtain rfl := (ControlFlow.cont.inj (Result.ok_injective step)).symm
+          have e := UScalar.add_equiv k 2#usize
+          rw [k1Run] at e
+          refine ⟨inv.trans read, ?_⟩
+          dsimp only
+          simp at e
+          omega
+        · try simp only [core.result.Result.Insts.CoreOpsTry.branch] at cf1Run
+          obtain rfl := Result.ok_injective cf1Run
+          obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+          cases Result.ok_injective step
+      · try simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+        obtain rfl := Result.ok_injective cfRun
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        cases Result.ok_injective step
+    · cases Result.ok_injective step
+  · rintro ⟨st, vs, ks, k⟩ final ⟨inv, even⟩ step
+    dsimp only at inv even
+    simp only [FnLift.read_record_fields_loop.body] at step
+    obtain ⟨i, iRun, step⟩ := (bind_eq_ok _ _ _).mp step
+    split at step
+    · obtain ⟨ba, baRun, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨r, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨cf, cfRun, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases r with
+      | Ok key => ?_
+      | Err _ => ?_
+      · try simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+        obtain rfl := Result.ok_injective cfRun
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨ba1, ba1Run, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨r1, st1⟩, readRun, step⟩ := (bind_eq_ok _ _ _).mp step
+        have iv : i.val = k.val + 1 := by
+          have e := UScalar.add_equiv k 1#usize
+          rw [iRun] at e; simp at e; omega
+        obtain ⟨hi1, e1⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ ba1Run
+        have f0 : F0Src ba1 := by
+          rw [e1]
+          exact values (k.val / 2) _ (by
+            have : 2 * (k.val / 2) + 1 = i.val := by omega
+            rw [this]; exact List.getElem?_eq_getElem hi1)
+        have read := read_f0 st input _ idx f0 inv.1 _ readRun
+        obtain ⟨cf1, cf1Run, step⟩ := (bind_eq_ok _ _ _).mp step
+        cases r1 with
+        | Ok v => ?_
+        | Err _ => ?_
+        · try simp only [core.result.Result.Insts.CoreOpsTry.branch] at cf1Run
+          obtain rfl := Result.ok_injective cf1Run
+          obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+          obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+          cases Result.ok_injective step
+        · try simp only [core.result.Result.Insts.CoreOpsTry.branch] at cf1Run
+          obtain rfl := Result.ok_injective cf1Run
+          obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+          obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
+          exact inv.trans read
+      · try simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+        obtain rfl := Result.ok_injective cfRun
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
+        exact inv
+    · obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
+      exact inv
+
+/-- `lift_update_record` on an admitted `update_record` with no handler open: the reads, one
+`UpdateRecord` row with no exception edge, the write of its result. -/
+theorem lift_update_record_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (a : Slice beam.BeamArg)
+    (idx : Usize) {i : U32} {size : U64} {record dst : beam.BeamArg} {updates : alloc.vec.Vec beam.BeamArg}
+    (args : a.val = [.Atom i, .Unsigned size, record, dst, .List updates]) (rec : F0Src record)
+    (pairsOk : UpdatePairs size updates.val) (good : Good direct avoid rows s) (noHandler : s.hstack.val = []) :
+    Post (FnLift.lift_update_record s input a idx) (fun out => Steps direct avoid rows s out.2) := by
+  rintro ⟨res, after⟩ run
+  unfold FnLift.lift_update_record at run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨inplace, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨n, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  split at run
+  · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    exact Steps.refl good
+  · obtain ⟨sz, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨ba2, ba2Run, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨l, lRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨ba3, ba3Run, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨r, s1⟩, readRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨h3, e3⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ ba3Run
+    have r3 : ba3 = record := by
+      have g : a.val[(2#usize).val]? = some ba3 := by rw [e3]; exact List.getElem?_eq_getElem h3
+      rw [args] at g; simpa using g.symm
+    obtain ⟨h2, e2⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ ba2Run
+    have r2 : ba2 = .List updates := by
+      have g : a.val[(4#usize).val]? = some ba2 := by rw [e2]; exact List.getElem?_eq_getElem h2
+      rw [args] at g; simpa using g.symm
+    rw [r3] at readRun
+    rw [r2] at lRun
+    simp only [ssa.lift.list_of] at lRun
+    obtain rfl := Result.ok_injective lRun
+    have first := read_f0 s input record idx rec good _ readRun
+    have stack1 := LiftStackFields.Worker.read s input record idx _ readRun
+    dsimp only at first stack1
+    clear readRun
+    obtain ⟨cf, cfRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases r with
+    | Ok v => ?_
+    | Err _ => ?_
+    · try simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+      obtain rfl := Result.ok_injective cfRun
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨out1, fieldsRun, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨r1, s2, ret1⟩ := out1
+      have second := read_record_fields_f0 s1 input _ _ _ idx
+        (fun j v h => UpdatePairs.values pairsOk j v (by simpa using h)) first.1 _ fieldsRun
+      have stack2 := LiftStackFields.Worker.read_record_fields s1 input _ _ _ idx _ fieldsRun
+      dsimp only at second stack2
+      clear fieldsRun
+      obtain ⟨cf1, cf1Run, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases r1 with
+      | Ok keys => ?_
+      | Err _ => ?_
+      · try simp only [core.result.Result.Insts.CoreOpsTry.branch] at cf1Run
+        obtain rfl := Result.ok_injective cf1Run
+        have empty : s2.hstack.val = [] := by
+          simp only [LiftStackFields.effectTable] at stack1 stack2
+          rw [stack2, stack1]; exact noHandler
+        simp only [exc_edge_empty s2 input idx empty, bind_ok, core.result.Result.Insts.CoreOpsTry.branch] at run
+        obtain ⟨cf2, cf2Run, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain rfl := Result.ok_injective cf2Run
+        obtain ⟨⟨d, s4⟩, valRun, run⟩ := (bind_eq_ok _ _ _).mp run
+        have third := new_val_steps s2 _ second.1 _ valRun
+        obtain ⟨si, siRun, run⟩ := (bind_eq_ok _ _ _).mp run
+        simp only [ssa.lift.record_update_instr, ssa.lift.result_primitive, bind_ok] at siRun
+        obtain ⟨dsts, _, siRun⟩ := (bind_eq_ok _ _ _).mp siRun
+        obtain rfl := (Result.ok_injective siRun).symm
+        simp only at run
+        obtain ⟨s5, emitRun, run⟩ := (bind_eq_ok _ _ _).mp run
+        have fourth := emit_f0 s4 _ (by simp [LiftF0Compact.F0Emit]) third.1 _ emitRun
+        obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨⟨r3, s6⟩, writeRun, run⟩ := (bind_eq_ok _ _ _).mp run
+        have fifth := write_steps s5 input _ d idx fourth.1 _ writeRun
+        have all := first.trans (second.trans (third.trans (fourth.trans fifth)))
+        obtain ⟨cf3, cf3Run, run⟩ := (bind_eq_ok _ _ _).mp run
+        cases r3 with
+        | Ok _ => ?_
+        | Err _ => ?_
+        · try simp only [core.result.Result.Insts.CoreOpsTry.branch] at cf3Run
+          obtain rfl := Result.ok_injective cf3Run
+          obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+          exact all
+        · try simp only [core.result.Result.Insts.CoreOpsTry.branch] at cf3Run
+          obtain rfl := Result.ok_injective cf3Run
+          obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+          obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+          exact all
+      · try simp only [core.result.Result.Insts.CoreOpsTry.branch] at cf1Run
+        obtain rfl := Result.ok_injective cf1Run
+        obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+        exact first.trans second
+    · try simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+      obtain rfl := Result.ok_injective cfRun
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+      exact first
+
+theorem emit_updateRecord : EmitOk specUpdateRecord := by
+  emit_start
+  have h : ins.opcode = 181#u16 := UScalar.eq_of_val_eq (by simpa [specUpdateRecord] using op)
+  obtain ⟨i, size, record, dst, updates, args, rec, _, pairsOk⟩ := shape
+  rw [h] at run
+  reduce_at run
+  obtain ⟨⟨r, s1⟩, mapRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  rw [LiftLiteral.dispatch_update_record] at mapRun
+  unfold LiftLiteral.continueLift at mapRun
+  obtain ⟨⟨r0, s0⟩, updRun, mapRun⟩ := (bind_eq_ok _ _ _).mp mapRun
+  have step := lift_update_record_f0 s input _ idx (by simpa only [BeamcProofs.Ssa.deref_val] using args) rec
+    pairsOk good noHandler _ updRun
+  have step' : Steps direct avoid rows s s1 := by
+    obtain ⟨cf0, cf0Run, mapRun⟩ := (bind_eq_ok _ _ _).mp mapRun
+    cases r0 with
+    | Ok _ => ?_
+    | Err _ => ?_
+    · try simp only [core.result.Result.Insts.CoreOpsTry.branch] at cf0Run
+      obtain rfl := Result.ok_injective cf0Run
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective mapRun)
+      exact step
+    · try simp only [core.result.Result.Insts.CoreOpsTry.branch] at cf0Run
+      obtain rfl := Result.ok_injective cf0Run
+      obtain ⟨_, _, mapRun⟩ := (bind_eq_ok _ _ _).mp mapRun
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective mapRun)
+      exact step
+  forward_state <;> exact step'.lifted
+
 /-- **The `emits` field of every entry.** -/
 theorem emits_all : ∀ spec ∈ admittedSpecs, EmitOk spec :=
   forall_spec emit_label emit_funcInfo emit_intCodeEnd emit_call emit_callLast emit_callOnly emit_return
-    emit_move emit_callExtOnly emit_line emit_testHeap
+    emit_move emit_callExtOnly emit_line emit_testHeap emit_updateRecord
 
 /-- One admitted instruction keeps the rows good and the frame. Only `func_info` raises, and only
 where the caller allows it. -/
