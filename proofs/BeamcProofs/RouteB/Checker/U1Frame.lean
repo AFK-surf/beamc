@@ -111,10 +111,11 @@ theorem gt_add {ar : Arena} {a b : U32} {neg : Bool} :
     GT ar (ssa_sym.sym.Arena.add ar a b neg) (fun x => x.2) := by
   rintro ⟨_, ar'⟩ h; exact Fr.of_grows (add_grows h)
 
-theorem gt_wexpand {ar : Arena} {lits : certcheck_word.Lits} {n ep : U32} {work : U64} :
-    GT ar (certcheck_word.wexpand ar lits n ep work) (fun x => x.2.1) := by
+theorem gt_wexpand {ar : Arena} {lits : certcheck_word.Lits} {alive : Slice U32} {n ep : U32}
+    {work : U64} :
+    GT ar (certcheck_word.wexpand ar lits alive n ep work) (fun x => x.2.1) := by
   rintro ⟨w, ar', work'⟩ h
-  exact Fr.of_grows (wexpandFrameThm ar lits n ep work w ar' work' h)
+  exact Fr.of_grows (wexpandFrameThm ar lits alive n ep work w ar' work' h)
 
 theorem gt_src_val {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
     {ps : certcheck_mach.path_check.P} {u : U32} :
@@ -199,7 +200,8 @@ theorem gt_awl0 {ar : Arena} {v : alloc.vec.Vec U32} {v1 : alloc.vec.Vec Bool}
     {l : certcheck_word.Lits} {v2 : alloc.vec.Vec (U32 × U32 × Bool × U32)}
     {v3 : alloc.vec.Vec certcheck_mach.path_check.Bar} {i i1 i2 : Usize} {i3 i4 : U32}
     {v4 : alloc.vec.Vec (U32 × U32 × Usize)} {v5 : alloc.vec.Vec (U32 × U8 × U32)} {i5 i6 : U32}
-    {v6 : alloc.vec.Vec (U32 × alloc.vec.Vec U32)} {v7 v8 : alloc.vec.Vec (U32 × Bool)}
+    {v6 : alloc.vec.Vec (U32 × alloc.vec.Vec U32)} {v7 : alloc.vec.Vec (U32 × Bool)}
+    {v8 : alloc.vec.Vec (U32 × alloc.vec.Vec U32)}
     {work : U64} {want : alloc.vec.Vec U32}
     {size : I64} {found : U32} {c : Usize} :
     GT ar (certcheck_mach.path_check.alloc_word_loop0 ar v v1 l v2 v3 i i1 i2 i3 i4 v4 v5 i5 i6 v6
@@ -217,7 +219,8 @@ theorem gt_awl1 {ar : Arena} {v : alloc.vec.Vec U32} {v1 : alloc.vec.Vec Bool}
     {l : certcheck_word.Lits} {v2 : alloc.vec.Vec (U32 × U32 × Bool × U32)}
     {v3 : alloc.vec.Vec certcheck_mach.path_check.Bar} {i i1 i2 : Usize} {i3 i4 : U32}
     {v4 : alloc.vec.Vec (U32 × U32 × Usize)} {v5 : alloc.vec.Vec (U32 × U8 × U32)} {i5 i6 : U32}
-    {v6 : alloc.vec.Vec (U32 × alloc.vec.Vec U32)} {v7 v8 : alloc.vec.Vec (U32 × Bool)}
+    {v6 : alloc.vec.Vec (U32 × alloc.vec.Vec U32)} {v7 : alloc.vec.Vec (U32 × Bool)}
+    {v8 : alloc.vec.Vec (U32 × alloc.vec.Vec U32)}
     {work : U64} {want : alloc.vec.Vec U32}
     {size : I64} {found : U32} {c : Usize} :
     GT ar (certcheck_mach.path_check.alloc_word_loop1 ar v v1 l v2 v3 i i1 i2 i3 i4 v4 v5 i5 i6 v6
@@ -357,6 +360,7 @@ theorem gt_vword_at {ar : Arena} {ps : certcheck_mach.path_check.P} {v epoch : U
     GT ar (certcheck_mach.path_check.vword_at ar ps v epoch work) (fun x => x.2.1) := by
   intro r h
   unfold certcheck_mach.path_check.vword_at at h
+  obtain ⟨alive, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨⟨w, ar1, work1⟩, hw, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   have f1 : Fr ar ar1 := gt_wexpand _ hw
   try simp only [uncurry_apply_pair] at h
@@ -474,6 +478,11 @@ theorem exc_decide_raised {ar ar' : Arena} {ps ps' : certcheck_mach.path_check.P
       obtain ⟨⟨o, ps1⟩, hnd, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       rcases o with _ | x
       · exact absurd h (ne nD)
+      -- U1 narrowing (`is_from_tgt_word`): a decision not taken from a target word refuses.
+      obtain ⟨b, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      cases cb : b
+      · exact absurd (iteB_f cb h) (ne nD)
+      replace h := iteB_t cb h
       obtain ⟨⟨j, ar3, w1⟩, hj, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       cases c3 : ar3.overflow
       · replace h := iteB_f c3 h
