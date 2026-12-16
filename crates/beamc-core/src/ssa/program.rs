@@ -1281,15 +1281,28 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
 }
 
 /// `make_fun3`'s operands in the narrow fragment: a FunT index, an x register destination, and a
-/// list of narrow operands (the free variables).
+/// list of narrow sources (the free variables).
 fn make_fun_narrow(args: &[BeamArg]) -> bool {
     args.len() == 3
         && matches!(args[0], BeamArg::Unsigned(_))
         && matches!(args[1], BeamArg::XReg(_))
         && match &args[2] {
-            BeamArg::List(l) => narrow_args(l),
+            BeamArg::List(l) => narrow_srcs(l),
             _ => false,
         }
+}
+
+/// Every operand is a narrow source (`make_fun3`'s free variables, read like `move` sources).
+fn narrow_srcs(args: &[BeamArg]) -> bool {
+    let mut all = true;
+    let mut k = 0;
+    while k < args.len() {
+        if !narrow_src(&args[k]) {
+            all = false;
+        }
+        k += 1;
+    }
+    all
 }
 
 /// An unsigned call arity of at most 255 (`CALL-ARITY-BELOW`).
