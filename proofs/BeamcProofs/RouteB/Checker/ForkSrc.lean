@@ -250,7 +250,10 @@ theorem arm_row_none {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     bindv h as ⟨x, back⟩ with hm
     have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
     obtain ⟨-, rfl, rfl, -⟩ := e
-    exact ⟨⟨ps, rfl, hb4⟩, .inl ⟨rfl, rfl, envOf_index_mut i1 hi2 hm, rfl⟩⟩
+    constructor
+    · exact ⟨ps, rfl, hb4⟩
+    · left
+      exact ⟨rfl, rfl, envOf_index_mut i1 hi2 hm, rfl⟩
   case Fallible =>
     obtain ⟨hk1a, -⟩ := hk1'
     rw [← hk1a] at hb3
@@ -282,9 +285,12 @@ theorem arm_row_none {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
     obtain ⟨-, rfl, rfl, -⟩ := e
     obtain ⟨n, rfl⟩ := arm_decide_shape hdec
-    refine ⟨⟨_, rfl, hb5⟩, .inr ⟨rfl, _, work1, work2, v, hdec, ov3, hv, ?_, rfl⟩⟩
-    have := envOf_index_mut (ps := { ps with next_dec := n }) i1 hi2 hm
-    simpa [envOf] using this
+    constructor
+    · exact ⟨_, rfl, hb5⟩
+    · right
+      refine ⟨rfl, _, work1, work2, v, hdec, ov3, hv, ?_, rfl⟩
+      have := envOf_index_mut (ps := { ps with next_dec := n }) i1 hi2 hm
+      simpa [envOf] using this
 
 
 /-- **An arm terminator that goes on** (`arm_term … = Next t a`): a `Jump` (edge 0, no condition)
