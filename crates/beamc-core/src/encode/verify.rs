@@ -1794,17 +1794,20 @@ pub fn verify_encoded_layout_certified(
 }
 
 /// The runtime callees of the certified build: those the machine model gives a row
-/// (`MachEv.abiTable`: `rt Yield`, `rt Raise`, `thunk applyMfaPacked`) and the certified row
-/// templates call (`mach_verify::cert`: the reduction check, `raise_row`, `tail_mfa_row`).
+/// (`MachEv.abiTable`: `rt Yield`, `rt Raise`, `thunk applyMfaPacked`, `thunk makeFun`,
+/// `thunk applyFun`: R-RT-MakeFun / R-RT-ApplyFun) and the certified row templates call
+/// (`mach_verify::cert`: the reduction check, `raise_row`, `tail_mfa_row`, the closure rows).
 /// `thunk bifDirect` has a row but no template calls it, so it is not admitted. `grow` (the entry
 /// probe's `GrowStack`) is left out until `STACK-EXIT` closes: on stack exhaustion beamrt ends the
 /// process with `system_limit` while the instance runs on (`MachEv.StackExit`), which the trusted
 /// thunk-return clause cannot express (scope narrowing, `SCOPE_REJECT` `CERTIFIED-NO-GROW`).
 /// The symbol of each is the encoder's (`NativeThunk::func_symbol`), the one source of the names.
-const CERTIFIED_RT_THUNKS: [crate::abi_names::native_thunk::NativeThunk; 3] = [
+const CERTIFIED_RT_THUNKS: [crate::abi_names::native_thunk::NativeThunk; 5] = [
     crate::abi_names::native_thunk::NativeThunk::Yield,
     crate::abi_names::native_thunk::NativeThunk::Raise,
     crate::abi_names::native_thunk::NativeThunk::ApplyMfaPacked,
+    crate::abi_names::native_thunk::NativeThunk::MakeFun,
+    crate::abi_names::native_thunk::NativeThunk::ApplyFun,
 ];
 
 /// `name` is the symbol of a certified runtime callee (`CERTIFIED_RT_THUNKS`).

@@ -1170,9 +1170,11 @@ fn assemble_program(
 
 /// The BEAM opcodes the certified build accepts: the narrow first closure, `label` 1,
 /// `func_info` 2, `int_code_end` 3, `test_heap` 16, `return` 19, `move` 64, `call_ext_only` 78,
-/// `line` 153 (`LiftF0Emit.F0Opcodes`). Widening it means adding an opcode here only after its row of the
+/// `line` 153 (`LiftF0Emit.F0Opcodes`), and the FunT switch's `call_fun` 75, `is_function` 77,
+/// `is_function2` 115, `make_fun3` 171, `call_fun2` 178 (`apply` 112 / `apply_last` 113 stay out
+/// until APPLY-CALLEE-AGREE). Widening it means adding an opcode here only after its row of the
 /// lift hop is proved.
-pub const CERTIFIED_OPCODES: [u16; 8] = [1, 2, 3, 16, 19, 64, 78, 153];
+pub const CERTIFIED_OPCODES: [u16; 13] = [1, 2, 3, 16, 19, 64, 75, 77, 78, 115, 153, 171, 178];
 
 fn opcode_allowed(op: u16) -> bool {
     let mut found = false;
@@ -1221,7 +1223,11 @@ fn narrow_args(args: &[BeamArg]) -> bool {
 /// narrow source into an x register (`MOVE-DST-PLAIN`, narrowed to x: the fragment has no frame, so a y
 /// destination would make `compute_layout` count y registers, `F0NoY`).
 fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
-    if !opcode_allowed(ins.opcode) || !narrow_args(&ins.args) {
+    if ins.opcode == 171 {
+        // `make_fun3 Index Dst [Free...]`: the one narrow instruction with a list operand, its
+        // free variables (narrow operands, `makeFunShape`), into an x register.
+        make_fun_narrow(&ins.args)
+    } else if !opcode_allowed(ins.opcode) || !narrow_args(&ins.args) {
         false
     } else if ins.opcode == 78 {
         // `call_ext_only Arity Import`: the arity is inside the X bank (`CALL-ARITY-BELOW`;
@@ -1238,6 +1244,18 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
     } else {
         true
     }
+}
+
+/// `make_fun3`'s operands in the narrow fragment: a FunT index, an x register destination, and a
+/// list of narrow operands (the free variables).
+fn make_fun_narrow(args: &[BeamArg]) -> bool {
+    args.len() == 3
+        && matches!(args[0], BeamArg::Unsigned(_))
+        && matches!(args[1], BeamArg::XReg(_))
+        && match &args[2] {
+            BeamArg::List(l) => narrow_args(l),
+            _ => false,
+        }
 }
 
 /// Index of the first module with a literal table or an instruction outside the narrow fragment
@@ -1859,14 +1877,16 @@ fn call_arity_ok(m: &BeamModule, ins: &crate::beam::BeamInstr) -> bool {
 }
 
 /// The tables of `m` that the reference front end resolves (`Frontend.tablesAccepted`) are
-/// trivially in bounds: no lambda (`FunT`) and no native record (`Recs`), the atom table starts
+/// trivially in bounds: no native record (`Recs`), the atom table starts
 /// with the module name, every import names atoms of the table, every `call_ext_only` has its
 /// import's arity, every export names an atom of the table and a label some `label` instruction
 /// defines, and no label is defined twice. Repeated atom text is refused separately
-/// (`first_repeated_atoms_module`, `U1`).
+/// (`first_repeated_atoms_module`, `U1`). A lambda table (`FunT`) is accepted: decoding already
+/// checks what `tablesAccepted` needs of it (distinct indices and labels, each label defined,
+/// `num_free <= arity`; `DecodeProj.funs_unique_of_decoded` / `funs_entry_of_decoded`).
 #[allow(clippy::len_zero)] // `Vec::is_empty` is outside the Aeneas subset.
 pub(crate) fn tables_narrow(m: &BeamModule) -> bool {
-    if m.funs.len() != 0 || m.records.len() != 0 || m.atoms.len() == 0 {
+    if m.records.len() != 0 || m.atoms.len() == 0 {
         return false;
     }
     let named = m.atoms[0].as_str() == m.name.as_str();

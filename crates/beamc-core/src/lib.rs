@@ -789,10 +789,10 @@ mod certified_build_tests {
             field_defaults: alloc::vec![],
         });
         assert!(!ssa::program::tables_narrow(&r));
-        // A lambda.
+        // A lambda is accepted (the FunT switch): decoding checks its entry.
         let mut f = m.clone();
         f.funs.push(beam::FunEntry { fun_atom: 0, arity: 0, label: 1, index: 0, num_free: 0, old_uniq: 0 });
-        assert!(!ssa::program::tables_narrow(&f));
+        assert!(ssa::program::tables_narrow(&f));
         // The first atom is not the module name.
         let mut n = m.clone();
         n.name = alloc::string::String::from("not_the_first_atom");
