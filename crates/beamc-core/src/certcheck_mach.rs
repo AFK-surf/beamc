@@ -3920,6 +3920,131 @@ mod path_check {
         /// not a `B_BIFCMP` boundary), in order (BIFCMP-EPOCH-CARRY): a value's representation
         /// is unchanged from one of them until the next.
         gc_epochs: Vec<u32>,
+        /// WORD-ALIVE: `(epoch, leaves)`, the `Val` / `Fresh` leaves alive in each epoch of the
+        /// path (`wexpand`'s `alive`). Epoch 0: the leaves of the start contract's values
+        /// (`start_alive`); each boundary: `boundary_alive`.
+        alive: Vec<(u32, Vec<u32>)>,
+    }
+
+    /// The leaves alive in epoch `ep` of this path (empty when the epoch is unknown: no leaf
+    /// has a word, fail-closed).
+    fn alive_at(ps: &P, ep: u32) -> Vec<u32> {
+        let mut out: Vec<u32> = Vec::new();
+        let mut i = 0;
+        while i < ps.alive.len() {
+            if ps.alive[i].0 == ep {
+                out = ps.alive[i].1.clone();
+            }
+            i += 1;
+        }
+        out
+    }
+
+    /// Push the `Val` / `Fresh` leaves of value node `v` (through `Op` / `Fails` operands) to
+    /// `out`, once each. Bounded like `unborn_leaf`: past 4096 nodes the rest is not visited,
+    /// so fewer leaves are alive (fail-closed).
+    fn push_leaves(ar: &Arena, v: u32, out: &mut Vec<u32>) {
+        let mut todo: Vec<u32> = Vec::new();
+        todo.push(v);
+        let mut i = 0;
+        while i < todo.len() && i < 4096 {
+            let n = todo[i];
+            match ar.get(n) {
+                Node::Val(_) => {
+                    if !contains(out, n) {
+                        out.push(n);
+                    }
+                }
+                Node::Fresh(_) => {
+                    if !contains(out, n) {
+                        out.push(n);
+                    }
+                }
+                Node::Op(_, a, b) => {
+                    if a != NONE && !contains(&todo, a) {
+                        todo.push(a);
+                    }
+                    if b != NONE && !contains(&todo, b) {
+                        todo.push(b);
+                    }
+                }
+                Node::Fails(_, a, b) => {
+                    if a != NONE && !contains(&todo, a) {
+                        todo.push(a);
+                    }
+                    if b != NONE && !contains(&todo, b) {
+                        todo.push(b);
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+    }
+
+    /// WORD-ALIVE, epoch 0: the leaves of the values the start contract binds (`LocMeaning::Val`).
+    fn start_alive(ar: &mut Arena, f: &SsaFunction, k: &ContractExt) -> Vec<u32> {
+        let mut out: Vec<u32> = Vec::new();
+        let mut i = 0;
+        while i < k.mach_locs.len() {
+            let v = start_val(ar, f, &k.mach_locs[i].1);
+            if v != NONE {
+                push_leaves(ar, v, &mut out);
+            }
+            i += 1;
+        }
+        out
+    }
+
+    /// The value node a start-contract meaning binds (`NONE` for an `EntryWord`). A helper, so
+    /// that `start_alive`'s loop is not split on the meaning's variant (Aeneas: "Could not match
+    /// the contexts").
+    fn start_val(ar: &mut Arena, f: &SsaFunction, mng: &LocMeaning) -> u32 {
+        match mng {
+            LocMeaning::Val { e, .. } => val_expr(ar, f, e),
+            LocMeaning::EntryWord { .. } => NONE,
+        }
+    }
+
+    /// WORD-ALIVE at a boundary (a `Gc` step or a collecting barrier; `st` the state after it,
+    /// `prev` the leaves alive in the epoch before): a leaf of `prev` stays alive when the
+    /// boundary kept it, i.e. it is the node of a register or of a carried memory word
+    /// (`apply_gc` / `barrier_gc`: a root the collector relocates with its value), or it is
+    /// GC-stable (an unboxed-lane value, GC-STABLE-UNBOXED); the barrier's results `res` are
+    /// born in the new epoch. Every other leaf is dead from here on.
+    fn boundary_alive(ar: &Arena, st: &MState, prev: &[u32], res: &[u32]) -> Vec<u32> {
+        let mut out: Vec<u32> = Vec::new();
+        let mut i = 0;
+        while i < prev.len() {
+            let n = prev[i];
+            let mut held = gc_stable(ar, n, st.epoch, &st.unboxed);
+            let mut r = 0;
+            while r < st.regs.len() {
+                if st.regs[r].1 == n {
+                    held = true;
+                }
+                r += 1;
+            }
+            let mut m = 0;
+            while m < st.mem.len() {
+                if st.mem[m].2 == n {
+                    held = true;
+                }
+                m += 1;
+            }
+            if held && !contains(&out, n) {
+                out.push(n);
+            }
+            i += 1;
+        }
+        let mut j = 0;
+        while j < res.len() {
+            if !contains(&out, res[j]) {
+                out.push(res[j]);
+            }
+            j += 1;
+        }
+        out
     }
 
     fn loc_node(ar: &mut Arena, l: &MachLoc) -> Option<(u32, u8)> {
@@ -4601,10 +4726,11 @@ mod path_check {
         st.csr_homes = csr_home_nodes(ar, &abi.csr_slots);
         // `st.terms` starts with the term values `start_loc` binds (LV): a term value no
         // location carries has no word here, so no fact about one is made up.
+        let alive0 = start_alive(ar, f, k);
         let mut code = VALID;
         let mut i = 0;
         while i < k.mach_locs.len() && code == VALID {
-            code = start_loc(ar, f, &k.mach_locs[i], &mut st, work);
+            code = start_loc(ar, f, &k.mach_locs[i], &mut st, &alive0, work);
             i += 1;
         }
         if code != VALID {
@@ -4636,7 +4762,9 @@ mod path_check {
             decided: Vec::new(),
             term_res: Vec::new(),
             gc_epochs: Vec::new(),
+            alive: Vec::new(),
         };
+        ps.alive.push((0, alive0));
         ps.env.resize(f.val_types.len(), NONE);
         ps.readable.resize(f.val_types.len(), false);
         mark_readable(f, k, &mut ps.readable);
@@ -4757,7 +4885,7 @@ mod path_check {
     }
 
     /// The start state's word at contract location `e.0` (meaning `e.1`).
-    fn start_loc(ar: &mut Arena, f: &SsaFunction, e: &(MachLoc, LocMeaning), st: &mut MState, work: &mut u64) -> u8 {
+    fn start_loc(ar: &mut Arena, f: &SsaFunction, e: &(MachLoc, LocMeaning), st: &mut MState, alive: &[u32], work: &mut u64) -> u8 {
         let (l, mng) = e;
         let v = meaning_node(ar, f, mng);
         if v == NONE {
@@ -4765,7 +4893,7 @@ mod path_check {
         }
         let lits0 = Lits::new();
         let w = match mng {
-            LocMeaning::Val { .. } => wexpand(ar, &lits0, v, 0, work),
+            LocMeaning::Val { .. } => wexpand(ar, &lits0, alive, v, 0, work),
             LocMeaning::EntryWord { .. } => v,
         };
         if w == NONE {
@@ -5048,11 +5176,22 @@ mod path_check {
                     r += 1;
                 }
                 let epoch = st.epoch;
+                let prev = alive_at(ps, epoch);
                 let terms = term_subset(ar, &res, &ps.term_res);
                 if finish_barrier(ar, seg, st, step, &res, &terms, cur) {
                     if barrier_collects(op) {
                         filter_lits(ar, &mut ps.lits, st.epoch, &st.unboxed);
                         ps.gc_epochs.push(st.epoch);
+                        let now = boundary_alive(ar, st, &prev, &res);
+                        ps.alive.push((st.epoch, now));
+                    } else {
+                        let mut now = prev.clone();
+                        let mut q = 0;
+                        while q < res.len() {
+                            now.push(res[q]);
+                            q += 1;
+                        }
+                        ps.alive.push((st.epoch, now));
                     }
                     ps.bars.push(Bar { step, op, imm, args, results: res, epoch });
                     (VALID, None)
@@ -5065,6 +5204,9 @@ mod path_check {
                 if !bifcmp_step(seg, step) {
                     ps.gc_epochs.push(st.epoch);
                 }
+                let prev = alive_at(ps, st.epoch - 1);
+                let now = boundary_alive(ar, st, &prev, &[]);
+                ps.alive.push((st.epoch, now));
                 (VALID, None)
             }
             Ev::End { end: e, .. } => (VALID, Some(e)),
@@ -5223,7 +5365,8 @@ mod path_check {
                 } else if epoch == ps.epoch {
                     vword(ar, ps, v, work)
                 } else {
-                    wexpand(ar, &ps.lits, v, epoch, work)
+                    let alive = alive_at(ps, epoch);
+                    wexpand(ar, &ps.lits, &alive, v, epoch, work)
                 }
             }
             LocMeaning::EntryWord { reg } => ar.intern(Node::Csr(*reg as u8)),
@@ -5405,7 +5548,7 @@ mod path_check {
             return None;
         }
         let floor = gc_floor(&ps.gc_epochs, ep);
-        let mut g = Gamma { epoch: ep, floor, lits: Lits::new(), vals: Vec::new(), lit_kinds: Vec::new(), unborn: Vec::new(), goal: cond };
+        let mut g = Gamma { epoch: ep, floor, lits: Lits::new(), vals: Vec::new(), lit_kinds: Vec::new(), unborn: Vec::new(), alive: alive_at(ps, ep), goal: cond };
         let mut i = 0;
         while i < ps.lit_at.len() {
             if ps.lit_at[i].3 == ep {
@@ -5965,8 +6108,9 @@ mod path_check {
             Node::Fails(op, a, b) => (op | 0x8000, a, b),
             _ => return false,
         };
-        let wa = wexpand(ar, &ps.lits, a, ep, work);
-        let wb = if b == NONE { NONE } else { wexpand(ar, &ps.lits, b, ep, work) };
+        let alive = alive_at(ps, ep);
+        let wa = wexpand(ar, &ps.lits, &alive, a, ep, work);
+        let wb = if b == NONE { NONE } else { wexpand(ar, &ps.lits, &alive, b, ep, work) };
         if wa == NONE || (b != NONE && wb == NONE) {
             return false;
         }
@@ -6937,7 +7081,8 @@ mod path_check {
     /// `vword` in epoch `epoch` of this path: `wexpand` at that epoch; `W_ALLOC` only in the
     /// path's last epoch (it reads that epoch's writes, `ps.mem`).
     fn vword_at(ar: &mut Arena, ps: &P, v: u32, epoch: u32, work: &mut u64) -> u32 {
-        let w = wexpand(ar, &ps.lits, v, epoch, work);
+        let alive = alive_at(ps, epoch);
+        let w = wexpand(ar, &ps.lits, &alive, v, epoch, work);
         if w != NONE {
             w
         } else if epoch == ps.epoch {
@@ -7055,7 +7200,8 @@ mod path_check {
 
     /// `vword` of a field, one allocation level deeper.
     fn field_word(ar: &mut Arena, ps: &P, x: u32, depth: u32, work: &mut u64) -> u32 {
-        let w = wexpand(ar, &ps.lits, x, ps.epoch, work);
+        let alive = alive_at(ps, ps.epoch);
+        let w = wexpand(ar, &ps.lits, &alive, x, ps.epoch, work);
         if w != NONE {
             w
         } else {
@@ -7730,6 +7876,7 @@ mod path_check {
                 decided: Vec::new(),
                 term_res: Vec::new(),
             gc_epochs: Vec::new(),
+                alive: Vec::new(),
             };
             let mut x = px(Vec::new());
             x.word_premises = alloc::vec![
@@ -7740,6 +7887,31 @@ mod path_check {
             assert!(premises(&ps, &x, 0, 1, 1).is_none());
             assert!(premises(&ps, &x, 1, 1, 1).is_some());
             assert!(premises(&ps, &x, 0, 2, 1).is_none());
+        }
+
+        /// WORD-ALIVE at a boundary: a leaf stays alive only if a register or a carried word
+        /// holds it (or it is GC-stable); the barrier's results are born; the rest is dead.
+        #[test]
+        fn boundary_keeps_only_held_leaves() {
+            let mut ar = Arena::new();
+            let held = ar.val(0);
+            let slot = ar.val(1);
+            let dead = ar.val(2);
+            let unboxed = ar.val(3);
+            let res = ar.fresh();
+            let mut st = MState::new();
+            st.epoch = 1;
+            st.regs = alloc::vec![(0, held), (1, res)];
+            let sp = ar.intern(Node::SpEntry);
+            st.mem = alloc::vec![(sp, 8, slot)];
+            st.unboxed = alloc::vec![false, false, false, true];
+            let now = boundary_alive(&ar, &st, &[held, slot, dead, unboxed], &[res]);
+            assert_eq!(now, alloc::vec![held, slot, unboxed, res]);
+            // A dead leaf's word is refused in the new epoch, a held one is its own word.
+            let lits = Lits::new();
+            let mut w = 0u64;
+            assert_eq!(wexpand(&mut ar, &lits, &now, dead, 1, &mut w), NONE);
+            assert_eq!(wexpand(&mut ar, &lits, &now, held, 1, &mut w), held);
         }
 
         /// An arena that has overflowed (`MAX_NODES`) makes the src row walk refuse at the row,
@@ -7767,6 +7939,7 @@ mod path_check {
                 decided: Vec::new(),
                 term_res: Vec::new(),
             gc_epochs: Vec::new(),
+                alive: Vec::new(),
             };
             ps.env[0] = ar.val(0);
             ps.env[1] = ar.val(1);
