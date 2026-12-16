@@ -2268,6 +2268,77 @@ mod tests {
         assert_eq!(run(&mut ar, eq, field, h, true), (Vec::new(), Vec::new()));
     }
 
+    /// A flags write keeps the raw `Sub` / `Add` shape over substituted operands, and fails if
+    /// either operand does not resolve; a segment end resolves every node it names (edge and
+    /// return arguments, an indirect tail call's target and arguments, a raise's class and
+    /// reason) and fails if any does not.
+    #[test]
+    fn flags_writes_and_segment_ends_resolve_every_operand() {
+        use crate::opt_verify::seg::Callee;
+        let mut ar = Arena::new();
+        let r0 = ar.intern_ck(in_reg(0));
+        let r1 = ar.intern_ck(in_reg(1));
+        let bad = ar.intern_ck(Node::Op(0, r0, r1));
+        let a = ar.val(10);
+        let b = ar.val(11);
+        let mut st = MState::new();
+        reg_set(&mut st, 0, a);
+        reg_set(&mut st, 1, b);
+        let sub = ar.intern_ck(Node::Sub(r0, r1));
+        let add = ar.intern_ck(Node::Add(r0, r1));
+        let want_sub = ar.intern_ck(Node::Sub(a, b));
+        let want_add = ar.intern_ck(Node::Add(a, b));
+        assert_eq!(subst_flags(&mut ar, &mut st, sub), want_sub);
+        assert_eq!(subst_flags(&mut ar, &mut st, add), want_add);
+        let mut i = 0;
+        while i < 2 {
+            let (p, q) = if i == 0 { (bad, r1) } else { (r0, bad) };
+            let s = ar.intern_ck(Node::Sub(p, q));
+            let d = ar.intern_ck(Node::Add(p, q));
+            assert_eq!(subst_flags(&mut ar, &mut st, s), NONE);
+            assert_eq!(subst_flags(&mut ar, &mut st, d), NONE);
+            i += 1;
+        }
+        // Segment ends.
+        let tc = |callee: Callee, args: Vec<u32>| SegEnd::TailCall { callee, imm: alloc::vec![1], args };
+        assert_eq!(resolve_end(&mut ar, &mut st, &tc(Callee::Ind(r0), alloc::vec![r1])), Some(tc(Callee::Ind(a), alloc::vec![b])));
+        assert_eq!(resolve_end(&mut ar, &mut st, &tc(Callee::Direct(3), alloc::vec![r1])), Some(tc(Callee::Direct(3), alloc::vec![b])));
+        assert_eq!(resolve_end(&mut ar, &mut st, &tc(Callee::Ind(bad), alloc::vec![r1])), None);
+        assert_eq!(resolve_end(&mut ar, &mut st, &tc(Callee::Ind(r0), alloc::vec![bad])), None);
+        assert_eq!(resolve_end(&mut ar, &mut st, &tc(Callee::Import(2), alloc::vec![bad])), None);
+        let raise = |class: u32, reason: u32| SegEnd::Raise { class, reason };
+        assert_eq!(resolve_end(&mut ar, &mut st, &raise(r0, r1)), Some(raise(a, b)));
+        assert_eq!(resolve_end(&mut ar, &mut st, &raise(bad, r1)), None);
+        assert_eq!(resolve_end(&mut ar, &mut st, &raise(r0, bad)), None);
+        let edge = |args: Vec<u32>| SegEnd::Edge { block: 2, args };
+        assert_eq!(resolve_end(&mut ar, &mut st, &edge(alloc::vec![r0, r1])), Some(edge(alloc::vec![a, b])));
+        assert_eq!(resolve_end(&mut ar, &mut st, &edge(alloc::vec![r0, bad])), None);
+        let ret = |vals: Vec<u32>| SegEnd::Return { vals };
+        assert_eq!(resolve_end(&mut ar, &mut st, &ret(alloc::vec![bad])), None);
+    }
+
+    /// A node survives a collection when a register or a carried word holds it, or it is
+    /// GC-stable; a value no register or carried word holds does not.
+    #[test]
+    fn gc_keeps_held_and_stable_nodes() {
+        let mut ar = Arena::new();
+        let v = ar.val(1);
+        let w = ar.val(2);
+        let u = ar.val(3);
+        let k = ar.imm(5);
+        let mut st = MState::new();
+        reg_set(&mut st, 0, u);
+        reg_set(&mut st, 4, v);
+        let carry = alloc::vec![(k, 8u8, w)];
+        assert!(gc_keeps_node(&ar, &st, &carry, v, 0));
+        assert!(gc_keeps_node(&ar, &st, &carry, u, 0));
+        assert!(gc_keeps_node(&ar, &st, &carry, w, 0));
+        assert!(gc_keeps_node(&ar, &st, &carry, k, 0));
+        let x = ar.val(9);
+        assert!(!gc_keeps_node(&ar, &st, &carry, x, 0));
+        assert!(!gc_keeps_node(&ar, &st, &[], w, 0));
+    }
+
     #[test]
     fn regions_separate_stack_ctx_and_term_objects() {
         let mut ar = Arena::new();
@@ -7162,6 +7233,59 @@ mod path_check {
             }
             let lt2 = ar.intern_ck(Node::SetCC(cond_code(Cond::Lt), big, wb));
             assert!(!term_order_rule(&mut ar, &pre, lt_op, big, wb, lt2, true, true));
+        }
+
+        /// `W_EXACT_EQ_IMM`: `=:=` (`OP_CMP`) / `=/=` (`OP_CMP + 1`) against an immediate constant
+        /// word is word equality (`=/=` holds when the words differ); a pointer-tagged constant,
+        /// no constant, or another op is refused. `W_TERM_EQ_FAST`: equal words decide the
+        /// four equality ops (`OP_CMP ..= OP_CMP + 3`) only.
+        #[test]
+        fn exact_eq_imm_and_term_eq_fast_rules() {
+            let mut ar = Arena::new();
+            let wa = ar.val(1);
+            let imm = ar.imm(0x3F);
+            let ptr = ar.imm(0x12);
+            let other = ar.val(2);
+            let eqc = cond_code(Cond::Eq);
+            let lit = ar.intern_ck(Node::SetCC(eqc, wa, imm));
+            let cases: [(u16, u32, bool, bool, bool); 8] = [
+                (OP_CMP, imm, true, true, true),
+                (OP_CMP, imm, true, false, false),
+                (OP_CMP + 1, imm, true, false, true),
+                (OP_CMP + 1, imm, true, true, false),
+                (OP_CMP + 1, imm, false, true, true),
+                (OP_CMP + 2, imm, true, true, false),
+                (OP_CMP, NONE, true, true, false),
+                (OP_CMP, other, true, true, false),
+            ];
+            let mut i = 0;
+            while i < cases.len() {
+                let (op, b, pol, holds, want) = cases[i];
+                assert_eq!(exact_eq_imm_rule(&mut ar, op, wa, b, lit, pol, holds), want, "exact_eq_imm case {}", i);
+                i += 1;
+            }
+            let lp = ar.intern_ck(Node::SetCC(eqc, wa, ptr));
+            assert!(!exact_eq_imm_rule(&mut ar, OP_CMP, wa, ptr, lp, true, true));
+            // Equal words: `==` / `=:=` hold, `/=` / `=/=` do not; ops past the four refused.
+            let lo = ar.intern_ck(Node::SetCC(eqc, wa, other));
+            let cases: [(u16, u32, bool, bool); 7] = [
+                (OP_CMP, other, true, true),
+                (OP_CMP + 2, other, true, true),
+                (OP_CMP + 1, other, false, true),
+                (OP_CMP + 3, other, false, true),
+                (OP_CMP + 3, other, true, false),
+                (OP_CMP + 4, other, true, false),
+                (OP_CMP, NONE, true, false),
+            ];
+            let mut i = 0;
+            while i < cases.len() {
+                let (op, b, holds, want) = cases[i];
+                assert_eq!(term_eq_fast_rule(&mut ar, op, wa, b, lo, true, holds), want, "term_eq_fast case {}", i);
+                i += 1;
+            }
+            if OP_CMP > 0 {
+                assert!(!term_eq_fast_rule(&mut ar, OP_CMP - 1, wa, other, lo, true, true));
+            }
         }
 
         /// A fixnum fact is a `SmallInt` range inside the 60-bit small range `[-2^59, 2^59)`.
