@@ -3749,8 +3749,7 @@ theorem src_switch_not_exit {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.src_switch ar f px ps val kind cases dflt dargs arm w =
       ok (BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Exit ts, ar', ps', w')) : False := by
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_switch at h
-  bindv h as bb with hbb
-  bad_if bb as c1 in h
+  bindv h as ta with hta
   bindv h as vi0 with hvi0
   bad_ifp vi0 >= alloc.vec.Vec.len f.val_types as cv in h
   bindv h as vt0 with hvt0
@@ -3761,6 +3760,8 @@ theorem src_switch_not_exit {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   bindv h as ⟨v, ar1⟩ with hv
   bad_if ar1.overflow as c3 in h
   bad_ifp v = BeamcCore.CertCheck.ssa_sym.sym.NONE as c4 in h
+  bindv h as ⟨t, art, pst, wt⟩ with ht
+  bad_if art.overflow as c4b in h
   bindv h as last with hl
   bindv h as ⟨v1, v2, i3, b1, ps1, w1, ok1⟩ with hlp
   bad_if b1 as c5 in h
@@ -3873,8 +3874,7 @@ theorem src_switch_not_raise {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.src_switch ar f px ps val kind cases dflt dargs arm w =
       ok (BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Raise cl ri, ar', ps', w')) : False := by
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_switch at h
-  bindv h as bb with hbb
-  bad_if bb as c1 in h
+  bindv h as ta with hta
   bindv h as vi0 with hvi0
   bad_ifp vi0 >= alloc.vec.Vec.len f.val_types as cv in h
   bindv h as vt0 with hvt0
@@ -3885,6 +3885,8 @@ theorem src_switch_not_raise {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   bindv h as ⟨v, ar1⟩ with hv
   bad_if ar1.overflow as c3 in h
   bad_ifp v = BeamcCore.CertCheck.ssa_sym.sym.NONE as c4 in h
+  bindv h as ⟨t, art, pst, wt⟩ with ht
+  bad_if art.overflow as c4b in h
   bindv h as last with hl
   bindv h as ⟨v1, v2, i3, b1, ps1, w1, ok1⟩ with hlp
   bad_if b1 as c5 in h
