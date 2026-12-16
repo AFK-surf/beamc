@@ -6281,7 +6281,7 @@ mod path_check {
             let run = |cert: &Cert, swap: bool| {
                 let mut ar = Arena::new();
                 let ss = segs(&mut ar, swap);
-                check_mach(&mut ar, &f, &ss, cert, &abi())
+                check_mach(&mut ar, &f, &alloc::vec![crate::witness::ValFact::Any; f.val_types.len()], &ss, cert, &abi())
             };
             assert_eq!(run(&good(), true), VALID);
             // The edge without the swap: r0 holds `a`, the contract wants `x = b`.
@@ -6418,7 +6418,7 @@ mod path_check {
             let run = |cert: &Cert, order: bool, width: u8| {
                 let mut ar = Arena::new();
                 let ss = segs(&mut ar, order, width);
-                check_mach(&mut ar, &f, &ss, cert, &abi_s)
+                check_mach(&mut ar, &f, &alloc::vec![crate::witness::ValFact::Any; f.val_types.len()], &ss, cert, &abi_s)
             };
             assert_eq!(run(&good(), true, 8), VALID);
             assert_ne!(run(&good(), false, 8), VALID);
@@ -6484,7 +6484,7 @@ mod path_check {
             let run = |cert: &Cert| {
                 let mut ar = Arena::new();
                 let ss = segs(&mut ar);
-                check_mach(&mut ar, &f, &ss, cert, &abi())
+                check_mach(&mut ar, &f, &alloc::vec![crate::witness::ValFact::Any; f.val_types.len()], &ss, cert, &abi())
             };
             let mut got: Vec<(&str, u8, u8)> = Vec::new();
             got.push(("good", run(&good()), VALID));
@@ -6536,7 +6536,7 @@ mod path_check {
             let run = |cert: &Cert| {
                 let mut ar = Arena::new();
                 let sg = seg(&mut ar);
-                check_mach(&mut ar, &f, &[sg], cert, &abi())
+                check_mach(&mut ar, &f, &alloc::vec![crate::witness::ValFact::Any; f.val_types.len()], &[sg], cert, &abi())
             };
             let mut got: Vec<(&str, u8, u8)> = Vec::new();
             got.push(("good", run(&good()), VALID));
@@ -6589,6 +6589,8 @@ mod path_check {
                 heap: NONE,
                 heap0: NONE,
                 bar_res: res,
+                decided: Vec::new(),
+                facts: Vec::new(),
             };
             let mut run = |p: &P| {
                 let mut w = 0u64;
@@ -6728,7 +6730,7 @@ mod path_check {
             let run = |cert: &Cert| {
                 let mut ar = Arena::new();
                 let sg = seg(&mut ar);
-                check_mach(&mut ar, &f, &[sg], cert, &one)
+                check_mach(&mut ar, &f, &alloc::vec![crate::witness::ValFact::Any; f.val_types.len()], &[sg], cert, &one)
             };
             let eq_true = alloc::vec![s(AX_SEED, 0), s(AX_SATURATE, 0), s(AX_WEQ, 1)];
             let ne_false = alloc::vec![s(AX_SEED, 0), s(AX_SATURATE, 0), s(AX_IMM_NE, 0)];
@@ -7071,12 +7073,12 @@ mod path_check {
             c.paths[0].decisions.push(dec);
             let mut ar = Arena::new();
             let seg = raise_seg(&mut ar, 1, 0);
-            assert_eq!(check_mach(&mut ar, &f, &[seg], &c, &one), CC_SYNC);
+            assert_eq!(check_mach(&mut ar, &f, &alloc::vec![crate::witness::ValFact::Any; f.val_types.len()], &[seg], &c, &one), CC_SYNC);
             let mut c = raise_cert();
             c.paths[0].pairs.push((0, 0));
             let mut ar = Arena::new();
             let seg = raise_seg(&mut ar, 1, 0);
-            assert_eq!(check_mach(&mut ar, &f, &[seg], &c, &one), CC_SYNC);
+            assert_eq!(check_mach(&mut ar, &f, &alloc::vec![crate::witness::ValFact::Any; f.val_types.len()], &[seg], &c, &one), CC_SYNC);
         }
 
         /// A fallible src row (`UnboxI64`) runs as not failing only by a decision that
@@ -7118,7 +7120,7 @@ mod path_check {
             for d in decs {
                 let mut ar = Arena::new();
                 let s0 = seg(&mut ar);
-                assert_eq!(check_mach(&mut ar, &f, &[s0], &cert(d.clone()), &one), CC_DECIDE, "{d:?}");
+                assert_eq!(check_mach(&mut ar, &f, &alloc::vec![crate::witness::ValFact::Any; f.val_types.len()], &[s0], &cert(d.clone()), &one), CC_DECIDE, "{d:?}");
             }
         }
 
@@ -7148,7 +7150,7 @@ mod path_check {
             let run = |callee: u32, swap: bool| {
                 let mut ar = Arena::new();
                 let s0 = seg(&mut ar, callee, swap);
-                check_mach(&mut ar, &f, &[s0], &cert(), &two)
+                check_mach(&mut ar, &f, &alloc::vec![crate::witness::ValFact::Any; f.val_types.len()], &[s0], &cert(), &two)
             };
             assert_eq!(run(3, true), VALID);
             assert_eq!(run(4, true), CC_END);
@@ -7193,7 +7195,7 @@ mod path_check {
             let run = |target: u32| {
                 let mut ar = Arena::new();
                 let ss = segs(&mut ar);
-                check_mach(&mut ar, &mk(target), &ss, &cert(), &abi())
+                check_mach(&mut ar, &mk(target), &alloc::vec![crate::witness::ValFact::Any; mk(target).val_types.len()], &ss, &cert(), &abi())
             };
             assert_eq!(run(1), VALID);
             assert_ne!(run(2), VALID);
@@ -7389,10 +7391,10 @@ mod path_check {
             let abi2 = Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names: Vec::new(), heap_reg: NONE, stack_lo: 64, stack_hi: 0 };
             let mut ar = Arena::new();
             let s0 = seg(&mut ar);
-            assert_eq!(check_mach(&mut ar, &mk(ValType::Term), &[s0], &cert(crate::certfmt::LANE_TERM), &abi2), VALID);
+            assert_eq!(check_mach(&mut ar, &mk(ValType::Term), &alloc::vec![crate::witness::ValFact::Any; mk(ValType::Term).val_types.len()], &[s0], &cert(crate::certfmt::LANE_TERM), &abi2), VALID);
             let mut ar = Arena::new();
             let s0 = seg(&mut ar);
-            assert_ne!(check_mach(&mut ar, &mk(ValType::I64), &[s0], &cert(crate::certfmt::LANE_I64), &abi2), VALID);
+            assert_ne!(check_mach(&mut ar, &mk(ValType::I64), &alloc::vec![crate::witness::ValFact::Any; mk(ValType::I64).val_types.len()], &[s0], &cert(crate::certfmt::LANE_I64), &abi2), VALID);
         }
 
         fn atom_test_fn(test: crate::ssa::TypeTest) -> SsaFunction {
@@ -7771,6 +7773,8 @@ mod path_check {
                 heap: NONE,
                 heap0: NONE,
                 bar_res: Vec::new(),
+                decided: Vec::new(),
+                facts: Vec::new(),
             };
             let x = ar.val(1);
             let y = ar.val(2);
@@ -7993,6 +7997,8 @@ mod path_check {
                 heap,
                 heap0,
                 bar_res: Vec::new(),
+                decided: Vec::new(),
+                facts: Vec::new(),
             };
             let h8 = at(&mut ar, h, 8);
             let h16 = at(&mut ar, h, 16);
@@ -8213,7 +8219,7 @@ mod path_check {
                 c.paths[0].pairs = alloc::vec![(0, src_step)];
                 let mut ar = Arena::new();
                 let seg = bif_seg(&mut ar, 0, 1, 0);
-                check_mach(&mut ar, &f, &[seg], &c, &bif_abi())
+                check_mach(&mut ar, &f, &alloc::vec![crate::witness::ValFact::Any; f.val_types.len()], &[seg], &c, &bif_abi())
             };
             assert_eq!(run(2), VALID);
             assert_eq!(run(1), CC_SYNC);
@@ -9090,6 +9096,8 @@ mod path_check {
                 heap: NONE,
                 heap0: NONE,
                 bar_res: Vec::new(),
+                decided: Vec::new(),
+                facts: Vec::new(),
             }
         }
     }
