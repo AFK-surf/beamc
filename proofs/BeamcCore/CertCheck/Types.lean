@@ -202,7 +202,6 @@ inductive certfmt.Decision where
   Std.U32 →
   certfmt.Decision
 | Derive : Std.U32 → Std.U32 → Std.U32 → certfmt.Decision
-| Fork : Std.U32 → certfmt.Decision
 
 /-- [beamc_core::certcheck_derive::Step]
     Source: 'crates/beamc-core/src/certcheck_derive.rs'
@@ -540,25 +539,6 @@ inductive certcheck_mach.path_check.RowOut where
 | Next : certcheck_mach.path_check.RowOut
 | Left : Std.U32 → alloc.vec.Vec Std.U32 → certcheck_mach.path_check.RowOut
 | Bad : Std.U8 → certcheck_mach.path_check.RowOut
-
-/-- [beamc_core::certcheck_mach::path_check::ArmStep]
-    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
-@[discriminant isize]
-inductive certcheck_mach.path_check.ArmStep where
-| Next :
-  Std.U32 →
-  alloc.vec.Vec Std.U32 →
-  certcheck_mach.path_check.ArmStep
-| Closed : certcheck_mach.path_check.ArmStep
-| Bad : Std.U8 → certcheck_mach.path_check.ArmStep
-
-/-- [beamc_core::certcheck_mach::path_check::ArmOut]
-    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
-@[discriminant isize]
-inductive certcheck_mach.path_check.ArmOut where
-| Merge : alloc.vec.Vec Std.U32 → certcheck_mach.path_check.ArmOut
-| Closed : certcheck_mach.path_check.ArmOut
-| Bad : Std.U8 → certcheck_mach.path_check.ArmOut
 
 /-- [beamc_core::mach_verify::segprod::SegOut]
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
