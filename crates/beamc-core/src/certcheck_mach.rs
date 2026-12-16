@@ -7282,6 +7282,68 @@ mod path_check {
             assert!(!pre_header_is(&mut ar, &lits(&[(eq_h2, true)]), w, h2, 1));
         }
 
+        /// The heap region is for `Term` values only: `p` boxed (a target tag test), a write to
+        /// its header word `[p - 2]` is apart from the stack slot `[SpEntry - 8]`, so the slot
+        /// still reads back `v`. With `p` an `I64` lane value the same write may alias the slot.
+        #[test]
+        fn only_term_values_point_into_the_heap() {
+            let mk = |lane: ValType| {
+                let b0 = SsaBlock { id: BlockId(0), params: alloc::vec![ValId(0), ValId(1)], instrs: Vec::new(), term: SsaTerm::Return(alloc::vec![ValId(1)]) };
+                func(alloc::vec![b0], alloc::vec![lane, ValType::Term])
+            };
+            let seg = |ar: &mut Arena| {
+                let (r0, r1, r2) = (ar.intern_ck(in_reg(0)), ar.intern_ck(in_reg(1)), ar.intern_ck(in_reg(2)));
+                let k3 = ar.imm(3);
+                let t = ar.intern_ck(Node::And(r0, k3));
+                let two = ar.imm(2);
+                let cmp = ar.intern_ck(Node::Sub(t, two));
+                let fl = ar.intern_ck(in_flags());
+                let cond = ar.intern_ck(Node::SetCC(cond_code(Cond::Eq), fl, fl));
+                let sp = ar.intern_ck(Node::SpEntry);
+                let m8 = ar.imm((-8i64) as u64);
+                let slot = ar.add(sp, m8, false);
+                let m2 = ar.imm((-2i64) as u64);
+                let hdr = ar.add(r0, m2, false);
+                let z = ar.imm(0);
+                let back = ar.intern_ck(in_mem(slot, 8));
+                Segment {
+                    steps: alloc::vec![
+                        st(StepKind::Float, alloc::vec![Write { loc: Loc::Flags, val: cmp }], 1),
+                        st(StepKind::Branch { cond, then_step: 2, else_step: 6 }, Vec::new(), NONE),
+                        st(StepKind::Float, alloc::vec![Write { loc: Loc::Mem { addr: slot, width: 8 }, val: r1 }], 3),
+                        st(StepKind::Float, alloc::vec![Write { loc: Loc::Mem { addr: hdr, width: 8 }, val: z }], 4),
+                        st(StepKind::Float, alloc::vec![Write { loc: Loc::Reg(2), val: back }], 5),
+                        st(StepKind::End, Vec::new(), NONE),
+                        st(StepKind::End, Vec::new(), NONE),
+                    ],
+                    ends: alloc::vec![(5, SegEnd::Return { vals: alloc::vec![r2] }), (6, SegEnd::Return { vals: alloc::vec![r1] })],
+                }
+            };
+            let cert = |lane: u8| {
+                let path = |arm: u32| PathCert { g_blocks: alloc::vec![0], g_arms: alloc::vec![arm], f_blocks: alloc::vec![0], f_arms: alloc::vec![0], end: PathEnd::Exit };
+                let m0 = LocMeaning::Val { lane, e: ValExpr::Val(0) };
+                let m1 = LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(1) };
+                Cert {
+                    cut: CutCert {
+                        cuts: alloc::vec![(0, 0)],
+                        paths: alloc::vec![path(0), path(1)],
+                        inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }],
+                        pure: Vec::new(),
+                    },
+                    contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), m0), (MachLoc::Reg(1), m1)])],
+                    paths: alloc::vec![px(Vec::new()), px(Vec::new())],
+                    cut_rank: alloc::vec![0],
+                }
+            };
+            let abi2 = Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names: Vec::new(), heap_reg: NONE, stack_lo: 64, stack_hi: 0 };
+            let mut ar = Arena::new();
+            let s0 = seg(&mut ar);
+            assert_eq!(check_mach(&mut ar, &mk(ValType::Term), &[s0], &cert(crate::certfmt::LANE_TERM), &abi2), VALID);
+            let mut ar = Arena::new();
+            let s0 = seg(&mut ar);
+            assert_ne!(check_mach(&mut ar, &mk(ValType::I64), &[s0], &cert(crate::certfmt::LANE_I64), &abi2), VALID);
+        }
+
         fn atom_test_fn(test: crate::ssa::TypeTest) -> SsaFunction {
             let b0 = SsaBlock {
                 id: BlockId(0),
