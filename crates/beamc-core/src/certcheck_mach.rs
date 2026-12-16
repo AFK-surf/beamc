@@ -5953,6 +5953,17 @@ mod path_check {
             assert!(!contains(&st.terms, ar.val(0)));
         }
 
+        /// `has_none`: a src row with an operand that has no symbol (`NONE`) is refused at the row
+        /// (`CC_UNLISTED`), a barrier's operands and an edge's arguments likewise.
+        #[test]
+        fn has_none_finds_a_missing_symbol() {
+            assert!(!has_none(&[]));
+            assert!(!has_none(&[1, 2, 3]));
+            assert!(has_none(&[NONE]));
+            assert!(has_none(&[1, NONE, 3]));
+            assert!(has_none(&[1, 2, NONE]));
+        }
+
         /// `src_row_at`: src step `ss` numbers the path's rows block by block, each block's
         /// terminator one step after its rows; a step past the first block is a row of a later
         /// block (the row whose results a paired barrier binds).
