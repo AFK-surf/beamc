@@ -1,4 +1,4 @@
-import BeamcProofs.Sim.SsaToMach.LowerRtProgram
+import BeamcProofs.Sim.SsaToMach.LowerRtProgramExt
 import BeamcProofs.Sim.BeamToSsa.LiftFunctionCount
 import BeamcProofs.Opt.FullPassSound.Gvn.EntryLowering
 
@@ -8,7 +8,7 @@ import BeamcProofs.Opt.FullPassSound.Gvn.EntryLowering
 sits at the index of its own id. The lifter numbers row `i` as `FuncId(i as u32)`
 (`LiftProgram.lift_program_function_ids`, below `2^32` rows), the certified build does not run the
 optimizer (`OptimizeStep`), and certified lowering keeps every function header
-(`LowerRtProgram.certified_function_shape`). -/
+(`LowerRtProgram.DomainShape.certified_ids`). -/
 
 namespace BeamcProofs.Top
 
@@ -46,15 +46,22 @@ theorem lowered_functionIds {p : ssa.SsaProgram} {target : Target} {mode : U64}
   subst hg'
   obtain ⟨hi, hlf⟩ := List.getElem?_eq_some_iff.mp h
   have hp : i < p.functions.val.length := by omega
-  obtain ⟨_, withReds, inserted, rebuilt, _⟩ :=
-    Sim.SsaToMach.LowerRtProgram.lower_function_certified cert (each i hi hp)
-  have header := (Sim.SsaToMach.LowerRtProgram.DomainShape.certified_function_shape inserted rebuilt).1
   have sameId : lf.ssa.id = p.functions.val[i].id := by
-    have := congrArg (fun f : ssa.SsaFunction => f.id) header
+    have := (Sim.SsaToMach.LowerRtProgram.DomainShape.certified_ids cert (each i hi hp)).1
     rw [hlf] at this
-    simpa [Sim.SsaToMach.LowerRtPlacement.functionHeader] using this
+    exact this
   rw [sameId]
   exact ids i _ (List.getElem?_eq_getElem hp)
+
+/-- **`FunctionIds` of the optimized program for every certified compilation**: the certified build
+does not optimize, and the lift numbers every function by its row. -/
+theorem CompileSpec.optimizedIds {raw : List (Slice Std.U8)} {target : Target}
+    {witness : witness.ProgramWitness} {extra : Slice ssa.FuncId} {st : Stages}
+    (compiled : CompileSpec certifiedMode raw target witness extra st) :
+    BeamcProofs.Opt.FullPassSound.Gvn.FunctionIds st.optimized := by
+  have opt := compiled.optimized
+  simp only [OptimizeStep, certified_certifiedMode, ↓reduceIte] at opt
+  rw [opt.2]; exact lift_functionIds compiled.lifted
 
 /-- **`FunctionIds` of the lowered program for every certified compilation** (ENTRY-LINK's `ids`
 input, `Top/EntryLink.lean`). -/
@@ -62,10 +69,6 @@ theorem CompileSpec.functionIds {raw : List (Slice Std.U8)} {target : Target}
     {witness : witness.ProgramWitness} {extra : Slice ssa.FuncId} {st : Stages}
     (compiled : CompileSpec certifiedMode raw target witness extra st) :
     BeamcProofs.Opt.FullPassSound.Gvn.FunctionIds (loweredProgram st.optimized st.low) := by
-  have opt := compiled.optimized
-  simp only [OptimizeStep, certified_certifiedMode, ↓reduceIte] at opt
-  have core : BeamcProofs.Opt.FullPassSound.Gvn.FunctionIds st.optimized := by
-    rw [opt.2]; exact lift_functionIds compiled.lifted
-  exact lowered_functionIds certifiedMode_lowerRt compiled.lowered core
+  exact lowered_functionIds certifiedMode_lowerRt compiled.lowered compiled.optimizedIds
 
 end BeamcProofs.Top

@@ -866,6 +866,7 @@ theorem lowHop_all : Stmt.lowHop := by
   have hopt := run.optimized_eq
   obtain ⟨_, _, _, spec, _, _⟩ := run
   refine lowHop_generic model.runtime certified_lowerRt spec.lowered (hopt ▸ inLinks) ?_
+    spec.optimizedIds
   intro f _ n arity pc found
   unfold linkExternal at found
   split at found <;> cases found

@@ -131,7 +131,18 @@ theorem lower_function_with_atom_stackmaps {f : ssa.SsaFunction} {all : U32} {mo
       · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
         split at run
         · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
-          exact lower_split_function_stackmaps run
+          split at run
+          · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+            split at run
+            · obtain ⟨⟨_, ok1⟩, _, run⟩ := (bind_eq_ok _ _ _).mp run
+              cases ok1
+              · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+                cases Result.ok_injective run
+              · exact lower_split_function_stackmaps run
+            · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+              cases Result.ok_injective run
+          · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+            exact lower_split_function_stackmaps run
         · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
           cases Result.ok_injective run
     · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -145,6 +156,11 @@ theorem lower_program_stackmaps {prog : ssa.SsaProgram} {target : Target} {mode 
     (run : lower_rt.lower_program_mode prog target mode = ok (.Ok low)) :
     ∀ i (h : i < low.functions.val.length), LoweredSound low.functions.val[i] := by
   unfold lower_rt.lower_program_mode lower_rt.lower_program_mode_loop at run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  split at run
+  on_goal 2 =>
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases Result.ok_injective run
   obtain ⟨all, _, run⟩ := (bind_eq_ok _ _ _).mp run
   refine BeamcProofs.Opt.Escape.loop_success _
     (fun (p : alloc.vec.Vec lower_rt.LowFunction × Usize) =>

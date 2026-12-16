@@ -101,7 +101,8 @@ EXTRA = [
 ]
 
 # The certified split (stage 101, Route B): `split_wide_ops_checked` and the check of each split
-# row (`split_chunks_ok`), with their loops.
+# row (`split_chunks_ok`), with their loops, and the scan that no wide failure edge enters an
+# exception landing (`wide_fails_plain`).
 CHECKED_SPLIT = [
     "lower_rt.split_wide_ops_checked",
     "lower_rt.types_extend",
@@ -115,6 +116,14 @@ CHECKED_SPLIT = [
     "lower_rt.map_get_row",
     "lower_rt.map_get_dsts_ok",
     "lower_rt.map_get_chunks_ok",
+    "lower_rt.wide_fails_plain",
+    "lower_rt.block_plain",
+    "lower_rt.is_runtime_check",
+    "lower_rt.is_landing",
+    "lower_rt.is_split_kind",
+    "lower_rt.split_kind_fail",
+    "lower_rt.export_rows_arity",
+    "lower_rt.exports_fit_mode",
 ]
 
 
