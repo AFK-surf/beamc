@@ -2200,6 +2200,74 @@ mod tests {
         assert_eq!((st.heap0, st.room), (h, 32));
     }
 
+    /// Read leaves decode only in their exact shapes: `in_flags` with no operands, `in_reg(r)`
+    /// for `r < IN_REG_LIMIT` with no operands, `in_mem(a, w)` for `w < 256` with no second
+    /// operand; the term-compare segment ops are exactly two (`exact` 0 / 1).
+    #[test]
+    fn leaves_and_term_cmp_segments_decode_exactly() {
+        let x = 7u32;
+        let o = |k: u32, a: u32, b: u32| Node::Opaque(k, a, b);
+        assert_eq!(leaf(in_flags()), Some(Leaf::Flags));
+        assert_eq!(leaf(o(OPQ_IN_FLAGS, x, NONE)), None);
+        assert_eq!(leaf(in_reg(0)), Some(Leaf::Reg(0)));
+        assert_eq!(leaf(in_reg(IN_REG_LIMIT - 1)), Some(Leaf::Reg(IN_REG_LIMIT - 1)));
+        assert_eq!(leaf(o(OPQ_IN_REG + IN_REG_LIMIT, NONE, NONE)), None);
+        assert_eq!(leaf(o(OPQ_IN_REG + 3, x, NONE)), None);
+        assert_eq!(leaf(o(OPQ_IN_REG + 3, NONE, x)), None);
+        assert_eq!(leaf(in_mem(x, 8)), Some(Leaf::Mem(x, 8)));
+        assert_eq!(leaf(o(OPQ_IN_MEM + 255, x, NONE)), Some(Leaf::Mem(x, 255)));
+        assert_eq!(leaf(o(OPQ_IN_MEM + 256, x, NONE)), None);
+        assert_eq!(leaf(o(OPQ_IN_MEM + 300, x, NONE)), None);
+        assert_eq!(leaf(o(OPQ_IN_MEM + 8, x, x)), None);
+        assert_eq!(leaf(Node::Val(1)), None);
+        assert_eq!(term_cmp_seg_of(o(OPQ_TERM_CMP_SEG, x, x)), Some(0));
+        assert_eq!(term_cmp_seg_of(o(OPQ_TERM_CMP_SEG + 1, x, x)), Some(1));
+        assert_eq!(term_cmp_seg_of(o(OPQ_TERM_CMP_SEG + 2, x, x)), None);
+        assert_eq!(term_cmp_seg_of(o(OPQ_TERM_CMP_SEG - 1, x, x)), None);
+        assert_eq!(term_cmp_seg_of(Node::Val(1)), None);
+    }
+
+    /// `branch_facts`: an equality that holds on the taken side (`==` taken, `!=` not taken)
+    /// against a constant records a primary tag (boxed or list, masked by the primary mask) or
+    /// an object size (a header word `Load(w - 2)` equal to a header); nothing otherwise.
+    #[test]
+    fn branch_facts_record_tags_and_sizes_on_the_equal_side() {
+        use crate::abi::*;
+        use crate::ssa_sym::sym::cond_code;
+        let mut ar = Arena::new();
+        let w = ar.val(1);
+        let mask = ar.imm(TAG_PRIMARY_MASK);
+        let tagged = ar.alu(AluOp::And, w, mask);
+        let boxed = ar.imm(TAG_PRIMARY_BOXED);
+        let other_tag = ar.imm(3);
+        let eq = cond_code(crate::mach::Cond::Eq);
+        let ne = cond_code(crate::mach::Cond::Ne);
+        let run = |ar: &mut Arena, c: u8, p: u32, q: u32, taken: bool| {
+            let n = ar.intern_ck(Node::SetCC(c, p, q));
+            let mut st = MState::new();
+            branch_facts(ar, &mut st, n, taken);
+            (st.tags, st.sizes)
+        };
+        let tag = alloc::vec![(w, TAG_PRIMARY_BOXED)];
+        assert_eq!(run(&mut ar, eq, tagged, boxed, true), (tag.clone(), Vec::new()));
+        assert_eq!(run(&mut ar, ne, tagged, boxed, false), (tag, Vec::new()));
+        assert_eq!(run(&mut ar, eq, tagged, boxed, false), (Vec::new(), Vec::new()));
+        assert_eq!(run(&mut ar, ne, tagged, boxed, true), (Vec::new(), Vec::new()));
+        assert_eq!(run(&mut ar, eq, tagged, other_tag, true), (Vec::new(), Vec::new()));
+        // Header words: `w - 2`, a header (`h & 3 == 0`) of arity 2.
+        let km2 = ar.imm((-2i64) as u64);
+        let hdr_addr = ar.add(w, km2, false);
+        let hdr = ar.intern_ck(Node::Load(hdr_addr, 0));
+        let h = ar.imm(2 << HDR_ARITY_SHIFT);
+        assert_eq!(run(&mut ar, eq, hdr, h, true), (Vec::new(), alloc::vec![(w, 3)]));
+        let not_hdr = ar.imm((2 << HDR_ARITY_SHIFT) | 2);
+        assert_eq!(run(&mut ar, eq, hdr, not_hdr, true), (Vec::new(), Vec::new()));
+        let k6 = ar.imm(6);
+        let field_addr = ar.add(w, k6, false);
+        let field = ar.intern_ck(Node::Load(field_addr, 0));
+        assert_eq!(run(&mut ar, eq, field, h, true), (Vec::new(), Vec::new()));
+    }
+
     #[test]
     fn regions_separate_stack_ctx_and_term_objects() {
         let mut ar = Arena::new();
