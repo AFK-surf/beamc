@@ -361,9 +361,10 @@ def main():
     def mfa_of(e, row, a):
         x = a[args[1]]
         if e["callee"] == "rt.ApplyMfa":
-            # beamrt_apply_mfa(ctx, M, F, Arity): an atom, an atom, a small integer
+            # beamrt_apply_mfa(ctx, M, F, Arity): two atom terms and the arity as a raw u64
+            # (`resolve_mfa_impl(ctx, m: u64, f: u64, arity: u64)`)
             m, f, nw = x, a[args[2]], a[args[3]]
-            n = nw >> 4 if nw & 0xF == 0xF else -1
+            n = nw if nw < 256 else -1
             if atoms and m & 0x3F == 0x0B and f & 0x3F == 0x0B and m >> 6 < len(atoms) and f >> 6 < len(atoms):
                 return "%s:%s/%d" % (atoms[m >> 6], atoms[f >> 6], n), max(n, 0)
             return "word%#x:word%#x/%d" % (m, f, n), max(n, 0)
