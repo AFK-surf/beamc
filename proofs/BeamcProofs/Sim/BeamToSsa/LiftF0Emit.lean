@@ -663,6 +663,15 @@ theorem read_hstack (s : FnLift) (input : LiftInput) (a : beam.BeamArg) (at' : U
     obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
     rfl
+  · -- YReg: a register read emits nothing
+    obtain ⟨o, ho, run⟩ := (bind_eq_ok _ _ _).mp run
+    simp only [FnLift.rid] at ho
+    obtain ⟨i, _, ho⟩ := (bind_eq_ok _ _ _).mp ho
+    obtain rfl := (Result.ok_injective ho).symm
+    simp only at run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    rfl
   · -- Nil
     simp only [FnLift.rid, bind_ok] at run
     obtain ⟨⟨vi, s1⟩, nilRun, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -1289,23 +1298,23 @@ theorem emit_callFun2 : EmitOk specCallFun2 := by
 
 /-- Clearing the Y bindings (`kill_y`) touches only the registers: the rows, the frame and the
 cursor stay. -/
-theorem kill_y_steps {avoid rows : Nat} (s : FnLift) (good : Good direct avoid rows s) :
-    Post (FnLift.kill_y s) (fun after => Steps direct avoid rows s after) := by
+theorem kill_y_steps {avoid rows : Nat} (s : FnLift) (good : Good direct made avoid rows s) :
+    Post (FnLift.kill_y s) (fun after => Steps direct made avoid rows s after) := by
   intro after run
   rw [(LiftFrame.kill_y_fields run).1]
   exact ⟨good, ⟨rfl, rfl, rfl, rfl, rfl⟩, rfl⟩
 
 /-- `init_yregs`: one `ConstNil` row and one register write per listed Y register. -/
 theorem lift_init_yregs_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (a : Slice beam.BeamArg)
-    (idx : Usize) (good : Good direct avoid rows s) :
-    Post (FnLift.lift_init_yregs s input a idx) (fun out => Steps direct avoid rows s out.2) := by
+    (idx : Usize) (good : Good direct made avoid rows s) :
+    Post (FnLift.lift_init_yregs s input a idx) (fun out => Steps direct made avoid rows s out.2) := by
   rintro ⟨res, after⟩ run
   unfold FnLift.lift_init_yregs at run
   obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
   unfold FnLift.lift_init_yregs_loop at run
-  refine LiftEmissionGrowth.post_loop (invariant := fun (c : FnLift × Usize) => Steps direct avoid rows s c.1)
-    (property := fun out : (core.result.Result Unit CompileError) × FnLift => Steps direct avoid rows s out.2)
+  refine LiftEmissionGrowth.post_loop (invariant := fun (c : FnLift × Usize) => Steps direct made avoid rows s c.1)
+    (property := fun out : (core.result.Result Unit CompileError) × FnLift => Steps direct made avoid rows s out.2)
     (Steps.refl good) ?_ _ run
   rintro ⟨cur, k⟩ held out step
   unfold FnLift.lift_init_yregs_loop.body at step
@@ -1342,7 +1351,7 @@ theorem emit_allocate : EmitOk specAllocate := by
   rw [h] at run
   reduce_at run
   obtain ⟨⟨r, s1⟩, stackRun, run⟩ := (bind_eq_ok _ _ _).mp run
-  have step : Steps direct avoid rows s s1 := by
+  have step : Steps direct made avoid rows s s1 := by
     unfold FnLift.lift_stack at stackRun
     obtain ⟨s2, killRun, stackRun⟩ := (bind_eq_ok _ _ _).mp stackRun
     have killed := kill_y_steps s good _ killRun
@@ -1372,7 +1381,7 @@ theorem emit_deallocate : EmitOk specDeallocate := by
   rw [h] at run
   reduce_at run
   obtain ⟨⟨r, s1⟩, stackRun, run⟩ := (bind_eq_ok _ _ _).mp run
-  have step : Steps direct avoid rows s s1 := by
+  have step : Steps direct made avoid rows s s1 := by
     unfold FnLift.lift_stack at stackRun
     obtain ⟨s2, killRun, stackRun⟩ := (bind_eq_ok _ _ _).mp stackRun
     have killed := kill_y_steps s good _ killRun
@@ -1401,7 +1410,7 @@ theorem emit_allocateHeap : EmitOk specAllocateHeap := by
   rw [h] at run
   reduce_at run
   obtain ⟨⟨r, s1⟩, stackRun, run⟩ := (bind_eq_ok _ _ _).mp run
-  have step : Steps direct avoid rows s s1 := by
+  have step : Steps direct made avoid rows s s1 := by
     unfold FnLift.lift_stack at stackRun
     obtain ⟨s2, killRun, stackRun⟩ := (bind_eq_ok _ _ _).mp stackRun
     have killed := kill_y_steps s good _ killRun
@@ -1435,7 +1444,7 @@ theorem emit_initYregs : EmitOk specInitYregs := by
   rw [h] at run
   reduce_at run
   obtain ⟨⟨r, s1⟩, stackRun, run⟩ := (bind_eq_ok _ _ _).mp run
-  have step : Steps direct avoid rows s s1 := by
+  have step : Steps direct made avoid rows s s1 := by
     unfold FnLift.lift_stack at stackRun
     obtain ⟨⟨r', s2⟩, initRun, stackRun⟩ := (bind_eq_ok _ _ _).mp stackRun
     have inited := lift_init_yregs_f0 s input _ idx good _ initRun
@@ -1466,8 +1475,7 @@ theorem emit_initYregs : EmitOk specInitYregs := by
 theorem emits_all : ∀ spec ∈ admittedSpecs, EmitOk spec :=
   forall_spec emit_label emit_funcInfo emit_intCodeEnd emit_call emit_callLast emit_callOnly emit_return
     emit_move emit_callExtOnly emit_line emit_testHeap
-    emit_callFun emit_makeFun emit_callFun2
-    emit_move emit_callExtOnly emit_line emit_testHeap emit_allocate emit_allocateHeap emit_deallocate
+    emit_callFun emit_makeFun emit_callFun2 emit_allocate emit_allocateHeap emit_deallocate
     emit_initYregs
 
 /-- One admitted instruction keeps the rows good and the frame. Only `func_info` raises, and only

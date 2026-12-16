@@ -1381,8 +1381,7 @@ theorem proj_initYregs : ProjOk LiftAdmit.specInitYregs := by
 theorem projects_all : ∀ spec ∈ LiftAdmit.admittedSpecs, ProjOk spec :=
   LiftAdmit.forall_spec proj_label proj_funcInfo proj_intCodeEnd proj_call proj_callLast proj_callOnly
     proj_return proj_move proj_callExtOnly proj_line proj_testHeap
-    proj_callFun proj_makeFun proj_callFun2
-    proj_return proj_move proj_callExtOnly proj_line proj_testHeap proj_allocate proj_allocateHeap
+    proj_callFun proj_makeFun proj_callFun2 proj_allocate proj_allocateHeap
     proj_deallocate proj_initYregs
 
 /-- Every admitted instruction of a decoded module lowers under the reference front end. -/

@@ -55,6 +55,7 @@ theorem image_fetched {si : LiftGuard.SourceInstruction} (h : AdmittedSource si)
     cases hp with
     | move => exact .source (.exec _ _ _ _ .move hf)
     | gcSafepoint w => exact .source (.exec _ _ _ _ (.gcSafepoint w) hf)
+    | nilFill n => exact .source (.exec _ _ _ _ (.nilFill n) hf)
   | callLocal spc args mode hm =>
     rcases hm with rfl | rfl
     · exact .source (.callLocal _ _ _ (.inl rfl))
