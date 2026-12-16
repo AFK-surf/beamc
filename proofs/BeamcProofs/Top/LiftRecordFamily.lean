@@ -2426,7 +2426,7 @@ and name atoms are the lifter's (`global_atom`). -/
 theorem native_record_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame) {external : Exports}
-    (projected : LiftSsaExt.program core external funIndex = some program)
+    (projected : LiftSsaExt.program core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop)
@@ -2510,7 +2510,7 @@ scope is the lifter's (`external` for the exported-only test, otherwise the curr
 theorem record_accessible_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame) {external : Exports}
-    (projected : LiftSsaExt.program core external funIndex = some program)
+    (projected : LiftSsaExt.program core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop)
