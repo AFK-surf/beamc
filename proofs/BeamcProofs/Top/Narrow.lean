@@ -243,7 +243,7 @@ private theorem test_opcode_of_mem {op : U16} (m : op.val ∈ testOpcodes) :
 
 /-- `test_shape` accepts a fail label and one or more narrow sources. -/
 private theorem test_shape_true {args : Slice beam.BeamArg} (h : ssa.program.test_shape args = ok true) :
-    ∃ (l : U32) (rest : List beam.BeamArg), args.val = .Label l :: rest ∧ rest ≠ [] ∧
+    ∃ (l : U32) (rest : List beam.BeamArg), args.val = .Label l :: rest ∧ l.val ≠ 0 ∧ rest ≠ [] ∧
       ∀ a ∈ rest, F0Src a := by
   unfold ssa.program.test_shape at h
   by_cases short : Slice.len args < 2#usize
@@ -255,16 +255,22 @@ private theorem test_shape_true {args : Slice beam.BeamArg} (h : ssa.program.tes
     simp only [Slice.len] at this
     scalar_tac
   obtain ⟨_, firstEq⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ firstRun
-  obtain ⟨label, rfl⟩ : ∃ l, first = .Label l := by
-    cases first <;> first | exact ⟨_, rfl⟩ | simp at h
-  simp only [↓reduceIte] at h
+  obtain ⟨lab, labRun, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   unfold ssa.program.test_shape_loop at h
   have q := loop_success _
-    (fun s : Bool × Usize => (fun all k => 1 ≤ k.val ∧ (all = true → ∀ j (hj : j < args.val.length),
-      1 ≤ j → j < UScalar.val k → F0Src args.val[j])) s.1 s.2)
-    (fun r : Bool => r = true → ∀ j (hj : j < args.val.length), 1 ≤ j → F0Src args.val[j]) ?_ ?_
-    (true, 1#usize) _ ⟨by simp, fun _ j _ h1 h2 => by simp at h2; omega⟩ h rfl
-  · obtain ⟨tail, split⟩ : ∃ tail, args.val = .Label label :: tail := by
+    (fun s : Bool × Usize => (fun all k => 1 ≤ k.val ∧ (all = true → lab = true ∧
+      ∀ j (hj : j < args.val.length), 1 ≤ j → j < UScalar.val k → F0Src args.val[j])) s.1 s.2)
+    (fun r : Bool => r = true → lab = true ∧ ∀ j (hj : j < args.val.length), 1 ≤ j → F0Src args.val[j])
+    ?_ ?_ (lab, 1#usize) _ ⟨by simp, fun t => ⟨t, fun j _ h1 h2 => by simp at h2; omega⟩⟩ h rfl
+  · obtain ⟨labTrue, q⟩ := q rfl
+    obtain ⟨label, rfl, nz⟩ : ∃ l, first = .Label l ∧ l.val ≠ 0 := by
+      subst labTrue
+      cases first <;> simp at labRun
+      rename_i l
+      refine ⟨l, rfl, fun z => ?_⟩
+      have : l = 0#u32 := UScalar.eq_of_val_eq (by simp [z])
+      simp [this] at labRun
+    obtain ⟨tail, split⟩ : ∃ tail, args.val = .Label label :: tail := by
       cases e : args.val with
       | nil => simp [e] at long
       | cons x tail =>
@@ -272,7 +278,7 @@ private theorem test_shape_true {args : Slice beam.BeamArg} (h : ssa.program.tes
         have : args.val[0]'(by omega) = x := by simp [e]
         rw [← firstEq] at this
         rw [this]
-    refine ⟨label, tail, split, ?_, fun a mem => ?_⟩
+    refine ⟨label, tail, split, nz, ?_, fun a mem => ?_⟩
     · intro nil; rw [nil] at split; rw [split] at long; simp at long
     · obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem mem
       have := q (j + 1) (by rw [split]; simp; omega) (by omega)
@@ -292,14 +298,16 @@ private theorem test_shape_true {args : Slice beam.BeamArg} (h : ssa.program.tes
       simp only [Prod.mk.injEq] at e
       obtain ⟨rfl, rfl⟩ := e
       have kv := succ_val hk1
-      refine ⟨by omega, fun t j hj h1 h2 => ?_⟩
+      refine ⟨by omega, fun t => ?_⟩
       cases b
       · simp only [Bool.false_eq_true, ↓reduceIte] at hall1
         cases Result.ok_injective hall1; cases t
       · simp only [↓reduceIte] at hall1
         cases Result.ok_injective hall1
+        obtain ⟨labTrue, inv⟩ := inv t
+        refine ⟨labTrue, fun j hj h1 h2 => ?_⟩
         rcases Nat.lt_or_ge j k.val with lt2 | ge
-        · exact inv t j hj h1 lt2
+        · exact inv j hj h1 lt2
         · have : j = k.val := by omega
           subst this
           exact narrow_src_true hb
@@ -320,8 +328,9 @@ private theorem test_shape_true {args : Slice beam.BeamArg} (h : ssa.program.tes
       have ge : args.val.length ≤ k.val := by have := slt.not.mp lt; omega
       have e := ControlFlow.done.inj (Result.ok_injective step)
       subst e
-      intro t j hj h1
-      exact inv t j hj h1 (by omega)
+      intro t
+      obtain ⟨labTrue, inv⟩ := inv t
+      exact ⟨labTrue, fun j hj h1 => inv j hj h1 (by omega)⟩
 
 private theorem narrow_instr_conj {ins : beam.BeamInstr} (h : ssa.program.narrow_instr ins = ok true) :
     NarrowConj ins := by
@@ -401,9 +410,9 @@ private theorem narrow_instr_conj {ins : beam.BeamInstr} (h : ssa.program.narrow
         obtain ⟨width, hw, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
         by_cases len : alloc.vec.Vec.len ins.args = width
         · simp only [len, ↓reduceIte] at h
-          obtain ⟨l, rest, split, _, srcs⟩ := test_shape_true h
+          obtain ⟨l, rest, split, nz, _, srcs⟩ := test_shape_true h
           have argsEq : ins.args.val = .Label l :: rest := by rw [← split, BeamcProofs.Ssa.deref_val]
-          refine ⟨l, rest, argsEq, ?_, srcs⟩
+          refine ⟨l, rest, argsEq, nz, ?_, srcs⟩
           have lenv : ins.args.val.length = width.val := by
             have := congrArg UScalar.val len
             simpa [alloc.vec.Vec.len] using this
