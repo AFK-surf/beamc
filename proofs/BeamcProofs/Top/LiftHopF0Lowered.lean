@@ -196,26 +196,6 @@ theorem lowered_frame_inert {ctx : Frontend.Context} {pc : Nat} {ins : beamc_cor
     simp only [lowerSingle, inert] at ref
     split at ref <;> simp_all
 
-/-- `allocate_heap` (13) lowers to the heap test of `test_heap` and `init_yregs` (172) to a `nil`
-fill of its Y registers: one `exec` of an admitted primitive, no source, no failure. -/
-theorem lowered_frame_exec {ctx : Frontend.Context} {pc : Nat} {ins : beamc_core.beam.BeamInstr}
-    {is : List FullBeam.Instr} (op : ins.opcode.val = 13 ∨ ins.opcode.val = 172)
-    (ref : Frontend.lowerInstruction ctx pc ins = some is) :
-    ∃ p dsts, is = [.exec p [] dsts none] ∧ LiftAdmitKinds.AdmittedPrim p := by
-  rcases op with op | op <;>
-  · simp only [Frontend.lowerInstruction, op] at ref
-    generalize ins.args.val = args at ref
-    simp only [lowerSingle, lowerComparison, lowerBits, lowerStructured, lowerFloat, lowerBitsExtra,
-      lowerRecords, lowerFrameAndTypes, Option.orElse_eq_orElse] at ref
-    split at ref <;> (try simp at ref)
-    all_goals first
-      | (obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp ref
-         exact ⟨_, _, rfl, .gcSafepoint _⟩)
-      | (simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at ref
-         obtain ⟨_, _, rfl⟩ := ref
-         first | exact ⟨_, _, rfl, .gcSafepoint _⟩ | exact ⟨_, _, rfl, .nilFill _⟩)
-      | (exfalso; simp_all [comparison])
-
 /-- What a local tail call (`call_last` 5 / `call_only` 6) lowers to: `callLocal` of the entry PC of
 the function its label enters (the label is resolved to an instruction index after a `func_info`
 of the call's arity, `Frontend.callLocal`), with the X registers as arguments. -/
@@ -412,13 +392,25 @@ theorem lowers_deallocate : LowersOk LiftAdmit.specDeallocate := by
 
 theorem lowers_allocateHeap : LowersOk LiftAdmit.specAllocateHeap := by
   lowers_start LiftAdmit.mem_allocateHeap
-  obtain ⟨p, dsts, rfl, prim⟩ := lowered_frame_exec (.inl op) ref
-  exact ⟨_, rfl, .exec _ _ _ _ prim .noFail⟩
+  obtain ⟨n, hp, k, h⟩ := _shape
+  have e : Frontend.lowerInstruction ctx pc ins = some [.exec (.gcSafepoint hp.val) [] []] := by
+    simp only [Frontend.lowerInstruction, op, h]; rfl
+  rw [e] at ref
+  obtain rfl := (Option.some.inj ref).symm
+  exact ⟨_, rfl, .exec _ _ _ _ (.gcSafepoint _) .noFail⟩
 
+open private yRegister from BeamcProofs.Frontend.DecodeInstructions in
 theorem lowers_initYregs : LowersOk LiftAdmit.specInitYregs := by
   lowers_start LiftAdmit.mem_initYregs
-  obtain ⟨p, dsts, rfl, prim⟩ := lowered_frame_exec (.inr op) ref
-  exact ⟨_, rfl, .exec _ _ _ _ prim .noFail⟩
+  obtain ⟨items, h, _⟩ := _shape
+  have e : Frontend.lowerInstruction ctx pc ins = Option.map (· :: [])
+      (do let dsts ← items.val.mapM yRegister; return FullBeam.Instr.exec (.nilFill dsts.length) [] dsts) := by
+    simp only [Frontend.lowerInstruction, op, h]; rfl
+  rw [e] at ref
+  simp only [Option.map_eq_some_iff, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+    Option.some.injEq] at ref
+  obtain ⟨_, ⟨ds, _, rfl⟩, rfl⟩ := ref
+  exact ⟨_, rfl, .exec _ _ _ _ (.nilFill _) .noFail⟩
 
 /-- **The `lowers` field of every entry.** -/
 theorem lowers_all : ∀ spec ∈ LiftAdmit.admittedSpecs, LowersOk spec :=
