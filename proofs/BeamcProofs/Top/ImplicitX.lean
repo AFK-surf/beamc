@@ -38,7 +38,9 @@ theorem implicit_x_call_fun2 {ins : beamc_core.beam.BeamInstr} {n : U64} (op : i
     cases a0 <;> simp only [BeamcCore.Lift.ssa.lift.uval] <;>
       first | exact ⟨_, rfl⟩ | (split <;> exact ⟨_, rfl⟩)
   split
-  · rename_i hz; simp only [decide_eq_true_eq] at hz; omega
+  · rename_i hz; simp only [decide_eq_true_eq] at hz
+    have len : ins.args.val.length ≠ 0 := by omega
+    exact absurd hz len
   · rw [BeamcProofs.Sim.BeamToSsa.LiftRegisters.indexed_of_getElem? ins.args 0#usize _ h0, bind_ok, hu0, bind_ok,
       bind_ok, op]
     simp only [BeamcProofs.Sim.BeamToSsa.LiftRegisters.indexed_of_getElem? ins.args 1#usize _ h1, bind_ok,
