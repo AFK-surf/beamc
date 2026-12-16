@@ -4913,9 +4913,10 @@ mod path_check {
                 c2 = branch_join(term_sym(tt, &ops), &edges[1]);
             }
         }
-        // T's defs are left unbound (`NONE`), not restored: the walk does not run T on this
-        // step, so no value of T may be read after it (a read is refused, `has_none`; under SSA
-        // dominance none occurs), and the walk's env relation holds on both arms (B3).
+        // T's defs are left unbound (`NONE`, and not readable: `assume_row`), not restored: the
+        // walk does not run T on this step, so a later read of one of T's values gets only its
+        // constant node (the same on both arms) or is refused (`has_none`); the walk's env
+        // relation holds on both arms without an SSA-dominance premise (B3, review B).
         let mut j = 0;
         while j < saved.len() {
             ps.env[saved[j].0] = NONE;
@@ -4944,11 +4945,15 @@ mod path_check {
                     return false;
                 }
                 let u = s.defs[0].0 .0 as usize;
-                if u >= ps.env.len() {
+                if u >= ps.env.len() || u >= ps.readable.len() {
                     return false;
                 }
                 saved.push((u, ps.env[u]));
                 ps.env[u] = s.defs[0].1;
+                // Not readable from the start contract either: after the step a read of `u`
+                // must not fall back to its start value `Val(u)` (`src_val`), which the
+                // `c1`-true run (T just redefined `u`) does not have (review B on #1820).
+                ps.readable[u] = false;
                 true
             }
             _ => false,
@@ -6878,6 +6883,27 @@ mod path_check {
             assert_eq!(check(make_header(HDR_TUPLE, 3), on_hdr), CC_DECIDE);
             // A word rule that does not decide `test_arity` false refuses it too.
             assert_eq!(check(h2, Decision::FromTgtWord { step: 3, rule: W_TYPE_SET, first: 0, count: 1 }), CC_DECIDE);
+            // A T def that the start contract makes readable (a value of an earlier iteration)
+            // and is read after F: after the joined step it is neither bound nor readable, so the
+            // read cannot fall back to its start value (`Val(2)`) and the path is refused; the
+            // same read is fine when `is_tuple` false is decided directly (the tag fails).
+            let mut g = f.clone();
+            g.blocks[0].params = alloc::vec![ValId(0), ValId(2)];
+            g.blocks[3].term = SsaTerm::Return(alloc::vec![ValId(2)]);
+            let two = Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0 };
+            let check2 = |hdr: u64| {
+                let mut ar = Arena::new();
+                let mut s0 = seg(&mut ar, hdr);
+                let r1 = ar.intern(in_reg(1));
+                s0.ends[1] = (5, SegEnd::Return { vals: alloc::vec![r1] });
+                s0.ends[2] = (6, SegEnd::Return { vals: alloc::vec![r1] });
+                let mut c = cert(on_hdr);
+                let term = LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(0) };
+                let t2 = LocMeaning::Val { lane: crate::certfmt::LANE_BOOL, e: ValExpr::Val(2) };
+                c.contracts = alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term), (MachLoc::Reg(1), t2)])];
+                check_mach(&mut ar, &g, &any_facts(&g), &[s0], &c, &two)
+            };
+            assert_eq!(check2(h2), CC_UNLISTED);
         }
 
         /// `IsTaggedTuple`: `r0 & 3 == 2`, `[r0 - 2] == hdr`, `[r0 + 6] == atom`, each `jne ud2`.
