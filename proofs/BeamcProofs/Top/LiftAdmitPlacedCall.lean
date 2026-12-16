@@ -177,8 +177,8 @@ theorem closure_fold {runtime : Runtime World} {core : ssa.SsaProgram} [inst : L
   by_cases pos : 0 < tail.val
   · have returns := tail_site_returns setting allowed site plain uncaught found op tailRun
       (by simpa [UScalar.lt_equiv] using pos)
-    have forwards : LiftIndirect.forwardingReturn real.canonical { s.point with pc := s.point.pc + 1 } = true := by
-      simp [LiftIndirect.forwardingReturn, returns]
+    have forwards : LiftIndirect.forwardingReturn real.canonical
+        { s.point with pc := s.point.pc + 1 } = true := returns
     simp [LiftIndirect.foldInstruction, exact.mpr pos, forwards, pos]
   · have notSel : real.tailSites s.point = false := by
       cases h : real.tailSites s.point

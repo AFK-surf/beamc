@@ -131,8 +131,7 @@ theorem closure_call_stop {World : Type} {runtime : Runtime World} {core : ssa.S
     have selected : real.tailSites s.frame.point = true := (exact tail tailRun).mpr (by scalar_tac)
     have returns := tail_site_returns setting allowed site clear caught found op tailRun pos
     have forwards : LiftIndirect.forwardingReturn real.canonical
-        { s.frame.point with pc := s.frame.point.pc + 1 } = true := by
-      simp [LiftIndirect.forwardingReturn, returns]
+        { s.frame.point with pc := s.frame.point.pc + 1 } = true := returns
     have isTail : instruction = .tailClosure fnSrc args := by
       rw [image]
       simp [LiftIndirect.foldInstruction, selected, forwards]
@@ -170,8 +169,8 @@ theorem fold_tail {World : Type} {runtime : Runtime World} {core : ssa.SsaProgra
   have selected : real.tailSites s.point = true :=
     (real.tailExact _ setting.prog s t site tail clear caught ⟨ins, found, opcode16⟩ tailRun).mpr (by scalar_tac)
   have returns := tail_site_returns setting allowed site clear caught found op tailRun pos
-  have forwards : LiftIndirect.forwardingReturn real.canonical { s.point with pc := s.point.pc + 1 } = true := by
-    simp [LiftIndirect.forwardingReturn, returns]
+  have forwards : LiftIndirect.forwardingReturn real.canonical
+        { s.point with pc := s.point.pc + 1 } = true := returns
   simp [LiftIndirect.foldInstruction, selected, forwards]
 
 /-- Where the lifter keeps the call, the source's kept closure call stays. -/
