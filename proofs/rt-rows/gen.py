@@ -71,7 +71,7 @@ R={
 'erlang:module_loaded/1':(0,'-',EXC,0,1,'-','-','-',
  f'body=code_reg.rs:502-505;raises=code_reg.rs:459-463;{RAISE_PATH}','reads the code registry (world read)'),
 'erlang:spawn_opt/4':(0,'-',EXC,0,1,'ref,passthrough','world','-',
- f'body=exports.rs:2456-2474;raises=exports.rs:2458,2466,2336,2340,2342;{RAISE_PATH};world=scheduler::spawn_compiled -> make_process (new process, links, monitors, registered name);collects=scheduler.rs:3153-3158 (copy_args collects the new process heap, not the caller)','result pid or {pid, monitor ref}; arguments copied to the child'),
+ f'body=exports.rs:2456-2474;raises=exports.rs:2458,2466,2336,2340,2342;{RAISE_PATH};world=scheduler::spawn_compiled -> make_process (new process, links, monitors, registered name);collects=scheduler.rs:3153-3158 (copy_args collects the new process heap, not the caller)','result pid or {pid, monitor ref}; arguments copied to the child; relations (links / monitors / names) are World: R-RT-ROW-DATA footprint'),
 'erlang:register/2':(0,'-',EXC,0,1,'port','world','-',
  f'body=bif.rs:2737-2744;raises=bif.rs:2742;{RAISE_PATH};world=scheduler::register_name','second argument pid | port'),
 }
