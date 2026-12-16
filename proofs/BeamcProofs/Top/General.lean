@@ -161,16 +161,6 @@ theorem CertifiedRun.funs_empty {prod : Production} {raw : List (Slice Std.U8)} 
   rw [hfuns]
   exact ImageFuns.programFuns_certified hfin
 
-/-- **The run's FunT index table is empty** (`CompileSpec.funIndex_empty`): the certified build
-accepts only modules with an empty FunT, so the translations of `st.core` with the run's table are
-those without it (`FunIndexTop`). Before the switch only (row FUNINDEX-DEFAULT-DELETE): the switch PR
-deletes it with `CompileSpec.funIndex_empty`. -/
-theorem CertifiedRun.funIndex_empty {prod : Production} {raw : List (Slice Std.U8)} {target : Target}
-    {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img : Image}
-    (run : CertifiedRun prod raw target witness st img) : st.funIndex.Empty := by
-  obtain ⟨_, _, _, spec, _, _⟩ := run
-  exact CompileSpec.funIndex_empty spec
-
 /-! ## Closed statements (`Stmt.*`), what `General.stages.tsv` checks the lemmas against -/
 
 /-- `LIFT-HOP` in Front C's G0 shape (`Top/LiftHopGeneric.lean`, `liftHop_of_all`): for every
@@ -613,6 +603,19 @@ theorem realLiftOfRun_beam {prod : Production} {raw : List (Slice Std.U8)} {targ
     plan rawMods nms prep projected :
     (realLiftOfRun run link linkNames inFragment plan rawMods nms prep projected).beam = st.beam := rfl
 
+/-- `realLiftOfRun`'s FunT index table is the run's (`Stages.funIndex`, from the same prepared
+plan). -/
+theorem realLiftOfRun_funTable {prod : Production} {raw : List (Slice Std.U8)} {target : Target}
+    {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img : Image}
+    (run : CertifiedRun prod raw target witness st img) (link : Frontend.Linkage) linkNames inFragment
+    plan rawMods nms prep projected :
+    (realLiftOfRun run link linkNames inFragment plan rawMods nms prep projected).funTable =
+      some st.funIndex := by
+  show some (LiftFunIndex.funIndexOf plan) = some st.funIndex
+  congr 1
+  funext m id
+  simp [Stages.funIndex, prep]
+
 /-- **`LIFT-REAL-NONEMPTY` for every certified run** (narrow build): the run's lifter output is a
 `RealLift`, `realLiftOfRun`. -/
 theorem realLift_all : Stmt.realLift := by
@@ -742,12 +745,11 @@ theorem liftProject_all : Stmt.liftProject := by
 theorem liftHop_all : Stmt.liftHop := by
   intro W prod raw target witness st img run runtime link lifted linked linkNames inFragment
     plan rawMods nms prep projected atoms bifTable call process s start entry sboot
-  obtain ⟨std, accepted⟩ := reference_of_run run (linkExternal link)
-  rw [liftProgram_funIndex_run run.funIndex_empty accepted] at linked
   have run' := run
   obtain ⟨_, _, _, spec, _, _⟩ := run'
   obtain ⟨input, -, lifted', linked', proj, hop⟩ := LiftHopGeneric.liftHop_f0_wired spec runtime
     (realLiftOfRun run link linkNames inFragment plan rawMods nms prep projected) rfl atoms bifTable
+  rw [realLiftOfRun_funTable] at linked'
   obtain rfl : lifted' = lifted := Option.some.inj (linked'.symm.trans linked)
   have hargs : call.args.all (CallRep.accepts .term) = true := by
     cases h : call.args.all (CallRep.accepts .term) with

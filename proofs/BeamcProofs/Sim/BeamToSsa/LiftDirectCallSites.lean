@@ -8,6 +8,8 @@ namespace BeamcProofs.Sim.BeamToSsa.LiftMixed
 open Aeneas Aeneas.Std Result beamc_core BeamcCore.Opt
 open BeamcCore.Lift.ssa.lift (FnLift)
 
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+
 /-- An active cursor inside its block is followed by a successful run of the
 production dispatcher. The schedule cannot have ended there. -/
 theorem LinkedLift.emitsIn_dispatch {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction}
@@ -719,7 +721,7 @@ private theorem linked_call {f : ssa.SsaFunction} {base : Nat} {entry : List ssa
 /-- Compaction keeps a call's operands and renumbers its exception edge. The
 result is fetched at the cursor's linked PC. -/
 private theorem installed_call {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : Frame} (site : FramePlacement core s t)
-    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external funIndex = some program)
     (located : CoreToFullSsa.ModuleFunctionAt core site.fn site.base)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {id : ssa.FuncId} {args dsts : alloc.vec.Vec ssa.ValId} {handler : Option ssa.BlockId}
@@ -727,7 +729,7 @@ private theorem installed_call {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSs
     ∃ installed body, (installed = none ↔ handler = none) ∧
       site.row.instrs.val[site.offset]? = some (.CallDirect dsts id args installed) ∧
       program.lowerInstr (.ofProgram core) site.fn site.base site.entry.params.val
-        (.CallDirect dsts id args installed) (CoreToFullSsa.programLink core) = some body ∧
+        (.CallDirect dsts id args installed) (CoreToFullSsa.programLink core funIndex) = some body ∧
       program.fetch t.point = some body := by
   obtain ⟨visited, ids, _, width, _, _, reachable, _, retained⟩ :=
     LiftLayout.compacted_retained_block fits site.lifted.compaction
@@ -868,7 +870,8 @@ fetched target row, operand, saved frame, or later emission is supplied. -/
 structure DirectCallCursor (source : LiftGuard.SourceProgram) (program : LiftSsaExt.Program)
     {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World} (site : FramePlacement core s.frame t.frame) where
   external : Exports
-  projected : LiftSsaExt.program core external = some program
+  funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable
+  projected : LiftSsaExt.program core external funIndex = some program
   boxed : BoxedFunctions core
   uniqueFunctionIds : (core.functions.val.map (fun f => f.id.val)).Nodup
   labels : LocalLabels core site.lifted.input.mc.label_func.val site.fn.mod_atom.val

@@ -16,6 +16,8 @@ open Aeneas Aeneas.Std beamc_core BeamcCore.Opt Result Spec FullMachine
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open BeamcProofs.Opt.Extracted
 
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+
 /-- The active row of a live placement, as operand reads see it. -/
 structure RowSite (core : ssa.SsaProgram) [ProgOf core] (source target : Frame) where
   fn : ssa.SsaFunction
@@ -39,15 +41,15 @@ structure RowSite (core : ssa.SsaProgram) [ProgOf core] (source target : Frame) 
   litBase : state.lit_base = lifted.emitted.lit_base
   /-- A data instruction emitted into the row `i` rows past its prefix is fetched `i` rows past
   the target point. -/
-  fetchData : ∀ {program : LiftSsaExt.Program} {external : Exports},
-    LiftSsaExt.program core external = some program →
+  fetchData : ∀ {program : LiftSsaExt.Program} {external : Exports} {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable},
+    LiftSsaExt.program core external funIndex = some program →
     CoreToFullSsa.ModuleFunctionAt core fn base →
     lifted.emitted.blocks.val.length < ssa.verify.NONE.val →
     ∀ {instruction : ssa.SsaInstr} {i : Nat},
       original.instrs.val[prefixRow.instrs.val.length + i]? = some instruction →
       ssa.verify.instr_edge instruction = ok none →
       ∃ body, program.lowerInstr (.ofProgram core) fn base entry.params.val instruction
-        (CoreToFullSsa.programLink core) = some body ∧
+        (CoreToFullSsa.programLink core funIndex) = some body ∧
         program.fetch { target.point with pc := target.point.pc + i } = some body
 
 /-- `lit_base` is set when the function state is built and no emission step writes it. -/
@@ -81,7 +83,7 @@ def FramePlacement.toRowSite {core : ssa.SsaProgram} [ProgOf core] {s t : Frame}
   bindingsBelow := site.lifted.emitsIn_bindings site.emission
   litBase := site.lifted.emitsIn_lit_base site.emission
   fetchData := by
-    intro _ _ projected located fits _ _ emitted noEdge
+    intro _ _ _ projected located fits _ _ emitted noEdge
     exact site.fetch_data_instruction projected located fits emitted noEdge
 
 end BeamcProofs.Sim.BeamToSsa.LiftMixed

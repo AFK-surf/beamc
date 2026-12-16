@@ -20,6 +20,8 @@ open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Opt.FullPassSound (ExportedCall)
 
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+
 /-- **`NO-ERLANG-MODULE` (E1, narrow build, fail-closed; `CompileSpec.noErlangModule`).** No module
 of the real program is named `erlang`, so no export of it is `erlang:apply/2,3`, the one name the
 compiler resolves BIF first that the runtime does not register as a builtin. -/
@@ -32,7 +34,7 @@ lifter output has an entry in the full-form translation. -/
 def EntryF0 : Prop :=
   ∀ (core : BeamcCore.Opt.ssa.SsaProgram) (real : RealLift core), F0Only real → F0TailBif real →
     NoErlangModuleF0 real →
-    ∀ input, Opt.Extracted.CoreToFullSsa.programExt core (linkExternal real.link) = some input →
+    ∀ input, Opt.Extracted.CoreToFullSsa.programExt core (linkExternal real.link) real.funTable = some input →
     ∀ {World : Type} call (process : Process World) start,
       SourceBoot real.canonical call process start →
       call.args.all (CallRep.accepts .term) = true → ∃ s, call.entry input = some s
@@ -80,7 +82,7 @@ theorem export_id_function {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLif
 /-- A linked export id names a function entry of the full-form translation's export table. -/
 theorem programExt_export_of_id {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core)
     {input : FullSsa.Program}
-    (built : Opt.Extracted.CoreToFullSsa.programExt core (linkExternal real.link) = some input)
+    (built : Opt.Extracted.CoreToFullSsa.programExt core (linkExternal real.link) real.funTable = some input)
     {m n a : Nat} {id : BeamcCore.Opt.ssa.FuncId}
     (hid : (Opt.Extracted.CoreToFullSsa.programLink core).exportId m n a = some id) :
     ∃ pc, input.exports m n a = .function pc := by
@@ -92,7 +94,9 @@ theorem programExt_export_of_id {core : BeamcCore.Opt.ssa.SsaProgram} (real : Re
   obtain ⟨code, _, built⟩ := Option.bind_eq_some_iff.mp built
   cases Option.some.inj built
   refine ⟨pc, ?_⟩
-  simp only [hid, entry, Option.map_some, Option.getD_some]
+  have sameExport : (Opt.Extracted.CoreToFullSsa.programLink core real.funTable).exportId m n a =
+      (Opt.Extracted.CoreToFullSsa.programLink core).exportId m n a := rfl
+  simp [sameExport, hid, entry]
 
 /-- **`ENTRY-F0`**, from E1's label uniqueness and unique function ids. -/
 theorem entryF0_of (labels : LabelsUniqueF0) (unique : UniqueIds) : EntryF0 := by

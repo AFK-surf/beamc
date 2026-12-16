@@ -14,6 +14,8 @@ namespace BeamcProofs.Sim.BeamToSsa.LiftMixed
 open Aeneas Aeneas.Std Result beamc_core BeamcCore.Opt
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+
 /-- **Schedule split.** A numbered block inside a function schedule is emitted on it: the
 schedule reaches it, runs `lift_block` on it, and continues to its end. -/
 theorem schedule_split {input : LiftInput} {s0 : FnLift × Usize} {fin : FnLift × Usize}
@@ -324,7 +326,7 @@ theorem LinkedLift.entry_compacted {core : ssa.SsaProgram} [ProgOf core] {f : ss
 exports resolve to no function. -/
 theorem programExt_export_function {core : ssa.SsaProgram} {external : BeamcProofs.Spec.FullMachine.Exports}
     (outside : ∀ m n a pc, external m n a ≠ .function pc) {input : BeamcProofs.Spec.FullSsa.Program}
-    (built : BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt core external = some input)
+    (built : BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt core external funIndex = some input)
     {m n a pc : Nat} (found : input.exports m n a = .function pc) :
     ∃ f, f ∈ core.functions.val ∧ f.mod_atom.val = m ∧
       BeamcProofs.Opt.Extracted.CoreToFullSsa.ModuleFunctionAt core f pc := by
@@ -359,7 +361,7 @@ of that id is the function at the exported base. -/
 theorem real_export_callee {core : ssa.SsaProgram} [ProgOf core]
     {real : BeamcProofs.Top.LiftHopGeneric.RealLift core} {input : BeamcProofs.Spec.FullSsa.Program}
     (built : BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt core
-      (BeamcProofs.Top.linkExternal real.link) = some input)
+      (BeamcProofs.Top.linkExternal real.link) funIndex = some input)
     {m n a pc : Nat} (found : input.exports m n a = .function pc) :
     ∃ (id : ssa.FuncId) (g : ssa.SsaFunction) (info : BeamcCore.Opt.ssa.program.FuncInfo),
       core.functions.val[id.val]? = some g ∧ g.id = id ∧

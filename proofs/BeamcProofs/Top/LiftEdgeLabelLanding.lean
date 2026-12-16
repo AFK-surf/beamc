@@ -21,6 +21,8 @@ open BeamcCore.Lift
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open BeamcProofs.Ssa (bind_eq_ok vidx_ok push_ok add1_ok)
 
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+
 /-- A label block number names a block start at a `label` instruction carrying that label. -/
 def LabelStarts (code : alloc.vec.Vec beam.BeamInstr) (starts : alloc.vec.Vec Usize)
     (labels : alloc.vec.Vec U32) : Prop :=
@@ -264,7 +266,7 @@ terminator (the remapped one) translated, and translation checks each edge's ari
 compacted target, which keeps the emitted parameters. -/
 theorem FramePlacement.row_edge_arity {core : ssa.SsaProgram} [ProgOf core] {s t : Frame}
     (site : FramePlacement core s t) {program : LiftSsaExt.Program} {external : Exports}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program core external funIndex = some program)
     (located : CoreToFullSsa.ModuleFunctionAt core site.fn site.base)
     {origin : Nat} {source : ssa.SsaBlock}
     (originAt : site.lifted.emitted.blocks.val[origin]? = some source)
@@ -298,7 +300,7 @@ theorem FramePlacement.row_edge_arity {core : ssa.SsaProgram} [ProgOf core] {s t
 has parameters (`row_edge_arity` at the placed row). -/
 theorem FramePlacement.term_edge_arity {core : ssa.SsaProgram} [ProgOf core] {s t : Frame}
     (site : FramePlacement core s t) {program : LiftSsaExt.Program} {external : Exports}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program core external funIndex = some program)
     (located : CoreToFullSsa.ModuleFunctionAt core site.fn site.base)
     {k : Nat} {id : U32} {args : alloc.vec.Vec ssa.ValId}
     (edgeAt : (termEdges site.original.term)[k]? = some (id, args))

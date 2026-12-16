@@ -23,6 +23,8 @@ namespace BeamcProofs.Top
 open BeamcCore.Opt
 open BeamcProofs.Sim.BeamToSsa
 
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+
 /-- **An import resolves to the program's export `m:f/n`**: `programLink.exportId` names `callee`,
 whose function is `m:f` at entry `targetPc`, and the source and target export tables take `m:f/n`
 as that function (at `sourcePc` and `targetPc`). -/

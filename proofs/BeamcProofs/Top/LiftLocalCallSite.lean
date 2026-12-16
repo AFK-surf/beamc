@@ -125,6 +125,7 @@ theorem localCallSiteF0_of (inside : LiftF0Sites.PlacementInsideF0) (inBlock : L
   have xBelow := xArgs runtime core real lifted folded s.frame t.frame site n run.args setting allowed xRun byte
   let cursor : DirectCallCursor folded lifted (s := s) (t := t) site :=
     { external := linkExternal real.link
+      funIndex := real.funTable
       projected := setting.links
       boxed := BoxedFunctions.of_program real.lifts
       uniqueFunctionIds := unique core real
