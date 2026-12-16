@@ -2293,6 +2293,11 @@ theorem fork_start_pend (runtime : Runtime World) (code : Program) (names : ExtC
   exact ⟨s1, tr ++ [], .step hstep (.refl _), by rw [List.append_nil]; exact er, md, pc, env1, wf1, rc,
     safeFrom_next safe hstep⟩
 
+theorem shaped_readable {a b : BeamcCore.CertCheck.certcheck_mach.path_check.P} (h : Shaped a b) :
+    b.readable = a.readable := by
+  obtain ⟨⟨e, d, n, rfl⟩, -⟩ := h
+  rfl
+
 theorem vec_ext {a b : alloc.vec.Vec U32} (h : a.val = b.val) : a = b := by
   cases a; cases b; congr 1; exact Slice.ext _ _ h
 
@@ -2407,9 +2412,9 @@ theorem fork_sound (runtime : Runtime World) (code : Program) (names : ExtCtx)
     exact ⟨⟨⟨ps.env, dR, n4, rfl⟩, by show ps.decided.val <+: dR.val; rw [dRv]⟩, rfl, dRv⟩
   have keptS : ∀ q : BeamcCore.CertCheck.certcheck_mach.path_check.P, q.readable = ps.readable → q.env = ps.env → Kept pR q := by
     intro q hr he
-    refine ⟨⟨by rw [hr, hpR], fun v y h _ => ?_⟩, ?_⟩
-    · rw [hpR] at h; unfold envOf at h ⊢; rw [he]; exact h
-    · rw [hpR]; unfold envOf; rw [he]
+    refine ⟨⟨by rw [hr, shaped_readable frame.1], fun v y h _ => ?_⟩, ?_⟩
+    · unfold envOf at h ⊢; rw [frame.2.1] at h; rw [he]; exact h
+    · unfold envOf; rw [he, frame.2.1]
   -- the merge: from a pending edge into it, after either arm
   have finish : ∀ (arA : ssa_sym.sym.Arena) (pA : BeamcCore.CertCheck.certcheck_mach.path_check.P), absArena arA <+: absArena arM →
       Pend runtime code m base f entry E s arA pA merge x →
@@ -2444,16 +2449,15 @@ theorem fork_sound (runtime : Runtime World) (code : Program) (names : ExtCtx)
     -- the source takes arm 1
     have hcb2 : denote (absArena ar2) E cond.val = some (.bool false) := by
       rw [denote_prefix E pA0 _ cin]; exact hcb
-    have pend1 := fork_start_pend runtime code names
-      (q := { { { { { ps with next_dec := n0 } with decided := v } with env := e2, decided := d2,
-        next_dec := n2 } with env := ps.env } with decided := d3 } with decided := v4 })
-      (arm := 1#u32) rows hb hu hs ov1 hn hts hc he1 rfl rfl pA0 wf2 ov2 b2
+    have pend1 := fun q (hq : envOf q = envOf ps) (hqr : q.readable = ps.readable) =>
+      fork_start_pend runtime code names (q := q)
+      (arm := 1#u32) rows hb hu hs ov1 hn hts hc he1 hq hqr pA0 wf2 ov2 b2
       (by rw [hcb2, dec1]) at_ env wf uniq pterm reach safe struct dsafe
     have inv1 := invStart ar2 _ cond false (pre01.trans pA0)
       ⟨⟨ps.env, v4, n2, rfl⟩, by show ps.decided.val <+: v4.val; rw [hv4v]; simp only; rw [d3v];
         exact List.prefix_append _ _⟩ rfl
       (by show v4.val = _; rw [hv4v]; simp only; rw [d3v]) hcb2
-    obtain ⟨a, ha, pendA, keptA, -⟩ := sem1 s pend1 (keptS _ rfl rfl) inv1
+    obtain ⟨a, ha, pendA, keptA, -⟩ := sem1 s (pend1 _ rfl rfl) (keptS _ rfl rfl) inv1
     have hax : a = x := by
       rcases outc with ⟨-, h1 | ⟨y, h1, hxy⟩⟩ | ⟨-, h1⟩
       · rw [h1] at ha; cases ha
