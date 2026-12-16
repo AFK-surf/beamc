@@ -426,10 +426,9 @@ theorem make_fun_fits_true {mm : BeamModule} {ins : BeamInstr}
     obtain ⟨_, rfl⟩ := vidx_ok _ _ _ hfe
     have e := Result.ok_injective h
     simp only [decide_eq_true_eq] at e
-    refine ⟨_, by rw [ci]; exact List.getElem?_eq_getElem ilt', ?_⟩
+    refine ⟨_, by rw [List.getElem?_eq_getElem ilt']; simp [ci], ?_⟩
     have e2 := congrArg UScalar.val e
     rw [nt_cast_usize_u64, nt_cast_u32_u64, nt_vlen] at e2
-    simp only [ci] at e2 ⊢
     exact e2
   · cases Result.ok_injective h
 
@@ -1254,12 +1253,12 @@ theorem proj_callFun : ProjOk LiftAdmit.specCallFun := by
   obtain ⟨n, h, le⟩ := shape
   simp [lowerInstruction, op, h, lowerSingle, arguments, le]
 
-private theorem mapM_isSome {α β : Type} {f : α → Option β} :
+private theorem mapM_isSome' {α β : Type} {f : α → Option β} :
     ∀ (l : List α), (∀ a ∈ l, (f a).isSome) → (l.mapM f).isSome
   | [], _ => by simp
   | x :: xs, h => by
     obtain ⟨y, hy⟩ := Option.isSome_iff_exists.mp (h x (by simp))
-    obtain ⟨ys, hys⟩ := Option.isSome_iff_exists.mp (mapM_isSome xs (fun a m => h a (by simp [m])))
+    obtain ⟨ys, hys⟩ := Option.isSome_iff_exists.mp (mapM_isSome' xs (fun a m => h a (by simp [m])))
     simp [List.mapM_cons, hy, hys]
 
 open private lowerSingle from BeamcProofs.Frontend.DecodeInstructions in
@@ -1301,7 +1300,7 @@ theorem proj_makeFun : ProjOk LiftAdmit.specMakeFun := by
     · have hr : _ < 1024 := srcRng
       simp [source, register, hr]
     · simp [source, register, immediate]
-  obtain ⟨vs, hvs⟩ := Option.isSome_iff_exists.mp (mapM_isSome l.val srcOk)
+  obtain ⟨vs, hvs⟩ := Option.isSome_iff_exists.mp (mapM_isSome' l.val srcOk)
   have hfe' : ctx.module.funs.val[i.val]? = some fe := by rw [hm]; exact hfe
   simp [lowerInstruction, op, h, lowerSingle, hfe', len', hvs, register, dstRng]
 
