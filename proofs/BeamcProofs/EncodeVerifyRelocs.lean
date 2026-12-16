@@ -2,8 +2,9 @@
 **CERT-RT-RELOCS** (E1, a general invariant of the certified build): when the certified build's
 validator (`encode::verify::verify_encoded_layout_certified`) accepts `out`, every relocation of
 `out` (`.text` and `.data.rel.ro`) names a symbol `out` defines or the symbol of one of the
-certified runtime callees `CERTIFIED_RT_THUNKS` (`rt Yield`, `rt Raise`, `thunk applyMfaPacked`:
-rows of `MachEv.abiTable` the certified row templates call; `grow` is out until `STACK-EXIT`). The
+certified runtime callees, the admitted rows of the runtime-entry table
+`mach_verify::linear::table::RT_ENTRIES` (`rt Yield`, `rt Raise`, `thunk applyMfaPacked`: rows of
+`MachEv.abiTable` the certified row templates call; `grow` is out until `STACK-EXIT`). The
 symbol of a callee is the encoder's own (`NativeThunk::func_symbol`, the one source of the names).
 -/
 import BeamcProofs.EncodeVerifyCertified
@@ -52,11 +53,13 @@ private theorem add1_u32 (k k1 : Std.U32) (h : k + 1#u32 = ok k1) : k1.val = k.v
   rw [h] at this; simp at this; simpa using this.2.1
 
 /-- `nm` is the symbol of a certified runtime callee: the encoder's symbol
-(`NativeThunk::func_symbol` of its reserved id) of one of `CERTIFIED_RT_THUNKS`. -/
+(`NativeThunk::func_symbol` of its reserved id) of an admitted row of `RT_ENTRIES`. -/
 def CertifiedRtName (nm : Str) : Prop :=
-  ∃ (i : Std.Usize) (nt : abi_names.native_thunk.NativeThunk) (id : Std.U32) (symbol : Str),
-    Array.index_usize encode.verify.CERTIFIED_RT_THUNKS i = ok nt ∧
-    abi_names.native_thunk.NativeThunk.func_id nt = ok id ∧
+  ∃ (a : Array mach_verify.linear.table.RtEntry 11#usize) (i : Std.Usize)
+    (e : mach_verify.linear.table.RtEntry) (id : Std.U32) (symbol : Str),
+    mach_verify.linear.table.RT_ENTRIES = ok a ∧ Array.index_usize a i = ok e ∧
+    e.admitted = true ∧
+    abi_names.native_thunk.NativeThunk.func_id e.key = ok id ∧
     abi_names.native_thunk.NativeThunk.func_symbol id = ok (some symbol) ∧ symbol.val = nm.val
 
 /-- `nm` is a symbol `out` defines. -/
@@ -133,7 +136,7 @@ theorem defined_symbol_true (out : encode.CompiledProgram) (nm : Str)
 theorem certified_rt_symbol_true (nm : Str)
     (h : encode.verify.certified_rt_symbol nm = ok true) : CertifiedRtName nm := by
   unfold encode.verify.certified_rt_symbol encode.verify.certified_rt_symbol_loop at h
-  refine loop_ind _ (fun (z : Bool × Std.Usize) => 3 - z.2.val)
+  refine loop_ind _ (fun (z : Bool × Std.Usize) => 11 - z.2.val)
     (fun z => z.1 = true → CertifiedRtName nm) (fun y => y = true → CertifiedRtName nm) ?_
     (false, 0#usize) true (fun hf => by cases hf) h rfl
   rintro ⟨found, i⟩ hinv
@@ -141,15 +144,15 @@ theorem certified_rt_symbol_true (nm : Str)
   dsimp only
   simp only [encode.verify.certified_rt_symbol_loop.body]
   try dsimp only
-  have hlen : (Slice.len (Array.to_slice encode.verify.CERTIFIED_RT_THUNKS)).val = 3 := by
-    simp [Slice.len, Array.to_slice]
+  have hlen : ∀ a : Array mach_verify.linear.table.RtEntry 11#usize,
+      (Slice.len (Array.to_slice a)).val = 11 := by
+    intro a; simp [Slice.len, Array.to_slice]
   constructor
   · intro y hy hyt
+    obtain ⟨a, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
     simp only [lift, bind_ok] at hy
     split at hy
     · obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
-      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
-      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
       obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
       obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
       cases Result.ok_injective hy
@@ -158,13 +161,12 @@ theorem certified_rt_symbol_true (nm : Str)
       subst hy'
       exact hinv hyt
   · intro x' hx
+    obtain ⟨a, ha, hx⟩ := (bind_eq_ok _ _ _).mp hx
     simp only [lift, bind_ok] at hx
     split at hx
     · rename_i hlt
-      have hil : i.val < 3 := by rw [← hlen]; exact hlt
-      obtain ⟨nt, hnt, hx⟩ := (bind_eq_ok _ _ _).mp hx
-      obtain ⟨id, hid, hx⟩ := (bind_eq_ok _ _ _).mp hx
-      obtain ⟨o, ho, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      have hil : i.val < 11 := by rw [← hlen a]; exact hlt
+      obtain ⟨e, he, hx⟩ := (bind_eq_ok _ _ _).mp hx
       obtain ⟨found1, hf1, hx⟩ := (bind_eq_ok _ _ _).mp hx
       obtain ⟨i3, hi3, hx⟩ := (bind_eq_ok _ _ _).mp hx
       have hi3v := add1_ok _ _ hi3
@@ -172,19 +174,27 @@ theorem certified_rt_symbol_true (nm : Str)
       simp only [cont.injEq] at hx'
       subst hx'
       refine ⟨fun hf => ?_, by simp only; omega⟩
-      cases o with
-      | none =>
-        simp only [ok.injEq] at hf1
-        subst hf1
-        exact hinv hf
-      | some symbol =>
-        obtain ⟨b, hb, hf1⟩ := (bind_eq_ok _ _ _).mp hf1
+      by_cases hadm : e.admitted = true
+      · rw [if_pos hadm] at hf1
+        obtain ⟨id, hid, hf1⟩ := (bind_eq_ok _ _ _).mp hf1
+        obtain ⟨o, ho, hf1⟩ := (bind_eq_ok _ _ _).mp hf1
+        cases o with
+        | none =>
+          simp only [ok.injEq] at hf1
+          subst hf1
+          exact hinv hf
+        | some symbol =>
+          obtain ⟨b, hb, hf1⟩ := (bind_eq_ok _ _ _).mp hf1
+          have := Result.ok_injective hf1
+          subst this
+          cases b
+          · simp only [Bool.or_false] at hf
+            exact hinv hf
+          · exact ⟨a, i, e, id, symbol, ha, he, hadm, hid, ho, str_eq_true hb⟩
+      · rw [if_neg hadm] at hf1
         have := Result.ok_injective hf1
         subst this
-        cases b
-        · simp only [Bool.or_false] at hf
-          exact hinv hf
-        · exact ⟨i, nt, id, symbol, hnt, hid, ho, str_eq_true hb⟩
+        exact hinv hf
     · cases Result.ok_injective hx
 
 /-- `relocs_modeled` returning `true`: every relocation of the slice is modelled. -/

@@ -1793,27 +1793,26 @@ pub fn verify_encoded_layout_certified(
     verify_encoded_layout(prog, out, w)
 }
 
-/// The runtime callees of the certified build: those the machine model gives a row
-/// (`MachEv.abiTable`: `rt Yield`, `rt Raise`, `thunk applyMfaPacked`) and the certified row
-/// templates call (`mach_verify::cert`: the reduction check, `raise_row`, `tail_mfa_row`).
-/// `thunk bifDirect` has a row but no template calls it, so it is not admitted. `grow` (the entry
-/// probe's `GrowStack`) is left out until `STACK-EXIT` closes: on stack exhaustion beamrt ends the
-/// process with `system_limit` while the instance runs on (`MachEv.StackExit`), which the trusted
-/// thunk-return clause cannot express (scope narrowing, `SCOPE_REJECT` `CERTIFIED-NO-GROW`).
-/// The symbol of each is the encoder's (`NativeThunk::func_symbol`), the one source of the names.
-const CERTIFIED_RT_THUNKS: [crate::abi_names::native_thunk::NativeThunk; 3] = [
-    crate::abi_names::native_thunk::NativeThunk::Yield,
-    crate::abi_names::native_thunk::NativeThunk::Raise,
-    crate::abi_names::native_thunk::NativeThunk::ApplyMfaPacked,
-];
-
-/// `name` is the symbol of a certified runtime callee (`CERTIFIED_RT_THUNKS`).
+/// `name` is the symbol of a certified runtime callee: a thunk whose row in the runtime-entry
+/// table (`mach_verify::linear::table::RT_ENTRIES`, mirrored by `MachEv.entryOf`) is admitted.
+/// Today that is `Yield`, `Raise` and `ApplyMfaPacked`, the rows the certified row templates call
+/// (`mach_verify::cert`: the reduction check, `raise_row`, `tail_mfa_row`). `CallBifDirect` has a
+/// row and the strict checker's `tail_bif_direct` template calls it (`linear/table.rs`, form 5),
+/// but that template has no Lean row lemma, so `admitted = false` is what keeps such objects out
+/// of the certified build (`CALLBIFDIRECT-NOT-ADMITTED`); `GcAlloc`'s row is not instantiated yet
+/// (`GCALLOC-NOT-INSTANTIATED`); `GrowStack` is left out until `STACK-EXIT` closes (on stack
+/// exhaustion beamrt ends the process with `system_limit` while the instance runs on, which the
+/// trusted thunk-return clause cannot express; `SCOPE_REJECT` `CERTIFIED-NO-GROW`). The symbol of
+/// each is the encoder's (`NativeThunk::func_symbol`), the one source of the names.
 fn certified_rt_symbol(name: &str) -> bool {
     let mut found = false;
     let mut i = 0;
-    while i < CERTIFIED_RT_THUNKS.len() {
-        if let Some(symbol) = crate::abi_names::native_thunk::NativeThunk::func_symbol(CERTIFIED_RT_THUNKS[i].func_id()) {
-            found |= symbol == name;
+    while i < crate::mach_verify::linear::table::RT_ENTRIES.len() {
+        let e = crate::mach_verify::linear::table::RT_ENTRIES[i];
+        if e.admitted {
+            if let Some(symbol) = crate::abi_names::native_thunk::NativeThunk::func_symbol(e.key.func_id()) {
+                found |= symbol == name;
+            }
         }
         i += 1;
     }
@@ -1849,7 +1848,7 @@ fn relocs_modeled(out: &CompiledProgram, relocs: &[super::Relocation]) -> bool {
 
 /// **The certified image relocates only against modelled runtime callees** (a general
 /// invariant of the certified build): every `.text` and `.data.rel.ro` relocation names a symbol
-/// the program defines or one of `CERTIFIED_RT_THUNKS`, and no symbol the program defines carries
+/// the program defines or one of the admitted runtime-entry rows (`certified_rt_symbol`), and no symbol the program defines carries
 /// a native thunk's name (`defines_thunk_name`). The machine model's trusted thunk-return
 /// clause quantifies over the object's runtime relocations; a callee without a row would make it
 /// unsatisfiable.

@@ -867,7 +867,9 @@ fn stub_scan_op(p: &Prod, mf: &PhysMachFunction, frame: i64, sc: &mut StubScan) 
             }
         }
         MachOp::CallRt { sym, safepoint } => {
-            let rt = sym == RtSym::Yield || sym == RtSym::GcAlloc || sym == RtSym::GrowStack;
+            // `CallRt GrowStack` is never lowered (stack growth is `MachOp::GrowStack`, row R-GROW) and has
+            // no MachEv row: it is not a stub call.
+            let rt = sym == RtSym::Yield || sym == RtSym::GcAlloc;
             if sc.called || !rt {
                 sc.ok = false;
             } else {
@@ -1269,7 +1271,7 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
             let roots = gc_roots(p, mf, ar, NONE, s);
             Ok(Op::Step(StepKind::Gc { sp: NONE, roots, kept: Vec::new(), room: 0 }, Vec::new()))
         }
-        MachOp::CallRt { sym: RtSym::Yield | RtSym::GcAlloc | RtSym::GrowStack, safepoint } => {
+        MachOp::CallRt { sym: RtSym::Yield | RtSym::GcAlloc, safepoint } => {
             push_rt_clobbers(p, first, prev, &[])?;
             let roots = gc_roots(p, mf, ar, *safepoint, s);
             Ok(Op::Step(StepKind::Gc { sp: *safepoint, roots, kept: Vec::new(), room: 0 }, Vec::new()))
@@ -1900,5 +1902,8 @@ mod tests {
         // An unknown runtime call.
         let rt = mf(alloc::vec![MachOp::CallRt { sym: RtSym::ApplyMfa, safepoint: 0 }, MachOp::Ret], 0, 0, Vec::new());
         assert!(matches!(run(&rt), Err(ERR_CALLRT)));
+        // `CallRt GrowStack` has no row (growth is `MachOp::GrowStack`).
+        let gs = mf(alloc::vec![MachOp::CallRt { sym: RtSym::GrowStack, safepoint: 0 }, MachOp::Ret], 0, 0, Vec::new());
+        assert!(matches!(run(&gs), Err(ERR_CALLRT)));
     }
 }

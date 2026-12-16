@@ -37,10 +37,11 @@ use beamc_core::Target;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 
-/// The modelled runtime callees by symbol: `encode::verify::CERTIFIED_RT_THUNKS` (Yield, Raise,
-/// ApplyMfaPacked; that list and `NativeThunk` are crate-private). `main` checks each is a
-/// native thunk's symbol (`native_thunk_symbol`), so a rename fails here, not silently; a callee
-/// added to `CERTIFIED_RT_THUNKS` and not here is counted as unmodelled (conservative).
+/// The modelled runtime callees by symbol: the admitted rows of
+/// `mach_verify::linear::table::RT_ENTRIES` (Yield, Raise, ApplyMfaPacked; the table and
+/// `NativeThunk` are crate-private). `main` checks each is a native thunk's symbol
+/// (`native_thunk_symbol`), so a rename fails here, not silently; a row admitted there and not
+/// listed here is counted as unmodelled (conservative).
 const MODELED: [&str; 3] = ["beamrt_yield_thunk", "beamrt_raise_thunk", "beamrt_apply_mfa_packed_thunk"];
 
 /// The generic primitive dispatch (`RtSym::Prim`: `sel_prim_staged`, `CallRt Prim(ctx,

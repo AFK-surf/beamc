@@ -82,6 +82,14 @@ Hash-consing uniqueness (no duplicate nodes) is **not** needed for soundness; on
 - **LIT-NONIMM**: `E.literal n` has primary tag LIST or BOXED, never immediate (LitC #1496 emits immediates as `Imm`; `verify/lits.rs:28,303-306`). Owner LV (T3).
 - **E2-T13**: the producer maps `CallRt BifCmp` (stub not folded; `exact` from the preceding `MovRI`) to one step `cret := TermCmp(exact, a, b, e, n)`, flags / other caller-saved := NONE, no epoch change. Owner LV / L1 (Lean), V1b (Rust).
 - Scope: #1537 `certified_noCmp` shows today's certified x86 build has no `CallRt BifCmp`, so these obligations serve the cut route only and do not touch the current headline.
+- **AX_TERMCMP / T13 word layer** (L1, `RouteB/E2/TermCmp.lean`, 12-16):
+  - A segment node `Opaque(OPQ_TERM_CMP_SEG + x, a, b)` evaluates to `E.termCmpWord x R.mem wa wb` at its step's reads (`MachInv.evalNode`).
+  - A resolved node `TermCmp(x, a, b, e, n)` has the word `E.termCmpWord x (E.cmpMem e n) (ρ a) (ρ b)` (`TermCmpVal`, `PathVal.termCmp`).
+  - `bifCmp_cret_word`: after the call, `retReg` is the segment node's word (#1762 `Runtime.termCmpWord`, R-RT-BifCmp deterministic).
+  - `term_cmp_path_sound`: the W_TERM_CMP decision on a resolved node is the source comparison, given the row's facts at the call (`bifCmp_at`).
+- **OPEN `CMPMEM-COH`** (owner P1, Draft 12-16 22:00): the walk keeps `TermCmpVal`. When `subst` resolves a segment node at epoch `e` after `n = st.mem.len()` writes, it sets `E.cmpMem e n := R.mem`, which is `applyWrites ρ (memAt e) st.mem` by `HoldsM.mem`. `Extends` keeps `cmpMem`. Rule 6's result clause gets a branch for a `TermCmp` result: machine `retReg = ρ cret`, from `bifCmp_cret_word`.
+- **OPEN `BIFCMP-FLOAT-NOT-BARRIER`** (owner V1b; lead ruling 12-16 11:18, option A). The producer emits `CallRt BifCmp` as a `Float` step with no memory write. But its row is an OSBODY row (`MachEv.osBodyRow`, R-RT-OSBODY): it writes the `ctx` fields `savedPc / savedSp / heapTop / heapLimit / redsLeft / xReg*` and switches to the OS stack. So `StepEffect.mem` (memory unchanged) does not hold, and after the call the checker would keep stale `ctx.heap_limit`, `reds_left` and x registers. Fix: `CallRt BifCmp` becomes a non-collecting barrier, like every other OSBODY row. Its result is `cret := TermCmp(exact, a, b)`, resolved at the barrier's `(e, n)` before `new_epoch` (`finish_barrier`). Closed by the producer change plus L1's T13 barrier lemma (`bifCmp_cret_word` under `CallBack`).
+- **OPEN `BIFCMP-EXACT-CONST`** (owner L1): the machine's argument 3 at the call is the constant `const_before` found (`exact ∈ {0, 1}`), the premise `h3` of `bifCmp_cret_word` / `bifCmp_at`. It is discharged with the T13 barrier lemma, from the segment's register state for `ri.args[3]` (the `MovRI` before the call).
 
 ## The node invariant (NODE-ID; P1, 12-15 00:30, lead ruling 00:14 from review seat A)
 

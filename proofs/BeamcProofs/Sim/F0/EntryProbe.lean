@@ -254,7 +254,7 @@ theorem entry_probe (runtime : Runtime W)
       simpa only [List.nil_append] using this
     · -- `CallSiteOk` at the entry SP.
       obtain ⟨ra16, ca16⟩ := archOk.grow_align
-      refine ⟨?_, ?_, ?_, ?_, trivial, fun h => by simp [tbl, abiTable] at h⟩
+      refine ⟨?_, ?_, ?_, ?_, trivial, fun h => by simp [tbl, abiTable, rowOf, entryOf] at h⟩
       · show s0.stackLo.toNat + arch.raPush ≤ (mg.regs arch.spReg).toNat; rw [spG]; have := pre0.limitLo; have := pre0.limitHi; have := archOk.raPush_le; omega
       · show (mg.regs arch.spReg).toNat ≤ s0.stackTop.toNat; rw [spG]; have := pre0.hi; omega
       · show (mg.regs _).toNat % _ = 0
