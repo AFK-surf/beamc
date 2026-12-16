@@ -2345,7 +2345,10 @@ mod tests {
 // The path checker (SSA → Mach).
 // =============================================================================================
 
-pub use path_check::{barrier_key, bif_first, check_mach, check_mach_listed, instr_sym as instr_sym_mach, Abi};
+pub use path_check::{
+    barrier_key, bif_first, check_function_cut, check_mach, check_mach_listed, check_program_cut, cut_abi, cut_arg_loc, cut_args_fit,
+    instr_sym as instr_sym_mach, Abi, CUT_ABI, CUT_LITERAL_LEA, CUT_NO_CERT, CUT_NO_SEGMENTS,
+};
 
 mod path_check {
     use super::*;
@@ -2742,6 +2745,161 @@ mod path_check {
         } else {
             REJECT_SIZE
         }
+    }
+
+    /// Refusal code of `check_program_cut` when E2 refuses the function's Mach code
+    /// (`segprod::produce` returns no segments).
+    pub const CUT_NO_SEGMENTS: u8 = 70;
+    /// Refusal code of `check_program_cut` when the witness has no certificate for the function,
+    /// or its cut labels are not the producer's.
+    pub const CUT_NO_CERT: u8 = 71;
+    /// Refusal code of `check_program_cut` when the function's entry parameters do not all have
+    /// a BEAM argument location the contract format can name (register or process-context x
+    /// register).
+    pub const CUT_ABI: u8 = 72;
+    /// Refusal code of `check_program_cut` when the function takes a literal-pool address
+    /// (`LeaSym _ (Literal _)`, `mach_verify::cert::no_literal_lea`, the strict route's reason 69).
+    /// Route B proves only that the symbol `beamc_lit_n` is loaded, not that the object there is
+    /// literal `n` (ISA-DATA-RELOC); until that is proved, the certified build refuses it here too
+    /// (CUT-NO-LITERAL-LEA).
+    pub const CUT_LITERAL_LEA: u8 = 73;
+
+    /// Do all `nparams` BEAM arguments have an entry location the contract format names (one of
+    /// `ri.args`, else an x-register word of the process context)?
+    pub fn cut_args_fit(target: crate::Target, nparams: usize) -> bool {
+        let ri = crate::mach::reg_info(target);
+        nparams <= ri.args.len() + crate::abi::CTX_X_REG_COUNT
+    }
+
+    /// The entry location of BEAM argument `i` (`mach::arg_loc`) when `cut_args_fit`: one of
+    /// `ri.args`, else an x-register word of the process context.
+    pub fn cut_arg_loc(ri: &crate::mach::RegInfo, i: usize) -> MachLoc {
+        let n = ri.args.len();
+        if i < n {
+            MachLoc::Reg(ri.args[i] as u32)
+        } else {
+            MachLoc::CtxWord((crate::abi::CTX_OFF_X_REGS + 8 * ((i - n) as i32)) as u32)
+        }
+    }
+
+    /// The `Abi` `check_program_cut` checks `mf` (whose SSA entry block has `nparams` parameters,
+    /// `cut_args_fit`) under: the BEAM argument locations, the program's atom table, the
+    /// heap-top register and the function's stack region (its frame and the encoder's slack
+    /// below the entry stack pointer, the return address above).
+    pub fn cut_abi(target: crate::Target, names: &[String], frame_size: u32, nparams: usize) -> Abi {
+        let ri = crate::mach::reg_info(target);
+        let args: &[u8] = ri.args;
+        let n = args.len();
+        let mut arg_locs = Vec::new();
+        let mut i = 0;
+        while i < nparams {
+            if i < n {
+                arg_locs.push(MachLoc::Reg(args[i] as u32));
+            } else {
+                arg_locs.push(MachLoc::CtxWord((crate::abi::CTX_OFF_X_REGS + 8 * ((i - n) as i32)) as u32));
+            }
+            i += 1;
+        }
+        Abi {
+            arg_locs,
+            names: names.to_vec(),
+            heap_reg: ri.heap as u32,
+            stack_lo: frame_size as i64 + ri.stack_slack as i64,
+            stack_hi: 8,
+        }
+    }
+
+    /// **CUT-SWITCH**: the certified build's Route B acceptance of the selected program `mach`
+    /// (of the lowered program `low`). For every function `fi`, its segments are made **here**,
+    /// by E2 (`mach_verify::segprod::produce`) from `mach.functions[fi]`, never taken from the
+    /// witness (RULES.md, E2-ROOM wiring gate); the untrusted certificate `certs[fi]` must name
+    /// exactly the producer's cut labels, and `check_mach` must return `VALID`.
+    ///
+    /// `(fi, code)` of the first function refused (`code` a `check_mach` code or one of
+    /// `CUT_LITERAL_LEA` / `CUT_NO_SEGMENTS` / `CUT_NO_CERT` / `CUT_ABI`); `(n, VALID)` when all `n` are accepted.
+    pub fn check_program_cut(
+        low: &crate::lower_rt::LowProgram,
+        target: crate::Target,
+        mach: &crate::mach::PhysMachProgram,
+        certs: &[Cert],
+    ) -> (usize, u8) {
+        let n = mach.functions.len();
+        if low.functions.len() != n {
+            return (0, CUT_NO_SEGMENTS);
+        }
+        let mut sigs = Vec::new();
+        let mut k = 0;
+        while k < n {
+            sigs.push((mach.functions[k].nparams, mach.functions[k].nrets));
+            k += 1;
+        }
+        let mut fi = 0;
+        let mut code = VALID;
+        while fi < n && code == VALID {
+            code = check_function_cut(low, target, mach, certs, &sigs, fi);
+            if code == VALID {
+                fi += 1;
+            }
+        }
+        (fi, code)
+    }
+
+    /// The number of parameters of `f`'s entry block (0 without blocks).
+    pub fn entry_params(f: &SsaFunction) -> usize {
+        if f.blocks.is_empty() {
+            0
+        } else {
+            f.blocks[0].params.len()
+        }
+    }
+
+    /// Are the certificate's cut labels (first components of `cuts`) exactly the producer's
+    /// `labels`, in order?
+    pub fn cut_labels_match(cuts: &[(u32, u32)], labels: &[u32]) -> bool {
+        if cuts.len() != labels.len() {
+            return false;
+        }
+        let mut same = true;
+        let mut i = 0;
+        while i < cuts.len() {
+            same &= cuts[i].0 == labels[i];
+            i += 1;
+        }
+        same
+    }
+
+    /// `check_program_cut` on function `fi`: `VALID` or its refusal code.
+    pub fn check_function_cut(
+        low: &crate::lower_rt::LowProgram,
+        target: crate::Target,
+        mach: &crate::mach::PhysMachProgram,
+        certs: &[Cert],
+        sigs: &[(u32, u32)],
+        fi: usize,
+    ) -> u8 {
+        let f = &low.functions[fi].ssa;
+        let mf = &mach.functions[fi];
+        if fi >= certs.len() {
+            return CUT_NO_CERT;
+        }
+        if !crate::mach_verify::cert::no_literal_lea(mf) {
+            return CUT_LITERAL_LEA;
+        }
+        let cert = &certs[fi];
+        let mut ar = Arena::new();
+        let out = match crate::mach_verify::segprod::produce(&mut ar, mf, target, f.blocks.len(), sigs, &low.atom_table) {
+            Ok(out) => out,
+            Err(_) => return CUT_NO_SEGMENTS,
+        };
+        if !cut_labels_match(&cert.cut.cuts, &out.cut_labels) {
+            return CUT_NO_CERT;
+        }
+        let nparams = entry_params(f);
+        if !cut_args_fit(target, nparams) {
+            return CUT_ABI;
+        }
+        let abi = cut_abi(target, &low.atom_table, mf.frame_size, nparams);
+        check_mach(&mut ar, f, &out.segs, cert, &abi)
     }
 
     /// The listed paths only (format, entry and each listed path's walk), **not a verdict**: a

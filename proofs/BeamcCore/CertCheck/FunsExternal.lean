@@ -43,6 +43,11 @@ def core.option.Option.Insts.CoreCloneClone.clone {T : Type _}
     (cloneCloneInst : core.clone.Clone T) (self : Option T) : Result (Option T) :=
   BeamcCore.Opt.core.option.Option.Insts.CoreCloneClone.clone cloneCloneInst self
 
+/-- `String::clone`: `check_program_cut`'s ABI copies the atom table (`cut_abi`,
+`names.to_vec()`); the Aeneas library model, as in the Beam / Opt slices. -/
+def alloc.string.String.Insts.CoreCloneClone.clone (s : String) : Result String :=
+  _root_.alloc.string.String.Insts.CoreCloneClone.clone s
+
 /-- `opt_verify::shape::same_instr_shape` (Opt slice). -/
 def opt_verify.shape.same_instr_shape := BeamcCore.Opt.opt_verify.shape.same_instr_shape
 

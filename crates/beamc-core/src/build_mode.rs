@@ -10,6 +10,11 @@ pub const OPT_VERIFY: u64 = 2;
 /// stated at (`certifiedMode` in `proofs/BeamcProofs/Top/Pipeline.lean` is this constant, as
 /// extracted in the `orch` slice).
 pub const CERTIFIED_BUILD: u64 = CERTIFIED | OPT_VERIFY;
+/// CUT-SWITCH (feature switch until the Lean composition lands, P1 page 12-14): with
+/// `CERTIFIED`, the selected program is accepted by Route B (`certcheck_mach::check_program_cut`:
+/// E2 segments + `check_mach` on the witness's `cut_certs`) **instead of** Route A's strict linear
+/// checker (`mach_verify::linear::check_program_strict`); never both, never either.
+pub const CUT_SWITCH: u64 = 4;
 
 // Optimizer stage ids (1–99).
 pub const OPT_SCHEDULE: u32 = 1;
