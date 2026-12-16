@@ -78,7 +78,7 @@ theorem callArityBelow_frames : LiftF0Sites.CallArityBelow := by
   intro World runtime core _ real lifted folded s t ins n i stop setting f0 site atIns op operands small stopAt within
   obtain ⟨lo, hi⟩ := placement_in_range site stopAt within
   have op16 : ins.opcode = 78#u16 := UScalar.eq_of_val_eq (by simpa using op)
-  have implicit := ImplicitX.implicit_x_first (.inr (.inr (.inr op16))) (by simp [operands])
+  have implicit := ImplicitX.implicit_x_first (n := n) (.inr (.inr (.inr op16))) (by simp [operands])
   have castV : (UScalar.cast .U32 n).val = n.val := by
     rw [UScalar.cast_val_eq]; simp only [UScalarTy.U32_numBits_eq]; exact Nat.mod_eq_of_lt (by omega)
   have := LayoutXOperand.placement_implicit_x site (placement_layoutArgs setting f0 site) lo hi atIns implicit

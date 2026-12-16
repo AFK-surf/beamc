@@ -284,11 +284,11 @@ theorem closure_values_fit {core : ssa.SsaProgram} [ProgOf core] {s t : Frame} (
 non-tail call leaves room for its result value. -/
 theorem call_fun_facts {core : ssa.SsaProgram} [ProgOf core] {s t : Frame} (site : FramePlacement core s t)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
-    (xBank : n.val < site.state.lay.nx.val)
     {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
     {ins : beam.BeamInstr} {n : U64}
     (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins) (opcode : ins.opcode = 75#u16)
-    (args : ins.args.val = [.Unsigned n]) (byte : n.val ≤ 255) :
+    (args : ins.args.val = [.Unsigned n]) (byte : n.val ≤ 255)
+    (xBank : n.val < site.state.lay.nx.val) :
     n.val < site.state.lay.nx.val ∧
       ((∀ tail, FnLift.tail_after site.state site.lifted.input site.bytecode site.block = ok tail →
         ¬ 0#usize < tail) → site.state.val_types.val.length + 1 < 2 ^ 32) := by
@@ -316,11 +316,11 @@ theorem call_fun_facts {core : ssa.SsaProgram} [ProgOf core] {s t : Frame} (site
 bank, and a non-tail call leaves room for its result value. -/
 theorem call_fun2_facts {core : ssa.SsaProgram} [ProgOf core] {s t : Frame} (site : FramePlacement core s t)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
-    (xBank : r.val < site.state.lay.nx.val)
     {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
     {ins : beam.BeamInstr} {tag : beam.BeamArg} {n : U64} {r : U32}
     (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins) (opcode : ins.opcode = 178#u16)
     (args : ins.args.val = [tag, .Unsigned n, .XReg r])
+    (xBank : r.val < site.state.lay.nx.val)
     (xArgsBelow : ∀ ids, FnLift.x_args site.state site.lifted.input (UScalar.cast .U32 n) site.bytecode =
       ok (.Ok ids) → n.val ≤ site.state.lay.nx.val) :
     n.val ≤ site.state.lay.nx.val ∧ r.val < site.state.lay.nx.val ∧
