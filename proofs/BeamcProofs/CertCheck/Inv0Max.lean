@@ -6,7 +6,8 @@ import BeamcProofs.CertCheck.BootMax
 P3's boot contract `BootMax.boot_maxW` (cut 0 of `max` on `XmaxW`, the lowered code
 `maxCode_lowered`, the source's `maxSafe`) composed with `inv0`: `Inv … 0` on that object
 (`inv0_max`), and its conclusion reached on path 0 (`inv0_max_fires`: an accepted path, its arm
-trace, its walk state at index 0, and the coherent target valuation with the entry CSRs).
+trace, its walk state at index 0, the coherent target valuation with the entry CSRs, the src walk
+start (`srcStart_of`) and the link `ValLink` with a typed src environment).
 Remaining named premises: `gcG` (V2 `applyGc_grow`), `tgtFacts` (LV `arena_facts_ok_sound`).
 Hand-written object: the real-object half is OPEN `CUTWALK-INV0-REAL-WITNESS`.
 -/
@@ -19,6 +20,33 @@ open BeamcProofs.CertCheck.BootMax
 open BeamcProofs.Spec FullMachine
 
 variable {World : Type}
+
+open scoped BeamcProofs.CertCheck.Eval in
+/-- `MState::new` succeeds. -/
+theorem mstate_new : ∃ st0, certcheck_mach.MState.new = ok st0 := by
+  have h : (do let _ ← certcheck_mach.MState.new; ok 0#u8 : Result Std.U8) = ok 0#u8 := by
+    certcheck_eval
+  obtain ⟨s, hs, -⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  exact ⟨s, hs⟩
+
+/-- **An accepted path has a src walk start** (no heap register: both reads are skipped). -/
+theorem srcStart_of {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {w0 : Std.U64} (hA : Accepted X pi ci ar0 w0) (hheap : X.abi.heap_reg = ssa_sym.sym.NONE) :
+    ∃ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 := by
+  obtain ⟨a, w, h⟩ := hA
+  obtain ⟨hpc, hpx, hseg, hk, ar4, w1, st, env, rd, lits, bf, ar3, br, ar5, w2, st3, ps, cur,
+    tend, mem, heap, heap0, ar7, fo, ar8, ps1, w3, hsr, hl2, -, -, -, hbf, hpr, hmem, -⟩ :=
+    path_valid_start h
+  obtain ⟨st0, h0⟩ := mstate_new
+  exact ⟨ar5, _, w2, hpc, hpx, hseg, w1, ar3, st, env, rd, lits, ar4, br, bf, ar5, st3, ps, cur,
+    tend, mem, ar5, st3, ssa_sym.sym.NONE, st3, ssa_sym.sym.NONE, st0, hsr, hpr, hbf, hl2, hmem,
+    by rw [if_pos hheap], h0, by rw [if_pos hheap], rfl⟩
+
+theorem xmaxW_heap (runtime : Runtime World) :
+    (XmaxW runtime).abi.heap_reg = ssa_sym.sym.NONE := by
+  rw [(xmaxW_isMax runtime).abi]
+  simp only [Witness.abi, Witness.none32, ssa_sym.sym.NONE]
+  first | rfl | (simp [core.num.U32.MAX]) | (unfold core.num.U32.MAX; rfl) | decide
 
 /-- **`Inv` at index 0 on `max`.** -/
 theorem inv0_max (runtime : Runtime World) (process : Process World)
@@ -44,14 +72,20 @@ theorem inv0_max_fires (runtime : Runtime World) (process : Process World)
       ∃ (Zn : BeamcProofs.CertCheck.Region.Zones) (Ew : BeamcProofs.SsaSym.W.WEnv)
         (ρ : Nat → BitVec 64) (φ : Nat → BeamcProofs.RouteB.Checker.MachInv.FlagState),
         CohAtE Zn (BeamcProofs.SsaSym.W.Reads.ofState σt.m) lits (y.1, y.2.1) Ew ρ φ ∧
-        Ew.csr = (fun r => some (σt.m.regs r)) := by
+        Ew.csr = (fun r => some (σt.m.regs r)) ∧
+        ∃ arS0 psS0 wS0, SrcStart (XmaxW runtime) 0#usize 0#usize ar0 0#u64 arS0 psS0 wS0 ∧
+          ∃ (arS : BeamcCore.Opt.ssa_sym.sym.Arena) (Es : BeamcProofs.SsaSym.Env), ValLink y.1 arS Ew Es ∧
+            BeamcProofs.SsaSym.EnvTyped (XmaxW runtime).f Es := by
   have hX := xmaxW_isMax (World := World) runtime
   obtain ⟨ar0, hA⟩ := Inv0Witness.accepted hX (pi := 0#usize) (.inl rfl)
   obtain ⟨tr, hT, hlen⟩ := Inv0Witness.pathTrace hX (pi := 0#usize) (.inl rfl)
   obtain ⟨y, psT, lits, ht, hy⟩ := Inv0Witness.tgtAt0 hA
-  obtain ⟨Zn, Ew, ρ, φ, hc, hcsr, -⟩ :=
+  obtain ⟨Zn, Ew, ρ, φ, hc, hcsr, hsrc⟩ :=
     inv0_max runtime process σt view hf hpc (fun _ => 0) R gcG tgtFacts 0#usize 0#usize ar0 0#u64
       tr (by simp) hA hT hlen (fun j hj => absurd hj (Nat.not_lt_zero _)) y psT lits ht hy
-  exact ⟨ar0, tr, y, psT, lits, hA, hT, hlen, ht, Zn, Ew, ρ, φ, hc, hcsr⟩
+  obtain ⟨arS0, psS0, wS0, hs⟩ := srcStart_of hA (xmaxW_heap runtime)
+  obtain ⟨b, k, arS, psS, Es, -, -, -, -, -, hty, -, -, hlink, -⟩ := hsrc arS0 psS0 wS0 hs
+  exact ⟨ar0, tr, y, psT, lits, hA, hT, hlen, ht, Zn, Ew, ρ, φ, hc, hcsr, arS0, psS0, wS0, hs,
+    arS, Es, hlink, hty⟩
 
 end BeamcProofs.CertCheck.Inv0Max
