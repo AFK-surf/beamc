@@ -338,6 +338,6 @@ theorem placedStop_callFun2 : PlacedStop LiftAdmit.specCallFun2 := by
   | LiteralInt v =>
     exact closure2_const_stop pi setting allowed tailBif agree site found op args byte (.inr (.inr ⟨v, rfl⟩))
       clear caught stackClear srcOk img fetched fnRead valuesRead (const_read_not_fn (.inr (.inr ⟨v, rfl⟩)) srcOk fnRead)
-  | _ => exact absurd f0Src (by simp [LiftF0Rows.F0Src])
+  | _ => exact absurd f0Src (by simp [LiftF0Rows.F0SrcX])
 
 end BeamcProofs.Top.LiftF0Sites

@@ -292,7 +292,7 @@ theorem src_const_not_fn {ctx : Frontend.Context} {f : beam.BeamArg} (f0 : LiftF
     {regs : RegFile} {v : FullVal} (read : src.read regs = some v) : ∀ target captures, v ≠ .fn target captures := by
   intro target captures isFn
   subst isFn
-  cases f <;> (try simp only [LiftF0Rows.F0Src] at f0)
+  cases f <;> (try simp only [LiftF0Rows.F0SrcX] at f0)
   all_goals first
     | exact notReg _ rfl
     | (simp only [Frontend.Context.src, Frontend.source, Frontend.register, Frontend.immediate] at decoded
