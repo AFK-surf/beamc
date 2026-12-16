@@ -16,8 +16,9 @@ What is here, ahead of the Rust (R3, 12-16 04:00):
 * `ArmKeeps` / `envDenote_merge`: the checker's "no arm row or intermediate `bind_params` rebinds a
   value bound before the fork" check (readable start-contract values counted as bound) gives those
   premises once `merge`'s parameters are bound on both environments to the same nodes.
-The arm walk itself is the existing src walk (`src_rows_sound`, `src_edge_sound`); `fork_sound` is
-stated and assembled on the extracted fork.
+The arms are walked by their own functions (`fork_arm` / `arm_row` / `arm_term` / `arm_decide` /
+`arm_bind`, R3); their walk soundness follows the pattern of `src_rows_sound` / `src_edge_sound` and
+is stated, with `fork_sound`, on the extracted fork.
 -/
 
 namespace BeamcProofs.SsaSym.Ext
