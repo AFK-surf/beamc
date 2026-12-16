@@ -97,6 +97,7 @@ jobs:
             target/machev-probe/c15-runtime.tsv
             target/machev-probe/c15-events.jsonl
             target/machev-probe/fun-events.jsonl
+            target/machev-probe/rt-rows.tsv
             target/machev-probe/gdb.log
             target/machev-probe/xcheck.txt
             target/machev-probe/gccheck.txt

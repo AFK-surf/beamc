@@ -1,5 +1,5 @@
 -module(sfrows).
--export([main/0, loop/2, id/1, csr_caller/2, csr_callee/2, spec_arith/0, fun_rows/0]).
+-export([main/0, loop/2, id/1, csr_caller/2, csr_callee/2, spec_arith/0, fun_rows/0, spawn_rows/0, sp_child/2]).
 -compile(nowarn_deprecated_catch).
 %% Exercises the five MachEv rows: yield (a long loop), raise (throw / error / exit caught),
 %% applyMfaPacked (erlang:apply to a BIF and to an export), bifDirect, grow (deep recursion).
@@ -26,7 +26,8 @@ main() ->
     G = csr_caller(id(7), 40),
     SA = spec_arith(),
     FR = fun_rows(),
-    erlang:display({N, T, element(1, E), X, A, L, D, element(1, M), element(1, C), element(1, F), MI, MD, MA, G, SA, FR}),
+    SP = spawn_rows(),
+    erlang:display({N, T, element(1, E), X, A, L, D, element(1, M), element(1, C), element(1, F), MI, MD, MA, G, SA, FR, SP}),
     ok.
 loop(0, Acc) -> Acc;
 loop(N, Acc) -> loop(N - 1, Acc + 1).
@@ -81,3 +82,35 @@ fun_rows() ->
     EX = (catch (id(fun ?MODULE:id/1))(9)),
     %% `element/2` on the reasons returns a fun inside a cell: C9 on FullRepr.closure
     {R0, R1, element(4, R3), element(1, element(2, B1)), element(1, element(2, B2)), EX}.
+
+%% The spawn and registry builtins (Front C F2 step 6 / R-RT-SPAWN-START; K2's admission half):
+%% each through the direct BIF slot and through apply (the module from `id/1`), so the rt-rows
+%% report has their C9 / C11 / heap columns.
+spawn_rows() ->
+    Self = self(),
+    E = id(erlang),
+    P1 = erlang:spawn(?MODULE, sp_child, [Self, 1]),
+    P2 = E:spawn(?MODULE, sp_child, [Self, 2]),
+    P3 = E:spawn_link(?MODULE, sp_child, [Self, 3]),
+    {P4, M4} = E:spawn_opt(?MODULE, sp_child, [Self, 4], [monitor]),
+    _P5 = E:spawn_opt(?MODULE, sp_child, [Self, 5], [link]),
+    P6 = erlang:spawn_link(?MODULE, sp_child, [Self, 6]),
+    true = E:register(id(sf_reg), P1),
+    W = E:whereis(id(sf_reg)),
+    W2 = erlang:whereis(sf_reg),
+    true = E:unregister(id(sf_reg)),
+    U = E:whereis(id(sf_reg)),
+    true = erlang:register(sf_reg2, P2),
+    true = erlang:unregister(sf_reg2),
+    B = (catch E:register(id(sf_reg), not_a_pid)),
+    T = ets:new(sf_tab, [named_table]),
+    TW = (id(ets)):whereis(id(sf_tab)),
+    TW2 = ets:whereis(sf_tab),
+    S = sp_wait(6, 0),
+    receive {'DOWN', M4, process, P4, _} -> ok end,
+    %% `register/2` on a non-process: badarg on OTP (#1809 makes beamrt agree)
+    BR = case B of {'EXIT', {badarg, _}} -> badarg; Other -> {accepted, Other} end,
+    {S, W =:= P1, W2 =:= P1, U, is_pid(P3), is_pid(P6), BR, TW =:= TW2, is_reference(TW2) orelse TW2 =:= T}.
+sp_wait(0, Acc) -> Acc;
+sp_wait(K, Acc) -> receive {sp, N} -> sp_wait(K - 1, Acc + N) end.
+sp_child(Parent, N) -> Parent ! {sp, N}.
