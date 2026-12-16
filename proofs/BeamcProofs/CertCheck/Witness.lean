@@ -16,7 +16,7 @@ namespace BeamcProofs.CertCheck.Witness
 open Aeneas Aeneas.Std Result BeamcCore.CertCheck beamc_core
 open scoped BeamcProofs.CertCheck.Eval
 
-set_option maxRecDepth 16384
+set_option maxRecDepth 131072
 set_option maxHeartbeats 3000000
 set_option cbv.maxSteps 20000000
 
@@ -70,6 +70,7 @@ def pathExt : certfmt.PathExt where
   tgt_decisions := vec []
   infeasible_fact := none32
   word_premises := vec []
+  derive_steps := vec []
 
 def pathCert (arm tb : Std.U32) : opt_verify.cut.PathCert where
   g_blocks := vec [0#u32]
@@ -117,6 +118,11 @@ def ar0 : BeamcCore.Opt.ssa_sym.sym.Arena where
   fresh := 0#u32
   overflow := false
 
+/-- `vals` for `maxFn`: one verified fact per value, all `Any` (as the Rust test's `any_facts`;
+`check_mach_listed` refuses a `vals` whose length is not `val_types.len()` with CC_FORMAT). -/
+def anyVals : Slice BeamcCore.Opt.witness.ValFact :=
+  Slice.from [.Any, .Any, .Any] (by scalar_tac)
+
 /-- The test's run: intern the segment's nodes as `max_seg` does, then `check_mach`. -/
 def run : Result Std.U8 := do
   let (r0, ar) ← ssa_sym.sym.Arena.intern ar0 inReg0
@@ -124,7 +130,7 @@ def run : Result Std.U8 := do
   let (cmp, ar) ← ssa_sym.sym.Arena.intern ar (.Sub r0 r1)
   let (fl, ar) ← ssa_sym.sym.Arena.intern ar inFlags
   let (cond, ar) ← ssa_sym.sym.Arena.intern ar (.SetCC 2#u8 fl fl)
-  let (code, _) ← certcheck_mach.path_check.check_mach ar maxFn
+  let (code, _) ← certcheck_mach.path_check.check_mach ar maxFn anyVals
     (Slice.from [maxSeg r0 r1 cmp cond] (by scalar_tac)) maxCert abi
   ok code
 
@@ -140,7 +146,7 @@ def runSwapped : Result Std.U8 := do
   let (cmp, ar) ← ssa_sym.sym.Arena.intern ar (.Sub r0 r1)
   let (fl, ar) ← ssa_sym.sym.Arena.intern ar inFlags
   let (cond, ar) ← ssa_sym.sym.Arena.intern ar (.SetCC 2#u8 fl fl)
-  let (code, _) ← certcheck_mach.path_check.check_mach ar maxFn
+  let (code, _) ← certcheck_mach.path_check.check_mach ar maxFn anyVals
     (Slice.from [maxSeg r1 r0 cmp cond] (by scalar_tac)) maxCert abi
   ok code
 
