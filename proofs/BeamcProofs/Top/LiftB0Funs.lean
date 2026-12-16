@@ -442,7 +442,6 @@ theorem make_fun3_site {runtime : Runtime World} {folded : LiftGuard.SourceProgr
     (inRange : ∀ a ∈ items.val, ArgInRange site.state a)
     (linked : ImmediatesLinked core site.context site.lifted.input site.lifted.emitted)
     (dstRange : dst.inRange site.state) (dstSmall : LiftB0Frame.Small dst)
-    (xNarrow : site.state.lay.nx.val ≤ 1024)
     (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
     (offset : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (funLinked : ∀ (fe : beam.FunEntry) (callee : ssa.FuncId) (d : ssa.ValId) (vs : alloc.vec.Vec ssa.ValId),

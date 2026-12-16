@@ -27,6 +27,39 @@ def PlacedOutcome {World : Type} (runtime : Runtime World) (core : ssa.SsaProgra
     ((∀ events s', LiftGuard.sourceStep runtime folded s ≠ .next events s') →
       LiftReverse.StopSite runtime lifted t (LiftGuard.sourceStep runtime folded s))
 
+/-- **`MAKE-FUN-LINK` at a placement** (`LiftMakeFunLink.makeFun_linked` on a real lift the narrow
+check accepts): the lifted `MakeFun` of a placed `make_fun3` whose FunT entry is `fe` translates,
+under the run's FunT index table, to the closure of `fe`'s index in the placed module. -/
+def MakeFunLinkedF0 : Prop :=
+  ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [LiftMixed.ProgOf core]
+    (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : Frame),
+    Setting runtime core real lifted folded → F0Only real → F0TailBif real → (site : FramePlacement core s t) →
+    ∀ (ins : beam.BeamInstr) (i : U64) (dst : beam.BeamArg) (items : alloc.vec.Vec beam.BeamArg)
+      (fe : beam.FunEntry) (callee : ssa.FuncId) (d : ssa.ValId) (vs : alloc.vec.Vec ssa.ValId),
+    site.lifted.input.m.code.val[site.bytecode.val]? = some ins → ins.opcode.val = 171 →
+    ins.args.val = [.Unsigned i, dst, .List items] →
+    site.lifted.input.m.funs.val[(UScalar.cast .Usize i).val]? = some fe →
+    BeamcCore.Lift.ssa.lift.FnLift.local_callee site.state site.lifted.input fe.label site.bytecode =
+      ok (.Ok callee) →
+    vs.val.length = items.val.length →
+    CoreToFullSsa.instr site.fn site.base site.entry.params.val (.MakeFun d callee vs)
+        (CoreToFullSsa.programLink core real.funTable) =
+      some (.prim ⟨.makeFun (.local site.context.modAtom fe.index.val (fe.arity.val - fe.num_free.val)),
+        vs.val.map (CoreToFullSsa.operand site.entry.params.val),
+        [CoreToFullSsa.slot site.entry.params.val d], none⟩)
+
+/-- **`READ-IMM-LINK` on the narrow build** (`PlacementImmediates` given the narrow check, which
+`F0TailBif.narrow` carries): the atom and literal maps of every placement agree with the link. -/
+def ImmediatesF0 : Prop :=
+  ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [LiftMixed.ProgOf core]
+    (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : State World),
+    Setting runtime core real lifted folded → F0TailBif real →
+    (site : FramePlacement core s.frame t.frame) →
+    (∀ (i : Nat) (g : U32), site.lifted.input.mc.atom_map.val[i]? = some g →
+      Frontend.atomId site.context.link site.context.module i = some g.val) ∧
+    (∀ (i : Nat) (id : U32) (v : FullVal), site.lifted.input.mc.lit_map.val[i]? = some id →
+      site.context.literals[i]? = some (some v) → (CoreToFullSsa.programLink core).literal id.val = some v)
+
 /-- The named inputs the placed cases draw on (assembled in `LiftHopF0Closed`). -/
 structure PlacedInputs : Prop where
   inputs : F0Inputs
@@ -34,6 +67,8 @@ structure PlacedInputs : Prop where
   bridge : PlacementDecodesF0
   jumps : JumpPlacedF0
   funcInfo : FuncInfoStopF0
+  immediates : ImmediatesF0
+  makeFuns : MakeFunLinkedF0
 
 /-- **The `placed` field**: a frame placement at an instruction of `spec`'s opcode and shape, on a
 reachable agreeing pair of an admitted program from a handler-free entry, is a continuing site or
