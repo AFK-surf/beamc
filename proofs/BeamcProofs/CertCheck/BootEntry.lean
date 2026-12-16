@@ -13,12 +13,12 @@ At the entry cut `entry_ok` accepts only two meanings: `Val(param j)` at `abi.ar
 
 * `entry_ok_spec`: what `entry_ok` accepts, per entry location.
 * `wexpand_val`: `wexpand` returns a `Val` node itself (`row`'s `Val` arm).
-* `path_loop1_entry`: the start-contract loop changes only the register table, and every binding
-  is an `EntryReg`.
+* `path_loop0_entry`: the start-contract loop changes only the register table and the terms;
+  every binding is an `EntryReg`, every term a parameter's `Val` node (`start_term`, R3 `37a234b7`).
 
-Two named premises (P1 12-15 22:09): `EntryWordAtReg` (an `EntryWord reg` sits in `Reg reg`, a
-register below 256; R3 makes `entry_ok` check it) and `ArgsInRegs` (the ABI's argument locations
-are registers; an instance property of the `Abi`).
+`entry_ok` checks that an `EntryWord reg` sits in `Reg reg` with `reg < 256` (R3 `a717dbdc`). One
+named premise: `ArgsInRegs` (the ABI's argument locations are registers; an instance property of
+the `Abi`).
 -/
 
 open Aeneas Aeneas.Std Result ControlFlow
@@ -26,7 +26,7 @@ open Aeneas Aeneas.Std Result ControlFlow
 namespace BeamcProofs.CertCheck.BootEntry
 
 open BeamcCore.CertCheck
-open BeamcProofs.Ssa (bind_eq_ok vidx_ok)
+open BeamcProofs.Ssa (bind_eq_ok vidx_ok push_ok)
 open BeamcProofs.Opt.Escape (loop_success)
 open BeamcProofs.RouteB.Checker.MachInv (RegHolds)
 open BeamcProofs.CertCheck.RegFile (Sorted reg_set_spec)
@@ -239,7 +239,7 @@ theorem wexpand_val {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {lits : certcheck
 /-! ## The start-contract loop at the entry -/
 
 /-- An entry location with its premises: `Val(param j)` in the register `abi.arg_locs[j]`
-(`ArgsInRegs`), or `EntryWord reg` in `Reg reg`, a register below 256 (`EntryWordAtReg`). -/
+(`ArgsInRegs`), or `EntryWord reg` in `Reg reg`, a register below 256 (`entry_ok`). -/
 def EntryLocR (ps : List U32) (al : List certfmt.MachLoc)
     (e : certfmt.MachLoc × certfmt.LocMeaning) : Prop :=
   (∃ lane u, e.2 = .Val lane (.Val u) ∧ ∃ (j : Nat) (r : U32), ps[j]? = some u ∧ al[j]? = some (.Reg r) ∧
@@ -275,16 +275,92 @@ theorem EntryReg.mono {A A' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps al r x}
   · exact Or.inl ⟨u, j, r', h1, h2, h3, BeamcProofs.RouteB.Cut.Wexpand.prefix_get p h4⟩
   · exact Or.inr ⟨k, h1, BeamcProofs.RouteB.Cut.Wexpand.prefix_get p h2⟩
 
-/-- **One entry location** (`start_loc`): the arena grows, only the register table changes, and a
-new binding is an `EntryReg` (without overflow). -/
+/-- **`start_term`** (R3 `37a234b7`): the arena grows, only `terms` changes, and a pushed term is
+the `Val u` node of the location's `Val u` meaning (without overflow). -/
+theorem start_term_spec {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
+    {mng : certfmt.LocMeaning} {st st' : certcheck_mach.MState}
+    (h : certcheck_mach.path_check.start_term ar f mng st = ok (ar', st')) :
+    Grows ar ar' ∧ st' = { st with terms := st'.terms } ∧
+      ∀ t ∈ st'.terms.val, t ∈ st.terms.val ∨
+        ∃ lane u, mng = .Val lane (.Val u) ∧ f.val_types.val[u.val]? = some BeamcCore.Opt.ssa.ValType.Term ∧
+          (ar'.overflow = false → ar'.nodes.val[t.val]? = some (.Val u)) := by
+  unfold certcheck_mach.path_check.start_term at h
+  have same : ar' = ar ∧ st' = st → Grows ar ar' ∧ st' = { st with terms := st'.terms } ∧
+      ∀ t ∈ st'.terms.val, t ∈ st.terms.val ∨
+        ∃ lane u, mng = .Val lane (.Val u) ∧ f.val_types.val[u.val]? = some BeamcCore.Opt.ssa.ValType.Term ∧
+          (ar'.overflow = false → ar'.nodes.val[t.val]? = some (.Val u)) := by
+    rintro ⟨rfl, rfl⟩; exact ⟨Grows.refl _, rfl, fun t ht => Or.inl ht⟩
+  cases mng with
+  | EntryWord _ => ok_inj h; exact same ⟨h.1.symm, h.2.symm⟩
+  | Val lane ve =>
+    cases ve with
+    | Val u =>
+      try dsimp only at h
+      obtain ⟨ui, hui, h⟩ := (bind_eq_ok _ _ _).mp h
+      split at h
+      · obtain ⟨vt, hvt, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨b, hbe, h⟩ := (bind_eq_ok _ _ _).mp h
+        split at h
+        · rename_i hbt
+          have hty : f.val_types.val[u.val]? = some BeamcCore.Opt.ssa.ValType.Term := by
+            have e := Result.ok_injective hui
+            have hv : ui.val = u.val := by rw [← e]; scalar_tac
+            obtain ⟨hi, hvt'⟩ := vidx_ok _ _ _ hvt
+            rw [← hv, List.getElem?_eq_getElem hi]
+            congr 1
+            subst hvt'
+            unfold ssa.ValType.Insts.CoreCmpPartialEqValType.eq at hbe
+            have hbe' := Result.ok_injective hbe
+            subst hbt
+            revert hbe'
+            cases f.val_types.val[ui.val] <;>
+              simp [read_discriminant, BeamcCore.Opt.ssa.ValType.read_discriminant] <;> decide
+          obtain ⟨⟨x, ar1⟩, hx, h⟩ := (bind_eq_ok _ _ _).mp h
+          try dsimp only at h
+          unfold ssa_sym.sym.Arena.val at hx
+          obtain ⟨p1, n1, s1⟩ := BeamcProofs.CertCheck.ArenaOk.intern_ok hx
+          obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          split at h
+          · ok_inj h; obtain ⟨rfl, rfl⟩ := h
+            exact ⟨⟨p1, s1⟩, rfl, fun t ht => Or.inl ht⟩
+          · obtain ⟨v, hpush, h⟩ := (bind_eq_ok _ _ _).mp h
+            ok_inj h; obtain ⟨rfl, rfl⟩ := h
+            refine ⟨⟨p1, s1⟩, rfl, fun t ht => ?_⟩
+            dsimp only at ht
+            rw [push_ok _ _ _ hpush] at ht
+            rcases List.mem_append.mp ht with ht | ht
+            · exact Or.inl ht
+            · simp at ht; subst ht
+              right
+              refine ⟨lane, u, rfl, hty, fun ov => ?_⟩
+              rcases n1 with o | n1
+              · rw [o] at ov; cases ov
+              · exact n1
+        · ok_inj h; exact same ⟨h.1.symm, h.2.symm⟩
+      · ok_inj h; exact same ⟨h.1.symm, h.2.symm⟩
+    | _ => ok_inj h; exact same ⟨h.1.symm, h.2.symm⟩
+
+/-- The start terms name parameters' `Val` nodes (without overflow). -/
+def TermsP (f : BeamcCore.Opt.ssa.SsaFunction) (ps : List U32) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
+    (st : certcheck_mach.MState) : Prop :=
+  ∀ t ∈ st.terms.val, ∃ u : U32, (∃ j : Nat, ps[j]? = some u) ∧
+    f.val_types.val[u.val]? = some BeamcCore.Opt.ssa.ValType.Term ∧
+    (ar.overflow = false → ar.nodes.val[t.val]? = some (.Val u))
+
+/-- **One entry location** (`start_loc`): the arena grows, only the register table and the terms
+change, a new binding is an `EntryReg` and a new term a parameter's `Val` node (without
+overflow). -/
 theorem start_loc_entry {ps : List U32} {al : List certfmt.MachLoc}
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
     {e : certfmt.MachLoc × certfmt.LocMeaning} {st st' : certcheck_mach.MState}
     {work work' : U64} {code : U8}
     (he : EntryLocR ps al e) (hs : Sorted st.regs.val)
     (h : certcheck_mach.path_check.start_loc ar f e st work = ok (code, ar', st', work')) :
-    Grows ar ar' ∧ Sorted st'.regs.val ∧ st' = { st with regs := st'.regs } ∧
-      ∀ r x, RegHolds st' r x → RegHolds st r x ∨ (ar'.overflow = false → EntryReg ar' ps al r x) := by
+    Grows ar ar' ∧ Sorted st'.regs.val ∧ st' = { st with regs := st'.regs, terms := st'.terms } ∧
+      (∀ r x, RegHolds st' r x → RegHolds st r x ∨ (ar'.overflow = false → EntryReg ar' ps al r x)) ∧
+      (∀ t ∈ st'.terms.val, t ∈ st.terms.val ∨ ∃ u : U32, (∃ j : Nat, ps[j]? = some u) ∧
+        f.val_types.val[u.val]? = some BeamcCore.Opt.ssa.ValType.Term ∧
+        (ar'.overflow = false → ar'.nodes.val[t.val]? = some (.Val u))) := by
   obtain ⟨l, mng⟩ := e
   rcases he with ⟨lane, u, he2, j, r, hj, hal, he1⟩ | ⟨reg, he2, he1, hreg⟩
   · try dsimp only at he1 he2; subst he1 he2
@@ -297,7 +373,7 @@ theorem start_loc_entry {ps : List U32} {al : List certfmt.MachLoc}
     change (if v = ssa_sym.sym.NONE then _ else _) = _ at h
     split at h
     · ok_inj h; obtain ⟨-, rfl, rfl, -⟩ := h
-      exact ⟨⟨p1, s1⟩, hs, rfl, fun _ _ hx => Or.inl hx⟩
+      exact ⟨⟨p1, s1⟩, hs, rfl, fun _ _ hx => Or.inl hx, fun t ht => Or.inl ht⟩
     · obtain ⟨lits0, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨ar2, work1, w⟩, hwx, h⟩ := (bind_eq_ok _ _ _).mp h
       try dsimp only at hwx
@@ -311,25 +387,43 @@ theorem start_loc_entry {ps : List U32} {al : List certfmt.MachLoc}
       change (if _ = ssa_sym.sym.NONE then _ else _) = _ at h
       split at h
       · ok_inj h; obtain ⟨-, rfl, rfl, -⟩ := h
-        exact ⟨g12, hs, rfl, fun _ _ hx => Or.inl hx⟩
+        exact ⟨g12, hs, rfl, fun _ _ hx => Or.inl hx, fun t ht => Or.inl ht⟩
       · rename_i hw
+        obtain ⟨⟨ar4, st4⟩, hst, h⟩ := (bind_eq_ok _ _ _).mp h
+        try dsimp only at h
+        obtain ⟨g4, frm4, terms4⟩ := start_term_spec hst
         change (Std.bind (certcheck_mach.reg_set _ _ _) _) = _ at h
         obtain ⟨st1, hset, h⟩ := (bind_eq_ok _ _ _).mp h
         ok_inj h; obtain ⟨-, rfl, rfl, -⟩ := h
-        obtain ⟨srt, frm, holds⟩ := reg_set_spec hs hset
-        refine ⟨g12, srt, frm, fun r' x hx => ?_⟩
-        rcases (holds r' x).mp hx with ⟨rfl, rfl⟩ | ⟨-, hx⟩
-        · right; intro ov
-          have ov1 : ar1.overflow = false := by
-            cases e1 : ar1.overflow
-            · rfl
-            · rw [g2.2 e1] at ov; cases ov
-          rcases n1 with o | n1
-          · rw [o] at ov1; cases ov1
-          obtain ⟨hwv, -⟩ := wexpand_val hwe n1 hw
-          subst hwv
-          exact Or.inl ⟨u, j, r, hj, hal, rfl, BeamcProofs.RouteB.Cut.Wexpand.prefix_get g2.1 n1⟩
-        · exact Or.inl hx
+        have hs4 : Sorted st4.regs.val := by rw [frm4]; exact hs
+        obtain ⟨srt, frm, holds⟩ := reg_set_spec hs4 hset
+        have g124 := g12.trans g4
+        have ovm : ar4.overflow = false → ar1.overflow = false := fun ov => by
+          cases e1 : ar1.overflow
+          · rfl
+          · rw [(g2.trans g4).2 e1] at ov; cases ov
+        refine ⟨g124, srt, ?_, fun r' x hx => ?_, fun t ht => ?_⟩
+        · rw [frm]; conv_lhs => rw [frm4]
+        · have hx' : RegHolds st1 r' x := hx
+          rcases (holds r' x).mp hx' with ⟨rfl, rfl⟩ | ⟨-, hx⟩
+          · right; intro ov
+            have ov1 := ovm ov
+            rcases n1 with o | n1
+            · rw [o] at ov1; cases ov1
+            obtain ⟨hwv, -⟩ := wexpand_val hwe n1 hw
+            subst hwv
+            exact Or.inl ⟨u, j, r, hj, hal, rfl,
+              BeamcProofs.RouteB.Cut.Wexpand.prefix_get (g2.trans g4).1 n1⟩
+          · left
+            have : RegHolds st4 r' x := hx
+            rw [frm4] at this; exact this
+        · have ht4 : t ∈ st4.terms.val := by rw [frm]; exact ht
+          rcases terms4 t ht4 with ht | ht
+          · exact Or.inl ht
+          · right
+            obtain ⟨lane', u', he, hty, hn⟩ := ht
+            cases he
+            exact ⟨u, ⟨j, hj⟩, hty, hn⟩
   · try dsimp only at he1 he2; subst he1 he2
     unfold certcheck_mach.path_check.start_loc at h
     try dsimp only at h
@@ -341,7 +435,7 @@ theorem start_loc_entry {ps : List U32} {al : List certfmt.MachLoc}
     change (if v = ssa_sym.sym.NONE then _ else _) = _ at h
     split at h
     · ok_inj h; obtain ⟨-, rfl, rfl, -⟩ := h
-      exact ⟨⟨p1, s1⟩, hs, rfl, fun _ _ hx => Or.inl hx⟩
+      exact ⟨⟨p1, s1⟩, hs, rfl, fun _ _ hx => Or.inl hx, fun t ht => Or.inl ht⟩
     · obtain ⟨lits0, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨ar2, work1, w⟩, hwx, h⟩ := (bind_eq_ok _ _ _).mp h
       change ok _ = ok _ at hwx
@@ -349,55 +443,70 @@ theorem start_loc_entry {ps : List U32} {al : List certfmt.MachLoc}
       change (if _ = ssa_sym.sym.NONE then _ else _) = _ at h
       split at h
       · ok_inj h; obtain ⟨-, rfl, rfl, -⟩ := h
-        exact ⟨⟨p1, s1⟩, hs, rfl, fun _ _ hx => Or.inl hx⟩
-      · change (Std.bind (certcheck_mach.reg_set _ _ _) _) = _ at h
+        exact ⟨⟨p1, s1⟩, hs, rfl, fun _ _ hx => Or.inl hx, fun t ht => Or.inl ht⟩
+      · obtain ⟨⟨ar4, st4⟩, hst, h⟩ := (bind_eq_ok _ _ _).mp h
+        try dsimp only at h
+        unfold certcheck_mach.path_check.start_term at hst
+        ok_inj hst; obtain ⟨rfl, rfl⟩ := hst
+        change (Std.bind (certcheck_mach.reg_set _ _ _) _) = _ at h
         obtain ⟨st1, hset, h⟩ := (bind_eq_ok _ _ _).mp h
         ok_inj h; obtain ⟨-, rfl, rfl, -⟩ := h
         obtain ⟨srt, frm, holds⟩ := reg_set_spec hs hset
-        refine ⟨⟨p1, s1⟩, srt, frm, fun r' x hx => ?_⟩
-        rcases (holds r' x).mp hx with ⟨rfl, rfl⟩ | ⟨-, hx⟩
-        · right; intro ov
-          rcases n1 with o | n1
-          · rw [o] at ov; cases ov
-          exact Or.inr ⟨c8, hc, n1⟩
-        · exact Or.inl hx
+        refine ⟨⟨p1, s1⟩, srt, ?_, fun r' x hx => ?_, fun t ht => ?_⟩
+        · rw [frm]
+        · rcases (holds r' x).mp hx with ⟨rfl, rfl⟩ | ⟨-, hx⟩
+          · right; intro ov
+            rcases n1 with o | n1
+            · rw [o] at ov; cases ov
+            exact Or.inr ⟨c8, hc, n1⟩
+          · exact Or.inl hx
+        · left; rw [frm] at ht; exact ht
 
 /-- The start-contract loop's invariant from start state `st0`. -/
-def LoopInv (ps : List U32) (al : List certfmt.MachLoc) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena)
+def LoopInv (f : BeamcCore.Opt.ssa.SsaFunction) (ps : List U32) (al : List certfmt.MachLoc) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena)
     (st0 : certcheck_mach.MState) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
     (st : certcheck_mach.MState) : Prop :=
-  Grows ar0 ar ∧ Sorted st.regs.val ∧ st = { st0 with regs := st.regs } ∧
-    ∀ r x, RegHolds st r x → ar.overflow = false → EntryReg ar ps al r x
+  Grows ar0 ar ∧ Sorted st.regs.val ∧ st = { st0 with regs := st.regs, terms := st.terms } ∧
+    (∀ r x, RegHolds st r x → ar.overflow = false → EntryReg ar ps al r x) ∧ TermsP f ps ar st
 
-theorem LoopInv.step {ps al ar0 st0 ar st ar' st'} (h : LoopInv ps al ar0 st0 ar st)
-    (g : Grows ar ar') (srt : Sorted st'.regs.val) (frm : st' = { st with regs := st'.regs })
+theorem LoopInv.step {f ps al ar0 st0 ar st ar' st'} (h : LoopInv f ps al ar0 st0 ar st)
+    (g : Grows ar ar') (srt : Sorted st'.regs.val)
+    (frm : st' = { st with regs := st'.regs, terms := st'.terms })
     (hr : ∀ r x, RegHolds st' r x → RegHolds st r x ∨
-      (ar'.overflow = false → EntryReg ar' ps al r x)) :
-    LoopInv ps al ar0 st0 ar' st' := by
-  obtain ⟨g0, -, frm0, inv⟩ := h
-  refine ⟨g0.trans g, srt, ?_, fun r x hx ov => ?_⟩
+      (ar'.overflow = false → EntryReg ar' ps al r x))
+    (ht : ∀ t ∈ st'.terms.val, t ∈ st.terms.val ∨ ∃ u : U32, (∃ j : Nat, ps[j]? = some u) ∧
+        f.val_types.val[u.val]? = some BeamcCore.Opt.ssa.ValType.Term ∧
+        (ar'.overflow = false → ar'.nodes.val[t.val]? = some (.Val u))) :
+    LoopInv f ps al ar0 st0 ar' st' := by
+  obtain ⟨g0, -, frm0, inv, tinv⟩ := h
+  have ovm : ar'.overflow = false → ar.overflow = false := fun ov => by
+    cases e1 : ar.overflow
+    · rfl
+    · rw [g.2 e1] at ov; cases ov
+  refine ⟨g0.trans g, srt, ?_, fun r x hx ov => ?_, fun t htm => ?_⟩
   · rw [frm]; conv_lhs => rw [frm0]
   · rcases hr r x hx with hx | e
-    · have ov0 : ar.overflow = false := by
-        cases e1 : ar.overflow
-        · rfl
-        · rw [g.2 e1] at ov; cases ov
-      exact (inv r x hx ov0).mono g.1
+    · exact (inv r x hx (ovm ov)).mono g.1
     · exact e ov
+  · rcases ht t htm with htm | e
+    · obtain ⟨u, hj, hty, hn⟩ := tinv t htm
+      exact ⟨u, hj, hty, fun ov => BeamcProofs.RouteB.Cut.Wexpand.prefix_get g.1 (hn (ovm ov))⟩
+    · exact e
 
-/-- **The start-contract loop at the entry**: from a state with no registers, the arena grows,
-only the register table changes, and every binding is an `EntryReg` (without overflow). -/
-theorem path_loop1_entry {ps : List U32} {al : List certfmt.MachLoc} {fi i i1 i2 cc v v1 v2 v3}
-    {k : certfmt.ContractExt} {ar0 work st0 code i3 res}
+/-- **The start-contract loop at the entry** (`path_loop0`, R3 `207ee2fa`): from a state with no
+registers and no terms, the arena grows, only the register table and the terms change, every
+binding is an `EntryReg` and every term a parameter's `Val` node (without overflow). -/
+theorem path_loop0_entry {ps : List U32} {al : List certfmt.MachLoc}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {k : certfmt.ContractExt} {ar0 work st0 code i3 res}
     (hk : ∀ x ∈ k.mach_locs.val, EntryLocR ps al x) (h0 : st0.regs.val = [])
-    (h : certcheck_mach.path_check.path_loop1 ar0 fi i i1 i2 cc v v1 v2 v3 work k st0 code i3 =
-      ok res) :
-    LoopInv ps al ar0 st0 res.1 res.2.2.2.2.2.2.2.2.2.1 := by
-  unfold certcheck_mach.path_check.path_loop1 at h
-  refine loop_success _ (fun x => LoopInv ps al ar0 st0 x.1 x.2.2.1)
-    (fun y => LoopInv ps al ar0 st0 y.1 y.2.2.2.2.2.2.2.2.2.1) ?_ ?_ _ _ ?_ h
+    (ht0 : st0.terms.val = [])
+    (h : certcheck_mach.path_check.path_loop0 ar0 f work k st0 code i3 = ok res) :
+    LoopInv f ps al ar0 st0 res.1 res.2.2.2.2.2.2.2.2.2.1 := by
+  unfold certcheck_mach.path_check.path_loop0 at h
+  refine loop_success _ (fun x => LoopInv f ps al ar0 st0 x.1 x.2.2.1)
+    (fun y => LoopInv f ps al ar0 st0 y.1 y.2.2.2.2.2.2.2.2.2.1) ?_ ?_ _ _ ?_ h
   · rintro ⟨ar1, w1, st1, c1, j⟩ x' inv step
-    unfold certcheck_mach.path_check.path_loop1.body at step
+    unfold certcheck_mach.path_check.path_loop0.body at step
     try dsimp only at step
     split at step
     · split at step
@@ -407,12 +516,12 @@ theorem path_loop1_entry {ps : List U32} {al : List certfmt.MachLoc} {fi i i1 i2
         ok_inj step; subst step
         obtain ⟨hl, hp'⟩ := vidx_ok _ _ _ hp
         have hpm : p ∈ k.mach_locs.val := by rw [hp']; exact List.getElem_mem hl
-        obtain ⟨g, srt, frm, hr⟩ := start_loc_entry (hk p hpm) inv.2.1 hsl
-        exact inv.step g srt frm hr
+        obtain ⟨g, srt, frm, hr, ht⟩ := start_loc_entry (hk p hpm) inv.2.1 hsl
+        exact inv.step g srt frm hr ht
       · ok_inj step
     · ok_inj step
   · rintro ⟨ar1, w1, st1, c1, j⟩ y inv step
-    unfold certcheck_mach.path_check.path_loop1.body at step
+    unfold certcheck_mach.path_check.path_loop0.body at step
     try dsimp only at step
     split at step
     · split at step
@@ -422,8 +531,9 @@ theorem path_loop1_entry {ps : List U32} {al : List certfmt.MachLoc} {fi i i1 i2
         ok_inj step
       · ok_inj step; subst step; exact inv
     · ok_inj step; subst step; exact inv
-  · refine ⟨Grows.refl _, by simp [h0, Sorted], rfl, fun r x hx => ?_⟩
-    obtain ⟨e, he, -⟩ := hx
-    simp [h0] at he
+  · refine ⟨Grows.refl _, by simp [h0, Sorted], rfl, fun r x hx => ?_, fun t ht => ?_⟩
+    · obtain ⟨e, he, -⟩ := hx
+      simp [h0] at he
+    · simp [ht0] at ht
 
 end BeamcProofs.CertCheck.BootEntry

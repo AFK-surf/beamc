@@ -45,6 +45,9 @@ def segsMax : Slice opt_verify.seg.Segment :=
 /-- No BIF keys. -/
 def bifsMax : Slice (Std.U32 × Std.U32 × Std.Usize) := Slice.from [] (by scalar_tac)
 
+/-- No `facts::check` values (DERIVE source 4 seeds nothing). -/
+def valsMax : Slice BeamcCore.Opt.witness.ValFact := Slice.from [] (by scalar_tac)
+
 /-- A `CutCtx` carrying `max`'s certificate. -/
 structure IsMax {World : Type} (X : CutCtx World) : Prop where
   f : X.f = maxFn
@@ -52,11 +55,12 @@ structure IsMax {World : Type} (X : CutCtx World) : Prop where
   abi : X.abi = Witness.abi
   segs : X.segs = segsMax
   bifs : X.bifs = bifsMax
+  vals : X.vals = valsMax
 
 /-- Path `pi` of cut 0 from `run`'s arena, its verdict. -/
 def accR (pi : Std.Usize) : Result Std.U8 := do
   let (_, _, _, _, ar) ← pre
-  let (c, _, _) ← certcheck_mach.path_check.path ar maxFn segsMax maxCert pi 0#usize bifsMax
+  let (c, _, _) ← certcheck_mach.path_check.path ar maxFn valsMax segsMax maxCert pi 0#usize bifsMax
     Witness.abi 0#u64
   ok c
 
@@ -71,7 +75,7 @@ theorem accR1 : accR 1#usize = ok 0#u8 := by
 theorem valid_eq : opt_verify.VALID = 0#u8 := by simp [opt_verify.VALID]
 
 theorem path_of_accR {pi : Std.Usize} (h : accR pi = ok 0#u8) :
-    ∃ ar a w, certcheck_mach.path_check.path ar maxFn segsMax maxCert pi 0#usize bifsMax
+    ∃ ar a w, certcheck_mach.path_check.path ar maxFn valsMax segsMax maxCert pi 0#usize bifsMax
       Witness.abi 0#u64 = ok (opt_verify.VALID, a, w) := by
   unfold accR at h
   obtain ⟨⟨_, _, _, _, ar⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -85,9 +89,9 @@ variable {World : Type}
 /-- **Both paths of cut 0 are accepted.** -/
 theorem accepted {X : CutCtx World} (hX : IsMax X) {pi : Std.Usize}
     (hpi : pi = 0#usize ∨ pi = 1#usize) : ∃ ar0, Accepted X pi 0#usize ar0 0#u64 := by
-  obtain ⟨hf, hc, ha, hs, hb⟩ := hX
+  obtain ⟨hf, hc, ha, hs, hb, hv⟩ := hX
   unfold Accepted
-  rw [hf, hc, ha, hs, hb]
+  rw [hf, hc, ha, hs, hb, hv]
   rcases hpi with rfl | rfl
   · obtain ⟨ar, a, w, h⟩ := path_of_accR accR0
     exact ⟨ar, a, w, h⟩
@@ -114,7 +118,7 @@ theorem armRun_ne_nil {s : opt_verify.seg.Segment} {st : Nat} {arms : List Std.U
 /-- **Each path has an arm trace** of positive length. -/
 theorem pathTrace {X : CutCtx World} (hX : IsMax X) {pi : Std.Usize}
     (hpi : pi = 0#usize ∨ pi = 1#usize) : ∃ tr, PathTrace X pi 0#usize tr ∧ 0 < tr.length := by
-  obtain ⟨hf, hc, ha, hs, hb⟩ := hX
+  obtain ⟨hf, hc, ha, hs, hb, -⟩ := hX
   have hpc : pi.val < X.cert.cut.paths.val.length := by
     rw [hc]; rcases hpi with rfl | rfl <;> decide
   have hsg : (0#usize : Std.Usize).val < X.segs.val.length := by rw [hs]; decide
@@ -132,7 +136,7 @@ theorem srcStartBlock {X : CutCtx World} (hX : IsMax X) :
     ∀ (pi ci : Std.Usize) ar0 w0 (hpc : pi.val < X.cert.cut.paths.val.length),
       ci.val = 0 → Accepted X pi ci ar0 w0 → ∀ b,
       X.cert.cut.paths.val[pi.val].f_blocks.val[0]? = some b → b.val = cutBlock X 0 := by
-  obtain ⟨-, hc, -, -, -⟩ := hX
+  obtain ⟨-, hc, -, -, -, -⟩ := hX
   intro pi _ _ _ hpc _ _ b hb
   unfold cutBlock
   simp only [hc] at hpc hb ⊢

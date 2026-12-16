@@ -1,4 +1,5 @@
 import BeamcProofs.CertCheck.BootEntry
+import BeamcProofs.CertCheck.Source4
 import BeamcProofs.CertCheck.Rebuild
 import BeamcProofs.CertCheck.SubstState
 
@@ -79,117 +80,6 @@ private theorem vec_index_ok' {α} {v : alloc.vec.Vec α} {i : Usize} {x : α}
     obtain ⟨hi, rfl⟩ := List.getElem?_eq_some_iff.mp hx
     exact ⟨hi, (Result.ok_injective h).symm⟩
 
-/-- **The term loop pushes only for `Term` values**: with no `Term`-typed value, no start term. -/
-theorem path_loop0_terms {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
-    {v : alloc.vec.Vec U32} {u : Usize} {res}
-    (hv : v.val = [])
-    (h : certcheck_mach.path_check.path_loop0 ar f v u = ok res) :
-    ∀ t ∈ res.2.2.2.2.2.2.2.2.2.2.val, ∃ n : Nat, f.val_types.val[n]? = some BeamcCore.Opt.ssa.ValType.Term := by
-  unfold certcheck_mach.path_check.path_loop0 at h
-  refine loop_success _ (fun x => ∀ t ∈ x.2.1.val, ∃ n : Nat, f.val_types.val[n]? = some BeamcCore.Opt.ssa.ValType.Term)
-    (fun y => ∀ t ∈ y.2.2.2.2.2.2.2.2.2.2.val, ∃ n : Nat, f.val_types.val[n]? = some BeamcCore.Opt.ssa.ValType.Term)
-    ?_ ?_ _ _ (fun t ht => by simp [hv] at ht) h
-  · rintro ⟨a, w, j⟩ x' inv step
-    unfold certcheck_mach.path_check.path_loop0.body at step
-    try dsimp only at step
-    split at step
-    · obtain ⟨vt, hvt, step⟩ := (bind_eq_ok _ _ _).mp step
-      obtain ⟨b, hbe, step⟩ := (bind_eq_ok _ _ _).mp step
-      obtain ⟨⟨a1, w1⟩, hb, step⟩ := (bind_eq_ok _ _ _).mp step
-      obtain ⟨j1, -, step⟩ := (bind_eq_ok _ _ _).mp step
-      ok_inj step; subst step
-      split at hb
-      · rename_i hbt
-        obtain ⟨i1, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
-        obtain ⟨⟨i2, a2⟩, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
-        obtain ⟨w2, hpush, hb⟩ := (bind_eq_ok _ _ _).mp hb
-        change ok _ = ok _ at hb
-        ok_inj hb; obtain ⟨rfl, rfl⟩ := hb
-        intro t ht
-        rw [push_ok _ _ _ hpush] at ht
-        rcases List.mem_append.mp ht with ht | -
-        · exact inv t ht
-        · obtain ⟨hi, rfl⟩ := vec_index_ok' hvt
-          refine ⟨j.val, ?_⟩
-          rw [List.getElem?_eq_getElem hi]
-          congr 1
-          unfold ssa.ValType.Insts.CoreCmpPartialEqValType.eq at hbe
-          have hbe' := Result.ok_injective hbe
-          subst hbt
-          revert hbe'
-          cases f.val_types.val[j.val] <;> simp [read_discriminant, BeamcCore.Opt.ssa.ValType.read_discriminant] <;> decide
-      · ok_inj hb; obtain ⟨rfl, rfl⟩ := hb
-        exact inv
-    · ok_inj step
-  · rintro ⟨a, w, j⟩ y inv step
-    unfold certcheck_mach.path_check.path_loop0.body at step
-    try dsimp only at step
-    split at step
-    · obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
-      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
-      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
-      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
-      ok_inj step
-    · ok_inj step; subst step; exact inv
-
-/-- **The term loop** (`path_loop0`): the arena grows; every term it pushes is a `Val` node
-(without overflow). -/
-theorem path_loop0_spec {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
-    {v : alloc.vec.Vec U32} {u : Usize} {res}
-    (hv : v.val = [])
-    (h : certcheck_mach.path_check.path_loop0 ar f v u = ok res) :
-    Grows ar res.1 ∧ (res.1.overflow = false →
-      ∀ t ∈ res.2.2.2.2.2.2.2.2.2.2.val, ∃ k, res.1.nodes.val[t.val]? = some (.Val k)) := by
-  unfold certcheck_mach.path_check.path_loop0 at h
-  refine loop_success _ (fun x => Grows ar x.1 ∧ (x.1.overflow = false →
-      ∀ t ∈ x.2.1.val, ∃ k, x.1.nodes.val[t.val]? = some (.Val k)))
-    (fun y => Grows ar y.1 ∧ (y.1.overflow = false →
-      ∀ t ∈ y.2.2.2.2.2.2.2.2.2.2.val, ∃ k, y.1.nodes.val[t.val]? = some (.Val k)))
-    ?_ ?_ _ _ ⟨Grows.refl _, fun _ t ht => by simp [hv] at ht⟩ h
-  · rintro ⟨a, w, j⟩ x' ⟨g, inv⟩ step
-    unfold certcheck_mach.path_check.path_loop0.body at step
-    try dsimp only at step
-    split at step
-    · obtain ⟨vt, -, step⟩ := (bind_eq_ok _ _ _).mp step
-      obtain ⟨b, -, step⟩ := (bind_eq_ok _ _ _).mp step
-      obtain ⟨⟨a1, w1⟩, hb, step⟩ := (bind_eq_ok _ _ _).mp step
-      obtain ⟨j1, -, step⟩ := (bind_eq_ok _ _ _).mp step
-      ok_inj step; subst step
-      split at hb
-      · obtain ⟨i1, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
-        obtain ⟨⟨i2, a2⟩, hval, hb⟩ := (bind_eq_ok _ _ _).mp hb
-        obtain ⟨w2, hpush, hb⟩ := (bind_eq_ok _ _ _).mp hb
-        change ok _ = ok _ at hb
-        ok_inj hb; obtain ⟨rfl, rfl⟩ := hb
-        unfold ssa_sym.sym.Arena.val at hval
-        obtain ⟨p1, n1, s1⟩ := BeamcProofs.CertCheck.ArenaOk.intern_ok hval
-        refine ⟨g.trans ⟨p1, s1⟩, fun ov t ht => ?_⟩
-        rw [push_ok _ _ _ hpush] at ht
-        rcases List.mem_append.mp ht with ht | ht
-        · have ov0 : a.overflow = false := by
-            cases e1 : a.overflow
-            · rfl
-            · rw [s1 e1] at ov; cases ov
-          obtain ⟨k, hk⟩ := inv ov0 t ht
-          exact ⟨k, BeamcProofs.RouteB.Cut.Wexpand.prefix_get p1 hk⟩
-        · simp at ht; subst ht
-          rcases n1 with o | n1
-          · rw [o] at ov; cases ov
-          exact ⟨_, n1⟩
-      · ok_inj hb; obtain ⟨rfl, rfl⟩ := hb
-        exact ⟨g, inv⟩
-    · ok_inj step
-  · rintro ⟨a, w, j⟩ y inv step
-    unfold certcheck_mach.path_check.path_loop0.body at step
-    try dsimp only at step
-    split at step
-    · obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
-      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
-      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
-      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
-      ok_inj step
-    · ok_inj step; subst step; exact inv
-
 /-- **What the entry preamble builds.** -/
 structure EntryStart (ps : List U32) (al : List certfmt.MachLoc) (hr : U32)
     (ar0 ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : certcheck_mach.MState)
@@ -210,41 +100,46 @@ structure EntryStart (ps : List U32) (al : List certfmt.MachLoc) (hr : U32)
   terms : ar.overflow = false → ∀ t ∈ st.terms.val, ∃ k, ar.nodes.val[t.val]? = some (.Val k)
 
 /-- **The entry preamble** (`StartRun` at the entry cut): its locations are `EntryLocR`
-(`entry_ok_spec` with `ArgsInRegs`, `EntryWordAtReg`), its invariant has no facts (#1694). -/
+(`entry_ok_spec` with `ArgsInRegs`), its invariant has no facts (#1694). Every start term is a
+`Term`-lane parameter's `Val` node (`start_term`, R3 `37a234b7`). -/
 theorem startRun_entry' {f : BeamcCore.Opt.ssa.SsaFunction} {cert : certfmt.Cert}
-    {abi : certcheck_mach.path_check.Abi} {c : Nat} {ar0 ar : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {abi : certcheck_mach.path_check.Abi} {bifs : Slice (U32 × U32 × Usize)}
+    {vals : Slice BeamcCore.Opt.witness.ValFact} {c : Nat} {ar0 ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     {work work1 : U64} {st : certcheck_mach.MState} {env : alloc.vec.Vec U32}
-    {rd : alloc.vec.Vec Bool} {lits : certcheck_word.Lits} {ps : List U32}
+    {rd : alloc.vec.Vec Bool} {sf : alloc.vec.Vec (U32 × Bool)} {lits : certcheck_word.Lits}
+    {ps : List U32}
     (hk : ∀ (hc : c < cert.contracts.val.length),
       ∀ x ∈ (cert.contracts.val[c]).mach_locs.val, EntryLocR ps abi.arg_locs.val x)
     (hfacts : ∀ (hi : c < cert.cut.inv.val.length), (cert.cut.inv.val[c]).facts.val = [])
-    (h : BeamcProofs.CertCheck.CutWalk.StartRun f cert abi c ar0 work work1 ar st env rd lits) :
-    EntryStart ps abi.arg_locs.val abi.heap_reg ar0 ar st lits ∧
-      (∀ t ∈ st.terms.val, ∃ n : Nat, f.val_types.val[n]? = some BeamcCore.Opt.ssa.ValType.Term) ∧
+    (h : BeamcProofs.CertCheck.CutWalk.StartRun f cert abi bifs vals c ar0 work work1 ar st env rd
+      sf lits) :
+    EntryStart ps abi.arg_locs.val abi.heap_reg ar0 ar st lits ∧ TermsP f ps ar st ∧
       st.stack_lo = abi.stack_lo ∧ st.stack_hi = abi.stack_hi := by
-  obtain ⟨hkc, hic, st0, ar1, ar2, ar3, v4, st1, st2, v11, v14, hnew, hl0, hl1, hhr, hcl, rfl, -,
-    -, -, hsf⟩ := h
+  obtain ⟨hkc, hic, st0, st1, st2, ar1, ar2, ar3, v11, v14, l0, bf, ps', hnew, hl0, hhr, hcl, rfl,
+    hlits, -, -, -, -, hs4, -, hsf⟩ := h
   unfold certcheck_mach.MState.new at hnew
   have e0 := Result.ok_injective hnew
   subst e0
-  obtain ⟨g1, t1⟩ := path_loop0_spec rfl hl0
-  have tt := path_loop0_terms rfl hl0
-  have L := path_loop1_entry (hk hkc) rfl hl1
-  obtain ⟨g2, srt2, frm2, reg2⟩ := L
-  try dsimp only at g1
-  try dsimp only at t1
+  have L := path_loop0_entry (f := f) (hk hkc) rfl rfl hl0
+  obtain ⟨g2, srt2, frm2, reg2, terms2⟩ := L
   try dsimp only at g2
   try dsimp only at srt2
   try dsimp only at frm2
   try dsimp only at reg2
+  try dsimp only at terms2
+  obtain ⟨g4, hps⟩ := BeamcProofs.CertCheck.Source4.source4_facts_spec hs4
+  have hl : ps'.lits = l0 := by rw [hps]; rfl
+  rw [hl] at hsf
   obtain ⟨rfl, rfl⟩ := start_facts_nil (by simpa using hfacts hic) hsf
+  unfold certcheck_word.Lits.new at hlits
+  ok_inj hlits
   rw [vec_clone_id (fun _ => rfl)] at hcl
   have hv11 := (Result.ok_injective hcl).symm
   subst hv11
   -- the heap-top register
-  have heap : Grows ar2 ar ∧ Sorted st2.regs.val ∧ st2 = { st1 with regs := st2.regs } ∧
-      (ar.overflow = false → ∀ r x, RegHolds st2 r x →
-        RegHolds st1 r x ∨ (r = abi.heap_reg.val ∧ ∃ k, ar.nodes.val[x]? = some (.Fresh k))) := by
+  have heap : Grows ar1 ar2 ∧ Sorted st2.regs.val ∧ st2 = { st1 with regs := st2.regs } ∧
+      (ar2.overflow = false → ∀ r x, RegHolds st2 r x →
+        RegHolds st1 r x ∨ (r = abi.heap_reg.val ∧ ∃ k, ar2.nodes.val[x]? = some (.Fresh k))) := by
     split at hhr
     · obtain ⟨⟨x, a, s⟩, hg, hhr⟩ := (bind_eq_ok _ _ _).mp hhr
       change ok _ = ok _ at hhr
@@ -268,30 +163,36 @@ theorem startRun_entry' {f : BeamcCore.Opt.ssa.SsaFunction} {cert : certfmt.Cert
     cases e1 : a.overflow
     · rfl
     · rw [g.2 e1] at ov; cases ov
-  refine ⟨⟨g1.trans (g2.trans g3), rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+  refine ⟨⟨g2.trans (g3.trans g4), rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
     rfl, srt3, ?_, ?_⟩, ?_, ?_, ?_⟩
   all_goals try (rw [frm3, frm2] <;> rfl)
   · intro ov r x hx
-    rcases reg3 ov r x hx with hx | e
-    · exact Or.inl ((reg2 r x hx (sticky g3 ov)).mono g3.1)
-    · exact Or.inr e
+    rcases reg3 (sticky g4 ov) r x hx with hx | e
+    · exact Or.inl (((reg2 r x hx (sticky (g3.trans g4) ov)).mono g3.1).mono g4.1)
+    · obtain ⟨e1, k, hk⟩ := e
+      exact Or.inr ⟨e1, k, BeamcProofs.RouteB.Cut.Wexpand.prefix_get g4.1 hk⟩
   · intro ov t ht
-    have ht' : t ∈ v4.val := by rw [frm3, frm2] at ht; exact ht
-    obtain ⟨k, hk⟩ := t1 (sticky (g2.trans g3) ov) t ht'
-    exact ⟨k, BeamcProofs.RouteB.Cut.Wexpand.prefix_get (g2.trans g3).1 hk⟩
+    have ht' : t ∈ st1.terms.val := by rw [frm3] at ht; exact ht
+    obtain ⟨u, -, -, hn⟩ := terms2 t ht'
+    exact ⟨u, BeamcProofs.RouteB.Cut.Wexpand.prefix_get (g3.trans g4).1 (hn (sticky (g3.trans g4) ov))⟩
   · intro t ht
-    have ht' : t ∈ v4.val := by rw [frm3, frm2] at ht; exact ht
-    exact tt t ht'
+    have ht' : t ∈ st1.terms.val := by rw [frm3] at ht; exact ht
+    obtain ⟨u, hj, hty, hn⟩ := terms2 t ht'
+    exact ⟨u, hj, hty, fun ov => BeamcProofs.RouteB.Cut.Wexpand.prefix_get (g3.trans g4).1
+      (hn (sticky (g3.trans g4) ov))⟩
 
 
 theorem startRun_entry {f : BeamcCore.Opt.ssa.SsaFunction} {cert : certfmt.Cert}
-    {abi : certcheck_mach.path_check.Abi} {c : Nat} {ar0 ar : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {abi : certcheck_mach.path_check.Abi} {bifs : Slice (U32 × U32 × Usize)}
+    {vals : Slice BeamcCore.Opt.witness.ValFact} {c : Nat} {ar0 ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     {work work1 : U64} {st : certcheck_mach.MState} {env : alloc.vec.Vec U32}
-    {rd : alloc.vec.Vec Bool} {lits : certcheck_word.Lits} {ps : List U32}
+    {rd : alloc.vec.Vec Bool} {sf : alloc.vec.Vec (U32 × Bool)} {lits : certcheck_word.Lits}
+    {ps : List U32}
     (hk : ∀ (hc : c < cert.contracts.val.length),
       ∀ x ∈ (cert.contracts.val[c]).mach_locs.val, EntryLocR ps abi.arg_locs.val x)
     (hfacts : ∀ (hi : c < cert.cut.inv.val.length), (cert.cut.inv.val[c]).facts.val = [])
-    (h : BeamcProofs.CertCheck.CutWalk.StartRun f cert abi c ar0 work work1 ar st env rd lits) :
+    (h : BeamcProofs.CertCheck.CutWalk.StartRun f cert abi bifs vals c ar0 work work1 ar st env rd
+      sf lits) :
     EntryStart ps abi.arg_locs.val abi.heap_reg ar0 ar st lits :=
   (startRun_entry' hk hfacts h).1
 

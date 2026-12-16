@@ -190,6 +190,7 @@ def Xmax (runtime : Runtime World) (segs : Slice opt_verify.seg.Segment)
   abi := Witness.abi
   segs := segs
   bifs := bifs
+  vals := Inv0Witness.valsMax
   func := 0
   arch := arch
   prog := prog
@@ -274,19 +275,14 @@ theorem boot_max (runtime : Runtime World) (segs : Slice opt_verify.seg.Segment)
     · cases hj; cases hr; rfl
     · cases hj; cases hr; rfl
     · simp at hj
-  · -- hterms
-    intro ar0 work work1 ar st env rd lits h t ht
-    obtain ⟨-, tt, -⟩ := BeamcProofs.CertCheck.BootRun.startRun_entry' hk hfacts h
-    obtain ⟨n, hn⟩ := tt t ht
-    exact absurd hn (maxFn_noTerm n)
   · -- hrg
-    intro ar0 work work1 ar st env rd lits h _
+    intro ar0 work work1 ar st env rd sf lits h _
     obtain ⟨es, tt, hlo, hhi⟩ := BeamcProofs.CertCheck.BootRun.startRun_entry' hk hfacts h
     refine max_regionFacts es.room ?_ hlo hhi hctxW
     apply List.eq_nil_iff_forall_not_mem.mpr
     intro t ht
-    obtain ⟨n, hn⟩ := tt t ht
-    exact maxFn_noTerm n hn
+    obtain ⟨u, -, hn, -⟩ := tt t ht
+    exact maxFn_noTerm u.val hn
   · -- hcr: no constant row
     intro blk ins v n hb hi hr _
     change blk ∈ Witness.maxFn.blocks.val at hb
@@ -331,7 +327,7 @@ def XmaxW (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.Arch) (prog :
   Xmax runtime Inv0Witness.segsMax Inv0Witness.bifsMax arch prog
 
 theorem xmaxW_isMax (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.Arch) (prog : BeamcProofs.Sim.MachEv.Prog) : Inv0Witness.IsMax (XmaxW runtime arch prog) :=
-  ⟨rfl, rfl, rfl, rfl, rfl⟩
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- **The entry contract of `max` on `XmaxW`**, at any entry stack pointer and `ctx` word below
 `2^63 - 8` (the walk's `SpEntry` / `Ctx` bases). -/

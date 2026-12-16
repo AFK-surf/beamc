@@ -66,7 +66,7 @@ theorem next_event_trace {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {s : opt_verify.
   · rw [hn]
     exact last
 
-/-- **One continuing iteration of `path_loop2`** (the path's target walk): a `next_event` call,
+/-- **One continuing iteration of `path_loop1`** (the path's target walk): a `next_event` call,
 then `tgt_event` on its event; the loop stops running at an end. -/
 theorem loop2_cont {pc : opt_verify.cut.PathCert} {seg : opt_verify.seg.Segment}
     {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {w : Std.U64} {st : certcheck_mach.MState}
@@ -74,7 +74,7 @@ theorem loop2_cont {pc : opt_verify.cut.PathCert} {seg : opt_verify.seg.Segment}
     {e : Option opt_verify.seg.SegEnd} {running : Bool}
     {x' : BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64 × certcheck_mach.MState × Std.U8 ×
       certcheck_mach.path_check.P × certcheck_mach.Cursor × Option opt_verify.seg.SegEnd × Bool}
-    (h : certcheck_mach.path_check.path_loop2.body pc seg ar w st code ps cur e running =
+    (h : certcheck_mach.path_check.path_loop1.body pc seg ar w st code ps cur e running =
       ok (cont x')) :
     running = true ∧ code = opt_verify.VALID ∧
     ∃ ev ar1 st1 cur1 c2 e2 ar2 st2 ps1 cur2 w1,
@@ -85,7 +85,7 @@ theorem loop2_cont {pc : opt_verify.cut.PathCert} {seg : opt_verify.seg.Segment}
       w + 1#u64 = ok w1 ∧
       x' = (ar2, w1, st2, c2, ps1, cur2, (match e2 with | none => e | some _ => e2),
         e2.isNone) := by
-  unfold certcheck_mach.path_check.path_loop2.body at h
+  unfold certcheck_mach.path_check.path_loop1.body at h
   cases running
   · simp at h
   · by_cases hc : code = opt_verify.VALID
@@ -217,15 +217,15 @@ theorem WalkRun.iters {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
   | succ m ih =>
     exact .iter (ih (fun j hj => hs j (by omega))) (hs m (by omega))
 
-/-- **An accepted path's target walk** (`path_loop2` from `path`'s start, ending `VALID`): a
+/-- **An accepted path's target walk** (`path_loop1` from `path`'s start, ending `VALID`): a
 `WalkRun` from the start to the walk's `End` event. -/
-theorem path_loop2_walk {pc : opt_verify.cut.PathCert} {seg : opt_verify.seg.Segment}
+theorem path_loop1_walk {pc : opt_verify.cut.PathCert} {seg : opt_verify.seg.Segment}
     {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {w : Std.U64} {st : certcheck_mach.MState}
     {ps : certcheck_mach.path_check.P} {cur : certcheck_mach.Cursor}
     {ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {w' : Std.U64} {pc' : opt_verify.cut.PathCert}
     {st' : certcheck_mach.MState} {ps' : certcheck_mach.path_check.P}
     {cur' : certcheck_mach.Cursor} {tend : Option opt_verify.seg.SegEnd}
-    (h : certcheck_mach.path_check.path_loop2 ar w pc seg st opt_verify.VALID ps cur none true =
+    (h : certcheck_mach.path_check.path_loop1 ar w pc seg st opt_verify.VALID ps cur none true =
       ok (ar', w', pc', st', opt_verify.VALID, ps', cur', tend)) :
     ∃ n stp e, tend = some e ∧
       WalkRun seg (alloc.vec.Vec.deref pc.g_arms)
@@ -234,7 +234,7 @@ theorem path_loop2_walk {pc : opt_verify.cut.PathCert} {seg : opt_verify.seg.Seg
   let x0 : BeamcProofs.RouteB.Checker.Walk.WState :=
     (ar, st, cur, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)
   let W := WalkRun seg (alloc.vec.Vec.deref pc.g_arms) x0 ps
-  unfold certcheck_mach.path_check.path_loop2 at h
+  unfold certcheck_mach.path_check.path_loop1 at h
   refine loop_success _
     (fun x => x.2.2.2.1 = opt_verify.VALID → ∃ n,
       (x.2.2.2.2.2.2.2 = true ∧ x.2.2.2.2.2.2.1 = none ∧
@@ -268,7 +268,7 @@ theorem path_loop2_walk {pc : opt_verify.cut.PathCert} {seg : opt_verify.seg.Seg
         exact ⟨stp, e, rfl, hw'⟩
     · cases hf
   · rintro ⟨ar1, w1, st1, c1, ps1, cur1, e1, r1⟩ y hI hdone hcy
-    unfold certcheck_mach.path_check.path_loop2.body at hdone
+    unfold certcheck_mach.path_check.path_loop1.body at hdone
     cases r1
     · simp only [Bool.false_eq_true, if_false] at hdone
       ok_inj hdone; subst hdone
