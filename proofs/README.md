@@ -275,7 +275,11 @@ in proof files; every constant of `BeamcProofs.*` may only depend on `propext`,
 checks that the rule rejects a statement without the table. Counter-example (fails the audit):
 `def Stmt.x : Prop := ∀ st, ∃ input, CoreToFullSsa.programExt st.core ext = some input`.
 Translations of other programs (lowered, optimized, a generic `p`) and the default arguments
-themselves are LIFTHOP_OPEN switch-gate row `FUNINDEX-DEFAULT-DELETE`.
+themselves are LIFTHOP_OPEN switch-gate row `FUNINDEX-DEFAULT-DELETE`. The rule is a lint by
+name, not a complete check: it reads a top-level `def Stmt.*` and the translation call with `st.core`
+on the same line, so a statement that binds the stages under another name, `let`-binds `st.core`
+first, or translates through a helper definition escapes it (a call split across lines is reported,
+the safe direction).
 
 ## Runtime assumptions (trusted, not proved)
 

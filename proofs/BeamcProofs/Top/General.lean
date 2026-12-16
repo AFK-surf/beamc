@@ -162,7 +162,8 @@ theorem CertifiedRun.funs_empty {prod : Production} {raw : List (Slice Std.U8)} 
 
 /-- **The run's FunT index table is empty** (`CompileSpec.funIndex_empty`): the certified build
 accepts only modules with an empty FunT, so the translations of `st.core` with the run's table are
-those without it (`FunIndexTop`). -/
+those without it (`FunIndexTop`). Before the switch only (row FUNINDEX-DEFAULT-DELETE): the switch PR
+deletes it with `CompileSpec.funIndex_empty`. -/
 theorem CertifiedRun.funIndex_empty {prod : Production} {raw : List (Slice Std.U8)} {target : Target}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img : Image}
     (run : CertifiedRun prod raw target witness st img) : st.funIndex.Empty := by

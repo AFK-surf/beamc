@@ -62,7 +62,9 @@ theorem funIndexOf_empty {plan : BeamcCore.Lift.ssa.program.LiftPlan}
     simp [h, noFuns]
 
 /-- **The certified build's FunT index table is empty**: `check_narrow` accepts only modules with an
-empty FunT (`first_untabled_module`, `TablesNarrow.funsEmpty`). -/
+empty FunT (`first_untabled_module`, `TablesNarrow.funsEmpty`). True only before the switch that
+admits `make_fun3`: that PR deletes this lemma with `funsEmpty` (row FUNINDEX-DEFAULT-DELETE lists
+its uses). -/
 theorem CompileSpec.funIndex_empty {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
     {st : Stages} (compiled : CompileSpec certifiedMode raw target witness extra st) :
