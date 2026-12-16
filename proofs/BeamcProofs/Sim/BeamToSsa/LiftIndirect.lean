@@ -339,6 +339,85 @@ theorem CallPair.export_site {source : LiftGuard.SourceProgram} {s t : State Wor
 inductive Outcome where
   | enter (point : Point) (args : List FullVal)
   | fault (exc : Exception)
+  /-- `erlang:apply/2,3` unwrapped first (`unwrapApply`, `APPLY-VIA-CALLFUN`): the reductions and
+  events of the unwrapped levels, then the unwrapped call's own outcome. -/
+  | unwrapped (cost : Nat) (evs : Trace) (inner : Outcome)
+  /-- An unwrapped call of a builtin `M:F(Args)` (the `invokeBif` request). -/
+  | builtin (modAtom funAtom : Nat) (args : List FullVal)
+
+/-- The step an outcome takes from the charged state. -/
+def Outcome.exec (runtime : Runtime World) (s : State World) (mode : CallMode) :
+    Outcome → TracedStep (State World)
+  | .enter point args => enterCall s point args mode
+  | .fault exc => s.raise exc
+  | .unwrapped cost evs inner =>
+    TracedStep.prepend (s.charge runtime cost).1 <| TracedStep.prepend evs <|
+      inner.exec runtime (s.charge runtime cost).2 mode
+  | .builtin m f args =>
+    let (outcome, process, trace) := runtime.callBif s.process s.currentModule m f args
+    let next := { s with process }
+    TracedStep.prepend trace <| match outcome with
+    | .returned val => returnCall next mode val
+    | .raised exc => next.raise exc
+
+@[simp] theorem Outcome.exec_enter (runtime : Runtime World) (s : State World) (mode : CallMode)
+    (point : Point) (args : List FullVal) :
+    (Outcome.enter point args).exec runtime s mode = enterCall s point args mode := rfl
+
+@[simp] theorem Outcome.exec_fault (runtime : Runtime World) (s : State World) (mode : CallMode)
+    (exc : Exception) : (Outcome.fault exc).exec runtime s mode = s.raise exc := rfl
+
+/-- What `erlang:apply/2,3` resolves to after `unwrapApply`: the unwrapped call's export (a
+function, a builtin, or undefined), a local fun (entered or a bad arity), or a raise, behind the
+unwrapped levels' reductions `cost` and events `evs`. The same on both sides of a lift: it reads
+only the runtime and the call's atoms and values. -/
+inductive Unwraps (runtime : Runtime World) (exports : Exports) (funs : FunEntries) (m f : Nat)
+    (values : List FullVal) : Nat → Trace → Outcome → Prop
+  | function {m' f' pc cost : Nat} {xs : List FullVal} {evs : Trace} :
+      unwrapApply runtime m f values = .call m' f' xs evs cost → exports m' f' xs.length = .function pc →
+      Unwraps runtime exports funs m f values cost evs (.enter ⟨m', pc⟩ xs)
+  | builtin {m' f' cost : Nat} {xs : List FullVal} {evs : Trace} :
+      unwrapApply runtime m f values = .call m' f' xs evs cost → exports m' f' xs.length = .builtin →
+      Unwraps runtime exports funs m f values cost evs (.builtin m' f' xs)
+  | undefined {m' f' cost : Nat} {xs : List FullVal} {evs : Trace} :
+      unwrapApply runtime m f values = .call m' f' xs evs cost → exports m' f' xs.length = .undefined →
+      Unwraps runtime exports funs m f values cost evs (.fault ⟨.error, .atom atomUndef, .nil⟩)
+  | localEntry {funVal : FullVal} {m' index arity cost : Nat} {captures xs : List FullVal} {evs : Trace}
+      {entry : LocalFunEntry} :
+      unwrapApply runtime m f values = .localFun funVal m' index arity captures xs evs cost →
+      xs.length = arity → funs m' index = some entry → entry.signature = ⟨arity, captures.length⟩ →
+      Unwraps runtime exports funs m f values cost evs (.enter ⟨m', entry.pc⟩ (xs ++ captures))
+  | localBadArity {funVal : FullVal} {m' index arity cost : Nat} {captures xs : List FullVal}
+      {evs : Trace} :
+      unwrapApply runtime m f values = .localFun funVal m' index arity captures xs evs cost →
+      xs.length ≠ arity →
+      Unwraps runtime exports funs m f values cost evs
+        (.fault ⟨.error, .tuple [.atom atomBadarity, .tuple [funVal, xs.foldr FullVal.cons .nil]], .nil⟩)
+  | raise {exc : Exception} {cost : Nat} {evs : Trace} :
+      unwrapApply runtime m f values = .raise exc evs cost →
+      Unwraps runtime exports funs m f values cost evs (.fault exc)
+
+/-- **`invokeExport` of `erlang:apply/2,3`** runs its unwrapped outcome behind the unwrapped
+levels' charge and events. -/
+theorem Unwraps.invokeExport {runtime : Runtime World} {exports : Exports} {funs : FunEntries}
+    {m f cost : Nat} {values : List FullVal} {evs : Trace} {inner : Outcome}
+    (isApply : runtime.isApply m f values.length = true)
+    (unwraps : Unwraps runtime exports funs m f values cost evs inner) (s : State World) (mode : CallMode) :
+    FullMachine.invokeExport runtime exports funs s m f values mode =
+      (Outcome.unwrapped cost evs inner).exec runtime s mode := by
+  cases unwraps with
+  | function unwrapped resolved | builtin unwrapped resolved | undefined unwrapped resolved =>
+    simp only [FullMachine.invokeExport, isApply, ↓reduceIte, unwrapped, Outcome.exec]
+    simp only [invokeResolved, resolved]
+    try rfl
+  | localEntry unwrapped arity resolved signature =>
+    simp only [FullMachine.invokeExport, isApply, ↓reduceIte, unwrapped, Outcome.exec]
+    simp only [enterLocalFun, arity, ne_eq, not_true_eq_false, ↓reduceIte, resolved, signature]
+  | localBadArity unwrapped arity =>
+    simp only [FullMachine.invokeExport, isApply, ↓reduceIte, unwrapped, Outcome.exec]
+    simp only [enterLocalFun, arity, ne_eq, not_false_eq_true, ↓reduceIte]
+  | raise unwrapped =>
+    simp only [FullMachine.invokeExport, isApply, ↓reduceIte, unwrapped, Outcome.exec]
 
 /-- Resolved code and immediate call faults. Signature checks retain the
 original explicit-argument and captured-environment lengths. -/
@@ -370,15 +449,22 @@ inductive Resolution (runtime : Runtime World) (exports : Exports) (funs : FunEn
         | .legacy _ => False) →
       Resolution runtime exports funs values (.closure (.fn target captures))
         (.fault ⟨.error, .tuple [.atom atomBadarity, .tuple [.fn target captures, values.foldr FullVal.cons .nil]], .nil⟩)
+  /-- `apply(erlang, apply, Args)` (`APPLY-VIA-CALLFUN`): unwrapped first. -/
+  | appliedUnwrap {m f cost : Nat} {evs : Trace} {inner : Outcome} :
+      runtime.isApply m f values.length = true → Unwraps runtime exports funs m f values cost evs inner →
+      Resolution runtime exports funs values (.apply (.atom m) (.atom f)) (.unwrapped cost evs inner)
+  /-- A call of the exported fun `fun erlang:apply/2,3` (`APPLY-VIA-CALLFUN`): unwrapped first. -/
+  | closureUnwrap {m f cost : Nat} {captures : List FullVal} {evs : Trace} {inner : Outcome} :
+      runtime.isApply m f values.length = true → Unwraps runtime exports funs m f values cost evs inner →
+      Resolution runtime exports funs values (.closure (.fn (.exported m f values.length) captures))
+        (.unwrapped cost evs inner)
 
 theorem Resolution.execute {runtime : Runtime World} {exports : Exports} {funs : FunEntries}
     {callee : Callee} {values : List FullVal} {outcome : Outcome}
     (resolves : Resolution runtime exports funs values callee outcome) (s : State World) (mode : CallMode) :
     callee.call runtime exports funs s values mode =
       let charged := s.charge runtime 1
-      ((match outcome with
-      | .enter point args => enterCall charged.2 point args mode
-      | .fault exc => charged.2.raise exc).prepend (callee.events values)).prepend charged.1 := by
+      ((outcome.exec runtime charged.2 mode).prepend (callee.events values)).prepend charged.1 := by
   have nil_prepend (step : TracedStep (State World)) : step.prepend [] = step := by cases step <;> rfl
   cases resolves with
   | applyEntry notApply resolved | exportEntry notApply resolved | undefinedApply notApply resolved
@@ -399,6 +485,12 @@ theorem Resolution.execute {runtime : Runtime World} {exports : Exports} {funs :
   | badArity mismatch =>
     rename_i target captures
     cases target <;> simp_all [Callee.call, Callee.events, callFun]
+  | appliedUnwrap isApply unwraps =>
+    simp only [Callee.call, Callee.events, FullMachine.apply]
+    rw [unwraps.invokeExport isApply]
+  | closureUnwrap isApply unwraps =>
+    simp only [Callee.call, Callee.events, callFun, ↓reduceIte]
+    rw [unwraps.invokeExport isApply]
 
 
 theorem prepend_twice (left right : Trace) (result : TracedStep (State World)) :
@@ -427,8 +519,48 @@ theorem CallPair.tailBuiltinReturns_of_fault {runtime : Runtime World} {source :
     program.tailBuiltinReturns runtime t call = false := by
   revert pair
   cases fault <;> intro pair <;> cases pair <;> cases targetMode <;>
-    simp_all [LiftSsaExt.Program.tailBuiltinReturns, LiftSsaExt.builtinReturns]
+    simp_all [LiftSsaExt.Program.tailBuiltinReturns, LiftSsaExt.builtinReturns, LiftSsaExt.resolvedReturns]
   all_goals (try (split <;> simp_all))
+
+theorem CallPair.tailBuiltinReturns_of_unwrapped {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {program : LiftSsaExt.Program} {s t : State World} {values : List FullVal}
+    {sourceMode targetMode : CallMode} {callee : Callee} {call : FullSsa.Term} {cost : Nat} {evs : Trace}
+    {inner : Outcome}
+    (pair : CallPair source s t values sourceMode targetMode callee call)
+    (unwrapped : Resolution runtime program.tables.exports program.tables.funs values callee
+      (.unwrapped cost evs inner))
+    (notBuiltin : ∀ m f args, inner ≠ .builtin m f args) :
+    program.tailBuiltinReturns runtime t call = false := by
+  revert pair
+  cases unwrapped with
+  | appliedUnwrap isApply unwraps | closureUnwrap isApply unwraps =>
+    intro pair
+    cases unwraps with
+    | builtin => exact (notBuiltin _ _ _ rfl).elim
+    | function unwrapped resolved | undefined unwrapped resolved =>
+      cases pair <;> cases targetMode <;>
+        simp_all [LiftSsaExt.Program.tailBuiltinReturns, LiftSsaExt.builtinReturns, LiftSsaExt.resolvedReturns]
+    | localEntry unwrapped | localBadArity unwrapped | raise unwrapped =>
+      cases pair <;> cases targetMode <;>
+        simp_all [LiftSsaExt.Program.tailBuiltinReturns, LiftSsaExt.builtinReturns]
+
+/-- **An unwrapped call runs as the reference call** on the target when it does not reach a builtin:
+it does not return synchronously, so a tail call is left as it ran. -/
+theorem CallPair.target_unwrapped {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {program : LiftSsaExt.Program} {s t : State World} {values : List FullVal}
+    {sourceMode targetMode : CallMode} {callee : Callee} {call : FullSsa.Term} {cost : Nat} {evs : Trace}
+    {inner : Outcome}
+    (pair : CallPair source s t values sourceMode targetMode callee call)
+    (fetched : program.fetch t.frame.point = some (.reference (.control call)))
+    (unwrapped : Resolution runtime program.tables.exports program.tables.funs values callee
+      (.unwrapped cost evs inner))
+    (notBuiltin : ∀ m f args, inner ≠ .builtin m f args) :
+    LiftSsaExt.step runtime program t =
+      callee.call runtime program.tables.exports program.tables.funs t values targetMode := by
+  rw [pair.target_step fetched]
+  cases targetMode <;> try rfl
+  change program.finishTailCall t (program.tailBuiltinReturns runtime t call) _ = _
+  rw [pair.tailBuiltinReturns_of_unwrapped unwrapped notBuiltin, LiftSsaExt.Program.finishTailCall_false]
 
 theorem CallPair.target_fault {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {s t : State World} {values : List FullVal}
@@ -457,6 +589,54 @@ theorem CallPair.caught_fault {runtime : Runtime World} {source : LiftGuard.Sour
         (callee.faultTrace runtime t values) := by
   apply LiftSsaExt.caught_call_fault fetched clear
   intro u regs
-  rw [pair.execute runtime program.tables regs, fault.execute, prepend_twice]
+  rw [pair.execute runtime program.tables regs, fault.execute, prepend_twice, Outcome.exec_fault]
+
+/-- The source step of a call that both sides unwrap as `erlang:apply/2,3` into a raise. -/
+theorem CallPair.source_unwrapped_fault {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {s t : State World} {values : List FullVal} {sourceMode targetMode : CallMode}
+    {callee : Callee} {call : FullSsa.Term} {exc : Exception} {cost : Nat} {evs : Trace}
+    (pair : CallPair source s t values sourceMode targetMode callee call)
+    (fault : Resolution runtime source.tables.exports source.tables.funs values callee
+      (.unwrapped cost evs (.fault exc))) :
+    LiftGuard.sourceStep runtime source s =
+      ((((s.charge runtime 1).2.charge runtime cost).2.raise exc).prepend
+        ((s.charge runtime 1).1 ++ (callee.events values ++
+          (((s.charge runtime 1).2.charge runtime cost).1 ++ evs)))) := by
+  rw [pair.source_step, fault.execute]
+  simp only [Outcome.exec, prepend_twice]
+
+theorem CallPair.target_unwrapped_fault {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {program : LiftSsaExt.Program} {s t : State World} {values : List FullVal}
+    {sourceMode targetMode : CallMode} {callee : Callee} {call : FullSsa.Term} {exc : Exception}
+    {cost : Nat} {evs : Trace}
+    (pair : CallPair source s t values sourceMode targetMode callee call)
+    (fetched : program.fetch t.frame.point = some (.reference (.control call)))
+    (fault : Resolution runtime program.tables.exports program.tables.funs values callee
+      (.unwrapped cost evs (.fault exc))) :
+    LiftSsaExt.step runtime program t =
+      ((((t.charge runtime 1).2.charge runtime cost).2.raise exc).prepend
+        ((t.charge runtime 1).1 ++ (callee.events values ++
+          (((t.charge runtime 1).2.charge runtime cost).1 ++ evs)))) := by
+  rw [pair.target_unwrapped fetched fault (fun _ _ _ h => nomatch h), fault.execute]
+  simp only [Outcome.exec, prepend_twice]
+
+theorem CallPair.caught_unwrapped_fault {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {program : LiftSsaExt.Program} {s t : State World} {values : List FullVal}
+    {sourceMode : CallMode} {dst : Nat} {callee : Callee} {call : FullSsa.Term}
+    {exc : Exception} {edge : LiftSsaExt.ExceptionTarget} {cost : Nat} {evs : Trace}
+    (pair : CallPair source s t values sourceMode (.keep dst) callee call)
+    (fetched : program.fetch t.frame.point = some (.caughtCall call edge))
+    (clear : t.frame.handlers = [])
+    (fault : Resolution runtime program.tables.exports program.tables.funs values callee
+      (.unwrapped cost evs (.fault exc))) :
+    LiftSsaExt.step runtime program t =
+      (LiftSsaExt.exceptionEdge runtime ((t.charge runtime 1).2.charge runtime cost).2 edge.pc
+        edge.handler exc).prepend
+        ((t.charge runtime 1).1 ++ (callee.events values ++
+          (((t.charge runtime 1).2.charge runtime cost).1 ++ evs))) := by
+  apply LiftSsaExt.caught_call_unwrapped_fault fetched clear
+  intro u regs
+  rw [pair.execute runtime program.tables regs, fault.execute]
+  simp only [Outcome.exec, prepend_twice]
 
 end BeamcProofs.Sim.BeamToSsa.LiftIndirect

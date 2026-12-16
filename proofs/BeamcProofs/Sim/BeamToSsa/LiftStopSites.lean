@@ -177,6 +177,28 @@ theorem indirect_fault_exit {runtime : Runtime World} {source : SourceProgram}
   rw [exits]
   exact .done (.refl _) rfl ran same
 
+/-- `indirect_fault_exit` for a call both sides unwrap as `erlang:apply/2,3` into a raise
+(`APPLY-VIA-CALLFUN`). -/
+theorem indirect_unwrapped_fault_exit {runtime : Runtime World} {source : SourceProgram}
+    {target : LiftSsaExt.Program} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
+    {values : List FullVal} {callee : LiftIndirect.Callee} {call : FullSsa.Term}
+    {sourceMode targetMode : CallMode} {exc : Exception} {events : Trace} {final : Final}
+    {cost : Nat} {evs : Trace}
+    (pair : LiftIndirect.CallPair source s t values sourceMode targetMode callee call)
+    (fetched : target.fetch t.frame.point = some (.reference (.control call)))
+    (beamFault : LiftIndirect.Resolution runtime source.tables.exports source.tables.funs values callee
+      (.unwrapped cost evs (.fault exc)))
+    (ssaFault : LiftIndirect.Resolution runtime target.tables.exports target.tables.funs values callee
+      (.unwrapped cost evs (.fault exc)))
+    (sourceClear : s.frame.handlers = []) (targetClear : t.frame.handlers = [])
+    (related : StatesAgree core target s t)
+    (exits : LiftGuard.sourceStep runtime source s = .done events final) :
+    StopSite runtime target t (LiftGuard.sourceStep runtime source s) := by
+  obtain ⟨_, ran, same⟩ :=
+    matched_unwrapped_fault_exit pair fetched beamFault ssaFault sourceClear targetClear related exits
+  rw [exits]
+  exact .done (.refl _) rfl ran same
+
 /-- An ordinary export site exits through the unwinder when its synchronous
 BIF raises. The same witness handles imported, applied and exported closures. -/
 theorem export_builtin_raise {runtime : Runtime World} {source : SourceProgram}
