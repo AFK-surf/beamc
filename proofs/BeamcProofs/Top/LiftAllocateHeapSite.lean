@@ -64,7 +64,7 @@ theorem allocateHeap_local_step {World : Type} {runtime : Runtime World} {source
     ∃ width, LiftMixed.LocalStepSite runtime source program s t site width := by
   obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
   obtain ⟨rfl, ready, words, reset, emitRun⟩ := allocateHeap_dispatch bytecode opcode dispatch
-  obtain ⟨sameReady, -, -, -⟩ := LiftFrame.kill_y_fields reset
+  obtain ⟨sameReady, lenEq, -, -⟩ := LiftFrame.kill_y_fields reset
   obtain ⟨afterEq, blocks⟩ := LiftLiteral.emit_fields emitRun
   have readyCur : ready.cur = site.state.cur := by rw [sameReady]
   have readyBlocks : ready.blocks = site.state.blocks := by rw [sameReady]
@@ -87,8 +87,14 @@ theorem allocateHeap_local_step {World : Type} {runtime : Runtime World} {source
     sourcePc rfl (by simp [State.advance, State.atPc, appended]) ?_ ?_ ?_⟩⟩
   · rw [afterEq]
     exact ⟨registers.1, registers.2, registers.3, registers.4, registers.5, registers.6⟩
-  · rw [afterEq, sameReady]
-    exact site.registerWidth
+  · rw [afterEq]
+    have sized := site.registerWidth
+    have layEq : ready.lay = site.state.lay := by rw [sameReady]
+    refine ⟨?_, ?_⟩
+    · show ready.regs.val.length = ready.lay.nx.val + ready.lay.ny.val + ready.lay.nf.val
+      rw [lenEq, layEq]; exact sized.1
+    · show ready.regs.val.length ≤ U32.max
+      rw [lenEq]; exact sized.2
   · rw [afterEq, sameReady]
     exact site.handlers
 

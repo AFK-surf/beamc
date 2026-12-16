@@ -186,7 +186,6 @@ theorem tail_after_admitted {core : BeamcCore.Opt.ssa.SsaProgram} [ProgOf core] 
         simp at v
         refine ⟨fun _ => ⟨_, List.getElem?_eq_getElem inside, ret⟩, fun _ => ?_⟩
         have := v.2.1
-        simp at this
         omega
       · rw [if_neg ret] at step
         obtain rfl := (Result.ok_injective step).symm
@@ -199,7 +198,7 @@ theorem tail_after_admitted {core : BeamcCore.Opt.ssa.SsaProgram} [ProgOf core] 
       have eq : j1.val = stop.val := by have : ¬ j1.val < stop.val := lt1; omega
       refine ⟨fun h => by simp at h, fun ⟨x, xAt, isRet⟩ => ?_⟩
       rw [eq] at xAt
-      exact notRet x xAt isRet
+      exact (notRet x xAt isRet).elim
   by_cases lt : j < stop
   · have ltv : j.val < stop.val := lt
     have biIn : j.val < site.lifted.input.m.code.val.length := by omega
@@ -208,19 +207,18 @@ theorem tail_after_admitted {core : BeamcCore.Opt.ssa.SsaProgram} [ProgOf core] 
       rw [← jv]; exact List.getElem?_eq_getElem biIn
     rw [if_pos lt, readAt j biIn, bind_ok] at run
     by_cases de : bi.opcode = beamc_core.beam.opcodes.OP_DEALLOCATE
-    · have deL : bi.opcode = BeamcCore.Lift.beam.opcodes.OP_DEALLOCATE := de
-      rw [if_pos deL] at run
+    · rw [if_pos de] at run
       obtain ⟨⟨bm, j1, n1⟩, first, run⟩ := (bind_eq_ok _ _ _).mp run
       obtain ⟨⟨i1, i2⟩, inner, first⟩ := (bind_eq_ok _ _ _).mp first
       obtain ⟨j2, hj2, inner⟩ := (bind_eq_ok _ _ _).mp inner
       obtain ⟨n2, hn2, inner⟩ := (bind_eq_ok _ _ _).mp inner
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective inner)
-      dsimp only at first
+      try dsimp only at first
       obtain ⟨rfl, rfl, rfl⟩ : bm = _ ∧ j1 = j2 ∧ n1 = n2 := by
         have := Result.ok_injective first
         simp only [Prod.mk.injEq] at this
         exact ⟨this.1.symm, this.2.1.symm, this.2.2.symm⟩
-      dsimp only at run
+      try dsimp only at run
       have j2v : j2.val = site.bytecode.val + 2 := by rw [add1_ok _ _ hj2, jv]
       have le : j2.val ≤ stop.val := by
         by_contra over
@@ -236,16 +234,15 @@ theorem tail_after_admitted {core : BeamcCore.Opt.ssa.SsaProgram} [ProgOf core] 
           rw [de] at ret; revert ret
           simp [beamc_core.beam.opcodes.OP_DEALLOCATE, BeamcCore.Lift.beam.opcodes.OP_RETURN]
         · exact ⟨x, by rw [j2v]; exact xAt, isRet⟩
-    · have deL : ¬ bi.opcode = BeamcCore.Lift.beam.opcodes.OP_DEALLOCATE := de
-      rw [if_neg deL] at run
+    · rw [if_neg de] at run
       obtain ⟨⟨bm, j1, n1⟩, first, run⟩ := (bind_eq_ok _ _ _).mp run
       rw [bind_ok] at first
-      dsimp only at first
+      try dsimp only at first
       obtain ⟨rfl, rfl, rfl⟩ : bm = _ ∧ j1 = j ∧ n1 = 0#usize := by
         have := Result.ok_injective first
         simp only [Prod.mk.injEq] at this
         exact ⟨this.1.symm, this.2.1.symm, this.2.2.symm⟩
-      dsimp only at run
+      try dsimp only at run
       rw [second j 0#usize (by omega) run]
       constructor
       · rintro ⟨x, xAt, isRet⟩
@@ -259,7 +256,7 @@ theorem tail_after_admitted {core : BeamcCore.Opt.ssa.SsaProgram} [ProgOf core] 
       have : ¬ j.val < stop.val := lt
       omega
     rw [if_neg lt, bind_ok] at run
-    dsimp only at run
+    try dsimp only at run
     have := second j 0#usize (by omega) run
     rw [this]
     constructor
