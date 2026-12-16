@@ -22,13 +22,15 @@ variable {direct made : ssa.FuncId → Nat → Prop}
 result, no exception edge, and meets `direct` (callee, argument count) like a direct tail call.
 A closure creation (`make_fun3`, 171) meets `made` (callee, capture count), and a non-tail
 closure call with no exception edge (`call_fun` / `call_fun2`, 75 / 178) is a row too; a caller that
-needs nothing of closure creations takes `fun _ _ => True`. -/
+needs nothing of closure creations takes `fun _ _ => True`. An `update_record` (181) row has no
+exception edge (F0 opens no handler: `exc_edge` gives none). -/
 def F0Emit (direct made : ssa.FuncId → Nat → Prop) : ssa.SsaInstr → Prop
   | .ConstSmall _ _ | .ConstAtom _ _ | .ConstNil _ | .ConstLiteral _ _ | .Line _ | .RedsCheck _
   | .HeapCheck _ => True
   | .CallDirect dsts c args none => dsts.val.length = 1 ∧ direct c args.val.length
   | .MakeFun _ id free => made id free.val.length
   | .CallFun _ _ _ none => True
+  | .Prim _ (.UpdateRecord _ _ _) _ none => True
   | _ => False
 
 /-- The terminators the lifter emits for the F0 fragment. Only the block `avoid` (the
@@ -50,12 +52,14 @@ theorem instr_edge_f0 {ins : ssa.SsaInstr} (shape : F0Emit direct made ins) : ss
   cases ins <;> try simp_all [F0Emit, ssa.verify.instr_edge]
   case CallDirect exc => cases exc <;> simp_all [F0Emit, ssa.verify.instr_edge]
   case CallFun exc => cases exc <;> simp_all [F0Emit, ssa.verify.instr_edge]
+  case Prim op fail => cases op <;> cases fail <;> simp_all [F0Emit, ssa.verify.instr_edge]
 
 theorem set_instr_edge_f0 {ins : ssa.SsaInstr} (shape : F0Emit direct made ins) (map : Slice U32) :
     ssa.verify.set_instr_edge ins map = ok ins := by
   cases ins <;> try simp_all [F0Emit, ssa.verify.set_instr_edge]
   case CallDirect exc => cases exc <;> simp_all [F0Emit, ssa.verify.set_instr_edge]
   case CallFun exc => cases exc <;> simp_all [F0Emit, ssa.verify.set_instr_edge]
+  case Prim op fail => cases op <;> cases fail <;> simp_all [F0Emit, ssa.verify.set_instr_edge]
 
 private theorem remap_instrs_f0 {map : alloc.vec.Vec U32} {instrs result : alloc.vec.Vec ssa.SsaInstr}
     (rows : ∀ ins ∈ instrs.val, F0Emit direct made ins)

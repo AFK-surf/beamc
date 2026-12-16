@@ -13,7 +13,8 @@ open Aeneas Aeneas.Std
 open BeamcProofs.Spec
 open BeamcProofs.Sim BeamcProofs.Sim.BeamToSsa
 open private lowerSingle inert callExt callLocal arguments lowerComparison lowerBits lowerStructured
-  lowerFloat lowerBitsExtra lowerRecords lowerFrameAndTypes typeTest comparison floatOp from BeamcProofs.Frontend.DecodeInstructions
+  lowerFloat lowerBitsExtra lowerRecords lowerFrameAndTypes typeTest comparison floatOp pairs
+  from BeamcProofs.Frontend.DecodeInstructions
 open private decodeTypeGuardKind from BeamcProofs.Sim.BeamToSsa.LiftGuard
 
 /-- The extended decoders (`.guard` / `.data` / `.select` / `.raise` / `.trim`) never decode an
@@ -25,7 +26,7 @@ theorem f0_extended_none {ctx : Frontend.Context} {ins : beamc_core.beam.BeamIns
       LiftGuard.decodeSelect ctx ins = none ∧ LiftGuard.decodeRaise ctx ins = none ∧
       LiftGuard.decodeTrim ins = none := by
   simp only [LiftAdmit.opcodes_eq, List.mem_cons, List.not_mem_nil, or_false] at member
-  rcases member with h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h
+  rcases member with h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h
   all_goals first
     | (have h169 : ins.opcode.val ∈ LiftAdmit.dataOpcodes := by simp [LiftAdmit.dataOpcodes, h]
        exact absurd h169 notData)
@@ -214,6 +215,30 @@ theorem lowered_frame_inert {ctx : Frontend.Context} {pc : Nat} {ins : beamc_cor
     simp only [lowerSingle, inert] at ref
     split at ref <;> simp_all
 
+/-- `update_record` (181) lowers to one `updateRecord` primitive with no failure target. -/
+theorem lowered_update_record {ctx : Frontend.Context} {pc : Nat} {ins : beamc_core.beam.BeamInstr}
+    {is : List FullBeam.Instr} {i : U32} {size : U64} {record dst : beamc_core.beam.BeamArg}
+    {updates : alloc.vec.Vec beamc_core.beam.BeamArg} (op : ins.opcode.val = 181)
+    (args : ins.args.val = [.Atom i, .Unsigned size, record, dst, .List updates])
+    (ref : Frontend.lowerInstruction ctx pc ins = some is) :
+    ∃ indices srcs d, is = [.exec (.updateRecord size.val indices) srcs [d]] := by
+  simp only [Frontend.lowerInstruction, op, args, lowerSingle, lowerComparison, lowerBits, lowerStructured,
+    lowerFloat, lowerBitsExtra, lowerRecords, lowerFrameAndTypes, HOrElse.hOrElse, OrElse.orElse,
+    Option.orElse] at ref
+  cases hp : pairs updates.val with
+  | none => simp [hp] at ref
+  | some ps =>
+    cases hs : ctx.src record <;> cases hv : ps.mapM (ctx.src ∘ Prod.snd) <;>
+      cases hd : Frontend.register dst <;> simp [hp, hs, hv, hd] at ref
+    obtain ⟨a, ha, rfl⟩ := ref
+    split at ha
+    · rename_i a' heq
+      obtain rfl := Option.some.inj ha
+      simp only [Option.bind_eq_some_iff, Option.some.injEq] at heq
+      obtain ⟨indices, _, rfl⟩ := heq
+      exact ⟨_, _, _, rfl⟩
+    · simp at ha
+
 /-- What a local tail call (`call_last` 5 / `call_only` 6) lowers to: `callLocal` of the entry PC of
 the function its label enters (the label is resolved to an instruction index after a `func_info`
 of the call's arity, `Frontend.callLocal`), with the X registers as arguments. -/
@@ -330,7 +355,7 @@ local macro "lowers_start " mem:term : tactic => `(tactic| (
     LiftAdmit.specCallExtOnly, LiftAdmit.specLine, LiftAdmit.specTestHeap,
       LiftAdmit.specCallFun, LiftAdmit.specMakeFun,
       LiftAdmit.specCallFun2, LiftAdmit.specJump, LiftAdmit.specAllocate, LiftAdmit.specAllocateHeap,
-      LiftAdmit.specDeallocate, LiftAdmit.specInitYregs, LiftAdmit.specSwap] at op
+      LiftAdmit.specDeallocate, LiftAdmit.specInitYregs, LiftAdmit.specSwap, LiftAdmit.specUpdateRecord] at op
   obtain ⟨is, ref, rfl⟩ := f0_lowered_reference
     (List.mem_map.mpr ⟨_, $mem, op.symm⟩) (by simp [LiftAdmit.dataOpcodes, op]) lowered))
 
@@ -475,12 +500,19 @@ theorem lowers_swap : LowersOk LiftAdmit.specSwap := by
   obtain ⟨_, _, la, lb, _, _, _, rfl⟩ := lowered_swap op lowered
   exact ⟨_, rfl, .data _ .swap⟩
 
+theorem lowers_updateRecord : LowersOk LiftAdmit.specUpdateRecord := by
+  lowers_start LiftAdmit.mem_updateRecord
+  obtain ⟨i, size, record, dst, updates, args, -⟩ := _shape
+  obtain ⟨_, _, _, rfl⟩ := lowered_update_record op args ref
+  exact ⟨_, rfl, .exec _ _ _ _ (.updateRecord _ _) .noFail⟩
+
 /-- **The `lowers` field of every entry.** -/
 theorem lowers_all : ∀ spec ∈ LiftAdmit.admittedSpecs, LowersOk spec :=
   LiftAdmit.forall_spec lowers_label lowers_funcInfo lowers_intCodeEnd lowers_call lowers_callLast
     lowers_callOnly lowers_return lowers_move lowers_callExtOnly lowers_line lowers_testHeap
     lowers_callFun lowers_makeFun lowers_callFun2 lowers_jump
     lowers_allocate lowers_allocateHeap lowers_deallocate lowers_initYregs lowers_swap
+    lowers_updateRecord
 
 /-- An admitted instruction lowers to exactly one admitted source instruction. -/
 theorem _root_.BeamcProofs.Sim.BeamToSsa.LiftAdmit.Admitted.lowers {ins : beamc_core.beam.BeamInstr} (h : LiftAdmit.Admitted ins)

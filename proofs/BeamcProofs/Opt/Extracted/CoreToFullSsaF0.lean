@@ -46,6 +46,7 @@ def RefInstr (link : Link) (f : ssa.SsaFunction) : ssa.SsaInstr → Prop
       link.funs callee.mod_atom.val (link.closureKey callee.mod_atom.val id.val) = some fnEntry ∧
       fnEntry.signature.captures = free.val.length
   | .CallDirect dsts c args none => dsts.val.length = 1 ∧ DirectCallOk link f c args.val
+  | .Prim _ (.UpdateRecord _ _ _) _ none => True
   | _ => False
 
 /-- A terminator the reference translation accepts under `link`. -/
@@ -71,6 +72,7 @@ theorem mapM_isSome {α β : Type} {g : α → Option β} :
     obtain ⟨ys, hys⟩ := mapM_isSome (xs := xs) (fun z hz => all z (List.mem_cons_of_mem _ hz))
     exact ⟨y :: ys, by simp [List.mapM_cons, hy, hys]⟩
 
+open private continuation from BeamcProofs.Opt.Extracted.CoreToFullSsa in
 theorem instr_isSome {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {link : Link}
     {ins : ssa.SsaInstr} (ok : RefInstr link f ins) : (instr f base entry ins link).isSome := by
   cases ins <;> try simp only [RefInstr] at ok
@@ -104,6 +106,9 @@ theorem instr_isSome {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
         · simp [instr, directCall, resolved, conv, arity, same, ret']
         · simp [instr, directCall, resolved, conv, arity, same, exported, ret']
     · simp only [RefInstr] at ok
+  case Prim dsts op args fail =>
+    cases op <;> cases fail <;> simp only [RefInstr] at ok
+    simp [instr, prim, continuation]
   all_goals simp [instr]
 
 theorem term_isSome {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
