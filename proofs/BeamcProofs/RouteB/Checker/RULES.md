@@ -239,15 +239,23 @@ Nodes the arms interned stay in the arena; after `merge` no location refers to t
 ## ARENA-CHILDREN-BELOW (R3, P1 12-15 10:03 / 10:07; 16:34 and 17:55: one check on the final arena)
 The `check_mach` verdict runs `arena_facts_ok` once, after `check_mach_listed` returns `VALID` (`REJECT_SIZE` otherwise; not inside `check_mach_listed`, which a producer calls per candidate on one growing arena): one linear pass over the final arena checks (1) every operand of node `i` is `NONE` or `< i`, (2) the keys of the `Fresh` nodes are pairwise distinct (a key above `MAX_NODES` is refused), (3) `len <= MAX_NODES`. The arena only appends, so (1) on the final arena holds on every prefix (`intern_grows`): B3's `KidsIn` / `Ok.growWords` and LV's StartOb `faEnd` come from it, and every intern stays the plain `Arena::intern` (no per-intern check; a read past the arena mid-check is a `fail` in the extraction, a refusal). `NONE` operands stay allowed (read leaves `in_reg` / `in_flags` / `in_mem`, unary opaque operations, one-operand value nodes); Lean's WF is NONE-tolerant (L1). `lit_says` / `eq_lit` refuse a compare with a `NONE` operand (no `SetCC(c, x, NONE)` is interned for a unary rule).
 
-## Rule 6 src half: named premises of `pair_barrier_args` (P1, lead 12-16 07:06)
+## Rule 6 src half: premises of `pair_barrier_args` (P1, lead 12-16 07:06 / 07:37)
 
 `pair_barrier_args` (`Rule6Args.lean`) states the bookkeeping of an accepted pair and `BarArgsDenote`
 (each argument word of the barrier represents its src operand in the barrier's epoch `bar.epoch`).
-`bar_args_ok` expands an operand with `vword_at` in that epoch: `wexpand`, else `alloc_word` when the
-epoch is the walk's own. Both branches' soundness are named premises, stated once as a `Prop`:
+`bar_args_ok` expands an operand with `vword_at` in that epoch: `wexpand`, else `alloc_word` only
+when the epoch is the walk's own. A recorded barrier's epoch never is (`Bar.epoch` is taken before
+`finish_barrier`, whose success calls `new_epoch`; epochs only grow; `ps.epoch` is set once, from the
+target walk's final epoch, before the src walk), so only `wexpand`'s soundness is used here
+(Fable review 12-16 07:35).
 
 | id | premise | carries | owner | date |
 |---|---|---|---|---|
-| `WEXPAND-SOUND` | `WexpandSoundThm` (`WordRule.lean`) | the `wexpand` branch | B3 | (existing row) |
-| `ALLOC-WORD-SOUND` | `AllocWordSoundThm` (`Rule6Args.lean`): the word `alloc_word` returns represents the value the node denotes, in the walk's epoch | the `alloc_word` branch | B3 (proof); R3 supplies the Rust-side meaning of `ps.mem` / `heap0` for the epoch-write memory agreement premise and reviews the statement, no proof | pending B3 |
-| per-argument `LiveSub` | a precondition inside `BarArgsDenote` (each argument word's subgraph is live in the valuation) | `WexpandSound`'s `LiveSub` | LV (composition layer, from the barrier's argument liveness) | LV 22:00 |
+| `WEXPAND-SOUND` | `WexpandSoundThm` (`WordRule.lean`) | every argument word | B3 | (existing row) |
+| `BARS-BEFORE-END` | `BarsBeforeEnd ps` (`Rule6Args.lean`): every recorded barrier's epoch ≠ `ps.epoch` | excludes the `alloc_word` branch | LV (composition layer, from the target walk) | with LV's composition |
+| per-argument `LiveSub` | a precondition inside `BarArgsDenote` | `WexpandSound`'s `LiveSub` | LV (from the barrier's argument liveness) | with LV's composition |
+| `LitsTrue ρ ps.lits` | a precondition inside `BarArgsDenote`: the src walk's literal set at the pair, true under the barrier-epoch valuation | `WexpandSound`'s `LitsTrue` | LV | with LV's composition |
+
+`alloc_word`'s soundness (`W_ALLOC`) is not a premise of rule 6. It is owed where `alloc_word` is
+reached, the exit's `vword` in the walk's own epoch (B3), and its statement must carry the memory
+agreement of the epoch's writes at the point the word is used.

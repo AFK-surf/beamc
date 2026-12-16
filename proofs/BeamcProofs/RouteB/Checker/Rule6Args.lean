@@ -7,8 +7,10 @@ import BeamcProofs.RouteB.Checker.U1Frame
 `path_check.pair_barrier` consumes the next certificate pair when the src barrier row `key`
 (`(op, imm, args)`) matches the next target barrier: the same step pair, `op`, `imm` and arity, and
 every src operand expands (`arg_word`: `src_val`, then `vword_at` in the **barrier's** epoch
-`bar.epoch`, which is `wexpand`, else `alloc_word` when that epoch is the walk's own) to the
-barrier's argument word node.
+`bar.epoch`) to the barrier's argument word node. `vword_at` falls back to `alloc_word` only when
+the requested epoch is the walk's own (`ps.epoch`); a recorded barrier's epoch never is (the target
+walk records `Bar.epoch` before `finish_barrier`, whose success starts a new epoch, and the src
+walk's `ps.epoch` is the target walk's final epoch), so here every argument word is `wexpand`'s.
 
 `pair_barrier_args` states what the composition layer (LV) reads off an accepted pair:
 * **the bookkeeping**: the consumed barrier, its result nodes, the two cursors, every other field
@@ -18,8 +20,9 @@ barrier's argument word node.
 
 `Ok` carrying over is not stated here: rule 6's `Ok` part is `ok_pair_exc` (lead 12-16 06:08).
 
-Two soundness facts of the word layer are premises, each stated once as a `Prop`:
-`WexpandSoundThm` (B3, `WordRule.lean`) and `AllocWordSoundThm` (below; the `W_ALLOC` rule).
+Premises: `WexpandSoundThm` (B3, `WordRule.lean`), the one word-layer soundness fact used, and
+the structural fact `BarsBeforeEnd` (every recorded barrier's epoch differs from the walk's), which
+the composition layer (LV) supplies from the target walk.
 -/
 
 open Aeneas Aeneas.Std Result
@@ -36,31 +39,17 @@ open BeamcProofs.RouteB.Cut.Word
 open BeamcProofs.Sim (LaneRepr)
 open BeamcProofs.RouteB.Checker.U1Frame (Fr GT gt_vword_at gt_src_val gt_arg_word)
 
-/-- What `alloc_word`'s soundness states for one run of it (the `W_ALLOC` rule): the word it
-returns represents the value the node denotes. The same shape as `WexpandSound`. -/
-def AllocWordSound (V : BeamcProofs.SsaSym.Env) (E : WEnv) (ρ : Nat → BitVec 64)
-    (ar' : BeamcCore.Opt.ssa_sym.sym.Arena) (ps : certcheck_mach.path_check.P) : Prop :=
-  ∀ (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (n : Std.U32) (work : Std.U64) (wn : Std.U32)
-    (ar1 : BeamcCore.Opt.ssa_sym.sym.Arena) (work1 : Std.U64),
-    certcheck_mach.path_check.alloc_word ar0 ps n 0#u32 work = ok (wn, ar1, work1) →
-    wn ≠ ssa_sym.sym.NONE →
-    ar1.nodes.val <+: ar'.nodes.val → ar1.overflow = false → LiveSub E ar' wn →
-    ∀ v, denote (absArena ar') V n.val = some v →
-      LaneRepr E.view (valLane v) (ρ wn.val) v
-
-/-- The statement of `alloc_word`'s soundness, in the walk's own epoch (`vword_at` calls
-`alloc_word` only when the requested epoch is `ps.epoch`). Its premises may grow by the memory
-agreement of the epoch's writes (`ps.mem`), as `WexpandSoundThm`'s may. -/
-def AllocWordSoundThm : Prop :=
-  ∀ (f : BeamcCore.Opt.ssa.SsaFunction) (V : BeamcProofs.SsaSym.Env) (E : WEnv)
-    (ρ : Nat → BitVec 64) (ar' : BeamcCore.Opt.ssa_sym.sym.Arena)
-    (ps : certcheck_mach.path_check.P),
-    ar'.overflow = false → PathVal (wArena ar') E ρ → E.epoch = ps.epoch.val → ValSem f V ar' E →
-    LitsTrue ρ ps.lits → AllocWordSound V E ρ ar' ps
+/-- Every barrier the target walk recorded ran in an epoch other than the src walk's (`ps.epoch`, the
+target walk's final epoch): `Bar.epoch` is read before `finish_barrier`, whose success starts a new
+epoch, and epochs only grow. Supplied by the composition layer (LV) from the target walk. -/
+def BarsBeforeEnd (ps : certcheck_mach.path_check.P) : Prop :=
+  ∀ b ∈ ps.bars.val, b.epoch ≠ ps.epoch
 
 /-- **The argument words represent the src operands** in every coherent valuation of epoch `ep`
 whose argument subgraphs are live (`LiveSub`, supplied by the composition layer from the barrier's
-argument liveness). `regs` is the src register file at the barrier row (`EnvDenote`); the
+argument liveness). `lits` is the src walk's literal set at the pair (`ps.lits`, after the
+`filter_lits` of earlier collecting barriers): the composition layer shows it true under the
+barrier-epoch valuation `ρ`. `regs` is the src register file at the barrier row (`EnvDenote`); the
 statement is about the operand's value when its register holds one, as `WexpandSound` is about
 the node's value when it denotes one. -/
 def BarArgsDenote (f : BeamcCore.Opt.ssa.SsaFunction) (V : BeamcProofs.SsaSym.Env)
@@ -83,11 +72,11 @@ theorem fr_down {a b : BeamcCore.Opt.ssa_sym.sym.Arena} (h : Fr a b) (nov : b.ov
   · rfl
   · rw [h.1 ha] at nov; cases nov
 
-/-- One `vword_at` word represents the node's value (`wexpand` or `alloc_word`). -/
-theorem vword_at_sound (wsound : WexpandSoundThm) (asound : AllocWordSoundThm)
+/-- One `vword_at` word, outside the walk's own epoch, represents the node's value (`wexpand`). -/
+theorem vword_at_sound (wsound : WexpandSoundThm)
     {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env}
     {ar ar1 ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps : certcheck_mach.path_check.P}
-    {v ep w : Std.U32} {work work1 : Std.U64}
+    {v ep w : Std.U32} {work work1 : Std.U64} (epNe : ep ≠ ps.epoch)
     (h : certcheck_mach.path_check.vword_at ar ps v ep work = ok (w, ar1, work1))
     (ne : w ≠ ssa_sym.sym.NONE) (fin : Fr ar1 ar') (nov : ar'.overflow = false)
     (bd : (absArena ar').length < NONE)
@@ -102,19 +91,17 @@ theorem vword_at_sound (wsound : WexpandSoundThm) (asound : AllocWordSoundThm)
     obtain ⟨novW, preW⟩ := fr_down fin nov bd
     exact wsound f V Ew ρ ar' ps.lits ep nov pv hep vsem lt ar v work _ _ _ hw ne
       (ext_prefix preW) novW live
-  · split at h
-    · rename_i heq
-      obtain ⟨nov1, pre1⟩ := fr_down fin nov bd
-      have hep' : Ew.epoch = ps.epoch.val := by rw [hep, heq]
-      exact asound f V Ew ρ ar' ps nov pv hep' vsem lt arW v workW w ar1 work1 h ne
-        (ext_prefix pre1) nov1 live
-    · cases Result.ok_injective h; exact absurd rfl ne
+  · first
+    | (cases Result.ok_injective h; exact absurd rfl ne)
+    | (split at h
+       · rename_i heq; exact absurd heq epNe
+       · cases Result.ok_injective h; exact absurd rfl ne)
 
 /-- One argument word represents the operand's register value. -/
-theorem arg_word_sound (wsound : WexpandSoundThm) (asound : AllocWordSoundThm)
+theorem arg_word_sound (wsound : WexpandSoundThm)
     {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env}
     {ar ar1 ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps : certcheck_mach.path_check.P}
-    {u ep w : Std.U32} {work work1 : Std.U64}
+    {u ep w : Std.U32} {work work1 : Std.U64} (epNe : ep ≠ ps.epoch)
     (h : certcheck_mach.path_check.arg_word ar f ps u ep work = ok (w, ar1, work1))
     (ne : w ≠ ssa_sym.sym.NONE) (fin : Fr ar1 ar') (nov : ar'.overflow = false)
     (bd : (absArena ar').length < NONE)
@@ -135,7 +122,7 @@ theorem arg_word_sound (wsound : WexpandSoundThm) (asound : AllocWordSoundThm)
     have vne' : vn.val ≠ NONE := fun e => vne (UScalar.eq_of_val_eq (by rw [e, BeamcProofs.SsaSym.Ext.none_val]))
     obtain ⟨-, inA, den⟩ := src_val_sound hv novA bdA env dom vne'
     intro x hx
-    apply vword_at_sound wsound asound h ne fin nov bd pv hep vsem lt live x
+    apply vword_at_sound wsound epNe h ne fin nov bd pv hep vsem lt live x
     rw [denote_prefix V preA vn.val inA, den, hx]
 
 /-- What one accepted argument of `bar_args_ok`'s loop leaves: the `arg_word` run that produced
@@ -286,7 +273,7 @@ theorem pair_barrier_args {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.S
     {ps ps' : certcheck_mach.path_check.P}
     {key : Std.U32 × alloc.vec.Vec Std.U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
     {work work' : Std.U64} {res : alloc.vec.Vec Std.U32}
-    (wsound : WexpandSoundThm) (asound : AllocWordSoundThm)
+    (wsound : WexpandSoundThm) (bars : BarsBeforeEnd ps)
     (h : certcheck_mach.path_check.pair_barrier ar f px ps key work = ok (some res, ar', ps', work'))
     (nov : ar'.overflow = false) (bd : (absArena ar').length < NONE)
     {entry : List BeamcCore.Opt.ssa.ValId} {regs : RegFile} {pos : Nat × Nat}
@@ -360,7 +347,7 @@ theorem pair_barrier_args {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.S
       obtain ⟨nov0, pre0⟩ := fr_down f0end nov bd
       have bd0 : (absArena a0).length < NONE := Nat.lt_of_le_of_lt pre0.length_le bd
       obtain ⟨-, preA0⟩ := fr_down f0 nov0 bd0
-      exact arg_word_sound wsound asound run ne f1 nov bd (envDenote_prefix env preA0)
+      exact arg_word_sound wsound (bars _ (List.getElem_mem blt)) run ne f1 nov bd (envDenote_prefix env preA0)
         (dom _ (by first | exact List.getElem_mem hj | simpa [alloc.vec.Vec.deref] using List.getElem_mem hj)) pv hep vsem lt live v (by simpa [alloc.vec.Vec.deref] using hreg)
   · cases Result.ok_injective h
 
