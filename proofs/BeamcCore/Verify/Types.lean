@@ -530,6 +530,7 @@ structure mach_verify.linear.table.RtEntry where
   suspends : Bool
   may_exit : Bool
   admitted : Bool
+  admitted_cut : Bool
   fetch_local : Bool
 
 end BeamcCore.Verify
