@@ -159,8 +159,8 @@ theorem path_valid_start {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.O
       v13 v15 ps0.facts l1 :=
     ⟨hkl, hil, st0, st1, st2, ar1, ar2, ar3, v11, v14, l, v12, ps0, hst0, h1, hheap, hv11,
       rfl, hl, hv12, hv13, hv14, hv15, hs4, rfl, hsf⟩
-  rw [hps] at hloop
-  refine ⟨_, _, _, v13, v15, ps0.facts, l1, v12, ar40, br, ar5, work2, st3, ps, cur, tend, v16, i7,
+  subst hps
+  refine ⟨_, _, _, v13, v15, fs, l1, v12, ar40, br, ar5, work2, st3, ps, cur, tend, v16, i7,
     i8, ar7, fo, ar8, ps1, work3, hstart, hloop, hch', hv13, ⟨v14, hv14, hv15⟩, hv12, hpr, hv16,
     hsrc, ?_⟩
   rcases fo with ⟨t, a⟩ | ⟨t⟩ | ⟨c, r⟩ | ⟨x⟩
