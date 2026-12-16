@@ -19,11 +19,12 @@
 //!           Serial:32 Unit:8 (4 or 16) Naddr:32 Naddr*Unit bytes Nnames:32 Nnames*(Name 0)
 //! ```
 //!
-//! The first name of a reply is the host's name, the others its aliases. One difference
-//! from the C program: it asks `gethostbyname`/`gethostbyaddr` for IPv4, which also give
-//! the aliases of a host; they are not safe to call from several threads, so both address
-//! families go through `getaddrinfo`/`getnameinfo` here, as the C program's IPv6 does, and
-//! a reply carries the canonical name without aliases.
+//! The first name of a reply is the host's name, the others its aliases. The lookups are
+//! the C program's: IPv4 asks `gethostbyname`/`gethostbyaddr` (the host's name, its aliases
+//! and every address, errors from `h_errno`), IPv6 asks `getaddrinfo`/`getnameinfo` (the
+//! canonical name, no aliases). The C program runs each lookup in a worker process; here
+//! the workers are threads, so the IPv4 lookups use each platform's thread-safe form of the
+//! same resolver call ([`host_by_name`], [`host_by_address`]).
 
 use std::collections::HashMap;
 use std::ffi::{CStr, CString};
@@ -50,7 +51,15 @@ const UNIT_IPV6: u8 = 16;
 const NOT_SUPPORTED: &str = "enotsup";
 const NOT_FOUND: &str = "notfound";
 const TRY_AGAIN: &str = "try_again";
+const NO_RECOVERY: &str = "no_recovery";
+const NO_DATA: &str = "no_data";
 const INTERNAL: &str = "netdb_internal";
+
+// `h_errno` codes, the same on every supported C library (`<netdb.h>`).
+const H_HOST_NOT_FOUND: libc::c_int = 1;
+const H_TRY_AGAIN: libc::c_int = 2;
+const H_NO_RECOVERY: libc::c_int = 3;
+const H_NO_DATA: libc::c_int = 4;
 
 /// The workers the C program is started with when the kernel application sets no pool
 /// size, and the most that are started here.
@@ -149,6 +158,222 @@ fn resolver_error(code: libc::c_int) -> &'static str {
     }
 }
 
+/// `map_netdb_error` of the C program: an `h_errno` code.
+fn netdb_error(code: libc::c_int) -> &'static str {
+    match code {
+        H_HOST_NOT_FOUND => NOT_FOUND,
+        H_TRY_AGAIN => TRY_AGAIN,
+        H_NO_RECOVERY => NO_RECOVERY,
+        H_NO_DATA => NO_DATA,
+        _ => INTERNAL,
+    }
+}
+
+/// `build_reply` of the C program: the host's name then its aliases, every address.
+///
+/// # Safety
+/// `he` is a host entry the resolver returned, not yet freed or overwritten.
+unsafe fn host_answer(he: &libc::hostent) -> Answer {
+    let unit = he.h_length as u8;
+    let mut addresses = Vec::new();
+    let mut names = Vec::new();
+    // SAFETY: the resolver's entry: null-ended lists of `h_length`-byte addresses and of
+    // C strings, and a C string name. The lists' pointer slots are read unaligned: macOS's
+    // `getipnodebyname` packs them at any byte offset.
+    unsafe {
+        let mut at = he.h_addr_list;
+        while !at.is_null() {
+            let address = at.read_unaligned();
+            if address.is_null() {
+                break;
+            }
+            addresses.push(std::slice::from_raw_parts(address.cast::<u8>(), unit.into()).to_vec());
+            at = at.add(1);
+        }
+        if !he.h_name.is_null() {
+            names.push(CStr::from_ptr(he.h_name).to_bytes().to_vec());
+        }
+        let mut at = he.h_aliases;
+        while !at.is_null() {
+            let alias = at.read_unaligned();
+            if alias.is_null() {
+                break;
+            }
+            names.push(CStr::from_ptr(alias).to_bytes().to_vec());
+            at = at.add(1);
+        }
+    }
+    Answer::Host { unit, addresses, names }
+}
+
+/// glibc and musl: `gethostbyname_r` / `gethostbyaddr_r`, into a buffer of our own that
+/// grows while the call answers `ERANGE`.
+#[cfg(target_os = "linux")]
+mod reentrant {
+    use super::{host_answer, netdb_error, Answer};
+    extern "C" {
+        fn gethostbyname_r(
+            name: *const libc::c_char,
+            ret: *mut libc::hostent,
+            buf: *mut libc::c_char,
+            buflen: libc::size_t,
+            result: *mut *mut libc::hostent,
+            h_errnop: *mut libc::c_int,
+        ) -> libc::c_int;
+        fn gethostbyaddr_r(
+            addr: *const libc::c_void,
+            len: libc::socklen_t,
+            kind: libc::c_int,
+            ret: *mut libc::hostent,
+            buf: *mut libc::c_char,
+            buflen: libc::size_t,
+            result: *mut *mut libc::hostent,
+            h_errnop: *mut libc::c_int,
+        ) -> libc::c_int;
+    }
+
+    /// Runs `call(entry, buffer, length, result, h_errno)` until the buffer is large enough.
+    fn with_buffer(
+        call: impl Fn(
+            *mut libc::hostent,
+            *mut libc::c_char,
+            usize,
+            *mut *mut libc::hostent,
+            *mut libc::c_int,
+        ) -> libc::c_int,
+    ) -> Answer {
+        let mut buf = vec![0u8; 1024];
+        loop {
+            // SAFETY: an all-zero `hostent` is valid storage for the call to fill.
+            let mut entry: libc::hostent = unsafe { std::mem::zeroed() };
+            let mut result = std::ptr::null_mut();
+            let mut herr = 0;
+            let code = call(&mut entry, buf.as_mut_ptr().cast(), buf.len(), &mut result, &mut herr);
+            if code == libc::ERANGE && buf.len() < 1 << 24 {
+                buf.resize(buf.len() * 2, 0);
+                continue;
+            }
+            // SAFETY: on success `result` is `&entry`, whose pointers point into `buf`.
+            return match unsafe { result.as_ref() } {
+                Some(he) => unsafe { host_answer(he) },
+                None => Answer::Error(netdb_error(herr)),
+            };
+        }
+    }
+
+    pub(super) fn by_name(name: &std::ffi::CStr) -> Answer {
+        // SAFETY: `name` is a C string; the other arguments are as `with_buffer` gives them.
+        with_buffer(|e, b, n, r, h| unsafe { gethostbyname_r(name.as_ptr(), e, b, n, r, h) })
+    }
+
+    pub(super) fn by_address(address: &[u8], family: libc::c_int) -> Answer {
+        // SAFETY: `address` has the length given.
+        with_buffer(|e, b, n, r, h| unsafe {
+            gethostbyaddr_r(address.as_ptr().cast(), address.len() as _, family, e, b, n, r, h)
+        })
+    }
+}
+
+/// macOS: `getipnodebyname` / `getipnodebyaddr` (the same resolver as `gethostbyname`, an
+/// entry of the caller's own, freed with `freehostent`, the error in an argument).
+#[cfg(target_os = "macos")]
+mod reentrant {
+    use super::{host_answer, netdb_error, Answer};
+    extern "C" {
+        fn getipnodebyname(
+            name: *const libc::c_char,
+            af: libc::c_int,
+            flags: libc::c_int,
+            error: *mut libc::c_int,
+        ) -> *mut libc::hostent;
+        fn getipnodebyaddr(
+            src: *const libc::c_void,
+            len: libc::size_t,
+            af: libc::c_int,
+            error: *mut libc::c_int,
+        ) -> *mut libc::hostent;
+        fn freehostent(he: *mut libc::hostent);
+    }
+
+    fn answer(he: *mut libc::hostent, error: libc::c_int) -> Answer {
+        // SAFETY: a non-null entry is ours until `freehostent`, called once here.
+        match unsafe { he.as_ref() } {
+            Some(entry) => {
+                let answer = unsafe { host_answer(entry) };
+                unsafe { freehostent(he) };
+                answer
+            }
+            None => Answer::Error(netdb_error(error)),
+        }
+    }
+
+    pub(super) fn by_name(name: &std::ffi::CStr) -> Answer {
+        let mut error = 0;
+        // SAFETY: `name` is a C string.
+        answer(unsafe { getipnodebyname(name.as_ptr(), libc::AF_INET, 0, &mut error) }, error)
+    }
+
+    pub(super) fn by_address(address: &[u8], family: libc::c_int) -> Answer {
+        let mut error = 0;
+        // SAFETY: `address` has the length given.
+        answer(
+            unsafe { getipnodebyaddr(address.as_ptr().cast(), address.len(), family, &mut error) },
+            error,
+        )
+    }
+}
+
+/// OpenBSD has no reentrant form: `gethostbyname` / `gethostbyaddr` fill static storage and
+/// `h_errno`, so every call here holds one lock from the call until its entry is copied.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+mod reentrant {
+    use super::{host_answer, netdb_error, Answer};
+    use std::sync::Mutex;
+    extern "C" {
+        fn gethostbyname(name: *const libc::c_char) -> *mut libc::hostent;
+        fn gethostbyaddr(
+            addr: *const libc::c_void,
+            len: libc::socklen_t,
+            kind: libc::c_int,
+        ) -> *mut libc::hostent;
+        static h_errno: libc::c_int;
+    }
+    static RESOLVER: Mutex<()> = Mutex::new(());
+
+    fn answer(he: *mut libc::hostent) -> Answer {
+        // SAFETY: the static entry stays as it is while `RESOLVER` is held.
+        match unsafe { he.as_ref() } {
+            Some(entry) => unsafe { host_answer(entry) },
+            None => Answer::Error(netdb_error(unsafe { h_errno })),
+        }
+    }
+
+    pub(super) fn by_name(name: &std::ffi::CStr) -> Answer {
+        let _held = RESOLVER.lock().unwrap_or_else(|e| e.into_inner());
+        // SAFETY: `name` is a C string.
+        answer(unsafe { gethostbyname(name.as_ptr()) })
+    }
+
+    pub(super) fn by_address(address: &[u8], family: libc::c_int) -> Answer {
+        let _held = RESOLVER.lock().unwrap_or_else(|e| e.into_inner());
+        // SAFETY: `address` has the length given.
+        answer(unsafe { gethostbyaddr(address.as_ptr().cast(), address.len() as _, family) })
+    }
+}
+
+/// `gethostbyname(name)` of the C program's IPv4 lookup.
+fn host_by_name(name: &[u8]) -> Answer {
+    match CString::new(name) {
+        Ok(name) => reentrant::by_name(&name),
+        Err(_) => Answer::Error(NOT_FOUND),
+    }
+}
+
+/// `gethostbyaddr(address, 4, AF_INET)` of the C program's IPv4 lookup.
+fn host_by_address(address: &[u8]) -> Answer {
+    reentrant::by_address(address, libc::AF_INET)
+}
+
 struct AddrInfo(*mut libc::addrinfo);
 
 impl Drop for AddrInfo {
@@ -158,10 +383,10 @@ impl Drop for AddrInfo {
     }
 }
 
-/// `getaddrinfo` for one address family, as the C program asks it: every address of the
-/// family, and the canonical name.
-fn lookup_name(unit: u8, name: &[u8]) -> Answer {
-    let family = if unit == UNIT_IPV4 { libc::AF_INET } else { libc::AF_INET6 };
+/// `getaddrinfo` for IPv6, as the C program asks it: every IPv6 address, and the
+/// canonical name.
+fn lookup_name6(name: &[u8]) -> Answer {
+    let family = libc::AF_INET6;
     let Ok(name) = CString::new(name) else {
         return Answer::Error(NOT_FOUND);
     };
@@ -186,59 +411,36 @@ fn lookup_name(unit: u8, name: &[u8]) -> Answer {
         next = entry.ai_next;
         if let Some(address) = unsafe { entry.ai_addr.as_ref() } {
             if libc::c_int::from(address.sa_family) == family {
-                addresses.push(if family == libc::AF_INET {
-                    let v4 = unsafe { &*entry.ai_addr.cast::<libc::sockaddr_in>() };
-                    v4.sin_addr.s_addr.to_ne_bytes().to_vec()
-                } else {
-                    let v6 = unsafe { &*entry.ai_addr.cast::<libc::sockaddr_in6>() };
-                    v6.sin6_addr.s6_addr.to_vec()
-                });
+                let v6 = unsafe { &*entry.ai_addr.cast::<libc::sockaddr_in6>() };
+                addresses.push(v6.sin6_addr.s6_addr.to_vec());
             }
         }
         if entry.ai_family == family && !entry.ai_canonname.is_null() {
             names.push(unsafe { CStr::from_ptr(entry.ai_canonname) }.to_bytes().to_vec());
         }
     }
-    // Not every C library gives a canonical name (for a numeric name, say). The C program
-    // then sends no name and `inet_gethost_native` puts the name asked for in its place:
-    // sending that name gives the same host entry.
-    if names.is_empty() {
-        names.push(name.as_bytes().to_vec());
-    }
-    Answer::Host { unit, addresses, names }
+    // Not every C library gives a canonical name (macOS has none for a numeric name). The
+    // C program then sends no name (`build_reply_ai`), and so does this.
+    Answer::Host { unit: UNIT_IPV6, addresses, names }
 }
 
-/// `getnameinfo` with `NI_NAMEREQD`: the name of an address, or an error when it has none.
-fn lookup_address(address: &[u8]) -> Answer {
+/// `getnameinfo` with `NI_NAMEREQD` for an IPv6 address: its name, or an error when it has
+/// none.
+fn lookup_address6(address: &[u8]) -> Answer {
     // The largest host name `getnameinfo` gives (`NI_MAXHOST`).
     let mut host = [0u8; 1025];
-    let code = match address {
-        &[a, b, c, d] => {
-            // SAFETY: an all-zero `sockaddr_in` is valid, and filled in below.
-            let mut v4: libc::sockaddr_in = unsafe { std::mem::zeroed() };
-            v4.sin_family = libc::AF_INET as libc::sa_family_t;
-            v4.sin_addr.s_addr = u32::from_ne_bytes([a, b, c, d]);
-            #[cfg(any(target_os = "macos", target_os = "openbsd"))]
-            {
-                v4.sin_len = size_of::<libc::sockaddr_in>() as u8;
-            }
-            name_of(&v4, &mut host)
-        }
-        _ => {
-            let Ok(octets) = <[u8; 16]>::try_from(address) else {
-                return Answer::Error(NOT_SUPPORTED);
-            };
-            // SAFETY: as above.
-            let mut v6: libc::sockaddr_in6 = unsafe { std::mem::zeroed() };
-            v6.sin6_family = libc::AF_INET6 as libc::sa_family_t;
-            v6.sin6_addr.s6_addr = octets;
-            #[cfg(any(target_os = "macos", target_os = "openbsd"))]
-            {
-                v6.sin6_len = size_of::<libc::sockaddr_in6>() as u8;
-            }
-            name_of(&v6, &mut host)
-        }
+    let Ok(octets) = <[u8; 16]>::try_from(address) else {
+        return Answer::Error(NOT_SUPPORTED);
     };
+    // SAFETY: an all-zero `sockaddr_in6` is valid, and filled in below.
+    let mut v6: libc::sockaddr_in6 = unsafe { std::mem::zeroed() };
+    v6.sin6_family = libc::AF_INET6 as libc::sa_family_t;
+    v6.sin6_addr.s6_addr = octets;
+    #[cfg(any(target_os = "macos", target_os = "openbsd"))]
+    {
+        v6.sin6_len = size_of::<libc::sockaddr_in6>() as u8;
+    }
+    let code = name_of(&v6, &mut host);
     if code != 0 {
         return Answer::Error(resolver_error(code));
     }
@@ -272,8 +474,10 @@ fn name_of<T>(address: &T, host: &mut [u8]) -> libc::c_int {
 /// Asks the C library's resolver. Blocks for as long as the resolver does.
 pub(super) fn resolve(lookup: &Lookup) -> Answer {
     match lookup {
-        Lookup::Name { unit, name } => lookup_name(*unit, name),
-        Lookup::Address(address) => lookup_address(address),
+        Lookup::Name { unit: UNIT_IPV4, name } => host_by_name(name),
+        Lookup::Name { name, .. } => lookup_name6(name),
+        Lookup::Address(address) if address.len() == 4 => host_by_address(address),
+        Lookup::Address(address) => lookup_address6(address),
         Lookup::Unsupported => Answer::Error(NOT_SUPPORTED),
     }
 }
@@ -565,14 +769,56 @@ mod tests {
                 Answer::Host { unit, addresses, names } => {
                     assert_eq!(usize::from(unit), address.len());
                     assert_eq!(addresses, [address]);
-                    assert_eq!(names.len(), 1);
-                    assert!(!names[0].is_empty());
+                    assert!(!names.is_empty() && !names[0].is_empty());
                 }
                 Answer::Error(reason) => assert!([NOT_FOUND, TRY_AGAIN].contains(&reason)),
             }
         }
         assert_eq!(resolve(&Lookup::Address(vec![1, 2, 3])), Answer::Error(NOT_SUPPORTED));
         assert_eq!(resolve(&Lookup::Unsupported), Answer::Error(NOT_SUPPORTED));
+    }
+
+    #[test]
+    fn netdb_errors_are_named_as_the_c_program_names_them() {
+        assert_eq!(netdb_error(H_HOST_NOT_FOUND), NOT_FOUND);
+        assert_eq!(netdb_error(H_TRY_AGAIN), TRY_AGAIN);
+        assert_eq!(netdb_error(H_NO_RECOVERY), NO_RECOVERY);
+        assert_eq!(netdb_error(H_NO_DATA), NO_DATA);
+        assert_eq!(netdb_error(-1), INTERNAL);
+    }
+
+    /// An IPv4 lookup answers what the C program's `gethostbyname` / `gethostbyaddr` give:
+    /// the host's name, then its aliases, then every address (`build_reply`).
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn ipv4_lookups_answer_what_gethostbyname_gives_with_the_aliases() {
+        extern "C" {
+            fn gethostbyname(name: *const libc::c_char) -> *mut libc::hostent;
+            fn gethostbyaddr(
+                addr: *const libc::c_void,
+                len: libc::socklen_t,
+                kind: libc::c_int,
+            ) -> *mut libc::hostent;
+        }
+        // The only call of the non-reentrant forms in this test binary.
+        static ONE: Mutex<()> = Mutex::new(());
+        let _held = ONE.lock().unwrap();
+        for name in ["localhost", "127.0.0.1"] {
+            let c = CString::new(name).unwrap();
+            // SAFETY: a C string; the entry is read before any other call.
+            let expected = match unsafe { gethostbyname(c.as_ptr()).as_ref() } {
+                Some(he) => unsafe { host_answer(he) },
+                None => continue,
+            };
+            assert_eq!(resolve(&Lookup::Name { unit: 4, name: name.into() }), expected, "{name}");
+        }
+        let loopback = [127u8, 0, 0, 1];
+        // SAFETY: 4 bytes of an IPv4 address.
+        let expected = unsafe { gethostbyaddr(loopback.as_ptr().cast(), 4, libc::AF_INET).as_ref() }
+            .map(|he| unsafe { host_answer(he) });
+        if let Some(expected) = expected {
+            assert_eq!(resolve(&Lookup::Address(loopback.to_vec())), expected);
+        }
     }
 
     #[test]
