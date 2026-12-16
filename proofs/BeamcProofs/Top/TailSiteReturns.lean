@@ -87,7 +87,7 @@ theorem tail_site_returns {World : Type} {runtime : Runtime World}
   rw [offsetsAt _ (by omega)] at pcAt
   obtain rfl := Option.some.inj pcAt
   have retOp : next.opcode.val = 19 := by
-    rw [isRet]; rfl
+    rw [isRet]; with_unfolding_all rfl
   obtain ⟨is, ref, rowEq⟩ := f0_lowered_reference
     (List.mem_map.mpr ⟨_, LiftAdmit.mem_return, by simp [LiftAdmit.specReturn, retOp]⟩) low
   obtain ⟨_, rfl⟩ := lowered_return retOp ref

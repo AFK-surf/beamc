@@ -16,6 +16,8 @@ open BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Sim.BeamToSsa.LiftMixed
 open BeamcProofs.Top.LiftHopGeneric
 
+open private lowerSingle from BeamcProofs.Frontend.DecodeInstructions
+
 /-- `make_fun3` lowers to one `makeFun` of the FunT entry's own index. -/
 theorem lowered_make_fun_parts {ctx : Frontend.Context} {pc : Nat} {ins : beamc_core.beam.BeamInstr}
     {is : List FullBeam.Instr} (op : ins.opcode.val = 171)
@@ -92,16 +94,12 @@ theorem placed_makeFun : PlacedOk LiftAdmit.specMakeFun := by
   rw [argsEq] at argsEq'
   simp only [List.cons.injEq, beam.BeamArg.Unsigned.injEq, beam.BeamArg.List.injEq, and_true] at argsEq'
   obtain ⟨rfl, rfl, rfl⟩ := argsEq'
-  have dstSmall : r.val < 1024 := by
+  have hreg : r.val < 1024 ∧ d = r.val := by
     simp only [Frontend.register] at dstEq
     split at dstEq
-    · assumption
-    · cases dstEq
-  have dEq : d = r.val := by
-    simp only [Frontend.register] at dstEq
-    split at dstEq
-    · exact (Option.some.inj dstEq).symm
-    · cases dstEq
+    · exact ⟨by assumption, (Option.some.inj dstEq).symm⟩
+    · exact absurd dstEq (by simp)
+  obtain ⟨dstSmall, dEq⟩ := hreg
   subst dEq
   -- the source image: the closure of the entry's own index, or a missing closure
   have namesAt := placement_module_names setting allowed site
