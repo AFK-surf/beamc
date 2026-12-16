@@ -1,0 +1,48 @@
+name: PR conflict CI
+
+# GitHub runs no `pull_request` workflow while a pull request is in conflict with its base (no
+# merge ref), so a head pushed then would have no check run and stall the merge gate. On every
+# push to a branch other than main this job finds the open pull requests into main whose head is
+# that branch, waits for GitHub's mergeability and, only when one is in conflict, starts the PR
+# workflows on the head branch with `workflow_dispatch` (scripts/pr-conflict-dispatch.py).
+# `pull_request_target` cannot do it here: its runs end in startup_failure in this repository
+# (#1793, #1794). The script is checked out from main and reads the pull request only through
+# the API. Limit: it runs on a push, so a pull request opened on a branch already in conflict gets
+# its checks at the branch's next push.
+on:
+  push:
+    branches-ignore: [main, 'gh-readonly-queue/**']
+
+concurrency:
+  group: pr-conflict-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  actions: write
+  contents: read
+  pull-requests: read
+
+jobs:
+  conflict-dispatch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/pr-conflict-dispatch.py
+            scripts/check-workflow-paths.py
+            .github/workflows
+          sparse-checkout-cone-mode: false
+      - name: Start the PR workflows on the head if its pull request is in conflict
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          prs=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&base=main&head=${GITHUB_REPOSITORY%%/*}:$BRANCH" --jq '.[].number')
+          [ -n "$prs" ] || { echo "no open pull request into main from $BRANCH"; exit 0; }
+          for n in $prs; do python3 scripts/pr-conflict-dispatch.py "$n" "$HEAD_SHA"; done
