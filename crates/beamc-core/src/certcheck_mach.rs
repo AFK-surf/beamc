@@ -7071,6 +7071,83 @@ mod path_check {
             }
         }
 
+        /// A tail call ends a path when the target tail-calls the same function with the same
+        /// argument words: another callee or other arguments are refused.
+        #[test]
+        fn tail_calls_match_callee_and_arguments() {
+            let two = Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0 };
+            let b0 = SsaBlock { id: BlockId(0), params: alloc::vec![ValId(0), ValId(1)], instrs: Vec::new(), term: SsaTerm::TailCallDirect { callee: FuncId(3), args: alloc::vec![ValId(1), ValId(0)] } };
+            let f = func(alloc::vec![b0], alloc::vec![ValType::I64, ValType::I64]);
+            let seg = |ar: &mut Arena, callee: u32, swap: bool| {
+                let (r0, r1) = (ar.intern_ck(in_reg(0)), ar.intern_ck(in_reg(1)));
+                let args = if swap { alloc::vec![r1, r0] } else { alloc::vec![r0, r1] };
+                Segment { steps: alloc::vec![st(StepKind::End, Vec::new(), NONE)], ends: alloc::vec![(0, SegEnd::TailCall { callee: Callee::Direct(callee), imm: Vec::new(), args })] }
+            };
+            let cert = || Cert {
+                cut: CutCert {
+                    cuts: alloc::vec![(0, 0)],
+                    paths: alloc::vec![PathCert { g_blocks: alloc::vec![0], g_arms: Vec::new(), f_blocks: alloc::vec![0], f_arms: alloc::vec![0], end: PathEnd::Exit }],
+                    inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }],
+                    pure: Vec::new(),
+                },
+                contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), val(0)), (MachLoc::Reg(1), val(1))])],
+                paths: alloc::vec![px(Vec::new())],
+                cut_rank: alloc::vec![0],
+            };
+            let run = |callee: u32, swap: bool| {
+                let mut ar = Arena::new();
+                let s0 = seg(&mut ar, callee, swap);
+                check_mach(&mut ar, &f, &[s0], &cert(), &two)
+            };
+            assert_eq!(run(3, true), VALID);
+            assert_eq!(run(4, true), CC_END);
+            assert_eq!(run(3, false), CC_END);
+            assert_eq!(run(4, false), CC_END);
+        }
+
+        /// The src side of a path ending at a cut must reach the cut's own block: `b0` jumps to
+        /// `b2`, the target edge goes to cut `(1, 1)`, the certificate claims block 1.
+        #[test]
+        fn the_src_end_block_is_the_cuts() {
+            let mk = |target: u32| {
+                let b0 = SsaBlock { id: BlockId(0), params: alloc::vec![ValId(0), ValId(1)], instrs: Vec::new(), term: SsaTerm::Jump { target: BlockId(target), args: alloc::vec![ValId(0), ValId(1)] } };
+                let b1 = SsaBlock { id: BlockId(1), params: alloc::vec![ValId(2), ValId(3)], instrs: Vec::new(), term: SsaTerm::Return(alloc::vec![ValId(2)]) };
+                let b2 = SsaBlock { id: BlockId(2), params: alloc::vec![ValId(4), ValId(5)], instrs: Vec::new(), term: SsaTerm::Return(alloc::vec![ValId(4)]) };
+                func(alloc::vec![b0, b1, b2], alloc::vec![ValType::I64; 6])
+            };
+            let segs = |ar: &mut Arena| {
+                let r0 = ar.intern_ck(in_reg(0));
+                let r1 = ar.intern_ck(in_reg(1));
+                let s0 = Segment { steps: alloc::vec![st(StepKind::End, Vec::new(), NONE)], ends: alloc::vec![(0, SegEnd::Edge { block: 1, args: alloc::vec![r0, r1] })] };
+                let s1 = Segment { steps: alloc::vec![st(StepKind::End, Vec::new(), NONE)], ends: alloc::vec![(0, SegEnd::Return { vals: alloc::vec![r0] })] };
+                alloc::vec![s0, s1]
+            };
+            let cert = || Cert {
+                cut: CutCert {
+                    cuts: alloc::vec![(0, 0), (1, 1)],
+                    paths: alloc::vec![
+                        PathCert { g_blocks: alloc::vec![0], g_arms: Vec::new(), f_blocks: alloc::vec![0], f_arms: alloc::vec![0], end: PathEnd::Block(1) },
+                        PathCert { g_blocks: alloc::vec![1], g_arms: Vec::new(), f_blocks: alloc::vec![1], f_arms: alloc::vec![0], end: PathEnd::Exit },
+                    ],
+                    inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }, CutInv { eqs: Vec::new(), facts: Vec::new() }],
+                    pure: Vec::new(),
+                },
+                contracts: alloc::vec![
+                    contract(alloc::vec![(MachLoc::Reg(0), val(0)), (MachLoc::Reg(1), val(1))]),
+                    contract(alloc::vec![(MachLoc::Reg(0), val(2)), (MachLoc::Reg(1), val(3))]),
+                ],
+                paths: alloc::vec![px(Vec::new()), px(Vec::new())],
+                cut_rank: alloc::vec![1, 0],
+            };
+            let run = |target: u32| {
+                let mut ar = Arena::new();
+                let ss = segs(&mut ar);
+                check_mach(&mut ar, &mk(target), &ss, &cert(), &abi())
+            };
+            assert_eq!(run(1), VALID);
+            assert_ne!(run(2), VALID);
+        }
+
         fn atom_test_fn(test: crate::ssa::TypeTest) -> SsaFunction {
             let b0 = SsaBlock {
                 id: BlockId(0),
