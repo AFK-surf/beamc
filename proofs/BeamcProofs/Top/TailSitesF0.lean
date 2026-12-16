@@ -34,7 +34,7 @@ def TailSiteAt (beam : BeamcCore.Lift.beam.BeamProgram) (link : Frontend.Linkage
     Frontend.moduleContext link m (moduleLiterals link beam.modules.val i) = some ctx ∧
     ctx.modAtom = pt.modAtom ∧ ctx.offsets[idx]? = some pt.pc ∧
     m.code.val[idx]? = some ins ∧ (ins.opcode = 75#u16 ∨ ins.opcode = 178#u16) ∧
-    m.code.val[idx + 1]? = some next ∧ next.opcode = beamc_core.beam.opcodes.OP_RETURN
+    m.code.val[idx + 1]? = some next ∧ next.opcode = BeamcCore.Lift.beam.opcodes.OP_RETURN
 
 /-- **The tail sites of a source program** (`TailSiteAt`, decided classically). -/
 noncomputable def tailSitesOf (beam : BeamcCore.Lift.beam.BeamProgram) (link : Frontend.Linkage) :
@@ -81,7 +81,7 @@ theorem offsets_admitted_inj {m : beamc_core.beam.BeamModule}
   exact (Option.some.inj hi).trans (Option.some.inj hj).symm
 
 /-- The split tables of a placement, read against `ready.fi`. -/
-theorem FramePlacement.ends_fi {core : BeamcCore.Opt.ssa.SsaProgram} [ProgOf core] {s t : Frame}
+theorem _root_.BeamcProofs.Sim.BeamToSsa.LiftMixed.FramePlacement.ends_fi {core : BeamcCore.Opt.ssa.SsaProgram} [ProgOf core] {s t : Frame}
     (site : FramePlacement core s t) :
     LiftF0Split.EndsAtLabels site.lifted.input.m.code site.lifted.ready.fi site.state.bend := by
   obtain ⟨info, prepared⟩ := site.lifted.prepared
@@ -103,7 +103,7 @@ theorem tail_after_admitted {core : BeamcCore.Opt.ssa.SsaProgram} [ProgOf core] 
     (op : ins.opcode = 75#u16 ∨ ins.opcode = 178#u16) {n : Usize}
     (run : FnLift.tail_after site.state site.lifted.input site.bytecode site.block = ok n) :
     0 < n.val ↔ ∃ next, site.lifted.input.m.code.val[site.bytecode.val + 1]? = some next ∧
-      next.opcode = beamc_core.beam.opcodes.OP_RETURN := by
+      next.opcode = BeamcCore.Lift.beam.opcodes.OP_RETURN := by
   unfold FnLift.tail_after at run
   obtain ⟨j, hj, run⟩ := (bind_eq_ok _ _ _).mp run
   have jv : j.val = site.bytecode.val + 1 := add1_ok _ _ hj
@@ -112,17 +112,20 @@ theorem tail_after_admitted {core : BeamcCore.Opt.ssa.SsaProgram} [ProgOf core] 
   have stopAt : site.state.bend.val[site.block.val]? = some stop := by
     rw [stopEq]; exact List.getElem?_eq_getElem stopIn
   have notLabel : ins.opcode ≠ beamc_core.beam.opcodes.OP_LABEL := by
-    rcases op with e | e <;> rw [e] <;> decide
+    rcases op with e | e <;> rw [e] <;> (unfold beamc_core.beam.opcodes.OP_LABEL; decide)
   have below : site.bytecode.val < stop.val := site.before_stop_of_not_label stopAt insAt notLabel
   -- a `return` at the block end is impossible
   have notAtEnd : ∀ next, site.lifted.input.m.code.val[stop.val]? = some next →
-      next.opcode ≠ beamc_core.beam.opcodes.OP_RETURN := by
+      next.opcode ≠ BeamcCore.Lift.beam.opcodes.OP_RETURN := by
     intro next nextAt isRet
     rcases site.ends_fi site.block.val stop stopAt with ⟨_, atEnd⟩ | ⟨isLabel, _⟩
     · rw [atEnd] at nextAt
-      rcases fiEnd next nextAt with e | e <;> rw [e] at isRet <;> revert isRet <;> decide
+      rcases fiEnd next nextAt with e | e <;> rw [e] at isRet <;> revert isRet <;>
+        (unfold beamc_core.beam.opcodes.OP_LABEL beamc_core.beam.opcodes.OP_INT_CODE_END
+          BeamcCore.Lift.beam.opcodes.OP_RETURN; decide)
     · simp only [LiftF0Split.opAt, nextAt, Option.map_some, Option.some.injEq] at isLabel
-      rw [isLabel] at isRet; revert isRet; decide
+      rw [isLabel] at isRet; revert isRet
+      unfold beamc_core.beam.opcodes.OP_LABEL BeamcCore.Lift.beam.opcodes.OP_RETURN; decide
   by_cases lt : j < stop
   · have ltv : j.val < stop.val := lt
     simp only [lt, ↓reduceIte] at run
@@ -135,8 +138,8 @@ theorem tail_after_admitted {core : BeamcCore.Opt.ssa.SsaProgram} [ProgOf core] 
       intro e
       have member := (f0 bi (List.mem_of_getElem? biAt)).opcode_mem
       rw [e, LiftAdmit.opcodes_eq] at member
-      revert member; decide
-    simp only [notDealloc, ↓reduceIte] at inner
+      revert member; unfold beamc_core.beam.opcodes.OP_DEALLOCATE; decide
+    simp only [notDealloc, ↓reduceIte, bind_ok] at inner
     obtain ⟨rfl, rfl, rfl⟩ : bm = site.lifted.input.m ∧ j1 = j ∧ k = 0#usize := by
       have e := Result.ok_injective inner
       simp only [Prod.mk.injEq] at e
@@ -147,7 +150,7 @@ theorem tail_after_admitted {core : BeamcCore.Opt.ssa.SsaProgram} [ProgOf core] 
     have same : bi' = bi := by
       rw [biEq', biEq]
     subst same
-    by_cases ret : bi'.opcode = beamc_core.beam.opcodes.OP_RETURN
+    by_cases ret : bi'.opcode = BeamcCore.Lift.beam.opcodes.OP_RETURN
     · simp only [ret, ↓reduceIte] at run
       obtain ⟨b1, b1Run, run⟩ := (bind_eq_ok _ _ _).mp run
       have isEmpty : b1 = true := by
