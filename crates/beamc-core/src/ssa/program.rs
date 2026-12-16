@@ -676,18 +676,14 @@ pub fn fun_index_of(plan: &LiftPlan<'_>, mod_atom: u32, id: u32) -> u32 {
     } else {
         plan.ctx.mods.len()
     };
-    let mut k = 0;
-    let mut seek = true;
-    while seek {
-        if k < n {
-            if plan.ctx.mods[k].mod_atom == mod_atom {
-                seek = false;
-            } else {
-                k += 1;
-            }
-        } else {
-            seek = false;
+    // The first module with that atom (`n` if none).
+    let mut k = n;
+    let mut j = 0;
+    while j < n {
+        if k == n && plan.ctx.mods[j].mod_atom == mod_atom {
+            k = j;
         }
+        j += 1;
     }
     let mut index = NO_FUN_INDEX;
     if k < n {
