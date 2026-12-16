@@ -619,15 +619,14 @@ theorem emit_constant_hstack (s : FnLift) (c : ssa.lift.TermConstant) :
   rintro ⟨d, after⟩ run
   unfold FnLift.emit_constant at run
   obtain ⟨⟨d', s1⟩, valRun, run⟩ := (bind_eq_ok _ _ _).mp run
-  have first := new_val_shape s _ _ valRun
+  have first : s1 = { s with val_types := s1.val_types } := new_val_shape s _ _ valRun
   obtain ⟨si, _, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨s2, emitRun, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
-  have second := emit_shape s1 si s2 emitRun
-  change s2.hstack = s.hstack
-  rw [second]
-  change s1.hstack = s.hstack
-  rw [first]
+  have second : s2 = { s1 with blocks := s2.blocks } := emit_shape s1 si s2 emitRun
+  have h2 : s2.hstack = s1.hstack := congrArg FnLift.hstack second
+  have h1 : s1.hstack = s.hstack := congrArg FnLift.hstack first
+  exact h2.trans h1
 
 /-- Reading an F0 source leaves the handler stack. -/
 theorem read_hstack (s : FnLift) (input : LiftInput) (a : beam.BeamArg) (at' : Usize) (src : F0Src a) :
@@ -737,6 +736,7 @@ theorem read_list_length (s : FnLift) (input : LiftInput) (l : Slice beam.BeamAr
       ∀ vs, out.1 = .Ok vs → vs.val.length = l.val.length) ?_ ?_ _ _
     ⟨by simp [alloc.vec.Vec.with_capacity], by simp⟩ run
   · rintro ⟨cur, v, k⟩ next ⟨len, bound⟩ step
+    simp only at len bound
     simp only [FnLift.read_list_loop.body] at step
     split at step
     · rename_i lt
@@ -765,6 +765,7 @@ theorem read_list_length (s : FnLift) (input : LiftInput) (l : Slice beam.BeamAr
         cases Result.ok_injective step
     · cases Result.ok_injective step
   · rintro ⟨cur, v, k⟩ final ⟨len, bound⟩ step
+    simp only at len bound
     simp only [FnLift.read_list_loop.body] at step
     split at step
     · obtain ⟨ba, _, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -785,9 +786,10 @@ theorem read_list_length (s : FnLift) (input : LiftInput) (l : Slice beam.BeamAr
         obtain ⟨r1, r1Run, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
         intro vs h
-        simp only [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at r1Run
+        simp only [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+          bind_ok] at r1Run
         obtain rfl := Result.ok_injective r1Run
-        cases h
+        simp at h
     · rename_i ge
       have ge' : ¬ k.val < l.val.length := by scalar_tac
       obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
@@ -828,7 +830,7 @@ scoped macro "closure_call_tail" : tactic => `(tactic| (
       unfold ssa.lift.finish_tail_call at finRun
       obtain ⟨term, termRun, finRun⟩ := (bind_eq_ok _ _ _).mp finRun
       obtain rfl := Result.ok_injective termRun
-      obtain ⟨goodOut, closed⟩ := close_steps stepR.1 _ (fun _ _ => trivial) finRun
+      obtain ⟨goodOut, closed⟩ := close_steps stepR.1 _ (fun _ _ => by trivial) finRun
       exact stepR.then_lifted ⟨goodOut, ⟨rfl, rfl, rfl, rfl, rfl⟩, .inl closed⟩
     · rw [exc_edge_empty _ input idx noR, bind_ok] at run
       obtain ⟨cf2, cf2Run, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -996,7 +998,7 @@ theorem lift_make_fun_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (a 
               simp only [lift] at i1Run; exact Result.ok_injective i1Run
             obtain ⟨hi, e⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ feAt
             rw [e]; exact List.getElem?_eq_getElem hi
-        have third := emit_f0 (made := made) s2 _ made' second.1 _ emitRun
+        have third := emit_f0 s2 (.MakeFun d callee vs) made' second.1 _ emitRun
         obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
         obtain ⟨⟨r2, s4⟩, writeRun, run⟩ := (bind_eq_ok _ _ _).mp run
         have fourth := write_steps s3 input _ d idx third.1 _ writeRun
@@ -1036,7 +1038,7 @@ def EmitOk (spec : OpSpec) : Prop :=
 set_option hygiene false in
 /-- Open the dispatcher at the instruction `ins` (`atIdx`, `insMem`). -/
 scoped macro "emit_start" : tactic => `(tactic| (
-  intro direct avoid rows s input idx b ins atIdx op shape calls good noHandler raiseAt
+  intro direct made avoid rows s input idx b ins atIdx op shape calls good noHandler raiseAt
   rintro ⟨res, after⟩ run
   unfold FnLift.lift_instr at run
   obtain ⟨ins', indexed, run⟩ := (bind_eq_ok _ _ _).mp run
