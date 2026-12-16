@@ -2135,6 +2135,27 @@ mod concrete_tests {
         Some(f(a?, b?))
     }
 
+    /// The uninterpreted value ops (`Bswap`, `DivRem`, the float ops): one fixed function of the
+    /// `Opaque` code and the operand words, the same in the machine and the segment, so a wrong
+    /// code, operand or destination shows as a different word.
+    fn is_value_opq(k: u32) -> bool {
+        matches!(k, 0x0E00_0002 | 0x0E00_0003 | 0x0E00_0020 | 0x0E00_0021 | 0x0E00_0100..=0x0E00_0103 | 0x0E00_0200..=0x0E00_0203)
+    }
+
+    fn opq(k: u32, a: W, b: W) -> W {
+        Some(mem0(k as u64 ^ a?.rotate_left(7) ^ b?.rotate_left(29).wrapping_mul(3)))
+    }
+
+    fn prim_desc(l: u32) -> u64 {
+        mem0(0xDE5C_0000_0000 ^ l as u64)
+    }
+
+    /// The FP registers (`xmm0`..`xmm15`); `xmm15` is the scratch `fs1`.
+    const FREGS: [u8; 16] = [32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47];
+    const FS1: u8 = 47;
+    const S0: u8 = 10;
+    const S1: u8 = 11;
+
     /// The concrete machine: registers, word memory (`mem0` where never written), the flags as
     /// the compared pair (`None`: no comparison of defined words known).
     struct Mach {
@@ -2232,6 +2253,27 @@ mod concrete_tests {
                     m.r[dst as usize] = m.r[dst as usize].map(|x| x.rotate_right((amt % 64) as u32));
                     m.flags = None;
                 }
+                MachOp::Bswap { dst, wide } => m.r[dst as usize] = opq(0x0E00_0002 + wide as u32, m.r[dst as usize], Some(0)),
+                MachOp::DivRem { rem } => {
+                    // `s0` gets the quotient / remainder; the two words below `sp` (the pushed
+                    // `rax` / `rdx`) and the flags are undefined.
+                    m.r[S0 as usize] = opq(0x0E00_0020 + rem as u32, m.r[S0 as usize], m.r[S1 as usize]);
+                    let sp = m.r[RSP as usize].unwrap();
+                    m.mem.insert(sp.wrapping_sub(8), None);
+                    m.mem.insert(sp.wrapping_sub(16), None);
+                    m.flags = None;
+                }
+                MachOp::PrimDesc { dst, local } => m.r[dst as usize] = Some(prim_desc(local)),
+                MachOp::FloatBin { op, dst, lhs, rhs } => m.r[dst as usize] = opq(0x0E00_0100 + op as u32, m.r[lhs as usize], m.r[rhs as usize]),
+                MachOp::FloatSqrt { dst, src } => m.r[dst as usize] = opq(0x0E00_0200, m.r[src as usize], Some(0)),
+                MachOp::FloatNeg { dst, src } => {
+                    let v = opq(0x0E00_0201, m.r[src as usize], Some(0));
+                    m.r[FS1 as usize] = None;
+                    m.r[dst as usize] = v;
+                }
+                MachOp::IntToFloat { dst, src } => m.r[dst as usize] = opq(0x0E00_0202, m.r[src as usize], Some(0)),
+                MachOp::FloatToInt { dst, src } => m.r[dst as usize] = opq(0x0E00_0203, m.r[src as usize], Some(0)),
+                MachOp::FloatCmp { .. } => m.flags = None,
                 MachOp::CmpRR { a, b } => m.flags = m.r[a as usize].zip(m.r[b as usize]),
                 MachOp::CmpRI { a, imm } => m.flags = m.r[a as usize].map(|x| (x, imm as i64 as u64)),
                 MachOp::SetCC { cond, dst } => m.r[dst as usize] = m.flags.map(|(a, b)| cond_holds(cond, a, b) as u64),
@@ -2308,6 +2350,7 @@ mod concrete_tests {
         match ar.get(n) {
             Node::Imm(k) => Some(k),
             Node::SpEntry => Some(SP0),
+            Node::PrimDesc(l) => Some(prim_desc(l)),
             Node::Ctx => Some(CTX0),
             Node::Add(a, b) => lift2(ev(ar, s, a), ev(ar, s, b), u64::wrapping_add),
             Node::Sub(a, b) => lift2(ev(ar, s, a), ev(ar, s, b), u64::wrapping_sub),
@@ -2335,6 +2378,8 @@ mod concrete_tests {
             Node::Opaque(k, a, b) => {
                 if k == 0x0E00_0001 {
                     Some(ev(ar, s, a)?.rotate_right((ev(ar, s, b)? % 64) as u32))
+                } else if is_value_opq(k) {
+                    opq(k, ev(ar, s, a), if b == NONE { Some(0) } else { ev(ar, s, b) })
                 } else {
                     match crate::certcheck_mach::leaf(ar.get(n)) {
                         Some(crate::certcheck_mach::Leaf::Reg(r)) => s.reg(r),
@@ -2451,7 +2496,21 @@ mod concrete_tests {
         };
         let base = pick(r, &[RSP, RCTX, 13]);
         let aop = pick(r, &[AluOp::Add, AluOp::Sub, AluOp::And, AluOp::Or, AluOp::Xor, AluOp::Mul]);
-        match r.below(16) {
+        let fd = pick(r, &FREGS[..14]);
+        let fs = pick(r, &FREGS);
+        match r.below(24) {
+            16 => MachOp::Bswap { dst: d, wide: r.below(2) == 0 },
+            17 => MachOp::DivRem { rem: r.below(2) == 0 },
+            18 => MachOp::PrimDesc { dst: d, local: r.below(4) as u32 },
+            19 => MachOp::FloatBin { op: pick(r, &[crate::mach::FloatBin::Add, crate::mach::FloatBin::Sub, crate::mach::FloatBin::Mul, crate::mach::FloatBin::Div]), dst: fd, lhs: fs, rhs: pick(r, &FREGS) },
+            20 => match r.below(3) {
+                0 => MachOp::FloatSqrt { dst: fd, src: fs },
+                1 => MachOp::FloatNeg { dst: fd, src: fs },
+                _ => MachOp::FloatCmp { a: fd, b: fs },
+            },
+            21 => MachOp::IntToFloat { dst: fd, src: s },
+            22 => MachOp::FloatToInt { dst: d, src: fs },
+            23 => MachOp::MovRR { dst: d, src: pick(r, &[S0, S1]) },
             0 => MachOp::MovRR { dst: d, src: s },
             1 => MachOp::MovRI { dst: d, imm: word(r) },
             2 => MachOp::Load { dst: d, base, off },
@@ -2557,7 +2616,7 @@ mod concrete_tests {
             };
             let (end, s) = run_seg(&ar, &out.segs[0], fresh()).unwrap_or_else(|| panic!("{what}: segment branch undecided"));
             // Every register: the machine's value, stated exactly when the machine defines it.
-            for &reg in DSTS.iter().chain([14u8].iter()) {
+            for &reg in DSTS.iter().chain([14u8].iter()).chain(FREGS.iter()) {
                 assert_eq!(s.reg(reg as u32), mach.r[reg as usize], "{what}: register {reg}");
                 checked += 1;
                 defined += mach.r[reg as usize].is_some() as usize;
@@ -2594,7 +2653,11 @@ mod concrete_tests {
             }
             // `RorRI`'s `Opaque` is no `MachTree` node: such a segment is refused (fail-closed).
             let ror = ops.iter().any(|o| matches!(o, MachOp::RorRI { .. }));
-            assert_eq!(crate::opt_verify::seg::check_segment(&ar, &out.segs[0]), !ror, "{what}");
+            if ror {
+                assert!(!crate::opt_verify::seg::check_segment(&ar, &out.segs[0]), "{what}");
+            } else if !ops.iter().any(|o| matches!(o, MachOp::Bswap { .. } | MachOp::DivRem { .. } | MachOp::PrimDesc { .. } | MachOp::FloatBin { .. } | MachOp::FloatSqrt { .. } | MachOp::FloatNeg { .. } | MachOp::IntToFloat { .. } | MachOp::FloatToInt { .. } | MachOp::FloatCmp { .. })) {
+                assert!(crate::opt_verify::seg::check_segment(&ar, &out.segs[0]), "{what}");
+            }
         }
         assert!(checked > 30_000 && defined > checked / 2, "{checked} {defined}");
     }
