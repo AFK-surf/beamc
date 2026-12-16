@@ -75,9 +75,10 @@ def callExtOnlyShape (ins : beam.BeamInstr) : Prop :=
   ∀ n i, ins.args.val = [.Unsigned n, .Unsigned i] → n.val ≤ 255
 
 /-- `make_fun3 Index Dst [Free...]`: a FunT index, an x register destination, and a list of
-free variables (`ssa::program::make_fun_narrow`). -/
+free variables, each an F0 source (`ssa::program::make_fun_narrow`). -/
 def makeFunShape (ins : beam.BeamInstr) : Prop :=
-  ∃ (i : U64) (r : U32) (l : alloc.vec.Vec beam.BeamArg), ins.args.val = [.Unsigned i, .XReg r, .List l]
+  ∃ (i : U64) (r : U32) (l : alloc.vec.Vec beam.BeamArg), ins.args.val = [.Unsigned i, .XReg r, .List l] ∧
+    ∀ a ∈ l.val, F0Src a
 
 /-- `call_fun Arity`: a closure call of at most 255 arguments. -/
 def callFunShape (ins : beam.BeamInstr) : Prop :=

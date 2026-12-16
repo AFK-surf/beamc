@@ -1254,9 +1254,57 @@ theorem proj_callFun : ProjOk LiftAdmit.specCallFun := by
   obtain ⟨n, h, le⟩ := shape
   simp [lowerInstruction, op, h, lowerSingle, arguments, le]
 
-/-- TODO(FunT switch, Front B): WIP stub, must be proved before the switch PR leaves Draft. -/
+private theorem mapM_isSome {α β : Type} {f : α → Option β} :
+    ∀ (l : List α), (∀ a ∈ l, (f a).isSome) → (l.mapM f).isSome
+  | [], _ => by simp
+  | x :: xs, h => by
+    obtain ⟨y, hy⟩ := Option.isSome_iff_exists.mp (h x (by simp))
+    obtain ⟨ys, hys⟩ := Option.isSome_iff_exists.mp (mapM_isSome xs (fun a m => h a (by simp [m])))
+    simp [List.mapM_cons, hy, hys]
+
+open private lowerSingle from BeamcProofs.Frontend.DecodeInstructions in
 theorem proj_makeFun : ProjOk LiftAdmit.specMakeFun := by
-  sorry
+  proj_start
+  obtain ⟨i, r, l, h, srcs⟩ := shape
+  obtain ⟨fe, hfe, len'⟩ := narrow.makeFunFits ins mem op i (.XReg r) l h
+  have dstRng : r.val < 1024 := rng (.XReg r) (by simp [h])
+  have itemsIn : ∀ a ∈ l.val, ArgInRange d (alloc.vec.Vec.deref dv) a := by
+    unfold beam.validate.check_args_ranges at hr
+    obtain ⟨err, run, hr'⟩ := (bind_tc_ok_iff _ _ _).mp hr
+    cases err with
+    | some ce => simp at hr'
+    | none =>
+      have dv' : (alloc.vec.Vec.deref ins.args).val = ins.args.val := by
+        show (Slice.from ins.args.val ins.args.property).val = ins.args.val
+        rw [Slice.from_val]
+      have j2 : 2 < (alloc.vec.Vec.deref ins.args).val.length := by rw [dv', h]; simp
+      have this := check_args_ranges_loop_none _ none 0#usize rfl run 2 j2 (by simp)
+      have at2 : (alloc.vec.Vec.deref ins.args).val[2] = .List l := by
+        simp only [dv', h]; rfl
+      rw [at2] at this
+      exact check_arg_ranges_list_items this
+  have srcOk : ∀ a ∈ l.val, (ctx.src a).isSome := by
+    intro a am
+    have srcF0 := srcs a am
+    have srcRng := itemsIn a am
+    unfold Context.src
+    rw [hlink, hm, hlit]
+    cases a
+    all_goals first
+      | (exfalso; exact srcF0)
+      | skip
+    · simp [source, register, immediate]
+    · rename_i i
+      have hi : i.val < m.atoms.val.length := srcRng
+      obtain ⟨id, hid⟩ := Option.isSome_iff_exists.mp (atomId_isSome atomsIn hi)
+      simp [source, register, immediate, hid]
+    · have hr : _ < 1024 := srcRng
+      simp [source, register, hr]
+    · simp [source, register, immediate]
+  obtain ⟨vs, hvs⟩ := Option.isSome_iff_exists.mp (mapM_isSome l.val srcOk)
+  have hfe' : ctx.module.funs.val[i.val]? = some fe := by rw [hm]; exact hfe
+  simp [lowerInstruction, op, h, lowerSingle, hfe', len', hvs, register, dstRng]
+
 
 open private lowerSingle arguments from BeamcProofs.Frontend.DecodeInstructions in
 theorem proj_callFun2 : ProjOk LiftAdmit.specCallFun2 := by
