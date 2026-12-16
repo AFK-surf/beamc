@@ -614,6 +614,9 @@ theorem rule_sound_W_I64_CMP (hfr : WexpandFrameThm) (hwx : WexpandSoundThm) :
       by_cases hwbn : wb = ssa_sym.sym.NONE
       · rw [if_pos hwbn] at h; simp at h
       rw [if_neg hwbn] at h
+      peel_bind h as vk with hvk
+      rcases vk with _ | _
+      · simp at h
       first | rw [if_pos rfl] at h | rw [if_pos trivial] at h
       by_cases ho : op = ssa_sym.ssa.OP_EQ_I64
       · rw [if_pos ho] at h
@@ -636,6 +639,9 @@ theorem rule_sound_W_I64_CMP (hfr : WexpandFrameThm) (hwx : WexpandSoundThm) :
         exact go 2#u8 .Lt (by decide) rfl (.inr ⟨by rw [ho6, c6]; rfl, rfl⟩) hls (.inr hwbn)
       rw [if_neg ho6] at h; simp at h
     · rw [if_neg hbn] at h
+      peel_bind h as vk with hvk
+      rcases vk with _ | _
+      · simp at h
       first | rw [if_pos rfl] at h | rw [if_pos trivial] at h
       by_cases ho : op = ssa_sym.ssa.OP_EQ_I64
       · rw [if_pos ho] at h
@@ -675,9 +681,15 @@ theorem rule_sound_W_I64_CMP (hfr : WexpandFrameThm) (hwx : WexpandSoundThm) :
       by_cases hwbn : wb = ssa_sym.sym.NONE
       · rw [if_pos hwbn] at h; simp at h
       rw [if_neg hwbn] at h
+      peel_bind h as vk with hvk
+      rcases vk with _ | _
+      · simp at h
       first | rw [if_pos rfl] at h | rw [if_pos trivial] at h
       rw [if_neg n5, if_neg n6] at h; simp at h
     · rw [if_neg hbn] at h
+      peel_bind h as vk with hvk
+      rcases vk with _ | _
+      · simp at h
       first | rw [if_pos rfl] at h | rw [if_pos trivial] at h
       rw [if_neg n5, if_neg n6] at h; simp at h
   | _ => simp at h
@@ -731,13 +743,33 @@ theorem word_rule_unhandled {ar ps pre r cond holds lit pol ep work ar' work'}
     simp only at h
     obtain ⟨⟨wa, ar1, work1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨ar2, work2, wb⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    simp at h
+    -- every rule `if` is false: both arms of the `value_leaves_kept` gate are `ok false`
+    simp only [ite_self] at h
+    split at h
+    · simp at h
+    · split at h
+      · change (if wb = ssa_sym.sym.NONE then ok (false, ar2, work2) else
+          (do let _ ← certcheck_word.value_leaves_kept ar2 a b wa wb; ok (false, ar2, work2))) = _ at h
+        split at h
+        · simp at h
+        · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h; simp at h
+      · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h; simp at h
   | Fails op a b =>
     simp only at h
     obtain ⟨op1, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨wa, ar1, work1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨ar2, work2, wb⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    simp at h
+    -- every rule `if` is false: both arms of the `value_leaves_kept` gate are `ok false`
+    simp only [ite_self] at h
+    split at h
+    · simp at h
+    · split at h
+      · change (if wb = ssa_sym.sym.NONE then ok (false, ar2, work2) else
+          (do let _ ← certcheck_word.value_leaves_kept ar2 a b wa wb; ok (false, ar2, work2))) = _ at h
+        split at h
+        · simp at h
+        · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h; simp at h
+      · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h; simp at h
   | _ => simp at h
 
 /-- **The dispatch**: `RuleSound` for every code, from the nine rule lemmas. -/
