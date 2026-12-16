@@ -94,10 +94,11 @@ theorem proj_select_core {link : Linkage} {m d : BeamModule} {bytes : Slice U8}
       simp [source, register, immediate, hid]
     | LiteralInt x => simp [source, register, immediate]
     | Unsigned n =>
-      have small : n.val < 2 ^ 63 := by
+      have small : n.val < 9223372036854775808 := by
         have : n.val < 2 ^ 59 := shape
         omega
-      simp [source, register, immediate, small]
+      simp [source, register, immediate]
+      exact small
     | _ => exact shape.elim
   have labelTarget : ∀ (j : Nat) (a : BeamArg), j % 2 = 1 → entries.val[j]? = some a →
       (ctx.jumpTarget a).isSome := by
