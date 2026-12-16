@@ -352,7 +352,7 @@ theorem cohAt_write (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slic
     CohAt Zn R' hv lits (ar', st') := by
   obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw⟩ := c
   obtain ⟨wf, fu, no, sm⟩ := fa
-  obtain ⟨E', ρ', φ', hc', opq', -, hvw, ρold, hl⟩ :=
+  obtain ⟨E', ρ', φ', hc', opq', -, hvw, ρold, hl, -⟩ :=
     segStep R R' hc ba bm rb h (eff E ρ φ hc) mtv nfv mta nfr wf fu opq no sm
   have g := applyWrites_grows R h
   exact ⟨sia.1, sia.2.1, sia.2.2, fun p hp => lt_of_lt_of_le (lb p hp) g.1.length_le, E', ρ', φ',
