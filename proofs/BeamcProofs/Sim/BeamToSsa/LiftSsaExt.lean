@@ -1176,15 +1176,29 @@ theorem Program.returnInput_reference (p : FullSsa.Program) (s : State World) :
 /-- Whether `m:f(values)` from `next` (the state after the call's reduction charge) resolves to a
 builtin whose call returns: the export table says `.builtin` and `Runtime.callBif` on `next`'s
 process and module gives `.returned`. Exactly the call `invokeExport` makes on that path. -/
-def builtinReturns (runtime : Runtime World) (exports : Exports) (next : State World)
+def resolvedReturns (runtime : Runtime World) (exports : Exports) (next : State World)
     (m f : Nat) (values : List FullVal) : Bool :=
-  -- `erlang:apply/2,3` is unwrapped first (`invokeExport`): not a synchronous builtin return here.
-  !runtime.isApply m f values.length && match exports m f values.length with
+  match exports m f values.length with
   | .builtin =>
     match (runtime.callBif next.process next.currentModule m f values).1 with
     | .returned _ => true
     | .raised _ => false
   | _ => false
+
+/-- `resolvedReturns` after `invokeExport`'s unwrapping of `erlang:apply/2,3`: the unwrapped call,
+from the state the unwrapped levels charged (`APPLY-VIA-CALLFUN`). -/
+def builtinReturns (runtime : Runtime World) (exports : Exports) (next : State World)
+    (m f : Nat) (values : List FullVal) : Bool :=
+  if runtime.isApply m f values.length then
+    match unwrapApply runtime m f values with
+    | .call m' f' xs _ cost => resolvedReturns runtime exports (next.charge runtime cost).2 m' f' xs
+    | _ => false
+  else resolvedReturns runtime exports next m f values
+
+theorem builtinReturns_of_not_apply {runtime : Runtime World} {exports : Exports} {next : State World}
+    {m f : Nat} {values : List FullVal} (notApply : runtime.isApply m f values.length = false) :
+    builtinReturns runtime exports next m f values = resolvedReturns runtime exports next m f values := by
+  simp only [builtinReturns, notApply, Bool.false_eq_true, ↓reduceIte]
 
 /-- Whether a tail call term synchronously returns from a builtin, decided by its resolution (the
 operands read in `s`, the export table and the builtin's outcome after the call's charge), the
@@ -1467,27 +1481,26 @@ theorem TailExportSite.tailBuiltinReturns (runtime : Runtime World) (p : Program
     simp [Program.tailBuiltinReturns, readMod, readFun, read]
   | closure fn args captures readFn read => simp [Program.tailBuiltinReturns, readFn, read]
 
-/-- `builtinReturns` is true exactly on the builtin path with a returned outcome. -/
+/-- `builtinReturns` of a call that is not `erlang:apply/2,3` is true exactly on the builtin path
+with a returned outcome. -/
 theorem builtinReturns_eq_true {runtime : Runtime World} {exports : Exports} {next : State World}
-    {m f : Nat} {values : List FullVal} :
+    {m f : Nat} {values : List FullVal} (notApply : runtime.isApply m f values.length = false) :
     builtinReturns runtime exports next m f values = true ↔
-      runtime.isApply m f values.length = false ∧ exports m f values.length = .builtin ∧
+      exports m f values.length = .builtin ∧
         ∃ value, (runtime.callBif next.process next.currentModule m f values).1 = .returned value := by
-  unfold builtinReturns
-  cases ap : runtime.isApply m f values.length
-  · simp only [Bool.not_false, Bool.true_and, true_and]
-    constructor
-    · intro h
+  rw [builtinReturns_of_not_apply notApply]
+  unfold resolvedReturns
+  constructor
+  · intro h
+    split at h
+    · rename_i resolved
       split at h
-      · rename_i resolved
-        split at h
-        · rename_i value returned
-          exact ⟨resolved, value, returned⟩
-        · cases h
+      · rename_i value returned
+        exact ⟨resolved, value, returned⟩
       · cases h
-    · rintro ⟨resolved, value, returned⟩
-      rw [resolved, returned]
-  · simp
+    · cases h
+  · rintro ⟨resolved, value, returned⟩
+    rw [resolved, returned]
 
 theorem TailExportSite.step (runtime : Runtime World) (p : Program) {s : State World}
     {m f : Nat} {values : List FullVal} {call : FullSsa.Term} {events : Trace}
@@ -1524,7 +1537,7 @@ theorem tail_builtin_return (runtime : Runtime World) (p : Program) {s : State W
       (.returned value, { charged.process with world }, bifTrace) :=
     Runtime.callBif_of_bifStep returned
   have decided : builtinReturns runtime p.tables.exports charged m f values = true :=
-    builtinReturns_eq_true.mpr ⟨notApply, builtin, value, by rw [callResult]⟩
+    (builtinReturns_eq_true notApply).mpr ⟨builtin, value, by rw [callResult]⟩
   rw [site.step runtime p fetched, decided, invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved,
     builtin]
   change p.finishTailCall s true (((_ : TracedStep (State World)).prepend events).prepend (s.charge runtime 1).1) = _
@@ -1633,6 +1646,23 @@ theorem caught_call_fault {runtime : Runtime World} {p : Program} {s : State Wor
     step runtime p s =
       (exceptionEdge runtime (s.charge runtime 1).2 edge.pc edge.handler exc).prepend
         ((s.charge runtime 1).1 ++ events) := by
+  rw [step_of_fetch runtime p s fetched]
+  simp only [exec, execCaughtCall, clear, List.isEmpty_nil, Bool.not_true]
+  rw [raw (installCallHandler s edge) rfl, State.raise, unwind.eq_def]
+  simp [installCallHandler, finishCaughtCall, exceptionEdge, ExceptionTarget.handler, TracedStep.prepend, State.atPc, State.charge, clear]
+
+/-- `caught_call_fault` for a call that raises after unwrapping `erlang:apply/2,3`
+(`APPLY-VIA-CALLFUN`): the raise happens on the state charged again by the unwrapped levels. -/
+theorem caught_call_unwrapped_fault {runtime : Runtime World} {p : Program} {s : State World}
+    {call : FullSsa.Term} {edge : ExceptionTarget} {exc : Exception} {events evs : Trace} {cost : Nat}
+    (fetched : p.fetch s.frame.point = some (.caughtCall call edge)) (clear : s.frame.handlers = [])
+    (raw : ∀ u : State World, u.frame.regs = s.frame.regs →
+      FullSsa.execTerm runtime p.tables u call =
+        ((((u.charge runtime 1).2.charge runtime cost).2.raise exc).prepend
+          ((u.charge runtime 1).1 ++ (events ++ (((u.charge runtime 1).2.charge runtime cost).1 ++ evs))))) :
+    step runtime p s =
+      (exceptionEdge runtime ((s.charge runtime 1).2.charge runtime cost).2 edge.pc edge.handler exc).prepend
+        ((s.charge runtime 1).1 ++ (events ++ (((s.charge runtime 1).2.charge runtime cost).1 ++ evs))) := by
   rw [step_of_fetch runtime p s fetched]
   simp only [exec, execCaughtCall, clear, List.isEmpty_nil, Bool.not_true]
   rw [raw (installCallHandler s edge) rfl, State.raise, unwind.eq_def]
@@ -1967,7 +1997,7 @@ theorem tail_builtin_raise_to_protected (runtime : Runtime World) (p : Program)
       (.raised exception, raisedState.process, bifTrace) :=
     Runtime.callBif_of_bifStep raised
   have decided : builtinReturns runtime p.tables.exports charged m f values = false := by
-    simp [builtinReturns, builtin, callResult]
+    simp [builtinReturns, resolvedReturns, notApply, builtin, callResult]
   rw [site.step runtime p fetched, decided, Program.finishTailCall_false,
     invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved, builtin]
   change (((_ : TracedStep (State World)).prepend events).prepend
@@ -2025,7 +2055,7 @@ theorem TailCallFault.not_returns {runtime : Runtime World} {p : Program} {s : S
   cases fault with
   | missing site notApply missing =>
     rw [site.tailBuiltinReturns runtime p]
-    simp [builtinReturns, missing]
+    simp [builtinReturns, resolvedReturns, notApply, missing]
   | badApply modOp funOp args m f values readMod readFun read invalid =>
     simp only [Program.tailBuiltinReturns, readMod, readFun, read]
     cases m <;> cases f <;> first | exact (invalid _ _ rfl).elim | rfl
