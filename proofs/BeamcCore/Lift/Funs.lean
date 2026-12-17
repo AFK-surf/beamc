@@ -32298,7 +32298,28 @@ def ssa.program.narrow_instr (ins : beam.BeamInstr) : Result Bool := do
                           alloc.vec.Vec.index
                             (core.slice.index.SliceIndexUsizeSlice
                             beam.BeamArg) ins.args 2#usize
-                        ssa.program.narrow_src ba1
+                        let b3 ← ssa.program.narrow_src ba1
+                        if b3
+                        then
+                          let b4 ←
+                            match ba1 with
+                            | beam.BeamArg.LiteralInt _ => ok false
+                            | beam.BeamArg.BigInt _ => ok false
+                            | beam.BeamArg.Atom _ => ok false
+                            | beam.BeamArg.XReg _ => ok false
+                            | beam.BeamArg.YReg _ => ok false
+                            | beam.BeamArg.FReg _ => ok false
+                            | beam.BeamArg.Label _ => ok false
+                            | beam.BeamArg.LiteralRef _ => ok true
+                            | beam.BeamArg.FloatBits _ => ok false
+                            | beam.BeamArg.List _ => ok false
+                            | beam.BeamArg.AllocList _ => ok false
+                            | beam.BeamArg.TypedReg _ _ _ => ok false
+                            | beam.BeamArg.Unsigned _ => ok false
+                            | beam.BeamArg.Nil => ok false
+                            | beam.BeamArg.Char _ => ok false
+                          ok (¬ b4)
+                        else ok false
                       else ok false
                     else ok false
                   else

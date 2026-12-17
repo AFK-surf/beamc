@@ -538,7 +538,14 @@ private theorem narrow_fun_shapes {ins : beam.BeamInstr} (h : ssa.program.narrow
       · simp at h
       simp only [↓reduceIte] at h
       obtain ⟨a2, h2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      have fsrc := narrow_src_true h
+      obtain ⟨b3, hb3, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      cases b3
+      · simp at h
+      simp only [↓reduceIte] at h
+      obtain ⟨b4, hb4, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      -- the closure operand is not a module literal (`!matches!(.., LiteralRef(_))`, new with FunT)
+      have fsrc : BeamcProofs.Sim.BeamToSsa.LiftAdmit.F0FunSrc a2 := by
+        cases a2 <;> simp_all [ssa.program.narrow_src, BeamcProofs.Sim.BeamToSsa.LiftAdmit.F0FunSrc]
       obtain ⟨n, rfl, le⟩ := arity_below_true hb2
       have len := vec_len_eq three
       have g1 := vec_get h1
