@@ -40,8 +40,10 @@ structure StaticReplayProgram (p : ssa.SsaProgram) : Prop where
 
 theorem StaticReplayProgram.runtimeInputs {p : ssa.SsaProgram} {w : Slice witness.FuncFactsWitness}
     {facts : opt.facts.Facts} {program : Program} (static : StaticReplayProgram p)
-    (runtime : Runtime World) : FactSoundness.RuntimeReplayInputs p w facts runtime program where
+    (runtime : Runtime World) (notApply : Fold.CalleesNotApply runtime p) :
+    FactSoundness.RuntimeReplayInputs p w facts runtime program where
   verified stored := (static.functions stored).verified
+  calleesNotApply := notApply
   edges stored := (static.functions stored).edgesFit
   transfers stored := {
     small := (static.functions stored).smallType

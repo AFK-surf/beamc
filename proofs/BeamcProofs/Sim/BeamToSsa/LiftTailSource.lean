@@ -398,16 +398,16 @@ private theorem CallModes.returned {runtime : Runtime World} {source : LiftGuard
       ⟨related.frame, related.process, .skip saved rfl rfl clear rfl forwards related.stack⟩
     exact return_progress events related' origin
 
-private theorem export_matches {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+private theorem resolved_matches {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {exports : Exports}
     {atInstruction raw folded : State World} {rawMode foldedMode : CallMode}
     (events : Trace) (modes : CallModes source raw.frame rawMode foldedMode)
     (related : States source raw folded) (module function : Nat) (values : List FullVal)
     (origin : LiftGuard.sourceStep runtime source atInstruction =
-      (invokeExport runtime exports raw module function values rawMode).prepend events) :
+      (invokeResolved runtime exports raw module function values rawMode).prepend events) :
     Match (LiftGuard.sourceStep runtime source) (States source (World := World)) atInstruction
-      ((invokeExport runtime exports folded module function values foldedMode).prepend events) := by
-  simp only [invokeExport] at origin ⊢
+      ((invokeResolved runtime exports folded module function values foldedMode).prepend events) := by
+  simp only [invokeResolved] at origin ⊢
   cases exported : exports module function values.length <;>
     simp only [exported] at origin
   case function pc =>
@@ -428,6 +428,71 @@ private theorem export_matches {runtime : Runtime World} {source : LiftGuard.Sou
         (events ++ ev) modes (related.withProcess process) origin
     | raised exception =>
       exact Results.matchProgress origin ((((related.withProcess process).raise exception).prepend ev).prepend events)
+
+private theorem localFun_matches {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {funs : FunEntries}
+    {atInstruction raw folded : State World} {rawMode foldedMode : CallMode}
+    (events : Trace) (modes : CallModes source raw.frame rawMode foldedMode)
+    (related : States source raw folded) (funVal : FullVal) (module index arity : Nat)
+    (captures values : List FullVal)
+    (origin : LiftGuard.sourceStep runtime source atInstruction =
+      (enterLocalFun funs raw funVal module index arity captures values rawMode).prepend events) :
+    Match (LiftGuard.sourceStep runtime source) (States source (World := World)) atInstruction
+      ((enterLocalFun funs folded funVal module index arity captures values foldedMode).prepend events) := by
+  simp only [enterLocalFun] at origin ⊢
+  by_cases arityOk : values.length = arity
+  · simp only [arityOk, ne_eq, not_true_eq_false, ite_false] at origin ⊢
+    cases resolved : funs module index with
+    | none => exact Match.of_stuck (by simpa only [resolved, TracedStep.prepend] using origin) rfl
+    | some entry =>
+      by_cases signature : entry.signature = ⟨arity, captures.length⟩
+      · simp only [resolved, signature, ite_true] at origin ⊢
+        exact Results.matchProgress origin ((modes.enter related ⟨module, entry.pc⟩ (values ++ captures)).prepend events)
+      · simp only [resolved, signature, ↓reduceIte, TracedStep.prepend] at origin ⊢
+        exact Match.of_stuck origin rfl
+  · simp only [arityOk, ne_eq, not_false_eq_true, ↓reduceIte] at origin ⊢
+    exact Results.matchProgress origin ((related.raise _).prepend events)
+
+/-- An external call, `erlang:apply/2,3` unwrapping included: both sides unwrap alike. -/
+private theorem export_matches {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {exports : Exports} {funs : FunEntries}
+    {atInstruction raw folded : State World} {rawMode foldedMode : CallMode}
+    (events : Trace) (modes : CallModes source raw.frame rawMode foldedMode)
+    (related : States source raw folded) (module function : Nat) (values : List FullVal)
+    (origin : LiftGuard.sourceStep runtime source atInstruction =
+      (invokeExport runtime exports funs raw module function values rawMode).prepend events) :
+    Match (LiftGuard.sourceStep runtime source) (States source (World := World)) atInstruction
+      ((invokeExport runtime exports funs folded module function values foldedMode).prepend events) := by
+  simp only [invokeExport] at origin ⊢
+  cases applies : runtime.isApply module function values.length
+  · simp only [applies, Bool.false_eq_true, ↓reduceIte] at origin ⊢
+    exact resolved_matches events modes related module function values origin
+  · simp only [applies, ↓reduceIte] at origin ⊢
+    revert origin
+    cases unwrapApply runtime module function values with
+    | stuck =>
+      intro origin
+      exact Match.of_stuck (by simpa only [TracedStep.prepend] using origin) rfl
+    | call m f xs evs cost =>
+      intro origin
+      obtain ⟨same, charged⟩ := related.charge runtime cost
+      have chargedModes : CallModes source (raw.charge runtime cost).2.frame rawMode foldedMode := modes
+      simp only [prepend_append] at origin ⊢
+      rw [← same]
+      exact resolved_matches _ chargedModes charged m f xs origin
+    | localFun funVal m index arity captures xs evs cost =>
+      intro origin
+      obtain ⟨same, charged⟩ := related.charge runtime cost
+      have chargedModes : CallModes source (raw.charge runtime cost).2.frame rawMode foldedMode := modes
+      simp only [prepend_append] at origin ⊢
+      rw [← same]
+      exact localFun_matches _ chargedModes charged funVal m index arity captures xs origin
+    | raise exc evs cost =>
+      intro origin
+      obtain ⟨same, charged⟩ := related.charge runtime cost
+      simp only [prepend_append] at origin ⊢
+      rw [← same]
+      exact Results.matchProgress origin ((charged.raise exc).prepend _)
 
 private theorem closure_matches {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {atInstruction raw folded : State World} {rawMode foldedMode : CallMode}

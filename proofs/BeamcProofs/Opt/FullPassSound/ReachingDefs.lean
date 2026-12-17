@@ -1448,16 +1448,16 @@ theorem FunctionEntries.reenterLocal_region {program : Program} {regions : List 
   obtain ⟨_, rfl⟩ := takes
   exact enteredRegion_atInitial declared rfl
 
-/-- Loading an exported entry starts its region with exactly the arity
+/-- Loading an exported entry (`invokeResolved`, after any `erlang:apply` unwrapping) starts its region with exactly the arity
 used to resolve the export. Builtin returns follow a different transition. -/
-theorem FunctionEntries.invokeExport_region {program : Program} {regions : List FunctionRegion}
+theorem FunctionEntries.invokeResolved_region {program : Program} {regions : List FunctionRegion}
     (entries : FunctionEntries program regions) (runtime : Runtime World) (before : State World)
     (modAtom funAtom : Nat) (args : List FullVal) (mode : CallMode)
     (resolved : program.exports modAtom funAtom args.length = .function pc)
-    (takes : invokeExport runtime program.exports before modAtom funAtom args mode = .next trace after) :
+    (takes : invokeResolved runtime program.exports before modAtom funAtom args mode = .next trace after) :
     EnteredRegion regions runtime program args after := by
   have entered : enterCall before ⟨modAtom, pc⟩ args mode = .next trace after := by
-    simpa only [invokeExport, resolved] using takes
+    simpa only [invokeResolved, resolved] using takes
   exact enteredRegion_of_enterCall (entries.exported resolved) entered
 
 /-- Resolving a local closure by logical index adds its captures after

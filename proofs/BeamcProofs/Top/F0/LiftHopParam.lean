@@ -72,6 +72,7 @@ end LiftHopAt
 theorem f0_liftHop_param_at {World : Type} {obj : Image}
     (model : NativeModel (x86LTSR obj.text obj.relocs).St World)
     (linkBuiltins : model.link.builtin 25 34 1 = true ∧ model.link.builtin 25 34 2 = true)
+    (notApply : model.runtime.isApply 25 34 1 = false ∧ model.runtime.isApply 25 34 2 = false)
     (f0RunSource : SourceFacts.F0RunSource model.link)
     (linkedStart : ExportedCall → Process World → State World)
     (entries : ∀ call process native, model.boot obj call process native →
@@ -96,6 +97,6 @@ theorem f0_liftHop_param_at {World : Type} {obj : Image}
   have builtins := LiftHopAt.builtin_at (L := model.link) linkBuiltins
   exact fun _ => LiftHop.f0_liftHop_on (LinkAny.f0InputAt model.link) (LiftHopAt.rows_at model.link)
     builtins.1 builtins.2 (f0RunSource plan raw names prepared projected) model.runtime
-    call process start (LiftHop.terms_of_entry entry) boot
+    notApply.1 notApply.2 call process start (LiftHop.terms_of_entry entry) boot
 
 end BeamcProofs.Top.F0

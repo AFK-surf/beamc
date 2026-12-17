@@ -108,11 +108,14 @@ theorem step_reference (runtime : Runtime World) {src : SourceProgram} {s : Stat
 
 /-- A tail call of `erlang:get_module_info` from a top-level frame without handlers ends: the
 builtin returns or raises, or the function is undefined. -/
-theorem callExt_tail_ends (runtime : Runtime World) (exports : Exports) (s : State World)
+theorem callExt_tail_ends (runtime : Runtime World) (exports : Exports) (funs : FunEntries) (s : State World)
     (E G : Nat) (args : List FullVal) (hstack : s.stack = []) (hhandlers : s.frame.handlers = [])
-    (hfun : ∀ pc, exports E G args.length ≠ .function pc) :
-    ∃ trace final, FullMachine.callExt runtime exports s E G args .tail = .done trace final := by
-  unfold FullMachine.callExt FullMachine.invokeExport State.charge
+    (hfun : ∀ pc, exports E G args.length ≠ .function pc)
+    (notApply : runtime.isApply E G args.length = false) :
+    ∃ trace final, FullMachine.callExt runtime exports funs s E G args .tail = .done trace final := by
+  unfold FullMachine.callExt
+  simp only [invokeExport_of_not_apply _ _ _ _ _ notApply]
+  unfold FullMachine.invokeResolved State.charge
   cases he : exports E G args.length with
   | function pc => exact absurd he (hfun pc)
   | builtin =>
@@ -124,6 +127,34 @@ theorem callExt_tail_ends (runtime : Runtime World) (exports : Exports) (s : Sta
         FullMachine.returnValues, State.raise, FullMachine.unwind, hstack, hhandlers]
   | undefined =>
     simp [TracedStep.prepend, State.raise, FullMachine.unwind, hstack, hhandlers]
+
+private theorem unwrap_atom2 (runtime : Runtime World) (E G a : Nat) (arg : FullVal)
+    (hap : runtime.isApply E G 2 = true) :
+    ∃ exc, unwrapApply runtime E G [.atom a, arg] = .raise exc [] 1 ∨
+      unwrapApply runtime E G [.atom a, arg] = .raise exc [] 0 := by
+  rw [unwrapApply]
+  have hap' : runtime.isApply E G [FullVal.atom a, arg].length = true := hap
+  simp only [hap', ↓reduceIte]
+  split
+  · split
+    · exact ⟨_, .inl rfl⟩
+    · exact ⟨_, .inr rfl⟩
+  · exact ⟨_, .inr rfl⟩
+
+/-- `module_info/1`'s tail call ends on every runtime: if the runtime's atom names make it
+`erlang:apply/2`, the unwrapped call raises (its fun argument is an atom). -/
+theorem callExt_tail_ends_atom2 (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
+    (s : State World) (E G a : Nat) (arg : FullVal) (hstack : s.stack = [])
+    (hhandlers : s.frame.handlers = []) (hfun : ∀ pc, exports E G 2 ≠ .function pc) :
+    ∃ trace final, FullMachine.callExt runtime exports funs s E G [.atom a, arg] .tail = .done trace final := by
+  cases hap : runtime.isApply E G 2
+  · exact callExt_tail_ends runtime exports funs s E G [.atom a, arg] hstack hhandlers hfun hap
+  · obtain ⟨exc, hu⟩ := unwrap_atom2 runtime E G a arg hap
+    have hap' : runtime.isApply E G [FullVal.atom a, arg].length = true := hap
+    unfold FullMachine.callExt FullMachine.invokeExport
+    simp only [hap', ↓reduceIte]
+    rcases hu with hu | hu <;> rw [hu] <;>
+      simp [State.charge, TracedStep.prepend, State.raise, FullMachine.unwind, hstack, hhandlers]
 
 /-! ## The witness -/
 
@@ -159,8 +190,8 @@ theorem f0_safeFrom {src : SourceProgram} {A E G : Nat} (shape : F0Shape src A E
       (step_reference runtime (s := s0) shape.r9).trans rfl
     have e1 : sourceStep runtime src s1 = .next [] s2 :=
       (step_reference runtime (s := s1) shape.r10).trans rfl
-    obtain ⟨t, f, hd⟩ := callExt_tail_ends runtime src.tables.exports s2 E G [.atom modAtom]
-      rfl rfl (fun pc => shape.builtin 1 pc)
+    obtain ⟨t, f, hd⟩ := callExt_tail_ends runtime src.tables.exports src.tables.funs s2 E G [.atom modAtom]
+      rfl rfl (fun pc => shape.builtin 1 pc) (by simp [Runtime.isApply])
     have e2 : sourceStep runtime src s2 = .done t f :=
       (step_reference runtime (s := s2) shape.r11).trans hd
     exact safe_of_next e0 (safe_of_next e1 (safe_of_done e2))
@@ -179,8 +210,8 @@ theorem f0_safeFrom {src : SourceProgram} {A E G : Nat} (shape : F0Shape src A E
       (step_reference runtime (s := s1) shape.r16).trans rfl
     have e2 : sourceStep runtime src s2 = .next [] s3 :=
       (step_reference runtime (s := s2) shape.r17).trans rfl
-    obtain ⟨t, f, hd⟩ := callExt_tail_ends runtime src.tables.exports s3 E G
-      [.atom modAtom, arg] rfl rfl (fun pc => shape.builtin 2 pc)
+    obtain ⟨t, f, hd⟩ := callExt_tail_ends_atom2 runtime src.tables.exports src.tables.funs s3 E G
+      modAtom arg rfl rfl (fun pc => shape.builtin 2 pc)
     have e3 : sourceStep runtime src s3 = .done t f :=
       (step_reference runtime (s := s3) shape.r18).trans hd
     exact safe_of_next e0 (safe_of_next e1 (safe_of_next e2 (safe_of_done e3)))

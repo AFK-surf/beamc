@@ -73,6 +73,7 @@ theorem caughtCall_builtin_raise_lands (runtime : Runtime World) (p : Program) (
     (edge : ExceptionTarget)
     (clear : s.frame.handlers = []) (reads : args.mapM (Operand.read s.frame.regs) = some values)
     (builtin : p.exports modAtom funAtom values.length = .builtin)
+    (notApply : runtime.isApply modAtom funAtom values.length = false)
     (exc : Exception) (process : Process World) (ev : Trace)
     (raised : runtime.callBif { s.process with reds := (Spec.charge runtime.sliceReds s.process.reds 1).2 }
       s.frame.point.modAtom modAtom funAtom values = (.raised exc, process, ev)) :
@@ -87,7 +88,8 @@ theorem caughtCall_builtin_raise_lands (runtime : Runtime World) (p : Program) (
   cases charged : Spec.charge runtime.sliceReds s.process.reds 1 with
   | mk tr reds =>
     rw [charged] at raised
-    simp only [State.charge, charged, invokeExport, State.currentModule, builtin, raised,
+    simp only [State.charge, charged, invokeExport, notApply, Bool.false_eq_true, ite_false,
+      invokeResolved, State.currentModule, builtin, raised,
       State.raise, unwind, TracedStep.prepend, finishCaughtCall, List.map_nil, List.nil_append]
     exact ⟨_, _, rfl, rfl, rfl, rfl, rfl⟩
 

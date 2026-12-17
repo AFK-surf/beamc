@@ -34,6 +34,27 @@ theorem BuiltinReturns.callBif_eq {atoms : Slice String} {runtime : Runtime Worl
     rw [contract, ← width]; simpa using builtin
   exact Runtime.callBif_pure pure
 
+private theorem pureBif_not_apply {names : List String} {m f k : Nat} {b : ssa.InlineBif}
+    (h : pureBif names m f k = some b) :
+    ¬ (names[m]? = some "erlang" ∧ names[f]? = some "apply" ∧ (k = 2 ∨ k = 3)) := by
+  rintro ⟨hm, hf, hk⟩
+  unfold pureBif at h
+  rw [hm, hf] at h
+  simp only [pureBifByName, ↓reduceIte] at h
+  rcases hk with rfl | rfl <;> simp [pureBinaryByName] at h
+
+/-- An inline-table MFA is not `erlang:apply/2,3`, which the runtime unwraps. -/
+theorem BuiltinReturns.notApply {atoms : Slice String} {runtime : Runtime World}
+    (contract : BuiltinReturns atoms runtime)
+    {intrinsic : ssa.InlineBif} {moduleName functionName : U32} {arity : Usize} {n : Nat}
+    (builtin : opt.fold.inline_bif_of atoms moduleName functionName arity = ok (some intrinsic))
+    (width : arity.val = n) :
+    runtime.isApply moduleName.val functionName.val n = false := by
+  rw [inline_bif_of_pureBif] at builtin
+  have pure : pureBif runtime.atomNames moduleName.val functionName.val n = some intrinsic := by
+    rw [contract, ← width]; simpa using builtin
+  exact Runtime.isApply_false_of_names rfl (pureBif_not_apply pure)
+
 /-- R10 for the premise: every atom table has a runtime that satisfies it. -/
 theorem BuiltinReturns.of_atomNames {atoms : Slice String} {runtime : Runtime World}
     (names : runtime.atomNames = atoms.val) : BuiltinReturns atoms runtime := names
@@ -75,7 +96,8 @@ theorem BuiltinReturns.loaded_step {atoms : Slice String} {runtime : Runtime Wor
     cases ran
   | some values =>
     have argsWidth := width.trans (List.mapM_eq_some_iff_forall₂.mp read).length_eq
-    simp only [execTerm, read, callExt, invokeExport, ← argsWidth, resolved] at ran
+    simp only [execTerm, read, callExt, invokeExport_of_not_apply _ _ _ _ _ (contract.notApply builtin argsWidth),
+      invokeResolved, ← argsWidth, resolved] at ran
     let charged := (before.charge runtime 1).2
     cases returns : runtime.callBif charged.process charged.currentModule moduleName.val functionName.val values with
     | mk outcome response =>
@@ -214,7 +236,7 @@ theorem BuiltinReturns.destination_facts {atoms : Slice String}
         simpa only [operands, List.length_map] using resolves
       have callAt : (program.blocks before.currentModule)[before.frame.point.pc]? =
           some (.control (.callImport m.val n.val operands (.keep register))) := by rwa [moduleAt, pc]
-      obtain ⟨trace, stepped⟩ := observed callAt dispatch
+      obtain ⟨trace, stepped⟩ := observed callAt (contract.notApply registered width) dispatch
       obtain ⟨input, external, lowered⟩ := translated
       have noHandlers := empty_reference_handlers lowered reachable
       exact contract.loaded_step registered width

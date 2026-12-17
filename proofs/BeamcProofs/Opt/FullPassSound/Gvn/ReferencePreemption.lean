@@ -224,11 +224,11 @@ private theorem NoReferenceHandlers.raiseResult {state : State World} (valid : N
   rw [valid.raise exception]
   trivial
 
-private theorem NoReferenceHandlers.invoke {state : State World} (valid : NoReferenceHandlers state)
+private theorem NoReferenceHandlers.resolved {state : State World} (valid : NoReferenceHandlers state)
     (runtime : Runtime World) (exports : Exports) (modAtom funAtom : Nat)
     (args : List FullVal) (mode : CallMode) :
-    EmptyHandlersResult (invokeExport runtime exports state modAtom funAtom args mode) := by
-  unfold invokeExport
+    EmptyHandlersResult (invokeResolved runtime exports state modAtom funAtom args mode) := by
+  unfold invokeResolved
   split
   · exact valid.enterCall _ _ _
   · rename_i called
@@ -241,6 +241,33 @@ private theorem NoReferenceHandlers.invoke {state : State World} (valid : NoRefe
         · exact ((valid.withProcess process).raiseResult _).prepend _
   · exact valid.raiseResult _
 
+private theorem NoReferenceHandlers.enterLocal {state : State World} (valid : NoReferenceHandlers state)
+    (funs : FunEntries) (funVal : FullVal) (modAtom index arity : Nat) (captures args : List FullVal)
+    (mode : CallMode) :
+    EmptyHandlersResult (enterLocalFun funs state funVal modAtom index arity captures args mode) := by
+  unfold enterLocalFun
+  repeat' first
+    | exact valid.enterCall _ _ _
+    | exact valid.raiseResult _
+    | exact True.intro
+    | split
+
+private theorem NoReferenceHandlers.invoke {state : State World} (valid : NoReferenceHandlers state)
+    (runtime : Runtime World) (exports : Exports) (funs : FunEntries) (modAtom funAtom : Nat)
+    (args : List FullVal) (mode : CallMode) :
+    EmptyHandlersResult (invokeExport runtime exports funs state modAtom funAtom args mode) := by
+  unfold invokeExport
+  split
+  · cases unwrapApply runtime modAtom funAtom args with
+    | stuck => exact True.intro
+    | call m f xs evs cost =>
+      exact (((valid.charge runtime cost).resolved runtime exports m f xs mode).prepend _).prepend _
+    | localFun funVal m index arity captures xs evs cost =>
+      exact (((valid.charge runtime cost).enterLocal funs funVal m index arity captures xs mode).prepend _).prepend _
+    | raise exc evs cost =>
+      exact (((valid.charge runtime cost).raiseResult exc).prepend _).prepend _
+  · exact valid.resolved runtime exports modAtom funAtom args mode
+
 private theorem NoReferenceHandlers.callFun {state : State World} (valid : NoReferenceHandlers state)
     (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
     (closure : FullVal) (args : List FullVal) (mode : CallMode) :
@@ -251,20 +278,20 @@ private theorem NoReferenceHandlers.callFun {state : State World} (valid : NoRef
   repeat' first
     | exact next.enterCall _ _ _
     | exact next.raiseResult _
-    | exact next.invoke _ _ _ _ _ _
+    | exact next.invoke _ _ _ _ _ _ _
     | apply EmptyHandlersResult.prepend
     | exact True.intro
     | split
 
 private theorem NoReferenceHandlers.callApply {state : State World} (valid : NoReferenceHandlers state)
-    (runtime : Runtime World) (exports : Exports) (modName funName : FullVal)
+    (runtime : Runtime World) (exports : Exports) (funs : FunEntries) (modName funName : FullVal)
     (args : List FullVal) (mode : CallMode) :
-    EmptyHandlersResult (FullMachine.apply runtime exports state modName funName args mode) := by
+    EmptyHandlersResult (FullMachine.apply runtime exports funs state modName funName args mode) := by
   unfold FullMachine.apply
   apply EmptyHandlersResult.prepend
   have next := valid.charge runtime 1
   split
-  · exact (next.invoke _ _ _ _ _ _).prepend _
+  · exact (next.invoke _ _ _ _ _ _ _).prepend _
   · exact next.raiseResult _
 
 private theorem NoReferenceHandlers.primitive {state : State World}
@@ -292,7 +319,7 @@ private theorem NoReferenceHandlers.execute {state : State World}
     case callApply modOperand funOperand args mode =>
       simp only [exec, execTerm]
       split
-      · exact valid.callApply runtime program.exports _ _ _ mode
+      · exact valid.callApply runtime program.exports program.funs _ _ _ mode
       · trivial
     all_goals
       first | exact False.elim fits | simp only [exec, execTerm]
@@ -301,7 +328,7 @@ private theorem NoReferenceHandlers.execute {state : State World}
         | exact valid.edge _ _
         | exact valid.returnValues _
         | exact (valid.charge _ _).advance
-        | exact (valid.charge _ _).invoke _ _ _ _ _ _
+        | exact (valid.charge _ _).invoke _ _ _ _ _ _ _
         | exact valid.callFun _ _ _ _ _ _
         | exact True.intro
         | unfold FullMachine.returnValue

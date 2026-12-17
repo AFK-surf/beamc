@@ -61,7 +61,8 @@ replays at that exported entry with its checked facts, then the closed
 region supplies the exact relocation of the adopted run. -/
 theorem refines_export {World : Type} {runtime : Runtime World}
     (checked : FoldRemoveUnreachableRegion input output fi external source target)
-    (runtimeLinked : source.RuntimeLinked runtime) (call : ExportedCall) (process : Process World)
+    (runtimeLinked : source.RuntimeLinked runtime)
+    (atoms : runtime.atomNames = source.atomTable) (call : ExportedCall) (process : Process World)
     {entry : Point} (valid : call.ValidFor source) (opened : call.entry source = some entry)
     (inside : ∀ point, call.entry checked.foldedCode = some point → checked.closed.inside point) :
     ∃ finalEntry, call.entry target = some finalEntry ∧
@@ -83,7 +84,7 @@ theorem refines_export {World : Type} {runtime : Runtime World}
     exact checked.closed.starts_initial (inside middle middleEntry) process call.args
   have foldRefines := forward_refines_of_observable
     (folded.finite runtimeLinked call process valid middleEntry opened)
-  have removalRefines := region.refines (runtime := runtime) start
+  have removalRefines := region.refines (runtime := runtime) (atoms.trans folded.atoms.symm) start
   rw [region.layout.initial] at removalRefines
   exact ⟨region.layout.point middle, selected, foldRefines.trans removalRefines⟩
 
@@ -92,14 +93,15 @@ top-level optimizer result. The compiler consumes this as a verified run. -/
 theorem verified_optimizer_export {World : Type} {runtime : Runtime World}
     (checked : FoldRemoveUnreachableRegion input output fi external source target)
     {plan : witness.ProgramWitness} (run : Sim.EndToEnd.OptimizerResult input plan output)
-    (runtimeLinked : source.RuntimeLinked runtime) (call : ExportedCall) (process : Process World)
+    (runtimeLinked : source.RuntimeLinked runtime)
+    (atoms : runtime.atomNames = source.atomTable) (call : ExportedCall) (process : Process World)
     {entry : Point} (valid : call.ValidFor source) (opened : call.entry source = some entry)
     (inside : ∀ point, call.entry checked.foldedCode = some point → checked.closed.inside point) :
     ∃ finalEntry, call.entry target = some finalEntry ∧
       Sim.EndToEnd.VerifiedOptimizerRun runtime input plan output source target
         (State.initial entry process call.args) (State.initial finalEntry process call.args) := by
   obtain ⟨finalEntry, finalExport, refinement⟩ :=
-    checked.refines_export runtimeLinked call process valid opened inside
+    checked.refines_export runtimeLinked atoms call process valid opened inside
   exact ⟨finalEntry, finalExport, ⟨run,
     ⟨external, external, source, State.initial entry process call.args,
       checked.sourceLowered, checked.targetLowered, Pipeline.refines_refl _ _ _, refinement⟩⟩⟩

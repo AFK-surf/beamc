@@ -23,6 +23,9 @@ structure InstalledReplayChecks {state : State World}
   edgesFit : ∀ graph, ssa.verify.build_segments active.fn = ok graph → graph.slist.val.length < 2 ^ 32
   transfers : ReferenceTransferInput active.code runtime active.fi core
   builtins : BifDestinationFacts active.code runtime active.fi
+  /-- No linked callee is `erlang:apply/2,3` to the runtime (`NO-ERLANG-MODULE` in the certified
+  build), so a cross-module import of a program function enters it directly. -/
+  calleesNotApply : CalleesNotApply runtime core
   float : ∀ {row column : Nat} {block : ssa.SsaBlock} {dsts args fail},
     active.fn.blocks.val[row]? = some block →
     block.instrs.val[column]? = some (.Prim dsts (.TypeTest .Float) args fail) →
@@ -75,8 +78,8 @@ private theorem DirectCallCode.not_builtin
     (resolved : (CoreToFullSsa.programLink core).callee id = some (f, pc))
     (width : operands.length = arity)
     (call : DirectCallCode (CoreToFullSsa.programLink core) id caller f.mod_atom.val pc
-      functionName arity operands mode term) : NoBuiltinImport program term := by
-  intro m n concrete callMode termAt
+      functionName arity operands mode term) : NoBuiltinImport runtime program term := by
+  intro m n concrete callMode termAt _
   subst term
   obtain ⟨sameModule, _, sameOperands, _, declared⟩ := call
   subst m
@@ -117,7 +120,7 @@ theorem InstalledExecution.direct_instruction
     exact List.mem_map_of_mem member
   rw [← moduleAt] at shape
   obtain ⟨calleeFrame, sameId, _, _, stack⟩ :=
-    active.enter_direct built indexed installed atPc (.instruction atCall) atFn width shape scopes takes
+    active.enter_direct built checks.calleesNotApply indexed installed atPc (.instruction atCall) atFn width shape scopes takes
   have saved := execution.callers.save_direct active checks.verified checks.fits checks.rows checks.edgesFit
     reached atPc atCall read shape.mode (shape.not_builtin built atFn (List.length_map _))
   exact ⟨⟨calleeFrame, by rw [sameId, stack]; exact saved⟩⟩
@@ -151,7 +154,7 @@ theorem InstalledExecution.direct_tail
     exact List.mem_map_of_mem member
   rw [← moduleAt] at shape
   obtain ⟨calleeFrame, sameId, _, _, stack⟩ :=
-    active.enter_direct built indexed installed atPc (.tail atEnd atCall) atFn width shape scopes takes
+    active.enter_direct built checks.calleesNotApply indexed installed atPc (.tail atEnd atCall) atFn width shape scopes takes
   have inside := (List.getElem?_eq_some_iff.mp (direct_callee_table_row atFn)).1
   have pending := execution.callers.tail (callee := callee.val)
     (fun {_} result {_ _} => active.direct_tail_contract installed atPc atCall inside result)
@@ -179,7 +182,7 @@ theorem InstalledExecution.save_dynamic {before after : State World}
     (read : (program.blocks before.currentModule)[before.frame.point.pc]? = some (.control term))
     (modeAt : controlCallMode term = some mode)
     (slots : callDestinations mode = some destinations)
-    (notBuiltin : NoBuiltinImport program term)
+    (notBuiltin : NoBuiltinImport runtime program term)
     (stack : after.stack = directCallStack before mode) :
     Nonempty (InstalledExecution core facts runtime program after) := by
   obtain ⟨saved, pushed, frame, writes⟩ := saving_call_frame (before := before) slots

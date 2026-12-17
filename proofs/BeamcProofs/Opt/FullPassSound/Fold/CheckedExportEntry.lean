@@ -22,10 +22,11 @@ theorem ScopedFacts.enter_bound_export
     (atFunction : core.functions.val[id.val]? = some f)
     (inModule : f.mod_atom.val = m)
     (stored : facts.vals.val[id.val]? = some table)
-    (called : invokeExport runtime program.exports before m n args mode = .next events after) :
+    (notApply : runtime.isApply m n args.length = false)
+    (called : invokeExport runtime program.exports program.funs before m n args mode = .next events after) :
     after.frame.point = ⟨f.mod_atom.val, base⟩ ∧
       ScopedFacts code table.deref after.frame.point.pc after.frame.regs := by
-  rw [invokeExport, resolved] at called
+  rw [invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved, resolved] at called
   change enterCall before ⟨m, base⟩ args mode = _ at called
   rw [← inModule, enterCall.eq_def] at called
   obtain ⟨_, rfl⟩ := TracedStep.next.inj called
