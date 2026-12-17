@@ -45,8 +45,10 @@ prints the `grep -vP … && mv …` command for the FIXED ids, `diff_beam.py --k
 `python3 scripts/specfuzz/sfterm.py` runs the term codec self-test (every pair of term kinds
 compares unequal; malformed maps, bitstrings and floats are rejected).
 
-The station gate runs the spec side and the comparison against `otp.txt` with `--known`.
-It does not run in GitHub Actions.
+`scripts/refsem-check.sh` runs both differentials with their `--known` lists (the spec side
+against `otp.txt`, and the module-level run below), checks that the OTP it uses is 29.1.2, and
+exits non-zero on any new, changed or fixed mismatch; V5's duty loop runs it on every new main
+(`U-REFSEM-CI`). Neither the merge gate nor GitHub Actions runs it.
 
 ## Inline-BIF outcomes
 

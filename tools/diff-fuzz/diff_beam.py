@@ -1460,6 +1460,8 @@ def main():
             if stream_header not in lean_out.splitlines():
                 sys.exit(f"--lean-out was not produced from this decoded stream ({stream_header})")
         elif args.lean_runner is None:
+            # scripts/refsem-check.sh runs a --dump-decoded pass with neither option and takes
+            # this exact message (after the dump) as that pass's success: keep the wording
             sys.exit("--lean-runner or --lean-out is required")
         else:
             lean_out = subprocess.check_output(
