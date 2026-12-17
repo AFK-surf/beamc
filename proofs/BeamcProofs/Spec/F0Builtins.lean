@@ -1,3 +1,5 @@
+import BeamcProofs.Spec.FullValue
+
 /-
 The builtins the F0 fragment may call (`call_ext_only` of a builtin, F0 ledger `proofs/F0.md`).
 
@@ -232,6 +234,134 @@ def f0Builtins : List (String × String × Nat) :=
     ("ets", "whereis", 1), ("ets", "safe_fixtable", 2), ("erlang", "alias", 1),
     ("os", "system_time", 1),
     ("maps", "remove", 2), ("ets", "insert", 2), ("ets", "member", 2), ("persistent_term", "put", 2)]
+
+/-- A pattern of an argument row (`ARG_ADMITTED`'s `ArgPat`). -/
+inductive F0ArgPat where
+  | any
+  | nil
+  | atom (name : String)
+  /-- The calling process's own pid (`self()`). -/
+  | selfPid
+  /-- A 2-tuple whose first element is the atom named (`{Name, _}`). -/
+  | pair (name : String)
+  deriving DecidableEq, Repr
+
+/-- `(module, function, arity, patterns)` of every builtin F0 admits for some arguments only: the
+call runs when argument `k` matches pattern `k` for every `k < arity` (one pattern per argument),
+and fail-stops at the gate otherwise. The extracted `ARG_ADMITTED` is this list row for row
+(`arg_row_from_ok`, `Sim/F0/CertBridgeRows.lean`).
+
+What "matches" means is `F0ArgPat.Admits` below, beamrt's `arg_matches` (`certified.rs:64-76`) case
+for case; `arg_matches` itself is not extracted and is trusted under R-RT-BIF-GATE. The interface
+`RowSem` consumes (owner K2, `ARG-ROW-NOT-IN-ROWSEM`) is `F0ArgCall`.
+
+Rows that subscribe the caller to later messages (F0's concrete table admits no arrival,
+`MachEv.AbiTable.signals`):
+* `process_flag(monitor_nodes | {monitor_nodes, _}, true)`: no `nodeup` / `nodedown` can arrive in
+  a certified run. beamrt sends them to `monitor_nodes` subscribers only from `Table::node_event`
+  (`dist/control.rs`), reached from
+  `setnode/2` (`erlang:setnode/2`), `create_channel` (`erts_internal:create_dist_channel/3`) and
+  `owner_exited`, which acts only on what those and `erts_internal:new_connection/1` created; none
+  of the three is admitted (`node_event_sources_gated`), so a run that tries to start distribution
+  (a `-sname` boot argument included) fail-stops at `setnode/2` before any node event.
+
+Not admitted, for the same reason as the port family (lead 12-17 14:25; open row of the port family
+that waits for F2's arrival model, owner RC): `os:set_signal(sigcont | sigwinch, handle)`, row shape
+`[atom sigcont | atom sigwinch, atom handle]`. Its caller in `hello` is `prim_tty_sighandler:init/1`
+(OTP 29 kernel `prim_tty_sighandler.erl:28-31`), a gen_event handler of `erl_signal_server`
+(`prim_tty.erl:292-294`) whose `init/1` runs in the event manager: the caller is `erl_signal_server`
+itself, and a later SIGCONT / SIGWINCH sends it `{notify, Signal}` (`beamrt/src/os_signals.rs`
+`forward`). That is an arrival the caller caused, which F0's concrete table does not model; a
+certified build stops at the call (`fatal::gated`). Likewise `system_flag(system_logger, Pid)`
+(lead 12-21 20:01, `SYSTEM-LOGGER-F2`): the receiver gets the runtime's error reports, arrivals the
+caller caused. -/
+def f0ArgBuiltins : List (String × String × Nat × List F0ArgPat) :=
+  [("erlang", "finish_loading", 1, [.nil]),
+    ("erlang", "process_flag", 2, [.atom "trap_exit", .atom "true"]),
+    ("erlang", "process_flag", 2, [.atom "priority", .atom "max"]),
+    ("erlang", "process_flag", 2, [.atom "priority", .atom "high"]),
+    ("erlang", "process_flag", 2, [.atom "message_queue_data", .atom "off_heap"]),
+    ("erlang", "process_flag", 2, [.atom "async_dist", .atom "true"]),
+    ("erlang", "process_flag", 2, [.atom "monitor_nodes", .atom "true"]),
+    ("erlang", "process_flag", 2, [.pair "monitor_nodes", .atom "true"])]
+
+/-- The name `(module, function, arity)` of an argument row. -/
+def argRowName (t : String × String × Nat × List F0ArgPat) : String × String × Nat :=
+  (t.1, t.2.1, t.2.2.1)
+
+/-- The index (counted from `i`) of the first row of `ts` named `m:f/n`. -/
+def argRowFrom (m f : String) (n : Nat) : Nat → List (String × String × Nat × List F0ArgPat) → Option Nat
+  | _, [] => none
+  | i, t :: ts => if argRowName t = (m, f, n) then some i else argRowFrom m f n (i + 1) ts
+
+/-- The first argument row of `m:f/n` at or after `start` in `f0ArgBuiltins`, if any (a builtin
+may have several rows; a call runs when one of them matches). -/
+def f0ArgRowFrom (m f : String) (n start : Nat) : Option Nat :=
+  argRowFrom m f n start (f0ArgBuiltins.drop start)
+
+/-- The builtin `m:f/n` has an argument row: it runs for some arguments only. -/
+def F0ArgBuiltin (m f : String) (n : Nat) : Prop := (m, f, n) ∈ f0ArgBuiltins.map argRowName
+
+instance (m f : String) (n : Nat) : Decidable (F0ArgBuiltin m f n) :=
+  inferInstanceAs (Decidable ((m, f, n) ∈ f0ArgBuiltins.map argRowName))
+
+theorem f0ArgBuiltin_iff {m f : String} {n : Nat} :
+    F0ArgBuiltin m f n ↔ ∃ pats, (m, f, n, pats) ∈ f0ArgBuiltins := by
+  unfold F0ArgBuiltin argRowName
+  simp only [List.mem_map]
+  constructor
+  · rintro ⟨⟨m', f', n', pats⟩, h, he⟩
+    simp only [Prod.mk.injEq] at he
+    obtain ⟨rfl, rfl, rfl⟩ := he
+    exact ⟨pats, h⟩
+  · rintro ⟨pats, h⟩
+    exact ⟨(m, f, n, pats), h, rfl⟩
+
+/-- Pattern `p` admits argument `v` of a call by the process `self`: beamrt's `arg_matches`
+(`certified.rs:64-71`) case for case. An atom is compared by name, through `atomName` (MachEv's
+`Prog.atomName`, FullSsa's `Runtime.atomNames`), as `is_atom_named` compares `atom::name`. -/
+def F0ArgPat.Admits (atomName : Nat → String) (self : EntityId) : F0ArgPat → FullVal → Prop
+  | .any, _ => True
+  | .nil, v => v = .nil
+  | .atom name, v => ∃ a, v = .atom a ∧ atomName a = name
+  | .selfPid, v => v = .pid self
+  | .pair name, v => ∃ a x, v = .tuple [.atom a, x] ∧ atomName a = name
+
+/-- Each pattern admits its argument, one pattern per argument (beamrt `row_admits`). -/
+def F0ArgPat.AdmitsAll (atomName : Nat → String) (self : EntityId) :
+    List F0ArgPat → List FullVal → Prop
+  | [], [] => True
+  | p :: ps, v :: vs => F0ArgPat.Admits atomName self p v ∧ F0ArgPat.AdmitsAll atomName self ps vs
+  | _, _ => False
+
+/-- **The call `m:f(vals)` by `self` is admitted by an argument row** (beamrt `arg_admitted`,
+`certified.rs:89-91`: some row of `m:f/length vals` admits every argument). The interface for
+`RowSem.bifDirect` / `RowSem.applyMfa` and `gate` (K2, `ARG-ROW-NOT-IN-ROWSEM`): a BIF call has a
+behaviour when `F0Builtin m f n ∨ F0ArgCall atomName self m f vals`, and fail-stops otherwise. -/
+def F0ArgCall (atomName : Nat → String) (self : EntityId) (m f : String) (vals : List FullVal) :
+    Prop :=
+  ∃ pats, (m, f, vals.length, pats) ∈ f0ArgBuiltins ∧
+    F0ArgPat.AdmitsAll atomName self pats vals
+
+/-- Every argument row has one pattern per argument. -/
+theorem f0ArgBuiltins_arity : ∀ t ∈ f0ArgBuiltins, t.2.2.2.length = t.2.2.1 := by decide
+
+theorem F0ArgCall.argBuiltin {atomName : Nat → String} {self : EntityId} {m f : String}
+    {vals : List FullVal} (h : F0ArgCall atomName self m f vals) : F0ArgBuiltin m f vals.length :=
+  f0ArgBuiltin_iff.mpr (h.elim fun pats hp => ⟨pats, hp.1⟩)
+
+/-- The builtins from which beamrt can send `nodeup` / `nodedown` (`dist/control.rs`
+`Table::node_event`: `setnode/2`, `create_channel`, and `owner_exited` on what they and
+`new_connection` made) are gated: neither name- nor argument-admitted. So is `monitor_node/2,3`
+(`bif_apps.rs` `monitor_node`), which sends its caller `{nodedown, Node}` directly, not through
+`node_event`. The `monitor_nodes` argument
+rows rest on it; admitting one of these breaks this theorem. -/
+theorem node_event_sources_gated :
+    ∀ t ∈ [("erlang", "setnode", 2), ("erts_internal", "create_dist_channel", 3),
+      ("erts_internal", "new_connection", 1), ("erlang", "monitor_node", 2),
+      ("erlang", "monitor_node", 3)],
+      ¬ (t.1, t.2.1, t.2.2) ∈ f0Builtins ∧ ¬ (t.1, t.2.1, t.2.2) ∈ f0ArgBuiltins.map argRowName := by
+  decide
 
 /-- The builtin `m:f/n` is in the F0 fragment. -/
 def F0Builtin (m f : String) (n : Nat) : Prop := (m, f, n) ∈ f0Builtins
