@@ -3628,7 +3628,7 @@ mod path_check {
     /// `cut_args_fit`) under: the BEAM argument locations, the program's atom table, the
     /// heap-top register and the function's stack region (its frame and the encoder's slack
     /// below the entry stack pointer, the return address above).
-    pub fn cut_abi(target: crate::Target, names: &[String], frame_size: u32, nparams: usize) -> Abi {
+    pub fn cut_abi(target: crate::Target, names: &[String], frame_size: u32, nparams: usize, saved_csr_mask: u8) -> Abi {
         let ri = crate::mach::reg_info(target);
         let args: &[u8] = ri.args;
         let n = args.len();
@@ -3648,6 +3648,7 @@ mod path_check {
             heap_reg: ri.heap as u32,
             stack_lo: frame_size as i64 + ri.stack_slack as i64,
             stack_hi: 8,
+            csr_slots: csr_slots_of(saved_csr_mask),
         }
     }
 
@@ -3743,7 +3744,7 @@ mod path_check {
         if !cut_args_fit(target, nparams) {
             return CUT_ABI;
         }
-        let abi = cut_abi(target, &low.atom_table, mf.frame_size, nparams);
+        let abi = cut_abi(target, &low.atom_table, mf.frame_size, nparams, mf.saved_csr_mask);
         check_mach(&mut ar, f, vals, &out.segs, cert, &abi)
     }
 

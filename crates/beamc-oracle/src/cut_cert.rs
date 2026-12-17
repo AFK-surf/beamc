@@ -815,7 +815,7 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
     let root = same_value_roots(f, &cx_cut_blocks(f, &cut_labels));
     let base: Vec<Vec<(MachLoc, LocMeaning)>> =
         contracts.iter().map(|c| c.mach_locs.clone()).collect();
-    let walk_abi = beamc_core::certcheck_mach::cut_abi(Target::LinuxX86_64, &low.atom_table, mf.frame_size, f.blocks[0].params.len());
+    let walk_abi = beamc_core::certcheck_mach::cut_abi(Target::LinuxX86_64, &low.atom_table, mf.frame_size, f.blocks[0].params.len(), mf.saved_csr_mask);
     for _round in 0..4 {
         // Per cut: per live value, the locations holding its word on every incoming path.
         let mut seen: Vec<Option<Vec<(u32, Vec<MachLoc>)>>> = vec![None; cut_labels.len()];
@@ -926,7 +926,7 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
     if !beamc_core::certcheck_mach::cut_args_fit(Target::LinuxX86_64, np) {
         return Err("args-beyond-x-regs".into());
     }
-    let abi = beamc_core::certcheck_mach::cut_abi(Target::LinuxX86_64, &low.atom_table, mf.frame_size, np);
+    let abi = beamc_core::certcheck_mach::cut_abi(Target::LinuxX86_64, &low.atom_table, mf.frame_size, np, mf.saved_csr_mask);
     let cuts: Vec<(u32, u32)> = cut_labels.iter().map(|&l| (l, l)).collect();
     let inv: Vec<CutInv> = cuts
         .iter()
