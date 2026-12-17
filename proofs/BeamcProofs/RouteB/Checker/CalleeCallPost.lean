@@ -1,4 +1,5 @@
 import BeamcProofs.RouteB.Checker.Callee
+import BeamcProofs.Sim.F0.Moves
 
 /-! # CALLEE-REAL-WITNESS `CALLPOST`: the machine side of the call edge (LV)
 
@@ -148,6 +149,56 @@ theorem callEdge_keep {s s₁ : State W} (site : CallSite prog tbl s)
     obtain ⟨h1, h2, h3, h4, h5, h6⟩ := hk
     rw [hxe.2.2.1 r (fun h => h4 (List.mem_of_mem_take h)) (fun _ => h5) (fun _ => h6)]
     exact hcp.2.2.1 r h1 h2 h3
+  | _ => exfalso; rcases site with ⟨f, sp, hop, -⟩ | ⟨r, sp, hop⟩ <;> simp_all
+
+
+theorem read64_foldl_write64 (a : BitVec 64) (addr : Nat → BitVec 64) (val : Nat → BitVec 64) :
+    ∀ (L : List Nat) (m : Memory), (∀ j ∈ L, BeamcProofs.Sim.F0.Apart8 a (addr j)) →
+      (L.foldl (fun mem j => mem.write64 (addr j) (val j)) m).read64 a = m.read64 a := by
+  intro L
+  induction L with
+  | nil => intro m _; rfl
+  | cons j L ih =>
+    intro m h
+    simp only [List.foldl_cons]
+    rw [ih _ (fun k hk => h k (List.mem_cons_of_mem _ hk)),
+      BeamcProofs.Sim.F0.read64_write64_apart _ _ _ _ (h j List.mem_cons_self)]
+
+/-- **What the call edge does to memory**: a word apart from the return-address slot (below the
+caller's SP, when the return address is pushed) and from the x-entry's x-register stores (an
+indirect call) reads the same. -/
+theorem callEdge_read {s s₁ : State W} (site : CallSite prog tbl s)
+    (e : MachEvStep arch abi prog tbl runtime s [] s₁) (a : BitVec 64)
+    (hra : arch.raReg = none →
+      BeamcProofs.Sim.F0.Apart8 a (s.m.regs arch.spReg - BitVec.ofNat 64 arch.raPush))
+    (hx : ∀ j, j < abi.xMax →
+      BeamcProofs.Sim.F0.Apart8 a (xAddr abi s.proc.ctxAddr (ctxWord abi s .xExtra) j)) :
+    s₁.m.mem.read64 a = s.m.mem.read64 a := by
+  have post : ∀ {env : MachConsts} {m' : MState}, CallPost arch (prog.retAddr s.func (s.m.pc + 1)) s.m env m' →
+      m'.mem.read64 a = s.m.mem.read64 a := by
+    intro env m' hcp
+    obtain ⟨-, hm, -⟩ := hcp
+    revert hm
+    cases hr : arch.raReg with
+    | some r => intro hm; rw [hm.2]
+    | none => intro hm; rw [hm]; exact BeamcProofs.Sim.F0.read64_write64_apart _ _ _ _ (hra hr)
+  have nl : ∀ ops m', prog.funcs[s.func]? = some ops → MachStep ops s.m m' → False := by
+    intro ops m' hops ms
+    rcases site with ⟨f, sp, hop, -⟩ | ⟨r, sp, hop⟩ <;>
+      (cases ms <;> simp_all [MachEv.Prog.opAt])
+  cases e with
+  | localOp _ hops ms _ => exact (nl _ _ hops ms).elim
+  | rtCall _ hc =>
+    exfalso
+    rcases site with ⟨f, sp, hop, hth⟩ | ⟨r, sp, hop⟩
+    · simp [MachEv.AbiTable.calleeAt, hop, hth] at hc
+    · simp [MachEv.AbiTable.calleeAt, hop] at hc
+  | callFunc _ _ _ _ _ hcp => exact post hcp
+  | callInd _ _ _ _ _ hcp hxe =>
+    obtain ⟨hn, -, -, -, hmem, -⟩ := hxe
+    show _ = _
+    rw [hmem, xentryMem, read64_foldl_write64 a _ _ _ _ (fun j hj => hx _ (by
+      have := List.mem_range.mp hj; omega)), post hcp]
   | _ => exfalso; rcases site with ⟨f, sp, hop, -⟩ | ⟨r, sp, hop⟩ <;> simp_all
 
 end BeamcProofs.RouteB.Checker.CalleeCallPost
