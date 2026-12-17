@@ -226,6 +226,102 @@ pub fn f0_builtin(module: &str, function: &str, arity: usize) -> bool {
     }
 }
 
+/// One argument position of an argument row ([`ARG_ADMITTED`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArgPat {
+    /// Any term.
+    Any,
+    /// `[]`.
+    Nil,
+    /// The atom of this name.
+    Atom(&'static str),
+    /// The calling process's own pid (`self()`).
+    SelfPid,
+    /// A 2-tuple whose first element is the atom of this name (`{Name, _}`).
+    Pair(&'static str),
+}
+
+/// Most arguments an argument row constrains.
+pub const ARG_PATS: usize = 2;
+
+/// A builtin admitted for some arguments only (argument-level admission: row family §4/§6,
+/// `Spec/F0Builtins.lean` "Closed-world loading"): the call runs when argument `i` matches
+/// `pats[i]` for every `i < arity`, and is gated like any call outside [`ADMITTED`] otherwise.
+/// Positions from `arity` on are `Any` and unused. The name is not on `ADMITTED` (name-level
+/// admission would admit every argument), so `f0_builtin` does not change. One builtin may have
+/// several rows: a call runs when one of them matches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ArgAdmitted {
+    pub module: &'static str,
+    pub function: &'static str,
+    pub arity: usize,
+    pub pats: [ArgPat; ARG_PATS],
+}
+
+/// Number of argument rows.
+pub const ARG_ADMITTED_COUNT: usize = 8;
+
+/// **The argument-admitted builtins**, the one list (beamrt's gate reads it, `certified.rs`
+/// `admitted_call`): exactly the argument shapes `hello`'s OTP boot (hello88, production build,
+/// OTP 29.1.2 modules) calls them with, measured by an argument log of every call (family 10 of
+/// the b3 gate log, main `85089a81`); calls per row in the PR. A shape the boot does not use is
+/// not admitted.
+/// * `erlang:finish_loading([])` (no module to finish: `ok`);
+/// * `erlang:process_flag/2`: `trap_exit` `true`, `priority` `max` / `high`,
+///   `message_queue_data` `off_heap`, `async_dist` `true`, `monitor_nodes` and
+///   `{monitor_nodes, Opts}` `true`.
+///
+/// Not admitted (lead ruling 12-17 14:27): `os:set_signal(sigcont | sigwinch, handle)`, called
+/// by `prim_tty_sighandler:init/1` inside `erl_signal_server`, which then receives the forwarded
+/// OS signals: an arrival the caller caused, outside F0; it waits for F2's arrival model with the
+/// port family (`PORT-FAMILY-F2`).
+///
+/// Not admitted (lead ruling 12-21 20:01, `SYSTEM-LOGGER-F2`): `erlang:system_flag(system_logger, Pid)`,
+/// called by `logger_proxy` with its own pid: the runtime then sends its error reports
+/// (`system_logger.rs` `report_error`: `process_error`, `max_heap_reached`, `too_many_processes`,
+/// none of them gated) to the caller, an arrival the caller caused, outside F0; it waits for
+/// Front C's arrival model.
+///
+/// A row enters only with its Lean row semantics. The boot's other family-10 shapes enter with
+/// their owners' rows (lead ruling 12-16 12:08): `process_info` of another process
+/// (`ARG-ROW-PINFO-OTHER`, F2), the caller's own `registered_name` / `current_stacktrace`
+/// (`ARG-ROW-PINFO-SELF`, `SelfPid` rows), `erts_internal:scheduler_wall_time(false)`
+/// (`ARG-ROW-SWT-SUSPEND`); the three are rows of `proofs/scoreboard/SCOPE_REJECT.jsonl`. `SelfPid`
+/// has no row today: it is for `ARG-ROW-PINFO-SELF`.
+pub const ARG_ADMITTED: [ArgAdmitted; ARG_ADMITTED_COUNT] = [
+    ArgAdmitted { module: "erlang", function: "finish_loading", arity: 1, pats: [ArgPat::Nil, ArgPat::Any] },
+    ArgAdmitted { module: "erlang", function: "process_flag", arity: 2, pats: [ArgPat::Atom("trap_exit"), ArgPat::Atom("true")] },
+    ArgAdmitted { module: "erlang", function: "process_flag", arity: 2, pats: [ArgPat::Atom("priority"), ArgPat::Atom("max")] },
+    ArgAdmitted { module: "erlang", function: "process_flag", arity: 2, pats: [ArgPat::Atom("priority"), ArgPat::Atom("high")] },
+    ArgAdmitted { module: "erlang", function: "process_flag", arity: 2, pats: [ArgPat::Atom("message_queue_data"), ArgPat::Atom("off_heap")] },
+    ArgAdmitted { module: "erlang", function: "process_flag", arity: 2, pats: [ArgPat::Atom("async_dist"), ArgPat::Atom("true")] },
+    ArgAdmitted { module: "erlang", function: "process_flag", arity: 2, pats: [ArgPat::Atom("monitor_nodes"), ArgPat::Atom("true")] },
+    ArgAdmitted { module: "erlang", function: "process_flag", arity: 2, pats: [ArgPat::Pair("monitor_nodes"), ArgPat::Atom("true")] },
+];
+
+/// Does argument row `index` name `module:function/arity`?
+pub fn arg_admitted_at(index: usize, module: &str, function: &str, arity: usize) -> bool {
+    let e = ARG_ADMITTED[index];
+    e.arity == arity
+        && crate::beam::keys::cmp_bytes(e.module.as_bytes(), module.as_bytes()) == 0
+        && crate::beam::keys::cmp_bytes(e.function.as_bytes(), function.as_bytes()) == 0
+}
+
+/// The index of the first argument row at or after `start` for `module:function/arity`, if
+/// any: a scan of `ARG_ADMITTED` (a builtin may have several rows).
+pub fn arg_row_from(module: &str, function: &str, arity: usize, start: usize) -> Option<usize> {
+    let mut i = start;
+    loop {
+        if i >= ARG_ADMITTED_COUNT {
+            break None;
+        }
+        if arg_admitted_at(i, module, function, arity) {
+            break Some(i);
+        }
+        i += 1;
+    }
+}
+
 /// The runtime-entry table (`rt-row-family` v2.1, R2): one row per runtime entry the machine
 /// model gives a row, keyed by `NativeThunk`. `MachEv.entryOf` (`proofs/BeamcProofs/Sim/MachEv.lean`)
 /// is its mirror, checked by a test that parses the Lean text (`rt_entries_match_the_lean_table`;
