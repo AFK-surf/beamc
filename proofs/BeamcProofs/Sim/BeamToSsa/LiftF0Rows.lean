@@ -26,7 +26,7 @@ open BeamcCore.Lift
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput lift_function)
 open BeamcProofs.Ssa (bind_eq_ok vidx_ok push_ok add1_ok)
 open BeamcProofs.Sim.BeamToSsa.LiftEmissionGrowth (Post)
-open BeamcProofs.Sim.BeamToSsa.LiftF0Compact (F0Emit F0TermOk RowsOk)
+open BeamcProofs.Sim.BeamToSsa.LiftF0Compact (F0Emit F0TermOut RowsOk)
 open BeamcProofs.Sim.BeamToSsa.LiftF0Split (Boundaries EntryLabeled opAt)
 
 variable {direct : ssa.FuncId → Nat → Prop}
@@ -165,22 +165,15 @@ theorem prepared_no_handlers {input : LiftInput} {info : ssa.program.FuncInfo} {
 
 theorem lift_all_f0 {ready emitted : FnLift} {input : LiftInput}
     (blocksEmpty : ready.blocks.val = []) (numbersEmpty : ready.ssa_of.val = [])
-    (bounds : Boundaries input.m.code ready.fi ready.bstart ready.bend ready.label_block)
-    (labelsSmall : ready.label_block.val.length < 2 ^ 32) (fits : ready.fi.end.val + 2 < 2 ^ 32)
     (code : ∀ ins ∈ input.m.code.val, LiftAdmit.Admitted ins) (calls : CallsDirect direct input)
-    (infoOnly : ∀ (i : Nat) ins, ready.fi.info_idx.val < i → i < ready.fi.end.val →
-      input.m.code.val[i]? = some ins → ins.opcode ≠ 2#u16)
     (noHandlers : ∀ (k : Nat) st, ready.entry_state.val[k]? = some (some st) → st.val = [])
     (run : FnLift.lift_all ready input = ok (.Ok (), emitted)) :
-    ∃ avoid, avoid ≠ 0 ∧ RowsOk direct avoid emitted.blocks.val ∧ emitted.blocks.val.length < ssa.verify.NONE.val := by
+    RowsOk direct emitted.blocks.val := by
   obtain ⟨start, entry, initialized, params, args, before, scheduled, total, allocated, arguments, installed,
     planned, jump, _, walk⟩ := LiftLiteral.lift_all_start_run run
   have tables := LiftStartTables.lift_all_start_tables allocated arguments installed planned jump
   simp only [LiftStartTables.tables, Prod.mk.injEq] at tables
-  obtain ⟨_, _, sameStarts, sameEnds, sameLabels, sameEntries, _⟩ := tables
-  have numbersFit := LiftStartParams.schedule_numbers
-    (LiftStartParams.entry_numbers allocated arguments installed numbersEmpty) planned
-  obtain ⟨jumpNumbers, jumpWidth⟩ := LiftStartParams.entry_jump_numbers jump
+  obtain ⟨_, _, _, _, _, sameEntries, _⟩ := tables
   -- the synthetic entry row
   unfold LiftLiteral.allocateEntryBlock at allocated
   obtain ⟨_, _, allocated⟩ := (bind_eq_ok _ _ _).mp allocated
@@ -191,9 +184,6 @@ theorem lift_all_f0 {ready emitted : FnLift} {input : LiftInput}
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective allocated)
   have entryRows := push_ok _ _ _ entryPushed
   rw [blocksEmpty, List.nil_append] at entryRows
-  have entryZero : (UScalar.cast .U32 (alloc.vec.Vec.len ready.blocks)).val = 0 := by
-    rw [UScalar.cast_val_eq]
-    simp [blocksEmpty]
   -- the formal parameters only allocate values
   have paramsShape : params.blocks = entryBlocks ∧ params.fi.info_idx = ready.fi.info_idx ∧
       params.ssa_of = ready.ssa_of := by
@@ -260,17 +250,9 @@ theorem lift_all_f0 {ready emitted : FnLift} {input : LiftInput}
       exact member.2.trans same
   have schedule := schedule_blank beforeBlank (le_of_eq beforeWidth.symm)
     (fun _ id member present => absurd (unset id member) present) planned
-  obtain ⟨schedBlank, _, schedWidth, _, schedFresh, schedFi⟩ := schedule
-  replace schedWidth : scheduled.blocks.val.length ≤ 1 + (alloc.vec.Vec.len ready.bstart).val := by
-    have width := schedWidth
-    change _ ≤ (params.blocks.set _ _).val.length + _ at width
-    rw [beforeWidth] at width
-    exact width
-  have nbBound : (alloc.vec.Vec.len ready.bstart).val ≤ ready.fi.end.val := by
-    have := bounds.count
-    simpa using this
+  obtain ⟨schedBlank, _⟩ := schedule
   -- the entry jump
-  obtain ⟨blocks', regs', cur', label, target, args', started, labelRun, targetRun, finished⟩ := jump
+  obtain ⟨blocks', regs', cur', label, target, args', started, _, _, finished⟩ := jump
   simp only [ssa.lift.start_entry, lift, bind_ok] at started
   obtain ⟨⟨erow, eput⟩, eopened, started⟩ := (bind_eq_ok _ _ _).mp started
   obtain ⟨einstrs, epushed, started⟩ := (bind_eq_ok _ _ _).mp started
@@ -280,78 +262,17 @@ theorem lift_all_f0 {ready emitted : FnLift} {input : LiftInput}
   obtain ⟨picked, read, eopened⟩ := (bind_eq_ok _ _ _).mp eopened
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective eopened)
   obtain ⟨pickInside, pickEq⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ read
-  have entryIndex : (UScalar.cast .Usize (UScalar.cast .U32 (alloc.vec.Vec.len ready.blocks))).val = 0 := by
-    rw [BeamcProofs.Ssa.cast_usize]; exact entryZero
-  have startShape : start.ssa_of = scheduled.ssa_of ∧ start.label_block = scheduled.label_block := by
-    simp only [FnLift.terminate, lift, bind_ok] at finished
-    obtain ⟨_, _, finished⟩ := (bind_eq_ok _ _ _).mp finished
-    obtain rfl := Result.ok_injective finished
-    exact ⟨rfl, rfl⟩
-  -- the label after `func_info` names a block other than block 0
-  obtain ⟨x, xAt, targetAt, targetPresent⟩ := target_shape targetRun
-  change scheduled.label_block.val[_]? = some x at xAt
-  change scheduled.ssa_of.val[x.val]? = some target at targetAt
-  unfold LiftLiteral.readEntryLabel at labelRun
-  obtain ⟨pc, pcRun, labelRun⟩ := (bind_eq_ok _ _ _).mp labelRun
-  obtain ⟨instruction, instructionRun, labelRun⟩ := (bind_eq_ok _ _ _).mp labelRun
-  obtain ⟨arg, argRun, labelRun⟩ := (bind_eq_ok _ _ _).mp labelRun
-  obtain ⟨wide, wideRun, labelRun⟩ := (bind_eq_ok _ _ _).mp labelRun
-  obtain rfl := Result.ok_injective labelRun
-  have pcVal := add1_ok _ _ pcRun
-  obtain ⟨insInside, insEq⟩ := vidx_ok _ _ _ instructionRun
-  obtain ⟨argInside, argEq⟩ := vidx_ok _ _ _ argRun
-  have infoSame : scheduled.fi.info_idx.val = ready.fi.info_idx.val := by
-    rw [schedFi]
-    exact congrArg UScalar.val paramsInfo
-  obtain ⟨x0, x0At, x0Nonzero⟩ := bounds.entry instruction arg wide
-    (by rw [← infoSame, ← pcVal, insEq]; exact List.getElem?_eq_getElem insInside)
-    (by rw [argEq]; exact List.getElem?_eq_getElem argInside) wideRun
-  have labelsSame : scheduled.label_block = ready.label_block := startShape.2.symm.trans sameLabels
-  rw [← labelsSame] at x0At
-  have castSame := label_cast (v := wide) (by
-    have := (List.getElem?_eq_some_iff.mp x0At).1
-    rw [labelsSame] at this
-    omega)
-  rw [castSame] at xAt
-  obtain rfl : x = x0 := Option.some.inj (xAt.symm.trans x0At)
-  have xPos : 1 ≤ x.val := by
-    rcases Nat.eq_zero_or_pos x.val with zero | pos
-    · exact absurd (UScalar.eq_of_val_eq (by simp [zero])) x0Nonzero
-    · exact pos
-  -- the avoided row: the number of block 0
-  let avoid := (start.ssa_of.val[0]?.getD ssa.program.NONE).val
-  have noneVal : ssa.program.NONE.val = 2 ^ 32 - 1 := by
-    unfold ssa.program.NONE; simp [core.num.U32.MAX, U32.rMax]
-  have schedSmall : scheduled.blocks.val.length < 2 ^ 32 := by omega
-  have away : ∀ (k : Nat) y, 1 ≤ k → start.ssa_of.val[k]? = some y → y ≠ ssa.program.NONE → y.val ≠ avoid := by
-    intro k y pos found present same
-    rw [startShape.1] at found
-    have avoidEq : avoid = (scheduled.ssa_of.val[0]?.getD ssa.program.NONE).val := by
-      simp only [avoid, startShape.1]
-    rw [avoidEq] at same
-    cases first : scheduled.ssa_of.val[0]? with
-    | none =>
-      rw [first] at same
-      exact present (UScalar.eq_of_val_eq same)
-    | some z =>
-      rw [first] at same
-      have yz : y = z := UScalar.eq_of_val_eq same
-      subst yz
-      have distinct := (numbersFit (by rw [← jumpWidth]; omega)).2
-      have := distinct k (List.getElem?_eq_some_iff.mp found).1 0 (List.getElem?_eq_some_iff.mp first).1
-        (found.trans first.symm) (by rw [found]; exact fun h => present (Option.some.inj h))
-      omega
   -- the rows before the block loop
-  have rowsStart : Good direct avoid start.blocks.val.length start := by
-    have entryRows : RowsOk direct avoid (LiftLiteral.entryWithRegisters scheduled
+  have rowsStart : Good direct start := by
+    have entryRows : RowsOk direct (LiftLiteral.entryWithRegisters scheduled
         (Slice.set (alloc.vec.Vec.deref scheduled.blocks) (UScalar.cast .Usize (UScalar.cast .U32
           (alloc.vec.Vec.len ready.blocks))) { picked with instrs := einstrs })
         regs' (some (UScalar.cast .U32 (alloc.vec.Vec.len ready.blocks)))).blocks.val := by
-      change RowsOk direct avoid (Slice.set _ _ _).val
+      change RowsOk direct (Slice.set _ _ _).val
       rw [Slice.set_val_eq, BeamcProofs.Ssa.deref_val]
-      have blankRows : RowsOk direct avoid scheduled.blocks.val := by
-        intro k blk found
-        obtain ⟨noInstrs, unreachable⟩ := schedBlank blk (List.mem_of_getElem? found)
+      have blankRows : RowsOk direct scheduled.blocks.val := by
+        intro blk found
+        obtain ⟨noInstrs, unreachable⟩ := schedBlank blk found
         refine ⟨fun ins member => ?_, by rw [unreachable]; trivial⟩
         rw [noInstrs] at member
         cases member
@@ -361,7 +282,7 @@ theorem lift_all_f0 {ready emitted : FnLift} {input : LiftInput}
             (alloc.vec.Vec.len ready.blocks))).val]? = some picked := by
           rw [List.getElem?_eq_getElem pickInside, pickEq]
         simpa only [BeamcProofs.Ssa.deref_val] using atPicked
-      refine rows_set_instrs blankRows pickedAt ?_ rfl
+      refine LiftF0Rows.rows_set_instrs blankRows pickedAt ?_ rfl
       intro ins member
       change ins ∈ einstrs.val at member
       rw [push_ok _ _ _ epushed] at member
@@ -370,12 +291,10 @@ theorem lift_all_f0 {ready emitted : FnLift} {input : LiftInput}
         cases old
       · obtain rfl := List.mem_singleton.mp new
         trivial
-    have good := terminate_good _ (.Jump target args')
-      ⟨entryRows, rfl⟩ (fun _ _ => by trivial) _ finished
-    exact ⟨good.1.1, rfl⟩
+    exact (terminate_good _ (.Jump target args') entryRows trivial _ finished).1
   -- the block loop
   have loopFacts : ∀ cursor, LiftCfgSim.FunctionEmissionSteps input (start, 0#usize) cursor →
-      Good direct avoid start.blocks.val.length cursor.1 ∧ Frame start cursor.1 := by
+      Good direct cursor.1 ∧ Frame start cursor.1 := by
     intro cursor steps
     induction steps with
     | refl => exact ⟨rowsStart, Frame.refl _⟩
@@ -384,46 +303,16 @@ theorem lift_all_f0 {ready emitted : FnLift} {input : LiftInput}
       obtain ⟨good, frame⟩ := ih
       have entries : state.entry_state = ready.entry_state :=
         (LiftEmissionEffects.function_emission_frame pre).entries.trans sameEntries
-      have facts : BlockFacts direct avoid input state b := by
-        refine ⟨code, calls, fun y found => ?_, fun k y pos found present => ?_,
-          fun pos i p q ins atP atQ low high atIns => ?_, fun k st held => noHandlers k st (entries ▸ held)⟩
-        · rw [frame.1] at found
-          simp only [avoid, found, Option.getD_some]
-        · rw [frame.1] at found
-          exact away k y pos found present
-        · rw [frame.2.1, sameStarts] at atP
-          rw [frame.2.2.1, sameEnds] at atQ
-          exact infoOnly i ins (lt_trans (bounds.after_info _ p pos atP) low)
-            (lt_of_lt_of_le high (bounds.ends_inside _ q atQ)) atIns
+      have facts : BlockFacts direct input state :=
+        ⟨code, calls, fun k st held => noHandlers k st (entries ▸ held)⟩
       have step := lift_block_f0 state input b good facts _ lifted
       exact ⟨step.1, frame.trans step.2⟩
-  obtain ⟨⟨rowsOut, widthOut⟩, _⟩ := loopFacts _ walk
-  refine ⟨avoid, ?_, rowsOut, ?_⟩
-  · intro zero
-    cases first : start.ssa_of.val[0]? with
-    | none =>
-      have value : avoid = ssa.program.NONE.val := by simp only [avoid, first, Option.getD_none]
-      rw [value, noneVal] at zero
-      omega
-    | some z =>
-      simp only [avoid, first, Option.getD_some] at zero
-      by_cases present : z = ssa.program.NONE
-      · rw [present, noneVal] at zero
-        omega
-      · rw [startShape.1] at first
-        have := schedFresh schedSmall z (List.mem_of_getElem? first) present
-        omega
-  · have out : emitted.blocks.val.length = start.blocks.val.length := widthOut
-    have verifyNone : ssa.verify.NONE.val = 2 ^ 32 - 1 := by
-      unfold ssa.verify.NONE; simp [core.num.U32.MAX, U32.rMax]
-    rw [out, jumpWidth, verifyNone]
-    omega
+  exact (loopFacts _ walk).1
 
 /-! ## `lift_function` -/
 
-/-- The production lift of an F0 function: every row of the output is an F0
-row and no block raises. The `func_info` raise row is unreachable from the
-entry, so `compact_and_mark_loops` drops it. -/
+/-- The production lift of an F0 function: every row of the output is an F0 row with an F0
+terminator. -/
 theorem lift_function_f0 {prog : beam.BeamProgram} {ctx : ssa.program.ProgCtx} {lits : Slice ssa.LitNode}
     {fid : ssa.FuncId} {f : ssa.SsaFunction} {lits' : alloc.vec.Vec ssa.LitNode}
     (shape : ∀ info m, ctx.funcs.val[fid.val]? = some info → prog.modules.val[info.module.val]? = some m →
@@ -436,74 +325,10 @@ theorem lift_function_f0 {prog : beam.BeamProgram} {ctx : ssa.program.ProgCtx} {
   obtain ⟨info, m, mc, atInfo, atModule, atMc, _, _, _, _, _, _, _, ready, emitted, prepared, emission,
     compacted, _, _⟩ := LiftFunction.lift_function_emission lifted
   have f0 := shape info m atInfo atModule
-  obtain ⟨labels, split, labelRun, splitRun, blocksEmpty, numbersEmpty, sameStarts, sameEnds, sameLabels,
-    sameFi, _⟩ := LiftF0Split.prepared_frame prepared
-  obtain ⟨_, labelsWidth, bounds⟩ := LiftF0Split.split_boundaries
-    (self := LiftFunction.initialState ⟨alloc.vec.Vec.deref ctx.atoms.names, ctx.extra, m, mc, lits⟩ info labels)
-    (input := ⟨alloc.vec.Vec.deref ctx.atoms.names, ctx.extra, m, mc, lits⟩)
-    ⟨rfl, rfl⟩ f0.noLabel f0.entryLabel f0.order (by have := f0.fits; change info.end.val < 2 ^ 32; omega) splitRun
-  have resizeSpec := alloc.vec.Vec.resize_spec core.clone.CloneU32 (alloc.vec.Vec.new U32)
-    (UScalar.cast .Usize m.label_count) BeamcCore.Lift.ssa.program.NONE rfl
-  rw [labelRun] at resizeSpec
-  have labelsLength : labels.val.length = (UScalar.cast .Usize m.label_count).val := by
-    have contents := (WP.spec_ok labels).mp resizeSpec
-    simp [List.resize] at contents
-    rw [contents]
-    simp
-  have labelsSmall : ready.label_block.val.length < 2 ^ 32 := by
-    rw [sameLabels, labelsWidth]
-    change labels.val.length < 2 ^ 32
-    rw [labelsLength, UScalar.cast_val_eq]
-    have := m.label_count.hBounds
-    have := Nat.mod_le m.label_count.val (2 ^ UScalarTy.Usize.numBits)
-    simp only [UScalarTy.U32_numBits_eq] at *
-    omega
-  rw [← sameStarts, ← sameEnds, ← sameLabels] at bounds
-  change Boundaries m.code info ready.bstart ready.bend ready.label_block at bounds
-  rw [← sameFi] at bounds
-  obtain ⟨avoid, _, rows, width⟩ := lift_all_f0 blocksEmpty numbersEmpty bounds labelsSmall
-    (by rw [sameFi]; exact f0.fits) f0.code (calls info m mc atInfo atModule atMc)
-    (fun i ins after before atIns isInfo => by
-      rw [sameFi] at after before
-      have := f0.infoOnly i ins (by have := f0.order; omega) before atIns isInfo
-      omega)
-    (prepared_no_handlers prepared f0.code)
-    emission
+  obtain ⟨_, _, _, _, blocksEmpty, numbersEmpty, _⟩ := LiftF0Split.prepared_frame prepared
+  have width := (LiftFunction.lengths_fit_of_lift_function lifted atInfo atModule atMc prepared emission).2.1
+  have rows := lift_all_f0 blocksEmpty numbersEmpty f0.code (calls info m mc atInfo atModule atMc)
+    (prepared_no_handlers prepared f0.code) emission
   exact LiftF0Compact.compacted_f0 width compacted rows
-
-/-- The terminators of the lift of an F0 function: `Return`, `Jump`, `TailCallDirect`,
-`TailCallBif`, `TailCallApply`, `Unreachable`, or the `func_info` block's `Raise` of class
-`error`. -/
-theorem lift_function_f0_terms {prog : beam.BeamProgram} {ctx : ssa.program.ProgCtx}
-    {lits : Slice ssa.LitNode} {fid : ssa.FuncId} {f : ssa.SsaFunction} {lits' : alloc.vec.Vec ssa.LitNode}
-    (shape : ∀ info m, ctx.funcs.val[fid.val]? = some info → prog.modules.val[info.module.val]? = some m →
-      F0Function m info)
-    (lifted : lift_function prog ctx lits fid = ok (.Ok (f, lits'))) :
-    ∀ blk ∈ f.blocks.val, LiftF0Compact.F0TermOut (fun _ _ => True) blk.term :=
-  fun blk member => (lift_function_f0 shape (fun _ _ _ _ _ _ => callsDirect_true _) lifted blk member).2
-
-/-- (a) Every row of the lift of an F0 function is an F0 row, or a non-tail direct call with no
-exception edge (`call`, 4). -/
-theorem lift_function_f0_rows {prog : beam.BeamProgram} {ctx : ssa.program.ProgCtx}
-    {lits : Slice ssa.LitNode} {fid : ssa.FuncId} {f : ssa.SsaFunction} {lits' : alloc.vec.Vec ssa.LitNode}
-    (shape : ∀ info m, ctx.funcs.val[fid.val]? = some info → prog.modules.val[info.module.val]? = some m →
-      F0Function m info)
-    (lifted : lift_function prog ctx lits fid = ok (.Ok (f, lits'))) :
-    ∀ blk ∈ f.blocks.val, ∀ ins ∈ blk.instrs.val,
-      BeamcProofs.SsaSym.F0Row ins ∨ ∃ dsts c args, ins = .CallDirect dsts c args none := by
-  intro blk member ins inside
-  have row := (lift_function_f0 (direct := fun _ _ => True) shape
-    (fun _ _ _ _ _ _ => callsDirect_true _) lifted blk member).1 ins inside
-  unfold BeamcProofs.SsaSym.F0Row
-  cases ins <;> try simp only [F0Emit] at row
-  all_goals first
-    | exact .inl (.inl ⟨_, _, rfl⟩)
-    | exact .inl (.inr (.inl ⟨_, _, rfl⟩))
-    | exact .inl (.inr (.inr (.inl ⟨_, rfl⟩)))
-    | exact .inl (.inr (.inr (.inr rfl)))
-    | (rename_i dsts c args exc
-       cases exc
-       · exact .inr ⟨dsts, c, args, rfl⟩
-       · simp only [F0Emit] at row)
 
 end BeamcProofs.Sim.BeamToSsa.LiftF0Rows

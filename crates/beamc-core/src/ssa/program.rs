@@ -1110,10 +1110,16 @@ fn assemble_program(
 
 /// The BEAM opcodes the certified build accepts: the narrow first closure, `label` 1,
 /// `func_info` 2, `int_code_end` 3, the local calls `call` 4, `call_last` 5 and `call_only` 6,
-/// `test_heap` 16, `return` 19, `jump` 61, `move` 64, `call_ext_only` 78, `line` 153
-/// (`LiftAdmit.admittedSpecs`).
+/// `test_heap` 16, `return` 19, `jump` 61, `move` 64, `call_ext_only` 78, `line` 153, and the
+/// tests the reference front end lowers (`Frontend.lowerInstruction`): the comparisons `is_lt` ..
+/// `is_ne_exact` 39-44 and the type tests `is_integer` 45, `is_number` 47, `is_pid` 49,
+/// `is_reference` 50, `is_port` 51, `is_binary` 53, `is_list` 55, `is_function` 77, `is_boolean`
+/// 114, `is_bitstr` 129 (`LiftAdmit.admittedSpecs`).
 /// Widening it means adding an opcode here only after its entry of the admission table is proved.
-pub const CERTIFIED_OPCODES: [u16; 12] = [1, 2, 3, 4, 5, 6, 16, 19, 61, 64, 78, 153];
+pub const CERTIFIED_OPCODES: [u16; 28] = [
+    1, 2, 3, 4, 5, 6, 16, 19, 39, 40, 41, 42, 43, 44, 45, 47, 49, 50, 51, 53, 55, 61, 64, 77, 78,
+    114, 129, 153,
+];
 
 fn opcode_allowed(op: u16) -> bool {
     let mut found = false;
@@ -1198,8 +1204,50 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
     } else if ins.opcode == 61 {
         // `jump Label` (`LiftAdmit.jumpShape`).
         ins.args.len() == 1 && matches!(ins.args[0], BeamArg::Label(_))
+    } else if test_opcode(ins.opcode) {
+        // `is_* Fail Src..`: a fail label, then the sources the lifter reads into one value each:
+        // two for a comparison (39-44), one for a type test (`LiftAdmit.testShape`).
+        let width = if ins.opcode <= 44 { 3 } else { 2 };
+        ins.args.len() == width && test_shape(&ins.args)
     } else {
         true
+    }
+}
+
+/// The comparisons and type tests of the tests/branches family the reference front end lowers
+/// (`LiftAdmit.testOpcodes`).
+fn test_opcode(op: u16) -> bool {
+    (op >= 39 && op <= 45)
+        || op == 47
+        || op == 49
+        || op == 50
+        || op == 51
+        || op == 53
+        || op == 55
+        || op == 77
+        || op == 114
+        || op == 129
+}
+
+/// A test's operands: a fail label that names a block (not 0: the reference front end lowers a
+/// test only with a real label), then narrow sources.
+fn test_shape(args: &[BeamArg]) -> bool {
+    if args.len() < 2 {
+        false
+    } else {
+        let labelled = match &args[0] {
+            BeamArg::Label(l) => *l != 0,
+            _ => false,
+        };
+        let mut all = labelled;
+        let mut k = 1;
+        while k < args.len() {
+            if !narrow_src(&args[k]) {
+                all = false;
+            }
+            k += 1;
+        }
+        all
     }
 }
 
@@ -1283,6 +1331,17 @@ fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> 
         }
         SsaInstr::CallBif { mod_atom, fun_atom, exc, .. } => {
             caught_send(lifted, *mod_atom, *fun_atom, exc.is_some())
+        }
+        SsaInstr::Prim {
+            dsts, fail: None, ..
+        } => {
+            // A guard primitive writes one raw Boolean (`FnLift::test` makes it with
+            // `new_val(Bool)`).
+            if dsts.len() == 1 && (dsts[0].0 as usize) < val_types.len() {
+                !matches!(val_types[dsts[0].0 as usize], ValType::Bool)
+            } else {
+                true
+            }
         }
         _ => false,
     }
@@ -1933,7 +1992,8 @@ fn first_untabled_module(prog: &BeamProgram) -> usize {
 ///   tail call (`TailCallDirect`): every `call_ext_only` resolved to a builtin (`TailCallBif`);
 /// - no `send` is caught (`CallBif erlang:'!'/2` with an exception edge);
 /// - no block ends in a builtin tail call of `erlang:apply/2` or `/3` (`apply_bif`);
-/// - every `ConstSmall` writes a `Term` value (`emit_constant` makes it with `new_val(Term)`);
+/// - every `ConstSmall` writes a `Term` value (`emit_constant` makes it with `new_val(Term)`), and
+///   every `Prim` without a failure edge writes one `Bool` value (`FnLift::test`);
 /// - every function range passes `range_ok` (`F0-FUNCTION`), no module is named `erlang`, and no
 ///   module exports a closed-world override name;
 /// - no module's atom table names an atom twice (`U1`);
@@ -1967,7 +2027,7 @@ pub fn check_narrow(
     }
     let f = first_refused_function(lifted);
     if f < lifted.functions.len() {
-        return Err(lerr("fallback apply, apply builtin, caught send or non-Term constant in the certified build"));
+        return Err(lerr("fallback apply, apply builtin, caught send, non-Term constant or non-Bool guard in the certified build"));
     }
     let t = first_untabled_module(prog);
     if t < prog.modules.len() {
@@ -2552,5 +2612,27 @@ mod local_call_tests {
         assert!(!narrow_instr(&ins(61, alloc::vec![BeamArg::Label(7), BeamArg::Label(8)])));
         // Apply stays outside (#1604).
         assert!(!narrow_instr(&ins(112, alloc::vec![BeamArg::Unsigned(3)])));
+    }
+
+    #[test]
+    fn tests_in_the_narrow_fragment() {
+        let ins = |op: u16, args: Vec<BeamArg>| BeamInstr { opcode: op, args };
+        let l = BeamArg::Label(7);
+        // `is_eq_exact Fail A B`: a comparison takes a fail label and two narrow sources.
+        assert!(narrow_instr(&ins(43, alloc::vec![l.clone(), BeamArg::XReg(0), BeamArg::Atom(3)])));
+        assert!(narrow_instr(&ins(39, alloc::vec![l.clone(), BeamArg::XReg(0), BeamArg::Nil])));
+        // `is_integer Fail A`: a type test takes a fail label and one narrow source.
+        assert!(narrow_instr(&ins(45, alloc::vec![l.clone(), BeamArg::XReg(1)])));
+        assert!(narrow_instr(&ins(77, alloc::vec![l.clone(), BeamArg::XReg(1)])));
+        // Fail label 0, a missing or extra source, or a non-narrow source is refused.
+        assert!(!narrow_instr(&ins(43, alloc::vec![BeamArg::Label(0), BeamArg::XReg(0), BeamArg::Nil])));
+        assert!(!narrow_instr(&ins(43, alloc::vec![l.clone(), BeamArg::XReg(0)])));
+        assert!(!narrow_instr(&ins(45, alloc::vec![l.clone(), BeamArg::XReg(0), BeamArg::XReg(1)])));
+        assert!(!narrow_instr(&ins(45, alloc::vec![BeamArg::XReg(0), BeamArg::XReg(1)])));
+        assert!(!narrow_instr(&ins(45, alloc::vec![l.clone(), BeamArg::YReg(0)])));
+        // `is_float` 46 and the guard-decoded `is_atom` 48 / `is_nil` 52 stay outside.
+        assert!(!narrow_instr(&ins(46, alloc::vec![l.clone(), BeamArg::XReg(0)])));
+        assert!(!narrow_instr(&ins(48, alloc::vec![l.clone(), BeamArg::XReg(0)])));
+        assert!(!narrow_instr(&ins(52, alloc::vec![l, BeamArg::XReg(0)])));
     }
 }

@@ -12,7 +12,7 @@ arity: `DirectTailOk`'s left disjunct.
 A `call_ext_only` has an import that resolved to a
 program function (`FnLift.import` = `Callee.Direct c`); the F0 row invariant carries, for it, the
 module's import entry `t` with `mc.imports[t] = Direct c` and the entry's arity equal to the
-argument count (`LiftF0Compact.F0TermOk`'s `direct`, instantiated with `ImportedDirect`):
+argument count (`LiftF0Compact.F0TermOut`'s `direct`, instantiated with `ImportedDirect`):
 * the operands are `[u n, u t]` (`validate_module`'s kinds, `DecodeProj.call_ext_operands`), the
   import's arity is `n` (the narrow check's `callArity`), and `x_args` collects `n` registers;
 * E1's `direct_imports_exported` (`DirectImports.direct_imports_exported_true`) gives
@@ -21,7 +21,7 @@ argument count (`LiftF0Compact.F0TermOk`'s `direct`, instantiated with `Imported
   `DirectTailOk`'s right disjunct.
 
 Nothing reads a linkage: the statement holds of every lift the narrow check accepts
-(`directTailsLinked_of_lift`), so `REFERENCE-F0` at a certified run (`General.refFunctions_of_run`)
+(`directTailsLinked_of_lift`), so `REFERENCE-F0` at a certified run (`General.linked_of_run`)
 uses it under any external table.
 -/
 import BeamcProofs.Top.LiftHopF0Reference

@@ -1,5 +1,4 @@
 import BeamcProofs.Top.LiftHopF0Assembly
-import BeamcProofs.Sim.BeamToSsa.LiftF0ExtLink
 import BeamcProofs.Top.LiftHopF0EntryAgree
 import BeamcProofs.Top.LiftHopF0EntryLift
 import BeamcProofs.Top.LiftHopF0ExportEntry
@@ -29,6 +28,7 @@ import BeamcProofs.Top.LiftHopF0Reference
 import BeamcProofs.Top.LiftHopReads
 import BeamcProofs.Top.LiftF0Import
 import BeamcProofs.Top.NarrowFacts
+import BeamcProofs.Top.NarrowLiterals
 import BeamcProofs.Top.ExportOrigin
 import BeamcProofs.Top.LiftCalleeEntry
 import BeamcProofs.Top.LiftLocalEntry
@@ -132,7 +132,8 @@ theorem liftHop_f0_closed
     exact LiftVisibleExports.otpBifTableN_of_exact exactTable
   have noApplyBif := NarrowFacts.noApplyBif_of_narrow narrow
   have tailBif : F0TailBif real := ⟨bifTable, NarrowFacts.noTailApply_of_narrow narrow, noApplyBif,
-    DirectImports.directImports_of_lift real, exportsNotBuiltin_real real uniqueIds narrow exactTable, codeFits⟩
+    DirectImports.directImports_of_lift real, exportsNotBuiltin_real real uniqueIds narrow exactTable, codeFits,
+    NarrowLiterals.recordFreeLiterals_of_narrow narrow⟩
   have f0Functions : F0Functions real := NarrowFacts.f0Functions_of_narrow real narrow
   have constTyped : ConstTyped core := NarrowFacts.constTyped_of_narrow narrow
   have noErlang : NoErlangModuleF0 real := NarrowFacts.noErlang_of_narrow real real.linkNames narrow
@@ -168,12 +169,12 @@ theorem liftHop_f0_closed
     (entryLiftF0_of f0_plain labelDefsF0 entryFitsF0 entryTypesF0) uniqueIds
   have coverage : CoverageF0 := coverageF0_of placementDecodesF0 pendingDecodesF0 families entries
     (LiftF0Sites.stopsF0_of_placed placedInputs f0PlacedOrLabel) neverBlocksF0
-  obtain ⟨input, lifted, full, linked, covered, projected⟩ :=
-    LiftF0ExtLink.f0_ext_link (external := linkExternal real.link) (referenceF0 core real f0Functions
-      (directTailsLinked_of_real real narrow) (directCallsLinked_of_real real narrow) constTyped)
+  obtain ⟨lifted, input, linked, full, projected, representable⟩ :=
+    LiftVertical.linked_f0 (external := linkExternal real.link)
+      (linksNarrow_of_lift real.lifts real.prepares f0Functions (directTailsLinked_of_real real narrow)
+        (directCallsLinked_of_real real narrow) constTyped (NarrowFacts.guardBool_of_narrow narrow))
   subst projected
-  exact liftHop_f0 coverage runtime real allowed noApply tailBif codeFits atoms linked covered full
+  exact liftHop_f0 coverage runtime real allowed noApply tailBif codeFits atoms linked representable full
     (fun call process start boot terms => entryF0_of BootExportNarrow.labelsUniqueF0 uniqueIds core real allowed
       tailBif noErlang _ full call process start boot terms)
-
 end BeamcProofs.Top.LiftHopGeneric

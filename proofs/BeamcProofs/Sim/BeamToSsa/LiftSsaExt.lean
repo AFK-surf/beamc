@@ -1334,6 +1334,22 @@ theorem exec_raise_primitive (runtime : Runtime World) (p : Program)
     simp [exec, execPrimitive, FullSsa.exec, FullSsa.execTerm, read, nilRead, Primitive.eval]
     cases s.raise ⟨kind, reason, .nil⟩ <;> rfl
 
+/-- An uncaught lift primitive runs as the `FullSsa` extended primitive row of any `ExtPrim` that
+evaluates like it. -/
+theorem exec_ext_primitive (runtime : Runtime World) (p : Program) (code : FullSsa.Program)
+    (s : State World) (op : Primitive) (op' : FullSsa.ExtPrim) (args : List FullSsa.Operand)
+    (writes : List Nat) (failure : Option Nat)
+    (same : ∀ caller process values, op'.eval runtime caller process values = op.eval runtime caller process values) :
+    exec runtime p s (.primitive op args writes failure) =
+      FullSsa.exec runtime code s (.ext (.primitive op' args writes failure)) := by
+  simp only [exec, execPrimitive, FullSsa.exec, FullSsa.execExt, FullSsa.execExtPrimitive, same]
+  rcases args.mapM (FullSsa.Operand.read s.frame.regs) with _ | values
+  · rfl
+  · cases Primitive.eval runtime s.currentModule s.process op values with
+    | malformed => rfl
+    | values defs process events => cases FullSsa.bindResults s.frame.regs writes defs <;> rfl
+    | failed exception process events => cases failure <;> rfl
+
 /-- The extended primitive representation agrees with ordinary SSA when
 both use the same reference operator and unprotected failure continuation. -/
 theorem exec_reference_primitive (runtime : Runtime World) (p : Program)

@@ -1111,10 +1111,170 @@ theorem proj_jump : ProjOk LiftAdmit.specJump := by
   rw [BeamcProofs.Opt.Extracted.LiftBridge.lower_jump ctx pc ins (.Label l) _ op h resolved]
   rfl
 
+/-- A test of the tests/branches family lowers under the reference front end: its fail label names a
+defined block (`check_labels`, not 0 by the narrow shape) and its sources resolve. -/
+theorem proj_test {o : Nat} (member : o ∈ LiftAdmit.testOpcodes) : ProjOk (LiftAdmit.specTest o) := by
+  intro link m d bytes hd hm atomsIn narrow lits ctx hctx ins mem op shape pc
+  simp only [LiftAdmit.specTest] at op shape
+  subst hm
+  obtain ⟨dv, hl, ops⟩ := decode_module_operands hd
+  obtain ⟨⟨r, hr⟩, _⟩ := check_instr_operands_parts (ops ins mem)
+  have rng : ∀ a ∈ ins.args.val, ArgInRange d (alloc.vec.Vec.deref dv) a := by
+    intro a am; exact check_args_ranges_all hr a (by simpa using am)
+  have arity : ∀ ins ∈ d.code.val, ∃ oi, beam.opcodes.op_info (UScalar.cast .U32 ins.opcode) =
+      ok (some oi) ∧ ins.args.val.length = oi.arity.val := fun ins mem => by
+    obtain ⟨oi, hoi, len, _⟩ := check_instr_operands_facts (ops ins mem)
+    exact ⟨oi, hoi, len⟩
+  obtain ⟨hlink, hm, hlit, hoff⟩ := Loader.context_eq hctx
+  obtain ⟨l, rest, args, nz, len, srcs⟩ := shape
+  have defined : LabelDefined d l.val := by
+    rcases rng (.Label l) (by simp [args]) with zero | ⟨lt, set⟩
+    · exact absurd zero nz
+    · apply check_labels_defined hl
+      have e : (alloc.vec.Vec.deref dv).val = dv.val := BeamcProofs.Ssa.deref_val dv
+      have got : (alloc.vec.Vec.deref dv).val[l.val]? = some true := by
+        rw [List.getElem?_eq_getElem lt]
+        exact congrArg some set
+      rwa [e] at got
+  obtain ⟨index, tgt, inside⟩ := labelDefined_target arity defined
+  have off : index < ctx.offsets.size := by
+    rw [hoff]
+    simp [instructionOffsets, List.length_scanl, stripReflection]
+    omega
+  have tgtM : target ctx.module l.val = some index := by rw [hm]; exact tgt
+  have ht : ctx.jumpTarget (.Label l) = some ctx.offsets[index] := by
+    simp [Context.jumpTarget, nz, Context.pc, tgtM, off]
+  have hf : ctx.failTarget (.Label l) = some (some ctx.offsets[index]) := by
+    have hp : ctx.pc l.val = some ctx.offsets[index] := by simpa [Context.jumpTarget, nz] using ht
+    simp [Context.failTarget, nz, hp]
+  have srcSome : ∀ a ∈ rest, (ctx.src a).isSome := by
+    intro a am
+    have srcF0 := srcs a am
+    have srcRng := rng a (by simp [args, am])
+    unfold Context.src
+    rw [hlink, hm, hlit]
+    cases a
+    all_goals first
+      | (exfalso; exact srcF0)
+      | skip
+    · simp [source, register, immediate]
+    · rename_i i
+      have hi : i.val < (stripReflection d).atoms.val.length := srcRng
+      obtain ⟨id, hid⟩ := Option.isSome_iff_exists.mp (atomId_isSome atomsIn hi)
+      simp [source, register, immediate, hid]
+    · have hr : _ < 1024 := srcRng
+      simp [source, register, hr]
+    · simp [source, register, immediate]
+  simp only [LiftAdmit.testOpcodes, List.mem_cons, List.not_mem_nil, or_false] at member
+  rcases member with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  · rcases rest with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩ <;> simp at len
+    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (srcSome a (by simp))
+    obtain ⟨w, hw⟩ := Option.isSome_iff_exists.mp (srcSome b (by simp))
+    have e : lowerInstruction ctx pc ins = Option.map (· :: [])
+        ((do let left ← ctx.src a; let right ← ctx.src b; let d ← ctx.failTarget (.Label l); return FullBeam.Instr.exec (.requireComparison .lt ctx.link.names) [left, right] [] d) <|> none) := by
+      simp only [lowerInstruction, op, args]; rfl
+    rw [e]; simp [hv, hw, hf]
+  · rcases rest with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩ <;> simp at len
+    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (srcSome a (by simp))
+    obtain ⟨w, hw⟩ := Option.isSome_iff_exists.mp (srcSome b (by simp))
+    have e : lowerInstruction ctx pc ins = Option.map (· :: [])
+        ((do let left ← ctx.src a; let right ← ctx.src b; let d ← ctx.failTarget (.Label l); return FullBeam.Instr.exec (.requireComparison .ge ctx.link.names) [left, right] [] d) <|> none) := by
+      simp only [lowerInstruction, op, args]; rfl
+    rw [e]; simp [hv, hw, hf]
+  · rcases rest with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩ <;> simp at len
+    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (srcSome a (by simp))
+    obtain ⟨w, hw⟩ := Option.isSome_iff_exists.mp (srcSome b (by simp))
+    have e : lowerInstruction ctx pc ins = Option.map (· :: [])
+        ((do let left ← ctx.src a; let right ← ctx.src b; let d ← ctx.failTarget (.Label l); return FullBeam.Instr.exec (.requireComparison .eq ctx.link.names) [left, right] [] d) <|> none) := by
+      simp only [lowerInstruction, op, args]; rfl
+    rw [e]; simp [hv, hw, hf]
+  · rcases rest with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩ <;> simp at len
+    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (srcSome a (by simp))
+    obtain ⟨w, hw⟩ := Option.isSome_iff_exists.mp (srcSome b (by simp))
+    have e : lowerInstruction ctx pc ins = Option.map (· :: [])
+        ((do let left ← ctx.src a; let right ← ctx.src b; let d ← ctx.failTarget (.Label l); return FullBeam.Instr.exec (.requireComparison .ne ctx.link.names) [left, right] [] d) <|> none) := by
+      simp only [lowerInstruction, op, args]; rfl
+    rw [e]; simp [hv, hw, hf]
+  · rcases rest with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩ <;> simp at len
+    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (srcSome a (by simp))
+    obtain ⟨w, hw⟩ := Option.isSome_iff_exists.mp (srcSome b (by simp))
+    have e : lowerInstruction ctx pc ins = Option.map (· :: [])
+        (do let left ← ctx.src a; let right ← ctx.src b; let d ← ctx.failTarget (.Label l); return FullBeam.Instr.exec .requireExact [left, right] [] d) := by
+      simp only [lowerInstruction, op, args]; rfl
+    rw [e]; simp [hv, hw, hf]
+  · rcases rest with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩ <;> simp at len
+    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (srcSome a (by simp))
+    obtain ⟨w, hw⟩ := Option.isSome_iff_exists.mp (srcSome b (by simp))
+    have e : lowerInstruction ctx pc ins = Option.map (· :: [])
+        ((do let left ← ctx.src a; let right ← ctx.src b; let d ← ctx.failTarget (.Label l); return FullBeam.Instr.exec (.requireComparison .neExact ctx.link.names) [left, right] [] d) <|> none) := by
+      simp only [lowerInstruction, op, args]; rfl
+    rw [e]; simp [hv, hw, hf]
+  · rcases rest with _ | ⟨a, _ | ⟨b, rest⟩⟩ <;> simp at len
+    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (srcSome a (by simp))
+    have e : lowerInstruction ctx pc ins = Option.map (· :: [])
+        (do let vs ← [a].mapM ctx.src; let t ← ctx.jumpTarget (.Label l); return FullBeam.Instr.exec (.typeTest .integer) vs [] (some t)) := by
+      simp only [lowerInstruction, op, args]; rfl
+    rw [e]; simp [hv, ht]
+  · rcases rest with _ | ⟨a, _ | ⟨b, rest⟩⟩ <;> simp at len
+    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (srcSome a (by simp))
+    have e : lowerInstruction ctx pc ins = Option.map (· :: [])
+        (do let vs ← [a].mapM ctx.src; let t ← ctx.jumpTarget (.Label l); return FullBeam.Instr.exec (.typeTest .number) vs [] (some t)) := by
+      simp only [lowerInstruction, op, args]; rfl
+    rw [e]; simp [hv, ht]
+  · rcases rest with _ | ⟨a, _ | ⟨b, rest⟩⟩ <;> simp at len
+    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (srcSome a (by simp))
+    have e : lowerInstruction ctx pc ins = Option.map (· :: [])
+        (do let vs ← [a].mapM ctx.src; let t ← ctx.jumpTarget (.Label l); return FullBeam.Instr.exec (.typeTest .pid) vs [] (some t)) := by
+      simp only [lowerInstruction, op, args]; rfl
+    rw [e]; simp [hv, ht]
+  · rcases rest with _ | ⟨a, _ | ⟨b, rest⟩⟩ <;> simp at len
+    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (srcSome a (by simp))
+    have e : lowerInstruction ctx pc ins = Option.map (· :: [])
+        (do let vs ← [a].mapM ctx.src; let t ← ctx.jumpTarget (.Label l); return FullBeam.Instr.exec (.typeTest .reference) vs [] (some t)) := by
+      simp only [lowerInstruction, op, args]; rfl
+    rw [e]; simp [hv, ht]
+  · rcases rest with _ | ⟨a, _ | ⟨b, rest⟩⟩ <;> simp at len
+    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (srcSome a (by simp))
+    have e : lowerInstruction ctx pc ins = Option.map (· :: [])
+        (do let vs ← [a].mapM ctx.src; let t ← ctx.jumpTarget (.Label l); return FullBeam.Instr.exec (.typeTest .port) vs [] (some t)) := by
+      simp only [lowerInstruction, op, args]; rfl
+    rw [e]; simp [hv, ht]
+  · rcases rest with _ | ⟨a, _ | ⟨b, rest⟩⟩ <;> simp at len
+    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (srcSome a (by simp))
+    have e : lowerInstruction ctx pc ins = Option.map (· :: [])
+        (do let vs ← [a].mapM ctx.src; let t ← ctx.jumpTarget (.Label l); return FullBeam.Instr.exec (.typeTest .binary) vs [] (some t)) := by
+      simp only [lowerInstruction, op, args]; rfl
+    rw [e]; simp [hv, ht]
+  · rcases rest with _ | ⟨a, _ | ⟨b, rest⟩⟩ <;> simp at len
+    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (srcSome a (by simp))
+    have e : lowerInstruction ctx pc ins = Option.map (· :: [])
+        (do let vs ← [a].mapM ctx.src; let t ← ctx.jumpTarget (.Label l); return FullBeam.Instr.exec (.typeTest .list) vs [] (some t)) := by
+      simp only [lowerInstruction, op, args]; rfl
+    rw [e]; simp [hv, ht]
+  · rcases rest with _ | ⟨a, _ | ⟨b, rest⟩⟩ <;> simp at len
+    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (srcSome a (by simp))
+    have e : lowerInstruction ctx pc ins = Option.map (· :: [])
+        (do let vs ← [a].mapM ctx.src; let t ← ctx.jumpTarget (.Label l); return FullBeam.Instr.exec (.typeTest .function) vs [] (some t)) := by
+      simp only [lowerInstruction, op, args]; rfl
+    rw [e]; simp [hv, ht]
+  · rcases rest with _ | ⟨a, _ | ⟨b, rest⟩⟩ <;> simp at len
+    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (srcSome a (by simp))
+    have e : lowerInstruction ctx pc ins = Option.map (· :: [])
+        (do let vs ← [a].mapM ctx.src; let t ← ctx.jumpTarget (.Label l); return FullBeam.Instr.exec (.typeTest .boolean) vs [] (some t)) := by
+      simp only [lowerInstruction, op, args]; rfl
+    rw [e]; simp [hv, ht]
+  · rcases rest with _ | ⟨a, _ | ⟨b, rest⟩⟩ <;> simp at len
+    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (srcSome a (by simp))
+    have e : lowerInstruction ctx pc ins = Option.map (· :: [])
+        (do let vs ← [a].mapM ctx.src; let t ← ctx.jumpTarget (.Label l); return FullBeam.Instr.exec (.typeTest .bitstring) vs [] (some t)) := by
+      simp only [lowerInstruction, op, args]; rfl
+    rw [e]; simp [hv, ht]
+
 /-- **The `projects` field of every entry.** -/
 theorem projects_all : ∀ spec ∈ LiftAdmit.admittedSpecs, ProjOk spec :=
   LiftAdmit.forall_spec proj_label proj_funcInfo proj_intCodeEnd proj_call proj_callLast proj_callOnly
     proj_return proj_move proj_callExtOnly proj_line proj_testHeap proj_jump
+    (fun _ member => proj_test member)
 
 /-- Every admitted instruction of a decoded module lowers under the reference front end. -/
 theorem lower_f0 (hd : beam.decode_module bytes = ok (.Ok d)) (hm : m = stripReflection d)
