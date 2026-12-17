@@ -95,10 +95,14 @@ def PreHere (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W) (s : Stat
   ∀ ops, prog.funcs[s.func]? = some ops → ∀ c, tbl.calleeAt prog s.func (nextNonLabel ops s.m.pc) = some c →
     (tbl.row c).sem.pre arch abi prog s
 
-/-- The off-heap words and the binaries are in machine memory (`OffInMem`, `BinsInMem`): what the
-return landing reads (`ReturnLandingX86.repr` / `exitSound`). The second hop gives it on its
-related states (P1 `w` with V2 `reach_mem`), like `LandingVal`. -/
-def InMem (prog : Prog) (s : State W) : Prop := OffInMem prog s ∧ BinsInMem s
+/-- The off-heap words and the binaries are in machine memory and apart from the young
+generation, the stack and `ctx` (`OffInMem`, `OffSeparated`, `BinsInMem`, `BinsSeparated`): what the
+return landing reads (`ReturnLandingX86.repr` / `exitSound`), and where a runtime row may lay out
+its result at the heap top without moving an old-generation or binary word (`R-RT-SEPARATED`; V5
+12-14). `Init` has all four and every `MachEv` edge keeps them (`relSeg_mem`); the second hop gives
+them on its related states (P1 `w` with V2 `reach_mem`), like `LandingVal`. -/
+def InMem (abi : Abi) (prog : Prog) (s : State W) : Prop :=
+  (OffInMem prog s ∧ OffSeparated abi prog s) ∧ (BinsInMem s ∧ BinsSeparated abi s)
 
 /-- **The first hop's guard**: the second hop's `GuardL`, the collector's walk at collecting
 runtime calls, the called row's domain at runtime calls (`PreHere`, `THUNK-RETURN-ROWPRE`), and the
@@ -106,7 +110,7 @@ heap the landing reads in memory. -/
 def GuardLC (arch : Arch) (mabi : Abi) (prog : Prog) (tbl : AbiTable W)
     (rows : Nat → Option (Nat × List FLoc)) (s : State W) : Prop :=
   GuardL arch mabi prog tbl s ∧
-    (ChainHere arch prog tbl rows s ∧ PreHere arch mabi prog tbl s ∧ InMem prog s)
+    (ChainHere arch prog tbl rows s ∧ PreHere arch mabi prog tbl s ∧ InMem mabi prog s)
 
 /-- A `Label` step keeps `ChainHere` (only the pc moves). -/
 theorem ChainHere.label {arch : Arch} {prog : Prog} {tbl : AbiTable W}

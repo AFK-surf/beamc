@@ -94,7 +94,14 @@ def ThunkReturnX86 (code : List Std.U8) (relocs : List Reloc) (abi : EventABI X8
       Separated Arch.x86 mabi ms1 → ms1.m.regs Arch.x86.ctxReg = ms1.proc.ctxAddr →
       ms1.stackLo.toNat ≤ (ms1.m.regs Arch.x86.spReg).toNat →
       (ms1.m.regs Arch.x86.spReg).toNat ≤ ms1.stackTop.toNat →
-      Guard Arch.x86 mabi prog tbl ms1 → InMem prog ms1 →
+      Guard Arch.x86 mabi prog tbl ms1 → InMem mabi prog ms1 →
+      -- the boot facts `Init` takes that every call site keeps (`TopFacts`, the dispatch's
+      -- `pending`): no exit pending, the function's constants loaded, SP word aligned
+      -- (with `pendingExit = none`, the end clause below says the runtime never ends the process
+      -- here: `Ends` at a running state is `exited`, which needs a pending exit; sound while no
+      -- signal delivers an exit and no admitted row's body ends the process, THUNK-NO-INCALL-EXIT)
+      ms1.proc.pendingExit = none → ms1.m.env = prog.consts ms1.func →
+      (ms1.m.regs Arch.x86.spReg).toNat % 8 = 0 →
       ((tbl.row c).collects = true →
         GcChain Arch.x86 prog rows ms1.m.pc ms1 ∧ RootsInStack Arch.x86 prog ms1 ∧
           CurRootsInStack Arch.x86 prog ms1.m.pc ms1) →
@@ -128,7 +135,7 @@ theorem rtSite_plan {sym : Callee → String} {scratch : Callee → List Nat}
     (hc : tbl.calleeAt prog ms.func ms.m.pc = some c)
     (csok : CallSiteOk Arch.x86 mabi prog (tbl.row c) c ms)
     (pre : (tbl.row c).sem.pre Arch.x86 mabi prog ms)
-    (guard : Guard Arch.x86 mabi prog tbl ms) (inm : InMem prog ms)
+    (guard : Guard Arch.x86 mabi prog tbl ms) (inm : InMem mabi prog ms)
     (chain : (tbl.row c).collects = true →
       GcChain Arch.x86 prog rows ms.m.pc ms ∧ RootsInStack Arch.x86 prog ms ∧
         CurRootsInStack Arch.x86 prog ms.m.pc ms)
@@ -147,7 +154,7 @@ theorem rtSite_plan {sym : Callee → String} {scratch : Callee → List Nat}
       X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
   refine ⟨n, ⟨u, ms.proc.world⟩, lane_of_quiet (runtime := runtime) run _, ?_⟩
   obtain ⟨returns, noReturn, ends, live⟩ := hthunk c off hrel u ms atThunk running hc csok pre rel.sep rel.ctx rel.stackLo rel.stackTop guard inm
-    chain enter
+    pending facts.1 facts.2.2 chain enter
   refine ⟨fun {out v} stepped => ?_, fun {out final} ended => ?_, .inl live⟩
   · obtain ⟨tr, s', rs, erased, hvw, hret⟩ := returns out v stepped
     have edge : MachEvStep Arch.x86 mabi prog tbl runtime ms tr s' :=

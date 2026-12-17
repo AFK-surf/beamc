@@ -302,10 +302,13 @@ theorem callIndGen_planA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.p
       have hwc : ctxWord mabi ms2 .heapLimit = ctxWord mabi ms .heapLimit := rfl
       unfold Separated at h ⊢
       rw [hwc]
-      refine ⟨?_, h.2.1, h.2.2⟩
-      show (m'.regs 26).toNat ≤ _
-      rw [xentryState_keep (by simp [Arch.a64])]
-      simp only [m₁, a64CallM]; rw [Function.update_of_ne (by decide)]; exact h.1
+      refine ⟨?_, h.2.1, h.2.2.1, ?_⟩
+      · show (m'.regs 26).toNat ≤ _
+        rw [xentryState_keep (by simp [Arch.a64])]
+        simp only [m₁, a64CallM]; rw [Function.update_of_ne (by decide)]; exact h.1
+      · show _ ≤ (m'.regs 26).toNat
+        rw [xentryState_keep (by simp [Arch.a64])]
+        simp only [m₁, a64CallM]; rw [Function.update_of_ne (by decide)]; exact h.2.2.2
   have hv' : (BitVec.ofNat 64 (prog.frameSize ms.func)).toNat = prog.frameSize ms.func :=
     Nat.mod_eq_of_lt (by have := e.isLt; omega)
   have spNat : (ms.m.regs 31).toNat = e.toNat - prog.frameSize ms.func := by
@@ -392,9 +395,11 @@ theorem tailIndGen_planA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.p
           ctxWord mabi ms .heapLimit := rfl
       unfold Separated at h ⊢
       rw [hwc]
-      refine ⟨?_, h.2.1, h.2.2⟩
-      show (m'.regs 26).toNat ≤ _
-      rw [xentryState_keep (by simp [Arch.a64])]; exact h.1
+      refine ⟨?_, h.2.1, h.2.2.1, ?_⟩
+      · show (m'.regs 26).toNat ≤ _
+        rw [xentryState_keep (by simp [Arch.a64])]; exact h.1
+      · show _ ≤ (m'.regs 26).toNat
+        rw [xentryState_keep (by simp [Arch.a64])]; exact h.2.2.2
   have top2 : TopRetA64 mabi dep prog { ms with m := m', func := f, entered := false } := by
     refine ⟨b0, lo, hi, ch, fun h => absurd h (by
       show ¬ dep f 0 = true; rw [entry0]; decide), ?_⟩

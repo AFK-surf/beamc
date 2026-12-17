@@ -359,11 +359,11 @@ theorem byteKeeps_young {arch : Arch} {abi : Abi} {prog : Prog} {s : State W} {p
     rw [ofNat_add_toNat nw hi8] at lo hi
     omega
   · rintro ⟨i, hi8, rfl⟩
-    obtain ⟨nw, hy, -⟩ := hs.2.2 .heapLimit trivial
+    obtain ⟨nw, hy, -⟩ := hs.2.2.1 .heapLimit trivial
     rw [add_toNat nw hi8] at lo hi
     omega
   · rintro ⟨i, hi8, rfl⟩
-    obtain ⟨nw, hy, -⟩ := hs.2.2 .xExtra trivial
+    obtain ⟨nw, hy, -⟩ := hs.2.2.1 .xExtra trivial
     rw [add_toNat nw hi8] at lo hi
     omega
 
@@ -376,7 +376,7 @@ def CtxApart (abi : Abi) (s : State W) : Prop :=
 
 theorem Separated.ctxApart {arch : Arch} {abi : Abi} {s : State W} (hs : Separated arch abi s) :
     CtxApart abi s :=
-  fun f hf => ⟨(hs.2.2 f hf).1, (hs.2.2 f hf).2.2⟩
+  fun f hf => ⟨(hs.2.2.1 f hf).1, (hs.2.2.1 f hf).2.2⟩
 
 /-- A byte of the process stack may be written. -/
 theorem byteKeeps_stack {abi : Abi} {prog : Prog} {s : State W} {p : BitVec 64}

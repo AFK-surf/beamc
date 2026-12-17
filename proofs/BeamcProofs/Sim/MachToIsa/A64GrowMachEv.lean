@@ -236,7 +236,7 @@ theorem a64_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
     show (if (30 : Nat) = 31 then t'.sp else t'.x 30) = ms.m.regs 30
     rw [if_neg (by decide), lr, hr.regs 30 (by unfold A64Reg; omega)]
   have h26 : (a64GrowM ms.m t').regs 26 = ms.m.regs 26 := keepReg 26 (by decide)
-  obtain ⟨hheap, hyoung, hctxs⟩ := hsep
+  obtain ⟨hheap, hyoung, hctxs, hyl⟩ := hsep
   simp only [Arch.a64] at hheap
   have ctxKeep : ∀ f, CtxReal abi f → f ≠ .stackLimit → f ≠ .savedSp →
       ∀ a : BitVec 64, (ctxAt abi ms f).toNat ≤ a.toNat → a.toNat < (ctxAt abi ms f).toNat + 8 →
@@ -338,8 +338,12 @@ theorem a64_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
   · rw [if_pos trivial]
     refine ⟨[], none, ⟨rfl, rfl, rfl⟩, by simp [ArgsRepr], le_refl _, ?_⟩
     cases ms.proc.pendingExit <;> rfl
-  · intro ⟨h1, h2, h3⟩
-    refine ⟨?_, ?_, fun f hf => ?_⟩
+  · intro ⟨h1, h2, h3, h4⟩
+    refine ⟨?_, ?_, fun f hf => ?_, ?_⟩
+    rotate_right
+    · show _ ≤ ((a64GrowM ms.m t').regs Arch.a64.heapReg).toNat
+      rw [show (a64GrowM ms.m t').regs Arch.a64.heapReg = ms.m.regs Arch.a64.heapReg from h26]
+      exact h4
     · show ((a64GrowM ms.m t').regs Arch.a64.heapReg).toNat ≤ _
       rw [show (a64GrowM ms.m t').regs Arch.a64.heapReg = ms.m.regs Arch.a64.heapReg from h26,
         heapLim]; exact h1
