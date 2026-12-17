@@ -263,6 +263,7 @@ theorem leaf_ne_node {q q' : Nat} (al : q % 8 = 0) (lt : q < 2 ^ 64) (al' : q' %
   have := uint64_ofNat_inj (by omega) (by omega) e
   omega
 
+set_option maxHeartbeats 800000 in
 mutual
 theorem FullRepr.functional' {h : HeapView} :
     ∀ {w w' : BitVec 64} {v v' : FullVal}, FullRepr h w v → FullRepr h w' v' → w = w' → v = v'
@@ -628,6 +629,72 @@ theorem FullRepr.functional' {h : HeapView} :
       (hdr_sub_ne (by rcases hs with rfl | rfl | rfl | rfl <;> decide) (by decide)
         (by rcases hs with rfl | rfl | rfl | rfl <;> decide) (by decide) ha)
 
+
+  -- A resource term: its header is no other boxed header (a local reference's included), its tag no cons tag.
+  | _, _, _, _, .resource al lt _ hl hh _ rl hr, .resource al' lt' _ hl' hh' _ rl' hr', e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    obtain rfl := uint64_ofNat_inj hl hl' (some_eq_of hh hh')
+    obtain rfl := uint64_ofNat_inj rl rl' (some_eq_of hr hr')
+    rfl
+  | _, _, _, _, .resource al lt hd .., .ref al' lt' hd' .., e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    exact absurd (some_eq_of hd hd') (hdr_sub_ne (by decide) (by decide) (by decide) (by decide) (by decide))
+  | _, _, _, _, .ref al lt hd .., .resource al' lt' hd' .., e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    exact absurd (some_eq_of hd hd') (hdr_sub_ne (by decide) (by decide) (by decide) (by decide) (by decide))
+  | _, _, _, _, .resource al lt hd .., .tuple al' lt' ln' hd' _, e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    exact absurd (some_eq_of hd hd') (hdr_sub_ne (by decide) (by decide) (by decide) (by decide) ln')
+  | _, _, _, _, .tuple al lt ln hd _, .resource al' lt' hd' .., e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    exact absurd (some_eq_of hd' hd) (hdr_sub_ne (by decide) (by decide) (by decide) (by decide) ln)
+  | _, _, _, _, .resource al lt hd .., .closure al' lt' ln' hd' .., e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    exact absurd (some_eq_of hd hd') (hdr_sub_ne (by decide) (by decide) (by decide) (by decide) (by omega))
+  | _, _, _, _, .closure al lt ln hd .., .resource al' lt' hd' .., e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    exact absurd (some_eq_of hd' hd) (hdr_sub_ne (by decide) (by decide) (by decide) (by decide) (by omega))
+  | _, _, _, _, .resource al lt hd .., .exportFun al' lt' hd' .., e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    exact absurd (some_eq_of hd hd') (hdr_sub_ne (by decide) (by decide) (by decide) (by decide) (by decide))
+  | _, _, _, _, .exportFun al lt hd .., .resource al' lt' hd' .., e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    exact absurd (some_eq_of hd' hd) (hdr_sub_ne (by decide) (by decide) (by decide) (by decide) (by decide))
+  | _, _, _, _, .resource al lt hd .., .binary al' lt' b, e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    obtain ⟨st, ar, hs, ha, hd'⟩ := b.hdr
+    exact absurd (some_eq_of hd hd')
+      (hdr_sub_ne (by rcases hs with rfl | rfl <;> decide) (by decide)
+        (by rcases hs with rfl | rfl <;> decide) (by decide) ha)
+  | _, _, _, _, .binary al lt b, .resource al' lt' hd .., e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    obtain ⟨st, ar, hs, ha, hd'⟩ := b.hdr
+    exact absurd (some_eq_of hd hd')
+      (hdr_sub_ne (by rcases hs with rfl | rfl <;> decide) (by decide)
+        (by rcases hs with rfl | rfl <;> decide) (by decide) ha)
+  | _, _, _, _, .resource al lt hd .., .subBinary al' lt' _ _ _ _ hd' .., e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    exact absurd (some_eq_of hd hd') (hdr_sub_ne (by decide) (by decide) (by decide) (by decide) (by decide))
+  | _, _, _, _, .subBinary al lt _ _ _ _ hd' .., .resource al' lt' hd .., e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    exact absurd (some_eq_of hd hd') (hdr_sub_ne (by decide) (by decide) (by decide) (by decide) (by decide))
+  | _, _, _, _, .resource al lt .., .cons al' lt' .., e =>
+    absurd e (bv_tag_ne al lt al' lt' (by decide) (by decide) (by decide))
+  | _, _, _, _, .cons al lt .., .resource al' lt' .., e =>
+    absurd e (bv_tag_ne al lt al' lt' (by decide) (by decide) (by decide))
+  | _, _, _, _, .legacy r _, .resource al lt hd .., e => by
+    obtain ⟨o, ro, -⟩ := r
+    obtain ⟨st, ar, hs, ha, hd'⟩ := ro.boxed_hdr al lt (by rw [e, wordU_ptr al lt (by decide)])
+    exact absurd (some_eq_of hd hd')
+      (hdr_sub_ne (by rcases hs with rfl | rfl | rfl | rfl <;> decide) (by decide)
+        (by rcases hs with rfl | rfl | rfl | rfl <;> decide) (by decide) ha)
+  | _, _, _, _, .resource al lt hd .., .legacy r _, e => by
+    obtain ⟨o, ro, -⟩ := r
+    obtain ⟨st, ar, hs, ha, hd'⟩ := ro.boxed_hdr al lt (by rw [← e, wordU_ptr al lt (by decide)])
+    exact absurd (some_eq_of hd hd')
+      (hdr_sub_ne (by rcases hs with rfl | rfl | rfl | rfl <;> decide) (by decide)
+        (by rcases hs with rfl | rfl | rfl | rfl <;> decide) (by decide) ha)
+
   -- A local port: an immediate with sub-tag `0x07`, no pointer and no legacy encoding.
   | _, _, _, _, .port (n := a) ha, .port (n := b) hb, e => by
     have := congrArg BitVec.toNat e
@@ -654,6 +721,8 @@ theorem FullRepr.functional' {h : HeapView} :
   | _, _, _, _, .exportFun al' lt' .., .port hn, e => absurd e.symm (port_ne_ptr hn al' lt' (by decide))
   | _, _, _, _, .port hn, .ref al' lt' .., e => absurd e (port_ne_ptr hn al' lt' (by decide))
   | _, _, _, _, .ref al' lt' .., .port hn, e => absurd e.symm (port_ne_ptr hn al' lt' (by decide))
+  | _, _, _, _, .port hn, .resource al' lt' .., e => absurd e (port_ne_ptr hn al' lt' (by decide))
+  | _, _, _, _, .resource al' lt' .., .port hn, e => absurd e.symm (port_ne_ptr hn al' lt' (by decide))
   -- Export funs, references and ports against maps.
   | _, _, _, _, .exportFun al lt hd .., .flatMap al' lt' ln kl vl hd' .., e => by
     obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
@@ -677,6 +746,18 @@ theorem FullRepr.functional' {h : HeapView} :
     obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
     exact absurd (some_eq_of hd' hd) (hdr_map_ne (by decide) (by decide) (by omega) (by decide))
   | _, _, _, _, .hamtMap al lt bm cl el hd .., .ref al' lt' hd' .., e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    exact absurd (some_eq_of hd hd') (hdr_map_ne (by decide) (by decide) (by omega) (by decide))
+  | _, _, _, _, .resource al lt hd .., .flatMap al' lt' ln kl vl hd' .., e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    exact absurd (some_eq_of hd' hd) (hdr_map_ne (by decide) (by decide) (by omega) (by decide))
+  | _, _, _, _, .flatMap al lt ln kl vl hd .., .resource al' lt' hd' .., e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    exact absurd (some_eq_of hd hd') (hdr_map_ne (by decide) (by decide) (by omega) (by decide))
+  | _, _, _, _, .resource al lt hd .., .hamtMap al' lt' bm cl el hd' .., e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    exact absurd (some_eq_of hd' hd) (hdr_map_ne (by decide) (by decide) (by omega) (by decide))
+  | _, _, _, _, .hamtMap al lt bm cl el hd .., .resource al' lt' hd' .., e => by
     obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
     exact absurd (some_eq_of hd hd') (hdr_map_ne (by decide) (by decide) (by omega) (by decide))
   | _, _, _, _, .port hn, .flatMap al' lt' .., e => absurd e (port_ne_ptr hn al' lt' (by decide))
@@ -790,6 +871,7 @@ theorem FullRepr.toLegacy {h : HeapView} :
   | _, _, .hamtMap .., hb => by simp [binFree] at hb
   | _, _, .exportFun .., hb => by simp [binFree] at hb
   | _, _, .ref .., hb => by simp [binFree] at hb
+  | _, _, .resource .., hb => by simp [binFree] at hb
   | _, _, .port .., hb => by simp [binFree] at hb
   | _, _, .cons al lt hh ht rh rt, hb => by
     simp only [binFree, Bool.and_eq_true] at hb
@@ -870,6 +952,10 @@ theorem FullRepr.not_nonValue {h : HeapView} {v : FullVal} :
     rw [bv_ptr_toNat al lt (by decide)] at this
     simp at this; omega
   | ref al lt =>
+    have := congrArg BitVec.toNat e
+    rw [bv_ptr_toNat al lt (by decide)] at this
+    simp at this; omega
+  | resource al lt =>
     have := congrArg BitVec.toNat e
     rw [bv_ptr_toNat al lt (by decide)] at this
     simp at this; omega

@@ -55,6 +55,12 @@ pub struct ResourceHdr {
 pub const HDR_SIZE: usize = core::mem::size_of::<ResourceHdr>();
 const _: () = assert!(HDR_SIZE.is_multiple_of(16));
 const _: () = assert!(core::mem::offset_of!(ResourceHdr, offheap) == 0);
+/// The offset of `ref_id`, read by the proofs' `FullRepr.resource` (`resourceRefIdOffset`,
+/// `proofs/BeamcProofs/Sim/FullRepr.lean`) as a resource term's identity.
+#[cfg(target_pointer_width = "64")]
+pub(crate) const RESOURCE_REF_ID_OFFSET: usize = 40;
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(core::mem::offset_of!(ResourceHdr, ref_id) == RESOURCE_REF_ID_OFFSET);
 
 struct Registry {
     types: HashMap<(String, String), usize>,

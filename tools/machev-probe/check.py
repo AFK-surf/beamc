@@ -693,11 +693,13 @@ def main():
             ok = "ref" in frc
         elif kind == "port":
             ok = "port" in frc
+        elif kind == "resource":
+            ok = "resource" in frc
         else:
             return legacy_leaf
         if not ok:
             return False
-        if kind in ("heapbin", "refcbin", "subbin", "fun", "export", "ref", "port") and nested:
+        if kind in ("heapbin", "refcbin", "subbin", "fun", "export", "ref", "port", "resource") and nested:
             # a binary inside a cell: only when cells are FullRepr's own constructors
             return "cons" in frc and "tuple" in frc
         return True

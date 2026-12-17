@@ -117,6 +117,18 @@ def funEntryModuleOffset : Nat := 8
 def funEntryArityOffset : Nat := 24
 def funEntryIndexOffset : Nat := 32
 
+/-- The offset of `ref_id` in beamrt's `#[repr(C)] ResourceHdr` (`nif/resource.rs`): after the
+`OffHeapHeader` (`refc`, `destroy`), `rtype`, `size` and `owned_bytes`, eight bytes each; asserted
+there with `offset_of!` (`RESOURCE_REF_ID_OFFSET`). -/
+def resourceRefIdOffset : Nat := 40
+
+/-- The reference key of a resource term: beamrt compares a resource as the reference with the
+`u32` words `[lo, hi, 0xFFFF_FFFF]` of its header's `ref_id` (`term.rs` `resource_ref_words`), and
+`FullRepr.ref` keys a reference by its words folded little-endian (the two-word layout's id word
+is `lo + hi * 2 ^ 32`), so the resource keys as `ref_id + 0xFFFF_FFFF * 2 ^ 64`: equal to the
+reference with those three words, apart from every two-word reference. -/
+def resourceRefKey (refId : Nat) : Nat := refId + 0xFFFFFFFF * 2 ^ 64
+
 mutual
 /-- `FullRepr h w v`: word `w` represents the term `v` in heap view `h`. -/
 inductive FullRepr (h : HeapView) : BitVec 64 → FullVal → Prop where
@@ -212,6 +224,21 @@ inductive FullRepr (h : HeapView) : BitVec 64 → FullVal → Prop where
       id < 2 ^ 64 → h.stable (p + 8) = some (UInt64.ofNat id) →
       h.stable (p + 16) = some owner →
       FullRepr h (BitVec.ofNat 64 (p + 2)) (.ref ⟨0, 0, id, 0⟩)
+  /-- A resource term at `p + 2` (`TAG_PRIMARY_BOXED`, `term.rs` `HDR_RESOURCE_BIN`, the layout table
+at `term.rs:19`): `[hdr(HDR_RESOURCE_BIN, 2)][*const ResourceHdr][aux]`, built by
+`nif::resource::make_term`. Its value is a reference (`term.rs` `is_ref` classes it as one, and
+`cmp_ident` compares it by `resource_ref_words`), keyed by `resourceRefKey` of the header's
+`ref_id`. The header is a `malloc` block the term keeps alive (the MSO list holds a count), never
+moved, and `ref_id` is written once at creation (`ResourceHdr::alloc`), so the word is a stable word
+of the view, read through `proc.off` like a `FunEntry` descriptor (`closure`). The payload and the
+type are not read: a resource's identity is its `ref_id`. -/
+  | resource {p hdr refId : Nat} {aux : UInt64} :
+      p % 8 = 0 → p < 2 ^ 64 →
+      h.stable p = some (makeHeader hdrResourceBin 2) →
+      hdr < 2 ^ 64 → h.stable (p + 8) = some (UInt64.ofNat hdr) →
+      h.stable (p + 16) = some aux →
+      refId < 2 ^ 64 → h.stable (hdr + resourceRefIdOffset) = some (UInt64.ofNat refId) →
+      FullRepr h (BitVec.ofNat 64 (p + 2)) (.ref ⟨0, 0, resourceRefKey refId, 0⟩)
   /-- A local port: the immediate `(n << 6) | TAG_PORT` (`term.rs` `Eterm::from_port`, `abi.rs`
   `TAG_PORT = 0x07`), read from no heap word; the identity shape of a local pid. External ports
   (`HDR_EXT_PORT`) have no representation here. -/
@@ -367,6 +394,8 @@ theorem FullRepr.mono {h h' : HeapView} (le : h.Le h') :
   | _, _, .exportFun al lt hd ml hm fl hf ar ha =>
     .exportFun al lt (le.1 _ _ hd) ml (le.1 _ _ hm) fl (le.1 _ _ hf) ar (le.1 _ _ ha)
   | _, _, .ref al lt hd il hi ho => .ref al lt (le.1 _ _ hd) il (le.1 _ _ hi) (le.1 _ _ ho)
+  | _, _, .resource al lt hd hl hh ha rl hr =>
+    .resource al lt (le.1 _ _ hd) hl (le.1 _ _ hh) (le.1 _ _ ha) rl (le.1 _ _ hr)
   | _, _, .port hn => .port hn
 
   | _, _, .flatMap al lt ln kl vl hd hm ks vs nd =>
