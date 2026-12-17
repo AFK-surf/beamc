@@ -1576,13 +1576,187 @@ fn pool_fun_narrow(lifted: &SsaProgram, mod_atom: u32, fun_atom: u32, arity: u32
     }
 }
 
-/// Index of the first pool node outside `pool_node_narrow` (`len` if none): the whole pool then
-/// converts, in order (`CoreToFullSsa.literalTable`).
+/// Whether the integer node `Small(v)` may be the same value as node `y`: a small is compared
+/// by value; a bignum is possibly any integer (`CoreToFullSsa.literalNode` reads it by value).
+fn small_same(v: i64, y: &LitNode) -> bool {
+    match y {
+        LitNode::Small(w) => v == *w,
+        LitNode::BigInt { .. } => true,
+        _ => false,
+    }
+}
+
+/// Whether a bignum node may be the same value as node `y`: as any integer.
+// A `match` with literal results, the form Aeneas extracts (as in beam/validate.rs).
+#[allow(clippy::match_like_matches_macro)]
+fn big_same(y: &LitNode) -> bool {
+    match y {
+        LitNode::Small(_) => true,
+        LitNode::BigInt { .. } => true,
+        _ => false,
+    }
+}
+
+/// Whether two bitstrings may be the same: equal sizes and equal whole bytes. A trailing partial
+/// byte is not compared (its unused bits are free), so it counts as possibly the same.
+fn bits_same(a: &[u8], sa: u64, b: &[u8], sb: u64) -> bool {
+    if sa != sb {
+        return false;
+    }
+    let whole = (sa / 8) as usize;
+    if whole > a.len() || whole > b.len() {
+        return true;
+    }
+    let mut same = true;
+    let mut i = 0;
+    while i < whole {
+        if a[i] != b[i] {
+            same = false;
+        }
+        i += 1;
+    }
+    same
+}
+
+/// Queue the child pairs `(xs[i], ys[i])` of nodes `x` and `y` and say whether they may be the
+/// same: unequal arities are not; a child not before its parent stops the walk as possibly the
+/// same (every queued pair then names earlier nodes, so `lit_same` ends).
+fn children_push(xs: &[u32], x: u32, ys: &[u32], y: u32, work: &mut Vec<(u32, u32)>) -> bool {
+    if xs.len() != ys.len() {
+        return false;
+    }
+    let mut ordered = true;
+    let mut i = 0;
+    while i < xs.len() {
+        if xs[i] >= x || ys[i] >= y {
+            ordered = false;
+        }
+        i += 1;
+    }
+    if ordered {
+        let mut j = 0;
+        while j < xs.len() {
+            work.push((xs[j], ys[j]));
+            j += 1;
+        }
+    }
+    true
+}
+
+/// One step of `lit_same` on nodes `x` and `y` (both in the pool): whether they may be the same
+/// on their own fields, their child pairs queued on `work`.
+#[allow(clippy::match_like_matches_macro)]
+fn node_same_push(pool: &[LitNode], x: u32, y: u32, work: &mut Vec<(u32, u32)>) -> bool {
+    let ny = &pool[y as usize];
+    match &pool[x as usize] {
+        LitNode::Small(v) => small_same(*v, ny),
+        LitNode::BigInt { .. } => big_same(ny),
+        LitNode::Atom(p) => match ny {
+            LitNode::Atom(q) => *p == *q,
+            _ => false,
+        },
+        LitNode::Nil => match ny {
+            LitNode::Nil => true,
+            _ => false,
+        },
+        LitNode::FloatBits(p) => match ny {
+            LitNode::FloatBits(q) => *p == *q,
+            _ => false,
+        },
+        LitNode::Tuple(xs) => match ny {
+            LitNode::Tuple(ys) => children_push(xs, x, ys, y, work),
+            _ => false,
+        },
+        LitNode::Cons { head, tail } => match ny {
+            LitNode::Cons {
+                head: head2,
+                tail: tail2,
+            } => {
+                let xs = [*head, *tail];
+                let ys = [*head2, *tail2];
+                children_push(&xs, x, &ys, y, work)
+            }
+            _ => false,
+        },
+        LitNode::Binary { bytes, bit_size } => match ny {
+            LitNode::Binary {
+                bytes: bytes2,
+                bit_size: bit_size2,
+            } => bits_same(bytes, *bit_size, bytes2, *bit_size2),
+            _ => false,
+        },
+        // A map denotes its bindings (`FullVal.canonPairs`), not their order: two maps are
+        // possibly the same.
+        LitNode::Map { .. } => match ny {
+            LitNode::Map { .. } => true,
+            _ => false,
+        },
+        LitNode::ExternalFun {
+            mod_atom,
+            fun_atom,
+            arity,
+        } => match ny {
+            LitNode::ExternalFun {
+                mod_atom: m2,
+                fun_atom: f2,
+                arity: a2,
+            } => *mod_atom == *m2 && *fun_atom == *f2 && *arity == *a2,
+            _ => false,
+        },
+        LitNode::NativeRecord { .. } => true,
+    }
+}
+
+/// Whether pool nodes `a` and `b` may denote the same value (fail-closed: `true` whenever
+/// `CoreToFullSsa.literalNode` gives them the same value with nested maps' bindings unordered).
+/// Iterative over a work list of node pairs (no recursion over the literal's depth).
+fn lit_same(pool: &[LitNode], a: u32, b: u32) -> bool {
+    let mut work: Vec<(u32, u32)> = Vec::new();
+    work.push((a, b));
+    let mut same = true;
+    let mut i = 0;
+    while same && i < work.len() {
+        let (x, y) = work[i];
+        i += 1;
+        if x != y && (x as usize) < pool.len() && (y as usize) < pool.len() {
+            same = node_same_push(pool, x, y, &mut work);
+        }
+    }
+    same
+}
+
+/// Whether pool node `k`, if a map, has pairwise distinct keys (`lit_same` false on every pair):
+/// the compiler's literal area owes `FullRepr.flatMap`'s `ks.Nodup` for a literal map (OTP 29
+/// `dec_term` rejects a repeated map key too).
+fn map_keys_distinct(pool: &[LitNode], k: usize) -> bool {
+    match &pool[k] {
+        LitNode::Map { keys, .. } => {
+            let mut distinct = true;
+            let mut i = 0;
+            while i < keys.len() && distinct {
+                let mut j = i + 1;
+                while j < keys.len() && distinct {
+                    distinct = !lit_same(pool, keys[i], keys[j]);
+                    j += 1;
+                }
+                i += 1;
+            }
+            distinct
+        }
+        _ => true,
+    }
+}
+
+/// Index of the first pool node outside `pool_node_narrow` or naming a map key twice
+/// (`map_keys_distinct`; `len` if none): the whole pool then converts, in order
+/// (`CoreToFullSsa.literalTable`), every literal map with distinct keys.
 fn first_wide_pool_node(lifted: &SsaProgram) -> usize {
     let mut bad = lifted.literals.len();
     let mut k = 0;
     while k < lifted.literals.len() {
-        if bad == lifted.literals.len() && !pool_node_narrow(lifted, &lifted.literals[k], k) {
+        if bad == lifted.literals.len()
+            && !(pool_node_narrow(lifted, &lifted.literals[k], k) && map_keys_distinct(&lifted.literals, k))
+        {
             bad = k;
         }
         k += 1;
@@ -2344,7 +2518,8 @@ fn first_untabled_module(prog: &BeamProgram) -> usize {
 /// - every `ConstSmall` writes a `Term` value (`emit_constant` makes it with `new_val(Term)`);
 /// - every `ConstLiteral` writes a `Term` value of a pool node, and every pool node converts once
 ///   its children have (`first_wide_pool_node`: children earlier, maps with as many keys as
-///   values, bitstrings within their bytes, no native record);
+///   values and pairwise distinct keys (`map_keys_distinct`), bitstrings within their bytes, no
+///   native record);
 /// - every function range passes `range_ok` (`F0-FUNCTION`), no module is named `erlang`, and no
 ///   module exports a closed-world override name;
 /// - no module's atom table names an atom twice (`U1`);
@@ -2394,7 +2569,7 @@ pub fn check_narrow(
     }
     let p = first_wide_pool_node(lifted);
     if p < lifted.literals.len() {
-        return Err(lerr("literal pool node naming a later node, a map with unequal key and value counts, a bitstring beyond its bytes or a native record in the certified build"));
+        return Err(lerr("literal pool node naming a later node, a map with unequal key and value counts or a repeated key, a bitstring beyond its bytes or a native record in the certified build"));
     }
     Ok(())
 }
@@ -3095,5 +3270,57 @@ mod frames_tests {
         for i in code.iter() {
             assert!(narrow_instr(i), "{:?}", i);
         }
+    }
+
+    /// `map_keys_distinct`: a literal map naming the same key twice is refused, whether the two
+    /// keys are one node, equal nodes, the same integer as a small and a bignum, two maps (their
+    /// bindings are unordered) or tuples holding equal elements; distinct keys pass.
+    #[test]
+    fn literal_map_keys_distinct() {
+        let map = |keys: Vec<u32>| {
+            let values = keys.clone();
+            LitNode::Map { keys, values }
+        };
+        let mut pool = alloc::vec![
+            LitNode::Atom(1),                                              // 0
+            LitNode::Atom(2),                                              // 1
+            LitNode::Atom(1),                                              // 2
+            LitNode::Small(300),                                           // 3
+            LitNode::BigInt { negative: false, magnitude_le: alloc::vec![0x2C, 0x01, 0] }, // 4
+            LitNode::Tuple(alloc::vec![0, 3]),                             // 5
+            LitNode::Tuple(alloc::vec![2, 4]),                             // 6
+            LitNode::Tuple(alloc::vec![1, 3]),                             // 7
+            LitNode::Map { keys: alloc::vec![0], values: alloc::vec![1] }, // 8
+            LitNode::Map { keys: alloc::vec![1], values: alloc::vec![0] }, // 9
+            LitNode::Binary { bytes: alloc::vec![0xA0], bit_size: 3 },     // 10
+            LitNode::Binary { bytes: alloc::vec![0xBF], bit_size: 3 },     // 11
+            LitNode::BigInt { negative: true, magnitude_le: alloc::vec![0] }, // 12
+            LitNode::Small(0),                                             // 13
+        ];
+        let base = pool.len();
+        pool.push(map(alloc::vec![0, 1, 3])); // distinct
+        pool.push(map(alloc::vec![0, 0])); // one node twice
+        pool.push(map(alloc::vec![0, 2])); // equal atoms
+        pool.push(map(alloc::vec![3, 4])); // 300 as a small and a bignum
+        pool.push(map(alloc::vec![5, 6])); // equal tuples
+        pool.push(map(alloc::vec![5, 7])); // distinct tuples
+        pool.push(map(alloc::vec![8, 9])); // two maps
+        pool.push(map(alloc::vec![10, 11])); // equal partial bytes
+        pool.push(map(alloc::vec![12, 13])); // -0 and 0
+        let expect = [true, false, false, false, false, true, false, false, false];
+        let mut i = 0;
+        while i < expect.len() {
+            assert_eq!(map_keys_distinct(&pool, base + i), expect[i], "map {i}");
+            i += 1;
+        }
+        assert!(map_keys_distinct(&pool, 0));
+        // Two tuple keys whose children are not before them: the walk stops as possibly the same.
+        let k = pool.len() as u32;
+        pool.push(LitNode::Tuple(alloc::vec![k + 2]));
+        pool.push(LitNode::Tuple(alloc::vec![k + 3]));
+        pool.push(LitNode::Atom(1));
+        pool.push(LitNode::Atom(2));
+        pool.push(map(alloc::vec![k, k + 1]));
+        assert!(!map_keys_distinct(&pool, pool.len() - 1));
     }
 }

@@ -742,17 +742,20 @@ theorem first_wide_pool_node_all {core : ssa.SsaProgram} {p : Usize}
     (h : BeamcCore.Lift.ssa.program.first_wide_pool_node core = ok p)
     (ge : core.literals.val.length ≤ p.val) :
     ∀ k (hk : k < core.literals.val.length),
-      P core.literals.val[k] k := by
+      P core.literals.val[k] k ∧ ∃ k' : Usize, k'.val = k ∧
+        BeamcCore.Lift.ssa.program.map_keys_distinct (alloc.vec.Vec.deref core.literals) k' = ok true := by
   unfold BeamcCore.Lift.ssa.program.first_wide_pool_node
     BeamcCore.Lift.ssa.program.first_wide_pool_node_loop at h
   dsimp only at h
   have key := loop_ind _ (fun (z : Usize × Usize) => core.literals.val.length - z.2.val)
     (fun z => z.1.val ≤ core.literals.val.length ∧ (z.1.val = core.literals.val.length →
       ∀ i (hi : i < core.literals.val.length), i < z.2.val →
-        P (core.literals.val[i]'hi) i))
+        P (core.literals.val[i]'hi) i ∧ ∃ k' : Usize, k'.val = i ∧
+          BeamcCore.Lift.ssa.program.map_keys_distinct (alloc.vec.Vec.deref core.literals) k' = ok true))
     (fun r : Usize => r.val ≤ core.literals.val.length ∧ (r.val = core.literals.val.length →
       ∀ i (hi : i < core.literals.val.length),
-        P (core.literals.val[i]'hi) i)) ?_
+        P (core.literals.val[i]'hi) i ∧ ∃ k' : Usize, k'.val = i ∧
+          BeamcCore.Lift.ssa.program.map_keys_distinct (alloc.vec.Vec.deref core.literals) k' = ok true)) ?_
     (alloc.vec.Vec.len core.literals, 0#usize) p
     ⟨by simp [alloc.vec.Vec.len], fun _ i _ lt => absurd lt (by simp)⟩ h
   · intro k hk
@@ -795,14 +798,20 @@ theorem first_wide_pool_node_all {core : ssa.SsaProgram} {p : Usize}
           cases Result.ok_injective hbad1
           refine ⟨⟨by dsimp only; omega, fun e => absurd e (by dsimp only; omega)⟩, by dsimp only; omega⟩
         · simp only [↓reduceIte] at hbad1
-          cases Result.ok_injective hbad1
-          refine ⟨⟨by dsimp only; omega, fun _ i' hi' hz => ?_⟩, by dsimp only; omega⟩
-          dsimp only at hz
-          rcases Nat.lt_succ_iff_lt_or_eq.mp (hi1v ▸ hz) with hz | rfl
-          · exact held bv i' hi' hz
-          · have nb := hP hb
-            rw [hlnv] at nb
-            exact nb
+          obtain ⟨b1, hb1, hbad1⟩ := (bind_eq_ok _ _ _).mp hbad1
+          cases b1
+          · simp only [Bool.false_eq_true, ↓reduceIte] at hbad1
+            cases Result.ok_injective hbad1
+            refine ⟨⟨by dsimp only; omega, fun e => absurd e (by dsimp only; omega)⟩, by dsimp only; omega⟩
+          · simp only [↓reduceIte] at hbad1
+            cases Result.ok_injective hbad1
+            refine ⟨⟨by dsimp only; omega, fun _ i' hi' hz => ?_⟩, by dsimp only; omega⟩
+            dsimp only at hz
+            rcases Nat.lt_succ_iff_lt_or_eq.mp (hi1v ▸ hz) with hz | rfl
+            · exact held bv i' hi' hz
+            · have nb := hP hb
+              rw [hlnv] at nb
+              exact ⟨nb, i, rfl, hb1⟩
       · rename_i notSame
         cases Result.ok_injective hbad1
         refine ⟨⟨le, fun e => absurd e ?_⟩, by dsimp only; omega⟩
@@ -815,7 +824,22 @@ theorem first_wide_pool_node_ok {core : ssa.SsaProgram} {p : Usize}
     (ge : core.literals.val.length ≤ p.val) :
     ∀ k (hk : k < core.literals.val.length),
       BeamcProofs.Opt.Extracted.CoreToFullSsa.PoolNodeOk core.literals.val[k] k :=
-  first_wide_pool_node_all _ (fun hb => pool_node_narrow_true hb) h ge
+  fun k hk => (first_wide_pool_node_all _ (fun hb => pool_node_narrow_true hb) h ge k hk).1
+
+/-- What `first_wide_pool_node` checks of pool node `k`: `pool_node_narrow` (`PoolNodeOk`) and, for a
+map, `map_keys_distinct`. -/
+def PoolChecked (core : ssa.SsaProgram) (k : Nat) (hk : k < core.literals.val.length) : Prop :=
+  BeamcProofs.Opt.Extracted.CoreToFullSsa.PoolNodeOk core.literals.val[k] k ∧
+    ∃ k' : Usize, k'.val = k ∧
+      BeamcCore.Lift.ssa.program.map_keys_distinct (alloc.vec.Vec.deref core.literals) k' = ok true
+
+/-- `first_wide_pool_node`: every pool node passes `pool_node_narrow` and `map_keys_distinct` at
+its index. -/
+theorem first_wide_pool_node_checked {core : ssa.SsaProgram} {p : Usize}
+    (h : BeamcCore.Lift.ssa.program.first_wide_pool_node core = ok p)
+    (ge : core.literals.val.length ≤ p.val) :
+    ∀ k (hk : k < core.literals.val.length), PoolChecked core k hk :=
+  fun k hk => first_wide_pool_node_all _ (fun hb => pool_node_narrow_true hb) h ge k hk
 
 /-- **LIT-POOL-NO-APPLY-FUN**: a pool node is not the export fun `fun erlang:apply/2,3`
 (`RowSem.applyFun` has no successor for it, APPLY-VIA-CALLFUN-MACH). -/
@@ -1988,8 +2012,8 @@ theorem pool_no_apply_of_narrow {prog : BeamcCore.Lift.beam.BeamProgram} {core :
     (h : BeamcCore.Lift.ssa.program.check_narrow prog core true = ok (.Ok ())) :
     ∀ k (hk : k < core.literals.val.length), NoApplyFun core core.literals.val[k] := by
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, p, hp, pge⟩ := Narrow.check_narrow_ok' h
-  exact first_wide_pool_node_all (fun node _ => NoApplyFun core node)
-    (fun hb => pool_node_narrow_no_apply hb) hp pge
+  exact fun k hk => (first_wide_pool_node_all (fun node _ => NoApplyFun core node)
+    (fun hb => pool_node_narrow_no_apply hb) hp pge k hk).1
 
 /-- **`LiteralsLinked core`** (`LiftHopF0Reference`) from the narrow check: a kept `ConstLiteral`
 writes a `Term` value of a pool node, and the whole pool converts. -/
