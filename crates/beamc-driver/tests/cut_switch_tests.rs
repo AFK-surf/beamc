@@ -59,7 +59,7 @@ fn a_literal_pool_address_is_refused_by_route_b() {
         m.functions[fi].ops.insert(ret, op);
         let (certs, why) = beamc_oracle::cut_cert::cut_certs_any(&low, &m);
         let sigs: Vec<(u32, u32)> = m.functions.iter().map(|f| (f.nparams, f.nrets)).collect();
-        (check_function_cut(&low, Target::LinuxX86_64, &m, &certs, &sigs, fi), why[fi].clone())
+        (check_function_cut(&low, Target::LinuxX86_64, &m, &certs, &sigs, fi, &vec![beamc_core::witness::ValFact::Any; low.functions[fi].ssa.val_types.len()]), why[fi].clone())
     };
     let dst = 11;
     let (mov, why) = with(MachOp::MovRI { dst, imm: 0 });
