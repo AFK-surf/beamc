@@ -85,7 +85,7 @@ jobs:
         run: |
           # gdb is first needed by the probes after the builds: install it alongside them
           # (NEEDRESTART_MODE=l: needrestart lists the services to restart instead of scanning and restarting them)
-          nohup setsid bash -c 'sudo apt-get update -qq && sudo NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get install -y -qq gdb; echo $? > "$RUNNER_TEMP/gdb.rc"' \
+          nohup setsid bash -c 'sudo apt-get update -qq && sudo NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends gdb; echo $? > "$RUNNER_TEMP/gdb.rc"' \
             > "$RUNNER_TEMP/gdb.log" 2>&1 < /dev/null &
       - name: Install Rust toolchain
         id: rust

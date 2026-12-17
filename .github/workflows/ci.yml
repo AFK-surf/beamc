@@ -414,7 +414,7 @@ jobs:
       - name: Install x86-64 binutils, and clippy
         if: steps.check-paths.outputs.skip != 'true'
         run: |
-          (sudo apt-get update -qq && sudo NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get install -y -qq binutils-x86-64-linux-gnu) \
+          (sudo apt-get update -qq && sudo NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends binutils-x86-64-linux-gnu) \
             > "$RUNNER_TEMP/apt.log" 2>&1 &
           apt=$!
           clippy=0
@@ -577,8 +577,8 @@ jobs:
           # Install clang/llvm and fetch the JS host package's tools and browser image while the compiler builds.
           (
             if ! clang --print-targets 2>/dev/null | grep -q wasm32 || ! command -v llvm-ar >/dev/null 2>&1; then
-              sudo apt-get update
-              sudo apt-get install -y clang llvm
+              sudo apt-get update -qq
+              sudo NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends clang llvm
             fi
           ) > "$RUNNER_TEMP/wasm-apt.log" 2>&1 &
           apt=$!
