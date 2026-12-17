@@ -83,7 +83,8 @@ def BootArgs {World : Type} (funs : FunSignatures) (args : List FullVal) (proces
 
 /-- An immediate value is a legacy term of no heap words: the empty heap view reads no word, so
 only an immediate `RefinesVal` represents it there. -/
-theorem argFits_of_immediate {v : FullVal} (h : ImmediateValue v) : BootArgsHeap.ArgFits v 0 := by
+theorem argFits_of_immediate {v : FullVal} (h : ImmediateValue v) (np : ∀ e, v ≠ .port e) :
+    BootArgsHeap.ArgFits v 0 := by
   obtain ⟨w, hw⟩ := h
   cases hw ⟨fun _ => none, fun _ => none⟩ with
   | binary _ _ b => cases b <;> simp_all
@@ -93,6 +94,9 @@ theorem argFits_of_immediate {v : FullVal} (h : ImmediateValue v) : BootArgsHeap
   | closure _ _ _ hd => simp at hd
   | flatMap _ _ _ _ _ hd => simp at hd
   | hamtMap _ _ _ _ _ hd => simp at hd
+  | exportFun _ _ hd => simp at hd
+  | ref _ _ hd => simp at hd
+  | port _ => exact absurd rfl (np _)
   | legacy r _ =>
     obtain ⟨old, r, rfl⟩ := r
     generalize wordU w = u at r
@@ -115,14 +119,14 @@ theorem argFits_of_immediate {v : FullVal} (h : ImmediateValue v) : BootArgsHeap
 argument takes no heap word). -/
 theorem BootArgs.of_immediate {World : Type} {funs : FunSignatures} {args : List FullVal}
     {process : Process World} (len : args.length ≤ maxEntryArgs)
-    (each : ∀ value ∈ args, ValidEntryValue funs value ∧ ImmediateValue value)
+    (each : ∀ value ∈ args, ValidEntryValue funs value ∧ ImmediateValue value ∧ ∀ e, value ≠ .port e)
     (empty : process.mailbox.messages = []) : BootArgs funs args process := by
   refine ⟨len, fun v m => (each v m).1, ⟨args.map fun _ => 0, ?_, by simp⟩, empty⟩
   clear len empty
   induction args with
   | nil => exact .nil
   | cons a rest ih =>
-    exact .cons (argFits_of_immediate (each a (List.mem_cons_self ..)).2)
+    exact .cons (argFits_of_immediate (each a (List.mem_cons_self ..)).2.1 (each a (List.mem_cons_self ..)).2.2)
       (ih fun v m => each v (List.mem_cons_of_mem _ m))
 
 /-- The return word of the boot frame on x86-64: the call into the entry pushed it at `rsp`

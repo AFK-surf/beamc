@@ -42,7 +42,8 @@ errors = []
 stats, fails = run(evs)
 if fails:
     errors.append("recorded events fail: %r" % fails)
-for key in ("c16-checked", "funidx-checked", "c17-local", "c17-badarity", "c17-badfun", "c17-export-row-not-covered"):
+for key in ("c16-checked", "funidx-checked", "c17-local", "c17-badarity", "c17-badfun", "c17-export-entry",
+            "c17-export-builtin", "c17-export-badarity", "c17-export-undef"):
     if not any(k[1] == key and n > 0 for k, n in stats.items()):
         errors.append("recorded events: no %s" % key)
 if any(k[1] in ("fun-undecided", "c16-module-undecided", "fun-regions-incomplete", "funidx-undecided") for k in stats):
@@ -84,6 +85,19 @@ MUTATIONS = [
     ("badarity class throw", "badarity", lambda e: fo(e).__setitem__("excClass", 1), "C17 applyFun badarity class"),
     ("badfun reason badarity", "badfun", lambda e: fo(e)["excReason"][1].__setitem__(0, ["atom", 12]), "C17 applyFun badfun"),
     ("badfun class exit", "badfun", lambda e: fo(e).__setitem__("excClass", 3), "C17 applyFun badfun class"),
+    # C17's export arm (FullRepr.exportFun, resolveMfa)
+    ("export other entry", "export", lambda e: fo(e).__setitem__("rax_sym", "beamx.sfrows.loop in section .text"),
+     "C17 applyFun export entry"),
+    ("export argument changed", "export", lambda e: fo(e)["x"].__setitem__(0, ["int", 8]), "C17 applyFun export x registers"),
+    ("export builtin through an entry", "export_builtin",
+     lambda e: fo(e).__setitem__("rax_sym", "beamx.erlang.get_module_info in section .text"), "C17 applyFun export order"),
+    ("export badarity other fun", "export_badarity",
+     lambda e: fo(e)["reason_fun"].__setitem__("f", (43 << 6) | 0x0B), "C17 applyFun export badarity"),
+    ("export badarity Args", "export_badarity",
+     lambda e: fo(e)["excReason"][1][1][1][1].__setitem__(1, ["int", 7]), "C17 applyFun export badarity"),
+    ("export badarity class throw", "export_badarity", lambda e: fo(e).__setitem__("excClass", 1),
+     "C17 applyFun export badarity class"),
+    ("export undef class exit", "export_undef", lambda e: fo(e).__setitem__("excClass", 3), "C17 applyFun export raise class"),
 ]
 
 for name, ev, alter, clause in MUTATIONS:
@@ -133,7 +147,59 @@ st, _ = run(copy.deepcopy(evs), None)
 if not st[("rt.MakeFun", "funidx-undecided")] or st[("rt.MakeFun", "funidx-checked")]:
     errors.append("no table not counted undecided: %r" % dict(st))
 
+# the export arm's not-covered / count-only cases: each counted under its own key, none red
+COUNTED = [
+    ("export cell with arity word 300", "export", lambda e: fi(e)["fun"].__setitem__("arity_word", (300 << 4) | 0xF),
+     "c17-export-no-repr-row-not-covered"),
+    ("export applied with 257 arguments", "export", lambda e: fi(e).__setitem__("a2", 257), "c17-beyond-max-args"),
+    ("admitted builtin raising", "export_builtin",
+     lambda e: (fo(e).__setitem__("rax", 0), fo(e).__setitem__("excClass", 1)), "c17-export-builtin-raised"),
+    ("builtin outside ADMITTED", "export_builtin",
+     lambda e: fi(e)["fun"].__setitem__("f", (50 << 6) | 0x0B), "c17-export-nonadmitted-builtin-row-not-covered"),
+]
+for name, ev, alter, key in COUNTED:
+    events = copy.deepcopy(evs)
+    alter(by(ev, events))
+    st, f = run(events)
+    if st[("rt.ApplyFun", key)] != 1 or f:
+        errors.append("%s: not counted as %s alone (%r %r)" % (name, key, dict(st), f))
+
+# an export of erlang:apply/2,3 is the row's no-behaviour case (APPLY-VIA-CALLFUN-MACH), not checked
+events = copy.deepcopy(evs)
+ex = by("export_badarity", events)
+fi(ex)["fun"].update({"m": (25 << 6) | 0x0B, "f": (77 << 6) | 0x0B, "arity_word": (2 << 4) | 0xF})
+atoms_apply = atoms + ["?"] * max(0, 78 - len(atoms))
+atoms_apply[77] = "apply"
+st, ids, f = collections.Counter(), {}, []
+for e in events:
+    check.fun_check(e, st, lambda cl, msg: f.append(cl), atoms_apply, ids, EXC_ERROR)
+if st[("rt.ApplyFun", "c17-export-apply-row-not-covered")] != 1 or f:
+    errors.append("export of erlang:apply/2 not counted apart: %r %r" % (dict(st), f))
+
+# a local closure past CTX_X_MAX_ARGS (300 captures): `resolve_local_fun` raises
+# system_limit (exports.rs:1810-1813); counted and checked, red when it returns an entry or another
+# reason
+atoms_sl = atoms + ["?"] * max(0, 91 - len(atoms))
+atoms_sl[90] = "system_limit"
+def system_limit_run(rax, reason):
+    events = copy.deepcopy(evs)
+    e = by("local3", events)
+    fi(e)["fun"]["caps"] = (fi(e)["fun"]["caps"] * 300)[:300]
+    fo(e).update({"rax": rax, "excClass": EXC_ERROR, "excReason": reason})
+    st, f = collections.Counter(), []
+    for ev in events:
+        check.fun_check(ev, st, lambda cl, msg: f.append(cl), atoms_sl, {}, EXC_ERROR)
+    return st, f
+st, f = system_limit_run(0, ["atom", 90])
+if st[("rt.ApplyFun", "c17-system-limit")] != 1 or f:
+    errors.append("system_limit closure not passed: %r %r" % (dict(st), f))
+for name, rax, reason in (("system_limit returning an entry", 0x1234, ["atom", 90]),
+                          ("system_limit with another reason", 0, ["atom", 12])):
+    _, f = system_limit_run(rax, reason)
+    if "C17 applyFun system_limit" not in f:
+        errors.append("%s: C17 applyFun system_limit not red (got %r)" % (name, f))
+
 for e in errors:
     print("FAIL", e)
-print("test_fun_check: %d alterations, %s" % (len(MUTATIONS) + len(TABLE_ALTERATIONS) + 4, "ok" if not errors else "%d failed" % len(errors)))
+print("test_fun_check: %d alterations, %s" % (len(MUTATIONS) + len(TABLE_ALTERATIONS) + len(COUNTED) + 7, "ok" if not errors else "%d failed" % len(errors)))
 sys.exit(1 if errors else 0)
