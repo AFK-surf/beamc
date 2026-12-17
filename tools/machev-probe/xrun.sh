@@ -45,6 +45,25 @@ status=0
 python3 "$here/xcheck.py" "$out/xentry.jsonl" --expect boot_entry,beamrt_process_trampoline --expect-layout --expect-heap \
   --funtab "$out/xfuntab.json" > "$out/xcheck.txt" || status=$?
 cat "$out/xcheck.txt"
+# U-LOAD-USER-ENTRY: a program without OTP's boot (entry xuser:main/0), whose group leader is
+# beamrt's native I/O server; its {put_chars, unicode, xuser, chars, Args} request makes the server
+# enter xuser:chars/1 through beamrt_call_xentry from stdio::user_entry. Same runtime, so the same
+# Process layout (xlayout.json).
+erlc -o "$out/xwd" "$here/xuser.erl"
+"$target/release/beamc" --target x86_64-linux --emit exe --keep-symbols --entry xuser:main/0 \
+  --runtime "$rt_target/runtime/libbeamrt.a" -o "$out/xuser.exe" "$out/xwd/xuser.beam"
+(cd "$out/xwd" && timeout 60 ../xuser.exe) | tee "$out/xuser.out"
+grep -q "user_entry 3 bin" "$out/xuser.out" || { echo "xuser.exe: the I/O server did not print xuser:chars/1's result"; exit 2; }
+(cd "$out/xwd" && XPROBE_OUT="$out/xuser.jsonl" XPROBE_LAYOUT="$out/xlayout.json" timeout 300 \
+  gdb -q -batch -x "$here/xprobe.py" --args "$out/xuser.exe" > "$out/xugdb.log" 2>&1)
+python3 "$here/funtab-extract.py" "$out/xuser.exe" "$out/xufuntab.json" --packed
+ustatus=0
+python3 "$here/xcheck.py" "$out/xuser.jsonl" --expect user_entry --expect-layout --expect-heap \
+  --funtab "$out/xufuntab.json" > "$out/xucheck.txt" || ustatus=$?
+cat "$out/xucheck.txt"
+[ "$status" -eq 0 ] || [ "$status" -eq 3 ] || exit "$status"
+[ "$ustatus" -eq 0 ] || [ "$ustatus" -eq 3 ] || exit "$ustatus"
+[ "$ustatus" -eq 3 ] && status=3
 if [ "$status" -eq 3 ]; then
   echo "::warning title=x-entry check::clause failures at beamrt_call_xentry, see xcheck.txt"
   [ "${MACHEV_PROBE_STRICT:-0}" = 1 ] && exit 3

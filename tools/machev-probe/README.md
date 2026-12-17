@@ -114,6 +114,10 @@ if any entry was checked without them. The clauses it cannot decide are rows of
 `xrun.sh` builds OTP's boot (erts, kernel, stdlib and `xhello.erl`, entry `init:boot/1`,
 `start.boot`): `boot_entry` reaches the on-load functions and `init:boot/1`, `apply_entry` every
 spawn. CI runs it after `run.sh`, in the same report mode.
+Then it builds `xuser.erl` without OTP's boot (entry `xuser:main/0`): its group leader is beamrt's
+native I/O server, and a `{put_chars, unicode, xuser, chars, Args}` request makes the server enter
+`xuser:chars/1` through `beamrt_call_xentry` from `stdio::user_entry`; `xcheck.py --expect user_entry`
+checks that entry with the same clauses (`U-LOAD-USER-ENTRY`).
 
 ## Nested-binary collection check (`gcrun.sh`)
 
