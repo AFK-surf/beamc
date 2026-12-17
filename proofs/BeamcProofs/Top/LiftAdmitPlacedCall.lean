@@ -167,7 +167,7 @@ theorem closure_next_cases {runtime : Runtime World} {exports : Exports} {funs :
           exact raise_exits (s := { ((s.charge runtime 1).2.charge runtime cost).2 with
             process := { ((s.charge runtime 1).2.charge runtime cost).2.process with world } }) clear stackClear step
     | unwrapped _ _ _ => cases unwrapped with
-      | appliedUnwrap _ u | closureUnwrap _ u => cases u
+      | closureUnwrap _ u => cases u
   · rw [stuck] at step
     cases step
 
@@ -200,7 +200,7 @@ theorem closure_callee (pi : PlacedInputs) {runtime : Runtime World} {core : ssa
       (calleeEntry_of_unwrapped pi.exportEntry uniqueIds setting tailBif.codeFits tailBif.exportsNotBuiltin
         (localEntry_of_tables pi.closureTables setting allowed tailBif) enters targetResolves)
   · exact .unwrapBuiltin unwrapped
-      (LiftB0Resolve.resolution_transfer_unwrapped_other (fun _ _ h => nomatch h) unwrapped classes)
+      (LiftB0Resolve.resolution_transfer_unwrapped_other (by intro _ _ h; cases h) unwrapped classes)
       sameModule invoked
 
 /-- The folded source instruction of a placed closure call (`callFun … (.keep 0)`): the tail closure

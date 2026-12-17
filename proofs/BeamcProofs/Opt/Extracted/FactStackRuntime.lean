@@ -107,7 +107,7 @@ structure RuntimeReplayInputs (p : ssa.SsaProgram) (w : Slice witness.FuncFactsW
   builtins : ∀ {fi : Usize} {f base} {code : ReferenceFunctionCode program f base},
     p.functions.val[fi.val]? = some f → BifDestinationFacts code runtime fi
   /-- `NO-ERLANG-MODULE`: no export of the program is `erlang:apply/2,3` to the runtime. -/
-  calleesNotApply : Fold.CalleesNotApply runtime p
+  calleesNotApply : BeamcProofs.Opt.FullPassSound.Fold.CalleesNotApply runtime p
   float : ∀ {run : opt.facts.CheckRun} {fi : Usize} {f base} {code : ReferenceFunctionCode program f base}
     {table : alloc.vec.Vec witness.ValFact}, CheckerRun p w run facts →
     p.functions.val[fi.val]? = some f → run.facts.vals.val[fi.val]? = some table →

@@ -15,6 +15,21 @@ In the certified build no module is named `erlang` (`NO-ERLANG-MODULE`). -/
 def CalleesNotApply (runtime : Runtime World) (core : ssa.SsaProgram) : Prop :=
   ∀ m n k id, (CoreToFullSsa.programLink (funIndex := none) core).exportId m n k = some id → runtime.isApply m n k = false
 
+/-- A program whose exports all have arity other than 2 and 3 has no apply callee, for every
+runtime. -/
+theorem CalleesNotApply.of_arity {core : ssa.SsaProgram}
+    (off : ∀ e ∈ core.exports.val, e.2.2.1.val ≠ 2 ∧ e.2.2.1.val ≠ 3) (runtime : Runtime World) :
+    CalleesNotApply runtime core := by
+  intro m n k id found
+  rw [CoreToFullSsa.programLink_exportId] at found
+  obtain ⟨e, member, hit⟩ := List.exists_of_findSome?_eq_some found
+  obtain ⟨two, three⟩ := off e member
+  by_cases hm : e.1.val = m ∧ e.2.1.val = n ∧ e.2.2.1.val = k
+  · obtain ⟨_, _, rfl⟩ := hm
+    unfold Runtime.isApply
+    simp [two, three]
+  · simp [hm] at hit
+
 /-- A successful linked direct call enters the exact production callee.
 The reference step charges reductions and reads the original operands,
 including worker calls and cross-module imports. -/
