@@ -161,6 +161,15 @@ jobs:
           if [ -x "$gcc_ld_dir/ld.lld" ]; then
             target_var="CARGO_TARGET_$(printf '%s' "$rust_host" | tr '[:lower:]-' '[:upper:]_')_RUSTFLAGS"
             echo "$target_var=-C link-arg=-Wl,--export-dynamic-symbol=enif_* -C link-arg=-B$gcc_ld_dir -C link-arg=-fuse-ld=lld" >> "$GITHUB_ENV"
+            # The programs the tests build link like `beamc` does (`link::select_linker`: LLD
+            # when `ld.lld` is on PATH). The runner image has no `ld.lld`, so those links ran
+            # GNU ld on the runtime archive, several times slower: give them this same rust-lld
+            # (`ld.lld` only, not the directory's `wasm-ld` / `ld64.lld`).
+            if ! command -v ld.lld > /dev/null; then
+              mkdir -p "$RUNNER_TEMP/ld-lld"
+              ln -s "$gcc_ld_dir/ld.lld" "$RUNNER_TEMP/ld-lld/ld.lld"
+              echo "$RUNNER_TEMP/ld-lld" >> "$GITHUB_PATH"
+            fi
           fi
       - name: Compute daily Cargo cache bucket
         if: steps.check-paths.outputs.skip != 'true'
@@ -337,6 +346,15 @@ jobs:
           if [ -x "$gcc_ld_dir/ld.lld" ]; then
             target_var="CARGO_TARGET_$(printf '%s' "$rust_host" | tr '[:lower:]-' '[:upper:]_')_RUSTFLAGS"
             echo "$target_var=-C link-arg=-Wl,--export-dynamic-symbol=enif_* -C link-arg=-B$gcc_ld_dir -C link-arg=-fuse-ld=lld" >> "$GITHUB_ENV"
+            # The programs the tests build link like `beamc` does (`link::select_linker`: LLD
+            # when `ld.lld` is on PATH). The runner image has no `ld.lld`, so those links ran
+            # GNU ld on the runtime archive, several times slower: give them this same rust-lld
+            # (`ld.lld` only, not the directory's `wasm-ld` / `ld64.lld`).
+            if ! command -v ld.lld > /dev/null; then
+              mkdir -p "$RUNNER_TEMP/ld-lld"
+              ln -s "$gcc_ld_dir/ld.lld" "$RUNNER_TEMP/ld-lld/ld.lld"
+              echo "$RUNNER_TEMP/ld-lld" >> "$GITHUB_PATH"
+            fi
           fi
       - name: Compute daily Cargo cache bucket
         if: steps.check-paths.outputs.skip != 'true'
