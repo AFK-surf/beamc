@@ -1,5 +1,6 @@
 import BeamcProofs.RouteB.Checker.JustifiesWord
 import BeamcProofs.RouteB.Derive.DerivePathVal
+import BeamcProofs.SsaSym.SrcWalk
 
 /-! # `JustifiesWord` (rule 9, word layer): the proof (B3)
 
@@ -323,5 +324,20 @@ theorem justifiesWord {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSy
     exfalso
     unfold certcheck_mach.path_check.justifies at h
     simp at h
+
+/-- **Link** (Fable 12-17 01:54 P2-1): rule 8's walk invariant `DecidedTrue` gives the value-layer
+disjunct of rule 9's `CondTrue` for every decided entry on a non-word node, so one fact about
+`decided` serves both `JustifiesFails` and `JustifiesWord`. -/
+theorem condTrue_of_decidedTrue {E : BeamcProofs.SsaSym.Env} {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {ps : certcheck_mach.path_check.P} (ρ : Nat → BitVec 64)
+    (h : BeamcProofs.SsaSym.Ext.DecidedTrue E (BeamcProofs.SsaSym.Ext.absArena ar) ps) :
+    ∀ p ∈ ps.decided.val, ¬ IsWordNode ar p.1.val → CondTrue E ar ρ p.1.val p.2 := by
+  intro p hp hnw
+  refine .inl ⟨hnw, h p hp ?_⟩
+  rintro ⟨w, hw⟩
+  apply hnw
+  simp only [BeamcProofs.SsaSym.Ext.absArena, List.getElem?_map, Option.map_eq_some_iff] at hw
+  obtain ⟨n, hn, hw⟩ := hw
+  exact ⟨n, w, hn, hw⟩
 
 end BeamcProofs.RouteB.Cut.Word

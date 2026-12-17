@@ -2926,7 +2926,9 @@ def OkStep (Ok : ssa_sym.sym.Arena → BeamcCore.CertCheck.certcheck_mach.path_c
     a2.overflow = false → (absArena a2).length + 4 < NONE →
     Ok a1 q1 → Ok a2 q1 ∧ Ok a2 q2
 
-/-- `Ok` reads only the walk's literals (`lits`, `lit_at`) and its alive sets (`alive`, Fable 00:49 P1-2). -/
+/-- `Ok` reads only the walk's literals (`lits`, `lit_at`), its alive sets (`alive`, Fable 00:49 P1-2) and
+its decided entries (`decided`): rule 8's generic `Ok` may carry `DecidedTrue`; `RunOk`'s `Ok` reads only the
+first three, so it meets this a fortiori (Fable 01:54 P2-3). -/
 def OkLits (Ok : ssa_sym.sym.Arena → BeamcCore.CertCheck.certcheck_mach.path_check.P → Prop) : Prop :=
   ∀ a q q', q'.lits = q.lits → q'.lit_at = q.lit_at → q'.alive = q.alive → q'.decided = q.decided →
     Ok a q → Ok a q'
