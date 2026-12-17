@@ -721,6 +721,24 @@ fn admitted_prims_match_the_lean_spec() {
     }
 }
 
+/// Every F0 builtin resolves builtin-first (`ssa::bifs::bif_first`, which the runtime's
+/// `exports::bif_first_key` calls): `RowSem.applyFun`'s export arm and `resolveMfa` take an
+/// admitted builtin before the program's export of the same name (`Sim/MachEv.lean` `resolveMfa`);
+/// an admitted name that is not `bif_first` would make the runtime return the export's x-entry
+/// instead.
+#[test]
+fn f0_builtins_are_bif_first() {
+    for e in super::table::ADMITTED {
+        assert!(
+            crate::ssa::bifs::bif_first(e.module, e.function, e.arity as u32),
+            "{}:{}/{} is admitted but not bif_first",
+            e.module,
+            e.function,
+            e.arity
+        );
+    }
+}
+
 #[test]
 fn f0_builtins_match_the_lean_spec() {
     let text = include_str!(concat!(
