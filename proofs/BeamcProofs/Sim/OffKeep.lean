@@ -12,8 +12,8 @@ Those edges change no ghost state (`proc`, `stackLo`, `stackTop`), so the pair c
 through memory. The single premise is `KeepsOff`: every byte the edge changes lies outside every
 `off` word and outside the `ctx.heap_limit` word (which `OffSeparated` reads). `StepWritesKeep`
 states it per edge for the bytes the edge may write: the `Store` word, the two words `DivRem`
-saves below SP on x86-64, the return address a call pushes on x86-64, and the frame `FrameEnter`
-claims.
+saves below SP on x86-64, the return address a call pushes on x86-64, the frame `FrameEnter`
+claims, and the `ctx` x registers an x-entry stub shifts arguments past `cArgs` into.
 
 The region lemmas discharge it from where compiled code stores: a word of the young generation
 below `heap_limit` (`wordKeeps_young`), of the process stack (`wordKeeps_stack`,
@@ -44,6 +44,11 @@ def OffByte (prog : Prog) (s : State W) (p : BitVec 64) : Prop :=
 def LimitByte (abi : Abi) (s : State W) (p : BitVec 64) : Prop :=
   ∃ i < 8, p = s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff .heapLimit) + BitVec.ofNat 64 i
 
+/-- Byte `p` belongs to the `ctx.x_extra` pointer word (`XExtraSep` reads it; compiled code never
+writes it, nparams item 3). -/
+def XPtrByte (abi : Abi) (s : State W) (p : BitVec 64) : Prop :=
+  ∃ i < 8, p = s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff .xExtra) + BitVec.ofNat 64 i
+
 /-- Byte `p` belongs to an off-heap binary of `proc.bins`: its 40-byte `RcBinary` header or its
 payload `[data, data + len)` (`BinsInMem` / `BinsSeparated` read them). -/
 def BinsByte (s : State W) (p : BitVec 64) : Prop :=
@@ -55,7 +60,7 @@ def BinsByte (s : State W) (p : BitVec 64) : Prop :=
 /-- Byte `p` may be written without touching `OffInMem` / `OffSeparated` / `BinsInMem` /
 `BinsSeparated`. -/
 def ByteKeeps (abi : Abi) (prog : Prog) (s : State W) (p : BitVec 64) : Prop :=
-  ¬ OffByte prog s p ∧ ¬ LimitByte abi s p ∧ ¬ BinsByte s p
+  ¬ OffByte prog s p ∧ ¬ LimitByte abi s p ∧ ¬ BinsByte s p ∧ ¬ XPtrByte abi s p
 
 /-- The word at `a` may be written. -/
 def WordKeeps (abi : Abi) (prog : Prog) (s : State W) (a : BitVec 64) : Prop :=
@@ -193,9 +198,16 @@ theorem localOp_keepsOff {abi : Abi} {prog : Prog} {s : State W} {ops : List mac
     obtain ⟨k1, k2⟩ := w.2 rem (opAt _ hop) hs
     exact keepsOff_write64 (keepsOff_write64 keepsOff_refl k1) k2
 
+/-- An indirect call or tail jump from `s` enters function `f` through its x-entry stub. -/
+def XEntryTo (prog : Prog) (s : State W) (f : Nat) : Prop :=
+  s.outcome = .running ∧
+    ((∃ r sp, prog.opAt s.func s.m.pc = some (.CallInd r sp) ∧ prog.funcAt (s.m.regs r.val) = some f) ∨
+      ∃ r, prog.opAt s.func s.m.pc = some (.TailJmpInd r) ∧ prog.funcAt (s.m.regs r.val) = some f)
+
 /-- **What a non-runtime edge from `s` may write**, per edge: the local stores, the return address
-a call pushes on x86-64 (at `SP - raPush`), and the frame `[SP - frame, SP)` a `FrameEnter`
-claims. Return, tail, `FrameExit` and `Trap` write nothing. -/
+a call pushes on x86-64 (at `SP - raPush`), the frame `[SP - frame, SP)` a `FrameEnter`
+claims, and the x registers `x[j]`, `|cArgs| + j < nparams f`, an x-entry stub into `f` shifts arguments
+into (`XEntryPost`: `ctx.x_regs[j]`, or the overflow buffer at `ctx.x_extra`). Return, direct tail, `FrameExit` and `Trap` write nothing. -/
 def StepWritesKeep (arch : Arch) (abi : Abi) (prog : Prog) (s : State W) : Prop :=
   LocalWritesKeep abi prog s ∧
   ((∃ f sp, prog.opAt s.func s.m.pc = some (.CallFunc f sp)) ∨
@@ -204,7 +216,27 @@ def StepWritesKeep (arch : Arch) (abi : Abi) (prog : Prog) (s : State W) : Prop 
     WordKeeps abi prog s (s.m.regs arch.spReg - BitVec.ofNat 64 arch.raPush)) ∧
   (∀ frame, prog.opAt s.func s.m.pc = some (.FrameEnter frame) →
     ∀ p, (p - (s.m.regs arch.spReg - BitVec.ofNat 64 frame.val)).toNat < frame.val →
-      ByteKeeps abi prog s p)
+      ByteKeeps abi prog s p) ∧
+  (∀ f, XEntryTo prog s f → ∀ j, arch.cArgs.length + j < prog.nparams f →
+    WordKeeps abi prog s (xAddr abi s.proc.ctxAddr (ctxWord abi s .xExtra) j))
+
+/-- The x-entry stub's shift writes only words that may be written. -/
+theorem keepsOff_xentryMem {arch : Arch} {abi : Abi} {prog : Prog} {s : State W} {mem : Memory}
+    {xeA : BitVec 64} {xWords : Nat → BitVec 64} {n : Nat} (h : KeepsOff abi prog s mem)
+    (w : ∀ j, arch.cArgs.length + j < n → WordKeeps abi prog s (xAddr abi s.proc.ctxAddr xeA j)) :
+    KeepsOff abi prog s (xentryMem arch abi s.proc.ctxAddr xeA xWords n mem) := by
+  unfold xentryMem
+  have hw : ∀ j ∈ List.range (n - arch.cArgs.length),
+      WordKeeps abi prog s (xAddr abi s.proc.ctxAddr xeA j) :=
+    fun j hj => w j (by have := List.mem_range.mp hj; omega)
+  clear w
+  generalize List.range (n - arch.cArgs.length) = l at hw
+  induction l generalizing mem with
+  | nil => exact h
+  | cons j l ih =>
+    simp only [List.foldl_cons]
+    exact ih (keepsOff_write64 h (hw j (List.mem_cons_self ..)))
+      fun j' hj' => hw j' (List.mem_cons_of_mem _ hj')
 
 private theorem call_keepsOff {arch : Arch} {abi : Abi} {prog : Prog} {s : State W}
     {ra : BitVec 64} {env : MachConsts} {m' : MState}
@@ -237,11 +269,12 @@ theorem machEvStep_frame {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable
   | rtCall _ _ _ hrow => exact .inl ⟨_, hrow⟩
   | callFunc _ hop _ _ _ hpost =>
     exact .inr ⟨rfl, rfl, rfl, call_keepsOff hpost (w.2.1 (.inl ⟨_, _, hop⟩))⟩
-  | callInd _ hop _ _ _ hpost hx =>
+  | callInd running hop hf _ _ hpost hx =>
     have k := call_keepsOff hpost (w.2.1 (.inr ⟨_, _, hop⟩))
     refine .inr ⟨rfl, rfl, rfl, ?_⟩
     dsimp only
-    rw [hx.2.2.2.2.1]; exact k
+    rw [hx.2.2.2.2.1]
+    exact keepsOff_xentryMem k (w.2.2.2 _ ⟨running, .inl ⟨_, _, hop, hf⟩⟩)
   | ret _ _ _ _ _ hpost =>
     obtain ⟨-, -, hmem, -⟩ := hpost
     refine .inr ⟨rfl, rfl, rfl, ?_⟩
@@ -253,11 +286,12 @@ theorem machEvStep_frame {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable
     refine .inr ⟨rfl, rfl, rfl, ?_⟩
     dsimp only
     rw [hmem]; exact keepsOff_refl
-  | tailInd _ _ _ _ hpost hx =>
+  | tailInd running hop hf _ hpost hx =>
     obtain ⟨-, hmem, -⟩ := hpost
     refine .inr ⟨rfl, rfl, rfl, ?_⟩
     dsimp only
-    rw [hx.2.2.2.2.1, hmem]; exact keepsOff_refl
+    rw [hx.2.2.2.2.1, hmem]
+    exact keepsOff_xentryMem keepsOff_refl (w.2.2.2 _ ⟨running, .inr ⟨_, hop, hf⟩⟩)
   | xret _ _ _ _ _ _ hpost =>
     obtain ⟨-, -, hmem, -⟩ := hpost
     refine .inr ⟨rfl, rfl, rfl, ?_⟩
@@ -271,7 +305,7 @@ theorem machEvStep_frame {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable
     refine .inr ⟨rfl, rfl, rfl, ?_⟩
     intro p hp
     by_contra hk
-    exact hp (hout p fun hin => hk (w.2.2 _ hop p hin))
+    exact hp (hout p fun hin => hk (w.2.2.1 _ hop p hin))
   | frameExit _ _ _ hpost =>
     unfold FrameExitPost at hpost
     obtain ⟨-, -, -, -, hmem, -⟩ := hpost
@@ -319,13 +353,17 @@ theorem byteKeeps_young {arch : Arch} {abi : Abi} {prog : Prog} {s : State W} {p
     (hs : Separated arch abi s) (os : OffSeparated abi prog s) (bsep : BinsSeparated abi s)
     (lo : s.proc.youngLo.toNat ≤ p.toNat) (hi : p.toNat < (ctxWord abi s .heapLimit).toNat) :
     ByteKeeps abi prog s p := by
-  refine ⟨?_, ?_, not_binsByte bsep fun a len ⟨_, hy, _⟩ h1 h2 => by omega⟩
+  refine ⟨?_, ?_, not_binsByte bsep fun a len ⟨_, hy, _⟩ h1 h2 => by omega, ?_⟩
   · rintro ⟨a, ha, i, hi8, rfl⟩
     obtain ⟨nw, hy, -, -⟩ := os a ha
     rw [ofNat_add_toNat nw hi8] at lo hi
     omega
   · rintro ⟨i, hi8, rfl⟩
     obtain ⟨nw, hy, -⟩ := hs.2.2 .heapLimit trivial
+    rw [add_toNat nw hi8] at lo hi
+    omega
+  · rintro ⟨i, hi8, rfl⟩
+    obtain ⟨nw, hy, -⟩ := hs.2.2 .xExtra trivial
     rw [add_toNat nw hi8] at lo hi
     omega
 
@@ -345,13 +383,17 @@ theorem byteKeeps_stack {abi : Abi} {prog : Prog} {s : State W} {p : BitVec 64}
     (hs : CtxApart abi s) (os : OffSeparated abi prog s) (bsep : BinsSeparated abi s)
     (lo : s.stackLo.toNat ≤ p.toNat) (hi : p.toNat < s.stackTop.toNat) :
     ByteKeeps abi prog s p := by
-  refine ⟨?_, ?_, not_binsByte bsep fun a len ⟨_, _, hst, _⟩ h1 h2 => by omega⟩
+  refine ⟨?_, ?_, not_binsByte bsep fun a len ⟨_, _, hst, _⟩ h1 h2 => by omega, ?_⟩
   · rintro ⟨a, ha, i, hi8, rfl⟩
     obtain ⟨nw, -, hst, -⟩ := os a ha
     rw [ofNat_add_toNat nw hi8] at lo hi
     omega
   · rintro ⟨i, hi8, rfl⟩
     obtain ⟨nw, hst⟩ := hs .heapLimit trivial
+    rw [add_toNat nw hi8] at lo hi
+    omega
+  · rintro ⟨i, hi8, rfl⟩
+    obtain ⟨nw, hst⟩ := hs .xExtra trivial
     rw [add_toNat nw hi8] at lo hi
     omega
 
@@ -397,13 +439,18 @@ theorem wordKeeps_ctx {abi : Abi} {prog : Prog} {s : State W} {f : CtxField}
     (hapart : (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤
         (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff .heapLimit)).toNat ∨
       (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff .heapLimit)).toNat + 8 ≤
+        (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat)
+    (hapartX : (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤
+        (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff .xExtra)).toNat ∨
+      (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff .xExtra)).toNat + 8 ≤
         (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat) :
     WordKeeps abi prog s (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)) := by
   intro j hj
   obtain ⟨nwf, -⟩ := hs f hf
   obtain ⟨nwl, -⟩ := hs .heapLimit trivial
+  obtain ⟨nwx, -⟩ := hs .xExtra trivial
   have ep := add_toNat (b := s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)) nwf hj
-  refine ⟨?_, ?_, not_binsByte bsep fun a len ⟨_, _, _, hc⟩ h1 h2 => ?_⟩
+  refine ⟨?_, ?_, not_binsByte bsep fun a len ⟨_, _, _, hc⟩ h1 h2 => ?_, ?_⟩
   · rintro ⟨a, ha, i, hi8, he⟩
     obtain ⟨nw, -, -, hc⟩ := os a ha
     have := hc f hf
@@ -416,6 +463,10 @@ theorem wordKeeps_ctx {abi : Abi} {prog : Prog} {s : State W} {f : CtxField}
     omega
   · have := hc f hf
     rw [ep] at h1 h2
+    omega
+  · rintro ⟨i, hi8, he⟩
+    have e2 := congrArg BitVec.toNat he
+    rw [ep, add_toNat nwx hi8] at e2
     omega
 
 end MachEv
