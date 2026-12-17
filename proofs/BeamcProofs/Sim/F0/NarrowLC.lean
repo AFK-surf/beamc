@@ -27,15 +27,15 @@ variable {W : Type}
 the resumed lowered program, related at the boot state and the initial source state with nothing
 owed, whose related states satisfy the call-site guard, `WKAt`, the stack chain at a runtime call
 ahead, and `OffInMem ∧ BinsInMem`. -/
-theorem machSim_narrow_lc {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
+theorem machSim_narrow_lc {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
     {p : ssa.SsaProgram} {code : FullSsa.Program} {thunkOf : Nat → Option ThunkKind}
     {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {runtime : Runtime W}
     (archOk : ArchOk arch) (abiOk : AbiOk abi) (real : arch = Arch.x86 ∨ arch = Arch.a64)
     (xretNotEntry : prog.funcAt prog.xret = none)
-    (chk : Checked W arch abi prog cert p code thunkOf unpack exportOf)
+    (chk : Checked W arch abi prog cert p funIndex code thunkOf unpack exportOf)
     (xretNe : prog.xret ≠ 0)
-    (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e = some code)
+    (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e funIndex = some code)
     {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
     (boot : BootOk arch abi prog s0 fc process args)
@@ -68,15 +68,15 @@ satisfy the call-site guard, `WKAt`, the stack chain at a runtime call ahead, `O
 BinsInMem`, and are in flight on the live hop (`HopFlight` with the permitted stops `MidStop`:
 `flight_landing` gives `LandingVal` there); a related state that neither steps, nor ends, nor is
 at a permitted middle terminal is matched by a stuck lowered run. -/
-theorem machSim_narrow_live_lc {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
+theorem machSim_narrow_live_lc {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
     {p : ssa.SsaProgram} {code : FullSsa.Program} {thunkOf : Nat → Option ThunkKind}
     {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {runtime : Runtime W}
     (archOk : ArchOk arch) (abiOk : AbiOk abi) (real : arch = Arch.x86 ∨ arch = Arch.a64)
     (xretNotEntry : prog.funcAt prog.xret = none)
-    (chk : Checked W arch abi prog cert p code thunkOf unpack exportOf)
+    (chk : Checked W arch abi prog cert p funIndex code thunkOf unpack exportOf)
     (xretNe : prog.xret ≠ 0)
-    (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e = some code)
+    (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e funIndex = some code)
     (traces : TraceReprTotal abi)
     {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}

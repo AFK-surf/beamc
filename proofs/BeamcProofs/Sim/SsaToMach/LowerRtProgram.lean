@@ -927,23 +927,19 @@ theorem captureCounts_replaced {p : ssa.SsaProgram} {fi : Usize} {f g : ssa.SsaF
 
 /-- **One function replaced, on `programExt`.** The program with one function replaced by the
 function with runtime checks moved still translates under `programExt`. -/
-theorem replace_lowers_ext {p : ssa.SsaProgram} {fi : Usize}
+theorem replace_lowers_ext {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {p : ssa.SsaProgram} {fi : Usize}
     {f g : ssa.SsaFunction} (pAt : p.functions.val[fi.val]? = some f)
     (header : LowerRtPlacement.functionHeader g = LowerRtPlacement.functionHeader f)
     (same : SameShape f g) (rows : RowsMovedChecks f g) (sameRows : SameBlockRows f g)
     (waits : WaitsLast g)
     (handlers : ∀ e, handlerAt g e = handlerAt f e)
-    (makeFuns : g.blocks.val.flatMap Opt.Extracted.TcoConcrete.blockMakeFuns =
-      f.blocks.val.flatMap Opt.Extracted.TcoConcrete.blockMakeFuns)
     {external : Exports} {source : FullSsa.Program}
-    (lowered : programExt p external = some source) :
-    ∃ target, programExt (Opt.Extracted.Pipeline.replaceFunction p fi g) external = some target := by
+    (lowered : programExt p external funIndex = some source) :
+    ∃ target, programExt (Opt.Extracted.Pipeline.replaceFunction p fi g) external funIndex = some target := by
   obtain ⟨callee, ident⟩ := callee_of_header header
-  have captures : ∀ idx, (captureCounts (replaced p fi g)).lookup idx = (captureCounts p).lookup idx := by
-    intro idx; rw [captureCounts_replaced pAt makeFuns]
-  have funs := replace_closure_signatures pAt callee ident captures
+  have funs := replace_closure_signatures_with pAt callee ident funIndex
   have cover := replace_link_covers pAt callee ident funs
-  change ∃ target, programExt (replaced p fi g) external = some target
+  change ∃ target, programExt (replaced p fi g) external funIndex = some target
   rw [programExt_eq_with] at lowered ⊢
   apply programWith_of_members
   intro m h b member
@@ -1019,7 +1015,7 @@ theorem prefixed_succ (p : ssa.SsaProgram) (gs : List ssa.SsaFunction)
 
 /-- **Every intermediate program of the lowering is in the domain**: replacing the functions one
 by one by functions with checks moved keeps `programExt` defined. -/
-theorem prefixed_lowers {p : ssa.SsaProgram} {gs : List ssa.SsaFunction}
+theorem prefixed_lowers {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {p : ssa.SsaProgram} {gs : List ssa.SsaFunction}
     (hlen : gs.length = p.functions.val.length)
     (each : ∀ k (hk : k < p.functions.val.length),
       LowerRtPlacement.functionHeader (gs[k]'(by omega)) =
@@ -1027,12 +1023,10 @@ theorem prefixed_lowers {p : ssa.SsaProgram} {gs : List ssa.SsaFunction}
         SameShape p.functions.val[k] (gs[k]'(by omega)) ∧
         RowsMovedChecks p.functions.val[k] (gs[k]'(by omega)) ∧
         SameBlockRows p.functions.val[k] (gs[k]'(by omega)) ∧
-        (gs[k]'(by omega)).blocks.val.flatMap Opt.Extracted.TcoConcrete.blockMakeFuns =
-          p.functions.val[k].blocks.val.flatMap Opt.Extracted.TcoConcrete.blockMakeFuns ∧
         WaitsLast (gs[k]'(by omega)) ∧
         ∀ e, handlerAt (gs[k]'(by omega)) e = handlerAt p.functions.val[k] e)
-    {external : Exports} {source : FullSsa.Program} (lowered : programExt p external = some source) :
-    ∀ k ≤ p.functions.val.length, ∃ target, programExt (prefixed p gs k) external = some target := by
+    {external : Exports} {source : FullSsa.Program} (lowered : programExt p external funIndex = some source) :
+    ∀ k ≤ p.functions.val.length, ∃ target, programExt (prefixed p gs k) external funIndex = some target := by
   intro k
   induction k with
   | zero => intro _; exact ⟨source, by rw [prefixed_zero]; exact lowered⟩
@@ -1040,12 +1034,12 @@ theorem prefixed_lowers {p : ssa.SsaProgram} {gs : List ssa.SsaFunction}
     intro hk
     obtain ⟨mid, hmid⟩ := ih (by omega)
     obtain ⟨i, hi, step⟩ := prefixed_succ p gs hlen (k := k) (by omega)
-    obtain ⟨header, same, rows, sameRows, makeFuns, waits, handlers⟩ := each k (by omega)
+    obtain ⟨header, same, rows, sameRows, waits, handlers⟩ := each k (by omega)
     have at_ : (prefixed p gs k).functions.val[i.val]? = some p.functions.val[k] := by
       rw [prefixed_val p gs k hlen (by omega), hi, List.getElem?_append_right (by simp only [List.length_take]; omega)]
       simp [List.getElem?_drop, show min k gs.length = k by omega]
     rw [step]
-    exact replace_lowers_ext at_ header same rows sameRows waits handlers makeFuns hmid
+    exact replace_lowers_ext at_ header same rows sameRows waits handlers hmid
 
 /-- The last prefix is the lowered program. -/
 theorem prefixed_all (p : ssa.SsaProgram) (low : lower_rt.LowProgram)

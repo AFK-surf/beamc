@@ -88,8 +88,8 @@ def productionSource (link : BeamcProofs.Frontend.Linkage) (plan : LiftPlan)
   (LiftSourceNames.projectModules link plan literals).map fun (raw, names) =>
     LiftIndirect.foldClosureTails selected (LiftSourceNames.canonicalModules names raw)
 
-/-- The decoded closure creation at a production module index receives
-the function ID selected by that module's actual prepared label table. -/
+/-- The decoded closure creation at a production module index keeps its FunT index when that
+module's prepared label table names the entry's function. -/
 theorem production_closure_name
     {prog : BeamcCore.Lift.beam.BeamProgram} {plan : LiftPlan}
     {link : BeamcProofs.Frontend.Linkage} {literals : Nat → List (Option FullVal)}
@@ -110,7 +110,7 @@ theorem production_closure_name
     (fetch : source.fetch ⟨mc.mod_atom.val, pc⟩ = some (.reference (.exec
       (.makeFun (.local mc.mod_atom.val row.index.val arity)) args [dst]))) :
     (LiftSourceNames.canonicalModules names raw).fetch ⟨mc.mod_atom.val, pc⟩ =
-      some (.reference (.exec (.makeFun (.local mc.mod_atom.val callee.val arity)) args [dst])) := by
+      some (.reference (.exec (.makeFun (.local mc.mod_atom.val row.index.val arity)) args [dst])) := by
   have sourceIsInput := LiftProgram.prepared_program (deferOnLoad := false) prepared
   obtain ⟨_, _, namesAt, fetchAt⟩ := LiftSourceNames.project_module_at allProjected
     (sourceIsInput.symm ▸ moduleAt) contextAt named sourceProjected forward backward

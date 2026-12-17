@@ -338,7 +338,7 @@ theorem instr_side_exit_faithful : InstrSideExitFaithful := by
     | some p =>
       rcases p with ⟨callee, _⟩
       rw [h1] at htr; dsimp only at htr
-      cases h2 : link.funs callee.mod_atom.val id.val with
+      cases h2 : link.funs callee.mod_atom.val (link.closureKey callee.mod_atom.val id.val) with
       | none => rw [h2] at htr; cases htr
       | some fe =>
         rw [h2] at htr; dsimp only at htr
@@ -528,7 +528,7 @@ theorem instr_defs_faithful : InstrDefsFaithful := by
     | some p =>
       rcases p with ⟨callee, _⟩
       rw [h1] at htr; dsimp only at htr
-      cases h2 : link.funs callee.mod_atom.val id.val with
+      cases h2 : link.funs callee.mod_atom.val (link.closureKey callee.mod_atom.val id.val) with
       | none => rw [h2] at htr; cases htr
       | some fe =>
         rw [h2] at htr; dsimp only at htr
@@ -726,7 +726,7 @@ theorem instr_uses_faithful : InstrUsesFaithful := by
     | some p =>
       rcases p with ⟨callee, _⟩
       rw [h1] at htr; dsimp only at htr
-      cases h2 : link.funs callee.mod_atom.val id.val with
+      cases h2 : link.funs callee.mod_atom.val (link.closureKey callee.mod_atom.val id.val) with
       | none => rw [h2] at htr; cases htr
       | some fe =>
         rw [h2] at htr; dsimp only at htr

@@ -13,6 +13,8 @@ open ProgramSimulation (Steps)
 
 open BeamcProofs.Opt.Extracted.CoreToFullSsa (callEdge)
 
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+
 /-- A boxed direct call installed by the extended linker uses the resolved
 callee PC and slots. Its independent exception edge can be a direct
 landing or a production try trampoline. -/

@@ -43,11 +43,12 @@ variable {W : Type}
 /-- **The program-dependent premises of the hop** (`HopOkT True` but the model clauses), as the
 certified build's strict gate gives them. -/
 structure Checked (W : Type) (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cert)
-    (p : ssa.SsaProgram) (code : FullSsa.Program) (thunkOf : Nat → Option ThunkKind)
+    (p : ssa.SsaProgram) (funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable)
+    (code : FullSsa.Program) (thunkOf : Nat → Option ThunkKind)
     (unpack : BitVec 64 → Option (Nat × Nat × Nat))
     (exportOf : Nat → Nat → Nat → Option (BitVec 64)) : Prop where
   /-- P2 `checkFunc_wf` (decidable fields) and P1's placement lemma (`Placed`). -/
-  certWf : Cert.WellFormed arch prog p code cert
+  certWf : Cert.WellFormed arch prog p funIndex code cert
   /-- P2 `checkFunc_sound` (the entry template). -/
   entries : ∀ g fc, cert.funcs g = some fc →
     EntryCert arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) g fc
@@ -65,15 +66,15 @@ structure Checked (W : Type) (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cer
   certCover : ∀ g fc, cert.funcs g = some fc → ∀ pc, fc.RowAt pc → (fc.opAt pc).isSome
 
 /-- **The hop's premises for a strictly checked program.** -/
-theorem hopOkT_of_checked {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
+theorem hopOkT_of_checked {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
     {p : ssa.SsaProgram} {code : FullSsa.Program} {thunkOf : Nat → Option ThunkKind}
     {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
     (archOk : ArchOk arch) (abiOk : AbiOk abi) (xretNotEntry : prog.funcAt prog.xret = none)
-    (chk : Checked W arch abi prog cert p code thunkOf unpack exportOf)
+    (chk : Checked W arch abi prog cert p funIndex code thunkOf unpack exportOf)
     (xretNe : prog.xret ≠ 0)
-    (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e = some code) :
-    HopOkT True W arch abi prog cert p code thunkOf unpack exportOf where
+    (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e funIndex = some code) :
+    HopOkT True W arch abi prog cert p funIndex code thunkOf unpack exportOf where
   archOk := archOk
   abiOk := abiOk
   hv := f0_hv
@@ -98,15 +99,15 @@ theorem frameEnterTotal_of {arch : Arch} {prog : Prog} (real : arch = Arch.x86 �
 simulation of `MachEv` into the resumed lowered program, related at the boot state and the initial
 source state with nothing owed, whose related states satisfy the call-site guard (`f0_hopT`'s
 conclusion, the second hop of `BackendSim.simulates`). -/
-theorem machSim_narrow {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
+theorem machSim_narrow {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
     {p : ssa.SsaProgram} {code : FullSsa.Program} {thunkOf : Nat → Option ThunkKind}
     {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {runtime : Runtime W}
     (archOk : ArchOk arch) (abiOk : AbiOk abi) (real : arch = Arch.x86 ∨ arch = Arch.a64)
     (xretNotEntry : prog.funcAt prog.xret = none)
-    (chk : Checked W arch abi prog cert p code thunkOf unpack exportOf)
+    (chk : Checked W arch abi prog cert p funIndex code thunkOf unpack exportOf)
     (xretNe : prog.xret ≠ 0)
-    (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e = some code)
+    (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e funIndex = some code)
     {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
     (boot : BootOk arch abi prog s0 fc process args)
@@ -127,15 +128,15 @@ theorem machSim_narrow {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
 related states each take a step, end, or are at a permitted middle terminal (`MidStop`: a
 runtime fail-stop `Halts` or the stack-reservation exit `StackExit`); otherwise the lowered
 program gets stuck, which `SafeFrom` excludes. -/
-theorem machSim_narrow_live {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
+theorem machSim_narrow_live {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
     {p : ssa.SsaProgram} {code : FullSsa.Program} {thunkOf : Nat → Option ThunkKind}
     {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {runtime : Runtime W}
     (archOk : ArchOk arch) (abiOk : AbiOk abi) (real : arch = Arch.x86 ∨ arch = Arch.a64)
     (xretNotEntry : prog.funcAt prog.xret = none)
-    (chk : Checked W arch abi prog cert p code thunkOf unpack exportOf)
+    (chk : Checked W arch abi prog cert p funIndex code thunkOf unpack exportOf)
     (xretNe : prog.xret ≠ 0)
-    (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e = some code)
+    (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e funIndex = some code)
     (traces : TraceReprTotal abi)
     {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}

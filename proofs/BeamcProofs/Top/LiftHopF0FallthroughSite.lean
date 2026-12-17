@@ -18,6 +18,8 @@ namespace BeamcProofs.Sim.BeamToSsa.LiftMixed
 open Aeneas Aeneas.Std Result beamc_core BeamcCore.Opt
 open BeamcProofs.Opt.Extracted
 
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+
 private theorem vidx_slice_ok {T : Type} (v : alloc.vec.Vec T) (k : Usize) (hk : k.val < v.val.length) :
     alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice T) v k = ok (v.val[k.val]'hk) := by
   obtain ⟨x, hx, hxEq⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).1 (alloc.vec.Vec.index_usize_spec v k hk)
@@ -782,7 +784,7 @@ open Spec FullMachine BeamcProofs.Opt.Extracted
 remapped row with at most one leading `RedsCheck` (`headerInstructions`); from the row's first PC the
 target runs that header and stands `final.len - original.len` instructions in. -/
 theorem header_landing {core : ssa.SsaProgram} {external : Exports} {program : LiftSsaExt.Program}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program core external funIndex = some program)
     {f : ssa.SsaFunction} {base : Nat} (member : f ∈ core.functions.val)
     (located : CoreToFullSsa.ModuleFunctionAt core f base)
     {dense : Nat} {final moved original : ssa.SsaBlock} {header : Bool}
@@ -811,7 +813,7 @@ theorem header_landing {core : ssa.SsaProgram} {external : Exports} {program : L
       obtain ⟨entry, _, _, _, _, rowsAt⟩ := LiftSsaExt.linked_rows_at projected member located dense final row
       obtain ⟨actual, lowered, fetchedAt⟩ := rowsAt 0 (.RedsCheck 1#u32) (by rw [instrs]; rfl)
       have body := LiftSsaExt.Program.lower_reference (target := program) (names := .ofProgram core)
-        (f := f) (base := base) (entry := entry.params.val) (link := CoreToFullSsa.programLink core)
+        (f := f) (base := base) (entry := entry.params.val) (link := CoreToFullSsa.programLink core funIndex)
         (body := .control (.checkReductions (1#u32).val)) (instruction := .RedsCheck 1#u32) rfl rfl
       rw [body] at lowered
       obtain rfl := Option.some.inj lowered
@@ -1085,7 +1087,7 @@ instructions are the remapped row's under the loop header, the remapped row keep
 count, and the jump's arity matches the destination's parameters. -/
 theorem FramePlacement.stop_fetch_landing {core : ssa.SsaProgram} [ProgOf core] {s t : Frame}
     (site : FramePlacement core s t) {program : LiftSsaExt.Program} {external : Exports}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program core external funIndex = some program)
     (located : CoreToFullSsa.ModuleFunctionAt core site.fn site.base)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {id : U32} {arguments : alloc.vec.Vec ssa.ValId}

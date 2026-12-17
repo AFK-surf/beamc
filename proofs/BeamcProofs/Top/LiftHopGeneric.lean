@@ -31,16 +31,18 @@ open BeamcProofs.Opt.Extracted.ProgramSimulation (Reachable)
 
 namespace LiftHopGeneric
 
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+
 /-- The open parts of the generic lift hop, for one lifter output `core` under linkage `link`,
 with canonical source `canonicalModules names raw` and full-form translation `input`. Owners and
 dates: the workstream D table. -/
 structure LiftHopParts {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
     (link : Frontend.Linkage) (raw : LiftGuard.SourceProgram) (names : LiftSourceNames.ModuleNames)
-    (input : FullSsa.Program) where
+    (input : FullSsa.Program) (funIndex : Option Opt.Extracted.CoreToFullSsa.FunIndexTable) where
   /-- The linked lifted program. -/
   lifted : LiftSsaExt.Program
   /-- G8a `LIFT-LINK` (Front C): the lifter output links. -/
-  links : LiftSsaExt.program core (linkExternal link) = some lifted
+  links : LiftSsaExt.program core (linkExternal link) funIndex = some lifted
   /-- G1 (Front C): every linked row lowers to a `FullSsa` row. -/
   representable : LiftVertical.Representable lifted
   /-- G8b `LIFT-PROJECT` / L1 (C3): the projection is the full-form translation. -/
@@ -75,8 +77,8 @@ resumably, from the entry of the same call in `input`. -/
 theorem liftHop_generic {World : Type} {runtime : Runtime World}
     {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core] {link : Frontend.Linkage} {raw : LiftGuard.SourceProgram}
     {names : LiftSourceNames.ModuleNames} {input : FullSsa.Program}
-    (parts : LiftHopParts runtime core link raw names input) :
-    ∃ lifted, LiftSsaExt.program core (linkExternal link) = some lifted ∧
+    (parts : LiftHopParts runtime core link raw names input funIndex) :
+    ∃ lifted, LiftSsaExt.program core (linkExternal link) funIndex = some lifted ∧
       LiftVertical.project lifted = input ∧
       ∀ call (process : Process World) start,
         SourceBoot (LiftSourceNames.canonicalModules names raw) call process start →
@@ -230,27 +232,20 @@ def instrFamily : LiftGuard.SourceInstruction → Family
   | .trim _ => .frame
 
 /-- **The lifter's closure tail-call decision.** `selected` marks exactly the source points where
-the lifter emits a closure tail call: at every source point lowered from bytecode index `index`
-of a linked function (`offsets[index] ≤ pc < offsets[index + 1]`) whose instruction is a
-`call_fun` / `call_fun2` (opcodes 75 / 178, the only instructions whose lowering reads it; C3
-ruling 12-13), `selected` holds iff
-`FnLift.tail_after` (`ssa/lift.rs`, `call_fun`/`call_fun2`: the next instructions are
-`[deallocate N] return` in the same block and the handler stack is empty) is positive at the
-emission state of `index`. Only `callFun _ _ (.keep 0)` reads it (`LiftIndirect.foldInstruction`). -/
+the lifter emits a closure tail call: at a frame placement on a `call_fun` / `call_fun2`
+(opcodes 75 / 178, the only instructions whose lowering reads it; C3 ruling 12-13) whose source
+frame has no handler and catches nothing, `selected` holds at the placement's source point iff
+`FnLift.tail_after` (`ssa/lift.rs`: the next instructions are `[deallocate N] return` in the same
+block and the handler stack is empty) is positive at the placement's emission state. Only
+`callFun _ _ (.keep 0)` reads it (`LiftIndirect.foldInstruction`); the folded source fetches it at
+the placement's source point (`call_fun` lowers to one piece). -/
 def TailSitesExact (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core] (selected : Point → Bool) : Prop :=
-  ∀ (f : BeamcCore.Opt.ssa.SsaFunction) (lifted : LiftMixed.LinkedLift core f)
-    (context : Frontend.Context) (block index : Usize) (state : BeamcCore.Lift.ssa.lift.FnLift)
-    (n : Usize) (lo hi pc : Nat),
-    context.module = lifted.input.m →
-    context.modAtom = f.mod_atom.val →
-    (∃ ins, lifted.input.m.code.val[index.val]? = some ins ∧
+  ∀ (s t : Frame) (site : LiftMixed.FramePlacement core s t) (n : Usize),
+    s.handlers = [] → s.caught = none →
+    (∃ ins, site.lifted.input.m.code.val[site.bytecode.val]? = some ins ∧
       (ins.opcode = 75#u16 ∨ ins.opcode = 178#u16)) →
-    lifted.emitsIn block index state →
-    BeamcCore.Lift.ssa.lift.FnLift.tail_after state lifted.input index block = ok n →
-    context.offsets[index.val]? = some lo →
-    context.offsets[index.val + 1]? = some hi →
-    lo ≤ pc → pc < hi →
-    (selected ⟨context.modAtom, pc⟩ = true ↔ 0 < n.val)
+    BeamcCore.Lift.ssa.lift.FnLift.tail_after site.state site.lifted.input site.bytecode site.block = ok n →
+    (selected s.point = true ↔ 0 < n.val)
 
 /-- **A real lifter output, with its names.** `core` is the lifter output of a real `.beam`
 program `beam`, each module decoded and validated by `decode_module` (`CompileSpec.decoded`;
@@ -294,6 +289,11 @@ variable {core : BeamcCore.Opt.ssa.SsaProgram}
 noncomputable def records (real : RealLift core) : Nat → Nat → Option RecordLayout :=
   LiftSourceNames.programRecords real.link real.plan (moduleLiterals real.link real.beam.modules.val)
 
+/-- The FunT index table of this lifter output (`LiftFunIndex.funIndexOf` of its plan): the table
+`Stages.funIndex` names at a certified run whose beam program is `real.beam`. -/
+def funTable (real : RealLift core) : Option Opt.Extracted.CoreToFullSsa.FunIndexTable :=
+  some (LiftFunIndex.funIndexOf real.plan)
+
 /-- The canonical source. -/
 def canonical (real : RealLift core) : LiftGuard.SourceProgram :=
   LiftSourceNames.canonicalModules real.names real.raw
@@ -330,43 +330,17 @@ table entry the lifter emits. -/
 structure Setting {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
     (real : RealLift core) (lifted : LiftSsaExt.Program)
     (folded : LiftGuard.SourceProgram) : Prop where
-  links : LiftSsaExt.program core (linkExternal real.link) = some lifted
+  links : LiftSsaExt.program core (linkExternal real.link) real.funTable = some lifted
   fold : folded = real.folded
   atoms : RuntimeAtomsAgree real.link.names runtime
   /-- The `ProgOf` instance in scope names this program (`LIFT-PLACEMENT-ORIGIN`): every placement's
   `LinkedLift.origin` and `FramePlacement.contextOrigin` are about `real`. -/
   prog : LiftMixed.ProgOf.prog core = some real.source
 
-/-! ### The parts as named statements over every real lifter output
+/-! ### The parts as named statements
 
-One row each in V5's `General.stages.tsv`; each is proved by a theorem of exactly this type. -/
-
-/-- G8a `LIFT-LINK` (Front C): every real lifter output links. -/
-def LinksAll : Prop :=
-  ∀ core link raw names, RealOutput core link raw names →
-    ∃ lifted, LiftSsaExt.program core (linkExternal link) = some lifted
-
-/-- G1 (Front C): the linked rows of every real lifter output lower to `FullSsa` rows. -/
-def RepresentableAll : Prop :=
-  ∀ core link raw names lifted, RealOutput core link raw names →
-    LiftSsaExt.program core (linkExternal link) = some lifted → LiftVertical.Representable lifted
-
-/-- G8b `LIFT-PROJECT` / L1 (C3): the projection of the linked lifted program is the full-form
-translation. -/
-def ProjectsAll : Prop :=
-  ∀ core link raw names lifted, RealOutput core link raw names →
-    LiftSsaExt.program core (linkExternal link) = some lifted →
-    Opt.Extracted.CoreToFullSsa.programExt core (linkExternal link) = some (LiftVertical.project lifted)
-
-/-- G2a (Front C): an exported call the canonical source boots has an entry in the full-form
-translation. -/
-def EntryAll : Prop :=
-  ∀ core link raw names input, RealOutput core link raw names →
-    Opt.Extracted.CoreToFullSsa.programExt core (linkExternal link) = some input →
-    ∀ {World : Type} call (process : Process World) start,
-      SourceBoot (LiftSourceNames.canonicalModules names raw) call process start →
-      call.args.all (CallRep.accepts .term) = true →
-      ∃ s, call.entry input = some s
+`FoldedHopAll` and `CoverageAll` state two parts over every real lifter output. The narrow closed
+route assembles the hop through `liftHop_f0_closed` (`Top/LiftHopF0Closed.lean`). -/
 
 /-- G7: closure-tail folding refines any source resumably from every safe state. -/
 def FoldedHopAll : Prop :=
@@ -498,60 +472,13 @@ def CoverageAll : Prop :=
     (real : RealLift core) (lifted : LiftSsaExt.Program)
     (folded : LiftGuard.SourceProgram),
     Setting runtime core real lifted folded →
-    ∀ input, Opt.Extracted.CoreToFullSsa.programExt core (linkExternal real.link) = some input →
+    ∀ input, Opt.Extracted.CoreToFullSsa.programExt core (linkExternal real.link) real.funTable = some input →
     ∀ call (process : Process World) start s,
       SourceBoot real.canonical call process start →
       call.entry input = some s →
       SafeFrom (LiftGuard.sourceStep runtime folded) start →
       ∃ rc : LiftResumable.ResumableCoverage core runtime folded lifted,
         rc.Entry start (State.initial s process call.args)
-
-/-- **The assembly.** The named parts over every real lifter output give `LiftHopParts` for each
-real lifter output, with `input` its full-form translation. -/
-theorem liftHopParts_of_all (links : LinksAll) (representable : RepresentableAll)
-    (projects : ProjectsAll) (entries : EntryAll) (foldedHop : FoldedHopAll) (coverage : CoverageAll)
-    {World : Type} (runtime : Runtime World) {core : BeamcCore.Opt.ssa.SsaProgram}
-    (real : RealLift core) (atoms : RuntimeAtomsAgree real.link.names runtime) :
-    ∃ input, Opt.Extracted.CoreToFullSsa.programExt core (linkExternal real.link) = some input ∧
-      letI : LiftMixed.ProgOf core := real.progOf
-      Nonempty (LiftHopParts runtime core real.link real.raw real.names input) := by
-  have output : RealOutput core real.link real.raw real.names := ⟨real, rfl, rfl, rfl⟩
-  obtain ⟨lifted, linked⟩ := links core real.link real.raw real.names output
-  have projected := projects core real.link real.raw real.names lifted output linked
-  letI : LiftMixed.ProgOf core := real.progOf
-  have setting : Setting runtime core real lifted real.folded := ⟨linked, rfl, atoms, rfl⟩
-  refine ⟨LiftVertical.project lifted, projected, ⟨{
-    lifted := lifted
-    links := linked
-    representable := representable core real.link real.raw real.names lifted output linked
-    projects := rfl
-    entry := fun call process start boot terms =>
-      entries core real.link real.raw real.names _ output projected call process start boot terms
-    folded := real.folded
-    foldedHop := fun start safe => foldedHop runtime real.tailSites real.canonical start safe
-    coverage := fun call process start s boot entry safe =>
-      coverage runtime core real lifted real.folded setting _ projected call process
-        start s boot entry safe
-  }⟩⟩
-
-/-- **The generic lift hop from the named parts**, for every real lifter output. -/
-theorem liftHop_of_all (links : LinksAll) (representable : RepresentableAll)
-    (projects : ProjectsAll) (entries : EntryAll) (foldedHop : FoldedHopAll) (coverage : CoverageAll)
-    {World : Type} (runtime : Runtime World) {core : BeamcCore.Opt.ssa.SsaProgram}
-    (real : RealLift core) (atoms : RuntimeAtomsAgree real.link.names runtime) :
-    ∃ input, Opt.Extracted.CoreToFullSsa.programExt core (linkExternal real.link) = some input ∧
-      ∃ lifted, LiftSsaExt.program core (linkExternal real.link) = some lifted ∧
-        LiftVertical.project lifted = input ∧
-        ∀ call (process : Process World) start,
-          SourceBoot real.canonical call process start →
-          call.args.all (CallRep.accepts .term) = true →
-          ∃ s, call.entry input = some s ∧
-            SafeHop (FullSsa.step runtime input) (LiftGuard.sourceStep runtime real.canonical)
-              (State.initial s process call.args) start := by
-  letI : LiftMixed.ProgOf core := real.progOf
-  obtain ⟨input, projected, ⟨parts⟩⟩ :=
-    liftHopParts_of_all links representable projects entries foldedHop coverage runtime real atoms
-  exact ⟨input, projected, liftHop_generic parts⟩
 
 end LiftHopGeneric
 

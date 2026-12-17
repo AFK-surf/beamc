@@ -335,7 +335,7 @@ theorem erased_stage (check : RuntimeCheck) (runtime : Runtime World)
     {source target : FullSsa.Program}
     (before : CoreToFullSsa.program p external = some source)
     (after : CoreToFullSsa.program (replaceFunction p slot output) external = some target) :
-    StageResumable runtime external p (replaceFunction p slot output) := by
+    StageResumable runtime external none p (replaceFunction p slot output) := by
   have code := compact_eq_of_layout (checkFilter check) atSlot shape outside before after
   refine ⟨source, target, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt_of_program before,
     BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt_of_program after, ?_, ?_, ?_, ?_⟩
@@ -361,7 +361,7 @@ theorem inserted_stage (runtime : Runtime World)
     {source target : FullSsa.Program}
     (before : CoreToFullSsa.program p external = some source)
     (after : CoreToFullSsa.program (replaceFunction p slot withReds) external = some target) :
-    StageResumable runtime external p (replaceFunction p slot withReds) :=
+    StageResumable runtime external none p (replaceFunction p slot withReds) :=
   erased_stage .reductions runtime atSlot (LowerRtPlacement.insert_cycle_reductions_layout inserted)
     outside before after
 
@@ -374,7 +374,7 @@ theorem rebuilt_stage (runtime : Runtime World)
     {source target : FullSsa.Program}
     (before : CoreToFullSsa.program p external = some source)
     (after : CoreToFullSsa.program (replaceFunction p slot rebuilt) external = some target) :
-    StageResumable runtime external p (replaceFunction p slot rebuilt) :=
+    StageResumable runtime external none p (replaceFunction p slot rebuilt) :=
   erased_stage .heap runtime atSlot (LowerRtPlacement.rebuild_heap_checks_layout ran)
     outside before after
 

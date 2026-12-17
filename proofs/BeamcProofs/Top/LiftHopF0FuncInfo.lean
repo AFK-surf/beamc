@@ -17,6 +17,8 @@ open BeamcProofs.Ssa (bind_eq_ok)
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open scoped BeamcProofs.Sim.BeamToSsa.LiftF0Rows
 
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+
 variable {World : Type}
 
 /-- **A `func_info` (2) dispatch closes the open row** after appending the `function_clause`
@@ -93,7 +95,7 @@ emission and compaction, its original form is the prefix and the instruction, an
 after the instruction fetches the linked terminator. -/
 theorem closed_appended_target {core : ssa.SsaProgram} [LiftMixed.ProgOf core] {s t : Frame}
     (site : FramePlacement core s t)
-    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {skip stop : Usize} {after : FnLift} {term : ssa.SsaTerm} {instruction : ssa.SsaInstr} {final : ssa.SsaBlock}
@@ -105,7 +107,7 @@ theorem closed_appended_target {core : ssa.SsaProgram} [LiftMixed.ProgOf core] {
     (finalTerm : final.term = term)
     (fixed : ∀ map : Slice U32, ssa.verify.remap_term term map = ok term) :
     site.original.instrs.val = site.prefixRow.instrs.val ++ [instruction] ∧
-    ∃ tail, LiftSsaExt.termBlock site.fn site.base site.entry.params.val term (CoreToFullSsa.programLink core) =
+    ∃ tail, LiftSsaExt.termBlock site.fn site.base site.entry.params.val term (CoreToFullSsa.programLink core funIndex) =
         some tail ∧ program.fetch { t.point with pc := t.point.pc + 1 } = some tail := by
   have bounded : site.lifted.emitted.blocks.val.length < 2 ^ 32 := by
     have := fits
@@ -179,7 +181,7 @@ theorem funcInfoStopF0 (inputs : F0Inputs) (consts : ConstInputs) : FuncInfoStop
       some (.ConstAtom reason beamc_core.abi.ATOM_FUNCTION_CLAUSE) := by
     rw [rawBody]; simp
   have coreLowered : CoreToFullSsa.instr site.fn site.base site.entry.params.val
-      (.ConstAtom reason beamc_core.abi.ATOM_FUNCTION_CLAUSE) (CoreToFullSsa.programLink core) =
+      (.ConstAtom reason beamc_core.abi.ATOM_FUNCTION_CLAUSE) (CoreToFullSsa.programLink core real.funTable) =
       some (.prim ⟨.move, [.constant (.atom beamc_core.abi.ATOM_FUNCTION_CLAUSE.val)],
         [CoreToFullSsa.slot site.entry.params.val reason], none⟩) := rfl
   obtain ⟨body, translated, bodyAt⟩ := site.fetch_data_instruction setting.links

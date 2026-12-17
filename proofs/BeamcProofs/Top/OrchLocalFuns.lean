@@ -712,26 +712,21 @@ theorem rows_ok (prog : mach.PhysMachProgram) (out : BeamcCore.Verify.encode.Com
 
 /-- The last pass of `check_local_funs`, ending `true`: every function with a `MakeFun` count has
 that count as its row's. -/
-theorem final_ok (certified : Bool) (n : Std.Usize) (counts row_free : alloc.vec.Vec Std.U32)
+theorem final_ok (n : Std.Usize) (counts row_free : alloc.vec.Vec Std.U32)
     (okf : Bool) (hc : counts.val.length = n.val) (hr : row_free.val.length = n.val) (o : Bool)
-    (h : BeamcCore.Orch.closure_rows.check_local_funs_loop2 certified n counts o row_free 0#usize = ok okf)
+    (h : BeamcCore.Orch.closure_rows.check_local_funs_loop2 n counts o row_free 0#usize = ok okf)
     (hok : okf = true) :
     o = true ∧ (∀ (gi : Nat) (c : Std.U32), counts.val[gi]? = some c → c.val ≠ NO →
-      row_free.val[gi]? = some c) ∧
-    (certified = true → ∀ (gi : Nat) (c : Std.U32), counts.val[gi]? = some c → c.val = NO) := by
+      row_free.val[gi]? = some c) := by
   unfold BeamcCore.Orch.closure_rows.check_local_funs_loop2 at h
   refine loop_ind _ (fun (z : Bool × Std.Usize) => n.val + 1 - z.2.val)
     (fun z => z.2.val ≤ n.val ∧ (z.1 = true → o = true ∧
       (∀ (gi : Nat) (c : Std.U32), gi < z.2.val →
-        counts.val[gi]? = some c → c.val ≠ NO → row_free.val[gi]? = some c) ∧
-      (certified = true → ∀ (gi : Nat) (c : Std.U32), gi < z.2.val →
-        counts.val[gi]? = some c → c.val = NO)))
+        counts.val[gi]? = some c → c.val ≠ NO → row_free.val[gi]? = some c)))
     (fun y => y = true → o = true ∧
       (∀ (gi : Nat) (c : Std.U32), counts.val[gi]? = some c → c.val ≠ NO →
-        row_free.val[gi]? = some c) ∧
-      (certified = true → ∀ (gi : Nat) (c : Std.U32), counts.val[gi]? = some c → c.val = NO))
-    ?_ (o, 0#usize) okf ⟨by simp, fun ho => ⟨ho, fun _ _ h => by simp at h,
-      fun _ _ _ h => by simp at h⟩⟩ h hok
+        row_free.val[gi]? = some c))
+    ?_ (o, 0#usize) okf ⟨by simp, fun ho => ⟨ho, fun _ _ h => by simp at h⟩⟩ h hok
   rintro ⟨o1, g⟩ ⟨hg, hI⟩
   dsimp only at hg hI
   simp only [BeamcCore.Orch.closure_rows.check_local_funs_loop2.body]
@@ -748,14 +743,13 @@ theorem final_ok (certified : Bool) (n : Std.Usize) (counts row_free : alloc.vec
       simp only [done.injEq] at hy'
       subst hy'
       intro ho
-      obtain ⟨h1, h2, h3⟩ := hI ho
+      obtain ⟨h1, h2⟩ := hI ho
       have hge : ∀ gi (c : Std.U32), counts.val[gi]? = some c → gi < g.val := by
         intro gi c hc'
         have := (List.getElem?_eq_some_iff.mp hc').1
         have : ¬ g.val < n.val := hlt
         omega
-      exact ⟨h1, fun gi c hc' hcn => h2 gi c (hge gi c hc') hc' hcn,
-        fun hcert gi c hc' => h3 hcert gi c (hge gi c hc') hc'⟩
+      exact ⟨h1, fun gi c hc' hcn => h2 gi c (hge gi c hc') hc' hcn⟩
   · intro x' hx
     by_cases hlt : g < n
     · simp only [hlt, ↓reduceIte] at hx
@@ -769,24 +763,17 @@ theorem final_ok (certified : Bool) (n : Std.Usize) (counts row_free : alloc.vec
       have hgv : g.val < n.val := hlt
       dsimp only
       refine ⟨⟨by omega, fun ho => ?_⟩, by omega⟩
-      simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at ho
-      obtain ⟨ho1, hab, hcn'⟩ := ho
-      obtain ⟨h1, h2, h3⟩ := hI ho1
-      refine ⟨h1, fun gi c hgi hc' hcn => ?_, fun hcert gi c hgi hc' => ?_⟩
-      · rcases Nat.lt_succ_iff_lt_or_eq.mp (show gi < g.val + 1 by omega) with e | e
-        · exact h2 gi c e hc' hcn
-        · subst e
-          rw [vidx ha] at hc'; cases hc'
-          rcases hab with e | e
-          · exact absurd (by rw [e, no_val]) hcn
-          · rw [vidx hb, e]
-      · rcases Nat.lt_succ_iff_lt_or_eq.mp (show gi < g.val + 1 by omega) with e | e
-        · exact h3 hcert gi c e hc'
-        · subst e
-          rw [vidx ha] at hc'; cases hc'
-          rcases hcn' with e | e
-          · exact absurd hcert e
-          · rw [e, no_val]
+      simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at ho
+      obtain ⟨ho1, hab⟩ := ho
+      obtain ⟨h1, h2⟩ := hI ho1
+      refine ⟨h1, fun gi c hgi hc' hcn => ?_⟩
+      rcases Nat.lt_succ_iff_lt_or_eq.mp (show gi < g.val + 1 by omega) with e | e
+      · exact h2 gi c e hc' hcn
+      · subst e
+        rw [vidx ha] at hc'; cases hc'
+        rcases hab with e | e
+        · exact absurd (by rw [e, no_val]) hcn
+        · rw [vidx hb, e]
     · simp only [hlt, ↓reduceIte] at hx
       cases Result.ok_injective hx
 
@@ -833,8 +820,7 @@ theorem check_local_funs_ok (prog : mach.PhysMachProgram)
         tailFuns out.funcs.val (rowsOf tail.val first.val rows.val) m fid = some n) ∧
       (certified = true → ∀ m fid n,
         tailFuns out.funcs.val (rowsOf tail.val first.val rows.val) m fid = some n →
-        MachClosure prog out.target m fid n) ∧
-      (certified = true → ∀ m fid n, ¬ MachClosure prog out.target m fid n) := by
+        MachClosure prog out.target m fid n) := by
   unfold BeamcCore.Orch.closure_rows.check_local_funs at h
   dsimp only at h
   split at h
@@ -866,18 +852,12 @@ theorem check_local_funs_ok (prog : mach.PhysMachProgram)
     exact from_elem_u32 hrf0
   obtain ⟨hrfl, hrows⟩ := rows_ok prog out tail certified (alloc.vec.Vec.len prog.functions) counts
     rows first rf0 hnv (by rw [hnv, hlen]) (by rw [hnv, hcl]) hrf0v ok1 ok2 rf hl1
-  obtain ⟨hok2, hfin, hnone⟩ := final_ok certified _ counts rf true (by rw [hnv, hcl]) hrfl ok2 h rfl
+  obtain ⟨hok2, hfin⟩ := final_ok _ counts rf true (by rw [hnv, hcl]) hrfl ok2 h rfl
   obtain ⟨hok1t, hR, hM, hF⟩ := hrows hok2
   subst hok1t
   have hmono := xentries_mono out.funcs (alloc.vec.Vec.len prog.functions) (by rw [hnv, hlen])
     true hok1 rfl
-  refine ⟨first, rows, ho1, ?_, ?_, ?_⟩
-  rotate_left 2
-  · rintro hcert m fid n ⟨f, hf, hfm, args', g, u, c, hargs', hg, hc, hsite⟩
-    rw [hargs] at hargs'
-    cases Result.ok_injective hargs'
-    obtain ⟨hcg, hcnz⟩ := hA g u c hsite
-    exact hcnz (hnone hcert _ c hcg)
+  refine ⟨first, rows, ho1, ?_, ?_⟩
   · rintro m fid n ⟨f, hf, hfm, args', g, u, c, hargs', hg, hc, hsite⟩
     rw [hargs] at hargs'
     cases Result.ok_injective hargs'
@@ -1124,7 +1104,7 @@ theorem finish_checked_local_funs {E : Type} (ends : BeamcCore.Orch.PipelineEnds
         tailFuns img.funcs.val (rowsOf tail.val first.val rows.val) mod fid = some n := by
   obtain ⟨out, atoms, tail, lf, hag, htarget, hfuncs, off, -, hlink, -, -⟩ :=
     finish_checked_agrees ends e0 e1 m target c img h
-  obtain ⟨first, rows, hrows, hto, -, -⟩ := check_local_funs_ok m out _ lf c (agrees_check hag)
+  obtain ⟨first, rows, hrows, hto, -⟩ := check_local_funs_ok m out _ lf c (agrees_check hag)
   refine ⟨out.rodata, tail, lf, off, first, rows, hlink, hrows, fun mod fid n hmc => ?_⟩
   rw [hfuncs, ← deref_val_orch tail]
   exact hto mod fid n (htarget ▸ hmc)
@@ -1144,24 +1124,10 @@ theorem finish_checked_local_funs_certified {E : Type} (ends : BeamcCore.Orch.Pi
         MachClosure m target mod fid n := by
   obtain ⟨out, atoms, tail, lf, hag, htarget, hfuncs, off, -, hlink, -, -⟩ :=
     finish_checked_agrees ends e0 e1 m target true img h
-  obtain ⟨first, rows, hrows, hto, hfrom, -⟩ := check_local_funs_ok m out _ lf true (agrees_check hag)
+  obtain ⟨first, rows, hrows, hto, hfrom⟩ := check_local_funs_ok m out _ lf true (agrees_check hag)
   refine ⟨out.rodata, tail, lf, off, first, rows, hlink, hrows, fun mod fid n => ?_⟩
   rw [hfuncs, ← deref_val_orch tail, ← htarget]
   exact ⟨hfrom rfl mod fid n, hto mod fid n⟩
-
-/-- **No closures in the certified build** (the narrow build's scope: `check_local_funs` refuses a
-certified program with a `MakeFun`; widened together with the Mach-to-core `MakeFun`
-correspondence, when `finish_checked_local_funs_certified`'s iff is what is needed). -/
-theorem finish_checked_no_closures_certified {E : Type} (ends : BeamcCore.Orch.PipelineEnds E)
-    (e0 e1 : E) (m : mach.PhysMachProgram) (target : Target)
-    (img : BeamcCore.Verify.encode.CompiledProgram)
-    (h : BeamcCore.Orch.finish_checked ends e0 m target true = ok (.Ok img, e1)) :
-    ∀ mod fid n, ¬ MachClosure m target mod fid n := by
-  obtain ⟨out, atoms, tail, lf, hag, htarget, -, -⟩ :=
-    finish_checked_agrees ends e0 e1 m target true img h
-  obtain ⟨_, _, -, -, -, hnone⟩ := check_local_funs_ok m out _ lf true (agrees_check hag)
-  rw [← htarget]
-  exact hnone rfl
 
 /-! ## Reading the rows back from the linked `.rodata` -/
 
@@ -1210,6 +1176,23 @@ theorem tailRowsOf_eq (tail : alloc.vec.Vec Std.U8) (lf : Bool) (first rows : St
   unfold tailRowsOf
   rw [dif_pos hb, dif_pos hp, hch]
 
+/-- `tailIndexedRowsOf` on the tail `table_rows` accepted. -/
+theorem tailIndexedRowsOf_eq (tail : alloc.vec.Vec Std.U8) (lf : Bool) (first rows : Std.Usize)
+    (h : BeamcCore.Orch.closure_rows.table_rows (alloc.vec.Vec.deref tail) lf = ok (some (first, rows))) :
+    tailIndexedRowsOf tail.val lf =
+      some ((rowsOf tail.val first.val rows.val).zip (rowIndicesOf tail.val first.val rows.val)) := by
+  have hb : tail.val.length ≤ Usize.max := tail.property
+  have h' : BeamcCore.Orch.closure_rows.table_rows (Slice.from tail.val hb) lf = ok (some (first, rows)) := by
+    rw [slice_eq_deref]; exact h
+  have hp : ∃ p : Std.Usize × Std.Usize,
+      BeamcCore.Orch.closure_rows.table_rows (Slice.from tail.val hb) lf = ok (some p) := ⟨_, h'⟩
+  have hch : hp.choose = (first, rows) := by
+    have e := Result.ok_injective (hp.choose_spec.symm.trans h')
+    simp only [Option.some.injEq] at e
+    exact e
+  unfold tailIndexedRowsOf
+  rw [dif_pos hb, dif_pos hp, hch]
+
 /-- **`IMAGE-FUNS`, read from the image**: the program `finish_checked` returns has local fun rows
 (`localFunRows`, read from its `.rodata`) that are the rows of the tail it linked: every Mach
 closure has its row, and in the certified build the rows are exactly the closures. -/
@@ -1223,12 +1206,11 @@ theorem finish_checked_localFunRows {E : Type} (ends : BeamcCore.Orch.PipelineEn
         tailFuns img.funcs.val (rowsOf tail.val first.val rows.val) mod fid = some n) ∧
       (c = true → ∀ mod fid n,
         tailFuns img.funcs.val (rowsOf tail.val first.val rows.val) mod fid = some n ↔
-          MachClosure m target mod fid n) ∧
-      (c = true → ∀ mod fid n, ¬ MachClosure m target mod fid n) := by
+          MachClosure m target mod fid n) := by
   obtain ⟨out, atoms, tail, lf, hag, htarget, hfuncs, off, hoff, hlink, hlen, hsym⟩ :=
     finish_checked_agrees ends e0 e1 m target c img h
-  obtain ⟨first, rows, hrows, hto, hfrom, hnone⟩ := check_local_funs_ok m out _ lf c (agrees_check hag)
-  refine ⟨tail, first, rows, ?_, ?_, ?_, ?_⟩
+  obtain ⟨first, rows, hrows, hto, hfrom⟩ := check_local_funs_ok m out _ lf c (agrees_check hag)
+  refine ⟨tail, first, rows, ?_, ?_, ?_⟩
   rotate_left
   · intro mod fid n hmc
     rw [hfuncs, ← deref_val_orch tail]
@@ -1236,9 +1218,6 @@ theorem finish_checked_localFunRows {E : Type} (ends : BeamcCore.Orch.PipelineEn
   · intro hc mod fid n
     rw [hfuncs, ← deref_val_orch tail, ← htarget]
     exact ⟨hfrom hc mod fid n, hto mod fid n⟩
-  · intro hc
-    rw [← htarget]
-    exact hnone hc
   -- the export table of `img`
   obtain ⟨o, w, x, hv, off', tail', lf', ho', hlen', hlink', hsym'⟩ :=
     BeamcProofs.Top.Orch.Exports.finish_checked_link ends e0 e1 m target c img h
@@ -1282,5 +1261,641 @@ theorem finish_checked_localFunRows {E : Type} (ends : BeamcCore.Orch.PipelineEn
   dsimp only
   rw [if_pos hf1, hdrop, hlf]
   exact tailRowsOf_eq tail lf first rows hrows
+
+
+/-! ## The FunT keys of the Mach program's functions (IMAGE-FUNS) -/
+
+/-- `fun_keys`: the `(module atom, FuncId)` of each Mach function, in order. -/
+theorem fun_keys_val (prog : mach.PhysMachProgram) (keys : alloc.vec.Vec (Std.U32 × Std.U32))
+    (h : BeamcCore.Orch.fun_keys prog = ok keys) :
+    keys.val = prog.functions.val.map (fun f => (f.mod_atom, f.id)) := by
+  unfold BeamcCore.Orch.fun_keys BeamcCore.Orch.fun_keys_loop at h
+  have key := loop_ind _ (fun (z : alloc.vec.Vec (Std.U32 × Std.U32) × Std.Usize) =>
+      prog.functions.val.length + 1 - z.2.val)
+    (fun z => z.2.val ≤ prog.functions.val.length ∧
+      z.1.val = (prog.functions.val.take z.2.val).map (fun f => (f.mod_atom, f.id)))
+    (fun y => y.val = prog.functions.val.map (fun f => (f.mod_atom, f.id)))
+    (by
+      rintro ⟨acc, g⟩ ⟨hg, hacc⟩
+      dsimp only at hg hacc
+      simp only [BeamcCore.Orch.fun_keys_loop.body]
+      by_cases hlt : g < alloc.vec.Vec.len prog.functions
+      · have hgv : g.val < prog.functions.val.length := by simpa [alloc.vec.Vec.len] using hlt
+        simp only [hlt, ↓reduceIte]
+        constructor
+        · intro y hy
+          obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+          obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+          obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+          cases Result.ok_injective hy
+        · intro x' hx
+          obtain ⟨pmf, hpmf, hx⟩ := (bind_eq_ok _ _ _).mp hx
+          obtain ⟨acc1, hacc1, hx⟩ := (bind_eq_ok _ _ _).mp hx
+          obtain ⟨g1, hg1, hx⟩ := (bind_eq_ok _ _ _).mp hx
+          have hg1v := add1_ok _ _ hg1
+          have hx' := Result.ok_injective hx
+          simp only [cont.injEq] at hx'
+          subst hx'
+          have hp := vidx hpmf
+          have hpush := push_ok _ _ _ hacc1
+          dsimp only
+          refine ⟨⟨by omega, ?_⟩, by omega⟩
+          rw [hg1v, hpush, hacc, List.take_succ, hp]
+          simp
+      · have hge : prog.functions.val.length ≤ g.val := by
+          have : ¬ g.val < prog.functions.val.length := fun c => hlt (by simpa [alloc.vec.Vec.len] using c)
+          omega
+        simp only [hlt, ↓reduceIte]
+        constructor
+        · intro y hy
+          have hy' := Result.ok_injective hy
+          simp only [done.injEq] at hy'
+          subst hy'
+          rw [hacc, List.take_of_length_le hge]
+        · intro x' hx
+          cases Result.ok_injective hx)
+    (alloc.vec.Vec.with_capacity _ _, 0#usize) keys
+    ⟨by simp, by simp [alloc.vec.Vec.with_capacity]⟩ h
+  exact key
+
+theorem linked_xentries_mono (v : alloc.vec.Vec BeamcCore.Verify.encode.CompiledFunc) (n : Std.Usize)
+    (hn : n.val = v.val.length) (okf : Bool)
+    (h : BeamcCore.Orch.closure_rows.check_linked_indices_loop0 v n true 0#u32 0#usize = ok okf)
+    (hok : okf = true) :
+    ∀ (i j : Nat) (ci cj : BeamcCore.Verify.encode.CompiledFunc), i < j → v.val[i]? = some ci →
+      v.val[j]? = some cj → ci.xentry.val ≠ 0 → cj.xentry.val ≠ 0 → ci.xentry.val < cj.xentry.val := by
+  unfold BeamcCore.Orch.closure_rows.check_linked_indices_loop0 at h
+  refine loop_ind _ (fun (z : Bool × Std.U32 × Std.Usize) => n.val + 1 - z.2.2.val)
+    (fun z => z.2.2.val ≤ n.val ∧ (z.1 = true →
+      (∀ (i : Nat) (ci : BeamcCore.Verify.encode.CompiledFunc), i < z.2.2.val → v.val[i]? = some ci →
+        ci.xentry.val ≤ z.2.1.val) ∧
+      (∀ (i j : Nat) (ci cj : BeamcCore.Verify.encode.CompiledFunc), i < j → j < z.2.2.val →
+        v.val[i]? = some ci → v.val[j]? = some cj → ci.xentry.val ≠ 0 → cj.xentry.val ≠ 0 →
+        ci.xentry.val < cj.xentry.val)))
+    (fun y => y = true → ∀ (i j : Nat) (ci cj : BeamcCore.Verify.encode.CompiledFunc), i < j →
+      v.val[i]? = some ci → v.val[j]? = some cj → ci.xentry.val ≠ 0 → cj.xentry.val ≠ 0 →
+      ci.xentry.val < cj.xentry.val)
+    ?_ (true, 0#u32, 0#usize) okf ⟨by simp, fun _ => ⟨fun i _ h => by simp at h, fun i j _ _ _ h => by simp at h⟩⟩ h hok
+  rintro ⟨o, prev, g⟩ ⟨hg, hI⟩
+  dsimp only at hg hI
+  simp only [BeamcCore.Orch.closure_rows.check_linked_indices_loop0.body]
+  constructor
+  · intro y hy
+    by_cases hlt : g < n
+    · simp only [hlt, ↓reduceIte] at hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      cases Result.ok_injective hy
+    · simp only [hlt, ↓reduceIte] at hy
+      have hy' := Result.ok_injective hy
+      simp only [done.injEq] at hy'
+      subst hy'
+      intro ho i j ci cj hij hi hj
+      have hge : n.val ≤ g.val := by have : ¬ g.val < n.val := hlt; omega
+      have := (List.getElem?_eq_some_iff.mp hj).1
+      exact (hI ho).2 i j ci cj hij (by omega) hi hj
+  · intro x' hx
+    by_cases hlt : g < n
+    · simp only [hlt, ↓reduceIte] at hx
+      have hgv : g.val < n.val := hlt
+      obtain ⟨cf, hcf, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      have hcf' := vidx hcf
+      obtain ⟨⟨o2, p2⟩, hp, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      obtain ⟨g1, hg1, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      have hg1v := add1_ok _ _ hg1
+      have hx' := Result.ok_injective hx
+      simp only [cont.injEq] at hx'
+      subst hx'
+      dsimp only
+      refine ⟨⟨by omega, fun ho => ?_⟩, by omega⟩
+      split at hp
+      · rename_i hnz
+        have hp' := Result.ok_injective hp
+        simp only [Prod.mk.injEq] at hp'
+        obtain ⟨rfl, rfl⟩ := hp'
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at ho
+        obtain ⟨ho, hlt2⟩ := ho
+        have hlt2' : prev.val < cf.xentry.val := hlt2
+        obtain ⟨h1, h2⟩ := hI ho
+        refine ⟨fun i ci hi hci => ?_, fun i j ci cj hij hj hci hcj _ hnzj => ?_⟩
+        · rcases Nat.lt_succ_iff_lt_or_eq.mp (show i < g.val + 1 by omega) with hi' | hi'
+          · have := h1 i ci hi' hci; omega
+          · subst hi'; rw [hcf'] at hci; cases hci; exact le_refl _
+        · rcases Nat.lt_succ_iff_lt_or_eq.mp (show j < g.val + 1 by omega) with hj' | hj'
+          · exact h2 i j ci cj hij hj' hci hcj ‹_› hnzj
+          · subst hj'; rw [hcf'] at hcj; cases hcj
+            have := h1 i ci hij hci; omega
+      · rename_i hz
+        have hp' := Result.ok_injective hp
+        simp only [Prod.mk.injEq] at hp'
+        obtain ⟨rfl, rfl⟩ := hp'
+        have hz' : cf.xentry.val = 0 := by
+          simp only [bne_iff_ne, ne_eq, Decidable.not_not] at hz
+          rw [hz]; rfl
+        obtain ⟨h1, h2⟩ := hI ho
+        refine ⟨fun i ci hi hci => ?_, fun i j ci cj hij hj hci hcj _ hnzj => ?_⟩
+        · rcases Nat.lt_succ_iff_lt_or_eq.mp (show i < g.val + 1 by omega) with hi' | hi'
+          · exact h1 i ci hi' hci
+          · subst hi'; rw [hcf'] at hci; cases hci; omega
+        · rcases Nat.lt_succ_iff_lt_or_eq.mp (show j < g.val + 1 by omega) with hj' | hj'
+          · exact h2 i j ci cj hij hj' hci hcj ‹_› hnzj
+          · subst hj'; rw [hcf'] at hcj; cases hcj; exact absurd hz' hnzj
+    · simp only [hlt, ↓reduceIte] at hx
+      cases Result.ok_injective hx
+
+/-- The seek loop of `check_linked_indices`: from `g`, the first function at or after `g` whose
+x-entry is not below `x` (or `n`). -/
+theorem linked_seek (v : alloc.vec.Vec BeamcCore.Verify.encode.CompiledFunc) (n : Std.Usize)
+    (hn : n.val = v.val.length) (x : Std.U32) (g g1 : Std.Usize) (hg : g.val ≤ n.val)
+    (h : BeamcCore.Orch.closure_rows.check_linked_indices_loop1_loop0 v n g x true = ok g1) :
+    g.val ≤ g1.val ∧ g1.val ≤ n.val ∧
+      (∀ j (cj : BeamcCore.Verify.encode.CompiledFunc), g.val ≤ j → j < g1.val → v.val[j]? = some cj →
+        cj.xentry.val < x.val) ∧
+      (∀ c : BeamcCore.Verify.encode.CompiledFunc, v.val[g1.val]? = some c → x.val ≤ c.xentry.val) := by
+  unfold BeamcCore.Orch.closure_rows.check_linked_indices_loop1_loop0 at h
+  refine loop_ind _ (fun (z : Std.Usize × Bool) => 2 * (n.val + 1 - z.1.val) + (if z.2 then 1 else 0))
+    (fun z => g.val ≤ z.1.val ∧ z.1.val ≤ n.val ∧
+      (∀ j (cj : BeamcCore.Verify.encode.CompiledFunc), g.val ≤ j → j < z.1.val → v.val[j]? = some cj →
+        cj.xentry.val < x.val) ∧
+      (z.2 = false → ∀ c : BeamcCore.Verify.encode.CompiledFunc, v.val[z.1.val]? = some c →
+        x.val ≤ c.xentry.val))
+    (fun y => g.val ≤ y.val ∧ y.val ≤ n.val ∧
+      (∀ j (cj : BeamcCore.Verify.encode.CompiledFunc), g.val ≤ j → j < y.val → v.val[j]? = some cj →
+        cj.xentry.val < x.val) ∧
+      (∀ c : BeamcCore.Verify.encode.CompiledFunc, v.val[y.val]? = some c → x.val ≤ c.xentry.val))
+    ?_ (g, true) g1 ⟨le_refl _, hg, fun j _ h1 h2 => by dsimp only at h2; omega, fun e => by cases e⟩ h
+  rintro ⟨gg, sk⟩ ⟨h1, h2, h3, h4⟩
+  dsimp only at h1 h2 h3 h4
+  simp only [BeamcCore.Orch.closure_rows.check_linked_indices_loop1_loop0.body]
+  cases sk with
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    constructor
+    · intro y hy
+      have hy' := Result.ok_injective hy
+      simp only [done.injEq] at hy'
+      subst hy'
+      exact ⟨h1, h2, h3, h4 rfl⟩
+    · intro x' hx; cases Result.ok_injective hx
+  | true =>
+    simp only [↓reduceIte]
+    constructor
+    · intro y hy
+      split at hy
+      · obtain ⟨cf, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+        split at hy
+        · obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+          cases Result.ok_injective hy
+        · cases Result.ok_injective hy
+      · cases Result.ok_injective hy
+    · intro x' hx
+      by_cases hlt : gg < n
+      · have hltv : gg.val < n.val := hlt
+        simp only [hlt, ↓reduceIte] at hx
+        obtain ⟨cf, hcf, hx⟩ := (bind_eq_ok _ _ _).mp hx
+        have hcf' := vidx hcf
+        by_cases hlx : cf.xentry < x
+        · simp only [hlx, ↓reduceIte] at hx
+          obtain ⟨g2, hg2, hx⟩ := (bind_eq_ok _ _ _).mp hx
+          have hg2v := add1_ok _ _ hg2
+          have hx' := Result.ok_injective hx
+          simp only [cont.injEq] at hx'
+          rw [← hx']
+          dsimp only
+          refine ⟨⟨by omega, by omega, fun j cj hj1 hj2 hj => ?_, fun e => by cases e⟩, by simp; omega⟩
+          rcases Nat.lt_succ_iff_lt_or_eq.mp (show j < gg.val + 1 by omega) with hlt' | heq
+          · exact h3 j cj hj1 hlt' hj
+          · subst heq; rw [hcf'] at hj; cases hj; exact hlx
+        · simp only [hlx, ↓reduceIte] at hx
+          have hx' := Result.ok_injective hx
+          simp only [cont.injEq] at hx'
+          rw [← hx']
+          dsimp only
+          refine ⟨⟨h1, h2, h3, fun _ c hc => ?_⟩, by simp⟩
+          rw [hcf'] at hc; cases hc
+          have : ¬ cf.xentry.val < x.val := hlx
+          omega
+      · simp only [hlt, ↓reduceIte] at hx
+        have hx' := Result.ok_injective hx
+        simp only [cont.injEq] at hx'
+        rw [← hx']
+        dsimp only
+        refine ⟨⟨h1, h2, h3, fun _ c hc => ?_⟩, by simp⟩
+        have hge : v.val.length ≤ gg.val := by
+          have : ¬ gg.val < n.val := hlt
+          omega
+        rw [List.getElem?_eq_none hge] at hc; cases hc
+
+/-- What `check_linked_indices` establishes for the row at byte `first + 28 r` of `t`: the function
+whose x-entry is the row's has the row's FunT index (`+ 20`) and free count (`+ 4`) as its
+`fun_index` / `fun_free` entries, both not `NO_FUN_INDEX`; and every earlier row has a smaller
+x-entry (the rows' x-entries strictly increase, so the row is the first with its x-entry). -/
+def RowLinked (funcs : List BeamcCore.Verify.encode.CompiledFunc) (fi ff : List Std.U32)
+    (t : List Std.U8) (first r : Nat) : Prop :=
+  (∀ r' < r, rdv t (first + 28 * r') < rdv t (first + 28 * r)) ∧
+  ∀ (g : Nat) (c : BeamcCore.Verify.encode.CompiledFunc), funcs[g]? = some c →
+    c.xentry.val = rdv t (first + 28 * r) →
+    (∃ i, fi[g]? = some i ∧ i ≠ BeamcCore.Orch.ssa.program.NO_FUN_INDEX ∧
+        i.val = rdv t (first + 28 * r + 20)) ∧
+      (∃ f, ff[g]? = some f ∧ f ≠ BeamcCore.Orch.ssa.program.NO_FUN_INDEX ∧
+        f.val = rdv t (first + 28 * r + 4))
+
+private theorem index_ok_true {s : Slice Std.U32} {g : Std.Usize} {v : Std.U32}
+    (h : BeamcCore.Orch.closure_rows.index_ok s g v = ok true) :
+    ∃ i, s.val[g.val]? = some i ∧ i ≠ BeamcCore.Orch.ssa.program.NO_FUN_INDEX ∧ i = v := by
+  unfold BeamcCore.Orch.closure_rows.index_ok at h
+  by_cases hg : g < Slice.len s
+  · simp only [hg, ↓reduceIte] at h
+    obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨hl, e⟩ := orch_slice_index_ok hi
+    have h' := Result.ok_injective h
+    simp only [Bool.and_eq_true, bne_iff_ne, ne_eq, decide_eq_true_eq] at h'
+    exact ⟨i, by rw [e]; exact List.getElem?_eq_getElem hl, h'.1, h'.2⟩
+  · simp only [hg, ↓reduceIte] at h
+    cases Result.ok_injective h
+
+private theorem free_ok_true {s : Slice Std.U32} {g : Std.Usize} {v : Std.U32}
+    (h : BeamcCore.Orch.closure_rows.free_ok s g v = ok true) :
+    ∃ i, s.val[g.val]? = some i ∧ i ≠ BeamcCore.Orch.ssa.program.NO_FUN_INDEX ∧ i = v := by
+  unfold BeamcCore.Orch.closure_rows.free_ok at h
+  by_cases hg : g < Slice.len s
+  · simp only [hg, ↓reduceIte] at h
+    obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨hl, e⟩ := orch_slice_index_ok hi
+    have h' := Result.ok_injective h
+    simp only [Bool.and_eq_true, bne_iff_ne, ne_eq, decide_eq_true_eq] at h'
+    exact ⟨i, by rw [e]; exact List.getElem?_eq_getElem hl, h'.1, h'.2⟩
+  · simp only [hg, ↓reduceIte] at h
+    cases Result.ok_injective h
+
+
+/-- The row pass of `check_linked_indices` ending `true`: every row is `RowLinked`, given that the
+non-zero x-entries of the functions strictly increase. -/
+theorem linked_rows_ok (v : alloc.vec.Vec BeamcCore.Verify.encode.CompiledFunc) (n : Std.Usize)
+    (hn : n.val = v.val.length) (fi ff : Slice Std.U32) (tail : Slice Std.U8) (first rows : Std.Usize)
+    (ok1 : Bool)
+    (mono : ok1 = true → ∀ (i j : Nat) (ci cj : BeamcCore.Verify.encode.CompiledFunc), i < j →
+      v.val[i]? = some ci → v.val[j]? = some cj → ci.xentry.val ≠ 0 → cj.xentry.val ≠ 0 →
+      ci.xentry.val < cj.xentry.val)
+    (h : BeamcCore.Orch.closure_rows.check_linked_indices_loop1 v fi ff tail first rows n ok1 0#u32
+      0#usize 0#usize = ok true) :
+    ∀ r < rows.val, RowLinked v.val fi.val ff.val tail.val first.val r := by
+  unfold BeamcCore.Orch.closure_rows.check_linked_indices_loop1 at h
+  refine loop_ind _ (fun (z : Bool × Std.U32 × Std.Usize × Std.Usize) => rows.val + 1 - z.2.2.2.val)
+    (fun z => z.2.2.2.val ≤ rows.val ∧ z.2.2.1.val ≤ n.val ∧
+      (z.1 = true → ok1 = true ∧ (∀ r < z.2.2.2.val, RowLinked v.val fi.val ff.val tail.val first.val r) ∧
+        (∀ j (cj : BeamcCore.Verify.encode.CompiledFunc), j < z.2.2.1.val → v.val[j]? = some cj →
+          cj.xentry.val < z.2.1.val) ∧
+        ∀ r' < z.2.2.2.val, rdv tail.val (first.val + 28 * r') ≤ z.2.1.val))
+    (fun y => y = true → ∀ r < rows.val, RowLinked v.val fi.val ff.val tail.val first.val r)
+    ?_ _ true ⟨by simp, by simp, fun e => ⟨e, fun r hr => by simp at hr, fun j _ hj => by simp at hj, fun r hr => by simp at hr⟩⟩ h rfl
+  rintro ⟨o, last, g, r⟩ ⟨hr, hg, hI⟩
+  dsimp only at hr hg hI
+  simp only [BeamcCore.Orch.closure_rows.check_linked_indices_loop1.body]
+  by_cases hlt : r < rows
+  · have hrv : r.val < rows.val := hlt
+    simp only [hlt, ↓reduceIte]
+    constructor
+    · intro y hy
+      obtain ⟨_, -, hy1⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy2⟩ := (bind_eq_ok _ _ _).mp hy1
+      obtain ⟨_, -, hy3⟩ := (bind_eq_ok _ _ _).mp hy2
+      obtain ⟨_, -, hy4⟩ := (bind_eq_ok _ _ _).mp hy3
+      obtain ⟨_, -, hy5⟩ := (bind_eq_ok _ _ _).mp hy4
+      obtain ⟨_, -, hy6⟩ := (bind_eq_ok _ _ _).mp hy5
+      cases Result.ok_injective hy6
+    · intro x' hx0
+      obtain ⟨i, hi, hx1⟩ := (bind_eq_ok _ _ _).mp hx0
+      obtain ⟨at_, hat, hx2⟩ := (bind_eq_ok _ _ _).mp hx1
+      obtain ⟨x, hxr, hx3⟩ := (bind_eq_ok _ _ _).mp hx2
+      obtain ⟨g1, hg1, hx4⟩ := (bind_eq_ok _ _ _).mp hx3
+      obtain ⟨o2, hst, hx5⟩ := (bind_eq_ok _ _ _).mp hx4
+      obtain ⟨r1, hr1, hx6⟩ := (bind_eq_ok _ _ _).mp hx5
+      have hr1v := add1_ok _ _ hr1
+      have hiv := mul_val hi
+      have hatv := add_val hat
+      have hxv : x.val = rdv tail.val (first.val + 28 * r.val) := by
+        rw [rd32_val hxr, hatv, hiv]; simp [BeamcCore.Orch.closure_rows.ROW]
+      obtain ⟨sk1, sk2, sk3, sk4⟩ := linked_seek v n hn x g g1 hg hg1
+      have hx' := Result.ok_injective hx6
+      simp only [cont.injEq] at hx'
+      rw [← hx']
+      dsimp only
+      refine ⟨⟨by omega, sk2, fun ho => ?_⟩, by omega⟩
+      -- `o2 = true`: the row passes and the earlier rows held
+      have pass : o = true ∧ last.val < x.val ∧
+          (∀ c : BeamcCore.Verify.encode.CompiledFunc, v.val[g1.val]? = some c → c.xentry = x →
+            ∃ i20 i4, rdv tail.val (first.val + 28 * r.val + 20) = i20.val ∧
+              rdv tail.val (first.val + 28 * r.val + 4) = i4.val ∧
+              BeamcCore.Orch.closure_rows.index_ok fi g1 i20 = ok true ∧
+              BeamcCore.Orch.closure_rows.free_ok ff g1 i4 = ok true) := by
+        subst ho
+        split at hst
+        · rename_i hgn
+          obtain ⟨cf, hcf, hst⟩ := (bind_eq_ok _ _ _).mp hst
+          have hcf' := vidx hcf
+          split at hst
+          · rename_i hcx
+            obtain ⟨p20, hp20, hst⟩ := (bind_eq_ok _ _ _).mp hst
+            obtain ⟨i20, hi20, hst⟩ := (bind_eq_ok _ _ _).mp hst
+            obtain ⟨b, hb, hst⟩ := (bind_eq_ok _ _ _).mp hst
+            obtain ⟨p4, hp4, hst⟩ := (bind_eq_ok _ _ _).mp hst
+            obtain ⟨i4, hi4, hst⟩ := (bind_eq_ok _ _ _).mp hst
+            obtain ⟨b1, hb1, hst⟩ := (bind_eq_ok _ _ _).mp hst
+            have e := Result.ok_injective hst
+            simp only [Bool.and_eq_true, decide_eq_true_eq] at e
+            obtain ⟨⟨⟨eo, elt⟩, eb⟩, eb1⟩ := e
+            refine ⟨eo, elt, fun c hc _ => ⟨i20, i4, ?_, ?_, eb ▸ hb, eb1 ▸ hb1⟩⟩
+            · rw [rd32_val hi20, add_val hp20, hatv, hiv]; simp [BeamcCore.Orch.closure_rows.ROW]
+            · rw [rd32_val hi4, add_val hp4, hatv, hiv]; simp [BeamcCore.Orch.closure_rows.ROW]
+          · rename_i hcx
+            have e := Result.ok_injective hst
+            simp only [Bool.and_eq_true, decide_eq_true_eq] at e
+            refine ⟨e.1, e.2, fun c hc hce => ?_⟩
+            rw [hcf'] at hc; cases hc; exact absurd hce hcx
+        · rename_i hgn
+          have e := Result.ok_injective hst
+          simp only [Bool.and_eq_true, decide_eq_true_eq] at e
+          refine ⟨e.1, e.2, fun c hc _ => ?_⟩
+          have : n.val ≤ g1.val := by have : ¬ g1.val < n.val := hgn; omega
+          rw [List.getElem?_eq_none (by omega)] at hc; cases hc
+      obtain ⟨ho1, hlx, hrow⟩ := pass
+      obtain ⟨hok1, hprev, hbelow, hle⟩ := hI ho1
+      refine ⟨hok1, fun r' hr' => ?_, fun j cj hj hcj => ?_, fun r' hr' => ?_⟩
+      · rcases Nat.lt_succ_iff_lt_or_eq.mp (show r' < r.val + 1 by omega) with hlt' | heq
+        · exact hprev r' hlt'
+        · subst heq
+          refine ⟨fun r'' hr'' => ?_, ?_⟩
+          · have := hle r'' hr''; rw [← hxv]; omega
+          intro g' c hc hcx
+          rw [← hxv] at hcx
+          have hxnz : c.xentry.val ≠ 0 := by rw [hcx]; omega
+          -- the function is `g1`
+          have hgg : g' = g1.val := by
+            rcases Nat.lt_trichotomy g' g1.val with hl | he | hgt
+            · by_cases hlg : g' < g.val
+              · have := hbelow g' c hlg hc; omega
+              · have := sk3 g' c (by omega) hl hc; omega
+            · exact he
+            · have hg1l : g1.val < v.val.length := by
+                have := (List.getElem?_eq_some_iff.mp hc).1; omega
+              obtain ⟨c1, hc1⟩ : ∃ c1, v.val[g1.val]? = some c1 :=
+                ⟨_, List.getElem?_eq_getElem hg1l⟩
+              have hge := sk4 c1 hc1
+              have := mono hok1 g1.val g' c1 c hgt hc1 hc (by omega) hxnz
+              omega
+          subst hgg
+          obtain ⟨i20, i4, e20, e4, hb, hb1⟩ := hrow c hc (UScalar.eq_of_val_eq hcx)
+          obtain ⟨ia, ha, hna, hia⟩ := index_ok_true hb
+          obtain ⟨fa, hfa, hnf, hfa'⟩ := free_ok_true hb1
+          exact ⟨⟨ia, ha, hna, by rw [hia, e20]⟩, ⟨fa, hfa, hnf, by rw [hfa', e4]⟩⟩
+      · by_cases hjg : j < g.val
+        · have := hbelow j cj hjg hcj; omega
+        · exact sk3 j cj (by omega) hj hcj
+      · rcases Nat.lt_succ_iff_lt_or_eq.mp (show r' < r.val + 1 by omega) with hlt' | heq
+        · have := hle r' hlt'; omega
+        · subst heq; exact le_of_eq hxv.symm
+  · simp only [hlt, ↓reduceIte]
+    constructor
+    · intro y hy
+      have hy' := Result.ok_injective hy
+      simp only [done.injEq] at hy'
+      subst hy'
+      intro ho r' hr'
+      have : rows.val ≤ r.val := by have : ¬ r.val < rows.val := hlt; omega
+      exact (hI ho).2.1 r' (by omega)
+    · intro x' hx; cases Result.ok_injective hx
+
+
+/-- `meta.table` of the export table succeeding: `export_table_offset` finds the same symbol, at the
+range's start. -/
+theorem export_offset_of_table {out : BeamcCore.Verify.encode.CompiledProgram} {a b : Std.Usize}
+    (ht : BeamcCore.Verify.encode.verify.meta.table out beamc_core.abi.SYM_EXPORT_TABLE = ok (.Ok (a, b))) :
+    BeamcCore.Verify.encode.verify.export_table_offset out = ok (some a) := by
+  have keep := ht
+  unfold BeamcCore.Verify.encode.verify.meta.table at ht
+  unfold BeamcCore.Verify.encode.verify.export_table_offset
+  obtain ⟨i, hi, ht⟩ := (bind_eq_ok _ _ _).mp ht
+  rw [hi, bind_ok]
+  by_cases hil : i = alloc.vec.Vec.len out.symbols
+  · rw [if_pos hil] at ht
+    obtain ⟨_, -, ht⟩ := (bind_eq_ok _ _ _).mp ht
+    cases Result.ok_injective ht
+  · rw [if_neg hil] at ht
+    obtain ⟨s, hs, ht⟩ := (bind_eq_ok _ _ _).mp ht
+    have hlt := vidx_lt hs
+    have hlt' : i < alloc.vec.Vec.len out.symbols := by
+      show i.val < (alloc.vec.Vec.len out.symbols).val
+      simpa [alloc.vec.Vec.len] using hlt
+    simp only [hlt', ↓reduceIte, hs, bind_ok]
+    obtain ⟨a1, ha1, ht⟩ := (bind_eq_ok _ _ _).mp ht
+    have := BeamcProofs.Top.Orch.Exports.export_table_offset_table (out := out) (off := a1)
+      (ab := (a, b)) (by
+        unfold BeamcCore.Verify.encode.verify.export_table_offset
+        rw [hi, bind_ok, if_pos hlt', hs, bind_ok, ha1, bind_ok]) keep
+    have e : a1 = a := this
+    subst e
+    rw [ha1, bind_ok]
+
+
+/-- **(IMAGE-FUNS, rodata reading; E1)** The linked local fun rows `localFunIndexedRows` reads from a
+`finish_checked` image are the rows of the tail it linked, with their FunT indices, and they are the
+rows `check_linked_indices` walks: when that check returns `true` on the image, every row is
+`RowLinked`. Interface fixed with E1; the proof is E1's (`linked_rows_ok`, `export_offset_of_table`,
+and `finish_checked_localFunRows`'s reading of the tail). -/
+theorem finish_checked_linked_rows {E : Type} (ends : BeamcCore.Orch.PipelineEnds E) (e0 e1 : E)
+    (m : mach.PhysMachProgram) (target : Target) (c : Bool)
+    (img : BeamcCore.Verify.encode.CompiledProgram)
+    (h : BeamcCore.Orch.finish_checked ends e0 m target c = ok (.Ok img, e1)) :
+    ∃ (tail : alloc.vec.Vec Std.U8) (first rows : Std.Usize),
+      localFunIndexedRows img =
+        some ((rowsOf tail.val first.val rows.val).zip (rowIndicesOf tail.val first.val rows.val)) ∧
+      (∀ mod fid n, MachClosure m target mod fid n →
+        tailFuns img.funcs.val (rowsOf tail.val first.val rows.val) mod fid = some n) ∧
+      (c = true → ∀ mod fid n,
+        tailFuns img.funcs.val (rowsOf tail.val first.val rows.val) mod fid = some n ↔
+          MachClosure m target mod fid n) ∧
+      (∀ fi ff : Slice Std.U32,
+        BeamcCore.Orch.closure_rows.check_linked_indices img fi ff = ok true →
+        ∀ r < rows.val, RowLinked img.funcs.val fi.val ff.val tail.val first.val r) := by
+  obtain ⟨out, atoms, tail, lf, hag, htarget, hfuncs, off, hoff, hlink, hlen, hsym⟩ :=
+    finish_checked_agrees ends e0 e1 m target c img h
+  obtain ⟨first, rows, hrows, hto, hfrom⟩ := check_local_funs_ok m out _ lf c (agrees_check hag)
+  -- the export table of `img`
+  obtain ⟨o, w, x, hv, off', tail', lf', ho', hlen', hlink', hsym'⟩ :=
+    BeamcProofs.Top.Orch.Exports.finish_checked_link ends e0 e1 m target c img h
+  obtain ⟨a, b, ee, hm⟩ := BeamcProofs.Top.Orch.Exports.layout_meta m o w x hv
+  have hce := BeamcProofs.Top.Orch.Exports.meta_check_exports m o a b ee hm
+  obtain ⟨ab, ht, -⟩ := BeamcProofs.Top.Orch.Exports.check_exports_ok m o ee hce
+  obtain ⟨_, _, hrlen', _, _⟩ := BeamcProofs.Top.ReflectionAttach.link_reflection_ok hlen' hlink'
+  have hlo : o.rodata.val.length ≤ img.rodata.val.length := by
+    have e1 : img.rodata.length = img.rodata.val.length := rfl
+    have e2 : o.rodata.length = o.rodata.val.length := rfl
+    omega
+  have ht' := BeamcProofs.Top.Orch.Exports.table_mono hsym' hlo _ _ ht
+  have hex : ∃ ab' : Std.Usize × Std.Usize,
+      BeamcCore.Verify.encode.verify.meta.table img beamc_core.abi.SYM_EXPORT_TABLE = ok (.Ok ab') :=
+    ⟨ab, ht'⟩
+  have hch : hex.choose = ab := by
+    have e := Result.ok_injective (hex.choose_spec.symm.trans ht')
+    simp only [core.result.Result.Ok.injEq] at e
+    exact e
+  -- `off` is that table's start
+  have hoff' : BeamcCore.Verify.encode.verify.export_table_offset img = ok (some off) := by
+    rw [BeamcProofs.Top.Orch.Exports.export_table_offset_congr hsym]; exact hoff
+  have hoffab : off = ab.1 := BeamcProofs.Top.Orch.Exports.export_table_offset_table hoff' ht'
+  -- the link
+  obtain ⟨-, hin, hrlen, -, -, htail, fmt, hbytes, hf1, hf2, hf3, -⟩ :=
+    BeamcProofs.Top.ReflectionAttach.link_reflection_ok hlen hlink
+  have hrd : rdLe32 img.rodata.val (ab.1.val + 4) = some fmt.val := by
+    rw [← hoffab]; exact rdLe32_fmt hbytes
+  have hdrop : img.rodata.val.drop (ab.1.val + (fmt.val % 2 ^ 31 - fmt.val % 8)) = tail.val := by
+    rw [hf3, ← hoffab]
+    have hle : off.val ≤ out.rodata.length + (8 - out.rodata.length % 8) % 8 := by omega
+    rw [show off.val + (out.rodata.length + (8 - out.rodata.length % 8) % 8 - off.val) =
+      out.rodata.length + (8 - out.rodata.length % 8) % 8 by omega]
+    apply List.ext_getElem?
+    intro j
+    rw [List.getElem?_drop, htail j, deref_val_orch]
+  have hlf : decide (fmt.val % 8 = 1) = lf := by
+    rw [hf2]; cases lf <;> simp
+  have hlf : decide (fmt.val % 8 = 1) = lf := by
+    rw [hf2]; cases lf <;> simp
+  have hdisp : fmt.val % 2 ^ 31 - fmt.val % 8 = out.rodata.length + (8 - out.rodata.length % 8) % 8 - off.val := hf3
+  have hrlenv : img.rodata.val.length = out.rodata.length + (8 - out.rodata.length % 8) % 8 + tail.val.length := by
+    have : img.rodata.length = img.rodata.val.length := rfl
+    have t : (alloc.vec.Vec.deref tail).length = tail.val.length := by simp [Slice.length]
+    rw [← this, hrlen, t]
+  refine ⟨tail, first, rows, ?_, ?_, ?_, ?_⟩
+  · -- the indexed rows, read as `localFunRows` reads them
+    unfold localFunIndexedRows
+    rw [dif_pos hex, hch, hrd]
+    dsimp only
+    rw [if_pos hf1, hdrop, hlf]
+    exact tailIndexedRowsOf_eq tail lf first rows hrows
+  · intro mod fid n hmc
+    rw [hfuncs, ← deref_val_orch tail]
+    exact hto mod fid n (htarget ▸ hmc)
+  · intro hc mod fid n
+    rw [hfuncs, ← deref_val_orch tail, ← htarget]
+    exact ⟨hfrom hc mod fid n, hto mod fid n⟩
+  · -- `check_linked_indices` reads the same tail, first and rows
+    intro fi ff hcheck r hr
+    unfold BeamcCore.Orch.closure_rows.check_linked_indices at hcheck
+    have hoffO : BeamcCore.Orch.encode.verify.export_table_offset img = ok (some off) := hoff'
+    rw [hoffO, bind_ok] at hcheck
+    dsimp only at hcheck
+    have lenv : (alloc.vec.Vec.len img.rodata).val = img.rodata.val.length := by simp [alloc.vec.Vec.len]
+    have offIn : ¬ off > alloc.vec.Vec.len img.rodata := by
+      intro gt
+      have : (alloc.vec.Vec.len img.rodata).val < off.val := gt
+      omega
+    rw [if_neg offIn] at hcheck
+    obtain ⟨i2, hi2, hcheck⟩ := (bind_eq_ok _ _ _).mp hcheck
+    have i2v := sub_val hi2
+    have notShort : ¬ i2 < 8#usize := by
+      intro lt
+      have : i2.val < 8 := lt
+      omega
+    rw [if_neg notShort] at hcheck
+    obtain ⟨i3, hi3, hcheck⟩ := (bind_eq_ok _ _ _).mp hcheck
+    have i3v := add_val hi3
+    obtain ⟨fmt', hfmt', hcheck⟩ := (bind_eq_ok _ _ _).mp hcheck
+    have fmtEq : fmt' = fmt := by
+      apply UScalar.eq_of_val_eq
+      rw [rd32_val hfmt', BeamcProofs.Ssa.deref_val, i3v]
+      have : (4#usize : Std.Usize).val = 4 := rfl
+      rw [this, hoffab]
+      simp [rdv, hrd]
+    subst fmtEq
+    -- `fmt >>> 31` is the reflection flag, set
+    obtain ⟨i4, hi4, hcheck⟩ := (bind_eq_ok _ _ _).mp hcheck
+    have i4v : i4.val = fmt'.val / 2 ^ 31 := by
+      have sp := UScalar.ShiftRight_IScalar_spec fmt' (31#i32) (by decide) (by decide)
+      rw [hi4] at sp
+      simp only [Aeneas.Std.WP.spec_ok] at sp
+      rw [sp.1, Nat.shiftRight_eq_div_pow]
+      rfl
+    have i4ne : ¬ i4 = 0#u32 := by
+      intro e
+      have : i4.val = 0 := by rw [e]; rfl
+      omega
+    rw [if_neg i4ne] at hcheck
+    -- `fmt &&& 0x7fffffff` and `fmt % 8`: the displacement
+    obtain ⟨i5, hi5, hcheck⟩ := (bind_eq_ok _ _ _).mp hcheck
+    simp only [lift] at hi5
+    obtain rfl := (Result.ok_injective hi5).symm
+    obtain ⟨i6, hi6, hcheck⟩ := (bind_eq_ok _ _ _).mp hcheck
+    simp only [lift] at hi6
+    obtain rfl := (Result.ok_injective hi6).symm
+    obtain ⟨i7, hi7, hcheck⟩ := (bind_eq_ok _ _ _).mp hcheck
+    have i7v : i7.val = fmt'.val % 8 := by
+      have sp := UScalar.rem_spec fmt' (y := 8#u32) (by decide)
+      rw [hi7] at sp
+      simp only [Aeneas.Std.WP.spec_ok] at sp
+      rw [sp]; rfl
+    obtain ⟨i8, hi8, hcheck⟩ := (bind_eq_ok _ _ _).mp hcheck
+    simp only [lift] at hi8
+    obtain rfl := (Result.ok_injective hi8).symm
+    obtain ⟨disp, hdispRun, hcheck⟩ := (bind_eq_ok _ _ _).mp hcheck
+    have andv : (fmt' &&& 2147483647#u32).val = fmt'.val % 2 ^ 31 := by
+      have e : (fmt' &&& 2147483647#u32).val = fmt'.val &&& (2147483647#u32 : Std.U32).val := by
+        simp [UScalar.val_and]
+      rw [e]
+      have c : (2147483647#u32 : Std.U32).val = 2 ^ 31 - 1 := rfl
+      rw [c, Nat.and_two_pow_sub_one_eq_mod]
+    have dispv : disp.val = fmt'.val % 2 ^ 31 - fmt'.val % 8 := by
+      have := sub_val hdispRun
+      rw [U32.cast_Usize_val_eq, U32.cast_Usize_val_eq, andv, i7v] at this
+      omega
+    obtain ⟨i10, hi10, hcheck⟩ := (bind_eq_ok _ _ _).mp hcheck
+    have i10v := sub_val hi10
+    have dispIn : ¬ disp > i10 := by
+      intro gt
+      have : i10.val < disp.val := gt
+      omega
+    rw [if_neg dispIn] at hcheck
+    obtain ⟨i11, hi11, hcheck⟩ := (bind_eq_ok _ _ _).mp hcheck
+    have i11v := add_val hi11
+    -- the tail slice
+    obtain ⟨tl, htl, hcheck⟩ := (bind_eq_ok _ _ _).mp hcheck
+    have tlEq : tl = alloc.vec.Vec.deref tail := by
+      have sp := core.slice.index.SliceIndexRangeFromUsizeSlice.index.step_spec
+        { start := i11 } img.rodata.slice (by
+          show i11.val ≤ img.rodata.slice.length
+          have : img.rodata.slice.length = img.rodata.val.length := rfl
+          omega)
+      simp only [alloc.vec.Vec.index] at htl
+      rw [show core.slice.index.SliceIndexRangeFromUsizeSlice.index { start := i11 } img.rodata.slice = ok tl from htl]
+        at sp
+      simp only [Aeneas.Std.WP.spec_ok] at sp
+      apply Slice.ext
+      rw [sp.1, deref_val_orch]
+      have startEq : i11.val = ab.1.val + (fmt'.val % 2 ^ 31 - fmt'.val % 8) := by
+        rw [i11v, dispv, hoffab]
+      show img.rodata.val.drop i11.val = tail.val
+      rw [startEq]
+      exact hdrop
+    subst tlEq
+    have lfEq : decide (i7 = 1#u32) = lf := by
+      rw [← hlf]
+      have : (i7 = 1#u32) ↔ (fmt'.val % 8 = 1) := by
+        constructor
+        · intro e; rw [← i7v, e]; rfl
+        · intro e; apply UScalar.eq_of_val_eq; rw [i7v, e]; rfl
+      simp [this]
+    obtain ⟨o1, ho1, hcheck⟩ := (bind_eq_ok _ _ _).mp hcheck
+    have ho1' : o1 = some (first, rows) := by
+      have : BeamcCore.Orch.closure_rows.table_rows (alloc.vec.Vec.deref tail) (decide (i7 = 1#u32)) =
+          ok (some (first, rows)) := by rw [lfEq]; exact hrows
+      exact Result.ok_injective (ho1.symm.trans this)
+    subst ho1'
+    dsimp only at hcheck
+    obtain ⟨ok1, hok1, hcheck⟩ := (bind_eq_ok _ _ _).mp hcheck
+    have nv : (alloc.vec.Vec.len img.funcs).val = img.funcs.val.length := by simp [alloc.vec.Vec.len]
+    have mono := fun hok => linked_xentries_mono img.funcs _ nv ok1 hok1 hok
+    have rowsOk := linked_rows_ok img.funcs _ nv fi ff _ first rows ok1 mono hcheck r hr
+    simpa [deref_val_orch] using rowsOk
 
 end BeamcProofs.Top.Orch.LocalFuns

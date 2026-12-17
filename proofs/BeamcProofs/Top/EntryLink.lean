@@ -128,8 +128,8 @@ theorem lower_exports {prog : ssa.SsaProgram} {target : Target} {mode : U64}
 
 /-- **An export resolved to `.function pc`** names the program's function `id`, of module `m`,
 placed at `pc`: the one `callee` resolves `id` to (ids are indices). -/
-theorem programExt_export_callee {p : ssa.SsaProgram} {e : Exports} {q : FullSsa.Program}
-    (built : programExt p e = some q) (ids : Opt.FullPassSound.Gvn.FunctionIds p)
+theorem programExt_export_callee {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {p : ssa.SsaProgram} {e : Exports} {q : FullSsa.Program}
+    (built : programExt p e funIndex = some q) (ids : Opt.FullPassSound.Gvn.FunctionIds p)
     {m n a : Nat} {id : ssa.FuncId} {pc : Nat}
     (hid : (programLink p).exportId m n a = some id) (hexp : q.exports m n a = .function pc) :
     ∃ f, p.functions.val[id.val]? = some f ∧ (programLink p).callee id = some (f, pc) ∧
@@ -138,7 +138,9 @@ theorem programExt_export_callee {p : ssa.SsaProgram} {e : Exports} {q : FullSsa
   simp only [Option.bind_eq_bind, Option.pure_def, Option.bind_eq_some_iff,
     Option.some.injEq] at built
   obtain ⟨code, -, rfl⟩ := built
-  simp only [hid] at hexp
+  -- The export lookup does not read the FunT table (`programLink_exportId_table`).
+  have hidT : (programLink p funIndex).exportId m n a = some id := hid
+  simp only [hidT] at hexp
   cases hf : findEntry (moduleLayout p m) id with
   | none => simp [hf] at hexp
   | some pc' =>
@@ -185,7 +187,7 @@ theorem exportId_of_find {rows : List (U32 × U32 × U32 × ssa.FuncId)} {m n a 
 /-- **ENTRY-LINK** (V2's `entryLink`): a call whose lowered entry is `point` and whose export the
 selected program resolves to function `g` starts `g`'s certificate at its base, with as many
 arguments as `g` has entry parameters. -/
-theorem entryLink_of {target : Target} {st : Stages} {i : MachEvInst}
+theorem entryLink_of {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {target : Target} {st : Stages} {i : MachEvInst}
     (mirror : StrictMirror target st i)
     (ids : Opt.FullPassSound.Gvn.FunctionIds (lowOf st))
     (selId : ∀ (g : Nat) (mf : mach.PhysMachFunction) (lf : lower_rt.LowFunction),
@@ -195,7 +197,7 @@ theorem entryLink_of {target : Target} {st : Stages} {i : MachEvInst}
     (exportArity : ∀ e ∈ st.low.exports.val, ∀ (g : Nat) (lf : lower_rt.LowFunction) (b0 : ssa.SsaBlock),
       st.low.functions.val[g]? = some lf →
       lf.ssa.id = e.2.2.2 → lf.ssa.blocks.val[0]? = some b0 → e.2.2.1.val = b0.params.val.length)
-    {lowered : FullSsa.Program} (hlow : ∃ e, programExt (lowOf st) e = some lowered)
+    {lowered : FullSsa.Program} (hlow : ∃ e, programExt (lowOf st) e funIndex = some lowered)
     {call : ExportedCall} {point : Point} (entered : call.entry lowered = some point)
     {g : Nat} (hg : machFuncOfExport st.mach call.modAtom call.funAtom call.args.length = some g)
     {fc : FuncCert} (hfc : (certOf mirror (lowOf st)).funcs g = some fc) :
@@ -259,7 +261,7 @@ theorem entryLink_of {target : Target} {st : Stages} {i : MachEvInst}
 
 /-- **ENTRY-LINK for a certified run**: the export tables from the run (`lower_exports`,
 `select_exports`); `selId` (P2, `selId_of_compileSpec`) and `exportArity` (E1, code 68) named. -/
-theorem entryLink_of_compileSpec {mode : U64} {raw : List (Slice U8)} {target : Target}
+theorem entryLink_of_compileSpec {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {mode : U64} {raw : List (Slice U8)} {target : Target}
     {witness : witness.ProgramWitness} {extra : Slice ssa.FuncId} {st : Stages} {i : MachEvInst}
     (compiled : CompileSpec mode raw target witness extra st)
     (mirror : StrictMirror target st i)
@@ -269,7 +271,7 @@ theorem entryLink_of_compileSpec {mode : U64} {raw : List (Slice U8)} {target : 
     (exportArity : ∀ e ∈ st.low.exports.val, ∀ (g : Nat) (lf : lower_rt.LowFunction) (b0 : ssa.SsaBlock),
       st.low.functions.val[g]? = some lf →
       lf.ssa.id = e.2.2.2 → lf.ssa.blocks.val[0]? = some b0 → e.2.2.1.val = b0.params.val.length)
-    {lowered : FullSsa.Program} (hlow : ∃ e, programExt (lowOf st) e = some lowered)
+    {lowered : FullSsa.Program} (hlow : ∃ e, programExt (lowOf st) e funIndex = some lowered)
     {call : ExportedCall} {point : Point} (entered : call.entry lowered = some point)
     {g : Nat} (hg : machFuncOfExport st.mach call.modAtom call.funAtom call.args.length = some g)
     {fc : FuncCert} (hfc : (certOf mirror (lowOf st)).funcs g = some fc) :

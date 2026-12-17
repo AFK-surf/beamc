@@ -76,37 +76,8 @@ theorem append_link_extends (worker : w.conv = .UnboxedWorker)
   exportId := rfl
   funs := by
     simp only [programLink]
-    unfold closureEntries
     funext m index
-    simp only [captures]
-    cases row : p.functions.val[index]? with
-    | none =>
-      by_cases atEnd : index = p.functions.val.length
-      · subst atEnd
-        have row' : fs.val[p.functions.val.length]? = some w := by simp [appended]
-        simp only [row', Option.bind_eq_bind, Option.bind_some, Option.bind_none, worker]
-        split
-        · rfl
-        · cases (captureCounts p).lookup p.functions.val.length <;> simp
-      · have beyond : fs.val[index]? = none := by
-          have outside := List.getElem?_eq_none_iff.mp row
-          rw [List.getElem?_eq_none_iff, appended, List.length_append, List.length_singleton]
-          omega
-        simp [beyond]
-    | some f =>
-      have inside := (List.getElem?_eq_some_iff.mp row).1
-      have row' : fs.val[index]? = some f := by rw [appended, List.getElem?_append_left inside, row]
-      have other : w.id.val ≠ index := by omega
-      simp only [row', Option.bind_eq_bind, Option.bind_some]
-      split
-      · rfl
-      · rename_i fits
-        have sameId : ¬ (w.id.val = f.id.val) := by
-          intro eq
-          apply other
-          simp only [not_or, not_not] at fits
-          rw [eq, fits.1]
-        rw [findEntry_append_other appended m (id := f.id) sameId]
+    simp [closureEntries]
   literal := rfl
 
 end Append

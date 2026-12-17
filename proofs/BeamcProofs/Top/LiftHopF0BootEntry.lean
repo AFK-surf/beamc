@@ -13,6 +13,8 @@ open BeamcProofs.Opt.Extracted
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open private caughtPayload from BeamcProofs.Sim.BeamToSsa.LiftMixed
 
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+
 /-- The compactor's header is a run of runtime checks in front of the moved instructions. -/
 theorem header_split (flag : Bool) (instrs : List ssa.SsaInstr) :
     ∃ header, LiftCompaction.headerInstructions flag instrs = header ++ instrs ∧
@@ -115,7 +117,7 @@ theorem boot_pending {core : ssa.SsaProgram} [ProgOf core] {f : ssa.SsaFunction}
     (stopEq : lifted.stop = alloc.vec.Vec.len lifted.ready.bstart)
     (fits : lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {external : Exports} {program : LiftSsaExt.Program}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program core external funIndex = some program)
     {base : Nat} (linked : (CoreToFullSsa.programLink core).callee f.id = some (f, base))
     (placed : CoreToFullSsa.ModuleFunctionAt core f base)
     {context : Frontend.Context} (sameModule : context.module = lifted.input.m)

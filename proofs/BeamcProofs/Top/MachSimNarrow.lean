@@ -297,10 +297,10 @@ theorem archOk_of {arch : Arch} (real : arch = Arch.x86 ∨ arch = Arch.a64) : A
 
 /-- **`machSim`, narrow, for a certified run**, in K2's instance: from every boot state of a
 certified function, the hop with liveness into the resumed lowered program. -/
-theorem machSim_run {W : Type} {target : Target} {st : Stages} {img : Image} {i : MachEvInst}
+theorem machSim_run {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {W : Type} {target : Target} {st : Stages} {img : Image} {i : MachEvInst}
     {e : Exports} {lowered : FullSsa.Program} {runtime : Runtime W}
     (inst : InstanceOf target st img i) (mirror : StrictMirror target st i)
-    (lowLinks : programExt (lowOf st) e = some lowered)
+    (lowLinks : programExt (lowOf st) e funIndex = some lowered)
     (rechecked : BeamcCore.Orch.recheck_lowered st.low = .ok (.Ok ()))
     (sameLen : st.mach.functions.val.length = st.low.functions.val.length)
     (selHeader : ∀ (g : Nat) (mf : mach.PhysMachFunction) (lf : lower_rt.LowFunction),

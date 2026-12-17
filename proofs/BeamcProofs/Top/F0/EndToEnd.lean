@@ -154,18 +154,18 @@ theorem f0_end_to_end {World : Type} {img obj : Image} {bootRet : BitVec 64}
     (let parts : BackendParts (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block stF0 img obj
         (linkExternal model.link) :=
       { lowered := LinkAny.f0LoweredAt model.link
-        lowLinks := LinkAny.f0_lowLinks_at model.link
+        lowLinks := (LinkAny.f0_lowLinks_at model.link).symm.trans (programExt_funIndex_run (LowHopWitness.f0_funIndex_empty trace)).symm |>.symm
         lowHop := LowHopWitness.f0_lowHop model trace }
     { literalsTotal := LiteralsWitness.f0_literalsTotal model.link
       sourceProjects := SourceWitness.f0_sourceProjects linkTable trace.prepared
       bootExported := bootExported
       exportsEntered := exportsEntered
       lifted := LinkAny.f0LiftedAt model.link
-      liftLinks := LinkAny.f0_liftLinks_at model.link
+      liftLinks := (LinkAny.f0_liftLinks_at model.link).symm.trans (liftProgram_funIndex_run (LowHopWitness.f0_funIndex_empty trace) (LinkAny.f0_program_at model.link)).symm |>.symm
       linkedStart := linkedStart
       liftHop := liftHop
       input := LinkAny.f0InputAt model.link
-      inputLinks := LinkAny.f0_inputLinks_at model.link
+      inputLinks := (LinkAny.f0_inputLinks_at model.link).symm.trans (programExt_funIndex_run (LowHopWitness.f0_funIndex_empty trace)).symm |>.symm
       liftProject := LinkAny.f0_liftProject_at model.link
       entries := entries
       optimizer := fun h => (by simp [certified_certifiedMode] at h)

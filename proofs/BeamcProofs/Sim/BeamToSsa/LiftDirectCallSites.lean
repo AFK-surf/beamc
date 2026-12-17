@@ -8,6 +8,8 @@ namespace BeamcProofs.Sim.BeamToSsa.LiftMixed
 open Aeneas Aeneas.Std Result beamc_core BeamcCore.Opt
 open BeamcCore.Lift.ssa.lift (FnLift)
 
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+
 /-- An active cursor inside its block is followed by a successful run of the
 production dispatcher. The schedule cannot have ended there. -/
 theorem LinkedLift.emitsIn_dispatch {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction}
@@ -442,16 +444,33 @@ theorem LocalCallRun.values_grow (run : LocalCallRun state after input arity lab
     rw [e, shape, fields]
   omega
 
-/-- A direct call appends exactly its own instruction to the current row. It
-keeps the Y bindings, clears the X bank, and names X0 with the fresh result. -/
-theorem CallEmission.effects (run : CallEmission state after input arity)
+/-- What one successful production non-tail call emitted, for any call row `row` (a direct
+`CallDirect`, a closure `CallFun`, an `apply`'s `CallApply`): the exception edge, the fresh result,
+the row appended, the X bank clobbered and X0 bound to the result. -/
+structure CallRowEmission (state after : FnLift) (input : LiftInput) (row : ssa.SsaInstr) where
+  handler : Option ssa.BlockId
+  dst : ssa.ValId
+  exceptional : FnLift
+  allocated : FnLift
+  emitted : FnLift
+  clobbered : FnLift
+  edge : ∃ index, FnLift.exc_edge state input index = ok (.Ok handler, exceptional)
+  fresh : FnLift.new_val exceptional .Term = ok (dst, allocated)
+  emit : FnLift.emit allocated row = ok emitted
+  clobber : FnLift.clobber_x emitted = ok clobbered
+  width : 0 < clobbered.regs.val.length
+  finish : after = { clobbered with regs := clobbered.regs.set 0#usize (some dst) }
+
+/-- A non-tail call appends exactly its own row to the current row. It keeps the Y bindings,
+clears the X bank, and names X0 with the fresh result. -/
+theorem CallRowEmission.effects {row : ssa.SsaInstr} (run : CallRowEmission state after input row)
     (fits : state.blocks.val.length < 2 ^ 32) (valuesFit : state.val_types.val.length + 1 < 2 ^ 32)
-    {current : U32} {row : ssa.SsaBlock} (active : state.cur = some current)
-    (atRow : state.blocks.val[current.val]? = some row) :
+    {current : U32} {block : ssa.SsaBlock} (active : state.cur = some current)
+    (atRow : state.blocks.val[current.val]? = some block) :
     after.cur = some current ∧ after.hstack = state.hstack ∧ after.lay = state.lay ∧
     after.regs.val.length = state.regs.val.length ∧
     (∃ next, after.blocks.val[current.val]? = some next ∧
-      next.instrs.val = row.instrs.val ++ [.CallDirect run.dsts run.callee run.args run.handler]) ∧
+      next.instrs.val = block.instrs.val ++ [row]) ∧
     (∀ i < state.lay.nx.val, ∀ id, after.regs.val[i]? = some (some id) → i = 0 ∧ id = run.dst) ∧
     (∀ i, 0 < i → state.lay.nx.val ≤ i → after.regs.val[i]? = state.regs.val[i]?) ∧
     state.val_types.val.length ≤ run.dst.val ∧ (run.handler = none ↔ state.hstack.val = []) := by
@@ -490,6 +509,77 @@ theorem CallEmission.effects (run : CallEmission state after input arity)
       cases Option.some.inj bound
   · intro i positive above
     rw [regs, List.getElem?_set_ne (by omega), high i above]
+
+/-- Outside a `try` (no active handler) a non-tail call row adds exactly its result's type and
+pushes no literal. -/
+theorem CallRowEmission.unprotected_types {row : ssa.SsaInstr} (run : CallRowEmission state after input row)
+    (empty : state.hstack.val = []) :
+    after.val_types.val = state.val_types.val ++ [.Term] ∧ after.new_lits = state.new_lits := by
+  obtain ⟨index, edge⟩ := run.edge
+  have exc : run.exceptional = state := by
+    unfold FnLift.exc_edge at edge
+    simp only [alloc.vec.Vec.is_empty, bind_ok] at edge
+    split at edge
+    · exact (Prod.mk.inj (Result.ok_injective edge)).2.symm
+    · rename_i nonEmpty
+      simp [empty] at nonEmpty
+  have allocated := LiftRegisters.value_allocation_shape run.fresh
+  have types : run.allocated.val_types.val = run.exceptional.val_types.val ++ [.Term] := by
+    have fresh := run.fresh
+    unfold FnLift.new_val at fresh
+    obtain ⟨types, pushed, fresh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp fresh
+    obtain ⟨_, _, fresh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp fresh
+    simp only [lift, bind_ok] at fresh
+    obtain ⟨_, made⟩ := Prod.mk.inj (Result.ok_injective fresh)
+    rw [← made]
+    exact BeamcProofs.Ssa.push_ok _ _ _ pushed
+  obtain ⟨fields, _⟩ := LiftLiteral.emit_fields run.emit
+  obtain ⟨shape, _⟩ := LiftFrame.clobber_x_fields run.clobber
+  have afterTypes : after.val_types.val = run.allocated.val_types.val := by
+    have e := congrArg (fun x : FnLift => x.val_types.val) run.finish
+    simp only at e
+    rw [e, shape, fields]
+  have afterLits : after.new_lits = run.allocated.new_lits := by
+    have e := congrArg (fun x : FnLift => x.new_lits) run.finish
+    simp only at e
+    rw [e, shape, fields]
+  refine ⟨by rw [afterTypes, types, exc], by rw [afterLits, allocated, exc]⟩
+
+/-- A non-tail call row allocates its result: the value count grows by at least one. -/
+theorem CallRowEmission.values_grow {row : ssa.SsaInstr} (run : CallRowEmission state after input row)
+    (fits : state.blocks.val.length < 2 ^ 32) :
+    state.val_types.val.length + 1 ≤ after.val_types.val.length := by
+  obtain ⟨_, edge⟩ := run.edge
+  obtain ⟨_, lower, _⟩ := exception_edge_fields edge fits
+  have count := (new_value_id run.fresh).1
+  obtain ⟨fields, _⟩ := LiftLiteral.emit_fields run.emit
+  obtain ⟨shape, _⟩ := LiftFrame.clobber_x_fields run.clobber
+  have types : after.val_types.val.length = run.allocated.val_types.val.length := by
+    have e := congrArg (fun x : FnLift => x.val_types.val.length) run.finish
+    simp only at e
+    rw [e, shape, fields]
+  omega
+
+/-- The row emission of a direct call. -/
+def CallEmission.toRow (run : CallEmission state after input arity) :
+    CallRowEmission state after input (.CallDirect run.dsts run.callee run.args run.handler) :=
+  ⟨run.handler, run.dst, run.exceptional, run.allocated, run.emitted, run.clobbered, run.edge, run.fresh,
+    run.emit, run.clobber, run.width, run.finish⟩
+
+/-- A direct call appends exactly its own instruction to the current row. It
+keeps the Y bindings, clears the X bank, and names X0 with the fresh result. -/
+theorem CallEmission.effects (run : CallEmission state after input arity)
+    (fits : state.blocks.val.length < 2 ^ 32) (valuesFit : state.val_types.val.length + 1 < 2 ^ 32)
+    {current : U32} {row : ssa.SsaBlock} (active : state.cur = some current)
+    (atRow : state.blocks.val[current.val]? = some row) :
+    after.cur = some current ∧ after.hstack = state.hstack ∧ after.lay = state.lay ∧
+    after.regs.val.length = state.regs.val.length ∧
+    (∃ next, after.blocks.val[current.val]? = some next ∧
+      next.instrs.val = row.instrs.val ++ [.CallDirect run.dsts run.callee run.args run.handler]) ∧
+    (∀ i < state.lay.nx.val, ∀ id, after.regs.val[i]? = some (some id) → i = 0 ∧ id = run.dst) ∧
+    (∀ i, 0 < i → state.lay.nx.val ≤ i → after.regs.val[i]? = state.regs.val[i]?) ∧
+    state.val_types.val.length ≤ run.dst.val ∧ (run.handler = none ↔ state.hstack.val = []) :=
+  run.toRow.effects fits valuesFit active atRow
 
 theorem arity_cast (byte : arity.val ≤ 255) : (UScalar.cast .U32 arity).val = arity.val := by
   rw [UScalar.cast_val_eq]
@@ -681,7 +771,7 @@ private theorem linked_call {f : ssa.SsaFunction} {base : Nat} {entry : List ssa
 /-- Compaction keeps a call's operands and renumbers its exception edge. The
 result is fetched at the cursor's linked PC. -/
 private theorem installed_call {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : Frame} (site : FramePlacement core s t)
-    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external funIndex = some program)
     (located : CoreToFullSsa.ModuleFunctionAt core site.fn site.base)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {id : ssa.FuncId} {args dsts : alloc.vec.Vec ssa.ValId} {handler : Option ssa.BlockId}
@@ -689,7 +779,7 @@ private theorem installed_call {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSs
     ∃ installed body, (installed = none ↔ handler = none) ∧
       site.row.instrs.val[site.offset]? = some (.CallDirect dsts id args installed) ∧
       program.lowerInstr (.ofProgram core) site.fn site.base site.entry.params.val
-        (.CallDirect dsts id args installed) (CoreToFullSsa.programLink core) = some body ∧
+        (.CallDirect dsts id args installed) (CoreToFullSsa.programLink core funIndex) = some body ∧
       program.fetch t.point = some body := by
   obtain ⟨visited, ids, _, width, _, _, reachable, _, retained⟩ :=
     LiftLayout.compacted_retained_block fits site.lifted.compaction
@@ -830,7 +920,8 @@ fetched target row, operand, saved frame, or later emission is supplied. -/
 structure DirectCallCursor (source : LiftGuard.SourceProgram) (program : LiftSsaExt.Program)
     {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World} (site : FramePlacement core s.frame t.frame) where
   external : Exports
-  projected : LiftSsaExt.program core external = some program
+  funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable
+  projected : LiftSsaExt.program core external funIndex = some program
   boxed : BoxedFunctions core
   uniqueFunctionIds : (core.functions.val.map (fun f => f.id.val)).Nodup
   labels : LocalLabels core site.lifted.input.mc.label_func.val site.fn.mod_atom.val

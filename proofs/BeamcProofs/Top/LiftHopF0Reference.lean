@@ -17,6 +17,7 @@ import BeamcProofs.Top.LiftHopF0
 import BeamcProofs.Sim.BeamToSsa.LiftF0Rows
 import BeamcProofs.Sim.BeamToSsa.LiftProgram
 import BeamcProofs.Opt.Extracted.CoreToFullSsaF0
+import BeamcProofs.Opt.Extracted.CoreToFullSsaTable
 import BeamcProofs.Ssa.VerifyWF
 
 namespace BeamcProofs.Top
@@ -26,6 +27,8 @@ open BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Opt.Extracted
 
 namespace LiftHopGeneric
+
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
 
 /-- Every direct tail call of the program is one the reference translation accepts under the
 program's link (`CoreToFullSsa.DirectTailOk`): a boxed linked callee of the call's arity, in the
@@ -48,6 +51,14 @@ theorem directTailsLinked_of_none {core : BeamcCore.Opt.ssa.SsaProgram}
     DirectTailsLinked core :=
   fun f fMem b bMem c args h => absurd h (none f fMem b bMem c args)
 
+/-- Every `MakeFun` row names a function whose closure entry captures exactly the free values
+given, under the reference link (`MAKE-FUN-LINK`). -/
+def MakeFunsLinked (core : BeamcCore.Opt.ssa.SsaProgram) (funIndex : Option CoreToFullSsa.FunIndexTable) :
+    Prop :=
+  ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ d id free,
+    BeamcCore.Opt.ssa.SsaInstr.MakeFun d id free ∈ b.instrs.val →
+    CoreToFullSsa.RefInstr (CoreToFullSsa.programLink core funIndex) f (.MakeFun d id free)
+
 /-- Every `ConstSmall` destination is typed `Term` (the narrow build's fail-closed check). -/
 def ConstTyped (core : BeamcCore.Opt.ssa.SsaProgram) : Prop :=
   ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ d n, BeamcCore.Opt.ssa.SsaInstr.ConstSmall d n ∈ b.instrs.val →
@@ -69,8 +80,9 @@ def F0Functions {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core) : P
 /-- **`REFERENCE-F0`.** -/
 def ReferenceF0 : Prop :=
   ∀ (core : BeamcCore.Opt.ssa.SsaProgram) (real : RealLift core), F0Functions real →
-    DirectTailsLinked core → DirectCallsLinked core → ConstTyped core → LiteralsLinked core →
-    ∃ std, CoreToFullSsa.program core (linkExternal real.link) = some std
+    DirectTailsLinked core → DirectCallsLinked core → MakeFunsLinked core real.funTable → ConstTyped core →
+    LiteralsLinked core →
+    ∃ std, CoreToFullSsa.program core (linkExternal real.link) real.funTable = some std
 
 theorem verify_code_of_function {f : BeamcCore.Opt.ssa.SsaFunction}
     (verified : BeamcCore.Lift.ssa.verify.verify_function f = ok (.Ok ())) :
@@ -86,13 +98,16 @@ theorem verify_code_of_function {f : BeamcCore.Opt.ssa.SsaFunction}
 /-- A verified function whose rows are F0 output rows is accepted by the reference translation. -/
 theorem refFunction_of_rows {link : CoreToFullSsa.Link} {f : BeamcCore.Opt.ssa.SsaFunction}
     (verified : BeamcCore.Opt.ssa.verify.verify_code f = ok 0#u8)
-    (rows : ∀ b ∈ f.blocks.val, (∀ ins ∈ b.instrs.val, LiftF0Compact.F0Emit (fun _ _ => True) ins) ∧
+    (rows : ∀ b ∈ f.blocks.val, (∀ ins ∈ b.instrs.val, LiftF0Compact.F0Emit (fun _ _ => True) (fun _ _ => True) ins) ∧
       LiftF0Compact.F0TermOut (fun _ _ => True) b.term)
     (direct : ∀ b ∈ f.blocks.val, ∀ c args, b.term = .TailCallDirect c args →
       CoreToFullSsa.DirectTailOk link f c args.val)
     (calls : ∀ b ∈ f.blocks.val, ∀ dsts c args,
       BeamcCore.Opt.ssa.SsaInstr.CallDirect dsts c args none ∈ b.instrs.val →
       CoreToFullSsa.DirectCallOk link f c args.val)
+    (makeFuns : ∀ b ∈ f.blocks.val, ∀ d id free,
+      BeamcCore.Opt.ssa.SsaInstr.MakeFun d id free ∈ b.instrs.val →
+      CoreToFullSsa.RefInstr link f (.MakeFun d id free))
     (typed : ∀ b ∈ f.blocks.val, ∀ d n, BeamcCore.Opt.ssa.SsaInstr.ConstSmall d n ∈ b.instrs.val →
       f.val_types.val[d.val]? = some .Term)
     (literals : ∀ b ∈ f.blocks.val, ∀ d id, BeamcCore.Opt.ssa.SsaInstr.ConstLiteral d id ∈ b.instrs.val →
@@ -110,6 +125,11 @@ theorem refFunction_of_rows {link : CoreToFullSsa.Link} {f : BeamcCore.Opt.ssa.S
       cases exc
       · exact ⟨emit.1, calls b member dsts c args inside⟩
       · simp only [LiftF0Compact.F0Emit] at emit
+    case MakeFun d id free => exact makeFuns b member d id free inside
+    case CallFun d fn args exc =>
+      cases exc
+      · trivial
+      · simp only [LiftF0Compact.F0Emit] at emit
   · obtain ⟨k, atK⟩ := List.getElem?_of_mem member
     have inside := (List.getElem?_eq_some_iff.mp atK).1
     have termOk := (blocksOk k inside).1
@@ -125,8 +145,8 @@ theorem refFunction_of_rows {link : CoreToFullSsa.Link} {f : BeamcCore.Opt.ssa.S
 
 /-- **`REFERENCE-F0`, proved.** -/
 theorem referenceF0 : ReferenceF0 := by
-  intro core real shapes direct calls typed literals
-  apply CoreToFullSsa.program_some
+  intro core real shapes direct calls makeFuns typed literals
+  apply CoreToFullSsa.program_some_with _ real.funTable
   intro f member
   obtain ⟨i, atI⟩ := List.getElem?_of_mem member
   obtain ⟨plan, prepared, planProg, lifted, _⟩ := LiftProgram.lift_program_tables real.lifts
@@ -146,7 +166,7 @@ theorem referenceF0 : ReferenceF0 := by
     exact shapes _ info m atInfo atModule
   have rows := LiftF0Rows.lift_function_f0 shape (fun _ _ _ _ _ _ => LiftF0Rows.callsDirect_true _) run
   exact refFunction_of_rows (verify_code_of_function verified) rows (direct f member)
-    (calls f member) (typed f member) (literals f member)
+    (calls f member) (makeFuns f member) (typed f member) (literals f member)
 
 end LiftHopGeneric
 

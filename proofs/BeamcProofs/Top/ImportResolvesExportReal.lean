@@ -24,6 +24,8 @@ open BeamcProofs.Opt.Extracted.CoreToFullSsa (programLink programExt programLink
 open private extendedProgram from BeamcProofs.Sim.BeamToSsa.LiftSsaExt
 open BeamcProofs.Opt.Extracted.CoreToFullSsa.Internal (moduleLayout findEntry)
 
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+
 /-- **The id the linker selects for a core export is a function of that name**, for the lifter's
 output: the function at index `id` has id `id`, module atom `m` and function atom `n`
 (`EntriesRun.export_function_of_lift` with the function atom). -/
@@ -86,7 +88,7 @@ theorem export_function_named_of_lift {beam : BeamcCore.Lift.beam.BeamProgram} {
 
 /-- The linked target's export table at a name the link exports is that function's entry. -/
 theorem lifted_exports_of_some {core : ssa.SsaProgram} {external : Exports} {lifted : LiftSsaExt.Program}
-    (projected : LiftSsaExt.program core external = some lifted) {m n a : Nat} {id : ssa.FuncId}
+    (projected : LiftSsaExt.program core external funIndex = some lifted) {m n a : Nat} {id : ssa.FuncId}
     (selected : (programLink core).exportId m n a = some id) {pc : Nat}
     (entry : findEntry (moduleLayout core m) id = some pc) :
     lifted.tables.exports m n a = .function pc := by
@@ -98,12 +100,12 @@ theorem lifted_exports_of_some {core : ssa.SsaProgram} {external : Exports} {lif
     simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at existing
     obtain ⟨_, _, existing⟩ := existing
     cases existing
-    simp [LiftSsaExt.Program.tables, selected, entry]
+    simp [LiftSsaExt.Program.tables, BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink_exportId_table, selected, entry]
   · unfold extendedProgram at projected
     simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at projected
     obtain ⟨_, _, projected⟩ := projected
     cases projected
-    simp [LiftSsaExt.Program.tables, selected, entry]
+    simp [LiftSsaExt.Program.tables, BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink_exportId_table, selected, entry]
 
 /-- A row the core's export table selects is not shadowed: the table is `visible_exports`'s
 (`BootExportNarrow.exportId_not_shadowed`, below the `Top.General` boundary). -/

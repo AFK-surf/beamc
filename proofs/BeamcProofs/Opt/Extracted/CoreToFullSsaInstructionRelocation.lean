@@ -22,7 +22,8 @@ protected theorem instr_relocate_info {g : ssa.SsaFunction} {baseS baseT : Nat}
         (fS.mod_atom.val = g.mod_atom.val → Rel g.mod_atom.val pcS pcT fS.param_types.val.length))
     (hexp : ∀ m n a, linkT.exportId m n a = linkS.exportId m n a)
     (hfuns : ∀ m idx feS, linkS.funs m idx = some feS →
-      ∃ feT, linkT.funs m idx = some feT ∧ feT.signature = feS.signature) :
+      ∃ feT, linkT.funs m idx = some feT ∧ feT.signature = feS.signature)
+    (hkey : linkT.funIndex = linkS.funIndex := by rfl) :
     (∃ pbS pbT, blkS = .prim pbS ∧ blkT = .prim pbT ∧
       pbS.op = pbT.op ∧ pbS.args = pbT.args ∧ pbS.replacements = pbT.replacements ∧
       (∀ op ∈ pbS.args, (∃ v, op = .constant v) ∨ (∃ n, op = .param (n + 1))) ∧
@@ -232,11 +233,13 @@ protected theorem instr_relocate_info {g : ssa.SsaFunction} {baseS baseT : Nat}
       | mk fS pcS =>
         obtain ⟨fT, pcT, hcT, hmod, _, _, _, _, _⟩ := hcallee id fS pcS hcS
         rw [hcS] at hS; rw [hcT] at hT; dsimp only at hS hT
-        cases hfS : linkS.funs fS.mod_atom.val id.val with
+        cases hfS : linkS.funs fS.mod_atom.val (linkS.closureKey fS.mod_atom.val id.val) with
         | none => rw [hfS] at hS; cases hS
         | some feS =>
-          obtain ⟨feT, hfT, hsig⟩ := hfuns fS.mod_atom.val id.val feS hfS
-          rw [hfS] at hS; rw [hmod, hfT] at hT; dsimp only at hS hT
+          obtain ⟨feT, hfT, hsig⟩ := hfuns fS.mod_atom.val _ feS hfS
+          have hck : linkT.closureKey = linkS.closureKey := by
+            funext m i; simp only [CoreToFullSsa.Link.closureKey, hkey]
+          rw [hfS] at hS; rw [hmod, hck, hfT] at hT; dsimp only at hS hT
           rw [hsig] at hT
           split at hS
           · rename_i hcap

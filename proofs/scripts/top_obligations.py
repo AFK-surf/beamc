@@ -644,7 +644,7 @@ E2E_SPLITS = {
 E2E_WITNESS_FILE = {
     "path": "BeamcProofs/Sim/F0/WitnessStF0.lean",
     "namespace": "BeamcProofs.Sim.F0.WitnessStF0",
-    "sha256": "45cf16cca599b5f997a1557f0b076b602bdb932c47498187bd628a0dbc15e9bc",
+    "sha256": "267eeff21f1e1cf663e636d478ca0bbcf52371a3892b50607e0a1d616b85e1cc",  # FunT switch #1823: C2 e7d1d8ec1 gives FuncCert.WellFormed / Placed / HopOk the FunT table as a parameter; the witness passes none (wfA / wfB / wfC / certWfS / hopOkS signatures only)
     "imports": {"BeamcProofs.Top.F0.RunData", "BeamcProofs.Top.F0.LinksWitness",
                 "BeamcProofs.Sim.F0.Hop", "BeamcProofs.Sim.F0.AbiWitness",
                 "BeamcProofs.Sim.F0.RetAddr"},

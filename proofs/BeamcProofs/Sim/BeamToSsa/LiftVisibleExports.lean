@@ -148,16 +148,21 @@ theorem exportId_none_of_shadowed {p : ssa.SsaProgram} {m n a : Nat}
   · rfl
 
 /-- A name the program does not export takes the imports' entry in `programExt`. -/
-theorem programExt_exports_of_none {p : ssa.SsaProgram} {e : BeamcProofs.Spec.FullMachine.Exports}
+theorem programExt_exports_of_none
+    {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+    {p : ssa.SsaProgram} {e : BeamcProofs.Spec.FullMachine.Exports}
     {c : BeamcProofs.Spec.FullSsa.Program} {m n a : Nat}
-    (built : BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e = some c)
+    (built : BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e funIndex = some c)
     (none : (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink p).exportId m n a = none) :
     c.exports m n a = e m n a := by
+  -- The export lookup does not read the FunT table (`programLink_exportId_table`).
+  have noneT : (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink p funIndex).exportId m n a =
+      Option.none := none
   unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt at built
   simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at built
   obtain ⟨code, -, built⟩ := built
   cases built
-  simp [none]
+  simp [noneT]
 
 /-- `erlang:apply/2,3` (by the program's atom names): BIF-first names the runtime does not take
 from its BIF registry; its resolver unwraps them before the registry and the exports

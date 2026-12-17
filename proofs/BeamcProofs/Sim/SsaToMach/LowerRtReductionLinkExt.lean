@@ -45,8 +45,8 @@ local notation "place" => FunctionEdit.pcLayout (stripEdit policy atSlot)
 variable {source target : FullSsa.Program} {external : Exports}
 
 /-- The tables of the stripped program move with the edit. -/
-theorem tables_ext (before : programExt p external = some source)
-    (after : programExt normalized (PcLayout.exports place external) = some target) :
+theorem tables_ext {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} (before : programExt p external funIndex = some source)
+    (after : programExt normalized (PcLayout.exports place external) funIndex = some target) :
     target.exports = PcLayout.exports place source.exports ∧
       target.funs = PcLayout.closures place source.funs ∧ target.atomTable = source.atomTable := by
   have old := CoreToFullSsa.programWith_tables (member := CoreToFullSsa.extMember) before
@@ -57,7 +57,7 @@ theorem tables_ext (before : programExt p external = some source)
   funext modAtom funAtom arity
   rw [(edit).linked_export_ids]
   unfold PcLayout.exports
-  cases found : (CoreToFullSsa.programLink p).exportId modAtom funAtom arity with
+  cases found : (CoreToFullSsa.programLink p funIndex).exportId modAtom funAtom arity with
   | none => simp [found]
   | some idFn =>
     have entry : findEntry (moduleLayout normalized modAtom) idFn =
@@ -107,9 +107,9 @@ private theorem resume_kept {names : CoreToFullSsa.ExtCtx} {g g' : ssa.SsaFuncti
       (fun duration timedOut same => wait ⟨duration, timedOut, same⟩) _ _
 
 /-- Each row the strip edit keeps reads, moved, at its new address. -/
-theorem relocated_read_ext (stripHandlers : ∀ e, handlerAt (strip policy f) e = handlerAt f e)
-    (before : programExt p external = some source)
-    (after : programExt normalized (PcLayout.exports place external) = some target)
+theorem relocated_read_ext {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} (stripHandlers : ∀ e, handlerAt (strip policy f) e = handlerAt f e)
+    (before : programExt p external funIndex = some source)
+    (after : programExt normalized (PcLayout.exports place external) funIndex = some target)
     {m pc : Nat} {block : FullSsa.Block}
     (read : (source.blocks m)[pc]? = some block) (keepHere : keepPc m pc = true) :
     (target.blocks m)[place m pc]? = some (rewriteBlock (place m) id block) := by
@@ -118,7 +118,7 @@ theorem relocated_read_ext (stripHandlers : ∀ e, handlerAt (strip policy f) e 
   subst moduleEq
   obtain ⟨⟨g', base'⟩, targetLocation, paired⟩ :=
     pair_of_member ((edit).located_functions g.mod_atom.val) location
-  have move := linked_relocation policy atSlot paired
+  have move := linked_relocation (funIndex := funIndex) policy atSlot paired
   have handlersOf := handlers_of_placement policy atSlot stripHandlers paired
   have ⟨inTarget, targetModule⟩ := member_of_placement targetLocation
   have targetAt : CoreToFullSsa.ModuleFunctionAt normalized g' base' := by
@@ -175,18 +175,18 @@ theorem relocated_read_ext (stripHandlers : ∀ e, handlerAt (strip policy f) e 
     simpa only [targetModule] using arrived
 
 /-- Every function placed in the stripped program translates. -/
-theorem function_relocated_ext (stripHandlers : ∀ e, handlerAt (strip policy f) e = handlerAt f e)
-    (before : programExt p external = some source) {m : Nat} {g g' : ssa.SsaFunction}
+theorem function_relocated_ext {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} (stripHandlers : ∀ e, handlerAt (strip policy f) e = handlerAt f e)
+    (before : programExt p external funIndex = some source) {m : Nat} {g g' : ssa.SsaFunction}
     {base base' : Nat} (location : (g, base) ∈ moduleLayout p m)
     (paired : FunctionPlacement (edit).replacement (g, base) (g', base')) :
     ∃ rows, CoreToFullSsa.functionExt (.ofProgram (replaceFunction p slot (strip policy f))) g' base'
-      (CoreToFullSsa.programLink (replaceFunction p slot (strip policy f))) = some rows := by
+      (CoreToFullSsa.programLink (replaceFunction p slot (strip policy f)) funIndex) = some rows := by
   obtain ⟨inProgram, moduleEq⟩ := member_of_placement location
   subst moduleEq
   obtain ⟨old, oldLink, oldNames⟩ := programExt_function_code before inProgram location
   obtain ⟨selected, -, -⟩ := programExt_function_code before (List.mem_of_getElem? atSlot)
     (edit).selected_locations.1
-  have move := linked_relocation policy atSlot paired
+  have move := linked_relocation (funIndex := funIndex) policy atSlot paired
   have handlersOf := handlers_of_placement policy atSlot stripHandlers paired
   have firstParams := move.blockParams 0
   rw [← List.head?_eq_getElem?, ← List.head?_eq_getElem?, old.entryRead, Option.map_some] at firstParams
@@ -251,18 +251,18 @@ private theorem source_of_target {α β : Type} {relation : α → β → Prop}
       exact ⟨source, List.mem_cons_of_mem _ member, rel⟩
 
 /-- The stripped program links. -/
-theorem strip_reference_ext (stripHandlers : ∀ e, handlerAt (strip policy f) e = handlerAt f e)
-    (before : programExt p external = some source) :
-    ∃ target, programExt normalized (PcLayout.exports place external) = some target := by
+theorem strip_reference_ext {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} (stripHandlers : ∀ e, handlerAt (strip policy f) e = handlerAt f e)
+    (before : programExt p external funIndex = some source) :
+    ∃ target, programExt normalized (PcLayout.exports place external) funIndex = some target := by
   apply CoreToFullSsa.programWith_of_members (member := CoreToFullSsa.extMember)
   intro m g' base' found
   obtain ⟨⟨g, base⟩, location, paired⟩ := source_of_target ((edit).located_functions m) found
   exact function_relocated_ext policy atSlot stripHandlers before location paired
 
 /-- `strip_compact` for the full-form translation. -/
-theorem strip_compact_ext (stripHandlers : ∀ e, handlerAt (strip policy f) e = handlerAt f e)
-    (before : programExt p external = some source)
-    (after : programExt normalized (PcLayout.exports place external) = some target) :
+theorem strip_compact_ext {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} (stripHandlers : ∀ e, handlerAt (strip policy f) e = handlerAt f e)
+    (before : programExt p external funIndex = some source)
+    (after : programExt normalized (PcLayout.exports place external) funIndex = some target) :
     LowerRtReductionTrace.compact keepPc source = target :=
   strip_compact_with policy atSlot CoreToFullSsa.extMember_sized
     (member := CoreToFullSsa.extMember) before after
@@ -275,7 +275,7 @@ end Linked
 
 /-- `compact_eq_of_layout` for the full-form translation: the two layout projections
 link to the same compacted program. -/
-theorem compactExt_eq_of_layout {p : ssa.SsaProgram} {slot : Usize} {f output : ssa.SsaFunction}
+theorem compactExt_eq_of_layout {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {p : ssa.SsaProgram} {slot : Usize} {f output : ssa.SsaFunction}
     (atSlot : p.functions.val[slot.val]? = some f)
     (layout : functionHeader output = functionHeader f ∧
       output.blocks.val.map policy.block = f.blocks.val.map policy.block)
@@ -283,8 +283,8 @@ theorem compactExt_eq_of_layout {p : ssa.SsaProgram} {slot : Usize} {f output : 
     (handlersTarget : ∀ e, handlerAt (strip policy output) e = handlerAt output e)
     {external : Exports} (outside : ExternalOutside external f.mod_atom.val)
     {source target : FullSsa.Program}
-    (before : programExt p external = some source)
-    (after : programExt (replaceFunction p slot output) external = some target) :
+    (before : programExt p external funIndex = some source)
+    (after : programExt (replaceFunction p slot output) external funIndex = some target) :
     LowerRtReductionTrace.compact
       ((stripEdit policy (replacement_at atSlot output)).keepPc
         (stripEdit policy (replacement_at atSlot output)).referenceBase) target =

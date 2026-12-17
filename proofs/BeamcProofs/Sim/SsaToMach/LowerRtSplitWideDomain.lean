@@ -426,17 +426,15 @@ theorem _root_.BeamcProofs.Sim.SsaToMach.LowerRtSplitWide.ProgramLevel.Setup.cal
   exact ⟨⟨m, fa, c, pt, rt⟩, i⟩
 
 /-- **One function replaced by its checked split, on `programExt`.** -/
-theorem replace_split_lowers_ext (s : Setup p sl f g u) (ff : FFacts f) (nh : ChainsExt.NoHandlerFail s)
+theorem replace_split_lowers_ext {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} (s : Setup p sl f g u) (ff : FFacts f) (nh : ChainsExt.NoHandlerFail s)
     {external : FullMachine.Exports} {source : FullSsa.Program}
-    (lowered : programExt p external = some source) {World : Type} (runtime : Runtime World) :
-    ∃ target, programExt (replaceFunction p sl g) external = some target := by
+    (lowered : programExt p external funIndex = some source) {World : Type} (runtime : Runtime World) :
+    ∃ target, programExt (replaceFunction p sl g) external funIndex = some target := by
   have pAt := s.atSlot
   obtain ⟨callee, ident⟩ := s.callee
-  have captures : ∀ idx, (captureCounts (replaced p sl g)).lookup idx = (captureCounts p).lookup idx := by
-    intro idx; rw [captureCounts_replaced pAt s.makeFuns]
-  have funs := replace_closure_signatures pAt callee ident captures
+  have funs := replace_closure_signatures_with pAt callee ident funIndex
   have cover := replace_link_covers pAt callee ident funs
-  change ∃ target, programExt (replaced p sl g) external = some target
+  change ∃ target, programExt (replaced p sl g) external funIndex = some target
   rw [programExt_eq_with] at lowered ⊢
   apply programWith_of_members
   intro m h b member

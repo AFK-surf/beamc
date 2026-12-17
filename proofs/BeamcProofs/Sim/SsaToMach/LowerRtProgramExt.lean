@@ -29,19 +29,20 @@ open LowerRtPlacement (functionHeader blockWithoutChecks)
 /-- The statement that **the strip compaction keeps the row after every kept wait** (`WaitNextKept`
 on both sides of every check-moving replacement; proved below, `stripWaitNextKept`). -/
 def StripWaitNextKept : Prop :=
-  ∀ (check : LowerRtPlacement.RuntimeCheck) {p : ssa.SsaProgram} {slot : Usize}
+  ∀ (check : LowerRtPlacement.RuntimeCheck)
+    {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {p : ssa.SsaProgram} {slot : Usize}
     {f output : ssa.SsaFunction} (atSlot : p.functions.val[slot.val]? = some f)
     {external : Exports} {source target : FullSsa.Program},
     (functionHeader output = functionHeader f ∧
       output.blocks.val.map (blockWithoutChecks check) = f.blocks.val.map (blockWithoutChecks check)) →
-    programExt p external = some source →
-    programExt (BeamcProofs.Opt.Extracted.Pipeline.replaceFunction p slot output) external = some target →
+    programExt p external funIndex = some source →
+    programExt (BeamcProofs.Opt.Extracted.Pipeline.replaceFunction p slot output) external funIndex = some target →
     LowerRtResumable.ErasedExtPremises check atSlot output source target
 
 /-- **The strip compaction keeps the row after every kept wait**, on both sides (C3's
 `waitNextKept_strip_check`: a wait row ends its block, so the next row is a terminator). -/
 theorem stripWaitNextKept : StripWaitNextKept := by
-  intro check p slot f output atSlot external source target _ before after
+  intro check funIndex p slot f output atSlot external source target _ before after
   exact ⟨LowerRtReductionLink.waitNextKept_strip_check (check := check) (atSlot := atSlot) before,
     LowerRtReductionLink.waitNextKept_strip_check (check := check)
       (atSlot := LowerRtReductionLink.replacement_at atSlot output) after⟩
@@ -55,14 +56,14 @@ def ExportArity (q : ssa.SsaProgram) : Prop :=
 /-- **The check-moving stages of one function** (L2 `insert_cycle_reductions`, L3
 `rebuild_heap_checks`), from the function `g0` at slot `i`: the result translates, and is a
 resumable stage. -/
-theorem tail_stage {World : Type} (runtime : Runtime World) {q : ssa.SsaProgram} {i : Usize}
+theorem tail_stage {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {World : Type} (runtime : Runtime World) {q : ssa.SsaProgram} {i : Usize}
     {g0 withReds out : ssa.SsaFunction} (at_ : q.functions.val[i.val]? = some g0)
     (inserted : lower_rt.insert_cycle_reductions g0 = ok withReds)
     (rebuilt : LowerRtPlacement.rebuildHeapChecks withReds = ok (.Ok out)) (waitsG : WaitsLast g0)
     {external : Exports} (outG : LowerRtReductionLink.ExternalOutside external g0.mod_atom.val)
-    {A : FullSsa.Program} (hA : programExt q external = some A) :
-    (∃ N, programExt (BeamcProofs.Opt.Extracted.Pipeline.replaceFunction q i out) external = some N) ∧
-      BeamcProofs.Top.StageResumable runtime external q
+    {A : FullSsa.Program} (hA : programExt q external funIndex = some A) :
+    (∃ N, programExt (BeamcProofs.Opt.Extracted.Pipeline.replaceFunction q i out) external funIndex = some N) ∧
+      BeamcProofs.Top.StageResumable runtime external funIndex q
         (BeamcProofs.Opt.Extracted.Pipeline.replaceFunction q i out) := by
   have reds := LowerRtPlacement.insert_cycle_reductions_layout inserted
   have heap := LowerRtPlacement.rebuild_heap_checks_layout rebuilt
@@ -71,14 +72,14 @@ theorem tail_stage {World : Type} (runtime : Runtime World) {q : ssa.SsaProgram}
   have waitsR := waitsLast_inserted inserted waitsG
   obtain ⟨M, hM⟩ := replace_lowers_ext at_ reds.1 s1 r1
     (sameBlockRows_of_layout .reductions reds.2) waitsR
-    (handlers_inserted inserted) (makeFuns_of_layout reds.2) hA
+    (handlers_inserted inserted) hA
   let mid := BeamcProofs.Opt.Extracted.Pipeline.replaceFunction q i withReds
   have atMid : mid.functions.val[i.val]? = some withReds := by
     simp only [mid, BeamcProofs.Opt.Extracted.Pipeline.replaceFunction, alloc.vec.Vec.set_val_eq]
     exact List.getElem?_set_self (List.getElem?_eq_some_iff.mp at_).1
   obtain ⟨N, hN⟩ := replace_lowers_ext atMid heap.1 s2 r2
     (sameBlockRows_of_layout .heap heap.2) (waitsLast_rebuilt rebuilt waitsR)
-    (heapHandlers rebuilt) (makeFuns_of_layout heap.2) hM
+    (heapHandlers rebuilt) hM
   have last : BeamcProofs.Opt.Extracted.Pipeline.replaceFunction mid i out =
       BeamcProofs.Opt.Extracted.Pipeline.replaceFunction q i out :=
     LowerRtReductionLink.replace_twice _ _ _ _
@@ -97,15 +98,15 @@ open BeamcProofs.Sim.SsaToMach.LowerRtSplitWide in
 /-- **One function of the certified build**: `f` at slot `i` replaced by its lowered SSA `out`
 (through its checked split when it has wide operations, `CertifiedSplit`), a translating program
 and a resumable stage. -/
-theorem certified_step {World : Type} (runtime : Runtime World) {q : ssa.SsaProgram} {i : Usize}
+theorem certified_step {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {World : Type} (runtime : Runtime World) {q : ssa.SsaProgram} {i : Usize}
     {f g0 withReds out : ssa.SsaFunction} {all : U32} (at_ : q.functions.val[i.val]? = some f)
     (cs : CertifiedSplit f all g0) (inserted : lower_rt.insert_cycle_reductions g0 = ok withReds)
     (rebuilt : LowerRtPlacement.rebuildHeapChecks withReds = ok (.Ok out))
     {external : Exports} (outF : LowerRtReductionLink.ExternalOutside external f.mod_atom.val)
-    {A : FullSsa.Program} (hA : programExt q external = some A)
+    {A : FullSsa.Program} (hA : programExt q external funIndex = some A)
     (ids : BeamcProofs.Opt.FullPassSound.Gvn.FunctionIds q) (rows : ExportArity q) :
-    (∃ N, programExt (BeamcProofs.Opt.Extracted.Pipeline.replaceFunction q i out) external = some N) ∧
-      BeamcProofs.Top.StageResumable runtime external q
+    (∃ N, programExt (BeamcProofs.Opt.Extracted.Pipeline.replaceFunction q i out) external funIndex = some N) ∧
+      BeamcProofs.Top.StageResumable runtime external funIndex q
         (BeamcProofs.Opt.Extracted.Pipeline.replaceFunction q i out) := by
   have inP : f ∈ q.functions.val := List.mem_of_getElem? at_
   obtain ⟨base, placed⟩ := exists_module_function_at inP
@@ -121,7 +122,7 @@ theorem certified_step {World : Type} (runtime : Runtime World) {q : ssa.SsaProg
     ⟨(s.blocks b h1 h2 h3).2.1, (s.tri h1 h2 h3).padRows⟩
   obtain ⟨sU, rU⟩ := shape_of_layout .heap shape
   obtain ⟨U, hU⟩ := replace_lowers_ext at_ shape.1 sU rU (sameBlockRows_of_layout .heap shape.2)
-    (s.waitsU waitsF) (handlers_of_layout .heap shape.2) (makeFuns_of_layout shape.2) hA
+    (s.waitsU waitsF) (handlers_of_layout .heap shape.2) hA
   obtain ⟨T, hT⟩ := Domain.replace_split_lowers_ext s ff nh hA runtime
   have uid : u.id = f.id := by rw [s.uShape]
   have fid : f.id.val = i.val := ids i.val f at_
@@ -155,19 +156,19 @@ theorem certified_step {World : Type} (runtime : Runtime World) {q : ssa.SsaProg
   exact ⟨⟨N, hN⟩, wide.trans tail⟩
 
 /-- The domain half of `certified_step`, which needs no `ExternalOutside`. -/
-theorem certified_domain {World : Type} (runtime : Runtime World) {q : ssa.SsaProgram} {i : Usize}
+theorem certified_domain {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {World : Type} (runtime : Runtime World) {q : ssa.SsaProgram} {i : Usize}
     {f g0 withReds out : ssa.SsaFunction} {all : U32} (at_ : q.functions.val[i.val]? = some f)
     (cs : CertifiedSplit f all g0) (inserted : lower_rt.insert_cycle_reductions g0 = ok withReds)
     (rebuilt : LowerRtPlacement.rebuildHeapChecks withReds = ok (.Ok out))
-    {external : Exports} {A : FullSsa.Program} (hA : programExt q external = some A) :
-    ∃ N, programExt (BeamcProofs.Opt.Extracted.Pipeline.replaceFunction q i out) external = some N := by
+    {external : Exports} {A : FullSsa.Program} (hA : programExt q external funIndex = some A) :
+    ∃ N, programExt (BeamcProofs.Opt.Extracted.Pipeline.replaceFunction q i out) external funIndex = some N := by
   have inP : f ∈ q.functions.val := List.mem_of_getElem? at_
   obtain ⟨base, placed⟩ := exists_module_function_at inP
   obtain ⟨code, _, _⟩ := programExt_function_code hA inP placed
   have waitsF : WaitsLast f := functionExtWaits _ code.lowered
   have tail : ∀ {q' : ssa.SsaProgram} {A' : FullSsa.Program}, q'.functions.val[i.val]? = some g0 →
-      WaitsLast g0 → programExt q' external = some A' →
-      ∃ N, programExt (BeamcProofs.Opt.Extracted.Pipeline.replaceFunction q' i out) external = some N := by
+      WaitsLast g0 → programExt q' external funIndex = some A' →
+      ∃ N, programExt (BeamcProofs.Opt.Extracted.Pipeline.replaceFunction q' i out) external funIndex = some N := by
     intro q' A' at' waitsG hA'
     have reds := LowerRtPlacement.insert_cycle_reductions_layout inserted
     have heap := LowerRtPlacement.rebuild_heap_checks_layout rebuilt
@@ -176,14 +177,14 @@ theorem certified_domain {World : Type} (runtime : Runtime World) {q : ssa.SsaPr
     have waitsR := waitsLast_inserted inserted waitsG
     obtain ⟨M, hM⟩ := replace_lowers_ext at' reds.1 s1 r1
       (sameBlockRows_of_layout .reductions reds.2) waitsR
-      (handlers_inserted inserted) (makeFuns_of_layout reds.2) hA'
+      (handlers_inserted inserted) hA'
     have atMid : (BeamcProofs.Opt.Extracted.Pipeline.replaceFunction q' i withReds).functions.val[i.val]? =
         some withReds := by
       simp only [BeamcProofs.Opt.Extracted.Pipeline.replaceFunction, alloc.vec.Vec.set_val_eq]
       exact List.getElem?_set_self (List.getElem?_eq_some_iff.mp at').1
     obtain ⟨N, hN⟩ := replace_lowers_ext atMid heap.1 s2 r2
       (sameBlockRows_of_layout .heap heap.2) (waitsLast_rebuilt rebuilt waitsR)
-      (heapHandlers rebuilt) (makeFuns_of_layout heap.2) hM
+      (heapHandlers rebuilt) hM
     rw [LowerRtReductionLink.replace_twice] at hN
     exact ⟨N, hN⟩
   rcases cs with ⟨-, rfl⟩ | ⟨-, hverify, hun, hplain, hsplit⟩
@@ -307,15 +308,15 @@ theorem exportArity_of_rows {p : ssa.SsaProgram}
   · cases hrow
 
 /-- **`lowHop` in the certified build, on `programExt`**: the type of the `lowHop` field. -/
-theorem lowHop_certified_ext {World : Type}
+theorem lowHop_certified_ext {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {World : Type}
     (runtime : Runtime World) {p : ssa.SsaProgram} {target : Target}
     {mode : U64} {low : lower_rt.LowProgram} (cert : mode &&& build_mode.CERTIFIED ≠ 0#u64)
     (run : lower_rt.lower_program_mode p target mode = ok (.Ok low))
     {external : Exports} {source : FullSsa.Program}
-    (before : programExt p external = some source)
+    (before : programExt p external funIndex = some source)
     (outside : ∀ f ∈ p.functions.val, LowerRtReductionLink.ExternalOutside external f.mod_atom.val)
     (ids : BeamcProofs.Opt.FullPassSound.Gvn.FunctionIds p) :
-    BeamcProofs.Top.StageResumable runtime external p (BeamcProofs.Top.loweredProgram p low) := by
+    BeamcProofs.Top.StageResumable runtime external funIndex p (BeamcProofs.Top.loweredProgram p low) := by
   obtain ⟨all, _, hlen, each⟩ := lower_program_functions run
   have rows : ExportArity p := exportArity_of_rows
     (LowerRtSplitWide.Gate.export_rows_arity_spec (lower_program_arity cert run))
@@ -327,8 +328,8 @@ theorem lowHop_certified_ext {World : Type}
     intro k hk
     simpa [gs] using certified_ids cert (each k (by omega) hk)
   have chain : ∀ k ≤ p.functions.val.length,
-      BeamcProofs.Top.StageResumable runtime external p (prefixed p gs k) ∧
-        ∃ A, programExt (prefixed p gs k) external = some A := by
+      BeamcProofs.Top.StageResumable runtime external funIndex p (prefixed p gs k) ∧
+        ∃ A, programExt (prefixed p gs k) external funIndex = some A := by
     intro k
     induction k with
     | zero =>
@@ -357,15 +358,15 @@ theorem lowHop_certified_ext {World : Type}
 
 /-- **The lowered program translates** in the certified build, the program `p` translating
 (`programExt`), the optimized program being the lifted one. -/
-theorem lowLinks_certified {p : ssa.SsaProgram} {target : Target}
+theorem lowLinks_certified {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {p : ssa.SsaProgram} {target : Target}
     {mode : U64} {low : lower_rt.LowProgram} (cert : mode &&& build_mode.CERTIFIED ≠ 0#u64)
     (run : lower_rt.lower_program_mode p target mode = ok (.Ok low))
-    {external : Exports} {source : FullSsa.Program} (before : programExt p external = some source) :
-    ∃ lowered, programExt (BeamcProofs.Top.loweredProgram p low) external = some lowered := by
+    {external : Exports} {source : FullSsa.Program} (before : programExt p external funIndex = some source) :
+    ∃ lowered, programExt (BeamcProofs.Top.loweredProgram p low) external funIndex = some lowered := by
   obtain ⟨all, _, hlen, each⟩ := lower_program_functions run
   let gs := low.functions.val.map (fun lf : lower_rt.LowFunction => lf.ssa)
   have hlen' : gs.length = p.functions.val.length := by simp [gs, hlen]
-  have chain : ∀ k ≤ p.functions.val.length, ∃ A, programExt (prefixed p gs k) external = some A := by
+  have chain : ∀ k ≤ p.functions.val.length, ∃ A, programExt (prefixed p gs k) external funIndex = some A := by
     intro k
     induction k with
     | zero => intro _; rw [prefixed_zero]; exact ⟨source, before⟩

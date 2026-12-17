@@ -45,7 +45,7 @@ theorem General.certifiedRun_relocs {prod : Production} {raw : List (Slice Std.U
     (run : General.CertifiedRun prod raw target witness st img) :
     ∃ out : BeamcCore.Verify.encode.CompiledProgram, img = Image.ofProgram out ∧
       ∀ r ∈ out.relocs.val ++ out.relro_relocs.val, RelocModeled out r := by
-  obtain ⟨eR, extra, e1, _, _, out, hfin, himg⟩ := run
+  obtain ⟨eR, extra, e1, _, _, out, hfin, himg, -⟩ := run
   rw [certified_certifiedMode] at hfin
   exact ⟨out, himg, finish_checked_relocs prod.ends eR e1 st.mach target out hfin⟩
 

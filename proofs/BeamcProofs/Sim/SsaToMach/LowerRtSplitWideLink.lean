@@ -28,6 +28,8 @@ structure LinkAgree (l1 l2 : Link) : Prop where
   literal : l2.literal = l1.literal
   none_iff : ∀ id, l2.callee id = none ↔ l1.callee id = none
   some : ∀ id g pc, l1.callee id = some (g, pc) → ∃ g', l2.callee id = some (g', pc) ∧ SameHeader g g'
+  /-- Both links key closures alike (`Link.funIndex`, read by `MakeFun`'s `closureKey`). -/
+  funIndex : l2.funIndex = l1.funIndex := by rfl
 
 theorem directCall_congr {l1 l2 : Link} (a : LinkAgree l1 l2) (caller : Nat) (entry : List ssa.ValId)
     (id : ssa.FuncId) (args : List ssa.ValId) (mode : FullMachine.CallMode) :
@@ -58,7 +60,7 @@ theorem instr_link_congr {l1 l2 : Link} (a : LinkAgree l1 l2) (f : ssa.SsaFuncti
     | some p =>
       obtain ⟨g, pc⟩ := p
       obtain ⟨g', h2, ph, rt, cv, md, fa⟩ := a.some id g pc h1
-      simp [instr, h1, h2, md, a.funs]
+      simp [instr, h1, h2, md, a.funs, Link.closureKey, a.funIndex]
   all_goals first | rfl | (simp only [instr]; done) | (rename_i fl; cases fl <;> rfl)
 
 theorem term_link_congr {l1 l2 : Link} (a : LinkAgree l1 l2) (f : ssa.SsaFunction) (base : Nat)

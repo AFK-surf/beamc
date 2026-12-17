@@ -474,7 +474,7 @@ theorem termC11 :
 
 /-! ## The certificates are well-formed -/
 
-theorem wfA : fcA.WellFormed Arch.x86 (progS er) pS codeS 0 where
+theorem wfA : fcA.WellFormed Arch.x86 (progS er) pS none codeS 0 where
   member := by rw [functions_eq]; exact List.mem_cons_self ..
   placed := by unfold ModuleFunctionAt; exact List.mem_cons_self ..
   modAtom := ⟨rfl, rfl⟩
@@ -530,7 +530,7 @@ theorem wfA : fcA.WellFormed Arch.x86 (progS er) pS codeS 0 where
   parity := .inl rfl
   callerFrame h := by simp [Arch.x86] at h
 
-theorem wfB : fcB.WellFormed Arch.x86 (progS er) pS codeS 1 where
+theorem wfB : fcB.WellFormed Arch.x86 (progS er) pS none codeS 1 where
   member := by rw [functions_eq]; exact List.mem_cons_of_mem _ (List.mem_cons_self ..)
   placed := by
     unfold ModuleFunctionAt; exact List.mem_cons_of_mem _ (List.mem_cons_self ..)
@@ -586,7 +586,7 @@ theorem wfB : fcB.WellFormed Arch.x86 (progS er) pS codeS 1 where
   parity := .inr (by er_decide)
   callerFrame h := by simp [Arch.x86] at h
 
-theorem wfC : fcC.WellFormed Arch.x86 (progS er) pS codeS 2 where
+theorem wfC : fcC.WellFormed Arch.x86 (progS er) pS none codeS 2 where
   member := by
     rw [functions_eq]
     exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_cons_self ..))
@@ -647,7 +647,7 @@ theorem wfC : fcC.WellFormed Arch.x86 (progS er) pS codeS 2 where
   parity := .inr (by er_decide)
   callerFrame h := by simp [Arch.x86] at h
 
-theorem certWfS : Cert.WellFormed Arch.x86 (progS er) pS codeS certS := by
+theorem certWfS : Cert.WellFormed Arch.x86 (progS er) pS none codeS certS := by
   intro g fc h
   rcases certS_cases h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
   · exact ⟨by rw [funcs_eq]; decide, wfA⟩
@@ -992,7 +992,7 @@ theorem entriesS : ∀ g fc, certS.funcs g = some fc → EntryCert Arch.x86 abiS
 parameters, instantiated by `f0_end_to_end` with the theorems of `Sim/F0/HeapFacts.lean`. -/
 theorem hopOkS (hv : HeapViewWriteOutside) (functional : FullReprFunctional)
     (notNonValue : FullReprNotNonValue) :
-    HopOk W Arch.x86 abiS (progS er) certS pS codeS thunkOfS unpackS exportOfS where
+    HopOk W Arch.x86 abiS (progS er) certS pS none codeS thunkOfS unpackS exportOfS where
   archOk := archOk_x86
   abiOk := abiOk_real
   hv := hv
