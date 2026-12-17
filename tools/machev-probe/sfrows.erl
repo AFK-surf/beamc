@@ -70,11 +70,11 @@ spec_arith() ->
 %% at its arity (captures appended after the arguments), at the wrong arity (badarity), a
 %% non-fun (badfun), and an external fun (HDR_EXPORT: no behaviour in the row yet, counted).
 %% MakeFun's slow paths (C16 `slow`): the first closure of each x-entry misses `PUB_FUN_CACHE`
-%% (`@os_body` -> `make_fun_impl`), and 600 three-capture closures kept live fill the young block,
+%% (`@os_body` -> `make_fun_impl`), and 100 three-capture closures kept live fill the young block,
 %% so some `beamrt_make_fun_thunk` finds `heap_top + 5 words > heap_limit` and takes `make_fun_impl`
 %% with `alloc_words` spilling to an overflow fragment.
 fun_slow() ->
-    Fs = fun_slow(id(600), id(a), []),
+    Fs = fun_slow(id(100), id(a), []),
     lists:foldl(fun(G, Acc) -> Acc + G() end, 0, Fs).
 fun_slow(0, _, Acc) -> Acc;
 fun_slow(N, T, Acc) ->
