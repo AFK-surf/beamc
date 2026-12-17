@@ -368,7 +368,7 @@ def AllocExitMem (ps : certcheck_mach.path_check.P) (ρ : Nat → BitVec 64) (hv
     (ρ ps.heap0.val).toNat + ps.room.val.toNat ≤ 2 ^ 64 ∧
     ∃ M0 : BeamcProofs.Sim.Memory, ∀ a : Nat, a % 8 = 0 →
       (ρ ps.heap0.val).toNat ≤ a → a + 8 ≤ (ρ ps.heap0.val).toNat + ps.room.val.toNat →
-      a + 8 ≤ (ρ ps.heap.val).toNat →
+      a + 8 ≤ (ρ ps.heap0.val).toNat + (ρ ps.heap.val - ρ ps.heap0.val).toNat →
       hv.stable a =
         BeamcProofs.Sim.Memory.words
           (BeamcProofs.RouteB.Checker.MachInv.applyWrites ρ M0 ps.mem.val) a
@@ -1341,7 +1341,7 @@ object's start `a = h + off` on `heap0`'s base, `0 ≤ off - t0`, `off - t0 + si
 theorem alloc_region_stable {ps : certcheck_mach.path_check.P} {ρ : Nat → BitVec 64}
     {hv : HeapView} (mem : AllocExitMem ps ρ hv) (hne : ps.heap0 ≠ ssa_sym.sym.NONE)
     (hroom : 0 < ps.room.val) {rel size top : Int} (hrel : 0 ≤ rel) (hsz : rel + size ≤ ps.room.val)
-    (htop : (ρ ps.heap.val).toNat = (ρ ps.heap0.val).toNat + top.toNat) (hle : rel + size ≤ top)
+    (htop : (ρ ps.heap.val - ρ ps.heap0.val).toNat = top.toNat) (hle : rel + size ≤ top)
     (hrel8 : rel % 8 = 0) :
     ∃ M0 : BeamcProofs.Sim.Memory, (ρ ps.heap0.val).toNat % 8 = 0 ∧
       ∀ k : Nat, 8 * k + 8 ≤ size.toNat →
@@ -1645,17 +1645,87 @@ theorem aw_loop1 {ar0 ar3 : BeamcCore.Opt.ssa_sym.sym.Arena} {ps : certcheck_mac
     · rw [_root_.if_neg hlt] at step
       cases Result.ok_injective step; exact inv
 
-/-- **`W-ALLOC-SOUND`** (R3; statement 12-17, proof due 15:00). -/
-theorem alloc_word_sound (wsound : WexpandSoundThm)
-    {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env}
-    {ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps : certcheck_mach.path_check.P}
-    {Ew : WEnv} {ρ : Nat → BitVec 64} {hv : HeapView}
-    (nov : ar'.overflow = false) (bd : (absArena ar').length < NONE)
-    (pv : PathVal (wArena ar') Ew ρ) (hep : Ew.epoch = ps.epoch.val)
-    (vsem : ValSem f V ar' Ew) (lt : LitsTrue ρ ps.lits)
-    (llive : LitsLive Ew ar' ps.lits) (mlive : MemLive Ew ar' ps)
-    (vle : Ew.view.Le hv) (mem : AllocExitMem ps ρ hv) :
-    AllocWordSound V ps ρ ar' hv := by
-  sorry
+theorem bv_add_split (a b c : BitVec 64) : a + b = (a + c) + (b - c) := by bv_omega
+
+theorem bv_sub_cancel_left (a b c : BitVec 64) : (a + b) - (a + c) = b - c := by bv_omega
+
+/-- `saturating_add` of a non-negative sum below `2^62` is the sum. -/
+theorem sat_add_exact {x y : Std.I64} (h0 : 0 ≤ x.val + y.val)
+    (h1 : (core.num.I64.saturating_add x y).val < 2 ^ 62) :
+    (core.num.I64.saturating_add x y).val = x.val + y.val := by
+  have hx := x.hmin; have hx' := x.hmax; have hy := y.hmin; have hy' := y.hmax
+  revert h0 h1 hx hx' hy hy'
+  simp only [core.num.I64.saturating_add, IScalar.saturating_add, IScalar.val, BitVec.toInt_ofInt]
+  simp only [IScalar.min, IScalar.max, IScalarTy.numBits]
+  intro h0 h1 hx hx' hy hy'
+  rw [Int.bmod_def] at h1 ⊢
+  split at h1 <;> split <;> omega
+
+/-- **The object's words in `hv`** (`alloc_word`'s found object): with the candidate facts, the
+object starts 8-aligned at `ρ found` and its word `k` in `hv.stable` is `want[k]`'s word. -/
+theorem aw_mem {ar0 ar3 T : BeamcCore.Opt.ssa_sym.sym.Arena} {ps : certcheck_mach.path_check.P}
+    {want : alloc.vec.Vec Std.U32} {size : Std.I64} {found : Std.U32} {ρ : Nat → BitVec 64}
+    {hv : HeapView} (c : AwCand ar0 ar3 ps want size found) (hsz : size.val = 8 * want.val.length)
+    (hvT : BeamcProofs.CertCheck.AddSound.SumVal ρ T) (pre : ar3.nodes.val <+: T.nodes.val)
+    (no : ar3.overflow = false) (w8 : ∀ e ∈ ps.mem.val, e.2.1 = 8#u8)
+    (mem : AllocExitMem ps ρ hv) (hne : ps.heap0 ≠ ssa_sym.sym.NONE) (hroom : 0 < ps.room.val)
+    (hroomb : ps.room.val < 2 ^ 32) :
+    (ρ found.val).toNat % 8 = 0 ∧
+      ∀ k (hk : k < want.val.length),
+        hv.stable ((ρ found.val).toNat + 8 * k) =
+          some (UInt64.ofNat (ρ (want.val[k]).val).toNat) := by
+  obtain ⟨arc, ar2, c, hc, h, off, t0, tf, w0, p1, p2, p3, o1, o2, hw0, hmc, hbf, hb0, hbh, r0, r8,
+    rroom, rtop, hat⟩ := c
+  have pT2 : ar2.nodes.val <+: T.nodes.val := p3.trans pre
+  have no2 : ar2.overflow = false := ovf_false_of o2 no
+  have pTc : arc.nodes.val <+: T.nodes.val := p2.trans pT2
+  have av := addrVal_of_sum hvT pTc
+  have ef : ρ found.val = ρ h.val + off.bv := BeamcProofs.CertCheck.MemReadSem.base_off_sound av hbf
+  have e0 : ρ ps.heap0.val = ρ h.val + t0.bv := BeamcProofs.CertCheck.MemReadSem.base_off_sound av hb0
+  have et : ρ ps.heap.val = ρ h.val + tf.bv := BeamcProofs.CertCheck.MemReadSem.base_off_sound av hbh
+  set rel := core.num.I64.wrapping_sub off t0 with hrel
+  set top := core.num.I64.wrapping_sub tf t0 with htopd
+  have relbv : rel.bv = off.bv - t0.bv := by rw [hrel, core.num.I64.wrapping_sub_bv_eq]
+  have topbv : top.bv = tf.bv - t0.bv := by rw [htopd, core.num.I64.wrapping_sub_bv_eq]
+  have len1 : 1 ≤ want.val.length := by
+    rcases (List.getElem?_eq_some_iff.mp hw0) with ⟨h0, -⟩; omega
+  -- the sum `rel + size` does not saturate (it is at most the room, below 2^32)
+  have hs := sat_add_exact (x := rel) (y := size) (by omega) (by omega)
+  have hsz8 : 8 ≤ size.val := by omega
+  have fsum : ρ found.val = ρ ps.heap0.val + rel.bv := by
+    rw [ef, e0, relbv]; exact bv_add_split _ _ _
+  have tsum : ρ ps.heap.val - ρ ps.heap0.val = top.bv := by
+    rw [et, e0, topbv]; exact bv_sub_cancel_left _ _ _
+  obtain ⟨al, bnd, M0, hM⟩ := mem hne hroom
+  have reln : rel.bv.toNat = rel.val.toNat := by
+    have hv0 : rel.val = rel.bv.toInt := rfl
+    have := rel.bv.isLt
+    rw [BitVec.toInt_eq_toNat_cond] at hv0
+    split at hv0 <;> omega
+  have topn : top.bv.toNat = top.val.toNat := by
+    have hv0 : top.val = top.bv.toInt := rfl
+    have := top.bv.isLt
+    rw [BitVec.toInt_eq_toNat_cond] at hv0
+    split at hv0 <;> omega
+  have fn : (ρ found.val).toNat = (ρ ps.heap0.val).toNat + rel.val.toNat := by
+    rw [fsum, BitVec.toNat_add, reln]; apply Nat.mod_eq_of_lt; omega
+  refine ⟨by rw [fn]; omega, fun k hk => ?_⟩
+  have ok1 := alloc_at_ok hat hvT pT2 no2 w8
+  have rd := alloc_at_reads ok1 M0 k (by simpa [alloc.vec.Vec.deref] using hk)
+  have ha : (ρ found.val).toNat + 8 * k < 2 ^ 64 := by rw [fn]; omega
+  have hreg := hM ((ρ found.val).toNat + 8 * k) (by rw [fn]; omega) (by rw [fn]; omega)
+    (by rw [fn]; omega) (by rw [fn, tsum, topn]; omega)
+  rw [hreg]
+  unfold BeamcProofs.Sim.Memory.words
+  rw [_root_.if_pos ⟨by rw [fn]; omega, ha⟩]
+  congr 2
+  have addr : BitVec.ofNat 64 ((ρ found.val).toNat + 8 * k) = ρ h.val + (off.bv + BitVec.ofNat 64 (8 * k)) := by
+    rw [← BitVec.add_assoc, ← ef]
+    apply BitVec.eq_of_toNat_eq
+    rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt ha, BitVec.toNat_add, BitVec.toNat_ofNat,
+      Nat.mod_eq_of_lt (show 8 * k < 2 ^ 64 by omega), Nat.mod_eq_of_lt ha]
+  rw [addr]
+  simpa [alloc.vec.Vec.deref] using congrArg BitVec.toNat rd
+
 
 end BeamcProofs.RouteB.Checker.ExitWords
