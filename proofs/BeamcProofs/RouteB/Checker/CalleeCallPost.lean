@@ -1,5 +1,6 @@
 import BeamcProofs.RouteB.Checker.Callee
 import BeamcProofs.Sim.F0.Moves
+import BeamcProofs.Sim.MachToIsa.AbiReal
 
 /-! # CALLEE-REAL-WITNESS `CALLPOST`: the machine side of the call edge (LV)
 
@@ -419,5 +420,18 @@ theorem callRoles_a64 : CallRoles Arch.a64 where
   heap := by unfold KeepReg; decide
   csrs := by unfold KeepReg; decide
   ra8 := fun h => by simp [Arch.a64] at h
+
+
+/-- **The real `ctx` layout keeps `stack_limit` apart from the `ctx` x registers** (`0x10` against
+`0x68 + 8 i`, `abi.rs`), at every `ctx` address. -/
+theorem limX_abiReal (A : BitVec 64) (j : Nat) (hj : j < BeamcProofs.Sim.F0.AbiWitness.abiReal.xRegs) :
+    BeamcProofs.Sim.F0.Apart8
+      (A + BitVec.ofNat 64 (BeamcProofs.Sim.F0.AbiWitness.abiReal.ctxOff .stackLimit))
+      (A + BitVec.ofNat 64 (BeamcProofs.Sim.F0.AbiWitness.abiReal.ctxOff (.xReg j))) := by
+  have e : ∀ x y : BitVec 64, (A + x) - (A + y) = x - y := fun x y => by abel
+  unfold BeamcProofs.Sim.F0.Apart8
+  rw [e]
+  simp only [BeamcProofs.Sim.F0.AbiWitness.abiReal] at hj ⊢
+  interval_cases j <;> decide
 
 end BeamcProofs.RouteB.Checker.CalleeCallPost
