@@ -853,6 +853,21 @@ theorem lower_move_isSome (ctx : Context) (pc : Nat) (ins : BeamInstr) (src dst 
   obtain ⟨d, hd⟩ := Option.isSome_iff_exists.mp hdst
   simp [hs, hd]
 
+/-- `get_tuple_element` (66) from an x register into an x register lowers. -/
+theorem lower_tuple_get_isSome (ctx : Context) (pc : Nat) (ins : BeamInstr) (r d : U32) (o : U64)
+    (op : ins.opcode.val = 66) (args : ins.args.val = [.XReg r, .Unsigned o, .XReg d])
+    (hr : r.val < 1024) (hd : d.val < 1024) :
+    (lowerInstruction ctx pc ins).isSome := by
+  simp [lowerInstruction, op, args, lowerSingle, Context.src, source, register, hr, hd]
+
+/-- `get_hd` (162) / `get_tl` (163) from an x register into an x register lowers. -/
+theorem lower_cons_get_isSome (ctx : Context) (pc : Nat) (ins : BeamInstr) (r d : U32)
+    (op : ins.opcode.val = 162 ∨ ins.opcode.val = 163) (args : ins.args.val = [.XReg r, .XReg d])
+    (hr : r.val < 1024) (hd : d.val < 1024) :
+    (lowerInstruction ctx pc ins).isSome := by
+  rcases op with op | op <;>
+    simp [lowerInstruction, op, args, lowerSingle, Context.src, source, register, hr, hd]
+
 theorem lower_call_ext_only_isSome (ctx : Context) (pc : Nat) (ins : BeamInstr) (n i : U64)
     (op : ins.opcode.val = 78) (args : ins.args.val = [.Unsigned n, .Unsigned i])
     {modAtom funAtom : Nat} (imported : ctx.import i.val = some (modAtom, funAtom, n.val))

@@ -3,6 +3,8 @@ import BeamcProofs.Top.LiftB0Heap
 import BeamcProofs.Top.LiftHopF0Jump
 import BeamcProofs.Top.LiftF0Import
 import BeamcProofs.Top.LiftB0Literal
+import BeamcProofs.Top.LiftB0Tuples
+import BeamcProofs.Top.LiftAdmitSource
 
 /-! **The `placed` field of the admission table (C3 design 12-15, Level 0, D r1).** At a frame
 placement whose bytecode is an admitted instruction, the pair is a continuing site when the source
@@ -67,7 +69,8 @@ local macro "placed_start " mem:term : tactic => `(tactic| (
     safe s t reached agree site ins first rest instruction found op shape lowered image fetched
   simp only [LiftAdmit.specLabel, LiftAdmit.specFuncInfo, LiftAdmit.specIntCodeEnd, LiftAdmit.specCall,
     LiftAdmit.specCallLast, LiftAdmit.specCallOnly, LiftAdmit.specReturn, LiftAdmit.specMove,
-    LiftAdmit.specCallExtOnly, LiftAdmit.specLine, LiftAdmit.specTestHeap] at op shape
+    LiftAdmit.specCallExtOnly, LiftAdmit.specLine, LiftAdmit.specTestHeap, LiftAdmit.specTupleGet,
+    LiftAdmit.specGetHd, LiftAdmit.specGetTl] at op shape
   obtain ⟨is, ref, pieces⟩ := f0_lowered_reference (List.mem_map.mpr ⟨_, $mem, op.symm⟩) lowered
   obtain ⟨clear, stackClear⟩ :=
     f0Unhandled runtime core real lifted folded entry setting allowed noHandlers empty s reached
@@ -431,10 +434,129 @@ theorem placed_callExtOnly : PlacedOk LiftAdmit.specCallExtOnly := by
     exact LiftReverse.StopSite.import_tail_undefined fetchedAt sourceRead targetAt targetRead
       sourceUndefined targetUndefined agree clear targetClear exits
 
+set_option hygiene false in
+/-- The stop branch of a one-row read (`get_tuple_element`, `get_hd`, `get_tl`): its `exec` neither
+finishes nor blocks (a wrong-typed source is malformed, so stuck, which safety excludes). -/
+local macro "read_never_stops " src:term : tactic => `(tactic| (
+  exfalso
+  cases r : FullBeam.Src.read s.frame.regs $src with
+  | none =>
+    cases hstep : LiftGuard.sourceStep runtime folded s with
+    | next e s' => exact noNext e s' hstep
+    | stuck => exact notStuck hstep
+    | done e fin =>
+      rw [LiftGuard.source_fetch_reference runtime folded s fetched] at hstep
+      simp [FullBeam.exec, r] at hstep
+    | blocked e s' =>
+      rw [LiftGuard.source_fetch_reference runtime folded s fetched] at hstep
+      simp [FullBeam.exec, r] at hstep
+  | some v =>
+    cases hstep : LiftGuard.sourceStep runtime folded s with
+    | next e s' => exact noNext e s' hstep
+    | stuck => exact notStuck hstep
+    | done e fin =>
+      rw [LiftGuard.source_fetch_reference runtime folded s fetched] at hstep
+      cases v <;> simp [FullBeam.exec, r, Prim.eval] at hstep
+      all_goals (try (repeat' split at hstep))
+      all_goals (try (rename_i hm; split at hm <;> simp_all))
+      all_goals simp_all
+    | blocked e s' =>
+      rw [LiftGuard.source_fetch_reference runtime folded s fetched] at hstep
+      cases v <;> simp [FullBeam.exec, r, Prim.eval] at hstep
+      all_goals (try (repeat' split at hstep))
+      all_goals (try (rename_i hm; split at hm <;> simp_all))
+      all_goals simp_all))
+
+/-- `get_tuple_element`: the tuple projection site (`LiftB0Tuples.tuple_element_site`); it never
+stops. -/
+theorem placed_tupleGet : PlacedOk LiftAdmit.specTupleGet := by
+  placed_start LiftAdmit.mem_tupleGet
+  obtain ⟨r, o, d, args, small⟩ := shape
+  obtain ⟨a, o', b, src, dst, args', srcOk, dstOk, rfl⟩ := lowered_tuple_get op ref
+  obtain ⟨d', rfl, dSmall, rfl⟩ | ⟨_, rfl, _⟩ | ⟨_, _, _, rfl⟩ := register_dst dstOk
+  rotate_left
+  · simp [args] at args'
+  · simp [args] at args'
+  rw [args] at args'
+  simp only [List.cons.injEq, beam.BeamArg.XReg.injEq, beam.BeamArg.Unsigned.injEq, and_true] at args'
+  obtain ⟨rfl, rfl, rfl⟩ := args'
+  simp only [List.map_cons, List.map_nil, List.cons.injEq] at pieces
+  obtain ⟨rfl, rfl⟩ := pieces
+  have adm : LiftAdmitKinds.AdmittedSource (.reference (.exec (.tupleGet o.val) [src] [d.val])) :=
+    .exec _ _ _ _ (.tupleGet _) .noFail
+  obtain rfl := adm.sourceImage image
+  have srcEq : src = .reg r.val := by
+    simp only [Frontend.Context.src, Frontend.source, Frontend.register] at srcOk
+    split at srcOk <;> simp_all [Frontend.immediate]
+  subst srcEq
+  have opcode16 : ins.opcode = 66#u16 := UScalar.eq_of_val_eq (by simpa using op)
+  refine ⟨fun events s' step => ?_, fun noNext => by read_never_stops (.reg r.val)⟩
+  obtain ⟨stop, stopAt, within⟩ := pi.inputs.inside runtime core real lifted folded s t setting site ins found
+    (by rw [opcode16]; with_unfolding_all decide)
+  have regs := pi.inputs.below runtime core real lifted folded s t ins setting site stop stopAt within found
+  have offset := pi.inputs.inBlock runtime core real lifted folded s t ins _ setting allowed site found lowered
+  refine ⟨none, .placed site ?_⟩
+  exact LiftB0Tuples.tuple_element_site (dst := .x d) site setting.links (pi.inputs.uniqueIds core real)
+    (pi.inputs.fits runtime core real lifted folded s.frame t.frame setting site) found opcode16 args small
+    fetched step (regs (.XReg r) (by simp [args])) (regs (.XReg d) (by simp [args]))
+    ⟨Or.inl dSmall, by omega⟩ stopAt within offset
+    (pi.consts.valuesFit runtime core real lifted folded s.frame t.frame setting site)
+
+/-- `get_hd` / `get_tl`: the list projection site (`LiftB0Tuples.cons_element_site`); it never
+stops. -/
+theorem placed_consGet (head : Bool) :
+    PlacedOk ⟨if head then 162 else 163, LiftAdmit.consGetShape⟩ := by
+  intro pi World runtime core _inst real lifted folded entry setting allowed noApply tailBif noHandlers uncaught empty
+    safe s t reached agree site ins first rest instruction found op shape lowered image fetched
+  have mem : (⟨if head then 162 else 163, LiftAdmit.consGetShape⟩ : LiftAdmit.OpSpec) ∈ LiftAdmit.admittedSpecs := by
+    cases head
+    · exact LiftAdmit.mem_getTl
+    · exact LiftAdmit.mem_getHd
+  obtain ⟨is, ref, pieces⟩ := f0_lowered_reference (List.mem_map.mpr ⟨_, mem, op.symm⟩) lowered
+  obtain ⟨clear, stackClear⟩ :=
+    f0Unhandled runtime core real lifted folded entry setting allowed noHandlers empty s reached
+  have notStuck := safe_not_stuck safe reached
+  obtain ⟨r, d, args⟩ := shape
+  obtain ⟨a, b, src, dst, args', srcOk, dstOk, rfl⟩ := lowered_cons_get head op ref
+  obtain ⟨d', rfl, dSmall, rfl⟩ | ⟨_, rfl, _⟩ | ⟨_, _, _, rfl⟩ := register_dst dstOk
+  rotate_left
+  · simp [args] at args'
+  · simp [args] at args'
+  rw [args] at args'
+  simp only [List.cons.injEq, beam.BeamArg.XReg.injEq, and_true] at args'
+  obtain ⟨rfl, rfl⟩ := args'
+  simp only [List.map_cons, List.map_nil, List.cons.injEq] at pieces
+  obtain ⟨rfl, rfl⟩ := pieces
+  have adm : LiftAdmitKinds.AdmittedSource
+      (.reference (.exec (if head then .consHead else .consTail) [src] [d.val])) := by
+    cases head
+    · exact .exec _ _ _ _ .consTail .noFail
+    · exact .exec _ _ _ _ .consHead .noFail
+  obtain rfl := adm.sourceImage image
+  have srcEq : src = .reg r.val := by
+    simp only [Frontend.Context.src, Frontend.source, Frontend.register] at srcOk
+    split at srcOk <;> simp_all [Frontend.immediate]
+  subst srcEq
+  have opcode16 : ins.opcode = (if head then 162#u16 else 163#u16) := by
+    cases head <;> exact UScalar.eq_of_val_eq (by simpa using op)
+  refine ⟨fun events s' step => ?_, fun noNext => ?_⟩
+  · obtain ⟨stop, stopAt, within⟩ := pi.inputs.inside runtime core real lifted folded s t setting site ins found
+      (by rw [opcode16]; cases head <;> with_unfolding_all decide)
+    have regs := pi.inputs.below runtime core real lifted folded s t ins setting site stop stopAt within found
+    have offset := pi.inputs.inBlock runtime core real lifted folded s t ins _ setting allowed site found lowered
+    refine ⟨none, .placed site ?_⟩
+    exact LiftB0Tuples.cons_element_site (dst := .x d) site setting.links (pi.inputs.uniqueIds core real)
+      (pi.inputs.fits runtime core real lifted folded s.frame t.frame setting site) found opcode16 args
+      fetched step (regs (.XReg r) (by simp [args])) (regs (.XReg d) (by simp [args]))
+      ⟨Or.inl dSmall, by omega⟩ stopAt within offset
+      (pi.consts.valuesFit runtime core real lifted folded s.frame t.frame setting site)
+  · cases head <;> simp only [Bool.false_eq_true, ↓reduceIte] at fetched <;> read_never_stops (.reg r.val)
+
 /-- **The `placed` field of every entry.** -/
 theorem placed_all : ∀ spec ∈ LiftAdmit.admittedSpecs, PlacedOk spec :=
   LiftAdmit.forall_spec placed_label placed_funcInfo placed_intCodeEnd placed_call placed_callLast
-    placed_callOnly placed_return placed_move placed_callExtOnly placed_line placed_testHeap
+    placed_callOnly placed_return placed_move placed_callExtOnly placed_line placed_testHeap placed_tupleGet
+    (placed_consGet true) (placed_consGet false)
 
 /-- **A placed admitted state** continues as a site or stops as a stop site. -/
 theorem placed_outcome (pi : PlacedInputs) {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram}

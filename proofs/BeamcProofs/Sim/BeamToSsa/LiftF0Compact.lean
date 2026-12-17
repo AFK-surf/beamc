@@ -21,6 +21,7 @@ result, no exception edge, and meets `direct` (callee, argument count) like a di
 def F0Emit (direct : ssa.FuncId → Nat → Prop) : ssa.SsaInstr → Prop
   | .ConstSmall _ _ | .ConstAtom _ _ | .ConstNil _ | .ConstLiteral _ _ | .Line _ | .RedsCheck _
   | .HeapCheck _ => True
+  | .TupleGet _ _ _ | .ConsHead _ _ | .ConsTail _ _ => True
   | .CallDirect dsts c args none => dsts.val.length = 1 ∧ direct c args.val.length
   | _ => False
 
