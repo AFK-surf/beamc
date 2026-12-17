@@ -170,6 +170,10 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
       ((∃ t, fo = .Exit t) ∨ (∃ c r, fo = .Raise c r) ∨ fo = .Bad opt_verify.VALID ∨
        ∃ t a, fo = .Edge t a ∧ cert.cut.paths.val[pi.val].«end» = .Block t ∧
          ∃ (ec : Nat) (hec : ec < cert.cut.cuts.val.length), (cert.cut.cuts.val[ec]).2 = t ∧
+           (∃ (gb : Std.U32) (ws : alloc.vec.Vec Std.U32) (ecU : Std.U32),
+             tend = some (.Edge gb ws) ∧
+             opt_verify.cut.find_cut (alloc.vec.Vec.deref cert.cut.cuts) gb = ok ecU ∧
+             ec = (UScalar.cast .Usize ecU).val) ∧
            (cert.cut.paths.val[pi.val].f_blocks.val = [] →
              ∃ (h1 : ec < cert.cut_rank.val.length) (h2 : ci.val < cert.cut_rank.val.length),
                (cert.cut_rank.val[ec]).val < (cert.cut_rank.val[ci.val]).val)) := by
@@ -241,9 +245,9 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
     · ok_inj h; exact absurd h.1 valid_ne_sync.symm
     rcases tend with _ | se
     · change ok _ = _ at h; ok_inj h; exact absurd h.1 valid_ne_end.symm
-    rcases se with ⟨block, _⟩ | _ | _ | _ | _
+    rcases se with ⟨block, wsE⟩ | _ | _ | _ | _
     · change (Std.bind _ _) = _ at h
-      pb h as ec
+      pb h as ec with hfc
       isplit h
       · ok_inj h; exact absurd h.1 valid_ne_end.symm
       rename_i hec_none
@@ -262,7 +266,8 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
         have hcs' : cs = b := UScalar.eq_of_val_eq (by simpa using hcs)
         have htb' : t = b := UScalar.eq_of_val_eq (by simpa using htb)
         subst hcs' htb'
-        refine .inr (.inr (.inr ⟨_, a, rfl, rfl, _, hecl, ?_, ?_⟩))
+        refine .inr (.inr (.inr ⟨_, a, rfl, rfl, _, hecl, ?_, ⟨block, wsE, ec, rfl, hfc, by
+          have hc0 := Result.ok_injective hcast; rw [← hc0]⟩, ?_⟩))
         · rw [← hcuteq]
         · intro hfb
           pb h as b1 with hemp

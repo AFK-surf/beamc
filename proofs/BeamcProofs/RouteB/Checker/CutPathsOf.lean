@@ -182,7 +182,7 @@ theorem rank_of_pathsOf {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
     st3, ps, cur, tend, mem, heap, heap0, ar7, fo, ar8, ps1, w3, -, -, -, -, -, -, -, -, -, hsw,
     hend⟩ := BeamcProofs.CertCheck.PathRank.path_valid hacc
   rcases src_walk_empty hsw he with ⟨tb, a, rfl, hblk⟩ | ⟨c, rfl, hc⟩
-  · rcases hend with ⟨_, he'⟩ | ⟨_, _, he'⟩ | he' | ⟨t', a', he', hb', ec, hec, hcut, hrank⟩
+  · rcases hend with ⟨_, he'⟩ | ⟨_, _, he'⟩ | he' | ⟨t', a', he', hb', ec, hec, hcut, -, hrank⟩
     · cases he'
     · cases he'
     · cases he'
