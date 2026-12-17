@@ -64,6 +64,11 @@ def main():
         got = check.arg_row_match(rows, mfa, argw, NAMES)
         if got != want:
             print("FAIL %s: %r, expected %r" % (name, got, want)); bad += 1
+    # a call that does not return: undecided when it matches a row or may match one, else not an argument row's
+    for name, mfa, argw, want in CASES:
+        got = check.arg_row_no_return(rows, mfa, argw, NAMES)
+        if got != (None if want is None else "%s row %s" % (mfa, "?" if want == "undecided" else want)):
+            print("FAIL no return, %s: %r" % (name, got)); bad += 1
     if check.arg_rows("no table here") != []:
         print("FAIL: a table.rs without ARG_ADMITTED must read as no rows"); bad += 1
     # fail closed: a short count, an unknown pattern

@@ -42139,4 +42139,150 @@ def mach_verify.linear.linear_check
     mach_verify.linear.linear_check_cert prog fi target mf match_ctx none
   ok lv
 
+/-- [beamc_core::mach_verify::linear::table::ARG_ADMITTED_COUNT]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.ARG_ADMITTED_COUNT : Std.Usize := 8#usize
+
+/-- [beamc_core::mach_verify::linear::table::ARG_ADMITTED]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.ARG_ADMITTED
+  : Array mach_verify.linear.table.ArgAdmitted 8#usize :=
+  Array.make 8#usize [
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "finish_loading"),
+       arity := 1#usize,
+       pats :=
+         (Array.make 2#usize [
+           mach_verify.linear.table.ArgPat.Nil,
+           mach_verify.linear.table.ArgPat.Any
+           ])
+     } : mach_verify.linear.table.ArgAdmitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "process_flag"),
+       arity := 2#usize,
+       pats :=
+         (Array.make 2#usize [
+           mach_verify.linear.table.ArgPat.Atom (toStr "trap_exit"),
+           mach_verify.linear.table.ArgPat.Atom (toStr "true")
+           ])
+     } : mach_verify.linear.table.ArgAdmitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "process_flag"),
+       arity := 2#usize,
+       pats :=
+         (Array.make 2#usize [
+           mach_verify.linear.table.ArgPat.Atom (toStr "priority"),
+           mach_verify.linear.table.ArgPat.Atom (toStr "max")
+           ])
+     } : mach_verify.linear.table.ArgAdmitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "process_flag"),
+       arity := 2#usize,
+       pats :=
+         (Array.make 2#usize [
+           mach_verify.linear.table.ArgPat.Atom (toStr "priority"),
+           mach_verify.linear.table.ArgPat.Atom (toStr "high")
+           ])
+     } : mach_verify.linear.table.ArgAdmitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "process_flag"),
+       arity := 2#usize,
+       pats :=
+         (Array.make 2#usize [
+           mach_verify.linear.table.ArgPat.Atom (toStr "message_queue_data"),
+           mach_verify.linear.table.ArgPat.Atom (toStr "off_heap")
+           ])
+     } : mach_verify.linear.table.ArgAdmitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "process_flag"),
+       arity := 2#usize,
+       pats :=
+         (Array.make 2#usize [
+           mach_verify.linear.table.ArgPat.Atom (toStr "async_dist"),
+           mach_verify.linear.table.ArgPat.Atom (toStr "true")
+           ])
+     } : mach_verify.linear.table.ArgAdmitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "process_flag"),
+       arity := 2#usize,
+       pats :=
+         (Array.make 2#usize [
+           mach_verify.linear.table.ArgPat.Atom (toStr "monitor_nodes"),
+           mach_verify.linear.table.ArgPat.Atom (toStr "true")
+           ])
+     } : mach_verify.linear.table.ArgAdmitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "process_flag"),
+       arity := 2#usize,
+       pats :=
+         (Array.make 2#usize [
+           mach_verify.linear.table.ArgPat.Pair (toStr "monitor_nodes"),
+           mach_verify.linear.table.ArgPat.Atom (toStr "true")
+           ])
+     } : mach_verify.linear.table.ArgAdmitted)
+    ]
+
+/-- [beamc_core::mach_verify::linear::table::arg_admitted_at]:
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+def mach_verify.linear.table.arg_admitted_at
+  (index : Std.Usize) (module : Str) (function : Str) (arity : Std.Usize) :
+  Result Bool
+  := do
+  let aa ← Array.index_usize mach_verify.linear.table.ARG_ADMITTED index
+  if aa.arity = arity
+  then
+    let s ← core.str.Str.as_bytes aa.module
+    let s1 ← core.str.Str.as_bytes module
+    let i ← beam.keys.cmp_bytes s s1
+    if i = 0#i32
+    then
+      let s2 ← core.str.Str.as_bytes aa.function
+      let s3 ← core.str.Str.as_bytes function
+      let i1 ← beam.keys.cmp_bytes s2 s3
+      ok (i1 = 0#i32)
+    else ok false
+  else ok false
+
+/-- [beamc_core::mach_verify::linear::table::arg_row_from]: loop 0:
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[rust_loop]
+def mach_verify.linear.table.arg_row_from_loop
+  (module : Str) (function : Str) (arity : Std.Usize) (i : Std.Usize) :
+  Result (Option Std.Usize)
+  := do
+  if i >= mach_verify.linear.table.ARG_ADMITTED_COUNT
+  then ok none
+  else
+    let b ← mach_verify.linear.table.arg_admitted_at i module function arity
+    if b
+    then ok (some i)
+    else
+      let i1 ← i + 1#usize
+      mach_verify.linear.table.arg_row_from_loop module function arity i1
+partial_fixpoint
+
+/-- [beamc_core::mach_verify::linear::table::arg_row_from]:
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[reducible]
+def mach_verify.linear.table.arg_row_from
+  (module : Str) (function : Str) (arity : Std.Usize) (start : Std.Usize) :
+  Result (Option Std.Usize)
+  := do
+  mach_verify.linear.table.arg_row_from_loop module function arity start
+
 end BeamcCore.MachVerify
