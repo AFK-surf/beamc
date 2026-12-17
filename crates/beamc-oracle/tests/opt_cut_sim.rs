@@ -455,6 +455,99 @@ fn beams(root: &Path) -> Vec<std::path::PathBuf> {
     out
 }
 
+/// Runs `work(i)` for every `i` in `order` on up to 8 threads, each taking the next index from
+/// a shared counter; the results come back indexed by `i` (as in `opt_hints_corpus`).
+fn par_indexed<T: Send>(n: usize, order: &[usize], work: impl Fn(usize) -> T + Sync) -> Vec<Option<T>> {
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let mut out: Vec<Option<T>> = (0..n).map(|_| None).collect();
+    std::thread::scope(|s| {
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                s.spawn(|| {
+                    let mut done = Vec::new();
+                    while let Some(&i) = order.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                        done.push((i, work(i)));
+                    }
+                    done
+                })
+            })
+            .collect();
+        for w in workers {
+            for (i, r) in w.join().unwrap_or_else(|e| std::panic::resume_unwind(e)) {
+                out[i] = Some(r);
+            }
+        }
+    });
+    out
+}
+
+/// The corpus files, largest first: the order modules are handed to the threads in.
+fn largest_first(files: &[std::path::PathBuf]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..files.len()).collect();
+    order.sort_by_key(|&i| std::cmp::Reverse(std::fs::metadata(&files[i]).map_or(0, |m| m.len())));
+    order
+}
+
+/// `src`'s lines appended to `dst` while it has fewer than `cap` (the cap each list is filled
+/// under): adding the modules' lists in corpus order gives the lists of one sequential walk.
+fn append_capped(dst: &mut Vec<String>, src: Vec<String>, cap: usize) {
+    for m in src {
+        if dst.len() < cap {
+            dst.push(m);
+        }
+    }
+}
+
+fn add_codes(dst: &mut BTreeMap<(String, u8), u64>, src: BTreeMap<(String, u8), u64>) {
+    for (k, n) in src {
+        *dst.entry(k).or_default() += n;
+    }
+}
+
+impl Count {
+    fn append(&mut self, o: Count) {
+        self.funcs += o.funcs;
+        add_codes(&mut self.codes, o.codes);
+        self.mutants += o.mutants;
+        append_capped(&mut self.misses, o.misses, 30);
+        append_capped(&mut self.notes, o.notes, 30);
+    }
+}
+
+impl CcCount {
+    fn append(&mut self, o: CcCount) {
+        self.work.extend(o.work);
+        add_codes(&mut self.codes, o.codes);
+        append_capped(&mut self.notes, o.notes, 40);
+    }
+}
+
+/// One module's share of the corpus walk (all its counts start at zero).
+#[derive(Default)]
+struct Walk {
+    loaded: bool,
+    c: Count,
+    cc: CcCount,
+    st: cut_structure::Count,
+    wf: wf_stages::Count,
+    sb: same_block::Count,
+}
+
+fn walk_module(root: &Path, p: &Path, bump: &[beamc_core::ssa::ValId]) -> Walk {
+    let mut w = Walk::default();
+    if let Some((lifted, optimized)) = load(p, &mut w.wf) {
+        w.loaded = true;
+        for f in lifted.iter().chain(optimized.iter()) {
+            cut_structure::one(&mut w.st, f);
+            one(&mut w.c, &mut w.cc, f);
+        }
+        let module = p.strip_prefix(root).unwrap_or(p).display().to_string();
+        same_block::check(&mut w.sb, &module, &lifted, &optimized, bump);
+    }
+    w
+}
+
 #[test]
 fn identity_and_cfg_preserving_passes_validate() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -466,16 +559,24 @@ fn identity_and_cfg_preserving_passes_validate() {
     let bump = same_block::bump();
     let mut programs = 0;
     let t0 = std::time::Instant::now();
-    for p in beams(&root) {
-        if let Some((lifted, optimized)) = load(&p, &mut wf) {
-            programs += 1;
-            for f in lifted.iter().chain(optimized.iter()) {
-                cut_structure::one(&mut st, f);
-                one(&mut c, &mut cc, f);
-            }
-            let module = p.strip_prefix(&root).unwrap_or(&p).display().to_string();
-            same_block::check(&mut sb, &module, &lifted, &optimized, &bump);
+    // Modules are walked side by side, largest first; their counts are added in corpus order,
+    // so every count and note list is that of one sequential walk.
+    let files = beams(&root);
+    let walks = par_indexed(files.len(), &largest_first(&files), |i| walk_module(&root, &files[i], &bump));
+    for w in walks.into_iter().flatten() {
+        programs += usize::from(w.loaded);
+        c.append(w.c);
+        cc.append(w.cc);
+        st.funcs += w.st.funcs;
+        st.identity_ok += w.st.identity_ok;
+        st.corrupt_checked += w.st.corrupt_checked;
+        append_capped(&mut st.misses, w.st.misses, 20);
+        wf.checks += w.wf.checks;
+        for (k, n) in w.wf.rejected {
+            *wf.rejected.entry(k).or_default() += n;
         }
+        sb.pairs += w.sb.pairs;
+        sb.equal += w.sb.equal;
     }
     eprintln!("wf repo corpus: {programs} programs, {} checks, {} rejections", wf.checks, wf.rejections());
     wf.report_and_assert();
@@ -539,21 +640,22 @@ fn bsm_hoist_and_heap_guards() {
     use beamc_core::opt_verify::{cert, derive};
     use beamc_core::ssa::PrimOp;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut c = Count::default();
     let is_start = |i: &SsaInstr| matches!(i, SsaInstr::Prim { op: PrimOp::BsStartMatch, fail: Some(_), .. });
-    for p in beams(&root) {
-        let Ok(bytes) = std::fs::read(&p) else { continue };
-        let Ok(m) = decode_module(&bytes) else { continue };
+    // One module's counts (modules side by side, largest first, added in corpus order).
+    let module = |p: &Path| -> Count {
+        let mut c = Count::default();
+        let Ok(bytes) = std::fs::read(p) else { return c };
+        let Ok(m) = decode_module(&bytes) else { return c };
         let beam = BeamProgram { modules: vec![m] };
-        let Ok(ssa) = lift_program(&beam) else { continue };
+        let Ok(ssa) = lift_program(&beam) else { return c };
         let w = beamc_oracle::plan_program(&beam, &ssa);
-        let Ok(mut run) = opt::opt_begin(&ssa, &w) else { continue };
+        let Ok(mut run) = opt::opt_begin(&ssa, &w) else { return c };
         if run.fell_back || run.empty {
-            continue;
+            return c;
         }
         opt::opt_fold(&mut run);
         if run.fell_back {
-            continue;
+            return c;
         }
         opt::opt_inline(&mut run);
         for i in 0..run.p.functions.len() {
@@ -596,7 +698,14 @@ fn bsm_hoist_and_heap_guards() {
                 }
             }
         }
+        c
+    };
+    let files = beams(&root);
+    let mut c = Count::default();
+    for m in par_indexed(files.len(), &largest_first(&files), |i| module(&files[i])).into_iter().flatten() {
+        c.append(m);
     }
+    eprintln!("bsm: {} mutants", c.mutants);
     for ((what, code), n) in &c.codes {
         eprintln!("  {what:>24} code {code:>2}: {n}");
     }
