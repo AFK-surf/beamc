@@ -37,7 +37,7 @@ def censusLinter : Linter where
     let cands := trees.toArray.foldl (fun acc t => censusCandidates t acc) #[]
     for (ctx, ti) in cands do
       let e ← if ti.expr.hasExprMVar then
-          ctx.runMetaM ti.lctx (Meta.instantiateMVars ti.expr)
+          ctx.runMetaM ti.lctx (instantiateMVars ti.expr)
         else pure ti.expr
       if e.getAppArgs.any (·.isAppOf ``funIndexDefault) && ti.stx.getPos?.isSome then
         logInfoAt ti.stx m!"FUNINDEX-DEFAULT {e.getAppFn.constName!}"
