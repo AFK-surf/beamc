@@ -63,6 +63,11 @@ theorem memLeafOK (R : Reads) : MemLeafOK R := by
     rw [BeamcProofs.CertCheck.PathValBridge.wArena_getElem?, hn']
     simp [ofExtractedLeaf, dec, BeamcProofs.CertCheck.LeafDecode.leafW]
   unfold certcheck_mach.mem_read at hm
+  obtain ⟨bm, hbm, hm⟩ := (bind_eq_ok _ _ _).mp hm
+  split at hm
+  · -- a NIF bitmap word: refused (`NONE`, SEP-STATIC-FRESH; RC census lost 0)
+    okc hm
+    exact ⟨step_refl _, fun hr => absurd rfl hr⟩
   obtain ⟨out, dn, hloop, hm⟩ := bind2 hm
   -- the leaf's word at the step, for any final arena the read grew into
   have leafWord : ∀ (arF : Arena), BeamcProofs.CertCheck.AddSound.Grows ar arF →
