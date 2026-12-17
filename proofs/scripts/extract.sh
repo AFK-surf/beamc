@@ -633,6 +633,7 @@ extract_certcheck() {
     --start-from crate::certcheck::check_ssa_work
     --start-from crate::certcheck_mach::path_check::check_mach
     --start-from crate::mach_verify::segprod::produce
+    --start-from crate::certcheck_mach::path_check::check_program_cut
     --opaque crate::mach::reg_info
     --opaque crate::abi_names::direct_bif::lookup
     --opaque crate::ssa::bifs::resolves_to_bif

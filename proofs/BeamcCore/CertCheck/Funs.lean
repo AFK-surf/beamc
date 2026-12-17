@@ -39,6 +39,14 @@ impl_def core.option.Option.Insts.CoreCmpPartialEqOption {T : Type _}
     (core.option.Option.Insts.CoreCmpPartialEqOption cmpPartialEqInst)
 }
 
+/-- Trait implementation: [alloc::string::{impl core::clone::Clone for alloc::string::String}]
+    Source: '/rustc/library/alloc/src/string.rs'
+    Name pattern: [core::clone::Clone<alloc::string::String>] -/
+@[reducible, rust_trait_impl "core::clone::Clone<alloc::string::String>"]
+def alloc.string.String.Insts.CoreCloneClone : core.clone.Clone String := {
+  clone := alloc.string.String.Insts.CoreCloneClone.clone
+}
+
 /-- [beamc_core::abi::TAG_PRIMARY_MASK]
     Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
@@ -33968,6 +33976,97 @@ def certcheck_mach.path_check.B_CALL_FUN : Std.U32 := 5#u32
 @[global_simps, irreducible]
 def certcheck_mach.path_check.B_MAKE_FUN : Std.U32 := 6#u32
 
+/-- [beamc_core::certcheck_mach::path_check::csr_slots_of]: loop body 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def certcheck_mach.path_check.csr_slots_of_loop0.body
+  (mask : Std.U8) (csrs : Array Std.U8 3#usize) (n : Std.I64) (i : Std.Usize) :
+  Result (ControlFlow (Std.I64 × Std.Usize) Std.I64)
+  := do
+  let s ← lift (Array.to_slice csrs)
+  let i1 := Slice.len s
+  if i < i1
+  then
+    let i2 ← 1#u8 <<< i
+    let i3 ← lift (mask &&& i2)
+    let n1 ← if i3 != 0#u8
+               then n + 1#i64
+               else ok n
+    let i4 ← i + 1#usize
+    ok (cont (n1, i4))
+  else ok (done n)
+
+/-- [beamc_core::certcheck_mach::path_check::csr_slots_of]: loop 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[rust_loop]
+def certcheck_mach.path_check.csr_slots_of_loop0
+  (mask : Std.U8) (csrs : Array Std.U8 3#usize) (n : Std.I64) (i : Std.Usize) :
+  Result Std.I64
+  := do
+  loop
+    (fun (n1, i1) => certcheck_mach.path_check.csr_slots_of_loop0.body mask
+      csrs n1 i1)
+    (n, i)
+
+/-- [beamc_core::certcheck_mach::path_check::csr_slots_of]: loop body 1:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def certcheck_mach.path_check.csr_slots_of_loop1.body
+  (mask : Std.U8) (csrs : Array Std.U8 3#usize) (n : Std.I64)
+  (out : alloc.vec.Vec (Std.U32 × Std.I64)) (k : Std.I64) (j : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec (Std.U32 × Std.I64)) × Std.I64 ×
+    Std.Usize) (alloc.vec.Vec (Std.U32 × Std.I64)))
+  := do
+  let s ← lift (Array.to_slice csrs)
+  let i := Slice.len s
+  if j < i
+  then
+    let i1 ← 1#u8 <<< j
+    let i2 ← lift (mask &&& i1)
+    let (out1, k1) ←
+      if i2 != 0#u8
+      then
+        do
+        let i3 ← Array.index_usize csrs j
+        let i4 ← lift (UScalar.cast .U32 i3)
+        let i5 ← n - k
+        let i6 ← (-8)#i64 * i5
+        let out2 ← alloc.vec.Vec.push out (i4, i6)
+        let k2 ← k + 1#i64
+        ok (out2, k2)
+      else ok (out, k)
+    let j1 ← j + 1#usize
+    ok (cont (out1, k1, j1))
+  else ok (done out)
+
+/-- [beamc_core::certcheck_mach::path_check::csr_slots_of]: loop 1:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[rust_loop]
+def certcheck_mach.path_check.csr_slots_of_loop1
+  (mask : Std.U8) (csrs : Array Std.U8 3#usize) (n : Std.I64)
+  (out : alloc.vec.Vec (Std.U32 × Std.I64)) (k : Std.I64) (j : Std.Usize) :
+  Result (alloc.vec.Vec (Std.U32 × Std.I64))
+  := do
+  loop
+    (fun (out1, k1, j1) => certcheck_mach.path_check.csr_slots_of_loop1.body
+      mask csrs n out1 k1 j1)
+    (out, k, j)
+
+/-- [beamc_core::certcheck_mach::path_check::csr_slots_of]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+def certcheck_mach.path_check.csr_slots_of
+  (mask : Std.U8) : Result (alloc.vec.Vec (Std.U32 × Std.I64)) := do
+  let n ←
+    certcheck_mach.path_check.csr_slots_of_loop0 mask mach.X86_CSR 0#i64
+      0#usize
+  certcheck_mach.path_check.csr_slots_of_loop1 mask mach.X86_CSR n
+    (alloc.vec.Vec.new (Std.U32 × Std.I64)) 0#i64 0#usize
+
 /-- [beamc_core::certcheck_mach::path_check::bif_first]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs'
     Visibility: public -/
@@ -55552,453 +55651,129 @@ def certcheck_mach.path_check.check_mach
       ok (code1, ar1)
     else ok (opt_verify.REJECT_SIZE, ar1)
 
-/-- [beamc_core::{impl core::cmp::PartialEq<beamc_core::BeamcCore.Opt.Target> for beamc_core::BeamcCore.Opt.Target}::eq]:
-    Source: 'crates/beamc-core/src/lib.rs'
+/-- [beamc_core::certcheck_mach::path_check::CUT_NO_SEGMENTS]
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
     Visibility: public -/
-def Target.Insts.CoreCmpPartialEqTarget.eq
-  (self : BeamcCore.Opt.Target) (other : BeamcCore.Opt.Target) : Result Bool := do
-  let self1 := read_discriminant self
-  let other1 := read_discriminant other
-  ok (self1 = other1)
+@[global_simps, irreducible]
+def certcheck_mach.path_check.CUT_NO_SEGMENTS : Std.U8 := 70#u8
 
-/-- Trait implementation: [beamc_core::{impl core::cmp::PartialEq<beamc_core::BeamcCore.Opt.Target> for beamc_core::BeamcCore.Opt.Target}]
-    Source: 'crates/beamc-core/src/lib.rs' -/
+/-- [beamc_core::certcheck_mach::path_check::CUT_NO_CERT]
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def certcheck_mach.path_check.CUT_NO_CERT : Std.U8 := 71#u8
+
+/-- [beamc_core::certcheck_mach::path_check::CUT_ABI]
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def certcheck_mach.path_check.CUT_ABI : Std.U8 := 72#u8
+
+/-- [beamc_core::certcheck_mach::path_check::CUT_LITERAL_LEA]
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def certcheck_mach.path_check.CUT_LITERAL_LEA : Std.U8 := 73#u8
+
+/-- [beamc_core::certcheck_mach::path_check::cut_args_fit]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+def certcheck_mach.path_check.cut_args_fit
+  (target : BeamcCore.Opt.Target) (nparams : Std.Usize) : Result Bool := do
+  let ri ← mach.reg_info target
+  let i := Slice.len ri.args
+  let i1 ← i + abi.CTX_X_REG_COUNT
+  ok (nparams <= i1)
+
+/-- [beamc_core::certcheck_mach::path_check::cut_abi]: loop body 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def certcheck_mach.path_check.cut_abi_loop.body
+  (nparams : Std.Usize) (args : Slice Std.U8) (n : Std.Usize)
+  (arg_locs : alloc.vec.Vec certfmt.MachLoc) (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec certfmt.MachLoc) × Std.Usize)
+    (alloc.vec.Vec certfmt.MachLoc))
+  := do
+  if i < nparams
+  then
+    let arg_locs1 ←
+      if i < n
+      then
+        do
+        let i1 ← Slice.index_usize args i
+        let i2 ← lift (UScalar.cast .U32 i1)
+        alloc.vec.Vec.push arg_locs (certfmt.MachLoc.Reg i2)
+      else
+        do
+        let i1 ← i - n
+        let i2 ← lift (UScalar.hcast .I32 i1)
+        let i3 ← 8#i32 * i2
+        let i4 ← abi.CTX_OFF_X_REGS + i3
+        let i5 ← lift (IScalar.hcast .U32 i4)
+        alloc.vec.Vec.push arg_locs (certfmt.MachLoc.CtxWord i5)
+    let i1 ← i + 1#usize
+    ok (cont (arg_locs1, i1))
+  else ok (done arg_locs)
+
+/-- [beamc_core::certcheck_mach::path_check::cut_abi]: loop 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[rust_loop]
+def certcheck_mach.path_check.cut_abi_loop
+  (nparams : Std.Usize) (args : Slice Std.U8) (n : Std.Usize)
+  (arg_locs : alloc.vec.Vec certfmt.MachLoc) (i : Std.Usize) :
+  Result (alloc.vec.Vec certfmt.MachLoc)
+  := do
+  loop
+    (fun (arg_locs1, i1) => certcheck_mach.path_check.cut_abi_loop.body nparams
+      args n arg_locs1 i1)
+    (arg_locs, i)
+
+/-- [beamc_core::certcheck_mach::path_check::cut_abi]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+def certcheck_mach.path_check.cut_abi
+  (target : BeamcCore.Opt.Target) (names : Slice String) (frame_size : Std.U32)
+  (nparams : Std.Usize) (saved_csr_mask : Std.U8) :
+  Result certcheck_mach.path_check.Abi
+  := do
+  let ri ← mach.reg_info target
+  let n := Slice.len ri.args
+  let arg_locs ←
+    certcheck_mach.path_check.cut_abi_loop nparams ri.args n (alloc.vec.Vec.new
+      certfmt.MachLoc) 0#usize
+  let v ←
+    alloc.slice.Slice.to_vec alloc.string.String.Insts.CoreCloneClone names
+  let i ← lift (UScalar.cast .U32 ri.heap)
+  let i1 ← lift (UScalar.hcast .I64 frame_size)
+  let i2 ← lift (IScalar.cast .I64 ri.stack_slack)
+  let i3 ← i1 + i2
+  let v1 ← certcheck_mach.path_check.csr_slots_of saved_csr_mask
+  ok
+    {
+      arg_locs,
+      names := v,
+      heap_reg := i,
+      stack_lo := i3,
+      stack_hi := 8#i64,
+      csr_slots := v1
+    }
+
+/-- [beamc_core::witness::{impl core::clone::Clone for beamc_core::witness::ValFact}::clone]:
+    Source: 'crates/beamc-core/src/witness.rs'
+    Visibility: public -/
+def witness.ValFact.Insts.CoreCloneClone.clone
+  (self : BeamcCore.Opt.witness.ValFact) : Result BeamcCore.Opt.witness.ValFact := do
+  ok self
+
+/-- Trait implementation: [beamc_core::witness::{impl core::clone::Clone for beamc_core::witness::ValFact}]
+    Source: 'crates/beamc-core/src/witness.rs' -/
 @[reducible]
-impl_def Target.Insts.CoreCmpPartialEqTarget : core.cmp.PartialEq BeamcCore.Opt.Target BeamcCore.Opt.Target
+def witness.ValFact.Insts.CoreCloneClone : core.clone.Clone BeamcCore.Opt.witness.ValFact
   := {
-  eq := Target.Insts.CoreCmpPartialEqTarget.eq
-  ne := core.cmp.PartialEq.ne.trait_default Target.Insts.CoreCmpPartialEqTarget
+  clone := witness.ValFact.Insts.CoreCloneClone.clone
 }
-
-/-- [beamc_core::mach::{impl core::clone::Clone for beamc_core::mach::Cond}::clone]:
-    Source: 'crates/beamc-core/src/mach.rs'
-    Visibility: public -/
-def mach.Cond.Insts.CoreCloneClone.clone
-  (self : beamc_core.mach.Cond) : Result beamc_core.mach.Cond := do
-  ok self
-
-/-- [beamc_core::mach::{impl core::cmp::PartialEq<beamc_core::mach::Cond> for beamc_core::mach::Cond}::eq]:
-    Source: 'crates/beamc-core/src/mach.rs'
-    Visibility: public -/
-def mach.Cond.Insts.CoreCmpPartialEqCond.eq
-  (self : beamc_core.mach.Cond) (other : beamc_core.mach.Cond) : Result Bool := do
-  let self1 := read_discriminant self
-  let other1 := read_discriminant other
-  ok (self1 = other1)
-
-/-- [beamc_core::mach::{impl core::clone::Clone for beamc_core::mach::AluOp}::clone]:
-    Source: 'crates/beamc-core/src/mach.rs'
-    Visibility: public -/
-def mach.AluOp.Insts.CoreCloneClone.clone
-  (self : beamc_core.mach.AluOp) : Result beamc_core.mach.AluOp := do
-  ok self
-
-/-- [beamc_core::mach::{impl core::clone::Clone for beamc_core::mach::FloatBin}::clone]:
-    Source: 'crates/beamc-core/src/mach.rs'
-    Visibility: public -/
-def mach.FloatBin.Insts.CoreCloneClone.clone
-  (self : beamc_core.mach.FloatBin) : Result beamc_core.mach.FloatBin := do
-  ok self
-
-/-- [beamc_core::mach::{impl core::clone::Clone for beamc_core::mach::ShiftOp}::clone]:
-    Source: 'crates/beamc-core/src/mach.rs'
-    Visibility: public -/
-def mach.ShiftOp.Insts.CoreCloneClone.clone
-  (self : beamc_core.mach.ShiftOp) : Result beamc_core.mach.ShiftOp := do
-  ok self
-
-/-- [beamc_core::mach::{impl core::clone::Clone for beamc_core::mach::RtSym}::clone]:
-    Source: 'crates/beamc-core/src/mach.rs'
-    Visibility: public -/
-def mach.RtSym.Insts.CoreCloneClone.clone
-  (self : beamc_core.mach.RtSym) : Result beamc_core.mach.RtSym := do
-  ok self
-
-/-- [beamc_core::mach::{impl core::cmp::PartialEq<beamc_core::mach::RtSym> for beamc_core::mach::RtSym}::eq]:
-    Source: 'crates/beamc-core/src/mach.rs'
-    Visibility: public -/
-def mach.RtSym.Insts.CoreCmpPartialEqRtSym.eq
-  (self : beamc_core.mach.RtSym) (other : beamc_core.mach.RtSym) : Result Bool := do
-  let self1 := read_discriminant self
-  let other1 := read_discriminant other
-  ok (self1 = other1)
-
-/-- [beamc_core::mach::{impl core::clone::Clone for beamc_core::mach::SymRef}::clone]:
-    Source: 'crates/beamc-core/src/mach.rs'
-    Visibility: public -/
-def mach.SymRef.Insts.CoreCloneClone.clone
-  (self : beamc_core.mach.SymRef) : Result beamc_core.mach.SymRef := do
-  ok self
-
-/-- [beamc_core::mach::{impl core::clone::Clone for beamc_core::mach::MachOp}::clone]:
-    Source: 'crates/beamc-core/src/mach.rs'
-    Visibility: public -/
-def mach.MachOp.Insts.CoreCloneClone.clone
-  (self : beamc_core.mach.MachOp) : Result beamc_core.mach.MachOp := do
-  match self with
-  | beamc_core.mach.MachOp.Label __self_0 =>
-    let i ← lift (core.clone.impls.CloneU32.clone __self_0)
-    ok (beamc_core.mach.MachOp.Label i)
-  | beamc_core.mach.MachOp.MovRR __self_0 __self_1 =>
-    let i ← lift (core.clone.impls.CloneU8.clone __self_0)
-    let i1 ← lift (core.clone.impls.CloneU8.clone __self_1)
-    ok (beamc_core.mach.MachOp.MovRR i i1)
-  | beamc_core.mach.MachOp.MovRI __self_0 __self_1 =>
-    let i ← lift (core.clone.impls.CloneU8.clone __self_0)
-    let i1 ← lift (core.clone.impls.CloneU64.clone __self_1)
-    ok (beamc_core.mach.MachOp.MovRI i i1)
-  | beamc_core.mach.MachOp.Load __self_0 __self_1 __self_2 =>
-    let i ← lift (core.clone.impls.CloneU8.clone __self_0)
-    let i1 ← lift (core.clone.impls.CloneU8.clone __self_1)
-    let i2 ← lift (core.clone.impls.CloneI32.clone __self_2)
-    ok (beamc_core.mach.MachOp.Load i i1 i2)
-  | beamc_core.mach.MachOp.Store __self_0 __self_1 __self_2 =>
-    let i ← lift (core.clone.impls.CloneU8.clone __self_0)
-    let i1 ← lift (core.clone.impls.CloneU8.clone __self_1)
-    let i2 ← lift (core.clone.impls.CloneI32.clone __self_2)
-    ok (beamc_core.mach.MachOp.Store i i1 i2)
-  | beamc_core.mach.MachOp.Lea __self_0 __self_1 __self_2 =>
-    let i ← lift (core.clone.impls.CloneU8.clone __self_0)
-    let i1 ← lift (core.clone.impls.CloneU8.clone __self_1)
-    let i2 ← lift (core.clone.impls.CloneI32.clone __self_2)
-    ok (beamc_core.mach.MachOp.Lea i i1 i2)
-  | beamc_core.mach.MachOp.AluRR __self_0 __self_1 __self_2 =>
-    let ao ← mach.AluOp.Insts.CoreCloneClone.clone __self_0
-    let i ← lift (core.clone.impls.CloneU8.clone __self_1)
-    let i1 ← lift (core.clone.impls.CloneU8.clone __self_2)
-    ok (beamc_core.mach.MachOp.AluRR ao i i1)
-  | beamc_core.mach.MachOp.AluRI __self_0 __self_1 __self_2 =>
-    let ao ← mach.AluOp.Insts.CoreCloneClone.clone __self_0
-    let i ← lift (core.clone.impls.CloneU8.clone __self_1)
-    let i1 ← lift (core.clone.impls.CloneI32.clone __self_2)
-    ok (beamc_core.mach.MachOp.AluRI ao i i1)
-  | beamc_core.mach.MachOp.MulOvf __self_0 __self_1 =>
-    let i ← lift (core.clone.impls.CloneU8.clone __self_0)
-    let i1 ← lift (core.clone.impls.CloneU8.clone __self_1)
-    ok (beamc_core.mach.MachOp.MulOvf i i1)
-  | beamc_core.mach.MachOp.Shift __self_0 __self_1 __self_2 =>
-    let so ← mach.ShiftOp.Insts.CoreCloneClone.clone __self_0
-    let i ← lift (core.clone.impls.CloneU8.clone __self_1)
-    let i1 ← lift (core.clone.impls.CloneU8.clone __self_2)
-    ok (beamc_core.mach.MachOp.Shift so i i1)
-  | beamc_core.mach.MachOp.CmpRR __self_0 __self_1 =>
-    let i ← lift (core.clone.impls.CloneU8.clone __self_0)
-    let i1 ← lift (core.clone.impls.CloneU8.clone __self_1)
-    ok (beamc_core.mach.MachOp.CmpRR i i1)
-  | beamc_core.mach.MachOp.CmpRI __self_0 __self_1 =>
-    let i ← lift (core.clone.impls.CloneU8.clone __self_0)
-    let i1 ← lift (core.clone.impls.CloneI32.clone __self_1)
-    ok (beamc_core.mach.MachOp.CmpRI i i1)
-  | beamc_core.mach.MachOp.SetCC __self_0 __self_1 =>
-    let c ← mach.Cond.Insts.CoreCloneClone.clone __self_0
-    let i ← lift (core.clone.impls.CloneU8.clone __self_1)
-    ok (beamc_core.mach.MachOp.SetCC c i)
-  | beamc_core.mach.MachOp.Jmp __self_0 =>
-    let i ← lift (core.clone.impls.CloneU32.clone __self_0)
-    ok (beamc_core.mach.MachOp.Jmp i)
-  | beamc_core.mach.MachOp.Jcc __self_0 __self_1 =>
-    let c ← mach.Cond.Insts.CoreCloneClone.clone __self_0
-    let i ← lift (core.clone.impls.CloneU32.clone __self_1)
-    ok (beamc_core.mach.MachOp.Jcc c i)
-  | beamc_core.mach.MachOp.DivRem __self_0 =>
-    let b ← lift (core.clone.impls.CloneBool.clone __self_0)
-    ok (beamc_core.mach.MachOp.DivRem b)
-  | beamc_core.mach.MachOp.CallFunc __self_0 __self_1 =>
-    let i ← lift (core.clone.impls.CloneU32.clone __self_0)
-    let i1 ← lift (core.clone.impls.CloneU32.clone __self_1)
-    ok (beamc_core.mach.MachOp.CallFunc i i1)
-  | beamc_core.mach.MachOp.CallRt __self_0 __self_1 =>
-    let rs ← mach.RtSym.Insts.CoreCloneClone.clone __self_0
-    let i ← lift (core.clone.impls.CloneU32.clone __self_1)
-    ok (beamc_core.mach.MachOp.CallRt rs i)
-  | beamc_core.mach.MachOp.TailJmpFunc __self_0 =>
-    let i ← lift (core.clone.impls.CloneU32.clone __self_0)
-    ok (beamc_core.mach.MachOp.TailJmpFunc i)
-  | beamc_core.mach.MachOp.GrowStack __self_0 =>
-    let i ← lift (core.clone.impls.CloneU32.clone __self_0)
-    ok (beamc_core.mach.MachOp.GrowStack i)
-  | beamc_core.mach.MachOp.FrameEnter __self_0 =>
-    let i ← lift (core.clone.impls.CloneU32.clone __self_0)
-    ok (beamc_core.mach.MachOp.FrameEnter i)
-  | beamc_core.mach.MachOp.FrameExit __self_0 =>
-    let i ← lift (core.clone.impls.CloneU32.clone __self_0)
-    ok (beamc_core.mach.MachOp.FrameExit i)
-  | beamc_core.mach.MachOp.Ret => ok beamc_core.mach.MachOp.Ret
-  | beamc_core.mach.MachOp.Trap => ok beamc_core.mach.MachOp.Trap
-  | beamc_core.mach.MachOp.LeaSym __self_0 __self_1 =>
-    let i ← lift (core.clone.impls.CloneU8.clone __self_0)
-    let sr ← mach.SymRef.Insts.CoreCloneClone.clone __self_1
-    ok (beamc_core.mach.MachOp.LeaSym i sr)
-  | beamc_core.mach.MachOp.PrimDesc __self_0 __self_1 =>
-    let i ← lift (core.clone.impls.CloneU8.clone __self_0)
-    let i1 ← lift (core.clone.impls.CloneU32.clone __self_1)
-    ok (beamc_core.mach.MachOp.PrimDesc i i1)
-  | beamc_core.mach.MachOp.CallInd __self_0 __self_1 =>
-    let i ← lift (core.clone.impls.CloneU8.clone __self_0)
-    let i1 ← lift (core.clone.impls.CloneU32.clone __self_1)
-    ok (beamc_core.mach.MachOp.CallInd i i1)
-  | beamc_core.mach.MachOp.TailJmpInd __self_0 =>
-    let i ← lift (core.clone.impls.CloneU8.clone __self_0)
-    ok (beamc_core.mach.MachOp.TailJmpInd i)
-  | beamc_core.mach.MachOp.LoadIdx __self_0 __self_1 __self_2 __self_3 =>
-    let i ← lift (core.clone.impls.CloneU8.clone __self_0)
-    let i1 ← lift (core.clone.impls.CloneU8.clone __self_1)
-    let i2 ← lift (core.clone.impls.CloneU8.clone __self_2)
-    let i3 ← lift (core.clone.impls.CloneU8.clone __self_3)
-    ok (beamc_core.mach.MachOp.LoadIdx i i1 i2 i3)
-  | beamc_core.mach.MachOp.Bswap __self_0 __self_1 =>
-    let i ← lift (core.clone.impls.CloneU8.clone __self_0)
-    let b ← lift (core.clone.impls.CloneBool.clone __self_1)
-    ok (beamc_core.mach.MachOp.Bswap i b)
-  | beamc_core.mach.MachOp.RorRI __self_0 __self_1 =>
-    let i ← lift (core.clone.impls.CloneU8.clone __self_0)
-    let i1 ← lift (core.clone.impls.CloneU8.clone __self_1)
-    ok (beamc_core.mach.MachOp.RorRI i i1)
-  | beamc_core.mach.MachOp.FloatBin __self_0 __self_1 __self_2 __self_3 =>
-    let fb ← mach.FloatBin.Insts.CoreCloneClone.clone __self_0
-    let i ← lift (core.clone.impls.CloneU8.clone __self_1)
-    let i1 ← lift (core.clone.impls.CloneU8.clone __self_2)
-    let i2 ← lift (core.clone.impls.CloneU8.clone __self_3)
-    ok (beamc_core.mach.MachOp.FloatBin fb i i1 i2)
-  | beamc_core.mach.MachOp.FloatSqrt __self_0 __self_1 =>
-    let i ← lift (core.clone.impls.CloneU8.clone __self_0)
-    let i1 ← lift (core.clone.impls.CloneU8.clone __self_1)
-    ok (beamc_core.mach.MachOp.FloatSqrt i i1)
-  | beamc_core.mach.MachOp.FloatNeg __self_0 __self_1 =>
-    let i ← lift (core.clone.impls.CloneU8.clone __self_0)
-    let i1 ← lift (core.clone.impls.CloneU8.clone __self_1)
-    ok (beamc_core.mach.MachOp.FloatNeg i i1)
-  | beamc_core.mach.MachOp.IntToFloat __self_0 __self_1 =>
-    let i ← lift (core.clone.impls.CloneU8.clone __self_0)
-    let i1 ← lift (core.clone.impls.CloneU8.clone __self_1)
-    ok (beamc_core.mach.MachOp.IntToFloat i i1)
-  | beamc_core.mach.MachOp.FloatToInt __self_0 __self_1 =>
-    let i ← lift (core.clone.impls.CloneU8.clone __self_0)
-    let i1 ← lift (core.clone.impls.CloneU8.clone __self_1)
-    ok (beamc_core.mach.MachOp.FloatToInt i i1)
-  | beamc_core.mach.MachOp.FloatCmp __self_0 __self_1 =>
-    let i ← lift (core.clone.impls.CloneU8.clone __self_0)
-    let i1 ← lift (core.clone.impls.CloneU8.clone __self_1)
-    ok (beamc_core.mach.MachOp.FloatCmp i i1)
-
-/-- [beamc_core::mach_verify::segprod::B_CALL_DIRECT]
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def mach_verify.segprod.B_CALL_DIRECT : Std.U32 := 1#u32
-
-/-- [beamc_core::mach_verify::segprod::B_CALL_BIF]
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def mach_verify.segprod.B_CALL_BIF : Std.U32 := 2#u32
-
-/-- [beamc_core::mach_verify::segprod::B_SEND]
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
-    Visibility: public -/
-@[global_simps, irreducible] def mach_verify.segprod.B_SEND : Std.U32 := 4#u32
-
-/-- [beamc_core::mach_verify::segprod::THUNK_CALL_BIF_DIRECT]
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
-@[global_simps, irreducible]
-def mach_verify.segprod.THUNK_CALL_BIF_DIRECT : Result Std.U32 :=
-  core.num.U32.MAX - 4#u32
-
-/-- [beamc_core::mach_verify::segprod::THUNK_APPLY_MFA_PACKED]
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
-@[global_simps, irreducible]
-def mach_verify.segprod.THUNK_APPLY_MFA_PACKED : Result Std.U32 :=
-  core.num.U32.MAX - 3#u32
-
-/-- [beamc_core::mach_verify::segprod::MAX_STEPS]
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def mach_verify.segprod.MAX_STEPS : Std.Usize := 20000#usize
-
-/-- [beamc_core::mach_verify::segprod::NOPOS]
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
-@[global_simps, irreducible]
-def mach_verify.segprod.NOPOS : Std.Usize := core.num.Usize.MAX
-
-/-- [beamc_core::mach_verify::segprod::ERR_TARGET]
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def mach_verify.segprod.ERR_TARGET : Std.U16 := 1#u16
-
-/-- [beamc_core::mach_verify::segprod::ERR_NO_BLOCKS]
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def mach_verify.segprod.ERR_NO_BLOCKS : Std.U16 := 2#u16
-
-/-- [beamc_core::mach_verify::segprod::ERR_SEGMENT_SIZE]
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def mach_verify.segprod.ERR_SEGMENT_SIZE : Std.U16 := 3#u16
-
-/-- [beamc_core::mach_verify::segprod::ERR_SEGMENT_SHAPE]
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def mach_verify.segprod.ERR_SEGMENT_SHAPE : Std.U16 := 4#u16
-
-/-- [beamc_core::mach_verify::segprod::ERR_FALLTHROUGH]
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def mach_verify.segprod.ERR_FALLTHROUGH : Std.U16 := 5#u16
-
-/-- [beamc_core::mach_verify::segprod::ERR_INTERNAL_LOOP]
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def mach_verify.segprod.ERR_INTERNAL_LOOP : Std.U16 := 6#u16
-
-/-- [beamc_core::mach_verify::segprod::ERR_MISSING_LABEL]
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def mach_verify.segprod.ERR_MISSING_LABEL : Std.U16 := 7#u16
-
-/-- [beamc_core::mach_verify::segprod::ERR_WRITE_SP_CTX]
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def mach_verify.segprod.ERR_WRITE_SP_CTX : Std.U16 := 8#u16
-
-/-- [beamc_core::mach_verify::segprod::ERR_SP_ARITH]
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def mach_verify.segprod.ERR_SP_ARITH : Std.U16 := 9#u16
-
-/-- [beamc_core::mach_verify::segprod::ERR_ARGS_BEYOND_X]
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def mach_verify.segprod.ERR_ARGS_BEYOND_X : Std.U16 := 10#u16
-
-/-- [beamc_core::mach_verify::segprod::ERR_RETS_IN_CTX]
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def mach_verify.segprod.ERR_RETS_IN_CTX : Std.U16 := 11#u16
-
-/-- [beamc_core::mach_verify::segprod::ERR_CALLEE_UNKNOWN]
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def mach_verify.segprod.ERR_CALLEE_UNKNOWN : Std.U16 := 12#u16
-
-/-- [beamc_core::mach_verify::segprod::ERR_DIRECT_BIF_KEY]
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def mach_verify.segprod.ERR_DIRECT_BIF_KEY : Std.U16 := 13#u16
-
-/-- [beamc_core::mach_verify::segprod::ERR_DIRECT_BIF_ID]
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def mach_verify.segprod.ERR_DIRECT_BIF_ID : Std.U16 := 14#u16
-
-/-- [beamc_core::mach_verify::segprod::ERR_DIRECT_BIF_ATOM]
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def mach_verify.segprod.ERR_DIRECT_BIF_ATOM : Std.U16 := 15#u16
-
-/-- [beamc_core::mach_verify::segprod::ERR_PACKED_MFA]
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def mach_verify.segprod.ERR_PACKED_MFA : Std.U16 := 16#u16
-
-/-- [beamc_core::mach_verify::segprod::ERR_CALLIND_UNRESOLVED]
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def mach_verify.segprod.ERR_CALLIND_UNRESOLVED : Std.U16 := 17#u16
-
-/-- [beamc_core::mach_verify::segprod::ERR_NATIVE_THUNK]
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def mach_verify.segprod.ERR_NATIVE_THUNK : Std.U16 := 18#u16
-
-/-- [beamc_core::mach_verify::segprod::ERR_CALLRT]
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def mach_verify.segprod.ERR_CALLRT : Std.U16 := 19#u16
-
-/-- [beamc_core::mach_verify::segprod::ERR_OP]
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
-    Visibility: public -/
-@[global_simps, irreducible] def mach_verify.segprod.ERR_OP : Std.U16 := 20#u16
-
-/-- [beamc_core::mach_verify::segprod::ERR_BIFCMP_EXACT]
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def mach_verify.segprod.ERR_BIFCMP_EXACT : Std.U16 := 21#u16
-
-/-- [beamc_core::mach_verify::segprod::ERR_GC_ROOTS]
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def mach_verify.segprod.ERR_GC_ROOTS : Std.U16 := 22#u16
-
-/-- [beamc_core::mach_verify::segprod::ERR_FRAME]
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def mach_verify.segprod.ERR_FRAME : Std.U16 := 23#u16
-
-/-- [beamc_core::mach_verify::segprod::{impl core::clone::Clone for beamc_core::mach_verify::segprod::Task}::clone]:
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
-    Visibility: public -/
-def mach_verify.segprod.Task.Insts.CoreCloneClone.clone
-  (self : mach_verify.segprod.Task) : Result mach_verify.segprod.Task := do
-  let i ← lift (core.clone.impls.CloneUsize.clone self.pos)
-  let i1 ← lift (core.clone.impls.CloneI64.clone self.sp)
-  let i2 ← lift (core.clone.impls.CloneUsize.clone self.start)
-  let v ← alloc.vec.CloneVec.clone core.clone.CloneU32 self.on_path
-  let i3 ← lift (core.clone.impls.CloneU32.clone self.fix_step)
-  let b ← lift (core.clone.impls.CloneBool.clone self.fix_then)
-  ok
-    {
-      pos := i,
-      sp := i1,
-      start := i2,
-      on_path := v,
-      fix_step := i3,
-      fix_then := b
-    }
-
-/-- [beamc_core::mach_verify::segprod::regs_of]:
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
-def mach_verify.segprod.regs_of
-  (ri : beamc_core.mach.RegInfo) : Result mach_verify.segprod.Regs := do
-  let v ← alloc.slice.Slice.to_vec core.clone.CloneU8 ri.alloc
-  let v1 ← alloc.slice.Slice.to_vec core.clone.CloneU8 ri.args
-  let v2 ← alloc.slice.Slice.to_vec core.clone.CloneU8 ri.rets
-  ok
-    {
-      pool := v,
-      args := v1,
-      rets := v2,
-      s0 := ri.s0,
-      s1 := ri.s1,
-      sp := ri.sp,
-      ctx := ri.ctx,
-      heap := ri.heap,
-      cret := ri.cret,
-      fs1 := ri.fs1
-    }
 
 /-- [beamc_core::mach_verify::segprod::saved_csrs]: loop body 0:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
@@ -56131,6 +55906,15 @@ def opt_verify.seg.SymStep.Insts.CoreCloneClone : core.clone.Clone
   opt_verify.seg.SymStep := {
   clone := opt_verify.seg.SymStep.Insts.CoreCloneClone.clone
 }
+
+/-- [beamc_core::mach::{impl core::cmp::PartialEq<beamc_core::mach::Cond> for beamc_core::mach::Cond}::eq]:
+    Source: 'crates/beamc-core/src/mach.rs'
+    Visibility: public -/
+def mach.Cond.Insts.CoreCmpPartialEqCond.eq
+  (self : beamc_core.mach.Cond) (other : beamc_core.mach.Cond) : Result Bool := do
+  let self1 := read_discriminant self
+  let other1 := read_discriminant other
+  ok (self1 = other1)
 
 /-- [beamc_core::mach_verify::segprod::exc_check]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
@@ -56291,6 +56075,18 @@ def mach_verify.segprod.edge_offset
     else let i ← lift (UScalar.hcast .I64 mf.frame_size)
          -. i
 
+/-- [beamc_core::mach_verify::segprod::ERR_SEGMENT_SIZE]
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.segprod.ERR_SEGMENT_SIZE : Std.U16 := 3#u16
+
+/-- [beamc_core::mach_verify::segprod::MAX_STEPS]
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.segprod.MAX_STEPS : Std.Usize := 20000#usize
+
 /-- [beamc_core::mach_verify::segprod::push_step]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 def mach_verify.segprod.push_step
@@ -56336,6 +56132,12 @@ def mach_verify.segprod.push_end
         Std.U32 (core.convert.FromSame Std.U16) residual
     ok (r1, p1)
 
+/-- [beamc_core::mach_verify::segprod::ERR_FRAME]
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.segprod.ERR_FRAME : Std.U16 := 23#u16
+
 /-- [beamc_core::mach_verify::segprod::push_edge]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 def mach_verify.segprod.push_edge
@@ -56349,6 +56151,11 @@ def mach_verify.segprod.push_edge
   else
     mach_verify.segprod.push_end p (opt_verify.seg.SegEnd.Edge block
       (alloc.vec.Vec.new Std.U32))
+
+/-- [beamc_core::mach_verify::segprod::NOPOS]
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+@[global_simps, irreducible]
+def mach_verify.segprod.NOPOS : Std.Usize := core.num.Usize.MAX
 
 /-- [beamc_core::mach_verify::segprod::label_at]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
@@ -56628,6 +56435,208 @@ def mach_verify.segprod.is_arg_reg_loop
 def mach_verify.segprod.is_arg_reg
   (p : mach_verify.segprod.Prod) (r : Std.U8) : Result Bool := do
   mach_verify.segprod.is_arg_reg_loop p r false 0#usize
+
+/-- [beamc_core::mach::{impl core::clone::Clone for beamc_core::mach::SymRef}::clone]:
+    Source: 'crates/beamc-core/src/mach.rs'
+    Visibility: public -/
+def mach.SymRef.Insts.CoreCloneClone.clone
+  (self : beamc_core.mach.SymRef) : Result beamc_core.mach.SymRef := do
+  ok self
+
+/-- [beamc_core::mach::{impl core::clone::Clone for beamc_core::mach::RtSym}::clone]:
+    Source: 'crates/beamc-core/src/mach.rs'
+    Visibility: public -/
+def mach.RtSym.Insts.CoreCloneClone.clone
+  (self : beamc_core.mach.RtSym) : Result beamc_core.mach.RtSym := do
+  ok self
+
+/-- [beamc_core::mach::{impl core::clone::Clone for beamc_core::mach::ShiftOp}::clone]:
+    Source: 'crates/beamc-core/src/mach.rs'
+    Visibility: public -/
+def mach.ShiftOp.Insts.CoreCloneClone.clone
+  (self : beamc_core.mach.ShiftOp) : Result beamc_core.mach.ShiftOp := do
+  ok self
+
+/-- [beamc_core::mach::{impl core::clone::Clone for beamc_core::mach::FloatBin}::clone]:
+    Source: 'crates/beamc-core/src/mach.rs'
+    Visibility: public -/
+def mach.FloatBin.Insts.CoreCloneClone.clone
+  (self : beamc_core.mach.FloatBin) : Result beamc_core.mach.FloatBin := do
+  ok self
+
+/-- [beamc_core::mach::{impl core::clone::Clone for beamc_core::mach::AluOp}::clone]:
+    Source: 'crates/beamc-core/src/mach.rs'
+    Visibility: public -/
+def mach.AluOp.Insts.CoreCloneClone.clone
+  (self : beamc_core.mach.AluOp) : Result beamc_core.mach.AluOp := do
+  ok self
+
+/-- [beamc_core::mach::{impl core::clone::Clone for beamc_core::mach::Cond}::clone]:
+    Source: 'crates/beamc-core/src/mach.rs'
+    Visibility: public -/
+def mach.Cond.Insts.CoreCloneClone.clone
+  (self : beamc_core.mach.Cond) : Result beamc_core.mach.Cond := do
+  ok self
+
+/-- [beamc_core::mach::{impl core::clone::Clone for beamc_core::mach::MachOp}::clone]:
+    Source: 'crates/beamc-core/src/mach.rs'
+    Visibility: public -/
+def mach.MachOp.Insts.CoreCloneClone.clone
+  (self : beamc_core.mach.MachOp) : Result beamc_core.mach.MachOp := do
+  match self with
+  | beamc_core.mach.MachOp.Label __self_0 =>
+    let i ← lift (core.clone.impls.CloneU32.clone __self_0)
+    ok (beamc_core.mach.MachOp.Label i)
+  | beamc_core.mach.MachOp.MovRR __self_0 __self_1 =>
+    let i ← lift (core.clone.impls.CloneU8.clone __self_0)
+    let i1 ← lift (core.clone.impls.CloneU8.clone __self_1)
+    ok (beamc_core.mach.MachOp.MovRR i i1)
+  | beamc_core.mach.MachOp.MovRI __self_0 __self_1 =>
+    let i ← lift (core.clone.impls.CloneU8.clone __self_0)
+    let i1 ← lift (core.clone.impls.CloneU64.clone __self_1)
+    ok (beamc_core.mach.MachOp.MovRI i i1)
+  | beamc_core.mach.MachOp.Load __self_0 __self_1 __self_2 =>
+    let i ← lift (core.clone.impls.CloneU8.clone __self_0)
+    let i1 ← lift (core.clone.impls.CloneU8.clone __self_1)
+    let i2 ← lift (core.clone.impls.CloneI32.clone __self_2)
+    ok (beamc_core.mach.MachOp.Load i i1 i2)
+  | beamc_core.mach.MachOp.Store __self_0 __self_1 __self_2 =>
+    let i ← lift (core.clone.impls.CloneU8.clone __self_0)
+    let i1 ← lift (core.clone.impls.CloneU8.clone __self_1)
+    let i2 ← lift (core.clone.impls.CloneI32.clone __self_2)
+    ok (beamc_core.mach.MachOp.Store i i1 i2)
+  | beamc_core.mach.MachOp.Lea __self_0 __self_1 __self_2 =>
+    let i ← lift (core.clone.impls.CloneU8.clone __self_0)
+    let i1 ← lift (core.clone.impls.CloneU8.clone __self_1)
+    let i2 ← lift (core.clone.impls.CloneI32.clone __self_2)
+    ok (beamc_core.mach.MachOp.Lea i i1 i2)
+  | beamc_core.mach.MachOp.AluRR __self_0 __self_1 __self_2 =>
+    let ao ← mach.AluOp.Insts.CoreCloneClone.clone __self_0
+    let i ← lift (core.clone.impls.CloneU8.clone __self_1)
+    let i1 ← lift (core.clone.impls.CloneU8.clone __self_2)
+    ok (beamc_core.mach.MachOp.AluRR ao i i1)
+  | beamc_core.mach.MachOp.AluRI __self_0 __self_1 __self_2 =>
+    let ao ← mach.AluOp.Insts.CoreCloneClone.clone __self_0
+    let i ← lift (core.clone.impls.CloneU8.clone __self_1)
+    let i1 ← lift (core.clone.impls.CloneI32.clone __self_2)
+    ok (beamc_core.mach.MachOp.AluRI ao i i1)
+  | beamc_core.mach.MachOp.MulOvf __self_0 __self_1 =>
+    let i ← lift (core.clone.impls.CloneU8.clone __self_0)
+    let i1 ← lift (core.clone.impls.CloneU8.clone __self_1)
+    ok (beamc_core.mach.MachOp.MulOvf i i1)
+  | beamc_core.mach.MachOp.Shift __self_0 __self_1 __self_2 =>
+    let so ← mach.ShiftOp.Insts.CoreCloneClone.clone __self_0
+    let i ← lift (core.clone.impls.CloneU8.clone __self_1)
+    let i1 ← lift (core.clone.impls.CloneU8.clone __self_2)
+    ok (beamc_core.mach.MachOp.Shift so i i1)
+  | beamc_core.mach.MachOp.CmpRR __self_0 __self_1 =>
+    let i ← lift (core.clone.impls.CloneU8.clone __self_0)
+    let i1 ← lift (core.clone.impls.CloneU8.clone __self_1)
+    ok (beamc_core.mach.MachOp.CmpRR i i1)
+  | beamc_core.mach.MachOp.CmpRI __self_0 __self_1 =>
+    let i ← lift (core.clone.impls.CloneU8.clone __self_0)
+    let i1 ← lift (core.clone.impls.CloneI32.clone __self_1)
+    ok (beamc_core.mach.MachOp.CmpRI i i1)
+  | beamc_core.mach.MachOp.SetCC __self_0 __self_1 =>
+    let c ← mach.Cond.Insts.CoreCloneClone.clone __self_0
+    let i ← lift (core.clone.impls.CloneU8.clone __self_1)
+    ok (beamc_core.mach.MachOp.SetCC c i)
+  | beamc_core.mach.MachOp.Jmp __self_0 =>
+    let i ← lift (core.clone.impls.CloneU32.clone __self_0)
+    ok (beamc_core.mach.MachOp.Jmp i)
+  | beamc_core.mach.MachOp.Jcc __self_0 __self_1 =>
+    let c ← mach.Cond.Insts.CoreCloneClone.clone __self_0
+    let i ← lift (core.clone.impls.CloneU32.clone __self_1)
+    ok (beamc_core.mach.MachOp.Jcc c i)
+  | beamc_core.mach.MachOp.DivRem __self_0 =>
+    let b ← lift (core.clone.impls.CloneBool.clone __self_0)
+    ok (beamc_core.mach.MachOp.DivRem b)
+  | beamc_core.mach.MachOp.CallFunc __self_0 __self_1 =>
+    let i ← lift (core.clone.impls.CloneU32.clone __self_0)
+    let i1 ← lift (core.clone.impls.CloneU32.clone __self_1)
+    ok (beamc_core.mach.MachOp.CallFunc i i1)
+  | beamc_core.mach.MachOp.CallRt __self_0 __self_1 =>
+    let rs ← mach.RtSym.Insts.CoreCloneClone.clone __self_0
+    let i ← lift (core.clone.impls.CloneU32.clone __self_1)
+    ok (beamc_core.mach.MachOp.CallRt rs i)
+  | beamc_core.mach.MachOp.TailJmpFunc __self_0 =>
+    let i ← lift (core.clone.impls.CloneU32.clone __self_0)
+    ok (beamc_core.mach.MachOp.TailJmpFunc i)
+  | beamc_core.mach.MachOp.GrowStack __self_0 =>
+    let i ← lift (core.clone.impls.CloneU32.clone __self_0)
+    ok (beamc_core.mach.MachOp.GrowStack i)
+  | beamc_core.mach.MachOp.FrameEnter __self_0 =>
+    let i ← lift (core.clone.impls.CloneU32.clone __self_0)
+    ok (beamc_core.mach.MachOp.FrameEnter i)
+  | beamc_core.mach.MachOp.FrameExit __self_0 =>
+    let i ← lift (core.clone.impls.CloneU32.clone __self_0)
+    ok (beamc_core.mach.MachOp.FrameExit i)
+  | beamc_core.mach.MachOp.Ret => ok beamc_core.mach.MachOp.Ret
+  | beamc_core.mach.MachOp.Trap => ok beamc_core.mach.MachOp.Trap
+  | beamc_core.mach.MachOp.LeaSym __self_0 __self_1 =>
+    let i ← lift (core.clone.impls.CloneU8.clone __self_0)
+    let sr ← mach.SymRef.Insts.CoreCloneClone.clone __self_1
+    ok (beamc_core.mach.MachOp.LeaSym i sr)
+  | beamc_core.mach.MachOp.PrimDesc __self_0 __self_1 =>
+    let i ← lift (core.clone.impls.CloneU8.clone __self_0)
+    let i1 ← lift (core.clone.impls.CloneU32.clone __self_1)
+    ok (beamc_core.mach.MachOp.PrimDesc i i1)
+  | beamc_core.mach.MachOp.CallInd __self_0 __self_1 =>
+    let i ← lift (core.clone.impls.CloneU8.clone __self_0)
+    let i1 ← lift (core.clone.impls.CloneU32.clone __self_1)
+    ok (beamc_core.mach.MachOp.CallInd i i1)
+  | beamc_core.mach.MachOp.TailJmpInd __self_0 =>
+    let i ← lift (core.clone.impls.CloneU8.clone __self_0)
+    ok (beamc_core.mach.MachOp.TailJmpInd i)
+  | beamc_core.mach.MachOp.LoadIdx __self_0 __self_1 __self_2 __self_3 =>
+    let i ← lift (core.clone.impls.CloneU8.clone __self_0)
+    let i1 ← lift (core.clone.impls.CloneU8.clone __self_1)
+    let i2 ← lift (core.clone.impls.CloneU8.clone __self_2)
+    let i3 ← lift (core.clone.impls.CloneU8.clone __self_3)
+    ok (beamc_core.mach.MachOp.LoadIdx i i1 i2 i3)
+  | beamc_core.mach.MachOp.Bswap __self_0 __self_1 =>
+    let i ← lift (core.clone.impls.CloneU8.clone __self_0)
+    let b ← lift (core.clone.impls.CloneBool.clone __self_1)
+    ok (beamc_core.mach.MachOp.Bswap i b)
+  | beamc_core.mach.MachOp.RorRI __self_0 __self_1 =>
+    let i ← lift (core.clone.impls.CloneU8.clone __self_0)
+    let i1 ← lift (core.clone.impls.CloneU8.clone __self_1)
+    ok (beamc_core.mach.MachOp.RorRI i i1)
+  | beamc_core.mach.MachOp.FloatBin __self_0 __self_1 __self_2 __self_3 =>
+    let fb ← mach.FloatBin.Insts.CoreCloneClone.clone __self_0
+    let i ← lift (core.clone.impls.CloneU8.clone __self_1)
+    let i1 ← lift (core.clone.impls.CloneU8.clone __self_2)
+    let i2 ← lift (core.clone.impls.CloneU8.clone __self_3)
+    ok (beamc_core.mach.MachOp.FloatBin fb i i1 i2)
+  | beamc_core.mach.MachOp.FloatSqrt __self_0 __self_1 =>
+    let i ← lift (core.clone.impls.CloneU8.clone __self_0)
+    let i1 ← lift (core.clone.impls.CloneU8.clone __self_1)
+    ok (beamc_core.mach.MachOp.FloatSqrt i i1)
+  | beamc_core.mach.MachOp.FloatNeg __self_0 __self_1 =>
+    let i ← lift (core.clone.impls.CloneU8.clone __self_0)
+    let i1 ← lift (core.clone.impls.CloneU8.clone __self_1)
+    ok (beamc_core.mach.MachOp.FloatNeg i i1)
+  | beamc_core.mach.MachOp.IntToFloat __self_0 __self_1 =>
+    let i ← lift (core.clone.impls.CloneU8.clone __self_0)
+    let i1 ← lift (core.clone.impls.CloneU8.clone __self_1)
+    ok (beamc_core.mach.MachOp.IntToFloat i i1)
+  | beamc_core.mach.MachOp.FloatToInt __self_0 __self_1 =>
+    let i ← lift (core.clone.impls.CloneU8.clone __self_0)
+    let i1 ← lift (core.clone.impls.CloneU8.clone __self_1)
+    ok (beamc_core.mach.MachOp.FloatToInt i i1)
+  | beamc_core.mach.MachOp.FloatCmp __self_0 __self_1 =>
+    let i ← lift (core.clone.impls.CloneU8.clone __self_0)
+    let i1 ← lift (core.clone.impls.CloneU8.clone __self_1)
+    ok (beamc_core.mach.MachOp.FloatCmp i i1)
+
+/-- [beamc_core::mach::{impl core::cmp::PartialEq<beamc_core::mach::RtSym> for beamc_core::mach::RtSym}::eq]:
+    Source: 'crates/beamc-core/src/mach.rs'
+    Visibility: public -/
+def mach.RtSym.Insts.CoreCmpPartialEqRtSym.eq
+  (self : beamc_core.mach.RtSym) (other : beamc_core.mach.RtSym) : Result Bool := do
+  let self1 := read_discriminant self
+  let other1 := read_discriminant other
+  ok (self1 = other1)
 
 /-- [beamc_core::mach_verify::segprod::stub_scan_op]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
@@ -57148,6 +57157,12 @@ def mach_verify.segprod.stub_at
             else ok (some { sp, collects, regs, back, alloc_words := none })
           else ok none
     else ok none
+
+/-- [beamc_core::mach_verify::segprod::THUNK_APPLY_MFA_PACKED]
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+@[global_simps, irreducible]
+def mach_verify.segprod.THUNK_APPLY_MFA_PACKED : Result Std.U32 :=
+  core.num.U32.MAX - 3#u32
 
 /-- [beamc_core::mach_verify::segprod::call_exc_value]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
@@ -57949,6 +57964,18 @@ def mach_verify.segprod.push_rt_clobbers
         Unit (core.convert.FromSame Std.U16) residual
     ok (r1, p1, first, prev)
 
+/-- [beamc_core::mach_verify::segprod::ERR_GC_ROOTS]
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.segprod.ERR_GC_ROOTS : Std.U16 := 22#u16
+
+/-- [beamc_core::mach_verify::segprod::ERR_MISSING_LABEL]
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.segprod.ERR_MISSING_LABEL : Std.U16 := 7#u16
+
 /-- [beamc_core::mach_verify::segprod::jcc]: loop body 0:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 @[rust_loop_body]
@@ -58702,6 +58729,18 @@ def mach_verify.segprod.jcc
               mach_verify.segprod.Op (core.convert.FromSame Std.U16) residual
           ok (r1, p1, ar1, first1, prev1, sub)
 
+/-- [beamc_core::mach_verify::segprod::ERR_DIRECT_BIF_ATOM]
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.segprod.ERR_DIRECT_BIF_ATOM : Std.U16 := 15#u16
+
+/-- [beamc_core::mach_verify::segprod::ERR_DIRECT_BIF_ID]
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.segprod.ERR_DIRECT_BIF_ID : Std.U16 := 14#u16
+
 /-- [beamc_core::mach_verify::segprod::direct_bif_fun]: loop body 1:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
     Visibility: public -/
@@ -59100,6 +59139,24 @@ def mach_verify.segprod.reg
       let n ← certcheck_mach.in_reg i
       ssa_sym.sym.Arena.intern ar n
 
+/-- [beamc_core::mach_verify::segprod::ERR_DIRECT_BIF_KEY]
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.segprod.ERR_DIRECT_BIF_KEY : Std.U16 := 13#u16
+
+/-- [beamc_core::mach_verify::segprod::ERR_ARGS_BEYOND_X]
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.segprod.ERR_ARGS_BEYOND_X : Std.U16 := 10#u16
+
+/-- [beamc_core::mach_verify::segprod::B_CALL_BIF]
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.segprod.B_CALL_BIF : Std.U32 := 2#u32
+
 /-- [beamc_core::mach_verify::segprod::call_bif_direct]: loop body 0:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 @[rust_loop_body]
@@ -59227,6 +59284,12 @@ def mach_verify.segprod.call_bif_direct
 def mach_verify.segprod.one
   {T : Type _} (a : T) : Result (alloc.vec.Vec T) := do
   alloc.vec.Vec.push (alloc.vec.Vec.new T) a
+
+/-- [beamc_core::mach_verify::segprod::ERR_WRITE_SP_CTX]
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.segprod.ERR_WRITE_SP_CTX : Std.U16 := 8#u16
 
 /-- [beamc_core::mach_verify::segprod::reg_write]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
@@ -59712,6 +59775,12 @@ def mach_verify.segprod.ret_words
         ar n sp (alloc.vec.Vec.new Std.U32) 0#usize
     ok (core.result.Result.Ok out, ar1)
 
+/-- [beamc_core::mach_verify::segprod::ERR_RETS_IN_CTX]
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.segprod.ERR_RETS_IN_CTX : Std.U16 := 11#u16
+
 /-- [beamc_core::mach_verify::segprod::ret_regs]: loop body 0:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 @[rust_loop_body]
@@ -59957,6 +60026,76 @@ def mach_verify.segprod.addr
     let i1 ← lift (IScalar.hcast .U64 i)
     let (k, ar2) ← ssa_sym.sym.Arena.imm ar1 i1
     ssa_sym.sym.Arena.add ar2 b k false
+
+/-- [beamc_core::mach_verify::segprod::ERR_BIFCMP_EXACT]
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.segprod.ERR_BIFCMP_EXACT : Std.U16 := 21#u16
+
+/-- [beamc_core::mach_verify::segprod::ERR_OP]
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def mach_verify.segprod.ERR_OP : Std.U16 := 20#u16
+
+/-- [beamc_core::mach_verify::segprod::ERR_CALLRT]
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.segprod.ERR_CALLRT : Std.U16 := 19#u16
+
+/-- [beamc_core::mach_verify::segprod::ERR_NATIVE_THUNK]
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.segprod.ERR_NATIVE_THUNK : Std.U16 := 18#u16
+
+/-- [beamc_core::mach_verify::segprod::ERR_CALLIND_UNRESOLVED]
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.segprod.ERR_CALLIND_UNRESOLVED : Std.U16 := 17#u16
+
+/-- [beamc_core::mach_verify::segprod::ERR_PACKED_MFA]
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.segprod.ERR_PACKED_MFA : Std.U16 := 16#u16
+
+/-- [beamc_core::mach_verify::segprod::ERR_CALLEE_UNKNOWN]
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.segprod.ERR_CALLEE_UNKNOWN : Std.U16 := 12#u16
+
+/-- [beamc_core::mach_verify::segprod::ERR_SP_ARITH]
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.segprod.ERR_SP_ARITH : Std.U16 := 9#u16
+
+/-- [beamc_core::mach_verify::segprod::ERR_INTERNAL_LOOP]
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.segprod.ERR_INTERNAL_LOOP : Std.U16 := 6#u16
+
+/-- [beamc_core::mach_verify::segprod::THUNK_CALL_BIF_DIRECT]
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+@[global_simps, irreducible]
+def mach_verify.segprod.THUNK_CALL_BIF_DIRECT : Result Std.U32 :=
+  core.num.U32.MAX - 4#u32
+
+/-- [beamc_core::mach_verify::segprod::B_SEND]
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def mach_verify.segprod.B_SEND : Std.U32 := 4#u32
+
+/-- [beamc_core::mach_verify::segprod::B_CALL_DIRECT]
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.segprod.B_CALL_DIRECT : Std.U32 := 1#u32
 
 /-- [beamc_core::mach_verify::segprod::one_op]: loop body 0:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
@@ -61829,6 +61968,12 @@ def mach_verify.segprod.one_op
     ok (core.result.Result.Ok (mach_verify.segprod.Op.Step
       opt_verify.seg.StepKind.Float v), p, ar, sp, on_path, first, prev, sub)
 
+/-- [beamc_core::mach_verify::segprod::ERR_FALLTHROUGH]
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.segprod.ERR_FALLTHROUGH : Std.U16 := 5#u16
+
 /-- [beamc_core::mach_verify::segprod::walk]: loop body 0:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 @[rust_loop_body]
@@ -61951,6 +62096,27 @@ def mach_verify.segprod.set_arm
     ok { p with steps := v }
   | opt_verify.seg.StepKind.Join => ok p
   | opt_verify.seg.StepKind.End => ok p
+
+/-- [beamc_core::mach_verify::segprod::{impl core::clone::Clone for beamc_core::mach_verify::segprod::Task}::clone]:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
+    Visibility: public -/
+def mach_verify.segprod.Task.Insts.CoreCloneClone.clone
+  (self : mach_verify.segprod.Task) : Result mach_verify.segprod.Task := do
+  let i ← lift (core.clone.impls.CloneUsize.clone self.pos)
+  let i1 ← lift (core.clone.impls.CloneI64.clone self.sp)
+  let i2 ← lift (core.clone.impls.CloneUsize.clone self.start)
+  let v ← alloc.vec.CloneVec.clone core.clone.CloneU32 self.on_path
+  let i3 ← lift (core.clone.impls.CloneU32.clone self.fix_step)
+  let b ← lift (core.clone.impls.CloneBool.clone self.fix_then)
+  ok
+    {
+      pos := i,
+      sp := i1,
+      start := i2,
+      on_path := v,
+      fix_step := i3,
+      fix_then := b
+    }
 
 /-- [beamc_core::mach_verify::segprod::run_tasks]: loop body 1:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
@@ -62087,6 +62253,12 @@ def mach_verify.segprod.run_tasks
   then ok (core.result.Result.Err err, p1, ar1)
   else ok (core.result.Result.Ok root, p1, ar1)
 
+/-- [beamc_core::mach_verify::segprod::ERR_SEGMENT_SHAPE]
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.segprod.ERR_SEGMENT_SHAPE : Std.U16 := 4#u16
+
 /-- [beamc_core::mach_verify::segprod::seg_at]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 def mach_verify.segprod.seg_at
@@ -62203,6 +62375,57 @@ def mach_verify.segprod.all_segs
   if err != 0#u16
   then ok (core.result.Result.Err err, p1, ar1)
   else ok (core.result.Result.Ok (segs, excs), p1, ar1)
+
+/-- [beamc_core::mach_verify::segprod::regs_of]:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+def mach_verify.segprod.regs_of
+  (ri : beamc_core.mach.RegInfo) : Result mach_verify.segprod.Regs := do
+  let v ← alloc.slice.Slice.to_vec core.clone.CloneU8 ri.alloc
+  let v1 ← alloc.slice.Slice.to_vec core.clone.CloneU8 ri.args
+  let v2 ← alloc.slice.Slice.to_vec core.clone.CloneU8 ri.rets
+  ok
+    {
+      pool := v,
+      args := v1,
+      rets := v2,
+      s0 := ri.s0,
+      s1 := ri.s1,
+      sp := ri.sp,
+      ctx := ri.ctx,
+      heap := ri.heap,
+      cret := ri.cret,
+      fs1 := ri.fs1
+    }
+
+/-- [beamc_core::mach_verify::segprod::ERR_NO_BLOCKS]
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.segprod.ERR_NO_BLOCKS : Std.U16 := 2#u16
+
+/-- [beamc_core::mach_verify::segprod::ERR_TARGET]
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.segprod.ERR_TARGET : Std.U16 := 1#u16
+
+/-- [beamc_core::{impl core::cmp::PartialEq<beamc_core::BeamcCore.Opt.Target> for beamc_core::BeamcCore.Opt.Target}::eq]:
+    Source: 'crates/beamc-core/src/lib.rs'
+    Visibility: public -/
+def Target.Insts.CoreCmpPartialEqTarget.eq
+  (self : BeamcCore.Opt.Target) (other : BeamcCore.Opt.Target) : Result Bool := do
+  let self1 := read_discriminant self
+  let other1 := read_discriminant other
+  ok (self1 = other1)
+
+/-- Trait implementation: [beamc_core::{impl core::cmp::PartialEq<beamc_core::BeamcCore.Opt.Target> for beamc_core::BeamcCore.Opt.Target}]
+    Source: 'crates/beamc-core/src/lib.rs' -/
+@[reducible]
+impl_def Target.Insts.CoreCmpPartialEqTarget : core.cmp.PartialEq BeamcCore.Opt.Target BeamcCore.Opt.Target
+  := {
+  eq := Target.Insts.CoreCmpPartialEqTarget.eq
+  ne := core.cmp.PartialEq.ne.trait_default Target.Insts.CoreCmpPartialEqTarget
+}
 
 /-- [beamc_core::mach_verify::segprod::produce]: loop body 0:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
@@ -63529,5 +63752,330 @@ def mach_verify.segprod.produce
                 mach_verify.segprod.SegOut (core.convert.FromSame Std.U16)
                 residual
             ok (r2, ar1)
+
+/-- [beamc_core::mach_verify::cert::no_literal_lea]: loop body 0:
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def mach_verify.cert.no_literal_lea_loop.body
+  (mf : BeamcCore.Mach.mach.PhysMachFunction) (ok1 : Bool) (k : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  if ok1
+  then
+    let i := alloc.vec.Vec.len mf.ops
+    if k < i
+    then
+      let mo ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beamc_core.mach.MachOp)
+          mf.ops k
+      let b ←
+        match mo with
+        | beamc_core.mach.MachOp.Label _ => ok false
+        | beamc_core.mach.MachOp.MovRR _ _ => ok false
+        | beamc_core.mach.MachOp.MovRI _ _ => ok false
+        | beamc_core.mach.MachOp.Load _ _ _ => ok false
+        | beamc_core.mach.MachOp.Store _ _ _ => ok false
+        | beamc_core.mach.MachOp.Lea _ _ _ => ok false
+        | beamc_core.mach.MachOp.AluRR _ _ _ => ok false
+        | beamc_core.mach.MachOp.AluRI _ _ _ => ok false
+        | beamc_core.mach.MachOp.MulOvf _ _ => ok false
+        | beamc_core.mach.MachOp.Shift _ _ _ => ok false
+        | beamc_core.mach.MachOp.CmpRR _ _ => ok false
+        | beamc_core.mach.MachOp.CmpRI _ _ => ok false
+        | beamc_core.mach.MachOp.SetCC _ _ => ok false
+        | beamc_core.mach.MachOp.Jmp _ => ok false
+        | beamc_core.mach.MachOp.Jcc _ _ => ok false
+        | beamc_core.mach.MachOp.DivRem _ => ok false
+        | beamc_core.mach.MachOp.CallFunc _ _ => ok false
+        | beamc_core.mach.MachOp.CallRt _ _ => ok false
+        | beamc_core.mach.MachOp.TailJmpFunc _ => ok false
+        | beamc_core.mach.MachOp.GrowStack _ => ok false
+        | beamc_core.mach.MachOp.FrameEnter _ => ok false
+        | beamc_core.mach.MachOp.FrameExit _ => ok false
+        | beamc_core.mach.MachOp.Ret => ok false
+        | beamc_core.mach.MachOp.Trap => ok false
+        | beamc_core.mach.MachOp.LeaSym _ sr =>
+          match sr with
+          | beamc_core.mach.SymRef.Literal _ => ok true
+          | beamc_core.mach.SymRef.XEntry _ => ok false
+          | beamc_core.mach.SymRef.XRet => ok false
+        | beamc_core.mach.MachOp.PrimDesc _ _ => ok false
+        | beamc_core.mach.MachOp.CallInd _ _ => ok false
+        | beamc_core.mach.MachOp.TailJmpInd _ => ok false
+        | beamc_core.mach.MachOp.LoadIdx _ _ _ _ => ok false
+        | beamc_core.mach.MachOp.Bswap _ _ => ok false
+        | beamc_core.mach.MachOp.RorRI _ _ => ok false
+        | beamc_core.mach.MachOp.FloatBin _ _ _ _ => ok false
+        | beamc_core.mach.MachOp.FloatSqrt _ _ => ok false
+        | beamc_core.mach.MachOp.FloatNeg _ _ => ok false
+        | beamc_core.mach.MachOp.IntToFloat _ _ => ok false
+        | beamc_core.mach.MachOp.FloatToInt _ _ => ok false
+        | beamc_core.mach.MachOp.FloatCmp _ _ => ok false
+      let ok2 ← if b
+                  then ok false
+                  else ok ok1
+      let k1 ← k + 1#usize
+      ok (cont (ok2, k1))
+    else ok (done ok1)
+  else ok (done ok1)
+
+/-- [beamc_core::mach_verify::cert::no_literal_lea]: loop 0:
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs'
+    Visibility: public -/
+@[rust_loop]
+def mach_verify.cert.no_literal_lea_loop
+  (mf : BeamcCore.Mach.mach.PhysMachFunction) (ok1 : Bool) (k : Std.Usize) : Result Bool := do
+  loop
+    (fun (ok2, k1) => mach_verify.cert.no_literal_lea_loop.body mf ok2 k1)
+    (ok1, k)
+
+/-- [beamc_core::mach_verify::cert::no_literal_lea]:
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs'
+    Visibility: public -/
+@[reducible]
+def mach_verify.cert.no_literal_lea
+  (mf : BeamcCore.Mach.mach.PhysMachFunction) : Result Bool := do
+  mach_verify.cert.no_literal_lea_loop mf true 0#usize
+
+/-- [beamc_core::certcheck_mach::path_check::cut_labels_match]: loop body 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def certcheck_mach.path_check.cut_labels_match_loop.body
+  (cuts : Slice (Std.U32 × Std.U32)) (labels : Slice Std.U32) (same : Bool)
+  (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i1 := Slice.len cuts
+  if i < i1
+  then
+    let (i2, _) ← Slice.index_usize cuts i
+    let i3 ← Slice.index_usize labels i
+    let i4 ← i + 1#usize
+    ok (cont (same && (i2 = i3), i4))
+  else ok (done same)
+
+/-- [beamc_core::certcheck_mach::path_check::cut_labels_match]: loop 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[rust_loop]
+def certcheck_mach.path_check.cut_labels_match_loop
+  (cuts : Slice (Std.U32 × Std.U32)) (labels : Slice Std.U32) (same : Bool)
+  (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (same1, i1) => certcheck_mach.path_check.cut_labels_match_loop.body
+      cuts labels same1 i1)
+    (same, i)
+
+/-- [beamc_core::certcheck_mach::path_check::cut_labels_match]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+def certcheck_mach.path_check.cut_labels_match
+  (cuts : Slice (Std.U32 × Std.U32)) (labels : Slice Std.U32) :
+  Result Bool
+  := do
+  let i := Slice.len cuts
+  let i1 := Slice.len labels
+  if i != i1
+  then ok false
+  else certcheck_mach.path_check.cut_labels_match_loop cuts labels true 0#usize
+
+/-- [beamc_core::certcheck_mach::path_check::entry_params]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+def certcheck_mach.path_check.entry_params
+  (f : BeamcCore.Opt.ssa.SsaFunction) : Result Std.Usize := do
+  let b ← alloc.vec.Vec.is_empty f.blocks
+  if b
+  then ok 0#usize
+  else
+    let sb ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamcCore.Opt.ssa.SsaBlock)
+        f.blocks 0#usize
+    ok (alloc.vec.Vec.len sb.params)
+
+/-- [beamc_core::certcheck_mach::path_check::check_function_cut]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+def certcheck_mach.path_check.check_function_cut
+  (low : BeamcCore.Mach.lower_rt.LowProgram) (target : BeamcCore.Opt.Target) (mach : BeamcCore.Mach.mach.PhysMachProgram)
+  (certs : Slice certfmt.Cert) (sigs : Slice (Std.U32 × Std.U32))
+  (fi : Std.Usize) :
+  Result Std.U8
+  := do
+  let lf ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+      BeamcCore.Mach.lower_rt.LowFunction) low.functions fi
+  let mf ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+      BeamcCore.Mach.mach.PhysMachFunction) mach.functions fi
+  let i := Slice.len certs
+  if fi >= i
+  then ok certcheck_mach.path_check.CUT_NO_CERT
+  else
+    let b ← mach_verify.cert.no_literal_lea mf
+    if b
+    then
+      let cert ← Slice.index_usize certs fi
+      let ar ← ssa_sym.sym.Arena.new
+      let i1 := alloc.vec.Vec.len lf.ssa.blocks
+      let s := alloc.vec.Vec.deref low.atom_table
+      let (r, ar1) ← mach_verify.segprod.produce ar mf target i1 sigs s
+      match r with
+      | core.result.Result.Ok out =>
+        let s1 := alloc.vec.Vec.deref cert.cut.cuts
+        let s2 := alloc.vec.Vec.deref out.cut_labels
+        let b1 ← certcheck_mach.path_check.cut_labels_match s1 s2
+        if b1
+        then
+          let nparams ← certcheck_mach.path_check.entry_params lf.ssa
+          let b2 ← certcheck_mach.path_check.cut_args_fit target nparams
+          if b2
+          then
+            let s3 := alloc.vec.Vec.deref low.atom_table
+            let abi ←
+              certcheck_mach.path_check.cut_abi target s3 mf.frame_size nparams
+                mf.saved_csr_mask
+            let i2 := alloc.vec.Vec.len lf.ssa.val_types
+            let vals ←
+              alloc.vec.Vec.resize witness.ValFact.Insts.CoreCloneClone
+                (alloc.vec.Vec.new BeamcCore.Opt.witness.ValFact) i2 BeamcCore.Opt.witness.ValFact.Any
+            let s4 := alloc.vec.Vec.deref vals
+            let s5 := alloc.vec.Vec.deref out.segs
+            let (i3, _) ←
+              certcheck_mach.path_check.check_mach ar1 lf.ssa s4 s5 cert abi
+            ok i3
+          else ok certcheck_mach.path_check.CUT_ABI
+        else ok certcheck_mach.path_check.CUT_NO_CERT
+      | core.result.Result.Err _ =>
+        ok certcheck_mach.path_check.CUT_NO_SEGMENTS
+    else ok certcheck_mach.path_check.CUT_LITERAL_LEA
+
+/-- [beamc_core::certcheck_mach::path_check::check_program_cut]: loop body 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def certcheck_mach.path_check.check_program_cut_loop0.body
+  (v : alloc.vec.Vec BeamcCore.Mach.mach.PhysMachFunction) (n : Std.Usize)
+  (sigs : alloc.vec.Vec (Std.U32 × Std.U32)) (k : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec (Std.U32 × Std.U32)) × Std.Usize)
+    (alloc.vec.Vec (Std.U32 × Std.U32)))
+  := do
+  if k < n
+  then
+    let pmf ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        BeamcCore.Mach.mach.PhysMachFunction) v k
+    let sigs1 ← alloc.vec.Vec.push sigs (pmf.nparams, pmf.nrets)
+    let k1 ← k + 1#usize
+    ok (cont (sigs1, k1))
+  else ok (done sigs)
+
+/-- [beamc_core::certcheck_mach::path_check::check_program_cut]: loop 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[rust_loop]
+def certcheck_mach.path_check.check_program_cut_loop0
+  (v : alloc.vec.Vec BeamcCore.Mach.mach.PhysMachFunction) (n : Std.Usize)
+  (sigs : alloc.vec.Vec (Std.U32 × Std.U32)) (k : Std.Usize) :
+  Result (alloc.vec.Vec (Std.U32 × Std.U32))
+  := do
+  loop
+    (fun (sigs1, k1) => certcheck_mach.path_check.check_program_cut_loop0.body
+      v n sigs1 k1)
+    (sigs, k)
+
+/-- [beamc_core::certcheck_mach::path_check::check_program_cut]: loop body 1:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def certcheck_mach.path_check.check_program_cut_loop1.body
+  (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec BeamcCore.Mach.lower_rt.LowFunction)
+  (v2 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × BeamcCore.Opt.ssa.FuncId))
+  (v3 : alloc.vec.Vec BeamcCore.Opt.ssa.LitNode) (v4 : alloc.vec.Vec BeamcCore.Opt.ssa.FuncId)
+  (v5 : alloc.vec.Vec BeamcCore.Opt.ssa.SsaRecordDef) (target : BeamcCore.Opt.Target)
+  (v6 : alloc.vec.Vec String) (v7 : alloc.vec.Vec BeamcCore.Mach.mach.PhysMachFunction)
+  (v8 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × BeamcCore.Opt.ssa.FuncId))
+  (v9 : alloc.vec.Vec BeamcCore.Opt.ssa.LitNode) (v10 : alloc.vec.Vec BeamcCore.Opt.ssa.FuncId)
+  (v11 : alloc.vec.Vec BeamcCore.Opt.ssa.SsaRecordDef) (certs : Slice certfmt.Cert)
+  (n : Std.Usize) (sigs : alloc.vec.Vec (Std.U32 × Std.U32)) (fi : Std.Usize)
+  (code : Std.U8) :
+  Result (ControlFlow (Std.Usize × Std.U8) (Std.Usize × Std.U8))
+  := do
+  if fi < n
+  then
+    if code = opt_verify.VALID
+    then
+      let s := alloc.vec.Vec.deref sigs
+      let code1 ←
+        certcheck_mach.path_check.check_function_cut
+          {
+            atom_table := v,
+            functions := v1,
+            exports := v2,
+            literals := v3,
+            on_load := v4,
+            records := v5
+          } target
+          {
+            atom_table := v6,
+            functions := v7,
+            exports := v8,
+            literals := v9,
+            on_load := v10,
+            records := v11
+          } certs s fi
+      if code1 = opt_verify.VALID
+      then let fi1 ← fi + 1#usize
+           ok (cont (fi1, code1))
+      else ok (cont (fi, code1))
+    else ok (done (fi, code))
+  else ok (done (fi, code))
+
+/-- [beamc_core::certcheck_mach::path_check::check_program_cut]: loop 1:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[rust_loop]
+def certcheck_mach.path_check.check_program_cut_loop1
+  (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec BeamcCore.Mach.lower_rt.LowFunction)
+  (v2 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × BeamcCore.Opt.ssa.FuncId))
+  (v3 : alloc.vec.Vec BeamcCore.Opt.ssa.LitNode) (v4 : alloc.vec.Vec BeamcCore.Opt.ssa.FuncId)
+  (v5 : alloc.vec.Vec BeamcCore.Opt.ssa.SsaRecordDef) (target : BeamcCore.Opt.Target)
+  (v6 : alloc.vec.Vec String) (v7 : alloc.vec.Vec BeamcCore.Mach.mach.PhysMachFunction)
+  (v8 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × BeamcCore.Opt.ssa.FuncId))
+  (v9 : alloc.vec.Vec BeamcCore.Opt.ssa.LitNode) (v10 : alloc.vec.Vec BeamcCore.Opt.ssa.FuncId)
+  (v11 : alloc.vec.Vec BeamcCore.Opt.ssa.SsaRecordDef) (certs : Slice certfmt.Cert)
+  (n : Std.Usize) (sigs : alloc.vec.Vec (Std.U32 × Std.U32)) (fi : Std.Usize)
+  (code : Std.U8) :
+  Result (Std.Usize × Std.U8)
+  := do
+  loop
+    (fun (fi1, code1) => certcheck_mach.path_check.check_program_cut_loop1.body
+      v v1 v2 v3 v4 v5 target v6 v7 v8 v9 v10 v11 certs n sigs fi1 code1)
+    (fi, code)
+
+/-- [beamc_core::certcheck_mach::path_check::check_program_cut]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+def certcheck_mach.path_check.check_program_cut
+  (low : BeamcCore.Mach.lower_rt.LowProgram) (target : BeamcCore.Opt.Target) (mach : BeamcCore.Mach.mach.PhysMachProgram)
+  (certs : Slice certfmt.Cert) :
+  Result (Std.Usize × Std.U8)
+  := do
+  let n := alloc.vec.Vec.len mach.functions
+  let i := alloc.vec.Vec.len low.functions
+  if i != n
+  then ok (0#usize, certcheck_mach.path_check.CUT_NO_SEGMENTS)
+  else
+    let sigs ←
+      certcheck_mach.path_check.check_program_cut_loop0 mach.functions n
+        (alloc.vec.Vec.new (Std.U32 × Std.U32)) 0#usize
+    certcheck_mach.path_check.check_program_cut_loop1 low.atom_table
+      low.functions low.exports low.literals low.on_load low.records target
+      mach.atom_table mach.functions mach.exports mach.literals mach.on_load
+      mach.records certs n sigs 0#usize opt_verify.VALID
 
 end BeamcCore.CertCheck

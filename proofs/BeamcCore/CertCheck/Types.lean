@@ -544,33 +544,6 @@ inductive certcheck_mach.path_check.RowOut where
 | Left : Std.U32 → alloc.vec.Vec Std.U32 → certcheck_mach.path_check.RowOut
 | Bad : Std.U8 → certcheck_mach.path_check.RowOut
 
-/-- [beamc_core::mach_verify::segprod::SegOut]
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
-    Visibility: public -/
-structure mach_verify.segprod.SegOut where
-  cut_labels : alloc.vec.Vec Std.U32
-  segs : alloc.vec.Vec opt_verify.seg.Segment
-  exc_branches : alloc.vec.Vec (alloc.vec.Vec Std.U32)
-
-/-- [beamc_core::mach_verify::segprod::Task]
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
-structure mach_verify.segprod.Task where
-  pos : Std.Usize
-  sp : Std.I64
-  start : Std.Usize
-  on_path : alloc.vec.Vec Std.U32
-  fix_step : Std.U32
-  fix_then : Bool
-
-/-- [beamc_core::mach_verify::segprod::Stub]
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
-structure mach_verify.segprod.Stub where
-  sp : Std.U32
-  collects : Bool
-  regs : alloc.vec.Vec Std.U32
-  back : Std.U32
-  alloc_words : Option Std.U64
-
 /-- [beamc_core::mach_verify::segprod::Regs]
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 structure mach_verify.segprod.Regs where
@@ -597,16 +570,14 @@ structure mach_verify.segprod.Prod where
   resolved : Option (Std.U32 × Std.U32 × Std.U32)
   exc_branches : alloc.vec.Vec Std.U32
 
-/-- [beamc_core::mach_verify::segprod::Op]
+/-- [beamc_core::mach_verify::segprod::Stub]
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
-@[discriminant isize]
-inductive mach_verify.segprod.Op where
-| Step :
-  opt_verify.seg.StepKind →
-  alloc.vec.Vec opt_verify.seg.Write →
-  mach_verify.segprod.Op
-| Goto : Std.Usize → mach_verify.segprod.Op
-| Done : mach_verify.segprod.Op
+structure mach_verify.segprod.Stub where
+  sp : Std.U32
+  collects : Bool
+  regs : alloc.vec.Vec Std.U32
+  back : Std.U32
+  alloc_words : Option Std.U64
 
 /-- [beamc_core::mach_verify::segprod::StubScan]
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
@@ -624,5 +595,34 @@ structure mach_verify.segprod.StubScan where
   back : Std.U32
   saves : alloc.vec.Vec (Std.U32 × Std.I32)
   loads : alloc.vec.Vec (Std.U32 × Std.I32)
+
+/-- [beamc_core::mach_verify::segprod::Op]
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+@[discriminant isize]
+inductive mach_verify.segprod.Op where
+| Step :
+  opt_verify.seg.StepKind →
+  alloc.vec.Vec opt_verify.seg.Write →
+  mach_verify.segprod.Op
+| Goto : Std.Usize → mach_verify.segprod.Op
+| Done : mach_verify.segprod.Op
+
+/-- [beamc_core::mach_verify::segprod::Task]
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+structure mach_verify.segprod.Task where
+  pos : Std.Usize
+  sp : Std.I64
+  start : Std.Usize
+  on_path : alloc.vec.Vec Std.U32
+  fix_step : Std.U32
+  fix_then : Bool
+
+/-- [beamc_core::mach_verify::segprod::SegOut]
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
+    Visibility: public -/
+structure mach_verify.segprod.SegOut where
+  cut_labels : alloc.vec.Vec Std.U32
+  segs : alloc.vec.Vec opt_verify.seg.Segment
+  exc_branches : alloc.vec.Vec (alloc.vec.Vec Std.U32)
 
 end BeamcCore.CertCheck

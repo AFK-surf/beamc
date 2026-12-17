@@ -4048,7 +4048,8 @@ def mach_verify.cert.export_arities_ok
   mach_verify.cert.export_arities_ok_loop prog f.id n true 0#usize
 
 /-- [beamc_core::mach_verify::cert::no_literal_lea]: loop 0:
-    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs'
+    Visibility: public -/
 @[rust_loop]
 def mach_verify.cert.no_literal_lea_loop
   (mf : BeamcCore.Mach.mach.PhysMachFunction) (ok1 : Bool) (k : Std.Usize) : Result Bool := do
@@ -4113,7 +4114,8 @@ def mach_verify.cert.no_literal_lea_loop
 partial_fixpoint
 
 /-- [beamc_core::mach_verify::cert::no_literal_lea]:
-    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs'
+    Visibility: public -/
 @[reducible]
 def mach_verify.cert.no_literal_lea
   (mf : BeamcCore.Mach.mach.PhysMachFunction) : Result Bool := do
