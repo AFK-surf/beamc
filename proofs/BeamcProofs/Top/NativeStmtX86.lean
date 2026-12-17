@@ -51,6 +51,7 @@ theorem nativeMachEv_x86 {World : Type} {obj : Image}
       literals obj.text.length bootRet.toNat)
     (loads : model.link.names = obj.atoms)
     (bifTable : Sim.BeamToSsa.LiftVisibleExports.OtpBifTableN model.link model.link.names)
+    (interned : model.InternedAtomsAgree)
     (thunks : ∀ (prog : Prog) (tbl : AbiTable World), ProgOfImage Arch.x86 obj literals bootRet prog tbl →
       ThunkReturnX86 obj.text obj.relocs model.abi model.runtime (x86RedsBackend obj.text)
         obj.redsSites Sim.F0.AbiWitness.abiReal prog tbl OpFactsX86Cert.x86CalleeSym x86Scratch
@@ -178,7 +179,7 @@ theorem nativeMachEv_x86 {World : Type} {obj : Image}
     (FrameFits.frameFits_of_compileSpec (P := (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog)
       cs certified_certifiedMode (fun _ => rfl) (fun _ => rfl)) D P F (by rw [etext, erelocs, hsites]; exact hLea)
     noSite paramsFit csrRows (fun e => e.limitLo)
-    (ahead_instX86 cs hv agrees hatoms loads bifTable)
+    (ahead_instX86 cs hv agrees hatoms loads bifTable interned)
 
 /-- **The x86-64 conjunct of `Stmt.nativeMachEv`**, exactly as the statement writes it. -/
 theorem stmt_nativeMachEv_x86 :
@@ -197,6 +198,7 @@ theorem stmt_nativeMachEv_x86 :
     -- with the compiler's BIF-first reading on them (`R-RT-BIFTABLE`, `LoadsImage.bifTable`)
     model.link.names = obj.atoms →
     Sim.BeamToSsa.LiftVisibleExports.OtpBifTableN model.link model.link.names →
+    model.InternedAtomsAgree →
     -- THUNK-RETURN (META-RT): for every program the object describes (`ProgOfImage`)
     (∀ (prog : Prog) (tbl : AbiTable World), ProgOfImage Arch.x86 obj literals bootRet prog tbl →
       ThunkReturnX86 obj.text obj.relocs model.abi model.runtime (x86RedsBackend obj.text)
@@ -204,8 +206,8 @@ theorem stmt_nativeMachEv_x86 :
     NativeMachEvConcl (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model .LinuxX86_64
       st img obj bootRet literals := by
   intro World obj model prod raw witness st img funs bootRet literals run agrees _coherent boots marks
-    loads bifTable thunks
-  exact nativeMachEv_x86 run agrees boots marks loads bifTable thunks
+    loads bifTable interned thunks
+  exact nativeMachEv_x86 run agrees boots marks loads bifTable interned thunks
 
 /-- **`Stmt.nativeMachEv`** (x86-64). -/
 theorem nativeMachEv_all : Stmt.nativeMachEv := stmt_nativeMachEv_x86

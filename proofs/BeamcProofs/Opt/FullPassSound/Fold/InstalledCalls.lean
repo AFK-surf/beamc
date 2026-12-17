@@ -130,6 +130,7 @@ theorem InstalledActivation.enter_direct
     {runtime : Runtime World} {before after : State World} {trace : Trace}
     (active : InstalledActivation core facts runtime program before)
     (built : CoreToFullSsa.program core external = some program)
+    (notApply : CalleesNotApply runtime core)
     (indexed : ∀ {index : Nat} {f : ssa.SsaFunction}, core.functions.val[index]? = some f → f.id.val = index)
     (installed : StableInstalledFacts core facts)
     {site : Licm.SourcePoint active.fn} {id : ssa.FuncId} {args : alloc.vec.Vec ssa.ValId}
@@ -150,7 +151,7 @@ theorem InstalledActivation.enter_direct
   obtain ⟨calleeCode, resolver, link, placed⟩ := fold_direct_code built indexed resolved
   obtain ⟨table, stored, _⟩ := installed.rows atFunction
   obtain ⟨live, valid⟩ := active.direct_call_arguments installed atPc call inside
-  obtain ⟨values, read, _, entered⟩ := compiled.transition built resolved (List.length_map _) taken
+  obtain ⟨values, read, _, entered⟩ := compiled.transition built notApply resolved (List.length_map _) taken
   let charged := (before.charge runtime 1).2
   have seeds : ScopedFacts calleeCode table.deref pc
       (State.initial ⟨callee.mod_atom.val, pc⟩ charged.process values).frame.regs := by

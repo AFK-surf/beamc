@@ -228,13 +228,13 @@ theorem callBif_same (runtime : Runtime World) {p q : Process World} (worlds : p
   rcases runtime.bifStep q.world cm m n args with ⟨o, w, t⟩
   simp
 
-theorem Moved.invokeExport (runtime : Runtime World) (exports : Exports) {s t : State World}
+theorem Moved.invokeResolved (runtime : Runtime World) (exports : Exports) {s t : State World}
     (moved : Moved move s t) {m n : Nat} {args : List FullVal} {mode : CallMode}
     (fixed : ∀ pc, exports m n args.length = .function pc → move m pc = pc)
     (advanced : mode ≠ .tail → AdvanceMoved move s t) :
-    LockStep move (invokeExport runtime exports s m n args mode)
-      (invokeExport runtime exports t m n args mode) := by
-  unfold FullMachine.invokeExport
+    LockStep move (invokeResolved runtime exports s m n args mode)
+      (invokeResolved runtime exports t m n args mode) := by
+  unfold FullMachine.invokeResolved
   split
   · rename_i pc found
     exact moved.enterCall (fixed pc found) args mode advanced
@@ -282,13 +282,57 @@ theorem Moved.invokeExport (runtime : Runtime World) (exports : Exports) {s t : 
     | raised exc => exact next.raise exc
   · exact moved.raise _
 
-theorem Moved.callExt (runtime : Runtime World) (exports : Exports) {s t : State World}
-    (moved : Moved move s t) {m n : Nat} {args : List FullVal} {mode : CallMode}
-    (fixed : ∀ pc, exports m n args.length = .function pc → move m pc = pc)
+theorem Moved.enterLocalFun (funs : FunEntries) {s t : State World}
+    (moved : Moved move s t) {funVal : FullVal} {m i a : Nat} {captures args : List FullVal}
+    {mode : CallMode}
+    (fixedFuns : ∀ m i entry, funs m i = some entry → move m entry.pc = entry.pc)
     (advanced : mode ≠ .tail → AdvanceMoved move s t) :
-    LockStep move (callExt runtime exports s m n args mode) (callExt runtime exports t m n args mode) :=
-  ((moved.charge (runtime := runtime) 1).invokeExport runtime exports fixed advanced).prepend
-    ((charge_erased runtime s 1).trans (charge_erased runtime t 1).symm)
+    LockStep move (enterLocalFun funs s funVal m i a captures args mode)
+      (enterLocalFun funs t funVal m i a captures args mode) := by
+  unfold FullMachine.enterLocalFun
+  split
+  · exact moved.raise _
+  · split
+    · rename_i entry found
+      split
+      · exact moved.enterCall (fixedFuns _ _ entry found) _ mode advanced
+      · exact LockStep.stuck
+    · exact LockStep.stuck
+
+/-- An external call, `erlang:apply/2,3` unwrapping included: both sides unwrap alike. -/
+theorem Moved.invokeExport (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
+    {s t : State World} (moved : Moved move s t) {m n : Nat} {args : List FullVal} {mode : CallMode}
+    (fixedExports : ∀ m n k pc, exports m n k = .function pc → move m pc = pc)
+    (fixedFuns : ∀ m i entry, funs m i = some entry → move m entry.pc = entry.pc)
+    (advanced : mode ≠ .tail → AdvanceMoved move s t) :
+    LockStep move (invokeExport runtime exports funs s m n args mode)
+      (invokeExport runtime exports funs t m n args mode) := by
+  unfold FullMachine.invokeExport
+  split
+  · cases unwrapApply runtime m n args with
+    | stuck => exact LockStep.stuck
+    | call m' f' xs evs cost =>
+      exact (((moved.charge (runtime := runtime) cost).invokeResolved runtime exports
+        (fixedExports _ _ _) advanced).prepend rfl).prepend
+        ((charge_erased runtime s cost).trans (charge_erased runtime t cost).symm)
+    | localFun funVal m' i a captures xs evs cost =>
+      exact (((moved.charge (runtime := runtime) cost).enterLocalFun funs fixedFuns
+        advanced).prepend rfl).prepend
+        ((charge_erased runtime s cost).trans (charge_erased runtime t cost).symm)
+    | raise exc evs cost =>
+      exact (((moved.charge (runtime := runtime) cost).raise exc).prepend rfl).prepend
+        ((charge_erased runtime s cost).trans (charge_erased runtime t cost).symm)
+  · exact moved.invokeResolved runtime exports (fixedExports _ _ _) advanced
+
+theorem Moved.callExt (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
+    {s t : State World} (moved : Moved move s t) {m n : Nat} {args : List FullVal} {mode : CallMode}
+    (fixedExports : ∀ m n k pc, exports m n k = .function pc → move m pc = pc)
+    (fixedFuns : ∀ m i entry, funs m i = some entry → move m entry.pc = entry.pc)
+    (advanced : mode ≠ .tail → AdvanceMoved move s t) :
+    LockStep move (callExt runtime exports funs s m n args mode)
+      (callExt runtime exports funs t m n args mode) :=
+  ((moved.charge (runtime := runtime) 1).invokeExport runtime exports funs fixedExports fixedFuns
+    advanced).prepend ((charge_erased runtime s 1).trans (charge_erased runtime t 1).symm)
 
 theorem Moved.callLocal (runtime : Runtime World) {s t : State World} (moved : Moved move s t) {pc : Nat}
     (fixed : move s.currentModule pc = pc) (args : List FullVal) (mode : CallMode)
@@ -303,22 +347,24 @@ theorem Moved.callLocal (runtime : Runtime World) {s t : State World} (moved : M
   rw [sameModule]
   exact entered.prepend ((charge_erased runtime s 1).trans (charge_erased runtime t 1).symm)
 
-theorem Moved.apply (runtime : Runtime World) (exports : Exports) {s t : State World}
-    (moved : Moved move s t) (modVal funVal : FullVal) {args : List FullVal} {mode : CallMode}
-    (fixed : ∀ m n pc, exports m n args.length = .function pc → move m pc = pc)
+theorem Moved.apply (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
+    {s t : State World} (moved : Moved move s t) (modVal funVal : FullVal) {args : List FullVal}
+    {mode : CallMode}
+    (fixedExports : ∀ m n k pc, exports m n k = .function pc → move m pc = pc)
+    (fixedFuns : ∀ m i entry, funs m i = some entry → move m entry.pc = entry.pc)
     (advanced : mode ≠ .tail → AdvanceMoved move s t) :
-    LockStep move (apply runtime exports s modVal funVal args mode)
-      (apply runtime exports t modVal funVal args mode) := by
+    LockStep move (apply runtime exports funs s modVal funVal args mode)
+      (apply runtime exports funs t modVal funVal args mode) := by
   have charged := moved.charge (runtime := runtime) 1
   show LockStep move (TracedStep.prepend (s.charge runtime 1).1 _) (TracedStep.prepend (t.charge runtime 1).1 _)
   apply LockStep.prepend _ ((charge_erased runtime s 1).trans (charge_erased runtime t 1).symm)
   split
-  · exact (charged.invokeExport runtime exports (fixed _ _) advanced).prepend rfl
+  · exact (charged.invokeExport runtime exports funs fixedExports fixedFuns advanced).prepend rfl
   · exact charged.raise _
 
 theorem Moved.callFun (runtime : Runtime World) (exports : Exports) (funs : FunEntries) {s t : State World}
     (moved : Moved move s t) (funVal : FullVal) {args : List FullVal} {mode : CallMode}
-    (fixedExports : ∀ m n pc, exports m n args.length = .function pc → move m pc = pc)
+    (fixedExports : ∀ m n k pc, exports m n k = .function pc → move m pc = pc)
     (fixedFuns : ∀ m i entry, funs m i = some entry → move m entry.pc = entry.pc)
     (advanced : mode ≠ .tail → AdvanceMoved move s t) :
     LockStep move (callFun runtime exports funs s funVal args mode)
@@ -338,7 +384,7 @@ theorem Moved.callFun (runtime : Runtime World) (exports : Exports) (funs : FunE
           · exact LockStep.stuck
         · exact LockStep.stuck
     · split
-      · exact charged.invokeExport runtime exports (fixedExports _ _) advanced
+      · exact charged.invokeExport runtime exports funs fixedExports fixedFuns advanced
       · exact charged.raise _
     · exact LockStep.stuck
   · exact charged.raise _
@@ -397,19 +443,19 @@ theorem Moved.plainTerm (runtime : Runtime World) {source target : Program} (tab
       · exact LockStep.stuck
     · exact LockStep.stuck
   case callImport m n args mode =>
-    simp only [FullSsa.execTerm, regs, tables.exports]
+    simp only [FullSsa.execTerm, regs, tables.exports, tables.funs]
     split
-    · exact moved.callExt runtime _ (tables.exportsFixed _ _ _) advanced
+    · exact moved.callExt runtime _ _ tables.exportsFixed tables.funsFixed advanced
     · exact LockStep.stuck
   case callClosure funOperand args mode =>
     simp only [FullSsa.execTerm, regs, tables.exports, tables.funs]
     split
-    · exact moved.callFun runtime _ _ _ (fun m n pc => tables.exportsFixed m n _ pc) tables.funsFixed advanced
+    · exact moved.callFun runtime _ _ _ tables.exportsFixed tables.funsFixed advanced
     · exact LockStep.stuck
   case callApply modOperand funOperand args mode =>
-    simp only [FullSsa.execTerm, regs, tables.exports]
+    simp only [FullSsa.execTerm, regs, tables.exports, tables.funs]
     split
-    · exact moved.apply runtime _ _ _ (fun m n pc => tables.exportsFixed m n _ pc) advanced
+    · exact moved.apply runtime _ _ _ _ tables.exportsFixed tables.funsFixed advanced
     · exact LockStep.stuck
 
 /-- A conditional whose edges carry the same arguments to moved targets. -/

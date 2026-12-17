@@ -130,7 +130,7 @@ theorem inlineRankedSite_progress {World : Type} {runtime : Runtime World}
   cases site with
   | enter enterSite =>
     obtain ⟨saved, entered, sourceStep, point, regs, stack, continuation⟩ :=
-      enterSite.call.enter runtime enterSite.sourceReads
+      enterSite.call.enter runtime enterSite.sourceReads enterSite.notApply
     have tStep := (InlineSimulation.jump_step runtime target t enterSite.targetCode enterSite.targetReads).step_eq
     have notBack := Nat.not_le_of_lt enterSite.targetForward
     have noCharge : Spec.charge runtime.sliceReds t.process.reds 0 = ([], t.process.reds) := by

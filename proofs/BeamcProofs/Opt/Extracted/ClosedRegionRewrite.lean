@@ -166,6 +166,7 @@ edge discarded by a checked fold may point outside the retained region. -/
 theorem run_eq {World : Type} {runtime : Runtime World}
     {source rewritten reference : Program} (region : ClosedCodeRegion rewritten reference)
     (rewrite : ClosedRegionRewrite region.inside source rewritten)
+    (atoms : runtime.atomNames = rewritten.atomTable)
     {start : State World} (started : region.Starts start) (fuel : Nat) :
     TracedStep.run (step runtime source) fuel start =
       TracedStep.run (step runtime rewritten) fuel start := by
@@ -173,7 +174,7 @@ theorem run_eq {World : Type} {runtime : Runtime World}
   | zero => rfl
   | succ fuel ih =>
     have same := rewrite.step_eq (runtime := runtime) started
-    have stays := (region.step_eq_and_stays runtime started).2
+    have stays := (region.step_eq_and_stays runtime atoms started).2
     simp only [TracedStep.run, same]
     cases next : step runtime rewritten start with
     | next trace state =>
@@ -187,16 +188,17 @@ invocation state and the same closed-region invariant at their boundary. -/
 theorem refines {World : Type} {runtime : Runtime World}
     {source rewritten target : Program} (region : RelocatedCodeRegion rewritten target)
     (rewrite : ClosedRegionRewrite region.closed.inside source rewritten)
+    (atoms : runtime.atomNames = rewritten.atomTable)
     {start : State World} (started : region.Starts start) :
     ForwardRewrite.Refines runtime source target start (region.layout.state start) := by
-  have same (fuel : Nat) := rewrite.run_eq (runtime := runtime) region.closed started fuel
+  have same (fuel : Nat) := rewrite.run_eq (runtime := runtime) region.closed atoms started fuel
   have localRefinement : ForwardRewrite.Refines runtime source rewritten start start := by
     refine ⟨?_, ?_⟩
     · rintro _ ⟨events, ⟨fuel, ran⟩, visible⟩
       exact ⟨events, ⟨fuel, (congrArg Prod.fst (same fuel)).trans ran⟩, visible⟩
     · intro fuel trace _ ran
       exact ⟨fuel, trace, (same fuel).trans ran, rfl⟩
-  exact localRefinement.trans (region.refines started)
+  exact localRefinement.trans (region.refines atoms started)
 
 end ClosedRegionRewrite
 end BeamcProofs.Opt.Extracted

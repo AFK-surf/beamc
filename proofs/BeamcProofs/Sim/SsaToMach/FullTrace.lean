@@ -124,7 +124,7 @@ def execTerm (runtime : Runtime World) (exports : FullMachine.Exports)
     | none => .stuck
   | .callImport modAtom funAtom args mode =>
     match readOperands layout s args with
-    | some values => FullMachine.callExt runtime exports s modAtom funAtom values mode
+    | some values => FullMachine.callExt runtime exports funs s modAtom funAtom values mode
     | none => .stuck
   | .callClosure funOperand args mode =>
     match (lowerOperand layout s.currentModule funOperand).read s layout, readOperands layout s args with
@@ -133,7 +133,7 @@ def execTerm (runtime : Runtime World) (exports : FullMachine.Exports)
   | .callApply modOperand funOperand args mode =>
     match (lowerOperand layout s.currentModule modOperand).read s layout,
           (lowerOperand layout s.currentModule funOperand).read s layout, readOperands layout s args with
-    | some modVal, some funVal, some values => FullMachine.apply runtime exports s modVal funVal values mode
+    | some modVal, some funVal, some values => FullMachine.apply runtime exports funs s modVal funVal values mode
     | _, _, _ => .stuck
   | .recvWait resume timeout =>
     match (lowerOperand layout s.currentModule timeout).read s layout with

@@ -266,7 +266,143 @@ theorem returnCall_next (s : State World) (mode : CallMode) (val : FullVal) {tra
       exact .inr ⟨rfl, rfl, rfl, written dst⟩
     · simp [returnCall] at run
 
-def invokeExport (runtime : Runtime World) (exports : Exports) (s : State World)
+/-! ### `erlang:apply/2,3` (R2c-b, APPLY-ERLANG-STUB)
+
+beamrt `resolve_call` (`exports.rs`) unwraps `erlang:apply/2,3` before the export table is read,
+one level at a time (1 reduction per level once the argument list is proper), and resolves the
+new target again. The source does the same in `invokeExport`, before `invokeResolved` (the
+export-table lookup, unchanged). Model clause (R-RT-ApplyMfaPacked, `TCB.jsonl`): no NIF is
+installed for `erlang:apply/2,3`, so beamrt's NIF lookup (before `is_apply`) never takes them. -/
+
+/-- A proper Erlang list as a Lean list; an improper list or a non-list is `none`. -/
+def _root_.BeamcProofs.Spec.FullVal.properList? : FullVal → Option (List FullVal)
+  | .nil => some []
+  | .cons hd tl => tl.properList?.map (hd :: ·)
+  | _ => none
+
+theorem _root_.BeamcProofs.Spec.FullVal.properList?_sizeOf :
+    ∀ (v : FullVal) (xs : List FullVal), v.properList? = some xs → sizeOf xs = sizeOf v
+  | .nil, xs, h => by
+    simp only [FullVal.properList?, Option.some.injEq] at h
+    subst h; rfl
+  | .cons hd tl, xs, h => by
+    simp only [FullVal.properList?, Option.map_eq_some_iff] at h
+    obtain ⟨xs', h', rfl⟩ := h
+    have := FullVal.properList?_sizeOf tl xs' h'
+    simp only [List.cons.sizeOf_spec, FullVal.cons.sizeOf_spec]
+    omega
+  | .int _, _, h | .floatBits _, _, h | .atom _, _, h | .tuple _, _, h | .bitstring _, _, h
+  | .map _, _, h | .fn _ _, _, h | .record _ _ _ _, _, h | .pid _, _, h | .port _, _, h
+  | .ref _, _, h | .matchCtx _, _, h | .rawStacktrace _ _, _, h | .i64 _, _, h | .f64 _, _, h
+  | .bool _, _, h => by simp [FullVal.properList?] at h
+
+/-- `erlang:apply/2,3` by name over the linked atom table (`Runtime.atomNames`, as `pureBif`
+reads it). -/
+def _root_.BeamcProofs.Spec.Runtime.isApply (runtime : Runtime World) (modAtom funAtom arity : Nat) : Bool :=
+  runtime.atomNames[modAtom]? == some "erlang" && runtime.atomNames[funAtom]? == some "apply" &&
+    (arity == 2 || arity == 3)
+
+/-- `isApply` is `false` off the names `erlang`, `apply` and arities 2 and 3 of a table the
+runtime's atom names agree with. -/
+theorem _root_.BeamcProofs.Spec.Runtime.isApply_false_of_names {runtime : Runtime World}
+    {names : List String} (agree : runtime.atomNames = names) {m f n : Nat}
+    (off : ¬ (names[m]? = some "erlang" ∧ names[f]? = some "apply" ∧ (n = 2 ∨ n = 3))) :
+    runtime.isApply m f n = false := by
+  unfold Runtime.isApply
+  rw [agree]
+  cases h : (names[m]? == some "erlang" && names[f]? == some "apply" && (n == 2 || n == 3))
+  · rfl
+  · exfalso
+    apply off
+    simp only [Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true] at h
+    exact ⟨h.1.1, h.1.2, h.2⟩
+
+/-- What a call of `M:F(Args)` resolves to after the apply unwrapping, with the events and
+reductions of the unwrapped levels. -/
+inductive Unwrapped where
+  /-- An `M:F(Args)` that is not `erlang:apply/2,3`: look it up. -/
+  | call (modAtom funAtom : Nat) (args : List FullVal) (evs : Trace) (cost : Nat)
+  /-- `apply(Fun, As)` with a local fun: enter it as a fun call does. -/
+  | localFun (funVal : FullVal) (modAtom index arity : Nat) (captures args : List FullVal)
+      (evs : Trace) (cost : Nat)
+  | raise (exc : Exception) (evs : Trace) (cost : Nat)
+  /-- A legacy fun (as `callFun`). -/
+  | stuck
+
+/-- Prefix the events and reductions of an outer level. -/
+def Unwrapped.after (evs : Trace) (cost : Nat) : Unwrapped → Unwrapped
+  | .call m f a e c => .call m f a (evs ++ e) (cost + c)
+  | .localFun fv m i n caps a e c => .localFun fv m i n caps a (evs ++ e) (cost + c)
+  | .raise x e c => .raise x (evs ++ e) (cost + c)
+  | .stuck => .stuck
+
+/-- beamrt's unwrapping of `erlang:apply/2,3`. A malformed level (`As` not a proper list, or 256
+or more arguments) raises `badarg` and costs nothing; a well-formed level costs 1. -/
+def unwrapApply (runtime : Runtime World) (modAtom funAtom : Nat) (args : List FullVal) :
+    Unwrapped :=
+  if runtime.isApply modAtom funAtom args.length then
+    match args with
+    | [modVal, funVal, argsVal] =>
+      match h : argsVal.properList? with
+      | some xs =>
+        if xs.length < 256 then
+          match modVal, funVal with
+          | .atom m, .atom f => (unwrapApply runtime m f xs).after [.evApply m f xs] 1
+          | _, _ => .raise badarg [] 1
+        else .raise badarg [] 0
+      | none => .raise badarg [] 0
+    | [funVal, argsVal] =>
+      match h : argsVal.properList? with
+      | some xs =>
+        if xs.length < 256 then
+          match funVal with
+          | .fn (.exported m f arity) _ =>
+            if xs.length = arity then (unwrapApply runtime m f xs).after [.evApply m f xs] 1
+            else .raise ⟨.error, .tuple [.atom atomBadarity, .tuple [funVal, argsVal]], .nil⟩ [] 1
+          | .fn (.local m index arity) captures =>
+            .localFun funVal m index arity captures xs [.evFunCall (.local m index arity) xs] 1
+          | .fn (.legacy _) _ => .stuck
+          | _ => .raise ⟨.error, .tuple [.atom atomBadfun, funVal], .nil⟩ [] 1
+        else .raise badarg [] 0
+      | none => .raise badarg [] 0
+    | _ => .call modAtom funAtom args [] 0
+  else .call modAtom funAtom args [] 0
+termination_by sizeOf args
+decreasing_by
+  all_goals
+    have := FullVal.properList?_sizeOf _ _ h
+    simp only [List.cons.sizeOf_spec, List.nil.sizeOf_spec]
+    omega
+
+/-- An event of an unwrapped level: `evApply` (`apply/3`, an exported fun of `apply/2`) or
+`evFunCall` (a local fun of `apply/2`). -/
+def _root_.BeamcProofs.Spec.Event.IsUnwrap : Event → Prop
+  | .evApply .. | .evFunCall .. => True
+  | _ => False
+
+/-- The events an unwrapping emits. -/
+def Unwrapped.events : Unwrapped → Trace
+  | .call _ _ _ evs _ | .localFun _ _ _ _ _ _ evs _ | .raise _ evs _ => evs
+  | .stuck => []
+
+theorem Unwrapped.events_after (evs : Trace) (cost : Nat) (u : Unwrapped)
+    (h : ∀ e ∈ evs, e.IsUnwrap) (hu : ∀ e ∈ u.events, e.IsUnwrap) :
+    ∀ e ∈ (u.after evs cost).events, e.IsUnwrap := by
+  cases u <;> simp only [Unwrapped.after, Unwrapped.events, List.mem_append] at hu ⊢ <;>
+    first | (intro e he; cases he with | inl h' => exact h e h' | inr h' => exact hu e h') |
+      (intro e he; cases he)
+
+/-- **Only `evApply` / `evFunCall` events** come out of `erlang:apply/2,3` unwrapping (no
+return, exit or BIF event). -/
+theorem unwrapApply_events (runtime : Runtime World) (modAtom funAtom : Nat) (args : List FullVal) :
+    ∀ e ∈ (unwrapApply runtime modAtom funAtom args).events, e.IsUnwrap := by
+  fun_induction unwrapApply runtime modAtom funAtom args
+  all_goals first
+    | exact Unwrapped.events_after _ _ _ (by simp [Event.IsUnwrap]) ‹_›
+    | simp [Unwrapped.events, Event.IsUnwrap]
+
+/-- A call of `M:F(Args)` that is not `erlang:apply/2,3`: the export table at `(M, F, N)`. -/
+def invokeResolved (runtime : Runtime World) (exports : Exports) (s : State World)
     (modAtom funAtom : Nat) (args : List FullVal) (mode : CallMode) :
     TracedStep (State World) :=
   match exports modAtom funAtom args.length with
@@ -279,24 +415,90 @@ def invokeExport (runtime : Runtime World) (exports : Exports) (s : State World)
     | .raised exc => next.raise exc
   | .undefined => s.raise ⟨.error, .atom atomUndef, .nil⟩
 
-def callExt (runtime : Runtime World) (exports : Exports) (s : State World)
+/-- Entering a local fun with its arguments (`callFun`'s local arm; `apply(Fun, As)`). -/
+def enterLocalFun (funs : FunEntries) (s : State World) (funVal : FullVal)
+    (modAtom index arity : Nat) (captures args : List FullVal) (mode : CallMode) :
+    TracedStep (State World) :=
+  if args.length ≠ arity then
+    s.raise ⟨.error, .tuple [.atom atomBadarity, .tuple [funVal, args.foldr FullVal.cons .nil]], .nil⟩
+  else match funs modAtom index with
+    | some entry =>
+      if entry.signature = ⟨arity, captures.length⟩ then
+        enterCall s ⟨modAtom, entry.pc⟩ (args ++ captures) mode
+      else .stuck
+    | none => .stuck
+
+/-- A call of `M:F(Args)`: `erlang:apply/2,3` unwrapped first (`unwrapApply`), then the
+export table (`invokeResolved`). -/
+def invokeExport (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
+    (s : State World) (modAtom funAtom : Nat) (args : List FullVal) (mode : CallMode) :
+    TracedStep (State World) :=
+  if runtime.isApply modAtom funAtom args.length then
+    match unwrapApply runtime modAtom funAtom args with
+    | .call m f xs evs cost =>
+      let (tr, next) := s.charge runtime cost
+      TracedStep.prepend tr <| TracedStep.prepend evs <| invokeResolved runtime exports next m f xs mode
+    | .localFun funVal m index arity captures xs evs cost =>
+      let (tr, next) := s.charge runtime cost
+      TracedStep.prepend tr <| TracedStep.prepend evs <|
+        enterLocalFun funs next funVal m index arity captures xs mode
+    | .raise exc evs cost =>
+      let (tr, next) := s.charge runtime cost
+      TracedStep.prepend tr <| TracedStep.prepend evs <| next.raise exc
+    | .stuck => .stuck
+  else invokeResolved runtime exports s modAtom funAtom args mode
+
+/-- **`invokeExport` of `erlang:apply/2,3`, unfolded**: the unwrapped levels' charge and events,
+then the unwrapped call resolved (`invokeResolved`), a local fun entered (`enterLocalFun`) or a
+raise, from the state the unwrapped levels charged. The shared shape every pass simulation
+proves its apply branch from (`APPLY-VIA-CALLFUN`, Bsm/Unbox ruling B). -/
+theorem invokeExport_of_apply (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
+    (s : State World) {modAtom funAtom : Nat} {args : List FullVal} (mode : CallMode)
+    (h : runtime.isApply modAtom funAtom args.length = true) :
+    invokeExport runtime exports funs s modAtom funAtom args mode =
+      match unwrapApply runtime modAtom funAtom args with
+      | .call m f xs evs cost =>
+        TracedStep.prepend (s.charge runtime cost).1 <| TracedStep.prepend evs <|
+          invokeResolved runtime exports (s.charge runtime cost).2 m f xs mode
+      | .localFun funVal m index arity captures xs evs cost =>
+        TracedStep.prepend (s.charge runtime cost).1 <| TracedStep.prepend evs <|
+          enterLocalFun funs (s.charge runtime cost).2 funVal m index arity captures xs mode
+      | .raise exc evs cost =>
+        TracedStep.prepend (s.charge runtime cost).1 <| TracedStep.prepend evs <|
+          (s.charge runtime cost).2.raise exc
+      | .stuck => .stuck := by
+  simp only [invokeExport, h, ↓reduceIte]
+
+theorem invokeExport_of_not_apply (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
+    (s : State World) {modAtom funAtom : Nat} {args : List FullVal} (mode : CallMode)
+    (h : runtime.isApply modAtom funAtom args.length = false) :
+    invokeExport runtime exports funs s modAtom funAtom args mode =
+      invokeResolved runtime exports s modAtom funAtom args mode := by
+  simp only [invokeExport, h, Bool.false_eq_true, ↓reduceIte]
+
+def callExt (runtime : Runtime World) (exports : Exports) (funs : FunEntries) (s : State World)
     (modAtom funAtom : Nat) (args : List FullVal) (mode : CallMode) :
     TracedStep (State World) :=
   let (tr, next) := s.charge runtime 1
-  (invokeExport runtime exports next modAtom funAtom args mode).prepend tr
+  (invokeExport runtime exports funs next modAtom funAtom args mode).prepend tr
 
-def apply (runtime : Runtime World) (exports : Exports) (s : State World)
+def apply (runtime : Runtime World) (exports : Exports) (funs : FunEntries) (s : State World)
     (modVal funVal : FullVal) (args : List FullVal) (mode : CallMode) :
     TracedStep (State World) :=
   let (tr, next) := s.charge runtime 1
   TracedStep.prepend tr <| match modVal, funVal with
   | .atom modAtom, .atom funAtom =>
-    (invokeExport runtime exports next modAtom funAtom args mode).prepend [.evApply modAtom funAtom args]
+    (invokeExport runtime exports funs next modAtom funAtom args mode).prepend [.evApply modAtom funAtom args]
   | _, _ => next.raise badarg
 
 /-- The export table of a call that reaches a loaded NIF: every key is a builtin, so the call
 is the `invokeBif` request `M:F(Args)` (`TCB-ORACLE`, R-RT-NIF). -/
 def nifExports : Exports := fun _ _ _ => .builtin
+
+/-- The closure table of a loaded NIF's call: none. A NIF is never `erlang:apply/2,3` (model
+clause, R-RT-ApplyMfaPacked), so the call never unwraps an `apply` of a local fun; were it to,
+the source is stuck there. -/
+def nifFuns : FunEntries := fun _ _ => none
 
 /-- **A `-nifs` stub whose NIF is loaded** (`nif_start` of `M:F/A`): OTP's loader replaces the
 function's code by the NIF, so entering it runs `M:F(Args)` on the stub's arguments and returns
@@ -305,7 +507,7 @@ reduction, `evApply`, then the `invokeBif` request and its `evBif` (beamc's stub
 `beamrt_apply_mfa`, which runs a loaded NIF first). -/
 def nifCall (runtime : Runtime World) (s : State World) (modAtom funAtom : Nat)
     (args : List FullVal) : TracedStep (State World) :=
-  apply runtime nifExports s (.atom modAtom) (.atom funAtom) args .tail
+  apply runtime nifExports nifFuns s (.atom modAtom) (.atom funAtom) args .tail
 
 /-- The `M:F` a `nif_start` query names, when both are atoms. -/
 def nifTarget : FullVal → FullVal → Option (Nat × Nat)
@@ -337,7 +539,7 @@ def callFun (runtime : Runtime World) (exports : Exports) (funs : FunEntries) (s
           else .stuck
         | none => .stuck
     | .exported modAtom funAtom arity =>
-      if args.length = arity then invokeExport runtime exports next modAtom funAtom args mode
+      if args.length = arity then invokeExport runtime exports funs next modAtom funAtom args mode
       else badArity
     | .legacy _ => .stuck
   | _ => next.raise ⟨.error, .tuple [.atom atomBadfun, funVal], .nil⟩
@@ -415,14 +617,14 @@ protected theorem tryEnd_heap_eq (s : State World) (slot : Nat) {tr : Trace} {ne
 protected theorem invokeExport_builtin_cases (runtime : Runtime World) (exports : Exports)
     (s : State World) (m n : Nat) (args : List FullVal) (mode : CallMode)
     (hbi : exports m n args.length = .builtin) {tr : Trace} {s' : State World}
-    (h : invokeExport runtime exports s m n args mode = .next tr s') :
+    (h : invokeResolved runtime exports s m n args mode = .next tr s') :
     let next := { s with process := (runtime.callBif s.process s.currentModule m n args).2.1 }
     (∃ val,
       (mode = .tail ∧ ∃ tr1, returnValue next val = .next tr1 s') ∨
       (∃ dst, mode = .keep dst ∧ s' = next.advance.withRegs (next.frame.regs.write dst val)) ∨
       (∃ dst, mode = .keepMany [dst] ∧ s' = next.advance.withRegs (next.frame.regs.write dst val))) ∨
     (∃ exc tr1, next.raise exc = .next tr1 s') := by
-  unfold invokeExport at h
+  unfold invokeResolved at h
   rw [hbi] at h
   dsimp only at h
   match hres : runtime.callBif s.process s.currentModule m n args with
@@ -605,10 +807,10 @@ private theorem plain_returnCall (s : State World) (mode : CallMode) (val : Full
   · exact plain_returnValues s [val] plain
   all_goals first | exact plain | trivial
 
-theorem plain_invokeExport (runtime : Runtime World) (exports : Exports) (s : State World)
+theorem plain_invokeResolved (runtime : Runtime World) (exports : Exports) (s : State World)
     (modAtom funAtom : Nat) (args : List FullVal) (mode : CallMode) (plain : Plain s.stack) :
-    PlainResult (invokeExport runtime exports s modAtom funAtom args mode) := by
-  unfold invokeExport
+    PlainResult (invokeResolved runtime exports s modAtom funAtom args mode) := by
+  unfold invokeResolved
   split
   · exact plain_enterCall s _ args mode plain
   · split
@@ -618,9 +820,45 @@ theorem plain_invokeExport (runtime : Runtime World) (exports : Exports) (s : St
     · exact plain_raise { s with process := _ } _ plain
   · exact plain_raise s _ plain
 
-theorem plain_callExt (runtime : Runtime World) (exports : Exports) (s : State World)
-    (modAtom funAtom : Nat) (args : List FullVal) (mode : CallMode) (plain : Plain s.stack) :
-    PlainResult (callExt runtime exports s modAtom funAtom args mode) := by
+theorem plain_enterLocalFun (funs : FunEntries) (s : State World) (funVal : FullVal)
+    (modAtom index arity : Nat) (captures args : List FullVal) (mode : CallMode)
+    (plain : Plain s.stack) :
+    PlainResult (enterLocalFun funs s funVal modAtom index arity captures args mode) := by
+  unfold enterLocalFun
+  split
+  · exact plain_raise s _ plain
+  · split
+    · split
+      · exact plain_enterCall s _ _ mode plain
+      · trivial
+    · trivial
+
+theorem plain_invokeExport (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
+    (s : State World) (modAtom funAtom : Nat) (args : List FullVal) (mode : CallMode)
+    (plain : Plain s.stack) :
+    PlainResult (invokeExport runtime exports funs s modAtom funAtom args mode) := by
+  unfold invokeExport
+  split
+  · split
+    all_goals first
+      | trivial
+      | (split
+         rename_i tr next charged
+         have stack : next.stack = s.stack := by
+           have := congrArg (fun p => p.2.stack) charged
+           simp only [plain_charge] at this
+           exact this.symm
+         rw [PlainResult.prepend, PlainResult.prepend]
+         first
+           | exact plain_invokeResolved runtime exports next _ _ _ mode (stack ▸ plain)
+           | exact plain_enterLocalFun funs next _ _ _ _ _ _ mode (stack ▸ plain)
+           | exact plain_raise next _ (stack ▸ plain))
+  · exact plain_invokeResolved runtime exports s _ _ args mode plain
+
+theorem plain_callExt (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
+    (s : State World) (modAtom funAtom : Nat) (args : List FullVal) (mode : CallMode)
+    (plain : Plain s.stack) :
+    PlainResult (callExt runtime exports funs s modAtom funAtom args mode) := by
   unfold callExt
   split
   rename_i tr next charged
@@ -629,11 +867,12 @@ theorem plain_callExt (runtime : Runtime World) (exports : Exports) (s : State W
     rw [charged] at this
     exact this
   rw [PlainResult.prepend]
-  exact plain_invokeExport runtime exports next modAtom funAtom args mode (stack ▸ plain)
+  exact plain_invokeExport runtime exports funs next modAtom funAtom args mode (stack ▸ plain)
 
-theorem plain_apply (runtime : Runtime World) (exports : Exports) (s : State World)
-    (modVal funVal : FullVal) (args : List FullVal) (mode : CallMode) (plain : Plain s.stack) :
-    PlainResult (apply runtime exports s modVal funVal args mode) := by
+theorem plain_apply (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
+    (s : State World) (modVal funVal : FullVal) (args : List FullVal) (mode : CallMode)
+    (plain : Plain s.stack) :
+    PlainResult (apply runtime exports funs s modVal funVal args mode) := by
   unfold apply
   split
   rename_i tr next charged
@@ -644,13 +883,13 @@ theorem plain_apply (runtime : Runtime World) (exports : Exports) (s : State Wor
   rw [PlainResult.prepend]
   split
   · rw [PlainResult.prepend]
-    exact plain_invokeExport runtime exports next _ _ args mode (stack ▸ plain)
+    exact plain_invokeExport runtime exports funs next _ _ args mode (stack ▸ plain)
   · exact plain_raise next _ (stack ▸ plain)
 
 theorem plain_nifCall (runtime : Runtime World) (s : State World) (modAtom funAtom : Nat)
     (args : List FullVal) (plain : Plain s.stack) :
     PlainResult (nifCall runtime s modAtom funAtom args) :=
-  plain_apply runtime nifExports s _ _ args .tail plain
+  plain_apply runtime nifExports nifFuns s _ _ args .tail plain
 
 theorem plain_callFun (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
     (s : State World) (funVal : FullVal) (args : List FullVal) (mode : CallMode)
@@ -675,7 +914,7 @@ theorem plain_callFun (runtime : Runtime World) (exports : Exports) (funs : FunE
           · trivial
         · trivial
     · split
-      · exact plain_invokeExport runtime exports next _ _ args mode plain'
+      · exact plain_invokeExport runtime exports funs next _ _ args mode plain'
       · exact plain_raise next _ plain'
     · trivial
   · exact plain_raise next _ plain'

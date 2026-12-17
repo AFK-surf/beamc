@@ -122,7 +122,7 @@ private theorem activation_call_entry {linked : LinkedReference edit source targ
     (reachable : ProgramReachable runtime source before)
     (read : (source.blocks before.currentModule)[before.frame.point.pc]? = some (.control term))
     {mode : CallMode} (modeAt : controlCallMode term = some mode)
-    (notBuiltin : NoBuiltinImport source term)
+    (notBuiltin : NoBuiltinImport runtime source term)
     (saved : CallerHistory linked runtime masks before.stack)
     (process : Process World) (point : Point) (args : List FullVal)
     (allowed : ReferenceEntry input point) {a b : State World}
@@ -166,7 +166,7 @@ private theorem activation_call_post {linked : LinkedReference edit source targe
     (saved : CallerHistory linked runtime masks before.stack)
     (read : (source.blocks before.currentModule)[before.frame.point.pc]? = some (.control term))
     {mode : CallMode} (modeAt : controlCallMode term = some mode)
-    (notBuiltin : NoBuiltinImport source term) :
+    (notBuiltin : NoBuiltinImport runtime source term) :
     CallPost edit.pcLayout activation.mask masks linked.maskAt (ReferenceEntry input) mode
       before compared (ActivationAgreement linked runtime) := by
   constructor
@@ -324,7 +324,7 @@ theorem retained_exec_matches {linked : LinkedReference edit source target}
       ReferenceEntry input ⟨m, handle.pc⟩ := linked_reference_closure_entry linked.sourceTranslation lookup
   have context (term : Term) (atPc : (source.blocks before.currentModule)[before.frame.point.pc]? =
       some (.control term)) (mode : CallMode) (atMode : controlCallMode term = some mode)
-      (notBuiltin : NoBuiltinImport source term) :
+      (notBuiltin : NoBuiltinImport runtime source term) :
       MatchedCallContext edit.pcLayout activation.mask masks linked.maskAt (ReferenceEntry input) mode
         before compared (ActivationAgreement linked runtime) :=
     ⟨same, fun _ => adjacent, noHandlers.1, targetHandlers.1, noHandlers.2, targetHandlers.2,
@@ -349,16 +349,27 @@ theorem retained_exec_matches {linked : LinkedReference edit source target}
       exact same.checkReductions runtime cost adjacent
     case callImport m n operands mode =>
       lowerRewrite
-      rw [execTerm, execTerm, mapM_read_agreement operands reads, exports]
+      rw [execTerm, execTerm, mapM_read_agreement operands reads, exports, closures]
       cases evaluated : operands.mapM (Operand.read before.frame.regs) with
       | none => exact .stuck
       | some args =>
         have width := (List.mapM_eq_some_iff_forall₂.mp evaluated).length_eq
-        refine static_import_matches (maskAt := linked.maskAt) same (fun _ => adjacent) noHandlers targetHandlers runtime source.exports m n args
+        by_cases ap : runtime.isApply m n args.length = true
+        · -- `erlang:apply/2,3`: no static builtin import; the generic call path unwraps it.
+          have notBuiltin : NoBuiltinImport runtime source (.callImport m n operands mode) := by
+            intro _ _ _ _ isImport notApply
+            cases isImport
+            rw [width, ap] at notApply
+            cases notApply
+          exact (context _ read mode rfl notBuiltin).externalCall runtime source.exports source.funs m n args
+            entries closureEntries
+        have notApply : runtime.isApply m n args.length = false := by simpa using ap
+        refine static_import_matches (maskAt := linked.maskAt) same (fun _ => adjacent) noHandlers targetHandlers
+          runtime source.exports source.funs m n args notApply
           (fun pc lookup => entries m n args.length pc lookup) ?_ ?_ ?_
         · intro callee lookup
           apply activation_call_post activation reachable saved read rfl
-          intro modAtom funAtom actual argsMode termAt
+          intro modAtom funAtom actual argsMode termAt _
           cases termAt
           rw [width, lookup]
           intro impossible
@@ -368,12 +379,13 @@ theorem retained_exec_matches {linked : LinkedReference edit source target}
           intro related
           have observed : ReferenceBuiltinTransition runtime source before
               ({before with process}.advance.withRegs (before.frame.regs.write dst value)) := by
-            intro modAtom funAtom actual argsMode loaded _
+            intro modAtom funAtom actual argsMode loaded _ _
             cases Block.control.inj (Option.some.inj (read.symm.trans loaded))
             rw [step, read]
             change ∃ trace, execTerm runtime source before (.callImport m n operands mode) = _
             have chargedModule : (before.charge runtime 1).2.frame.point.modAtom = before.currentModule := rfl
-            simp only [execTerm, evaluated, callExt, invokeExport, builtin, State.currentModule]
+            simp only [execTerm, evaluated, callExt, invokeExport_of_not_apply _ _ _ _ _ notApply,
+              invokeResolved, builtin, State.currentModule]
             rw [chargedModule, returned]
             cases mode with
             | tail => cases slot

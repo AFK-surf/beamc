@@ -918,6 +918,8 @@ structure HoistSourceStaticWf (runtime : Runtime World) {source target : Program
     {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
     {edit : Hoist before after facts next fi h}
     (lay : HoistExtProgramLayout source target edit) where
+  /-- `APPLY-FOLD-EXTRA`: no call of the program is unwrapped as `erlang:apply/2,3`. -/
+  noApply : ∀ m n k, runtime.isApply m n k = false
   uniqueDefEntry : ∀ v : ssa.ValId, SeedOrigin before v.val → v ∉ lay.proj.entryBlkS.params.val
   uniqueDefNonStart : ∀ (b : Nat) (blk : ssa.SsaBlock) (row : Nat) (ins : ssa.SsaInstr),
     before.blocks.val[b]? = some blk →
@@ -2222,6 +2224,7 @@ theorem hoistReachable_invariants {runtime : Runtime World} {source target : Pro
     (hswf : HoistSourceStaticWf runtime lay)
     (hinit : SourceReachableInv lay hswf.avail s₀) :
     HoistReachableInvariants runtime s₀ t₀ lay (hoistStatic_layout hsole lay hlink hwf) where
+  noApply := hswf.noApply
   contextEdgeLive := fun b hb s t dst args vals hreached hmodS hpcS hnone hedge hdstH hreadS hlen => by
     obtain ⟨⟨left, hsteps⟩, _⟩ := hreached.reachable
     have hinv := sourceReachableInv_steps lay hwf hswf hinit hsteps

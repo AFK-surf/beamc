@@ -74,7 +74,7 @@ theorem InstalledStack.save_direct {before : State World}
     (atCall : site.block.instrs.val[site.column]? = some (.CallDirect destinations id arguments failure))
     (read : (program.blocks before.currentModule)[before.frame.point.pc]? = some (.control term))
     (mode : controlCallMode term = some (.keepMany (destinations.val.map (slot caller.code.entry.params.val))))
-    (notBuiltin : NoBuiltinImport program term) :
+    (notBuiltin : NoBuiltinImport runtime program term) :
     InstalledStack core facts runtime program id.val
       (directCallStack before (.keepMany (destinations.val.map (slot caller.code.entry.params.val)))) := by
   refine .saved caller pending (fun {_} result => result) ?_
@@ -102,7 +102,7 @@ theorem InstalledStack.save_non_direct {before : State World}
     (atCall : site.block.instrs.val[site.column]? = some opcode)
     (nonDirect : ∀ dsts callee args fail, opcode ≠ .CallDirect dsts callee args fail)
     (read : (program.blocks before.currentModule)[before.frame.point.pc]? = some (.control term))
-    (callMode : controlCallMode term = some mode) (notBuiltin : NoBuiltinImport program term)
+    (callMode : controlCallMode term = some mode) (notBuiltin : NoBuiltinImport runtime program term)
     (savedFrame : frame.frame = before.advance.frame)
     (slots : callDestinations mode = some (frame.workerDsts.getD [frame.dst])) :
     InstalledStack core facts runtime program callee (frame :: before.stack) := by

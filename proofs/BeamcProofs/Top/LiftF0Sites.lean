@@ -283,10 +283,12 @@ def ImportResolvesF0 : Prop :=
     site.context.import i.val = some (m, f, n.val) → n.val ≤ 255 →
     (∃ ma fa : U32, FnLift.import site.state site.lifted.input (.Unsigned i) = ok (.Bif ma fa) ∧
       ma.val = m ∧ fa.val = f ∧
-      folded.tables.exports m f n.val = .builtin ∧ lifted.tables.exports m f n.val = .builtin) ∨
+      folded.tables.exports m f n.val = .builtin ∧ lifted.tables.exports m f n.val = .builtin ∧
+      runtime.isApply m f n.val = false) ∨
     (∃ (callee : ssa.FuncId) (sourcePc targetPc : Nat),
       FnLift.import site.state site.lifted.input (.Unsigned i) = ok (.Direct callee) ∧
-      ImportResolvesExport core folded lifted m f n.val callee sourcePc targetPc) ∨
+      ImportResolvesExport core folded lifted m f n.val callee sourcePc targetPc ∧
+      runtime.isApply m f n.val = false) ∨
     (∃ ma fa : U32, FnLift.import site.state site.lifted.input (.Unsigned i) = ok (.Apply ma fa) ∧
       ma.val = m ∧ fa.val = f)
 
@@ -990,9 +992,10 @@ unwinds to the exit. -/
 theorem tail_builtin_returned {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {s s' : State World} {events : Trace} {m f : Nat} {values : List FullVal}
     (beam : LiftGuard.sourceStep runtime source s =
-      ((invokeExport runtime source.tables.exports (s.charge runtime 1).2 m f values .tail).prepend []).prepend
-        (s.charge runtime 1).1)
+      ((invokeExport runtime source.tables.exports source.tables.funs (s.charge runtime 1).2 m f values
+        .tail).prepend []).prepend (s.charge runtime 1).1)
     (builtin : source.tables.exports m f values.length = .builtin)
+    (notApply : runtime.isApply m f values.length = false)
     (clear : s.frame.handlers = []) (stackClear : ∀ c ∈ s.stack, c.callHandler = none ∧ c.frame.handlers = [])
     (step : LiftGuard.sourceStep runtime source s = .next events s') :
     ∃ value world trace, runtime.bifStep s.process.world s.currentModule m f values =
@@ -1010,7 +1013,7 @@ theorem tail_builtin_returned {runtime : Runtime World} {source : LiftGuard.Sour
       have callResult : runtime.callBif (s.charge runtime 1).2.process (s.charge runtime 1).2.currentModule m f values =
           (.raised exc, { (s.charge runtime 1).2.process with world }, trace) :=
         Runtime.callBif_of_bifStep invoked
-      simp only [invokeExport, builtin, callResult] at step
+      simp only [invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved, builtin, callResult] at step
       obtain ⟨_, step⟩ := prepend_next step
       exact raise_exits (s := { (s.charge runtime 1).2 with process := { (s.charge runtime 1).2.process with world } })
         clear stackClear step
@@ -1019,15 +1022,16 @@ theorem tail_builtin_returned {runtime : Runtime World} {source : LiftGuard.Sour
 theorem undefined_exits {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {s s' : State World} {events : Trace} {m f : Nat} {values : List FullVal}
     (beam : LiftGuard.sourceStep runtime source s =
-      ((invokeExport runtime source.tables.exports (s.charge runtime 1).2 m f values .tail).prepend []).prepend
-        (s.charge runtime 1).1)
+      ((invokeExport runtime source.tables.exports source.tables.funs (s.charge runtime 1).2 m f values
+        .tail).prepend []).prepend (s.charge runtime 1).1)
     (undefined : source.tables.exports m f values.length = .undefined)
+    (notApply : runtime.isApply m f values.length = false)
     (clear : s.frame.handlers = []) (stackClear : ∀ c ∈ s.stack, c.callHandler = none ∧ c.frame.handlers = [])
     (step : LiftGuard.sourceStep runtime source s = .next events s') : False := by
   rw [beam] at step
   obtain ⟨_, step⟩ := prepend_next step
   obtain ⟨_, step⟩ := prepend_next step
-  simp only [invokeExport, undefined] at step
+  simp only [invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved, undefined] at step
   exact raise_exits (s := (s.charge runtime 1).2) clear stackClear step
 
 /-- **The narrow `call_ext_only` (78) site.** At a placement whose source instruction is the tail
@@ -1076,7 +1080,8 @@ theorem call_ext_f0 (inputs : F0Inputs)
   have fitsRows := inputs.fits runtime core real lifted folded s.frame t.frame setting site
   rcases inputs.importResolves runtime core real lifted folded s.frame t.frame site ins n i m f stop setting allowed
       tailBif found opcode operands stopAt within imports byte with
-    ⟨ma, fa, imported, rfl, rfl, sourceBuiltin, targetBuiltin⟩ | ⟨callee, spc, tpc, imported, resolves⟩ |
+    ⟨ma, fa, imported, rfl, rfl, sourceBuiltin, targetBuiltin, notApply⟩ |
+      ⟨callee, spc, tpc, imported, resolves, notApply⟩ |
       ⟨ma, fa, imported, rfl, rfl⟩
   pick_goal 3
   · -- a name the lifter lowers to `apply`: `APPLY-TAIL-F0`
@@ -1098,17 +1103,17 @@ theorem call_ext_f0 (inputs : F0Inputs)
     obtain ⟨_, ⟨g, calleeAt, gMod, gFun⟩, sourceExport, targetExport⟩ := resolves
     obtain ⟨gAt, -, -⟩ := programLink_callee_parts calleeAt
     have boxed := function_boxed_of_lift real.lifts gAt
-    rw [← width] at sourceExport targetExport
+    rw [← width] at sourceExport targetExport notApply
     rcases term_tailCallDirect_boxed (link := CoreToFullSsa.programLink core real.funTable) calleeAt boxed lowerTerm with ⟨same, rfl⟩ | ⟨other, rfl⟩
     · have here : t.currentModule = m := by
         change t.frame.point.modAtom = m
         rw [site.targetPc]
         exact same.symm.trans gMod
       exact ⟨none, .placed site (.call (.selfImport m f) (sourcePc := spc) (targetPc := tpc) sourceAt targetAt
-        sourceRead targetRead ⟨sourceExport, here⟩ .tail entered)⟩
+        sourceRead targetRead ⟨sourceExport, here, notApply⟩ .tail entered)⟩
     · rw [gMod, gFun] at targetAt
       exact ⟨none, .placed site (.call (.resolved m f) (sourcePc := spc) (targetPc := tpc) sourceAt targetAt
-        sourceRead targetRead ⟨sourceExport, targetExport⟩ .tail entered)⟩
+        sourceRead targetRead ⟨sourceExport, targetExport, notApply⟩ .tail entered)⟩
   obtain ⟨ids, readArgs, finished, closedAt⟩ := call_ext_only_closes found opcode16 operands imported
     (fun _ _ => nofun) dispatch site.active site.prefixAt
   obtain ⟨tail, lowered, targetAt⟩ :=
@@ -1120,10 +1125,10 @@ theorem call_ext_f0 (inputs : F0Inputs)
   rw [shape] at targetAt
   have targetRead := (LiftReachableFrames.collected_reads (LiftReachableFrames.collected_args readArgs)
     site.registers byte arity).trans sourceRead
-  rw [← width] at sourceBuiltin targetBuiltin
-  obtain ⟨value, world, trace, invoked⟩ := tail_builtin_returned beam sourceBuiltin clear stackClear step
+  rw [← width] at sourceBuiltin targetBuiltin notApply
+  obtain ⟨value, world, trace, invoked⟩ := tail_builtin_returned beam sourceBuiltin notApply clear stackClear step
   exact ⟨none, .importTailBuiltin sourceAt sourceRead targetAt targetRead sourceBuiltin targetBuiltin
-    sameModule invoked⟩
+    sameModule invoked notApply⟩
 
 open BeamcProofs.Top.LiftHopGeneric in
 /-- The source image of a local call is the call itself. -/

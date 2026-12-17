@@ -130,12 +130,13 @@ theorem liftHop_f0_closed
     rw [BeamcProofs.Ssa.deref_val, ← real.linkNames]
     exact LiftVisibleExports.otpBifTableN_of_exact exactTable
   have noApplyBif := NarrowFacts.noApplyBif_of_narrow narrow
+  have noErlang : NoErlangModuleF0 real := NarrowFacts.noErlang_of_narrow real real.linkNames narrow
   have tailBif : F0TailBif real := ⟨bifTable, NarrowFacts.noTailApply_of_narrow narrow, noApplyBif,
     DirectImports.directImports_of_lift real, exportsNotBuiltin_real real uniqueIds narrow exactTable, codeFits, narrow,
-    NarrowLiterals.recordFreeLiterals_of_narrow narrow⟩
+    NarrowLiterals.recordFreeLiterals_of_narrow narrow,
+    noErlang, NarrowFacts.noApplyCall_of_narrow narrow⟩
   have f0Functions : F0Functions real := NarrowFacts.f0Functions_of_narrow real narrow
   have constTyped : ConstTyped core := NarrowFacts.constTyped_of_narrow narrow
-  have noErlang : NoErlangModuleF0 real := NarrowFacts.noErlang_of_narrow real real.linkNames narrow
   have inputs : LiftF0Sites.F0Inputs :=
     { placed := f0Placed
       inside := placementInsideF0

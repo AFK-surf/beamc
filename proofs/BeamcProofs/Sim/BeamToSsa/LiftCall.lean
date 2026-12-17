@@ -358,11 +358,13 @@ theorem resolved_import_step (runtime : Runtime World) (beamProgram : FullBeam.P
       some (.control (.callImport m f dst mode)))
     (sourceRead : src.mapM (FullBeam.Src.read state.frame.regs) = some values)
     (targetRead : dst.mapM (FullSsa.Operand.read state.frame.regs) = some values)
+    (notApply : runtime.isApply m f values.length = false)
     (resolved : beamProgram.exports m f values.length = ssaProgram.exports m f values.length) :
     FullBeam.step runtime beamProgram state = FullSsa.step runtime ssaProgram state := by
   simp only [FullBeam.step, sourceCode, FullBeam.exec, sourceRead,
-    FullSsa.step, targetCode, FullSsa.exec, FullSsa.execTerm, targetRead, callExt]
-  unfold invokeExport
+    FullSsa.step, targetCode, FullSsa.exec, FullSsa.execTerm, targetRead, callExt,
+    invokeExport_of_not_apply _ _ _ _ _ notApply]
+  unfold invokeResolved
   rw [resolved]
 
 /-- For a linked static import, the caller code locations and destination
@@ -377,6 +379,7 @@ theorem resolved_function_import_steps (runtime : Runtime World) (beamProgram : 
       some (.control (.callImport m f dst targetMode)))
     (sourceRead : src.mapM (FullBeam.Src.read source.frame.regs) = some values)
     (targetRead : dst.mapM (FullSsa.Operand.read target.frame.regs) = some values)
+    (notApply : runtime.isApply m f values.length = false)
     (sourceExport : beamProgram.exports m f values.length = .function sourcePc)
     (targetExport : ssaProgram.exports m f values.length = .function targetPc)
     (sameProcess : source.process = target.process) :
@@ -389,7 +392,8 @@ theorem resolved_function_import_steps (runtime : Runtime World) (beamProgram : 
       sourceNext.process = charged.process ∧ targetNext.process = charged.process := by
   simp only [FullBeam.step, sourceCode, FullBeam.exec, sourceRead,
     FullSsa.step, targetCode, FullSsa.exec, FullSsa.execTerm, targetRead]
-  simp only [callExt, invokeExport, sourceExport, targetExport, enterCall, State.charge, sameProcess]
+  simp only [callExt, invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved, sourceExport,
+    targetExport, enterCall, State.charge, sameProcess]
   cases Spec.charge runtime.sliceReds target.process.reds 1
   simp [TracedStep.prepend]
 
@@ -412,31 +416,31 @@ def projectFallback (position : Nat) : TracedStep (State World) → TracedStep (
 
 /-- The dynamic fallback inserts exactly one event between the charge and
 the invocation. Values, exceptions, and control destinations are shared. -/
-theorem imported_apply_events (runtime : Runtime World) (exports : Exports) (state : State World)
-    (m f : Nat) (values : List FullVal) (mode : CallMode) :
+theorem imported_apply_events (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
+    (state : State World) (m f : Nat) (values : List FullVal) (mode : CallMode) :
     let (charge, next) := state.charge runtime 1
-    apply runtime exports state (.atom m) (.atom f) values mode =
-      (invokeExport runtime exports next m f values mode).prepend
+    apply runtime exports funs state (.atom m) (.atom f) values mode =
+      (invokeExport runtime exports funs next m f values mode).prepend
         (charge ++ [.evApply m f values]) := by
   unfold apply
   cases charged : state.charge runtime 1 with
   | mk events next =>
-    cases invoked : invokeExport runtime exports next m f values mode <;>
+    cases invoked : invokeExport runtime exports funs next m f values mode <;>
       simp only [invoked, TracedStep.prepend, List.append_assoc]
 
 /-- The selected projection restores exactly the static named-call result.
 The projection is tied to the known fallback site, leaving other applications observable. -/
-theorem imported_apply_projection (runtime : Runtime World) (exports : Exports) (state : State World)
-    (m f : Nat) (values : List FullVal) (mode : CallMode) :
+theorem imported_apply_projection (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
+    (state : State World) (m f : Nat) (values : List FullVal) (mode : CallMode) :
     projectFallback (state.charge runtime 1).1.length
-        (apply runtime exports state (.atom m) (.atom f) values mode) =
-      callExt runtime exports state m f values mode := by
-  have raw := imported_apply_events runtime exports state m f values mode
+        (apply runtime exports funs state (.atom m) (.atom f) values mode) =
+      callExt runtime exports funs state m f values mode := by
+  have raw := imported_apply_events runtime exports funs state m f values mode
   unfold callExt
   generalize state.charge runtime 1 = charged at raw ⊢
   rcases charged with ⟨events, next⟩
   rw [raw]
-  cases invoked : invokeExport runtime exports next m f values mode <;>
+  cases invoked : invokeExport runtime exports funs next m f values mode <;>
     simp [invoked, TracedStep.prepend, projectFallback, List.append_assoc, omit_inserted]
 
 /-- The comparison applies after the two loaded argument lists agree.
@@ -453,13 +457,16 @@ theorem fallback_import_step (runtime : Runtime World) (beamProgram : FullBeam.P
     (targetRead : dst.mapM (FullSsa.Operand.read state.frame.regs) = some values)
     (modRead : modOperand.read state.frame.regs = some (.atom m))
     (funRead : funOperand.read state.frame.regs = some (.atom f))
+    (notApply : runtime.isApply m f values.length = false)
     (resolved : beamProgram.exports m f values.length = ssaProgram.exports m f values.length) :
     FullBeam.step runtime beamProgram state =
       projectFallback (state.charge runtime 1).1.length (FullSsa.step runtime ssaProgram state) := by
   simp only [FullBeam.step, sourceCode, FullBeam.exec, sourceRead,
     FullSsa.step, targetCode, FullSsa.exec, FullSsa.execTerm, modRead, funRead, targetRead,
     imported_apply_projection]
-  unfold callExt invokeExport
+  unfold callExt
+  simp only [invokeExport_of_not_apply _ _ _ _ _ notApply]
+  unfold invokeResolved
   rw [resolved]
 
 /-- A fallback that resolves to a function enters the matched linked PCs
@@ -477,6 +484,7 @@ theorem fallback_function_import_steps (runtime : Runtime World) (beamProgram : 
     (targetRead : dst.mapM (FullSsa.Operand.read target.frame.regs) = some values)
     (modRead : modOperand.read target.frame.regs = some (.atom m))
     (funRead : funOperand.read target.frame.regs = some (.atom f))
+    (notApply : runtime.isApply m f values.length = false)
     (sourceExport : beamProgram.exports m f values.length = .function sourcePc)
     (targetExport : ssaProgram.exports m f values.length = .function targetPc) :
     ∃ sourceNext targetNext : State World,
@@ -490,7 +498,8 @@ theorem fallback_function_import_steps (runtime : Runtime World) (beamProgram : 
       sourceNext.process.world = source.process.world ∧ targetNext.process.world = target.process.world := by
   simp only [FullBeam.step, sourceCode, FullBeam.exec, sourceRead,
     FullSsa.step, targetCode, FullSsa.exec, FullSsa.execTerm, modRead, funRead, targetRead,
-    apply, callExt, invokeExport, sourceExport, targetExport, enterCall]
+    apply, callExt, invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved, sourceExport,
+    targetExport, enterCall]
   simp [TracedStep.prepend, projectFallback, omit_inserted, State.charge]
 
 end BeamcProofs.Sim.BeamToSsa.LiftCall

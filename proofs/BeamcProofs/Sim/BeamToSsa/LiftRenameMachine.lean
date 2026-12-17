@@ -322,12 +322,17 @@ theorem call_bif_renamed {rename : Rename} {runtime : Runtime World}
     cases runtime.invokeBif p.world before
     simp [event, trace, BifRequest.event, BifRequest.at, before, after, processWith]
 
+/-- A call that is not `erlang:apply/2,3` (which the runtime unwraps first, its arguments then
+naming the callee) commutes with the renaming. -/
 theorem invoke_export_renamed {rename : Rename} {runtime : Runtime World}
-    (compat : EncodingCompatible rename runtime worldMap) (exports : Exports) (s : State World)
-    (m f : Nat) (args : List FullVal) (mode : CallMode) :
-    invokeExport runtime exports (stateWith rename worldMap s) m f (values rename args) mode =
-      outcomeWith rename worldMap (invokeExport runtime exports s m f args mode) := by
-  simp only [invokeExport, values_length, state_module]
+    (compat : EncodingCompatible rename runtime worldMap) (exports : Exports) (funs funs' : FunEntries)
+    (s : State World) (m f : Nat) (args : List FullVal) (mode : CallMode)
+    (notApply : runtime.isApply m f args.length = false) :
+    invokeExport runtime exports funs' (stateWith rename worldMap s) m f (values rename args) mode =
+      outcomeWith rename worldMap (invokeExport runtime exports funs s m f args mode) := by
+  rw [invokeExport_of_not_apply _ _ _ _ _ notApply,
+    invokeExport_of_not_apply _ _ _ _ _ (by rw [values_length]; exact notApply)]
+  simp only [invokeResolved, values_length, state_module]
   cases exports m f args.length with
   | function pc => exact enter_renamed rename s ⟨m, pc⟩ args mode
   | undefined => exact raise_renamed rename s ⟨.error, .atom atomUndef, .nil⟩
@@ -360,17 +365,19 @@ theorem call_local_renamed (rename : Rename) (runtime : Runtime World) (s : Stat
   simp only [callLocal, state_charge, prepend, state_module, enter_renamed]
 
 theorem call_ext_renamed {rename : Rename} {runtime : Runtime World}
-    (compat : EncodingCompatible rename runtime worldMap) (exports : Exports)
-    (s : State World) (m f : Nat) (args : List FullVal) (mode : CallMode) :
-    callExt runtime exports (stateWith rename worldMap s) m f (values rename args) mode =
-      outcomeWith rename worldMap (callExt runtime exports s m f args mode) := by
-  simp only [callExt, state_charge, prepend, invoke_export_renamed compat]
+    (compat : EncodingCompatible rename runtime worldMap) (exports : Exports) (funs funs' : FunEntries)
+    (s : State World) (m f : Nat) (args : List FullVal) (mode : CallMode)
+    (notApply : runtime.isApply m f args.length = false) :
+    callExt runtime exports funs' (stateWith rename worldMap s) m f (values rename args) mode =
+      outcomeWith rename worldMap (callExt runtime exports funs s m f args mode) := by
+  simp only [callExt, state_charge, prepend, invoke_export_renamed compat exports funs funs' _ m f args mode notApply]
 
 theorem apply_renamed {rename : Rename} {runtime : Runtime World}
-    (compat : EncodingCompatible rename runtime worldMap) (exports : Exports)
-    (s : State World) (m f : FullVal) (args : List FullVal) (mode : CallMode) :
-    apply runtime exports (stateWith rename worldMap s) (value rename m) (value rename f) (values rename args) mode =
-      outcomeWith rename worldMap (apply runtime exports s m f args mode) := by
+    (compat : EncodingCompatible rename runtime worldMap) (exports : Exports) (funs funs' : FunEntries)
+    (s : State World) (m f : FullVal) (args : List FullVal) (mode : CallMode)
+    (notApply : ∀ a b, m = .atom a → f = .atom b → runtime.isApply a b args.length = false) :
+    apply runtime exports funs' (stateWith rename worldMap s) (value rename m) (value rename f) (values rename args) mode =
+      outcomeWith rename worldMap (apply runtime exports funs s m f args mode) := by
   simp only [apply, state_charge, prepend]
   have bad : (stateWith rename worldMap (s.charge runtime 1).2).raise badarg =
       outcomeWith rename worldMap ((s.charge runtime 1).2.raise badarg) :=
@@ -381,8 +388,14 @@ theorem apply_renamed {rename : Rename} {runtime : Runtime World}
     cases f
     all_goals try exact congrArg (TracedStep.prepend (trace rename (s.charge runtime 1).1)) bad
     case atom f =>
-      simp only [value, prepend, invoke_export_renamed compat]
+      simp only [value, prepend, invoke_export_renamed compat exports funs funs' _ m f args mode
+        (notApply m f rfl rfl)]
       rfl
+
+/-- An exported closure value does not name `erlang:apply/2,3`, which the runtime unwraps. -/
+def ExportNotApply (runtime : Runtime World) : FullVal → Prop
+  | .fn (.exported m f n) _ => runtime.isApply m f n = false
+  | _ => True
 
 /-- Local closure values already carry registered names at call time. Only
 the callable value needs this lookup. Captures and arguments are translated
@@ -395,7 +408,7 @@ theorem call_fun_renamed {names : ModuleNames} {runtime : Runtime World}
     (compat : EncodingCompatible (forward names) runtime worldMap) (source : LiftGuard.SourceProgram)
     (unique : ∀ m, ((names m).map Prod.snd).Nodup)
     (s : State World) (callee : FullVal) (args : List FullVal) (mode : CallMode)
-    (named : CallableNamed names callee) :
+    (named : CallableNamed names callee) (notApply : ExportNotApply runtime callee) :
     callFun runtime (canonicalModules names source).tables.exports
       (canonicalModules names source).tables.funs (stateWith (forward names) worldMap s)
       (value (forward names) callee) (values (forward names) args) mode =
@@ -425,7 +438,7 @@ theorem call_fun_renamed {names : ModuleNames} {runtime : Runtime World}
     | exported m f arity =>
       simp only [funRef]
       split
-      · rw [invoke_export_renamed compat]
+      · rw [invoke_export_renamed compat _ _ _ _ _ _ _ _ (by rename_i fits; rwa [show args.length = arity by simpa [values_length] using fits])]
       · exact congrArg
           (fun step => (step.prepend [.evFunCall (.exported m f arity) (values rename args)]).prepend
             (trace rename (s.charge runtime 1).1)) (arityFault (.exported m f arity))

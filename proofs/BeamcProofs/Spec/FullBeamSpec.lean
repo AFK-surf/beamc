@@ -83,7 +83,7 @@ def exec (runtime : Runtime World) (p : Program) (s : State World) :
     | none => .stuck
   | .callExt modAtom funAtom args mode =>
     match args.mapM (Src.read s.frame.regs) with
-    | some values => callExt runtime p.exports s modAtom funAtom values mode
+    | some values => callExt runtime p.exports p.funs s modAtom funAtom values mode
     | none => .stuck
   | .callFun funArg args mode =>
     match funArg.read s.frame.regs, args.mapM (Src.read s.frame.regs) with
@@ -91,7 +91,7 @@ def exec (runtime : Runtime World) (p : Program) (s : State World) :
     | _, _ => .stuck
   | .apply modArg funArg args mode =>
     match modArg.read s.frame.regs, funArg.read s.frame.regs, args.mapM (Src.read s.frame.regs) with
-    | some modVal, some funVal, some values => apply runtime p.exports s modVal funVal values mode
+    | some modVal, some funVal, some values => apply runtime p.exports p.funs s modVal funVal values mode
     | _, _, _ => .stuck
   | .waitTimeout resume timeout =>
     match timeout.read s.frame.regs with

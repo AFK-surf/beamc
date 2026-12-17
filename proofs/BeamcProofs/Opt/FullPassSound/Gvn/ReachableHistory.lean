@@ -9,26 +9,29 @@ open BeamcCore.Opt
 open CoreToFullSsa (blockPc slot)
 
 /-- If this transfer crosses a static builtin import, the write is an
-actual single machine step. A suspended call instead resumes its caller. -/
+actual single machine step. A suspended call instead resumes its caller. An import named
+`erlang:apply/2,3` is no static builtin import: `invokeExport` unwraps it first. -/
 def ReferenceBuiltinTransition (runtime : Runtime World) (program : Program)
     (before after : State World) : Prop :=
   ∀ {m n : Nat} {operands : List Operand} {mode : CallMode},
     (program.blocks before.currentModule)[before.frame.point.pc]? =
       some (.control (.callImport m n operands mode)) →
+    runtime.isApply m n operands.length = false →
     program.exports m n operands.length = .builtin →
     ∃ trace, step runtime program before = .next trace after
 
-def NoBuiltinImport (program : Program) (term : Term) : Prop :=
+def NoBuiltinImport (runtime : Runtime World) (program : Program) (term : Term) : Prop :=
   ∀ {m n : Nat} {operands : List Operand} {mode : CallMode},
-    term = .callImport m n operands mode → program.exports m n operands.length ≠ .builtin
+    term = .callImport m n operands mode → runtime.isApply m n operands.length = false →
+    program.exports m n operands.length ≠ .builtin
 
 theorem ReferenceBuiltinTransition.no_import {runtime : Runtime World} {program : Program}
     {before after : State World} {term : Term}
     (loaded : (program.blocks before.currentModule)[before.frame.point.pc]? = some (.control term))
-    (excluded : NoBuiltinImport program term) : ReferenceBuiltinTransition runtime program before after := by
-  intro m n operands mode read resolved
+    (excluded : NoBuiltinImport runtime program term) : ReferenceBuiltinTransition runtime program before after := by
+  intro m n operands mode read notApply resolved
   have isImport := Block.control.inj (Option.some.inj (loaded.symm.trans read))
-  exact (excluded isImport resolved).elim
+  exact (excluded isImport notApply resolved).elim
 
 /-- Every proper prefix of a concrete activation history occurred in the
 program. The current state's reachability is supplied by the machine
@@ -63,7 +66,7 @@ theorem ReachableReferenceRun.take_local {program : Program} {f : ssa.SsaFunctio
     (takes : ssaLocalStep runtime program before = .next trace after) :
     ReachableReferenceRun code.cfg runtime program initial args callers after := by
   obtain ⟨writes, transfer, edge⟩ := history.run.local_transfer code noHandlers takes
-  exact history.take reachable transfer (fun _ _ => ⟨_, (scopedStep_next.mp takes).1⟩) edge
+  exact history.take reachable transfer (fun _ _ _ => ⟨_, (scopedStep_next.mp takes).1⟩) edge
 
 theorem ReachableReferenceRun.resume_call {program : Program} {f : ssa.SsaFunction} {base : Nat}
     {runtime : Runtime World} {initial : Process World} {args : List FullVal} {callers : List Continuation}

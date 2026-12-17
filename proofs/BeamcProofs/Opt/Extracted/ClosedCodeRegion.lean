@@ -25,22 +25,36 @@ private theorem OperandMayRead.of_read {operand : Operand} {value : FullVal} {re
   | param => trivial
   | constant => exact Option.some.inj read
 
+/-- `erlang:apply/2,3` by name over an atom table (`Runtime.isApply` over `runtime.atomNames`). -/
+def applyName (table : List String) (modAtom funAtom arity : Nat) : Bool :=
+  table[modAtom]? == some "erlang" && table[funAtom]? == some "apply" && (arity == 2 || arity == 3)
+
+theorem isApply_eq_applyName {World : Type} (runtime : Runtime World) (modAtom funAtom arity : Nat) :
+    runtime.isApply modAtom funAtom arity = applyName runtime.atomNames modAtom funAtom arity := rfl
+
+/-- The lookups a call of `M:F/N` can make: the export entry itself and, when `M:F/N` is
+`erlang:apply/2,3` by the program's atom table, every lookup its unwrapping may reach. -/
+def CallLookup (inside : Point → Prop) (source target : Program) (modAtom funAtom arity : Nat) : Prop :=
+  ExportLookup inside source.exports target.exports modAtom funAtom arity ∧
+    (applyName source.atomTable modAtom funAtom arity = true →
+      WholeLookup inside source.exports target.exports source.funs target.funs)
+
 /-- The conditions of a call that a protected row runs. -/
 def ClosedCallTerm (inside : Point → Prop) (source target : Program) (point : Point) : Term → Prop
   | .callDirect pc _ mode | .callWorker pc _ _ mode =>
     inside (pointAt point pc) ∧ ReturnAddressInside inside point mode
   | .callImport m n args mode =>
-    ReturnAddressInside inside point mode ∧ ExportLookup inside source.exports target.exports m n args.length
+    ReturnAddressInside inside point mode ∧ CallLookup inside source target m n args.length
   | .callApply modOperand funOperand args mode =>
     ReturnAddressInside inside point mode ∧
       ∀ m n, OperandMayRead modOperand (.atom m) → OperandMayRead funOperand (.atom n) →
-        ExportLookup inside source.exports target.exports m n args.length
+        CallLookup inside source target m n args.length
   | .callClosure operand args mode =>
     ReturnAddressInside inside point mode ∧
       (∀ m index captures, OperandMayRead operand (.fn (.local m index args.length) captures) →
         LocalLookup inside source.funs target.funs m index args.length captures.length) ∧
       (∀ m n captures, OperandMayRead operand (.fn (.exported m n args.length) captures) →
-        ExportLookup inside source.exports target.exports m n args.length)
+        CallLookup inside source target m n args.length)
   | _ => False
 
 /-- Check the instruction's explicit targets and fallthrough statically.
@@ -55,17 +69,17 @@ def ClosedInstruction (inside : Point → Prop) (source target : Program) (point
   | .control (.callDirect pc _ mode) | .control (.callWorker pc _ _ mode) =>
     inside (pointAt point pc) ∧ ReturnAddressInside inside point mode
   | .control (.callImport m n args mode) =>
-    ReturnAddressInside inside point mode ∧ ExportLookup inside source.exports target.exports m n args.length
+    ReturnAddressInside inside point mode ∧ CallLookup inside source target m n args.length
   | .control (.callApply modOperand funOperand args mode) =>
     ReturnAddressInside inside point mode ∧
       ∀ m n, OperandMayRead modOperand (.atom m) → OperandMayRead funOperand (.atom n) →
-        ExportLookup inside source.exports target.exports m n args.length
+        CallLookup inside source target m n args.length
   | .control (.callClosure operand args mode) =>
     ReturnAddressInside inside point mode ∧
       (∀ m index captures, OperandMayRead operand (.fn (.local m index args.length) captures) →
         LocalLookup inside source.funs target.funs m index args.length captures.length) ∧
       (∀ m n captures, OperandMayRead operand (.fn (.exported m n args.length) captures) →
-        ExportLookup inside source.exports target.exports m n args.length)
+        CallLookup inside source target m n args.length)
   | .control (.recvWait resume _) | .control (.recvWaitForever resume) =>
     inside (pointAt point resume) ∧ inside (pointAt point (point.pc + 1))
   | .control (.installHandler _ target _) =>
@@ -166,6 +180,7 @@ private theorem argument_count {regs : RegFile} {args : List Operand} {values : 
 
 private theorem control_checked {World : Type} {runtime : Runtime World} {source target : Program}
     {inside : Point → Prop} {s : State World} {term : Term}
+    (atoms : runtime.atomNames = source.atomTable)
     (closed : ClosedInstruction inside source target s.frame.point (.control term))
     (started : StateInside inside s) :
     execTerm runtime source s term = execTerm runtime target s term ∧
@@ -207,9 +222,8 @@ private theorem control_checked {World : Type} {runtime : Runtime World} {source
     | some values =>
       simp only [execTerm, read]
       have count := argument_count read
-      refine started.callExt ?_ closed.1
-      rw [count]
-      exact closed.2
+      have look : CallLookup inside source target m n values.length := by rw [count]; exact closed.2
+      exact started.callExt look.1 (fun h => look.2 (by rwa [isApply_eq_applyName, atoms] at h)) closed.1
   | callApply modOperand funOperand args mode =>
     cases readMod : modOperand.read s.frame.regs with
     | none => simp [execTerm, readMod, Stays]
@@ -222,10 +236,16 @@ private theorem control_checked {World : Type} {runtime : Runtime World} {source
         | some values =>
           simp only [execTerm, readMod, readFun, readArgs]
           have count := argument_count readArgs
-          refine started.apply ?_ closed.1
-          intro m n modIs funIs
-          rw [count]
-          exact closed.2 m n (modIs ▸ OperandMayRead.of_read readMod) (funIs ▸ OperandMayRead.of_read readFun)
+          have look : ∀ m n, modVal = .atom m → funVal = .atom n →
+              CallLookup inside source target m n values.length := by
+            intro m n modIs funIs
+            rw [count]
+            exact closed.2 m n (modIs ▸ OperandMayRead.of_read readMod) (funIs ▸ OperandMayRead.of_read readFun)
+          refine started.apply ?_ ?_ closed.1
+          · intro m n modIs funIs
+            exact (look m n modIs funIs).1
+          · intro m n modIs funIs h
+            exact (look m n modIs funIs).2 (by rwa [isApply_eq_applyName, atoms] at h)
   | callClosure operand args mode =>
     cases readFun : operand.read s.frame.regs with
     | none => simp [execTerm, readFun, Stays]
@@ -235,7 +255,7 @@ private theorem control_checked {World : Type} {runtime : Runtime World} {source
       | some values =>
         simp only [execTerm, readFun, readArgs]
         have count := argument_count readArgs
-        refine started.callFun ?_ ?_ closed.1
+        refine started.callFun ?_ ?_ ?_ closed.1
         · intro m index captures isLocal
           rw [count]
           have reads := OperandMayRead.of_read readFun
@@ -245,7 +265,12 @@ private theorem control_checked {World : Type} {runtime : Runtime World} {source
           rw [count]
           have reads := OperandMayRead.of_read readFun
           rw [isExported, count] at reads
-          exact closed.2.2 m n captures reads
+          exact (closed.2.2 m n captures reads).1
+        · intro m n captures isExported h
+          have reads := OperandMayRead.of_read readFun
+          rw [isExported, count] at reads
+          rw [count] at h
+          exact (closed.2.2 m n captures reads).2 (by rwa [isApply_eq_applyName, atoms] at h)
   | recvWait resume timeout =>
     refine ⟨rfl, ?_⟩
     simp only [execTerm]
@@ -377,6 +402,7 @@ private theorem caughtCall_stays {World : Type} {s : State World} {inside : Poin
 
 private theorem ext_checked {World : Type} {runtime : Runtime World} {source target : Program}
     {inside : Point → Prop} {s : State World} {body : ExtBlock}
+    (atoms : runtime.atomNames = source.atomTable)
     (closed : ClosedInstruction inside source target s.frame.point (.ext body))
     (started : StateInside inside s) :
     execExt runtime source s body = execExt runtime target s body ∧
@@ -412,7 +438,7 @@ private theorem ext_checked {World : Type} {runtime : Runtime World} {source tar
         simp only [inner, List.mem_singleton] at member
         subst member
         exact closed.2.1
-      obtain ⟨same, stays⟩ := control_checked (runtime := runtime) (s := inner) closed.2.2.control innerStarted
+      obtain ⟨same, stays⟩ := control_checked (runtime := runtime) (s := inner) atoms closed.2.2.control innerStarted
       rename_i guard
       simp only [Bool.or_eq_true, Bool.not_eq_true', not_or, Bool.not_eq_false] at guard
       refine ⟨by rw [same], caughtCall_stays closed.2.1 started _ stays ?_⟩
@@ -463,23 +489,28 @@ private theorem ext_checked {World : Type} {runtime : Runtime World} {source tar
       | trivial
       | exact ⟨⟨closed, started.frame.handlers⟩, started.callers, started.edges⟩
       | exact (started.apply (runtime := runtime) (source := nifExports) (target := nifExports)
-          (mode := .tail) (fun _ _ _ _ => ⟨rfl, fun _ found => by simp [nifExports] at found⟩) trivial).2
+          (sourceFuns := nifFuns) (targetFuns := nifFuns) (mode := .tail)
+          (fun _ _ _ _ => ⟨rfl, fun _ found => by simp [nifExports] at found⟩)
+          (fun _ _ _ _ _ => ⟨fun _ _ _ => ⟨rfl, fun _ found => by simp [nifExports] at found⟩,
+            fun _ _ _ _ => ⟨rfl, fun _ found => by simp [nifFuns] at found⟩⟩) trivial).2
 
 private theorem exec_checked {World : Type} {runtime : Runtime World} {source target : Program}
     {inside : Point → Prop} {s : State World} {row : Block}
+    (atoms : runtime.atomNames = source.atomTable)
     (closed : ClosedInstruction inside source target s.frame.point row)
     (started : StateInside inside s) :
     exec runtime source s row = exec runtime target s row ∧ Stays inside (exec runtime source s row) := by
   cases row with
   | prim => exact ⟨rfl, prim_stays closed started⟩
-  | control term => exact control_checked closed started
-  | ext body => exact ext_checked closed started
+  | control term => exact control_checked atoms closed started
+  | ext body => exact ext_checked atoms closed started
 
 /-- The step agrees exactly and keeps both running and suspended frames in
-the region, so a blocked receive may resume under the same invariant. -/
+the region, so a blocked receive may resume under the same invariant. The runtime reads atom
+names through the source's table (`erlang:apply/2,3` is unwrapped by name, `CallLookup`). -/
 theorem ClosedCodeRegion.step_eq_and_stays {World : Type} (runtime : Runtime World)
     {source target : Program} (region : ClosedCodeRegion source target)
-    {s : State World} (started : region.Starts s) :
+    (atoms : runtime.atomNames = source.atomTable) {s : State World} (started : region.Starts s) :
     step runtime source s = step runtime target s ∧ Stays region.inside (step runtime source s) := by
   simp only [step, State.currentModule]
   have same := region.agree s.frame.point started.frame.point
@@ -488,18 +519,19 @@ theorem ClosedCodeRegion.step_eq_and_stays {World : Type} (runtime : Runtime Wor
   | some row =>
     have closed := region.closed s.frame.point started.frame.point row fetched
     simp only [← same, fetched]
-    exact exec_checked closed started
+    exact exec_checked atoms closed started
 
 /-- Every fuel budget has exactly the same trace and result in the two
 projections when started in the checked region. -/
 theorem ClosedCodeRegion.run_eq {World : Type} {runtime : Runtime World}
     {source target : Program} (region : ClosedCodeRegion source target)
+    (atoms : runtime.atomNames = source.atomTable)
     {start : State World} (started : region.Starts start) (fuel : Nat) :
     TracedStep.run (step runtime source) fuel start = TracedStep.run (step runtime target) fuel start := by
   induction fuel generalizing start with
   | zero => rfl
   | succ fuel ih =>
-    obtain ⟨same, stays⟩ := region.step_eq_and_stays runtime started
+    obtain ⟨same, stays⟩ := region.step_eq_and_stays runtime atoms started
     simp only [TracedStep.run, ← same]
     cases next : step runtime source start with
     | next trace state =>
@@ -510,12 +542,13 @@ theorem ClosedCodeRegion.run_eq {World : Type} {runtime : Runtime World}
 
 theorem ClosedCodeRegion.refines {World : Type} {runtime : Runtime World}
     {source target : Program} (region : ClosedCodeRegion source target)
+    (atoms : runtime.atomNames = source.atomTable)
     {start : State World} (started : region.Starts start) :
     ForwardRewrite.Refines runtime source target start start := by
   refine ⟨?_, ?_⟩
   · rintro _ ⟨events, ⟨fuel, ran⟩, visible⟩
-    exact ⟨events, ⟨fuel, (congrArg Prod.fst (region.run_eq started fuel)).trans ran⟩, visible⟩
+    exact ⟨events, ⟨fuel, (congrArg Prod.fst (region.run_eq atoms started fuel)).trans ran⟩, visible⟩
   · intro fuel trace _ ran
-    exact ⟨fuel, trace, (region.run_eq started fuel).trans ran, rfl⟩
+    exact ⟨fuel, trace, (region.run_eq atoms started fuel).trans ran, rfl⟩
 
 end BeamcProofs.Opt.Extracted
