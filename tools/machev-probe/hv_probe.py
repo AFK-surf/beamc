@@ -66,7 +66,7 @@ VERDICTS = {
     "RowSem.makeFun.3": ("∃ f index caps, prog.funcAt", "hv:ROW-REPR-BIFDIRECT-APPLY", "a capture without a FullRepr leaves the row with no successor; C16 checks the cell (code = x-entry, arity / num_free, captures equal x0..x(nfree-1) as decoded terms, module and index, OffSeparated) on sfrows, not that each capture has a FullRepr, nor on hello88"),
     "RowSem.applyFun.1": ("FullRepr (heapView arch prog s) (arch.arg s.m 1) fv", "hv:ROW-REPR-BIFDIRECT-APPLY", "C17 only counts an HDR_FUN without a FullRepr (c17-fun-no-repr-row-not-covered), on sfrows"),
     "RowSem.applyFun.2": ("(arch.arg s.m 2).toNat = vals.length", "probe:C17", ""),
-    "RowSem.applyFun.3": ("vals.length ≤ abi.xRegs", "probe:C17", "arity + nfree > 16: counted, the row has no behaviour there"),
+    "RowSem.applyFun.3": ("vals.length ≤ abi.xMax", "probe:C17", "arguments past x15 read through ctx.x_extra (c17-xextra); past CTX_X_MAX_ARGS counted c17-beyond-max-args; captures written past x15 are outside ApplyFunCapsFit (c17-xextra-write-premise-out)"),
     "RowSem.applyFun.4": ("ArgsRepr (heapView arch prog s)", "hv:ROW-REPR-BIFDIRECT-APPLY", "C17 checks x0..x(arity-1) unchanged as decoded terms, not that each has a FullRepr"),
     "RowSem.applyFun.5": ("match fv with | .fn (.local m index arity) caps", "probe:C17", "local closure / badarity / badfun; an exported fun is the row's False case (counted)"),
     "RowSem.bifDirect.1": ("prog.bifOfKey", "probe:C11", "the key decodes to a direct_bif.rs id on every call (rt-rows)"),
