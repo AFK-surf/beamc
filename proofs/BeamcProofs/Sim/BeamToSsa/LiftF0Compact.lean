@@ -23,9 +23,16 @@ result, no exception edge, and meets `direct` (callee, argument count) like a di
 A closure creation (`make_fun3`, 171) meets `made` (callee, capture count), and a non-tail
 closure call with no exception edge (`call_fun` / `call_fun2`, 75 / 178) is a row too; a caller that
 needs nothing of closure creations takes `fun _ _ => True`. -/
+/-- The primitives an F0 row may call (`Prim d op args none`): a whitelist, one line per
+`PrimOp`. `NifStart` is the `-nifs` stub's check (`lift_nif_start`, NIFSTART-ADMIT). -/
+def F0Prim : ssa.PrimOp → Prop
+  | .NifStart => True
+  | _ => False
+
 def F0Emit (direct made : ssa.FuncId → Nat → Prop) : ssa.SsaInstr → Prop
   | .ConstSmall _ _ | .ConstAtom _ _ | .ConstNil _ | .ConstLiteral _ _ | .Line _ | .RedsCheck _
   | .HeapCheck _ => True
+  | .Prim _ op _ none => F0Prim op
   | .CallDirect dsts c args none => dsts.val.length = 1 ∧ direct c args.val.length
   | .MakeFun _ id free => made id free.val.length
   | .CallFun _ _ _ none => True
@@ -37,7 +44,7 @@ function head's `func_info`) raises, with class `error`, and a direct tail call 
 `fun _ _ => True`. -/
 def F0TermOk (direct : ssa.FuncId → Nat → Prop) (avoid here : Nat) : ssa.SsaTerm → Prop
   | .TailCallDirect c args => direct c args.val.length
-  | .Return _ | .Jump _ _ | .TailCallBif _ _ _ | .TailCallApply _ _ _ | .TailCallFun _ _ | .Unreachable => True
+  | .Return _ | .Jump _ _ | .Branch _ _ _ _ _ | .TailCallBif _ _ _ | .TailCallApply _ _ _ | .TailCallFun _ _ | .Unreachable => True
   | .Raise cls _ => here = avoid ∧ cls = beamc_core.abi.EXC_ERROR
   | _ => False
 
@@ -50,12 +57,14 @@ theorem instr_edge_f0 {ins : ssa.SsaInstr} (shape : F0Emit direct made ins) : ss
   cases ins <;> try simp_all [F0Emit, ssa.verify.instr_edge]
   case CallDirect exc => cases exc <;> simp_all [F0Emit, ssa.verify.instr_edge]
   case CallFun exc => cases exc <;> simp_all [F0Emit, ssa.verify.instr_edge]
+  case Prim exc => cases exc <;> simp_all [F0Emit, ssa.verify.instr_edge]
 
 theorem set_instr_edge_f0 {ins : ssa.SsaInstr} (shape : F0Emit direct made ins) (map : Slice U32) :
     ssa.verify.set_instr_edge ins map = ok ins := by
   cases ins <;> try simp_all [F0Emit, ssa.verify.set_instr_edge]
   case CallDirect exc => cases exc <;> simp_all [F0Emit, ssa.verify.set_instr_edge]
   case CallFun exc => cases exc <;> simp_all [F0Emit, ssa.verify.set_instr_edge]
+  case Prim exc => cases exc <;> simp_all [F0Emit, ssa.verify.set_instr_edge]
 
 private theorem remap_instrs_f0 {map : alloc.vec.Vec U32} {instrs result : alloc.vec.Vec ssa.SsaInstr}
     (rows : ∀ ins ∈ instrs.val, F0Emit direct made ins)
@@ -92,7 +101,8 @@ private theorem remap_instrs_f0 {map : alloc.vec.Vec U32} {instrs result : alloc
 wherever compaction placed the `func_info` block. -/
 def F0TermOut (direct : ssa.FuncId → Nat → Prop) : ssa.SsaTerm → Prop
   | .TailCallDirect c args => direct c args.val.length
-  | .Return _ | .Jump _ _ | .TailCallBif _ _ _ | .TailCallApply _ _ _ | .TailCallFun _ _ | .Unreachable => True
+  | .Return _ | .Jump _ _ | .Branch _ _ _ _ _ | .TailCallBif _ _ _ | .TailCallApply _ _ _ | .TailCallFun _ _
+  | .Unreachable => True
   | .Raise cls _ => cls = beamc_core.abi.EXC_ERROR
   | _ => False
 
@@ -131,7 +141,14 @@ theorem remap_term_out {avoid here : Nat} {t moved : ssa.SsaTerm} {map : Slice U
     simp only [ssa.verify.remap_term] at run
     obtain rfl := Result.ok_injective run
     trivial
-  | Branch _ _ _ _ _ => exact allowed.elim
+  | Branch _ _ _ _ _ =>
+    simp only [ssa.verify.remap_term] at run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain rfl := Result.ok_injective run
+    trivial
   | Switch _ _ _ _ _ => exact allowed.elim
   | TailCallFun _ _ =>
     simp only [ssa.verify.remap_term] at run

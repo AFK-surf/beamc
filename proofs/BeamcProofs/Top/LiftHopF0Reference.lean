@@ -135,6 +135,10 @@ theorem refFunctionExt_of_rows {link : CoreToFullSsa.Link} {f : BeamcCore.Opt.ss
       cases exc
       · trivial
       · simp only [LiftF0Compact.F0Emit] at emit
+    case Prim d op args exc =>
+      -- NIFSTART-LINK: `RefInstr link f (.Prim d .NifStart [m, f, a] none)` is C3's NifStart link
+      -- (`instrExt_nifStart_query`, OPT_IN_LINK_OPEN NifStart; Draft 12-19 12:00). Open until then.
+      sorry
   · obtain ⟨k, atK⟩ := List.getElem?_of_mem member
     have inside := (List.getElem?_eq_some_iff.mp atK).1
     have termOk := (blocksOk k inside).1
@@ -148,6 +152,9 @@ theorem refFunctionExt_of_rows {link : CoreToFullSsa.Link} {f : BeamcCore.Opt.ss
     case Jump target args =>
       obtain ⟨ht, arity, _⟩ := termOk
       exact ⟨_, List.getElem?_eq_getElem ht, arity⟩
+    case Branch cond yes ys no ns =>
+      obtain ⟨_, ⟨ht, arity, _⟩, ⟨ht', arity', _⟩⟩ := termOk
+      exact ⟨⟨_, List.getElem?_eq_getElem ht, arity⟩, ⟨_, List.getElem?_eq_getElem ht', arity'⟩⟩
     case TailCallDirect c args => exact nd c args rfl
     case Raise cls reason => exact ⟨reason, by rw [out]⟩
 
