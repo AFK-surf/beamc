@@ -90,6 +90,53 @@ theorem collectsAt_of_related {arch : Arch} {abi : Abi} {prog : Prog} {tbl : Abi
     exact this
   exact ⟨roots, safepointOf _ _ roots ⟨c, call⟩⟩
 
+/-- **`PreHere` on the related states** (`THUNK-RETURN-ROWPRE`, K2): at a runtime call ahead past
+`Label`s, the state is in the called row's domain. The `Label`s up to the call are steps whose
+states are related too (`RankedSimulationRel.replay`), and the related state at the call meets the
+row's `pre` (`PreAt`, the hop's in-flight invariant); `RowSem.pre` reads no pc (`RowSem.pre_adv`),
+so it holds before the `Label`s. -/
+theorem preHere_of_related {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
+    {runtime : Runtime W} {S : Type} {srcEdge : S → Trace → S → Prop}
+    {srcEnds : S → Trace → Final → Prop}
+    (hop : RankedSimulationRel (MachEvStep arch abi prog tbl runtime) (MachEv.Ends arch abi prog tbl)
+      srcEdge srcEnds)
+    (hopPre : ∀ {m s owed}, hop.related m s owed → PreAt arch abi prog tbl m) :
+    ∀ (n : Nat) {m : MachEv.State W} {s : S} {owed : Trace}, hop.related m s owed →
+      ∀ ops, prog.funcs[m.func]? = some ops → ops.length - m.m.pc = n →
+      m.outcome = .running → ∀ c, tbl.calleeAt prog m.func (nextNonLabel ops m.m.pc) = some c →
+        (tbl.row c).sem.pre arch abi prog m := by
+  intro n
+  induction n using Nat.strong_induction_on with
+  | _ n ih =>
+    intro m s owed related ops hops hn running c hc
+    by_cases lbl : ∃ l, ops[m.m.pc]? = some (.Label l)
+    · obtain ⟨l, hl⟩ := lbl
+      have lt : m.m.pc < ops.length := (List.getElem?_eq_some_iff.mp hl).1
+      let m1 : MachEv.State W := { m with m := m.m.adv }
+      have step : MachEvStep arch abi prog tbl runtime m [] m1 :=
+        .localOp running hops (.label hl) (HeapLimitKept.of_mem rfl)
+      have path : RelSeg (MachEvStep arch abi prog tbl runtime) m 1 [] m1 := by
+        simpa using RelSeg.cons step (RelSeg.nil m1)
+      obtain ⟨_, _, _, _, _, related1, _⟩ := hop.replay path related
+      have hc1 : tbl.calleeAt prog m1.func (nextNonLabel ops m1.m.pc) = some c := by
+        show tbl.calleeAt prog m.func (nextNonLabel ops m.m.adv.pc) = some c
+        simp only [MState.adv]
+        rw [nextNonLabel_label hl]
+        exact hc
+      have pre1 := ih (ops.length - m1.m.pc) (by simp only [m1, MState.adv]; omega) related1 ops
+        hops rfl running c hc1
+      exact (RowSem.pre_adv _ m).mp pre1
+    · have e : nextNonLabel ops m.m.pc = m.m.pc := by
+        unfold nextNonLabel
+        split
+        · rename_i lt
+          split
+          · rename_i l hl
+            exact absurd ⟨l, by rw [List.getElem?_eq_getElem lt, hl]⟩ lbl
+          · rfl
+        · rfl
+      rw [e] at hc
+      exact hopPre related running c hc
 
 /-- **The second hop gives `GuardLC`** (x86-64): the narrow live hop on the states reachable from
 boot, whose related states satisfy K2's first-hop guard over the object's rows `rows`. -/
@@ -136,8 +183,9 @@ theorem machSim_narrow_live_glc {funIndex : Option BeamcProofs.Opt.Extracted.Cor
   obtain ⟨hop, start, rel, dead⟩ := machSim_narrow_live_lcl (runtime := runtime) archOk abiOk
     (.inl rfl) xretNotEntry chk xretNe linked traces init hfc boot safe
   refine ⟨hop, start, fun {m s owed} related => ?_, dead⟩
-  obtain ⟨g, -, hereF, om, bm, lv⟩ := rel related
-  refine ⟨⟨g, lv⟩, ?_, om, bm⟩
+  obtain ⟨g, -, hereF, -, om, bm, lv⟩ := rel related
+  refine ⟨⟨g, lv⟩, ?_, fun running ops hops c hc =>
+    preHere_of_related hop (fun r => (rel r).2.2.2.1) _ related ops hops rfl running c hc, om, bm⟩
   refine chainHere_of_chainHereF agree entryNoRow rfl noCmp
     (collectsAt_of_related hop (fun r => (rel r).1) safepointOf related)
     (hereF rfl) (fun q rs hq off hoff => ?_)

@@ -922,6 +922,154 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
     (s'.m.regs arch.heapReg).toNat + 8 * (arch.arg s.m 1).toNat ≤ (ctxWord abi s' .heapLimit).toNat
   | .unmodeled, _, _, _, _ => False
 
+/-- **The domain of a row** (`THUNK-RETURN-ROWPRE`): the conditions on the calling state under
+which `RowSem.holds` can have a successor, nothing about the successor, the trace, the world or the
+runtime. `THUNK-RETURN` trusts the runtime only at a call whose state meets its row's `pre`
+(`ThunkReturnX86`; AArch64's slot is `True`), and a certified run meets it at every call (`PreHere`).
+Read before `Label`s too (`PreHere`), so no arm reads the op at the pc. Each arm is a
+conjunction a later row condition extends in place; the heap's well-formedness is not here but a
+state invariant (OPEN HEAPWF). Rule for every arm (Fable 12-17): a row whose `writtenSlots`
+depend on the calling state (its argument registers) has in its `pre` that the written slots lie in
+the caller's frame (below the save area, 8-aligned): `RowSat`'s frame rule has no successor otherwise
+while beamrt writes and returns. `AbiTable.WellFormed` states it for every machine state at the pc,
+which fails for such rows and must become per-state for them; today every row's `writtenSlots` is
+empty. Not in `bifDirect`'s: `F0Builtin`. A key outside it is
+reachable, and beamrt fail-stops there (R-RT-BIF-GATE, exit 78, listed in META-RT `failStopAt`),
+as the model does: a call there needs no successor. -/
+def RowSem.pre (arch : Arch) (abi : Abi) (prog : Prog) : RowSem → State W → Prop
+  | .yield, _ => True
+  | .raise, _ => True
+  | .bifDirect, s =>
+    ∃ modAtom funAtom arity vals,
+      prog.bifOfKey (arch.arg s.m 1).toNat = some (modAtom, funAtom, arity) ∧
+      2 + arity ≤ arch.cArgs.length ∧
+      ArgsRepr (heapView arch prog s) ((List.range arity).map (fun i => arch.arg s.m (2 + i))) vals
+  | .applyMfa unpack exportOf, s =>
+    ∃ modAtom funAtom arity,
+      unpack (arch.arg s.m 1) = some (modAtom, funAtom, arity) ∧ arity ≤ abi.xRegs ∧
+      if F0Builtin (prog.atomName modAtom) (prog.atomName funAtom) arity then
+        ∃ vals, ArgsRepr (heapView arch prog s)
+          ((List.range arity).map (fun i => ctxWord abi s (.xReg i))) vals
+      else (exportOf modAtom funAtom arity).isSome
+  | .grow, _ => True
+  | .makeFun, s =>
+    ∃ f index caps,
+      prog.funcAt (arch.arg s.m 1) = some f ∧ prog.funIndexAt f = some index ∧
+      (arch.arg s.m 3).toNat = caps.length ∧ caps.length ≤ abi.xRegs ∧
+      ArgsRepr (heapView arch prog s) ((List.range caps.length).map (fun i => ctxWord abi s (.xReg i)))
+        caps ∧
+      -- the closure's arity word is a `u32` (`FullRepr.closure`); beamrt truncates and returns
+      (arch.arg s.m 2).toNat < 2 ^ 32
+      -- KNOWN INCOMPLETE (MakeFun is not admitted on main): `caps.length` must also be the image
+      -- row's `num_free` for `f` (beamrt looks the row up by `(x-entry, nfree)`, `program.rs`
+      -- `local_fun`; a miss interns index 0). MakeFun's admission adds `Prog.funFreeAt` bound by
+      -- `ProgOfImage` and the conjunct `prog.funFreeAt f = some caps.length` here (Front B)
+  | .applyFun, s =>
+    ∃ fv vals,
+      FullRepr (heapView arch prog s) (arch.arg s.m 1) fv ∧
+      (arch.arg s.m 2).toNat = vals.length ∧ vals.length ≤ abi.xRegs ∧
+      ArgsRepr (heapView arch prog s) ((List.range vals.length).map (fun i => ctxWord abi s (.xReg i)))
+        vals ∧
+      (∀ k caps, fv = .fn k caps → ∃ m index arity, k = .local m index arity)
+      -- `holds`' arguments-plus-captures bound goes when `x_extra` is modelled (lead 06:22 (A), L1
+      -- with the FunT admission, which rewrites this arm and its `pre` together); the closure being
+      -- this image's lambda is `HeapWF`'s, not here
+  -- `beamrt_gc_alloc(ctx, need)` reads only `need` (argument 1, any u64) of the argument registers and
+  -- returns once `need` words are free (`exports.rs:906-917`); its non-returns (out of memory, a
+  -- pending exit after the collection) are `mayExhaust` / `mayExit`, not functions of the state
+  -- (audit, K2)
+  | .gcAlloc, _ => True
+  | .unmodeled, _ => False
+
+/-- **Where beamrt does not return, inside `pre`** (the (a′) states): a row has no successor there
+and beamrt does not return either. Two kinds. `bifDirect`, a key outside `F0Builtin` (=
+`certified.rs` `ADMITTED`): the **instance** fail-stops (R-RT-BIF-GATE, `bif_fast.rs` `gate_direct`
+→ `fatal::gated`, exit 78, META-RT `failStopAt`). Once #1772's argument-admitted BIF rows (`certified.rs` `ARG_ADMITTED`) land,
+beamrt returns at such keys outside `F0Builtin` (OPEN ARG-ROW-NOT-IN-ROWSEM, owner K2): this arm must then admit them
+(C2's #1790 interface) in the PR that admits `CallBifDirect`, which today is not admitted. `grow`, no room for the frame: the **process**
+ends with `system_limit` (`exports.rs:952-962` `grow_stack_impl` → `stack_exhausted`), which is not
+a modelled terminal yet (OPEN STACK-EXIT / THUNK-RETURN-GROW-STACKEXIT; grow is refused in the
+certified build, CERTIFIED-NO-GROW). Every other row: `True`. `holds` implies `pre ∧ gate`
+(`RowSem.dom_of_holds`); except for the debts marked in `pre`'s makeFun / applyFun arms, `pre ∧ gate`
+is the part of `holds` that reads the calling state only. -/
+def RowSem.gate (arch : Arch) (abi : Abi) (prog : Prog) : RowSem → State W → Prop
+  | .bifDirect, s => ∀ modAtom funAtom arity,
+      prog.bifOfKey (arch.arg s.m 1).toNat = some (modAtom, funAtom, arity) →
+      F0Builtin (prog.atomName modAtom) (prog.atomName funAtom) arity
+  | .grow, s => ∀ frame, prog.opAt s.func s.m.pc = some (.GrowStack frame) →
+      s.stackLo.toNat + abi.stackGuard + 16 + (frame.val + 15) / 16 * 16 ≤
+        (ctxWord abi s .stackLimit).toNat
+  | _, _ => True
+
+/-- A local closure's arity is a `u32` (no legacy word represents a local closure). -/
+theorem FullRepr.local_arity_lt {h : HeapView} {w : BitVec 64} {m index arity : Nat}
+    {caps : List FullVal} (r : FullRepr h w (.fn (.local m index arity) caps)) : arity < 2 ^ 32 := by
+  cases r with
+  | legacy hl _ =>
+    obtain ⟨old, -, hof⟩ := hl
+    cases old <;> simp [FullVal.ofVal] at hof
+  | closure _ _ _ _ _ _ _ _ ha => exact ha
+
+/-- **`pre` is no stronger than `holds`' domain**: every state with a successor meets it. -/
+theorem RowSem.pre_of_holds {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W}
+    {sem : RowSem} {s : State W} {tr : Trace} {w₁ : W} {s' : State W}
+    (h : sem.holds arch abi prog runtime s tr w₁ s') : sem.pre arch abi prog s := by
+  cases sem with
+  | yield => trivial
+  | raise => trivial
+  | bifDirect =>
+    obtain ⟨m, f, a, vals, -, hk, hlen, -, hargs, -⟩ := h
+    exact ⟨m, f, a, vals, hk, hlen, hargs⟩
+  | applyMfa unpack exportOf =>
+    obtain ⟨m, f, a, hun, har, br⟩ := h
+    refine ⟨m, f, a, hun, har, ?_⟩
+    by_cases hb : F0Builtin (prog.atomName m) (prog.atomName f) a
+    · rw [if_pos hb] at br ⊢
+      obtain ⟨vals, -, hargs, -⟩ := br
+      exact ⟨vals, hargs⟩
+    · rw [if_neg hb] at br ⊢
+      cases hx : exportOf m f a with
+      | none => rw [hx] at br; exact br.elim
+      | some _ => rfl
+  | grow => trivial
+  | makeFun =>
+    obtain ⟨-, -, f, index, caps, h1, h2, h3, h4, h5, h6⟩ := h
+    exact ⟨f, index, caps, h1, h2, h3, h4, h5, FullRepr.local_arity_lt h6⟩
+  | applyFun =>
+    obtain ⟨fv, vals, h1, h2, h3, h4, br⟩ := h
+    refine ⟨fv, vals, h1, h2, h3, h4, ?_⟩
+    rintro k caps rfl
+    cases k with
+    | «local» m index arity => exact ⟨m, index, arity, rfl⟩
+    | _ => exact br.elim
+  | gcAlloc => trivial
+  | unmodeled => exact h.elim
+
+/-- **`pre ∧ gate` is necessary for a successor**: the calling-state part of `holds`. Its converse,
+that beamrt returns a successor wherever `pre ∧ gate` holds, is beamrt's behaviour (META-RT,
+trusted), not a Lean fact; that `pre ∧ gate` is all `holds` asks of the calling state is checked
+arm by arm, including the input conditions inside its output conjuncts (Draft §2.4). -/
+theorem RowSem.dom_of_holds {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W}
+    {sem : RowSem} {s : State W} {tr : Trace} {w₁ : W} {s' : State W}
+    (h : sem.holds arch abi prog runtime s tr w₁ s') :
+    sem.pre arch abi prog s ∧ sem.gate arch abi prog s := by
+  refine ⟨RowSem.pre_of_holds h, ?_⟩
+  cases sem with
+  | bifDirect =>
+    obtain ⟨m, f, a, -, -, hk, -, f0, -⟩ := h
+    intro m' f' a' hk'
+    rw [hk] at hk'
+    obtain ⟨rfl, rfl, rfl⟩ : m = m' ∧ f = f' ∧ a = a' := by
+      simp only [Option.some.injEq, Prod.mk.injEq] at hk'; exact hk'
+    exact f0
+  | grow =>
+    obtain ⟨-, -, frame, hop, h1, h2⟩ := h
+    intro frame' hop'
+    rw [hop] at hop'
+    cases hop'
+    omega
+  | _ => trivial
+
 /-- The words of the stack written by a row. -/
 def Written (row : AbiRow) (m : MState) (a : Nat) : Prop :=
   ∃ base len, (base, len) ∈ row.writtenSlots m ∧ base.toNat ≤ a ∧ a + 8 ≤ base.toNat + len

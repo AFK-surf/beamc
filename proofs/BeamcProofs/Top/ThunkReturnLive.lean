@@ -1387,7 +1387,7 @@ runs: the native return, `ok` over the argument in `x_regs[0]`, is a `RowSat` su
 under `ApplyMfaPacked`'s row. -/
 theorem thunkReturn_live :
     General.ThunkReturnAllX86 (obj := objF0) modelLive bootRetBV noLiterals := by
-  intro prog tbl hp c off hrel t ms1 hpc running hc csok sep hctx hlo hhi _guard _inmem chain enter
+  intro prog tbl hp c off hrel t ms1 hpc running hc csok _pre sep hctx hlo hhi _guard _inmem chain enter
   exact live_thunk prog tbl hp c off hrel t ms1 hpc running hc csok sep hctx hlo hhi
     (fun h => ⟨(chain h).1, (chain h).2.1⟩) (fun h => (chain h).2.2) enter
 
@@ -1670,6 +1670,31 @@ theorem loadsImage_live :
     loads := rfl
     bifTable := linkF0_bifTable
     thunkReturn := thunkReturn_live }
+
+/-- **The row domain is not degenerate on the witness** (`THUNK-RETURN-ROWPRE`, Fable P2 of #1873):
+every `MachEv` call state that enters `liveState` (the `ApplyMfaPacked` call of `module_info/0`,
+key `erlang:get_module_info/1`) is inside its row's domain (`RowSem.pre`): beamrt returns there
+(`live_returns`), the return is a `RowSat` successor (`live_thunk`), and a successor's `holds`
+gives `pre` (`RowSem.pre_of_holds`). So `pre` does not exclude the witness's returning call. -/
+theorem live_pre (prog : Prog) (tbl : AbiTable Unit)
+    (hp : ProgOfImage Arch.x86 objF0 noLiterals bootRetBV prog tbl)
+    (c : Callee) (off : Nat) (hrel : RelocAtX86 objF0.relocs off (x86CalleeSym c))
+    (ms1 : State Unit) (hpc : liveState.pc = externPc off)
+    (running : ms1.outcome = .running) (hc : tbl.calleeAt prog ms1.func ms1.m.pc = some c)
+    (csok : CallSiteOk Arch.x86 abiReal prog (tbl.row c) c ms1)
+    (sep : Separated Arch.x86 abiReal ms1) (hctx : ms1.m.regs Arch.x86.ctxReg = ms1.proc.ctxAddr)
+    (hlo : ms1.stackLo.toNat ≤ (ms1.m.regs Arch.x86.spReg).toNat)
+    (hhi : (ms1.m.regs Arch.x86.spReg).toNat ≤ ms1.stackTop.toNat)
+    (chain : (tbl.row c).collects = true →
+      GcChain Arch.x86 prog (objRows Arch.x86 objF0) ms1.m.pc ms1 ∧ RootsInStack Arch.x86 prog ms1)
+    (curIn : (tbl.row c).collects = true → CurRootsInStack Arch.x86 prog ms1.m.pc ms1)
+    (enter : X86RtEnter prog (x86Scratch c) ms1 liveState) :
+    (tbl.row c).sem.pre Arch.x86 abiReal prog ms1 := by
+  obtain ⟨out, edge, -, -⟩ := live_returns
+  obtain ⟨tr, s', sat, -⟩ := (live_thunk prog tbl hp c off hrel liveState ms1 hpc running hc csok sep
+    hctx hlo hhi chain curIn enter).1 out _ edge
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, holds, -⟩ := sat
+  exact RowSem.pre_of_holds holds
 
 /-- The joint witness and its three non-degenerate runtime transitions, in one statement. -/
 theorem loadsImage_live_nondegenerate :

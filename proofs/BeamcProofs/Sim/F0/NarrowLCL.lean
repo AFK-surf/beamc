@@ -46,6 +46,7 @@ theorem machSim_narrow_live_lcl {funIndex : Option BeamcProofs.Opt.Extracted.Cor
         MachEv.Guard arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m ∧
           WKAt arch abi prog m ∧
           ChainHereF arch prog (abiTable (W := W) arch thunkOf unpack exportOf) m ∧
+          PreAt arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m ∧
           OffInMem prog m ∧ BinsInMem m ∧ LandingVal arch abi prog m) ∧
       ∀ {m s owed}, hop.related m s owed →
         (¬ ∃ trace m', MachEvStep arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf)
@@ -59,6 +60,6 @@ theorem machSim_narrow_live_lcl {funIndex : Option BeamcProofs.Opt.Extracted.Cor
     xretNotEntry chk xretNe linked traces init hfc boot safe
   exact ⟨hop, start, fun related =>
     let h := rel related
-    ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1, flight_landing h.2.2.2.2.2⟩, dead⟩
+    ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1, h.2.2.2.2.2.1, flight_landing h.2.2.2.2.2.2⟩, dead⟩
 
 end BeamcProofs.Sim.F0.Narrow

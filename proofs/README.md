@@ -223,13 +223,13 @@ Reservations, each with its row:
    (META-DRIVER includes, since the FunT switch #1823, `DriverAgrees`' `obj.localFuns = img.localFuns`:
    the driver leaves the linked local fun rows and their FunT indices as `finish_checked` linked them)
    (README "Runtime assumptions"); `LoadsImage` fields are model clauses, not proved of beamrt.
-   The model agrees with beamrt at every state except a runtime-call state outside the called row's
-   domain (today `ApplyMfaPacked`'s `unpack`, `arity ≤ xRegs`, builtin `ArgsRepr` and non-builtin
-   export conjuncts, `Sim/MachEv.lean:726-752`); there `THUNK-RETURN` is
-   met by a model that fail-stops where beamrt returns, and that a certified run never reaches such a
-   state is not proved yet: OPEN THUNK-RETURN-ROWPRE (FAILSTOP_GAPS). While OPEN FULLREPR-MAP-WF
-   (FAILSTOP_GAPS) is open, also except a call of a row that reads a map argument laid out as beamrt
-   never builds it (unsorted non-literal flat map, HAMT key off its hash position).
+   `THUNK-RETURN` trusts beamrt only inside the called row's domain (`RowSem.pre`); that every call
+   of a certified run is inside it is proved (`PreHere`, #1873). Still trusted (`META-RT`): inside the
+   domain, beamrt's return is a `RowSat` successor (its results have a `FullRepr`: FULLREPR-ALL-TERMS,
+   probe C9); where beamrt does not return it ends as `THUNK-RETURN`'s end clauses allow, and at
+   `RowSem.gate`'s states (the BIF gate, a grow without room) it never returns. MakeFun's `pre` is known incomplete (its `num_free` conjunct is owed by its
+   admission); the heap's well-formedness is OPEN HEAPWF: while it is open, a row that reads a map argument laid out as beamrt never builds it (unsorted non-literal flat map, HAMT key off its hash position) may have a successor that differs from beamrt's. **The theorem does not promise that a
+   certified program never stops**: its progress accepts a fail-stop at any thunk entry.
    Joint satisfiability on a real object: `ThunkReturnLive.loadsImage_live` (objF0, all seven
    fields; its `coherent` is degenerate: on today's certified fragment `Coherent` is vacuous, since
    there is no observable runtime event (CodeQuiet + CERT-RT-RELOCS + THUNK-RETURN's trace equality

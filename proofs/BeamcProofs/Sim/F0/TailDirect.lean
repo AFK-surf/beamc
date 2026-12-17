@@ -78,7 +78,8 @@ theorem MFlight.atTail {u : MachEv.State W} (running : u.outcome = .running) {f 
       fun _ _ rt => let ⟨_, tp⟩ := tailPost_exists arch u.m (prog.consts f.val)
         ⟨[], _, MachEvStep.tailFunc (runtime := rt) running hop thunk inb tp⟩,
       MachEv.noIndirect_of_op hop (by simp) (by simp)⟩, wkAt_of_op hop (by simp [Quiet]),
-      chainHereF_of_op hop (by simp) (calleeAt_of_op hop (by simp) (by simp) (by simp))⟩
+      chainHereF_of_op hop (by simp) (calleeAt_of_op hop (by simp) (by simp) (by simp)),
+      preAt_of_none (calleeAt_of_op hop (by simp) (by simp) (by simp))⟩
   · obtain ⟨rfl, m', hpost, rfl⟩ := step_tailFunc hop e
     rcases post m' hpost with done | ⟨b, h⟩
     · exact .inl (by rw [List.append_nil]; exact done)
@@ -106,7 +107,8 @@ theorem MFlight.atEnter' {u : MachEv.State W} (running : u.outcome = .running) {
       storeKept_of_op hop (by simp) (by simp) (by simp), retKept_of_op hop (by simp) (by simp) (by simp),
       fun _ _ rt => let ⟨m', hpost⟩ := live; ⟨[], _, .frameEnter (runtime := rt) running hop nz room hpost⟩,
       MachEv.noIndirect_of_op hop (by simp) (by simp)⟩, wkAt_enter hop room top,
-      chainHereF_of_op hop (by simp) (calleeAt_of_op hop (by simp) (by simp) (by simp))⟩
+      chainHereF_of_op hop (by simp) (calleeAt_of_op hop (by simp) (by simp) (by simp)),
+      preAt_of_none (calleeAt_of_op hop (by simp) (by simp) (by simp))⟩
   · obtain ⟨rfl, m', hpost, rfl⟩ := step_enter hop nz e
     rcases post m' hpost with done | ⟨b, h⟩
     · exact .inl (by rw [List.append_nil]; exact done)
@@ -228,7 +230,8 @@ theorem entry_done (ok : HopCore W arch abi prog cert p funIndex code thunkOf un
         init.2.2.2.2.2.2.2.2.1
       have callAt := MFlight.atCall (archOk := ok.archOk) (low := FullSsa.step runtime code)
         (R := HopR arch abi prog cert bootSp runtime code) (stop := stop)
-        (s := t) (owed := []) running callee site (chainHereF_grow callee) noExit (fun h => (h rfl).elim)
+        (s := t) (owed := []) running callee site (chainHereF_grow callee) trivial noExit
+        (fun h => (h rfl).elim)
         (.inr (hHalt _ ⟨running, _, callee, site, rfl⟩)) (a := 2) (fun tr sr sat => by
           obtain ⟨rfl, u, run2, pcU, pre⟩ := post tr sr sat
           rcases body u pre (by rw [pcU]; exact bok) with c | ⟨b, h⟩
