@@ -1,6 +1,7 @@
 # hello88: the modules of reading (b) (b2-census, combine.py): hello (programs/hello.erl) and the
 # 81 OTP modules of its boot closure measured on 2026-12-14, plus the six the compiled erl_init entry
 # needs (#1555: erl_init, zlib, erl_tracer, prim_buffer, prim_socket, prim_net). One module per line.
+# This is the measured closure of hello (a run's loaded modules), not a static call-graph closure.
 application
 application_controller
 application_master
