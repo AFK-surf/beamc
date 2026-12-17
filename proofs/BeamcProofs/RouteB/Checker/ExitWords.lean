@@ -348,4 +348,48 @@ theorem raise_ok_sound (wsound : WexpandSoundThm)
   have := rep 0 (by simp [hs]) (by simp [hs1]) x (by simpa [hs] using hx)
   simpa [hs1] using this
 
+/-! ## `W-ALLOC-SOUND` (R3): `AllocWordSound` from the exit state
+
+`alloc_word` (R3, W_ALLOC-ROOM) accepts a fresh tuple / cons only when its object `[a, a+size)`
+lies in this epoch's `[heap0, heap0 + room)` (`P.heap0` / `P.room`, the epoch's `Gc` step) and
+below the final heap top `P.heap`, on one base; `alloc_at` checks that every word of the object is
+written exactly once in `ps.mem` with the wanted value and that every later write elsewhere is on
+the same base and disjoint (offset arithmetic, `disjoint`). `alloc_word_sound` turns that into
+`AllocWordSound` given the exit memory over the region (`AllocExitMem`, LV from `HoldsM.mem` /
+`HoldsM.regs` and P3's `heapPrem_gcAlloc`) and the liveness of the written values (`MemLive`). -/
+
+/-- **(b)** On the epoch's `ALLOC` region below the final heap top, `hv` reads the exit memory: the
+epoch's entry memory `M0` with the epoch's writes `ps.mem` in order (`MachInv.applyWrites`). With
+room, `heap0` is 8-aligned and the region does not wrap. -/
+def AllocExitMem (ps : certcheck_mach.path_check.P) (ρ : Nat → BitVec 64) (hv : HeapView) :
+    Prop :=
+  ps.heap0 ≠ ssa_sym.sym.NONE → 0 < ps.room.val →
+    (ρ ps.heap0.val).toNat % 8 = 0 ∧
+    (ρ ps.heap0.val).toNat + ps.room.val.toNat ≤ 2 ^ 64 ∧
+    ∃ M0 : BeamcProofs.Sim.Memory, ∀ a : Nat, a % 8 = 0 →
+      (ρ ps.heap0.val).toNat ≤ a → a + 8 ≤ (ρ ps.heap0.val).toNat + ps.room.val.toNat →
+      a + 8 ≤ (ρ ps.heap.val).toNat →
+      hv.stable a =
+        BeamcProofs.Sim.Memory.words
+          (BeamcProofs.RouteB.Checker.MachInv.applyWrites ρ M0 ps.mem.val) a
+
+/-- **(a')** Every value the epoch wrote has a live subgraph (`PathVal.value` speaks about the
+fields `alloc_at` compares with the object's words). -/
+def MemLive (Ew : WEnv) (ar' : BeamcCore.Opt.ssa_sym.sym.Arena)
+    (ps : certcheck_mach.path_check.P) : Prop :=
+  ∀ e ∈ ps.mem.val, LiveSub Ew ar' e.2.2
+
+/-- **`W-ALLOC-SOUND`** (R3; statement 12-17, proof due 15:00). -/
+theorem alloc_word_sound (wsound : WexpandSoundThm)
+    {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env}
+    {ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps : certcheck_mach.path_check.P}
+    {Ew : WEnv} {ρ : Nat → BitVec 64} {hv : HeapView}
+    (nov : ar'.overflow = false) (bd : (absArena ar').length < NONE)
+    (pv : PathVal (wArena ar') Ew ρ) (hep : Ew.epoch = ps.epoch.val)
+    (vsem : ValSem f V ar' Ew) (lt : LitsTrue ρ ps.lits)
+    (llive : LitsLive Ew ar' ps.lits) (mlive : MemLive Ew ar' ps)
+    (vle : Ew.view.Le hv) (mem : AllocExitMem ps ρ hv) :
+    AllocWordSound V ps ρ ar' hv := by
+  sorry
+
 end BeamcProofs.RouteB.Checker.ExitWords
