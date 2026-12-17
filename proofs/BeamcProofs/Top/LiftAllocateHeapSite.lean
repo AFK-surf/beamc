@@ -88,13 +88,10 @@ theorem allocateHeap_local_step {World : Type} {runtime : Runtime World} {source
   · rw [afterEq]
     exact ⟨registers.1, registers.2, registers.3, registers.4, registers.5, registers.6⟩
   · rw [afterEq]
-    have sized := site.registerWidth
+    have w : LiftFrame.RegistersSized site.state := site.registerWidth
+    unfold LiftFrame.RegistersSized at w ⊢
     have layEq : ready.lay = site.state.lay := by rw [sameReady]
-    refine ⟨?_, ?_⟩
-    · show ready.regs.val.length = ready.lay.nx.val + ready.lay.ny.val + ready.lay.nf.val
-      rw [lenEq, layEq]; exact sized.1
-    · show ready.regs.val.length ≤ U32.max
-      rw [lenEq]; exact sized.2
+    exact ⟨by simpa [lenEq, layEq] using w.1, by simpa [lenEq] using w.2⟩
   · rw [afterEq, sameReady]
     exact site.handlers
 

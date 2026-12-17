@@ -454,46 +454,6 @@ structure F0Inputs : Prop where
   localCall : LocalCallSiteF0
   applyTail : ApplyTailSiteF0
 
-/-- **The narrow `move` site from an X register.** At a placement whose source instruction is an
-`arith`-family instruction of an F0 program, when the `move` reads an X register. -/
-theorem move_register_f0 (inputs : F0Inputs) (bridge : PlacementDecodesF0)
-    {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {real : RealLift core}
-    {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram} {s t s' : State World}
-    {events : Trace} {instruction : LiftGuard.SourceInstruction}
-    (setting : Setting runtime core real lifted folded) (allowed : F0Only real)
-    (site : FramePlacement core s.frame t.frame)
-    (fetched : folded.fetch s.frame.point = some instruction)
-    (family : instrFamily instruction = .arith)
-    (moves : LiftGuard.sourceStep runtime folded s = .next events s')
-    {ins : beam.BeamInstr} {r : U32} {b : beam.BeamArg} {src : FullBeam.Src} {dst : Nat}
-    (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins) (opcode : ins.opcode.val = 64)
-    (args : ins.args.val = [.XReg r, b]) (srcOk : site.context.src (.XReg r) = some src)
-    (dstOk : Frontend.register b = some dst)
-    (lowered : LiftGuard.lowerSource site.context s.frame.point.pc ins =
-      some [.reference (.exec .move [src] [dst])])
-    (isMove : instruction = .reference (.exec .move [src] [dst])) :
-    ∃ width, ContinuingSite runtime folded lifted core s t width := by
-  have opcode16 : ins.opcode = 64#u16 := UScalar.eq_of_val_eq (by simpa using opcode)
-  have srcEq : src = .reg r.val := by
-    simp only [Frontend.Context.src, Frontend.source, Frontend.register] at srcOk
-    split at srcOk <;> simp_all [Frontend.immediate]
-  subst srcEq
-  obtain ⟨stop, stopAt, within⟩ := inputs.inside runtime core real lifted folded s t setting site ins found (by rw [opcode16]; with_unfolding_all decide)
-  have regs := inputs.below runtime core real lifted folded s t ins setting site stop stopAt within found
-  have srcRange : r.val < site.state.lay.nx.val := regs (.XReg r) (by simp [args])
-  have dstBelow : RegisterBelow site.state.lay b := regs b (by simp [args])
-  have offset := inputs.inBlock runtime core real lifted folded s t ins _ setting allowed site found lowered
-  obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
-  rw [isMove] at fetched
-  obtain ⟨value, sourceRead⟩ := move_read fetched moves
-  rcases register_dst dstOk with ⟨d, rfl, small, rfl⟩ | ⟨d, rfl, _, rfl⟩ | ⟨d, isY, ty, rfl⟩
-  · refine ⟨some 0, .placed site ?_⟩
-    exact move_register_site (dst := .x d) site found opcode16 args dispatch fetched sourceRead srcRange
-      dstBelow ⟨Or.inl small, by omega⟩ stopAt within offset
-  · sorry /- E1 (placed move-Y): a move into a Y register -/
-  · exact absurd rfl (inputs.dstPlain runtime core real lifted folded s.frame t.frame ins _ _ setting allowed site
-      found opcode args d isY ty)
-
 /-- Reading an F0 immediate (`[]`, a small integer, an atom) emits one constant row. -/
 theorem read_constant {state readState : FnLift} {input : LiftInput} {index : Usize} {a : beam.BeamArg}
     {id : ssa.ValId} (src : LiftF0Rows.F0Src a) (immediate : ∀ r, a ≠ .XReg r)
@@ -575,9 +535,9 @@ theorem move_constant_site {runtime : Runtime World} {source : LiftGuard.SourceP
     {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
     (kept : ∀ skip after, FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after) →
       ∀ (id : ssa.ValId) ty, after.val_types.val[id.val]? = some ty → site.fn.val_types.val[id.val]? = some ty)
-    {ins : beam.BeamInstr} {a : beam.BeamArg} {d : U32}
+    {ins : beam.BeamInstr} {a : beam.BeamArg} {dst : Register}
     (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins) (opcode16 : ins.opcode = 64#u16)
-    (args : ins.args.val = [a, .XReg d]) (small : d.val < 1024) (dstRange : (Register.x d).inRange site.state)
+    (args : ins.args.val = [a, dst.operand]) (safe : dst.unaliased site.state) (dstRange : dst.inRange site.state)
     (offset : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     {constant : ssa.lift.TermConstant} {value : FullVal}
     (constantRead : ∀ id readState, FnLift.read site.state site.lifted.input a site.bytecode = ok (.Ok id, readState) →
@@ -586,41 +546,43 @@ theorem move_constant_site {runtime : Runtime World} {source : LiftGuard.SourceP
       site.fn.val_types.val[id.val]? = some .Term →
       CoreToFullSsa.instr site.fn site.base site.entry.params.val instruction (CoreToFullSsa.programLink core funIndex) =
         some (.prim ⟨.move, [.constant value], [CoreToFullSsa.slot site.entry.params.val id], none⟩))
-    (fetched : source.fetch s.frame.point = some (.reference (.exec .move [.lit value] [d.val]))) :
+    (fetched : source.fetch s.frame.point = some (.reference (.exec .move [.lit value] [dst.beamSlot]))) :
     LocalStepSite runtime source program s t site (some 1) := by
   obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
   obtain ⟨skipZero, a', b', id, readState, aAt, bAt, read, write⟩ := move_parts found opcode16 dispatch
   have aEq : a' = a := Result.ok_injective
     (aAt.symm.trans (LiftRegisters.indexed_of_getElem? ins.args 0#usize a (by simp [args])))
-  have bEq : b' = .XReg d := Result.ok_injective
-    (bAt.symm.trans (LiftRegisters.indexed_of_getElem? ins.args 1#usize (.XReg d) (by simp [args])))
+  have bEq : b' = dst.operand := Result.ok_injective
+    (bAt.symm.trans (LiftRegisters.indexed_of_getElem? ins.args 1#usize dst.operand (by simp [args])))
   subst a' b'
   have emitRun := constantRead id readState read
   obtain ⟨made, readRow, built, shape, types, idEq, rowAt, appended⟩ :=
     LiftReadPrefix.emit_constant_shape emitRun valuesFit site.active site.prefixAt
   have sameRegs : readState.regs = site.state.regs := by rw [shape]
   have sameLay : readState.lay = site.state.lay := by rw [shape]
-  have dstRangeRead : (Register.x d).inRange readState := by
-    simpa only [Register.inRange, sameLay] using dstRange
+  have dstRangeRead : dst.inRange readState := by
+    cases dst <;> simpa only [Register.inRange, sameLay] using dstRange
   have sizedRead : RegistersSized readState := by
     obtain ⟨exact, small'⟩ := site.registerWidth
     exact ⟨by rw [sameRegs, sameLay]; exact exact, by rw [sameRegs]; exact small'⟩
-  obtain ⟨afterShape, written⟩ := write_register (dst := .x d) dstRangeRead sizedRead write
+  obtain ⟨afterShape, written⟩ := write_register (dst := dst) dstRangeRead sizedRead write
   have afterBlocks : after.blocks = readState.blocks := by rw [afterShape]
   have afterCur : after.cur = some site.current := by rw [afterShape, shape]; exact site.active
   have nextAt : after.blocks.val[site.current.val]? = some readRow := by rw [afterBlocks]; exact rowAt
-  have writtenSite : after.regs.val = site.state.regs.val.set ((Register.x d).liftSlot site.state) (some id) := by
-    rw [written, sameRegs]; rfl
+  have writtenSite : after.regs.val = site.state.regs.val.set (dst.liftSlot site.state) (some id) := by
+    have slotEq : dst.liftSlot readState = dst.liftSlot site.state := by
+      cases dst <;> simp only [Register.liftSlot, sameLay]
+    rw [written, sameRegs, slotEq]
   have layout : after.lay = site.state.lay := by rw [afterShape, shape]
   have stack : after.hstack = site.state.hstack := by rw [afterShape, shape]
   obtain ⟨next, width, _⟩ := site.lifted.emitsIn_successor site.emission site.active stopAt within dispatch
   have sourcePc : site.context.offsets[next.val]? = some (s.frame.point.pc + 1) := by
     rw [width, skipZero]; simpa using offset
   have registers := LiftPrimDispatchSites.registers_write_fresh (value := value) (entry := site.entry.params.val)
-    (source := s.frame.regs) (target := t.frame.regs) (dst := .x d) dstRange ⟨Or.inl small, by omega⟩ layout writtenSite
+    (source := s.frame.regs) (target := t.frame.regs) (dst := dst) dstRange safe layout writtenSite
     site.registerWidth bound (le_of_eq idEq.symm) site.registers
   have registerWidth := LiftPrimDispatchSites.registers_sized_write site.registerWidth layout (by rw [writtenSite, List.length_set])
-  have handlers := LiftPrimDispatchSites.handlers_advance (sourceRegs := s.frame.regs.write d.val value)
+  have handlers := LiftPrimDispatchSites.handlers_advance (sourceRegs := s.frame.regs.write dst.beamSlot value)
     (targetRegs := t.frame.regs.write (CoreToFullSsa.slot site.entry.params.val id) value) site.handlers stack
   have noEdge := LiftReadPrefix.constant_no_edge built
   have typed : site.fn.val_types.val[id.val]? = some .Term := by
@@ -645,6 +607,7 @@ theorem move_literal_f0 (inputs : F0Inputs) (consts : ConstInputs)
     {ins : beam.BeamInstr} {a b : beam.BeamArg} {src : FullBeam.Src} {dst : Nat}
     (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins) (opcode : ins.opcode.val = 64)
     (args : ins.args.val = [a, b]) (f0src : LiftF0Rows.F0Src a) (immediate : ∀ r, a ≠ .XReg r)
+    (immediateY : ∀ r, a ≠ .YReg r) (xNarrow : site.state.lay.nx.val ≤ 1024)
     (srcOk : site.context.src a = some src) (dstOk : Frontend.register b = some dst)
     (lowered : LiftGuard.lowerSource site.context s.frame.point.pc ins =
       some [.reference (.exec .move [src] [dst])])
@@ -658,7 +621,7 @@ theorem move_literal_f0 (inputs : F0Inputs) (consts : ConstInputs)
   have aEq : a' = a := Result.ok_injective
     (aAt.symm.trans (LiftRegisters.indexed_of_getElem? ins.args 0#usize a (by simp [args])))
   subst a'
-  obtain ⟨constant, emitRun, isNil, isSmall, isAtom⟩ := read_constant f0src immediate (fun _ _ => by sorry /- E1 (placed move-Y): a Y source -/) read
+  obtain ⟨constant, emitRun, isNil, isSmall, isAtom⟩ := read_constant f0src immediate immediateY read
   have constantRead : ∀ id' readState', FnLift.read site.state site.lifted.input a site.bytecode =
       ok (.Ok id', readState') → FnLift.emit_constant site.state constant = ok (id', readState') := by
     intro id' readState' again
@@ -669,12 +632,14 @@ theorem move_literal_f0 (inputs : F0Inputs) (consts : ConstInputs)
   have fits := consts.valuesFit runtime core real lifted folded s.frame t.frame setting site
   have regs := inputs.below runtime core real lifted folded s t ins setting site stop stopAt within found
   have dstBelow : RegisterBelow site.state.lay b := regs b (by simp [args])
-  rcases register_dst dstOk with ⟨d, rfl, small, rfl⟩ | ⟨d, rfl, _, rfl⟩ | ⟨d, isY, ty, rfl⟩
-  rotate_left
-  · sorry /- E1 (placed move-Y): a move into a Y register -/
-  · exact absurd rfl (inputs.dstPlain runtime core real lifted folded s.frame t.frame ins _ _ setting allowed site
-      found opcode args d isY ty)
-  have dstRange : (Register.x d).inRange site.state := dstBelow
+  -- the destination, an X or a Y register
+  obtain ⟨reg, rfl, rfl, dstRange, safe⟩ : ∃ reg : Register, b = reg.operand ∧ dst = reg.beamSlot ∧
+      reg.inRange site.state ∧ reg.unaliased site.state := by
+    rcases register_dst dstOk with ⟨d, rfl, small, rfl⟩ | ⟨d, rfl, small, rfl⟩ | ⟨d, isY, ty, rfl⟩
+    · exact ⟨.x d, rfl, rfl, dstBelow, ⟨Or.inl small, by omega⟩⟩
+    · exact ⟨.y d, rfl, rfl, dstBelow, ⟨by omega, by omega⟩⟩
+    · exact absurd rfl (inputs.dstPlain runtime core real lifted folded s.frame t.frame ins _ _ setting allowed site
+        found opcode args d isY ty)
   have kept := consts.kept runtime core real lifted folded s.frame t.frame setting site stop stopAt within
   have bound := consts.bound runtime core real lifted folded s.frame t.frame setting site
   have projected := setting.links
@@ -690,7 +655,7 @@ theorem move_literal_f0 (inputs : F0Inputs) (consts : ConstInputs)
       exact srcOk.symm
     subst srcEq
     exact move_constant_site site projected unique fitsRows fits bound stopAt within kept found opcode16 args
-      small dstRange offset constantRead
+      safe dstRange offset constantRead
       (fun _ _ built typed => by
         simp only [ssa.lift.constant_instr] at built
         obtain rfl := (Result.ok_injective built).symm
@@ -703,7 +668,7 @@ theorem move_literal_f0 (inputs : F0Inputs) (consts : ConstInputs)
       exact srcOk.symm
     subst srcEq
     exact move_constant_site site projected unique fitsRows fits bound stopAt within kept found opcode16 args
-      small dstRange offset constantRead
+      safe dstRange offset constantRead
       (fun _ _ built _ => by
         simp only [ssa.lift.constant_instr] at built
         obtain rfl := (Result.ok_injective built).symm
@@ -715,13 +680,13 @@ theorem move_literal_f0 (inputs : F0Inputs) (consts : ConstInputs)
       exact srcOk.symm
     subst srcEq
     exact move_constant_site site projected unique fitsRows fits bound stopAt within kept found opcode16 args
-      small dstRange offset constantRead
+      safe dstRange offset constantRead
       (fun _ _ built _ => by
         simp only [ssa.lift.constant_instr] at built
         obtain rfl := (Result.ok_injective built).symm
         rfl) fetched
   | XReg r => exact absurd rfl (immediate r)
-  | YReg r => sorry /- E1 (placed move-Y): a Y source -/
+  | YReg r => exact absurd rfl (immediateY r)
   | _ => simp [LiftF0Rows.F0Src] at f0src
 
 /-- A `return` (19) dispatch reads X0's binding and closes the active row with `Return [X0]`. -/

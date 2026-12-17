@@ -54,7 +54,7 @@ theorem move_literal_ref (consts : ConstInputs) (uniqueIds : UniqueIds) (placeme
     (consts.valuesFit runtime core real lifted folded s.frame t.frame setting site)
     (consts.bound runtime core real lifted folded s.frame t.frame setting site) stopAt within
     (consts.kept runtime core real lifted folded s.frame t.frame setting site stop stopAt within)
-    found opcode16 args small dstRange offset (constant := .Literal root)
+    found opcode16 (dst := .x d) args ⟨Or.inl small, by omega⟩ dstRange offset (constant := .Literal root)
     (fun _ _ again => by
       obtain ⟨root', mapped', emitted⟩ := LiftReadPrefix.literal_ref_parts again
       rw [mapped] at mapped'

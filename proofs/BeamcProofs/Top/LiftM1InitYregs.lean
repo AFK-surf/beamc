@@ -27,6 +27,7 @@ open BeamcProofs.Ssa (bind_eq_ok)
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 
 variable {World : Type}
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
 
 /-- `new_val` on a value count below `2 ^ 32 - 1` returns the count as the fresh id. -/
 theorem new_val_id {before after : FnLift} {ty : ssa.ValType} {id : ssa.ValId}
@@ -514,7 +515,7 @@ with `[]`, the pair is a continuing site (`LocalStepSite.nilFill`). -/
 theorem init_yregs_site {runtime : Runtime World} {folded : LiftGuard.SourceProgram}
     {lifted : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame)
-    {external : Exports} (projected : LiftSsaExt.program core external = some lifted)
+    {external : Exports} (projected : LiftSsaExt.program core external funIndex = some lifted)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {ins : beam.BeamInstr} {lst : alloc.vec.Vec beam.BeamArg} {ys : List U32} {stop : Usize}
@@ -566,7 +567,7 @@ theorem init_yregs_site {runtime : Runtime World} {folded : LiftGuard.SourceProg
     obtain ⟨actual, translated, fetchedBody⟩ := site.fetch_data_instruction projected
       (LiftSsaExt.module_function_at_of_callee unique site.linked) fits inOriginal rfl
     have lowered : CoreToFullSsa.instr site.fn site.base site.entry.params.val (.ConstNil id)
-        (CoreToFullSsa.programLink core) = some (.prim ⟨.move, [.constant .nil], [CoreToFullSsa.slot site.entry.params.val id], none⟩) := rfl
+        (CoreToFullSsa.programLink core funIndex) = some (.prim ⟨.move, [.constant .nil], [CoreToFullSsa.slot site.entry.params.val id], none⟩) := rfl
     rw [LiftSsaExt.Program.lower_reference lowered rfl] at translated
     rw [← Option.some.inj translated] at fetchedBody
     exact fetchedBody
@@ -627,7 +628,7 @@ theorem init_yregs_b1 (below : LiftHopGeneric.RegistersBelow)
     {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram} {s t : State World}
     (setting : LiftHopGeneric.Setting runtime core real lifted folded)
     (site : FramePlacement core s.frame t.frame)
-    {external : Exports} (projected : LiftSsaExt.program core external = some lifted)
+    {external : Exports} (projected : LiftSsaExt.program core external funIndex = some lifted)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {ins : beam.BeamInstr} {lst : alloc.vec.Vec beam.BeamArg} {ys : List U32} {stop : Usize}
