@@ -547,46 +547,4 @@ theorem wf_pre {pre ar : BeamcProofs.SsaSym.Arena} (h : pre <+: ar) (wf : ar.WF)
   rw [List.getElem?_append_left hlt]
   exact hj
 
-/-- **B3's `Ok.growWords`** (RULES §238), as used here: an append-only growth of the arena by
-the walk's own interns keeps `Ok` when the grown arena is accepted (no overflow, below `NONE`)
-and well formed (the final arena's `arena_facts_ok`). -/
-def GrowOk (f : BeamcCore.Opt.ssa.SsaFunction) (V : BeamcProofs.SsaSym.Env) : Prop :=
-  ∀ (a a' : Arena) (q : certcheck_mach.path_check.P), BeamcProofs.RouteB.Cut.Word.Ok f V a q →
-    absArena a <+: absArena a' → a'.overflow = false → (absArena a').WF →
-    (absArena a').length < NONE → BeamcProofs.RouteB.Cut.Word.Ok f V a' q
-
-/-- **`ok_src_taken`'s `u1`** (P2's shape, 12-16 02:27): `Ok` on the arena before the pairing
-carries to the arena and walk state after the exception check decided `raised`. -/
-theorem ok_pair_exc {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env}
-    {px : certfmt.PathExt} {ps ps1 ps' : certcheck_mach.path_check.P}
-    {key : U32 × alloc.vec.Vec U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {w w1 w' : U64}
-    {ar2 ar3 ar' : Arena} {r : alloc.vec.Vec U32} {t : U32}
-    (ok2 : BeamcProofs.RouteB.Cut.Word.Ok f V ar2 ps)
-    (hp : certcheck_mach.path_check.pair_barrier ar2 f px ps key w = ok (some r, ar3, ps1, w1))
-    (hex : certcheck_mach.path_check.exc_decide ar3 ps1 px r.deref t true w1 =
-      ok (certcheck_mach.path_check.EXC_RAISED, ar', ps', w'))
-    (bound : (absArena ar').length + 4 < NONE) (wfEnd : (absArena ar').WF)
-    (grow : GrowOk f V)
-    (jpre : ∀ (ar : Arena) ps px d (node : U32) (holds : Bool) w ar' w',
-      certcheck_mach.path_check.justifies ar ps px d node holds w = ok (true, ar', w') →
-      ar'.overflow = false → (absArena ar').length < NONE → absArena ar <+: absArena ar')
-    (justOk : ∀ (ar : Arena) ps px d (node : U32) (holds : Bool) w ar' w',
-      certcheck_mach.path_check.justifies ar ps px d node holds w = ok (true, ar', w') →
-      ar'.overflow = false → BeamcProofs.RouteB.Cut.Word.Ok f V ar ps →
-      BeamcProofs.RouteB.Cut.Word.Ok f V ar' ps) :
-    BeamcProofs.RouteB.Cut.Word.Ok f V ar' ps' := by
-  obtain ⟨arm, d, node, g, novm, hnd, hj, nov'⟩ := exc_decide_raised hex
-  have pj := jpre _ _ _ _ _ _ _ _ _ hj nov' (by omega)
-  have bdm : (absArena arm).length < NONE := Nat.lt_of_le_of_lt pj.length_le (by omega)
-  have p3m : absArena ar3 <+: absArena arm := (Fr.of_grows g).2 novm bdm
-  have nov3 : ar3.overflow = false := by
-    cases ho : ar3.overflow
-    · rfl
-    · rw [g.2 ho] at novm; cases novm
-  have p23 := (gt_pair_barrier _ hp).2 nov3 (Nat.lt_of_le_of_lt p3m.length_le bdm)
-  have okm := grow _ _ _ ok2 (p23.trans p3m) novm (wf_pre pj wfEnd) bdm
-  obtain ⟨nb, np, rfl⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_shape hp
-  obtain ⟨n, rfl⟩ := BeamcProofs.SsaSym.Ext.next_dec_shape hnd
-  exact justOk _ _ _ _ _ _ _ _ _ hj nov' (BeamcProofs.RouteB.Cut.Word.Ok.lits rfl rfl rfl okm)
-
 end BeamcProofs.RouteB.Checker.U1Frame
