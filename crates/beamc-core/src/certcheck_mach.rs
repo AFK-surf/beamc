@@ -1072,6 +1072,24 @@ fn store_region_ok(ar: &Arena, st: &MState, a: u32, w: &Write) -> bool {
     at_or_above_heap(ar, st, a)
 }
 
+/// **SEG-NO-MAP-HDR**: a store into this epoch's allocation (`RG_ALLOC`) whose value is an
+/// immediate map header (`Imm(c)`, `c & 0x3F == HDR_MAP`). Compiled code writes object headers as
+/// immediates and builds no map object (maps come from runtime rows and literals), so such a
+/// store is refused: every map object `FullRepr` reaches in the heap view is the runtime's.
+fn stores_map_header(ar: &Arena, st: &MState, a: u32, v: u32, w: &Write) -> bool {
+    let width = match &w.loc {
+        Loc::Mem { width, .. } => *width,
+        _ => return false,
+    };
+    if region_of(ar, st, a, width) != RG_ALLOC {
+        return false;
+    }
+    match ar.get(v) {
+        Node::Imm(c) => c & 0x3F == crate::abi::HDR_MAP,
+        _ => false,
+    }
+}
+
 /// Is `k` a ctx x register (`CTX_OFF_X_REGS + 8 i`, `i < CTX_X_REG_COUNT`)?
 fn ctx_x_reg_offset(k: i64) -> bool {
     let x0 = crate::abi::CTX_OFF_X_REGS as i64;
@@ -1102,8 +1120,10 @@ fn heap_reg_rises(ar: &Arena, st: &MState, v: u32, w: &Write) -> bool {
 }
 
 /// A new heap-register value inside this epoch's allocation: `heap0 + k` with `heap0` set (a
-/// heap check gave room) and `kc <= k <= room`, `kc` the current register's offset from `heap0`.
-/// So the register neither falls nor passes the room the heap check gave (`Separated`, `vle`).
+/// heap check gave room) and `kc <= k <= room`, `kc` the current register's offset from `heap0`,
+/// and `k - kc` a multiple of 8 (HEAP-BUMP-8: compiled code moves the heap register by whole
+/// words, so it stays 8-aligned from an aligned `heap0`). So the register neither falls nor
+/// passes the room the heap check gave (`Separated`, `vle`).
 fn heap_bump_ok(ar: &Arena, st: &MState, v: u32) -> bool {
     if st.heap0 == NONE || st.room <= 0 {
         return false;
@@ -1114,7 +1134,7 @@ fn heap_bump_ok(ar: &Arena, st: &MState, v: u32) -> bool {
     }
     let (bv, kv) = base_off(ar, v);
     let (bc, kc) = base_off(ar, cur);
-    bv == st.heap0 && bc == st.heap0 && kv >= kc && kv <= st.room
+    bv == st.heap0 && bc == st.heap0 && kv >= kc && kv <= st.room && (kv - kc) % 8 == 0
 }
 
 /// Is `w`, a write at the resolved address `a`, a stack write at or above the entry stack
@@ -1190,6 +1210,9 @@ pub fn apply_writes(ar: &mut Arena, st: &mut MState, ws: &[Write]) -> bool {
         } else if !store_region_ok(ar, st, a, &ws[i]) {
             ok = false;
         } else if !heap_reg_rises(ar, st, v, &ws[i]) {
+            ok = false;
+        } else if stores_map_header(ar, st, a, v, &ws[i]) {
+            // SEG-NO-MAP-HDR: compiled code builds no map object.
             ok = false;
         } else if writes_outside_frame(ar, a, &ws[i]) {
             // C2: compiled code writes the stack only below the entry stack pointer (its own
@@ -2747,6 +2770,69 @@ mod tests {
         assert!(check_segment(&ar, &fr));
     }
 
+    /// SEG-NO-MAP-HDR: an immediate map header is not stored into this epoch's allocation; a
+    /// tuple header there is.
+    #[test]
+    fn map_header_is_not_stored_in_alloc() {
+        let mut ar = Arena::new();
+        let mut st = MState::new();
+        st.heap_reg = 13;
+        assert!(apply_gc(&mut ar, &mut st, &[], &[], 32, true));
+        let h = reg_get(&mut ar, &mut st, 13);
+        let map_hdr = ar.imm(crate::abi::make_header(crate::abi::HDR_MAP, 2));
+        let tup_hdr = ar.imm(crate::abi::make_header(crate::abi::HDR_TUPLE, 2));
+        let store = |val: u32| Write { loc: Loc::Mem { addr: h, width: 8 }, val };
+        let mut st1 = st.clone();
+        assert!(apply_writes(&mut ar, &mut st1, &[store(tup_hdr)]));
+        let mut st2 = st.clone();
+        assert!(!apply_writes(&mut ar, &mut st2, &[store(map_hdr)]));
+    }
+
+    /// HEAP-BUMP-8: a write of the heap register moves it by a whole number of words.
+    #[test]
+    fn heap_register_moves_by_words() {
+        let mut ar = Arena::new();
+        let mut st = MState::new();
+        st.heap_reg = 13;
+        assert!(apply_gc(&mut ar, &mut st, &[], &[], 32, true));
+        let h = reg_get(&mut ar, &mut st, 13);
+        let bump = |ar: &mut Arena, k: u64| {
+            let kk = ar.imm(k);
+            ar.intern(Node::Add(h, kk))
+        };
+        let b16 = bump(&mut ar, 16);
+        let b12 = bump(&mut ar, 12);
+        let b20 = bump(&mut ar, 20);
+        let mut st1 = st.clone();
+        assert!(apply_writes(&mut ar, &mut st1, &[Write { loc: Loc::Reg(13), val: b16 }]));
+        let mut st2 = st.clone();
+        assert!(!apply_writes(&mut ar, &mut st2, &[Write { loc: Loc::Reg(13), val: b12 }]));
+        // From 16, a 4-byte step to 20 is refused too (the step, not the offset, is checked).
+        let mut st3 = st1.clone();
+        assert!(!apply_writes(&mut ar, &mut st3, &[Write { loc: Loc::Reg(13), val: b20 }]));
+    }
+
+    /// TermFactsRooted (#1733): a term fact survives a collection only about a root-held `Val`;
+    /// an immediate or `SpEntry` (GC-stable, kept in a saved register) loses its term fact, its
+    /// tag fact stays.
+    #[test]
+    fn gc_keeps_term_facts_only_of_rooted_values() {
+        let mut ar = Arena::new();
+        let live = ar.val(1);
+        let imm = ar.imm(0x3b);
+        let sp = ar.intern(Node::SpEntry);
+        let mut st = MState::new();
+        reg_set(&mut st, 3, live);
+        reg_set(&mut st, 4, imm);
+        st.terms.push(live);
+        st.terms.push(imm);
+        st.terms.push(sp);
+        st.tags.push((imm, crate::abi::TAG_PRIMARY_IMMED));
+        assert!(apply_gc(&mut ar, &mut st, &[Loc::Reg(3)], &[Loc::Reg(4)], 0, true));
+        assert_eq!(st.terms, alloc::vec![live]);
+        assert_eq!(st.tags, alloc::vec![(imm, crate::abi::TAG_PRIMARY_IMMED)]);
+    }
+
     /// STORE-REGION: a store goes to the stack, a ctx x register, or this epoch's allocation at or
     /// above the heap register's current node; the heap register only rises, within the room.
     #[test]
@@ -3899,8 +3985,10 @@ mod path_check {
         mem: Vec<(u32, u8, u32)>,
         /// The heap-top register's word at the end of the target walk (`NONE`: unknown).
         heap: u32,
-        /// The heap-top register's word when the last epoch began (`NONE`: unknown).
+        /// The last epoch's fresh young-heap region `[heap0, heap0 + room)` (`MState.heap0` /
+        /// `MState.room`, set by the epoch's `Gc` step; `heap0 == NONE` / `room == 0`: none).
         heap0: u32,
+        room: i64,
         /// Result nodes of the paired tgt barriers, by tgt step (`paired_results`).
         bar_res: Vec<(u32, Vec<u32>)>,
         /// DERIVE source 3: `(cond, value)` of every src decision accepted on this path so far.
@@ -4624,6 +4712,7 @@ mod path_check {
             mem: Vec::new(),
             heap: NONE,
             heap0: NONE,
+            room: 0,
             bar_res: Vec::new(),
             decided: Vec::new(),
             term_res: Vec::new(),
@@ -4668,13 +4757,8 @@ mod path_check {
         ps.epoch = st.epoch;
         ps.mem = st.mem.clone();
         ps.heap = if heap_reg == NONE { NONE } else { reg_get(ar, &mut st, heap_reg) };
-        ps.heap0 = if heap_reg == NONE {
-            NONE
-        } else {
-            let mut at0 = MState::new();
-            at0.regs = st.epoch_regs.clone();
-            reg_get(ar, &mut at0, heap_reg)
-        };
+        ps.heap0 = if heap_reg == NONE || st.room <= 0 { NONE } else { st.heap0 };
+        ps.room = if ps.heap0 == NONE { 0 } else { st.room };
         // 2. The src walk.
         let fo = src_walk(ar, f, cert, ci, px, pc, &mut ps, work);
         let (tb, targs) = match fo {
@@ -6619,7 +6703,7 @@ mod path_check {
     /// to depth 8). `NONE` when no such allocation is there (fail-closed).
     fn alloc_word(ar: &mut Arena, ps: &P, v: u32, depth: u32, work: &mut u64) -> u32 {
         use crate::abi::{make_header, HDR_TUPLE, TAG_PRIMARY_BOXED, TAG_PRIMARY_LIST};
-        if depth > 8 || ps.heap == NONE || ps.heap0 == NONE {
+        if depth > 8 || ps.heap == NONE || ps.heap0 == NONE || ps.room <= 0 {
             return NONE;
         }
         // The object's words at offsets 0, 8, ..., and its pointer tag.
@@ -6667,12 +6751,14 @@ mod path_check {
             let (h, off) = base_off(ar, a);
             // `a` = `h + off` is the object's start (its first word).
             if w == 8 && val == want[0] {
-                // The object `[a, a + size)` lies in the region this epoch pushed the heap top
-                // over: `top0 <= a` and `a + size <= top_final`, on one base.
+                // The object `[a, a + size)` lies in the epoch's fresh young-heap region
+                // `[heap0, heap0 + room)` its `Gc` step reserved, and below the final heap top
+                // (`a + size <= top_final`), all on one base.
                 let (tb, t0) = base_off(ar, ps.heap0);
                 let (fb, tf) = base_off(ar, ps.heap);
                 let rel = off.wrapping_sub(t0);
-                if h == tb && fb == tb && rel >= 0 && rel.saturating_add(size) <= tf.wrapping_sub(t0) && alloc_at(ar, ps, h, off, &want) {
+                let end = rel.saturating_add(size);
+                if h == tb && fb == tb && rel >= 0 && rel % 8 == 0 && end <= ps.room && end <= tf.wrapping_sub(t0) && alloc_at(ar, ps, h, off, &want) {
                     found = a;
                 }
             }
@@ -7381,6 +7467,7 @@ mod path_check {
                 mem: Vec::new(),
                 heap: NONE,
                 heap0: NONE,
+                room: 0,
                 bar_res: Vec::new(),
                 decided: Vec::new(),
                 term_res: Vec::new(),
@@ -7418,6 +7505,7 @@ mod path_check {
                 mem: Vec::new(),
                 heap: NONE,
                 heap0: NONE,
+                room: 0,
                 bar_res: Vec::new(),
                 decided: Vec::new(),
                 term_res: Vec::new(),
@@ -7920,15 +8008,24 @@ mod path_check {
         /// r0 = h + 2; ret r0`, with the
         /// field writes as listed (`(offset, source register)`).
         fn tuple_seg(ar: &mut Arena, fields: &[(u64, u32)], header: u64, bump: u64) -> Segment {
-            tuple_seg_at(ar, 13, fields, header, bump)
+            tuple_seg_at(ar, 13, fields, header, bump, 32)
         }
 
-        fn tuple_seg_at(ar: &mut Arena, base: u32, fields: &[(u64, u32)], header: u64, bump: u64) -> Segment {
-            let h = ar.intern(in_reg(base));
+        /// A GC reserving `room` bytes (roots `r0`, `r1`; `room == 0`: none), then the tuple's
+        /// writes at `base`, then the heap top bumped by `bump` and `r0` the tagged pointer.
+        fn tuple_seg_at(ar: &mut Arena, base: u32, fields: &[(u64, u32)], header: u64, bump: u64, room: u32) -> Segment {
+            tuple_seg_from(ar, base, 0, fields, header, bump, room)
+        }
+
+        /// `tuple_seg_at` with the object starting at `base + start`.
+        fn tuple_seg_from(ar: &mut Arena, base: u32, start: u64, fields: &[(u64, u32)], header: u64, bump: u64, room: u32) -> Segment {
+            let h0 = ar.intern(in_reg(base));
+            let ks = ar.imm(start);
+            let h = if start == 0 { h0 } else { ar.add(h0, ks, false) };
             let mut steps = Vec::new();
             // The heap check before the allocation (STORE-REGION: the object's words are written
             // in this epoch's fresh room, at or above the heap register).
-            steps.push(st(StepKind::Gc { sp: 0, roots: alloc::vec![Loc::Reg(0), Loc::Reg(1)], kept: Vec::new(), room: 32 }, Vec::new(), 1));
+            steps.push(st(StepKind::Gc { sp: 0, roots: alloc::vec![Loc::Reg(0), Loc::Reg(1)], kept: Vec::new(), room }, Vec::new(), 1));
             for &(off, r) in fields {
                 let k = ar.imm(off);
                 let a = ar.add(h, k, false);
@@ -7940,9 +8037,9 @@ mod path_check {
             let next = steps.len() as u32 + 1;
             steps.push(st(StepKind::Float, alloc::vec![Write { loc: Loc::Mem { addr: h, width: 8 }, val: hv }], next));
             let kb = ar.imm(bump);
-            let top = ar.add(h, kb, false);
-            let k2 = ar.imm(2);
-            let ptr = ar.add(h, k2, false);
+            let top = ar.add(h0, kb, false);
+            let k2 = ar.imm(start + 2);
+            let ptr = ar.add(h0, k2, false);
             let next = steps.len() as u32 + 1;
             steps.push(st(StepKind::Float, alloc::vec![Write { loc: Loc::Reg(13), val: top }, Write { loc: Loc::Reg(0), val: ptr }], next));
             let end = steps.len() as u32;
@@ -7980,8 +8077,27 @@ mod path_check {
             // Built at another register's address (not the heap top), the heap top then moved
             // past it: not a fresh object; STORE-REGION refuses the stores themselves.
             let mut ar = Arena::new();
-            let seg = tuple_seg_at(&mut ar, 5, &[(8, 0), (16, 1)], hdr, 24);
+            let seg = tuple_seg_at(&mut ar, 5, &[(8, 0), (16, 1)], hdr, 24, 32);
             assert_eq!(check_mach(&mut ar, &f, &any_facts(&f), &[seg], &cert, &abi(13)), CM_ALIAS);
+            // W_ALLOC-ROOM: the object lies in `[heap0, heap0 + room)`. Room 24 fits the 24-byte
+            // tuple; with room 16 or none, STORE-REGION already refuses the field stores past it.
+            let at = |room: u32, bump: u64| {
+                let mut ar = Arena::new();
+                let seg = tuple_seg_at(&mut ar, 13, &[(8, 0), (16, 1)], hdr, bump, room);
+                check_mach(&mut ar, &f, &any_facts(&f), &[seg], &cert, &abi(13))
+            };
+            assert_eq!(at(24, 24), VALID);
+            // The object starts on a word of the room: at `heap0 + 8` it is the tuple, at
+            // `heap0 + 4` (unaligned) it is not (`rel % 8 == 0`).
+            let from = |start: u64| {
+                let mut ar = Arena::new();
+                let seg = tuple_seg_from(&mut ar, 13, start, &[(8, 0), (16, 1)], hdr, 32, 40);
+                check_mach(&mut ar, &f, &any_facts(&f), &[seg], &cert, &abi(13))
+            };
+            assert_eq!(from(8), VALID);
+            assert_ne!(from(4), VALID);
+            assert_eq!(at(16, 24), CM_ALIAS);
+            assert_eq!(at(0, 24), CM_ALIAS);
         }
 
         /// `and t, r0, 3; cmp t, 2; jne L; mov h, [r0-2]; and h, 60; cmp h, sub; jne L; ret r0;

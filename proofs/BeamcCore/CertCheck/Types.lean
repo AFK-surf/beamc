@@ -506,6 +506,7 @@ structure certcheck_mach.path_check.P where
   mem : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)
   heap : Std.U32
   heap0 : Std.U32
+  room : Std.I64
   bar_res : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32))
   decided : alloc.vec.Vec (Std.U32 × Bool)
   term_res : alloc.vec.Vec Std.U32
