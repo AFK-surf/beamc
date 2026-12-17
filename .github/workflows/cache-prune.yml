@@ -52,12 +52,14 @@ jobs:
               raise SystemExit("Missing or invalid open PR list")
           open_prs = {int(pr["number"]) for page in pulls for pr in page}
 
-          # Group across toolchain and lockfile changes. Only daily Cargo keys
-          # have a date suffix. Bench base binaries are keyed by commit.
+          # Group across key versions, toolchain and lockfile changes. Cargo keys end
+          # with a date (ci.yml, and bench / machev-probe before v4 / v2) or the commit
+          # whose build they hold (bench, machev-probe); restores take the newest.
+          # Bench base binaries are keyed by commit.
           daily = re.compile(
-              r"((?:ci-check-v[45]|ci-check-aarch64-v[34]|ci-wasm-v2)-[^-]+|bench-v[23]-linux-(?:x86_64|aarch64)"
-              r"|machev-probe-v1-linux-x86_64)"
-              r"-.+-\d{4}-\d{2}-\d{2}"
+              r"((?:ci-check-v\d+|ci-check-aarch64-v\d+|ci-wasm-v\d+)-[^-]+|bench-v\d+-linux-(?:x86_64|aarch64)"
+              r"|machev-probe-v\d+-linux-x86_64)"
+              r"-.+-(?:\d{4}-\d{2}-\d{2}|[0-9a-f]{40})"
           )
           base = re.compile(r"(bench-base-bin-v[12]-linux-(?:x86_64|aarch64))-.+")
           groups = defaultdict(list)
@@ -66,9 +68,11 @@ jobs:
               ref = cache["ref"]
               if ref == "refs/heads/main":
                   if match := daily.fullmatch(cache["key"]):
-                      group = re.sub(r"^bench-v[23]-", "bench-", match[1])
-                      group = re.sub(r"^ci-check-v[45]-", "ci-check-", group)
-                      group = re.sub(r"^ci-check-aarch64-v[34]-", "ci-check-aarch64-", group)
+                      group = re.sub(r"^bench-v\d+-", "bench-", match[1])
+                      group = re.sub(r"^ci-check-v\d+-", "ci-check-", group)
+                      group = re.sub(r"^ci-check-aarch64-v\d+-", "ci-check-aarch64-", group)
+                      group = re.sub(r"^ci-wasm-v\d+-", "ci-wasm-", group)
+                      group = re.sub(r"^machev-probe-v\d+-", "machev-probe-", group)
                       groups["daily", group].append(cache)
                   elif match := base.fullmatch(cache["key"]):
                       group = re.sub(r"^bench-base-bin-v[12]-", "bench-base-bin-", match[1])

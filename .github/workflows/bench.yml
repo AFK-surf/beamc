@@ -128,14 +128,13 @@ jobs:
         id: rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Resolve cache keys (daily Cargo bucket + last non-ignored bench commit)
+      - name: Resolve cache keys (last non-ignored bench commit)
         id: cache-keys
         shell: bash
         env:
           TARGET_REF: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.sha }}
         run: |
           set -euo pipefail
-          echo "day=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
           bench_sha="$(git log -1 --format=%H "${TARGET_REF}" -- crates ':(exclude)crates/beamc-bench' ':(exclude)crates/beamc-core/tests' ':(exclude)crates/beamc-oracle/tests' ':(exclude)crates/beamc-wasm-abi/tests' ':(exclude)crates/beamrt/tests' Cargo.toml Cargo.lock ':(glob)rust-toolchain*' .cargo ':(glob)tests/fixtures/*.beam' scripts/ci-bench.py ':(glob)scripts/bench-*' .github/workflows/bench.yml)"
           if [[ -z "${bench_sha}" ]]; then
             bench_sha="${TARGET_REF}"
@@ -154,6 +153,8 @@ jobs:
           key: bench-base-bin-v2-${{ matrix.target }}-${{ steps.rust.outputs.cachekey }}-${{ steps.cache-keys.outputs.abi_ver }}-${{ steps.cache-keys.outputs.bench_sha }}
           lookup-only: true
 
+      # PRs only restore. main saves the cache of each commit it builds, so a PR restores the
+      # newest main build (cache-prune.yml keeps only the newest).
       - name: Restore Cargo registry and build artifacts
         id: bench-cargo-cache
         uses: actions/cache/restore@v4
@@ -164,16 +165,20 @@ jobs:
             ~/.cargo/git/db
             target
             target-runtime
-          key: bench-v3-${{ matrix.target }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-${{ steps.cache-keys.outputs.day }}
+          key: bench-v4-${{ matrix.target }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
+            bench-v4-${{ matrix.target }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
+            bench-v4-${{ matrix.target }}-${{ steps.rust.outputs.cachekey }}-
+            bench-v4-${{ matrix.target }}-
             bench-v3-${{ matrix.target }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
-            bench-v3-${{ matrix.target }}-${{ steps.rust.outputs.cachekey }}-
             bench-v3-${{ matrix.target }}-
-            bench-v2-${{ matrix.target }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
-            bench-v2-${{ matrix.target }}-${{ steps.rust.outputs.cachekey }}-
-            bench-v2-${{ matrix.target }}-
-            bench-${{ matrix.target }}-${{ hashFiles('Cargo.lock') }}
-            bench-${{ matrix.target }}-
+
+      # A checkout gives every file the current time, newer than every output in the cache:
+      # without this, Cargo rebuilds every workspace crate. One manifest (target/) covers target/
+      # and target-runtime/, both built from this checkout before it is saved. The PR base build
+      # below checks out another tree and keeps its checkout times.
+      - name: Restore the mtimes of sources unchanged since the cache
+        run: python3 scripts/ci-cargo-mtime.py restore
 
       - name: Restore cached base beamc and libbeamrt.a for PR A/B comparison
         id: base-bin-cache
@@ -267,6 +272,10 @@ jobs:
         with:
           path: ${{ runner.temp }}/bench-bins/base
           key: bench-base-bin-v2-${{ matrix.target }}-${{ steps.rust.outputs.cachekey }}-${{ steps.cache-keys.outputs.abi_ver }}-${{ steps.cache-keys.outputs.bench_sha }}
+
+      - name: Record the source mtimes of this build (main)
+        if: github.ref == 'refs/heads/main' && steps.bench-cargo-cache.outputs.cache-hit != 'true'
+        run: python3 scripts/ci-cargo-mtime.py save
 
       - name: Save Cargo registry and build artifacts (main)
         if: github.ref == 'refs/heads/main' && steps.bench-cargo-cache.outputs.cache-hit != 'true'
