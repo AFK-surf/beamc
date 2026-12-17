@@ -201,4 +201,47 @@ theorem callEdge_read {s s₁ : State W} (site : CallSite prog tbl s)
       have := List.mem_range.mp hj; omega)), post hcp]
   | _ => exfalso; rcases site with ⟨f, sp, hop, -⟩ | ⟨r, sp, hop⟩ <;> simp_all
 
+
+/-- **The call edge keeps the caller's live stack** (`SoFar.stack`): a word in `[SP, stackTop)` is
+apart from the return-address slot (below SP; `raPush ≥ 8` when it is pushed) and from the x-entry's
+stores (`ctx` words, outside the stack by `Separated`; the overflow buffer, below `stackLo` by
+`XExtraPlaced`). -/
+theorem callEdge_stackWord {s s₁ : State W} (site : CallSite prog tbl s)
+    (e : MachEvStep arch abi prog tbl runtime s [] s₁)
+    (sep : Separated arch abi s) (xp : XExtraPlaced abi s)
+    (hra8 : arch.raReg = none → 8 ≤ arch.raPush)
+    (hlo : s.stackLo.toNat + arch.raPush ≤ (s.m.regs arch.spReg).toNat)
+    (a : Nat) (ha : InStack arch s a) :
+    s₁.m.mem.read64 (BitVec.ofNat 64 a) = s.m.mem.read64 (BitVec.ofNat 64 a) := by
+  have htop : s.stackTop.toNat < 2 ^ 64 := s.stackTop.isLt
+  obtain ⟨hsa, hat⟩ := ha
+  have han : (BitVec.ofNat 64 a).toNat = a := by
+    rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt (by omega)
+  refine callEdge_read site e _ (fun hr => ?_) (fun j hj => ?_)
+  · have h8 := hra8 hr
+    have hsp := (s.m.regs arch.spReg).isLt
+    have hb : (s.m.regs arch.spReg - BitVec.ofNat 64 arch.raPush).toNat =
+        (s.m.regs arch.spReg).toNat - arch.raPush := by
+      rw [BitVec.toNat_sub, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (a := arch.raPush) (by omega)]
+      omega
+    exact BeamcProofs.Sim.F0.apart_of_sep (.inr (by rw [hb, han]; omega)) (by rw [han]; omega)
+      (by rw [hb]; omega)
+  · obtain ⟨hlo', -, -⟩ := xp
+    unfold xAddr
+    split
+    · rename_i hjx
+      obtain ⟨hw, -, hst⟩ := sep.2.2 (.xReg j) hjx
+      refine BeamcProofs.Sim.F0.apart_of_sep ?_ (by rw [han]; omega) hw
+      rcases hst with h | h <;> (rw [han]; omega)
+    · rename_i hjx
+      have hcap : xExtraCap abi = abi.xMax - abi.xRegs := rfl
+      have hlt : (ctxWord abi s .xExtra).toNat + 8 * (j - abi.xRegs) + 8 ≤ s.stackLo.toNat := by
+        rw [hcap] at hlo'; omega
+      have hx : (ctxWord abi s .xExtra + BitVec.ofNat 64 (8 * (j - abi.xRegs))).toNat =
+          (ctxWord abi s .xExtra).toNat + 8 * (j - abi.xRegs) := by
+        rw [BitVec.toNat_add, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (a := 8 * (j - abi.xRegs)) (by omega)]
+        exact Nat.mod_eq_of_lt (by omega)
+      exact BeamcProofs.Sim.F0.apart_of_sep (.inr (by rw [hx, han]; omega)) (by rw [han]; omega)
+        (by rw [hx]; omega)
+
 end BeamcProofs.RouteB.Checker.CalleeCallPost
