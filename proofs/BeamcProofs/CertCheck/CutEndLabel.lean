@@ -193,26 +193,29 @@ theorem resolveEnd_edge {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
     avoid_tac
 
 set_option maxHeartbeats 3000000 in
-/-- **The walk's `End` event**: it is raised at the cursor's step, from that step's segment end
-(`end_of`) resolved by `resolve_end`. -/
+/-- **The walk's `End` event**: it is raised at the cursor's step (an `End` step), the cursor kept,
+from that step's segment end (`end_of`) resolved by `resolve_end`. -/
 theorem body_end {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {st st' : certcheck_mach.MState}
     {cur cur' : certcheck_mach.Cursor} {ev : certcheck_mach.Ev} {stp : Std.U32}
     {r : opt_verify.seg.SegEnd} {run' : Bool}
     (h : certcheck_mach.next_event_loop.body s choices ar st cur ev true =
       ok (cont (ar', st', cur', .End stp r, run'))) (hrun : run' = false) :
-    stp = cur.step ∧ ∃ e0, certcheck_mach.end_of s cur.step = ok (some e0) ∧
+    stp = cur.step ∧ cur' = cur ∧
+      (∃ stp0, s.steps.val[cur.step.val]? = some stp0 ∧ stp0.kind = .End) ∧
+      ∃ e0, certcheck_mach.end_of s cur.step = ok (some e0) ∧
       ∃ ar1 st1, certcheck_mach.resolve_end ar st e0 = ok (some r, ar1, st1) := by
   subst hrun
   unfold certcheck_mach.next_event_loop.body at h
   simp only [↓reduceIte] at h
   split at h
   · (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)
-  peel_bind h
+  peel_bind h as i2a with hi2a
   split at h
   · (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)
-  peel_bind h
-  peel_bind h as stp0
+  peel_bind h as i2 with hi2
+  peel_bind h as stp0 with hstp
+  have hs := BeamcProofs.CertCheck.CutWalk.step_at hi2 hstp
   split at h
   · -- Float
     split at h
@@ -243,6 +246,7 @@ theorem body_end {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     try (first | change (ite _ _ _) = _ at h | change (Std.bind _ _) = _ at h)
     split at h <;> (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)
   · -- Barrier
+    rename_i op imm args hk
     peel_bind h as ⟨a, ar1, st1⟩
     try (first | change (ite _ _ _) = _ at h | change (Std.bind _ _) = _ at h)
     peel_bind h
@@ -277,6 +281,7 @@ theorem body_end {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     try (first | change (ite _ _ _) = _ at h | change (Std.bind _ _) = _ at h)
     split at h <;> (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)
   · -- End
+    rename_i hk
     peel_bind h as o with he
     cases o with
     | none => (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)
@@ -289,6 +294,397 @@ theorem body_end {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
       ok_inj h
       simp only [certcheck_mach.Ev.End.injEq] at h
       obtain ⟨rfl, rfl, rfl, ⟨h1, rfl⟩, -⟩ := h
-      exact ⟨h1.symm, e0, he, ar1, st1, hr⟩
+      exact ⟨h1.symm, rfl, ⟨_, hs, hk⟩, e0, he, ar1, st1, hr⟩
+
+set_option maxHeartbeats 3000000 in
+/-- The walk's `Bad` events carry a rejection constant, never `VALID`. -/
+theorem body_bad {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
+    {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {st st' : certcheck_mach.MState}
+    {cur cur' : certcheck_mach.Cursor} {ev : certcheck_mach.Ev} {k : Std.U8} {run' : Bool}
+    (h : certcheck_mach.next_event_loop.body s choices ar st cur ev true =
+      ok (cont (ar', st', cur', .Bad k, run'))) (hrun : run' = false) :
+    k ≠ opt_verify.VALID := by
+  subst hrun
+  unfold certcheck_mach.next_event_loop.body at h
+  simp only [↓reduceIte] at h
+  split at h
+  · (ok_inj h <;> (try simp only [reduceCtorEq, and_false, false_and, Bool.true_eq_false, certcheck_mach.Ev.Bad.injEq] at h) <;> (obtain ⟨-, -, -, rfl, -⟩ := h; first | (unfold certcheck_mach.CM_SEGMENT opt_verify.VALID; decide) | (unfold certcheck_mach.CM_CHOICE opt_verify.VALID; decide) | (unfold certcheck_mach.CM_ALIAS opt_verify.VALID; decide)))
+  peel_bind h as i2a with hi2a
+  split at h
+  · (ok_inj h <;> (try simp only [reduceCtorEq, and_false, false_and, Bool.true_eq_false, certcheck_mach.Ev.Bad.injEq] at h) <;> (obtain ⟨-, -, -, rfl, -⟩ := h; first | (unfold certcheck_mach.CM_SEGMENT opt_verify.VALID; decide) | (unfold certcheck_mach.CM_CHOICE opt_verify.VALID; decide) | (unfold certcheck_mach.CM_ALIAS opt_verify.VALID; decide)))
+  peel_bind h as i2 with hi2
+  peel_bind h as stp0 with hstp
+  have hs := BeamcProofs.CertCheck.CutWalk.step_at hi2 hstp
+  split at h
+  · -- Float
+    split at h
+    · peel_bind h
+      split at h
+      · (ok_inj h <;> (try simp only [reduceCtorEq, and_false, false_and, Bool.true_eq_false, certcheck_mach.Ev.Bad.injEq] at h) <;> (obtain ⟨-, -, -, rfl, -⟩ := h; first | (unfold certcheck_mach.CM_SEGMENT opt_verify.VALID; decide) | (unfold certcheck_mach.CM_CHOICE opt_verify.VALID; decide) | (unfold certcheck_mach.CM_ALIAS opt_verify.VALID; decide)))
+      peel_bind h
+      peel_bind h
+      split at h
+      · (ok_inj h <;> (try simp only [reduceCtorEq, and_false, false_and, Bool.true_eq_false, certcheck_mach.Ev.Bad.injEq] at h) <;> (obtain ⟨-, -, -, rfl, -⟩ := h; first | (unfold certcheck_mach.CM_SEGMENT opt_verify.VALID; decide) | (unfold certcheck_mach.CM_CHOICE opt_verify.VALID; decide) | (unfold certcheck_mach.CM_ALIAS opt_verify.VALID; decide)))
+      peel_bind h
+      peel_bind h
+      peel_bind h
+      peel_bind h as ⟨p, ar1, st1⟩
+      try (first | change (ite _ _ _) = _ at h | change (Std.bind _ _) = _ at h)
+      split at h
+      · (ok_inj h <;> (try simp only [reduceCtorEq, and_false, false_and, Bool.true_eq_false, certcheck_mach.Ev.Bad.injEq] at h) <;> (obtain ⟨-, -, -, rfl, -⟩ := h; first | (unfold certcheck_mach.CM_SEGMENT opt_verify.VALID; decide) | (unfold certcheck_mach.CM_CHOICE opt_verify.VALID; decide) | (unfold certcheck_mach.CM_ALIAS opt_verify.VALID; decide)))
+      split at h
+      · (ok_inj h <;> (try simp only [reduceCtorEq, and_false, false_and, Bool.true_eq_false, certcheck_mach.Ev.Bad.injEq] at h) <;> (obtain ⟨-, -, -, rfl, -⟩ := h; first | (unfold certcheck_mach.CM_SEGMENT opt_verify.VALID; decide) | (unfold certcheck_mach.CM_CHOICE opt_verify.VALID; decide) | (unfold certcheck_mach.CM_ALIAS opt_verify.VALID; decide)))
+      · peel_bind h as ⟨b, ar2, st2⟩
+        try (first | change (ite _ _ _) = _ at h | change (Std.bind _ _) = _ at h)
+        split at h <;> (ok_inj h <;> (try simp only [reduceCtorEq, and_false, false_and, Bool.true_eq_false, certcheck_mach.Ev.Bad.injEq] at h) <;> (obtain ⟨-, -, -, rfl, -⟩ := h; first | (unfold certcheck_mach.CM_SEGMENT opt_verify.VALID; decide) | (unfold certcheck_mach.CM_CHOICE opt_verify.VALID; decide) | (unfold certcheck_mach.CM_ALIAS opt_verify.VALID; decide)))
+    · peel_bind h as ⟨b, ar1, st1⟩
+      try (first | change (ite _ _ _) = _ at h | change (Std.bind _ _) = _ at h)
+      split at h <;> (ok_inj h <;> (try simp only [reduceCtorEq, and_false, false_and, Bool.true_eq_false, certcheck_mach.Ev.Bad.injEq] at h) <;> (obtain ⟨-, -, -, rfl, -⟩ := h; first | (unfold certcheck_mach.CM_SEGMENT opt_verify.VALID; decide) | (unfold certcheck_mach.CM_CHOICE opt_verify.VALID; decide) | (unfold certcheck_mach.CM_ALIAS opt_verify.VALID; decide)))
+  · -- Stutter
+    peel_bind h as ⟨b, ar1, st1⟩
+    try (first | change (ite _ _ _) = _ at h | change (Std.bind _ _) = _ at h)
+    split at h <;> (ok_inj h <;> (try simp only [reduceCtorEq, and_false, false_and, Bool.true_eq_false, certcheck_mach.Ev.Bad.injEq] at h) <;> (obtain ⟨-, -, -, rfl, -⟩ := h; first | (unfold certcheck_mach.CM_SEGMENT opt_verify.VALID; decide) | (unfold certcheck_mach.CM_CHOICE opt_verify.VALID; decide) | (unfold certcheck_mach.CM_ALIAS opt_verify.VALID; decide)))
+  · -- Barrier
+    rename_i op imm args hk
+    peel_bind h as ⟨a, ar1, st1⟩
+    try (first | change (ite _ _ _) = _ at h | change (Std.bind _ _) = _ at h)
+    peel_bind h
+    split at h
+    · (ok_inj h <;> (try simp only [reduceCtorEq, and_false, false_and, Bool.true_eq_false, certcheck_mach.Ev.Bad.injEq] at h) <;> (obtain ⟨-, -, -, rfl, -⟩ := h; first | (unfold certcheck_mach.CM_SEGMENT opt_verify.VALID; decide) | (unfold certcheck_mach.CM_CHOICE opt_verify.VALID; decide) | (unfold certcheck_mach.CM_ALIAS opt_verify.VALID; decide)))
+    peel_bind h
+    (ok_inj h <;> (try simp only [reduceCtorEq, and_false, false_and, Bool.true_eq_false, certcheck_mach.Ev.Bad.injEq] at h) <;> (obtain ⟨-, -, -, rfl, -⟩ := h; first | (unfold certcheck_mach.CM_SEGMENT opt_verify.VALID; decide) | (unfold certcheck_mach.CM_CHOICE opt_verify.VALID; decide) | (unfold certcheck_mach.CM_ALIAS opt_verify.VALID; decide)))
+  · -- Gc
+    peel_bind h as ⟨b, ar1, st1⟩
+    try (first | change (ite _ _ _) = _ at h | change (Std.bind _ _) = _ at h)
+    split at h <;> (ok_inj h <;> (try simp only [reduceCtorEq, and_false, false_and, Bool.true_eq_false, certcheck_mach.Ev.Bad.injEq] at h) <;> (obtain ⟨-, -, -, rfl, -⟩ := h; first | (unfold certcheck_mach.CM_SEGMENT opt_verify.VALID; decide) | (unfold certcheck_mach.CM_CHOICE opt_verify.VALID; decide) | (unfold certcheck_mach.CM_ALIAS opt_verify.VALID; decide)))
+  · -- Branch
+    peel_bind h
+    split at h
+    · (ok_inj h <;> (try simp only [reduceCtorEq, and_false, false_and, Bool.true_eq_false, certcheck_mach.Ev.Bad.injEq] at h) <;> (obtain ⟨-, -, -, rfl, -⟩ := h; first | (unfold certcheck_mach.CM_SEGMENT opt_verify.VALID; decide) | (unfold certcheck_mach.CM_CHOICE opt_verify.VALID; decide) | (unfold certcheck_mach.CM_ALIAS opt_verify.VALID; decide)))
+    peel_bind h
+    peel_bind h
+    split at h
+    · (ok_inj h <;> (try simp only [reduceCtorEq, and_false, false_and, Bool.true_eq_false, certcheck_mach.Ev.Bad.injEq] at h) <;> (obtain ⟨-, -, -, rfl, -⟩ := h; first | (unfold certcheck_mach.CM_SEGMENT opt_verify.VALID; decide) | (unfold certcheck_mach.CM_CHOICE opt_verify.VALID; decide) | (unfold certcheck_mach.CM_ALIAS opt_verify.VALID; decide)))
+    peel_bind h
+    peel_bind h
+    peel_bind h
+    peel_bind h as ⟨c, ar1, st1⟩
+    try (first | change (ite _ _ _) = _ at h | change (Std.bind _ _) = _ at h)
+    split at h
+    · (ok_inj h <;> (try simp only [reduceCtorEq, and_false, false_and, Bool.true_eq_false, certcheck_mach.Ev.Bad.injEq] at h) <;> (obtain ⟨-, -, -, rfl, -⟩ := h; first | (unfold certcheck_mach.CM_SEGMENT opt_verify.VALID; decide) | (unfold certcheck_mach.CM_CHOICE opt_verify.VALID; decide) | (unfold certcheck_mach.CM_ALIAS opt_verify.VALID; decide)))
+    peel_bind h as ⟨ar2, st2⟩
+    try (first | change (ite _ _ _) = _ at h | change (Std.bind _ _) = _ at h)
+    split at h <;> (ok_inj h <;> (try simp only [reduceCtorEq, and_false, false_and, Bool.true_eq_false, certcheck_mach.Ev.Bad.injEq] at h) <;> (obtain ⟨-, -, -, rfl, -⟩ := h; first | (unfold certcheck_mach.CM_SEGMENT opt_verify.VALID; decide) | (unfold certcheck_mach.CM_CHOICE opt_verify.VALID; decide) | (unfold certcheck_mach.CM_ALIAS opt_verify.VALID; decide)))
+  · -- Join
+    peel_bind h as ⟨b, ar1, st1⟩
+    try (first | change (ite _ _ _) = _ at h | change (Std.bind _ _) = _ at h)
+    split at h <;> (ok_inj h <;> (try simp only [reduceCtorEq, and_false, false_and, Bool.true_eq_false, certcheck_mach.Ev.Bad.injEq] at h) <;> (obtain ⟨-, -, -, rfl, -⟩ := h; first | (unfold certcheck_mach.CM_SEGMENT opt_verify.VALID; decide) | (unfold certcheck_mach.CM_CHOICE opt_verify.VALID; decide) | (unfold certcheck_mach.CM_ALIAS opt_verify.VALID; decide)))
+  · -- End
+    rename_i hk
+    peel_bind h as o with he
+    cases o with
+    | none => (ok_inj h <;> (try simp only [reduceCtorEq, and_false, false_and, Bool.true_eq_false, certcheck_mach.Ev.Bad.injEq] at h) <;> (obtain ⟨-, -, -, rfl, -⟩ := h; first | (unfold certcheck_mach.CM_SEGMENT opt_verify.VALID; decide) | (unfold certcheck_mach.CM_CHOICE opt_verify.VALID; decide) | (unfold certcheck_mach.CM_ALIAS opt_verify.VALID; decide)))
+    | some e0 =>
+      try simp only at h
+      peel_bind h as ⟨o1, ar1, st1⟩ with hr
+      rcases o1 with _ | r'
+      · change ok _ = _ at h; (ok_inj h <;> (try simp only [reduceCtorEq, and_false, false_and, Bool.true_eq_false, certcheck_mach.Ev.Bad.injEq] at h) <;> (obtain ⟨-, -, -, rfl, -⟩ := h; first | (unfold certcheck_mach.CM_SEGMENT opt_verify.VALID; decide) | (unfold certcheck_mach.CM_CHOICE opt_verify.VALID; decide) | (unfold certcheck_mach.CM_ALIAS opt_verify.VALID; decide)))
+      change ok _ = _ at h
+      (ok_inj h <;> (try simp only [reduceCtorEq, and_false, false_and, Bool.true_eq_false, certcheck_mach.Ev.Bad.injEq] at h) <;> (obtain ⟨-, -, -, rfl, -⟩ := h; first | (unfold certcheck_mach.CM_SEGMENT opt_verify.VALID; decide) | (unfold certcheck_mach.CM_CHOICE opt_verify.VALID; decide) | (unfold certcheck_mach.CM_ALIAS opt_verify.VALID; decide)))
+
+set_option maxHeartbeats 3000000 in
+/-- **The walk's barrier event** is raised at the cursor's step, a plain step, the cursor kept. -/
+theorem body_barrier {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
+    {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {st st' : certcheck_mach.MState}
+    {cur cur' : certcheck_mach.Cursor} {ev : certcheck_mach.Ev} {step op : Std.U32}
+    {imm : alloc.vec.Vec Std.U64} {a : alloc.vec.Vec Std.U32} {run' : Bool}
+    (h : certcheck_mach.next_event_loop.body s choices ar st cur ev true =
+      ok (cont (ar', st', cur', .Barrier step op imm a, run'))) (hrun : run' = false) :
+    step = cur.step ∧ cur' = cur ∧
+      ∃ stp0, s.steps.val[cur.step.val]? = some stp0 ∧ BeamcProofs.CertCheck.ArmsReach.Plain stp0.kind := by
+  subst hrun
+  unfold certcheck_mach.next_event_loop.body at h
+  simp only [↓reduceIte] at h
+  split at h
+  · (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)
+  peel_bind h as i2a with hi2a
+  split at h
+  · (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)
+  peel_bind h as i2 with hi2
+  peel_bind h as stp0 with hstp
+  have hs := BeamcProofs.CertCheck.CutWalk.step_at hi2 hstp
+  split at h
+  · -- Float
+    split at h
+    · peel_bind h
+      split at h
+      · (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)
+      peel_bind h
+      peel_bind h
+      split at h
+      · (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)
+      peel_bind h
+      peel_bind h
+      peel_bind h
+      peel_bind h as ⟨p, ar1, st1⟩
+      try (first | change (ite _ _ _) = _ at h | change (Std.bind _ _) = _ at h)
+      split at h
+      · (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)
+      split at h
+      · (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)
+      · peel_bind h as ⟨b, ar2, st2⟩
+        try (first | change (ite _ _ _) = _ at h | change (Std.bind _ _) = _ at h)
+        split at h <;> (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)
+    · peel_bind h as ⟨b, ar1, st1⟩
+      try (first | change (ite _ _ _) = _ at h | change (Std.bind _ _) = _ at h)
+      split at h <;> (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)
+  · -- Stutter
+    peel_bind h as ⟨b, ar1, st1⟩
+    try (first | change (ite _ _ _) = _ at h | change (Std.bind _ _) = _ at h)
+    split at h <;> (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)
+  · -- Barrier
+    rename_i op imm args hk
+    peel_bind h as ⟨a, ar1, st1⟩
+    try (first | change (ite _ _ _) = _ at h | change (Std.bind _ _) = _ at h)
+    peel_bind h
+    split at h
+    · (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)
+    peel_bind h
+    ok_inj h
+    simp only [certcheck_mach.Ev.Barrier.injEq] at h
+    obtain ⟨-, -, rfl, ⟨h1, -⟩, -⟩ := h
+    exact ⟨h1.symm, rfl, _, hs, by rw [hk]; trivial⟩
+  · -- Gc
+    peel_bind h as ⟨b, ar1, st1⟩
+    try (first | change (ite _ _ _) = _ at h | change (Std.bind _ _) = _ at h)
+    split at h <;> (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)
+  · -- Branch
+    peel_bind h
+    split at h
+    · (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)
+    peel_bind h
+    peel_bind h
+    split at h
+    · (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)
+    peel_bind h
+    peel_bind h
+    peel_bind h
+    peel_bind h as ⟨c, ar1, st1⟩
+    try (first | change (ite _ _ _) = _ at h | change (Std.bind _ _) = _ at h)
+    split at h
+    · (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)
+    peel_bind h as ⟨ar2, st2⟩
+    try (first | change (ite _ _ _) = _ at h | change (Std.bind _ _) = _ at h)
+    split at h <;> (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)
+  · -- Join
+    peel_bind h as ⟨b, ar1, st1⟩
+    try (first | change (ite _ _ _) = _ at h | change (Std.bind _ _) = _ at h)
+    split at h <;> (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)
+  · -- End
+    rename_i hk
+    peel_bind h as o with he
+    cases o with
+    | none => (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)
+    | some e0 =>
+      try simp only at h
+      peel_bind h as ⟨o1, ar1, st1⟩ with hr
+      rcases o1 with _ | r'
+      · change ok _ = _ at h; (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)
+      change ok _ = _ at h
+      (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)
+
+
+/-! ## The walk ends at the trace's last step -/
+
+open BeamcProofs.CertCheck.CutWalk (CurRun Moved WalkRun iter_cursor inv_end inv_plain)
+open BeamcProofs.CertCheck.ArmsReach (ArmRun)
+
+theorem getLast_of_drop {α : Type} {l : List α} {n : Nat} {x : α} (h : l.drop n = [x]) :
+    l.getLast? = some x := by
+  induction l generalizing n with
+  | nil => simp at h
+  | cons a t ih =>
+    cases n with
+    | zero =>
+      simp only [List.drop_zero, List.cons.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      rfl
+    | succ n =>
+      simp only [List.drop_succ_cons] at h
+      have := ih h
+      cases t with
+      | nil => simp at h
+      | cons b t' => rw [List.getLast?_cons_cons]; exact this
+
+theorem drop_succ_of {α : Type} {l : List α} {n : Nat} {x : α} {t : List α}
+    (h : l.drop n = x :: t) : l.drop (n + 1) = t := by
+  rw [← List.drop_drop, h]; rfl
+
+theorem body_none {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
+    {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.MState}
+    {cur : certcheck_mach.Cursor} {ev : certcheck_mach.Ev} {z}
+    (hn : cur.step = ssa_sym.sym.NONE)
+    (h : certcheck_mach.next_event_loop.body s choices ar st cur ev true = ok (cont z)) :
+    z = (ar, st, cur, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, false) := by
+  unfold certcheck_mach.next_event_loop.body at h
+  simp only [↓reduceIte, hn] at h
+  ok_inj h
+  exact h.symm
+
+/-- What the walk ends with: the trace's last step is the cursor's, and the end `r` is that step's
+segment end resolved. -/
+def EndFacts (s : opt_verify.seg.Segment) (tr : List (Nat × Nat)) (cur : certcheck_mach.Cursor)
+    (r : opt_verify.seg.SegEnd) : Prop :=
+  tr.getLast? = some (cur.step.val, 0) ∧ ∃ e0, certcheck_mach.end_of s cur.step = ok (some e0) ∧
+    ∃ a0 s0 ar1 st1, certcheck_mach.resolve_end a0 s0 e0 = ok (some r, ar1, st1)
+
+/-- **The walk invariant over the trace**: after `n` iterations a running state's cursor starts the
+trace's rest (or is past the segment); a stopped state's event is a rejection, a moved event with
+the cursor at the rest, a barrier at the cursor's (plain) step whose successor starts the rest, or
+the end at the trace's last step. -/
+def RunInv (s : opt_verify.seg.Segment) (ch : Slice Std.U32) (tr : List (Nat × Nat)) (n : Nat)
+    (y : BeamcProofs.RouteB.Checker.Walk.WState) : Prop :=
+  (y.2.2.2.2 = true → CurRun s ch y.2.2.1 (tr.drop n) ∨ y.2.2.1.step = ssa_sym.sym.NONE) ∧
+  (y.2.2.2.2 = false →
+    (∃ k, y.2.2.2.1 = .Bad k ∧ k ≠ opt_verify.VALID) ∨
+    (Moved y.2.2.2.1 ∧ (CurRun s ch y.2.2.1 (tr.drop n) ∨ y.2.2.1.step = ssa_sym.sym.NONE)) ∨
+    (∃ op imm a stp, y.2.2.2.1 = .Barrier y.2.2.1.step op imm a ∧
+      s.steps.val[y.2.2.1.step.val]? = some stp ∧
+      ArmRun s stp.next.val (ch.val.drop y.2.2.1.choice.val) (tr.drop n)) ∨
+    (∃ r, y.2.2.2.1 = .End y.2.2.1.step r ∧ EndFacts s tr y.2.2.1 r))
+
+set_option maxHeartbeats 1000000 in
+theorem runInv_iter {s : opt_verify.seg.Segment} {ch : Slice Std.U32} {tr : List (Nat × Nat)}
+    {n : Nat} {y z : BeamcProofs.RouteB.Checker.Walk.WState}
+    (I : RunInv s ch tr n y) (hit : BeamcProofs.RouteB.Checker.Walk.Iter s ch y z) :
+    RunInv s ch tr (n + 1) z := by
+  have hr := BeamcProofs.RouteB.Checker.Walk.iter_running hit
+  obtain ⟨ar, st, cur, ev, run⟩ := y
+  obtain ⟨ar', st', cur', ev', run'⟩ := z
+  simp only at hr
+  subst hr
+  unfold BeamcProofs.RouteB.Checker.Walk.Iter at hit
+  simp only at hit
+  rcases I.1 rfl with run0 | hn
+  swap
+  · have e := body_none hn hit
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := e
+    refine ⟨(fun h => by cases h), fun _ => .inl ⟨_, rfl, ?_⟩⟩
+    unfold certcheck_mach.CM_SEGMENT opt_verify.VALID; decide
+  cases run'
+  · -- stopped
+    refine ⟨(fun h => by cases h), fun _ => ?_⟩
+    simp only
+    cases ev' with
+    | Bad k => exact .inl ⟨k, rfl, body_bad hit rfl⟩
+    | End stp r =>
+      obtain ⟨rfl, rfl, ⟨stp0, hs, hk⟩, e0, he, ar1, st1, hres⟩ := body_end hit rfl
+      obtain ⟨-, hd⟩ := inv_end run0 hs hk
+      exact .inr (.inr (.inr ⟨r, rfl, getLast_of_drop hd, e0, he, ar, st, ar1, st1, hres⟩))
+    | Barrier step op imm a =>
+      obtain ⟨rfl, rfl, stp0, hs, hpl⟩ := body_barrier hit rfl
+      obtain ⟨tr', hd, r⟩ := inv_plain run0 hs hpl
+      exact .inr (.inr (.inl ⟨op, imm, a, stp0, rfl, hs, by rw [drop_succ_of hd]; exact r⟩))
+    | Branch a b c =>
+      obtain ⟨c0, tr', hd, hcase⟩ := iter_cursor hit (fun _ k he => by cases he) run0
+      rcases hcase with ⟨h1, -⟩ | ⟨-, hmv, hc⟩ | ⟨-, -, hat, -⟩
+      · cases h1
+      · refine .inr (.inl ⟨hmv, ?_⟩)
+        rw [drop_succ_of hd]
+        rcases hc with hc | ⟨-, hn⟩
+        · exact .inl hc
+        · exact .inr hn
+      · rcases hat with ⟨_, _, _, he⟩ | ⟨_, he⟩ <;> cases he
+    | Fails a b c =>
+      obtain ⟨c0, tr', hd, hcase⟩ := iter_cursor hit (fun _ k he => by cases he) run0
+      rcases hcase with ⟨h1, -⟩ | ⟨-, hmv, hc⟩ | ⟨-, -, hat, -⟩
+      · cases h1
+      · refine .inr (.inl ⟨hmv, ?_⟩)
+        rw [drop_succ_of hd]
+        rcases hc with hc | ⟨-, hn⟩
+        · exact .inl hc
+        · exact .inr hn
+      · rcases hat with ⟨_, _, _, he⟩ | ⟨_, he⟩ <;> cases he
+    | Gc a =>
+      obtain ⟨c0, tr', hd, hcase⟩ := iter_cursor hit (fun _ k he => by cases he) run0
+      rcases hcase with ⟨h1, -⟩ | ⟨-, hmv, hc⟩ | ⟨-, -, hat, -⟩
+      · cases h1
+      · refine .inr (.inl ⟨hmv, ?_⟩)
+        rw [drop_succ_of hd]
+        rcases hc with hc | ⟨-, hn⟩
+        · exact .inl hc
+        · exact .inr hn
+      · rcases hat with ⟨_, _, _, he⟩ | ⟨_, he⟩ <;> cases he
+  · -- running
+    refine ⟨fun _ => ?_, (fun h => by cases h)⟩
+    obtain ⟨c0, tr', hd, hcase⟩ := iter_cursor hit (fun h => by cases h) run0
+    rcases hcase with ⟨-, hc⟩ | ⟨h1, -⟩ | ⟨h1, -⟩
+    · simp only
+      rw [drop_succ_of hd]; exact .inl hc
+    · cases h1
+    · cases h1
+
+theorem runInv_event {s : opt_verify.seg.Segment} {ch : Slice Std.U32} {tr : List (Nat × Nat)}
+    {n : Nat} {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {st st2 : certcheck_mach.MState}
+    {cur cur2 : certcheck_mach.Cursor} {ev : certcheck_mach.Ev}
+    {ps ps1 : certcheck_mach.path_check.P}
+    (I : RunInv s ch tr n (ar, st, cur, ev, false))
+    (ht : certcheck_mach.path_check.tgt_event ar s st ps cur ev =
+      ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2)) :
+    RunInv s ch tr n (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) := by
+  refine ⟨fun _ => ?_, (fun h => by cases h)⟩
+  simp only
+  obtain ⟨hbar, hkeep⟩ := tgtEvent_cur ht
+  rcases I.2 rfl with ⟨k, hev, hk⟩ | ⟨hmv, hc⟩ | ⟨op, imm, a, stp, hev, hs, r⟩ | ⟨r, hev, -⟩
+  · simp only at hev
+    subst hev
+    unfold certcheck_mach.path_check.tgt_event at ht
+    simp only at ht
+    ok_inj ht
+    exact absurd ht.1.1 hk
+  · simp only at hmv hc
+    have : cur2 = cur := hkeep (by
+      intro a b c d he
+      rcases hmv with ⟨_, _, _, h'⟩ | ⟨_, _, _, h'⟩ | ⟨_, h'⟩ <;> rw [he] at h' <;> cases h')
+    rw [this]; exact hc
+  · simp only at hev hs r
+    obtain ⟨stp', hs', rfl⟩ := hbar _ _ _ _ hev
+    rw [hs] at hs'
+    cases hs'
+    exact .inl r
+  · simp only at hev
+    subst hev
+    unfold certcheck_mach.path_check.tgt_event at ht
+    simp only at ht
+    ok_inj ht
+    simp at ht
+
+/-- **The walk invariant along a `WalkRun`** from a running start whose cursor starts the trace. -/
+theorem runInv_walk {s : opt_verify.seg.Segment} {ch : Slice Std.U32} {tr : List (Nat × Nat)}
+    {x0 : BeamcProofs.RouteB.Checker.Walk.WState} {ps0 : certcheck_mach.path_check.P}
+    {n : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState} {ps : certcheck_mach.path_check.P}
+    (w : WalkRun s ch x0 ps0 n y ps) (h0 : x0.2.2.2.2 = true) (c0 : CurRun s ch x0.2.2.1 tr) :
+    RunInv s ch tr n y := by
+  induction w with
+  | refl => exact ⟨fun _ => .inl (by simpa using c0), fun h => by rw [h0] at h; cases h⟩
+  | iter _ hit ih => exact runInv_iter ih hit
+  | event _ ht ih => exact runInv_event ih ht
+
+/-- **The walk's end is the trace's last step's segment end.** -/
+theorem walk_end {s : opt_verify.seg.Segment} {ch : Slice Std.U32} {tr : List (Nat × Nat)}
+    {x0 : BeamcProofs.RouteB.Checker.Walk.WState} {ps0 : certcheck_mach.path_check.P} {n : Nat}
+    {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.MState}
+    {cur : certcheck_mach.Cursor} {stp : Std.U32} {e : opt_verify.seg.SegEnd}
+    {ps : certcheck_mach.path_check.P}
+    (w : WalkRun s ch x0 ps0 n (ar, st, cur, .End stp e, false) ps) (h0 : x0.2.2.2.2 = true)
+    (c0 : CurRun s ch x0.2.2.1 tr) : EndFacts s tr cur e := by
+  rcases (runInv_walk w h0 c0).2 rfl with ⟨k, hev, -⟩ | ⟨hmv, -⟩ | ⟨_, _, _, _, hev, -⟩ | ⟨r, hev, hf⟩
+  · cases hev
+  · rcases hmv with ⟨_, _, _, h'⟩ | ⟨_, _, _, h'⟩ | ⟨_, h'⟩ <;> cases h'
+  · cases hev
+  · simp only [certcheck_mach.Ev.End.injEq] at hev
+    obtain ⟨-, rfl⟩ := hev
+    exact hf
 
 end BeamcProofs.CertCheck.CutEndLabel
