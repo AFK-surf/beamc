@@ -255,7 +255,7 @@ theorem rule_sound_W_UNBOX (hwx : WexpandSoundThm) : RuleSound certcheck_word.W_
     · try simp at h
       obtain ⟨⟨wa, ar1, work1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨ar2, work2, wb⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      dsimp only at h
+      try dsimp only at h
       split at h
       · ok_inj h; exact h.1.elim
       split at h
@@ -316,7 +316,7 @@ theorem rule_sound_W_UNBOX (hwx : WexpandSoundThm) : RuleSound certcheck_word.W_
       obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨wa, ar1, work1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨ar2, work2, wb⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      dsimp only at h
+      try dsimp only at h
       split at h
       · ok_inj h; exact h.1.elim
       split at h
@@ -554,7 +554,7 @@ theorem rule_sound_W_I64_ARITH (hprem : Wexpand.WexpandPremises) :
     · try simp at h
       obtain ⟨⟨wa, ar1, work1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨ar2, work2, wb⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      dsimp only at h
+      try dsimp only at h
       split at h
       · ok_inj h; exact h.1.elim
       split at h
@@ -640,7 +640,7 @@ theorem rule_sound_W_I64_ARITH (hprem : Wexpand.WexpandPremises) :
       obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨wa, ar1, work1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨ar2, work2, wb⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      dsimp only at h
+      try dsimp only at h
       split at h
       · ok_inj h; exact h.1.elim
       split at h
@@ -777,11 +777,17 @@ theorem rule_sound_W_TERM_ORDER (hwx : WexpandSoundThm) : RuleSound certcheck_wo
        else if (b != ssa_sym.sym.NONE) = true then
          (if wb = ssa_sym.sym.NONE then ok (false, ar2, work2)
           else do
-            let (b1, ar3) ← certcheck_mach.path_check.term_order_rule ar2 pre op' wa wb lit pol holds
-            ok (b1, ar3, work2))
+            let k ← certcheck_word.value_leaves_kept ar2 a b wa wb
+            if k = true then do
+              let (b1, ar3) ← certcheck_mach.path_check.term_order_rule ar2 pre op' wa wb lit pol holds
+              ok (b1, ar3, work2)
+            else ok (false, ar2, work2))
        else do
-         let (b1, ar3) ← certcheck_mach.path_check.term_order_rule ar2 pre op' wa wb lit pol holds
-         ok (b1, ar3, work2) : Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64))
+         let k ← certcheck_word.value_leaves_kept ar2 a b wa wb
+         if k = true then do
+           let (b1, ar3) ← certcheck_mach.path_check.term_order_rule ar2 pre op' wa wb lit pol holds
+           ok (b1, ar3, work2)
+         else ok (false, ar2, work2) : Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64))
         = ok (true, ar', work') →
       wa ≠ ssa_sym.sym.NONE ∧
         certcheck_mach.path_check.term_order_rule ar2 pre op' wa wb lit pol holds = ok (true, ar') := by
@@ -803,8 +809,14 @@ theorem rule_sound_W_TERM_ORDER (hwx : WexpandSoundThm) : RuleSound certcheck_wo
     split at h
     · split at h
       · ok_inj h; exact h.1.elim
+      · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        split at h
+        · exact ⟨hwa, fin h⟩
+        · ok_inj h; exact h.1.elim
+    · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      split at h
       · exact ⟨hwa, fin h⟩
-    · exact ⟨hwa, fin h⟩
+      · ok_inj h; exact h.1.elim
   cases n with
   | Op op a b =>
     simp only at h
@@ -893,7 +905,7 @@ theorem rule_sound_W_TERM_ORDER (hwx : WexpandSoundThm) : RuleSound certcheck_wo
     simp only [lift] at hop1; ok_inj hop1; subst hop1
     obtain ⟨⟨wa, ar1, work1⟩, hwa, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨ar2, work2, wb⟩, hwb, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨-, hto⟩ := common (op ||| 32768#u16) b wa wb ar2 work2 h
+    obtain ⟨-, hto⟩ := common (op ||| 32768#u16) a b wa wb ar2 work2 h
     obtain ⟨_, _, _, _, hcase, _⟩ := term_order_spec hto
     exfalso
     rcases hcase with ⟨e, -⟩ | ⟨e, -⟩
@@ -1058,70 +1070,76 @@ theorem rule_sound_W_TERM_ADD (hprem : Wexpand.WexpandPremises) :
       (if wa = ssa_sym.sym.NONE then ok (false, ar2, work2)
        else if (b : Std.U32).val = (ssa_sym.sym.NONE : Std.U32).val then
          (do
-          let i ← lift (ssa_sym.ssa.OP_ADD_TERM ||| 32768#u16)
-          let i1 ← lift (ssa_sym.ssa.OP_SUB_TERM ||| 32768#u16)
-          if op' = i then
-            do
-              let (b1, ar3) ← certcheck_word.is_small ar2 pre wa
-              if b1 then
-                do
-                  let (b2, ar4) ← certcheck_word.is_small ar3 pre wb
-                  if b2 then
-                    do
-                      let (fif, ar5) ← ssa_sym.sym.Arena.imm ar4 15#u64
-                      let (b15, ar6) ← ssa_sym.sym.Arena.add ar5 wb fif true
-                      let (b3, ar7) ← certcheck_word.no_ovf ar6 pre wa b15 (decide (op' = i1))
-                      ok (b3, ar7, work2)
-                  else ok (false, ar4, work2)
-              else ok (false, ar3, work2)
-          else if op' = i1 then
-            do
-              let (b1, ar3) ← certcheck_word.is_small ar2 pre wa
-              if b1 then
-                do
-                  let (b2, ar4) ← certcheck_word.is_small ar3 pre wb
-                  if b2 then
-                    do
-                      let (fif, ar5) ← ssa_sym.sym.Arena.imm ar4 15#u64
-                      let (b15, ar6) ← ssa_sym.sym.Arena.add ar5 wb fif true
-                      let (b3, ar7) ← certcheck_word.no_ovf ar6 pre wa b15 (decide (op' = i1))
-                      ok (b3, ar7, work2)
-                  else ok (false, ar4, work2)
-              else ok (false, ar3, work2)
+          let k ← certcheck_word.value_leaves_kept ar2 a b wa wb
+          if k = true then do
+            let i ← lift (ssa_sym.ssa.OP_ADD_TERM ||| 32768#u16)
+            let i1 ← lift (ssa_sym.ssa.OP_SUB_TERM ||| 32768#u16)
+            if op' = i then
+              do
+                let (b1, ar3) ← certcheck_word.is_small ar2 pre wa
+                if b1 then
+                  do
+                    let (b2, ar4) ← certcheck_word.is_small ar3 pre wb
+                    if b2 then
+                      do
+                        let (fif, ar5) ← ssa_sym.sym.Arena.imm ar4 15#u64
+                        let (b15, ar6) ← ssa_sym.sym.Arena.add ar5 wb fif true
+                        let (b3, ar7) ← certcheck_word.no_ovf ar6 pre wa b15 (decide (op' = i1))
+                        ok (b3, ar7, work2)
+                    else ok (false, ar4, work2)
+                else ok (false, ar3, work2)
+            else if op' = i1 then
+              do
+                let (b1, ar3) ← certcheck_word.is_small ar2 pre wa
+                if b1 then
+                  do
+                    let (b2, ar4) ← certcheck_word.is_small ar3 pre wb
+                    if b2 then
+                      do
+                        let (fif, ar5) ← ssa_sym.sym.Arena.imm ar4 15#u64
+                        let (b15, ar6) ← ssa_sym.sym.Arena.add ar5 wb fif true
+                        let (b3, ar7) ← certcheck_word.no_ovf ar6 pre wa b15 (decide (op' = i1))
+                        ok (b3, ar7, work2)
+                    else ok (false, ar4, work2)
+                else ok (false, ar3, work2)
+            else ok (false, ar2, work2)
           else ok (false, ar2, work2))
        else if wb = ssa_sym.sym.NONE then ok (false, ar2, work2)
        else
          (do
-          let i ← lift (ssa_sym.ssa.OP_ADD_TERM ||| 32768#u16)
-          let i1 ← lift (ssa_sym.ssa.OP_SUB_TERM ||| 32768#u16)
-          if op' = i then
-            do
-              let (b1, ar3) ← certcheck_word.is_small ar2 pre wa
-              if b1 then
-                do
-                  let (b2, ar4) ← certcheck_word.is_small ar3 pre wb
-                  if b2 then
-                    do
-                      let (fif, ar5) ← ssa_sym.sym.Arena.imm ar4 15#u64
-                      let (b15, ar6) ← ssa_sym.sym.Arena.add ar5 wb fif true
-                      let (b3, ar7) ← certcheck_word.no_ovf ar6 pre wa b15 (decide (op' = i1))
-                      ok (b3, ar7, work2)
-                  else ok (false, ar4, work2)
-              else ok (false, ar3, work2)
-          else if op' = i1 then
-            do
-              let (b1, ar3) ← certcheck_word.is_small ar2 pre wa
-              if b1 then
-                do
-                  let (b2, ar4) ← certcheck_word.is_small ar3 pre wb
-                  if b2 then
-                    do
-                      let (fif, ar5) ← ssa_sym.sym.Arena.imm ar4 15#u64
-                      let (b15, ar6) ← ssa_sym.sym.Arena.add ar5 wb fif true
-                      let (b3, ar7) ← certcheck_word.no_ovf ar6 pre wa b15 (decide (op' = i1))
-                      ok (b3, ar7, work2)
-                  else ok (false, ar4, work2)
-              else ok (false, ar3, work2)
+          let k ← certcheck_word.value_leaves_kept ar2 a b wa wb
+          if k = true then do
+            let i ← lift (ssa_sym.ssa.OP_ADD_TERM ||| 32768#u16)
+            let i1 ← lift (ssa_sym.ssa.OP_SUB_TERM ||| 32768#u16)
+            if op' = i then
+              do
+                let (b1, ar3) ← certcheck_word.is_small ar2 pre wa
+                if b1 then
+                  do
+                    let (b2, ar4) ← certcheck_word.is_small ar3 pre wb
+                    if b2 then
+                      do
+                        let (fif, ar5) ← ssa_sym.sym.Arena.imm ar4 15#u64
+                        let (b15, ar6) ← ssa_sym.sym.Arena.add ar5 wb fif true
+                        let (b3, ar7) ← certcheck_word.no_ovf ar6 pre wa b15 (decide (op' = i1))
+                        ok (b3, ar7, work2)
+                    else ok (false, ar4, work2)
+                else ok (false, ar3, work2)
+            else if op' = i1 then
+              do
+                let (b1, ar3) ← certcheck_word.is_small ar2 pre wa
+                if b1 then
+                  do
+                    let (b2, ar4) ← certcheck_word.is_small ar3 pre wb
+                    if b2 then
+                      do
+                        let (fif, ar5) ← ssa_sym.sym.Arena.imm ar4 15#u64
+                        let (b15, ar6) ← ssa_sym.sym.Arena.add ar5 wb fif true
+                        let (b3, ar7) ← certcheck_word.no_ovf ar6 pre wa b15 (decide (op' = i1))
+                        ok (b3, ar7, work2)
+                    else ok (false, ar4, work2)
+                else ok (false, ar3, work2)
+            else ok (false, ar2, work2)
           else ok (false, ar2, work2)) : Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64))
         = ok (true, ar', work') →
       wa ≠ ssa_sym.sym.NONE ∧ (b.val ≠ (ssa_sym.sym.NONE : Std.U32).val → wb ≠ ssa_sym.sym.NONE) ∧
@@ -1139,11 +1157,17 @@ theorem rule_sound_W_TERM_ADD (hprem : Wexpand.WexpandPremises) :
     rename_i hwa
     split at h
     · rename_i hb
-      exact ⟨hwa, fun e => absurd hb e, term_add_tail h⟩
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      split at h
+      · exact ⟨hwa, fun e => absurd hb e, term_add_tail h⟩
+      · ok_inj h; exact h.1.elim
     split at h
     · ok_inj h; exact h.1.elim
     · rename_i hwb
-      exact ⟨hwa, fun _ => hwb, term_add_tail h⟩
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      split at h
+      · exact ⟨hwa, fun _ => hwb, term_add_tail h⟩
+      · ok_inj h; exact h.1.elim
   cases n with
   | Op op a b =>
     simp only at h
@@ -1170,7 +1194,7 @@ theorem rule_sound_W_TERM_ADD (hprem : Wexpand.WexpandPremises) :
     · try simp at h
       obtain ⟨⟨wa, ar1, work1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨ar2, work2, wb⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      dsimp only at h
+      try dsimp only at h
       split at h
       · ok_inj h; exact h.1.elim
       split at h
@@ -1189,7 +1213,7 @@ theorem rule_sound_W_TERM_ADD (hprem : Wexpand.WexpandPremises) :
       obtain ⟨⟨wa, ar1, work1⟩, hwa, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨ar2, work2, wb⟩, hwb, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨hwa0, hwb0, hop, ar3, ar4, fif, ar5, b15, ar6, hs1, hs2, hf, h15, hno⟩ :=
-        common (op ||| 32768#u16) b wa wb ar2 work2 h
+        common (op ||| 32768#u16) a b wa wb ar2 work2 h
       have p1 := hfr _ _ _ _ _ _ _ _ hwa
       have hb2 := second_opnd hwb
       have g12 := second_grows hb2
@@ -1284,7 +1308,7 @@ theorem rule_sound_W_TERM_ADD (hprem : Wexpand.WexpandPremises) :
       obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨wa, ar1, work1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨ar2, work2, wb⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      dsimp only at h
+      try dsimp only at h
       split at h
       · ok_inj h; exact h.1.elim
       split at h

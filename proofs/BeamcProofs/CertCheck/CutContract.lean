@@ -62,7 +62,7 @@ def StartRun (f : BeamcCore.Opt.ssa.SsaFunction) (cert : certfmt.Cert) (abi : ce
     (lits : certcheck_word.Lits) : Prop :=
   ∃ (hk : c < cert.contracts.val.length) (hi : c < cert.cut.inv.val.length)
     (st0 st1 st2 : certcheck_mach.MState) (ar1 ar2 ar3 : BeamcCore.Opt.ssa_sym.sym.Arena)
-    (vub : alloc.vec.Vec Std.U32) (homes : alloc.vec.Vec (Std.U32 × Std.U32))
+    (vub : alloc.vec.Vec Bool) (homes : alloc.vec.Vec (Std.U32 × Std.U32))
     (v11 : alloc.vec.Vec (Std.U32 × Std.U32)) (v14 : alloc.vec.Vec Bool) (l0 : certcheck_word.Lits)
     (bf : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize)),
     certcheck_mach.MState.new = ok st0 ∧

@@ -69,81 +69,58 @@ theorem ofPairs_shape : ∀ (l : List (Val × Val)), ∀ p ∈ ofPairs l, TermSh
     · exact ofPairs_shape rest p hp
 end
 
-/-- A binding of `canonPairs es` is a binding of `es`. -/
-theorem mem_canonPairs {es : List (FullVal × FullVal)} {p : FullVal × FullVal}
-    (h : p ∈ FullVal.canonPairs es) : p ∈ es := by
-  unfold FullVal.canonPairs at h
-  have key : ∀ (es acc : List (FullVal × FullVal)),
-      p ∈ es.foldl (fun acc (kv : FullVal × FullVal) => FullVal.insertKey kv.1 kv.2 acc) acc →
-        p ∈ acc ∨ p ∈ es := by
-    intro es
-    induction es with
-    | nil => intro acc h; exact .inl h
-    | cons kv rest ih =>
-      intro acc h
-      rcases ih _ h with h | h
-      · rcases FullVal.mem_insertKey h with rfl | h
-        · exact .inr (List.mem_cons_self ..)
-        · exact .inl h
-      · exact .inr (List.mem_cons_of_mem _ h)
-  rcases key es [] h with h | h
-  · simp at h
-  · exact h
-
 mutual
-theorem fullRepr_shape {h : HeapView} : ∀ {w : BitVec 64} {v : FullVal}, FullRepr h w v → TermShape v
-  | _, _, .legacy ⟨old, _, e⟩ _ => e ▸ ofVal_shape old
-  | _, _, .binary .. => .bitstring _
-  | _, _, .subBinary .. => .bitstring _
-  | _, _, .cons _ _ _ _ hr tr => .cons (fullRepr_shape hr) (fullRepr_shape tr)
-  | _, _, .tuple _ _ _ _ el => .tuple (fullReprElems_shape el)
-  | _, _, .closure _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ el => .fn (fullReprElems_shape el)
-  | _, _, .flatMap _ _ _ _ _ _ _ ek ev _ =>
-    .map (fun p hp => by
-        obtain ⟨hk, -⟩ := List.of_mem_zip (mem_canonPairs hp)
-        exact fullReprElems_shape ek _ hk)
-      (fun p hp => by
-        obtain ⟨-, hv⟩ := List.of_mem_zip (mem_canonPairs hp)
-        exact fullReprElems_shape ev _ hv)
-  | _, _, .hamtMap _ _ _ _ _ _ _ _ kids _ =>
+theorem fullRepr_shape {h : HeapView} {w : BitVec 64} {v : FullVal} (r : FullRepr h w v) :
+    TermShape v :=
+  match r with
+  | .legacy ⟨old, _, e⟩ _ => e ▸ ofVal_shape old
+  | .binary .. => .bitstring _
+  | .subBinary .. => .bitstring _
+  | .cons _ _ _ _ hr tr => .cons (fullRepr_shape hr) (fullRepr_shape tr)
+  | .tuple _ _ _ _ el => .tuple (fullReprElems_shape el)
+  | .closure _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ el => .fn (fullReprElems_shape el)
+  | .flatMap _ _ _ _ _ _ _ ek ev _ =>
+    .map (fun p hp => fullReprElems_shape ek _ (List.of_mem_zip (mem_canonPairs hp)).1)
+      (fun p hp => fullReprElems_shape ev _ (List.of_mem_zip (mem_canonPairs hp)).2)
+  | .hamtMap _ _ _ _ _ _ _ _ kids _ =>
     .map (fun p hp => (hamtKids_shape kids p (mem_canonPairs hp)).1)
       (fun p hp => (hamtKids_shape kids p (mem_canonPairs hp)).2)
+termination_by structural r
 
-theorem fullReprElems_shape {h : HeapView} :
-    ∀ {a : Nat} {es : List FullVal}, FullReprElems h a es → ∀ x ∈ es, TermShape x
-  | _, _, .nil, x, hx => by simp at hx
-  | _, _, .cons _ r rest, x, hx => by
-    rcases List.mem_cons.mp hx with rfl | hx
-    · exact fullRepr_shape r
-    · exact fullReprElems_shape rest x hx
+theorem fullReprElems_shape {h : HeapView} {a : Nat} {es : List FullVal}
+    (r : FullReprElems h a es) : ∀ x ∈ es, TermShape x :=
+  match r with
+  | .nil => fun x hx => by simp at hx
+  | .cons _ r rest => fun x hx =>
+    (List.mem_cons.mp hx).elim (fun e => e ▸ fullRepr_shape r) (fun hx => fullReprElems_shape rest x hx)
+termination_by structural r
 
-theorem hamtKids_shape {h : HeapView} :
-    ∀ {a c : Nat} {es : List (FullVal × FullVal)}, HamtKids h a c es →
-      ∀ p ∈ es, TermShape p.1 ∧ TermShape p.2
-  | _, _, _, .nil, p, hp => by simp at hp
-  | _, _, _, .leaf _ _ _ _ _ rk rv rest, p, hp => by
-    rcases List.mem_cons.mp hp with rfl | hp
-    · exact ⟨fullRepr_shape rk, fullRepr_shape rv⟩
-    · exact hamtKids_shape rest p hp
-  | _, _, _, .node _ _ _ nd rest, p, hp => by
-    rcases List.mem_append.mp hp with hp | hp
-    · exact hamtNode_shape nd p hp
-    · exact hamtKids_shape rest p hp
+theorem hamtKids_shape {h : HeapView} {a c : Nat} {es : List (FullVal × FullVal)}
+    (r : HamtKids h a c es) : ∀ p ∈ es, TermShape p.1 ∧ TermShape p.2 :=
+  match r with
+  | .nil => fun p hp => by simp at hp
+  | .leaf _ _ _ _ _ rk rv rest => fun p hp =>
+    (List.mem_cons.mp hp).elim (fun e => e ▸ ⟨fullRepr_shape rk, fullRepr_shape rv⟩)
+      (fun hp => hamtKids_shape rest p hp)
+  | .node _ _ _ nd rest => fun p hp =>
+    (List.mem_append.mp hp).elim (fun hp => hamtNode_shape nd p hp) (fun hp => hamtKids_shape rest p hp)
+termination_by structural r
 
-theorem hamtNode_shape {h : HeapView} :
-    ∀ {q : Nat} {es : List (FullVal × FullVal)}, HamtNode h q es →
-      ∀ p ∈ es, TermShape p.1 ∧ TermShape p.2
-  | _, _, .inner _ _ _ _ kids, p, hp => hamtKids_shape kids p hp
-  | _, _, .collision _ _ _ _ prs, p, hp => hamtPairs_shape prs p hp
+theorem hamtNode_shape {h : HeapView} {q : Nat} {es : List (FullVal × FullVal)}
+    (r : HamtNode h q es) : ∀ p ∈ es, TermShape p.1 ∧ TermShape p.2 :=
+  match r with
+  | .inner _ _ _ _ kids => fun p hp => hamtKids_shape kids p hp
+  | .collision _ _ _ _ prs => fun p hp => hamtPairs_shape prs p hp
+termination_by structural r
 
-theorem hamtPairs_shape {h : HeapView} :
-    ∀ {a : Nat} {es : List (FullVal × FullVal)}, HamtPairs h a es →
-      ∀ p ∈ es, TermShape p.1 ∧ TermShape p.2
-  | _, _, .nil, p, hp => by simp at hp
-  | _, _, .cons _ _ rk rv rest, p, hp => by
-    rcases List.mem_cons.mp hp with rfl | hp
-    · exact ⟨fullRepr_shape rk, fullRepr_shape rv⟩
-    · exact hamtPairs_shape rest p hp
+theorem hamtPairs_shape {h : HeapView} {a : Nat} {es : List (FullVal × FullVal)}
+    (r : HamtPairs h a es) : ∀ p ∈ es, TermShape p.1 ∧ TermShape p.2 :=
+  match r with
+  | .nil => fun p hp => by simp at hp
+  | .cons _ _ rk rv rest => fun p hp =>
+    (List.mem_cons.mp hp).elim (fun e => e ▸ ⟨fullRepr_shape rk, fullRepr_shape rv⟩)
+      (fun hp => hamtPairs_shape rest p hp)
+termination_by structural r
 end
 
 /-- **A represented value has its lane.** -/

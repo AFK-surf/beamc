@@ -360,7 +360,7 @@ theorem cohCollect {R R' : Reads} {ar ar' : Arena} {st st' : MState} {E : WEnv}
       show fv x = ρx (wArena ar') 0 E0 ρ φ fv φ x
       rw [ρx_new wf (Nat.zero_le x), hw]
       rcases hk with hk | ⟨k, rfl⟩
-      · exact (nodeVal_of_value hk).symm
+      · exact (BeamcProofs.CertCheck.Extend.nodeVal_of_value hk).symm
       · rfl
     · rw [e1]
       show _ = ρx (wArena ar') 0 E0 ρ φ fv φ x
