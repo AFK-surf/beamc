@@ -407,4 +407,24 @@ inductive mach_verify.linear.LinearVerdict where
   Std.U32 →
   mach_verify.linear.LinearVerdict
 
+/-- [beamc_core::mach_verify::linear::table::ArgPat]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[discriminant isize]
+inductive mach_verify.linear.table.ArgPat where
+| Any : mach_verify.linear.table.ArgPat
+| Nil : mach_verify.linear.table.ArgPat
+| Atom : Str → mach_verify.linear.table.ArgPat
+| SelfPid : mach_verify.linear.table.ArgPat
+| Pair : Str → mach_verify.linear.table.ArgPat
+
+/-- [beamc_core::mach_verify::linear::table::ArgAdmitted]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+structure mach_verify.linear.table.ArgAdmitted where
+  module : Str
+  function : Str
+  arity : Std.Usize
+  pats : Array mach_verify.linear.table.ArgPat 2#usize
+
 end BeamcCore.MachVerify
