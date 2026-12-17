@@ -290,6 +290,12 @@ pub const RG_NONE: u8 = 0;
 pub const RG_STACK: u8 = 1;
 pub const RG_CTX: u8 = 2;
 pub const RG_HEAP: u8 = 3;
+/// This epoch's allocation `[heap0, heap0 + room)` (SEP clause 4, `ALLOC`): the unallocated tail
+/// of the current young block, apart from every object of the heap view (`HEAP`: the young
+/// allocated part below `heap0`, the old generation, the literal and static areas, off-heap
+/// objects), from the stack and from the process context. So an initializing write into the new
+/// allocation is apart from a field read of an old term.
+pub const RG_ALLOC: u8 = 6;
 /// The runtime static region table (SEP clause 5, `RULES.md`), one row today, `nif_modules`:
 /// * its anchor word `Process.nif_modules` at `Ctx + NIF_MODULES_PTR`: compiled code never writes
 ///   it (`writes_static`). It is read as ordinary memory (`Load`) and has no region of its own
@@ -349,7 +355,8 @@ fn ctx_real_offset(k: i64) -> bool {
 /// `SpEntry` and the bytes lie in `[-lo, stack_hi)`, `lo = min(stack_lo, STACK_GUARD + 16)`
 /// (`MachEv.Init`: the guard and two words below the entry stack pointer are in the stack
 /// reservation); `RG_CTX` when the base is `Ctx` and the bytes are one aligned 8-byte
-/// `CtxReal` word (`ctx_real_offset`); `RG_HEAP` when the base is a term (`st.terms`: a
+/// `CtxReal` word (`ctx_real_offset`); `RG_ALLOC` when the base is this epoch's `heap0` and the
+/// bytes lie in `[heap0, heap0 + room)`; `RG_HEAP` when the base is a term (`st.terms`: a
 /// `Term`-lane src value or a barrier result) whose primary tag this path's branches
 /// established (`branch_facts`), and the 8-byte word is inside the object it points at: a
 /// boxed object's header `term - 2`, or its word `term - 2 + 8k` for `k` below the size a
@@ -381,9 +388,9 @@ pub fn region_of(ar: &Arena, st: &MState, addr: u32, width: u8) -> u8 {
             // The fresh young-heap region of this epoch (`[heap0, heap0 + room)`): above the
             // heap top when the epoch began and below the heap limit, inside the young
             // generation, which never meets the stack or the process context
-            // (`MachEv.Separated`).
+            // (`MachEv.Separated`), and outside every object of the heap view (`RG_ALLOC`).
             if k >= 0 && end <= st.room {
-                RG_HEAP
+                RG_ALLOC
             } else {
                 RG_NONE
             }
@@ -2061,8 +2068,16 @@ mod tests {
         let inside = ar.intern(Node::Add(h, k8));
         let k16 = ar.imm(16);
         let past = ar.intern(Node::Add(h, k16));
-        assert_eq!(region_of(&ar, &st, inside, 8), RG_HEAP);
+        assert_eq!(region_of(&ar, &st, inside, 8), RG_ALLOC);
         assert!(disjoint_in(&ar, &st, inside, 8, slot, 8));
+        // ALLOC is apart from a word of an old term object (SEP clause 4).
+        let t = ar.val(7);
+        st.terms.push(t);
+        st.tags.push((t, crate::abi::TAG_PRIMARY_LIST));
+        let k7 = ar.imm(7);
+        let tail = ar.intern(Node::Add(t, k7));
+        assert_eq!(region_of(&ar, &st, tail, 8), RG_HEAP);
+        assert!(disjoint_in(&ar, &st, inside, 8, tail, 8));
         // Base `heap0` but `k + width > room`: not in the region, the read is an alias.
         assert_eq!(region_of(&ar, &st, past, 8), RG_NONE);
         assert!(!disjoint_in(&ar, &st, past, 8, slot, 8));
