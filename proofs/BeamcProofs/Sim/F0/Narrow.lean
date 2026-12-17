@@ -58,6 +58,11 @@ structure Checked (W : Type) (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cer
   labels : ∀ (g : Nat) (ops : List mach.MachOp), prog.funcs[g]? = some ops → LabelsUnique ops
   /-- P2 `checkFunc_wf` (`feat/p2-cert-framefits`). -/
   fits : prog.FrameFits arch
+  /-- `CERT-TERM-COVER` (`checkFunc_cover`): every row of a certified function, its terminator rows
+  included, is a certified boundary (`check_row` rejects `op_at = NONE`). Not in
+  `FuncCert.WellFormed`, so the pinned hand witnesses keep their certificates' fields (lead 12-17
+  03:35, option (B)); consumer V5's `BifKeysF0.f0Builtin_of_hasKey`. -/
+  certCover : ∀ g fc, cert.funcs g = some fc → ∀ pc, fc.RowAt pc → (fc.opAt pc).isSome
 
 /-- **The hop's premises for a strictly checked program.** -/
 theorem hopOkT_of_checked {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}

@@ -134,7 +134,7 @@ theorem checked_of_prog {arch : Arch} {prog : Prog} {cert : Cert} {p : ssa.SsaPr
       (exportOf := exportOf) fits pc.pf pc.ff pc.hexp hentry pl hc
     subst harch
     exact ⟨fx, rfl, fits, base, wf, ent, rows⟩
-  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
   · show ∀ g fc, cert.funcs g = some fc → _
     intro g fc hfc
     obtain ⟨fx, -, fits, -, wf, -, -⟩ := sound g fc hfc
@@ -164,6 +164,9 @@ theorem checked_of_prog {arch : Arch} {prog : Prog} {cert : Cert} {p : ssa.SsaPr
       subst harch
       exact ff
     · exact .inl (pc.frameBeyond g (Nat.le_of_not_lt hg))
+  · intro g fc hfc
+    obtain ⟨fx, modAtom, base, entry, rfl, -, fits, hc, -⟩ := pc.funcs g fc hfc
+    exact checkFunc_cover fits hc
 
 /-- **`machSim`, narrow, from the mirror's verdicts**: `machSim_narrow` with `Checked` from
 `checked_of_prog`. -/

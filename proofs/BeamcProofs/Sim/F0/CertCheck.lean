@@ -2408,6 +2408,31 @@ structure Placed (prog : Prog) (p : ssa.SsaProgram) (code : Program) (g : Nat) (
     (code.blocks fc.modAtom)[pc]? = some blk ∧
       termBlockExt fc.fn fc.base fc.entry term (programLink p) pc = some blk
 
+/-- **Every row is a certified boundary** (`CERT-TERM-COVER`, lead 12-17 03:11): `check_row`
+checks every row of every block, the terminator row (`blockPc + instrs.length`) included
+(`check_block`'s `k ≤ n`), and rejects one with `op_at = NONE` (`rowShape`, Rust why 42). -/
+theorem checkFunc_cover {atoms : List String} {fns : List ssa.SsaFunction} (fits : Fits fx prog g)
+    (h : checkFunc fx atoms fns = true) :
+    ∀ pc, (toFuncCert fx.f modAtom base entry fx.rows).RowAt pc →
+      ((toFuncCert fx.f modAtom base entry fx.rows).opAt pc).isSome := by
+  intro pc hrow
+  have hall : (List.range fx.f.blocks.val.length).all (checkBlock fx atoms fns) = true := by
+    simp only [checkFunc, Bool.and_eq_true] at h; exact h.1.2
+  obtain ⟨b, blk, k, hb, hk, hpc⟩ : ∃ b blk k, fx.f.blocks.val[b]? = some blk ∧
+      k ≤ blk.instrs.val.length ∧ pc = base + (blockPc fx.f 0 b + k) := by
+    rcases hrow with ⟨ins, b, blk, k, hb, hins, hpc⟩ | ⟨term, b, blk, hb, -, hpc⟩
+    · refine ⟨b, blk, k, hb, Nat.le_of_lt (lt_of_get?_some hins), ?_⟩
+      rw [hpc]; show blockPc fx.f base b + k = _; rw [blockPc_add]; omega
+    · refine ⟨b, blk, _, hb, le_refl _, ?_⟩
+      rw [hpc]; show blockPc fx.f base b + _ = _; rw [blockPc_add]; omega
+  have hc := checked_at fits hall hb hk
+  obtain ⟨-, r, -, hr, hs⟩ := checkRow_shape hc
+  simp only [rowShape, Bool.and_eq_true, decide_eq_true_eq] at hs
+  simp only [Fx.row] at hr
+  subst hpc
+  simp only [toFuncCert, Nat.le_add_right, if_true, Nat.add_sub_cancel_left, hr, Option.bind_some]
+  simp [opt, hs.1.1.1.1]
+
 /-- **`check_func_cert` is sound** (mirror layer): a function the mirror accepts has a well-formed
 certificate, its entry template, and every certified boundary is an F0 row (`RowCert`) or the
 local part of a tail call (`LocalTail`), with the certificate's rank. -/
