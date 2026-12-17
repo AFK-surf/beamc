@@ -15,6 +15,7 @@ open BeamcProofs.Sim.BeamToSsa
 inductive AdmittedPrim : Prim → Prop
   | move : AdmittedPrim .move
   | gcSafepoint (w : Nat) : AdmittedPrim (.gcSafepoint w)
+  | nilFill (count : Nat) : AdmittedPrim (.nilFill count)
 
 /-- Failure targets admitted in `exec`: today none. `putMap` / records / BIF-with-fail add
 `some pc` here without changing `AdmittedSource.exec`. -/

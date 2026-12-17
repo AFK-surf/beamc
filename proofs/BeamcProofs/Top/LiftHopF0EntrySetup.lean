@@ -7,6 +7,7 @@ area), and no register is bound before the entry binder.
 import BeamcProofs.Top.LiftHopF0EntryAgree
 import BeamcProofs.Top.LiftHopF0Fallthrough
 import BeamcProofs.Top.LiftHopF0ExportEntry
+import BeamcProofs.Top.LiftHopSharedFacts
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftLiteral
 
@@ -443,11 +444,35 @@ where
     have : id.val < 2 ^ 32 := by scalar_tac
     exact lt_max_of_lt_left this
 
+/-- `compute_layout` starts the X area at the arity (at least three), only raises it, and caps it at
+`MAX_REG + 2`: an arity below the cap fits the X area. -/
+theorem compute_layout_arity {self : FnLift} {input : BeamcCore.Lift.ssa.lift.LiftInput} {out : FnLift}
+    (run : FnLift.compute_layout self input = ok out) (small : self.fi.arity.val ≤ 1026) :
+    self.fi.arity.val ≤ out.lay.nx.val := by
+  unfold FnLift.compute_layout at run
+  obtain ⟨mx, mxRun, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+  have start : self.fi.arity.val ≤ mx.val := by
+    split at mxRun <;> (obtain rfl := (Result.ok_injective mxRun).symm) <;> scalar_tac
+  obtain ⟨⟨mx1, my, mf⟩, loopRun, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+  obtain ⟨grown, -⟩ := SharedRegisters.compute_layout_loop_spec _ _ _ _ _ _ _ loopRun
+  have raised : mx.val ≤ mx1.val := grown.1
+  obtain ⟨cap, capRun, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+  have capVal : cap.val = 1026 := by
+    have := UScalar.add_equiv beamc_core.beam.MAX_REG 2#u32
+    rw [capRun] at this
+    simp [beamc_core.beam.MAX_REG] at this
+    omega
+  obtain ⟨nx, nxRun, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+  obtain ⟨ny, nyRun, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+  have wide : self.fi.arity.val ≤ nx.val := by
+    split at nxRun <;> (obtain rfl := (Result.ok_injective nxRun).symm) <;> omega
+  split at run <;> (obtain rfl := (Result.ok_injective run).symm) <;> exact wide
+
 /-- **`EntryLiftFacts.setup`.** On F0 code (simple, non-allocating operands) the synthetic entry has
 one parameter per argument, all in the X area, and no register is bound before the entry binder. -/
 theorem entryLift_setup {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
     {f : BeamcCore.Opt.ssa.SsaFunction} (lifted : LiftMixed.LinkedLift core f)
-    (simple : ∀ ins ∈ lifted.input.m.code.val, (∀ a ∈ ins.args.val, SimpleArg a) ∧ ¬ AllocOpcode ins.opcode)
+    (small : lifted.ready.fi.arity.val ≤ 1026)
     {entry : U32} {initialized params : FnLift} {args : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
     {before scheduled : FnLift} {total : U32}
     (allocated : LiftLiteral.allocateEntryBlock lifted.ready = ok (entry, initialized))
@@ -460,9 +485,8 @@ theorem entryLift_setup {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf 
     args.val.length = lifted.ready.fi.arity.val ∧ args.val.length ≤ scheduled.lay.nx.val ∧
       ∀ (i : Nat) (id : BeamcCore.Opt.ssa.ValId), scheduled.regs.val[i]? ≠ some (some id) := by
   obtain ⟨info, prepared⟩ := lifted.prepared
-  obtain ⟨_, _, _, _, _, _, _, _, _, readyFi, readyRegs⟩ := LiftF0Split.prepared_frame prepared
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, readyRegs⟩ := LiftF0Split.prepared_frame prepared
   obtain ⟨unbound, initLay, initFi⟩ := LiftLiteral.allocate_unbound readyRegs allocated
-  have sized := LiftLiteral.allocated_entry_registers_sized allocated
   obtain ⟨argsLen, paramsRegs, paramsLay⟩ := LiftLiteral.entry_loop_shape arguments
   obtain ⟨beforeRegs, beforeLay⟩ := LiftLiteral.install_frame installed
   have schedRegs := LiftLiteral.entry_schedule_regs planned
@@ -470,20 +494,14 @@ theorem entryLift_setup {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf 
     congrArg (fun x => x.2.2.2.2.2.2) (LiftStartTables.entry_schedule_effects planned)
   have regsEq : scheduled.regs = initialized.regs := schedRegs.trans (beforeRegs.trans paramsRegs)
   have layEq : scheduled.lay = lifted.ready.lay := schedLay.trans (beforeLay.trans (paramsLay.trans initLay))
-  -- the entry binder fits the parameters into the register file
-  obtain ⟨_, _, _, _, _, _, started, _⟩ := jump
-  have fitsRegs := LiftLiteral.start_entry_width started
-  simp only [BeamcProofs.Ssa.deref_val] at fitsRegs
-  rw [regsEq] at fitsRegs
-  -- on F0 code the layout has no Y and no F area
+  -- the X area covers the arity (frames switch: any Y area, `compute_layout_arity`)
   obtain ⟨split, layout, splitFi, layoutRun, readyLay⟩ := linked_lay lifted
-  obtain ⟨ny0, nf0, -⟩ := compute_layout_simple (fun j ins _ _ atJ => simple ins (List.mem_of_getElem? atJ))
-    layoutRun
-  obtain ⟨width, -⟩ := sized
-  rw [initLay, readyLay] at width
-  refine ⟨by rw [argsLen, initFi], ?_, fun i id => by rw [regsEq]; exact unbound i id⟩
-  rw [layEq, readyLay]
-  omega
+  have wide := compute_layout_arity layoutRun (by rw [splitFi]; exact small)
+  rw [splitFi] at wide
+  have count : args.val.length = lifted.ready.fi.arity.val := by rw [argsLen, initFi]
+  refine ⟨count, ?_, fun i id => by rw [regsEq]; exact unbound i id⟩
+  rw [layEq, readyLay, count]
+  exact wide
 
 /-- A linked lift of the real program lifts one of its modules. -/
 theorem linked_module_mem {World : Type} {runtime : BeamcProofs.Spec.Runtime World}
