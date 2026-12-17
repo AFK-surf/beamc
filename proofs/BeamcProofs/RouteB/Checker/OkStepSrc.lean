@@ -461,7 +461,7 @@ theorem ok_src_assume {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
   have bndR : (absArena arR).length < NONE := Nat.lt_of_le_of_lt pR3.length_le bnd3
   have p2R : absArena ar2 <+: absArena arR := assumeRows_prefix rowsR bndR
   have bnd2 : (absArena ar2).length < NONE := Nat.lt_of_le_of_lt p2R.length_le bndR
-  obtain ⟨p12, wk12⟩ := jgrow _ _ _ _ _ _ _ _ _ hj1 nov2 bnd2
+  have p12 := jgrow _ _ _ _ _ _ _ _ _ hj1 nov2 bnd2
   have bnd1 : (absArena ar1).length < NONE := Nat.lt_of_le_of_lt p12.length_le bnd2
   have hs' := hs
   unfold certcheck_mach.path_check.syms at hs'
@@ -474,7 +474,7 @@ theorem ok_src_assume {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
   have lanes2 : EnvLanes f ar2 { ps with next_dec := n } := fun v i hv ne =>
     ⟨Nat.lt_of_lt_of_le (lanes v i hv ne).1 p02.length_le,
       by rw [laneOf_prefix p02 (lanes v i hv ne).1]; exact (lanes v i hv ne).2⟩
-  obtain ⟨okR, wfR, -⟩ := ok_assumeRows (wk12 (w01 wf).1) lanes2 ok2 envT dsafe rowsR
+  obtain ⟨okR, wfR, -⟩ := ok_assumeRows ok2.2.1.1 lanes2 ok2 envT dsafe rowsR
     (by have := pR3.length_le; have := p3.length_le; omega)
   have ok3 : Ok f V ar3 psR := Ok.grow (SrcGrowW.of_abs pR3 nsR3) (wR3 wfR).1
     (by simp [absArena] at bnd3; omega) okR (wR3 wfR).2 envT
