@@ -218,6 +218,15 @@ def fun_check(e, stats, fail, atoms, fun_ids, exc_error=None):
             if r0.get("pending_exit") != r1.get("pending_exit"):
                 fail("C16 makeFun mayExit", "pending_exit %r -> %r" % (r0.get("pending_exit"), r1.get("pending_exit")))
         stats[(c, "c16-nocollect-checked")] += 1
+        # which path the call took: `make_fun_impl` hits on this ctx during the call (the slow path:
+        # a `PUB_FUN_CACHE` miss, or the young block without room for the cell)
+        if "slow" not in fi or "slow" not in fo:
+            stats[(c, "c16-path-undecided")] += 1
+        elif fo["slow"] > fi["slow"]:
+            full = "heap_limit" in fi and fi["heap_top"] + 8 * (2 + nfree) > fi["heap_limit"]
+            stats[(c, "c16-slow-heap-full" if full else "c16-slow-cache-miss")] += 1
+        else:
+            stats[(c, "c16-fast")] += 1
         return
     # C17 applyFun
     arity = fi["a2"]

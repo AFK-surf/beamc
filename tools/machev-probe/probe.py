@@ -378,6 +378,18 @@ def arm_restore(eid, sp0, c, ctx, post_word):
 # build carries it; without it nothing here is decided and C10 counts the roots undecided).
 # Whether a collection ran during a call: `beamrt::gc::collect` hits counted around it.
 gc_hits = {}
+# MakeFun's slow path (`@os_body` -> `exports::make_fun_impl(ctx, ...)`) per ctx: C16 tells the
+# slow calls (cache miss or young block full) from the process-stack fast path.
+mf_slow_hits = {}
+
+class MakeFunSlow(gdb.Breakpoint):
+    def stop(self):
+        try:
+            c = int(gdb.selected_frame().read_register("rdi")) & MASK
+            mf_slow_hits[c] = mf_slow_hits.get(c, 0) + 1
+        except Exception:
+            pass
+        return False
 
 class GcCount(gdb.Breakpoint):
     """Collections per process: the first argument of the collector entries is the `Process`,
@@ -553,6 +565,7 @@ class Ret(gdb.Breakpoint):
                                     "excReason": value(struct.unpack_from("<Q", ctx, CTXOFF["excReason"])[0]),
                                     "heap_top": struct.unpack_from("<Q", ctx, CTXOFF["heapTop"])[0],
                                     "gc": gc_hits.get(s["regs"]["r15"], 0),
+                                    "slow": mf_slow_hits.get(s["regs"]["r15"], 0),
                                     "regions": fun_regions(s["regs"]["r15"])}
                     if sym == "rt.MakeFun":
                         s["fun_out"]["fun"] = fun_cell(s["regs"]["rax"])
@@ -655,7 +668,9 @@ class Entry(gdb.Breakpoint):
             n = a3 if self.callee == "rt.MakeFun" else a2
             s["fun_in"] = {"a1": a1, "a2": a2, "a3": a3, "x": x_values(s["ctx"], min(n, 16)),
                            "n": n, "heap_top": struct.unpack_from("<Q", bytes.fromhex(s["ctx"]), CTXOFF["heapTop"])[0],
-                           "gc": gc_hits.get(s["regs"]["r15"], 0), "a1_sym": where(a1) if self.callee == "rt.MakeFun" else None}
+                           "gc": gc_hits.get(s["regs"]["r15"], 0), "a1_sym": where(a1) if self.callee == "rt.MakeFun" else None,
+                           "slow": mf_slow_hits.get(s["regs"]["r15"], 0),
+                           "heap_limit": struct.unpack_from("<Q", bytes.fromhex(s["ctx"]), CTXOFF["heapLimit"])[0]}
             if self.callee == "rt.ApplyFun":
                 s["fun_in"]["fun"] = fun_cell(a1)
                 s["fun_in"]["fun_value"] = value(a1)
@@ -797,6 +812,12 @@ try:
         ERR.write("C10: beamrt::gc::collect not found (breakpoint pending)\n"); ERR.flush()
 except Exception as e:
     ERR.write("C10: no breakpoint on beamrt::gc::collect (%s)\n" % e); ERR.flush()
+try:
+    _mfs = MakeFunSlow("beamrt::exports::make_fun_impl", internal=True)
+    if _mfs.pending or not _mfs.locations:
+        ERR.write("C16: beamrt::exports::make_fun_impl not found (slow path not told apart)\n"); ERR.flush()
+except Exception as e:
+    ERR.write("C16: no breakpoint on beamrt::exports::make_fun_impl (%s)\n" % e); ERR.flush()
 SIGNAL_FUNS = []
 try:
     # by linkage name from the symbol table (the probed program has no debug info)
