@@ -99,7 +99,7 @@ stack bytes the runtime may write (looser: those save slots), and the non-root C
 object's row (`SavedCsrMask`, what the collector reads). On F0 / objF0 `s.frames = []` at every
 call (`machRoots_frames_nil`), so the table above is unchanged. SF's machev-probe verdicts on this
 head equal main's (#1586 changes no Rust; `RowExport` prints main's `rows.json`); its C3 / C8 CSR
-root set moves to the save-slot reading after merge (TCB_UNTESTED `U-RT-GC`, owner SF).
+root set moves to the save-slot reading after merge; the runtime side is decided on hello88's run by machev-probe C10 (save slots and restores) and C21 (every stack-slot and register-held root across a collection), which closed TCB_UNTESTED `U-RT-GC` (SF).
 
 Sources: V2 (beamrt reading), RC (`exc_*` facts, `chat:c-a7ecaf41fc`), G4-try (row review on
 `475a9193`, `chat:c-a01c6c42f3`).

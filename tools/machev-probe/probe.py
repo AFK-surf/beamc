@@ -327,6 +327,57 @@ def csr_caller_roots(ra, stk_at, base, depth=64, info=None):
     return out
 
 
+FRAME_CAP = 4096  # frames C21 walks (the collector walks the whole chain); a longer chain is reported truncated (C10 walks 64)
+
+def stack_slot_roots(ra, stk_at, base):
+    """C21 (R-GC-1): every StackSlot root of every compiled frame at a call whose return address
+    is `ra`, the frames walked with the StackMap as the collector walks them (`walk_frame_views`:
+    the row at each frame's return address, then the frame's own return address): a list of
+    (frame depth, slot offset from the call's SP, root kind). `stk_at` and `base` as in
+    `csr_caller_roots`."""
+    if SM is None or CODE_START is None:
+        return []
+    out, pc, sp = [], ra - CODE_START, base
+    for depth in range(FRAME_CAP + 1):
+        r = SM.get(pc)
+        if r is None:
+            break
+        if depth == FRAME_CAP:
+            # the chain goes on past the cap: its roots are neither checked nor counted otherwise
+            out.append((depth, None, -1))
+            break
+        for (lk, rk, sl) in r[2]:
+            if lk == 1:
+                out.append((depth, sp + sl, rk))
+        nra = stk_at(sp + r[1])
+        if nra is None:
+            break
+        pc, sp = nra - CODE_START, sp + r[1] + 8
+    return out
+
+def csr_reg_roots(ra, stk_at, base):
+    """C21's register half (`frameLoc`'s `.reg` case): CSR indices that hold a root in the
+    register itself across the call: a PhysReg root of some frame that no younger frame saved
+    (the current frame's own PhysReg roots included)."""
+    if SM is None or CODE_START is None:
+        return []
+    frames, pc, sp = [], ra - CODE_START, base
+    for _ in range(FRAME_CAP):
+        r = SM.get(pc)
+        if r is None:
+            break
+        mask = next((sl for (lk, rk, sl) in r[2] if lk == 2), 0)
+        frames.append((r, mask))
+        nra = stk_at(sp + r[1])
+        if nra is None:
+            break
+        pc, sp = nra - CODE_START, sp + r[1] + 8
+    out = set()
+    for j, (r, _) in enumerate(frames):
+        for (lk, rk, k) in r[2]:
+            if lk == 0 and not any(m >> k & 1 for (_, m) in frames[:j]):
+                out.add((k, rk))
+    return sorted(out)
 
 # C18 (RT-COLLECT-DIFF, RT-COLLECT-CONTRACT (I), `RtWritable`): a collecting thunk writes the
 # process stack only below the call's SP (its pushed return address, the suspend switch frame) or
@@ -609,6 +660,14 @@ class Ret(gdb.Breakpoint):
             # a process has at most one Spec call in flight, so its ctx alone pairs it
             if r15 == s["regs"]["r15"] and (rsp == s["regs"]["rsp"] or sym in SPEC_ROWS):
                 del lst[i]
+                if pre.get("c21r"):
+                    s["c21r"] = [{"word": s["regs"][CSR_REGS[c["csr"]]], "fp": fingerprint(s["regs"][CSR_REGS[c["csr"]]])} for c in pre["c21r"]]
+                if pre.get("c21") or pre.get("c21r"):
+                    s["c21_collected"] = gc_hits.get(s["regs"]["r15"], 0) > pre.get("c21_gc", 0)
+                    s["c21_heap"] = heap_bounds(s["regs"]["r15"])
+                    # the same slots after the call (SP is 8 higher after the return)
+                    s["c21"] = [{"word": rd64(s["regs"]["rsp"] - 8 + c["off"]),
+                                 "fp": fingerprint(rd64(s["regs"]["rsp"] - 8 + c["off"]))} for c in pre.get("c21") or []]
                 if pre.get("c10"):
                     s["c10_collected"] = gc_hits.get(s["regs"]["r15"], 0) > pre.get("c10_gc", 0)
                     s["c10_heap"] = heap_bounds(s["regs"]["r15"])
@@ -758,6 +817,23 @@ class Entry(gdb.Breakpoint):
         purge_restores(rsp, s["regs"]["r15"])
         if self.callee in COLLECTING:
             sp0 = rsp
+            slots = stack_slot_roots(ra, lambda o: rd64(sp0 + o), 8)
+            if slots:
+                # tagged-term slots are compared as terms; raw heap pointers and match bases counted
+                s["c21_heap"] = heap_bounds(s["regs"]["r15"])
+                s["c21_gc"] = gc_hits.get(s["regs"]["r15"], 0)
+                s["c21"] = [{"depth": d, "off": off, "word": rd64(sp0 + off), "fp": fingerprint(rd64(sp0 + off))}
+                            for (d, off, rk) in slots if rk == 0]
+                s["c21_other"] = sum(1 for (_, _, rk) in slots if rk > 0)
+                s["c21_truncated"] = any(rk == -1 for (_, _, rk) in slots)
+            regs_kr = csr_reg_roots(ra, lambda o: rd64(sp0 + o), 8)
+            regs_k = [k for (k, rk) in regs_kr if rk == 0]
+            if any(rk != 0 for (_, rk) in regs_kr):
+                s["c21_other"] = s.get("c21_other", 0) + sum(1 for (_, rk) in regs_kr if rk != 0)
+            if regs_k:
+                s.setdefault("c21_heap", heap_bounds(s["regs"]["r15"]))
+                s.setdefault("c21_gc", gc_hits.get(s["regs"]["r15"], 0))
+                s["c21r"] = [{"csr": k, "word": s["regs"][CSR_REGS[k]], "fp": fingerprint(s["regs"][CSR_REGS[k]])} for k in regs_k]
             roots = csr_caller_roots(ra, lambda o: rd64(sp0 + o), 8)
             if roots:
                 s["c10_heap"] = heap_bounds(s["regs"]["r15"])

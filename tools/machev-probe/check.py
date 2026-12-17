@@ -92,6 +92,52 @@ def c10_check(e, stats, add_fail):
                 continue
             stats[(c, "c10-kept")] += 1
 
+def c21_check(e, stats, add_fail):
+    """C21 (R-GC-1, U-RT-GC): each StackSlot root (tagged term) of every frame the StackMap names at
+    a collecting call: the same term after the call (fingerprint), and, when a collection of this
+    process ran, not a word still pointing into the block it evacuated (a stale root: the collector
+    read a wrong row, or skipped the frame)."""
+    c = e["callee"]
+    collected = e["post"].get("c21_collected")
+    hb, hb_post = e["pre"].get("c21_heap"), e["post"].get("c21_heap")
+    stats[(c, "c21-other")] += e["pre"].get("c21_other") or 0
+    if e["pre"].get("c21_truncated"):
+        stats[(c, "c21-truncated")] += 1
+    pairs = [(cp, cq, "frame %d slot sp+%d" % (cp["depth"], cp["off"]), "c21-slots")
+             for cp, cq in zip(e["pre"].get("c21") or [], e["post"].get("c21") or [])]
+    pairs += [(cp, cq, "csr %d (root held in the register)" % cp["csr"], "c21-regs")
+              for cp, cq in zip(e["pre"].get("c21r") or [], e["post"].get("c21r") or [])]
+    for cp, cq, where, kind in pairs:
+        stats[(c, kind)] += 1
+        if collected:
+            stats[(c, kind + "-collected")] += 1
+        w0, w1 = cp["word"], cq["word"]
+        if cp["fp"] is not None and cq["fp"] is None:
+            add_fail("C21 R-GC-1", "%s: %#x readable before the call, %#x not after" % (where, w0, w1 or 0))
+            continue
+        if cp["fp"] is None:
+            stats[(c, "c21-undecided")] += 1
+            continue
+        if cp["fp"] != cq["fp"]:
+            add_fail("C21 R-GC-1", "%s: %#x -> %#x, term changed" % (where, w0, w1))
+            continue
+        if w0 != w1:
+            stats[(c, "c21-moved")] += 1
+            continue
+        if collected and w0 & 3 in (1, 2):
+            if not hb:
+                stats[(c, "c21-undecided")] += 1
+                continue
+            (ylo, yhi), old = hb
+            old_post = hb_post[1] if hb_post else None
+            in_young = ylo <= w0 < yhi
+            in_old = old is not None and old != old_post and old[0] <= w0 < old[1]
+            if in_young or in_old:
+                add_fail("C21 R-GC-1", "%s: %#x still points into the %s block a collection evacuated (stale root)" %
+                         (where, w0, "young" if in_young else "old"))
+                continue
+            stats[(c, "c21-kept")] += 1
+
 def atom_names(path):
     """The program's static atom table (`beamc_atom_table`, extracted from the executable by
     run.sh), in the three layouts `beamrt::program::read_atoms` reads: header (count, extra);
@@ -514,6 +560,7 @@ def main():
                 noret[e["callee"]] += 1
                 continue
             c10_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
+            c21_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             sep_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             c18_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             if e["callee"] in FUN_ROWS:
@@ -683,6 +730,18 @@ def main():
         # as a non-moving witness, not a pass of the moving case.
         c10_check(e, stats, fail)
         c18_check(e, stats, fail)
+        # C21 R-GC-1: every StackSlot root of every frame, the same term after a collecting call
+        c21_check(e, stats, fail)
+        # ROWPRE-NONDEGENERATE (META-RT, #1873): an applyMfa call whose state meets the row's
+        # precondition (the packed key unpacks to atoms of the image, arity <= xRegs, an admitted
+        # builtin, x0..x(n-1) FullRepr) and that returned through beamc_xret: a witness on this run
+        if row["sem"] == "applyMfa" and atoms:
+            mfa, n = mfa_of(e, row, a)
+            xargs = (e["pre"].get("args") or [])[:n]
+            if (not mfa.startswith("atom#") and n <= abi["xRegs"] and mfa in admitted and len(xargs) == n
+                    and all(d and not d.get("truncated") and all(fr_allows(k[0], k[1], d["kinds"]) for k in d["kinds"]) for d in xargs)
+                    and (e["post"].get("rax_sym") or "").startswith("beamc_xret")):
+                stats[("rowpre", "witness")] += 1
         # C16 / C17: the rows' semantics (`RowSem.makeFun` / `.applyFun`), after C1-C5 / C8 / C10
         # checked their facts above
         if e["callee"] in FUN_ROWS:
@@ -723,6 +782,11 @@ def main():
     c20n = sum(v for (c, k), v in stats.items() if k == "c20")
     c20u = sum(v for (c, k), v in stats.items() if k == "c20-undecided")
     print("- C20 separation checked at %d returns (undecided %d: no layout)" % (c20n, c20u))
+    c21 = lambda k: sum(v for (c, kk), v in stats.items() if kk == k)
+    print("- C21 roots checked: stack slots %d (at a call that collected %d), CSR roots held in their register %d (at a call that collected %d); moved %d, kept outside the evacuated block %d, undecided %d; raw heap pointers / match bases not compared %d; calls whose frame chain went past %d frames (deeper roots not checked) %d" %
+          (c21("c21-slots"), c21("c21-slots-collected"), c21("c21-regs"), c21("c21-regs-collected"), c21("c21-moved"), c21("c21-kept"), c21("c21-undecided"), c21("c21-other"), 4096, c21("c21-truncated")))
+    print("- ROWPRE-NONDEGENERATE witnesses (applyMfa: RowSem pre holds and the call returned through beamc_xret): %d" %
+          stats[("rowpre", "witness")])
     print("- C10 restores checked %d (undecided %d, slot reused by then %d, frames left another way %d)" % (stats[("c10-restore", "n")], stats[("c10-restore", "undecided")], stats[("c10-restore", "slot reused")], abandoned))
     for c in sorted(set(k[0] for k in stats) - {"c10-restore"}):
         n = stats[(c, "events")]
