@@ -484,6 +484,10 @@ structure certcheck_mach.path_check.Bar where
   args : alloc.vec.Vec Std.U32
   results : alloc.vec.Vec Std.U32
   epoch : Std.U32
+  mem : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)
+  heap : Std.U32
+  heap0 : Std.U32
+  room : Std.I64
 
 /-- [beamc_core::certcheck_mach::path_check::P]
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
@@ -506,6 +510,7 @@ structure certcheck_mach.path_check.P where
   bar_res : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32))
   decided : alloc.vec.Vec (Std.U32 × Bool)
   alive : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32))
+  hreg : Std.U32
 
 /-- [beamc_core::ssa_sym::ssa::TermSym]
     Source: 'crates/beamc-core/src/ssa_sym/ssa.rs'

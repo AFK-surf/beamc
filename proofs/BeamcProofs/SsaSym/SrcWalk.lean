@@ -1154,6 +1154,38 @@ theorem next_dec_shape {ps ps1 : BeamcCore.CertCheck.certcheck_mach.path_check.P
     obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     exact ⟨ps.next_dec, rfl⟩
 
+
+/-- Cloning the epoch's write list (`BuiltinClone`) copies it. -/
+theorem clone_builtin_mem (v : alloc.vec.Vec (U32 × U8 × U32)) :
+    alloc.vec.CloneVec.clone (BuiltinClone (U32 × U8 × U32)) v = ok v := by
+  obtain ⟨s', copied, same⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp
+    (Slice.clone_spec (s := v.slice) (clone := (BuiltinClone (U32 × U8 × U32)).clone)
+      (fun x _ => rfl))
+  subst s'
+  unfold alloc.vec.CloneVec.clone
+  change Std.bind (Slice.clone (BuiltinClone (U32 × U8 × U32)).clone v.slice) _ = _
+  rw [copied, bind_ok]
+
+/-- R1: `bar_args_ok` reads the arguments against the barrier's epoch state and gives the walk's
+state back unchanged (`mem` restored from its clone). -/
+theorem bar_args_ok_ps {ar ar1 : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
+    {ps ps1 : BeamcCore.CertCheck.certcheck_mach.path_check.P}
+    {vs : Slice ssa.ValId} {w w1 : U64} {b : Bool}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.bar_args_ok ar f ps vs w = ok (b, ar1, ps1, w1)) :
+    ps1 = ps := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.bar_args_ok at h
+  obtain ⟨bar, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨sm, hsm, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨v, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨ar1', w1', ok1⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  try simp only [uncurry_apply_pair] at h
+  have e := Result.ok_injective h
+  simp only [Prod.mk.injEq] at e
+  obtain ⟨-, -, rfl, -⟩ := e
+  rw [clone_builtin_mem] at hsm
+  cases Result.ok_injective hsm
+  rfl
+
 /-- A paired barrier advances `next_pair`. -/
 theorem pair_barrier_next {ar ar1 : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps1 : BeamcCore.CertCheck.certcheck_mach.path_check.P} {key} {w w1 : U64}
@@ -1172,10 +1204,13 @@ theorem pair_barrier_next {ar ar1 : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   bindv h as b with hb
   bad_if b as c6 in h
   bad_if (alloc.vec.Vec.len bar.args != alloc.vec.Vec.len v1) as c7 in h
-  bindv h as ⟨b1, ar1', w1'⟩ with hbo
+  bindv h as ⟨b1, ar1', psB, w1'⟩ with hbo
+  have hpsB := bar_args_ok_ps hbo
+  subst psB
   cases c8 : b1
   · exact absurd (iteB_f c8 h) (fun e => by have e' := Result.ok_injective e; simp at e')
   replace h := iteB_t c8 h
+  bindv h as b2 with hb2
   bindv h as res with hres
   bindv h as i5 with hi5
   bindv h as i6 with hi6
@@ -3600,10 +3635,13 @@ theorem pair_barrier_shape {ar ar1 : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   bindv h as b with hb
   bad_if b as c6 in h
   bad_if (alloc.vec.Vec.len bar.args != alloc.vec.Vec.len v1) as c7 in h
-  bindv h as ⟨b1, ar1', w1'⟩ with hbo
+  bindv h as ⟨b1, ar1', psB, w1'⟩ with hbo
+  have hpsB := bar_args_ok_ps hbo
+  subst psB
   cases c8 : b1
   · exact absurd (iteB_f c8 h) (fun e => by have e' := Result.ok_injective e; simp at e')
   replace h := iteB_t c8 h
+  bindv h as b2 with hb2
   bindv h as res with hres
   bindv h as i5 with hi5
   bindv h as i6 with hi6

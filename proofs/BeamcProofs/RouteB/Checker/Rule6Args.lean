@@ -45,6 +45,22 @@ epoch, and epochs only grow. Supplied by the composition layer (LV) from the tar
 def BarsBeforeEnd (ps : certcheck_mach.path_check.P) : Prop :=
   ∀ b ∈ ps.bars.val, b.epoch ≠ ps.epoch
 
+/-- **`W-ALLOC-SOUND`** (named premise; proved for a state by `ExitWords.alloc_word_sound` from
+that state's exit memory): an accepted `alloc_word` of the state `ps`'s epoch, framed in the end
+arena `ar'`, gives a word representing the node's value in `hv`. -/
+def AllocWordSound (V : BeamcProofs.SsaSym.Env) (ps : certcheck_mach.path_check.P)
+    (ρ : Nat → BitVec 64) (ar' : BeamcCore.Opt.ssa_sym.sym.Arena) (hv : BeamcProofs.Sim.HeapView) : Prop :=
+  ∀ (ar a1 : BeamcCore.Opt.ssa_sym.sym.Arena) (v w : Std.U32) (work work1 : Std.U64),
+    certcheck_mach.path_check.alloc_word ar ps v 0#u32 work = ok (w, a1, work1) →
+    w ≠ ssa_sym.sym.NONE → Fr a1 ar' →
+    ∀ x, denote (absArena ar') V v.val = some x → LaneRepr hv (valLane x) (ρ w.val) x
+
+/-- R1 (BARRIER-ALLOC): the walk's state as `bar_args_ok` reads a barrier's arguments, the
+barrier's own epoch, allocation memory, heap top, `heap0` and room in place of the walk's. -/
+abbrev barP (ps : certcheck_mach.path_check.P) (bar : certcheck_mach.path_check.Bar) :
+    certcheck_mach.path_check.P :=
+  { ps with epoch := bar.epoch, mem := bar.mem, heap := bar.heap, heap0 := bar.heap0, room := bar.room }
+
 /-- **The argument words represent the src operands** in every coherent valuation of epoch `ep`
 whose argument subgraphs are live (`LiveSub`, supplied by the composition layer from the barrier's
 argument liveness). `lits` is the src walk's literal set at the pair (`ps.lits`, after the
@@ -55,10 +71,11 @@ the node's value when it denotes one. -/
 def BarArgsDenote (f : BeamcCore.Opt.ssa.SsaFunction) (V : BeamcProofs.SsaSym.Env)
     (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (lits : certcheck_word.Lits) (ep : Std.U32)
     (entry : List BeamcCore.Opt.ssa.ValId) (regs : RegFile)
-    (vs : List BeamcCore.Opt.ssa.ValId) (args : List Std.U32) : Prop :=
+    (vs : List BeamcCore.Opt.ssa.ValId) (args : List Std.U32)
+    (psB : certcheck_mach.path_check.P) : Prop :=
   vs.length = args.length ∧
   ∀ (Ew : WEnv) (ρ : Nat → BitVec 64), PathVal (wArena ar) Ew ρ → Ew.epoch = ep.val →
-    ValSem f V ar Ew → LitsTrue ρ lits →
+    ValSem f V ar Ew → LitsTrue ρ lits → AllocWordSound V psB ρ ar Ew.view →
     ∀ i (hv : i < vs.length) (ha : i < args.length), LiveSub Ew ar args[i] →
       ∀ v, regs (slot entry vs[i]) = some v → LaneRepr Ew.view (valLane v) (ρ args[i].val) v
 
@@ -126,6 +143,61 @@ theorem arg_word_sound (wsound : WexpandSoundThm)
     apply vword_at_sound wsound epNe h ne fin nov bd pv hep vsem lt live x
     rw [denote_prefix V preA vn.val inA, den, hx]
 
+/-- R1: one `vword_at` word in the state's own epoch represents the node's value: by
+`wexpand`, or by `alloc_word` over the state (`AllocWordSound`). -/
+theorem vword_at_own_sound (wsound : WexpandSoundThm)
+    {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env}
+    {ar ar1 ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps : certcheck_mach.path_check.P}
+    {v w : Std.U32} {work work1 : Std.U64}
+    (h : certcheck_mach.path_check.vword_at ar ps v ps.epoch work = ok (w, ar1, work1))
+    (ne : w ≠ ssa_sym.sym.NONE) (fin : Fr ar1 ar') (nov : ar'.overflow = false)
+    (bd : (absArena ar').length < NONE)
+    {Ew : WEnv} {ρ : Nat → BitVec 64} (pv : PathVal (wArena ar') Ew ρ) (hep : Ew.epoch = ps.epoch.val)
+    (vsem : ValSem f V ar' Ew) (lt : LitsTrue ρ ps.lits) (live : LiveSub Ew ar' w)
+    (asound : AllocWordSound V ps ρ ar' Ew.view) :
+    ∀ x, denote (absArena ar') V v.val = some x → LaneRepr Ew.view (valLane x) (ρ w.val) x := by
+  unfold certcheck_mach.path_check.vword_at at h
+  obtain ⟨alive, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨w0, arW, workW⟩, hw, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  try simp only [uncurry_apply_pair] at h
+  split at h
+  · cases Result.ok_injective h
+    obtain ⟨novW, preW⟩ := fr_down fin nov bd
+    exact wsound f V Ew ρ ar' ps.lits ps.epoch nov pv hep vsem lt _ ar v work _ _ _ hw ne
+      (ext_prefix preW) novW live
+  · split at h
+    · exact asound _ _ _ _ _ _ h ne fin
+    · rename_i hne; first | exact absurd rfl hne | exact absurd trivial hne | simp at hne
+
+/-- R1: one argument word, read in the state's own epoch, represents the operand's register value. -/
+theorem arg_word_own_sound (wsound : WexpandSoundThm)
+    {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env}
+    {ar ar1 ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps : certcheck_mach.path_check.P}
+    {u w : Std.U32} {work work1 : Std.U64}
+    (h : certcheck_mach.path_check.arg_word ar f ps u ps.epoch work = ok (w, ar1, work1))
+    (ne : w ≠ ssa_sym.sym.NONE) (fin : Fr ar1 ar') (nov : ar'.overflow = false)
+    (bd : (absArena ar').length < NONE)
+    {entry : List BeamcCore.Opt.ssa.ValId} {regs : RegFile} {pos : Nat × Nat}
+    (env : EnvDenote (absArena ar) V f entry ps regs pos) (dom : DefDominates f u pos)
+    {Ew : WEnv} {ρ : Nat → BitVec 64} (pv : PathVal (wArena ar') Ew ρ) (hep : Ew.epoch = ps.epoch.val)
+    (vsem : ValSem f V ar' Ew) (lt : LitsTrue ρ ps.lits) (live : LiveSub Ew ar' w)
+    (asound : AllocWordSound V ps ρ ar' Ew.view) :
+    ∀ x, regs (slot entry u) = some x → LaneRepr Ew.view (valLane x) (ρ w.val) x := by
+  unfold certcheck_mach.path_check.arg_word at h
+  obtain ⟨⟨vn, arA⟩, hv, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  try simp only [uncurry_apply_pair] at h
+  split at h
+  · cases Result.ok_injective h; exact absurd rfl ne
+  · rename_i vne
+    have fA : Fr arA ar' := (gt_vword_at _ h).trans fin
+    obtain ⟨novA, preA⟩ := fr_down fA nov bd
+    have bdA : (absArena arA).length < NONE := Nat.lt_of_le_of_lt preA.length_le bd
+    have vne' : vn.val ≠ NONE := fun e => vne (UScalar.eq_of_val_eq (by rw [e, BeamcProofs.SsaSym.Ext.none_val]))
+    obtain ⟨-, inA, den⟩ := src_val_sound hv novA bdA env dom vne'
+    intro x hx
+    apply vword_at_own_sound wsound h ne fin nov bd pv hep vsem lt live asound x
+    rw [denote_prefix V preA vn.val inA, den, hx]
+
 /-- What one accepted argument of `bar_args_ok`'s loop leaves: the `arg_word` run that produced
 argument `j`'s word, framed between the start arena and the current one. -/
 def ArgRun (f : BeamcCore.Opt.ssa.SsaFunction) (ps : certcheck_mach.path_check.P)
@@ -148,24 +220,36 @@ theorem bar_args_ok_runs {f : BeamcCore.Opt.ssa.SsaFunction} {ar ar' : BeamcCore
     {bar : certcheck_mach.path_check.Bar}
     (hbar : ps.bars.val[ps.next_bar.val]? = some bar)
     (lenEq : vs.val.length = bar.args.val.length)
-    (h : certcheck_mach.path_check.bar_args_ok ar f ps vs work = ok (true, ar', work')) :
-    Fr ar ar' ∧ ∀ j < vs.val.length, ArgRun f ps vs.val bar.args.val bar.epoch ar ar' j := by
+    {ps' : certcheck_mach.path_check.P}
+    (h : certcheck_mach.path_check.bar_args_ok ar f ps vs work = ok (true, ar', ps', work')) :
+    Fr ar ar' ∧ ∀ j < vs.val.length, ArgRun f (barP ps bar) vs.val bar.args.val bar.epoch ar ar' j := by
   unfold certcheck_mach.path_check.bar_args_ok at h
   obtain ⟨b, hb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨lt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hb
   have eb : ps.bars.val[ps.next_bar.val] = bar := by
     rw [List.getElem?_eq_getElem lt] at hbar; exact Option.some.inj hbar
   subst eb
-  unfold certcheck_mach.path_check.bar_args_ok_loop at h
+  obtain ⟨sm, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨vm, hvm, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  have vmE : vm = (ps.bars.val[ps.next_bar.val]).mem := by
+    have hc := BeamcProofs.SsaSym.Ext.clone_builtin_mem (ps.bars.val[ps.next_bar.val]).mem
+    rw [hc] at hvm; exact (Result.ok_injective hvm).symm
+  subst vmE
+  obtain ⟨⟨ar1, w1, ok1⟩, hl, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  try simp only [uncurry_apply_pair] at h
+  have e := Result.ok_injective h
+  simp only [Prod.mk.injEq] at e
+  obtain ⟨rfl, rfl, -, rfl⟩ := e
+  unfold certcheck_mach.path_check.bar_args_ok_loop at hl
   refine BeamcProofs.Opt.Escape.loop_success _
     (fun (x : BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64 × Bool × Std.Usize) =>
       Fr ar x.1 ∧ x.2.2.2.val ≤ vs.val.length ∧
       (x.2.2.1 = true → ∀ j < x.2.2.2.val,
-        ArgRun f ps vs.val (ps.bars.val[ps.next_bar.val]).args.val (ps.bars.val[ps.next_bar.val]).epoch ar x.1 j))
-    (fun (y : Bool × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64) => y.1 = true →
-      Fr ar y.2.1 ∧ ∀ j < vs.val.length,
-        ArgRun f ps vs.val (ps.bars.val[ps.next_bar.val]).args.val (ps.bars.val[ps.next_bar.val]).epoch ar y.2.1 j)
-    ?_ ?_ _ _ ⟨Fr.refl _, Nat.zero_le _, fun _ j hj => absurd hj (Nat.not_lt_zero _)⟩ h rfl
+        ArgRun f (barP ps (ps.bars.val[ps.next_bar.val])) vs.val (ps.bars.val[ps.next_bar.val]).args.val (ps.bars.val[ps.next_bar.val]).epoch ar x.1 j))
+    (fun (y : BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64 × Bool) => y.2.2 = true →
+      Fr ar y.1 ∧ ∀ j < vs.val.length,
+        ArgRun f (barP ps (ps.bars.val[ps.next_bar.val])) vs.val (ps.bars.val[ps.next_bar.val]).args.val (ps.bars.val[ps.next_bar.val]).epoch ar y.1 j)
+    ?_ ?_ _ _ ⟨Fr.refl _, Nat.zero_le _, fun _ j hj => absurd hj (Nat.not_lt_zero _)⟩ hl rfl
   · rintro ⟨a, wk, ok1, i7⟩ x' ⟨fa, ile, runs⟩ step
     dsimp only at fa ile runs
     unfold certcheck_mach.path_check.bar_args_ok_loop.body at step
@@ -285,7 +369,7 @@ theorem pair_barrier_args {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.S
       ps'.next_bar.val = ps.next_bar.val + 1 ∧ ps'.next_pair.val = ps.next_pair.val + 1 ∧
       ∃ bar, ps.bars.val[ps.next_bar.val]? = some bar ∧ res = bar.results ∧
         bar.op = key.1 ∧ bar.imm.val = key.2.1.val ∧
-        BarArgsDenote f V ar' ps.lits bar.epoch entry regs key.2.2.val bar.args.val := by
+        BarArgsDenote f V ar' ps.lits bar.epoch entry regs key.2.2.val bar.args.val (barP ps bar) := by
   obtain ⟨kop, kimm, kvs⟩ := key
   unfold certcheck_mach.path_check.pair_barrier at h
   try simp only [uncurry_apply_pair] at h
@@ -313,11 +397,16 @@ theorem pair_barrier_args {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.S
   split at h
   · cases Result.ok_injective h
   rename_i lenNe
-  obtain ⟨⟨b1, ar1, work1⟩, hb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨b1, ar1, psB, work1⟩, hb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   try simp only [uncurry_apply_pair] at h
+  have hpsB := BeamcProofs.SsaSym.Ext.bar_args_ok_ps hb
+  rw [hpsB] at h
   split at h
   · rename_i b1t
+    obtain ⟨b2, hb2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨hlt2, hb2E⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hb2
     obtain ⟨res', hres, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    rw [hb2E] at hres
     obtain ⟨i5, hi5, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨i6, hi6, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     have e := Result.ok_injective h
@@ -342,14 +431,14 @@ theorem pair_barrier_args {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.S
     · exact UScalar.eq_of_val_eq (by simpa using opEq)
     · exact imm_eq_of_ne_false himm immNe
     · refine ⟨by simpa [alloc.vec.Vec.deref] using lenEq, ?_⟩
-      intro Ew ρ pv hep vsem lt i hv ha live v hreg
+      intro Ew ρ pv hep vsem lt asound i hv ha live v hreg
       obtain ⟨hj, hja, a0, a1, w0, w1, f0, run, ne, f1⟩ := runs i (by simpa [alloc.vec.Vec.deref] using hv)
       have f0end := (gt_arg_word _ run).trans f1
       obtain ⟨nov0, pre0⟩ := fr_down f0end nov bd
       have bd0 : (absArena a0).length < NONE := Nat.lt_of_le_of_lt pre0.length_le bd
       obtain ⟨-, preA0⟩ := fr_down f0 nov0 bd0
-      exact arg_word_sound wsound (bars _ (List.getElem_mem blt)) run ne f1 nov bd (envDenote_prefix env preA0)
-        (dom _ (by first | exact List.getElem_mem hj | simpa [alloc.vec.Vec.deref] using List.getElem_mem hj)) pv hep vsem lt live v (by simpa [alloc.vec.Vec.deref] using hreg)
+      exact arg_word_own_sound wsound run ne f1 nov bd (envDenote_prefix env preA0)
+        (dom _ (by first | exact List.getElem_mem hj | simpa [alloc.vec.Vec.deref] using List.getElem_mem hj)) pv hep vsem lt live asound v (by simpa [alloc.vec.Vec.deref] using hreg)
   · cases Result.ok_injective h
 
 end BeamcProofs.RouteB.Checker.Rule6Args

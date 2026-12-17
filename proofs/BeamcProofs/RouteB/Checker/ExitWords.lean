@@ -43,14 +43,10 @@ theorem laneRepr_mono {h h' : HeapView} (le : h.Le h') {t : BeamcCore.Opt.ssa.Va
     {w : BitVec 64} {v : BeamcProofs.Spec.FullVal} (r : LaneRepr h t w v) : LaneRepr h' t w v := by
   cases t <;> first | exact FullRepr.mono le r | exact r
 
-/-- **`W-ALLOC-SOUND`** (named premise, OPEN): an accepted `alloc_word` of the last epoch, framed
-in the end arena `ar'`, gives a word representing the node's value in `hv`. -/
-def AllocWordSound (V : BeamcProofs.SsaSym.Env) (ps : certcheck_mach.path_check.P)
+/-- **`W-ALLOC-SOUND`** (`Rule6Args.AllocWordSound`; proved by `alloc_word_sound`). -/
+abbrev AllocWordSound (V : BeamcProofs.SsaSym.Env) (ps : certcheck_mach.path_check.P)
     (ρ : Nat → BitVec 64) (ar' : BeamcCore.Opt.ssa_sym.sym.Arena) (hv : HeapView) : Prop :=
-  ∀ (ar a1 : BeamcCore.Opt.ssa_sym.sym.Arena) (v w : Std.U32) (work work1 : Std.U64),
-    certcheck_mach.path_check.alloc_word ar ps v 0#u32 work = ok (w, a1, work1) →
-    w ≠ ssa_sym.sym.NONE → Fr a1 ar' →
-    ∀ x, denote (absArena ar') V v.val = some x → LaneRepr hv (valLane x) (ρ w.val) x
+  BeamcProofs.RouteB.Checker.Rule6Args.AllocWordSound V ps ρ ar' hv
 
 /-- **One `vword` word of the last epoch represents the node's value** in `hv`. -/
 theorem vword_sound (wsound : WexpandSoundThm)
@@ -1385,7 +1381,7 @@ theorem aw_loop0 {ar0 ar3 : BeamcCore.Opt.ssa_sym.sym.Arena} {ps : certcheck_mac
     {want : alloc.vec.Vec Std.U32} {size : Std.I64} {work work2 : Std.U64} {found : Std.U32} {c0 : Std.Usize}
     (hr : certcheck_mach.path_check.alloc_word_loop0 ar0 ps.env ps.readable ps.lits ps.lit_at ps.bars
       ps.next_bar ps.next_pair ps.next_dec ps.step ps.epoch ps.bifs ps.mem ps.heap ps.heap0 ps.room
-      ps.bar_res ps.decided ps.alive work want size ssa_sym.sym.NONE c0 = ok (ar3, work2, found))
+      ps.bar_res ps.decided ps.alive ps.hreg work want size ssa_sym.sym.NONE c0 = ok (ar3, work2, found))
     (hf : found ≠ ssa_sym.sym.NONE) : AwCand ar0 ar3 ps want size found := by
   unfold certcheck_mach.path_check.alloc_word_loop0 at hr
   have Q := BeamcProofs.Opt.Escape.loop_success _
@@ -1518,7 +1514,7 @@ theorem aw_loop1 {ar0 ar3 : BeamcCore.Opt.ssa_sym.sym.Arena} {ps : certcheck_mac
     {want : alloc.vec.Vec Std.U32} {size : Std.I64} {work work2 : Std.U64} {found : Std.U32} {c0 : Std.Usize}
     (hr : certcheck_mach.path_check.alloc_word_loop1 ar0 ps.env ps.readable ps.lits ps.lit_at ps.bars
       ps.next_bar ps.next_pair ps.next_dec ps.step ps.epoch ps.bifs ps.mem ps.heap ps.heap0 ps.room
-      ps.bar_res ps.decided ps.alive work want size ssa_sym.sym.NONE c0 = ok (ar3, work2, found))
+      ps.bar_res ps.decided ps.alive ps.hreg work want size ssa_sym.sym.NONE c0 = ok (ar3, work2, found))
     (hf : found ≠ ssa_sym.sym.NONE) : AwCand ar0 ar3 ps want size found := by
   unfold certcheck_mach.path_check.alloc_word_loop1 at hr
   have Q := BeamcProofs.Opt.Escape.loop_success _

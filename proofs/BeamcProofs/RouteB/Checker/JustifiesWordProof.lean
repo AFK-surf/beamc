@@ -59,9 +59,9 @@ theorem lit_ep_of_mem {ps : certcheck_mach.path_check.P} {step : Std.U32}
 /-- `derive_run`'s literal loop: it returns `ps.decided` / `ps.alive` unchanged, and every literal it
 collects is an entry of `ps.lit_at` of epoch `ep`. -/
 theorem run_loop0_ok {ps : certcheck_mach.path_check.P} {ep : Std.U32} {l : certcheck_word.Lits}
-    {i : Std.Usize} {env rd lits la bars nb np nd stp epc bifs mem hp hp0 br dec al l2}
+    {i : Std.Usize} {env rd lits la bars nb np nd stp epc bifs mem hp hp0 rm br dec al hrg l2}
     (h : certcheck_mach.path_check.derive_run_loop0 ps ep l i =
-      ok (env, rd, lits, la, bars, nb, np, nd, stp, epc, bifs, mem, hp, hp0, br, dec, al, l2)) :
+      ok (env, rd, lits, la, bars, nb, np, nd, stp, epc, bifs, mem, hp, hp0, rm, br, dec, al, hrg, l2)) :
     dec = ps.decided ∧ al = ps.alive ∧
       ∀ p ∈ (l2 : certcheck_word.Lits).v.val, p ∈ l.v.val ∨
         ∃ e ∈ ps.lit_at.val, e.2.2.2 = ep ∧ p = (e.2.1, e.2.2.1) := by
@@ -71,7 +71,7 @@ theorem run_loop0_ok {ps : certcheck_mach.path_check.P} {ep : Std.U32} {l : cert
   have key := BeamcProofs.Opt.Escape.loop_success _
     (fun (q : certcheck_word.Lits × Std.Usize) => I q.1)
     (fun r => match r with
-      | (_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, dec', al', l') =>
+      | (_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, dec', al', _, l') =>
         dec' = ps.decided ∧ al' = ps.alive ∧ I l') ?_ ?_ _ _
     (fun p hp => .inl hp) h
   · exact key
@@ -282,8 +282,8 @@ theorem justifiesWord {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSy
         · simp at hr
         peel_bind hr as lnew with hnew
         peel_bind hr as av with hav
-        peel_bind hr as ⟨env, rd, lits, la, bars, nb, np, nd, stp, epc, bifs, mem, hp, hp0, br,
-          dec, al, l2⟩ with h0
+        peel_bind hr as ⟨env, rd, lits, la, bars, nb, np, nd, stp, epc, bifs, mem, hp, hp0, rm, br,
+          dec, al, hrg, l2⟩ with h0
         try simp only [uncurry_apply_pair] at hr
         peel_bind hr as v10 with h1
         peel_bind hr as v11

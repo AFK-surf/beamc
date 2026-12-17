@@ -202,11 +202,11 @@ theorem gt_awl0 {ar : Arena} {v : alloc.vec.Vec U32} {v1 : alloc.vec.Vec Bool}
     {v3 : alloc.vec.Vec certcheck_mach.path_check.Bar} {i i1 i2 : Usize} {i3 i4 : U32}
     {v4 : alloc.vec.Vec (U32 × U32 × Usize)} {v5 : alloc.vec.Vec (U32 × U8 × U32)} {i5 i6 : U32} {i7 : I64}
     {v6 : alloc.vec.Vec (U32 × alloc.vec.Vec U32)} {v7 : alloc.vec.Vec (U32 × Bool)}
-    {v8 : alloc.vec.Vec (U32 × alloc.vec.Vec U32)}
+    {v8 : alloc.vec.Vec (U32 × alloc.vec.Vec U32)} {i8 : U32}
     {work : U64} {want : alloc.vec.Vec U32}
     {size : I64} {found : U32} {c : Usize} :
     GT ar (certcheck_mach.path_check.alloc_word_loop0 ar v v1 l v2 v3 i i1 i2 i3 i4 v4 v5 i5 i6 i7 v6
-      v7 v8 work want size found c) (fun x => x.1) := by
+      v7 v8 i8 work want size found c) (fun x => x.1) := by
   unfold certcheck_mach.path_check.alloc_word_loop0
   have sp1 := @gt_alloc_at
   refine gt_loop (ga := fun (x : Arena × U64 × U32 × Usize) => x.1)
@@ -222,11 +222,11 @@ theorem gt_awl1 {ar : Arena} {v : alloc.vec.Vec U32} {v1 : alloc.vec.Vec Bool}
     {v3 : alloc.vec.Vec certcheck_mach.path_check.Bar} {i i1 i2 : Usize} {i3 i4 : U32}
     {v4 : alloc.vec.Vec (U32 × U32 × Usize)} {v5 : alloc.vec.Vec (U32 × U8 × U32)} {i5 i6 : U32} {i7 : I64}
     {v6 : alloc.vec.Vec (U32 × alloc.vec.Vec U32)} {v7 : alloc.vec.Vec (U32 × Bool)}
-    {v8 : alloc.vec.Vec (U32 × alloc.vec.Vec U32)}
+    {v8 : alloc.vec.Vec (U32 × alloc.vec.Vec U32)} {i8 : U32}
     {work : U64} {want : alloc.vec.Vec U32}
     {size : I64} {found : U32} {c : Usize} :
     GT ar (certcheck_mach.path_check.alloc_word_loop1 ar v v1 l v2 v3 i i1 i2 i3 i4 v4 v5 i5 i6 i7 v6
-      v7 v8 work want size found c) (fun x => x.1) := by
+      v7 v8 i8 work want size found c) (fun x => x.1) := by
   unfold certcheck_mach.path_check.alloc_word_loop1
   have sp1 := @gt_alloc_at
   refine gt_loop (ga := fun (x : Arena × U64 × U32 × Usize) => x.1)
@@ -392,10 +392,16 @@ theorem gt_bar_args_ok {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
     GT ar (certcheck_mach.path_check.bar_args_ok ar f ps vs work) (fun x => x.2.1) := by
   unfold certcheck_mach.path_check.bar_args_ok
   refine gt_bind_pure (fun b _ => ?_)
+  refine gt_bind_pure (fun sm _ => ?_)
+  refine gt_bind_pure (fun vm _ => ?_)
+  refine gt_bind (g1 := fun (y : Arena × U64 × Bool) => y.1) ?_ (fun xx _ => ?_)
+  swap
+  · try simp only [uncurry_apply_pair]
+    exact gt_ok (Fr.refl _)
   unfold certcheck_mach.path_check.bar_args_ok_loop
   have sp1 := @gt_arg_word
   refine gt_loop (ga := fun (x : Arena × U64 × Bool × Usize) => x.1)
-    (gb := fun (y : Bool × Arena × U64) => y.2.1) _ ?_ (ar, work, true, 0#usize)
+    (gb := fun (y : Arena × U64 × Bool) => y.1) _ ?_ (ar, work, true, 0#usize)
   rintro ⟨ar1, work1, ok1, i7⟩
   dsimp only
   unfold certcheck_mach.path_check.bar_args_ok_loop.body
@@ -428,11 +434,12 @@ theorem gt_pair_barrier {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
   try simp only [uncurry_apply_pair] at h
   split at h
   · cases Result.ok_injective h; exact Fr.refl _
-  obtain ⟨⟨b1, ar1, work1⟩, hb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨b1, ar1, psB, work1⟩, hb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   have f1 : Fr ar ar1 := gt_bar_args_ok _ hb
   try simp only [uncurry_apply_pair] at h
   split at h
-  · obtain ⟨res, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  · obtain ⟨b2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨res, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨i5, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨i6, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     cases Result.ok_injective h; exact f1

@@ -95,9 +95,11 @@ theorem args_fullRepr {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSy
     {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {lits : BeamcCore.CertCheck.certcheck_word.Lits}
     {ep : Aeneas.Std.U32} {entry : List BeamcCore.Opt.ssa.ValId} {regs : RegFile}
     {xs : List BeamcCore.Opt.ssa.ValId} {bargs : List Aeneas.Std.U32}
-    (bad : BarArgsDenote f V ar lits ep entry regs xs bargs)
+    {psB : BeamcCore.CertCheck.certcheck_mach.path_check.P}
+    (bad : BarArgsDenote f V ar lits ep entry regs xs bargs psB)
     {Ew : WEnv} {ρ : Nat → BitVec 64} (pv : PathVal (wArena ar) Ew ρ) (hep : Ew.epoch = ep.val)
     (vsem : ValSem f V ar Ew) (lt : LitsTrue ρ lits)
+    (asound : BeamcProofs.RouteB.Checker.Rule6Args.AllocWordSound V psB ρ ar Ew.view)
     (live : ∀ i (hi : i < bargs.length), LiveSub Ew ar bargs[i])
     {sm : MachEv.State W}
     (words : ∀ i (hi : i < bargs.length), arch.arg sm.m (2 + i) = ρ bargs[i].val)
@@ -110,7 +112,7 @@ theorem args_fullRepr {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSy
   have ha : i < bargs.length := bad.1 ▸ hi
   obtain ⟨v, hv⟩ := present i hi
   refine ⟨v, hv, ?_⟩
-  have lr := bad.2 Ew ρ pv hep vsem lt i hi ha (live i ha) v hv
+  have lr := bad.2 Ew ρ pv hep vsem lt asound i hi ha (live i ha) v hv
   rw [term i hi v hv] at lr
   rw [words i ha]
   exact FullRepr.mono vle lr
@@ -349,9 +351,11 @@ theorem u1raised_at_barrier {tbl : AbiTable W} {runtime : Runtime W} {sm sm' : M
     {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env}
     {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {lits : BeamcCore.CertCheck.certcheck_word.Lits}
     {ep : Aeneas.Std.U32} {bargs : List Aeneas.Std.U32}
-    (bad : BarArgsDenote f V ar lits ep entry s.frame.regs xs bargs)
+    {psB : BeamcCore.CertCheck.certcheck_mach.path_check.P}
+    (bad : BarArgsDenote f V ar lits ep entry s.frame.regs xs bargs psB)
     {Ew : WEnv} {ρ : Nat → BitVec 64} (pv : PathVal (wArena ar) Ew ρ) (hep : Ew.epoch = ep.val)
     (vsem : ValSem f V ar Ew) (lt : LitsTrue ρ lits)
+    (asound : BeamcProofs.RouteB.Checker.Rule6Args.AllocWordSound V psB ρ ar Ew.view)
     (live : ∀ i (hi : i < bargs.length), LiveSub Ew ar bargs[i])
     (words : ∀ i (hi : i < bargs.length), arch.arg sm.m (2 + i) = ρ bargs[i].val)
     (vle : Ew.view.Le (heapView arch prog sm))
@@ -364,7 +368,7 @@ theorem u1raised_at_barrier {tbl : AbiTable W} {runtime : Runtime W} {sm sm' : M
   obtain ⟨sat, sem⟩ := barrier_rowSat hc hsem step
   obtain ⟨vs', exc, process, hvs', hcb⟩ :=
     BeamcProofs.RouteB.Checker.Rule6.u1raised_of_barrier sat sem world modm key
-      (args_fullRepr bad pv hep vsem lt live words vle (present_of_read xs hvs) term) nv
+      (args_fullRepr bad pv hep vsem lt asound live words vle (present_of_read xs hvs) term) nv
   have e : vs' = vs := Option.some.inj (hvs'.symm.trans hvs)
   subst e
   exact ⟨exc, process, hcb⟩
