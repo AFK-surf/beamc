@@ -5672,4 +5672,39 @@ mod tests {
         );
         assert_eq!(b_port_info(&mut p, &[Eterm::small(123)]), Err(Exc::badarg()));
     }
+
+    /// RAISE-ORACLE probe (STACKTRACE-NIL (4), `Spec/StacktraceContract.lean`): with a class
+    /// atom and a `WfStacktrace` third argument, `erlang:raise/3` raises that class and reason
+    /// (OTP 29.1.2 does too: `tools/otp-probes/raise3_shapes.erl`), here for the shapes
+    /// `current_stacktrace` answers (`gc::stacktrace_shape_tests`) and the empty trace.
+    #[test]
+    fn raise_shape_tests() {
+        let mut p = Process::new(
+            1,
+            crate::process::Entry::Compiled(0),
+            crate::process::MIN_HEAP_SIZE,
+            crate::asm_ctx::alloc_stack(64 * 1024),
+        );
+        let reason = crate::atom!("probe");
+        let loc = {
+            let line = heap::make_tuple(&mut p, &[crate::atom!("line"), Eterm::small(42)]);
+            heap::make_list(&mut p, &[line])
+        };
+        let frame = heap::make_tuple(
+            &mut p,
+            &[crate::atom!("lists"), crate::atom!("map"), Eterm::small(2), loc],
+        );
+        let traces = [Eterm::NIL, heap::make_list(&mut p, &[frame, frame])];
+        let classes = [
+            (abi::ATOM_ERROR, abi::EXC_ERROR),
+            (abi::ATOM_EXIT, abi::EXC_EXIT),
+            (abi::ATOM_THROW, abi::EXC_THROW),
+        ];
+        for trace in traces {
+            for (atom, class) in classes {
+                let got = b_raise(&mut p, &[Eterm::from_atom(atom), reason, trace]);
+                assert_eq!(got, Err(Exc { class, reason }));
+            }
+        }
+    }
 }
