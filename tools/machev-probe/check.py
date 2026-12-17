@@ -25,6 +25,35 @@ def words(hexs):
     return [struct.unpack_from("<Q", b, i)[0] for i in range(0, len(b) - 7, 8)]
 
 
+def c18_check(e, stats, add_fail):
+    """C18 RT-COLLECT-DIFF (RT-COLLECT-CONTRACT (I), `RtWritable`) on one event: a collecting thunk
+    changes the process stack at or above the call's SP only at a `machRoots` slot (StackMap
+    `StackSlot` roots of every frame, caller CSR roots in a younger frame's save slot); the probe
+    diffs the stack from the call's SP to `Process.stack_hi` word by word (probe.py `c18_*`)."""
+    c = e["callee"]
+    c18p, c18q = e["pre"].get("c18"), (e.get("post") or {}).get("c18")
+    if c18p is None:
+        return
+    if "undecided" in c18p or c18q is None or "undecided" in c18q:
+        stats[(c, "c18-undecided")] += 1
+        return
+    stats[(c, "c18-calls")] += 1
+    stats[(c, "c18-words")] += c18p["len"] // 8
+    stats[(c, "c18-root-writes")] += c18q["changed_roots"]
+    if c18q["changed_roots"]:
+        stats[(c, "c18-root-write-calls")] += 1
+    if c18p.get("truncated"):
+        stats[(c, "c18-truncated")] += 1
+    if not c18p.get("chain"):
+        stats[(c, "c18-chain-incomplete")] += 1
+        # why the frame walk stopped (probe.py stack_root_slots): only the allowed root set can
+        # be short then (a caller frame's roots missing), never the words compared
+        stats[(c, "c18-stop:" + c18p.get("chain_stop", "?").split(" (")[0].split(" at ")[0])] += 1
+    if c18q["bad_count"]:
+        add_fail("C18 RtWritable", "%d stack word(s) at or above the call's SP changed outside machRoots, first: %s" %
+                 (c18q["bad_count"], ", ".join("SP%+d %s->%s" % (o - 8, a, b) for o, a, b in c18q["bad"][:4])))
+
+
 def c10_check(e, stats, add_fail):
     """C10 on one event: each caller CSR root in a younger frame's save slot (see main)."""
     c = e["callee"]
@@ -479,13 +508,14 @@ def main():
                             t["args"]["x%d:%s" % (j, k[0])] += 1
     for e in evs:
         if e["callee"] not in R:
-            # a probed runtime call that is not a MachEv row (rt.GcAlloc): C10 only
+            # a probed runtime call rows.json has no row for: C10 / C18 (and C16 / C17) only
             stats[(e["callee"], "events")] += 1
             if e["post"] is None:
                 noret[e["callee"]] += 1
                 continue
             c10_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             sep_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
+            c18_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             if e["callee"] in FUN_ROWS:
                 fun_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)),
                           atoms, fun_ids, funtab=funtab)
@@ -652,6 +682,7 @@ def main():
         # collection (fingerprint: contents, not addresses). A word that did not move is counted
         # as a non-moving witness, not a pass of the moving case.
         c10_check(e, stats, fail)
+        c18_check(e, stats, fail)
         # C16 / C17: the rows' semantics (`RowSem.makeFun` / `.applyFun`), after C1-C5 / C8 / C10
         # checked their facts above
         if e["callee"] in FUN_ROWS:
@@ -697,6 +728,20 @@ def main():
         n = stats[(c, "events")]
         bad = sum(len(v) for k, v in fails.items() if k[0] == c and "v2" not in k[1])
         print("- %-22s events %6d  no-return %4d  hard-failures %d  csr-moved-as-root %d  c9-results %d (undecided %d)  c11 %d  c10-roots %d (moved %d, of them weak %d, kept outside the evacuated block %d, undecided %d)" % (c, n, noret[c], bad, stats[(c, "csr-moved-root")], stats[(c, "c9-checked")], stats[(c, "c9-undecided")], stats[(c, "c11-checked")], stats[(c, "c10-roots")], stats[(c, "c10-moved")], stats[(c, "c10-moved-weak")], stats[(c, "c10-kept")], stats[(c, "c10-undecided")]))
+    c18_calls = sum(v for k, v in stats.items() if k[1] == "c18-calls")
+    c18_rw = sum(v for k, v in stats.items() if k[1] == "c18-root-write-calls")
+    print("- C18 total: calls compared %d; root-slot writes in %d calls, %d words" %
+          (c18_calls, c18_rw, sum(v for k, v in stats.items() if k[1] == "c18-root-writes")))
+    if not c18_calls:
+        # no call compared is a probe failure, not a pass (run.sh turns this line into an error)
+        print("C18 compared no call: probe error")
+    for c in sorted(set(k[0] for k in stats if k[1].startswith("c18-"))):
+        print("- C18 %-18s calls %d  stack words compared %d  root-slot writes %d (in %d calls)  undecided %d  truncated %d  chain-incomplete %d  red %d" %
+              (c, stats[(c, "c18-calls")], stats[(c, "c18-words")], stats[(c, "c18-root-writes")], stats[(c, "c18-root-write-calls")], stats[(c, "c18-undecided")],
+               stats[(c, "c18-truncated")], stats[(c, "c18-chain-incomplete")], len(fails.get((c, "C18 RtWritable"), []))))
+        stops = sorted((k[1][len("c18-stop:"):], v) for k, v in stats.items() if k[0] == c and k[1].startswith("c18-stop:"))
+        if stops:
+            print("  C18 %s frame walks stopped early: %s" % (c, ", ".join("%s %d" % sv for sv in stops)))
     if fr is None:
         print("C9 not checked: rows.json has no `fullRepr` (re-export it with RowExport.lean)")
     for (c, cl), lst in sorted(fails.items()):

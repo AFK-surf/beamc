@@ -27,6 +27,11 @@ on:
       - 'tools/machev-probe/**'
       - '.github/workflows/machev-probe.yml'
   workflow_dispatch:
+    inputs:
+      c18_drop_root:
+        description: "C18 negative control: leave one written root slot out of RtWritable (the run must report C18 red)"
+        type: boolean
+        default: false
 
 concurrency:
   group: machev-probe-${{ github.ref }}
@@ -185,6 +190,7 @@ jobs:
         if: steps.reuse.outputs.skip != 'true'
         env:
           MACHEV_RUNTIME_TARGET_DIR: ${{ github.workspace }}/target-runtime
+          MACHEV_PROBE_C18_DROP_ROOT: ${{ inputs.c18_drop_root && '1' || '' }}
         run: |
           rc=0; bash tools/machev-probe/run.sh --no-build || rc=$?
           # 3 (failed clauses under MACHEV_PROBE_STRICT) is a report-mode finding; 4 (an admitted

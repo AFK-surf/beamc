@@ -19,7 +19,8 @@ SYMS = {
     "beamrt_bif_add": "rt.BifAdd",
     "beamrt_bif_sub": "rt.BifSub",
     "beamrt_bif_mul": "rt.BifMul",
-    # not a MachEv row (unmodeled): probed for C10 only, the collection on a failed heap check
+    # R-RT-GcAlloc (`MachEv.abiTable`, collects since #1603), the collection on a failed heap
+    # check: C1-C5 / C8 / C10 / C18 like the other collecting rows
     "beamrt_gc_alloc_thunk": "rt.GcAlloc",
     # C16 / C17 (U-RT-FUN-ROWS): RowSem.makeFun / applyFun (#1631)
     "beamrt_make_fun_thunk": "rt.MakeFun",
@@ -290,16 +291,18 @@ if os.environ.get("PROBE_SM"):
     SM = {r[0]: r for r in _smj["rows"]}
 CODE_START = None
 
-def csr_caller_roots(ra, stk_at, base):
+def csr_caller_roots(ra, stk_at, base, depth=64, info=None):
     """Caller-frame CSR roots that a younger frame saved, at a call whose return address is `ra`
     (`stk_at(off)` reads the stack word at SP + off, SP the call's SP after the push): a list of
     (csr index, slot address, frame depth). The current activation's body SP is SP + 8."""
     if SM is None or CODE_START is None:
         return []
     frames, pc, sp = [], ra - CODE_START, base
-    for _ in range(64):
+    complete = False
+    for _ in range(depth):
         r = SM.get(pc)
         if r is None:
+            complete = True  # out of compiled code: the chain ends here
             break
         mask = next((sl for (lk, rk, sl) in r[2] if lk == 2), 0)
         frames.append((r, sp, mask))
@@ -307,6 +310,8 @@ def csr_caller_roots(ra, stk_at, base):
         if nra is None:
             break
         pc, sp = nra - CODE_START, sp + r[1] + 8
+    if info is not None:
+        info["complete"] = complete
     out = []
     for j in range(1, len(frames)):
         for (lk, rk, k) in frames[j][0][2]:
@@ -321,6 +326,87 @@ def csr_caller_roots(ra, stk_at, base):
                     break
     return out
 
+
+
+# C18 (RT-COLLECT-DIFF, RT-COLLECT-CONTRACT (I), `RtWritable`): a collecting thunk writes the
+# process stack only below the call's SP (its pushed return address, the suspend switch frame) or
+# at a root location `machRoots` lists. At the entry the probe copies the process stack from the
+# call's SP (the entry RSP + 8) up to `Process.stack_hi` and lists the root slots: each frame's
+# StackMap `StackSlot` roots (on that frame's SP: the call's SP, then caller SP + frame + 8) and
+# the save slots of caller CSR roots a younger frame saved (`frameLoc`, `csr_caller_roots`). At the
+# return it reads the same bytes again; a changed 8-byte word at another address is red. The
+# other clauses of `RtWritable` (ctx words the row writes, memory outside the process stack and
+# ctx) need nothing here: C5 is the ctx frame rule, the rest is unconstrained.
+C18_MAX = int(os.environ.get("PROBE_C18_MAX", str(1 << 20)))
+C18_DEPTH = int(os.environ.get("PROBE_C18_DEPTH", "4096"))
+# Negative control (MACHEV_PROBE_C18_DROP_ROOT=1): leave the first root slot a call's thunk
+# writes out of the allowed set, so that write must turn C18 red (the clause can fail on a real run).
+C18_DROP = os.environ.get("MACHEV_PROBE_C18_DROP_ROOT") == "1"
+c18_pre = {}
+
+def stack_root_slots(ra, stk_at, base):
+    """(slot offsets from the entry RSP, chain complete) of the StackMap `StackSlot` roots of the
+    frame at a call returning to `ra` and of every caller frame, walked as `csr_caller_roots`."""
+    if SM is None or CODE_START is None:
+        return None, "no stack map"
+    out, pc, sp = set(), ra - CODE_START, base
+    for _ in range(C18_DEPTH):
+        r = SM.get(pc)
+        if r is None:
+            return out, None  # out of compiled code: the chain ends here (boot frame)
+        for (lk, rk, sl) in r[2]:
+            if lk == 1:
+                out.add(sp + sl)
+        nra = stk_at(sp + r[1])
+        if nra is None:
+            return out, "return address unreadable at SP%+d" % (sp + r[1] - 8)
+        pc, sp = nra - CODE_START, sp + r[1] + 8
+    return out, "deeper than %d frames (stopped at SP%+d)" % (C18_DEPTH, sp - 8)
+
+def c18_enter(eid, s, ra):
+    rsp, ctx = s["regs"]["rsp"], s["regs"]["r15"]
+    if LAYOUT is None or "stack_hi" not in LAYOUT:
+        return {"undecided": "no Process layout"}
+    lo, hi = rd64(ctx + LAYOUT["stack_lo"]), rd64(ctx + LAYOUT["stack_hi"])
+    base = rsp + 8
+    if lo is None or hi is None or not (lo <= base <= hi):
+        return {"undecided": "call SP outside [stack_lo, stack_hi)"}
+    n = min(hi - base, C18_MAX)
+    raw = rd(base, n) if n else b""
+    if raw is None:
+        return {"undecided": "stack unreadable"}
+    roots, stop = stack_root_slots(ra, lambda o: rd64(rsp + o), 8)
+    if roots is None:
+        return {"undecided": stop}
+    ci = {}
+    allowed = set(roots) | {off for (_k, off, _j, _ra) in csr_caller_roots(ra, lambda o: rd64(rsp + o), 8, C18_DEPTH, ci)}
+    if stop is None and not ci.get("complete"):
+        stop = "CSR save-slot walk incomplete"
+    c18_pre[eid] = (base, raw, allowed)
+    out = {"base": base, "len": n, "truncated": n < hi - base, "chain": stop is None, "root_slots": len(allowed)}
+    if stop is not None:
+        out["chain_stop"] = stop
+    return out
+
+def c18_leave(eid, s):
+    pre = c18_pre.pop(eid, None)
+    if pre is None:
+        return None
+    base, raw, allowed = pre
+    if s["regs"]["rsp"] != base:
+        return {"undecided": "returned on another SP"}
+    now = rd(base, len(raw))
+    if now is None:
+        return {"undecided": "stack unreadable after"}
+    bad, at_roots = [], 0
+    for o in range(0, len(raw) - len(raw) % 8, 8):
+        if raw[o:o + 8] != now[o:o + 8]:
+            # offsets are from the entry RSP, as the root slots are
+            if o + 8 in allowed and not (C18_DROP and at_roots == 0 and not bad):
+                at_roots += 1
+            else:
+                bad.append([o + 8, raw[o:o + 8].hex(), now[o:o + 8].hex()])
+    return {"changed_roots": at_roots, "bad": bad[:16], "bad_count": len(bad)}
 
 
 # C10, the restore: once the younger frame that saved the caller's CSR returns (its FrameExit
@@ -580,6 +666,8 @@ class Ret(gdb.Breakpoint):
                         cand[f] = struct.unpack_from("<Q", ctx, o)[0]
                     s["decoded"] = {k: decode(v) for k, v in cand.items()}
                     s["rax_sym"] = where(s["regs"]["rax"])
+                if eid in c18_pre:
+                    s["c18"] = c18_leave(eid, s)
                 OUT.write(json.dumps({"id": eid, "callee": sym, "ra": self.addr, "site": where(self.addr), "pre": pre, "post": s}) + "\n")
                 break
         return False
@@ -679,6 +767,8 @@ class Entry(gdb.Breakpoint):
         if any(p[2] == s["regs"]["r15"] and p[3] == rsp + 8 for p in pending.get(ra, [])):
             counter[0] -= 1
             return False  # same call reached a second entry symbol (thunk -> helper tail jump)
+        if self.callee in COLLECTING and self.callee not in SPEC_ROWS:
+            s["c18"] = c18_enter(eid, s, ra)
         pending.setdefault(ra, []).append((eid, self.callee, s["regs"]["r15"], rsp + 8, s))
         return False
 

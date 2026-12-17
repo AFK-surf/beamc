@@ -28,6 +28,7 @@ fi
 [ "${1:-}" = "--build-only" ] && exit 0
 # C16 / C17 negative control on recorded events (no gdb, seconds)
 python3 "$here/test_fun_check.py"
+python3 "$here/test_c18_check.py"
 beamc=$target/release/beamc
 rt=$rt_target/runtime/libbeamrt.a
 erlc -o "$out" "$here/sfrows.erl"
@@ -81,6 +82,12 @@ cat "$out/check.txt"
 if grep -q "funidx-undecided" "$out/check.txt"; then
   echo "::error title=MachEv row check::C16 / C17 funidx-undecided: the image's local fun table was not read (funtab.json)"
   # not decided, not a finding: the probe did not run this clause (red, unlike 3 / 4)
+  exit 2
+fi
+# C18 must have compared calls: none compared is a probe failure, never an empty green
+if grep -q "C18 compared no call" "$out/check.txt"; then
+  echo "::error title=MachEv row check::C18 compared no collecting call (probe error)"
+  # not decided, not a finding: the probe did not run this clause (red, as funidx-undecided)
   exit 2
 fi
 # C15 (Spec rows): the operands and answers become sfterm cases; the specification side is
