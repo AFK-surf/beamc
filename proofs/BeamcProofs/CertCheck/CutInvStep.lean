@@ -202,7 +202,7 @@ theorem inv_step {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
       · obtain ⟨rfl, rfl⟩ := iter_nostep hi hs
         exact ⟨List.prefix_refl _, id⟩
       · exact iter_grows_v (Reads.ofState σt.m) _ _ stp hi hs (fun hf => by cases hf)
-          (fun roots kept room arF stF hg => gcG.1 _ _ _ _ roots kept room hg)
+          (fun roots kept room en arF stF hg => gcG.1 _ _ _ _ roots kept room en hg)
     have fa : Facts y.1 := facts_back' g fa'
     have hb := hI pi ci ar0 w0 tr hci hacc htr hlt0 hpre0 y psT' lits ht fa hy
     rw [silent pi ci ar0 w0 tr path hpc hsg y psT' lits y' ht hi' hrun']
@@ -223,7 +223,7 @@ theorem inv_step {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
       · obtain ⟨rfl, rfl⟩ := iter_nostep hi hs
         exact ⟨List.prefix_refl _, id⟩
       · refine iter_grows_v (Reads.ofState σt.m) _ _ stp hi hs ?_
-          (fun roots kept room arF stF hg => gcG.1 _ _ _ _ roots kept room hg)
+          (fun roots kept room en arF stF hg => gcG.1 _ _ _ _ roots kept room en hg)
         intro _ k hk
         subst hk
         unfold certcheck_mach.path_check.tgt_event at hte

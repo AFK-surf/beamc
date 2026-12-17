@@ -85,9 +85,9 @@ variable {World : Type}
 /-- **Both paths of cut 0 are accepted.** -/
 theorem accepted {X : CutCtx World} (hX : IsMax X) {pi : Std.Usize}
     (hpi : pi = 0#usize ∨ pi = 1#usize) : ∃ ar0, Accepted X pi 0#usize ar0 0#u64 := by
-  obtain ⟨hf, hc, ha, hs, hb, hv⟩ := hX
+  obtain ⟨hf, hc, ha, hs, hb⟩ := hX
   unfold Accepted
-  rw [hf, hc, ha, hs, hb, hv]
+  rw [hf, hc, ha, hs, hb]
   rcases hpi with rfl | rfl
   · obtain ⟨ar, a, w, h⟩ := path_of_accR accR0
     exact ⟨ar, a, w, h⟩
@@ -114,7 +114,7 @@ theorem armRun_ne_nil {s : opt_verify.seg.Segment} {st : Nat} {arms : List Std.U
 /-- **Each path has an arm trace** of positive length. -/
 theorem pathTrace {X : CutCtx World} (hX : IsMax X) {pi : Std.Usize}
     (hpi : pi = 0#usize ∨ pi = 1#usize) : ∃ tr, PathTrace X pi 0#usize tr ∧ 0 < tr.length := by
-  obtain ⟨hf, hc, ha, hs, hb, -⟩ := hX
+  obtain ⟨hf, hc, ha, hs, hb⟩ := hX
   have hpc : pi.val < X.cert.cut.paths.val.length := by
     rw [hc]; rcases hpi with rfl | rfl <;> decide
   have hsg : (0#usize : Std.Usize).val < X.segs.val.length := by rw [hs]; decide
@@ -132,7 +132,7 @@ theorem srcStartBlock {X : CutCtx World} (hX : IsMax X) :
     ∀ (pi ci : Std.Usize) ar0 w0 (hpc : pi.val < X.cert.cut.paths.val.length),
       ci.val = 0 → Accepted X pi ci ar0 w0 → ∀ b,
       X.cert.cut.paths.val[pi.val].f_blocks.val[0]? = some b → b.val = cutBlock X 0 := by
-  obtain ⟨-, hc, -, -, -, -⟩ := hX
+  obtain ⟨-, hc, -, -, -⟩ := hX
   intro pi _ _ _ hpc _ _ b hb
   unfold cutBlock
   simp only [hc] at hpc hb ⊢
