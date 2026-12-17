@@ -467,6 +467,22 @@ structure opt_verify.seg.Segment where
   steps : alloc.vec.Vec opt_verify.seg.SymStep
   ends : alloc.vec.Vec (Std.U32 × opt_verify.seg.SegEnd)
 
+/-- [beamc_core::mach_verify::linear::table::PrimResult]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[discriminant isize]
+inductive mach_verify.linear.table.PrimResult where
+| Query : mach_verify.linear.table.PrimResult
+
+/-- [beamc_core::mach_verify::linear::table::AdmittedPrim]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+structure mach_verify.linear.table.AdmittedPrim where
+  code : Std.U32
+  result : mach_verify.linear.table.PrimResult
+  collects : Bool
+  barrier : Std.U32
+
 /-- [beamc_core::certcheck_mach::path_check::Abi]
     Source: 'crates/beamc-core/src/certcheck_mach.rs'
     Visibility: public -/
