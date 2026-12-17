@@ -1019,4 +1019,32 @@ theorem if_end_caught_target {runtime : Runtime World}
   (if_end_caught site projected unique rowsFit code opcode tagIs active uncaught stopAt within caughtKind).target
     active
 
+/-- `read_prefix` that also keeps the frame's existing values: every value named before the read
+holds the same register on the target after the read prefix (`ReadGrows.kept`). -/
+theorem read_prefix_kept {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
+    (site : FramePlacement core s.frame t.frame)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external funIndex = some program)
+    (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
+    (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    {arg : beam.BeamArg} {v : ssa.ValId} {readState : FnLift} {src : FullBeam.Src} {x : FullVal}
+    (read : FnLift.read site.state site.lifted.input arg site.bytecode = ok (.Ok v, readState))
+    (decoded : site.context.src arg = some src) (value : src.read s.frame.regs = some x)
+    (inRange : LiftReadPrefix.ArgInRange site.state arg)
+    (linked : LiftReadPrefix.ImmediatesLinked core site.context site.lifted.input site.lifted.emitted)
+    (litsKept : readState.new_lits.val <+: site.lifted.emitted.new_lits.val)
+    {readRow : ssa.SsaBlock} (rowAt : readState.blocks.val[site.current.val]? = some readRow)
+    (later : readRow.instrs.val <+: site.original.instrs.val)
+    (typesPrefix : readState.val_types.val <+: site.fn.val_types.val) :
+    ∃ ready, LiftBranchTrace.Prefix runtime program t ready [] ∧ LiftReadPrefix.ReadDone site readState readRow ready ∧
+      (CoreToFullSsa.operand site.entry.params.val v).read ready.frame.regs = some x ∧
+      ∀ id : ssa.ValId, id.val < site.state.val_types.val.length →
+        ready.frame.regs (CoreToFullSsa.slot site.entry.params.val id) =
+          t.frame.regs (CoreToFullSsa.slot site.entry.params.val id) := by
+  have grown := (LiftReadPrefix.read_mono read site.active).types.length_le
+  have valuesFit := site.lifted.values_fit typesPrefix
+  obtain ⟨ready, run, done, operandRead, grows⟩ := LiftReadPrefix.read_step site projected unique fits
+    (LiftReadPrefix.ReadDone.start site) read decoded value inRange linked litsKept rowAt later
+    (LiftMixed.types_kept_of_prefix typesPrefix) site.lifted.fits.2 (by omega)
+  exact ⟨ready, run, done, operandRead, grows.kept⟩
+
 end BeamcProofs.Top.LiftExCaught

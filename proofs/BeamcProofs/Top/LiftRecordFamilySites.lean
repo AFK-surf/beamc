@@ -248,10 +248,7 @@ theorem get_record_field_decoded
     (fetched : source.fetch s.frame.point = some instruction)
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
-    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s')
-    -- `RAISE-LANDS` (LIFTHOP_OPEN): a raise under an active source handler lands
-    (lands : ∀ exc, LiftGuard.sourceStep runtime source s = s.raise exc →
-      RaiseLands runtime core program s t exc) :
+    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s') :
     ∃ width, ContinuingSite runtime source program core s t width := by
   obtain ⟨ref, f, sv, d, fl, rfl, refDec, fieldDec, srcDec, dDec, flDec⟩ :=
     LiftRecordDecode.lower_get_record_field op args low
@@ -270,7 +267,7 @@ theorem get_record_field_decoded
   have argS : Slice.index_usize ins.args.deref 1#usize = ok srcArg := arg_at (by simp [args])
   have argD : Slice.index_usize ins.args.deref 4#usize = ok dst.operand := arg_at (by simp [args])
   rcases failCase with ⟨rfl, rfl⟩ | ⟨nonzero, pc, rfl, failPc⟩
-  · exact LiftRecordFamily.record_field_raise_site (lands := lands) setting codeFits site uncaught stopAt within found
+  · exact LiftRecordFamily.record_field_raise_site (argsRead := edgeArgsRead) setting codeFits site uncaught stopAt within found
       opcode argF argS argD linked inRange srcDec value dstRange aliasFree named fetched nextPc process moves
   · exact LiftRecordFamily.record_field_jump_site edgeArgsRead setting codeFits site stopAt within found
       opcode nonzero (notTry label rfl nonzero) argF argS argD linked inRange srcDec value dstRange aliasFree
@@ -450,10 +447,7 @@ theorem put_record_update_decoded
     (fetched : source.fetch s.frame.point = some instruction)
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
-    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s')
-    -- `RAISE-LANDS` (LIFTHOP_OPEN): a raise under an active source handler lands
-    (lands : ∀ exc, LiftGuard.sourceStep runtime source s = s.raise exc →
-      RaiseLands runtime core program s t exc) :
+    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s') :
     ∃ width, ContinuingSite runtime source program core s t width := by
   obtain ⟨ps, keys, values, r, d, fl, hp, hk, hv, hr, dDec, flDec, rfl⟩ :=
     LiftRecordDecode.lower_put_record_update op args notNil low
@@ -471,7 +465,7 @@ theorem put_record_update_decoded
     put_record_fields site linked covered hp hk hv srcsRead
   have itemsBelow : ∀ b ∈ fields.val, RegisterItemBelow site.state.lay b := below (.List fields) (by simp [args])
   obtain ⟨label, rfl, failOf⟩ := failTarget_cases flDec
-  exact LiftRecordFamily.put_record_update_site (lands := lands) edgeArgsRead setting codeFits site uncaught stopAt within
+  exact LiftRecordFamily.put_record_update_site edgeArgsRead setting codeFits site uncaught stopAt within
     found opcode (notTry label rfl) (arg_at (by simp [args])) (arg_at (by simp [args])) notNil
     (arg_at (by simp [args])) (arg_at (by simp [args])) sources keyOf evenLen idxsLen
     (fun a mem => argInRange_of_item (itemsBelow a mem))
@@ -507,10 +501,7 @@ theorem put_record_create_decoded
     (fetched : source.fetch s.frame.point = some instruction)
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
-    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s')
-    -- `RAISE-LANDS` (LIFTHOP_OPEN): a raise under an active source handler lands
-    (lands : ∀ exc, LiftGuard.sourceStep runtime source s = s.raise exc →
-      RaiseLands runtime core program s t exc) :
+    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s') :
     ∃ width, ContinuingSite runtime source program core s t width := by
   obtain ⟨ps, keys, values, d, fl, layout, hp, hk, hv, dDec, flDec, hl, rfl⟩ :=
     LiftRecordDecode.lower_put_record_create op args low
@@ -525,7 +516,7 @@ theorem put_record_create_decoded
     put_record_fields site linked covered hp hk hv srcsRead
   have itemsBelow : ∀ b ∈ fields.val, RegisterItemBelow site.state.lay b := below (.List fields) (by simp [args])
   obtain ⟨label, rfl, failOf⟩ := failTarget_cases flDec
-  exact LiftRecordFamily.put_record_create_site (lands := lands) edgeArgsRead setting codeFits site uncaught stopAt within
+  exact LiftRecordFamily.put_record_create_site edgeArgsRead setting codeFits site uncaught stopAt within
     found opcode (notTry label rfl) (arg_at (by simp [args])) (arg_at (by simp [args]))
     (arg_at (by simp [args])) (arg_at (by simp [args])) (arg_at (by simp [args])) sources keyOf evenLen
     idxsLen (fun a mem => argInRange_of_item (itemsBelow a mem)) linked srcsRead dstRange aliasFree
@@ -556,10 +547,7 @@ theorem update_record_decoded
     (fetched : source.fetch s.frame.point = some instruction)
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
-    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s')
-    -- `RAISE-LANDS` (LIFTHOP_OPEN): a raise under an active source handler lands
-    (lands : ∀ exc, LiftGuard.sourceStep runtime source s = s.raise exc →
-      RaiseLands runtime core program s t exc) :
+    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s') :
     ∃ width, ContinuingSite runtime source program core s t width := by
   obtain ⟨ps, indices, rsrc, values, d, hp, len, keysAt, recordSrc, hv, dDec, rfl⟩ :=
     LiftRecordDecode.lower_update_record op args low
@@ -584,7 +572,7 @@ theorem update_record_decoded
     obtain ⟨x, xAt, read⟩ := mapM_fwd srcsRead srcAt
     exact ⟨src, x, hsrc, read, xAt⟩
   have itemsBelow : ∀ b ∈ updates.val, RegisterItemBelow site.state.lay b := below (.List updates) (by simp [args])
-  exact LiftRecordSites.update_record_site (lands := lands) (hint := .Atom i) setting codeFits site uncaught stopAt within found opcode
+  exact LiftRecordSites.update_record_site (argsRead := edgeArgsRead) (hint := .Atom i) setting codeFits site uncaught stopAt within found opcode
     (arg_at (by simp [args])) (arg_at (by simp [args])) (arg_at (by simp [args])) (arg_at (by simp [args]))
     (arg_at (by simp [args])) sources keysAt (by omega) (by omega)
     (fun a mem => argInRange_of_item (itemsBelow a mem))
@@ -674,22 +662,6 @@ def RecordPlaced : Prop :=
     folded.fetch s.frame.point = some instruction → instrFamily instruction = .record →
     FrameSite core s.frame t.frame ∨ PendingBlockLabel core s.frame t.frame
 
-/-- **`RAISE-LANDS` for the record family (LIFTHOP_OPEN; owner Front C, closes by 12-18 18:00 UTC
-via `CaughtRaise.lands_any`).** At a placement whose source instruction is in the `record` family, a
-source raise under an active handler lands (`RaiseLands`). -/
-def RecordRaiseLands : Prop :=
-  ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [ProgOf core] (real : RealLift core)
-    (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : State World)
-    (ins : beam.BeamInstr) (first : LiftGuard.SourceInstruction) (rest : List LiftGuard.SourceInstruction)
-    (instruction : LiftGuard.SourceInstruction) (exc : Exception),
-    Setting runtime core real lifted folded →
-    (site : FramePlacement core s.frame t.frame) →
-    site.lifted.input.m.code.val[site.bytecode.val]? = some ins →
-    LiftGuard.lowerSource site.context s.frame.point.pc ins = some (first :: rest) →
-    SourceImage real s.frame.point first instruction → instrFamily instruction = .record →
-    LiftGuard.sourceStep runtime folded s = s.raise exc →
-    RaiseLands runtime core lifted s t exc
-
 /-- The named inputs of `record_family_sites`: the shared G4 rows and the record rows. -/
 structure RecordInputs : Prop where
   inside : PlacementInsideAll
@@ -700,8 +672,6 @@ structure RecordInputs : Prop where
   codeFits : ∀ (core : ssa.SsaProgram) [ProgOf core] (real : RealLift core), F0CodeFits real
   placed : RecordPlaced
   facts : RecordPlacedFacts
-  /-- `RAISE-LANDS` (LIFTHOP_OPEN), for the record raise sites. -/
-  raiseLands : RecordRaiseLands
 
 /-- A `record` instruction is lowered by `lowerInstruction`: the other pieces of `lowerSource`
 (guards, data, selects, raises, trims) are in other families. -/
@@ -741,10 +711,6 @@ theorem record_family_sites (inputs : RecordInputs) : FamilySites .record := by
       bridge runtime core real lifted folded s t instruction setting site fetched
     have facts := inputs.facts runtime core real lifted folded s t ins first rest instruction setting site found
       lowered image family
-    have lands : ∀ exc, LiftGuard.sourceStep runtime folded s = s.raise exc →
-        RaiseLands runtime core lifted s t exc := fun exc raised =>
-      inputs.raiseLands runtime core real lifted folded s t ins first rest instruction exc setting site found
-        lowered image family raised
     obtain ⟨stop, stopAt, within⟩ :=
       inputs.inside runtime core real lifted folded s t instruction setting site fetched (by rw [family]; decide)
     have below := inputs.below runtime core real lifted folded s t ins setting site stop stopAt within found
@@ -766,7 +732,7 @@ theorem record_family_sites (inputs : RecordInputs) : FamilySites .record := by
           (by subst single; simpa using lowered)
       rcases facts.shape with ⟨op, args⟩ | ⟨op, args⟩ | ⟨op, args⟩ | ⟨op, args, notNil⟩ | ⟨op, args⟩
       · obtain ⟨_, _, _, _, _, e, -⟩ := LiftRecordDecode.lower_get_record_field op args low
-        exact get_record_field_decoded (lands := lands) setting codeFits site facts.uncaught linked stopAt within
+        exact get_record_field_decoded setting codeFits site facts.uncaught linked stopAt within
           found op args below facts.xNarrow
           (fun r isY ty e' => facts.plain r isY ty (by simp [recordDsts, op, args, e']))
           (fun label e' nz => facts.notTry label (by simp [args, e']) nz) low head image fetched
@@ -778,19 +744,19 @@ theorem record_family_sites (inputs : RecordInputs) : FamilySites .record := by
           (fun label e' nz => facts.notTry label (by simp [args, e']) nz)
           low head image fetched (nextOf (List.cons.inj e).2) process moves
       · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, e⟩ := LiftRecordDecode.lower_put_record_create op args low
-        exact put_record_create_decoded (lands := lands) setting codeFits site facts.uncaught linked covered
+        exact put_record_create_decoded setting codeFits site facts.uncaught linked covered
           facts.layouts stopAt within found op args below facts.xNarrow
           (fun r isY ty e' => facts.plain r isY ty (by simp [recordDsts, op, args, e']))
           (fun label e' nz => facts.notTry label (by simp [args, e']) nz) low head image fetched
           (nextOf (List.cons.inj e).2) process moves
       · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, e⟩ := LiftRecordDecode.lower_put_record_update op args notNil low
-        exact put_record_update_decoded (lands := lands) setting codeFits site facts.uncaught linked covered
+        exact put_record_update_decoded setting codeFits site facts.uncaught linked covered
           stopAt within found op args notNil below facts.xNarrow
           (fun r isY ty e' => facts.plain r isY ty (by simp [recordDsts, op, args, e']))
           (fun label e' nz => facts.notTry label (by simp [args, e']) nz) low head image fetched
           (nextOf (List.cons.inj e).2) process moves
       · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, e⟩ := LiftRecordDecode.lower_update_record op args low
-        exact update_record_decoded (lands := lands) setting codeFits site facts.uncaught linked stopAt within found
+        exact update_record_decoded setting codeFits site facts.uncaught linked stopAt within found
           op args below facts.xNarrow
           (fun r isY ty e' => facts.plain r isY ty (by simp [recordDsts, op, args, e'])) low head image fetched
           (nextOf (List.cons.inj e).2) process moves
