@@ -257,6 +257,123 @@ class FakeHTTPResponse:
         return None
 
 
+class TestLandedPR(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def outputs(self, script, **env):
+        output = self.root / "output"
+        output.write_text("")
+        subprocess.run(["bash", "-eo", "pipefail", "-c", script], check=True,
+                       cwd=self.root, capture_output=True, text=True,
+                       env={**os.environ, **env, "GITHUB_OUTPUT": str(output)})
+        return output.read_text().splitlines()
+
+    def test_live_state_and_workflow_guards(self) -> None:
+        try:
+            import yaml
+        except ImportError:
+            self.skipTest("PyYAML not installed")
+
+        response = self.root / "repos" / REPO / "pulls/42"
+        response.parent.mkdir(parents=True)
+        env = dict(GITHUB_API_URL=self.root.as_uri(), GITHUB_REPOSITORY=REPO,
+                   PR_NUMBER="42", GH_TOKEN="test")
+        main_pr = "github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main'"
+        skip = "steps.pr-state.outputs.skip == 'true' || steps.same-tree-check.outputs.skip == 'true'"
+        for workflow, names in [(mod.CI_WORKFLOW, ("check", "check-aarch64", "wasm")),
+                                (mod.BENCH_WORKFLOW, ("bench",)), (mod.MACHEV_WORKFLOW, ("machev-probe",))]:
+            doc = yaml.safe_load((ROOT / ".github/workflows" / workflow).read_text())
+            self.assertEqual(doc["permissions"]["pull-requests"], "read")
+            for name in names:
+                with self.subTest(job=name):
+                    job = doc["jobs"][name]
+                    state, checkout, tree, marker, *rest = job["steps"]
+                    self.assertEqual(state["id"], "pr-state")
+                    self.assertEqual(state["if"], main_pr)
+                    self.assertEqual(checkout["if"], "steps.pr-state.outputs.skip != 'true'")
+                    self.assertEqual(tree["if"], main_pr + " && " + checkout["if"])
+                    self.assertEqual(tree["run"], "bash scripts/ci-pr-tree.sh")
+                    self.assertEqual(marker["name"], mod.EXACT_TREE_STEP)
+                    self.assertEqual(marker["if"], "steps.same-tree-check.outputs.matches == 'true'")
+                    for body, expected in [(None, []), ("bad json", []), ('{"merged":"true"}', []),
+                                           ('{"merged":true}', ["skip=true"]),
+                                           ('{"state":"closed","merged":false}', ["skip=true"]),
+                                           ('{"state":"open","merged":false}', ["open=true"])]:
+                        response.unlink(missing_ok=True)
+                        if body is not None:
+                            response.write_text(body)
+                        self.assertEqual(self.outputs(state["run"], **env), expected, body)
+                    if name == "check":
+                        self.assertEqual(job["outputs"]["skip"], "${{ steps.check-paths.outputs.skip }}")
+                    if name == "bench":
+                        guard = "steps.pr-state.outputs.skip != 'true' && steps.same-tree-check.outputs.skip != 'true'"
+                    else:
+                        gate = rest.pop(0)
+                        if name == "machev-probe":
+                            self.assertTrue(gate["if"].startswith(skip + " || "))
+                        else:
+                            self.assertEqual(gate["env"]["DUPLICATE"], "${{ " + skip + " }}")
+                        self.assertEqual(self.outputs(gate["run"], DUPLICATE="true",
+                                                      GITHUB_EVENT_NAME="pull_request"), ["skip=true"])
+                        guard = f"steps.{gate['id']}.outputs.skip != 'true'"
+                    for step in rest:
+                        cond = step["if"]
+                        if not cond.startswith(("github.ref == 'refs/heads/main'", "github.event_name == 'push'")):
+                            self.assertIn(guard, cond, step.get("name"))
+
+    def test_checkout_race_and_git_failures(self) -> None:
+        def git(*args):
+            return subprocess.check_output(["git", *args], cwd=self.root, text=True).strip()
+
+        git("init", "-q", "-b", "main", "remote")
+        git("-C", "remote", "config", "user.name", "test")
+        git("-C", "remote", "config", "user.email", "test@example.com")
+        git("-C", "remote", "commit", "-qm", "base", "--allow-empty")
+        git("clone", "-q", "--depth=1", (self.root / "remote").as_uri(), "checkout")
+        git("-C", "remote", "checkout", "-qb", "pr")
+        (self.root / "remote/input").write_text("change")
+        git("-C", "remote", "add", "input")
+        git("-C", "remote", "commit", "-qm", "head")
+        head = git("-C", "remote", "rev-parse", "HEAD")
+
+        def check(sha=head, live="true", repo="checkout"):
+            return self.outputs(f'cd {repo} && bash "{ROOT}/scripts/ci-pr-tree.sh"',
+                                GITHUB_PR_HEAD_SHA=sha, PR_OPEN=live)
+
+        self.assertEqual(check(), [])  # missing locally, fetched by SHA, still open
+        git("-C", "checkout", "checkout", "-q", "--detach", head)
+        self.assertEqual(check(), ["matches=true"])
+        git("-C", "remote", "branch", "-f", "main", head)
+        self.assertEqual(check(live=""), ["matches=true"])  # API unavailable
+        self.assertEqual(check(), ["skip=true"])
+        git("-C", "remote", "checkout", "-q", "main")
+        git("-C", "remote", "commit", "-qm", "next", "--allow-empty")
+        self.assertEqual(check(), ["skip=true"])  # main~1
+        git("clone", "-q", (self.root / "remote").as_uri(), "full")
+        self.assertEqual(check(repo="full"), ["skip=true"])
+        git("-C", "checkout", "remote", "remove", "origin")
+        self.assertEqual(check(), ["matches=true"])  # never trust stale FETCH_HEAD
+        self.assertEqual(check(HEAD_SHA), [])
+
+    def test_green_duplicate_never_reused_on_main(self) -> None:
+        for mode, (workflow, specs) in mod.MODE_SPECS.items():
+            for gate in ("Check live PR state", "Check whether PR head landed or matches the checkout tree"):
+                jobs = [make_job(spec["job_name"], {gate: "success",
+                                 **dict.fromkeys(spec["required_steps"], "skipped")})
+                        for spec in specs.values()]
+                api = FakeGitHubAPI({
+                    f"/repos/{REPO}/actions/workflows/{workflow}/runs": {"workflow_runs": [make_run(1)]},
+                    f"/repos/{REPO}/actions/runs/1/jobs": {"jobs": jobs},
+                })
+                out = mod.plan_reuse(mode, REPO, TREE_A, api, rust_cachekey=RUST_KEY,
+                                     cargo_lock_hash=LOCK_HASH, head_sha=HEAD_SHA)
+                self.assertEqual(out, dict.fromkeys(specs, False))
+                self.assertEqual(len(api.calls), 2)  # rejected before even looking at caches
+
+
 class TestCiMainReuse(unittest.TestCase):
     def test_ci_all_jobs_skip_when_main_caches_hold_the_pushed_commit(self) -> None:
         api = green_ci_api(
