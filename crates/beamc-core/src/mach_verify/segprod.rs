@@ -2947,7 +2947,7 @@ mod tests {
         assert_eq!(row.barrier, BAR_PRIM);
         // `certcheck_mach::path_check::B_PRIM`.
         assert_eq!(BAR_PRIM, 7);
-        assert!(ADMITTED_PRIMS.is_empty());
+        assert!(!ADMITTED_PRIMS.iter().any(|r| r.code == 2));
         // `IsFunctionArity` (opcode 2) is not admitted: no barrier.
         let m = prim_call(alloc::vec![crate::ssa::PrimOp::IsFunctionArity], 2);
         assert!(matches!(run(&m), Err(ERR_CALLRT)));
@@ -2955,6 +2955,18 @@ mod tests {
         let ri = reg_info(Target::LinuxX86_64);
         let bare = mf(alloc::vec![MachOp::MovRI { dst: ri.args[2], imm: 1 }, MachOp::CallRt { sym: RtSym::Prim, safepoint: 0 }, MachOp::Ret], 0, 0, Vec::new());
         assert!(matches!(run(&bare), Err(ERR_CALLRT)));
+    }
+
+    /// `NifStart` (opcode 49, `ADMITTED_PRIMS`' `Query` row) is the `B_PRIM` barrier, its
+    /// immediate the opcode and its operands the three x registers `M, F, A`.
+    #[test]
+    fn prim_dispatch_admits_nif_start_as_a_query_barrier() {
+        use crate::mach_verify::linear::table::BAR_PRIM;
+        let m = prim_call(alloc::vec![crate::ssa::PrimOp::NifStart], 3);
+        let out = run(&m).expect("NifStart is admitted");
+        let found = out.segs.iter().any(|seg| seg.steps.iter().any(|st| matches!(&st.kind,
+            StepKind::Barrier { op, imm, args, .. } if *op == BAR_PRIM && imm.len() == 1 && imm[0] == 49 && args.len() == 3)));
+        assert!(found, "a B_PRIM barrier with immediate 49 and three operands");
     }
 
     #[test]
