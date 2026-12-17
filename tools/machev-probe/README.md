@@ -96,13 +96,17 @@ error fails it outright (exit 1), not as a clause:
 | `ctx` | r15 = the `ctx` passed to `beamrt_call_xentry` |
 | heap register, `hpAlign` | r13 = `ctx.heap_top`, 8-aligned |
 | `align` | `rsp + 8 ≡ 0 (mod 16)` |
-| `lo`, `spLo`, `spHi`, `limitLo` | against the mapping that holds SP, in place of `[stackLo, stackTop)` |
+| `lo`, `spLo`, `spHi`, `limitLo` | against the process's reservation `[stackLo, stackTop)` = `[stack_lo + CTX_X_EXTRA_COUNT·8, stack_hi)`, read from the `Process` (`stack_exact`); without a layout, against the mapping that holds SP |
+| `noExit` | the `Process`'s `pending_exit` discriminant is `NO_PENDING_EXIT` (0) at the entry |
 | `limitHi` | `ctx.stack_limit ≤ rsp` |
 | `noWrap` | `heap_limit + 8·2^24 < 2^64` |
-| `sep` (young heap) | `[heap_top, heap_limit)` apart from the stack mapping and from `ProcessCtx` |
+| `sep` (young heap) | `[heap_top, heap_limit)` apart from the stack (reservation, or mapping without a layout) and from `ProcessCtx` |
 | `entered_args`, `args` (shape) | arity (from the symbol table; a name with several arities is unresolved and listed) ≤ `maxEntryArgs` = 255; `x0..x(n-1)` are words whose primary tag is not 00 |
 
-The clauses it cannot decide are rows of `proofs/scoreboard/TCB_UNTESTED.jsonl` (`U-LOAD-*`).
+The `Process` fields come from `layout.py` on the same program linked against the runtime built
+with debug info (`otpboot-dw.exe`, `xlayout.json`); `xcheck.py --expect-layout` fails the probe
+if any entry was checked without them. The clauses it cannot decide are rows of
+`proofs/scoreboard/TCB_UNTESTED.jsonl` (`U-LOAD-*`).
 `xrun.sh` builds OTP's boot (erts, kernel, stdlib and `xhello.erl`, entry `init:boot/1`,
 `start.boot`): `boot_entry` reaches the on-load functions and `init:boot/1`, `apply_entry` every
 spawn. CI runs it after `run.sh`, in the same report mode.

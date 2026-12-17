@@ -15,6 +15,9 @@ for r in ok:
         if held is False:
             fails[clause].append(r)
 print("# call_xentry entries: %d (probe errors %d)" % (len(ok), len(errors)))
+exact = sum(1 for r in ok if r["checks"].get("stack_exact"))
+print("- Process fields read (noExit, stackLo / stackTop from stack_lo / stack_hi): %d of %d entries%s" % (
+    exact, len(ok), "" if exact == len(ok) else " (the rest: region clauses against the /proc mapping)"))
 for c, n in callers.most_common():
     print("- caller %-40s %d" % (c, n))
 unknown = sorted({r["entry"] for r in ok if r.get("arity") is None})
@@ -34,4 +37,7 @@ if not ok:
     print("no entry recorded: the probe did not run")
 if missing:
     print("expected callers with no entry: %s" % ", ".join(missing))
+if "--expect-layout" in sys.argv and exact != len(ok):
+    print("Process fields not read at %d entries: no layout" % (len(ok) - exact))
+    sys.exit(1)
 sys.exit(1 if errors or not ok or missing else (3 if fails else 0))

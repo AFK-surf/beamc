@@ -12,6 +12,19 @@ CTX["xRegs"] = ROWS["abi"]["ctxOff"]["x0"]
 CTX_SIZE = max(ROWS["abi"]["ctxOff"].values()) + 8
 STACK_GUARD_MODEL = ROWS["abi"]["stackGuard"]
 X_REGS = ROWS["abi"]["xRegs"]
+# Process fields (layout.py on the same runtime built with debug info, XPROBE_LAYOUT; Process and its
+# ProcessCtx share an address, `from_ctx`): pending_exit for noExit, stack_lo / stack_hi for the exact
+# stackLo / stackTop of G1 (stackLo = stack_lo + CTX_X_EXTRA_COUNT * 8, BootEntered.lean). Without a
+# layout the region clauses below fall back to the /proc mapping that holds SP, as before.
+LAYOUT = json.load(open(os.environ["XPROBE_LAYOUT"])) if os.environ.get("XPROBE_LAYOUT") else None
+def _ctx_x_extra_count():
+    # abi.rs defines CTX_X_EXTRA_COUNT as CTX_X_MAX_ARGS - CTX_X_REG_COUNT; read both numbers and
+    # that definition line, so a change of how abi.rs defines it stops the probe (KeyError / assert)
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../crates/beamc-core/src/abi.rs")).read()
+    v = {k: int(n) for k, n in re.findall(r"pub const (CTX_X_(?:MAX_ARGS|REG_COUNT)): usize = (\d+);", src)}
+    assert "pub const CTX_X_EXTRA_COUNT: usize = CTX_X_MAX_ARGS - CTX_X_REG_COUNT;" in src, "abi.rs CTX_X_EXTRA_COUNT changed"
+    return v["CTX_X_MAX_ARGS"] - v["CTX_X_REG_COUNT"]
+CTX_X_EXTRA_COUNT = _ctx_x_extra_count()
 # ExportBoot.entered_args: args.length <= maxEntryArgs (Top/Boot.lean `maxEntryArgs := 255`,
 # CTX_X_MAX_ARGS - 1); rows.json does not carry it.
 MAX_ENTRY_ARGS = 255
@@ -82,6 +95,14 @@ class Entry(gdb.Breakpoint):
             sp = r["rsp"]; ra = rd64(sp)
             region = next(((a, b, n) for a, b, n in maps() if a <= sp < b), None)
             lo, hi = (region[0], region[1]) if region else (None, None)
+            exact = {}
+            if LAYOUT is not None:
+                # the reservation itself: stackLo = stack_lo + CTX_X_EXTRA_COUNT * 8, stackTop = stack_hi
+                slo, shi = rd64(ctx + LAYOUT["stack_lo"]), rd64(ctx + LAYOUT["stack_hi"])
+                lo, hi = slo + 8 * CTX_X_EXTRA_COUNT, shi
+                pe = bytes(inf.read_memory(ctx + LAYOUT["pending_exit"], 1))[0]
+                # PendingExit is #[repr(u8)] with None = NO_PENDING_EXIT = 0 (process.rs)
+                exact = {"noExit": pe == 0, "stack_exact": True}
             name = sym(self.addr); ar = arity_of(name)
             hl, sl = w("heapLimit"), w("stackLimit")
             xs = [rd64(ctx + CTX["xRegs"] + 8 * i) for i in range(min(ar or 0, X_REGS))]
@@ -103,6 +124,7 @@ class Entry(gdb.Breakpoint):
                 # a value word never has primary tag 00 (abi.rs TAG_PRIMARY_HEADER: a header
                 # word, never a term; 0 included)
                 "args_tagged": None if ar is None else all((x & 3) != 0 for x in xs),
+                **exact,
             }
             OUT.write(json.dumps({"entry": name, "arity": ar, "caller": rec["caller"], "ra": sym(ra),
                                   "sp": sp, "region": [lo, hi], "stack_limit": sl, "heap": [r["r13"], hl],

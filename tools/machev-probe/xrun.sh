@@ -14,7 +14,9 @@ rt_target=${MACHEV_RUNTIME_TARGET_DIR:-$target/machev-rt}   # as run.sh
 mkdir -p "$out/xwd"
 if [ "${1:-}" != "--no-build" ]; then
   (cd "$root" && cargo build --release -q -p beamc-driver --bin beamc &&
-    CARGO_TARGET_DIR="$rt_target" cargo build --profile runtime -q -p beamrt-static)
+    CARGO_TARGET_DIR="$rt_target" cargo build --profile runtime -q -p beamrt-static &&
+    CARGO_PROFILE_RUNTIME_DEBUG=2 CARGO_PROFILE_RUNTIME_LTO=off CARGO_PROFILE_RUNTIME_CODEGEN_UNITS=16 \
+      cargo build --profile runtime -q -p beamrt-static --target-dir "$target/machev-dw")
 fi
 otp=$(erl -noshell -eval 'io:format("~s", [code:root_dir()]), halt().')
 erlc -o "$out/xwd" "$here/xhello.erl"
@@ -26,10 +28,19 @@ for app in erts kernel stdlib; do ins+=("$otp"/lib/$app-*/ebin/*.beam); done
   --boot-arg -noshell --boot-arg -s --boot-arg xhello --boot-arg main --boot-arg -s --boot-arg init --boot-arg stop \
   "${ins[@]}"
 (cd "$out/xwd" && timeout 120 ../otpboot.exe)
-(cd "$out/xwd" && XPROBE_OUT="$out/xentry.jsonl" timeout 1200 \
+# Process field offsets (pending_exit, stack_lo, stack_hi) from the same program linked against the
+# runtime built with debug info (run.sh's machev-dw build; type layout does not depend on it), so
+# xprobe.py checks noExit and the exact stackLo / stackTop of G1
+"$target/release/beamc" --target x86_64-linux --emit exe --keep-symbols --entry init:boot/1 \
+  --runtime "$target/machev-dw/runtime/libbeamrt.a" -o "$out/otpboot-dw.exe" \
+  --keep-boot "$otp/bin/start.boot" --keep-module xhello \
+  --boot-arg -noshell --boot-arg -s --boot-arg xhello --boot-arg main --boot-arg -s --boot-arg init --boot-arg stop \
+  "${ins[@]}" > /dev/null
+LAYOUT_OUT="$out/xlayout.json" gdb -q -batch -x "$here/layout.py" "$out/otpboot-dw.exe" > "$out/xlayout.log" 2>&1 || { cat "$out/xlayout.log"; exit 2; }
+(cd "$out/xwd" && XPROBE_OUT="$out/xentry.jsonl" XPROBE_LAYOUT="$out/xlayout.json" timeout 1200 \
   gdb -q -batch -x "$here/xprobe.py" --args "$out/otpboot.exe" > "$out/xgdb.log" 2>&1)
 status=0
-python3 "$here/xcheck.py" "$out/xentry.jsonl" --expect boot_entry,beamrt_process_trampoline > "$out/xcheck.txt" || status=$?
+python3 "$here/xcheck.py" "$out/xentry.jsonl" --expect boot_entry,beamrt_process_trampoline --expect-layout > "$out/xcheck.txt" || status=$?
 cat "$out/xcheck.txt"
 if [ "$status" -eq 3 ]; then
   echo "::warning title=x-entry check::clause failures at beamrt_call_xentry, see xcheck.txt"
