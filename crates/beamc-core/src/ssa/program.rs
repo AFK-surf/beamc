@@ -1220,10 +1220,13 @@ fn assemble_program(
 /// `test_heap` 16, `return` 19, `jump` 61, `move` 64, `call_ext_only` 78, `line` 153
 /// (`LiftAdmit.admittedSpecs`), and the FunT switch's `call_fun` 75, `make_fun3` 171, `call_fun2` 178
 /// (`apply` 112 / `apply_last` 113 stay out until APPLY-CALLEE-AGREE; `is_function` 77 /
-/// `is_function2` 115 with the tests family, FUNT-ISFUNCTION-77-115), and `swap` 169 between two x registers
-/// (`LiftAdmit.specSwap`; a y operand waits for the frame family).
+/// `is_function2` 115 with the tests family, FUNT-ISFUNCTION-77-115), `swap` 169 between two x registers
+/// (`LiftAdmit.specSwap`; a y operand waits for the frame family), and `nif_start` 179 with no
+/// operand (the `-nifs` stub check; its lifted `Prim NifStart [M, F, A]` row is `ADMITTED_PRIMS`'s,
+/// and the loaded branch's `TailCallApply` stays refused by `refused_block` until the dynamic-apply
+/// admission).
 /// Widening it means adding an opcode here only after its entry of the admission table is proved.
-pub const CERTIFIED_OPCODES: [u16; 20] = [1, 2, 3, 4, 5, 6, 12, 13, 16, 18, 19, 61, 64, 75, 78, 153, 169, 171, 172, 178];
+pub const CERTIFIED_OPCODES: [u16; 21] = [1, 2, 3, 4, 5, 6, 12, 13, 16, 18, 19, 61, 64, 75, 78, 153, 169, 171, 172, 178, 179];
 
 fn opcode_allowed(op: u16) -> bool {
     let mut found = false;
@@ -1302,6 +1305,7 @@ fn narrow_args(args: &[BeamArg]) -> bool {
 /// `init_yregs` of plain Y registers (`trim` and `swap` lower to non-reference source kinds and
 /// stay outside). The Y area is bounded by
 /// `NarrowStackY` (`ny <= 1024`).
+#[allow(clippy::len_zero)] // `Vec::is_empty` is outside the Aeneas subset.
 fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
     if ins.opcode == 171 {
         // `make_fun3 Index Dst [Free...]`: the one narrow instruction with a list operand, its
@@ -1318,6 +1322,9 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
             }
     } else if !narrow_args(&ins.args) {
         false
+    } else if ins.opcode == 179 {
+        // `nif_start`: no operand (`lift_nif_start`).
+        ins.args.len() == 0
     } else if ins.opcode == 78 {
         // `call_ext_only Arity Import`: the arity is inside the X bank (`CALL-ARITY-BELOW`;
         // `validate` already bounds call arities by 255, restated here for the narrow scope).
@@ -3235,6 +3242,9 @@ mod local_call_tests {
         assert!(!narrow_instr(&ins(61, alloc::vec![BeamArg::Label(7), BeamArg::Label(8)])));
         // Apply stays outside (#1604).
         assert!(!narrow_instr(&ins(112, alloc::vec![BeamArg::Unsigned(3)])));
+        // `nif_start` with no operand only.
+        assert!(narrow_instr(&ins(179, alloc::vec![])));
+        assert!(!narrow_instr(&ins(179, alloc::vec![BeamArg::Unsigned(0)])));
     }
 }
 
