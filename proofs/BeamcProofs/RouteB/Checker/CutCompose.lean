@@ -33,7 +33,7 @@ open BeamcProofs.Sim
 open BeamcProofs.Top
 open BeamcProofs.RouteB.Checker
 open BeamcProofs.RouteB.CutRank
-open BeamcProofs.Opt.FullPassSound (StepFn eraseRuntimeEvents)
+open BeamcProofs.Opt.FullPassSound (StepFn eraseInternalEvents)
 
 variable {World : Type}
 
@@ -50,7 +50,7 @@ def EndsOb (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog) (tbl : M
   ∀ x σs σt output final, RelI C x σs σt → MachEv.Ends arch abi prog tbl σt output final →
     ∃ k before σs' last, RelSeg (stepEdge (low runtime code)) σs k before σs' ∧
       EndsUpTo (stepEnds (low runtime code)) σs' last final ∧
-      eraseRuntimeEvents (before ++ last) = eraseRuntimeEvents output
+      eraseInternalEvents (before ++ last) = eraseInternalEvents output
 
 /-- **The boot** (rule 12): every boot state of a safe source run enters a cut contract with the
 lowered initial state (the source's safety, `SafeFrom`, is carried by the path invariant: the src
