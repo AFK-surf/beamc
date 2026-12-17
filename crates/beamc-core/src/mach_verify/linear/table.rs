@@ -61,7 +61,7 @@ pub struct Admitted {
 }
 
 /// Number of admitted builtins.
-pub const ADMITTED_COUNT: usize = 5;
+pub const ADMITTED_COUNT: usize = 9;
 
 /// **The admitted builtins**, the one list (lead ruling: a whitelist; BIF model r3, A0): the
 /// builtins certified code may call, the runtime gate's list (`R-RT-BIF-GATE`, beamrt reads it)
@@ -83,6 +83,31 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
     // Closed-world NIF loading (`b_load_nif`).
     Admitted { module: "erlang", function: "load_nif", arity: 2, footprint: FP_WORLD,
         collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // The spawn family (Front C F2 step 6, PROC-SPAWN-START; K2's admission half). Each builds the
+    // child's start term on the parent's heap (`exports.rs` `spawn_target`: `make_tuple` of
+    // `{M, F, Args}`), so `collects` (the
+    // allocation itself never collects inside Rust, `Process::alloc_words` takes an overflow
+    // fragment; the collection is the thunk's `collect_at_call`). Footprint: the world (the
+    // process table; neither row sets up a link or a monitor). `may_exit` stays the
+    // conservative value until C12 evidence. machev-probe rt-rows (`sfrows:spawn_rows/0`, direct
+    // and through apply): no context switch and no collection during any call.
+    Admitted { module: "erlang", function: "spawn", arity: 3, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erts_internal", function: "spawn_system_process", arity: 3,
+        footprint: FP_WORLD, collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // `erlang:unregister/1` and `ets:whereis/1` (lead 12-16 09:25): they write or read a shared
+    // name table and allocate nothing on a return (immediate results; machev-probe rt-rows:
+    // heap top unchanged, no collection, no context switch). On a raise (`badarg`) the
+    // exception term is built by the dispatch thunk, whose own `collects` is true, not by the
+    // BIF body. `erlang:register/2` (a port argument),
+    // `erlang:whereis/1` (a port result) and `erlang:spawn_opt/4` (a monitor reference in its
+    // result) and `erlang:spawn_link/3` (a reference among the child's arguments in hello88) are
+    // not admitted: R-RT-ROW-DATA condition (4), values no FullRepr constructor covers; the
+    // lead's rule of 12-16 19:58 sends them to a per-argument gate or to FullRepr.
+    Admitted { module: "erlang", function: "unregister", arity: 1, footprint: FP_WORLD,
+        collects: false, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "ets", function: "whereis", arity: 1, footprint: FP_WORLD,
+        collects: false, suspends: false, may_exit: true, fetch_local: true },
 ];
 
 /// Does row `e` name `module:function/arity`?

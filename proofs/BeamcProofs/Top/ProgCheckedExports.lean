@@ -2,7 +2,7 @@
 # The F0 builtins resolve to the runtime's builtin in a certified run (`hexp`; owner P1)
 
 `ProgChecked.hexp` (the `tail_mfa` rows' builtins): every F0 builtin `m:f/n`
-(`f0Builtins`: `erlang:get_module_info/1,2`, `display/1`, `halt/2`, `load_nif/2`) is `.builtin` in the full-form translation of the lowered program
+(`f0Builtins`: `erlang:get_module_info/1,2`, `display/1`, `halt/2`, `load_nif/2`, `spawn/3`, `erts_internal:spawn_system_process/3`, `unregister/1`, `ets:whereis/1`) is `.builtin` in the full-form translation of the lowered program
 linked against the runtime's builtins (`linkExternal`). From the certified run:
 
 * `noShadow_of_compileSpec`: the lowered program exports no shadowed row. The lifter installs
@@ -96,7 +96,7 @@ private theorem getElem?_of_getD {xs : List String} {n : Nat} {s : String}
   | none => rw [e] at h; exact absurd h.symm ne
   | some t => rw [e] at h; rw [← h]; rfl
 
-/-- One F0 builtin `erlang:s/n` (`s` not `apply`, resolving BIF first as `ua`) is `.builtin` in
+/-- One F0 builtin `sm:s/n` (`s` not `apply`, resolving BIF first as `ua`) is `.builtin` in
 the lowered program's full-form translation: the program does not export it (`noShadow`) and the
 runtime's BIF table registers it (`table`). -/
 private theorem builtin_of_resolves {mode : Std.U64} {raw : List (Slice Std.U8)} {target : Target}
@@ -106,38 +106,41 @@ private theorem builtin_of_resolves {mode : Std.U64} {raw : List (Slice Std.U8)}
     (built : BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt (lowOf st) (linkExternal link) =
       some code)
     (table : OtpBifTableN link (alloc.vec.Vec.deref (lowOf st).atom_table).val)
-    {m f n : Nat} {s : String} {ds : Str} {ua : U32}
-    (nm : (alloc.vec.Vec.deref (lowOf st).atom_table).val[m]? = some "erlang")
+    {m f n : Nat} {sm s : String} {dm ds : Str} {ua : U32}
+    (nm : (alloc.vec.Vec.deref (lowOf st).atom_table).val[m]? = some sm)
     (nf : (alloc.vec.Vec.deref (lowOf st).atom_table).val[f]? = some s)
+    (hdm : alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sm = .ok dm)
     (hs : alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s = .ok ds) (hua : ua.val = n)
-    (hres : BeamcCore.Lift.ssa.bifs.resolves_to_bif (toStr "erlang") ds ua = .ok true)
+    (hres : BeamcCore.Lift.ssa.bifs.resolves_to_bif dm ds ua = .ok true)
     (notApply : s ≠ "apply") :
     code.exports m f n = .builtin := by
   have hnone := BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.exportId_none_of_shadowed (m := m)
     (n := f) (a := n) (noShadow_of_compileSpec compiled cert) (fun q h1 h2 h3 => by
       have e : q.2.2.1 = ua := UScalar.eq_of_val_eq (by rw [h3, hua])
-      refine ⟨_, _, _, _, ?_, ?_, deref_erlang, hs, ?_⟩
+      refine ⟨_, _, _, _, ?_, ?_, hdm, hs, ?_⟩
       · rw [h1]; exact nm
       · rw [h2]; exact nf
       · rw [e]; exact hres)
   rw [BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.programExt_exports_of_none built hnone]
   apply linkExternal_builtin
-  refine table m f n ⟨_, _, ua, ⟨_, _, hua, nm, nf, deref_erlang, hs⟩, hres⟩ ?_
+  refine table m f n ⟨_, _, ua, ⟨_, _, hua, nm, nf, hdm, hs⟩, hres⟩ ?_
   rintro ⟨-, ha, -⟩
   rw [nf] at ha
   exact notApply (Option.some.inj ha)
 
 /-- **Every admitted builtin resolves BIF first** (A0): for each entry of `f0Builtins` the kernel
-evaluates the binary search over `BIF_ROWS` (`BeamcProofs.Sim.BeamToSsa.LiftBifSearch.resolves_of_search`). Adding a builtin
-adds nothing here. -/
-theorem admitted_resolves : ∀ t ∈ f0Builtins, t.1 = "erlang" ∧ t.2.1 ≠ "" ∧ t.2.1 ≠ "apply" ∧
+evaluates the binary search over `BIF_ROWS` (`BeamcProofs.Sim.BeamToSsa.LiftBifSearch.resolves_of_search`), in its own module
+(`erlang`, `erts_internal`, `ets`). Adding a builtin adds a `rfl` case here. -/
+theorem admitted_resolves : ∀ t ∈ f0Builtins, t.1 ≠ "" ∧ t.2.1 ≠ "" ∧ t.2.1 ≠ "apply" ∧
+    ∃ dm : Str, alloc.string.String.Insts.CoreOpsDerefDerefStr.deref t.1 = .ok dm ∧
     ∃ (ds : Str) (ua : U32), alloc.string.String.Insts.CoreOpsDerefDerefStr.deref t.2.1 = .ok ds ∧
       ua.val = t.2.2 ∧
-      BeamcCore.Lift.ssa.bifs.resolves_to_bif (toStr "erlang") ds ua = .ok true := by
+      BeamcCore.Lift.ssa.bifs.resolves_to_bif dm ds ua = .ok true := by
   intro t mem
   simp only [f0Builtins, List.mem_cons, List.not_mem_nil, or_false] at mem
-  rcases mem with rfl | rfl | rfl | rfl | rfl <;>
-    exact ⟨rfl, by decide, by decide,
+  rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+    exact ⟨by decide, by decide, by decide, _,
+      BeamcProofs.Sim.BeamToSsa.LiftBifSearch.deref_ok _ (by decide +kernel),
       BeamcProofs.Sim.BeamToSsa.LiftBifSearch.found _ _ _ (by decide +kernel) (by decide) (by decide +kernel)⟩
 
 /-- **`hexp` for a certified run**: the F0 builtins are `.builtin` in the lowered program's
@@ -162,13 +165,14 @@ theorem hexp_of_compileSpec {mode : Std.U64} {raw : List (Slice Std.U8)} {target
   have hb' := hb
   unfold F0Builtin at hb'
   rw [inst.atomName, inst.atomName] at hb'
-  obtain ⟨hm, hne, hnapply, ds, ua, hs, hua, hres⟩ := admitted_resolves _ hb'
-  simp only at hm hne hnapply hs hua
-  have nm : (alloc.vec.Vec.deref (lowOf st).atom_table).val[m]? = some "erlang" := by
-    rw [names]; exact getElem?_of_getD hm (by decide)
+  obtain ⟨hmne, hne, hnapply, dm, hdm, ds, ua, hs, hua, hres⟩ := admitted_resolves _ hb'
+  simp only at hmne hne hnapply hdm hs hua
+  have nm : (alloc.vec.Vec.deref (lowOf st).atom_table).val[m]? =
+      some (st.mach.atom_table.val.getD m "") := by
+    rw [names]; exact getElem?_of_getD rfl hmne
   have nf : (alloc.vec.Vec.deref (lowOf st).atom_table).val[f]? =
       some (st.mach.atom_table.val.getD f "") := by
     rw [names]; exact getElem?_of_getD rfl hne
-  exact builtin_of_resolves compiled cert built table nm nf hs hua hres hnapply
+  exact builtin_of_resolves compiled cert built table nm nf hdm hs hua hres hnapply
 
 end BeamcProofs.Top.General
