@@ -219,11 +219,12 @@ pub(crate) fn call_suspends(t: RtEntry, b: Admitted) -> bool {
 }
 
 /// **The table** (R-RT-Yield, R-RT-GcAlloc, R-RT-Raise, R-RT-CallBifDirect,
-/// R-RT-XENTRY / ApplyMfaPacked, R-GROW, R-RT-MakeFun, R-RT-ApplyFun, R-RT-MAILBOX / RT-RECVWAIT,
+/// R-RT-XENTRY / ApplyMfaPacked, R-GROW, R-RT-MakeFun, R-RT-ApplyFun, R-RT-ApplyMfa,
+/// R-RT-MAILBOX / RT-RECVWAIT,
 /// R-RT-BifCmp).
 /// Every other thunk has no row (`unmodeledRow`). A row with no `MachEv` row yet (the receive
 /// rows until Front C's #1704 moves onto this table) is not admitted.
-pub(crate) const RT_ENTRIES: [RtEntry; 14] = [
+pub(crate) const RT_ENTRIES: [RtEntry; 15] = [
     RtEntry { key: NativeThunk::Yield, kind: RtKind::RtYield, footprint: 0, collects: true,
         ctx_writes: 0, suspends: true, may_exit: true, admitted: true, admitted_cut: true, fetch_local: false },
     // Admitted on the cut route only (12-16): R-RT-GcAlloc (`RowSem.gcAlloc`, #1603); the inline
@@ -251,6 +252,16 @@ pub(crate) const RT_ENTRIES: [RtEntry; 14] = [
         ctx_writes: 0, suspends: false, may_exit: true, admitted: false, admitted_cut: false, fetch_local: true },
     RtEntry { key: NativeThunk::ApplyFun, kind: RtKind::Resolver, footprint: 0, collects: true,
         ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: false, admitted_cut: false, fetch_local: true },
+    // R-RT-ApplyMfa (`RowSem.applyMfa .terms`, K2 #1773): `CallRt ApplyMfa`, the dynamic
+    // `M:F(Args)` (`CallApply` / `TailCallApply`, `mach.rs` `sel_dyn_call` / `sel_dyn_tail`),
+    // `beamrt_apply_mfa_thunk(ctx, M, F, Arity)`, `exports.rs` `resolve_mfa_impl`. The same
+    // resolver loop as `ApplyMfaPacked` (whose thunk unpacks into atom terms and tail-jumps here,
+    // `asm_ctx.rs:3462-3498`), so the same columns: footprint world (it runs BIFs), collects
+    // (`collect_at_call`), exception fields, no trap of its own, may exit (`exit_helper`).
+    // Not admitted until its row lemma and probe clause land in the same PR.
+    RtEntry { key: NativeThunk::ApplyMfa, kind: RtKind::Resolver, footprint: FP_WORLD,
+        collects: true, ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: false,
+        admitted_cut: false, fetch_local: true },
     // The receive rows (Front C #1704's table; SF's C12: 11 of hello88's 12 exits happen inside a
     // suspended `recv_wait`). They read the inbound queue, so none is fetch-local; none admitted.
     // `CallRt Send` (R-RT-SEND, Front C #1704; not admitted). Source: `exports.rs:1940-1952`

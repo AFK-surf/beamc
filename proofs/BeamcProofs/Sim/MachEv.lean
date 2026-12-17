@@ -751,6 +751,16 @@ inductive Resume where
   | next
   | restart
 
+/-- **Where `ApplyMfa`'s `M:F/Arity` comes from**: the packed word in argument 1
+(`CallFunc ApplyMfaPacked`, a static `M:F/A` whose thunk unpacks it into atom terms and tail-jumps
+into `beamrt_apply_mfa_thunk`, `asm_ctx.rs:3462-3498`), or the three C arguments of
+`beamrt_apply_mfa_thunk(ctx, M, F, Arity)` itself (`CallRt ApplyMfa`, the dynamic `M:F(Args)` of
+`CallApply` / `TailCallApply`, `mach.rs` `apply_args`, `sel_dyn_call` / `sel_dyn_tail`). One
+resolver behind both (`resolve_mfa_impl` / `resolve_call`, `exports.rs:1558-1584`). -/
+inductive MfaSrc where
+  | packed (unpack : BitVec 64 → Option (Nat × Nat × Nat))
+  | terms
+
 /-- The semantic effect of a row, interpreted once by `RowSem.holds`. Rows not written yet are
 `unmodeled`: they have no behaviour. -/
 inductive RowSem where
@@ -762,11 +772,12 @@ inductive RowSem where
   | raise
   /-- `CallFunc CallBifDirect`: the BIF of the key in argument 1, on arguments 2.. (R-RT-CallBifDirect). -/
   | bifDirect
-  /-- `CallFunc ApplyMfaPacked`: resolve the packed MFA in argument 1 with the arguments in the
-  x registers (no NIF installed for it): run a builtin and return `beamc_xret` with the result in
-  `x_regs[0]`, or an x-entry, or raise `undef`; `0` with a pending exception on a raise. -/
-  | applyMfa (unpack : BitVec 64 → Option (Nat × Nat × Nat))
-    (exportOf : Nat → Nat → Nat → Option (BitVec 64))
+  /-- `CallFunc ApplyMfaPacked` / `CallRt ApplyMfa` (R-RT-XENTRY, R-RT-ApplyMfa): resolve
+  `M:F/Arity` (`MfaSrc`) with the arguments in the x registers (`resolveMfa`; no NIF installed for
+  it, ROW-APPLY-NIF): run a builtin and return `beamc_xret` with the result in `x_regs[0]`, or an
+  x-entry, or raise `undef`; from terms, a non-atom `M` or `F` raises `badarg` and an arity past
+  the argument bank `undef`; `0` with a pending exception on a raise. -/
+  | applyMfa (src : MfaSrc) (exportOf : Nat → Nat → Nat → Option (BitVec 64))
   /-- `GrowStack frame` (R-GROW): lower `stack_limit` by at least `frame` rounded up to 16
   (`exports.rs:889-913`), never below the guard above `stackLo`. -/
   | grow
@@ -891,9 +902,8 @@ certified image the runtime gate fail-stops on it before returning (R-RT-BIF-GAT
 `certified.rs`, exit 78), so the row is never violated there; in an uncertified image the runtime
 runs it and these arms are false for it. Call tracing (`:1628-1634`) is not modelled: a
 certified image has no tracer, as for `applyMfa`.
-Until #1773 moves `applyMfa` onto `resolveMfa`, the same loop has two texts: `applyMfa`'s arms do
-not carry the NIF and `erlang:apply/2,3` conjuncts, and it does not reach those cases because its
-producer admits only calls that resolve to an F0 builtin. -/
+`RowSem.applyMfa` (both `MfaSrc`s) and `RowSem.applyFun`'s export arm read this one text (#1773):
+the arguments through `xWord`, so up to `xMax` of them (APPLY-ARITY-XREGS closed). -/
 def resolveMfa (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
     (exportOf : Nat → Nat → Nat → Option (BitVec 64)) (s : State W) (tr : Trace) (w₁ : W)
     (s' : State W) (modAtom funAtom arity : Nat) : Prop :=
@@ -982,60 +992,33 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
       match outcome with
       | .returned v => FullRepr (heapView arch prog s') (s'.m.regs arch.retReg) v
       | .raised e => s'.m.regs arch.retReg = theNonValue ∧ ExcOf arch abi prog s' e
-  | .applyMfa unpack exportOf, s, tr, w₁, s' =>
+  | .applyMfa (.packed unpack) exportOf, s, tr, w₁, s' =>
+    -- The packed MFA's atoms (`ApplyMfaPacked`'s thunk unpacks them and tail-jumps into the
+    -- `ApplyMfa` resolver): the MFA loop (`resolveMfa`).
     ∃ modAtom funAtom arity,
       unpack (arch.arg s.m 1) = some (modAtom, funAtom, arity) ∧
-      -- The arguments are the `ctx` x registers only: arguments from `xRegs` on are in the
-      -- overflow buffer (`xExtraWord`), which this row does not read yet (no behaviour past it).
-      arity ≤ abi.xRegs ∧
-      -- The resolver's order (`exports.rs` `resolve_call`): an installed NIF of the MFA first
-      -- (`:1612`); a NIF call has no behaviour here yet (no NIF row), so the row asks that none is
-      -- installed (`Runtime.nifLoaded`, R-RT-NIF). The runtime calls the NIF only when also
-      -- `on_load::can_call_nif` (the module is not behind its `on_load` hook, or the caller is the
-      -- loading process); otherwise it goes on to the next steps. This row has no behaviour on an
-      -- installed NIF either way. `can_call_nif` is false only for a module still behind its
-      -- `-on_load` hook (`on_load.rs:46-53`, the hooks are `prog.on_load`), and a certified image
-      -- has none: `certified::gate_on_load_hooks` (`exports.rs:2929`) ends one at startup. This
-      -- is about `-on_load` hooks only: the preloaded modules' `on_load/0` functions (`prim_file`,
-      -- `zlib`, ...) are ordinary exports `erl_init:start/2` calls; they do run in a certified OTP
-      -- boot and `load_nif` their built-in libraries. A NIF call has no behaviour here yet
-      -- (ROW-APPLY-NIF, open; today every such NIF function is a `gated_nif` stub).
-      runtime.nifLoaded s.proc.world modAtom funAtom arity = false ∧
-      -- Then `erlang:apply/2,3`, which the resolver unwraps before any lookup (`is_apply`,
-      -- `exports.rs:1626`), whatever the export table says (an `erlang` module exports a stub of
-      -- it, #1649): not modelled yet (APPLY-ERLANG-STUB, R2c-b), so no behaviour for these names.
-      ¬ (prog.atomName modAtom = "erlang" ∧ prog.atomName funAtom = "apply" ∧
-        (arity = 2 ∨ arity = 3)) ∧
-      -- Then, only while the OTP boot's `on_load` gate is enabled, the resolver answers the three
-      -- `on_load` control calls itself (`erlang:call_on_load_function/1`,
-      -- `has_prepared_code_on_load/1`, `finish_after_on_load/2`) and `code:ensure_loaded/1`; a
-      -- certified image fail-stops on the control calls (`certified::gate_on_load_control`), which
-      -- `mayExhaust` allows, so the row does not model them.
-      -- Then a builtin before the exports (`lookup_target_miss`: an OTP module's export of a BIF
-      -- is a stub). The OTP boot's export-first names (`BOOT_EXPORT_FIRST`, `:1729`) are no F0
-      -- builtin (`bootExportFirst_not_f0Builtin`), so this order is the runtime's in a boot
-      -- image too.
-      if F0Builtin (prog.atomName modAtom) (prog.atomName funAtom) arity then
-        ∃ vals outcome,
-          ArgsRepr (heapView arch prog s)
-            ((List.range arity).map (fun i => ctxWord abi s (.xReg i))) vals ∧
-          runtime.bifStep s.proc.world (prog.modAtom s.func) modAtom funAtom vals = (outcome, w₁, tr) ∧
-          match outcome with
-          | .returned v => s'.m.regs arch.retReg = prog.xret ∧
-              FullRepr (heapView arch prog s') (ctxWord abi s' (.xReg 0)) v
-          | .raised e => s'.m.regs arch.retReg = 0 ∧ ExcOf arch abi prog s' e
-      else
-        match exportOf modAtom funAtom arity with
-        | some entry =>
-          tr = [] ∧ w₁ = s.proc.world ∧ s'.m.regs arch.retReg = entry ∧
-          (∀ i < arity, ∀ v, FullRepr (heapView arch prog s) (ctxWord abi s (.xReg i)) v →
-            FullRepr (heapView arch prog s') (ctxWord abi s' (.xReg i)) v)
-        -- Neither (ROW-APPLY-UNDEF): `undef` (`exports.rs:1405`) raises `error:undef` and returns
-        -- `0`; the trace frame `{M, F, Args, []}` it pushes is the runtime's (the source's
-        -- stacktrace is erased, `Abi.traceRepr`). No event, the world unchanged.
-        | none =>
+      resolveMfa arch abi prog runtime exportOf s tr w₁ s' modAtom funAtom arity
+  | .applyMfa .terms exportOf, s, tr, w₁, s' =>
+    -- `beamrt_apply_mfa_thunk(ctx, M, F, Arity)`: `M` and `F` are terms (C arguments 1, 2), the
+    -- arity an immediate (argument 3). `resolve_call`'s order (`exports.rs:1593-1625`): a non-atom
+    -- `M` or `F` is `bad_apply` (`:1621-1622`, `:1439-1449`): `error:badarg`, `0` returned, no
+    -- event, the world unchanged (raised before the collection, `:1571-1573`; the stacktrace frame
+    -- `{erlang, apply, [M, F, Args], [error_info]}` it pushes is the runtime's, erased as in
+    -- `Abi.traceRepr`); an arity past the argument bank (`≥ CTX_X_MAX_ARGS = xMax`) is `undef`
+    -- (`:1624-1625`); else the MFA loop (`resolveMfa`).
+    ∃ vm vf,
+      FullRepr (heapView arch prog s) (arch.arg s.m 1) vm ∧
+      FullRepr (heapView arch prog s) (arch.arg s.m 2) vf ∧
+      match vm, vf with
+      | .atom modAtom, .atom funAtom =>
+        if (arch.arg s.m 3).toNat < abi.xMax then
+          resolveMfa arch abi prog runtime exportOf s tr w₁ s' modAtom funAtom (arch.arg s.m 3).toNat
+        else
           tr = [] ∧ w₁ = s.proc.world ∧ s'.m.regs arch.retReg = 0 ∧
             ExcOf arch abi prog s' ⟨.error, .atom atomUndef, .nil⟩
+      | _, _ =>
+        tr = [] ∧ w₁ = s.proc.world ∧ s'.m.regs arch.retReg = 0 ∧
+          ExcOf arch abi prog s' ⟨.error, .atom atomBadarg, .nil⟩
   | .grow, s, tr, w₁, s' =>
     tr = [] ∧ w₁ = s.proc.world ∧
     ∃ frame, prog.opAt s.func s.m.pc = some (.GrowStack frame) ∧
@@ -1541,6 +1524,7 @@ R-RT-XENTRY / ApplyMfaPacked, R-GROW, R-RT-BifCmp. Every other callee has no ent
 | `GrowStack` | rtGrow | no | no | no (`grow_stack_impl` reads no pending exit; an exhausted reservation is `StackExit`: `system_limit`, the process ends, the instance continues) |
 | `CallRt MakeFun` | resolver | yes (`make_fun_from_x`) | no | yes |
 | `CallRt ApplyFun` | resolver | yes (`badarity` builds its tuple) | no | yes |
+| `CallRt ApplyMfa` | resolver | yes (`collect_at_call`) | no | yes (`exit_helper`) |
 | `CallRt BifCmp` | specSign | no | no | no (`cmp_on_os` returns the comparison word; the comparison allocates nothing and reads no pending exit) | -/
 def entryOf : Callee → Option RtEntry
   | .rt .Yield => some ⟨.rt .Yield, .rtYield, 0, true, [], true, true, true⟩
@@ -1560,13 +1544,17 @@ def entryOf : Callee → Option RtEntry
   -- ApplyFun calls, every one returned).
   | .rt .MakeFun => some ⟨.rt .MakeFun, .resolver, 0, true, [], false, true, false⟩
   | .rt .ApplyFun => some ⟨.rt .ApplyFun, .resolver, 0, true, excFields, false, true, false⟩
+  -- R-RT-ApplyMfa (K2 #1773): the dynamic `M:F(Args)`, the same resolver as `ApplyMfaPacked`
+  -- (whose thunk tail-jumps into it), so its columns; kind `resolver` (`sel_dyn_call` /
+  -- `sel_dyn_tail`); not admitted.
+  | .rt .ApplyMfa => some ⟨.rt .ApplyMfa, .resolver, fpWorld, true, excFields, false, true, false⟩
   | .rt .BifCmp => some ⟨.rt .BifCmp, .specSign, 0, false, [], false, false, false⟩
   | _ => none
 
 /-- The table as a list (the mirror the Rust table is checked against row by row). -/
 def rtEntries : List RtEntry :=
   [.rt .Yield, .rt .GcAlloc, .rt .Raise, .thunk .bifDirect, .thunk .applyMfaPacked, .grow,
-    .rt .MakeFun, .rt .ApplyFun, .rt .BifCmp].filterMap entryOf
+    .rt .MakeFun, .rt .ApplyFun, .rt .ApplyMfa, .rt .BifCmp].filterMap entryOf
 
 /-- **The row of an entry**: the kind gives the interpretation (`RowSem`), the entry its machine
 fields; for `resolver` the key does (`MakeFun` → `.makeFun`, `ApplyFun` → `.applyFun`, any other
@@ -1589,11 +1577,12 @@ def rowOf (arch : Arch) (unpack : BitVec 64 → Option (Nat × Nat × Nat))
     | .rtGcAlloc => osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) .gcAlloc
     | .rtRaise => osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) .raise
     | .oracleValue => osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) .bifDirect
-    | .oracleXRet => osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) (.applyMfa unpack exportOf)
+    | .oracleXRet => osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) (.applyMfa (.packed unpack) exportOf)
     | .resolver =>
       match e.key with
       | .rt .MakeFun => osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) .makeFun
       | .rt .ApplyFun => osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) (.applyFun exportOf)
+      | .rt .ApplyMfa => osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) (.applyMfa .terms exportOf)
       | _ => unmodeledRow
     | .specSign => osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) .termCmp
     | .specValue | .specBool | .rtSend | .rtRecv => unmodeledRow

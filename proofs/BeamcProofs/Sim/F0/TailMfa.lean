@@ -244,7 +244,7 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
     osBody_collect (fun _ _ _ _ h => h) (show RowSat arch abi prog runtime tbl.signals
       (osBodyRow true true [.excClass, .excReason, .excTrace]
         (fun _ => 0)
-        (.applyMfa unpack exportOf)) sc tr sr from sat)
+        (.applyMfa (.packed unpack) exportOf)) sc tr sr from sat)
   obtain ⟨mA, fA, nA, hun, -, -, -, branch⟩ := holds
   rw [arg1, hunpack] at hun
   obtain ⟨rfl, rfl, rfl⟩ : m = mA ∧ f = fA ∧ args.length = nA := by
@@ -279,7 +279,7 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
         have := (List.forall₂_iff_get.mp argsRepr).1; simp at this; omega
       have mrepr := (List.forall₂_iff_get.mp argsRepr).2 i (by simp; omega) hmi
       simp only [List.get_eq_getElem, List.getElem_map, List.getElem_range] at mrepr
-      rw [word] at mrepr
+      rw [xWord_lt hix, word] at mrepr
       have lane' : FullRepr (heapView arch prog sc) (vlocWord arch s l) vals[i] := by
         show FullRepr (heapView arch prog { s with m := m1 }) _ _
         rw [view1]; exact lane

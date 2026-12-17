@@ -1742,6 +1742,7 @@ fn rt_entries_match_the_lean_table() {
         ".grow" => T::GrowStack,
         ".rt .MakeFun" => T::MakeFun,
         ".rt .ApplyFun" => T::ApplyFun,
+        ".rt .ApplyMfa" => T::ApplyMfa,
         ".rt .Send" => T::Send,
         ".rt .RecvPeek" => T::RecvPeek,
         ".thunk .recvNext" => T::RecvNext,
