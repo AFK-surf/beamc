@@ -15,9 +15,14 @@
   `binary` / `subBinary`: bitstrings; `cons` / `tuple`: the cells of `RefinesVal.cons` /
   `RefinesVal.tuple` whose words represent any value, a binary included (FULLREPR-NESTED-BIN).
   `FullRepr.of_legacy` has the old `legacy` constructor's type: every `RefinesVal` encoding is
-  a `FullRepr`; on bitstring-free values the two coincide (`FullRepr.iff_legacy`,
-  `FullReprFacts`). Match contexts, references and remote identities are added as constructors
-  later.
+  a `FullRepr`; on bitstring- and map-free values the two coincide (`FullRepr.iff_legacy`,
+  `FullReprFacts`). `flatMap` / `hamtMap` (FULLREPR-ALL-TERMS PR-C): maps, flat or HAMT (mutual
+  with `HamtKids` / `HamtNode` / `HamtPairs`), denoting the canonical binding list `canonPairs`, with
+  distinct keys. Key order and hash position do not matter for what a map **denotes**, so neither is
+  a premise; they **do** matter for the trusted rows that read a map argument (beamrt's lookups and
+  comparisons assume sorted non-literal flat maps and hash-positioned HAMT nodes): open row
+  `FULLREPR-MAP-WF` (`scoreboard/FAILSTOP_GAPS.jsonl`). Match contexts, references and
+  remote identities are added as constructors later.
 * `LaneRepr`: raw lanes. `I64` is the word's two's-complement value, `F64` its bits, `Bool` is
   `0` / `1` (the only lane that uses `.bool`; a `Term` boolean is an atom, `fullRepr_not_bool`).
   `RawHeapPtr` is never related.
@@ -173,12 +178,81 @@ inductive FullRepr (h : HeapView) : BitVec 64 → FullVal → Prop where
       FullReprElems h (p + 16) caps →
       FullRepr h (BitVec.ofNat 64 (p + 2)) (.fn (.local m index arity) caps)
 
+  /-- A flat map at `p + 2` (`map.rs` kind 0): `[hdr(HDR_MAP, 1 + 2n)][meta n<<2|0][k0..k(n-1)]
+  [v0..v(n-1)]`, keys and values any representation. The runtime's flat maps and the compiler's
+  flat literals share this layout (`map.rs` header; `encode/mod.rs` `build_literals`). Key order and
+  size are not premises: they do not change what the map denotes. They do change what beamrt reads:
+  outside the literal area `has_ordered_flat_parts` (`map.rs:130-143`) treats every flat map as
+  sorted and `map::get` (`:253-260`) may binary-search it, so a trusted row that looks up, compares
+  or merges a map argument is trusted only on well-formed layouts (open row `FULLREPR-MAP-WF`).
+  The keys are distinct (`ks.Nodup`): a map holds one binding per key. Who owes it: a
+  map the runtime builds, the trusted runtime row that returns it; a literal, the compiler's
+  literal area. The value is the canonical binding list (`canonPairs`, the order of
+  `FullVal.ofVal`), so the layout's key order does not matter. -/
+  | flatMap {p n : Nat} {ks vs : List FullVal} :
+      p % 8 = 0 → p < 2 ^ 64 → n < 2 ^ 56 → ks.length = n → vs.length = n →
+      h.stable p = some (makeHeader hdrMap (1 + 2 * n)) →
+      h.stable (p + 8) = some (encodeSmall (4 * n)) →
+      FullReprElems h (p + 16) ks → FullReprElems h (p + 16 + 8 * n) vs → ks.Nodup →
+      FullRepr h (BitVec.ofNat 64 (p + 2)) (.map (FullVal.canonPairs (ks.zip vs)))
+  /-- A HAMT map at `p + 2` (`map.rs` kind 2, the root): `[hdr(HDR_MAP, 2 + c)][meta bitmap<<2|2]
+  [size][c children]`, its bindings those of its children in order (`HamtKids`), `size` their
+  number, the keys distinct. The relation does not check that a key sits at its hash position, nor
+  that `c = popcount bitmap`: what a map denotes is the set of its bindings, not where the hash put
+  them. beamrt's `hamt_get` (`map.rs:263-296`) does follow the hash digits and the bitmap, so a
+  trusted row reading a HAMT argument is trusted only on well-formed layouts (open row
+  `FULLREPR-MAP-WF`). -/
+  | hamtMap {p bitmap c : Nat} {es : List (FullVal × FullVal)} :
+      p % 8 = 0 → p < 2 ^ 64 → bitmap < 2 ^ 32 → c < 2 ^ 56 → es.length < 2 ^ 56 →
+      h.stable p = some (makeHeader hdrMap (2 + c)) →
+      h.stable (p + 8) = some (encodeSmall (4 * bitmap + 2)) →
+      h.stable (p + 16) = some (encodeSmall es.length) →
+      HamtKids h (p + 24) c es → (es.map Prod.fst).Nodup →
+      FullRepr h (BitVec.ofNat 64 (p + 2)) (.map (FullVal.canonPairs es))
+
 /-- `es` stored in consecutive words of `h.stable` from address `a` (the shape of `RefinesElems`). -/
 inductive FullReprElems (h : HeapView) : Nat → List FullVal → Prop where
   | nil {a : Nat} : FullReprElems h a []
   | cons {a : Nat} {w : UInt64} {e : FullVal} {es : List FullVal} :
       h.stable a = some w → FullRepr h (BitVec.ofNat 64 w.toNat) e → FullReprElems h (a + 8) es →
       FullReprElems h a (e :: es)
+
+/-- `HamtKids h a c es`: `c` HAMT children in consecutive words from `a`, holding the bindings
+`es` in order (`map.rs` `for_each`): a cons child `[K|V]` is one binding, a boxed child an inner
+or collision node (`HamtNode`). -/
+inductive HamtKids (h : HeapView) : Nat → Nat → List (FullVal × FullVal) → Prop where
+  | nil {a : Nat} : HamtKids h a 0 []
+  | leaf {a q c : Nat} {kw vw : UInt64} {k v : FullVal} {es : List (FullVal × FullVal)} :
+      q % 8 = 0 → q < 2 ^ 64 → h.stable a = some (UInt64.ofNat (q + 1)) →
+      h.stable q = some kw → h.stable (q + 8) = some vw →
+      FullRepr h (BitVec.ofNat 64 kw.toNat) k → FullRepr h (BitVec.ofNat 64 vw.toNat) v →
+      HamtKids h (a + 8) c es → HamtKids h a (c + 1) ((k, v) :: es)
+  | node {a q c : Nat} {es1 es2 : List (FullVal × FullVal)} :
+      q % 8 = 0 → q < 2 ^ 64 → h.stable a = some (UInt64.ofNat (q + 2)) →
+      HamtNode h q es1 → HamtKids h (a + 8) c es2 → HamtKids h a (c + 1) (es1 ++ es2)
+
+/-- A HAMT node below the root at `q`: an inner node `[hdr(HDR_MAP, 1 + c)][meta bitmap<<2|1]
+[c children]` (kind 1) or a collision node `[hdr(HDR_MAP, 1 + 2n)][meta n<<2|3][k0 v0 …]`
+(kind 3), with the bindings it holds in order. -/
+inductive HamtNode (h : HeapView) : Nat → List (FullVal × FullVal) → Prop where
+  | inner {q bitmap c : Nat} {es : List (FullVal × FullVal)} :
+      bitmap < 2 ^ 32 → c < 2 ^ 56 →
+      h.stable q = some (makeHeader hdrMap (1 + c)) →
+      h.stable (q + 8) = some (encodeSmall (4 * bitmap + 1)) →
+      HamtKids h (q + 16) c es → HamtNode h q es
+  | collision {q n : Nat} {es : List (FullVal × FullVal)} :
+      n < 2 ^ 56 → es.length = n →
+      h.stable q = some (makeHeader hdrMap (1 + 2 * n)) →
+      h.stable (q + 8) = some (encodeSmall (4 * n + 3)) →
+      HamtPairs h (q + 16) es → HamtNode h q es
+
+/-- Key / value word pairs in consecutive words from `a` (a collision node's payload). -/
+inductive HamtPairs (h : HeapView) : Nat → List (FullVal × FullVal) → Prop where
+  | nil {a : Nat} : HamtPairs h a []
+  | cons {a : Nat} {kw vw : UInt64} {k v : FullVal} {es : List (FullVal × FullVal)} :
+      h.stable a = some kw → h.stable (a + 8) = some vw →
+      FullRepr h (BitVec.ofNat 64 kw.toNat) k → FullRepr h (BitVec.ofNat 64 vw.toNat) v →
+      HamtPairs h (a + 16) es → HamtPairs h a ((k, v) :: es)
 end
 
 /-- The representation of a value of lane type `t` (`ssa::ValType`). -/
@@ -252,10 +326,36 @@ theorem FullRepr.mono {h h' : HeapView} (le : h.Le h') :
     .closure al lt ln (le.1 _ _ hd) fl (le.1 _ _ hf) ml (le.1 _ _ hm) ar (le.1 _ _ ha) ix hh
       (le.1 _ _ hx) (le.1 _ _ hc) hc0 (FullReprElems.mono le cs)
 
+  | _, _, .flatMap al lt ln kl vl hd hm ks vs nd =>
+    .flatMap al lt ln kl vl (le.1 _ _ hd) (le.1 _ _ hm) (FullReprElems.mono le ks)
+      (FullReprElems.mono le vs) nd
+  | _, _, .hamtMap al lt bm cl el hd hm hs ks nd =>
+    .hamtMap al lt bm cl el (le.1 _ _ hd) (le.1 _ _ hm) (le.1 _ _ hs) (HamtKids.mono le ks) nd
+
 theorem FullReprElems.mono {h h' : HeapView} (le : h.Le h') :
     ∀ {a : Nat} {es : List FullVal}, FullReprElems h a es → FullReprElems h' a es
   | _, _, .nil => .nil
   | _, _, .cons hw re rs => .cons (le.1 _ _ hw) (FullRepr.mono le re) (FullReprElems.mono le rs)
+
+theorem HamtKids.mono {h h' : HeapView} (le : h.Le h') :
+    ∀ {a c : Nat} {es : List (FullVal × FullVal)}, HamtKids h a c es → HamtKids h' a c es
+  | _, _, _, .nil => .nil
+  | _, _, _, .leaf al lt hc hk hv rk rv rs =>
+    .leaf al lt (le.1 _ _ hc) (le.1 _ _ hk) (le.1 _ _ hv) (FullRepr.mono le rk) (FullRepr.mono le rv)
+      (HamtKids.mono le rs)
+  | _, _, _, .node al lt hc n rs => .node al lt (le.1 _ _ hc) (HamtNode.mono le n) (HamtKids.mono le rs)
+
+theorem HamtNode.mono {h h' : HeapView} (le : h.Le h') :
+    ∀ {q : Nat} {es : List (FullVal × FullVal)}, HamtNode h q es → HamtNode h' q es
+  | _, _, .inner bm cl hd hm ks => .inner bm cl (le.1 _ _ hd) (le.1 _ _ hm) (HamtKids.mono le ks)
+  | _, _, .collision nl el hd hm ps =>
+    .collision nl el (le.1 _ _ hd) (le.1 _ _ hm) (HamtPairs.mono le ps)
+
+theorem HamtPairs.mono {h h' : HeapView} (le : h.Le h') :
+    ∀ {a : Nat} {es : List (FullVal × FullVal)}, HamtPairs h a es → HamtPairs h' a es
+  | _, _, .nil => .nil
+  | _, _, .cons hk hv rk rv rs =>
+    .cons (le.1 _ _ hk) (le.1 _ _ hv) (FullRepr.mono le rk) (FullRepr.mono le rv) (HamtPairs.mono le rs)
 end
 
 /-! ## The legacy encodings as `FullRepr` -/

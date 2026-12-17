@@ -225,7 +225,9 @@ Reservations, each with its row:
    domain (today `ApplyMfaPacked`'s `unpack`, `arity ≤ xRegs`, builtin `ArgsRepr` and non-builtin
    export conjuncts, `Sim/MachEv.lean:726-752`); there `THUNK-RETURN` is
    met by a model that fail-stops where beamrt returns, and that a certified run never reaches such a
-   state is not proved yet: OPEN THUNK-RETURN-ROWPRE (FAILSTOP_GAPS).
+   state is not proved yet: OPEN THUNK-RETURN-ROWPRE (FAILSTOP_GAPS). While OPEN FULLREPR-MAP-WF
+   (FAILSTOP_GAPS) is open, also except a call of a row that reads a map argument laid out as beamrt
+   never builds it (unsorted non-literal flat map, HAMT key off its hash position).
    Joint satisfiability on a real object: `ThunkReturnLive.loadsImage_live` (objF0, all seven
    fields; its `coherent` is degenerate: on today's certified fragment `Coherent` is vacuous, since
    there is no observable runtime event (CodeQuiet + CERT-RT-RELOCS + THUNK-RETURN's trace equality

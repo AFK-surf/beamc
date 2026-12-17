@@ -91,6 +91,8 @@ theorem argFits_of_immediate {v : FullVal} (h : ImmediateValue v) : BootArgsHeap
   | cons _ _ hh _ _ _ => simp at hh
   | tuple _ _ _ hd _ => simp at hd
   | closure _ _ _ hd => simp at hd
+  | flatMap _ _ _ _ _ hd => simp at hd
+  | hamtMap _ _ _ _ _ hd => simp at hd
   | legacy r _ =>
     obtain ⟨old, r, rfl⟩ := r
     generalize wordU w = u at r

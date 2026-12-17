@@ -28,6 +28,7 @@ The primary tag of a represented value is `reprTag` (`fullRepr_tag`).
 import BeamcProofs.Sim.FullReprFacts
 import BeamcProofs.SsaSym.DenoteW
 import BeamcProofs.Spec.FullSsaSpec
+import BeamcProofs.Spec.FullValueOrder
 
 namespace BeamcProofs.Sim.ReprRules
 
@@ -107,6 +108,8 @@ theorem fullRepr_tag {h : HeapView} {w : BitVec 64} {v : FullVal} (r : FullRepr 
   | @cons p hw tw hv tv al lt => rw [ptr_mod4 (k := 1) al lt (by decide)]; rfl
   | @tuple p es al lt => rw [ptr_mod4 (k := 2) al lt (by decide)]; rfl
   | closure al lt => rw [ptr_mod4 (k := 2) al lt (by decide)]; rfl
+  | flatMap al lt => rw [ptr_mod4 (k := 2) al lt (by decide)]; rfl
+  | hamtMap al lt => rw [ptr_mod4 (k := 2) al lt (by decide)]; rfl
 
 /-- **TAG-EXACT.** Two representations of exactly equal (`=:=`) values have the same primary
 tag. -/
@@ -155,6 +158,61 @@ theorem litNonImm_of_repr {E : BeamcProofs.SsaSym.W.WEnv}
 
 /-! ## Represented values are equal to themselves -/
 
+private theorem mapSortedPairs_append :
+    ∀ {l r : List (FullVal × FullVal)}, MapSortedPairs l → MapSortedPairs r → MapSortedPairs (l ++ r)
+  | [], _, _, hr => hr
+  | (_, _) :: _, _, ⟨hk, hv, hl⟩, hr => ⟨hk, hv, mapSortedPairs_append hl hr⟩
+
+private theorem zip_mapSorted :
+    ∀ {ks vs : List FullVal}, MapSortedList ks → MapSortedList vs → MapSortedPairs (ks.zip vs)
+  | [], _, _, _ => by simp [MapSortedPairs]
+  | _ :: _, [], _, _ => by simp [MapSortedPairs]
+  | _ :: _, _ :: _, ⟨hk, hks⟩, ⟨hv, hvs⟩ => ⟨hk, hv, zip_mapSorted hks hvs⟩
+
+/-! A represented value is map-sorted: a map denotes its canonical binding list (`canonPairs`). -/
+mutual
+theorem FullRepr.mapSorted {h : HeapView} :
+    ∀ {w : BitVec 64} {v : FullVal}, FullRepr h w v → MapSorted v
+  | _, _, .legacy r _ => by
+    obtain ⟨o, _, rfl⟩ := r
+    exact ofVal_mapSorted o
+  | _, _, .binary .. => by simp [MapSorted]
+  | _, _, .subBinary .. => by simp [MapSorted]
+  | _, _, .cons _ _ _ _ rh rt => ⟨FullRepr.mapSorted rh, FullRepr.mapSorted rt⟩
+  | _, _, .tuple _ _ _ _ es => by simp only [MapSorted]; exact FullReprElems.mapSorted es
+  | _, _, .closure _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ cs => by
+    simp only [MapSorted]; exact FullReprElems.mapSorted cs
+  | _, _, .flatMap _ _ _ _ _ _ _ ks vs _ => by
+    simp only [MapSorted]
+    exact ⟨canonPairs_asc _, canonPairs_sorted
+      (zip_mapSorted (FullReprElems.mapSorted ks) (FullReprElems.mapSorted vs))⟩
+  | _, _, .hamtMap _ _ _ _ _ _ _ _ kids _ => by
+    simp only [MapSorted]
+    exact ⟨canonPairs_asc _, canonPairs_sorted (HamtKids.mapSorted kids)⟩
+
+theorem FullReprElems.mapSorted {h : HeapView} :
+    ∀ {a : Nat} {es : List FullVal}, FullReprElems h a es → MapSortedList es
+  | _, _, .nil => trivial
+  | _, _, .cons _ re rs => ⟨FullRepr.mapSorted re, FullReprElems.mapSorted rs⟩
+
+theorem HamtKids.mapSorted {h : HeapView} :
+    ∀ {a c : Nat} {es : List (FullVal × FullVal)}, HamtKids h a c es → MapSortedPairs es
+  | _, _, _, .nil => trivial
+  | _, _, _, .leaf _ _ _ _ _ rk rv rs =>
+    ⟨FullRepr.mapSorted rk, FullRepr.mapSorted rv, HamtKids.mapSorted rs⟩
+  | _, _, _, .node _ _ _ n rs => mapSortedPairs_append (HamtNode.mapSorted n) (HamtKids.mapSorted rs)
+
+theorem HamtNode.mapSorted {h : HeapView} :
+    ∀ {q : Nat} {es : List (FullVal × FullVal)}, HamtNode h q es → MapSortedPairs es
+  | _, _, .inner _ _ _ _ ks => HamtKids.mapSorted ks
+  | _, _, .collision _ _ _ _ ps => HamtPairs.mapSorted ps
+
+theorem HamtPairs.mapSorted {h : HeapView} :
+    ∀ {a : Nat} {es : List (FullVal × FullVal)}, HamtPairs h a es → MapSortedPairs es
+  | _, _, .nil => trivial
+  | _, _, .cons _ _ rk rv rs => ⟨FullRepr.mapSorted rk, FullRepr.mapSorted rv, HamtPairs.mapSorted rs⟩
+end
+
 mutual
 theorem FullRepr.exactEq_self {h : HeapView} :
     ∀ {w : BitVec 64} {v : FullVal}, FullRepr h w v → v.exactEq v = true
@@ -171,6 +229,8 @@ theorem FullRepr.exactEq_self {h : HeapView} :
   | _, _, .closure _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ cs => by
     rw [FullVal.exactEq.eq_def]; simp only [beq_self_eq_true, Bool.true_and]
     exact FullReprElems.exactEqList_self cs
+  | _, _, r@(.flatMap ..) => (exactEq_iff _ _ (FullRepr.mapSorted r) (FullRepr.mapSorted r)).mpr rfl
+  | _, _, r@(.hamtMap ..) => (exactEq_iff _ _ (FullRepr.mapSorted r) (FullRepr.mapSorted r)).mpr rfl
 
 theorem FullReprElems.exactEqList_self {h : HeapView} :
     ∀ {a : Nat} {es : List FullVal}, FullReprElems h a es → FullVal.exactEqList es es = true
@@ -289,6 +349,8 @@ theorem imm_word {h : HeapView} {w : BitVec 64} {v : FullVal} (r : FullRepr h w 
   | cons => simp [reprTag] at t
   | tuple => simp [reprTag] at t
   | closure => simp [reprTag] at t
+  | flatMap => simp [reprTag] at t
+  | hamtMap => simp [reprTag] at t
 
 /-- `=:=` on an immediate value is equality. -/
 theorem exactEq_imm_eq {v v' : FullVal} (h : v.exactEq v' = true) (t : reprTag v = 3) : v = v' := by

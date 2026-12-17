@@ -203,6 +203,24 @@ theorem encodeAtom_inj {m m' : Nat} (hm : m < 2 ^ 57) (hm' : m' < 2 ^ 57)
   have := uint64_ofNat_inj (by omega) (by omega) e
   omega
 
+theorem hdr_map_ne {st ar ar' : Nat} (hs : st < 64) (ne : st ≠ hdrMap) (ha : ar < 2 ^ 58)
+    (ha' : ar' < 2 ^ 58) : makeHeader hdrMap ar ≠ makeHeader st ar' := by
+  intro e
+  exact ne (makeHeader_injective (by decide) hs ha ha' e).1.symm
+
+/-- Two small-integer words (the map `meta` word) are equal only for equal integers. -/
+theorem small_word_inj {a b : Int} (ha : 0 ≤ a ∧ a < 2 ^ 58) (hb : 0 ≤ b ∧ b < 2 ^ 58)
+    (e : encodeSmall a = encodeSmall b) : a = b :=
+  encodeSmall_inj (by constructor <;> simp only [fixMin, fixMax] <;> omega)
+    (by constructor <;> simp only [fixMin, fixMax] <;> omega) e
+
+/-- Two child words of a HAMT node: a cons leaf `q + 1` and a boxed node `q' + 2` differ. -/
+theorem leaf_ne_node {q q' : Nat} (al : q % 8 = 0) (lt : q < 2 ^ 64) (al' : q' % 8 = 0)
+    (lt' : q' < 2 ^ 64) : UInt64.ofNat (q + 1) ≠ UInt64.ofNat (q' + 2) := by
+  intro e
+  have := uint64_ofNat_inj (by omega) (by omega) e
+  omega
+
 mutual
 theorem FullRepr.functional' {h : HeapView} :
     ∀ {w w' : BitVec 64} {v v' : FullVal}, FullRepr h w v → FullRepr h w' v' → w = w' → v = v'
@@ -264,7 +282,7 @@ theorem FullRepr.functional' {h : HeapView} :
   | _, _, _, _, .tuple al lt ln hd es, .tuple al' lt' ln' hd' es', e => by
     obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
     have hl := (makeHeader_injective (by decide) (by decide) ln ln' (some_eq_of hd hd')).2
-    rw [FullReprElems.functional' es es' hl]
+    rw [FullReprElems.functional' es es' rfl hl]
   | _, _, _, _, .cons al lt .., .tuple al' lt' .., e =>
     absurd e (bv_tag_ne al lt al' lt' (by decide) (by decide) (by decide))
   | _, _, _, _, .tuple al lt .., .cons al' lt' .., e =>
@@ -306,6 +324,95 @@ theorem FullRepr.functional' {h : HeapView} :
     obtain ⟨o, ro, rfl⟩ := r
     obtain ⟨st, ar, hs, ha, hd'⟩ := ro.boxed_leaf al lt (by rw [← e, wordU_ptr al lt (by decide)]) hc
     exact absurd (some_eq_of hd hd') (hdr_tuple_ne_leaf hs ln ha)
+  -- Maps.
+  | _, _, _, _, .flatMap al lt ln kl vl hd hm ks vs _, .flatMap al' lt' ln' kl' vl' hd' hm' ks' vs' _, e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    have hn := (makeHeader_injective (by decide) (by decide) (by omega) (by omega) (some_eq_of hd hd')).2
+    rw [FullReprElems.functional' ks ks' rfl (by omega), FullReprElems.functional' vs vs' (by omega) (by omega)]
+  | _, _, _, _, .hamtMap al lt bm cl el hd hm hs ks _, .hamtMap al' lt' bm' cl' el' hd' hm' hs' ks' _, e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    have hn := (makeHeader_injective (by decide) (by decide) (by omega) (by omega) (some_eq_of hd hd')).2
+    rw [HamtKids.functional' ks ks' (by omega)]
+  | _, _, _, _, .flatMap al lt ln kl vl hd hm .., .hamtMap al' lt' bm' cl' el' hd' hm' .., e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    have := small_word_inj (by omega) (by omega) (some_eq_of hm hm')
+    omega
+  | _, _, _, _, .hamtMap al lt bm cl el hd hm .., .flatMap al' lt' ln' kl' vl' hd' hm' .., e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    have := small_word_inj (by omega) (by omega) (some_eq_of hm hm')
+    omega
+  | _, _, _, _, .flatMap al lt ln kl vl hd .., .legacy r _, e => by
+    obtain ⟨o, ro, -⟩ := r
+    obtain ⟨st, ar, hs, ha, hd'⟩ := ro.boxed_hdr al lt (by rw [← e, wordU_ptr al lt (by decide)])
+    exact absurd (some_eq_of hd hd') (hdr_map_ne (by rcases hs with rfl | rfl | rfl | rfl <;> decide)
+      (by rcases hs with rfl | rfl | rfl | rfl <;> decide) (by omega) ha)
+  | _, _, _, _, .legacy r _, .flatMap al lt ln kl vl hd .., e => by
+    obtain ⟨o, ro, -⟩ := r
+    obtain ⟨st, ar, hs, ha, hd'⟩ := ro.boxed_hdr al lt (by rw [e, wordU_ptr al lt (by decide)])
+    exact absurd (some_eq_of hd hd') (hdr_map_ne (by rcases hs with rfl | rfl | rfl | rfl <;> decide)
+      (by rcases hs with rfl | rfl | rfl | rfl <;> decide) (by omega) ha)
+  | _, _, _, _, .flatMap al lt ln kl vl hd .., .binary al' lt' b, e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    obtain ⟨st, ar, hs, ha, hd'⟩ := b.hdr
+    exact absurd (some_eq_of hd hd') (hdr_map_ne (by rcases hs with rfl | rfl <;> decide)
+      (by rcases hs with rfl | rfl <;> decide) (by omega) ha)
+  | _, _, _, _, .binary al' lt' b, .flatMap al lt ln kl vl hd .., e => by
+    obtain rfl := bv_ptr_inj al' lt' al lt (by decide) e
+    obtain ⟨st, ar, hs, ha, hd'⟩ := b.hdr
+    exact absurd (some_eq_of hd hd') (hdr_map_ne (by rcases hs with rfl | rfl <;> decide)
+      (by rcases hs with rfl | rfl <;> decide) (by omega) ha)
+  | _, _, _, _, .flatMap al lt ln kl vl hd .., .subBinary al' lt' _ _ _ _ hd' .., e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    exact absurd (some_eq_of hd hd') (hdr_map_ne (by decide) (by decide) (by omega) (by decide))
+  | _, _, _, _, .subBinary al' lt' _ _ _ _ hd' .., .flatMap al lt ln kl vl hd .., e => by
+    obtain rfl := bv_ptr_inj al' lt' al lt (by decide) e
+    exact absurd (some_eq_of hd hd') (hdr_map_ne (by decide) (by decide) (by omega) (by decide))
+  | _, _, _, _, .flatMap al lt ln kl vl hd .., .tuple al' lt' ln' hd' _, e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    exact absurd (some_eq_of hd hd') (hdr_map_ne (by decide) (by decide) (by omega) ln')
+  | _, _, _, _, .tuple al' lt' ln' hd' _, .flatMap al lt ln kl vl hd .., e => by
+    obtain rfl := bv_ptr_inj al' lt' al lt (by decide) e
+    exact absurd (some_eq_of hd hd') (hdr_map_ne (by decide) (by decide) (by omega) ln')
+  | _, _, _, _, .flatMap al lt ln kl vl hd .., .cons al' lt' .., e =>
+    absurd e (bv_tag_ne al lt al' lt' (by decide) (by decide) (by decide))
+  | _, _, _, _, .cons al' lt' .., .flatMap al lt ln kl vl hd .., e =>
+    absurd e (bv_tag_ne al' lt' al lt (by decide) (by decide) (by decide))
+  | _, _, _, _, .hamtMap al lt bm cl el hd .., .legacy r _, e => by
+    obtain ⟨o, ro, -⟩ := r
+    obtain ⟨st, ar, hs, ha, hd'⟩ := ro.boxed_hdr al lt (by rw [← e, wordU_ptr al lt (by decide)])
+    exact absurd (some_eq_of hd hd') (hdr_map_ne (by rcases hs with rfl | rfl | rfl | rfl <;> decide)
+      (by rcases hs with rfl | rfl | rfl | rfl <;> decide) (by omega) ha)
+  | _, _, _, _, .legacy r _, .hamtMap al lt bm cl el hd .., e => by
+    obtain ⟨o, ro, -⟩ := r
+    obtain ⟨st, ar, hs, ha, hd'⟩ := ro.boxed_hdr al lt (by rw [e, wordU_ptr al lt (by decide)])
+    exact absurd (some_eq_of hd hd') (hdr_map_ne (by rcases hs with rfl | rfl | rfl | rfl <;> decide)
+      (by rcases hs with rfl | rfl | rfl | rfl <;> decide) (by omega) ha)
+  | _, _, _, _, .hamtMap al lt bm cl el hd .., .binary al' lt' b, e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    obtain ⟨st, ar, hs, ha, hd'⟩ := b.hdr
+    exact absurd (some_eq_of hd hd') (hdr_map_ne (by rcases hs with rfl | rfl <;> decide)
+      (by rcases hs with rfl | rfl <;> decide) (by omega) ha)
+  | _, _, _, _, .binary al' lt' b, .hamtMap al lt bm cl el hd .., e => by
+    obtain rfl := bv_ptr_inj al' lt' al lt (by decide) e
+    obtain ⟨st, ar, hs, ha, hd'⟩ := b.hdr
+    exact absurd (some_eq_of hd hd') (hdr_map_ne (by rcases hs with rfl | rfl <;> decide)
+      (by rcases hs with rfl | rfl <;> decide) (by omega) ha)
+  | _, _, _, _, .hamtMap al lt bm cl el hd .., .subBinary al' lt' _ _ _ _ hd' .., e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    exact absurd (some_eq_of hd hd') (hdr_map_ne (by decide) (by decide) (by omega) (by decide))
+  | _, _, _, _, .subBinary al' lt' _ _ _ _ hd' .., .hamtMap al lt bm cl el hd .., e => by
+    obtain rfl := bv_ptr_inj al' lt' al lt (by decide) e
+    exact absurd (some_eq_of hd hd') (hdr_map_ne (by decide) (by decide) (by omega) (by decide))
+  | _, _, _, _, .hamtMap al lt bm cl el hd .., .tuple al' lt' ln' hd' _, e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    exact absurd (some_eq_of hd hd') (hdr_map_ne (by decide) (by decide) (by omega) ln')
+  | _, _, _, _, .tuple al' lt' ln' hd' _, .hamtMap al lt bm cl el hd .., e => by
+    obtain rfl := bv_ptr_inj al' lt' al lt (by decide) e
+    exact absurd (some_eq_of hd hd') (hdr_map_ne (by decide) (by decide) (by omega) ln')
+  | _, _, _, _, .hamtMap al lt bm cl el hd .., .cons al' lt' .., e =>
+    absurd e (bv_tag_ne al lt al' lt' (by decide) (by decide) (by decide))
+  | _, _, _, _, .cons al' lt' .., .hamtMap al lt bm cl el hd .., e =>
+    absurd e (bv_tag_ne al' lt' al lt (by decide) (by decide) (by decide))
 
   -- A closure: its header is no other boxed header, its tag no cons tag.
   | _, _, _, _, .closure al lt ln hd fl hf ml hm ar ha ix hh hx _ _ cs,
@@ -315,7 +422,7 @@ theorem FullRepr.functional' {h : HeapView} :
     obtain rfl := encodeAtom_inj ml ml' (some_eq_of hm hm')
     obtain ⟨rfl, hl⟩ := packed_inj ar (by omega) ar' (by omega) (some_eq_of ha ha')
     obtain ⟨rfl, -⟩ := packed_inj ix hh ix' hh' (some_eq_of hx hx')
-    rw [FullReprElems.functional' cs cs' hl]
+    rw [FullReprElems.functional' cs cs' rfl hl]
   | _, _, _, _, .closure al lt ln hd .., .tuple al' lt' ln' hd' _, e => by
     obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
     exact absurd (some_eq_of hd hd') (hdr_fun_ne (by decide) (by decide) ln' (by omega))
@@ -355,15 +462,85 @@ theorem FullRepr.functional' {h : HeapView} :
       (hdr_fun_ne (by rcases hs with rfl | rfl | rfl | rfl <;> decide)
         (by rcases hs with rfl | rfl | rfl | rfl <;> decide) ha (by omega))
 
+  | _, _, _, _, .closure al lt ln hd .., .flatMap al' lt' ln' kl vl hd' .., e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    exact absurd (some_eq_of hd hd') (hdr_fun_ne (by decide) (by decide) (by omega) (by omega))
+  | _, _, _, _, .flatMap al lt ln kl vl hd .., .closure al' lt' ln' hd' .., e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    exact absurd (some_eq_of hd' hd) (hdr_fun_ne (by decide) (by decide) (by omega) (by omega))
+  | _, _, _, _, .closure al lt ln hd .., .hamtMap al' lt' bm cl el hd' .., e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    exact absurd (some_eq_of hd hd') (hdr_fun_ne (by decide) (by decide) (by omega) (by omega))
+  | _, _, _, _, .hamtMap al lt bm cl el hd .., .closure al' lt' ln' hd' .., e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    exact absurd (some_eq_of hd' hd) (hdr_fun_ne (by decide) (by decide) (by omega) (by omega))
+  termination_by structural _ _ _ _ r _ _ => r
+
 theorem FullReprElems.functional' {h : HeapView} :
-    ∀ {a : Nat} {es es' : List FullVal}, FullReprElems h a es → FullReprElems h a es' →
+    ∀ {a a' : Nat} {es es' : List FullVal}, FullReprElems h a es → FullReprElems h a' es' →
+      a = a' → es.length = es'.length → es = es'
+  | _, _, _, _, .nil, .nil, _, _ => rfl
+  | _, _, _, _, .nil, .cons .., _, hl => by simp at hl
+  | _, _, _, _, .cons .., .nil, _, hl => by simp at hl
+  | _, _, _, _, .cons hw re rs, .cons hw' re' rs', ha, hl => by
+    subst ha
+    obtain rfl := some_eq_of hw hw'
+    rw [FullRepr.functional' re re' rfl, FullReprElems.functional' rs rs' rfl (by simpa using hl)]
+  termination_by structural _ _ _ _ r _ _ _ => r
+
+theorem HamtKids.functional' {h : HeapView} :
+    ∀ {a c c' : Nat} {es es' : List (FullVal × FullVal)}, HamtKids h a c es → HamtKids h a c' es' →
+      c = c' → es = es'
+  | _, _, _, _, _, .nil, .nil, _ => rfl
+  | _, _, _, _, _, .nil, .leaf .., hc => by omega
+  | _, _, _, _, _, .nil, .node .., hc => by omega
+  | _, _, _, _, _, .leaf .., .nil, hc => by omega
+  | _, _, _, _, _, .node .., .nil, hc => by omega
+  | _, _, _, _, _, .leaf al lt hc hk hv rk rv rs, .leaf al' lt' hc' hk' hv' rk' rv' rs', hn => by
+    have hq := uint64_ofNat_inj (by omega) (by omega) (some_eq_of hc hc')
+    obtain rfl : _ = _ := Nat.add_right_cancel hq
+    obtain rfl := some_eq_of hk hk'
+    obtain rfl := some_eq_of hv hv'
+    rw [FullRepr.functional' rk rk' rfl, FullRepr.functional' rv rv' rfl,
+      HamtKids.functional' rs rs' (by omega)]
+  | _, _, _, _, _, .node al lt hc n rs, .node al' lt' hc' n' rs', hn => by
+    have hq := uint64_ofNat_inj (by omega) (by omega) (some_eq_of hc hc')
+    obtain rfl : _ = _ := Nat.add_right_cancel hq
+    rw [HamtNode.functional' n n', HamtKids.functional' rs rs' (by omega)]
+  | _, _, _, _, _, .leaf al lt hc .., .node al' lt' hc' .., _ =>
+    absurd (some_eq_of hc hc') (leaf_ne_node al lt al' lt')
+  | _, _, _, _, _, .node al lt hc .., .leaf al' lt' hc' .., _ =>
+    absurd (some_eq_of hc' hc) (leaf_ne_node al' lt' al lt)
+  termination_by structural _ _ _ _ _ r _ _ => r
+
+theorem HamtNode.functional' {h : HeapView} :
+    ∀ {q : Nat} {es es' : List (FullVal × FullVal)}, HamtNode h q es → HamtNode h q es' → es = es'
+  | _, _, _, .inner bm cl hd hm ks, .inner bm' cl' hd' hm' ks' => by
+    have hn := (makeHeader_injective (by decide) (by decide) (by omega) (by omega) (some_eq_of hd hd')).2
+    exact HamtKids.functional' ks ks' (by omega)
+  | _, _, _, .collision nl el hd hm ps, .collision nl' el' hd' hm' ps' => by
+    have hn := (makeHeader_injective (by decide) (by decide) (by omega) (by omega) (some_eq_of hd hd')).2
+    exact HamtPairs.functional' ps ps' (by omega)
+  | _, _, _, .inner bm cl hd hm _, .collision nl el hd' hm' _ => by
+    have := small_word_inj (by omega) (by omega) (some_eq_of hm hm')
+    omega
+  | _, _, _, .collision nl el hd hm _, .inner bm cl hd' hm' _ => by
+    have := small_word_inj (by omega) (by omega) (some_eq_of hm hm')
+    omega
+  termination_by structural _ _ _ r _ => r
+
+theorem HamtPairs.functional' {h : HeapView} :
+    ∀ {a : Nat} {es es' : List (FullVal × FullVal)}, HamtPairs h a es → HamtPairs h a es' →
       es.length = es'.length → es = es'
   | _, _, _, .nil, .nil, _ => rfl
   | _, _, _, .nil, .cons .., hl => by simp at hl
   | _, _, _, .cons .., .nil, hl => by simp at hl
-  | _, _, _, .cons hw re rs, .cons hw' re' rs', hl => by
-    obtain rfl := some_eq_of hw hw'
-    rw [FullRepr.functional' re re' rfl, FullReprElems.functional' rs rs' (by simpa using hl)]
+  | _, _, _, .cons hk hv rk rv rs, .cons hk' hv' rk' rv' rs', hl => by
+    obtain rfl := some_eq_of hk hk'
+    obtain rfl := some_eq_of hv hv'
+    rw [FullRepr.functional' rk rk' rfl, FullRepr.functional' rv rv' rfl,
+      HamtPairs.functional' rs rs' (by simpa using hl)]
+  termination_by structural _ _ _ r _ _ => r
 end
 
 /-- **Functionality.** A word represents at most one value in a given heap view. -/
@@ -374,13 +551,14 @@ theorem FullRepr.functional {h : HeapView} {w : BitVec 64} {v v' : FullVal}
 /-! ## The extension is conservative -/
 
 mutual
-/-- No bitstring and no closure anywhere in the value (inside its cons cells and tuples included):
-the values with a legacy encoding. -/
+/-- No bitstring, no closure and no map anywhere in the value (inside its cons cells and tuples
+included): the values with a legacy encoding (`RefinesVal` has no map constructor). -/
 def binFree : FullVal → Bool
   | .bitstring _ => false
   | .fn _ _ => false
   | .cons hd tl => binFree hd && binFree tl
   | .tuple es => binFreeL es
+  | .map _ => false
   | _ => true
 
 def binFreeL : List FullVal → Bool
@@ -397,6 +575,8 @@ theorem FullRepr.toLegacy {h : HeapView} :
   | _, _, .binary .., hb => by simp [binFree] at hb
   | _, _, .subBinary .., hb => by simp [binFree] at hb
   | _, _, .closure .., hb => by simp [binFree] at hb
+  | _, _, .flatMap .., hb => by simp [binFree] at hb
+  | _, _, .hamtMap .., hb => by simp [binFree] at hb
   | _, _, .cons al lt hh ht rh rt, hb => by
     simp only [binFree, Bool.and_eq_true] at hb
     obtain ⟨oh, roh, rfl⟩ := FullRepr.toLegacy rh hb.1
@@ -460,6 +640,14 @@ theorem FullRepr.not_nonValue {h : HeapView} {v : FullVal} :
     rw [bv_ptr_toNat al lt (by decide)] at this
     simp at this; omega
   | closure al lt =>
+    have := congrArg BitVec.toNat e
+    rw [bv_ptr_toNat al lt (by decide)] at this
+    simp at this; omega
+  | flatMap al lt =>
+    have := congrArg BitVec.toNat e
+    rw [bv_ptr_toNat al lt (by decide)] at this
+    simp at this; omega
+  | hamtMap al lt =>
     have := congrArg BitVec.toNat e
     rw [bv_ptr_toNat al lt (by decide)] at this
     simp at this; omega
