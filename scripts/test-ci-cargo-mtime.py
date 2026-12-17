@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -196,6 +197,39 @@ class CargoMtimeTest(unittest.TestCase):
         self.assertGreaterEqual(self.mtime("src/a.rs"), now)
         self.assertEqual(self.mtime("src/b.rs"), OLD_NS)
 
+    def head_mtime(self) -> int:
+        return (self.repo / ".git" / "HEAD").stat().st_mtime_ns
+
+    def test_git_head_restored_when_exact_tag_unchanged(self) -> None:
+        os.utime(self.repo / ".git" / "HEAD", ns=(OLD_NS, OLD_NS))
+        self.save_at_old()
+        self.assertEqual(self.manifest()["git_head"], [None, OLD_NS])
+        os.utime(self.repo / ".git" / "HEAD", None)  # a new checkout
+        out = self.run_script("restore")
+        self.assertEqual(out.returncode, 0, out.stdout)
+        self.assertIn(".git/HEAD restored", out.stdout)
+        self.assertEqual(self.head_mtime(), OLD_NS)
+
+    def test_git_head_fresh_when_exact_tag_changed(self) -> None:
+        os.utime(self.repo / ".git" / "HEAD", ns=(OLD_NS, OLD_NS))
+        self.save_at_old()
+        self.git("tag", "v9.9.9")  # build.rs now bakes in another version
+        now = time.time_ns()
+        out = self.run_script("restore")
+        self.assertIn(".git/HEAD kept fresh", out.stdout)
+        self.assertGreaterEqual(self.head_mtime(), now)
+
+    def test_git_head_without_record(self) -> None:
+        self.save_at_old()
+        data = self.manifest()
+        del data["git_head"]
+        (self.repo / "target" / ".ci-src-manifest.json").write_text(json.dumps(data))
+        os.utime(self.repo / ".git" / "HEAD", None)
+        before = self.head_mtime()
+        out = self.run_script("restore")
+        self.assertEqual(out.returncode, 0, out.stdout)
+        self.assertEqual(self.head_mtime(), before)
+
     def test_prune_keeps_manifest(self) -> None:
         self.save_at_old()
         target = self.repo / "target"
@@ -211,6 +245,97 @@ class CargoMtimeTest(unittest.TestCase):
                        stdout=subprocess.DEVNULL)
         self.assertTrue((target / ".ci-src-manifest.json").exists())
         self.assertTrue(used.exists())
+
+
+
+WORKFLOWS = ROOT / ".github" / "workflows"
+# Sample values of the expressions in Cargo cache keys.
+SAMPLES = {
+    "github.sha": "0123456789abcdef0123456789abcdef01234567",
+    "runner.os": "Linux",
+    "steps.rust.outputs.cachekey": "20261125abcd",
+    "hashFiles('Cargo.lock')": "ab" * 32,
+}
+
+
+def steps_with(steps: list, text: str) -> list[int]:
+    return [i for i, s in enumerate(steps) if text in str(s.get("run", ""))]
+
+
+def runs_cargo(step: dict) -> bool:
+    """A Cargo build of the workspace (directly, or through a script that runs one)."""
+    run = str(step.get("run", ""))
+    return bool(re.search(r"(^|[\s;&(])cargo (build|test|nextest|check|clippy|run)\b", run)
+                or re.search(r"\b(run|test-[\w-]+)\.(sh|py)\b(?!.*--no-build)", run))
+
+
+class WorkflowContractTest(unittest.TestCase):
+    """Every job that saves a Cargo target directory restores and records the source mtimes
+    around it, and cache-prune.yml keeps only the newest of each of its main caches."""
+
+    def setUp(self) -> None:
+        try:
+            import yaml
+        except ImportError:
+            self.skipTest("PyYAML not installed")
+        self.docs = {p.name: yaml.safe_load(p.read_text()) for p in sorted(WORKFLOWS.glob("*.yml"))}
+        prune = self.docs["cache-prune.yml"]["jobs"]["prune"]["steps"][0]["run"]
+        start = prune.index("daily = re.compile(")
+        end = prune.index("\n)", start) + 2
+        self.daily = eval(prune[start + len("daily = "):end], {"re": re})
+
+    def cargo_caches(self):
+        """(workflow, job id, steps, restore index, save index) of each saved Cargo target."""
+        found = []
+        for wf, doc in self.docs.items():
+            for job_id, job in doc["jobs"].items():
+                steps = job.get("steps", [])
+                for i, step in enumerate(steps):
+                    if not str(step.get("uses", "")).startswith("actions/cache/save@"):
+                        continue
+                    paths = str(step["with"]["path"]).split()
+                    if "target" not in paths:
+                        continue
+                    key = step["with"]["key"]
+                    rid = key.split("steps.")[1].split(".outputs.cache-primary-key")[0]
+                    restore = [j for j, s in enumerate(steps) if s.get("id") == rid]
+                    self.assertEqual(len(restore), 1, f"{wf} {job_id}: restore step {rid}")
+                    found.append((wf, job_id, job, steps, restore[0], i))
+        return found
+
+    def test_bench_and_machev_are_covered(self) -> None:
+        names = {(wf, job) for wf, job, *_ in self.cargo_caches()}
+        self.assertIn(("bench.yml", "bench"), names)
+        self.assertIn(("machev-probe.yml", "machev-probe"), names)
+        self.assertIn(("ci.yml", "check"), names)
+
+    def test_mtimes_restored_before_cargo_and_recorded_before_save(self) -> None:
+        for wf, job_id, _, steps, r, sv in self.cargo_caches():
+            where = f"{wf} {job_id}"
+            self.assertEqual(steps[r]["with"]["path"], steps[sv]["with"]["path"], where)
+            restores = [i for i in steps_with(steps, "ci-cargo-mtime.py restore") if i > r]
+            self.assertTrue(restores, f"{where}: no mtime restore after the cache restore")
+            first_cargo = min(i for i in range(r + 1, len(steps)) if runs_cargo(steps[i]))
+            self.assertLess(restores[0], first_cargo, f"{where}: mtime restore after a Cargo build")
+            self.assertEqual(steps[restores[0]].get("if"), steps[r].get("if"),
+                             f"{where}: mtime restore runs whenever the cache restore does")
+            saves = [i for i in steps_with(steps, "ci-cargo-mtime.py save") if i < sv]
+            self.assertTrue(saves, f"{where}: no mtime record before the cache save")
+            self.assertFalse([i for i in range(saves[-1] + 1, sv) if runs_cargo(steps[i])],
+                             f"{where}: a Cargo command between the mtime record and the save")
+            self.assertEqual(steps[saves[-1]].get("if"), steps[sv]["if"], where)
+            self.assertIn("refs/heads/main", steps[sv]["if"], f"{where}: only main saves")
+
+    def test_prune_groups_every_cargo_cache(self) -> None:
+        for wf, job_id, job, steps, r, _ in self.cargo_caches():
+            targets = [m["target"] for m in job.get("strategy", {}).get("matrix", {}).get("include", [])] or [None]
+            restore = steps[r]["with"]
+            for target in targets:
+                key = restore["key"]
+                for expr, value in dict(SAMPLES, **{"matrix.target": target}).items():
+                    key = key.replace("${{ " + expr + " }}", str(value))
+                self.assertNotIn("${{", key, f"{wf} {job_id}: no sample for {key}")
+                self.assertTrue(self.daily.fullmatch(key), f"{wf} {job_id}: cache-prune.yml misses {key}")
 
 
 if __name__ == "__main__":

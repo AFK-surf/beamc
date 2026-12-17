@@ -35,8 +35,8 @@ permissions:
 jobs:
   machev-probe:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    # The runner and toolchain of bench.yml's linux-x86_64 job, whose daily Cargo cache this job
-    # restores when it has none of its own (main usually reuses a green PR run and builds nothing).
+    # The runner and toolchain of bench.yml's linux-x86_64 job, whose Cargo cache this job
+    # restores when it has none of its own.
     runs-on: ubuntu-24.04
     continue-on-error: true
     steps:
@@ -76,18 +76,19 @@ jobs:
         shell: bash
         run: |
           # gdb is first needed by the probes after the builds: install it alongside them
-          nohup setsid bash -c 'sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq gdb; echo $? > "$RUNNER_TEMP/gdb.rc"' \
+          # (NEEDRESTART_MODE=l: needrestart lists the services to restart instead of scanning and restarting them)
+          nohup setsid bash -c 'sudo apt-get update -qq && sudo NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get install -y -qq gdb; echo $? > "$RUNNER_TEMP/gdb.rc"' \
             > "$RUNNER_TEMP/gdb.log" 2>&1 < /dev/null &
       - name: Install Rust toolchain
         id: rust
-        if: steps.reuse.outputs.skip != 'true'
+        if: steps.reuse.outputs.skip != 'true' || github.ref == 'refs/heads/main'
         uses: dtolnay/rust-toolchain@stable
       # beamc links the probed executables like the check job's tests (`link::select_linker`:
       # LLD when `ld.lld` is on PATH): rust-lld's `ld.lld` only, not the directory's `wasm-ld` /
       # `ld64.lld`. The Rust builds keep the system linker (no RUSTFLAGS), so the restored Cargo
       # caches stay fresh.
       - name: Configure rust-lld linker
-        if: steps.reuse.outputs.skip != 'true'
+        if: steps.reuse.outputs.skip != 'true' || github.ref == 'refs/heads/main'
         run: |
           rust_root="$(rustc --print sysroot)"
           rust_host="$(rustc -vV | sed -n 's/^host: //p')"
@@ -97,15 +98,13 @@ jobs:
             ln -s "$gcc_ld_dir/ld.lld" "$RUNNER_TEMP/ld-lld/ld.lld"
             echo "$RUNNER_TEMP/ld-lld" >> "$GITHUB_PATH"
           fi
-      - name: Resolve cache day
-        id: cache-keys
-        if: steps.reuse.outputs.skip != 'true'
-        run: echo "day=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
-      # PRs only restore. The path list is bench.yml's, so bench's daily main cache
-      # (bench-v3-linux-x86_64-*: registry, target/release, target-runtime/runtime) is a fallback.
+      # PRs only restore. main saves the cache of each commit it builds, also when it reuses a
+      # green PR run for the probes, so a PR restores the newest main build (cache-prune.yml keeps
+      # only the newest). The path list is bench.yml's, so bench's main cache
+      # (bench-v4-linux-x86_64-*: registry, target/release, target-runtime/runtime) is a fallback.
       - name: Restore Cargo registry and build artifacts
         id: cargo-cache
-        if: steps.reuse.outputs.skip != 'true'
+        if: steps.reuse.outputs.skip != 'true' || github.ref == 'refs/heads/main'
         uses: actions/cache/restore@v4
         with:
           path: |
@@ -114,24 +113,35 @@ jobs:
             ~/.cargo/git/db
             target
             target-runtime
-          key: machev-probe-v1-linux-x86_64-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-${{ steps.cache-keys.outputs.day }}
+          key: machev-probe-v2-linux-x86_64-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
+            machev-probe-v2-linux-x86_64-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
+            bench-v4-linux-x86_64-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
+            machev-probe-v2-linux-x86_64-${{ steps.rust.outputs.cachekey }}-
+            bench-v4-linux-x86_64-${{ steps.rust.outputs.cachekey }}-
             machev-probe-v1-linux-x86_64-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
             bench-v3-linux-x86_64-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
-            machev-probe-v1-linux-x86_64-${{ steps.rust.outputs.cachekey }}-
-            bench-v3-linux-x86_64-${{ steps.rust.outputs.cachekey }}-
+      # A checkout gives every file the current time, newer than every output in the cache:
+      # without this, Cargo rebuilds every workspace crate. One manifest (target/) covers the
+      # three target directories, all built from this checkout before it is saved.
+      - name: Restore the mtimes of sources unchanged since the cache
+        if: steps.reuse.outputs.skip != 'true' || github.ref == 'refs/heads/main'
+        run: python3 scripts/ci-cargo-mtime.py restore
       - uses: erlef/setup-beam@v1
         if: steps.reuse.outputs.skip != 'true'
         with:
           otp-version: '29.1.2'
           version-type: strict
       - name: Build beamc, sm-dump and the runtimes
-        if: steps.reuse.outputs.skip != 'true'
+        if: steps.reuse.outputs.skip != 'true' || github.ref == 'refs/heads/main'
         env:
           MACHEV_RUNTIME_TARGET_DIR: ${{ github.workspace }}/target-runtime
         run: bash tools/machev-probe/run.sh --build-only
+      - name: Record the source mtimes of this build (main)
+        if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
+        run: python3 scripts/ci-cargo-mtime.py save
       - name: Save Cargo registry and build artifacts (main)
-        if: steps.reuse.outputs.skip != 'true' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
         continue-on-error: true
         uses: actions/cache/save@v4
         with:

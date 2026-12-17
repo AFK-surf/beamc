@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import importlib.util
 import io
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -26,7 +27,14 @@ TREE_A = "a" * 40
 TREE_B = "b" * 40
 RUST_KEY = "2026112520dd"
 LOCK_HASH = "825d45801fafec87bd5cd237506595ce46f8ccb4f2152c25f49d5c67af1a23cc"
-TODAY = "2026-12-14"
+HEAD_SHA = "c" * 40
+CACHED_SHA = "d" * 40
+OLDER_SHA = "e" * 40
+CHECK_PREFIX = "ci-check-v7-Linux-nodebug-"
+AARCH64_PREFIX = "ci-check-aarch64-v6-Linux-nodebug-"
+WASM_PREFIX = "ci-wasm-v4-Linux-"
+CACHES = "/repos/AFK-surf/beamc/actions/caches?ref=refs%2Fheads%2Fmain&key="
+COMPARE = "/repos/AFK-surf/beamc/compare/"
 
 
 def make_run(
@@ -92,14 +100,52 @@ def make_cache_entry(
     *,
     rust_key: str = RUST_KEY,
     lock_hash: str = LOCK_HASH,
-    day: str = TODAY,
+    sha: str = CACHED_SHA,
     ref: str = "refs/heads/main",
+    created_at: str = "2026-12-14T00:11:40.177277Z",
 ) -> dict:
     return {
         "ref": ref,
-        "key": f"{prefix}{rust_key}-{lock_hash}-{day}",
-        "created_at": "2026-12-14T00:11:40.177277Z",
+        "key": f"{prefix}{rust_key}-{lock_hash}-{sha}",
+        "created_at": created_at,
     }
+
+
+def caches_path(prefix: str) -> str:
+    return f"{CACHES}{prefix}{RUST_KEY}-{LOCK_HASH}-"
+
+
+def compare_payload(*paths: str, status: str = "ahead", renamed_from: dict | None = None) -> dict:
+    files = []
+    for path in paths:
+        entry = {"filename": path}
+        if renamed_from and path in renamed_from:
+            entry["previous_filename"] = renamed_from[path]
+        files.append(entry)
+    return {"status": status, "files": files}
+
+
+def green_ci_api(extra: dict[str, object]) -> "FakeGitHubAPI":
+    responses: dict[str, object] = {
+        "/repos/AFK-surf/beamc/actions/workflows/ci.yml/runs?event=pull_request&status=success": {
+            "workflow_runs": [make_run(101)]
+        },
+        "/repos/AFK-surf/beamc/actions/runs/101/jobs": {"total_count": 3, "jobs": full_ci_jobs()},
+    }
+    responses.update(extra)
+    return FakeGitHubAPI(responses)
+
+
+def plan_ci(api) -> dict:
+    return mod.plan_reuse(
+        "ci",
+        REPO,
+        TREE_A,
+        api,
+        rust_cachekey=RUST_KEY,
+        cargo_lock_hash=LOCK_HASH,
+        head_sha=HEAD_SHA,
+    )
 
 
 class FakeGitHubAPI:
@@ -132,44 +178,174 @@ class FakeHTTPResponse:
 
 
 class TestCiMainReuse(unittest.TestCase):
-    def test_ci_all_jobs_skip_when_same_tree_green_and_exact_caches_present(self) -> None:
-        api = FakeGitHubAPI(
+    def test_ci_all_jobs_skip_when_main_caches_hold_the_pushed_commit(self) -> None:
+        api = green_ci_api(
             {
-                "/repos/AFK-surf/beamc/actions/workflows/ci.yml/runs?event=pull_request&status=success": {
-                    "workflow_runs": [make_run(101)]
-                },
-                "/repos/AFK-surf/beamc/actions/runs/101/jobs": {
-                    "total_count": 3,
-                    "jobs": full_ci_jobs(),
-                },
-                f"/repos/AFK-surf/beamc/actions/caches?ref=refs%2Fheads%2Fmain&key=ci-check-v6-Linux-nodebug-{RUST_KEY}-{LOCK_HASH}-{TODAY}": {
-                    "actions_caches": [make_cache_entry("ci-check-v6-Linux-nodebug-")]
-                },
-                f"/repos/AFK-surf/beamc/actions/caches?ref=refs%2Fheads%2Fmain&key=ci-check-aarch64-v5-Linux-nodebug-{RUST_KEY}-{LOCK_HASH}-{TODAY}": {
-                    "actions_caches": [make_cache_entry("ci-check-aarch64-v5-Linux-nodebug-")]
-                },
-                f"/repos/AFK-surf/beamc/actions/caches?ref=refs%2Fheads%2Fmain&key=ci-wasm-v3-Linux-{RUST_KEY}-{LOCK_HASH}-{TODAY}": {
-                    "actions_caches": [make_cache_entry("ci-wasm-v3-Linux-")]
-                },
+                caches_path(CHECK_PREFIX): {"actions_caches": [make_cache_entry(CHECK_PREFIX, sha=HEAD_SHA)]},
+                caches_path(AARCH64_PREFIX): {"actions_caches": [make_cache_entry(AARCH64_PREFIX, sha=HEAD_SHA)]},
+                caches_path(WASM_PREFIX): {"actions_caches": [make_cache_entry(WASM_PREFIX, sha=HEAD_SHA)]},
             }
         )
-        out = mod.plan_reuse(
-            "ci",
-            REPO,
-            TREE_A,
-            api,
-            rust_cachekey=RUST_KEY,
-            cargo_lock_hash=LOCK_HASH,
-            today_utc=TODAY,
+        out = plan_ci(api)
+        self.assertEqual(out, {"skip_check": True, "skip_check_aarch64": True, "skip_wasm": True})
+        self.assertFalse([c for c in api.calls if c.startswith(COMPARE)])
+
+    def test_non_rust_changes_since_cache_skip_with_one_shared_compare(self) -> None:
+        api = green_ci_api(
+            {
+                caches_path(CHECK_PREFIX): {"actions_caches": [make_cache_entry(CHECK_PREFIX)]},
+                caches_path(AARCH64_PREFIX): {"actions_caches": [make_cache_entry(AARCH64_PREFIX)]},
+                caches_path(WASM_PREFIX): {"actions_caches": [make_cache_entry(WASM_PREFIX)]},
+                f"{COMPARE}{CACHED_SHA}...{HEAD_SHA}": compare_payload(
+                    "tests/fixtures/foo.erl", "scripts/test-beamc-wasm.py", "js/beamc-wasm/README.md",
+                    "proofs/BeamcProofs/Top.lean", ".github/workflows/ci.yml", "docs/ci.md",
+                ),
+            }
+        )
+        out = plan_ci(api)
+        self.assertEqual(out, {"skip_check": True, "skip_check_aarch64": True, "skip_wasm": True})
+        self.assertEqual(len([c for c in api.calls if c.startswith(COMPARE)]), 1)
+
+    def test_cache_query_asks_for_the_newest_main_caches_of_the_key_prefix(self) -> None:
+        api = green_ci_api({CACHES: {"actions_caches": []}})
+        plan_ci(api)
+        cache_calls = [c for c in api.calls if c.startswith(CACHES)]
+        self.assertEqual(
+            cache_calls,
+            [f"{caches_path(p)}&sort=created_at&direction=desc&per_page=20"
+             for p in (CHECK_PREFIX, AARCH64_PREFIX, WASM_PREFIX)],
+        )
+
+    def test_rust_changes_since_cache_run_the_jobs_to_save_a_warm_cache(self) -> None:
+        for paths, renamed in (
+            (("crates/beamc-core/src/lib.rs",), None),
+            (("Cargo.toml",), None),
+            (("Cargo.lock",), None),
+            (("rust-toolchain.toml",), None),
+            ((".cargo/config.toml",), None),
+            (("tools/moved.rs",), {"tools/moved.rs": "crates/beamrt/src/old.rs"}),
+        ):
+            with self.subTest(paths=paths):
+                api = green_ci_api(
+                    {
+                        caches_path(CHECK_PREFIX): {"actions_caches": [make_cache_entry(CHECK_PREFIX)]},
+                        caches_path(AARCH64_PREFIX): {"actions_caches": [make_cache_entry(AARCH64_PREFIX)]},
+                        caches_path(WASM_PREFIX): {"actions_caches": [make_cache_entry(WASM_PREFIX)]},
+                        f"{COMPARE}{CACHED_SHA}...{HEAD_SHA}": compare_payload(
+                            "docs/x.md", *paths, renamed_from=renamed
+                        ),
+                    }
+                )
+                self.assertEqual(
+                    plan_ci(api),
+                    {"skip_check": False, "skip_check_aarch64": False, "skip_wasm": False},
+                )
+
+    def test_wasm_ignores_paths_its_build_does_not_read(self) -> None:
+        for path in (
+            "crates/beamc-bench/src/main.rs",
+            "crates/beamc-core/tests/backend_tests.rs",
+            "crates/beamc-oracle/tests/oracle.rs",
+            "crates/beamc-wasm-abi/tests/js_constants.rs",
+            "js/beamc-wasm/src/abi.ts",
+            "tests/fixtures/f0/f0.beam",
+        ):
+            with self.subTest(path=path):
+                api = green_ci_api(
+                    {
+                        CACHES: {"actions_caches": [make_cache_entry(CHECK_PREFIX), make_cache_entry(AARCH64_PREFIX),
+                                                    make_cache_entry(WASM_PREFIX)]},
+                        f"{COMPARE}{CACHED_SHA}...{HEAD_SHA}": compare_payload(path),
+                    }
+                )
+                self.assertEqual(
+                    plan_ci(api),
+                    {"skip_check": False, "skip_check_aarch64": False, "skip_wasm": True},
+                )
+
+    def test_missing_new_version_cache_does_not_skip(self) -> None:
+        api = green_ci_api(
+            {
+                caches_path(CHECK_PREFIX): {"actions_caches": [
+                    # The previous key version, a daily key, a PR cache, another lockfile.
+                    {"ref": "refs/heads/main", "key": f"ci-check-v6-Linux-nodebug-{RUST_KEY}-{LOCK_HASH}-2026-12-17",
+                     "created_at": "2026-12-17T00:00:00Z"},
+                    make_cache_entry(CHECK_PREFIX, ref="refs/pull/123/merge"),
+                    make_cache_entry(CHECK_PREFIX, lock_hash="f" * 64),
+                    make_cache_entry(CHECK_PREFIX, rust_key="2026123199ff"),
+                ]},
+                caches_path(AARCH64_PREFIX): {"actions_caches": []},
+                caches_path(WASM_PREFIX): urllib.error.URLError("transient 502"),
+            }
         )
         self.assertEqual(
-            out,
-            {
-                "skip_check": True,
-                "skip_check_aarch64": True,
-                "skip_wasm": True,
-            },
+            plan_ci(api),
+            {"skip_check": False, "skip_check_aarch64": False, "skip_wasm": False},
         )
+        self.assertFalse([c for c in api.calls if c.startswith(COMPARE)])
+
+    def test_compare_that_cannot_prove_freshness_fails_open(self) -> None:
+        for payload in (
+            compare_payload(*(f"docs/{i}.md" for i in range(300))),
+            compare_payload("docs/x.md", status="diverged"),
+            compare_payload("docs/x.md", status="behind"),
+            compare_payload("docs/x.md", status="identical"),
+            {"status": "ahead"},
+            {"status": "ahead", "files": [{"sha": "x"}]},
+            urllib.error.URLError("timeout"),
+            ValueError("bad json"),
+        ):
+            with self.subTest(payload=str(payload)[:60]):
+                api = green_ci_api(
+                    {
+                        CACHES: {"actions_caches": [make_cache_entry(CHECK_PREFIX), make_cache_entry(AARCH64_PREFIX),
+                                                    make_cache_entry(WASM_PREFIX)]},
+                        f"{COMPARE}{CACHED_SHA}...{HEAD_SHA}": payload,
+                    }
+                )
+                self.assertEqual(
+                    plan_ci(api),
+                    {"skip_check": False, "skip_check_aarch64": False, "skip_wasm": False},
+                )
+                self.assertEqual(len([c for c in api.calls if c.startswith(COMPARE)]), 1)
+
+    def test_compare_against_the_newest_main_cache(self) -> None:
+        entries = [
+            make_cache_entry(CHECK_PREFIX, sha=OLDER_SHA, created_at="2026-12-17T09:00:00Z"),
+            make_cache_entry(CHECK_PREFIX, sha=CACHED_SHA, created_at="2026-12-17T11:14:00.5Z"),
+            make_cache_entry(CHECK_PREFIX, sha="0" * 40, created_at="2026-12-17T10:00:00Z"),
+        ]
+        self.assertEqual(
+            mod.latest_main_cache_sha({"actions_caches": entries}, CHECK_PREFIX, RUST_KEY, LOCK_HASH),
+            CACHED_SHA,
+        )
+        # Different cached commits per job: one compare each.
+        api = green_ci_api(
+            {
+                caches_path(CHECK_PREFIX): {"actions_caches": entries},
+                caches_path(AARCH64_PREFIX): {"actions_caches": [make_cache_entry(AARCH64_PREFIX, sha=OLDER_SHA)]},
+                caches_path(WASM_PREFIX): {"actions_caches": [make_cache_entry(WASM_PREFIX)]},
+                f"{COMPARE}{CACHED_SHA}...{HEAD_SHA}": compare_payload("docs/x.md"),
+                f"{COMPARE}{OLDER_SHA}...{HEAD_SHA}": compare_payload("crates/beamrt/src/gc.rs"),
+            }
+        )
+        self.assertEqual(
+            plan_ci(api),
+            {"skip_check": True, "skip_check_aarch64": False, "skip_wasm": True},
+        )
+        self.assertEqual(len([c for c in api.calls if c.startswith(COMPARE)]), 2)
+
+    def test_rust_inputs_cover_every_file_crate_sources_include(self) -> None:
+        include = re.compile(r'include_(?:str|bytes)!\(\s*"([^"]+)"')
+        outside: set[str] = set()
+        for src in (ROOT / "crates").rglob("*.rs"):
+            for rel in include.findall(src.read_text(encoding="utf-8", errors="replace")):
+                path = (src.parent / rel).resolve().relative_to(ROOT).as_posix()
+                if not path.startswith("crates/"):
+                    outside.add(path)
+        self.assertTrue(outside)
+        for path in sorted(outside):
+            self.assertTrue(mod.is_rust_input(path, "check"), path)
 
     def test_rejects_external_fork_and_wrong_tree_and_non_pr_and_failed(self) -> None:
         api = FakeGitHubAPI(
@@ -192,7 +368,7 @@ class TestCiMainReuse(unittest.TestCase):
             api,
             rust_cachekey=RUST_KEY,
             cargo_lock_hash=LOCK_HASH,
-            today_utc=TODAY,
+            head_sha=HEAD_SHA,
         )
         self.assertEqual(
             out,
@@ -219,8 +395,8 @@ class TestCiMainReuse(unittest.TestCase):
                     "total_count": 3,
                     "jobs": jobs,
                 },
-                "/repos/AFK-surf/beamc/actions/caches?ref=refs%2Fheads%2Fmain&key=ci-check-aarch64-v5-Linux-nodebug-": {
-                    "actions_caches": [make_cache_entry("ci-check-aarch64-v5-Linux-nodebug-")]
+                caches_path(AARCH64_PREFIX): {
+                    "actions_caches": [make_cache_entry(AARCH64_PREFIX, sha=HEAD_SHA)]
                 },
             }
         )
@@ -231,7 +407,7 @@ class TestCiMainReuse(unittest.TestCase):
             api,
             rust_cachekey=RUST_KEY,
             cargo_lock_hash=LOCK_HASH,
-            today_utc=TODAY,
+            head_sha=HEAD_SHA,
         )
         self.assertEqual(
             out,
@@ -242,57 +418,37 @@ class TestCiMainReuse(unittest.TestCase):
             },
         )
 
-    def test_cache_is_fresh_exact_rust_cachekey_and_main_ref_only(self) -> None:
-        prefix = "ci-check-v6-Linux-nodebug-"
-        # Exact match on refs/heads/main -> True
+    def test_cache_is_fresh_and_latest_main_cache_sha(self) -> None:
+        prefix = CHECK_PREFIX
+
+        def latest(entry: dict) -> str | None:
+            return mod.latest_main_cache_sha({"actions_caches": [entry]}, prefix, RUST_KEY, LOCK_HASH)
+
+        self.assertEqual(latest(make_cache_entry(prefix)), CACHED_SHA)
+        # Wrong rust_cachekey (e.g. @stable upgraded), non-main ref, a daily key, a short sha.
+        self.assertIsNone(latest(make_cache_entry(prefix, rust_key="2026123199ff")))
+        self.assertIsNone(latest(make_cache_entry(prefix, ref="refs/pull/123/merge")))
+        self.assertIsNone(latest(make_cache_entry(prefix, sha="2026-12-17")))
+        self.assertIsNone(latest(make_cache_entry(prefix, sha="abc1234")))
+        self.assertIsNone(latest(make_cache_entry(prefix, created_at="yesterday")))
+        self.assertIsNone(
+            mod.latest_main_cache_sha({"actions_caches": [make_cache_entry(prefix)]}, prefix, "", LOCK_HASH)
+        )
+        self.assertIsNone(mod.latest_main_cache_sha({"bogus": 1}, prefix, RUST_KEY, LOCK_HASH))
+
+        def never(_: str) -> list[str] | None:
+            raise AssertionError("no compare for the same commit")
+
+        self.assertTrue(mod.cache_is_fresh(HEAD_SHA, HEAD_SHA, never, "check"))
+        self.assertFalse(mod.cache_is_fresh(None, HEAD_SHA, never, "check"))
+        self.assertFalse(mod.cache_is_fresh(CACHED_SHA, "", never, "check"))
+        self.assertTrue(mod.cache_is_fresh(CACHED_SHA, HEAD_SHA, lambda _: ["scripts/x.py"], "check"))
+        self.assertFalse(mod.cache_is_fresh(CACHED_SHA, HEAD_SHA, lambda _: None, "check"))
+        self.assertFalse(
+            mod.cache_is_fresh(CACHED_SHA, HEAD_SHA, lambda _: ["tests/fixtures/proc_ring.beam"], "check")
+        )
         self.assertTrue(
-            mod.cache_is_fresh(
-                {"actions_caches": [make_cache_entry(prefix)]},
-                prefix,
-                RUST_KEY,
-                LOCK_HASH,
-                TODAY,
-            )
-        )
-        # Wrong rust_cachekey (e.g. @stable upgraded) -> False
-        self.assertFalse(
-            mod.cache_is_fresh(
-                {"actions_caches": [make_cache_entry(prefix, rust_key="2026123199ff")]},
-                prefix,
-                RUST_KEY,
-                LOCK_HASH,
-                TODAY,
-            )
-        )
-        # Non-main ref -> False
-        self.assertFalse(
-            mod.cache_is_fresh(
-                {"actions_caches": [make_cache_entry(prefix, ref="refs/pull/123/merge")]},
-                prefix,
-                RUST_KEY,
-                LOCK_HASH,
-                TODAY,
-            )
-        )
-        # Wrong day -> False
-        self.assertFalse(
-            mod.cache_is_fresh(
-                {"actions_caches": [make_cache_entry(prefix, day="2026-12-13")]},
-                prefix,
-                RUST_KEY,
-                LOCK_HASH,
-                TODAY,
-            )
-        )
-        # Empty rust_cachekey -> False (fail-open)
-        self.assertFalse(
-            mod.cache_is_fresh(
-                {"actions_caches": [make_cache_entry(prefix)]},
-                prefix,
-                "",
-                LOCK_HASH,
-                TODAY,
-            )
+            mod.cache_is_fresh(CACHED_SHA, HEAD_SHA, lambda _: ["tests/fixtures/proc_ring.beam"], "wasm")
         )
 
     def test_missing_rust_cachekey_fails_open_for_cached_jobs_only(self) -> None:
@@ -314,7 +470,7 @@ class TestCiMainReuse(unittest.TestCase):
             api,
             rust_cachekey="",
             cargo_lock_hash=LOCK_HASH,
-            today_utc=TODAY,
+            head_sha=HEAD_SHA,
         )
         self.assertEqual(
             out,
@@ -491,7 +647,7 @@ class TestCiMainReuse(unittest.TestCase):
             api,
             rust_cachekey=RUST_KEY,
             cargo_lock_hash=LOCK_HASH,
-            today_utc=TODAY,
+            head_sha=HEAD_SHA,
         )
         self.assertEqual(
             out,

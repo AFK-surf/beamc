@@ -15,6 +15,11 @@ recorded its recorded mtime. Every other file (new, changed by even one byte, an
 dirty in the working tree) keeps its checkout mtime, moved past the recorded save time if the
 clock is behind it, so it is newer than any output in the cache and its crate is rebuilt.
 
+`.git/HEAD` is not tracked, but crates/beamc-driver/build.rs reruns when it changes (its output,
+the version, is the tag `git describe --tags --exact-match` finds, or none), and a rerun rebuilds
+beamc-driver and every crate on it. `save` records its mtime and that tag; `restore` gives it the
+recorded mtime when the tag is the same, so its output is the same.
+
 A missing, unreadable or foreign manifest changes nothing (exit 0): the build is only slower.
 """
 import json
@@ -24,6 +29,7 @@ import sys
 import time
 
 MANIFEST = ".ci-src-manifest.json"
+GIT_HEAD = os.path.join(".git", "HEAD")
 VERSION = 1
 NS = 1_000_000_000
 
@@ -55,6 +61,13 @@ def dirty_paths():
     return dirty
 
 
+def exact_tag():
+    """What crates/beamc-driver/build.rs reads from git: the tag on HEAD, or None."""
+    out = subprocess.run(("git", "describe", "--tags", "--exact-match"),
+                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    return out.stdout.decode().strip() if out.returncode == 0 else None
+
+
 def save(target):
     blobs = tracked_blobs()
     dirty = dirty_paths()
@@ -69,6 +82,8 @@ def save(target):
         files[path] = [oid, st.st_mtime_ns]
     os.makedirs(target, exist_ok=True)
     data = {"version": VERSION, "saved_ns": time.time_ns(), "files": files}
+    if os.path.isfile(GIT_HEAD) and not os.path.islink(GIT_HEAD):
+        data["git_head"] = [exact_tag(), os.lstat(GIT_HEAD).st_mtime_ns]
     tmp = os.path.join(target, MANIFEST + ".tmp")
     with open(tmp, "w") as f:
         json.dump(data, f, separators=(",", ":"))
@@ -119,8 +134,19 @@ def restore(target):
             # A path missing from the working tree (sparse checkout), or a symlink this platform
             # cannot set: leave it.
             continue
+    head = data.get("git_head")
+    head_note = "left as checked out"
+    if (os.path.isfile(GIT_HEAD) and not os.path.islink(GIT_HEAD) and isinstance(head, list)
+            and len(head) == 2 and isinstance(head[1], int) and head[1] < saved_ns):
+        if head[0] == exact_tag():
+            os.utime(GIT_HEAD, ns=(head[1], head[1]))
+            head_note = "restored (same exact tag)"
+        else:
+            if os.lstat(GIT_HEAD).st_mtime_ns < fresh_ns:
+                os.utime(GIT_HEAD, ns=(fresh_ns, fresh_ns))
+            head_note = "kept fresh (exact tag changed)"
     print(f"ci-cargo-mtime: restored {restored}/{len(blobs)} unchanged files, "
-          f"kept {fresh} changed/new files fresh")
+          f"kept {fresh} changed/new files fresh; {GIT_HEAD} {head_note}")
 
 
 def main(argv):
