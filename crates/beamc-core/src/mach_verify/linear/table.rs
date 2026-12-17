@@ -166,6 +166,27 @@ pub const CTX_EXC_TRACE: u16 = 1 << 8;
 /// The exception fields.
 pub const CTX_EXC: u16 = CTX_EXC_CLASS | CTX_EXC_REASON | CTX_EXC_TRACE;
 
+/// What a call of the entry leaves in `cret`, for the segment producer (`segprod`): the column
+/// that makes a row a producer pattern (`CallRt sym ⇒ Barrier{row}`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RtResult {
+    /// The producer has its own rule for the entry (T5 / T6 / T8 / T9 / T13); the calling-
+    /// convention columns below are not read.
+    Own,
+    /// A code address: the following `CallInd` (to it) is the call, and the barrier. The first
+    /// `args - 1` machine arguments are the barrier's leading operands, the last one the
+    /// immediate count of x-register operands that follow them.
+    Resolver,
+    /// A fresh term (the barrier's result). Machine arguments: the callee's x-entry, an
+    /// immediate, the immediate count of x-register operands (`MakeFun`).
+    Fresh,
+}
+
+/// The source barriers a producer row stands for (`certcheck_mach::path_check::B_*`).
+pub const BAR_CALL_APPLY: u32 = 3;
+pub const BAR_CALL_FUN: u32 = 5;
+pub const BAR_MAKE_FUN: u32 = 6;
+
 /// One runtime entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct RtEntry {
@@ -189,6 +210,20 @@ pub(crate) struct RtEntry {
     pub(crate) admitted: bool,
     /// `fetchLocal` (as `Admitted::fetch_local`); only builtin rows must say true, so `Yield` says false.
     pub(crate) fetch_local: bool,
+    // Calling-convention columns (the segment producer's; not mirrored in Lean until a
+    // statement reads them).
+    /// Machine arguments after `ctx`.
+    pub(crate) args: u8,
+    /// Results in `cret`.
+    pub(crate) results: u8,
+    /// What the result is (`RtResult`).
+    pub(crate) result: RtResult,
+    /// The entry may write the process heap.
+    pub(crate) writes_heap: bool,
+    /// The `cret` value that signals a pending exception (the T11 check after the call).
+    pub(crate) fail_sentinel: Option<u64>,
+    /// The source barrier (`BAR_*`) the producer pairs the call with; 0: none.
+    pub(crate) barrier: u32,
 }
 
 /// What one call through thunk row `t` to builtin row `b` may collect: either may.
@@ -204,44 +239,85 @@ pub(crate) fn call_suspends(t: RtEntry, b: Admitted) -> bool {
     t.suspends || b.suspends
 }
 
+/// Row `i` of `RT_ENTRIES` (a helper, so `rt_row`'s loop reads the constant table by value).
+fn rt_entry_at(i: usize) -> RtEntry {
+    RT_ENTRIES[i]
+}
+
+/// The row of runtime entry `k`, if the table has one: a scan of `RT_ENTRIES` (the shape of
+/// `f0_builtin`'s scan; a conditional assignment into an `Option` inside the loop does not
+/// translate, Aeneas "Could not match the contexts").
+#[allow(dead_code)] // read by the CallRt ⇒ Barrier producer (V1b, stacked on this commit)
+pub(crate) fn rt_row(k: NativeThunk) -> Option<RtEntry> {
+    let mut i = 0;
+    loop {
+        if i >= RT_ENTRIES.len() {
+            break None;
+        }
+        let e = rt_entry_at(i);
+        if e.key == k {
+            break Some(e);
+        }
+        i += 1;
+    }
+}
+
 /// **The table** (R-RT-Yield, R-RT-GcAlloc, R-RT-Raise, R-RT-CallBifDirect,
 /// R-RT-XENTRY / ApplyMfaPacked, R-GROW, R-RT-MakeFun, R-RT-ApplyFun, R-RT-MAILBOX / RT-RECVWAIT).
 /// Every other thunk has no row (`unmodeledRow`). A row with no `MachEv` row yet (the receive
 /// rows until Front C's #1704 moves onto this table) is not admitted.
-pub(crate) const RT_ENTRIES: [RtEntry; 12] = [
+pub(crate) const RT_ENTRIES: [RtEntry; 13] = [
     RtEntry { key: NativeThunk::Yield, kind: RtKind::RtYield, footprint: 0, collects: true,
-        ctx_writes: 0, suspends: true, may_exit: true, admitted: true, fetch_local: false },
+        ctx_writes: 0, suspends: true, may_exit: true, admitted: true, fetch_local: false,
+        args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },
     RtEntry { key: NativeThunk::GcAlloc, kind: RtKind::RtGcAlloc, footprint: 0, collects: true,
-        ctx_writes: 0, suspends: false, may_exit: true, admitted: false, fetch_local: true },
+        ctx_writes: 0, suspends: false, may_exit: true, admitted: false, fetch_local: true,
+        args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },
     RtEntry { key: NativeThunk::Raise, kind: RtKind::RtRaise, footprint: 0, collects: false,
-        ctx_writes: CTX_EXC, suspends: false, may_exit: false, admitted: true, fetch_local: true },
+        ctx_writes: CTX_EXC, suspends: false, may_exit: false, admitted: true, fetch_local: true,
+        args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },
     RtEntry { key: NativeThunk::CallBifDirect, kind: RtKind::OracleValue, footprint: FP_WORLD,
-        collects: true, ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: false, fetch_local: true },
+        collects: true, ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: false, fetch_local: true,
+        args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },
     RtEntry { key: NativeThunk::ApplyMfaPacked, kind: RtKind::OracleXRet, footprint: FP_WORLD,
-        collects: true, ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: true, fetch_local: true },
+        collects: true, ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: true, fetch_local: true,
+        args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },
     RtEntry { key: NativeThunk::GrowStack, kind: RtKind::RtGrow, footprint: 0, collects: false,
         ctx_writes: CTX_STACK_LIMIT | CTX_SAVED_SP, suspends: false, may_exit: true,
-        admitted: false, fetch_local: true },
+        admitted: false, fetch_local: true,
+        args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },
     // R-RT-MakeFun / R-RT-ApplyFun (Front B, #1631): resolvers, not admitted (`U-RT-FUN-ROWS`);
     // neither reads the inbound queue.
     RtEntry { key: NativeThunk::MakeFun, kind: RtKind::Resolver, footprint: 0, collects: true,
-        ctx_writes: 0, suspends: false, may_exit: true, admitted: false, fetch_local: true },
+        ctx_writes: 0, suspends: false, may_exit: true, admitted: false, fetch_local: true,
+        args: 3, results: 1, result: RtResult::Fresh, writes_heap: true, fail_sentinel: None, barrier: BAR_MAKE_FUN },
     RtEntry { key: NativeThunk::ApplyFun, kind: RtKind::Resolver, footprint: 0, collects: true,
-        ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: false, fetch_local: true },
+        ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: false, fetch_local: true,
+        args: 2, results: 1, result: RtResult::Resolver, writes_heap: true, fail_sentinel: Some(0), barrier: BAR_CALL_FUN },
     // The receive rows (Front C #1704's table; SF's C12: 11 of hello88's 12 exits happen inside a
     // suspended `recv_wait`). They read the inbound queue, so none is fetch-local; none admitted.
     RtEntry { key: NativeThunk::RecvPeek, kind: RtKind::RtRecv, footprint: FP_MAILBOX,
         collects: false, ctx_writes: 0, suspends: false, may_exit: true, admitted: false,
-        fetch_local: false },
+        fetch_local: false,
+        args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },
     RtEntry { key: NativeThunk::RecvNext, kind: RtKind::RtRecv, footprint: FP_MAILBOX,
         collects: false, ctx_writes: 0, suspends: false, may_exit: false, admitted: false,
-        fetch_local: false },
+        fetch_local: false,
+        args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },
     RtEntry { key: NativeThunk::RecvRemove, kind: RtKind::RtRecv, footprint: FP_MAILBOX,
         collects: false, ctx_writes: 0, suspends: false, may_exit: false, admitted: false,
-        fetch_local: false },
+        fetch_local: false,
+        args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },
     RtEntry { key: NativeThunk::RecvWait, kind: RtKind::RtRecv, footprint: FP_MAILBOX,
         collects: true, ctx_writes: 0, suspends: true, may_exit: true, admitted: false,
-        fetch_local: false },
+        fetch_local: false,
+        args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },
+    // `ApplyMfa` (V1b CallRt rows, #1737): fetch_local true (R-RT-ROW-DATA); no `MachEv` row, so
+    // not admitted.
+    RtEntry { key: NativeThunk::ApplyMfa, kind: RtKind::Resolver, footprint: FP_WORLD,
+        collects: true, ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: false,
+        fetch_local: true, args: 3, results: 1, result: RtResult::Resolver, writes_heap: true,
+        fail_sentinel: Some(0), barrier: BAR_CALL_APPLY },
 ];
 
 /// SSA forms of the F0 fragment (plus the function entry and the out-of-line fragments a

@@ -1789,13 +1789,21 @@ fn rt_entries_match_the_lean_table() {
             may_exit: flag(fields[6]),
             admitted: false,
             fetch_local: true,
+            args: 0,
+            results: 0,
+            result: RtResult::Own,
+            writes_heap: false,
+            fail_sentinel: None,
+            barrier: 0,
         });
     }
-    // Every Lean row is the Rust row of its key; a Rust row with no Lean row (no `MachEv`
-    // semantics yet) is not admitted.
+    // Every Lean row is the Rust row of its key on the columns `MachEv` reads (not the
+    // calling-convention columns, which only the producer reads); a Rust row with no Lean row (no
+    // `MachEv` semantics yet) is not admitted.
+    let lean_cols = |e: &RtEntry| (e.key, e.kind, e.footprint, e.collects, e.ctx_writes, e.suspends, e.may_exit);
     for l in lean.iter() {
         let e = RT_ENTRIES.iter().find(|e| e.key == l.key).unwrap_or_else(|| panic!("{:?} not in Rust", l.key));
-        assert_eq!(RtEntry { admitted: false, fetch_local: true, ..*e }, *l, "row {:?}", e.key);
+        assert_eq!(lean_cols(e), lean_cols(l), "row {:?}", e.key);
     }
     for e in RT_ENTRIES.iter() {
         if !lean.iter().any(|l| l.key == e.key) {
@@ -1816,6 +1824,13 @@ fn rt_entries_invariants() {
             assert_eq!(e.footprint & CERTIFIED_FOOTPRINT, e.footprint, "{:?}", e.key);
         }
         assert!(!(e.kind.is_spec() && e.suspends), "{:?}", e.key);
+        // Calling-convention columns: an `Own` row carries none; a producer row names its
+        // barrier, does not suspend, and has at least the x-register count argument.
+        if e.result == RtResult::Own {
+            assert_eq!((e.args, e.results, e.barrier, e.fail_sentinel), (0, 0, 0, None), "{:?}", e.key);
+        } else {
+            assert!(e.barrier != 0 && !e.suspends && e.args >= 1 && e.results == 1, "{:?}", e.key);
+        }
         for f in &RT_ENTRIES[i + 1..] {
             assert_ne!(e.key, f.key);
         }
