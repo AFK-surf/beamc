@@ -111,8 +111,8 @@ inductive Site (runtime : Runtime World) (source target : Program)
 structure Linked (runtime : Runtime World) (source target : Program) (s₀ t₀ : State World)
     {fi : Usize} {p q : ssa.SsaProgram} {facts next : opt.facts.Facts} (edit : Round fi p q facts next) where
   external : Exports
-  sourceProjection : CoreToFullSsa.program p external = some source
-  targetProjection : CoreToFullSsa.program q external = some target
+  sourceProjection : CoreToFullSsa.program (funIndex := none) p external = some source
+  targetProjection : CoreToFullSsa.program (funIndex := none) q external = some target
   related : State World → State World → Prop
   start : related s₀ t₀
   sites : ∀ s t, PairedReachable (step runtime source) (step runtime target) s₀ t₀ s t →

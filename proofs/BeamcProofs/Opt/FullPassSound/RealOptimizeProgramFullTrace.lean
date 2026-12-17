@@ -1259,11 +1259,11 @@ theorem _root_.BeamcProofs.Opt.FullPassSound.ProductionOptStage.ofRealOptimizePr
     (ran : opt.optimize_program_with_stats p plan = ok (core.result.Result.Ok (q, stats)))
     (program : ssa.SsaProgram → Program)
     {external : Exports}
-    (sourceLowered : CoreToFullSsa.program p external = some (program p))
-    (targetLowered : CoreToFullSsa.program q external = some (program q))
+    (sourceLowered : CoreToFullSsa.program (funIndex := none) p external = some (program p))
+    (targetLowered : CoreToFullSsa.program (funIndex := none) q external = some (program q))
     (hAtoms : q.atom_table = p.atom_table)
-    (hSigs : funSignatures (CoreToFullSsa.programLink q).funs =
-      funSignatures (CoreToFullSsa.programLink p).funs)
+    (hSigs : funSignatures (CoreToFullSsa.programLink (funIndex := none) q).funs =
+      funSignatures (CoreToFullSsa.programLink (funIndex := none) p).funs)
     (hExports : ∀ call : ExportedCall,
       (call.entry (program q)).isSome = (call.entry (program p)).isSome)
     (links : ∀ {World : Type} (runtime : Runtime World),
@@ -1293,11 +1293,11 @@ theorem _root_.BeamcProofs.Opt.FullPassSound.ProductionOptStage.ofRealOptimizePr
     (ran : opt.optimize_program p plan = ok (core.result.Result.Ok q))
     (program : ssa.SsaProgram → Program)
     {external : Exports}
-    (sourceLowered : CoreToFullSsa.program p external = some (program p))
-    (targetLowered : CoreToFullSsa.program q external = some (program q))
+    (sourceLowered : CoreToFullSsa.program (funIndex := none) p external = some (program p))
+    (targetLowered : CoreToFullSsa.program (funIndex := none) q external = some (program q))
     (hAtoms : q.atom_table = p.atom_table)
-    (hSigs : funSignatures (CoreToFullSsa.programLink q).funs =
-      funSignatures (CoreToFullSsa.programLink p).funs)
+    (hSigs : funSignatures (CoreToFullSsa.programLink (funIndex := none) q).funs =
+      funSignatures (CoreToFullSsa.programLink (funIndex := none) p).funs)
     (hExports : ∀ call : ExportedCall,
       (call.entry (program q)).isSome = (call.entry (program p)).isSome)
     (links : ∀ {World : Type} (runtime : Runtime World),
@@ -1324,7 +1324,7 @@ theorem _root_.BeamcProofs.Opt.FullPassSound.ProductionOptStage.ofRealOptimizePr
 maps every `CoreSSA` program `p` to its exact `CoreToFullSsa.program p external`
 image (with `fallback` only outside the supported projection fragment). -/
 def coreProgram (external : Exports) (fallback : Program) (p : ssa.SsaProgram) : Program :=
-  (CoreToFullSsa.program p external).getD fallback
+  (CoreToFullSsa.program (funIndex := none) p external).getD fallback
 
 /-- Pure functional initial-state interpretation determined solely by the
 projected `FullSsa.Program` (`coreProgram external fallback p`). -/
@@ -1377,7 +1377,7 @@ discharging `compare` with **zero caller obligation** whenever `p` projects. -/
 theorem canon_cmps_core_fullTraceRefines {World : Type} (runtime : Runtime World)
     (external : Exports) (fallback : Program) (entry : Program → State World)
     {p q : ssa.SsaProgram} {facts next : opt.facts.Facts} {i : Usize} {n : U32}
-    (projected : ∃ prog, CoreToFullSsa.program p external = some prog)
+    (projected : ∃ prog, CoreToFullSsa.program (funIndex := none) p external = some prog)
     (ran : opt.fold.canon_cmps p i facts = ok (n, q, next)) :
     BetweenFullTrace runtime (coreProgram external fallback)
       (coreInitial external fallback entry) p q := by

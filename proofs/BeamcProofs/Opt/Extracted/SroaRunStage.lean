@@ -35,8 +35,8 @@ theorem PlanSequence.sound {World : Type} (runtime : Runtime World) {plans : Sli
       Room t.functions ∧ t.functions.val.length < 2 ^ 32)
     {external : Exports} (start : PlanReady (PlanTargets plans) external p) (ids : FunctionIds p)
     (scope : AllScopeReady p.functions) (none_ : NoFunctionEntries external) {source : Program}
-    (lowP : program p external = some source) :
-    ∃ target, program s external = some target ∧ ProgramPipelineSound runtime source target ∧ FunctionIds s := by
+    (lowP : program (funIndex := none) p external = some source) :
+    ∃ target, program (funIndex := none) s external = some target ∧ ProgramPipelineSound runtime source target ∧ FunctionIds s := by
   induction sequence with
   | initial => exact ⟨source, lowP, .refl runtime source, ids⟩
   | @advance i j before after earlier step inc ih =>
@@ -85,8 +85,8 @@ theorem sroa_sound {World : Type} (runtime : Runtime World) {q : ssa.SsaProgram}
     (scope : AllScopeReady p.functions) (none_ : NoFunctionEntries external)
     (room : ∀ {callers : Callers} {j : Usize} {t : ssa.SsaProgram}, PlanSequence plans callers p j t →
       Room t.functions ∧ t.functions.val.length < 2 ^ 32)
-    {source : Program} (lowP : program p external = some source) :
-    ∃ final, program q external = some final ∧ ProgramPipelineSound runtime source final := by
+    {source : Program} (lowP : program (funIndex := none) p external = some source) :
+    ∃ final, program (funIndex := none) q external = some final ∧ ProgramPipelineSound runtime source final := by
   obtain ⟨_, callers, _, sequence⟩ := production_sequence run
   obtain ⟨final, lowQ, sound, _⟩ := sequence.sound runtime room start ids scope none_ lowP
   exact ⟨final, lowQ, sound⟩
@@ -111,8 +111,8 @@ theorem ProductionOptStage.ofSroaVerified {contract : ProgramPassContract} {p q 
     {wrappers more : alloc.vec.Vec U32} {count : U32}
     (run : opt.sroa.sroa p facts plans visited wrappers = ok (count, q, updated, marked, more))
     {external : Exports} {source target : Program}
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program q external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) q external = some target)
     (start : PlanReady (PlanTargets plans) external p) (ids : Gvn.FunctionIds p) (verified : AllVerified p)
     (none_ : NoFunctionEntries external)
     (room : ∀ {callers : Callers} {j : Usize} {t : ssa.SsaProgram}, PlanSequence plans callers p j t →

@@ -18,8 +18,8 @@ protected theorem program_replaceFunction_info {p q : ssa.SsaProgram} {fi : Usiz
     (hpt : after.param_types = before.param_types)
     (hcapEq : ∀ idx, (captureCounts q).lookup idx = (captureCounts p).lookup idx)
     (hids : ∀ (i : Nat) (f : ssa.SsaFunction), p.functions.val[i]? = some f → f.id.val = i)
-    (hsrc : program p external = some source)
-    (htgt : program q external = some target) :
+    (hsrc : program (funIndex := none) p external = some source)
+    (htgt : program (funIndex := none) q external = some target) :
     Nonempty (ProgramReplaceInfo p q fi before after external source target) := by
   have hbeforeId : before.id.val = fi.val := hids fi.val before hpAt
   have hqAt : q.functions.val[fi.val]? = some after := by
@@ -40,12 +40,12 @@ protected theorem program_replaceFunction_info {p q : ssa.SsaProgram} {fi : Usiz
   unfold program at hsrc htgt
   dsimp only at hsrc htgt
   rw [hmodsEq] at htgt
-  change (mods.mapM (moduleCode p (programLink p))).bind _ = some source at hsrc
-  change (mods.mapM (moduleCode q (programLink q))).bind _ = some target at htgt
-  cases hrunsS : mods.mapM (moduleCode p (programLink p)) with
+  change (mods.mapM (moduleCode p (programLink (funIndex := none) p))).bind _ = some source at hsrc
+  change (mods.mapM (moduleCode q (programLink (funIndex := none) q))).bind _ = some target at htgt
+  cases hrunsS : mods.mapM (moduleCode p (programLink (funIndex := none) p)) with
   | none => rw [hrunsS] at hsrc; cases hsrc
   | some runsS =>
-    cases hrunsT : mods.mapM (moduleCode q (programLink q)) with
+    cases hrunsT : mods.mapM (moduleCode q (programLink (funIndex := none) q)) with
     | none => rw [hrunsT] at htgt; cases htgt
     | some runsT =>
       rw [hrunsS] at hsrc; rw [hrunsT] at htgt
@@ -81,12 +81,12 @@ protected theorem program_replaceFunction_info {p q : ssa.SsaProgram} {fi : Usiz
       obtain ⟨codeS0, hmcS0, hlkS0⟩ := (moduleCode_lookup hrunsS m0).1 hm0In
       obtain ⟨codeT0, hmcT0, hlkT0⟩ := (moduleCode_lookup hrunsT m0).1 hm0In
       have hmcArrs : ∀ (prog : ssa.SsaProgram) (m : Nat) (code : Array Block),
-          moduleCode prog (programLink prog) m = some (m, code) →
-          ∃ arrs, (moduleLayout prog m).mapM (fun (f, b) => function f b (fun _ => none) (programLink prog)) = some arrs ∧
+          moduleCode prog (programLink (funIndex := none) prog) m = some (m, code) →
+          ∃ arrs, (moduleLayout prog m).mapM (fun (f, b) => function f b (fun _ => none) (programLink (funIndex := none) prog)) = some arrs ∧
             code = arrs.foldl (· ++ ·) #[] := by
         intro prog m code hmc
         unfold moduleCode at hmc
-        cases hm : (moduleLayout prog m).mapM (fun (f, b) => function f b (fun _ => none) (programLink prog)) with
+        cases hm : (moduleLayout prog m).mapM (fun (f, b) => function f b (fun _ => none) (programLink (funIndex := none) prog)) with
         | none => simp [hm] at hmc
         | some arrs =>
           simp only [hm, Bind.bind, Option.bind, Option.pure_def, Option.some.injEq, Prod.mk.injEq] at hmc
@@ -284,11 +284,11 @@ protected theorem program_replaceFunction_info {p q : ssa.SsaProgram} {fi : Usiz
         literalEq := fun id => by
           simp only [programLink, literalTable, hqEq]
         exportsEqExternal := fun m n a hnone => by
-          have hnoneT : (programLink q).exportId m n a = none := by
+          have hnoneT : (programLink (funIndex := none) q).exportId m n a = none := by
             simpa [programLink, exportId, hqEq] using hnone
           simp only [hnone, hnoneT, and_self]
         exportsInternal := fun m n a id hsome => by
-          have hsomeT : (programLink q).exportId m n a = some id := by
+          have hsomeT : (programLink (funIndex := none) q).exportId m n a = some id := by
             simpa [programLink, exportId, hqEq] using hsome
           simp only [hsome, hsomeT]
           by_cases hm : m = before.mod_atom.val

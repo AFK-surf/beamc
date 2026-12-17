@@ -219,9 +219,9 @@ theorem entry_same : codeT.entry.params.val = codeS.entry.params.val := by
   simp only [Option.map_some, Option.some.injEq] at params
   rw [params]
 
-variable {external : Exports} (lowered : CoreToFullSsa.program core external = some source)
-  (linkS : codeS.link = CoreToFullSsa.programLink core)
-  (linkT : codeT.link = CoreToFullSsa.programLink (sweptProgram core fi g'))
+variable {external : Exports} (lowered : CoreToFullSsa.program (funIndex := none) core external = some source)
+  (linkS : codeS.link = CoreToFullSsa.programLink (funIndex := none) core)
+  (linkT : codeT.link = CoreToFullSsa.programLink (funIndex := none) (sweptProgram core fi g'))
 include lowered linkS linkT
 
 theorem target_instruction (ins : ssa.SsaInstr) :

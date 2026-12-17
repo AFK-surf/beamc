@@ -43,8 +43,8 @@ theorem reference_closures_of_preserved_counts {source target : ssa.SsaProgram}
     (counts : ∀ (index : Nat) f, source.functions.val[index]? = some f → f.id.val = index →
       f.conv = .Boxed →
       (referenceCaptureCounts target).lookup index = (referenceCaptureCounts source).lookup index) :
-    (Extracted.CoreToFullSsa.programLink target).funs =
-      layout.closures (Extracted.CoreToFullSsa.programLink source).funs := by
+    (Extracted.CoreToFullSsa.programLink (funIndex := none) target).funs =
+      layout.closures (Extracted.CoreToFullSsa.programLink (funIndex := none) source).funs := by
   funext modAtom index
   -- Without the FunT index table both closure tables are empty (fail-closed, `FUNINDEX-TOP`).
   rfl

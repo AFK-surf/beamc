@@ -82,7 +82,7 @@ structure SsaFuncCoreWf (f : ssa.SsaFunction) : Prop where
 theorem noSwitch_of_coreToFullSsa_program {p : ssa.SsaProgram} {fi : Usize}
     {f : ssa.SsaFunction} {external : Exports} {source : Program}
     (hpAt : p.functions.val[fi.val]? = some f)
-    (hsrc : CoreToFullSsa.program p external = some source) :
+    (hsrc : CoreToFullSsa.program (funIndex := none) p external = some source) :
     ∀ (b : Nat) (blk : ssa.SsaBlock), f.blocks.val[b]? = some blk →
       match blk.term with | .Switch _ _ _ _ _ => False | _ => True := by
   obtain ⟨base, arr, hfunc⟩ := CoreToFullSsa.program_function_some hsrc (List.mem_of_getElem? hpAt)
@@ -91,12 +91,12 @@ theorem noSwitch_of_coreToFullSsa_program {p : ssa.SsaProgram} {fi : Usize}
   | none => rw [hent] at hfunc; cases hfunc
   | some entryBlk =>
     rw [hent] at hfunc; simp only [Bind.bind, Option.bind] at hfunc
-    cases hmap : f.blocks.val.mapM (fun b0 => CoreToFullSsa.block f base entryBlk.params.val (fun _ => none) b0 (CoreToFullSsa.programLink p)) with
+    cases hmap : f.blocks.val.mapM (fun b0 => CoreToFullSsa.block f base entryBlk.params.val (fun _ => none) b0 (CoreToFullSsa.programLink (funIndex := none) p)) with
     | none => rw [hmap] at hfunc; cases hfunc
     | some blks =>
       intro b blk hblk
       have hmem : blk ∈ f.blocks.val := List.mem_of_getElem? hblk
-      have hblkOk : ∃ lb, CoreToFullSsa.block f base entryBlk.params.val (fun _ => none) blk (CoreToFullSsa.programLink p) = some lb := by
+      have hblkOk : ∃ lb, CoreToFullSsa.block f base entryBlk.params.val (fun _ => none) blk (CoreToFullSsa.programLink (funIndex := none) p) = some lb := by
         clear hfunc hblk
         generalize hbl : f.blocks.val = bs at hmap hmem
         clear hbl
@@ -104,11 +104,11 @@ theorem noSwitch_of_coreToFullSsa_program {p : ssa.SsaProgram} {fi : Usize}
         | nil => cases hmem
         | cons x xs ih =>
           simp only [List.mapM_cons, Bind.bind, Option.bind] at hmap
-          cases hx : CoreToFullSsa.block f base entryBlk.params.val (fun _ => none) x (CoreToFullSsa.programLink p) with
+          cases hx : CoreToFullSsa.block f base entryBlk.params.val (fun _ => none) x (CoreToFullSsa.programLink (funIndex := none) p) with
           | none => rw [hx] at hmap; cases hmap
           | some lx =>
             rw [hx] at hmap
-            cases hxs : xs.mapM (fun b0 => CoreToFullSsa.block f base entryBlk.params.val (fun _ => none) b0 (CoreToFullSsa.programLink p)) with
+            cases hxs : xs.mapM (fun b0 => CoreToFullSsa.block f base entryBlk.params.val (fun _ => none) b0 (CoreToFullSsa.programLink (funIndex := none) p)) with
             | none => rw [hxs] at hmap; cases hmap
             | some lxs =>
               rcases List.mem_cons.mp hmem with rfl | hrest
@@ -117,7 +117,7 @@ theorem noSwitch_of_coreToFullSsa_program {p : ssa.SsaProgram} {fi : Usize}
       obtain ⟨lb, hlb⟩ := hblkOk
       unfold CoreToFullSsa.block at hlb
       simp only [Bind.bind, Option.bind] at hlb
-      cases hb1 : blk.instrs.val.mapM (fun i => CoreToFullSsa.instr f base entryBlk.params.val i (CoreToFullSsa.programLink p)) with
+      cases hb1 : blk.instrs.val.mapM (fun i => CoreToFullSsa.instr f base entryBlk.params.val i (CoreToFullSsa.programLink (funIndex := none) p)) with
       | none => rw [hb1] at hlb; cases hlb
       | some body =>
         rw [hb1] at hlb
@@ -209,7 +209,7 @@ so callers with `CoreToFullSsa.program p external = some source` do not supply `
 theorem SsaFuncCoreWf.ofVerifyCodeAndProgram {p : ssa.SsaProgram} {fi : Usize} {f : ssa.SsaFunction}
     {external : Exports} {source : Program}
     (hpAt : p.functions.val[fi.val]? = some f)
-    (hsrc : CoreToFullSsa.program p external = some source)
+    (hsrc : CoreToFullSsa.program (funIndex := none) p external = some source)
     (hverify : ssa.verify.verify_code f = ok 0#u8)
     (huniqueDef : SsaUniqueDef f)
     (hdefsInBounds : ∀ v b pos, SsaDefSiteAt f v b pos → v.val < f.val_types.val.length)
@@ -2822,7 +2822,7 @@ theorem hoistInitAndCoreWf_arity1_satisfiable_example :
         subst heb
         simp [f0, blk0, alloc.vec.Vec.from_val]
       exportArityFi := fun m n a _ heid _ => by
-        have : (CoreToFullSsa.programLink p0).exportId m n a = none := rfl
+        have : (CoreToFullSsa.programLink (funIndex := none) p0).exportId m n a = none := rfl
         rw [this] at heid; cases heid
       externalNoMod := fun _ _ _ _ _ hext => by cases hext
     }
@@ -2964,7 +2964,7 @@ theorem hoistInitAndCoreWf_arity1_twoBlock_satisfiable_example :
         subst heb
         simp [f0, blk0, alloc.vec.Vec.from_val]
       exportArityFi := fun m n a _ heid _ => by
-        have : (CoreToFullSsa.programLink p0).exportId m n a = none := rfl
+        have : (CoreToFullSsa.programLink (funIndex := none) p0).exportId m n a = none := rfl
         rw [this] at heid; cases heid
       externalNoMod := fun _ _ _ _ _ hext => by cases hext
     }

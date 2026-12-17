@@ -27,8 +27,8 @@ theorem VerifiedInput.domain {p q : ssa.SsaProgram} {fi : Usize} {n : U32}
 successful lowerings. -/
 theorem GvnExecution.linked_after {p q : ssa.SsaProgram} {fi : Usize} {n : U32}
     (run : GvnExecution p q fi n) {external : Exports} {source target : Program}
-    (sourceLink : CoreToFullSsa.program p external = some source)
-    (targetLink : CoreToFullSsa.program q (run.pcLayout.exports external) = some target)
+    (sourceLink : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (targetLink : CoreToFullSsa.program (funIndex := none) q (run.pcLayout.exports external) = some target)
     (entries : ReferenceExternalEntries p external) :
     Nonempty (LinkedGvn run source target) := by
   obtain ⟨code⟩ := run.selected_code sourceLink targetLink
@@ -40,8 +40,8 @@ preemption properties. -/
 theorem GvnExecution.verified_stage {contract : ProgramPassContract}
     {p q : ssa.SsaProgram} {fi : Usize} {n : U32} (run : GvnExecution p q fi n)
     {external : Exports} {source target : Program} (domain : GvnInputDomain run)
-    (sourceLink : CoreToFullSsa.program p external = some source)
-    (targetLink : CoreToFullSsa.program q (run.pcLayout.exports external) = some target)
+    (sourceLink : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (targetLink : CoreToFullSsa.program (funIndex := none) q (run.pcLayout.exports external) = some target)
     (entries : ReferenceExternalEntries p external) :
     ProductionOptStageR contract source target := by
   obtain ⟨linked⟩ := run.linked_after sourceLink targetLink entries
@@ -54,10 +54,10 @@ theorem verified_lowering_stage {contract : ProgramPassContract} {World : Type}
     (runtime : Runtime World) {p q : ssa.SsaProgram} {fi : Usize} {n : U32}
     (executed : opt.gvn.gvn p fi = ok (n, q)) (verified : VerifiedInput p fi)
     {external : Exports} {source : Program}
-    (sourceLink : CoreToFullSsa.program p external = some source)
+    (sourceLink : CoreToFullSsa.program (funIndex := none) p external = some source)
     (entries : ReferenceExternalEntries p external) :
     ∃ (run : GvnExecution p q fi n) (target : Program),
-      CoreToFullSsa.program q (run.pcLayout.exports external) = some target ∧
+      CoreToFullSsa.program (funIndex := none) q (run.pcLayout.exports external) = some target ∧
       ProductionOptStageR contract source target := by
   obtain ⟨run⟩ := production_gvn_execution executed
   have domain := verified.domain run
@@ -79,8 +79,8 @@ theorem ProductionOptStageR.ofGvnVerified {contract : ProgramPassContract}
     {p q : ssa.SsaProgram} {fi : Usize} {n : U32}
     (executed : opt.gvn.gvn p fi = ok (n, q)) (verified : Gvn.VerifiedInput p fi)
     {external : Exports} {source target : Program}
-    (sourceLink : CoreToFullSsa.program p external = some source)
-    (targetLink : CoreToFullSsa.program q external = some target)
+    (sourceLink : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (targetLink : CoreToFullSsa.program (funIndex := none) q external = some target)
     (noExternal : ∀ modAtom funAtom arity pc, external modAtom funAtom arity = .function pc → False) :
     ProductionOptStageR contract source target := by
   obtain ⟨run⟩ := Gvn.production_gvn_execution executed
@@ -98,8 +98,8 @@ theorem ProductionOptStage.ofGvnVerified {contract : ProgramPassContract}
     {p q : ssa.SsaProgram} {fi : Usize} {n : U32}
     (executed : opt.gvn.gvn p fi = ok (n, q)) (verified : Gvn.VerifiedInput p fi)
     {external : Exports} {source target : Program}
-    (sourceLink : CoreToFullSsa.program p external = some source)
-    (targetLink : CoreToFullSsa.program q external = some target)
+    (sourceLink : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (targetLink : CoreToFullSsa.program (funIndex := none) q external = some target)
     (noExternal : ∀ modAtom funAtom arity pc, external modAtom funAtom arity = .function pc → False) :
     ProductionOptStage contract source target :=
   (ProductionOptStageR.ofGvnVerified executed verified sourceLink targetLink noExternal).toProductionOptStage

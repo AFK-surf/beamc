@@ -41,7 +41,7 @@ theorem program_some_with {p : ssa.SsaProgram} (external : Exports)
 /-- A row the translation accepts without a table it accepts under any table: without one the
 closure table is empty, so no `MakeFun` is accepted, and no other row reads the table. -/
 theorem refInstr_with_of_none {p : ssa.SsaProgram} {f : ssa.SsaFunction} {ins : ssa.SsaInstr}
-    (funIndex : Option FunIndexTable) (ok : RefInstr (programLink p) f ins) :
+    (funIndex : Option FunIndexTable) (ok : RefInstr (programLink (funIndex := none) p) f ins) :
     RefInstr (programLink p funIndex) f ins := by
   cases ins
   case MakeFun d id free =>
@@ -55,7 +55,7 @@ theorem refInstr_with_of_none {p : ssa.SsaProgram} {f : ssa.SsaFunction} {ins : 
 /-- A terminator reads no table. -/
 theorem refTerm_with_iff {p : ssa.SsaProgram} {f : ssa.SsaFunction} {t : ssa.SsaTerm}
     (funIndex : Option FunIndexTable) :
-    RefTerm (programLink p funIndex) f t ↔ RefTerm (programLink p) f t := by
+    RefTerm (programLink p funIndex) f t ↔ RefTerm (programLink (funIndex := none) p) f t := by
   cases t <;> exact Iff.rfl
 
 /-- **`programExt` agrees with the reference translation on its domain, under a table.** -/

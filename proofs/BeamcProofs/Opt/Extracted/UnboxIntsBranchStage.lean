@@ -851,17 +851,17 @@ theorem intBranchUnbox_facts_check :
 /-! ### 4. FullSSA projections, `RuntimeReplayInputs`, and Verified-Entry `ProductionOptStage` -/
 
 def intBranchUnboxSource : FullSsa.Program :=
-  (CoreToFullSsa.program intBranchUnboxProg noExtBranch).get (by decide)
+  (CoreToFullSsa.program (funIndex := none) intBranchUnboxProg noExtBranch).get (by decide)
 
 def intBranchUnboxTarget : FullSsa.Program :=
-  (CoreToFullSsa.program intBranchUnboxTargetProg noExtBranch).get (by decide)
+  (CoreToFullSsa.program (funIndex := none) intBranchUnboxTargetProg noExtBranch).get (by decide)
 
 private theorem intBranchUnbox_source_proj :
-    CoreToFullSsa.program intBranchUnboxProg noExtBranch = some intBranchUnboxSource := by
+    CoreToFullSsa.program (funIndex := none) intBranchUnboxProg noExtBranch = some intBranchUnboxSource := by
   simp [intBranchUnboxSource]
 
 private theorem intBranchUnbox_target_proj :
-    CoreToFullSsa.program intBranchUnboxTargetProg noExtBranch = some intBranchUnboxTarget := by
+    CoreToFullSsa.program (funIndex := none) intBranchUnboxTargetProg noExtBranch = some intBranchUnboxTarget := by
   simp [intBranchUnboxTarget]
 
 private theorem intBranchUnbox_runtimeReplayInputs {World : Type} (runtime : Runtime World) :

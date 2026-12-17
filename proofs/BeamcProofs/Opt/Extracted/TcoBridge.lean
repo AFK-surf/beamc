@@ -69,8 +69,8 @@ structure TcoEnv {p q : ssa.SsaProgram} {fi : Usize}
     {external : Exports} {source target : Program}
     (edit : TcoConcreteEdit p q fi)
     (hpwf : TcoProgramWf p fi external)
-    (hsrc : CoreToFullSsa.program p external = some source)
-    (htgt : CoreToFullSsa.program q external = some target) where
+    (hsrc : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (htgt : CoreToFullSsa.program (funIndex := none) q external = some target) where
   info : CoreToFullSsa.ProgramReplaceInfo p q fi edit.original edit.rewritten external source target
   defUse : TcoDefBeforeUse edit.original
 
@@ -79,15 +79,15 @@ namespace TcoEnv
 variable {p q : ssa.SsaProgram} {fi : Usize}
   {external : Exports} {source target : Program}
   {edit : TcoConcreteEdit p q fi} {hpwf : TcoProgramWf p fi external}
-  {hsrc : CoreToFullSsa.program p external = some source}
-  {htgt : CoreToFullSsa.program q external = some target}
+  {hsrc : CoreToFullSsa.program (funIndex := none) p external = some source}
+  {htgt : CoreToFullSsa.program (funIndex := none) q external = some target}
 
 abbrev base (env : TcoEnv edit hpwf hsrc htgt) : Nat := env.info.baseBefore
 abbrev modAtom (_env : TcoEnv edit hpwf hsrc htgt) : Nat := edit.original.mod_atom.val
 abbrev entryS (_env : TcoEnv edit hpwf hsrc htgt) : List ssa.ValId := edit.origEntry.params.val
 abbrev entryT (_env : TcoEnv edit hpwf hsrc htgt) : List ssa.ValId := edit.params.val
-abbrev linkS (_env : TcoEnv edit hpwf hsrc htgt) : CoreToFullSsa.Link := CoreToFullSsa.programLink p
-abbrev linkT (_env : TcoEnv edit hpwf hsrc htgt) : CoreToFullSsa.Link := CoreToFullSsa.programLink q
+abbrev linkS (_env : TcoEnv edit hpwf hsrc htgt) : CoreToFullSsa.Link := CoreToFullSsa.programLink (funIndex := none) p
+abbrev linkT (_env : TcoEnv edit hpwf hsrc htgt) : CoreToFullSsa.Link := CoreToFullSsa.programLink (funIndex := none) q
 
 /-- Target block index corresponding to original block index `b` (`0 ↦ N`, `b ≥ 1 ↦ b`). -/
 def targetBlock (_env : TcoEnv edit hpwf hsrc htgt) (b : Nat) : Nat :=
@@ -447,7 +447,7 @@ theorem tco_initial_rel (env : TcoEnv edit hpwf hsrc htgt) {World : Type}
     (hs : call.entry source = some s) (ht : call.entry target = some t) :
     env.TcoRel (State.initial s process call.args) (State.initial t process call.args) := by
   unfold ExportedCall.entry at hs ht
-  cases heid : (CoreToFullSsa.programLink p).exportId call.modAtom call.funAtom call.args.length with
+  cases heid : (CoreToFullSsa.programLink (funIndex := none) p).exportId call.modAtom call.funAtom call.args.length with
   | none =>
     obtain ⟨hS, hT⟩ := env.info.exportsEqExternal call.modAtom call.funAtom call.args.length heid
     rw [hS] at hs; rw [hT] at ht

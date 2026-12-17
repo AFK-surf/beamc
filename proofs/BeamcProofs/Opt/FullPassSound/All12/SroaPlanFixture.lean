@@ -50,10 +50,10 @@ def output : ssa.SsaProgram := { input with functions := vec [wrapper, worker] }
 
 def external : Exports := fun _ _ _ => .undefined
 
-theorem lower_before : ∃ source, CoreToFullSsa.program input external = some source :=
+theorem lower_before : ∃ source, CoreToFullSsa.program (funIndex := none) input external = some source :=
   ⟨_, by with_unfolding_all rfl⟩
 
-theorem lower_after : ∃ target, CoreToFullSsa.program output external = some target :=
+theorem lower_after : ∃ target, CoreToFullSsa.program (funIndex := none) output external = some target :=
   ⟨_, by with_unfolding_all rfl⟩
 
 

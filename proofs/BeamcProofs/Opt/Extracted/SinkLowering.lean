@@ -130,9 +130,9 @@ theorem sweep_relocates (sourceAt : input.functions.val[fi.val]? = some g) (swee
     omega
 
 theorem sweep_closures (sourceAt : input.functions.val[fi.val]? = some g) (sweep : Sweep g g' moves)
-    {external : Exports} {source : Program} (lowered : CoreToFullSsa.program input external = some source) :
-    (CoreToFullSsa.programLink (sweptProgram input fi g')).funs =
-      PcLayout.closures (fun _ => id) (CoreToFullSsa.programLink input).funs := by
+    {external : Exports} {source : Program} (lowered : CoreToFullSsa.program (funIndex := none) input external = some source) :
+    (CoreToFullSsa.programLink (funIndex := none) (sweptProgram input fi g')).funs =
+      PcLayout.closures (fun _ => id) (CoreToFullSsa.programLink (funIndex := none) input).funs := by
   let run := sweepReplacement sourceAt sweep
   apply reference_closures_of_preserved_counts (fun _ => id) (fun _ _ found => run.paired_functions found)
     (fun _ absent => run.no_function_lookup absent)
@@ -145,9 +145,9 @@ theorem sweep_closures (sourceAt : input.functions.val[fi.val]? = some g) (sweep
 /-- The linker tables of the input and the output of a sweep relate by the
 identity. -/
 theorem sweep_link_relocation (sourceAt : input.functions.val[fi.val]? = some g) (sweep : Sweep g g' moves)
-    {external : Exports} {source : Program} (lowered : CoreToFullSsa.program input external = some source) :
-    ReferenceLinkRelocation (fun _ => id) g g' (CoreToFullSsa.programLink input)
-      (CoreToFullSsa.programLink (sweptProgram input fi g')) := by
+    {external : Exports} {source : Program} (lowered : CoreToFullSsa.program (funIndex := none) input external = some source) :
+    ReferenceLinkRelocation (fun _ => id) g g' (CoreToFullSsa.programLink (funIndex := none) input)
+      (CoreToFullSsa.programLink (funIndex := none) (sweptProgram input fi g')) := by
   let run := sweepReplacement sourceAt sweep
   have relocates := sweep_relocates sourceAt sweep
   refine ⟨run.header.modAtom, run.linked_callee relocates, run.linked_export_ids, ?_, run.linked_literals, by first | rfl | (exact moved.funIndex) | (exact relocation.funIndex)⟩
@@ -198,8 +198,8 @@ theorem sweep_function_lowering (sweep : Sweep g g' moves) {source : Program} {b
 wherever the program with its input lowers, with the same external
 resolver. -/
 theorem sweep_program_lowering (sourceAt : input.functions.val[fi.val]? = some g) (sweep : Sweep g g' moves)
-    {external : Exports} {source : Program} (lowered : CoreToFullSsa.program input external = some source) :
-    ∃ target, CoreToFullSsa.program (sweptProgram input fi g') external = some target := by
+    {external : Exports} {source : Program} (lowered : CoreToFullSsa.program (funIndex := none) input external = some source) :
+    ∃ target, CoreToFullSsa.program (funIndex := none) (sweptProgram input fi g') external = some target := by
   let run := sweepReplacement sourceAt sweep
   have relocates := sweep_relocates sourceAt sweep
   obtain ⟨code, resolve, link⟩ := linked_reference_function_at lowered (List.mem_of_getElem? sourceAt)
@@ -247,8 +247,8 @@ theorem swept_self (sourceAt : input.functions.val[fi.val]? = some g) : sweptPro
 can be replaced by its `sink_boxes` output, and the program still lowers. -/
 theorem sink_boxes_lowering {out : ssa.SsaFunction} (run : opt.sink.sink_boxes g = ok (moves, out))
     (sourceAt : input.functions.val[fi.val]? = some g) {external : Exports} {source : Program}
-    (lowered : CoreToFullSsa.program input external = some source) :
-    ∃ target, CoreToFullSsa.program (sweptProgram input fi out) external = some target := by
+    (lowered : CoreToFullSsa.program (funIndex := none) input external = some source) :
+    ∃ target, CoreToFullSsa.program (funIndex := none) (sweptProgram input fi out) external = some target := by
   have history := sweeps run
   clear run
   induction history with

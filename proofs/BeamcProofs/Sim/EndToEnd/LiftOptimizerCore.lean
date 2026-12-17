@@ -23,8 +23,8 @@ theorem run_project {World : Type} {lifted : LiftSsaExt.Program}
 and its projection, including the export table and instruction addresses. -/
 theorem linked_project_eq {p : ssa.SsaProgram} {external : Exports}
     {lifted : LiftSsaExt.Program} {standard : FullSsa.Program}
-    (linked : LiftSsaExt.program p external = some lifted)
-    (accepted : CoreToFullSsa.program p external = some standard) :
+    (linked : LiftSsaExt.program (funIndex := none) p external = some lifted)
+    (accepted : CoreToFullSsa.program (funIndex := none) p external = some standard) :
     Representable lifted ∧ project lifted = standard := by
   have same := Option.some.inj (linked.symm.trans (LiftSsaExt.program_reference accepted))
   subst lifted
@@ -47,7 +47,7 @@ structure SelectedLiftRefinement {World : Type} {isa : LTS} {abi : EventABI isa.
     (selected : TraceSelection isa abi runtime reds costs machStep)
     (native : EventState isa.St World) (p : ssa.SsaProgram) (external : Exports)
     (lifted : LiftSsaExt.Program) (start : State World) : Prop where
-  linked : LiftSsaExt.program p external = some lifted
+  linked : LiftSsaExt.program (funIndex := none) p external = some lifted
   finite : ObservableTraceRefines (SelectedTrace selected.group selected.stops native)
     (LiftVertical.executionTraces runtime lifted start)
   terminal : ∀ {trace final}, SelectedTermination selected.group selected.stops native trace final →
@@ -61,7 +61,7 @@ theorem selected_lift_refines {World : Type} {isa : LTS} {abi : EventABI isa.St 
     {runtime : Runtime World} {reds : RedsBackend isa.St} {costs layout}
     {p : ssa.SsaProgram} {external : Exports} {lifted : LiftSsaExt.Program}
     {target : FullSsa.Program} {start optimizedStart : State World}
-    (linked : LiftSsaExt.program p external = some lifted)
+    (linked : LiftSsaExt.program (funIndex := none) p external = some lifted)
     (coverage : LiftVertical.Representable lifted)
     (optimized : ForwardRewrite.Refines runtime (LiftVertical.project lifted) target start optimizedStart)
     (selected : TraceSelection isa abi runtime reds costs

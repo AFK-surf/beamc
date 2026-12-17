@@ -170,7 +170,7 @@ theorem export_arity_of_lift (labels : LabelsUniqueF0) {beam : BeamcCore.Lift.be
       beamc_core.beam.decode_module bytes = ok (.Ok d) ∧ m = stripReflection d)
     (few : beam.modules.val.length ≤ 2 ^ 32) (unique : (core.functions.val.map (·.id.val)).Nodup)
     {m n a : Nat} {id : BeamcCore.Opt.ssa.FuncId} {info : BeamcCore.Opt.ssa.program.FuncInfo}
-    (hid : (Opt.Extracted.CoreToFullSsa.programLink core).exportId m n a = some id)
+    (hid : (Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) core).exportId m n a = some id)
     (infoAt : plan.ctx.funcs.val[id.val]? = some info) : info.arity.val = a := by
   obtain ⟨plan', prepared, planProg, functionsRun, _, _, ⟨_, exportsRun, visibleRun⟩, _⟩ :=
     LiftProgram.lift_program_tables lifts

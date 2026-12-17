@@ -29,7 +29,7 @@ private theorem option_bound {p : Option α} {next : α → Option β} {result :
 private theorem direct_call_entry {core : ssa.SsaProgram} {modAtom : Nat}
     {entry : List ssa.ValId} {id : ssa.FuncId} {args : List ssa.ValId}
     {mode : CallMode} {term : Term}
-    (lowered : (bridgeHelper% directCall) modAtom entry (CoreToFullSsa.programLink core)
+    (lowered : (bridgeHelper% directCall) modAtom entry (CoreToFullSsa.programLink (funIndex := none) core)
       id args mode = some term) :
     DirectEntry core modAtom (.control term) := by
   unfoldBridge directCall lowered
@@ -56,7 +56,7 @@ private theorem direct_call_entry {core : ssa.SsaProgram} {modAtom : Nat}
 
 private theorem instruction_direct_entry {core : ssa.SsaProgram} {f : ssa.SsaFunction}
     {base : Nat} {entry : List ssa.ValId} {instruction : ssa.SsaInstr} {block : Block}
-    (decoded : CoreToFullSsa.instr f base entry instruction (CoreToFullSsa.programLink core) = some block) :
+    (decoded : CoreToFullSsa.instr f base entry instruction (CoreToFullSsa.programLink (funIndex := none) core) = some block) :
     DirectEntry core f.mod_atom.val block := by
   cases instruction
   case' CallDirect _ _ _ exit => cases exit
@@ -82,7 +82,7 @@ private theorem instruction_direct_entry {core : ssa.SsaProgram} {f : ssa.SsaFun
 private theorem terminator_direct_entry {core : ssa.SsaProgram} {f : ssa.SsaFunction}
     {base : Nat} {entry : List ssa.ValId} {source : ssa.SsaTerm} {term : Term}
     (decoded : CoreToFullSsa.term f base entry (fun _ => none) source
-      (CoreToFullSsa.programLink core) = some term) :
+      (CoreToFullSsa.programLink (funIndex := none) core) = some term) :
     DirectEntry core f.mod_atom.val (.control term) := by
   cases source
   all_goals simp only [CoreToFullSsa.term, Option.map_none] at decoded
@@ -100,7 +100,7 @@ private theorem terminator_direct_entry {core : ssa.SsaProgram} {f : ssa.SsaFunc
 theorem ReferenceInstructionAt.direct_entry {core : ssa.SsaProgram} {program : Program}
     {f : ssa.SsaFunction} {base pc : Nat} {code : ReferenceFunctionCode program f base}
     {block : Block} (lookup : ReferenceInstructionAt code pc block)
-    (linked : code.link = CoreToFullSsa.programLink core)
+    (linked : code.link = CoreToFullSsa.programLink (funIndex := none) core)
     (resolver : code.resolve = (fun _ => none)) :
     DirectEntry core f.mod_atom.val block := by
   cases lookup with

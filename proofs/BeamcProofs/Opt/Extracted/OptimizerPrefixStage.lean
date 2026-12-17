@@ -14,7 +14,7 @@ open BeamcProofs.Spec FullMachine FullSsa
 
 theorem begin_preserves_lowering {p : ssa.SsaProgram} {plan : witness.ProgramWitness}
     {begun : opt.OptRun} (run : opt.opt_begin p plan = ok (.Ok begun)) (external : Exports) :
-    CoreToFullSsa.program begun.p external = CoreToFullSsa.program p external := by
+    CoreToFullSsa.program (funIndex := none) begun.p external = CoreToFullSsa.program (funIndex := none) p external := by
   obtain ⟨_, _, _, started⟩ := Pipeline.begin_checks run
   rcases Pipeline.begin_with_facts_result started with same | ⟨_, _, _, _, escaped⟩
   · rw [same]
@@ -22,7 +22,7 @@ theorem begin_preserves_lowering {p : ssa.SsaProgram} {plan : witness.ProgramWit
 
 theorem Execution.begin_lowering {p output : ssa.SsaProgram} {plan : witness.ProgramWitness}
     {stats : opt.OptStats} (execution : Execution p plan output stats) (external : Exports) :
-    CoreToFullSsa.program execution.begun.p external = CoreToFullSsa.program p external := by
+    CoreToFullSsa.program (funIndex := none) execution.begun.p external = CoreToFullSsa.program (funIndex := none) p external := by
   rw [execution.startFold]
   exact begin_preserves_lowering execution.beginRun external
 
@@ -40,19 +40,19 @@ theorem ProductionOptStage.ofOptimizeProgramPrefixStatic {contract : ProgramPass
     {p output : ssa.SsaProgram} {plan : witness.ProgramWitness} {stats : opt.OptStats}
     (execution : OptimizerPrefix.Execution p plan output stats)
     {external : Exports} {source folded target : Program}
-    (before : CoreToFullSsa.program p external = some source)
-    (afterFold : CoreToFullSsa.program execution.foldChecked.p external = some folded)
-    (afterInline : CoreToFullSsa.program execution.inlineChecked.p external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (afterFold : CoreToFullSsa.program (funIndex := none) execution.foldChecked.p external = some folded)
+    (afterInline : CoreToFullSsa.program (funIndex := none) execution.inlineChecked.p external = some target)
     (inlineKeys : InlineTco.CheckedKeys execution.foldChecked)
     (outside : ∀ m n a pc, external m n a ≠ .function pc)
     (foldChecks : OptFold.StaticInput contract execution.begun external)
     (inlineChecks : InlineTco.StaticInput execution.foldChecked external) :
     ProductionOptStage contract source target := by
-  have begun : CoreToFullSsa.program execution.begun.p external = some source :=
+  have begun : CoreToFullSsa.program (funIndex := none) execution.begun.p external = some source :=
     (execution.begin_lowering external).trans before
-  have foldCode : CoreToFullSsa.program execution.folded.p external = some folded := by
+  have foldCode : CoreToFullSsa.program (funIndex := none) execution.folded.p external = some folded := by
     simpa only [Pipeline.checkpoint_preserves_program execution.foldCheck] using afterFold
-  have inlineCode : CoreToFullSsa.program execution.inlined.p external = some target := by
+  have inlineCode : CoreToFullSsa.program (funIndex := none) execution.inlined.p external = some target := by
     simpa only [Pipeline.checkpoint_preserves_program execution.inlineCheck] using afterInline
   have fold : ProductionOptStage contract source folded :=
     .ofOptFoldStatic execution.foldRun begun foldCode outside foldChecks
@@ -69,14 +69,14 @@ theorem OptimizerPrefix.foldStage_resumable {World : Type} (runtime : Runtime Wo
     {p output : ssa.SsaProgram} {plan : witness.ProgramWitness} {stats : opt.OptStats}
     (execution : OptimizerPrefix.Execution p plan output stats)
     {external : Exports} {source folded : Program}
-    (before : CoreToFullSsa.program p external = some source)
-    (afterFold : CoreToFullSsa.program execution.foldChecked.p external = some folded)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (afterFold : CoreToFullSsa.program (funIndex := none) execution.foldChecked.p external = some folded)
     (outside : ∀ m n a pc, external m n a ≠ .function pc)
     (foldChecks : OptFold.StaticInput contract execution.begun external) :
     Top.StageResumable runtime external none p execution.foldChecked.p := by
-  have begun : CoreToFullSsa.program execution.begun.p external = some source :=
+  have begun : CoreToFullSsa.program (funIndex := none) execution.begun.p external = some source :=
     (execution.begin_lowering external).trans before
-  have foldCode : CoreToFullSsa.program execution.folded.p external = some folded := by
+  have foldCode : CoreToFullSsa.program (funIndex := none) execution.folded.p external = some folded := by
     simpa only [Pipeline.checkpoint_preserves_program execution.foldCheck] using afterFold
   have stage : ProductionOptStageR contract source folded :=
     .ofOptFoldStatic execution.foldRun begun foldCode outside foldChecks

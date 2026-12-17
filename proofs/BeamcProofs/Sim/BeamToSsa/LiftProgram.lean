@@ -947,14 +947,14 @@ point and its module comes from the same BEAM program used to prepare it. -/
 theorem lifted_program_callee {prog : BeamcCore.Lift.beam.BeamProgram}
     {p : ssa.SsaProgram} {external : Exports} {code : FullSsa.Program}
     (compiled : lift_program prog = ok (.Ok p))
-    (projected : CoreToFullSsa.program p external = some code)
+    (projected : CoreToFullSsa.program (funIndex := none) p external = some code)
     {id : ssa.FuncId} {f : ssa.SsaFunction}
     (row : p.functions.val[id.val]? = some f) :
     ∃ (plan : Plan) (info : ssa.program.FuncInfo) (m : beam.BeamModule) (pc : Nat),
       lift_prepare prog = ok (.Ok plan) ∧
       plan.ctx.funcs.val[id.val]? = some info ∧ prog.modules.val[info.module.val]? = some m ∧
       f.fun_atom = info.fun_atom ∧ f.arity = UScalar.cast .U16 info.arity ∧
-      (CoreToFullSsa.programLink p).callee id = some (f, pc) ∧
+      (CoreToFullSsa.programLink (funIndex := none) p).callee id = some (f, pc) ∧
       code.atomTable = plan.ctx.atoms.names.val ∧
       f.param_types.val = List.replicate info.arity.val .Term ∧
       BeamcCore.Lift.ssa.verify.verify_function f = ok (.Ok ()) ∧

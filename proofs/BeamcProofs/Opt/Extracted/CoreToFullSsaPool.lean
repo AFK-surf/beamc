@@ -101,7 +101,7 @@ private theorem fold_values (records : List ssa.SsaRecordDef) :
 the narrow check is a value. -/
 theorem literalTable_values {p : ssa.SsaProgram}
     (ok : ∀ k (hk : k < p.literals.val.length), PoolNodeOk p.literals.val[k] k) :
-    ∀ k, k < p.literals.val.length → ∃ v, (programLink p).literal k = some v := by
+    ∀ k, k < p.literals.val.length → ∃ v, (programLink (funIndex := none) p).literal k = some v := by
   intro k hk
   have all : AllValues (literalTable p) :=
     fold_values p.records.val p.literals.val #[] (fun j hj => by simp at hj)

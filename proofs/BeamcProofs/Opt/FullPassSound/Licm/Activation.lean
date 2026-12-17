@@ -103,8 +103,8 @@ theorem RoundActivation.selected_run {linked : LinkedHoistRound round source tar
 theorem LinkedHoistRound.linked_closures (linked : LinkedHoistRound round source target external)
     (fits : instructionCount round.source.blocks.val < 2 ^ 32)
     (rowsFit : round.source.blocks.val.length < 2 ^ 32) :
-    (CoreToFullSsa.programLink q).funs =
-      (roundLayout linked.edit round.candidates.val).closures (CoreToFullSsa.programLink p).funs := by
+    (CoreToFullSsa.programLink (funIndex := none) q).funs =
+      (roundLayout linked.edit round.candidates.val).closures (CoreToFullSsa.programLink (funIndex := none) p).funs := by
   have cols : ∀ row ∈ round.source.blocks.val, row.instrs.val.length ≤ 2 ^ 32 :=
     fun _ found => ((Gvn.block_instruction_width found).trans_lt fits).le
   have counts := round.capture_counts (reference_term_supported linked.original) rowsFit cols
@@ -115,8 +115,8 @@ theorem LinkedHoistRound.linked_closures (linked : LinkedHoistRound round source
 
 theorem RoundActivation.unchanged_code {linked : LinkedHoistRound round source target external}
     {state : State World} (activation : RoundActivation linked runtime state)
-    (closures : (CoreToFullSsa.programLink q).funs =
-      (roundLayout linked.edit round.candidates.val).closures (CoreToFullSsa.programLink p).funs)
+    (closures : (CoreToFullSsa.programLink (funIndex := none) q).funs =
+      (roundLayout linked.edit round.candidates.val).closures (CoreToFullSsa.programLink (funIndex := none) p).funs)
     (different : activation.start ≠ ⟨round.source.mod_atom.val, linked.edit.referenceBase⟩)
     {block : Block} (atPc : ReferenceInstructionAt activation.before state.frame.point.pc block) :
     (target.blocks state.currentModule)[(roundLayout linked.edit round.candidates.val) state.currentModule state.frame.point.pc]? =

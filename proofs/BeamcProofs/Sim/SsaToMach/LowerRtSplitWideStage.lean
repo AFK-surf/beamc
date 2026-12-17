@@ -22,8 +22,8 @@ variable {p : ssa.SsaProgram} {slot : Usize} {f g u : ssa.SsaFunction}
 
 /-- **The split code.** -/
 theorem splitCode (s : Setup p slot f g u) {external : FullMachine.Exports} {TT UU : FullSsa.Program}
-    (hT : program (replaceFunction p slot g) external = some TT)
-    (hU : program (replaceFunction p slot u) external = some UU) (ff : FFacts f) (fu : FUses f)
+    (hT : program (funIndex := none) (replaceFunction p slot g) external = some TT)
+    (hU : program (funIndex := none) (replaceFunction p slot u) external = some UU) (ff : FFacts f) (fu : FUses f)
     (total : TransferTotal u)
     (extNone : ∀ n a pc, external u.mod_atom.val n a = .function pc → False)
     {World : Type} (runtime : Runtime World) :
@@ -49,16 +49,16 @@ theorem splitCode (s : Setup p slot f g u) {external : FullMachine.Exports} {TT 
   entry := Entry.entry s hT hU ff extNone
 
 theorem entry_eq (s : Setup p slot f g u) {external : FullMachine.Exports} {TT UU : FullSsa.Program}
-    (hT : program (replaceFunction p slot g) external = some TT)
-    (hU : program (replaceFunction p slot u) external = some UU)
+    (hT : program (funIndex := none) (replaceFunction p slot g) external = some TT)
+    (hU : program (funIndex := none) (replaceFunction p slot u) external = some UU)
     (call : BeamcProofs.Opt.FullPassSound.ExportedCall) : call.entry TT = call.entry UU := by
   unfold BeamcProofs.Opt.FullPassSound.ExportedCall.entry
   rw [exports_eq s.twinProgs hT hU]
 
 /-- **`T ⊑ U`.** The split program is a resumable stage of the padded program. -/
 theorem split_stage (s : Setup p slot f g u) {external : FullMachine.Exports} {TT UU : FullSsa.Program}
-    (hT : program (replaceFunction p slot g) external = some TT)
-    (hU : program (replaceFunction p slot u) external = some UU) (ff : FFacts f) (fu : FUses f)
+    (hT : program (funIndex := none) (replaceFunction p slot g) external = some TT)
+    (hU : program (funIndex := none) (replaceFunction p slot u) external = some UU) (ff : FFacts f) (fu : FUses f)
     (total : ∀ h ∈ (replaceFunction p slot u).functions.val, TransferTotal h)
     (extNone : ∀ n a pc, external u.mod_atom.val n a = .function pc → False)
     {World : Type} (runtime : Runtime World) :
@@ -79,9 +79,9 @@ theorem split_stage (s : Setup p slot f g u) {external : FullMachine.Exports} {T
 /-- **`split_wide_ops` is a resumable stage**: the program with the split function refines the
 original program. -/
 theorem wide_stage (s : Setup p slot f g u) {external : FullMachine.Exports} {S TT UU : FullSsa.Program}
-    (hS : program p external = some S)
-    (hT : program (replaceFunction p slot g) external = some TT)
-    (hU : program (replaceFunction p slot u) external = some UU) (ff : FFacts f) (fu : FUses f)
+    (hS : program (funIndex := none) p external = some S)
+    (hT : program (funIndex := none) (replaceFunction p slot g) external = some TT)
+    (hU : program (funIndex := none) (replaceFunction p slot u) external = some UU) (ff : FFacts f) (fu : FUses f)
     (total : ∀ h ∈ (replaceFunction p slot u).functions.val, TransferTotal h)
     (outside : LowerRtReductionLink.ExternalOutside external f.mod_atom.val)
     {World : Type} (runtime : Runtime World) :

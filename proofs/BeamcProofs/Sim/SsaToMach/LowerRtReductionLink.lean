@@ -158,8 +158,8 @@ private theorem relocation {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFu
 
 theorem strip_reference {p : ssa.SsaProgram} {slot : Usize} {f : ssa.SsaFunction}
     (atSlot : p.functions.val[slot.val]? = some f) {source : FullSsa.Program} {external : Exports}
-    (run : CoreToFullSsa.program p external = some source) :
-    ∃ target, CoreToFullSsa.program (replaceFunction p slot (strip policy f))
+    (run : CoreToFullSsa.program (funIndex := none) p external = some source) :
+    ∃ target, CoreToFullSsa.program (funIndex := none) (replaceFunction p slot (strip policy f))
       ((stripEdit policy atSlot).pcLayout.exports external) = some target := by
   let edit := stripEdit policy atSlot
   apply Gvn.reference_program_after_edit edit run (strip_closures policy atSlot)
@@ -167,7 +167,7 @@ theorem strip_reference {p : ssa.SsaProgram} {slot : Usize} {f : ssa.SsaFunction
     edit.selected_locations.1
   have moved := relocation (funIndex := none) policy atSlot
   change ∃ body, CoreToFullSsa.function (strip policy f) edit.referenceBase (fun _ => none)
-    (CoreToFullSsa.programLink (replaceFunction p slot (strip policy f))) = some body
+    (CoreToFullSsa.programLink (funIndex := none) (replaceFunction p slot (strip policy f))) = some body
   apply Gvn.reference_function_success (entry := stripBlock policy original.entry)
   · have read : f.blocks.val[0]? = some original.entry := by
       simpa only [List.head?_eq_getElem?] using original.entryRead
@@ -204,10 +204,10 @@ theorem strip_reference {p : ssa.SsaProgram} {slot : Usize} {f : ssa.SsaFunction
       have same := moved.terminator original.entry.params.val b.term
       rw [translated] at same
       change ((CoreToFullSsa.term (strip policy f) edit.referenceBase original.entry.params.val
-        (fun _ => none) b.term (CoreToFullSsa.programLink (replaceFunction p slot (strip policy f)))).map
+        (fun _ => none) b.term (CoreToFullSsa.programLink (funIndex := none) (replaceFunction p slot (strip policy f)))).map
         FullSsa.Block.control) = _ at same
       cases result : CoreToFullSsa.term (strip policy f) edit.referenceBase original.entry.params.val
-        (fun _ => none) b.term (CoreToFullSsa.programLink (replaceFunction p slot (strip policy f))) with
+        (fun _ => none) b.term (CoreToFullSsa.programLink (funIndex := none) (replaceFunction p slot (strip policy f))) with
       | none => simp [result] at same
       | some term => exact ⟨term, result⟩
 
@@ -357,7 +357,7 @@ theorem matched_row
 
 
 variable {source target : FullSsa.Program} {external : Exports}
-  (before : CoreToFullSsa.program p external = some source)
+  (before : CoreToFullSsa.program (funIndex := none) p external = some source)
 
 include before in
 private theorem selected_code :
@@ -372,7 +372,7 @@ theorem omitted_instruction {m pc : Nat} (omitted : keepPc m pc = false) :
     ∃ (code : ReferenceFunctionCode source f (edit).referenceBase) (instruction : ssa.SsaInstr) (block : FullSsa.Block),
       (source.blocks m)[pc]? = some block ∧
       CoreToFullSsa.instr f (edit).referenceBase code.entry.params.val instruction code.link = some block ∧
-      policy.keepInstruction instruction = false ∧ code.link = CoreToFullSsa.programLink p := by
+      policy.keepInstruction instruction = false ∧ code.link = CoreToFullSsa.programLink (funIndex := none) p := by
   have sameModule : m = f.mod_atom.val := by
     by_contra different
     rw [(edit).keepPc_other_module _ _ _ different] at omitted
@@ -411,7 +411,7 @@ theorem omitted_instruction {m pc : Nat} (omitted : keepPc m pc = false) :
 
 include before in
 theorem relocated_read {m pc : Nat} {block : FullSsa.Block}
-    (after : CoreToFullSsa.program normalized (PcLayout.exports place external) = some target)
+    (after : CoreToFullSsa.program (funIndex := none) normalized (PcLayout.exports place external) = some target)
     (read : (source.blocks m)[pc]? = some block) (keepHere : keepPc m pc = true) :
     (target.blocks m)[place m pc]? = some (rewriteBlock (place m) id block) := by
   obtain ⟨g, base, old, _, moduleEq, location, oldResolve, oldLink, inside, cell⟩ :=
@@ -477,7 +477,7 @@ local elab "functionEnd%" : term => do
 private abbrev functionsEnd := functionEnd%
 
 private theorem module_size {core : ssa.SsaProgram} {outside : Exports}
-    {program : FullSsa.Program} (built : CoreToFullSsa.program core outside = some program) (m : Nat) :
+    {program : FullSsa.Program} (built : CoreToFullSsa.program (funIndex := none) core outside = some program) (m : Nat) :
     (program.blocks m).size = functionsEnd (moduleFunctions core m) 0 :=
   CoreToFullSsa.programWith_module_size CoreToFullSsa.referenceMember_sized
     (member := CoreToFullSsa.referenceMember) built m
@@ -601,7 +601,7 @@ theorem strip_compact_with {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFu
   exact ⟨blocks, tables.1.symm, tables.2.2.symm, tables.2.1.symm⟩
 
 include before in
-private theorem relocated_size (after : CoreToFullSsa.program normalized
+private theorem relocated_size (after : CoreToFullSsa.program (funIndex := none) normalized
       (PcLayout.exports place external) = some target) (m : Nat) :
     (target.blocks m).size = place m (source.blocks m).size :=
   relocated_size_with policy atSlot CoreToFullSsa.referenceMember_sized
@@ -643,7 +643,7 @@ theorem keep_outside (m pc : Nat) (outside : (source.blocks m).size ≤ pc) : ke
   keep_outside_with policy atSlot (omitted_inside policy atSlot before) m pc outside
 
 include before in
-theorem strip_compact (after : CoreToFullSsa.program normalized
+theorem strip_compact (after : CoreToFullSsa.program (funIndex := none) normalized
       (PcLayout.exports place external) = some target) :
     LowerRtReductionTrace.compact keepPc source = target :=
   strip_compact_with policy atSlot CoreToFullSsa.referenceMember_sized
@@ -658,7 +658,7 @@ variable (check : RuntimeCheck)
 
 theorem keep_safe {p : ssa.SsaProgram} {slot : Usize} {f : ssa.SsaFunction}
     (atSlot : p.functions.val[slot.val]? = some f) {source : FullSsa.Program} {external : Exports}
-    (before : CoreToFullSsa.program p external = some source) :
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source) :
     RemovesOnlyChecks ((stripEdit (checkFilter check) atSlot).keepPc
       (stripEdit (checkFilter check) atSlot).referenceBase) source := by
   intro m pc omitted
@@ -730,8 +730,8 @@ theorem compact_eq_of_layout {p : ssa.SsaProgram} {slot : Usize} {f output : ssa
       output.blocks.val.map policy.block = f.blocks.val.map policy.block)
     {external : Exports} (outside : ExternalOutside external f.mod_atom.val)
     {source target : FullSsa.Program}
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program (replaceFunction p slot output) external = some target) :
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) (replaceFunction p slot output) external = some target) :
     LowerRtReductionTrace.compact
       ((stripEdit policy (replacement_at atSlot output)).keepPc
         (stripEdit policy (replacement_at atSlot output)).referenceBase) target =
@@ -762,8 +762,8 @@ private theorem erased_finite (runtime : Runtime World)
       output.blocks.val.map (blockWithoutChecks check) = f.blocks.val.map (blockWithoutChecks check))
     {external : Exports} (outside : ExternalOutside external f.mod_atom.val)
     {source target : FullSsa.Program}
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program (replaceFunction p slot output) external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) (replaceFunction p slot output) external = some target)
     {s t : FullMachine.State World}
     (initial : EntryAgreement check atSlot output s t) :
     ObservableTraceRefines (executionTraces runtime target t) (executionTraces runtime source s) := by
@@ -781,8 +781,8 @@ theorem inserted_finite (runtime : Runtime World)
     (inserted : BeamcCore.LowerRt.lower_rt.insert_cycle_reductions f = .ok withReds)
     {external : Exports} (outside : ExternalOutside external f.mod_atom.val)
     {source target : FullSsa.Program}
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program (replaceFunction p slot withReds) external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) (replaceFunction p slot withReds) external = some target)
     {s t : FullMachine.State World}
     (initial : EntryAgreement .reductions atSlot withReds s t) :
     ObservableTraceRefines (executionTraces runtime target t) (executionTraces runtime source s) :=
@@ -796,8 +796,8 @@ theorem rebuilt_finite (runtime : Runtime World)
     (ran : LowerRtPlacement.rebuildHeapChecks f = .ok (.Ok rebuilt))
     {external : Exports} (outside : ExternalOutside external f.mod_atom.val)
     {source target : FullSsa.Program}
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program (replaceFunction p slot rebuilt) external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) (replaceFunction p slot rebuilt) external = some target)
     {s t : FullMachine.State World}
     (initial : EntryAgreement .heap atSlot rebuilt s t) :
     ObservableTraceRefines (executionTraces runtime target t) (executionTraces runtime source s) :=

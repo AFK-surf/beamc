@@ -24,21 +24,21 @@ structure LinkedPeephole (run : PeepholeExecution input output fi initial final)
   updated : ReferenceFunctionCode target run.updated run.replacement.referenceBase
   originalResolve : original.resolve = fun _ => none
   updatedResolve : updated.resolve = fun _ => none
-  originalLink : original.link = programLink input
-  updatedLink : updated.link = programLink output
+  originalLink : original.link = programLink (funIndex := none) input
+  updatedLink : updated.link = programLink (funIndex := none) output
   entryParams : updated.entry.params = original.entry.params
   entries : run.replacement.RelocatesEntries coordinates.layout
   externalEntries : ReferenceExternalEntries input external
-  closures : (programLink output).funs = coordinates.layout.closures (programLink input).funs
+  closures : (programLink (funIndex := none) output).funs = coordinates.layout.closures (programLink (funIndex := none) input).funs
   linked : ReferenceLinkRelocation coordinates.layout run.original run.updated original.link updated.link
-  sourceTranslation : CoreToFullSsa.program input external = some source
-  targetTranslation : CoreToFullSsa.program output (coordinates.layout.exports external) = some target
+  sourceTranslation : CoreToFullSsa.program (funIndex := none) input external = some source
+  targetTranslation : CoreToFullSsa.program (funIndex := none) output (coordinates.layout.exports external) = some target
 
 /-- Reuse the production module linker for the actual Peephole output.
 The closure check is the same signature check used by Fold and DCE. -/
 theorem linked_peephole (coordinates : PeepholeCoordinates run)
-    (before : CoreToFullSsa.program input external = some source)
-    (after : CoreToFullSsa.program output (coordinates.layout.exports external) = some target)
+    (before : CoreToFullSsa.program (funIndex := none) input external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) output (coordinates.layout.exports external) = some target)
     (externalEntries : ReferenceExternalEntries input external)
     (checkedClosures : Dce.checkClosureDeclarations input output = true) :
     Nonempty (LinkedPeephole run coordinates source target external) := by
@@ -62,8 +62,8 @@ theorem linked_peephole (coordinates : PeepholeCoordinates run)
     atEntry (Nat.le_refl _)
   have entries : edit.RelocatesEntries coordinates.layout :=
     Licm.rowLayout.entries edit coordinates.column endAfterEntry
-  have closures : (programLink output).funs =
-      coordinates.layout.closures (programLink input).funs := by
+  have closures : (programLink (funIndex := none) output).funs =
+      coordinates.layout.closures (programLink (funIndex := none) input).funs := by
     apply reference_closures_of_preserved_counts coordinates.layout
       (fun _ _ found => edit.paired_functions found)
       (fun _ missing => edit.no_function_lookup missing)
@@ -134,7 +134,7 @@ theorem LinkedPeephole.emitted_reference_code {coordinates : PeepholeCoordinates
       (target.blocks run.updated.mod_atom.val)[blockPc run.updated run.replacement.referenceBase row +
         coordinates.column row column + offset]? = some compiled ∧
       CoreToFullSsa.instr run.updated run.replacement.referenceBase linked.original.entry.params.val
-        rewritten (programLink output) = some compiled := by
+        rewritten (programLink (funIndex := none) output) = some compiled := by
   obtain ⟨_, updated, _, atTarget, _, _⟩ := (coordinates.row found).code
   obtain ⟨rewritten, atInst, evaluated⟩ := coordinates.instruction_at found atTarget piece member
   obtain ⟨compiled, located, decoded⟩ := linked.updated.instruction_at atTarget atInst

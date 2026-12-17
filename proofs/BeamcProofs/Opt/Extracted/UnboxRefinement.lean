@@ -20,7 +20,7 @@ structure InstructionAt (p : ssa.SsaProgram) (f : ssa.SsaFunction)
   blockAt : f.blocks.val[row]? = some block
   instructionAt : block.instrs.val[position]? = some instruction
   pc : state.frame.point.pc = CoreToFullSsa.blockPc f base row + position
-  projection : CoreToFullSsa.codeAt program state = CoreToFullSsa.instr f base entry instruction (CoreToFullSsa.programLink p)
+  projection : CoreToFullSsa.codeAt program state = CoreToFullSsa.instr f base entry instruction (CoreToFullSsa.programLink (funIndex := none) p)
 
 /-- Relate each selected source argument to the target's current shadow
 value. Binding the corresponding phi arguments happens before the target
@@ -110,8 +110,8 @@ structure Linked (runtime : Runtime World) (source target : Program) (s₀ t₀ 
     {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts} {count : U32}
     (edit : Rewrite p q fi facts next count) where
   external : Exports
-  sourceProjection : CoreToFullSsa.program p external = some source
-  targetProjection : CoreToFullSsa.program q external = some target
+  sourceProjection : CoreToFullSsa.program (funIndex := none) p external = some source
+  targetProjection : CoreToFullSsa.program (funIndex := none) q external = some target
   related : State World → State World → Prop
   initial : related s₀ t₀
   sites : ∀ s t, PairedReachable (step runtime source) (step runtime target) s₀ t₀ s t →

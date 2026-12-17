@@ -318,7 +318,7 @@ theorem StateRel.eraseAll (core : ssa.SsaProgram) (s : State World) (q : NoRefer
 Invalid once D1 adds handler terminators / extended rows to `CoreToFullSsa`. -/
 theorem reachable_no_handlers {core : ssa.SsaProgram} {external : Exports} {code : FullSsa.Program}
     {runtime : Runtime World} {s : State World}
-    (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program core external = some code)
+    (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program (funIndex := none) core external = some code)
     (reached : ProgramReachable runtime code s) :
     s.frame.handlers = [] ∧ ∀ c ∈ s.stack, c.frame.handlers = [] :=
   have q := BeamcProofs.Opt.FullPassSound.Gvn.empty_reference_handlers run reached
@@ -328,7 +328,7 @@ theorem reachable_no_handlers {core : ssa.SsaProgram} {external : Exports} {code
 exception edge. Invalid once D1 adds caught calls to `CoreToFullSsa`. -/
 theorem reachable_no_call_handler {core : ssa.SsaProgram} {external : Exports} {code : FullSsa.Program}
     {runtime : Runtime World} {s : State World}
-    (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program core external = some code)
+    (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program (funIndex := none) core external = some code)
     (reached : ProgramReachable runtime code s) :
     ∀ c ∈ s.stack, c.callHandler = none :=
   have q := BeamcProofs.Opt.FullPassSound.Gvn.empty_reference_handlers run reached
@@ -337,7 +337,7 @@ theorem reachable_no_call_handler {core : ssa.SsaProgram} {external : Exports} {
 /-- Both invariants together, in the form the step proof uses. -/
 theorem reachable_quiet {core : ssa.SsaProgram} {external : Exports} {code : FullSsa.Program}
     {runtime : Runtime World} {s : State World}
-    (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program core external = some code)
+    (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program (funIndex := none) core external = some code)
     (reached : ProgramReachable runtime code s) : NoReferenceHandlers s :=
   ⟨(reachable_no_handlers run reached).1, fun c m =>
     ⟨(reachable_no_handlers run reached).2 c m, reachable_no_call_handler run reached c m⟩⟩
@@ -888,7 +888,7 @@ theorem prog_live_of {f : ssa.SsaFunction} {base b k : Nat} {blk e : ssa.SsaBloc
 
 /-- A code point names one position of one placed function, so the registers live there are
 those of that position. -/
-theorem prog_live_site (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program core external = some code)
+theorem prog_live_site (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program (funIndex := none) core external = some code)
     {f : ssa.SsaFunction} {base b k : Nat} {blk e : ssa.SsaBlock}
     (fAt : ModuleFunctionAt core f base) (head : f.blocks.val.head? = some e)
     (hb : f.blocks.val[b]? = some blk) (hk : k ≤ blk.instrs.val.length) {r : Nat}
@@ -941,7 +941,7 @@ theorem read_live {f : ssa.SsaFunction} {base b k : Nat} {blk e : ssa.SsaBlock}
   · rfl
 
 /-- One instruction of a placed function. -/
-theorem instr_step (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program core external = some code)
+theorem instr_step (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program (funIndex := none) core external = some code)
     (runtime : Runtime World) {s1 s2 : State World}
     (sim : Similar core (ProgLive core s1.frame.point) s1 s2) (q : NoReferenceHandlers s1)
     {f : ssa.SsaFunction} {base row column : Nat} {block : ssa.SsaBlock} {source : ssa.SsaInstr}
@@ -1025,7 +1025,7 @@ theorem instr_step (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program core e
     all_goals exact callCase _ rfl (by simp)
 
 /-- The terminator of a placed block. -/
-theorem term_step (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program core external = some code)
+theorem term_step (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program (funIndex := none) core external = some code)
     (runtime : Runtime World) {s1 s2 : State World}
     (sim : Similar core (ProgLive core s1.frame.point) s1 s2) (q : NoReferenceHandlers s1)
     {f : ssa.SsaFunction} {base row : Nat} {block : ssa.SsaBlock} {t : Term}
@@ -1102,7 +1102,7 @@ theorem term_step (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program core ex
 /-- **`LiveStepSound`.** A reachable state of the translated program and any state related to it
 take related steps. The statement carries no handler premise: the current proof derives the
 empty handler stacks from reachability (`reachable_quiet`); after D1 only the proof changes. -/
-theorem live_step (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program core external = some code)
+theorem live_step (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program (funIndex := none) core external = some code)
     (total : ∀ f ∈ core.functions.val, TransferTotal f) (runtime : Runtime World)
     {s1 s2 : State World} (rel : StateRel core s1 s2) (reached : ProgramReachable runtime code s1) :
     StepRel core (FullSsa.step runtime code s1) (FullSsa.step runtime code s2) := by
@@ -1144,7 +1144,7 @@ theorem live_step (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program core ex
 /-- `live_step` for a lowered program every function of which the `verify_lower_rt` checker
 accepted (what `lower_rt` runs on each function). -/
 theorem live_step_of_verify
-    (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program core external = some code)
+    (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program (funIndex := none) core external = some code)
     (checked : ∀ f ∈ core.functions.val, ∃ (lv : lower_rt.Liveness) (webs : lower_rt.BsWebs)
       (sps : Slice BeamcCore.Mach.lower_rt.Safepoint),
       lower_rt.stackmap_check.verify_lower_rt f lv webs sps = ok (.Ok ()))
@@ -1157,7 +1157,7 @@ theorem live_step_of_verify
 
 /-- `LiveStepSound` as a simulation without stutter: a run that keeps only the live registers
 (target) is matched step for step by a reachable run of the translated program (source). -/
-def liveSimulation (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program core external = some code)
+def liveSimulation (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program (funIndex := none) core external = some code)
     (total : ∀ f ∈ core.functions.val, TransferTotal f) (runtime : Runtime World) :
     StutteringSimulation (FullSsa.step runtime code) (FullSsa.step runtime code) where
   related t s := StateRel core s t ∧ ProgramReachable runtime code s
@@ -1186,7 +1186,7 @@ def liveSimulation (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program core e
 
 /-- `liveSimulation` under scheduler resumption (`Top.resumeStep`). -/
 def liveSimulationResumed
-    (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program core external = some code)
+    (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program (funIndex := none) core external = some code)
     (total : ∀ f ∈ core.functions.val, TransferTotal f) (runtime : Runtime World) :
     StutteringSimulation (BeamcProofs.Top.resumeStep (FullSsa.step runtime code))
       (BeamcProofs.Top.resumeStep (FullSsa.step runtime code)) :=
@@ -1194,7 +1194,7 @@ def liveSimulationResumed
 
 /-- A target state that gets stuck is matched by a source that gets stuck at once. -/
 theorem live_stuck_matches
-    (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program core external = some code)
+    (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program (funIndex := none) core external = some code)
     (total : ∀ f ∈ core.functions.val, TransferTotal f) (runtime : Runtime World)
     {t s : State World} (related : (liveSimulation run total runtime).related t s)
     (stuck : FullSsa.step runtime code t = .stuck) :
@@ -1209,7 +1209,7 @@ theorem live_stuck_matches
 /-- **`LiveStepSound` as a hop** (`ResumableHop`, rule R9): from a reachable source state and
 any target state related to it (for example the source with its dead registers erased,
 `StateRel.eraseDead`), the target refines the source resumably. -/
-def liveHop (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program core external = some code)
+def liveHop (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program (funIndex := none) core external = some code)
     (total : ∀ f ∈ core.functions.val, TransferTotal f) (runtime : Runtime World)
     {sourceStart targetStart : State World} (reached : ProgramReachable runtime code sourceStart)
     (rel : StateRel core sourceStart targetStart) :
@@ -1219,7 +1219,7 @@ def liveHop (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program core external
     (fun related stuck => live_stuck_matches run total runtime related stuck)
 
 /-- The hop from a valid exported entry: both runs start at the same initial state. -/
-def liveHopEntry (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program core external = some code)
+def liveHopEntry (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program (funIndex := none) core external = some code)
     (total : ∀ f ∈ core.functions.val, TransferTotal f) (runtime : Runtime World)
     (call : BeamcProofs.Opt.FullPassSound.ExportedCall) (process : Process World)
     (point : FullMachine.Point) (valid : call.ValidFor code) (entry : call.entry code = some point) :

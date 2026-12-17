@@ -263,8 +263,8 @@ noncomputable def erasedHop (check : RuntimeCheck) (runtime : Runtime World)
       output.blocks.val.map (blockWithoutChecks check) = f.blocks.val.map (blockWithoutChecks check))
     {external : Exports} (outside : ExternalOutside external f.mod_atom.val)
     {source target : FullSsa.Program}
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program (replaceFunction p slot output) external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) (replaceFunction p slot output) external = some target)
     {s t : FullMachine.State World}
     (initial : EntryAgreement check atSlot output s t) :
     ResumableHop (FullSsa.step runtime target) (FullSsa.step runtime source) t s :=
@@ -281,8 +281,8 @@ noncomputable def inserted_hop (runtime : Runtime World)
     (inserted : BeamcCore.LowerRt.lower_rt.insert_cycle_reductions f = .ok withReds)
     {external : Exports} (outside : ExternalOutside external f.mod_atom.val)
     {source target : FullSsa.Program}
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program (replaceFunction p slot withReds) external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) (replaceFunction p slot withReds) external = some target)
     {s t : FullMachine.State World}
     (initial : EntryAgreement .reductions atSlot withReds s t) :
     ResumableHop (FullSsa.step runtime target) (FullSsa.step runtime source) t s :=
@@ -297,8 +297,8 @@ noncomputable def rebuilt_hop (runtime : Runtime World)
     (ran : LowerRtPlacement.rebuildHeapChecks f = .ok (.Ok rebuilt))
     {external : Exports} (outside : ExternalOutside external f.mod_atom.val)
     {source target : FullSsa.Program}
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program (replaceFunction p slot rebuilt) external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) (replaceFunction p slot rebuilt) external = some target)
     {s t : FullMachine.State World}
     (initial : EntryAgreement .heap atSlot rebuilt s t) :
     ResumableHop (FullSsa.step runtime target) (FullSsa.step runtime source) t s :=
@@ -333,8 +333,8 @@ theorem erased_stage (check : RuntimeCheck) (runtime : Runtime World)
       output.blocks.val.map (blockWithoutChecks check) = f.blocks.val.map (blockWithoutChecks check))
     {external : Exports} (outside : ExternalOutside external f.mod_atom.val)
     {source target : FullSsa.Program}
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program (replaceFunction p slot output) external = some target) :
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) (replaceFunction p slot output) external = some target) :
     StageResumable runtime external none p (replaceFunction p slot output) := by
   have code := compact_eq_of_layout (checkFilter check) atSlot shape outside before after
   refine ⟨source, target, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt_of_program before,
@@ -359,8 +359,8 @@ theorem inserted_stage (runtime : Runtime World)
     (inserted : BeamcCore.LowerRt.lower_rt.insert_cycle_reductions f = .ok withReds)
     {external : Exports} (outside : ExternalOutside external f.mod_atom.val)
     {source target : FullSsa.Program}
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program (replaceFunction p slot withReds) external = some target) :
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) (replaceFunction p slot withReds) external = some target) :
     StageResumable runtime external none p (replaceFunction p slot withReds) :=
   erased_stage .reductions runtime atSlot (LowerRtPlacement.insert_cycle_reductions_layout inserted)
     outside before after
@@ -372,8 +372,8 @@ theorem rebuilt_stage (runtime : Runtime World)
     (ran : LowerRtPlacement.rebuildHeapChecks f = .ok (.Ok rebuilt))
     {external : Exports} (outside : ExternalOutside external f.mod_atom.val)
     {source target : FullSsa.Program}
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program (replaceFunction p slot rebuilt) external = some target) :
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) (replaceFunction p slot rebuilt) external = some target) :
     StageResumable runtime external none p (replaceFunction p slot rebuilt) :=
   erased_stage .heap runtime atSlot (LowerRtPlacement.rebuild_heap_checks_layout ran)
     outside before after

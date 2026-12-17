@@ -812,7 +812,7 @@ theorem production_selected_native_refines_raw
     (plannedLift : ∀ (i : Usize) f localLits,
       planned.val[i.val]? = some f → locals.val[i.val]? = some localLits →
         lift_planned plan i = ok (.Ok (f, localLits)))
-    (projectedSSA : LiftSsaExt.program seq external = some target)
+    (projectedSSA : LiftSsaExt.program (funIndex := none) seq external = some target)
     (projectedSource : projectModules link plan literals = some (raw, names))
     (nativeSelection : EndToEnd.TraceSelection I abi runtime reds costs
       (SsaToMach.FullTrace.step runtime (LiftVertical.project target) layout))
@@ -824,7 +824,7 @@ theorem production_selected_native_refines_raw
     (compatible : EncodingCompatible (forward names) runtime worldMap)
     (covered : ∀ s, Reachable (sourceStep runtime raw) entry s →
       ∀ ins, raw.fetch s.frame.point = some ins → SiteCondition names runtime s ins worldMap) :
-    seq = parallel ∧ LiftSsaExt.program parallel external = some target ∧
+    seq = parallel ∧ LiftSsaExt.program (funIndex := none) parallel external = some target ∧
       RenamedObservableRefines names (EndToEnd.SelectedTrace nativeSelection.group nativeSelection.stops native)
         (fun events => ∃ fuel, (TracedStep.run (sourceStep runtime raw) fuel entry).1 = events) := by
   obtain ⟨same, linked, nativeRefines⟩ := LiftReverse.production_selected_native_refines_beam

@@ -25,7 +25,7 @@ def ReferenceReadsDefined (code : ReferenceFunctionCode program f base)
 theorem ReferenceReadsDefined.of_installed
     {input : ssa.SsaProgram} {round : opt.facts.Facts}
     (placed : InstalledCodePlacement input f base)
-    (resolver : code.resolve = fun _ => none) (link : code.link = CoreToFullSsa.programLink input)
+    (resolver : code.resolve = fun _ => none) (link : code.link = CoreToFullSsa.programLink (funIndex := none) input)
     (shapes : FoldEntryShapes input) (rowsFit : f.blocks.val.length < 2 ^ 32)
     (activation : ∀ {state}, ProgramReachable runtime program state →
       Nonempty (InstalledActivation input round runtime program state)) :

@@ -16,8 +16,8 @@ variable {p q : ssa.SsaProgram} {fi : Usize}
   {layout : Layout f f'} {hwf : RuProgramWf p fi external}
   {hfi : p.functions.val[fi.val]? = some f}
   {hq : q = { p with functions := p.functions.set fi f' }}
-  {hsrc : CoreToFullSsa.program p external = some source}
-  {htgt : CoreToFullSsa.program q external = some target}
+  {hsrc : CoreToFullSsa.program (funIndex := none) p external = some source}
+  {htgt : CoreToFullSsa.program (funIndex := none) q external = some target}
 
 private theorem placed_offset {base pc : Nat} (position : Nat) (lower : base ≤ pc) :
     base + (pc - base + position) = pc + position := by omega

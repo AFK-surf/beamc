@@ -25,7 +25,7 @@ private theorem source_ids : FunctionIds prepared.p := by
   | succ i => simp at selected
 
 private theorem export_arity {source : Program}
-    (lowered : CoreToFullSsa.program prepared.p external = some source) :
+    (lowered : CoreToFullSsa.program (funIndex := none) prepared.p external = some source) :
     ExportArity prepared.p source withLoopHeader := by
   apply export_arity_of_table lowered source_ids (fi := 0#usize) rfl (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify after_verified)
   · intro m n a id named _ f selected
@@ -41,7 +41,7 @@ private theorem export_arity {source : Program}
     cases impossible
 
 private theorem dce_checks {source : Program}
-    (lowered : CoreToFullSsa.program prepared.p external = some source)
+    (lowered : CoreToFullSsa.program (funIndex := none) prepared.p external = some source)
     (run : DceExecution prepared.p stable.p 0#usize) : Dce.StaticInput run source := by
   have same : withLoopHeader = run.original := Option.some.inj run.sourceAt
   refine ⟨same ▸ (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify after_verified), ?_, ?_, ?_, ?_, ?_, source_ids, same ▸ export_arity lowered⟩
@@ -71,8 +71,8 @@ private theorem no_schedule : Cleanup.NoSchedulableArithmetic tcoAfterFn := by
     cases impossibleResult
 
 private theorem cleanup_checks {source target : Program}
-    (before : CoreToFullSsa.program prepared.p external = some source)
-    (after : CoreToFullSsa.program stable.p external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) prepared.p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) stable.p external = some target)
     (phases : Cleanup.Execution withLoopHeader tcoAfterFn) :
     Nonempty (Cleanup.StaticInput prepared.p 0#usize phases external source) := by
   rcases phases with ⟨first, merged, pruned, swept, _, pruneFirst, merge, pruneSecond,
@@ -113,8 +113,8 @@ private theorem cleanup_checks {source target : Program}
     ⟨si.declarations, si.omitted, si.ids, si.exported⟩⟩
 
 theorem first_pre_checks {source target : Program}
-    (before : CoreToFullSsa.program prepared.p external = some source)
-    (after : CoreToFullSsa.program stable.p external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) prepared.p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) stable.p external = some target)
     (phases : ScalarPre.Execution prepared.p stable.p 0#usize prepared.fx stable.fx) :
     Nonempty (ScalarPre.StaticInput phases external) := by
   rcases phases with ⟨cmp, cmpInput, cmpFacts, _, reset, compare, foldInput, _, fixed,

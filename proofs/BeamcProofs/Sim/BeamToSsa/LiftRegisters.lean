@@ -241,7 +241,7 @@ theorem cons_get_dispatch (state allocated : LiftState) (input : LiftInput) (ind
 at its computed terminator PC in the actual projected program. -/
 theorem compacted_return_position {source : alloc.vec.Vec ssa.SsaBlock}
     {f : ssa.SsaFunction} {p : ssa.SsaProgram} {external : Exports} {program : FullSsa.Program}
-    (installed : f ∈ p.functions.val) (projected : CoreToFullSsa.program p external = some program)
+    (installed : f ∈ p.functions.val) (projected : CoreToFullSsa.program (funIndex := none) p external = some program)
     (fits : source.val.length < ssa.verify.NONE.val)
     (compacted : ssa.verify.compact_and_mark_loops_core source = ok (.Ok f.blocks))
     {i : Nat} {original : ssa.SsaBlock} {values : alloc.vec.Vec ssa.ValId}
@@ -483,7 +483,7 @@ FullSSA terminator PC whenever its block remains reachable. -/
 theorem return_dispatch_linked {p : ssa.SsaProgram} {external : Exports} {program : FullSsa.Program}
     (state emitted : LiftState) (input : LiftInput) (index block : Usize)
     {f : ssa.SsaFunction} (installed : f ∈ p.functions.val)
-    (projected : CoreToFullSsa.program p external = some program)
+    (projected : CoreToFullSsa.program (funIndex := none) p external = some program)
     {ins : beam.BeamInstr} {current : U32} {value : ssa.ValId}
     (atIndex : input.m.code.val[index.val]? = some ins) (opcode : ins.opcode = 19#u16)
     (active : state.cur = some current) (binding : state.regs.val[0]? = some (some value))
@@ -497,7 +497,7 @@ theorem return_dispatch_linked {p : ssa.SsaProgram} {external : Exports} {progra
       (program.blocks f.mod_atom.val)[CoreToFullSsa.blockPc f base dense.val + final.instrs.val.length]? =
         some (.control (.retMany [CoreToFullSsa.operand entry value])) := by
   obtain ⟨after, output, dispatch, _, row, _, operands, returned, contents⟩ :=
-    return_dispatch state input index block f 0 [] (fun _ => none) {}
+    return_dispatch state input index block f 0 [] (fun _ => none) { funIndex := none }
       atIndex opcode active binding inside
   have same := congrArg Prod.snd (Result.ok_injective (dispatch.symm.trans run))
   change after = emitted at same
@@ -561,7 +561,7 @@ its arguments. The linked program fetches that edge at the retained
 predecessor's actual terminator PC. -/
 theorem compacted_jump_position {source : alloc.vec.Vec ssa.SsaBlock}
     {f : ssa.SsaFunction} {p : ssa.SsaProgram} {external : Exports} {program : FullSsa.Program}
-    (installed : f ∈ p.functions.val) (projected : CoreToFullSsa.program p external = some program)
+    (installed : f ∈ p.functions.val) (projected : CoreToFullSsa.program (funIndex := none) p external = some program)
     (fits : source.val.length < ssa.verify.NONE.val)
     (compacted : ssa.verify.compact_and_mark_loops_core source = ok (.Ok f.blocks))
     {i : Nat} {origin dest : ssa.SsaBlock} {target : ssa.BlockId} {args : alloc.vec.Vec ssa.ValId}
@@ -775,13 +775,13 @@ theorem local_tail_dispatch (state : LiftState) (input : LiftInput) (index block
 Its actual projected terminator is located using the function layout. -/
 theorem compacted_local_tail_position {source : alloc.vec.Vec ssa.SsaBlock}
     {f callee : ssa.SsaFunction} {p : ssa.SsaProgram} {external : Exports} {program : FullSsa.Program}
-    (installed : f ∈ p.functions.val) (projected : CoreToFullSsa.program p external = some program)
+    (installed : f ∈ p.functions.val) (projected : CoreToFullSsa.program (funIndex := none) p external = some program)
     (fits : source.val.length < ssa.verify.NONE.val)
     (compacted : ssa.verify.compact_and_mark_loops_core source = ok (.Ok f.blocks))
     {i pc : Nat} {origin : ssa.SsaBlock} {id : ssa.FuncId} {args : alloc.vec.Vec ssa.ValId}
     (row : source.val[i]? = some origin) (reached : LiftReachability.Reachable source i)
     (tail : origin.term = .TailCallDirect id args)
-    (resolved : (CoreToFullSsa.programLink p).callee id = some (callee, pc))
+    (resolved : (CoreToFullSsa.programLink (funIndex := none) p).callee id = some (callee, pc))
     (sameModule : callee.mod_atom.val = f.mod_atom.val) (boxed : callee.conv = .Boxed)
     (arity : callee.param_types.val.length = args.val.length) :
     ∃ (base : Nat) (dense : U32) (final : ssa.SsaBlock) (entry : List ssa.ValId),
@@ -808,7 +808,7 @@ the projected program when the emitted block survives compaction. -/
 theorem local_tail_dispatch_linked {p : ssa.SsaProgram} {external : Exports}
     {program : FullSsa.Program} {f callee : ssa.SsaFunction}
     (installed : f ∈ p.functions.val)
-    (projected : CoreToFullSsa.program p external = some program)
+    (projected : CoreToFullSsa.program (funIndex := none) p external = some program)
     (state emitted : LiftState) (input : LiftInput) (index block : Usize)
     {ins : beam.BeamInstr} {label current : U32} {n : U64} {arity : beam.BeamArg}
     {id : ssa.FuncId} {args : alloc.vec.Vec ssa.ValId} {calleePc : Nat}
@@ -824,7 +824,7 @@ theorem local_tail_dispatch_linked {p : ssa.SsaProgram} {external : Exports}
     (fits : emitted.blocks.val.length < ssa.verify.NONE.val)
     (reached : LiftReachability.Reachable emitted.blocks current.val)
     (compacted : ssa.verify.compact_and_mark_loops_core emitted.blocks = ok (.Ok f.blocks))
-    (linked : (CoreToFullSsa.programLink p).callee id = some (callee, calleePc))
+    (linked : (CoreToFullSsa.programLink (funIndex := none) p).callee id = some (callee, calleePc))
     (sameModule : callee.mod_atom.val = f.mod_atom.val) (boxed : callee.conv = .Boxed)
     (sameArity : callee.param_types.val.length = args.val.length) :
     ∃ (base : Nat) (dense : U32) (final : ssa.SsaBlock) (entry : List ssa.ValId),

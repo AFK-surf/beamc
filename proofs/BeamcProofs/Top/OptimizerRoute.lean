@@ -43,9 +43,9 @@ structure OptimizerStaticRoute {World : Type} (runtime : Runtime World) (p q : s
   /-- [O] `OPT-CONTRACT` (Front K): the runtime satisfies it. -/
   valid : contract runtime
   /-- [O] `OPT-IN-LINK` (Front K): the lifted program is in the `CoreToFullSsa` domain. -/
-  before : CoreToFullSsa.program p external = some input
+  before : CoreToFullSsa.program (funIndex := none) p external = some input
   /-- [O] `OPT-OUT-LINK` (Front K): so is the optimizer output. -/
-  after : CoreToFullSsa.program q external = some target
+  after : CoreToFullSsa.program (funIndex := none) q external = some target
   /-- [O] `OPT-EXTERNAL` (Front K): imports have no code in the program. -/
   outside : ScalarPost.ExternalWithoutCode external
   /-- [O] `OPT-RTLINK` (Front K): the lifted program's atoms agree with the runtime's. -/
@@ -54,9 +54,9 @@ structure OptimizerStaticRoute {World : Type} (runtime : Runtime World) (p q : s
   the `CoreToFullSsa` domain. -/
   stagesLink : ∀ {stats}, opt.optimize_program_with_stats p plan = ok (.Ok (q, stats)) →
     ∀ execution : OptimizerPrefix.Execution p plan q stats,
-      (∃ code, CoreToFullSsa.program execution.foldChecked.p external = some code) ∧
-      (∃ code, CoreToFullSsa.program execution.inlineChecked.p external = some code) ∧
-      (∃ code, CoreToFullSsa.program execution.prepared.p external = some code)
+      (∃ code, CoreToFullSsa.program (funIndex := none) execution.foldChecked.p external = some code) ∧
+      (∃ code, CoreToFullSsa.program (funIndex := none) execution.inlineChecked.p external = some code) ∧
+      (∃ code, CoreToFullSsa.program (funIndex := none) execution.prepared.p external = some code)
   /-- [O] `OPT-FOLD` kind (a): K2 rows 1–4 (`opt_fold` on the lift output, prune / merge / dce
   of the fold cleanup). -/
   fold : ∀ {stats}, opt.optimize_program_with_stats p plan = ok (.Ok (q, stats)) →
@@ -97,7 +97,7 @@ theorem OptimizerStaticRoute.refines {World : Type} {runtime : Runtime World}
     {input target : FullSsa.Program} {lifted : LiftSsaExt.Program}
     (route : OptimizerStaticRoute runtime p q plan external input target)
     (ran : opt.optimize_program p plan = ok (.Ok q))
-    (linkedLift : LiftSsaExt.program p external = some lifted)
+    (linkedLift : LiftSsaExt.program (funIndex := none) p external = some lifted)
     {call : ExportedCall} {process : Process World} {sourcePoint targetPoint : Point}
     (callValid : call.ValidFor input) (sourceEntry : call.entry input = some sourcePoint)
     (targetEntry : call.entry target = some targetPoint) :

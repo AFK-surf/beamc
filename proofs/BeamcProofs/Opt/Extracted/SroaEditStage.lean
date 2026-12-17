@@ -113,8 +113,8 @@ theorem CallEdit.return_progress (code : ReferenceEditCode (edit.functionEdit p0
 section Code
 
 variable {external : Exports}
-  (lowS : CoreToFullSsa.program { p0 with functions := before } external = some source)
-  (lowT : CoreToFullSsa.program { p0 with functions := after } ((edit.layout p0).exports external) = some target)
+  (lowS : CoreToFullSsa.program (funIndex := none) { p0 with functions := before } external = some source)
+  (lowT : CoreToFullSsa.program (funIndex := none) { p0 with functions := after } ((edit.layout p0).exports external) = some target)
 include lowS lowT
 
 /-- **Every pair of the call edit progresses.** -/
@@ -427,8 +427,8 @@ theorem sroa_edit_stages {p q : ssa.SsaProgram} {facts updated : opt.facts.Facts
             (edit : CallEdit b c gi fi s.functions.len arity tuple),
             CallChain fi s.functions.len arity out.installed b → CallChain fi s.functions.len arity c s'.functions →
             ∀ {external : Exports} {source target : Program},
-              CoreToFullSsa.program { s with functions := b } external = some source →
-              CoreToFullSsa.program { s with functions := c } ((edit.layout s).exports external) = some target →
+              CoreToFullSsa.program (funIndex := none) { s with functions := b } external = some source →
+              CoreToFullSsa.program (funIndex := none) { s with functions := c } ((edit.layout s).exports external) = some target →
               ReferenceExternalEntries { s with functions := b } external →
               ∀ (code : ReferenceEditCode (edit.functionEdit s) source target), Room c → ScopeReady edit.caller →
               Recorded edit.caller tuple arity → TableRespects edit.types edit.substAfter →

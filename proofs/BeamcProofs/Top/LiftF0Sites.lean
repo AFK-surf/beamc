@@ -373,7 +373,7 @@ def LocalCalleeEntryF0 : Prop :=
     FnLift.local_callee site.state site.lifted.input lab site.bytecode = ok (.Ok callee) →
     LiftHopGeneric.LocalCallDecoded site.context n lab spc → n.val ≤ 255 →
     ∃ (g : ssa.SsaFunction) (tpc : Nat),
-      (CoreToFullSsa.programLink core).callee callee = some (g, tpc) ∧ g.mod_atom.val = site.fn.mod_atom.val ∧
+      (CoreToFullSsa.programLink (funIndex := none) core).callee callee = some (g, tpc) ∧ g.mod_atom.val = site.fn.mod_atom.val ∧
       g.conv = .Boxed ∧ g.param_types.val.length = n.val ∧
       ∀ values : List FullVal, values.length = n.val →
         CalleeEntry core lifted ⟨⟨site.fn.mod_atom.val, spc⟩, fun i => values[i]?, [], none⟩

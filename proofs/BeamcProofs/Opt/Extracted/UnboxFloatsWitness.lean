@@ -880,31 +880,31 @@ theorem floatPhi_unbox_run :
 /-! ### 4. Concrete `CoreToFullSsa.program` lowerings & `UnboxFloatsProgramWf` -/
 
 theorem floatPhi_source_isSome :
-    (CoreToFullSsa.program floatPhiProg noExternal).isSome = true := by rfl
+    (CoreToFullSsa.program (funIndex := none) floatPhiProg noExternal).isSome = true := by rfl
 
 theorem floatPhi_source_lower_exists :
-    ∃ source, CoreToFullSsa.program floatPhiProg noExternal = some source :=
+    ∃ source, CoreToFullSsa.program (funIndex := none) floatPhiProg noExternal = some source :=
   Option.isSome_iff_exists.mp floatPhi_source_isSome
 
 def floatPhiSource : Program :=
-  (CoreToFullSsa.program floatPhiProg noExternal).get floatPhi_source_isSome
+  (CoreToFullSsa.program (funIndex := none) floatPhiProg noExternal).get floatPhi_source_isSome
 
 theorem floatPhi_source_lower :
-    CoreToFullSsa.program floatPhiProg noExternal = some floatPhiSource := by
+    CoreToFullSsa.program (funIndex := none) floatPhiProg noExternal = some floatPhiSource := by
   simp [floatPhiSource]
 
 theorem floatPhi_target_isSome :
-    (CoreToFullSsa.program floatPhiTargetProg noExternal).isSome = true := by rfl
+    (CoreToFullSsa.program (funIndex := none) floatPhiTargetProg noExternal).isSome = true := by rfl
 
 theorem floatPhi_target_lower_exists :
-    ∃ target, CoreToFullSsa.program floatPhiTargetProg noExternal = some target :=
+    ∃ target, CoreToFullSsa.program (funIndex := none) floatPhiTargetProg noExternal = some target :=
   Option.isSome_iff_exists.mp floatPhi_target_isSome
 
 def floatPhiTarget : Program :=
-  (CoreToFullSsa.program floatPhiTargetProg noExternal).get floatPhi_target_isSome
+  (CoreToFullSsa.program (funIndex := none) floatPhiTargetProg noExternal).get floatPhi_target_isSome
 
 theorem floatPhi_target_lower :
-    CoreToFullSsa.program floatPhiTargetProg noExternal = some floatPhiTarget := by
+    CoreToFullSsa.program (funIndex := none) floatPhiTargetProg noExternal = some floatPhiTarget := by
   simp [floatPhiTarget]
 
 theorem floatPhi_wf : UnboxFloatsProgramWf floatPhiProg 0#usize noExternal where
@@ -1487,23 +1487,23 @@ theorem floatBoxReuse_unbox_run :
   rfl
 
 theorem floatBoxReuse_source_isSome :
-    (CoreToFullSsa.program floatBoxReuseProg noExternal).isSome = true := by rfl
+    (CoreToFullSsa.program (funIndex := none) floatBoxReuseProg noExternal).isSome = true := by rfl
 
 def floatBoxReuseSource : Program :=
-  (CoreToFullSsa.program floatBoxReuseProg noExternal).get floatBoxReuse_source_isSome
+  (CoreToFullSsa.program (funIndex := none) floatBoxReuseProg noExternal).get floatBoxReuse_source_isSome
 
 theorem floatBoxReuse_source_lower :
-    CoreToFullSsa.program floatBoxReuseProg noExternal = some floatBoxReuseSource := by
+    CoreToFullSsa.program (funIndex := none) floatBoxReuseProg noExternal = some floatBoxReuseSource := by
   simp [floatBoxReuseSource]
 
 theorem floatBoxReuse_target_isSome :
-    (CoreToFullSsa.program floatBoxReuseTargetProg noExternal).isSome = true := by rfl
+    (CoreToFullSsa.program (funIndex := none) floatBoxReuseTargetProg noExternal).isSome = true := by rfl
 
 def floatBoxReuseTarget : Program :=
-  (CoreToFullSsa.program floatBoxReuseTargetProg noExternal).get floatBoxReuse_target_isSome
+  (CoreToFullSsa.program (funIndex := none) floatBoxReuseTargetProg noExternal).get floatBoxReuse_target_isSome
 
 theorem floatBoxReuse_target_lower :
-    CoreToFullSsa.program floatBoxReuseTargetProg noExternal = some floatBoxReuseTarget := by
+    CoreToFullSsa.program (funIndex := none) floatBoxReuseTargetProg noExternal = some floatBoxReuseTarget := by
   simp [floatBoxReuseTarget]
 
 private theorem floatBoxReuse_isFloatBoxDef {v raw : ssa.ValId}

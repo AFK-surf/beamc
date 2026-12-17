@@ -199,7 +199,7 @@ theorem tco_paired_trace_refine (runtime : Runtime World) {p q : ssa.SsaProgram}
     {fi : Std.Usize} {before after : opt.facts.Facts} {count : Std.U32}
     (run : opt.tco.tco p fi before = ok (count, q, after))
     {external : Exports} {source target : Program}
-    (sourceLink : program p external = some source) (targetLink : program q external = some target)
+    (sourceLink : program (funIndex := none) p external = some source) (targetLink : program (funIndex := none) q external = some target)
     (layout : Relocation) (s₀ t₀ : State World) (start : StateAgreement layout s₀ t₀)
     (initialSame : q = p → s₀ = t₀)
     (covered : ∀ (output : TcoOutput p q fi) s t,
@@ -224,7 +224,7 @@ theorem tco_reachable_trace_refine (runtime : Runtime World) {p q : ssa.SsaProgr
     {fi : Std.Usize} {before after : opt.facts.Facts} {count : Std.U32}
     (run : opt.tco.tco p fi before = ok (count, q, after))
     {external : Exports} {source target : Program}
-    (sourceLink : program p external = some source) (targetLink : program q external = some target)
+    (sourceLink : program (funIndex := none) p external = some source) (targetLink : program (funIndex := none) q external = some target)
     (layout : Relocation) (s₀ t₀ : State World) (start : StateAgreement layout s₀ t₀)
     (initialSame : q = p → s₀ = t₀)
     (covered : ∀ (output : TcoOutput p q fi) s t,
@@ -239,7 +239,7 @@ theorem tco_program_trace_refine (runtime : Runtime World) {p q : ssa.SsaProgram
     {fi : Std.Usize} {before after : opt.facts.Facts} {count : Std.U32}
     (run : opt.tco.tco p fi before = ok (count, q, after))
     {external : Exports} {source target : Program}
-    (sourceLink : program p external = some source) (targetLink : program q external = some target)
+    (sourceLink : program (funIndex := none) p external = some source) (targetLink : program (funIndex := none) q external = some target)
     (layout : Relocation) (s₀ t₀ : State World) (start : StateAgreement layout s₀ t₀)
     (initialSame : q = p → s₀ = t₀)
     (covered : ∀ (output : TcoOutput p q fi) s t, StateAgreement layout s t →

@@ -91,7 +91,7 @@ theorem selected_of_run {run : opt.OptRun} {plan : witness.ProgramWitness}
 
 theorem flags_preserve_lowering {before after : opt.OptRun} {plan : witness.ProgramWitness}
     (ran : opt.opt_finish_flags before plan = ok after) (external : Exports) :
-    CoreToFullSsa.program before.p external = CoreToFullSsa.program after.p external := by
+    CoreToFullSsa.program (funIndex := none) before.p external = CoreToFullSsa.program (funIndex := none) after.p external := by
   unfold opt.opt_finish_flags at ran
   obtain ⟨_, _, next⟩ := (bind_eq_ok _ _ _).mp ran
   split at next

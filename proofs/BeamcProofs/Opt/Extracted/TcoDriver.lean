@@ -31,8 +31,8 @@ theorem tco_core_refines {World : Type} (runtime : Runtime World)
     {p q : ssa.SsaProgram} {fi : Usize} {before after : opt.facts.Facts} {count : U32}
     {external : Exports} {source target : Program}
     (run : opt.tco.tco p fi before = ok (count, q, after))
-    (sourceLink : CoreToFullSsa.program p external = some source)
-    (targetLink : CoreToFullSsa.program q external = some target)
+    (sourceLink : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (targetLink : CoreToFullSsa.program (funIndex := none) q external = some target)
     (hpwf : TcoProgramWf p fi external)
     (hdef : ∀ f, p.functions.val[fi.val]? = some f → TcoDefBeforeUse f)
     (call : ExportedCall) (process : Process World) {s t : Point}
@@ -64,8 +64,8 @@ theorem tco_core_infinite {World : Type} (runtime : Runtime World)
     {p q : ssa.SsaProgram} {fi : Usize} {before after : opt.facts.Facts} {count : U32}
     {external : Exports} {source target : Program}
     (run : opt.tco.tco p fi before = ok (count, q, after))
-    (sourceLink : CoreToFullSsa.program p external = some source)
-    (targetLink : CoreToFullSsa.program q external = some target)
+    (sourceLink : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (targetLink : CoreToFullSsa.program (funIndex := none) q external = some target)
     (hpwf : TcoProgramWf p fi external)
     (hdef : ∀ f, p.functions.val[fi.val]? = some f → TcoDefBeforeUse f)
     (call : ExportedCall) (process : Process World) {s t : Point}
@@ -88,8 +88,8 @@ theorem tco_core_fullTraceRefines {World : Type} (runtime : Runtime World)
     {p q : ssa.SsaProgram} {fi : Usize} {before after : opt.facts.Facts} {count : U32}
     {external : Exports} {source target : Program}
     (run : opt.tco.tco p fi before = ok (count, q, after))
-    (sourceLink : CoreToFullSsa.program p external = some source)
-    (targetLink : CoreToFullSsa.program q external = some target)
+    (sourceLink : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (targetLink : CoreToFullSsa.program (funIndex := none) q external = some target)
     (hpwf : TcoProgramWf p fi external)
     (hdef : ∀ f, p.functions.val[fi.val]? = some f → TcoDefBeforeUse f)
     (call : ExportedCall) (process : Process World) {s t : Point}
@@ -120,8 +120,8 @@ theorem ProductionOptStage.ofNativeTcoConcrete {contract : ProgramPassContract}
     {p q : ssa.SsaProgram} {fi : Usize} {before after : opt.facts.Facts} {count : U32}
     {external : Exports} {source target : FullSsa.Program}
     (run : opt.tco.tco p fi before = ok (count, q, after))
-    (sourceLink : CoreToFullSsa.program p external = some source)
-    (targetLink : CoreToFullSsa.program q external = some target)
+    (sourceLink : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (targetLink : CoreToFullSsa.program (funIndex := none) q external = some target)
     (hpwf : TcoProgramWf p fi external)
     (hdef : ∀ f, p.functions.val[fi.val]? = some f → TcoDefBeforeUse f) :
     ProductionOptStage contract source target :=
@@ -141,14 +141,14 @@ theorem ProductionOptStage.ofNativeTcoVerified {contract : ProgramPassContract}
     {p q : ssa.SsaProgram} {fi : Usize} {before after : opt.facts.Facts} {count : U32}
     {external : Exports} {source target : FullSsa.Program}
     (run : opt.tco.tco p fi before = ok (count, q, after))
-    (sourceLink : CoreToFullSsa.program p external = some source)
-    (targetLink : CoreToFullSsa.program q external = some target)
+    (sourceLink : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (targetLink : CoreToFullSsa.program (funIndex := none) q external = some target)
     (hverify : ∀ f, p.functions.val[fi.val]? = some f → ssa.verify.verify_code f = ok 0#u8)
     (hinstrSumBound : ∀ f, p.functions.val[fi.val]? = some f →
       (f.blocks.val.map (fun blk => blk.instrs.val.length)).sum < 2 ^ 32)
     (idMatchesIndex : ∀ (i : Nat) (f : ssa.SsaFunction),
       p.functions.val[i]? = some f → f.id.val = i)
-    (exportArityFi : ∀ m n a id, (CoreToFullSsa.programLink p).exportId m n a = some id →
+    (exportArityFi : ∀ m n a id, (CoreToFullSsa.programLink (funIndex := none) p).exportId m n a = some id →
       id.val = fi.val → ∀ f, p.functions.val[fi.val]? = some f → a = f.param_types.val.length)
     (externalNoMod : ∀ f, p.functions.val[fi.val]? = some f →
       ∀ n a pc, external f.mod_atom.val n a = .function pc → False)

@@ -21,8 +21,8 @@ its function-local verification facts. These are the remaining inputs. -/
 structure GvnDriverInputs {World : Type} (ctx : DriverProjection World)
     (runtime : Runtime World) {p q : ssa.SsaProgram} {i : Usize} {count : U32}
     (run : GvnExecution p q i count) where
-  before : CoreToFullSsa.program p (ctx.external p) = some (ctx.program p)
-  after : CoreToFullSsa.program q (run.pcLayout.exports (ctx.external p)) = some (ctx.program q)
+  before : CoreToFullSsa.program (funIndex := none) p (ctx.external p) = some (ctx.program p)
+  after : CoreToFullSsa.program (funIndex := none) q (run.pcLayout.exports (ctx.external p)) = some (ctx.program q)
   exports : ReferenceExternalEntries p (ctx.external p)
   verified : opt.verify_all p = ok true
   bounds : FactReadScope.IndexBounds p

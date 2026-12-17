@@ -33,7 +33,7 @@ theorem RawOverflowHasUnknownFact.of_installed {input : ssa.SsaProgram}
     {round cleaned : opt.facts.Facts}
     (located : input.functions.val[fi.val]? = some f)
     (placed : InstalledCodePlacement input f base)
-    (resolver : code.resolve = fun _ => none) (link : code.link = CoreToFullSsa.programLink input)
+    (resolver : code.resolve = fun _ => none) (link : code.link = CoreToFullSsa.programLink (funIndex := none) input)
     (indexed : ∀ {index : Nat} {fn : ssa.SsaFunction}, input.functions.val[index]? = some fn → fn.id.val = index)
     (activation : ∀ {state}, ProgramReachable runtime program state →
       Nonempty (InstalledActivation input round runtime program state))

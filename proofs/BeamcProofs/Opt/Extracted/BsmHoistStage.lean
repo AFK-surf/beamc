@@ -100,8 +100,8 @@ private theorem Hoist.stage_boundary {p : ssa.SsaProgram} {fi h : Usize}
     (edit : Hoist before after facts next fi h)
     (selected : p.functions.val[fi.val]? = some before)
     (ids : ∀ (i : Nat) (g : ssa.SsaFunction), p.functions.val[i]? = some g → g.id.val = i)
-    (lowered : program p external = some source)
-    (updated : program (Pipeline.replaceFunction p fi after) external = some target) :
+    (lowered : program (funIndex := none) p external = some source)
+    (updated : program (funIndex := none) (Pipeline.replaceFunction p fi after) external = some target) :
     StageBoundary source target := by
   obtain ⟨ident, modAtom, funAtom, _, conv, params, returns, _, _, _, _, _⟩ := hoist_struct edit
   have captures := captureCounts_set_lookup_eq (after := after) selected rfl
@@ -113,7 +113,7 @@ private theorem Hoist.stage_boundary {p : ssa.SsaProgram} {fi h : Usize}
   intro call
   unfold ExportedCall.entry
   split
-  · cases exported : (programLink p).exportId call.modAtom call.funAtom call.args.length with
+  · cases exported : (programLink (funIndex := none) p).exportId call.modAtom call.funAtom call.args.length with
     | none =>
       obtain ⟨old, new⟩ := info.exportsEqExternal _ _ _ exported
       rw [old, new]
@@ -141,8 +141,8 @@ private theorem Hoist.stage {contract : ProgramPassContract} {p : ssa.SsaProgram
     (init : HoistProgramWf p fi h before external) (wf : SsaFuncCoreWf before)
     (fit : before.val_types.val.length + edit.incoming.val.length < 2 ^ 32)
     (available : HoistSsaAvailability before)
-    (lowered : program p external = some source)
-    (updated : program (Pipeline.replaceFunction p fi after) external = some target) :
+    (lowered : program (funIndex := none) p external = some source)
+    (updated : program (funIndex := none) (Pipeline.replaceFunction p fi after) external = some target) :
     ProductionOptStage contract source target := by
   let link {World : Type} (runtime : Runtime World) (call : ExportedCall) (process : Process World)
       {s t : Point} (hs : call.entry source = some s) (ht : call.entry target = some t) :=
@@ -161,12 +161,12 @@ theorem HoistChain.lowering_and_stage {contract : ProgramPassContract}
     {before after : ssa.SsaFunction} {fi : Usize}
     (chain : HoistChain before fi after)
     (selected : p.functions.val[fi.val]? = some before)
-    (lowered : program p external = some source)
+    (lowered : program (funIndex := none) p external = some source)
     (init : HoistProgramInitWf p fi before external)
     (wf : SsaFuncCoreWf before) (available : HoistSsaAvailability before)
     (room : HoistRoom after) :
     SsaFuncCoreWf after ∧ Nonempty (HoistSsaAvailability after) ∧
-      ∃ target, program (Pipeline.replaceFunction p fi after) external = some target ∧
+      ∃ target, program (funIndex := none) (Pipeline.replaceFunction p fi after) external = some target ∧
         ProductionOptStage contract source target := by
   induction chain with
   | refl =>

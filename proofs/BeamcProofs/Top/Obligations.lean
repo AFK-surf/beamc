@@ -355,9 +355,9 @@ theorem OptimizerParts.refines {runtime : Runtime World} {p q : ssa.SsaProgram}
 reference rows, and `programExt` agrees with `program`. -/
 theorem liftProject_of_program {core : ssa.SsaProgram} {external : Exports}
     {lifted : LiftSsaExt.Program} {standard input : FullSsa.Program}
-    (linked : LiftSsaExt.program core external = some lifted)
-    (accepted : CoreToFullSsa.program core external = some standard)
-    (full : CoreToFullSsa.programExt core external = some input) :
+    (linked : LiftSsaExt.program (funIndex := none) core external = some lifted)
+    (accepted : CoreToFullSsa.program (funIndex := none) core external = some standard)
+    (full : CoreToFullSsa.programExt (funIndex := none) core external = some input) :
     LiftVertical.project lifted = input := by
   rw [(LiftVertical.linked_project_eq linked accepted).2]
   exact Option.some.inj ((CoreToFullSsa.programExt_of_program accepted).symm.trans full)

@@ -56,8 +56,8 @@ read. The remaining bounds concern the two distinct extracted edge tables. -/
 theorem GvnDriverSite.of_checked {World : Type} {ctx : DriverProjection World}
     {runtime : Runtime World} {p q : ssa.SsaProgram} {i : Usize} {count : U32}
     (run : GvnExecution p q i count)
-    (before : CoreToFullSsa.program p (ctx.external p) = some (ctx.program p))
-    (after : CoreToFullSsa.program q (run.pcLayout.exports (ctx.external p)) = some (ctx.program q))
+    (before : CoreToFullSsa.program (funIndex := none) p (ctx.external p) = some (ctx.program p))
+    (after : CoreToFullSsa.program (funIndex := none) q (run.pcLayout.exports (ctx.external p)) = some (ctx.program q))
     (exports : ReferenceExternalEntries p (ctx.external p))
     (verified : opt.verify_all p = ok true) (bounds : FactReadScope.IndexBounds p)
     (gvnEdgesFit : FullPassSound.Gvn.SegmentEdgesFit run.original run.segments)
@@ -234,8 +234,8 @@ results. The caller supplies the machine representation conditions. -/
 theorem PeepholeDriverSite.of_checked {World : Type} {runtime : Runtime World} {ctx : DriverProjection World}
     {p q : ssa.SsaProgram} {i : Usize} {facts next : opt.facts.Facts}
     (run : PeepholeExecution p q i facts next)
-    (before : CoreToFullSsa.program p (ctx.external p) = some (ctx.program p))
-    (after : CoreToFullSsa.program q ((peepholeCoordinates run).layout.exports (ctx.external p)) =
+    (before : CoreToFullSsa.program (funIndex := none) p (ctx.external p) = some (ctx.program p))
+    (after : CoreToFullSsa.program (funIndex := none) q ((peepholeCoordinates run).layout.exports (ctx.external p)) =
       some (ctx.program q))
     (exports : ReferenceExternalEntries p (ctx.external p))
     (closures : Dce.checkClosureDeclarations p q = true)

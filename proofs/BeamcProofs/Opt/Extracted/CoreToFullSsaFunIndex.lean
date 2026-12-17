@@ -69,7 +69,7 @@ theorem placeFunctions_mem_funIndex {functions : List ssa.SsaFunction} {pc : Nat
 
 /-- With or without the table, the link differs only in its closure tables. -/
 theorem programLink_with_table (p : ssa.SsaProgram) (x : Option FunIndexTable) :
-    programLink p x = { programLink p with funIndex := x, funs := (programLink p x).funs } := rfl
+    programLink p x = { programLink (funIndex := none) p with funIndex := x, funs := (programLink p x).funs } := rfl
 
 /-- **Without `MakeFun` the FunT index table changes no code** (`FUNINDEX-TOP`, C3, weakened by the
 ruling on `CALL-RESOLVES` (B)): the reference translation with a table has the same blocks, atom
@@ -77,20 +77,20 @@ table and exports as the one without; only the closure table `funs` (FunT entrie
 F0 program never reads. -/
 theorem program_funIndex_noMakeFun {p : ssa.SsaProgram} (none' : NoMakeFun p) (external : Exports)
     (x : Option FunIndexTable) :
-    (program p external x).map ({ · with funs := fun _ _ => none }) = program p external := by
+    (program p external x).map ({ · with funs := fun _ _ => none }) = program (funIndex := none) p external := by
   unfold program
   rw [programLink_with_table p x]
-  have code : moduleCode p { programLink p with funIndex := x, funs := (programLink p x).funs } =
-      moduleCode p (programLink p) := by
+  have code : moduleCode p { programLink (funIndex := none) p with funIndex := x, funs := (programLink p x).funs } =
+      moduleCode p (programLink (funIndex := none) p) := by
     funext m
     simp only [CoreToFullSsa.Internal.moduleCode]
     rw [mapM_congr_in (h := fun fb => match fb with
-      | (g, base) => function g base (fun _ => none) (programLink p))]
+      | (g, base) => function g base (fun _ => none) (programLink (funIndex := none) p))]
     rintro ⟨g, base⟩ member
     have inFilter := placeFunctions_mem_funIndex member
     exact function_funIndex_irrel (none' g (List.mem_filter.mp inFilter).1) _ x _
   simp only [code]
-  cases (((p.functions.val.map (·.mod_atom.val)).eraseDups).mapM (moduleCode p (programLink p))) <;> rfl
+  cases (((p.functions.val.map (·.mod_atom.val)).eraseDups).mapM (moduleCode p (programLink (funIndex := none) p))) <;> rfl
 
 /-- **A capture-count mismatch is refused** (C3 ruling (B), condition 2): when the closure table's
 signature (the FunT's own `num_free`) differs from the `MakeFun`'s environment length, the reference

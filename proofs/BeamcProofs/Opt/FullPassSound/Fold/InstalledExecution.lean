@@ -30,7 +30,7 @@ structure InstalledReplayChecks {state : State World}
 
 theorem InstalledExecution.root {call : ExportedCall} {process : Process World}
     {point : Point} {external : Exports}
-    (built : CoreToFullSsa.program core external = some program)
+    (built : CoreToFullSsa.program (funIndex := none) core external = some program)
     (closed : FoldExternalEntries core external)
     (indexed : ∀ {index : Nat} {f : ssa.SsaFunction}, core.functions.val[index]? = some f → f.id.val = index)
     (installed : StableInstalledFacts core facts)
@@ -41,7 +41,7 @@ theorem InstalledExecution.root {call : ExportedCall} {process : Process World}
 
 theorem InstalledExecution.local_step {before after : State World} {trace : Trace} {external : Exports}
     (execution : InstalledExecution core facts runtime program before)
-    (built : CoreToFullSsa.program core external = some program)
+    (built : CoreToFullSsa.program (funIndex := none) core external = some program)
     (checks : InstalledReplayChecks execution.active)
     (reached : ProgramReachable runtime program before)
     (takes : ssaLocalStep runtime program before = .next trace after) :
@@ -71,10 +71,10 @@ theorem InstalledExecution.returned {before after : State World} {trace : Trace}
 private theorem DirectCallCode.not_builtin
     {external : Exports} {id : ssa.FuncId} {f : ssa.SsaFunction} {pc caller functionName arity : Nat}
     {operands : List Operand} {mode : CallMode} {term : Term}
-    (built : CoreToFullSsa.program core external = some program)
-    (resolved : (CoreToFullSsa.programLink core).callee id = some (f, pc))
+    (built : CoreToFullSsa.program (funIndex := none) core external = some program)
+    (resolved : (CoreToFullSsa.programLink (funIndex := none) core).callee id = some (f, pc))
     (width : operands.length = arity)
-    (call : DirectCallCode (CoreToFullSsa.programLink core) id caller f.mod_atom.val pc
+    (call : DirectCallCode (CoreToFullSsa.programLink (funIndex := none) core) id caller f.mod_atom.val pc
       functionName arity operands mode term) : NoBuiltinImport program term := by
   intro m n concrete callMode termAt
   subst term
@@ -89,7 +89,7 @@ actual linked function, and records the checked caller's return rule. -/
 theorem InstalledExecution.direct_instruction
     {external : Exports} {before after : State World} {trace : Trace}
     (execution : InstalledExecution core facts runtime program before)
-    (built : CoreToFullSsa.program core external = some program)
+    (built : CoreToFullSsa.program (funIndex := none) core external = some program)
     (indexed : ∀ {index : Nat} {f : ssa.SsaFunction}, core.functions.val[index]? = some f → f.id.val = index)
     (installed : StableInstalledFacts core facts) (checks : InstalledReplayChecks execution.active)
     {site : Licm.SourcePoint execution.active.fn} {dsts args : alloc.vec.Vec ssa.ValId}
@@ -125,7 +125,7 @@ theorem InstalledExecution.direct_instruction
 theorem InstalledExecution.direct_tail
     {external : Exports} {before after : State World} {trace : Trace}
     (execution : InstalledExecution core facts runtime program before)
-    (built : CoreToFullSsa.program core external = some program)
+    (built : CoreToFullSsa.program (funIndex := none) core external = some program)
     (indexed : ∀ {index : Nat} {f : ssa.SsaFunction}, core.functions.val[index]? = some f → f.id.val = index)
     (installed : StableInstalledFacts core facts) (checks : InstalledReplayChecks execution.active)
     {site : Licm.SourcePoint execution.active.fn} {args : alloc.vec.Vec ssa.ValId}

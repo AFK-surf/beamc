@@ -15,8 +15,8 @@ open InlineTcoExample (external)
 theorem run_verified {World : Type} {runtime : Runtime World} {contract : ProgramPassContract}
     (valid : contract runtime) {call : ExportedCall} {process : Process World}
     {source target : Program} {sourcePoint targetPoint : Point}
-    (before : CoreToFullSsa.program tcoBeforeProg external = some source)
-    (after : CoreToFullSsa.program tcoAfterProg external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) tcoBeforeProg external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) tcoAfterProg external = some target)
     (linked : source.RuntimeLinked runtime) (callValid : call.ValidFor source)
     (sourceEntry : call.entry source = some sourcePoint)
     (targetEntry : call.entry target = some targetPoint) :

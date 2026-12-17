@@ -115,7 +115,7 @@ def TargetsFixed (pc : Nat → Nat → Nat) (m : Nat) : Block → Prop
 
 /-- The code of `f_A`'s program reads its local call targets from placed entries. -/
 theorem lowered_direct_entry {core : ssa.SsaProgram} {external : Exports} {program : Program}
-    (lowered : CoreToFullSsa.program core external = some program) {m pc : Nat} {blk : Block}
+    (lowered : CoreToFullSsa.program (funIndex := none) core external = some program) {m pc : Nat} {blk : Block}
     (read : (program.blocks m)[pc]? = some blk) : DirectEntry core m blk := by
   obtain ⟨g, b, code, _, moduleG, _, resolve, link, low, atOffset⟩ := linked_reference_pc_origin lowered read
   have contains : code.cfg.contains pc := by
@@ -212,11 +212,11 @@ function. -/
 theorem motion_program_link (sourceAt : input.functions.val[fi.val]? = some f)
     (sameHeader : fs = { f with blocks := fs.blocks }) (outHeader : out = { f with blocks := out.blocks })
     (spliced : Spliced fs preds out.blocks chains) {external : Exports} {sourceA : Program}
-    (lowered : CoreToFullSsa.program (absorbedProgram input fi chains fs) external = some sourceA)
+    (lowered : CoreToFullSsa.program (funIndex := none) (absorbedProgram input fi chains fs) external = some sourceA)
     (g : ssa.SsaFunction) :
     ReferenceLinkRelocation (fun _ => id) g g
-      (CoreToFullSsa.programLink (absorbedProgram input fi chains fs))
-      (CoreToFullSsa.programLink (mergedProgram input fi out)) := by
+      (CoreToFullSsa.programLink (funIndex := none) (absorbedProgram input fi chains fs))
+      (CoreToFullSsa.programLink (funIndex := none) (mergedProgram input fi out)) := by
   let run := motionReplacement (chains := chains) sourceAt sameHeader outHeader
   have relocates := motion_relocates sourceAt sameHeader outHeader spliced
   refine ⟨rfl, run.linked_callee relocates, run.linked_export_ids, ?_, run.linked_literals, by first | rfl | (exact moved.funIndex) | (exact relocation.funIndex)⟩
@@ -230,7 +230,7 @@ theorem motion_calls_fixed (held : Spliced f preds rows chains) (counted : opt.r
     (sourceAt : input.functions.val[fi.val]? = some f)
     (sameHeader : fs = { f with blocks := fs.blocks }) (outHeader : out = { f with blocks := out.blocks })
     (spliced : Spliced fs preds out.blocks chains) {external : Exports} {sourceA : Program}
-    (afterA : CoreToFullSsa.program (absorbedProgram input fi chains fs) external = some sourceA)
+    (afterA : CoreToFullSsa.program (funIndex := none) (absorbedProgram input fi chains fs) external = some sourceA)
     {base : Nat} (based : (motionReplacement (chains := chains) sourceAt sameHeader outHeader).referenceBase = base)
     {m pc : Nat} {blk : Block} (read : (sourceA.blocks m)[pc]? = some blk) :
     CallsFixed (motionPoint (fA).mod_atom.val (motionPc fA out chains base)) m blk := by
@@ -253,7 +253,7 @@ merge does not move its failure exits and branch targets. -/
 theorem motion_outside_targets (sourceAt : input.functions.val[fi.val]? = some f)
     (sameHeader : fs = { f with blocks := fs.blocks }) (outHeader : out = { f with blocks := out.blocks })
     (spliced : Spliced fs preds out.blocks chains) {external : Exports} {sourceA : Program}
-    (afterA : CoreToFullSsa.program (absorbedProgram input fi chains fs) external = some sourceA)
+    (afterA : CoreToFullSsa.program (funIndex := none) (absorbedProgram input fi chains fs) external = some sourceA)
     {base : Nat} (based : (motionReplacement (chains := chains) sourceAt sameHeader outHeader).referenceBase = base)
     {m pc : Nat} {blk : Block}
     (outside : ¬ (m = (fA).mod_atom.val ∧ base ≤ pc ∧ pc < blockPc fA base (fA).blocks.val.length))
@@ -318,8 +318,8 @@ theorem motion_outside_targets (sourceAt : input.functions.val[fi.val]? = some f
 theorem motion_outside_code (sourceAt : input.functions.val[fi.val]? = some f)
     (sameHeader : fs = { f with blocks := fs.blocks }) (outHeader : out = { f with blocks := out.blocks })
     (spliced : Spliced fs preds out.blocks chains) {external : Exports} {sourceA targetOut : Program}
-    (afterA : CoreToFullSsa.program (absorbedProgram input fi chains fs) external = some sourceA)
-    (afterOut : CoreToFullSsa.program (mergedProgram input fi out) external = some targetOut)
+    (afterA : CoreToFullSsa.program (funIndex := none) (absorbedProgram input fi chains fs) external = some sourceA)
+    (afterOut : CoreToFullSsa.program (funIndex := none) (mergedProgram input fi out) external = some targetOut)
     {base : Nat} (based : (motionReplacement (chains := chains) sourceAt sameHeader outHeader).referenceBase = base)
     {m pc : Nat}
     (outside : ¬ (m = (fA).mod_atom.val ∧ base ≤ pc ∧ pc < blockPc fA base (fA).blocks.val.length)) :
@@ -420,14 +420,14 @@ theorem merge_motion_program {World : Type} {input : ssa.SsaProgram} {fi : Usize
     (own : opt.rewrite.apply_subst f plan.table.slice = ok (fs, resolved))
     (rewritten : RewrittenBlocks resolved f.blocks fs.blocks) (spliced : Spliced fs plan.preds output.blocks chains)
     (sourceAt : input.functions.val[fi.val]? = some f)
-    (before : CoreToFullSsa.program input external = some source)
+    (before : CoreToFullSsa.program (funIndex := none) input external = some source)
     (entries : ReferenceExternalEntries input external)
     (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     (runtime : Runtime World) :
     ∃ (targetA targetOut : Program) (base : Nat),
-      CoreToFullSsa.program (absorbedProgram input fi chains fs) external = some targetA ∧
-      CoreToFullSsa.program (mergedProgram input fi output) external = some targetOut ∧
+      CoreToFullSsa.program (funIndex := none) (absorbedProgram input fi chains fs) external = some targetA ∧
+      CoreToFullSsa.program (funIndex := none) (mergedProgram input fi output) external = some targetOut ∧
       MotionProgram targetA targetOut (absorbedFunction chains fs) output chains base := by
   have sameHeader := (RewriteSubst.apply_subst_rows own).2.1
   have outHeader : output = { f with blocks := output.blocks } := (RewriteSubst.apply_subst_rows applied).2.1
@@ -518,7 +518,7 @@ theorem merge_blocks_motion {World : Type} {input : ssa.SsaProgram} {fi : Usize}
     {f output : ssa.SsaFunction} {count : U32} {external : Exports} {source : Program}
     (run : opt.rewrite.merge_blocks f = ok (count, output)) (merged : 0#u32 < count)
     (sourceAt : input.functions.val[fi.val]? = some f)
-    (before : CoreToFullSsa.program input external = some source)
+    (before : CoreToFullSsa.program (funIndex := none) input external = some source)
     (entries : ReferenceExternalEntries input external)
     (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
@@ -527,8 +527,8 @@ theorem merge_blocks_motion {World : Type} {input : ssa.SsaProgram} {fi : Usize}
       (resolved : Slice ssa.ValId) (targetA targetOut : Program) (base : Nat),
       opt.rewrite.apply_subst f plan.table.slice = ok (fs, resolved) ∧
       Spliced fs plan.preds output.blocks chains ∧
-      CoreToFullSsa.program (absorbedProgram input fi chains fs) external = some targetA ∧
-      CoreToFullSsa.program (mergedProgram input fi output) external = some targetOut ∧
+      CoreToFullSsa.program (funIndex := none) (absorbedProgram input fi chains fs) external = some targetA ∧
+      CoreToFullSsa.program (funIndex := none) (mergedProgram input fi output) external = some targetOut ∧
       MotionProgram targetA targetOut (absorbedFunction chains fs) output chains base := by
   obtain ⟨plan⟩ := MergeBlocks.production_output run
   obtain ⟨chains, fs, resolved, applied, own, held, rewritten, spliced⟩ := merge_substituted_source plan merged

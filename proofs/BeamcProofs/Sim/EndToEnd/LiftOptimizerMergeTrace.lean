@@ -116,7 +116,7 @@ theorem merge_blocks_linked_trace {source target : ssa.SsaFunction} {count : U32
     {beforeCore afterCore : ssa.SsaProgram} {external : Exports} {before after : Program}
     (runtime : Runtime World) {s t endS endT : State World} {events : Trace} {entry : List ssa.ValId}
     (run : opt.rewrite.merge_blocks source = ok (count, target))
-    (linkBefore : program beforeCore external = some before) (linkAfter : program afterCore external = some after)
+    (linkBefore : program (funIndex := none) beforeCore external = some before) (linkAfter : program (funIndex := none) afterCore external = some after)
     (selected : beforeCore.functions.val[index.val]? = some source)
     (writeback : afterCore = { beforeCore with functions := beforeCore.functions.set index target })
     (identity : target = source → s = t ∧ endS = endT)
@@ -144,7 +144,7 @@ theorem merge_blocks_linked_return {source target : ssa.SsaFunction} {count : U3
     (runtime : Runtime World) {s t endS endT : State World} {events : Trace}
     {entry : List ssa.ValId} {result : ssa.ValId} {value : FullVal}
     (run : opt.rewrite.merge_blocks source = ok (count, target))
-    (linkBefore : program beforeCore external = some before) (linkAfter : program afterCore external = some after)
+    (linkBefore : program (funIndex := none) beforeCore external = some before) (linkAfter : program (funIndex := none) afterCore external = some after)
     (selected : beforeCore.functions.val[index.val]? = some source)
     (writeback : afterCore = { beforeCore with functions := beforeCore.functions.set index target })
     (identity : target = source → s = t ∧ endS = endT)

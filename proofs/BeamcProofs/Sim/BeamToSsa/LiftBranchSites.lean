@@ -20,7 +20,7 @@ theorem linked_switch {core : ssa.SsaProgram} {f : ssa.SsaFunction}
     {id : ssa.ValId} {kind : ssa.SwitchKind} {cases : alloc.vec.Vec ssa.SwitchCase}
     {defaultTarget : U32} {defaultArgs : alloc.vec.Vec ssa.ValId}
     (installed : f ∈ core.functions.val) (placed : CoreToFullSsa.ModuleFunctionAt core f base)
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program (funIndex := none) core external = some program)
     (atRow : f.blocks.val[row]? = some block)
     (switch : block.term = .Switch id kind cases defaultTarget defaultArgs) :
     ∃ (entry : ssa.SsaBlock) (edges : List (FullVal × FullSsa.Edge)) (fallback : FullSsa.Edge),
@@ -50,7 +50,7 @@ theorem compacted_switch_site {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa
     {id : ssa.ValId} {kind : ssa.SwitchKind} {cases : alloc.vec.Vec ssa.SwitchCase}
     {defaultTarget : U32} {args : alloc.vec.Vec ssa.ValId}
     (placed : CoreToFullSsa.ModuleFunctionAt core f base)
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program (funIndex := none) core external = some program)
     (fits : lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     (atRow : lifted.emitted.blocks.val[i]? = some original)
     (reachable : LiftReachability.Reachable lifted.emitted.blocks i)
@@ -200,7 +200,7 @@ theorem linked_caught_raise {core : ssa.SsaProgram} {f : ssa.SsaFunction}
     {edge : ssa.BlockId} {args dsts : alloc.vec.Vec ssa.ValId}
     {handler : LiftSsaExt.ExceptionTarget} (op : RaiseOp)
     (installed : f ∈ core.functions.val) (placed : CoreToFullSsa.ModuleFunctionAt core f base)
-    (projected : LiftSsaExt.program core external = some (.extended tables code))
+    (projected : LiftSsaExt.program (funIndex := none) core external = some (.extended tables code))
     (atRow : f.blocks.val[row]? = some block)
     (atIndex : block.instrs.val[index]? = some (.Prim dsts op.core args (some edge)))
     (atEdge : f.blocks.val[edge.val]? = some landing) (noParams : landing.params.val = [])
@@ -212,14 +212,14 @@ theorem linked_caught_raise {core : ssa.SsaProgram} {f : ssa.SsaFunction}
   obtain ⟨entry, _, head, _, _, linked⟩ := LiftSsaExt.linked_rows_at projected installed placed row block atRow
   obtain ⟨actual, lowering, fetched⟩ := linked index _ atIndex
   have expected : LiftSsaExt.instr (.ofProgram core) f base entry.params.val
-      (.Prim dsts op.core args (some edge)) (CoreToFullSsa.programLink core) =
+      (.Prim dsts op.core args (some edge)) (CoreToFullSsa.programLink (funIndex := none) core) =
       some (.caughtPrimitive op.model (args.val.map (CoreToFullSsa.operand entry.params.val))
         (dsts.val.map (CoreToFullSsa.slot entry.params.val)) handler) := by
     cases op with
     | fixed =>
       simpa only [RaiseOp.core, RaiseOp.model, abi.EXC_ERROR] using
         (LiftSsaExt.raise_instruction (names := .ofProgram core) (entry := entry.params.val)
-          (link := CoreToFullSsa.programLink core) (args := args) (dsts := dsts) atEdge noParams target)
+          (link := CoreToFullSsa.programLink (funIndex := none) core) (args := args) (dsts := dsts) atEdge noParams target)
     | runtimeRaise raw => exact LiftSsaExt.runtime_raise_instruction raw atEdge noParams target
   change LiftSsaExt.instr _ _ _ _ _ _ = some actual at lowering
   rw [expected] at lowering

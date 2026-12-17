@@ -120,7 +120,7 @@ theorem programExt_export_of_lift_with {beam : BeamcCore.Lift.beam.BeamProgram} 
   obtain ⟨code, -, built⟩ := built
   cases built
   have sameExport : (CoreToFullSsa.programLink core funIndex).exportId m n a =
-      (CoreToFullSsa.programLink core).exportId m n a := rfl
+      (CoreToFullSsa.programLink (funIndex := none) core).exportId m n a := rfl
   simp [sameExport, selected, found]
 
 /-- **A booted call has an entry in the full-form translation under a table**

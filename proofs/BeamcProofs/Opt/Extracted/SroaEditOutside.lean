@@ -29,7 +29,7 @@ theorem CallEdit.relocation {src tgt : ssa.SsaFunction × Nat}
     (paired : FunctionPlacement (edit.functionEdit p0).replacement src tgt)
     (other : src ≠ (edit.caller, edit.base p0)) :
     ReferenceRelocation (edit.layout p0) src.1 tgt.1 src.2 tgt.2
-      (programLink { p0 with functions := before }) (programLink { p0 with functions := after }) := by
+      (programLink (funIndex := none) { p0 with functions := before }) (programLink (funIndex := none) { p0 with functions := after }) := by
   have same : tgt.1 = src.1 := by
     cases paired with
     | selected => exact absurd rfl other
@@ -45,8 +45,8 @@ theorem CallEdit.relocation {src tgt : ssa.SsaFunction × Nat}
 section Code
 
 variable {external : Exports} {source target : Program}
-  (lowS : CoreToFullSsa.program { p0 with functions := before } external = some source)
-  (lowT : CoreToFullSsa.program { p0 with functions := after } ((edit.layout p0).exports external) = some target)
+  (lowS : CoreToFullSsa.program (funIndex := none) { p0 with functions := before } external = some source)
+  (lowT : CoreToFullSsa.program (funIndex := none) { p0 with functions := after } ((edit.layout p0).exports external) = some target)
 include lowS lowT
 
 /-- **Outside the caller, the target block is the source block moved by the
@@ -55,7 +55,7 @@ theorem CallEdit.outside_block {m pc : Nat} {block : Block} (readS : (source.blo
     (outside : ¬ edit.InCaller p0 ⟨m, pc⟩) :
     ∃ (h : ssa.SsaFunction) (b : Nat) (code : ReferenceFunctionCode source h b),
       (h, b) ∈ moduleLayout { p0 with functions := before } m ∧ h.mod_atom.val = m ∧
-      code.link = programLink { p0 with functions := before } ∧ code.resolve = (fun _ => none) ∧
+      code.link = programLink (funIndex := none) { p0 with functions := before } ∧ code.resolve = (fun _ => none) ∧
       b ≤ pc ∧ pc < b + code.compiled.size ∧ ReferenceInstructionAt code pc block ∧
       (target.blocks m)[edit.layout p0 m pc]? = some (rewriteBlock (edit.layout p0 m) id block) := by
   obtain ⟨h, b, arr, placed, low, high, lowered, _⟩ := program_code_owner lowS readS

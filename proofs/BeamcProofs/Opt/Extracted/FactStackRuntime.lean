@@ -132,7 +132,7 @@ suspended continuation, using the same production fact table throughout. -/
 theorem runtime_stack_sound {p : ssa.SsaProgram} {w : Slice witness.FuncFactsWitness}
     {facts : opt.facts.Facts} {external : Exports} (bounds : FactReadScope.IndexBounds p)
     (structural : opt.wf.check_program p = ok (.Ok ())) (checked : opt.facts.check p w = ok facts)
-    (built : CoreToFullSsa.program p external = some program) (closed : FoldExternalEntries p external)
+    (built : CoreToFullSsa.program (funIndex := none) p external = some program) (closed : FoldExternalEntries p external)
     (checks : RuntimeReplayInputs p w facts runtime program) :
     ∃ run : opt.facts.CheckRun, CheckerRun p w run facts ∧
       StableInstalledFacts p run.facts ∧ facts.exec = run.facts.exec ∧ facts.accepted = run.facts.accepted ∧
@@ -171,12 +171,12 @@ Final value cleanup only weakens these facts. -/
 theorem runtime_program_facts {p : ssa.SsaProgram} {w : Slice witness.FuncFactsWitness}
     {facts : opt.facts.Facts} {external : Exports} (bounds : FactReadScope.IndexBounds p)
     (structural : opt.wf.check_program p = ok (.Ok ())) (checked : opt.facts.check p w = ok facts)
-    (built : CoreToFullSsa.program p external = some program) (closed : FoldExternalEntries p external)
+    (built : CoreToFullSsa.program (funIndex := none) p external = some program) (closed : FoldExternalEntries p external)
     (checks : RuntimeReplayInputs p w facts runtime program)
     {fi : Usize} {f : ssa.SsaFunction} {base : Nat} {code : ReferenceFunctionCode program f base}
     (found : p.functions.val[fi.val]? = some f)
     (placed : InstalledCodePlacement p f base) (resolver : code.resolve = fun _ => none)
-    (link : code.link = CoreToFullSsa.programLink p) :
+    (link : code.link = CoreToFullSsa.programLink (funIndex := none) p) :
     CallDestinationFacts code runtime fi facts.rets ∧
       ValueFacts (ReferenceSlotValues code runtime fi) facts.vals := by
   obtain ⟨run, _, _, _, _, rets, weak, stack⟩ :=

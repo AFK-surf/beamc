@@ -468,8 +468,8 @@ entry address. Missing and invalid identities still fail to resolve. -/
 theorem FunctionReplacement.linked_callee {input optimized : ssa.SsaProgram} {fi : Usize}
     (run : FunctionReplacement input optimized fi) {layout : PcLayout}
     (relocates : run.RelocatesEntries layout) (idFn : ssa.FuncId) :
-    LinkedCallee layout ((Extracted.CoreToFullSsa.programLink input).callee idFn)
-      ((Extracted.CoreToFullSsa.programLink optimized).callee idFn) := by
+    LinkedCallee layout ((Extracted.CoreToFullSsa.programLink (funIndex := none) input).callee idFn)
+      ((Extracted.CoreToFullSsa.programLink (funIndex := none) optimized).callee idFn) := by
   change LinkedCallee layout (calleeImpl input idFn) (calleeImpl optimized idFn)
   let resolve (p : ssa.SsaProgram) (f : ssa.SsaFunction) : Option (ssa.SsaFunction × Nat) := do
     if f.id.val ≠ idFn.val then none else
@@ -506,8 +506,8 @@ theorem FunctionReplacement.linked_export_ids {input optimized : ssa.SsaProgram}
 
 theorem FunctionReplacement.linked_literals {input optimized : ssa.SsaProgram}
     {fi : Usize} (run : FunctionReplacement input optimized fi) :
-    (Extracted.CoreToFullSsa.programLink optimized).literal =
-      (Extracted.CoreToFullSsa.programLink input).literal := by
+    (Extracted.CoreToFullSsa.programLink (funIndex := none) optimized).literal =
+      (Extracted.CoreToFullSsa.programLink (funIndex := none) input).literal := by
   rw [run.output]
   rfl
 
@@ -528,8 +528,8 @@ theorem FunctionEdit.no_function_lookup {input optimized : ssa.SsaProgram} {fi :
 
 theorem FunctionEdit.linked_callee {input optimized : ssa.SsaProgram} {fi : Usize}
     (run : FunctionEdit input optimized fi) (idFn : ssa.FuncId) :
-    LinkedCallee run.pcLayout ((Extracted.CoreToFullSsa.programLink input).callee idFn)
-      ((Extracted.CoreToFullSsa.programLink optimized).callee idFn) :=
+    LinkedCallee run.pcLayout ((Extracted.CoreToFullSsa.programLink (funIndex := none) input).callee idFn)
+      ((Extracted.CoreToFullSsa.programLink (funIndex := none) optimized).callee idFn) :=
   run.replacement.linked_callee (fun _ _ paired => FunctionPlacement.entry (run := run) paired) idFn
 
 theorem FunctionEdit.linked_export_ids {input optimized : ssa.SsaProgram}
@@ -541,18 +541,18 @@ theorem FunctionEdit.linked_export_ids {input optimized : ssa.SsaProgram}
 
 theorem FunctionEdit.linked_literals {input optimized : ssa.SsaProgram} {fi : Usize}
     (run : FunctionEdit input optimized fi) :
-    (Extracted.CoreToFullSsa.programLink optimized).literal =
-      (Extracted.CoreToFullSsa.programLink input).literal :=
+    (Extracted.CoreToFullSsa.programLink (funIndex := none) optimized).literal =
+      (Extracted.CoreToFullSsa.programLink (funIndex := none) input).literal :=
   run.replacement.linked_literals
 
 theorem reference_export_table {core : ssa.SsaProgram} {external : Exports} {program : Program}
-    (built : Extracted.CoreToFullSsa.program core external = some program) :
+    (built : Extracted.CoreToFullSsa.program (funIndex := none) core external = some program) :
     program.exports = fun modAtom funAtom arity =>
-      match (Extracted.CoreToFullSsa.programLink core).exportId modAtom funAtom arity with
+      match (Extracted.CoreToFullSsa.programLink (funIndex := none) core).exportId modAtom funAtom arity with
       | some idFn => ((findEntry (moduleLayout core modAtom) idFn).map Export.function).getD .undefined
       | none => external modAtom funAtom arity := by
   let modules := (core.functions.val.map (·.mod_atom.val)).eraseDups
-  let link := Extracted.CoreToFullSsa.programLink core
+  let link := Extracted.CoreToFullSsa.programLink (funIndex := none) core
   change (do
     let rows ← modules.mapM (moduleCode core link)
     some {
@@ -576,10 +576,10 @@ theorem FunctionReplacement.reference_tables {input optimized : ssa.SsaProgram}
     {fi : Usize} (run : FunctionReplacement input optimized fi) {layout : PcLayout}
     (relocates : run.RelocatesEntries layout)
     {external : Exports} {source target : Program}
-    (closures : (Extracted.CoreToFullSsa.programLink optimized).funs =
-      layout.closures (Extracted.CoreToFullSsa.programLink input).funs)
-    (before : Extracted.CoreToFullSsa.program input external = some source)
-    (after : Extracted.CoreToFullSsa.program optimized (layout.exports external) = some target) :
+    (closures : (Extracted.CoreToFullSsa.programLink (funIndex := none) optimized).funs =
+      layout.closures (Extracted.CoreToFullSsa.programLink (funIndex := none) input).funs)
+    (before : Extracted.CoreToFullSsa.program (funIndex := none) input external = some source)
+    (after : Extracted.CoreToFullSsa.program (funIndex := none) optimized (layout.exports external) = some target) :
     target.exports = layout.exports source.exports ∧
       target.funs = layout.closures source.funs ∧ target.atomTable = source.atomTable := by
   have oldTables := Extracted.CoreToFullSsa.program_tables before
@@ -590,7 +590,7 @@ theorem FunctionReplacement.reference_tables {input optimized : ssa.SsaProgram}
     funext modAtom funAtom arity
     rw [run.linked_export_ids]
     unfold PcLayout.exports
-    cases found : (Extracted.CoreToFullSsa.programLink input).exportId modAtom funAtom arity with
+    cases found : (Extracted.CoreToFullSsa.programLink (funIndex := none) input).exportId modAtom funAtom arity with
     | none => simp [found]
     | some idFn =>
       simp only [run.linked_entry relocates, found]
@@ -601,10 +601,10 @@ theorem FunctionReplacement.reference_tables {input optimized : ssa.SsaProgram}
 theorem FunctionEdit.reference_tables {input optimized : ssa.SsaProgram}
     {fi : Usize} (run : FunctionEdit input optimized fi)
     {external : Exports} {source target : Program}
-    (closures : (Extracted.CoreToFullSsa.programLink optimized).funs =
-      run.pcLayout.closures (Extracted.CoreToFullSsa.programLink input).funs)
-    (before : Extracted.CoreToFullSsa.program input external = some source)
-    (after : Extracted.CoreToFullSsa.program optimized (run.pcLayout.exports external) = some target) :
+    (closures : (Extracted.CoreToFullSsa.programLink (funIndex := none) optimized).funs =
+      run.pcLayout.closures (Extracted.CoreToFullSsa.programLink (funIndex := none) input).funs)
+    (before : Extracted.CoreToFullSsa.program (funIndex := none) input external = some source)
+    (after : Extracted.CoreToFullSsa.program (funIndex := none) optimized (run.pcLayout.exports external) = some target) :
     target.exports = run.pcLayout.exports source.exports ∧
       target.funs = run.pcLayout.closures source.funs ∧ target.atomTable = source.atomTable :=
   run.replacement.reference_tables (fun _ _ paired => FunctionPlacement.entry (run := run) paired)

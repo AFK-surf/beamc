@@ -38,7 +38,7 @@ theorem write_fields {state next : FnLift} {input : LiftInput} {a : beam.BeamArg
 theorem tail_row_lowered {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {program : LiftSsaExt.Program} {f : ssa.SsaFunction}
     {base : Nat} {entry : List ssa.ValId} {dsts args : alloc.vec.Vec ssa.ValId} :
     program.lowerInstr (.ofProgram core) f base entry (.Prim dsts .BsGetTail args none)
-        (CoreToFullSsa.programLink core) =
+        (CoreToFullSsa.programLink (funIndex := funIndex) core) =
       some (.reference (.prim ⟨.bsGetTail, args.val.map (CoreToFullSsa.operand entry),
         dsts.val.map (CoreToFullSsa.slot entry), none⟩)) :=
   LiftSsaExt.Program.lower_reference rfl rfl
@@ -48,7 +48,7 @@ state after it keeps the piece's row active, that row is the piece's prefix and 
 row on the context, and the target fetches that row at the piece's point. -/
 theorem MatchPiecePlacement.tail_row {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : Frame}
     (piece : MatchPiecePlacement core s t) {program : LiftSsaExt.Program} {external : Exports}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program (funIndex := funIndex) core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : piece.site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {k' : Usize} {next : FnLift} {i : U32} {dstArg : beam.BeamArg}
@@ -329,7 +329,7 @@ and the source fetch are the caller's (the family's decode bridge and C3's evalu
 theorem MatchPiecePlacement.tail_step {World : Type} {runtime : Runtime World}
     {source : LiftGuard.SourceProgram} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
     (piece : MatchPiecePlacement core s.frame t.frame) {program : LiftSsaExt.Program} {external : Exports}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program (funIndex := funIndex) core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : piece.site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {stop : Usize} (stopAt : piece.site.state.bend.val[piece.site.block.val]? = some stop)
@@ -423,7 +423,7 @@ theorem MatchPiecePlacement.tail_step {World : Type} {runtime : Runtime World}
 theorem MatchPiecePlacement.tail_fail {World : Type} {runtime : Runtime World}
     {source : LiftGuard.SourceProgram} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
     (piece : MatchPiecePlacement core s.frame t.frame) {program : LiftSsaExt.Program} {external : Exports}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program (funIndex := funIndex) core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : piece.site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {stop : Usize} (stopAt : piece.site.state.bend.val[piece.site.block.val]? = some stop)

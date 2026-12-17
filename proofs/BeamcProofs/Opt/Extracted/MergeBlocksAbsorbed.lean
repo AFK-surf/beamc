@@ -469,9 +469,9 @@ abbrev absorbedProgram (input : ssa.SsaProgram) (fi : Usize) (chains : Nat → L
 theorem absorbed_closures (sourceAt : input.functions.val[fi.val]? = some f)
     (sameHeader : fs = { f with blocks := fs.blocks })
     (rewritten : RewrittenBlocks resolved f.blocks fs.blocks) :
-    (CoreToFullSsa.programLink (absorbedProgram input fi chains fs)).funs =
+    (CoreToFullSsa.programLink (funIndex := none) (absorbedProgram input fi chains fs)).funs =
       (absorbedEdit (chains := chains) sourceAt sameHeader rewritten).pcLayout.closures
-        (CoreToFullSsa.programLink input).funs := by
+        (CoreToFullSsa.programLink (funIndex := none) input).funs := by
   let edit := absorbedEdit (chains := chains) sourceAt sameHeader rewritten
   apply reference_closures_of_preserved_counts edit.pcLayout
     (fun _ _ found => edit.paired_functions found) (fun _ absent => edit.no_function_lookup absent)
@@ -485,7 +485,7 @@ theorem absorbed_link_relocation (sourceAt : input.functions.val[fi.val]? = some
     (rewritten : RewrittenBlocks resolved f.blocks fs.blocks) :
     ReferenceLinkRelocation (absorbedEdit (chains := chains) sourceAt sameHeader rewritten).pcLayout
       f (absorbedFunction chains fs)
-      (CoreToFullSsa.programLink input) (CoreToFullSsa.programLink (absorbedProgram input fi chains fs)) := by
+      (CoreToFullSsa.programLink (funIndex := none) input) (CoreToFullSsa.programLink (funIndex := none) (absorbedProgram input fi chains fs)) := by
   let edit := absorbedEdit (chains := chains) sourceAt sameHeader rewritten
   refine ⟨edit.header.modAtom, edit.linked_callee, edit.linked_export_ids, ?_, edit.linked_literals, rfl⟩
   rw [absorbed_closures]
@@ -498,12 +498,12 @@ theorem absorbed_function_lowering {preds : alloc.vec.Vec U32} {rows : alloc.vec
     (sameHeader : fs = { f with blocks := fs.blocks })
     (rewritten : RewrittenBlocks resolved f.blocks fs.blocks) {source : Spec.FullSsa.Program}
     (code : ReferenceFunctionCode source f (absorbedEdit (chains := chains) sourceAt sameHeader rewritten).referenceBase)
-    (resolve : code.resolve = fun _ => none) (link : code.link = CoreToFullSsa.programLink input)
+    (resolve : code.resolve = fun _ => none) (link : code.link = CoreToFullSsa.programLink (funIndex := none) input)
     (typed : ∀ {old new : ssa.ValId}, opt.ir.r old resolved = ok new →
       f.val_types.val[old.val]? = f.val_types.val[new.val]?) :
     ∃ body, CoreToFullSsa.function (absorbedFunction chains fs)
       (absorbedEdit (chains := chains) sourceAt sameHeader rewritten).referenceBase (fun _ => none)
-      (CoreToFullSsa.programLink (absorbedProgram input fi chains fs)) = some body := by
+      (CoreToFullSsa.programLink (funIndex := none) (absorbedProgram input fi chains fs)) = some body := by
   let edit := absorbedEdit (chains := chains) sourceAt sameHeader rewritten
   have moved := absorbed_link_relocation (chains := chains) sourceAt sameHeader rewritten
   have identity : edit.pcLayout f.mod_atom.val = id := funext (FunctionEdit.pcLayout_all edit rfl _)
@@ -563,7 +563,7 @@ theorem merge_absorbed_lowering {World : Type} {input : ssa.SsaProgram} {fi : Us
     {f output : ssa.SsaFunction} {count : U32} {external : Spec.FullMachine.Exports} {source : Spec.FullSsa.Program}
     (run : opt.rewrite.merge_blocks f = ok (count, output)) (merged : 0#u32 < count)
     (sourceAt : input.functions.val[fi.val]? = some f)
-    (before : CoreToFullSsa.program input external = some source)
+    (before : CoreToFullSsa.program (funIndex := none) input external = some source)
     (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f)
     (fits : FullPassSound.Gvn.instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
@@ -573,7 +573,7 @@ theorem merge_absorbed_lowering {World : Type} {input : ssa.SsaProgram} {fi : Us
       (rewritten : RewrittenBlocks resolved f.blocks fs.blocks) (target : Spec.FullSsa.Program),
       opt.rewrite.apply_subst f plan.table.slice = ok (fs, resolved) ∧
       Spliced fs plan.preds output.blocks chains ∧
-      CoreToFullSsa.program (absorbedProgram input fi chains fs)
+      CoreToFullSsa.program (funIndex := none) (absorbedProgram input fi chains fs)
         ((absorbedEdit (chains := chains) sourceAt sameHeader rewritten).pcLayout.exports external) =
           some target := by
   obtain ⟨plan⟩ := MergeBlocks.production_output run

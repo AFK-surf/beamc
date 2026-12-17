@@ -42,7 +42,7 @@ theorem local_callee_shape {beam : BeamcCore.Lift.beam.BeamProgram} {core : Beam
       (w : U64) (i1 : Usize),
       plan.ctx.funcs.val[callee.val]? = some info ∧ info.module.val = k ∧
       core.functions.val[callee.val]? = some g ∧ g.id = callee ∧
-      (Opt.Extracted.CoreToFullSsa.programLink core).callee callee = some (g, tpc) ∧
+      (Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) core).callee callee = some (g, tpc) ∧
       g.mod_atom.val = mc.mod_atom.val ∧ g.conv = .Boxed ∧ g.param_types.val.length = info.arity.val ∧
       beamc_core.beam.decode_module bytes = ok (.Ok d) ∧ m = stripReflection d ∧
       d.code.val[info.info_idx.val]? = some ins ∧ ins.opcode = beamc_core.beam.opcodes.OP_FUNC_INFO ∧

@@ -33,7 +33,7 @@ theorem catch_landing {runtime : Runtime World} {source : LiftGuard.SourceProgra
     {row body entry : ssa.SsaBlock} {args dsts : alloc.vec.Vec ssa.ValId} {dst : ssa.ValId}
     {destination : FullSsa.Edge} {writes : List (Nat × FullVal)}
     {handler targetHandler : Handler} {exc : Exception} {slot : Nat}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program (funIndex := none) core external = some program)
     (member : f ∈ core.functions.val)
     (located : CoreToFullSsa.ModuleFunctionAt core f base)
     (rowAt : f.blocks.val[edge.val]? = some row)

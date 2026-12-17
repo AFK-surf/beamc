@@ -1556,12 +1556,12 @@ theorem intArithOperandRangeSound_of_runtime_stack {World : Type}
     (bounds : FactReadScope.IndexBounds p)
     (hwf : opt.wf.check_program p = ok (.Ok ()))
     (hcheck : opt.facts.check p w = ok facts)
-    (hsrc : CoreToFullSsa.program p external = some source)
+    (hsrc : CoreToFullSsa.program (funIndex := none) p external = some source)
     (hclosed : FoldExternalEntries p external)
     (hchecks : FactSoundness.RuntimeReplayInputs p w facts runtime source)
     (hf : p.functions.val[fi.val]? = some f)
     (hentry : f.blocks.val.head? = some eb)
-    (hcal : (CoreToFullSsa.programLink p).callee f.id = some (f, base)) :
+    (hcal : (CoreToFullSsa.programLink (funIndex := none) p).callee f.id = some (f, base)) :
     IntArithOperandRangeSound runtime source f base eb.params.val facts fi := by
   have hindexed : ∀ (i : Nat) (g : ssa.SsaFunction), p.functions.val[i]? = some g → g.id.val = i :=
     fun _ _ hg => FactSoundness.program_function_indices bounds hwf hg

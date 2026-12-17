@@ -46,11 +46,11 @@ private theorem replacement_selected {p : ssa.SsaProgram} {f : ssa.SsaFunction} 
 
 private theorem dce_target_translation {p q : ssa.SsaProgram} {i : Usize} {edit : Dce.DceExecution p q i}
     (domain : Dce.DceInputDomain edit (ctx.program p))
-    (source : CoreToFullSsa.program p (ctx.external p) = some (ctx.program p))
+    (source : CoreToFullSsa.program (funIndex := none) p (ctx.external p) = some (ctx.program p))
     (exports : ctx.external q = edit.edit.pcLayout.exports (ctx.external p)) :
-    CoreToFullSsa.program q (edit.edit.pcLayout.exports (ctx.external p)) = some (ctx.program q) := by
+    CoreToFullSsa.program (funIndex := none) q (edit.edit.pcLayout.exports (ctx.external p)) = some (ctx.program q) := by
   obtain ⟨target, lowered⟩ := edit.reference_lowering source domain.blocksFit domain.declarations
-  have atProjection : CoreToFullSsa.program q (ctx.external q) = some target := by
+  have atProjection : CoreToFullSsa.program (funIndex := none) q (ctx.external q) = some target := by
     rw [exports]
     exact lowered
   rw [ctx.program_eq atProjection]
@@ -59,7 +59,7 @@ private theorem dce_target_translation {p q : ssa.SsaProgram} {i : Usize} {edit 
 structure DceSite (ctx : DriverProjection World) (runtime : Runtime World)
     {p q : ssa.SsaProgram} {i : Usize} (edit : Dce.DceExecution p q i) where
   domain : Dce.DceInputDomain edit (ctx.program p)
-  source : CoreToFullSsa.program p (ctx.external p) = some (ctx.program p)
+  source : CoreToFullSsa.program (funIndex := none) p (ctx.external p) = some (ctx.program p)
   targetExports : ctx.external q = edit.edit.pcLayout.exports (ctx.external p)
   exports : Gvn.ReferenceExternalEntries p (ctx.external p)
   entry : RelatedExecution
@@ -70,7 +70,7 @@ structure DceSite (ctx : DriverProjection World) (runtime : Runtime World)
 the two exported entries directly. -/
 theorem DceSite.of_static {p q : ssa.SsaProgram} {i : Usize} {edit : Dce.DceExecution p q i}
     (checked : Dce.StaticInput edit (ctx.program p))
-    (source : CoreToFullSsa.program p (ctx.external p) = some (ctx.program p))
+    (source : CoreToFullSsa.program (funIndex := none) p (ctx.external p) = some (ctx.program p))
     (targetExports : ctx.external q = edit.edit.pcLayout.exports (ctx.external p))
     (exports : Gvn.ReferenceExternalEntries p (ctx.external p))
     (call : ExportedCall) (process : Process World) {original optimized : Point}

@@ -442,8 +442,8 @@ structure HoistExtProgramLayout (source target : Program)
   sourceFunction : sourceCore.functions.val[fi.val]? = some before
   targetFunction : targetCore.functions.val[fi.val]? = some after
   external : Exports
-  sourceProjection : CoreToFullSsa.program sourceCore external = some source
-  targetProjection : CoreToFullSsa.program targetCore external = some target
+  sourceProjection : CoreToFullSsa.program (funIndex := none) sourceCore external = some source
+  targetProjection : CoreToFullSsa.program (funIndex := none) targetCore external = some target
   proj : HoistFuncProjection source target edit
   restOther : ∀ id, id ≠ edit.result → edit.rest.val[id.val]?.getD id = id
   resNotInEntry : edit.result ∉ proj.entryBlkS.params.val

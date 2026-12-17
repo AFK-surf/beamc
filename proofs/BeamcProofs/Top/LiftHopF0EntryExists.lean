@@ -43,7 +43,7 @@ def EntryF0 : Prop :=
 module. -/
 theorem export_id_function {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core)
     {m n a : Nat} {id : BeamcCore.Opt.ssa.FuncId}
-    (hid : (Opt.Extracted.CoreToFullSsa.programLink core).exportId m n a = some id) :
+    (hid : (Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) core).exportId m n a = some id) :
     ∃ g, g ∈ core.functions.val ∧ g.id.val = id.val ∧ g.mod_atom.val = m := by
   obtain ⟨plan, prepared, _, functionsRun, _, _, ⟨_, exportsRun, visibleRun⟩, _⟩ := LiftProgram.lift_program_tables real.lifts
   have planEq : plan = real.plan := by
@@ -84,7 +84,7 @@ theorem programExt_export_of_id {core : BeamcCore.Opt.ssa.SsaProgram} (real : Re
     {input : FullSsa.Program}
     (built : Opt.Extracted.CoreToFullSsa.programExt core (linkExternal real.link) real.funTable = some input)
     {m n a : Nat} {id : BeamcCore.Opt.ssa.FuncId}
-    (hid : (Opt.Extracted.CoreToFullSsa.programLink core).exportId m n a = some id) :
+    (hid : (Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) core).exportId m n a = some id) :
     ∃ pc, input.exports m n a = .function pc := by
   obtain ⟨g, member, gid, gmod⟩ := export_id_function real hid
   obtain ⟨b, placed⟩ := Opt.Extracted.CoreToFullSsa.layout_mem_of_mem member
@@ -95,7 +95,7 @@ theorem programExt_export_of_id {core : BeamcCore.Opt.ssa.SsaProgram} (real : Re
   cases Option.some.inj built
   refine ⟨pc, ?_⟩
   have sameExport : (Opt.Extracted.CoreToFullSsa.programLink core real.funTable).exportId m n a =
-      (Opt.Extracted.CoreToFullSsa.programLink core).exportId m n a := rfl
+      (Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) core).exportId m n a := rfl
   simp [sameExport, hid, entry]
 
 /-- **`ENTRY-F0`**, from E1's label uniqueness and unique function ids. -/

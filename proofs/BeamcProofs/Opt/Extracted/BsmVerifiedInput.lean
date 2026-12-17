@@ -56,7 +56,7 @@ verifier's definition and use bounds also hold for the optimizer's use lists. -/
 theorem verified_core_wf {p : ssa.SsaProgram} {fi : Usize} {before : ssa.SsaFunction}
     {external : Exports} {source : FullSsa.Program}
     (selected : p.functions.val[fi.val]? = some before)
-    (sourceLink : CoreToFullSsa.program p external = some source)
+    (sourceLink : CoreToFullSsa.program (funIndex := none) p external = some source)
     (hverify : ssa.verify.verify_code before = ok 0#u8)
     (hvalTypesBound : before.val_types.val.length < 2 ^ 31)
     (huniqueDef : SsaUniqueDef before)

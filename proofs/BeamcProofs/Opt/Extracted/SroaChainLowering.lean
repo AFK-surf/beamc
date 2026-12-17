@@ -332,10 +332,10 @@ theorem CallEdit.fi_params {params : alloc.vec.Vec ssa.ValType} (other : gi.val 
 
 /-- **One call edit keeps the program lowering.** -/
 theorem CallEdit.lowering {m : U32} {params : alloc.vec.Vec ssa.ValType} {p0 : ssa.SsaProgram} {external : Exports}
-    {source : Program} (lowered : program { p0 with functions := before } external = some source)
+    {source : Program} (lowered : program (funIndex := none) { p0 with functions := before } external = some source)
     (terms : TupleTerm before) (room : Room after) (local_ : CallersLocal before fi m)
     (worker : WorkerAt after wid m params arity) (fiParams : FiParams before fi params) :
-    ∃ target, program { p0 with functions := after } external = some target := by
+    ∃ target, program (funIndex := none) { p0 with functions := after } external = some target := by
   obtain ⟨w, at_, ident, conv, modAtom, results, sameParams, registers⟩ := worker
   obtain ⟨ids, callee, inOld, toFi⟩ := edit.caller_calls
   have callerModule := local_ edit.caller (List.mem_of_getElem? edit.callerAt) edit.old
@@ -349,7 +349,7 @@ end Edit
 /-- What a program along the call edits keeps. -/
 structure ChainReady (p0 : ssa.SsaProgram) (external : Exports) (fi wid : Usize) (m : U32)
     (params : alloc.vec.Vec ssa.ValType) (arity : U32) (fs : Functions) : Prop where
-  lowers : ∃ source, program { p0 with functions := fs } external = some source
+  lowers : ∃ source, program (funIndex := none) { p0 with functions := fs } external = some source
   terms : TupleTerm fs
   local_ : CallersLocal fs fi m
   worker : WorkerAt fs wid m params arity

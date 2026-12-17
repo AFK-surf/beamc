@@ -172,14 +172,14 @@ call lowers in it and the dropped projections have the type of their
 results. -/
 theorem CallEdit.program_lowering (edit : CallEdit before after gi fi wid arity tuple) {p0 : ssa.SsaProgram}
     {external : Exports} {source : Program}
-    (lowered : program { p0 with functions := before } external = some source)
+    (lowered : program (funIndex := none) { p0 with functions := before } external = some source)
     (start : TableRespects edit.types edit.substBefore)
     (erased : ∀ dst index value,
       (∃ row ∈ edit.replaced.val, ssa.SsaInstr.TupleGet dst tuple index ∈ row.instrs.val) →
       edit.results.val[index.val]? = some value → edit.types dst = edit.types value)
     (newCall : ∀ base entry, ∃ b, instr edit.updated base entry edit.newCall
-      (programLink { p0 with functions := after }) = some b) :
-    ∃ target, program { p0 with functions := after } external = some target := by
+      (programLink (funIndex := none) { p0 with functions := after }) = some b) :
+    ∃ target, program (funIndex := none) { p0 with functions := after } external = some target := by
   obtain ⟨header, ident⟩ := edit.updated_header
   have pAt : ({ p0 with functions := before } : ssa.SsaProgram).functions.val[gi.val]? = some edit.caller :=
     edit.callerAt

@@ -52,11 +52,11 @@ theorem singleton_primitive_branch_link {p : ssa.SsaProgram} {f : ssa.SsaFunctio
     (entryInstr : entry.instrs.val = [i]) (missInstr : miss.instrs.val = [])
     (entryTerm : entry.term = .Return (alloc.vec.Vec.from [result] (by scalar_tac)))
     (missTerm : miss.term = .Return (alloc.vec.Vec.from [onMiss] (by scalar_tac)))
-    (standard : CoreToFullSsa.instr f 0 entry.params.val i (CoreToFullSsa.programLink p) = none)
+    (standard : CoreToFullSsa.instr f 0 entry.params.val i (CoreToFullSsa.programLink (funIndex := none) p) = none)
     (extended : LiftSsaExt.instr (.ofProgram p) f 0 entry.params.val i
-      (CoreToFullSsa.programLink p) = some (.reference (.prim body))) :
+      (CoreToFullSsa.programLink (funIndex := none) p) = some (.reference (.prim body))) :
     ∃ tables rows,
-      LiftSsaExt.program p external = some (.extended tables rows) ∧
+      LiftSsaExt.program (funIndex := none) p external = some (.extended tables rows) ∧
       LinkedFunctionRows p ∧
       (LiftSsaExt.Program.extended tables rows).fetch ⟨f.mod_atom.val, 0⟩ =
         some (.reference (.prim body)) ∧
@@ -64,23 +64,23 @@ theorem singleton_primitive_branch_link {p : ssa.SsaProgram} {f : ssa.SsaFunctio
         some (.reference (.control (.retMany [CoreToFullSsa.operand entry.params.val result]))) ∧
       (LiftSsaExt.Program.extended tables rows).fetch ⟨f.mod_atom.val, 2⟩ =
         some (.reference (.control (.retMany [CoreToFullSsa.operand entry.params.val onMiss]))) := by
-  have rejected : CoreToFullSsa.function f 0 (fun _ => none) (CoreToFullSsa.programLink p) = none := by
+  have rejected : CoreToFullSsa.function f 0 (fun _ => none) (CoreToFullSsa.programLink (funIndex := none) p) = none := by
     simp [CoreToFullSsa.function, blocks, CoreToFullSsa.block, entryInstr, standard]
   let returned : FullSsa.Block := .control (.retMany [CoreToFullSsa.operand entry.params.val result])
   let missed : FullSsa.Block := .control (.retMany [CoreToFullSsa.operand entry.params.val onMiss])
   have entryCode : (liftLowering block) (.ofProgram p) f 0 entry.params.val
-      (CoreToFullSsa.programLink p) entry =
+      (CoreToFullSsa.programLink (funIndex := none) p) entry =
       some [.reference (.prim body), .reference returned] := by
     unfold_lift block
     simp [entryInstr, extended, entryTerm]
     rfl
   have missCode : (liftLowering block) (.ofProgram p) f 0 entry.params.val
-      (CoreToFullSsa.programLink p) miss = some [.reference missed] := by
+      (CoreToFullSsa.programLink (funIndex := none) p) miss = some [.reference missed] := by
     unfold_lift block
     simp [missInstr, missTerm]
     rfl
   let code := ([.prim body, returned, missed].map LiftSsaExt.Block.reference).toArray
-  have lowered : LiftSsaExt.function (.ofProgram p) f 0 (CoreToFullSsa.programLink p) =
+  have lowered : LiftSsaExt.function (.ofProgram p) f 0 (CoreToFullSsa.programLink (funIndex := none) p) =
       some code := by
     simp [LiftSsaExt.function, blocks, entryCode, missCode, code]
   have coverage (offset : Nat) (row : LiftSsaExt.Block) (fetched : code[offset]? = some row) :
@@ -113,7 +113,7 @@ theorem binary_read_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.Ssa
     let code := { f with blocks := alloc.vec.Vec.from [entry, miss] (by scalar_tac) }
     let core := { p with functions := alloc.vec.Vec.from [code] (by scalar_tac) }
     ∃ tables rows,
-      LiftSsaExt.program core external = some (.extended tables rows) ∧
+      LiftSsaExt.program (funIndex := none) core external = some (.extended tables rows) ∧
       LinkedFunctionRows core ∧
       (LiftSsaExt.Program.extended tables rows).fetch ⟨f.mod_atom.val, 0⟩ =
         some (.reference (.prim ⟨.bsGetBinary unit.val, [CoreToFullSsa.operand b.params.val context,
@@ -126,9 +126,9 @@ theorem binary_read_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.Ssa
   let head : FullSsa.Block := .prim ⟨.bsGetBinary unit.val, [CoreToFullSsa.operand b.params.val context,
     CoreToFullSsa.operand b.params.val size], [CoreToFullSsa.slot b.params.val result], some 2⟩
   have loweredRead : LiftSsaExt.instr (.ofProgram core) code 0 entry.params.val read
-      (CoreToFullSsa.programLink core) = some (.reference head) := by
+      (CoreToFullSsa.programLink (funIndex := none) core) = some (.reference head) := by
     have translated := (bit_read_row (pc := 0) (base := 0) (entry := entry.params.val)
-      (link := CoreToFullSsa.programLink core) (dsts := alloc.vec.Vec.from [result] (by scalar_tac))
+      (link := CoreToFullSsa.programLink (funIndex := none) core) (dsts := alloc.vec.Vec.from [result] (by scalar_tac))
       (args := alloc.vec.Vec.from [context, size] (by scalar_tac)) recognized atMiss rfl ordinary).1
     change _ = some (LiftSsaExt.Block.reference (.prim ⟨.bsGetBinary unit.val,
       [CoreToFullSsa.operand b.params.val context, CoreToFullSsa.operand b.params.val size],
@@ -137,7 +137,7 @@ theorem binary_read_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.Ssa
     have address : CoreToFullSsa.blockPc code 0 failure.val = 2 := rfl
     simpa only [address, head] using translated
   have rejectedRead : CoreToFullSsa.instr code 0 entry.params.val read
-      (CoreToFullSsa.programLink core) = none := rfl
+      (CoreToFullSsa.programLink (funIndex := none) core) = none := rfl
   obtain ⟨tables, rows, linked, covered, initial, _⟩ :=
     singleton_primitive_branch_link (p := core) (f := code) (entry := entry) (miss := miss)
       (external := external) (result := result) (onMiss := onMiss)

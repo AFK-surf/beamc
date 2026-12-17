@@ -102,7 +102,7 @@ theorem production_binary_match_tail :
     lift_program beamProgram = ok (.Ok compiledProgram) ∧
     LiftSourceNames.projectModules linkage (planFromAtoms atomTable) ClosureCall.literals =
       some (decoded atomTable) ∧
-    LiftSsaExt.program compiledProgram ClosureCall.external = some target ∧
+    LiftSsaExt.program (funIndex := none) compiledProgram ClosureCall.external = some target ∧
     (decoded atomTable).1.tables.exports 31 32 1 = .function 2 ∧
     target.tables.exports 31 32 1 = .function 0 ∧
     compiledProgram.atom_table.val[35]? = some "ensure_at_least" ∧

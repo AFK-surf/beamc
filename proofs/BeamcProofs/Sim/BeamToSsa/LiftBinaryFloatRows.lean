@@ -46,7 +46,7 @@ theorem float_binary_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.Ss
     let args := alloc.vec.Vec.from [value, width, binary, binWidth] (by scalar_tac)
     let core := binaryCreateProgram p f b unit segments args result onMiss
     ∃ tables rows,
-      LiftSsaExt.program core external = some (.extended tables rows) ∧ LinkedFunctionRows core ∧
+      LiftSsaExt.program (funIndex := none) core external = some (.extended tables rows) ∧ LinkedFunctionRows core ∧
       (LiftSsaExt.Program.extended tables rows).fetch ⟨f.mod_atom.val, 0⟩ =
         some (.reference (.prim ⟨.bsCreateBin
           [.float (.fromOperand floatUnit.val) (if little then .little else .big),

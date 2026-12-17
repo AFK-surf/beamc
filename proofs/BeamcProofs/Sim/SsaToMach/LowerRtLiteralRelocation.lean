@@ -27,8 +27,8 @@ theorem apply_moves_compact {p : ssa.SsaProgram} {slot : Usize} {f output : ssa.
     (written : BeamcCore.LowerRt.lower_rt.literal_placement.apply_moves f moves flags = ok output)
     {external : Exports} (outside : ExternalOutside external f.mod_atom.val)
     {source target : FullSsa.Program}
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program (replaceFunction p slot output) external = some target) :
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) (replaceFunction p slot output) external = some target) :
     LowerRtReductionTrace.compact (keepAt flags.val (replacement_at atSlot output)) target =
       LowerRtReductionTrace.compact (keepAt flags.val atSlot) source :=
   compact_eq_of_layout (literalFilter flags.val) atSlot (apply_moves_erased_layout marked written)
@@ -42,12 +42,12 @@ write. The process and caller stack are preserved, and it emits no event. -/
 theorem omitted_literal_step {p : ssa.SsaProgram} {slot : Usize} {f : ssa.SsaFunction}
     (atSlot : p.functions.val[slot.val]? = some f)
     {external : Exports} {program : FullSsa.Program}
-    (linked : CoreToFullSsa.program p external = some program)
+    (linked : CoreToFullSsa.program (funIndex := none) p external = some program)
     {flags : List Bool} {state : FullMachine.State World}
     (runtime : Runtime World) (omitted : keepAt flags atSlot state.currentModule state.frame.point.pc = false) :
     ∃ (dst : ssa.ValId) (lit : U32) (value : FullVal),
       flags[dst.val]? = some true ∧
-      (CoreToFullSsa.programLink p).literal lit.val = some value ∧
+      (CoreToFullSsa.programLink (funIndex := none) p).literal lit.val = some value ∧
       FullSsa.step runtime program state =
         .next [] (state.advance.withRegs (state.frame.regs.write (CoreToFullSsa.slot (paramsAtEntry f) dst) value)) := by
   obtain ⟨_, code, instr, _, read, lowered, dropped, link⟩ :=

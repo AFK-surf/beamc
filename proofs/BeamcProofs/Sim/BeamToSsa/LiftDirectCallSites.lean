@@ -665,7 +665,7 @@ def LocalLabels (core : ssa.SsaProgram) (labels : List U32) (modAtom : Nat) : Pr
     id ≠ BeamcCore.Lift.ssa.program.NONE → core.functions.val[id.val]? = some f → f.mod_atom.val = modAtom
 
 private theorem linked_row {core : ssa.SsaProgram} {id : ssa.FuncId} {f : ssa.SsaFunction} {pc : Nat}
-    (linked : (CoreToFullSsa.programLink core).callee id = some (f, pc)) : core.functions.val[id.val]? = some f := by
+    (linked : (CoreToFullSsa.programLink (funIndex := none) core).callee id = some (f, pc)) : core.functions.val[id.val]? = some f := by
   change (do
     let g ← core.functions.val[id.val]?
     if g.id.val ≠ id.val then none else
@@ -968,7 +968,7 @@ theorem DirectCallCursor.placed {runtime : Runtime World}
     (cursor : DirectCallCursor source program site)
     (ran : LiftGuard.sourceStep runtime source s = .next trace s') :
     ∃ call id callee, site.lifted.input.mc.label_func.val[cursor.label.val]? = some id ∧
-      (CoreToFullSsa.programLink core).callee id = some (callee, call.targetPc) ∧
+      (CoreToFullSsa.programLink (funIndex := none) core).callee id = some (callee, call.targetPc) ∧
       PlacedDirectCall core source program s t call := by
   obtain ⟨byte, sourcePc, operation⟩ := decoded_local_call cursor.opcode cursor.shape cursor.decoded
   have sourceAt := cursor.sourceAt

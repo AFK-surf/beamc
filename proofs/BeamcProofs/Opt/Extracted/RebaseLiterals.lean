@@ -265,8 +265,8 @@ theorem rebase_prepared_literal {base delta lit : U32}
     (records : final.records = prepared.records) :
     (∃ updated, out.blocks.val[blockIndex]? = some updated ∧
       updated.instrs.val[instrIndex]? = some (.ConstLiteral dst lit)) ∧
-      (CoreToFullSsa.programLink final).literal lit.val =
-        (CoreToFullSsa.programLink prepared).literal lit.val := by
+      (CoreToFullSsa.programLink (funIndex := none) final).literal lit.val =
+        (CoreToFullSsa.programLink (funIndex := none) prepared).literal lit.val := by
   obtain ⟨updated, shifted, atUpdated, atRelocated, exactIndex⟩ :=
     rebase_literals_index run atBlock atInstr
   have sameVal : shifted.val = lit.val := by simpa [below] using exactIndex
@@ -294,8 +294,8 @@ theorem rebase_own_literal {base delta lit : U32}
     ∃ updated shifted, out.blocks.val[blockIndex]? = some updated ∧
       updated.instrs.val[instrIndex]? = some (.ConstLiteral dst shifted) ∧
       shifted.val = lit.val + prior.length ∧ assembled.literals.val[shifted.val]? = some node ∧
-      (CoreToFullSsa.programLink final).literal shifted.val =
-        (CoreToFullSsa.programLink assembled).literal shifted.val := by
+      (CoreToFullSsa.programLink (funIndex := none) final).literal shifted.val =
+        (CoreToFullSsa.programLink (funIndex := none) assembled).literal shifted.val := by
   obtain ⟨updated, shifted, atUpdated, atRelocated, exactIndex⟩ :=
     rebase_literals_index run atBlock atInstr
   have shiftedByPrior : shifted.val = lit.val + prior.length := by
@@ -316,23 +316,23 @@ private theorem literal_step (runtime : Runtime World) (code : FullSsa.Program)
     (state : State World) {program : ssa.SsaProgram} {f : ssa.SsaFunction}
     {base : Nat} {entry : List ssa.ValId} {dst : ssa.ValId} {lit : U32} {value : FullVal}
     (typed : f.val_types.val[dst.val]? = some .Term)
-    (resolved : (CoreToFullSsa.programLink program).literal lit.val = some value)
+    (resolved : (CoreToFullSsa.programLink (funIndex := none) program).literal lit.val = some value)
     (placed : (code.blocks state.currentModule)[state.frame.point.pc]? =
-      CoreToFullSsa.instr f base entry (.ConstLiteral dst lit) (CoreToFullSsa.programLink program)) :
+      CoreToFullSsa.instr f base entry (.ConstLiteral dst lit) (CoreToFullSsa.programLink (funIndex := none) program)) :
     FullSsa.step runtime code state =
       .next [] (state.advance.withRegs (state.frame.regs.write (CoreToFullSsa.slot entry dst) value)) := by
   have bodyEq : CoreToFullSsa.instr f base entry (.ConstLiteral dst lit)
-      (CoreToFullSsa.programLink program) =
+      (CoreToFullSsa.programLink (funIndex := none) program) =
         some (.prim ⟨.move, [.constant value], [CoreToFullSsa.slot entry dst], none⟩) := by
     change (do
         let .Term ← f.val_types.val[dst.val]? | none
-        let literal ← (CoreToFullSsa.programLink program).literal lit.val
+        let literal ← (CoreToFullSsa.programLink (funIndex := none) program).literal lit.val
         pure (FullSsa.Block.prim ⟨.move, [.constant literal], [CoreToFullSsa.slot entry dst], none⟩)) = _
     simp [typed, resolved]
   obtain ⟨observed, decoded, step⟩ := CoreToFullSsa.step_literal runtime code state bodyEq placed
   have observedEq : some observed = some value := by
     calc
-      some observed = (CoreToFullSsa.programLink program).literal lit.val := by
+      some observed = (CoreToFullSsa.programLink (funIndex := none) program).literal lit.val := by
         simp [CoreToFullSsa.programLink, decoded]
       _ = some value := resolved
   exact Option.some.inj observedEq ▸ step
@@ -350,20 +350,20 @@ theorem rebase_prepared_literal_steps (runtime : Runtime World)
     (below : lit.val < base.val) (boundary : base.val = prepared.literals.val.length)
     (pool : final.literals.val = prepared.literals.val ++ extra)
     (records : final.records = prepared.records)
-    (resolved : (CoreToFullSsa.programLink prepared).literal lit.val = some value)
+    (resolved : (CoreToFullSsa.programLink (funIndex := none) prepared).literal lit.val = some value)
     (typed : source.val_types.val[dst.val]? = some .Term)
     (beforeCode : (before.blocks state.currentModule)[state.frame.point.pc]? =
       CoreToFullSsa.instr source pcBase entry (.ConstLiteral dst lit)
-        (CoreToFullSsa.programLink prepared))
+        (CoreToFullSsa.programLink (funIndex := none) prepared))
     (afterCode : (after.blocks state.currentModule)[state.frame.point.pc]? =
-      CoreToFullSsa.instr out pcBase entry (.ConstLiteral dst lit) (CoreToFullSsa.programLink final)) :
+      CoreToFullSsa.instr out pcBase entry (.ConstLiteral dst lit) (CoreToFullSsa.programLink (funIndex := none) final)) :
     (∃ updated, out.blocks.val[blockIndex]? = some updated ∧
       updated.instrs.val[instrIndex]? = some (.ConstLiteral dst lit)) ∧
     FullSsa.step runtime after state = FullSsa.step runtime before state := by
   obtain ⟨relocated, lookup⟩ := rebase_prepared_literal run atBlock atInstr below boundary pool records
   have typedOut : out.val_types.val[dst.val]? = some .Term := by
     rwa [(rebase_literals_spec run).1]
-  have resolvedFinal : (CoreToFullSsa.programLink final).literal lit.val = some value := lookup.trans resolved
+  have resolvedFinal : (CoreToFullSsa.programLink (funIndex := none) final).literal lit.val = some value := lookup.trans resolved
   exact ⟨relocated, (literal_step runtime after state typedOut resolvedFinal afterCode).trans
     (literal_step runtime before state typed resolved beforeCode).symm⟩
 
@@ -385,12 +385,12 @@ theorem rebase_own_literal_step (runtime : Runtime World) (code : FullSsa.Progra
     (pool : assembled.literals.val = (prepared ++ prior) ++ own)
     (finalPool : final.literals.val = assembled.literals.val ++ later)
     (records : final.records = assembled.records)
-    (resolved : (CoreToFullSsa.programLink assembled).literal (lit.val + prior.length) = some value)
+    (resolved : (CoreToFullSsa.programLink (funIndex := none) assembled).literal (lit.val + prior.length) = some value)
     (typed : source.val_types.val[dst.val]? = some .Term)
     (placed : ∀ shifted, shifted.val = lit.val + prior.length →
       (code.blocks state.currentModule)[state.frame.point.pc]? =
         CoreToFullSsa.instr out pcBase entry (.ConstLiteral dst shifted)
-          (CoreToFullSsa.programLink final)) :
+          (CoreToFullSsa.programLink (funIndex := none) final)) :
     ∃ updated shifted, out.blocks.val[blockIndex]? = some updated ∧
       updated.instrs.val[instrIndex]? = some (.ConstLiteral dst shifted) ∧
       shifted.val = lit.val + prior.length ∧ assembled.literals.val[shifted.val]? = some node ∧
@@ -401,7 +401,7 @@ theorem rebase_own_literal_step (runtime : Runtime World) (code : FullSsa.Progra
   have typedOut : out.val_types.val[dst.val]? = some .Term := by
     rw [(rebase_literals_spec run).1]
     exact typed
-  have resolvedFinal : (CoreToFullSsa.programLink final).literal shifted.val = some value := by
+  have resolvedFinal : (CoreToFullSsa.programLink (funIndex := none) final).literal shifted.val = some value := by
     rw [lookup, shiftedIndex]
     exact resolved
   exact ⟨updated, shifted, readBlock, readInstr, shiftedIndex, readNode,

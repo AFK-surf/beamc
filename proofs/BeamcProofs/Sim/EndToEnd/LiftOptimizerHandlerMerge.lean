@@ -269,7 +269,7 @@ private theorem HandlerReaderSite.linked {core : ssa.SsaProgram} {external : Exp
     {failure : ssa.BlockId} {kind : HandlerKind} {writes : alloc.vec.Vec ssa.ValId}
     {entry : ssa.SsaBlock}
     (reader : HandlerReaderSite f failure kind writes)
-    (linked : program core external = some p)
+    (linked : program (funIndex := none) core external = some p)
     (member : f ∈ core.functions.val) (placed : CoreToFullSsa.ModuleFunctionAt core f base)
     (head : f.blocks.val.head? = some entry) :
     p.fetch ⟨f.mod_atom.val, reader.pc base⟩ =
@@ -291,8 +291,8 @@ theorem merge_blocks_linked_protected_handler
     {entry site : ssa.SsaBlock} {instruction ordinary : ssa.SsaInstr} {failure : ssa.BlockId}
     {kind : HandlerKind} {writes : alloc.vec.Vec ssa.ValId}
     (run : opt.rewrite.merge_blocks source = ok (count, target)) (merged : 0#u32 < count)
-    (linkBefore : program beforeCore external = some (.extended beforeTables beforeRows))
-    (linkAfter : program afterCore external = some (.extended afterTables afterRows))
+    (linkBefore : program (funIndex := none) beforeCore external = some (.extended beforeTables beforeRows))
+    (linkAfter : program (funIndex := none) afterCore external = some (.extended afterTables afterRows))
     (selected : beforeCore.functions.val[slot.val]? = some source)
     (writeback : afterCore = { beforeCore with functions := beforeCore.functions.set slot target })
     (beforePlaced : CoreToFullSsa.ModuleFunctionAt beforeCore source base)
@@ -311,9 +311,9 @@ theorem merge_blocks_linked_protected_handler
       mergedSite.instrs.val[offset]? = some (substInstr aliases instruction) ∧
       opt.ir.instr_subst_uses ordinary aliases = ok newOrdinary ∧
       target.mod_atom = source.mod_atom ∧
-      CoreToFullSsa.instr source base entry.params.val ordinary (CoreToFullSsa.programLink beforeCore) =
+      CoreToFullSsa.instr source base entry.params.val ordinary (CoreToFullSsa.programLink (funIndex := none) beforeCore) =
         some (.control oldCall) ∧
-      CoreToFullSsa.instr target base entry.params.val newOrdinary (CoreToFullSsa.programLink afterCore) =
+      CoreToFullSsa.instr target base entry.params.val newOrdinary (CoreToFullSsa.programLink (funIndex := none) afterCore) =
         some (.control newCall) ∧
       (Program.extended beforeTables beforeRows).fetch
         ⟨source.mod_atom.val, CoreToFullSsa.blockPc source base row + index⟩ =

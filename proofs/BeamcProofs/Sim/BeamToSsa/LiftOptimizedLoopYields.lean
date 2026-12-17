@@ -42,17 +42,17 @@ private def value : FullVal := .int 27
 private def call : ExportedCall := ⟨31, 32, [value]⟩
 
 private theorem lowers (atoms : alloc.vec.Vec String) :
-    (CoreToFullSsa.program (core atoms) external).isSome = true := by with_unfolding_all rfl
+    (CoreToFullSsa.program (funIndex := none) (core atoms) external).isSome = true := by with_unfolding_all rfl
 
 /-- The loop's standard SSA program. -/
 def code (atoms : alloc.vec.Vec String) : FullSsa.Program :=
-  (CoreToFullSsa.program (core atoms) external).get (lowers atoms)
+  (CoreToFullSsa.program (funIndex := none) (core atoms) external).get (lowers atoms)
 
 private theorem lowered (atoms : alloc.vec.Vec String) :
-    CoreToFullSsa.program (core atoms) external = some (code atoms) := (Option.some_get _).symm
+    CoreToFullSsa.program (funIndex := none) (core atoms) external = some (code atoms) := (Option.some_get _).symm
 
 private theorem targetProjected (atoms : alloc.vec.Vec String) :
-    LiftSsaExt.program (core atoms) external = some (target atoms) := (Option.some_get _).symm
+    LiftSsaExt.program (funIndex := none) (core atoms) external = some (target atoms) := (Option.some_get _).symm
 
 private theorem targetReference (atoms : alloc.vec.Vec String) : target atoms = .reference (code atoms) :=
   Option.some.inj ((targetProjected atoms).symm.trans (LiftSsaExt.program_reference (lowered atoms)))

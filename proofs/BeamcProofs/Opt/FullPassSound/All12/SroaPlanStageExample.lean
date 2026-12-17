@@ -22,8 +22,8 @@ theorem plain_run : opt.optimize_program input plan = ok (.Ok output) := by
   rfl
 
 private theorem execution_checks {contract : ProgramPassContract} {source target : Program}
-    (before : CoreToFullSsa.program input external = some source)
-    (after : CoreToFullSsa.program output external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) input external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) output external = some target)
     (execution : OptimizerPrefix.Execution input plan output effects) :
     Nonempty (OptimizerPrefix.StaticInput contract execution external) := by
   have beginActual : opt.opt_begin input plan = ok (.Ok begun) := by
@@ -90,8 +90,8 @@ theorem installs_tuple_return_worker :
 theorem run_verified {World : Type} {runtime : Runtime World} {contract : ProgramPassContract}
     (valid : contract runtime) {call : ExportedCall} {process : Process World}
     {source target : Program} {sourcePoint targetPoint : Point}
-    (before : CoreToFullSsa.program input external = some source)
-    (after : CoreToFullSsa.program output external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) input external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) output external = some target)
     (linked : source.RuntimeLinked runtime) (callValid : call.ValidFor source)
     (sourceEntry : call.entry source = some sourcePoint)
     (targetEntry : call.entry target = some targetPoint) :

@@ -55,7 +55,7 @@ theorem AppliedOne.worker_row (out : AppliedOne p q fi arity) {row : ssa.SsaBloc
 /-- **The program with the wrapper installed is ready for the call edits.** -/
 theorem AppliedOne.installed_ready (out : AppliedOne p q fi arity) (ready : ApplicationReady p)
     (terms : TupleTerm p.functions) (local_ : CallersLocal p.functions fi out.original.mod_atom)
-    {external : Exports} {source : Program} (lowered : program p external = some source) :
+    {external : Exports} {source : Program} (lowered : program (funIndex := none) p external = some source) :
     ChainReady p external fi p.functions.len out.original.mod_atom out.original.param_types arity out.installed := by
   have originalIn := List.mem_of_getElem? out.originalAt
   have fiBound := (List.getElem?_eq_some_iff.mp out.originalAt).1
@@ -99,8 +99,8 @@ theorem AppliedOne.installed_ready (out : AppliedOne p q fi arity) (ready : Appl
 its input and room for the fresh results in its output. -/
 theorem AppliedOne.output_lowering (out : AppliedOne p q fi arity) (ready : ApplicationReady p)
     (terms : TupleTerm p.functions) (local_ : CallersLocal p.functions fi out.original.mod_atom)
-    (room : Room q.functions) {external : Exports} {source : Program} (lowered : program p external = some source) :
-    ∃ target, program q external = some target := by
+    (room : Room q.functions) {external : Exports} {source : Program} (lowered : program (funIndex := none) p external = some source) :
+    ∃ target, program (funIndex := none) q external = some target := by
   have fiBound := (List.getElem?_eq_some_iff.mp out.originalAt).1
   have widNe : (UScalar.cast .U32 p.functions.len : U32).val ≠ fi.val := by
     rw [UScalar.cast_val_eq]
@@ -128,7 +128,7 @@ theorem sroa_output_lowering {p q : ssa.SsaProgram} {facts updated : opt.facts.F
         after = before ∨ ∃ (fi : Usize) (arity : U32) (out : AppliedOne before after fi arity),
           ∀ {external : Exports} {source : Program}, ApplicationReady before → TupleTerm before.functions →
             CallersLocal before.functions fi out.original.mod_atom → Room after.functions →
-            program before external = some source → ∃ target, program after external = some target := by
+            program (funIndex := none) before external = some source → ∃ target, program (funIndex := none) after external = some target := by
   obtain ⟨_, callers, _, sequence⟩ := production_sequence run
   refine ⟨callers, sequence, fun step => ?_⟩
   cases step with

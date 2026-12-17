@@ -115,13 +115,13 @@ private theorem captures_agree {p q : ssa.SsaProgram} (rows : ProgramRows SameOp
   | cons first _ ih => simp only [List.flatMap_cons, functions first, ih]
 
 private theorem closure_entries {p q : ssa.SsaProgram} (rows : ProgramRows SameOperands p q) :
-    (bridge closureEntries) p = (bridge closureEntries) q := by
+    (bridge closureEntries) p none = (bridge closureEntries) q none := by
   funext m index
   unfold_bridge closureEntries
   simp
 
 theorem agree_links {p q : ssa.SsaProgram} (rows : ProgramRows SameOperands p q) :
-    SameLink (CoreToFullSsa.programLink p) (CoreToFullSsa.programLink q) := by
+    SameLink (CoreToFullSsa.programLink (funIndex := none) p) (CoreToFullSsa.programLink (funIndex := none) q) := by
   have exports := congrArg ssa.SsaProgram.exports rows.1
   change q.exports = p.exports at exports
   have literals := congrArg ssa.SsaProgram.literals rows.1
@@ -161,12 +161,12 @@ theorem agree_links {p q : ssa.SsaProgram} (rows : ProgramRows SameOperands p q)
         · exact ⟨rel, rfl⟩
 
 private theorem module_code {p q : ssa.SsaProgram} (rows : ProgramRows SameOperands p q) (m : Nat) :
-    (bridge moduleCode) p (CoreToFullSsa.programLink p) m =
-      (bridge moduleCode) q (CoreToFullSsa.programLink q) m := by
+    (bridge moduleCode) p (CoreToFullSsa.programLink (funIndex := none) p) m =
+      (bridge moduleCode) q (CoreToFullSsa.programLink (funIndex := none) q) m := by
   have funcs : ((bridge moduleLayout) p m).mapM
-      (fun (f, base) => CoreToFullSsa.function f base (fun _ => none) (CoreToFullSsa.programLink p)) =
+      (fun (f, base) => CoreToFullSsa.function f base (fun _ => none) (CoreToFullSsa.programLink (funIndex := none) p)) =
     ((bridge moduleLayout) q m).mapM
-      (fun (f, base) => CoreToFullSsa.function f base (fun _ => none) (CoreToFullSsa.programLink q)) := by
+      (fun (f, base) => CoreToFullSsa.function f base (fun _ => none) (CoreToFullSsa.programLink (funIndex := none) q)) := by
     apply map_option_eq (layouts rows m)
     rintro ⟨f, base⟩ ⟨g, base'⟩ ⟨related, rfl⟩
     exact function_projection related (agree_links rows) base _
@@ -190,7 +190,7 @@ FullSsa image, including linking and PCs. This projection models language
 values and observable evaluation. Low-level tuple placement and transfer
 of heap ownership are governed by their separate safety predicates. -/
 theorem program_projection {p q : ssa.SsaProgram} (rows : ProgramRows SameOperands p q) (external : Exports) :
-    CoreToFullSsa.program p external = CoreToFullSsa.program q external := by
+    CoreToFullSsa.program (funIndex := none) p external = CoreToFullSsa.program (funIndex := none) q external := by
   have atoms := congrArg ssa.SsaProgram.atom_table rows.1
   change q.atom_table = p.atom_table at atoms
   have links := agree_links rows
@@ -200,8 +200,8 @@ theorem program_projection {p q : ssa.SsaProgram} (rows : ProgramRows SameOperan
 
 theorem projection_refines {p q : ssa.SsaProgram} (rows : ProgramRows SameOperands p q)
     {external : Exports} {source target : Program}
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program q external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) q external = some target)
     {World : Type} (runtime : Runtime World) (initial : State World) :
     ForwardRewrite.Refines runtime source target initial initial := by
   rw [program_projection rows external, after] at before

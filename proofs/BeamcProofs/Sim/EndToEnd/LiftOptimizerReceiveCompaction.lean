@@ -18,9 +18,9 @@ structure ReceiveCompaction (source target : ssa.SsaFunction) (base : Nat)
     (before after : Program) : Prop where
   rewritten : opt.rewrite.remove_unreachable source = ok target
   changed : target ≠ source
-  beforeLink : ∃ core external, program core external = some before ∧
+  beforeLink : ∃ core external, program (funIndex := none) core external = some before ∧
     source ∈ core.functions.val ∧ CoreToFullSsa.ModuleFunctionAt core source base
-  afterLink : ∃ core external, program core external = some after ∧
+  afterLink : ∃ core external, program (funIndex := none) core external = some after ∧
     target ∈ core.functions.val ∧ CoreToFullSsa.ModuleFunctionAt core target base
 
 private theorem ReceiveCompaction.row {source target : ssa.SsaFunction} {base row index : Nat}

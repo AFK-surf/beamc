@@ -56,10 +56,10 @@ theorem after_verified : ssa.verify.verify_code afterFn = ok 0#u8 := by
     conv_lhs => cbv
     with_unfolding_all rfl
 
-private theorem lower_before : ∃ source, CoreToFullSsa.program input external = some source :=
+private theorem lower_before : ∃ source, CoreToFullSsa.program (funIndex := none) input external = some source :=
   ⟨_, by conv_lhs => cbv⟩
 
-private theorem lower_after : ∃ target, CoreToFullSsa.program output external = some target :=
+private theorem lower_after : ∃ target, CoreToFullSsa.program (funIndex := none) output external = some target :=
   ⟨_, by conv_lhs => cbv⟩
 
 private theorem fits_edges {graph} (produced : ssa.verify.build_segments beforeFn = ok graph) :
@@ -92,8 +92,8 @@ private theorem checked_inputs : LiteralBoxInputs beforeFn := by
 
 theorem literal_box_stage (contract : ProgramPassContract) :
     ∃ source target,
-      CoreToFullSsa.program input external = some source ∧
-      CoreToFullSsa.program output external = some target ∧
+      CoreToFullSsa.program (funIndex := none) input external = some source ∧
+      CoreToFullSsa.program (funIndex := none) output external = some target ∧
       ProductionOptStage contract source target := by
   obtain ⟨source, sourceCode⟩ := lower_before
   obtain ⟨target, targetCode⟩ := lower_after

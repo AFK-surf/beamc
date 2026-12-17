@@ -40,7 +40,7 @@ theorem production_echo_returns :
       LiftSourceNames.projectModules echoLink plan (fun _ => []) = some (raw, ids) ∧
       raw.tables.exports 31 32 1 = .function 2 ∧
       echoLink.names = plan.ctx.atoms.names.val ∧
-      LiftSsaExt.program (echoCore plan.ctx.atoms.names) external = some target ∧
+      LiftSsaExt.program (funIndex := none) (echoCore plan.ctx.atoms.names) external = some target ∧
       LiftVertical.Representable target ∧ LiftVertical.project target = echoProgram plan.ctx.atoms.names ∧
       opt.facts.Facts.all_any (echoCore plan.ctx.atoms.names) = ok seedFacts ∧
       opt.fold.canon_cmps (echoCore plan.ctx.atoms.names) 0#usize seedFacts =
@@ -61,7 +61,7 @@ theorem production_echo_returns :
   let atoms := plan.ctx.atoms.names
   obtain ⟨debit, branch, returned⟩ := echoSteps atoms
   let target := echoTarget atoms
-  have targetProjected : LiftSsaExt.program (echoCore atoms) external = some target :=
+  have targetProjected : LiftSsaExt.program (funIndex := none) (echoCore atoms) external = some target :=
     LiftSsaExt.program_reference (projectEcho atoms)
   have representable : LiftVertical.Representable target :=
     LiftVertical.reference_representable _

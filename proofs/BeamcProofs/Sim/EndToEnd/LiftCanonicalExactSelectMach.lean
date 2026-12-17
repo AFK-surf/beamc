@@ -95,7 +95,7 @@ theorem linked_multi_arm_outside_projection {core : ssa.SsaProgram} {external : 
     {selector : ssa.ValId} {cases : alloc.vec.Vec ssa.SwitchCase}
     {fallback : U32} {args : alloc.vec.Vec ssa.ValId}
     (placed : CoreToFullSsa.ModuleFunctionAt core f base)
-    (member : f ∈ core.functions.val) (linked : LiftSsaExt.program core external = some program)
+    (member : f ∈ core.functions.val) (linked : LiftSsaExt.program (funIndex := none) core external = some program)
     (atBlock : f.blocks.val[row]? = some block)
     (control : block.term = .Switch selector .Exact cases fallback args)
     (atLeastTwo : 2 ≤ cases.val.length) :

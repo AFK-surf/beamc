@@ -115,8 +115,8 @@ private theorem checked_input (run : PeepholeExecution input output 0#usize fact
 tables and instruction shapes. -/
 theorem tuple_projection_stage (contract : ProgramPassContract) :
     ∃ source target,
-      CoreToFullSsa.program input external = some source ∧
-      CoreToFullSsa.program output external = some target ∧
+      CoreToFullSsa.program (funIndex := none) input external = some source ∧
+      CoreToFullSsa.program (funIndex := none) output external = some target ∧
       ProductionOptStage contract source target := by
   obtain ⟨run⟩ := peephole_execution removes_tuple_projection
   obtain ⟨coordinates⟩ := run.coordinates

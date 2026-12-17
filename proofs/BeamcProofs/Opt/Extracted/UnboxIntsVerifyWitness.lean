@@ -1424,17 +1424,17 @@ theorem intBoxArith_unbox_ints_run :
 /-! ### 6. FullSSA projections & Verified-Entry `ProductionOptStage` instantiation -/
 
 def intBoxArithSource : FullSsa.Program :=
-  (CoreToFullSsa.program intBoxArithProg noExternal).get (by decide)
+  (CoreToFullSsa.program (funIndex := none) intBoxArithProg noExternal).get (by decide)
 
 def intBoxArithTarget : FullSsa.Program :=
-  (CoreToFullSsa.program intBoxArithTargetProg noExternal).get (by decide)
+  (CoreToFullSsa.program (funIndex := none) intBoxArithTargetProg noExternal).get (by decide)
 
 private theorem intBoxArith_source_proj :
-    CoreToFullSsa.program intBoxArithProg noExternal = some intBoxArithSource := by
+    CoreToFullSsa.program (funIndex := none) intBoxArithProg noExternal = some intBoxArithSource := by
   simp [intBoxArithSource]
 
 private theorem intBoxArith_target_proj :
-    CoreToFullSsa.program intBoxArithTargetProg noExternal = some intBoxArithTarget := by
+    CoreToFullSsa.program (funIndex := none) intBoxArithTargetProg noExternal = some intBoxArithTarget := by
   simp [intBoxArithTarget]
 
 /-- **End-to-end verified-entry `ProductionOptStage` instantiation for `opt.unbox.unbox_ints`**,

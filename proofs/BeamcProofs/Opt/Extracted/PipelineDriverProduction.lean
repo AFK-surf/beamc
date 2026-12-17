@@ -18,13 +18,13 @@ structure DualAbiDriverFunction (p : ssa.SsaProgram) (i : Usize) (f : ssa.SsaFun
     (program : Program) where
   base : Nat
   code : ReferenceFunctionCode program f base
-  link : code.link = CoreToFullSsa.programLink p
+  link : code.link = CoreToFullSsa.programLink (funIndex := none) p
   entryArity : code.entry.params.val.length = f.param_types.val.length
   checks : WellFormed.FunctionChecks p i f
   verified : ssa.verify.verify_code f = ok 0#u8
 
 private theorem checked_abi_function {p : ssa.SsaProgram} {i : Usize} {f : ssa.SsaFunction}
-    {external : Exports} {program : Program} (lowered : CoreToFullSsa.program p external = some program)
+    {external : Exports} {program : Program} (lowered : CoreToFullSsa.program (funIndex := none) p external = some program)
     (stored : p.functions.val[i.val]? = some f)
     (facts : WellFormed.FunctionChecks p i f ∧ ssa.verify.verify_code f = ok 0#u8) :
     Nonempty (DualAbiDriverFunction p i f program) := by
@@ -41,8 +41,8 @@ and checks the source, installed wrapper, and installed worker. -/
 structure DualAbiDriverInputs {World : Type} (ctx : DriverProjection World) (runtime : Runtime World)
     {p q : ssa.SsaProgram} {i worker : Usize} {ps rs : Slice ssa.ValType}
     (edit : DualAbi.Specialized p q i worker ps rs) where
-  sourceLowered : CoreToFullSsa.program p (ctx.external p) = some (ctx.program p)
-  targetLowered : CoreToFullSsa.program q (ctx.external q) = some (ctx.program q)
+  sourceLowered : CoreToFullSsa.program (funIndex := none) p (ctx.external p) = some (ctx.program p)
+  targetLowered : CoreToFullSsa.program (funIndex := none) q (ctx.external q) = some (ctx.program q)
   sourceWellFormed : opt.wf.check_program p = ok (.Ok ())
   targetWellFormed : opt.wf.check_program q = ok (.Ok ())
   sourceVerified : opt.verify_all p = ok true
@@ -132,8 +132,8 @@ theorem optimize_program_refines_linked {World : Type} {ctx : DriverProjection W
     {runtime : Runtime World} (inputs : ProductionDriverInputs ctx runtime)
     {p q : ssa.SsaProgram} {plan : witness.ProgramWitness} {source target : Program}
     (ran : opt.optimize_program p plan = ok (.Ok q))
-    (before : CoreToFullSsa.program p (ctx.external p) = some source)
-    (after : CoreToFullSsa.program q (ctx.external q) = some target) :
+    (before : CoreToFullSsa.program (funIndex := none) p (ctx.external p) = some source)
+    (after : CoreToFullSsa.program (funIndex := none) q (ctx.external q) = some target) :
     ForwardRewrite.Refines runtime source target (ctx.entry source) (ctx.entry target) := by
   have sound := optimize_program_refines runtime ctx.program ctx.initial inputs.driver ran
   simpa only [Between, DriverProjection.initial, ctx.program_eq before, ctx.program_eq after] using sound
@@ -142,8 +142,8 @@ theorem optimize_program_with_stats_refines_linked {World : Type} {ctx : DriverP
     {runtime : Runtime World} (inputs : ProductionDriverInputs ctx runtime)
     {p q : ssa.SsaProgram} {plan : witness.ProgramWitness} {stats : opt.OptStats} {source target : Program}
     (ran : opt.optimize_program_with_stats p plan = ok (.Ok (q, stats)))
-    (before : CoreToFullSsa.program p (ctx.external p) = some source)
-    (after : CoreToFullSsa.program q (ctx.external q) = some target) :
+    (before : CoreToFullSsa.program (funIndex := none) p (ctx.external p) = some source)
+    (after : CoreToFullSsa.program (funIndex := none) q (ctx.external q) = some target) :
     ForwardRewrite.Refines runtime source target (ctx.entry source) (ctx.entry target) := by
   have sound := optimize_program_with_stats_refines runtime ctx.program ctx.initial inputs.driver ran
   simpa only [Between, DriverProjection.initial, ctx.program_eq before, ctx.program_eq after] using sound

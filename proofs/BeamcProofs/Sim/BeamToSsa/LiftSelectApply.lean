@@ -136,7 +136,7 @@ theorem production_select_apply :
       lift_prepare beamProgram = ok (.Ok (planFromAtoms table)) ∧
       lift_program beamProgram = ok (.Ok compiledProgram) ∧
       LiftSourceNames.projectModules ClosureCall.linkage (planFromAtoms table) ClosureCall.literals = some (decoded table) ∧
-      LiftSsaExt.program compiledProgram ClosureCall.external = some target ∧
+      LiftSsaExt.program (funIndex := none) compiledProgram ClosureCall.external = some target ∧
       (sourceTables table).exports 31 32 3 = .function 2 ∧
       (sourceTables table).exports 31 33 1 = .function 18 ∧
       target.tables.exports 31 32 3 = .function 0 ∧

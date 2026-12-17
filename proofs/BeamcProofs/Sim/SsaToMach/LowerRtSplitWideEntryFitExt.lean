@@ -86,7 +86,7 @@ variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTabl
 
 include s hU hd in
 /-- **`ExportsFit`**: an export into the placement enters `u`, with `u`'s parameter count. -/
-theorem ef (exportArity : ∀ m n a id, (programLink (replaceFunction p sl u)).exportId m n a = some id →
+theorem ef (exportArity : ∀ m n a id, (programLink (funIndex := none) (replaceFunction p sl u)).exportId m n a = some id →
       id.val = u.id.val → a = f.param_types.val.length)
     (extNone : ∀ n a pc, external u.mod_atom.val n a = .function pc → False) :
     Scrub.ExportsFit (In := In p sl u) (F := F f g) UU.exports := by

@@ -23,14 +23,14 @@ private abbrev placeFunctions := coreLowering% placeFunctions
 
 private def referenceMemberCode (core : ssa.SsaProgram) :
     ssa.SsaFunction × Nat → Option (Array Block) :=
-  fun (f, base) => CoreToFullSsa.function f base (fun _ => none) (CoreToFullSsa.programLink core)
+  fun (f, base) => CoreToFullSsa.function f base (fun _ => none) (CoreToFullSsa.programLink (funIndex := none) core)
 
 private abbrev referenceModuleCode (core : ssa.SsaProgram) (m : Nat) :=
-  moduleCodeImpl core (CoreToFullSsa.programLink core) m
+  moduleCodeImpl core (CoreToFullSsa.programLink (funIndex := none) core) m
 
 private theorem reference_program_module {core : ssa.SsaProgram} {externals : Exports}
     {program : Program} {m : Nat}
-    (run : CoreToFullSsa.program core externals = some program)
+    (run : CoreToFullSsa.program (funIndex := none) core externals = some program)
     (known : m ∈ core.functions.val.map (·.mod_atom.val)) :
     referenceModuleCode core m = some (m, program.blocks m) :=
   CoreToFullSsa.programWith_module (member := CoreToFullSsa.referenceMember) run known
@@ -52,7 +52,7 @@ private theorem reference_member_width {f : ssa.SsaFunction} {base : Nat} {core 
   | none => simp [referenceMemberCode, CoreToFullSsa.function, entry] at run
   | some first =>
     have size := lowered_function_size entry
-      (show CoreToFullSsa.function f base (fun _ => none) (CoreToFullSsa.programLink core) =
+      (show CoreToFullSsa.function f base (fun _ => none) (CoreToFullSsa.programLink (funIndex := none) core) =
         some blocks from run)
     unfold blockPc
     rw [List.take_length, reference_blocks_fold_pc, size]
@@ -61,26 +61,26 @@ private theorem reference_member_width {f : ssa.SsaFunction} {base : Nat} {core 
 the actual array returned by the module linker. -/
 theorem linked_reference_function_at {core : ssa.SsaProgram} {externals : Exports}
     {program : Program} {f : ssa.SsaFunction} {base : Nat}
-    (run : CoreToFullSsa.program core externals = some program)
+    (run : CoreToFullSsa.program (funIndex := none) core externals = some program)
     (member : f ∈ core.functions.val)
     (located : (f, base) ∈ moduleLayout core f.mod_atom.val) :
     ∃ code : ReferenceFunctionCode program f base,
-      code.resolve = (fun _ => none) ∧ code.link = CoreToFullSsa.programLink core := by
+      code.resolve = (fun _ => none) ∧ code.link = CoreToFullSsa.programLink (funIndex := none) core := by
   obtain ⟨body, lowered, codeRead⟩ := CoreToFullSsa.programWith_function_at
     CoreToFullSsa.referenceMember_sized (member := CoreToFullSsa.referenceMember) run member located
   cases found : f.blocks.val.head? with
   | none => simp [CoreToFullSsa.referenceMember, CoreToFullSsa.function, found] at lowered
   | some entry =>
-    exact ⟨⟨body, entry, fun _ => none, CoreToFullSsa.programLink core, found, lowered, codeRead⟩, rfl, rfl⟩
+    exact ⟨⟨body, entry, fun _ => none, CoreToFullSsa.programLink (funIndex := none) core, found, lowered, codeRead⟩, rfl, rfl⟩
 
 /-- Successful whole-program reference lowering places every source function
 at a concrete location in the same module code read by the runtime. -/
 theorem linked_reference_function {core : ssa.SsaProgram} {externals : Exports}
     {program : Program} {f : ssa.SsaFunction}
-    (run : CoreToFullSsa.program core externals = some program)
+    (run : CoreToFullSsa.program (funIndex := none) core externals = some program)
     (member : f ∈ core.functions.val) :
     ∃ (base : Nat) (code : ReferenceFunctionCode program f base),
-      code.resolve = (fun _ => none) ∧ code.link = CoreToFullSsa.programLink core := by
+      code.resolve = (fun _ => none) ∧ code.link = CoreToFullSsa.programLink (funIndex := none) core := by
   obtain ⟨base, placed⟩ := CoreToFullSsa.exists_module_function_at member
   obtain ⟨code, resolve, link⟩ := linked_reference_function_at run member placed
   exact ⟨base, code, resolve, link⟩
@@ -1066,7 +1066,7 @@ theorem lowered_keyed_operand_substitution {f : ssa.SsaFunction} {base : Nat} {e
 
 private theorem reference_program_unlisted_module {core : ssa.SsaProgram} {externals : Exports}
     {program : Program} {m : Nat}
-    (run : CoreToFullSsa.program core externals = some program)
+    (run : CoreToFullSsa.program (funIndex := none) core externals = some program)
     (missing : m ∉ core.functions.val.map (·.mod_atom.val)) :
     program.blocks m = #[] :=
   CoreToFullSsa.programWith_unlisted (member := CoreToFullSsa.referenceMember) run missing
@@ -1075,11 +1075,11 @@ private theorem reference_program_unlisted_module {core : ssa.SsaProgram} {exter
 to a concrete CoreSSA function at its actual module placement. -/
 theorem linked_reference_pc_origin {core : ssa.SsaProgram} {externals : Exports}
     {program : Program} {m pc : Nat} {actual : Block}
-    (run : CoreToFullSsa.program core externals = some program)
+    (run : CoreToFullSsa.program (funIndex := none) core externals = some program)
     (read : (program.blocks m)[pc]? = some actual) :
     ∃ (f : ssa.SsaFunction) (base : Nat) (code : ReferenceFunctionCode program f base),
       f ∈ core.functions.val ∧ f.mod_atom.val = m ∧ (f, base) ∈ moduleLayout core m ∧
-      code.resolve = (fun _ => none) ∧ code.link = CoreToFullSsa.programLink core ∧
+      code.resolve = (fun _ => none) ∧ code.link = CoreToFullSsa.programLink (funIndex := none) core ∧
       base ≤ pc ∧ code.compiled[pc - base]? = some actual := by
   obtain ⟨f, base, body, source, moduleAt, pairAt, lowered, within, atOffset⟩ :=
     CoreToFullSsa.programWith_pc_origin CoreToFullSsa.referenceMember_sized
@@ -1115,7 +1115,7 @@ theorem find_entry_location {layout : List (ssa.SsaFunction × Nat)}
 a function entry in the corresponding generated module. -/
 theorem linked_reference_callee_location {core : ssa.SsaProgram} {id : ssa.FuncId}
     {f : ssa.SsaFunction} {pc : Nat}
-    (found : (CoreToFullSsa.programLink core).callee id = some (f, pc)) :
+    (found : (CoreToFullSsa.programLink (funIndex := none) core).callee id = some (f, pc)) :
     ∃ placed, (placed, pc) ∈ moduleLayout core f.mod_atom.val := by
   let resolve := coreLowering% callee
   change resolve core id = some (f, pc) at found
@@ -1140,7 +1140,7 @@ theorem linked_reference_callee_location {core : ssa.SsaProgram} {id : ssa.FuncI
 /-- A closure handle accepted by the actual reference link points to a
 placed function entry, with its logical identity remaining module-local. -/
 theorem linked_reference_closure_location {core : ssa.SsaProgram} {m id : Nat}
-    {entry : LocalFunEntry} (found : (CoreToFullSsa.programLink core).funs m id = some entry) :
+    {entry : LocalFunEntry} (found : (CoreToFullSsa.programLink (funIndex := none) core).funs m id = some entry) :
     ∃ f, (f, entry.pc) ∈ moduleLayout core m := by
   -- Without the FunT index table the reference closure table is empty (fail-closed, `FUNINDEX-TOP`).
   cases (show (none : Option LocalFunEntry) = some entry from found)

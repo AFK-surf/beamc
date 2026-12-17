@@ -87,11 +87,11 @@ section
 variable (s : Setup p slot f g u) {external : FullMachine.Exports} {TT UU : FullSsa.Program}
 
 /-- **Each site has its chain** (under the translation of `g` at `base`). -/
-theorem site_chainOut (hT : program (replaceFunction p slot g) external = some TT) (ff : FFacts f)
+theorem site_chainOut (hT : program (funIndex := none) (replaceFunction p slot g) external = some TT) (ff : FFacts f)
     {base : Nat} (placed : ModuleFunctionAt (replaceFunction p slot g) g base)
     {eb : ssa.SsaBlock} (heb : g.blocks.val.head? = some eb) {b : Nat} (hb : b < f.blocks.val.length)
     {site : Site} (hs : site ∈ s.sitesAt b) {World : Type} (runtime : Runtime World) :
-    Nonempty (ChainOut runtime g.mod_atom.val g base eb.params.val (programLink (replaceFunction p slot g))
+    Nonempty (ChainOut runtime g.mod_atom.val g base eb.params.val (programLink (funIndex := none) (replaceFunction p slot g))
       site.n0.val site.i (alloc.vec.Vec.deref site.chunk).val) := by
   have hg : b < g.blocks.val.length := by rw [s.glen]; exact hb
   have hu : b < u.blocks.val.length := by rw [s.ulen]; exact hg
@@ -130,7 +130,7 @@ noncomputable def siteChain {World : Type} {runtime : Runtime World} {base : Nat
     co.wide, co.fresh⟩
 
 /-- **The chains of the split program.** -/
-def chainsOf (hT : program (replaceFunction p slot g) external = some TT) (ff : FFacts f)
+def chainsOf (hT : program (funIndex := none) (replaceFunction p slot g) external = some TT) (ff : FFacts f)
     {World : Type} (runtime : Runtime World) (c : ChainSite) : Prop :=
   ∃ (base : Nat) (placed : ModuleFunctionAt (replaceFunction p slot g) g base)
     (placedU : ModuleFunctionAt (replaceFunction p slot u) u base)
@@ -182,7 +182,7 @@ section
 variable (s : Setup p slot f g u) {external : FullMachine.Exports} {TT UU : FullSsa.Program}
 
 /-- **`T` holds the chain rows.** -/
-theorem chain_tRow (hT : program (replaceFunction p slot g) external = some TT) (ff : FFacts f)
+theorem chain_tRow (hT : program (funIndex := none) (replaceFunction p slot g) external = some TT) (ff : FFacts f)
     {World : Type} {runtime : Runtime World} {c : ChainSite} (hc : chainsOf s hT ff runtime c) :
     ∀ i (h : i < c.rows.length), (TT.blocks c.m)[c.a + i]? = some (.prim c.rows[i]) := by
   obtain ⟨base, placed, placedU, eb, heb, b, hb, site, hs, rfl⟩ := hc
@@ -204,8 +204,8 @@ theorem chain_tRow (hT : program (replaceFunction p slot g) external = some TT) 
   simp
 
 /-- **`U` holds the padding with the wide row in place.** -/
-theorem chain_uRow (hT : program (replaceFunction p slot g) external = some TT)
-    (hU : program (replaceFunction p slot u) external = some UU) (ff : FFacts f)
+theorem chain_uRow (hT : program (funIndex := none) (replaceFunction p slot g) external = some TT)
+    (hU : program (funIndex := none) (replaceFunction p slot u) external = some UU) (ff : FFacts f)
     {World : Type} {runtime : Runtime World} {c : ChainSite} (hc : chainsOf s hT ff runtime c) :
     ∀ i < c.rows.length, (UU.blocks c.m)[c.a + i]? = some (.prim (c.uRow i)) := by
   obtain ⟨base, placed, placedU, eb, heb, b, hb, site, hs, rfl⟩ := hc

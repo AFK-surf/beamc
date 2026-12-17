@@ -1083,7 +1083,7 @@ structure FramePlacement (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.Lift
   rank : dense.val = LiftNumbering.reachableRank visited.val current.val
   sourceMod : source.point.modAtom = context.modAtom
   functionMod : context.modAtom = fn.mod_atom.val
-  linked : (CoreToFullSsa.programLink core).callee fn.id = some (fn, base)
+  linked : (CoreToFullSsa.programLink (funIndex := none) core).callee fn.id = some (fn, base)
   rowAt : fn.blocks.val[dense.val]? = some row
   entryAt : fn.blocks.val.head? = some entry
   instructionPrefix : prefixRow.instrs.val <+: original.instrs.val

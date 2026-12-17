@@ -136,7 +136,7 @@ row, the else edge is the fail label's. -/
 theorem MatchPiecePlacement.test_target {core : ssa.SsaProgram} [ProgOf core] {s t : Frame}
     (piece : MatchPiecePlacement core s t)
     {program : LiftSsaExt.Program} {external : Exports}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program (funIndex := funIndex) core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : piece.site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {stop : Usize} (stopAt : piece.site.state.bend.val[piece.site.block.val]? = some stop)
@@ -158,7 +158,7 @@ theorem MatchPiecePlacement.test_target {core : ssa.SsaProgram} [ProgOf core] {s
     ∃ (body : LiftSsaExt.Block) (yes no : FullSsa.Edge),
       piece.original.instrs.val = piece.prefixRow.instrs.val ++ [instruction] ∧
       program.lowerInstr (.ofProgram core) piece.site.fn piece.site.base piece.site.entry.params.val instruction
-        (CoreToFullSsa.programLink core) = some body ∧
+        (CoreToFullSsa.programLink (funIndex := funIndex) core) = some body ∧
       program.fetch t.point = some body ∧
       program.fetch { t.point with pc := t.point.pc + 1 } =
         some (.reference (.control (.condBr (CoreToFullSsa.operand piece.site.entry.params.val cond) yes no))) ∧
@@ -307,7 +307,7 @@ emitted row behind a header of at most one instruction, and the target runs that
 row's first PC. -/
 theorem MatchPiecePlacement.fresh_parts {core : ssa.SsaProgram} [ProgOf core] {s t : Frame}
     (piece : MatchPiecePlacement core s t) {program : LiftSsaExt.Program} {external : Exports}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program (funIndex := funIndex) core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : piece.site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {stop : Usize} (stopAt : piece.site.state.bend.val[piece.site.block.val]? = some stop)
@@ -354,7 +354,7 @@ left the cursor on the fresh empty row `cont`; with more commands to lift, the p
 the target runs the compacted row's header from the row's first PC and stands on the next command. -/
 theorem MatchPiecePlacement.fresh {core : ssa.SsaProgram} [ProgOf core] {s t : Frame}
     (piece : MatchPiecePlacement core s t) {program : LiftSsaExt.Program} {external : Exports}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program (funIndex := funIndex) core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : piece.site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {stop : Usize} (stopAt : piece.site.state.bend.val[piece.site.block.val]? = some stop)
@@ -437,7 +437,7 @@ passed as the last command left the cursor on the fresh empty row `cont`, ending
 pair is a frame placement of the next bytecode on `cont`, after the compacted row's header. -/
 theorem MatchPiecePlacement.fresh_finish {core : ssa.SsaProgram} [ProgOf core] {s t : Frame}
     (piece : MatchPiecePlacement core s t) {program : LiftSsaExt.Program} {external : Exports}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program (funIndex := funIndex) core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : piece.site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {stop : Usize} (stopAt : piece.site.state.bend.val[piece.site.block.val]? = some stop)
@@ -543,7 +543,7 @@ fail arm enters the fail label's block (`FailLands`). The test may update the pr
 theorem MatchPiecePlacement.test_step {World : Type} {runtime : Runtime World}
     {source : LiftGuard.SourceProgram} {core : ssa.SsaProgram} [ProgOf core] {program : LiftSsaExt.Program}
     {s t : State World} (piece : MatchPiecePlacement core s.frame t.frame) {external : Exports}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program (funIndex := funIndex) core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : piece.site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {stop : Usize} (stopAt : piece.site.state.bend.val[piece.site.block.val]? = some stop)
@@ -562,7 +562,7 @@ theorem MatchPiecePlacement.test_step {World : Type} {runtime : Runtime World}
       ssa.lift.result_primitive cond op (LiftLiteral.oneValue piece.context) none = ok instruction →
       piece.site.fn.val_types.val[cond.val]? = some .Bool →
       program.lowerInstr (.ofProgram core) piece.site.fn piece.site.base piece.site.entry.params.val instruction
-        (CoreToFullSsa.programLink core) = some body →
+        (CoreToFullSsa.programLink (funIndex := funIndex) core) = some body →
       LiftSsaExt.PrimitiveBlock top inputs [CoreToFullSsa.slot piece.site.entry.params.val cond] none body)
     (targetRead : inputs.mapM (FullSsa.Operand.read t.frame.regs) = some terms)
     (eval : top.eval runtime t.currentModule t.process terms = .values [.bool passes] targetProcess [])

@@ -1935,8 +1935,8 @@ structure HoistWholeFunctionEvidence (runtime : Runtime World) (source target : 
   sourceFunction : sourceCore.functions.val[fi.val]? = some before
   targetFunction : targetCore.functions.val[fi.val]? = some after
   external : Exports
-  sourceProjection : CoreToFullSsa.program sourceCore external = some source
-  targetProjection : CoreToFullSsa.program targetCore external = some target
+  sourceProjection : CoreToFullSsa.program (funIndex := none) sourceCore external = some source
+  targetProjection : CoreToFullSsa.program (funIndex := none) targetCore external = some target
   proj : HoistFuncProjection source target edit
   extLayout : Relocation
   entry : HoistStateRel edit proj.baseBefore proj.baseAfter

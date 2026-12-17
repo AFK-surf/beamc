@@ -264,8 +264,8 @@ theorem merge_blocks_linked_switch {World : Type} (runtime : Runtime World)
     {args : alloc.vec.Vec ssa.ValId} {values : List ssa.ValId} {value : FullVal}
     {enumeration : alloc.vec.Vec (U32 × ssa.BlockId)}
     (run : opt.rewrite.merge_blocks source = ok (count, target)) (merged : 0#u32 < count)
-    (beforeLinked : program beforeCore external = some (.extended beforeTables beforeRows))
-    (afterLinked : program afterCore external = some (.extended afterTables afterRows))
+    (beforeLinked : program (funIndex := none) beforeCore external = some (.extended beforeTables beforeRows))
+    (afterLinked : program (funIndex := none) afterCore external = some (.extended afterTables afterRows))
     (selected : beforeCore.functions.val[index.val]? = some source)
     (writeback : afterCore = { beforeCore with functions := beforeCore.functions.set index target })
     (beforePlaced : CoreToFullSsa.ModuleFunctionAt beforeCore source base)

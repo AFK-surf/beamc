@@ -30,7 +30,7 @@ inductive InstalledInvocation (core : ssa.SsaProgram) (facts : opt.facts.Facts)
 
 theorem installed_export_invocation {external : Exports} {before after : State World} {term : Term}
     {mode : CallMode} {m n : Nat} {args : List FullVal}
-    (built : CoreToFullSsa.program core external = some program)
+    (built : CoreToFullSsa.program (funIndex := none) core external = some program)
     (closed : FoldExternalEntries core external)
     (indexed : ∀ {index : Nat} {f : ssa.SsaFunction}, core.functions.val[index]? = some f → f.id.val = index)
     (installed : StableInstalledFacts core facts)
@@ -47,7 +47,7 @@ theorem installed_export_invocation {external : Exports} {before after : State W
 
 theorem installed_closure_invocation {external : Exports} {before after : State World} {term : Term}
     {mode : CallMode} {closure : FullVal} {args : List FullVal}
-    (built : CoreToFullSsa.program core external = some program)
+    (built : CoreToFullSsa.program (funIndex := none) core external = some program)
     (closed : FoldExternalEntries core external)
     (indexed : ∀ {index : Nat} {f : ssa.SsaFunction}, core.functions.val[index]? = some f → f.id.val = index)
     (installed : StableInstalledFacts core facts)
@@ -65,7 +65,7 @@ theorem installed_closure_invocation {external : Exports} {before after : State 
 theorem InstalledExecution.invoke {external : Exports} {before after : State World}
     {trace : Trace} {term : Term} {mode : CallMode}
     (execution : InstalledExecution core facts runtime program before)
-    (built : CoreToFullSsa.program core external = some program)
+    (built : CoreToFullSsa.program (funIndex := none) core external = some program)
     (indexed : ∀ {index : Nat} {f : ssa.SsaFunction}, core.functions.val[index]? = some f → f.id.val = index)
     (installed : StableInstalledFacts core facts) (checks : InstalledReplayChecks execution.active)
     (reached : ProgramReachable runtime program before)

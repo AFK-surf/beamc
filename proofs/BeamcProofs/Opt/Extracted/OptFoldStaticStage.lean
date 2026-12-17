@@ -62,7 +62,7 @@ needs the `programExt` restatement). -/
 structure ProductionChecks (contract : ProgramPassContract) (p q : ssa.SsaProgram) (fi : Usize) (facts final : opt.facts.Facts)
     (external : Exports) (target : Program) : Prop where
   declarations : Dce.checkClosureDeclarations p q = true
-  replay : ∀ {World : Type} {source : Program}, CoreToFullSsa.program p external = some source →
+  replay : ∀ {World : Type} {source : Program}, CoreToFullSsa.program (funIndex := none) p external = some source →
     ∀ {execution : FoldExecution p q fi facts final true} (linked : LinkedFold execution source target)
       (runtime : Runtime World), contract runtime →
       ProductionFoldReplay linked runtime ∧ BifDestinationFacts linked.code.original runtime fi
@@ -79,8 +79,8 @@ structure RowChecks (contract : ProgramPassContract) {p q : ssa.SsaProgram} {fi 
     (row : Row p q fi facts next) (external : Exports) where
   foldedCode : Program
   resultCode : Program
-  foldedLowered : CoreToFullSsa.program row.folded external = some foldedCode
-  resultLowered : CoreToFullSsa.program q external = some resultCode
+  foldedLowered : CoreToFullSsa.program (funIndex := none) row.folded external = some foldedCode
+  resultLowered : CoreToFullSsa.program (funIndex := none) q external = some resultCode
   fold : p ≠ row.folded → FoldChecks contract p row.folded fi facts next external foldedCode
   cleanup : row.beforeCleanup ≠ row.cleaned →
     ∀ phases : Cleanup.ScheduledExecution row.beforeCleanup row.cleaned,
@@ -99,7 +99,7 @@ private theorem row_stage {contract : ProgramPassContract}
     {external : Exports} {source : Program}
     (row : Row p q fi facts next) (phases : Cleanup.ScheduledExecution row.beforeCleanup row.cleaned)
     (checks : RowChecks contract row external)
-    (before : CoreToFullSsa.program p external = some source)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
     (outside : ∀ m n a pc, external m n a ≠ .function pc) :
     ProductionOptStageR contract source checks.resultCode := by
   have folded : ProductionOptStageR contract source checks.foldedCode := by
@@ -115,7 +115,7 @@ private theorem row_stage {contract : ProgramPassContract}
         exact .ofFoldProduction row.foldRun before checks.foldedLowered outside domain.declarations
           (fun linked runtime valid => domain.replay before linked runtime valid)
   have cleaned : ProductionOptStageR contract checks.foldedCode checks.resultCode := by
-    have after : CoreToFullSsa.program (replaceFunction row.folded fi row.cleaned) external =
+    have after : CoreToFullSsa.program (funIndex := none) (replaceFunction row.folded fi row.cleaned) external =
         some checks.resultCode := row.output ▸ checks.resultLowered
     by_cases same : row.beforeCleanup = row.cleaned
     · rw [← same, Cleanup.replace_self row.selected] at after
@@ -127,10 +127,10 @@ theorem cleanup_history_stage {contract : ProgramPassContract}
     {initial : opt.OptRun} {p : ssa.SsaProgram} {facts : opt.facts.Facts} {fi : Usize}
     {external : Exports} {source : Program}
     {history : History initial.p initial.fx p facts fi} (cleanup : CleanupHistory history)
-    (before : CoreToFullSsa.program initial.p external = some source)
+    (before : CoreToFullSsa.program (funIndex := none) initial.p external = some source)
     (outside : ∀ m n a pc, external m n a ≠ .function pc)
     (checked : StaticInput contract initial external) :
-    ∃ code, CoreToFullSsa.program p external = some code ∧ ProductionOptStageR contract source code := by
+    ∃ code, CoreToFullSsa.program (funIndex := none) p external = some code ∧ ProductionOptStageR contract source code := by
   induction cleanup with
   | start => exact ⟨source, before, .ofIdentity contract rfl⟩
   | @step _ _ _ _ _ _ prior inBounds actual _ _ row phases ih =>
@@ -143,10 +143,10 @@ theorem history_stage {contract : ProgramPassContract}
     {initial : opt.OptRun} {p : ssa.SsaProgram} {facts : opt.facts.Facts} {fi : Usize}
     {external : Exports} {source : Program}
     (history : History initial.p initial.fx p facts fi)
-    (before : CoreToFullSsa.program initial.p external = some source)
+    (before : CoreToFullSsa.program (funIndex := none) initial.p external = some source)
     (outside : ∀ m n a pc, external m n a ≠ .function pc)
     (checked : StaticInput contract initial external) :
-    ∃ code, CoreToFullSsa.program p external = some code ∧ ProductionOptStageR contract source code :=
+    ∃ code, CoreToFullSsa.program (funIndex := none) p external = some code ∧ ProductionOptStageR contract source code :=
   cleanup_history_stage history.with_cleanup before outside checked
 
 end BeamcProofs.Opt.Extracted.OptFold
@@ -161,8 +161,8 @@ the real initial Fold sweep. The optimizer epilogue preserves the resulting code
 theorem ProductionOptStageR.ofOptFoldStatic {contract : ProgramPassContract}
     {initial out : opt.OptRun} {external : Exports} {source target : Program}
     (run : opt.opt_fold initial = ok out)
-    (before : CoreToFullSsa.program initial.p external = some source)
-    (after : CoreToFullSsa.program out.p external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) initial.p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) out.p external = some target)
     (outside : ∀ m n a pc, external m n a ≠ .function pc)
     (checked : OptFold.StaticInput contract initial external) :
     ProductionOptStageR contract source target := by
@@ -174,8 +174,8 @@ theorem ProductionOptStageR.ofOptFoldStatic {contract : ProgramPassContract}
 theorem ProductionOptStage.ofOptFoldStatic {contract : ProgramPassContract}
     {initial out : opt.OptRun} {external : Exports} {source target : Program}
     (run : opt.opt_fold initial = ok out)
-    (before : CoreToFullSsa.program initial.p external = some source)
-    (after : CoreToFullSsa.program out.p external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) initial.p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) out.p external = some target)
     (outside : ∀ m n a pc, external m n a ≠ .function pc)
     (checked : OptFold.StaticInput contract initial external) :
     ProductionOptStage contract source target :=

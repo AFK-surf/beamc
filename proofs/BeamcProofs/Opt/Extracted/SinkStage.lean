@@ -68,14 +68,14 @@ section Stage
 variable {core : ssa.SsaProgram} {fi : Usize} {g g' : ssa.SsaFunction} {moves : U32}
   (sourceAt : core.functions.val[fi.val]? = some g) (sweep : Sweep g g' moves)
   {external : Exports} {source target : Program}
-  (lowered : CoreToFullSsa.program core external = some source)
-  (after : CoreToFullSsa.program (sweptProgram core fi g') external = some target)
+  (lowered : CoreToFullSsa.program (funIndex := none) core external = some source)
+  (after : CoreToFullSsa.program (funIndex := none) (sweptProgram core fi g') external = some target)
   (entries : ReferenceExternalEntries core external)
   (codeS : ReferenceFunctionCode source g (sweepReplacement sourceAt sweep).referenceBase)
   (codeT : ReferenceFunctionCode target g' (sweepReplacement sourceAt sweep).referenceBase)
   (resolveS : codeS.resolve = fun _ => none) (resolveT : codeT.resolve = fun _ => none)
-  (linkS : codeS.link = CoreToFullSsa.programLink core)
-  (linkT : codeT.link = CoreToFullSsa.programLink (sweptProgram core fi g'))
+  (linkS : codeS.link = CoreToFullSsa.programLink (funIndex := none) core)
+  (linkT : codeT.link = CoreToFullSsa.programLink (funIndex := none) (sweptProgram core fi g'))
   (bound : g.blocks.val.length < 2 ^ 32) (unique : UniqueDefs g) (inScope : Scoped g)
 
 set_option quotPrecheck false in
@@ -145,14 +145,14 @@ variable {input : ssa.SsaProgram} {fi : Usize} {f : ssa.SsaFunction}
 of sweeps lowers and, given `BoxReadable` on the original function, refines
 the original as a program stage. -/
 theorem Sweeps.pipeline (sourceAt : input.functions.val[fi.val]? = some f) {external : Exports}
-    {source : Program} (lowered : CoreToFullSsa.program input external = some source)
+    {source : Program} (lowered : CoreToFullSsa.program (funIndex := none) input external = some source)
     (entries : ReferenceExternalEntries input external)
     (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     {g : ssa.SsaFunction} {count : U32} (history : Sweeps f g count) :
-    ∃ current, CoreToFullSsa.program (sweptProgram input fi g) external = some current ∧
+    ∃ current, CoreToFullSsa.program (funIndex := none) (sweptProgram input fi g) external = some current ∧
       ∀ {World : Type} (runtime : Runtime World),
-        BoxReadable runtime source f (historyBase sourceAt) (entryParams f) (CoreToFullSsa.programLink input) →
+        BoxReadable runtime source f (historyBase sourceAt) (entryParams f) (CoreToFullSsa.programLink (funIndex := none) input) →
         ProgramPipelineSound runtime source current := by
   obtain ⟨_, code, _, _⟩ := linked_reference_function lowered (List.mem_of_getElem? sourceAt)
   have startBound := accepted.blocks
@@ -170,7 +170,7 @@ theorem Sweeps.pipeline (sourceAt : input.functions.val[fi.val]? = some f) {exte
     have at_ := swept_at sourceAt before
     obtain ⟨next, loweredA⟩ := sweep_program_lowering at_ sweep loweredB
     rw [swept_twice] at loweredA
-    have loweredA' : CoreToFullSsa.program (sweptProgram (sweptProgram input fi before) fi after) external =
+    have loweredA' : CoreToFullSsa.program (funIndex := none) (sweptProgram (sweptProgram input fi before) fi after) external =
         some next := by
       rw [swept_twice]; exact loweredA
     let run := sweepReplacement at_ sweep
@@ -209,14 +209,14 @@ theorem ProductionOptStage.ofSinkVerified {contract : ProgramPassContract} {p q 
     (run : opt.sink.sink_boxes f = ok (moves, output))
     (sourceAt : p.functions.val[fi.val]? = some f)
     (replace : q = { p with functions := p.functions.set fi output })
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program q external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) q external = some target)
     (entries : ReferenceExternalEntries p external)
     (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     (readable : ∀ {World : Type} (runtime : Runtime World), contract runtime →
       SinkLayout.BoxReadable runtime source f (SinkLayout.historyBase sourceAt) (SinkLayout.entryParams f)
-        (CoreToFullSsa.programLink p)) :
+        (CoreToFullSsa.programLink (funIndex := none) p)) :
     ProductionOptStage contract source target := by
   subst replace
   obtain ⟨current, lowered, sound⟩ :=

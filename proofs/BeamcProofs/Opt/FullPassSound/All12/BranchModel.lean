@@ -51,17 +51,17 @@ theorem branchBeamBytes_decodeToFullSsa :
   rfl
 
 def branchBeforeFullSsa : FullSsa.Program :=
-  (CoreToFullSsa.program (mkCoreProg branchBeforeFn) (fun _ _ _ => .undefined)).get (by rfl)
+  (CoreToFullSsa.program (funIndex := none) (mkCoreProg branchBeforeFn) (fun _ _ _ => .undefined)).get (by rfl)
 
 theorem branchBefore_lower :
-    CoreToFullSsa.program (mkCoreProg branchBeforeFn) (fun _ _ _ => .undefined) =
+    CoreToFullSsa.program (funIndex := none) (mkCoreProg branchBeforeFn) (fun _ _ _ => .undefined) =
       some branchBeforeFullSsa := (Option.some_get _).symm
 
 def branchAfterFullSsa : FullSsa.Program :=
-  (CoreToFullSsa.program (mkCoreProg branchAfterFn) (fun _ _ _ => .undefined)).get (by rfl)
+  (CoreToFullSsa.program (funIndex := none) (mkCoreProg branchAfterFn) (fun _ _ _ => .undefined)).get (by rfl)
 
 theorem branchAfter_lower :
-    CoreToFullSsa.program (mkCoreProg branchAfterFn) (fun _ _ _ => .undefined) =
+    CoreToFullSsa.program (funIndex := none) (mkCoreProg branchAfterFn) (fun _ _ _ => .undefined) =
       some branchAfterFullSsa := (Option.some_get _).symm
 
 theorem branchFullSsa_exports_eq :

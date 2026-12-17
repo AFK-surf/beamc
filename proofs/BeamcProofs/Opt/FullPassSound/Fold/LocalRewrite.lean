@@ -19,7 +19,7 @@ including function bodies reached through direct and closure calls. -/
 theorem LinkedFold.relocation (lowered : LinkedFold run source target) :
     ReferenceRelocation lowered.edit.pcLayout lowered.edit.original lowered.edit.updated
       lowered.edit.referenceBase lowered.edit.referenceBase
-      (CoreToFullSsa.programLink input) (CoreToFullSsa.programLink output) := by
+      (CoreToFullSsa.programLink (funIndex := none) input) (CoreToFullSsa.programLink (funIndex := none) output) := by
   refine ⟨lowered.edit.header.modAtom, ?_, ?_, ?_, lowered.edit.linked_callee,
     lowered.edit.linked_export_ids, ?_, lowered.edit.linked_literals, by first | rfl | (exact moved.funIndex) | (exact relocation.funIndex)⟩
   · have fields := congrArg ssa.SsaFunction.val_types lowered.shape.codeOnly
@@ -68,9 +68,9 @@ theorem LinkedFold.linked_rule (lowered : LinkedFold run source target)
 theorem LinkedFold.unchanged_instruction (lowered : LinkedFold run source target)
     {old : ssa.SsaInstr} {before after : Block}
     (sourceCode : CoreToFullSsa.instr lowered.edit.original lowered.edit.referenceBase
-      lowered.code.original.entry.params.val old (CoreToFullSsa.programLink input) = some before)
+      lowered.code.original.entry.params.val old (CoreToFullSsa.programLink (funIndex := none) input) = some before)
     (targetCode : CoreToFullSsa.instr lowered.edit.updated lowered.edit.referenceBase
-      lowered.code.original.entry.params.val old (CoreToFullSsa.programLink output) = some after) :
+      lowered.code.original.entry.params.val old (CoreToFullSsa.programLink (funIndex := none) output) = some after) :
     after = rewriteBlock (lowered.edit.pcLayout lowered.edit.original.mod_atom.val) id before := by
   rw [lowered.relocation.instruction, sourceCode, Option.map_some] at targetCode
   exact (Option.some.inj targetCode).symm
@@ -78,9 +78,9 @@ theorem LinkedFold.unchanged_instruction (lowered : LinkedFold run source target
 theorem LinkedFold.unchanged_terminator (lowered : LinkedFold run source target)
     {old : ssa.SsaTerm} {before after : Term}
     (sourceCode : CoreToFullSsa.term lowered.edit.original lowered.edit.referenceBase
-      lowered.code.original.entry.params.val (fun _ => none) old (CoreToFullSsa.programLink input) = some before)
+      lowered.code.original.entry.params.val (fun _ => none) old (CoreToFullSsa.programLink (funIndex := none) input) = some before)
     (targetCode : CoreToFullSsa.term lowered.edit.updated lowered.edit.referenceBase
-      lowered.code.original.entry.params.val (fun _ => none) old (CoreToFullSsa.programLink output) = some after) :
+      lowered.code.original.entry.params.val (fun _ => none) old (CoreToFullSsa.programLink (funIndex := none) output) = some after) :
     Block.control after = rewriteBlock (lowered.edit.pcLayout lowered.edit.original.mod_atom.val) id
       (.control before) := by
   have moved := lowered.relocation.terminator lowered.code.original.entry.params.val old

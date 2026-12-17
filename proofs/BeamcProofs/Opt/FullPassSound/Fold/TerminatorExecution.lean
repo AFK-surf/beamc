@@ -71,10 +71,10 @@ theorem LinkedFold.pruned_step (lowered : LinkedFold run source target)
     (branch : pruned ≠ none → BranchFeasible staged run.definitions.deref values lowered.code.original.entry.params.val
       compared.frame.regs old)
     (sourceCode : CoreToFullSsa.term lowered.edit.original lowered.edit.referenceBase
-      lowered.code.original.entry.params.val (fun _ => none) old (CoreToFullSsa.programLink input) = some before)
+      lowered.code.original.entry.params.val (fun _ => none) old (CoreToFullSsa.programLink (funIndex := none) input) = some before)
     (targetCode : CoreToFullSsa.term lowered.edit.updated lowered.edit.referenceBase
       lowered.code.original.entry.params.val (fun _ => none) (pruned.getD old)
-      (CoreToFullSsa.programLink output) = some after) :
+      (CoreToFullSsa.programLink (funIndex := none) output) = some after) :
     exec runtime target compared (.control after) =
       exec runtime target compared (rewriteBlock (lowered.edit.pcLayout lowered.edit.original.mod_atom.val)
         id (.control before)) := by
@@ -115,7 +115,7 @@ theorem LinkedFold.pruned_step (lowered : LinkedFold run source target)
       rw [sourceCode, Option.map_some, Option.map_some] at moved
       cases translated : CoreToFullSsa.term lowered.edit.updated lowered.edit.referenceBase
         lowered.code.original.entry.params.val (fun _ => none) (.Branch condition yes ys no ns)
-        (CoreToFullSsa.programLink output) with
+        (CoreToFullSsa.programLink (funIndex := none) output) with
       | none =>
         rw [translated] at moved
         cases moved

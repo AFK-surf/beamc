@@ -72,7 +72,7 @@ theorem production_optimized_native_refines_raw
     (plannedLift : ∀ (i : Usize) f localLits,
       planned.val[i.val]? = some f → locals.val[i.val]? = some localLits →
         lift_planned plan i = ok (.Ok (f, localLits)))
-    (projectedSSA : LiftSsaExt.program seq external = some target)
+    (projectedSSA : LiftSsaExt.program (funIndex := none) seq external = some target)
     (projectedSource : LiftSourceNames.projectModules link plan literals = some (raw, names))
     (pipeline : ProductionPipeline contract (LiftVertical.project target) optimized)
     (valid : contract runtime) (runtimeLinked : (LiftVertical.project target).RuntimeLinked runtime)
@@ -90,7 +90,7 @@ theorem production_optimized_native_refines_raw
     (compatible : LiftRename.EncodingCompatible (LiftRename.forward names) runtime worldMap)
     (covered : ∀ s, Reachable (sourceStep runtime raw) entry s →
       ∀ ins, raw.fetch s.frame.point = some ins → LiftRename.SiteCondition names runtime s ins worldMap) :
-    seq = parallel ∧ LiftSsaExt.program parallel external = some target ∧
+    seq = parallel ∧ LiftSsaExt.program (funIndex := none) parallel external = some target ∧
       LiftRename.RenamedObservableRefines names
         (EndToEnd.SelectedTrace selected.group selected.stops native)
         (fun events => ∃ fuel, (TracedStep.run (sourceStep runtime raw) fuel entry).1 = events) ∧

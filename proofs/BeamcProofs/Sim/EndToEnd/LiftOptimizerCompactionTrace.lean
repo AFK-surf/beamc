@@ -138,8 +138,8 @@ theorem remove_unreachable_linked_trace {source target : ssa.SsaFunction}
     {before after : Program} {base : Nat} {index : Usize} (runtime : Runtime World)
     {s t endS endT : State World} {events : Trace}
     (run : opt.rewrite.remove_unreachable source = ok target)
-    (linkedBefore : program beforeCore externals = some before)
-    (linkedAfter : program afterCore externals = some after)
+    (linkedBefore : program (funIndex := none) beforeCore externals = some before)
+    (linkedAfter : program (funIndex := none) afterCore externals = some after)
     (selected : beforeCore.functions.val[index.val]? = some source)
     (writeback : afterCore = { beforeCore with functions := beforeCore.functions.set index target })
     (identity : target = source → s = t ∧ endS = endT)

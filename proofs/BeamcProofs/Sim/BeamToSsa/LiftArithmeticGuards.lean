@@ -107,7 +107,7 @@ theorem production_arithmetic_guards :
     lift_program beamProgram = ok (.Ok compiledProgram) ∧
     LiftSourceNames.projectModules linkage (planFromAtoms atomTable) ClosureCall.literals =
       some (decoded atomTable) ∧
-    LiftSsaExt.program compiledProgram ClosureCall.external = some target ∧
+    LiftSsaExt.program (funIndex := none) compiledProgram ClosureCall.external = some target ∧
     (decoded atomTable).1.tables.exports 31 32 2 = .function 2 ∧ target.tables.exports 31 32 2 = .function 0 ∧
     (decoded atomTable).1.fetch ⟨31, 3⟩ = some (.reference sourceAdd) ∧
     (decoded atomTable).1.fetch ⟨31, 4⟩ = some (.reference sourceSub) ∧

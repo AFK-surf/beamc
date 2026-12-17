@@ -19,18 +19,18 @@ variable {p : ssa.SsaProgram} {slot : Usize} {f g u : ssa.SsaFunction}
 
 theorem exports_eq {g u : ssa.SsaFunction} {pg pu : ssa.SsaProgram} (t : TwinProgs g u pg pu)
     {external : FullMachine.Exports} {T U : FullSsa.Program}
-    (hT : program pg external = some T) (hU : program pu external = some U) : T.exports = U.exports := by
+    (hT : program (funIndex := none) pg external = some T) (hU : program (funIndex := none) pu external = some U) : T.exports = U.exports := by
   rw [program_eq_with] at hT hU
   rw [(programWith_tables hT).2.2, (programWith_tables hU).2.2]
   funext m n a
   rw [t.link.exportId]
-  cases (programLink pg).exportId m n a with
+  cases (programLink (funIndex := none) pg).exportId m n a with
   | none => rfl
   | some id => simp only [t.findEntry_eq]
 
 theorem funs_eq {g u : ssa.SsaFunction} {pg pu : ssa.SsaProgram} (t : TwinProgs g u pg pu)
     {external : FullMachine.Exports} {T U : FullSsa.Program}
-    (hT : program pg external = some T) (hU : program pu external = some U) : T.funs = U.funs := by
+    (hT : program (funIndex := none) pg external = some T) (hU : program (funIndex := none) pu external = some U) : T.funs = U.funs := by
   rw [(program_tables hT).2, (program_tables hU).2, t.link.funs]
 
 theorem placed_ge {f : ssa.SsaFunction} {base : Nat} :
@@ -82,7 +82,7 @@ theorem site_fits (s : Setup p slot f g u) {b : Nat} (hb : b < f.blocks.val.leng
   exact ⟨sok.fits, sok.pos⟩
 
 theorem chain_shape (s : Setup p slot f g u) {external : FullMachine.Exports} {TT : FullSsa.Program}
-    (hT : program (replaceFunction p slot g) external = some TT) (ff : FFacts f)
+    (hT : program (funIndex := none) (replaceFunction p slot g) external = some TT) (ff : FFacts f)
     {World : Type} {runtime : Runtime World} {c : ChainSite} (hc : chainsOf s hT ff runtime c) :
     ∃ base b, ∃ (_ : b < f.blocks.val.length), ∃ site, site ∈ s.sitesAt b ∧
       (g, base) ∈ moduleLayout (replaceFunction p slot g) g.mod_atom.val ∧
@@ -95,7 +95,7 @@ theorem chain_shape (s : Setup p slot f g u) {external : FullMachine.Exports} {T
 
 /-- **Chains that share a point are the same chain.** -/
 theorem chains_disjoint (s : Setup p slot f g u) {external : FullMachine.Exports} {TT : FullSsa.Program}
-    (hT : program (replaceFunction p slot g) external = some TT) (ff : FFacts f)
+    (hT : program (funIndex := none) (replaceFunction p slot g) external = some TT) (ff : FFacts f)
     {World : Type} {runtime : Runtime World} {c c' : ChainSite}
     (hc : chainsOf s hT ff runtime c) (hc' : chainsOf s hT ff runtime c') (pt : FullMachine.Point)
     (r : c.InRange pt) (r' : c'.InRange pt) : c = c' := by

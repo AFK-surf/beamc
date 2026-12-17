@@ -30,7 +30,7 @@ private def source : SourceProgram :=
 
 private def external : Exports := fun _ _ _ => .undefined
 private def target : LiftSsaExt.Program :=
-  (LiftSsaExt.program core external).get (by with_unfolding_all rfl)
+  (LiftSsaExt.program (funIndex := none) core external).get (by with_unfolding_all rfl)
 
 private def exception : Exception := ⟨.error, .atom 6, .nil⟩
 private def sourceHandler : Handler := ⟨1024, 6, .catchHandler⟩

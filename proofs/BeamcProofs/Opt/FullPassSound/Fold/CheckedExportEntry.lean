@@ -14,11 +14,11 @@ theorem ScopedFacts.enter_bound_export
     {code : ReferenceFunctionCode program f base} {table : alloc.vec.Vec witness.ValFact}
     {runtime : Runtime World} {before after : State World} {args : List FullVal}
     {events : Trace} {mode : CallMode}
-    (built : CoreToFullSsa.program core external = some program)
+    (built : CoreToFullSsa.program (funIndex := none) core external = some program)
     (closed : FoldExternalEntries core external)
     (claims : ExportParameterClaims core facts)
     (resolved : program.exports m n args.length = .function base)
-    (named : (CoreToFullSsa.programLink core).exportId m n args.length = some id)
+    (named : (CoreToFullSsa.programLink (funIndex := none) core).exportId m n args.length = some id)
     (atFunction : core.functions.val[id.val]? = some f)
     (inModule : f.mod_atom.val = m)
     (stored : facts.vals.val[id.val]? = some table)
@@ -39,11 +39,11 @@ theorem ScopedFacts.enter_exported_root
     {program : Program} {f : ssa.SsaFunction} {base : Nat} {id : ssa.FuncId}
     {code : ReferenceFunctionCode program f base} {table : alloc.vec.Vec witness.ValFact}
     {call : ExportedCall} {process : Process World}
-    (built : CoreToFullSsa.program core external = some program)
+    (built : CoreToFullSsa.program (funIndex := none) core external = some program)
     (closed : FoldExternalEntries core external)
     (claims : ExportParameterClaims core facts)
     (entry : call.entry program = some ⟨f.mod_atom.val, base⟩)
-    (named : (CoreToFullSsa.programLink core).exportId call.modAtom call.funAtom call.args.length = some id)
+    (named : (CoreToFullSsa.programLink (funIndex := none) core).exportId call.modAtom call.funAtom call.args.length = some id)
     (atFunction : core.functions.val[id.val]? = some f)
     (stored : facts.vals.val[id.val]? = some table) :
     ScopedFacts code table.deref base

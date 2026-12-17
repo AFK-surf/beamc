@@ -204,7 +204,7 @@ theorem SafeFrom.after {U : FullSsa.Program} {runtime : Runtime World} {a b : St
 
 /-- **One step of `T` inside a chain**, matched by `U`. -/
 theorem chain_match (code : SplitCode runtime core T U chains) {external : Exports}
-    (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program core external = some U)
+    (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program (funIndex := none) core external = some U)
     {c : ChainSite} (hc : chains c) {i : Nat} {t0 u0 t u : State World}
     (rel0 : StateRel core u0 t0) (r0 : ProgramReachable runtime U u0) (r : ProgramReachable runtime U u)
     (safe : SafeFrom (FullSsa.step runtime U) u) (ins : Inside runtime c i t0 u0 t u) :
@@ -404,7 +404,7 @@ theorem chain_match (code : SplitCode runtime core T U chains) {external : Expor
 
 /-- **One step of `T` outside every chain interior**, matched by `U`. -/
 theorem outside_match (code : SplitCode runtime core T U chains) {external : Exports}
-    (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program core external = some U)
+    (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program (funIndex := none) core external = some U)
     (total : ∀ f ∈ core.functions.val, TransferTotal f) {t u : State World}
     (rel : StateRel core u t) (r : ProgramReachable runtime U u)
     (safe : SafeFrom (FullSsa.step runtime U) u)
@@ -456,7 +456,7 @@ theorem outside_match (code : SplitCode runtime core T U chains) {external : Exp
       exact start ⟨c, hc, samePoint ▸ code.entry u u' tr r (Or.inr hU) c hc hint⟩
 
 theorem related_match (code : SplitCode runtime core T U chains) {external : Exports}
-    (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program core external = some U)
+    (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program (funIndex := none) core external = some U)
     (total : ∀ f ∈ core.functions.val, TransferTotal f) {t u : State World}
     (rel : Related runtime core U chains t u) :
     Match runtime core U chains u (FullSsa.step runtime T t) := by
@@ -466,7 +466,7 @@ theorem related_match (code : SplitCode runtime core T U chains) {external : Exp
 
 /-- **`T` refines `U`** as a stuttering simulation of the raw semantics. -/
 def splitSimulation (code : SplitCode runtime core T U chains) {external : Exports}
-    (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program core external = some U)
+    (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program (funIndex := none) core external = some U)
     (total : ∀ f ∈ core.functions.val, TransferTotal f) :
     StutteringSimulation (FullSsa.step runtime T) (FullSsa.step runtime U) where
   related := Related runtime core U chains
@@ -490,7 +490,7 @@ def splitSimulation (code : SplitCode runtime core T U chains) {external : Expor
 
 /-- The hop from an exported entry of `U` (the same entry of `T`). -/
 def splitHop (code : SplitCode runtime core T U chains) {external : Exports}
-    (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program core external = some U)
+    (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program (funIndex := none) core external = some U)
     (total : ∀ f ∈ core.functions.val, TransferTotal f)
     (entryOk : ∀ c, chains c → ∀ (call : BeamcProofs.Opt.FullPassSound.ExportedCall) pt,
       call.entry U = some pt → ¬ c.Interior pt)

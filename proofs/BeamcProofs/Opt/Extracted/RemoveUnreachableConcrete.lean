@@ -139,8 +139,8 @@ theorem layout_replaceInfo {p q : ssa.SsaProgram} {fi : Usize} {external : Expor
     (hwf : RuProgramWf p fi external)
     (hfi : p.functions.val[fi.val]? = some f)
     (hq : q = { p with functions := p.functions.set fi f' })
-    (hsrc : CoreToFullSsa.program p external = some source)
-    (htgt : CoreToFullSsa.program q external = some target)
+    (hsrc : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (htgt : CoreToFullSsa.program (funIndex := none) q external = some target)
     (layout : Layout f f') :
     Nonempty (CoreToFullSsa.ProgramReplaceInfo p q fi f f' external source target) := by
   have hfMeta : f'.id = f.id ∧ f'.mod_atom = f.mod_atom ∧
@@ -172,8 +172,8 @@ theorem ru_stageBoundary {p q : ssa.SsaProgram} {fi : Usize} {external : Exports
     (hfi : p.functions.val[fi.val]? = some f)
     (hq : q = { p with functions := p.functions.set fi f' })
     (hrun : opt.rewrite.remove_unreachable f = ok f')
-    (hsrc : CoreToFullSsa.program p external = some source)
-    (htgt : CoreToFullSsa.program q external = some target) :
+    (hsrc : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (htgt : CoreToFullSsa.program (funIndex := none) q external = some target) :
     StageBoundary source target := by
   rcases RemoveUnreachable.production_layout hrun with rfl | ⟨⟨layout⟩⟩
   · have hqEq : q = p := set_same_function hfi hq
@@ -189,7 +189,7 @@ theorem ru_stageBoundary {p q : ssa.SsaProgram} {fi : Usize} {external : Exports
     refine ⟨?_, ?_, hatomsEq⟩
     · intro call
       unfold ExportedCall.entry
-      cases heid : (CoreToFullSsa.programLink p).exportId call.modAtom call.funAtom call.args.length with
+      cases heid : (CoreToFullSsa.programLink (funIndex := none) p).exportId call.modAtom call.funAtom call.args.length with
       | none =>
         obtain ⟨hS, hT⟩ := info.exportsEqExternal call.modAtom call.funAtom call.args.length heid
         rw [hS, hT]

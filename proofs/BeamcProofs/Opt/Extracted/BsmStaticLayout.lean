@@ -504,8 +504,8 @@ noncomputable def hoistStatic_extProgramLayout {source target : Program}
     {arrS arrT : Array Block}
     (hsrcFn : sourceCore.functions.val[fi.val]? = some before)
     (htgtFn : targetCore.functions.val[fi.val]? = some after)
-    (hsrcProj : CoreToFullSsa.program sourceCore external = some source)
-    (htgtProj : CoreToFullSsa.program targetCore external = some target)
+    (hsrcProj : CoreToFullSsa.program (funIndex := none) sourceCore external = some source)
+    (htgtProj : CoreToFullSsa.program (funIndex := none) targetCore external = some target)
     (hfuncS : CoreToFullSsa.function before baseBefore localBefore linkBefore = some arrS)
     (hfuncT : CoreToFullSsa.function after baseAfter localAfter linkAfter = some arrT)
     (hplacedS : ∀ off (hoff : off < arrS.size),

@@ -12,7 +12,7 @@ variable {input optimized : ssa.SsaProgram} {index : Usize} {source target : Pro
 /-- Link a simulation on the reference program under its explicit runtime
 contract, preserving the original export identities and scheduler guarantee. -/
 theorem linkedProgramSoundUnder {external : Exports} (layout : PcLayout)
-    (translation : CoreToFullSsa.program optimized external = some target)
+    (translation : CoreToFullSsa.program (funIndex := none) optimized external = some target)
     (tables : target.exports = layout.exports source.exports ∧
       target.funs = layout.closures source.funs ∧ target.atomTable = source.atomTable)
     {runtime : Runtime World}

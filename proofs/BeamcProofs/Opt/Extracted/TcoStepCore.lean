@@ -23,8 +23,8 @@ namespace TcoEnv
 variable {p q : ssa.SsaProgram} {fi : Usize}
   {external : Exports} {source target : Program}
   {edit : TcoConcreteEdit p q fi} {hpwf : TcoProgramWf p fi external}
-  {hsrc : CoreToFullSsa.program p external = some source}
-  {htgt : CoreToFullSsa.program q external = some target}
+  {hsrc : CoreToFullSsa.program (funIndex := none) p external = some source}
+  {htgt : CoreToFullSsa.program (funIndex := none) q external = some target}
 
 /-! ### 1. Unified single-step bundle `TcoStepResult` -/
 

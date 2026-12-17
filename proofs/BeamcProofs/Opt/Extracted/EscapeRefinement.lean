@@ -14,8 +14,8 @@ ownership transfer are governed by the production checks, separately from
 the language semantics of this projection. -/
 def RefinesOnProjection (p q : ssa.SsaProgram) : Prop :=
   ∀ {external : Exports} {source target : Program},
-    CoreToFullSsa.program p external = some source →
-    CoreToFullSsa.program q external = some target →
+    CoreToFullSsa.program (funIndex := none) p external = some source →
+    CoreToFullSsa.program (funIndex := none) q external = some target →
     ∀ {World : Type} (runtime : Runtime World) (initial : State World),
       ForwardRewrite.Refines runtime source target initial initial
 

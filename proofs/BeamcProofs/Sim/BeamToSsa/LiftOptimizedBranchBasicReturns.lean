@@ -75,7 +75,7 @@ theorem checkedPipeline (atoms : alloc.vec.Vec String)
     {facts after : opt.facts.Facts} {out : ssa.SsaProgram} {lowered : LiftSsaExt.Program}
     (seed : opt.facts.Facts.all_any (core atoms) = ok facts)
     (run : opt.fold.canon_cmps (core atoms) 0#usize facts = ok (0#u32, out, after))
-    (projected : LiftSsaExt.program out external = some lowered) :
+    (projected : LiftSsaExt.program (funIndex := none) out external = some lowered) :
     ProductionPipeline (fun _ => True) (LiftVertical.project (target atoms)) (LiftVertical.project lowered) := by
   obtain ⟨expected, _, before, compared⟩ := canon atoms
   have factEq := Result.ok_injective (seed.symm.trans before)
@@ -99,7 +99,7 @@ theorem production_branch_returns :
       lift_finish plan (vec [function]) (vec [vec []]) = ok (.Ok (core plan.ctx.atoms.names)) ∧
       LiftSourceNames.projectModules link plan (fun _ => []) = some (raw, ids) ∧
       raw.tables.exports 31 32 1 = .function 2 ∧
-      LiftSsaExt.program (core plan.ctx.atoms.names) external = some (target plan.ctx.atoms.names) ∧
+      LiftSsaExt.program (funIndex := none) (core plan.ctx.atoms.names) external = some (target plan.ctx.atoms.names) ∧
       LiftVertical.Representable (target plan.ctx.atoms.names) ∧
       (∃ facts next, opt.facts.Facts.all_any (core plan.ctx.atoms.names) = ok facts ∧
         opt.fold.canon_cmps (core plan.ctx.atoms.names) 0#usize facts =

@@ -355,8 +355,8 @@ theorem certLayout_callee {input optimized : ssa.SsaProgram}
     (paired : List.Forall₂ SameFunctionHeader input.functions.val optimized.functions.val)
     (nonempty : ∀ f ∈ input.functions.val, 0 < f.blocks.val.length) (idFn : ssa.FuncId) :
     LinkedCallee (certLayout input optimized)
-      ((BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink input).callee idFn)
-      ((BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink optimized).callee idFn) := by
+      ((BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) input).callee idFn)
+      ((BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) optimized).callee idFn) := by
   change LinkedCallee _ (BeamcProofs.Opt.Extracted.CoreToFullSsa.Internal.callee input idFn) (BeamcProofs.Opt.Extracted.CoreToFullSsa.Internal.callee optimized idFn)
   let resolve (p : ssa.SsaProgram) (f : ssa.SsaFunction) : Option (ssa.SsaFunction × Nat) := do
     if f.id.val ≠ idFn.val then none else
@@ -402,7 +402,7 @@ structure CertParts (input optimized : ssa.SsaProgram) : Prop where
 variable {input optimized : ssa.SsaProgram}
 
 theorem CertParts.closures (parts : CertParts input optimized) :
-    (programLink optimized).funs = (certLayout input optimized).closures (programLink input).funs := by
+    (programLink (funIndex := none) optimized).funs = (certLayout input optimized).closures (programLink (funIndex := none) input).funs := by
   apply reference_closures_of_preserved_counts (certLayout input optimized)
   · intro index f found
     have rel := paired_lookup parts.paired index
@@ -420,12 +420,12 @@ theorem CertParts.closures (parts : CertParts input optimized) :
   · exact parts.captures
 
 theorem CertParts.exportIds (parts : CertParts input optimized) :
-    (programLink optimized).exportId = (programLink input).exportId := by
+    (programLink (funIndex := none) optimized).exportId = (programLink (funIndex := none) input).exportId := by
   rw [parts.shape]
   rfl
 
 theorem CertParts.literals (parts : CertParts input optimized) :
-    (programLink optimized).literal = (programLink input).literal := by
+    (programLink (funIndex := none) optimized).literal = (programLink (funIndex := none) input).literal := by
   rw [parts.shape]
   rfl
 
@@ -433,8 +433,8 @@ theorem CertParts.literals (parts : CertParts input optimized) :
 relocation lemmas of `programExt`). -/
 theorem CertParts.relocation (parts : CertParts input optimized) {g : ssa.SsaFunction}
     {base relocated : Nat} (pair : PlacedPair input optimized g.mod_atom.val (g, base) (g, relocated)) :
-    ReferenceRelocation (certLayout input optimized) g g base relocated (programLink input)
-      (programLink optimized) :=
+    ReferenceRelocation (certLayout input optimized) g g base relocated (programLink (funIndex := none) input)
+      (programLink (funIndex := none) optimized) :=
   ⟨rfl, rfl, fun _ => rfl, fun _ within => certLayout_block parts.paired pair within,
     certLayout_callee parts.paired parts.nonempty, parts.exportIds,
     by rw [parts.closures]; exact BeamcProofs.Opt.FullPassSound.PcLayout.closure_signatures _ _,
@@ -468,8 +468,8 @@ theorem resumeAt_relocated {L : PcLayout} {g : ssa.SsaFunction} {base base' : Na
 /-- **Every row of an unchanged function reads, moved, at its new address** (`RelocParts.rows`). -/
 theorem CertParts.read (parts : CertParts input optimized) {external external' : Exports}
     {source target : FullSsa.Program}
-    (before : programExt input external = some source)
-    (after : programExt optimized external' = some target)
+    (before : programExt (funIndex := none) input external = some source)
+    (after : programExt (funIndex := none) optimized external' = some target)
     {m pc : Nat} {block : FullSsa.Block} (read : (source.blocks m)[pc]? = some block)
     (unchanged : ∀ g base, (g, base) ∈ moduleLayout input m → base ≤ pc → pc < fend (g, base) →
       ∃ base', PlacedPair input optimized m (g, base) (g, base')) :
@@ -553,7 +553,7 @@ theorem termBlockExt_not_wait {f : ssa.SsaFunction} {base : Nat} {entry : List s
 the map steps by one inside the function and is monotone, so fallthroughs stay adjacent and
 every jump keeps its direction. -/
 theorem CertParts.checked (parts : CertParts input optimized) {external : Exports}
-    {source : FullSsa.Program} (before : programExt input external = some source)
+    {source : FullSsa.Program} (before : programExt (funIndex := none) input external = some source)
     {point : Point} {row : FullSsa.Block}
     (read : (source.blocks point.modAtom)[point.pc]? = some row)
     (unchanged : ∀ g base, (g, base) ∈ moduleLayout input point.modAtom → base ≤ point.pc →

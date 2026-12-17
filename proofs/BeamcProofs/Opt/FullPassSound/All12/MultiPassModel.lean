@@ -95,27 +95,27 @@ theorem identityBeamBytes_decodeToFullSsa_concrete :
 
 /-- Lowerings of all 4 IR snapshots along the 5-family chain via `CoreToFullSsa.program`. -/
 def multiPassFullSsa : FullSsa.Program :=
-  (Opt.Extracted.CoreToFullSsa.program (mkCoreProg multiPassCoreFn) (fun _ _ _ => .undefined)).get (by rfl)
+  (Opt.Extracted.CoreToFullSsa.program (funIndex := none) (mkCoreProg multiPassCoreFn) (fun _ _ _ => .undefined)).get (by rfl)
 theorem multiPassCoreSsa_lower :
-    Opt.Extracted.CoreToFullSsa.program (mkCoreProg multiPassCoreFn) (fun _ _ _ => .undefined) =
+    Opt.Extracted.CoreToFullSsa.program (funIndex := none) (mkCoreProg multiPassCoreFn) (fun _ _ _ => .undefined) =
       some multiPassFullSsa := (Option.some_get _).symm
 
 def afterRemoveUnreachableFullSsa : FullSsa.Program :=
-  (Opt.Extracted.CoreToFullSsa.program (mkCoreProg afterRemoveUnreachableFn) (fun _ _ _ => .undefined)).get (by rfl)
+  (Opt.Extracted.CoreToFullSsa.program (funIndex := none) (mkCoreProg afterRemoveUnreachableFn) (fun _ _ _ => .undefined)).get (by rfl)
 theorem afterRemoveUnreachable_lower :
-    Opt.Extracted.CoreToFullSsa.program (mkCoreProg afterRemoveUnreachableFn) (fun _ _ _ => .undefined) =
+    Opt.Extracted.CoreToFullSsa.program (funIndex := none) (mkCoreProg afterRemoveUnreachableFn) (fun _ _ _ => .undefined) =
       some afterRemoveUnreachableFullSsa := (Option.some_get _).symm
 
 def afterForwardParamsFullSsa : FullSsa.Program :=
-  (Opt.Extracted.CoreToFullSsa.program (mkCoreProg afterForwardParamsFn) (fun _ _ _ => .undefined)).get (by rfl)
+  (Opt.Extracted.CoreToFullSsa.program (funIndex := none) (mkCoreProg afterForwardParamsFn) (fun _ _ _ => .undefined)).get (by rfl)
 theorem afterForwardParams_lower :
-    Opt.Extracted.CoreToFullSsa.program (mkCoreProg afterForwardParamsFn) (fun _ _ _ => .undefined) =
+    Opt.Extracted.CoreToFullSsa.program (funIndex := none) (mkCoreProg afterForwardParamsFn) (fun _ _ _ => .undefined) =
       some afterForwardParamsFullSsa := (Option.some_get _).symm
 
 def afterMergeBlocksFullSsa : FullSsa.Program :=
-  (Opt.Extracted.CoreToFullSsa.program (mkCoreProg afterMergeBlocksFn) (fun _ _ _ => .undefined)).get (by rfl)
+  (Opt.Extracted.CoreToFullSsa.program (funIndex := none) (mkCoreProg afterMergeBlocksFn) (fun _ _ _ => .undefined)).get (by rfl)
 theorem afterMergeBlocks_lower :
-    Opt.Extracted.CoreToFullSsa.program (mkCoreProg afterMergeBlocksFn) (fun _ _ _ => .undefined) =
+    Opt.Extracted.CoreToFullSsa.program (funIndex := none) (mkCoreProg afterMergeBlocksFn) (fun _ _ _ => .undefined) =
       some afterMergeBlocksFullSsa := (Option.some_get _).symm
 
 private theorem concreteIdentityFullSsa_exports_eq :

@@ -339,7 +339,7 @@ structure UnboxIntsProgramCoreWf (p : ssa.SsaProgram) (fi : Usize) (facts : opt.
   idMatchesIndex : ∀ (i : Nat) (f : ssa.SsaFunction), p.functions.val[i]? = some f → f.id.val = i
   entryParamLenEq : ∀ f eb, p.functions.val[fi.val]? = some f →
     f.blocks.val[0]? = some eb → f.param_types.val.length = eb.params.val.length
-  exportArityFi : ∀ m n a id, (CoreToFullSsa.programLink p).exportId m n a = some id →
+  exportArityFi : ∀ m n a id, (CoreToFullSsa.programLink (funIndex := none) p).exportId m n a = some id →
     id.val = fi.val → ∀ f, p.functions.val[fi.val]? = some f → a = f.param_types.val.length
   externalNoMod : ∀ f, p.functions.val[fi.val]? = some f →
     ∀ n a pc, external f.mod_atom.val n a = .function pc → False

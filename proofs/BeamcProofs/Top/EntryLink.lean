@@ -131,8 +131,8 @@ placed at `pc`: the one `callee` resolves `id` to (ids are indices). -/
 theorem programExt_export_callee {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {p : ssa.SsaProgram} {e : Exports} {q : FullSsa.Program}
     (built : programExt p e funIndex = some q) (ids : Opt.FullPassSound.Gvn.FunctionIds p)
     {m n a : Nat} {id : ssa.FuncId} {pc : Nat}
-    (hid : (programLink p).exportId m n a = some id) (hexp : q.exports m n a = .function pc) :
-    ∃ f, p.functions.val[id.val]? = some f ∧ (programLink p).callee id = some (f, pc) ∧
+    (hid : (programLink (funIndex := none) p).exportId m n a = some id) (hexp : q.exports m n a = .function pc) :
+    ∃ f, p.functions.val[id.val]? = some f ∧ (programLink (funIndex := none) p).callee id = some (f, pc) ∧
       f.mod_atom.val = m := by
   unfold programExt at built
   simp only [Option.bind_eq_bind, Option.pure_def, Option.bind_eq_some_iff,
@@ -216,7 +216,7 @@ theorem entryLink_of {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.
       have exportsEq : st.mach.exports.val = (lowOf st).exports.val := by
         rw [machExports, lowExports]; rfl
       rw [exportsEq] at hid
-      have hid' : (programLink (lowOf st)).exportId call.modAtom call.funAtom call.args.length =
+      have hid' : (programLink (funIndex := none) (lowOf st)).exportId call.modAtom call.funAtom call.args.length =
           some row.2.2.2 := by rw [programLink_exportId]; exact hid
       obtain ⟨f, frow, hcallee, hmod⟩ := programExt_export_callee built ids hid' exported
       obtain ⟨hgLen, hgId, -⟩ := List.findIdx?_eq_some_iff_getElem.mp hidx

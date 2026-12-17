@@ -74,7 +74,7 @@ private theorem tco_checks : InlineTco.TailChecks folded.p 0#usize := by
     rfl
 
 theorem checked_fixture {target : Program}
-    (lowered : CoreToFullSsa.program converted.p external = some target) :
+    (lowered : CoreToFullSsa.program (funIndex := none) converted.p external = some target) :
     InlineTco.StaticInput folded external := by
   intro before fi p fx stats prior inBounds actual
   rcases fixture_history prior with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
@@ -127,8 +127,8 @@ theorem self_tail_call_stage (contract : ProgramPassContract) :
       opt.opt_inline_tco folded = ok converted ∧ folded.p ≠ converted.p ∧
       ssa.verify.verify_code tcoBeforeFn = ok 0#u8 ∧
       ssa.verify.verify_code withLoopHeader = ok 0#u8 ∧
-      CoreToFullSsa.program folded.p external = some source ∧
-      CoreToFullSsa.program converted.p external = some target ∧
+      CoreToFullSsa.program (funIndex := none) folded.p external = some source ∧
+      CoreToFullSsa.program (funIndex := none) converted.p external = some target ∧
       ProductionOptStage contract source target := by
   obtain ⟨source, before⟩ := lower_before
   obtain ⟨target, after⟩ := lower_after

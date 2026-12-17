@@ -435,9 +435,9 @@ abbrev forwardProgram (input : ssa.SsaProgram) (fi : Usize) (drop : Nat → Bool
 theorem forward_closures (sourceAt : input.functions.val[fi.val]? = some f)
     (sameHeader : fs = { f with blocks := fs.blocks })
     (rewritten : RewrittenBlocks resolved f.blocks fs.blocks) :
-    (CoreToFullSsa.programLink (forwardProgram input fi drop fs)).funs =
+    (CoreToFullSsa.programLink (funIndex := none) (forwardProgram input fi drop fs)).funs =
       (forwardEdit (drop := drop) sourceAt sameHeader rewritten).pcLayout.closures
-        (CoreToFullSsa.programLink input).funs := by
+        (CoreToFullSsa.programLink (funIndex := none) input).funs := by
   let edit := forwardEdit (drop := drop) sourceAt sameHeader rewritten
   apply reference_closures_of_preserved_counts edit.pcLayout
     (fun _ _ found => edit.paired_functions found) (fun _ absent => edit.no_function_lookup absent)
@@ -451,7 +451,7 @@ theorem forward_link_relocation (sourceAt : input.functions.val[fi.val]? = some 
     (rewritten : RewrittenBlocks resolved f.blocks fs.blocks) :
     ReferenceLinkRelocation (forwardEdit (drop := drop) sourceAt sameHeader rewritten).pcLayout
       f (forwardFunction drop fs)
-      (CoreToFullSsa.programLink input) (CoreToFullSsa.programLink (forwardProgram input fi drop fs)) := by
+      (CoreToFullSsa.programLink (funIndex := none) input) (CoreToFullSsa.programLink (funIndex := none) (forwardProgram input fi drop fs)) := by
   let edit := forwardEdit (drop := drop) sourceAt sameHeader rewritten
   refine ⟨edit.header.modAtom, edit.linked_callee, edit.linked_export_ids, ?_, edit.linked_literals, rfl⟩
   rw [forward_closures]
@@ -464,12 +464,12 @@ theorem forward_function_lowering {preds : alloc.vec.Vec U32}
     (sameHeader : fs = { f with blocks := fs.blocks })
     (rewritten : RewrittenBlocks resolved f.blocks fs.blocks) {source : Spec.FullSsa.Program}
     (code : ReferenceFunctionCode source f (forwardEdit (drop := drop) sourceAt sameHeader rewritten).referenceBase)
-    (resolve : code.resolve = fun _ => none) (link : code.link = CoreToFullSsa.programLink input)
+    (resolve : code.resolve = fun _ => none) (link : code.link = CoreToFullSsa.programLink (funIndex := none) input)
     (typed : ∀ {old new : ssa.ValId}, opt.ir.r old resolved = ok new →
       f.val_types.val[old.val]? = f.val_types.val[new.val]?) :
     ∃ body, CoreToFullSsa.function (forwardFunction drop fs)
       (forwardEdit (drop := drop) sourceAt sameHeader rewritten).referenceBase (fun _ => none)
-      (CoreToFullSsa.programLink (forwardProgram input fi drop fs)) = some body := by
+      (CoreToFullSsa.programLink (funIndex := none) (forwardProgram input fi drop fs)) = some body := by
   let edit := forwardEdit (drop := drop) sourceAt sameHeader rewritten
   have moved := forward_link_relocation (drop := drop) sourceAt sameHeader rewritten
   have identity : edit.pcLayout f.mod_atom.val = id := funext (FunctionEdit.pcLayout_all edit rfl _)

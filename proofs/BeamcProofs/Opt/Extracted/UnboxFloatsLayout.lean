@@ -134,7 +134,7 @@ structure UnboxFloatsProgramWf (p : ssa.SsaProgram) (fi : Usize) (external : Exp
   idMatchesIndex : ∀ (i : Nat) (f : ssa.SsaFunction), p.functions.val[i]? = some f → f.id.val = i
   entryParamLenEq : ∀ f eb, p.functions.val[fi.val]? = some f →
     f.blocks.val[0]? = some eb → f.param_types.val.length = eb.params.val.length
-  exportArityFi : ∀ m n a id, (CoreToFullSsa.programLink p).exportId m n a = some id →
+  exportArityFi : ∀ m n a id, (CoreToFullSsa.programLink (funIndex := none) p).exportId m n a = some id →
     id.val = fi.val → ∀ f, p.functions.val[fi.val]? = some f → a = f.param_types.val.length
   externalNoMod : ∀ f, p.functions.val[fi.val]? = some f →
     ∀ n a pc, external f.mod_atom.val n a ≠ .function pc
@@ -407,8 +407,8 @@ theorem edit_replace_info {p q : ssa.SsaProgram} {fi : Usize}
     {external : Exports} {source target : Program}
     (edit : Unbox.Rewrite p q fi facts updated count)
     (hpwf : UnboxFloatsProgramWf p fi external)
-    (hsrc : CoreToFullSsa.program p external = some source)
-    (htgt : CoreToFullSsa.program q external = some target) :
+    (hsrc : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (htgt : CoreToFullSsa.program (funIndex := none) q external = some target) :
     Nonempty (CoreToFullSsa.ProgramReplaceInfo p q fi edit.original
       { edit.grown with blocks := edit.remapped } external source target) := by
   obtain ⟨seeds', hseeds', hseedsVal⟩ := BeamcCore.Opt.NothrowProofs.resize_ok

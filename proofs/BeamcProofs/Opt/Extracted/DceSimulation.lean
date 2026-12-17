@@ -277,7 +277,7 @@ inductive DceSite (runtime : Runtime World) (p q : ssa.SsaProgram)
       f.blocks.val[bi]? = some old → out.blocks.val[bi]? = some row →
       old.instrs.val = before ++ dead ++ after →
       row.instrs.val = InstDce.requiredInstructions f.val_types.deref live old.instrs.val →
-      RemovedPrefix runtime source f base entry (programLink p) live dead s middle →
+      RemovedPrefix runtime source f base entry (programLink (funIndex := none) p) live dead s middle →
       Agree (liveSlot entry live) s.frame.regs t.frame.regs →
       layout.points middle.frame.point t.frame.point →
       (∀ left right, layout.slots middle.frame.point t.frame.point left = some right →
@@ -289,7 +289,7 @@ inductive DceSite (runtime : Runtime World) (p q : ssa.SsaProgram)
 site certificates required only after matching observable prefixes. -/
 theorem dce_paired_trace_refine (runtime : Runtime World) {p q : ssa.SsaProgram}
     {external : Exports} {source target : Program} (_output : ProgramOutput p q)
-    (_source : program p external = some source) (_target : program q external = some target)
+    (_source : program (funIndex := none) p external = some source) (_target : program (funIndex := none) q external = some target)
     (layout : Relocation) (s₀ t₀ : State World) (start : StateAgreement layout s₀ t₀)
     (covered : ∀ s t, PairedReachable (FullSsa.step runtime source)
       (FullSsa.step runtime target) s₀ t₀ s t →
@@ -314,7 +314,7 @@ theorem dce_paired_trace_refine (runtime : Runtime World) {p q : ssa.SsaProgram}
 
 theorem dce_reachable_trace_refine (runtime : Runtime World) {p q : ssa.SsaProgram}
     {external : Exports} {source target : Program} (output : ProgramOutput p q)
-    (sourceLink : program p external = some source) (targetLink : program q external = some target)
+    (sourceLink : program (funIndex := none) p external = some source) (targetLink : program (funIndex := none) q external = some target)
     (layout : Relocation) (s₀ t₀ : State World) (start : StateAgreement layout s₀ t₀)
     (covered : ∀ s t, Reachable (FullSsa.step runtime source) s₀ s →
       Reachable (FullSsa.step runtime target) t₀ t →
@@ -326,7 +326,7 @@ theorem dce_reachable_trace_refine (runtime : Runtime World) {p q : ssa.SsaProgr
 
 theorem dce_program_trace_refine (runtime : Runtime World) {p q : ssa.SsaProgram}
     {external : Exports} {source target : Program} (output : ProgramOutput p q)
-    (sourceLink : program p external = some source) (targetLink : program q external = some target)
+    (sourceLink : program (funIndex := none) p external = some source) (targetLink : program (funIndex := none) q external = some target)
     (layout : Relocation) (s₀ t₀ : State World) (start : StateAgreement layout s₀ t₀)
     (covered : ∀ s t, StateAgreement layout s t → DceSite runtime p q source target layout s t) :
     FullPassSound.ObservableTraceRefines (FullPassSound.executionTraces runtime target t₀)

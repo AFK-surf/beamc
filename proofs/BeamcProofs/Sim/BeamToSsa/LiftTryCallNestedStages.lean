@@ -46,14 +46,14 @@ def stageCore : Stage → ssa.SsaProgram
   | .compacted => { core with functions := vec [compactedCaller, compactedMiddle, compactedFault] }
 
 private theorem code_exists (stage : Stage) :
-    (LiftSsaExt.program (stageCore stage) external).isSome = true := by
+    (LiftSsaExt.program (funIndex := none) (stageCore stage) external).isSome = true := by
   cases stage <;> with_unfolding_all rfl
 
 def code (stage : Stage) : LiftSsaExt.Program :=
-  (LiftSsaExt.program (stageCore stage) external).get (code_exists stage)
+  (LiftSsaExt.program (funIndex := none) (stageCore stage) external).get (code_exists stage)
 
 theorem code_projected (stage : Stage) :
-    LiftSsaExt.program (stageCore stage) external = some (code stage) := (Option.some_get (code_exists stage)).symm
+    LiftSsaExt.program (funIndex := none) (stageCore stage) external = some (code stage) := (Option.some_get (code_exists stage)).symm
 
 theorem code_export (stage : Stage) : (code stage).tables.exports 31 32 1 = .function 0 := by
   cases stage <;> with_unfolding_all rfl

@@ -20,8 +20,8 @@ namespace TcoEnv
 variable {p q : ssa.SsaProgram} {fi : Usize}
   {external : Exports} {source target : Program}
   {edit : TcoConcreteEdit p q fi} {hpwf : TcoProgramWf p fi external}
-  {hsrc : CoreToFullSsa.program p external = some source}
-  {htgt : CoreToFullSsa.program q external = some target}
+  {hsrc : CoreToFullSsa.program (funIndex := none) p external = some source}
+  {htgt : CoreToFullSsa.program (funIndex := none) q external = some target}
 
 /-! ### External-function lockstep handler `tco_ext_step` -/
 
@@ -76,8 +76,8 @@ theorem tco_ext_step {World : Type} (runtime : Runtime World)
       have hEqT : baseT + (CoreToFullSsa.blockPc g baseS fb.val - baseS) = CoreToFullSsa.blockPc g baseT fb.val := by omega
       rw [hEqS, hEqT] at h1
       exact h1
-    have hRelCallee : ∀ id fS pcS, (CoreToFullSsa.programLink p).callee id = some (fS, pcS) →
-        ∃ fT pcT, (CoreToFullSsa.programLink q).callee id = some (fT, pcT) ∧
+    have hRelCallee : ∀ id fS pcS, (CoreToFullSsa.programLink (funIndex := none) p).callee id = some (fS, pcS) →
+        ∃ fT pcT, (CoreToFullSsa.programLink (funIndex := none) q).callee id = some (fT, pcT) ∧
           fT.mod_atom = fS.mod_atom ∧ fT.fun_atom = fS.fun_atom ∧
           fT.conv = fS.conv ∧ fT.param_types = fS.param_types ∧ fT.ret_types = fS.ret_types ∧
           (fS.mod_atom.val = g.mod_atom.val →
@@ -346,7 +346,7 @@ theorem tco_ext_step {World : Type} (runtime : Runtime World)
       | TailCallDirect callee args =>
         rw [hbt] at htmS htmT
         simp only [CoreToFullSsa.term] at htmS htmT
-        cases hcal : (CoreToFullSsa.programLink p).callee callee with
+        cases hcal : (CoreToFullSsa.programLink (funIndex := none) p).callee callee with
         | none => simp [hcal] at htmS
         | some cp =>
           obtain ⟨fC, pcC⟩ := cp

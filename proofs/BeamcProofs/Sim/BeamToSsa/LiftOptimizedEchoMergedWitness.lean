@@ -24,7 +24,7 @@ the decoded native return path and its raw-source refinement. -/
 def MergedEchoWitness (atoms : alloc.vec.Vec String) (raw : SourceProgram)
     (ids : LiftSourceNames.ModuleNames) (target : LiftSsaExt.Program) : Prop :=
   opt.rewrite.merge_blocks echoFn = ok (1#u32, echoMergedFn) ∧
-  CoreToFullSsa.program (echoMergedCore atoms) external = some (echoMerged atoms) ∧
+  CoreToFullSsa.program (funIndex := none) (echoMergedCore atoms) external = some (echoMerged atoms) ∧
   echoMerged atoms ≠ LiftVertical.project target ∧
   ProductionPipeline (fun _ => True) (LiftVertical.project target) (echoMerged atoms) ∧
   ∃ selection : EndToEnd.TraceSelection (x86LTS echoBytes) echoAbi echoRuntime

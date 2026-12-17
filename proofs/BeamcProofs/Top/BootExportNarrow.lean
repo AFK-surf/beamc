@@ -96,7 +96,7 @@ theorem decoded_of_compiled {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.
 theorem exportId_not_shadowed {beam : BeamcCore.Lift.beam.BeamProgram} {core : ssa.SsaProgram}
     (lifts : BeamcCore.Lift.ssa.program.lift_program beam = ok (.Ok core))
     {m n a : Nat} {id : ssa.FuncId}
-    (hid : (Opt.Extracted.CoreToFullSsa.programLink core).exportId m n a = some id) :
+    (hid : (Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) core).exportId m n a = some id) :
     ∃ q ∈ core.exports.val, q.1.val = m ∧ q.2.1.val = n ∧ q.2.2.1.val = a ∧
       ¬ LiftVisibleExports.Shadowed (alloc.vec.Vec.deref core.atom_table) q := by
   obtain ⟨plan, -, -, -, atoms, -, ⟨rows, -, visibleRun⟩, -⟩ :=
@@ -125,7 +125,7 @@ theorem exportsNotBuiltin_narrow (unique : CoreIdsUnique) :
       CertifiedRun prod raw target witness st img →
       link.names = st.core.atom_table.val →
       LiftVisibleExports.BifFirstExactN link link.names →
-      ∀ m n a id, (Opt.Extracted.CoreToFullSsa.programLink st.core).exportId m n a = some id →
+      ∀ m n a id, (Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) st.core).exportId m n a = some id →
         link.builtin m n a = false := by
   intro prod raw target witness st img link run linkNames exact m n a id hid
   have unique := unique prod raw target witness st img run

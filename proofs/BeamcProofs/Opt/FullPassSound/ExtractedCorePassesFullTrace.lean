@@ -154,8 +154,8 @@ theorem extracted_tco_fullTraceRefines {World : Type} (runtime : Runtime World)
     {p q : ssa.SsaProgram} {fi : Usize} {before after : opt.facts.Facts} {count : U32}
     (run : opt.tco.tco p fi before = ok (count, q, after))
     {external : Exports} {source target : Program}
-    (sourceLink : CoreToFullSsa.program p external = some source)
-    (targetLink : CoreToFullSsa.program q external = some target)
+    (sourceLink : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (targetLink : CoreToFullSsa.program (funIndex := none) q external = some target)
     (layout : Relocation) (rank : State World → State World → Nat)
     (s₀ t₀ : State World) (start : StateAgreement layout s₀ t₀)
     (initialSame : q = p → s₀ = t₀)
@@ -299,8 +299,8 @@ theorem dceSite_progress {World : Type} {runtime : Runtime World}
 theorem extracted_dce_fullTraceRefines {World : Type} (runtime : Runtime World)
     {p q : ssa.SsaProgram} {external : Exports} {source target : Program}
     (output : DceSimulation.ProgramOutput p q)
-    (sourceLink : CoreToFullSsa.program p external = some source)
-    (targetLink : CoreToFullSsa.program q external = some target)
+    (sourceLink : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (targetLink : CoreToFullSsa.program (funIndex := none) q external = some target)
     (layout : Relocation) (s₀ t₀ : State World) (start : StateAgreement layout s₀ t₀)
     (covered : ∀ s t,
       PairedReachable (FullSsa.step runtime source) (FullSsa.step runtime target) s₀ t₀ s t →
@@ -321,8 +321,8 @@ theorem extracted_dce_function_fullTraceRefines {World : Type} (runtime : Runtim
     (sourceAt : p.functions.val[index.val]? = some sourceFn)
     (run : opt.rewrite.dce sourceFn = ok targetFn)
     {external : Exports} {source target : Program}
-    (sourceLink : CoreToFullSsa.program p external = some source)
-    (targetLink : CoreToFullSsa.program { p with functions := p.functions.set index targetFn } external = some target)
+    (sourceLink : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (targetLink : CoreToFullSsa.program (funIndex := none) { p with functions := p.functions.set index targetFn } external = some target)
     (layout : Relocation) (s₀ t₀ : State World) (start : StateAgreement layout s₀ t₀)
     (covered : ∀ s t,
       PairedReachable (FullSsa.step runtime source) (FullSsa.step runtime target) s₀ t₀ s t →

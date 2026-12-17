@@ -55,8 +55,8 @@ theorem semantic_refinement {World : Type} (runtime : Runtime World) {p : ssa.Ss
     {fi : Usize} {facts next : opt.facts.Facts} {accepted : Bool}
     {external : Exports} {before after : Program} {initial : State World}
     (_run : opt.fold.local_fixpoint p fi facts = ok (accepted, next))
-    (source : CoreToFullSsa.program p external = some before)
-    (target : CoreToFullSsa.program p external = some after) :
+    (source : CoreToFullSsa.program (funIndex := none) p external = some before)
+    (target : CoreToFullSsa.program (funIndex := none) p external = some after) :
     Refines runtime before after initial initial := by
   have same := Option.some.inj (source.symm.trans target)
   subst after

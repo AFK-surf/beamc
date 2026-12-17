@@ -81,7 +81,7 @@ private theorem literal_node_not_raw {records : List ssa.SsaRecordDef}
       exact id
 
 private theorem literal_value_not_raw {core : ssa.SsaProgram} {id : Nat} {value : FullVal}
-    (found : (CoreToFullSsa.programLink core).literal id = some value) : ¬ IsRawInteger value := by
+    (found : (CoreToFullSsa.programLink (funIndex := none) core).literal id = some value) : ¬ IsRawInteger value := by
   have step (records : List ssa.SsaRecordDef) (nodes : List ssa.LitNode)
       (acc : Array (Option FullVal))
       (prev : ∀ {k : Nat} {v : FullVal}, acc[k]?.join = some v → ¬ IsRawInteger v) :
@@ -192,7 +192,7 @@ theorem ScopedNumericFacts.commit_constant
     (found : site.block.instrs.val[site.column]? = some opcode)
     (constant : CheckedConstantOpcode f dst opcode)
     (lowered : CoreToFullSsa.instr f base code.entry.params.val opcode code.link = some (.prim body))
-    (link : code.link = CoreToFullSsa.programLink core)
+    (link : code.link = CoreToFullSsa.programLink (funIndex := none) core)
     (current : before.frame.point.pc = site.pc base)
     (adjacent : after.frame.point.pc = site.pc base + 1)
     (inModule : before.currentModule = f.mod_atom.val)
@@ -218,7 +218,7 @@ theorem ScopedNumericFacts.commit_constant
       | @small n typed =>
         rcases typed with boxed | raw
         · have lower : CoreToFullSsa.instr f base code.entry.params.val (.ConstSmall dst n)
-              (CoreToFullSsa.programLink core) =
+              (CoreToFullSsa.programLink (funIndex := none) core) =
               some (Block.prim ⟨.move, [.constant (.int n.val)], [slot code.entry.params.val dst], none⟩) := by
             change ((match f.val_types.val[dst.val]? with
               | some .Term => some (FullVal.int n.val)
@@ -233,7 +233,7 @@ theorem ScopedNumericFacts.commit_constant
           cases List.mem_singleton.mp (List.mem_of_getElem? atValue)
           exact .of_boxed_slot boxed id
         · have lower : CoreToFullSsa.instr f base code.entry.params.val (.ConstSmall dst n)
-              (CoreToFullSsa.programLink core) =
+              (CoreToFullSsa.programLink (funIndex := none) core) =
               some (Block.prim ⟨.move, [.constant (.i64 (Int64.ofInt n.val))], [slot code.entry.params.val dst], none⟩) := by
             change ((match f.val_types.val[dst.val]? with
               | some .Term => some (FullVal.int n.val)
@@ -711,7 +711,7 @@ theorem ScopedNumericFacts.commit_checked_instruction
     (verified : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (rows : f.blocks.val.length ≤ 2 ^ 32)
     (found : site.block.instrs.val[site.column]? = some opcode)
-    (link : code.link = CoreToFullSsa.programLink core)
+    (link : code.link = CoreToFullSsa.programLink (funIndex := none) core)
     (current : before.frame.point.pc = site.pc base) (adjacent : after.frame.point.pc = site.pc base + 1)
     (prior : ReachableReferenceRun code.cfg runtime program initial args callers before)
     (edge : code.cfg.edge before.frame.point.pc after.frame.point.pc writes)

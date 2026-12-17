@@ -84,7 +84,7 @@ private theorem linked_switch_projection {core : ssa.SsaProgram} {external : Exp
     {tables : FullSsa.Program} {rows : Nat → Array Block} {f : ssa.SsaFunction} {base i : Nat}
     {entry source : ssa.SsaBlock} {selector : ssa.ValId} {kind : ssa.SwitchKind}
     {arms : alloc.vec.Vec ssa.SwitchCase} {fallback : U32} {args : alloc.vec.Vec ssa.ValId}
-    (linked : program core external = some (.extended tables rows))
+    (linked : program (funIndex := none) core external = some (.extended tables rows))
     (member : f ∈ core.functions.val) (placed : CoreToFullSsa.ModuleFunctionAt core f base)
     (entryAt : f.blocks.val.head? = some entry) (atBlock : f.blocks.val[i]? = some source)
     (control : source.term = .Switch selector kind arms fallback args) :
@@ -119,8 +119,8 @@ theorem remove_unreachable_linked_switch {World : Type} (runtime : Runtime World
     {selector : ssa.ValId} {kind : ssa.SwitchKind} {cases : alloc.vec.Vec ssa.SwitchCase}
     {fallback dest : U32} {args : alloc.vec.Vec ssa.ValId} {values : List ssa.ValId} {value : FullVal}
     (rewritten : opt.rewrite.remove_unreachable source = ok target) (changed : target ≠ source)
-    (beforeLinked : program beforeCore externalBefore = some (.extended beforeTables beforeRows))
-    (afterLinked : program afterCore externalAfter = some (.extended afterTables afterRows))
+    (beforeLinked : program (funIndex := none) beforeCore externalBefore = some (.extended beforeTables beforeRows))
+    (afterLinked : program (funIndex := none) afterCore externalAfter = some (.extended afterTables afterRows))
     (beforeMember : source ∈ beforeCore.functions.val) (afterMember : target ∈ afterCore.functions.val)
     (beforePlaced : CoreToFullSsa.ModuleFunctionAt beforeCore source base)
     (afterPlaced : CoreToFullSsa.ModuleFunctionAt afterCore target base)

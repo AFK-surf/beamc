@@ -121,7 +121,7 @@ private theorem FoldReplayFacts.materialization {runtime : Runtime World} {lower
     (rowAt : lowered.edit.original.blocks.val[row.val]? = some block)
     (oldAt : block.instrs.val[column]? = some old)
     (compiled : CoreToFullSsa.instr lowered.edit.original lowered.edit.referenceBase
-      lowered.code.original.entry.params.val old (CoreToFullSsa.programLink input) = some (.prim body))
+      lowered.code.original.entry.params.val old (CoreToFullSsa.programLink (funIndex := none) input) = some (.prim body))
     (changed : FoldedInstruction input.atom_table.deref final fi run.original old new)
     (defined : foldDestination old = some dst)
     (stored : opt.facts.Facts.val final fi dst = ok fact)

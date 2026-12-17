@@ -133,8 +133,8 @@ visit hints, provided it installs no specialization. -/
 theorem ProductionOptStage.ofOptSroaDualAbiStatic {contract : ProgramPassContract}
     {run out : opt.OptRun} {plan : witness.ProgramWitness} {external : Exports}
     {source target : Program} (ran : opt.opt_sroa_dualabi run plan = ok out)
-    (before : CoreToFullSsa.program run.p external = some source)
-    (after : CoreToFullSsa.program out.p external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) run.p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) out.p external = some target)
     (outside : Sroa.NoFunctionEntries external) (checked : Sroa.DriverChecks run out plan external) :
     ProductionOptStage contract source target ∧ out.specs.val = [] := by
   rcases Pipeline.sroa_dualabi_execution ran with rfl |

@@ -231,7 +231,7 @@ theorem reference_transfer_literal {input : ssa.SsaProgram} {id : U32} {learned 
     (verified : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (atRow : f.blocks.val[row]? = some block)
     (atInstruction : block.instrs.val[index]? = some (.ConstLiteral dst id))
-    (link : code.link = CoreToFullSsa.programLink input)
+    (link : code.link = CoreToFullSsa.programLink (funIndex := none) input)
     (transfer : opt.facts.lit_fact input.literals.deref id = ok learned)
     (tupleFits : ∀ elements, input.literals.val[id.val]? = some (.Tuple elements) →
       elements.val.length < 2 ^ 32)

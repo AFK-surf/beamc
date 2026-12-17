@@ -31,7 +31,7 @@ theorem production_tail_call_returns :
       lift_finish prep.plan functions pools = ok (.Ok (core prep.plan.ctx.atoms.names)) ∧
       LiftSourceNames.projectModules link prep.plan (fun _ => []) = some (raw, names) ∧
       raw.fetch ⟨31, 3⟩ = some (.reference (.callLocal 6 [.reg 0] .tail)) ∧
-      LiftSsaExt.program (core prep.plan.ctx.atoms.names) external = some (target prep.plan.ctx.atoms.names) ∧
+      LiftSsaExt.program (funIndex := none) (core prep.plan.ctx.atoms.names) external = some (target prep.plan.ctx.atoms.names) ∧
       opt.rewrite.merge_blocks callee = ok (1#u32, mergedCallee) ∧
       opt.rewrite.remove_unreachable mergedCallee = ok compactedCallee ∧
       compacted prep.plan.ctx.atoms.names ≠ before prep.plan.ctx.atoms.names ∧
@@ -53,7 +53,7 @@ theorem production_tail_call_returns :
   obtain ⟨raw, names, projected, _, rows⟩ := raw_projection prep
   let atomNames := prep.plan.ctx.atoms.names
   have seq := sequential prep callerRun calleeRun finished
-  have projectedSSA : LiftSsaExt.program (core atomNames) external = some (target atomNames) :=
+  have projectedSSA : LiftSsaExt.program (funIndex := none) (core atomNames) external = some (target atomNames) :=
     LiftSsaExt.program_reference (before_projected atomNames)
   have stages := pipeline atomNames
   refine ⟨prep, raw, names, seq, callerRun, calleeRun, finished, projected, rows 1 (by decide), projectedSSA,

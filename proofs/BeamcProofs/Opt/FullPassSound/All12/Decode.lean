@@ -80,8 +80,8 @@ variable {input optimized : BeamcCore.Opt.ssa.SsaProgram} {index : Usize}
 
 theorem decodeToProgramPipeline_production_dce (passes : List ProgramPass) (link : Linkage)
     (bytes : Slice U8) (domain : Dce.DceInputDomain run source)
-    (before : Opt.Extracted.CoreToFullSsa.program input external = some source)
-    (after : Opt.Extracted.CoreToFullSsa.program optimized (run.edit.pcLayout.exports external) = some target)
+    (before : Opt.Extracted.CoreToFullSsa.program (funIndex := none) input external = some source)
+    (after : Opt.Extracted.CoreToFullSsa.program (funIndex := none) optimized (run.edit.pcLayout.exports external) = some target)
     (entries : Gvn.ReferenceExternalEntries input external)
     (code : Gvn.ReferenceEditCode run.edit source target)
     (decodedSource : decodeToFullSsa link bytes = ok (.Ok (some source))) :
@@ -96,8 +96,8 @@ theorem beam_bytes_to_production_dce_pipeline (passes : List ProgramPass) (link 
     (bytes : Slice U8) (runtime : Runtime World) (m : beam.BeamModule)
     (decoded : beam.decode_module bytes = ok (.Ok m)) (supported : Representable link m)
     (domain : Dce.DceInputDomain run source)
-    (before : Opt.Extracted.CoreToFullSsa.program input external = some source)
-    (after : Opt.Extracted.CoreToFullSsa.program optimized (run.edit.pcLayout.exports external) = some target)
+    (before : Opt.Extracted.CoreToFullSsa.program (funIndex := none) input external = some source)
+    (after : Opt.Extracted.CoreToFullSsa.program (funIndex := none) optimized (run.edit.pcLayout.exports external) = some target)
     (entries : Gvn.ReferenceExternalEntries input external)
     (code : Gvn.ReferenceEditCode run.edit source target)
     (decodedSource : decodeToFullSsa link bytes = ok (.Ok (some source))) :
@@ -147,10 +147,10 @@ theorem production_gvn_licm_dce_pipeline
     (executed : BeamcCore.Opt.opt.licm.licm afterGvn licmIndex fx = ok (moved, afterLicm, fx'))
     (licmDomain : Licm.CheckedHoistRounds licmIndex afterGvn fx (Licm.production_licm_rounds executed))
     (dce : Dce.DceExecution afterLicm optimized dceIndex)
-    (dceDomain : ∀ {external program}, Opt.Extracted.CoreToFullSsa.program afterLicm external = some program →
+    (dceDomain : ∀ {external program}, Opt.Extracted.CoreToFullSsa.program (funIndex := none) afterLicm external = some program →
       Dce.DceInputDomain dce program) :
     ∃ (external : Exports) (target : FullSsa.Program),
-      Opt.Extracted.CoreToFullSsa.program optimized external = some target ∧
+      Opt.Extracted.CoreToFullSsa.program (funIndex := none) optimized external = some target ∧
       Nonempty (GvnLicmDcePipeline source target) := by
   have externalEntries := Gvn.reference_external_relocation gvn.functionEdit.replacement (layout := gvn.functionEdit.pcLayout)
     (fun _ _ placed => FunctionPlacement.entry (run := gvn.functionEdit) placed) linked.externalEntries
@@ -234,8 +234,8 @@ theorem production_gvn_licm_fold_peephole_dce_pipeline
       ok (afterFold, foldFacts))
     (foldClosures : Dce.checkClosureDeclarations afterLicm afterFold = true)
     (foldLowering : ∀ {external program} (edit : FunctionEdit afterLicm afterFold foldIndex),
-      Opt.Extracted.CoreToFullSsa.program afterLicm external = some program →
-      ∃ target, Opt.Extracted.CoreToFullSsa.program afterFold (edit.pcLayout.exports external) = some target)
+      Opt.Extracted.CoreToFullSsa.program (funIndex := none) afterLicm external = some program →
+      ∃ target, Opt.Extracted.CoreToFullSsa.program (funIndex := none) afterFold (edit.pcLayout.exports external) = some target)
     (foldBuiltinImports : ∀ {before after} (run : Fold.FoldExecution afterLicm afterFold foldIndex licmFacts foldFacts useExec)
       (lowered : Fold.LinkedFold run before after) {W : Type} (runtime : Runtime W),
       Fold.BuiltinFactImports afterLicm.atom_table.deref lowered.code.original runtime)
@@ -248,8 +248,8 @@ theorem production_gvn_licm_fold_peephole_dce_pipeline
     (peepholeLowering : ∀ {external program}
       (run : Fold.PeepholeExecution afterFold afterPeephole foldIndex foldFacts peepholeFacts)
       (coordinates : Fold.PeepholeCoordinates run),
-      Opt.Extracted.CoreToFullSsa.program afterFold external = some program →
-      ∃ target, Opt.Extracted.CoreToFullSsa.program afterPeephole (coordinates.layout.exports external) = some target)
+      Opt.Extracted.CoreToFullSsa.program (funIndex := none) afterFold external = some program →
+      ∃ target, Opt.Extracted.CoreToFullSsa.program (funIndex := none) afterPeephole (coordinates.layout.exports external) = some target)
     (peepholeTable : ∀ (run : Fold.PeepholeExecution afterFold afterPeephole foldIndex foldFacts peepholeFacts),
       Fold.PeepholeFactRowMatches run.original foldFacts foldIndex)
     (peepholeChecks : ∀ {before after external}
@@ -257,10 +257,10 @@ theorem production_gvn_licm_fold_peephole_dce_pipeline
       (coordinates : Fold.PeepholeCoordinates run)
       (lowered : Fold.LinkedPeephole run coordinates before after external), Fold.PeepholeReplayChecks lowered)
     (dce : Dce.DceExecution afterPeephole optimized dceIndex)
-    (dceDomain : ∀ {external program}, Opt.Extracted.CoreToFullSsa.program afterPeephole external = some program →
+    (dceDomain : ∀ {external program}, Opt.Extracted.CoreToFullSsa.program (funIndex := none) afterPeephole external = some program →
       Dce.DceInputDomain dce program) :
     ∃ (external : Exports) (target : FullSsa.Program),
-      Opt.Extracted.CoreToFullSsa.program optimized external = some target ∧
+      Opt.Extracted.CoreToFullSsa.program (funIndex := none) optimized external = some target ∧
       Nonempty (GvnLicmFoldPeepholeDcePipeline (Fold.BuiltinReturns afterLicm.atom_table.deref) source target) := by
   let contract : ProgramPassContract := Fold.BuiltinReturns afterLicm.atom_table.deref
   have externalEntries := Gvn.reference_external_relocation gvn.functionEdit.replacement (layout := gvn.functionEdit.pcLayout)

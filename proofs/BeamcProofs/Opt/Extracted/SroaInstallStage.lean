@@ -68,7 +68,7 @@ theorem AppliedOne.prologue_progress (ids : FunctionIds p) (fits : p.functions.v
     (entryArity : ∀ entry, out.original.blocks.val[0]? = some entry →
       entry.params.val.length = out.original.param_types.val.length ∧ entry.params.val.length < 2 ^ 32)
     (registers : RegisterParams out.original) {external : Exports} {source target : Program}
-    (lowT : CoreToFullSsa.program out.installedProgram external = some target) (runtime : Runtime World)
+    (lowT : CoreToFullSsa.program (funIndex := none) out.installedProgram external = some target) (runtime : Runtime World)
     {s t : State World} (reached : ProgramReachable runtime source s)
     (related : Related out.rel out.inWrap out.Wrapper s t) (atEntry : s.frame.point = ⟨out.module, out.base⟩)
     (tpc : t.frame.point.pc = out.base) :
@@ -165,8 +165,8 @@ theorem AppliedOne.prologue_progress (ids : FunctionIds p) (fits : p.functions.v
 section Stage
 
 variable {external : Exports} {source target : Program}
-  (lowS : CoreToFullSsa.program out.appendedProgram external = some source)
-  (lowT : CoreToFullSsa.program out.installedProgram (out.layout.exports external) = some target)
+  (lowS : CoreToFullSsa.program (funIndex := none) out.appendedProgram external = some source)
+  (lowT : CoreToFullSsa.program (funIndex := none) out.installedProgram (out.layout.exports external) = some target)
 include lowS lowT
 
 /-- **Every pair progresses**: outside the original and in its body the
@@ -264,7 +264,7 @@ theorem sroa_install_stages {p q : ssa.SsaProgram} {facts updated : opt.facts.Fa
     {plans : Slice witness.SroaReturnPlan} {visited marked : opt.util.BitSet}
     {wrappers more : alloc.vec.Vec U32} {count : U32}
     (run : opt.sroa.sroa p facts plans visited wrappers = ok (count, q, updated, marked, more))
-    {external : Exports} {input : Program} (lowered : CoreToFullSsa.program p external = some input)
+    {external : Exports} {input : Program} (lowered : CoreToFullSsa.program (funIndex := none) p external = some input)
     (verified : AllVerified p)
     (room : ∀ {callers : Callers} {j : Usize} {s : ssa.SsaProgram}, PlanSequence plans callers p j s →
       Room s.functions ∧ s.functions.val.length < 2 ^ 32) :
@@ -272,8 +272,8 @@ theorem sroa_install_stages {p q : ssa.SsaProgram} {facts updated : opt.facts.Fa
       ∀ {j : Usize} {s s' : ssa.SsaProgram}, PlanSequence plans callers p j s → PlanStep plans callers j s s' →
         s' = s ∨ ∃ (fi : Usize) (arity : U32) (out : AppliedOne s s' fi arity),
           ∀ (runtime : Runtime World) {external' : Exports} {source target : Program},
-            CoreToFullSsa.program out.appendedProgram external' = some source →
-            CoreToFullSsa.program out.installedProgram (out.layout.exports external') = some target →
+            CoreToFullSsa.program (funIndex := none) out.appendedProgram external' = some source →
+            CoreToFullSsa.program (funIndex := none) out.installedProgram (out.layout.exports external') = some target →
             FunctionIds s →
             (∀ entry, out.original.blocks.val[0]? = some entry →
               entry.params.val.length = out.original.param_types.val.length ∧ entry.params.val.length < 2 ^ 32) →

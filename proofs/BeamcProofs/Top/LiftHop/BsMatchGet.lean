@@ -18,7 +18,7 @@ theorem get_binary_lowered {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.Li
     {base : Nat} {entry : List ssa.ValId} {dsts args : alloc.vec.Vec ssa.ValId} {unit flags : U32}
     {body : LiftSsaExt.Block}
     (lowered : program.lowerInstr (.ofProgram core) f base entry (.Prim dsts (.BsGet .Binary unit flags) args none)
-      (CoreToFullSsa.programLink core) = some body) :
+      (CoreToFullSsa.programLink (funIndex := funIndex) core) = some body) :
     body = .reference (.prim ⟨.bsGetBinary unit.val, args.val.map (CoreToFullSsa.operand entry),
       dsts.val.map (CoreToFullSsa.slot entry), none⟩) := by
   cases program with
@@ -31,7 +31,7 @@ theorem get_integer_lowered {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.L
     {base : Nat} {entry : List ssa.ValId} {dsts args : alloc.vec.Vec ssa.ValId} {unit flags : U32}
     {body : LiftSsaExt.Block}
     (lowered : program.lowerInstr (.ofProgram core) f base entry (.Prim dsts (.BsGet .Integer unit flags) args none)
-      (CoreToFullSsa.programLink core) = some body) :
+      (CoreToFullSsa.programLink (funIndex := funIndex) core) = some body) :
     body = .reference (.prim ⟨.bsGetInteger unit.val (CoreToFullSsa.flagEndian flags) (flags.val.testBit 2),
       args.val.map (CoreToFullSsa.operand entry), dsts.val.map (CoreToFullSsa.slot entry), none⟩) := by
   cases program with
@@ -44,7 +44,7 @@ theorem skip_integer_lowered {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.
     {body : LiftSsaExt.Block}
     (lowered : program.lowerInstr (.ofProgram core) f base entry
       (.Prim (alloc.vec.Vec.new ssa.ValId) (.BsSkip .Integer unit flags) args none)
-      (CoreToFullSsa.programLink core) = some body) :
+      (CoreToFullSsa.programLink (funIndex := funIndex) core) = some body) :
     body = .primitive (.bsSkipInteger unit.val) (args.val.map (CoreToFullSsa.operand entry)) [] none := by
   cases program with
   | reference => cases lowered
@@ -57,14 +57,14 @@ the lifter's row after the write is the read's row and that primitive. -/
 theorem MatchPiecePlacement.read_prim_row {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
     {s t : State World} (piece : MatchPiecePlacement core s.frame t.frame)
     {program : LiftSsaExt.Program} {external : Exports}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program (funIndex := funIndex) core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : piece.site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {arg dstArg : beam.BeamArg} {v dst : ssa.ValId} {readState afterPrim next : FnLift}
     {op : ssa.PrimOp} {refOp : Prim}
     (shape : ∀ (dsts args : alloc.vec.Vec ssa.ValId) (body : LiftSsaExt.Block),
       program.lowerInstr (.ofProgram core) piece.site.fn piece.site.base piece.site.entry.params.val
-        (.Prim dsts op args none) (CoreToFullSsa.programLink core) = some body →
+        (.Prim dsts op args none) (CoreToFullSsa.programLink (funIndex := funIndex) core) = some body →
       body = .reference (.prim ⟨refOp, args.val.map (CoreToFullSsa.operand piece.site.entry.params.val),
         dsts.val.map (CoreToFullSsa.slot piece.site.entry.params.val), none⟩))
     (readRun : FnLift.read piece.state piece.site.lifted.input arg piece.site.bytecode = ok (.Ok v, readState))
@@ -151,7 +151,7 @@ theorem MatchPiecePlacement.read_prim_fail {World : Type} {runtime : Runtime Wor
     {source : LiftGuard.SourceProgram} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
     (piece : MatchPiecePlacement core s.frame t.frame)
     {program : LiftSsaExt.Program} {external : Exports}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program (funIndex := funIndex) core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : piece.site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     (empty : piece.state.hstack.val = [])
@@ -159,7 +159,7 @@ theorem MatchPiecePlacement.read_prim_fail {World : Type} {runtime : Runtime Wor
     {op : ssa.PrimOp} {refOp : Prim}
     (shape : ∀ (dsts args : alloc.vec.Vec ssa.ValId) (body : LiftSsaExt.Block),
       program.lowerInstr (.ofProgram core) piece.site.fn piece.site.base piece.site.entry.params.val
-        (.Prim dsts op args none) (CoreToFullSsa.programLink core) = some body →
+        (.Prim dsts op args none) (CoreToFullSsa.programLink (funIndex := funIndex) core) = some body →
       body = .reference (.prim ⟨refOp, args.val.map (CoreToFullSsa.operand piece.site.entry.params.val),
         dsts.val.map (CoreToFullSsa.slot piece.site.entry.params.val), none⟩))
     (readRun : FnLift.read piece.state piece.site.lifted.input arg piece.site.bytecode = ok (.Ok v, readState))
@@ -225,7 +225,7 @@ follows from the source's (`prim_eval_reds`). -/
 theorem MatchPiecePlacement.binary_step {World : Type} {runtime : Runtime World}
     {source : LiftGuard.SourceProgram} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
     (piece : MatchPiecePlacement core s.frame t.frame) {program : LiftSsaExt.Program} {external : Exports}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program (funIndex := funIndex) core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : piece.site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {stop : Usize} (stopAt : piece.site.state.bend.val[piece.site.block.val]? = some stop)
@@ -329,7 +329,7 @@ word (its decoder `bitsFlags` gives the same order, C3's `flagEndian_eq`; `integ
 theorem MatchPiecePlacement.integer_step {World : Type} {runtime : Runtime World}
     {source : LiftGuard.SourceProgram} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
     (piece : MatchPiecePlacement core s.frame t.frame) {program : LiftSsaExt.Program} {external : Exports}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program (funIndex := funIndex) core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : piece.site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {stop : Usize} (stopAt : piece.site.state.bend.val[piece.site.block.val]? = some stop)
@@ -453,7 +453,7 @@ open BeamcProofs.Top.LiftReadPrefix in
 theorem MatchPiecePlacement.read_skip_row {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
     {s t : State World} (piece : MatchPiecePlacement core s.frame t.frame)
     {program : LiftSsaExt.Program} {external : Exports}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program (funIndex := funIndex) core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : piece.site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {arg : beam.BeamArg} {v : ssa.ValId} {readState next : FnLift} {sizeFlag : U32}
@@ -526,7 +526,7 @@ C3's `bsSkipInteger_eval`. -/
 theorem MatchPiecePlacement.skip_step {World : Type} {runtime : Runtime World}
     {source : LiftGuard.SourceProgram} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
     (piece : MatchPiecePlacement core s.frame t.frame) {program : LiftSsaExt.Program} {external : Exports}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program (funIndex := funIndex) core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : piece.site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {stop : Usize} (stopAt : piece.site.state.bend.val[piece.site.block.val]? = some stop)
@@ -618,7 +618,7 @@ theorem MatchPiecePlacement.read_skip_fail {World : Type} {runtime : Runtime Wor
     {source : LiftGuard.SourceProgram} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
     (piece : MatchPiecePlacement core s.frame t.frame)
     {program : LiftSsaExt.Program} {external : Exports}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program (funIndex := funIndex) core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : piece.site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     (empty : piece.state.hstack.val = [])

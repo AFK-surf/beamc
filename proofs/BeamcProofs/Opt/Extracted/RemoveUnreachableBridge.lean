@@ -29,8 +29,8 @@ structure RuEnv {p q : ssa.SsaProgram} {fi : Usize}
     (hwf : RuProgramWf p fi external)
     (hfi : p.functions.val[fi.val]? = some f)
     (hq : q = { p with functions := p.functions.set fi f' })
-    (hsrc : CoreToFullSsa.program p external = some source)
-    (htgt : CoreToFullSsa.program q external = some target) where
+    (hsrc : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (htgt : CoreToFullSsa.program (funIndex := none) q external = some target) where
   info : CoreToFullSsa.ProgramReplaceInfo p q fi f f' external source target
   origEntry : ssa.SsaBlock
   origEntryAt : f.blocks.val[0]? = some origEntry
@@ -45,14 +45,14 @@ variable {p q : ssa.SsaProgram} {fi : Usize}
   {layout : Layout f f'} {hwf : RuProgramWf p fi external}
   {hfi : p.functions.val[fi.val]? = some f}
   {hq : q = { p with functions := p.functions.set fi f' }}
-  {hsrc : CoreToFullSsa.program p external = some source}
-  {htgt : CoreToFullSsa.program q external = some target}
+  {hsrc : CoreToFullSsa.program (funIndex := none) p external = some source}
+  {htgt : CoreToFullSsa.program (funIndex := none) q external = some target}
 
 abbrev base (env : RuEnv layout hwf hfi hq hsrc htgt) : Nat := env.info.baseBefore
 abbrev modAtom (_env : RuEnv layout hwf hfi hq hsrc htgt) : Nat := f.mod_atom.val
 abbrev entry (env : RuEnv layout hwf hfi hq hsrc htgt) : List ssa.ValId := env.origEntry.params.val
-abbrev linkS (_env : RuEnv layout hwf hfi hq hsrc htgt) : CoreToFullSsa.Link := CoreToFullSsa.programLink p
-abbrev linkT (_env : RuEnv layout hwf hfi hq hsrc htgt) : CoreToFullSsa.Link := CoreToFullSsa.programLink q
+abbrev linkS (_env : RuEnv layout hwf hfi hq hsrc htgt) : CoreToFullSsa.Link := CoreToFullSsa.programLink (funIndex := none) p
+abbrev linkT (_env : RuEnv layout hwf hfi hq hsrc htgt) : CoreToFullSsa.Link := CoreToFullSsa.programLink (funIndex := none) q
 
 /-- PC of `(b, pos)` in `source` for function `fi`. -/
 def srcPc (env : RuEnv layout hwf hfi hq hsrc htgt) (b pos : Nat) : Nat :=
@@ -246,7 +246,7 @@ theorem ru_initial_rel (env : RuEnv layout hwf hfi hq hsrc htgt) {World : Type}
     (hs : call.entry source = some s) (ht : call.entry target = some t) :
     env.RuRel (State.initial s process call.args) (State.initial t process call.args) := by
   unfold ExportedCall.entry at hs ht
-  cases heid : (CoreToFullSsa.programLink p).exportId call.modAtom call.funAtom call.args.length with
+  cases heid : (CoreToFullSsa.programLink (funIndex := none) p).exportId call.modAtom call.funAtom call.args.length with
   | none =>
     obtain ⟨hS, hT⟩ := env.info.exportsEqExternal call.modAtom call.funAtom call.args.length heid
     rw [hS] at hs; rw [hT] at ht

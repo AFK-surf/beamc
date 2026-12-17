@@ -84,11 +84,11 @@ private theorem verifier_edges {graph}
 def external : Exports := fun _ _ _ => .undefined
 
 theorem lower_before :
-    ∃ source, CoreToFullSsa.program (mkCoreProg beforeFn) external = some source := by
+    ∃ source, CoreToFullSsa.program (funIndex := none) (mkCoreProg beforeFn) external = some source := by
   exact ⟨_, by conv_lhs => cbv⟩
 
 theorem lower_after :
-    ∃ target, CoreToFullSsa.program (mkCoreProg afterFn) external = some target := by
+    ∃ target, CoreToFullSsa.program (funIndex := none) (mkCoreProg afterFn) external = some target := by
   exact ⟨_, by conv_lhs => cbv⟩
 
 private theorem selected_function {f : ssa.SsaFunction}
@@ -111,8 +111,8 @@ theorem verifiedInput : VerifiedInput (mkCoreProg beforeFn) 0#usize := by
 including both actual edge buffers, and lowers at both endpoints. -/
 theorem duplicate_constant_stage (contract : ProgramPassContract) :
     ∃ source target,
-      CoreToFullSsa.program (mkCoreProg beforeFn) external = some source ∧
-      CoreToFullSsa.program (mkCoreProg afterFn) external = some target ∧
+      CoreToFullSsa.program (funIndex := none) (mkCoreProg beforeFn) external = some source ∧
+      CoreToFullSsa.program (funIndex := none) (mkCoreProg afterFn) external = some target ∧
       ProductionOptStage contract source target := by
   obtain ⟨source, before⟩ := lower_before
   obtain ⟨target, after⟩ := lower_after

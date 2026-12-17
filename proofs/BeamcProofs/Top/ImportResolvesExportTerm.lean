@@ -66,7 +66,7 @@ theorem term_tailCallDirect_boxed {f : ssa.SsaFunction} {base : Nat} {entry : Li
 
 /-- The link's callee is the function at its index, at its entry in its module's layout. -/
 theorem programLink_callee_parts {core : ssa.SsaProgram} {id : ssa.FuncId} {g : ssa.SsaFunction} {pc : Nat}
-    (found : (programLink core).callee id = some (g, pc)) :
+    (found : (programLink (funIndex := none) core).callee id = some (g, pc)) :
     core.functions.val[id.val]? = some g ∧ g.id.val = id.val ∧
       findEntry (moduleLayout core g.mod_atom.val) id = some pc := by
   change callee core id = some (g, pc) at found

@@ -39,7 +39,7 @@ private def code (module : Nat) : Array LiftSsaExt.Block :=
 
 private theorem checked_target :
     ∃ tables : FullSsa.Program,
-      LiftSsaExt.program compiledProgram Receive.external = some (.extended tables code) ∧
+      LiftSsaExt.program (funIndex := none) compiledProgram Receive.external = some (.extended tables code) ∧
       tables.exports 31 32 1 = .function 0 := by
   refine ⟨?tables, ?projection, ?entry⟩
   case projection => with_unfolding_all rfl
@@ -47,7 +47,7 @@ private theorem checked_target :
 
 noncomputable def target : LiftSsaExt.Program := .extended checked_target.choose code
 
-theorem target_projected : LiftSsaExt.program compiledProgram Receive.external = some target :=
+theorem target_projected : LiftSsaExt.program (funIndex := none) compiledProgram Receive.external = some target :=
   checked_target.choose_spec.1
 
 theorem target_entry : target.tables.exports 31 32 1 = .function 0 := checked_target.choose_spec.2

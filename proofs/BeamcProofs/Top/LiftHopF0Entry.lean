@@ -365,8 +365,8 @@ theorem real_export_callee {core : ssa.SsaProgram} [ProgOf core]
     {m n a pc : Nat} (found : input.exports m n a = .function pc) :
     ∃ (id : ssa.FuncId) (g : ssa.SsaFunction) (info : BeamcCore.Opt.ssa.program.FuncInfo),
       core.functions.val[id.val]? = some g ∧ g.id = id ∧
-      (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink core).exportId m n a = some id ∧
-      (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink core).callee id = some (g, pc) ∧
+      (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) core).exportId m n a = some id ∧
+      (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) core).callee id = some (g, pc) ∧
       g.mod_atom.val = m ∧ real.plan.ctx.funcs.val[id.val]? = some info := by
   unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt at built
   obtain ⟨code, _, built⟩ := Option.bind_eq_some_iff.mp built

@@ -296,12 +296,14 @@ in proof files; every constant of `BeamcProofs.*` may only depend on `propext`,
 **`funindex-explicit`** (FUNINDEX-TOP, P1 ruling 12-15): a closed statement (`def Stmt.*` in
 `BeamcProofs/Top/`) that translates the lifter output `st.core` with `CoreToFullSsa.program` /
 `programExt` / `LiftSsaExt.program` / `programLink` passes the run's FunT index table explicitly,
-`(some st.funIndex)` (`Top/FunIndexTop.lean`), never the fail-closed default `none`.
+`(some st.funIndex)` (`Top/FunIndexTop.lean`), never the fail-closed `none`. The table is a
+required argument of these translations and of `Link` (the default `none` is deleted,
+FUNINDEX-DEFAULT-DELETE): every other call site names it, `(funIndex := none)` where no table applies.
 `scripts/funindex-explicit.py` checks it in `audit.sh --static` and in Proofs split; `--selftest`
 checks that the rule rejects a statement without the table. Counter-example (fails the audit):
 `def Stmt.x : Prop := ∀ st, ∃ input, CoreToFullSsa.programExt st.core ext = some input`.
-Translations of other programs (lowered, optimized, a generic `p`) and the default arguments
-themselves are LIFTHOP_OPEN switch-gate row `FUNINDEX-DEFAULT-DELETE`. The rule is a lint by
+Translations of other programs (lowered, optimized, a generic `p`) read the table through
+`StageResumable`. The rule is a lint by
 name, not a complete check: it reads a top-level `def Stmt.*` and the translation call with `st.core`
 on the same line, so a statement that binds the stages under another name, `let`-binds `st.core`
 first, or translates through a helper definition escapes it (a call split across lines is reported,

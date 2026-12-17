@@ -662,9 +662,10 @@ E2E_PINNED = [
     {"path": "BeamcProofs/Sim/F0/RetAddr.lean",
      "sha256": "7ae0109516e9a7ae5aa0c532bd87c8a09059ede45a0e047c5ac41c1f9e3a4b2f",
      "imports": {"BeamcProofs.Top.F0.RunData", "BeamcProofs.Top.F0.RunDataA64"}},
-    # f0Lowered (codeS).
+    # f0Lowered (codeS). Re-pinned by FUNINDEX-DEFAULT-DELETE: six translations name `(funIndex := none)`,
+    # the deleted default, so the file means the same.
     {"path": "BeamcProofs/Top/F0/LinksWitness.lean",
-     "sha256": "e47d5ff222baa65eedde4b5dacf34bb8052ccbc7af2260472b37bac7f4e1868a",
+     "sha256": "520238addc7281b2e770f2ed76573d253cdd82ee7ca61a354bf25a68a96c749d",
      "imports": {"BeamcProofs.Top.F0.RunData", "BeamcProofs.Top.F0.External",
                  "BeamcProofs.Opt.Extracted.CoreToFullSsaExt"}},
 ]

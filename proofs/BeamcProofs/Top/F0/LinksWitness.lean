@@ -31,18 +31,18 @@ set_option maxHeartbeats 3000000 in
 set_option maxRecDepth 8192 in
 /-- Row 9 evaluated: `programExt stF0.core (linkExternal f0Link)` is defined. -/
 theorem f0_inputLinks_isSome :
-    (Opt.Extracted.CoreToFullSsa.programExt stF0.core (linkExternal f0Link)).isSome = true := by
+    (Opt.Extracted.CoreToFullSsa.programExt (funIndex := none) stF0.core (linkExternal f0Link)).isSome = true := by
   decide
 
 /-- The `FullSsa` meaning of the run's lifter output (the data field `input` of
 `OpenObligations`). -/
 def f0Input : Spec.FullSsa.Program :=
-  (Opt.Extracted.CoreToFullSsa.programExt stF0.core (linkExternal f0Link)).get f0_inputLinks_isSome
+  (Opt.Extracted.CoreToFullSsa.programExt (funIndex := none) stF0.core (linkExternal f0Link)).get f0_inputLinks_isSome
 
 /-- **Row 9, `OPT-IN-LINK` on the F0 run** (`F0.md` row 9): the field `inputLinks` of
 `OpenObligations` holds for `st := stF0`, `model.link := f0Link`, `input := f0Input`. -/
 theorem f0_inputLinks :
-    Opt.Extracted.CoreToFullSsa.programExt stF0.core (linkExternal f0Link) = some f0Input :=
+    Opt.Extracted.CoreToFullSsa.programExt (funIndex := none) stF0.core (linkExternal f0Link) = some f0Input :=
   (Option.some_get f0_inputLinks_isSome).symm
 
 set_option maxHeartbeats 3000000 in
@@ -50,21 +50,21 @@ set_option maxRecDepth 8192 in
 /-- Row 13 evaluated: `programExt (loweredProgram stF0.optimized stF0.low) (linkExternal f0Link)`
 is defined. -/
 theorem f0_lowLinks_isSome :
-    (Opt.Extracted.CoreToFullSsa.programExt (loweredProgram stF0.optimized stF0.low)
+    (Opt.Extracted.CoreToFullSsa.programExt (funIndex := none) (loweredProgram stF0.optimized stF0.low)
       (linkExternal f0Link)).isSome = true := by
   decide
 
 /-- The `FullSsa` meaning of the run's lowered program (the data field `lowered` of
 `BackendParts`). -/
 def f0Lowered : Spec.FullSsa.Program :=
-  (Opt.Extracted.CoreToFullSsa.programExt (loweredProgram stF0.optimized stF0.low)
+  (Opt.Extracted.CoreToFullSsa.programExt (funIndex := none) (loweredProgram stF0.optimized stF0.low)
     (linkExternal f0Link)).get f0_lowLinks_isSome
 
 /-- **Row 13, `P-LOWSEM-LINK` on the F0 run** (`F0.md` row 13): the field `lowLinks` of
 `BackendParts` holds for `st := stF0`, `external := linkExternal f0Link`,
 `lowered := f0Lowered`. -/
 theorem f0_lowLinks :
-    Opt.Extracted.CoreToFullSsa.programExt (loweredProgram stF0.optimized stF0.low)
+    Opt.Extracted.CoreToFullSsa.programExt (funIndex := none) (loweredProgram stF0.optimized stF0.low)
       (linkExternal f0Link) = some f0Lowered :=
   (Option.some_get f0_lowLinks_isSome).symm
 

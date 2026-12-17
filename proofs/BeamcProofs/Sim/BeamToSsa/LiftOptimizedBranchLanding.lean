@@ -152,14 +152,14 @@ theorem sourceSteps {source : SourceProgram} (rows : SourceRows source) (hit : B
     cases hit <;> rw [source_fetch_reference runtime source _ fetched] <;> with_unfolding_all rfl
 
 theorem targetExists (atoms : alloc.vec.Vec String) :
-    (LiftSsaExt.program (core atoms) external).isSome = true := by
+    (LiftSsaExt.program (funIndex := none) (core atoms) external).isSome = true := by
   with_unfolding_all rfl
 
 def target (atoms : alloc.vec.Vec String) : LiftSsaExt.Program :=
-  (LiftSsaExt.program (core atoms) external).get (targetExists atoms)
+  (LiftSsaExt.program (funIndex := none) (core atoms) external).get (targetExists atoms)
 
 theorem targetProjected (atoms : alloc.vec.Vec String) :
-    LiftSsaExt.program (core atoms) external = some (target atoms) :=
+    LiftSsaExt.program (funIndex := none) (core atoms) external = some (target atoms) :=
   (Option.some_get _).symm
 
 def selectRows : List (FullVal × FullSsa.Edge) := [(.int 0, ⟨5, []⟩)]

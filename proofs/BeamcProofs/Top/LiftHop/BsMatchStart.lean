@@ -119,7 +119,7 @@ the next bytecode's placement when the command list is empty. This is the last p
 `LocalStepSite.movePiece`. -/
 theorem matchPiece_start {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame)
-    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program (funIndex := funIndex) core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {ins : beam.BeamInstr} (fetched : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)

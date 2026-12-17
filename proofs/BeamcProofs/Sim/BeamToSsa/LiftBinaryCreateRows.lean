@@ -54,7 +54,7 @@ theorem binary_create_link_with_operands (p : ssa.SsaProgram) (f : ssa.SsaFuncti
       some (.reference (.bsCreateBin translated), operands)) :
     let core := binaryCreateProgram p f b unit segments args result onMiss
     ∃ tables rows,
-      LiftSsaExt.program core external = some (.extended tables rows) ∧ LinkedFunctionRows core ∧
+      LiftSsaExt.program (funIndex := none) core external = some (.extended tables rows) ∧ LinkedFunctionRows core ∧
       (LiftSsaExt.Program.extended tables rows).fetch ⟨f.mod_atom.val, 0⟩ =
         some (.reference (.prim ⟨.bsCreateBin translated, operands,
           [CoreToFullSsa.slot b.params.val result], some 2⟩)) ∧
@@ -76,7 +76,7 @@ theorem binary_create_link_with_operands (p : ssa.SsaProgram) (f : ssa.SsaFuncti
   have atMiss : code.blocks.val[failure.val]? = some miss := rfl
   have ordinary : LiftSsaExt.handlerAt code failure = none := rfl
   have lowered := LiftSsaExt.binary_create_instruction (base := 0) (entry := entry.params.val)
-    (link := CoreToFullSsa.programLink core) (dsts := alloc.vec.Vec.from [result] (by scalar_tac))
+    (link := CoreToFullSsa.programLink (funIndex := none) core) (dsts := alloc.vec.Vec.from [result] (by scalar_tac))
     (args := args) projected atMiss rfl ordinary
   exact singleton_primitive_branch_link (p := core) (f := code) (entry := entry) (miss := miss)
     (external := external) rfl rfl rfl rfl rfl rfl rfl lowered
@@ -88,7 +88,7 @@ theorem binary_create_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.S
       some (.reference (.bsCreateBin translated))) :
     let core := binaryCreateProgram p f b unit segments args result onMiss
     ∃ tables rows,
-      LiftSsaExt.program core external = some (.extended tables rows) ∧ LinkedFunctionRows core ∧
+      LiftSsaExt.program (funIndex := none) core external = some (.extended tables rows) ∧ LinkedFunctionRows core ∧
       (LiftSsaExt.Program.extended tables rows).fetch ⟨f.mod_atom.val, 0⟩ =
         some (.reference (.prim ⟨.bsCreateBin translated, args.val.map (CoreToFullSsa.operand b.params.val),
           [CoreToFullSsa.slot b.params.val result], some 2⟩)) ∧
@@ -110,7 +110,7 @@ theorem integer_binary_create_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b
     let args := alloc.vec.Vec.from [integer, intSize, binary, binSize] (by scalar_tac)
     let core := binaryCreateProgram p f b unit segments args result onMiss
     ∃ tables rows,
-      LiftSsaExt.program core external = some (.extended tables rows) ∧ LinkedFunctionRows core ∧
+      LiftSsaExt.program (funIndex := none) core external = some (.extended tables rows) ∧ LinkedFunctionRows core ∧
       (LiftSsaExt.Program.extended tables rows).fetch ⟨f.mod_atom.val, 0⟩ =
         some (.reference (.prim ⟨.bsCreateBin
           [.integer (.fromOperand intUnit.val) (if little then .little else .big),

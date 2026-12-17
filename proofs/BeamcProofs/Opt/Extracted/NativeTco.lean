@@ -159,7 +159,7 @@ theorem tco_semantic_refinement (runtime : Runtime World) {p q : ssa.SsaProgram}
     {fi : Usize} {before after : opt.facts.Facts} {count : U32}
     (run : opt.tco.tco p fi before = ok (count, q, after))
     {external : Exports} {source target : Program}
-    (sourceLink : program p external = some source) (targetLink : program q external = some target)
+    (sourceLink : program (funIndex := none) p external = some source) (targetLink : program (funIndex := none) q external = some target)
     (layout : Relocation) (s₀ t₀ : State World) (start : StateAgreement layout s₀ t₀)
     (identity : q = p → s₀ = t₀)
     (covered : ∀ (output : TcoOutput p q fi) s t,

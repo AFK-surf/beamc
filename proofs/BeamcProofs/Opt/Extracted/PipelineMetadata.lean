@@ -50,8 +50,8 @@ theorem prepare_rounds_preserves_program {run out : opt.OptRun}
 /-- The two code projections agree when the production stage only changes optimizer state. -/
 theorem same_program_refines {World : Type} (runtime : Runtime World)
     {p q : ssa.SsaProgram} (same : q = p) {external : Exports} {source target : Program}
-    (sourceCode : CoreToFullSsa.program p external = some source)
-    (targetCode : CoreToFullSsa.program q external = some target) (initial : State World) :
+    (sourceCode : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (targetCode : CoreToFullSsa.program (funIndex := none) q external = some target) (initial : State World) :
     ForwardRewrite.Refines runtime source target initial initial := by
   subst q
   rw [sourceCode] at targetCode

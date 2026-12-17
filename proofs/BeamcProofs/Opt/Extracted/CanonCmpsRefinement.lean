@@ -38,7 +38,7 @@ boxed comparisons. On that fragment production makes no changes. -/
 theorem unchanged_on_projection {fi : Usize} {p q : ssa.SsaProgram}
     {facts next : opt.facts.Facts} {count : U32} {external : Exports} {source : Program}
     (run : opt.fold.canon_cmps p fi facts = ok (count, q, next))
-    (projected : CoreToFullSsa.program p external = some source) :
+    (projected : CoreToFullSsa.program (funIndex := none) p external = some source) :
     q = p ∧ next = facts ∧ count = 0#u32 := by
   obtain ⟨edit⟩ := production run
   have clean : NoBoxedCmp edit.source.blocks := by
@@ -55,8 +55,8 @@ theorem semantic_refinement_on_projection (runtime : Runtime World) {fi : Usize}
     {p q : ssa.SsaProgram} {facts next : opt.facts.Facts} {count : U32}
     {external : Exports} {source target : Program} (initial : State World)
     (run : opt.fold.canon_cmps p fi facts = ok (count, q, next))
-    (sourceCode : CoreToFullSsa.program p external = some source)
-    (targetCode : CoreToFullSsa.program q external = some target) :
+    (sourceCode : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (targetCode : CoreToFullSsa.program (funIndex := none) q external = some target) :
     Refines runtime source target initial initial := by
   have same := (unchanged_on_projection run sourceCode).1
   rw [same, sourceCode] at targetCode

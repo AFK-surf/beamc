@@ -34,10 +34,10 @@ theorem AppliedOne.appended_entries {external : Exports} (entries : ReferenceExt
 
 /-- **Appending the worker is a program stage.** -/
 theorem AppliedOne.append_sound (fits : p.functions.val.length < 2 ^ 32)
-    (exportsKnown : ∀ m n a id, (programLink p).exportId m n a = some id → id.val < p.functions.val.length)
+    (exportsKnown : ∀ m n a id, (programLink (funIndex := none) p).exportId m n a = some id → id.val < p.functions.val.length)
     {external : Exports} {source middle : Program} (entries : ReferenceExternalEntries p external)
-    (lowP : CoreToFullSsa.program p external = some source)
-    (lowS : CoreToFullSsa.program out.appendedProgram external = some middle) (runtime : Runtime World) :
+    (lowP : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (lowS : CoreToFullSsa.program (funIndex := none) out.appendedProgram external = some middle) (runtime : Runtime World) :
     ProgramPipelineSound runtime source middle := by
   obtain ⟨middle', lowM, exportsEq, funsEq, atoms, extends_⟩ := out.appended_lowering fits exportsKnown lowP
   have same : middle' = middle := Option.some.inj (lowM.symm.trans lowS)
@@ -51,9 +51,9 @@ theorem AppliedOne.append_install_sound (runtime : Runtime World) (ready : Appli
     (ids : FunctionIds p) (room : out.wrapper.val_types.val.length ≤ 2 ^ 32) (scopeReady : ScopeReady out.original)
     (consistent : CaptureConsistent p) {external : Exports} {source middle target : Program}
     (entries : ReferenceExternalEntries p external)
-    (lowP : CoreToFullSsa.program p external = some source)
-    (lowS : CoreToFullSsa.program out.appendedProgram external = some middle)
-    (lowT : CoreToFullSsa.program out.installedProgram (out.layout.exports external) = some target) :
+    (lowP : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (lowS : CoreToFullSsa.program (funIndex := none) out.appendedProgram external = some middle)
+    (lowT : CoreToFullSsa.program (funIndex := none) out.installedProgram (out.layout.exports external) = some target) :
     ProgramPipelineSound runtime source target := by
   have originalIn := List.mem_of_getElem? out.originalAt
   have install := out.install_sound lowS lowT runtime ids ready.fits (ready.entryArity _ originalIn)
@@ -68,7 +68,7 @@ theorem sroa_append_install_stages {p q : ssa.SsaProgram} {facts updated : opt.f
     {plans : Slice witness.SroaReturnPlan} {visited marked : opt.util.BitSet}
     {wrappers more : alloc.vec.Vec U32} {count : U32}
     (run : opt.sroa.sroa p facts plans visited wrappers = ok (count, q, updated, marked, more))
-    {external : Exports} {input : Program} (lowered : CoreToFullSsa.program p external = some input)
+    {external : Exports} {input : Program} (lowered : CoreToFullSsa.program (funIndex := none) p external = some input)
     (verified : AllVerified p)
     (room : ∀ {callers : Callers} {j : Usize} {s : ssa.SsaProgram}, PlanSequence plans callers p j s →
       Room s.functions ∧ s.functions.val.length < 2 ^ 32) :
@@ -78,9 +78,9 @@ theorem sroa_append_install_stages {p q : ssa.SsaProgram} {facts updated : opt.f
           ∀ (runtime : Runtime World) {external' : Exports} {source middle target : Program},
             ApplicationReady s → FunctionIds s → out.wrapper.val_types.val.length ≤ 2 ^ 32 → CaptureConsistent s →
             ReferenceExternalEntries s external' →
-            CoreToFullSsa.program s external' = some source →
-            CoreToFullSsa.program out.appendedProgram external' = some middle →
-            CoreToFullSsa.program out.installedProgram (out.layout.exports external') = some target →
+            CoreToFullSsa.program (funIndex := none) s external' = some source →
+            CoreToFullSsa.program (funIndex := none) out.appendedProgram external' = some middle →
+            CoreToFullSsa.program (funIndex := none) out.installedProgram (out.layout.exports external') = some target →
             ProgramPipelineSound runtime source target := by
   obtain ⟨_, callers, _, sequence⟩ := production_sequence run
   refine ⟨callers, sequence, fun earlier step => ?_⟩

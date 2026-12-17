@@ -101,7 +101,7 @@ private theorem linkedSimulation_initial
 /-- A linked reference simulation becomes a program pass using the relocated
 metadata and the reference preemption certificate for the exact output. -/
 noncomputable def linkedProgramPass (layout : PcLayout) {external : Exports}
-    (translation : CoreToFullSsa.program optimized external = some target)
+    (translation : CoreToFullSsa.program (funIndex := none) optimized external = some target)
     (tables : target.exports = layout.exports source.exports ∧
       target.funs = layout.closures source.funs ∧ target.atomTable = source.atomTable)
     (simulate : ∀ {W : Type} (runtime : Runtime W),
@@ -145,7 +145,7 @@ noncomputable def linkedProgramPass (layout : PcLayout) {external : Exports}
     · rwa [applyLinked_else same]
 
 theorem linkedProgramPass_apply (layout : PcLayout) {external : Exports}
-    (translation : CoreToFullSsa.program optimized external = some target)
+    (translation : CoreToFullSsa.program (funIndex := none) optimized external = some target)
     (tables : target.exports = layout.exports source.exports ∧
       target.funs = layout.closures source.funs ∧ target.atomTable = source.atomTable)
     (simulate : ∀ {W : Type} (runtime : Runtime W),
@@ -196,11 +196,11 @@ reference program is obtained by lowering the real output. -/
 theorem production_gvn_program_pass {runtime : Runtime World}
     {input optimized : ssa.SsaProgram} {index : Usize} {removed : U32} {source : Program}
     {external : Exports} (executed : opt.gvn.gvn input index = .ok (removed, optimized))
-    (before : CoreToFullSsa.program input external = some source)
+    (before : CoreToFullSsa.program (funIndex := none) input external = some source)
     (entries : ReferenceExternalEntries input external)
     (domain : ∀ run : GvnExecution input optimized index removed, GvnInputDomain run) :
     ∃ (run : GvnExecution input optimized index removed) (target : Program) (pass : ProgramPass),
-      CoreToFullSsa.program optimized (run.pcLayout.exports external) = some target ∧
+      CoreToFullSsa.program (funIndex := none) optimized (run.pcLayout.exports external) = some target ∧
       pass.apply source = target := by
   obtain ⟨run⟩ := production_gvn_execution executed
   have checked := domain run

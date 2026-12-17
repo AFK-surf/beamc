@@ -49,7 +49,7 @@ theorem checked_runtime_history {p : ssa.SsaProgram} {w : Slice witness.FuncFact
     (live : FullPassSound.Fold.FactLive p facts fi.val)
     (accepted : bmem facts.accepted fi.val = true)
     (code : ReferenceFunctionCode program f base)
-    (link : code.link = CoreToFullSsa.programLink p)
+    (link : code.link = CoreToFullSsa.programLink (funIndex := none) p)
     (verified : ssa.verify.verify_code f = ok 0#u8)
     (rowsFit : f.blocks.val.length ≤ 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
@@ -265,13 +265,13 @@ theorem exported_runtime_live {core : ssa.SsaProgram} {external : Exports}
     (bounds : FactReadScope.IndexBounds core)
     (structural : opt.wf.check_program core = ok (.Ok ()))
     (actual : CheckerRun core w run facts)
-    (built : CoreToFullSsa.program core external = some program)
+    (built : CoreToFullSsa.program (funIndex := none) core external = some program)
     (closed : FoldExternalEntries core external)
     (entered : call.entry program = some point) :
     ∃ (id : ssa.FuncId) (fn : ssa.SsaFunction) (code : ReferenceFunctionCode program fn point.pc),
       core.functions.val[id.val]? = some fn ∧ fn.mod_atom.val = point.modAtom ∧
-      code.link = CoreToFullSsa.programLink core ∧
-      (CoreToFullSsa.programLink core).exportId call.modAtom call.funAtom call.args.length = some id ∧
+      code.link = CoreToFullSsa.programLink (funIndex := none) core ∧
+      (CoreToFullSsa.programLink (funIndex := none) core).exportId call.modAtom call.funAtom call.args.length = some id ∧
       FullPassSound.Fold.FactLive core facts id.val ∧ bmem run.live id.val = true := by
   unfold ExportedCall.entry at entered
   split at entered

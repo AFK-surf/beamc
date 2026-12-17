@@ -53,13 +53,13 @@ theorem export_reference_code_of_single_fn
     {f : ssa.SsaFunction} {m n arity pc : Nat}
     (hsingle : core.functions.val = [f])
     (hid : f.id.val = 0)
-    (built : CoreToFullSsa.program core external = some program)
+    (built : CoreToFullSsa.program (funIndex := none) core external = some program)
     (closed : Fold.FoldExternalEntries core external)
     (resolved : program.exports m n arity = .function pc) :
     ∃ code : Gvn.ReferenceFunctionCode program f pc,
       Fold.InstalledCodePlacement core f pc ∧
       code.resolve = (fun _ => none) ∧
-      code.link = CoreToFullSsa.programLink core := by
+      code.link = CoreToFullSsa.programLink (funIndex := none) core := by
   have hindexed : ∀ {index : Nat} {g : ssa.SsaFunction},
       core.functions.val[index]? = some g → g.id.val = index := by
     intro index g hg

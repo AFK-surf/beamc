@@ -89,7 +89,7 @@ theorem checked_literal_result {core : ssa.SsaProgram} {returns : Slice (alloc.v
     {body : PrimBlock} {args : List FullVal} {value : FullVal} {table : alloc.vec.Vec witness.ValFact}
     (checked : LocalDefinitionFacts f core.literals.deref table.deref returns (.ConstLiteral dst literal))
     (compiled : CoreToFullSsa.instr f base entry (.ConstLiteral dst literal)
-      (CoreToFullSsa.programLink core) = some (.prim body))
+      (CoreToFullSsa.programLink (funIndex := none) core) = some (.prim body))
     (fits : ∀ (id : Nat) (elements : alloc.vec.Vec U32), core.literals.val[id]? = some (.Tuple elements) → elements.val.length < 2 ^ 32)
     (reads : body.args.mapM (Operand.read reg) = some args)
     (evaluated : body.op.eval runtime caller process args = .values [value] after trace) :

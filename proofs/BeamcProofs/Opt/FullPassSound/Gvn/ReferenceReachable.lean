@@ -36,7 +36,7 @@ private theorem identityEdit_layout {core : ssa.SsaProgram} {index : Usize} {f :
 def identityReference {core : ssa.SsaProgram} {index : Usize} {f : ssa.SsaFunction}
     {external : Exports} {program : Program}
     (located : core.functions.val[index.val]? = some f)
-    (translated : CoreToFullSsa.program core external = some program)
+    (translated : CoreToFullSsa.program (funIndex := none) core external = some program)
     (exports : ReferenceExternalEntries core external) :
     LinkedReference (identityEdit located) program program where
   external := external
@@ -53,7 +53,7 @@ def identityReference {core : ssa.SsaProgram} {index : Usize} {f : ssa.SsaFuncti
     rw [identityEdit_layout]
     funext m n
     unfold PcLayout.closures
-    cases (CoreToFullSsa.programLink core).funs m n <;> rfl
+    cases (CoreToFullSsa.programLink (funIndex := none) core).funs m n <;> rfl
   maskAt := fun _ _ => false
 
 open Lean Elab Tactic in
@@ -84,7 +84,7 @@ activation. Reusing the identity edit retains the actual calls and returns. -/
 theorem reference_related_to_self {core : ssa.SsaProgram} {index : Usize} {f : ssa.SsaFunction}
     {external : Exports} {program : Program} {runtime : Runtime World}
     (located : core.functions.val[index.val]? = some f)
-    (translated : CoreToFullSsa.program core external = some program)
+    (translated : CoreToFullSsa.program (funIndex := none) core external = some program)
     (externalEntries : ReferenceExternalEntries core external)
     {state : State World} (reachable : ProgramReachable runtime program state) :
     RelatedExecution (identityReference located translated externalEntries) runtime state state := by
@@ -117,10 +117,10 @@ including the prefix saved before a resumed call. -/
 theorem reachable_reference_history {core : ssa.SsaProgram} {index : Usize} {f : ssa.SsaFunction}
     {external : Exports} {program : Program} {runtime : Runtime World} {base : Nat}
     (located : core.functions.val[index.val]? = some f)
-    (translated : CoreToFullSsa.program core external = some program)
+    (translated : CoreToFullSsa.program (funIndex := none) core external = some program)
     (externalEntries : ReferenceExternalEntries core external)
     (code : ReferenceFunctionCode program f base)
-    (linked : code.link = CoreToFullSsa.programLink core) (resolve : code.resolve = fun _ => none)
+    (linked : code.link = CoreToFullSsa.programLink (funIndex := none) core) (resolve : code.resolve = fun _ => none)
     (baseAt : ((core.functions.val.take index.val).filter
       fun candidate => candidate.mod_atom.val == f.mod_atom.val).foldl
         (fun pc candidate => blockPc candidate pc candidate.blocks.val.length) 0 = base)
@@ -157,10 +157,10 @@ function's current activation, including after a resumed call. -/
 theorem reachable_reference_run {core : ssa.SsaProgram} {index : Usize} {f : ssa.SsaFunction}
     {external : Exports} {program : Program} {runtime : Runtime World} {base : Nat}
     (located : core.functions.val[index.val]? = some f)
-    (translated : CoreToFullSsa.program core external = some program)
+    (translated : CoreToFullSsa.program (funIndex := none) core external = some program)
     (externalEntries : ReferenceExternalEntries core external)
     (code : ReferenceFunctionCode program f base)
-    (linked : code.link = CoreToFullSsa.programLink core) (resolve : code.resolve = fun _ => none)
+    (linked : code.link = CoreToFullSsa.programLink (funIndex := none) core) (resolve : code.resolve = fun _ => none)
     (baseAt : ((core.functions.val.take index.val).filter
       fun candidate => candidate.mod_atom.val == f.mod_atom.val).foldl
         (fun pc candidate => blockPc candidate pc candidate.blocks.val.length) 0 = base)

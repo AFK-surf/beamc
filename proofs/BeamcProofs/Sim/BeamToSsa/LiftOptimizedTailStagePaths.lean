@@ -22,35 +22,35 @@ def compactedCore (atoms : alloc.vec.Vec String) : ssa.SsaProgram :=
   { core atoms with functions := vec [caller, compactedCallee] }
 
 private theorem beforeExists (atoms : alloc.vec.Vec String) :
-    (CoreToFullSsa.program (core atoms) external).isSome = true := by with_unfolding_all rfl
+    (CoreToFullSsa.program (funIndex := none) (core atoms) external).isSome = true := by with_unfolding_all rfl
 
 private theorem mergedExists (atoms : alloc.vec.Vec String) :
-    (CoreToFullSsa.program (mergedCore atoms) external).isSome = true := by with_unfolding_all rfl
+    (CoreToFullSsa.program (funIndex := none) (mergedCore atoms) external).isSome = true := by with_unfolding_all rfl
 
 private theorem compactedExists (atoms : alloc.vec.Vec String) :
-    (CoreToFullSsa.program (compactedCore atoms) external).isSome = true := by with_unfolding_all rfl
+    (CoreToFullSsa.program (funIndex := none) (compactedCore atoms) external).isSome = true := by with_unfolding_all rfl
 
 def before (atoms : alloc.vec.Vec String) : FullSsa.Program :=
-  (CoreToFullSsa.program (core atoms) external).get (beforeExists atoms)
+  (CoreToFullSsa.program (funIndex := none) (core atoms) external).get (beforeExists atoms)
 
 def merged (atoms : alloc.vec.Vec String) : FullSsa.Program :=
-  (CoreToFullSsa.program (mergedCore atoms) external).get (mergedExists atoms)
+  (CoreToFullSsa.program (funIndex := none) (mergedCore atoms) external).get (mergedExists atoms)
 
 def compacted (atoms : alloc.vec.Vec String) : FullSsa.Program :=
-  (CoreToFullSsa.program (compactedCore atoms) external).get (compactedExists atoms)
+  (CoreToFullSsa.program (funIndex := none) (compactedCore atoms) external).get (compactedExists atoms)
 
 theorem before_projected (atoms : alloc.vec.Vec String) :
-    CoreToFullSsa.program (core atoms) external = some (before atoms) := (Option.some_get _).symm
+    CoreToFullSsa.program (funIndex := none) (core atoms) external = some (before atoms) := (Option.some_get _).symm
 
 theorem merged_projected (atoms : alloc.vec.Vec String) :
-    CoreToFullSsa.program (mergedCore atoms) external = some (merged atoms) := (Option.some_get _).symm
+    CoreToFullSsa.program (funIndex := none) (mergedCore atoms) external = some (merged atoms) := (Option.some_get _).symm
 
 theorem compacted_projected (atoms : alloc.vec.Vec String) :
-    CoreToFullSsa.program (compactedCore atoms) external = some (compacted atoms) := (Option.some_get _).symm
+    CoreToFullSsa.program (funIndex := none) (compactedCore atoms) external = some (compacted atoms) := (Option.some_get _).symm
 
 private theorem outsideExport {p : ssa.SsaProgram} {code : FullSsa.Program}
-    (projected : CoreToFullSsa.program p external = some code) {m n arity : Nat}
-    (absent : (CoreToFullSsa.programLink p).exportId m n arity = none) :
+    (projected : CoreToFullSsa.program (funIndex := none) p external = some code) {m n arity : Nat}
+    (absent : (CoreToFullSsa.programLink (funIndex := none) p).exportId m n arity = none) :
     code.exports m n arity = .undefined := by
   unfold CoreToFullSsa.program at projected
   obtain ⟨_, _, result⟩ := Option.bind_eq_some_iff.mp projected
@@ -67,12 +67,12 @@ private theorem exports_shape (atoms : alloc.vec.Vec String) (m n arity : Nat) :
     exact ⟨by with_unfolding_all rfl, by with_unfolding_all rfl, by with_unfolding_all rfl⟩
   · have missing : ¬ ((31#u32).val = m ∧ (32#u32).val = n ∧ (1#u32).val = arity) :=
       fun ⟨hm, hn, ha⟩ => key ⟨hm.symm, hn.symm, ha.symm⟩
-    have absent : (CoreToFullSsa.programLink (core atoms)).exportId m n arity = none := by
+    have absent : (CoreToFullSsa.programLink (funIndex := none) (core atoms)).exportId m n arity = none := by
       rw [CoreToFullSsa.programLink_exportId]
       rw [show (core atoms).exports.val = [(31#u32, 32#u32, 1#u32, 0#u32)] from rfl]
       simp only [List.findSome?_cons, ite_eq_right missing, List.findSome?_nil]
-    have mergedAbsent : (CoreToFullSsa.programLink (mergedCore atoms)).exportId m n arity = none := absent
-    have compactedAbsent : (CoreToFullSsa.programLink (compactedCore atoms)).exportId m n arity = none := absent
+    have mergedAbsent : (CoreToFullSsa.programLink (funIndex := none) (mergedCore atoms)).exportId m n arity = none := absent
+    have compactedAbsent : (CoreToFullSsa.programLink (funIndex := none) (compactedCore atoms)).exportId m n arity = none := absent
     simp only [key, ↓reduceIte]
     exact ⟨outsideExport (before_projected atoms) absent, outsideExport (merged_projected atoms) mergedAbsent,
       outsideExport (compacted_projected atoms) compactedAbsent⟩

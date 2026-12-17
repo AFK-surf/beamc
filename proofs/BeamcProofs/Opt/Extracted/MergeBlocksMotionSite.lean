@@ -380,7 +380,7 @@ theorem merge_blocks_motion_cover {World : Type} {input : ssa.SsaProgram} {fi : 
     {f output : ssa.SsaFunction} {count : U32} {external : Exports} {source : Program}
     (run : opt.rewrite.merge_blocks f = ok (count, output)) (merged : 0#u32 < count)
     (sourceAt : input.functions.val[fi.val]? = some f)
-    (before : CoreToFullSsa.program input external = some source)
+    (before : CoreToFullSsa.program (funIndex := none) input external = some source)
     (entries : FullPassSound.Gvn.ReferenceExternalEntries input external)
     (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f)
     (fits : FullPassSound.Gvn.instructionCount f.blocks.val < 2 ^ 32)
@@ -390,8 +390,8 @@ theorem merge_blocks_motion_cover {World : Type} {input : ssa.SsaProgram} {fi : 
       (resolved : Slice ssa.ValId) (targetA targetOut : Program) (base : Nat),
       opt.rewrite.apply_subst f plan.table.slice = ok (fs, resolved) ∧
       Spliced fs plan.preds output.blocks chains ∧
-      CoreToFullSsa.program (absorbedProgram input fi chains fs) external = some targetA ∧
-      CoreToFullSsa.program (mergedProgram input fi output) external = some targetOut ∧
+      CoreToFullSsa.program (funIndex := none) (absorbedProgram input fi chains fs) external = some targetA ∧
+      CoreToFullSsa.program (funIndex := none) (mergedProgram input fi output) external = some targetOut ∧
       let move := motionPoint (absorbedFunction chains fs).mod_atom.val
         (motionPc (absorbedFunction chains fs) output chains base)
       ∀ s t, Moved move s t →

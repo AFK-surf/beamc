@@ -136,7 +136,7 @@ theorem exportId_none_of_shadowed {p : ssa.SsaProgram} {m n a : Nat}
     (noShadow : ∀ r ∈ p.exports.val, ¬ Shadowed (alloc.vec.Vec.deref p.atom_table) r)
     (shadowed : ∀ r : Row, r.1.val = m → r.2.1.val = n → r.2.2.1.val = a →
       Shadowed (alloc.vec.Vec.deref p.atom_table) r) :
-    (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink p).exportId m n a = none := by
+    (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) p).exportId m n a = none := by
   rw [BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink_exportId]
   rw [List.findSome?_eq_none_iff]
   intro row mem
@@ -153,7 +153,7 @@ theorem programExt_exports_of_none
     {p : ssa.SsaProgram} {e : BeamcProofs.Spec.FullMachine.Exports}
     {c : BeamcProofs.Spec.FullSsa.Program} {m n a : Nat}
     (built : BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e funIndex = some c)
-    (none : (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink p).exportId m n a = none) :
+    (none : (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) p).exportId m n a = none) :
     c.exports m n a = e m n a := by
   -- The export lookup does not read the FunT table (`programLink_exportId_table`).
   have noneT : (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink p funIndex).exportId m n a =
@@ -233,7 +233,7 @@ runtime's builtins (`linkExternal`), given that the program exports no shadowed 
 `visible_exports`) and the BIF table fact; `erlang:apply/2,3` excepted (`notApply`). -/
 theorem programExt_exports_builtin_of_shadowed {p : ssa.SsaProgram}
     {link : Frontend.Linkage} {c : BeamcProofs.Spec.FullSsa.Program} {r : Row}
-    (built : BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p (Top.linkExternal link) = some c)
+    (built : BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt (funIndex := none) p (Top.linkExternal link) = some c)
     (noShadow : ∀ q ∈ p.exports.val, ¬ Shadowed (alloc.vec.Vec.deref p.atom_table) q)
     (table : OtpBifTable link (alloc.vec.Vec.deref p.atom_table))
     (shadowed : ∀ q : Row, q.1.val = r.1.val → q.2.1.val = r.2.1.val → q.2.2.1.val = r.2.2.1.val →
@@ -251,7 +251,7 @@ theorem programLink_export_source_visible {p : ssa.SsaProgram} {funcs : Slice ss
     {rows : alloc.vec.Vec Row} {m n a : Nat} {id : ssa.FuncId}
     (built : ssa.program.export_rows funcs mods input = ok rows)
     (visible : BeamcCore.Lift.ssa.program.visible_exports names (alloc.vec.Vec.deref rows) = ok p.exports)
-    (selected : (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink p).exportId m n a = some id) :
+    (selected : (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) p).exportId m n a = some id) :
     ∃ (i : Nat) (key : U64) (f : ssa.program.FuncInfo) (mc : ssa.program.ModCtx),
       input.val[i]? = some (key, id) ∧ funcs.val[id.val]? = some f ∧
       mods.val[f.module.val]? = some mc ∧ mc.mod_atom.val = m ∧ f.fun_atom.val = n ∧

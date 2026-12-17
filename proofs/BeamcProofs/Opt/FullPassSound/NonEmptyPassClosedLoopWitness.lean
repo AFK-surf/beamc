@@ -169,8 +169,8 @@ theorem witnessConst42_tco_fullTrace_closed_loop
     {World : Type} (runtime : Runtime World) (process : Process World) (fx : opt.facts.Facts) :
     ∃ (q : ssa.SsaProgram) (source target : Program),
       opt.tco.tco witnessConst42Prog 0#usize fx = ok (0#u32, q, fx) ∧
-      CoreToFullSsa.program witnessConst42Prog witnessEmptyExports = some source ∧
-      CoreToFullSsa.program q witnessEmptyExports = some target ∧
+      CoreToFullSsa.program (funIndex := none) witnessConst42Prog witnessEmptyExports = some source ∧
+      CoreToFullSsa.program (funIndex := none) q witnessEmptyExports = some target ∧
       witnessConst42Call.ValidFor target ∧
       witnessConst42Call.entry target = some ⟨0, 0⟩ ∧
       FullTraceRefines runtime source target
@@ -299,8 +299,8 @@ theorem witnessConst42_escape_fullTrace_closed_loop
     ∃ (st : opt.escape.EscapeStats) (q : ssa.SsaProgram) (source target : Program),
       opt.escape.apply_with_live witnessConst42Prog fx emptyHints emptyClaims emptyLive =
         ok (st, q) ∧
-      CoreToFullSsa.program witnessConst42Prog witnessEmptyExports = some source ∧
-      CoreToFullSsa.program q witnessEmptyExports = some target ∧
+      CoreToFullSsa.program (funIndex := none) witnessConst42Prog witnessEmptyExports = some source ∧
+      CoreToFullSsa.program (funIndex := none) q witnessEmptyExports = some target ∧
       witnessConst42Call.ValidFor target ∧
       witnessConst42Call.entry target = some ⟨0, 0⟩ ∧
       FullTraceRefines runtime source target
@@ -924,20 +924,20 @@ def witnessStackTupleCall : ExportedCall where
 
 private theorem witnessStackTuple_lowered :
     ∃ full : Program,
-      CoreToFullSsa.program witnessStackTupleProg witnessEmptyExports = some full ∧
+      CoreToFullSsa.program (funIndex := none) witnessStackTupleProg witnessEmptyExports = some full ∧
       full.blocks 0 =
         #[.prim ⟨.makeTuple, [], [CoreToFullSsa.slot [] 0#u32], none⟩,
           .control (.retMany [CoreToFullSsa.operand [] 0#u32])] ∧
       witnessStackTupleCall.ValidFor full ∧
       witnessStackTupleCall.entry full = some ⟨0, 0⟩ := by
-  have hSome : (CoreToFullSsa.program witnessStackTupleProg witnessEmptyExports).isSome = true := rfl
-  let full := (CoreToFullSsa.program witnessStackTupleProg witnessEmptyExports).get hSome
+  have hSome : (CoreToFullSsa.program (funIndex := none) witnessStackTupleProg witnessEmptyExports).isSome = true := rfl
+  let full := (CoreToFullSsa.program (funIndex := none) witnessStackTupleProg witnessEmptyExports).get hSome
   refine ⟨full, (Option.some_get hSome).symm, rfl, (fun _ h => by cases h), rfl⟩
 
 private theorem witnessStackTuple_exportedCall_executes
     {World : Type} (runtime : Runtime World) (process : Process World) :
     ∃ full : Program,
-      CoreToFullSsa.program witnessStackTupleProg witnessEmptyExports = some full ∧
+      CoreToFullSsa.program (funIndex := none) witnessStackTupleProg witnessEmptyExports = some full ∧
       witnessStackTupleCall.ValidFor full ∧
       witnessStackTupleCall.entry full = some ⟨0, 0⟩ ∧
       executionTraces runtime full (State.initial ⟨0, 0⟩ process witnessStackTupleCall.args)
@@ -982,8 +982,8 @@ theorem witnessStackTuple_sanitize_flags_nonidentity_closed_loop
     ∃ (q : ssa.SsaProgram) (source target : Program),
       opt.escape.sanitize_flags witnessStackTupleProg fx emptyClaims = ok (1#u32, q) ∧
       q ≠ witnessStackTupleProg ∧
-      CoreToFullSsa.program witnessStackTupleProg witnessEmptyExports = some source ∧
-      CoreToFullSsa.program q witnessEmptyExports = some target ∧
+      CoreToFullSsa.program (funIndex := none) witnessStackTupleProg witnessEmptyExports = some source ∧
+      CoreToFullSsa.program (funIndex := none) q witnessEmptyExports = some target ∧
       witnessStackTupleCall.ValidFor target ∧
       witnessStackTupleCall.entry target = some ⟨0, 0⟩ ∧
       FullTraceRefines runtime source target
@@ -998,7 +998,7 @@ theorem witnessStackTuple_sanitize_flags_nonidentity_closed_loop
   have hrun := witnessStackTuple_sanitize_flags_run fx
   obtain ⟨full, hlow, hvalid, hentry, hexec⟩ :=
     witnessStackTuple_exportedCall_executes runtime process
-  have hlowQ : CoreToFullSsa.program witnessHeapTupleProg witnessEmptyExports = some full := by
+  have hlowQ : CoreToFullSsa.program (funIndex := none) witnessHeapTupleProg witnessEmptyExports = some full := by
     rw [← EscapeFlags.program_projection
       ((EscapeFlags.sanitize_flags_rows hrun).1.weaken (fun _ _ h => h.1)) witnessEmptyExports]
     exact hlow

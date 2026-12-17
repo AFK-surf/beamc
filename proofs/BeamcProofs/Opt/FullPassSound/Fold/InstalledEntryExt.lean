@@ -31,12 +31,12 @@ variable {core : ssa.SsaProgram} {external : Exports} {program : Program}
 
 /-- The function a layout entry names reads its translated rows there. -/
 theorem ext_named_entry_code {id : ssa.FuncId} {m pc : Nat}
-    (built : programExt core external = some program)
+    (built : programExt (funIndex := none) core external = some program)
     (indexed : ∀ {index : Nat} {f : ssa.SsaFunction}, core.functions.val[index]? = some f → f.id.val = index)
     (found : findEntry (moduleLayout core m) id = some pc) :
     ∃ (f : ssa.SsaFunction) (code : ExtFunctionCode program f pc),
       core.functions.val[id.val]? = some f ∧ f.mod_atom.val = m ∧
-      code.link = CoreToFullSsa.programLink core ∧ code.names = .ofProgram core ∧
+      code.link = CoreToFullSsa.programLink (funIndex := none) core ∧ code.names = .ofProgram core ∧
       InstalledCodePlacement core f pc := by
   obtain ⟨f, atFunction, moduleAt, placed⟩ := named_entry_placement indexed found
   obtain ⟨code, link, names⟩ := programExt_function_code built (List.mem_of_getElem? atFunction) placed
@@ -44,11 +44,11 @@ theorem ext_named_entry_code {id : ssa.FuncId} {m pc : Nat}
 
 /-- A direct callee reads its translated rows at its linked entry. -/
 theorem ext_direct_code {id : ssa.FuncId} {f : ssa.SsaFunction} {pc : Nat}
-    (built : programExt core external = some program)
+    (built : programExt (funIndex := none) core external = some program)
     (indexed : ∀ {index : Nat} {f : ssa.SsaFunction}, core.functions.val[index]? = some f → f.id.val = index)
-    (found : (CoreToFullSsa.programLink core).callee id = some (f, pc)) :
+    (found : (CoreToFullSsa.programLink (funIndex := none) core).callee id = some (f, pc)) :
     ∃ code : ExtFunctionCode program f pc,
-      code.link = CoreToFullSsa.programLink core ∧ code.names = .ofProgram core ∧
+      code.link = CoreToFullSsa.programLink (funIndex := none) core ∧ code.names = .ofProgram core ∧
       InstalledCodePlacement core f pc := by
   change (do
     let candidate ← core.functions.val[id.val]?
@@ -67,12 +67,12 @@ theorem ext_direct_code {id : ssa.FuncId} {f : ssa.SsaFunction} {pc : Nat}
 
 /-- A local closure reads its translated rows at its linked entry. -/
 theorem ext_closure_code {entry : LocalFunEntry} {m id : Nat}
-    (built : programExt core external = some program)
+    (built : programExt (funIndex := none) core external = some program)
     (indexed : ∀ {index : Nat} {f : ssa.SsaFunction}, core.functions.val[index]? = some f → f.id.val = index)
     (resolved : program.funs m id = some entry) :
     ∃ (f : ssa.SsaFunction) (code : ExtFunctionCode program f entry.pc),
       core.functions.val[id]? = some f ∧ f.mod_atom.val = m ∧
-      code.link = CoreToFullSsa.programLink core ∧ code.names = .ofProgram core ∧
+      code.link = CoreToFullSsa.programLink (funIndex := none) core ∧ code.names = .ofProgram core ∧
       InstalledCodePlacement core f entry.pc ∧ FactRoot core id := by
   have funs := (CoreToFullSsa.programWith_tables (member := CoreToFullSsa.extMember) built).2.1
   obtain ⟨f, atFunction, named, moduleAt, _, address, creator, belongs, row, atRow, dst, free, declared, _⟩ :=
@@ -84,14 +84,14 @@ theorem ext_closure_code {entry : LocalFunEntry} {m id : Nat}
     named ▸ FactRoot.closure belongs atRow declared⟩
 
 /-- An export reads its translated rows at its linked entry. -/
-theorem ext_export_code {m n arity pc : Nat} (built : programExt core external = some program)
+theorem ext_export_code {m n arity pc : Nat} (built : programExt (funIndex := none) core external = some program)
     (closed : FoldExternalEntries core external)
     (indexed : ∀ {index : Nat} {f : ssa.SsaFunction}, core.functions.val[index]? = some f → f.id.val = index)
     (resolved : program.exports m n arity = .function pc) :
     ∃ (id : ssa.FuncId) (f : ssa.SsaFunction) (code : ExtFunctionCode program f pc),
-      (CoreToFullSsa.programLink core).exportId m n arity = some id ∧
+      (CoreToFullSsa.programLink (funIndex := none) core).exportId m n arity = some id ∧
       core.functions.val[id.val]? = some f ∧ f.mod_atom.val = m ∧
-      code.link = CoreToFullSsa.programLink core ∧ code.names = .ofProgram core ∧
+      code.link = CoreToFullSsa.programLink (funIndex := none) core ∧ code.names = .ofProgram core ∧
       InstalledCodePlacement core f pc ∧ FactRoot core id.val := by
   have table := (CoreToFullSsa.programWith_tables (member := CoreToFullSsa.extMember) built).2.2
   obtain ⟨_, _, _, id, declared, _, _, _, nameAt⟩ := export_declared_of_table table closed resolved

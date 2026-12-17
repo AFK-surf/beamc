@@ -1753,17 +1753,17 @@ theorem LinkedPeephole.soundUnder
 theorem production_peephole_program_pass
     {contract : ProgramPassContract}
     (executed : opt.fold.peephole input fi initial = ok (output, final))
-    (before : CoreToFullSsa.program input external = some source)
+    (before : CoreToFullSsa.program (funIndex := none) input external = some source)
     (entries : ReferenceExternalEntries input external)
     (declarations : Dce.checkClosureDeclarations input output = true)
     (lowered : ∀ (run : PeepholeExecution input output fi initial final) (coordinates : PeepholeCoordinates run),
-      ∃ target, CoreToFullSsa.program output (coordinates.layout.exports external) = some target)
+      ∃ target, CoreToFullSsa.program (funIndex := none) output (coordinates.layout.exports external) = some target)
     (replay : ∀ (run : PeepholeExecution input output fi initial final)
       (coordinates : PeepholeCoordinates run) (target : Program)
       (linked : LinkedPeephole run coordinates source target external) {W : Type} (runtime : Runtime W),
       contract runtime → PeepholeReplay linked runtime) :
     ∃ (exports : Exports) (target : Program) (pass : ProgramPassUnder contract),
-      ReferenceExternalEntries output exports ∧ CoreToFullSsa.program output exports = some target ∧
+      ReferenceExternalEntries output exports ∧ CoreToFullSsa.program (funIndex := none) output exports = some target ∧
       pass.apply source = target := by
   obtain ⟨run⟩ := peephole_execution executed
   obtain ⟨coordinates⟩ := run.coordinates

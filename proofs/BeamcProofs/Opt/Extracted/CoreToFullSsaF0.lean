@@ -162,12 +162,12 @@ theorem placeFunctions_mem {fs : List ssa.SsaFunction} :
 translation accepts row by row under the program's own link is in the domain of
 `CoreToFullSsa.program`, whatever `external`. -/
 theorem program_isSome {p : ssa.SsaProgram} (external : Exports)
-    (ok : ∀ f ∈ p.functions.val, RefFunction (programLink p) f) : (program p external).isSome := by
+    (ok : ∀ f ∈ p.functions.val, RefFunction (programLink (funIndex := none) p) f) : (program (funIndex := none) p external).isSome := by
   have modules : ∀ m ∈ (p.functions.val.map (·.mod_atom.val)).eraseDups,
-      (moduleCode p (programLink p) m).isSome := by
+      (moduleCode p (programLink (funIndex := none) p) m).isSome := by
     intro m _
     obtain ⟨members, run⟩ := mapM_isSome (xs := moduleLayout p m)
-      (g := fun fb => function fb.1 fb.2 (fun _ => none) (programLink p))
+      (g := fun fb => function fb.1 fb.2 (fun _ => none) (programLink (funIndex := none) p))
       (fun fb member => by
         obtain ⟨g, b⟩ := fb
         have inFiltered := placeFunctions_mem (fs := p.functions.val.filter
@@ -178,7 +178,7 @@ theorem program_isSome {p : ssa.SsaProgram} (external : Exports)
   simp [program, run]
 
 theorem program_some {p : ssa.SsaProgram} (external : Exports)
-    (ok : ∀ f ∈ p.functions.val, RefFunction (programLink p) f) : ∃ std, program p external = some std :=
+    (ok : ∀ f ∈ p.functions.val, RefFunction (programLink (funIndex := none) p) f) : ∃ std, program (funIndex := none) p external = some std :=
   Option.isSome_iff_exists.mp (program_isSome external ok)
 
 end BeamcProofs.Opt.Extracted.CoreToFullSsa

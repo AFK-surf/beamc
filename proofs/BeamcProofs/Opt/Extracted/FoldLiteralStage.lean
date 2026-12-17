@@ -59,7 +59,7 @@ private theorem LiteralFoldInput.localChecks
       have reads := SinkLayout.LiteralBoxInputs.readable literal.boxes linked.edit.sourceAt linked.linked.sourceTranslation
         linked.linked.externalEntries (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) codeFit edgesFit runtime
       change SinkLayout.BoxReadable runtime source linked.edit.original linked.edit.referenceBase
-        (SinkLayout.entryParams linked.edit.original) (CoreToFullSsa.programLink p) at reads
+        (SinkLayout.entryParams linked.edit.original) (CoreToFullSsa.programLink (funIndex := none) p) at reads
       rw [← SinkLayout.code_entry_params linked.code.original] at reads
       have point : state.frame.point =
           ⟨linked.edit.original.mod_atom.val, blockPc linked.edit.original linked.edit.referenceBase row.val + column⟩ := by
@@ -159,8 +159,8 @@ theorem ProductionOptStageR.ofFoldLiteralInputsWithBitmap {contract : ProgramPas
     {external : Exports} {source target : Program} {useExec : Bool}
     (run : opt.fold.fold_function p fi facts useExec = ok (q, final))
     (selected : p.functions.val[fi.val]? = some f)
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program q external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) q external = some target)
     (externalOutside : ∀ m n arity pc, external m n arity ≠ .function pc)
     (declarations : Dce.checkClosureDeclarations p q = true)
     (checked : opt.facts.check p w = ok facts) (structural : opt.wf.check_program p = ok (.Ok ()))
@@ -177,13 +177,13 @@ theorem ProductionOptStageR.ofFoldLiteralInputsWithBitmap {contract : ProgramPas
     cases found : external m n arity with
     | function pc => exact (externalOutside m n arity pc found).elim
     | _ => rfl
-  have translated : CoreToFullSsa.program q (edit.pcLayout.exports external) = some target := by
+  have translated : CoreToFullSsa.program (funIndex := none) q (edit.pcLayout.exports external) = some target := by
     rw [exportsFixed]
     exact after
   have entries : ReferenceExternalEntries p external := fun m n a pc atExternal =>
     (externalOutside m n a pc atExternal).elim
   obtain ⟨placed⟩ := linked_fold original shape before translated entries declarations
-  have afterPlaced : CoreToFullSsa.program q (placed.edit.pcLayout.exports external) = some target := by
+  have afterPlaced : CoreToFullSsa.program (funIndex := none) q (placed.edit.pcLayout.exports external) = some target := by
     rw [exportsFixed]
     exact after
   let linked : LinkedFold actual source target := { placed with linked := {
@@ -209,8 +209,8 @@ theorem ProductionOptStage.ofFoldLiteralInputsWithBitmap {contract : ProgramPass
     {external : Exports} {source target : Program} {useExec : Bool}
     (run : opt.fold.fold_function p fi facts useExec = ok (q, final))
     (selected : p.functions.val[fi.val]? = some f)
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program q external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) q external = some target)
     (externalOutside : ∀ m n arity pc, external m n arity ≠ .function pc)
     (declarations : Dce.checkClosureDeclarations p q = true)
     (checked : opt.facts.check p w = ok facts) (structural : opt.wf.check_program p = ok (.Ok ()))
@@ -228,8 +228,8 @@ theorem ProductionOptStage.ofFoldLiteralInputs {contract : ProgramPassContract}
     {external : Exports} {source target : Program}
     (run : opt.fold.fold_function p fi facts false = ok (q, final))
     (selected : p.functions.val[fi.val]? = some f)
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program q external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) q external = some target)
     (externalOutside : ∀ m n arity pc, external m n arity ≠ .function pc)
     (declarations : Dce.checkClosureDeclarations p q = true)
     (checked : opt.facts.check p w = ok facts) (structural : opt.wf.check_program p = ok (.Ok ()))

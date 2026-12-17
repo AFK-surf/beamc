@@ -22,12 +22,12 @@ private theorem fetch_member {p : ssa.SsaProgram}
     {functions : List ssa.SsaFunction} {base : Nat} {members : List (Array Block)}
     (compiled : List.Forall₂ (fun location body =>
       LiftSsaExt.function (.ofProgram p) location.1 location.2
-        (CoreToFullSsa.programLink p) = some body)
+        (CoreToFullSsa.programLink (funIndex := none) p) = some body)
       ((coreLowering placeFunctions) functions base) members)
     (initial : Array Block) (width : initial.size = base) {pc : Nat} {row : Block}
     (pastPrefix : base ≤ pc) (fetched : (members.foldl (· ++ ·) initial)[pc]? = some row) :
     ∃ f start body offset, (f, start) ∈ (coreLowering placeFunctions) functions base ∧
-      LiftSsaExt.function (.ofProgram p) f start (CoreToFullSsa.programLink p) = some body ∧
+      LiftSsaExt.function (.ofProgram p) f start (CoreToFullSsa.programLink (funIndex := none) p) = some body ∧
       pc = start + offset ∧ body[offset]? = some row := by
   induction functions generalizing base members initial with
   | nil =>
@@ -57,9 +57,9 @@ private theorem fetch_member {p : ssa.SsaProgram}
 
 private theorem lookup_module_code {p : ssa.SsaProgram} {modules : List Nat}
     {rows : List (Nat × Array Block)} {m : Nat} {code : Array Block}
-    (compiled : List.Forall₂ (fun modId row => (liftLowering moduleCode) p modId = some row)
+    (compiled : List.Forall₂ (fun modId row => (liftLowering moduleCode) p modId none = some row)
       modules rows) (found : rows.lookup m = some code) :
-    (liftLowering moduleCode) p m = some (m, code) := by
+    (liftLowering moduleCode) p m none = some (m, code) := by
   induction compiled with
   | nil => cases found
   | @cons modId row _ _ translated _ ih =>
@@ -78,10 +78,10 @@ private theorem lookup_module_code {p : ssa.SsaProgram} {modules : List Nat}
 layout. The local offset and function base reconstruct the fetched PC. -/
 theorem extended_fetch_function {p : ssa.SsaProgram} {external : Exports}
     {tables : FullSsa.Program} {blocks : Nat → Array Block} {point : Point} {row : Block}
-    (linked : LiftSsaExt.program p external = some (.extended tables blocks))
+    (linked : LiftSsaExt.program (funIndex := none) p external = some (.extended tables blocks))
     (fetched : (LiftSsaExt.Program.extended tables blocks).fetch point = some row) :
     ∃ f base code offset, f.mod_atom.val = point.modAtom ∧ CoreToFullSsa.ModuleFunctionAt p f base ∧
-      LiftSsaExt.function (.ofProgram p) f base (CoreToFullSsa.programLink p) = some code ∧
+      LiftSsaExt.function (.ofProgram p) f base (CoreToFullSsa.programLink (funIndex := none) p) = some code ∧
       point.pc = base + offset ∧ code[offset]? = some row := by
   unfold LiftSsaExt.program at linked
   split at linked
@@ -112,11 +112,11 @@ theorem extended_fetch_function {p : ssa.SsaProgram} {external : Exports}
 extended linker. The function and its rows come from the production lowering. -/
 def LinkedFunctionRows (p : ssa.SsaProgram) : Prop :=
   ∀ f base code, CoreToFullSsa.ModuleFunctionAt p f base →
-    LiftSsaExt.function (.ofProgram p) f base (CoreToFullSsa.programLink p) = some code →
+    LiftSsaExt.function (.ofProgram p) f base (CoreToFullSsa.programLink (funIndex := none) p) = some code →
     ∀ offset row, code[offset]? = some row → (lowerBlock row (base + offset)).isSome
 
 theorem representable_of_linked_function_rows {p : ssa.SsaProgram} {external : Exports}
-    {program : LiftSsaExt.Program} (linked : LiftSsaExt.program p external = some program)
+    {program : LiftSsaExt.Program} (linked : LiftSsaExt.program (funIndex := none) p external = some program)
     (rows : LinkedFunctionRows p) : Representable program := by
   cases program with
   | reference code => exact reference_representable code
@@ -131,7 +131,7 @@ theorem representable_of_linked_function_rows {p : ssa.SsaProgram} {external : E
 for a successful extended link. -/
 theorem extended_representable_iff {p : ssa.SsaProgram} {external : Exports}
     {tables : FullSsa.Program} {blocks : Nat → Array Block}
-    (linked : LiftSsaExt.program p external = some (.extended tables blocks)) :
+    (linked : LiftSsaExt.program (funIndex := none) p external = some (.extended tables blocks)) :
     Representable (.extended tables blocks) ↔ LinkedFunctionRows p := by
   refine ⟨?_, representable_of_linked_function_rows linked⟩
   intro coverage f base code placed compiled offset row read

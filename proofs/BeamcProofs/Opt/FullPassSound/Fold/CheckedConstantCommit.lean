@@ -37,7 +37,7 @@ theorem checked_constant_result {core : ssa.SsaProgram} {returns : Slice (alloc.
     {runtime : Runtime World} {caller : Nat} {process next : Process World} {trace : Trace}
     {args results : List FullVal} {regs : RegFile}
     (constant : CheckedConstantOpcode f dst opcode)
-    (compiled : CoreToFullSsa.instr f base entry opcode (CoreToFullSsa.programLink core) = some (.prim body))
+    (compiled : CoreToFullSsa.instr f base entry opcode (CoreToFullSsa.programLink (funIndex := none) core) = some (.prim body))
     (checked : LocalDefinitionFacts f core.literals.deref table.deref returns opcode)
     (literalFits : ∀ (id : Nat) (elements : alloc.vec.Vec U32), core.literals.val[id]? = some (.Tuple elements) → elements.val.length < 2 ^ 32)
     (reads : body.args.mapM (Operand.read regs) = some args)
@@ -90,7 +90,7 @@ theorem ScopedFacts.commit_constant
     (found : site.block.instrs.val[site.column]? = some opcode)
     (constant : CheckedConstantOpcode f dst opcode)
     (lowered : CoreToFullSsa.instr f base code.entry.params.val opcode code.link = some (.prim body))
-    (link : code.link = CoreToFullSsa.programLink core)
+    (link : code.link = CoreToFullSsa.programLink (funIndex := none) core)
     (current : before.frame.point.pc = site.pc base)
     (adjacent : after.frame.point.pc = site.pc base + 1)
     (inModule : before.currentModule = f.mod_atom.val)

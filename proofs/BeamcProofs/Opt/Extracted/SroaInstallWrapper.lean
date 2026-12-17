@@ -54,7 +54,7 @@ theorem AppliedOne.find_worker (ids : FunctionIds p) (fits : p.functions.val.len
 
 /-- **The wrapper's call resolves to the worker's moved base.** -/
 theorem AppliedOne.worker_callee (ids : FunctionIds p) (fits : p.functions.val.length < 2 ^ 32) :
-    (programLink out.installedProgram).callee out.workerFn = some (out.worker, out.workerTarget) := by
+    (programLink (funIndex := none) out.installedProgram).callee out.workerFn = some (out.worker, out.workerTarget) := by
   have row : out.installedProgram.functions.val[out.workerFn.val]? = some out.worker := by
     show out.installed.val[out.workerFn.val]? = _
     rw [out.workerFn_val fits]
@@ -82,7 +82,7 @@ theorem AppliedOne.wrapper_call (ids : FunctionIds p) (fits : p.functions.val.le
     (registers : RegisterParams out.original) (base : Nat) :
     ∃ reps, CoreToFullSsa.instr out.wrapper base out.params
       (.CallDirect out.wrapperCode.results (UScalar.cast .U32 p.functions.len) out.wrapperCode.params none)
-      (programLink out.installedProgram) =
+      (programLink (funIndex := none) out.installedProgram) =
       some (.control (.callWorker out.workerTarget reps (out.params.map (CoreToFullSsa.operand out.params))
         (.keepMany out.resultSlots))) := by
   obtain ⟨entry, entryAt, count⟩ := out.wrapperCode.paramsCount
@@ -114,7 +114,7 @@ theorem AppliedOne.wrapper_code (ids : FunctionIds p) (fits : p.functions.val.le
     (entryArity : ∀ entry, out.original.blocks.val[0]? = some entry →
       entry.params.val.length = out.original.param_types.val.length ∧ entry.params.val.length < 2 ^ 32)
     (registers : RegisterParams out.original) {external : Exports} {target : Program}
-    (lowT : CoreToFullSsa.program out.installedProgram external = some target) :
+    (lowT : CoreToFullSsa.program (funIndex := none) out.installedProgram external = some target) :
     ∃ reps, (target.blocks out.module)[out.base]? = some (.control (.callWorker out.workerTarget reps
         (out.params.map (CoreToFullSsa.operand out.params)) (.keepMany out.resultSlots))) ∧
       (target.blocks out.module)[out.base + 1]? = some (.prim ⟨.gcSafepoint out.wrapperCode.words.val, [], [], none⟩) ∧
@@ -152,12 +152,12 @@ theorem AppliedOne.wrapper_code (ids : FunctionIds p) (fits : p.functions.val.le
   · rw [read0, ← Option.some.inj low0]
   · rw [read1]
     have shape : CoreToFullSsa.instr out.wrapper out.base out.params (.HeapCheck out.wrapperCode.words)
-        (programLink out.installedProgram) = some (.prim ⟨.gcSafepoint out.wrapperCode.words.val, [], [], none⟩) := rfl
+        (programLink (funIndex := none) out.installedProgram) = some (.prim ⟨.gcSafepoint out.wrapperCode.words.val, [], [], none⟩) := rfl
     rw [shape] at low1
     rw [← Option.some.inj low1]
   · rw [read2]
     have shape : CoreToFullSsa.instr out.wrapper out.base out.params
-        (.MakeTuple out.wrapperCode.boxedId out.wrapperCode.results false) (programLink out.installedProgram) =
+        (.MakeTuple out.wrapperCode.boxedId out.wrapperCode.results false) (programLink (funIndex := none) out.installedProgram) =
         some (.prim ⟨.makeTuple, out.wrapperCode.results.val.map (CoreToFullSsa.operand out.params),
           [CoreToFullSsa.slot out.params out.wrapperCode.boxedId], none⟩) := rfl
     rw [shape] at low2
@@ -166,7 +166,7 @@ theorem AppliedOne.wrapper_code (ids : FunctionIds p) (fits : p.functions.val.le
     rw [length] at read3
     rw [read3]
     have shape : CoreToFullSsa.term out.wrapper out.base out.params (fun _ => none) (.Return out.wrapperCode.ret)
-        (programLink out.installedProgram) = some (.retMany [CoreToFullSsa.operand out.params out.wrapperCode.boxedId]) := by
+        (programLink (funIndex := none) out.installedProgram) = some (.retMany [CoreToFullSsa.operand out.params out.wrapperCode.boxedId]) := by
       simp [CoreToFullSsa.term, out.wrapperCode.retShape]
     rw [shape] at low3
     rw [← Option.some.inj low3]

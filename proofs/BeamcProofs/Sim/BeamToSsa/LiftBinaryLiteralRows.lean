@@ -35,7 +35,7 @@ theorem literal_integer_binary_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (
     let args := alloc.vec.Vec.from [integer, intSize, binary, binSize] (by scalar_tac)
     let core := binaryCreateProgram p f b unit segments args result onMiss
     ∃ tables rows,
-      LiftSsaExt.program core external = some (.extended tables rows) ∧ LinkedFunctionRows core ∧
+      LiftSsaExt.program (funIndex := none) core external = some (.extended tables rows) ∧ LinkedFunctionRows core ∧
       (LiftSsaExt.Program.extended tables rows).fetch ⟨f.mod_atom.val, 0⟩ =
         some (.reference (.prim ⟨.bsCreateBin
           [.string (bytes.val.map fun byte => UInt8.ofNat byte.val),

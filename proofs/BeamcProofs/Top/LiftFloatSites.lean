@@ -208,7 +208,7 @@ theorem lower_float_arith {program : LiftSsaExt.Program} {core : ssa.SsaProgram}
     exfalso
     cases k <;> simp [LiftSsaExt.Program.lowerInstr, CoreToFullSsa.instr, CoreToFullSsa.prim] at lowered
   | extended tables code =>
-    exact LiftSsaExt.float_prim_instr (link := CoreToFullSsa.programLink core) (.inl ⟨k, rfl⟩) lowered
+    exact LiftSsaExt.float_prim_instr (link := CoreToFullSsa.programLink (funIndex := none) core) (.inl ⟨k, rfl⟩) lowered
 
 /-- `lower_float_arith` in the form `float_prim_site` takes. -/
 theorem lower_float_arith_of {program : LiftSsaExt.Program} {core : ssa.SsaProgram} {f : ssa.SsaFunction}
@@ -303,7 +303,7 @@ theorem lower_float_from_term_of {program : LiftSsaExt.Program} {core : ssa.SsaP
     exact .reference _ _ _ _
   | extended tables code =>
     obtain ⟨top, topOf, plain, caught⟩ :=
-      LiftSsaExt.float_prim_instr (link := CoreToFullSsa.programLink core) (.inr rfl) lowered
+      LiftSsaExt.float_prim_instr (link := CoreToFullSsa.programLink (funIndex := none) core) (.inr rfl) lowered
     have : top = .reference .floatFromTerm := by
       simp [LiftSsaExt.prim, CoreToFullSsa.prim] at topOf
       exact topOf.symm

@@ -65,14 +65,14 @@ def Stage.core : Stage → ssa.SsaProgram
 def external : Exports := fun _ _ _ => .undefined
 
 private theorem code_exists (stage : Stage) :
-    (LiftSsaExt.program stage.core external).isSome = true := by
+    (LiftSsaExt.program (funIndex := none) stage.core external).isSome = true := by
   cases stage <;> with_unfolding_all rfl
 
 def Stage.code (stage : Stage) : LiftSsaExt.Program :=
-  (LiftSsaExt.program stage.core external).get (code_exists stage)
+  (LiftSsaExt.program (funIndex := none) stage.core external).get (code_exists stage)
 
 theorem code_projected (stage : Stage) :
-    LiftSsaExt.program stage.core external = some stage.code := (Option.some_get (code_exists stage)).symm
+    LiftSsaExt.program (funIndex := none) stage.core external = some stage.code := (Option.some_get (code_exists stage)).symm
 
 theorem code_export (stage : Stage) : stage.code.tables.exports 31 32 1 = .function 0 := by
   cases stage <;> with_unfolding_all rfl

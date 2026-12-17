@@ -32,7 +32,7 @@ structure RowSite (core : ssa.SsaProgram) [ProgOf core] (source target : Frame) 
   entry : ssa.SsaBlock
   active : state.cur = some current
   prefixAt : state.blocks.val[current.val]? = some prefixRow
-  linked : (CoreToFullSsa.programLink core).callee fn.id = some (fn, base)
+  linked : (CoreToFullSsa.programLink (funIndex := none) core).callee fn.id = some (fn, base)
   registers : LiftFrame.RegistersAgree state entry.params.val source.regs target.regs
   /-- Every SSA id bound to a register is already allocated. -/
   bindingsBelow : ∀ (i : Nat) (id : ssa.ValId), state.regs.val[i]? = some (some id) →

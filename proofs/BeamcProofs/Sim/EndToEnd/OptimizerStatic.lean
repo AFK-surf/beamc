@@ -21,8 +21,8 @@ theorem VerifiedOptimizerRun.of_static {World : Type} {runtime : Runtime World}
     {source input target : FullSsa.Program} {external : Exports} {start : State World}
     {call : ExportedCall} {sourcePoint targetPoint : Point} {process : Process World}
     (ran : OptimizerResult p plan q)
-    (before : CoreToFullSsa.program p external = some input)
-    (after : CoreToFullSsa.program q external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some input)
+    (after : CoreToFullSsa.program (funIndex := none) q external = some target)
     (frontend : ForwardRewrite.Refines runtime source input start (State.initial sourcePoint process call.args))
     (stage : ProductionOptStage contract input target) (linked : input.RuntimeLinked runtime)
     (callValid : call.ValidFor input) (sourceEntry : call.entry input = some sourcePoint)
@@ -38,8 +38,8 @@ theorem VerifiedOptimizerRun.of_optimize_program_static {World : Type} {runtime 
     {source input target : FullSsa.Program} {external : Exports} {start : State World}
     {call : ExportedCall} {sourcePoint targetPoint : Point} {process : Process World}
     (ran : opt.optimize_program_with_stats p plan = ok (.Ok (q, stats)))
-    (before : CoreToFullSsa.program p external = some input)
-    (after : CoreToFullSsa.program q external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some input)
+    (after : CoreToFullSsa.program (funIndex := none) q external = some target)
     (outside : ScalarPost.ExternalWithoutCode external)
     (checked : ∀ execution : OptimizerPrefix.Execution p plan q stats,
       Nonempty (OptimizerPrefix.StaticInput contract execution external))
@@ -59,8 +59,8 @@ theorem VerifiedOptimizerRun.of_optimize_program_execution_static {World : Type}
     {source input target : FullSsa.Program} {external : Exports} {start : State World}
     {call : ExportedCall} {sourcePoint targetPoint : Point} {process : Process World}
     (ran : opt.optimize_program_with_stats p plan = ok (.Ok (q, stats)))
-    (before : CoreToFullSsa.program p external = some input)
-    (after : CoreToFullSsa.program q external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some input)
+    (after : CoreToFullSsa.program (funIndex := none) q external = some target)
     (outside : ScalarPost.ExternalWithoutCode external)
     (checked : ∀ execution : OptimizerPrefix.Execution p plan q stats,
       Nonempty (OptimizerPrefix.RecordedInput contract execution external))
@@ -84,8 +84,8 @@ theorem VerifiedOptimizerRun.of_optimize_program_fold_cleanup_static {World : Ty
     {source input target : FullSsa.Program} {external : Exports} {start : State World}
     {call : ExportedCall} {sourcePoint targetPoint : Point} {process : Process World}
     (ran : opt.optimize_program_with_stats p plan = ok (.Ok (q, stats)))
-    (before : CoreToFullSsa.program p external = some input)
-    (after : CoreToFullSsa.program q external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some input)
+    (after : CoreToFullSsa.program (funIndex := none) q external = some target)
     (outside : ScalarPost.ExternalWithoutCode external)
     (checked : ∀ execution : OptimizerPrefix.Execution p plan q stats,
       Nonempty (OptimizerPrefix.StaticInput contract execution external))
@@ -111,8 +111,8 @@ theorem VerifiedOptimizerRun.of_optimize_program_plain_static {World : Type} {ru
     {source input target : FullSsa.Program} {external : Exports} {start : State World}
     {call : ExportedCall} {sourcePoint targetPoint : Point} {process : Process World}
     (ran : opt.optimize_program p plan = ok (.Ok q))
-    (before : CoreToFullSsa.program p external = some input)
-    (after : CoreToFullSsa.program q external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some input)
+    (after : CoreToFullSsa.program (funIndex := none) q external = some target)
     (outside : ScalarPost.ExternalWithoutCode external)
     (checked : ∀ {stats : opt.OptStats},
       opt.optimize_program_with_stats p plan = ok (.Ok (q, stats)) →
@@ -134,8 +134,8 @@ theorem VerifiedOptimizerRun.of_optimize_program_plain_with_history {World : Typ
     {source input target : FullSsa.Program} {external : Exports} {start : State World}
     {call : ExportedCall} {sourcePoint targetPoint : Point} {process : Process World}
     (ran : opt.optimize_program p plan = ok (.Ok q))
-    (before : CoreToFullSsa.program p external = some input)
-    (after : CoreToFullSsa.program q external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some input)
+    (after : CoreToFullSsa.program (funIndex := none) q external = some target)
     (outside : ScalarPost.ExternalWithoutCode external)
     (checked : ∀ {stats : opt.OptStats},
       opt.optimize_program_with_stats p plan = ok (.Ok (q, stats)) →

@@ -10,9 +10,9 @@ set_option maxRecDepth 8192
 set_option cbv.maxSteps 600000
 
 def target : LiftSsaExt.Program :=
-  (LiftSsaExt.program compiledProgram ClosureCall.external).get (by with_unfolding_all rfl)
+  (LiftSsaExt.program (funIndex := none) compiledProgram ClosureCall.external).get (by with_unfolding_all rfl)
 
-theorem target_projected : LiftSsaExt.program compiledProgram ClosureCall.external = some target := by
+theorem target_projected : LiftSsaExt.program (funIndex := none) compiledProgram ClosureCall.external = some target := by
   with_unfolding_all rfl
 
 theorem target_exports : target.tables.exports 31 32 3 = .function 0 ∧ target.tables.exports 31 33 1 = .function 10 :=

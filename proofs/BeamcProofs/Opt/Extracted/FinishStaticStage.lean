@@ -87,8 +87,8 @@ structure RowChecks (p : ssa.SsaProgram) (i : Usize) (f cleaned g : ssa.SsaFunct
     (external : Exports) (source : Program) where
   cleanedCode : Program
   resultCode : Program
-  cleanedLowered : CoreToFullSsa.program (replaceFunction p i cleaned) external = some cleanedCode
-  resultLowered : CoreToFullSsa.program (replaceFunction p i g) external = some resultCode
+  cleanedLowered : CoreToFullSsa.program (funIndex := none) (replaceFunction p i cleaned) external = some cleanedCode
+  resultLowered : CoreToFullSsa.program (funIndex := none) (replaceFunction p i g) external = some resultCode
   checkedForward : FinishForwarding.StaticInput cleaned
   first : f ≠ cleaned → ∀ phases : Cleanup.ScheduledExecution f cleaned,
     Nonempty (Cleanup.ScheduledInput p i phases external source)
@@ -104,7 +104,7 @@ def StaticInput (initial : opt.OptRun) (external : Exports) : Prop :=
     BeamcProofs.Opt.Extracted.ValidatedSteps.CleansTo f cleaned →
     BeamcProofs.Opt.Extracted.ValidatedSteps.ForwardsTo cleaned n forwarded →
     BeamcProofs.Opt.Extracted.ValidatedSteps.CleansTo forwarded g →
-    ∀ {source : Program}, CoreToFullSsa.program p external = some source →
+    ∀ {source : Program}, CoreToFullSsa.program (funIndex := none) p external = some source →
     n = 0#u32 ∧ Nonempty (RowChecks p i f cleaned g external source)
 
 /-- The two recorded cleanup boundaries enclose the exact forwarding
@@ -116,9 +116,9 @@ structure BranchRowChecks (p : ssa.SsaProgram) (i : Usize) (f cleaned rewritten 
   cleanedCode : Program
   forwardedCode : Program
   resultCode : Program
-  cleanedLowered : CoreToFullSsa.program (replaceFunction p i cleaned) external = some cleanedCode
-  forwardedLowered : CoreToFullSsa.program (replaceFunction p i rewritten) external = some forwardedCode
-  resultLowered : CoreToFullSsa.program (replaceFunction p i g) external = some resultCode
+  cleanedLowered : CoreToFullSsa.program (funIndex := none) (replaceFunction p i cleaned) external = some cleanedCode
+  forwardedLowered : CoreToFullSsa.program (funIndex := none) (replaceFunction p i rewritten) external = some forwardedCode
+  resultLowered : CoreToFullSsa.program (funIndex := none) (replaceFunction p i g) external = some resultCode
   entries : Gvn.ReferenceExternalEntries (replaceFunction p i cleaned) external
   accepted : ssa.verify.verify_code cleaned = ok 0#u8
   fits : Gvn.instructionCount cleaned.blocks.val < 2 ^ 32
@@ -139,9 +139,9 @@ structure RematRowChecks (p : ssa.SsaProgram) (i : Usize) (f cleaned rewritten g
   cleanedCode : Program
   rematCode : Program
   resultCode : Program
-  cleanedLowered : CoreToFullSsa.program (replaceFunction p i cleaned) external = some cleanedCode
-  rematLowered : CoreToFullSsa.program (replaceFunction p i rewritten) external = some rematCode
-  resultLowered : CoreToFullSsa.program (replaceFunction p i g) external = some resultCode
+  cleanedLowered : CoreToFullSsa.program (funIndex := none) (replaceFunction p i cleaned) external = some cleanedCode
+  rematLowered : CoreToFullSsa.program (funIndex := none) (replaceFunction p i rewritten) external = some rematCode
+  resultLowered : CoreToFullSsa.program (funIndex := none) (replaceFunction p i g) external = some resultCode
   remat : StaticCfg.Cfg cleanedCode rematCode
   first : f ≠ cleaned → ∀ phases : Cleanup.ScheduledExecution f cleaned,
     Nonempty (Cleanup.ScheduledInput p i phases external source)
@@ -161,7 +161,7 @@ def RecordedInput (initial : opt.OptRun) (external : Exports) : Prop :=
     (opt.rewrite.remat_consts unrolled = ok (copies, rewritten) ∨
       (copies = 0#u32 ∧ rewritten = unrolled)) →
     BeamcProofs.Opt.Extracted.ValidatedSteps.CleansTo rewritten g →
-    ∀ {source : Program}, CoreToFullSsa.program p external = some source →
+    ∀ {source : Program}, CoreToFullSsa.program (funIndex := none) p external = some source →
     (count = 0#u32 ∧ Nonempty (RowChecks p i f cleaned g external source)) ∨
     (0#u32 < n ∧ forwarded = rewritten ∧
       Nonempty (BranchRowChecks p i f cleaned rewritten g external source)) ∨
@@ -176,8 +176,8 @@ theorem StaticInput.recorded {initial : opt.OptRun} {external : Exports}
 private theorem cleanup_stage {contract : ProgramPassContract} {p : ssa.SsaProgram}
     {i : Usize} {f g : ssa.SsaFunction} {external : Exports} {source target : Program}
     (selected : p.functions.val[i.val]? = some f) (ran : BeamcProofs.Opt.Extracted.ValidatedSteps.CleansTo f g)
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program (replaceFunction p i g) external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) (replaceFunction p i g) external = some target)
     (outside : ∀ m n a pc, external m n a ≠ .function pc)
     (checked : f ≠ g → ∀ phases : Cleanup.ScheduledExecution f g,
       Nonempty (Cleanup.ScheduledInput p i phases external source)) :
@@ -193,9 +193,9 @@ private theorem row_stage {contract : ProgramPassContract} {initial : opt.OptRun
     {p : ssa.SsaProgram} {i : Usize} {f g : ssa.SsaFunction} {external : Exports} {source : Program}
     (prior : Sweep initial.p p i) (selected : p.functions.val[i.val]? = some f)
     (stages : OptimizerPrefix.FinishRowStages f g)
-    (before : CoreToFullSsa.program p external = some source)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
     (outside : ∀ m n a pc, external m n a ≠ .function pc) (checked : RecordedInput initial external) :
-    ∃ target, CoreToFullSsa.program (replaceFunction p i g) external = some target ∧
+    ∃ target, CoreToFullSsa.program (funIndex := none) (replaceFunction p i g) external = some target ∧
       ProductionOptStage contract source target := by
   obtain ⟨cleaned, rewritten, count, forwarded, unrolled, n, unrolls, _, _,
     first, forward, ⟨edit⟩, unroll, outcome, _, _, last⟩ := stages
@@ -206,7 +206,7 @@ private theorem row_stage {contract : ProgramPassContract} {initial : opt.OptRun
     subst rewritten
     have firstStage : ProductionOptStage contract source row.cleanedCode :=
       cleanup_stage selected first before row.cleanedLowered outside row.first
-    have after : CoreToFullSsa.program (replaceFunction (replaceFunction p i cleaned) i g) external =
+    have after : CoreToFullSsa.program (funIndex := none) (replaceFunction (replaceFunction p i cleaned) i g) external =
         some row.resultCode := by
       rw [Cleanup.replace_twice]
       exact row.resultLowered
@@ -216,18 +216,18 @@ private theorem row_stage {contract : ProgramPassContract} {initial : opt.OptRun
       ⟨fun runtime valid => (firstStage.sound runtime valid).trans (lastStage.sound runtime valid)⟩⟩
   · have firstStage : ProductionOptStage contract source row.cleanedCode :=
       cleanup_stage selected first before row.cleanedLowered outside row.first
-    have after : CoreToFullSsa.program (replaceFunction (replaceFunction p i rewritten) i g) external =
+    have after : CoreToFullSsa.program (funIndex := none) (replaceFunction (replaceFunction p i rewritten) i g) external =
         some row.resultCode := by
       rw [Cleanup.replace_twice]
       exact row.resultLowered
     have lastStage : ProductionOptStage contract row.forwardedCode row.resultCode :=
       cleanup_stage (Cleanup.replace_selected selected _) last row.forwardedLowered after outside row.last
     have forwardedStage : ProductionOptStage contract row.cleanedCode row.forwardedCode := by
-      have after : CoreToFullSsa.program
+      have after : CoreToFullSsa.program (funIndex := none)
           { replaceFunction p i cleaned with functions := (replaceFunction p i cleaned).functions.set i forwarded }
             external = some row.forwardedCode := by
         rw [same]
-        change CoreToFullSsa.program (replaceFunction (replaceFunction p i cleaned) i rewritten) external = _
+        change CoreToFullSsa.program (funIndex := none) (replaceFunction (replaceFunction p i cleaned) i rewritten) external = _
         rw [Cleanup.replace_twice]
         exact row.forwardedLowered
       exact ⟨fun runtime _ => ForwardAlias.forward_sound runtime edit moved
@@ -241,7 +241,7 @@ private theorem row_stage {contract : ProgramPassContract} {initial : opt.OptRun
       cleanup_stage selected first before row.cleanedLowered outside row.first
     have rematStage : ProductionOptStage contract row.cleanedCode row.rematCode :=
       row.remat.stage row.cleanedLowered row.rematLowered
-    have after : CoreToFullSsa.program (replaceFunction (replaceFunction p i rewritten) i g) external =
+    have after : CoreToFullSsa.program (funIndex := none) (replaceFunction (replaceFunction p i rewritten) i g) external =
         some row.resultCode := by
       rw [Cleanup.replace_twice]
       exact row.resultLowered
@@ -254,9 +254,9 @@ private theorem row_stage {contract : ProgramPassContract} {initial : opt.OptRun
 private theorem sweep_stage {contract : ProgramPassContract} {initial : opt.OptRun}
     {p : ssa.SsaProgram} {i : Usize} {external : Exports} {source : Program}
     {sweep : Sweep initial.p p i} (history : OptimizerPrefix.FinishSweepHistory sweep)
-    (before : CoreToFullSsa.program initial.p external = some source)
+    (before : CoreToFullSsa.program (funIndex := none) initial.p external = some source)
     (outside : ∀ m n a pc, external m n a ≠ .function pc) (checked : RecordedInput initial external) :
-    ∃ target, CoreToFullSsa.program p external = some target ∧ ProductionOptStage contract source target := by
+    ∃ target, CoreToFullSsa.program (funIndex := none) p external = some target ∧ ProductionOptStage contract source target := by
   induction history with
   | start => exact ⟨source, before, .ofIdentity contract rfl⟩
   | @step _ _ _ _ _ prior selected _ _ _ stages ih =>
@@ -268,9 +268,9 @@ theorem stage_from_history {contract : ProgramPassContract} {run : opt.OptRun}
     {plan : witness.ProgramWitness} {original output : ssa.SsaProgram} {stats : opt.OptStats}
     {external : Exports} {source initial target : Program}
     (history : OptimizerPrefix.FinishHistory run original plan output stats)
-    (before : CoreToFullSsa.program original external = some source)
-    (atFinish : CoreToFullSsa.program run.p external = some initial)
-    (after : CoreToFullSsa.program output external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) original external = some source)
+    (atFinish : CoreToFullSsa.program (funIndex := none) run.p external = some initial)
+    (after : CoreToFullSsa.program (funIndex := none) output external = some target)
     (earlier : ProductionOptStage contract source initial)
     (outside : ∀ m n a pc, external m n a ≠ .function pc)
     (checked : RecordedInput run external) : ProductionOptStage contract source target := by
@@ -290,9 +290,9 @@ theorem stage {contract : ProgramPassContract} {run : opt.OptRun} {plan : witnes
     {original output : ssa.SsaProgram} {stats : opt.OptStats} {external : Exports}
     {source initial target : Program}
     (ran : opt.opt_finish run original plan = ok (output, stats))
-    (before : CoreToFullSsa.program original external = some source)
-    (atFinish : CoreToFullSsa.program run.p external = some initial)
-    (after : CoreToFullSsa.program output external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) original external = some source)
+    (atFinish : CoreToFullSsa.program (funIndex := none) run.p external = some initial)
+    (after : CoreToFullSsa.program (funIndex := none) output external = some target)
     (earlier : ProductionOptStage contract source initial)
     (outside : ∀ m n a pc, external m n a ≠ .function pc)
     (checked : StaticInput run external) : ProductionOptStage contract source target :=

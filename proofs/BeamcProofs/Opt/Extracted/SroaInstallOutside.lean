@@ -150,8 +150,8 @@ theorem AppliedOne.layout_injective {m x y : Nat} (outX : ¬ out.InOriginal ⟨m
 section Code
 
 variable {external : Exports} {source target : Program}
-  (lowS : CoreToFullSsa.program out.appendedProgram external = some source)
-  (lowT : CoreToFullSsa.program out.installedProgram (out.layout.exports external) = some target)
+  (lowS : CoreToFullSsa.program (funIndex := none) out.appendedProgram external = some source)
+  (lowT : CoreToFullSsa.program (funIndex := none) out.installedProgram (out.layout.exports external) = some target)
 include lowS lowT
 
 omit lowT in
@@ -190,7 +190,7 @@ theorem AppliedOne.outside_block (consistent : CaptureConsistent p) {m pc : Nat}
     ((source.blocks m)[pc]? = none ∧ (target.blocks m)[out.layout m pc]? = none) ∨
     ∃ (g : ssa.SsaFunction) (b : Nat) (code : ReferenceFunctionCode source g b) (block : Block),
       (g, b) ∈ moduleLayout out.appendedProgram m ∧ ¬ (m = out.module ∧ b = out.base) ∧ g.mod_atom.val = m ∧
-      code.link = programLink out.appendedProgram ∧ code.resolve = (fun _ => none) ∧
+      code.link = programLink (funIndex := none) out.appendedProgram ∧ code.resolve = (fun _ => none) ∧
       b ≤ pc ∧ pc < b + width g ∧ (source.blocks m)[pc]? = some block ∧
       ReferenceInstructionAt code pc block ∧
       (target.blocks m)[out.layout m pc]? = some (rewriteBlock (out.layout m) id block) := by

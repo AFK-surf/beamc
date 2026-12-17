@@ -15,7 +15,7 @@ local elab "referenceHelper%" helper:ident : term => do
 occurs in MakeFun. The recorded signature accounts for all its parameters. -/
 theorem closure_declared_of_funs {core : ssa.SsaProgram}
     {program : Program} {entry : LocalFunEntry} {m id : Nat}
-    (funs : program.funs = (CoreToFullSsa.programLink core).funs)
+    (funs : program.funs = (CoreToFullSsa.programLink (funIndex := none) core).funs)
     (resolved : program.funs m id = some entry) :
     ∃ f : ssa.SsaFunction, core.functions.val[id]? = some f ∧ f.id.val = id ∧ f.mod_atom.val = m ∧
       entry.signature.arity + entry.signature.captures = f.param_types.val.length ∧
@@ -28,7 +28,7 @@ theorem closure_declared_of_funs {core : ssa.SsaProgram}
 
 theorem fold_linked_closure_declared {core : ssa.SsaProgram} {external : Exports}
     {program : Program} {entry : LocalFunEntry} {m id : Nat}
-    (built : CoreToFullSsa.program core external = some program)
+    (built : CoreToFullSsa.program (funIndex := none) core external = some program)
     (resolved : program.funs m id = some entry) :
     ∃ f : ssa.SsaFunction, core.functions.val[id]? = some f ∧ f.id.val = id ∧ f.mod_atom.val = m ∧
       entry.signature.arity + entry.signature.captures = f.param_types.val.length ∧
@@ -51,7 +51,7 @@ theorem ScopedFacts.enter_declared_closure {core : ssa.SsaProgram} {external : E
     {facts : opt.facts.Facts} {program : Program} {f : ssa.SsaFunction}
     {base m id : Nat} {entry : LocalFunEntry} {code : Gvn.ReferenceFunctionCode program f base}
     {table : alloc.vec.Vec witness.ValFact} {args : List FullVal} {process : Process World}
-    (built : CoreToFullSsa.program core external = some program)
+    (built : CoreToFullSsa.program (funIndex := none) core external = some program)
     (declared : ClosureParameterClaims core facts)
     (resolved : program.funs m id = some entry)
     (atFunction : core.functions.val[id]? = some f)
@@ -78,7 +78,7 @@ theorem ScopedFacts.enter_local_closure_call {core : ssa.SsaProgram} {external :
     {m id arity : Nat} {entry : LocalFunEntry} {code : Gvn.ReferenceFunctionCode program f entry.pc}
     {table : alloc.vec.Vec witness.ValFact} {args captures : List FullVal}
     {before after : State World} {runtime : Runtime World} {trace : Trace} {mode : CallMode}
-    (built : CoreToFullSsa.program core external = some program)
+    (built : CoreToFullSsa.program (funIndex := none) core external = some program)
     (declared : ClosureParameterClaims core facts)
     (resolved : program.funs m id = some entry)
     (atFunction : core.functions.val[id]? = some f)

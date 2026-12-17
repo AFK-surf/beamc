@@ -58,7 +58,7 @@ private theorem relocated_continuation {source target : ssa.SsaFunction}
 theorem DceExecution.linkRelocation {input optimized : ssa.SsaProgram} {index : Usize}
     (run : DceExecution input optimized index) (preserves : checkClosureDeclarations input optimized = true) :
     ReferenceLinkRelocation run.edit.pcLayout run.original run.updated
-      (Extracted.CoreToFullSsa.programLink input) (Extracted.CoreToFullSsa.programLink optimized) := by
+      (Extracted.CoreToFullSsa.programLink (funIndex := none) input) (Extracted.CoreToFullSsa.programLink (funIndex := none) optimized) := by
   refine ⟨run.edit.header.modAtom, run.edit.linked_callee, run.edit.linked_export_ids, ?_,
     run.edit.linked_literals, by first | rfl | (exact moved.funIndex) | (exact relocation.funIndex)⟩
   · rw [run.linked_closures preserves]
@@ -68,9 +68,9 @@ theorem DceExecution.retained_lowering {input optimized : ssa.SsaProgram} {index
     (run : DceExecution input optimized index) (preserves : checkClosureDeclarations input optimized = true)
     {entry : List ssa.ValId} {instruction : ssa.SsaInstr} {block : Block}
     (lowered : Extracted.CoreToFullSsa.instr run.original run.edit.referenceBase entry instruction
-      (Extracted.CoreToFullSsa.programLink input) = some block) :
+      (Extracted.CoreToFullSsa.programLink (funIndex := none) input) = some block) :
     Extracted.CoreToFullSsa.instr run.updated run.edit.referenceBase entry instruction
-      (Extracted.CoreToFullSsa.programLink optimized) =
+      (Extracted.CoreToFullSsa.programLink (funIndex := none) optimized) =
       some (rewriteBlock (run.edit.pcLayout run.original.mod_atom.val) id block) := by
   obtain ⟨exit, found⟩ := successful_instruction_continuation lowered
   have stays := relocated_continuation run.selection (run.edit.pcLayout run.original.mod_atom.val) found
@@ -178,9 +178,9 @@ theorem DceExecution.terminator_lowering {input optimized : ssa.SsaProgram} {ind
     (atSource : run.original.blocks.val[row]? = some source)
     (atTarget : run.updated.blocks.val[row]? = some target)
     (lowered : Extracted.CoreToFullSsa.term run.original run.edit.referenceBase entry (fun _ => none)
-      source.term (Extracted.CoreToFullSsa.programLink input) = some old) :
+      source.term (Extracted.CoreToFullSsa.programLink (funIndex := none) input) = some old) :
     (Extracted.CoreToFullSsa.term run.updated run.edit.referenceBase entry (fun _ => none)
-      target.term (Extracted.CoreToFullSsa.programLink optimized)).map Block.control =
+      target.term (Extracted.CoreToFullSsa.programLink (funIndex := none) optimized)).map Block.control =
       some (loweredExit (run.edit.pcLayout run.original.mod_atom.val)
         (liveSlot run.selection.live entry) source.term old) := by
   have rows := (parameter_sweep run.selection fit supported).1

@@ -124,10 +124,10 @@ theorem sweep_placement (sourceAt : core.functions.val[fi.val]? = some g) (sweep
 
 /-- The linker tables of the two programs agree by the identity for every function. -/
 theorem sweep_program_link (sourceAt : core.functions.val[fi.val]? = some g) (sweep : Sweep g g' moves)
-    {external : Exports} {source : Program} (lowered : CoreToFullSsa.program core external = some source)
+    {external : Exports} {source : Program} (lowered : CoreToFullSsa.program (funIndex := none) core external = some source)
     (h : ssa.SsaFunction) :
-    ReferenceLinkRelocation (fun _ => id) h h (CoreToFullSsa.programLink core)
-      (CoreToFullSsa.programLink (sweptProgram core fi g')) := by
+    ReferenceLinkRelocation (fun _ => id) h h (CoreToFullSsa.programLink (funIndex := none) core)
+      (CoreToFullSsa.programLink (funIndex := none) (sweptProgram core fi g')) := by
   let run := sweepReplacement sourceAt sweep
   have relocates := sweep_relocates sourceAt sweep
   refine ⟨rfl, run.linked_callee relocates, run.linked_export_ids, ?_, run.linked_literals, by first | rfl | (exact moved.funIndex) | (exact relocation.funIndex)⟩
@@ -137,8 +137,8 @@ theorem sweep_program_link (sourceAt : core.functions.val[fi.val]? = some g) (sw
 /-- **Outside the swept function the code is the same.** -/
 theorem sweep_outside_code (sourceAt : core.functions.val[fi.val]? = some g) (sweep : Sweep g g' moves)
     {external : Exports} {source target : Program}
-    (lowered : CoreToFullSsa.program core external = some source)
-    (after : CoreToFullSsa.program (sweptProgram core fi g') external = some target) {m pc : Nat}
+    (lowered : CoreToFullSsa.program (funIndex := none) core external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) (sweptProgram core fi g') external = some target) {m pc : Nat}
     (outside : ¬ (m = g.mod_atom.val ∧ (sweepReplacement sourceAt sweep).referenceBase ≤ pc ∧
       pc < blockPc g (sweepReplacement sourceAt sweep).referenceBase g.blocks.val.length)) :
     (target.blocks m)[pc]? = (source.blocks m)[pc]? := by
@@ -291,7 +291,7 @@ theorem entry_rel (sourceAt : core.functions.val[fi.val]? = some g) (sweep : Swe
 
 /-- The code of a lowered program reads its local call targets from function starts. -/
 theorem lowered_direct_entry {external : Exports} {program : Program}
-    (lowered : CoreToFullSsa.program core external = some program) {m pc : Nat} {blk : Block}
+    (lowered : CoreToFullSsa.program (funIndex := none) core external = some program) {m pc : Nat} {blk : Block}
     (read : (program.blocks m)[pc]? = some blk) : DirectEntry core m blk := by
   obtain ⟨h, b, code, _, moduleH, _, resolve, link, low, atOffset⟩ := linked_reference_pc_origin lowered read
   have contains : code.cfg.contains pc := by
@@ -305,7 +305,7 @@ theorem lowered_direct_entry {external : Exports} {program : Program}
 
 theorem sweep_calls_fixed (sourceAt : core.functions.val[fi.val]? = some g) (sweep : Sweep g g' moves)
     (zero : ∃ blk, g.blocks.val[0]? = some blk) {external : Exports} {program : Program}
-    (lowered : CoreToFullSsa.program core external = some program) {m pc : Nat} {term : Term}
+    (lowered : CoreToFullSsa.program (funIndex := none) core external = some program) {m pc : Nat} {term : Term}
     (read : (program.blocks m)[pc]? = some (.control term)) :
     SinkLock.CallsFixed (SweepRel sweep (sweepReplacement sourceAt sweep).referenceBase) m term := by
   have direct := lowered_direct_entry lowered read
@@ -318,8 +318,8 @@ theorem sweep_calls_fixed (sourceAt : core.functions.val[fi.val]? = some g) (swe
 theorem sweep_tables (sourceAt : core.functions.val[fi.val]? = some g) (sweep : Sweep g g' moves)
     (zero : ∃ blk, g.blocks.val[0]? = some blk) {external : Exports} {source target : Program}
     (entries : ReferenceExternalEntries core external)
-    (lowered : CoreToFullSsa.program core external = some source)
-    (after : CoreToFullSsa.program (sweptProgram core fi g') external = some target) :
+    (lowered : CoreToFullSsa.program (funIndex := none) core external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) (sweptProgram core fi g') external = some target) :
     SinkLock.SameTables (SweepRel sweep (sweepReplacement sourceAt sweep).referenceBase) source target := by
   let run := sweepReplacement sourceAt sweep
   have identity : PcLayout.exports (fun _ => id) external = external := by
@@ -344,7 +344,7 @@ theorem sweep_tables (sourceAt : core.functions.val[fi.val]? = some g) (sweep : 
 /-- Every successor of a PC outside the swept function stays outside it. -/
 theorem sweep_outside_successor (sourceAt : core.functions.val[fi.val]? = some g) (sweep : Sweep g g' moves)
     {external : Exports} {program : Program}
-    (lowered : CoreToFullSsa.program core external = some program) {m pc : Nat} {blk : Block}
+    (lowered : CoreToFullSsa.program (funIndex := none) core external = some program) {m pc : Nat} {blk : Block}
     (read : (program.blocks m)[pc]? = some blk)
     (outside : ¬ SweepRange (g := g) (sweepReplacement sourceAt sweep).referenceBase ⟨m, pc⟩)
     {next : Nat} {writes : List Nat} (member : (next, writes) ∈ referenceSuccessors pc blk) :
@@ -410,8 +410,8 @@ theorem sweepLive_outside (sweep : Sweep g g' moves) {base : Nat} {entry : List 
 theorem sweep_outside_lock (sourceAt : core.functions.val[fi.val]? = some g) (sweep : Sweep g g' moves)
     (zero : ∃ blk, g.blocks.val[0]? = some blk) {external : Exports} {source target : Program}
     (entries : ReferenceExternalEntries core external)
-    (lowered : CoreToFullSsa.program core external = some source)
-    (after : CoreToFullSsa.program (sweptProgram core fi g') external = some target)
+    (lowered : CoreToFullSsa.program (funIndex := none) core external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) (sweptProgram core fi g') external = some target)
     {entry : List ssa.ValId} (runtime : Runtime World) {s t : State World}
     (related : SinkLock.Related (SweepRel sweep (sweepReplacement sourceAt sweep).referenceBase)
       (SweepLive sweep (sweepReplacement sourceAt sweep).referenceBase entry) s t)

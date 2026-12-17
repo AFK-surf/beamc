@@ -45,8 +45,8 @@ structure ProductionMerge where
   selected : original.functions.val[index.val]? = some source
   mergedBlocks : opt.rewrite.merge_blocks source = ok (count, target)
   writeback : optimized = { original with functions := original.functions.set index target }
-  linked : LiftSsaExt.program original externals = some lifted
-  linkedOptimized : LiftSsaExt.program optimized externals = some merged
+  linked : LiftSsaExt.program (funIndex := none) original externals = some lifted
+  linkedOptimized : LiftSsaExt.program (funIndex := none) optimized externals = some merged
 
 theorem ProductionMerge.function_rows (build : ProductionMerge) :
     lift_program_functions build.beam build.plan.ctx build.plan.literals =

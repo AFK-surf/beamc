@@ -511,7 +511,7 @@ theorem region_targets {p : ssa.SsaProgram} {external : Exports} {program : Full
 open BeamcProofs.Opt.Extracted.CoreToFullSsa.Internal (moduleLayout) in
 /-- **`Confined.outside`**: a row of the module outside the region never continues into it. -/
 theorem region_outside {p : ssa.SsaProgram} {external : Exports} {program : FullSsa.Program}
-    (built : programExt p external = some program)
+    (built : programExt (funIndex := none) p external = some program)
     {f : ssa.SsaFunction} {base : Nat} (placed : ModuleFunctionAt p f base)
     (code : ExtFunctionCode program f base) (fresh : Nat → Prop) :
     let R := funcRegion f base code.compiled.size fresh

@@ -23,8 +23,8 @@ def AllReady (fs : Functions) : Prop := ∀ f ∈ fs.val, FunctionReady f
 
 /-- What every program along the plan sequence keeps. -/
 structure PlanReady (targets : Nat → Prop) (external : Exports) (p : ssa.SsaProgram) : Prop where
-  lowers : ∃ source, program p external = some source
-  exportsKnown : ∀ m n a id, (programLink p).exportId m n a = some id → id.val < p.functions.val.length
+  lowers : ∃ source, program (funIndex := none) p external = some source
+  exportsKnown : ∀ m n a id, (programLink (funIndex := none) p).exportId m n a = some id → id.val < p.functions.val.length
   functions : AllReady p.functions
   terms : TupleTerm p.functions
   selected : LocalTargets targets p.functions
@@ -186,7 +186,7 @@ theorem sroa_lowering {facts updated : opt.facts.Facts}
     {external : Exports} (start : PlanReady (PlanTargets plans) external p)
     (room : ∀ {callers : Callers} {j : Usize} {t : ssa.SsaProgram}, PlanSequence plans callers p j t →
       Room t.functions ∧ t.functions.val.length < 2 ^ 32) :
-    ∃ target, program q external = some target := by
+    ∃ target, program (funIndex := none) q external = some target := by
   obtain ⟨_, callers, _, sequence⟩ := production_sequence run
   exact (sequence.ready room start).lowers
 

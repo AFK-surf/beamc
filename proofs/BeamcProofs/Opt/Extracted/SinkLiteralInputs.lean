@@ -106,12 +106,12 @@ private theorem scoped_raw_literal
 theorem RawLiteralBoxInputs.readable
     {p : ssa.SsaProgram} {fi : Usize} {f : ssa.SsaFunction} {source : Program} {external : Exports}
     (fragment : RawLiteralBoxInputs f) (selected : p.functions.val[fi.val]? = some f)
-    (before : CoreToFullSsa.program p external = some source)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
     (entries : ReferenceExternalEntries p external)
     (verified : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     (runtime : Runtime World) :
-    BoxReadable runtime source f (historyBase selected) (entryParams f) (CoreToFullSsa.programLink p) := by
+    BoxReadable runtime source f (historyBase selected) (entryParams f) (CoreToFullSsa.programLink (funIndex := none) p) := by
   let base := historyBase selected
   obtain ⟨code, resolve, link⟩ :=
     linked_reference_function_at before (List.mem_of_getElem? selected)
@@ -155,12 +155,12 @@ theorem RawLiteralBoxInputs.readable
 theorem LiteralBoxInputs.readable
     {p : ssa.SsaProgram} {fi : Usize} {f : ssa.SsaFunction} {source : Program} {external : Exports}
     (fragment : LiteralBoxInputs f) (selected : p.functions.val[fi.val]? = some f)
-    (before : CoreToFullSsa.program p external = some source)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
     (entries : ReferenceExternalEntries p external)
     (verified : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     (runtime : Runtime World) :
-    BoxReadable runtime source f (historyBase selected) (entryParams f) (CoreToFullSsa.programLink p) :=
+    BoxReadable runtime source f (historyBase selected) (entryParams f) (CoreToFullSsa.programLink (funIndex := none) p) :=
   RawLiteralBoxInputs.readable fragment.raw selected before entries verified fits edgesFit runtime
 
 end BeamcProofs.Opt.Extracted.SinkLayout
@@ -178,8 +178,8 @@ theorem ProductionOptStage.ofSinkRawLiteralInputs {contract : ProgramPassContrac
     (run : opt.sink.sink_boxes f = ok (moves, output))
     (selected : p.functions.val[fi.val]? = some f)
     (replace : q = {p with functions := p.functions.set fi output})
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program q external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) q external = some target)
     (entries : ReferenceExternalEntries p external)
     (verified : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
@@ -195,8 +195,8 @@ theorem ProductionOptStage.ofSinkLiteralInputs {contract : ProgramPassContract}
     (run : opt.sink.sink_boxes f = ok (moves, output))
     (selected : p.functions.val[fi.val]? = some f)
     (replace : q = {p with functions := p.functions.set fi output})
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program q external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) q external = some target)
     (entries : ReferenceExternalEntries p external)
     (verified : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)

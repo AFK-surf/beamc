@@ -293,7 +293,7 @@ theorem return_to_caller_steps (runtime : Runtime World) (beamProgram : FullBeam
 entry and return slot selected by the actual projected function. -/
 theorem linked_local_call_position {p : ssa.SsaProgram} {code : FullSsa.Program}
     {external : Exports} {f callee : ssa.SsaFunction} {blocks : alloc.vec.Vec ssa.SsaBlock}
-    (installed : f ∈ p.functions.val) (projected : CoreToFullSsa.program p external = some code)
+    (installed : f ∈ p.functions.val) (projected : CoreToFullSsa.program (funIndex := none) p external = some code)
     (fits : blocks.val.length < ssa.verify.NONE.val)
     (compacted : ssa.verify.compact_and_mark_loops_core blocks = ok (.Ok f.blocks))
     {blockIndex instrIndex pc : Nat} {original : ssa.SsaBlock} {id : ssa.FuncId}
@@ -301,7 +301,7 @@ theorem linked_local_call_position {p : ssa.SsaProgram} {code : FullSsa.Program}
     (row : blocks.val[blockIndex]? = some original)
     (reached : LiftReachability.Reachable blocks blockIndex)
     (read : original.instrs.val[instrIndex]? = some (.CallDirect dsts id args none))
-    (resolved : (CoreToFullSsa.programLink p).callee id = some (callee, pc))
+    (resolved : (CoreToFullSsa.programLink (funIndex := none) p).callee id = some (callee, pc))
     (sameModule : callee.mod_atom.val = f.mod_atom.val) (boxed : callee.conv = .Boxed)
     (arity : callee.param_types.val.length = args.val.length)
     (results : callee.ret_types.val.length = dsts.val.length) :
@@ -318,7 +318,7 @@ theorem linked_local_call_position {p : ssa.SsaProgram} {code : FullSsa.Program}
 the exact call mode and operands through compaction and linking. -/
 theorem linked_external_tail_position {p : ssa.SsaProgram} {code : FullSsa.Program}
     {external : Exports} {f : ssa.SsaFunction} {blocks : alloc.vec.Vec ssa.SsaBlock}
-    (installed : f ∈ p.functions.val) (projected : CoreToFullSsa.program p external = some code)
+    (installed : f ∈ p.functions.val) (projected : CoreToFullSsa.program (funIndex := none) p external = some code)
     (fits : blocks.val.length < ssa.verify.NONE.val)
     (compacted : ssa.verify.compact_and_mark_loops_core blocks = ok (.Ok f.blocks))
     {i : Nat} {original : ssa.SsaBlock} {args : alloc.vec.Vec ssa.ValId}

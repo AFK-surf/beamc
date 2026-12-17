@@ -563,8 +563,8 @@ theorem replace_lowers {p : ssa.SsaProgram} {fi : Usize} {f g : ssa.SsaFunction}
     (pAt : p.functions.val[fi.val]? = some f) (header : SameCallee (f, 0) (g, 0)) (ident : g.id = f.id)
     (same : SameShape f g) (rows : RowsMovedChecks f g)
     {external : Exports} {source : FullSsa.Program}
-    (lowered : BeamcProofs.Opt.Extracted.CoreToFullSsa.program p external = some source) :
-    ∃ target, BeamcProofs.Opt.Extracted.CoreToFullSsa.program (BeamcProofs.Opt.Extracted.Pipeline.replaceFunction p fi g) external = some target := by
+    (lowered : BeamcProofs.Opt.Extracted.CoreToFullSsa.program (funIndex := none) p external = some source) :
+    ∃ target, BeamcProofs.Opt.Extracted.CoreToFullSsa.program (funIndex := none) (BeamcProofs.Opt.Extracted.Pipeline.replaceFunction p fi g) external = some target := by
   have captures := captureCounts_set_lookup_eq_of_keys pAt rfl lowered (by
       intro k v member
       obtain ⟨rg, inG, inRow⟩ := List.mem_flatMap.mp member

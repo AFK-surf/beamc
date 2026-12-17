@@ -125,8 +125,8 @@ theorem forward_certified {World : Type} (runtime : Runtime World) {input : ssa.
     {f out : ssa.SsaFunction} {n : U32} {external : Exports} {source target : Program}
     (forwarding : ForwardRewrite.Forwarding f out n) (moved : 0#u32 < n)
     (sourceAt : input.functions.val[fi.val]? = some f)
-    (before : CoreToFullSsa.program input external = some source)
-    (after : CoreToFullSsa.program { input with functions := input.functions.set fi out } external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) input external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) { input with functions := input.functions.set fi out } external = some target)
     (entries : ReferenceExternalEntries input external)
     (accepted : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
@@ -196,8 +196,8 @@ theorem forward_sound {World : Type} (runtime : Runtime World) {input : ssa.SsaP
     {f out : ssa.SsaFunction} {n : U32} {external : Exports} {source target : Program}
     (forwarding : ForwardRewrite.Forwarding f out n) (moved : 0#u32 < n)
     (sourceAt : input.functions.val[fi.val]? = some f)
-    (before : CoreToFullSsa.program input external = some source)
-    (after : CoreToFullSsa.program { input with functions := input.functions.set fi out } external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) input external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) { input with functions := input.functions.set fi out } external = some target)
     (entries : ReferenceExternalEntries input external)
     (accepted : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)

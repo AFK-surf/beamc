@@ -88,7 +88,7 @@ structure TailChecks (p : ssa.SsaProgram) (fi : Usize) : Prop where
   instructionsFit : ∀ f, p.functions.val[fi.val]? = some f →
     (f.blocks.val.map (fun row => row.instrs.val.length)).sum < 2 ^ 32
   ids : FunctionIds p
-  arity : ∀ m n a id, (CoreToFullSsa.programLink p).exportId m n a = some id →
+  arity : ∀ m n a id, (CoreToFullSsa.programLink (funIndex := none) p).exportId m n a = some id →
     id.val = fi.val → ∀ f, p.functions.val[fi.val]? = some f → a = f.param_types.val.length
   valuesFit : ∀ f entry, p.functions.val[fi.val]? = some f → f.blocks.val[0]? = some entry →
     f.val_types.val.length + entry.params.val.length ≤ U32.max
@@ -108,7 +108,7 @@ structure HoistChecks (p : ssa.SsaProgram) (fi : Usize) (f g : ssa.SsaFunction) 
     (row.instrs.val.filter (fun instr => (Bsm.allInstrDests instr).isEmpty)).length + 2 ≤ 2 ^ 31
   room : Bsm.HoistRoom g
   ids : FunctionIds p
-  arity : ∀ m n a id, (CoreToFullSsa.programLink p).exportId m n a = some id →
+  arity : ∀ m n a id, (CoreToFullSsa.programLink (funIndex := none) p).exportId m n a = some id →
     id.val = fi.val → a = f.param_types.val.length
 
 structure RowChecks {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts}
@@ -117,16 +117,16 @@ structure RowChecks {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.
   convertedCode : Program
   hoistedCode : Program
   resultCode : Program
-  resumedLowered : CoreToFullSsa.program (replaceFunction p fi row.resumed) external = some resumedCode
-  convertedLowered : CoreToFullSsa.program row.converted external = some convertedCode
+  resumedLowered : CoreToFullSsa.program (funIndex := none) (replaceFunction p fi row.resumed) external = some resumedCode
+  convertedLowered : CoreToFullSsa.program (funIndex := none) row.converted external = some convertedCode
   hoistedLowered :
-    CoreToFullSsa.program (replaceFunction row.converted fi row.hoisted) external = some hoistedCode
-  resultLowered : CoreToFullSsa.program q external = some resultCode
+    CoreToFullSsa.program (funIndex := none) (replaceFunction row.converted fi row.hoisted) external = some hoistedCode
+  resultLowered : CoreToFullSsa.program (funIndex := none) q external = some resultCode
   /-- `bsm::resume_known_starts` (a `BsStartMatch` on a value that is a match context on every
   execution is that value and never fails, spec `Prim.eval .bsStartMatch`) is assumed to preserve
   the program: a named premise, row 19 of `Top.OptimizerInputs`. -/
   resume : row.original ≠ row.resumed → ∀ {contract : ProgramPassContract} {source : Program},
-    CoreToFullSsa.program p external = some source → ProductionOptStage contract source resumedCode
+    CoreToFullSsa.program (funIndex := none) p external = some source → ProductionOptStage contract source resumedCode
   tail : replaceFunction p fi row.resumed ≠ row.converted → TailChecks (replaceFunction p fi row.resumed) fi
   hoist : row.beforeHoist ≠ row.hoisted → HoistChecks row.converted fi row.beforeHoist row.hoisted
   cleanup : row.hoisted ≠ row.resultFunction →
@@ -149,12 +149,12 @@ copy of its callee whose returns jump to the caller's resumption. -/
 structure AcceptedInline (initial start : opt.OptRun) (external : Exports) (source : Program) where
   count : initial.st.inlined < start.st.inlined
   code : Program
-  lowered : CoreToFullSsa.program start.p external = some code
+  lowered : CoreToFullSsa.program (funIndex := none) start.p external = some code
   rows : StaticCfg.Cfg source code
 
 def RecordedInlineInput (initial : opt.OptRun) (external : Exports) : Prop :=
   ∀ {start : opt.OptRun} {source : Program},
-    opt.opt_inline initial = ok start → CoreToFullSsa.program initial.p external = some source →
+    opt.opt_inline initial = ok start → CoreToFullSsa.program (funIndex := none) initial.p external = some source →
     start.p = initial.p ∨ Nonempty (AcceptedInline initial start external source)
 
 def RecordedTcoInput (initial : opt.OptRun) (external : Exports) : Prop :=
@@ -189,8 +189,8 @@ theorem StaticInput.recorded {initial : opt.OptRun} {external : Exports}
 
 private theorem same_lowering {contract : ProgramPassContract} {p : ssa.SsaProgram}
     {external : Exports} {source target : Program}
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program p external = some target) :
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) p external = some target) :
     ProductionOptStage contract source target :=
   .ofIdentity contract (Option.some.inj (before.symm.trans after))
 
@@ -199,7 +199,7 @@ private theorem row_stage {contract : ProgramPassContract}
     {external : Exports} {source : Program}
     (row : Row p q fi facts next) (cleanupStages : row.CleanupStages)
     (checks : RowChecks row external)
-    (before : CoreToFullSsa.program p external = some source)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
     (outside : ∀ m n a pc, external m n a ≠ .function pc) :
     ProductionOptStage contract source checks.resultCode := by
   have resume : ProductionOptStage contract source checks.resumedCode := by
@@ -244,10 +244,10 @@ private theorem row_stage {contract : ProgramPassContract}
 theorem stage_history_sound {contract : ProgramPassContract}
     {initial last : opt.OptRun} {fi : Usize} {external : Exports} {source : Program}
     {history : History initial last fi} (stages : StageHistory history)
-    (before : CoreToFullSsa.program initial.p external = some source)
+    (before : CoreToFullSsa.program (funIndex := none) initial.p external = some source)
     (outside : ∀ m n a pc, external m n a ≠ .function pc)
     (checked : StaticInput initial external) :
-    ∃ code, CoreToFullSsa.program last.p external = some code ∧ ProductionOptStage contract source code := by
+    ∃ code, CoreToFullSsa.program (funIndex := none) last.p external = some code ∧ ProductionOptStage contract source code := by
   induction stages with
   | start => exact ⟨source, before, .ofIdentity contract rfl⟩
   | @step _ _ _ _ _ _ prior inBounds actual _ _ row cleanup ih =>
@@ -260,10 +260,10 @@ theorem stage_history_sound {contract : ProgramPassContract}
 theorem history_stage {contract : ProgramPassContract}
     {initial last : opt.OptRun} {fi : Usize} {external : Exports} {source : Program}
     (history : History initial last fi)
-    (before : CoreToFullSsa.program initial.p external = some source)
+    (before : CoreToFullSsa.program (funIndex := none) initial.p external = some source)
     (outside : ∀ m n a pc, external m n a ≠ .function pc)
     (checked : StaticInput initial external) :
-    ∃ code, CoreToFullSsa.program last.p external = some code ∧ ProductionOptStage contract source code :=
+    ∃ code, CoreToFullSsa.program (funIndex := none) last.p external = some code ∧ ProductionOptStage contract source code :=
   stage_history_sound history.with_stages before outside checked
 
 end BeamcProofs.Opt.Extracted.InlineTco
@@ -276,8 +276,8 @@ open Spec FullMachine FullSsa Extracted
 theorem ProductionOptStage.ofInlineTcoExecution {contract : ProgramPassContract}
     {initial out : opt.OptRun} {external : Exports} {source target : Program}
     (execution : InlineTco.Execution initial out)
-    (before : CoreToFullSsa.program initial.p external = some source)
-    (after : CoreToFullSsa.program out.p external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) initial.p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) out.p external = some target)
     (outside : ∀ m n a pc, external m n a ≠ .function pc)
     (checked : InlineTco.StaticInput initial external) :
     ProductionOptStage contract source target := by
@@ -291,13 +291,13 @@ theorem ProductionOptStage.ofInlineTcoExecution {contract : ProgramPassContract}
 theorem ProductionOptStage.ofRecordedInlineTcoExecution {contract : ProgramPassContract}
     {initial out : opt.OptRun} {external : Exports} {source target : Program}
     (execution : InlineTco.RecordedExecution initial out)
-    (before : CoreToFullSsa.program initial.p external = some source)
-    (after : CoreToFullSsa.program out.p external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) initial.p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) out.p external = some target)
     (outside : ∀ m n a pc, external m n a ≠ .function pc)
     (inlineChecks : InlineTco.RecordedInlineInput initial external)
     (tcoChecks : InlineTco.RecordedTcoInput initial external) :
     ProductionOptStage contract source target := by
-  have phase : ∃ middle, CoreToFullSsa.program execution.start.p external = some middle ∧
+  have phase : ∃ middle, CoreToFullSsa.program (funIndex := none) execution.start.p external = some middle ∧
       ProductionOptStage contract source middle := by
     rcases execution.inlinePhase with ⟨_, same⟩ | ⟨_, ran⟩
     · exact ⟨source, same.symm ▸ before, .ofIdentity contract rfl⟩
@@ -319,8 +319,8 @@ theorem ProductionOptStage.ofOptInlineTcoStatic {contract : ProgramPassContract}
     {initial out : opt.OptRun} {external : Exports} {source target : Program}
     (run : opt.opt_inline_tco initial = ok out)
     (keys : InlineTco.CheckedKeys initial)
-    (before : CoreToFullSsa.program initial.p external = some source)
-    (after : CoreToFullSsa.program out.p external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) initial.p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) out.p external = some target)
     (outside : ∀ m n a pc, external m n a ≠ .function pc)
     (checked : InlineTco.StaticInput initial external) :
     ProductionOptStage contract source target := by

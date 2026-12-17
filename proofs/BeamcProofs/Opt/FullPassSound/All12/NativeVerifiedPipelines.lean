@@ -27,15 +27,15 @@ theorem beam_bytes_after_verified_tco_bsm_pipeline_to_native
     {bsmIn bsmOut : BeamcCore.Opt.ssa.SsaFunction}
     {ext : Exports} {source mid target : FullSsa.Program}
     (tcoRun : BeamcCore.Opt.opt.tco.tco p₀ tcoIdx tcoBefore = ok (tcoCount, p₁, tcoAfter))
-    (lower₀ : Opt.Extracted.CoreToFullSsa.program p₀ ext = some source)
-    (lower₁ : Opt.Extracted.CoreToFullSsa.program p₁ ext = some mid)
+    (lower₀ : Opt.Extracted.CoreToFullSsa.program (funIndex := none) p₀ ext = some source)
+    (lower₁ : Opt.Extracted.CoreToFullSsa.program (funIndex := none) p₁ ext = some mid)
     (tcoVerified : ∀ f, p₀.functions.val[tcoIdx.val]? = some f →
       BeamcCore.Opt.ssa.verify.verify_code f = ok 0#u8)
     (tcoInstrs : ∀ f, p₀.functions.val[tcoIdx.val]? = some f →
       (f.blocks.val.map (fun blk => blk.instrs.val.length)).sum < 2 ^ 32)
     (tcoIds : ∀ (i : Nat) (f : BeamcCore.Opt.ssa.SsaFunction),
       p₀.functions.val[i]? = some f → f.id.val = i)
-    (tcoArity : ∀ m n a id, (Opt.Extracted.CoreToFullSsa.programLink p₀).exportId m n a = some id →
+    (tcoArity : ∀ m n a id, (Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) p₀).exportId m n a = some id →
       id.val = tcoIdx.val → ∀ f, p₀.functions.val[tcoIdx.val]? = some f → a = f.param_types.val.length)
     (tcoExternal : ∀ f, p₀.functions.val[tcoIdx.val]? = some f →
       ∀ n a pc, ext f.mod_atom.val n a = .function pc → False)
@@ -46,7 +46,7 @@ theorem beam_bytes_after_verified_tco_bsm_pipeline_to_native
     (tcoBoxed : ∀ f, p₀.functions.val[tcoIdx.val]? = some f → f.conv = .Boxed)
     (bsmSelected : p₁.functions.val[bsmIdx.val]? = some bsmIn)
     (bsmRun : BeamcCore.Opt.BsmExt.opt.bsm.hoist_starts bsmIn bsmFacts bsmIdx = ok (bsmCount, bsmOut, bsmNext))
-    (lower₂ : Opt.Extracted.CoreToFullSsa.program
+    (lower₂ : Opt.Extracted.CoreToFullSsa.program (funIndex := none)
       (Opt.Extracted.Pipeline.replaceFunction p₁ bsmIdx bsmOut) ext = some target)
     (bsmVerified : BeamcCore.Opt.ssa.verify.verify_code bsmIn = ok 0#u8)
     (bsmValTypes : bsmIn.val_types.val.length < 2 ^ 31)
@@ -74,7 +74,7 @@ theorem beam_bytes_after_verified_tco_bsm_pipeline_to_native
       ∀ (call : ExportedCall) (_ : Process World) {t s : Point},
         call.ValidFor mid → call.entry target = some t → call.entry mid = some s →
         ∀ fn, Opt.Extracted.Bsm.HoistChain bsmIn bsmIdx fn →
-          ∃ code pt, Opt.Extracted.CoreToFullSsa.program
+          ∃ code pt, Opt.Extracted.CoreToFullSsa.program (funIndex := none)
               (Opt.Extracted.Pipeline.replaceFunction p₁ bsmIdx fn) ext = some code ∧
             call.entry code = some pt)
     (passes : List ProgramPass) (link : Linkage) (bytes : Slice U8) (runtime : Runtime World)

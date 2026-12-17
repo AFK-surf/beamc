@@ -74,8 +74,8 @@ are related by the simulation of the callee (`entryCert`, `entryReloc`) and that
 exported call enters such entries. -/
 theorem StageResumable.of_certified {external : Exports}
     {a b : BeamcCore.Opt.ssa.SsaProgram}
-    (ha : CoreToFullSsa.programExt a external = some source)
-    (hb : CoreToFullSsa.programExt b external = some target)
+    (ha : CoreToFullSsa.programExt (funIndex := none) a external = some source)
+    (hb : CoreToFullSsa.programExt (funIndex := none) b external = some target)
     (atoms : target.atomTable = source.atomTable)
     (sigs : funSignatures target.funs = funSignatures source.funs)
     (entries : ∀ call : ExportedCall, (call.entry target).isSome = (call.entry source).isSome)

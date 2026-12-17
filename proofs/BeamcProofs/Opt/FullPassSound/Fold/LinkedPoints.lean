@@ -67,9 +67,9 @@ theorem LinkedFold.instructions_at (lowered : LinkedFold run source target)
       (target.blocks lowered.edit.original.mod_atom.val)[lowered.edit.pcLayout lowered.edit.original.mod_atom.val
           (blockPc lowered.edit.original lowered.edit.referenceBase row.val + column)]? = some newCode ∧
       CoreToFullSsa.instr lowered.edit.original lowered.edit.referenceBase lowered.code.original.entry.params.val
-        old (CoreToFullSsa.programLink input) = some oldCode ∧
+        old (CoreToFullSsa.programLink (funIndex := none) input) = some oldCode ∧
       CoreToFullSsa.instr lowered.edit.updated lowered.edit.referenceBase lowered.code.original.entry.params.val
-        new (CoreToFullSsa.programLink output) = some newCode := by
+        new (CoreToFullSsa.programLink (funIndex := none) output) = some newCode := by
   obtain ⟨updated, atRow, rowWidth⟩ := lowered.edit.row_width found
   have row := lowered.folded_row found atRow
   cases row with

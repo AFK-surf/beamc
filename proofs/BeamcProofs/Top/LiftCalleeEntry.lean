@@ -36,7 +36,7 @@ theorem calleeEntry_of_function (facts : EntryLiftF0) (unique : UniqueIds)
     (setting : Setting runtime core real lifted folded) (allowed : F0Only real) (codeFits : F0CodeFits real)
     {g : BeamcCore.Opt.ssa.SsaFunction} {tpc spc a : Nat} {info : BeamcCore.Opt.ssa.program.FuncInfo}
     {mod : beamc_core.beam.BeamModule} {ctx : Frontend.Context}
-    (calleeAt : (Opt.Extracted.CoreToFullSsa.programLink core).callee g.id = some (g, tpc))
+    (calleeAt : (Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) core).callee g.id = some (g, tpc))
     (infoAt : real.plan.ctx.funcs.val[g.id.val]? = some info)
     (modAt : real.beam.modules.val[info.module.val]? = some mod)
     (ctxRun : Frontend.moduleContext real.link mod (moduleLiterals real.link real.beam.modules.val info.module.val) =
@@ -85,7 +85,7 @@ key's low byte (`programLink_export_source_visible`). -/
 theorem exportId_arity_le {beam : BeamcCore.Lift.beam.BeamProgram} {core : BeamcCore.Opt.ssa.SsaProgram}
     (lifts : BeamcCore.Lift.ssa.program.lift_program beam = ok (.Ok core)) {m n a : Nat}
     {id : BeamcCore.Opt.ssa.FuncId}
-    (hid : (Opt.Extracted.CoreToFullSsa.programLink core).exportId m n a = some id) : a ≤ 255 := by
+    (hid : (Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) core).exportId m n a = some id) : a ≤ 255 := by
   obtain ⟨_, -, -, -, -, -, ⟨_, exportsRun, visibleRun⟩, -⟩ := LiftProgram.lift_program_tables lifts
   obtain ⟨_, key, _, _, _, _, _, _, _, low⟩ :=
     LiftVisibleExports.programLink_export_source_visible exportsRun visibleRun hid
@@ -217,7 +217,7 @@ theorem calleeEntry_real (exports : ExportEntryF0) (unique : UniqueIds)
     have h := linked.fits.1
     have max : U32.max = 4294967295 := by simp [U32.max, U32.numBits]
     omega)
-  have linkedAt : (Opt.Extracted.CoreToFullSsa.programLink core).callee g.id = some (g, tpc) := by
+  have linkedAt : (Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) core).callee g.id = some (g, tpc) := by
     rw [gid]; exact calleeAt
   have placed := LiftSsaExt.module_function_at_of_callee (unique core real) linkedAt
   -- the PC after the entry label

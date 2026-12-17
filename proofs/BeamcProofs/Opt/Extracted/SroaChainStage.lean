@@ -31,8 +31,8 @@ open BeamcProofs.Ssa (bind_eq_ok)
 
 /-- **Lowering does not depend on the external entries.** -/
 theorem program_reexport {p : ssa.SsaProgram} {external : Exports} {code : Program}
-    (lowered : CoreToFullSsa.program p external = some code) (external' : Exports) :
-    ∃ code', CoreToFullSsa.program p external' = some code' := by
+    (lowered : CoreToFullSsa.program (funIndex := none) p external = some code) (external' : Exports) :
+    ∃ code', CoreToFullSsa.program (funIndex := none) p external' = some code' := by
   unfold CoreToFullSsa.program at lowered ⊢
   simp only [Option.bind_eq_bind, Option.pure_def] at lowered ⊢
   obtain ⟨codes, found, -⟩ := Option.bind_eq_some_iff.mp lowered
@@ -156,9 +156,9 @@ theorem AppliedOne.wid_ne : (UScalar.cast .U32 p.functions.len : U32).val ≠ fi
 needs, with the external entries moved by its layout. -/
 theorem AppliedOne.edit_step {b c : Functions} {gi : Usize} {tuple : ssa.ValId}
     (edit : CallEdit b c gi fi p.functions.len arity tuple) (other : gi.val ≠ fi.val)
-    {external : Exports} {source : Program} (lowS : CoreToFullSsa.program { p with functions := b } external = some source)
+    {external : Exports} {source : Program} (lowS : CoreToFullSsa.program (funIndex := none) { p with functions := b } external = some source)
     (ready : out.EditReady external b) (recorded : Recorded edit.caller tuple arity) (room : Room c) :
-    ∃ target, CoreToFullSsa.program { p with functions := c } ((edit.layout p).exports external) = some target ∧
+    ∃ target, CoreToFullSsa.program (funIndex := none) { p with functions := c } ((edit.layout p).exports external) = some target ∧
       ProgramPipelineSound runtime source target ∧ out.EditReady ((edit.layout p).exports external) c := by
   obtain ⟨⟨_, lowered⟩, terms, local_, worker, fiParams⟩ := ready.chain
   have worker' := edit.worker_at worker
@@ -197,9 +197,9 @@ theorem AppliedOne.edit_step {b c : Functions} {gi : Usize} {tuple : ssa.ValId}
 /-- **One caller scan is a stage.** -/
 theorem AppliedOne.scan_sound {gi : Usize} {g0 : ssa.SsaFunction} {a c : Functions}
     (scan : CallScan fi p.functions.len arity gi g0 a c) (start : a.val[gi.val]? = some g0) (other : gi.val ≠ fi.val)
-    {external : Exports} {source : Program} (lowS : CoreToFullSsa.program { p with functions := a } external = some source)
+    {external : Exports} {source : Program} (lowS : CoreToFullSsa.program (funIndex := none) { p with functions := a } external = some source)
     (ready : out.EditReady external a) (room : Room c) :
-    ∃ (external' : Exports) (target : Program), CoreToFullSsa.program { p with functions := c } external' = some target ∧
+    ∃ (external' : Exports) (target : Program), CoreToFullSsa.program (funIndex := none) { p with functions := c } external' = some target ∧
       ProgramPipelineSound runtime source target ∧ out.EditReady external' c ∧
       (NoFunctionEntries external → external' = external) := by
   revert room
@@ -220,9 +220,9 @@ theorem AppliedOne.scan_sound {gi : Usize} {g0 : ssa.SsaFunction} {a c : Functio
 
 /-- **The chain of caller scans is a stage.** -/
 theorem AppliedOne.chain_sound {a c : Functions} (scans : ScanChain fi p.functions.len arity a c)
-    {external : Exports} {source : Program} (lowS : CoreToFullSsa.program { p with functions := a } external = some source)
+    {external : Exports} {source : Program} (lowS : CoreToFullSsa.program (funIndex := none) { p with functions := a } external = some source)
     (ready : out.EditReady external a) (room : Room c) :
-    ∃ (external' : Exports) (target : Program), CoreToFullSsa.program { p with functions := c } external' = some target ∧
+    ∃ (external' : Exports) (target : Program), CoreToFullSsa.program (funIndex := none) { p with functions := c } external' = some target ∧
       ProgramPipelineSound runtime source target ∧ out.EditReady external' c ∧
       (NoFunctionEntries external → external' = external) := by
   revert room
@@ -288,7 +288,7 @@ external entries moved by the installation's layout. -/
 theorem AppliedOne.installed_edit_ready (ready : ApplicationReady p) (ids : FunctionIds p)
     (terms : TupleTerm p.functions) (local_ : CallersLocal p.functions fi out.original.mod_atom)
     (scope : AllScopeReady p.functions) (room : Room q.functions) {external : Exports} {source : Program}
-    (entries : ReferenceExternalEntries p external) (lowered : CoreToFullSsa.program p external = some source) :
+    (entries : ReferenceExternalEntries p external) (lowered : CoreToFullSsa.program (funIndex := none) p external = some source) :
     out.EditReady (out.layout.exports external) out.installed := by
   have chain := out.installed_ready ready terms local_ lowered
   obtain ⟨⟨_, installedLowered⟩, chainTerms, chainLocal, chainWorker, chainParams⟩ := chain
@@ -311,8 +311,8 @@ theorem AppliedOne.application_sound {World : Type} (runtime : Runtime World) (o
     (ready : ApplicationReady p) (ids : FunctionIds p) (consistent : CaptureConsistent p)
     (terms : TupleTerm p.functions) (local_ : CallersLocal p.functions fi out.original.mod_atom)
     (scope : AllScopeReady p.functions) (room : Room q.functions) {external : Exports} {source : Program}
-    (entries : ReferenceExternalEntries p external) (lowP : CoreToFullSsa.program p external = some source) :
-    ∃ (external' : Exports) (final : Program), CoreToFullSsa.program q external' = some final ∧
+    (entries : ReferenceExternalEntries p external) (lowP : CoreToFullSsa.program (funIndex := none) p external = some source) :
+    ∃ (external' : Exports) (final : Program), CoreToFullSsa.program (funIndex := none) q external' = some final ∧
       ProgramPipelineSound runtime source final ∧ ReferenceExternalEntries q external' ∧ FunctionIds q ∧
       (NoFunctionEntries external → external' = external) := by
   have originalIn := List.mem_of_getElem? out.originalAt
@@ -351,8 +351,8 @@ theorem sroa_application_stages {World : Type} {p q : ssa.SsaProgram} {facts upd
             TupleTerm s.functions → CallersLocal s.functions fi out.original.mod_atom →
             AllScopeReady s.functions → Room s'.functions →
             ∀ {external : Exports} {source : Program}, ReferenceExternalEntries s external →
-              CoreToFullSsa.program s external = some source →
-              ∃ (external' : Exports) (final : Program), CoreToFullSsa.program s' external' = some final ∧
+              CoreToFullSsa.program (funIndex := none) s external = some source →
+              ∃ (external' : Exports) (final : Program), CoreToFullSsa.program (funIndex := none) s' external' = some final ∧
                 ProgramPipelineSound runtime source final ∧ ReferenceExternalEntries s' external' ∧
                 FunctionIds s' ∧ (NoFunctionEntries external → external' = external) := by
   obtain ⟨_, callers, _, sequence⟩ := production_sequence run

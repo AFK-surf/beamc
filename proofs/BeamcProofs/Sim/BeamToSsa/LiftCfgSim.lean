@@ -400,12 +400,12 @@ theorem linked_function_emission {prog : BeamcCore.Lift.beam.BeamProgram}
     {id : ssa.FuncId} {f : ssa.SsaFunction} {newLits : alloc.vec.Vec ssa.LitNode}
     {p : ssa.SsaProgram} {external : Exports} {code : FullSsa.Program}
     (lifted : lift_function prog ctx lits id = ok (.Ok (f, newLits)))
-    (installed : f ∈ p.functions.val) (projected : CoreToFullSsa.program p external = some code) :
+    (installed : f ∈ p.functions.val) (projected : CoreToFullSsa.program (funIndex := none) p external = some code) :
     ∃ (ready emitted : FnLift) (input : LiftInput) (base : Nat)
       (linked : ReferenceFunctionCode code f base),
       FnLift.lift_all ready input = ok (.Ok (), emitted) ∧
       ssa.verify.compact_and_mark_loops_core emitted.blocks = ok (.Ok f.blocks) ∧
-      linked.link = CoreToFullSsa.programLink p := by
+      linked.link = CoreToFullSsa.programLink (funIndex := none) p := by
   obtain ⟨_, m, mc, _, _, _, _, _, _, _, _, _, _, ready, emitted, _, emittedRun, compacted, _, _⟩ :=
     LiftFunction.lift_function_emission lifted
   obtain ⟨base, linked, _, link⟩ := BeamcProofs.Opt.FullPassSound.Gvn.linked_reference_function
@@ -494,7 +494,7 @@ theorem compacted_instruction {blocks output : alloc.vec.Vec ssa.SsaBlock}
 reference whole-program projection. -/
 theorem compacted_instruction_position {p : ssa.SsaProgram} {code : FullSsa.Program}
     {external : Exports} {f : ssa.SsaFunction} {blocks : alloc.vec.Vec ssa.SsaBlock}
-    (installed : f ∈ p.functions.val) (projected : CoreToFullSsa.program p external = some code)
+    (installed : f ∈ p.functions.val) (projected : CoreToFullSsa.program (funIndex := none) p external = some code)
     (fits : blocks.val.length < ssa.verify.NONE.val)
     (compacted : ssa.verify.compact_and_mark_loops_core blocks = ok (.Ok f.blocks))
     {blockIndex instrIndex : Nat} {original : ssa.SsaBlock} {instruction : ssa.SsaInstr}
@@ -506,7 +506,7 @@ theorem compacted_instruction_position {p : ssa.SsaProgram} {code : FullSsa.Prog
       (entry : List ssa.ValId) (target : FullSsa.Block),
       f.blocks.val[dense.val]? = some final ∧ shift ≤ 1 ∧
       final.instrs.val[instrIndex + shift]? = some instruction ∧
-      CoreToFullSsa.instr f base entry instruction (CoreToFullSsa.programLink p) = some target ∧
+      CoreToFullSsa.instr f base entry instruction (CoreToFullSsa.programLink (funIndex := none) p) = some target ∧
       (code.blocks f.mod_atom.val)[CoreToFullSsa.blockPc f base dense.val + (instrIndex + shift)]? =
         some target := by
   obtain ⟨dense, final, shift, atFinal, bound, preserved⟩ :=
@@ -521,7 +521,7 @@ theorem compacted_instruction_position {p : ssa.SsaProgram} {code : FullSsa.Prog
 block, including when the compactor inserts a reduction check before it. -/
 theorem compacted_arithmetic_position {p : ssa.SsaProgram} {code : FullSsa.Program}
     {external : Exports} {f : ssa.SsaFunction} {blocks : alloc.vec.Vec ssa.SsaBlock}
-    (installed : f ∈ p.functions.val) (projected : CoreToFullSsa.program p external = some code)
+    (installed : f ∈ p.functions.val) (projected : CoreToFullSsa.program (funIndex := none) p external = some code)
     (fits : blocks.val.length < ssa.verify.NONE.val)
     (compacted : ssa.verify.compact_and_mark_loops_core blocks = ok (.Ok f.blocks))
     {blockIndex instrIndex : Nat} {original : ssa.SsaBlock} {instruction : ssa.SsaInstr}
@@ -541,7 +541,7 @@ theorem compacted_arithmetic_position {p : ssa.SsaProgram} {code : FullSsa.Progr
     cases kind <;> rfl
   obtain ⟨base, dense, _, shift, entry, target, _, _, _, translated, fetched⟩ :=
     compacted_instruction_position installed projected fits compacted row reached read noEdge
-  rw [LiftControl.arithmetic_projection f base entry (CoreToFullSsa.programLink p)
+  rw [LiftControl.arithmetic_projection f base entry (CoreToFullSsa.programLink (funIndex := none) p)
     dst lhs rhs m n args kind instruction emitted arguments typed] at translated
   exact ⟨CoreToFullSsa.blockPc f base dense.val + (instrIndex + shift), entry,
     Option.some.inj translated ▸ fetched⟩
@@ -551,7 +551,7 @@ integer term, takes the same small step from the real linked instruction positio
 theorem linked_arithmetic_step (runtime : Runtime World) (beam : FullBeam.Program)
     {p : ssa.SsaProgram} {code : FullSsa.Program} {external : Exports}
     {f : ssa.SsaFunction} {blocks : alloc.vec.Vec ssa.SsaBlock}
-    (installed : f ∈ p.functions.val) (projected : CoreToFullSsa.program p external = some code)
+    (installed : f ∈ p.functions.val) (projected : CoreToFullSsa.program (funIndex := none) p external = some code)
     (fits : blocks.val.length < ssa.verify.NONE.val)
     (compacted : ssa.verify.compact_and_mark_loops_core blocks = ok (.Ok f.blocks))
     {blockIndex instrIndex : Nat} {original : ssa.SsaBlock} {instruction : ssa.SsaInstr}
@@ -683,7 +683,7 @@ identified by the repository's trace projection. -/
 theorem jump_region_steps (runtime : Runtime World) {beam : FullBeam.Program}
     {code : FullSsa.Program} {p : ssa.SsaProgram} {external : Exports} {f : ssa.SsaFunction}
     {emitted : alloc.vec.Vec ssa.SsaBlock}
-    (projected : CoreToFullSsa.program p external = some code) (installed : f ∈ p.functions.val)
+    (projected : CoreToFullSsa.program (funIndex := none) p external = some code) (installed : f ∈ p.functions.val)
     (fits : emitted.val.length < ssa.verify.NONE.val)
     (compacted : ssa.verify.compact_and_mark_loops_core emitted = ok (.Ok f.blocks))
     (region : JumpRegion beam f.mod_atom.val emitted) :
@@ -794,7 +794,7 @@ theorem lifted_jump_region_steps (runtime : Runtime World) (beam : FullBeam.Prog
     {id : ssa.FuncId} {f : ssa.SsaFunction} {newLits : alloc.vec.Vec ssa.LitNode}
     {p : ssa.SsaProgram} {external : Exports} {code : FullSsa.Program}
     (lifted : lift_function prog ctx lits id = ok (.Ok (f, newLits)))
-    (installed : f ∈ p.functions.val) (projected : CoreToFullSsa.program p external = some code) :
+    (installed : f ∈ p.functions.val) (projected : CoreToFullSsa.program (funIndex := none) p external = some code) :
     ∃ (ready emitted : FnLift) (input : LiftInput),
       FnLift.lift_all ready input = ok (.Ok (), emitted) ∧
       ssa.verify.compact_and_mark_loops_core emitted.blocks = ok (.Ok f.blocks) ∧
@@ -812,7 +812,7 @@ whole-program projection. -/
 theorem linked_return_step (runtime : Runtime World) (beamProgram : FullBeam.Program)
     {p : ssa.SsaProgram} {code : FullSsa.Program} {external : Exports} {f : ssa.SsaFunction}
     {blocks : alloc.vec.Vec ssa.SsaBlock} {source target : State World}
-    (installed : f ∈ p.functions.val) (projected : CoreToFullSsa.program p external = some code)
+    (installed : f ∈ p.functions.val) (projected : CoreToFullSsa.program (funIndex := none) p external = some code)
     (fits : blocks.val.length < ssa.verify.NONE.val)
     (compacted : ssa.verify.compact_and_mark_loops_core blocks = ok (.Ok f.blocks))
     {i : Nat} {original : ssa.SsaBlock} {values : alloc.vec.Vec ssa.ValId} {id : ssa.ValId}
@@ -846,7 +846,7 @@ from the block entry, including a reduction check inserted by compaction. -/
 theorem empty_return_block (runtime : Runtime World) (beamProgram : FullBeam.Program)
     {p : ssa.SsaProgram} {code : FullSsa.Program} {external : Exports} {f : ssa.SsaFunction}
     {blocks : alloc.vec.Vec ssa.SsaBlock} {source target : State World}
-    (installed : f ∈ p.functions.val) (projected : CoreToFullSsa.program p external = some code)
+    (installed : f ∈ p.functions.val) (projected : CoreToFullSsa.program (funIndex := none) p external = some code)
     (fits : blocks.val.length < ssa.verify.NONE.val)
     (compacted : ssa.verify.compact_and_mark_loops_core blocks = ok (.Ok f.blocks))
     {i : Nat} {original : ssa.SsaBlock} {values : alloc.vec.Vec ssa.ValId} {id : ssa.ValId}

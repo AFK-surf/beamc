@@ -34,8 +34,8 @@ private theorem external_entries {p : ssa.SsaProgram} {external : Exports}
 
 private theorem unchanged {contract : ProgramPassContract}
     {p q : ssa.SsaProgram} {external : Exports} {source target : Program}
-    (same : p = q) (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program q external = some target) :
+    (same : p = q) (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) q external = some target) :
     ProductionOptStage contract source target := by
   subst q
   exact .ofIdentity contract (Option.some.inj (before.symm.trans after))
@@ -59,12 +59,12 @@ structure StaticInput {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.fact
   firstCleanCode : Program
   hoistedCode : Program
   secondCleanCode : Program
-  peeledLowered : CoreToFullSsa.program phases.peeled external = some peeledCode
-  numberedLowered : CoreToFullSsa.program phases.numbered external = some numberedCode
-  firstCleanLowered : CoreToFullSsa.program
+  peeledLowered : CoreToFullSsa.program (funIndex := none) phases.peeled external = some peeledCode
+  numberedLowered : CoreToFullSsa.program (funIndex := none) phases.numbered external = some numberedCode
+  firstCleanLowered : CoreToFullSsa.program (funIndex := none)
     (replaceFunction phases.numbered fi phases.firstClean) external = some firstCleanCode
-  hoistedLowered : CoreToFullSsa.program phases.hoisted external = some hoistedCode
-  secondCleanLowered : CoreToFullSsa.program
+  hoistedLowered : CoreToFullSsa.program (funIndex := none) phases.hoisted external = some hoistedCode
+  secondCleanLowered : CoreToFullSsa.program (funIndex := none)
     (replaceFunction phases.hoisted fi phases.secondClean) external = some secondCleanCode
   peephole : p ≠ phases.peeled → PeepholeChecks p phases.peeled fi f facts phases.peeledFacts
   gvn : phases.peeled ≠ phases.numbered → FullPassSound.Gvn.VerifiedInput phases.peeled fi
@@ -93,8 +93,8 @@ private theorem peephole_stage {contract : ProgramPassContract}
     {external : Exports} {source target : Program}
     (selected : p.functions.val[fi.val]? = some f)
     (run : opt.fold.peephole p fi facts = ok (q, next))
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program q external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) q external = some target)
     (outside : ExternalWithoutCode external)
     (checked : p ≠ q → PeepholeChecks p q fi f facts next) :
     ProductionOptStage contract source target := by
@@ -112,8 +112,8 @@ private theorem cleanup_stage {contract : ProgramPassContract}
     {p : ssa.SsaProgram} {fi : Usize} {f g : ssa.SsaFunction} {external : Exports}
     {source target : Program} (selected : p.functions.val[fi.val]? = some f)
     (run : BeamcProofs.Opt.Extracted.ValidatedSteps.CleansTo f g)
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program (replaceFunction p fi g) external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) (replaceFunction p fi g) external = some target)
     (outside : ExternalWithoutCode external)
     (checked : f ≠ g → ∀ phases : Cleanup.ScheduledExecution f g,
       Cleanup.ScheduledInput p fi phases external source) :
@@ -129,9 +129,9 @@ private theorem licm_rounds_stage {contract : ProgramPassContract}
     {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts}
     {rounds : HoistRounds fi p facts q next} {external : Exports} {source : Program}
     (outside : ExternalWithoutCode external)
-    (before : CoreToFullSsa.program p external = some source)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
     (checked : StaticHoistRounds fi p facts rounds) :
-    ∃ target, CoreToFullSsa.program q external = some target ∧ ProductionOptStage contract source target := by
+    ∃ target, CoreToFullSsa.program (funIndex := none) q external = some target ∧ ProductionOptStage contract source target := by
   induction checked with
   | start => exact ⟨source, before, .ofIdentity contract rfl⟩
   | @hoist a _ _ _ _ _ round domain constants ih =>
@@ -156,8 +156,8 @@ private theorem sink_stage {contract : ProgramPassContract}
     {external : Exports} {source target : Program}
     (selected : p.functions.val[fi.val]? = some f)
     (run : opt.sink.sink_boxes f = ok (count, g)) (saved : q = replaceFunction p fi g)
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program q external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) q external = some target)
     (outside : ExternalWithoutCode external)
     (verified : f ≠ g → BeamcProofs.Opt.Preserve.VerifiedFacts f ∧
       BeamcProofs.Opt.Preserve.RowsFit f.blocks.val)
@@ -186,8 +186,8 @@ theorem GvnOnly.stage {contract : ProgramPassContract}
     {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts}
     {phases : Execution p q fi facts next} (checked : GvnOnly phases)
     {external : Exports} {source target : Program}
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program q external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) q external = some target)
     (outside : ExternalWithoutCode external) :
     ProductionOptStage contract source target :=
   .ofGvnVerified phases.gvn checked.verified (checked.before.symm ▸ before)
@@ -207,8 +207,8 @@ theorem LicmOnly.stage {contract : ProgramPassContract}
     {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts}
     {phases : Execution p q fi facts next} (checked : LicmOnly phases)
     {external : Exports} {source target : Program}
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program q external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) q external = some target)
     (outside : ExternalWithoutCode external) : ProductionOptStage contract source target := by
   obtain ⟨code, lowered, stage⟩ := licm_rounds_stage (contract := contract)
     outside (checked.before.symm ▸ before) checked.verified
@@ -220,8 +220,8 @@ theorem stage {contract : ProgramPassContract}
     {external : Exports} {source target : Program}
     (phases : Execution p q fi facts next)
     (selected : p.functions.val[fi.val]? = some f)
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program q external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) q external = some target)
     (outside : ExternalWithoutCode external)
     (checks : StaticInput phases f external) :
     ProductionOptStage contract source target := by
@@ -269,8 +269,8 @@ theorem RecordedChecks.stage {contract : ProgramPassContract}
     {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts}
     {phases : Execution p q fi facts next} {external : Exports}
     (checked : RecordedChecks phases external) {source target : Program}
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program q external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) q external = some target)
     (outside : ExternalWithoutCode external) : ProductionOptStage contract source target := by
   cases checked with
   | gvn domain => exact domain.stage before after outside
@@ -290,8 +290,8 @@ theorem ProductionOptStage.ofScalarPostStatic {contract : ProgramPassContract}
     {stats finalStats : opt.OptStats} {external : Exports} {source target : Program}
     (run : opt.scalar_post p facts fi stats = ok (q, next, finalStats))
     (selected : p.functions.val[fi.val]? = some f)
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program q external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) q external = some target)
     (outside : ExternalWithoutCode external)
     (checked : ∀ phases : Execution p q fi facts next, StaticInput phases f external) :
     ProductionOptStage contract source target := by

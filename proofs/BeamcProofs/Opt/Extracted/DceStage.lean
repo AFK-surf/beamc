@@ -80,9 +80,9 @@ the target lowering and a stage, using the checked shapes of omitted code. -/
 theorem ProductionOptStageR.ofDceVerified {contract : ProgramPassContract}
     {p q : ssa.SsaProgram} {i : Usize} (run : DceExecution p q i)
     {external : Exports} {source : Program}
-    (before : CoreToFullSsa.program p external = some source)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
     (entries : ReferenceExternalEntries p external) (checked : StaticInput run source) :
-    ∃ target, CoreToFullSsa.program q (run.edit.pcLayout.exports external) = some target ∧
+    ∃ target, CoreToFullSsa.program (funIndex := none) q (run.edit.pcLayout.exports external) = some target ∧
       ProductionOptStageR contract source target := by
   obtain ⟨target, after⟩ := run.reference_lowering before checked.blocksFit checked.declarations
   obtain ⟨code⟩ := run.selected_code before after
@@ -92,9 +92,9 @@ theorem ProductionOptStageR.ofDceVerified {contract : ProgramPassContract}
 theorem ProductionOptStage.ofDceVerified {contract : ProgramPassContract}
     {p q : ssa.SsaProgram} {i : Usize} (run : DceExecution p q i)
     {external : Exports} {source : Program}
-    (before : CoreToFullSsa.program p external = some source)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
     (entries : ReferenceExternalEntries p external) (checked : StaticInput run source) :
-    ∃ target, CoreToFullSsa.program q (run.edit.pcLayout.exports external) = some target ∧
+    ∃ target, CoreToFullSsa.program (funIndex := none) q (run.edit.pcLayout.exports external) = some target ∧
       ProductionOptStage contract source target := by
   obtain ⟨target, after, stage⟩ := ProductionOptStageR.ofDceVerified (contract := contract) run before entries checked
   exact ⟨target, after, stage.toProductionOptStage⟩

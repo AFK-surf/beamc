@@ -18,7 +18,7 @@ theorem linked_try_jump_landing {core : ssa.SsaProgram} {external : Exports}
     {tables : FullSsa.Program} {rows : Nat → Array Block} {f : ssa.SsaFunction}
     {base : Nat} {failure landing : ssa.BlockId} {entry trampoline pad : ssa.SsaBlock}
     {writes args : alloc.vec.Vec ssa.ValId} {rest : List ssa.SsaInstr} {edge : FullSsa.Edge}
-    (linked : program core external = some (.extended tables rows))
+    (linked : program (funIndex := none) core external = some (.extended tables rows))
     (member : f ∈ core.functions.val) (placed : CoreToFullSsa.ModuleFunctionAt core f base)
     (entryAt : f.blocks.val.head? = some entry) (trampolineAt : f.blocks.val[failure.val]? = some trampoline)
     (empty : trampoline.instrs.val = []) (jump : trampoline.term = .Jump landing args)

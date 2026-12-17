@@ -17,7 +17,7 @@ theorem linked_select_row {core : ssa.SsaProgram} {external : Exports}
     {cases : alloc.vec.Vec ssa.SwitchCase} {fallback : ssa.BlockId}
     {fallbackArgs : alloc.vec.Vec ssa.ValId}
     {arms : List (FullVal × FullSsa.Edge)} {otherwise : FullSsa.Edge}
-    (linked : program core external = some (.extended tables rows))
+    (linked : program (funIndex := none) core external = some (.extended tables rows))
     (member : f ∈ core.functions.val) (placed : CoreToFullSsa.ModuleFunctionAt core f base)
     (entryAt : f.blocks.val.head? = some entry) (sourceAt : f.blocks.val[row]? = some source)
     (control : source.term = .Switch selector kind cases fallback fallbackArgs)

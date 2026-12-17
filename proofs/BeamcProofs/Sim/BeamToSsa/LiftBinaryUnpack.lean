@@ -100,7 +100,7 @@ theorem production_binary_unpack :
     lift_program beamProgram = ok (.Ok compiledProgram) ∧
     LiftSourceNames.projectModules linkage (planFromAtoms atomTable) ClosureCall.literals =
       some (decoded atomTable) ∧
-    LiftSsaExt.program compiledProgram ClosureCall.external = some target ∧
+    LiftSsaExt.program (funIndex := none) compiledProgram ClosureCall.external = some target ∧
     (decoded atomTable).1.tables.exports 31 32 1 = .function 2 ∧
     target.tables.exports 31 32 1 = .function 0 ∧
     (decoded atomTable).1.fetch ⟨31, 3⟩ = some (.reference sourceStart) ∧

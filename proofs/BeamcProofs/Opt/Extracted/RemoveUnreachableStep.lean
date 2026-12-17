@@ -17,13 +17,13 @@ variable {p q : ssa.SsaProgram} {fi : Usize}
   {layout : Layout f f'} {hwf : RuProgramWf p fi external}
   {hfi : p.functions.val[fi.val]? = some f}
   {hq : q = { p with functions := p.functions.set fi f' }}
-  {hsrc : CoreToFullSsa.program p external = some source}
-  {htgt : CoreToFullSsa.program q external = some target}
+  {hsrc : CoreToFullSsa.program (funIndex := none) p external = some source}
+  {htgt : CoreToFullSsa.program (funIndex := none) q external = some target}
 
 /-- Shared callee relocation bridge for both `.ext` and `.body` frames. -/
 theorem relCallee (env : RuEnv layout hwf hfi hq hsrc htgt) (callerMod : Nat) :
-    ∀ id fS pcS, (CoreToFullSsa.programLink p).callee id = some (fS, pcS) →
-      ∃ fT pcT, (CoreToFullSsa.programLink q).callee id = some (fT, pcT) ∧
+    ∀ id fS pcS, (CoreToFullSsa.programLink (funIndex := none) p).callee id = some (fS, pcS) →
+      ∃ fT pcT, (CoreToFullSsa.programLink (funIndex := none) q).callee id = some (fT, pcT) ∧
         fT.mod_atom = fS.mod_atom ∧ fT.fun_atom = fS.fun_atom ∧
         fT.conv = fS.conv ∧ fT.param_types = fS.param_types ∧ fT.ret_types = fS.ret_types ∧
         (fS.mod_atom.val = callerMod →

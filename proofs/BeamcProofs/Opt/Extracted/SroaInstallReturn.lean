@@ -56,8 +56,8 @@ theorem _root_.BeamcProofs.Opt.Extracted.SroaLock.Stack.wrapped {rel : Point →
 section Code
 
 variable {external : Exports} {source target : Program}
-  (lowS : CoreToFullSsa.program out.appendedProgram external = some source)
-  (lowT : CoreToFullSsa.program out.installedProgram (out.layout.exports external) = some target)
+  (lowS : CoreToFullSsa.program (funIndex := none) out.appendedProgram external = some source)
+  (lowT : CoreToFullSsa.program (funIndex := none) out.installedProgram (out.layout.exports external) = some target)
 include lowS lowT
 
 /-- **The code at a return of the original**: the source returns the

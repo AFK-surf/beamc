@@ -161,7 +161,7 @@ private theorem match_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.S
         FullSsa.Block.control (.retMany [operand onMiss])]).map
         LiftSsaExt.Block.reference
     ∃ tables rows,
-      LiftSsaExt.program core external = some (.extended tables rows) ∧
+      LiftSsaExt.program (funIndex := none) core external = some (.extended tables rows) ∧
       LinkedFunctionRows core ∧
       ∀ pc, (LiftSsaExt.Program.extended tables rows).fetch ⟨f.mod_atom.val, pc⟩ = code[pc]? := by
   intro core operand slot failure code
@@ -170,7 +170,7 @@ private theorem match_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.S
   let fn := matchFunction f b unit format input context size result onMiss tail
   let start := startMatch input context 1#u32
   let read := readMatch unit format context size result 1#u32
-  let link := CoreToFullSsa.programLink core
+  let link := CoreToFullSsa.programLink (funIndex := none) core
   have found : fn.blocks.val[(1#u32 : U32).val]? = some miss := rfl
   have empty : miss.params.val = [] := rfl
   have ordinary : LiftSsaExt.handlerAt fn 1#u32 = none := rfl
@@ -241,7 +241,7 @@ theorem binary_match_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.Ss
     let operand := CoreToFullSsa.operand b.params.val
     let slot := CoreToFullSsa.slot b.params.val
     ∃ tables rows,
-      LiftSsaExt.program core external = some (.extended tables rows) ∧
+      LiftSsaExt.program (funIndex := none) core external = some (.extended tables rows) ∧
       LinkedFunctionRows core ∧
       (LiftSsaExt.Program.extended tables rows).fetch ⟨f.mod_atom.val, 0⟩ =
         some (.reference (.prim ⟨.bsStartMatch, [operand input], [slot context], some 3⟩)) ∧
@@ -265,7 +265,7 @@ theorem binary_match_tail_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : s
     let operand := CoreToFullSsa.operand b.params.val
     let slot := CoreToFullSsa.slot b.params.val
     ∃ tables rows,
-      LiftSsaExt.program core external = some (.extended tables rows) ∧
+      LiftSsaExt.program (funIndex := none) core external = some (.extended tables rows) ∧
       LinkedFunctionRows core ∧
       (LiftSsaExt.Program.extended tables rows).fetch ⟨f.mod_atom.val, 0⟩ =
         some (.reference (.prim ⟨.bsStartMatch, [operand input], [slot context], some 4⟩)) ∧
@@ -291,7 +291,7 @@ theorem binary_payload_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.
     let operand := CoreToFullSsa.operand b.params.val
     let slot := CoreToFullSsa.slot b.params.val
     ∃ tables rows,
-      LiftSsaExt.program core external = some (.extended tables rows) ∧
+      LiftSsaExt.program (funIndex := none) core external = some (.extended tables rows) ∧
       LinkedFunctionRows core ∧
       (LiftSsaExt.Program.extended tables rows).fetch ⟨f.mod_atom.val, 0⟩ =
         some (.reference (.prim ⟨.bsStartMatch, [operand input], [slot context], some 3⟩)) ∧
@@ -480,14 +480,14 @@ theorem binary_ensure_at_least_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (
       .control (.retMany [operand result]), .control (.retMany [operand onMiss])].map
       LiftSsaExt.Block.reference).toArray
     ∃ tables rows,
-      LiftSsaExt.program core external = some (.extended tables rows) ∧
+      LiftSsaExt.program (funIndex := none) core external = some (.extended tables rows) ∧
       LinkedFunctionRows core ∧ rows f.mod_atom.val = code := by
   intro core operand slot code
   let entry := minimumEntry b width guardUnit input context flag
   let reader := minimumRead readUnit context size result
   let miss := minimumMiss onMiss
   let fn := minimumFunction f b width guardUnit readUnit input context flag size result onMiss
-  let link := CoreToFullSsa.programLink core
+  let link := CoreToFullSsa.programLink (funIndex := none) core
   let startRow : FullSsa.Block := .prim ⟨.bsStartMatch, [operand input], [slot context], some 5⟩
   let guardRow : FullSsa.Block :=
     .prim ⟨.bsEnsureAtLeast width.val guardUnit.val false, [operand context], [slot flag], none⟩

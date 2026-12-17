@@ -145,7 +145,7 @@ private def optimizeDecodedAdd : Option (Nat × Int × Nat × Trace × Trace) :=
   let funAfter : ssa.SsaFunction ← peephole.functions.val[0]?
   let .ok compacted := (opt.rewrite.dce funAfter).match | none
   let optimized := { peephole with functions := vector [compacted] (by simp) }
-  let native ← CoreToFullSsa.program optimized (fun _ _ _ => .undefined)
+  let native ← CoreToFullSsa.program (funIndex := none) optimized (fun _ _ _ => .undefined)
   let sourceTrace ← atEntry decoded false
   let targetTrace ← atEntry native true
   let rowAfter : ssa.SsaBlock ← compacted.blocks.val[0]?
@@ -181,7 +181,7 @@ private def combinedFacts : opt.facts.Facts := {
 }
 
 private def traceArgument (input : ssa.SsaProgram) (arg : FullVal) (native : Bool) : Option Trace := do
-  let linked ← CoreToFullSsa.program input (fun _ _ _ => .undefined)
+  let linked ← CoreToFullSsa.program (funIndex := none) input (fun _ _ _ => .undefined)
   let point ← (ExportedCall.mk 25 26 [arg]).entry linked
   let process : Process Unit := ⟨⟨0, 0, 0, 0⟩, 1, #[], {}, ()⟩
   let step := if native then Sim.SsaToMach.FullTrace.step runtime linked placement
@@ -222,8 +222,8 @@ private def expandedArithmetic : Option (Nat × Nat × Option Trace × Option Tr
     .Any, .SmallInt ceiling ceiling, .SmallInt 1#i64 1#i64]] (by simp) }
   let .ok verified := (ssa.verify.verify_code (fixture ceiling 1#i64)).match | none
   let .ok (optimized, _) := (opt.fold.peephole input 0#usize initial).match | none
-  let before ← CoreToFullSsa.program input (fun _ _ _ => .undefined)
-  let after ← CoreToFullSsa.program optimized (fun _ _ _ => .undefined)
+  let before ← CoreToFullSsa.program (funIndex := none) input (fun _ _ _ => .undefined)
+  let after ← CoreToFullSsa.program (funIndex := none) optimized (fun _ _ _ => .undefined)
   let f : ssa.SsaFunction ← optimized.functions.val.head?
   let b : ssa.SsaBlock ← f.blocks.val.head?
   let ssa.SsaInstr.Add raw _ _ none ← b.instrs.val[4]? | none
@@ -266,8 +266,8 @@ private def typedFloatLiteral : Option (Nat × Nat × Option Trace × Option Tra
   let b : ssa.SsaBlock ← actual.blocks.val.head?
   let ssa.SsaInstr.ConstFloatBits dst literal ← b.instrs.val[1]? | none
   if dst ≠ 1#u32 ∨ literal ≠ bits then none else
-  let before ← CoreToFullSsa.program input (fun _ _ _ => .undefined)
-  let after ← CoreToFullSsa.program optimized (fun _ _ _ => .undefined)
+  let before ← CoreToFullSsa.program (funIndex := none) input (fun _ _ _ => .undefined)
+  let after ← CoreToFullSsa.program (funIndex := none) optimized (fun _ _ _ => .undefined)
   return (sourceCheck.val, targetCheck.val, atEntry before false, atEntry after true)
 
 -- This fixture reads the rewritten slot through the real reference type test.
@@ -322,8 +322,8 @@ private def floatFromTermLiteral : Option (Trace × Trace) := do
   let row ← afterFn.blocks.val.head?
   let .ConstFloatBits dst value ← row.instrs.val[1]? | none
   if beforeCheck ≠ 0#u8 ∨ afterCheck ≠ 0#u8 ∨ dst ≠ 2#u32 ∨ value ≠ bits then none else
-  let before ← CoreToFullSsa.program input (fun _ _ _ => .undefined)
-  let after ← CoreToFullSsa.program output (fun _ _ _ => .undefined)
+  let before ← CoreToFullSsa.program (funIndex := none) input (fun _ _ _ => .undefined)
+  let after ← CoreToFullSsa.program (funIndex := none) output (fun _ _ _ => .undefined)
   return (← atEntry before false, ← atEntry after true)
 
 #guard match floatFromTermLiteral with
@@ -365,8 +365,8 @@ private def boxedFloatTypeTest : Option (Nat × Nat × Option Trace × Option Tr
   let row : ssa.SsaBlock ← actual.blocks.val.head?
   let ssa.SsaTerm.Jump destination _ := row.term | none
   if destination ≠ 1#u32 then none else
-  let before ← CoreToFullSsa.program input (fun _ _ _ => .undefined)
-  let after ← CoreToFullSsa.program optimized (fun _ _ _ => .undefined)
+  let before ← CoreToFullSsa.program (funIndex := none) input (fun _ _ _ => .undefined)
+  let after ← CoreToFullSsa.program (funIndex := none) optimized (fun _ _ _ => .undefined)
   return (sourceCheck.val, targetCheck.val, atEntry before false, atEntry after true)
 
 #guard match boxedFloatTypeTest with
@@ -391,8 +391,8 @@ private def boxedComparison : Option (Nat × Nat × Option Trace × Option Trace
   let row ← updated.blocks.val.head?
   let .ConstAtom dst atom ← row.instrs.val[2]? | none
   if dst ≠ 0#u32 ∨ atom ≠ 1#u32 then none else
-  let before ← CoreToFullSsa.program input (fun _ _ _ => .undefined)
-  let after ← CoreToFullSsa.program optimized (fun _ _ _ => .undefined)
+  let before ← CoreToFullSsa.program (funIndex := none) input (fun _ _ _ => .undefined)
+  let after ← CoreToFullSsa.program (funIndex := none) optimized (fun _ _ _ => .undefined)
   return (beforeCheck.val, afterCheck.val, atEntry before false, atEntry after true)
 
 #guard match boxedComparison with
@@ -416,8 +416,8 @@ private def inlinedBif : Option (Trace × Trace) := do
     match request.args with
     | [.int 2] => (.returned (.int (-3)), ())
     | _ => (.raised ⟨.error, .atom atomBadarg, .nil⟩, ()) }
-  let before ← CoreToFullSsa.program input external
-  let after ← CoreToFullSsa.program optimized external
+  let before ← CoreToFullSsa.program (funIndex := none) input external
+  let after ← CoreToFullSsa.program (funIndex := none) optimized external
   let source ← atEntry before false environment
   let target ← atEntry after true environment
   return (eraseInternalEvents source, eraseInternalEvents target)
@@ -484,8 +484,8 @@ private def foldedTupleSize (returned : FullVal) (overridden : Bool := false) : 
       if overridden then .function 0 else .builtin
     else .undefined
   let environment := tupleSizeRuntime returned
-  let before ← CoreToFullSsa.program input external
-  let after ← CoreToFullSsa.program optimized external
+  let before ← CoreToFullSsa.program (funIndex := none) input external
+  let after ← CoreToFullSsa.program (funIndex := none) optimized external
   if before.atomTable[27]? ≠ some "erlang" ∨ before.atomTable[29]? ≠ some "load_nif" then none else
   let source ← atEntry before false environment
   let target ← atEntry after (!overridden) environment
@@ -543,8 +543,8 @@ private def foldedTupleSizePure (returned : FullVal) : Option (Trace × Trace) :
   let .ok (optimized, _) := (opt.fold.fold_function input 0#usize initial true).match | none
   let external : Exports := fun m f a => if m = 27 ∧ f = 28 ∧ a = 1 then .builtin else .undefined
   let environment := { tupleSizeRuntime returned with atomNames := tupleSizeAtoms.val }
-  let before ← CoreToFullSsa.program input external
-  let after ← CoreToFullSsa.program optimized external
+  let before ← CoreToFullSsa.program (funIndex := none) input external
+  let after ← CoreToFullSsa.program (funIndex := none) optimized external
   let source ← atEntry before false environment
   let target ← atEntry after true environment
   return (eraseInternalEvents source, eraseInternalEvents target)
@@ -612,9 +612,9 @@ private def runPrivateEntry (program : FullSsa.Program) (functionName : Nat) (ar
   return (TracedStep.run (FullSsa.step environment program) 20 (.initial entry process arguments)).1
 
 private def privateEntryTraces : Option (Trace × Trace × Trace × Trace) := do
-  let before ← CoreToFullSsa.program privateEntryCore privateEntryAlias
+  let before ← CoreToFullSsa.program (funIndex := none) privateEntryCore privateEntryAlias
   let .ok (optimized, _) := (opt.fold.fold_function privateEntryCore 1#usize privateEntryFacts true).match | none
-  let after ← CoreToFullSsa.program optimized privateEntryAlias
+  let after ← CoreToFullSsa.program (funIndex := none) optimized privateEntryAlias
   let updated ← optimized.functions.val[1]?
   if !verifiesPrivateEntry updated then none else
   let block ← updated.blocks.val[0]?
@@ -637,7 +637,7 @@ example : ¬ FoldExternalEntries privateEntryCore privateEntryAlias := by
   intro declared
   obtain ⟨id, _, selected, _, _⟩ := declared 25 30 1
     (CoreToFullSsa.blockPc privateCaller 0 privateCaller.blocks.val.length) (by rfl)
-  have undeclared : (CoreToFullSsa.programLink privateEntryCore).exportId 25 30 1 = none := rfl
+  have undeclared : (CoreToFullSsa.programLink (funIndex := none) privateEntryCore).exportId 25 30 1 = none := rfl
   rw [undeclared] at selected
   cases selected
 

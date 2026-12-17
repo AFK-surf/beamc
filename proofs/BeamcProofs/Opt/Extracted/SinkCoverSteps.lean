@@ -36,9 +36,9 @@ variable {core : ssa.SsaProgram} {fi : Usize} {g g' : ssa.SsaFunction} {moves : 
   {source target : Program}
   (codeS : ReferenceFunctionCode source g (sweepReplacement sourceAt sweep).referenceBase)
   (codeT : ReferenceFunctionCode target g' (sweepReplacement sourceAt sweep).referenceBase)
-  {external : Exports} (lowered : CoreToFullSsa.program core external = some source)
-  (linkS : codeS.link = CoreToFullSsa.programLink core)
-  (linkT : codeT.link = CoreToFullSsa.programLink (sweptProgram core fi g'))
+  {external : Exports} (lowered : CoreToFullSsa.program (funIndex := none) core external = some source)
+  (linkS : codeS.link = CoreToFullSsa.programLink (funIndex := none) core)
+  (linkT : codeT.link = CoreToFullSsa.programLink (funIndex := none) (sweptProgram core fi g'))
 include lowered linkS linkT
 
 set_option quotPrecheck false in
@@ -96,7 +96,7 @@ theorem exit_landing {r : Nat} {blk : ssa.SsaBlock} (rowAt : g.blocks.val[r]? = 
 /-- **A kept instruction steps in lockstep.** -/
 theorem cover_kept (bound : g.blocks.val.length < 2 ^ 32) (sourceExternal : ReferenceExternalEntries core external)
     (zero : ∃ blk, g.blocks.val[0]? = some blk)
-    {target' : Program} (after : CoreToFullSsa.program (sweptProgram core fi g') external = some target')
+    {target' : Program} (after : CoreToFullSsa.program (funIndex := none) (sweptProgram core fi g') external = some target')
     (sameTarget : target' = target) (runtime : Runtime World) {s t : State World}
     (related : SinkLock.Related Rel Live s t) {r : Nat} {blk : ssa.SsaBlock} (rowAt : g.blocks.val[r]? = some blk)
     {k : Nat} (kAt : k < blk.instrs.val.length) (kept : sweep.keepOf r k = true)
@@ -192,7 +192,7 @@ entries, where a live register is live now or written by the edge. -/
 theorem cover_terminator (bound : g.blocks.val.length < 2 ^ 32)
     (sourceExternal : ReferenceExternalEntries core external) (zero : ∃ blk, g.blocks.val[0]? = some blk)
     (resolveS : codeS.resolve = fun _ => none) (resolveT : codeT.resolve = fun _ => none)
-    (after : CoreToFullSsa.program (sweptProgram core fi g') external = some target)
+    (after : CoreToFullSsa.program (funIndex := none) (sweptProgram core fi g') external = some target)
     (runtime : Runtime World) {s t : State World}
     (related : SinkLock.Related Rel Live s t) {r : Nat} {blk : ssa.SsaBlock} (rowAt : g.blocks.val[r]? = some blk)
     (sAt : s.frame.point = ⟨g.mod_atom.val, blockPc g β r + blk.instrs.val.length⟩)

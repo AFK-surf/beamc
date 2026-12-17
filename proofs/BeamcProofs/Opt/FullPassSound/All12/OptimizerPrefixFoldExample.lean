@@ -61,7 +61,7 @@ private theorem fold_history {p : ssa.SsaProgram} {facts : opt.facts.Facts} {fi 
       omega
 
 theorem fold_checks {contract : ProgramPassContract} {source : Program}
-    (lowered : CoreToFullSsa.program begun.p external = some source) :
+    (lowered : CoreToFullSsa.program (funIndex := none) begun.p external = some source) :
     OptFold.StaticInput contract begun external := by
   intro p q facts next fi history inside actual
   rcases fold_history history with ⟨rfl, rfl, rfl | rfl⟩

@@ -60,7 +60,7 @@ code facts. -/
 theorem AppliedOne.edit_code_facts {s s' : ssa.SsaProgram} {fi : Usize} {arity : U32} (out : AppliedOne s s' fi arity)
     {external : Exports} {source : Program} (ready : ApplicationReady s) (terms : TupleTerm s.functions)
     (local_ : CallersLocal s.functions fi out.original.mod_atom) (room : Room s'.functions)
-    (lowered : CoreToFullSsa.program s external = some source)
+    (lowered : CoreToFullSsa.program (funIndex := none) s external = some source)
     {b c : Functions} {gi : Usize} {tuple : ssa.ValId} (edit : CallEdit b c gi fi s.functions.len arity tuple)
     (earlier : CallChain fi s.functions.len arity out.installed b)
     (later : CallChain fi s.functions.len arity c s'.functions)
@@ -98,7 +98,7 @@ theorem sroa_application_code {p q : ssa.SsaProgram} {facts updated : opt.facts.
                 (rewriteInstructionExits (fun pc => pc) (fun pc => relocated + (pc - base)))) ∧
           (∀ {external : Exports} {source : Program}, ApplicationReady s → TupleTerm s.functions →
             CallersLocal s.functions fi out.original.mod_atom → Room s'.functions →
-            CoreToFullSsa.program s external = some source →
+            CoreToFullSsa.program (funIndex := none) s external = some source →
             ∀ {b c : Functions} {gi : Usize} {tuple : ssa.ValId}
               (edit : CallEdit b c gi fi s.functions.len arity tuple),
               CallChain fi s.functions.len arity out.installed b → CallChain fi s.functions.len arity c s'.functions →

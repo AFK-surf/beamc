@@ -17,13 +17,13 @@ theorem linked_make_fun_write {runtime : Runtime World} {core : ssa.SsaProgram} 
     {i sourceDst calleeBase calleePc : Nat} {setup : Trace} {dst : ssa.ValId} {callee : ssa.SsaFunction}
     {id : ssa.FuncId} {free : alloc.vec.Vec ssa.ValId} {signature : FunSignature}
     {args : List FullBeam.Src} {captures : List FullVal}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program (funIndex := none) core external = some program)
     (uniqueIds : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     (instruction : site.original.instrs.val[site.prefixRow.instrs.val.length + i]? =
       some (.MakeFun dst id free))
-    (linked : (CoreToFullSsa.programLink core).callee id = some (callee, calleeBase))
-    (funAt : (CoreToFullSsa.programLink core).funs callee.mod_atom.val id.val = some ⟨calleePc, signature⟩)
+    (linked : (CoreToFullSsa.programLink (funIndex := none) core).callee id = some (callee, calleeBase))
+    (funAt : (CoreToFullSsa.programLink (funIndex := none) core).funs callee.mod_atom.val id.val = some ⟨calleePc, signature⟩)
     (captureWidth : signature.captures = free.val.length)
     (sourceAt : source.fetch s.frame.point = some (.reference (.exec
       (.makeFun (.local callee.mod_atom.val id.val signature.arity)) args [sourceDst])))

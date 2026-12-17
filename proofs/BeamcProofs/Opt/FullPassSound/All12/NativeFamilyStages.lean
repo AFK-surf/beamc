@@ -18,8 +18,8 @@ theorem ProductionOptStage.ofEscapeApply (contract : ProgramPassContract)
     {stats : opt.escape.EscapeStats}
     (run : opt.escape.apply p fx hints claims = ok (stats, q))
     {external : Exports} {source target : FullSsa.Program}
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program q external = some target) :
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) q external = some target) :
     ProductionOptStage contract source target := by
   have same : source = target := by
     rw [EscapeFlags.program_projection (EscapeFlags.apply_rows run).1 external, after] at before
@@ -35,7 +35,7 @@ theorem ProductionOptStage.ofMergeBlocksClosed {contract : ProgramPassContract}
     {input output : ssa.SsaFunction} {count : U32}
     (run : opt.rewrite.merge_blocks input = ok (count, output))
     {targetCore : ssa.SsaProgram} {external : Exports} {source target : FullSsa.Program}
-    (targetLowered : CoreToFullSsa.program targetCore external = some target)
+    (targetLowered : CoreToFullSsa.program (funIndex := none) targetCore external = some target)
     (boundary : StageBoundary source target)
     (links : ∀ {World : Type} (runtime : Runtime World),
       contract runtime → source.RuntimeLinked runtime →

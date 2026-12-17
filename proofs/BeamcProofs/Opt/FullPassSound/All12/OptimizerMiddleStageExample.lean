@@ -70,8 +70,8 @@ private theorem cursor {start before : opt.OptRun} {round : U32} {fi : Usize}
       omega
 
 private theorem row_checks {source target : Program}
-    (beforeCode : CoreToFullSsa.program prepared.p external = some source)
-    (resultCode : CoreToFullSsa.program stable.p external = some target)
+    (beforeCode : CoreToFullSsa.program (funIndex := none) prepared.p external = some source)
+    (resultCode : CoreToFullSsa.program (funIndex := none) stable.p external = some target)
     {before after : opt.OptRun} {round : U32}
     (known : (before = prepared ∧ round = 0#u32) ∨ before = stable)
     (row : ScalarRounds.Row round before after 0#usize) :
@@ -102,8 +102,8 @@ private theorem row_checks {source target : Program}
     · exact ⟨stable.fx, specScanStable⟩
 
 theorem round_checks {source target : Program}
-    (before : CoreToFullSsa.program prepared.p external = some source)
-    (after : CoreToFullSsa.program stable.p external = some target) :
+    (before : CoreToFullSsa.program (funIndex := none) prepared.p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) stable.p external = some target) :
     ScalarRounds.StaticInput prepared external := by
   intro round start current out fi history swept inside row
   have known := start_of_round history
@@ -121,17 +121,17 @@ theorem scalar_rounds_change_loop (contract : ProgramPassContract) :
       ScalarRounds.ReachedFinish execution.prepared stable ∧
       opt.opt_finish stable tcoBeforeProg emptyProgramWitness = ok (tcoAfterProg, tcoExpectedStats) ∧
       ssa.verify.verify_code tcoBeforeFn = ok 0#u8 ∧ opt.verify_all stable.p = ok true ∧
-      CoreToFullSsa.program tcoBeforeProg external = some source ∧
-      CoreToFullSsa.program stable.p external = some target ∧
+      CoreToFullSsa.program (funIndex := none) tcoBeforeProg external = some source ∧
+      CoreToFullSsa.program (funIndex := none) stable.p external = some target ∧
       ProductionOptStage contract source target := by
   obtain ⟨execution⟩ := OptimizerPrefix.execution_of_run withStats_eval
   obtain ⟨atBegin, atFold, atInline, atPrepare⟩ := OptimizerPrefixExample.fixture_states execution
   obtain ⟨source, sourceCode⟩ := InlineTcoExample.lower_before
   obtain ⟨mid, midCode⟩ := InlineTcoExample.lower_after
   obtain ⟨target, targetCode⟩ := InlineTcoExample.lower_stable
-  have foldLow : CoreToFullSsa.program execution.foldChecked.p external = some source := atFold.symm ▸ sourceCode
-  have inlineLow : CoreToFullSsa.program execution.inlineChecked.p external = some mid := atInline.symm ▸ midCode
-  have prepareLow : CoreToFullSsa.program execution.prepared.p external = some mid := atPrepare.symm ▸ midCode
+  have foldLow : CoreToFullSsa.program (funIndex := none) execution.foldChecked.p external = some source := atFold.symm ▸ sourceCode
+  have inlineLow : CoreToFullSsa.program (funIndex := none) execution.inlineChecked.p external = some mid := atInline.symm ▸ midCode
+  have prepareLow : CoreToFullSsa.program (funIndex := none) execution.prepared.p external = some mid := atPrepare.symm ▸ midCode
   have noKeys : execution.foldChecked.keys.val = [] := atFold.symm ▸ (show folded.keys.val = [] from rfl)
   have outside : ScalarPost.ExternalWithoutCode external := by
     intro _ _ _ _ impossible

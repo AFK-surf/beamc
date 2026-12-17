@@ -50,7 +50,7 @@ theorem after_verified : ssa.verify.verify_code afterFn = ok 0#u8 := by
     conv_lhs => cbv
     with_unfolding_all rfl
 
-theorem lower_output : ∃ target, CoreToFullSsa.program output external = some target :=
+theorem lower_output : ∃ target, CoreToFullSsa.program (funIndex := none) output external = some target :=
   ⟨_, by conv_lhs => cbv⟩
 
 end BeamcProofs.Opt.FullPassSound.CleanupStaticExample

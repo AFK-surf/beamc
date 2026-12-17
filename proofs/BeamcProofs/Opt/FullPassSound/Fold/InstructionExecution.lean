@@ -143,9 +143,9 @@ theorem LinkedFold.fold_instruction_step (lowered : LinkedFold run source target
     {before after : Block}
     (rewrite : FoldedInstruction input.atom_table.deref final fi run.original old new)
     (sourceCode : CoreToFullSsa.instr lowered.edit.original lowered.edit.referenceBase
-      lowered.code.original.entry.params.val old (CoreToFullSsa.programLink input) = some before)
+      lowered.code.original.entry.params.val old (CoreToFullSsa.programLink (funIndex := none) input) = some before)
     (targetCode : CoreToFullSsa.instr lowered.edit.updated lowered.edit.referenceBase
-      lowered.code.original.entry.params.val new (CoreToFullSsa.programLink output) = some after)
+      lowered.code.original.entry.params.val new (CoreToFullSsa.programLink (funIndex := none) output) = some after)
     (safe : ∀ body, rewriteBlock (lowered.edit.pcLayout lowered.edit.original.mod_atom.val) id before =
       .prim body → ClearedOverflow fi final old new →
       PrimitiveCannotFail runtime state body)
@@ -174,7 +174,7 @@ theorem LinkedFold.fold_instruction_step (lowered : LinkedFold run source target
     subst replacement
     let moved := rewriteBlock (lowered.edit.pcLayout lowered.edit.original.mod_atom.val) id before
     have beforeInTarget : CoreToFullSsa.instr lowered.edit.updated lowered.edit.referenceBase
-        lowered.code.original.entry.params.val old (CoreToFullSsa.programLink output) = some moved := by
+        lowered.code.original.entry.params.val old (CoreToFullSsa.programLink (funIndex := none) output) = some moved := by
       rw [lowered.relocation.instruction, sourceCode]
       rfl
     obtain ⟨dst, writes, targetWrites⟩ := fold_result_destination edited
@@ -188,10 +188,10 @@ theorem LinkedFold.fold_instruction_step (lowered : LinkedFold run source target
     rw [beforeEq] at beforeInTarget
     have noSourceLink := fold_instruction_ignores_link (f := lowered.edit.updated)
       (base := lowered.edit.referenceBase) (entry := lowered.code.original.entry.params.val)
-      (link := CoreToFullSsa.programLink output) (.inl writes)
+      (link := CoreToFullSsa.programLink (funIndex := none) output) (.inl writes)
     have noTargetLink := fold_instruction_ignores_link (f := lowered.edit.updated)
       (base := lowered.edit.referenceBase) (entry := lowered.code.original.entry.params.val)
-      (link := CoreToFullSsa.programLink output) targetWrites
+      (link := CoreToFullSsa.programLink (funIndex := none) output) targetWrites
     rw [noSourceLink] at beforeInTarget
     rw [noTargetLink] at targetCode
     change execPrim runtime state modified = exec runtime target state moved

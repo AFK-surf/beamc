@@ -25,8 +25,8 @@ variable {World : Type}
   {external : Exports} {source target : Program}
   {edit : IntRewrite p q fi facts updated count}
   {hpwf : UnboxIntsProgramCoreWf p fi facts external}
-  {hsrc : CoreToFullSsa.program p external = some source}
-  {htgt : CoreToFullSsa.program q external = some target}
+  {hsrc : CoreToFullSsa.program (funIndex := none) p external = some source}
+  {htgt : CoreToFullSsa.program (funIndex := none) q external = some target}
 
 /-! ### Local `CoreToFullSsa.instr` decoding helpers (mirrors `UnboxFloatsComplete`) -/
 
@@ -394,7 +394,7 @@ theorem unboxInts_site_aligned_instr (runtime : Runtime World) (env : UnboxIntsE
       simpa using intTargetOffset_getElem (boxes := hbm.boxes) (chunks := hbm.chunks) hch (k := 0) rfl
     have hcodeT := codeAt_target_instr env hmodT hnew hnewIns0 hpcT
     have hprojT := raw_arithmetic_projection (f := env.after) env.base env.entry
-      (CoreToFullSsa.programLink q) (SpecLoop.arithmeticOp op) (dst := raw) (lhs := sl) (rhs := sr) hrawTy
+      (CoreToFullSsa.programLink (funIndex := none) q) (SpecLoop.arithmeticOp op) (dst := raw) (lhs := sl) (rhs := sr) hrawTy
     rw [← arithmeticRow_eq] at hprojT
     have hcodeT' := hcodeT.trans hprojT
     -- Extract `ArithmeticFacts` and `Known live l`, `Known live r`
@@ -580,31 +580,31 @@ theorem unboxInts_site_aligned_instr (runtime : Runtime World) (env : UnboxIntsE
       have hplain := kept_nonbox_dests_plain env hbm hold hinsAt hch hnot' hnoBox
       -- Extract `blkS` and `blkT` from `env.info.funcS` and `env.info.funcT`
       have hprojSEx : ∃ blkS, CoreToFullSsa.instr edit.analysis.original env.base env.entry ins
-          (CoreToFullSsa.programLink p) = some blkS := by
+          (CoreToFullSsa.programLink (funIndex := none) p) = some blkS := by
         have hfunc := env.info.funcS; unfold CoreToFullSsa.function at hfunc
         rw [env.entryS] at hfunc; simp only [Bind.bind, Option.bind] at hfunc
         cases hbmS : edit.analysis.original.blocks.val.mapM (fun blk =>
-            CoreToFullSsa.block edit.analysis.original env.base env.entry (fun _ => none) blk (CoreToFullSsa.programLink p)) with
+            CoreToFullSsa.block edit.analysis.original env.base env.entry (fun _ => none) blk (CoreToFullSsa.programLink (funIndex := none) p)) with
         | none => rw [hbmS] at hfunc; cases hfunc
         | some blks =>
           obtain ⟨_, _, hbEq⟩ := mapM_at hbmS hold
           unfold CoreToFullSsa.block at hbEq
           cases him : oldBlk.instrs.val.mapM (fun i =>
-              CoreToFullSsa.instr edit.analysis.original env.base env.entry i (CoreToFullSsa.programLink p)) with
+              CoreToFullSsa.instr edit.analysis.original env.base env.entry i (CoreToFullSsa.programLink (funIndex := none) p)) with
           | none => rw [him] at hbEq; cases hbEq
           | some _ => obtain ⟨blkS, _, hS⟩ := mapM_at him hinsAt; exact ⟨blkS, hS⟩
       have hprojTEx : ∃ blkT, CoreToFullSsa.instr env.after env.base env.entry ins
-          (CoreToFullSsa.programLink q) = some blkT := by
+          (CoreToFullSsa.programLink (funIndex := none) q) = some blkT := by
         have hfunc := env.info.funcT; unfold CoreToFullSsa.function at hfunc
         rw [env.entryT] at hfunc; simp only [Bind.bind, Option.bind] at hfunc
         cases hbmT : edit.remapped.val.mapM (fun blk =>
-            CoreToFullSsa.block env.after env.base env.entryBlkT.params.val (fun _ => none) blk (CoreToFullSsa.programLink q)) with
+            CoreToFullSsa.block env.after env.base env.entryBlkT.params.val (fun _ => none) blk (CoreToFullSsa.programLink (funIndex := none) q)) with
         | none => rw [hbmT] at hfunc; cases hfunc
         | some blks =>
           obtain ⟨_, _, hbEq⟩ := mapM_at hbmT hnew
           unfold CoreToFullSsa.block at hbEq
           cases him : newBlk.instrs.val.mapM (fun i =>
-              CoreToFullSsa.instr env.after env.base env.entryBlkT.params.val i (CoreToFullSsa.programLink q)) with
+              CoreToFullSsa.instr env.after env.base env.entryBlkT.params.val i (CoreToFullSsa.programLink (funIndex := none) q)) with
           | none => rw [him] at hbEq; cases hbEq
           | some _ =>
             obtain ⟨blkT, _, hT⟩ := mapM_at him hnewIns0
@@ -673,7 +673,7 @@ theorem unboxInts_site_aligned_instr (runtime : Runtime World) (env : UnboxIntsE
           (fun vals results proc' tr hreadS hevalS ind hind d v hmem a hvEq vf lo hi hvf hrg => by
             have hsf := hregs.staticFacts ind hind
             have hprojPb : CoreToFullSsa.instr edit.analysis.original env.base env.entry ins
-                (CoreToFullSsa.programLink p) = some (.prim pbS) := hS ▸ hprojS
+                (CoreToFullSsa.programLink (funIndex := none) p) = some (.prim pbS) := hS ▸ hprojS
             have hdIn : d ∈ verifierDestinations ins := hdsSub d (List.of_mem_zip hmem).1
             have hvMem : v ∈ results := (List.of_mem_zip hmem).2
             cases hInsEq : ins with
@@ -943,19 +943,19 @@ theorem unboxInts_site_aligned_instr (runtime : Runtime World) (env : UnboxIntsE
           (unboxIntsRegs_read_orig_list env hregs huses) rfl rfl (by simp [verifierDestinations])
       | MakeFun dst id free =>
         simp only [CoreToFullSsa.instr, Bind.bind, Option.bind] at hprojS hprojT
-        cases hcS' : (CoreToFullSsa.programLink p).callee id with
+        cases hcS' : (CoreToFullSsa.programLink (funIndex := none) p).callee id with
         | none => rw [hcS'] at hprojS; cases hprojS
         | some cal =>
           obtain ⟨fS, pcS⟩ := cal
           obtain ⟨fT, pcT, hcT', hmodF, _, _, _, _, _⟩ := unboxInts_callee_rel_fi env id fS pcS hcS'
           rw [hcS'] at hprojS; rw [hcT'] at hprojT; dsimp only at hprojS hprojT
           simp only [CoreToFullSsa.programLink_closureKey] at hprojS hprojT
-          cases hfnS : (CoreToFullSsa.programLink p).funs fS.mod_atom.val id.val with
+          cases hfnS : (CoreToFullSsa.programLink (funIndex := none) p).funs fS.mod_atom.val id.val with
           | none => rw [hfnS] at hprojS; cases hprojS
           | some feS =>
             have hfnS' : source.funs fS.mod_atom.val id.val = some feS := by rw [env.info.funsTables.1]; exact hfnS
             obtain ⟨feT, hfnT', hsigEq, _⟩ := env.info.funsRelS fS.mod_atom.val id.val feS hfnS'
-            have hfnT : (CoreToFullSsa.programLink q).funs fT.mod_atom.val id.val = some feT := by
+            have hfnT : (CoreToFullSsa.programLink (funIndex := none) q).funs fT.mod_atom.val id.val = some feT := by
               rw [hmodF, ← env.info.funsTables.2]; exact hfnT'
             rw [hfnS] at hprojS; rw [hfnT] at hprojT; dsimp only at hprojS hprojT
             rw [hsigEq] at hprojT
@@ -1053,7 +1053,7 @@ theorem unboxInts_site_aligned_instr (runtime : Runtime World) (env : UnboxIntsE
         | some _ => simp [CoreToFullSsa.instr] at hprojS
         | none =>
           have hprojT' : CoreToFullSsa.instr edit.analysis.original env.base env.entry (.CallDirect dsts id args none)
-              (CoreToFullSsa.programLink q) = some blkT := by
+              (CoreToFullSsa.programLink (funIndex := none) q) = some blkT := by
             have hmodEqF : env.after.mod_atom.val = edit.analysis.original.mod_atom.val := congrArg (·.val) env.after_modAtom
             simpa only [CoreToFullSsa.instr, hmodEqF] using hprojT
           simp only [CoreToFullSsa.instr] at hprojS hprojT'

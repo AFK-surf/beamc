@@ -15,7 +15,7 @@ def roundPrefixBound (insertion : LinkedInsertion linked) : Nat :=
   insertion.bodies.length + 1 + insertion.bodies.length
 
 private theorem projected_next {core : ssa.SsaProgram} {externals : Exports} {program : Program}
-    (lowered : Extracted.CoreToFullSsa.program core externals = some program)
+    (lowered : Extracted.CoreToFullSsa.program (funIndex := none) core externals = some program)
     {before after : State World} {trace : Trace}
     (actual : FullSsa.step runtime program before = .next trace after) :
     observedStep runtime program (withBudget before 0) = .next (eraseInternalEvents trace) (withBudget after 0) := by
@@ -23,7 +23,7 @@ private theorem projected_next {core : ssa.SsaProgram} {externals : Exports} {pr
   rfl
 
 private theorem projected_done {core : ssa.SsaProgram} {externals : Exports} {program : Program}
-    (lowered : Extracted.CoreToFullSsa.program core externals = some program)
+    (lowered : Extracted.CoreToFullSsa.program (funIndex := none) core externals = some program)
     {before : State World} {trace : Trace} {final : Final}
     (actual : FullSsa.step runtime program before = .done trace final) :
     observedStep runtime program (withBudget before 0) = .done (eraseInternalEvents trace) final := by

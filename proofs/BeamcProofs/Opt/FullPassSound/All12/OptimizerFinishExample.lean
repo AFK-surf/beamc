@@ -52,7 +52,7 @@ theorem checked (external : Exports) : Finish.StaticInput stable external := by
     subst forwarded
     have sameResult := stableFn.cleans last
     subst g
-    have sameCode : CoreToFullSsa.program (Pipeline.replaceFunction stable.p 0#usize tcoAfterFn)
+    have sameCode : CoreToFullSsa.program (funIndex := none) (Pipeline.replaceFunction stable.p 0#usize tcoAfterFn)
         external = some source := by
       rw [Cleanup.replace_self selected]
       exact lowered

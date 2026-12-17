@@ -68,7 +68,7 @@ theorem placement_literals {World : Type} {runtime : Runtime World} {core : Beam
     (recordFree : LiftLiteralValue.RecordFreeLiterals real.beam)
     {i : Nat} {id : U32} {v : FullVal} (mapped : site.lifted.input.mc.lit_map.val[i]? = some id)
     (resolved : site.context.literals[i]? = some (some v)) :
-    (CoreToFullSsa.programLink core).literal id.val = some v := by
+    (CoreToFullSsa.programLink (funIndex := none) core).literal id.val = some v := by
   obtain ⟨plan, info, prepared, member, atModule, atCtx, -⟩ := site.lifted.origin _ setting.prog
   have samePlan : plan = real.plan := by
     have h := prepared.symm.trans real.prepares
@@ -145,7 +145,7 @@ theorem constLiterals :
       (site : LiftMixed.FramePlacement core s t) →
       ∀ (i : Nat) (id : U32) (v : FullVal), site.lifted.input.mc.lit_map.val[i]? = some id →
         site.context.literals[i]? = some (some v) →
-        (CoreToFullSsa.programLink core).literal id.val = some v :=
+        (CoreToFullSsa.programLink (funIndex := none) core).literal id.val = some v :=
   fun _ _ _ _ _ _ _ _ setting recordFree site _ _ _ mapped resolved =>
     placement_literals setting site recordFree mapped resolved
 

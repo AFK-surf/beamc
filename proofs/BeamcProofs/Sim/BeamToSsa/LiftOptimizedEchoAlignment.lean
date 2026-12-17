@@ -22,14 +22,14 @@ local instance progOfLiftOptimizedEchoAlignment (n) : LiftMixed.ProgOf (echoCore
 def external : Exports := fun _ _ _ => .undefined
 
 private theorem projectEcho_exists (atoms : alloc.vec.Vec String) :
-    (CoreToFullSsa.program (echoCore atoms) external).isSome = true := by
+    (CoreToFullSsa.program (funIndex := none) (echoCore atoms) external).isSome = true := by
   with_unfolding_all rfl
 
 def echoProgram (atoms : alloc.vec.Vec String) : FullSsa.Program :=
-  (CoreToFullSsa.program (echoCore atoms) external).get (projectEcho_exists atoms)
+  (CoreToFullSsa.program (funIndex := none) (echoCore atoms) external).get (projectEcho_exists atoms)
 
 theorem projectEcho (atoms : alloc.vec.Vec String) :
-    CoreToFullSsa.program (echoCore atoms) external = some (echoProgram atoms) :=
+    CoreToFullSsa.program (funIndex := none) (echoCore atoms) external = some (echoProgram atoms) :=
   (Option.some_get _).symm
 
 def echoRuntime : Runtime Unit where

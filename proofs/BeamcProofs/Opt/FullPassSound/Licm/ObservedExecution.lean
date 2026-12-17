@@ -13,7 +13,7 @@ def observedStep (runtime : Runtime World) (program : Program) (state : State Wo
   observedResult (FullSsa.step runtime program state)
 
 theorem observed_step_budget {core : ssa.SsaProgram} {externals : Exports}
-    {program : Program} (lowered : Extracted.CoreToFullSsa.program core externals = some program)
+    {program : Program} (lowered : Extracted.CoreToFullSsa.program (funIndex := none) core externals = some program)
     (runtime : Runtime World) (state : State World) (budget : Nat) :
     observedStep runtime program (withBudget state budget) = observedStep runtime program state := by
   unfold observedStep FullSsa.step
@@ -38,7 +38,7 @@ private theorem erase_twice (trace : Trace) :
 /-- An actual reference transition has the same visible result as the
 normalized machine and reaches the normalization of its real successor. -/
 def observe_actual {core : ssa.SsaProgram} {external : Exports} {program : Program}
-    (lowered : Extracted.CoreToFullSsa.program core external = some program)
+    (lowered : Extracted.CoreToFullSsa.program (funIndex := none) core external = some program)
     (runtime : Runtime World) :
     StutteringSimulation (FullSsa.step runtime program) (observedStep runtime program) where
   related actual abstract := abstract = withBudget actual 0
@@ -74,7 +74,7 @@ def observe_actual {core : ssa.SsaProgram} {external : Exports} {program : Progr
 /-- Conversely, each normalized transition is realized by the full reference
 machine with the same visible events, at any scheduling budget. -/
 def realize_observed {core : ssa.SsaProgram} {external : Exports} {program : Program}
-    (lowered : Extracted.CoreToFullSsa.program core external = some program)
+    (lowered : Extracted.CoreToFullSsa.program (funIndex := none) core external = some program)
     (runtime : Runtime World) :
     StutteringSimulation (observedStep runtime program) (FullSsa.step runtime program) where
   related abstract actual := abstract = withBudget actual 0
@@ -124,7 +124,7 @@ def ObservedReachable (runtime : Runtime World) (program : Program) (state : Sta
 
 theorem ObservedReachable.next {core : ssa.SsaProgram} {external : Exports}
     {program : Program} {runtime : Runtime World} {before after : State World} {trace : Trace}
-    (lowered : Extracted.CoreToFullSsa.program core external = some program)
+    (lowered : Extracted.CoreToFullSsa.program (funIndex := none) core external = some program)
     (reachable : ObservedReachable runtime program before)
     (runs : observedStep runtime program before = .next trace after) :
     ObservedReachable runtime program after := by
@@ -134,7 +134,7 @@ theorem ObservedReachable.next {core : ssa.SsaProgram} {external : Exports}
 
 theorem ObservedReachable.blocked {core : ssa.SsaProgram} {external : Exports}
     {program : Program} {runtime : Runtime World} {before after : State World} {trace : Trace}
-    (lowered : Extracted.CoreToFullSsa.program core external = some program)
+    (lowered : Extracted.CoreToFullSsa.program (funIndex := none) core external = some program)
     (reachable : ObservedReachable runtime program before)
     (runs : observedStep runtime program before = .blocked trace after) :
     ObservedReachable runtime program after := by
@@ -145,7 +145,7 @@ theorem ObservedReachable.blocked {core : ssa.SsaProgram} {external : Exports}
 
 theorem observe_segment {core : ssa.SsaProgram} {external : Exports}
     {program : Program} {runtime : Runtime World} {before after : State World} {n : Nat} {trace : Trace}
-    (lowered : Extracted.CoreToFullSsa.program core external = some program)
+    (lowered : Extracted.CoreToFullSsa.program (funIndex := none) core external = some program)
     (runs : Segment (FullSsa.step runtime program) before n trace after) :
     Segment (observedStep runtime program) (withBudget before 0) n (eraseInternalEvents trace)
       (withBudget after 0) := by

@@ -60,12 +60,12 @@ theorem hoist_function_refines_closed {p : ssa.SsaProgram} {f g : ssa.SsaFunctio
     (call : FullPassSound.ExportedCall) (process : Process World)
     (selected : p.functions.val[i.val]? = some f)
     (ran : BsmExt.opt.bsm.hoist_starts f facts i = ok (n, g, next))
-    (sourceLink : CoreToFullSsa.program p external = some source)
-    (targetLink : CoreToFullSsa.program (replaceFunction p i g) external = some target)
+    (sourceLink : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (targetLink : CoreToFullSsa.program (funIndex := none) (replaceFunction p i g) external = some target)
     (hs : call.entry source = some sPt)
     (ht : call.entry target = some tPt)
     (projs : ∀ fn, Bsm.HoistChain f i fn →
-      ∃ code pt, CoreToFullSsa.program (replaceFunction p i fn) external = some code ∧
+      ∃ code pt, CoreToFullSsa.program (funIndex := none) (replaceFunction p i fn) external = some code ∧
         call.entry code = some pt)
     (wf : ∀ {before after old new header} (edit : Bsm.Hoist before after old new i header),
       Bsm.HoistChain f i before →
@@ -79,7 +79,7 @@ theorem hoist_function_refines_closed {p : ssa.SsaProgram} {f g : ssa.SsaFunctio
     ForwardRewrite.Refines runtime source target
       (State.initial sPt process call.args) (State.initial tPt process call.args) := by
   let prog (fn : ssa.SsaFunction) : Program :=
-    (CoreToFullSsa.program (replaceFunction p i fn) external).getD source
+    (CoreToFullSsa.program (funIndex := none) (replaceFunction p i fn) external).getD source
   let init (fn : ssa.SsaFunction) : State World :=
     State.initial ((call.entry (prog fn)).getD sPt) process call.args
   have hprogF : prog f = source := by
@@ -124,8 +124,8 @@ theorem hoist_function_refines_initWf {p : ssa.SsaProgram} {f g : ssa.SsaFunctio
     (call : FullPassSound.ExportedCall) (process : Process World)
     (selected : p.functions.val[i.val]? = some f)
     (ran : BsmExt.opt.bsm.hoist_starts f facts i = ok (n, g, next))
-    (sourceLink : CoreToFullSsa.program p external = some source)
-    (targetLink : CoreToFullSsa.program (replaceFunction p i g) external = some target)
+    (sourceLink : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (targetLink : CoreToFullSsa.program (funIndex := none) (replaceFunction p i g) external = some target)
     (hs : call.entry source = some sPt)
     (ht : call.entry target = some tPt)
     (hinitWf : Bsm.HoistProgramInitWf p i f external)
@@ -136,13 +136,13 @@ theorem hoist_function_refines_initWf {p : ssa.SsaProgram} {f g : ssa.SsaFunctio
       Bsm.HasContextEdge before edit.position edit.marks edit.incoming →
       before.val_types.val.length + edit.incoming.val.length < 2 ^ 31)
     (projs : ∀ fn, Bsm.HoistChain f i fn →
-      ∃ code pt, CoreToFullSsa.program (replaceFunction p i fn) external = some code ∧
+      ∃ code pt, CoreToFullSsa.program (funIndex := none) (replaceFunction p i fn) external = some code ∧
         call.entry code = some pt)
     (havail : Bsm.HoistSsaAvailability f) :
     ForwardRewrite.Refines runtime source target
       (State.initial sPt process call.args) (State.initial tPt process call.args) := by
   let prog (fn : ssa.SsaFunction) : Program :=
-    (CoreToFullSsa.program (replaceFunction p i fn) external).getD source
+    (CoreToFullSsa.program (funIndex := none) (replaceFunction p i fn) external).getD source
   let init (fn : ssa.SsaFunction) : State World :=
     State.initial ((call.entry (prog fn)).getD sPt) process call.args
   have hprogF : prog f = source := by

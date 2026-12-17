@@ -18,14 +18,14 @@ theorem installed_activation_export
     {core : ssa.SsaProgram} {facts : opt.facts.Facts} {program : Program} {external : Exports}
     {runtime : Runtime World} {before after : State World} {m n pc : Nat}
     {args : List FullVal} {mode : CallMode}
-    (built : CoreToFullSsa.program core external = some program)
+    (built : CoreToFullSsa.program (funIndex := none) core external = some program)
     (closed : FoldExternalEntries core external)
     (indexed : ∀ {index : Nat} {f : ssa.SsaFunction}, core.functions.val[index]? = some f → f.id.val = index)
     (installed : StableInstalledFacts core facts)
     (resolved : program.exports m n args.length = .function pc)
     (entered : enterCall before ⟨m, pc⟩ args mode = .next [] after) :
     ∃ active : InstalledActivation core facts runtime program after,
-      (CoreToFullSsa.programLink core).exportId m n args.length = some (UScalar.cast .U32 active.fi) ∧
+      (CoreToFullSsa.programLink (funIndex := none) core).exportId m n args.length = some (UScalar.cast .U32 active.fi) ∧
       active.base = pc ∧ active.initial = before.process ∧ active.args = args ∧
       after.stack = directCallStack before mode := by
   obtain ⟨id, f, code, named, atFunction, moduleAt, resolver, link, placed, root⟩ :=
@@ -57,7 +57,7 @@ theorem installed_activation_closure
     {core : ssa.SsaProgram} {facts : opt.facts.Facts} {program : Program} {external : Exports}
     {runtime : Runtime World} {before after : State World} {m id arity : Nat} {entry : LocalFunEntry}
     {args captures : List FullVal} {mode : CallMode}
-    (built : CoreToFullSsa.program core external = some program)
+    (built : CoreToFullSsa.program (funIndex := none) core external = some program)
     (indexed : ∀ {index : Nat} {f : ssa.SsaFunction}, core.functions.val[index]? = some f → f.id.val = index)
     (installed : StableInstalledFacts core facts)
     (resolved : program.funs m id = some entry)
@@ -129,16 +129,16 @@ theorem InstalledActivation.enter_direct
     {core : ssa.SsaProgram} {facts : opt.facts.Facts} {program : Program} {external : Exports}
     {runtime : Runtime World} {before after : State World} {trace : Trace}
     (active : InstalledActivation core facts runtime program before)
-    (built : CoreToFullSsa.program core external = some program)
+    (built : CoreToFullSsa.program (funIndex := none) core external = some program)
     (indexed : ∀ {index : Nat} {f : ssa.SsaFunction}, core.functions.val[index]? = some f → f.id.val = index)
     (installed : StableInstalledFacts core facts)
     {site : Licm.SourcePoint active.fn} {id : ssa.FuncId} {args : alloc.vec.Vec ssa.ValId}
     {callee : ssa.SsaFunction} {pc : Nat} {mode : CallMode} {term : Term}
     (atPc : site.pc active.base = before.frame.point.pc)
     (call : DirectSourceCall site id args)
-    (resolved : (CoreToFullSsa.programLink core).callee id = some (callee, pc))
+    (resolved : (CoreToFullSsa.programLink (funIndex := none) core).callee id = some (callee, pc))
     (argumentsFit : callee.param_types.val.length = args.val.length)
-    (compiled : DirectCallCode (CoreToFullSsa.programLink core) id before.currentModule
+    (compiled : DirectCallCode (CoreToFullSsa.programLink (funIndex := none) core) id before.currentModule
       callee.mod_atom.val pc callee.fun_atom.val args.val.length
       (args.val.map (operand active.code.entry.params.val)) mode term)
     (scopes : ∀ arg ∈ args.val, ReferenceValueInScope active.code arg before.frame.point.pc)

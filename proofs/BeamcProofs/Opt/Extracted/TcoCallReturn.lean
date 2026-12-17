@@ -19,8 +19,8 @@ namespace TcoEnv
 variable {p q : ssa.SsaProgram} {fi : Usize}
   {external : Exports} {source target : Program}
   {edit : TcoConcreteEdit p q fi} {hpwf : TcoProgramWf p fi external}
-  {hsrc : CoreToFullSsa.program p external = some source}
-  {htgt : CoreToFullSsa.program q external = some target}
+  {hsrc : CoreToFullSsa.program (funIndex := none) p external = some source}
+  {htgt : CoreToFullSsa.program (funIndex := none) q external = some target}
 
 /-! ### 1. Process, trace & primitive invariance under `SameProcess` -/
 
@@ -423,7 +423,7 @@ theorem tco_invokeExport_step {World : Type} (runtime : Runtime World)
       (by rw [hstepT]; simp only [invokeExport, expT]; rfl)
       hpre (by rw [hfrEqS]; exact hhS) (by rw [hfrEqT]; exact hhT)
       (by rw [hstkEqS, hstkEqT]; exact hstack)
-  cases hexpId : (CoreToFullSsa.programLink p).exportId modA funA vals.length with
+  cases hexpId : (CoreToFullSsa.programLink (funIndex := none) p).exportId modA funA vals.length with
   | none =>
     obtain ⟨hSext, hText⟩ := env.info.exportsEqExternal modA funA vals.length hexpId
     cases hext : external modA funA vals.length with
