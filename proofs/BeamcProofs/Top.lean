@@ -180,6 +180,7 @@ import BeamcProofs.Top.LiftHopF0Assembly
 import BeamcProofs.Top.LiftHopF0Fetch
 import BeamcProofs.Top.LiftF0Sites
 import BeamcProofs.Top.LiftHopF0Layout
+import BeamcProofs.Top.LayoutXOperand
 import BeamcProofs.Top.LiftHopF0Decodes
 import BeamcProofs.Top.LiftHopF0Stops
 import BeamcProofs.Top.LiftHopF0FuncInfo

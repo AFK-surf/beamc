@@ -1222,7 +1222,7 @@ fn assemble_program(
 /// (`apply` 112 / `apply_last` 113 stay out until APPLY-CALLEE-AGREE; `is_function` 77 /
 /// `is_function2` 115 with the tests family, FUNT-ISFUNCTION-77-115).
 /// Widening it means adding an opcode here only after its entry of the admission table is proved.
-pub const CERTIFIED_OPCODES: [u16; 15] = [1, 2, 3, 4, 5, 6, 16, 19, 61, 64, 75, 78, 153, 171, 178];
+pub const CERTIFIED_OPCODES: [u16; 19] = [1, 2, 3, 4, 5, 6, 12, 13, 16, 18, 19, 61, 64, 75, 78, 153, 171, 172, 178];
 
 fn opcode_allowed(op: u16) -> bool {
     let mut found = false;
@@ -1239,6 +1239,18 @@ fn opcode_allowed(op: u16) -> bool {
 /// A `move` source of the narrow fragment (`LiftAdmit.moveShape`): an x register, an atom, `[]`,
 /// an integer that fits a small, or a module literal (`move {literal, i}`, `LiftB0Literal`).
 fn narrow_src(a: &BeamArg) -> bool {
+    match a {
+        BeamArg::XReg(_) | BeamArg::YReg(_) | BeamArg::Atom(_) | BeamArg::Nil | BeamArg::LiteralRef(_) => true,
+        BeamArg::LiteralInt(v) => small_fits(*v),
+        _ => false,
+    }
+}
+
+/// A closure operand of the narrow fragment (`LiftF0Rows.F0SrcX`: `call_fun2`'s function,
+/// `make_fun3`'s free variables): an x register, an atom, `[]`, a small integer or a module literal;
+/// not a y register (hello88: `make_fun3` with a y free variable at 108 sites in 72 functions,
+/// `call_fun2` 0: NARROW (1)). `call_fun2` also refuses a module literal (`callFun2Shape`).
+fn narrow_src_x(a: &BeamArg) -> bool {
     match a {
         BeamArg::XReg(_) | BeamArg::Atom(_) | BeamArg::Nil | BeamArg::LiteralRef(_) => true,
         BeamArg::LiteralInt(v) => small_fits(*v),
@@ -1261,6 +1273,7 @@ fn narrow_arg(a: &BeamArg) -> bool {
             | BeamArg::Nil
             | BeamArg::LiteralInt(_)
             | BeamArg::XReg(_)
+            | BeamArg::YReg(_)
             | BeamArg::Label(_)
             | BeamArg::LiteralRef(_)
     )
@@ -1278,15 +1291,27 @@ fn narrow_args(args: &[BeamArg]) -> bool {
     all
 }
 
-/// One instruction of the narrow fragment: an allowed opcode, narrow operands, and a `move` from a
-/// narrow source into an x register (`MOVE-DST-PLAIN`, narrowed to x: the fragment has no frame, so a y
-/// destination would make `compute_layout` count y registers, `F0NoY`).
+/// One instruction of the narrow fragment: an allowed opcode, narrow operands, and the operand shape
+/// of its admission-table entry (`LiftAdmit.admittedSpecs`): a `move` from a narrow source into a
+/// plain X or Y register (`MOVE-DST-PLAIN`), the frame instructions with unsigned counts and
+/// `init_yregs` of plain Y registers (`trim` and `swap` lower to non-reference source kinds and
+/// stay outside). The Y area is bounded by
+/// `NarrowStackY` (`ny <= 1024`).
 fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
     if ins.opcode == 171 {
         // `make_fun3 Index Dst [Free...]`: the one narrow instruction with a list operand, its
         // free variables (narrow operands, `makeFunShape`), into an x register.
         make_fun_narrow(&ins.args)
-    } else if !opcode_allowed(ins.opcode) || !narrow_args(&ins.args) {
+    } else if !opcode_allowed(ins.opcode) {
+        false
+    } else if ins.opcode == 172 {
+        // `init_yregs [y...]` (`LiftAdmit.initYregsShape`): one list of plain Y registers.
+        ins.args.len() == 1
+            && match &ins.args[0] {
+                BeamArg::List(items) => all_y(items),
+                _ => false,
+            }
+    } else if !narrow_args(&ins.args) {
         false
     } else if ins.opcode == 78 {
         // `call_ext_only Arity Import`: the arity is inside the X bank (`CALL-ARITY-BELOW`;
@@ -1297,9 +1322,12 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
                 _ => true,
             }
     } else if ins.opcode == 64 {
+        // `move Src Dst` (`LiftAdmit.moveShape`): a narrow source into a plain X or Y register; a
+        // module literal only into an X register.
         ins.args.len() == 2
             && narrow_src(&ins.args[0])
-            && matches!(ins.args[1], BeamArg::XReg(_))
+            && plain_reg(&ins.args[1])
+            && (matches!(ins.args[1], BeamArg::XReg(_)) || !matches!(ins.args[0], BeamArg::LiteralRef(_)))
     } else if ins.opcode == 4 || ins.opcode == 6 {
         // `call Arity Label` / `call_only Arity Label` (`LiftAdmit.localCallShape`).
         ins.args.len() == 2 && arity_below(&ins.args[0]) && matches!(ins.args[1], BeamArg::Label(_))
@@ -1307,22 +1335,42 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
         // `call_fun Arity`: at most 255 arguments (`LiftAdmit.callFunShape`).
         ins.args.len() == 1 && arity_below(&ins.args[0])
     } else if ins.opcode == 178 {
-        // `call_fun2 Tag Arity Func`: at most 255 arguments, the function a narrow source that is
+        // `call_fun2 Tag Arity Func`: at most 255 arguments, the function a closure operand that is
         // not a module literal (`LiftAdmit.callFun2Shape`; a literal closure call is not admitted).
         ins.args.len() == 3
             && arity_below(&ins.args[1])
-            && narrow_src(&ins.args[2])
+            && narrow_src_x(&ins.args[2])
             && !matches!(ins.args[2], BeamArg::LiteralRef(_))
     } else if ins.opcode == 5 {
-        // `call_last Arity Label 0`: a local tail call that frees no stack (F0 has no frame,
-        // `LiftAdmit.callLastShape`).
+        // `call_last Arity Label N`: a local tail call after `deallocate N`
+        // (`LiftAdmit.callLastShape`).
         ins.args.len() == 3
             && arity_below(&ins.args[0])
             && matches!(ins.args[1], BeamArg::Label(_))
-            && matches!(ins.args[2], BeamArg::Unsigned(0))
+            && matches!(ins.args[2], BeamArg::Unsigned(_))
     } else if ins.opcode == 61 {
         // `jump Label` (`LiftAdmit.jumpShape`).
         ins.args.len() == 1 && matches!(ins.args[0], BeamArg::Label(_))
+    } else if ins.opcode == 12 {
+        // `allocate StackNeed Live` (`LiftAdmit.twoUnsignedShape`).
+        ins.args.len() == 2
+            && matches!(ins.args[0], BeamArg::Unsigned(_))
+            && matches!(ins.args[1], BeamArg::Unsigned(_))
+    } else if ins.opcode == 13 {
+        // `allocate_heap StackNeed HeapNeed Live`: a heap need in words, no alloc list.
+        ins.args.len() == 3
+            && matches!(ins.args[0], BeamArg::Unsigned(_))
+            && matches!(ins.args[1], BeamArg::Unsigned(_))
+            && matches!(ins.args[2], BeamArg::Unsigned(_))
+    } else if ins.opcode == 18 {
+        // `deallocate N`.
+        ins.args.len() == 1 && matches!(ins.args[0], BeamArg::Unsigned(_))
+    } else if ins.opcode == 2 {
+        // `func_info Module Function Arity`: an arity of at most 255 (`LiftAdmit.funcInfoShape`), the
+        // bound `CALL-ARITY-BELOW` already places on the calls (`arity_below`; registered once there,
+        // `proofs/scoreboard/ABI_ROWSAT.md`): OTP's own `MAX_ARG`, 0 hello88 functions refused. It
+        // makes a function's parameters fit the X area whatever its Y area (`EntryArityF0`).
+        ins.args.len() == 3 && arity_below(&ins.args[2])
     } else {
         true
     }
@@ -1345,7 +1393,25 @@ fn narrow_srcs(args: &[BeamArg]) -> bool {
     let mut all = true;
     let mut k = 0;
     while k < args.len() {
-        if !narrow_src(&args[k]) {
+        if !narrow_src_x(&args[k]) {
+            all = false;
+        }
+        k += 1;
+    }
+    all
+}
+
+/// A plain X or Y register (no typed register).
+fn plain_reg(a: &BeamArg) -> bool {
+    matches!(a, BeamArg::XReg(_) | BeamArg::YReg(_))
+}
+
+/// Every operand of the list is a plain Y register.
+fn all_y(items: &[BeamArg]) -> bool {
+    let mut all = true;
+    let mut k = 0;
+    while k < items.len() {
+        if !matches!(items[k], BeamArg::YReg(_)) {
             all = false;
         }
         k += 1;
@@ -2875,7 +2941,8 @@ mod local_call_tests {
         )));
         assert!(!narrow_instr(&ins(4, alloc::vec![BeamArg::Unsigned(256), BeamArg::Label(7)])));
         assert!(!narrow_instr(&ins(6, alloc::vec![BeamArg::Unsigned(1), BeamArg::XReg(0)])));
-        assert!(!narrow_instr(&ins(
+        // `call_last` with a frame: the deallocation count is any unsigned (the frames switch).
+        assert!(narrow_instr(&ins(
             5,
             alloc::vec![BeamArg::Unsigned(1), BeamArg::Label(7), BeamArg::Unsigned(2)]
         )));
@@ -2962,5 +3029,54 @@ mod literal_move_tests {
         assert!(pool_node_narrow(&p, &ef(2, 3, 2), 0));
         assert!(pool_node_narrow(&p, &ef(2, 1, 2), 0));
         assert!(pool_node_narrow(&p, &ef(0, 3, 2), 0));
+    }
+}
+
+#[cfg(test)]
+mod frames_tests {
+    use super::*;
+    use crate::beam::BeamInstr;
+
+    /// The frames switch: `allocate` / `allocate_heap` / `deallocate` with unsigned counts, `move`
+    /// over plain X and Y registers, `init_yregs` of Y registers; `trim` / `swap` stay outside.
+    #[test]
+    fn frames_in_the_narrow_fragment() {
+        let ins = |op: u16, args: Vec<BeamArg>| BeamInstr { opcode: op, args };
+        use BeamArg::{List, Unsigned, XReg, YReg};
+        assert!(narrow_instr(&ins(12, alloc::vec![Unsigned(2), Unsigned(1)])));
+        assert!(narrow_instr(&ins(13, alloc::vec![Unsigned(2), Unsigned(3), Unsigned(1)])));
+        assert!(!narrow_instr(&ins(13, alloc::vec![Unsigned(2), BeamArg::AllocList(alloc::vec![]), Unsigned(1)])));
+        assert!(narrow_instr(&ins(18, alloc::vec![Unsigned(2)])));
+        assert!(narrow_instr(&ins(2, alloc::vec![BeamArg::Atom(0), BeamArg::Atom(1), Unsigned(255)])));
+        assert!(!narrow_instr(&ins(2, alloc::vec![BeamArg::Atom(0), BeamArg::Atom(1), Unsigned(256)])));
+        assert!(!narrow_instr(&ins(136, alloc::vec![Unsigned(1), Unsigned(1)])));
+        assert!(narrow_instr(&ins(64, alloc::vec![YReg(0), XReg(1)])));
+        assert!(narrow_instr(&ins(64, alloc::vec![XReg(0), YReg(1)])));
+        assert!(!narrow_instr(&ins(169, alloc::vec![XReg(0), YReg(1)])));
+        assert!(narrow_instr(&ins(172, alloc::vec![List(alloc::vec![YReg(0), YReg(2)])])));
+        assert!(!narrow_instr(&ins(172, alloc::vec![List(alloc::vec![XReg(0)])])));
+        assert!(!narrow_instr(&ins(172, alloc::vec![YReg(0)])));
+    }
+
+    /// R10 witness (`Top/FramesWitness.lean`): `erl_parse:ret_err/2` of hello88 (OTP 29.1.2
+    /// stdlib), a framed function, passes the narrow check instruction by instruction.
+    #[test]
+    fn frames_witness_ret_err() {
+        use BeamArg::{Atom, Label, Unsigned, XReg, YReg};
+        let ins = |op: u16, args: Vec<BeamArg>| crate::beam::BeamInstr { opcode: op, args };
+        let code = [
+            ins(153, alloc::vec![Unsigned(104)]),
+            ins(2, alloc::vec![Atom(0), Atom(115), Unsigned(2)]),
+            ins(1, alloc::vec![Unsigned(191)]),
+            ins(12, alloc::vec![Unsigned(1), Unsigned(2)]),
+            ins(64, alloc::vec![XReg(1), YReg(0)]),
+            ins(153, alloc::vec![Unsigned(105)]),
+            ins(4, alloc::vec![Unsigned(1), Label(210)]),
+            ins(64, alloc::vec![YReg(0), XReg(1)]),
+            ins(5, alloc::vec![Unsigned(2), Label(417), Unsigned(1)]),
+        ];
+        for i in code.iter() {
+            assert!(narrow_instr(i), "{:?}", i);
+        }
     }
 }

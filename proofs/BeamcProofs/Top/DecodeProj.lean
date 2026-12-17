@@ -1460,18 +1460,18 @@ makes its label the entry after a `func_info` of its arity (`validated_local_cal
 theorem lower_local_tail (hd : beam.decode_module bytes = ok (.Ok d)) {ctx : Context}
     (hm : ctx.module = stripReflection d) (hoff : ctx.offsets = instructionOffsets (stripReflection d))
     {ins : BeamInstr} (mem : ins ∈ d.code.val) {a : U64} {l : U32} (small : a.val ≤ 255)
-    (shape : ins.opcode.val = 5 ∧ ins.args.val = [.Unsigned a, .Label l, .Unsigned 0#u64] ∨
+    (shape : ins.opcode.val = 5 ∧ (∃ k : U64, ins.args.val = [.Unsigned a, .Label l, .Unsigned k]) ∨
       ins.opcode.val = 6 ∧ ins.args.val = [.Unsigned a, .Label l] ∨
       ins.opcode.val = 4 ∧ ins.args.val = [.Unsigned a, .Label l]) (pc : Nat) :
     (lowerInstruction ctx pc ins).isSome := by
   have opc : ins.opcode = beam.opcodes.OP_CALL ∨ ins.opcode = beam.opcodes.OP_CALL_LAST ∨
       ins.opcode = beam.opcodes.OP_CALL_ONLY := by
-    rcases shape with ⟨o, _⟩ | ⟨o, _⟩ | ⟨o, _⟩
+    rcases shape with ⟨o, -⟩ | ⟨o, _⟩ | ⟨o, _⟩
     · right; left; apply UScalar.eq_of_val_eq; rw [o]; unfold beam.opcodes.OP_CALL_LAST; rfl
     · right; right; apply UScalar.eq_of_val_eq; rw [o]; unfold beam.opcodes.OP_CALL_ONLY; rfl
     · left; apply UScalar.eq_of_val_eq; rw [o]; unfold beam.opcodes.OP_CALL; rfl
   have args : ins.args.val[0]? = some (.Unsigned a) ∧ ins.args.val[1]? = some (.Label l) := by
-    rcases shape with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> simp [h]
+    rcases shape with ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> simp [h]
   obtain ⟨k, fi, n, i1, fiAt, fop, farg, i1v, lab, nv⟩ :=
     validated_local_call (decode_module_validated hd) mem opc args.1 args.2
   obtain ⟨tgt, lpos, inside⟩ := label_target hd lab
@@ -1483,7 +1483,7 @@ theorem lower_local_tail (hd : beam.decode_module bytes = ok (.Ok d)) {ctx : Con
   refine lower_call_local_isSome ctx pc ins a l ?_ lpos (by rw [hm]; exact tgt) (by omega)
     (by rw [hm]; simpa [stripReflection] using fiAt) fargs
     (by rw [fop]; unfold beam.opcodes.OP_FUNC_INFO; rfl) nv ?_ small
-  · rcases shape with ⟨o, h⟩ | ⟨o, h⟩ | ⟨o, h⟩
+  · rcases shape with ⟨o, k, h⟩ | ⟨o, h⟩ | ⟨o, h⟩
     · exact .inl ⟨o, _, h⟩
     · exact .inr (.inl ⟨o, h⟩)
     · exact .inr (.inr ⟨o, h⟩)
@@ -1509,7 +1509,8 @@ local macro "proj_start" : tactic => `(tactic| (
     LiftAdmit.specCallLast, LiftAdmit.specCallOnly, LiftAdmit.specReturn, LiftAdmit.specMove,
     LiftAdmit.specCallExtOnly, LiftAdmit.specLine, LiftAdmit.specTestHeap,
       LiftAdmit.specCallFun, LiftAdmit.specMakeFun,
-      LiftAdmit.specCallFun2, LiftAdmit.specJump] at op shape
+      LiftAdmit.specCallFun2, LiftAdmit.specJump, LiftAdmit.specAllocate, LiftAdmit.specAllocateHeap,
+      LiftAdmit.specDeallocate, LiftAdmit.specInitYregs] at op shape
   subst hm
   set m := stripReflection d with hmDef
   obtain ⟨dv, hl, ops⟩ := decode_module_operands hd
@@ -1552,8 +1553,8 @@ theorem proj_call : ProjOk LiftAdmit.specCall := by
 
 theorem proj_callLast : ProjOk LiftAdmit.specCallLast := by
   proj_start
-  obtain ⟨a, l, h, small⟩ := shape
-  exact lower_local_tail hd hm hoff mem small (.inl ⟨op, h⟩) pc
+  obtain ⟨a, l, k, h, small⟩ := shape
+  exact lower_local_tail hd hm hoff mem small (.inl ⟨op, k, h⟩) pc
 
 theorem proj_callOnly : ProjOk LiftAdmit.specCallOnly := by
   proj_start
@@ -1569,11 +1570,14 @@ theorem proj_move : ProjOk LiftAdmit.specMove := by
   proj_start
   cases Loader.entry_of hoi (X := 64#u32) (by rw [op]; rfl) opInfo_64
   obtain ⟨src, dst, h⟩ := Loader.len2 (by simpa using len)
-  obtain ⟨reg, rfl⟩ := shape.2 src dst h
+  obtain ⟨reg, hreg⟩ := shape.2 src dst h
   have srcF0 := shape.1 src (by simp [h])
   have srcRng := rng src (by simp [h])
-  have dstRng : reg.val < 1024 := rng (.XReg reg) (by simp [h])
-  refine lower_move_isSome ctx pc ins src (.XReg reg) op h ?_ (by simp [register, dstRng])
+  have dstRng : reg.val < 1024 := by
+    rcases hreg with rfl | ⟨rfl, -⟩
+    · exact rng (.XReg reg) (by simp [h])
+    · exact rng (.YReg reg) (by simp [h])
+  refine lower_move_isSome ctx pc ins src dst op h ?_ (by rcases hreg with rfl | ⟨rfl, -⟩ <;> simp [register, dstRng])
   unfold Context.src
   rw [hlink, hm, hlit]
   cases src
@@ -1585,6 +1589,8 @@ theorem proj_move : ProjOk LiftAdmit.specMove := by
     have hi : i.val < m.atoms.val.length := srcRng
     obtain ⟨id, hid⟩ := Option.isSome_iff_exists.mp (atomId_isSome atomsIn hi)
     simp [source, register, immediate, hid]
+  · have hr : _ < 1024 := srcRng
+    simp [source, register, hr]
   · have hr : _ < 1024 := srcRng
     simp [source, register, hr]
   · -- a module literal (the literal-move switch): every literal of the module converts
@@ -1748,11 +1754,55 @@ theorem proj_jump : ProjOk LiftAdmit.specJump := by
     simp [Context.jumpTarget, nz, Context.pc, tgtM, off]
   rw [BeamcProofs.Opt.Extracted.LiftBridge.lower_jump ctx pc ins (.Label l) _ op h resolved]
   rfl
+theorem proj_allocate : ProjOk LiftAdmit.specAllocate := by
+  proj_start
+  obtain ⟨n, k, h⟩ := shape
+  have e : lowerInstruction ctx pc ins = some [.jump (pc + 1)] := by
+    simp only [lowerInstruction, op, h]; rfl
+  simp [e]
+
+theorem proj_deallocate : ProjOk LiftAdmit.specDeallocate := by
+  proj_start
+  obtain ⟨n, h⟩ := shape
+  have e : lowerInstruction ctx pc ins = some [.jump (pc + 1)] := by
+    simp only [lowerInstruction, op, h]; rfl
+  simp [e]
+
+theorem proj_allocateHeap : ProjOk LiftAdmit.specAllocateHeap := by
+  proj_start
+  obtain ⟨n, hp, k, h⟩ := shape
+  have e : lowerInstruction ctx pc ins = some [.exec (.gcSafepoint hp.val) [] []] := by
+    simp only [lowerInstruction, op, h]; rfl
+  simp [e]
+
+private theorem mapM_isSome_y {regs : List BeamArg} (h : ∀ r ∈ regs, (yRegister r).isSome) :
+    (regs.mapM yRegister).isSome := by
+  induction regs with
+  | nil => simp
+  | cons x rest ih =>
+    obtain ⟨y, hy⟩ := Option.isSome_iff_exists.mp (h x (by simp))
+    obtain ⟨ys, hys⟩ := Option.isSome_iff_exists.mp (ih fun z zm => h z (by simp [zm]))
+    simp [List.mapM_cons, hy, hys]
+
+theorem proj_initYregs : ProjOk LiftAdmit.specInitYregs := by
+  proj_start
+  obtain ⟨items, h, _⟩ := shape
+  obtain ⟨_, hshape⟩ := check_instr_operands_parts hops
+  obtain ⟨_, _, _, _, _, _, pinit, _⟩ := check_loader_shape_parts hshape
+  have all := init_yregs_ok_true pinit op items (by simp [h])
+  obtain ⟨ds, hds⟩ := Option.isSome_iff_exists.mp (mapM_isSome_y all)
+  have e : lowerInstruction ctx pc ins = Option.map (· :: [])
+      (do let dsts ← items.val.mapM yRegister; return FullBeam.Instr.exec (.nilFill dsts.length) [] dsts) := by
+    simp only [lowerInstruction, op, h]; rfl
+  rw [e]
+  simp [hds]
+
 /-- **The `projects` field of every entry.** -/
 theorem projects_all : ∀ spec ∈ LiftAdmit.admittedSpecs, ProjOk spec :=
   LiftAdmit.forall_spec proj_label proj_funcInfo proj_intCodeEnd proj_call proj_callLast proj_callOnly
     proj_return proj_move proj_callExtOnly proj_line proj_testHeap
-    proj_callFun proj_makeFun proj_callFun2 proj_jump
+    proj_callFun proj_makeFun proj_callFun2 proj_jump proj_allocate proj_allocateHeap
+    proj_deallocate proj_initYregs
 
 /-- Every admitted instruction of a decoded module lowers under the reference front end. -/
 theorem lower_f0 (hd : beam.decode_module bytes = ok (.Ok d)) (hm : m = stripReflection d)
