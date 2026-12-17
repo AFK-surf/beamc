@@ -78,7 +78,10 @@ spec_arith() ->
 %% the 100-closure run hit GitHub's 6-hour job limit, run 50047344945).
 fun_slow() ->
     Fs = fun_slow(id(100), id(a), []),
-    lists:foldl(fun(G, Acc) -> Acc + G() end, 0, Fs).
+    call_all(Fs, 0).
+%% sfrows is compiled alone (closed world: no `lists`), so the closures are applied by hand
+call_all([], Acc) -> Acc;
+call_all([G | Gs], Acc) -> call_all(Gs, Acc + G()).
 fun_slow(0, _, Acc) -> Acc;
 fun_slow(N, T, Acc) ->
     M = -N,
