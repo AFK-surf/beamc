@@ -1904,6 +1904,10 @@ mod tests {
         let walk = |ar: &mut Arena, s: &Segment| -> Ev {
             let v = ar.val(0);
             let mut st = MState::new();
+            // The stack bounds `check_mach` takes from the ABI (STORE-REGION: a frame slot is
+            // `RG_STACK` only inside them).
+            st.stack_lo = 64;
+            st.stack_hi = 64;
             reg_set(&mut st, 3, v);
             st.terms.push(v);
             let mut cur = Cursor { step: 0, choice: 0 };

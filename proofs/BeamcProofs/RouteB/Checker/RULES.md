@@ -230,6 +230,22 @@ If the gate cannot keep (1), L1 drops the root slot's `gc_stable` arm.
 
 **Constraint kept** (V2): after `b4d120ef`, no layer below #1689 changes the GC-boundary Rust without telling V2 first. That Rust is `apply_gc` / `gc_boundary`, `reg_keeps`, `gc_stable`, `gc_filter_facts`, the `Gc` arm of `next_event_loop`, `csr_home_slot` and `slot_carries`. V2 is rewriting #1689 → zones → #1733 → #1780 → #1771 against the extraction at `b4d120ef`, to land right above #1754. The one known exception is R3's `termsRooted` (`gc_keeps_node`), whose layer R3 and V2 have agreed.
 
+## STORE-REGION (RC, P1 ruling 12-16 10:00 / tightened 10:42 after Fable on #1780; Lean named premise `StepPrem.vle`, #1780)
+`heapView` reads every word of `[youngLo, heap register)` from memory, so along a step without a
+collection a memory write must lie outside the view as of that step. `certcheck_mach`
+`apply_writes` refuses (fail-closed) any `Store` whose address is not:
+- in `RG_STACK` (the cut ABI's stack region `[SpEntry - (frame + slack), SpEntry + 8)`), or
+- in a ctx x register (`CTX_OFF_X_REGS + 8 i`, `i < CTX_X_REG_COUNT`: the only ctx words compiled
+  code writes; the heap top and limit, the stack limit and the other runtime words are refused), or
+- in this epoch's allocation (`RG_ALLOC`) **at or above the heap register's current node**
+  (same base node, offset at least the register's: initialise, then bump).
+A store to an object of the view (`RG_HEAP`), to an unknown address (`RG_NONE`) or to an ALLOC
+address below the current register is refused. The heap register only rises inside an epoch: a
+write of it is accepted only as `heap0 + k` with `heap0` set (a heap check gave room) and
+`kc <= k <= room`, `kc` the current register's offset (`store_region_ok`, `heap_bump_ok`; P1 ruling
+12-16 16:22 after Fable on #1802). Census (hello88, B2_CUT_SWITCH, oracle `walk_end` seeded
+with the cut ABI's stack region and heap register): accept 2805 -> 2811, lost 0, panic 0.
+
 ## The node invariant (NODE-ID; P1, 12-15 00:30, lead ruling 00:14 from review seat A)
 
 Every Route B soundness fix of 12-14 (`OP_BOX_BOOL`, `gc_stable` on GC-kept locations and carry addresses, the may-collect barrier rule) is an instance of one invariant. The checker (`certcheck_mach`), the producer (`mach_verify::segprod`) and the Lean walk (`Coh` / `PathVal` / `cohCollect`) all target this statement; a change that cannot be argued from it is refused.
@@ -276,7 +292,7 @@ NODE-ID is about time (is a node the same thing across an epoch); SEP is about s
    - (c) a current-epoch read of a term slot of a term pointer: `Load(Add(t', k), e)` with `e` the current epoch (NODE-ID 2), `t'` a term pointer and `k` a **term slot** of `t'`'s object by clause 3. Not every word of an object is a term: binary data, bignum digits, float payloads and map / fun headers are not, and are not slots.
 
    A1 is (a), A2 is (c). (d) and (e) below are pointers into `ALLOC`, not `HEAP`.
-3. **Object extent from this epoch's facts.** The bytes of `t`'s object that `region_of` places in `HEAP` come only from the facts of the **current epoch** about `t` (`st.tags` / `st.sizes`). Across a boundary `gc_filter_facts` keeps only facts about stable nodes and kept root values (NODE-ID 2), so a fact of an earlier epoch about a moved object is never used. The term slots, one row per `FullRepr` constructor:
+3. **Object extent from this epoch's facts.** The bytes of `t`'s object that `region_of` places in `HEAP` come only from the facts of the **current epoch** about `t` (`st.tags` / `st.sizes`). Across a collection `gc_filter_facts` keeps a term (`st.terms`) and its size fact only for a `Val` a root keeps (a root register or a carried root slot): the collector relocates it and copies its object whole. A tag fact (a fact about the word) is kept for a stable node or a held one, as before. A GC-stable term no root holds, such as a barrier's `Fresh` result in a saved register, keeps its pre-collection word, which may point into a block the collection freed and the allocator reuses (the young block returns to the pool), so it stops being a term (lead ruling 12-17, Fable's finding; test `gc_step_keeps_terms_only_for_root_vals`). So a fact of an earlier epoch about a moved object is never used, and in an epoch with `heap0` set every term lies in the heap view as of the epoch's start (terms are added only at the path start and by `finish_barrier`, which leaves `heap0` unset). The term slots, one row per `FullRepr` constructor:
    - a boxed tuple of arity `n` (a boxed tag fact plus a size fact): header `t - 2`, slots `t - 2 + 8i` for `1 <= i <= n`;
    - a cons (a list tag fact): slots `t - 1` (head) and `t + 7` (tail);
    - further rows (map key / value arrays, fun environment) are added to this table only, one per constructor.
