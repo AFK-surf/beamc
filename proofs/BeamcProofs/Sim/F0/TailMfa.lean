@@ -150,6 +150,7 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
       tbl.calleeAt prog sc.func sc.m.pc = some (.thunk .applyMfaPacked) ∧
       CallSiteOk arch abi prog (tbl.row (.thunk .applyMfaPacked)) (.thunk .applyMfaPacked) sc ∧
       ChainHereF arch prog tbl sc ∧
+      (tbl.row (.thunk .applyMfaPacked)).sem.pre arch abi prog sc ∧
       ∀ tr sr, RowSat arch abi prog runtime tbl.signals (tbl.row (.thunk .applyMfaPacked)) sc tr
           sr →
         tr = result.2.2 ∧ ∃ se, Run arch abi prog tbl runtime sr [] se ∧
@@ -189,18 +190,61 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
       sc :=
     machRel_callSiteOk rel parity (keep1 _ spP) (keep1 _ ctxP) (by rw [pc1]; exact hcc)
       (by intro fr h; rw [top] at h; cases h) (by have := archOk.raPush_le; omega)
-  refine ⟨sc, run1, callee, siteOk, chainHereF_of_rel rel top keep1 untouched1, ?_⟩
+  -- The request the resolver runs.
+  have arg1 : arch.arg sc.m 1 = packed := by
+    have := words1 (.reg a1) trivial (by rw [hpacked]; simp)
+    rw [hpacked] at this
+    simpa [Arch.arg, ha1, srcWord] using this
+  have lenVals : vals.length = args.length := by
+    have := (List.mapM_eq_some_iff_forall₂.mp reads).length_eq
+    simpa using this.symm
+  -- The arguments in the `ctx` x registers represent the source's values (`THUNK-RETURN-ROWPRE`'s
+  -- `ApplyMfaPacked` site: the moves put each argument's location in its x register).
+  have argsRep : ArgsRepr (heapView arch prog sc)
+      ((List.range args.length).map (fun i => ctxWord abi sc (.xReg i))) vals := by
+    have rel1 := List.mapM_eq_some_iff_forall₂.mp reads
+    refine List.forall₂_iff_get.mpr ⟨by simp [lenVals], fun i h1 h2 => ?_⟩
+    simp only [List.length_map, List.length_range] at h1
+    simp only [List.get_eq_getElem, List.getElem_map, List.getElem_range]
+    have ha : args[i]? = some args[i] := List.getElem?_eq_getElem h1
+    obtain ⟨hix, hterm, l, hl, hsrc⟩ := argLocs i args[i] ha
+    have readI : (operand fc.entry args[i]).read t.frame.regs = some vals[i] := by
+      have := (List.forall₂_iff_get.mp rel1).2 i (by simp; omega) h2
+      simpa using this
+    obtain ⟨ty, hty, lane⟩ := vals0 args[i] vals[i] l readI hl
+    obtain rfl : ty = .Term :=
+      Option.some.inj ((show _ = _ from hty).symm.trans (show _ = _ from hterm))
+    have word : ctxWord abi sc (.xReg i) = vlocWord arch s l := by
+      have := words1 (.ctxw (BitVec.ofNat 64 (abi.ctxOff (.xReg i))))
+        ⟨i, hix, by rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by have := abiOk.small (.xReg i) hix; omega)]⟩
+        (by rw [hsrc]; exact ofVLoc_ne_none l)
+      rw [hsrc, srcWord_ofVLoc] at this
+      show m1.mem.read64 _ = _
+      rw [← this]
+      show _ = m1.mem.read64 (m1.regs arch.ctxReg + _)
+      rw [keep1 _ ctxP, rel.ctx.1]
+    rw [word]
+    show FullRepr (heapView arch prog { s with m := m1 }) _ _
+    rw [view1]; exact lane
+  have arityLe : args.length ≤ abi.xRegs := by
+    rcases Nat.eq_zero_or_pos args.length with h0 | hpos
+    · omega
+    · have ha : args[args.length - 1]? = some args[args.length - 1] :=
+        List.getElem?_eq_getElem (by omega)
+      have := (argLocs _ _ ha).1
+      omega
+  have pre : (tbl.row (.thunk .applyMfaPacked)).sem.pre arch abi prog sc := by
+    show RowSem.pre arch abi prog (.applyMfa unpack exportOf) sc
+    refine ⟨m, f, args.length, by rw [arg1]; exact hunpack, arityLe, ?_⟩
+    rw [if_pos f0]
+    exact ⟨vals, argsRep⟩
+  refine ⟨sc, run1, callee, siteOk, chainHereF_of_rel rel top keep1 untouched1, pre, ?_⟩
   intro tr sr sat
   obtain ⟨cr, w₁, holds, hworld⟩ :=
     osBody_collect (fun _ _ _ _ h => h) (show RowSat arch abi prog runtime tbl.signals
       (osBodyRow true true [.excClass, .excReason, .excTrace]
         (fun _ => 0)
         (.applyMfa unpack exportOf)) sc tr sr from sat)
-  -- The request the resolver runs.
-  have arg1 : arch.arg sc.m 1 = packed := by
-    have := words1 (.reg a1) trivial (by rw [hpacked]; simp)
-    rw [hpacked] at this
-    simpa [Arch.arg, ha1, srcWord] using this
   obtain ⟨mA, fA, nA, hun, -, branch⟩ := holds
   rw [arg1, hunpack] at hun
   obtain ⟨rfl, rfl, rfl⟩ : m = mA ∧ f = fA ∧ args.length = nA := by
@@ -208,9 +252,6 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
   rw [if_pos f0] at branch
   obtain ⟨mvals, mout, argsRepr, hinv, hres⟩ := branch
   -- The source's argument values are the resolver's.
-  have lenVals : vals.length = args.length := by
-    have := (List.mapM_eq_some_iff_forall₂.mp reads).length_eq
-    simpa using this.symm
   have sameVals : mvals = vals := by
     have rel1 := List.mapM_eq_some_iff_forall₂.mp reads
     apply List.ext_getElem?

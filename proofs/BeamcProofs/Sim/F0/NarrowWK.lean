@@ -50,8 +50,9 @@ theorem machSim_narrow_wk {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFul
         MachEv.Guard arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m ∧
           WKAt arch abi prog m ∧
           ChainHereF arch prog (abiTable (W := W) arch thunkOf unpack exportOf) m :=
-  f0_hopT_wk (hopOkT_of_checked archOk abiOk xretNotEntry chk xretNe linked)
+  let ⟨hop, start, wk⟩ := f0_hopT_wk (hopOkT_of_checked archOk abiOk xretNotEntry chk xretNe linked)
     (frameEnterTotal_of real chk.fits) init hfc boot safe
+  ⟨hop, start, fun related => ⟨(wk related).1, (wk related).2.1, (wk related).2.2.1⟩⟩
 
 /-- Every `MachEv` edge keeps `CtxApart`: none moves `ctx` or the stack bounds (a runtime row by
 `RowSat`). -/

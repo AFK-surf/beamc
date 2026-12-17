@@ -93,6 +93,7 @@ theorem machSim_narrow_live_lc {funIndex : Option BeamcProofs.Opt.Extracted.Core
         MachEv.Guard arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m ∧
           WKAt arch abi prog m ∧
           ChainHereF arch prog (abiTable (W := W) arch thunkOf unpack exportOf) m ∧
+          PreAt arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m ∧
           OffInMem prog m ∧ BinsInMem m ∧
           ∃ r, HopFlight arch abi prog cert (s0.m.regs arch.spReg) thunkOf unpack exportOf runtime
             code (MidStop arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf)) r m s owed) ∧
@@ -110,11 +111,11 @@ theorem machSim_narrow_live_lc {funIndex : Option BeamcProofs.Opt.Extracted.Core
       (frameEnterTotal_of real chk.fits) init hfc boot safe
   refine ⟨hop.reachFrom s0, RankedSimulationRel.reachFrom_start start, fun related => ?_,
     fun related => dead (RankedSimulationRel.reachFrom_related related)⟩
-  obtain ⟨g, w, c⟩ := wk (RankedSimulationRel.reachFrom_related related)
+  obtain ⟨g, w, c, pa⟩ := wk (RankedSimulationRel.reachFrom_related related)
   obtain ⟨k, tr, path⟩ := RankedSimulationRel.reachFrom_reach related
   obtain ⟨⟨om, -⟩, bm, -⟩ := MachEv.reach_mem init path
     (narrow_stepWritesKeep (runtime := runtime) archOk abiOk real xretNotEntry chk xretNe
       linked init hfc boot safe)
-  exact ⟨g, w, c, om, bm, inFlight (RankedSimulationRel.reachFrom_related related)⟩
+  exact ⟨g, w, c, pa, om, bm, inFlight (RankedSimulationRel.reachFrom_related related)⟩
 
 end BeamcProofs.Sim.F0.Narrow

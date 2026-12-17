@@ -181,7 +181,8 @@ theorem init_flight {tails : Prop}
         init.2.2.2.2.2.2.2.2.1
       have callAt := MFlight.atCall (archOk := ok.archOk) (low := FullSsa.step runtime code)
         (R := HopR arch abi prog cert (s0.m.regs arch.spReg) runtime code) (stop := stop)
-        (s := t0) (owed := []) running callee site (chainHereF_grow callee) noExit (fun h => (h rfl).elim)
+        (s := t0) (owed := []) running callee site (chainHereF_grow callee) trivial noExit
+        (fun h => (h rfl).elim)
         (.inr (hHalt _ ⟨running, _, callee, site, rfl⟩)) (a := 5) (fun tr sr sat => by
           obtain ⟨rfl, u, run2, pcU, pre⟩ := post tr sr sat
           obtain ⟨b, h⟩ := body u pre (by rw [pcU]; exact bok)
@@ -215,7 +216,8 @@ theorem f0Template {tails : Prop}
         (low := FullSsa.step runtime code) (R := HopR arch abi prog cert bootSp runtime code)
         (stop := stop) (inv := fun u => MachEv.Guard arch abi prog
           (abiTable (W := W) arch thunkOf unpack exportOf) u ∧ WKAt arch abi prog u ∧
-          ChainHereF arch prog (abiTable (W := W) arch thunkOf unpack exportOf) u)) :=
+          ChainHereF arch prog (abiTable (W := W) arch thunkOf unpack exportOf) u ∧
+          PreAt arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) u)) :=
   templateSim_of_flight (fun hr => let ⟨b, h⟩ := boundary_flight ok hHalt hTrace hEnter hr;
     ⟨(4, b), h⟩)
 
@@ -301,10 +303,12 @@ theorem f0_hopT_wk {tails : Prop}
       ∀ {m s owed}, hop.related m s owed →
         MachEv.Guard arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m ∧
           WKAt arch abi prog m ∧
-          ChainHereF arch prog (abiTable (W := W) arch thunkOf unpack exportOf) m := by
+          ChainHereF arch prog (abiTable (W := W) arch thunkOf unpack exportOf) m ∧
+          PreAt arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m := by
   refine ⟨f0Sim ok (s0.m.regs arch.spReg) runtime (fun _ => True) (fun _ _ => trivial)
     (fun _ => .inl trivial) (fun _ fr hf hfr => by rw [hfr]; exact enters _ _ hf), ?_,
-    fun related => ⟨(flight_inv related).1, (flight_inv related).2.1, (flight_inv related).2.2⟩⟩
+    fun related => ⟨(flight_inv related).1, (flight_inv related).2.1, (flight_inv related).2.2.1,
+      (flight_inv related).2.2.2⟩⟩
   exact init_flight ok (fun _ _ => trivial) (fun _ => .inl trivial)
     (fun _ fr hf hfr => by rw [hfr]; exact enters _ _ hf) init hfc boot safe
 
@@ -424,7 +428,8 @@ theorem f0_hop_live_wkT {tails : Prop}
       (∀ {m s owed}, hop.related m s owed →
         MachEv.Guard arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m ∧
           WKAt arch abi prog m ∧
-          ChainHereF arch prog (abiTable (W := W) arch thunkOf unpack exportOf) m) ∧
+          ChainHereF arch prog (abiTable (W := W) arch thunkOf unpack exportOf) m ∧
+          PreAt arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m) ∧
       (∀ {m s owed}, hop.related m s owed →
         ∃ r, HopFlight arch abi prog cert (s0.m.regs arch.spReg) thunkOf unpack exportOf runtime code
           (MidStop arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf)) r m s owed) ∧
@@ -446,7 +451,8 @@ theorem f0_hop_live_wkT {tails : Prop}
       ∃ m', FrameEnterPost arch (prog.saved arch u.func) fr.val u.m m' :=
     fun u fr hf hfr => by rw [hfr]; exact enters _ _ hf
   refine ⟨f0Sim ok (s0.m.regs arch.spReg) runtime stop hHalt hTrace hEnter, ?_,
-    fun related => ⟨(flight_inv related).1, (flight_inv related).2.1, (flight_inv related).2.2⟩,
+    fun related => ⟨(flight_inv related).1, (flight_inv related).2.1, (flight_inv related).2.2.1,
+      (flight_inv related).2.2.2⟩,
     fun related => related,
     fun related noStep noEnd noStop =>
       TemplateSim.deadEnd

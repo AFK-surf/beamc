@@ -561,7 +561,7 @@ theorem flight_reds (ok : HopCore W arch abi prog cert p funIndex code thunkOf u
         rw [Run.pendingExit runC]; exact at_.noExit
       have callAt := MFlight.atCall (archOk := ok.archOk) (low := FullSsa.step runtime code)
         (R := HopR arch abi prog cert bootSp runtime code) (stop := stop) (s := t) (owed := [])
-        running callee site chain noExit (fun h => (h rfl).elim)
+        running callee site chain trivial noExit (fun h => (h rfl).elim)
         (.inr (hHalt sc ⟨running, _, callee, site, rfl⟩)) (a := 3) (fun trY sy sat => by
           obtain ⟨rfl, sf, run3, rel3⟩ := post trY sy sat
           have done : Completes (FullSsa.step runtime code)
@@ -683,7 +683,7 @@ theorem flight_raise (ok : HopCore W arch abi prog cert p funIndex code thunkOf 
   have noExit : sc.proc.pendingExit = none := by rw [Run.pendingExit run]; exact at_.noExit
   have callAt := MFlight.atCall (archOk := ok.archOk) (low := FullSsa.step runtime code)
     (R := HopR arch abi prog cert bootSp runtime code) (stop := stop) (s := t) (owed := [])
-    running callee site chain noExit (fun h => (h rfl).elim)
+    running callee site chain trivial noExit (fun h => (h rfl).elim)
     (.inr (hHalt sc ⟨running, _, callee, site, rfl⟩)) (a := 3) (fun tr sr sat => by
       obtain ⟨rfl, se, run2, out, noExit2, hcls0, hcls, repr, ends⟩ := post tr sr sat
       have srRun : sr.outcome = .running := sat.2.1
@@ -785,7 +785,7 @@ theorem flight_tail (ok : HopCore W arch abi prog cert p funIndex code thunkOf u
   have hlen : vals.length = args.length := by
     rw [mapM_some_length _ _ reads, List.length_map]
   have wf := (ok.certWf s.func fc at_.hfc).2
-  obtain ⟨⟨trc, htrc, step⟩, sc, run, callee, site, chain, post⟩ :=
+  obtain ⟨⟨trc, htrc, step⟩, sc, run, callee, site, chain, pre, post⟩ :=
     tail_mfa_top runtime code ok.archOk ok.abiOk ok.hv ok.pok ok.functional ok.fits at_.rel
       wf.parity at_.hfc at_.top wf.modAtom.2 ok.xretNe rok f0 row' reads
       (by rw [hlen]; exact builtin)
@@ -793,7 +793,7 @@ theorem flight_tail (ok : HopCore W arch abi prog cert p funIndex code thunkOf u
   have noExit : sc.proc.pendingExit = none := by rw [Run.pendingExit run]; exact at_.noExit
   have callAt := MFlight.atCall (archOk := ok.archOk) (low := FullSsa.step runtime code)
     (R := HopR arch abi prog cert bootSp runtime code) (stop := stop) (s := t) (owed := [])
-    running callee site chain noExit (fun h => (h rfl).elim)
+    running callee site chain pre noExit (fun h => (h rfl).elim)
     (.inr (hHalt sc ⟨running, _, callee, site, rfl⟩)) (a := 3) (fun tr sr sat => by
       obtain ⟨htr, se, run2, ends⟩ := post tr sr sat
       have srRun : sr.outcome = .running := sat.2.1
