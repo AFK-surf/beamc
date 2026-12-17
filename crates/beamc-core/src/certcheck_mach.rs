@@ -297,19 +297,16 @@ pub const RG_HEAP: u8 = 3;
 /// allocation is apart from a field read of an old term.
 pub const RG_ALLOC: u8 = 6;
 /// The runtime static region table (SEP clause 5, `RULES.md`), one row today, `nif_modules`:
-/// * its anchor word `Process.nif_modules` at `Ctx + NIF_MODULES_PTR`: process-private and
-///   constant, outside the stack reservation and every heap block (TCB row
-///   R-RT-NIF-MODULES-CONST), so it is read as ordinary memory (`Load`) and is its own region;
-///   compiled code never writes it (`writes_static`).
-pub const RG_CTX_EXT: u8 = 4;
-
+/// * its anchor word `Process.nif_modules` at `Ctx + NIF_MODULES_PTR`: compiled code never writes
+///   it (`writes_static`). It is read as ordinary memory (`Load`) and has no region of its own
+///   (`RG_NONE`): no read of it is proved apart from another write (census cost 0, 12-17).
 /// * the loaded-module bitmap that word points at: every access whose base is a **bitmap base**
 ///   (`Load(Ctx + NIF_MODULES_PTR, e)`, any epoch `e`: the anchor's address does not move,
 ///   NODE-ID 2), whatever its offset, width or alignment. Its contents may change concurrently
 ///   (another process's `load_nif` sets a bit at any moment, with no barrier on this path), so it
-///   is **not memory-modelled**: every read is a new fresh word (`mem_read`, SEP-STATIC-FRESH)
-///   and every write is refused (`writes_static`). The checker needs no bounds for it and uses
-///   no apartness of it.
+///   is **not memory-modelled**: a read of it does not resolve (`mem_read` gives `NONE`,
+///   SEP-STATIC-FRESH) and every write is refused (`writes_static`). The checker needs no bounds
+///   for it and uses no apartness of it.
 fn is_nif_bitmap_base(ar: &Arena, b: u32) -> bool {
     match ar.get(b) {
         Node::Load(p, _) => nif_modules_ptr(ar, p),
@@ -382,8 +379,6 @@ pub fn region_of(ar: &Arena, st: &MState, addr: u32, width: u8) -> u8 {
         Node::Ctx => {
             if width == 8 && ctx_real_offset(k) {
                 RG_CTX
-            } else if width == 8 && k == crate::abi_names::nif::NIF_MODULES_PTR as i64 {
-                RG_CTX_EXT
             } else {
                 RG_NONE
             }
@@ -498,12 +493,13 @@ pub fn disjoint_in(ar: &Arena, st: &MState, a: u32, wa: u8, b: u32, wb: u8) -> b
 
 /// The value of `width` bytes at `addr` (both already resolved) in `st`: the latest equal write,
 /// else the epoch's entry memory; `NONE` when a write in between may alias it. A word of a
-/// bitmap base (`is_nif_bitmap_base`, concurrently mutable) is a new fresh word on every read.
+/// bitmap base (`is_nif_bitmap_base`, concurrently mutable) is `NONE`: it has no word to name.
 pub fn mem_read(ar: &mut Arena, st: &MState, addr: u32, width: u8) -> u32 {
-    // A region whose contents may change concurrently is not memory-modelled: a new fresh word
-    // per read (SEP-STATIC-FRESH).
+    // A region whose contents may change concurrently is not memory-modelled: the read does not
+    // resolve, as any read the checker cannot name (SEP-STATIC-FRESH; lead ruling 12-17 (iii),
+    // census cost 0).
     if in_nif_bitmap(ar, addr) {
-        return ar.fresh();
+        return NONE;
     }
     let mut i = st.mem.len();
     let mut out = NONE;
@@ -871,13 +867,13 @@ fn narrow_mem(w: &Write) -> bool {
 
 /// Is `w`, a write at the resolved address `a`, into a runtime static region? (A helper outside
 /// the loop of `apply_writes`, for Aeneas.)
-fn writes_static(ar: &Arena, st: &MState, a: u32, w: &Write) -> bool {
+fn writes_static(ar: &Arena, a: u32, w: &Write) -> bool {
     match &w.loc {
         Loc::Mem { width, .. } => {
             if in_nif_bitmap(ar, a) {
                 true
             } else {
-                region_of(ar, st, a, *width) == RG_CTX_EXT
+                *width == 8 && nif_modules_ptr(ar, a)
             }
         }
         _ => false,
@@ -984,7 +980,7 @@ pub fn apply_writes(ar: &mut Arena, st: &mut MState, ws: &[Write]) -> bool {
         let a = write_addr(ar, st, &ws[i]);
         if v == NONE || a == NONE || narrow_mem(&ws[i]) {
             ok = false;
-        } else if writes_static(ar, st, a, &ws[i]) {
+        } else if writes_static(ar, a, &ws[i]) {
             // Compiled code never writes a runtime static region (SEP clause 5).
             ok = false;
         } else if !store_region_ok(ar, st, a, &ws[i]) {
@@ -2542,23 +2538,19 @@ mod tests {
         let mut st = MState::new();
         st.stack_lo = 256;
         st.stack_hi = 256;
-        assert_eq!(region_of(&ar, &st, pa, 8), RG_CTX_EXT);
+        assert_eq!(region_of(&ar, &st, pa, 8), RG_NONE);
         assert_eq!(region_of(&ar, &st, word, 8), RG_NONE);
-        assert!(disjoint_in(&ar, &st, pa, 8, slot, 8));
+        assert!(!disjoint_in(&ar, &st, pa, 8, slot, 8));
         let far = ar.imm(1 << 40);
         let beyond = ar.add(ptr, far, false);
         let v = ar.val(1);
         assert!(!apply_writes(&mut ar, &mut st, &[Write { loc: Loc::Mem { addr: pa, width: 8 }, val: v }]));
         assert!(!apply_writes(&mut ar, &mut st, &[Write { loc: Loc::Mem { addr: word, width: 8 }, val: v }]));
-        // SEP-STATIC-FRESH: two reads of one bitmap word are two different fresh words; the
-        // anchor word is ordinary (process-private, constant) memory.
-        let r1 = mem_read(&mut ar, &st, word, 8);
-        let r2 = mem_read(&mut ar, &st, word, 8);
-        assert_ne!(r1, r2);
-        assert!(matches!(ar.get(r1), Node::Fresh(_)));
-        // Any offset or width with a bitmap base: still fresh, still not writable.
-        let r3 = mem_read(&mut ar, &st, beyond, 4);
-        assert!(matches!(ar.get(r3), Node::Fresh(_)));
+        // SEP-STATIC-FRESH: a read of a bitmap word does not resolve; the anchor word is
+        // ordinary memory.
+        assert_eq!(mem_read(&mut ar, &st, word, 8), NONE);
+        // Any offset or width with a bitmap base: still unresolved, still not writable.
+        assert_eq!(mem_read(&mut ar, &st, beyond, 4), NONE);
         assert!(!apply_writes(&mut ar, &mut st, &[Write { loc: Loc::Mem { addr: beyond, width: 8 }, val: v }]));
         assert_eq!(mem_read(&mut ar, &st, pa, 8), mem_read(&mut ar, &st, pa, 8));
     }
