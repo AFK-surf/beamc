@@ -132,6 +132,9 @@ pub fn err_name(c: u16) -> &'static str {
 /// steps that are a call's unfolded exception check (diagnostics).
 pub struct SegOut {
     pub cut_labels: Vec<u32>,
+    /// The SSA block each cut starts (the entry and the label after the prologue both start
+    /// block 0).
+    pub cut_blocks: Vec<u32>,
     pub segs: Vec<Segment>,
     pub exc_branches: Vec<Vec<u32>>,
 }
@@ -202,7 +205,11 @@ fn regs_of(ri: &RegInfo) -> Regs {
 struct Prod {
     ri: Regs,
     label_pos: Vec<usize>,
-    is_cut: Vec<bool>,
+    /// The cut a jump to each label ends at (`NONE`: not a cut). Every label a branch can
+    /// reach in the walk is its own cut, at that label's op. The entry is cut 0 at op 0, before
+    /// the prologue; a label whose id is the entry's gets a fresh cut id past every label (the
+    /// label is a different program point from the entry).
+    cut_of: Vec<u32>,
     /// The function's frame size (`FrameEnter`), if it has a frame.
     frame: Option<u32>,
     steps: Vec<SymStep>,
@@ -251,18 +258,30 @@ pub fn produce(ar: &mut Arena, mf: &PhysMachFunction, target: Target, nblocks: u
         }
         i += 1;
     }
-    let mut is_cut: Vec<bool> = Vec::new();
-    is_cut.resize(label_pos.len(), false);
-    is_cut[0] = true;
+    let mut cut_of: Vec<u32> = Vec::new();
+    cut_of.resize(label_pos.len(), NONE);
+    // The entry: cut 0 at op 0, before the prologue.
     let mut cut_labels: Vec<u32> = Vec::new();
+    let mut cut_blocks: Vec<u32> = Vec::new();
     cut_labels.push(0);
+    cut_blocks.push(0);
+    // Every block label in the code is its own cut, at that label's op (ascending ids). Block
+    // 0's label (after the prologue) cannot take id 0, the entry's: it takes the fresh id `nl`,
+    // past every label, so it comes last.
     let mut b = 1;
     while b < nblocks {
         if label_pos[b] != NOPOS {
-            is_cut[b] = true;
+            cut_of[b] = b as u32;
             cut_labels.push(b as u32);
+            cut_blocks.push(b as u32);
         }
         b += 1;
+    }
+    if label_pos[0] != NOPOS {
+        cut_of[0] = nl as u32;
+        label_pos[nl] = label_pos[0];
+        cut_labels.push(nl as u32);
+        cut_blocks.push(0);
     }
     let mut frame: Option<u32> = None;
     let mut k = 0;
@@ -292,7 +311,7 @@ pub fn produce(ar: &mut Arena, mf: &PhysMachFunction, target: Target, nblocks: u
     let mut p = Prod {
         ri: regs_of(&ri),
         label_pos,
-        is_cut,
+        cut_of,
         frame,
         steps: Vec::new(),
         ends: Vec::new(),
@@ -300,7 +319,7 @@ pub fn produce(ar: &mut Arena, mf: &PhysMachFunction, target: Target, nblocks: u
         exc_branches: Vec::new(),
     };
     let (segs, excs) = all_segs(&mut p, mf, sigs, atoms, ar, &starts, &sps)?;
-    Ok(SegOut { cut_labels, segs, exc_branches: excs })
+    Ok(SegOut { cut_labels, cut_blocks, segs, exc_branches: excs })
 }
 
 /// Every segment, in cut order: segment `c` starts at op `starts[c]` with stack offset `sps[c]`.
@@ -881,7 +900,7 @@ fn prop_block(p: &Prod, mf: &PhysMachFunction, l: u32) -> bool {
     while state < 3 && i < mf.ops.len() {
         match mf.ops[i] {
             MachOp::Label(x) => {
-                if cut_label(p, x) {
+                if cut_of(p, x) != NONE {
                     state = 4;
                 }
             }
@@ -1057,7 +1076,7 @@ fn stub_scan_op(p: &Prod, mf: &PhysMachFunction, frame: i64, sc: &mut StubScan) 
             let to = label_at(p, label);
             if !sc.called {
                 sc.ok = false;
-            } else if !sc.hopped && sc.loads.is_empty() && !cut_label(p, label) && to != NOPOS {
+            } else if !sc.hopped && sc.loads.is_empty() && cut_of(p, label) == NONE && to != NOPOS {
                 // Into another stub's shared restore tail (once): the scan goes on there.
                 sc.hopped = true;
                 sc.i = to;
@@ -1067,7 +1086,7 @@ fn stub_scan_op(p: &Prod, mf: &PhysMachFunction, frame: i64, sc: &mut StubScan) 
         }
         // A label inside the stub (another stub's shared restore tail): not an instruction.
         MachOp::Label(x) => {
-            if cut_label(p, x) {
+            if cut_of(p, x) != NONE {
                 sc.ok = false;
             }
         }
@@ -1220,8 +1239,13 @@ fn push_edge(p: &mut Prod, mf: &PhysMachFunction, block: u32, s: i64) -> Result<
     push_end(p, SegEnd::Edge { block, args: Vec::new() })
 }
 
-fn cut_label(p: &Prod, l: u32) -> bool {
-    (l as usize) < p.is_cut.len() && p.is_cut[l as usize]
+/// The cut a jump to label `l` ends at, or `NONE`.
+fn cut_of(p: &Prod, l: u32) -> u32 {
+    if (l as usize) < p.cut_of.len() {
+        p.cut_of[l as usize]
+    } else {
+        NONE
+    }
 }
 
 /// One task: translate ops from `t.pos` until the task ends (an end, or a `Jcc` whose arms go
@@ -1274,8 +1298,9 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
     let s = *sp;
     match op {
         MachOp::Label(l) => {
-            if pos != start && *l != 0 && cut_label(p, *l) {
-                let e = push_edge(p, mf, *l, s)?;
+            let c = cut_of(p, *l);
+            if pos != start && c != NONE {
+                let e = push_edge(p, mf, c, s)?;
                 link(p, first, *prev, e);
                 return Ok(Op::Done);
             }
@@ -1543,8 +1568,9 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
             if at == NOPOS {
                 return Err(ERR_MISSING_LABEL);
             }
-            if cut_label(p, *label) {
-                let e = push_edge(p, mf, *label, s)?;
+            let c = cut_of(p, *label);
+            if c != NONE {
+                let e = push_edge(p, mf, c, s)?;
                 link(p, first, *prev, e);
                 return Ok(Op::Done);
             }
@@ -1756,8 +1782,9 @@ fn jcc(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64, 
         let g = push_step(p, StepKind::Gc { sp: stub.sp, roots, kept: Vec::new(), room }, Vec::new())?;
         link(p, first, *prev, g);
         *prev = g;
-        if cut_label(p, stub.back) && stub.back != 0 {
-            let e = push_edge(p, mf, stub.back, s)?;
+        let c = cut_of(p, stub.back);
+        if c != NONE {
+            let e = push_edge(p, mf, c, s)?;
             link(p, first, *prev, e);
             return Ok(Op::Done);
         }
@@ -1789,8 +1816,9 @@ fn jcc(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64, 
         p.exc_branches.push(b);
     }
     link(p, first, *prev, b);
-    if cut_label(p, label) {
-        let e = push_edge(p, mf, label, s)?;
+    let c = cut_of(p, label);
+    if c != NONE {
+        let e = push_edge(p, mf, c, s)?;
         if let StepKind::Branch { then_step, .. } = &mut p.steps[b as usize].kind {
             *then_step = e;
         }
@@ -1928,6 +1956,33 @@ mod tests {
         // `exact` not a known constant: refused.
         assert_eq!(run(&bif_cmp_fn(None)).err(), Some(ERR_BIFCMP_EXACT));
         assert_eq!(run(&bif_cmp_fn(Some(2))).err(), Some(ERR_BIFCMP_EXACT));
+    }
+
+    /// Block 0's label after the prologue is its own cut (fresh id `num_labels`, block 0),
+    /// apart from the entry at op 0: the entry segment ends there, and a jump back to label 0
+    /// (a self tail call) ends at the same cut, not at the entry.
+    #[test]
+    fn block0_label_is_its_own_cut() {
+        let m = mf(
+            alloc::vec![
+                MachOp::FrameEnter { frame: 16 },
+                MachOp::MovRR { dst: 3, src: 7 },
+                MachOp::Label(0),
+                MachOp::MovRR { dst: 7, src: 3 },
+                MachOp::Jmp { label: 0 },
+            ],
+            16,
+            1,
+            Vec::new(),
+        );
+        let out = run(&m).unwrap();
+        assert_eq!(out.cut_labels, alloc::vec![0, 8]);
+        assert_eq!(out.cut_blocks, alloc::vec![0, 0]);
+        // The entry: FrameEnter, the move, then the end at the label's cut.
+        assert!(matches!(out.segs[0].ends[0].1, SegEnd::Edge { block: 8, .. }));
+        // From the label: the move, then the jump back ends at the same cut.
+        assert_eq!(out.segs[1].ends.len(), 1);
+        assert!(matches!(out.segs[1].ends[0].1, SegEnd::Edge { block: 8, .. }));
     }
 
     #[test]
