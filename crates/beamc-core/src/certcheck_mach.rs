@@ -5420,7 +5420,7 @@ mod path_check {
                 let (fb, tf) = base_off(ar, ps.heap);
                 let rel = off.wrapping_sub(t0);
                 let end = rel.saturating_add(size);
-                if h == tb && fb == tb && rel >= 0 && end <= ps.room && end <= tf.wrapping_sub(t0) && alloc_at(ar, ps, h, off, &want) {
+                if h == tb && fb == tb && rel >= 0 && rel % 8 == 0 && end <= ps.room && end <= tf.wrapping_sub(t0) && alloc_at(ar, ps, h, off, &want) {
                     found = a;
                 }
             }
@@ -6743,7 +6743,14 @@ mod path_check {
         /// A GC reserving `room` bytes (roots `r0`, `r1`; `room == 0`: none), then the tuple's
         /// writes at `base`, then the heap top bumped by `bump` and `r0` the tagged pointer.
         fn tuple_seg_at(ar: &mut Arena, base: u32, fields: &[(u64, u32)], header: u64, bump: u64, room: u32) -> Segment {
-            let h = ar.intern(in_reg(base));
+            tuple_seg_from(ar, base, 0, fields, header, bump, room)
+        }
+
+        /// `tuple_seg_at` with the object starting at `base + start`.
+        fn tuple_seg_from(ar: &mut Arena, base: u32, start: u64, fields: &[(u64, u32)], header: u64, bump: u64, room: u32) -> Segment {
+            let h0 = ar.intern(in_reg(base));
+            let ks = ar.imm(start);
+            let h = if start == 0 { h0 } else { ar.add(h0, ks, false) };
             let mut steps = Vec::new();
             steps.push(st(StepKind::Gc { sp: 0, roots: alloc::vec![Loc::Reg(0), Loc::Reg(1)], kept: Vec::new(), room }, Vec::new(), 1));
             for &(off, r) in fields {
@@ -6757,9 +6764,9 @@ mod path_check {
             let next = steps.len() as u32 + 1;
             steps.push(st(StepKind::Float, alloc::vec![Write { loc: Loc::Mem { addr: h, width: 8 }, val: hv }], next));
             let kb = ar.imm(bump);
-            let top = ar.add(h, kb, false);
-            let k2 = ar.imm(2);
-            let ptr = ar.add(h, k2, false);
+            let top = ar.add(h0, kb, false);
+            let k2 = ar.imm(start + 2);
+            let ptr = ar.add(h0, k2, false);
             let next = steps.len() as u32 + 1;
             steps.push(st(StepKind::Float, alloc::vec![Write { loc: Loc::Reg(13), val: top }, Write { loc: Loc::Reg(0), val: ptr }], next));
             let end = steps.len() as u32;
@@ -6809,6 +6816,15 @@ mod path_check {
             assert_eq!(at(16, 24), CC_END);
             assert_eq!(at(0, 24), CC_END);
             assert_eq!(at(16, 64), CC_END);
+            // The object starts on a word of the room: at `heap0 + 8` it is the tuple, at
+            // `heap0 + 4` (unaligned) it is not (`rel % 8 == 0`).
+            let from = |start: u64| {
+                let mut ar = Arena::new();
+                let seg = tuple_seg_from(&mut ar, 13, start, &[(8, 0), (16, 1)], hdr, 32, 40);
+                check_mach(&mut ar, &f, &any_facts(&f), &[seg], &cert, &abi(13))
+            };
+            assert_eq!(from(8), VALID);
+            assert_ne!(from(4), VALID);
         }
 
         /// `and t, r0, 3; cmp t, 2; jne L; mov h, [r0-2]; and h, 60; cmp h, sub; jne L; ret r0;

@@ -196,6 +196,7 @@ theorem gt_alloc_at {ar : Arena} {ps : certcheck_mach.path_check.P} {h : U32} {o
 
 /-! ## `alloc_word`'s loops -/
 
+set_option maxHeartbeats 1600000 in
 theorem gt_awl0 {ar : Arena} {v : alloc.vec.Vec U32} {v1 : alloc.vec.Vec Bool}
     {l : certcheck_word.Lits} {v2 : alloc.vec.Vec (U32 × U32 × Bool × U32)}
     {v3 : alloc.vec.Vec certcheck_mach.path_check.Bar} {i i1 i2 : Usize} {i3 i4 : U32}
@@ -215,6 +216,7 @@ theorem gt_awl0 {ar : Arena} {v : alloc.vec.Vec U32} {v1 : alloc.vec.Vec Bool}
   unfold certcheck_mach.path_check.alloc_word_loop0.body
   gcrawl
 
+set_option maxHeartbeats 1600000 in
 theorem gt_awl1 {ar : Arena} {v : alloc.vec.Vec U32} {v1 : alloc.vec.Vec Bool}
     {l : certcheck_word.Lits} {v2 : alloc.vec.Vec (U32 × U32 × Bool × U32)}
     {v3 : alloc.vec.Vec certcheck_mach.path_check.Bar} {i i1 i2 : Usize} {i3 i4 : U32}

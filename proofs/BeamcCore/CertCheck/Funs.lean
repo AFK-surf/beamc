@@ -36691,38 +36691,42 @@ def certcheck_mach.path_check.alloc_word_loop0.body
               then
                 if rel >= 0#i64
                 then
-                  if «end» <= i7
+                  let i10 ← rel % 8#i64
+                  if i10 = 0#i64
                   then
-                    let i10 ← lift (core.num.I64.wrapping_sub tf t0)
-                    if «end» <= i10
+                    if «end» <= i7
                     then
-                      let s := alloc.vec.Vec.deref want
-                      let (b, ar2) ←
-                        certcheck_mach.path_check.alloc_at ar
-                          {
-                            env := v,
-                            readable := v1,
-                            lits := l,
-                            lit_at := v2,
-                            bars := v3,
-                            next_bar := i,
-                            next_pair := i1,
-                            next_dec := i2,
-                            step := i3,
-                            epoch := i4,
-                            bifs := v4,
-                            mem := v5,
-                            heap := i5,
-                            heap0 := i6,
-                            room := i7,
-                            bar_res := v6,
-                            decided := v7,
-                            alive := v8
-                          } h off s
-                      let i11 ← if b
-                                  then ok a
-                                  else ok found
-                      ok (ar2, i11)
+                      let i11 ← lift (core.num.I64.wrapping_sub tf t0)
+                      if «end» <= i11
+                      then
+                        let s := alloc.vec.Vec.deref want
+                        let (b, ar2) ←
+                          certcheck_mach.path_check.alloc_at ar
+                            {
+                              env := v,
+                              readable := v1,
+                              lits := l,
+                              lit_at := v2,
+                              bars := v3,
+                              next_bar := i,
+                              next_pair := i1,
+                              next_dec := i2,
+                              step := i3,
+                              epoch := i4,
+                              bifs := v4,
+                              mem := v5,
+                              heap := i5,
+                              heap0 := i6,
+                              room := i7,
+                              bar_res := v6,
+                              decided := v7,
+                              alive := v8
+                            } h off s
+                        let i12 ← if b
+                                    then ok a
+                                    else ok found
+                        ok (ar2, i12)
+                      else ok (ar, found)
                     else ok (ar, found)
                   else ok (ar, found)
                 else ok (ar, found)
@@ -36809,38 +36813,42 @@ def certcheck_mach.path_check.alloc_word_loop1.body
               then
                 if rel >= 0#i64
                 then
-                  if «end» <= i7
+                  let i10 ← rel % 8#i64
+                  if i10 = 0#i64
                   then
-                    let i10 ← lift (core.num.I64.wrapping_sub tf t0)
-                    if «end» <= i10
+                    if «end» <= i7
                     then
-                      let s := alloc.vec.Vec.deref want
-                      let (b, ar2) ←
-                        certcheck_mach.path_check.alloc_at ar
-                          {
-                            env := v,
-                            readable := v1,
-                            lits := l,
-                            lit_at := v2,
-                            bars := v3,
-                            next_bar := i,
-                            next_pair := i1,
-                            next_dec := i2,
-                            step := i3,
-                            epoch := i4,
-                            bifs := v4,
-                            mem := v5,
-                            heap := i5,
-                            heap0 := i6,
-                            room := i7,
-                            bar_res := v6,
-                            decided := v7,
-                            alive := v8
-                          } h off s
-                      let i11 ← if b
-                                  then ok a
-                                  else ok found
-                      ok (ar2, i11)
+                      let i11 ← lift (core.num.I64.wrapping_sub tf t0)
+                      if «end» <= i11
+                      then
+                        let s := alloc.vec.Vec.deref want
+                        let (b, ar2) ←
+                          certcheck_mach.path_check.alloc_at ar
+                            {
+                              env := v,
+                              readable := v1,
+                              lits := l,
+                              lit_at := v2,
+                              bars := v3,
+                              next_bar := i,
+                              next_pair := i1,
+                              next_dec := i2,
+                              step := i3,
+                              epoch := i4,
+                              bifs := v4,
+                              mem := v5,
+                              heap := i5,
+                              heap0 := i6,
+                              room := i7,
+                              bar_res := v6,
+                              decided := v7,
+                              alive := v8
+                            } h off s
+                        let i12 ← if b
+                                    then ok a
+                                    else ok found
+                        ok (ar2, i12)
+                      else ok (ar, found)
                     else ok (ar, found)
                   else ok (ar, found)
                 else ok (ar, found)
