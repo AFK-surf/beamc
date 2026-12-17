@@ -561,7 +561,7 @@ class Ret(gdb.Breakpoint):
                         # renders funs by kind only), compared with the applied one by C17
                         fw = tuple_elem(tuple_elem(struct.unpack_from("<Q", ctx, CTXOFF["excReason"])[0], 1, 2), 0, 2)
                         s["fun_out"]["reason_fun"] = fun_cell(fw) if fw is not None else None
-                if sym in RESULT_ROWS:
+                if sym in RESULT_ROWS or sym == "rt.MakeFun":
                     s["rt"] = rtstate(s["regs"]["r15"])
                 if sym in RESULT_ROWS and s["ctx"]:
                     # the words RowSem reads the result from (check.py picks which one applies)
@@ -640,7 +640,7 @@ class Entry(gdb.Breakpoint):
                 return False
             # beamrt_bif_*(ctx, a, b): the operands are C arguments 1, 2
             s["spec_args"] = [value(s["regs"]["rsi"]), value(s["regs"]["rdx"])]
-        if self.callee in RESULT_ROWS:
+        if self.callee in RESULT_ROWS or self.callee == "rt.MakeFun":
             s["rt"] = rtstate(s["regs"]["r15"])
             if self.callee == "thunk.bifDirect":
                 # beamrt_call_bif_direct(ctx, key, arg0, arg1, arg2): the BIF's arguments are C
