@@ -117,4 +117,37 @@ theorem soFar_entry {s u : State W}
   csr := fun r hr _ => by rw [homeCsr_down uen]; exact hcsr r hr
   slim := hslim
 
+
+/-- A register the call edge keeps: no havoc, SP, return-address, C-argument or x-entry scratch
+register. -/
+def KeepReg (arch : MachEv.Arch) (r : Nat) : Prop :=
+  r ∉ arch.havoc ∧ r ≠ arch.spReg ∧ arch.raReg ≠ some r ∧ r ∉ arch.cArgs ∧ r ≠ arch.xScratch ∧
+    r ≠ arch.xScratch2
+
+/-- **What the call edge keeps outside memory**: the process, the stack bounds, the kept registers;
+the callee enters with its frame down. -/
+theorem callEdge_keep {s s₁ : State W} (site : CallSite prog tbl s)
+    (e : MachEvStep arch abi prog tbl runtime s [] s₁) :
+    s₁.proc = s.proc ∧ s₁.stackLo = s.stackLo ∧ s₁.stackTop = s.stackTop ∧ s₁.entered = false ∧
+      ∀ r, KeepReg arch r → s₁.m.regs r = s.m.regs r := by
+  have nl : ∀ ops m', prog.funcs[s.func]? = some ops → MachStep ops s.m m' → False := by
+    intro ops m' hops ms
+    rcases site with ⟨f, sp, hop, -⟩ | ⟨r, sp, hop⟩ <;>
+      (cases ms <;> simp_all [MachEv.Prog.opAt])
+  cases e with
+  | localOp _ hops ms _ => exact (nl _ _ hops ms).elim
+  | rtCall _ hc =>
+    exfalso
+    rcases site with ⟨f, sp, hop, hth⟩ | ⟨r, sp, hop⟩
+    · simp [MachEv.AbiTable.calleeAt, hop, hth] at hc
+    · simp [MachEv.AbiTable.calleeAt, hop] at hc
+  | callFunc _ _ _ _ _ hcp =>
+    exact ⟨rfl, rfl, rfl, rfl, fun r hk => hcp.2.2.1 r hk.1 hk.2.1 hk.2.2.1⟩
+  | callInd _ _ _ _ _ hcp hxe =>
+    refine ⟨rfl, rfl, rfl, rfl, fun r hk => ?_⟩
+    obtain ⟨h1, h2, h3, h4, h5, h6⟩ := hk
+    rw [hxe.2.2.1 r (fun h => h4 (List.mem_of_mem_take h)) (fun _ => h5) (fun _ => h6)]
+    exact hcp.2.2.1 r h1 h2 h3
+  | _ => exfalso; rcases site with ⟨f, sp, hop, -⟩ | ⟨r, sp, hop⟩ <;> simp_all
+
 end BeamcProofs.RouteB.Checker.CalleeCallPost
