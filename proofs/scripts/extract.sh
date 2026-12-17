@@ -567,7 +567,8 @@ extract_orch() {
 
 # The F0 selection checker (`mach_verify::linear::linear_check`), the certified build's gate
 # (`linear_check_certified`: `cert::check_func_cert`'s verdict on linear_check's certificate) and
-# its strict whole-program check (`check_program_strict`, `certify`, `strict_result`). The certificate checks and
+# its strict whole-program check (`check_program_strict`, `certify`, `strict_result`), and the
+# argument rows of the runtime gate (`table::arg_row_from` over `ARG_ADMITTED`). The certificate checks and
 # helpers it calls are translated by the stage slices: they are `--opaque` here and
 # `BeamcCore/MachVerify/FunsExternal.lean` resolves them to those translations;
 # `project-slice.py` drops the types the stage slices already translate and qualifies the rest.
@@ -592,7 +593,8 @@ extract_mach_verify() {
     --start-from crate::mach_verify::linear::linear_check_certified
     --start-from crate::mach_verify::linear::certify
     --start-from crate::mach_verify::linear::strict_result
-    --start-from crate::mach_verify::cert::check_func_cert)
+    --start-from crate::mach_verify::cert::check_func_cert
+    --start-from crate::mach_verify::linear::table::arg_row_from)
   for item in "${MACH_VERIFY_OPAQUE[@]}"; do args+=(--opaque "$item"); done
   (cd "$CRATE" && charon cargo --preset=aeneas --sysroot default "${args[@]}" \
     --dest-file "$llbc") >"$log" 2>&1 || { cat "$log" >&2; return 1; }

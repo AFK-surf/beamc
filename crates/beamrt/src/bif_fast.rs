@@ -168,17 +168,19 @@ pub(crate) extern "C" fn call_direct(
         return call_family_direct(ctx, module, id, slot, [arg0, arg1, arg2]);
     }
     if crate::certified::enabled() {
-        gate_direct(slot);
+        let args = [arg0, arg1, arg2].map(crate::term::Eterm);
+        gate_direct(slot, unsafe { from_ctx(ctx) }.pid(), &args[..usize::from(slot.arity)]);
     }
     dispatch_direct(ctx, module, slot, [arg0, arg1, arg2])
 }
 
 /// A core direct-call slot runs its own entry, not the index's: in a certified image it is
-/// checked here, by its MFA against the admitted list (R-RT-BIF-GATE).
+/// checked here, by its MFA and arguments against the admitted list (R-RT-BIF-GATE,
+/// `certified::admitted_call`).
 #[cold]
 #[inline(never)]
-pub(crate) fn gate_direct(slot: &crate::bif::BifEntry) {
-    if !crate::certified::admitted(slot.module, slot.name, slot.arity.into()) {
+pub(crate) fn gate_direct(slot: &crate::bif::BifEntry, caller: crate::term::Eterm, args: &[crate::term::Eterm]) {
+    if !crate::certified::admitted_call(slot.module, slot.name, caller, args) {
         crate::fatal::gated("builtin", slot.module, slot.name, Some(slot.arity.into()));
     }
 }
