@@ -35,16 +35,17 @@ open BeamcProofs.Top.F0.LinkAny (f0LoweredAt f0_lowLinks_at)
 section congr
 
 variable {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {p : ssa.SsaProgram}
+  {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
   {code code' : FullSsa.Program}
 
 theorem funcCert_wf_congr (hb : code.blocks = code'.blocks) {g : Nat} {fc : FuncCert}
-    (h : fc.WellFormed arch prog p code g) : fc.WellFormed arch prog p code' g :=
+    (h : fc.WellFormed arch prog p funIndex code g) : fc.WellFormed arch prog p funIndex code' g :=
   { h with
     loweredInstr := by rw [← hb]; exact h.loweredInstr
     loweredTerm := by rw [← hb]; exact h.loweredTerm }
 
 theorem cert_wf_congr (hb : code.blocks = code'.blocks) {cert : Cert}
-    (h : Cert.WellFormed arch prog p code cert) : Cert.WellFormed arch prog p code' cert :=
+    (h : Cert.WellFormed arch prog p funIndex code cert) : Cert.WellFormed arch prog p funIndex code' cert :=
   fun g fc hg => ⟨(h g fc hg).1, funcCert_wf_congr hb (h g fc hg).2⟩
 
 theorem rowCert_congr
@@ -75,8 +76,8 @@ theorem HopOk.congr_code {thunkOf : Nat → Option ThunkKind}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {cert : Cert}
     (hb : code.blocks = code'.blocks)
     (he : ∀ m f n, code.exports m f n = .builtin → code'.exports m f n = .builtin)
-    (h : HopOk W arch abi prog cert p code thunkOf unpack exportOf) :
-    HopOk W arch abi prog cert p code' thunkOf unpack exportOf :=
+    (h : HopOk W arch abi prog cert p funIndex code thunkOf unpack exportOf) :
+    HopOk W arch abi prog cert p funIndex code' thunkOf unpack exportOf :=
   { h with
     certWf := cert_wf_congr hb h.certWf
     rows := f0Rows_congr he h.rows }
@@ -158,7 +159,7 @@ variable {W : Type} {er : BitVec 64}
 theorem hopOkS_at (L : Frontend.Linkage) (linkBuiltins : LinkBuiltins L)
     (hv : HeapViewWriteOutside) (functional : FullReprFunctional)
     (notNonValue : FullReprNotNonValue) :
-    HopOk W Arch.x86 WitnessStF0.abiS (WitnessStF0.progS er) WitnessStF0.certS WitnessStF0.pS
+    HopOk W Arch.x86 WitnessStF0.abiS (WitnessStF0.progS er) WitnessStF0.certS WitnessStF0.pS none
       (f0LoweredAt L) WitnessStF0.thunkOfS WitnessStF0.unpackS WitnessStF0.exportOfS :=
   HopOk.congr_code (f0LoweredAt_blocks L) (f0LoweredAt_exports linkBuiltins)
     (WitnessStF0.hopOkS hv functional notNonValue)
@@ -168,7 +169,7 @@ theorem hopOkS_at_a64 (L : Frontend.Linkage) (linkBuiltins : LinkBuiltins L)
     (hv : HeapViewWriteOutside) (functional : FullReprFunctional)
     (notNonValue : FullReprNotNonValue) :
     HopOk W Arch.a64 WitnessStF0A64.abiS (WitnessStF0A64.progS er) WitnessStF0A64.certS
-      WitnessStF0A64.pS (f0LoweredAt L) WitnessStF0A64.thunkOfS WitnessStF0A64.unpackS
+      WitnessStF0A64.pS none (f0LoweredAt L) WitnessStF0A64.thunkOfS WitnessStF0A64.unpackS
       WitnessStF0A64.exportOfS :=
   HopOk.congr_code (f0LoweredAt_blocks L) (f0LoweredAt_exports linkBuiltins)
     (WitnessStF0A64.hopOkS hv functional notNonValue)

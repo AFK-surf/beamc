@@ -145,12 +145,12 @@ def TailRowCert (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W) (p : 
 closed-world link: the program is `programExt p e` for some imports `e`. -/
 theorem tailSrc_of {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {arch : Arch} {prog : Prog} {p : ssa.SsaProgram} {code : Program} {g g' : Nat}
     {fc fc' : FuncCert} {pc : Nat} {id : ssa.FuncId} {args : alloc.vec.Vec ssa.ValId}
-    (wf : fc.WellFormed arch prog p code g) (wf' : fc'.WellFormed arch prog p code g')
+    (wf : fc.WellFormed arch prog p funIndex code g) (wf' : fc'.WellFormed arch prog p funIndex code g')
     (lowered : ∃ e, programExt p e funIndex = some code)
     (tat : fc.TermAt pc (.TailCallDirect id args))
     (hl : (programLink p).callee id = some (fc'.fn, fc'.base)) (boxed : fc'.fn.conv = .Boxed) :
     TailSrc code fc fc' args.val pc := by
-  obtain ⟨_, blk, row, low⟩ := wf.term_row tat
+  obtain ⟨blk, row, low⟩ := wf.term_row tat
   have hm := wf.modAtom.1
   have hm' := wf'.modAtom.1
   rcases lowered_tailDirect hl boxed low with ⟨same, rfl⟩ | ⟨hx, rfl⟩
@@ -173,21 +173,23 @@ def F0RowsT (tails : Prop) (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTab
 there are tail rows, the program is the closed-world lowering `programExt p e` (for some imports
 `e`), from which the tail rows' lowered rows follow (`tailSrc_of`). -/
 structure HopOkT (tails : Prop) (W : Type) (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cert)
-    (p : ssa.SsaProgram) (code : Program) (thunkOf : Nat → Option ThunkKind)
+    (p : ssa.SsaProgram) (funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable)
+    (code : Program) (thunkOf : Nat → Option ThunkKind)
     (unpack : BitVec 64 → Option (Nat × Nat × Nat))
     (exportOf : Nat → Nat → Nat → Option (BitVec 64)) : Prop
-    extends HopCore W arch abi prog cert p code thunkOf unpack exportOf where
+    extends HopCore W arch abi prog cert p funIndex code thunkOf unpack exportOf where
   rows : F0RowsT tails arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) unpack p
     code cert
-  linked : tails → ∃ e funIndex, programExt p e funIndex = some code
+  linked : tails → ∃ e, programExt p e funIndex = some code
 
 /-- **`HopOk` is `HopOkT False`**: its rows have no tail calls. -/
 theorem HopOk.toT {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {p : ssa.SsaProgram}
+    {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
     {code : Program} {thunkOf : Nat → Option ThunkKind}
     {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
-    (ok : HopOk W arch abi prog cert p code thunkOf unpack exportOf) :
-    HopOkT False W arch abi prog cert p code thunkOf unpack exportOf :=
+    (ok : HopOk W arch abi prog cert p funIndex code thunkOf unpack exportOf) :
+    HopOkT False W arch abi prog cert p funIndex code thunkOf unpack exportOf :=
   { ok.toHopCore with
     rows := fun g fc h => (ok.rows g fc h).imp fun _ hr pc k hk => .inl (hr pc k hk)
     linked := False.elim }

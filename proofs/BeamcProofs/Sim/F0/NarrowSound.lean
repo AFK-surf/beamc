@@ -114,10 +114,10 @@ theorem checked_of_prog {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullS
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {e : Exports}
     (built : programExt p e funIndex = some code)
     (pc : ProgChecked arch prog cert p code atoms fns thunkOf unpack) :
-    Checked W arch AbiWitness.abiReal prog cert p code thunkOf unpack exportOf := by
+    Checked W arch AbiWitness.abiReal prog cert p funIndex code thunkOf unpack exportOf := by
   -- Per certified function: the mirror's soundness with placement.
   have sound : ∀ g fc, cert.funcs g = some fc → ∃ fx : Fx, fx.arch = arch ∧ Fits fx prog g ∧
-      ∃ base, fc.WellFormed arch prog p code g ∧
+      ∃ base, fc.WellFormed arch prog p funIndex code g ∧
       EntryCert arch AbiWitness.abiReal prog (abiTable (W := W) arch thunkOf unpack exportOf) g fc ∧
       ∀ pc' k, fc.opAt pc' = some k →
         RowCert arch AbiWitness.abiReal prog (abiTable (W := W) arch thunkOf unpack exportOf) unpack code g fc
@@ -128,8 +128,8 @@ theorem checked_of_prog {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullS
       pc.funcs g fc hfc
     obtain ⟨li, lt⟩ := lowered_of_placed (fc := toFuncCert fx.f modAtom base entry fx.rows) built
       member placed hmod (entry_head hentry)
-    have pl : Placed prog p code g (toFuncCert fx.f modAtom base entry fx.rows) :=
-      ⟨member, placed, ⟨hmod, hpm⟩, fun pc ins h => ⟨_, li pc ins h⟩, fun pc term h => ⟨_, lt pc term h⟩⟩
+    have pl : Placed prog p funIndex code g (toFuncCert fx.f modAtom base entry fx.rows) :=
+      ⟨member, placed, ⟨hmod, hpm⟩, li, lt⟩
     obtain ⟨wf, ent, rows⟩ := checkFunc_sound (W := W) (thunkOf := thunkOf) (unpack := unpack)
       (exportOf := exportOf) fits pc.pf pc.ff pc.hexp hentry pl hc
     subst harch
