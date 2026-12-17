@@ -673,6 +673,48 @@ fn f0_builtin_matches_the_list() {
     assert_eq!(ADMITTED.len(), 18);
 }
 
+/// `ARG_ADMITTED`: `arg_row_from` walks exactly the rows of a name in table order; no row's name
+/// is on `ADMITTED` (that would admit every argument); no row is listed twice; positions from
+/// `arity` on are `Any`; every row is an OTP 29 BIF.
+#[test]
+fn arg_admitted_rows() {
+    use super::table::{arg_row_from, f0_builtin, ArgPat, ARG_ADMITTED, ARG_ADMITTED_COUNT, ARG_PATS};
+    for (i, e) in ARG_ADMITTED.iter().enumerate() {
+        let mut first = arg_row_from(e.module, e.function, e.arity, 0);
+        let mut seen = false;
+        while let Some(j) = first {
+            assert_eq!((ARG_ADMITTED[j].module, ARG_ADMITTED[j].function, ARG_ADMITTED[j].arity), (e.module, e.function, e.arity));
+            seen |= j == i;
+            first = arg_row_from(e.module, e.function, e.arity, j + 1);
+        }
+        assert!(seen, "{}:{}/{} row {i} not reached", e.module, e.function, e.arity);
+        assert!(!f0_builtin(e.module, e.function, e.arity), "{}:{}/{}", e.module, e.function, e.arity);
+        assert!(e.arity <= ARG_PATS);
+        assert!(e.pats[e.arity..].iter().all(|p| *p == ArgPat::Any), "{}:{}", e.module, e.function);
+        assert!(crate::ssa::bifs::is_otp_bif(e.module, e.function, e.arity as u32), "{}:{}", e.module, e.function);
+        for o in &ARG_ADMITTED[i + 1..] {
+            assert!(o != e, "{}:{} listed twice", e.module, e.function);
+        }
+    }
+    let near = [
+        ("erlang", "finish_loading", 0),
+        ("erlang", "finish_loading", 2),
+        ("erlang", "finish_loadin", 1),
+        ("erlan", "finish_loading", 1),
+        ("erlang", "system_flag", 1),
+        ("erlang", "system_flag", 3),
+        ("erlang", "process_flag", 3),
+        ("erlang", "process_info", 1),
+        ("os", "set_signal", 1),
+        ("lists", "system_flag", 2),
+        ("erlang", "display", 1),
+    ];
+    for (m, f, a) in near {
+        assert_eq!(arg_row_from(m, f, a, 0), None, "{m}:{f}/{a}");
+    }
+    assert_eq!(arg_row_from("erlang", "finish_loading", 1, ARG_ADMITTED_COUNT), None);
+}
+
 /// Every F0 builtin is an OTP 29 BIF (`erlang:is_builtin/3`, `ssa::bifs::BIFS`): a name the
 /// runtime registers but OTP implements in Erlang (`erlang:halt/0,1`) must not be admitted, or the
 /// builtin-first resolution of `ApplyMfaPacked` would disagree with OTP.
