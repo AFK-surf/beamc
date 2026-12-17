@@ -841,11 +841,14 @@ theorem live_yield (prog : Prog) (tbl : AbiTable Unit)
       rcases hr with rfl | rfl | rfl <;> exact reg' _ (by decide) (by decide)
   · -- the scheduler yields (`[evYield]`), no signal arrives, the world is unchanged
     refine ⟨ms1.proc.world, ⟨rfl, rfl⟩, ?_, rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-    · refine ⟨[], none, ⟨rfl, rfl, Subsingleton.elim _ _⟩, ?_, le_refl _, ?_⟩
+    · refine ⟨[], none, ⟨rfl, rfl, Subsingleton.elim _ _⟩, ?_, le_refl _, ?_, fun _ => ?_⟩
       · change List.Forall₂ _ (ms1.proc.mailbox.drop ms1.proc.mailbox.length) []
         rw [List.drop_length]; exact List.Forall₂.nil
       · change ms1.proc.pendingExit = _
         cases ms1.proc.pendingExit <;> rfl
+      · change ms1.proc.mbox.ctl = (((ms1.proc.mailbox.drop ms1.proc.mailbox.length).zip
+          ([] : List (Bool × FullVal))).foldl (fun mb p => mb.enqueue p.2.1 p.1) ms1.proc.mbox).ctl
+        rw [List.drop_length]; rfl
     · intro hs
       obtain ⟨hs1, hs2, hs3⟩ := hs
       refine ⟨?_, ?_, ?_⟩
@@ -1289,11 +1292,14 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
             simp only [writtenFields, ctxFold]
             rw [Memory.read64_write64_same]
             exact fullRepr_atom (by decide)
-    · refine ⟨[], none, ⟨rfl, rfl, Subsingleton.elim _ _⟩, ?_, le_refl _, ?_⟩
+    · refine ⟨[], none, ⟨rfl, rfl, Subsingleton.elim _ _⟩, ?_, le_refl _, ?_, fun _ => ?_⟩
       · change List.Forall₂ _ (ms1.proc.mailbox.drop ms1.proc.mailbox.length) []
         rw [List.drop_length]; exact List.Forall₂.nil
       · change ms1.proc.pendingExit = _
         cases ms1.proc.pendingExit <;> rfl
+      · change ms1.proc.mbox.ctl = (((ms1.proc.mailbox.drop ms1.proc.mailbox.length).zip
+          ([] : List (Bool × FullVal))).foldl (fun mb p => mb.enqueue p.2.1 p.1) ms1.proc.mbox).ctl
+        rw [List.drop_length]; rfl
     · intro hs
       obtain ⟨hs1, hs2, hs3⟩ := hs
       refine ⟨?_, ?_, ?_⟩

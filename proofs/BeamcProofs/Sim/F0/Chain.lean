@@ -151,7 +151,7 @@ theorem chainAt_init {abi : Abi} {prog : Prog} {tbl : AbiTable W} {f : Nat} {s :
 /-- **A restarted state** (`RowSat` with `resumes = .restart`): `E` is the fresh SP, whose slot holds
 `entryRet`. -/
 theorem chainAt_rowRestart {abi : Abi} {prog : Prog} {runtime : Runtime W}
-    {signals : W → List FullVal → Option FullVal → W → Prop} {tbl : AbiTable W} {row : AbiRow}
+    {signals : W → List (Bool × FullVal) → Option FullVal → W → Prop} {tbl : AbiTable W} {row : AbiRow}
     {s s' : MachEv.State W} {tr : Trace}
     (sat : RowSat Arch.x86 abi prog runtime signals row s tr s') (restart : row.resumes = .restart)
     (noFrame : ∀ ops, prog.funcs[s'.func]? = some ops → ∀ c,
@@ -233,7 +233,7 @@ theorem chain_not_root {abi : Abi} {prog : Prog} (roots : ChainRootsInFrame prog
 frames. The slot `E` is in the stack and aligned; the row does not write it, and if it collects,
 it is no root. -/
 theorem chainAt_rowNext_core {abi : Abi} {prog : Prog} {runtime : Runtime W}
-    {signals : W → List FullVal → Option FullVal → W → Prop} {row : AbiRow}
+    {signals : W → List (Bool × FullVal) → Option FullVal → W → Prop} {row : AbiRow}
     {s s' : MachEv.State W} {tr : Trace} {E : Nat}
     (sat : RowSat Arch.x86 abi prog runtime signals row s tr s') (next : row.resumes = .next)
     (frames : s.frames = []) (slot : s.m.mem.read64 (BitVec.ofNat 64 E) = prog.entryRet)
@@ -258,7 +258,7 @@ theorem chainAt_rowNext_core {abi : Abi} {prog : Prog} {runtime : Runtime W}
 (or empty): the slot `E` is kept and SP is linked as before. The callee clause of `SpLink` at the
 next op is the caller's (`nextLink`). -/
 theorem chainAt_rowNext {abi : Abi} {prog : Prog} {runtime : Runtime W}
-    {signals : W → List FullVal → Option FullVal → W → Prop} {tbl : AbiTable W}
+    {signals : W → List (Bool × FullVal) → Option FullVal → W → Prop} {tbl : AbiTable W}
     (wf : AbiTable.WellFormed Arch.x86 prog tbl) (roots : ChainRootsInFrame prog)
     {s s' : MachEv.State W} {tr : Trace} {c : Callee} {E : Nat}
     (call : tbl.calleeAt prog s.func s.m.pc = some c)
@@ -466,7 +466,7 @@ theorem chainF_back_same {arch : Arch} {prog : Prog} {s s' : MachEv.State W}
 /-- **(d) A runtime row that resumes at the next op** (forward, as `chainAt_rowNext`), at a call made
 with the frame set up (or frameless), to an op that does not end the activation. -/
 theorem chainF_rowNext {abi : Abi} {prog : Prog} {runtime : Runtime W}
-    {signals : W → List FullVal → Option FullVal → W → Prop} {tbl : AbiTable W}
+    {signals : W → List (Bool × FullVal) → Option FullVal → W → Prop} {tbl : AbiTable W}
     (wf : AbiTable.WellFormed Arch.x86 prog tbl) (roots : ChainRootsInFrame prog)
     {s s' : MachEv.State W} {tr : Trace} {c : Callee}
     (call : tbl.calleeAt prog s.func s.m.pc = some c)

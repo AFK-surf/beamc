@@ -157,7 +157,7 @@ theorem rtSite_plan {sym : Callee → String} {scratch : Callee → List Nat}
       rs
     have pending' : s'.proc.pendingExit = none := by
       split at hsig
-      · obtain ⟨msgs, e, hs, -, -, hpe⟩ := hsig
+      · obtain ⟨msgs, e, hs, -, -, hpe, -⟩ := hsig
         rw [hpe, pending, noExit _ _ _ _ hs]; rfl
       · rw [hsig.2.2, pending]
     have ctx' : s'.m.regs 15 = s'.proc.ctxAddr := by

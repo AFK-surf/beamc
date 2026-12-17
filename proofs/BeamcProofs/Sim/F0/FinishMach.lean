@@ -532,7 +532,7 @@ theorem step_pendingExit {thunkOf : Nat → Option ThunkKind}
   | rtCall _ _ _ sat =>
     obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, -, sig, -⟩ := sat
     split at sig
-    · obtain ⟨msgs, exit, hs, -, -, hp⟩ := sig
+    · obtain ⟨msgs, exit, hs, -, -, hp, -⟩ := sig
       obtain ⟨-, rfl, -⟩ := hs
       rw [hp]
       cases s.proc.pendingExit <;> rfl
@@ -549,7 +549,7 @@ theorem rowSat_pendingExit {thunkOf : Nat → Option ThunkKind}
     s'.proc.pendingExit = s.proc.pendingExit := by
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, -, sig, -⟩ := sat
   split at sig
-  · obtain ⟨msgs, exit, hs, -, -, hp⟩ := sig
+  · obtain ⟨msgs, exit, hs, -, -, hp, -⟩ := sig
     obtain ⟨-, rfl, -⟩ := hs
     rw [hp]
     cases s.proc.pendingExit <;> rfl
