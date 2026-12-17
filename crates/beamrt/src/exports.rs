@@ -3788,6 +3788,76 @@ mod resolve_call_tests {
     }
 }
 
+/// Probe for R-RT-BifCmp's determinism clause (`Runtime.termCmpWord`, `RowSem.termCmp`): the
+/// word `cmp_impl` returns is canonical (−1 / 0 / 1 for the order, 0 / 1 when exact) and the same
+/// on repeated calls with the same memory and words, also after new atoms are created in between
+/// (the atom table only grows; an existing atom's name never changes). Covers atoms, smalls,
+/// floats (NaN included), tuples, lists, `[]`, bignums, heap and refc binaries and maps; not
+/// program atoms (`cmp_program_atoms`), funs, refs, pids, nor atoms created by another thread.
+#[cfg(test)]
+mod bif_cmp_determinism_tests {
+    use super::*;
+    use crate::process::Entry;
+
+    fn terms(p: &mut Process) -> Vec<Eterm> {
+        let a = crate::atom::atom("k2_cmp_probe_alpha");
+        let b = crate::atom::atom("k2_cmp_probe_beta");
+        let f = crate::heap::make_float(p, 1.5);
+        let nan_bits = crate::heap::make_float(p, f64::NAN);
+        let t1 = crate::heap::make_tuple(p, &[a, Eterm::small(1)]);
+        let t2 = crate::heap::make_tuple(p, &[b, f]);
+        let l = crate::heap::make_list(p, &[a, b, t1]);
+        let big = crate::heap::make_bignum(p, false, &[0, 1]);
+        let nbig = crate::heap::make_bignum(p, true, &[5, 0, 1]);
+        let heap_bin = crate::heap::make_binary(p, b"abc");
+        let ref_bin = crate::heap::make_binary(p, &[7u8; 200]);
+        let map = crate::map::from_pairs(p, &[(a, Eterm::small(1)), (b, t1)]);
+        vec![
+            a, b, Eterm::small(-3), Eterm::small(7), f, nan_bits, t1, t2, l, Eterm::NIL, big, nbig,
+            heap_bin, ref_bin, map,
+        ]
+    }
+
+    #[test]
+    fn cmp_is_canonical_and_deterministic_across_new_atoms() {
+        let mut p = Process::new(
+            1,
+            Entry::Rust(None),
+            crate::process::MIN_HEAP_SIZE,
+            crate::asm_ctx::alloc_stack(64 * 1024),
+        );
+        let ts = terms(&mut p);
+        let ctx = core::ptr::null_mut();
+        let mut first = Vec::new();
+        for &a in &ts {
+            for &b in &ts {
+                for exact in [0u64, 1] {
+                    let r = cmp_impl(ctx, a.0, b.0, exact);
+                    if exact == 0 {
+                        assert!([u64::MAX, 0, 1].contains(&r), "{a:?} {b:?}: {r:#x}");
+                    } else {
+                        assert!(r == 0 || r == 1, "{a:?} {b:?}: {r:#x}");
+                    }
+                    assert_eq!(cmp_impl(ctx, a.0, b.0, exact), r, "repeat {a:?} {b:?}");
+                    first.push(r);
+                }
+            }
+        }
+        for i in 0..64 {
+            crate::atom::atom(&format!("k2_cmp_probe_new_{i}"));
+        }
+        let mut again = Vec::new();
+        for &a in &ts {
+            for &b in &ts {
+                for exact in [0u64, 1] {
+                    again.push(cmp_impl(ctx, a.0, b.0, exact));
+                }
+            }
+        }
+        assert_eq!(first, again, "results changed after new atoms were created");
+    }
+}
+
 #[cfg(test)]
 mod record_exception_tests {
     use super::*;
