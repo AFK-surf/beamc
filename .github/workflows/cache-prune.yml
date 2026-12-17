@@ -53,8 +53,9 @@ jobs:
           open_prs = {int(pr["number"]) for page in pulls for pr in page}
 
           # Group across key versions, toolchain and lockfile changes. Cargo keys end
-          # with a date (ci.yml, and bench / machev-probe before v4 / v2) or the commit
-          # whose build they hold (bench, machev-probe); restores take the newest.
+          # with a date (ci.yml before check v7 / check-aarch64 v6 / wasm v4, bench and
+          # machev-probe before v4 / v2) or the commit whose build they hold; restores
+          # take the newest.
           # Bench base binaries are keyed by commit.
           daily = re.compile(
               r"((?:ci-check-v\d+|ci-check-aarch64-v\d+|ci-wasm-v\d+)-[^-]+|bench-v\d+-linux-(?:x86_64|aarch64)"

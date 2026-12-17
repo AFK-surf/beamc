@@ -255,7 +255,6 @@ SAMPLES = {
     "runner.os": "Linux",
     "steps.rust.outputs.cachekey": "20261125abcd",
     "hashFiles('Cargo.lock')": "ab" * 32,
-    "steps.cache-day.outputs.day": "2026-12-17",
 }
 
 

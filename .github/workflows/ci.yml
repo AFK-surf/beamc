@@ -81,6 +81,7 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
           RUST_CACHEKEY: ${{ steps.rust.outputs.cachekey }}
           CARGO_LOCK_HASH: ${{ hashFiles('Cargo.lock') }}
+          HEAD_SHA: ${{ github.sha }}
         run: python3 scripts/ci-main-reuse.py ci
 
   check:
@@ -173,10 +174,6 @@ jobs:
               echo "$RUNNER_TEMP/ld-lld" >> "$GITHUB_PATH"
             fi
           fi
-      - name: Compute daily Cargo cache bucket
-        if: steps.check-paths.outputs.skip != 'true'
-        id: cache-day
-        run: echo "day=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
       - name: Restore Cargo registry and build artifacts
         if: steps.check-paths.outputs.skip != 'true'
         id: check-cargo-cache
@@ -187,13 +184,13 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: ci-check-v6-${{ runner.os }}-nodebug-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-${{ steps.cache-day.outputs.day }}
+          key: ci-check-v7-${{ runner.os }}-nodebug-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
+            ci-check-v7-${{ runner.os }}-nodebug-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
+            ci-check-v7-${{ runner.os }}-nodebug-${{ steps.rust.outputs.cachekey }}-
+            ci-check-v7-${{ runner.os }}-nodebug-
             ci-check-v6-${{ runner.os }}-nodebug-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
-            ci-check-v6-${{ runner.os }}-nodebug-${{ steps.rust.outputs.cachekey }}-
             ci-check-v6-${{ runner.os }}-nodebug-
-            ci-check-v5-${{ runner.os }}-nodebug-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
-            ci-check-v5-${{ runner.os }}-nodebug-
       # A checkout gives every file the current time, newer than every output in the cache:
       # without this, Cargo rebuilds every workspace crate.
       - name: Restore the mtimes of sources unchanged since the cache
@@ -367,10 +364,6 @@ jobs:
               echo "$RUNNER_TEMP/ld-lld" >> "$GITHUB_PATH"
             fi
           fi
-      - name: Compute daily Cargo cache bucket
-        if: steps.check-paths.outputs.skip != 'true'
-        id: cache-day
-        run: echo "day=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
       - name: Restore Cargo registry and build artifacts
         if: steps.check-paths.outputs.skip != 'true'
         id: check-cargo-cache
@@ -381,13 +374,13 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: ci-check-aarch64-v5-${{ runner.os }}-nodebug-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-${{ steps.cache-day.outputs.day }}
+          key: ci-check-aarch64-v6-${{ runner.os }}-nodebug-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
+            ci-check-aarch64-v6-${{ runner.os }}-nodebug-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
+            ci-check-aarch64-v6-${{ runner.os }}-nodebug-${{ steps.rust.outputs.cachekey }}-
+            ci-check-aarch64-v6-${{ runner.os }}-nodebug-
             ci-check-aarch64-v5-${{ runner.os }}-nodebug-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
-            ci-check-aarch64-v5-${{ runner.os }}-nodebug-${{ steps.rust.outputs.cachekey }}-
             ci-check-aarch64-v5-${{ runner.os }}-nodebug-
-            ci-check-aarch64-v4-${{ runner.os }}-nodebug-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
-            ci-check-aarch64-v4-${{ runner.os }}-nodebug-
       # A checkout gives every file the current time, newer than every output in the cache:
       # without this, Cargo rebuilds every workspace crate.
       - name: Restore the mtimes of sources unchanged since the cache
@@ -405,7 +398,7 @@ jobs:
       - name: Install x86-64 binutils, and clippy
         if: steps.check-paths.outputs.skip != 'true'
         run: |
-          (sudo apt-get update -qq && sudo apt-get install -y -qq binutils-x86-64-linux-gnu) \
+          (sudo apt-get update -qq && sudo NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get install -y -qq binutils-x86-64-linux-gnu) \
             > "$RUNNER_TEMP/apt.log" 2>&1 &
           apt=$!
           clippy=0
@@ -514,10 +507,6 @@ jobs:
         if: steps.wasm-paths.outputs.skip != 'true'
         with:
           targets: wasm32-wasip1,wasm32-unknown-unknown
-      - name: Compute daily Cargo cache bucket
-        id: cache-day
-        if: steps.wasm-paths.outputs.skip != 'true'
-        run: echo "day=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
       - name: Restore Cargo registry and build artifacts
         id: wasm-cargo-cache
         if: steps.wasm-paths.outputs.skip != 'true'
@@ -528,13 +517,13 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: ci-wasm-v3-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-${{ steps.cache-day.outputs.day }}
+          key: ci-wasm-v4-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
+            ci-wasm-v4-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
+            ci-wasm-v4-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-
+            ci-wasm-v4-${{ runner.os }}-
             ci-wasm-v3-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
-            ci-wasm-v3-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-
             ci-wasm-v3-${{ runner.os }}-
-            ci-wasm-v2-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
-            ci-wasm-v2-${{ runner.os }}-
       - name: Restore the mtimes of sources unchanged since the cache
         if: steps.wasm-paths.outputs.skip != 'true'
         run: python3 scripts/ci-cargo-mtime.py restore

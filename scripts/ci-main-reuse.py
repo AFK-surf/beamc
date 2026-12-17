@@ -11,10 +11,13 @@ whose exact `HEAD^{tree}` already passed in a completed, same-repository
   3. every required test/gate step genuinely executed with
      `conclusion == "success"` (never `skipped` or `continue-on-error` failure).
 
-For `ci.yml` jobs that populate daily main Cargo caches (`check`,
-`check-aarch64`, `wasm`), skipping additionally requires verifying via the
-GitHub Actions Caches API that a `refs/heads/main` cache with the exact key
-`{prefix}{RUST_CACHEKEY}-{CARGO_LOCK_HASH}-{TODAY_UTC}` already exists.
+For `ci.yml` jobs that populate main Cargo caches keyed by commit (`check`,
+`check-aarch64`, `wasm`), skipping additionally requires that the newest
+`refs/heads/main` cache `{prefix}{RUST_CACHEKEY}-{CARGO_LOCK_HASH}-<sha>` is
+still warm for this push: `<sha>` is the pushed commit itself, or an ancestor
+from which the compare API lists no change to that job's Rust build inputs.
+A skipped job saves no cache, so a push that changes them always runs it and
+saves its own commit's cache for the pull requests after it.
 
 Any API error, timeout, exhausted wall-clock budget, missing input, git error,
 or unexpected payload fails open (outputs `false` for all affected jobs) and
@@ -24,7 +27,7 @@ exits 0.
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timezone
+from datetime import datetime
 import json
 import os
 import re
@@ -55,7 +58,8 @@ CI_JOB_SPECS: dict[str, dict[str, Any]] = {
             "F0 trace (the non-extracted inputs of proofs/BeamcProofs/Top/F0/RunData.lean) matches a fresh run",
             "verify_encoded mutation check (fixtures, x86-64 / AArch64 / macOS AArch64; any escape fails)",
         ),
-        "cache_prefix": "ci-check-v6-Linux-nodebug-",
+        "cache_prefix": "ci-check-v7-Linux-nodebug-",
+        "inputs": "check",
     },
     "skip_check_aarch64": {
         "job_name": "check-aarch64",
@@ -64,7 +68,8 @@ CI_JOB_SPECS: dict[str, dict[str, Any]] = {
             "Install x86-64 binutils, and clippy",
             "Test",
         ),
-        "cache_prefix": "ci-check-aarch64-v5-Linux-nodebug-",
+        "cache_prefix": "ci-check-aarch64-v6-Linux-nodebug-",
+        "inputs": "check",
     },
     "skip_wasm": {
         "job_name": "wasm",
@@ -76,7 +81,8 @@ CI_JOB_SPECS: dict[str, dict[str, Any]] = {
             "Wasm crypto subset gate",
             "Single-scheduler latency and frozen-clock gate",
         ),
-        "cache_prefix": "ci-wasm-v3-Linux-",
+        "cache_prefix": "ci-wasm-v4-Linux-",
+        "inputs": "wasm",
     },
 }
 
@@ -117,8 +123,34 @@ MODE_SPECS: dict[str, tuple[str, dict[str, dict[str, Any]]]] = {
     "machev": (MACHEV_WORKFLOW, MACHEV_JOB_SPECS),
 }
 
+# What a change must touch to make a job's Cargo cache stale: the workspace sources and
+# manifests, the toolchain, the Cargo configuration, and (check jobs) the files outside
+# crates/ that crate sources `include_bytes!`/`include_str!` (test-ci-main-reuse.py checks
+# this list against the sources). The wasm job builds no test target: the paths its
+# `wasm-paths` step ignores are not its inputs.
+RUST_INPUT_PREFIXES: tuple[str, ...] = ("crates/", ".cargo/")
+RUST_INPUT_FILES: tuple[str, ...] = (
+    "Cargo.toml",
+    "Cargo.lock",
+    "rust-toolchain",
+    "rust-toolchain.toml",
+)
+CHECK_EXTRA_INPUT_FILES: tuple[str, ...] = (
+    "js/beamc-wasm/src/abi.ts",
+    "tests/fixtures/f0/f0.beam",
+    "tests/fixtures/proc_ring.beam",
+)
+WASM_IGNORED_PREFIXES: tuple[str, ...] = (
+    "crates/beamc-bench/",
+    "crates/beamc-core/tests/",
+    "crates/beamc-oracle/tests/",
+    "crates/beamc-wasm-abi/tests/",
+)
+
+# GitHub's compare API lists at most 300 files: a list that long may be cut short.
+COMPARE_FILES_LIMIT = 300
+
 _SHA1_RE = re.compile(r"^[0-9a-f]{40}$")
-_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 class BudgetExceededError(TimeoutError):
@@ -234,29 +266,87 @@ def job_verified(jobs: Any, job_name: str, required_steps: tuple[str, ...]) -> b
     return False
 
 
-def cache_is_fresh(
+def is_rust_input(path: str, inputs: str) -> bool:
+    """Whether a change to `path` makes the `inputs` ("check" or "wasm") Cargo cache stale."""
+    if inputs == "wasm" and path.startswith(WASM_IGNORED_PREFIXES):
+        return False
+    if path.startswith(RUST_INPUT_PREFIXES) or path in RUST_INPUT_FILES:
+        return True
+    return inputs == "check" and path in CHECK_EXTRA_INPUT_FILES
+
+
+def latest_main_cache_sha(
     caches_payload: Any,
     prefix: str,
     rust_cachekey: str,
     cargo_lock_hash: str,
-    today_utc: str,
-) -> bool:
-    if not rust_cachekey or not cargo_lock_hash or not _DATE_RE.match(today_utc):
-        return False
+) -> str | None:
+    """The commit of the newest `refs/heads/main` cache `{prefix}{rust}-{lock}-<sha>`."""
+    if not rust_cachekey or not cargo_lock_hash:
+        return None
     if not isinstance(caches_payload, dict):
-        return False
+        return None
     caches = caches_payload.get("actions_caches")
     if not isinstance(caches, list):
-        return False
-    expected_key = f"{prefix}{rust_cachekey}-{cargo_lock_hash}-{today_utc}"
+        return None
+    key_re = re.compile(re.escape(f"{prefix}{rust_cachekey}-{cargo_lock_hash}-") + r"([0-9a-f]{40})")
+    newest: tuple[datetime, str] | None = None
     for entry in caches:
-        if not isinstance(entry, dict):
+        if not isinstance(entry, dict) or entry.get("ref") != "refs/heads/main":
             continue
-        if entry.get("ref") != "refs/heads/main":
+        key = entry.get("key")
+        created = entry.get("created_at")
+        if not isinstance(key, str) or not isinstance(created, str):
             continue
-        if entry.get("key") == expected_key:
-            return True
-    return False
+        match = key_re.fullmatch(key)
+        if not match:
+            continue
+        try:
+            when = datetime.fromisoformat(created.replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if when.tzinfo is None:
+            continue
+        if newest is None or when > newest[0]:
+            newest = (when, match[1])
+    return newest[1] if newest else None
+
+
+def compare_changed_paths(compare_payload: Any) -> list[str] | None:
+    """Every path (both sides of renames) changed from base to head, or None when the
+    payload does not show head strictly ahead of base with a complete file list."""
+    if not isinstance(compare_payload, dict) or compare_payload.get("status") != "ahead":
+        return None
+    files = compare_payload.get("files")
+    if not isinstance(files, list) or len(files) >= COMPARE_FILES_LIMIT:
+        return None
+    paths: list[str] = []
+    for entry in files:
+        if not isinstance(entry, dict) or not isinstance(entry.get("filename"), str):
+            return None
+        paths.append(entry["filename"])
+        previous = entry.get("previous_filename")
+        if isinstance(previous, str):
+            paths.append(previous)
+    return paths
+
+
+def cache_is_fresh(
+    cached_sha: str | None,
+    head_sha: str,
+    changed_paths: Callable[[str], list[str] | None],
+    inputs: str,
+) -> bool:
+    """Whether the main cache of `cached_sha` holds this push's build of the `inputs` job.
+    `changed_paths(cached_sha)` gives the paths changed up to `head_sha` (None: unknown)."""
+    if not cached_sha or not _SHA1_RE.match(cached_sha) or not _SHA1_RE.match(head_sha):
+        return False
+    if cached_sha == head_sha:
+        return True
+    paths = changed_paths(cached_sha)
+    if paths is None:
+        return False
+    return not any(is_rust_input(p, inputs) for p in paths)
 
 
 def fetch_run_jobs(
@@ -289,7 +379,7 @@ def plan_reuse(
     *,
     rust_cachekey: str = "",
     cargo_lock_hash: str = "",
-    today_utc: str = "",
+    head_sha: str = "",
     max_runs: int = 50,
     max_matched_runs: int = 10,
 ) -> dict[str, bool]:
@@ -361,7 +451,23 @@ def plan_reuse(
                 log(f"{out_key}=false (no matched run verified all required steps)")
         return outputs
 
-    # CI mode: enforce exact main daily Cargo cache key presence for cache-bearing jobs.
+    # CI mode: the newest main Cargo cache of each cache-bearing job must already hold
+    # this push's build (see cache_is_fresh); otherwise the job runs and saves one.
+    compared: dict[str, list[str] | None] = {}
+
+    def changed_paths(base_sha: str) -> list[str] | None:
+        # One compare per cached commit, shared by the jobs whose caches hold the same one.
+        if base_sha not in compared:
+            path = f"/repos/{repo}/compare/{base_sha}...{head_sha}"
+            try:
+                compared[base_sha] = compare_changed_paths(get_json(path))
+            except Exception as exc:
+                log(f"failed to compare {base_sha}...{head_sha}: {exc}; fail-open")
+                compared[base_sha] = None
+            if compared[base_sha] is None:
+                log(f"no complete file list for {base_sha}...{head_sha}; fail-open")
+        return compared[base_sha]
+
     for out_key, spec in job_specs.items():
         if out_key not in verified_jobs:
             log(f"{out_key}=false (no matched run verified job {spec['job_name']!r})")
@@ -373,31 +479,41 @@ def plan_reuse(
             log(f"{out_key}=true (verified by PR run {verified_jobs[out_key]}; no cache gate)")
             continue
 
-        if not rust_cachekey or not cargo_lock_hash or not _DATE_RE.match(today_utc):
-            log(f"{out_key}=false (missing rust_cachekey/cargo_lock_hash or invalid today_utc; fail-open)")
+        if not rust_cachekey or not cargo_lock_hash or not _SHA1_RE.match(head_sha):
+            log(f"{out_key}=false (missing rust_cachekey/cargo_lock_hash or invalid head_sha; fail-open)")
             continue
 
-        expected_key = f"{prefix}{rust_cachekey}-{cargo_lock_hash}-{today_utc}"
+        key_prefix = f"{prefix}{rust_cachekey}-{cargo_lock_hash}-"
         cache_path = (
             f"/repos/{repo}/actions/caches"
             f"?ref={urllib.parse.quote('refs/heads/main', safe='')}"
-            f"&key={urllib.parse.quote(expected_key, safe='')}"
-            f"&per_page=100"
+            f"&key={urllib.parse.quote(key_prefix, safe='')}"
+            f"&sort=created_at&direction=desc&per_page=20"
         )
         try:
             caches_payload = get_json(cache_path)
         except BudgetExceededError as exc:
-            log(f"{out_key}=false (budget exhausted querying caches for {expected_key!r}: {exc}; fail-open)")
+            log(f"{out_key}=false (budget exhausted querying caches for {key_prefix!r}: {exc}; fail-open)")
             return {key: False for key in job_specs}
         except Exception as exc:
-            log(f"{out_key}=false (failed to query caches for {expected_key!r}: {exc}; fail-open)")
+            log(f"{out_key}=false (failed to query caches for {key_prefix!r}: {exc}; fail-open)")
             continue
 
-        if cache_is_fresh(caches_payload, prefix, rust_cachekey, cargo_lock_hash, today_utc):
+        cached_sha = latest_main_cache_sha(caches_payload, prefix, rust_cachekey, cargo_lock_hash)
+        if cached_sha is None:
+            log(f"{out_key}=false (PR run {verified_jobs[out_key]} passed, but no main cache {key_prefix}<sha>)")
+            continue
+        if cache_is_fresh(cached_sha, head_sha, changed_paths, spec["inputs"]):
             outputs[out_key] = True
-            log(f"{out_key}=true (verified by PR run {verified_jobs[out_key]} and exact main cache {expected_key})")
+            log(
+                f"{out_key}=true (verified by PR run {verified_jobs[out_key]}; main cache "
+                f"{key_prefix}{cached_sha} holds the {spec['inputs']} inputs of {head_sha})"
+            )
         else:
-            log(f"{out_key}=false (PR run {verified_jobs[out_key]} passed, but missing exact main cache {expected_key})")
+            log(
+                f"{out_key}=false (PR run {verified_jobs[out_key]} passed, but main cache "
+                f"{key_prefix}{cached_sha} may be stale for {head_sha})"
+            )
 
     return outputs
 
@@ -423,8 +539,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--rust-cachekey", default=os.environ.get("RUST_CACHEKEY", ""))
     parser.add_argument("--cargo-lock-hash", default=os.environ.get("CARGO_LOCK_HASH", ""))
     parser.add_argument(
-        "--today-utc",
-        default=datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+        "--head-sha",
+        default=os.environ.get("HEAD_SHA") or os.environ.get("GITHUB_SHA", ""),
     )
     parser.add_argument(
         "--api-base",
@@ -456,7 +572,7 @@ def main(argv: list[str] | None = None) -> int:
                 get_json,
                 rust_cachekey=args.rust_cachekey.strip(),
                 cargo_lock_hash=args.cargo_lock_hash.strip(),
-                today_utc=args.today_utc.strip(),
+                head_sha=args.head_sha.strip(),
             )
     except Exception as exc:
         log(f"unexpected error: {exc}; fail-open")
