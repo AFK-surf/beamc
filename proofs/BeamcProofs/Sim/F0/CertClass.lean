@@ -183,7 +183,7 @@ theorem registerClassB_at_a64 {fx : Fx} (h : registerClassB fx = true) (hx : fx.
 theorem encodedA64_of_opClass {op : mach.MachOp} (h : opClassA64B op = true) (he : EffectOp op) :
     EncodedA64 op := by
   cases op <;> simp_all [opClassA64B, EncodedA64, EffectOp, a64RegB, a64BaseB, a64FprB,
-    a64TrackedB, A64Tracked, A64Reg, A64Base, A64Fpr]
+    a64TrackedB, A64Tracked, A64Reg, A64RegS, A64Base, A64LeaReg, A64Fpr]
   all_goals first
     | exact intCond_of (by simp_all)
     | omega

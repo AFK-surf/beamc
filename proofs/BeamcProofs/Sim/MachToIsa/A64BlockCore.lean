@@ -96,6 +96,29 @@ theorem rel_reg {m s} (h : RegsRel m s) {d : Std.U8} (hd : A64Reg d.val) :
     s.rz (d.bv.setWidth 5) = m.regs d.val := by
   rw [rz_r5 s d hd.1]; exact h.regs _ hd
 
+/-- A fragment register or `x17` (`S0`): the registers an op may name when its encoding borrows
+only `x16` (`Lea`, `CmpRR`; PROBE-SCRATCH-A64). `x17` is tracked by `RegsRel` (`x17`). -/
+def A64RegS (r : Nat) : Prop := A64Reg r ∨ r = 17
+
+theorem rel_regS {m s} (h : RegsRel m s) {d : Std.U8} (hd : A64RegS d.val) :
+    s.rz (d.bv.setWidth 5) = m.regs d.val := by
+  rcases hd with hd | hd
+  · exact rel_reg h hd
+  · rw [rz_r5 s d (by omega), hd]; exact h.x17
+
+/-- Writing `x17` on both sides keeps the relation. -/
+theorem rel_write_x17 {m s} (h : RegsRel m s) (v : BitVec 64) :
+    RegsRel (m.set 17 v) { s with x := Function.update s.x 17 v } := by
+  refine ⟨fun r hr => ?_, h.cmp, ?_, h.mem, h.overflow, h.xflags, ?_, h.flagless⟩
+  · have hne : r ≠ 17 := by
+      rcases hr with hg | hf
+      · exact hg.2.2
+      · have := hf.1
+        omega
+    simp [MState.set, Function.update, hne, h.tracked r hr]
+  · simp [MState.set, Function.update, h.sp]
+  · simp [MState.set, Function.update]
+
 /-- Writing a fragment register (and possibly the flags) on both sides keeps the relation. -/
 theorem rel_write {m s} (h : RegsRel m s) {d : Nat} (hd : A64Reg d) (v : BitVec 64)
     (f : Option (BitVec 64 × BitVec 64)) (nz : NZCV)

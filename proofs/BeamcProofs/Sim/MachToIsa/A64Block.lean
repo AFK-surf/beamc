@@ -80,8 +80,8 @@ theorem cmp_ri_block (e : encode.aarch64.A64Emitter) (a : Std.U8) (imm : Std.I32
       by simpa [A64St.adv, A64St.setF, A64St.wz, effCmp, MState.setFlags] using hr.x17, hr.flagless⟩
 
 /-- `CmpRR a, b`: `subs xzr, a, b`. -/
-theorem cmp_rr_block (e : encode.aarch64.A64Emitter) (a b : Std.U8) (ha : A64Reg a.val)
-    (hb : A64Reg b.val) (h : e.buf.val.length + 4 ≤ U32.max) :
+theorem cmp_rr_block (e : encode.aarch64.A64Emitter) (a b : Std.U8) (ha : A64RegS a.val)
+    (hb : A64RegS b.val) (h : e.buf.val.length + 4 ≤ U32.max) :
     ∃ e' ws, (do
         let i1 ← encode.aarch64.addsub_reg true true encode.aarch64.XZR a b 0#u32 0#u32
         encode.aarch64.A64Emitter.w e i1) = ok e' ∧
@@ -96,7 +96,7 @@ theorem cmp_rr_block (e : encode.aarch64.A64Emitter) (a b : Std.U8) (ha : A64Reg
   have hx : (encode.aarch64.XZR.bv.setWidth 5 : Reg) = 31 := by rw [encode.aarch64.XZR]; decide
   simp only [A64St.adv, A64St.setF, hx, A64St.wz, ↓reduceIte, shiftReg_zero,
     show ((0#u32 : Std.U32).bv.setWidth 2 : BitVec 2) = 0 from rfl,
-    show ((0#u32 : Std.U32).bv.setWidth 6 : BitVec 6) = 0 from rfl, rel_reg hr ha, rel_reg hr hb]
+    show ((0#u32 : Std.U32).bv.setWidth 6 : BitVec 6) = 0 from rfl, rel_regS hr ha, rel_regS hr hb]
   exact ⟨hr.tracked, (fun x y hxy => by simp [effCmp, MState.setFlags] at hxy; rw [← hxy.1, ← hxy.2]), hr.sp, hr.mem, by simp [effCmp, MState.setFlags], by simp [effCmp, MState.setFlags],
       by simpa [A64St.adv, A64St.setF, A64St.wz, effCmp, MState.setFlags] using hr.x17, hr.flagless⟩
 

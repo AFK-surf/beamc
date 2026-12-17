@@ -65,7 +65,7 @@ private theorem a64_emit_one (e : A64Emitter) (st : OpsState) (ops : Slice mach.
     ∃ e' st', encode.aarch64.emit_op e st ops i pb = ok (1#usize, e', st') ∧
       A64Emission op e st e' st' none none := by
   by_cases hs : Straight op
-  · obtain ⟨e', ws, he, hbytes, hlen, hrun⟩ := emit_op_straight e st ops i pb op hop hs hf hnf hb
+  · obtain ⟨e', ws, he, hbytes, hlen, hrun⟩ := emit_op_straight e st ops i pb op hop hs hf.toS hnf hb
     refine ⟨e', st, he, .straight hs (.ordinary hrun) hlen hbytes ?_⟩
     intro _ imm same nonnegative fits
     subst op

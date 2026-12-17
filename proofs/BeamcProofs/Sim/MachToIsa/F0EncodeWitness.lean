@@ -113,7 +113,7 @@ theorem f0_stF0A64_encodedA64 :
   have key : ∀ op ∈ (stF0A64.mach.functions.val.map (·.ops.val)).flatten,
       EffectOp op → EncodedA64 op := by
     rw [stF0A64_ops]
-    simp [EffectOp, EncodedA64, A64Tracked, A64Reg, A64Base, A64Fpr]
+    simp [EffectOp, EncodedA64, A64Tracked, A64Reg, A64RegS, A64Base, A64LeaReg, A64Fpr]
   intro f hf op hop he
   exact key op (List.mem_flatten.2 ⟨_, List.mem_map.2 ⟨f, hf, rfl⟩, hop⟩) he
 

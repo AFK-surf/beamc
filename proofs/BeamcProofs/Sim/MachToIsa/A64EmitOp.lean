@@ -40,6 +40,35 @@ def FragA64 : mach.MachOp → Prop
   | .Jcc c _ => MachIntCond c
   | _ => False
 
+/-- `FragA64` with `x17` admitted where the encoding borrows only `x16` (`Lea`'s destination,
+`CmpRR`'s operands; PROBE-SCRATCH-A64): the class `emit_op_straight` needs. -/
+def FragA64S : mach.MachOp → Prop
+  | .Label _ => True
+  | .MovRR d s => A64Tracked d.val ∧ A64Tracked s.val
+  | .MovRI d _ => A64Reg d.val
+  | .Load t b _ | .Store t b _ => A64Tracked t.val ∧ A64Base b.val
+  | .Lea d b _ => A64LeaReg d.val ∧ A64Base b.val
+  | .AluRR _ d s | .MulOvf d s => A64Reg d.val ∧ A64Reg s.val
+  | .AluRI _ d _ => A64Reg d.val
+  | .Shift _ d _ | .Bswap d _ | .RorRI d _ => A64Reg d.val
+  | .CmpRR a b => A64RegS a.val ∧ A64RegS b.val
+  | .CmpRI a _ => A64Reg a.val
+  | .Jmp _ => True
+  | .FloatBin _ d a b => A64Fpr d.val ∧ A64Fpr a.val ∧ A64Fpr b.val
+  | .FloatSqrt d a => A64Fpr d.val ∧ A64Fpr a.val
+  | .IntToFloat d s => A64Fpr d.val ∧ A64Reg s.val
+  | .FloatToInt d s => A64Reg d.val ∧ A64Fpr s.val
+  | .SetCC c d => A64Reg d.val ∧ MachIntCond c
+  | .Jcc c _ => MachIntCond c
+  | _ => False
+
+theorem FragA64.toS {op : mach.MachOp} (h : FragA64 op) : FragA64S op := by
+  cases op <;> unfold FragA64 at h <;> unfold FragA64S <;>
+    first
+    | exact h
+    | exact ⟨Or.inl h.1, h.2⟩
+    | exact ⟨Or.inl h.1, Or.inl h.2⟩
+
 theorem fpr_lt (r : Std.U8) (h : r.val < 31) : ¬ (r >= mach.FPR_BASE) := by
   intro hc; have : (mach.FPR_BASE : Std.U8).val ≤ r.val := hc
   simp only [mach.FPR_BASE] at this; simp at this; omega
@@ -48,7 +77,7 @@ theorem fpr_lt (r : Std.U8) (h : r.val < 31) : ¬ (r >= mach.FPR_BASE) := by
 bookkeeping unchanged. -/
 theorem emit_op_straight (e : encode.aarch64.A64Emitter) (st : encode.aarch64.OpsState)
     (ops : Slice mach.MachOp) (i : Std.Usize) (pb : Std.U32) (op : mach.MachOp)
-    (hop : ops.val[i.val]? = some op) (hs : Straight op) (hf : FragA64 op)
+    (hop : ops.val[i.val]? = some op) (hs : Straight op) (hf : FragA64S op)
     (hnf : ∀ d s next, op = .MovRR d s → ops.val[i.val + 1]? = some next →
       encode.aarch64.A64Emitter.fuse_mov e d s next = ok (false, e))
     (h : e.buf.val.length + 20 ≤ U32.max) :
@@ -189,11 +218,11 @@ def EncodedA64 : mach.MachOp → Prop
   | .MovRR d s => A64Tracked d.val ∧ A64Tracked s.val
   | .MovRI d _ => A64Reg d.val
   | .Load t b _ | .Store t b _ => A64Tracked t.val ∧ A64Base b.val
-  | .Lea d b _ => A64Base d.val ∧ A64Base b.val
+  | .Lea d b _ => A64LeaReg d.val ∧ A64Base b.val
   | .AluRR _ d s | .MulOvf d s => A64Reg d.val ∧ A64Reg s.val
   | .AluRI _ d _ => A64Reg d.val
   | .Shift _ d _ | .Bswap d _ | .RorRI d _ => A64Reg d.val
-  | .CmpRR a b => A64Reg a.val ∧ A64Reg b.val
+  | .CmpRR a b => A64RegS a.val ∧ A64RegS b.val
   | .CmpRI a _ => A64Reg a.val
   | .Jmp _ => True
   | .FloatBin _ d a b => A64Fpr d.val ∧ A64Fpr a.val ∧ A64Fpr b.val
