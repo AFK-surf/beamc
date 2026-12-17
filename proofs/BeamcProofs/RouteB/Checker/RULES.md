@@ -214,6 +214,23 @@ Removed (main 12-16 09:28, P1; R11): on hello88 the oracle found no fork at any 
 ## U1 bifDirect chain: no certified consumer yet (lead ruling 12-16 22:00, outcome (i))
 `U1Compose.u1raised_at_barrier` (LV), BAR-ROW `barrier_rowSat_bifDirect` (V2) and `u1raised_of_barrier` (P1), and the `key` half of `CutCtx.LinkOk` (`CUTCTX-LINK`, V5), are all premised on `calleeAt = thunk .bifDirect`. **No certified consumer until `CALLBIFDIRECT-NOT-ADMITTED` closes (owner K2)**: the certified build rejects any program with `bifDirect` or `CallRt ApplyMfa` (`encode/verify.rs` `CERTIFIED_RT_THUNKS`), so today a certified image calls BIFs only through `ApplyMfaPacked` (tail, no direct key). The chain is aimed at the right thunk (b1 requires admitting `bifDirect`); none of these rows is reported as unlocking a certified result before that closes. The `ApplyMfaPacked` (tail) case: needs the U1-style facts, see `TAILMFA-U1` below (P1 12-16 22:30, lead 22:27).
 
+## U1 premises: where each comes from at the call site (LV, 12-17)
+The premises of `U1Compose.u1raised_at_barrier` / `nv_of_exc_raised_ftw`, read at the paired BIF barrier of the cut walk (`CutInvStep`: `InvBody` before the hop, the hop `Hop`, `InvBody` after it). The same table serves the `applyMfa` row of `TAILMFA-U1` (sentinel `0`, no `key`).
+
+| premise | source | status / owner |
+|---|---|---|
+| `pv`, `lt` / `lits`, `hm`, `hep`, `vle` | `InvBody`'s `CohAtE` at the post-barrier state (`PathVal`, `LitsTrue`, `HoldsM`, `Ew.epoch`, `Ew.view.Le`) | in `Inv` (`inv_step`, `feat/p3-preamble-chain`) |
+| `vsem` (`ValSem f V ar Ew`) | `SrcPart`: `ValLink arS arS Ew Es` + `EnvDenote` (`V := Es`) | in `Inv`; bridge lemma with step_glue, LV 12-17 13:00 |
+| `dep` (`DecisionEpoch`) | `exc_decide` reads the decision at `st.epoch` (the walk's current epoch) | step_glue, LV 12-17 13:00 |
+| `bound` (`RegHolds st retReg res[0]`) | `finish_barrier` writes the barrier's results to their registers | P1, with `finish_barrier` 12-17 20:00 |
+| `live` (`LiveSub` on the barrier arguments) | `AliveLive` (`DERIVE-ALIVE-LIVE`: start LV `feat/lv-alive-live-start`, collections V2, barriers P1) + the walk's `Cov` | OPEN rows above |
+| `words` | `BARRIER-ARGS-AT-EPOCH` | OPEN, RC #1680 |
+| `term` | `U1-ARGS-PRESENT` (`NotRaw` typing, #1774) | OPEN |
+| `modm` | `CutCtx.LinkOk.modm` (V5) with `SrcPart`'s `σs.currentModule = X.m` | V5 |
+| `key` | `Hop.bifKey` (`X.tbl`, V5) | bifDirect only; no certified consumer (section above) |
+| `world` | **`U1-WORLD`**: the src process's world is the machine's. Not an `InvBody` conjunct yet: added with the `TAILMFA-U1` wrap-up (it needs the same fact) | OPEN, LV 12-18 08:00 |
+| `nv` | `nv_of_exc_raised_ftw` (`U1-EXC-TGT-WORD`) | CLOSED |
+
 ## OPEN `TAILMFA-U1`: the tail BIF call through `ApplyMfaPacked` (P1 12-16 22:30, lead 22:27)
 The path a certified image takes today (every module's `module_info/0,1` → `erlang:get_module_info/1,2`; no direct key), so it is ahead of the bifDirect chain above. **On the machine it is no tail jump**: `TailMfa` is `CallFunc ApplyMfaPacked; CmpRI cret,0; Jcc Eq prop; FrameExit; TailJmpInd cret` (`segprod.rs` `tail_mfa_at`). The resolver runs the builtin and returns to the caller (row `resumes .next`), with `cret = xret` and the result in `ctx.x_regs[0]`, or `cret = 0` with a pending exception (`RowSem.applyMfa`, builtin branch). Route B pairs it like a `CallBif`: `src_term` sends `TailCallBif` to `pair_barrier`, then `Return res[0]` (`certcheck_mach.rs` `src_term`); segprod emits `Barrier(B_CALL_BIF, [m, f], xreg_words)` then `Return{in_reg(r0)}`. So the consumer needs U1's facts for the `applyMfa` row:
 - **args**: `pair_barrier_args` (`Rule6Args.lean`) does not depend on the callee. Done.
