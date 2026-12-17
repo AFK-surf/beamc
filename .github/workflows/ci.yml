@@ -141,6 +141,8 @@ jobs:
               # Its op literals are compared by a cargo test (backend_tests.rs, divguard_run_*).
               proofs/BeamcProofs/Sim/MachToIsa/DivGuardRun.*) exit 0 ;;
               examples/*|scripts/test-beamc-wasm*|scripts/test-beamrt-wasm*|scripts/run-wasm-*|scripts/bench-wasm-*) ;;
+              # The MachEv probe is its own workflow's (machev-probe.yml); no cargo test reads it.
+              tools/machev-probe/*|.github/workflows/machev-probe.yml) ;;
               proofs/*|docs/*|*.md|.github/workflows/release.yml|.github/workflows/crater.yml|.github/workflows/bench.yml) ;;
               *) exit 0 ;;
             esac
@@ -328,6 +330,8 @@ jobs:
               # Its op literals are compared by a cargo test (backend_tests.rs, divguard_run_*).
               proofs/BeamcProofs/Sim/MachToIsa/DivGuardRun.*) exit 0 ;;
               examples/*|scripts/test-beamc-wasm*|scripts/test-beamrt-wasm*|scripts/run-wasm-*|scripts/bench-wasm-*) ;;
+              # The MachEv probe is its own workflow's (machev-probe.yml); no cargo test reads it.
+              tools/machev-probe/*|.github/workflows/machev-probe.yml) ;;
               proofs/*|docs/*|*.md|.github/workflows/release.yml|.github/workflows/crater.yml|.github/workflows/bench.yml) ;;
               *) exit 0 ;;
             esac
@@ -477,6 +481,13 @@ jobs:
           while IFS= read -r -d '' path; do
             case "$path" in
               crates/beamc-bench/*|scripts/ci-bench.py|scripts/check-aeneas-subset.sh|tests/fixtures/f0/*) ;;
+              # Integration tests and fixtures no Wasm build or gate reads (the job builds no test
+              # target; its gates read crates/beamc-driver/tests and crates/beamrt/tests, and
+              # beamc-driver depends on beamc-oracle), scripts only other jobs or workflows run,
+              # and the MachEv probe.
+              crates/beamc-core/tests/*|crates/beamc-oracle/tests/*|crates/beamc-wasm-abi/tests/*) ;;
+              scripts/ci-main-reuse.py|scripts/test-ci-main-reuse.py|scripts/check-beamrt-ssot.sh|scripts/ci-prune-cargo-target.sh|scripts/pr-conflict-dispatch.py) ;;
+              tools/machev-probe/*|.github/workflows/machev-probe.yml) ;;
               crates/*|scripts/*|examples/*|js/*|Cargo.*|.github/workflows/ci.yml) exit 0 ;;
               proofs/*|docs/*|*.md|.github/workflows/release.yml|.github/workflows/crater.yml|.github/workflows/bench.yml) ;;
               *) exit 0 ;;
