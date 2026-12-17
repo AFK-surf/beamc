@@ -1,11 +1,12 @@
 import BeamcProofs.RouteB.Checker.BifKeysOrigin
 import BeamcProofs.Sim.F0.HopRows
+import BeamcProofs.Sim.F0.TailDirectRow
 
 /-!
 # `TAILMFA-U1` cell 4: a BIF key of a certified function names an F0 builtin (V5)
 
-`f0Builtin_of_hasKey`: in a function the certificate covers (`F0Rows`, with every row a boundary:
-`cover`, P3's `FuncCert.WellFormed.cover`, #1853), a key `has_key` finds in `bif_keys fc.fn abi`
+`f0Builtin_of_hasKey`: in a function the certificate covers (`F0RowsT`, with every row a boundary:
+`cover`, Narrow's `Checked.certCover`, #1853), a key `has_key` finds in `bif_keys fc.fn abi`
 (`ps.bifs`) names an `F0Builtin`. The key is a `CallBif` instruction's or a `TailCallBif`
 terminator's (`BifKeysOrigin.key_origin`); a `CallBif` row has no certified row shape (`RowCert`),
 so there is none, and a `TailCallBif` row's only certified shape is `tail_mfa`, which carries
@@ -111,9 +112,33 @@ theorem tailCallBif_f0 {g : Nat} {fc : FuncCert} {rank : Nat → Nat} {pc : Nat}
   · cases term_unique ht h
   · cases term_unique ht h; exact f0
 
+/-- A BIF site's certified boundary is not a local tail call row (`TailRowCert`: its terminator is
+`TailCallDirect`). -/
+private theorem site_f0 {tails : Prop} {p : ssa.SsaProgram} {g : Nat} {fc : FuncCert}
+    {rank : Nat → Nat} {pc : Nat}
+    (row : RowCert arch abi prog tbl unpack code g fc rank pc ∨
+      (tails ∧ TailRowCert arch abi prog tbl p cert g fc pc))
+    {m f args} (ht : fc.TermAt pc (.TailCallBif m f args)) :
+    F0Builtin (prog.atomName m.val) (prog.atomName f.val) args.val.length := by
+  rcases row with row | ⟨-, _, _, _, _, -, tat, -⟩
+  · exact tailCallBif_f0 row ht
+  · cases term_unique ht tat
+
+private theorem site_noCallBif {tails : Prop} {p : ssa.SsaProgram} {g : Nat} {fc : FuncCert}
+    {rank : Nat → Nat} {pc : Nat}
+    (row : RowCert arch abi prog tbl unpack code g fc rank pc ∨
+      (tails ∧ TailRowCert arch abi prog tbl p cert g fc pc))
+    {d m f args e} (hi : fc.InstrAt pc (.CallBif d m f args e)) : False := by
+  rcases row with row | ⟨-, _, _, _, _, -, tat, -⟩
+  · exact no_callBif row hi
+  · exact instr_not_term hi tat
+
 /-- **`TAILMFA-U1` cell 4**: a key `has_key` finds in a covered certified function's BIF keys
-(`ps.bifs = bif_keys fc.fn abi`) names an F0 builtin. -/
-theorem f0Builtin_of_hasKey (rows : F0Rows arch abi prog tbl unpack code cert) {g : Nat}
+(`ps.bifs = bif_keys fc.fn abi`) names an F0 builtin. Stated over the rows with tail calls
+(`F0RowsT tails`, Narrow's `Checked.rows`); `cover` is Narrow's `Checked.certCover g fc hfc`
+(or `CertCheck.checkFunc_cover`). -/
+theorem f0Builtin_of_hasKey {tails : Prop} {p : ssa.SsaProgram}
+    (rows : F0RowsT tails arch abi prog tbl unpack p code cert) {g : Nat}
     {fc : FuncCert} (hfc : cert.funcs g = some fc)
     (cover : ∀ pc, fc.RowAt pc → (fc.opAt pc).isSome)
     {pabi : certcheck_mach.path_check.Abi} {keys : alloc.vec.Vec Key}
@@ -127,11 +152,11 @@ theorem f0Builtin_of_hasKey (rows : F0Rows arch abi prog tbl unpack code cert) {
   · have hi : fc.InstrAt (blockPc fc.fn fc.base r + c) (.CallBif d m f args e) :=
       ⟨r, blk, c, hr, by rw [List.getElem?_eq_getElem hc, hins], rfl⟩
     obtain ⟨k, hk'⟩ := Option.isSome_iff_exists.mp (cover _ (.inl ⟨_, hi⟩))
-    exact (no_callBif (hrow _ k hk') hi).elim
+    exact (site_noCallBif (hrow _ k hk') hi).elim
   · have ht : fc.TermAt (blockPc fc.fn fc.base r + blk.instrs.val.length) (.TailCallBif m f args) :=
       ⟨r, blk, hr, hterm, rfl⟩
     obtain ⟨k, hk'⟩ := Option.isSome_iff_exists.mp (cover _ (.inr ⟨_, ht⟩))
-    have := tailCallBif_f0 (hrow _ k hk') ht
+    have := site_f0 (hrow _ k hk') ht
     simpa [alloc.vec.Vec.len] using this
 
 end BeamcProofs.RouteB.Checker.BifKeysF0
