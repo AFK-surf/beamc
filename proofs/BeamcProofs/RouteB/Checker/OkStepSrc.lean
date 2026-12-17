@@ -312,10 +312,12 @@ theorem ok_src_goto {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
     (nassume : ∀ uses ops ar1 cond edges,
       BeamcCore.CertCheck.ssa.verify.term_uses blk.term (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId) = .ok uses →
       certcheck_mach.path_check.syms ar f ps uses.deref = .ok (ops, ar1) →
+      BeamcCore.CertCheck.ssa_sym.ssa.term_sym blk.term ops.deref =
+        .ok (BeamcCore.CertCheck.ssa_sym.ssa.TermSym.Goto cond edges) →
       ¬ AssumeOut ar1 f px ps cond edges arm w ar' ps' w') : Ok f V ar' ps' ∧ (absArena ar').WF := by
   obtain ⟨uses, ops, ar1, cond, edges, hu, hs, nov1, hn, hts, e, he, het, hav, hcase⟩ :=
     src_term_goto hterm hb hj
-  replace hcase := hcase.imp_right (fun h => h.resolve_right (nassume _ _ _ _ _ hu hs))
+  replace hcase := hcase.imp_right (fun h => h.resolve_right (nassume _ _ _ _ _ hu hs hts))
   obtain ⟨pre1, wfup⟩ : absArena ar1 <+: absArena ar' ∧ ((absArena ar1).WF → (absArena ar').WF) := by
     rcases hcase with ⟨-, rfl, -, -⟩ | ⟨-, -, d, ps1, -, hjs, nov', -⟩
     · exact ⟨List.prefix_refl _, id⟩
@@ -333,6 +335,189 @@ theorem ok_src_goto {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
     have o1 : Ok f V ar1 { ps with next_dec := n } := Ok.lits rfl rfl rfl ok1
     have o2 := justOk _ _ _ _ _ _ _ _ _ hjs nov' o1
     exact ⟨Ok.lits (q := { ps with next_dec := n }) rfl rfl rfl o2, wfup (w01 wf).1⟩
+
+open BeamcProofs.SsaSym BeamcProofs.SsaSym.Ext in
+/-- The walk's entries lie in the arena with their declared lanes (`OkStep`'s `lanes`). -/
+def EnvLanes (f : BeamcCore.Opt.ssa.SsaFunction) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
+    (ps : certcheck_mach.path_check.P) : Prop :=
+  ∀ (v : BeamcCore.Opt.ssa.ValId) (i : Nat), (envOf ps)[v.val]? = some i → i ≠ NONE →
+    i < (absArena ar).length ∧ (laneOf f (absArena ar) i).map valTypeCode = (valType f v).map valTypeCode
+
+open BeamcProofs.SsaSym BeamcProofs.SsaSym.Ext in
+/-- `Ok` across one of T's rows accepted by `assume_row` (ASSUME-STEP): the src side of a pure or
+marker row; the walk's entries keep their lanes. -/
+theorem ok_assume_row {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
+    {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps' : certcheck_mach.path_check.P}
+    {ins : BeamcCore.Opt.ssa.SsaInstr} {saved saved' : alloc.vec.Vec (Std.Usize × Std.U32)}
+    (row : certcheck_mach.path_check.assume_row ar f ps ins saved = .ok (true, ar', ps', saved'))
+    (wf : (absArena ar).WF) (bound : (absArena ar').length + 4 < NONE) (lanes : EnvLanes f ar ps)
+    (envT : EnvTyped f V) (dsafe : DstSafe f) (hok : Ok f V ar ps) :
+    Ok f V ar' ps' ∧ (absArena ar').WF ∧ EnvLanes f ar' ps' := by
+  obtain ⟨uses, args, ar1, s3, hu, hs, nov1, hn, -, hq, nov2, hd⟩ := assume_row_ok row
+  have huses : uses.val = symOperands ins := cc_uses_eq hu
+  have bound2 : (absArena ar').length < NONE := by omega
+  have rel := instr_sym_realizes hq nov2 bound2
+  have l1 := rel.1.length_le
+  have bound1 : (absArena ar1).length < NONE := by omega
+  have g01 : SGrow f ar ar1 := by
+    have hs' := hs
+    unfold certcheck_mach.path_check.syms at hs'
+    exact syms_loop_grow ar _ _ _ _ _ (SGrow.refl f ar) hs'
+  obtain ⟨p01, ns01, w01⟩ := g01 nov1 bound1
+  have dchk : ∀ ins (d : BeamcCore.Opt.ssa.ValId) n, baseRecipe f ins [] = .pure d (.leaf n) → DstChecked f ins :=
+    fun ins d n hr => dsafe ins [] d _ (.inl (const_recipe hr []))
+  obtain ⟨inS, slen, alanes⟩ := syms_lanes hs nov1 bound1 hn (fun v i hv ne => (lanes v i hv ne).1)
+    (fun v i hv ne => (lanes v i hv ne).2) dchk
+  rw [BeamcProofs.Ssa.deref_val, huses] at alanes
+  rw [BeamcProofs.Ssa.deref_val] at rel
+  have hlen : (symOperands ins).length = (args.val.map (·.val)).length := by
+    rw [BeamcProofs.Ssa.deref_val, huses] at slen; simpa using slen.symm
+  have inS' : ∀ x ∈ args.val.map (·.val), x < (absArena ar1).length :=
+    fun x hx => by obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx; exact inS y hy
+  have hkind : (absInstrSym s3).kind ≠ .unsupported ∧ (absInstrSym s3).kind ≠ .raising := by
+    rcases hd with ⟨hk', -⟩ | ⟨hk', -⟩ <;> simp [absInstrSym, absKind, hk']
+  obtain ⟨p12, ns12, w12⟩ := instr_grow rel hkind.1 hkind.2 hlen inS' alanes dsafe bound2
+  have gW : SrcGrowW ar ar' := SrcGrowW.of_abs (p01.trans p12) (NewSrc.trans p12 ns01 ns12)
+  have wf2 : (absArena ar').WF := (w12 (w01 wf).1).1
+  have ok2 : Ok f V ar' ps := Ok.grow gW wf2 (by simp [absArena] at bound2; omega) hok
+    (fun t => (w12 (w01 wf).1).2 ((w01 wf).2 t)) envT
+  have p02 := p01.trans p12
+  have old : EnvLanes f ar' ps := fun v i hv ne =>
+    ⟨Nat.lt_of_lt_of_le (lanes v i hv ne).1 p02.length_le,
+      by rw [laneOf_prefix p02 (lanes v i hv ne).1]; exact (lanes v i hv ne).2⟩
+  rcases hd with ⟨hk, rfl, -⟩ | ⟨hk, vi, i1, hdefs, ne, lenv, -, e, r, rfl, henv, -⟩
+  · exact ⟨ok2, wf2, old⟩
+  · refine ⟨Ok.lits rfl rfl rfl ok2, wf2, fun v j hv nj => ?_⟩
+    rw [henv] at hv
+    by_cases hvv : v.val = vi.val
+    · rw [hvv, List.getElem?_set_self (by simpa [envOf] using lenv)] at hv
+      cases hv
+      have hv' : v = vi := UScalar.eq_of_val_eq hvv
+      subst hv'
+      obtain ⟨t, hrc, R⟩ := rel_pure rel hk hdefs
+      have tok := (recipe_ok (f := f) hlen inS').1 v t hrc
+      refine ⟨?_, ?_⟩
+      · rcases realized_lt_or_none R tok with lt | hn'
+        · exact lt
+        · exact absurd hn' ne
+      · rw [realized_lane R (by omega)]
+        exact ((recipe_typed alanes (dsafe ins _ v t (.inl hrc)) hlen).1 v t hrc).2
+    · rw [List.getElem?_set_ne (Ne.symm hvv)] at hv
+      exact old v j hv nj
+
+open BeamcProofs.SsaSym BeamcProofs.SsaSym.Ext in
+theorem ok_assumeRows {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env} {sb : BeamcCore.Opt.ssa.SsaBlock}
+    {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {ps0 : certcheck_mach.path_check.P}
+    (wf0 : (absArena ar0).WF) (lanes0 : EnvLanes f ar0 ps0) (ok0 : Ok f V ar0 ps0)
+    (envT : EnvTyped f V) (dsafe : DstSafe f) :
+    ∀ {k ar ps}, AssumeRows f sb ar0 ps0 k ar ps → (absArena ar).length + 4 < NONE →
+      Ok f V ar ps ∧ (absArena ar).WF ∧ EnvLanes f ar ps := by
+  intro k ar ps h
+  induction h with
+  | nil => intro _; exact ⟨ok0, wf0, lanes0⟩
+  | snoc kk hkk prev hk row ih =>
+    intro bound
+    have p := (assume_row_prefix row (by omega)).1
+    obtain ⟨o1, w1, l1⟩ := ih (by have := p.length_le; omega)
+    exact ok_assume_row row w1 bound l1 envT dsafe o1
+
+open BeamcProofs.SsaSym BeamcProofs.SsaSym.Ext in
+/-- **`Ok` across ASSUME-STEP** (`src_term`'s `Goto` accepted by `assume_step`): the src side of the
+operand interning, the rejected `c1` justification (`justOkF`, row `JUSTIFIES-OK`; its arena half `JUSTIFIES-GROW`), T's rows, T's
+terminator operands and the accepted `c2` justification (`justOk`), then `decided` restored. -/
+theorem ok_src_assume {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
+    {px : BeamcCore.CertCheck.certfmt.PathExt} {arm : Std.U32}
+    {ar ar1 ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps' : certcheck_mach.path_check.P} {w w' : Std.U64}
+    {uses : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {ops : alloc.vec.Vec Std.U32} {cond : Std.U32}
+    {edges : alloc.vec.Vec (BeamcCore.Opt.ssa.BlockId × alloc.vec.Vec Std.U32)}
+    (hs : certcheck_mach.path_check.syms ar f ps uses.deref = .ok (ops, ar1)) (nov1 : ar1.overflow = false)
+    (hA : AssumeOut ar1 f px ps cond edges arm w ar' ps' w')
+    (wf : (absArena ar).WF) (bound : (absArena ar').length + 4 < NONE) (lanes : EnvLanes f ar ps)
+    (envT : EnvTyped f V) (dsafe : DstSafe f)
+    (jframe : ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps px d (node : Std.U32) (holds : Bool) w ar' w',
+      certcheck_mach.path_check.justifies ar ps px d node holds w = .ok (true, ar', w') →
+      ar'.overflow = false → (absArena ar').length < NONE →
+      absArena ar <+: absArena ar' ∧ ((absArena ar).WF → (absArena ar').WF))
+    (justOk : ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps px d (node : Std.U32) (holds : Bool) w ar' w',
+      certcheck_mach.path_check.justifies ar ps px d node holds w = .ok (true, ar', w') →
+      ar'.overflow = false → Ok f V ar ps → Ok f V ar' ps)
+    (jgrow : JustifiesGrow)
+    (justOkF : ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps px d (node : Std.U32) (holds : Bool) w ar' w',
+      certcheck_mach.path_check.justifies ar ps px d node holds w = .ok (false, ar', w') →
+      ar'.overflow = false → Ok f V ar ps → Ok f V ar' ps)
+    (hok : Ok f V ar ps) : Ok f V ar' ps' ∧ (absArena ar').WF := by
+  obtain ⟨-, -, d, ps1, ar2, w1, hnd, hj1, nov2, hst, nov'⟩ := hA
+  obtain ⟨-, c2, ar3, ps3, v, hac, hc2, -, hj2, v1, -, rfl⟩ := assume_step_ok hst
+  obtain ⟨n, rfl⟩ := next_dec_shape hnd
+  obtain ⟨bi, tu, vT, sb, arR, psR, saved, usesT, opsT, edges2, e2, e1, -, -, -, -, -, rowsR, -, -,
+    -, hsT, nov3, -, -, -, -, -, -, -, eT, rfl, -, -⟩ := assume_cond_ok hac hc2
+  have bnd' : (absArena ar').length < NONE := by omega
+  obtain ⟨p3, wk3⟩ := jframe _ _ _ _ _ _ _ _ _ hj2 nov' bnd'
+  have bnd3 : (absArena ar3).length < NONE := Nat.lt_of_le_of_lt p3.length_le bnd'
+  have hsT' := hsT
+  unfold certcheck_mach.path_check.syms at hsT'
+  have gR3 : SGrow f arR ar3 := syms_loop_grow arR _ _ _ _ _ (SGrow.refl f arR) hsT'
+  obtain ⟨pR3, nsR3, wR3⟩ := gR3 nov3 bnd3
+  have bndR : (absArena arR).length < NONE := Nat.lt_of_le_of_lt pR3.length_le bnd3
+  have p2R : absArena ar2 <+: absArena arR := assumeRows_prefix rowsR bndR
+  have bnd2 : (absArena ar2).length < NONE := Nat.lt_of_le_of_lt p2R.length_le bndR
+  obtain ⟨p12, wk12⟩ := jgrow _ _ _ _ _ _ _ _ _ hj1 nov2 bnd2
+  have bnd1 : (absArena ar1).length < NONE := Nat.lt_of_le_of_lt p12.length_le bnd2
+  have hs' := hs
+  unfold certcheck_mach.path_check.syms at hs'
+  have g01 : SGrow f ar ar1 := syms_loop_grow ar _ _ _ _ _ (SGrow.refl f ar) hs'
+  obtain ⟨p01, ns01, w01⟩ := g01 nov1 bnd1
+  have ok1 : Ok f V ar1 ps := Ok.grow (SrcGrowW.of_abs p01 ns01) (w01 wf).1
+    (by simp [absArena] at bnd1; omega) hok (w01 wf).2 envT
+  have ok2 := justOkF _ _ _ _ _ _ _ _ _ hj1 nov2 (Ok.lits (q' := { ps with next_dec := n }) rfl rfl rfl ok1)
+  have p02 := p01.trans p12
+  have lanes2 : EnvLanes f ar2 { ps with next_dec := n } := fun v i hv ne =>
+    ⟨Nat.lt_of_lt_of_le (lanes v i hv ne).1 p02.length_le,
+      by rw [laneOf_prefix p02 (lanes v i hv ne).1]; exact (lanes v i hv ne).2⟩
+  obtain ⟨okR, wfR, -⟩ := ok_assumeRows (wk12 (w01 wf).1) lanes2 ok2 envT dsafe rowsR
+    (by have := pR3.length_le; have := p3.length_le; omega)
+  have ok3 : Ok f V ar3 psR := Ok.grow (SrcGrowW.of_abs pR3 nsR3) (wR3 wfR).1
+    (by simp [absArena] at bnd3; omega) okR (wR3 wfR).2 envT
+  have ok4 := justOk _ _ _ _ _ _ _ _ _ hj2 nov'
+    (Ok.lits (q' := { { psR with env := eT } with decided := v }) rfl rfl rfl ok3)
+  exact ⟨Ok.lits rfl rfl rfl ok4, wk3 (wR3 wfR).1⟩
+
+open BeamcProofs.SsaSym BeamcProofs.SsaSym.Ext in
+/-- `Ok` across a `Jump` / `Branch` terminator, whichever way `srcGoto` accepted the edge (ordinary
+or ASSUME-STEP). -/
+theorem ok_src_goto_any {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
+    {px : BeamcCore.CertCheck.certfmt.PathExt} {b : Std.Usize} {arm : Std.U32}
+    {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps' : certcheck_mach.path_check.P} {w w' : Std.U64}
+    {t : Std.U32} {a : alloc.vec.Vec Std.U32} {blk : BeamcCore.Opt.ssa.SsaBlock}
+    (hb : f.blocks.val[b.val]? = some blk)
+    (hj : (∃ d a, blk.term = .Jump d a) ∨ ∃ c t1 a1 t2 a2, blk.term = .Branch c t1 a1 t2 a2)
+    (hterm : certcheck_mach.path_check.src_term ar f px ps b arm w = .ok (.Edge t a, ar', ps', w'))
+    (wf : (absArena ar).WF) (nov : ar'.overflow = false) (bound : (absArena ar').length + 4 < NONE)
+    (lanes : EnvLanes f ar ps) (envT : EnvTyped f V) (dsafe : DstSafe f)
+    (jframe : ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps px d (node : Std.U32) (holds : Bool) w ar' w',
+      certcheck_mach.path_check.justifies ar ps px d node holds w = .ok (true, ar', w') →
+      ar'.overflow = false → (absArena ar').length < NONE →
+      absArena ar <+: absArena ar' ∧ ((absArena ar).WF → (absArena ar').WF))
+    (justOk : ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps px d (node : Std.U32) (holds : Bool) w ar' w',
+      certcheck_mach.path_check.justifies ar ps px d node holds w = .ok (true, ar', w') →
+      ar'.overflow = false → Ok f V ar ps → Ok f V ar' ps)
+    (jgrow : JustifiesGrow)
+    (justOkF : ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps px d (node : Std.U32) (holds : Bool) w ar' w',
+      certcheck_mach.path_check.justifies ar ps px d node holds w = .ok (false, ar', w') →
+      ar'.overflow = false → Ok f V ar ps → Ok f V ar' ps)
+    (hok : Ok f V ar ps) : Ok f V ar' ps' ∧ (absArena ar').WF := by
+  obtain ⟨uses, ops, ar1, cond, edges, hu, hs, nov1, hn, hts, -⟩ := src_term_goto hterm hb hj
+  by_cases hA : AssumeOut ar1 f px ps cond edges arm w ar' ps' w'
+  · exact ok_src_assume hs nov1 hA wf bound lanes envT dsafe jframe justOk jgrow justOkF hok
+  · exact ok_src_goto hb hj hterm wf nov bound envT jframe justOk hok
+      (fun uses' ops' ar1' cond' edges' hu' hs' hts' => by
+        rw [hu] at hu'
+        cases Result.ok_injective hu'
+        rw [hs] at hs'
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hs')
+        rw [hts] at hts'
+        cases Result.ok_injective hts'
+        exact hA)
 
 open BeamcProofs.SsaSym BeamcProofs.SsaSym.Ext in
 /-- `Ok` across a taken failure row (`src_row … true = Left t a`). -/

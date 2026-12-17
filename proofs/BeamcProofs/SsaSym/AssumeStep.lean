@@ -1200,7 +1200,7 @@ theorem src_goto_sound (runtime : Runtime World) (code : Program) (names : ExtCt
     (uniq : UniqueDefs f) (pscope : BeamcProofs.Opt.Extracted.Sroa.PScoped f)
     (pterm : BeamcProofs.Opt.Extracted.Sroa.PTermScoped f)
     (reach : BeamcProofs.Opt.Extracted.Sroa.PReach f (b.val, blk.instrs.val.length))
-    {Ok : ssa_sym.sym.Arena → PCP → Prop} (just : JustifiesFails E Ok) (okLits : OkLits Ok)
+    {Ok : ssa_sym.sym.Arena → PCP → Prop} (just : JustifiesFails E Ok)
     (okAny : OkLitsAnyDecided Ok) (okT : Ok ar' ps) (jgrow : JustifiesGrow)
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step runtime code) s)
     (struct : BeamcProofs.Ssa.StructOK f) (dsafe : DstSafe f)
@@ -1215,7 +1215,7 @@ theorem src_goto_sound (runtime : Runtime World) (code : Program) (names : ExtCt
   · exact src_assume_sound runtime code names rowsOf hb hj hu hs nov1 hn hts he het hav hA bind at_ env
       wf bound literals hnames noCaught uniq pscope pterm reach just okAny okT jgrow safe struct dsafe dtrue
   · obtain ⟨s', tr, h1, h2, h3, h4, h5, h6, h7, h8⟩ := src_edge_sound runtime code names (rowsOf _ _ hb)
-      hb hj hterm bind at_ env wf nov bound uniq pterm reach just okLits okT safe struct dsafe dtrue
+      hb hj hterm bind at_ env wf nov bound uniq pterm reach just (fun a q q' h1 h2 h3 _ h => okAny a q q' h1 h2 h3 h) okT safe struct dsafe dtrue
       (fun uses' ops' ar1' cond' edges' hu' hs' hts' => by
         rw [hu] at hu'
         cases Result.ok_injective hu'
