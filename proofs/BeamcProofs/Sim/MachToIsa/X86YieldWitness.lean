@@ -210,7 +210,8 @@ theorem yield_collect_consistent (runtime : Runtime Unit) {thunkOf : Nat → Opt
   · refine ⟨rfl, fun _ => rfl, rfl, ?_, ?_, rfl, fun h => ?_, fun _ => ?_, fun _ => ?_⟩
     · simp only [Relocated]
       rw [hview]
-      refine ⟨fun l hl v hrep => ?_, hWK _ _, hWK _ _, hWK _ _, hWK _ _, ?_⟩
+      refine ⟨fun l hl v hrep => ?_, hWK _ _, hWK _ _, hWK _ _, hWK _ _, ?_,
+        ⟨id, fun _ _ => rfl, fun l hl _ => hroots l hl⟩⟩
       · rw [hroots l hl]; exact hrep
       · exact (show WordsKeep _ _ ([] : List (BitVec 64)) [] from
           ⟨le_refl _, fun i w v hw => by simp at hw⟩)

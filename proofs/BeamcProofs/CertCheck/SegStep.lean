@@ -40,6 +40,7 @@ open BeamcProofs.CertCheck.Extend
 open BeamcProofs.CertCheck.RegFile (Sorted)
 open BeamcProofs.Sim (Memory)
 open Classical
+variable {Zn : BeamcProofs.CertCheck.Region.Zones}
 
 local macro "okc " h:ident : tactic =>
   `(tactic| first
@@ -117,7 +118,7 @@ set_option maxHeartbeats 3000000 in
 /-- **The segment step keeps a coherent valuation.** -/
 theorem segStep (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice SegWrite}
     {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState}
-    (hc : Coh R ar st E ρ φ) (ba : Below (ar, st)) (bm : BelowM (ar, st))
+    (hc : Coh Zn R ar st E ρ φ) (ba : Below (ar, st)) (bm : BelowM (ar, st))
     (rb : BeamcProofs.CertCheck.Region.RegionBelow st ar.nodes.val.length)
     (h : certcheck_mach.apply_writes ar st ws = ok (true, ar', st'))
     (eff : StepEffect (wArena ar) E R R' ws.val)
@@ -131,7 +132,7 @@ theorem segStep (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice Se
       ∀ kk, (wArena ar)[ws.val[k].val.val]? ≠ some (.Fresh kk))
     (wf : Arena.WF (wArena ar')) (fu : FreshUnique (wArena ar')) (opq : OpqFree E)
     (noOvf : ar'.overflow = false) (small : ar'.nodes.val.length ≤ 4294967295) :
-    ∃ E' ρ' φ', Coh R' ar' st' E' ρ' φ' ∧ OpqFree E' ∧ E'.memAt = E.memAt ∧
+    ∃ E' ρ' φ', Coh Zn R' ar' st' E' ρ' φ' ∧ OpqFree E' ∧ E'.memAt = E.memAt ∧ E'.view = E.view ∧
       (∀ x, x < ar.nodes.val.length → ρ' x = ρ x) ∧ (∀ i, E.live i → E'.live i) := by
   unfold certcheck_mach.apply_writes at h
   obtain ⟨⟨ar1, st1, vals, addrs, ok1⟩, h0, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -183,7 +184,7 @@ theorem segStep (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice Se
   have reg1 := hc.region.extend (E' := E') (ρ' := ρ') rfl rfl rb ρold rs1
   have reg2 := hc.region.extend (E' := E') (ρ' := ρ') rfl rfl rb ρold rs2
   -- coherence after loop 0, for the reads before the step
-  have coh1 : Coh R ar' st1 E' ρ' φ' := by
+  have coh1 : Coh Zn R ar' st1 E' ρ' φ' := by
     refine ⟨pv', fv', ⟨fun r x hx => ?_, fun hne => ?_, ?_, ?_⟩, noOvf, small, ?_, reg1⟩
     · rcases af.1 r x hx with h0 | nf
       · rw [ρold x (ba.2.1 r x h0)]; exact hc.hm.regs r x h0
@@ -214,7 +215,7 @@ theorem segStep (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice Se
       rw [hmem, stmem, memOld]
     · -- HOLDSM-FACTS: loop 0 moves neither the write list nor `mem_facts`
       obtain ⟨hlen, hf⟩ := hc.hm.facts
-      have ef1 : st1.mem_facts = st.mem_facts := rs1.2.2.2.2.2.2.2.2
+      have ef1 : st1.mem_facts = st.mem_facts := rs1.2.2.2.2.2.2.2.2.1
       refine ⟨by rw [stmem, ef1]; exact hlen, fun M hM j hj hjf => ?_⟩
       have hv : st1.mem.val = st.mem.val := by rw [stmem]
       have hj0 : j < st.mem.val.length := by rw [← hv]; exact hj
@@ -239,14 +240,14 @@ theorem segStep (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice Se
     unfold evalC
     rw [evalW_stable preW mt _ (by omega)]
     exact evalW_congr (fun x hx => ρold x (by omega)) mt _
-  refine ⟨E', ρ', φ', ⟨pv', fv', ⟨?regs, ?flags, ?mem, ?facts⟩, noOvf, small, ?mem8, reg2⟩, ?opq, rfl, ρold, fun i h => Or.inl h⟩
+  refine ⟨E', ρ', φ', ⟨pv', fv', ⟨?regs, ?flags, ?mem, ?facts⟩, noOvf, small, ?mem8, reg2⟩, ?opq, rfl, rfl, ρold, fun i h => Or.inl h⟩
   case opq =>
     intro k a b hk
     exact opq k a b hk
   case facts =>
     -- HOLDSM-FACTS: loop 1 only appends to the write list and keeps `mem_facts`
     obtain ⟨hlen, hf⟩ := hc.hm.facts
-    have ef2 : st'.mem_facts = st.mem_facts := rs2.2.2.2.2.2.2.2.2
+    have ef2 : st'.mem_facts = st.mem_facts := rs2.2.2.2.2.2.2.2.2.1
     have hpre : st.mem.val <+: st'.mem.val := by
       rw [hmem2, List.take_of_length_le (by omega), List.take_of_length_le (by omega),
         List.take_of_length_le (by omega), stmem]
