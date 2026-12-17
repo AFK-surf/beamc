@@ -465,4 +465,267 @@ theorem slotMemSame_walk (R : Nat → Reads) (s : opt_verify.seg.Segment) (choic
   rw [hr] at h
   exact slotStep_iter (R j) s choices stp h hstp ba nobad nov gcS
 
+
+/-! ## `SLOT-MEM-SAME` from the walk's own step premises -/
+
+theorem memList_length (ws : List SegWrite) (vs ads : List U32) (hv : vs.length = ws.length)
+    (ha : ads.length = ws.length) : (memList ws vs ads).length = (memW ws).length := by
+  induction ws generalizing vs ads with
+  | nil => simp [memList, memW]
+  | cons w ws ih =>
+    cases vs with
+    | nil => simp at hv
+    | cons v vs =>
+      cases ads with
+      | nil => simp at ha
+      | cons a ads =>
+        simp only [List.length_cons, Nat.add_right_cancel_iff] at hv ha
+        have e := ih vs ads hv ha
+        unfold memList memW at *
+        simp only [List.zip_cons_cons, List.filterMap_cons]
+        cases hl : w.loc <;> simp [hl, e]
+
+/-- **`apply_writes`'s write list**: the epoch is kept and exactly one entry per memory write is
+appended. -/
+theorem applyWrites_memLen (R : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice SegWrite}
+    (ba : Below (ar, st)) (noOvf : ar'.overflow = false)
+    (h : certcheck_mach.apply_writes ar st ws = ok (true, ar', st')) :
+    st'.epoch = st.epoch ∧ st'.mem.val.length = st.mem.val.length + (memW ws.val).length := by
+  unfold certcheck_mach.apply_writes at h
+  obtain ⟨⟨ar1, st1, vals, addrs, ok1⟩, h0, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨st2, h1, h⟩ := (bind_eq_ok _ _ _).mp h
+  have e := Result.ok_injective h
+  simp only [Prod.mk.injEq] at e
+  obtain ⟨e1, e2, e3⟩ := e
+  subst ok1 ar1 st2
+  obtain ⟨s01, hpost⟩ := loop0_spec R ba h0
+  dsimp only at s01 hpost
+  obtain ⟨hlv, hla, -, -⟩ := hpost rfl
+  have b1 : Below (ar', st1) := below_of ba s01 noOvf
+  obtain ⟨-, hep, -, hmem2, -, -⟩ := loop1_spec b1.1 hlv hla h1
+  have stmem : st1.mem = st.mem := s01.1.2.2.2.1
+  have step : st1.epoch = st.epoch := s01.1.2.2.2.2.1
+  refine ⟨by rw [hep.1, step], ?_⟩
+  rw [hmem2, stmem, List.length_append, List.take_of_length_le (Nat.le_refl _),
+    List.take_of_length_le (Nat.le_of_eq hlv), List.take_of_length_le (Nat.le_of_eq hla),
+    memList_length _ _ _ hlv hla]
+
+/-- What a slot-keeping iteration says about the step's memory writes: none, or the step does not
+write (its kind), or it is a taken failure (`StepPrem.keep` / `failR` / `eff` then keep the reads'
+memory). -/
+def MemQ (stp : opt_verify.seg.SymStep) (cur : certcheck_mach.Cursor) (ev' : certcheck_mach.Ev)
+    (st st' : MState) : Prop :=
+  st'.epoch = st.epoch → st'.mem.val.length = st.mem.val.length →
+    memW (alloc.vec.Vec.deref stp.writes).val = [] ∨
+    (stp.kind ≠ .Stutter ∧ stp.kind ≠ .Join ∧ stp.kind ≠ .Float) ∨
+    ∃ p, ev' = certcheck_mach.Ev.Fails cur.step p true
+
+theorem memQ_of_kind {stp : opt_verify.seg.SymStep} {cur : certcheck_mach.Cursor}
+    {ev' : certcheck_mach.Ev} {st st' : MState}
+    (hk : stp.kind ≠ .Stutter ∧ stp.kind ≠ .Join ∧ stp.kind ≠ .Float) : MemQ stp cur ev' st st' :=
+  fun _ _ => .inr (.inl hk)
+
+theorem memQ_of_aw (R : Reads) {stp : opt_verify.seg.SymStep} {cur : certcheck_mach.Cursor}
+    {ev' : certcheck_mach.Ev} {ar1 ar' : Arena} {st st1 st' : MState}
+    (s1 : SlotStep st st1) (ba : Below (ar1, st1)) (noOvf : ar'.overflow = false)
+    (hw : certcheck_mach.apply_writes ar1 st1 (alloc.vec.Vec.deref stp.writes) = ok (true, ar', st')) :
+    MemQ stp cur ev' st st' := by
+  intro he hl
+  left
+  obtain ⟨e1, l1⟩ := applyWrites_memLen R ba noOvf hw
+  rcases s1 with ⟨e0, p0⟩ | l0
+  · have := p0.length_le
+    have : (memW (alloc.vec.Vec.deref stp.writes).val).length = 0 := by omega
+    exact List.length_eq_zero_iff.mp this
+  · rw [← he, e1] at l0; omega
+
+theorem slotStep_refl_step {a b : Arena × MState} (s : Step a b) : SlotStep a.2 b.2 := slotStep_of_step s
+
+/-- **One walk iteration's memory writes** (`MemQ`), by the same case split as `slotStep_iter`. -/
+theorem memQ_iter (R : Reads) (s : opt_verify.seg.Segment) (choices : Slice U32)
+    {ar ar' : Arena} {st st' : MState} {cur cur' : certcheck_mach.Cursor}
+    {ev ev' : certcheck_mach.Ev} {run' : Bool} (stp : opt_verify.seg.SymStep)
+    (h : certcheck_mach.next_event_loop.body s choices ar st cur ev true =
+      ok (ControlFlow.cont (ar', st', cur', ev', run')))
+    (hstp : s.steps.val[cur.step.val]? = some stp) (ba : Below (ar, st))
+    (nobad : run' = false → ∀ k, ev' ≠ certcheck_mach.Ev.Bad k)
+    (noOvf : ar'.overflow = false) :
+    MemQ stp cur ev' st st' := by
+  unfold certcheck_mach.next_event_loop.body at h
+  simp only [↓reduceIte, lift, bind_ok] at h
+  split at h
+  · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
+  split at h
+  · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
+  obtain ⟨stp', hidx, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨hlt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hidx
+  have hcv : (UScalar.cast .Usize cur.step).val = cur.step.val :=
+    UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+  have e2 : s.steps.val[(UScalar.cast .Usize cur.step).val]? = some stp := by rw [hcv]; exact hstp
+  have est : s.steps.val[(UScalar.cast .Usize cur.step).val] = stp := by
+    rw [List.getElem?_eq_getElem hlt] at e2; exact Option.some.inj e2
+  rw [est] at h
+  split at h
+  case h_1 hk =>
+    -- Float
+    split at h
+    · split at h
+      · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
+      obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      split at h
+      · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
+      obtain ⟨i8, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      obtain ⟨⟨p, ar1, st1⟩, hs, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      change (if p = ssa_sym.sym.NONE then _ else _) = ok (ControlFlow.cont (ar', st', cur', ev', run')) at h
+      split at h
+      · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
+      by_cases h81 : i8 = 1#u32
+      · simp only [h81, ↓reduceIte] at h
+        have e := Result.ok_injective h
+        simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+        obtain ⟨rfl, rfl, -, hev, -⟩ := e
+        intro _ _
+        refine .inr (.inr ⟨p, ?_⟩)
+        rw [← hev]
+        try simp
+      · simp only [h81, ↓reduceIte] at h
+        obtain ⟨⟨b, ar2, st2⟩, hw, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        change (if b = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', ev', run')) at h
+        split at h
+        · try simp only [h81, ↓reduceIte] at h
+          have e := Result.ok_injective h
+          simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+          obtain ⟨rfl, rfl, -, hev, -⟩ := e
+          obtain rfl : b = true := by assumption
+          have s1 := (substS R hs).1
+          have o1 : ar1.overflow = false := by
+            cases e1 : ar1.overflow
+            · rfl
+            · have := (applyWrites_grows R hw).2 e1; rw [noOvf] at this; cases this
+          exact memQ_of_aw R (slotStep_of_step s1.1) (below_of ba s1 o1) noOvf hw
+        · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
+    · obtain ⟨⟨b, ar1, st1⟩, hw, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      change (if b = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', ev', run')) at h
+      split at h
+      · have e := Result.ok_injective h
+        simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+        obtain ⟨rfl, rfl, -, hev, -⟩ := e
+        obtain rfl : b = true := by assumption
+        exact memQ_of_aw R (SlotStep.refl _) ba noOvf hw
+      · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
+  case h_2 hk =>
+    -- Stutter
+    obtain ⟨⟨b, ar1, st1⟩, hw, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    change (if b = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', ev', run')) at h
+    split at h
+    · have e := Result.ok_injective h
+      simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl, -, hev, -⟩ := e
+      obtain rfl : b = true := by assumption
+      exact memQ_of_aw R (SlotStep.refl _) ba noOvf hw
+    · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
+  case h_3 op imm args hk => exact memQ_of_kind (by simp [hk])
+  case h_4 k ro ke rm hk => exact memQ_of_kind (by simp [hk])
+  case h_5 cond th el hk => exact memQ_of_kind (by simp [hk])
+  case h_6 hk =>
+    -- Join
+    obtain ⟨⟨b, ar1, st1⟩, hw, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    change (if b = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', ev', run')) at h
+    split at h
+    · have e := Result.ok_injective h
+      simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl, -, hev, -⟩ := e
+      obtain rfl : b = true := by assumption
+      exact memQ_of_aw R (SlotStep.refl _) ba noOvf hw
+    · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
+  case h_7 hk => exact memQ_of_kind (by simp [hk])
+
+/-- **`SLOT-MEM-SAME` along the target walk from its own step premises**: no `mAt` / `words`.
+A slot-keeping iteration writes no memory (`memQ_iter`), so `StepPrem.eff` (with no memory
+writes), `keep` (a step that does not write) or `failR` (a taken failure) keeps the reads' memory.
+`coh` is `walk_coh_all`'s conclusion (every point of the run). -/
+theorem slotMemSame_stepPrem (s : opt_verify.seg.Segment) (choices : Slice U32)
+    (xs : Nat → BeamcProofs.RouteB.Checker.Walk.WState)
+    (Zn : Nat → BeamcProofs.CertCheck.Region.Zones) (R : Nat → Reads)
+    (H : Nat → BeamcProofs.Sim.HeapView) (P : Nat → Nat → Option (BitVec 64))
+    {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} (lits : certcheck_word.Lits) (i : Nat)
+    (iter : ∀ j < i, BeamcProofs.RouteB.Checker.Walk.Iter s choices (xs j) (xs (j + 1)))
+    (prem : ∀ j < i, ∃ stp, BeamcProofs.RouteB.Checker.Walk.StepPrem (Zn j) (Zn (j + 1)) (R j)
+      (R (j + 1)) (H j) (H (j + 1)) (P j) (P (j + 1)) lits s (xs j) (xs (j + 1)) stp)
+    (coh : ∀ j ≤ i, CohAt (Zn j) (R j) (H j) cm (P j) lits
+      (BeamcProofs.RouteB.Checker.Walk.pair (xs j))) :
+    SlotMemSame R (fun j => (xs j).2.1) i := by
+  intro j hj hs
+  obtain ⟨stp, p⟩ := prem j hj
+  have h := iter j hj
+  have hr := BeamcProofs.RouteB.Checker.Walk.iter_running h
+  unfold BeamcProofs.RouteB.Checker.Walk.Iter at h
+  rw [hr] at h
+  obtain ⟨ba, -, -, -, E, ρ, φ, hc, -⟩ := coh j (by omega)
+  obtain ⟨-, -, -, -, E', ρ', φ', hc', -⟩ := coh (j + 1) (by omega)
+  have q := memQ_iter (R j) s choices stp h p.hstp ba p.nobad hc'.noOvf
+  unfold slotOf at hs
+  simp only [Prod.mk.injEq] at hs
+  rcases q (UScalar.eq_of_val_eq hs.1) hs.2 with hw | hk | ⟨pf, hf⟩
+  · obtain ⟨vs, hvl, -, hm⟩ := (p.eff _ _ E ρ φ hc).mem ρ hc.pv
+    rw [hm, hw]
+    simp
+  · rw [p.keep hk]
+  · rw [p.failR pf hf]
+
 end BeamcProofs.CertCheck.SlotStep
+
+namespace BeamcProofs.RouteB.Checker.Walk
+open Aeneas Aeneas.Std Result
+open BeamcCore.CertCheck
+open BeamcProofs.RouteB.Checker.MachInv
+open BeamcProofs.SsaSym.W
+open BeamcProofs.CertCheck.Coh
+open BeamcProofs.CertCheck.Walk
+open BeamcProofs.CertCheck.SubstState (Below)
+open BeamcProofs.CertCheck.EvalStable (MachTree)
+variable {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
+variable {lits : certcheck_word.Lits}
+
+/-- **`walk_coh` at every point** (its induction, exposed): the coherent valuation exists at each
+state of the run, not only the last. -/
+theorem walk_coh_all (s : opt_verify.seg.Segment) (choices : Slice U32) (xs : Nat → WState)
+    (Zn : Nat → BeamcProofs.CertCheck.Region.Zones) (R : Nat → Reads)
+    (H : Nat → BeamcProofs.Sim.HeapView) (P : Nat → Nat → Option (BitVec 64))
+    (lits : certcheck_word.Lits)
+    (i : Nat)
+    (iter : ∀ j < i, Iter s choices (xs j) (xs (j + 1)))
+    (prem : ∀ j < i, ∃ stp, StepPrem (Zn j) (Zn (j + 1)) (R j) (R (j + 1)) (H j) (H (j + 1)) (P j) (P (j + 1)) lits s
+      (xs j) (xs (j + 1)) stp)
+    (faEnd : Facts (xs i).1)
+    (start : CohAt (Zn 0) (R 0) (H 0) cm (P 0) lits (pair (xs 0))) :
+    ∀ j ≤ i, CohAt (Zn j) (R j) (H j) cm (P j) lits (pair (xs j)) := by
+  -- every state's bookkeeping: the start's, then `STATE-IN-ARENA` after each step
+  have bel : ∀ j ≤ i, Below (pair (xs j)) := by
+    intro j hj
+    cases j with
+    | zero => exact start.1
+    | succ j => obtain ⟨_, p⟩ := prem j (by omega); exact p.sia.1
+  -- the arena only grows from any step to the end
+  have grow : ∀ d j, j + d = i → Grow (pair (xs j)) (pair (xs i)) := by
+    intro d
+    induction d with
+    | zero => intro j hj; subst hj; exact ⟨List.prefix_refl _, id⟩
+    | succ d ih =>
+      intro j hj
+      obtain ⟨_, p⟩ := prem j (by omega)
+      exact grow_trans (grow_iter (iter j (by omega)) p (bel j (by omega))) (ih (j + 1) (by omega))
+  have fa : ∀ j ≤ i, Facts (xs j).1 := fun j hj => facts_back' (grow (i - j) j (by omega)) faEnd
+  -- the coherent valuation, step by step
+  have main : ∀ j ≤ i, CohAt (Zn j) (R j) (H j) cm (P j) lits (pair (xs j)) := by
+    intro j
+    induction j with
+    | zero => intro _; exact start
+    | succ j ih =>
+      intro hj
+      obtain ⟨_, p⟩ := prem j (by omega)
+      exact cohAt_iter (iter j (by omega)) p (fa (j + 1) hj) (ih (by omega))
+  exact main
+
+end BeamcProofs.RouteB.Checker.Walk
