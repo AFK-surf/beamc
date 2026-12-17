@@ -953,6 +953,29 @@ theorem resolveMfaPre_of_resolveMfa {arch : Arch} {abi : Abi} {prog : Prog} {run
   obtain ⟨vals, -, hargs, -⟩ := br
   exact ⟨vals, hargs⟩
 
+/-- **ROW-APPLY-NIF, the statement** (K2 #1773; lead 12-17 22:31, direction only, the scope is
+fixed with RC's facts on 12-18): what `resolveMfa` will say in place of its
+`nifLoaded = false` conjunct. An installed NIF of the MFA is called first (`exports.rs:1635-1645`,
+`lookup_export` then `can_call_nif`); a NIF function is admitted the way a builtin is, as a row of
+the one builtin table `ADMITTED` keyed by MFA (`F0Builtin`, the mechanism of `erlang:display/1`'s
+row; no second table and no second kind of row), and then its arm is the builtin arm: the
+runtime's answer (`runtime.bifStep`, the same oracle and the same `FullRepr` reading), `beamc_xret`
+returned with the result in `x_regs[0]`, or `0` with the exception. A NIF function with no row is
+today's `gated_nif` stub (the certified image ends the instance on it, `certified.rs`), which this
+statement gives no successor. Not wired in yet: `resolveMfa` keeps `nifLoaded = false` until the
+Ready of #1773 proves the arm at its producers. -/
+def ResolveMfaNif (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) (s : State W)
+    (tr : Trace) (w₁ : W) (s' : State W) (modAtom funAtom arity : Nat) : Prop :=
+  runtime.nifLoaded s.proc.world modAtom funAtom arity = true ∧
+  F0Builtin (prog.atomName modAtom) (prog.atomName funAtom) arity ∧
+  ∃ vals outcome,
+    ArgsRepr (heapView arch prog s) ((List.range arity).map (fun i => xWord abi s i)) vals ∧
+    runtime.bifStep s.proc.world (prog.modAtom s.func) modAtom funAtom vals = (outcome, w₁, tr) ∧
+    match outcome with
+    | .returned v => s'.m.regs arch.retReg = prog.xret ∧
+        FullRepr (heapView arch prog s') (ctxWord abi s' (.xReg 0)) v
+    | .raised e => s'.m.regs arch.retReg = 0 ∧ ExcOf arch abi prog s' e
+
 /-- **APPLYFUN-XEXTRA-WRITE, the ApplyFun row's named premise** (lead 12-17 17:28; scoreboard
 `F0_HOP_PREMISES` `APPLYFUN-XEXTRA-WRITE`, owner L1): a local closure's captures go to
 `x[Arity..Arity + nfree)` (`Process::set_x`, `process.rs:1141-1149`); past `xRegs` they would land
