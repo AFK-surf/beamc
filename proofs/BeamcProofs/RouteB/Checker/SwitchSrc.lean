@@ -154,13 +154,16 @@ theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : Ext
     (justOk : ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps px d (node : Std.U32) (holds : Bool) w ar' w',
       certcheck_mach.path_check.justifies ar ps px d node holds w = ok (true, ar', w') →
       ar'.overflow = false → Ok f E ar ps → Ok f E ar' ps)
-    (just : JustifiesFails E (Ok f E)) (okA : Ok f E ar ps)
+    (just : JustifiesFails E (Ok f E))
+    -- `JUSTIFIESFAILS-DECIDED`: the decided entries are true (carried along the walk)
+    (dtrue : BeamcProofs.SsaSym.Ext.DecidedTrue E (absArena ar) ps) (okA : Ok f E ar ps)
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step runtime code) s) :
     ∃ s' tr, BeamcProofs.Top.resumeStep (FullSsa.step runtime code) s = .next tr s' ∧
       eraseInternalEvents tr = [] ∧
       s'.currentModule = m ∧ s'.frame.point.pc = blockPc f base t.val ∧
       EnvDenote (absArena ar') E f entry ps'' s'.frame.regs (t.val, 0) ∧ (absArena ar').WF ∧
-      BeamcProofs.Opt.Extracted.Sroa.PReach f (t.val, 0) ∧ Ok f E ar' ps'' := by
+      BeamcProofs.Opt.Extracted.Sroa.PReach f (t.val, 0) ∧ Ok f E ar' ps'' ∧
+      BeamcProofs.SsaSym.Ext.DecidedTrue E (absArena ar') ps'' := by
   obtain ⟨uses, ops, ar1, hu, hs, nov1, hsw1⟩ := src_term_switch hterm hb hsw
   have hnone : certcheck_mach.path_check.has_none a.deref = ok false := by
     obtain ⟨-, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, -, -, -, hn, -⟩ := src_switch_edge hsw1
@@ -182,8 +185,9 @@ theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : Ext
       obtain ⟨p01, -, -⟩ := g01 nov1 bd
       have ilt := (env.1 v i hv hn).1
       exact ⟨Nat.lt_of_lt_of_le ilt p01.length_le, by rw [laneOf_prefix p01 ilt]; exact env.2.2.2 v i hv hn⟩
-  obtain ⟨okE, wfE, pre1E, ⟨n, dvn, en⟩, a0, vsym, arv, av, alen, hsv, novv, vne, preVE, facts, targs, arL,
-    hsel, wfL, pVL, novL, hea⟩ := ok_src_switch hsw1 nov bound lanes1 envT dsafe jframe justOk just ok1
+  obtain ⟨okE, wfE, pre1E, ⟨n, dvn, en⟩, a0, vsym, arv, av, alen, hsv, novv, vne, preVE, facts, dts, targs, arL,
+    hsel, wfL, pVL, novL, hea⟩ := ok_src_switch hsw1 nov bound lanes1 envT dsafe jframe justOk just
+      (fun bd => dtrue.mono (g01 nov1 bd).1) ok1
   subst en
   simp only [BeamcProofs.Ssa.deref_val] at facts hsel alen
   have bound1 : (absArena ar1).length < NONE := by have := pre1E.length_le; omega
@@ -311,7 +315,8 @@ theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : Ext
   have pedge : BeamcProofs.Opt.Extracted.Sroa.PosEdge f (b.val, blk.instrs.val.length) (t.val, 0) :=
     ⟨blk, hb, Or.inr (Or.inr ⟨rfl, harm, rfl, (List.getElem?_eq_some_iff.mp ht).1⟩)⟩
   refine ⟨s', tr, hres, er, by rw [md']; exact at_.1, pc', ?_, wfE,
-    Relation.ReflTransGen.tail reach pedge, Ok.lits (by rw [bl]) (by rw [bla]) okE⟩
+    Relation.ReflTransGen.tail reach pedge, Ok.lits (by rw [bl]) (by rw [bla]) (BeamcProofs.SsaSym.Ext.bind_params_keeps bind).2 okE,
+    (dts vval dv).of_decided (BeamcProofs.SsaSym.Ext.bind_params_keeps bind).1⟩
   rw [regs']
   refine envDenote_edge envL pLE pedge ht uniq ?_ ?_ br
   · intro wv hw

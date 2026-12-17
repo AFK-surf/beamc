@@ -11,7 +11,7 @@ word arena (`PathVal`) in the literal's epoch, the value layer's meaning of the 
 (`ValSem`), the path literals and this literal true and live, and every literal an arena node
 (P2/B3 12-15 04:59: so that src nodes interned later are never one of them); and no node has a
 dangling machine child (`KidsIn`). The walk state is read
-only through `lits` and `lit_at` (`OkLits`). -/
+only through `lits`, `lit_at` and `alive` (`OkLits`). -/
 
 namespace BeamcProofs.RouteB.Cut.Word
 
@@ -37,20 +37,23 @@ def Ok (f : BeamcCore.Opt.ssa.SsaFunction) (V : BeamcProofs.SsaSym.Env)
     ∃ (Ew : BeamcProofs.SsaSym.W.WEnv) (ρ : Nat → BitVec 64),
       PathVal (wArena a) Ew ρ ∧ Ew.epoch = ep.val ∧ ValSem f V a Ew ∧
       LitsTrue ρ q.lits ∧ LitsLive Ew a q.lits ∧ (∀ p ∈ q.lits.v.val, p.1.val < a.nodes.val.length) ∧
+      -- `AliveLive` (Fable 12-17 00:49 P1-2, row `DERIVE-ALIVE-LIVE`): the leaves the checker
+      -- counts alive in `ep` are live (`derive_run`'s Γ.alive, `word_rule`'s `alive_at`)
+      (∀ e ∈ q.alive.val, e.1 = ep → ∀ x ∈ e.2.val, Ew.live x.val ∧ x.val < a.nodes.val.length) ∧
       ∀ step lit pol, certcheck_mach.path_check.lit_ep_of q step = ok (some (lit, pol, ep)) →
         LitTrue ρ lit.val pol ∧ LiveSub Ew a lit ∧ lit.val < a.nodes.val.length
 
-/-- `Ok` reads the walk state only through `lits` and `lit_at`. -/
+/-- `Ok` reads the walk state only through `lits`, `lit_at` and `alive`. -/
 theorem Ok.lits {f V a} {q q' : certcheck_mach.path_check.P} (hl : q'.lits = q.lits)
-    (ha : q'.lit_at = q.lit_at) (h : Ok f V a q) : Ok f V a q' := by
+    (ha : q'.lit_at = q.lit_at) (hal : q'.alive = q.alive) (h : Ok f V a q) : Ok f V a q' := by
   have same : ∀ st, certcheck_mach.path_check.lit_ep_of q' st = certcheck_mach.path_check.lit_ep_of q st := by
     intro st
     simp only [certcheck_mach.path_check.lit_ep_of, certcheck_mach.path_check.lit_ep_of_loop,
       certcheck_mach.path_check.lit_ep_of_loop.body, ha]
   refine ⟨h.1, h.2.1, fun step0 lit0 pol0 ep e => ?_⟩
   rw [same] at e
-  obtain ⟨Ew, ρ, pv, hep, vs, lt, ll, lslt, inner⟩ := h.2.2 step0 lit0 pol0 ep e
+  obtain ⟨Ew, ρ, pv, hep, vs, lt, ll, lslt, alv, inner⟩ := h.2.2 step0 lit0 pol0 ep e
   refine ⟨Ew, ρ, pv, hep, vs, by rw [hl]; exact lt, by rw [hl]; exact ll, by rw [hl]; exact lslt,
-    fun st l p e2 => inner st l p (by rw [← same]; exact e2)⟩
+    by rw [hal]; exact alv, fun st l p e2 => inner st l p (by rw [← same]; exact e2)⟩
 
 end BeamcProofs.RouteB.Cut.Word
