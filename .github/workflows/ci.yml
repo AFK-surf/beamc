@@ -221,7 +221,7 @@ jobs:
         run: bash scripts/check-beamrt-ssot.sh
       - name: Test CI main reuse planner
         if: steps.check-paths.outputs.skip != 'true'
-        run: python3 -m unittest -v scripts/test-ci-main-reuse.py scripts/test-ci-cargo-mtime.py
+        run: python3 -m unittest -v scripts/test-ci-main-reuse.py scripts/test-ci-cargo-mtime.py scripts/test-ci-extract-inputs.py
       - name: Install cargo-nextest
         if: steps.check-paths.outputs.skip != 'true'
         uses: taiki-e/install-action@nextest
