@@ -111,7 +111,7 @@ VERDICTS = {
     "TCB.META-RT": ("NativeModel.abi / .runtime", "untested:U-RT-CALLS", "partly probed: C1-C12 on hello88"),
     "TCB.RT-COLLECT-CONTRACT": ("META-RT, Front B (b)", "untested:RT-COLLECT-DIFF", ""),
     "TCB.TCB-ISA": ("the Lean ISA models", "untested:U-ISA-X86-CI", "no run-dependent behaviour of hello88"),
-    "TCB.TCB-REFSEM": ("the reference semantics", "untested:U-REFSEM-CI", ""),
+    "TCB.TCB-REFSEM": ("the reference semantics", "probe:refsem-check", "scripts/refsem-check.sh (SpecFuzz Prim.eval and diff_beam 3-way against OTP 29.1.2 with their known lists), run by V5's duty loop on every new main; first green run main 35de4c77 on tha-1"),
     "TCB.TCB-AENEAS": ("Charon / Aeneas extraction", "untested:U-AENEAS-BREADTH", ""),
     "TCB.TCB-LEAN": ("the Lean 4 kernel", "untested:U-LEAN-RECHECK", ""),
     "TCB.TCB-RT-INFLATE": ("beamrt's zlib decoding", "untested:U-RT-INFLATE", ""),

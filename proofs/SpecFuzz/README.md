@@ -48,7 +48,7 @@ compares unequal; malformed maps, bitstrings and floats are rejected).
 `scripts/refsem-check.sh` runs both differentials with their `--known` lists (the spec side
 against `otp.txt`, and the module-level run below), checks that the OTP it uses is 29.1.2, and
 exits non-zero on any new, changed or fixed mismatch; V5's duty loop runs it on every new main
-(`U-REFSEM-CI`). Neither the merge gate nor GitHub Actions runs it.
+(it closed `U-REFSEM-CI`; first green run main `35de4c77`, tha-1). Neither the merge gate nor GitHub Actions runs it.
 
 ## Inline-BIF outcomes
 
