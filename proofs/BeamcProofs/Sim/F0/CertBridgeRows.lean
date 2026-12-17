@@ -2604,6 +2604,174 @@ theorem f0_builtin_display {atoms : List String} {mi fi : Nat} {s1 s3 : Str} {n 
   rw [hm, hf, hn]
   decide
 
+/-- An extracted argument pattern is the spec pattern `q`. -/
+def ArgPatRow : mach_verify.linear.table.ArgPat → F0ArgPat → Prop
+  | .Any, .any => True
+  | .Nil, .nil => True
+  | .Atom s, .atom a => s.val = beamc_core.utf8Bytes a
+  | .SelfPid, .selfPid => True
+  | .Pair s, .pair a => s.val = beamc_core.utf8Bytes a
+  | _, _ => False
+
+/-- A row of the extracted `ARG_ADMITTED` table is the entry `t` of `f0ArgBuiltins`: the same
+name and arity, one spec pattern per argument, and the extracted pattern of every argument
+position is that pattern (positions from `arity` on are padding, unused by the gate). -/
+def ArgRow (e : mach_verify.linear.table.ArgAdmitted)
+    (t : String × String × Nat × List F0ArgPat) : Prop :=
+  e.module.val = beamc_core.utf8Bytes t.1 ∧ e.function.val = beamc_core.utf8Bytes t.2.1 ∧
+    e.arity.val = t.2.2.1 ∧ t.2.2.2.length = t.2.2.1 ∧
+    ∀ k, k < t.2.2.1 → ∃ p q, e.pats.val[k]? = some p ∧ t.2.2.2[k]? = some q ∧ ArgPatRow p q
+
+/-- **The extracted `ARG_ADMITTED` is `f0ArgBuiltins`, row for row** (one list; adding an
+argument row is adding it on both sides). -/
+theorem arg_admitted_index {i : Usize} (hi : i.val < f0ArgBuiltins.length) :
+    ∃ e, Array.index_usize mach_verify.linear.table.ARG_ADMITTED i = .ok e ∧
+      ∃ t, f0ArgBuiltins[i.val]? = some t ∧ ArgRow e t := by
+  simp only [Array.index_usize, Array.getElem?_Usize_eq, mach_verify.linear.table.ARG_ADMITTED,
+    Array.make_val]
+  generalize i.val = j at hi ⊢
+  simp only [f0ArgBuiltins, List.length_cons, List.length_nil] at hi
+  interval_cases j <;>
+    refine ⟨_, rfl, _, rfl, ?_, ?_, rfl, rfl, ?_⟩ <;>
+    first
+      | rfl
+      | decide +kernel
+      | (intro k hk
+         simp only at hk
+         interval_cases k <;>
+           exact ⟨_, _, rfl, rfl, by simp only [ArgPatRow] <;> first | trivial | rfl | decide +kernel⟩)
+
+/-- One row: `arg_admitted_at` decides whether row `i` (the entry `t`) is named `sm:sf/n`. -/
+theorem arg_admitted_at_ok {i : Usize} {t : String × String × Nat × List F0ArgPat}
+    {e : mach_verify.linear.table.ArgAdmitted}
+    {sm sf : String} {s1 s3 : Str} {n : Usize} {b : Bool}
+    (he : Array.index_usize mach_verify.linear.table.ARG_ADMITTED i = .ok e) (row : ArgRow e t)
+    (v1 : s1.val = beamc_core.utf8Bytes sm) (v3 : s3.val = beamc_core.utf8Bytes sf)
+    (h : mach_verify.linear.table.arg_admitted_at i s1 s3 n = .ok b) :
+    b = decide (argRowName t = (sm, sf, n.val)) := by
+  obtain ⟨rm, rf, ra, -, -⟩ := row
+  unfold mach_verify.linear.table.arg_admitted_at at h
+  obtain ⟨e', he', h⟩ := bind_ok_iff.mp h
+  rw [he] at he'
+  obtain rfl := Result.ok_injective he'
+  simp only [BeamcCore.MachVerify.core.str.Str.as_bytes, _root_.core.str.Str.as_bytes] at h
+  by_cases ha : e.arity = n
+  · rw [if_pos ha] at h
+    obtain ⟨a1, ha1, h⟩ := bind_ok_iff.mp h
+    obtain ⟨a2, ha2, h⟩ := bind_ok_iff.mp h
+    obtain ⟨c1, hc1, h⟩ := bind_ok_iff.mp h
+    obtain rfl := Result.ok_injective ha1
+    obtain rfl := Result.ok_injective ha2
+    try (rw [hc1] at h
+         obtain ⟨c1', hc1', h⟩ := bind_ok_iff.mp h
+         have ec := Result.ok_injective hc1'
+         subst ec)
+    have e1 := str_cmp_iff rm v1 hc1
+    by_cases hsm : t.1 = sm
+    · rw [if_pos (e1.mpr hsm)] at h
+      obtain ⟨a3, ha3, h⟩ := bind_ok_iff.mp h
+      obtain ⟨a4, ha4, h⟩ := bind_ok_iff.mp h
+      obtain rfl := Result.ok_injective ha3
+      obtain rfl := Result.ok_injective ha4
+      obtain ⟨c2, hc2, h⟩ := bind_ok_iff.mp h
+      try (rw [hc2] at h
+           obtain ⟨c2', hc2', h⟩ := bind_ok_iff.mp h
+           have ec := Result.ok_injective hc2'
+           subst ec)
+      have e2 := str_cmp_iff rf v3 hc2
+      have hb : b = decide (c2 = 0#i32) := by simpa using h.symm
+      subst hb
+      have hav : t.2.2.1 = n.val := by rw [← ra, ha]
+      obtain ⟨t1, t2, t3, t4⟩ := t
+      simp only [argRowName] at hsm e2 hav ⊢
+      subst hsm hav
+      by_cases hsf : t2 = sf
+      · simp [hsf, e2.mpr hsf]
+      · have hc : ¬ (c2 = 0#i32) := fun c => hsf (e2.mp c)
+        rw [decide_eq_false hc]
+        simp [hsf]
+    · rw [if_neg (fun c => hsm (e1.mp c))] at h
+      have : b = false := by simpa using h.symm
+      subst this
+      obtain ⟨t1, t2, t3, t4⟩ := t
+      simp only [argRowName] at hsm ⊢
+      simp [hsm]
+  · rw [if_neg ha] at h
+    have : b = false := by simpa using h.symm
+    subst this
+    have hn : t.2.2.1 ≠ n.val := fun c => ha (UScalar.eq_of_val_eq (by rw [ra, c]))
+    obtain ⟨t1, t2, t3, t4⟩ := t
+    simp only [argRowName] at hn ⊢
+    simp [hn]
+
+/-- The scan from row `i` on finds the first row at or after `i` named `sm:sf/n`. -/
+theorem arg_row_from_loop_ok {sm sf : String} {s1 s3 : Str} {n : Usize}
+    (v1 : s1.val = beamc_core.utf8Bytes sm) (v3 : s3.val = beamc_core.utf8Bytes sf) :
+    ∀ k (i : Usize) (r : Option Usize), f0ArgBuiltins.length - i.val = k →
+      mach_verify.linear.table.arg_row_from_loop s1 s3 n i = .ok r →
+      r.map (·.val) = argRowFrom sm sf n.val i.val (f0ArgBuiltins.drop i.val) := by
+  have hc : mach_verify.linear.table.ARG_ADMITTED_COUNT.val = f0ArgBuiltins.length := by
+    simp [mach_verify.linear.table.ARG_ADMITTED_COUNT, f0ArgBuiltins]
+  intro k
+  induction k with
+  | zero =>
+    intro i r hk h
+    unfold mach_verify.linear.table.arg_row_from_loop at h
+    have hle : f0ArgBuiltins.length ≤ i.val := by omega
+    rw [if_pos (by
+      show mach_verify.linear.table.ARG_ADMITTED_COUNT ≤ i
+      rw [UScalar.le_equiv, hc]; exact hle)] at h
+    have : r = none := by simpa using h.symm
+    subst this
+    rw [List.drop_eq_nil_of_le hle]
+    rfl
+  | succ k ih =>
+    intro i r hk h
+    have hi : i.val < f0ArgBuiltins.length := by omega
+    unfold mach_verify.linear.table.arg_row_from_loop at h
+    rw [if_neg (by
+      show ¬ mach_verify.linear.table.ARG_ADMITTED_COUNT ≤ i
+      rw [UScalar.le_equiv, hc]; omega)] at h
+    obtain ⟨b0, hb0, h⟩ := bind_ok_iff.mp h
+    obtain ⟨e, he, t, ht, row⟩ := arg_admitted_index hi
+    have hrow := arg_admitted_at_ok he row v1 v3 hb0
+    have hdrop : f0ArgBuiltins.drop i.val = t :: f0ArgBuiltins.drop (i.val + 1) := by
+      rw [List.drop_eq_getElem_cons hi]
+      congr
+      exact Option.some.inj ((List.getElem?_eq_getElem hi).symm.trans ht)
+    rw [hdrop]
+    simp only [argRowFrom]
+    by_cases hit : b0 = true
+    · rw [if_pos hit] at h
+      have : r = some i := by simpa using h.symm
+      subst this
+      rw [hit] at hrow
+      rw [if_pos (of_decide_eq_true hrow.symm)]
+      rfl
+    · rw [if_neg hit] at h
+      obtain ⟨i1, hi1, h⟩ := bind_ok_iff.mp h
+      have hv : i1.val = i.val + 1 := add_one_ok hi1
+      have hnot : ¬ argRowName t = (sm, sf, n.val) := by
+        intro c; apply hit; rw [hrow]; simp [c]
+      rw [if_neg hnot]
+      have rest := ih i1 r (by omega) h
+      rw [rest, hv]
+
+/-- **`arg_row_from` is `f0ArgRowFrom`**: the extracted gate's scan for `sm:sf/n` from row
+`start` answers the index of the first row of `f0ArgBuiltins` at or after `start` named
+`sm:sf/n`, or none. -/
+theorem arg_row_from_ok {sm sf : String} {s1 s3 : Str} {n start : Usize} {r : Option Usize}
+    (v1 : s1.val = beamc_core.utf8Bytes sm) (v3 : s3.val = beamc_core.utf8Bytes sf)
+    (h : mach_verify.linear.table.arg_row_from s1 s3 n start = .ok r) :
+    r.map (·.val) = f0ArgRowFrom sm sf n.val start.val :=
+  arg_row_from_loop_ok v1 v3 _ start r rfl h
+
+/-- No argument row is named like an `ADMITTED` row: name-level admission would admit every
+argument, so a name is on one list or the other. -/
+theorem arg_builtins_disjoint :
+    ∀ t ∈ f0ArgBuiltins, argRowName t ∉ f0Builtins := by
+  decide
+
 theorem atom_word {a : U32} {t : U64} (h : BeamcCore.MachVerify.abi.encode_atom a = .ok t) :
     t.val = a.val * 64 + 11 := by
   change beamc_core.abi.encode_atom a = _ at h
