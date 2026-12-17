@@ -58,7 +58,7 @@ theorem entryNoRow_of_run {prod : Production} {raw : List (Slice Std.U8)} {targe
     {arch : Arch} {bootRet : BitVec 64}
     (run : CertifiedRun prod raw target witness st img) (agrees : DriverAgrees obj img)
     (lt : obj.text.length < bootRet.toNat) : objRows arch obj bootRet.toNat = none := by
-  obtain ⟨eR, -, e1, -, -, final, hfin, rfl⟩ := run
+  obtain ⟨eR, -, e1, -, -, final, hfin, rfl, -⟩ := run
   rw [certified_certifiedMode] at hfin
   obtain ⟨out, w, sites, steps, rets, hv, -, htext, -, -, -, -, -, -, hsm, -, -⟩ :=
     finish_checked_ok prod.ends eR st.mach target true final e1 hfin

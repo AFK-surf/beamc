@@ -57,7 +57,7 @@ theorem nativeMachEv_x86 {World : Type} {obj : Image}
         (objRows Arch.x86 obj)) :
     NativeMachEvConcl (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model .LinuxX86_64
       st img obj bootRet literals := by
-  obtain ⟨eR, extra, e1, cs, -, final, hfin, rfl⟩ := run
+  obtain ⟨eR, extra, e1, cs, -, final, hfin, rfl, -⟩ := run
   obtain ⟨mc, -, hstrict⟩ := cs.strictChecked certified_certifiedMode
   have paramsFit : ∀ (g : Nat) (fn : mach.PhysMachFunction), st.mach.functions.val[g]? = some fn →
       fn.nparams.val ≤ Arch.x86.cArgs.length := by
