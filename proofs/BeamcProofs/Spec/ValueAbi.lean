@@ -105,6 +105,22 @@ theorem value_headers_match_abi :
     hdrHeapBin, hdrMap]
   refine ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
+/-- The local-reference header subtag `FullRepr.ref` uses is the extracted `HDR_REF`. -/
+theorem ref_header_matches_abi : abi.HDR_REF = ok ⟨BitVec.ofNat 64 hdrRef⟩ := by
+  simp only [abi.HDR_REF, hdrRef]
+  rfl
+
+/-- `encodePort n = (n << IMMED2_SHIFT) | TAG_PORT` (`Eterm::from_port`): the port tag `FullRepr.port`
+uses is the extracted `TAG_PORT`. -/
+theorem port_tag_matches_abi : abi.TAG_PORT.val = 0x7 := by
+  simp only [abi.TAG_PORT]
+  decide
+
+/-- The export-fun header subtag `FullRepr.exportFun` uses is the extracted `HDR_EXPORT`. -/
+theorem export_header_matches_abi : abi.HDR_EXPORT = ok ⟨BitVec.ofNat 64 hdrExport⟩ := by
+  simp only [abi.HDR_EXPORT, hdrExport]
+  rfl
+
 /-- The binary header subtags `FullRepr` uses (`binary`, `subBinary`) are the extracted
 `HDR_REFC_BIN` / `HDR_HEAP_BIN` / `HDR_SUB_BIN`. -/
 theorem binary_headers_match_abi :

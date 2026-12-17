@@ -143,6 +143,18 @@ def decode(w):
                 if e is None:
                     trunc = True; break
                 work.append((e, True))
+        elif k == "ref":
+            # FullRepr.ref: only the runtime's two-word layout `[hdr(HDR_REF, 2)][id][owner]`
+            # (`heap.rs` `make_ref`); the one- and four-word layouts are "ref?"
+            kinds.add(("ref" if hw >> 6 == 2 else "ref?", nested))
+        elif k == "export":
+            # FullRepr.exportFun: header arity 3, atoms, arity small below 256
+            m, f, aw = rd64(p + 8), rd64(p + 16), rd64(p + 24)
+            if m is None or f is None or aw is None:
+                trunc = True; continue
+            ok = (hw >> 6 == 3 and m & 0x3F == 0x0B and f & 0x3F == 0x0B and aw & 0xF == 0xF
+                  and aw >> 4 < 256)
+            kinds.add(("export" if ok else "export?", nested))
         elif k == "subbin":
             offw, orig = rd64(p + 16), rd64(p + 24)
             rh = rd64(orig - 2) if orig is not None and orig & 3 == 2 else None
@@ -632,7 +644,10 @@ def fun_cell(w):
         return {"kind": "unreadable"}
     sub = hw & 0x3F
     if sub == 0x1C:
-        return {"kind": "export"}
+        # HDR_EXPORT (`term.rs:17`, `heap.rs` `make_export`): header arity 3, the module atom, the
+        # function atom, the arity as a small (FullRepr.exportFun)
+        return {"kind": "export", "cell": p, "header_arity": hw >> 6, "m": rd64(p + 8),
+                "f": rd64(p + 16), "arity_word": rd64(p + 24)}
     if sub != 0x14:
         return {"kind": HDR.get(sub, "header?%#x" % sub)}
     ar = hw >> 6
@@ -673,9 +688,23 @@ def fun_regions(ctx):
             out["stack"] = [lo, hi]
     return out
 
+# `ctx.x_extra` (abi.rs CTX_OFF_X_EXTRA = 0x68 + 16 * 8): the x registers from 16 on, as
+# `Process::x` reads them (process.rs:1132-1140; MachEv `xWord` / `xExtraWord`); null until a
+# process first needs them (`beamrt_ensure_x_extra`)
+CTX_OFF_X_EXTRA = 0x68 + 16 * 8
+CTX_X_MAX_ARGS = 256
+
 def x_values(ctx_hex, n):
     ctx = bytes.fromhex(ctx_hex)
-    return [value(struct.unpack_from("<Q", ctx, CTXOFF["x%d" % i])[0]) if i < 16 else None for i in range(n)]
+    extra = struct.unpack_from("<Q", ctx, CTX_OFF_X_EXTRA)[0] if n > 16 else 0
+    def x(i):
+        if i < 16:
+            return value(struct.unpack_from("<Q", ctx, CTXOFF["x%d" % i])[0])
+        if not extra:
+            return None
+        w = rd64(extra + 8 * (i - 16))
+        return None if w is None else value(w)
+    return [x(i) for i in range(n)]
 
 class Ret(gdb.Breakpoint):
     def __init__(self, addr):
@@ -728,7 +757,7 @@ class Ret(gdb.Breakpoint):
                     if sym == "rt.ApplyFun" and fi.get("fun", {}).get("kind") == "fun":
                         nx += max(fi["fun"]["header_arity"] - 1, 0)
                     s["fun_out"] = {"rax": s["regs"]["rax"], "rax_sym": where(s["regs"]["rax"]) if s["regs"]["rax"] else None,
-                                    "x": x_values(s["ctx"], min(nx, 16)),
+                                    "x": x_values(s["ctx"], min(nx, CTX_X_MAX_ARGS)),
                                     "excClass": struct.unpack_from("<Q", ctx, CTXOFF["excClass"])[0],
                                     "excReason": value(struct.unpack_from("<Q", ctx, CTXOFF["excReason"])[0]),
                                     "heap_top": struct.unpack_from("<Q", ctx, CTXOFF["heapTop"])[0],
@@ -848,7 +877,7 @@ class Entry(gdb.Breakpoint):
         if self.callee in FUN_ROWS and s["ctx"]:
             a1, a2, a3 = s["regs"]["rsi"], s["regs"]["rdx"], s["regs"]["rcx"]
             n = a3 if self.callee == "rt.MakeFun" else a2
-            s["fun_in"] = {"a1": a1, "a2": a2, "a3": a3, "x": x_values(s["ctx"], min(n, 16)),
+            s["fun_in"] = {"a1": a1, "a2": a2, "a3": a3, "x": x_values(s["ctx"], min(n, CTX_X_MAX_ARGS)),
                            "n": n, "heap_top": struct.unpack_from("<Q", bytes.fromhex(s["ctx"]), CTXOFF["heapTop"])[0],
                            "gc": gc_hits.get(s["regs"]["r15"], 0), "a1_sym": where(a1) if self.callee == "rt.MakeFun" else None}
             if self.callee == "rt.ApplyFun":
