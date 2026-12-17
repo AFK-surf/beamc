@@ -55,7 +55,7 @@ CI_JOB_SPECS: dict[str, dict[str, Any]] = {
             "F0 trace (the non-extracted inputs of proofs/BeamcProofs/Top/F0/RunData.lean) matches a fresh run",
             "verify_encoded mutation check (fixtures, x86-64 / AArch64 / macOS AArch64; any escape fails)",
         ),
-        "cache_prefix": "ci-check-v5-Linux-nodebug-",
+        "cache_prefix": "ci-check-v6-Linux-nodebug-",
     },
     "skip_check_aarch64": {
         "job_name": "check-aarch64",
@@ -64,7 +64,7 @@ CI_JOB_SPECS: dict[str, dict[str, Any]] = {
             "Install x86-64 binutils, and clippy",
             "Test",
         ),
-        "cache_prefix": "ci-check-aarch64-v4-Linux-nodebug-",
+        "cache_prefix": "ci-check-aarch64-v5-Linux-nodebug-",
     },
     "skip_wasm": {
         "job_name": "wasm",
@@ -76,7 +76,7 @@ CI_JOB_SPECS: dict[str, dict[str, Any]] = {
             "Wasm crypto subset gate",
             "Single-scheduler latency and frozen-clock gate",
         ),
-        "cache_prefix": "ci-wasm-v2-Linux-",
+        "cache_prefix": "ci-wasm-v3-Linux-",
     },
 }
 

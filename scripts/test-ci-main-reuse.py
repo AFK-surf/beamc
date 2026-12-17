@@ -142,14 +142,14 @@ class TestCiMainReuse(unittest.TestCase):
                     "total_count": 3,
                     "jobs": full_ci_jobs(),
                 },
-                f"/repos/AFK-surf/beamc/actions/caches?ref=refs%2Fheads%2Fmain&key=ci-check-v5-Linux-nodebug-{RUST_KEY}-{LOCK_HASH}-{TODAY}": {
-                    "actions_caches": [make_cache_entry("ci-check-v5-Linux-nodebug-")]
+                f"/repos/AFK-surf/beamc/actions/caches?ref=refs%2Fheads%2Fmain&key=ci-check-v6-Linux-nodebug-{RUST_KEY}-{LOCK_HASH}-{TODAY}": {
+                    "actions_caches": [make_cache_entry("ci-check-v6-Linux-nodebug-")]
                 },
-                f"/repos/AFK-surf/beamc/actions/caches?ref=refs%2Fheads%2Fmain&key=ci-check-aarch64-v4-Linux-nodebug-{RUST_KEY}-{LOCK_HASH}-{TODAY}": {
-                    "actions_caches": [make_cache_entry("ci-check-aarch64-v4-Linux-nodebug-")]
+                f"/repos/AFK-surf/beamc/actions/caches?ref=refs%2Fheads%2Fmain&key=ci-check-aarch64-v5-Linux-nodebug-{RUST_KEY}-{LOCK_HASH}-{TODAY}": {
+                    "actions_caches": [make_cache_entry("ci-check-aarch64-v5-Linux-nodebug-")]
                 },
-                f"/repos/AFK-surf/beamc/actions/caches?ref=refs%2Fheads%2Fmain&key=ci-wasm-v2-Linux-{RUST_KEY}-{LOCK_HASH}-{TODAY}": {
-                    "actions_caches": [make_cache_entry("ci-wasm-v2-Linux-")]
+                f"/repos/AFK-surf/beamc/actions/caches?ref=refs%2Fheads%2Fmain&key=ci-wasm-v3-Linux-{RUST_KEY}-{LOCK_HASH}-{TODAY}": {
+                    "actions_caches": [make_cache_entry("ci-wasm-v3-Linux-")]
                 },
             }
         )
@@ -219,8 +219,8 @@ class TestCiMainReuse(unittest.TestCase):
                     "total_count": 3,
                     "jobs": jobs,
                 },
-                "/repos/AFK-surf/beamc/actions/caches?ref=refs%2Fheads%2Fmain&key=ci-check-aarch64-v4-Linux-nodebug-": {
-                    "actions_caches": [make_cache_entry("ci-check-aarch64-v4-Linux-nodebug-")]
+                "/repos/AFK-surf/beamc/actions/caches?ref=refs%2Fheads%2Fmain&key=ci-check-aarch64-v5-Linux-nodebug-": {
+                    "actions_caches": [make_cache_entry("ci-check-aarch64-v5-Linux-nodebug-")]
                 },
             }
         )
@@ -243,7 +243,7 @@ class TestCiMainReuse(unittest.TestCase):
         )
 
     def test_cache_is_fresh_exact_rust_cachekey_and_main_ref_only(self) -> None:
-        prefix = "ci-check-v5-Linux-nodebug-"
+        prefix = "ci-check-v6-Linux-nodebug-"
         # Exact match on refs/heads/main -> True
         self.assertTrue(
             mod.cache_is_fresh(
