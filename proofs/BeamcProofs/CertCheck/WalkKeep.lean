@@ -228,7 +228,7 @@ theorem cohAtK_branch (R : Reads) {ar ar1 ar2 : Arena} {st st1 st2 : MState} {co
     (BeamcProofs.CertCheck.LiveWalk.rl_of_subst rc mt (substS R hs).1.1.1.1)
   obtain ⟨rfl, t, z, rfl⟩ := branchFacts_shape hb
   refine ⟨ba, bm, ⟨rb.1, rb.2⟩, lb, E, ρ, φ, hk, ?_, opq, cv2, lt, ll⟩
-  exact ⟨hc.pv, hc.fv, ⟨hc.hm.regs, hc.hm.flags, hc.hm.mem⟩, hc.noOvf, hc.small, hc.mem8,
+  exact ⟨hc.pv, hc.fv, ⟨hc.hm.regs, hc.hm.flags, hc.hm.mem, hc.hm.facts⟩, hc.noOvf, hc.small, hc.mem8,
     facts E ρ φ hc⟩
 
 set_option maxHeartbeats 3000000 in
@@ -340,6 +340,9 @@ theorem cohAtK_step (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slice
     split at h
     · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
     obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    split at h
+    · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
+    obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     have e := Result.ok_injective h
     simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
     obtain ⟨rfl, rfl, -, hev, -⟩ := e
@@ -390,6 +393,9 @@ theorem cohAtK_step (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slice
     · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
     obtain ⟨⟨o1, ar1, st1⟩, hr, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     change (match o1 with | none => _ | some r => _) = ok (ControlFlow.cont (ar', st', cur', ev', run')) at h
+    split at h
+    · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
+    obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     split at h
     · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
     have e := Result.ok_injective h

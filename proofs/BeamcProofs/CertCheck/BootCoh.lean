@@ -93,6 +93,7 @@ theorem boot_cohAtE_entry {Zn : BeamcProofs.CertCheck.Region.Zones}
     ⟨fun hroom => by rw [es.room] at hroom; simp at hroom,
      fun t ht => by obtain ⟨u, hu, -⟩ := hterms t ht; exact lt_of_get hu⟩
     es.lits es.flags (boot_hv hvn hP) ?_ ?_ (fun x hx => by rw [es.mem] at hx; cases hx) hrg ?_
+    es.memFacts es.mem
   · -- registers
     intro r x hx
     rcases regs r x hx with (⟨u, j, r', hj, hal, hr', h⟩ | ⟨k, hk, h⟩) | ⟨hrr, k, h⟩

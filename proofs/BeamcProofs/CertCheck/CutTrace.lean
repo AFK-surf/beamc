@@ -479,6 +479,8 @@ theorem tgt_event_keep {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify.
     change (Std.bind _ _) = _ at h
     peel_bind h as ⟨ar1, res⟩
     change (Std.bind _ _) = _ at h
+    peel_bind h as terms
+    change (Std.bind _ _) = _ at h
     peel_bind h as ⟨b, ar2, st1, cur1⟩
     change (ite _ _ _) = _ at h
     rw [ite_eq_iff] at h

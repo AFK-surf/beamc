@@ -173,7 +173,7 @@ theorem classify {h : HeapView} {w : BitVec 64} {v : FullVal} (r : FullRepr h w 
     obtain ⟨st, ar, hst, har, hd⟩ := b.hdr
     refine .inr (.inr (.inr (.inr (.inr ⟨by omega, st, ar, har, ?_, ?_⟩))))
     · rw [sub2_toNat hp]; exact hd
-    · refine .inr (.inr (.inr ⟨?_, s, rfl⟩))
+    · refine .inr (.inr (.inr (.inl ⟨?_, s, rfl⟩)))
       rcases hst with rfl | rfl
       · exact .inr (.inl rfl)
       · exact .inl rfl
@@ -181,7 +181,7 @@ theorem classify {h : HeapView} {w : BitVec 64} {v : FullVal} (r : FullRepr h w 
     have hp : (BitVec.ofNat 64 (p + 2)).toNat = p + 2 := bv_ptr_toNat al lt (by decide)
     refine .inr (.inr (.inr (.inr (.inr ⟨by omega, hdrSubBin, 3, by decide, ?_, ?_⟩))))
     · rw [sub2_toNat hp]; exact hd
-    · exact .inr (.inr (.inr ⟨.inr (.inr rfl), s, rfl⟩))
+    · exact .inr (.inr (.inr (.inl ⟨.inr (.inr rfl), s, rfl⟩)))
   | @cons p hw tw hv tv al lt _ _ _ _ =>
     have hp : (BitVec.ofNat 64 (p + 1)).toNat = p + 1 := bv_ptr_toNat al lt (by decide)
     exact .inr (.inr (.inr (.inr (.inl ⟨hv, tv, rfl, by omega⟩))))

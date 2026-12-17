@@ -137,6 +137,7 @@ structure EntryStart (ps : List U32) (al : List certfmt.MachLoc) (hr : U32)
   regs : ar.overflow = false → ∀ r x, RegHolds st r x →
     EntryReg ar ps al r x ∨ (r = hr.val ∧ ∃ k, ar.nodes.val[x]? = some (.Fresh k))
   terms : ar.overflow = false → ∀ t ∈ st.terms.val, ∃ k, ar.nodes.val[t.val]? = some (.Val k)
+  memFacts : st.mem_facts.val ≤ st.mem.val.length
 
 /-- **The entry preamble** (`StartRun` at the entry cut): its locations are `EntryLocR`
 (`entry_ok_spec` with `ArgsInRegs`), its invariant has no facts (#1694). Every start term is a
@@ -203,8 +204,9 @@ theorem startRun_entry' {f : BeamcCore.Opt.ssa.SsaFunction} {cert : certfmt.Cert
     · rw [g.2 e1] at ov; cases ov
   have g4 : Grows ar2 ar2 := Grows.refl _
   refine ⟨⟨g0.trans (g2.trans (g3.trans g4)), rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    rfl, srt3, ?_, ?_⟩, ?_, ?_, ?_⟩
+    rfl, srt3, ?_, ?_, ?_⟩, ?_, ?_, ?_⟩
   all_goals try (rw [frm3, frm2] <;> rfl)
+  all_goals try (rw [frm3]; exact Nat.le_refl _)
   · intro ov r x hx
     rcases reg3 (sticky g4 ov) r x hx with hx | e
     · exact Or.inl (((reg2 r x hx (sticky (g3.trans g4) ov)).mono g3.1).mono g4.1)
