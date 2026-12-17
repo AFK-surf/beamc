@@ -135,11 +135,7 @@ private theorem unwrap_atom2 (runtime : Runtime World) (E G a : Nat) (arg : Full
   rw [unwrapApply]
   have hap' : runtime.isApply E G [FullVal.atom a, arg].length = true := hap
   simp only [hap', ↓reduceIte]
-  split
-  · split
-    · exact ⟨_, .inl rfl⟩
-    · exact ⟨_, .inr rfl⟩
-  · exact ⟨_, .inr rfl⟩
+  repeat' (first | exact ⟨_, .inr rfl⟩ | (intro _ _ h; cases h) | split)
 
 /-- `module_info/1`'s tail call ends on every runtime: if the runtime's atom names make it
 `erlang:apply/2`, the unwrapped call raises (its fun argument is an atom). -/

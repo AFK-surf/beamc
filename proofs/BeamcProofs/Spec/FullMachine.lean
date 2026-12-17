@@ -336,8 +336,11 @@ def Unwrapped.after (evs : Trace) (cost : Nat) : Unwrapped → Unwrapped
   | .raise x e c => .raise x (evs ++ e) (cost + c)
   | .stuck => .stuck
 
-/-- beamrt's unwrapping of `erlang:apply/2,3`. A malformed level (`As` not a proper list, or 256
-or more arguments) raises `badarg` and costs nothing; a well-formed level costs 1. -/
+/-- beamrt's unwrapping of `erlang:apply/2,3`, as OTP 29.1.2 (`beam_common.c` `apply`,
+`apply_fun`; APPLY-OTP-DIVERGENCE D1 / D2, #1884). An improper argument list is `badarg`. A list of
+256 to 1023 arguments fits no function (`MAX_ARG` 255): `apply/3` is `undef` (after `badarg` for a
+non-atom `M` or `F`), `apply/2` is `badarity` for a fun and `badfun` otherwise; 1024 or more is
+`system_limit` (`MAX_REG`). No level costs a reduction (the call into `apply` was charged). -/
 def unwrapApply (runtime : Runtime World) (modAtom funAtom : Nat) (args : List FullVal) :
     Unwrapped :=
   if runtime.isApply modAtom funAtom args.length then
@@ -345,11 +348,12 @@ def unwrapApply (runtime : Runtime World) (modAtom funAtom : Nat) (args : List F
     | [modVal, funVal, argsVal] =>
       match h : argsVal.properList? with
       | some xs =>
-        if xs.length < 256 then
-          match modVal, funVal with
-          | .atom m, .atom f => (unwrapApply runtime m f xs).after [.evApply m f xs] 1
-          | _, _ => .raise badarg [] 1
-        else .raise badarg [] 0
+        match modVal, funVal with
+        | .atom m, .atom f =>
+          if xs.length < 256 then (unwrapApply runtime m f xs).after [.evApply m f xs] 0
+          else if xs.length < 1024 then .raise ⟨.error, .atom atomUndef, .nil⟩ [] 0
+          else .raise ⟨.error, .atom atomSystemLimit, .nil⟩ [] 0
+        | _, _ => .raise badarg [] 0
       | none => .raise badarg [] 0
     | [funVal, argsVal] =>
       match h : argsVal.properList? with
@@ -357,13 +361,17 @@ def unwrapApply (runtime : Runtime World) (modAtom funAtom : Nat) (args : List F
         if xs.length < 256 then
           match funVal with
           | .fn (.exported m f arity) _ =>
-            if xs.length = arity then (unwrapApply runtime m f xs).after [.evApply m f xs] 1
-            else .raise ⟨.error, .tuple [.atom atomBadarity, .tuple [funVal, argsVal]], .nil⟩ [] 1
+            if xs.length = arity then (unwrapApply runtime m f xs).after [.evApply m f xs] 0
+            else .raise ⟨.error, .tuple [.atom atomBadarity, .tuple [funVal, argsVal]], .nil⟩ [] 0
           | .fn (.local m index arity) captures =>
-            .localFun funVal m index arity captures xs [.evFunCall (.local m index arity) xs] 1
+            .localFun funVal m index arity captures xs [.evFunCall (.local m index arity) xs] 0
           | .fn (.legacy _) _ => .stuck
-          | _ => .raise ⟨.error, .tuple [.atom atomBadfun, funVal], .nil⟩ [] 1
-        else .raise badarg [] 0
+          | _ => .raise ⟨.error, .tuple [.atom atomBadfun, funVal], .nil⟩ [] 0
+        else if xs.length < 1024 then
+          match funVal with
+          | .fn _ _ => .raise ⟨.error, .tuple [.atom atomBadarity, .tuple [funVal, argsVal]], .nil⟩ [] 0
+          | _ => .raise ⟨.error, .tuple [.atom atomBadfun, funVal], .nil⟩ [] 0
+        else .raise ⟨.error, .atom atomSystemLimit, .nil⟩ [] 0
       | none => .raise badarg [] 0
     | _ => .call modAtom funAtom args [] 0
   else .call modAtom funAtom args [] 0
