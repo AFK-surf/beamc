@@ -49,6 +49,11 @@ use crate::Target;
 pub const B_CALL_DIRECT: u32 = 1;
 pub const B_CALL_BIF: u32 = 2;
 pub const B_SEND: u32 = 4;
+/// `CallRt BifCmp` (`beamrt_bif_cmp`): a runtime call on the scheduler's OS stack that may write
+/// the process context (`MachEv.osBodyRow`) but does not collect: a target-only epoch boundary
+/// carrying the comparison's result (BIFCMP-FLOAT-NOT-BARRIER, P1 12-16 11:39). Paired with no
+/// source event.
+pub const B_BIFCMP: u32 = 16;
 
 /// Native thunk ids (`abi_names::native_thunk`).
 const THUNK_CALL_BIF_DIRECT: u32 = u32::MAX - 4;
@@ -1532,9 +1537,12 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
             Ok(Op::Step(StepKind::Barrier { op: B_SEND, imm: Vec::new(), args: two(pid, msg), roots }, ws))
         }
         // T13: `beamrt_bif_cmp(ctx, a, b, exact)`: `cret`'s sign is the term order of `a` and
-        // `b` (`exact`: `=:=`); no collection, no heap write (R-RT-BifCmp). One `Float` step:
-        // `cret` the comparison in the current memory (`TermCmp`, no epoch boundary), the other
-        // caller-saved registers and the flags clobbered.
+        // `b` (`exact`: `=:=`). The call runs on the scheduler's OS stack and may write the
+        // process context (`MachEv.osBodyRow`, R-RT-OSBODY) but does not collect: one
+        // `Barrier { B_BIFCMP, [exact], [a, b, e] }` (`e` the flag register's word), a target-only
+        // epoch boundary (BIFCMP-FLOAT-NOT-BARRIER); its writes: `cret` the comparison
+        // (`TermCmp`, resolved before the boundary), the other caller-saved registers and the
+        // flags clobbered.
         MachOp::CallRt { sym: RtSym::BifCmp, .. } => {
             let exact = match const_before(mf, pos, p.ri.args[3]) {
                 Some(0) => 0,
@@ -1543,10 +1551,16 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
             };
             let a = reg(p, ar, p.ri.args[1], s);
             let b = reg(p, ar, p.ri.args[2], s);
+            // The flag register's node too, so the flag can be read off the segment's state.
+            let e = reg(p, ar, p.ri.args[3], s);
             let cret = p.ri.cret as u32;
             let mut ws = call_clobbers(p, ar, &[cret]);
             ws[0].val = ar.intern(term_cmp_seg(exact, a, b));
-            Ok(Op::Step(StepKind::Float, ws))
+            let mut args = Vec::new();
+            args.push(a);
+            args.push(b);
+            args.push(e);
+            Ok(Op::Step(StepKind::Barrier { op: B_BIFCMP, imm: one(exact as u64), args, roots: Vec::new() }, ws))
         }
         MachOp::CallRt { .. } => Err(ERR_CALLRT),
         _ => Err(ERR_OP),
@@ -1818,7 +1832,7 @@ mod tests {
     }
 
     #[test]
-    fn bif_cmp_is_one_float_step_with_the_comparison() {
+    fn bif_cmp_is_a_bifcmp_barrier_with_the_comparison() {
         let mut ar = Arena::new();
         let out = produce(&mut ar, &bif_cmp_fn(Some(1)), Target::LinuxX86_64, 1, &[(0, 1)], &[]).unwrap();
         let seg = &out.segs[0];
@@ -1831,7 +1845,17 @@ mod tests {
                 if w.loc == Loc::Reg(0) && w.val != NONE {
                     if let Node::Opaque(k, a, b) = ar.get(w.val) {
                         if k == crate::certcheck_mach::OPQ_TERM_CMP_SEG + 1 {
-                            assert_eq!(st.kind, StepKind::Float);
+                            // A `B_BIFCMP` barrier (BIFCMP-FLOAT-NOT-BARRIER): `[exact]`, the two
+                            // operands and the flag register's word, no roots.
+                            match &st.kind {
+                                StepKind::Barrier { op, imm, args, roots } => {
+                                    assert_eq!(*op, B_BIFCMP);
+                                    assert_eq!(imm, &alloc::vec![1u64]);
+                                    assert_eq!(args.len(), 3);
+                                    assert!(roots.is_empty());
+                                }
+                                k => panic!("{k:?}"),
+                            }
                             assert!(st.writes.contains(&flags_none()));
                             // The C argument registers at the call (the walk resolves them).
                             assert_eq!(ar.get(a), crate::certcheck_mach::in_reg(ri.args[1] as u32));

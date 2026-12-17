@@ -1699,16 +1699,36 @@ pub fn next_event(ar: &mut Arena, s: &Segment, st: &mut MState, choices: &[u32],
                     }
                 }
                 StepKind::Barrier { op, imm, args, .. } => {
-                    let a = resolve_all(ar, st, args);
-                    if any_none(&a) {
-                        ev = Ev::Bad(CM_ALIAS);
-                    } else if any_holds_bitmap_base(ar, &a) {
-                        // BITMAP-PROVENANCE: no bitmap pointer is passed to a barrier.
-                        ev = Ev::Bad(CM_ALIAS);
+                    if *op == crate::mach_verify::segprod::B_BIFCMP {
+                        // A target-only epoch boundary (BIFCMP-FLOAT-NOT-BARRIER): the runtime's
+                        // comparison runs on the scheduler's OS stack and may write the process
+                        // context (`MachEv.osBodyRow`), but does not collect. Its writes (`cret` the
+                        // comparison, the clobbers) are resolved in the state before the call; then a
+                        // new epoch starts: memory facts are dropped, register nodes are kept, the
+                        // flags are unknown. No source event pairs with it.
+                        if !apply_writes(ar, st, &stp.writes) {
+                            ev = Ev::Bad(CM_ALIAS);
+                        } else {
+                            st.flags = NONE;
+                            new_epoch(st);
+                            ev = Ev::Gc { step: i };
+                            cur.step = stp.next;
+                        }
+                        running = false;
+
                     } else {
-                        ev = Ev::Barrier { step: i, op: *op, imm: imm.clone(), args: a };
+                        let a = resolve_all(ar, st, args);
+                        if any_none(&a) {
+                            ev = Ev::Bad(CM_ALIAS);
+                        } else if any_holds_bitmap_base(ar, &a) {
+                            // BITMAP-PROVENANCE: no bitmap pointer is passed to a barrier.
+                            ev = Ev::Bad(CM_ALIAS);
+                        } else {
+                            ev = Ev::Barrier { step: i, op: *op, imm: imm.clone(), args: a };
+                        }
+                        running = false;
+
                     }
-                    running = false;
                 }
                 StepKind::Gc { sp, roots, kept, room } => {
                     // The stack-growth step (`sp == NONE`) collects outside the frame.
@@ -1766,8 +1786,7 @@ pub fn next_event(ar: &mut Arena, s: &Segment, st: &mut MState, choices: &[u32],
 /// runtime-entry table (K2's `RT_ENTRIES`) nothing is known not to collect, so every barrier
 /// does (fail-closed); a barrier that does not collect must carry no roots.
 pub fn barrier_collects(op: u32) -> bool {
-    let _ = op;
-    true
+    op != crate::mach_verify::segprod::B_BIFCMP
 }
 
 /// `finish_barrier`'s collection rule for barrier step `kind` writing `ws`: a barrier that may
@@ -2217,6 +2236,49 @@ mod tests {
     /// A term comparison reads the current memory: the result is `TermCmp(exact, a, b, e, n)`
     /// with `n` the writes of the epoch so far; no epoch boundary, so reads before and after it
     /// keep their epoch, and the branch takes the sign test of exactly that node.
+    /// BIFCMP-FLOAT-NOT-BARRIER: the `B_BIFCMP` barrier is a target-only, non-collecting epoch
+    /// boundary: `cret` is the comparison resolved before it (epoch 0, after the one write), then
+    /// the memory facts are gone (a new epoch: the slot reads the new epoch's entry memory) while
+    /// the registers keep their nodes; the walk reports it as a boundary, not a pairable barrier.
+    #[test]
+    fn bifcmp_is_a_non_collecting_epoch_boundary() {
+        let mut ar = Arena::new();
+        let r1 = ar.intern(in_reg(1));
+        let r2n = ar.intern(in_reg(2));
+        let sp = ar.intern(Node::SpEntry);
+        let k = ar.imm((-8i64) as u64);
+        let slot = ar.add(sp, k, false);
+        let tc = ar.intern(term_cmp_seg(0, r1, r2n));
+        let s = Segment {
+            steps: alloc::vec![
+                step(StepKind::Float, alloc::vec![Write { loc: Loc::Mem { addr: slot, width: 8 }, val: r1 }], 1),
+                step(
+                    StepKind::Barrier { op: crate::mach_verify::segprod::B_BIFCMP, imm: alloc::vec![0], args: alloc::vec![r1, r2n, r1], roots: Vec::new() },
+                    alloc::vec![Write { loc: Loc::Reg(0), val: tc }, Write { loc: Loc::Reg(3), val: NONE }, Write { loc: Loc::Flags, val: NONE }],
+                    2,
+                ),
+                step(StepKind::End, alloc::vec![], NONE),
+            ],
+            ends: alloc::vec![(2, SegEnd::Unreachable)],
+        };
+        let a = ar.val(10);
+        let b = ar.val(11);
+        let mut st = MState::new();
+        // A stack region, so the frame-slot store passes STORE-REGION (`region_of`).
+        st.stack_lo = 32;
+        reg_set(&mut st, 1, a);
+        reg_set(&mut st, 2, b);
+        let mut cur = Cursor { step: 0, choice: 0 };
+        let ev = next_event(&mut ar, &s, &mut st, &[], &mut cur);
+        assert_eq!(ev, Ev::Gc { step: 1 });
+        assert_eq!(st.epoch, 1);
+        let t = reg_get(&mut ar, &mut st, 0);
+        assert_eq!(term_cmp_of(ar.get(t)), Some((0, a, b, 0, 1)));
+        assert_eq!(reg_get(&mut ar, &mut st, 1), a);
+        assert_ne!(mem_read(&mut ar, &st, slot, 8), a);
+        assert!(!barrier_collects(crate::mach_verify::segprod::B_BIFCMP));
+    }
+
     #[test]
     fn term_cmp_reads_the_current_memory() {
         use crate::opt_verify::seg::check_segment;

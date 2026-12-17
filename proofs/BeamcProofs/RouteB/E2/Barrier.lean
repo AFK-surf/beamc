@@ -11,9 +11,10 @@ The producer half of the E2 lemmas for the barrier patterns (P1's rule 6 interfa
   argument positions, not fixed register numbers).
 * **T9 `CallRt Send`**: one `Barrier B_SEND [] [pid, msg]` step, `pid` / `msg` read from
   `ri.args[1]` / `ri.args[2]` (`reg`), the writes `call_clobbers [cret]`.
-* **T13 `CallRt BifCmp`**: one `Float` step, the writes `call_clobbers [cret]` with the first
-  (`cret`) one's value replaced by the node `term_cmp_seg exact a b`, `exact ∈ {0, 1}` the constant
-  the op before loads into `ri.args[3]` (`const_before`).
+* **T13 `CallRt BifCmp`** (BIFCMP-FLOAT-NOT-BARRIER): one `Barrier B_BIFCMP [exact] [a, b, e] []`
+  step, the writes `call_clobbers [cret]` with the first (`cret`) one's value replaced by the node
+  `term_cmp_seg exact a b`, `exact ∈ {0, 1}` the constant the op before loads into `ri.args[3]`
+  (`const_before`), `e` that register's node.
 * **T8 `CallFunc` on the direct-BIF thunk** (`one_op_callBifDirect`, `call_bif_direct_ok`): one
   `Barrier B_CALL_BIF [m, f] args` step, `(m, f, n)` the `direct_bif_fun` entry of the key loaded
   into `ri.args[1]`, `args` the `n` nodes of argument registers `2 ..` with their arena chain (`BifArgs`). The
@@ -134,24 +135,27 @@ theorem one_op_send {k : Std.U32}
 
 /-! ## T13 -/
 
-/-- **T13 `CallRt BifCmp`**: one `Float` step whose writes are the clobbers of a call returning in
-`cret`, the first (`cret`'s) one carrying the node `term_cmp_seg exact a b`; `exact ∈ {0, 1}` is the
-constant loaded into `ri.args[3]` before the op (`const_before`). -/
+/-- **T13 `CallRt BifCmp`** (BIFCMP-FLOAT-NOT-BARRIER): one `Barrier B_BIFCMP [exact] [a, b, e] []`
+step (`e` the node of `ri.args[3]`, the flag register) whose writes are the clobbers of a call
+returning in `cret`, the first (`cret`'s) one carrying the node `term_cmp_seg exact a b`;
+`exact ∈ {0, 1}` is the constant loaded into `ri.args[3]` before the op (`const_before`). -/
 theorem one_op_bifCmp {k : Std.U32}
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallRt .BifCmp k) pos sp start on_path
       first prev sub = ok (.Ok o, p', ar', sp', on', first', prev', sub')) :
     p' = p ∧ sp' = sp ∧
-    ∃ a3 ex x y a1 a2 ar1 ar2 ws ar3 n i4 ws1,
+    ∃ a3 ex x y z a1 a2 ar1 ar2 ar3 ws ar4 n i4 ws1 args v,
       p.ri.args.val[3]? = some a3 ∧ mach_verify.segprod.const_before mf pos a3 = ok (some ex) ∧
       p.ri.args.val[1]? = some a1 ∧ p.ri.args.val[2]? = some a2 ∧
       mach_verify.segprod.reg p ar a1 sp = ok (x, ar1) ∧
       mach_verify.segprod.reg p ar1 a2 sp = ok (y, ar2) ∧
-      mach_verify.segprod.call_clobbers p ar2
-        (Array.to_slice (Array.make 1#usize [UScalar.cast .U32 p.ri.cret])) = ok (ws, ar3) ∧
+      mach_verify.segprod.reg p ar2 a3 sp = ok (z, ar3) ∧
+      mach_verify.segprod.call_clobbers p ar3
+        (Array.to_slice (Array.make 1#usize [UScalar.cast .U32 p.ri.cret])) = ok (ws, ar4) ∧
       ∃ e : Std.U32, ((e = 0#u32 ∧ ex = 0#u64) ∨ (e = 1#u32 ∧ ex = 1#u64)) ∧
-      certcheck_mach.term_cmp_seg e x y = ok n ∧ ssa_sym.sym.Arena.intern ar3 n = ok (i4, ar') ∧
+      certcheck_mach.term_cmp_seg e x y = ok n ∧ ssa_sym.sym.Arena.intern ar4 n = ok (i4, ar') ∧
       ∃ h0 : 0 < ws.val.length, ws1.val = ws.val.set 0 { ws.val[0] with val := i4 } ∧
-      o = .Step .Float ws1 := by
+      args.val = [x, y, z] ∧ v.val = [UScalar.cast .U64 e] ∧
+      o = .Step (.Barrier mach_verify.segprod.B_BIFCMP v args (alloc.vec.Vec.new opt_verify.seg.Loc)) ws1 := by
   unfold mach_verify.segprod.one_op at h
   try dsimp only at h
   obtain ⟨a3, ha3, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -170,14 +174,22 @@ theorem one_op_bifCmp {k : Std.U32}
     obtain ⟨a2, ha2, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨y, ar2⟩, hy, h⟩ := (bind_eq_ok _ _ _).mp h
     try dsimp only at h
+    obtain ⟨⟨z, ar3⟩, hz, h⟩ := (bind_eq_ok _ _ _).mp h
+    try dsimp only at h
     obtain ⟨c, hc, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨sl, hsl, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨⟨ws, ar3⟩, hws, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨ws, ar4⟩, hws, h⟩ := (bind_eq_ok _ _ _).mp h
     try dsimp only at h
     obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨⟨i4, ar4⟩, hi4, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨i4, ar5⟩, hi4, h⟩ := (bind_eq_ok _ _ _).mp h
     try dsimp only at h
     obtain ⟨⟨w, back⟩, hm, h⟩ := (bind_eq_ok _ _ _).mp h
+    try dsimp only at h
+    obtain ⟨g0, hg0, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨g1, hg1, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨g2, hg2, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨i5, hi5, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨v, hv, h⟩ := (bind_eq_ok _ _ _).mp h
     try dsimp only at h
     have e := Result.ok_injective h
     simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at e
@@ -186,14 +198,18 @@ theorem one_op_bifCmp {k : Std.U32}
       first | exact Result.ok_injective hc | (simp only [lift] at hc; exact Result.ok_injective hc)
     have es : Array.to_slice (Array.make 1#usize [c]) = sl := by
       first | exact Result.ok_injective hsl | (simp only [lift] at hsl; exact Result.ok_injective hsl)
-    subst ec es
+    have e5 : UScalar.cast .U64 0#u32 = i5 := by
+      first | exact Result.ok_injective hi5 | (simp only [lift] at hi5; exact Result.ok_injective hi5)
+    subst ec es e5
     obtain ⟨hi0, hset⟩ := vec_index_mut_ok hm
     obtain ⟨hi0', hw⟩ := vec_index_mut_val hm
     have hw' : w = ws.val[0]'hi0' := hw
     have hset' := hset { w with val := i4 }
     simp only at hset'
-    refine ⟨rfl, rfl, a3, _, x, y, a1, a2, ar1, ar2, ws, ar3, n, i4, _, vidx_some ha3, hex,
-      vidx_some ha1, vidx_some ha2, hx, hy, hws, 0#u32, .inl ⟨rfl, by first | rfl | assumption | simp_all⟩, hn, hi4, hi0', ?_, rfl⟩
+    have hargs : g2.val = [x, y, z] := by
+      rw [vec_push_val hg2, vec_push_val hg1, vec_push_val hg0]; rfl
+    refine ⟨rfl, rfl, a3, _, x, y, z, a1, a2, ar1, ar2, ar3, ws, ar4, n, i4, _, g2, v, vidx_some ha3, hex,
+      vidx_some ha1, vidx_some ha2, hx, hy, hz, hws, 0#u32, .inl ⟨rfl, by first | rfl | assumption | simp_all⟩, hn, hi4, hi0', ?_, hargs, (by unfold mach_verify.segprod.one at hv; rw [vec_push_val hv]; rfl), rfl⟩
     show (back { w with val := i4 }).val = _
     rw [hset', hw']
     rfl
@@ -204,14 +220,22 @@ theorem one_op_bifCmp {k : Std.U32}
     obtain ⟨a2, ha2, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨y, ar2⟩, hy, h⟩ := (bind_eq_ok _ _ _).mp h
     try dsimp only at h
+    obtain ⟨⟨z, ar3⟩, hz, h⟩ := (bind_eq_ok _ _ _).mp h
+    try dsimp only at h
     obtain ⟨c, hc, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨sl, hsl, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨⟨ws, ar3⟩, hws, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨ws, ar4⟩, hws, h⟩ := (bind_eq_ok _ _ _).mp h
     try dsimp only at h
     obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨⟨i4, ar4⟩, hi4, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨i4, ar5⟩, hi4, h⟩ := (bind_eq_ok _ _ _).mp h
     try dsimp only at h
     obtain ⟨⟨w, back⟩, hm, h⟩ := (bind_eq_ok _ _ _).mp h
+    try dsimp only at h
+    obtain ⟨g0, hg0, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨g1, hg1, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨g2, hg2, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨i5, hi5, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨v, hv, h⟩ := (bind_eq_ok _ _ _).mp h
     try dsimp only at h
     have e := Result.ok_injective h
     simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at e
@@ -220,14 +244,18 @@ theorem one_op_bifCmp {k : Std.U32}
       first | exact Result.ok_injective hc | (simp only [lift] at hc; exact Result.ok_injective hc)
     have es : Array.to_slice (Array.make 1#usize [c]) = sl := by
       first | exact Result.ok_injective hsl | (simp only [lift] at hsl; exact Result.ok_injective hsl)
-    subst ec es
+    have e5 : UScalar.cast .U64 1#u32 = i5 := by
+      first | exact Result.ok_injective hi5 | (simp only [lift] at hi5; exact Result.ok_injective hi5)
+    subst ec es e5
     obtain ⟨hi0, hset⟩ := vec_index_mut_ok hm
     obtain ⟨hi0', hw⟩ := vec_index_mut_val hm
     have hw' : w = ws.val[0]'hi0' := hw
     have hset' := hset { w with val := i4 }
     simp only at hset'
-    refine ⟨rfl, rfl, a3, _, x, y, a1, a2, ar1, ar2, ws, ar3, n, i4, _, vidx_some ha3, hex,
-      vidx_some ha1, vidx_some ha2, hx, hy, hws, 1#u32, .inr ⟨rfl, by first | rfl | assumption | simp_all⟩, hn, hi4, hi0', ?_, rfl⟩
+    have hargs : g2.val = [x, y, z] := by
+      rw [vec_push_val hg2, vec_push_val hg1, vec_push_val hg0]; rfl
+    refine ⟨rfl, rfl, a3, _, x, y, z, a1, a2, ar1, ar2, ar3, ws, ar4, n, i4, _, g2, v, vidx_some ha3, hex,
+      vidx_some ha1, vidx_some ha2, hx, hy, hz, hws, 1#u32, .inr ⟨rfl, by first | rfl | assumption | simp_all⟩, hn, hi4, hi0', ?_, hargs, (by unfold mach_verify.segprod.one at hv; rw [vec_push_val hv]; rfl), rfl⟩
     show (back { w with val := i4 }).val = _
     rw [hset', hw']
     rfl
