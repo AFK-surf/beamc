@@ -667,8 +667,8 @@ theorem ids_below_true {ids : Slice U32} {k : Usize}
     · cases Result.ok_injective hx
 
 /-- `pool_node_narrow`: the node is one `CoreToFullSsa.PoolNodeOk` accepts at its index. -/
-theorem pool_node_narrow_true {node : ssa.LitNode} {k : Usize}
-    (h : BeamcCore.Lift.ssa.program.pool_node_narrow node k = ok true) :
+theorem pool_node_narrow_true {core : ssa.SsaProgram} {node : ssa.LitNode} {k : Usize}
+    (h : BeamcCore.Lift.ssa.program.pool_node_narrow core node k = ok true) :
     BeamcProofs.Opt.Extracted.CoreToFullSsa.PoolNodeOk node k.val := by
   have dv : ∀ (v : alloc.vec.Vec U32), (alloc.vec.Vec.deref v).val = v.val := fun v => by
     show (Slice.from v.val v.property).val = v.val
@@ -733,22 +733,26 @@ theorem pool_node_narrow_true {node : ssa.LitNode} {k : Usize}
   | FloatBits _ => trivial
   | ExternalFun _ _ _ => trivial
 
-/-- `first_wide_pool_node`: every pool node passes `pool_node_narrow` at its index. -/
-theorem first_wide_pool_node_ok {core : ssa.SsaProgram} {p : Usize}
+/-- `first_wide_pool_node`: every pool node passes `pool_node_narrow` at its index, read through
+any property `P` the node check implies. -/
+theorem first_wide_pool_node_all {core : ssa.SsaProgram} {p : Usize}
+    (P : ssa.LitNode → Nat → Prop)
+    (hP : ∀ {node : ssa.LitNode} {k : Usize},
+      BeamcCore.Lift.ssa.program.pool_node_narrow core node k = ok true → P node k.val)
     (h : BeamcCore.Lift.ssa.program.first_wide_pool_node core = ok p)
     (ge : core.literals.val.length ≤ p.val) :
     ∀ k (hk : k < core.literals.val.length),
-      BeamcProofs.Opt.Extracted.CoreToFullSsa.PoolNodeOk core.literals.val[k] k := by
+      P core.literals.val[k] k := by
   unfold BeamcCore.Lift.ssa.program.first_wide_pool_node
     BeamcCore.Lift.ssa.program.first_wide_pool_node_loop at h
   dsimp only at h
   have key := loop_ind _ (fun (z : Usize × Usize) => core.literals.val.length - z.2.val)
     (fun z => z.1.val ≤ core.literals.val.length ∧ (z.1.val = core.literals.val.length →
       ∀ i (hi : i < core.literals.val.length), i < z.2.val →
-        BeamcProofs.Opt.Extracted.CoreToFullSsa.PoolNodeOk (core.literals.val[i]'hi) i))
+        P (core.literals.val[i]'hi) i))
     (fun r : Usize => r.val ≤ core.literals.val.length ∧ (r.val = core.literals.val.length →
       ∀ i (hi : i < core.literals.val.length),
-        BeamcProofs.Opt.Extracted.CoreToFullSsa.PoolNodeOk (core.literals.val[i]'hi) i)) ?_
+        P (core.literals.val[i]'hi) i)) ?_
     (alloc.vec.Vec.len core.literals, 0#usize) p
     ⟨by simp [alloc.vec.Vec.len], fun _ i _ lt => absurd lt (by simp)⟩ h
   · intro k hk
@@ -796,7 +800,7 @@ theorem first_wide_pool_node_ok {core : ssa.SsaProgram} {p : Usize}
           dsimp only at hz
           rcases Nat.lt_succ_iff_lt_or_eq.mp (hi1v ▸ hz) with hz | rfl
           · exact held bv i' hi' hz
-          · have nb := pool_node_narrow_true hb
+          · have nb := hP hb
             rw [hlnv] at nb
             exact nb
       · rename_i notSame
@@ -804,6 +808,37 @@ theorem first_wide_pool_node_ok {core : ssa.SsaProgram} {p : Usize}
         refine ⟨⟨le, fun e => absurd e ?_⟩, by dsimp only; omega⟩
         intro e; apply notSame; apply UScalar.eq_of_val_eq; simp [alloc.vec.Vec.len, e]
     · cases Result.ok_injective hx
+
+/-- `first_wide_pool_node`: every pool node passes `pool_node_narrow` at its index. -/
+theorem first_wide_pool_node_ok {core : ssa.SsaProgram} {p : Usize}
+    (h : BeamcCore.Lift.ssa.program.first_wide_pool_node core = ok p)
+    (ge : core.literals.val.length ≤ p.val) :
+    ∀ k (hk : k < core.literals.val.length),
+      BeamcProofs.Opt.Extracted.CoreToFullSsa.PoolNodeOk core.literals.val[k] k :=
+  first_wide_pool_node_all _ (fun hb => pool_node_narrow_true hb) h ge
+
+/-- **LIT-POOL-NO-APPLY-FUN**: a pool node is not the export fun `fun erlang:apply/2,3`
+(`RowSem.applyFun` has no successor for it, APPLY-VIA-CALLFUN-MACH). -/
+def NoApplyFun (core : ssa.SsaProgram) (node : ssa.LitNode) : Prop :=
+  ∀ m f a, node = .ExternalFun m f a →
+    ¬ ((alloc.vec.Vec.deref core.atom_table).val[m.val]? = some "erlang" ∧
+       (alloc.vec.Vec.deref core.atom_table).val[f.val]? = some "apply" ∧
+       (a.val = 2 ∨ a.val = 3))
+
+/-- `pool_node_narrow` keeps no `fun erlang:apply/2,3`. -/
+theorem pool_node_narrow_no_apply {core : ssa.SsaProgram} {node : ssa.LitNode} {k : Usize}
+    (h : BeamcCore.Lift.ssa.program.pool_node_narrow core node k = ok true) :
+    NoApplyFun core node := by
+  rintro m f a rfl
+  simp only [BeamcCore.Lift.ssa.program.pool_node_narrow,
+    BeamcCore.Lift.ssa.program.pool_fun_narrow, lift, bind_ok] at h
+  obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases b
+  · have := Narrow.apply_bif_false hb
+    rw [cast_u32_usize'] at this
+    exact this
+  · simp only [↓reduceIte] at h
+    cases Result.ok_injective h
 
 /-- `refused_instr` keeps a `ConstLiteral` only into a `Term` value of a pool node. -/
 theorem kept_literal {core : ssa.SsaProgram} {vt : Slice ssa.ValType} {d : ssa.ValId} {id : U32}
@@ -1946,6 +1981,15 @@ theorem pool_of_narrow {prog : BeamcCore.Lift.beam.BeamProgram} {core : ssa.SsaP
       BeamcProofs.Opt.Extracted.CoreToFullSsa.PoolNodeOk core.literals.val[k] k := by
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, p, hp, pge⟩ := Narrow.check_narrow_ok' h
   exact first_wide_pool_node_ok hp pge
+
+/-- **LIT-POOL-NO-APPLY-FUN**: the literal pool of a program the narrow check accepts holds no
+export fun `fun erlang:apply/2,3` (APPLY-VIA-CALLFUN-MACH basis (1)). -/
+theorem pool_no_apply_of_narrow {prog : BeamcCore.Lift.beam.BeamProgram} {core : ssa.SsaProgram}
+    (h : BeamcCore.Lift.ssa.program.check_narrow prog core true = ok (.Ok ())) :
+    ∀ k (hk : k < core.literals.val.length), NoApplyFun core core.literals.val[k] := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, p, hp, pge⟩ := Narrow.check_narrow_ok' h
+  exact first_wide_pool_node_all (fun node _ => NoApplyFun core node)
+    (fun hb => pool_node_narrow_no_apply hb) hp pge
 
 /-- **`LiteralsLinked core`** (`LiftHopF0Reference`) from the narrow check: a kept `ConstLiteral`
 writes a `Term` value of a pool node, and the whole pool converts. -/
