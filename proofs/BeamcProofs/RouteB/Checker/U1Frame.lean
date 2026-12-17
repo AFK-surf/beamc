@@ -297,7 +297,7 @@ theorem fws_of {depth : U32} (sFW : FWs depth) : FWSs depth := by
         exact ih _ _ _ _ _ _ (by scalar_tac)
       gcrawl
 
-set_option maxHeartbeats 4000000 in
+set_option maxHeartbeats 3000000 in
 theorem aw_of {depth : U32} (sFW : FWs depth) (sFWS : FWSs depth) : AWs depth := by
   unfold FWs at sFW
   unfold FWSs at sFWS
