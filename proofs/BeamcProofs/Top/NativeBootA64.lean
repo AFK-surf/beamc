@@ -112,7 +112,7 @@ theorem a64BootState_init {abi : Abi} {prog : Prog} {g : Nat} {literals : Mem}
     | none =>
       simp only [a64BootState, ho, Option.orElse_none] at hv
       exact core.literalsMem a v hv
-  · refine ⟨fun a ha => ?_, bins.1, bins.2⟩
+  · refine ⟨fun a ha => ?_, bins.1, bins.2, core.xsep prog lits⟩
     rw [lits] at ha
     exact core.offSep a ha
 
@@ -140,7 +140,7 @@ theorem a64BootState_args {abi : Abi} {prog : Prog} {g : Nat} {literals : Mem}
         ((a64BootState abi prog g x proc lo top).m.regs r) v := by
   intro j r v hr hv
   have hj : j < args.length := (List.getElem?_eq_some_iff.mp hv).1
-  have post := xentryPost_exists Arch.a64 (by decide) (a64BootXW abi x) fits
+  have post := xentryPost_exists (xeA := 0) Arch.a64 abi 0 (by decide) (a64BootXW abi x) fits (by omega)
     (a64PreMState x (prog.consts g))
   have hreg : (a64BootState abi prog g x proc lo top).m.regs r = a64BootXW abi x j :=
     post.2.1 j r (by omega) hr

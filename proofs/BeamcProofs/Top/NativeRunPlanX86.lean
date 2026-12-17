@@ -844,10 +844,12 @@ theorem callIndGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
     refine ⟨by simp [m₁, callMState, Arch.x86], by simp [m₁, callMState, Arch.x86], fun r _ h4 _ => ?_,
       rfl, rfl, rfl, rfl, rfl⟩
     simp [m₁, callMState, Function.update_of_ne (show r ≠ 4 from h4)]
-  let xW : Nat → BitVec 64 := fun i => ctxWord mabi ms (.xReg i)
+  let xW : Nat → BitVec 64 := fun i => MachEv.xWord mabi ms i
   let m' := MachEv.xentryState Arch.x86 xW (prog.nparams f) m₁
-  have xpost : MachEv.XEntryPost Arch.x86 xW (prog.nparams f) m₁ m' :=
-    MachEv.xentryPost_exists Arch.x86 MachEv.x86_cArgs_nodup xW (by simp [Arch.x86]; exact stub.1) m₁
+  have xpost : MachEv.XEntryPost Arch.x86 mabi ms.proc.ctxAddr (ctxWord mabi ms .xExtra) xW
+      (prog.nparams f) m₁ m' :=
+    MachEv.xentryPost_exists Arch.x86 mabi ms.proc.ctxAddr MachEv.x86_cArgs_nodup xW
+      (by simp [Arch.x86]; exact stub.1) stub.2.1 m₁
   have room' : ms.stackLo.toNat + Arch.x86.raPush ≤ (ms.m.regs Arch.x86.spReg).toNat := room
   have edge := MachEvStep.callInd (arch := Arch.x86) (abi := mabi) (tbl := tbl) (runtime := runtime)
     running hop hfun inb room' post xpost
@@ -879,7 +881,9 @@ theorem callIndGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
     have hfar' : Far (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff (.xReg i))) (ms.m.regs 4 - 8) :=
       Far.symm (apart_ctx rel.sep (show i < mabi.xRegs by have := stub.2.1; omega)
         (by rw [sp8]; omega) (by rw [sp8]; omega))
-    simp only [m₁, callMState]; exact read64_write64_far _ _ _ _ hfar'
+    simp only [m₁, callMState, xW]
+    rw [MachEv.xWord_lt (show i < mabi.xRegs by have := stub.2.1; omega)]
+    exact read64_write64_far _ _ _ _ hfar'
   have r15 : m₁.regs 15 = ms.proc.ctxAddr := by
     simp only [m₁, callMState]; rw [Function.update_of_ne (by decide)]; exact rel.ctx
   obtain ⟨y, ypc, regs2, hlane⟩ := xentry_lane (reds := reds) (abi := abi) quiet pcOf
@@ -975,10 +979,12 @@ theorem tailIndGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
   have qp₀ := quietPoint_of (relocs := relocs) (reds := reds) quiet pcOf zone (Nat.le_refl _)
     (Nat.lt_succ_self _) hb hd (notNan rfl)
   let m₁ := x86TailState ms.m (prog.consts f)
-  let xW : Nat → BitVec 64 := fun i => ctxWord mabi ms (.xReg i)
+  let xW : Nat → BitVec 64 := fun i => MachEv.xWord mabi ms i
   let m' := MachEv.xentryState Arch.x86 xW (prog.nparams f) m₁
-  have xpost : MachEv.XEntryPost Arch.x86 xW (prog.nparams f) m₁ m' :=
-    MachEv.xentryPost_exists Arch.x86 MachEv.x86_cArgs_nodup xW (by simp [Arch.x86]; exact stub.1) m₁
+  have xpost : MachEv.XEntryPost Arch.x86 mabi ms.proc.ctxAddr (ctxWord mabi ms .xExtra) xW
+      (prog.nparams f) m₁ m' :=
+    MachEv.xentryPost_exists Arch.x86 mabi ms.proc.ctxAddr MachEv.x86_cArgs_nodup xW
+      (by simp [Arch.x86]; exact stub.1) stub.2.1 m₁
   have keepM : ∀ q, q ∉ Arch.x86.cArgs → m'.regs q = ms.m.regs q := fun q hq => by
     simp only [m', MachEv.xentryState]; rw [if_neg (fun h => hq (List.mem_of_mem_take h))]; rfl
   have edge : MachEvStep Arch.x86 mabi prog tbl runtime ms []
@@ -987,7 +993,8 @@ theorem tailIndGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
   have regs1 : RegsRelX86 m₁ x₁ := x86TailState_rel (s := x) regs _ _
   have r15 : m₁.regs 15 = ms.proc.ctxAddr := rel.ctx
   obtain ⟨y, ypc, regs2, hlane⟩ := xentry_lane (reds := reds) (abi := abi) quiet pcOf
-    (x₁ := x₁) (by rw [pc₁]; exact stub) regs1 r15 (fun i _ => rfl)
+    (x₁ := x₁) (by rw [pc₁]; exact stub) regs1 r15
+    (fun i hi => (MachEv.xWord_lt (show i < mabi.xRegs by have := stub.2.1; omega)).symm)
   have rel' : IsaMachEvRelX86 mabi prog { ms with m := m', func := f, entered := false } y := by
     refine ⟨⟨ypc, regs2⟩, ?_, ?_, ?_, ?_⟩
     · show m'.regs 15 = _; rw [keepM 15 (by simp [Arch.x86])]; exact rel.ctx

@@ -266,10 +266,12 @@ theorem callIndGen_planA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.p
   have ra : prog.retAddr ms.func (ms.m.pc + 1) = BitVec.ofNat 64 (x.pc + 4) := by
     rw [← next]; simp [opAddrOf]
   let m₁ := a64CallM ms.m (prog.consts f) (prog.retAddr ms.func (ms.m.pc + 1))
-  let xW : Nat → BitVec 64 := fun i => ctxWord mabi ms (.xReg i)
+  let xW : Nat → BitVec 64 := fun i => xWord mabi ms i
   let m' := xentryState Arch.a64 xW (prog.nparams f) m₁
-  have xpost : XEntryPost Arch.a64 xW (prog.nparams f) m₁ m' :=
-    xentryPost_exists Arch.a64 a64_cArgs_nodup xW (by simp [Arch.a64]; exact stub.1) m₁
+  have xpost : XEntryPost Arch.a64 mabi ms.proc.ctxAddr (ctxWord mabi ms .xExtra) xW
+      (prog.nparams f) m₁ m' :=
+    xentryPost_exists Arch.a64 mabi ms.proc.ctxAddr a64_cArgs_nodup xW
+      (by simp [Arch.a64]; exact stub.1) stub.2.1 m₁
   have room' : ms.stackLo.toNat + Arch.a64.raPush ≤ (ms.m.regs Arch.a64.spReg).toNat := room
   have edge := MachEvStep.callInd (arch := Arch.a64) (abi := mabi) (tbl := tbl)
     (runtime := runtime) running hop hfun inb room' (a64CallM_post ms.m _ _) xpost
@@ -280,7 +282,8 @@ theorem callIndGen_planA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.p
   have r28 : m₁.regs 28 = ms.proc.ctxAddr := by
     simp only [m₁, a64CallM]; rw [Function.update_of_ne (by decide)]; exact rel.ctx
   obtain ⟨y, ypc, regs2, hlane⟩ := xentry_laneA64 (reds := reds) (abi := abi) (relocs := relocs)
-    quiet pcOf (x₁ := x₁) stub regs1 r28 (xWords := xW) (fun _ _ => rfl)
+    quiet pcOf (x₁ := x₁) stub regs1 r28 (xWords := xW)
+    (fun i hi => by simp only [xW]; rw [xWord_lt (by have := stub.2.1; omega)]; rfl)
   have sp' : m'.regs 31 = ms.m.regs 31 := by
     rw [xentryState_keep (by simp [Arch.a64])]
     simp [m₁, a64CallM, Function.update]
@@ -360,17 +363,20 @@ theorem tailIndGen_planA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.p
     rw [codeAt_head hc] at hf; cases hf
     rw [hd] at hd'; cases hd')
   let m₁ := a64TailM ms.m (prog.consts f)
-  let xW : Nat → BitVec 64 := fun i => ctxWord mabi ms (.xReg i)
+  let xW : Nat → BitVec 64 := fun i => xWord mabi ms i
   let m' := xentryState Arch.a64 xW (prog.nparams f) m₁
-  have xpost : XEntryPost Arch.a64 xW (prog.nparams f) m₁ m' :=
-    xentryPost_exists Arch.a64 a64_cArgs_nodup xW (by simp [Arch.a64]; exact stub.1) m₁
+  have xpost : XEntryPost Arch.a64 mabi ms.proc.ctxAddr (ctxWord mabi ms .xExtra) xW
+      (prog.nparams f) m₁ m' :=
+    xentryPost_exists Arch.a64 mabi ms.proc.ctxAddr a64_cArgs_nodup xW
+      (by simp [Arch.a64]; exact stub.1) stub.2.1 m₁
   have edge : MachEvStep Arch.a64 mabi prog tbl runtime ms []
       { ms with m := m', func := f, entered := false } :=
     MachEvStep.tailInd running hop hfun inb (a64TailM_post ms.m _) xpost
   have regs1 : RegsRel m₁ x₁ := a64TailM_rel _ regs flagless
   have r28 : m₁.regs 28 = ms.proc.ctxAddr := rel.ctx
   obtain ⟨y, ypc, regs2, hlane⟩ := xentry_laneA64 (reds := reds) (abi := abi) (relocs := relocs)
-    quiet pcOf (x₁ := x₁) stub regs1 r28 (xWords := xW) (fun _ _ => rfl)
+    quiet pcOf (x₁ := x₁) stub regs1 r28 (xWords := xW)
+    (fun i hi => by simp only [xW]; rw [xWord_lt (by have := stub.2.1; omega)]; rfl)
   have sp' : m'.regs 31 = ms.m.regs 31 := by
     rw [xentryState_keep (by simp [Arch.a64])]; rfl
   have rel2 : A64Rel mabi prog { ms with m := m', func := f, entered := false } y := by
