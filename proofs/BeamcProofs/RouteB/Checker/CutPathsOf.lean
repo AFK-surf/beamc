@@ -1,5 +1,6 @@
 import BeamcProofs.RouteB.Checker.CutStepGlue
 import BeamcProofs.CertCheck.CutShape
+import BeamcProofs.CertCheck.CutEndLabel
 
 /-!
 # `PathsOf`: the cut hop's listed paths are the certificate's (LV, `cut_sound` rank / determined)
@@ -39,21 +40,21 @@ variable {World : Type}
 /-- The path moves the src: it walks a src block, or it does not end at a block edge. -/
 def movesOf (pc : opt_verify.cut.PathCert) : Bool := !pc.f_blocks.val.isEmpty
 
-/-- The cut a path ends at: the first cut of its end block (`0` when it does not end at a block). -/
-def endCutOf (cut : opt_verify.cut.CutCert) (pc : opt_verify.cut.PathCert) : Nat :=
-  match pc.«end» with
-  | .Block t => cut.cuts.val.findIdx (fun c => c.2 == t)
-  | _ => 0
+/-- The cut a path ends at: the checker's own end cut, `find_cut` of the tgt end label at the
+trace's last step (`CutEndLabel.endCutOfTrace`; `0` for a path that does not end at an edge). -/
+noncomputable abbrev endCutOf (cut : opt_verify.cut.CutCert) (s : opt_verify.seg.Segment)
+    (tr : List (Nat × Nat)) : Nat :=
+  BeamcProofs.CertCheck.CutEndLabel.endCutOfTrace cut s tr
 
 /-- The rank of cut `c` in the certificate (`0` past the table). -/
 def cutRankOf (X : CutCtx World) (c : Nat) : Nat := ((X.cert.cut_rank.val[c]?).map (·.val)).getD 0
 
 /-- The `CPath` of certificate path `pc`, started at cut `ci`, read off its arm trace `tr` in
 segment `s`. -/
-def cpathOf (cut : opt_verify.cut.CutCert) (s : opt_verify.seg.Segment)
+noncomputable def cpathOf (cut : opt_verify.cut.CutCert) (s : opt_verify.seg.Segment)
     (pc : opt_verify.cut.PathCert) (ci : Nat) (tr : List (Nat × Nat)) : CPath where
   shape := { len := tr.length, src := srcAt s tr (movesOf pc), startCut := ci,
-             endCut := endCutOf cut pc }
+             endCut := endCutOf cut s tr }
   choice := choiceAt tr
 
 /-- **The listed paths are the certificate's.** -/
@@ -98,7 +99,7 @@ theorem determined_of_pathsOf {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.
     (fun ha => by obtain rfl := uniq ha; rfl) l1 l2 hch
   refine ⟨hsrc, hlen, fun h => ?_⟩
   obtain rfl := uniq (hend h)
-  rfl
+  rw [BeamcProofs.CertCheck.CutEndLabel.armRun_func r1 r2 rfl]
 
 
 theorem valid_ne_format : opt_verify.VALID ≠ certcheck.CC_FORMAT := by
@@ -157,8 +158,9 @@ theorem src_walk_empty {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt
 
 /-- **Rule 2 for the cut hop** (`RankOb`): every listed path is shorter than `M`, and a path whose
 src never progresses ends at a cut of lower rank. Premises: every listed path is accepted by some
-run (`CHECKMACH-ALL-PATHS`, the `check_mach_listed` loop; LV), a src block has at most one cut
-(`CUT-BLOCK-UNIQUE`, rule 1; LV), and `M` above every length (the composition's choice). -/
+run (`CHECKMACH-ALL-PATHS`, the `check_mach_listed` loop; LV) and `M` above every length (the
+composition's choice). The end cut is the checker's own (`find_cut` of the walk's end label, which
+`walk_end` ties to the trace's last step), so no uniqueness of a src block's cut is needed. -/
 theorem rank_of_pathsOf {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
     {paths : List CPath} {M : Nat}
     {Exit : BeamcProofs.Spec.FullMachine.State World → BeamcProofs.Sim.MachEv.State World → Prop}
@@ -166,8 +168,6 @@ theorem rank_of_pathsOf {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
     (acc : ∀ x ci, PathOfCut X.cert.cut x ci →
       ∃ (pi ci' : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64),
         pi.val = x ∧ ci'.val = ci ∧ Accepted X pi ci' ar0 w0)
-    (uniqB : ∀ a b (ha : a < X.cert.cut.cuts.val.length) (hb : b < X.cert.cut.cuts.val.length),
-      (X.cert.cut.cuts.val[a]).2 = (X.cert.cut.cuts.val[b]).2 → a = b)
     (lenM : ∀ p ∈ paths, p.shape.len < M) :
     CutCompose.RankOb (cutChecked X mabi paths M (cutRankOf X) Exit) := by
   intro p hp
@@ -179,22 +179,32 @@ theorem rank_of_pathsOf {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
     simpa [movesOf] using hm
   obtain ⟨pi, ci', ar0, w0, rfl, rfl, ar', w', hacc⟩ := acc _ _ po
   obtain ⟨hpc, hpx, hseg, hk, ar4, w1, st, env, rd, l0, lits, bf, ar2, arS, ar3, ps0, br, ar5, w2,
-    st3, ps, cur, tend, mem, heap, heap0, ar7, fo, ar8, ps1, w3, -, -, -, -, -, -, -, -, -, hsw,
+    st3, ps, cur, tend, mem, heap, heap0, ar7, fo, ar8, ps1, w3, hloop, -, -, -, -, -, -, -, -, hsw,
     hend⟩ := BeamcProofs.CertCheck.PathRank.path_valid hacc
   rcases src_walk_empty hsw he with ⟨tb, a, rfl, hblk⟩ | ⟨c, rfl, hc⟩
-  · rcases hend with ⟨_, he'⟩ | ⟨_, _, he'⟩ | he' | ⟨t', a', he', hb', ec, hec, hcut, -, hrank⟩
+  · rcases hend with ⟨_, he'⟩ | ⟨_, _, he'⟩ | he' |
+      ⟨t', a', he', hb', ec, hec, hcut, ⟨gb, ws, ecU, htend, hfc, hecv⟩, hrank⟩
     · cases he'
     · cases he'
     · cases he'
     · obtain ⟨h1, h2, hlt⟩ := hrank he
       cases he'
-      have hex : ∃ c ∈ X.cert.cut.cuts.val, (fun c : Std.U32 × Std.U32 => c.2 == tb) c = true :=
-        ⟨_, List.getElem_mem hec, by simp [hcut]⟩
-      have hlt' := List.findIdx_lt_length_of_exists hex
-      have hget := List.findIdx_getElem (w := hlt')
-      have heq : X.cert.cut.cuts.val.findIdx (fun c => c.2 == tb) = ec :=
-        uniqB _ _ hlt' hec (by simp only [beq_iff_eq] at hget; rw [hget, hcut])
-      simp only [endCutOf, hblk, heq, cutRankOf, List.getElem?_eq_getElem h1,
+      -- the walk ends at the trace's last step, at the segment end the checker's `find_cut` reads
+      obtain ⟨n, stp, e, hte, w⟩ := BeamcProofs.CertCheck.CutWalk.path_loop1_walk hloop
+      have c0 : BeamcProofs.CertCheck.CutWalk.CurRun X.segs.val[ci'.val]
+          (alloc.vec.Vec.deref (X.cert.cut.paths.val[pi.val]).g_arms)
+          { step := 0#u32, choice := 0#u32 } t := by
+        unfold BeamcProofs.CertCheck.CutWalk.CurRun
+        simpa using r
+      obtain ⟨hlast, e0, he0, a0, s0, ar1, st1, hres⟩ :=
+        BeamcProofs.CertCheck.CutEndLabel.walk_end w rfl c0
+      rw [htend] at hte
+      cases hte
+      obtain ⟨args, rfl⟩ := BeamcProofs.CertCheck.CutEndLabel.resolveEnd_edge hres
+      have heq : BeamcProofs.CertCheck.CutEndLabel.endCutOfTrace X.cert.cut X.segs.val[ci'.val] t = ec :=
+        BeamcProofs.CertCheck.CutEndLabel.endCutOfTrace_eq ⟨cur.step, gb, ecU, args, hlast, he0, hfc, hecv⟩
+      first | rw [heq] | simp only [endCutOf, heq]
+      simp only [cutRankOf, List.getElem?_eq_getElem h1,
         List.getElem?_eq_getElem h2, Option.map_some, Option.getD_some]
       exact hlt
   · rcases hend with ⟨_, he'⟩ | ⟨_, _, he'⟩ | he' | ⟨_, _, he', -⟩
