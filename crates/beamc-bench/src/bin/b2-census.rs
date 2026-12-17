@@ -25,6 +25,12 @@
 //! `#prim` breaks the functions relocating against `beamrt_prim_thunk` down by the `PrimOp`
 //! kinds of their descriptor table.
 //! Also per function: `saved_csr_mask` and the safepoint count of its selected code (`csr_sp`).
+//!
+//! `B2_CUT_SWITCH=1` (CUT-SWITCH, measurement only): the selection gate is Route B instead of
+//! the strict linear checker: per function, the oracle's certificate (`cut_cert::cut_certs`;
+//! `no-cert:<why>` when its search finds none), then core's own check on the segments it
+//! produces (`certcheck_mach::check_function_cut`; `check_mach:<code>` when refused); (b1) is
+//! `compile_program_certified_cut` with those certificates. `#cut` lines count the three classes.
 
 use beamc_bench::headline::{selected_program, Verdict};
 use beamc_core::beam::{check_fragment, decode_module, opcodes::OP_FUNC_INFO, take_reflection_chunks, BeamArg, BeamProgram};
@@ -221,6 +227,12 @@ fn main() {
         *relro.entry(r.symbol.clone()).or_default() += 1;
     }
 
+    // CUT-SWITCH: Route B's verdict per function (all of them, not the first refusal).
+    let cut = std::env::var("B2_CUT_SWITCH").ok().as_deref() == Some("1");
+    let (cut_certs, cut_why) = if cut { beamc_oracle::cut_cert::cut_certs_any(&s.low, &s.mach) } else { (Vec::new(), Vec::new()) };
+    let cut_sigs: Vec<(u32, u32)> = s.mach.functions.iter().map(|m| (m.nparams, m.nrets)).collect();
+    let mut cut_count: BTreeMap<String, usize> = BTreeMap::new();
+
     let mut o = String::new();
     let _ = writeln!(o, "name\tmodule_info\tmodule\tnarrow\tlower_rt\tselection\tunmodeled_relocs\tsaved_csr_mask\tsafepoints\tfn_ok\tb2\tthunks\tprims");
     let (mut total, mut n_fn, mut n_b2, mut n_csr) = (0usize, 0usize, 0usize, 0usize);
@@ -246,10 +258,31 @@ fn main() {
             Verdict::Accept => "accept".to_string(),
             Verdict::Reject(r) => r.replace('\t', " "),
         };
-        let sel = match linear_check_certified(&s.low, i, target, &s.mach.functions[i], &s.match_ctx) {
-            LinearVerdict::Accepted(_) => "accept".to_string(),
-            LinearVerdict::Uncovered(why) => format!("uncovered:{why}"),
-            LinearVerdict::Mismatch { why, .. } => format!("mismatch:{why}"),
+        let sel = if cut {
+            let v = match cut_why.get(i) {
+                Some(Some(why)) => format!("no-cert:{why}"),
+                Some(None) => {
+                    let code = beamc_core::certcheck_mach::check_function_cut(&s.low, target, &s.mach, &cut_certs, &cut_sigs, i);
+                    if code == beamc_core::opt_verify::VALID {
+                        "accept".to_string()
+                    } else {
+                        format!("check_mach:{}", beamc_oracle::cut_cert::code_name(code))
+                    }
+                }
+                None => "no-cert:missing".to_string(),
+            };
+            if !mi {
+                let class = if v == "accept" { "accept" } else if v.starts_with("no-cert:") { "no-cert" } else { "check_mach" };
+                *cut_count.entry(class.to_string()).or_default() += 1;
+                *cut_count.entry(format!("reason:{v}")).or_default() += 1;
+            }
+            v
+        } else {
+            match linear_check_certified(&s.low, i, target, &s.mach.functions[i], &s.match_ctx) {
+                LinearVerdict::Accepted(_) => "accept".to_string(),
+                LinearVerdict::Uncovered(why) => format!("uncovered:{why}"),
+                LinearVerdict::Mismatch { why, .. } => format!("mismatch:{why}"),
+            }
         };
         let oks = [nb == 0, lower == "accept", sel == "accept", relocs[i].is_empty()];
         let fn_ok = oks.iter().all(|x| *x);
@@ -330,6 +363,9 @@ fn main() {
     for (k, n) in ["narrow", "lower_rt", "selection", "relocs"].iter().enumerate() {
         let _ = writeln!(o, "#count\tstage:{n}\t{}", stage_ok[k]);
     }
+    for (k, n) in &cut_count {
+        let _ = writeln!(o, "#cut\t{k}\t{n}\t(functions, module_info excluded)");
+    }
     let _ = writeln!(o, "#check\tnarrow_report agrees with check_narrow on the program and on {} modules alone ({} clear)", agree.0, agree.1);
     let _ = writeln!(o, "#pool\t{}\t(literal pool nodes: {})", if nr.pool { "refused" } else { "clear" }, lifted.literals.len());
     let _ = writeln!(o, "#count\tcsr_sp\t{n_csr}\t(saved_csr_mask != 0 and a safepoint)");
@@ -397,10 +433,24 @@ fn main() {
         }
     );
     // (b1): the certified build itself, end to end.
-    let w = beamc_oracle::analyze_program_for(&beam, &lifted, target);
-    let b1 = match beamc_core::compile_program_certified(&slices, target, &w) {
-        Ok(_) => "binary".to_string(),
-        Err(e) => format!("refused: {}: {}", e.stage, e.message),
+    let mut w = beamc_oracle::analyze_program_for(&beam, &lifted, target);
+    let b1 = if cut {
+        // The program core will select, certified by the oracle (as the driver's `--cut-switch`).
+        match beamc_core::certified_selection(&slices, target, &w) {
+            Ok((low, mach)) => {
+                w.cut_certs = beamc_oracle::cut_cert::cut_certs_any(&low, &mach).0;
+                match beamc_core::compile_program_certified_cut(&slices, target, &w) {
+                    Ok(_) => "binary".to_string(),
+                    Err(e) => format!("refused: {}: {}", e.stage, e.message),
+                }
+            }
+            Err(e) => format!("refused: {}: {}", e.stage, e.message),
+        }
+    } else {
+        match beamc_core::compile_program_certified(&slices, target, &w) {
+            Ok(_) => "binary".to_string(),
+            Err(e) => format!("refused: {}: {}", e.stage, e.message),
+        }
     };
     let _ = writeln!(o, "#b1\t{b1}");
     print!("{o}");

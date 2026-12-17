@@ -1887,6 +1887,21 @@ pub fn certified_build() -> bool {
     CERTIFIED_BUILD.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+static CUT_SWITCH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// CUT-SWITCH (`--cut-switch` with `--certified`; feature switch until the Lean composition
+/// lands): the certified build accepts selection by Route B (core
+/// `compile_program_certified_cut`, the witness carrying `beamc-oracle::cut_cert`'s certificates)
+/// instead of the strict linear checker. Such an artifact is not covered by the headline theorem
+/// (`Stmt.endToEnd` is stated for the switch off).
+pub fn set_cut_switch(on: bool) {
+    CUT_SWITCH.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn cut_switch() -> bool {
+    CUT_SWITCH.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// A certified build uses no build cache: every cached artifact (IRC witnesses, whole-program
 /// and pre-tree-shake objects, link cache, `v3_cache`, `backend_cache`, Wasm modules) lives in
 /// one `cas::Cas`, so a certified build with a cache is an error, never a silent cache bypass.

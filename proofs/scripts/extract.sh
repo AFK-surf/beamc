@@ -538,6 +538,7 @@ extract_orch() {
     --opaque crate::mach::select_and_validate_mode \
     --opaque crate::mach::match_read::facts::compute_match_ctx_params_with_external \
     --opaque crate::mach_verify::linear::check_program_strict \
+    --opaque crate::certcheck_mach::path_check::check_program_cut \
     --opaque crate::encode::verify::verify_encoded_layout \
     --opaque crate::encode::verify::verify_encoded_layout_certified \
     --opaque crate::encode::verify::export_table_offset \
