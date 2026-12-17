@@ -14,6 +14,15 @@
 //!   is accepted by the checker with the certificate built from `sim`'s trace (completeness
 //!   of the checker against the engine on these inputs);
 //! * behaviour-changing mutants checked with the unmutated run's certificate are rejected.
+//!
+//! The same walk also runs, on the same load and optimizer run of each module (formerly each
+//! its own corpus walk: `opt_cut_structure`, `wf_prim_rules`, `same_block_corpus`):
+//! * `cut_structure`: for every function, the identity certificate is structurally valid and
+//!   each of a fixed set of corruptions of it is rejected with the expected code;
+//! * `wf_stages`: every stage boundary of the optimizer passes `wf::check_program` (the
+//!   optimizer run is that staged run, the same program `optimize_program_with_stats` gives);
+//! * `same_block`: `opt_verify::shape::same_block` is the derived `==` on every block pair of
+//!   each lifted function and its optimized version, and on single-field mutants.
 
 use beamc_core::beam::{decode_module, BeamProgram};
 use beamc_core::certfmt::{self, Cert};
@@ -25,12 +34,18 @@ use beamc_core::ssa::{lift_program, PrimOp, SsaFunction, SsaInstr, SsaTerm, ValT
 use std::collections::BTreeMap;
 use std::path::Path;
 
-fn load(p: &Path) -> Option<(Vec<SsaFunction>, Vec<SsaFunction>)> {
+mod cut_structure;
+mod same_block;
+mod wf_stages;
+
+/// Lifted and optimized functions of one module (`None`: it does not decode or lift). The
+/// optimizer runs as `wf_stages::run` (counted in `wf`); its `Err` gives no optimized functions.
+fn load(p: &Path, wf: &mut wf_stages::Count) -> Option<(Vec<SsaFunction>, Vec<SsaFunction>)> {
     let bytes = std::fs::read(p).ok()?;
     let beam = BeamProgram { modules: vec![decode_module(&bytes).ok()?] };
     let ssa = lift_program(&beam).ok()?;
     let w = beamc_oracle::plan_program(&beam, &ssa);
-    let out = opt::optimize_program_with_stats(&ssa, &w).ok().map(|(p, _)| p.functions).unwrap_or_default();
+    let out = wf_stages::run(wf, &ssa, &w).map(|p| p.functions).unwrap_or_default();
     Some((ssa.functions, out))
 }
 
@@ -445,14 +460,38 @@ fn identity_and_cfg_preserving_passes_validate() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut c = Count::default();
     let mut cc = CcCount::default();
+    let mut st = cut_structure::Count::default();
+    let mut wf = wf_stages::Count::default();
+    let mut sb = same_block::Count::default();
+    let bump = same_block::bump();
+    let mut programs = 0;
     let t0 = std::time::Instant::now();
     for p in beams(&root) {
-        if let Some((lifted, optimized)) = load(&p) {
+        if let Some((lifted, optimized)) = load(&p, &mut wf) {
+            programs += 1;
             for f in lifted.iter().chain(optimized.iter()) {
+                cut_structure::one(&mut st, f);
                 one(&mut c, &mut cc, f);
             }
+            let module = p.strip_prefix(&root).unwrap_or(&p).display().to_string();
+            same_block::check(&mut sb, &module, &lifted, &optimized, &bump);
         }
     }
+    eprintln!("wf repo corpus: {programs} programs, {} checks, {} rejections", wf.checks, wf.rejections());
+    wf.report_and_assert();
+    sb.report_and_assert();
+    eprintln!(
+        "cut structure: {} functions, identity valid {}, {} corruptions checked, {} misses",
+        st.funcs,
+        st.identity_ok,
+        st.corrupt_checked,
+        st.misses.len()
+    );
+    for m in &st.misses {
+        eprintln!("  MISS {m}");
+    }
+    assert!(st.misses.is_empty());
+    assert!(st.funcs > 0);
     eprintln!("cut sim: {} functions, {} mutants, {:.1}s", c.funcs, c.mutants, t0.elapsed().as_secs_f64());
     for ((what, code), n) in &c.codes {
         eprintln!("  {what:>20} code {code:>2}: {n}");
