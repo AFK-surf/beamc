@@ -199,12 +199,12 @@ theorem gt_alloc_at {ar : Arena} {ps : certcheck_mach.path_check.P} {h : U32} {o
 theorem gt_awl0 {ar : Arena} {v : alloc.vec.Vec U32} {v1 : alloc.vec.Vec Bool}
     {l : certcheck_word.Lits} {v2 : alloc.vec.Vec (U32 × U32 × Bool × U32)}
     {v3 : alloc.vec.Vec certcheck_mach.path_check.Bar} {i i1 i2 : Usize} {i3 i4 : U32}
-    {v4 : alloc.vec.Vec (U32 × U32 × Usize)} {v5 : alloc.vec.Vec (U32 × U8 × U32)} {i5 i6 : U32}
+    {v4 : alloc.vec.Vec (U32 × U32 × Usize)} {v5 : alloc.vec.Vec (U32 × U8 × U32)} {i5 i6 : U32} {i7 : I64}
     {v6 : alloc.vec.Vec (U32 × alloc.vec.Vec U32)} {v7 : alloc.vec.Vec (U32 × Bool)}
     {v8 : alloc.vec.Vec (U32 × alloc.vec.Vec U32)}
     {work : U64} {want : alloc.vec.Vec U32}
     {size : I64} {found : U32} {c : Usize} :
-    GT ar (certcheck_mach.path_check.alloc_word_loop0 ar v v1 l v2 v3 i i1 i2 i3 i4 v4 v5 i5 i6 v6
+    GT ar (certcheck_mach.path_check.alloc_word_loop0 ar v v1 l v2 v3 i i1 i2 i3 i4 v4 v5 i5 i6 i7 v6
       v7 v8 work want size found c) (fun x => x.1) := by
   unfold certcheck_mach.path_check.alloc_word_loop0
   have sp1 := @gt_alloc_at
@@ -218,12 +218,12 @@ theorem gt_awl0 {ar : Arena} {v : alloc.vec.Vec U32} {v1 : alloc.vec.Vec Bool}
 theorem gt_awl1 {ar : Arena} {v : alloc.vec.Vec U32} {v1 : alloc.vec.Vec Bool}
     {l : certcheck_word.Lits} {v2 : alloc.vec.Vec (U32 × U32 × Bool × U32)}
     {v3 : alloc.vec.Vec certcheck_mach.path_check.Bar} {i i1 i2 : Usize} {i3 i4 : U32}
-    {v4 : alloc.vec.Vec (U32 × U32 × Usize)} {v5 : alloc.vec.Vec (U32 × U8 × U32)} {i5 i6 : U32}
+    {v4 : alloc.vec.Vec (U32 × U32 × Usize)} {v5 : alloc.vec.Vec (U32 × U8 × U32)} {i5 i6 : U32} {i7 : I64}
     {v6 : alloc.vec.Vec (U32 × alloc.vec.Vec U32)} {v7 : alloc.vec.Vec (U32 × Bool)}
     {v8 : alloc.vec.Vec (U32 × alloc.vec.Vec U32)}
     {work : U64} {want : alloc.vec.Vec U32}
     {size : I64} {found : U32} {c : Usize} :
-    GT ar (certcheck_mach.path_check.alloc_word_loop1 ar v v1 l v2 v3 i i1 i2 i3 i4 v4 v5 i5 i6 v6
+    GT ar (certcheck_mach.path_check.alloc_word_loop1 ar v v1 l v2 v3 i i1 i2 i3 i4 v4 v5 i5 i6 i7 v6
       v7 v8 work want size found c) (fun x => x.1) := by
   unfold certcheck_mach.path_check.alloc_word_loop1
   have sp1 := @gt_alloc_at
