@@ -132,6 +132,30 @@ impl Eplus {
 }
 
 impl Cov {
+    /// Adds the tally of the next module of a sequential replay: the same counts and the same
+    /// (capped) miss lists as one context replaying both.
+    fn append(&mut self, o: Cov) {
+        self.calls += o.calls;
+        self.changed += o.changed;
+        self.complete += o.complete;
+        self.certs += o.certs;
+        self.cert_valid += o.cert_valid;
+        self.declined += o.declined;
+        self.gen_ns += o.gen_ns;
+        self.check_ns += o.check_ns;
+        self.bytes += o.bytes;
+        self.ep.merge(o.ep);
+        for (k, v) in o.vcodes {
+            *self.vcodes.entry(k).or_default() += v;
+        }
+        for (k, v) in o.why {
+            *self.why.entry(k).or_default() += v;
+        }
+        capped(&mut self.misses, o.misses, 20);
+        capped(&mut self.cert_misses, o.cert_misses, 20);
+        capped(&mut self.vmisses, o.vmisses, 5);
+    }
+
     fn merge(&mut self, o: Cov) {
         self.calls += o.calls;
         self.changed += o.changed;
@@ -860,6 +884,53 @@ struct Ctx {
     quick: bool,
     /// Quick mode: functions whose replay differs from the production optimizer's output.
     diverged: u64,
+    /// `Some`: the mutant checks are collected here and run after the replay (`Deferred`);
+    /// `None`: they run inline, seeded with this context's own changed counts.
+    deferred: Option<Vec<Deferred>>,
+}
+
+/// A no-panic check on the mutants of a changed output. Its seed is the pass's changed count
+/// at that point of a sequential replay of the corpus: `n` within the module, plus the changed
+/// counts of the modules before it (known once every module has replayed, in any order).
+enum Deferred {
+    Check { pass: usize, n: u64, f: SsaFunction, g: SsaFunction, derive: Derive },
+    Spec { n: u64, f: SsaFunction, g: SsaFunction, created: Vec<SsaFunction>, first: u32 },
+}
+
+impl Deferred {
+    /// Runs the check with the changed counts `before` of the modules before this one; returns
+    /// the number of mutants.
+    fn run(&self, module: &str, before: &[u64]) -> u64 {
+        match self {
+            Deferred::Check { pass, n, f, g, derive } => mutant_checks(module, *pass, before[*pass] + n, f, g, *derive),
+            Deferred::Spec { n, f, g, created, first } => spec_mutant_checks(module, before[7] + n, f, g, created, *first),
+        }
+    }
+}
+
+/// `derive(f, m)` does not panic on the mutants of `g` (pass `pass`, `n`th changed call).
+fn mutant_checks(module: &str, pass: usize, n: u64, f: &SsaFunction, g: &SsaFunction, derive: Derive) -> u64 {
+    let ms = mutants(g, n.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+    for (k, m) in ms.iter().enumerate() {
+        no_panic(&format!("{} mutant {k} of {module}", PASSES[pass]), || derive(f, m));
+    }
+    ms.len() as u64
+}
+
+/// `derive_spec_loops` does not panic on the mutants of `g` and of the first resume function.
+fn spec_mutant_checks(module: &str, n: u64, f: &SsaFunction, g: &SsaFunction, created: &[SsaFunction], first: u32) -> u64 {
+    let seed = n.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    let ms = mutants(g, seed);
+    for (k, m) in ms.iter().enumerate() {
+        no_panic(&format!("spec_loops mutant {k} of {module}"), || derive::derive_spec_loops(f, m, created, first));
+    }
+    let rs = mutants(&created[0], seed ^ 1);
+    for (k, m) in rs.iter().enumerate() {
+        let mut c = created.to_vec();
+        c[0] = m.clone();
+        no_panic(&format!("spec_loops resume-fn mutant {k} of {module}"), || derive::derive_spec_loops(f, g, &c, first));
+    }
+    (ms.len() + rs.len()) as u64
 }
 
 /// One CFG-preserving stage over the corpus.
@@ -884,7 +955,36 @@ struct SameCov {
     ep: Eplus,
 }
 
+/// `to` extended with `from` up to `cap` entries (the cap the replay pushes with).
+fn capped(to: &mut Vec<String>, from: Vec<String>, cap: usize) {
+    let room = cap.saturating_sub(to.len());
+    to.extend(from.into_iter().take(room));
+}
+
 impl SameCov {
+    /// As `Cov::append`.
+    fn append(&mut self, o: SameCov) {
+        self.calls += o.calls;
+        self.changed += o.changed;
+        self.cfg_changed += o.cfg_changed;
+        self.valid += o.valid;
+        self.gen_ns += o.gen_ns;
+        self.check_ns += o.check_ns;
+        self.bytes += o.bytes;
+        self.ep.merge(o.ep);
+        for (k, v) in o.codes {
+            *self.codes.entry(k).or_default() += v;
+        }
+        for (k, v) in o.vcodes {
+            *self.vcodes.entry(k).or_default() += v;
+        }
+        for (k, v) in o.why {
+            *self.why.entry(k).or_default() += v;
+        }
+        capped(&mut self.misses, o.misses, 5);
+        capped(&mut self.vmisses, o.vmisses, 5);
+    }
+
     fn merge(&mut self, o: SameCov) {
         self.calls += o.calls;
         self.changed += o.changed;
@@ -1018,8 +1118,11 @@ impl Ctx {
         // not panic.
         if !self.quick {
             let _ = derive(g, f);
-            for (k, m) in mutants(g, cov.changed.wrapping_mul(0x9e37_79b9_7f4a_7c15)).iter().enumerate() {
-                no_panic(&format!("{} mutant {k} of {}", PASSES[pass], self.module), || derive(f, m));
+            match &mut self.deferred {
+                Some(d) => d.push(Deferred::Check { pass, n: cov.changed, f: f.clone(), g: g.clone(), derive }),
+                None => {
+                    mutant_checks(&self.module, pass, cov.changed, f, g, derive);
+                }
             }
         }
         let t0 = std::time::Instant::now();
@@ -1028,7 +1131,7 @@ impl Ctx {
         if let Ok(dir) = std::env::var("P4_DUMPU") {
             if !h.unroll.is_empty() {
                 let _ = std::fs::create_dir_all(&dir);
-                let p = Path::new(&dir).join(format!("unroll_{}.txt", cov.changed));
+                let p = Path::new(&dir).join(format!("unroll_{}_{}.txt", self.module.replace('/', "_"), cov.changed));
                 let _ = std::fs::write(&p, format!("{} fun_atom {}\n== f ==\n{f:#?}\n== g ==\n{g:#?}\n", self.module, f.fun_atom));
             }
         }
@@ -1106,14 +1209,11 @@ impl Ctx {
         cov.changed += 1;
         let _ = derive::derive_spec_loops(g, f, created, first);
         let _ = derive::derive_spec_loops(f, g, &created[..created.len() - 1], first);
-        let seed = cov.changed.wrapping_mul(0x9e37_79b9_7f4a_7c15);
-        for (k, m) in mutants(g, seed).iter().enumerate() {
-            no_panic(&format!("spec_loops mutant {k} of {}", self.module), || derive::derive_spec_loops(f, m, created, first));
-        }
-        for (k, m) in mutants(&created[0], seed ^ 1).iter().enumerate() {
-            let mut c = created.to_vec();
-            c[0] = m.clone();
-            no_panic(&format!("spec_loops resume-fn mutant {k} of {}", self.module), || derive::derive_spec_loops(f, g, &c, first));
+        match &mut self.deferred {
+            Some(d) => d.push(Deferred::Spec { n: cov.changed, f: f.clone(), g: g.clone(), created: created.to_vec(), first }),
+            None => {
+                spec_mutant_checks(&self.module, cov.changed, f, g, created, first);
+            }
         }
         for wrong in [0, first.wrapping_add(1), u32::MAX] {
             no_panic("spec_loops first_id", || derive::derive_spec_loops(f, g, created, wrong));
@@ -1340,25 +1440,93 @@ fn report(name: &str, c: &Cov) -> bool {
     c.complete == c.changed && c.cert_valid == c.certs
 }
 
+/// Replays one module of the corpus with deferred mutant checks; `None` if it does not decode
+/// or lift (not counted).
+fn replay_module(root: &Path, path: &Path) -> Option<Ctx> {
+    let bytes = std::fs::read(path).ok()?;
+    let m = decode_module(&bytes).ok()?;
+    let beam = BeamProgram { modules: vec![m] };
+    let ssa = lift_program(&beam).ok()?;
+    let w = beamc_oracle::plan_program(&beam, &ssa);
+    let mut ctx = Ctx {
+        tally: (0..PASSES.len()).map(|_| Cov::default()).collect(),
+        module: path.strip_prefix(root).unwrap_or(path).display().to_string(),
+        facts: None,
+        same: Vec::new(),
+        quick: false,
+        diverged: 0,
+        deferred: Some(Vec::new()),
+    };
+    replay(&mut ctx, &ssa, &w);
+    Some(ctx)
+}
+
+/// Runs `work(i)` for every `i` in `order` on up to 8 threads, each taking the next index from
+/// a shared counter; the results come back indexed by `i`.
+fn par_indexed<T: Send>(n: usize, order: &[usize], work: impl Fn(usize) -> T + Sync) -> Vec<Option<T>> {
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let mut out: Vec<Option<T>> = (0..n).map(|_| None).collect();
+    std::thread::scope(|s| {
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                s.spawn(|| {
+                    let mut done = Vec::new();
+                    while let Some(&i) = order.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                        done.push((i, work(i)));
+                    }
+                    done
+                })
+            })
+            .collect();
+        for w in workers {
+            for (i, r) in w.join().unwrap_or_else(|e| std::panic::resume_unwind(e)) {
+                out[i] = Some(r);
+            }
+        }
+    });
+    out
+}
+
 #[test]
 fn derived_hints_are_complete_on_the_repo_corpus() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let files = corpus(&root);
     assert!(files.len() >= 100, "corpus not found ({} files)", files.len());
-    let mut ctx = Ctx { tally: (0..PASSES.len()).map(|_| Cov::default()).collect(), module: String::new(), facts: None, same: Vec::new(), quick: false, diverged: 0 };
+    // Modules replay side by side, largest first (their sizes differ a lot); the tallies are
+    // added in corpus order, so the counts and miss lists are those of one sequential replay.
+    let mut order: Vec<usize> = (0..files.len()).collect();
+    order.sort_by_key(|&i| std::cmp::Reverse(std::fs::metadata(&files[i]).map_or(0, |m| m.len())));
+    let runs = par_indexed(files.len(), &order, |i| replay_module(&root, &files[i]));
+    let mut tally: Vec<Cov> = (0..PASSES.len()).map(|_| Cov::default()).collect();
+    let mut same: Vec<SameCov> = Vec::new();
     let mut modules = 0;
-    for path in &files {
-        let Ok(bytes) = std::fs::read(path) else { continue };
-        let Ok(m) = decode_module(&bytes) else { continue };
-        let beam = BeamProgram { modules: vec![m] };
-        let Ok(ssa) = lift_program(&beam) else { continue };
-        let w = beamc_oracle::plan_program(&beam, &ssa);
-        ctx.module = path.strip_prefix(&root).unwrap_or(path).display().to_string();
-        replay(&mut ctx, &ssa, &w);
+    // Mutant checks with the changed counts of the modules before theirs.
+    let mut deferred: Vec<(String, Vec<u64>, Deferred)> = Vec::new();
+    for ctx in runs.into_iter().flatten().flatten() {
         modules += 1;
+        let before: Vec<u64> = tally.iter().map(|c| c.changed).collect();
+        for d in ctx.deferred.into_iter().flatten() {
+            deferred.push((ctx.module.clone(), before.clone(), d));
+        }
+        for (k, c) in ctx.tally.into_iter().enumerate() {
+            tally[k].append(c);
+        }
+        for c in ctx.same {
+            match same.iter().position(|x| x.name == c.name) {
+                Some(k) => same[k].append(c),
+                None => same.push(c),
+            }
+        }
     }
+    let order: Vec<usize> = (0..deferred.len()).collect();
+    let mutants: u64 = par_indexed(deferred.len(), &order, |i| deferred[i].2.run(&deferred[i].0, &deferred[i].1))
+        .into_iter()
+        .flatten()
+        .sum();
     eprintln!("modules replayed: {modules} of {}", files.len());
-    for c in &ctx.same {
+    eprintln!("mutant checks: {} changed outputs, {mutants} mutants", deferred.len());
+    for c in &same {
         eprintln!(
             "same-cfg {}: calls {} changed {} cfg_changed {} valid {} rejected {:?} validate_cut {:?}",
             c.name, c.calls, c.changed, c.cfg_changed, c.valid, c.codes, c.vcodes
@@ -1372,8 +1540,8 @@ fn derived_hints_are_complete_on_the_repo_corpus() {
     }
     let mut ok = true;
     for (k, name) in PASSES.iter().enumerate() {
-        ok &= report(name, &ctx.tally[k]);
-        assert!(ctx.tally[k].changed > 0, "{name} never changed a function: the replay does not exercise it");
+        ok &= report(name, &tally[k]);
+        assert!(tally[k].changed > 0, "{name} never changed a function: the replay does not exercise it");
     }
     assert!(ok, "incomplete derived hints");
 }
@@ -1434,6 +1602,7 @@ fn harness() {
                     same: Vec::new(),
                     quick: true,
                     diverged: 0,
+                    deferred: None,
                 };
                 replay(&mut ctx, &ssa, &w);
                 let mut d = done.lock().unwrap();

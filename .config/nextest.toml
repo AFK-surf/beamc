@@ -33,8 +33,8 @@ filter = '''
 threads-required = "num-test-threads"
 priority = -10
 
-# Internal multi-threaded corpus gate (it also carries the object-table corpus gate on the same
-# builds): spawns `available_parallelism().min(8)` threads.
+# Internal multi-threaded corpus gate (it also carries the object-table and fused-liveness corpus
+# gates on the same builds): spawns `available_parallelism().min(8)` threads.
 # Run it early with all test-thread slots so it saturates all cores cleanly without
 # oversubscribing against other heavy corpus tests.
 [[profile.default.overrides]]
@@ -42,12 +42,18 @@ filter = 'binary_id(beamc-driver::verify_switch_tests)'
 threads-required = "num-test-threads"
 priority = 25
 
+# Multi-threaded corpus replay (`available_parallelism().min(8)` threads): like the gate above,
+# all test-thread slots.
+[[profile.default.overrides]]
+filter = 'binary_id(beamc-oracle::opt_hints_corpus) & test(=derived_hints_are_complete_on_the_repo_corpus)'
+threads-required = "num-test-threads"
+priority = 24
+
 # Heavy corpus tests: start them before the serial tmpdir groups and fast unit tests so
 # none of them sits in the tail idling 3 cores before the exclusive timing tests.
 [[profile.default.overrides]]
 filter = '''
   binary_id(beamc-oracle::opt_hints_corpus)
-| binary_id(beamc-driver::fused_liveness_scan)
 | binary_id(beamc-driver::opt_verify_tests)
 | binary_id(beamc-oracle::opt_cut_sim)
 | binary_id(beamc-oracle::whole_program_fallback)

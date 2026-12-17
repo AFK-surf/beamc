@@ -348,9 +348,40 @@ fn compile_ssa_timed_impl(
     witness.drop_owned_in_background();
     t.mark("V5.mach");
     let out = pipeline::encode_program_par_with_options(&mach, target, options)?;
-    drop_in_background(mach);
+    // `compile_beams_with_mach` on this thread keeps the selected program (moved, not copied).
+    let mach = KEEP_MACH.with(|k| match k.borrow_mut().as_mut() {
+        Some(slot) => {
+            *slot = Some(mach);
+            None
+        }
+        None => Some(mach),
+    });
+    if let Some(mach) = mach {
+        drop_in_background(mach);
+    }
     t.mark("V6.encode");
     Ok(out)
+}
+
+std::thread_local! {
+    /// Set by `compile_beams_with_mach` for the build it runs on this thread.
+    static KEEP_MACH: std::cell::RefCell<Option<Option<beamc_core::mach::PhysMachProgram>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// `compile_beams`, also returning the selected (Mach) program the object was encoded from, for
+/// tests that check the selected code of the builds they already make (`None` if the build
+/// selected none on this thread, e.g. a certified build).
+#[doc(hidden)]
+pub fn compile_beams_with_mach(
+    raw: &[&[u8]],
+    target: Target,
+    use_oracle: bool,
+) -> Result<(CompiledProgram, Option<beamc_core::mach::PhysMachProgram>), CompileError> {
+    KEEP_MACH.with(|k| *k.borrow_mut() = Some(None));
+    let r = compile_beams(raw, target, use_oracle);
+    let mach = KEEP_MACH.with(|k| k.borrow_mut().take()).flatten();
+    r.map(|p| (p, mach))
 }
 
 /// Full pipeline for raw `.beam` files: decode + lift (verified core), untrusted

@@ -13,7 +13,12 @@
 //! stack-map, line and primitive tables are the validated ones, plain and with startup glue.
 //! It reuses these builds rather than compiling the corpus a second time; the mutation tests of
 //! the decoder are in `object_tables_tests`.
+//!
+//! They also carry the fused-step liveness and dense-dispatch gate (`fused_liveness`): for every
+//! module of its corpus on Linux x86-64 and AArch64, it scans the selected (Mach) program of
+//! that build (`compile_beams_with_mach`).
 
+mod fused_liveness;
 mod objtab;
 
 use beamc_core::Target;
@@ -106,14 +111,22 @@ fn validator_on_and_off_produce_identical_objects() {
     let missing: Vec<_> = tables_corpus.iter().filter(|f| !corpus.contains(f)).collect();
     assert!(missing.is_empty(), "object-table corpus modules outside the repository corpus: {missing:?}");
     let in_tables: Vec<bool> = corpus.iter().map(|f| tables_corpus.contains(f)).collect();
+    // Likewise the fused-step liveness gate and `fused_liveness::corpus()`.
+    let liveness_corpus: std::collections::BTreeSet<PathBuf> = fused_liveness::corpus().into_iter().collect();
+    let missing: Vec<_> = liveness_corpus.iter().filter(|f| !corpus.contains(f)).collect();
+    assert!(missing.is_empty(), "fused-liveness corpus modules outside the repository corpus: {missing:?}");
+    let in_liveness: Vec<bool> = corpus.iter().map(|f| liveness_corpus.contains(f)).collect();
+    let planted: Vec<fused_liveness::Planted> =
+        fused_liveness::TARGETS.iter().map(|_| fused_liveness::Planted::default()).collect();
     let jobs: Vec<(usize, Target)> =
         (0..raws.len()).flat_map(|i| TARGETS.into_iter().map(move |t| (i, t))).collect();
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
     // Reduction-check sites the validated builds hand out (`CompiledProgram.reds_sites`).
     let sites = std::sync::atomic::AtomicUsize::new(0);
     // Each build's object, and with the switch off, for a module of the object-table corpus, what
-    // the object-table gate found.
-    type Built = (Result<Vec<u8>, String>, Option<objtab::Outcome>);
+    // the object-table gate found, and for a module of the fused-liveness corpus on one of its
+    // targets, what that scan found.
+    type Built = (Result<Vec<u8>, String>, Option<objtab::Outcome>, Option<fused_liveness::Tally>);
     let run_all = |verify: bool| -> Vec<Built> {
         beamc_driver::set_verify_encoded(verify);
         let mut results: Vec<Option<Built>> = (0..jobs.len()).map(|_| None).collect();
@@ -133,12 +146,24 @@ fn validator_on_and_off_produce_identical_objects() {
                 let order = &order;
                 let corpus = &corpus;
                 let in_tables = &in_tables;
+                let in_liveness = &in_liveness;
+                let planted = &planted;
                 workers.push(scope.spawn(move || {
                     let mut out = Vec::new();
                     while let Some(&k) = order.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
                         let (i, target) = jobs[k];
                         let mut tables = None;
-                        let r = beamc_driver::compile_beams(&[&raws[i]], target, true)
+                        let mut liveness = None;
+                        let scan = fused_liveness::TARGETS.iter().position(|&t| t == target).filter(|_| !verify && in_liveness[i]);
+                        let built = match scan {
+                            Some(ti) => beamc_driver::compile_beams_with_mach(&[&raws[i]], target, true).map(|(p, mach)| {
+                                let mach = mach.expect("the build selected a Mach program");
+                                liveness = Some(fused_liveness::check(&corpus[i], target, &mach, &planted[ti]));
+                                p
+                            }),
+                            None => beamc_driver::compile_beams(&[&raws[i]], target, true),
+                        };
+                        let r = built
                             .map_err(|e| format!("{e:?}"))
                             .and_then(|p| {
                                 assert!(verify || p.reds_sites.is_empty(), "reds_sites without validation");
@@ -192,7 +217,7 @@ fn validator_on_and_off_produce_identical_objects() {
                                 }
                                 obj
                             });
-                        out.push((k, (r, tables)));
+                        out.push((k, (r, tables, liveness)));
                     }
                     out
                 }));
@@ -237,5 +262,34 @@ fn validator_on_and_off_produce_identical_objects() {
             .filter_map(|(_, built)| built.1.as_ref())
             .collect();
         objtab::gate(target, &outcomes);
+    }
+
+    // Fused-step liveness gate, per target, over the modules of its corpus that compile.
+    for (ti, &target) in fused_liveness::TARGETS.iter().enumerate() {
+        let tallies: Vec<&fused_liveness::Tally> = jobs
+            .iter()
+            .zip(&off)
+            .filter(|((_, t), _)| *t == target)
+            .filter_map(|(_, built)| built.2.as_ref())
+            .collect();
+        fused_liveness::gate(target, &tallies, &planted[ti]);
+    }
+}
+
+/// The fused-step liveness gate over `corpus()` and the `SCAN_DIRS` trees (e.g. the OTP 29 `lib`
+/// tree): `SCAN_DIRS=… cargo test -p beamc-driver --test verify_switch_tests -- --ignored`.
+#[test]
+#[ignore]
+fn fused_liveness_scan_dirs() {
+    let files = fused_liveness::corpus_with_scan_dirs();
+    for target in fused_liveness::TARGETS {
+        let planted = fused_liveness::Planted::default();
+        let mut tallies = Vec::new();
+        for file in &files {
+            let raw = std::fs::read(file).expect("read");
+            let Ok((_, Some(mach))) = beamc_driver::compile_beams_with_mach(&[&raw], target, true) else { continue };
+            tallies.push(fused_liveness::check(file, target, &mach, &planted));
+        }
+        fused_liveness::gate(target, &tallies.iter().collect::<Vec<_>>(), &planted);
     }
 }
