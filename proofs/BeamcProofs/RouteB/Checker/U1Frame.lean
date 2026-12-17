@@ -587,6 +587,6 @@ theorem ok_pair_exc {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.
   have okm := grow _ _ _ ok2 (p23.trans p3m) novm (wf_pre pj wfEnd) bdm
   obtain ⟨nb, np, rfl⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_shape hp
   obtain ⟨n, rfl⟩ := BeamcProofs.SsaSym.Ext.next_dec_shape hnd
-  exact justOk _ _ _ _ _ _ _ _ _ hj nov' (BeamcProofs.RouteB.Cut.Word.Ok.lits rfl rfl okm)
+  exact justOk _ _ _ _ _ _ _ _ _ hj nov' (BeamcProofs.RouteB.Cut.Word.Ok.lits rfl rfl rfl okm)
 
 end BeamcProofs.RouteB.Checker.U1Frame
