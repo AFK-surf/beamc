@@ -59,7 +59,7 @@ index) represents no value, so C8 would report it although the model does not co
 has been seen.
 
 `run.sh` builds `sfrows.erl` (a corpus that reaches all seven rows; for C9 results with a binary inside a cell: `module_info/0`, `erlang:get_module_info/1`; for C10 `csr_caller` / `csr_callee`: caller terms live across a callee that collects) and runs the probe and the
-checker. CI runs it in report mode (`.github/workflows/machev-probe.yml`): failing clauses become a warning annotation and the job stays green; `MACHEV_PROBE_STRICT=1` makes them fail it (for when it becomes a gate).
+checker. CI runs it in report mode (`.github/workflows/machev-probe.yml`): failing clauses become a warning annotation and the job stays green (exit 3), except a gate failure (exit 4: an admitted builtin fails C11, C15 red), which stays red; `MACHEV_PROBE_STRICT=1` makes them fail it (for when it becomes a gate). The probe not running (gdb missing, a breakpoint not found, no event recorded, a clause left undecided such as `funidx-undecided`, or `gcrun.sh` comparing no case / seeing no collection) is any other non-zero status and turns the run red: the job has no `continue-on-error`.
 
 Found so far: on main `5dfc4b21`, C8 fails on `applyMfaPacked` (the builtin branch's result in x0,
 RELOCATED-WRITTEN-ROOTS P0#2) and on the raised branch of the collecting BIF rows (`excReason`,

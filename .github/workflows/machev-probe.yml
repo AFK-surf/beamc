@@ -1,6 +1,10 @@
 name: MachEv row check
 
-# Report mode: the job's result is informational and does not block merges.
+# Report mode: a failed clause is a warning annotation (run.sh / xrun.sh / gcrun.sh exit 0, or 3
+# under MACHEV_PROBE_STRICT, which the steps below take as green) and does not block merges; a gate
+# failure (run.sh 4: an admitted builtin fails C11, C15 red) stays red. The probe not running at all
+# (gdb not installed, a breakpoint not found, no event recorded, nothing decided) turns the run red
+# too (lead 12-17 17:53): the job has no continue-on-error.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -38,7 +42,6 @@ jobs:
     # The runner and toolchain of bench.yml's linux-x86_64 job, whose Cargo cache this job
     # restores when it has none of its own.
     runs-on: ubuntu-24.04
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - name: Check whether PR checkout matches PR head tree on main
@@ -139,6 +142,8 @@ jobs:
         run: bash tools/machev-probe/run.sh --build-only
       - name: Record the source mtimes of this build (main)
         if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
+        # a cache problem, not the probe not running
+        continue-on-error: true
         run: python3 scripts/ci-cargo-mtime.py save
       - name: Save Cargo registry and build artifacts (main)
         if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
@@ -180,25 +185,46 @@ jobs:
         if: steps.reuse.outputs.skip != 'true'
         env:
           MACHEV_RUNTIME_TARGET_DIR: ${{ github.workspace }}/target-runtime
-        run: bash tools/machev-probe/run.sh --no-build
+        run: |
+          rc=0; bash tools/machev-probe/run.sh --no-build || rc=$?
+          # 3 (failed clauses under MACHEV_PROBE_STRICT) is a report-mode finding; 4 (an admitted
+          # builtin fails C11, C15 red) is a gate failure run.sh annotates and stays red, as in
+          # report mode before (README C11, BIFDIRECT-SUSPENDS); any other non-zero status is the
+          # probe not running
+          case "$rc" in
+            0|3) exit 0;;
+            4) exit 4;;
+            *) echo "::error title=MachEv row check::the probe did not run (run.sh status $rc)"; exit "$rc";;
+          esac
       - name: x-entry probe and check
-        if: steps.reuse.outputs.skip != 'true'
+        # also after a red row check: each probe reports on its own
+        if: ${{ !cancelled() && steps.reuse.outputs.skip != 'true' }}
         shell: bash
         run: |
           pid=$(cat "$RUNNER_TEMP/xrun.pid")
           while [ ! -e "$RUNNER_TEMP/xrun.rc" ] && kill -0 "$pid" 2> /dev/null; do sleep 1; done
           cat "$RUNNER_TEMP/xrun.log"
           [ -e "$RUNNER_TEMP/xrun.rc" ] || { echo "::error title=x-entry check::xrun.sh ended without a status"; exit 1; }
-          exit "$(cat "$RUNNER_TEMP/xrun.rc")"
+          rc=$(cat "$RUNNER_TEMP/xrun.rc")
+          # 3: failed clauses (MACHEV_PROBE_STRICT), a finding; any other non-zero: the probe did not run
+          case "$rc" in
+            0|3) exit 0;;
+            *) echo "::error title=x-entry check::the probe did not run (xrun.sh status $rc)"; exit "$rc";;
+          esac
       - name: Nested-binary collection check
-        if: steps.reuse.outputs.skip != 'true'
+        if: ${{ !cancelled() && steps.reuse.outputs.skip != 'true' }}
         shell: bash
         run: |
           pid=$(cat "$RUNNER_TEMP/gcrun.pid")
           while [ ! -e "$RUNNER_TEMP/gcrun.rc" ] && kill -0 "$pid" 2> /dev/null; do sleep 1; done
           cat "$RUNNER_TEMP/gcrun.log"
           [ -e "$RUNNER_TEMP/gcrun.rc" ] || { echo "::error title=MachEv nested-binary GC check::gcrun.sh ended without a status"; exit 1; }
-          exit "$(cat "$RUNNER_TEMP/gcrun.rc")"
+          rc=$(cat "$RUNNER_TEMP/gcrun.rc")
+          # 3: the check failed (MACHEV_PROBE_STRICT), a finding; any other non-zero: it did not run
+          case "$rc" in
+            0|3) exit 0;;
+            *) echo "::error title=MachEv nested-binary GC check::the check did not run (gcrun.sh status $rc)"; exit "$rc";;
+          esac
       - uses: actions/upload-artifact@v4
         if: always() && steps.reuse.outputs.skip != 'true'
         with:

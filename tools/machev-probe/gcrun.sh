@@ -45,6 +45,12 @@ fail=0
   if [ "$n_gc" -eq 0 ]; then echo "- no collection after the values were taken: the case proves nothing"; fail=1; fi
 } > "$out/gccheck.txt"
 cat "$out/gccheck.txt"
+# nothing compared or nothing collected: the check decided nothing, which is the check not running
+# (red), not a finding
+if [ "$t" -eq 0 ] || [ "${n_gc:-0}" -eq 0 ]; then
+  echo "::error title=MachEv nested-binary GC check::decided nothing ($t cases, ${n_gc:-0} collections after the values were taken), see gccheck.txt"
+  exit 2
+fi
 if [ "$fail" = 1 ]; then
   echo "::warning title=MachEv nested-binary GC check::Relocated on nested binaries failed, see gccheck.txt"
   [ "${MACHEV_PROBE_STRICT:-0}" = 1 ] && exit 3

@@ -80,7 +80,8 @@ cat "$out/check.txt"
 # the image index clause decided on every closure: sfrows' executable has a local fun table
 if grep -q "funidx-undecided" "$out/check.txt"; then
   echo "::error title=MachEv row check::C16 / C17 funidx-undecided: the image's local fun table was not read (funtab.json)"
-  exit 4
+  # not decided, not a finding: the probe did not run this clause (red, unlike 3 / 4)
+  exit 2
 fi
 # C15 (Spec rows): the operands and answers become sfterm cases; the specification side is
 # `Prim.eval` through proofs/SpecFuzz/Main.lean (needs the Lean build). MACHEV_PROBE_SPEC names a
