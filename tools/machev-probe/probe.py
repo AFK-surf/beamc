@@ -81,6 +81,7 @@ def rd64(a):
 def decode(w):
     """Kinds of the nodes of the term `w` stands for: {"kinds": [[kind, nested], ...] (deduplicated),
     "truncated": more than DEC_LIMIT nodes or an unreadable word}."""
+    word = term_reader()
     kinds, work, n, trunc = set(), [(w, False)], 0, False
     while work:
         w, nested = work.pop()
@@ -97,18 +98,18 @@ def decode(w):
             kinds.add(("header-word", nested)); continue
         p = w - t
         if t == 1:
-            hd, tl = rd64(p), rd64(p + 8)
+            hd, tl = word(p), word(p + 8)
             if hd is None or tl is None:
                 trunc = True; continue
             kinds.add(("cons", nested)); work += [(hd, True), (tl, True)]; continue
-        hw = rd64(p)
+        hw = word(p)
         if hw is None:
             trunc = True; continue
         k = HDR.get(hw & 0x3F, "header?%#x" % (hw & 0x3F))
         if k == "tuple":
             kinds.add(("tuple", nested))
             for i in range(hw >> 6):
-                e = rd64(p + 8 + 8 * i)
+                e = word(p + 8 + 8 * i)
                 if e is None:
                     trunc = True; break
                 work.append((e, True))
@@ -158,6 +159,7 @@ def value(w):
     `Prim.eval .add` raises `badarith` on any non-number whatever it holds,
     `mixedArithmetic_none_of_nonNumber`), None when truncated or unreadable. Iterative (explicit
     work stack, DEC_LIMIT nodes)."""
+    word = term_reader()
     root = [None]
     work, n = [(w, root, 0)], 0
     while work:
@@ -181,14 +183,14 @@ def value(w):
             return None
         p = w - t
         if t == 1:
-            hd, tl = rd64(p), rd64(p + 8)
+            hd, tl = word(p), word(p + 8)
             if hd is None or tl is None:
                 return None
             node = ["cons", None, None]
             slot[i] = node
             work += [(tl, node, 2), (hd, node, 1)]
             continue
-        hw = rd64(p)
+        hw = word(p)
         if hw is None:
             return None
         k = HDR.get(hw & 0x3F)
@@ -197,18 +199,22 @@ def value(w):
             es = [None] * ar
             slot[i] = ["tuple", es]
             for j in range(ar - 1, -1, -1):
-                e = rd64(p + 8 + 8 * j)
+                e = word(p + 8 + 8 * j)
                 if e is None:
                     return None
                 work.append((e, es, j))
         elif k == "bignum":
-            limbs = [rd64(p + 8 + 8 * j) for j in range(ar)]
-            if any(l is None for l in limbs):
-                return None
-            mag = sum(l << (64 * j) for j, l in enumerate(limbs))
+            raw = rd(p + 8, 8 * ar) if ar else b""
+            if raw is None:
+                # Preserve the word-wise result if the bulk read failed.
+                limbs = [word(p + 8 + 8 * j) for j in range(ar)]
+                if any(limb is None for limb in limbs):
+                    return None
+                raw = struct.pack("<%dQ" % ar, *limbs)
+            mag = int.from_bytes(raw, "little")
             slot[i] = ["int", -mag if hw & 0x3F == 0x0C else mag]
         elif k == "float":
-            b = rd64(p + 8)
+            b = word(p + 8)
             if b is None:
                 return None
             slot[i] = ["float", b]
@@ -228,7 +234,24 @@ COLLECTING = {k for k, v in _ROWS["rows"].items() if v["collects"]} | {"rt.GcAll
 # DEC_LIMIT nodes; None when truncated or unreadable). Compared before and after a collection.
 import hashlib
 
+def term_reader():
+    """Read nearby heap words together, only for one traversal while the inferior is stopped."""
+    pages = {}
+
+    def word(addr):
+        base = addr & ~4095
+        if base not in pages:
+            pages[base] = rd(base, 4096)
+        page = pages[base]
+        # A block may straddle an unreadable region even when the word is readable.
+        if page is None or addr - base > 4096 - 8:
+            return rd64(addr)
+        return struct.unpack_from("<Q", page, addr - base)[0]
+
+    return word
+
 def fingerprint(w):
+    word = term_reader()
     h, work, n, opaque = hashlib.sha256(), [w], 0, [False]
     while work:
         w = work.pop()
@@ -240,17 +263,17 @@ def fingerprint(w):
             h.update(b"I%x;" % w); continue
         p = w - t
         if t == 1:
-            hd, tl = rd64(p), rd64(p + 8)
+            hd, tl = word(p), word(p + 8)
             if hd is None or tl is None:
                 return None
             h.update(b"C"); work += [tl, hd]; continue
-        hw = rd64(p)
+        hw = word(p)
         if hw is None:
             return None
         sub, ar = hw & 0x3F, hw >> 6
         if sub == 0x00:
             h.update(b"T%d" % ar)
-            es = [rd64(p + 8 + 8 * i) for i in range(ar)]
+            es = [word(p + 8 + 8 * i) for i in range(ar)]
             if any(e is None for e in es):
                 return None
             work += reversed(es)

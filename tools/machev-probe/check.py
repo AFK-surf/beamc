@@ -396,7 +396,14 @@ def fun_check(e, stats, fail, atoms, fun_ids, exc_error=None, funtab=None):
 
 def main():
     rows = json.load(open(sys.argv[1]))
-    evs = [json.loads(l) for l in open(sys.argv[2])]
+    # The same 65535-limb C15 operands recur across calls. Cache only large conversions,
+    # keeping the exact integer even for fields outside C15.
+    from functools import lru_cache
+    big_int = lru_cache(maxsize=8)(int)
+    def parse_int(s):
+        return big_int(s) if len(s) > 4000 else int(s)
+
+    evs = [json.loads(l, parse_int=parse_int) for l in open(sys.argv[2])]
     meta = next((e["meta"] for e in evs if "meta" in e), {})
     if not any("callee" in e for e in evs):
         print("no event recorded: the probe did not run")

@@ -50,6 +50,8 @@ grep -q "beam_etf" "$out/refused.log" || { echo "run.sh: beamc refused the modul
 # both sides): a decoder that yields another value for one of the tags is a finding (exit 4, as C11)
 etf_rt=$(grep '^{sf_etf_tags' "$out/sfrows.out" || true)
 etf_otp=$(erl -noshell -pa "$out" -eval 'sfrows:etf_tags(), halt().' 2>&1 | grep '^{sf_etf_tags' || true)
+# OTP 29 erlang:display/1 can end in CRLF. Command substitution removed the LF.
+etf_otp=${etf_otp%$'\r'}
 [ -n "$etf_otp" ] || { echo "run.sh: OTP printed no sf_etf_tags attribute"; exit 2; }
 "$beamc" --target x86_64-linux --emit exe --keep-symbols --entry sfrows:main/0 --runtime "$target/machev-dw/runtime/libbeamrt.a" \
   -o "$out/sfrows-dw.exe" "$out/sfrows.beam" > /dev/null

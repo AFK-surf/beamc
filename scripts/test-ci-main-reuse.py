@@ -498,7 +498,10 @@ class TestCiMainReuse(unittest.TestCase):
         ])
 
     def test_workflow_install_and_proof_tool_policy(self) -> None:
-        import yaml
+        try:
+            import yaml
+        except ImportError:
+            self.skipTest("PyYAML not installed")
 
         for workflow in (ROOT / ".github/workflows").glob("*.yml"):
             jobs = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]
