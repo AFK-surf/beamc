@@ -538,6 +538,7 @@ fn walk_end(
     tp: &TgtPath,
     f: &SsaFunction,
     abi: &beamc_core::certcheck_mach::Abi,
+    trace: bool,
 ) -> Option<(SegEnd, beamc_core::certcheck_mach::MState)> {
     use beamc_core::certcheck_mach::{finish_barrier, next_event, reg_get, reg_set, Cursor, Ev, MState};
     // The stack region and heap register `check_mach` starts from (`path_check::path`): without
@@ -553,6 +554,7 @@ fn walk_end(
             st.terms.push(ar.val(u as u32));
         }
     }
+    st.csr_homes = beamc_core::certcheck_mach::csr_home_nodes(ar, &abi.csr_slots);
     for (l, m) in &k.mach_locs {
         let w = match m {
             LocMeaning::Val {
@@ -568,6 +570,8 @@ fn walk_end(
                     &mut work,
                 )
             }
+            // The caller's CSR word, as `check_mach`'s `start_loc` reads it.
+            LocMeaning::EntryWord { reg } => ar.intern(Node::Csr(*reg as u8)),
             _ => continue,
         };
         if w == NONE {
@@ -589,14 +593,29 @@ fn walk_end(
             }
         }
     }
+    // The contract's memory locations are entry-memory facts, as in `check_mach`'s `path`.
+    st.mem_facts = st.mem.len();
     let heap_reg = st.heap_reg;
     if heap_reg != NONE {
         let _ = reg_get(ar, &mut st, heap_reg);
     }
     st.epoch_regs = st.regs.clone();
     let mut cur = Cursor { step: 0, choice: 0 };
+    let show_st = |ar: &mut Arena, st: &MState, what: String| {
+        let mem: Vec<String> = st.mem.iter().map(|(a, wd, n)| format!("{}/{}={}", beamc_core::diag::show(ar, *a, 4), wd, beamc_core::diag::show(ar, *n, 3))).collect();
+        let homes: Vec<String> = (0..st.csr_homes.len()).map(|h| { let r = st.csr_homes[h].0; let a = beamc_core::certcheck_mach::csr_home_slot(ar, st, r); format!("r{}:{}", r, if a == NONE { "reg".to_string() } else { "slot".to_string() }) }).collect();
+        let r3: Vec<String> = st.regs.iter().filter(|(r, _)| [3u32, 5, 12, 13].contains(r)).map(|(r, n)| format!("r{}={}", r, beamc_core::diag::show(ar, *n, 3))).collect();
+        eprintln!("    W {} ep={} facts={} homes[{}] {} mem[{}]", what, st.epoch, st.mem_facts, homes.join(" "), r3.join(" "), mem.join(" "));
+    };
+    if trace {
+        show_st(ar, &st, format!("start end{} arms{:?}", tp.end, tp.arms));
+    }
     for _ in 0..100_000 {
-        match next_event(ar, seg, &mut st, &tp.arms, &mut cur) {
+        let ev = next_event(ar, seg, &mut st, &tp.arms, &mut cur);
+        if trace {
+            show_st(ar, &st, format!("{:?}", ev).chars().take(120).collect());
+        }
+        match ev {
             Ev::Barrier { step, .. } => {
                 let n = seg.steps[step as usize]
                     .writes
@@ -605,7 +624,13 @@ fn walk_end(
                     .count();
                 let res: Vec<u32> = (0..n).map(|_| ar.fresh()).collect();
                 if !finish_barrier(ar, seg, &mut st, step, &res, &res, &mut cur) {
+                    if trace {
+                        eprintln!("    W finish_barrier refused");
+                    }
                     return None;
+                }
+                if trace {
+                    show_st(ar, &st, "after barrier".to_string());
                 }
             }
             Ev::End { end, .. } => return Some((end, st)),
@@ -761,6 +786,8 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
                 PhysLoc::SpillSlot(s) => MachLoc::Slot((s as i64 + framed) as i32),
             })
     };
+    let np = f.blocks[0].params.len();
+    let abi = beamc_core::certcheck_mach::cut_abi(Target::LinuxX86_64, &low.atom_table, mf.frame_size, np, mf.saved_csr_mask);
     let mut contracts = Vec::new();
     let mut arg_locs = Vec::new();
     for i in 0..f.blocks[0].params.len() {
@@ -778,6 +805,13 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
                             e: ValExpr::Val(prm.0),
                         },
                     ));
+                }
+            }
+            // Every callee-saved register holds the caller's word at entry (C1 hands it back).
+            for &r in beamc_core::mach::X86_CSR.iter() {
+                let m = MachLoc::Reg(r as u32);
+                if !ml.iter().any(|(x, _)| *x == m) {
+                    ml.push((m, LocMeaning::EntryWord { reg: r as u32 }));
                 }
             }
         } else {
@@ -816,18 +850,61 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
     let base: Vec<Vec<(MachLoc, LocMeaning)>> =
         contracts.iter().map(|c| c.mach_locs.clone()).collect();
     let walk_abi = beamc_core::certcheck_mach::cut_abi(Target::LinuxX86_64, &low.atom_table, mf.frame_size, f.blocks[0].params.len(), mf.saved_csr_mask);
-    for _round in 0..4 {
+    // The CSR entry words are found as a greatest fixpoint: every cut but the entry starts out
+    // claiming each CSR's word at `Reg r` and at its save slot, and the rounds below keep only
+    // the locations holding it on every incoming path. (Starting from nothing, a loop's back
+    // edge would drop the word at its header forever.) The checker verifies whatever remains.
+    for (ti, c) in contracts.iter_mut().enumerate() {
+        if cut_labels[ti] == 0 {
+            continue;
+        }
+        let mut seeds: Vec<(MachLoc, u32)> = beamc_core::mach::X86_CSR
+            .iter()
+            .map(|&r| (MachLoc::Reg(r as u32), r as u32))
+            .collect();
+        for &(r, off) in &abi.csr_slots {
+            seeds.push((MachLoc::Slot(off as i32), r));
+        }
+        for (l, r) in seeds {
+            if !c.mach_locs.iter().any(|(x, _)| *x == l) {
+                c.mach_locs.push((l, LocMeaning::EntryWord { reg: r }));
+            }
+        }
+        c.mach_locs.sort_by(|a, b| a.0.cmp(&b.0));
+    }
+    let rounds = (4 + 2 * cut_labels.len()).min(64);
+    let cutdump = std::env::var("CUTDUMP").ok().map(|v| {
+        let nm = format!("{}:{}/{}", low.atom_table[f.mod_atom as usize], low.atom_table[f.fun_atom as usize], f.arity);
+        v.split(',').any(|x| x == nm)
+    }).unwrap_or(false);
+    if cutdump {
+        eprintln!("CUTDUMP {}:{}/{} mask={:#x} frame={} csr_slots={:?} cuts={:?}", low.atom_table[f.mod_atom as usize], low.atom_table[f.fun_atom as usize], f.arity, mf.saved_csr_mask, mf.frame_size, abi.csr_slots, cut_labels);
+    }
+    for _round in 0..rounds {
         // Per cut: per live value, the locations holding its word on every incoming path.
         let mut seen: Vec<Option<Vec<(u32, Vec<MachLoc>)>>> = vec![None; cut_labels.len()];
+        // Per cut: per CSR whose entry word the start contract places, the locations holding
+        // `Csr(r)` on every incoming path (C1 / P1 ruling 3: the save slot, or `Reg r`).
+        let mut seen_csr: Vec<Option<Vec<(u32, Vec<MachLoc>)>>> = vec![None; cut_labels.len()];
         for (ci, _) in cut_labels.iter().enumerate() {
             for tp in &tps_all[ci] {
-                let (end, st) = match walk_end(&mut ar, &segs[ci], &contracts[ci], tp, f, &walk_abi) {
+                let (end, st) = match walk_end(&mut ar, &segs[ci], &contracts[ci], tp, f, &walk_abi, cutdump && _round == 0) {
                     Some(x) => x,
-                    None => continue,
+                    None => {
+                        if cutdump {
+                            eprintln!("  R{} seg{} end{} walk=None", _round, ci, tp.end);
+                        }
+                        continue;
+                    }
                 };
                 let t = match end {
                     SegEnd::Edge { block, .. } => block,
-                    _ => continue,
+                    _ => {
+                        if cutdump {
+                            eprintln!("  R{} seg{} end{} not-edge", _round, ci, tp.end);
+                        }
+                        continue;
+                    }
                 };
                 let ti = match cut_labels.iter().position(|&c| c == t) {
                     Some(i) => i,
@@ -877,6 +954,47 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
                         here.push((tu, locs));
                     }
                 }
+                if cutdump {
+                    let mem: Vec<String> = st.mem.iter().map(|(a, wd, n)| format!("{}/{}={}", beamc_core::diag::show(&ar, *a, 4), wd, beamc_core::diag::show(&ar, *n, 3))).collect();
+                    let regs: Vec<String> = st.regs.iter().map(|(r, n)| format!("r{}={}", r, beamc_core::diag::show(&ar, *n, 3))).collect();
+                    eprintln!("  R{} seg{} -> cut{} epoch={} regs[{}] mem[{}]", _round, ci, ti, st.epoch, regs.join(" "), mem.join(" "));
+                }
+                let mut here_csr: Vec<(u32, Vec<MachLoc>)> = Vec::new();
+                for (_, m) in &contracts[ci].mach_locs {
+                    if let LocMeaning::EntryWord { reg } = m {
+                        if here_csr.iter().any(|h| h.0 == *reg) {
+                            continue;
+                        }
+                        let w = ar.intern(Node::Csr(*reg as u8));
+                        let mut locs = Vec::new();
+                        for (r, n) in &st.regs {
+                            if *n == w {
+                                locs.push(MachLoc::Reg(*r));
+                            }
+                        }
+                        for (a, wd, n) in &st.mem {
+                            if *n == w && *wd == 8 {
+                                let (b, k) = beamc_core::certcheck_mach::base_off(&ar, *a);
+                                if ar.get(b) == Node::SpEntry {
+                                    locs.push(MachLoc::Slot(k as i32));
+                                }
+                            }
+                        }
+                        here_csr.push((*reg, locs));
+                    }
+                }
+                seen_csr[ti] = Some(match seen_csr[ti].take() {
+                    None => here_csr,
+                    Some(prev) => prev
+                        .into_iter()
+                        .filter_map(|(r, ls)| {
+                            here_csr
+                                .iter()
+                                .find(|h| h.0 == r)
+                                .map(|h| (r, ls.into_iter().filter(|l| h.1.contains(l)).collect()))
+                        })
+                        .collect(),
+                });
                 seen[ti] = Some(match seen[ti].take() {
                     None => here,
                     Some(prev) => prev
@@ -896,6 +1014,26 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
                 continue;
             }
             let mut ml = base[ti].clone();
+            match &seen_csr[ti] {
+                Some(sc) => {
+                    for (r, ls) in sc {
+                        for l in ls {
+                            if !ml.iter().any(|(x, _)| x == l) {
+                                ml.push((*l, LocMeaning::EntryWord { reg: *r }));
+                            }
+                        }
+                    }
+                }
+                // No incoming path walked to this cut (yet): nothing refutes the current CSR
+                // claims, so the greatest fixpoint keeps them (the checker verifies them).
+                None => {
+                    for (l, m) in &contracts[ti].mach_locs {
+                        if matches!(m, LocMeaning::EntryWord { .. }) && !ml.iter().any(|(x, _)| x == l) {
+                            ml.push((*l, m.clone()));
+                        }
+                    }
+                }
+            }
             if let Some(sv) = sv {
                 for (u, ls) in sv {
                     for l in ls {
@@ -921,8 +1059,32 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
             break;
         }
     }
+    // A CSR whose save slot holds its entry word at a cut has its home there: the checker keeps
+    // `Csr(r)` across a collection only at the home (P1 ruling 2), so a claim at `Reg r` as well
+    // would fail on any path through a collection. The exit restores r from the slot; drop it.
+    for (ti, c) in contracts.iter_mut().enumerate() {
+        if cut_labels[ti] == 0 {
+            continue;
+        }
+        let saved: Vec<u32> = abi
+            .csr_slots
+            .iter()
+            .filter(|(r, off)| {
+                c.mach_locs
+                    .iter()
+                    .any(|(l, m)| *l == MachLoc::Slot(*off as i32) && *m == LocMeaning::EntryWord { reg: *r })
+            })
+            .map(|(r, _)| *r)
+            .collect();
+        c.mach_locs
+            .retain(|(l, m)| !matches!((l, m), (MachLoc::Reg(x), LocMeaning::EntryWord { reg }) if x == reg && saved.contains(reg)));
+    }
+    if cutdump {
+        for (ti, c) in contracts.iter().enumerate() {
+            eprintln!("  CONTRACT cut{} label{} {:?}", ti, cut_labels[ti], c.mach_locs);
+        }
+    }
     // The ABI core checks under (`certcheck_mach::cut_abi`), not a copy of it.
-    let np = f.blocks[0].params.len();
     if !beamc_core::certcheck_mach::cut_args_fit(Target::LinuxX86_64, np) {
         return Err("args-beyond-x-regs".into());
     }
