@@ -58,7 +58,8 @@ structure OptimizerStaticRoute {World : Type} (runtime : Runtime World) (p q : s
       (∃ code, CoreToFullSsa.program execution.inlineChecked.p external = some code) ∧
       (∃ code, CoreToFullSsa.program execution.prepared.p external = some code)
   /-- [O] `OPT-FOLD` kind (a): K2 rows 1–4 (`opt_fold` on the lift output, prune / merge / dce
-  of the fold cleanup). -/
+  of the fold cleanup). A literal row also carries the callee premise of OPEN row
+  `NO-APPLY-FACT-NOT-THREADED`. -/
   fold : ∀ {stats}, opt.optimize_program_with_stats p plan = ok (.Ok (q, stats)) →
     ∀ execution : OptimizerPrefix.Execution p plan q stats,
       OptFold.StaticInput contract execution.begun external
@@ -82,7 +83,7 @@ structure OptimizerStaticRoute {World : Type} (runtime : Runtime World) (p q : s
   `speculate` (spec_loops changed nothing). -/
   rounds : ∀ {stats}, opt.optimize_program_with_stats p plan = ok (.Ok (q, stats)) →
     ∀ execution : OptimizerPrefix.Execution p plan q stats,
-      ScalarRounds.StaticInput execution.prepared external
+      ScalarRounds.StaticInput contract execution.prepared external
   /-- [O] `OPT-FINISH` kinds (a) + (b): K2 row 14 (sink on the cleanup output), forwarding count 0,
   `remat_consts` and `unroll` changed nothing. Kind (c): `ForwardAlias.forward_sound` is proved
   but only the recorded finish check uses it. -/

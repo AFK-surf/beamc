@@ -1042,7 +1042,7 @@ theorem closure_call_caught_site {runtime : Runtime World} {source : LiftGuard.S
     rw [← site.registers.1 n.val xBank closure bound]
     exact fnRead
   have clear := site.handlers.2.1
-  have callSite : ProtectedCallSite source program s t target (values ++ captures) ⟨m, sourcePc⟩ ⟨m, targetPc⟩
+  have callSite : ProtectedCallSite runtime source program s t target (values ++ captures) ⟨m, sourcePc⟩ ⟨m, targetPc⟩
       (CoreToFullSsa.slot site.entry.params.val d) none
       [.evFunCall (.local m index values.length) values] [.evFunCall (.local m index values.length) values] :=
     .localClosure m index sourcePc targetPc _ sourceAt fetched valuesRead (reads.trans valuesRead)

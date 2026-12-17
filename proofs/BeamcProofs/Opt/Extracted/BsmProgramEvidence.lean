@@ -569,6 +569,28 @@ theorem hoistProgram_invokeExportCompat {source target : Program}
     rw [hundef.mp hsrc]
     trivial
 
+
+/-- `HoistCallCompatAll` from the layout: `hoistProgram_invokeExportCompat` at every key, and the
+local-fun entries from `lay.funsRel` (`APPLY-VIA-CALLFUN`). -/
+theorem hoistProgram_callCompatAll {source target : Program}
+    {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
+    {edit : Hoist before after facts next fi h}
+    (lay : HoistExtProgramLayout source target edit)
+    {s t : State World} {mode : CallMode}
+    (hframe : FrameAgreement lay.extLayout s.frame t.frame)
+    (hadv : mode ≠ .tail → lay.extLayout.points s.advance.frame.point t.advance.frame.point) :
+    HoistCallCompatAll source target edit lay.proj.baseBefore lay.proj.baseAfter
+      lay.proj.entryBlkS.params.val lay.proj.entryBlkT.params.val lay.extLayout s t mode mode := by
+  refine ⟨fun m n args => hoistProgram_invokeExportCompat lay hframe hadv, ?_⟩
+  intro m i a vals captures te htgtFun hts harity
+  obtain ⟨se, hsrcFun, hss, hcallRel⟩ := lay.funsRel m i te htgtFun
+  have hlenApp : (vals ++ captures).length = te.signature.arity + te.signature.captures := by
+    rw [List.length_append, harity, hts]
+  refine ⟨se, hsrcFun, hss.trans hts, hoistProgram_calleeEntry lay (hlenApp ▸ hcallRel), ?_⟩
+  cases mode with
+  | tail => trivial
+  | keep d => exact continuationAgreement_hoistExt_keep hframe (hadv (fun h => by cases h))
+  | keepMany ds => exact continuationAgreement_hoistExt_keepMany hframe (hadv (fun h => by cases h))
 private theorem list_mapM_length {α β : Type} (f : α → Option β) :
     ∀ (xs : List α) (ys : List β), xs.mapM f = some ys → ys.length = xs.length
   | [], ys, h => by simp at h; rw [h]; rfl
@@ -766,13 +788,14 @@ theorem hoistProgram_onExternal (runtime : Runtime World) {source target : Progr
         | keepMany ds => exact continuationAgreement_hoistExt_keepMany hframe (hadv (fun h => by cases h))
     | importCall cm cn args mode hvalid hadv =>
       refine HoistExternalSite.importCall hsrcCode htgtCode
-        (operandAgreement_list_of_validExt hvalid) ?_
-      intro vals _
-      exact hoistProgram_invokeExportCompat lay hframe hadv
+        (operandAgreement_list_of_validExt hvalid) ?_ ?_
+      · intro vals _
+        exact hoistProgram_invokeExportCompat lay hframe hadv
+      · exact hoistProgram_callCompatAll lay hframe hadv
     | closureCall fnOp args mode hfnV hvalid hadv =>
       refine HoistExternalSite.closureCall hsrcCode htgtCode
         (operandAgreement_of_validExt hfnV)
-        (operandAgreement_list_of_validExt hvalid) ?_ ?_
+        (operandAgreement_list_of_validExt hvalid) ?_ ?_ ?_
       · intro m i a vals captures te _ _ harity htgtFun hts
         obtain ⟨se, hsrcFun, hss, hcallRel⟩ := lay.funsRel m i te htgtFun
         have hlenApp : (vals ++ captures).length = te.signature.arity + te.signature.captures := by
@@ -784,13 +807,15 @@ theorem hoistProgram_onExternal (runtime : Runtime World) {source target : Progr
         | keepMany ds => exact continuationAgreement_hoistExt_keepMany hframe (hadv (fun h => by cases h))
       · intro m n a vals captures _ _ _
         exact hoistProgram_invokeExportCompat lay hframe hadv
+      · exact hoistProgram_callCompatAll lay hframe hadv
     | applyCall modOp funOp args mode hmodV hfunV hvalid hadv =>
       refine HoistExternalSite.applyCall hsrcCode htgtCode
         (operandAgreement_of_validExt hmodV)
         (operandAgreement_of_validExt hfunV)
-        (operandAgreement_list_of_validExt hvalid) ?_
-      intro m n vals _ _ _
-      exact hoistProgram_invokeExportCompat lay hframe hadv
+        (operandAgreement_list_of_validExt hvalid) ?_ ?_
+      · intro m n vals _ _ _
+        exact hoistProgram_invokeExportCompat lay hframe hadv
+      · exact hoistProgram_callCompatAll lay hframe hadv
 
 /-! ### 4. Entry States, `onPredHoisted` Helper & Whole-Function Assembly (`onExternal` Eliminated!) -/
 
