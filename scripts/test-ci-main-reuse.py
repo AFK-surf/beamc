@@ -177,9 +177,12 @@ def input_paths(text: str, src_dir: Path, manifest_dir: Path) -> list[Path]:
 
 
 # Proofs files listed as check inputs before the test that reads them lands (the PR adding it).
-PROOFS_INPUTS_OF_PENDING_TESTS: dict[str, str] = {
-    "proofs/BeamcProofs/Sim/MachEv.lean": "#1742",
-}
+PROOFS_INPUTS_OF_PENDING_TESTS: dict[str, str] = {}
+
+
+def landed_pending_proofs_inputs(named: set[str], pending: dict[str, str]) -> list[str]:
+    """The `pending` entries whose test has landed: `crates/` already names their file."""
+    return sorted(f"{path} ({pending[path]})" for path in named & pending.keys())
 
 
 def shell_commands(run: str):
@@ -443,6 +446,12 @@ class TestCiMainReuse(unittest.TestCase):
             for patterns in re.findall(r"^\s+(\S+)\) exit 0 ;;$", ci, re.M)
             for pattern in patterns.split("|")
         ]
+        # A pending entry whose test has landed is stale.
+        self.assertEqual(
+            landed_pending_proofs_inputs(proofs, PROOFS_INPUTS_OF_PENDING_TESTS),
+            [],
+            "crates/ now names these: remove them from PROOFS_INPUTS_OF_PENDING_TESTS",
+        )
         expected = proofs | PROOFS_INPUTS_OF_PENDING_TESTS.keys()
         for path in sorted(expected):
             self.assertTrue(mod.is_rust_input(path, "check"), path)
@@ -458,6 +467,15 @@ class TestCiMainReuse(unittest.TestCase):
         listed = {p for p in mod.CHECK_EXTRA_INPUT_FILES if p.startswith("proofs/")}
         self.assertEqual(listed, expected)
         self.assertEqual(set(re.findall(r"^      - '(proofs/[^']+)'$", ci, re.M)), expected)
+
+    def test_landed_pending_proofs_inputs_names_entries_crates_already_name(self) -> None:
+        pending = {"proofs/A.lean": "#1", "proofs/B.lean": "#2"}
+        self.assertEqual(landed_pending_proofs_inputs({"proofs/C.lean"}, pending), [])
+        self.assertEqual(landed_pending_proofs_inputs(set(), pending), [])
+        self.assertEqual(
+            landed_pending_proofs_inputs({"proofs/B.lean", "proofs/C.lean"}, pending),
+            ["proofs/B.lean (#2)"],
+        )
 
     def test_input_paths_reads_literal_and_manifest_dir_paths(self) -> None:
         src_dir = Path("/r/crates/c/src/m")
