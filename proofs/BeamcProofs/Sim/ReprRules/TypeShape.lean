@@ -124,7 +124,8 @@ theorem toNat_wordU' (w : BitVec 64) : (wordU w).toNat = w.toNat := by
 def BoxedKind (st : Nat) (v : FullVal) : Prop :=
   (st = hdrTuple ∧ ∃ es, v = .tuple es) ∨ (st = hdrFloat ∧ ∃ b, v = .floatBits b) ∨
     ((st = hdrBignumPos ∨ st = hdrBignumNeg) ∧ ∃ n, v = .int n) ∨
-    ((st = hdrRefcBin ∨ st = hdrHeapBin ∨ st = hdrSubBin) ∧ ∃ s, v = .bitstring s)
+    ((st = hdrRefcBin ∨ st = hdrHeapBin ∨ st = hdrSubBin) ∧ ∃ s, v = .bitstring s) ∨
+    (st = hdrFun ∧ ∃ fr env, v = .fn fr env) ∨ (st = hdrMap ∧ ∃ es, v = .map es)
 
 /-- **The classes of a represented word.** -/
 theorem classify {h : HeapView} {w : BitVec 64} {v : FullVal} (r : FullRepr h w v) :
@@ -189,6 +190,21 @@ theorem classify {h : HeapView} {w : BitVec 64} {v : FullVal} (r : FullRepr h w 
     refine .inr (.inr (.inr (.inr (.inr ⟨by omega, hdrTuple, es.length, ln, ?_, ?_⟩))))
     · rw [sub2_toNat hp]; exact hd
     · exact .inl ⟨rfl, es, rfl⟩
+  | @closure p fe m index arity hi code caps al lt ln hd _ _ _ _ _ _ _ _ _ _ _ _ =>
+    have hp : (BitVec.ofNat 64 (p + 2)).toNat = p + 2 := bv_ptr_toNat al lt (by decide)
+    refine .inr (.inr (.inr (.inr (.inr ⟨by omega, hdrFun, caps.length + 1, by omega, ?_, ?_⟩))))
+    · rw [sub2_toNat hp]; exact hd
+    · exact .inr (.inr (.inr (.inr (.inl ⟨rfl, _, caps, rfl⟩))))
+  | @flatMap p n ks vs al lt hn _ _ hd _ _ _ _ =>
+    have hp : (BitVec.ofNat 64 (p + 2)).toNat = p + 2 := bv_ptr_toNat al lt (by decide)
+    refine .inr (.inr (.inr (.inr (.inr ⟨by omega, hdrMap, 1 + 2 * n, by omega, ?_, ?_⟩))))
+    · rw [sub2_toNat hp]; exact hd
+    · exact .inr (.inr (.inr (.inr (.inr ⟨rfl, _, rfl⟩))))
+  | @hamtMap p bitmap c es al lt _ hc _ hd _ _ _ _ =>
+    have hp : (BitVec.ofNat 64 (p + 2)).toNat = p + 2 := bv_ptr_toNat al lt (by decide)
+    refine .inr (.inr (.inr (.inr (.inr ⟨by omega, hdrMap, 2 + c, by omega, ?_, ?_⟩))))
+    · rw [sub2_toNat hp]; exact hd
+    · exact .inr (.inr (.inr (.inr (.inr ⟨rfl, _, rfl⟩))))
 
 /-- **A boxed representation has its header word at `w - 2`** (B3, rule 9 `TYPE_SET`). -/
 theorem fullRepr_boxed_header {h : HeapView} {w : BitVec 64} {v : FullVal} (r : FullRepr h w v)
@@ -224,9 +240,9 @@ def tsTable : List (Nat × List (Nat × Nat) × List Nat) :=
    (16, [], [48])]
 
 theorem type_shape_table {code : Std.U16} {imms : Slice (Std.U64 × Std.U64)} {subs : Slice Std.U64}
-    (hs : certcheck_mach.path_check.type_shape code = ok (some (imms, subs))) :
+    (hs : certcheck_word.type_shape code = ok (some (imms, subs))) :
     (code.val, imms.val.map (fun p => (p.1.val, p.2.val)), subs.val.map (·.val)) ∈ tsTable := by
-  unfold certcheck_mach.path_check.type_shape at hs
+  unfold certcheck_word.type_shape at hs
   split at hs
   all_goals first
     | (simp at hs; done)
@@ -235,7 +251,7 @@ theorem type_shape_table {code : Std.U16} {imms : Slice (Std.U64 × Std.U64)} {s
           abi.HDR_NATIVE_RECORD, abi.HDR_EXT_PID, abi.HDR_EXT_PORT, abi.HDR_EXT_REF,
           abi.TAG_SMALL_MASK, abi.TAG_SMALL, abi.TAG_IMMED2_MASK, abi.TAG_ATOM, abi.TAG_PID,
           abi.TAG_PORT, abi.TERM_NIL, abi.TAG_PRIMARY_MASK, abi.TAG_PRIMARY_LIST,
-          certcheck_mach.path_check.type_shape.BOOLEAN_TEST, abi.encode_atom, abi.ATOM_FALSE,
+          certcheck_word.type_shape.BOOLEAN_TEST, abi.encode_atom, abi.ATOM_FALSE,
           abi.IMMED2_SHIFT, BeamcProofs.ushl_lit, BeamcProofs.ushl_u_ok, lift, bind_ok] at hs
        have e := Result.ok_injective hs
        simp only [Option.some.injEq, Prod.mk.injEq] at e
@@ -306,12 +322,12 @@ local macro "type_rows" : tactic => `(tactic| (
   simp [BeamcProofs.SsaSym.typeTestVal, TypeTest.check, FullVal.typeTestOperand] at ht <;>
   subst ht <;>
   simp [land3, land15, land63, landMax _ wlt, not64_iff _ wlt, atomTrue, atomFalse,
-    hdrTuple, hdrFloat, hdrBignumPos, hdrBignumNeg, hdrRefcBin, hdrHeapBin, hdrSubBin] <;>
+    hdrTuple, hdrFloat, hdrBignumPos, hdrBignumNeg, hdrRefcBin, hdrHeapBin, hdrSubBin, hdrFun, hdrMap] <;>
   first | omega | (constructor <;> intro <;> omega)))
 
 /-- **`W_TYPE_SET` on a represented word** (B3's statement; codes `type_shape` answers). -/
 theorem typeShape_sound {code : Std.U16} {imms : Slice (Std.U64 × Std.U64)} {subs : Slice Std.U64}
-    (hs : certcheck_mach.path_check.type_shape code = ok (some (imms, subs)))
+    (hs : certcheck_word.type_shape code = ok (some (imms, subs)))
     {h : HeapView} {w : BitVec 64} {v : FullVal} (r : FullRepr h w v) {b : Bool}
     (ht : BeamcProofs.SsaSym.typeTestVal code.val v = some b) :
     b = true ↔ ((∃ p ∈ imms.val, w &&& p.1.bv = p.2.bv) ∨
@@ -329,13 +345,16 @@ theorem typeShape_sound {code : Std.U16} {imms : Slice (Std.U64 × Std.U64)} {su
   rotate_left 5
   -- boxed: the header subtag decides
   · generalize (w - 2#64).toNat = q at hd ⊢
-    rcases kind with ⟨rfl, es, rfl⟩ | ⟨rfl, bb, rfl⟩ | ⟨hst, nn, rfl⟩ | ⟨hst, ss, rfl⟩
+    rcases kind with ⟨rfl, es, rfl⟩ | ⟨rfl, bb, rfl⟩ | ⟨hst, nn, rfl⟩ | ⟨hst, ss, rfl⟩ |
+      ⟨rfl, fr, env, rfl⟩ | ⟨rfl, ms, rfl⟩
     · rw [box_key hd (by decide) har (by decide)]; clear hd; type_rows
     · rw [box_key hd (by decide) har (by decide)]; clear hd; type_rows
     · rcases hst with rfl | rfl <;>
         (rw [box_key hd (by decide) har (by decide)]; clear hd; type_rows)
     · rcases hst with rfl | rfl | rfl <;>
         (rw [box_key hd (by decide) har (by decide)]; clear hd; type_rows)
+    · rw [box_key hd (by decide) har (by decide)]; clear hd; type_rows
+    · rw [box_key hd (by decide) har (by decide)]; clear hd; type_rows
   -- immediates and list pointers: never boxed
   all_goals
     have nb : ¬ w.toNat % 4 = 2 := by omega
