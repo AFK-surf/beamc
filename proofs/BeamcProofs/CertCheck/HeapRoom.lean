@@ -137,4 +137,15 @@ theorem heapPrem_gcAlloc {W : Type} (arch : BeamcProofs.Sim.MachEv.Arch) (abi : 
   heapPrem_zonesOf arch abi prog s' sep' osep' holds (by rw [hR]; exact sep'.2.2.2)
     (by rw [hR]; omega)
 
+/-- **The collection's heap region starts in the young generation** (LV / R3 `alloc_word_sound`,
+12-17 04:03): after a `CallRt GcAlloc` step, the heap register the walk reads (`hR`) is at least
+`youngLo` (#1777 `Separated`'s 4th clause, R-RT-GcAlloc). With `heapPrem_gcAlloc`'s bound, the
+ALLOC region `[heap0, heap0 + room)` lies in `[youngLo, heap_limit)`. -/
+theorem youngLo_le_heap0_gcAlloc {W : Type} {arch : BeamcProofs.Sim.MachEv.Arch}
+    {abi : BeamcProofs.Sim.MachEv.Abi} {s' : BeamcProofs.Sim.MachEv.State W}
+    (sep' : BeamcProofs.Sim.MachEv.Separated arch abi s') {hr : Nat}
+    (hR : R'.reg hr = s'.m.regs arch.heapReg) :
+    s'.proc.youngLo.toNat ≤ (R'.reg hr).toNat := by
+  rw [hR]; exact sep'.2.2.2
+
 end BeamcProofs.CertCheck.HeapRoom
