@@ -1462,8 +1462,9 @@ fn ids_below(ids: &[u32], k: usize) -> bool {
 
 /// A pool node the reference translation converts once its children have
 /// (`CoreToFullSsa.literalNode`): every child an earlier node, a map with as many keys as values,
-/// a bitstring within its bytes, and no native record.
-fn pool_node_narrow(node: &LitNode, k: usize) -> bool {
+/// a bitstring within its bytes, no native record, and no export fun `fun erlang:apply/2,3`
+/// (`RowSem.applyFun` has no successor for it, APPLY-VIA-CALLFUN-MACH; LIT-POOL-NO-APPLY-FUN).
+fn pool_node_narrow(lifted: &SsaProgram, node: &LitNode, k: usize) -> bool {
     match node {
         LitNode::Tuple(ids) => ids_below(ids, k),
         LitNode::Cons { head, tail } => (*head as usize) < k && (*tail as usize) < k,
@@ -1472,7 +1473,21 @@ fn pool_node_narrow(node: &LitNode, k: usize) -> bool {
         }
         LitNode::Binary { bytes, bit_size } => *bit_size <= (bytes.len() as u64) * 8,
         LitNode::NativeRecord { .. } => false,
+        LitNode::ExternalFun {
+            mod_atom,
+            fun_atom,
+            arity,
+        } => pool_fun_narrow(lifted, *mod_atom, *fun_atom, *arity),
         _ => true,
+    }
+}
+
+/// An export-fun pool node other than `fun erlang:apply/2,3`.
+fn pool_fun_narrow(lifted: &SsaProgram, mod_atom: u32, fun_atom: u32, arity: u32) -> bool {
+    if apply_bif(lifted, mod_atom, fun_atom, arity as usize) {
+        false
+    } else {
+        true
     }
 }
 
@@ -1482,7 +1497,7 @@ fn first_wide_pool_node(lifted: &SsaProgram) -> usize {
     let mut bad = lifted.literals.len();
     let mut k = 0;
     while k < lifted.literals.len() {
-        if bad == lifted.literals.len() && !pool_node_narrow(&lifted.literals[k], k) {
+        if bad == lifted.literals.len() && !pool_node_narrow(lifted, &lifted.literals[k], k) {
             bad = k;
         }
         k += 1;
@@ -2907,18 +2922,24 @@ mod literal_move_tests {
     }
 
     /// The pool check behind `ConstLiteral`: children name earlier nodes, maps pair keys with
-    /// values, bitstrings fit their bytes, no native record.
+    /// values, bitstrings fit their bytes, no native record, no `fun erlang:apply/2,3`.
     #[test]
     fn pool_nodes_in_the_narrow_fragment() {
-        assert!(pool_node_narrow(&LitNode::Cons { head: 0, tail: 1 }, 2));
-        assert!(!pool_node_narrow(&LitNode::Cons { head: 0, tail: 2 }, 2));
-        assert!(pool_node_narrow(&LitNode::Tuple(alloc::vec![0, 1]), 2));
-        assert!(!pool_node_narrow(&LitNode::Tuple(alloc::vec![3]), 2));
-        assert!(pool_node_narrow(&LitNode::Map { keys: alloc::vec![0], values: alloc::vec![1] }, 2));
-        assert!(!pool_node_narrow(&LitNode::Map { keys: alloc::vec![0], values: alloc::vec![] }, 2));
-        assert!(pool_node_narrow(&LitNode::Binary { bytes: alloc::vec![0], bit_size: 8 }, 0));
-        assert!(!pool_node_narrow(&LitNode::Binary { bytes: alloc::vec![0], bit_size: 9 }, 0));
+        let names = ["erlang", "apply", "lists", "map"];
+        let p = SsaProgram {
+            atom_table: names.iter().map(|n| String::from(*n)).collect(),
+            ..SsaProgram::default()
+        };
+        assert!(pool_node_narrow(&p, &LitNode::Cons { head: 0, tail: 1 }, 2));
+        assert!(!pool_node_narrow(&p, &LitNode::Cons { head: 0, tail: 2 }, 2));
+        assert!(pool_node_narrow(&p, &LitNode::Tuple(alloc::vec![0, 1]), 2));
+        assert!(!pool_node_narrow(&p, &LitNode::Tuple(alloc::vec![3]), 2));
+        assert!(pool_node_narrow(&p, &LitNode::Map { keys: alloc::vec![0], values: alloc::vec![1] }, 2));
+        assert!(!pool_node_narrow(&p, &LitNode::Map { keys: alloc::vec![0], values: alloc::vec![] }, 2));
+        assert!(pool_node_narrow(&p, &LitNode::Binary { bytes: alloc::vec![0], bit_size: 8 }, 0));
+        assert!(!pool_node_narrow(&p, &LitNode::Binary { bytes: alloc::vec![0], bit_size: 9 }, 0));
         assert!(!pool_node_narrow(
+            &p,
             &LitNode::NativeRecord {
                 mod_atom: 0,
                 name_atom: 0,
@@ -2928,6 +2949,15 @@ mod literal_move_tests {
             },
             0
         ));
-        assert!(pool_node_narrow(&LitNode::Small(1), 0));
+        assert!(pool_node_narrow(&p, &LitNode::Small(1), 0));
+        // LIT-POOL-NO-APPLY-FUN: `fun erlang:apply/2,3` is refused, every other export fun kept
+        let ef = |m: u32, f: u32, a: u32| LitNode::ExternalFun { mod_atom: m, fun_atom: f, arity: a };
+        assert!(!pool_node_narrow(&p, &ef(0, 1, 2), 0));
+        assert!(!pool_node_narrow(&p, &ef(0, 1, 3), 0));
+        assert!(pool_node_narrow(&p, &ef(0, 1, 1), 0));
+        assert!(pool_node_narrow(&p, &ef(0, 1, 4), 0));
+        assert!(pool_node_narrow(&p, &ef(2, 3, 2), 0));
+        assert!(pool_node_narrow(&p, &ef(2, 1, 2), 0));
+        assert!(pool_node_narrow(&p, &ef(0, 3, 2), 0));
     }
 }
