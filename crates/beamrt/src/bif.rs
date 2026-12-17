@@ -4740,6 +4740,9 @@ struct BifIndex {
     slots: Box<[u64]>,
     entries: Box<[BifEntry]>,
     direct_families: Box<[Option<usize>]>,
+    /// The registry entries a gated index replaced by [`gated_bif`] whose name has an
+    /// argument row (`certified::ARG_ADMITTED`): run by [`gated_call`] for admitted arguments.
+    arg_gated: Box<[BifEntry]>,
 }
 
 impl BifIndex {
@@ -4761,12 +4764,16 @@ impl BifIndex {
     /// hold runs [`gated_bif`] instead (R-RT-BIF-GATE). Its MFA stays, so it resolves as
     /// before and the instance ends naming it.
     fn build(families: &[&'static BifFamily], gated: bool) -> BifIndex {
+        let mut arg_gated: Vec<BifEntry> = Vec::new();
         let entries: Box<[BifEntry]> = BIFS
             .iter()
             .chain(WASM_BIFS)
             .chain(families.iter().flat_map(|f| f.entries))
             .map(|&entry| {
                 if gated && !crate::certified::admitted(entry.module, entry.name, entry.arity.into()) {
+                    if crate::certified::arg_rows(entry.module, entry.name, entry.arity.into()).next().is_some() {
+                        arg_gated.push(entry);
+                    }
                     BifEntry { f: GATED_BIF, ..entry }
                 } else {
                     entry
@@ -4794,6 +4801,7 @@ impl BifIndex {
             slots,
             entries,
             direct_families: Box::new([]),
+            arg_gated: arg_gated.into_boxed_slice(),
         };
         index.direct_families = DIRECT_BIFS
             .iter()
@@ -4868,8 +4876,31 @@ pub(crate) fn rebuild_index() {
     }
 }
 
-/// The stand-in of a builtin a certified image does not admit: [`call_entry`], its only
-/// caller, ends the instance before anything else happens.
+/// A gated entry reached [`call_entry`]: the call runs when an argument row admits `args`
+/// (`certified::admitted_call`; the registry's function of that MFA, the last registration as in
+/// the index), and ends the instance otherwise, as before any argument rows (R-RT-BIF-GATE).
+#[cold]
+#[inline(never)]
+fn gated_call(p: &mut Process, b: &BifEntry, args: &[Eterm]) -> BifResult {
+    // `b` is gated, so its name is not admitted: only its argument row (keyed by `b`'s own arity)
+    // can let the call run.
+    let caller = p.pid();
+    if crate::certified::arg_rows(b.module, b.name, b.arity.into()).any(|r| crate::certified::row_admits(r, caller, args)) {
+        let real = index()
+            .arg_gated
+            .iter()
+            .rev()
+            .find(|e| (e.module, e.name, e.arity) == (b.module, b.name, b.arity));
+        if let Some(real) = real {
+            return (real.f)(p, args);
+        }
+    }
+    crate::fatal::gated("builtin", b.module, b.name, Some(b.arity.into()))
+}
+
+/// The stand-in of a builtin a certified image does not admit by name: [`call_entry`], its only
+/// caller, runs it for arguments an argument row admits ([`gated_call`]) and otherwise ends the
+/// instance before anything else happens.
 #[inline(never)]
 fn gated_bif(_: &mut Process, _: &[Eterm]) -> BifResult {
     Err(Exc { class: EXC_GATED, reason: Eterm::NIL })
@@ -5000,10 +5031,10 @@ pub(crate) fn call_entry(p: &mut Process, b: &BifEntry, args: &[Eterm]) -> BifRe
     charge(p, 1);
     #[cfg(all(test, not(target_arch = "wasm32")))]
     crate::rt_calls::happened(p.id, || crate::rt_calls::Event::Builtin(format!("{}:{}/{}", b.module, b.name, b.arity)));
-    let result = (b.f)(p, args);
+    let mut result = (b.f)(p, args);
     if let Err(e) = &result {
         if e.class == EXC_GATED {
-            crate::fatal::gated("builtin", b.module, b.name, Some(b.arity.into()));
+            result = gated_call(p, b, args);
         }
     }
     // A BIF that returns (or raises) has taken its continuation: none stays pending past a
@@ -5109,6 +5140,24 @@ mod tests {
         }
         admitted.sort_unstable();
         admitted.dedup();
+        // The gated entries with an argument row keep their registry function for
+        // `gated_call`; an ungated index needs none.
+        assert!(plain.arg_gated.is_empty());
+        let mut arg_rows: Vec<_> = gated.arg_gated.iter().map(|e| (e.module, e.name, usize::from(e.arity))).collect();
+        arg_rows.sort_unstable();
+        arg_rows.dedup();
+        let mut expected_rows: Vec<_> = crate::certified::ARG_ADMITTED
+            .iter()
+            .map(|r| (r.module, r.function, r.arity))
+            .filter(|&(m, f, a)| plain.entries.iter().any(|b| (b.module, b.name, usize::from(b.arity)) == (m, f, a)))
+            .collect();
+        expected_rows.sort_unstable();
+        // One kept entry per builtin, however many argument rows it has.
+        expected_rows.dedup();
+        assert_eq!(arg_rows, expected_rows);
+        for e in gated.arg_gated.iter() {
+            assert!(e.f as usize != GATED_BIF as usize);
+        }
         let mut expected: Vec<_> = f0
             .iter()
             .copied()
