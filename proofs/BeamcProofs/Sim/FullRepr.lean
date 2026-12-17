@@ -16,13 +16,13 @@
   `RefinesVal.tuple` whose words represent any value, a binary included (FULLREPR-NESTED-BIN).
   `FullRepr.of_legacy` has the old `legacy` constructor's type: every `RefinesVal` encoding is
   a `FullRepr`; on bitstring- and map-free values the two coincide (`FullRepr.iff_legacy`,
-  `FullReprFacts`). `flatMap` / `hamtMap` (FULLREPR-ALL-TERMS PR-C): maps, flat or HAMT (mutual
+  `FullReprFacts`). `closure` / `exportFun`: local and export funs; `ref` / `port`: local references and ports. `flatMap` / `hamtMap` (FULLREPR-ALL-TERMS PR-C): maps, flat or HAMT (mutual
   with `HamtKids` / `HamtNode` / `HamtPairs`), denoting the canonical binding list `canonPairs`, with
   distinct keys. Key order and hash position do not matter for what a map **denotes**, so neither is
   a premise; they **do** matter for the trusted rows that read a map argument (beamrt's lookups and
   comparisons assume sorted non-literal flat maps and hash-positioned HAMT nodes): open row
-  `HEAPWF` (`scoreboard/FAILSTOP_GAPS.jsonl`). Match contexts, references and
-  remote identities are added as constructors later.
+  `HEAPWF` (`scoreboard/FAILSTOP_GAPS.jsonl`). Match contexts and remote
+  identities are added as constructors later.
 * `LaneRepr`: raw lanes. `I64` is the word's two's-complement value, `F64` its bits, `Bool` is
   `0` / `1` (the only lane that uses `.bool`; a `Term` boolean is an atom, `fullRepr_not_bool`).
   `RawHeapPtr` is never related.
@@ -177,6 +177,45 @@ inductive FullRepr (h : HeapView) : BitVec 64 → FullVal → Prop where
       h.stable fe = some code → code ≠ 0 →
       FullReprElems h (p + 16) caps →
       FullRepr h (BitVec.ofNat 64 (p + 2)) (.fn (.local m index arity) caps)
+  /-- An export fun `fun M:F/A` at `p + 2` (`TAG_PRIMARY_BOXED`, `term.rs` `HDR_EXPORT`, the
+  layout table at `term.rs:17`): the header with arity `3`, then the module atom, the function
+  atom and the arity as a small integer (`heap.rs` `make_export`; the literal `LitNode::ExternalFun` of
+  `encode/mod.rs`). It captures nothing. The arity is below `256`, the
+  bound of `erlang:make_fun/3` (`bif_apps.rs`), of a literal (`beam/etf.rs`) and of a NIF-built
+  one (`nif/heap.rs`, a `u8`); `beamrt_apply_fun_thunk` (`asm_ctx.rs:3516-3576`) and
+  `resolve_call`'s `CallTarget::Fun` branch (`exports.rs:1607-1619`) read exactly these words. -/
+  | exportFun {p m f arity : Nat} :
+      p % 8 = 0 → p < 2 ^ 64 →
+      h.stable p = some (makeHeader hdrExport 3) →
+      m < 2 ^ 57 → h.stable (p + 8) = some (encodeAtom m) →
+      f < 2 ^ 57 → h.stable (p + 16) = some (encodeAtom f) →
+      arity < 256 → h.stable (p + 24) = some (encodeSmall arity) →
+      FullRepr h (BitVec.ofNat 64 (p + 2)) (.fn (.exported m f arity) [])
+  /-- A local reference at `p + 2` (`TAG_PRIMARY_BOXED`, `term.rs` `HDR_REF`): the runtime's
+  two-word layout `[hdr(HDR_REF, 2)][unique id][owner pid]` (`heap.rs` `make_ref`). The identity is
+  the id word (`term.rs` `local_ref_words`: the owner word is alias routing state, not identity),
+  the same identity shape as a local pid (`FullVal.ofVal`'s `.pid`). Only this layout: the one- and
+  four-word layouts the ETF decoder and NIFs build (`local_ref_words`' other arms), external
+  references (`HDR_EXT_REF`) and resource references have no representation here (a one-word and a
+  two-word reference may be the same reference, `ref_effective_len`). Leaving them out is an
+  admission condition, not a property: the runtime does build them (the ETF decoder builds the
+  four-word layout for a reference of other than two words, `term.rs` `make_local_ref_words`, and
+  the same reference may exist in both layouts), and a trusted runtime row whose argument or result
+  is one of them is false on that call, not vacuous; every admitted row's arguments and results must
+  be checked to fall in a represented layout, per layout (machev-probe C9 does, `ref` / `ref?`). The
+  value has no owner word: a row whose behaviour reads it (a send to an alias reference is routed by
+  the owner, `scheduler.rs` `3470-3471`, `3752`, `3818`) must take the owner from another trusted fact
+  (the owner determined by the id) or from the oracle, not from this value. -/
+  | ref {p id : Nat} {owner : UInt64} :
+      p % 8 = 0 → p < 2 ^ 64 →
+      h.stable p = some (makeHeader hdrRef 2) →
+      id < 2 ^ 64 → h.stable (p + 8) = some (UInt64.ofNat id) →
+      h.stable (p + 16) = some owner →
+      FullRepr h (BitVec.ofNat 64 (p + 2)) (.ref ⟨0, 0, id, 0⟩)
+  /-- A local port: the immediate `(n << 6) | TAG_PORT` (`term.rs` `Eterm::from_port`, `abi.rs`
+  `TAG_PORT = 0x07`), read from no heap word; the identity shape of a local pid. External ports
+  (`HDR_EXT_PORT`) have no representation here. -/
+  | port {n : Nat} : n < 2 ^ 58 → FullRepr h (BitVec.ofNat 64 (n * 64 + 7)) (.port ⟨0, 0, n, 0⟩)
 
   /-- A flat map at `p + 2` (`map.rs` kind 0): `[hdr(HDR_MAP, 1 + 2n)][meta n<<2|0][k0..k(n-1)]
   [v0..v(n-1)]`, keys and values any representation. The runtime's flat maps and the compiler's
@@ -325,6 +364,10 @@ theorem FullRepr.mono {h h' : HeapView} (le : h.Le h') :
   | _, _, .closure al lt ln hd fl hf ml hm ar ha ix hh hx hc hc0 cs =>
     .closure al lt ln (le.1 _ _ hd) fl (le.1 _ _ hf) ml (le.1 _ _ hm) ar (le.1 _ _ ha) ix hh
       (le.1 _ _ hx) (le.1 _ _ hc) hc0 (FullReprElems.mono le cs)
+  | _, _, .exportFun al lt hd ml hm fl hf ar ha =>
+    .exportFun al lt (le.1 _ _ hd) ml (le.1 _ _ hm) fl (le.1 _ _ hf) ar (le.1 _ _ ha)
+  | _, _, .ref al lt hd il hi ho => .ref al lt (le.1 _ _ hd) il (le.1 _ _ hi) (le.1 _ _ ho)
+  | _, _, .port hn => .port hn
 
   | _, _, .flatMap al lt ln kl vl hd hm ks vs nd =>
     .flatMap al lt ln kl vl (le.1 _ _ hd) (le.1 _ _ hm) (FullReprElems.mono le ks)

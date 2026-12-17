@@ -28,7 +28,7 @@ def abiTableRowV0 (arch : Arch) (unpack : BitVec 64 → Option (Nat × Nat × Na
       resumes := .next, sem := .grow }
   | .rt .MakeFun => osBodyRow true true [] (fun _ => 0) .makeFun
   | .rt .ApplyFun =>
-    osBodyRow true true [.excClass, .excReason, .excTrace] (fun _ => 0) .applyFun
+    osBodyRow true true [.excClass, .excReason, .excTrace] (fun _ => 0) (.applyFun exportOf)
   | .rt .BifCmp =>
     { osBodyRow false false [] (fun _ => 0) .termCmp with regsKept := [arch.heapReg, arch.redsReg] }
   | _ => unmodeledRow
