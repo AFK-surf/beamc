@@ -331,7 +331,7 @@ theorem placed0 : ModuleFunctionAt p0 fn0 4 := by
   unfold ModuleFunctionAt
   exact List.mem_cons_of_mem _ (List.mem_cons_self ..)
 
-theorem wf0 : fc0.WellFormed Arch.x86 prog0 p0 code0 0 where
+theorem wf0 : fc0.WellFormed Arch.x86 prog0 p0 none code0 0 where
   member := List.mem_of_getElem? fn0_shared
   placed := placed0
   modAtom := ⟨rfl, rfl⟩
@@ -385,7 +385,7 @@ theorem wf0 : fc0.WellFormed Arch.x86 prog0 p0 code0 0 where
   parity := .inr (by decide)
   callerFrame h := by simp [Arch.x86] at h
 
-theorem certWf0 : Cert.WellFormed Arch.x86 prog0 p0 code0 cert0 := by
+theorem certWf0 : Cert.WellFormed Arch.x86 prog0 p0 none code0 cert0 := by
   intro g fc h
   simp only [cert0] at h
   split_ifs at h with hg
@@ -537,7 +537,7 @@ theorem entries0 : ∀ g fc, cert0.funcs g = some fc → EntryCert Arch.x86 abi0
 /-- **The premises of the hop hold for `module_info/0`**, but for B3's three. -/
 theorem hopOk0 (hv : HeapViewWriteOutside) (functional : FullReprFunctional)
     (notNonValue : FullReprNotNonValue) :
-    HopOk W Arch.x86 abi0 prog0 cert0 p0 code0 thunkOf0 unpack0 exportOf0 where
+    HopOk W Arch.x86 abi0 prog0 cert0 p0 none code0 thunkOf0 unpack0 exportOf0 where
   archOk := archOk_x86
   abiOk := abiOk0
   hv := hv

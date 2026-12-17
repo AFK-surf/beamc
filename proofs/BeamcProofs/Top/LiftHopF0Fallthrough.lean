@@ -16,6 +16,8 @@ open BeamcCore.Lift
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open BeamcProofs.Ssa (bind_eq_ok vidx_ok push_ok add1_ok)
 
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+
 /-- A block of `split_blocks` ends at a label inside the function, except the last block, which ends
 at the function end. -/
 def EndsAtLabels (code : alloc.vec.Vec beam.BeamInstr) (info : ssa.program.FuncInfo)
@@ -435,7 +437,7 @@ theorem FramePlacement.stop_edge {core : ssa.SsaProgram} [ProgOf core] {s t : Fr
 destination row, is the target instruction at the placement. -/
 theorem FramePlacement.stop_fetch {core : ssa.SsaProgram} [ProgOf core] {s t : Frame}
     (site : FramePlacement core s t) {program : LiftSsaExt.Program} {external : Exports}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program core external funIndex = some program)
     (located : CoreToFullSsa.ModuleFunctionAt core site.fn site.base)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {id : U32} {arguments : alloc.vec.Vec ssa.ValId}

@@ -106,6 +106,11 @@ structure ProgOfImage {W : Type} (arch : Arch) (obj : Image) (literals : Mem) (b
   funcAt : ∀ g e, (obj.funcs[g]?).map (·.1) = some e → prog.funcAt (BitVec.ofNat 64 e) = some g
   /-- The defining module of each function (the BIF rows' caller module). -/
   modAtom : ∀ g, prog.modAtom g = ((obj.funcs[g]?).map (·.2.1)).getD 0
+  /-- The FunT index of each function's closures is the object's (FUNINDEX-OF-IMAGE): the
+  `new_index` of its linked local fun row (`Image.funIndexOf`), the identity beamrt's
+  `beamrt_make_fun` gives a closure of that x-entry (`program::local_fun`) and `beamrt_apply_fun`
+  resolves it by (`RowSem.makeFun` / `applyFun` read it as `Prog.funIndexAt`). -/
+  funIndexAt : ∀ g, prog.funIndexAt g = obj.funIndexOf g
   /-- The direct-BIF keys as beamrt reads them (INST-BIFKEY). -/
   bifOfKey : prog.bifOfKey = directBifKey obj
   /-- `beamc_xret`, where an `apply` the runtime ran returns to. -/

@@ -31,9 +31,10 @@ def moduleCodeWith (member : Member) (p : ssa.SsaProgram) (link : Link) (modAtom
   return (modAtom, members.foldl (· ++ ·) #[])
 
 /-- The linker shared by `program` and `programExt`. -/
-def programWith (member : Member) (p : ssa.SsaProgram) (external : Exports) : Option Program := do
+def programWith (member : Member) (p : ssa.SsaProgram) (external : Exports)
+    (funIndex : Option FunIndexTable := none) : Option Program := do
   let modules := (p.functions.val.map (·.mod_atom.val)).eraseDups
-  let link := programLink p
+  let link := programLink p funIndex
   let code ← modules.mapM (moduleCodeWith member p link)
   return {
     blocks := fun m => (code.lookup m).getD #[]
@@ -49,11 +50,11 @@ def referenceMember : Member := fun _ link f base => function f base (fun _ => n
 
 def extMember : Member := fun p link f base => functionExt (.ofProgram p) f base link
 
-theorem program_eq_with (p : ssa.SsaProgram) (external : Exports) :
-    program p external = programWith referenceMember p external := rfl
+theorem program_eq_with {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} (p : ssa.SsaProgram) (external : Exports) :
+    program p external funIndex = programWith referenceMember p external funIndex := rfl
 
-theorem programExt_eq_with (p : ssa.SsaProgram) (external : Exports) :
-    programExt p external = programWith extMember p external := rfl
+theorem programExt_eq_with {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} (p : ssa.SsaProgram) (external : Exports) :
+    programExt p external funIndex = programWith extMember p external funIndex := rfl
 
 /-- A member's rows fill exactly the PC range of its function's blocks. -/
 def Member.Sized (member : Member) : Prop :=
@@ -167,13 +168,13 @@ private theorem module_lookup {member : Member} {p : ssa.SsaProgram} {link : Lin
       exact ⟨blocks, by simpa [List.lookup, different] using lookup, recorded⟩
 
 /-- A linked module's code is what its module translation gives. -/
-theorem programWith_module {member : Member} {p : ssa.SsaProgram} {external : Exports}
-    {program : Program} {m : Nat} (run : programWith member p external = some program)
+theorem programWith_module {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {member : Member} {p : ssa.SsaProgram} {external : Exports}
+    {program : Program} {m : Nat} (run : programWith member p external funIndex = some program)
     (known : m ∈ p.functions.val.map (·.mod_atom.val)) :
-    moduleCodeWith member p (programLink p) m = some (m, program.blocks m) := by
+    moduleCodeWith member p (programLink p funIndex) m = some (m, program.blocks m) := by
   unfold programWith at run
   cases found : (p.functions.val.map (·.mod_atom.val)).eraseDups.mapM
-      (moduleCodeWith member p (programLink p)) with
+      (moduleCodeWith member p (programLink p funIndex)) with
   | none => simp [found] at run
   | some rows =>
     simp only [found, Option.bind_eq_bind, Option.bind_some, Option.pure_def,
@@ -233,18 +234,18 @@ private theorem placed_member_at {member : Member} (sized : member.Sized) {p : s
         exact ih tail rest (initial ++ body) nextAt
 
 /-- Read a placed function's rows through the linked program. -/
-theorem programWith_function_at {member : Member} (sized : member.Sized) {p : ssa.SsaProgram}
+theorem programWith_function_at {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {member : Member} (sized : member.Sized) {p : ssa.SsaProgram}
     {external : Exports} {program : Program} {f : ssa.SsaFunction} {base : Nat}
-    (run : programWith member p external = some program)
+    (run : programWith member p external funIndex = some program)
     (inProgram : f ∈ p.functions.val) (placed : ModuleFunctionAt p f base) :
-    ∃ rows, member p (programLink p) f base = some rows ∧
+    ∃ rows, member p (programLink p funIndex) f base = some rows ∧
       ∀ offset < rows.size, (program.blocks f.mod_atom.val)[base + offset]? = rows[offset]? := by
   have known : f.mod_atom.val ∈ p.functions.val.map (·.mod_atom.val) :=
     List.mem_map.mpr ⟨f, inProgram, rfl⟩
   have compiled := programWith_module run known
   unfold moduleCodeWith at compiled
   cases encoded : (moduleLayout p f.mod_atom.val).mapM
-      (fun (location : ssa.SsaFunction × Nat) => member p (programLink p) location.1 location.2) with
+      (fun (location : ssa.SsaFunction × Nat) => member p (programLink p funIndex) location.1 location.2) with
   | none => simp [encoded] at compiled
   | some rows =>
     simp only [encoded, Option.bind_eq_bind, Option.bind_some, Option.pure_def, Option.some.injEq,
@@ -273,16 +274,16 @@ theorem exists_module_function_at {p : ssa.SsaProgram} {f : ssa.SsaFunction}
 /-! ## Tables and module sizes -/
 
 /-- The tables of a linked program do not depend on the member translation. -/
-theorem programWith_tables {member : Member} {p : ssa.SsaProgram} {external : Exports}
-    {program : Program} (run : programWith member p external = some program) :
-    program.atomTable = p.atom_table.val ∧ program.funs = (programLink p).funs ∧
+theorem programWith_tables {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {member : Member} {p : ssa.SsaProgram} {external : Exports}
+    {program : Program} (run : programWith member p external funIndex = some program) :
+    program.atomTable = p.atom_table.val ∧ program.funs = (programLink p funIndex).funs ∧
     program.exports = fun m n a =>
-      match (programLink p).exportId m n a with
+      match (programLink p funIndex).exportId m n a with
       | some id => ((findEntry (moduleLayout p m) id).map Export.function).getD .undefined
       | none => external m n a := by
   unfold programWith at run
   cases found : (p.functions.val.map (·.mod_atom.val)).eraseDups.mapM
-      (moduleCodeWith member p (programLink p)) with
+      (moduleCodeWith member p (programLink p funIndex)) with
   | none => simp [found] at run
   | some rows =>
     simp only [found, Option.bind_eq_bind, Option.bind_some, Option.pure_def,
@@ -305,12 +306,12 @@ private theorem lookup_missing {member : Member} {p : ssa.SsaProgram} {link : Li
     exact ih (fun tail => missing (List.mem_cons_of_mem _ tail))
 
 /-- A module without functions links to no code. -/
-theorem programWith_unlisted {member : Member} {p : ssa.SsaProgram} {external : Exports}
-    {program : Program} {m : Nat} (run : programWith member p external = some program)
+theorem programWith_unlisted {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {member : Member} {p : ssa.SsaProgram} {external : Exports}
+    {program : Program} {m : Nat} (run : programWith member p external funIndex = some program)
     (missing : m ∉ p.functions.val.map (·.mod_atom.val)) : program.blocks m = #[] := by
   unfold programWith at run
   cases found : (p.functions.val.map (·.mod_atom.val)).eraseDups.mapM
-      (moduleCodeWith member p (programLink p)) with
+      (moduleCodeWith member p (programLink p funIndex)) with
   | none => simp [found] at run
   | some rows =>
     simp only [found, Option.bind_eq_bind, Option.bind_some, Option.pure_def,
@@ -328,14 +329,14 @@ def layoutFunctions (p : ssa.SsaProgram) (m : Nat) : List ssa.SsaFunction :=
   p.functions.val.filter (fun g => g.mod_atom.val == m)
 
 /-- A linked module is exactly as long as its placed functions. -/
-theorem programWith_module_size {member : Member} (sized : member.Sized) {p : ssa.SsaProgram}
-    {external : Exports} {program : Program} (run : programWith member p external = some program)
+theorem programWith_module_size {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {member : Member} (sized : member.Sized) {p : ssa.SsaProgram}
+    {external : Exports} {program : Program} (run : programWith member p external funIndex = some program)
     (m : Nat) : (program.blocks m).size = placedEnd (layoutFunctions p m) 0 := by
   by_cases known : m ∈ p.functions.val.map (·.mod_atom.val)
   · have lowered := programWith_module run known
     unfold moduleCodeWith at lowered
     cases encoded : (moduleLayout p m).mapM
-        (fun (location : ssa.SsaFunction × Nat) => member p (programLink p) location.1 location.2) with
+        (fun (location : ssa.SsaFunction × Nat) => member p (programLink p funIndex) location.1 location.2) with
     | none => simp [encoded] at lowered
     | some rows =>
       simp only [encoded, Option.bind_eq_bind, Option.bind_some, Option.pure_def, Option.some.injEq,
@@ -343,7 +344,7 @@ theorem programWith_module_size {member : Member} (sized : member.Sized) {p : ss
       rw [← lowered]
       have sizes (items : List ssa.SsaFunction) (base : Nat) {members : List (Array Block)}
           (compiled : List.Forall₂ (fun (point : ssa.SsaFunction × Nat) code =>
-            member p (programLink p) point.1 point.2 = some code) (placeFunctions items base) members)
+            member p (programLink p funIndex) point.1 point.2 = some code) (placeFunctions items base) members)
           (prior : Array Block) (atBase : prior.size = base) :
           (members.foldl (· ++ ·) prior).size = placedEnd items base := by
         induction items generalizing base members prior with
@@ -408,12 +409,12 @@ private theorem placed_contains {member : Member} (sized : member.Sized) {p : ss
           lowered, inside, found⟩
 
 /-- Every row of a linked program belongs to one placed function of its module. -/
-theorem programWith_pc_origin {member : Member} (sized : member.Sized) {p : ssa.SsaProgram}
+theorem programWith_pc_origin {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {member : Member} (sized : member.Sized) {p : ssa.SsaProgram}
     {external : Exports} {program : Program} {m pc : Nat} {actual : Block}
-    (run : programWith member p external = some program)
+    (run : programWith member p external funIndex = some program)
     (read : (program.blocks m)[pc]? = some actual) :
     ∃ f base rows, f ∈ p.functions.val ∧ f.mod_atom.val = m ∧ (f, base) ∈ moduleLayout p m ∧
-      member p (programLink p) f base = some rows ∧ base ≤ pc ∧ rows[pc - base]? = some actual := by
+      member p (programLink p funIndex) f base = some rows ∧ base ≤ pc ∧ rows[pc - base]? = some actual := by
   have known : m ∈ p.functions.val.map (·.mod_atom.val) := by
     by_contra missing
     rw [programWith_unlisted run missing] at read
@@ -421,7 +422,7 @@ theorem programWith_pc_origin {member : Member} (sized : member.Sized) {p : ssa.
   have lowers := programWith_module run known
   unfold moduleCodeWith at lowers
   cases compiled : (moduleLayout p m).mapM
-      (fun (location : ssa.SsaFunction × Nat) => member p (programLink p) location.1 location.2) with
+      (fun (location : ssa.SsaFunction × Nat) => member p (programLink p funIndex) location.1 location.2) with
   | none => simp [compiled] at lowers
   | some rows =>
     simp only [compiled, Option.bind_eq_bind, Option.bind_some, Option.pure_def, Option.some.injEq,
@@ -433,10 +434,10 @@ theorem programWith_pc_origin {member : Member} (sized : member.Sized) {p : ssa.
     exact ⟨f, base, body, inProgram, beq_iff_eq.mp moduleEq, placed, lowered, within, atOffset⟩
 
 /-- A program links when every placed function of every module translates. -/
-theorem programWith_of_members {member : Member} {p : ssa.SsaProgram} (external : Exports)
+theorem programWith_of_members {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {member : Member} {p : ssa.SsaProgram} (external : Exports)
     (translates : ∀ m f base, (f, base) ∈ moduleLayout p m →
-      ∃ rows, member p (programLink p) f base = some rows) :
-    ∃ program, programWith member p external = some program := by
+      ∃ rows, member p (programLink p funIndex) f base = some rows) :
+    ∃ program, programWith member p external funIndex = some program := by
   have each {α β : Type} {items : List α} {translate : α → Option β}
       (success : ∀ item ∈ items, ∃ code, translate item = some code) :
       ∃ codes, items.mapM translate = some codes := by
@@ -447,11 +448,11 @@ theorem programWith_of_members {member : Member} {p : ssa.SsaProgram} (external 
       obtain ⟨codes, tail⟩ := ih (fun member inside => success member (List.mem_cons_of_mem _ inside))
       exact ⟨code :: codes, by simp [List.mapM_cons, translated, tail]⟩
   obtain ⟨rows, compiled⟩ := each (items := (p.functions.val.map (·.mod_atom.val)).eraseDups)
-    (translate := moduleCodeWith member p (programLink p)) (by
+    (translate := moduleCodeWith member p (programLink p funIndex)) (by
       intro m _
       obtain ⟨members, lowered⟩ := each (items := moduleLayout p m)
         (translate := fun (location : ssa.SsaFunction × Nat) =>
-          member p (programLink p) location.1 location.2)
+          member p (programLink p funIndex) location.1 location.2)
         (fun location found => translates m location.1 location.2 found)
       exact ⟨(m, members.foldl (· ++ ·) #[]), by
         simp only [moduleCodeWith, lowered, Option.bind_eq_bind, Option.bind_some, Option.pure_def]⟩)
@@ -463,24 +464,24 @@ theorem programWith_of_members {member : Member} {p : ssa.SsaProgram} (external 
 /-! ## The full-form translation -/
 
 /-- A function placed in a linked `programExt` reads its translated rows there. -/
-theorem programExt_function_code {p : ssa.SsaProgram} {external : Exports} {program : Program}
-    {f : ssa.SsaFunction} {base : Nat} (built : programExt p external = some program)
+theorem programExt_function_code {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {p : ssa.SsaProgram} {external : Exports} {program : Program}
+    {f : ssa.SsaFunction} {base : Nat} (built : programExt p external funIndex = some program)
     (inProgram : f ∈ p.functions.val) (placed : ModuleFunctionAt p f base) :
     ∃ code : ExtFunctionCode program f base,
-      code.link = programLink p ∧ code.names = .ofProgram p := by
+      code.link = programLink p funIndex ∧ code.names = .ofProgram p := by
   obtain ⟨rows, lowered, codeRead⟩ := programWith_function_at extMember_sized built inProgram placed
   cases head : f.blocks.val.head? with
   | none => simp [extMember, functionExt, head] at lowered
   | some entry =>
-    exact ⟨⟨rows, entry, .ofProgram p, programLink p, head, lowered, codeRead⟩, rfl, rfl⟩
+    exact ⟨⟨rows, entry, .ofProgram p, programLink p funIndex, head, lowered, codeRead⟩, rfl, rfl⟩
 
 /-- Every row of a linked `programExt` is a row of one placed function's code. -/
-theorem programExt_pc_origin {p : ssa.SsaProgram} {external : Exports} {program : Program}
-    {m pc : Nat} {actual : Block} (built : programExt p external = some program)
+theorem programExt_pc_origin {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {p : ssa.SsaProgram} {external : Exports} {program : Program}
+    {m pc : Nat} {actual : Block} (built : programExt p external funIndex = some program)
     (read : (program.blocks m)[pc]? = some actual) :
     ∃ f base, ∃ code : ExtFunctionCode program f base,
       f ∈ p.functions.val ∧ f.mod_atom.val = m ∧ ModuleFunctionAt p f base ∧
-      code.link = programLink p ∧ code.names = .ofProgram p ∧
+      code.link = programLink p funIndex ∧ code.names = .ofProgram p ∧
       base ≤ pc ∧ code.compiled[pc - base]? = some actual := by
   obtain ⟨f, base, rows, inProgram, moduleEq, placed, lowered, within, atOffset⟩ :=
     programWith_pc_origin extMember_sized (member := extMember) built read

@@ -83,13 +83,15 @@ theorem WriteSite.step {runtime : Runtime World} {source : LiftGuard.SourceProgr
     simpa only [List.append_nil] using
       EmissionSpan.before prelude.steps prelude.silent (.single one)
 
-/-- The lifter indexes closures by the canonical function ID of their entry
-label. The independent source decoder initially uses the FunT index. -/
+/-- The closure names of a module: every FunT entry whose label names a lifted function keeps its
+FunT index (`FUNINDEX-TOP`: the source, the lifter's reference translation under `funIndexOf` and
+the runtime all key closures by (module atom, FunT index)), so the canonical renaming is the
+identity on them. -/
 def closureNames (m : beamc_core.beam.BeamModule) (mc : ssa.program.ModCtx) :
     List (Nat × Nat) :=
   m.funs.val.filterMap fun row => do
     let id ← mc.label_func.val[row.label.val]?
-    if id = BeamcCore.Lift.ssa.program.NONE then none else some (row.index.val, id.val)
+    if id = BeamcCore.Lift.ssa.program.NONE then none else some (row.index.val, row.index.val)
 
 theorem lookup_unique {names : List (Nat × Nat)} {index id : Nat}
     (unique : (names.map Prod.fst).Nodup) (known : (index, id) ∈ names) :
@@ -107,14 +109,13 @@ theorem lookup_unique {names : List (Nat × Nat)} {index id : Nat}
         exact unique.1 (equal ▸ List.mem_map.mpr ⟨(index, id), later, rfl⟩)
       simp [List.lookup, beq_eq_false_iff_ne.mpr distinct.symm, ih unique.2 later]
 
-/-- An installed FunT entry names the label-resolved function, even when
-the original FunT index and the canonical ID are numerically different. -/
+/-- An installed FunT entry (its label names a lifted function) keeps its FunT index. -/
 theorem closure_name {m : beamc_core.beam.BeamModule} {mc : ssa.program.ModCtx}
     {row : beamc_core.beam.FunEntry} {id : U32}
     (member : row ∈ m.funs.val) (resolved : mc.label_func.val[row.label.val]? = some id)
     (valid : id ≠ BeamcCore.Lift.ssa.program.NONE)
     (unique : ((closureNames m mc).map Prod.fst).Nodup) :
-    (closureNames m mc).lookup row.index.val = some id.val := by
+    (closureNames m mc).lookup row.index.val = some row.index.val := by
   apply lookup_unique unique
   apply List.mem_filterMap.mpr
   exact ⟨row, member, by simp [resolved, valid]⟩

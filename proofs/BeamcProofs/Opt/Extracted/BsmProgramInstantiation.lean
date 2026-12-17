@@ -305,7 +305,8 @@ theorem hoistRelocatedBlock_of_coreInstr
             g.mod_atom.val pcS pcT fS.param_types.val.length))
     (hexp : ∀ m n a, linkT.exportId m n a = linkS.exportId m n a)
     (hfuns : ∀ m idx feS, linkS.funs m idx = some feS →
-      ∃ feT, linkT.funs m idx = some feT ∧ feT.signature = feS.signature) :
+      ∃ feT, linkT.funs m idx = some feT ∧ feT.signature = feS.signature)
+    (hkey : linkT.funIndex = linkS.funIndex := by rfl) :
     HoistRelocatedBlock modAtom baseBefore baseAfter lenBefore lenAfter entryLen pS pT blkS blkT := by
   have hvalidOf : ∀ op, ((∃ v, op = .constant v) ∨ (∃ n, op = .param (n + 1))) → ValidExtOperand op := by
     intro op h
@@ -314,7 +315,7 @@ theorem hoistRelocatedBlock_of_coreInstr
     · trivial
   rcases CoreToFullSsa.instr_relocate_info
       (Rel := HoistCallTargetRel modAtom baseBefore baseAfter lenBefore lenAfter entryLen)
-      hprojS hprojT hlit hcallee hexp hfuns with
+      hprojS hprojT hlit hcallee hexp hfuns hkey with
     ⟨pbS, pbT, rfl, rfl, hop, hargs, hrepl, hvalid, hfail⟩ |
     ⟨cost, rfl, rfl⟩ |
     ⟨sp, tp, reps, args, mode, rfl, rfl, hnt, hvalid, hrel⟩ |

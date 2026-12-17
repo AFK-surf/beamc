@@ -138,8 +138,8 @@ variable (policy : RowFilter) {p : ssa.SsaProgram} {slot : Usize} {f : ssa.SsaFu
 local notation "edit" => stripEdit policy atSlot
 
 /-- **`WaitNextKept` of the strip compaction**, for a policy that omits only runtime checks. -/
-theorem waitNextKept_strip (checksOnly : ∀ i, policy.keepInstruction i = false → isRuntimeCheck i = true)
-    {external : Exports} {source : FullSsa.Program} (before : programExt p external = some source) :
+theorem waitNextKept_strip {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} (checksOnly : ∀ i, policy.keepInstruction i = false → isRuntimeCheck i = true)
+    {external : Exports} {source : FullSsa.Program} (before : programExt p external funIndex = some source) :
     Compaction.WaitNextKept ((stripEdit policy atSlot).keepPc (stripEdit policy atSlot).referenceBase)
       source := by
   intro m pc body read waits _
@@ -177,7 +177,7 @@ theorem waitNextKept_strip (checksOnly : ∀ i, policy.keepInstruction i = false
       cases kept
     obtain ⟨codeF, linkF, namesF⟩ := programExt_function_code before (List.mem_of_getElem? atSlot)
       (edit).selected_locations.1
-    have sized := CoreToFullSsa.extMember_sized p (CoreToFullSsa.programLink p) f (edit).referenceBase
+    have sized := CoreToFullSsa.extMember_sized p (CoreToFullSsa.programLink p funIndex) f (edit).referenceBase
       codeF.compiled (by
         have run := codeF.lowered
         rw [linkF, namesF] at run
@@ -220,8 +220,8 @@ theorem waitNextKept_strip (checksOnly : ∀ i, policy.keepInstruction i = false
   · rfl
 
 /-- The strip premises of `LowerRtResumable.ErasedExtPremises` that concern waits. -/
-theorem waitNextKept_strip_check (check : LowerRtPlacement.RuntimeCheck)
-    {external : Exports} {source : FullSsa.Program} (before : programExt p external = some source) :
+theorem waitNextKept_strip_check {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} (check : LowerRtPlacement.RuntimeCheck)
+    {external : Exports} {source : FullSsa.Program} (before : programExt p external funIndex = some source) :
     Compaction.WaitNextKept ((stripEdit (checkFilter check) atSlot).keepPc
       (stripEdit (checkFilter check) atSlot).referenceBase) source :=
   waitNextKept_strip (checkFilter check) atSlot (checks_only check) before

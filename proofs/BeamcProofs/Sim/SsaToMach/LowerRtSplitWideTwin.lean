@@ -127,15 +127,38 @@ theorem TwinProgs.findEntry_eq {g u : ssa.SsaFunction} {pg pu : ssa.SsaProgram} 
   twin_findEntry t.fns (t.layout m) id
 
 /-- **The two links agree.** -/
-theorem TwinProgs.link {g u : ssa.SsaFunction} {pg pu : ssa.SsaProgram} (t : TwinProgs g u pg pu) :
-    LinkAgree (programLink pg) (programLink pu) where
+theorem TwinProgs.closureFunction_eq {g u : ssa.SsaFunction} {pg pu : ssa.SsaProgram}
+    (t : TwinProgs g u pg pu) (funIndex : Option FunIndexTable) (m key : Nat) :
+    closureFunction pu funIndex m key = closureFunction pg funIndex m key := by
+  cases funIndex with
+  | none => rfl
+  | some table =>
+    obtain ⟨L, i, hg, hu⟩ := t.list
+    have keys : pu.functions.val.map (fun h => (h.mod_atom.val, h.id.val)) =
+        pg.functions.val.map (fun h => (h.mod_atom.val, h.id.val)) := by
+      rw [hg, hu, List.map_set, List.map_set, t.fns.id, t.fns.mod]
+    have pick : ∀ q : ssa.SsaProgram, closureFunction q (some table) m key =
+        (((q.functions.val.map (fun h => (h.mod_atom.val, h.id.val))).find?
+          fun k => k.1 = m ∧ (table m k.2).map Prod.fst = some key).map Prod.snd).getD
+          q.functions.val.length := by
+      intro q
+      simp only [closureFunction]
+      rw [List.find?_map, Option.map_map]
+      rfl
+    have length : pu.functions.val.length = pg.functions.val.length := by
+      rw [hg, hu, List.length_set, List.length_set]
+    rw [pick pu, pick pg, keys, length]
+
+theorem TwinProgs.link {g u : ssa.SsaFunction} {pg pu : ssa.SsaProgram} (t : TwinProgs g u pg pu)
+    {funIndex : Option FunIndexTable} :
+    LinkAgree (programLink pg funIndex) (programLink pu funIndex) where
   exportId := by
     funext m n a
     simp only [programLink, exportId, t.exports]
   funs := by
     funext m index
-    simp only [programLink, closureEntries, t.captures]
-    rcases t.get index with e | ⟨eg, eu⟩
+    simp only [programLink, closureEntries, t.captures, t.closureFunction_eq]
+    rcases t.get (closureFunction pg funIndex m index) with e | ⟨eg, eu⟩
     · rw [e]
       first | rfl | (simp only [Option.bind_eq_bind, t.findEntry_eq]; done) | simp [t.findEntry_eq]
     · rw [eg, eu]

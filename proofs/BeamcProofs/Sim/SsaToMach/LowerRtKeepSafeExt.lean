@@ -34,10 +34,10 @@ theorem instrExt_heapCheck (names : CoreToFullSsa.ExtCtx) (f : ssa.SsaFunction) 
 
 /-- **`keep_safe` on `programExt`**: the strip of one kind of check omits only rows that are
 erasable checks of the linked full-form program. -/
-theorem keep_safe_ext (check : RuntimeCheck) {p : ssa.SsaProgram} {slot : Usize}
+theorem keep_safe_ext {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} (check : RuntimeCheck) {p : ssa.SsaProgram} {slot : Usize}
     {f : ssa.SsaFunction} (atSlot : p.functions.val[slot.val]? = some f)
     {source : FullSsa.Program} {external : Exports}
-    (before : programExt p external = some source) :
+    (before : programExt p external funIndex = some source) :
     RemovesOnlyChecks ((stripEdit (checkFilter check) atSlot).keepPc
       (stripEdit (checkFilter check) atSlot).referenceBase) source := by
   intro m pc omitted
@@ -56,7 +56,7 @@ theorem keep_safe_ext (check : RuntimeCheck) {p : ssa.SsaProgram} {slot : Usize}
     exact Bool.noConfusion (omitted.symm.trans endAt)
   obtain ⟨code, link, names⟩ := programExt_function_code before (List.mem_of_getElem? atSlot)
     (stripEdit (checkFilter check) atSlot).selected_locations.1
-  have endEq := extMember_sized p (CoreToFullSsa.programLink p) f (stripEdit (checkFilter check) atSlot).referenceBase code.compiled
+  have endEq := extMember_sized p (CoreToFullSsa.programLink p funIndex) f (stripEdit (checkFilter check) atSlot).referenceBase code.compiled
     (by simpa [extMember, ← names, ← link] using code.lowered)
   have inRange : pc - (stripEdit (checkFilter check) atSlot).referenceBase < code.compiled.size := by omega
   obtain ⟨actual, hact⟩ : ∃ a, code.compiled[pc - (stripEdit (checkFilter check) atSlot).referenceBase]? = some a :=

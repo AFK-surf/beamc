@@ -18,14 +18,14 @@ is fetched `i` rows past the piece's target PC (`FramePlacement.fetch_data_instr
 piece's block). -/
 theorem MatchPiecePlacement.fetch_data_instruction {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : Frame}
     (piece : MatchPiecePlacement core s t) {program : LiftSsaExt.Program} {external : Exports}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program core external funIndex = some program)
     (located : CoreToFullSsa.ModuleFunctionAt core piece.site.fn piece.site.base)
     (fits : piece.site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {instruction : ssa.SsaInstr} {i : Nat}
     (emitted : piece.original.instrs.val[piece.prefixRow.instrs.val.length + i]? = some instruction)
     (noEdge : ssa.verify.instr_edge instruction = ok none) :
     ∃ body, program.lowerInstr (.ofProgram core) piece.site.fn piece.site.base piece.site.entry.params.val instruction
-      (CoreToFullSsa.programLink core) = some body ∧
+      (CoreToFullSsa.programLink core funIndex) = some body ∧
       program.fetch { t.point with pc := t.point.pc + i } = some body := by
   obtain ⟨visited, _, _, width, _, _, reachable, _, retained⟩ :=
     LiftLayout.compacted_retained_block fits piece.site.lifted.compaction
@@ -136,7 +136,7 @@ def MatchPiecePlacement.toRowSite {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamT
   bindingsBelow := piece.bindingsBelow
   litBase := piece.litBase
   fetchData := by
-    intro _ _ projected located fits _ _ emitted noEdge
+    intro _ _ _ projected located fits _ _ emitted noEdge
     exact piece.fetch_data_instruction projected located fits emitted noEdge
 
 end BeamcProofs.Sim.BeamToSsa.LiftMixed

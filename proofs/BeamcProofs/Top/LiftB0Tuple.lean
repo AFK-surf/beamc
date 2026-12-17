@@ -117,6 +117,8 @@ open BeamcProofs.Sim.BeamToSsa.LiftMixed
 open BeamcProofs.Sim.BeamToSsa.LiftFrame (Register RegistersSized)
 open BeamcProofs.Top.LiftReadPrefix (ImmediatesLinked ArgInRange ReadDone)
 
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+
 variable {World : Type}
 
 open private caughtPayload from BeamcProofs.Sim.BeamToSsa.LiftMixed
@@ -165,7 +167,7 @@ theorem index_usize_of_getElem {α : Type} (v : Slice α) (i : Usize) (x : α) (
 /-- The data row `n` places after the placement's prefix on the target, at `t.pc + n`, when the
 dispatch's row is the read row followed by `instruction` and the read row extends the prefix. -/
 theorem fetch_after_read {core : ssa.SsaProgram} [ProgOf core] {s t : Frame} (site : FramePlacement core s t)
-    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {skip stop : Usize} {after : FnLift} {nextRow readRow : ssa.SsaBlock} {instruction : ssa.SsaInstr}
@@ -177,7 +179,7 @@ theorem fetch_after_read {core : ssa.SsaProgram} [ProgOf core] {s t : Frame} (si
     (appended : nextRow.instrs.val = readRow.instrs.val ++ [instruction])
     (noEdge : ssa.verify.instr_edge instruction = ok none)
     (lowered : CoreToFullSsa.instr site.fn site.base site.entry.params.val instruction
-      (CoreToFullSsa.programLink core) = some body) :
+      (CoreToFullSsa.programLink core funIndex) = some body) :
     program.fetch { t.point with pc := t.point.pc + (readRow.instrs.val.length - site.prefixRow.instrs.val.length) } =
       some (.reference body) := by
   obtain ⟨_, _, emission⟩ := site.lifted.emitsIn_successor site.emission site.active stopAt within dispatch
@@ -213,7 +215,7 @@ theorem put_tuple2_site {runtime : Runtime World} {folded : LiftGuard.SourceProg
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {external : Exports}
     {s t s' : State World} {events : Trace}
     (site : FramePlacement core s.frame t.frame)
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (rowsFit : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     (agree : StatesAgree core program s t)
@@ -317,7 +319,7 @@ theorem put_tuple2_site {runtime : Runtime World} {folded : LiftGuard.SourceProg
   obtain ⟨extra, rfl⟩ := make_tuple_row rowRun
   have noEdge : ssa.verify.instr_edge (.MakeTuple d vs extra) = ok none := rfl
   have lowered : CoreToFullSsa.instr site.fn site.base site.entry.params.val (.MakeTuple d vs extra)
-      (CoreToFullSsa.programLink core) = some (.prim ⟨.makeTuple,
+      (CoreToFullSsa.programLink core funIndex) = some (.prim ⟨.makeTuple,
         vs.val.map (CoreToFullSsa.operand site.entry.params.val),
         [CoreToFullSsa.slot site.entry.params.val d], none⟩) := rfl
   have bodyAt := fetch_after_read site projected unique rowsFit stopAt within dispatch nextAt done.grows

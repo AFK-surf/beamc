@@ -218,7 +218,7 @@ private theorem paired_function_lowering {input optimized : ssa.SsaProgram}
         (CoreToFullSsa.programLink optimized) = some result :=
     relocated_function_lowering code resolver link
       ⟨rfl, rfl, fun _ => rfl, locations same, edit.linked_callee entries,
-        edit.linked_export_ids, signatures, edit.linked_literals⟩
+        edit.linked_export_ids, signatures, edit.linked_literals, rfl⟩
   cases paired with
   | otherModule other => exact lower (.otherModule other) code resolver link
   | before prior => exact lower (.before prior) code resolver link

@@ -7,8 +7,9 @@ produce them through `lowers_all`). Every source-side consumer that used to case
 opcode-indexed lowering disjunction (`f0_lowered`, removed) uses one lemma here, proved by one
 `cases` on the kind:
 
-* `image_eq` / `sourceImage` — record resolution, name canonicalization and the closure-tail fold
-                    fix it;
+* `image_fetched` / `sourceImage` — record resolution, name canonicalization and the closure-tail
+                    fold map it to an `AdmittedFetched` (itself, a renamed `makeFun`, `tailClosure`
+                    or `missingClosure`);
 * `fetchShape`    — the coarse reference shape of a fetched instruction (`LiftHopF0Fetch.f0_fetch`);
 * `neverSuspends` — no kind suspends (`LiftHopF0Fetch.neverBlocksF0`, proved there).
 
@@ -41,42 +42,70 @@ end AdmittedPrim
 
 namespace AdmittedSource
 
-/-- **The source image of an admitted kind is itself**: record resolution, closure-name
-canonicalization and the closure tail fold leave it unchanged. -/
-theorem image_eq {si : LiftGuard.SourceInstruction} (h : AdmittedSource si)
+/-- **The source image of an admitted kind is fetched as an admitted kind**: record resolution
+leaves it unchanged; closure-name canonicalization renames a `makeFun`'s id (or leaves
+`missingClosure`); the closure tail fold may turn a `callFun` into `tailClosure`. -/
+theorem image_fetched {si : LiftGuard.SourceInstruction} (h : AdmittedSource si)
     (source : LiftGuard.SourceProgram) (selected : Point → Bool) (point : Point)
     (names : LiftSourceNames.ModuleNames) (table : Nat → Nat → Option RecordLayout) :
-    LiftIndirect.foldInstruction source selected point
-      (LiftSourceNames.canonicalInstruction names (LiftSourceNames.resolveRecords table si)) = si := by
+    AdmittedFetched (LiftIndirect.foldInstruction source selected point
+      (LiftSourceNames.canonicalInstruction names (LiftSourceNames.resolveRecords table si))) := by
   cases h with
   | exec p srcs dsts fail hp hf =>
-    cases hp <;> rfl
+    cases hp with
+    | move => exact .source (.exec _ _ _ _ .move hf)
+    | gcSafepoint w => exact .source (.exec _ _ _ _ (.gcSafepoint w) hf)
   | callLocal spc args mode hm =>
-    rcases hm with rfl | rfl <;> rfl
-  | _ => rfl
+    rcases hm with rfl | rfl
+    · exact .source (.callLocal _ _ _ (.inl rfl))
+    · exact .source (.callLocal _ _ _ (.inr rfl))
+  | makeFun r srcs dsts =>
+    cases r with
+    | «local» m index arity =>
+      simp only [LiftSourceNames.resolveRecords, LiftSourceNames.canonicalInstruction,
+        LiftSourceNames.canonicalPrimitive]
+      cases (names m).lookup index with
+      | none => exact .missingClosure
+      | some id => exact .source (.makeFun _ _ _)
+    | _ => exact .source (.makeFun _ _ _)
+  | typeTest t srcs pc => exact .source (.typeTest _ _ _)
+  | callFun fn args =>
+    simp only [LiftSourceNames.resolveRecords, LiftSourceNames.canonicalInstruction,
+      LiftIndirect.foldInstruction]
+    split
+    · exact .tailClosure _ _
+    · exact .source (.callFun _ _)
+  | jump pc => exact .source (.jump _)
+  | raiseFunctionClause => exact .source .raiseFunctionClause
+  | ret r => exact .source (.ret _)
+  | callExtTail m f args => exact .source (.callExtTail _ _ _)
 
-/-- `SourceImage` form of `image_eq`. -/
+/-- `SourceImage` form of `image_fetched`. -/
 theorem sourceImage {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core] {real : RealLift core}
     {point : Point} {si instruction : LiftGuard.SourceInstruction} (h : AdmittedSource si)
-    (image : SourceImage real point si instruction) : instruction = si := by
+    (image : SourceImage real point si instruction) : AdmittedFetched instruction := by
   rw [image]
-  exact h.image_eq _ _ _ _ _
+  exact h.image_fetched _ _ _ _ _
 
-/-- **`fetchShape`**: an admitted kind is one of six reference shapes. -/
+/-- **`fetchShape`**: an admitted kind is one of seven reference shapes. -/
 theorem fetchShape {si : LiftGuard.SourceInstruction} (h : AdmittedSource si) :
     (∃ pc, si = .reference (.jump pc)) ∨
     (∃ cls reason trace, si = .reference (.raise cls reason trace)) ∨
     (∃ arg, si = .reference (.ret arg)) ∨
     (∃ op args dsts fail, si = .reference (.exec op args dsts fail)) ∨
     (∃ m f args, si = .reference (.callExt m f args .tail)) ∨
-    (∃ target args mode, si = .reference (.callLocal target args mode)) := by
+    (∃ target args mode, si = .reference (.callLocal target args mode)) ∨
+    (∃ fn args, si = .reference (.callFun fn args (.keep 0))) := by
   cases h with
   | jump pc => exact .inl ⟨_, rfl⟩
   | raiseFunctionClause => exact .inr (.inl ⟨_, _, _, rfl⟩)
   | ret r => exact .inr (.inr (.inl ⟨_, rfl⟩))
   | exec p srcs dsts fail => exact .inr (.inr (.inr (.inl ⟨_, _, _, _, rfl⟩)))
+  | makeFun r srcs dsts => exact .inr (.inr (.inr (.inl ⟨_, _, _, _, rfl⟩)))
+  | typeTest t srcs pc => exact .inr (.inr (.inr (.inl ⟨_, _, _, _, rfl⟩)))
   | callExtTail m f args => exact .inr (.inr (.inr (.inr (.inl ⟨_, _, _, rfl⟩))))
-  | callLocal spc args mode => exact .inr (.inr (.inr (.inr (.inr ⟨_, _, _, rfl⟩))))
+  | callLocal spc args mode => exact .inr (.inr (.inr (.inr (.inr (.inl ⟨_, _, _, rfl⟩)))))
+  | callFun fn args => exact .inr (.inr (.inr (.inr (.inr (.inr ⟨_, _, rfl⟩)))))
 
 /-- An admitted kind is a reference instruction. -/
 theorem reference {si : LiftGuard.SourceInstruction} (h : AdmittedSource si) :

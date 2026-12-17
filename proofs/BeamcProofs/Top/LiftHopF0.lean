@@ -22,6 +22,8 @@ open BeamcProofs.Opt.Extracted.ProgramSimulation (Reachable)
 
 namespace LiftHopGeneric
 
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+
 /-- **The allowlist (E1).** Every instruction of every module of the real program is in the F0
 fragment. -/
 def F0Only {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core) : Prop :=
@@ -34,11 +36,13 @@ def WidthOk (spec : LiftAdmit.OpSpec) : Prop :=
 
 /-- **The `width` field of every entry** (an opcode-only fact, one tactic for every entry). -/
 theorem width_all : ∀ spec ∈ LiftAdmit.admittedSpecs, WidthOk spec := by
-  refine LiftAdmit.forall_spec ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ <;>
+  refine LiftAdmit.forall_spec ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ <;>
   · intro m ins op
     simp only [LiftAdmit.specLabel, LiftAdmit.specFuncInfo, LiftAdmit.specIntCodeEnd, LiftAdmit.specCall,
       LiftAdmit.specCallLast, LiftAdmit.specCallOnly, LiftAdmit.specReturn, LiftAdmit.specMove,
-      LiftAdmit.specCallExtOnly, LiftAdmit.specLine, LiftAdmit.specTestHeap] at op
+      LiftAdmit.specCallExtOnly, LiftAdmit.specLine, LiftAdmit.specTestHeap,
+      LiftAdmit.specCallFun, LiftAdmit.specMakeFun,
+      LiftAdmit.specCallFun2] at op
     unfold Frontend.instructionWidth
     split <;> omega
 
@@ -52,7 +56,7 @@ theorem _root_.BeamcProofs.Sim.BeamToSsa.LiftAdmit.Admitted.width {ins : beamc_c
 has no `callApply` row: every `call_ext_only` resolves at link time to a local export or a builtin.
 The narrow certified build refuses, fail-closed, a program with an `Apply` resolution. -/
 def F0NoApply {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core) : Prop :=
-  ∀ lifted, LiftSsaExt.program core (linkExternal real.link) = some lifted →
+  ∀ lifted, LiftSsaExt.program core (linkExternal real.link) real.funTable = some lifted →
     ∀ point modOp funOp operands mode, ¬ LiftMixed.ApplyFetch lifted point modOp funOp operands mode
 
 /-- **Code fits `u32` (E1 #1368, fail-closed).** Every module of the real program has at most
@@ -91,6 +95,9 @@ structure F0TailBif {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core)
       real.link.builtin m n a = false
   /-- The callee of a direct tail call enters a function whose code fits `u32` (`F0CodeFits`). -/
   codeFits : F0CodeFits real
+  /-- The narrow certified build accepted the program (the source of every fact above; the closure
+  cases read its tables, `TablesNarrow`, and literal scan from it). -/
+  narrow : BeamcCore.Lift.ssa.program.check_narrow real.beam core true = ok (.Ok ())
   /-- No module literal holds a native record (the narrow check's literal scan): a placed
   `move {literal, i}` reads the reference value of literal `i` (`LiftB0Literal.move_literal_ref`). -/
   recordFree : BeamcProofs.Sim.BeamToSsa.LiftLiteralValue.RecordFreeLiterals real.beam

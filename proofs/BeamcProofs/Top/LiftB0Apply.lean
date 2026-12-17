@@ -28,6 +28,8 @@ open BeamcProofs.Sim.BeamToSsa.LiftReachableFrames
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open BeamcProofs.Ssa (bind_eq_ok)
 
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+
 variable {World : Type}
 
 open private exception_edge_fields new_value_id from BeamcProofs.Sim.BeamToSsa.LiftDirectCallSites
@@ -273,7 +275,8 @@ lowers to `apply` (`Callee::Apply m f`), with no active handler. -/
 structure ApplyCallCursor (source : LiftGuard.SourceProgram) (program : LiftSsaExt.Program)
     {core : ssa.SsaProgram} [ProgOf core] {s t : State World} (site : FramePlacement core s.frame t.frame) where
   external : Exports
-  projected : LiftSsaExt.program core external = some program
+  funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable
+  projected : LiftSsaExt.program core external funIndex = some program
   uniqueFunctionIds : (core.functions.val.map (fun f => f.id.val)).Nodup
   fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val
   valuesFit : site.state.val_types.val.length + 4 < 2 ^ 32
@@ -536,7 +539,8 @@ lowers to `apply`. -/
 structure ApplyTailCursor (source : LiftGuard.SourceProgram) (program : LiftSsaExt.Program)
     {core : ssa.SsaProgram} [ProgOf core] {s t : State World} (site : FramePlacement core s.frame t.frame) where
   external : Exports
-  projected : LiftSsaExt.program core external = some program
+  funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable
+  projected : LiftSsaExt.program core external funIndex = some program
   uniqueFunctionIds : (core.functions.val.map (fun f => f.id.val)).Nodup
   fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val
   valuesFit : site.state.val_types.val.length + 1 < 2 ^ 32

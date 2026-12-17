@@ -73,7 +73,7 @@ theorem OptimizerPrefix.foldStage_resumable {World : Type} (runtime : Runtime Wo
     (afterFold : CoreToFullSsa.program execution.foldChecked.p external = some folded)
     (outside : ∀ m n a pc, external m n a ≠ .function pc)
     (foldChecks : OptFold.StaticInput contract execution.begun external) :
-    Top.StageResumable runtime external p execution.foldChecked.p := by
+    Top.StageResumable runtime external none p execution.foldChecked.p := by
   have begun : CoreToFullSsa.program execution.begun.p external = some source :=
     (execution.begin_lowering external).trans before
   have foldCode : CoreToFullSsa.program execution.folded.p external = some folded := by

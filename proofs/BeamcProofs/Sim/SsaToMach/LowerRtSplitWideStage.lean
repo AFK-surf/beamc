@@ -62,7 +62,7 @@ theorem split_stage (s : Setup p slot f g u) {external : FullMachine.Exports} {T
     (total : ∀ h ∈ (replaceFunction p slot u).functions.val, TransferTotal h)
     (extNone : ∀ n a pc, external u.mod_atom.val n a = .function pc → False)
     {World : Type} (runtime : Runtime World) :
-    BeamcProofs.Top.StageResumable runtime external (replaceFunction p slot u) (replaceFunction p slot g) := by
+    BeamcProofs.Top.StageResumable runtime external none (replaceFunction p slot u) (replaceFunction p slot g) := by
   have code := splitCode s hT hU ff fu (total u (u_mem s)) extNone runtime
   refine ⟨UU, TT, programExt_of_program hU, programExt_of_program hT, ?_, ?_, ?_, ?_⟩
   · rw [(program_tables hT).1, (program_tables hU).1]
@@ -85,7 +85,7 @@ theorem wide_stage (s : Setup p slot f g u) {external : FullMachine.Exports} {S 
     (total : ∀ h ∈ (replaceFunction p slot u).functions.val, TransferTotal h)
     (outside : LowerRtReductionLink.ExternalOutside external f.mod_atom.val)
     {World : Type} (runtime : Runtime World) :
-    BeamcProofs.Top.StageResumable runtime external p (replaceFunction p slot g) := by
+    BeamcProofs.Top.StageResumable runtime external none p (replaceFunction p slot g) := by
   have umod : u.mod_atom = f.mod_atom := by rw [s.uShape]
   have extNone : ∀ n a pc, external u.mod_atom.val n a = .function pc → False :=
     fun n a pc h => outside n a pc (by rw [← umod]; exact h)

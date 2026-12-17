@@ -9,6 +9,7 @@ Closes the field with no premise.
 import BeamcProofs.Top.F0.LinkAny
 import BeamcProofs.Top.F0.RunTrace
 import BeamcProofs.Top.LowHop
+import BeamcProofs.Top.FunIndexTop
 
 namespace BeamcProofs.Top.F0.LowHopWitness
 
@@ -20,15 +21,35 @@ open BeamcProofs.Opt.Extracted
 open BeamcProofs.Top BeamcProofs.Top.F0.RunData
 
 
-/-- **`lowHop` on the F0 run.** -/
+/-- The F0 run's FunT index table is empty: F0's one module has an empty FunT (read off the run's
+data, `stF0_program`), so the plan `lift_prepare` builds from it indexes no lambda
+(`funIndexOf_empty`). It does not use `CompileSpec.funIndex_empty`, which holds only before the
+switch that admits `make_fun3`. -/
+theorem f0_funIndex_empty {plan : BeamcCore.Lift.ssa.program.LiftPlan} {enc : CompiledTables}
+    {img obj : Image} {prod : Production}
+    (trace : RunTrace prod rawF0 .LinuxX86_64 witnessF0 stF0 plan enc img obj) :
+    stF0.funIndex.Empty := by
+  rw [Stages.funIndex_of_prepared trace.prepared]
+  apply funIndexOf_empty
+  rw [Sim.BeamToSsa.LiftProgram.prepared_program (deferOnLoad := false) trace.prepared]
+  intro m hm
+  rw [stF0_program] at hm
+  simp only [stF0, List.mem_cons, List.not_mem_nil, or_false] at hm
+  subst hm
+  rfl
+
+/-- **`lowHop` on the F0 run**, under the run's FunT index table. -/
 theorem f0_lowHop {World St : Type} {plan : BeamcCore.Lift.ssa.program.LiftPlan} {enc : CompiledTables} {img obj : Image}
     (model : NativeModel St World) {prod : Production}
     (trace : RunTrace prod rawF0 .LinuxX86_64 witnessF0 stF0 plan enc img obj) :
-    StageResumable model.runtime (linkExternal model.link) stF0.optimized (loweredProgram stF0.optimized stF0.low) := by
+    StageResumable model.runtime (linkExternal model.link) (some stF0.funIndex) stF0.optimized
+      (loweredProgram stF0.optimized stF0.low) := by
+  have empty := f0_funIndex_empty trace
   obtain ⟨_, _, _, compiled, _, _⟩ := trace.compiled
-  have before : Opt.Extracted.CoreToFullSsa.programExt stF0.optimized (linkExternal model.link) =
-      some (LinkAny.f0InputAt model.link) := by
-    rw [LinksWitness.stF0_optimized]; exact LinkAny.f0_inputLinks_at model.link
+  have before : Opt.Extracted.CoreToFullSsa.programExt stF0.optimized (linkExternal model.link)
+      (some stF0.funIndex) = some (LinkAny.f0InputAt model.link) := by
+    rw [programExt_funIndex_run empty, LinksWitness.stF0_optimized]
+    exact LinkAny.f0_inputLinks_at model.link
   refine lowHop_generic model.runtime
     certifiedMode_lowerRt compiled.lowered before ?_ compiled.optimizedIds
   intro f _ n arity pc found

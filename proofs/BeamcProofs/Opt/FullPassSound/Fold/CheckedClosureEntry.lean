@@ -23,52 +23,8 @@ theorem closure_declared_of_funs {core : ssa.SsaProgram}
       ∃ creator ∈ core.functions.val, ∃ block ∈ creator.blocks.val, ∃ dst free,
         .MakeFun dst f.id free ∈ block.instrs.val ∧ free.val.length = entry.signature.captures := by
   rw [funs] at resolved
-  let captures := (referenceHelper% captureCounts) core
-  let resolve (f : ssa.SsaFunction) : Option LocalFunEntry := do
-    if f.id.val ≠ id ∨ f.mod_atom.val ≠ m then none else
-      let count ← captures.lookup id
-      if count > f.param_types.val.length then none else
-        match f.conv with
-        | .UnboxedWorker => none
-        | .Boxed => do
-          let pc ← (referenceHelper% findEntry) ((referenceHelper% moduleLayout) core m) f.id
-          return ⟨pc, ⟨f.param_types.val.length - count, count⟩⟩
-  change (core.functions.val[id]?.bind resolve) = some entry at resolved
-  obtain ⟨f, atFunction, resolved⟩ := Option.bind_eq_some_iff.mp resolved
-  unfold resolve at resolved
-  split at resolved
-  · cases resolved
-  rename_i mismatched
-  have indexed := Classical.not_not.mp (not_or.mp mismatched).1
-  have inModule := Classical.not_not.mp (not_or.mp mismatched).2
-  obtain ⟨count, atCount, resolved⟩ := Option.bind_eq_some_iff.mp resolved
-  split at resolved
-  · cases resolved
-  rename_i legal
-  cases conv : f.conv
-  · rw [conv] at resolved
-    obtain ⟨pc, address, resolved⟩ := Option.bind_eq_some_iff.mp resolved
-    cases Option.some.inj resolved
-    refine ⟨f, atFunction, indexed, inModule, (by dsimp; omega), address, ?_⟩
-    obtain ⟨previous, following, layout, _⟩ := List.lookup_eq_some_iff.mp atCount
-    have declared : (id, count) ∈ captures :=
-      layout.symm ▸ List.mem_append_right previous List.mem_cons_self
-    change (id, count) ∈ core.functions.val.flatMap (fun r => r.blocks.val.flatMap
-      (fun block => block.instrs.val.filterMap (fun
-        | .MakeFun _ callee free => some (callee.val, free.val.length)
-        | _ => none))) at declared
-    obtain ⟨creator, creatorAt, declared⟩ := List.mem_flatMap.mp declared
-    obtain ⟨block, blockAt, declared⟩ := List.mem_flatMap.mp declared
-    obtain ⟨instruction, atInstruction, declared⟩ := List.mem_filterMap.mp declared
-    cases instruction <;> try solve | cases declared
-    case MakeFun dst callee free =>
-      have key := Prod.mk.inj (Option.some.inj declared)
-      have same : callee = f.id := UScalar.eq_of_val_eq (key.1.trans indexed.symm)
-      subst callee
-      exact ⟨creator, creatorAt, block, blockAt, dst, free, atInstruction, key.2⟩
-  · rw [conv] at resolved
-    cases resolved
-
+  -- Without the FunT index table the reference closure table is empty (fail-closed, `FUNINDEX-TOP`).
+  cases (show (none : Option LocalFunEntry) = some entry from resolved)
 
 theorem fold_linked_closure_declared {core : ssa.SsaProgram} {external : Exports}
     {program : Program} {entry : LocalFunEntry} {m id : Nat}

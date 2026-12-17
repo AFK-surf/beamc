@@ -157,6 +157,8 @@ PY
 python3 "$HERE/scripts/split-roots.py" --check
 python3 "$HERE/scripts/top_obligations.py" "$HERE/BeamcProofs/Top/Obligations.lean" >/dev/null
 python3 "$HERE/scripts/gen-direct-bif.py" --check
+python3 "$HERE/scripts/funindex-explicit.py" --selftest >/dev/null
+python3 "$HERE/scripts/funindex-explicit.py"
 
 [ "$MODE" = static ] && exit 0
 

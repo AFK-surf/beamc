@@ -14,13 +14,13 @@ open BeamcProofs.Opt.Extracted.CoreToFullSsa
 open BeamcProofs.Opt.Extracted.CoreToFullSsa.Internal
 
 /-- **Row `k` of block `b` of a placed function, read through the linked `programExt`.** -/
-theorem row_at {q : ssa.SsaProgram} {external : FullMachine.Exports} {P : FullSsa.Program}
-    (run : programExt q external = some P) {h : ssa.SsaFunction} {base : Nat}
+theorem row_at {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {q : ssa.SsaProgram} {external : FullMachine.Exports} {P : FullSsa.Program}
+    (run : programExt q external funIndex = some P) {h : ssa.SsaFunction} {base : Nat}
     (inProg : h ∈ q.functions.val) (placed : ModuleFunctionAt q h base)
     {eb blk : ssa.SsaBlock} {b k : Nat} {ins : ssa.SsaInstr}
     (heb : h.blocks.val.head? = some eb) (hblk : h.blocks.val[b]? = some blk)
     (hins : blk.instrs.val[k]? = some ins) :
-    ∃ x, instrExt (.ofProgram q) h base eb.params.val ins (programLink q)
+    ∃ x, instrExt (.ofProgram q) h base eb.params.val ins (programLink q funIndex)
         (resumeAt h base eb.params.val blk k) = some x ∧
       (P.blocks h.mod_atom.val)[blockPc h base b + k]? = some x := by
   obtain ⟨code, link, names⟩ := programExt_function_code run inProg placed
@@ -30,12 +30,12 @@ theorem row_at {q : ssa.SsaProgram} {external : FullMachine.Exports} {P : FullSs
   exact ⟨x, tr, at_⟩
 
 /-- The terminator row of block `b` of a placed function. -/
-theorem term_at {q : ssa.SsaProgram} {external : FullMachine.Exports} {P : FullSsa.Program}
-    (run : programExt q external = some P) {h : ssa.SsaFunction} {base : Nat}
+theorem term_at {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {q : ssa.SsaProgram} {external : FullMachine.Exports} {P : FullSsa.Program}
+    (run : programExt q external funIndex = some P) {h : ssa.SsaFunction} {base : Nat}
     (inProg : h ∈ q.functions.val) (placed : ModuleFunctionAt q h base)
     {eb blk : ssa.SsaBlock} {b : Nat}
     (heb : h.blocks.val.head? = some eb) (hblk : h.blocks.val[b]? = some blk) :
-    ∃ x, termBlockExt h base eb.params.val blk.term (programLink q)
+    ∃ x, termBlockExt h base eb.params.val blk.term (programLink q funIndex)
         (blockPc h base b + blk.instrs.val.length) = some x ∧
       (P.blocks h.mod_atom.val)[blockPc h base b + blk.instrs.val.length]? = some x := by
   obtain ⟨code, link, names⟩ := programExt_function_code run inProg placed

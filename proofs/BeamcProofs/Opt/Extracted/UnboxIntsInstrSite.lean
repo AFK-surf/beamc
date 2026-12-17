@@ -949,6 +949,7 @@ theorem unboxInts_site_aligned_instr (runtime : Runtime World) (env : UnboxIntsE
           obtain ⟨fS, pcS⟩ := cal
           obtain ⟨fT, pcT, hcT', hmodF, _, _, _, _, _⟩ := unboxInts_callee_rel_fi env id fS pcS hcS'
           rw [hcS'] at hprojS; rw [hcT'] at hprojT; dsimp only at hprojS hprojT
+          simp only [CoreToFullSsa.programLink_closureKey] at hprojS hprojT
           cases hfnS : (CoreToFullSsa.programLink p).funs fS.mod_atom.val id.val with
           | none => rw [hfnS] at hprojS; cases hprojS
           | some feS =>

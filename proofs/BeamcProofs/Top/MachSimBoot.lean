@@ -36,15 +36,15 @@ variable {W : Type}
 /-- **The boot wiring** of a certified x86-64 run in an instance of it: a checked certificate, and
 for every boot split point and export entry, the hop's `Init` / certificate / `BootOk` / entry
 point. -/
-theorem machBoot_wiring {prod : Production} {raw : List (Slice Std.U8)}
+theorem machBoot_wiring {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {prod : Production} {raw : List (Slice Std.U8)}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img : Image} {i : MachEvInst}
     {link : Frontend.Linkage} {lowered : FullSsa.Program}
     (run : CertifiedRun prod raw .LinuxX86_64 witness st img)
     (inst : InstanceOf .LinuxX86_64 st img i)
-    (built : programExt (lowOf st) (linkExternal link) = some lowered)
+    (built : programExt (lowOf st) (linkExternal link) funIndex = some lowered)
     (table : OtpBifTableN link st.core.atom_table.val) :
     ∃ cert : Cert,
-      Checked W i.arch i.abi i.prog cert (lowOf st) lowered i.thunkOf i.unpack i.exportOf ∧
+      Checked W i.arch i.abi i.prog cert (lowOf st) funIndex lowered i.thunkOf i.unpack i.exportOf ∧
       ∀ call (process : Process W) s0, MachBoot i st call process s0 → ∀ point,
         call.entry lowered = some point →
         ∃ f fc, Init i.arch i.abi i.prog f s0 ∧ cert.funcs s0.func = some fc ∧
@@ -108,12 +108,12 @@ theorem machSimAtBoot_of_live {st : Stages} {i : MachEvInst} {runtime : Runtime 
 
 /-- **`MachSimAtBoot` with `MachEv.Guard`** for a certified x86-64 run in any instance of it
 (`machSim_narrow_live` through the boot wiring). -/
-theorem machSimAtBoot_run {prod : Production} {raw : List (Slice Std.U8)}
+theorem machSimAtBoot_run {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {prod : Production} {raw : List (Slice Std.U8)}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img : Image} {i : MachEvInst}
     {link : Frontend.Linkage} {lowered : FullSsa.Program} {runtime : Runtime W}
     (run : CertifiedRun prod raw .LinuxX86_64 witness st img)
     (inst : InstanceOf .LinuxX86_64 st img i)
-    (built : programExt (lowOf st) (linkExternal link) = some lowered)
+    (built : programExt (lowOf st) (linkExternal link) funIndex = some lowered)
     (table : OtpBifTableN link st.core.atom_table.val) :
     ComposeX86.MachSimAtBoot i (MachEv.Guard i.arch i.abi i.prog (i.tbl W)) st runtime lowered := by
   obtain ⟨cert, chk, wiring⟩ := machBoot_wiring (W := W) run inst built table

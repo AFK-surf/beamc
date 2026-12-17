@@ -6,6 +6,8 @@ import BeamcProofs.Spec.FullSsaSteps
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftSsaExt
 
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+
 set_option Elab.async false
 set_option maxHeartbeats 2000000
 
@@ -483,16 +485,18 @@ def Program.fetch (program : Program) (point : Point) : Option Block :=
 def Program.tables : Program → FullSsa.Program
   | .reference code | .extended code _ => code
 
-private def moduleCode (core : ssa.SsaProgram) (m : Nat) : Option (Nat × Array Block) := do
-  let link := CoreToFullSsa.programLink core
+private def moduleCode (core : ssa.SsaProgram) (m : Nat)
+    (funIndex : Option CoreToFullSsa.FunIndexTable := none) : Option (Nat × Array Block) := do
+  let link := CoreToFullSsa.programLink core funIndex
   let code ← ((coreLowering% moduleLayout) core m).mapM fun (f, base) =>
     function (.ofProgram core) f base link
   return (m, code.foldl (· ++ ·) #[])
 
-private def extendedProgram (core : ssa.SsaProgram) (external : Exports) : Option Program := do
+private def extendedProgram (core : ssa.SsaProgram) (external : Exports)
+    (funIndex : Option CoreToFullSsa.FunIndexTable := none) : Option Program := do
   let modules := (core.functions.val.map (·.mod_atom.val)).eraseDups
-  let link := CoreToFullSsa.programLink core
-  let rows ← modules.mapM (moduleCode core)
+  let link := CoreToFullSsa.programLink core funIndex
+  let rows ← modules.mapM (fun m => moduleCode core m funIndex)
   let tables : FullSsa.Program := {
     blocks := fun _ => #[]
     atomTable := core.atom_table.val
@@ -506,14 +510,15 @@ private def extendedProgram (core : ssa.SsaProgram) (external : Exports) : Optio
   }
   return .extended tables (fun m => (rows.lookup m).getD #[])
 
-def program (core : ssa.SsaProgram) (external : Exports) : Option Program :=
-  match CoreToFullSsa.program core external with
+def program (core : ssa.SsaProgram) (external : Exports)
+    (funIndex : Option CoreToFullSsa.FunIndexTable := none) : Option Program :=
+  match CoreToFullSsa.program core external funIndex with
   | some old => some (.reference old)
-  | none => extendedProgram core external
+  | none => extendedProgram core external funIndex
 
 theorem program_reference {core : ssa.SsaProgram} {external : Exports} {old : FullSsa.Program}
-    (existing : CoreToFullSsa.program core external = some old) :
-    program core external = some (.reference old) := by
+    (existing : CoreToFullSsa.program core external funIndex = some old) :
+    program core external funIndex = some (.reference old) := by
   simp [program, existing]
 
 open BeamcProofs.Opt.FullPassSound.Gvn (instructionCount lowered_block_pc)
@@ -752,9 +757,9 @@ private theorem module_lookup {α : Type} {m : Nat} {compile : Nat → Option (N
 installed function, using the same block-width layout as the reference. -/
 private theorem linked_function_at {core : ssa.SsaProgram} {external : Exports}
     {tables : FullSsa.Program} {blocks : Nat → Array Block} {f : ssa.SsaFunction} {base : Nat}
-    (run : program core external = some (.extended tables blocks))
+    (run : program core external funIndex = some (.extended tables blocks))
     (member : f ∈ core.functions.val) (placed : CoreToFullSsa.ModuleFunctionAt core f base) :
-    ∃ body, function (.ofProgram core) f base (CoreToFullSsa.programLink core) = some body ∧
+    ∃ body, function (.ofProgram core) f base (CoreToFullSsa.programLink core funIndex) = some body ∧
       ∀ i < body.size, (blocks f.mod_atom.val)[base + i]? = body[i]? := by
   unfold program at run
   split at run
@@ -763,7 +768,7 @@ private theorem linked_function_at {core : ssa.SsaProgram} {external : Exports}
   have known : f.mod_atom.val ∈ modules := by
     simpa only [modules, List.mem_eraseDups] using List.mem_map.mpr ⟨f, member, rfl⟩
   obtain ⟨rows, lowered, built⟩ := Option.bind_eq_some_iff.mp run
-  have indexed (k : Nat) (row : Nat × Array Block) (built : moduleCode core k = some row) :
+  have indexed (k : Nat) (row : Nat × Array Block) (built : moduleCode core k funIndex = some row) :
       row.1 = k := by
     obtain ⟨_, _, built⟩ := Option.bind_eq_some_iff.mp built
     exact (congrArg Prod.fst (Option.some.inj built)).symm
@@ -776,16 +781,16 @@ private theorem linked_function_at {core : ssa.SsaProgram} {external : Exports}
     simpa [rowsRead] using rowsEq.symm
   obtain ⟨body, compiled, read⟩ := place_function_at
     (fun _ _ _ run => function_width (names := .ofProgram core)
-      (link := CoreToFullSsa.programLink core) run) placed
+      (link := CoreToFullSsa.programLink core funIndex) run) placed
     (List.mapM_eq_some_iff_forall₂.mp loweredMembers) #[] rfl
   exact ⟨body, compiled, fun i inside => content ▸ read i inside⟩
 
 /-- The extended linker selects a position from the production module layout. -/
 theorem linked_function {core : ssa.SsaProgram} {external : Exports}
     {tables : FullSsa.Program} {blocks : Nat → Array Block} {f : ssa.SsaFunction}
-    (run : program core external = some (.extended tables blocks)) (member : f ∈ core.functions.val) :
+    (run : program core external funIndex = some (.extended tables blocks)) (member : f ∈ core.functions.val) :
     ∃ (base : Nat) (compiled : Array Block),
-      function (.ofProgram core) f base (CoreToFullSsa.programLink core) = some compiled ∧
+      function (.ofProgram core) f base (CoreToFullSsa.programLink core funIndex) = some compiled ∧
       ∀ i < compiled.size, (blocks f.mod_atom.val)[base + i]? = compiled[i]? := by
   have inModule : f ∈ core.functions.val.filter (fun g => g.mod_atom.val == f.mod_atom.val) := by
     simp [member]
@@ -796,17 +801,17 @@ theorem linked_function {core : ssa.SsaProgram} {external : Exports}
 placement, including a row with an empty instruction list. -/
 private theorem linked_rows_extended_at {core : ssa.SsaProgram} {external : Exports}
     {tables : FullSsa.Program} {blocks : Nat → Array Block} {f : ssa.SsaFunction} {base : Nat}
-    (run : program core external = some (.extended tables blocks)) (member : f ∈ core.functions.val)
+    (run : program core external funIndex = some (.extended tables blocks)) (member : f ∈ core.functions.val)
     (placed : CoreToFullSsa.ModuleFunctionAt core f base) :
     ∀ row source, f.blocks.val[row]? = some source →
     ∃ (entry : ssa.SsaBlock) (tail : Block),
       f.blocks.val.head? = some entry ∧
-      LiftSsaExt.termBlock f base entry.params.val source.term (CoreToFullSsa.programLink core) =
+      LiftSsaExt.termBlock f base entry.params.val source.term (CoreToFullSsa.programLink core funIndex) =
         some tail ∧
       (blocks f.mod_atom.val)[CoreToFullSsa.blockPc f base row + source.instrs.val.length]? =
         some tail ∧
       ∀ (index : Nat) instruction, source.instrs.val[index]? = some instruction →
-        ∃ actual, instr (.ofProgram core) f base entry.params.val instruction (CoreToFullSsa.programLink core) =
+        ∃ actual, instr (.ofProgram core) f base entry.params.val instruction (CoreToFullSsa.programLink core funIndex) =
           some actual ∧ (blocks f.mod_atom.val)[CoreToFullSsa.blockPc f base row + index]? = some actual := by
   obtain ⟨compiled, one, lookup⟩ := linked_function_at run member placed
   intro row source atRow
@@ -834,12 +839,12 @@ private theorem linked_rows_extended_at {core : ssa.SsaProgram} {external : Expo
 
 private theorem reference_function_at {core : ssa.SsaProgram} {external : Exports}
     {tables : FullSsa.Program} {f : ssa.SsaFunction} {base : Nat}
-    (run : CoreToFullSsa.program core external = some tables)
+    (run : CoreToFullSsa.program core external funIndex = some tables)
     (member : f ∈ core.functions.val) (placed : CoreToFullSsa.ModuleFunctionAt core f base) :
     ∃ body, CoreToFullSsa.function f base (fun _ => none)
-        (CoreToFullSsa.programLink core) = some body ∧
+        (CoreToFullSsa.programLink core funIndex) = some body ∧
       ∀ i < body.size, (tables.blocks f.mod_atom.val)[base + i]? = body[i]? := by
-  let link := CoreToFullSsa.programLink core
+  let link := CoreToFullSsa.programLink core funIndex
   let compile := (coreLowering% moduleCode) core link
   let modules := (core.functions.val.map (·.mod_atom.val)).eraseDups
   have known : f.mod_atom.val ∈ modules := by
@@ -910,24 +915,24 @@ theorem Program.lower_landing {target : Program} {names : CoreToFullSsa.ExtCtx} 
 /-- Whole-program placement exposes the same fetch interface for both projections. -/
 theorem linked_rows_at {core : ssa.SsaProgram} {external : Exports} {target : Program}
     {f : ssa.SsaFunction} {base : Nat}
-    (run : program core external = some target) (member : f ∈ core.functions.val)
+    (run : program core external funIndex = some target) (member : f ∈ core.functions.val)
     (placed : CoreToFullSsa.ModuleFunctionAt core f base) :
     ∀ row source, f.blocks.val[row]? = some source →
     ∃ (entry : ssa.SsaBlock) (tail : Block),
       f.blocks.val.head? = some entry ∧
-      LiftSsaExt.termBlock f base entry.params.val source.term (CoreToFullSsa.programLink core) =
+      LiftSsaExt.termBlock f base entry.params.val source.term (CoreToFullSsa.programLink core funIndex) =
         some tail ∧
       target.fetch ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base row + source.instrs.val.length⟩ =
         some tail ∧
       ∀ (index : Nat) instruction, source.instrs.val[index]? = some instruction →
         ∃ actual, target.lowerInstr (.ofProgram core) f base entry.params.val instruction
-            (CoreToFullSsa.programLink core) = some actual ∧
+            (CoreToFullSsa.programLink core funIndex) = some actual ∧
           target.fetch ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base row + index⟩ = some actual := by
   cases target with
   | extended tables blocks =>
     exact linked_rows_extended_at run member placed
   | reference tables =>
-    have reference : CoreToFullSsa.program core external = some tables := by
+    have reference : CoreToFullSsa.program core external funIndex = some tables := by
       unfold program at run
       split at run
       · cases run
@@ -975,17 +980,17 @@ theorem linked_rows_at {core : ssa.SsaProgram} {external : Exports} {target : Pr
 /-- A retained function has a linked placement in either program representation. -/
 theorem linked_rows {core : ssa.SsaProgram} {external : Exports} {target : Program}
     {f : ssa.SsaFunction}
-    (run : program core external = some target) (member : f ∈ core.functions.val) :
+    (run : program core external funIndex = some target) (member : f ∈ core.functions.val) :
     ∃ base : Nat, ∀ row source, f.blocks.val[row]? = some source →
     ∃ (entry : ssa.SsaBlock) (tail : Block),
       f.blocks.val.head? = some entry ∧
-      LiftSsaExt.termBlock f base entry.params.val source.term (CoreToFullSsa.programLink core) =
+      LiftSsaExt.termBlock f base entry.params.val source.term (CoreToFullSsa.programLink core funIndex) =
         some tail ∧
       target.fetch ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base row + source.instrs.val.length⟩ =
         some tail ∧
       ∀ (index : Nat) instruction, source.instrs.val[index]? = some instruction →
         ∃ actual, target.lowerInstr (.ofProgram core) f base entry.params.val instruction
-            (CoreToFullSsa.programLink core) = some actual ∧
+            (CoreToFullSsa.programLink core funIndex) = some actual ∧
           target.fetch ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base row + index⟩ = some actual := by
   have inModule : f ∈ core.functions.val.filter (fun g => g.mod_atom.val == f.mod_atom.val) := by
     simp [member]
@@ -995,17 +1000,17 @@ theorem linked_rows {core : ssa.SsaProgram} {external : Exports} {target : Progr
 /-- One row of the function-wide linking result. -/
 theorem linked_row {core : ssa.SsaProgram} {external : Exports} {target : Program}
     {f : ssa.SsaFunction} {row : Nat} {source : ssa.SsaBlock}
-    (run : program core external = some target)
+    (run : program core external funIndex = some target)
     (member : f ∈ core.functions.val) (atRow : f.blocks.val[row]? = some source) :
     ∃ (base : Nat) (entry : ssa.SsaBlock) (tail : Block),
       f.blocks.val.head? = some entry ∧
-      LiftSsaExt.termBlock f base entry.params.val source.term (CoreToFullSsa.programLink core) =
+      LiftSsaExt.termBlock f base entry.params.val source.term (CoreToFullSsa.programLink core funIndex) =
         some tail ∧
       target.fetch ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base row + source.instrs.val.length⟩ =
         some tail ∧
       ∀ (index : Nat) instruction, source.instrs.val[index]? = some instruction →
         ∃ actual, target.lowerInstr (.ofProgram core) f base entry.params.val instruction
-            (CoreToFullSsa.programLink core) = some actual ∧
+            (CoreToFullSsa.programLink core funIndex) = some actual ∧
           target.fetch ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base row + index⟩ = some actual := by
   obtain ⟨base, rows⟩ := linked_rows run member
   obtain ⟨entry, term, head, translated, fetched, body⟩ := rows row source atRow
@@ -1016,12 +1021,12 @@ at positions computed by the actual whole-program linker. -/
 theorem linked_block {core : ssa.SsaProgram} {external : Exports}
     {target : Program} {f : ssa.SsaFunction}
     {row index : Nat} {source : ssa.SsaBlock} {instruction : ssa.SsaInstr}
-    (run : program core external = some target)
+    (run : program core external funIndex = some target)
     (member : f ∈ core.functions.val) (atRow : f.blocks.val[row]? = some source)
     (atIndex : source.instrs.val[index]? = some instruction) :
     ∃ (base : Nat) (entry : List ssa.ValId) (body : Block) (tail : Block),
-      target.lowerInstr (.ofProgram core) f base entry instruction (CoreToFullSsa.programLink core) = some body ∧
-      LiftSsaExt.termBlock f base entry source.term (CoreToFullSsa.programLink core) =
+      target.lowerInstr (.ofProgram core) f base entry instruction (CoreToFullSsa.programLink core funIndex) = some body ∧
+      LiftSsaExt.termBlock f base entry source.term (CoreToFullSsa.programLink core funIndex) =
         some tail ∧
       target.fetch ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base row + index⟩ = some body ∧
       target.fetch ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base row + source.instrs.val.length⟩ =

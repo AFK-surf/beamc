@@ -68,7 +68,8 @@ noncomputable def instX86 (st : Stages) (img : Image) (out : encode.CompiledProg
       modAtom := fun g => ((st.mach.functions.val[g]?).map (·.mod_atom.val)).getD 0
       bifOfKey := bifOfKey
       atomName := fun n => st.mach.atom_table.val.getD n ""
-      nparams := fun g => ((st.mach.functions.val[g]?).map (·.nparams.val)).getD 0 }
+      nparams := fun g => ((st.mach.functions.val[g]?).map (·.nparams.val)).getD 0
+      funIndexAt := img.funIndexOf }
   thunkOf := reservedThunk
   unpack := unpackMfa
   exportOf := fun m f a => (img.entries m f a).map (BitVec.ofNat 64)

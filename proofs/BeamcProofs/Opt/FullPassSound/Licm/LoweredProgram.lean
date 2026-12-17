@@ -105,7 +105,7 @@ theorem HoistRound.reference_lowering {p q : ssa.SsaProgram} {fi : Usize}
   have relocated : ReferenceLinkRelocation layout round.source round.result code.link (programLink q) := by
     rw [linked, ← orig, ← updated]
     exact ⟨edit.header.modAtom, edit.linked_callee entries, edit.linked_export_ids,
-      by rw [closures]; exact layout.closure_signatures _, edit.linked_literals⟩
+      by rw [closures]; exact layout.closure_signatures _, edit.linked_literals, by first | rfl | (exact moved.funIndex) | (exact relocation.funIndex)⟩
   have editedCode := round.reference_function_lowering code relocated resolves checked instructionsFit blocksFit
   rw [← updated] at editedCode
   obtain ⟨motion, _, _⟩ := round.motion_shape supported blocksFit cols

@@ -80,6 +80,85 @@ theorem callExt_uncaught {World : Type} {runtime : Runtime World} {exports : Ful
     · exact (raise_unhandled afterUnhandled _ h).elim
   · exact (raise_unhandled nextUnhandled _ h).elim
 
+theorem enterCall_uncaught {World : Type} {s t : State World} {point : Point} {values : List FullVal}
+    {mode : FullMachine.CallMode} {tr : Trace} (clear : Uncaught s)
+    (h : FullMachine.enterCall s point values mode = .next tr t) : Uncaught t := by
+  simp only [FullMachine.enterCall, TracedStep.next.injEq] at h
+  obtain ⟨-, rfl⟩ := h
+  refine ⟨rfl, ?_⟩
+  cases mode with
+  | tail => exact clear.stack
+  | keep dst =>
+    intro c member
+    rcases List.mem_cons.mp member with rfl | rest
+    · exact clear.caught
+    · exact clear.stack c rest
+  | keepMany dsts =>
+    intro c member
+    rcases List.mem_cons.mp member with rfl | rest
+    · exact clear.caught
+    · exact clear.stack c rest
+
+theorem invokeExport_uncaught {World : Type} {runtime : Runtime World} {exports : FullMachine.Exports}
+    {s t : State World} {m f : Nat} {values : List FullVal} {mode : FullMachine.CallMode} {tr : Trace}
+    (unhandled : Unhandled s) (clear : Uncaught s)
+    (h : FullMachine.invokeExport runtime exports s m f values mode = .next tr t) : Uncaught t := by
+  unfold FullMachine.invokeExport at h
+  split at h
+  · exact enterCall_uncaught clear h
+  · generalize hb : runtime.callBif s.process s.currentModule m f values = called at h
+    obtain ⟨outcome, process, ev⟩ := called
+    simp only at h
+    obtain ⟨tr2, h⟩ := prepend_next h
+    have after : Uncaught ({ s with process } : State World) := clear.of_same rfl rfl
+    have afterUnhandled : Unhandled ({ s with process } : State World) := unhandled.of_same rfl rfl
+    split at h
+    · unfold FullMachine.returnCall at h
+      split at h
+      · exact returnValues_uncaught after (by simpa [FullMachine.returnValue] using h)
+      · simp only [TracedStep.next.injEq] at h
+        obtain ⟨-, rfl⟩ := h
+        exact after.of_same (by simp [State.advance, State.atPc, State.withRegs])
+          (by simp [State.advance, State.atPc, State.withRegs])
+      · simp only [TracedStep.next.injEq] at h
+        obtain ⟨-, rfl⟩ := h
+        exact after.of_same (by simp [State.advance, State.atPc, State.withRegs])
+          (by simp [State.advance, State.atPc, State.withRegs])
+      · cases h
+    · exact (raise_unhandled afterUnhandled _ h).elim
+  · exact (raise_unhandled unhandled _ h).elim
+
+theorem callFun_uncaught {World : Type} {runtime : Runtime World} {exports : FullMachine.Exports}
+    {funs : FullMachine.FunEntries} {s t : State World} {fv : FullVal} {values : List FullVal}
+    {mode : FullMachine.CallMode} {tr : Trace} (unhandled : Unhandled s) (clear : Uncaught s)
+    (h : FullMachine.callFun runtime exports funs s fv values mode = .next tr t) : Uncaught t := by
+  unfold FullMachine.callFun at h
+  generalize hc : s.charge runtime 1 = charged at h
+  obtain ⟨tr0, next⟩ := charged
+  simp only at h
+  have sameNext : next.frame = s.frame ∧ next.stack = s.stack := by
+    simp only [State.charge, Prod.mk.injEq] at hc
+    obtain ⟨-, rfl⟩ := hc
+    exact ⟨rfl, rfl⟩
+  have nextClear : Uncaught next := clear.of_same (by rw [sameNext.1]) sameNext.2
+  have nextUnhandled : Unhandled next := unhandled.of_same (by rw [sameNext.1]) sameNext.2
+  obtain ⟨tr1, h⟩ := prepend_next h
+  split at h
+  · obtain ⟨tr2, h⟩ := prepend_next h
+    split at h
+    · split at h
+      · exact (raise_unhandled nextUnhandled _ h).elim
+      · split at h
+        · split at h
+          · exact enterCall_uncaught nextClear h
+          · cases h
+        · cases h
+    · split at h
+      · exact invokeExport_uncaught nextUnhandled nextClear h
+      · exact (raise_unhandled nextUnhandled _ h).elim
+    · cases h
+  · exact (raise_unhandled nextUnhandled _ h).elim
+
 /-- A local call keeps the state uncaught: the callee frame catches nothing, and a kept caller is
 saved with its uncaught frame. -/
 theorem callLocal_uncaught {World : Type} {runtime : Runtime World}
@@ -123,7 +202,16 @@ theorem step_uncaught {World : Type} {runtime : Runtime World} {core : BeamcCore
     cases stepped
   | some instruction =>
     rcases f0_fetch setting allowed fetched with ⟨pc, rfl⟩ | ⟨cls, reason, trace, rfl⟩ | ⟨arg, rfl⟩ |
-        ⟨op, args, dsts, fail, rfl⟩ | ⟨m, f, args, rfl⟩ | ⟨target, args, mode, rfl⟩
+        ⟨op, args, dsts, fail, rfl⟩ | ⟨m, f, args, rfl⟩ | ⟨target, args, mode, rfl⟩ |
+        ⟨fn, args, rfl⟩ | ⟨fn, args, rfl⟩ | rfl
+    rotate_left 7
+    · rw [LiftGuard.source_fetch_tailClosure runtime folded s fetched] at stepped
+      simp only [FullBeam.exec] at stepped
+      split at stepped
+      · exact callFun_uncaught unhandled clear stepped
+      · cases stepped
+    · rw [LiftGuard.source_fetch_missingClosure runtime folded s fetched] at stepped
+      cases stepped
     all_goals rw [LiftGuard.source_fetch_reference runtime folded s fetched] at stepped
     · exact jump_uncaught clear stepped
     · simp only [FullBeam.exec] at stepped
@@ -157,6 +245,10 @@ theorem step_uncaught {World : Type} {runtime : Runtime World} {core : BeamcCore
     · simp only [FullBeam.exec] at stepped
       split at stepped
       · exact callLocal_uncaught clear stepped
+      · cases stepped
+    · simp only [FullBeam.exec] at stepped
+      split at stepped
+      · exact callFun_uncaught unhandled clear stepped
       · cases stepped
 
 /-- Every state an F0 source reaches from a handler-free, uncaught entry with an empty stack has

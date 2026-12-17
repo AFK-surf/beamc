@@ -17,25 +17,25 @@ open private placeFunctions from BeamcProofs.Opt.Extracted.CoreToFullSsa
 
 variable {p : ssa.SsaProgram} {slot : Usize} {f g u : ssa.SsaFunction}
 
-theorem exports_eq {g u : ssa.SsaFunction} {pg pu : ssa.SsaProgram} (t : TwinProgs g u pg pu)
+theorem exports_eq {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {g u : ssa.SsaFunction} {pg pu : ssa.SsaProgram} (t : TwinProgs g u pg pu)
     {external : FullMachine.Exports} {T U : FullSsa.Program}
-    (hT : programExt pg external = some T) (hU : programExt pu external = some U) : T.exports = U.exports := by
+    (hT : programExt pg external funIndex = some T) (hU : programExt pu external funIndex = some U) : T.exports = U.exports := by
   rw [programExt_eq_with] at hT hU
   rw [(programWith_tables hT).2.2, (programWith_tables hU).2.2]
   funext m n a
   rw [t.link.exportId]
-  cases (programLink pg).exportId m n a with
+  cases (programLink pg funIndex).exportId m n a with
   | none => rfl
   | some id => simp only [t.findEntry_eq]
 
-theorem funs_eq {g u : ssa.SsaFunction} {pg pu : ssa.SsaProgram} (t : TwinProgs g u pg pu)
+theorem funs_eq {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {g u : ssa.SsaFunction} {pg pu : ssa.SsaProgram} (t : TwinProgs g u pg pu)
     {external : FullMachine.Exports} {T U : FullSsa.Program}
-    (hT : programExt pg external = some T) (hU : programExt pu external = some U) : T.funs = U.funs := by
+    (hT : programExt pg external funIndex = some T) (hU : programExt pu external funIndex = some U) : T.funs = U.funs := by
   rw [programExt_eq_with] at hT hU
   rw [(programWith_tables hT).2.1, (programWith_tables hU).2.1, t.link.funs]
 
-theorem chains_disjoint (s : Setup p slot f g u) {external : FullMachine.Exports} {TT : FullSsa.Program}
-    (hT : programExt (replaceFunction p slot g) external = some TT) (ff : FFacts f)
+theorem chains_disjoint {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} (s : Setup p slot f g u) {external : FullMachine.Exports} {TT : FullSsa.Program}
+    (hT : programExt (replaceFunction p slot g) external funIndex = some TT) (ff : FFacts f)
     {World : Type} {runtime : Runtime World} {c c' : ChainSite}
     (hc : ChainsExt.chainsOf s hT ff runtime c) (hc' : ChainsExt.chainsOf s hT ff runtime c') (pt : FullMachine.Point)
     (r : c.InRange pt) (r' : c'.InRange pt) : c = c' := by

@@ -25,17 +25,17 @@ open MachRel
 certificate's module and entry are the function's, reads in `programExt p e` the full-form
 lowering of each of its instructions and terminators: `FuncCert.WellFormed`'s `loweredInstr` and
 `loweredTerm`. -/
-theorem lowered_of_placed {p : ssa.SsaProgram} {e : Exports} {code : FullSsa.Program}
-    {fc : FuncCert} (built : programExt p e = some code) (member : fc.fn ∈ p.functions.val)
+theorem lowered_of_placed {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {p : ssa.SsaProgram} {e : Exports} {code : FullSsa.Program}
+    {fc : FuncCert} (built : programExt p e funIndex = some code) (member : fc.fn ∈ p.functions.val)
     (placed : ModuleFunctionAt p fc.fn fc.base)
     (modAtom : fc.modAtom = fc.fn.mod_atom.val)
     (entryParams : ∃ blk, fc.fn.blocks.val.head? = some blk ∧ blk.params.val = fc.entry) :
     (∀ pc ins, fc.InstrAt pc ins → ∃ blk resume,
       (code.blocks fc.modAtom)[pc]? = some blk ∧
-        instrExt (.ofProgram p) fc.fn fc.base fc.entry ins (programLink p) resume = some blk) ∧
+        instrExt (.ofProgram p) fc.fn fc.base fc.entry ins (programLink p funIndex) resume = some blk) ∧
     (∀ pc term, fc.TermAt pc term → ∃ blk,
       (code.blocks fc.modAtom)[pc]? = some blk ∧
-        termBlockExt fc.fn fc.base fc.entry term (programLink p) pc = some blk) := by
+        termBlockExt fc.fn fc.base fc.entry term (programLink p funIndex) pc = some blk) := by
   obtain ⟨fcode, hlink, hnames⟩ := programExt_function_code built member placed
   have hentry : fcode.entry.params.val = fc.entry := by
     obtain ⟨blk, hh, hp⟩ := entryParams

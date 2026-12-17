@@ -384,7 +384,8 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
           Decoded inp inputs n.val raw st.modules ∧
           CompileSpec mode raw target w (alloc.vec.Vec.deref extra) st ∧
           ends.extra_external eR st.low = ok extra ∧
-          BeamcCore.Orch.finish_checked ends eR st.mach target (certified mode) = ok (.Ok img, e1)) ∧
+          (BeamcCore.Orch.finish_checked ends eR st.mach target (certified mode) = ok (.Ok img, e1) ∧
+            LinkedRowsChecked st.beam st.mach img)) ∧
       (∀ x', BeamcCore.Orch.compile_program_with_loop.body inp ends inputs target w mode n x.1 x.2.1
           x.2.2
           = ok (cont x') →
@@ -583,8 +584,34 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
              try simp only [lift, bind_ok] at hy
              rw [bind_eq_ok] at hy
              obtain ⟨⟨r4, ends1⟩, hfin, hy⟩ := hy
+             cases r4
+             case Err e => simp [branch_err, bind_ok, residual_err] at hy
+             rename_i img'
+             first
+             | simp only [branch_ok, bind_ok] at hy
+             | (beta_reduce at hy; simp only [branch_ok, bind_ok] at hy)
+             | (simp only [] at hy; simp only [branch_ok, bind_ok] at hy)
+             | (simp at hy; try simp only [branch_ok, bind_ok] at hy)
+             -- FUNINDEX-NEWINDEX-CHECK / IMAGE-FUNS: `fun_keys`, `fun_index_table`, `check_linked_indices`
+             rw [bind_eq_ok] at hy; obtain ⟨keys, hkeys, hy⟩ := hy
+             rw [bind_eq_ok] at hy; obtain ⟨rt, hrt, hy⟩ := hy
+             cases rt
+             case Err e => simp [branch_err, bind_ok, residual_err] at hy
+             rename_i fiff
+             obtain ⟨fi, ff⟩ := fiff
+             try simp only [branch_ok, bind_ok] at hy
+             simp at hy
+             rw [bind_eq_ok] at hy; obtain ⟨b2, hb2, hy⟩ := hy
+             cases b2
+             case false =>
+               simp only [Bool.false_eq_true, ↓reduceIte] at hy
+               rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+               rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+               simp at hy
+             simp only [↓reduceIte] at hy
              simp at hy
              obtain ⟨rfl, rfl⟩ := hy
+             have linked : LinkedRowsChecked ⟨modules⟩ mach _ := ⟨keys, fi, ff, hkeys, hrt, hb2⟩
              have hatoms : mach.atom_table.val = core.atom_table.val := by
                have h1 := same_strings_true _ _ hsame
                rw [deref_val_orch, deref_val_orch] at h1
@@ -599,7 +626,7 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
                unfold OptimizeStep certified; rw [if_pos hc]; exact ⟨hwf, rfl⟩
              exact ⟨raw, ⟨modules.val, ⟨modules⟩, core, core, low, mach⟩, ends0, extra,
                ⟨by rw [hlen, hin], hraw, hforall⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, hr3, strict, hatoms, hfrag, hnarrow, hexports⟩,
-               hextra, (by have e : certified mode = true := (by first | exact hc | (unfold certified; simpa using hc) | simpa [certified] using hc); rw [e]; exact hfin)⟩)
+               hextra, (by have e : certified mode = true := (by first | exact hc | (unfold certified; simpa using hc) | simpa [certified] using hc); rw [e]; exact hfin), linked⟩)
         · first
           | exact absurd hc hc3
           | exact absurd (by simpa [certified] using hc) hc3
@@ -634,8 +661,34 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
              try simp only [lift, bind_ok] at hy
              rw [bind_eq_ok] at hy
              obtain ⟨⟨r4, ends1⟩, hfin, hy⟩ := hy
+             cases r4
+             case Err e => simp [branch_err, bind_ok, residual_err] at hy
+             rename_i img'
+             first
+             | simp only [branch_ok, bind_ok] at hy
+             | (beta_reduce at hy; simp only [branch_ok, bind_ok] at hy)
+             | (simp only [] at hy; simp only [branch_ok, bind_ok] at hy)
+             | (simp at hy; try simp only [branch_ok, bind_ok] at hy)
+             -- FUNINDEX-NEWINDEX-CHECK / IMAGE-FUNS: `fun_keys`, `fun_index_table`, `check_linked_indices`
+             rw [bind_eq_ok] at hy; obtain ⟨keys, hkeys, hy⟩ := hy
+             rw [bind_eq_ok] at hy; obtain ⟨rt, hrt, hy⟩ := hy
+             cases rt
+             case Err e => simp [branch_err, bind_ok, residual_err] at hy
+             rename_i fiff
+             obtain ⟨fi, ff⟩ := fiff
+             try simp only [branch_ok, bind_ok] at hy
+             simp at hy
+             rw [bind_eq_ok] at hy; obtain ⟨b2, hb2, hy⟩ := hy
+             cases b2
+             case false =>
+               simp only [Bool.false_eq_true, ↓reduceIte] at hy
+               rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+               rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+               simp at hy
+             simp only [↓reduceIte] at hy
              simp at hy
              obtain ⟨rfl, rfl⟩ := hy
+             have linked : LinkedRowsChecked ⟨modules⟩ mach _ := ⟨keys, fi, ff, hkeys, hrt, hb2⟩
              have hatoms : mach.atom_table.val = core.atom_table.val := by
                have h1 := same_strings_true _ _ hsame
                rw [deref_val_orch, deref_val_orch] at h1
@@ -650,7 +703,7 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
                unfold OptimizeStep certified; rw [if_pos hc]; exact ⟨hwf, rfl⟩
              exact ⟨raw, ⟨modules.val, ⟨modules⟩, core, core, low, mach⟩, ends0, extra,
                ⟨by rw [hlen, hin], hraw, hforall⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, hr3, strict, hatoms, hfrag, hnarrow, hexports⟩,
-               hextra, hfin⟩)
+               hextra, hfin, linked⟩)
       · rename_i hc
         rw [bind_eq_ok] at hy
         obtain ⟨r1, hr1, hy⟩ := hy
@@ -720,8 +773,34 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
              try simp only [lift, bind_ok] at hy
              rw [bind_eq_ok] at hy
              obtain ⟨⟨r4, ends1⟩, hfin, hy⟩ := hy
+             cases r4
+             case Err e => simp [branch_err, bind_ok, residual_err] at hy
+             rename_i img'
+             first
+             | simp only [branch_ok, bind_ok] at hy
+             | (beta_reduce at hy; simp only [branch_ok, bind_ok] at hy)
+             | (simp only [] at hy; simp only [branch_ok, bind_ok] at hy)
+             | (simp at hy; try simp only [branch_ok, bind_ok] at hy)
+             -- FUNINDEX-NEWINDEX-CHECK / IMAGE-FUNS: `fun_keys`, `fun_index_table`, `check_linked_indices`
+             rw [bind_eq_ok] at hy; obtain ⟨keys, hkeys, hy⟩ := hy
+             rw [bind_eq_ok] at hy; obtain ⟨rt, hrt, hy⟩ := hy
+             cases rt
+             case Err e => simp [branch_err, bind_ok, residual_err] at hy
+             rename_i fiff
+             obtain ⟨fi, ff⟩ := fiff
+             try simp only [branch_ok, bind_ok] at hy
+             simp at hy
+             rw [bind_eq_ok] at hy; obtain ⟨b2, hb2, hy⟩ := hy
+             cases b2
+             case false =>
+               simp only [Bool.false_eq_true, ↓reduceIte] at hy
+               rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+               rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+               simp at hy
+             simp only [↓reduceIte] at hy
              simp at hy
              obtain ⟨rfl, rfl⟩ := hy
+             have linked : LinkedRowsChecked ⟨modules⟩ mach _ := ⟨keys, fi, ff, hkeys, hrt, hb2⟩
              have hatoms : mach.atom_table.val = core.atom_table.val := by
                have h1 := same_strings_true _ _ hsame
                rw [deref_val_orch, deref_val_orch] at h1
@@ -736,7 +815,7 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
                unfold OptimizeStep certified; rw [if_neg hc]; exact hr1
              exact ⟨raw, ⟨modules.val, ⟨modules⟩, core, optd, low, mach⟩, ends0, extra,
                ⟨by rw [hlen, hin], hraw, hforall⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, hr3, strict, hatoms, hfrag, hnarrow, hexports⟩,
-               hextra, hfin⟩)
+               hextra, hfin, linked⟩)
         · first
           | exact absurd hc hc3
           | exact absurd (by simpa [certified] using hc) hc3
@@ -771,8 +850,34 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
              try simp only [lift, bind_ok] at hy
              rw [bind_eq_ok] at hy
              obtain ⟨⟨r4, ends1⟩, hfin, hy⟩ := hy
+             cases r4
+             case Err e => simp [branch_err, bind_ok, residual_err] at hy
+             rename_i img'
+             first
+             | simp only [branch_ok, bind_ok] at hy
+             | (beta_reduce at hy; simp only [branch_ok, bind_ok] at hy)
+             | (simp only [] at hy; simp only [branch_ok, bind_ok] at hy)
+             | (simp at hy; try simp only [branch_ok, bind_ok] at hy)
+             -- FUNINDEX-NEWINDEX-CHECK / IMAGE-FUNS: `fun_keys`, `fun_index_table`, `check_linked_indices`
+             rw [bind_eq_ok] at hy; obtain ⟨keys, hkeys, hy⟩ := hy
+             rw [bind_eq_ok] at hy; obtain ⟨rt, hrt, hy⟩ := hy
+             cases rt
+             case Err e => simp [branch_err, bind_ok, residual_err] at hy
+             rename_i fiff
+             obtain ⟨fi, ff⟩ := fiff
+             try simp only [branch_ok, bind_ok] at hy
+             simp at hy
+             rw [bind_eq_ok] at hy; obtain ⟨b2, hb2, hy⟩ := hy
+             cases b2
+             case false =>
+               simp only [Bool.false_eq_true, ↓reduceIte] at hy
+               rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+               rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+               simp at hy
+             simp only [↓reduceIte] at hy
              simp at hy
              obtain ⟨rfl, rfl⟩ := hy
+             have linked : LinkedRowsChecked ⟨modules⟩ mach _ := ⟨keys, fi, ff, hkeys, hrt, hb2⟩
              have hatoms : mach.atom_table.val = core.atom_table.val := by
                have h1 := same_strings_true _ _ hsame
                rw [deref_val_orch, deref_val_orch] at h1
@@ -789,7 +894,7 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
                ⟨by rw [hlen, hin], hraw, hforall⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, hr3, strict, hatoms, hfrag, hnarrow, hexports⟩,
                hextra, (by cases e : certified mode with
                  | true => (unfold certified at e; exact absurd e (by simpa using hc))
-                 | false => exact hfin)⟩)
+                 | false => exact hfin), linked⟩)
     · intro x' hx
       simp only [lift, bind_ok] at hx
       rw [bind_eq_ok] at hx
@@ -879,6 +984,31 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
           try simp only [lift, bind_ok] at hx
           rw [bind_eq_ok] at hx
           obtain ⟨⟨r4, ends1⟩, -, hx⟩ := hx
+          cases r4
+          case Err e => simp [branch_err, bind_ok, residual_err] at hx
+          rename_i img'
+          first
+          | simp only [branch_ok, bind_ok] at hx
+          | (beta_reduce at hx; simp only [branch_ok, bind_ok] at hx)
+          | (simp only [] at hx; simp only [branch_ok, bind_ok] at hx)
+          | (simp at hx; try simp only [branch_ok, bind_ok] at hx)
+          -- FUNINDEX-NEWINDEX-CHECK / IMAGE-FUNS: `fun_keys`, `fun_index_table`, `check_linked_indices`
+          rw [bind_eq_ok] at hx; obtain ⟨keys, hkeys, hx⟩ := hx
+          rw [bind_eq_ok] at hx; obtain ⟨rt, hrt, hx⟩ := hx
+          cases rt
+          case Err e => simp [branch_err, bind_ok, residual_err] at hx
+          rename_i fiff
+          obtain ⟨fi, ff⟩ := fiff
+          try simp only [branch_ok, bind_ok] at hx
+          simp at hx
+          rw [bind_eq_ok] at hx; obtain ⟨b2, hb2, hx⟩ := hx
+          cases b2
+          case false =>
+            simp only [Bool.false_eq_true, ↓reduceIte] at hx
+            rw [bind_eq_ok] at hx; obtain ⟨_, -, hx⟩ := hx
+            rw [bind_eq_ok] at hx; obtain ⟨_, -, hx⟩ := hx
+            simp at hx
+          simp only [↓reduceIte] at hx
           simp at hx
       · rw [bind_eq_ok] at hx
         obtain ⟨r1, -, hx⟩ := hx
@@ -932,6 +1062,31 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
           try simp only [lift, bind_ok] at hx
           rw [bind_eq_ok] at hx
           obtain ⟨⟨r4, ends1⟩, -, hx⟩ := hx
+          cases r4
+          case Err e => simp [branch_err, bind_ok, residual_err] at hx
+          rename_i img'
+          first
+          | simp only [branch_ok, bind_ok] at hx
+          | (beta_reduce at hx; simp only [branch_ok, bind_ok] at hx)
+          | (simp only [] at hx; simp only [branch_ok, bind_ok] at hx)
+          | (simp at hx; try simp only [branch_ok, bind_ok] at hx)
+          -- FUNINDEX-NEWINDEX-CHECK / IMAGE-FUNS: `fun_keys`, `fun_index_table`, `check_linked_indices`
+          rw [bind_eq_ok] at hx; obtain ⟨keys, hkeys, hx⟩ := hx
+          rw [bind_eq_ok] at hx; obtain ⟨rt, hrt, hx⟩ := hx
+          cases rt
+          case Err e => simp [branch_err, bind_ok, residual_err] at hx
+          rename_i fiff
+          obtain ⟨fi, ff⟩ := fiff
+          try simp only [branch_ok, bind_ok] at hx
+          simp at hx
+          rw [bind_eq_ok] at hx; obtain ⟨b2, hb2, hx⟩ := hx
+          cases b2
+          case false =>
+            simp only [Bool.false_eq_true, ↓reduceIte] at hx
+            rw [bind_eq_ok] at hx; obtain ⟨_, -, hx⟩ := hx
+            rw [bind_eq_ok] at hx; obtain ⟨_, -, hx⟩ := hx
+            simp at hx
+          simp only [↓reduceIte] at hx
           simp at hx
 
 /-- **ORCH** (for the extracted `compile_program_with`): a successful run read `count` raw
@@ -946,7 +1101,8 @@ theorem compile_program_with_spec {I E : Type} (inp : BeamcCore.Orch.RawModules 
       inp.count inputs = ok n ∧ Decoded inp inputs n.val raw st.modules ∧
       CompileSpec mode raw target w (alloc.vec.Vec.deref extra) st ∧
       ends.extra_external eR st.low = ok extra ∧
-      BeamcCore.Orch.finish_checked ends eR st.mach target (certified mode) = ok (.Ok img, e1) := by
+      (BeamcCore.Orch.finish_checked ends eR st.mach target (certified mode) = ok (.Ok img, e1) ∧
+            LinkedRowsChecked st.beam st.mach img) := by
   unfold BeamcCore.Orch.compile_program_with at h
   rw [bind_eq_ok] at h
   obtain ⟨rc, -, h⟩ := h
@@ -972,7 +1128,8 @@ theorem compile_program_with_spec {I E : Type} (inp : BeamcCore.Orch.RawModules 
       Decoded inp inputs n.val raw st.modules ∧
       CompileSpec mode raw target w (alloc.vec.Vec.deref extra) st ∧
       ends.extra_external eR st.low = ok extra ∧
-      BeamcCore.Orch.finish_checked ends eR st.mach target (certified mode) = ok (.Ok img, e1))
+      (BeamcCore.Orch.finish_checked ends eR st.mach target (certified mode) = ok (.Ok img, e1) ∧
+            LinkedRowsChecked st.beam st.mach img))
     (step inp ends inputs target w mode n e1 img) (e0, alloc.vec.Vec.with_capacity _ n, 0#usize) _
     ⟨by simp, [], by simp [Decoded, alloc.vec.Vec.with_capacity]⟩ h rfl
   obtain ⟨raw, st, eR, extra, hd, hs, hx, hf⟩ := key
@@ -1021,7 +1178,7 @@ theorem compileProgram_spec (prod : Production) (mode : Std.U64) (raw : List (Sl
     ∃ (st : Stages) (eR : prod.Ends) (extra : alloc.vec.Vec ssa.FuncId) (e1 : prod.Ends),
       CompileSpec mode raw target witness (alloc.vec.Vec.deref extra) st ∧
       prod.ends.extra_external eR st.low = ok extra ∧
-      prod.Finished mode eR st.mach target img e1 := by
+      prod.Finished mode eR st.beam st.mach target img e1 := by
   unfold Production.compileProgram at h
   split at h
   · rename_i hex
@@ -1031,7 +1188,7 @@ theorem compileProgram_spec (prod : Production) (mode : Std.U64) (raw : List (Sl
       compile_program_with_spec listModules prod.ends raw target witness mode prod.ends0 e1 _ hrun
     have := listModules_raw raw n raw' st.modules hn hd
     subst this
-    exact ⟨st, eR, extra, e1, hs, hx, _, hf, rfl⟩
+    exact ⟨st, eR, extra, e1, hs, hx, _, hf.1, rfl, hf.2⟩
   · simp at h
 
 end BeamcProofs.Top.Orch

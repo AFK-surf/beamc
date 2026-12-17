@@ -22,6 +22,19 @@ const ROW: usize = 28;
 /// Byte size of a reflection module row (`abi_names::tables::ModuleReflectionEntry`).
 const MODULE_ROW: usize = 32;
 
+// The row offsets `check_local_funs` and `check_linked_indices` read (`at + 4` num_free, `at + 8`
+// mod_atom, `at + 12` fun_atom, `at + 20` new_index) and the row size are `LocalFunEntry`'s.
+const _: () = {
+    use crate::abi_names::tables::LocalFunEntry;
+    use core::mem::{offset_of, size_of};
+    assert!(size_of::<LocalFunEntry>() == ROW);
+    assert!(offset_of!(LocalFunEntry, xentry) == 0);
+    assert!(offset_of!(LocalFunEntry, num_free) == 4);
+    assert!(offset_of!(LocalFunEntry, mod_atom) == 8);
+    assert!(offset_of!(LocalFunEntry, fun_atom) == 12);
+    assert!(offset_of!(LocalFunEntry, new_index) == 20);
+};
+
 fn rd32(b: &[u8], at: usize) -> u32 {
     if at < b.len() {
         if b.len() - at >= 4 {
@@ -235,9 +248,8 @@ pub(crate) fn table_rows(tail: &[u8], local_funs: bool) -> Option<(usize, usize)
 ///   non-zero x-entries increase with `g`), with `g`'s module and name, and a free count at most
 ///   `g`'s parameters;
 /// - every `MakeFun g free` of `prog` has the row `(xentry g, free)`;
-/// - in the certified build (`certified`), every row's function is a `MakeFun` target, and (the
-///   narrow build's scope, widened together with the proofs' Mach-to-core `MakeFun`
-///   correspondence) the program has no `MakeFun` at all, so there are no rows.
+/// - in the certified build (`certified`), every row's function is a `MakeFun` target, so the
+///   rows are exactly the program's closures.
 ///
 /// The function's user arity is `nparams - free`, as `beamrt_make_fun` builds the closure.
 ///
@@ -320,9 +332,115 @@ pub(crate) fn check_local_funs(
     }
     let mut g = 0;
     while g < n {
-        ok &= ((counts[g] == NO_COUNT) | (row_free[g] == counts[g]))
-            & (!certified | (counts[g] == NO_COUNT));
+        ok &= (counts[g] == NO_COUNT) | (row_free[g] == counts[g]);
         g += 1;
+    }
+    ok
+}
+
+/// Whether `v` is function `g`'s FunT index `fun_index[g]`, which exists (in bounds and not
+/// `ssa::program::NO_FUN_INDEX`).
+fn index_ok(fun_index: &[u32], g: usize, v: u32) -> bool {
+    if g < fun_index.len() {
+        (fun_index[g] != crate::ssa::program::NO_FUN_INDEX) & (fun_index[g] == v)
+    } else {
+        false
+    }
+}
+
+/// Row `g`'s free count `v` is the FunT's (`fun_free[g]`, a FunT entry exists).
+fn free_ok(fun_free: &[u32], g: usize, v: u32) -> bool {
+    if g < fun_free.len() {
+        (fun_free[g] != crate::ssa::program::NO_FUN_INDEX) & (fun_free[g] == v)
+    } else {
+        false
+    }
+}
+
+/// **The linked local fun rows carry the functions' FunT indices** (FUNINDEX-OF-IMAGE, fail
+/// closed): the rows of `out`'s `.rodata` read as the runtime reads them (the export table's
+/// header word at `+ 4`: `REFLECTION` set, the displacement to the reflection tail, `LOCAL_FUNS`
+/// the low bit; the tail's rows, `table_rows`), and as the proofs read them (`localFunRows`), give
+/// the function `g` whose x-entry a row has the row's `new_index` (bytes 20..24) equal to
+/// `fun_index[g]`, the FunT index the lift gives `g` (`ssa::program::fun_index_table`). Also
+/// checked, so that "the row of an x-entry" is one row: the rows' x-entries strictly increase and
+/// the functions' non-zero x-entries increase with the function index (as `check_local_funs`).
+///
+/// The row's `num_free` (bytes 4..8) is also checked equal to `fun_free[g]`, the FunT's free count
+/// (IMAGE-FUNS: the image's closure signature is the FunT's).
+///
+/// `beamrt_make_fun` interns a closure of `g` under that `new_index` (`program::local_fun`), the
+/// `Prog.funIndexAt g` of `RowSem.makeFun` (`ProgOfImage.funIndexAt`). No rows (no `REFLECTION`
+/// header, or a tail without a local fun table) is no closure identity to check.
+///
+/// Why accepting an unreadable table is safe: this reads the rows exactly as the runtime's loader
+/// and the proofs' `localFunIndexedRows` do (the export header's `REFLECTION` bit and
+/// displacement, then `table_rows`). When this finds no rows, the runtime has no local fun row to
+/// intern a closure under and the model's table (`programFuns`) is empty, so there is no identity
+/// to disagree on; `check_local_funs` (in `finish_checked`, before this check) has already refused
+/// a certified image whose `MakeFun` targets have no row.
+pub(crate) fn check_linked_indices(out: &CompiledProgram, fun_index: &[u32], fun_free: &[u32]) -> bool {
+    let rodata = &out.rodata;
+    let off = match crate::encode::verify::export_table_offset(out) {
+        Some(off) => off,
+        None => return true,
+    };
+    if off > rodata.len() {
+        return true;
+    }
+    if rodata.len() - off < 8 {
+        return true;
+    }
+    let fmt = rd32(rodata, off + 4);
+    if fmt >> 31 == 0 {
+        return true;
+    }
+    let disp = (fmt & 0x7fff_ffff) as usize - (fmt % 8) as usize;
+    if disp > rodata.len() - off {
+        return true;
+    }
+    let tail = &rodata[off + disp..];
+    let (first, rows) = match table_rows(tail, fmt % 8 == 1) {
+        Some(p) => p,
+        None => return true,
+    };
+    let n = out.funcs.len();
+    let mut ok = true;
+    let mut prev = 0;
+    let mut g = 0;
+    while g < n {
+        let x = out.funcs[g].xentry;
+        if x != 0 {
+            ok &= prev < x;
+            prev = x;
+        }
+        g += 1;
+    }
+    let mut last = 0;
+    let mut g = 0;
+    let mut r = 0;
+    while r < rows {
+        let at = first + ROW * r;
+        let x = rd32(tail, at);
+        ok &= last < x;
+        last = x;
+        let mut seek = true;
+        while seek {
+            if g < n {
+                if out.funcs[g].xentry < x {
+                    g += 1;
+                } else {
+                    seek = false;
+                }
+            } else {
+                seek = false;
+            }
+        }
+        if g < n && out.funcs[g].xentry == x {
+            ok &= index_ok(fun_index, g, rd32(tail, at + 20));
+            ok &= free_ok(fun_free, g, rd32(tail, at + 4));
+        }
+        r += 1;
     }
     ok
 }

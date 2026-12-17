@@ -46,48 +46,8 @@ theorem reference_closures_of_preserved_counts {source target : ssa.SsaProgram}
     (Extracted.CoreToFullSsa.programLink target).funs =
       layout.closures (Extracted.CoreToFullSsa.programLink source).funs := by
   funext modAtom index
-  let resolve (p : ssa.SsaProgram) (captures : List (Nat × Nat)) (f : ssa.SsaFunction) :
-      Option LocalFunEntry := do
-    if f.id.val ≠ index ∨ f.mod_atom.val ≠ modAtom then none else
-    let n ← captures.lookup index
-    if n > f.param_types.val.length then none else
-    match f.conv with
-    | .UnboxedWorker => none
-    | .Boxed => do
-      let pc ← findEntry (moduleLayout p modAtom) f.id
-      return ⟨pc, ⟨f.param_types.val.length - n, n⟩⟩
-  change (do let f ← target.functions.val[index]?; resolve target (referenceCaptureCounts target) f) =
-    (do let f ← source.functions.val[index]?; resolve source (referenceCaptureCounts source) f :
-      Option LocalFunEntry).map _
-  cases found : source.functions.val[index]? with
-  | none => rw [missing index found]; rfl
-  | some f =>
-    obtain ⟨g, edited, header⟩ := paired index f found
-    rw [edited]
-    change resolve target (referenceCaptureCounts target) g =
-      (resolve source (referenceCaptureCounts source) f).map _
-    unfold resolve
-    rw [header.id, header.modAtom, header.params, header.conv]
-    split
-    · rfl
-    · rename_i valid
-      have named : f.id.val = index := by
-        by_contra wrong
-        exact valid (.inl wrong)
-      cases convention : f.conv with
-      | Boxed =>
-        rw [counts index f found named convention]
-        cases (referenceCaptureCounts source).lookup index with
-        | none => rfl
-        | some count =>
-          simp only [bind_some_option]
-          split
-          · rfl
-          · rw [placed modAtom f.id]
-            cases findEntry (moduleLayout source modAtom) f.id <;> rfl
-      | UnboxedWorker =>
-        cases (referenceCaptureCounts target).lookup index <;>
-          cases (referenceCaptureCounts source).lookup index <;> simp
+  -- Without the FunT index table both closure tables are empty (fail-closed, `FUNINDEX-TOP`).
+  rfl
 
 /-- Linked call sites agree on the callee ABI and relocate each address in
 its own module's code space. -/
