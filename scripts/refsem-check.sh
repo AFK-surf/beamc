@@ -15,7 +15,9 @@
 #   env REFSEM_OTP_BIN (the OTP 29.1.2 bin directory; else --otp-bin, else `erl` on PATH),
 #       REFSEM_PROOFS_CACHE (a built proofs tree whose .lake / .deps are copied in when proofs/
 #       has none, e.g. ~/beamc-cache/proofs), REFSEM_OUT (default target/refsem),
-#       REFSEM_ORACLE_ROUNDS (default 8), REFSEM_BUDGET (seconds for the whole run, default 1200).
+#       REFSEM_ORACLE_ROUNDS (default 8), REFSEM_BUDGET (seconds for the differentials, default 1200;
+#       the cargo / lake builds do not count against it), REFSEM_BUILD_BUDGET (seconds for each
+#       build, default 3600: a stale cache rebuilds).
 # Exit 2: wrong setup (no OTP 29.1.2, unknown argument); 1: a mismatch, a failed step or the budget
 # exceeded; 0: both parts agree with their lists.
 set -uo pipefail
@@ -32,28 +34,40 @@ done
 out=${REFSEM_OUT:-$root/target/refsem}
 mkdir -p "$out"
 budget=${REFSEM_BUDGET:-1200}
+build_budget=${REFSEM_BUILD_BUDGET:-3600}
 start=$SECONDS
-# run CMD... with what is left of the budget (python: macOS has no `timeout`)
-within() {
-  local left=$((budget - (SECONDS - start)))
-  [ "$left" -gt 0 ] || { echo "refsem-check: budget of ${budget}s exceeded"; return 124; }
+built=0  # seconds spent in builds, not counted against the budget
+# run CMD... within N seconds (python: macOS has no `timeout`); 124 when the time runs out, with
+# the message on stderr (the command's stdout is often a result file)
+timed() {
+  local secs=$1; shift
+  [ "$secs" -gt 0 ] || { echo "refsem-check: time budget exhausted" >&2; return 124; }
   python3 -c 'import subprocess, sys
 try:
     sys.exit(subprocess.run(sys.argv[2:], timeout=int(sys.argv[1])).returncode)
 except subprocess.TimeoutExpired:
-    print("refsem-check: budget of %ss exceeded" % sys.argv[1]); sys.exit(124)' "$left" "$@"
+    sys.stderr.write("refsem-check: time budget of %ss exhausted\n" % sys.argv[1]); sys.exit(124)' "$secs" "$@"
 }
+# a differential step, within what is left of REFSEM_BUDGET
+within() { timed $((budget - (SECONDS - start - built))) "$@"; }
+# a build, within REFSEM_BUILD_BUDGET, its time not counted against REFSEM_BUDGET
+building() { local t0=$SECONDS rc=0; timed "$build_budget" "$@" || rc=$?; built=$((built + SECONDS - t0)); return $rc; }
+# the message for a failed step: the budget, or the step's own failure
+why() { [ "$1" -eq 124 ] && echo "time budget exceeded during $2" || echo "$2 failed (status $1)"; }
+# a manifest copy a run killed before its EXIT trap (SIGKILL) left: put it back whatever this run does
+keep=proofs/.lake-manifest.refsem-orig
+[ ! -f "$keep" ] || mv "$keep" proofs/lake-manifest.json
 if [ -n "${REFSEM_PROOFS_CACHE:-}" ]; then
   [ -d proofs/.lake ] || cp -c -R "$REFSEM_PROOFS_CACHE/.lake" proofs/ 2>/dev/null || cp -R --reflink=auto "$REFSEM_PROOFS_CACHE/.lake" proofs/
   [ -d proofs/.deps ] || [ ! -d "$REFSEM_PROOFS_CACHE/.deps" ] || cp -c -R "$REFSEM_PROOFS_CACHE/.deps" proofs/ 2>/dev/null || cp -R --reflink=auto "$REFSEM_PROOFS_CACHE/.deps" proofs/
   # a cache built against a local package directory names it in its own manifest (the gate's
-  # remote-manifest.json); use it for this run and put the tracked one back on exit
-  # an earlier run killed before its EXIT trap (SIGKILL) left the cache's manifest in place: put the
-  # tracked one back first, so a stale swap never outlives the next run
-  git -C "$root" checkout -q -- proofs/lake-manifest.json 2>/dev/null || true
+  # remote-manifest.json); use it for this run and put the tree's own back on exit, from a copy
+  # (the tree need not be a git checkout, e.g. a station mirror). A copy left by a run killed
+  # before its EXIT trap (SIGKILL) is put back first, so a stale swap never outlives the next run.
   if [ -f "$REFSEM_PROOFS_CACHE/remote-manifest.json" ]; then
+    cp proofs/lake-manifest.json "$keep"
     cp "$REFSEM_PROOFS_CACHE/remote-manifest.json" proofs/lake-manifest.json
-    trap 'git -C "$root" checkout -q -- proofs/lake-manifest.json 2>/dev/null || true' EXIT
+    trap '[ ! -f "$root/$keep" ] || mv "$root/$keep" "$root/proofs/lake-manifest.json"' EXIT
   fi
 fi
 corpus=proofs/SpecFuzz/corpus
@@ -61,41 +75,49 @@ status=0
 
 spec_part() {
   echo "== refsem spec: Prim.eval against OTP 29.1.2 ($(wc -l < $corpus/cases.txt) cases)"
-  (cd proofs && within lake build -q BeamcProofs.Spec.FullPrim) > "$out/spec-build.log" 2>&1 \
-    || { echo "refsem spec: lake build BeamcProofs.Spec.FullPrim failed"; tail -5 "$out/spec-build.log"; return 1; }
-  (cd proofs && within lake env lean --run SpecFuzz/Main.lean SpecFuzz/corpus/cases.txt) > "$out/spec.txt" 2> "$out/spec.err" \
-    || { echo "refsem spec: the Lean evaluation failed"; tail -5 "$out/spec.err"; return 1; }
+  local rc=0
+  building lake -d proofs build -q BeamcProofs.Spec.FullPrim > "$out/spec-build.log" 2>&1 || rc=$?
+  [ "$rc" -eq 0 ] || { echo "refsem spec: $(why $rc "lake build BeamcProofs.Spec.FullPrim")"; tail -5 "$out/spec-build.log"; return 1; }
+  (cd proofs && within lake env lean --run SpecFuzz/Main.lean SpecFuzz/corpus/cases.txt) > "$out/spec.txt" 2> "$out/spec.err" || rc=$?
+  [ "$rc" -eq 0 ] || { echo "refsem spec: $(why $rc "the Lean evaluation")"; tail -5 "$out/spec.err"; return 1; }
   python3 scripts/specfuzz/compare.py $corpus/cases.txt $corpus/otp.txt "$out/spec.txt" \
     --known $corpus/known.tsv -o "$out/spec-diff.tsv"
 }
 
 module_part() {
   echo "== refsem module: diff_beam.py, OTP $otp_version at $otp_bin"
-  within cargo build --release -q -p beamc-driver -p beamrt-static || return 1
-  (cd proofs && within lake build -q BeamcProofs.DiffFuzz.BeamRunner) > "$out/module-build.log" 2>&1 \
-    || { echo "refsem module: lake build BeamcProofs.DiffFuzz.BeamRunner failed"; tail -5 "$out/module-build.log"; return 1; }
+  local rc=0
+  building cargo build --release -q -p beamc-driver -p beamrt-static || rc=$?
+  [ "$rc" -eq 0 ] || { echo "refsem module: $(why $rc "cargo build")"; return 1; }
+  building lake -d proofs build -q BeamcProofs.DiffFuzz.BeamRunner > "$out/module-build.log" 2>&1 || rc=$?
+  [ "$rc" -eq 0 ] || { echo "refsem module: $(why $rc "lake build BeamcProofs.DiffFuzz.BeamRunner")"; tail -5 "$out/module-build.log"; return 1; }
   local args=(--count 1080 --v1-count 240 --otp-bin "$otp_bin" --beamc-bin target/release/beamc
               --beamrt-lib target/release/libbeamrt.a)
   # the first pass only writes the decoded stream: without --lean-out / --lean-runner diff_beam.py
   # stops right after it ("--lean-runner or --lean-out is required", a wording diff_beam.py keeps
   # for this), before running beamc; any other failure lacks that line and fails here
   rm -f "$out/decoded.txt"
-  within python3 tools/diff-fuzz/diff_beam.py "${args[@]}" --dump-decoded "$out/decoded.txt" > "$out/module-dump.log" 2>&1
+  within python3 tools/diff-fuzz/diff_beam.py "${args[@]}" --dump-decoded "$out/decoded.txt" > "$out/module-dump.log" 2>&1 || rc=$?
+  [ "$rc" -ne 124 ] || { echo "refsem module: $(why 124 "diff_beam.py --dump-decoded")"; return 1; }
+  rc=0
   [ -s "$out/decoded.txt" ] && grep -q -- "--lean-runner or --lean-out is required" "$out/module-dump.log" \
     || { echo "refsem module: diff_beam.py --dump-decoded failed"; tail -5 "$out/module-dump.log"; return 1; }
   cp $corpus/bif_answers.txt "$out/answers.txt"
   local rounds=${REFSEM_ORACLE_ROUNDS:-8} i=0
   while :; do
     (cd proofs && SF_BIF_ANSWERS="$out/answers.txt" within lake env lean --run DiffFuzzMain/BeamRunner.lean \
-      < "$out/decoded.txt" > "$out/lean.txt" 2> "$out/lean.err") \
-      || { echo "refsem module: the Lean runner failed"; tail -5 "$out/lean.err"; return 1; }
+      < "$out/decoded.txt" > "$out/lean.txt" 2> "$out/lean.err") || rc=$?
+    [ "$rc" -eq 0 ] || { echo "refsem module: $(why $rc "the Lean runner")"; tail -5 "$out/lean.err"; return 1; }
     grep -q '^PEND' "$out/lean.txt" || break
     i=$((i + 1))
     [ "$i" -le "$rounds" ] || { echo "refsem module: BIF requests still pending after $rounds oracle rounds"; return 1; }
-    within python3 tools/diff-fuzz/bif_oracle.py --lean-out "$out/lean.txt" --answers "$out/answers.txt" --otp-bin "$otp_bin" || return 1
+    within python3 tools/diff-fuzz/bif_oracle.py --lean-out "$out/lean.txt" --answers "$out/answers.txt" --otp-bin "$otp_bin" || rc=$?
+    [ "$rc" -eq 0 ] || { echo "refsem module: $(why $rc "bif_oracle.py")"; return 1; }
   done
   within python3 tools/diff-fuzz/diff_beam.py "${args[@]}" --lean-out "$out/lean.txt" \
-    --known $corpus/known_module.tsv --known $corpus/known_module_v1.tsv --json-out "$out/module.json"
+    --known $corpus/known_module.tsv --known $corpus/known_module_v1.tsv --json-out "$out/module.json" || rc=$?
+  [ "$rc" -ne 124 ] || { echo "refsem module: $(why 124 "diff_beam.py --known")"; return 1; }
+  return $rc
 }
 
 case "$what" in spec|module|all) ;; *) echo "refsem-check: spec, module or all"; exit 2;; esac
