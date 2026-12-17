@@ -49,13 +49,19 @@ filter = 'binary_id(beamc-oracle::opt_hints_corpus) & test(=derived_hints_are_co
 threads-required = "num-test-threads"
 priority = 24
 
+# Multi-threaded corpus walks (`available_parallelism().min(8)` threads, modules largest first):
+# all test-thread slots, right after the replay above.
+[[profile.default.overrides]]
+filter = 'binary_id(beamc-oracle::opt_cut_sim)'
+threads-required = "num-test-threads"
+priority = 23
+
 # Heavy corpus tests: start them before the serial tmpdir groups and fast unit tests so
 # none of them sits in the tail idling 3 cores before the exclusive timing tests.
 [[profile.default.overrides]]
 filter = '''
   binary_id(beamc-oracle::opt_hints_corpus)
 | binary_id(beamc-driver::opt_verify_tests)
-| binary_id(beamc-oracle::opt_cut_sim)
 | binary_id(beamc-oracle::whole_program_fallback)
 | binary_id(beamc-driver::otp_suites_tests)
 | (binary_id(beamc-driver::float_opt_tests) & test(=t10a_eex_like_and_wide_ops_e2e_match_otp))

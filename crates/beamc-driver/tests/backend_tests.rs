@@ -3171,6 +3171,18 @@ fn t10a_oracle(beam: &[u8], target: Target) -> beamc_oracle::OracleResult {
     beamc_oracle::analyze_and_optimize_for(&bp, &ssa, target)
 }
 
+/// `t10a_oracle`'s optimized program alone: the same plan and optimizer run (with its
+/// empty-witness fallback), without the register allocation that only feeds the witness.
+fn t10a_optimized(beam: &[u8]) -> SsaProgram {
+    let m = beamc_core::beam::decode_module(beam).unwrap();
+    let bp = beamc_core::beam::BeamProgram { modules: vec![m] };
+    let ssa = beamc_core::ssa::lift_program(&bp).unwrap();
+    let w = beamc_oracle::plan_program(&bp, &ssa);
+    beamc_core::opt::optimize_program(&ssa, &w)
+        .or_else(|_| beamc_core::opt::optimize_program(&ssa, &ProgramWitness::default()))
+        .unwrap_or(ssa)
+}
+
 /// `t10a_oracle` for each target, optimizing once: `analyze_and_optimize_for` reads the target
 /// only to allocate registers on the optimized program.
 fn t10a_oracles(beam: &[u8], targets: [Target; 3]) -> Vec<beamc_oracle::OracleResult> {
@@ -3250,8 +3262,7 @@ fn t10a_sparse_liveness_equals_reference() {
     files.sort();
     let mut n = 0;
     for p in &files {
-        let o = t10a_oracle(&std::fs::read(p).unwrap(), Target::LinuxX86_64);
-        let low = lower_rt::lower_program(&o.optimized_ssa, Target::LinuxX86_64).unwrap();
+        let low = lower_rt::lower_program(&t10a_optimized(&std::fs::read(p).unwrap()), Target::LinuxX86_64).unwrap();
         for lf in &low.functions {
             let f = &lf.ssa;
             assert_eq!(lower_rt::compute_liveness(f), lower_rt::compute_liveness_reference(f), "{}", p.display());
