@@ -3512,6 +3512,49 @@ mod path_check {
     /// Entry cut: parameter `i` sits in `abi.arg_locs[i]` as `Val(param i)`; every other entry
     /// location is the `EntryWord` of its own register (only `Reg(r)` holds `r`'s entry word at
     /// entry; a slot or another register does not), `r < 256` (its node is `Csr(r as u8)`).
+    /// `u` is a parameter of block 0.
+    fn is_entry_param(f: &SsaFunction, u: u32) -> bool {
+        let ps = &f.blocks[0].params;
+        let mut found = false;
+        let mut j = 0;
+        while j < ps.len() {
+            if ps[j].0 == u {
+                found = true;
+            }
+            j += 1;
+        }
+        found
+    }
+
+    /// SELF-TAIL-ENTRY (B / Fable P2, 12-17): the contract of block 0's label cut (a cut other
+    /// than the entry that starts block 0) names only block 0's parameters, constants and
+    /// entry words. The self tail call's edge reaches it after a frame replacement, where no
+    /// other value of the old activation exists; refusing other items keeps the cut relation
+    /// at that cut a statement about the parameters alone (fail-closed).
+    fn label0_ok(f: &SsaFunction, k: &ContractExt) -> bool {
+        let mut ok = true;
+        let mut i = 0;
+        while i < k.mach_locs.len() && ok {
+            let (_, mng) = &k.mach_locs[i];
+            ok = match mng {
+                LocMeaning::EntryWord { .. } => true,
+                LocMeaning::Val { e, .. } => match e {
+                    ValExpr::Const(_) => true,
+                    ValExpr::Val(u) => is_entry_param(f, *u),
+                    ValExpr::UnboxI64(u) => is_entry_param(f, *u),
+                    ValExpr::BoxI64(u) => is_entry_param(f, *u),
+                    ValExpr::UnboxF64(u) => is_entry_param(f, *u),
+                    ValExpr::BoxF64(u) => is_entry_param(f, *u),
+                    ValExpr::TupleField(u, _) => is_entry_param(f, *u),
+                    ValExpr::MatchCtx(u) => is_entry_param(f, *u),
+                    ValExpr::Pure(_) => false,
+                },
+            };
+            i += 1;
+        }
+        ok
+    }
+
     fn entry_ok(f: &SsaFunction, k: &ContractExt, abi: &Abi) -> bool {
         let ps = &f.blocks[0].params;
         let mut ok = ps.len() <= abi.arg_locs.len();
@@ -3784,7 +3827,9 @@ mod path_check {
                 code = CC_FORMAT;
             } else if !check_segment(ar, &segs[i]) {
                 code = CC_STRUCTURE;
-            } else if !locs_sorted(&cert.contracts[i]) {
+            } else if !locs_sorted(&cert.contracts[i])
+                || (c.cuts[i].1 == 0 && c.cuts[i].0 != 0 && !label0_ok(f, &cert.contracts[i]))
+            {
                 code = CC_FORMAT;
             }
             i += 1;
@@ -5482,6 +5527,7 @@ mod path_check {
             ps.step += 1;
             k += 1;
         }
+        let by_term = left.is_none() && arm >= nfail;
         let res = match left {
             Some(x) => x,
             None => {
@@ -5494,10 +5540,13 @@ mod path_check {
                 }
             }
         };
+        // SELF-TAIL-ENTRY: the self tail call's edge replaces the frame, so it is the src
+        // path's last step (the walk never carries this activation's bindings into the next).
+        let last_only = by_term && ends_in_self_tail(f, b);
         match res {
             SrcOut::Edge(t, a) => {
                 if bi + 1 < pc.f_blocks.len() {
-                    if pc.f_blocks[bi + 1] != t || !bind_params(f, ps, t, &a) {
+                    if last_only || pc.f_blocks[bi + 1] != t || !bind_params(f, ps, t, &a) {
                         (SrcOut::Bad(CC_FORMAT), false)
                     } else {
                         (SrcOut::Edge(t, a), true)
@@ -5781,6 +5830,35 @@ mod path_check {
         }
     }
 
+    /// Block `b` ends in a direct tail call to the running function.
+    fn ends_in_self_tail(f: &SsaFunction, b: usize) -> bool {
+        match &f.blocks[b].term {
+            SsaTerm::TailCallDirect { callee, .. } => callee.0 == f.id.0,
+            _ => false,
+        }
+    }
+
+    /// SELF-TAIL-ENTRY (P1): a direct tail call to the running function with one argument per
+    /// parameter of its entry block is the edge to block 0 with the call's arguments as block 0's
+    /// parameters. In FullSsa the call replaces the frame with a fresh frame of the same function
+    /// entered at block 0 with the parameters bound to the arguments; nothing else is live at
+    /// block 0's entry, so the entry cut's contract (checked by the existing `Edge` path:
+    /// `find_cut` at block 0, the rank rule, `end_loc`) judges whatever the target does to get
+    /// there. Any other tail call is an exit, as before (a `TailJmpFunc self` target still ends as
+    /// `SegEnd::TailCall` and is refused against an edge: fail-closed).
+    fn self_tail_entry(f: &SsaFunction, ts: TermSym) -> SrcOut {
+        match ts {
+            TermSym::TailCall(callee, vs) => {
+                if callee == f.id.0 && !f.blocks.is_empty() && vs.len() == f.blocks[0].params.len() {
+                    SrcOut::Edge(0, vs)
+                } else {
+                    SrcOut::Exit(TermSym::TailCall(callee, vs))
+                }
+            }
+            other => SrcOut::Exit(other),
+        }
+    }
+
     fn src_term(ar: &mut Arena, f: &SsaFunction, px: &crate::certfmt::PathExt, ps: &mut P, b: usize, arm: u32, work: &mut u64) -> SrcOut {
         let t = &f.blocks[b].term;
         let mut uses: Vec<ValId> = Vec::new();
@@ -5857,7 +5935,7 @@ mod path_check {
                 if arm != 0 {
                     SrcOut::Bad(CC_FORMAT)
                 } else {
-                    SrcOut::Exit(ts)
+                    self_tail_entry(f, ts)
                 }
             }
             _ => match t {
@@ -6415,6 +6493,134 @@ mod path_check {
             assert_eq!(csr_exit_ok(&mut ar, &mut st3, &ret), CC_END);
             // Not a return / tail call: no CSR obligation.
             assert_eq!(csr_exit_ok(&mut ar, &mut st3, &TermSym::Unreachable), VALID);
+        }
+
+        /// `loop(A, B) -> loop(B, A)`: block 0 tail-calls `callee` with `args` (value ids).
+        fn self_loop_fn(callee: u32, args: Vec<u32>) -> SsaFunction {
+            let b0 = SsaBlock {
+                id: BlockId(0),
+                params: alloc::vec![ValId(0), ValId(1)],
+                instrs: Vec::new(),
+                term: SsaTerm::TailCallDirect { callee: FuncId(callee), args: args.into_iter().map(ValId).collect() },
+            };
+            func(alloc::vec![b0], alloc::vec![ValType::I64, ValType::I64])
+        }
+
+        /// The target loop body: swap (or keep) `r0` / `r1`, then jump to the entry label 0.
+        fn self_loop_seg(ar: &mut Arena, swap: bool) -> Segment {
+            let r0 = ar.intern(in_reg(0));
+            let r1 = ar.intern(in_reg(1));
+            let writes = if swap {
+                alloc::vec![Write { loc: Loc::Reg(0), val: r1 }, Write { loc: Loc::Reg(1), val: r0 }]
+            } else {
+                Vec::new()
+            };
+            Segment {
+                steps: alloc::vec![st(StepKind::Float, writes, 1), st(StepKind::End, Vec::new(), NONE)],
+                ends: alloc::vec![(1, SegEnd::Edge { block: 0, args: alloc::vec![r0, r1] })],
+            }
+        }
+
+        fn self_loop_cert() -> Cert {
+            let path = PathCert { g_blocks: alloc::vec![0], g_arms: Vec::new(), f_blocks: alloc::vec![0], f_arms: alloc::vec![0], end: PathEnd::Block(0) };
+            Cert {
+                cut: CutCert { cuts: alloc::vec![(0, 0)], paths: alloc::vec![path], inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }], pure: Vec::new() },
+                contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), val(0)), (MachLoc::Reg(1), val(1))])],
+                paths: alloc::vec![px(Vec::new())],
+                cut_rank: alloc::vec![0],
+            }
+        }
+
+        /// Two cuts start block 0: the entry (cut 0, arguments in `r0` / `r1`) and block 0's
+        /// label after the prologue (cut 9, the parameters in `r2` / `r3`). The entry reaches cut 9
+        /// with no SSA step (a stutter, rank 1 > 0); the self tail call loops on cut 9.
+        #[test]
+        fn self_tail_call_lands_on_the_label_cut() {
+            let f = self_loop_fn(0, alloc::vec![1, 0]);
+            let run = |swap: bool, ranks: Vec<u32>| {
+                let mut ar = Arena::new();
+                let r0 = ar.intern(in_reg(0));
+                let r1 = ar.intern(in_reg(1));
+                let r2 = ar.intern(in_reg(2));
+                let r3 = ar.intern(in_reg(3));
+                let entry = Segment {
+                    steps: alloc::vec![
+                        st(StepKind::Float, alloc::vec![Write { loc: Loc::Reg(2), val: r0 }, Write { loc: Loc::Reg(3), val: r1 }], 1),
+                        st(StepKind::End, Vec::new(), NONE),
+                    ],
+                    ends: alloc::vec![(1, SegEnd::Edge { block: 9, args: alloc::vec![r2, r3] })],
+                };
+                let ws = if swap {
+                    alloc::vec![Write { loc: Loc::Reg(2), val: r3 }, Write { loc: Loc::Reg(3), val: r2 }]
+                } else {
+                    Vec::new()
+                };
+                let body = Segment {
+                    steps: alloc::vec![st(StepKind::Float, ws, 1), st(StepKind::End, Vec::new(), NONE)],
+                    ends: alloc::vec![(1, SegEnd::Edge { block: 9, args: alloc::vec![r2, r3] })],
+                };
+                let stutter = PathCert { g_blocks: alloc::vec![0], g_arms: Vec::new(), f_blocks: Vec::new(), f_arms: Vec::new(), end: PathEnd::Block(0) };
+                let lp = PathCert { g_blocks: alloc::vec![9], g_arms: Vec::new(), f_blocks: alloc::vec![0], f_arms: alloc::vec![0], end: PathEnd::Block(0) };
+                let inv = || CutInv { eqs: Vec::new(), facts: Vec::new() };
+                let cert = Cert {
+                    cut: CutCert { cuts: alloc::vec![(0, 0), (9, 0)], paths: alloc::vec![stutter, lp], inv: alloc::vec![inv(), inv()], pure: Vec::new() },
+                    contracts: alloc::vec![
+                        contract(alloc::vec![(MachLoc::Reg(0), val(0)), (MachLoc::Reg(1), val(1))]),
+                        contract(alloc::vec![(MachLoc::Reg(2), val(0)), (MachLoc::Reg(3), val(1))]),
+                    ],
+                    paths: alloc::vec![px(Vec::new()), px(Vec::new())],
+                    cut_rank: ranks,
+                };
+                check_mach(&mut ar, &f, &any_facts(&f), &[entry, body], &cert, &abi())
+            };
+            assert_eq!(run(true, alloc::vec![1, 0]), VALID);
+            // The loop body leaves the arguments unswapped: refused at the label's cut.
+            assert_eq!(run(false, alloc::vec![1, 0]), CC_END);
+            // The stutter needs the entry ranked above the label's cut.
+            assert_eq!(run(true, alloc::vec![0, 0]), CC_RANK);
+        }
+
+        /// SELF-TAIL-ENTRY: a direct tail call to the running function is the edge to block 0
+        /// with the call's arguments as block 0's parameters; the entry cut's contract judges the
+        /// target's jump back to op 0. A tail call to another function, a wrong arity, or an
+        /// argument left in the wrong register is refused.
+        #[test]
+        fn self_tail_call_is_the_entry_edge() {
+            let run = |f: &SsaFunction, swap: bool| {
+                let mut ar = Arena::new();
+                let seg = self_loop_seg(&mut ar, swap);
+                check_mach(&mut ar, f, &any_facts(f), &[seg], &self_loop_cert(), &abi())
+            };
+            // loop(A, B) -> loop(B, A), target swaps the registers: accepted.
+            assert_eq!(run(&self_loop_fn(0, alloc::vec![1, 0]), true), VALID);
+            // The argument words left in the wrong registers: refused at the entry cut.
+            assert_eq!(run(&self_loop_fn(0, alloc::vec![1, 0]), false), CC_END);
+            // A tail call to another function stays an exit: not the edge.
+            assert_ne!(run(&self_loop_fn(1, alloc::vec![1, 0]), true), VALID);
+            // Wrong arity: stays an exit.
+            assert_ne!(run(&self_loop_fn(0, alloc::vec![1]), true), VALID);
+        }
+
+        /// Block 0's label cut names only block 0's parameters (and constants / entry words).
+        #[test]
+        fn label0_cut_names_only_parameters() {
+            let f = self_loop_fn(0, alloc::vec![1, 0]);
+            let k = |m: Vec<(MachLoc, LocMeaning)>| contract(m);
+            assert!(label0_ok(&f, &k(alloc::vec![(MachLoc::Reg(2), val(0)), (MachLoc::Reg(3), val(1))])));
+            assert!(!label0_ok(&f, &k(alloc::vec![(MachLoc::Reg(2), val(0)), (MachLoc::Reg(3), val(7))])));
+        }
+
+        /// The self tail call's edge replaces the frame: a src path that walks on past it into
+        /// block 0 again (carrying this activation's bindings) is refused.
+        #[test]
+        fn self_tail_edge_ends_the_src_path() {
+            let f = self_loop_fn(0, alloc::vec![1, 0]);
+            let mut ar = Arena::new();
+            let seg = self_loop_seg(&mut ar, false);
+            let mut cert = self_loop_cert();
+            cert.cut.paths[0].f_blocks = alloc::vec![0, 0];
+            cert.cut.paths[0].f_arms = alloc::vec![0, 0];
+            assert_eq!(check_mach(&mut ar, &f, &any_facts(&f), &[seg], &cert, &abi()), CC_FORMAT);
         }
 
         #[test]
