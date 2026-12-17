@@ -314,6 +314,9 @@ theorem aw_of {depth : U32} (sFW : FWs depth) (sFWS : FWSs depth) : AWs depth :=
   by_cases h3 : ps.heap0 = ssa_sym.sym.NONE
   · rw [if_pos h3]; exact gt_ok (Fr.refl _)
   rw [if_neg h3]
+  by_cases h4 : ps.room ≤ 0#i64
+  · rw [if_pos h4]; exact gt_ok (Fr.refl _)
+  rw [if_neg h4]
   refine gt_bind_pure (fun nd _ => ?_)
   cases nd <;> try exact gt_ok (Fr.refl _)
   try dsimp only
