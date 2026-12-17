@@ -231,7 +231,9 @@ The premises of `U1Compose.u1raised_at_barrier` / `nv_of_exc_raised_ftw`, read a
 | `world` | **`U1-WORLD`**: the src process's world is the machine's. Not an `InvBody` conjunct yet: added with the `TAILMFA-U1` wrap-up (it needs the same fact) | OPEN, LV 12-18 08:00 |
 | `nv` | `nv_of_exc_raised_ftw` (`U1-EXC-TGT-WORD`) | CLOSED |
 
-## FALSE PREMISE `GrowOk` (`U1Frame.lean`, consumer `ok_pair_exc`): conclusion VACUOUS until `JUSTIFIES-OK` (B3, 12-17 18:00)
+## REPLACED `GrowOk` (12-17 05:30): `ok_pair_exc` now on B3's `Ok.growWords` (`OkPairExc.lean`); OPEN premise `WordGrow ar2 ar'` (owner B3, crawler extension)
+History below: why `GrowOk` was removed.
+
 B3 (12-17 03:29): `GrowOk f V` is **false as stated**. Its hypotheses are only `absArena`'s `WF`, which checks `.op` / `.fails` nodes, but `Ok a'` also needs `KidsIn a'` and `TypedOps`. Appending `Add(j, j)` at index `j`, or an `Op` with operands of the wrong lane, meets every hypothesis and breaks `Ok`. So `ok_pair_exc` (and anything that takes `GrowOk`) is vacuously true and **counts as neither proved nor green** until B3's restatement lands. That restatement is `JUSTIFIES-OK`: growth appends only non-value word nodes, and `KidsIn a'` is a premise, from `arena_facts_ok` on the final arena. Then `ok_pair_exc` takes the new premises (LV, within 2h of B3's statement):
 - the word-node-only frame of `pair_barrier` / `exc_decide` (B3's crawler);
 - `KidsIn` of the end arena (`Walk.Facts`, carried by `Inv`).
