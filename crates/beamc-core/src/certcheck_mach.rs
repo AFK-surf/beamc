@@ -3719,7 +3719,7 @@ mod path_check {
         if end > px.derive_steps.len() {
             return None;
         }
-        let mut g = Gamma { epoch: ep, lits: Lits::new(), vals: Vec::new(), lit_kinds: Vec::new(), unborn: Vec::new(), goal: cond };
+        let mut g = Gamma { epoch: ep, lits: Lits::new(), vals: Vec::new(), unborn: Vec::new(), goal: cond };
         let mut i = 0;
         while i < ps.lit_at.len() {
             if ps.lit_at[i].3 == ep {
