@@ -220,10 +220,10 @@ pub(crate) fn call_suspends(t: RtEntry, b: Admitted) -> bool {
 
 /// **The table** (R-RT-Yield, R-RT-GcAlloc, R-RT-Raise, R-RT-CallBifDirect,
 /// R-RT-XENTRY / ApplyMfaPacked, R-GROW, R-RT-MakeFun, R-RT-ApplyFun, R-RT-MAILBOX / RT-RECVWAIT,
-/// R-RT-BifCmp, R-RT-BifAdd / R-RT-BifSub).
+/// R-RT-BifCmp, R-RT-BifAdd / R-RT-BifSub, R-RT-Prim).
 /// Every other thunk has no row (`unmodeledRow`). A row with no `MachEv` row yet (the receive
 /// rows until Front C's #1704 moves onto this table) is not admitted.
-pub(crate) const RT_ENTRIES: [RtEntry; 16] = [
+pub(crate) const RT_ENTRIES: [RtEntry; 17] = [
     RtEntry { key: NativeThunk::Yield, kind: RtKind::RtYield, footprint: 0, collects: true,
         ctx_writes: 0, suspends: true, may_exit: true, admitted: true, admitted_cut: true, fetch_local: false },
     // Admitted on the cut route only (12-16): R-RT-GcAlloc (`RowSem.gcAlloc`, #1603); the inline
@@ -297,6 +297,17 @@ pub(crate) const RT_ENTRIES: [RtEntry; 16] = [
     RtEntry { key: NativeThunk::BifSub, kind: RtKind::SpecValue, footprint: 0, collects: false,
         ctx_writes: CTX_EXC, suspends: false, may_exit: false, admitted: false, admitted_cut: false,
         fetch_local: true },
+    // R-RT-Prim (`RowSem.prim`, `prim.rs` `prim_impl`, an `os_thunk!`): the generic primitive
+    // helper. The thunk's own columns over every kind it dispatches: it may collect before a
+    // primitive that can create an off-heap binary (`collect_wanted_at_call`) and then leave
+    // through `exit_helper` (may_exit); it records exceptions (CTX_EXC); `RecvNext`,
+    // `RecvTimeout` and the receive markers read the mailbox (footprint mailbox, not
+    // fetch-local); it never switches out. Its behaviour is modelled for the kinds of `PrimRow`
+    // only (`Raise`, `RawRaise`, `ReRaise`), the certified build's fail-closed list
+    // (`encode::verify::prim_kind_certified`). Not admitted until the producer (#1804) lands.
+    RtEntry { key: NativeThunk::Prim, kind: RtKind::SpecValue, footprint: FP_MAILBOX, collects: true,
+        ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: false, admitted_cut: false,
+        fetch_local: false },
 ];
 
 /// SSA forms of the F0 fragment (plus the function entry and the out-of-line fragments a

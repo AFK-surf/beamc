@@ -31519,7 +31519,7 @@ def mach_verify.linear.table.FP_WORLD : Std.U8 := 1#u8
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
 @[global_simps, irreducible]
 def mach_verify.linear.table.RT_ENTRIES
-  : Result (Array mach_verify.linear.table.RtEntry 16#usize) := do
+  : Result (Array mach_verify.linear.table.RtEntry 17#usize) := do
   let i ← mach_verify.linear.table.CTX_EXC
   let i1 ← mach_verify.linear.table.CTX_STACK_LIMIT
   let i2 ← mach_verify.linear.table.CTX_SAVED_SP
@@ -31528,7 +31528,7 @@ def mach_verify.linear.table.RT_ENTRIES
     lift (mach_verify.linear.table.FP_WORLD |||
       mach_verify.linear.table.FP_MAILBOX)
   ok
-    (Array.make 16#usize [
+    (Array.make 17#usize [
       {
         key := abi_names.native_thunk.NativeThunk.Yield,
         kind := mach_verify.linear.table.RtKind.RtYield,
@@ -31720,6 +31720,18 @@ def mach_verify.linear.table.RT_ENTRIES
         admitted := false,
         admitted_cut := false,
         fetch_local := true
+      },
+      {
+        key := abi_names.native_thunk.NativeThunk.Prim,
+        kind := mach_verify.linear.table.RtKind.SpecValue,
+        footprint := mach_verify.linear.table.FP_MAILBOX,
+        collects := true,
+        ctx_writes := i,
+        suspends := false,
+        may_exit := true,
+        admitted := false,
+        admitted_cut := false,
+        fetch_local := false
       }
       ])
 
@@ -31827,6 +31839,130 @@ def encode.verify.runtime_relocs_modeled
   let b2 ← encode.verify.defines_thunk_name out
   ok ((b && b1) && (¬ b2))
 
+/-- [beamc_core::encode::verify::prim_kind_certified]:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+def encode.verify.prim_kind_certified (op : ssa.PrimOp) : Result Bool := do
+  match op with
+  | ssa.PrimOp.TypeTest _ => ok false
+  | ssa.PrimOp.IsFunctionArity => ok false
+  | ssa.PrimOp.TestArity _ => ok false
+  | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+  | ssa.PrimOp.IsNativeRecord _ => ok false
+  | ssa.PrimOp.IsRecordAccessible _ => ok false
+  | ssa.PrimOp.Cmp _ => ok false
+  | ssa.PrimOp.HasMapFields => ok false
+  | ssa.PrimOp.TupleSetElement _ => ok false
+  | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+  | ssa.PrimOp.MapGetElements => ok false
+  | ssa.PrimOp.MapPutAssoc => ok false
+  | ssa.PrimOp.MapPutExact => ok false
+  | ssa.PrimOp.PutRecord _ _ _ => ok false
+  | ssa.PrimOp.GetRecordElements _ => ok false
+  | ssa.PrimOp.GetRecordField _ _ => ok false
+  | ssa.PrimOp.GetException => ok false
+  | ssa.PrimOp.CatchValue => ok false
+  | ssa.PrimOp.BuildStacktrace => ok false
+  | ssa.PrimOp.RawRaise => ok true
+  | ssa.PrimOp.ReRaise => ok true
+  | ssa.PrimOp.Raise _ => ok true
+  | ssa.PrimOp.FloatFromTerm => ok false
+  | ssa.PrimOp.FloatUnbox => ok false
+  | ssa.PrimOp.FloatBox => ok false
+  | ssa.PrimOp.FloatArith _ => ok false
+  | ssa.PrimOp.FloatArithUnchecked _ => ok false
+  | ssa.PrimOp.FloatCmp _ => ok false
+  | ssa.PrimOp.FloatTrunc _ _ => ok false
+  | ssa.PrimOp.IntBitOp _ => ok false
+  | ssa.PrimOp.Bif _ _ _ => ok false
+  | ssa.PrimOp.CheckTimeout => ok false
+  | ssa.PrimOp.RecvNext => ok false
+  | ssa.PrimOp.RecvTimeout => ok false
+  | ssa.PrimOp.RecvMarkerReserve => ok false
+  | ssa.PrimOp.RecvMarkerBind => ok false
+  | ssa.PrimOp.RecvMarkerUse => ok false
+  | ssa.PrimOp.RecvMarkerClear => ok false
+  | ssa.PrimOp.BsStartMatch => ok false
+  | ssa.PrimOp.BsGetPosition => ok false
+  | ssa.PrimOp.BsSetPosition => ok false
+  | ssa.PrimOp.BsGetTail => ok false
+  | ssa.PrimOp.BsTestTail _ => ok false
+  | ssa.PrimOp.BsTestUnit _ => ok false
+  | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+  | ssa.PrimOp.BsEnsureExactly _ => ok false
+  | ssa.PrimOp.BsMatchString _ _ => ok false
+  | ssa.PrimOp.BsEqual _ _ => ok false
+  | ssa.PrimOp.BsGet _ _ _ => ok false
+  | ssa.PrimOp.BsSkip _ _ _ => ok false
+  | ssa.PrimOp.BsInitWritable => ok false
+  | ssa.PrimOp.BsCreateBin _ _ => ok false
+  | ssa.PrimOp.NifStart => ok false
+
+/-- [beamc_core::encode::verify::prims_certified]: loop body 1:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[rust_loop_body]
+def encode.verify.prims_certified_loop0_loop0.body
+  (prims : alloc.vec.Vec ssa.PrimOp) (ok1 : Bool) (k : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := alloc.vec.Vec.len prims
+  if k < i
+  then
+    let po ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.PrimOp)
+        prims k
+    let b ← encode.verify.prim_kind_certified po
+    let k1 ← k + 1#usize
+    ok (cont (ok1 && b, k1))
+  else ok (done ok1)
+
+/-- [beamc_core::encode::verify::prims_certified]: loop 1:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[rust_loop]
+def encode.verify.prims_certified_loop0_loop0
+  (ok1 : Bool) (prims : alloc.vec.Vec ssa.PrimOp) (k : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, k1) => encode.verify.prims_certified_loop0_loop0.body prims ok2
+      k1)
+    (ok1, k)
+
+/-- [beamc_core::encode::verify::prims_certified]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[rust_loop_body]
+def encode.verify.prims_certified_loop0.body
+  (prog : mach.PhysMachProgram) (ok1 : Bool) (fi : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := alloc.vec.Vec.len prog.functions
+  if fi < i
+  then
+    let pmf ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        mach.PhysMachFunction) prog.functions fi
+    let ok2 ← encode.verify.prims_certified_loop0_loop0 ok1 pmf.prims 0#usize
+    let fi1 ← fi + 1#usize
+    ok (cont (ok2, fi1))
+  else ok (done ok1)
+
+/-- [beamc_core::encode::verify::prims_certified]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[rust_loop]
+def encode.verify.prims_certified_loop0
+  (prog : mach.PhysMachProgram) (ok1 : Bool) (fi : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, fi1) => encode.verify.prims_certified_loop0.body prog ok2 fi1)
+    (ok1, fi)
+
+/-- [beamc_core::encode::verify::prims_certified]:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[reducible]
+def encode.verify.prims_certified
+  (prog : mach.PhysMachProgram) : Result Bool := do
+  encode.verify.prims_certified_loop0 prog true 0#usize
+
 /-- [beamc_core::encode::verify::verify_encoded_layout_certified]: loop body 1:
     Source: 'crates/beamc-core/src/encode/verify.rs'
     Visibility: public -/
@@ -31932,8 +32068,16 @@ def encode.verify.verify_encoded_layout_certified
           let b3 ← encode.verify.runtime_relocs_modeled out
           if b3
           then
-            encode.verify.verify_encoded_layout prog out
-              { steps := v, prims := pt }
+            let b4 ← encode.verify.prims_certified prog
+            if b4
+            then
+              encode.verify.verify_encoded_layout prog out
+                { steps := v, prims := pt }
+            else
+              let ce ←
+                encode.verify.verr (toStr
+                  "certified build: a primitive descriptor outside the machine model\'s kinds")
+              ok (core.result.Result.Err ce)
           else
             let ce ←
               encode.verify.verr (toStr

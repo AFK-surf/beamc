@@ -295,6 +295,12 @@ theorem certified_layout (m : mach.PhysMachProgram) (out : BeamcCore.Verify.enco
     · exfalso
       obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
       cases Result.ok_injective h
+    -- every primitive descriptor is of a certified kind (`prims_certified`)
+    obtain ⟨pb, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases pb
+    · exfalso
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases Result.ok_injective h
     exact ⟨_, h⟩
 
 /-- `finish_checked` accepting (either build mode): it returns the ends' encoding `out`, which
