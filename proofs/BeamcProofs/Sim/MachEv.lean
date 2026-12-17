@@ -31,8 +31,10 @@ Definitions only: no theorems, no `sorry`.
 import BeamcProofs.Sim.MachToIsa
 import BeamcProofs.Sim.MachToIsa.EventTrace
 import BeamcProofs.Sim.FullRepr
+import BeamcProofs.Sim.MailboxW
 import BeamcProofs.Spec.F0Builtins
 import BeamcProofs.Spec.FullCompare
+import BeamcProofs.Spec.FullMachine
 
 open Aeneas Aeneas.Std
 
@@ -311,9 +313,9 @@ structure Proc (W : Type) where
   bins : Nat → Option (List UInt8)
   /-- The raw stack trace of the pending exception (`raw_trace`). -/
   excTrace : List (BitVec 64)
-  /-- The mailbox: message words in arrival order and the receive cursor. -/
-  mailbox : List (BitVec 64)
-  cursor : Nat
+  /-- The mailbox (`MsgQueue`): `Spec.Mailbox` over message words (F2, `Sim/MailboxW.lean`): the
+  messages in arrival order with their lanes, the lane cursors, the peeked message, the markers. -/
+  mbox : MailboxW
   /-- The process dictionary (key and value words). -/
   dict : List (BitVec 64 × BitVec 64)
   /-- Link and monitor peer terms and `p.roots`. (The overflow x registers `x_extra` are machine
@@ -324,6 +326,11 @@ structure Proc (W : Type) where
   /-- `live_x`: how many x registers are roots. -/
   liveX : Nat
   world : W
+  /-- Ghost: the process's id, the recipient of its `evRecv` events (F2). -/
+  pid : EntityId
+
+/-- The message words the process holds (GC roots), in arrival order. -/
+abbrev Proc.mailbox {W : Type} (p : Proc W) : List (BitVec 64) := p.mbox.words
 
 structure State (W : Type) where
   m : MState
@@ -821,7 +828,28 @@ inductive RowSem where
   that order is defined), with `exact ≠ 0` it is zero iff the terms are `=:=`. No source event, the
   world unchanged; the row neither collects nor raises nor suspends (its `RtEntry`). -/
   | termCmp
+  /-- `CallRt RecvPeek` (`recv_peek_impl`, `exports.rs`): fetch the signal queue (arrivals, the
+  row's `signals`), then peek: the scan's next message is remembered (`loop_rec`) and returned,
+  or `THE_NON_VALUE` with the peeked message forgotten. A pending exit goes to `exit_helper`
+  (the `exited` edge, `mayExit`). -/
+  | recvPeek
+  /-- `CallFunc RecvNext` (`recv_next_impl`): advance past the peeked message; returns `0`. -/
+  | recvNext
+  /-- `CallRt RecvRemove` (`scheduler::recv_remove`): remove the peeked message and return its
+  word; the event `evRecv pid msg`. -/
+  | recvRemove
+  /-- `CallRt RecvWait` (`recv_wait_body`, `scheduler.rs:4461`), as `Spec.waitTimeout`: with an
+  unexamined message `0` (scan again); timeout `0` resets the scan and returns `1`; else the
+  runtime's `wait` (`Runtime.wait`): arrivals (scan again, `0`), a timeout (reset, `1`). Blocking
+  (`BLOCK`, a suspended process) has no `s'` here: it is the `blocked` outcome. -/
+  | recvWait
   | unmodeled
+
+/-- The rows that move the mailbox themselves (`RowSem.holds` states their whole mailbox
+effect); `RowSat`'s mailbox clauses are for the others. -/
+def RowSem.ownsMailbox : RowSem → Bool
+  | .recvPeek | .recvNext | .recvRemove | .recvWait => true
+  | _ => false
 
 /-- One row of the table: one `R-RT-*` row of `proofs/README.md`. -/
 structure AbiRow where
@@ -850,13 +878,14 @@ structure AbiRow where
   sem : RowSem
 
 /-- The table, the native-thunk ids, and signal arrival: `signals w msgs exit w'` says that,
-during a row that runs Rust, the messages `msgs` (decoded terms) arrive and the exit `exit` may be
+during a row that runs Rust, the messages `msgs` (decoded terms, each with its lane: `true` for an
+EEP-76 priority message, beamrt `MsgQueue`, `mailbox.rs:7-13`, `:126`) arrive and the exit `exit` may be
 set while the world moves from `w` to `w'`. The concrete table admits no arrival (a run of one
 process with no other senders); it becomes `Runtime.fetch` with `SIGNAL-FETCH-COMMUTE` (F2). -/
 structure AbiTable (W : Type) where
   row : Callee → AbiRow
   thunkOf : Nat → Option ThunkKind
-  signals : W → List FullVal → Option FullVal → W → Prop
+  signals : W → List (Bool × FullVal) → Option FullVal → W → Prop
 
 /-- What op `pc` of `f` calls, if it is a runtime call. -/
 def AbiTable.calleeAt (tbl : AbiTable W) (prog : Prog) (f pc : Nat) : Option Callee :=
@@ -983,6 +1012,47 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
       (arch.arg s.m 3 ≠ 0 → (s'.m.regs arch.retReg == 0#64) = va.exactEq vb ∧
         -- The canonical value (`cmp_impl`: `!eq_exact as u64`).
         s'.m.regs arch.retReg = if va.exactEq vb then 0#64 else 1#64)
+  | .recvPeek, s, tr, w₁, s' =>
+    -- Arrivals first (`fetch_signals`), each on its own lane (EEP-76 priority or ordinary, as
+    -- the runtime's signal says), then the peek over the grown queue.
+    ∃ lanes : List Bool, lanes.length = (s'.proc.mailbox.drop s.proc.mailbox.length).length ∧
+    let mbA := ((s'.proc.mailbox.drop s.proc.mailbox.length).zip lanes).foldl
+      (fun mb p => mb.enqueue p.2 p.1) s.proc.mbox
+    tr = [] ∧ w₁ = s.proc.world ∧
+    s'.proc.mailbox.take s.proc.mailbox.length = s.proc.mailbox ∧
+    s'.proc.mbox = mbA.setPeeked mbA.peek ∧
+    s'.m.regs arch.retReg = (mbA.peek.map (·.word)).getD theNonValue
+  | .recvNext, s, tr, w₁, s' =>
+    tr = [] ∧ w₁ = s.proc.world ∧ s'.proc.mbox = s.proc.mbox.advance ∧
+    s'.m.regs arch.retReg = 0
+  | .recvRemove, s, tr, w₁, s' =>
+    w₁ = s.proc.world ∧
+    ∃ w mb v, s.proc.mbox.remove = some (w, mb) ∧ s'.proc.mbox = mb ∧
+      s'.m.regs arch.retReg = w ∧ FullRepr (heapView arch prog s) w v ∧
+      tr = [.evRecv s.proc.pid v]
+  | .recvWait, s, tr, w₁, s' =>
+    ∃ tv, FullRepr (heapView arch prog s) (arch.arg s.m 1) tv ∧
+    match FullMachine.timeoutValue runtime tv with
+    | none => False
+    | some duration =>
+      if s.proc.mbox.peek.isSome then
+        tr = [] ∧ w₁ = s.proc.world ∧ s'.proc.mbox = s.proc.mbox ∧ s'.m.regs arch.retReg = 0
+      else if duration = some 0 then
+        tr = [] ∧ w₁ = s.proc.world ∧ s'.proc.mbox = s.proc.mbox.reset ∧
+          s'.m.regs arch.retReg = 1
+      else
+        ∃ outcome, runtime.wait s.proc.world s.proc.pid duration = (outcome, w₁) ∧
+        tr = [.evYield] ∧
+        match outcome with
+        | .arrived messages =>
+          ∃ ws, List.Forall₂ (fun w (m : Bool × FullVal) => FullRepr (heapView arch prog s') w m.2)
+              ws messages ∧
+            s'.proc.mbox = (ws.zip messages).foldl (fun mb p => mb.enqueue p.2.1 p.1)
+              s.proc.mbox ∧
+            s'.m.regs arch.retReg = 0
+        | .timedOut => duration.isSome ∧ s'.proc.mbox = s.proc.mbox.reset ∧
+            s'.m.regs arch.retReg = 1
+        | .blocked => False
   | .unmodeled, _, _, _, _ => False
 
 /-- **The domain of a row** (`THUNK-RETURN-ROWPRE`): the conditions on the calling state under
@@ -1159,7 +1229,7 @@ def HeapAlignKept (arch : Arch) (s s' : State W) : Prop :=
 mailbox, the world moved on, a pending exit set (the concrete table admits none; with
 `Runtime.fetch` it becomes `SIGNAL-FETCH-COMMUTE`, F2). -/
 def RowSat (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
-    (signals : W → List FullVal → Option FullVal → W → Prop) (row : AbiRow)
+    (signals : W → List (Bool × FullVal) → Option FullVal → W → Prop) (row : AbiRow)
     (s : State W) (tr : Trace) (s' : State W) : Prop :=
   let k := s.m.pc + 1
   -- Where it resumes.
@@ -1202,18 +1272,25 @@ def RowSat (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
   else
     (∀ r ∈ arch.csrs, s'.m.regs r = s.m.regs r) ∧ s'.proc.youngLo = s.proc.youngLo ∧
     ReprKept arch prog s s' ∧ s'.proc.dict = s.proc.dict ∧ s'.proc.peers = s.proc.peers ∧
-    s'.proc.mailbox.take s.proc.mailbox.length = s.proc.mailbox) ∧
+    (row.sem.ownsMailbox = false →
+      s'.proc.mailbox.take s.proc.mailbox.length = s.proc.mailbox)) ∧
   -- The row's own effect, then signal arrival.
   ∃ w₁, RowSem.holds arch abi prog runtime row.sem s tr w₁ s' ∧
     (if row.mayExhaust then
       ∃ msgs exit, signals w₁ msgs exit s'.proc.world ∧
-        ArgsRepr (heapView arch prog s') (s'.proc.mailbox.drop s.proc.mailbox.length) msgs ∧
+        ArgsRepr (heapView arch prog s') (s'.proc.mailbox.drop s.proc.mailbox.length)
+          (msgs.map (·.2)) ∧
         s.proc.mailbox.length ≤ s'.proc.mailbox.length ∧
-        s'.proc.pendingExit = (s.proc.pendingExit.orElse fun _ => exit)
+        s'.proc.pendingExit = (s.proc.pendingExit.orElse fun _ => exit) ∧
+        -- The mailbox's bookkeeping moves only by the arrivals, each enqueued on its own lane.
+        (row.sem.ownsMailbox = false → s'.proc.mbox.ctl =
+          (((s'.proc.mailbox.drop s.proc.mailbox.length).zip msgs).foldl
+            (fun mb p => mb.enqueue p.2.1 p.1) s.proc.mbox).ctl)
     else
-      s'.proc.world = w₁ ∧ s'.proc.mailbox = s.proc.mailbox ∧
+      s'.proc.world = w₁ ∧ (row.sem.ownsMailbox = false → s'.proc.mailbox = s.proc.mailbox ∧
+        s'.proc.mbox.ctl = s.proc.mbox.ctl) ∧
         s'.proc.pendingExit = s.proc.pendingExit) ∧
-    s'.proc.cursor = s.proc.cursor ∧
+    s'.proc.pid = s.proc.pid ∧
     -- The runtime never places the young generation over the stack or `ctx`.
     (Separated arch abi s → Separated arch abi s') ∧
     -- The heap outside the young generation stays in memory and separated (R-RT-SEPARATED).
