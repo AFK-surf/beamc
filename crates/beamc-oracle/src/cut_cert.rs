@@ -219,17 +219,27 @@ fn derive_triple(steps: &mut Vec<Step>, row: u16, holds: bool) -> u32 {
     first
 }
 
-/// The DERIVE conclusion rows for a goal of operation `op` (`None`: not known here).
-fn derive_rows(op: Option<u16>, fails: bool) -> Vec<u16> {
+/// The DERIVE conclusion rows for a goal of operation `op` (`None`: not known here) that must
+/// conclude `holds`. A term compare offers only the rows that can conclude its required value:
+/// `AX_WEQ` concludes "equal", `AX_IMM_NE` / `AX_TAG_NE` / `AX_IMM_ARITH` only "not equal"
+/// (`AX_TERMCMP` either). The search tries the options of a decision in order and changes the
+/// first decision's option on any `DECIDE` refusal (an odometer), so a row that cannot conclude
+/// the value only costs tries; with several such decisions in one path (a switch's key
+/// compares) the tries multiply and the budget runs out before the right row is reached at every
+/// decision (SWITCH-ROW-ORDER).
+fn derive_rows(op: Option<u16>, fails: bool, holds: bool) -> Vec<u16> {
     use beamc_core::certcheck_derive::{
         AX_HDR, AX_IMM_ARITH, AX_IMM_NE, AX_PRIM, AX_SMALL_ORD, AX_TAG_NE, AX_TERMCMP, AX_TYPE,
         AX_WEQ,
     };
     use beamc_core::ssa_sym::ssa::{OP_IS_TAGGED_TUPLE, OP_TEST_ARITY};
     let cmp = |c: u16| -> Vec<u16> {
+        // `=:=` (0) / `==` (2) hold when equal; `=/=` (1) / `/=` (3) hold when not.
+        let equal = (c == 0 || c == 2) == holds;
         match c {
-            0 | 1 => vec![AX_WEQ, AX_IMM_NE, AX_TAG_NE, AX_TERMCMP],
-            2 | 3 => vec![AX_WEQ, AX_IMM_NE, AX_IMM_ARITH, AX_TERMCMP],
+            0..=3 if equal => vec![AX_WEQ, AX_TERMCMP],
+            0 | 1 => vec![AX_IMM_NE, AX_TAG_NE, AX_TERMCMP],
+            2 | 3 => vec![AX_IMM_NE, AX_IMM_ARITH, AX_TERMCMP],
             _ => vec![AX_SMALL_ORD, AX_TERMCMP],
         }
     };
@@ -241,6 +251,20 @@ fn derive_rows(op: Option<u16>, fails: bool) -> Vec<u16> {
         Some(op) if op == OP_EQ_I64 || op == OP_LT_I64 => vec![AX_PRIM],
         _ => vec![AX_TYPE, AX_HDR, AX_WEQ, AX_IMM_NE, AX_TAG_NE, AX_IMM_ARITH, AX_SMALL_ORD, AX_TERMCMP, AX_PRIM],
     }
+}
+
+/// The epochs a DERIVE candidate is offered over, as `(epoch, a literal step of it)`: the epochs
+/// holding the most literals first (the epoch a decision's compare literals were taken in has
+/// them; an epoch before the first barrier often has only the stack check), then nearest to the
+/// decision's barrier count `nbar`; at most `MAX_DERIVE_EPOCHS`.
+fn derive_epochs(eps: &[(u32, u32)], lit_eps: &[u32], nbar: u32) -> Vec<(u32, u32)> {
+    let mut near = eps.to_vec();
+    near.sort_by_key(|x| {
+        let n = lit_eps.iter().filter(|&&e| e == x.0).count();
+        (std::cmp::Reverse(n), (x.0 as i64 - nbar as i64).abs())
+    });
+    near.truncate(MAX_DERIVE_EPOCHS);
+    near
 }
 
 fn rules_of_op(op: u16, fails: bool) -> Vec<u16> {
@@ -381,7 +405,7 @@ fn annotate(ar: &mut Arena, f: &SsaFunction, p: &mut SrcPath) {
                     p.decisions.push(rules);
                     // A failing row is only decided by `⊥` (`AX_PRIM` does not derive failure).
                     p.derive.push(DeriveCand {
-                        rows: if takes || op.is_none() { Vec::new() } else { derive_rows(op, true) },
+                        rows: if takes || op.is_none() { Vec::new() } else { derive_rows(op, true, takes) },
                         holds: takes,
                         nbar: p.barrier_rows.len() as u32,
                     });
@@ -424,8 +448,9 @@ fn annotate(ar: &mut Arena, f: &SsaFunction, p: &mut SrcPath) {
             let keys = if a < cases.len() { a + 1 } else { cases.len() };
             for j in 0..keys {
                 p.decisions.push(vec![W_EXACT_EQ_IMM, W_TYPE_SET]);
+                // A key compare is `val =:= key_j` (`src_switch`).
                 p.derive.push(DeriveCand {
-                    rows: derive_rows(None, false),
+                    rows: derive_rows(Some(OP_CMP), false, j == a),
                     holds: j == a,
                     nbar: p.barrier_rows.len() as u32,
                 });
@@ -444,9 +469,10 @@ fn annotate(ar: &mut Arena, f: &SsaFunction, p: &mut SrcPath) {
                 });
                 // Branch: edge 0 iff `cond` (`src_term` sees the arm past the failure arms).
                 let nfail = blk.instrs.iter().filter(|i| instr_edge(i).is_some()).count() as u32;
+                let holds = arm.checked_sub(nfail) == Some(0);
                 p.derive.push(DeriveCand {
-                    rows: derive_rows(op, false),
-                    holds: arm.checked_sub(nfail) == Some(0),
+                    rows: derive_rows(op, false, holds),
+                    holds,
                     nbar: p.barrier_rows.len() as u32,
                 });
             }
@@ -1157,8 +1183,9 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
                     options.push(o);
                 }
                 // DERIVE candidates, after the word rules: per decision, the conclusion rows on the
-                // goal over the fact set of an epoch with literals (nearest to the decision's
-                // barrier count first, at most `MAX_DERIVE_EPOCHS`), then `⊥` alone.
+                // goal over the fact set of an epoch with literals (the epochs with the most
+                // literals first, then nearest to the decision's barrier count; at most
+                // `MAX_DERIVE_EPOCHS`), then `⊥` alone.
                 let mut dsteps: Vec<Step> = Vec::new();
                 let mut eps: Vec<(u32, u32)> = Vec::new(); // (epoch, a literal step of it)
                 for (li, &e) in tp.lit_eps.iter().enumerate() {
@@ -1171,9 +1198,7 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
                     if i >= options.len() || eps.is_empty() {
                         break;
                     }
-                    let mut near = eps.clone();
-                    near.sort_by_key(|x| (x.0 as i64 - dc.nbar as i64).abs());
-                    near.truncate(MAX_DERIVE_EPOCHS);
+                    let near = derive_epochs(&eps, &tp.lit_eps, dc.nbar);
                     for &(_, step) in &near {
                         for &r in &dc.rows {
                             let first = derive_triple(&mut dsteps, r, dc.holds);
@@ -1388,4 +1413,58 @@ pub fn cut_certs(low: &LowProgram, mach: &PhysMachProgram, vals: &[Vec<beamc_cor
         }
     }
     (certs, why)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use beamc_core::certcheck_derive::{AX_IMM_ARITH, AX_IMM_NE, AX_TAG_NE, AX_TERMCMP, AX_WEQ};
+
+    /// SWITCH-ROW-ORDER: a compare decision is offered only rows that can conclude its required
+    /// value. A switch on an atom with `n` keys has `n` decisions on the default path, each
+    /// `val =:= key_j` false; the search changes the first decision's option on every refusal,
+    /// so it reaches a combination where every decision has a concluding row only after
+    /// (options per decision)^(decisions) tries when the first option does not conclude. With
+    /// the rows filtered, the first option of every key compare is `AX_IMM_NE`, which concludes
+    /// "not equal" for an immediate key, so the first assignment is the one that is accepted.
+    #[test]
+    fn compare_rows_conclude_the_required_value() {
+        // `=:=` false and `=/=` true: "not equal" rows only, `AX_IMM_NE` first.
+        for (op, holds) in [(OP_CMP, false), (OP_CMP + 1, true)] {
+            let r = derive_rows(Some(op), false, holds);
+            assert_eq!(r, vec![AX_IMM_NE, AX_TAG_NE, AX_TERMCMP], "op {op} holds {holds}");
+        }
+        // `==` false and `/=` true: the arithmetic "not equal".
+        for (op, holds) in [(OP_CMP + 2, false), (OP_CMP + 3, true)] {
+            assert_eq!(derive_rows(Some(op), false, holds), vec![AX_IMM_NE, AX_IMM_ARITH, AX_TERMCMP]);
+        }
+        // `=:=` / `==` true and `=/=` / `/=` false: "equal" rows only.
+        for (op, holds) in [(OP_CMP, true), (OP_CMP + 1, false), (OP_CMP + 2, true), (OP_CMP + 3, false)] {
+            assert_eq!(derive_rows(Some(op), false, holds), vec![AX_WEQ, AX_TERMCMP], "op {op} holds {holds}");
+        }
+        // A 13-key switch's default path: 13 decisions, every one's first row is `AX_IMM_NE`
+        // (before: the full row list, `AX_TYPE` first, for every key compare).
+        let keys: Vec<Vec<u16>> = (0..13).map(|_| derive_rows(Some(OP_CMP), false, false)).collect();
+        assert!(keys.iter().all(|r| r[0] == AX_IMM_NE && !r.contains(&AX_WEQ)));
+        // The taken key: equal, `AX_WEQ` first.
+        assert_eq!(derive_rows(Some(OP_CMP), false, true)[0], AX_WEQ);
+    }
+
+    /// The epochs with the most literals come first, then the nearest to the barrier count:
+    /// a switch after a call compares in the call's epoch, whose literals are the key compares,
+    /// not in epoch 0 (only the stack check).
+    #[test]
+    fn derive_epochs_most_literals_first() {
+        // Epoch 0: one literal (the stack check); epochs 1 and 2: the switch's compares.
+        let lit_eps = [0, 1, 1, 1, 1, 2, 2, 2, 2, 2];
+        let eps = [(0, 10), (1, 20), (2, 30)];
+        // Barrier count 0 (the src saw no barrier before the switch): epoch 0 was nearest and
+        // came first before; the literal-rich epochs come first now.
+        let near = derive_epochs(&eps, &lit_eps, 0);
+        assert_eq!(near.iter().map(|x| x.0).collect::<Vec<_>>(), vec![2, 1]);
+        // Ties on the literal count: nearest to the barrier count first.
+        let tie = [0, 1, 1, 2, 2];
+        assert_eq!(derive_epochs(&eps, &tie, 2).iter().map(|x| x.0).collect::<Vec<_>>(), vec![2, 1]);
+        assert_eq!(derive_epochs(&eps, &tie, 1).iter().map(|x| x.0).collect::<Vec<_>>(), vec![1, 2]);
+    }
 }
