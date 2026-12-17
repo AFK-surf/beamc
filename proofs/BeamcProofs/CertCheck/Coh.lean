@@ -6,7 +6,7 @@ import BeamcProofs.CertCheck.Region
 /-!
 # The walk's coherence and the per-entry invariant of `subst` (rule 5)
 
-`Coh R ar st E ρ φ` (V2 / P1 12-13 21:25): `(E, ρ, φ)` is a coherent valuation of the checker's
+`Coh Zn R ar st E ρ φ` (V2 / P1 12-13 21:25): `(E, ρ, φ)` is a coherent valuation of the checker's
 state `(ar, st)` against the machine reads `R` of the step: the arena's equations (`PathVal`,
 `FlagsVal`), the registers, flags and memory (`HoldsM`), no overflow, the arena within `u32`.
 
@@ -28,7 +28,7 @@ abbrev Arena := BeamcCore.Opt.ssa_sym.sym.Arena
 abbrev MState := certcheck_mach.MState
 
 /-- **Coherence** of a valuation with the checker's state at a step with reads `R`. -/
-structure Coh (R : Reads) (ar : Arena) (st : MState) (E : WEnv) (ρ : Nat → BitVec 64)
+structure Coh (Zn : BeamcProofs.CertCheck.Region.Zones) (R : Reads) (ar : Arena) (st : MState) (E : WEnv) (ρ : Nat → BitVec 64)
     (φ : Nat → FlagState) : Prop where
   pv : PathVal (wArena ar) E ρ
   fv : FlagsVal (wArena ar) ρ φ
@@ -37,9 +37,9 @@ structure Coh (R : Reads) (ar : Arena) (st : MState) (E : WEnv) (ρ : Nat → Bi
   small : ar.nodes.val.length ≤ 4294967295
   /-- Every write of the epoch is 8 bytes wide (#1481 rejects narrower ones). -/
   mem8 : ∀ x ∈ st.mem.val, x.2.1 = 8#u8
-  /-- **`REGION-APART`**, semantic (`Region.RegionFactsE`: every known region's range lies in
-  its zone; the zones from `MachEv.Separated` / `OffSeparated` at the epoch's start). -/
-  region : BeamcProofs.CertCheck.Region.RegionFactsE E ρ st
+  /-- **`REGION-APART`**, semantic: every known region's range lies in its zone of `Zn`, the
+  epoch's zones (the machine's: stack, `ctx`, heap; from `MachEv.Separated` / `OffSeparated`). -/
+  region : BeamcProofs.CertCheck.Region.RegionFacts Zn E ρ st
 
 /-- How `rebuild` moves the state: the arena grows, registers are only added, a flags node once
 set stays, memory and epoch unchanged. -/
@@ -95,8 +95,8 @@ theorem none_val : ssa_sym.sym.NONE.val = 4294967295 := by
   first | rfl | (unfold core.num.U32.MAX; rfl) | decide
 
 /-- **Coherence restricts along `Step`** (back to an earlier state). -/
-theorem Coh.back {R : Reads} {a b : Arena × MState} (hs : Step a b) {E : WEnv}
-    {ρ : Nat → BitVec 64} {φ : Nat → FlagState} (h : Coh R b.1 b.2 E ρ φ) : Coh R a.1 a.2 E ρ φ where
+theorem Coh.back {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads} {a b : Arena × MState} (hs : Step a b) {E : WEnv}
+    {ρ : Nat → BitVec 64} {φ : Nat → FlagState} (h : Coh Zn R b.1 b.2 E ρ φ) : Coh Zn R a.1 a.2 E ρ φ where
   pv := PathVal.of_prefix (wArena_prefix hs.1.1) h.pv
   fv := FlagsVal.of_prefix (wArena_prefix hs.1.1) h.fv
   hm := ⟨fun r x hr => h.hm.regs r x (hs.2.1 r x hr),
@@ -133,7 +133,7 @@ def GoodV (R : Reads) (ar : Arena) (E : WEnv) (ρ : Nat → BitVec 64) (φ : Nat
 result is right for every coherent valuation. -/
 def Good (R : Reads) (ar : Arena) (st : MState) (x r : U32) : Prop :=
   x.val < ar.nodes.val.length ∧
-    (MachTree (wArena ar) x.val → ∀ E ρ φ, Coh R ar st E ρ φ → GoodV R ar E ρ φ x r)
+    (MachTree (wArena ar) x.val → ∀ {Zn} E ρ φ, Coh Zn R ar st E ρ φ → GoodV R ar E ρ φ x r)
 
 theorem wArena_getElem?_of_lt {ar ar' : Arena} (pre : ar.nodes.val <+: ar'.nodes.val) {x : Nat}
     (hx : x < ar.nodes.val.length) : (wArena ar')[x]? = (wArena ar)[x]? := by
@@ -145,9 +145,9 @@ theorem good_mono (R : Reads) (ar : Arena) (st : MState) (ar' : Arena) (st' : MS
     (hs : Step (ar, st) (ar', st')) (hg : Good R ar st x r) : Good R ar' st' x r := by
   obtain ⟨hx, hg⟩ := hg
   have pre := hs.1.1
-  refine ⟨lt_of_lt_of_le hx pre.length_le, fun mt E ρ φ hc => ?_⟩
+  refine ⟨lt_of_lt_of_le hx pre.length_le, fun mt {Zn} E ρ φ hc => ?_⟩
   have mt0 := MachTree.down (wArena_prefix pre) (by simpa [wArena] using hx) mt
-  have g := hg mt0 E ρ φ (Coh.back hs hc)
+  have g := hg mt0 (Zn := Zn) E ρ φ (Coh.back hs hc)
   unfold GoodV at g ⊢
   rw [wArena_getElem?_of_lt pre hx]
   unfold evalC at g ⊢

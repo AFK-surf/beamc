@@ -63,6 +63,8 @@ def OP_ADD_I64_WRAP : Nat := 19
 def OP_SUB_I64_WRAP : Nat := 20
 def OP_MUL_I64_WRAP : Nat := 21
 
+deriving instance DecidableEq, Repr for BeamcCore.Opt.ssa_sym.sym.Node
+
 /-- The value layer of `ssa_sym::sym::Node`. -/
 inductive Node where
   /-- SSA value `v`. -/
@@ -87,8 +89,9 @@ inductive Node where
   | fails (op a b : Nat)
   /-- A value nothing is known about (an effect result), distinct per id. -/
   | fresh (k : Nat)
-  /-- Any machine-word node: no value-level meaning. -/
-  | word
+  /-- A machine-word node (the extracted node itself): no value-level meaning. Carrying the node
+  keeps `absNode` injective, so a prefix of abstract arenas is a prefix of extracted ones. -/
+  | word (n : BeamcCore.Opt.ssa_sym.sym.Node)
   deriving DecidableEq, Repr
 
 /-- `Arena.nodes`. -/
@@ -188,13 +191,14 @@ def instrSym (ar : Arena) (f : ssa.SsaFunction) (ins : ssa.SsaInstr) (args : Lis
     | _ => (ar, .other .unsupported)
   | .ConstAtom dst atom =>
     if hasType f dst .Term then pureDef ar dst (.atomC atom.val) else (ar, .other .unsupported)
-  | .ConstNil dst => pureDef ar dst .nilC
+  | .ConstNil dst => if hasType f dst .Term then pureDef ar dst .nilC else (ar, .other .unsupported)
   | .ConstFloatBits dst bits =>
     match ty dst with
     | some .Term => pureDef ar dst (.floatC bits.val)
     | some .F64 => pureDef ar dst (.f64C bits.val)
     | _ => (ar, .other .unsupported)
-  | .ConstLiteral dst lit => pureDef ar dst (.litC lit.val)
+  | .ConstLiteral dst lit =>
+    if hasType f dst .Term then pureDef ar dst (.litC lit.val) else (ar, .other .unsupported)
   | .Add dst lhs rhs overflow => arith 0 dst lhs rhs overflow
   | .Sub dst lhs rhs overflow => arith 1 dst lhs rhs overflow
   | .Mul dst lhs rhs overflow => arith 2 dst lhs rhs overflow

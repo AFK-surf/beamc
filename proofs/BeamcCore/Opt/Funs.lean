@@ -58499,17 +58499,9 @@ def ssa_sym.ssa.instr_sym
     else let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
          ok (r, ar)
   | ssa.SsaInstr.ConstNil dst =>
-    let vt ← ssa_sym.ssa.vt f dst
-    let b ←
-      core.cmp.PartialEq.ne.trait_default
-        ssa.ValType.Insts.CoreCmpPartialEqValType vt ssa.ValType.Term
-    if b
-    then let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
-         ok (r, ar)
-    else
-      let (n, ar1) ← ssa_sym.sym.Arena.intern ar ssa_sym.sym.Node.NilC
-      let r ← ssa_sym.ssa.pure dst n
-      ok (r, ar1)
+    let (n, ar1) ← ssa_sym.sym.Arena.intern ar ssa_sym.sym.Node.NilC
+    let r ← ssa_sym.ssa.pure dst n
+    ok (r, ar1)
   | ssa.SsaInstr.ConstFloatBits dst bits =>
     let ty ← ssa_sym.ssa.vt f dst
     let b ← ssa.ValType.Insts.CoreCmpPartialEqValType.eq ty ssa.ValType.F64
@@ -58862,22 +58854,13 @@ def ssa_sym.ssa.instr_sym
       then let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
            ok (r, ar)
       else
-        let vt2 ← ssa_sym.ssa.vt f dst
-        let b2 ←
-          core.cmp.PartialEq.ne.trait_default
-            ssa.ValType.Insts.CoreCmpPartialEqValType vt2 ssa.ValType.Term
-        if b2
-        then
-          let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
-          ok (r, ar)
-        else
-          let i ← ssa_sym.ssa.arg args 0#usize
-          let i1 ← ssa_sym.ssa.arg args 1#usize
-          let (s, ar1) ←
-            ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.Op
-              ssa_sym.ssa.OP_MAKE_CONS i i1)
-          let r ← ssa_sym.ssa.pure dst s
-          ok (r, ar1)
+        let i ← ssa_sym.ssa.arg args 0#usize
+        let i1 ← ssa_sym.ssa.arg args 1#usize
+        let (s, ar1) ←
+          ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.Op
+            ssa_sym.ssa.OP_MAKE_CONS i i1)
+        let r ← ssa_sym.ssa.pure dst s
+        ok (r, ar1)
   | ssa.SsaInstr.ConsHead dst list =>
     let vt ← ssa_sym.ssa.vt f list
     let b ← ssa.ValType.Insts.CoreCmpPartialEqValType.eq vt ssa.ValType.Term
@@ -58960,17 +58943,9 @@ def ssa_sym.ssa.instr_sym
     let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Marker
     ok (r, ar)
   | ssa.SsaInstr.ConstLiteral dst lit =>
-    let vt ← ssa_sym.ssa.vt f dst
-    let b ←
-      core.cmp.PartialEq.ne.trait_default
-        ssa.ValType.Insts.CoreCmpPartialEqValType vt ssa.ValType.Term
-    if b
-    then let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
-         ok (r, ar)
-    else
-      let (n, ar1) ← ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.LitC lit)
-      let r ← ssa_sym.ssa.pure dst n
-      ok (r, ar1)
+    let (n, ar1) ← ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.LitC lit)
+    let r ← ssa_sym.ssa.pure dst n
+    ok (r, ar1)
   | ssa.SsaInstr.MakeFun _ _ _ =>
     let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
     ok (r, ar)

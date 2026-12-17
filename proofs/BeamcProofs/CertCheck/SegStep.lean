@@ -40,6 +40,7 @@ open BeamcProofs.CertCheck.Extend
 open BeamcProofs.CertCheck.RegFile (Sorted)
 open BeamcProofs.Sim (Memory)
 open Classical
+variable {Zn : BeamcProofs.CertCheck.Region.Zones}
 
 local macro "okc " h:ident : tactic =>
   `(tactic| first
@@ -117,7 +118,7 @@ set_option maxHeartbeats 3000000 in
 /-- **The segment step keeps a coherent valuation.** -/
 theorem segStep (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice SegWrite}
     {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState}
-    (hc : Coh R ar st E ρ φ) (ba : Below (ar, st)) (bm : BelowM (ar, st))
+    (hc : Coh Zn R ar st E ρ φ) (ba : Below (ar, st)) (bm : BelowM (ar, st))
     (rb : BeamcProofs.CertCheck.Region.RegionBelow st ar.nodes.val.length)
     (h : certcheck_mach.apply_writes ar st ws = ok (true, ar', st'))
     (eff : StepEffect (wArena ar) E R R' ws.val)
@@ -130,9 +131,10 @@ theorem segStep (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice Se
     (nfr : ∀ k (hk : k < ws.val.length), ws.val[k].loc = .Flags → ws.val[k].val ≠ ssa_sym.sym.NONE →
       ∀ kk, (wArena ar)[ws.val[k].val.val]? ≠ some (.Fresh kk))
     (wf : Arena.WF (wArena ar')) (fu : FreshUnique (wArena ar')) (opq : OpqFree E)
-    (noOvf : ar'.overflow = false) (small : ar'.nodes.val.length ≤ 4294967295) :
-    ∃ E' ρ' φ', Coh R' ar' st' E' ρ' φ' ∧ OpqFree E' ∧ E'.memAt = E.memAt ∧
-      (∀ x, x < ar.nodes.val.length → ρ' x = ρ x) ∧ (∀ i, E.live i → E'.live i) := by
+    (noOvf : ar'.overflow = false) (small : ar'.nodes.val.length ≤ 4294967295)
+    (nnv : NoNewVal (wArena ar) (wArena ar')) :
+    ∃ E' ρ' φ', Coh Zn R' ar' st' E' ρ' φ' ∧ OpqFree E' ∧ E'.memAt = E.memAt ∧ E'.view = E.view ∧
+      (∀ x, x < ar.nodes.val.length → ρ' x = ρ x) ∧ (∀ i, E.live i → E'.live i) ∧ Keeps E E' := by
   unfold certcheck_mach.apply_writes at h
   obtain ⟨⟨ar1, st1, vals, addrs, ok1⟩, h0, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨st2, h1, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -157,7 +159,7 @@ theorem segStep (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice Se
   set E' := Ex (wArena ar') n0 E ρ φ fv flv
   set ρ' := ρx (wArena ar') n0 E ρ φ fv flv
   set φ' := φx (wArena ar') n0 E ρ φ fv flv
-  have pv' : PathVal (wArena ar') E' ρ' := extend_pathVal wf fu opq preW hn0 hc.pv
+  have pv' : PathVal (wArena ar') E' ρ' := extend_pathVal wf fu opq preW hn0 hc.pv (nnv.hnv hn0)
   have fv' : FlagsVal (wArena ar') ρ' φ' := extend_flagsVal wf opq preW hn0 hc.fv
   have ρold : ∀ x, x < n0 → ρ' x = ρ x := fun x hx => ρx_old hx
   have φold : ∀ x, x < n0 → φ' x = φ x := fun x hx => φx_old hx
@@ -183,7 +185,7 @@ theorem segStep (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice Se
   have reg1 := hc.region.extend (E' := E') (ρ' := ρ') rfl rfl rb ρold rs1
   have reg2 := hc.region.extend (E' := E') (ρ' := ρ') rfl rfl rb ρold rs2
   -- coherence after loop 0, for the reads before the step
-  have coh1 : Coh R ar' st1 E' ρ' φ' := by
+  have coh1 : Coh Zn R ar' st1 E' ρ' φ' := by
     refine ⟨pv', fv', ⟨fun r x hx => ?_, fun hne => ?_, ?_, ?_⟩, noOvf, small, ?_, reg1⟩
     · rcases af.1 r x hx with h0 | nf
       · rw [ρold x (ba.2.1 r x h0)]; exact hc.hm.regs r x h0
@@ -239,7 +241,7 @@ theorem segStep (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice Se
     unfold evalC
     rw [evalW_stable preW mt _ (by omega)]
     exact evalW_congr (fun x hx => ρold x (by omega)) mt _
-  refine ⟨E', ρ', φ', ⟨pv', fv', ⟨?regs, ?flags, ?mem, ?facts⟩, noOvf, small, ?mem8, reg2⟩, ?opq, rfl, ρold, fun i h => Or.inl h⟩
+  refine ⟨E', ρ', φ', ⟨pv', fv', ⟨?regs, ?flags, ?mem, ?facts⟩, noOvf, small, ?mem8, reg2⟩, ?opq, rfl, rfl, ρold, fun i h => Or.inl h, keeps_Ex _ _ _ _ _ _ _⟩
   case opq =>
     intro k a b hk
     exact opq k a b hk
