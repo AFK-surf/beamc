@@ -34,7 +34,7 @@ def regionAt (n : BeamcCore.Opt.ssa_sym.sym.Node) (b : Std.U32) (k : Std.I64) (w
         if k >= 0#i64
         then
           if «end» <= st.room
-          then ok certcheck_mach.RG_HEAP
+          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
       else
@@ -125,7 +125,7 @@ def regionAt (n : BeamcCore.Opt.ssa_sym.sym.Node) (b : Std.U32) (k : Std.I64) (w
         if k >= 0#i64
         then
           if «end» <= st.room
-          then ok certcheck_mach.RG_HEAP
+          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
       else
@@ -216,7 +216,7 @@ def regionAt (n : BeamcCore.Opt.ssa_sym.sym.Node) (b : Std.U32) (k : Std.I64) (w
         if k >= 0#i64
         then
           if «end» <= st.room
-          then ok certcheck_mach.RG_HEAP
+          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
       else
@@ -307,7 +307,7 @@ def regionAt (n : BeamcCore.Opt.ssa_sym.sym.Node) (b : Std.U32) (k : Std.I64) (w
         if k >= 0#i64
         then
           if «end» <= st.room
-          then ok certcheck_mach.RG_HEAP
+          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
       else
@@ -398,7 +398,7 @@ def regionAt (n : BeamcCore.Opt.ssa_sym.sym.Node) (b : Std.U32) (k : Std.I64) (w
         if k >= 0#i64
         then
           if «end» <= st.room
-          then ok certcheck_mach.RG_HEAP
+          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
       else
@@ -489,7 +489,7 @@ def regionAt (n : BeamcCore.Opt.ssa_sym.sym.Node) (b : Std.U32) (k : Std.I64) (w
         if k >= 0#i64
         then
           if «end» <= st.room
-          then ok certcheck_mach.RG_HEAP
+          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
       else
@@ -580,7 +580,7 @@ def regionAt (n : BeamcCore.Opt.ssa_sym.sym.Node) (b : Std.U32) (k : Std.I64) (w
         if k >= 0#i64
         then
           if «end» <= st.room
-          then ok certcheck_mach.RG_HEAP
+          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
       else
@@ -671,7 +671,7 @@ def regionAt (n : BeamcCore.Opt.ssa_sym.sym.Node) (b : Std.U32) (k : Std.I64) (w
         if k >= 0#i64
         then
           if «end» <= st.room
-          then ok certcheck_mach.RG_HEAP
+          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
       else
@@ -762,7 +762,7 @@ def regionAt (n : BeamcCore.Opt.ssa_sym.sym.Node) (b : Std.U32) (k : Std.I64) (w
         if k >= 0#i64
         then
           if «end» <= st.room
-          then ok certcheck_mach.RG_HEAP
+          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
       else
@@ -853,7 +853,7 @@ def regionAt (n : BeamcCore.Opt.ssa_sym.sym.Node) (b : Std.U32) (k : Std.I64) (w
         if k >= 0#i64
         then
           if «end» <= st.room
-          then ok certcheck_mach.RG_HEAP
+          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
       else
@@ -944,7 +944,7 @@ def regionAt (n : BeamcCore.Opt.ssa_sym.sym.Node) (b : Std.U32) (k : Std.I64) (w
         if k >= 0#i64
         then
           if «end» <= st.room
-          then ok certcheck_mach.RG_HEAP
+          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
       else
@@ -1035,7 +1035,7 @@ def regionAt (n : BeamcCore.Opt.ssa_sym.sym.Node) (b : Std.U32) (k : Std.I64) (w
         if k >= 0#i64
         then
           if «end» <= st.room
-          then ok certcheck_mach.RG_HEAP
+          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
       else
@@ -1126,7 +1126,7 @@ def regionAt (n : BeamcCore.Opt.ssa_sym.sym.Node) (b : Std.U32) (k : Std.I64) (w
         if k >= 0#i64
         then
           if «end» <= st.room
-          then ok certcheck_mach.RG_HEAP
+          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
       else
@@ -1251,7 +1251,7 @@ def regionAt (n : BeamcCore.Opt.ssa_sym.sym.Node) (b : Std.U32) (k : Std.I64) (w
         if k >= 0#i64
         then
           if «end» <= st.room
-          then ok certcheck_mach.RG_HEAP
+          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
       else
@@ -1342,7 +1342,7 @@ def regionAt (n : BeamcCore.Opt.ssa_sym.sym.Node) (b : Std.U32) (k : Std.I64) (w
         if k >= 0#i64
         then
           if «end» <= st.room
-          then ok certcheck_mach.RG_HEAP
+          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
       else
@@ -1433,7 +1433,7 @@ def regionAt (n : BeamcCore.Opt.ssa_sym.sym.Node) (b : Std.U32) (k : Std.I64) (w
         if k >= 0#i64
         then
           if «end» <= st.room
-          then ok certcheck_mach.RG_HEAP
+          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
       else
@@ -1524,7 +1524,7 @@ def regionAt (n : BeamcCore.Opt.ssa_sym.sym.Node) (b : Std.U32) (k : Std.I64) (w
         if k >= 0#i64
         then
           if «end» <= st.room
-          then ok certcheck_mach.RG_HEAP
+          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
       else
@@ -1615,7 +1615,7 @@ def regionAt (n : BeamcCore.Opt.ssa_sym.sym.Node) (b : Std.U32) (k : Std.I64) (w
         if k >= 0#i64
         then
           if «end» <= st.room
-          then ok certcheck_mach.RG_HEAP
+          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
       else
@@ -1706,7 +1706,7 @@ def regionAt (n : BeamcCore.Opt.ssa_sym.sym.Node) (b : Std.U32) (k : Std.I64) (w
         if k >= 0#i64
         then
           if «end» <= st.room
-          then ok certcheck_mach.RG_HEAP
+          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
       else
@@ -1797,7 +1797,7 @@ def regionAt (n : BeamcCore.Opt.ssa_sym.sym.Node) (b : Std.U32) (k : Std.I64) (w
         if k >= 0#i64
         then
           if «end» <= st.room
-          then ok certcheck_mach.RG_HEAP
+          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
       else
@@ -1888,7 +1888,7 @@ def regionAt (n : BeamcCore.Opt.ssa_sym.sym.Node) (b : Std.U32) (k : Std.I64) (w
         if k >= 0#i64
         then
           if «end» <= st.room
-          then ok certcheck_mach.RG_HEAP
+          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
       else
@@ -1979,7 +1979,7 @@ def regionAt (n : BeamcCore.Opt.ssa_sym.sym.Node) (b : Std.U32) (k : Std.I64) (w
         if k >= 0#i64
         then
           if «end» <= st.room
-          then ok certcheck_mach.RG_HEAP
+          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
       else
@@ -2070,7 +2070,7 @@ def regionAt (n : BeamcCore.Opt.ssa_sym.sym.Node) (b : Std.U32) (k : Std.I64) (w
         if k >= 0#i64
         then
           if «end» <= st.room
-          then ok certcheck_mach.RG_HEAP
+          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
       else
@@ -2161,7 +2161,7 @@ def regionAt (n : BeamcCore.Opt.ssa_sym.sym.Node) (b : Std.U32) (k : Std.I64) (w
         if k >= 0#i64
         then
           if «end» <= st.room
-          then ok certcheck_mach.RG_HEAP
+          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
       else
@@ -2252,7 +2252,7 @@ def regionAt (n : BeamcCore.Opt.ssa_sym.sym.Node) (b : Std.U32) (k : Std.I64) (w
         if k >= 0#i64
         then
           if «end» <= st.room
-          then ok certcheck_mach.RG_HEAP
+          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
       else
@@ -2343,7 +2343,7 @@ def regionAt (n : BeamcCore.Opt.ssa_sym.sym.Node) (b : Std.U32) (k : Std.I64) (w
         if k >= 0#i64
         then
           if «end» <= st.room
-          then ok certcheck_mach.RG_HEAP
+          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
       else
@@ -2434,7 +2434,7 @@ def regionAt (n : BeamcCore.Opt.ssa_sym.sym.Node) (b : Std.U32) (k : Std.I64) (w
         if k >= 0#i64
         then
           if «end» <= st.room
-          then ok certcheck_mach.RG_HEAP
+          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
       else
@@ -2525,7 +2525,7 @@ def regionAt (n : BeamcCore.Opt.ssa_sym.sym.Node) (b : Std.U32) (k : Std.I64) (w
         if k >= 0#i64
         then
           if «end» <= st.room
-          then ok certcheck_mach.RG_HEAP
+          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
       else
@@ -2616,7 +2616,7 @@ def regionAt (n : BeamcCore.Opt.ssa_sym.sym.Node) (b : Std.U32) (k : Std.I64) (w
         if k >= 0#i64
         then
           if «end» <= st.room
-          then ok certcheck_mach.RG_HEAP
+          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
       else
@@ -2707,7 +2707,7 @@ def regionAt (n : BeamcCore.Opt.ssa_sym.sym.Node) (b : Std.U32) (k : Std.I64) (w
         if k >= 0#i64
         then
           if «end» <= st.room
-          then ok certcheck_mach.RG_HEAP
+          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
       else
@@ -2818,7 +2818,7 @@ def regionOther (b : Std.U32) (k : Std.I64) (width : Std.U8) (st : certcheck_mac
       if k >= 0#i64
       then
         if «end» <= st.room
-        then ok certcheck_mach.RG_HEAP
+        then ok certcheck_mach.RG_ALLOC
         else ok certcheck_mach.RG_NONE
       else ok certcheck_mach.RG_NONE
     else
@@ -3075,7 +3075,8 @@ def HeapWord (b : Std.U32) (k : Std.I64) (width : Std.U8) (st : certcheck_mach.M
 theorem regionOther_heap {b : Std.U32} {k : Std.I64} {width : Std.U8}
     {st : certcheck_mach.MState} {r : Std.U8} (h : regionOther b k width st = ok r)
     (hr : r ≠ certcheck_mach.RG_NONE) :
-    r = certcheck_mach.RG_HEAP ∧ (HeapWord b k width st ∨ TermWord b k width st) := by
+    (r = certcheck_mach.RG_ALLOC ∧ HeapWord b k width st) ∨
+      (r = certcheck_mach.RG_HEAP ∧ TermWord b k width st) := by
   unfold regionOther at h
   simp only [lift, bind_ok] at h
   by_cases hb : b = st.heap0
@@ -3086,17 +3087,17 @@ theorem regionOther_heap {b : Std.U32} {k : Std.I64} {width : Std.U8}
       · rw [if_pos hk] at h
         by_cases he : core.num.I64.saturating_add k (UScalar.hcast .I64 width) <= st.room
         · rw [if_pos he] at h
-          exact ⟨(Result.ok_injective h).symm, .inl ⟨hb, hroom, hk, he⟩⟩
+          exact .inl ⟨(Result.ok_injective h).symm, ⟨hb, hroom, hk, he⟩⟩
         · rw [if_neg he] at h
           exact absurd (Result.ok_injective h).symm hr
       · rw [if_neg hk] at h
         exact absurd (Result.ok_injective h).symm hr
     · rw [if_neg hroom] at h
       obtain ⟨e, t⟩ := regionOther_terms h hr
-      exact ⟨e, .inr t⟩
+      exact .inr ⟨e, t⟩
   · rw [if_neg hb] at h
     obtain ⟨e, t⟩ := regionOther_terms h hr
-    exact ⟨e, .inr t⟩
+    exact .inr ⟨e, t⟩
 
 /-- The stack range: offsets `[-lo, stack_hi)` from the entry SP, `lo = min(stack_lo,
 STACK_GUARD + 16)`. -/
@@ -3115,8 +3116,8 @@ theorem regionAt_cases {n : BeamcCore.Opt.ssa_sym.sym.Node} {b : Std.U32} {k : S
     (n = .SpEntry ∧ r = certcheck_mach.RG_STACK ∧ StackWord k width st) ∨
     (n = .Ctx ∧ r = certcheck_mach.RG_CTX ∧ width = 8#u8 ∧
       certcheck_mach.ctx_real_offset k = ok true) ∨
-    (n ≠ .SpEntry ∧ n ≠ .Ctx ∧ r = certcheck_mach.RG_HEAP ∧
-      (HeapWord b k width st ∨ TermWord b k width st)) := by
+    (n ≠ .SpEntry ∧ n ≠ .Ctx ∧ ((r = certcheck_mach.RG_ALLOC ∧ HeapWord b k width st) ∨
+      (r = certcheck_mach.RG_HEAP ∧ TermWord b k width st))) := by
   by_cases e1 : n = .SpEntry
   · subst e1
     left
@@ -3176,8 +3177,7 @@ theorem regionAt_cases {n : BeamcCore.Opt.ssa_sym.sym.Node} {b : Std.U32} {k : S
       exact absurd (Result.ok_injective h).symm hr
   right; right
   rw [regionAt_other e1 e2] at h
-  obtain ⟨e, c⟩ := regionOther_heap h hr
-  exact ⟨e1, e2, e, c⟩
+  exact ⟨e1, e2, regionOther_heap h hr⟩
 
 /-- The region's base nodes lie in the arena (below `n`). -/
 def RegionBelow (st : certcheck_mach.MState) (n : Nat) : Prop :=
@@ -3237,26 +3237,26 @@ registers (`LiveCover` reads them; only `new_epoch` sets them). -/
 def RegionSame (st st' : certcheck_mach.MState) : Prop :=
   st'.stack_lo = st.stack_lo ∧ st'.stack_hi = st.stack_hi ∧ st'.terms = st.terms ∧
     st'.tags = st.tags ∧ st'.sizes = st.sizes ∧ st'.heap0 = st.heap0 ∧ st'.room = st.room ∧
-    st'.epoch_regs = st.epoch_regs
+    st'.epoch_regs = st.epoch_regs ∧ st'.mem_facts = st.mem_facts
 
 theorem RegionSame.refl (st : certcheck_mach.MState) : RegionSame st st :=
-  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem RegionSame.symm {a b : certcheck_mach.MState} (h : RegionSame a b) : RegionSame b a := by
-  obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8⟩ := h
-  exact ⟨a1.symm, a2.symm, a3.symm, a4.symm, a5.symm, a6.symm, a7.symm, a8.symm⟩
+  obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9⟩ := h
+  exact ⟨a1.symm, a2.symm, a3.symm, a4.symm, a5.symm, a6.symm, a7.symm, a8.symm, a9.symm⟩
 
 theorem RegionSame.trans {a b c : certcheck_mach.MState} (h1 : RegionSame a b)
     (h2 : RegionSame b c) : RegionSame a c := by
-  obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8⟩ := h1
-  obtain ⟨b1, b2, b3, b4, b5, b6, b7, b8⟩ := h2
+  obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9⟩ := h1
+  obtain ⟨b1, b2, b3, b4, b5, b6, b7, b8, b9⟩ := h2
   exact ⟨b1.trans a1, b2.trans a2, b3.trans a3, b4.trans a4, b5.trans a5, b6.trans a6, b7.trans a7,
-    b8.trans a8⟩
+    b8.trans a8, b9.trans a9⟩
 
 theorem regionAt_congr {st st' : certcheck_mach.MState} (h : RegionSame st st')
     (n : BeamcCore.Opt.ssa_sym.sym.Node) (b : Std.U32) (k : Std.I64) (w : Std.U8) :
     regionAt n b k w st' = regionAt n b k w st := by
-  obtain ⟨h1, h2, h3, h4, h5, h6, h7, -⟩ := h
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, -, -⟩ := h
   cases st; cases st'
   simp only at h1 h2 h3 h4 h5 h6 h7
   subst h1 h2 h3 h4 h5 h6 h7
@@ -3355,9 +3355,21 @@ structure Zones where
   stack : Nat → Nat → Prop
   ctx : Nat → Nat → Prop
   heap : Nat → Nat → Prop
+  /-- The epoch's allocation area `[heap0, heap0 + room)` (#1720 `RG_ALLOC`). -/
+  alloc : Nat → Nat → Prop
   stack_ctx : ∀ a1 w1 a2 w2, stack a1 w1 → ctx a2 w2 → Sep a1 w1 a2 w2
   stack_heap : ∀ a1 w1 a2 w2, stack a1 w1 → heap a2 w2 → Sep a1 w1 a2 w2
   ctx_heap : ∀ a1 w1 a2 w2, ctx a1 w1 → heap a2 w2 → Sep a1 w1 a2 w2
+  stack_alloc : ∀ a1 w1 a2 w2, stack a1 w1 → alloc a2 w2 → Sep a1 w1 a2 w2
+  ctx_alloc : ∀ a1 w1 a2 w2, ctx a1 w1 → alloc a2 w2 → Sep a1 w1 a2 w2
+  /-- The allocation area is apart from every term object of the epoch. `heap` is the heap as of
+  the **epoch's opening** (it does not grow with the heap register as the code bumps it through
+  `[heap0, heap0 + room)`); `st.terms` lies outside the allocation area at the opening
+  (`gc_filter_facts` keeps a term across a collection only for a root-held `Val`, #1802), and
+  does not grow inside an epoch (`start_term` at path start, `finish_barrier` after `new_epoch`),
+  so a `TermWord` learned mid-epoch (a later tag / size fact) is a word of an object as it was at
+  the opening. -/
+  alloc_heap : ∀ a1 w1 a2 w2, alloc a1 w1 → heap a2 w2 → Sep a1 w1 a2 w2
 
 /-- **Every known region's range lies in its zone** (without wrapping). -/
 structure RegionFacts (Zn : Zones) (E : WEnv) (ρ : Nat → BitVec 64) (st : certcheck_mach.MState) :
@@ -3366,8 +3378,8 @@ structure RegionFacts (Zn : Zones) (E : WEnv) (ρ : Nat → BitVec 64) (st : cer
     (E.spEntry + k.bv).toNat + w.val ≤ 2 ^ 64 ∧ Zn.stack (E.spEntry + k.bv).toNat w.val
   ctx : ∀ k, certcheck_mach.ctx_real_offset k = ok true →
     (E.ctx + k.bv).toNat + 8 ≤ 2 ^ 64 ∧ Zn.ctx (E.ctx + k.bv).toNat 8
-  heap : ∀ b k w, 0 < w.val → HeapWord b k w st →
-    (ρ b.val + k.bv).toNat + w.val ≤ 2 ^ 64 ∧ Zn.heap (ρ b.val + k.bv).toNat w.val
+  alloc : ∀ b k w, 0 < w.val → HeapWord b k w st →
+    (ρ b.val + k.bv).toNat + w.val ≤ 2 ^ 64 ∧ Zn.alloc (ρ b.val + k.bv).toNat w.val
   term : ∀ b k w, 0 < w.val → TermWord b k w st →
     (ρ b.val + k.bv).toNat + w.val ≤ 2 ^ 64 ∧ Zn.heap (ρ b.val + k.bv).toNat w.val
 
@@ -3383,32 +3395,40 @@ theorem baseWord_other {n : BeamcCore.Opt.ssa_sym.sym.Node} (h1 : n ≠ .SpEntry
 theorem RegionFacts.apart {Zn : Zones} {E : WEnv} {ρ : Nat → BitVec 64}
     {st : certcheck_mach.MState} (h : RegionFacts Zn E ρ st) : RegionApartE E ρ st := by
   refine regionApartE_of_zones (fun r a w => (r = certcheck_mach.RG_STACK ∧ Zn.stack a w) ∨
-      (r = certcheck_mach.RG_CTX ∧ Zn.ctx a w) ∨ (r = certcheck_mach.RG_HEAP ∧ Zn.heap a w))
+      (r = certcheck_mach.RG_CTX ∧ Zn.ctx a w) ∨ (r = certcheck_mach.RG_ALLOC ∧ Zn.alloc a w) ∨
+      (r = certcheck_mach.RG_HEAP ∧ Zn.heap a w))
     ?_ ?_
   · intro n b k w r hw hreg hr
-    rcases regionAt_cases hreg hr with ⟨rfl, rfl, hs⟩ | ⟨rfl, rfl, hw8, hc⟩ | ⟨n1, n2, rfl, hh⟩
+    rcases regionAt_cases hreg hr with ⟨rfl, rfl, hs⟩ | ⟨rfl, rfl, hw8, hc⟩ |
+      ⟨n1, n2, ⟨rfl, hh⟩ | ⟨rfl, ht⟩⟩
     · obtain ⟨o, z⟩ := h.stack k w hw hs
       exact ⟨o, .inl ⟨rfl, z⟩⟩
     · subst hw8
       obtain ⟨o, z⟩ := h.ctx k hc
       exact ⟨o, .inr (.inl ⟨rfl, z⟩)⟩
     · rw [baseWord_other n1 n2]
-      rcases hh with hh | ht
-      · obtain ⟨o, z⟩ := h.heap b k w hw hh
-        exact ⟨o, .inr (.inr ⟨rfl, z⟩)⟩
-      · obtain ⟨o, z⟩ := h.term b k w hw ht
-        exact ⟨o, .inr (.inr ⟨rfl, z⟩)⟩
+      obtain ⟨o, z⟩ := h.alloc b k w hw hh
+      exact ⟨o, .inr (.inr (.inl ⟨rfl, z⟩))⟩
+    · rw [baseWord_other n1 n2]
+      obtain ⟨o, z⟩ := h.term b k w hw ht
+      exact ⟨o, .inr (.inr (.inr ⟨rfl, z⟩))⟩
   · intro r1 r2 a1 w1 a2 w2 ne z1 z2
-    rcases z1 with ⟨rfl, z1⟩ | ⟨rfl, z1⟩ | ⟨rfl, z1⟩ <;>
-      rcases z2 with ⟨rfl, z2⟩ | ⟨rfl, z2⟩ | ⟨rfl, z2⟩ <;>
+    rcases z1 with ⟨rfl, z1⟩ | ⟨rfl, z1⟩ | ⟨rfl, z1⟩ | ⟨rfl, z1⟩ <;>
+      rcases z2 with ⟨rfl, z2⟩ | ⟨rfl, z2⟩ | ⟨rfl, z2⟩ | ⟨rfl, z2⟩ <;>
       first
         | exact absurd rfl ne
         | exact Zn.stack_ctx _ _ _ _ z1 z2
         | exact Zn.stack_heap _ _ _ _ z1 z2
         | exact Zn.ctx_heap _ _ _ _ z1 z2
+        | exact Zn.stack_alloc _ _ _ _ z1 z2
+        | exact Zn.ctx_alloc _ _ _ _ z1 z2
+        | exact Zn.alloc_heap _ _ _ _ z1 z2
         | exact (Zn.stack_ctx _ _ _ _ z2 z1).symm
         | exact (Zn.stack_heap _ _ _ _ z2 z1).symm
         | exact (Zn.ctx_heap _ _ _ _ z2 z1).symm
+        | exact (Zn.stack_alloc _ _ _ _ z2 z1).symm
+        | exact (Zn.ctx_alloc _ _ _ _ z2 z1).symm
+        | exact (Zn.alloc_heap _ _ _ _ z2 z1).symm
 
 theorem RegionFactsE.apart {E : WEnv} {ρ : Nat → BitVec 64} {st : certcheck_mach.MState}
     (h : RegionFactsE E ρ st) : RegionApartE E ρ st :=
@@ -3430,7 +3450,7 @@ theorem RegionFacts.mono {Zn : Zones} {E E' : WEnv} {ρ ρ' : Nat → BitVec 64}
   · rw [hctx]; exact h.ctx k hc
   · unfold HeapWord at hh
     rw [e6, e7] at hh
-    rw [hρ b (.inl ⟨hh.1, hh.2.1⟩)]; exact h.heap b k w hw hh
+    rw [hρ b (.inl ⟨hh.1, hh.2.1⟩)]; exact h.alloc b k w hw hh
   · unfold TermWord boxedTest at ht
     rw [e3, e4, e5] at ht
     rw [hρ b (.inr ht.1)]; exact h.term b k w hw ht

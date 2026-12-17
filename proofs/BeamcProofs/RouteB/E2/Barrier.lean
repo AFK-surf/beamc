@@ -118,7 +118,7 @@ theorem one_op_send {k : Std.U32}
   obtain ⟨sl, hsl, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨ws, ar3⟩, hws, h⟩ := (bind_eq_ok _ _ _).mp h
   try dsimp only at h
-  obtain ⟨⟨roots, arR⟩, hroots, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨roots, ar4⟩, hroots, h⟩ := (bind_eq_ok _ _ _).mp h
   try dsimp only at h
   obtain ⟨v, hv, h⟩ := (bind_eq_ok _ _ _).mp h
   have e := Result.ok_injective h
@@ -264,8 +264,7 @@ theorem one_op_callFunc {func k : Std.U32} (direct : func.val < 4294967040)
     p' = p ∧ sp' = sp ∧ ∃ np nr, sigs.val[func.val]? = some (np, nr) ∧
       ∃ args ar1, mach_verify.segprod.arg_words p ar np sp = ok (.Ok args, ar1) ∧
       ∃ rets, mach_verify.segprod.ret_regs p nr = ok (.Ok rets) ∧
-      ∃ ws ar2 roots imm,
-        mach_verify.segprod.call_clobbers p ar1 (alloc.vec.Vec.deref rets) = ok (ws, ar2) ∧
+      ∃ ws ar2 roots imm, mach_verify.segprod.call_clobbers p ar1 (alloc.vec.Vec.deref rets) = ok (ws, ar2) ∧
         mach_verify.segprod.call_roots p mf ar2 pos sp = ok (roots, ar') ∧
         imm.val = [UScalar.cast .U64 func] ∧
         o = .Step (.Barrier mach_verify.segprod.B_CALL_DIRECT imm args roots) ws := by
@@ -320,7 +319,7 @@ theorem one_op_callFunc {func k : Std.U32} (direct : func.val < 4294967040)
   try dsimp only at h
   obtain ⟨⟨ws, ar2⟩, hws, h⟩ := (bind_eq_ok _ _ _).mp h
   try dsimp only at h
-  obtain ⟨⟨roots, arR⟩, hroots, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨roots, ar3⟩, hroots, h⟩ := (bind_eq_ok _ _ _).mp h
   try dsimp only at h
   obtain ⟨i5, hi5, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨v, hv, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -497,7 +496,7 @@ theorem call_bif_direct_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.m
   obtain ⟨sl, hsl, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨ws, ar2⟩, hws, h⟩ := (bind_eq_ok _ _ _).mp h
   try dsimp only at h
-  obtain ⟨⟨roots, arR⟩, hroots, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨roots, ar3⟩, hroots, h⟩ := (bind_eq_ok _ _ _).mp h
   try dsimp only at h
   obtain ⟨i4, hi4, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨i5, hi5, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -517,8 +516,8 @@ theorem call_bif_direct_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.m
     first | exact Result.ok_injective hi5 | (simp only [lift] at hi5; exact Result.ok_injective hi5)
   subst ekey ec es e4 e5
   obtain ⟨hlen, hall⟩ := call_bif_direct_loop_ok hl
-  exact ⟨a1, k, vidx_some ha1, hk, m, f, n, hr, guard, args, ar1, hlen, hall, ws, ar2, roots, v, hws,
-    hroots, two_val hv, rfl⟩
+  exact ⟨a1, k, vidx_some ha1, hk, m, f, n, hr, guard, args, ar1, hlen, hall, ws, ar2, roots, v, hws, hroots,
+    two_val hv, rfl⟩
 
 /-- **T8, dispatch**: `CallFunc` on the direct-BIF thunk id is `call_bif_direct`'s step, the
 producer otherwise unchanged. -/

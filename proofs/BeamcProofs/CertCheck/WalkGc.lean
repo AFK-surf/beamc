@@ -86,6 +86,7 @@ theorem cohAt_collect {R R' : Reads} {ar ar' : Arena} {st st' : MState} {E : WEn
         collectVal (wArena ar') E0 ρ φ fv e.2.2.val)
     (region : BeamcProofs.CertCheck.Region.RegionFactsE
       (collectEnv (wArena ar') E0 ρ φ fv live') (collectVal (wArena ar') E0 ρ φ fv) st')
+    (factsLen : st'.mem_facts.val ≤ st'.mem.val.length)
     (sia : InArena (ar', st'))
     (live : ∀ x, StateNodeF st' x → Stable (wArena ar) x ∨
       ∃ w, (wArena ar')[x]? = some w ∧ ((isValueNode w = true ∧ live' x) ∨ ∃ k, w = .Fresh k))
@@ -94,7 +95,7 @@ theorem cohAt_collect {R R' : Reads} {ar ar' : Arena} {st st' : MState} {E : WEn
     (litsLive : LitsRL live' ar' lits) :
     CohAt R' lits (ar', st') :=
   ⟨sia.1, sia.2.1, sia.2.2, fun p hp => lt_of_lt_of_le (lb p hp) pre.length_le, _, _, _,
-    cohCollect hc pre wf fu noOvf small E0 ag opq fv live' hfv hval regs flags memEnv mem region,
+    cohCollect hc pre wf fu noOvf small E0 ag opq fv live' hfv hval regs flags memEnv mem region factsLen,
     fun k a b hk => opq k a b hk, cov_collect pre live,
     litsTrue_collect pre wf hc.pv hc.fv ag hfv kept hlt, litsLive⟩
 

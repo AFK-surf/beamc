@@ -128,7 +128,7 @@ theorem wOk_mono {R : Reads} {a0 c c' : Arena × MState} {w : SegWrite} {v addr 
 theorem sstep_fresh {ar ar' : Arena} {st : MState} {id : U32}
     (h : ssa_sym.sym.Arena.impl.fresh ar = ok (id, ar')) : SStep (ar, st) (ar', st) := by
   obtain ⟨pre, ovf, -⟩ := fresh_grow h
-  exact sstep_same ⟨⟨pre, ovf⟩, fun _ _ h => h, fun _ => rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩ rfl
+  exact sstep_same ⟨⟨pre, ovf⟩, fun _ _ h => h, fun _ => rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩ rfl
 
 /-- **`write_val`**: a clobber is a new `Fresh` node (state unchanged); otherwise `subst_flags`
 for a flags write, `subst` for the others. -/
@@ -292,15 +292,18 @@ theorem loop0_spec (R : Reads) {ar : Arena} {st : MState} (ba : Below (ar, st))
             · okc hok2; exact ⟨rfl, rfl, fun e => by cases e⟩
             · rename_i hvn han
               obtain ⟨b, hbm, hok2⟩ := (bind_eq_ok _ _ _).mp hok2
-              obtain ⟨b1, hb1, hok2⟩ := (bind_eq_ok _ _ _).mp hok2
+              obtain ⟨⟨m, b1⟩, hb1, hok2⟩ := (bind_eq_ok _ _ _).mp hok2
               okc hok2
-              refine ⟨rfl, rfl, fun e => ⟨hvn, han, ?_⟩⟩
               split at hb1
-              · okc hb1; cases e
-              · rw [hbm]; congr 1
-                cases b
-                · rfl
-                · rename_i hbb; exact absurd rfl hbb
+              · okc hb1; exact ⟨rfl, rfl, fun e => by cases e⟩
+              · rename_i hbf
+                -- C2 (#1754): `writes_outside_frame` may refuse; the state stays `st2`
+                obtain ⟨b2, -, hb1⟩ := (bind_eq_ok _ _ _).mp hb1
+                obtain ⟨b3, -, hb1⟩ := (bind_eq_ok _ _ _).mp hb1
+                okc hb1
+                refine ⟨rfl, rfl, fun _ => ⟨hvn, han, ?_⟩⟩
+                have hb0 : b = false := by simpa using hbf
+                rw [hbm, hb0]
         obtain ⟨e3, e4, hok⟩ := hst
         subst ar3 st3
         unfold Inv0
@@ -503,8 +506,13 @@ theorem loop0_sstep (R : Reads) {ar : Arena} {st : MState} {ws : Slice SegWrite}
           · split at hok2
             · okc hok2; exact ⟨rfl, rfl⟩
             · obtain ⟨_, -, hok2⟩ := (bind_eq_ok _ _ _).mp hok2
-              obtain ⟨_, -, hok2⟩ := (bind_eq_ok _ _ _).mp hok2
-              okc hok2; exact ⟨rfl, rfl⟩
+              obtain ⟨⟨m, b1⟩, hb1, hok2⟩ := (bind_eq_ok _ _ _).mp hok2
+              okc hok2
+              split at hb1
+              · okc hb1; exact ⟨rfl, rfl⟩
+              · obtain ⟨_, -, hb1⟩ := (bind_eq_ok _ _ _).mp hb1
+                obtain ⟨_, -, hb1⟩ := (bind_eq_ok _ _ _).mp hb1
+                okc hb1; exact ⟨rfl, rfl⟩
         obtain ⟨rfl, rfl⟩ := hst
         exact s0
       · okc hb
