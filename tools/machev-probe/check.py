@@ -202,6 +202,31 @@ def fun_check(e, stats, fail, atoms, fun_ids, exc_error=None):
             fail("C16 makeFun captures", "captures %r, x0..x%d at the call %r" % (f["caps"], nfree - 1, fi["x"][:nfree]))
         if not apart(fe["addr"], 40, fo["regions"]):
             fail("C16 OffSeparated", "FunEntry %#x meets %r" % (fe["addr"], fo["regions"]))
+        # `osBodyRow false false` (collects, mayExit): no collection of this process during the
+        # call (`beamrt::gc::collect` hits on its ctx, and the Process's GC count / young block
+        # when the layout has them) and no exit set (pending_exit unchanged); the call returned
+        # (`fun_out` exists), so it did not end the process
+        if fi["gc"] != fo["gc"]:
+            fail("C16 makeFun collects", "collections on this ctx %d -> %d" % (fi["gc"], fo["gc"]))
+        r0, r1 = e["pre"].get("rt"), e["post"].get("rt")
+        if r0 is None or r1 is None or "gc_count" not in r0:
+            stats[(c, "c16-nocollect-layout-undecided")] += 1
+        else:
+            if (r0.get("gc_count"), r0.get("young_ptr")) != (r1.get("gc_count"), r1.get("young_ptr")):
+                fail("C16 makeFun collects", "gc_count / young block %r -> %r" % (
+                    (r0.get("gc_count"), r0.get("young_ptr")), (r1.get("gc_count"), r1.get("young_ptr"))))
+            if r0.get("pending_exit") != r1.get("pending_exit"):
+                fail("C16 makeFun mayExit", "pending_exit %r -> %r" % (r0.get("pending_exit"), r1.get("pending_exit")))
+        stats[(c, "c16-nocollect-checked")] += 1
+        # which path the call took: `make_fun_impl` hits on this ctx during the call (the slow path:
+        # a `PUB_FUN_CACHE` miss, or the young block without room for the cell)
+        if "slow" not in fi or "slow" not in fo:
+            stats[(c, "c16-path-undecided")] += 1
+        elif fo["slow"] > fi["slow"]:
+            full = "heap_limit" in fi and fi["heap_top"] + 8 * (2 + nfree) > fi["heap_limit"]
+            stats[(c, "c16-slow-heap-full" if full else "c16-slow-cache-miss")] += 1
+        else:
+            stats[(c, "c16-fast")] += 1
         return
     # C17 applyFun
     arity = fi["a2"]

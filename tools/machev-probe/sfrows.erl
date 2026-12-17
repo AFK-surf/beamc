@@ -1,5 +1,5 @@
 -module(sfrows).
--export([main/0, loop/2, id/1, csr_caller/2, csr_callee/2, spec_arith/0, fun_rows/0]).
+-export([main/0, loop/2, id/1, csr_caller/2, csr_callee/2, spec_arith/0, fun_rows/0, fun_slow/0]).
 -compile(nowarn_deprecated_catch).
 %% Exercises the five MachEv rows: yield (a long loop), raise (throw / error / exit caught),
 %% applyMfaPacked (erlang:apply to a BIF and to an export), bifDirect, grow (deep recursion).
@@ -26,7 +26,8 @@ main() ->
     G = csr_caller(id(7), 40),
     SA = spec_arith(),
     FR = fun_rows(),
-    erlang:display({N, T, element(1, E), X, A, L, D, element(1, M), element(1, C), element(1, F), MI, MD, MA, G, SA, FR}),
+    FS = fun_slow(),
+    erlang:display({N, T, element(1, E), X, A, L, D, element(1, M), element(1, C), element(1, F), MI, MD, MA, G, SA, FR, FS}),
     ok.
 loop(0, Acc) -> Acc;
 loop(N, Acc) -> loop(N - 1, Acc + 1).
@@ -68,6 +69,16 @@ spec_arith() ->
 %% immediate capture) and CallRt ApplyFun through `id/1`, so the call is dynamic: a local closure
 %% at its arity (captures appended after the arguments), at the wrong arity (badarity), a
 %% non-fun (badfun), and an external fun (HDR_EXPORT: no behaviour in the row yet, counted).
+%% MakeFun's slow paths (C16 `slow`): the first closure of each x-entry misses `PUB_FUN_CACHE`
+%% (`@os_body` -> `make_fun_impl`), and 100 three-capture closures kept live fill the young block,
+%% so some `beamrt_make_fun_thunk` finds `heap_top + 5 words > heap_limit` and takes `make_fun_impl`
+%% with `alloc_words` spilling to an overflow fragment.
+fun_slow() ->
+    Fs = fun_slow(id(100), id(a), []),
+    lists:foldl(fun(G, Acc) -> Acc + G() end, 0, Fs).
+fun_slow(0, _, Acc) -> Acc;
+fun_slow(N, T, Acc) ->
+    fun_slow(N - 1, T, [fun() -> tuple_size({N, T, Acc}) end | Acc]).
 fun_rows() ->
     K = id(5), S = id({a, [K]}), Z = id(3.5),
     F0 = fun() -> 7 end,

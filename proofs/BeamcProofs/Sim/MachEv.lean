@@ -983,9 +983,13 @@ def abiTable (arch : Arch) (thunkOf : Nat → Option ThunkKind)
     | .thunk .applyMfaPacked =>
       osBodyRow true true [.excClass, .excReason, .excTrace] (fun _ => 0)
         (.applyMfa unpack exportOf)
-    -- R-RT-MakeFun: collects (`make_fun_from_x` allocates), may exit; the captures are consumed
-    -- (`liveX = 0`, the closure is the result).
-    | .rt .MakeFun => osBodyRow true true [] (fun _ => 0) .makeFun
+    -- R-RT-MakeFun: never collects and never exits: the process-stack fast path bump-allocates,
+    -- the `@os_body` slow path (`make_fun_impl`) allocates through `Process::alloc_words`, which
+    -- takes an overflow fragment when the young block is full and only lowers `heap_limit`
+    -- (`process.rs:1190-1201`); `return_to_compiled` neither yields nor fetches signals (machev-probe
+    -- C16: no collection, no pending exit). The captures are consumed (`liveX = 0`, the closure is
+    -- the result).
+    | .rt .MakeFun => osBodyRow false false [] (fun _ => 0) .makeFun
     -- R-RT-ApplyFun: a resolver (`blocking_thunk!`): collects (`badarity` builds its tuple), may
     -- exit, writes the exception on a fault; the arguments stay live for the x-entry that follows
     -- (`RowSem.applyFun` keeps them itself, as `applyMfa`'s export branch).
