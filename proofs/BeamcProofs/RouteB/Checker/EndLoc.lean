@@ -1,4 +1,5 @@
 import BeamcProofs.RouteB.Checker.ExitWords
+import BeamcProofs.CertCheck.Rebuild
 
 /-!
 # Rule 11, contracts at cut ends (LV): `end_loc` / `want_word`
@@ -164,5 +165,16 @@ theorem want_entry_run {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore
   cases Result.ok_injective h
   refine ⟨k, ?_, hi⟩
   simpa [lift] using (Result.ok_injective hk)
+
+/-- **`EndRead`, the machine side of a register location**: in any state the walk's `HoldsM`
+describes after the read, the register holds the word of the node the read returned
+(`reg_get_holds` + `HoldsM.regs`). With `end_loc_run`, the location holds the wanted node's word.
+The slot / ctx case (`mem_read`) is the named premise `END-READ-MEM` (LV, with `MemReadSem`). -/
+theorem endRead_reg_word {ar1 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {st st' : certcheck_mach.MState} {r got : Std.U32}
+    (h : certcheck_mach.reg_get ar1 st r = ok (got, ar', st'))
+    {ρ : Nat → BitVec 64} {φ : Nat → BeamcProofs.RouteB.Checker.MachInv.FlagState} {E : WEnv} {R : Reads}
+    (hm : BeamcProofs.RouteB.Checker.MachInv.HoldsM ρ φ E st' R) : R.reg r.val = ρ got.val :=
+  hm.regs _ _ (BeamcProofs.CertCheck.Rebuild.reg_get_holds h).2
 
 end BeamcProofs.RouteB.Checker.EndLoc
