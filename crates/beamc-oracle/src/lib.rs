@@ -16,6 +16,7 @@
 //! in `docs/CORPUS_AUDIT.md` §1).
 
 pub mod fbip;
+pub mod cut_cert;
 pub mod escape;
 pub mod parallel;
 pub mod plan;
