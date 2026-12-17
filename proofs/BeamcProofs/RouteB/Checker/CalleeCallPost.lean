@@ -403,4 +403,21 @@ theorem callPost {s s₁ : State W} (roles : CallRoles arch) (site : CallSite pr
   · rw [hlim]; assumption
   · exact le_of_eq (by rw [hlim])
 
+
+/-- **x86-64's call roles.** -/
+theorem callRoles_x86 : CallRoles Arch.x86 where
+  call := ⟨by decide, by decide, by decide⟩
+  ctx := by unfold KeepReg; decide
+  heap := by unfold KeepReg; decide
+  csrs := by unfold KeepReg; decide
+  ra8 := fun _ => by decide
+
+/-- **AArch64's call roles** (the return address in `x30`, nothing pushed). -/
+theorem callRoles_a64 : CallRoles Arch.a64 where
+  call := ⟨by decide, by decide, by decide⟩
+  ctx := by unfold KeepReg; decide
+  heap := by unfold KeepReg; decide
+  csrs := by unfold KeepReg; decide
+  ra8 := fun h => by simp [Arch.a64] at h
+
 end BeamcProofs.RouteB.Checker.CalleeCallPost
