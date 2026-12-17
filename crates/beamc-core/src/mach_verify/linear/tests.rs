@@ -1732,6 +1732,7 @@ fn rt_entries_match_the_lean_table() {
         ".rt .BifCmp" => T::BifCmp,
         ".rt .BifAdd" => T::BifAdd,
         ".rt .BifSub" => T::BifSub,
+        ".rt .Prim" => T::Prim,
         ".rt .BifMul" => T::BifMul,
         other => panic!("unknown Lean key {other:?}"),
     };

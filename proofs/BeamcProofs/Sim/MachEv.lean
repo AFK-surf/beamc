@@ -168,6 +168,17 @@ inductive FLoc where
   | slot (off : Nat)
   deriving DecidableEq
 
+/-- The primitive kinds the `beamrt_prim` row describes (`PrimOp::Raise { class }`, `RawRaise`,
+`ReRaise`; the certified build's fail-closed list, `encode::verify::prim_kind_certified`). -/
+inductive PrimRow where
+  /-- `PrimOp::Raise { class }`: raise argument 0 with the constant class word `cls`. -/
+  | raise (cls : BitVec 64)
+  /-- `PrimOp::RawRaise`: `[class, reason, raw_stacktrace]`. -/
+  | rawRaise
+  /-- `PrimOp::ReRaise`: `[raw_stacktrace, reason]`. -/
+  | reRaise
+  deriving DecidableEq
+
 /-- The whole program.
 
 * per-function op lists and constants, the saved-CSR mask and the frame size;
@@ -205,6 +216,11 @@ structure Prog where
   x-entry; the lift's `funIndexOf`): the identity `beamrt_make_fun` gives its closures. `none`
   (the default, no closure) leaves `RowSem.makeFun` / `applyFun` with no behaviour. -/
   funIndexAt : Nat → Option Nat := fun _ => none
+  /-- The kind of each primitive descriptor id (the row of `beamc_prim_table` a `PrimDesc` site
+  loads, `encode::serialize_prim`), restricted to the kinds `RowSem.prim` describes (`PrimRow`).
+  `none` (the default, or a kind outside `PrimRow`) leaves `RowSem.prim` with no behaviour. Bound
+  to the image by `PRIMDESC-OF-IMAGE` (open, as `FUNINDEX-OF-IMAGE`). -/
+  primOf : Nat → Option PrimRow := fun _ => none
 
 def Prog.opAt (p : Prog) (f pc : Nat) : Option mach.MachOp :=
   p.funcs[f]? >>= fun ops => ops[pc]?
@@ -684,6 +700,13 @@ inductive RowSem where
   (`badarith`, `system_limit`) pending. No event, the world unchanged; a trapping thunk (`*`,
   `div`, `rem`) wraps this clause in K2's retry kind, which adds the `evYield`s. -/
   | arith (op : I64Op)
+  /-- `CallRt Prim` (R-RT-Prim, `beamrt_prim(ctx, desc, nargs)`, `prim.rs` `prim_impl`): the
+  descriptor `desc` (argument 1) of a kind in `PrimRow` (`Prog.primOf`), on the operands in
+  `ctx.x_regs[0..nargs)`; it returns `1` with its results in `x_regs[0..]` or `0` with the exception
+  pending. Only the kinds of `PrimRow` (`Raise`, `RawRaise`, `ReRaise`) have behaviour; every other
+  descriptor has none (the certified build admits no other kind, `prim_kind_certified`). The stack
+  trace an exception carries is not pinned (`SCOPE-STACKTRACE`; `ExcOf` with some trace). -/
+  | prim
   | unmodeled
 
 /-- One row of the table: one `R-RT-*` row of `proofs/README.md`. -/
@@ -724,6 +747,26 @@ def AbiTable.calleeAt (tbl : AbiTable W) (prog : Prog) (f pc : Nat) : Option Cal
 /-- The arguments of a BIF call decoded from words. -/
 def ArgsRepr (h : HeapView) (ws : List (BitVec 64)) (vs : List FullVal) : Prop :=
   List.Forall₂ (FullRepr h) ws vs
+
+/-- The class an atom names for `raw_raise` (`prim.rs` `class_of_atom`): `throw`, `error`, `exit`. -/
+def classOfVal : FullVal → Option ExcClass
+  | .atom id =>
+    if id = Beam.classAtom .throw then some .throw
+    else if id = Beam.classAtom .error then some .error
+    else if id = Beam.classAtom .exit then some .exit
+    else none
+  | _ => none
+
+/-- A value of the shape of beamrt's raw stack trace (`prim.rs` `raw_parts`): a 3- or 4-tuple
+headed by the atom `'$beamrt_raw_stacktrace'`. -/
+def RawTraceShape (prog : Prog) : FullVal → Prop
+  | .tuple (.atom tag :: _ :: _ :: rest) => prog.atomName tag = "$beamrt_raw_stacktrace" ∧ rest.length ≤ 1
+  | _ => False
+
+/-- A proper list (`Eterm::is_list`: `[]` or a cons cell). -/
+def IsListVal : FullVal → Prop
+  | .nil | .cons _ _ => True
+  | _ => False
 
 /-- **The interpretation of `RowSem`** (design §2): one definition, against FullSsa's `Runtime W`.
 `w₁` is the world after the row's own effect (signals may then arrive, `RowSat`). -/
@@ -843,6 +886,28 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
       match arithClass (mixedArithmetic op.floatOp op.eval va vb) with
       | .ok v => FullRepr (heapView arch prog s') (s'.m.regs arch.retReg) v
       | .error e => s'.m.regs arch.retReg = theNonValue ∧ ExcOf arch abi prog s' e
+  | .prim, s, tr, w₁, s' =>
+    tr = [] ∧ w₁ = s.proc.world ∧
+    (match prog.primOf (arch.arg s.m 1).toNat with
+    | some (.raise cls) =>
+      -- `raise_with(p, class, x0, NIL)` (`prim.rs:515-523`): `record_exception` with a captured trace.
+      s'.m.regs arch.retReg = 0#64 ∧ ctxWord abi s' .excClass = cls ∧
+        ctxWord abi s' .excReason = ctxWord abi s (.xReg 0) ∧ ctxWord abi s' .excTrace = BitVec.ofNat 64 termNil.toNat
+    | some .rawRaise =>
+      ∃ vc vr, FullRepr (heapView arch prog s) (ctxWord abi s (.xReg 0)) vc ∧ FullRepr (heapView arch prog s) (ctxWord abi s (.xReg 1)) vr ∧
+        match classOfVal vc with
+        | some c => s'.m.regs arch.retReg = 0#64 ∧ ∃ st, ExcOf arch abi prog s' ⟨c, vr, st⟩
+        | none =>
+          -- Not a class: continues with the atom `badarg` (`ok1`).
+          s'.m.regs arch.retReg = 1#64 ∧
+            FullRepr (heapView arch prog s') (ctxWord abi s' (.xReg 0)) (.atom atomBadarg)
+    | some .reRaise =>
+      ∃ vraw vr, FullRepr (heapView arch prog s) (ctxWord abi s (.xReg 0)) vraw ∧ FullRepr (heapView arch prog s) (ctxWord abi s (.xReg 1)) vr ∧
+        s'.m.regs arch.retReg = 0#64 ∧ ∃ c st, ExcOf arch abi prog s' ⟨c, vr, st⟩ ∧
+        -- Not a raw trace (`unpack_raw`'s fallback): class `error`, the value itself as the trace
+        -- when it is a list.
+        (¬ RawTraceShape prog vraw → c = .error ∧ (IsListVal vraw → st = vraw))
+    | none => False)
   | .unmodeled, _, _, _, _ => False
 
 /-- The words of the stack written by a row. -/
@@ -1086,7 +1151,7 @@ structure RtEntry where
 def excFields : List CtxField := [.excClass, .excReason, .excTrace]
 
 /-- **The table**, keyed by callee: R-RT-Yield, R-RT-GcAlloc, R-RT-Raise, R-RT-CallBifDirect,
-R-RT-XENTRY / ApplyMfaPacked, R-GROW, R-RT-BifCmp, R-RT-BifAdd / R-RT-BifSub. Every other callee has no entry (`unmodeledRow`).
+R-RT-XENTRY / ApplyMfaPacked, R-GROW, R-RT-BifCmp, R-RT-BifAdd / R-RT-BifSub, R-RT-Prim. Every other callee has no entry (`unmodeledRow`).
 
 | callee | kind | collects | suspends | mayExit |
 |---|---|---|---|---|
@@ -1099,7 +1164,8 @@ R-RT-XENTRY / ApplyMfaPacked, R-GROW, R-RT-BifCmp, R-RT-BifAdd / R-RT-BifSub. Ev
 | `CallRt MakeFun` | resolver | yes (`make_fun_from_x`) | no | yes |
 | `CallRt ApplyFun` | resolver | yes (`badarity` builds its tuple) | no | yes |
 | `CallRt BifCmp` | specSign | no | no | no (`cmp_on_os` returns the comparison word; the comparison allocates nothing and reads no pending exit) |
-| `CallRt BifAdd` / `BifSub` | specValue | no (a bignum or float result is allocated without a collection) | no | no (`os_thunk!`, `ret`) | -/
+| `CallRt BifAdd` / `BifSub` | specValue | no (a bignum or float result is allocated without a collection) | no | no (`os_thunk!`, `ret`) |
+| `CallRt Prim` | specValue | yes (`collect_wanted_at_call`) | no | yes (`exit_helper` after that collection) | -/
 def entryOf : Callee → Option RtEntry
   | .rt .Yield => some ⟨.rt .Yield, .rtYield, 0, true, [], true, true, true⟩
   | .rt .GcAlloc => some ⟨.rt .GcAlloc, .rtGcAlloc, 0, true, [], false, true, false⟩
@@ -1127,12 +1193,17 @@ def entryOf : Callee → Option RtEntry
   -- never suspends (v2.1, `rt_entries_invariants`).
   | .rt .BifAdd => some ⟨.rt .BifAdd, .specValue, 0, false, excFields, false, false, false⟩
   | .rt .BifSub => some ⟨.rt .BifSub, .specValue, 0, false, excFields, false, false, false⟩
+  -- R-RT-Prim (`prim_impl`, an `os_thunk!`): it may collect before a primitive that can create an
+  -- off-heap binary (`collect_wanted_at_call`) and leave through `exit_helper` after it (mayExit);
+  -- it records exceptions (`excFields`) and some kinds read the mailbox (`RecvNext`,
+  -- `RecvTimeout`, the markers: footprint mailbox). It never switches out.
+  | .rt .Prim => some ⟨.rt .Prim, .specValue, fpMailbox, true, excFields, false, true, false⟩
   | _ => none
 
 /-- The table as a list (the mirror the Rust table is checked against row by row). -/
 def rtEntries : List RtEntry :=
   [.rt .Yield, .rt .GcAlloc, .rt .Raise, .thunk .bifDirect, .thunk .applyMfaPacked, .grow,
-    .rt .MakeFun, .rt .ApplyFun, .rt .BifCmp, .rt .BifAdd, .rt .BifSub].filterMap entryOf
+    .rt .MakeFun, .rt .ApplyFun, .rt .BifCmp, .rt .BifAdd, .rt .BifSub, .rt .Prim].filterMap entryOf
 
 /-- **The row of an entry**: the kind gives the interpretation (`RowSem`), the entry its machine
 fields; for `resolver` the key does (`MakeFun` → `.makeFun`, `ApplyFun` → `.applyFun`, any other
@@ -1164,6 +1235,7 @@ def rowOf (arch : Arch) (unpack : BitVec 64 → Option (Nat × Nat × Nat))
       match e.key with
       | .rt .BifAdd => osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) (.arith .add)
       | .rt .BifSub => osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) (.arith .sub)
+      | .rt .Prim => osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) .prim
       | _ => unmodeledRow
     | .specBool | .rtSend | .rtRecv => unmodeledRow
 

@@ -1790,7 +1790,41 @@ pub fn verify_encoded_layout_certified(
     if !runtime_relocs_modeled(out) {
         return Err(verr("certified build: a runtime relocation outside the machine model's rows"));
     }
+    if !prims_certified(prog) {
+        return Err(verr("certified build: a primitive descriptor outside the machine model's kinds"));
+    }
     verify_encoded_layout(prog, out, w)
+}
+
+/// A primitive kind the machine model's `beamrt_prim` row describes (`MachEv.RowSem.prim`,
+/// `PrimRow`): `Raise { class }`, `RawRaise`, `ReRaise`. Fail-closed: every other `PrimOp` is
+/// outside the certified build until its kind is written into the row. `GetException`,
+/// `BuildStacktrace` and `CatchValue` wait for the raw stack trace's representation (A′).
+fn prim_kind_certified(op: &crate::ssa::PrimOp) -> bool {
+    match op {
+        crate::ssa::PrimOp::Raise { .. } => true,
+        crate::ssa::PrimOp::RawRaise => true,
+        crate::ssa::PrimOp::ReRaise => true,
+        _ => false,
+    }
+}
+
+/// **Every primitive descriptor of the program is of a certified kind** (`prim_kind_certified`).
+/// A `PrimDesc` site names a descriptor of its own function (`check_prim`), so this covers every
+/// descriptor a certified object can pass to `beamrt_prim`.
+fn prims_certified(prog: &PhysMachProgram) -> bool {
+    let mut ok = true;
+    let mut fi = 0;
+    while fi < prog.functions.len() {
+        let prims = &prog.functions[fi].prims;
+        let mut k = 0;
+        while k < prims.len() {
+            ok &= prim_kind_certified(&prims[k]);
+            k += 1;
+        }
+        fi += 1;
+    }
+    ok
 }
 
 /// `name` is the symbol of a certified runtime callee: a thunk whose row in the runtime-entry

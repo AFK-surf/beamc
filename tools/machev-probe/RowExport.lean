@@ -30,6 +30,7 @@ def sfSem : RowSem → String
   | .applyMfa _ _ => "applyMfa" | .grow => "grow" | .makeFun => "makeFun" | .applyFun => "applyFun"
   | .gcAlloc => "gcAlloc" | .termCmp => "termCmp"
   | .arith .add => "arithAdd" | .arith .sub => "arithSub" | .arith .mul => "arithMul"
+  | .prim => "prim"
   | .unmodeled => "unmodeled"
 
 def sfRes : Resume → String | .next => "next" | .restart => "restart"
