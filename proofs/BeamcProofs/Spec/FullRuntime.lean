@@ -91,6 +91,28 @@ inductive WaitOutcome where
   | blocked
   deriving Repr
 
+/-- F2 step 6 (spawn row; design `f2-step6`, P1 shape review 12-16): the target of an admitted
+spawn request (`R-RT-SPAWN`, the spawn family K2 admits in `RT_ENTRIES`). Only an `{M, F, A}`
+target: a fun target (including `M:F/0` given as a fun) starts at a fun entry and is
+`BOOT-CLOSURE`. The request itself is an ordinary `invokeBif` (`Runtime.bifStep`, one `evBif`);
+beamrt runs it as `spawn_common` → `scheduler::spawn_compiled` (`exports.rs:2370`,
+`scheduler.rs:3181`). -/
+structure SpawnTarget where
+  /-- The module atom. -/
+  mod : Nat
+  /-- The function atom. -/
+  fn : Nat
+  /-- The argument list, deep-copied into the child (`copy_args`). -/
+  args : List FullVal
+
+/-- The outcomes of a spawn request, and no other: a pid (wrapped per entry: `spawn_monitor`
+returns `{Pid, Ref}`, `spawn_request` a reference, P1 (c)), `badarg` (`spawn_target`), or
+`system_limit` at the process limit, after which the instance runs on (ruling 12-15 04:16). -/
+inductive SpawnOutcome where
+  | returned (child : EntityId)
+  | badarg
+  | systemLimit
+
 /-- What one drain of a process's inbound signal queue delivers (`scheduler::fetch_signals`,
 `scheduler.rs:3866`, through `handle_signal`): the messages it enqueues, with their lane
 (`true` = priority: `PrioMsg`, a priority `MonitorDown`), in arrival order, and the exit an exit
