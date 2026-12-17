@@ -233,7 +233,7 @@ theorem f0_fetch_admitted {World : Type} {runtime : Runtime World} {core : Beamc
   subst inside
   exact adm.sourceImage image
 
-/-- **On F0 programs every fetched instruction is one of the nine F0 shapes.** -/
+/-- **On F0 programs every fetched instruction is one of the ten F0 shapes.** -/
 theorem f0_fetch {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
     {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
     (setting : Setting runtime core real lifted folded) (allowed : F0Only real) {point : Point}
@@ -245,11 +245,12 @@ theorem f0_fetch {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.
     (∃ m f args, instruction = .reference (.callExt m f args .tail)) ∨
     (∃ target args mode, instruction = .reference (.callLocal target args mode)) ∨
     (∃ fn args, instruction = .reference (.callFun fn args (.keep 0))) ∨
+    (∃ d, instruction = .data d ∧ LiftAdmitKinds.AdmittedDataOp d.op) ∨
     (∃ fn args, instruction = .tailClosure fn args) ∨
     instruction = .missingClosure := by
   cases f0_fetch_admitted setting allowed fetched with
   | source h =>
-    rcases h.fetchShape with h | h | h | h | h | h | h
+    rcases h.fetchShape with h | h | h | h | h | h | h | h
     · exact .inl h
     · exact .inr (.inl h)
     · exact .inr (.inr (.inl h))
@@ -257,8 +258,9 @@ theorem f0_fetch {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.
     · exact .inr (.inr (.inr (.inr (.inl h))))
     · exact .inr (.inr (.inr (.inr (.inr (.inl h)))))
     · exact .inr (.inr (.inr (.inr (.inr (.inr (.inl h))))))
-  | tailClosure fn args => exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨_, _, rfl⟩)))))))
-  | missingClosure => exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr rfl)))))))
+    · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl h)))))))
+  | tailClosure fn args => exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨_, _, rfl⟩))))))))
+  | missingClosure => exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr rfl))))))))
 
 /-! ### No F0 shape suspends -/
 
@@ -375,7 +377,8 @@ theorem _root_.BeamcProofs.Sim.BeamToSsa.LiftAdmitKinds.AdmittedSource.neverSusp
     (h : LiftAdmitKinds.AdmittedSource (.reference ins)) :
     Suspends (FullBeam.exec runtime p s ins) = false := by
   rcases h.fetchShape with ⟨pc, hi⟩ | ⟨cls, reason, trace, hi⟩ | ⟨arg, hi⟩ |
-      ⟨op, args, dsts, fail, hi⟩ | ⟨m, f, args, hi⟩ | ⟨target, args, mode, hi⟩ | ⟨fn, args, hi⟩ <;>
+      ⟨op, args, dsts, fail, hi⟩ | ⟨m, f, args, hi⟩ | ⟨target, args, mode, hi⟩ | ⟨fn, args, hi⟩ |
+      ⟨d, hi, -⟩ <;>
     cases hi
   · exact jump_suspends _ _ _
   · simp only [FullBeam.exec]
@@ -426,11 +429,14 @@ theorem neverBlocksF0 : NeverBlocksF0 := by
   | some instruction =>
     cases f0_fetch_admitted setting allowed fetched with
     | source adm =>
-      obtain ⟨ins, rfl⟩ := adm.reference
-      have quiet := adm.neverSuspends runtime folded.tables s
-      rw [LiftGuard.source_fetch_reference runtime folded s fetched] at blocked
-      rw [blocked] at quiet
-      cases quiet
+      rcases adm.reference_or_data with ⟨ins, rfl⟩ | ⟨d, rfl, -⟩
+      · have quiet := adm.neverSuspends runtime folded.tables s
+        rw [LiftGuard.source_fetch_reference runtime folded s fetched] at blocked
+        rw [blocked] at quiet
+        cases quiet
+      · rw [LiftGuard.source_fetch_data runtime folded s fetched] at blocked
+        simp only [LiftGuard.SourceData.step] at blocked
+        split at blocked <;> cases blocked
     | tailClosure fn args =>
       rw [LiftGuard.source_fetch_tailClosure runtime folded s fetched] at blocked
       have quiet := exec_callFun_suspends runtime folded.tables s fn args
@@ -838,8 +844,15 @@ theorem step_unhandled {World : Type} {runtime : Runtime World} {core : BeamcCor
   | some instruction =>
     rcases f0_fetch setting allowed fetched with ⟨pc, rfl⟩ | ⟨cls, reason, trace, rfl⟩ | ⟨arg, rfl⟩ |
         ⟨op, args, dsts, fail, rfl⟩ | ⟨m, f, args, rfl⟩ | ⟨target, args, mode, rfl⟩ |
-        ⟨fn, args, rfl⟩ | ⟨fn, args, rfl⟩ | rfl
+        ⟨fn, args, rfl⟩ | ⟨d, rfl, -⟩ | ⟨fn, args, rfl⟩ | rfl
     rotate_left 7
+    · rw [LiftGuard.source_fetch_data runtime folded s fetched] at stepped
+      simp only [LiftGuard.SourceData.step] at stepped
+      split at stepped
+      · cases stepped
+        exact clear.of_same (by simp [State.advance, State.atPc, State.withRegs])
+          (by simp [State.advance, State.atPc, State.withRegs])
+      · cases stepped
     · rw [LiftGuard.source_fetch_tailClosure runtime folded s fetched] at stepped
       simp only [FullBeam.exec] at stepped
       split at stepped

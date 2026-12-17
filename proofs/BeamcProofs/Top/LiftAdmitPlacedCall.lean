@@ -231,7 +231,8 @@ theorem placedCont_callFun : PlacedCont LiftAdmit.specCallFun := by
     empty safe s t reached agree site ins first rest instruction found op shape lowered image fetched events s' moves
   simp only [LiftAdmit.specCallFun] at op shape
   obtain ⟨n, argsEq, byte⟩ := shape
-  obtain ⟨is, ref, pieces⟩ := f0_lowered_reference (List.mem_map.mpr ⟨_, LiftAdmit.mem_callFun, op.symm⟩) lowered
+  obtain ⟨is, ref, pieces⟩ := f0_lowered_reference (List.mem_map.mpr ⟨_, LiftAdmit.mem_callFun, op.symm⟩)
+    (by simp [LiftAdmit.dataOpcodes, op]) lowered
   have isEq := lowered_call_fun_exact op argsEq byte ref
   subst isEq
   simp only [List.map_cons, List.map_nil, List.cons.injEq] at pieces
@@ -320,7 +321,8 @@ theorem placedCont_callFun2 : PlacedCont LiftAdmit.specCallFun2 := by
     empty safe s t reached agree site ins first rest instruction found op shape lowered image fetched events s' moves
   simp only [LiftAdmit.specCallFun2] at op shape
   obtain ⟨tag, f, n, argsEq, byte, f0⟩ := shape
-  obtain ⟨is, ref, pieces⟩ := f0_lowered_reference (List.mem_map.mpr ⟨_, LiftAdmit.mem_callFun2, op.symm⟩) lowered
+  obtain ⟨is, ref, pieces⟩ := f0_lowered_reference (List.mem_map.mpr ⟨_, LiftAdmit.mem_callFun2, op.symm⟩)
+    (by simp [LiftAdmit.dataOpcodes, op]) lowered
   obtain ⟨fnSrc, decoded, isEq⟩ := lowered_call_fun2_exact op argsEq byte ref
   subst isEq
   simp only [List.map_cons, List.map_nil, List.cons.injEq] at pieces

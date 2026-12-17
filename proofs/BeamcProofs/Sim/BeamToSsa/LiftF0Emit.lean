@@ -1050,6 +1050,84 @@ theorem lift_make_fun_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (a 
           obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
           exact all
 
+/-- `swap`: the lifter reads both operands and writes each into the other's binding; no row is
+emitted, so the rows stay good and the frame is kept. -/
+theorem lift_swap_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (a : Slice beam.BeamArg)
+    (idx : Usize) (good : Good direct made avoid rows s) (srcs : ∀ x ∈ a.val, F0Src x) :
+    Post (FnLift.lift_data s input a 169#u16 idx) (fun out => Steps direct made avoid rows s out.2) := by
+  rintro ⟨res, after⟩ run
+  unfold FnLift.lift_data at run
+  obtain ⟨ba, baAt, run⟩ := (bind_eq_ok _ _ _).mp run
+  have srcA : F0Src ba := by
+    obtain ⟨hi, e⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ baAt
+    exact srcs ba (by rw [e]; exact List.getElem_mem _)
+  obtain ⟨⟨r, s1⟩, readRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have first := read_f0 s input ba idx srcA good _ readRun
+  obtain ⟨cf, cfRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases r with
+  | Err _ =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+    obtain rfl := Result.ok_injective cfRun
+    reduce_at run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    exact first
+  | Ok val =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+    obtain rfl := Result.ok_injective cfRun
+    reduce_at run
+    obtain ⟨bb, bbAt, run⟩ := (bind_eq_ok _ _ _).mp run
+    have srcB : F0Src bb := by
+      obtain ⟨hi, e⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ bbAt
+      exact srcs bb (by rw [e]; exact List.getElem_mem _)
+    obtain ⟨⟨r1, s2⟩, readRun1, run⟩ := (bind_eq_ok _ _ _).mp run
+    have second := first.trans (read_f0 s1 input bb idx srcB first.1 _ readRun1)
+    obtain ⟨cf1, cf1Run, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases r1 with
+    | Err _ =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch] at cf1Run
+      obtain rfl := Result.ok_injective cf1Run
+      reduce_at run
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+      exact second
+    | Ok val1 =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch] at cf1Run
+      obtain rfl := Result.ok_injective cf1Run
+      reduce_at run
+      obtain ⟨⟨r2, s3⟩, writeRun, run⟩ := (bind_eq_ok _ _ _).mp run
+      have third := second.trans (write_steps s2 input ba val1 idx second.1 _ writeRun)
+      obtain ⟨cf2, cf2Run, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases r2 with
+      | Err _ =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at cf2Run
+        obtain rfl := Result.ok_injective cf2Run
+        reduce_at run
+        obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+        exact third
+      | Ok _ =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at cf2Run
+        obtain rfl := Result.ok_injective cf2Run
+        reduce_at run
+        obtain ⟨⟨r3, s4⟩, writeRun1, run⟩ := (bind_eq_ok _ _ _).mp run
+        have fourth := third.trans (write_steps s3 input bb val idx third.1 _ writeRun1)
+        obtain ⟨cf3, cf3Run, run⟩ := (bind_eq_ok _ _ _).mp run
+        cases r3 with
+        | Err _ =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at cf3Run
+          obtain rfl := Result.ok_injective cf3Run
+          reduce_at run
+          obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+          obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+          exact fourth
+        | Ok _ =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at cf3Run
+          obtain rfl := Result.ok_injective cf3Run
+          reduce_at run
+          obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+          exact fourth
+
 /-! ## One instruction (the `emits` field of the admission table)
 
 `EmitOk spec`: the lifter's dispatcher on an instruction of `spec`'s opcode and shape keeps the
@@ -1513,12 +1591,25 @@ theorem emit_initYregs : EmitOk specInitYregs := by
     obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
     exact step.lifted
 
+
+theorem emit_swap : EmitOk specSwap := by
+  emit_start
+  have h : ins.opcode = 169#u16 := UScalar.eq_of_val_eq (by simpa [specSwap] using op)
+  obtain ⟨xa, xb, argsEq⟩ := shape
+  rw [h] at run
+  reduce_at run
+  obtain ⟨⟨r, s1⟩, dataRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have step := lift_swap_f0 s input _ idx good (fun x member => by
+    simp only [BeamcProofs.Ssa.deref_val, argsEq, List.mem_cons, List.not_mem_nil, or_false] at member
+    rcases member with rfl | rfl <;> exact trivial) _ dataRun
+  forward_state <;> exact step.lifted
+
 /-- **The `emits` field of every entry.** -/
 theorem emits_all : ∀ spec ∈ admittedSpecs, EmitOk spec :=
   forall_spec emit_label emit_funcInfo emit_intCodeEnd emit_call emit_callLast emit_callOnly emit_return
     emit_move emit_callExtOnly emit_line emit_testHeap
     emit_callFun emit_makeFun emit_callFun2 emit_jump emit_allocate emit_allocateHeap emit_deallocate
-    emit_initYregs
+    emit_initYregs emit_swap
 
 /-- One admitted instruction keeps the rows good and the frame. Only `func_info` raises, and only
 where the caller allows it. -/

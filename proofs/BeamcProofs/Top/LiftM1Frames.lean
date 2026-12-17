@@ -38,8 +38,9 @@ theorem unaliased_of_small {state : FnLift} {r : Register} (small : Small r)
   cases r <;> simp only [LiftB0Frame.Small, LiftFrame.Register.unaliased] at small ⊢ <;> omega
 
 /-- **The placed `swap` site.** At a placement strictly inside its block whose bytecode is `swap`
-(169) between plain registers, both read, the pair is a continuing site: the dispatch exchanges
-the two compiler bindings (`RegisterStepSite.swap`). -/
+(169) between plain unaliased registers, both read, the pair is a continuing site: the dispatch
+exchanges the two compiler bindings (`RegisterStepSite.swap`). Shared by the frame family
+(`swap_register_b1`, X or Y) and the F0 admission (`LiftF0Sites.placed_swap`, X only). -/
 theorem swap_register_site {runtime : Runtime World} {folded : LiftGuard.SourceProgram}
     {lifted : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame)
@@ -51,7 +52,7 @@ theorem swap_register_site {runtime : Runtime World} {folded : LiftGuard.SourceP
     (aRead : s.frame.regs a.beamSlot = some va) (bRead : s.frame.regs b.beamSlot = some vb)
     (aRange : a.inRange site.state) (bRange : b.inRange site.state)
     (aSmall : Small a) (bSmall : Small b)
-    (xNarrow : site.state.lay.nx.val ≤ 1024)
+    (aUnaliased : a.unaliased site.state) (bUnaliased : b.unaliased site.state)
     (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
     (offset : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1)) :
     ∃ width, ContinuingSite runtime folded lifted core s t width := by
@@ -73,8 +74,7 @@ theorem swap_register_site {runtime : Runtime World} {folded : LiftGuard.SourceP
   subst sameFirst
   obtain ⟨_, bBinding⟩ := read_register bFits readB
   exact ⟨some 0, .placed site (.registers (.swap code opcode16 operands fetched aRead bRead aRange bRange
-    (unaliased_of_small aSmall xNarrow) (unaliased_of_small bSmall xNarrow) aBinding bBinding
-    stopAt within offset))⟩
+    aUnaliased bUnaliased aBinding bBinding stopAt within offset))⟩
 
 /-- **`swap` from the decoded instruction.** The same site from the shape the bridge hands over: a
 `swap` whose lowering is the data step on its two plain registers, a source step that ran (so both
@@ -115,7 +115,7 @@ theorem swap_register_b1 (inside : PlacementInsideAll) (below : RegistersBelow) 
   rcases bRead : s.frame.regs bR.beamSlot with _ | vb
   · simp [LiftGuard.SourceData.step, FullBeam.Src.read, aRead, bRead] at step
   exact swap_register_site site code opcode (by rw [args]) fetched aRead bRead aRange bRange aSmall bSmall
-    xNarrow stopAt within offset
+    (unaliased_of_small aSmall xNarrow) (unaliased_of_small bSmall xNarrow) stopAt within offset
 
 /-- **The placed `trim` site.** At a placement strictly inside its block whose bytecode is
 `trim N Remaining` (136), the pair is a continuing site (`RegisterStepSite.trim`), inside a

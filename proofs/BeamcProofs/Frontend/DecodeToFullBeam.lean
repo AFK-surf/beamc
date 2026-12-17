@@ -100,18 +100,18 @@ theorem decodedModuleRefines_unique {link : Linkage} {m : BeamModule} {p q : Ful
     (hp : DecodedModuleRefines link m p) (hq : DecodedModuleRefines link m q) : p = q :=
   Option.some.inj (Result.ok_injective (hp.symm.trans hq))
 
-/-- **When `projectModule` accepts** (`DECODE-PROJ`): the tables pass, the context and every
-instruction resolve, every export resolves its atom and label, there is no lambda, and the
-module's export keys and atom texts are distinct. -/
-theorem projectModule_isSome {link : Linkage} {m : BeamModule} {literals : List (Option FullVal)}
-    {ctx : Context} (accepted : tablesAccepted m = true)
-    (hctx : moduleContext link m literals = some ctx) (pieces : (instructionPieces ctx).isSome)
+/-- **The tables half of `projectModule_isSome`**: the export and local fun entries resolve and the
+linked export keys are distinct. Shared with the source projection (`LiftGuard.projectSource_isSome`),
+which lowers the code differently but builds its tables the same way. -/
+theorem projectModule_tables {link : Linkage} {m : BeamModule} {literals : List (Option FullVal)}
+    {ctx : Context} (hctx : moduleContext link m literals = some ctx)
     (exports : ∀ e ∈ m.exports.val, ∃ atom pc, atomId link m e.fun_atom.val = some atom ∧
       ctx.pc e.label.val = some pc)
     (funsPc : ∀ f ∈ m.funs.val, (ctx.pc f.label.val).isSome)
     (keysUnique : (m.exports.val.map fun e => (e.fun_atom.val, e.arity.val)).Nodup)
     (atomsUnique : m.atoms.val.Nodup) :
-    (projectModule link m literals).isSome := by
+    ∃ entries fs, exportEntries ctx = some entries ∧ localFunEntries ctx = some fs ∧
+      (entries.map Prod.fst).Nodup := by
   have hm : ctx.module = m ∧ ctx.link = link := by
     unfold moduleContext at hctx
     cases ha : atomId link m 0 with
@@ -122,7 +122,6 @@ theorem projectModule_isSome {link : Linkage} {m : BeamModule} {literals : List 
       subst e
       exact ⟨rfl, rfl⟩
   obtain ⟨hmod, hlink⟩ := hm
-  obtain ⟨ps, hps⟩ := Option.isSome_iff_exists.mp pieces
   -- the export entries, one per export
   have entriesOf : ∀ (l : List ExportEntry), (∀ e ∈ l, ∃ atom pc,
       atomId link m e.fun_atom.val = some atom ∧ ctx.pc e.label.val = some pc) →
@@ -191,6 +190,23 @@ theorem projectModule_isSome {link : Linkage} {m : BeamModule} {literals : List 
     obtain ⟨h2, e2⟩ := List.getElem?_eq_some_iff.mp at2
     have same := (List.Nodup.getElem_inj_iff atomsUnique).mp (e1.trans e2.symm)
     simp [same, sar]
+  exact ⟨entries, fs, hentries', hfuns, nodup⟩
+
+/-- **When `projectModule` accepts** (`DECODE-PROJ`): the tables pass, the context and every
+instruction resolve, every export resolves its atom and label, there is no lambda, and the
+module's export keys and atom texts are distinct. -/
+theorem projectModule_isSome {link : Linkage} {m : BeamModule} {literals : List (Option FullVal)}
+    {ctx : Context} (accepted : tablesAccepted m = true)
+    (hctx : moduleContext link m literals = some ctx) (pieces : (instructionPieces ctx).isSome)
+    (exports : ∀ e ∈ m.exports.val, ∃ atom pc, atomId link m e.fun_atom.val = some atom ∧
+      ctx.pc e.label.val = some pc)
+    (funsPc : ∀ f ∈ m.funs.val, (ctx.pc f.label.val).isSome)
+    (keysUnique : (m.exports.val.map fun e => (e.fun_atom.val, e.arity.val)).Nodup)
+    (atomsUnique : m.atoms.val.Nodup) :
+    (projectModule link m literals).isSome := by
+  obtain ⟨ps, hps⟩ := Option.isSome_iff_exists.mp pieces
+  obtain ⟨entries, fs, hentries', hfuns, nodup⟩ :=
+    projectModule_tables hctx exports funsPc keysUnique atomsUnique
   simp [projectModule, accepted, hctx, hps, hentries', hfuns, nodup]
 
 private theorem lookup_of_mapM {α : Type} {f : α → Option (Nat × LocalFunEntry)} :

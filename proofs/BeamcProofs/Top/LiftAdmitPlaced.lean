@@ -193,7 +193,8 @@ scoped macro "placed_start " mem:term : tactic => `(tactic| (
       LiftAdmit.specCallFun, LiftAdmit.specMakeFun,
       LiftAdmit.specCallFun2, LiftAdmit.specJump, LiftAdmit.specAllocate, LiftAdmit.specAllocateHeap,
       LiftAdmit.specDeallocate, LiftAdmit.specInitYregs] at op shape
-  obtain ⟨is, ref, pieces⟩ := f0_lowered_reference (List.mem_map.mpr ⟨_, $mem, op.symm⟩) lowered
+  obtain ⟨is, ref, pieces⟩ := f0_lowered_reference (List.mem_map.mpr ⟨_, $mem, op.symm⟩)
+    (by simp [LiftAdmit.dataOpcodes, op]) lowered
   obtain ⟨clear, stackClear⟩ :=
     f0Unhandled runtime core real lifted folded entry setting allowed noHandlers empty s reached
   have notStuck := safe_not_stuck safe reached))

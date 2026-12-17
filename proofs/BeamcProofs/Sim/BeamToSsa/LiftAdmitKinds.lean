@@ -22,6 +22,12 @@ inductive AdmittedPrim : Prim → Prop
 inductive FailOk : Option Nat → Prop
   | noFail : FailOk none
 
+/-- Data operations admitted in `.data` (the source instructions of the opcodes the reference
+front end does not lower, `LiftAdmit.dataOpcodes`): today `swap`. `makeCons` / `splitCons` join
+here; every Level-1 lemma's `.data` case is proved for any data operation. -/
+inductive AdmittedDataOp : LiftGuard.SourceDataOp → Prop
+  | swap : AdmittedDataOp .swap
+
 /-- The source instructions an admitted opcode may lower to. -/
 inductive AdmittedSource : LiftGuard.SourceInstruction → Prop
   | jump (pc : Nat) : AdmittedSource (.reference (.jump pc))
@@ -45,6 +51,9 @@ inductive AdmittedSource : LiftGuard.SourceInstruction → Prop
   turn it into `tailClosure`. -/
   | callFun (fn : FullBeam.Src) (args : List FullBeam.Src) :
       AdmittedSource (.reference (.callFun fn args (.keep 0)))
+  /-- A data instruction (`swap`): no reference-machine primitive, decoded by
+  `LiftGuard.decodeData`; it reads its operands, then writes its destinations, and advances. -/
+  | data (d : LiftGuard.SourceData) (h : AdmittedDataOp d.op) : AdmittedSource (.data d)
 
 /-- What the folded source fetches at an admitted instruction: an admitted kind, a folded closure
 tail call, or a closure the name table does not resolve (`missingClosure`, stuck). -/

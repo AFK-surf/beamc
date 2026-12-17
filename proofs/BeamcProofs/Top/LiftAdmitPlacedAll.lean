@@ -2,6 +2,7 @@ import BeamcProofs.Top.LiftAdmitPlacedFun
 import BeamcProofs.Top.LiftAdmitPlacedCall
 import BeamcProofs.Top.LiftAdmitPlacedClosureStop
 import BeamcProofs.Top.LiftAdmitPlacedFrame
+import BeamcProofs.Top.LiftM1Frames
 
 /-! **The `placed` field of every admitted entry** (`placed_all`) and what the hop takes from it
 (`placed_outcome`, `familySitesF0_of_placed`, `stopsF0_of_placed`). The closure opcodes' cases
@@ -24,12 +25,76 @@ theorem placed_callFun : PlacedOk LiftAdmit.specCallFun :=
 theorem placed_callFun2 : PlacedOk LiftAdmit.specCallFun2 :=
   PlacedOk.of_parts placedCont_callFun2 placedStop_callFun2
 
+/-- `swap` (169) between two x registers: the frame family's register-exchange site
+(`LiftM1Frames.swap_register_site`, `RegisterStepSite.swap`, the sibling of `move`'s register step),
+with the F0 placement facts in place of the frame family's (`F0Inputs.inside` / `below` / `inBlock`);
+an x register below 1024 is unaliased whatever the layout. A swap whose registers both read
+continues; one that does not read is stuck, which the safe source excludes. -/
+theorem placed_swap : PlacedOk LiftAdmit.specSwap := by
+  intro pi World runtime core _inst real lifted folded entry setting allowed noApply tailBif noHandlers uncaught
+    empty safe s t reached agree site ins first rest instruction found op shape lowered image fetched
+  simp only [LiftAdmit.specSwap] at op shape
+  obtain ⟨xa, xb, args⟩ := shape
+  obtain ⟨left, right, la, lb, argsEq, hl, hr, hlow⟩ := lowered_swap op lowered
+  rw [args] at argsEq
+  obtain ⟨rfl, rfl⟩ : left = .XReg xa ∧ right = .XReg xb := by
+    simp only [List.cons.injEq, and_true] at argsEq; exact ⟨argsEq.1.symm, argsEq.2.symm⟩
+  obtain ⟨rfl, rfl⟩ := List.cons.inj hlow
+  have isData : instruction = .data ⟨.swap, [.reg la, .reg lb], [la, lb]⟩ := by
+    rw [image]; simp [LiftIndirect.foldInstruction, LiftSourceNames.canonicalInstruction,
+      LiftSourceNames.resolveRecords]
+  subst isData
+  have opcode16 : ins.opcode = 169#u16 := UScalar.eq_of_val_eq (by simpa using op)
+  have notStuck := safe_not_stuck safe reached
+  refine ⟨fun events s' moves => ?_, fun noNext => ?_⟩
+  · obtain ⟨aR, hopA, rfl, aSmall⟩ := LiftB0Frame.register_of_decoded hl (by intros; simp)
+    obtain ⟨bR, hopB, rfl, bSmall⟩ := LiftB0Frame.register_of_decoded hr (by intros; simp)
+    obtain ⟨stop, stopAt, within⟩ := pi.inputs.inside runtime core real lifted folded s t setting site ins found
+      (by rw [opcode16]; with_unfolding_all decide)
+    have regs := pi.inputs.below runtime core real lifted folded s t ins setting site stop stopAt within found
+    have offset := pi.inputs.inBlock runtime core real lifted folded s t ins _ setting allowed site found lowered
+    have isX : ∀ (r : LiftFrame.Register) (x : U32), beam.BeamArg.XReg x = r.operand → ∃ i, r = .x i := by
+      intro r x h; cases r <;> simp [LiftFrame.Register.operand] at h ⊢
+    have unaliased : ∀ r : LiftFrame.Register, LiftB0Frame.Small r → (∃ i, r = .x i) → r.unaliased site.state := by
+      rintro r small ⟨i, rfl⟩
+      simp only [LiftB0Frame.Small] at small
+      simp only [LiftFrame.Register.unaliased]; omega
+    have range : ∀ r : LiftFrame.Register, r.operand ∈ ins.args.val → (∃ i, r = .x i) → r.inRange site.state := by
+      rintro r mem ⟨i, rfl⟩
+      have := regs _ mem
+      simpa [LiftFrame.Register.operand, LiftFrame.Register.inRange, RegisterBelow] using this
+    have aX := isX aR xa hopA
+    have bX := isX bR xb hopB
+    have operands : ins.args.val = [aR.operand, bR.operand] := by rw [args, ← hopA, ← hopB]
+    have step := moves
+    rw [LiftGuard.source_fetch_data runtime folded s fetched] at step
+    rcases aRead : s.frame.regs aR.beamSlot with _ | va
+    · simp [LiftGuard.SourceData.step, FullBeam.Src.read, aRead] at step
+    rcases bRead : s.frame.regs bR.beamSlot with _ | vb
+    · simp [LiftGuard.SourceData.step, FullBeam.Src.read, aRead, bRead] at step
+    exact LiftM1Frames.swap_register_site site found op operands fetched aRead bRead
+      (range aR (by rw [operands]; simp) aX) (range bR (by rw [operands]; simp) bX) aSmall bSmall
+      (unaliased aR aSmall aX) (unaliased bR bSmall bX) stopAt within offset
+  · -- a swap continues or is stuck
+    exfalso
+    cases hstep : LiftGuard.sourceStep runtime folded s with
+    | next e s' => exact noNext e s' hstep
+    | stuck => exact notStuck hstep
+    | done e fin =>
+      rw [LiftGuard.source_fetch_data runtime folded s fetched] at hstep
+      simp only [LiftGuard.SourceData.step] at hstep
+      split at hstep <;> cases hstep
+    | blocked e s' =>
+      rw [LiftGuard.source_fetch_data runtime folded s fetched] at hstep
+      simp only [LiftGuard.SourceData.step] at hstep
+      split at hstep <;> cases hstep
+
 /-- **The `placed` field of every entry.** -/
 theorem placed_all : ∀ spec ∈ LiftAdmit.admittedSpecs, PlacedOk spec :=
   LiftAdmit.forall_spec placed_label placed_funcInfo placed_intCodeEnd placed_call placed_callLast
     placed_callOnly placed_return placed_move placed_callExtOnly placed_line placed_testHeap
     placed_callFun placed_makeFun placed_callFun2 placed_jump placed_allocate placed_allocateHeap
-    placed_deallocate placed_initYregs
+    placed_deallocate placed_initYregs placed_swap
 
 /-- **A placed admitted state** continues as a site or stops as a stop site. -/
 theorem placed_outcome (pi : PlacedInputs) {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram}

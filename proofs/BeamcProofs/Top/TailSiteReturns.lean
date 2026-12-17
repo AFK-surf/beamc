@@ -78,10 +78,10 @@ theorem tail_site_returns {World : Type} {runtime : Runtime World}
     rfl
   -- the canonical source at the PC of bytecode index `k` is its reference lowering
   have canonAt : ∀ (k : Nat) (x : beamc_core.beam.BeamInstr), site.lifted.input.m.code.val[k]? = some x →
-      ∃ is, Frontend.lowerInstruction site.context k x = some is ∧
+      x.opcode.val ∉ LiftAdmit.dataOpcodes → ∃ is, Frontend.lowerInstruction site.context k x = some is ∧
         ∀ r, is = [r] → ((∃ a, r = .ret a) ∨ ∃ p, r = .jump p) →
           real.canonical.fetch ⟨s.point.modAtom, k⟩ = some (.reference r) := by
-    intro k x xAt
+    intro k x xAt notData
     have kIn : k < site.lifted.input.m.code.val.length := (List.getElem?_eq_some_iff.mp xAt).1
     have atZip : (site.context.module.code.val.zipIdx)[k]? = some (x, k) := by
       rw [List.getElem?_zipIdx, ctxModule, xAt]
@@ -91,7 +91,7 @@ theorem tail_site_returns {World : Type} {runtime : Runtime World}
     obtain ⟨pc', pcAt, low⟩ := run
     rw [offsetsAt _ (by omega)] at pcAt
     obtain rfl := Option.some.inj pcAt
-    obtain ⟨is, ref, rowEq⟩ := f0_lowered_reference (allF0 x (List.mem_of_getElem? xAt)).opcode_mem low
+    obtain ⟨is, ref, rowEq⟩ := f0_lowered_reference (allF0 x (List.mem_of_getElem? xAt)).opcode_mem notData low
     refine ⟨is, ref, fun r single1 notCall => ?_⟩
     subst single1
     subst rowEq
@@ -116,7 +116,7 @@ theorem tail_site_returns {World : Type} {runtime : Runtime World}
   obtain ⟨next, nextAt, ret | ⟨isDe, after, afterAt, isRet⟩⟩ := returns
   · have retOp : next.opcode.val = 19 := by
       rw [ret]; with_unfolding_all rfl
-    obtain ⟨is, ref, canon⟩ := canonAt _ next nextAt
+    obtain ⟨is, ref, canon⟩ := canonAt _ next nextAt (by simp [LiftAdmit.dataOpcodes, retOp])
     obtain ⟨_, rfl⟩ := lowered_return retOp ref
     have at1 := canon _ rfl (.inl ⟨_, rfl⟩)
     rw [← bytecodeEq]
@@ -124,11 +124,12 @@ theorem tail_site_returns {World : Type} {runtime : Runtime World}
   · have deOp : next.opcode.val = 12 ∨ next.opcode.val = 18 := by
       right; rw [isDe]; with_unfolding_all rfl
     obtain ⟨is, ref, canon⟩ := canonAt _ next nextAt
+      (by rcases deOp with e | e <;> simp [LiftAdmit.dataOpcodes, e])
     obtain rfl := lowered_frame_inert deOp ref
     have at1 := canon _ rfl (.inr ⟨_, rfl⟩)
     have retOp : after.opcode.val = 19 := by
       rw [isRet]; with_unfolding_all rfl
-    obtain ⟨is2, ref2, canon2⟩ := canonAt _ after afterAt
+    obtain ⟨is2, ref2, canon2⟩ := canonAt _ after afterAt (by simp [LiftAdmit.dataOpcodes, retOp])
     obtain ⟨_, rfl⟩ := lowered_return retOp ref2
     have at2 := canon2 _ rfl (.inl ⟨_, rfl⟩)
     rw [← bytecodeEq]

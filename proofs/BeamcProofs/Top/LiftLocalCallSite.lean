@@ -107,7 +107,8 @@ theorem localCallSiteF0_of (inside : LiftF0Sites.PlacementInsideF0) (inBlock : L
     rw [hmax] at total
     omega
   -- the source operation
-  obtain ⟨is, ref, image⟩ := f0_lowered_reference (by simp [LiftAdmit.opcodes_eq, opcode]) lowered
+  obtain ⟨is, ref, image⟩ := f0_lowered_reference (by simp [LiftAdmit.opcodes_eq, opcode])
+    (by simp [LiftAdmit.dataOpcodes, opcode]) lowered
   obtain rfl : is = [.callLocal spc ((List.range n.val).map FullBeam.Src.reg) (.keep 0)] := by
     cases is with
     | nil => simp at image
