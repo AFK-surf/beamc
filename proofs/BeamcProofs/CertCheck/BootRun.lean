@@ -103,7 +103,9 @@ theorem csr_home_nodes_grows {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       · obtain ⟨_, -, ha⟩ := (bind_eq_ok _ _ _).mp ha
         obtain ⟨⟨k, a3⟩, hk, ha⟩ := (bind_eq_ok _ _ _).mp ha
         obtain ⟨⟨a4, a5⟩, hadd, ha⟩ := (bind_eq_ok _ _ _).mp ha
-        ok_inj ha; obtain ⟨rfl, rfl⟩ := ha
+        have e := Result.ok_injective ha
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨rfl, rfl⟩ := e
         exact (BeamcProofs.RouteB.Cut.Wexpand.imm_grows' hk).trans
           (BeamcProofs.RouteB.Cut.Wexpand.add_grows hadd)
     · ok_inj step
@@ -167,7 +169,9 @@ theorem startRun_entry' {f : BeamcCore.Opt.ssa.SsaFunction} {cert : certfmt.Cert
   try dsimp only at frm2
   try dsimp only at reg2
   try dsimp only at terms2
-  obtain ⟨rfl, rfl⟩ := start_facts_nil (by simpa using hfacts hic) hsf
+  obtain ⟨har, hlt⟩ := start_facts_nil (by simpa using hfacts hic) hsf
+  subst ar
+  subst hlt
   unfold certcheck_word.Lits.new at hlits
   ok_inj hlits
   subst hlits
