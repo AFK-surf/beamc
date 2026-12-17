@@ -33286,6 +33286,12 @@ def certcheck_mach.end_of
   := do
   certcheck_mach.end_of_loop s step none 0#usize
 
+/-- [beamc_core::mach_verify::segprod::B_BIFCMP]
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.segprod.B_BIFCMP : Std.U32 := 16#u32
+
 /-- [beamc_core::certcheck_mach::next_event]: loop body 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs'
     Visibility: public -/
@@ -33392,18 +33398,32 @@ def certcheck_mach.next_event_loop.body
             ok (cont (ar1, st1, cur, certcheck_mach.Ev.Bad
               certcheck_mach.CM_ALIAS, false))
         | opt_verify.seg.StepKind.Barrier op imm args _ =>
-          let s1 := alloc.vec.Vec.deref args
-          let (a, ar1, st1) ← certcheck_mach.resolve_all ar st s1
-          let s2 := alloc.vec.Vec.deref a
-          let b ← certcheck_mach.any_none s2
-          if b
+          if op = mach_verify.segprod.B_BIFCMP
           then
-            ok (cont (ar1, st1, cur, certcheck_mach.Ev.Bad
-              certcheck_mach.CM_ALIAS, false))
+            let s1 := alloc.vec.Vec.deref stp.writes
+            let (b, ar1, st1) ← certcheck_mach.apply_writes ar st s1
+            if b
+            then
+              let st2 ←
+                certcheck_mach.new_epoch { st1 with flags := ssa_sym.sym.NONE }
+              ok (cont (ar1, st2, { cur with step := stp.next },
+                certcheck_mach.Ev.Gc cur.step, false))
+            else
+              ok (cont (ar1, st1, cur, certcheck_mach.Ev.Bad
+                certcheck_mach.CM_ALIAS, false))
           else
-            let v ← alloc.vec.CloneVec.clone core.clone.CloneU64 imm
-            ok (cont (ar1, st1, cur, certcheck_mach.Ev.Barrier cur.step op v a,
-              false))
+            let s1 := alloc.vec.Vec.deref args
+            let (a, ar1, st1) ← certcheck_mach.resolve_all ar st s1
+            let s2 := alloc.vec.Vec.deref a
+            let b ← certcheck_mach.any_none s2
+            if b
+            then
+              ok (cont (ar1, st1, cur, certcheck_mach.Ev.Bad
+                certcheck_mach.CM_ALIAS, false))
+            else
+              let v ← alloc.vec.CloneVec.clone core.clone.CloneU64 imm
+              ok (cont (ar1, st1, cur, certcheck_mach.Ev.Barrier cur.step op v
+                a, false))
         | opt_verify.seg.StepKind.Gc sp roots kept room =>
           let s1 := alloc.vec.Vec.deref roots
           let s2 := alloc.vec.Vec.deref kept
@@ -33508,7 +33528,7 @@ def certcheck_mach.next_event
     Source: 'crates/beamc-core/src/certcheck_mach.rs'
     Visibility: public -/
 def certcheck_mach.barrier_collects (op : Std.U32) : Result Bool := do
-  ok true
+  ok (op != mach_verify.segprod.B_BIFCMP)
 
 /-- [beamc_core::certcheck_mach::write_is_at]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
@@ -36229,6 +36249,196 @@ def opt_verify.seg.roots_ok
   := do
   opt_verify.seg.roots_ok_loop ar locs true 0#usize
 
+/-- [beamc_core::opt_verify::seg::term_cmp_step]:
+    Source: 'crates/beamc-core/src/opt_verify/seg.rs' -/
+def opt_verify.seg.term_cmp_step
+  (k : opt_verify.seg.StepKind) : Result Bool := do
+  match k with
+  | opt_verify.seg.StepKind.Float => ok true
+  | opt_verify.seg.StepKind.Stutter => ok false
+  | opt_verify.seg.StepKind.Barrier op _ _ _ =>
+    ok (op = mach_verify.segprod.B_BIFCMP)
+  | opt_verify.seg.StepKind.Gc _ _ _ _ => ok false
+  | opt_verify.seg.StepKind.Branch _ _ _ => ok false
+  | opt_verify.seg.StepKind.Join => ok false
+  | opt_verify.seg.StepKind.End => ok false
+
+/-- [beamc_core::opt_verify::seg::term_cmp_write_ok]:
+    Source: 'crates/beamc-core/src/opt_verify/seg.rs' -/
+def opt_verify.seg.term_cmp_write_ok
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : opt_verify.seg.SymStep)
+  (w : opt_verify.seg.Write) :
+  Result Bool
+  := do
+  if w.val = opt_verify.seg.NONE
+  then ok false
+  else
+    let b ← ssa_sym.sym.Arena.has ar w.val
+    if b
+    then
+      let b1 ← opt_verify.seg.term_cmp_step st.kind
+      if b1
+      then
+        if st.fails != opt_verify.seg.NONE
+        then ok false
+        else
+          let reg ←
+            match w.loc with
+            | opt_verify.seg.Loc.Reg _ => ok true
+            | opt_verify.seg.Loc.Mem _ _ => ok false
+            | opt_verify.seg.Loc.Flags => ok false
+          let n ← ssa_sym.sym.Arena.get ar w.val
+          match n with
+          | BeamcCore.Opt.ssa_sym.sym.Node.Val _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Int _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.NilC => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Op _ _ _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Ctx => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Add _ _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Sub _ _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.And _ _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Or _ _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Xor _ _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ _ _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Load _ _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.SetCC _ _ _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.XRet => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Opaque k a b2 =>
+            let seg ←
+              if k = certcheck_mach.OPQ_TERM_CMP_SEG
+              then ok true
+              else
+                do
+                let i ← certcheck_mach.OPQ_TERM_CMP_SEG + 1#u32
+                if k = i
+                then ok true
+                else ok false
+            if reg
+            then
+              if seg
+              then
+                if a != opt_verify.seg.NONE
+                then
+                  if b2 != opt_verify.seg.NONE
+                  then
+                    let b3 ← opt_verify.seg.mach_tree_ok ar a
+                    if b3
+                    then opt_verify.seg.mach_tree_ok ar b2
+                    else ok false
+                  else ok false
+                else ok false
+              else ok false
+            else ok false
+      else ok false
+    else ok false
+
+/-- [beamc_core::opt_verify::seg::step_tree_ok]: loop body 0:
+    Source: 'crates/beamc-core/src/opt_verify/seg.rs' -/
+@[rust_loop_body]
+def opt_verify.seg.step_tree_ok_loop.body
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (sk : opt_verify.seg.StepKind)
+  (v : alloc.vec.Vec opt_verify.seg.Write) (i : Std.U32) (i1 : Std.U32)
+  (i2 : Std.U32) (ok1 : Bool) (w : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i3 := alloc.vec.Vec.len v
+  if w < i3
+  then
+    if ok1
+    then
+      let w1 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          opt_verify.seg.Write) v w
+      let b ←
+        opt_verify.seg.Loc.Insts.CoreCmpPartialEqLoc.eq w1.loc
+          opt_verify.seg.Loc.Flags
+      let keep ← if b
+                   then opt_verify.seg.is_in_flags ar w1.val
+                   else ok false
+      let cmp ←
+        opt_verify.seg.term_cmp_write_ok ar
+          { kind := sk, writes := v, fails := i, exit := i1, next := i2 } w1
+      let ok2 ←
+        if keep
+        then opt_verify.seg.loc_tree_ok ar w1.loc
+        else
+          if cmp
+          then opt_verify.seg.loc_tree_ok ar w1.loc
+          else
+            do
+            let b1 ← opt_verify.seg.mach_tree_ok ar w1.val
+            if b1
+            then opt_verify.seg.loc_tree_ok ar w1.loc
+            else ok false
+      let w2 ← w + 1#usize
+      ok (cont (ok2, w2))
+    else ok (done ok1)
+  else ok (done ok1)
+
+/-- [beamc_core::opt_verify::seg::step_tree_ok]: loop 0:
+    Source: 'crates/beamc-core/src/opt_verify/seg.rs' -/
+@[rust_loop]
+def opt_verify.seg.step_tree_ok_loop
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (sk : opt_verify.seg.StepKind)
+  (v : alloc.vec.Vec opt_verify.seg.Write) (i : Std.U32) (i1 : Std.U32)
+  (i2 : Std.U32) (ok1 : Bool) (w : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, w1) => opt_verify.seg.step_tree_ok_loop.body ar sk v i i1 i2 ok2
+      w1)
+    (ok1, w)
+
+/-- [beamc_core::opt_verify::seg::step_tree_ok]:
+    Source: 'crates/beamc-core/src/opt_verify/seg.rs' -/
+def opt_verify.seg.step_tree_ok
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : opt_verify.seg.SymStep) : Result Bool := do
+  let ok1 ← opt_verify.seg.mach_tree_ok ar st.fails
+  let ok2 ←
+    opt_verify.seg.step_tree_ok_loop ar st.kind st.writes st.fails st.exit
+      st.next ok1 0#usize
+  if ok2
+  then
+    match st.kind with
+    | opt_verify.seg.StepKind.Float => ok true
+    | opt_verify.seg.StepKind.Stutter => ok true
+    | opt_verify.seg.StepKind.Barrier _ _ args roots =>
+      let s := alloc.vec.Vec.deref args
+      let b ← opt_verify.seg.all_trees ar s
+      if b
+      then let s1 := alloc.vec.Vec.deref roots
+           opt_verify.seg.roots_ok ar s1
+      else ok false
+    | opt_verify.seg.StepKind.Gc _ roots kept _ =>
+      let s := alloc.vec.Vec.deref roots
+      let b ← opt_verify.seg.roots_ok ar s
+      if b
+      then let s1 := alloc.vec.Vec.deref kept
+           opt_verify.seg.roots_ok ar s1
+      else ok false
+    | opt_verify.seg.StepKind.Branch cond _ _ =>
+      opt_verify.seg.mach_tree_ok ar cond
+    | opt_verify.seg.StepKind.Join => ok true
+    | opt_verify.seg.StepKind.End => ok true
+  else ok ok2
+
 /-- [beamc_core::opt_verify::seg::{impl core::cmp::PartialEq<beamc_core::opt_verify::seg::StepKind> for beamc_core::opt_verify::seg::StepKind}::eq]:
     Source: 'crates/beamc-core/src/opt_verify/seg.rs'
     Visibility: public -/
@@ -36325,185 +36535,6 @@ impl_def opt_verify.seg.StepKind.Insts.CoreCmpPartialEqStepKind :
   ne := core.cmp.PartialEq.ne.trait_default
     opt_verify.seg.StepKind.Insts.CoreCmpPartialEqStepKind
 }
-
-/-- [beamc_core::opt_verify::seg::term_cmp_write_ok]:
-    Source: 'crates/beamc-core/src/opt_verify/seg.rs' -/
-def opt_verify.seg.term_cmp_write_ok
-  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : opt_verify.seg.SymStep)
-  (w : opt_verify.seg.Write) :
-  Result Bool
-  := do
-  if w.val = opt_verify.seg.NONE
-  then ok false
-  else
-    let b ← ssa_sym.sym.Arena.has ar w.val
-    if b
-    then
-      let b1 ←
-        core.cmp.PartialEq.ne.trait_default
-          opt_verify.seg.StepKind.Insts.CoreCmpPartialEqStepKind st.kind
-          opt_verify.seg.StepKind.Float
-      if b1
-      then ok false
-      else
-        if st.fails != opt_verify.seg.NONE
-        then ok false
-        else
-          let reg ←
-            match w.loc with
-            | opt_verify.seg.Loc.Reg _ => ok true
-            | opt_verify.seg.Loc.Mem _ _ => ok false
-            | opt_verify.seg.Loc.Flags => ok false
-          let n ← ssa_sym.sym.Arena.get ar w.val
-          match n with
-          | BeamcCore.Opt.ssa_sym.sym.Node.Val _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.Int _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.NilC => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.Op _ _ _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.Ctx => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.Add _ _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.Sub _ _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.And _ _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.Or _ _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.Xor _ _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ _ _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.Load _ _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.SetCC _ _ _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.XRet => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.Opaque k a b2 =>
-            let seg ←
-              if k = certcheck_mach.OPQ_TERM_CMP_SEG
-              then ok true
-              else
-                do
-                let i ← certcheck_mach.OPQ_TERM_CMP_SEG + 1#u32
-                if k = i
-                then ok true
-                else ok false
-            if reg
-            then
-              if seg
-              then
-                if a != opt_verify.seg.NONE
-                then
-                  if b2 != opt_verify.seg.NONE
-                  then
-                    let b3 ← opt_verify.seg.mach_tree_ok ar a
-                    if b3
-                    then opt_verify.seg.mach_tree_ok ar b2
-                    else ok false
-                  else ok false
-                else ok false
-              else ok false
-            else ok false
-    else ok false
-
-/-- [beamc_core::opt_verify::seg::step_tree_ok]: loop body 0:
-    Source: 'crates/beamc-core/src/opt_verify/seg.rs' -/
-@[rust_loop_body]
-def opt_verify.seg.step_tree_ok_loop.body
-  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (sk : opt_verify.seg.StepKind)
-  (v : alloc.vec.Vec opt_verify.seg.Write) (i : Std.U32) (i1 : Std.U32)
-  (i2 : Std.U32) (ok1 : Bool) (w : Std.Usize) :
-  Result (ControlFlow (Bool × Std.Usize) Bool)
-  := do
-  let i3 := alloc.vec.Vec.len v
-  if w < i3
-  then
-    if ok1
-    then
-      let w1 ←
-        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-          opt_verify.seg.Write) v w
-      let b ←
-        opt_verify.seg.Loc.Insts.CoreCmpPartialEqLoc.eq w1.loc
-          opt_verify.seg.Loc.Flags
-      let keep ← if b
-                   then opt_verify.seg.is_in_flags ar w1.val
-                   else ok false
-      let cmp ←
-        opt_verify.seg.term_cmp_write_ok ar
-          { kind := sk, writes := v, fails := i, exit := i1, next := i2 } w1
-      let ok2 ←
-        if keep
-        then opt_verify.seg.loc_tree_ok ar w1.loc
-        else
-          if cmp
-          then opt_verify.seg.loc_tree_ok ar w1.loc
-          else
-            do
-            let b1 ← opt_verify.seg.mach_tree_ok ar w1.val
-            if b1
-            then opt_verify.seg.loc_tree_ok ar w1.loc
-            else ok false
-      let w2 ← w + 1#usize
-      ok (cont (ok2, w2))
-    else ok (done ok1)
-  else ok (done ok1)
-
-/-- [beamc_core::opt_verify::seg::step_tree_ok]: loop 0:
-    Source: 'crates/beamc-core/src/opt_verify/seg.rs' -/
-@[rust_loop]
-def opt_verify.seg.step_tree_ok_loop
-  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (sk : opt_verify.seg.StepKind)
-  (v : alloc.vec.Vec opt_verify.seg.Write) (i : Std.U32) (i1 : Std.U32)
-  (i2 : Std.U32) (ok1 : Bool) (w : Std.Usize) :
-  Result Bool
-  := do
-  loop
-    (fun (ok2, w1) => opt_verify.seg.step_tree_ok_loop.body ar sk v i i1 i2 ok2
-      w1)
-    (ok1, w)
-
-/-- [beamc_core::opt_verify::seg::step_tree_ok]:
-    Source: 'crates/beamc-core/src/opt_verify/seg.rs' -/
-def opt_verify.seg.step_tree_ok
-  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : opt_verify.seg.SymStep) : Result Bool := do
-  let ok1 ← opt_verify.seg.mach_tree_ok ar st.fails
-  let ok2 ←
-    opt_verify.seg.step_tree_ok_loop ar st.kind st.writes st.fails st.exit
-      st.next ok1 0#usize
-  if ok2
-  then
-    match st.kind with
-    | opt_verify.seg.StepKind.Float => ok true
-    | opt_verify.seg.StepKind.Stutter => ok true
-    | opt_verify.seg.StepKind.Barrier _ _ args roots =>
-      let s := alloc.vec.Vec.deref args
-      let b ← opt_verify.seg.all_trees ar s
-      if b
-      then let s1 := alloc.vec.Vec.deref roots
-           opt_verify.seg.roots_ok ar s1
-      else ok false
-    | opt_verify.seg.StepKind.Gc _ roots kept _ =>
-      let s := alloc.vec.Vec.deref roots
-      let b ← opt_verify.seg.roots_ok ar s
-      if b
-      then let s1 := alloc.vec.Vec.deref kept
-           opt_verify.seg.roots_ok ar s1
-      else ok false
-    | opt_verify.seg.StepKind.Branch cond _ _ =>
-      opt_verify.seg.mach_tree_ok ar cond
-    | opt_verify.seg.StepKind.Join => ok true
-    | opt_verify.seg.StepKind.End => ok true
-  else ok ok2
 
 /-- [beamc_core::opt_verify::seg::check_segment]: loop body 0:
     Source: 'crates/beamc-core/src/opt_verify/seg.rs'
@@ -61566,18 +61597,25 @@ def mach_verify.segprod.one_op
             alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
               p.ri.args 2#usize
           let (b, ar2) ← mach_verify.segprod.reg p ar1 i3 sp
+          let (e, ar3) ← mach_verify.segprod.reg p ar2 i sp
           let cret ← lift (UScalar.cast .U32 p.ri.cret)
           let s ← lift (Array.to_slice (Array.make 1#usize [ cret ]))
-          let (ws, ar3) ← mach_verify.segprod.call_clobbers p ar2 s
+          let (ws, ar4) ← mach_verify.segprod.call_clobbers p ar3 s
           let n ← certcheck_mach.term_cmp_seg 0#u32 a b
-          let (i4, ar4) ← ssa_sym.sym.Arena.intern ar3 n
+          let (i4, ar5) ← ssa_sym.sym.Arena.intern ar4 n
           let (w, index_mut_back) ←
             alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
               opt_verify.seg.Write) ws 0#usize
+          let args ← alloc.vec.Vec.push (alloc.vec.Vec.new Std.U32) a
+          let args1 ← alloc.vec.Vec.push args b
+          let args2 ← alloc.vec.Vec.push args1 e
+          let i5 ← lift (UScalar.cast .U64 0#u32)
+          let v ← mach_verify.segprod.one i5
           let ws1 := index_mut_back { w with val := i4 }
           ok (core.result.Result.Ok (mach_verify.segprod.Op.Step
-            opt_verify.seg.StepKind.Float ws1), p, ar4, sp, on_path, first,
-            prev, sub)
+            (opt_verify.seg.StepKind.Barrier mach_verify.segprod.B_BIFCMP v
+            args2 (alloc.vec.Vec.new opt_verify.seg.Loc)) ws1), p, ar5, sp,
+            on_path, first, prev, sub)
         | 1#uscalar =>
           let i2 ←
             alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
@@ -61587,18 +61625,25 @@ def mach_verify.segprod.one_op
             alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
               p.ri.args 2#usize
           let (b, ar2) ← mach_verify.segprod.reg p ar1 i3 sp
+          let (e, ar3) ← mach_verify.segprod.reg p ar2 i sp
           let cret ← lift (UScalar.cast .U32 p.ri.cret)
           let s ← lift (Array.to_slice (Array.make 1#usize [ cret ]))
-          let (ws, ar3) ← mach_verify.segprod.call_clobbers p ar2 s
+          let (ws, ar4) ← mach_verify.segprod.call_clobbers p ar3 s
           let n ← certcheck_mach.term_cmp_seg 1#u32 a b
-          let (i4, ar4) ← ssa_sym.sym.Arena.intern ar3 n
+          let (i4, ar5) ← ssa_sym.sym.Arena.intern ar4 n
           let (w, index_mut_back) ←
             alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
               opt_verify.seg.Write) ws 0#usize
+          let args ← alloc.vec.Vec.push (alloc.vec.Vec.new Std.U32) a
+          let args1 ← alloc.vec.Vec.push args b
+          let args2 ← alloc.vec.Vec.push args1 e
+          let i5 ← lift (UScalar.cast .U64 1#u32)
+          let v ← mach_verify.segprod.one i5
           let ws1 := index_mut_back { w with val := i4 }
           ok (core.result.Result.Ok (mach_verify.segprod.Op.Step
-            opt_verify.seg.StepKind.Float ws1), p, ar4, sp, on_path, first,
-            prev, sub)
+            (opt_verify.seg.StepKind.Barrier mach_verify.segprod.B_BIFCMP v
+            args2 (alloc.vec.Vec.new opt_verify.seg.Loc)) ws1), p, ar5, sp,
+            on_path, first, prev, sub)
         | _ =>
           ok (core.result.Result.Err mach_verify.segprod.ERR_BIFCMP_EXACT, p,
             ar, sp, on_path, first, prev, sub)

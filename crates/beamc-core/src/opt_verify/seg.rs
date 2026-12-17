@@ -387,9 +387,10 @@ fn step_tree_ok(ar: &Arena, st: &SymStep) -> bool {
 }
 
 /// A term comparison (`certcheck_mach::OPQ_TERM_CMP_SEG`): only as the value of a register
-/// write of a `Float` step with no failure condition, its operands machine trees.
+/// write of a `Float` step or of the `B_BIFCMP` barrier (BIFCMP-FLOAT-NOT-BARRIER) with no
+/// failure condition, its operands machine trees.
 fn term_cmp_write_ok(ar: &Arena, st: &SymStep, w: &Write) -> bool {
-    if w.val == NONE || !ar.has(w.val) || st.kind != StepKind::Float || st.fails != NONE {
+    if w.val == NONE || !ar.has(w.val) || !term_cmp_step(&st.kind) || st.fails != NONE {
         return false;
     }
     let reg = matches!(w.loc, Loc::Reg(_));
@@ -398,6 +399,15 @@ fn term_cmp_write_ok(ar: &Arena, st: &SymStep, w: &Write) -> bool {
             let seg = if k == crate::certcheck_mach::OPQ_TERM_CMP_SEG || k == crate::certcheck_mach::OPQ_TERM_CMP_SEG + 1 { true } else { false };
             reg && seg && a != NONE && b != NONE && mach_tree_ok(ar, a) && mach_tree_ok(ar, b)
         }
+        _ => false,
+    }
+}
+
+/// The steps a term comparison may be written by: a `Float` step, or the `B_BIFCMP` barrier.
+fn term_cmp_step(k: &StepKind) -> bool {
+    match k {
+        StepKind::Float => true,
+        StepKind::Barrier { op, .. } => *op == crate::mach_verify::segprod::B_BIFCMP,
         _ => false,
     }
 }

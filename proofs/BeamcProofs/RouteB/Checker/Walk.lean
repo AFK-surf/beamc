@@ -75,6 +75,10 @@ structure StepPrem (R R' : Reads) (lits : certcheck_word.Lits) (s : opt_verify.s
   branch : ∀ A S E ρ φ, Coh R A S E ρ φ → BeamcProofs.CertCheck.Region.RegionFactsE E ρ x'.2.1
   /-- A collection: `Collect.cohCollect`. -/
   gc : ∀ k ro ke rm, stp.kind = .Gc k ro ke rm → CohAt R' lits (pair x')
+  /-- The `B_BIFCMP` epoch boundary (BIFCMP-FLOAT-NOT-BARRIER): the writes, then a new epoch with
+  no memory facts (`E2-T13`; open, with the barrier walk). -/
+  bifcmp : ∀ imm args ro, stp.kind = .Barrier mach_verify.segprod.B_BIFCMP imm args ro →
+    CohAt R' lits (pair x')
   /-- A branch's condition is a machine tree (`check_segment`'s `mach_tree_ok`). -/
   bmt : ∀ cond th el, stp.kind = .Branch cond th el → MachTree (wArena x.1) cond.val
   /-- A collection only grows the arena (`cohCollect`'s `pre`). -/
@@ -100,7 +104,7 @@ theorem cohAt_iter {R R' : Reads} {s : opt_verify.seg.Segment} {choices : Slice 
   have hr : run = true := iter_running h
   subst hr
   exact cohAt_step R R' s choices stp h p.hstp c fa p.sia p.nobad p.eff p.swf p.keep p.failR
-    p.branch p.gc p.bmt
+    p.branch p.gc p.bifcmp p.bmt
 
 /-- One iteration only grows the arena. -/
 theorem grow_iter {R R' : Reads} {s : opt_verify.seg.Segment} {choices : Slice U32}
