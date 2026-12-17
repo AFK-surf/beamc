@@ -39,10 +39,10 @@ measured runs: `load_nif` ×8 (`prim_tty:load/0` ×2, `zlib:on_load/0`, `erl_tra
 P1 / RC rt-rows), `finish_loading([])` ×1, `system_flag(system_logger, Pid)` ×1). Each is a world effect the oracle answers (an `evBif`);
 argument-level admission is a runtime gate (RC, after #1594, V5 ruling), an argument outside it fail-stops
 (`fatal::gated`), not a modelled exception. The native code they can reach is N-CLOSED's (TCB).
-Admitted now: `load_nif/2` only (its probe clauses below). `finish_loading/1` and `system_flag/2` are audited
-here but **not admitted**: they are admitted only for constant arguments, which needs RC's per-argument gate
-first (row family §4/§6, no name-only admission), and they then enter as `RT_ENTRIES` rows (K2's R2b), not as
-per-name files.
+Admitted by name: `load_nif/2` (its probe clauses below). `finish_loading/1` and `system_flag/2` are admitted
+for some arguments only, by the argument rows of RC's per-argument gate (`ARG_ADMITTED`,
+`mach_verify::linear::table`; row family §4/§6, no name-only admission), and enter as `RT_ENTRIES` rows (K2's
+R2b), not as per-name files.
 * `load_nif/2` probe clauses (evidence: SF): (1) the binding depends only on the calling module, a
   compile-time constant (`module_at(saved_pc)`, `bif.rs:2968`; the library is a compile-time `match`,
   `nif.rs:599-610`, `net/mod.rs:1028-1034`), never on `Path`, and no `dlopen` runs; (2) for a `Path` that is a
@@ -67,16 +67,62 @@ per-name files.
   module returns `{error, {reload, _}}` (`nif.rs:735` / `:753` `NifLoadError::Reload`, the `Err` arm
   of `b_load_nif` builds the tuple: an ordinary return, which `prim_tty:load/0` treats as `ok`).
   E4's three on-load control names stay gated: a certified image has no `on_load` hook (exit 78 at startup).
-* `erlang:finish_loading/1` (`closed_world_bifs.rs:50`, not yet admitted): to be admitted for `[]` only, which returns
+* `erlang:finish_loading/1` (`closed_world_bifs.rs:50`, argument row `[Nil]`): admitted for `[]` only, which returns
   `ok` and leaves the world unchanged (`init:do_load_modules/3` after filtering the image's loaded
   modules). A prepared-code list or any other argument fail-stops at the gate.
-* `erlang:system_flag/2` (`b_system_flag`, `bif.rs:3873`, not yet admitted): to be admitted for `system_logger` only.
+* `erlang:system_flag/2` (`b_system_flag`, `bif.rs:3873`, argument row `[Atom system_logger, Any]`): admitted for `system_logger` only.
   `system_logger::set` (`system_logger.rs:23-31`) swaps the runtime's log target and returns the
   old one (`logger` initially); a receiver that is not `logger`, `undefined` or a local pid raises
   `badarg` (`:28`). The target receives the runtime's own error reports of **other** processes:
   `report_error` skips a report about the receiver itself (`system_logger.rs:76`), so the call
   causes no signal to the calling process; reports from other processes are arrivals (S1 / F2).
   Other flags fail-stop at the gate.
+
+Port family (family 11; lead ruling 12-17 12:08 (a), RC): **audited, not admitted.** `hello`'s OTP boot
+makes 13 port calls (hello88, measured 12-16): `erlang:open_port/2` ×2, `erts_internal:port_control/3`
+×7, `erts_internal:port_command/3` ×1, `erlang:port_close/1` ×1, `erlang:port_set_data/2` ×1,
+`erlang:ports/0` ×1. Their values are representable (`FullRepr.port`, L1's port constructor), but the
+family is outside this list's premise: `open_port/2` links the caller and the new port
+(`beamrt/src/port.rs:195` `links: vec![owner]`; `p.add_link(port, None)` per driver kind, `:802` /
+`:884` / `:937` / `:970` / `:1023` / `:1398`), and the port then delivers `{Port, {data, _}}` to its
+owner (`deliver_data`, `:2283`) and `{'EXIT', Port, Reason}` to its links (`exit_signal`, `:2132`, through
+`close_with`, `:2171`, and `driver_exit`, `:2103`): signals and arrivals the caller caused, which
+F0 excludes (above). Admission waits for F2's arrival / signal model with a peer that may be a port
+(Front C, with NO-EXIT-SIGNAL) and is the SCOPE-REJECT row `PORT-FAMILY-F2`. Until then a certified
+image ends the instance at the first of these calls (`fatal::gated`). Measured shapes (beamc and OTP
+29.1.2 on the same arguments; 13 of 13 equal since #1822 gave `inet_gethost` its aliases):
+* `open_port({spawn_driver, "udp_inet"}, [binary])` and
+  `open_port({spawn_executable, ".../inet_gethost"}, [overlapped_io, {args, ["4"]}, {packet, 4}, eof, binary])`:
+  a port;
+* `port_set_data(UdpPort, inet_udp)`: `true`;
+* `port_control(UdpPort, Op, Args)` for the seven `udp_inet` operations `hello` uses
+  (`66167553 [1,2,[2]]`, `66167558 [1,[0,0],0,0,0,0]`, `66167559 [22,[0,0,0,1]]` and `[]`,
+  `66167560 [3,[]]`, `66167564 []`, `66167576 [1]`): a byte list whose first byte is the reply tag
+  (`1` = ok, followed by the reply bytes);
+* `ports()`: a list of ports;
+* `port_close(UdpPort)`: `true`, no `'EXIT'` to the caller (it is unlinked first, `port.rs:1931-1948`);
+* `port_command(GethostPort, [<<0,0,0,1,1,1>>, "localhost", 0], [])`: `true`; the reply arrives as
+  `{GethostPort, {data, Bin}}`.
+Two admitted argument rows (#1772) also subscribe the caller to later messages, and are not this kind
+of arrival in a certified hello: `process_flag(monitor_nodes | {monitor_nodes, _}, true)` subscribes to
+`nodeup` / `nodedown`, which arrive only when a node connects or disconnects, and hello's measured
+run starts no distribution (no `-name` / `-sname` boot argument, no connection made; a certified
+build can still be given one through `--boot-arg`); `os:set_signal(sigcont
+| sigwinch, handle)` turns a later OS signal into a message to `erl_signal_server`, a process other
+than the caller, so it is that process's arrival, not one the calling process caused itself. Both are
+statements about the run, not about the BIF: their Lean rows (#1790) are where the model must say so.
+**Exclusion clause** (a precondition of the admission, stated now): no term that reaches compiled code
+through a port may be an export fun naming `erlang:apply/2,3` or a fun of a module outside the image
+(its code is not in the closed world). The only decoding of port-supplied bytes into terms is the
+`inet` driver's send tag (`beamrt/src/net/prim_inet.rs:458` `build_write_reply`, `:505`
+`decode_send_tag`, `dist::etf::decode`). **That decoder accepts both today** (`dist/etf.rs:1276`
+`EXPORT_EXT`, `:1367` `NEW_FUN_EXT`), so the clause does not hold by construction: the admission must
+first make `decode_send_tag` refuse a tag holding either in a certified image (`badarg`, the answer
+it already gives to a malformed tag), with an OTP 29.1.2 probe of what OTP does with such a tag and a
+`docs/OTP29_CONFORMANCE.md` row if it differs. The tag is the caller's own term echoed back, so the
+refusal changes only programs that send a fun as an `inet` send tag. On hello88 the path is not
+reached (`hello`'s one `port_command` is on the `inet_gethost` spawn port, not on an `inet` driver
+port).
 -/
 namespace BeamcProofs.Spec
 
