@@ -78,7 +78,9 @@ elimination. The [certified build](#certified-build) uses a narrower pipeline.
 - Every control-flow cycle charges reductions. When `reds_left` reaches zero
   the process yields. Native code pins the counter in `r14` or `x27`. Wasm
   uses `ProcessCtx.reds_left`. The design targets 100,000 concurrent processes
-  and p99 scheduling latency at or below 20 µs.
+  and p99 scheduling latency at or below 20 µs. The [soft real-time
+  measurements](#soft-real-time-under-load) below cover message delivery
+  and timer wakeups, which include more than scheduling alone.
 - The runtime implements EEP-76 priority messages, `recv_marker`, ETS, ports,
   distribution and the External Term Format (ETF).
 - Native targets support OTP 29's `erl_nif` C ABI (NIF 2.18) for dynamic
@@ -487,6 +489,59 @@ Each bar is the geometric mean of ten equally weighted ratios. BEAM is
 1.00× in each suite. A value of 2.00× means twice the throughput or half
 the elapsed time. The tables below give the underlying measurements.
 
+### Soft real-time under load
+
+A process running a tight Erlang loop shares one scheduler with the processes
+we time. Pinning the runtime to one logical CPU leaves no spare core to run
+the receiver. The loop must give other processes a turn.
+
+We ran the [Erlang latency probe](crates/beamc-bench/erl/beamc_bench.erl)
+on 2026-12-17 with [beamc v2026.12.25](https://github.com/AFK-surf/beamc/releases/tag/v2026.12.25)
+and OTP 29.1.2 BEAM (JIT). Both used the same `.beam` file on an Ubuntu 24.04 VM
+with 12 vCPUs (Intel Xeon at 2.20 GHz). We alternated which runtime ran
+first over five rounds. Each run started a fresh runtime and collected
+1,000 samples per metric after a 50 ms warmup.
+
+All times are in microseconds. Each percentile column gives the median
+of five per-round percentiles. The range shows the lowest and highest
+p99 across runs. The maximum is the largest of all 5,000 observations
+for that metric and runtime.
+
+| Metric | Runtime | p50 | p95 | p99 | p99 range | Maximum |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| One way | beamc | 2.3 | 3.1 | 9.4 | 8.3–12.0 | 127.7 |
+| One way | BEAM | 14.0 | 15.8 | 20.9 | 20.2–29.6 | 67.4 |
+| Round trip | beamc | 3.8 | 4.5 | 8.7 | 8.2–10.5 | 62.3 |
+| Round trip | BEAM | 27.1 | 32.9 | 44.2 | 41.5–45.8 | 87.0 |
+| Timer offset | beamc | -0.1 | 1.1 | 1.6 | 1.3–3.7 | 10.4 |
+| Timer offset | BEAM | 999.7 | 1,009.2 | 1,012.6 | 1,011.5–1,012.8 | 1,081.5 |
+
+- **One way** measures the time from the sender's timestamp to the receiver
+  reading the message. The sender waits with `receive after 1` between sends.
+- **Round trip** times a message and its reply. The sender yields for about
+  200 µs between samples, outside the timed interval.
+- **Timer offset** is elapsed time for `receive after 1` minus 1 ms.
+  The runtimes use millisecond timers. Tick alignment can give a negative
+  offset. This measurement includes timer granularity and scheduling.
+
+The one-way and round-trip tests use different send intervals and separate
+samples. A round trip can therefore have a lower p99 than a one-way send.
+In this workload beamc had a lower one-way p99 than BEAM but a higher
+maximum. Soft real-time scheduling provides no fixed deadline. Long native
+calls and OS scheduling can delay a process.
+
+To reproduce one round on Linux with OTP 29 and the beamc release on
+`PATH`, pick an available logical CPU (we used CPU 2).
+
+```sh
+erlc crates/beamc-bench/erl/beamc_bench.erl
+lists=$(erl -noshell -eval 'io:put_chars(code:which(lists)), halt().')
+beamc --emit exe -o probe beamc_bench.beam "$lists"
+BEAMRT_SCHEDULERS=1 taskset -c 2 ./probe p99_preempt_latency 1
+taskset -c 2 erl +S 1:1 -noshell -pa . \
+  -eval 'beamc_bench:main(["p99_preempt_latency","1"]), halt().'
+```
+
 ### Netbench
 
 The 2026-12-17 netbench run used beamc [`d17ede53`](https://github.com/AFK-surf/beamc/commit/d17ede53cc24316b3fa73bbc1b71830113014b0b)
@@ -542,7 +597,7 @@ all three rounds. Gateway throughput also varied across rounds.
 #### Tail latency
 
 Milliseconds at p99, lower is better. Pub/sub measures cross-node deliveries.
-The two gateway rows measure fast requests so that delays behind heavy work
+The gateway rows measure fast requests so that delays behind heavy work
 are visible. The README throughput chart does not include latency.
 
 | CPU load | Workload | beamc | BEAM | Go | Node.js | Bun |
@@ -557,6 +612,19 @@ are visible. The README throughput chart does not include latency.
 | Contended | Raft log | 4.154 | 6.130 | 4.698 | 5.854 | 4.586 |
 | Contended | Gateway | 8.523 | 10.902 | 10.252 | 23.416 | 8.358 |
 | Contended | Gateway burst | 10.219 | 60.152 | 41.703 | 143.364 | 34.050 |
+
+In each gateway burst round, 5,683 requests were fast and 317 were CPU-heavy.
+The table below gives the median p99 for the heavy requests in those same
+rounds, in milliseconds.
+
+| CPU load | Workload | beamc | BEAM | Go | Node.js | Bun |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Normal | Gateway burst, heavy | 102.840 | 130.582 | 19.465 | 71.671 | 12.227 |
+| Contended | Gateway burst, heavy | 275.716 | 226.996 | 55.078 | 202.043 | 41.212 |
+
+Under contention, beamc's p99 was 83% lower than BEAM's for fast requests
+and 21% higher for heavy requests. These are end-to-end request times.
+They include queueing, network I/O and application work.
 
 ### Computer Language Benchmarks Game
 

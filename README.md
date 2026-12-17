@@ -1,24 +1,22 @@
 # beamc
 
-beamc compiles Erlang/OTP 29 bytecode ahead of time into **native executables
-or WebAssembly**. Start with the `.beam` files your Erlang, Elixir, Gleam or
-LFE build already produces.
+beamc is an ahead-of-time compiler for Erlang/OTP 29 bytecode. It turns
+the `.beam` files from your Erlang, Elixir, Gleam or LFE project into
+**a standalone executable or a WebAssembly module**.
 
-- **Ship one executable** on Linux, macOS or OpenBSD. The runtime is included.
-  You can [bundle OTP boot scripts and `priv/` assets](DESIGN.md#otp-releases)
+- **Soft real-time scheduling.** A busy Erlang process yields so others
+  can handle messages and timers. With a tight loop running on the same
+  CPU, we measured [**9.4 µs at p99** for one-way message delivery](DESIGN.md#soft-real-time-under-load).
+- **Erlang concurrency.** Lightweight processes have their own mailboxes,
+  heaps and garbage collection. Share data across processes with ETS.
+- **Single-binary deployment.** Ship to Linux, macOS or OpenBSD without
+  installing Erlang on the target. You can
+  [bundle OTP boot scripts and assets](DESIGN.md#otp-releases)
   and [link native extensions](DESIGN.md#static-nifs-and-embedded-files).
-  No Erlang installation is needed on the target.
-- **Keep lightweight processes, mailboxes, timers and ETS.** A busy process
-  yields to others. Garbage collection can pause one process while others run.
-- **Run in browsers, Node.js, Bun or Cloudflare Workers** with
+- **WebAssembly.** Run in browsers, Node.js, Bun or Cloudflare Workers with
   [`@beamc/wasm`](https://github.com/AFK-surf/beamc/blob/main/js/beamc-wasm/README.md).
   In the [Durable Object example](https://github.com/AFK-surf/beamc/tree/main/examples/wasm-workers),
   an Erlang process receives POST bodies and runs timers between requests.
-
-Supply all modules at build time. Dynamic BEAM loading and hot code upgrades
-are unsupported. See the
-[OTP compatibility report](https://github.com/AFK-surf/beamc/blob/main/docs/OTP29_CONFORMANCE.md)
-for known gaps. Formal verification is in progress.
 
 ## Try it
 
@@ -38,11 +36,18 @@ beamc --emit exe -o hello hello.beam
 
 ## Benchmarks
 
-beamc delivered higher throughput than BEAM in 9 of 10 netbench cases.
-In our CLBG run, Go was fastest overall, followed by Bun and beamc.
+Each bar shows the geometric mean across ten tests relative to BEAM.
 CLBG timings include startup and I/O.
-Each suite used one machine. Hardware and beamc revisions differed between suites.
 
 ![Netbench throughput and CLBG speed relative to BEAM. beamc 1.59× and 3.01×, Go 1.51× and 7.81×, Node.js 0.55× and 2.49×, Bun 0.88× and 4.02×.](docs/benchmarks.svg)
 
-[Results and methodology](DESIGN.md#benchmarks) · [Build from source](DESIGN.md#build-from-source) · [Compiler design](DESIGN.md) · [MIT license](LICENSE)
+[Benchmark details](DESIGN.md#benchmarks) · [Latency under load](DESIGN.md#tail-latency)
+
+## Status
+
+Supply all modules at build time. Dynamic BEAM loading and hot code upgrades
+are unsupported. See the
+[OTP compatibility report](https://github.com/AFK-surf/beamc/blob/main/docs/OTP29_CONFORMANCE.md)
+for known gaps. Formal verification is in progress.
+
+[Build from source](DESIGN.md#build-from-source) · [Compiler design](DESIGN.md) · [MIT license](LICENSE)
