@@ -687,4 +687,115 @@ theorem walk_end {s : opt_verify.seg.Segment} {ch : Slice Std.U32} {tr : List (N
     obtain ⟨-, rfl⟩ := hev
     exact hf
 
+
+/-- **A run's trace is determined by its arms.** -/
+theorem armRun_func {s : opt_verify.seg.Segment} {st : Nat} {a1 : List Std.U32}
+    {t1 : List (Nat × Nat)} (r1 : ArmRun s st a1 t1) :
+    ∀ {a2 t2}, ArmRun s st a2 t2 → a1 = a2 → t1 = t2 := by
+  induction r1 with
+  | stop hs hk =>
+    intro a2 t2 r2 he
+    cases r2 with
+    | stop => rfl
+    | fail hs' hk' _ => rw [hs] at hs'; cases hs'; rw [hk] at hk'; cases hk'
+    | pass hs' hk' _ _ => rw [hs] at hs'; cases hs'; rw [hk] at hk'; cases hk'
+    | float hs' hk' _ _ => rw [hs] at hs'; cases hs'; rw [hk] at hk'; cases hk'
+    | branch hs' hk' _ _ => rw [hs] at hs'; cases hs'; rw [hk] at hk'; cases hk'
+    | plain hs' hk' _ => rw [hs] at hs'; cases hs'; rw [hk] at hk'; exact hk'.elim
+  | fail hs hk hf =>
+    intro a2 t2 r2 he
+    cases r2 with
+    | stop hs' hk' => rw [hs] at hs'; cases hs'; rw [hk] at hk'; cases hk'
+    | fail => rfl
+    | pass => (first | (simp at he; done) | (have h' := congrArg (fun l : List Std.U32 => l.head?.map (·.val)) he; simp at h'))
+    | float hs' _ hf' _ => rw [hs] at hs'; cases hs'; exact absurd hf' hf
+    | branch hs' hk' _ _ => rw [hs] at hs'; cases hs'; rw [hk] at hk'; cases hk'
+    | plain hs' hk' _ => rw [hs] at hs'; cases hs'; rw [hk] at hk'; exact hk'.elim
+  | pass hs hk hf r ih =>
+    intro a2 t2 r2 he
+    cases r2 with
+    | stop hs' hk' => rw [hs] at hs'; cases hs'; rw [hk] at hk'; cases hk'
+    | fail => (first | (simp at he; done) | (have h' := congrArg (fun l : List Std.U32 => l.head?.map (·.val)) he; simp at h'))
+    | pass hs' _ _ r' =>
+      rw [hs] at hs'; cases hs'
+      simp only [List.cons.injEq, true_and] at he
+      rw [ih r' he]
+    | float hs' _ hf' _ => rw [hs] at hs'; cases hs'; exact absurd hf' hf
+    | branch hs' hk' _ _ => rw [hs] at hs'; cases hs'; rw [hk] at hk'; cases hk'
+    | plain hs' hk' _ => rw [hs] at hs'; cases hs'; rw [hk] at hk'; exact hk'.elim
+  | float hs hk hf r ih =>
+    intro a2 t2 r2 he
+    cases r2 with
+    | stop hs' hk' => rw [hs] at hs'; cases hs'; rw [hk] at hk'; cases hk'
+    | fail hs' _ hf' => rw [hs] at hs'; cases hs'; exact absurd hf hf'
+    | pass hs' _ hf' _ => rw [hs] at hs'; cases hs'; exact absurd hf hf'
+    | float hs' _ _ r' =>
+      rw [hs] at hs'; cases hs'
+      rw [ih r' he]
+    | branch hs' hk' _ _ => rw [hs] at hs'; cases hs'; rw [hk] at hk'; cases hk'
+    | plain hs' hk' _ => rw [hs] at hs'; cases hs'; rw [hk] at hk'; exact hk'.elim
+  | branch hs hk ha r ih =>
+    intro a2 t2 r2 he
+    cases r2 with
+    | stop hs' hk' => rw [hs] at hs'; cases hs'; rw [hk] at hk'; cases hk'
+    | fail hs' hk' _ => rw [hs] at hs'; cases hs'; rw [hk] at hk'; cases hk'
+    | pass hs' hk' _ _ => rw [hs] at hs'; cases hs'; rw [hk] at hk'; cases hk'
+    | float hs' hk' _ _ => rw [hs] at hs'; cases hs'; rw [hk] at hk'; cases hk'
+    | branch hs' hk' ha' r' =>
+      rw [hs] at hs'; cases hs'; rw [hk] at hk'; cases hk'
+      simp only [List.cons.injEq] at he
+      obtain ⟨rfl, ht⟩ := he
+      rw [ih r' ht]
+    | plain hs' hk' _ => rw [hs] at hs'; cases hs'; rw [hk] at hk'; exact hk'.elim
+  | plain hs hk r ih =>
+    intro a2 t2 r2 he
+    cases r2 with
+    | stop hs' hk' => rw [hs] at hs'; cases hs'; rw [hk'] at hk; exact hk.elim
+    | fail hs' hk' _ => rw [hs] at hs'; cases hs'; rw [hk'] at hk; exact hk.elim
+    | pass hs' hk' _ _ => rw [hs] at hs'; cases hs'; rw [hk'] at hk; exact hk.elim
+    | float hs' hk' _ _ => rw [hs] at hs'; cases hs'; rw [hk'] at hk; exact hk.elim
+    | branch hs' hk' _ _ => rw [hs] at hs'; cases hs'; rw [hk'] at hk; exact hk.elim
+    | plain hs' _ r' =>
+      rw [hs] at hs'; cases hs'
+      rw [ih r' he]
+
+/-- **The end cut of a path's trace** (`find_cut` of the tgt end label, as the checker computes it):
+the trace's last step is an `End` step whose segment end is an edge to `gb`, and `find_cut` of
+`gb` is `ec`. -/
+def EndCutIs (cut : opt_verify.cut.CutCert) (s : opt_verify.seg.Segment) (tr : List (Nat × Nat))
+    (ec : Nat) : Prop :=
+  ∃ (stU gb ecU : Std.U32) (args : alloc.vec.Vec Std.U32),
+    tr.getLast? = some (stU.val, 0) ∧
+    certcheck_mach.end_of s stU = ok (some (.Edge gb args)) ∧
+    opt_verify.cut.find_cut (alloc.vec.Vec.deref cut.cuts) gb = ok ecU ∧
+    ec = (UScalar.cast .Usize ecU).val
+
+theorem endCutIs_unique {cut : opt_verify.cut.CutCert} {s : opt_verify.seg.Segment}
+    {tr : List (Nat × Nat)} {a b : Nat} (ha : EndCutIs cut s tr a) (hb : EndCutIs cut s tr b) :
+    a = b := by
+  obtain ⟨st1, gb1, e1, ar1, hl1, he1, hf1, rfl⟩ := ha
+  obtain ⟨st2, gb2, e2, ar2, hl2, he2, hf2, rfl⟩ := hb
+  rw [hl1] at hl2
+  simp only [Option.some.injEq, Prod.mk.injEq, and_true] at hl2
+  have hst : st1 = st2 := UScalar.eq_of_val_eq hl2
+  subst hst
+  rw [he1] at he2
+  simp only [Result.ok.injEq, Option.some.injEq, opt_verify.seg.SegEnd.Edge.injEq] at he2
+  obtain ⟨rfl, -⟩ := he2
+  rw [hf1] at hf2
+  cases Result.ok_injective hf2
+  rfl
+
+open Classical in
+/-- The end cut of trace `tr` (`0` when it has none: a path ending in an exit, not at a cut). -/
+noncomputable def endCutOfTrace (cut : opt_verify.cut.CutCert) (s : opt_verify.seg.Segment)
+    (tr : List (Nat × Nat)) : Nat :=
+  if h : ∃ ec, EndCutIs cut s tr ec then h.choose else 0
+
+theorem endCutOfTrace_eq {cut : opt_verify.cut.CutCert} {s : opt_verify.seg.Segment}
+    {tr : List (Nat × Nat)} {ec : Nat} (h : EndCutIs cut s tr ec) : endCutOfTrace cut s tr = ec := by
+  unfold endCutOfTrace
+  rw [dif_pos ⟨ec, h⟩]
+  exact endCutIs_unique (Classical.choose_spec ⟨ec, h⟩) h
+
 end BeamcProofs.CertCheck.CutEndLabel
