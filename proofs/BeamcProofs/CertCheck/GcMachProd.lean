@@ -26,6 +26,7 @@ only the carried root slots (`gcState`'s `mem := carry`), so `GcMach` reads noth
 -/
 
 namespace BeamcProofs.CertCheck.GcMachProd
+variable {ub : Nat → Bool}
 
 open Aeneas Aeneas.Std Result
 open BeamcCore.CertCheck
@@ -54,7 +55,7 @@ noncomputable def relocW (A : WArena) (E : WEnv) (g : BitVec 64 → BitVec 64)
 /-- **What a collection point did** (`GcSite` v4), at the checker's base `(ar1, st1)` (after
 `apply_gc`'s loop 0) and its collected state `st'`. -/
 structure GcSite (Zn Zn' : Zones) (R R' : Reads) (hv hv' : BeamcProofs.Sim.HeapView)
-    (roots kept : Slice opt_verify.seg.Loc)
+    (roots saved : Slice opt_verify.seg.Loc)
     (ar1 : Arena) (st1 st' : Coh.MState) : Prop where
   /-- The roots move by one word-level function `g`, keeping their values (in a new view);
   immediates are fixed; the term words the collected state names lie in the new heap zone.
@@ -81,8 +82,8 @@ structure GcSite (Zn Zn' : Zones) (R R' : Reads) (hv hv' : BeamcProofs.Sim.HeapV
       (∀ b k w, 0 < w.val → TermWord b k w st' → ((wArena ar1)[b.val]?.any isValueNode) = true →
         (relocW (wArena ar1) E g ρ b.val + k.bv).toNat + w.val ≤ 2 ^ 64 ∧
         Zn'.heap (relocW (wArena ar1) E g ρ b.val + k.bv).toNat w.val)
-  /-- A `kept` register keeps its word (a CSR the event preserves, not a root). -/
-  keptReg : ∀ r : U32, certcheck_mach.loc_in kept (.Reg r) = ok true → R'.reg r.val = R.reg r.val
+  /-- A `saved` register (`kept`, and the callee-saved registers) keeps its word. -/
+  keptReg : ∀ r : U32, certcheck_mach.loc_in saved (.Reg r) = ok true → R'.reg r.val = R.reg r.val
   /-- The stack and `ctx` zones are the old ones. -/
   stack : Zn'.stack = Zn.stack
   ctx : Zn'.ctx = Zn.ctx
@@ -98,8 +99,8 @@ def ImmLit (A : WArena) (ep : Nat) (n : Nat) (pol : Bool) : Prop :=
 
 /-- **The literals that survive an epoch boundary** (`filter_lits`, NODE-ID 4): each GC-stable or
 a relocation-invariant tag test. -/
-def LitsKept (A : WArena) (ep : Nat) (lits : certcheck_word.Lits) : Prop :=
-  ∀ p ∈ lits.v.val, Stable A ep p.1.val ∨ ImmLit A ep p.1.val p.2
+def LitsKept (A : WArena) (ep : Nat) (ub : Nat → Bool) (lits : certcheck_word.Lits) : Prop :=
+  ∀ p ∈ lits.v.val, Stable A ep ub p.1.val ∨ ImmLit A ep p.1.val p.2
 
 /-- A word some root held before the collection (a root register's, a root slot's at its
 address), or an immediate-tagged one: the words whose value the collection keeps. -/
@@ -109,293 +110,13 @@ def HeldW (R : Reads) (A : WArena) (E : WEnv) (ρ : Nat → BitVec 64)
   (∃ ad wd, opt_verify.seg.Loc.Mem ad wd ∈ roots.val ∧ R.mem.read64 (evalC A E ρ R ad.val) = w) ∨
   w &&& 3#64 = 3#64
 
-/-! ## The register loop gives each clobbered register its own `Fresh` -/
-
 local macro "okc " h:ident : tactic =>
   `(tactic| first
     | (have h' := Result.ok_injective $h:ident; cases h')
     | (simp at $h:ident))
 
-/-- The register loop's invariant for fresh nodes: every register's node is below `L1` (an old
-node) or a node of the arena no other register holds. -/
-def FreshInv (L1 : Nat) (ar : Arena) (regs : List (U32 × U32)) : Prop :=
-  L1 ≤ ar.nodes.val.length ∧ (ar.overflow = false → ∀ (j : Nat) (e : U32 × U32), regs[j]? = some e →
-    e.2.val < L1 ∨ (e.2.val < ar.nodes.val.length ∧
-      ∀ (j' : Nat) (e' : U32 × U32), regs[j']? = some e' → e'.2 = e.2 → j' = j))
-
-theorem freshInv_step {roots kept : Slice opt_verify.seg.Loc} {L1 : Nat}
-    (s s' : Arena × Coh.MState × Bool × Usize) (inv : FreshInv L1 s.1 s.2.1.regs.val)
-    (step : certcheck_mach.apply_gc_loop1.body roots kept s.1 s.2.1 s.2.2.1 s.2.2.2 =
-      ok (ControlFlow.cont s')) :
-    FreshInv L1 s'.1 s'.2.1.regs.val := by
-  obtain ⟨ar, st, o, r⟩ := s
-  obtain ⟨hL, hinv⟩ := inv
-  dsimp only at hL hinv
-  unfold certcheck_mach.apply_gc_loop1.body at step
-  try dsimp only at step
-  split at step
-  case isFalse => okc step
-  obtain ⟨⟨i1, i2⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-  obtain ⟨b, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-  obtain ⟨asr, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-  obtain ⟨kp, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-  obtain ⟨o2, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-  obtain ⟨⟨arN, v⟩, hv, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-  obtain ⟨r1, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-  okc step
-  split at hv
-  · okc hv
-    exact ⟨hL, hinv⟩
-  · obtain ⟨⟨i3, arF⟩, hf, hv⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hv
-    obtain ⟨⟨⟨i4, x4⟩, back⟩, hm, hv⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hv
-    okc hv
-    obtain ⟨hix2, -, hset⟩ := BeamcProofs.CertCheck.ApplyGc.vec_index_mut_ok' hm
-    obtain ⟨fpre, fov, -⟩ := BeamcProofs.CertCheck.Rebuild.fresh_grow hf
-    have hset' := hset (i4, i3)
-    dsimp only at hset' ⊢
-    refine ⟨le_trans hL fpre.length_le, fun hno j e hj => ?_⟩
-    have hno' : ar.overflow = false := by
-      cases hh : ar.overflow
-      · rfl
-      · rw [fov hh] at hno; cases hno
-    obtain ⟨hid, hnodes⟩ := BeamcProofs.CertCheck.SubstState.fresh_node hf hno
-    have hlenN := congrArg List.length hnodes
-    simp only [List.length_append, List.length_singleton] at hlenN
-    have hall := hinv hno'
-    have lowAll : ∀ (j : Nat) (e : U32 × U32), st.regs.val[j]? = some e →
-        e.2.val < ar.nodes.val.length := by
-      intro j e h
-      rcases hall j e h with h' | ⟨h', -⟩
-      · omega
-      · exact h'
-    rw [hset', List.getElem?_set] at hj
-    by_cases hjr : r.val = j
-    · subst hjr
-      rw [if_pos rfl, if_pos hix2] at hj
-      cases hj
-      refine .inr ⟨by rw [hlenN, hid]; omega, fun j' e' hj' he' => ?_⟩
-      rw [hset', List.getElem?_set] at hj'
-      by_cases hj'r : r.val = j'
-      · exact hj'r.symm
-      · rw [if_neg hj'r] at hj'
-        have := lowAll j' e' hj'
-        rw [he'] at this
-        dsimp only at this
-        omega
-    · rw [if_neg hjr] at hj
-      rcases hall j e hj with h | ⟨h, hu⟩
-      · exact .inl h
-      · refine .inr ⟨by omega, fun j' e' hj' he' => ?_⟩
-        rw [hset', List.getElem?_set] at hj'
-        by_cases hj'r : r.val = j'
-        · subst hj'r
-          rw [if_pos rfl, if_pos hix2] at hj'
-          cases hj'
-          dsimp only at he'
-          rw [← he', hid] at h
-          omega
-        · rw [if_neg hj'r] at hj'
-          exact hu j' e' hj' he'
-
-/-- **A clobbered register's `Fresh` is its own** (`apply_gc_loop1`): in the collected registers,
-a node at or past the base arena's length is held by one entry only. -/
-theorem loop1_fresh {roots kept : Slice opt_verify.seg.Loc} {ar1 ar2 : Arena} {st1 : Coh.MState}
-    {ok1 : Bool} {v : alloc.vec.Vec (U32 × U32)} {t : _}
-    (below : ∀ e ∈ st1.regs.val, e.2.val < ar1.nodes.val.length)
-    (h : certcheck_mach.apply_gc_loop1 ar1 st1 roots kept ok1 0#usize = ok (ar2, v, t))
-    (no : ar2.overflow = false) :
-    ∀ e1 ∈ v.val, ∀ e2 ∈ v.val, ar1.nodes.val.length ≤ e1.2.val → e1.2 = e2.2 → e1.1 = e2.1 := by
-  unfold certcheck_mach.apply_gc_loop1 at h
-  have post := BeamcProofs.Opt.Escape.loop_success
-    (fun (x : Arena × Coh.MState × Bool × Usize) =>
-      certcheck_mach.apply_gc_loop1.body roots kept x.1 x.2.1 x.2.2.1 x.2.2.2)
-    (fun x => FreshInv ar1.nodes.val.length x.1 x.2.1.regs.val)
-    (fun y => FreshInv ar1.nodes.val.length y.1 y.2.1.val)
-    (fun s s' inv step => freshInv_step s s' inv step) ?_ _ _ ?_ h
-  · intro e1 he1 e2 he2 hl heq
-    obtain ⟨j1, hj1⟩ := List.mem_iff_getElem?.mp he1
-    obtain ⟨j2, hj2⟩ := List.mem_iff_getElem?.mp he2
-    rcases post.2 no j1 e1 hj1 with h1 | ⟨-, hu⟩
-    · omega
-    · have := hu j2 e2 hj2 heq.symm
-      subst this
-      rw [hj1] at hj2
-      cases hj2
-      rfl
-  · intro x y inv step
-    obtain ⟨ar, st, o, r⟩ := x
-    unfold certcheck_mach.apply_gc_loop1.body at step
-    try dsimp only at step
-    split at step
-    · obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-      obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-      obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-      obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-      obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-      obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-      obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-      okc step
-    · okc step
-      exact inv
-  · refine ⟨le_rfl, fun _ j e hj => .inl (below e (List.mem_of_getElem? hj))⟩
-
-/-! ## A carried value node is a write of the epoch -/
-
-/-- `mem_read`'s result: a write's value node, or a node that is no value node (a load). -/
-theorem mem_read_origin {ar ar1 : Arena} {st : Coh.MState} {a : U32} {wd : U8} {x1 : U32}
-    (h : certcheck_mach.mem_read ar st a wd = ok (x1, ar1)) (hne : x1 ≠ ssa_sym.sym.NONE)
-    (no : ar1.overflow = false) :
-    (∃ e ∈ st.mem.val, e.2.2 = x1) ∨ ∃ w, (wArena ar1)[x1.val]? = some w ∧ isValueNode w = false := by
-  unfold certcheck_mach.mem_read at h
-  obtain ⟨out, dn, hloop, h⟩ := BeamcProofs.CertCheck.Rebuild.bind2 h
-  have spec := BeamcProofs.CertCheck.MemRead.mem_read_loop_spec hloop
-  split at h
-  · rename_i hdn
-    okc h
-    obtain ⟨k, hk, hkv, -⟩ := spec.1 (by simpa using hdn) hne
-    exact .inl ⟨_, List.getElem_mem hk, hkv⟩
-  · obtain ⟨i1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    obtain ⟨e, ar2, -, h⟩ := BeamcProofs.CertCheck.Rebuild.bind2 h
-    right
-    split at h
-    · obtain ⟨-, -, hnode⟩ := BeamcProofs.CertCheck.ArenaFacts.intern_ok h
-      exact ⟨_, BeamcProofs.CertCheck.PathValBridge.w_of (hnode no), rfl⟩
-    · obtain ⟨i2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      obtain ⟨i3, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      obtain ⟨-, -, hnode⟩ := BeamcProofs.CertCheck.ArenaFacts.intern_ok h
-      exact ⟨_, BeamcProofs.CertCheck.PathValBridge.w_of (hnode no), by
-        simp only [ofExtractedLeaf, decodeLeaf]
-        split_ifs <;> simp [ofExtracted, isValueNode]⟩
-
-/-- Loop 0's invariant for carried value nodes. -/
-def CarryInv (mem0 : List (U32 × U8 × U32)) (s : Arena × Coh.MState × Bool ×
-    alloc.vec.Vec (U32 × U8 × U32) × Usize) : Prop :=
-  s.2.1.mem.val = mem0 ∧ (s.2.2.1 = true → s.1.overflow = false → ∀ e ∈ s.2.2.2.1.val,
-    (∃ e' ∈ mem0, e'.2.2 = e.2.2) ∨ ∃ w, (wArena s.1)[e.2.2.val]? = some w ∧ isValueNode w = false)
-
-/-- **A carried value node is a write of the epoch** (`apply_gc_loop0`: `mem_read` gives a write's
-value node or a load). -/
-theorem loop0_carry (R : Reads) {roots kept : Slice opt_verify.seg.Loc} {ar ar1 : Arena} {st st1 : Coh.MState}
-    {carry : alloc.vec.Vec (U32 × U8 × U32)}
-    (h : certcheck_mach.apply_gc_loop0 ar st roots kept true
-      (alloc.vec.Vec.new (U32 × U8 × U32)) 0#usize = ok (ar1, st1, true, carry))
-    (no : ar1.overflow = false) :
-    ∀ e ∈ carry.val, ((wArena ar1)[e.2.2.val]?.any isValueNode) = true →
-      ∃ e' ∈ st1.mem.val, e'.2.2 = e.2.2 := by
-  unfold certcheck_mach.apply_gc_loop0 at h
-  have post := BeamcProofs.Opt.Escape.loop_success
-    (fun (x : Arena × Coh.MState × Bool × alloc.vec.Vec (U32 × U8 × U32) × Usize) =>
-      certcheck_mach.apply_gc_loop0.body roots kept x.1 x.2.1 x.2.2.1 x.2.2.2.1 x.2.2.2.2)
-    (CarryInv st.mem.val)
-    (fun (y : Arena × Coh.MState × Bool × alloc.vec.Vec (U32 × U8 × U32)) =>
-      CarryInv st.mem.val (y.1, y.2.1, y.2.2.1, y.2.2.2, 0#usize))
-    ?_ ?_ _ _ ⟨rfl, fun _ _ e he => by simp at he⟩ h
-  · obtain ⟨hm, hc⟩ := post
-    dsimp only at hm hc
-    intro e he hv
-    rcases hc rfl no e he with ⟨e', he', heq⟩ | ⟨w, hw, hnv⟩
-    · exact ⟨e', by rw [hm]; exact he', heq⟩
-    · rw [hw] at hv; simp [hnv] at hv
-  · rintro ⟨ar', st', o, c, i⟩ s' ⟨hm, hc⟩ step
-    dsimp only at hm hc
-    unfold certcheck_mach.apply_gc_loop0.body at step
-    try dsimp only at step
-    obtain ⟨i3, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-    split at step
-    case isFalse => okc step
-    split at step
-    case isFalse => okc step
-    obtain ⟨l, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-    obtain ⟨⟨arN, stN, oN, cN⟩, hm', step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-    obtain ⟨i5, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-    okc step
-    cases l with
-    | Reg _ =>
-      try dsimp only at hm'
-      have e := Result.ok_injective hm'
-      simp only [Prod.mk.injEq] at e
-      obtain ⟨rfl, rfl, rfl, rfl⟩ := e
-      exact ⟨hm, hc⟩
-    | Flags =>
-      try dsimp only at hm'
-      have e := Result.ok_injective hm'
-      simp only [Prod.mk.injEq] at e
-      obtain ⟨rfl, rfl, rfl, rfl⟩ := e
-      exact ⟨hm, hc⟩
-    | Mem addr width =>
-      obtain ⟨⟨a, ar2, st2⟩, hs, hm'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hm'
-      change (if a = ssa_sym.sym.NONE then _ else _) = _ at hm'
-      have s2 : Step (ar', st') (ar2, st2) := (BeamcProofs.CertCheck.SubstState.substS R hs).1.1
-      have hm2 : st2.mem.val = st.mem.val := by rw [s2.2.2.2.1]; exact hm
-      have keep : o = true → ar2.overflow = false → ∀ e ∈ c.val, (∃ e' ∈ st.mem.val, e'.2.2 = e.2.2) ∨
-          ∃ w, (wArena ar2)[e.2.2.val]? = some w ∧ isValueNode w = false := by
-        intro ho hno e he
-        have hno' : ar'.overflow = false := by
-          cases hh : ar'.overflow
-          · rfl
-          · rw [s2.1.2 hh] at hno; cases hno
-        rcases hc ho hno' e he with h1 | ⟨w, hw, hnv⟩
-        · exact .inl h1
-        · exact .inr ⟨w, BeamcProofs.CertCheck.AddSound.prefix_getElem? (wArena_prefix s2.1.1) hw, hnv⟩
-      by_cases hane : a = ssa_sym.sym.NONE
-      · rw [if_pos hane] at hm'
-        have e := Result.ok_injective hm'
-        simp only [Prod.mk.injEq] at e
-        obtain ⟨rfl, rfl, rfl, rfl⟩ := e
-        exact ⟨hm2, fun h => by cases h⟩
-      rw [if_neg hane] at hm'
-      obtain ⟨b, -, hm'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hm'
-      obtain ⟨⟨a1, b1, v⟩, hab, hm'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hm'
-      have e := Result.ok_injective hm'
-      simp only [Prod.mk.injEq] at e
-      obtain ⟨rfl, rfl, rfl, rfl⟩ := e
-      cases b
-      · rw [if_neg (by simp)] at hab
-        have e := Result.ok_injective hab
-        simp only [Prod.mk.injEq] at e
-        obtain ⟨rfl, rfl, rfl⟩ := e
-        exact ⟨hm2, fun h => by cases h⟩
-      · rw [if_pos rfl] at hab
-        obtain ⟨⟨v1, ar3⟩, hr, hab⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hab
-        obtain ⟨⟨b2, v2⟩, hbv, hab⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hab
-        have e := Result.ok_injective hab
-        simp only [Prod.mk.injEq] at e
-        obtain ⟨rfl, rfl, rfl⟩ := e
-        have g3 := BeamcProofs.CertCheck.ApplyGcMem.mem_read_grows hr
-        obtain ⟨hoo, hcv⟩ := BeamcProofs.CertCheck.ApplyGcMem.slot_spec hbv
-        refine ⟨hm2, fun hb2 hno e he => ?_⟩
-        have hno2 : ar2.overflow = false := by
-          cases hh : ar2.overflow
-          · rfl
-          · rw [g3.2 hh] at hno; cases hno
-        have up : ∀ e ∈ c.val, (∃ e' ∈ st.mem.val, e'.2.2 = e.2.2) ∨
-            ∃ w, (wArena ar3)[e.2.2.val]? = some w ∧ isValueNode w = false := by
-          intro e he
-          rcases keep (hoo hb2) hno2 e he with h1 | ⟨w, hw, hnv⟩
-          · exact .inl h1
-          · exact .inr ⟨w, BeamcProofs.CertCheck.AddSound.prefix_getElem? (wArena_prefix g3.1) hw, hnv⟩
-        rcases hcv hb2 with hc2 | ⟨hc2, hv0, -⟩
-        · rw [hc2] at he; exact up e he
-        · rw [hc2] at he
-          simp only [List.mem_append, List.mem_singleton] at he
-          rcases he with he | rfl
-          · exact up e he
-          · rcases mem_read_origin hr hv0 hno with ⟨e', he', heq⟩ | h2
-            · exact .inl ⟨e', by rw [← hm2]; exact he', heq⟩
-            · exact .inr h2
-  · rintro ⟨ar', st', o, c, i⟩ y ⟨hm, hc⟩ step
-    dsimp only at hm hc
-    unfold certcheck_mach.apply_gc_loop0.body at step
-    try dsimp only at step
-    obtain ⟨i3, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-    split at step
-    · split at step
-      · obtain ⟨l, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-        obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-        obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-        okc step
-      · okc step; exact ⟨hm, hc⟩
-    · okc step; exact ⟨hm, hc⟩
+theorem unb_value {ub : Nat → Bool} {w : WNode} (h : unbVal ub w = true) : isValueNode w = true := by
+  cases w <;> simp_all [unbVal, isValueNode]
 
 /-- An immediate-tagged constant's word has both low tag bits set. -/
 theorem imm_tag {c : U64} (h : c &&& abi.TAG_PRIMARY_MASK = abi.TAG_PRIMARY_IMMED) :
@@ -408,34 +129,54 @@ theorem imm_tag {c : U64} (h : c &&& abi.TAG_PRIMARY_MASK = abi.TAG_PRIMARY_IMME
   apply BitVec.eq_of_toNat_eq
   simp [BitVec.toNat_and, Nat.mod_eq_of_lt hlt, hv]
 
+
 /-- **`GcMach` from the machine's collection.** At a `GcSite` whose checker states are the
-collection's (`GcOut`), with 8-byte root slots (`Slots8`), no `kept` slot, root slot addresses
-that are machine trees, not the flags leaf (T6: `sp_node`), the literals `filter_lits`
-keeps (`LitsKept`), root value nodes of the `Term` lane (#1717 `is_term_value`), and surviving
-term facts based on value nodes (`termsRooted`, RULES.md `TermFactsRooted`: R3 makes `gc_keeps_node`
-keep only root-held bases), the machine half of the walk's `Gc` step holds. -/
+collection's (`GcOut`), with 8-byte root slots (`Slots8`), GC-stable CSR homes (`HomesStable`),
+root slot addresses that are machine trees, not the flags leaf (T6: `sp_node`), the literals
+`filter_lits` keeps (`LitsKept`), the machine half of the walk's `Gc` step holds, given these
+named premises:
+
+* `termRoots`: a root register's or carried root slot's value node is of the `Term` lane
+  (#1754 `is_term_value`; TERMS-OK);
+* `unbLane` (UNBOXED-LANE): a value node `MState.unboxed` marks is not of the `Term` lane;
+* `addrNoVal` (SLOT-ADDR-NOVAL): a carried address reaches no value node (root slots and CSR
+  homes are `SpEntry`-relative);
+* `csrReg` / `csrHome` (CSR-KEEP / CSR-HOME, `gc_sound`): a register still holding an entry word
+  `Csr(k)`, and a carried CSR home slot, hold `E`'s entry word of `k` after the collection. -/
 theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Lits}
-    {ar : Arena} {st : Coh.MState} {roots kept : Slice opt_verify.seg.Loc} {room : U32}
-    {ar1 ar2 arF : Arena} {st1 st2 stF : Coh.MState}
-    (out : GcOut R lits ar st roots kept room ar1 st1 ar2 st2 arF stF)
-    (s8 : Slots8 roots kept) (keptNoMem : ∀ ad w, opt_verify.seg.Loc.Mem ad w ∉ kept.val)
+    {ar : Arena} {st : Coh.MState} {roots kept saved : Slice opt_verify.seg.Loc} {room : U32}
+    {en : Bool} {ar1 ar2 arF : Arena} {st1 st2 stF : Coh.MState}
+    (out : GcOut R lits ar st roots kept room en saved ar1 st1 ar2 st2 arF stF)
+    (s8 : Slots8 roots) (homes : HomesStable ar1 st1)
     (slotTree : ∀ ad w, opt_verify.seg.Loc.Mem ad w ∈ roots.val →
       MachTree (wArena ar1) ad.val ∧ isFlagsLeaf ((wArena ar1)[ad.val]?) = false)
-    (lk : LitsKept (wArena ar1) st2.epoch.val lits)
-    (termRoots : ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → ∀ x, StateNode st2 x →
-      ((wArena ar2)[x]?.any isValueNode) = true → ∀ t v, E.valNode x = some (t, v) → t = .Term)
-    (termsRooted : ∀ b ∈ st2.terms.val, ((wArena ar1)[b.val]?.any isValueNode) = true)
-    {hv hv' : BeamcProofs.Sim.HeapView} (site : GcSite Zn Zn' R R' hv hv' roots kept ar1 st1 st2) :
-    GcMach Zn Zn' R R' hv hv' lits roots kept ar1 st1 ar2 st2 := by
+    (lk : LitsKept (wArena ar1) st2.epoch.val (ApplyGc.ubS st1) lits)
+    (termRoots : ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ →
+      (∀ e ∈ st2.regs.val, certcheck_mach.loc_in roots (.Reg e.1) = ok true →
+        ((wArena ar2)[e.2.val]?.any isValueNode) = true → ∀ t v, E.valNode e.2.val = some (t, v) →
+        t = .Term) ∧
+      (∀ e ∈ st2.mem.val, ((wArena ar2)[e.2.2.val]?.any isValueNode) = true →
+        ∀ t v, E.valNode e.2.2.val = some (t, v) → t = .Term))
+    (unbLane : ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → ∀ i w, (wArena ar1)[i]? = some w →
+      unbVal (ApplyGc.ubS st1) w = true → ¬ TermNode (wArena ar1) E i)
+    (addrNoVal : ∀ e ∈ st2.mem.val, ∀ y w, Reaches (wArena ar1) e.1.val y →
+      (wArena ar1)[y]? = some w → isValueNode w = false)
+    (csrReg : ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → ∀ e ∈ st2.regs.val, ∀ k,
+      (wArena ar2)[e.2.val]? = some (.Csr k) → R'.reg e.1.val = (E.csr k.val).getD 0)
+    (csrHome : ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → ∀ e ∈ st2.mem.val, ∀ k,
+      (wArena ar1)[e.2.2.val]? = some (.Csr k) → R'.mem.read64 (ρ e.1.val) = (E.csr k.val).getD 0)
+    {hv hv' : BeamcProofs.Sim.HeapView} (site : GcSite Zn Zn' R R' hv hv' roots saved ar1 st1 st2) :
+    GcMach Zn Zn' R R' hv hv' lits roots saved ar1 st1 ar2 st2 := by
   classical
   intro fa ba rb E ρ φ hc opq cv lt ll vw
   obtain ⟨g, view', vle', gImm, gReg, gSlot, gImmV, gZone⟩ := site.move E ρ φ hc cv vw
-  obtain ⟨carry, v, ep, er, T, G, Z, rfl, hl0, hl1, -, -, -, hcar, g12, hlen, hreg, hG, hT, hZ, her,
-    hep, -⟩ := out
+  obtain ⟨sv, carry, v, ep, er, T, G, Z, -, -, rfl, hl2, -, -, -, hcar, g12, hlen, hreg, hG, hT, hZ,
+    her, hep, -⟩ := out
   obtain ⟨wf2, fu2, no2, sm2⟩ := fa
   have pre : ar1.nodes.val <+: ar2.nodes.val := g12.1
   have preW := wArena_prefix pre
   have nf := g12.2.2 no2
+  have no1 := no_back g12.2.1 no2
   have len1 : (wArena ar1).length = ar1.nodes.val.length := by simp [wArena]
   have old : ∀ {i : Nat}, i < ar1.nodes.val.length → (wArena ar2)[i]? = (wArena ar1)[i]? :=
     fun hi => wArena_getElem?_of_lt pre hi
@@ -451,6 +192,14 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
       obtain ⟨f, rfl⟩ := nf i hi nd hn
       rw [hn] at hw
       exact ⟨f, (Option.some.inj hw).symm⟩
+  have nt := unbLane E ρ φ hc
+  have notTermS : ∀ x, Stable (wArena ar1) st1.epoch.val (ApplyGc.ubS st1) x →
+      ¬ TermNode (wArena ar1) E x := by
+    intro x hs ht
+    obtain ⟨w, hw, hnv, -⟩ := hs x .refl
+    rcases hnv with hnv | hu
+    · obtain ⟨hv, -⟩ := ht; rw [hw] at hv; simp [hnv] at hv
+    · exact nt x w hw hu ht
   -- the new words
   let fW : Nat → BitVec 64 := fun i =>
     if h : ∃ e ∈ v.val, e.2.val = i then R'.reg (Classical.choose h).1.val else 0
@@ -475,13 +224,16 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
     rintro ⟨hv, -⟩
     rw [hw] at hv
     simp [hnv] at hv
+  have hub : UnbKeep (wArena ar1) (ApplyGc.ubS st1) fv ρ := by
+    intro i w hw hu
+    rw [fv_old (lt1 hw), relocW, if_neg (nt i w hw hu)]
   -- a register of the collected state: its entry in the base
   have regBase : ∀ e ∈ v.val, ∃ e0 ∈ st1.regs.val, e.1 = e0.1 ∧
-      ((e.2 = e0.2 ∧ Keep ar2 st1.epoch.val roots kept e) ∨
+      ((e.2 = e0.2 ∧ Keep ar2 st1.epoch.val st1 en roots saved e) ∨
         (ar1.nodes.val.length ≤ e.2.val ∧ ∃ k, ar2.nodes.val[e.2.val]? = some (.Fresh k))) := by
     intro e he
     obtain ⟨e0, he0, h1, ⟨h2, hk⟩ | hf⟩ := regOK_of_mem hlen hreg he
-    · exact ⟨e0, he0, h1, .inl ⟨h2, hk rfl⟩⟩
+    · exact ⟨e0, he0, h1, .inl ⟨h2, hk⟩⟩
     · exact ⟨e0, he0, h1, .inr (hf no2)⟩
   have holds : ∀ e0 ∈ st1.regs.val, R.reg e0.1.val = ρ e0.2.val :=
     fun e0 he0 => hc.hm.regs _ _ ⟨e0, he0, rfl, rfl⟩
@@ -514,113 +266,150 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
       rw [← hw, ← e1 (.inr ⟨val, hw ▸ hr⟩)]; exact e2 val (hw ▸ hr)
     · rw [gImm _ himm]; exact gImmV _ _ himm hr
   -- a root register's value node is a live `Term` node
-  have rootTerm : ∀ e ∈ v.val, (∃ w, (wArena ar2)[e.2.val]? = some w ∧ isValueNode w = true) →
+  have rootTerm : ∀ e ∈ v.val, certcheck_mach.loc_in roots (.Reg e.1) = ok true →
+      (∃ w, (wArena ar2)[e.2.val]? = some w ∧ isValueNode w = true) →
       e.2.val < ar1.nodes.val.length ∧ TermNode (wArena ar1) E e.2.val := by
-    intro e he ⟨w, hw, hv⟩
+    intro e he hr ⟨w, hw, hv⟩
     obtain ⟨e0, he0, h1, ⟨h2, -⟩ | ⟨hl, k, hk⟩⟩ := regBase e he
     · have hb : e.2.val < ar1.nodes.val.length := by rw [h2]; exact below e0 he0
       have hw1 : (wArena ar1)[e.2.val]? = some w := by rw [← old hb]; exact hw
       have hsn : StateNode st1 e.2.val := .inl ⟨e0, he0, by rw [h2]⟩
       have hv1 : ((wArena ar1)[e.2.val]?.any isValueNode) = true := by rw [hw1]; simpa using hv
       obtain ⟨t, val, hvn, -⟩ := hc.pv.value _ (liveOf _ hsn hv1) hv1
-      have ht := termRoots E ρ φ hc e.2.val (.inl ⟨e, he, rfl⟩)
-        (by rw [hw]; simpa using hv) t val hvn
+      have ht := (termRoots E ρ φ hc).1 e he hr (by rw [hw]; simpa using hv) t val hvn
       subst ht
       exact ⟨hb, hv1, val, hvn⟩
     · obtain ⟨f, hf⟩ := newFresh hl hw
       subst hf; simp [isValueNode] at hv
-  -- (named steps, proved below from `apply_gc`'s loops)
   have freshU : ∀ e1 ∈ v.val, ∀ e2 ∈ v.val, ar1.nodes.val.length ≤ e1.2.val → e1.2 = e2.2 →
-      e1.1 = e2.1 := by
-    obtain ⟨t, h1⟩ := hl1
-    exact loop1_fresh below h1 no2
+      e1.1 = e2.1 := ApplyGc.loop2_fresh below hl2 no2
+  -- the carried words
+  have carryOld : ∀ e ∈ carry.val, StateNode st1 e.2.2.val ∨ ∃ k, (wArena ar1)[e.2.2.val]? = some (.Csr k) := by
+    intro e he
+    rcases hcar e he with ⟨-, -, hwr, -⟩ | ⟨-, -, r, -, -, hn⟩
+    · obtain ⟨e', he', heq⟩ := hwr no1
+      exact .inl (.inr (.inl ⟨e', he', .inr (by rw [heq])⟩))
+    · exact .inr ⟨_, hn no1⟩
+  have addrStable : ∀ e ∈ carry.val, Stable (wArena ar1) st1.epoch.val (ApplyGc.ubS st1) e.1.val := by
+    intro e he
+    rcases hcar e he with ⟨ha, -⟩ | ⟨-, -, r, hr, hne, -⟩
+    · exact ha
+    · obtain ⟨r', hm⟩ := ApplyGc.csr_home_slot_mem hr hne
+      exact homes r' e.1 hm
   have carryLive : ∀ e ∈ carry.val, ((wArena ar1)[e.2.2.val]?.any isValueNode) = true →
       StateNode st1 e.2.2.val := by
     intro e he hv
-    obtain ⟨e', he', heq⟩ := loop0_carry R hl0 hc.noOvf e he hv
-    exact .inr (.inl ⟨e', he', .inr (by rw [heq])⟩)
+    rcases carryOld e he with h | ⟨k, hk⟩
+    · exact h
+    · rw [hk] at hv; simp [isValueNode] at hv
   -- a carried root slot: its value node, its address, its word
   have carryRoot : ∀ e ∈ carry.val, ((wArena ar1)[e.2.2.val]?.any isValueNode) = true →
       e.2.2.val < ar1.nodes.val.length ∧ TermNode (wArena ar1) E e.2.2.val ∧
       ∃ ad, opt_verify.seg.Loc.Mem ad e.2.1 ∈ roots.val ∧ ρ e.1.val = evalC (wArena ar1) E ρ R ad.val ∧
         R.mem.read64 (ρ e.1.val) = ρ e.2.2.val := by
     intro e he hv
-    have hok := hcar e he
-    obtain ⟨-, hm8, hr | ⟨ad, hm, -⟩⟩ := hok
-    · obtain ⟨ad, hm, ⟨-, hgood⟩, w, hw, -⟩ := hr
-      have hb : e.2.2.val < ar1.nodes.val.length := lt1 hw
+    rcases hcar e he with ⟨-, hm8, -, ad, hm, ⟨-, hgood⟩, w, hw, -⟩ | ⟨-, -, r, -, -, hn⟩
+    · have hb : e.2.2.val < ar1.nodes.val.length := lt1 hw
       have hl := liveOf _ (carryLive e he hv) hv
       obtain ⟨t, val, hvn, -⟩ := hc.pv.value _ hl hv
-      have ht := termRoots E ρ φ hc e.2.2.val (.inr (.inl ⟨e, he, .inr rfl⟩))
-        (by rw [old hb]; exact hv) t val hvn
+      have ht := (termRoots E ρ φ hc).2 e he (by rw [old hb]; exact hv) t val hvn
       subst ht
       have hg := hgood (slotTree ad _ hm).1 E ρ φ hc
       unfold GoodV at hg
       rw [(slotTree ad _ hm).2] at hg
       exact ⟨hb, ⟨hv, val, hvn⟩, ad, hm, hg, hm8 (carry8 s8 (hcar e he)) E ρ φ hc⟩
-    · exact absurd hm (keptNoMem ad _)
+    · rw [hn no1] at hv; simp [isValueNode] at hv
   -- a register's node in the collected state: a root's `Term` value node, a GC-stable old node,
-  -- or a new `Fresh`
+  -- an entry word, or a new `Fresh`
   have regNode : ∀ e ∈ v.val, (e.2.val < ar1.nodes.val.length ∧ TermNode (wArena ar1) E e.2.val ∧
         StateNode st1 e.2.val ∧ certcheck_mach.loc_in roots (.Reg e.1) = ok true ∧
         R.reg e.1.val = ρ e.2.val) ∨
-      (e.2.val < ar1.nodes.val.length ∧ Stable (wArena ar1) st1.epoch.val e.2.val ∧ R.reg e.1.val = ρ e.2.val ∧
-        (R'.reg e.1.val = R.reg e.1.val)) ∨
+      (e.2.val < ar1.nodes.val.length ∧ Stable (wArena ar1) st1.epoch.val (ApplyGc.ubS st1) e.2.val ∧
+        R.reg e.1.val = ρ e.2.val ∧ R'.reg e.1.val = R.reg e.1.val ∧ StateNode st1 e.2.val) ∨
+      (e.2.val < ar1.nodes.val.length ∧ ∃ k, (wArena ar1)[e.2.val]? = some (.Csr k)) ∨
       (ar1.nodes.val.length ≤ e.2.val ∧ ∃ k, (wArena ar2)[e.2.val]? = some (.Fresh k)) := by
     intro e he
     obtain ⟨e0, he0, h1, ⟨h2, hk⟩ | ⟨hl, k, hk⟩⟩ := regBase e he
     · have hb : e.2.val < ar1.nodes.val.length := by rw [h2]; exact below e0 he0
       have hR : R.reg e.1.val = ρ e.2.val := by rw [h1, holds e0 he0, h2]
-      rcases hk with ⟨hr, w, hw, hv⟩ | ⟨hr, c, hcc, himm⟩ | ⟨hkr, hs⟩
-      · obtain ⟨-, ht⟩ := rootTerm e he ⟨w, hw, hv⟩
-        exact .inl ⟨hb, ht, .inl ⟨e0, he0, by rw [h2]⟩, hr, hR⟩
+      have hsn : StateNode st1 e.2.val := .inl ⟨e0, he0, by rw [h2]⟩
+      rcases hk with ⟨k, hk, -, -⟩ | ⟨hr, w, hw, hv⟩ | ⟨hr, c, hcc, himm⟩ | ⟨hkr, hs⟩
+      · exact .inr (.inr (.inl ⟨hb, k, by rw [← old hb]; exact hk⟩))
+      · obtain ⟨-, ht⟩ := rootTerm e he hr ⟨w, hw, hv⟩
+        exact .inl ⟨hb, ht, hsn, hr, hR⟩
       · have hcc1 : (wArena ar1)[e.2.val]? = some (.Imm c) := by rw [← old hb]; exact hcc
-        refine .inr (.inl ⟨hb, stable_leaf hcc1 rfl rfl rfl, hR, ?_⟩)
+        refine .inr (.inl ⟨hb, stable_leaf hcc1 rfl rfl rfl, hR, ?_, hsn⟩)
         have h3 : R.reg e.1.val &&& 3#64 = 3#64 := by
           rw [hR, hc.pv.imm _ c hcc1]; exact imm_tag himm
         rw [(gReg e.1 hr).1 (.inl h3), hR, hc.pv.imm _ c hcc1]
         exact gImm _ (imm_tag himm)
       · exact .inr (.inl ⟨hb, Stable.down (wArena_prefix pre) wf2 (len1 ▸ hb) hs, hR,
-          site.keptReg e.1 hkr⟩)
-    · exact .inr (.inr ⟨hl, k, by rw [BeamcProofs.CertCheck.PathValBridge.wArena_getElem?, hk]; rfl⟩)
+          site.keptReg e.1 hkr, hsn⟩)
+    · exact .inr (.inr (.inr ⟨hl, k, by rw [BeamcProofs.CertCheck.PathValBridge.wArena_getElem?, hk]; rfl⟩))
   -- the re-evaluated word of an old node that is GC-stable or a value node
   have cvOld : ∀ x, x < ar1.nodes.val.length →
-      (Stable (wArena ar1) st1.epoch.val x ∨ ((wArena ar1)[x]?.any isValueNode) = true) →
+      (Stable (wArena ar1) st1.epoch.val (ApplyGc.ubS st1) x ∨ ((wArena ar1)[x]?.any isValueNode) = true) →
       collectVal (wArena ar2) E0 ρ φ fv x = relocW (wArena ar1) E g ρ x := by
     intro x hx hsv
     rcases hsv with hs | hv
-    · obtain ⟨w, hw, hnv, -⟩ := hs x .refl
-      have e1 : collectVal (wArena ar2) E0 ρ φ fv x = ρ x :=
-        stable_eval (wArena_prefix pre) wf2 hc.pv hc.fv ag hfv (fun _ => rfl) x (hs.ep_mono hle)
-      rw [e1, relocW, if_neg]
-      rintro ⟨hv, -⟩; rw [hw] at hv; simp [hnv] at hv
+    · have e1 : collectVal (wArena ar2) E0 ρ φ fv x = ρ x :=
+        stable_eval (wArena_prefix pre) wf2 hc.pv hc.fv ag hfv (fun _ => rfl) hub x (hs.ep_mono hle)
+      rw [e1, relocW, if_neg (notTermS x hs)]
     · obtain ⟨w, hw⟩ : ∃ w, (wArena ar1)[x]? = some w := by
         cases h : (wArena ar1)[x]? with
         | none => rw [h] at hv; cases hv
         | some w => exact ⟨w, rfl⟩
       have hv' : isValueNode w = true := by rw [hw] at hv; simpa using hv
       show ρx (wArena ar2) 0 E0 ρ φ fv φ x = _
-      rw [ρx_new wf2 (Nat.zero_le x), old hx, hw, BeamcProofs.CertCheck.Extend.nodeVal_of_value hv', fv_old hx]
+      rw [ρx_new wf2 (Nat.zero_le x), old hx, hw, nodeVal_of_value hv', fv_old hx]
   -- the value nodes the collected state holds are live
-  have heldLive : ∀ x : U32, Held ar2 st1.epoch.val v.val carry.val x →
-      ((wArena ar2)[x.val]?.any isValueNode) = true → live' x.val := by
-    rintro x (⟨e, he, rfl⟩ | ⟨e, he, rfl⟩ | hs) hv
-    · rcases regNode e he with ⟨hb, ht, hsn, hr, hR⟩ | ⟨hb, hs, -⟩ | ⟨hl, k, hk⟩
-      · rw [old hb] at hv
-        exact ⟨hb, liveOf _ hsn hv, fun _ => .inl ⟨e.1, hr, hR⟩⟩
-      · obtain ⟨w, hw, hnv, -⟩ := hs _ .refl
-        rw [old hb, hw] at hv; simp [hnv] at hv
-      · rw [hk] at hv; simp [isValueNode] at hv
-    · obtain ⟨-, -, hr | ⟨ad, hm, -⟩⟩ := hcar e he
-      · obtain ⟨-, -, -, w, hw, hv1⟩ := hr
-        have hv1' : ((wArena ar1)[e.2.2.val]?.any isValueNode) = true := by rw [hw]; simpa using hv1
-        obtain ⟨hb, -, ad, hm, hev, hrd⟩ := carryRoot e he hv1'
-        refine ⟨hb, liveOf _ (carryLive e he hv1') hv1', fun _ => .inr (.inl ⟨ad, e.2.1, hm, ?_⟩)⟩
-        rw [← hev, hrd]
-      · exact absurd hm (keptNoMem ad _)
-    · obtain ⟨w, hw, hnv, -⟩ := hs _ .refl
-      rw [hw] at hv; simp [hnv] at hv
-  refine ⟨E0, fv, live', ag, opq, vle', hfv, ?_, site.keptReg, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  have regLive : ∀ e ∈ v.val, ((wArena ar2)[e.2.val]?.any isValueNode) = true → live' e.2.val := by
+    intro e he hv
+    rcases regNode e he with ⟨hb, ht, hsn, hr, hR⟩ | ⟨hb, hs, -, -, hsn⟩ | ⟨hb, k, hk⟩ | ⟨hl, k, hk⟩
+    · rw [old hb] at hv
+      exact ⟨hb, liveOf _ hsn hv, fun _ => .inl ⟨e.1, hr, hR⟩⟩
+    · rw [old hb] at hv
+      exact ⟨hb, liveOf _ hsn hv, fun ht => absurd ht (notTermS _ hs)⟩
+    · rw [old hb, hk] at hv; simp [isValueNode] at hv
+    · rw [hk] at hv; simp [isValueNode] at hv
+  have carryWordLive : ∀ e ∈ carry.val, ((wArena ar2)[e.2.2.val]?.any isValueNode) = true →
+      live' e.2.2.val := by
+    intro e he hv
+    rcases hcar e he with ⟨-, -, -, -, -, -, w, hw, -⟩ | ⟨-, -, r, -, -, hn⟩
+    · have hb := lt1 hw
+      rw [old hb] at hv
+      obtain ⟨-, -, ad, hm, hev, hrd⟩ := carryRoot e he hv
+      refine ⟨hb, liveOf _ (carryLive e he hv) hv, fun _ => .inr (.inl ⟨ad, e.2.1, hm, ?_⟩)⟩
+      rw [← hev, hrd]
+    · have hb := lt1 (hn no1)
+      rw [old hb, hn no1] at hv; simp [isValueNode] at hv
+  have heldLive : ∀ x : U32, Held ar2 st1.epoch.val (ApplyGc.ubS st1) v.val carry.val x →
+      StateNode st1 x.val → ((wArena ar2)[x.val]?.any isValueNode) = true → live' x.val := by
+    rintro x (⟨e, he, rfl⟩ | ⟨e, he, rfl⟩ | hs) hsn hv
+    · exact regLive e he hv
+    · exact carryWordLive e he hv
+    · obtain ⟨w, hw, -⟩ := hs _ .refl
+      by_cases hb : x.val < ar1.nodes.val.length
+      · have hs1 := Stable.down (wArena_prefix pre) wf2 (len1 ▸ hb) hs
+        rw [old hb] at hv
+        exact ⟨hb, liveOf _ hsn hv, fun ht => absurd ht (notTermS _ hs1)⟩
+      · obtain ⟨k, rfl⟩ := newFresh (by omega) hw
+        rw [hw] at hv; simp [isValueNode] at hv
+  -- the unboxed value nodes an old state node reaches are live
+  have unbOld : ∀ x, StateNode st1 x → BeamcProofs.CertCheck.WalkGc.UnbLive (wArena ar1)
+      (ApplyGc.ubS st1) live' x := by
+    intro x hx y w hy hw hu
+    have hv1 := unb_value hu
+    have hyl := lt1 hw
+    refine ⟨hyl, cv x (.inl hx) ar2 ⟨pre, g12.2.1⟩ no2 sm2 wf2 y (Reaches.of_prefix preW hy)
+      (by rw [old hyl, hw]; simpa using hv1), fun ht => absurd ht (nt y w hw hu)⟩
+  have notCsrS : ∀ x k, (wArena ar1)[x]? = some (.Csr k) →
+      ¬ Stable (wArena ar1) st1.epoch.val (ApplyGc.ubS st1) x := by
+    intro x k hk hs
+    obtain ⟨w, hw, -, -, -, hc'⟩ := hs x .refl
+    rw [hk] at hw; cases hw; simp [isCsr] at hc'
+  refine ⟨E0, fv, live', ag, opq, vle', hfv, hub, ?_, site.keptReg, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+    ?_⟩
   · -- value nodes: their new words represent their values in the new view
     intro i w hw hv ⟨hi, hl, hheld⟩
     have hw1 : (wArena ar1)[i]? = some w := by rw [← old hi]; exact hw
@@ -644,24 +433,22 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
       | Bool => exact hrep
   · -- a root register holding an immediate keeps it
     intro e he hr ⟨c, hc1, hci⟩
-    rcases regNode e he with ⟨-, ⟨hv, -⟩, -⟩ | ⟨-, -, -, hk⟩ | ⟨hl, -⟩
+    rcases regNode e he with ⟨-, ⟨hv, -⟩, -⟩ | ⟨-, -, -, hk, -⟩ | ⟨-, k, hk⟩ | ⟨hl, -⟩
     · rw [hc1] at hv; simp [isValueNode] at hv
     · exact hk
+    · rw [hc1] at hk; cases hk
     · exact absurd (lt1 hc1) (by omega)
   · -- a register holding a value node or a `Fresh` holds its new word
     intro e he ⟨w, hw, hk⟩
-    rcases regNode e he with ⟨hb, ht, hsn, hr, hR⟩ | ⟨hb, hs, hR, hk'⟩ | ⟨hl, k, hk2⟩
+    rcases regNode e he with ⟨hb, ht, hsn, hr, hR⟩ | ⟨hb, hs, hR, hk', -⟩ | ⟨hb, k, hkc⟩ | ⟨hl, k, hk2⟩
     · obtain ⟨val, hval⟩ := termRepr _ ht (liveOf _ hsn ht.1)
       rw [fv_old hb, relocW, if_pos ht, (gReg e.1 hr).1 (.inr ⟨val, by rw [hR]; exact hval⟩), hR]
-    · rcases hk with hv | ⟨kf, rfl⟩
-      · obtain ⟨w', hw', hnv, -⟩ := hs _ .refl
-        rw [old hb, hw'] at hw
-        have := Option.some.inj hw
-        subst this
-        rw [hv] at hnv; cases hnv
-      · rw [hk', hR, fv_old hb, relocW, if_neg]
-        rintro ⟨hv, -⟩
-        rw [← old hb, hw] at hv; simp [isValueNode] at hv
+    · rw [hk', hR, fv_old hb, relocW, if_neg (notTermS _ hs)]
+    · rw [old hb, hkc] at hw
+      cases hw
+      rcases hk with hv | ⟨kf, hkf⟩
+      · simp [isValueNode] at hv
+      · cases hkf
     · have hex : ∃ e' ∈ v.val, e'.2.val = e.2.val := ⟨e, he, rfl⟩
       show R'.reg e.1.val = (if e.2.val < ar1.nodes.val.length then _ else fW e.2.val)
       rw [if_neg (by omega)]
@@ -669,37 +456,70 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
       rw [dif_pos hex]
       obtain ⟨hm, heq⟩ := Classical.choose_spec hex
       rw [freshU e he _ hm hl (UScalar.eq_of_val_eq heq.symm)]
+  · -- a register holding an entry word holds `E`'s entry word
+    intro e he k hk
+    exact csrReg E ρ φ hc e he k hk
   · -- the value nodes the collected state names are live
     intro x hx w hw hv
     have hv2 : ((wArena ar2)[x]?.any isValueNode) = true := by rw [hw]; simpa using hv
     rcases hx with ⟨e, he, rfl⟩ | ⟨e, he, rfl | rfl⟩ | ⟨e, he, rfl⟩ | ⟨e, he, rfl⟩ | ⟨t, ht, rfl⟩
-    · exact heldLive _ (.inl ⟨e, he, rfl⟩) hv2
-    · obtain ⟨hs, -⟩ := hcar e he
-      obtain ⟨w', hw', hnv, -⟩ := hs _ .refl
-      rw [old (lt1 hw'), hw'] at hv2; simp [hnv] at hv2
-    · exact heldLive _ (.inr (.inl ⟨e, he, rfl⟩)) hv2
-    · exact heldLive _ (hG e he).2 hv2
+    · exact regLive e he hv2
+    · obtain ⟨w', hw', -⟩ := addrStable e he _ .refl
+      have := addrNoVal e he _ w' .refl hw'
+      rw [old (lt1 hw'), hw'] at hv2; simp [this] at hv2
+    · exact carryWordLive e he hv2
+    · exact heldLive _ (hG e he).2 (.inr (.inr (.inl ⟨e, (hG e he).1, rfl⟩))) hv2
     · have he' : e ∈ v.val := by
         have : e ∈ er.val := he
         rwa [her] at this
-      exact heldLive _ (.inl ⟨e, he', rfl⟩) hv2
-    · exact heldLive _ (hT t ht).2 hv2
+      exact regLive e he' hv2
+    · rcases (hT t ht).2 with ⟨-, ⟨e, he, rfl, -⟩ | ⟨e, he, rfl⟩⟩
+      · exact regLive e he hv2
+      · exact carryWordLive e he hv2
+  · -- the unboxed value nodes a GC-stable node of the collected state reaches are live
+    intro x hx hs
+    rcases hx with ⟨e, he, rfl⟩ | ⟨e, he, rfl | rfl⟩ | ⟨e, he, rfl⟩ | ⟨e, he, rfl⟩ | ⟨t, ht, rfl⟩
+    · rcases regNode e he with ⟨-, -, hsn, -⟩ | ⟨-, -, -, -, hsn⟩ | ⟨-, k, hk⟩ | ⟨hl, k, hk⟩
+      · exact unbOld _ hsn
+      · exact unbOld _ hsn
+      · exact absurd hs (notCsrS _ k hk)
+      · obtain ⟨w, hw, -⟩ := hs _ .refl
+        exact absurd (lt1 hw) (by omega)
+    · intro y w hy hw hu
+      have := addrNoVal e he y w hy hw
+      rw [unb_value hu] at this; cases this
+    · rcases carryOld e he with hsn | ⟨k, hk⟩
+      · exact unbOld _ hsn
+      · exact absurd hs (notCsrS _ k hk)
+    · exact unbOld _ (.inr (.inr (.inl ⟨e, (hG e he).1, rfl⟩)))
+    · have he' : e ∈ v.val := by
+        have : e ∈ er.val := he
+        rwa [her] at this
+      rcases regNode e he' with ⟨-, -, hsn, -⟩ | ⟨-, -, -, -, hsn⟩ | ⟨-, k, hk⟩ | ⟨hl, k, hk⟩
+      · exact unbOld _ hsn
+      · exact unbOld _ hsn
+      · exact absurd hs (notCsrS _ k hk)
+      · obtain ⟨w, hw, -⟩ := hs _ .refl
+        exact absurd (lt1 hw) (by omega)
+    · exact unbOld _ (.inr (.inr (.inr (.inr ⟨t, (hT t ht).1, rfl⟩))))
   · show (if ep.val = ep.val then some R'.mem else E.memAt ep.val) = some R'.mem
     rw [if_pos rfl]
-  · -- the carried root slots hold their values' new words
+  · -- the carried words hold their values' new words
     intro e he
-    obtain ⟨hs, -, hr | ⟨ad, hm, -⟩⟩ := hcar e he
-    · obtain ⟨-, -, -, w, hw, hv⟩ := hr
-      have hv1 : ((wArena ar1)[e.2.2.val]?.any isValueNode) = true := by rw [hw]; simpa using hv
+    have hs := addrStable e he
+    obtain ⟨w', hw', -⟩ := hs _ .refl
+    rw [cvOld _ (lt1 hw') (.inl hs), relocW, if_neg (notTermS _ hs)]
+    rcases hcar e he with ⟨-, -, -, -, -, -, w, hw, hv⟩ | ⟨-, -, r, -, -, hn⟩
+    · have hv1 : ((wArena ar1)[e.2.2.val]?.any isValueNode) = true := by rw [hw]; simpa using hv
       obtain ⟨hb, ht, ad, hm, hev, hrd⟩ := carryRoot e he hv1
-      obtain ⟨w', hw', -, -⟩ := hs _ .refl
       obtain ⟨val, hval⟩ := termRepr _ ht (liveOf _ (carryLive e he hv1) ht.1)
-      rw [cvOld _ (lt1 hw') (.inl hs), cvOld _ hb (.inr hv1), relocW, relocW, if_pos ht, if_neg]
-      · rw [hev, (gSlot ad e.2.1 hm).1 (.inr ⟨val, by rw [← hev, hrd]; exact hval⟩), ← hev, hrd]
-      · rintro ⟨hv', -⟩
-        obtain ⟨w'', hw'', hnv, -⟩ := hs _ .refl
-        rw [hw''] at hv'; simp [hnv] at hv'
-    · exact absurd hm (keptNoMem ad _)
+      rw [cvOld _ hb (.inr hv1), relocW, if_pos ht]
+      rw [hev, (gSlot ad e.2.1 hm).1 (.inr ⟨val, by rw [← hev, hrd]; exact hval⟩), ← hev, hrd]
+    · have hcn := hn no1
+      have hb := lt1 hcn
+      show _ = ρx (wArena ar2) 0 E0 ρ φ fv φ e.2.2.val
+      rw [ρx_new wf2 (Nat.zero_le _), old hb, hcn]
+      exact csrHome E ρ φ hc e he _ hcn
   · -- the regions: the stack and `ctx` as before, no young region, the terms in the new heap zone
     refine ⟨fun k w hw hsw => ?_, fun k hk => ?_, fun b k w hw hH => ?_, fun b k w hw ht => ?_⟩
     · rw [site.stack]; exact hc.region.stack k w hw hsw
@@ -710,9 +530,9 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
     · have hbT : b ∈ T.val := by
         simpa [gcState, BeamcProofs.Ssa.deref_val] using BeamcProofs.CertCheck.Region.contains_mem ht.1
       have hb : b.val < ar1.nodes.val.length := rb.2 b (hT b hbT).1
-      have hbT2 : b ∈ (gcState st1 v carry ep er T G Z).terms.val := by
-        simp only [gcState]; exact hbT
-      have hvb := termsRooted b hbT2
+      have hvb : ((wArena ar1)[b.val]?.any isValueNode) = true := by
+        obtain ⟨⟨u, hu⟩, -⟩ := (hT b hbT).2
+        rw [← old hb, hu]; rfl
       show (collectVal (wArena ar2) E0 ρ φ fv b.val + k.bv).toNat + w.val ≤ 2 ^ 64 ∧
         Zn'.heap (collectVal (wArena ar2) E0 ρ φ fv b.val + k.bv).toNat w.val
       rw [cvOld _ hb (.inr hvb)]
@@ -720,7 +540,7 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
   · -- the kept literals' value nodes keep their words
     intro p hp
     rcases lk p hp with hs | ⟨nl, hi⟩
-    · exact stableFv_of_stable hs
+    · exact stableFv_of_stable hub hs
     · intro y hy
       obtain ⟨w, hw, hnl, hepw⟩ := nl y hy
       refine ⟨w, hw, hnl, fun hv => ?_, hepw⟩
@@ -739,8 +559,10 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
       have hy1 := BeamcProofs.CertCheck.LiveStep.Reaches.down preT wfT (len1 ▸ lt1 hw) hy
       obtain ⟨w', hw', hnv, -⟩ := hs y hy1
       have hyl : y < ar1.nodes.val.length := lt1 hw'
-      rw [BeamcProofs.CertCheck.Extend.old_at preT (len1 ▸ hyl), hw'] at hv
-      simp [hnv] at hv
+      rcases hnv with hnv | hu
+      · rw [BeamcProofs.CertCheck.Extend.old_at preT (len1 ▸ hyl), hw'] at hv
+        simp [hnv] at hv
+      · exact ⟨hyl, hl, fun ht => absurd ht (nt y w' hw' hu)⟩
     · obtain ⟨w, hw, -⟩ := nl _ .refl
       have hy1 := BeamcProofs.CertCheck.LiveStep.Reaches.down preT wfT (len1 ▸ lt1 hw) hy
       obtain ⟨w', hw', -⟩ := nl y hy1

@@ -397,8 +397,12 @@ theorem cov_loop0 (R : Reads) {L : Nat → Prop} {ar : Arena} {st : MState} {ws 
               split at hb1
               · okc hb1; exact ⟨rfl, rfl⟩
               · obtain ⟨_, -, hb1⟩ := (bind_eq_ok _ _ _).mp hb1
-                obtain ⟨_, -, hb1⟩ := (bind_eq_ok _ _ _).mp hb1
-                okc hb1; exact ⟨rfl, rfl⟩
+                split at hb1
+                · okc hb1; exact ⟨rfl, rfl⟩
+                · -- BITMAP-PROVENANCE: `stores_bitmap_base` may refuse; the state stays `st2`
+                  obtain ⟨_, -, hb1⟩ := (bind_eq_ok _ _ _).mp hb1
+                  obtain ⟨_, -, hb1⟩ := (bind_eq_ok _ _ _).mp hb1
+                  okc hb1; exact ⟨rfl, rfl⟩
         obtain ⟨rfl, rfl⟩ := hst
         have hv1' := push_ok _ _ _ hv1
         have ha1' := push_ok _ _ _ ha1

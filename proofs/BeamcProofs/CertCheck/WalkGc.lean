@@ -10,6 +10,7 @@ node the new state names is GC-stable (it reaches no value node), a live root va
 -/
 
 namespace BeamcProofs.CertCheck.WalkGc
+variable {ub : Nat → Bool}
 
 open Aeneas Aeneas.Std Result
 open BeamcCore.CertCheck
@@ -28,18 +29,26 @@ open BeamcProofs.CertCheck.SegStep (BelowM)
 variable {Zn : BeamcProofs.CertCheck.Region.Zones}
 variable {hv : BeamcProofs.Sim.HeapView}
 
-/-- A GC-stable old node reaches no value node, in any later well-formed arena. -/
+/-- The unboxed value nodes `x` reaches are in `L` (GC-STABLE-UNBOXED: a GC-stable node may
+reach them). -/
+def UnbLive (A : WArena) (ub : Nat → Bool) (L : Nat → Prop) (x : Nat) : Prop :=
+  ∀ y w, Reaches A x y → A[y]? = some w → unbVal ub w = true → L y
+
+/-- A GC-stable old node reaches no value node but unboxed ones, in any later well-formed arena. -/
 theorem rl_stable {L : Nat → Prop} {ar ar' : Arena} {ep x : Nat}
-    (pre : ar.nodes.val <+: ar'.nodes.val) (h : Stable (wArena ar) ep x) : RL L ar' x := by
+    (pre : ar.nodes.val <+: ar'.nodes.val) (h : Stable (wArena ar) ep ub x)
+    (hl : UnbLive (wArena ar) ub L x) : RL L ar' x := by
   intro T g _ _ wf y hy hv
   have preW : wArena ar <+: wArena T := wArena_prefix (pre.trans g.1)
-  obtain ⟨w0, hw0, -, -, -⟩ := h x .refl
+  obtain ⟨w0, hw0, -, -, -, -⟩ := h x .refl
   have hx : x < (wArena ar).length := (List.getElem?_eq_some_iff.mp hw0).1
   have hy0 := Reaches.down preW wf hx hy
-  obtain ⟨w, hw, nv, -, -⟩ := h y hy0
+  obtain ⟨w, hw, nv, -, -, -⟩ := h y hy0
   have hyl : y < (wArena ar).length := (List.getElem?_eq_some_iff.mp hw).1
   rw [BeamcProofs.CertCheck.Extend.old_at preW hyl, hw] at hv
-  simp [nv] at hv
+  rcases nv with nv | nu
+  · simp [nv] at hv
+  · exact hl y w hy0 hw nu
 
 /-- A value node reaches only itself. -/
 theorem rl_value {L : Nat → Prop} {ar : Arena} {x : Nat} {w : WNode}
@@ -54,13 +63,17 @@ theorem rl_value {L : Nat → Prop} {ar : Arena} {x : Nat} {w : WNode}
 /-- **The cover after a collection.** -/
 theorem cov_collect {ar ar' : Arena} {st' : MState} {live' : Nat → Prop} {ep : Nat}
     (pre : ar.nodes.val <+: ar'.nodes.val)
-    (h : ∀ x, StateNodeF st' x → Stable (wArena ar) ep x ∨
-      ∃ w, (wArena ar')[x]? = some w ∧ ((isValueNode w = true ∧ live' x) ∨ ∃ k, w = .Fresh k)) :
+    (h : ∀ x, StateNodeF st' x → (Stable (wArena ar) ep ub x ∧ UnbLive (wArena ar) ub live' x) ∨
+      ∃ w, (wArena ar')[x]? = some w ∧ ((isValueNode w = true ∧ live' x) ∨ (∃ k, w = .Fresh k) ∨
+        ∃ k, w = .Csr k)) :
     Cov live' ar' st' := by
   intro x hx
-  rcases h x hx with hs | ⟨w, hw, (⟨hv, hl⟩ | ⟨k, rfl⟩)⟩
-  · exact rl_stable pre hs
+  rcases h x hx with ⟨hs, hu⟩ | ⟨w, hw, (⟨hv, hl⟩ | ⟨k, rfl⟩ | ⟨k, rfl⟩)⟩
+  · exact rl_stable pre hs hu
   · exact rl_value hw hv hl
+  · intro T g _ _ _
+    exact reachL_leaf (BeamcProofs.CertCheck.AddSound.prefix_getElem? (wArena_prefix g.1) hw)
+      (by simp [isValueNode]) (by simp [kidsW])
   · intro T g _ _ _
     exact reachL_leaf (BeamcProofs.CertCheck.AddSound.prefix_getElem? (wArena_prefix g.1) hw)
       (by simp [isValueNode]) (by simp [kidsW])
@@ -75,12 +88,14 @@ theorem cohAt_collect {R R' : Reads} {ar ar' : Arena} {st st' : MState} {E : WEn
     {ep : Nat} (E0 : WEnv) (ag : EnvAgree (wArena ar) ep E E0) (opq : OpqFree E0)
     (fv : Nat → BitVec 64) (live' : Nat → Prop)
     (hfv : ∀ i w, (wArena ar)[i]? = some w → isValueNode w = false → fv i = ρ i)
+    (hub : UnbKeep (wArena ar) ub fv ρ)
     (hval : ∀ i w, (wArena ar')[i]? = some w → isValueNode w = true → live' i →
       ∃ t v, E0.valNode i = some (t, v) ∧ BeamcProofs.Sim.LaneRepr E0.view t (fv i) v)
     (regs : ∀ r x, RegHolds st' r x →
-      (Stable (wArena ar) ep x ∧ R'.reg r = R.reg r ∧ RegHolds st r x) ∨
+      (Stable (wArena ar) ep ub x ∧ R'.reg r = R.reg r ∧ RegHolds st r x) ∨
       (R'.reg r = fv x ∧ ∃ w, (wArena ar')[x]? = some w ∧
-        (isValueNode w = true ∨ ∃ k, w = .Fresh k)))
+        (isValueNode w = true ∨ ∃ k, w = .Fresh k)) ∨
+      (∃ k, (wArena ar')[x]? = some (.Csr k) ∧ R'.reg r = (E0.csr k.val).getD 0))
     (flags : st'.flags = ssa_sym.sym.NONE)
     (memEnv : E0.memAt st'.epoch.val = some R'.mem)
     (mem : ∀ e ∈ st'.mem.val, e.2.1 = 8#u8 ∧
@@ -91,14 +106,15 @@ theorem cohAt_collect {R R' : Reads} {ar ar' : Arena} {st st' : MState} {E : WEn
       (collectEnv (wArena ar') E0 ρ φ fv live') (collectVal (wArena ar') E0 ρ φ fv) st')
     (factsLen : st'.mem_facts.val ≤ st'.mem.val.length)
     (sia : InArena (ar', st'))
-    (live : ∀ x, StateNodeF st' x → Stable (wArena ar) ep x ∨
-      ∃ w, (wArena ar')[x]? = some w ∧ ((isValueNode w = true ∧ live' x) ∨ ∃ k, w = .Fresh k))
+    (live : ∀ x, StateNodeF st' x → (Stable (wArena ar) ep ub x ∧ UnbLive (wArena ar) ub live' x) ∨
+      ∃ w, (wArena ar')[x]? = some w ∧ ((isValueNode w = true ∧ live' x) ∨ (∃ k, w = .Fresh k) ∨
+        ∃ k, w = .Csr k))
     {lits : certcheck_word.Lits} (lb : ∀ p ∈ lits.v.val, p.1.val < ar.nodes.val.length)
     (hlt : LitsTrue ρ lits) (kept : ∀ p ∈ lits.v.val, StableFv (wArena ar) ep fv ρ p.1.val)
     (litsLive : LitsRL live' ar' lits) {hv' : BeamcProofs.Sim.HeapView} (vw : E0.view.Le hv') :
     CohAt Zn' R' hv' lits (ar', st') :=
   ⟨sia.1, sia.2.1, sia.2.2, fun p hp => lt_of_lt_of_le (lb p hp) pre.length_le, _, _, _,
-    cohCollect hc pre wf fu noOvf small E0 ag opq fv live' hfv hval regs flags memEnv mem region factsLen,
+    cohCollect hc pre wf fu noOvf small E0 ag opq fv live' hfv hub hval regs flags memEnv mem region factsLen,
     fun k a b hk => opq k a b hk, cov_collect pre live,
     litsTrue_collect pre wf hc.pv hc.fv ag hfv kept hlt, litsLive, vw⟩
 

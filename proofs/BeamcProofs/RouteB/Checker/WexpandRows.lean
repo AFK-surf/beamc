@@ -1228,6 +1228,9 @@ theorem fullRepr_tag15 {h : HeapView} {w : BitVec 64} {v : FullVal}
   | subBinary h8 hlt _ _ _ _ _ _ _ _ _ _ => simp only [BitVec.toNat_ofNat] at ht; omega
   | cons h8 hlt _ _ _ _ => simp only [BitVec.toNat_ofNat] at ht; omega
   | tuple h8 hlt _ _ _ => simp only [BitVec.toNat_ofNat] at ht; omega
+  | closure h8 hlt _ _ _ _ _ _ _ _ _ _ _ _ _ _ => simp only [BitVec.toNat_ofNat] at ht; omega
+  | flatMap h8 hlt _ _ _ _ _ _ _ _ => simp only [BitVec.toNat_ofNat] at ht; omega
+  | hamtMap h8 hlt _ _ _ _ _ _ _ _ => simp only [BitVec.toNat_ofNat] at ht; omega
 
 /-- The operands of a term add / sub have term lanes (`TypedOps`, `denoteTyped`). -/
 theorem term_lanes {f : BeamcCore.Opt.ssa.SsaFunction}

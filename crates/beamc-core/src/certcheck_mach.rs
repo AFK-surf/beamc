@@ -326,10 +326,63 @@ fn is_nif_bitmap_base(ar: &Arena, b: u32) -> bool {
     }
 }
 
-/// Is `addr`'s base a bitmap base (`is_nif_bitmap_base`)?
+/// Does `addr` hold a bitmap base (`holds_bitmap_base`)? Then an access at it is an access of
+/// the bitmap, whatever arithmetic derives the address from the base (BITMAP-PROVENANCE).
 fn in_nif_bitmap(ar: &Arena, addr: u32) -> bool {
-    let (b, _) = base_off(ar, addr);
-    is_nif_bitmap_base(ar, b)
+    holds_bitmap_base(ar, addr)
+}
+
+/// Most nodes `holds_bitmap_base` visits (more: answered `true`, fail-closed).
+pub const BITMAP_WALK_MAX: usize = 256;
+
+/// **BITMAP-PROVENANCE** (`RULES.md`): does node `x` reach a bitmap base (`is_nif_bitmap_base`)
+/// through its operands? A value that does is used only inside a load address: it is never
+/// stored (`apply_writes`), held in a register at an epoch boundary (`gc_boundary`), passed to a
+/// barrier or out of the segment (`next_event`). Otherwise its provenance could be lost (a
+/// register bound fresh, a slot reread as `Load(slot, e')`) and a read through it taken as
+/// epoch-stable memory. A work list over the operands (`children`), at most `BITMAP_WALK_MAX`
+/// nodes; a longer walk answers `true`.
+pub fn holds_bitmap_base(ar: &Arena, x: u32) -> bool {
+    let mut work: Vec<u32> = Vec::new();
+    work.push(x);
+    let mut found = false;
+    let mut i = 0;
+    while i < work.len() && !found {
+        if work.len() > BITMAP_WALK_MAX {
+            found = true;
+        } else {
+            let n = work[i];
+            if n != NONE && (n as usize) < ar.nodes.len() {
+                if is_nif_bitmap_base(ar, n) {
+                    found = true;
+                } else {
+                    let ks = children(ar.get(n));
+                    if ks[0] != NONE {
+                        gc_list(&mut work, ks[0]);
+                    }
+                    if ks[1] != NONE {
+                        gc_list(&mut work, ks[1]);
+                    }
+                    if ks[2] != NONE {
+                        gc_list(&mut work, ks[2]);
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    found
+}
+
+/// Does any of `xs` hold a bitmap base (`holds_bitmap_base`)?
+fn any_holds_bitmap_base(ar: &Arena, xs: &[u32]) -> bool {
+    let mut found = false;
+    let mut i = 0;
+    while i < xs.len() && !found {
+        found = holds_bitmap_base(ar, xs[i]);
+        i += 1;
+    }
+    found
 }
 
 /// Is `p` the address of `Process.nif_modules`, `Ctx + NIF_MODULES_PTR`?
@@ -894,6 +947,26 @@ fn writes_static(ar: &Arena, a: u32, w: &Write) -> bool {
     }
 }
 
+/// Is `w` a memory write of a value `v` that holds a bitmap base (BITMAP-PROVENANCE)? (A helper
+/// outside the loop of `apply_writes`, for Aeneas.)
+fn stores_bitmap_base(ar: &Arena, v: u32, w: &Write) -> bool {
+    match &w.loc {
+        Loc::Mem { .. } => holds_bitmap_base(ar, v),
+        _ => false,
+    }
+}
+
+/// Does a register of `st` hold a bitmap base (BITMAP-PROVENANCE)?
+fn regs_hold_bitmap_base(ar: &Arena, st: &MState) -> bool {
+    let mut found = false;
+    let mut r = 0;
+    while r < st.regs.len() && !found {
+        found = holds_bitmap_base(ar, st.regs[r].1);
+        r += 1;
+    }
+    found
+}
+
 /// The heap register's node before this step (`NONE`: no heap register, or not yet read).
 fn heap_now(st: &MState) -> u32 {
     if st.heap_reg == NONE {
@@ -1048,6 +1121,9 @@ pub fn apply_writes(ar: &mut Arena, st: &mut MState, ws: &[Write]) -> bool {
         } else if writes_static(ar, a, &ws[i]) {
             // Compiled code never writes a runtime static region (SEP clause 5).
             ok = false;
+        } else if stores_bitmap_base(ar, v, &ws[i]) {
+            // BITMAP-PROVENANCE: a bitmap pointer never goes to memory.
+            ok = false;
         } else if !store_region_ok(ar, st, a, &ws[i]) {
             ok = false;
         } else if !heap_reg_rises(ar, st, v, &ws[i]) {
@@ -1189,6 +1265,11 @@ pub fn apply_gc(ar: &mut Arena, st: &mut MState, roots: &[Loc], kept: &[Loc], ro
 /// The carried slots, or `None` when refused.
 #[allow(clippy::if_same_then_else)] // Separate arms: the shape Aeneas translates (no `||` of calls).
 pub fn gc_boundary(ar: &mut Arena, st: &mut MState, roots: &[Loc], saved: &[Loc], entered: bool) -> Option<Vec<(u32, u8, u32)>> {
+    // BITMAP-PROVENANCE: no register holds a bitmap pointer across the boundary (binding it
+    // fresh would lose its provenance).
+    if regs_hold_bitmap_base(ar, st) {
+        return None;
+    }
     let epoch = st.epoch;
     let mut ok = true;
     let mut carry: Vec<(u32, u8, u32)> = Vec::new();
@@ -1458,6 +1539,39 @@ fn resolve_end(ar: &mut Arena, st: &mut MState, e: &SegEnd) -> Option<SegEnd> {
     }
 }
 
+/// Does a value of the resolved end `e`, or any register of `st`, hold a bitmap base
+/// (BITMAP-PROVENANCE)? An `Edge`'s values are only the target contract's locations: a register
+/// outside it would start the next path unbound (`reg_get` binds it fresh) and so lose the
+/// pointer's provenance; every register is checked at every end (Fable, #1875 P1).
+fn end_holds_bitmap_base(ar: &Arena, st: &MState, e: &SegEnd) -> bool {
+    if regs_hold_bitmap_base(ar, st) {
+        return true;
+    }
+    match e {
+        SegEnd::Edge { args, .. } => any_holds_bitmap_base(ar, args),
+        SegEnd::Return { vals } => any_holds_bitmap_base(ar, vals),
+        SegEnd::TailCall { callee, args, .. } => {
+            let cb = match callee {
+                crate::opt_verify::seg::Callee::Ind(x) => holds_bitmap_base(ar, *x),
+                _ => false,
+            };
+            if cb {
+                true
+            } else {
+                any_holds_bitmap_base(ar, args)
+            }
+        }
+        SegEnd::Raise { class, reason } => {
+            if holds_bitmap_base(ar, *class) {
+                true
+            } else {
+                holds_bitmap_base(ar, *reason)
+            }
+        }
+        SegEnd::Unreachable => false,
+    }
+}
+
 fn end_of(s: &Segment, step: u32) -> Option<SegEnd> {
     let mut out = None;
     let mut i = 0;
@@ -1527,6 +1641,9 @@ pub fn next_event(ar: &mut Arena, s: &Segment, st: &mut MState, choices: &[u32],
                     let a = resolve_all(ar, st, args);
                     if any_none(&a) {
                         ev = Ev::Bad(CM_ALIAS);
+                    } else if any_holds_bitmap_base(ar, &a) {
+                        // BITMAP-PROVENANCE: no bitmap pointer is passed to a barrier.
+                        ev = Ev::Bad(CM_ALIAS);
                     } else {
                         ev = Ev::Barrier { step: i, op: *op, imm: imm.clone(), args: a };
                     }
@@ -1562,7 +1679,14 @@ pub fn next_event(ar: &mut Arena, s: &Segment, st: &mut MState, choices: &[u32],
                 StepKind::End => {
                     match end_of(s, i) {
                         Some(e) => match resolve_end(ar, st, &e) {
-                            Some(r) => ev = Ev::End { step: i, end: r },
+                            Some(r) => {
+                                if end_holds_bitmap_base(ar, st, &r) {
+                                    // BITMAP-PROVENANCE: no bitmap pointer leaves the segment.
+                                    ev = Ev::Bad(CM_ALIAS);
+                                } else {
+                                    ev = Ev::End { step: i, end: r };
+                                }
+                            }
                             None => ev = Ev::Bad(CM_ALIAS),
                         },
                         None => ev = Ev::Bad(CM_SEGMENT),
@@ -1651,7 +1775,7 @@ fn write_is_at(w: &Write, l: &Loc) -> bool {
 fn reg_keeps(ar: &mut Arena, st: &MState, roots: &[Loc], saved: &[Loc], l: &Loc, v: u32, epoch: u32, entered: bool) -> bool {
     let c = csr_leaf(ar, v);
     if c != NONE {
-        return csr_leaf_kept(st, l, c, entered);
+        return csr_leaf_kept(st, saved, l, c, entered);
     }
     if loc_in(roots, l) {
         return root_word_kept(ar, st, v);
@@ -1726,9 +1850,15 @@ pub fn csr_home_slot(st: &MState, r: u32, entered: bool) -> u32 {
 /// A register `l` holding the leaf `Csr(r)` ("the caller's CSR `r` word", which the collector
 /// relocates at its home only: beamrt `scan_stack_roots`' `csr_locs`) keeps it iff `l` is
 /// `Reg r` and `Reg r` is the home (no save slot holds the word). Any other register (a copy,
-/// or `Reg r` once the frame saved r) becomes fresh (P1 12-15, ruling 2).
-fn csr_leaf_kept(st: &MState, l: &Loc, r: u32, entered: bool) -> bool {
+/// or `Reg r` once the frame saved r) becomes fresh (P1 12-15, ruling 2). `Reg r` must also be
+/// a location the boundary preserves (`saved`: the step's kept registers and the CSRs,
+/// `with_csrs`): a contract may claim `EntryWord` at any register (`entry_ok`), and a
+/// caller-saved register is clobbered by the runtime call (CSR-LEAF-SAVED, V2 12-17).
+fn csr_leaf_kept(st: &MState, saved: &[Loc], l: &Loc, r: u32, entered: bool) -> bool {
     if *l != Loc::Reg(r) {
+        return false;
+    }
+    if !loc_in(saved, l) {
         return false;
     }
     csr_home_slot(st, r, entered) == NONE
@@ -2705,9 +2835,10 @@ mod tests {
         assert!(!finish_barrier(&mut ar, &bad, &mut st2, 0, &[res], &[res], &mut cur2));
     }
 
-    /// SEP clause 5, `nif_modules`: the anchor word `Ctx + NIF_MODULES_PTR` is its own region,
-    /// apart from a stack slot; an access with a bitmap base has no region, its reads are fresh
-    /// whatever the offset or width, and compiled code may write neither.
+    /// SEP clause 5, `nif_modules`: the anchor word `Ctx + NIF_MODULES_PTR` has no region
+    /// (`RG_NONE`), so it is not proved apart from a stack slot, and reads as ordinary memory;
+    /// an access with a bitmap base has no region and its read does not resolve (`NONE`)
+    /// whatever the offset or width; compiled code may write neither.
     #[test]
     fn nif_bitmap_regions_are_apart_and_read_only() {
         let mut ar = Arena::new();
@@ -2740,9 +2871,71 @@ mod tests {
         assert_eq!(mem_read(&mut ar, &st, pa, 8), mem_read(&mut ar, &st, pa, 8));
     }
 
-    /// A kept location's node must not depend on the heap the GC moves: an interior pointer
-    /// into a value or a current-epoch load is refused, frame / context arithmetic and an
-    /// earlier-epoch load are not.
+    /// CSR-LEAF-SAVED: an entry-word leaf `Csr(r)` survives a collection only in `Reg r` when the
+    /// boundary preserves `Reg r` (a CSR, or a kept register); in a caller-saved register the
+    /// runtime call clobbers it, so it becomes fresh.
+    #[test]
+    fn csr_leaf_survives_a_collection_only_in_a_saved_register() {
+        let mut ar = Arena::new();
+        let csr = crate::mach::X86_CSR[0] as u32;
+        assert!(!crate::mach::X86_CSR.contains(&0));
+        let c0 = ar.intern(Node::Csr(0));
+        let cc = ar.intern(Node::Csr(csr as u8));
+        let mut st = MState::new();
+        reg_set(&mut st, 0, c0);
+        reg_set(&mut st, csr, cc);
+        assert!(apply_gc(&mut ar, &mut st, &[], &[], 0, true));
+        assert_ne!(reg_get(&mut ar, &mut st, 0), c0);
+        assert_eq!(reg_get(&mut ar, &mut st, csr), cc);
+    }
+
+    /// BITMAP-PROVENANCE: a value holding a bitmap base is used only inside a load address. An
+    /// address derived from it by any arithmetic reads `NONE`; storing it (to the frame), holding
+    /// it in a register at a collection, or passing it to a barrier or out of the segment is
+    /// refused. Holding it in a register inside the epoch is not.
+    #[test]
+    fn bitmap_pointer_stays_inside_load_addresses() {
+        let mut ar = Arena::new();
+        let ctx = ar.intern(Node::Ctx);
+        let kp = ar.imm(crate::abi_names::nif::NIF_MODULES_PTR as u64);
+        let pa = ar.add(ctx, kp, false);
+        let ptr = ar.intern(Node::Load(pa, 0));
+        let idx = ar.fresh();
+        let scaled = ar.intern(Node::Shift(0, idx, 3));
+        let word = ar.intern(Node::Add(ptr, scaled));
+        let k8 = ar.imm(8);
+        let masked = ar.intern(Node::And(ptr, k8));
+        let sp = ar.intern(Node::SpEntry);
+        let km = ar.imm((-16i64) as u64);
+        let slot = ar.add(sp, km, false);
+        let mut st = MState::new();
+        st.stack_lo = 256;
+        st.stack_hi = 256;
+        assert!(holds_bitmap_base(&ar, word) && holds_bitmap_base(&ar, masked));
+        assert!(!holds_bitmap_base(&ar, pa) && !holds_bitmap_base(&ar, slot));
+        // A non-constant offset from the base: still the bitmap.
+        assert_eq!(mem_read(&mut ar, &st, word, 8), NONE);
+        // The frame takes an ordinary word but not the pointer, nor a word derived from it.
+        let v = ar.val(1);
+        assert!(apply_writes(&mut ar, &mut st, &[Write { loc: Loc::Mem { addr: slot, width: 8 }, val: v }]));
+        assert!(!apply_writes(&mut ar, &mut st, &[Write { loc: Loc::Mem { addr: slot, width: 8 }, val: ptr }]));
+        assert!(!apply_writes(&mut ar, &mut st, &[Write { loc: Loc::Mem { addr: slot, width: 8 }, val: masked }]));
+        // A register may hold it inside the epoch, not across a collection.
+        reg_set(&mut st, 3, ptr);
+        let mut st2 = st.clone();
+        assert!(!apply_gc(&mut ar, &mut st2, &[], &[Loc::Reg(3)], 0, true));
+        reg_set(&mut st, 3, v);
+        assert!(apply_gc(&mut ar, &mut st, &[], &[Loc::Reg(3)], 0, true));
+        // Not out of the segment: neither as an end value nor in any register at the end (an
+        // `Edge` names only the target contract's locations).
+        let clean = MState::new();
+        assert!(end_holds_bitmap_base(&ar, &clean, &SegEnd::Return { vals: alloc::vec![masked] }));
+        assert!(!end_holds_bitmap_base(&ar, &clean, &SegEnd::Return { vals: alloc::vec![v] }));
+        let mut held = MState::new();
+        reg_set(&mut held, 7, word);
+        assert!(end_holds_bitmap_base(&ar, &held, &SegEnd::Edge { block: 0, args: alloc::vec![v] }));
+    }
+
     /// SEP clause 3 across a collection: a term survives only as a `Val` a root keeps. A barrier's
     /// `Fresh` result in a saved (non-root) register is GC-stable and keeps its node, but not its
     /// term status or size: after the Gc step its old word is no `RG_HEAP` base. A `Val` term in
@@ -2775,6 +2968,9 @@ mod tests {
         assert_eq!(region_of(&ar, &st, v_tail, 8), RG_HEAP);
     }
 
+    /// A kept location's node must not depend on the heap the GC moves: an interior pointer
+    /// into a value or a current-epoch load is refused, frame / context arithmetic and an
+    /// earlier-epoch load are not.
     #[test]
     fn gc_stable_refuses_heap_dependent_words() {
         let mut ar = Arena::new();

@@ -15,6 +15,7 @@ and so are those of every value node of the tree (an `And` has `11` only if both
 -/
 
 namespace BeamcProofs.CertCheck.FilterLits
+variable {ub : Nat → Bool}
 
 open Aeneas Aeneas.Std Result ControlFlow
 open BeamcCore.CertCheck
@@ -527,22 +528,26 @@ theorem rit_sound {ar : Arena} {n : U32} {pol : Bool} (ep : Nat)
 
 /-- What `filter_lits` keeps, structurally: each literal GC-stable at the epoch, or of the tag
 test's shape. -/
-def LitsKeptS (A : WArena) (ep : Nat) (l : certcheck_word.Lits) : Prop :=
-  ∀ p ∈ l.v.val, Stable A ep p.1.val ∨ RIT A p.1.val p.2
+def LitsKeptS (A : WArena) (ep : Nat) (ub : Nat → Bool) (l : certcheck_word.Lits) : Prop :=
+  ∀ p ∈ l.v.val, Stable A ep ub p.1.val ∨ RIT A p.1.val p.2
 
-theorem LitsKeptS.sound {A : WArena} {ep : Nat} {l : certcheck_word.Lits} (h : LitsKeptS A ep l) :
-    LitsKept A ep l := fun p hp => (h p hp).imp id (fun r => r.sound ep)
+theorem LitsKeptS.sound {A : WArena} {ep : Nat} {l : certcheck_word.Lits} (h : LitsKeptS A ep ub l) :
+    LitsKept A ep ub l := fun p hp => (h p hp).imp id (fun r => r.sound ep)
 
-theorem filter_loop_sound {ar : Arena} {lits : certcheck_word.Lits} {ep : U32}
+theorem filter_loop_sound {ar : Arena} {lits : certcheck_word.Lits} {ep : U32} {unb : Slice Bool}
     {kept r : alloc.vec.Vec (U32 × Bool)} {i : Usize}
-    (h : certcheck_mach.path_check.filter_lits_loop ar lits ep kept i = ok r)
-    (inv : ∀ p ∈ kept.val, Stable (wArena ar) ep.val p.1.val ∨ RIT (wArena ar) p.1.val p.2) :
-    ∀ p ∈ r.val, Stable (wArena ar) ep.val p.1.val ∨ RIT (wArena ar) p.1.val p.2 := by
+    (h : certcheck_mach.path_check.filter_lits_loop ar lits ep unb kept i = ok r)
+    (inv : ∀ p ∈ kept.val, Stable (wArena ar) ep.val (BeamcProofs.CertCheck.GcStable.ubOf unb) p.1.val ∨
+      RIT (wArena ar) p.1.val p.2) :
+    ∀ p ∈ r.val, Stable (wArena ar) ep.val (BeamcProofs.CertCheck.GcStable.ubOf unb) p.1.val ∨
+      RIT (wArena ar) p.1.val p.2 := by
   unfold certcheck_mach.path_check.filter_lits_loop at h
   refine BeamcProofs.Opt.Escape.loop_success _
     (fun (s : alloc.vec.Vec (U32 × Bool) × Usize) => ∀ p ∈ s.1.val,
-      Stable (wArena ar) ep.val p.1.val ∨ RIT (wArena ar) p.1.val p.2)
-    (fun r => ∀ p ∈ r.val, Stable (wArena ar) ep.val p.1.val ∨ RIT (wArena ar) p.1.val p.2)
+      Stable (wArena ar) ep.val (BeamcProofs.CertCheck.GcStable.ubOf unb) p.1.val ∨
+        RIT (wArena ar) p.1.val p.2)
+    (fun r => ∀ p ∈ r.val, Stable (wArena ar) ep.val (BeamcProofs.CertCheck.GcStable.ubOf unb) p.1.val ∨
+      RIT (wArena ar) p.1.val p.2)
     ?_ ?_ _ _ inv h
   · rintro ⟨kp, ii⟩ x' hk step
     unfold certcheck_mach.path_check.filter_lits_loop.body at step
@@ -590,9 +595,9 @@ theorem filter_loop_sound {ar : Arena} {lits : certcheck_word.Lits} {ep : U32}
 
 /-- **`filter_lits` is sound** (structurally): each literal it keeps is GC-stable at the epoch or
 of the tag test's shape. -/
-theorem filter_lits_spec {ar : Arena} {lits l : certcheck_word.Lits} {ep : U32}
-    (h : certcheck_mach.path_check.filter_lits ar lits ep = ok l) :
-    LitsKeptS (wArena ar) ep.val l := by
+theorem filter_lits_spec {ar : Arena} {lits l : certcheck_word.Lits} {ep : U32} {unb : Slice Bool}
+    (h : certcheck_mach.path_check.filter_lits ar lits ep unb = ok l) :
+    LitsKeptS (wArena ar) ep.val (BeamcProofs.CertCheck.GcStable.ubOf unb) l := by
   unfold certcheck_mach.path_check.filter_lits at h
   obtain ⟨kept, hk, h⟩ := (bind_eq_ok _ _ _).mp h
   okc h
@@ -600,9 +605,9 @@ theorem filter_lits_spec {ar : Arena} {lits l : certcheck_word.Lits} {ep : U32}
 
 /-- **`filter_lits` is sound**: each literal it keeps is GC-stable at the epoch or a
 relocation-invariant tag test (`LitsKept`). -/
-theorem filter_lits_sound {ar : Arena} {lits l : certcheck_word.Lits} {ep : U32}
-    (h : certcheck_mach.path_check.filter_lits ar lits ep = ok l) :
-    LitsKept (wArena ar) ep.val l :=
+theorem filter_lits_sound {ar : Arena} {lits l : certcheck_word.Lits} {ep : U32} {unb : Slice Bool}
+    (h : certcheck_mach.path_check.filter_lits ar lits ep unb = ok l) :
+    LitsKept (wArena ar) ep.val (BeamcProofs.CertCheck.GcStable.ubOf unb) l :=
   (filter_lits_spec h).sound
 
 /-! ## Moving to a prefix of the arena -/
@@ -655,7 +660,7 @@ theorem RIT.down {n : Nat} (hn : n < A.length) {pol : Bool} (h : RIT A' n pol) :
 
 /-- The kept literals of a longer well-formed arena, all of whose nodes the prefix holds. -/
 theorem LitsKeptS.down {ep : Nat} {l : certcheck_word.Lits}
-    (hl : ∀ p ∈ l.v.val, p.1.val < A.length) (h : LitsKeptS A' ep l) : LitsKeptS A ep l :=
+    (hl : ∀ p ∈ l.v.val, p.1.val < A.length) (h : LitsKeptS A' ep ub l) : LitsKeptS A ep ub l :=
   fun p hp => (h p hp).imp (BeamcProofs.CertCheck.ApplyGc.Stable.down pre wf (hl p hp))
     (RIT.down pre wf (hl p hp))
 

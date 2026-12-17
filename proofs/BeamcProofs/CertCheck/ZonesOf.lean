@@ -39,18 +39,31 @@ def stackZ (s : State W) (a w : Nat) : Prop :=
 def ctxZ (abi : Abi) (s : State W) (a w : Nat) : Prop :=
   0 < w ∧ ∃ f, CtxReal abi f ∧ ctxA abi s f ≤ a ∧ a + w ≤ ctxA abi s f + 8
 
-/-- The heap zone: non-empty ranges inside the young generation `[youngLo, heap_limit)`, or inside
-one word of `proc.off` / the constant area (what `heapView.stable` reads outside the young block). -/
-def heapZ (abi : Abi) (prog : Prog) (s : State W) (a w : Nat) : Prop :=
-  0 < w ∧ ((s.proc.youngLo.toNat ≤ a ∧ a + w ≤ (ctxWord abi s .heapLimit).toNat) ∨
+/-- The heap zone **as of the epoch's opening** (`top` the heap register there): non-empty ranges
+inside the young generation below the heap top `[youngLo, top)` (what `heapView` reads from
+memory), or inside one word of `proc.off` / the constant area (what `heapView.stable` reads outside
+the young block). -/
+def heapZ (abi : Abi) (prog : Prog) (s : State W) (top : Nat) (a w : Nat) : Prop :=
+  0 < w ∧ ((s.proc.youngLo.toNat ≤ a ∧ a + w ≤ top) ∨
     ∃ a0, ((s.proc.off a0).orElse fun _ => prog.literals a0).isSome ∧ a0 ≤ a ∧ a + w ≤ a0 + 8)
 
-/-- **The machine's zones**, separated by `Separated` and `OffSeparated`. -/
+/-- The allocation zone (#1720 `RG_ALLOC`): non-empty ranges of the young generation above the
+opening's heap top, `[top, heap_limit)`. -/
+def allocZ (abi : Abi) (s : State W) (top : Nat) (a w : Nat) : Prop :=
+  0 < w ∧ top ≤ a ∧ a + w ≤ (ctxWord abi s .heapLimit).toNat
+
+/-- **The machine's zones** at an epoch's opening with heap top `top` (`youngLo ≤ top`), separated
+by `Separated` and `OffSeparated`. `top` is a parameter bounded here only by
+`youngLo ≤ top ≤ heap_limit`; a use pins it from both sides: every term word of the epoch lies below
+it (`RegionFacts.term` in `heapZ`), and the epoch's allocation base lies at or above it
+(`young_of_room`, `top ≤ heap`), so the opening's heap register is the natural choice. -/
 def zonesOf (arch : Arch) (abi : Abi) (prog : Prog) (s : State W) (sep : Separated arch abi s)
-    (osep : OffSeparated abi prog s) : Zones where
+    (osep : OffSeparated abi prog s) (top : Nat) (htop : s.proc.youngLo.toNat ≤ top)
+    (htop2 : top ≤ (ctxWord abi s .heapLimit).toNat) : Zones where
   stack := stackZ s
   ctx := ctxZ abi s
-  heap := heapZ abi prog s
+  heap := heapZ abi prog s top
+  alloc := allocZ abi s top
   stack_ctx := by
     rintro a1 w1 a2 w2 ⟨h1, l1, u1⟩ ⟨h2, f, rf, l2, u2⟩
     have := (sep.2.2 f rf).2.2
@@ -67,18 +80,34 @@ def zonesOf (arch : Arch) (abi : Abi) (prog : Prog) (s : State W) (sep : Separat
       unfold Region.Sep; unfold ctxA at l1 u1; omega
     · have := (osep a0 ha0).2.2.2 f rf
       unfold Region.Sep; unfold ctxA at l1 u1; omega
+  stack_alloc := by
+    rintro a1 w1 a2 w2 ⟨h1, l1, u1⟩ ⟨h2, l2, u2⟩
+    have := sep.2.1
+    unfold Region.Sep; omega
+  ctx_alloc := by
+    rintro a1 w1 a2 w2 ⟨h1, f, rf, l1, u1⟩ ⟨h2, l2, u2⟩
+    have := (sep.2.2 f rf).2.1
+    unfold Region.Sep; unfold ctxA at l1 u1; omega
+  alloc_heap := by
+    rintro a1 w1 a2 w2 ⟨h1, l1, u1⟩ ⟨h2, ⟨l2, u2⟩ | ⟨a0, ha0, l2, u2⟩⟩
+    · unfold Region.Sep; omega
+    · have := (osep a0 ha0).2.1
+      unfold Region.Sep; omega
 
 theorem zonesOf_stack (arch : Arch) (abi : Abi) (prog : Prog) (s : State W) (sep : Separated arch abi s)
-    (osep : OffSeparated abi prog s) :
-    (zonesOf arch abi prog s sep osep).stack = stackZ s := rfl
+    (osep : OffSeparated abi prog s) (top : Nat) (htop : s.proc.youngLo.toNat ≤ top)
+    (htop2 : top ≤ (ctxWord abi s .heapLimit).toNat) :
+    (zonesOf arch abi prog s sep osep top htop htop2).stack = stackZ s := rfl
 
 theorem zonesOf_ctx (arch : Arch) (abi : Abi) (prog : Prog) (s : State W) (sep : Separated arch abi s)
-    (osep : OffSeparated abi prog s) :
-    (zonesOf arch abi prog s sep osep).ctx = ctxZ abi s := rfl
+    (osep : OffSeparated abi prog s) (top : Nat) (htop : s.proc.youngLo.toNat ≤ top)
+    (htop2 : top ≤ (ctxWord abi s .heapLimit).toNat) :
+    (zonesOf arch abi prog s sep osep top htop htop2).ctx = ctxZ abi s := rfl
 
 theorem zonesOf_heap (arch : Arch) (abi : Abi) (prog : Prog) (s : State W) (sep : Separated arch abi s)
-    (osep : OffSeparated abi prog s) :
-    (zonesOf arch abi prog s sep osep).heap = heapZ abi prog s := rfl
+    (osep : OffSeparated abi prog s) (top : Nat) (htop : s.proc.youngLo.toNat ≤ top)
+    (htop2 : top ≤ (ctxWord abi s .heapLimit).toNat) :
+    (zonesOf arch abi prog s sep osep top htop htop2).heap = heapZ abi prog s top := rfl
 
 /-- **A collection keeps the stack and `ctx` zones** when it keeps `stackLo`, `stackTop` and
 `ctxAddr` (and `ctx` field offsets are the ABI's): the Gc step's `Zn'.stack = Zn.stack`,
@@ -86,24 +115,28 @@ theorem zonesOf_heap (arch : Arch) (abi : Abi) (prog : Prog) (s : State W) (sep 
 theorem zonesOf_keep (arch : Arch) (abi : Abi) (prog : Prog) {s s' : State W}
     (sep : Separated arch abi s) (osep : OffSeparated abi prog s)
     (sep' : Separated arch abi s') (osep' : OffSeparated abi prog s')
+    {t t' : Nat} (ht : s.proc.youngLo.toNat ≤ t) (ht' : s'.proc.youngLo.toNat ≤ t')
+    (hu : t ≤ (ctxWord abi s .heapLimit).toNat) (hu' : t' ≤ (ctxWord abi s' .heapLimit).toNat)
     (lo : s'.stackLo = s.stackLo) (top : s'.stackTop = s.stackTop)
     (ca : s'.proc.ctxAddr = s.proc.ctxAddr) :
-    (zonesOf arch abi prog s' sep' osep').stack = (zonesOf arch abi prog s sep osep).stack ∧
-      (zonesOf arch abi prog s' sep' osep').ctx = (zonesOf arch abi prog s sep osep).ctx := by
+    (zonesOf arch abi prog s' sep' osep' t' ht' hu').stack = (zonesOf arch abi prog s sep osep t ht hu).stack ∧
+      (zonesOf arch abi prog s' sep' osep' t' ht' hu').ctx = (zonesOf arch abi prog s sep osep t ht hu).ctx := by
   refine ⟨?_, ?_⟩
   · funext a w; simp only [zonesOf, stackZ, lo, top]
   · funext a w; simp only [zonesOf, ctxZ, ctxA, ca]
 
-/-- **E2-ROOM's `young`**: the new allocation region `[heap, heap + room)` lies in the heap zone
-when it starts at or above `youngLo` and ends at or below `heap_limit` (T6: `heap_top + room ≤
-heap_limit` after the collection). -/
+/-- **E2-ROOM's `young`**: the new allocation region `[heap, heap + room)` lies in the allocation
+zone when it starts at the opening's heap top and ends at or below `heap_limit` (T6: `heap_top +
+room ≤ heap_limit` after the collection). -/
 theorem young_of_room (arch : Arch) (abi : Abi) (prog : Prog) (s : State W)
-    (sep : Separated arch abi s) (osep : OffSeparated abi prog s)
-    {heap room : Nat} (lo : s.proc.youngLo.toNat ≤ heap)
+    (sep : Separated arch abi s) (osep : OffSeparated abi prog s) (top : Nat)
+    (htop : s.proc.youngLo.toNat ≤ top) (htop2 : top ≤ (ctxWord abi s .heapLimit).toNat)
+    {heap room : Nat} (lo : top ≤ heap)
     (hi : heap + room ≤ (ctxWord abi s .heapLimit).toNat) :
-    ∀ a w, heap ≤ a → a + w ≤ heap + room → 0 < w → (zonesOf arch abi prog s sep osep).heap a w := by
+    ∀ a w, heap ≤ a → a + w ≤ heap + room → 0 < w →
+      (zonesOf arch abi prog s sep osep top htop htop2).alloc a w := by
   intro a w h1 h2 h3
-  exact ⟨h3, .inl ⟨by omega, by omega⟩⟩
+  exact ⟨h3, by omega, by omega⟩
 
 /-- **E2-ROOM's `fits`**: `heap + room ≤ 2^64` from the same bound (`heap_limit` is a word). -/
 theorem fits_of_room (abi : Abi) (s : State W) {heap room : Nat}

@@ -216,7 +216,7 @@ theorem segStep (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice Se
       rw [hmem, stmem, memOld]
     · -- HOLDSM-FACTS: loop 0 moves neither the write list nor `mem_facts`
       obtain ⟨hlen, hf⟩ := hc.hm.facts
-      have ef1 : st1.mem_facts = st.mem_facts := rs1.2.2.2.2.2.2.2.2
+      have ef1 : st1.mem_facts = st.mem_facts := rs1.2.2.2.2.2.2.2.2.1
       refine ⟨by rw [stmem, ef1]; exact hlen, fun M hM j hj hjf => ?_⟩
       have hv : st1.mem.val = st.mem.val := by rw [stmem]
       have hj0 : j < st.mem.val.length := by rw [← hv]; exact hj
@@ -248,7 +248,7 @@ theorem segStep (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice Se
   case facts =>
     -- HOLDSM-FACTS: loop 1 only appends to the write list and keeps `mem_facts`
     obtain ⟨hlen, hf⟩ := hc.hm.facts
-    have ef2 : st'.mem_facts = st.mem_facts := rs2.2.2.2.2.2.2.2.2
+    have ef2 : st'.mem_facts = st.mem_facts := rs2.2.2.2.2.2.2.2.2.1
     have hpre : st.mem.val <+: st'.mem.val := by
       rw [hmem2, List.take_of_length_le (by omega), List.take_of_length_le (by omega),
         List.take_of_length_le (by omega), stmem]

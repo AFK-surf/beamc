@@ -50,7 +50,7 @@ def Step (a b : Arena × MState) : Prop :=
   b.2.mem = a.2.mem ∧ (b.2.epoch = a.2.epoch ∧ BeamcProofs.CertCheck.Region.RegionSame a.2 b.2)
 
 theorem step_refl (a : Arena × MState) : Step a a :=
-  ⟨⟨List.prefix_refl _, id⟩, fun _ _ h => h, fun _ => rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
+  ⟨⟨List.prefix_refl _, id⟩, fun _ _ h => h, fun _ => rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
 
 theorem step_trans (a b c : Arena × MState) (h1 : Step a b) (h2 : Step b c) : Step a c :=
   ⟨⟨h1.1.1.trans h2.1.1, fun h => h2.1.2 (h1.1.2 h)⟩, fun r x h => h2.2.1 r x (h1.2.1 r x h),
@@ -107,7 +107,7 @@ theorem Coh.back {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads} {a b : Ar
     by
       have em := hs.2.2.2.1
       have ee := hs.2.2.2.2.1
-      have ef := hs.2.2.2.2.2.2.2.2.2.2.2.2.2
+      have ef := hs.2.2.2.2.2.2.2.2.2.2.2.2.2.1
       obtain ⟨hlen, hf⟩ := h.hm.facts
       refine ⟨by rw [← em, ← ef]; exact hlen, fun M hM j hj hjf => ?_⟩
       have hb := hf M (by rw [ee]; exact hM)

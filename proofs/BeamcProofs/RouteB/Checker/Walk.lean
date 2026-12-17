@@ -92,7 +92,7 @@ structure StepPrem (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads)
   /-- A collection: the machine half at the collection's states (`WalkGcStep.GcPrem`). -/
   gc : ∀ k ro ke rm, stp.kind = .Gc k ro ke rm →
     BeamcProofs.CertCheck.WalkGcStep.GcPrem Zn Zn' R R' hv hv' lits x.1 x.2.1 (alloc.vec.Vec.deref ro)
-      (alloc.vec.Vec.deref ke) rm x'.1 x'.2.1
+      (alloc.vec.Vec.deref ke) rm (k != ssa_sym.sym.NONE) x'.1 x'.2.1
   /-- A branch's condition is a machine tree (`check_segment`'s `mach_tree_ok`). -/
   bmt : ∀ cond th el, stp.kind = .Branch cond th el → MachTree (wArena x.1) cond.val
   /-- **`NO-NEW-VALUE`**: a target step appends no value node (R3's fail-closed `no_value_since`

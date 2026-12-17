@@ -32,18 +32,22 @@ local macro "okc " h:ident : tactic =>
 
 /-- A checked node of the work list `L`: in the arena, neither a value node nor a read leaf,
 its children on `L`. -/
-def Good (A : WArena) (ep : Nat) (L : List U32) (n : U32) : Prop :=
-  ∃ w, A[n.val]? = some w ∧ isValueNode w = false ∧ isReadLeaf w = false ∧ epOK ep w = true ∧
-    ∀ k ∈ kidsW w, k ∈ L
+def Good (A : WArena) (ep : Nat) (ub : Nat → Bool) (L : List U32) (n : U32) : Prop :=
+  ∃ w, A[n.val]? = some w ∧ (isValueNode w = false ∨ unbVal ub w = true) ∧ isReadLeaf w = false ∧
+    epOK ep w = true ∧ isCsr w = false ∧ ∀ k ∈ kidsW w, k ∈ L
 
-theorem Good.mono {A : WArena} {ep : Nat} {L L' : List U32} {n : U32} (h : Good A ep L n)
-    (s : ∀ k ∈ L, k ∈ L') : Good A ep L' n := by
-  obtain ⟨w, hw, hv, hr, he, hk⟩ := h
-  exact ⟨w, hw, hv, hr, he, fun k hk' => s k (hk k hk')⟩
+/-- The unboxed lanes the checker passes (`MState.unboxed`, by source value id; out of range:
+not unboxed). -/
+def ubOf (unboxed : Slice Bool) : Nat → Bool := fun u => (unboxed.val[u]?).getD false
+
+theorem Good.mono {A : WArena} {ep : Nat} {ub : Nat → Bool} {L L' : List U32} {n : U32}
+    (h : Good A ep ub L n) (s : ∀ k ∈ L, k ∈ L') : Good A ep ub L' n := by
+  obtain ⟨w, hw, hv, hr, he, hc, hk⟩ := h
+  exact ⟨w, hw, hv, hr, he, hc, fun k hk' => s k (hk k hk')⟩
 
 /-- A list closed under `Good` that holds `x` makes `x` stable. -/
-theorem stable_of_closed {A : WArena} {ep : Nat} {L : List U32} {x : U32} (hx : x ∈ L)
-    (hg : ∀ n ∈ L, Good A ep L n) : Stable A ep x.val := by
+theorem stable_of_closed {A : WArena} {ep : Nat} {ub : Nat → Bool} {L : List U32} {x : U32}
+    (hx : x ∈ L) (hg : ∀ n ∈ L, Good A ep ub L n) : Stable A ep ub x.val := by
   have reach : ∀ y, Reaches A x.val y → ∃ n ∈ L, n.val = y := by
     intro y hy
     induction hy with
@@ -51,14 +55,14 @@ theorem stable_of_closed {A : WArena} {ep : Nat} {L : List U32} {x : U32} (hx : 
     | tail _ k ih =>
       obtain ⟨n, hn, rfl⟩ := ih
       obtain ⟨w', hw', -, c, hc, rfl⟩ := k
-      obtain ⟨w, hw, -, -, -, hk⟩ := hg n hn
+      obtain ⟨w, hw, -, -, -, -, hk⟩ := hg n hn
       rw [hw] at hw'
       cases hw'
       exact ⟨c, hk c hc, rfl⟩
   intro y hy
   obtain ⟨n, hn, rfl⟩ := reach y hy
-  obtain ⟨w, hw, hv, hr, he, -⟩ := hg n hn
-  exact ⟨w, hw, hv, hr, he⟩
+  obtain ⟨w, hw, hv, hr, he, hc, -⟩ := hg n hn
+  exact ⟨w, hw, hv, hr, he, hc⟩
 
 /-! ## `gc_list` -/
 
@@ -109,9 +113,10 @@ theorem gc_list_spec {work work' : alloc.vec.Vec U32} {n : U32}
 
 /-! ## One node -/
 
-theorem node_spec {ar : Arena} {n e : U32} {work work2 : alloc.vec.Vec U32} {b : Bool}
-    (h : certcheck_mach.gc_stable_node ar n e work = ok (b, work2)) :
-    (∃ t, work2.val = work.val ++ t) ∧ (b = true → Good (wArena ar) e.val work2.val n) := by
+theorem node_spec {ar : Arena} {n e : U32} {unb : Slice Bool} {work work2 : alloc.vec.Vec U32}
+    {b : Bool}
+    (h : certcheck_mach.gc_stable_node ar n e unb work = ok (b, work2)) :
+    (∃ t, work2.val = work.val ++ t) ∧ (b = true → Good (wArena ar) e.val (ubOf unb) work2.val n) := by
   unfold certcheck_mach.gc_stable_node at h
   split at h
   · okc h; exact ⟨⟨[], by simp⟩, by simp⟩
@@ -122,76 +127,103 @@ theorem node_spec {ar : Arena} {n e : U32} {work work2 : alloc.vec.Vec U32} {b :
   obtain ⟨n1, hg, h⟩ := (bind_eq_ok _ _ _).mp h
   have hn := BeamcProofs.CertCheck.ArenaFacts.get_ok hg
   cases n1 with
-  | Add a c => exact bin_case hn ⟨rfl, rfl, rfl, rfl, rfl⟩ h
-  | Sub a c => exact bin_case hn ⟨rfl, rfl, rfl, rfl, rfl⟩ h
-  | And a c => exact bin_case hn ⟨rfl, rfl, rfl, rfl, rfl⟩ h
-  | Or a c => exact bin_case hn ⟨rfl, rfl, rfl, rfl, rfl⟩ h
-  | Xor a c => exact bin_case hn ⟨rfl, rfl, rfl, rfl, rfl⟩ h
-  | Mul a c => exact bin_case hn ⟨rfl, rfl, rfl, rfl, rfl⟩ h
-  | SetCC k a c => exact bin_case hn ⟨rfl, rfl, rfl, rfl, rfl⟩ h
-  | Shift k a c => exact un_case hn ⟨rfl, rfl, rfl, rfl, rfl⟩ h
+  | Add a c => exact bin_case hn ⟨rfl, rfl, .inl rfl, rfl, rfl, rfl⟩ h
+  | Sub a c => exact bin_case hn ⟨rfl, rfl, .inl rfl, rfl, rfl, rfl⟩ h
+  | And a c => exact bin_case hn ⟨rfl, rfl, .inl rfl, rfl, rfl, rfl⟩ h
+  | Or a c => exact bin_case hn ⟨rfl, rfl, .inl rfl, rfl, rfl, rfl⟩ h
+  | Xor a c => exact bin_case hn ⟨rfl, rfl, .inl rfl, rfl, rfl, rfl⟩ h
+  | Mul a c => exact bin_case hn ⟨rfl, rfl, .inl rfl, rfl, rfl, rfl⟩ h
+  | SetCC k a c => exact bin_case hn ⟨rfl, rfl, .inl rfl, rfl, rfl, rfl⟩ h
+  | Shift k a c => exact un_case hn ⟨rfl, rfl, .inl rfl, rfl, rfl, rfl⟩ h
   | Load a e' =>
     dsimp only at h
     split at h
     · rename_i hlt
-      exact un_case hn ⟨rfl, rfl, rfl, rfl, by
+      exact un_case hn ⟨rfl, rfl, .inl rfl, rfl, by
         show decide (e'.val < e.val) = true
-        simp only [decide_eq_true_eq]; exact hlt⟩ h
+        simp only [decide_eq_true_eq]; exact hlt, rfl⟩ h
     · okc h; exact ⟨⟨[], by simp⟩, by simp⟩
-  | Imm _ => exact leaf_case hn ⟨rfl, rfl, rfl, rfl, rfl⟩ h
-  | Fresh _ => exact leaf_case hn ⟨rfl, rfl, rfl, rfl, rfl⟩ h
-  | SpEntry => exact leaf_case hn ⟨rfl, rfl, rfl, rfl, rfl⟩ h
-  | Ctx => exact leaf_case hn ⟨rfl, rfl, rfl, rfl, rfl⟩ h
-  | Csr _ => exact leaf_case hn ⟨rfl, rfl, rfl, rfl, rfl⟩ h
-  | Literal _ => exact leaf_case hn ⟨rfl, rfl, rfl, rfl, rfl⟩ h
-  | XEntry _ => exact leaf_case hn ⟨rfl, rfl, rfl, rfl, rfl⟩ h
-  | XRet => exact leaf_case hn ⟨rfl, rfl, rfl, rfl, rfl⟩ h
-  | PrimDesc _ => exact leaf_case hn ⟨rfl, rfl, rfl, rfl, rfl⟩ h
+  | Val u =>
+    dsimp only at h
+    obtain ⟨ui, hui, h⟩ := (bind_eq_ok _ _ _).mp h
+    split at h
+    · rename_i hlt
+      obtain ⟨bb, hbb, h⟩ := (bind_eq_ok _ _ _).mp h
+      okc h
+      refine ⟨⟨[], by simp⟩, fun hb => ?_⟩
+      subst hb
+      have huv : ui.val = u.val := by
+        have := (Result.ok_injective (show lift (UScalar.cast .Usize u) = ok ui from hui)).symm
+        subst this; exact BeamcProofs.Ssa.cast_usize u
+      have hget : unb.val[u.val]? = some true := by
+        obtain ⟨hi, hx⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hbb
+        rw [← huv, List.getElem?_eq_getElem hi, ← hx]
+      refine ⟨_, BeamcProofs.CertCheck.Rebuild.w_plain hn rfl, .inr ?_, rfl, rfl, rfl, ?_⟩
+      swap
+      · intro k hk; simp [kidsW, ofExtracted] at hk
+      show (ubOf unb) u.val = true
+      unfold ubOf; rw [hget]; rfl
+    · okc h; exact ⟨⟨[], by simp⟩, by simp⟩
+  | I64C _ => exact leaf_case hn ⟨rfl, rfl, .inr rfl, rfl, rfl, rfl⟩ h
+  | BoolC _ => exact leaf_case hn ⟨rfl, rfl, .inr rfl, rfl, rfl, rfl⟩ h
+  | F64C _ => exact leaf_case hn ⟨rfl, rfl, .inr rfl, rfl, rfl, rfl⟩ h
+  | Imm _ => exact leaf_case hn ⟨rfl, rfl, .inl rfl, rfl, rfl, rfl⟩ h
+  | Fresh _ => exact leaf_case hn ⟨rfl, rfl, .inl rfl, rfl, rfl, rfl⟩ h
+  | SpEntry => exact leaf_case hn ⟨rfl, rfl, .inl rfl, rfl, rfl, rfl⟩ h
+  | Ctx => exact leaf_case hn ⟨rfl, rfl, .inl rfl, rfl, rfl, rfl⟩ h
+  | Literal _ => exact leaf_case hn ⟨rfl, rfl, .inl rfl, rfl, rfl, rfl⟩ h
+  | XEntry _ => exact leaf_case hn ⟨rfl, rfl, .inl rfl, rfl, rfl, rfl⟩ h
+  | XRet => exact leaf_case hn ⟨rfl, rfl, .inl rfl, rfl, rfl, rfl⟩ h
+  | PrimDesc _ => exact leaf_case hn ⟨rfl, rfl, .inl rfl, rfl, rfl, rfl⟩ h
   | _ => okc h; exact ⟨⟨[], by simp⟩, by simp⟩
 where
-  leaf_case {ep : Nat} {ar : Arena} {n : U32} {work work2 : alloc.vec.Vec U32} {b : Bool}
-      {nd : BeamcCore.Opt.ssa_sym.sym.Node} (hn : ar.nodes.val[n.val]? = some nd)
+  leaf_case {ep : Nat} {ub : Nat → Bool} {ar : Arena} {n : U32} {work work2 : alloc.vec.Vec U32}
+      {b : Bool} {nd : BeamcCore.Opt.ssa_sym.sym.Node} (hn : ar.nodes.val[n.val]? = some nd)
       (hk : kidsW (ofExtracted nd) = [] ∧ decodeLeaf nd = none ∧
-        isValueNode (ofExtracted nd) = false ∧ isReadLeaf (ofExtracted nd) = false ∧
-        epOK ep (ofExtracted nd) = true)
+        (isValueNode (ofExtracted nd) = false ∨ unbVal ub (ofExtracted nd) = true) ∧
+        isReadLeaf (ofExtracted nd) = false ∧ epOK ep (ofExtracted nd) = true ∧
+        isCsr (ofExtracted nd) = false)
       (h : ok (true, work) = ok (b, work2)) :
-      (∃ t, work2.val = work.val ++ t) ∧ (b = true → Good (wArena ar) ep work2.val n) := by
+      (∃ t, work2.val = work.val ++ t) ∧ (b = true → Good (wArena ar) ep ub work2.val n) := by
     okc h
     refine ⟨⟨[], by simp⟩, fun _ => ⟨_, BeamcProofs.CertCheck.Rebuild.w_plain hn hk.2.1, hk.2.2.1,
-      hk.2.2.2.1, hk.2.2.2.2, ?_⟩⟩
+      hk.2.2.2.1, hk.2.2.2.2.1, hk.2.2.2.2.2, ?_⟩⟩
     rw [hk.1]; simp
-  un_case {ep : Nat} {ar : Arena} {n a : U32} {work work2 : alloc.vec.Vec U32} {b : Bool}
-      {nd : BeamcCore.Opt.ssa_sym.sym.Node} (hn : ar.nodes.val[n.val]? = some nd)
+  un_case {ep : Nat} {ub : Nat → Bool} {ar : Arena} {n a : U32} {work work2 : alloc.vec.Vec U32}
+      {b : Bool} {nd : BeamcCore.Opt.ssa_sym.sym.Node} (hn : ar.nodes.val[n.val]? = some nd)
       (hk : kidsW (ofExtracted nd) = [a] ∧ decodeLeaf nd = none ∧
-        isValueNode (ofExtracted nd) = false ∧ isReadLeaf (ofExtracted nd) = false ∧
-        epOK ep (ofExtracted nd) = true)
+        (isValueNode (ofExtracted nd) = false ∨ unbVal ub (ofExtracted nd) = true) ∧
+        isReadLeaf (ofExtracted nd) = false ∧ epOK ep (ofExtracted nd) = true ∧
+        isCsr (ofExtracted nd) = false)
       (h : (certcheck_mach.gc_list work a >>= fun work1 => ok (true, work1)) = ok (b, work2)) :
-      (∃ t, work2.val = work.val ++ t) ∧ (b = true → Good (wArena ar) ep work2.val n) := by
+      (∃ t, work2.val = work.val ++ t) ∧ (b = true → Good (wArena ar) ep ub work2.val n) := by
     obtain ⟨w1, h1, h⟩ := (bind_eq_ok _ _ _).mp h
     okc h
     obtain ⟨⟨t, e1⟩, m1⟩ := gc_list_spec h1
     refine ⟨⟨t, e1⟩, fun _ => ⟨_, BeamcProofs.CertCheck.Rebuild.w_plain hn hk.2.1, hk.2.2.1,
-      hk.2.2.2.1, hk.2.2.2.2, ?_⟩⟩
+      hk.2.2.2.1, hk.2.2.2.2.1, hk.2.2.2.2.2, ?_⟩⟩
     rw [hk.1]
     intro k hk'
     simp only [List.mem_singleton] at hk'
     subst hk'
     exact m1
-  bin_case {ep : Nat} {ar : Arena} {n a c : U32} {work work2 : alloc.vec.Vec U32} {b : Bool}
-      {nd : BeamcCore.Opt.ssa_sym.sym.Node} (hn : ar.nodes.val[n.val]? = some nd)
+  bin_case {ep : Nat} {ub : Nat → Bool} {ar : Arena} {n a c : U32} {work work2 : alloc.vec.Vec U32}
+      {b : Bool} {nd : BeamcCore.Opt.ssa_sym.sym.Node} (hn : ar.nodes.val[n.val]? = some nd)
       (hk : kidsW (ofExtracted nd) = [a, c] ∧ decodeLeaf nd = none ∧
-        isValueNode (ofExtracted nd) = false ∧ isReadLeaf (ofExtracted nd) = false ∧
-        epOK ep (ofExtracted nd) = true)
+        (isValueNode (ofExtracted nd) = false ∨ unbVal ub (ofExtracted nd) = true) ∧
+        isReadLeaf (ofExtracted nd) = false ∧ epOK ep (ofExtracted nd) = true ∧
+        isCsr (ofExtracted nd) = false)
       (h : (certcheck_mach.gc_list work a >>= fun work1 =>
               certcheck_mach.gc_list work1 c >>= fun work3 => ok (true, work3)) = ok (b, work2)) :
-      (∃ t, work2.val = work.val ++ t) ∧ (b = true → Good (wArena ar) ep work2.val n) := by
+      (∃ t, work2.val = work.val ++ t) ∧ (b = true → Good (wArena ar) ep ub work2.val n) := by
     obtain ⟨w1, h1, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨w2, h2, h⟩ := (bind_eq_ok _ _ _).mp h
     okc h
     obtain ⟨⟨t1, e1⟩, m1⟩ := gc_list_spec h1
     obtain ⟨⟨t2, e2⟩, m2⟩ := gc_list_spec h2
     refine ⟨⟨t1 ++ t2, by rw [e2, e1, List.append_assoc]⟩,
-      fun _ => ⟨_, BeamcProofs.CertCheck.Rebuild.w_plain hn hk.2.1, hk.2.2.1, hk.2.2.2.1, hk.2.2.2.2, ?_⟩⟩
+      fun _ => ⟨_, BeamcProofs.CertCheck.Rebuild.w_plain hn hk.2.1, hk.2.2.1, hk.2.2.2.1,
+        hk.2.2.2.2.1, hk.2.2.2.2.2, ?_⟩⟩
     rw [hk.1]
     intro k hk'
     simp only [List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hk'
@@ -203,16 +235,18 @@ where
 
 /-- The loop invariant: `x` is on the list; while no node failed, every node before the cursor
 is `Good` on the current list. -/
-def Inv (A : WArena) (ep : Nat) (x : U32) (s : alloc.vec.Vec U32 × Bool × Usize) : Prop :=
+def Inv (A : WArena) (ep : Nat) (ub : Nat → Bool) (x : U32) (s : alloc.vec.Vec U32 × Bool × Usize) : Prop :=
   x ∈ s.1.val ∧ (s.2.1 = true → ∀ j (hj : j < s.1.val.length), j < s.2.2.val →
-    Good A ep s.1.val (s.1.val[j]))
+    Good A ep ub s.1.val (s.1.val[j]))
 
-theorem loop_sound {ar : Arena} {e x : U32} {work : alloc.vec.Vec U32} {ok1 : Bool} {i : Usize}
-    (h : certcheck_mach.gc_stable_loop ar e work ok1 i = ok true)
-    (inv : Inv (wArena ar) e.val x (work, ok1, i)) : Stable (wArena ar) e.val x.val := by
+theorem loop_sound {ar : Arena} {e x : U32} {unb : Slice Bool} {work : alloc.vec.Vec U32}
+    {ok1 : Bool} {i : Usize}
+    (h : certcheck_mach.gc_stable_loop ar e unb work ok1 i = ok true)
+    (inv : Inv (wArena ar) e.val (ubOf unb) x (work, ok1, i)) :
+    Stable (wArena ar) e.val (ubOf unb) x.val := by
   unfold certcheck_mach.gc_stable_loop at h
-  refine BeamcProofs.Opt.Escape.loop_success _ (Inv (wArena ar) e.val x)
-    (fun r => r = true → Stable (wArena ar) e.val x.val) ?_ ?_ _ _ inv h rfl
+  refine BeamcProofs.Opt.Escape.loop_success _ (Inv (wArena ar) e.val (ubOf unb) x)
+    (fun r => r = true → Stable (wArena ar) e.val (ubOf unb) x.val) ?_ ?_ _ _ inv h rfl
   · rintro ⟨wk, o, ii⟩ x' ⟨hx, hg⟩ step
     unfold certcheck_mach.gc_stable_loop.body at step
     try dsimp only at step
@@ -271,8 +305,9 @@ theorem loop_sound {ar : Arena} {e x : U32} {work : alloc.vec.Vec U32} {ok1 : Bo
       exact hg ho j hj (show j < ii.val by omega)
 
 /-- **`gc_stable` is sound.** -/
-theorem gc_stable_sound {ar : Arena} {x e : U32} (h : certcheck_mach.gc_stable ar x e = ok true) :
-    Stable (wArena ar) e.val x.val := by
+theorem gc_stable_sound {ar : Arena} {x e : U32} {unb : Slice Bool}
+    (h : certcheck_mach.gc_stable ar x e unb = ok true) :
+    Stable (wArena ar) e.val (ubOf unb) x.val := by
   unfold certcheck_mach.gc_stable at h
   obtain ⟨work, hw, h⟩ := (bind_eq_ok _ _ _).mp h
   have hv := push_ok _ _ _ hw

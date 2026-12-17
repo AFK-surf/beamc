@@ -37,24 +37,45 @@ def epOK (ep : Nat) : WNode → Bool
   | .Opaque .. => false
   | _ => true
 
-/-- **GC-stable** at checker epoch `ep` (`gc_stable ar x ep`): every node the machine-side
-subgraph reaches is in the arena, neither a value node nor a read leaf, and loads only an epoch
-before `ep` (the arena is shared by the paths, so a later epoch's load may be there). -/
-def Stable (A : WArena) (ep : Nat) (x : Nat) : Prop :=
-  ∀ y, Reaches A x y → ∃ w, A[y]? = some w ∧ isValueNode w = false ∧ isReadLeaf w = false ∧
-    epOK ep w = true
+/-- A value node of an unboxed lane (GC-STABLE-UNBOXED, `certcheck_mach.rs` `gc_stable_node`): a
+source value whose `val_types` lane is `I64` / `F64` / `Bool` (`unboxed[u]`), or a constant of
+those lanes. Its word is a raw number, which no collection moves. -/
+def unbVal (ub : Nat → Bool) : WNode → Bool
+  | .Val u => ub u.val
+  | .I64C _ | .BoolC _ | .F64C _ => true
+  | _ => false
 
-theorem Stable.kid {A : WArena} {ep x c : Nat} (h : Stable A ep x) (k : Kid A x c) : Stable A ep c :=
+/-- An entry-word leaf `Csr(r)`: not GC-stable (`gc_stable_node`), its word moves when the
+caller's CSR is a root; it survives only at its home (`csr_leaf_kept`). -/
+def isCsr : WNode → Bool
+  | .Csr _ => true
+  | _ => false
+
+/-- **GC-stable** at checker epoch `ep` with unboxed lanes `ub` (`gc_stable ar x ep unboxed`):
+every node the machine-side subgraph reaches is in the arena, a value node only of an unboxed
+lane, not a read leaf, not an entry word `Csr`, and loads only an epoch before `ep` (the arena is
+shared by the paths, so a later epoch's load may be there). -/
+def Stable (A : WArena) (ep : Nat) (ub : Nat → Bool) (x : Nat) : Prop :=
+  ∀ y, Reaches A x y → ∃ w, A[y]? = some w ∧ (isValueNode w = false ∨ unbVal ub w = true) ∧
+    isReadLeaf w = false ∧ epOK ep w = true ∧ isCsr w = false
+
+theorem Stable.kid {A : WArena} {ep : Nat} {ub : Nat → Bool} {x c : Nat} (h : Stable A ep ub x)
+    (k : Kid A x c) : Stable A ep ub c :=
   fun y r => h y (Relation.ReflTransGen.head k r)
 
 theorem epOK_mono {ep ep' : Nat} (le : ep ≤ ep') {w : WNode} (h : epOK ep w = true) :
     epOK ep' w = true := by
   cases w <;> simp_all [epOK] <;> omega
 
-theorem Stable.ep_mono {A : WArena} {ep ep' x : Nat} (le : ep ≤ ep') (h : Stable A ep x) :
-    Stable A ep' x := fun y r => by
-  obtain ⟨w, hw, nv, nl, he⟩ := h y r
-  exact ⟨w, hw, nv, nl, epOK_mono le he⟩
+theorem Stable.ep_mono {A : WArena} {ep ep' : Nat} {ub : Nat → Bool} {x : Nat} (le : ep ≤ ep')
+    (h : Stable A ep ub x) : Stable A ep' ub x := fun y r => by
+  obtain ⟨w, hw, nv, nl, he, hc⟩ := h y r
+  exact ⟨w, hw, nv, nl, epOK_mono le he, hc⟩
+
+/-- The unboxed value nodes keep their words under `fv` (their lane is not `Term`, so the
+collection's relocation leaves them). -/
+def UnbKeep (A : WArena) (ub : Nat → Bool) (fv ρ : Nat → BitVec 64) : Prop :=
+  ∀ i w, A[i]? = some w → unbVal ub w = true → fv i = ρ i
 
 /-- The environment fields old nodes read, kept by the new environment. -/
 structure EnvAgree (A : WArena) (ep : Nat) (E E' : WEnv) : Prop where
@@ -87,10 +108,13 @@ theorem StableFv.kid {A : WArena} {ep : Nat} {fv ρ : Nat → BitVec 64} {x c : 
     (h : StableFv A ep fv ρ x) (k : Kid A x c) : StableFv A ep fv ρ c :=
   fun y r => h y (Relation.ReflTransGen.head k r)
 
-theorem stableFv_of_stable {A : WArena} {ep : Nat} {fv ρ : Nat → BitVec 64} {x : Nat}
-    (h : Stable A ep x) : StableFv A ep fv ρ x := fun y r => by
-  obtain ⟨w, hw, nv, nl, he⟩ := h y r
-  exact ⟨w, hw, nl, (fun hv => by rw [nv] at hv; cases hv), he⟩
+theorem stableFv_of_stable {A : WArena} {ep : Nat} {ub : Nat → Bool} {fv ρ : Nat → BitVec 64}
+    {x : Nat} (hub : UnbKeep A ub fv ρ) (h : Stable A ep ub x) : StableFv A ep fv ρ x := fun y r => by
+  obtain ⟨w, hw, nv, nl, he, -⟩ := h y r
+  refine ⟨w, hw, nl, fun hv => ?_, he⟩
+  rcases nv with nv | nu
+  · rw [nv] at hv; cases hv
+  · exact hub y w hw nu
 
 /-- **A node whose machine-side subgraph reads no leaf and whose value nodes keep their words
 (`fv = ρ`) re-evaluates to its old word** (GC-stable nodes; tag literals over an immediate).: the old arena `O` (coherent with `ρ`) is a
@@ -175,9 +199,9 @@ theorem stable_eval {O A : WArena} {E E' : WEnv} {ρ : Nat → BitVec 64} {φ : 
     {ep : Nat} (pre : O <+: A) (wf : Arena.WF A) (pv : PathVal O E ρ) (fl : FlagsVal O ρ φ)
     (ag : EnvAgree O ep E E')
     (hfv : ∀ i w, O[i]? = some w → isValueNode w = false → fv i = ρ i)
-    (hflv : ∀ i, flv i = φ i) :
-    ∀ x, Stable O ep x → ρx A 0 E' ρ φ fv flv x = ρ x :=
-  fun x st => stableFv_eval pre wf pv fl ag hfv hflv x (stableFv_of_stable st)
+    (hflv : ∀ i, flv i = φ i) {ub : Nat → Bool} (hub : UnbKeep O ub fv ρ) :
+    ∀ x, Stable O ep ub x → ρx A 0 E' ρ φ fv flv x = ρ x :=
+  fun x st => stableFv_eval pre wf pv fl ag hfv hflv x (stableFv_of_stable hub st)
 
 /-- Writing a word that is already there changes nothing. -/
 theorem write64_read64_self (m : BeamcProofs.Sim.Memory) (p : BitVec 64) :
@@ -308,12 +332,14 @@ theorem cohCollect {R R' : Reads} {ar ar' : Arena} {st st' : MState} {E : WEnv}
     {ep : Nat} (E0 : WEnv) (ag : EnvAgree (wArena ar) ep E E0) (opq : OpqFree E0)
     (fv : Nat → BitVec 64) (live' : Nat → Prop)
     (hfv : ∀ i w, (wArena ar)[i]? = some w → isValueNode w = false → fv i = ρ i)
+    {ub : Nat → Bool} (hub : UnbKeep (wArena ar) ub fv ρ)
     (hval : ∀ i w, (wArena ar')[i]? = some w → isValueNode w = true → live' i →
       ∃ t v, E0.valNode i = some (t, v) ∧ BeamcProofs.Sim.LaneRepr E0.view t (fv i) v)
     (regs : ∀ r x, RegHolds st' r x →
-      (Stable (wArena ar) ep x ∧ R'.reg r = R.reg r ∧ RegHolds st r x) ∨
+      (Stable (wArena ar) ep ub x ∧ R'.reg r = R.reg r ∧ RegHolds st r x) ∨
       (R'.reg r = fv x ∧ ∃ w, (wArena ar')[x]? = some w ∧
-        (isValueNode w = true ∨ ∃ k, w = .Fresh k)))
+        (isValueNode w = true ∨ ∃ k, w = .Fresh k)) ∨
+      (∃ k, (wArena ar')[x]? = some (.Csr k) ∧ R'.reg r = (E0.csr k.val).getD 0))
     (flags : st'.flags = ssa_sym.sym.NONE)
     (memEnv : E0.memAt st'.epoch.val = some R'.mem)
     (mem : ∀ e ∈ st'.mem.val, e.2.1 = 8#u8 ∧
@@ -327,15 +353,19 @@ theorem cohCollect {R R' : Reads} {ar ar' : Arena} {st st' : MState} {E : WEnv}
       (collectFlags (wArena ar') E0 ρ φ fv) := by
   refine ⟨collect_pathVal wf fu opq hval, collect_flagsVal wf opq,
     ⟨fun r x hx => ?_, fun hne => ?_, ?_, ?_⟩, noOvf, small, fun e he => (mem e he).1, region⟩
-  · rcases regs r x hx with ⟨stb, e1, hold⟩ | ⟨e1, w, hw, hk⟩
+  · rcases regs r x hx with ⟨stb, e1, hold⟩ | ⟨e1, w, hw, hk⟩ | ⟨k, hw, e1⟩
     · rw [e1, hc.hm.regs r x hold]
-      exact (stable_eval (wArena_prefix pre) wf hc.pv hc.fv ag hfv (fun _ => rfl) x stb).symm
+      exact (stable_eval (wArena_prefix pre) wf hc.pv hc.fv ag hfv (fun _ => rfl) hub x stb).symm
     · rw [e1]
       show fv x = ρx (wArena ar') 0 E0 ρ φ fv φ x
       rw [ρx_new wf (Nat.zero_le x), hw]
       rcases hk with hk | ⟨k, rfl⟩
       · exact (nodeVal_of_value hk).symm
       · rfl
+    · rw [e1]
+      show _ = ρx (wArena ar') 0 E0 ρ φ fv φ x
+      rw [ρx_new wf (Nat.zero_le x), hw]
+      rfl
   · exact (hne (by rw [flags]; exact none_val)).elim
   · exact ⟨R'.mem, memEnv,
       (applyWrites_fixed _ _ _ (fun e he => (mem e he).2)).symm⟩
