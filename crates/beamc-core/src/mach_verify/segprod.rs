@@ -159,6 +159,8 @@ struct Stub {
 #[derive(Clone)]
 struct Regs {
     pool: Vec<u8>,
+    /// Allocatable FP registers (`mach::RegInfo::falloc`).
+    falloc: Vec<u8>,
     args: Vec<u8>,
     rets: Vec<u8>,
     s0: u8,
@@ -167,12 +169,14 @@ struct Regs {
     ctx: u8,
     heap: u8,
     cret: u8,
+    fs0: u8,
     fs1: u8,
 }
 
 fn regs_of(ri: &RegInfo) -> Regs {
     Regs {
         pool: ri.alloc.to_vec(),
+        falloc: ri.falloc.to_vec(),
         args: ri.args.to_vec(),
         rets: ri.rets.to_vec(),
         s0: ri.s0,
@@ -181,6 +185,7 @@ fn regs_of(ri: &RegInfo) -> Regs {
         ctx: ri.ctx,
         heap: ri.heap,
         cret: ri.cret,
+        fs0: ri.fs0,
         fs1: ri.fs1,
     }
 }
@@ -571,12 +576,15 @@ fn saved_csrs(mf: &PhysMachFunction) -> Vec<u32> {
     out
 }
 
-/// One `Float` step before a runtime yield / GC / stack-growth call: the C call clobbers every
-/// caller-saved allocatable register but `keep` (the ones the stub restores, or stack growth's
-/// argument registers) and the flags, whatever they hold (a GC keeps only roots; an `I64` in a
-/// caller-saved register is overwritten too).
-fn push_rt_clobbers(p: &mut Prod, first: &mut u32, prev: &mut u32, keep: &[u32]) -> Result<(), u16> {
-    let mut ws: Vec<Write> = Vec::new();
+/// What a call leaves NONE in: every register the C ABI lets a callee change, except `keep`:
+/// the caller-saved allocatable GPRs, the scratch GPRs `s0` / `s1`, the allocatable FP
+/// registers and the FP scratch registers `fs0` / `fs1` (System V: all of xmm0..15 are
+/// caller-saved). Not the pinned registers (`sp`, `ctx`, `reds`, `heap`: every runtime entry
+/// restores them) nor the callee-saved ones. RULES.md `CALL-CLOBBERS-ALL-CALLER-SAVED`: a
+/// register outside this set is kept across the call by the checker, so it must be one the callee
+/// cannot change (before, `s0` / `s1` and the FP registers were kept, and BifCmp's thunk uses
+/// r10 / r11 as temporaries).
+fn push_caller_saved_none(p: &Prod, ws: &mut Vec<Write>, keep: &[u32]) {
     let mut j = 0;
     while j < p.ri.pool.len() {
         let r = p.ri.pool[j] as u32;
@@ -585,6 +593,39 @@ fn push_rt_clobbers(p: &mut Prod, first: &mut u32, prev: &mut u32, keep: &[u32])
         }
         j += 1;
     }
+    let s0 = p.ri.s0 as u32;
+    if !has_u32(keep, s0) {
+        ws.push(Write { loc: Loc::Reg(s0), val: NONE });
+    }
+    let s1 = p.ri.s1 as u32;
+    if !has_u32(keep, s1) {
+        ws.push(Write { loc: Loc::Reg(s1), val: NONE });
+    }
+    let mut k = 0;
+    while k < p.ri.falloc.len() {
+        let r = p.ri.falloc[k] as u32;
+        if !has_u32(keep, r) {
+            ws.push(Write { loc: Loc::Reg(r), val: NONE });
+        }
+        k += 1;
+    }
+    let f0 = p.ri.fs0 as u32;
+    if !has_u32(keep, f0) {
+        ws.push(Write { loc: Loc::Reg(f0), val: NONE });
+    }
+    let f1 = p.ri.fs1 as u32;
+    if !has_u32(keep, f1) {
+        ws.push(Write { loc: Loc::Reg(f1), val: NONE });
+    }
+}
+
+/// One `Float` step before a runtime yield / GC / stack-growth call: the C call clobbers every
+/// caller-saved register (`push_caller_saved_none`) but `keep` (the ones the stub restores, or stack growth's
+/// argument registers) and the flags, whatever they hold (a GC keeps only roots; an `I64` in a
+/// caller-saved register is overwritten too).
+fn push_rt_clobbers(p: &mut Prod, first: &mut u32, prev: &mut u32, keep: &[u32]) -> Result<(), u16> {
+    let mut ws: Vec<Write> = Vec::new();
+    push_caller_saved_none(p, &mut ws, keep);
     ws.push(flags_none());
     let i = push_step(p, StepKind::Float, ws)?;
     link(p, first, *prev, i);
@@ -667,8 +708,8 @@ fn call_roots(p: &Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i6
     }
 }
 
-/// A call's writes: `rets` take the barrier's results, every other caller-saved allocatable
-/// register and the flags are clobbered.
+/// A call's writes: `rets` take the barrier's results, every other caller-saved register
+/// (`push_caller_saved_none`: allocatable, scratch, GP and FP) and the flags are clobbered.
 fn call_clobbers(p: &Prod, ar: &mut Arena, rets: &[u32]) -> Vec<Write> {
     let mut ws = Vec::new();
     let placeholder = ar.imm(0);
@@ -677,14 +718,7 @@ fn call_clobbers(p: &Prod, ar: &mut Arena, rets: &[u32]) -> Vec<Write> {
         ws.push(Write { loc: Loc::Reg(rets[i]), val: placeholder });
         i += 1;
     }
-    let mut j = 0;
-    while j < p.ri.pool.len() {
-        let r = p.ri.pool[j] as u32;
-        if !is_csr(r) && !has_u32(rets, r) {
-            ws.push(Write { loc: Loc::Reg(r), val: NONE });
-        }
-        j += 1;
-    }
+    push_caller_saved_none(p, &mut ws, rets);
     ws.push(flags_none());
     ws
 }
