@@ -444,3 +444,58 @@ pub(crate) fn check_linked_indices(out: &CompiledProgram, fun_index: &[u32], fun
     }
     ok
 }
+
+/// **The linked local fun rows' closure identities are distinct** (CLOSURE-KEY-UNIQUE, fail
+/// closed): no two rows of `out`'s `.rodata`, read as `check_linked_indices` reads them, share
+/// the key `(mod_atom, new_index)` (bytes 8..12 and 20..24).
+///
+/// The runtime finds a closure's row by `(x-entry, num_free)` (`program::local_fun`, a binary
+/// search) and gives the closure that row's `(mod_atom, new_index)`; the proofs' table
+/// (`programFuns`) finds a closure's signature by `(mod_atom, new_index)`, the first such row.
+/// The x-entries are distinct (`check_linked_indices`), so the runtime's row is the only row
+/// with its x-entry; with this check it is also the only row with its key, so the first row
+/// `programFuns` takes is that row. Today the validator's per-module FunT index and label
+/// uniqueness and `check_linked_indices` already imply it; this states it on the image, where
+/// the loader and `programFuns` read it, so no later change to the FunT plan can break it
+/// silently. No rows is no key to repeat.
+pub(crate) fn check_linked_keys_unique(out: &CompiledProgram) -> bool {
+    let rodata = &out.rodata;
+    let off = match crate::encode::verify::export_table_offset(out) {
+        Some(off) => off,
+        None => return true,
+    };
+    if off > rodata.len() {
+        return true;
+    }
+    if rodata.len() - off < 8 {
+        return true;
+    }
+    let fmt = rd32(rodata, off + 4);
+    if fmt >> 31 == 0 {
+        return true;
+    }
+    let disp = (fmt & 0x7fff_ffff) as usize - (fmt % 8) as usize;
+    if disp > rodata.len() - off {
+        return true;
+    }
+    let tail = &rodata[off + disp..];
+    let (first, rows) = match table_rows(tail, fmt % 8 == 1) {
+        Some(p) => p,
+        None => return true,
+    };
+    let mut keys: Vec<u64> = Vec::with_capacity(rows);
+    let mut r = 0;
+    while r < rows {
+        let at = first + ROW * r;
+        keys.push(((rd32(tail, at + 8) as u64) << 32) | rd32(tail, at + 20) as u64);
+        r += 1;
+    }
+    crate::opt::util::sort_u64(&mut keys);
+    let mut ok = true;
+    let mut k = 1;
+    while k < keys.len() {
+        ok &= keys[k - 1] < keys[k];
+        k += 1;
+    }
+    ok
+}

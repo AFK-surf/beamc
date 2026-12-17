@@ -214,6 +214,14 @@ pub(crate) fn compile_program_with<I: RawModules, E: PipelineEnds>(
             String::from("local fun table's FunT indices or free counts differ from the program's"),
         ));
     }
+    // No two linked rows share a closure identity `(mod_atom, new_index)` (CLOSURE-KEY-UNIQUE,
+    // fail closed): the runtime's row of a closure (by x-entry) is the row `programFuns` takes.
+    if !closure_rows::check_linked_keys_unique(&out) {
+        return Err(CompileError::new(
+            "module reflection",
+            String::from("local fun table repeats a closure identity (module, FunT index)"),
+        ));
+    }
     Ok(out)
 }
 
@@ -1221,6 +1229,27 @@ mod local_funs_tests {
         let none = alloc::vec![ssa::program::NO_FUN_INDEX; fun_index.len()];
         assert!(!closure_rows::check_linked_indices(&out, &none, &fun_free));
         assert!(!closure_rows::check_linked_indices(&out, &fun_index, &none));
+    }
+
+    #[test]
+    fn repeated_closure_identity_is_refused() {
+        let mut out = build(|_, _| {}).expect("proc_ring compiles");
+        assert!(closure_rows::check_linked_keys_unique(&out));
+        let row = linked_row(&out);
+        let off = encode::verify::export_table_offset(&out).expect("export table");
+        let fmt = u32::from_le_bytes(out.rodata[off + 4..off + 8].try_into().unwrap());
+        let tail = &out.rodata[off + (fmt & 0x7fff_fff8) as usize..];
+        assert!(closure_rows::table_rows(tail, true).expect("rows").1 >= 2, "two rows to repeat a key over");
+        // Row 1 takes row 0's (mod_atom, new_index); its x-entry and free count stay its own.
+        let (m0, i0) = (row + 8, row + 20);
+        for k in 0..4 {
+            out.rodata[row + 28 + 8 + k] = out.rodata[m0 + k];
+            out.rodata[row + 28 + 20 + k] = out.rodata[i0 + k];
+        }
+        assert!(!closure_rows::check_linked_keys_unique(&out));
+        // Another module atom with the same FunT index is another identity.
+        out.rodata[row + 28 + 8] ^= 1;
+        assert!(closure_rows::check_linked_keys_unique(&out));
     }
 
     fn ring_program() -> beam::BeamProgram {

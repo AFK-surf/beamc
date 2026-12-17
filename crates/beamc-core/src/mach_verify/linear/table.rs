@@ -300,6 +300,12 @@ pub(crate) const RT_ENTRIES: [RtEntry; 14] = [
         args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },
     // R-RT-MakeFun / R-RT-ApplyFun (Front B, #1631): resolvers, not admitted (`U-RT-FUN-ROWS`);
     // neither reads the inbound queue.
+    // HARD GATE (lead and Fable, 12-17): before `admitted` turns true here,
+    // `closure_rows::check_linked_keys_unique` must stay in `compile_program_with` and
+    // TCB_UNTESTED `U-LOAD-CLOSURE-KEY` must be closed or restated. A certified build's local
+    // fun rows are exactly its MakeFun targets (`check_local_funs`), so admitting MakeFun is what
+    // lets a certified image carry rows; then that check is the only gate between the runtime's
+    // row of a closure (by x-entry) and the row `programFuns` takes (by module and FunT index).
     RtEntry { key: NativeThunk::MakeFun, kind: RtKind::Resolver, footprint: 0, collects: true,
         ctx_writes: 0, suspends: false, may_exit: true, admitted: false, fetch_local: true,
         args: 3, results: 1, result: RtResult::Fresh, writes_heap: true, fail_sentinel: None, barrier: BAR_MAKE_FUN },

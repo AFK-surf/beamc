@@ -1280,6 +1280,10 @@ fn narrow_arg(a: &BeamArg) -> bool {
     )
 }
 
+// Reminder of a HARD GATE (lead and Fable, 12-17): admitting `test_heap`'s alloc list here (F-A)
+// lets erlc's closures reach the linear check, which still refuses MakeFun; the gate itself is
+// at R-RT-MakeFun in `mach_verify/linear/table.rs` (TCB_UNTESTED `U-LOAD-CLOSURE-KEY`,
+// `closure_rows::check_linked_keys_unique`): read it before admitting MakeFun.
 fn narrow_args(args: &[BeamArg]) -> bool {
     let mut all = true;
     let mut k = 0;
