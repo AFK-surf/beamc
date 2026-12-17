@@ -509,6 +509,7 @@ inductive mach_verify.linear.table.RtResult where
 | Own : mach_verify.linear.table.RtResult
 | Resolver : mach_verify.linear.table.RtResult
 | Fresh : mach_verify.linear.table.RtResult
+| PrimDispatch : mach_verify.linear.table.RtResult
 
 /-- [beamc_core::mach_verify::linear::table::RtKind]
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
@@ -527,6 +528,7 @@ inductive mach_verify.linear.table.RtKind where
 | RtGrow : mach_verify.linear.table.RtKind
 | RtRecv : mach_verify.linear.table.RtKind
 | RtSend : mach_verify.linear.table.RtKind
+| PrimDispatch : mach_verify.linear.table.RtKind
 
 /-- [beamc_core::mach_verify::linear::table::RtEntry]
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/

@@ -31461,6 +31461,12 @@ def encode.verify.defined_symbol
   (out : encode.CompiledProgram) («name» : Str) : Result Bool := do
   encode.verify.defined_symbol_loop out «name» false 0#usize
 
+/-- [beamc_core::mach_verify::linear::table::BAR_PRIM]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.BAR_PRIM : Std.U32 := 7#u32
+
 /-- [beamc_core::mach_verify::linear::table::BAR_MAKE_FUN]
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
     Visibility: public -/
@@ -31682,6 +31688,23 @@ def mach_verify.linear.table.RT_ENTRIES
         writes_heap := true,
         fail_sentinel := (some 0#u64),
         barrier := mach_verify.linear.table.BAR_CALL_FUN
+      },
+      {
+        key := abi_names.native_thunk.NativeThunk.Prim,
+        kind := mach_verify.linear.table.RtKind.PrimDispatch,
+        footprint := mach_verify.linear.table.FP_WORLD,
+        collects := false,
+        ctx_writes := i,
+        suspends := false,
+        may_exit := true,
+        admitted := false,
+        fetch_local := true,
+        args := 2#u8,
+        results := 1#u8,
+        result := mach_verify.linear.table.RtResult.PrimDispatch,
+        writes_heap := true,
+        fail_sentinel := (some 0#u64),
+        barrier := mach_verify.linear.table.BAR_PRIM
       },
       {
         key := abi_names.native_thunk.NativeThunk.Send,

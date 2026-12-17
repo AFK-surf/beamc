@@ -1726,7 +1726,10 @@ fn call_ind(p: &mut Prod, mf: &PhysMachFunction, pos: usize, reg: u8) -> Result<
 /// records its barrier, leading operands (the machine arguments) and x-register count for the
 /// `CallInd` that follows; a `Fresh` row (`MakeFun`) is the barrier itself, its immediate the
 /// callee read off the `LeaSym` of the x-entry, its operands the x registers. No row, or an
-/// `Own` row (an entry with its own rule above): `ERR_CALLRT`.
+/// `Own` row (an entry with its own rule above): `ERR_CALLRT`. A `PrimDispatch` row (the shared
+/// primitive thunk) is the row of the primitive its descriptor names (`ADMITTED_PRIMS`): a
+/// `Query` primitive is the barrier `BAR_PRIM` (`prim_query_call`); an unadmitted one,
+/// `ERR_CALLRT`.
 fn rt_row_call(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], ar: &mut Arena, pos: usize, s: i64, sym: RtSym) -> Result<Op, u16> {
     use crate::mach_verify::linear::table::{rt_row, RtResult};
     let row = match rt_row(crate::abi_names::native_thunk::NativeThunk::from_rt(sym)) {
@@ -1777,8 +1780,78 @@ fn rt_row_call(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], ar: &mu
             let roots = call_roots(p, mf, ar, pos, s);
             Ok(Op::Step(StepKind::Barrier { op: row.barrier, imm: one(callee as u64), args, roots }, ws))
         }
+        RtResult::PrimDispatch => {
+            // Arguments `ctx, desc, n`: the primitive's descriptor, the x-register count.
+            let code = match prim_desc_before(mf, pos, p.ri.args[1]) {
+                Some(c) => c,
+                None => return Err(ERR_CALLRT),
+            };
+            let prow = match crate::mach_verify::linear::table::prim_row(code) {
+                Some(r) => r,
+                None => return Err(ERR_CALLRT),
+            };
+            let n = match const_before(mf, pos, p.ri.args[na]) {
+                Some(k) if k <= 0xFFFF => k as u32,
+                _ => return Err(ERR_CALLRT),
+            };
+            prim_query_call(p, mf, ar, pos, s, prow, code, n)
+        }
         RtResult::Own => Err(ERR_CALLRT),
     }
+}
+
+/// A `CallRt Prim` running admitted primitive row `row` (opcode `code`, `n` x-register
+/// operands): a `Query` row is the barrier itself (`BAR_PRIM`, its immediate the opcode, its
+/// operands the x registers, its result `cret`).
+#[allow(clippy::too_many_arguments)]
+fn prim_query_call(p: &Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64,
+        row: crate::mach_verify::linear::table::AdmittedPrim, code: u32, n: u32) -> Result<Op, u16> {
+    use crate::mach_verify::linear::table::PrimResult;
+    match row.result {
+        PrimResult::Query => {
+            if row.barrier == 0 {
+                return Err(ERR_CALLRT);
+            }
+            let args = xreg_words(ar, n)?;
+            let cret = p.ri.cret as u32;
+            let ws = call_clobbers(p, ar, &[cret]);
+            let roots = call_roots(p, mf, ar, pos, s);
+            Ok(Op::Step(StepKind::Barrier { op: row.barrier, imm: one(code as u64), args, roots }, ws))
+        }
+    }
+}
+
+/// The serialized opcode of the primitive whose descriptor `PrimDesc r, local` sets `r` to on
+/// the straight line before `pos` (`PhysMachFunction::prims[local]`, coded by
+/// `encode::serialize_prim`, the one coding).
+fn prim_desc_before(mf: &PhysMachFunction, pos: usize, r: u8) -> Option<u32> {
+    let mut out: Option<u32> = None;
+    let mut done = false;
+    let mut i = pos;
+    while i > 0 && !done {
+        i -= 1;
+        match &mf.ops[i] {
+            MachOp::PrimDesc { dst, local } => {
+                if *dst == r {
+                    if (*local as usize) < mf.prims.len() {
+                        let mut scratch = Vec::new();
+                        out = Some(crate::encode::serialize_prim(&mf.prims[*local as usize], &mut scratch));
+                    }
+                    done = true;
+                }
+            }
+            MachOp::Label(_) | MachOp::Jmp { .. } | MachOp::CallFunc { .. } | MachOp::CallRt { .. } | MachOp::CallInd { .. } => {
+                done = true;
+            }
+            MachOp::MovRR { dst, .. } | MachOp::MovRI { dst, .. } | MachOp::Load { dst, .. } | MachOp::Lea { dst, .. } | MachOp::LeaSym { dst, .. } | MachOp::AluRR { dst, .. } | MachOp::AluRI { dst, .. } => {
+                if *dst == r {
+                    done = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 /// The x-entry `LeaSym r, XEntry(f)` sets `r` to on the straight line before `pos`.
@@ -2827,6 +2900,90 @@ mod tests {
             body[k] = op;
             assert!(matches!(run_atoms(&dyn_fn(body)), Err(ERR_CALLIND_UNRESOLVED)), "op {k} changed in place");
         }
+    }
+
+    /// `CallRt Prim` with descriptor `local` and `n` x-register operands.
+    fn prim_call(prims: Vec<crate::ssa::PrimOp>, n: u64) -> PhysMachFunction {
+        let ri = reg_info(Target::LinuxX86_64);
+        let mut m = mf(alloc::vec![
+            MachOp::PrimDesc { dst: ri.args[1], local: 0 },
+            MachOp::MovRI { dst: ri.args[2], imm: n },
+            MachOp::CallRt { sym: RtSym::Prim, safepoint: 0 },
+            MachOp::Ret,
+        ], 0, 0, Vec::new());
+        m.prims = prims;
+        m
+    }
+
+    #[test]
+    fn prim_dispatch_refuses_an_unadmitted_primitive() {
+        use crate::mach_verify::linear::table::{rt_row, RtResult, BAR_PRIM, ADMITTED_PRIMS};
+        use crate::abi_names::native_thunk::NativeThunk;
+        let row = rt_row(NativeThunk::Prim).expect("the primitive thunk has a row");
+        assert_eq!(row.result, RtResult::PrimDispatch);
+        assert_eq!(row.barrier, BAR_PRIM);
+        // `certcheck_mach::path_check::B_PRIM`.
+        assert_eq!(BAR_PRIM, 7);
+        assert!(ADMITTED_PRIMS.is_empty());
+        // `IsFunctionArity` (opcode 2) is not admitted: no barrier.
+        let m = prim_call(alloc::vec![crate::ssa::PrimOp::IsFunctionArity], 2);
+        assert!(matches!(run(&m), Err(ERR_CALLRT)));
+        // No descriptor before the call.
+        let ri = reg_info(Target::LinuxX86_64);
+        let bare = mf(alloc::vec![MachOp::MovRI { dst: ri.args[2], imm: 1 }, MachOp::CallRt { sym: RtSym::Prim, safepoint: 0 }, MachOp::Ret], 0, 0, Vec::new());
+        assert!(matches!(run(&bare), Err(ERR_CALLRT)));
+    }
+
+    #[test]
+    fn prim_desc_before_reads_the_descriptor_opcode() {
+        let ri = reg_info(Target::LinuxX86_64);
+        let m = prim_call(alloc::vec![crate::ssa::PrimOp::IsFunctionArity], 2);
+        assert_eq!(prim_desc_before(&m, 2, ri.args[1]), Some(2));
+        // A later write to the register hides it.
+        let mut w = m.clone();
+        w.ops.insert(1, MachOp::MovRI { dst: ri.args[1], imm: 0 });
+        assert_eq!(prim_desc_before(&w, 3, ri.args[1]), None);
+        // A descriptor index past `prims`.
+        let mut o = m.clone();
+        o.prims = Vec::new();
+        assert_eq!(prim_desc_before(&o, 2, ri.args[1]), None);
+    }
+
+    #[test]
+    fn a_query_primitive_is_the_prim_barrier() {
+        use crate::mach_verify::linear::table::{AdmittedPrim, PrimResult, BAR_PRIM};
+        let m = prim_call(alloc::vec![crate::ssa::PrimOp::IsFunctionArity], 2);
+        let mut ar = Arena::new();
+        let ri = reg_info(Target::LinuxX86_64);
+        let mut p = Prod {
+            ri: regs_of(&ri),
+            label_pos: Vec::new(),
+            cut_of: Vec::new(),
+            frame: None,
+            steps: Vec::new(),
+            ends: Vec::new(),
+            resolved: None,
+            resolver_pos: NOPOS,
+            last_callind: NOPOS,
+            exc_branches: Vec::new(),
+        };
+        let row = AdmittedPrim { code: 2, result: PrimResult::Query, collects: false, barrier: BAR_PRIM };
+        match prim_query_call(&p, &m, &mut ar, 2, 0, row, 2, 2) {
+            Ok(Op::Step(StepKind::Barrier { op, imm, args, .. }, ws)) => {
+                assert_eq!(op, BAR_PRIM);
+                assert_eq!(imm, one(2u64));
+                assert_eq!(args.len(), 2);
+                assert!(ws.iter().any(|w| w.loc == Loc::Reg(p.ri.cret as u32) && w.val != NONE));
+            }
+            Ok(_) => panic!("not a barrier step"),
+            Err(e) => panic!("refused: {e}"),
+        }
+        // A row with no barrier is refused.
+        let zero = AdmittedPrim { barrier: 0, ..row };
+        assert!(matches!(prim_query_call(&p, &m, &mut ar, 2, 0, zero, 2, 2), Err(ERR_CALLRT)));
+        // More operands than the x registers.
+        assert!(prim_query_call(&p, &m, &mut ar, 2, 0, row, 2, 17).is_err());
+        let _ = &mut p;
     }
 
     #[test]

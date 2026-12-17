@@ -146,6 +146,9 @@ pub enum RtKind {
     RtRecv,
     /// `CallRt Send` (Front C #1704).
     RtSend,
+    /// The shared primitive thunk (`beamrt_prim_thunk`): what one call does is the row of the
+    /// primitive it runs (`ADMITTED_PRIMS`, by the `PrimOp` its descriptor names).
+    PrimDispatch,
 }
 
 impl RtKind {
@@ -187,12 +190,28 @@ pub enum RtResult {
     /// A fresh term (the barrier's result). Machine arguments: the callee's x-entry, an
     /// immediate, the immediate count of x-register operands (`MakeFun`).
     Fresh,
+    /// The shared primitive thunk: the row is the primitive's (`prim_row`), found by the
+    /// `PrimOp` of the descriptor the first machine argument names (`MachOp::PrimDesc`,
+    /// `PhysMachFunction::prims`). Machine arguments: the descriptor, the immediate count of
+    /// x-register operands. As `call_suspends` for a builtin through a dispatch thunk, the
+    /// thunk row carries only its own columns.
+    PrimDispatch,
+}
+
+/// What a call of an admitted primitive (`ADMITTED_PRIMS`) leaves in `cret`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrimResult {
+    /// The value the row gives (a query): it reads the world, does not change it and emits no
+    /// event (Lean: the primitive's `RowSem` query arm, `tr = []`, `w₁ = world`). The result is
+    /// `cret` alone (no x-register results); the barrier's result.
+    Query,
 }
 
 /// The source barriers a producer row stands for (`certcheck_mach::path_check::B_*`).
 pub const BAR_CALL_APPLY: u32 = 3;
 pub const BAR_CALL_FUN: u32 = 5;
 pub const BAR_MAKE_FUN: u32 = 6;
+pub const BAR_PRIM: u32 = 7;
 
 /// One runtime entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -313,6 +332,13 @@ pub(crate) const RT_ENTRIES: [RtEntry; 15] = [
     RtEntry { key: NativeThunk::ApplyFun, kind: RtKind::Resolver, footprint: 0, collects: true,
         ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: false, fetch_local: true,
         args: 2, results: 1, result: RtResult::Resolver, writes_heap: true, fail_sentinel: Some(0), barrier: BAR_CALL_FUN },
+    // The shared primitive thunk (R-RT-PRIM): a dispatch row, its call's row the primitive's
+    // (`ADMITTED_PRIMS`). Its own columns: it may raise (an exception in `ctx`, `0` in `cret`),
+    // the result is `cret`; whether a call collects is the primitive's column (`call_collects`
+    // reads both). No `MachEv` row yet, so not admitted.
+    RtEntry { key: NativeThunk::Prim, kind: RtKind::PrimDispatch, footprint: FP_WORLD, collects: false,
+        ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: false, fetch_local: true,
+        args: 2, results: 1, result: RtResult::PrimDispatch, writes_heap: true, fail_sentinel: Some(0), barrier: BAR_PRIM },
     // The receive rows (Front C #1704's table; SF's C12: 11 of hello88's 12 exits happen inside a
     // suspended `recv_wait`). They read the inbound queue, so none is fetch-local; none admitted.
     // `CallRt Send` (R-RT-SEND, Front C #1704; not admitted). Source: `exports.rs:1940-1952`
@@ -359,6 +385,74 @@ pub(crate) const RT_ENTRIES: [RtEntry; 15] = [
         fetch_local: true, args: 0, results: 0, result: RtResult::Own, writes_heap: false,
         fail_sentinel: None, barrier: 0 },
 ];
+
+/// One admitted primitive (R-RT-PRIM): the row of `CallRt Prim` for that opcode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AdmittedPrim {
+    /// The serialized opcode, the `u32` `encode::serialize_prim` returns for the `PrimOp`
+    /// variant (payload not included: admitting an opcode admits every payload of it).
+    pub code: u32,
+    /// What the call leaves in `cret`.
+    pub result: PrimResult,
+    /// The primitive may collect (it allocates, or may).
+    pub collects: bool,
+    /// The source barrier (`BAR_*`) the producer pairs the call with.
+    pub barrier: u32,
+}
+
+/// The primitives `CallRt Prim` may run (R-RT-PRIM), one row per opcode: the per-primitive rows
+/// of the shared primitive thunk (`RtResult::PrimDispatch`), the one table of them. Mirrors
+/// `proofs/BeamcProofs/Spec/F0Builtins.lean` (`primAdmitted`) line by line on the opcode;
+/// `admitted_prims_match_the_lean_spec` compares them.
+///
+/// Adding a primitive (both files, same PR, same order):
+/// - one row per opcode, ascending code, with `// PrimOp::Variant (owner)` here and
+///   `code, -- PrimOp::Variant (owner)` in `primAdmitted`;
+/// - only once SF's per-opcode differential class for it is closed (the R-RT-PRIM evidence);
+/// - a collecting primitive (`may_create_offheap_binary`) waits for the collecting rows of the
+///   runtime row family;
+/// - changing this list changes the `mach-verify` extraction inputs: re-extract that slice.
+pub const ADMITTED_PRIMS: [AdmittedPrim; 0] = [
+    // AdmittedPrim { code: 2, result: PrimResult::Query, collects: false, barrier: BAR_PRIM },
+    //   // PrimOp::IsFunctionArity (example row, not admitted)
+];
+
+/// Row `i` of `ADMITTED_PRIMS` (by value, as `rt_entry_at`).
+fn admitted_prim_at(i: usize) -> AdmittedPrim {
+    ADMITTED_PRIMS[i]
+}
+
+/// The row of primitive opcode `code`, if admitted: a scan of `ADMITTED_PRIMS` (the shape of
+/// `rt_row`).
+pub fn prim_row(code: u32) -> Option<AdmittedPrim> {
+    let mut i = 0;
+    loop {
+        if i >= ADMITTED_PRIMS.len() {
+            break None;
+        }
+        let e = admitted_prim_at(i);
+        if e.code == code {
+            break Some(e);
+        }
+        i += 1;
+    }
+}
+
+/// Primitive opcode `code` is admitted (`ADMITTED_PRIMS`). A `match`, not `is_some` (the
+/// extraction's subset).
+#[allow(clippy::redundant_pattern_matching)]
+pub fn prim_admitted(code: u32) -> bool {
+    match prim_row(code) {
+        Some(_) => true,
+        None => false,
+    }
+}
+
+/// Whether one call of the primitive thunk `t` running primitive row `b` may collect: either may.
+#[allow(dead_code)] // read by the collecting-row statement (R-RT-PRIM), with the first collecting primitive
+pub(crate) fn prim_call_collects(t: RtEntry, b: AdmittedPrim) -> bool {
+    t.collects || b.collects
+}
 
 /// SSA forms of the F0 fragment (plus the function entry and the out-of-line fragments a
 /// form branches to).
