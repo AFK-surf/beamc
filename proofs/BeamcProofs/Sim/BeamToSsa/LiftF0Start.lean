@@ -14,7 +14,7 @@ open BeamcCore.Lift
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open BeamcProofs.Ssa (bind_eq_ok vidx_ok push_ok add1_ok)
 open BeamcProofs.Sim.BeamToSsa.LiftEmissionGrowth (Post post_loop flow)
-open BeamcProofs.Sim.BeamToSsa.LiftF0Compact (F0Emit F0TermOk RowsOk)
+open BeamcProofs.Sim.BeamToSsa.LiftF0Compact (F0Emit F0TermOut RowsOk)
 
 /-- Rows with an empty body ending in `Unreachable`. -/
 def Blank (blocks : List ssa.SsaBlock) : Prop :=

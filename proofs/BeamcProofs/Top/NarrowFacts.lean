@@ -269,6 +269,18 @@ theorem constTyped_of_narrow {prog : beam.BeamProgram}
   have r := kept_const_term (((check_narrow_ok narrow).2.1 f fMem b bMem).2.1 _ mem)
   rwa [Narrow.deref_val'] at r
 
+/-- **Every guard primitive writes one raw Boolean** (`boolRep … = some false`), from the narrow
+check. -/
+theorem guardBool_of_narrow {prog : beam.BeamProgram}
+    (narrow : BeamcCore.Lift.ssa.program.check_narrow prog core true = ok (.Ok ())) :
+    ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ dsts op args,
+      BeamcCore.Opt.ssa.SsaInstr.Prim dsts op args none ∈ b.instrs.val →
+      BeamcProofs.Opt.Extracted.CoreToFullSsa.boolRep f dsts.val = some false := by
+  intro f fMem b bMem dsts op args mem
+  obtain ⟨d, single, typed⟩ := kept_guard_bool (((check_narrow_ok narrow).2.1 f fMem b bMem).2.1 _ mem)
+  rw [Narrow.deref_val'] at typed
+  simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.boolRep, single, typed]
+
 /-- **`noApplyBif`** from the narrow check. -/
 theorem noApplyBif_of_narrow {prog : beam.BeamProgram}
     (narrow : BeamcCore.Lift.ssa.program.check_narrow prog core true = ok (.Ok ())) :

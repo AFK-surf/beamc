@@ -11,16 +11,22 @@ namespace BeamcProofs.Sim.BeamToSsa.LiftAdmitKinds
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim.BeamToSsa
 
-/-- Primitives admitted in `exec`: today `move` and `gcSafepoint`. Record / map prims join here. -/
+/-- Primitives admitted in `exec`: `move`, `gcSafepoint`, and the test predicates (a type test,
+an exact or ordered comparison: they pass or fail, and write nothing). Record / map prims join
+here. -/
 inductive AdmittedPrim : Prim → Prop
   | move : AdmittedPrim .move
   | gcSafepoint (w : Nat) : AdmittedPrim (.gcSafepoint w)
   | nilFill (count : Nat) : AdmittedPrim (.nilFill count)
+  | typeTest (test : TypeTest) : AdmittedPrim (.typeTest test)
+  | requireExact : AdmittedPrim .requireExact
+  | requireComparison (kind : Comparison) (names : List String) :
+      AdmittedPrim (.requireComparison kind names)
 
-/-- Failure targets admitted in `exec`: today none. `putMap` / records / BIF-with-fail add
-`some pc` here without changing `AdmittedSource.exec`. -/
+/-- Failure targets admitted in `exec`: none, or a fail label (a test's). -/
 inductive FailOk : Option Nat → Prop
   | noFail : FailOk none
+  | label (pc : Nat) : FailOk (some pc)
 
 /-- The source instructions an admitted opcode may lower to. -/
 inductive AdmittedSource : LiftGuard.SourceInstruction → Prop

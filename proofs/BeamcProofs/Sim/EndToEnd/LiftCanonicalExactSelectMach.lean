@@ -88,31 +88,6 @@ def ExactSelectSuccessor {World : Type} (core : ssa.SsaProgram) [BeamcProofs.Sim
   let targetFrame := (lifted.atPc (CoreToFullSsa.blockPc f base label.val)).frame
   LiftMixed.FrameSite core sourceFrame targetFrame ∨ LiftMixed.PendingBlockLabel core sourceFrame targetFrame
 
-/-- A register-selected table with at least two arms requires the extended
-semantics at this actual linked PC. -/
-theorem linked_multi_arm_outside_projection {core : ssa.SsaProgram} {external : Exports}
-    {f : ssa.SsaFunction} {program : LiftSsaExt.Program} {base row : Nat} {block : ssa.SsaBlock}
-    {selector : ssa.ValId} {cases : alloc.vec.Vec ssa.SwitchCase}
-    {fallback : U32} {args : alloc.vec.Vec ssa.ValId}
-    (placed : CoreToFullSsa.ModuleFunctionAt core f base)
-    (member : f ∈ core.functions.val) (linked : LiftSsaExt.program (funIndex := none) core external = some program)
-    (atBlock : f.blocks.val[row]? = some block)
-    (control : block.term = .Switch selector .Exact cases fallback args)
-    (atLeastTwo : 2 ≤ cases.val.length) :
-    ¬ LiftVertical.Representable program := by
-  obtain ⟨_, edges, _, _, ordered, _, fetched⟩ :=
-    LiftBranchSites.linked_switch member placed linked atBlock control
-  have size : 2 ≤ edges.length := ordered.length_eq ▸ atLeastTwo
-  intro coverage
-  have lower := coverage _ _ fetched
-  cases edges with
-  | nil => simp at size
-  | cons first rest =>
-    cases rest with
-    | nil => simp at size
-    | cons second more =>
-      simp [CoreToFullSsa.operand, LiftVertical.lowerBlock] at lower
-
 /-- The canonical BEAM SELECT_VAL, the lifted block, its retained optimizer
 output, and the linear production Mach selector all agree on the chosen
 successor. Both integer hits and fallback use the same theorem. -/
@@ -170,7 +145,6 @@ theorem ProductionCompaction.canonical_exact_select_to_mach {World : Type}
       (CoreToFullSsa.blockPc build.target afterBase site.rowAfter + site.block.instrs.val.length)
     lift_program_functions build.beam build.plan.ctx build.plan.literals =
       ok (.Ok build.original.functions, build.original.literals) ∧
-    (¬ LiftVertical.Representable build.lifted) ∧ (¬ LiftVertical.Representable build.compacted) ∧
     LiftMixed.StatesAgree build.original build.lifted (beamState.atPc sourcePc)
       (liftedState.atPc (CoreToFullSsa.blockPc build.source base oldLabel.val)) ∧
     CompactedLabel site.layout oldLabel newLabel ∧
@@ -232,11 +206,7 @@ theorem ProductionCompaction.canonical_exact_select_to_mach {World : Type}
     rcases sourceMatches with placed | pending
     · exact .inl placed
     · exact .inr (.inr (.inl pending))
-  have outsideBefore := linked_multi_arm_outside_projection beforePlaced
-    (List.mem_of_getElem? build.selected) build.linked beforeAt beforeTerm atLeastTwo
-  have outsideAfter := linked_multi_arm_outside_projection afterPlaced build.optimized_member
-    build.linkedOptimized site.blockAt site.control (site.ordered.length_eq ▸ atLeastTwo)
-  exact ⟨build.function_rows, outsideBefore, outsideAfter, coupled, relocated, beamStep,
+  exact ⟨build.function_rows, coupled, relocated, beamStep,
     liftedStep, stepped, endMach, ran, regs, mem, label⟩
 
 end BeamcProofs.Sim.EndToEnd
