@@ -5,8 +5,12 @@ the `.beam` files from your Erlang, Elixir, Gleam or LFE project into
 **a standalone executable or a WebAssembly module**.
 
 - **Soft real-time scheduling.** A busy Erlang process yields so others
-  can handle messages and timers. With a tight loop running on the same
-  CPU, we measured [**9.4 µs at p99** for one-way message delivery](DESIGN.md#soft-real-time-under-load).
+  can handle messages and timers. With a tight loop on the same CPU,
+  [p99 one-way message latency](DESIGN.md#soft-real-time-under-load)
+  was **9.4 µs on beamc vs. 20.9 µs on BEAM** (55% lower).
+- **BEAM compatibility.** Keep your existing build tools. beamc compiles
+  your application and its dependencies from the same `.beam` files you
+  run on OTP. [Check library compatibility](DESIGN.md#package-compatibility).
 - **Erlang concurrency.** Lightweight processes have their own mailboxes,
   heaps and garbage collection. Share data across processes with ETS.
 - **Single-binary deployment.** Ship to Linux, macOS or OpenBSD without
@@ -45,8 +49,8 @@ CLBG timings include startup and I/O.
 
 ## Status
 
-Supply all modules at build time. Dynamic BEAM loading and hot code upgrades
-are unsupported. See the
+All modules must be available at build time.
+Dynamic BEAM loading and hot code upgrades are unsupported. See the
 [OTP compatibility report](https://github.com/AFK-surf/beamc/blob/main/docs/OTP29_CONFORMANCE.md)
 for known gaps. Formal verification is in progress.
 

@@ -2,7 +2,8 @@
 
 [Compiler and runtime](#compiler-and-runtime) · [Build from source](#build-from-source) ·
 [Command line](#command-line) · [OTP releases](#otp-releases) ·
-[Validation and proofs](#validation-and-proofs) · [Benchmarks](#benchmarks)
+[Validation and proofs](#validation-and-proofs) ·
+[Package compatibility](#package-compatibility) · [Benchmarks](#benchmarks)
 
 For links to source files and reports outside the release archive, see
 [the repository](https://github.com/AFK-surf/beamc/blob/main/DESIGN.md).
@@ -473,6 +474,68 @@ for larger corpora and the extraction check for changes to the validator.
 cargo run --release -p beamc-bench --bin beamc-verify-check -- --each --mutations 100 /path/to/ebin
 bash scripts/check-verify-extractable.sh
 ```
+
+## Package compatibility
+
+[Crater](https://github.com/AFK-surf/beamc/blob/main/crater/README.md)
+runs upstream package tests on stock OTP and
+on a native executable built from the same bytecode. A pass requires a
+successful run with the same number of passing and total tests as OTP
+and no extra skips. The [manifest](https://github.com/AFK-surf/beamc/blob/main/crater/manifest.json)
+pins each package and records exclusions shared by both runtimes.
+
+| Library | Examples from the test suite | Tests passed on both | Limits of this run |
+| --- | --- | ---: | --- |
+| Plug | HTTP routing and request handling | 690 | Seven tests compile modules at runtime and were excluded. |
+| Jason | JSON encoding and decoding | 442 | Two tests compile modules at runtime and were excluded. |
+| Phoenix.PubSub | Local subscriptions and broadcasts | 88 | Excludes 53 clustered tests. |
+| `gproc` | Local process registration and lookup | 115 | Excludes two distributed test modules. |
+| Gleam standard library | Collections, strings and other core functions | 1,553 | Tested on the Erlang target. |
+
+On 2026-12-08 we tested 47 packages on Linux x86-64 against OTP 29.1.3.
+Of the 32 packages with a passing OTP baseline, **29 passed on beamc
+(90.6%)**. These results cover only the tests Crater ran at the pinned
+package revisions.
+
+| Language | Selected | Passed on OTP | Passed on both | Failed on beamc | No comparison |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Erlang | 16 | 9 | 6 | 3 | 7 |
+| Elixir | 17 | 13 | 13 | 0 | 4 |
+| Gleam | 14 | 10 | 10 | 0 | 4 |
+| **Total** | **47** | **32** | **29** | **3** | **15** |
+
+We ran all 47 packages at [`ee627d69`](https://github.com/AFK-surf/beamc/commit/ee627d691bb89d2aa96618dba116a65f1a7d2900)
+and retried 13. Taking the last completed result for each package gave
+27 passes out of 31 comparable packages.
+The table incorporates [two reruns after changes to Crater](https://github.com/AFK-surf/beamc/pull/740)
+using beamc `ba17b7b1` for `gproc` and Phoenix.PubSub.
+The other 45 results come from the original run.
+
+### Results by package
+
+- **Erlang passes** — `bbmustache`, `cowlib`, `getopt`, `gproc`,
+  `parse_trans`, `telemetry`.
+- **Elixir passes** — `decimal`, `earmark_parser`, `floki`, `jason`, `mint`,
+  `nimble_csv`, `nimble_options`, `nimble_pool`, `phoenix_html`,
+  `phoenix_pubsub`, `plug`, `plug_crypto`, `telemetry_metrics`.
+- **Gleam passes** — `gleam_crypto`, `gleam_erlang`, `gleam_http`,
+  `gleam_json`, `gleam_regexp`, `gleam_stdlib`, `gleam_time`,
+  `gleam_yielder`, `gleeunit`, `glint`.
+- **Failed on beamc** — `cowboy`, `ranch`, `recon`.
+- **Build or upstream test failures** — `bandit`, `gleam_bitwise`,
+  `gleam_otp`, `gun`, `jose`, `jsx`, `mist`, `poolboy`, `sweet_xml`,
+  `thousand_island`, `uuid`, `wisp`.
+- **Crater setup or test adapter failures** — `meck`, `nimble_parsec`,
+  `proper`.
+
+The last two groups account for the 15 packages without a valid comparison.
+For example, `meck` and `nimble_parsec` passed with their own test runners
+but failed under Crater on both engines. On beamc, `meck` tried to load
+code dynamically, which the runtime does not support.
+
+Coverage varies by package. Crater ran only one test each for `cowlib`
+and `parse_trans`. Mint matched OTP's test counts after an OTP retry, but
+its test helper tried to compile code at runtime and failed on beamc.
 
 ## Benchmarks
 
