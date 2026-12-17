@@ -108,7 +108,7 @@ def LitInv (ρ : Nat → BitVec 64) (st : certcheck_derive.St) : Prop :=
 theorem with_bad_inv {ρ : Nat → BitVec 64} {st : certcheck_derive.St} (h : LitInv ρ st) :
     LitInv ρ { st with bad := true } := h
 
-set_option maxHeartbeats 8000000 in
+set_option maxHeartbeats 3000000 in
 /-- **`AX_LIT`**: `row_lit` keeps `DomsOk` / `ExOk` / `RelOk`, `vals` and `bottom`. -/
 theorem row_lit_ok {ρ : Nat → BitVec 64} {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     {g : certcheck_derive.Gamma} {st st' : certcheck_derive.St} {i : U32}

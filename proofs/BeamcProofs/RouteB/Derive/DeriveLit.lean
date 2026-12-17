@@ -48,7 +48,7 @@ theorem ite_ok {α} {p : Prop} [Decidable p] {a b : Result α} {x : α}
   · exact .inl ⟨hp, by rw [if_pos hp] at h; exact h⟩
   · exact .inr ⟨hp, by rw [if_neg hp] at h; exact h⟩
 
-set_option maxHeartbeats 8000000 in
+set_option maxHeartbeats 3000000 in
 /-- **`constrain`**: with `x c k` true of `ρ n`, the state stays sound and `bottom` unchanged. -/
 theorem constrain_ok {ρ : Nat → BitVec 64} {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     {st st' : certcheck_derive.St} {n : U32} {c : U8} {k : U64}
