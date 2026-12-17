@@ -163,7 +163,7 @@ theorem CertifiedRun.funs_included {prod : Production} {raw : List (Slice Std.U8
     ImageFuns.FunsIncluded obj.funs (funSignatures input.funs) := by
   obtain ⟨_, _, _, spec, _, out, hfin, rfl, linked⟩ := run
   rw [certified_certifiedMode] at hfin
-  obtain ⟨-, -, -, -, _, -, -, -, -, -, hfuns⟩ := agrees
+  obtain ⟨-, -, -, -, _, -, -, -, -, -, hfuns, -⟩ := agrees
   rw [hfuns]
   exact ImageFuns.programFuns_included spec hfin linked full
 

@@ -774,12 +774,12 @@ theorem instX86_progOfImage {W : Type} {st : Stages} {out final : encode.Compile
     · have h1 : st.mach.functions.val[g]? = none := List.getElem?_eq_none hg
       have h2 : out.funcs.val[g]? = none := List.getElem?_eq_none (by omega)
       simp [h1, h2]
+  · show (Image.ofProgram final).funIndexOf g = obj.funIndexOf g
+    unfold Image.funIndexOf
+    rw [hfu, hlf]
   · show obj.xret.map (BitVec.ofNat 64) = some (BitVec.ofNat 64 (x86XRetAddr out))
     have hx : obj.xret = (CompiledTables.ofProgram out).xret := by
       rw [hxr]; simp only [Image.ofProgram, Image.ofCompiled, CompiledTables.ofProgram, hsyms]
     rw [hx, layout_xret h]; rfl
-  · show (Image.ofProgram final).funIndexOf g = obj.funIndexOf g
-    unfold Image.funIndexOf
-    rw [hfu, hlf]
 
 end BeamcProofs.Top.ProgOfImageX86

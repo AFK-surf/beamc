@@ -24,7 +24,7 @@ theorem find?_zip_fst {α β : Type} {p : α → Bool} :
       rows.find? p = some r → ∃ k, (rows.zip idx).find? (fun e => p e.1) = some (r, k)
   | [], _, _, _, h => by cases h
   | _ :: _, [], _, hl, _ => by simp at hl
-  | a :: as, b :: bs, r, hl, h => by
+  | a :: xs, b :: ys, r, hl, h => by
     simp only [List.find?_cons] at h
     simp only [List.zip_cons_cons, List.find?_cons]
     cases hp : p a with
@@ -34,7 +34,7 @@ theorem find?_zip_fst {α β : Type} {p : α → Bool} :
       exact ⟨b, rfl⟩
     | false =>
       rw [hp] at h
-      exact find?_zip_fst as bs (by simpa using hl) h
+      exact find?_zip_fst xs ys (by simpa using hl) h
 
 /-- **MAKE-FUN-LINK, machine side**: on the image `finish_checked` returns, every function the
 Mach program builds a closure of (`MachClosure`) has its FunT index (`Image.funIndexOf`), so
@@ -63,6 +63,8 @@ theorem funIndexOf_of_closure {E : Type} (ends : BeamcCore.Orch.PipelineEnds E) 
         simp [rowsOf, rowIndicesOf]
       obtain ⟨k, hk⟩ := find?_zip_fst _ _ hlen hr
       refine ⟨k, ?_⟩
+      have hk' : ((rowsOf tail.val first.val rows.val).zip (rowIndicesOf tail.val first.val rows.val)).find?
+          (fun e : (Nat × Nat × Nat) × Nat => e.1.1 == cf.xentry.val) = some (r, k) := hk
       unfold Image.funIndexOf
       have hfuncs : (Image.ofProgram img).funcs[fid]? =
           some (cf.xentry.val, cf.mod_atom.val, cf.arity.val) := by
@@ -71,9 +73,9 @@ theorem funIndexOf_of_closure {E : Type} (ends : BeamcCore.Orch.PipelineEnds E) 
           (rowsOf tail.val first.val rows.val).zip (rowIndicesOf tail.val first.val rows.val) := by
         simp [Image.ofProgram, hL]
       rw [hfuncs, hloc]
-      simp only [Option.bind_eq_bind, Option.some_bind]
-      rw [show (fun (e : (Nat × Nat × Nat) × Nat) => e.1.1 == (cf.xentry.val, cf.mod_atom.val, cf.arity.val).1) =
-        (fun e => (fun r : Nat × Nat × Nat => r.1 == cf.xentry.val) e.1) from rfl, hk]
+      show (((rowsOf tail.val first.val rows.val).zip (rowIndicesOf tail.val first.val rows.val)).find?
+          (fun e : (Nat × Nat × Nat) × Nat => e.1.1 == cf.xentry.val) >>= fun row => pure row.2) = some k
+      rw [hk']
       rfl
 
 /-- **The linked rows' x-entries are distinct** (FUNINDEX-OF-IMAGE uniqueness, Fable on #1831): when
@@ -114,7 +116,8 @@ theorem linked_rows_xentries_nodup {E : Type} (ends : BeamcCore.Orch.PipelineEnd
     simp [rowsOf, rowIndicesOf]
   have hz : ((rowsOf tail.val first.val rows.val).zip (rowIndicesOf tail.val first.val rows.val)).map
       (·.1.1) = (rowsOf tail.val first.val rows.val).map (·.1) := by
-    rw [← List.map_map (g := (·.1)) (f := Prod.fst), List.map_fst_zip _ _ hlen]
+    rw [show (fun x : (Nat × Nat × Nat) × Nat => x.1.1) = (fun x : Nat × Nat × Nat => x.1) ∘ Prod.fst
+      from rfl, ← List.map_map, List.map_fst_zip hlen]
   rw [hz]
   exact hn
 
