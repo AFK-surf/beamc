@@ -135,13 +135,16 @@ entries, and so is the local fun signature table (`funs`, `IMAGE-DATA`: the rows
 (`localFuns`, FUNINDEX-OF-IMAGE: `((xentry, num_free, mod_atom), new_index)` of each 28-byte
 `LocalFunEntry`, which `Image.funIndexOf` and so `ProgOfImage.funIndexAt` read) are compared too:
 one more fact the driver is trusted with (`META-DRIVER`, #1823): it leaves those rows as
-`finish_checked` linked them, and the certified object-table check does not decode them. -/
+`finish_checked` linked them, and the certified object-table check does not decode them. The literal
+symbols (`dataSyms`, where `TCB-LINK-DATA` places each `beamc_lit_n`) are the image's: a certified
+build skips the startup repack (`obj_startup::compress`), the only driver step that moves a `.rodata`
+symbol after the compiled image is written (LIT-SYMS-POST-GLUE, route (a)). -/
 def DriverAgrees (obj img : Image) : Prop :=
   (∃ pad, obj.text = img.text ++ pad) ∧ obj.stackMap = img.stackMap ∧ obj.entries = img.entries ∧
     obj.atoms = img.atoms ∧
     ∃ extra, obj.relocs = img.relocs ++ extra ∧ (∀ r ∈ extra, img.text.length ≤ r.offset.val) ∧
       obj.funcs = img.funcs ∧ obj.xret = img.xret ∧ obj.redsSites = img.redsSites ∧ obj.funs = img.funs ∧
-      obj.localFuns = img.localFuns
+      obj.localFuns = img.localFuns ∧ obj.dataSyms = img.dataSyms
 
 /-- What the backend composition has to deliver (fields tagged `[D]`, counted by
 `top-obligations.sh` as deliverables of `BACKEND-COMPOSE`): from every booted native state, a

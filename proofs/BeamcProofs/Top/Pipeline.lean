@@ -222,10 +222,9 @@ structure Image where
   xret : Option Nat := none
   /-- The object's literal symbols (`beamc_lit_n`, `encode::emit_data_tables`): each one's section
   index (`Image.secIdx`) and offset in it (`IMAGE-DATA`, `CompiledProgram.symbols`). Read from the object, never chosen by
-  a proof. `DriverAgrees` does not tie it to the compiled image: the driver's entry glue
-  (`obj_startup::replace`) shifts the `.rodata` symbols after a repacked table, so the written
-  object's offsets differ from the image's (OPEN `LIT-SYMS-POST-GLUE`, which gates lifting
-  reason 69). Where the linker places them is `LoadsImage.linkData` (`TCB-LINK` `LINK-DATA`). -/
+  a proof. `DriverAgrees` ties it to the compiled image: a certified build skips the startup
+  repack (`obj_startup::replace` would shift the `.rodata` symbols after a repacked table;
+  `LIT-SYMS-POST-GLUE`, closed). Where the linker places them is `LoadsImage.linkData` (`TCB-LINK` `LINK-DATA`). -/
   dataSyms : String → Option (Nat × Nat) := fun _ => none
 
 /-- A section's index in `Image.dataSyms` / `Linkage.dataBase`. -/

@@ -3359,7 +3359,13 @@ pub fn append_entry_glue_with_bundle(
     use beamc_core::abi_names::tables::{
         PROGRAM_DESC_MAGIC_PACKED_STARTUP, PROGRAM_DESC_MAGIC_PAGED_PCLN,
     };
-    if magic == PROGRAM_DESC_MAGIC_PAGED_PCLN && obj_startup::compress(p) {
+    // A certified build does not repack: `obj_startup::replace` moves every later `.rodata`
+    // symbol, the literal area among them, so the object's literal symbols would no longer be the
+    // compiled image's (`DriverAgrees`' `obj.dataSyms = img.dataSyms`, LIT-SYMS-POST-GLUE).
+    if magic == PROGRAM_DESC_MAGIC_PAGED_PCLN
+        && !crate::pipeline::certified_build()
+        && obj_startup::compress(p)
+    {
         magic = PROGRAM_DESC_MAGIC_PACKED_STARTUP;
     }
     magic |= beamc_core::abi_names::PROGRAM_DESC_FLAG_BIF_FAMILIES;

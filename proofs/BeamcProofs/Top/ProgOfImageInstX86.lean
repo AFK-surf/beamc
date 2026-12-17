@@ -662,7 +662,7 @@ theorem instX86_progOfImage {W : Type} {st : Stages} {out final : encode.Compile
     ProgOfImage Arch.x86 obj literals bootRet
       (instX86 st (Image.ofProgram final) out w addrs bootRet literals bifOfKey dataAddr).prog
       ((instX86 st (Image.ofProgram final) out w addrs bootRet literals bifOfKey dataAddr).tbl W) := by
-  obtain ⟨-, hsm, hent, hat, -, -, -, hfu, hxr, -, -, hlf⟩ := hdrv
+  obtain ⟨-, hsm, hent, hat, -, -, -, hfu, hxr, -, -, hlf, -⟩ := hdrv
   obtain ⟨hflen, hatab, hmod⟩ := layout_tables h
   have hrets := rets_at_call ht h hw
   have hsm' : ∀ pc, obj.stackMap pc = stackMapOf out pc := by
