@@ -3,8 +3,10 @@
 
 from __future__ import annotations
 
+import fnmatch
 import importlib.util
 import io
+import os
 import re
 from pathlib import Path
 import subprocess
@@ -146,6 +148,29 @@ def plan_ci(api) -> dict:
         cargo_lock_hash=LOCK_HASH,
         head_sha=HEAD_SHA,
     )
+
+
+
+# `include_str!` / `include_bytes!` of a literal path (relative to the source file) or of
+# `concat!(env!("CARGO_MANIFEST_DIR"), "...")` (relative to the crate's directory).
+INCLUDE_RE = re.compile(
+    r'include_(?:str|bytes)!\(\s*(?:"([^"]+)"'
+    r'|concat!\(\s*env!\(\s*"CARGO_MANIFEST_DIR"\s*\)\s*,\s*"([^"]+)"\s*,?\s*\))'
+)
+
+
+def included_paths(text: str, src_dir: Path, manifest_dir: Path) -> list[Path]:
+    """The files `text` (a Rust source in `src_dir`, of the crate in `manifest_dir`) includes."""
+    paths = []
+    for literal, under_manifest in INCLUDE_RE.findall(text):
+        path = src_dir / literal if literal else Path(f"{manifest_dir}{under_manifest}")
+        paths.append(Path(os.path.normpath(path)))
+    return paths
+
+# Proofs files listed as check inputs before the test that reads them lands (the PR adding it).
+PROOFS_INPUTS_OF_PENDING_TESTS: dict[str, str] = {
+    "proofs/BeamcProofs/Sim/MachEv.lean": "#1742",
+}
 
 
 class FakeGitHubAPI:
@@ -336,16 +361,92 @@ class TestCiMainReuse(unittest.TestCase):
         self.assertEqual(len([c for c in api.calls if c.startswith(COMPARE)]), 2)
 
     def test_rust_inputs_cover_every_file_crate_sources_include(self) -> None:
-        include = re.compile(r'include_(?:str|bytes)!\(\s*"([^"]+)"')
         outside: set[str] = set()
         for src in (ROOT / "crates").rglob("*.rs"):
-            for rel in include.findall(src.read_text(encoding="utf-8", errors="replace")):
-                path = (src.parent / rel).resolve().relative_to(ROOT).as_posix()
+            manifest_dir = next(d for d in src.parents if (d / "Cargo.toml").is_file())
+            text = src.read_text(encoding="utf-8", errors="replace")
+            for included in included_paths(text, src.parent, manifest_dir):
+                path = included.relative_to(ROOT).as_posix()
                 if not path.startswith("crates/"):
                     outside.add(path)
-        self.assertTrue(outside)
+        # Both forms occur: a path relative to the source file, and one under the crate's
+        # `CARGO_MANIFEST_DIR`.
+        self.assertIn("tests/fixtures/f0/f0.beam", outside)
+        self.assertIn("proofs/BeamcProofs/Spec/F0Builtins.lean", outside)
         for path in sorted(outside):
             self.assertTrue(mod.is_rust_input(path, "check"), path)
+
+    def test_check_runs_for_every_proofs_file_crate_sources_name(self) -> None:
+        # Tests that read a proofs file (by `include_str!` or at run time) name it in a string.
+        named = re.compile(r'"[^"\n]*?(proofs/[A-Za-z0-9_/.]+\.lean)"')
+        proofs: set[str] = set()
+        for src in (ROOT / "crates").rglob("*.rs"):
+            proofs.update(named.findall(src.read_text(encoding="utf-8", errors="replace")))
+        self.assertIn("proofs/BeamcProofs/Spec/F0Builtins.lean", proofs)
+        ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        # The `case` patterns the check jobs' path filters run the checks for.
+        run_patterns = [
+            pattern
+            for patterns in re.findall(r"^\s+(\S+)\) exit 0 ;;$", ci, re.M)
+            for pattern in patterns.split("|")
+        ]
+        for path in sorted(proofs):
+            self.assertTrue(mod.is_rust_input(path, "check"), path)
+            # Triggers the workflow on push and pull_request ...
+            self.assertEqual(ci.count(f"      - '{path}'\n"), 2, path)
+            # ... and runs check and check-aarch64 (the wasm job does not read it).
+            self.assertGreaterEqual(
+                sum(fnmatch.fnmatchcase(path, p) for p in run_patterns if p.startswith("proofs/")),
+                2,
+                path,
+            )
+            self.assertFalse(mod.is_rust_input(path, "wasm"), path)
+        # And no other proofs file is listed, except one a test about to land reads.
+        expected = proofs | PROOFS_INPUTS_OF_PENDING_TESTS.keys()
+        listed = {p for p in mod.CHECK_EXTRA_INPUT_FILES if p.startswith("proofs/")}
+        self.assertEqual(listed, expected)
+        self.assertEqual(set(re.findall(r"^      - '(proofs/[^']+)'$", ci, re.M)), expected)
+        for path in sorted(PROOFS_INPUTS_OF_PENDING_TESTS):
+            self.assertEqual(ci.count(f"      - '{path}'\n"), 2, path)
+            self.assertGreaterEqual(
+                sum(fnmatch.fnmatchcase(path, p) for p in run_patterns if p.startswith("proofs/")),
+                2,
+                path,
+            )
+
+    def test_included_paths_reads_literal_and_manifest_dir_paths(self) -> None:
+        src_dir = Path("/r/crates/c/src/m")
+        manifest_dir = Path("/r/crates/c")
+        text = """
+            const A: &[u8] = include_bytes!("../../../../tests/a.beam");
+            const B: &str = include_str!( "b.txt" );
+            const C: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../proofs/C.lean"));
+            const D: &[u8] = include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../js/d.ts",
+            ));
+        """
+        self.assertEqual(
+            included_paths(text, src_dir, manifest_dir),
+            [
+                Path("/r/tests/a.beam"),
+                Path("/r/crates/c/src/m/b.txt"),
+                Path("/r/proofs/C.lean"),
+                Path("/r/js/d.ts"),
+            ],
+        )
+
+    def test_included_paths_skips_generated_and_non_include_paths(self) -> None:
+        src_dir = Path("/r/crates/c/src")
+        manifest_dir = Path("/r/crates/c")
+        text = """
+            // Build-script output, not a file of the repository.
+            const A: &str = include_str!(concat!(env!("OUT_DIR"), "/gen.rs"));
+            const B: &str = include_str!(env!("GENERATED_FILE"));
+            const C: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../proofs/C.lean");
+            let d = std::fs::read_to_string("../proofs/D.lean");
+        """
+        self.assertEqual(included_paths(text, src_dir, manifest_dir), [])
 
     def test_rejects_external_fork_and_wrong_tree_and_non_pr_and_failed(self) -> None:
         api = FakeGitHubAPI(

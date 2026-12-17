@@ -22,6 +22,12 @@ on:
       - '.cargo/**'
       - '.config/nextest.toml'
       - '.github/workflows/ci.yml'
+      # The proofs files cargo tests compare with (scripts/ci-main-reuse.py CHECK_EXTRA_INPUT_FILES;
+      # MachEv.lean is for #1742's test).
+      - 'proofs/BeamcProofs/Sim/MachEv.lean'
+      - 'proofs/BeamcProofs/Sim/MachToIsa/DivGuardRun.lean'
+      - 'proofs/BeamcProofs/Spec/F0Builtins.lean'
+      - 'proofs/BeamcProofs/Top/F0/CompiledData.lean'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
@@ -39,6 +45,12 @@ on:
       - '.cargo/**'
       - '.config/nextest.toml'
       - '.github/workflows/ci.yml'
+      # The proofs files cargo tests compare with (scripts/ci-main-reuse.py CHECK_EXTRA_INPUT_FILES;
+      # MachEv.lean is for #1742's test).
+      - 'proofs/BeamcProofs/Sim/MachEv.lean'
+      - 'proofs/BeamcProofs/Sim/MachToIsa/DivGuardRun.lean'
+      - 'proofs/BeamcProofs/Spec/F0Builtins.lean'
+      - 'proofs/BeamcProofs/Top/F0/CompiledData.lean'
   workflow_dispatch:
 
 concurrency:
@@ -139,8 +151,10 @@ jobs:
           # crates/beamc-wasm-abi/tests/js_constants.rs, reads js/beamc-wasm/src/abi.ts.)
           while IFS= read -r -d '' path; do
             case "$path" in
-              # Its op literals are compared by a cargo test (backend_tests.rs, divguard_run_*).
-              proofs/BeamcProofs/Sim/MachToIsa/DivGuardRun.*) exit 0 ;;
+              # Cargo tests compare with them: DivGuardRun's op literals (backend_tests.rs,
+              # divguard_run_*), F0Builtins (beamc-core mach_verify::linear::tests),
+              # CompiledData (f0_compiled_data.rs) and MachEv (#1742's test).
+              proofs/BeamcProofs/Sim/MachEv.lean|proofs/BeamcProofs/Sim/MachToIsa/DivGuardRun.*|proofs/BeamcProofs/Spec/F0Builtins.lean|proofs/BeamcProofs/Top/F0/CompiledData.lean) exit 0 ;;
               examples/*|scripts/test-beamc-wasm*|scripts/test-beamrt-wasm*|scripts/run-wasm-*|scripts/bench-wasm-*) ;;
               # The MachEv probe is its own workflow's (machev-probe.yml); no cargo test reads it.
               tools/machev-probe/*|.github/workflows/machev-probe.yml) ;;
@@ -331,8 +345,10 @@ jobs:
           # crates/beamc-wasm-abi/tests/js_constants.rs, reads js/beamc-wasm/src/abi.ts.)
           while IFS= read -r -d '' path; do
             case "$path" in
-              # Its op literals are compared by a cargo test (backend_tests.rs, divguard_run_*).
-              proofs/BeamcProofs/Sim/MachToIsa/DivGuardRun.*) exit 0 ;;
+              # Cargo tests compare with them: DivGuardRun's op literals (backend_tests.rs,
+              # divguard_run_*), F0Builtins (beamc-core mach_verify::linear::tests),
+              # CompiledData (f0_compiled_data.rs) and MachEv (#1742's test).
+              proofs/BeamcProofs/Sim/MachEv.lean|proofs/BeamcProofs/Sim/MachToIsa/DivGuardRun.*|proofs/BeamcProofs/Spec/F0Builtins.lean|proofs/BeamcProofs/Top/F0/CompiledData.lean) exit 0 ;;
               examples/*|scripts/test-beamc-wasm*|scripts/test-beamrt-wasm*|scripts/run-wasm-*|scripts/bench-wasm-*) ;;
               # The MachEv probe is its own workflow's (machev-probe.yml); no cargo test reads it.
               tools/machev-probe/*|.github/workflows/machev-probe.yml) ;;

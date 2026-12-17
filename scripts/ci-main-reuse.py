@@ -125,9 +125,10 @@ MODE_SPECS: dict[str, tuple[str, dict[str, dict[str, Any]]]] = {
 
 # What a change must touch to make a job's Cargo cache stale: the workspace sources and
 # manifests, the toolchain, the Cargo configuration, and (check jobs) the files outside
-# crates/ that crate sources `include_bytes!`/`include_str!` (test-ci-main-reuse.py checks
-# this list against the sources). The wasm job builds no test target: the paths its
-# `wasm-paths` step ignores are not its inputs.
+# crates/ that crate sources `include_bytes!`/`include_str!` (by a literal path or by
+# `concat!(env!("CARGO_MANIFEST_DIR"), "...")`) or tests read (the proofs files they compare
+# with): test-ci-main-reuse.py checks this list against the sources. The wasm job builds no
+# test target: the paths its `wasm-paths` step ignores are not its inputs.
 RUST_INPUT_PREFIXES: tuple[str, ...] = ("crates/", ".cargo/")
 RUST_INPUT_FILES: tuple[str, ...] = (
     "Cargo.toml",
@@ -137,6 +138,10 @@ RUST_INPUT_FILES: tuple[str, ...] = (
 )
 CHECK_EXTRA_INPUT_FILES: tuple[str, ...] = (
     "js/beamc-wasm/src/abi.ts",
+    "proofs/BeamcProofs/Sim/MachEv.lean",
+    "proofs/BeamcProofs/Sim/MachToIsa/DivGuardRun.lean",
+    "proofs/BeamcProofs/Spec/F0Builtins.lean",
+    "proofs/BeamcProofs/Top/F0/CompiledData.lean",
     "tests/fixtures/f0/f0.beam",
     "tests/fixtures/proc_ring.beam",
 )
