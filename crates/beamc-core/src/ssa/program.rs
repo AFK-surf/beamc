@@ -1680,14 +1680,6 @@ fn function_ranges_ok(m: &BeamModule) -> bool {
     }
 }
 
-/// A module named `erlang` (its module atom, `atoms[0]`): the narrow build leaves a program's own
-/// `erlang` module out, since its exports would shadow builtins the runtime expands itself
-/// (`erlang:apply/2,3`).
-#[allow(clippy::len_zero)] // `Vec::is_empty` is outside the Aeneas subset.
-fn erlang_module(m: &BeamModule) -> bool {
-    m.atoms.len() > 0 && m.atoms[0] == "erlang"
-}
-
 /// A module exporting a closed-world override name (`is_closed_world_override` on its module atom,
 /// the export's function atom and arity), or an export whose function atom is out of range: the
 /// narrow build leaves such exports out, since the runtime expands those names itself.
@@ -1708,16 +1700,15 @@ fn exports_override(m: &BeamModule) -> bool {
     found
 }
 
-/// Index of the first module with a function range outside `range_ok`, named `erlang`, or
-/// exporting a closed-world override (`len` if none).
+/// Index of the first module with a function range outside `range_ok` or exporting a closed-world
+/// override (`len` if none). A program's own `erlang` module is accepted: the lifter's
+/// `visible_exports` drops its `apply/2,3` (OTP BIFs), and the runtime and the reference semantics
+/// unwrap `erlang:apply/2,3` before any export lookup.
 fn first_unranged_module(prog: &BeamProgram) -> usize {
     let mut bad = prog.modules.len();
     let mut i = 0;
     while bad == prog.modules.len() && i < prog.modules.len() {
-        if !function_ranges_ok(&prog.modules[i])
-            || erlang_module(&prog.modules[i])
-            || exports_override(&prog.modules[i])
-        {
+        if !function_ranges_ok(&prog.modules[i]) || exports_override(&prog.modules[i]) {
             bad = i;
         }
         i += 1;
@@ -2366,7 +2357,7 @@ pub fn check_narrow(
     }
     let r = first_unranged_module(prog);
     if r < prog.modules.len() {
-        return Err(lerr("function range, erlang module or override export outside the certified build's shape"));
+        return Err(lerr("function range or override export outside the certified build's shape"));
     }
     let a = first_repeated_atoms_module(prog);
     if a < prog.modules.len() {
@@ -2418,7 +2409,7 @@ pub const NARROW_MOD_CODE_LEN: u8 = 1;
 /// An instruction outside every function range outside the narrow fragment, or falling
 /// through into a label there.
 pub const NARROW_MOD_CODE: u8 = 2;
-/// Named `erlang`, or exporting a closed-world override name (`first_unranged_module`).
+/// Exporting a closed-world override name (`first_unranged_module`).
 pub const NARROW_MOD_NAME: u8 = 4;
 /// An atom named twice in the atom table.
 pub const NARROW_MOD_ATOMS: u8 = 8;
@@ -2445,7 +2436,7 @@ fn narrow_module(prog: &BeamProgram, i: usize) -> (u8, Vec<(usize, u8)>) {
     if m.code.len() > u32::MAX as usize {
         bits |= NARROW_MOD_CODE_LEN;
     }
-    if erlang_module(m) || exports_override(m) {
+    if exports_override(m) {
         bits |= NARROW_MOD_NAME;
     }
     if atoms_repeat(m) {

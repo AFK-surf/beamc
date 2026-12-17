@@ -22,18 +22,10 @@ open BeamcProofs.Opt.FullPassSound (ExportedCall)
 
 variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
 
-/-- **`NO-ERLANG-MODULE` (E1, narrow build, fail-closed; `CompileSpec.noErlangModule`).** No module
-of the real program is named `erlang`, so no export of it is `erlang:apply/2,3`, the one name the
-compiler resolves BIF first that the runtime does not register as a builtin. -/
-def NoErlangModuleF0 {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core) : Prop :=
-  ∀ (k : Nat) (mc : BeamcCore.Opt.ssa.program.ModCtx), real.plan.ctx.mods.val[k]? = some mc →
-    (alloc.vec.Vec.deref core.atom_table).val[mc.mod_atom.val]? ≠ some "erlang"
-
 /-- **`ENTRY-F0` (Front C, G2a on F0).** A booted export of the canonical source of an F0 real
 lifter output has an entry in the full-form translation. -/
 def EntryF0 : Prop :=
   ∀ (core : BeamcCore.Opt.ssa.SsaProgram) (real : RealLift core), F0Only real → F0TailBif real →
-    NoErlangModuleF0 real →
     ∀ input, Opt.Extracted.CoreToFullSsa.programExt core (linkExternal real.link) real.funTable = some input →
     ∀ {World : Type} call (process : Process World) start,
       SourceBoot real.canonical call process start →
@@ -100,7 +92,7 @@ theorem programExt_export_of_id {core : BeamcCore.Opt.ssa.SsaProgram} (real : Re
 
 /-- **`ENTRY-F0`**, from E1's label uniqueness and unique function ids. -/
 theorem entryF0_of (labels : LabelsUniqueF0) (unique : UniqueIds) : EntryF0 := by
-  intro core real _ tailBif noErlang input built World call process start boot terms
+  intro core real _ tailBif input built World call process start boot terms
   obtain ⟨spc, exported, -⟩ := boot
   letI : LiftMixed.ProgOf core := real.progOf
   change real.raw.tables.exports call.modAtom call.funAtom call.args.length = .function spc at exported
@@ -113,19 +105,11 @@ theorem entryF0_of (labels : LabelsUniqueF0) (unique : UniqueIds) : EntryF0 := b
     injection e with e
     subst e
     exact planProg
-  have notBuiltin := (BootEntryNarrow.source_export_not_builtin real.projects exported).1
   have notShadowed : ∀ r : LiftVisibleExports.Row, r.1.val = mc.mod_atom.val → r.2.1.val = call.funAtom →
       r.2.2.1.val = e.arity.val →
-      ¬ LiftVisibleExports.Shadowed (alloc.vec.Vec.deref core.atom_table) r := by
-    intro r h1 h2 h3 shadowed
-    by_cases apply : LiftVisibleExports.ApplyName (alloc.vec.Vec.deref core.atom_table) r
-    · have erlang := apply.1
-      rw [h1] at erlang
-      exact noErlang k mc mcAt erlang
-    · have builtin := tailBif.table r shadowed apply
-      rw [h1, h2, h3, mcAtom, arity] at builtin
-      rw [builtin] at notBuiltin
-      cases notBuiltin
+      ¬ LiftVisibleExports.Shadowed (alloc.vec.Vec.deref core.atom_table) r := fun r h1 h2 h3 =>
+    BootEntryNarrow.source_export_not_shadowed real.projects
+      (by rw [real.linkNames, BeamcProofs.Ssa.deref_val]) exported r (h1.trans mcAtom) h2 (h3.trans arity)
   rw [planProg] at mBAt
   obtain ⟨row, member, hm, hn, ha⟩ := BootEntryNarrow.export_core_row labels real.lifts real.prepares
     real.decoded real.projects real.linkNames (unique core real) mBAt mcAt eMem named notShadowed
