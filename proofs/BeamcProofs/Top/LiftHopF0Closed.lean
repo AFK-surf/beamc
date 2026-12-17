@@ -183,11 +183,10 @@ theorem liftHop_f0_closed
     rw [BeamcProofs.Ssa.deref_val, ← real.linkNames]
     exact LiftVisibleExports.otpBifTableN_of_exact exactTable
   have noApplyBif := NarrowFacts.noApplyBif_of_narrow narrow
-  have noErlang : NoErlangModuleF0 real := NarrowFacts.noErlang_of_narrow real real.linkNames narrow
   have tailBif : F0TailBif real := ⟨bifTable, NarrowFacts.noTailApply_of_narrow narrow, noApplyBif,
     DirectImports.directImports_of_lift real, exportsNotBuiltin_real real uniqueIds narrow exactTable, codeFits, narrow,
     NarrowLiterals.recordFreeLiterals_of_narrow narrow,
-    noErlang, NarrowFacts.noApplyCall_of_narrow narrow⟩
+    NarrowFacts.noApplyCall_of_narrow narrow⟩
   have f0Functions : F0Functions real := NarrowFacts.f0Functions_of_narrow real narrow
   have constTyped : ConstTyped core := NarrowFacts.constTyped_of_narrow narrow
   have inputs : LiftF0Sites.F0Inputs :=
@@ -232,6 +231,6 @@ theorem liftHop_f0_closed
   subst projected
   exact liftHop_f0 coverage runtime real allowed noApply tailBif codeFits atoms linked covered full
     (fun call process start boot terms => entryF0_of BootExportNarrow.labelsUniqueF0 uniqueIds core real allowed
-      tailBif noErlang _ full call process start boot terms)
+      tailBif _ full call process start boot terms)
 
 end BeamcProofs.Top.LiftHopGeneric

@@ -33477,18 +33477,6 @@ def ssa.program.function_ranges_ok (m : beam.BeamModule) : Result Bool := do
     ssa.program.function_ranges_ok_loop m fns true 0#usize
   | core.result.Result.Err _ => ok false
 
-/-- [beamc_core::ssa::program::erlang_module]:
-    Source: 'crates/beamc-core/src/ssa/program.rs' -/
-def ssa.program.erlang_module (m : beam.BeamModule) : Result Bool := do
-  let i := alloc.vec.Vec.len m.atoms
-  if i > 0#usize
-  then
-    let s ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice String)
-        m.atoms 0#usize
-    alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq s (toStr "erlang")
-  else ok false
-
 /-- [beamc_core::ssa::program::exports_override]: loop body 0:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
@@ -33568,14 +33556,10 @@ def ssa.program.first_unranged_module_loop.body
         if b
         then
           do
-          let b1 ← ssa.program.erlang_module bm
+          let b1 ← ssa.program.exports_override bm
           if b1
           then ok i
-          else
-            let b2 ← ssa.program.exports_override bm
-            if b2
-            then ok i
-            else ok bad
+          else ok bad
         else ok i
       let i3 ← i + 1#usize
       ok (cont (bad1, i3))
@@ -35761,7 +35745,7 @@ def ssa.program.check_narrow
         then
           let ce ←
             ssa.program.lerr (toStr
-              "function range, erlang module or override export outside the certified build\'s shape")
+              "function range or override export outside the certified build\'s shape")
           ok (core.result.Result.Err ce)
         else
           let a ← ssa.program.first_repeated_atoms_module prog

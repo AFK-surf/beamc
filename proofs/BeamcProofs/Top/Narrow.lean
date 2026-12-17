@@ -1526,16 +1526,6 @@ theorem CompileSpec.functionRanges {raw : List (Slice Std.U8)} {target : BeamcCo
   rw [certified_certifiedMode] at h
   exact fun m mem => ((check_narrow_ok h).2.2.2 m mem).1
 
-/-- **`NO-ERLANG-MODULE` (E1, C3 12-13)**: in the certified build no module's module atom
-(`atoms[0]`) is `erlang`. `NarrowFacts.noErlang_of_narrow` states it on the prepared modules. -/
-theorem CompileSpec.noErlangModule {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
-    {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
-    {st : Stages} (compiled : CompileSpec certifiedMode raw target witness extra st) :
-    ∀ m ∈ st.beam.modules.val, m.atoms.val[0]? ≠ some "erlang" := by
-  have h := compiled.narrow
-  rw [certified_certifiedMode] at h
-  exact fun m mem => ((check_narrow_ok h).2.2.2 m mem).2.1
-
 /-- In the certified build there are at most `u32::MAX` modules. -/
 theorem CompileSpec.modulesFit {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}

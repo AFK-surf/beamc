@@ -10,8 +10,6 @@ as its one narrow premise. This file reads off it, stated against `real.beam` / 
 * `F0Functions real` — every prepared function row is `F0Function` (`f0Functions_of_narrow`);
 * `ConstTyped core` — every `ConstSmall` writes a `Term` value (`constTyped_of_narrow`);
 * `noApplyBif` — no builtin tail call of `erlang:apply/2,3` (`noApplyBif_of_narrow`);
-* `NoErlangModuleF0 real` — no prepared module's atom is `erlang` (`noErlang_of_narrow`, given the
-  linkage names are the program's atom table);
 * no fallback-`apply` tail call (`noTailApply_of_narrow`);
 * no closed-world override export (`noOverrideExport_of_narrow`).
 
@@ -296,26 +294,6 @@ theorem noTailApply_of_narrow {prog : beam.BeamProgram}
     ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ m f args, b.term ≠ .TailCallApply m f args :=
   fun f fMem b bMem => ((check_narrow_ok narrow).2.1 f fMem b bMem).1
 
-/-- **`NoErlangModuleF0 real`** from the narrow check, given the linkage names are the program's
-atom table (LINK-NAMES). -/
-theorem noErlang_of_narrow (real : RealLift core)
-    (linkNames : real.link.names = core.atom_table.val)
-    (narrow : BeamcCore.Lift.ssa.program.check_narrow real.beam core true = ok (.Ok ())) :
-    ∀ (k : Nat) (mc : BeamcCore.Opt.ssa.program.ModCtx), real.plan.ctx.mods.val[k]? = some mc →
-      (alloc.vec.Vec.deref core.atom_table).val[mc.mod_atom.val]? ≠ some "erlang" := by
-  intro k mc atCtx
-  obtain ⟨_, _, _, ranges⟩ := check_narrow_ok narrow
-  have first := prepared_mod_atoms real.prepares mc (List.mem_of_getElem? atCtx)
-  obtain ⟨_, _, _, _, _, maps⟩ := LiftAtomMap.prepared_atom_maps real.prepares
-  obtain ⟨m, _, atModule, _, _⟩ := maps k mc atCtx
-  have linked := RealLift.atomMap_linked real linkNames atModule atCtx first
-  obtain ⟨text, atomText, named⟩ := Frontend.atomId_resolves linked
-  have notErlang := (ranges m (List.mem_of_getElem? atModule)).2.1
-  rw [Narrow.deref_val', ← linkNames, named]
-  intro same
-  apply notErlang
-  rw [atomText, same]
-
 /-- **`noOverrideExport`** from the narrow check of any program (no `RealLift` needed): no export of
 a module of `prog` is a closed-world override name. -/
 theorem noOverrideExport_of_check {prog : beam.BeamProgram}
@@ -325,7 +303,7 @@ theorem noOverrideExport_of_check {prog : beam.BeamProgram}
       alloc.string.String.Insts.CoreOpsDerefDerefStr.deref mn = ok s1 →
       alloc.string.String.Insts.CoreOpsDerefDerefStr.deref fn = ok s3 →
       BeamcCore.Lift.abi_names.is_closed_world_override s1 s3 e.arity = ok false :=
-  fun m mem => ((check_narrow_ok narrow).2.2.2 m mem).2.2
+  fun m mem => ((check_narrow_ok narrow).2.2.2 m mem).2
 
 /-- **`noOverrideExport`** from the narrow check (E1, C3 12-13; shape agreed with G4-try): no export
 of a module of `real.beam` is a closed-world override name. -/

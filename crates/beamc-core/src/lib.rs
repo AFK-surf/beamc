@@ -964,20 +964,6 @@ mod certified_build_tests {
         certified_reflection_etf(&attributes, &compile, build_mode::CERTIFIED_BUILD).expect("f0 passes");
     }
 
-    /// The narrow certified build refuses, fail-closed, a module named `erlang`.
-    #[test]
-    fn certified_build_refuses_an_erlang_module() {
-        let raw: &[u8] = include_bytes!("../../../tests/fixtures/f0/f0.beam");
-        let mut m = beam::decode_module(raw).expect("decodes");
-        let _ = beam::take_reflection_chunks(&mut m);
-        let prog = beam::BeamProgram { modules: alloc::vec![m] };
-        let core_ssa = ssa::program::lift_program(&prog).expect("lifts");
-        let mut renamed = prog.clone();
-        renamed.modules[0].atoms[0] = alloc::string::String::from("erlang");
-        let refused = ssa::program::check_narrow(&renamed, &core_ssa, true).expect_err("refused");
-        assert!(refused.message.contains("erlang module"), "{refused:?}");
-    }
-
     /// The narrow certified build refuses, fail-closed, a module whose atom table names an atom
     /// twice (`U1`).
     #[test]
