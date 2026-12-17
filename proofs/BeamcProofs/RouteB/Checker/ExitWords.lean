@@ -1352,6 +1352,299 @@ theorem alloc_region_stable {ps : certcheck_mach.path_check.P} {ρ : Nat → Bit
   obtain ⟨al, nw, M0, hM⟩ := mem hne hroom
   refine ⟨M0, al, fun k hk => hM _ ?_ ?_ ?_ ?_⟩ <;> omega
 
+/-- What `alloc_word`'s candidate loop establishes for the write it settles on (`found`): the
+write `(found, 8, want[0])` of the epoch, `found` / `heap0` / `heap` on one base `h`, the object's
+start `rel = off - t0` a non-negative multiple of 8 with `rel + size` within the room and below
+the final top, and `alloc_at` accepted it (in the arena `arc`, giving `ar2`). -/
+def AwCand (ar0 ar3 : BeamcCore.Opt.ssa_sym.sym.Arena) (ps : certcheck_mach.path_check.P)
+    (want : alloc.vec.Vec Std.U32) (size : Std.I64) (found : Std.U32) : Prop :=
+  ∃ (arc ar2 : BeamcCore.Opt.ssa_sym.sym.Arena) (c : Nat) (hc : c < ps.mem.val.length)
+    (h : Std.U32) (off t0 tf : Std.I64) (w0 : Std.U32),
+    ar0.nodes.val <+: arc.nodes.val ∧ arc.nodes.val <+: ar2.nodes.val ∧ ar2.nodes.val <+: ar3.nodes.val ∧
+    (arc.overflow = true → ar2.overflow = true) ∧ (ar2.overflow = true → ar3.overflow = true) ∧
+    want.val[0]? = some w0 ∧ ps.mem.val[c] = (found, 8#u8, w0) ∧
+    certcheck_mach.base_off arc found = ok (h, off) ∧
+    certcheck_mach.base_off arc ps.heap0 = ok (h, t0) ∧
+    certcheck_mach.base_off arc ps.heap = ok (h, tf) ∧
+    0 ≤ (core.num.I64.wrapping_sub off t0).val ∧ (core.num.I64.wrapping_sub off t0).val % 8 = 0 ∧
+    (core.num.I64.saturating_add (core.num.I64.wrapping_sub off t0) size).val ≤ ps.room.val ∧
+    (core.num.I64.saturating_add (core.num.I64.wrapping_sub off t0) size).val ≤
+      (core.num.I64.wrapping_sub tf t0).val ∧
+    certcheck_mach.path_check.alloc_at arc ps h off (alloc.vec.Vec.deref want) = ok (true, ar2)
+
+theorem AwCand.grow {ar0 ar3 ar4 : BeamcCore.Opt.ssa_sym.sym.Arena} {ps : certcheck_mach.path_check.P}
+    {want : alloc.vec.Vec Std.U32} {size : Std.I64} {found : Std.U32}
+    (c : AwCand ar0 ar3 ps want size found) (p : ar3.nodes.val <+: ar4.nodes.val)
+    (o : ar3.overflow = true → ar4.overflow = true) : AwCand ar0 ar4 ps want size found := by
+  obtain ⟨arc, ar2, c, hc, h, off, t0, tf, w0, p1, p2, p3, o1, o2, rest⟩ := c
+  exact ⟨arc, ar2, c, hc, h, off, t0, tf, w0, p1, p2, p3.trans p, o1, fun e => o (o2 e), rest⟩
+
+/-- `alloc_word`'s candidate loop (tuple case; the cons loop `alloc_word_loop1` is the same body):
+a found write comes with `AwCand`. -/
+theorem aw_loop0 {ar0 ar3 : BeamcCore.Opt.ssa_sym.sym.Arena} {ps : certcheck_mach.path_check.P}
+    {want : alloc.vec.Vec Std.U32} {size : Std.I64} {work work2 : Std.U64} {found : Std.U32} {c0 : Std.Usize}
+    (hr : certcheck_mach.path_check.alloc_word_loop0 ar0 ps.env ps.readable ps.lits ps.lit_at ps.bars
+      ps.next_bar ps.next_pair ps.next_dec ps.step ps.epoch ps.bifs ps.mem ps.heap ps.heap0 ps.room
+      ps.bar_res ps.decided ps.alive work want size ssa_sym.sym.NONE c0 = ok (ar3, work2, found))
+    (hf : found ≠ ssa_sym.sym.NONE) : AwCand ar0 ar3 ps want size found := by
+  unfold certcheck_mach.path_check.alloc_word_loop0 at hr
+  have Q := BeamcProofs.Opt.Escape.loop_success _
+    (fun (x : BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64 × Std.U32 × Std.Usize) =>
+      ar0.nodes.val <+: x.1.nodes.val ∧ (ar0.overflow = true → x.1.overflow = true) ∧
+      (x.2.2.1 ≠ ssa_sym.sym.NONE → AwCand ar0 x.1 ps want size x.2.2.1))
+    (fun (y : BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64 × Std.U32) =>
+      (y.2.2 ≠ ssa_sym.sym.NONE → AwCand ar0 y.1 ps want size y.2.2))
+    ?_ ?_ _ _ ⟨List.prefix_refl _, id, fun h => absurd rfl h⟩ hr
+  · exact Q hf
+  · rintro ⟨arc, wk, fc, cc⟩ x' ⟨hp, hov, inv⟩ step
+    unfold certcheck_mach.path_check.alloc_word_loop0.body at step
+    dsimp only at step hp hov inv
+    by_cases hlt : cc < alloc.vec.Vec.len ps.mem
+    · rw [_root_.if_pos hlt] at step
+      by_cases hfc : fc = ssa_sym.sym.NONE
+      · rw [_root_.if_pos hfc] at step
+        obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨a, w, val⟩, hx, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨h, off⟩, hb, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨ar1, f1⟩, hsel, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        cases Result.ok_injective step
+        obtain ⟨xlt, xE⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hx
+        have hxj : ps.mem.val[cc.val] = (a, w, val) := by rw [← xE]
+        -- the unchanged branches
+        have keep : ∀ {ar1 f1}, ok (arc, fc) = ok (ar1, f1) →
+            ar0.nodes.val <+: ar1.nodes.val ∧ (ar0.overflow = true → ar1.overflow = true) ∧
+            (f1 ≠ ssa_sym.sym.NONE → AwCand ar0 ar1 ps want size f1) := by
+          intro ar1 f1 e
+          cases Result.ok_injective e
+          exact ⟨hp, hov, fun h => absurd hfc h⟩
+        split at hsel
+        · rename_i hw8
+          obtain ⟨i9, hi9, hsel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hsel
+          split at hsel
+          · rename_i hv9
+            obtain ⟨⟨tb, t0⟩, htb, hsel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hsel
+            obtain ⟨⟨fb, tf⟩, hfb, hsel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hsel
+            obtain ⟨rel, hrel, hsel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hsel
+            obtain ⟨en, hen, hsel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hsel
+            have relE : rel = core.num.I64.wrapping_sub off t0 := (Result.ok_injective hrel).symm
+            have enE : en = core.num.I64.saturating_add rel size := (Result.ok_injective hen).symm
+            split at hsel
+            · rename_i htb'
+              split at hsel
+              · rename_i hfb'
+                split at hsel
+                · rename_i hrel0
+                  obtain ⟨i10, hi10, hsel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hsel
+                  split at hsel
+                  · rename_i hi10z
+                    split at hsel
+                    · rename_i hroom
+                      obtain ⟨i11, hi11, hsel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hsel
+                      split at hsel
+                      · rename_i htop
+                        obtain ⟨⟨b, ar2⟩, hat, hsel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hsel
+                        obtain ⟨i12, hi12, hsel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hsel
+                        have e := Result.ok_injective hsel; simp only [Prod.mk.injEq] at e; obtain ⟨rfl, rfl⟩ := e
+                        obtain ⟨g2, o2⟩ := alloc_at_grow hat
+                        refine ⟨hp.trans g2, fun e => o2 (hov e), fun hne => ?_⟩
+                        dsimp only at hne ⊢
+                        by_cases hbt : b = true
+                        · subst hbt
+                          have i12E : i12 = a := by
+                            simp at hi12; exact hi12.symm
+                          subst i12E
+                          obtain ⟨i9lt, i9E⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hi9
+                          have sp := IScalar.rem_spec rel (y := 8#i64) (by decide)
+                          rw [hi10, WP.spec_ok] at sp
+                          have h8 : (8#i64 : Std.I64).val = 8 := by decide
+                          rw [h8] at sp
+                          have hz : i10.val = 0 := by rw [hi10z]; rfl
+                          have r0 : 0 ≤ rel.val := by
+                            have : (0#i64 : Std.I64).val ≤ rel.val := hrel0
+                            have z : (0#i64 : Std.I64).val = 0 := by decide
+                            omega
+                          have r8 : rel.val % 8 = 0 := by
+                            rw [← Int.tmod_eq_emod_of_nonneg r0] ; omega
+                          have i11E : i11 = core.num.I64.wrapping_sub tf t0 := (Result.ok_injective hi11).symm
+                          refine ⟨arc, ar2, cc.val, xlt, h, off, t0, tf, i9, hp, g2,
+                            List.prefix_refl _, o2, id, ?_, ?_, hb, ?_, ?_, ?_, ?_, ?_, ?_, hat⟩
+                          · rw [i9E]; exact List.getElem?_eq_getElem i9lt
+                          · rw [hxj, hw8, ← hv9]
+                          · rw [htb']; exact htb
+                          · rw [htb', ← hfb']; exact hfb
+                          · rw [← relE]; exact r0
+                          · rw [← relE]; exact r8
+                          · rw [← relE, ← enE]; exact hroom
+                          · rw [← relE, ← enE, ← i11E]; exact htop
+                        · have hbf : b = false := by simpa using hbt
+                          subst hbf
+                          simp at hi12
+                          subst hi12
+                          exact absurd hfc hne
+                      · exact keep hsel
+                    · exact keep hsel
+                  · exact keep hsel
+                · exact keep hsel
+              · exact keep hsel
+            · exact keep hsel
+          · exact keep hsel
+        · exact keep hsel
+      · rw [_root_.if_neg hfc] at step
+        cases Result.ok_injective step
+    · rw [_root_.if_neg hlt] at step
+      cases Result.ok_injective step
+  · rintro ⟨arc, wk, fc, cc⟩ y ⟨hp, hov, inv⟩ step
+    unfold certcheck_mach.path_check.alloc_word_loop0.body at step
+    dsimp only at step hp hov inv
+    by_cases hlt : cc < alloc.vec.Vec.len ps.mem
+    · rw [_root_.if_pos hlt] at step
+      by_cases hfc : fc = ssa_sym.sym.NONE
+      · rw [_root_.if_pos hfc] at step
+        obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        have := Result.ok_injective step; cases this
+      · rw [_root_.if_neg hfc] at step
+        cases Result.ok_injective step; exact inv
+    · rw [_root_.if_neg hlt] at step
+      cases Result.ok_injective step; exact inv
+
+/-- `alloc_word`'s candidate loop (cons case; the same body as `aw_loop0`):
+a found write comes with `AwCand`. -/
+theorem aw_loop1 {ar0 ar3 : BeamcCore.Opt.ssa_sym.sym.Arena} {ps : certcheck_mach.path_check.P}
+    {want : alloc.vec.Vec Std.U32} {size : Std.I64} {work work2 : Std.U64} {found : Std.U32} {c0 : Std.Usize}
+    (hr : certcheck_mach.path_check.alloc_word_loop1 ar0 ps.env ps.readable ps.lits ps.lit_at ps.bars
+      ps.next_bar ps.next_pair ps.next_dec ps.step ps.epoch ps.bifs ps.mem ps.heap ps.heap0 ps.room
+      ps.bar_res ps.decided ps.alive work want size ssa_sym.sym.NONE c0 = ok (ar3, work2, found))
+    (hf : found ≠ ssa_sym.sym.NONE) : AwCand ar0 ar3 ps want size found := by
+  unfold certcheck_mach.path_check.alloc_word_loop1 at hr
+  have Q := BeamcProofs.Opt.Escape.loop_success _
+    (fun (x : BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64 × Std.U32 × Std.Usize) =>
+      ar0.nodes.val <+: x.1.nodes.val ∧ (ar0.overflow = true → x.1.overflow = true) ∧
+      (x.2.2.1 ≠ ssa_sym.sym.NONE → AwCand ar0 x.1 ps want size x.2.2.1))
+    (fun (y : BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64 × Std.U32) =>
+      (y.2.2 ≠ ssa_sym.sym.NONE → AwCand ar0 y.1 ps want size y.2.2))
+    ?_ ?_ _ _ ⟨List.prefix_refl _, id, fun h => absurd rfl h⟩ hr
+  · exact Q hf
+  · rintro ⟨arc, wk, fc, cc⟩ x' ⟨hp, hov, inv⟩ step
+    unfold certcheck_mach.path_check.alloc_word_loop1.body at step
+    dsimp only at step hp hov inv
+    by_cases hlt : cc < alloc.vec.Vec.len ps.mem
+    · rw [_root_.if_pos hlt] at step
+      by_cases hfc : fc = ssa_sym.sym.NONE
+      · rw [_root_.if_pos hfc] at step
+        obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨a, w, val⟩, hx, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨h, off⟩, hb, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨ar1, f1⟩, hsel, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        cases Result.ok_injective step
+        obtain ⟨xlt, xE⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hx
+        have hxj : ps.mem.val[cc.val] = (a, w, val) := by rw [← xE]
+        -- the unchanged branches
+        have keep : ∀ {ar1 f1}, ok (arc, fc) = ok (ar1, f1) →
+            ar0.nodes.val <+: ar1.nodes.val ∧ (ar0.overflow = true → ar1.overflow = true) ∧
+            (f1 ≠ ssa_sym.sym.NONE → AwCand ar0 ar1 ps want size f1) := by
+          intro ar1 f1 e
+          cases Result.ok_injective e
+          exact ⟨hp, hov, fun h => absurd hfc h⟩
+        split at hsel
+        · rename_i hw8
+          obtain ⟨i9, hi9, hsel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hsel
+          split at hsel
+          · rename_i hv9
+            obtain ⟨⟨tb, t0⟩, htb, hsel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hsel
+            obtain ⟨⟨fb, tf⟩, hfb, hsel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hsel
+            obtain ⟨rel, hrel, hsel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hsel
+            obtain ⟨en, hen, hsel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hsel
+            have relE : rel = core.num.I64.wrapping_sub off t0 := (Result.ok_injective hrel).symm
+            have enE : en = core.num.I64.saturating_add rel size := (Result.ok_injective hen).symm
+            split at hsel
+            · rename_i htb'
+              split at hsel
+              · rename_i hfb'
+                split at hsel
+                · rename_i hrel0
+                  obtain ⟨i10, hi10, hsel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hsel
+                  split at hsel
+                  · rename_i hi10z
+                    split at hsel
+                    · rename_i hroom
+                      obtain ⟨i11, hi11, hsel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hsel
+                      split at hsel
+                      · rename_i htop
+                        obtain ⟨⟨b, ar2⟩, hat, hsel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hsel
+                        obtain ⟨i12, hi12, hsel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hsel
+                        have e := Result.ok_injective hsel; simp only [Prod.mk.injEq] at e; obtain ⟨rfl, rfl⟩ := e
+                        obtain ⟨g2, o2⟩ := alloc_at_grow hat
+                        refine ⟨hp.trans g2, fun e => o2 (hov e), fun hne => ?_⟩
+                        dsimp only at hne ⊢
+                        by_cases hbt : b = true
+                        · subst hbt
+                          have i12E : i12 = a := by
+                            simp at hi12; exact hi12.symm
+                          subst i12E
+                          obtain ⟨i9lt, i9E⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hi9
+                          have sp := IScalar.rem_spec rel (y := 8#i64) (by decide)
+                          rw [hi10, WP.spec_ok] at sp
+                          have h8 : (8#i64 : Std.I64).val = 8 := by decide
+                          rw [h8] at sp
+                          have hz : i10.val = 0 := by rw [hi10z]; rfl
+                          have r0 : 0 ≤ rel.val := by
+                            have : (0#i64 : Std.I64).val ≤ rel.val := hrel0
+                            have z : (0#i64 : Std.I64).val = 0 := by decide
+                            omega
+                          have r8 : rel.val % 8 = 0 := by
+                            rw [← Int.tmod_eq_emod_of_nonneg r0] ; omega
+                          have i11E : i11 = core.num.I64.wrapping_sub tf t0 := (Result.ok_injective hi11).symm
+                          refine ⟨arc, ar2, cc.val, xlt, h, off, t0, tf, i9, hp, g2,
+                            List.prefix_refl _, o2, id, ?_, ?_, hb, ?_, ?_, ?_, ?_, ?_, ?_, hat⟩
+                          · rw [i9E]; exact List.getElem?_eq_getElem i9lt
+                          · rw [hxj, hw8, ← hv9]
+                          · rw [htb']; exact htb
+                          · rw [htb', ← hfb']; exact hfb
+                          · rw [← relE]; exact r0
+                          · rw [← relE]; exact r8
+                          · rw [← relE, ← enE]; exact hroom
+                          · rw [← relE, ← enE, ← i11E]; exact htop
+                        · have hbf : b = false := by simpa using hbt
+                          subst hbf
+                          simp at hi12
+                          subst hi12
+                          exact absurd hfc hne
+                      · exact keep hsel
+                    · exact keep hsel
+                  · exact keep hsel
+                · exact keep hsel
+              · exact keep hsel
+            · exact keep hsel
+          · exact keep hsel
+        · exact keep hsel
+      · rw [_root_.if_neg hfc] at step
+        cases Result.ok_injective step
+    · rw [_root_.if_neg hlt] at step
+      cases Result.ok_injective step
+  · rintro ⟨arc, wk, fc, cc⟩ y ⟨hp, hov, inv⟩ step
+    unfold certcheck_mach.path_check.alloc_word_loop1.body at step
+    dsimp only at step hp hov inv
+    by_cases hlt : cc < alloc.vec.Vec.len ps.mem
+    · rw [_root_.if_pos hlt] at step
+      by_cases hfc : fc = ssa_sym.sym.NONE
+      · rw [_root_.if_pos hfc] at step
+        obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        have := Result.ok_injective step; cases this
+      · rw [_root_.if_neg hfc] at step
+        cases Result.ok_injective step; exact inv
+    · rw [_root_.if_neg hlt] at step
+      cases Result.ok_injective step; exact inv
+
 /-- **`W-ALLOC-SOUND`** (R3; statement 12-17, proof due 15:00). -/
 theorem alloc_word_sound (wsound : WexpandSoundThm)
     {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env}
