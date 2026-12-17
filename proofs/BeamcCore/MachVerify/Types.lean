@@ -107,6 +107,11 @@ structure mach_verify.linear.table.Admitted where
   module : Str
   function : Str
   arity : Std.Usize
+  footprint : Std.U8
+  collects : Bool
+  suspends : Bool
+  may_exit : Bool
+  fetch_local : Bool
 
 /-- [beamc_core::mach_verify::linear::matcher::Av]
     Source: 'crates/beamc-core/src/mach_verify/linear/matcher.rs'

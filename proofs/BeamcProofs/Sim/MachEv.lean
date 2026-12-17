@@ -32,6 +32,7 @@ import BeamcProofs.Sim.MachToIsa
 import BeamcProofs.Sim.MachToIsa.EventTrace
 import BeamcProofs.Sim.FullRepr
 import BeamcProofs.Spec.F0Builtins
+import BeamcProofs.Spec.FullCompare
 
 open Aeneas Aeneas.Std
 
@@ -495,6 +496,13 @@ def BinsSeparated (abi : Abi) (s : State W) : Prop :=
   ∀ rc bs, s.proc.bins rc = some bs → RangeApart abi s rc 40 ∧
     ∀ d, Memory.words s.m.mem (rc + 32) = some d → RangeApart abi s d.toNat bs.length
 
+/-- The word `beamrt_bif_cmp` returns for an order (`cmp_impl`, `exports.rs:1161`:
+`Ordering as i64 as u64`): −1, 0 or 1. -/
+def termCmpCanon : Ordering → BitVec 64
+  | .lt => BitVec.allOnes 64
+  | .eq => 0#64
+  | .gt => 1#64
+
 /-- What a term representation may read (design §1): the words of the young generation
 `[youngLo, heap reg)` (each wholly below the heap top) from machine memory, otherwise `proc.off`, otherwise the constant area; the off-heap binaries
 from `proc.bins`. The live stack is not in the view: frame-allocated tuples (`stack_alloc`) are
@@ -677,6 +685,17 @@ inductive RowSem where
   `badarity`, a non-closure `badfun` (return `0`, exception pending). An exported fun
   (`HDR_EXPORT`) has no behaviour yet (no `FullRepr` for it). No event (`evFunCall` erased). -/
   | applyFun
+  /-- `CallRt GcAlloc` (R-RT-GcAlloc, `beamrt_gc_alloc(ctx, words)`): returns with room for `words`
+  (argument 1) words above the heap top, `heap_top + 8 · words ≤ heap_limit`; the heap top is the
+  pinned register (OSBODY writes `heap_top` back and reloads it). No event: the source side's
+  `evGcSafepoint` is erased (`eraseRuntimeEvents`). Its fail-stop ends have no edge. -/
+  | gcAlloc
+  /-- `CallRt BifCmp` (R-RT-BifCmp, `beamrt_bif_cmp(ctx, a, b, exact)`, the `SpecSign` kind):
+  arguments 1 and 2 represent two terms in the current heap; with `exact = 0` (argument 3) the
+  returned word's sign is their term order (`FullVal.compareTerm` over the linked atom names, when
+  that order is defined), with `exact ≠ 0` it is zero iff the terms are `=:=`. No source event, the
+  world unchanged; the row neither collects nor raises nor suspends (its `RtEntry`). -/
+  | termCmp
   | unmodeled
 
 /-- One row of the table: one `R-RT-*` row of `proofs/README.md`. -/
@@ -807,6 +826,28 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
       | .fn _ _ => False
       | _ => s'.m.regs arch.retReg = 0 ∧
           ExcOf arch abi prog s' ⟨.error, .tuple [.atom atomBadfun, fv], .nil⟩
+  | .gcAlloc, s, tr, w₁, s' =>
+    tr = [] ∧ w₁ = s.proc.world ∧
+    (s'.m.regs arch.heapReg).toNat + 8 * (arch.arg s.m 1).toNat ≤ (ctxWord abi s' .heapLimit).toNat
+  | .termCmp, s, tr, w₁, s' =>
+    tr = [] ∧ w₁ = s.proc.world ∧
+    -- Deterministic (R-RT-BifCmp): a function of `exact`, the raw memory and the two words.
+    s'.m.regs arch.retReg =
+      runtime.termCmpWord (arch.arg s.m 3) s.m.mem (arch.arg s.m 1) (arch.arg s.m 2) ∧
+    ∃ va vb, FullRepr (heapView arch prog s) (arch.arg s.m 1) va ∧
+      FullRepr (heapView arch prog s) (arch.arg s.m 2) vb ∧
+      -- The term order over the linked atom table: any name list that agrees with
+      -- `prog.atomName` where it is defined.
+      (arch.arg s.m 3 = 0 → ∀ (names : List String),
+        (∀ i n, names[i]? = some n → n = prog.atomName i) →
+        ∀ o, va.compareTerm names vb = some o →
+          (s'.m.regs arch.retReg).slt 0#64 = (o == .lt) ∧
+            (s'.m.regs arch.retReg == 0#64) = (o == .eq) ∧
+            -- The canonical value (`cmp_impl`: `Ordering as i64`).
+            s'.m.regs arch.retReg = termCmpCanon o) ∧
+      (arch.arg s.m 3 ≠ 0 → (s'.m.regs arch.retReg == 0#64) = va.exactEq vb ∧
+        -- The canonical value (`cmp_impl`: `!eq_exact as u64`).
+        s'.m.regs arch.retReg = if va.exactEq vb then 0#64 else 1#64)
   | .unmodeled, _, _, _, _ => False
 
 /-- The words of the stack written by a row. -/
@@ -976,8 +1017,7 @@ def unmodeledRow : AbiRow where
   resumes := .next
   sem := .unmodeled
 
-/-- **The concrete table** (F0 rows; every other callee is `unmodeledRow` until its row is
-written). `xArgs` gives the x-register file size for the root count of the resolver row.
+/-! ## The runtime-entry table (`rt-row-family` v2.1, R1)
 
 | callee | README row | collects | mayExit |
 |---|---|---|---|
@@ -988,6 +1028,121 @@ written). `xArgs` gives the x-register file size for the root count of the resol
 | `GrowStack` | R-GROW | no | yes (pending exit; `system_limit` is a `Halts`) |
 | `CallRt MakeFun` | R-RT-MakeFun | yes | yes |
 | `CallRt ApplyFun` | R-RT-ApplyFun | yes | yes | -/
+One row per runtime entry `MachEv` models, each with its kind (where its behaviour comes from and
+what compiled code reads back) and its machine fields. `abiTable` reads its rows from here
+(`rowOf ∘ entryOf`), so the table is the single place a row is stated. R2 moves the source of the
+table to Rust (`mach_verify::linear::table::RT_ENTRIES`) with this as its checked mirror. -/
+
+/-- The legal row kinds (no product of independent axes: every kind has one interpretation).
+`specValue`, `specBool` and `resolver` have no row yet; `specSign` is `BifCmp`'s (`RowSem.termCmp`). -/
+inductive RtKind where
+  /-- A BIF through `CallBifDirect`: `bifStep`, the result in `retReg` or an exception. -/
+  | oracleValue
+  /-- A BIF or an export through `ApplyMfaPacked`: `bifStep` with the result in `x0` and `xret`
+  returned, or `0` with an exception; else the export's x-entry. -/
+  | oracleXRet
+  /-- The Lean specification's value (`Prim.eval`, `FullPrim` arithmetic). -/
+  | specValue
+  /-- The Lean specification's boolean (branch-only `Prim`). -/
+  | specBool
+  /-- The term order's sign (`BifCmp`). -/
+  | specSign
+  /-- `ApplyMfa` / `ApplyFun` / `MakeFun`: APPLY-CALLEE-AGREE's clause. -/
+  | resolver
+  | rtYield
+  | rtRaise
+  | rtGcAlloc
+  | rtGrow
+  deriving DecidableEq
+
+/-- The `Spec*` kinds. -/
+def RtKind.isSpec : RtKind → Bool
+  | .specValue | .specBool | .specSign => true
+  | _ => false
+
+/-- The source-level state footprint, a bit mask over three independent parts (Fable, v2.1). -/
+def fpWorld : Nat := 1
+def fpProcLocal : Nat := 2
+def fpMailbox : Nat := 4
+
+/-- The footprint the certified build admits today (v2.1: Oracle rows do not constrain the world
+the oracle returns, so `World` is the certified level as it stands). -/
+def certifiedFootprint : Nat := fpWorld
+
+/-- One runtime entry. `rowOf` reads `kind`, `collects`, `ctxWrites` and `mayExit`; in R1
+`footprint` and `suspends` are annotations no semantics reads yet (they become the admission
+fields in R2). Two of them hold only for today's admitted rows: the dispatch thunks
+`CallBifDirect` / `ApplyMfaPacked` say `suspends = false` because every admitted F0 builtin
+returns without switching the process out (per BIF in R2, not on the thunk); `Yield` says
+`suspends = true` and is admitted by its own clause (`RowSem.yield`, scope S1). -/
+structure RtEntry where
+  key : Callee
+  kind : RtKind
+  footprint : Nat
+  /-- The entry may collect. -/
+  collects : Bool
+  /-- The `ctx` fields the entry writes besides OSBODY's common ones (`osBodyWrites`). -/
+  ctxWrites : List CtxField
+  /-- The entry may switch the process out (EXC_TRAP / EXC_WAIT / EXC_HIBERNATE, a yield). -/
+  suspends : Bool
+  /-- A pending exit may leave through `exit_helper` on return. -/
+  mayExit : Bool
+
+/-- The exception fields. -/
+def excFields : List CtxField := [.excClass, .excReason, .excTrace]
+
+/-- **The table**, keyed by callee: R-RT-Yield, R-RT-GcAlloc, R-RT-Raise, R-RT-CallBifDirect,
+R-RT-XENTRY / ApplyMfaPacked, R-GROW, R-RT-BifCmp. Every other callee has no entry (`unmodeledRow`).
+
+| callee | kind | collects | suspends | mayExit |
+|---|---|---|---|---|
+| `CallRt Yield` | rtYield | yes (`collect_at_suspend`) | yes | yes (killed while suspended) |
+| `CallRt GcAlloc` | rtGcAlloc | yes | no | yes (`exit_helper`) |
+| `CallRt Raise` | rtRaise | no | no | no |
+| `CallFunc CallBifDirect` | oracleValue | yes (`resolve_mfa_impl`) | no | yes (`:1384`) |
+| `CallFunc ApplyMfaPacked` | oracleXRet | yes (`collect_at_call`) | no | yes (`:1384`) |
+| `GrowStack` | rtGrow | no | no | no (`grow_stack_impl` reads no pending exit; an exhausted reservation is `StackExit`: `system_limit`, the process ends, the instance continues) |
+| `CallRt BifCmp` | specSign | no | no | no (`cmp_on_os` returns the comparison word; the comparison allocates nothing and reads no pending exit) | -/
+def entryOf : Callee → Option RtEntry
+  | .rt .Yield => some ⟨.rt .Yield, .rtYield, 0, true, [], true, true⟩
+  | .rt .GcAlloc => some ⟨.rt .GcAlloc, .rtGcAlloc, 0, true, [], false, true⟩
+  | .rt .Raise => some ⟨.rt .Raise, .rtRaise, 0, false, excFields, false, false⟩
+  | .thunk .bifDirect => some ⟨.thunk .bifDirect, .oracleValue, fpWorld, true, excFields, false, true⟩
+  | .thunk .applyMfaPacked =>
+    some ⟨.thunk .applyMfaPacked, .oracleXRet, fpWorld, true, excFields, false, true⟩
+  | .grow => some ⟨.grow, .rtGrow, 0, false, [.stackLimit, .savedSp], false, false⟩
+  | .rt .BifCmp => some ⟨.rt .BifCmp, .specSign, 0, false, [], false, false⟩
+  | _ => none
+
+/-- The table as a list (the mirror the Rust table is checked against row by row). -/
+def rtEntries : List RtEntry :=
+  [.rt .Yield, .rt .GcAlloc, .rt .Raise, .thunk .bifDirect, .thunk .applyMfaPacked, .grow,
+    .rt .BifCmp].filterMap
+    entryOf
+
+/-- **The row of an entry**: the kind gives the interpretation (`RowSem`), the entry its machine
+fields. `liveX = 0` for every row today: Yield / GcAlloc / Raise read no x register, GcAlloc sets
+them to NIL before a collection, and the BIF branch of `ApplyMfaPacked` consumes its arguments and
+returns in `x_regs[0]` (G4-try, 12-13; the export branch keeps its arguments by its own clause). -/
+def rowOf (arch : Arch) (unpack : BitVec 64 → Option (Nat × Nat × Nat))
+    (exportOf : Nat → Nat → Nat → Option (BitVec 64)) : Option RtEntry → AbiRow
+  | none => unmodeledRow
+  | some e =>
+    match e.kind with
+    | .rtGrow =>
+      { regsKept := arch.growKeeps, collects := e.collects,
+        ctxWrites := fun f => decide (f ∈ e.ctxWrites),
+        writtenSlots := fun _ => [], liveX := fun _ => 0, mayExit := e.mayExit, mayExhaust := true,
+        resumes := .next, sem := .grow }
+    | .rtYield => osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) .yield
+    | .rtGcAlloc => osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) .gcAlloc
+    | .rtRaise => osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) .raise
+    | .oracleValue => osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) .bifDirect
+    | .oracleXRet => osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) (.applyMfa unpack exportOf)
+    | .specSign => osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) .termCmp
+    | .specValue | .specBool | .resolver => unmodeledRow
+
+/-- **The concrete table**: every row is `rowOf` of its entry (`entryOf`). -/
 def abiTable (arch : Arch) (thunkOf : Nat → Option ThunkKind)
     (unpack : BitVec 64 → Option (Nat × Nat × Nat))
     (exportOf : Nat → Nat → Nat → Option (BitVec 64)) : AbiTable W where
@@ -1019,6 +1174,28 @@ def abiTable (arch : Arch) (thunkOf : Nat → Option ThunkKind)
         writtenSlots := fun _ => [], liveX := fun _ => 0, mayExit := true, mayExhaust := true,
         resumes := .next, sem := .grow }
     | _ => unmodeledRow
+  row c := rowOf arch unpack exportOf (entryOf c)
+
+/-- `BifCmp`'s row does not collect (the `bifCmpNoCollect` premise of the F0 chain lemmas,
+`Sim/F0/Chain.lean`). -/
+theorem abiTable_bifCmp_noCollect {arch : Arch} {thunkOf : Nat → Option ThunkKind}
+    {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
+    {exportOf : Nat → Nat → Nat → Option (BitVec 64)} :
+    ((abiTable (W := W) arch thunkOf unpack exportOf).row (.rt .BifCmp)).collects = false := rfl
+
+/-- Every entry is in the list, under its own key (so `rtEntries_ok` covers every row). -/
+theorem entryOf_mem {c : Callee} {e : RtEntry} (h : entryOf c = some e) :
+    e ∈ rtEntries ∧ e.key = c := by
+  rcases c with sym | k | _
+  · cases sym <;> simp [entryOf] at h <;> subst h <;> simp [rtEntries, entryOf]
+  · cases k <;> simp [entryOf] at h <;> subst h <;> simp [rtEntries, entryOf]
+  · simp [entryOf] at h; subst h; simp [rtEntries, entryOf]
+
+/-- Every entry's footprint is within the certified one, and a `Spec` kind does not suspend
+(Fable, v2.1). Not in the headline closure (`abiTable` reads only `rowOf` / `entryOf`): a check of
+the table, not part of the statement. -/
+theorem rtEntries_ok : ∀ e ∈ rtEntries, e.footprint &&& certifiedFootprint = e.footprint ∧
+    (e.kind.isSpec = true → e.suspends = false) := by decide
 
 /-- The frame-size premise every function satisfies (`mach_verify` checks it): a nonzero frame
 holds all saved CSR slots (and the AArch64 LR slot), fits in 31 bits and keeps SP 16-aligned. -/
