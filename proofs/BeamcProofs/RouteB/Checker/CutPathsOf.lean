@@ -158,14 +158,14 @@ theorem src_walk_empty {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt
 
 /-- **Rule 2 for the cut hop** (`RankOb`): every listed path is shorter than `M`, and a path whose
 src never progresses ends at a cut of lower rank. Premises: every listed path is accepted by some
-run (`CHECKMACH-ALL-PATHS`, the `check_mach_listed` loop; LV) and `M` above every length (the
+run (`CHECKMACH-ALL-PATHS`: `CheckMachAll.acc_of_checkMach`, from `check_mach_listed`'s acceptance) and `M` above every length (the
 composition's choice). The end cut is the checker's own (`find_cut` of the walk's end label, which
 `walk_end` ties to the trace's last step), so no uniqueness of a src block's cut is needed. -/
 theorem rank_of_pathsOf {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
     {paths : List CPath} {M : Nat}
     {Exit : BeamcProofs.Spec.FullMachine.State World → BeamcProofs.Sim.MachEv.State World → Prop}
     (hP : PathsOf X paths)
-    (acc : ∀ x ci, PathOfCut X.cert.cut x ci →
+    (acc : ∀ x ci, ci < X.segs.val.length → PathOfCut X.cert.cut x ci →
       ∃ (pi ci' : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64),
         pi.val = x ∧ ci'.val = ci ∧ Accepted X pi ci' ar0 w0)
     (lenM : ∀ p ∈ paths, p.shape.len < M) :
@@ -177,7 +177,7 @@ theorem rank_of_pathsOf {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
   have hm := BeamcProofs.CertCheck.CutShape.moves_false_of_src r hsrc
   have he : (X.cert.cut.paths.val[x]).f_blocks.val = [] := by
     simpa [movesOf] using hm
-  obtain ⟨pi, ci', ar0, w0, rfl, rfl, ar', w', hacc⟩ := acc _ _ po
+  obtain ⟨pi, ci', ar0, w0, rfl, rfl, ar', w', hacc⟩ := acc _ _ hs po
   obtain ⟨hpc, hpx, hseg, hk, ar4, w1, st, env, rd, l0, lits, bf, ar2, arS, ar3, ps0, br, ar5, w2,
     st3, ps, cur, tend, mem, heap, heap0, ar7, fo, ar8, ps1, w3, hloop, -, -, -, -, -, -, -, -, hsw,
     hend⟩ := BeamcProofs.CertCheck.PathRank.path_valid hacc
