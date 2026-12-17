@@ -1046,6 +1046,27 @@ mod backtrace_tests {
 }
 
 #[cfg(test)]
+mod current_stacktrace_tests {
+    use super::*;
+    use crate::gc::stacktrace_shape_tests::wf_stacktrace;
+    use crate::process::Entry;
+
+    /// STACKTRACE-ORACLE probe: the `current_stacktrace` value `process_info/2` reports, for
+    /// itself and for another process, is `WfStacktrace`. The single-key and the key-list form
+    /// both take it from `info_value` (`ProcessInfo::collect`).
+    #[test]
+    fn current_stacktrace_is_well_formed() {
+        let mut p = Process::new(1, Entry::Rust(None), 256, crate::asm_ctx::alloc_stack(65536));
+        let mut out = crate::heap::HeapFrag::new();
+        for inspecting_self in [true, false] {
+            let value = info_value(&mut p, &mut out, "current_stacktrace", inspecting_self)
+                .expect("current_stacktrace is a key");
+            assert!(wf_stacktrace(value), "inspecting_self = {inspecting_self}");
+        }
+    }
+}
+
+#[cfg(test)]
 mod gc_state_tests {
     use super::*;
     use crate::process::{Entry, MIN_BIN_VHEAP_SIZE};

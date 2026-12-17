@@ -241,7 +241,7 @@ Reservations, each with its row:
    gate there is no `CertifiedRun` on a real object until `ran` / `compiled` / `agrees` are all
    landed, so no `*All` row counts as closed: `endToEnd_all` is a theorem, but its real-object
    witness is not closed until `compiled` lands.
-10. **Observation up to stack traces** (SCOPE-STACKTRACE). **And up to the call-path markers of dynamic
+10. **Observation up to stack traces** (SCOPE-STACKTRACE). **`process_info(Pid, current_stacktrace)` answers only up to their shape** (STACKTRACE-ORACLE / RAISE-ORACLE, TCB-ORACLE): a trusted statement about the runtime that its answer is a `WfStacktrace`, given by the world (WORLD-CARRIES-STACK); no theorem consumes it yet (the headline holds for every oracle, so the spec itself admits any answer); **the frames are not guaranteed to be OTP's** (beamrt's are native frames), and `erlang:raise/3` with such a trace raises. Evidence: unit tests and an OTP probe, not the differentials. Only case (4) of STACKTRACE-NIL; the traces of a catch, a raised BIF and an `'EXIT'` to another process are still NIL in the spec, and a value of (4) passed to `raise/3` flows into them. **And up to the call-path markers of dynamic
     calls:** `eraseInternalEvents` erases `evApply` and `evFunCall` as well as scheduler yields and
     GC checks (V5's APPLY-CALLEE-AGREE v3 §7, 12-14: only world interactions and results are
     observed). Plainly: **the headline no longer compares which function a dynamic call (through

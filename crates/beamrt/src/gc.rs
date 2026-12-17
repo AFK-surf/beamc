@@ -2444,6 +2444,14 @@ pub fn build_stacktrace_limited<A: TermAlloc + ?Sized>(
 ) -> Eterm {
     let mut frames = symbolize(pcs);
     frames.truncate(limit);
+    stacktrace_term(a, &frames)
+}
+
+/// The Erlang stacktrace term of symbolic frames: `[{M, F, Arity, [{line, L}]}]`, the shape
+/// `WfStacktrace` (`proofs/BeamcProofs/Spec/StacktraceContract.lean`) states of the runtime's
+/// answer for `process_info(Pid, current_stacktrace)` (STACKTRACE-ORACLE, probed by
+/// `stacktrace_shape_tests`).
+fn stacktrace_term<A: TermAlloc + ?Sized>(a: &mut A, frames: &[Frame]) -> Eterm {
     let line = crate::atom!("line");
     let mut terms = Vec::with_capacity(frames.len());
     for f in frames {
@@ -2476,6 +2484,73 @@ pub fn heap_object_words(t: Eterm) -> usize {
 /// Subtag of a boxed term (debug helper).
 pub fn subtag_of(t: Eterm) -> u64 {
     header_subtag(t.header())
+}
+
+#[cfg(test)]
+pub(crate) mod stacktrace_shape_tests {
+    use super::*;
+    use crate::process::{Entry, MIN_HEAP_SIZE};
+
+    /// `ProperList` of the Lean contract.
+    fn proper_list(mut t: Eterm) -> bool {
+        while t.is_cons() {
+            t = t.tail();
+        }
+        t.is_nil()
+    }
+
+    /// `WfFrame`: `{atom, atom, non-negative integer | proper list, proper list}`.
+    fn wf_frame(t: Eterm) -> bool {
+        if !t.is_tuple() {
+            return false;
+        }
+        match *t.tuple_elems() {
+            [m, f, a, loc] => {
+                m.is_atom()
+                    && f.is_atom()
+                    && ((a.is_small() && a.small_value() >= 0) || proper_list(a))
+                    && proper_list(loc)
+            }
+            _ => false,
+        }
+    }
+
+    /// `WfStacktrace`: a proper list of `WfFrame`s.
+    pub(crate) fn wf_stacktrace(mut t: Eterm) -> bool {
+        while t.is_cons() {
+            if !wf_frame(t.head()) {
+                return false;
+            }
+            t = t.tail();
+        }
+        t.is_nil()
+    }
+
+    /// STACKTRACE-ORACLE probe: every trace term the runtime builds for `current_stacktrace`
+    /// is `WfStacktrace`, at the field bounds of `Frame` and for the empty trace.
+    #[test]
+    fn current_stacktrace_terms_are_well_formed() {
+        let mut p = Process::new(
+            1,
+            Entry::Rust(None),
+            MIN_HEAP_SIZE,
+            crate::asm_ctx::alloc_stack(64 * 1024),
+        );
+        let m = crate::atom!("lists").atom_id();
+        let f = crate::atom!("map").atom_id();
+        let frame = |arity, line| Frame { module: m, function: f, arity, line };
+        let cases: [&[Frame]; 3] = [
+            &[],
+            &[frame(0, 0)],
+            &[frame(u16::MAX, u32::MAX), frame(255, 1), frame(1, 42)],
+        ];
+        for frames in cases {
+            let t = stacktrace_term(&mut p, frames);
+            assert!(wf_stacktrace(t), "{frames:?}");
+        }
+        // The symbolizing entry with no resolvable address gives the empty trace.
+        assert!(wf_stacktrace(build_stacktrace(&mut p, &[1, 2, 3])));
+    }
 }
 
 #[cfg(test)]
