@@ -165,7 +165,9 @@ checked against `beamrt`. These choices would make it say less than it seems to:
 `META-LOAD` therefore requires `ExportBoot.entered` to be the state every spawn of `beamrt` at an
 export builds, and `META-RT`
 requires `abi` to mark exactly the runtime's exits, returns and runtime-call sites, and nothing
-else.
+else, at every state except a runtime-call state outside the called row's domain
+(there the model may fail-stop where beamrt returns; that a certified run never reaches such a
+state is OPEN THUNK-RETURN-ROWPRE).
 -/
 import BeamcProofs.Top.Obligations
 import BeamcProofs.Top.LiftHopGeneric

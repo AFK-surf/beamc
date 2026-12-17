@@ -221,6 +221,11 @@ Reservations, each with its row:
    (`1c6c9535`, scope narrowing): stack exhaustion is not modelled as a terminal.
 8. **Trusted base.** TCB rows (11 with THUNK-RETURN) and META-LOAD / META-RT / META-DRIVER clauses
    (README "Runtime assumptions"); `LoadsImage` fields are model clauses, not proved of beamrt.
+   The model agrees with beamrt at every state except a runtime-call state outside the called row's
+   domain (today `ApplyMfaPacked`'s `unpack`, `arity ≤ xRegs`, builtin `ArgsRepr` and non-builtin
+   export conjuncts, `Sim/MachEv.lean:726-752`); there `THUNK-RETURN` is
+   met by a model that fail-stops where beamrt returns, and that a certified run never reaches such a
+   state is not proved yet: OPEN THUNK-RETURN-ROWPRE (FAILSTOP_GAPS).
    Joint satisfiability on a real object: `ThunkReturnLive.loadsImage_live` (objF0, all seven
    fields; its `coherent` is degenerate: on today's certified fragment `Coherent` is vacuous, since
    there is no observable runtime event (CodeQuiet + CERT-RT-RELOCS + THUNK-RETURN's trace equality
