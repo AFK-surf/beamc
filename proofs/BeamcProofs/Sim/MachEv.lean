@@ -422,6 +422,19 @@ variable {W : Type}
 def ctxWord (abi : Abi) (s : State W) (f : CtxField) : BitVec 64 :=
   s.m.mem.read64 (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f))
 
+/-- `CTX_X_MAX_ARGS` (`abi.rs:125`): the x registers a process has, `ctx.x_regs` (the first
+`abi.xRegs`) and `ctx.x_extra` (the rest). -/
+def ctxXMaxArgs : Nat := 256
+
+/-- The word of x register `i`, as beamrt's `Process::x` reads it (`process.rs:1132-1140`):
+`ctx.x_regs[i]` below `abi.xRegs`, else `x_extra[i - abi.xRegs]` (`Proc.xExtra`, the bottom of the
+stack reservation, `exports.rs:1708-1710`). Past the end of the ghost list it reads `0`, which
+represents no value, so a row reading it has no successor (conservative); that `Proc.xExtra` holds
+exactly `CTX_X_EXTRA_COUNT` (240) words is `XExtraPlaced` (#1702), which this base does not have
+yet. -/
+def xRegWord (abi : Abi) (s : State W) (i : Nat) : BitVec 64 :=
+  if i < abi.xRegs then ctxWord abi s (.xReg i) else (s.proc.xExtra[i - abi.xRegs]?).getD 0
+
 /-- An address of the live process stack `[SP, stackTop)`. -/
 def InStack (arch : Arch) (s : State W) (a : Nat) : Prop :=
   (s.m.regs arch.spReg).toNat ≤ a ∧ a + 8 ≤ s.stackTop.toNat
@@ -713,8 +726,8 @@ resolver has its target (`exports.rs` `resolve_call`'s MFA loop, `:1622-1750`, r
 collect first: `collects` / `mayExit`, so the arguments are kept as `FullRepr`, not as words): the
 export arm of `RowSem.applyFun`. One definition for every row that reaches the loop (`applyMfa`
 takes it over with R2c-a, #1773). Its clauses in the resolver's order:
-* the arguments are the `ctx` x registers only (from `xRegs` on they are in `x_extra`, which no
-  row reads yet: no behaviour past it);
+* the arguments are x registers `0..arity`, from `xRegs` on in `x_extra` (`xRegWord`,
+  `Process::x`), at most `CTX_X_MAX_ARGS`;
 * an installed NIF of the MFA first (`:1637`): no NIF row yet, so none is installed
   (`Runtime.nifLoaded`, R-RT-NIF; ROW-APPLY-NIF). `on_load::can_call_nif` is false only for a
   module behind an `-on_load` hook, and a certified image has none
@@ -744,14 +757,14 @@ producer admits only calls that resolve to an F0 builtin. -/
 def resolveMfa (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
     (exportOf : Nat → Nat → Nat → Option (BitVec 64)) (s : State W) (tr : Trace) (w₁ : W)
     (s' : State W) (modAtom funAtom arity : Nat) : Prop :=
-  arity ≤ abi.xRegs ∧
+  arity ≤ ctxXMaxArgs ∧
   runtime.nifLoaded s.proc.world modAtom funAtom arity = false ∧
   ¬ (prog.atomName modAtom = "erlang" ∧ prog.atomName funAtom = "apply" ∧
     (arity = 2 ∨ arity = 3)) ∧
   if F0Builtin (prog.atomName modAtom) (prog.atomName funAtom) arity then
     ∃ vals outcome,
       ArgsRepr (heapView arch prog s)
-        ((List.range arity).map (fun i => ctxWord abi s (.xReg i))) vals ∧
+        ((List.range arity).map (fun i => xRegWord abi s i)) vals ∧
       runtime.bifStep s.proc.world (prog.modAtom s.func) modAtom funAtom vals = (outcome, w₁, tr) ∧
       match outcome with
       | .returned v => s'.m.regs arch.retReg = prog.xret ∧
@@ -761,8 +774,8 @@ def resolveMfa (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
     match exportOf modAtom funAtom arity with
     | some entry =>
       tr = [] ∧ w₁ = s.proc.world ∧ s'.m.regs arch.retReg = entry ∧
-      (∀ i < arity, ∀ v, FullRepr (heapView arch prog s) (ctxWord abi s (.xReg i)) v →
-        FullRepr (heapView arch prog s') (ctxWord abi s' (.xReg i)) v)
+      (∀ i < arity, ∀ v, FullRepr (heapView arch prog s) (xRegWord abi s i) v →
+        FullRepr (heapView arch prog s') (xRegWord abi s' i) v)
     | none =>
       tr = [] ∧ w₁ = s.proc.world ∧ s'.m.regs arch.retReg = 0 ∧
         ExcOf arch abi prog s' ⟨.error, .atom atomUndef, .nil⟩
@@ -829,25 +842,39 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
     tr = [] ∧ w₁ = s.proc.world ∧
     ∃ f index caps,
       prog.funcAt (arch.arg s.m 1) = some f ∧ prog.funIndexAt f = some index ∧
-      (arch.arg s.m 3).toNat = caps.length ∧ caps.length ≤ abi.xRegs ∧
-      ArgsRepr (heapView arch prog s) ((List.range caps.length).map (fun i => ctxWord abi s (.xReg i)))
+      -- the captures are x registers `0..nfree`, from `xRegs` on in `x_extra`
+      -- (`heap::make_fun_from_x`, `heap.rs:2298-2320`, reads `Process::x`). `make_fun_impl`
+      -- first clamps `nfree` to `CTX_X_MAX_ARGS` (`exports.rs:1913`) and returns a closure of
+      -- 256 captures; this row has no successor past 256 (a returning run outside the row: a
+      -- `pre` conjunct, not a gate; erlc emits no lambda past 255 arguments and captures)
+      (arch.arg s.m 3).toNat = caps.length ∧ caps.length ≤ ctxXMaxArgs ∧
+      ArgsRepr (heapView arch prog s) ((List.range caps.length).map (fun i => xRegWord abi s i))
         caps ∧
       FullRepr (heapView arch prog s') (s'.m.regs arch.retReg)
         (.fn (.local (prog.modAtom f) index (arch.arg s.m 2).toNat) caps)
   | .applyFun exportOf, s, tr, w₁, s' =>
     ∃ fv vals,
       FullRepr (heapView arch prog s) (arch.arg s.m 1) fv ∧
-      (arch.arg s.m 2).toNat = vals.length ∧ vals.length ≤ abi.xRegs ∧
-      ArgsRepr (heapView arch prog s) ((List.range vals.length).map (fun i => ctxWord abi s (.xReg i)))
+      -- the arguments are x registers `0..Arity`, from `xRegs` on in `x_extra` (`Process::x`)
+      (arch.arg s.m 2).toNat = vals.length ∧ vals.length ≤ ctxXMaxArgs ∧
+      ArgsRepr (heapView arch prog s) ((List.range vals.length).map (fun i => xRegWord abi s i))
         vals ∧
       match fv with
       | .fn (.local m index arity) caps =>
         if arity = vals.length then
-          tr = [] ∧ w₁ = s.proc.world ∧ vals.length + caps.length ≤ abi.xRegs ∧
+          -- `resolve_local_fun` (`exports.rs:1804-1818`): more than `CTX_X_MAX_ARGS` arguments and
+          -- captures raise `system_limit` (return `0`); else the captures go to
+          -- `x_regs[Arity..]` through `Process::set_x` (`process.rs:1141-1149`), past `xRegs`
+          -- into `x_extra`, and the x-entry is returned
+          if ctxXMaxArgs < vals.length + caps.length then
+            tr = [] ∧ w₁ = s.proc.world ∧ s'.m.regs arch.retReg = 0 ∧
+            ExcOf arch abi prog s' ⟨.error, .atom atomSystemLimit, .nil⟩
+          else
+          tr = [] ∧ w₁ = s.proc.world ∧
           ∃ f, prog.modAtom f = m ∧ prog.funIndexAt f = some index ∧
             prog.funcAt (s'.m.regs arch.retReg) = some f ∧
             ArgsRepr (heapView arch prog s')
-              ((List.range (vals.length + caps.length)).map (fun i => ctxWord abi s' (.xReg i)))
+              ((List.range (vals.length + caps.length)).map (fun i => xRegWord abi s' i))
               (vals ++ caps)
         else
           tr = [] ∧ w₁ = s.proc.world ∧ s'.m.regs arch.retReg = 0 ∧

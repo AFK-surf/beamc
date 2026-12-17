@@ -504,9 +504,23 @@ def fun_regions(ctx):
             out["stack"] = [lo, hi]
     return out
 
+# `ctx.x_extra` (abi.rs CTX_OFF_X_EXTRA = 0x68 + 16 * 8): the x registers from 16 on, as
+# `Process::x` reads them (process.rs:1132-1140; `Proc.xExtra`, MachEv `xRegWord`); null until a
+# process first needs them (`beamrt_ensure_x_extra`)
+CTX_OFF_X_EXTRA = 0x68 + 16 * 8
+CTX_X_MAX_ARGS = 256
+
 def x_values(ctx_hex, n):
     ctx = bytes.fromhex(ctx_hex)
-    return [value(struct.unpack_from("<Q", ctx, CTXOFF["x%d" % i])[0]) if i < 16 else None for i in range(n)]
+    extra = struct.unpack_from("<Q", ctx, CTX_OFF_X_EXTRA)[0] if n > 16 else 0
+    def x(i):
+        if i < 16:
+            return value(struct.unpack_from("<Q", ctx, CTXOFF["x%d" % i])[0])
+        if not extra:
+            return None
+        w = rd64(extra + 8 * (i - 16))
+        return None if w is None else value(w)
+    return [x(i) for i in range(n)]
 
 class Ret(gdb.Breakpoint):
     def __init__(self, addr):
@@ -551,7 +565,7 @@ class Ret(gdb.Breakpoint):
                     if sym == "rt.ApplyFun" and fi.get("fun", {}).get("kind") == "fun":
                         nx += max(fi["fun"]["header_arity"] - 1, 0)
                     s["fun_out"] = {"rax": s["regs"]["rax"], "rax_sym": where(s["regs"]["rax"]) if s["regs"]["rax"] else None,
-                                    "x": x_values(s["ctx"], min(nx, 16)),
+                                    "x": x_values(s["ctx"], min(nx, CTX_X_MAX_ARGS)),
                                     "excClass": struct.unpack_from("<Q", ctx, CTXOFF["excClass"])[0],
                                     "excReason": value(struct.unpack_from("<Q", ctx, CTXOFF["excReason"])[0]),
                                     "heap_top": struct.unpack_from("<Q", ctx, CTXOFF["heapTop"])[0],
@@ -656,7 +670,7 @@ class Entry(gdb.Breakpoint):
         if self.callee in FUN_ROWS and s["ctx"]:
             a1, a2, a3 = s["regs"]["rsi"], s["regs"]["rdx"], s["regs"]["rcx"]
             n = a3 if self.callee == "rt.MakeFun" else a2
-            s["fun_in"] = {"a1": a1, "a2": a2, "a3": a3, "x": x_values(s["ctx"], min(n, 16)),
+            s["fun_in"] = {"a1": a1, "a2": a2, "a3": a3, "x": x_values(s["ctx"], min(n, CTX_X_MAX_ARGS)),
                            "n": n, "heap_top": struct.unpack_from("<Q", bytes.fromhex(s["ctx"]), CTXOFF["heapTop"])[0],
                            "gc": gc_hits.get(s["regs"]["r15"], 0), "a1_sym": where(a1) if self.callee == "rt.MakeFun" else None}
             if self.callee == "rt.ApplyFun":

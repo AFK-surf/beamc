@@ -178,9 +178,9 @@ def export_check(c, fi, fo, fun, arity, stats, fail, atoms, atom_is, exc_error):
         return
     mn, fn = atoms[m], atoms[f]
     raised = exc_error is not None and fo["excClass"] == exc_error
-    if arity > 16:
-        # the row reads the `ctx` x registers only (`vals.length ≤ xRegs`): no behaviour
-        stats[(c, "c17-beyond-xregs")] += 1
+    if arity > 256:
+        # past CTX_X_MAX_ARGS: the row has no behaviour (no compiled call has that many arguments)
+        stats[(c, "c17-beyond-max-args")] += 1
         return
     if a != arity:
         stats[(c, "c17-export-badarity")] += 1
@@ -288,8 +288,10 @@ def fun_check(e, stats, fail, atoms, fun_ids, exc_error=None):
         prev = fun_ids.setdefault(xentry, (fe["module"], fe["index"], fe["addr"]))
         if prev[:2] != (fe["module"], fe["index"]):
             fail("C16 funIndexAt", "x-entry %#x: module/index %r then %r" % (xentry, prev[:2], (fe["module"], fe["index"])))
-        if nfree > 16:
-            stats[(c, "c16-caps-beyond-xregs")] += 1
+        if nfree > 256:
+            # `make_fun_impl` clamps nfree to CTX_X_MAX_ARGS (exports.rs:1913) and returns: the
+            # row has no behaviour past it (erlc emits no such lambda)
+            stats[(c, "c16-caps-beyond-max-args")] += 1
         elif any(v is None for v in fi["x"]) or any(v is None for v in f["caps"]):
             stats[(c, "fun-undecided")] += 1
         elif f["caps"] != fi["x"][:nfree]:
@@ -315,9 +317,17 @@ def fun_check(e, stats, fail, atoms, fun_ids, exc_error=None):
     if k == "fun":
         fe, caps = fun["entry"], fun["caps"]
         if fe["arity"] == arity:
-            if arity + len(caps) > 16:
-                stats[(c, "c17-beyond-xregs")] += 1
+            if arity + len(caps) > 256:
+                # `resolve_local_fun` (exports.rs:1810-1813): more than CTX_X_MAX_ARGS arguments
+                # and captures raise `system_limit`, `0` returned
+                stats[(c, "c17-system-limit")] += 1
+                r = fo["excReason"]
+                if not (fo["rax"] == 0 and raised_error() and atom_is(r, "system_limit")):
+                    fail("C17 applyFun system_limit", "%d arguments + %d captures: returned %#x, reason %r"
+                         % (arity, len(caps), fo["rax"], r))
                 return
+            if arity + len(caps) > 16:
+                stats[(c, "c17-xextra")] += 1
             stats[(c, "c17-local")] += 1
             if fo["rax"] != fe["code"]:
                 fail("C17 applyFun entry", "returned %#x, closure code %#x" % (fo["rax"], fe["code"]))

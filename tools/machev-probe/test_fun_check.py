@@ -115,7 +115,7 @@ if not any(k[1] == "c17-fun-no-repr-row-not-covered" for k in st) or st[("rt.App
 COUNTED = [
     ("export cell with arity word 300", "export", lambda e: fi(e)["fun"].__setitem__("arity_word", (300 << 4) | 0xF),
      "c17-export-no-repr-row-not-covered"),
-    ("export applied with 17 arguments", "export", lambda e: fi(e).__setitem__("a2", 17), "c17-beyond-xregs"),
+    ("export applied with 257 arguments", "export", lambda e: fi(e).__setitem__("a2", 257), "c17-beyond-max-args"),
     ("admitted builtin raising", "export_builtin",
      lambda e: (fo(e).__setitem__("rax", 0), fo(e).__setitem__("excClass", 1)), "c17-export-builtin-raised"),
     ("builtin outside ADMITTED", "export_builtin",
@@ -140,7 +140,30 @@ for e in events:
 if st[("rt.ApplyFun", "c17-export-apply-row-not-covered")] != 1 or f:
     errors.append("export of erlang:apply/2 not counted apart: %r %r" % (dict(st), f))
 
+# a local closure past CTX_X_MAX_ARGS (300 captures): `resolve_local_fun` raises
+# system_limit (exports.rs:1810-1813); counted and checked, red when it returns an entry or another
+# reason
+atoms_sl = atoms + ["?"] * max(0, 91 - len(atoms))
+atoms_sl[90] = "system_limit"
+def system_limit_run(rax, reason):
+    events = copy.deepcopy(evs)
+    e = by("local3", events)
+    fi(e)["fun"]["caps"] = (fi(e)["fun"]["caps"] * 300)[:300]
+    fo(e).update({"rax": rax, "excClass": EXC_ERROR, "excReason": reason})
+    st, f = collections.Counter(), []
+    for ev in events:
+        check.fun_check(ev, st, lambda cl, msg: f.append(cl), atoms_sl, {}, EXC_ERROR)
+    return st, f
+st, f = system_limit_run(0, ["atom", 90])
+if st[("rt.ApplyFun", "c17-system-limit")] != 1 or f:
+    errors.append("system_limit closure not passed: %r %r" % (dict(st), f))
+for name, rax, reason in (("system_limit returning an entry", 0x1234, ["atom", 90]),
+                          ("system_limit with another reason", 0, ["atom", 12])):
+    _, f = system_limit_run(rax, reason)
+    if "C17 applyFun system_limit" not in f:
+        errors.append("%s: C17 applyFun system_limit not red (got %r)" % (name, f))
+
 for e in errors:
     print("FAIL", e)
-print("test_fun_check: %d alterations, %s" % (len(MUTATIONS) + len(COUNTED) + 3, "ok" if not errors else "%d failed" % len(errors)))
+print("test_fun_check: %d alterations, %s" % (len(MUTATIONS) + len(COUNTED) + 5, "ok" if not errors else "%d failed" % len(errors)))
 sys.exit(1 if errors else 0)
