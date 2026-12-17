@@ -1,0 +1,260 @@
+import BeamcProofs.CertCheck.FinishBarrier
+
+/-!
+# The walk across a non-collecting barrier (P1, 12-17)
+
+A barrier that does not collect moves no word: every old node keeps its value, so the valuation
+after it is the extension `Ex` of the one before it over the arena `finish_barrier` grew (the
+`Fresh` nodes its `NONE` writes made), with the reads after the barrier `R'`. What changes is the
+machine side of the state:
+
+* the new epoch's write list is empty and its entry memory is the path's prophecy
+  (`MEMAT-PROPHECY`: `E.memAt = ma`, checked at the opening: `ma (ep + 1) = some R'.mem`);
+* a register keeps its old node (the machine keeps its word, the barrier row's kept registers)
+  or holds a result node (the composer pinned it to the word the call returns, `TERMCMP-OPERAND-
+  WORDS`'s mechanism) or a `Fresh` the barrier made for a clobbered register (it gets the
+  register's word after the barrier, `moveWord R'`);
+* the flags are unknown.
+
+`cohBar_ex` is the coherence step; `cohAt_finishBarrier_nc` (to come) wraps it into `CohAt`.
+-/
+
+namespace BeamcProofs.CertCheck.FinishBarrierWalk
+
+open Aeneas Aeneas.Std Result
+open BeamcCore.CertCheck
+open BeamcProofs.RouteB.Checker.MachInv
+open BeamcProofs.SsaSym.W
+open BeamcProofs.CertCheck.Coh
+open BeamcProofs.CertCheck.SubstState
+open BeamcProofs.CertCheck.Extend
+open BeamcProofs.CertCheck.SegStep
+open BeamcProofs.CertCheck.Walk
+open BeamcProofs.CertCheck.LiveWalk (StateNodeF)
+
+set_option maxHeartbeats 3000000 in
+/-- **A non-collecting barrier keeps a coherent valuation**, with the extension `Ex` over the
+grown arena as the new environment and the reads after the barrier. -/
+theorem cohBar_ex (R R' : Reads) {ar ar' : Arena} {st st' : MState}
+    {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState}
+    {Zn Zn' : BeamcProofs.CertCheck.Region.Zones}
+    (hc : Coh Zn R ar st E ρ φ)
+    (pre : ar.nodes.val <+: ar'.nodes.val)
+    (newFresh : ∀ x, ar.nodes.val.length ≤ x → ∀ nd, ar'.nodes.val[x]? = some nd →
+      ∃ k, nd = .Fresh k)
+    (wf : Arena.WF (wArena ar')) (fu : FreshUnique (wArena ar')) (opq : OpqFree E)
+    (noOvf : ar'.overflow = false) (small : ar'.nodes.val.length ≤ 4294967295)
+    (bel : ∀ r x, RegHolds st' r x → x < ar'.nodes.val.length)
+    (flags : st'.flags = ssa_sym.sym.NONE) (mem : st'.mem.val = [])
+    (facts : st'.mem_facts.val = 0)
+    (memOpen : E.memAt st'.epoch.val = some R'.mem)
+    (regsOld : ∀ r y, RegHolds st' r y → y < ar.nodes.val.length → ρ y = R'.reg r)
+    (freshOne : ∀ r r' y, RegHolds st' r y → RegHolds st' r' y → ar.nodes.val.length ≤ y → r = r')
+    (region : BeamcProofs.CertCheck.Region.RegionFacts Zn'
+      (Ex (wArena ar') ar.nodes.val.length E ρ φ (moveWord R' ar.nodes.val.length st')
+        (fun _ => (none, none)))
+      (ρx (wArena ar') ar.nodes.val.length E ρ φ (moveWord R' ar.nodes.val.length st')
+        (fun _ => (none, none))) st') :
+    Coh Zn' R' ar' st'
+        (Ex (wArena ar') ar.nodes.val.length E ρ φ (moveWord R' ar.nodes.val.length st')
+          (fun _ => (none, none)))
+        (ρx (wArena ar') ar.nodes.val.length E ρ φ (moveWord R' ar.nodes.val.length st')
+          (fun _ => (none, none)))
+        (φx (wArena ar') ar.nodes.val.length E ρ φ (moveWord R' ar.nodes.val.length st')
+          (fun _ => (none, none))) := by
+  have preW : wArena ar <+: wArena ar' := wArena_prefix pre
+  have hn0 : (wArena ar).length = ar.nodes.val.length := by simp [wArena]
+  set n0 := ar.nodes.val.length with hn0def
+  set fv := moveWord R' n0 st'
+  set flv : Nat → FlagState := fun _ => (none, none)
+  have pv' : PathVal (wArena ar') (Ex (wArena ar') n0 E ρ φ fv flv) (ρx (wArena ar') n0 E ρ φ fv flv) :=
+    extend_pathVal wf fu opq preW hn0 hc.pv
+  have fv' : FlagsVal (wArena ar') (ρx (wArena ar') n0 E ρ φ fv flv) (φx (wArena ar') n0 E ρ φ fv flv) :=
+    extend_flagsVal wf opq preW hn0 hc.fv
+  have ρold : ∀ x, x < n0 → ρx (wArena ar') n0 E ρ φ fv flv x = ρ x := fun x hx => ρx_old hx
+  have freshW : ∀ x k, n0 ≤ x → ar'.nodes.val[x]? = some (.Fresh k) →
+      ρx (wArena ar') n0 E ρ φ fv flv x = fv x := by
+    intro x k hx hk
+    rw [ρx_new wf hx, wArena_plain hk (by simp [decodeLeaf])]
+    rfl
+  refine ⟨pv', fv', ⟨fun r x hx => ?_, fun hne => ?_, ?_, ?_⟩, noOvf, small, ?_, region⟩
+  · by_cases hlt : x < n0
+    · rw [ρold x hlt]; exact (regsOld r x hx hlt).symm
+    · have hx0 : n0 ≤ x := by omega
+      have hxl := bel r x hx
+      obtain ⟨nd, hnd⟩ : ∃ nd, ar'.nodes.val[x]? = some nd :=
+        ⟨_, List.getElem?_eq_getElem hxl⟩
+      obtain ⟨k, rfl⟩ := newFresh x hx0 nd hnd
+      rw [freshW x k hx0 hnd]
+      have ex : ∃ r, RegHolds st' r x ∧ n0 ≤ x := ⟨r, hx, hx0⟩
+      show _ = moveWord R' n0 st' x
+      unfold moveWord
+      rw [dif_pos ex]
+      rw [freshOne r _ x hx (Classical.choose_spec ex).1 hx0]
+  · exact absurd (by rw [flags, none_val]) hne
+  · exact ⟨R'.mem, memOpen, by rw [mem]; rfl⟩
+  · refine ⟨by rw [facts]; omega, fun M _ j _ hjf => ?_⟩
+    rw [facts] at hjf; omega
+  · intro x hx; rw [mem] at hx; cases hx
+
+/-- **A non-collecting barrier's `barrier_gc_step`** carries nothing and moves nothing. -/
+theorem barrierGc_nc {ar ar1 : Arena} {st st1 : MState} {kind : opt_verify.seg.StepKind}
+    {ws : Slice SegWrite} {c : alloc.vec.Vec (U32 × U8 × U32)}
+    (h : certcheck_mach.barrier_gc_step ar st kind ws = ok (some c, ar1, st1))
+    (nc : ∀ op imm args roots, kind = .Barrier op imm args roots →
+      certcheck_mach.barrier_collects op = ok false) :
+    c.val = [] ∧ ar1 = ar ∧ st1 = st := by
+  unfold certcheck_mach.barrier_gc_step at h
+  cases kind with
+  | Barrier op imm args roots =>
+    obtain ⟨b, hb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    rw [nc op imm args roots rfl] at hb
+    cases Result.ok_injective hb
+    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    obtain ⟨b1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    split at h
+    · have e := Result.ok_injective h
+      simp only [Option.some.injEq, Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl, rfl⟩ := e
+      exact ⟨rfl, rfl, rfl⟩
+    · have e := Result.ok_injective h
+      simp at e
+  | _ =>
+    have e := Result.ok_injective h
+    simp at e
+
+variable {Zn : BeamcProofs.CertCheck.Region.Zones}
+variable {hv : BeamcProofs.Sim.HeapView}
+variable {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
+variable {ma : Nat → Option BeamcProofs.Sim.Memory}
+variable {pin : Nat → Option (BitVec 64)}
+variable {lits : certcheck_word.Lits}
+
+set_option maxHeartbeats 3000000 in
+/-- **A non-collecting barrier keeps `CohAt`** (the checker's `finish_barrier`, accepted). Given:
+
+* `nc`: the step is a barrier that does not collect;
+* `memOpen` (`MEMAT-PROPHECY` at the opening): the prophecy's memory of the new epoch is the
+  machine's after the barrier;
+* `regsOld`: a register holding an old node either kept its node and its machine word (the row's
+  kept registers) or holds a result node the composer pinned to the word the call returns, a
+  `Fresh` (`TERMCMP-OPERAND-WORDS`' pins; results are fresh shared nodes, `tgt_event`);
+* `freshOne`: a `Fresh` the barrier made is held by one register (`FINISH-BARRIER-FRESH-ONE`);
+* `termsFresh`: the term facts the barrier appends are `Fresh` nodes (its results);
+* `region` and `vle`: the new state's region facts and the view's growth (as at a write step). -/
+theorem cohAt_finishBarrier_nc (R R' : Reads) {s : opt_verify.seg.Segment} {ar ar' : Arena}
+    {st st' : MState} {step : U32} {results terms : Slice U32} {cur cur' : certcheck_mach.Cursor}
+    (h : certcheck_mach.finish_barrier ar s st step results terms cur = ok (true, ar', st', cur'))
+    (c : CohAt Zn R hv cm ma pin lits (ar, st)) (fa : Facts ar') (sia : InArena (ar', st'))
+    (nc : ∀ stp, s.steps.val[step.val]? = some stp → ∀ op imm args roots,
+      stp.kind = .Barrier op imm args roots → certcheck_mach.barrier_collects op = ok false)
+    (memOpen : ma (st.epoch.val + 1) = some R'.mem)
+    (regsOld : ∀ r y, RegHolds st' r y → y < ar.nodes.val.length →
+      (RegHolds st r y ∧ R'.reg r = R.reg r) ∨
+      (pin y = some (R'.reg r) ∧ ∃ k, ar.nodes.val[y]? = some (.Fresh k)))
+    (freshOne : ∀ r r' y, RegHolds st' r y → RegHolds st' r' y → ar.nodes.val.length ≤ y → r = r')
+    (termsFresh : ∀ t ∈ terms.val, ∃ k, ar.nodes.val[t.val]? = some (.Fresh k))
+    {Zn' : BeamcProofs.CertCheck.Region.Zones} {hv' : BeamcProofs.Sim.HeapView}
+    (region : ∀ E ρ φ, Coh Zn R ar st E ρ φ → E.memAt = ma →
+      BeamcProofs.CertCheck.Region.RegionFacts Zn'
+        (Ex (wArena ar') ar.nodes.val.length E ρ φ (moveWord R' ar.nodes.val.length st')
+          (fun _ => (none, none)))
+        (ρx (wArena ar') ar.nodes.val.length E ρ φ (moveWord R' ar.nodes.val.length st')
+          (fun _ => (none, none))) st')
+    (vle : hv.Le hv') :
+    CohAt Zn' R' hv' cm ma pin lits (ar', st') := by
+  obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, pn⟩ := c
+  obtain ⟨wf, fu, no, sm⟩ := fa
+  have out := FinishBarrier.finish_barrier_spec h (fun stp c1 ar1 st1 ws hs hg => by
+    obtain ⟨-, -, rfl⟩ := barrierGc_nc hg (nc stp hs)
+    exact ba.1)
+  obtain ⟨stp, ws, c1, ar1, st1, st2, v, st3, hstp, hg, hst2, hv, wi, ⟨v1, hv1, est'⟩, -, -⟩ := out
+  obtain ⟨hc1, e1, e2⟩ := barrierGc_nc hg (nc stp hstp)
+  subst ar1 st1
+  obtain ⟨ie, ve, hie, -, est2⟩ := FinishBarrier.new_epoch_eq hst2
+  obtain ⟨fg, est3, -, -, -, -⟩ := wi
+  have pre : ar.nodes.val <+: ar'.nodes.val := fg.1
+  have g : ar.nodes.val <+: ar'.nodes.val ∧ (ar.overflow = true → ar'.overflow = true) :=
+    ⟨fg.1, fg.2.1⟩
+  have newFresh := fg.2.2 no
+  -- the new state's fields
+  have hep : ie.val = st.epoch.val + 1 := by
+    have := UScalar.add_equiv st.epoch 1#u32
+    rw [hie] at this; simp at this; omega
+  have rh : ∀ r y, RegHolds st' r y ↔ RegHolds st3 r y := by
+    intro r y; rw [est']; rfl
+  have fl' : st'.flags = ssa_sym.sym.NONE := by rw [est', est3]
+  have mem' : st'.mem.val = [] := by rw [est', est3]; exact hc1
+  have facts' : st'.mem_facts.val = 0 := by
+    rw [est', est3]; show c1.val.length = 0; rw [hc1]; rfl
+  have epoch' : st'.epoch.val = st.epoch.val + 1 := by rw [est', est3, est2]; exact hep
+  have tags' : st'.tags = st.tags := by rw [est', est3, est2]
+  have terms' : st'.terms.val = st.terms.val ++ terms.val := by
+    rw [est', est3]; show v.val = _; rw [hv, est2]
+  have er' : st'.epoch_regs.val = st'.regs.val := by rw [est']; exact hv1
+  have regsO : ∀ r y, RegHolds st' r y → y < ar.nodes.val.length → ρ y = R'.reg r := by
+    intro r y hy hl
+    rcases regsOld r y hy hl with ⟨h0, hk⟩ | ⟨hp, -⟩
+    · rw [hk]; exact (hc.hm.regs r y h0).symm
+    · exact (pn y _ hp).2
+  have hc' := cohBar_ex R R' hc pre newFresh wf fu opq no sm
+    (fun r x hx => sia.1.2.1 r x hx) fl' mem' facts'
+    (by rw [ema, epoch']; exact memOpen) regsO freshOne (region E ρ φ hc ema)
+  have ρold : ∀ x, x < ar.nodes.val.length →
+      ρx (wArena ar') ar.nodes.val.length E ρ φ (moveWord R' ar.nodes.val.length st')
+        (fun _ => (none, none)) x = ρ x := fun x hx => ρx_old hx
+  have hl : ∀ i, E.live i → (Ex (wArena ar') ar.nodes.val.length E ρ φ
+      (moveWord R' ar.nodes.val.length st') (fun _ => (none, none))).live i := fun i h => Or.inl h
+  -- the cover: an old state node is covered as before; every other node the state names is a
+  -- `Fresh` (a pinned result, a term fact, a register the barrier clobbered)
+  have freshAt : ∀ x : Nat, (∃ k, ar.nodes.val[x]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Fresh k)) →
+      ∃ k, ar'.nodes.val[x]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Fresh k) := by
+    rintro x ⟨k, hk⟩
+    exact ⟨k, by
+      obtain ⟨t, ht⟩ := pre
+      rw [← ht, List.getElem?_append_left (List.getElem?_eq_some_iff.mp hk).1]; exact hk⟩
+  have covOld : ∀ x, StateNodeF st x → BeamcProofs.CertCheck.LiveWalk.RL
+      (Ex (wArena ar') ar.nodes.val.length E ρ φ (moveWord R' ar.nodes.val.length st')
+        (fun _ => (none, none))).live ar' x :=
+    fun x hx => ((cv x hx).mono g).monoL hl
+  have covFresh : ∀ x : Nat, (∃ k, ar'.nodes.val[x]? = some (.Fresh k)) →
+      BeamcProofs.CertCheck.LiveWalk.RL
+        (Ex (wArena ar') ar.nodes.val.length E ρ φ (moveWord R' ar.nodes.val.length st')
+          (fun _ => (none, none))).live ar' x := by
+    rintro x ⟨k, hk⟩; exact BeamcProofs.CertCheck.LiveWalk.rl_fresh hk
+  have regCov : ∀ r x, RegHolds st' r x → BeamcProofs.CertCheck.LiveWalk.RL
+      (Ex (wArena ar') ar.nodes.val.length E ρ φ (moveWord R' ar.nodes.val.length st')
+        (fun _ => (none, none))).live ar' x := by
+    intro r x hx
+    by_cases hlt : x < ar.nodes.val.length
+    · rcases regsOld r x hx hlt with ⟨h0, -⟩ | ⟨-, hf⟩
+      · obtain ⟨e, he, -, rfl⟩ := h0
+        exact covOld _ (.inl (.inl ⟨e, he, rfl⟩))
+      · exact covFresh x (freshAt x hf)
+    · have hxl := sia.1.2.1 r x hx
+      obtain ⟨nd, hnd⟩ : ∃ nd, ar'.nodes.val[x]? = some nd := ⟨_, List.getElem?_eq_getElem hxl⟩
+      obtain ⟨k, rfl⟩ := newFresh x (by omega) nd hnd
+      exact covFresh x ⟨k, hnd⟩
+  have cov' : BeamcProofs.CertCheck.LiveWalk.Cov
+      (Ex (wArena ar') ar.nodes.val.length E ρ φ (moveWord R' ar.nodes.val.length st')
+        (fun _ => (none, none))).live ar' st' := by
+    intro x hx
+    rcases hx with hx | ⟨hne, -⟩
+    · rcases hx with ⟨e, he, rfl⟩ | ⟨e, he, -⟩ | ⟨e, he, rfl⟩ | ⟨e, he, rfl⟩ | ⟨t, ht, rfl⟩
+      · exact regCov e.1.val _ ⟨e, he, rfl, rfl⟩
+      · rw [mem'] at he; cases he
+      · rw [tags'] at he; exact covOld _ (.inl (.inr (.inr (.inl ⟨e, he, rfl⟩))))
+      · have he' : e ∈ st'.regs.val := by rw [← er']; exact he
+        exact regCov e.1.val _ ⟨e, he', rfl, rfl⟩
+      · rw [terms'] at ht
+        rcases List.mem_append.mp ht with ht | ht
+        · exact covOld _ (.inl (.inr (.inr (.inr (.inr ⟨t, ht, rfl⟩)))))
+        · exact covFresh _ (freshAt _ (termsFresh t ht))
+    · exact absurd fl' hne
+  exact ⟨sia.1, sia.2.1, sia.2.2, fun p hp => lt_of_lt_of_le (lb p hp) pre.length_le, _, _, _,
+    hc', fun k a b hk => opq k a b hk, cov', lt.extend lb ρold,
+    fun p hp => ((ll p hp).mono g).monoL hl, heapViewLe_trans vw vle,
+    BeamcProofs.CertCheck.TermCmpCoh.cmpInv_extend wf (wArena_prefix pre) (by simp [wArena]) ci,
+    ecm, ema, pn.mono pre.length_le ρold⟩
+
+end BeamcProofs.CertCheck.FinishBarrierWalk

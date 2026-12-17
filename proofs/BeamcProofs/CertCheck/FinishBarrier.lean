@@ -462,8 +462,8 @@ set_option maxHeartbeats 3000000 in
 theorem finish_barrier_spec {s : opt_verify.seg.Segment} {ar ar' : Arena} {st st' : MState}
     {step : U32} {results terms : Slice U32} {cur cur' : certcheck_mach.Cursor}
     (h : certcheck_mach.finish_barrier ar s st step results terms cur = ok (true, ar', st', cur'))
-    (sorted : ∀ c ar1 st1 kind ws, certcheck_mach.barrier_gc_step ar st kind ws = ok (some c, ar1, st1) →
-      Sorted st1.regs.val) :
+    (sorted : ∀ stp c ar1 st1 ws, s.steps.val[step.val]? = some stp →
+      certcheck_mach.barrier_gc_step ar st stp.kind ws = ok (some c, ar1, st1) → Sorted st1.regs.val) :
     FinishOut s ar st step results terms ar' st' := by
   unfold certcheck_mach.finish_barrier at h
   obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -496,20 +496,21 @@ theorem finish_barrier_spec {s : opt_verify.seg.Segment} {ar ar' : Arena} {st st
         have hiv : (UScalar.cast .Usize step).val = step.val := by simp
         obtain ⟨len, -, -, all⟩ := bind
         obtain ⟨ie, ve, hie, hve, est2⟩ := new_epoch_eq hst2
-        have srt1 := sorted c ar1 st1 stp.kind _ hg
+        have hidx : s.steps.val[step.val]? = some stp := by
+          have hiv' : i.val = step.val := by
+            rw [← hiv]
+            first
+              | (cases hi; rfl)
+              | (simp only [lift, ok.injEq] at hi; rw [hi])
+              | (simp at hi; rw [hi])
+              | (simp at hi; rw [← hi])
+          rw [estp, ← hiv']; exact List.getElem?_eq_getElem hil
+        have srt1 := sorted stp c ar1 st1 _ hidx hg
         have w := loop2_spec (st0 := { st2 with
           flags := ssa_sym.sym.NONE, mem := c, terms := v, mem_facts := alloc.vec.Vec.len c }) rfl (by rw [est2]; exact srt1) h2 rfl
         refine ⟨stp, ws, c, ar1, st1, st2, v, st3, ?_, hg, hst2, loop1_zero hv, w,
           ⟨v1, BeamcProofs.CertCheck.ApplyGcSpec.clone_val hv1, rfl⟩, len, all⟩
-        subst estp
-        have hiv' : i.val = step.val := by
-          rw [← hiv]
-          first
-            | (cases hi; rfl)
-            | (simp only [lift, ok.injEq] at hi; rw [hi])
-            | (simp at hi; rw [hi])
-            | (simp at hi; rw [← hi])
-        rw [← hiv']; exact List.getElem?_eq_getElem hil
+        exact hidx
     · have e := Result.ok_injective h
       simp at e
   · have e := Result.ok_injective h
