@@ -72,13 +72,17 @@ spec_arith() ->
 %% MakeFun's slow paths (C16 `slow`): the first closure of each x-entry misses `PUB_FUN_CACHE`
 %% (`@os_body` -> `make_fun_impl`), and 100 three-capture closures kept live fill the young block,
 %% so some `beamrt_make_fun_thunk` finds `heap_top + 5 words > heap_limit` and takes `make_fun_impl`
-%% with `alloc_words` spilling to an overflow fragment.
+%% with `alloc_words` spilling to an overflow fragment. The captures are small integers and an
+%% atom: a closure that captured `Acc` (the list of the earlier closures) made every capture a
+%% tree of all earlier closures, which C16 decodes node by node through gdb (exponential in N:
+%% the 100-closure run hit GitHub's 6-hour job limit, run 50047344945).
 fun_slow() ->
     Fs = fun_slow(id(100), id(a), []),
     lists:foldl(fun(G, Acc) -> Acc + G() end, 0, Fs).
 fun_slow(0, _, Acc) -> Acc;
 fun_slow(N, T, Acc) ->
-    fun_slow(N - 1, T, [fun() -> tuple_size({N, T, Acc}) end | Acc]).
+    M = -N,
+    fun_slow(N - 1, T, [fun() -> tuple_size({N, T, M}) end | Acc]).
 fun_rows() ->
     K = id(5), S = id({a, [K]}), Z = id(3.5),
     F0 = fun() -> 7 end,
