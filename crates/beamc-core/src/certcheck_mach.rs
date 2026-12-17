@@ -1706,7 +1706,13 @@ pub fn next_event(ar: &mut Arena, s: &Segment, st: &mut MState, choices: &[u32],
                         // comparison, the clobbers) are resolved in the state before the call; then a
                         // new epoch starts: memory facts are dropped, register nodes are kept, the
                         // flags are unknown. No source event pairs with it.
-                        if !apply_writes(ar, st, &stp.writes) {
+                        // BITMAP-PROVENANCE covers it as every barrier: no argument (`a`, `b`, the
+                        // flag word, the call's stack pointer) may hold a bitmap base
+                        // (`holds_bitmap_base` is NONE-safe: an unresolved argument holds nothing).
+                        let a = resolve_all(ar, st, args);
+                        if any_holds_bitmap_base(ar, &a) {
+                            ev = Ev::Bad(CM_ALIAS);
+                        } else if !apply_writes(ar, st, &stp.writes) {
                             ev = Ev::Bad(CM_ALIAS);
                         } else {
                             st.flags = NONE;
