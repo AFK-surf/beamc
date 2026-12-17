@@ -314,7 +314,10 @@ theorem bootEntered {World : Type} (args : List FullVal) (ws : List (BitVec 64))
       offSep := fun _ h => by simp [bootProc, noLiterals] at h
       binsMem := fun _ _ h => by simp [bootProc] at h
       binsSep := fun _ _ h => by simp [bootProc] at h }
-  · refine ⟨?_, Or.inl ?_, fun f real => ?_⟩
+  · refine ⟨?_, Or.inl ?_, fun f real => ?_, ?_⟩
+    rotate_right
+    · show (BitVec.ofNat 64 youngBase).toNat ≤ (heapTop hs).toNat
+      rw [yb, top]; omega
     · rw [heapLimit]; exact le_refl _
     · show (BitVec.ofNat 64 stackEnd).toNat ≤ (BitVec.ofNat 64 youngBase).toNat
       rw [yb]; norm_num [youngBase, stackEnd]
@@ -646,7 +649,7 @@ that resumes. At a thunk entry (`externPc off`):
 So the edge and end clauses hold vacuously and liveness by fail-stop; `CallSiteOk`, `GcChain` and
 `X86RtEnter` are not used. -/
 theorem thunkReturn_f0 : General.ThunkReturnAllX86 (obj := objF0) modelF0 bootRetBV noLiterals := by
-  intro prog tbl _ c off hrel t ms1 hpc _ _ _ _ _ _ _ _ _ _ _
+  intro prog tbl _ c off hrel t ms1 hpc _ _ _ _ _ _ _ _ _ _ _ _ _ _
   have notLanding : t.pc ≠ bootRetNat := by
     rw [hpc]; unfold externPc bootRetNat; omega
   refine ⟨fun out v edge => ?_, fun _ h => notLanding h.1, fun out final ended => ?_,

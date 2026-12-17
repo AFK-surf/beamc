@@ -447,7 +447,7 @@ theorem flight_tailDirect (ok : HopCore W arch abi prog cert p funIndex code thu
       · have sep := rel.sep
         unfold Separated at sep ⊢
         rw [ctxWU .heapLimit (by intro i h; cases h)]
-        show (m'.regs arch.heapReg).toNat ≤ _ ∧ _
+        show (m'.regs arch.heapReg).toNat ≤ _ ∧ _ ∧ _ ∧ _ ≤ (m'.regs arch.heapReg).toNat
         rw [heapU]; exact sep
     have heapU1 : m'.regs arch.heapReg = m1.regs arch.heapReg :=
       (keepT _ archOk.havoc_keep.2.2).trans (notLr _ archOk.heap_sp archOk.heap_csr heapNotRa)
