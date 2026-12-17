@@ -489,4 +489,57 @@ theorem roots_call {s : State W} (roles : CallRoles arch)
         subst this
         exact hcr _ _ r' hx
 
+
+/-- **`ROOTS-IN-STACK-CHAIN`, the push** (K2's shape): a non-tail call that pushes the caller's frame
+keeps the callers' roots in the live stack. The new frame's roots are the caller's own slots
+(`CurRootsInStack` at the call) and CSRs in their registers (the callee's frame is not up yet); an
+older frame's roots resolve where they did (the younger frames seen from it are the caller's). -/
+theorem RootsInStack.push {s s' : State W}
+    (h : RootsInStack arch prog s) (cur : CurRootsInStack arch prog s.m.pc s)
+    (fr : s'.frames = ⟨s.func, s.m.pc + 1, s'.m.regs arch.spReg⟩ :: s.frames)
+    (sp : (s'.m.regs arch.spReg).toNat + arch.raPush = (s.m.regs arch.spReg).toNat)
+    (top : s'.stackTop = s.stackTop)
+    (sen : s.entered = true) (uen : s'.entered = false) :
+    RootsInStack arch prog s' := by
+  have hsp := (s.m.regs arch.spReg).isLt
+  have hbase : s'.m.regs arch.spReg + BitVec.ofNat 64 arch.raPush = s.m.regs arch.spReg := by
+    apply BitVec.eq_of_toNat_eq
+    rw [BitVec.toNat_add, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (a := arch.raPush) (by omega), sp]
+    exact Nat.mod_eq_of_lt hsp
+  intro p hp x hx a ha
+  rw [fr] at hp
+  obtain ⟨⟨f, k⟩, rfl⟩ : ∃ q : MachFrame × Nat, p = q := ⟨p, rfl⟩
+  have hk := List.mk_mem_zipIdx_iff_getElem?.mp hp
+  rw [top]
+  cases k with
+  | zero =>
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at hk
+    subst hk
+    simp only at hx ha
+    rw [hbase] at ha
+    cases x with
+    | reg r =>
+      simp [frameLoc, youngerFrames, uen] at ha
+    | slot off =>
+      simp only [frameLoc, Loc.slot.injEq] at ha
+      subst ha
+      have hb := cur off hx
+      have htop := s.stackTop.isLt
+      have hsum : (s.m.regs arch.spReg + BitVec.ofNat 64 off).toNat =
+          (s.m.regs arch.spReg).toNat + off := by
+        rw [BitVec.toNat_add, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (a := off) (by omega)]
+        exact Nat.mod_eq_of_lt (by omega)
+      rw [hsum]; omega
+  | succ k =>
+    simp only [List.getElem?_cons_succ] at hk
+    have hmem : (f, k) ∈ s.frames.zipIdx := List.mk_mem_zipIdx_iff_getElem?.mpr hk
+    have hy : youngerFrames arch s' (k + 1) = youngerFrames arch s k := by
+      simp [youngerFrames, fr, uen, sen, List.take_succ_cons, List.reverse_cons, hbase]
+    have ha' : frameLoc arch prog s k (f.sp + BitVec.ofNat 64 arch.raPush) x = .slot a := by
+      cases x with
+      | slot off => simpa [frameLoc] using ha
+      | reg r => simpa [frameLoc, hy] using ha
+    obtain ⟨h1, h2⟩ := h _ hmem x hx a ha'
+    exact ⟨by omega, h2⟩
+
 end BeamcProofs.RouteB.Checker.CalleeCallPost
