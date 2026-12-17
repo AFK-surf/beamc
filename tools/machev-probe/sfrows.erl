@@ -70,14 +70,14 @@ spec_arith() ->
 %% at its arity (captures appended after the arguments), at the wrong arity (badarity), a
 %% non-fun (badfun), and an external fun (HDR_EXPORT: no behaviour in the row yet, counted).
 %% MakeFun's slow paths (C16 `slow`): the first closure of each x-entry misses `PUB_FUN_CACHE`
-%% (`@os_body` -> `make_fun_impl`), and 100 three-capture closures kept live fill the young block,
+%% (`@os_body` -> `make_fun_impl`), and 2000 three-capture closures kept live fill the young block,
 %% so some `beamrt_make_fun_thunk` finds `heap_top + 5 words > heap_limit` and takes `make_fun_impl`
 %% with `alloc_words` spilling to an overflow fragment. The captures are small integers and an
 %% atom: a closure that captured `Acc` (the list of the earlier closures) made every capture a
 %% tree of all earlier closures, which C16 decodes node by node through gdb (exponential in N:
 %% the 100-closure run hit GitHub's 6-hour job limit, run 50047344945).
 fun_slow() ->
-    Fs = fun_slow(id(100), id(a), []),
+    Fs = fun_slow(id(2000), id(a), []),
     call_all(Fs, 0).
 %% sfrows is compiled alone (closed world: no `lists`), so the closures are applied by hand
 call_all([], Acc) -> Acc;
