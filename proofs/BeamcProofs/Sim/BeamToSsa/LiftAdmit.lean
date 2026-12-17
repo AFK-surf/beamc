@@ -89,7 +89,7 @@ def callFunShape (ins : beam.BeamInstr) : Prop :=
 register, an atom, `[]` or a small integer; a literal closure call is not admitted). -/
 def F0FunSrc : beam.BeamArg → Prop
   | .XReg _ | .Atom _ | .Nil => True
-  | .LiteralInt v => ssa.program.small_fits v = ok true
+  | .LiteralInt v => BeamcCore.Lift.ssa.program.small_fits v = ok true
   | _ => False
 
 theorem F0FunSrc.f0Src {f : beam.BeamArg} (h : F0FunSrc f) : LiftF0Rows.F0Src f := by
