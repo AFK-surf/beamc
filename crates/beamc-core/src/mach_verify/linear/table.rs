@@ -247,7 +247,6 @@ fn rt_entry_at(i: usize) -> RtEntry {
 /// The row of runtime entry `k`, if the table has one: a scan of `RT_ENTRIES` (the shape of
 /// `f0_builtin`'s scan; a conditional assignment into an `Option` inside the loop does not
 /// translate, Aeneas "Could not match the contexts").
-#[allow(dead_code)] // read by the CallRt ⇒ Barrier producer (V1b, stacked on this commit)
 pub(crate) fn rt_row(k: NativeThunk) -> Option<RtEntry> {
     let mut i = 0;
     loop {
