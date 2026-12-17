@@ -1154,7 +1154,7 @@ pub fn gc_boundary(ar: &mut Arena, st: &mut MState, roots: &[Loc], saved: &[Loc]
         }
         r += 1;
     }
-    gc_filter_facts(ar, st, &carry);
+    gc_filter_facts(ar, st, roots, &carry);
     if ok {
         Some(carry)
     } else {
@@ -1580,11 +1580,14 @@ fn mem_locs(ls: &[Loc]) -> Vec<(u32, u8)> {
 }
 
 /// The facts of `st.tags` / `st.terms` / `st.sizes` that survive a collection (after its register
-/// rule, before the epoch changes): only those about a GC-stable node or a root value the
-/// collection keeps (a node still held by a register, or by a carried memory word `carry`; the
-/// collector copies a root's object whole, so its tag and header arity stay). A fact about any
-/// other node may be about a value the collection freed, and is dropped.
-pub fn gc_filter_facts(ar: &Arena, st: &mut MState, carry: &[(u32, u8, u32)]) {
+/// rule, before the epoch changes). A tag fact (a fact about a word) survives for a GC-stable
+/// node or a node still held by a register or a carried memory word `carry`. A term
+/// (`st.terms`) and its size fact survive only for a `Val` a root keeps (a root register or a
+/// carried root slot): the collector relocates a root and copies its object whole, so its header
+/// arity stays and its new word is the root's. A GC-stable term that no root holds (a barrier's
+/// `Fresh` result in a saved register) keeps its pre-collection word, which may point at a block
+/// the collection freed and the allocator reuses, so it is no longer a term (SEP clause 3).
+pub fn gc_filter_facts(ar: &Arena, st: &mut MState, roots: &[Loc], carry: &[(u32, u8, u32)]) {
     let epoch = st.epoch;
     let mut tags: Vec<(u32, u64)> = Vec::new();
     let mut i = 0;
@@ -1597,7 +1600,7 @@ pub fn gc_filter_facts(ar: &Arena, st: &mut MState, carry: &[(u32, u8, u32)]) {
     let mut terms: Vec<u32> = Vec::new();
     let mut j = 0;
     while j < st.terms.len() {
-        if gc_keeps_node(ar, st, carry, st.terms[j], epoch) {
+        if root_keeps_val(ar, st, roots, carry, st.terms[j]) {
             terms.push(st.terms[j]);
         }
         j += 1;
@@ -1605,7 +1608,7 @@ pub fn gc_filter_facts(ar: &Arena, st: &mut MState, carry: &[(u32, u8, u32)]) {
     let mut sizes: Vec<(u32, i64)> = Vec::new();
     let mut k = 0;
     while k < st.sizes.len() {
-        if gc_keeps_node(ar, st, carry, st.sizes[k].0, epoch) {
+        if root_keeps_val(ar, st, roots, carry, st.sizes[k].0) {
             sizes.push(st.sizes[k]);
         }
         k += 1;
@@ -1613,6 +1616,30 @@ pub fn gc_filter_facts(ar: &Arena, st: &mut MState, carry: &[(u32, u8, u32)]) {
     st.tags = tags;
     st.terms = terms;
     st.sizes = sizes;
+}
+
+/// Is `x` a `Val` a root keeps across the collection: held by a root register (`roots`) or by a
+/// carried root slot (`carry`)?
+fn root_keeps_val(ar: &Arena, st: &MState, roots: &[Loc], carry: &[(u32, u8, u32)], x: u32) -> bool {
+    if !matches!(ar.get(x), Node::Val(_)) {
+        return false;
+    }
+    let mut held = false;
+    let mut r = 0;
+    while r < st.regs.len() {
+        if st.regs[r].1 == x && loc_in(roots, &Loc::Reg(st.regs[r].0)) {
+            held = true;
+        }
+        r += 1;
+    }
+    let mut c = 0;
+    while c < carry.len() {
+        if carry[c].2 == x {
+            held = true;
+        }
+        c += 1;
+    }
+    held
 }
 
 /// Does node `x` survive the collection: GC-stable, or held by a register or a carried word?
@@ -2539,6 +2566,38 @@ mod tests {
     /// A kept location's node must not depend on the heap the GC moves: an interior pointer
     /// into a value or a current-epoch load is refused, frame / context arithmetic and an
     /// earlier-epoch load are not.
+    /// SEP clause 3 across a collection: a term survives only as a `Val` a root keeps. A barrier's
+    /// `Fresh` result in a saved (non-root) register is GC-stable and keeps its node, but not its
+    /// term status or size: after the Gc step its old word is no `RG_HEAP` base. A `Val` term in
+    /// a root register stays a term.
+    #[test]
+    fn gc_step_keeps_terms_only_for_root_vals() {
+        let mut ar = Arena::new();
+        let f = ar.fresh();
+        let v = ar.val(1);
+        let mut st = MState::new();
+        reg_set(&mut st, 3, f);
+        reg_set(&mut st, 4, v);
+        for t in [f, v] {
+            st.terms.push(t);
+            st.tags.push((t, crate::abi::TAG_PRIMARY_LIST));
+            st.sizes.push((t, 3));
+        }
+        let k7 = ar.imm(7);
+        let f_tail = ar.intern(Node::Add(f, k7));
+        let v_tail = ar.intern(Node::Add(v, k7));
+        assert_eq!(region_of(&ar, &st, f_tail, 8), RG_HEAP);
+        assert!(apply_gc(&mut ar, &mut st, &[Loc::Reg(4)], &[Loc::Reg(3)], 0));
+        // The saved register keeps its GC-stable `Fresh` node, which is no longer a term.
+        assert_eq!(reg_get(&mut ar, &mut st, 3), f);
+        assert!(!st.terms.contains(&f));
+        assert!(!st.sizes.iter().any(|(x, _)| *x == f));
+        assert_eq!(region_of(&ar, &st, f_tail, 8), RG_NONE);
+        // The root's `Val` stays a term, with its object's facts.
+        assert!(st.terms.contains(&v));
+        assert_eq!(region_of(&ar, &st, v_tail, 8), RG_HEAP);
+    }
+
     #[test]
     fn gc_stable_refuses_heap_dependent_words() {
         let mut ar = Arena::new();
