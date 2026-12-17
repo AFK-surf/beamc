@@ -145,9 +145,8 @@ theorem old_get (pre : A <+: A') {i : Nat} (il : i < A.length) : A'[i]? = A[i]? 
   obtain ⟨t, rfl⟩ := pre; exact List.getElem?_append_left il
 
 /-- **`PathVal.extend`** (the obligation `Coh.lean:16` names): a valuation of an arena extends to
-an extension by non-value nodes whose machine children are earlier. -/
+an extension whose machine children are earlier (new value nodes are not live). -/
 theorem PathVal.extend (pre : A <+: A') (bd : A'.length ≤ 4294967295) (kids : KidsBelow A')
-    (words : ∀ j w, A.length ≤ j → A'[j]? = some w → isValueNode w = false)
     (pv : PathVal A E ρ) : PathVal A' (extEnv E A.length) (extV A' E ρ A.length) := by
   -- the three cases of a node index
   have nodeCase : ∀ {i : Nat} {w : WNode}, A'[i]? = some w →
@@ -464,7 +463,7 @@ theorem Ok.growWords {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym
   obtain ⟨Ew, ρ, pv, hep, vs, lt, ll, lslt, alv, inner⟩ := h.2.2 step0 lit0 pol0 ep e
   have hn : (wArena a).length = a.nodes.val.length := by simp [wArena]
   have bdw : (wArena a').length ≤ 4294967295 := by simpa [wArena] using wf.2
-  have pv' := PathVal.extend g.wpre bdw kids g.wwords pv
+  have pv' := PathVal.extend g.wpre bdw kids pv
   rw [hn] at pv'
   have hold : ∀ x, x < a.nodes.val.length →
       extV (wArena a') Ew ρ a.nodes.val.length x = ρ x := fun x hx => extV_old (.inl hx)
@@ -479,6 +478,110 @@ theorem Ok.growWords {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym
       Nat.lt_of_lt_of_le (alv e1 he hep1 x hx).2 len⟩, fun st l p e2 => ?_⟩
   obtain ⟨l1, ls, litlt⟩ := inner st l p e2
   refine ⟨?_, LiveSub.growW g h.1 bdN litlt ls, Nat.lt_of_lt_of_le litlt len⟩
+  unfold LitTrue; rw [hold _ litlt]; exact l1
+
+
+/-! ## `Ok` across a typed growth (value and word nodes) -/
+
+theorem old_of_pre (pre : a.nodes.val <+: a'.nodes.val) {i : Nat} (hi : i < a.nodes.val.length) :
+    (wArena a')[i]? = (wArena a)[i]? := by
+  obtain ⟨t, ht⟩ := pre
+  simp only [wArena, List.getElem?_map, ← ht, List.getElem?_append_left hi]
+
+theorem wpre_of_pre (pre : a.nodes.val <+: a'.nodes.val) : wArena a <+: wArena a' := by
+  obtain ⟨t, ht⟩ := pre
+  exact ⟨t.map ofExtractedLeaf, by simp [wArena, ← ht]⟩
+
+theorem absPre_of_pre (pre : a.nodes.val <+: a'.nodes.val) : absArena a <+: absArena a' := by
+  obtain ⟨t, ht⟩ := pre
+  exact ⟨t.map BeamcProofs.SsaSym.Ext.absNode, by simp [absArena, ← ht]⟩
+
+theorem reaches_oldP (pre : a.nodes.val <+: a'.nodes.val) (k : KidsIn a)
+    (bd : a'.nodes.val.length ≤ BeamcProofs.SsaSym.NONE)
+    {r z : Nat} (hr : r < a.nodes.val.length)
+    (h : BeamcProofs.CertCheck.Live.Reaches (wArena a') r z) :
+    (z < a.nodes.val.length ∧ BeamcProofs.CertCheck.Live.Reaches (wArena a) r z) ∨ (wArena a')[z]? = none := by
+  induction h with
+  | refl => exact .inl ⟨hr, Relation.ReflTransGen.refl⟩
+  | tail _ hk ih =>
+    obtain ⟨w, hw, hv, kk, hkk, rfl⟩ := hk
+    rcases ih with ⟨hb, rb⟩ | hnone
+    · rw [old_of_pre pre hb] at hw
+      by_cases hn : kk = ssa_sym.sym.NONE
+      · right
+        subst hn
+        simp only [wArena, List.getElem?_map, Option.map_eq_none_iff]
+        apply List.getElem?_eq_none
+        have := BeamcProofs.SsaSym.Ext.none_val
+        simp only [BeamcProofs.SsaSym.W.u] at *
+        omega
+      · have lt := k _ w hw kk hkk hn
+        exact .inl ⟨by simp only [BeamcProofs.SsaSym.W.u]; omega,
+          Relation.ReflTransGen.tail rb ⟨w, hw, hv, kk, hkk, rfl⟩⟩
+    · rw [hnone] at hw; cases hw
+
+theorem LiveSub.growP (pre : a.nodes.val <+: a'.nodes.val) (k : KidsIn a)
+    (bd : a'.nodes.val.length ≤ BeamcProofs.SsaSym.NONE)
+    {E : WEnv} {r : Std.U32}
+    (hr : r.val < a.nodes.val.length) (h : LiveSub E a r) :
+    LiveSub (extEnv E a.nodes.val.length) a' r := by
+  intro z hz hzv
+  rcases reaches_oldP pre k bd hr hz with ⟨zl, rz⟩ | hn
+  · rw [old_of_pre pre zl] at hzv
+    exact ⟨h z rz hzv, zl⟩
+  · rw [hn] at hzv; cases hzv
+
+theorem ValSem.growT (pre : a.nodes.val <+: a'.nodes.val) {f : BeamcCore.Opt.ssa.SsaFunction}
+    {V : BeamcProofs.SsaSym.Env} {E : WEnv} (vs : ValSem f V a E)
+    (typed : BeamcProofs.SsaSym.TypedOps f (absArena a'))
+    (dty : ∀ i t v, BeamcProofs.SsaSym.laneOf f (absArena a') i = some t →
+      BeamcProofs.SsaSym.denote (absArena a') V i = some v → BeamcProofs.SsaSym.valLane v = t) :
+    ValSem f V a' (extEnv E a.nodes.val.length) where
+  sem i t v hv := by
+    change (if i < a.nodes.val.length then E.valNode i else none) = some (t, v) at hv
+    split at hv
+    · rename_i il
+      have il' : i < (absArena a).length := by simpa [absArena] using il
+      have same : a'.nodes.val[i]? = a.nodes.val[i]? := by
+        obtain ⟨t, ht⟩ := pre; rw [← ht, List.getElem?_append_left il]
+      obtain ⟨hl, hf, hnf⟩ := vs.sem i t v hv
+      refine ⟨hl, fun e => ?_, fun e => ?_⟩
+      · rw [same] at e
+        obtain ⟨b, hb, hd⟩ := hf e
+        exact ⟨b, hb, by rw [BeamcProofs.SsaSym.denoteFails_prefix V (absPre_of_pre pre) il']; exact hd⟩
+      · rw [same] at e
+        rw [BeamcProofs.SsaSym.denote_prefix V (absPre_of_pre pre) i il']
+        exact hnf e
+    · cases hv
+  typed := typed
+  denoteTyped := dty
+
+/-- **`Ok` across a typed growth**: any growth of the arena (value or word nodes) keeps `Ok` when the
+grown arena has its machine children earlier (`KidsIn`), is well formed (`ArenaWF`) and typed
+(`TypedOps`), and the environment is typed (`EnvTyped`). New value nodes are not live. -/
+theorem Ok.growTyped {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env}
+    {q : certcheck_mach.path_check.P} (pre : a.nodes.val <+: a'.nodes.val) (kids : KidsIn a')
+    (wf : ArenaWF a') (typed : BeamcProofs.SsaSym.TypedOps f (absArena a'))
+    (envT : BeamcProofs.SsaSym.EnvTyped f V) (h : Ok f V a q) : Ok f V a' q := by
+  refine ⟨kids, wf, fun step0 lit0 pol0 ep e => ?_⟩
+  obtain ⟨Ew, ρ, pv, hep, vs, lt, ll, lslt, alv, inner⟩ := h.2.2 step0 lit0 pol0 ep e
+  have hn : (wArena a).length = a.nodes.val.length := by simp [wArena]
+  have bdw : (wArena a').length ≤ 4294967295 := by simpa [wArena] using wf.2
+  have pv' := PathVal.extend (wpre_of_pre pre) bdw kids pv
+  rw [hn] at pv'
+  have hold : ∀ x, x < a.nodes.val.length →
+      extV (wArena a') Ew ρ a.nodes.val.length x = ρ x := fun x hx => extV_old (.inl hx)
+  have len := pre.length_le
+  have bdN : a'.nodes.val.length ≤ BeamcProofs.SsaSym.NONE := wf.2
+  refine ⟨extEnv Ew a.nodes.val.length, extV (wArena a') Ew ρ a.nodes.val.length, pv', hep,
+    ValSem.growT pre vs typed (BeamcProofs.SsaSym.denoteTyped_of_envTyped envT typed wf.1),
+    BeamcProofs.RouteB.Checker.MachInv.LitsTrue.extend lt lslt hold,
+    fun p hp => LiveSub.growP pre h.1 bdN (lslt p hp) (ll p hp),
+    fun p hp => Nat.lt_of_lt_of_le (lslt p hp) len,
+    fun e1 he hep1 x hx => ⟨⟨(alv e1 he hep1 x hx).1, (alv e1 he hep1 x hx).2⟩,
+      Nat.lt_of_lt_of_le (alv e1 he hep1 x hx).2 len⟩, fun st l p e2 => ?_⟩
+  obtain ⟨l1, ls, litlt⟩ := inner st l p e2
+  refine ⟨?_, LiveSub.growP pre h.1 bdN litlt ls, Nat.lt_of_lt_of_le litlt len⟩
   unfold LitTrue; rw [hold _ litlt]; exact l1
 
 end BeamcProofs.RouteB.Cut.Word
