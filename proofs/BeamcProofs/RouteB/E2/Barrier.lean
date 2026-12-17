@@ -12,7 +12,7 @@ The producer half of the E2 lemmas for the barrier patterns (P1's rule 6 interfa
 * **T9 `CallRt Send`**: one `Barrier B_SEND [] [pid, msg]` step, `pid` / `msg` read from
   `ri.args[1]` / `ri.args[2]` (`reg`), the writes `call_clobbers [cret]`.
 * **T13 `CallRt BifCmp`** (BIFCMP-FLOAT-NOT-BARRIER): one `Barrier B_BIFCMP [exact] [a, b, e] []`
-  step, the writes `call_clobbers [cret]` with the first (`cret`) one's value replaced by the node
+  step, the writes `call_clobbers_pinned_kept [cret]` with the first (`cret`) one's value replaced by the node
   `term_cmp_seg exact a b`, `exact ∈ {0, 1}` the constant the op before loads into `ri.args[3]`
   (`const_before`), `e` that register's node.
 * **T8 `CallFunc` on the direct-BIF thunk** (`one_op_callBifDirect`, `call_bif_direct_ok`): one
@@ -137,7 +137,7 @@ theorem one_op_send {k : Std.U32}
 
 /-- **T13 `CallRt BifCmp`** (BIFCMP-FLOAT-NOT-BARRIER): one `Barrier B_BIFCMP [exact] [a, b, e] []`
 step (`e` the node of `ri.args[3]`, the flag register) whose writes are the clobbers of a call
-returning in `cret`, the first (`cret`'s) one carrying the node `term_cmp_seg exact a b`;
+returning in `cret` that keeps `heap` / `reds` (`call_clobbers_pinned_kept`, BIFCMP-ROW-TRUSTED 4), the first (`cret`'s) one carrying the node `term_cmp_seg exact a b`;
 `exact ∈ {0, 1}` is the constant loaded into `ri.args[3]` before the op (`const_before`). -/
 theorem one_op_bifCmp {k : Std.U32}
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallRt .BifCmp k) pos sp start on_path
@@ -149,7 +149,7 @@ theorem one_op_bifCmp {k : Std.U32}
       mach_verify.segprod.reg p ar a1 sp = ok (x, ar1) ∧
       mach_verify.segprod.reg p ar1 a2 sp = ok (y, ar2) ∧
       mach_verify.segprod.reg p ar2 a3 sp = ok (z, ar3) ∧
-      mach_verify.segprod.call_clobbers p ar3
+      mach_verify.segprod.call_clobbers_pinned_kept p ar3
         (Array.to_slice (Array.make 1#usize [UScalar.cast .U32 p.ri.cret])) = ok (ws, ar4) ∧
       ∃ e : Std.U32, ((e = 0#u32 ∧ ex = 0#u64) ∨ (e = 1#u32 ∧ ex = 1#u64)) ∧
       certcheck_mach.term_cmp_seg e x y = ok n ∧ ssa_sym.sym.Arena.intern ar4 n = ok (i4, ar') ∧

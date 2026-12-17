@@ -93,6 +93,11 @@ pub const ERR_GC_ROOTS: u16 = 22;
 /// frame size or not at stack offset 0, a `FrameExit` not of the frame size or not at offset
 /// `-frame_size`, or a function that saves CSRs with no frame.
 pub const ERR_FRAME: u16 = 23;
+/// The non-tail packed-MFA resolver (`ApplyMfaPacked` not in `TailMfa` shape): refused until it is
+/// modelled as the call it is (a barrier, the CallRt-row line). `beamrt_apply_mfa_packed_thunk`
+/// may run a cached BIF / NIF on the OS stack, so the heap top and reductions can move; a
+/// `Float` step does not describe that call (RULES T8-PACKED-RESOLVER-REFUSED).
+pub const ERR_PACKED_MFA_NONTAIL: u16 = 24;
 
 /// A short name of refusal `c` (census tables).
 pub fn err_name(c: u16) -> &'static str {
@@ -118,6 +123,7 @@ pub fn err_name(c: u16) -> &'static str {
         ERR_CALLRT => "op:CallRt",
         ERR_BIFCMP_EXACT => "bifcmp-exact-not-constant",
         ERR_FRAME => "frame-unpaired",
+        ERR_PACKED_MFA_NONTAIL => "packed-mfa-nontail",
         _ => "op",
     }
 }
@@ -167,6 +173,7 @@ struct Regs {
     s1: u8,
     sp: u8,
     ctx: u8,
+    reds: u8,
     heap: u8,
     cret: u8,
     fs0: u8,
@@ -183,6 +190,7 @@ fn regs_of(ri: &RegInfo) -> Regs {
         s1: ri.s1,
         sp: ri.sp,
         ctx: ri.ctx,
+        reds: ri.reds,
         heap: ri.heap,
         cret: ri.cret,
         fs0: ri.fs0,
@@ -576,15 +584,15 @@ fn saved_csrs(mf: &PhysMachFunction) -> Vec<u32> {
     out
 }
 
-/// What a call leaves NONE in: every register the C ABI lets a callee change, except `keep`:
-/// the caller-saved allocatable GPRs, the scratch GPRs `s0` / `s1`, the allocatable FP
-/// registers and the FP scratch registers `fs0` / `fs1` (System V: all of xmm0..15 are
-/// caller-saved). Not the pinned registers (`sp`, `ctx`, `reds`, `heap`: every runtime entry
-/// restores them) nor the callee-saved ones. RULES.md `CALL-CLOBBERS-ALL-CALLER-SAVED`: a
-/// register outside this set is kept across the call by the checker, so it must be one the callee
-/// cannot change (before, `s0` / `s1` and the FP registers were kept, and BifCmp's thunk uses
-/// r10 / r11 as temporaries).
-fn push_caller_saved_none(p: &Prod, ws: &mut Vec<Write>, keep: &[u32]) {
+/// What a call leaves NONE in: every register the callee may change, except `keep`: the
+/// caller-saved allocatable GPRs, the scratch GPRs `s0` / `s1`, the allocatable FP registers and
+/// the FP scratch registers `fs0` / `fs1` (System V: all of xmm0..15 are caller-saved), and, unless
+/// `pinned_kept`, the pinned `heap` (r13) and `reds` (r14): compiled code and allocating runtime
+/// entries return with them changed. `pinned_kept` only for an entry whose row is shown to return
+/// them unchanged (today `BifCmp`, BIFCMP-ROW-TRUSTED 4). Never written: the callee-saved
+/// registers, `sp` and `ctx`. RULES.md `CALL-CLOBBERS-ALL-CALLER-SAVED`: the checker keeps across
+/// a step every register the step does not write.
+fn push_caller_saved_none(p: &Prod, ws: &mut Vec<Write>, keep: &[u32], pinned_kept: bool) {
     let mut j = 0;
     while j < p.ri.pool.len() {
         let r = p.ri.pool[j] as u32;
@@ -617,6 +625,10 @@ fn push_caller_saved_none(p: &Prod, ws: &mut Vec<Write>, keep: &[u32]) {
     if !has_u32(keep, f1) {
         ws.push(Write { loc: Loc::Reg(f1), val: NONE });
     }
+    if !pinned_kept {
+        ws.push(Write { loc: Loc::Reg(p.ri.heap as u32), val: NONE });
+        ws.push(Write { loc: Loc::Reg(p.ri.reds as u32), val: NONE });
+    }
 }
 
 /// One `Float` step before a runtime yield / GC / stack-growth call: the C call clobbers every
@@ -625,7 +637,10 @@ fn push_caller_saved_none(p: &Prod, ws: &mut Vec<Write>, keep: &[u32]) {
 /// caller-saved register is overwritten too).
 fn push_rt_clobbers(p: &mut Prod, first: &mut u32, prev: &mut u32, keep: &[u32]) -> Result<(), u16> {
     let mut ws: Vec<Write> = Vec::new();
-    push_caller_saved_none(p, &mut ws, keep);
+    // `heap` / `reds` are not written here: the `Gc` step that follows (the stub's call) saves
+    // only the callee-saved registers, so it rebinds them fresh itself, and this Float step is
+    // checked by `apply_writes`, where a `heap` write must rise (`heap_reg_rises`).
+    push_caller_saved_none(p, &mut ws, keep, true);
     ws.push(flags_none());
     let i = push_step(p, StepKind::Float, ws)?;
     link(p, first, *prev, i);
@@ -718,7 +733,22 @@ fn call_clobbers(p: &Prod, ar: &mut Arena, rets: &[u32]) -> Vec<Write> {
         ws.push(Write { loc: Loc::Reg(rets[i]), val: placeholder });
         i += 1;
     }
-    push_caller_saved_none(p, &mut ws, rets);
+    push_caller_saved_none(p, &mut ws, rets, false);
+    ws.push(flags_none());
+    ws
+}
+
+/// `call_clobbers` for an entry whose row returns `heap` / `reds` unchanged (today only `BifCmp`,
+/// BIFCMP-ROW-TRUSTED 4): the same writes but those two.
+fn call_clobbers_pinned_kept(p: &Prod, ar: &mut Arena, rets: &[u32]) -> Vec<Write> {
+    let mut ws = Vec::new();
+    let placeholder = ar.imm(0);
+    let mut i = 0;
+    while i < rets.len() {
+        ws.push(Write { loc: Loc::Reg(rets[i]), val: placeholder });
+        i += 1;
+    }
+    push_caller_saved_none(p, &mut ws, rets, true);
     ws.push(flags_none());
     ws
 }
@@ -1480,17 +1510,8 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
                 link(p, first, *prev, e);
                 return Ok(Op::Done);
             }
-            // The resolved code address: a clobber (no machine tree describes it).
-            let cret = p.ri.cret as u32;
-            let mut ws = Vec::new();
-            ws.push(Write { loc: Loc::Reg(cret), val: NONE });
-            let rest = call_clobbers(p, ar, &[]);
-            let mut i = 0;
-            while i < rest.len() {
-                ws.push(rest[i].clone());
-                i += 1;
-            }
-            Ok(Op::Step(StepKind::Float, ws))
+            // The non-tail resolver: refused (`ERR_PACKED_MFA_NONTAIL`).
+            Err(ERR_PACKED_MFA_NONTAIL)
         }
         MachOp::CallInd { .. } => {
             let (m, f, n) = match p.resolved {
@@ -1576,7 +1597,7 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
         // `Barrier { B_BIFCMP, [exact], [a, b, e] }` (`e` the flag register's word), a target-only
         // epoch boundary (BIFCMP-FLOAT-NOT-BARRIER); its writes: `cret` the comparison
         // (`TermCmp`, resolved before the boundary), the other caller-saved registers and the
-        // flags clobbered.
+        // flags clobbered, `heap` / `reds` kept (`call_clobbers_pinned_kept`, BIFCMP-ROW-TRUSTED 4).
         MachOp::CallRt { sym: RtSym::BifCmp, .. } => {
             let exact = match const_before(mf, pos, p.ri.args[3]) {
                 Some(0) => 0,
@@ -1588,7 +1609,7 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
             // The flag register's node too, so the flag can be read off the segment's state.
             let e = reg(p, ar, p.ri.args[3], s);
             let cret = p.ri.cret as u32;
-            let mut ws = call_clobbers(p, ar, &[cret]);
+            let mut ws = call_clobbers_pinned_kept(p, ar, &[cret]);
             ws[0].val = ar.intern(term_cmp_seg(exact, a, b));
             let mut args = Vec::new();
             args.push(a);
@@ -2355,6 +2376,25 @@ mod tests {
         let rbp = ar.intern(in_mem(s8, 8));
         assert!(reload.writes.contains(&Write { loc: Loc::Reg(3), val: rbx }));
         assert!(reload.writes.contains(&Write { loc: Loc::Reg(5), val: rbp }));
+    }
+
+    /// The non-tail packed-MFA resolver (`ApplyMfaPacked` then `CallInd`, not `TailMfa`) is
+    /// refused by its own code, not through a later rule (Fable 12-17 23:05).
+    #[test]
+    fn nontail_packed_mfa_resolver_is_refused() {
+        let packed: u64 = 1 | (2 << 16);
+        let ops = alloc::vec![
+            MachOp::FrameEnter { frame: 16 },
+            MachOp::MovRI { dst: 6, imm: packed },
+            MachOp::CallFunc { func: THUNK_APPLY_MFA_PACKED, safepoint: 0 },
+            MachOp::CallInd { reg: 0, safepoint: 0 },
+            MachOp::FrameExit { frame: 16 },
+            MachOp::Ret,
+        ];
+        let m = mf(ops, 16, 1, alloc::vec![MachSafepoint { line: 0, roots: Vec::new() }]);
+        let mut ar = Arena::new();
+        assert_eq!(produce(&mut ar, &m, Target::LinuxX86_64, 1, &[], &[]).err(), Some(ERR_PACKED_MFA_NONTAIL));
+        assert_eq!(err_name(ERR_PACKED_MFA_NONTAIL), "packed-mfa-nontail");
     }
 
     fn heap_check_fn(words: u64) -> PhysMachFunction {
