@@ -1,6 +1,7 @@
 import BeamcProofs.Sim.BeamToSsa.LiftF0Compact
 import BeamcProofs.Sim.BeamToSsa.LiftF0Split
 import BeamcProofs.Sim.BeamToSsa.LiftAdmit
+import BeamcProofs.Opt.EscapeLoop
 
 /-! The lifter's emitters on instructions of the F0 fragment: they append only
 F0 rows, write only `Return`, tail-call, `Raise` (at `func_info`) or jump
@@ -704,6 +705,119 @@ theorem lift_data_consGet_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput)
       obtain rfl := Result.ok_injective run
       exact first
 
+/-- What `Slice.index_usize` returns is the slice's element there. -/
+private theorem slice_index_eq {α : Type} {l : Slice α} {k : Usize} {x : α}
+    (h : Slice.index_usize l k = ok x) : l.val[k.val]? = some x := by
+  unfold Slice.index_usize at h
+  rcases hx : l.val[k.val]? with _ | y
+  · have : l[k]? = l.val[k.val]? := rfl
+    rw [this, hx] at h; simp at h
+  · have : l[k]? = l.val[k.val]? := rfl
+    rw [this, hx] at h
+    rw [Result.ok_injective h]
+
+private theorem slice_index_mem {α : Type} {l : Slice α} {k : Usize} {x : α}
+    (h : Slice.index_usize l k = ok x) : x ∈ l.val :=
+  List.mem_of_getElem? (slice_index_eq h)
+
+/-- `read_list` over F0 sources (`put_tuple2`'s element list): every read is `read_f0`. -/
+theorem read_list_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (l : Slice beam.BeamArg)
+    (at' : Usize) (src : ∀ b ∈ l.val, F0Src b) (good : Good direct avoid rows s) :
+    Post (FnLift.read_list s input l at') (fun out => Steps direct avoid rows s out.2) := by
+  rintro ⟨res, after⟩ run
+  simp only [FnLift.read_list] at run
+  unfold FnLift.read_list_loop at run
+  refine BeamcProofs.Opt.Escape.loop_success _ (fun x => Steps direct avoid rows s x.1)
+    (fun y => Steps direct avoid rows s y.2) ?_ ?_ _ _ (Steps.refl good) run
+  · rintro ⟨self, v, i⟩ ⟨self', v', i'⟩ held step
+    simp only [FnLift.read_list_loop.body] at step
+    split at step
+    · obtain ⟨arg, argAt, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨r, after'⟩, readRun, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨cf, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      have readSteps := held.trans (read_f0 self _ arg at' (src arg (by first | exact slice_index_mem argAt | (obtain ⟨i, e⟩ := vidx_ok _ _ _ argAt; exact e ▸ List.getElem_mem i))) held.1 _ readRun)
+      cases cf with
+      | Continue val =>
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        have same := Result.ok_injective step
+        simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at same
+        obtain ⟨rfl, _, _⟩ := same
+        exact readSteps
+      | Break residual =>
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        cases Result.ok_injective step
+    · cases Result.ok_injective step
+  · rintro ⟨self, v, i⟩ ⟨r, final'⟩ held step
+    simp only [FnLift.read_list_loop.body] at step
+    split at step
+    · obtain ⟨arg, argAt, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨r', after'⟩, readRun, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨cf, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      have readSteps := held.trans (read_f0 self _ arg at' (src arg (by first | exact slice_index_mem argAt | (obtain ⟨i, e⟩ := vidx_ok _ _ _ argAt; exact e ▸ List.getElem_mem i))) held.1 _ readRun)
+      cases cf with
+      | Continue val =>
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        cases Result.ok_injective step
+      | Break residual =>
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        have same := Result.ok_injective step
+        simp only [ControlFlow.done.injEq, Prod.mk.injEq] at same
+        obtain ⟨_, rfl⟩ := same
+        exact readSteps
+    · have same := Result.ok_injective step
+      simp only [ControlFlow.done.injEq, Prod.mk.injEq] at same
+      obtain ⟨_, rfl⟩ := same
+      exact held
+
+/-- `put_tuple2` (164) in `lift_data`: read the element list, allocate, emit one `MakeTuple`,
+write. -/
+theorem lift_data_tupleMake_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (a : Slice beam.BeamArg)
+    (idx : Usize) (items : alloc.vec.Vec beam.BeamArg) (listAt : a.val[1]? = some (.List items))
+    (src : ∀ b ∈ items.val, F0Src b) (good : Good direct avoid rows s) :
+    Post (FnLift.lift_data s input a 164#u16 idx) (fun out => Steps direct avoid rows s out.2) := by
+  rintro out run
+  simp only [FnLift.lift_data] at run
+  obtain ⟨ba, baAt, run⟩ := (bind_eq_ok _ _ _).mp run
+  have baEq : ba = .List items := by
+    first
+      | (have at1 := slice_index_eq baAt
+         rw [show (1#usize : Usize).val = 1 from rfl, listAt] at at1
+         exact (Option.some.inj at1).symm)
+      | (obtain ⟨inside, e⟩ := vidx_ok _ _ _ baAt
+         have at1 : _ = some ba := (e ▸ List.getElem?_eq_getElem inside)
+         rw [show (1#usize : Usize).val = 1 from rfl] at at1
+         rw [listAt] at at1
+         exact (Option.some.inj at1).symm)
+  subst baEq
+  obtain ⟨sl, slRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have slEq : sl.val = items.val := by
+    simp only [ssa.lift.list_of] at slRun
+    obtain rfl := Result.ok_injective slRun
+    first | rfl | simp [BeamcProofs.Ssa.deref_val]
+  obtain ⟨⟨r, s1⟩, readRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have first := read_list_f0 s input sl idx (fun b mem => src b (slEq ▸ mem)) good _ readRun
+  obtain ⟨cf, cfRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases r with
+  | Ok val =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+    obtain rfl := Result.ok_injective cfRun
+    reduce_at run
+    obtain ⟨⟨d, s2⟩, valRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    have second := first.trans (new_val_steps s1 _ first.1 _ valRun)
+    simp only [lift, bind_ok, ssa.lift.make_tuple_instr] at run
+    obtain ⟨s3, emitRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    have third := second.trans (emit_f0 s2 _ (by simp [F0Emit]) second.1 _ emitRun)
+    exact write_tail_steps input a 0#usize d idx third run
+  | Err _ =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+    obtain rfl := Result.ok_injective cfRun
+    reduce_at run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain rfl := Result.ok_injective run
+    exact first
+
 /-! ## One instruction (the `emits` field of the admission table)
 
 `EmitOk spec`: the lifter's dispatcher on an instruction of `spec`'s opcode and shape keeps the
@@ -958,10 +1072,18 @@ theorem emit_getTl : EmitOk specGetTl := by
   emit_data (lift_data_consGet_f0 s input _ idx false
     (fun b at0 => by simp [BeamcProofs.Ssa.deref_val, args] at at0; subst at0; simp [F0Src]) good)
 
+theorem emit_tupleMake : EmitOk specTupleMake := by
+  emit_start
+  have h : ins.opcode = 164#u16 := UScalar.eq_of_val_eq (by simpa [specTupleMake] using op)
+  obtain ⟨_, items, args, elems⟩ := shape
+  rw [h] at run
+  reduce_at run
+  emit_data (lift_data_tupleMake_f0 s input _ idx items (by simp [BeamcProofs.Ssa.deref_val, args]) elems good)
+
 /-- **The `emits` field of every entry.** -/
 theorem emits_all : ∀ spec ∈ admittedSpecs, EmitOk spec :=
   forall_spec emit_label emit_funcInfo emit_intCodeEnd emit_call emit_callLast emit_callOnly emit_return
-    emit_move emit_callExtOnly emit_line emit_testHeap emit_tupleGet emit_getHd emit_getTl
+    emit_move emit_callExtOnly emit_line emit_testHeap emit_tupleGet emit_getHd emit_getTl emit_tupleMake
 
 /-- One admitted instruction keeps the rows good and the frame. Only `func_info` raises, and only
 where the caller allows it. -/

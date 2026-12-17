@@ -34,12 +34,12 @@ def WidthOk (spec : LiftAdmit.OpSpec) : Prop :=
 
 /-- **The `width` field of every entry** (an opcode-only fact, one tactic for every entry). -/
 theorem width_all : ∀ spec ∈ LiftAdmit.admittedSpecs, WidthOk spec := by
-  refine LiftAdmit.forall_spec ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ <;>
+  refine LiftAdmit.forall_spec ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ <;>
   · intro m ins op
     simp only [LiftAdmit.specLabel, LiftAdmit.specFuncInfo, LiftAdmit.specIntCodeEnd, LiftAdmit.specCall,
       LiftAdmit.specCallLast, LiftAdmit.specCallOnly, LiftAdmit.specReturn, LiftAdmit.specMove,
       LiftAdmit.specCallExtOnly, LiftAdmit.specLine, LiftAdmit.specTestHeap, LiftAdmit.specTupleGet,
-    LiftAdmit.specGetHd, LiftAdmit.specGetTl] at op
+    LiftAdmit.specGetHd, LiftAdmit.specGetTl, LiftAdmit.specTupleMake] at op
     unfold Frontend.instructionWidth
     split <;> omega
 
@@ -95,6 +95,19 @@ structure F0TailBif {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core)
   /-- No module literal holds a native record (the narrow check's literal scan): a placed
   `move {literal, i}` reads the reference value of literal `i` (`LiftB0Literal.move_literal_ref`). -/
   recordFree : BeamcProofs.Sim.BeamToSsa.LiftLiteralValue.RecordFreeLiterals real.beam
+  /-- M1-X-NARROW (`NarrowRegisters.xNarrow_of_narrow`): at every frame placement the X area is at
+  most `MAX_REG` (`put_tuple2`'s site, `LiftB0Tuple.put_tuple2_site`). -/
+  xNarrow : ∀ {World : Type} [LiftMixed.ProgOf core] (runtime : Runtime World) (lifted : LiftSsaExt.Program)
+    (folded : LiftGuard.SourceProgram) (s t : FullMachine.Frame), Setting runtime core real lifted folded →
+    (site : LiftMixed.FramePlacement core s t) → site.state.lay.nx.val ≤ 1024
+  /-- READ-IMM-LINK, literals (`LiftLiteralSite.constLiterals` under
+  `NarrowLiterals.recordFreeLiterals_of_narrow`): the function's literal map agrees with the link. -/
+  literals : ∀ {World : Type} [LiftMixed.ProgOf core] (runtime : Runtime World) (lifted : LiftSsaExt.Program)
+    (folded : LiftGuard.SourceProgram) (s t : FullMachine.Frame), Setting runtime core real lifted folded →
+    (site : LiftMixed.FramePlacement core s t) →
+    ∀ (i : Nat) (id : U32) (v : FullVal), site.lifted.input.mc.lit_map.val[i]? = some id →
+      site.context.literals[i]? = some (some v) →
+      (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink core).literal id.val = some v
 
 /-- **`F0Only` at a placement (G3b, Front C).** Under the allowlist, the bytecode instruction at
 any frame placement of the real program is in the F0 fragment (the placement's module is one of

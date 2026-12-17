@@ -35,6 +35,8 @@ import BeamcProofs.Top.LiftLocalEntry
 import BeamcProofs.Top.DirectImports
 import BeamcProofs.Top.LiftDirectTails
 import BeamcProofs.Top.LiftLocalCallSite
+import BeamcProofs.Top.NarrowLiterals
+import BeamcProofs.Top.LiftLiteralSite
 
 /-! **`liftHop_f0_closed` (Front C, the narrow closure of the lift hop).** `liftHop_f0` with every
 F0 coverage input that is proved plugged in, and the allowlist facts (`F0Only`, `F0NoApply`,
@@ -139,7 +141,10 @@ theorem liftHop_f0_closed
   have noApplyBif := NarrowFacts.noApplyBif_of_narrow narrow
   have tailBif : F0TailBif real := ⟨bifTable, NarrowFacts.noTailApply_of_narrow narrow, noApplyBif,
     DirectImports.directImports_of_lift real, exportsNotBuiltin_real real uniqueIds narrow exactTable, codeFits,
-    NarrowLiterals.recordFreeLiterals_of_narrow narrow⟩
+    NarrowLiterals.recordFreeLiterals_of_narrow narrow,
+    fun _ _ _ _ _ setting site => NarrowRegisters.xNarrow_of_narrow setting narrow site,
+    fun runtime lifted folded s t setting site => LiftLiteralSite.constLiterals runtime core real lifted folded s t
+      setting (NarrowLiterals.recordFreeLiterals_of_narrow narrow) site⟩
   have f0Functions : F0Functions real := NarrowFacts.f0Functions_of_narrow real narrow
   have constTyped : ConstTyped core := NarrowFacts.constTyped_of_narrow narrow
   have noErlang : NoErlangModuleF0 real := NarrowFacts.noErlang_of_narrow real real.linkNames narrow

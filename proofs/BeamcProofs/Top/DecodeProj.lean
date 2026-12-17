@@ -1338,7 +1338,7 @@ local macro "proj_start" : tactic => `(tactic| (
   simp only [LiftAdmit.specLabel, LiftAdmit.specFuncInfo, LiftAdmit.specIntCodeEnd, LiftAdmit.specCall,
     LiftAdmit.specCallLast, LiftAdmit.specCallOnly, LiftAdmit.specReturn, LiftAdmit.specMove,
     LiftAdmit.specCallExtOnly, LiftAdmit.specLine, LiftAdmit.specTestHeap, LiftAdmit.specTupleGet,
-    LiftAdmit.specGetHd, LiftAdmit.specGetTl] at op shape
+    LiftAdmit.specGetHd, LiftAdmit.specGetTl, LiftAdmit.specTupleMake] at op shape
   subst hm
   set m := stripReflection d with hmDef
   obtain ⟨dv, hl, ops⟩ := decode_module_operands hd
@@ -1474,10 +1474,64 @@ theorem proj_getTl : ProjOk LiftAdmit.specGetTl := by
   exact lower_cons_get_isSome ctx pc ins r dst (.inr op) h (rng (.XReg r) (by simp [h]))
     (rng (.XReg dst) (by simp [h]))
 
+private theorem mapM_isSome' {α β : Type} {g : α → Option β} :
+    ∀ {xs : List α}, (∀ x ∈ xs, (g x).isSome) → (xs.mapM g).isSome
+  | [], _ => rfl
+  | x :: xs, all => by
+    obtain ⟨y, hy⟩ := Option.isSome_iff_exists.mp (all x List.mem_cons_self)
+    obtain ⟨ys, hys⟩ := Option.isSome_iff_exists.mp
+      (mapM_isSome' (xs := xs) (fun z hz => all z (List.mem_cons_of_mem _ hz)))
+    simp [List.mapM_cons, hy, hys]
+
+/-- The items of an operand list `check_args_ranges` accepted are in range. -/
+private theorem args_list_items {m : BeamModule} {defined : Slice Bool}
+    {args : Slice BeamArg} {depth : U32} {r : Unit}
+    (h : beam.validate.check_args_ranges m defined args depth = ok (.Ok r)) :
+    ∀ items, BeamArg.List items ∈ args.val → ∀ a ∈ items.val, ArgInRange m defined a := by
+  unfold beam.validate.check_args_ranges at h
+  obtain ⟨err, run, h⟩ := (bind_tc_ok_iff _ _ _).mp h
+  cases err with
+  | some ce => simp at h
+  | none =>
+    intro items member
+    obtain ⟨j, hj, found⟩ := List.getElem_of_mem member
+    have accepted := check_args_ranges_loop_none _ none 0#usize rfl run j hj (by simp)
+    rw [found] at accepted
+    exact check_arg_ranges_list_items accepted
+
+theorem proj_tupleMake : ProjOk LiftAdmit.specTupleMake := by
+  proj_start
+  obtain ⟨dst, items, h, elems⟩ := shape
+  have itemRng := args_list_items hr items (by simp [h])
+  refine lower_make_tuple_isSome ctx pc ins dst items op h (mapM_isSome' fun src mem => ?_)
+    (rng (.XReg dst) (by simp [h]))
+  have srcF0 := elems src mem
+  have srcRng := itemRng src mem
+  unfold Context.src
+  rw [hlink, hm, hlit]
+  cases src
+  all_goals first
+    | (exfalso; exact srcF0)
+    | skip
+  · simp [source, register, immediate]
+  · rename_i i
+    have hi : i.val < m.atoms.val.length := srcRng
+    obtain ⟨id, hid⟩ := Option.isSome_iff_exists.mp (atomId_isSome atomsIn hi)
+    simp [source, register, immediate, hid]
+  · have hr : _ < 1024 := srcRng
+    simp [source, register, hr]
+  · -- a module literal element: every literal of the module converts
+    rename_i i
+    have hi : i.val < m.literals.val.length := srcRng
+    obtain ⟨v, hv⟩ := litsTotal i.val hi
+    simp [source, register, immediate, hv]
+  · simp [source, register, immediate]
+
 /-- **The `projects` field of every entry.** -/
 theorem projects_all : ∀ spec ∈ LiftAdmit.admittedSpecs, ProjOk spec :=
   LiftAdmit.forall_spec proj_label proj_funcInfo proj_intCodeEnd proj_call proj_callLast proj_callOnly
     proj_return proj_move proj_callExtOnly proj_line proj_testHeap proj_tupleGet proj_getHd proj_getTl
+    proj_tupleMake
 
 /-- Every admitted instruction of a decoded module lowers under the reference front end. -/
 theorem lower_f0 (hd : beam.decode_module bytes = ok (.Ok d)) (hm : m = stripReflection d)
