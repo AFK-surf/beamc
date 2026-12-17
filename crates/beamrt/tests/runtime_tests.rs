@@ -1303,8 +1303,12 @@ fn compiled_resolver_falls_back_for_missing_code_and_other_fun_shapes() {
         let bytes = etf::encode(remote).expect("encode a remote fun");
         let decoded = etf::decode(&bytes, &mut wire).expect("decode an unavailable remote fun");
         let fun = from_nif(decoded, p.process());
+        // a remote fun of a module this image does not have: `error:undef` with OTP's frame
+        // `{Fun, Args, []}` (`error_handler:undefined_lambda/3`), not `0` with no exception
+        p.process().ctx.exc_class = abi::EXC_NONE;
         assert_eq!(resolve(p, fun, 1), 0);
-        assert_eq!(p.x(1), Eterm::small(67), "existing null-entry resolution copied captures");
+        assert_eq!(p.process().ctx.exc_class, abi::EXC_ERROR);
+        assert_eq!(format!("{}", Eterm(p.process().ctx.exc_reason)), "undef");
     });
     assert_eq!(r, "normal");
 }

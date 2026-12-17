@@ -463,7 +463,7 @@ fn name(term: Eterm) -> Result<&'static str, Exc> {
     atom::name(term.atom_id()).ok_or_else(Exc::badarg)
 }
 
-fn is_available(module: Eterm) -> bool {
+pub(crate) fn is_available(module: Eterm) -> bool {
     name(module).is_ok_and(|s| {
         NATIVE_PRELOADS.contains(&s)
             || (program::has_module(module.atom_id()) && crate::on_load::is_available(module))

@@ -1811,10 +1811,32 @@ fn resolve_local_fun(p: &mut Process, fun: Eterm, arity: u64) -> u64 {
         fail(p, Exc::system_limit());
         return 0;
     }
+    // A descriptor the ETF decoder interned for a lambda this image does not have
+    // (`program::resolve_fun_entry`, `code = 0`): no code to enter. Returning `0` without an
+    // exception would make the caller re-raise whatever exception was recorded before. As OTP
+    // 29's `error_handler:undefined_lambda/3` (kernel/src/error_handler.erl:118-128): the module
+    // present, the fun is still missing and `apply/2` raises `{badfun, Fun}`; the module absent
+    // (no code loading here), `crash/2` raises `error:undef` with the frame `{Fun, Args, []}`.
+    // "Present" is `code:module_loaded/1`'s answer (`code_reg::is_available`: the image's modules
+    // past `on_load`, and the runtime's native modules). A module of the image still behind its
+    // `on_load` hook is answered `undef` without asking the process's `error_handler` (OTP waits
+    // for the hook there): a deliberate simplification for that window.
+    let code = fe.code();
+    if code == 0 {
+        if crate::code_reg::is_available(Eterm(fe.module)) {
+            let r = heap::make_tuple(p, &[Eterm::from_atom(abi::ATOM_BADFUN), fun]);
+            fail(p, Exc::error(r));
+            return 0;
+        }
+        fail(p, Exc::error(Eterm::from_atom(abi::ATOM_UNDEF)));
+        let args = call_args(p, arity);
+        let frame = heap::make_tuple(p, &[fun, args, Eterm::NIL]);
+        return push_call_frame(p, frame);
+    }
     for i in 0..nfree {
         p.set_x(arity as usize + i, Eterm(fun.word(1 + i)));
     }
-    fe.code() as u64
+    code as u64
 }
 fn badarity(p: &mut Process, fun: Eterm, arity: u64) -> u64 {
     let args: Vec<Eterm> = (0..arity as usize).map(|i| p.x(i)).collect();
@@ -3285,6 +3307,32 @@ mod resolve_call_tests {
         assert!(reason.is_tuple() && reason.arity() == 2);
         assert_eq!(reason.tuple_elems()[0], Eterm::from_atom(abi::ATOM_BADFUN));
         assert_eq!(reason.tuple_elems()[1], non_fun);
+    }
+
+    #[test]
+    fn resolve_call_remote_fun_of_an_absent_module_raises_undef() {
+        let mut p = test_proc();
+        let m = crate::atom!("l1_remote_fun_mod");
+        let fe = crate::program::resolve_fun_entry(m, 1, 0, 7, 3, [0x5a; 16]);
+        assert_eq!(fe.code(), 0, "an unknown lambda interns a remote descriptor");
+        let fun = heap::make_fun(&mut p, fe, &[]);
+        p.set_x(0, Eterm::small(1));
+        // a stale exception that must not leak out as this call's
+        p.ctx.exc_class = abi::EXC_THROW;
+        p.ctx.exc_reason = Eterm::small(99).0;
+        let entry = resolve_call(&mut p, CallTarget::Fun(fun), 1);
+        assert_eq!(entry, 0);
+        assert_eq!(p.ctx.exc_class, abi::EXC_ERROR);
+        assert_eq!(Eterm(p.ctx.exc_reason), Eterm::from_atom(abi::ATOM_UNDEF));
+        // OTP `crash/2`'s frame `{Fun, Args, []}` heads the trace
+        let trace = Eterm(p.ctx.exc_trace);
+        assert!(trace.is_list(), "trace {trace:?}");
+        let frame = trace.list_iter().next().expect("a frame");
+        assert!(frame.is_tuple() && frame.arity() == 3);
+        let fs = frame.tuple_elems();
+        assert_eq!(fs[0], fun);
+        assert_eq!(fs[1].list_iter().collect::<Vec<_>>(), vec![Eterm::small(1)]);
+        assert_eq!(fs[2], Eterm::NIL);
     }
 
     #[test]
