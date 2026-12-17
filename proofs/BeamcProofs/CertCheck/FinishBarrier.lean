@@ -10,7 +10,12 @@ roots), starts a new epoch whose memory is the carried words, forgets the flags,
 barrier's term facts and writes the registers.
 
 This file states what an accepted `finish_barrier` is (`FinishOut`, `finish_barrier_spec`), loop by
-loop. The walk's invariant across it is `FinishBarrierWalk.lean`.
+loop. The walk's invariant across it (P1, non-collecting 12-18 08:00, collecting 12-18 16:00) uses
+this file; nothing imports it yet.
+
+Named premise of `finish_barrier_spec`: `sorted` (the register table after `barrier_gc_step` is
+sorted). For a non-collecting barrier `barrier_gc_step` returns the state unchanged; for a
+collecting one it is a property of `gc_boundary`'s output. Owner P1, with the barrier walk.
 -/
 
 namespace BeamcProofs.CertCheck.FinishBarrier
@@ -418,7 +423,8 @@ theorem loop0_spec {results : Slice U32} {stp : opt_verify.seg.SymStep}
 /-! ## The whole step -/
 
 /-- **What an accepted `finish_barrier` is.** The step at `step` is a barrier; `ws` its writes
-with the results bound in order (`loop0`); `barrier_gc_step` (a collecting barrier's
+with every non-`NONE` value one of the results (`loop0`; which write gets which result is not
+stated); `barrier_gc_step` (a collecting barrier's
 `gc_boundary`, or, with no roots, nothing) accepted with carried words `c` at `(ar1, st1)`; then
 the new epoch with memory `c`, no flags, the term facts appended, the writes (`WritesInv` from the
 new epoch's state) and the epoch's register snapshot. -/
@@ -434,7 +440,7 @@ def FinishOut (s : opt_verify.seg.Segment) (ar : Arena) (st : MState) (step : U3
       { st2 with flags := ssa_sym.sym.NONE, mem := c, terms := v, mem_facts := alloc.vec.Vec.len c }
       ar' st3 true ws.val.length ∧
     (∃ v1 : alloc.vec.Vec (U32 × U32), v1.val = st3.regs.val ∧ st' = { st3 with epoch_regs := v1 }) ∧
-    -- the writes are the step's, with the results bound in order
+    -- the writes are the step's locations; a non-`NONE` value is one of the results
     ws.val.length = stp.writes.val.length ∧
     ∀ j (hj : j < ws.val.length) (hj' : j < stp.writes.val.length),
       ws.val[j].loc = stp.writes.val[j].loc ∧

@@ -62,7 +62,7 @@ abbrev pair (x : WState) : Arena × MState := (x.1, x.2.1)
 /-- **What one iteration needs** (`CertCheck.Walk.cohAt_step`'s premises, with the reads before
 and after the target step). -/
 structure StepPrem (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads)
-    (hv hv' : BeamcProofs.Sim.HeapView) (pin pin' : Nat → Option (BitVec 64))
+    (hv hv' : BeamcProofs.Sim.HeapView) (ma : Nat → Option BeamcProofs.Sim.Memory) (pin pin' : Nat → Option (BitVec 64))
     (lits : certcheck_word.Lits) (s : opt_verify.seg.Segment)
     (x x' : WState)
     (stp : opt_verify.seg.SymStep) : Prop where
@@ -89,7 +89,7 @@ structure StepPrem (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads)
   vle : (∀ k ro ke rm, stp.kind ≠ .Gc k ro ke rm) → hv.Le hv'
   /-- A collection: the machine half at the collection's states (`WalkGcStep.GcPrem`). -/
   gc : ∀ k ro ke rm, stp.kind = .Gc k ro ke rm →
-    BeamcProofs.CertCheck.WalkGcStep.GcPrem Zn Zn' R R' hv hv' lits x.1 x.2.1 (alloc.vec.Vec.deref ro)
+    BeamcProofs.CertCheck.WalkGcStep.GcPrem Zn Zn' R R' hv hv' ma lits x.1 x.2.1 (alloc.vec.Vec.deref ro)
       (alloc.vec.Vec.deref ke) rm (k != ssa_sym.sym.NONE) x'.1 x'.2.1
   /-- **`TERMCMP-OPERAND-WORDS`**: every pin after the step is an old pin kept by a step without a
   collection, or a word every coherent valuation after the step has (`Walk.Forced`). -/
@@ -113,7 +113,7 @@ theorem cohAt_iter {R R' : Reads} {s : opt_verify.seg.Segment} {choices : Slice 
     {x x' : WState} {stp : opt_verify.seg.SymStep} (h : Iter s choices x x')
     {Zn' : BeamcProofs.CertCheck.Region.Zones} {hv' : BeamcProofs.Sim.HeapView}
     {pin' : Nat → Option (BitVec 64)}
-    (p : StepPrem Zn Zn' R R' hv hv' pin pin' lits s x x' stp) (fa : Facts x'.1)
+    (p : StepPrem Zn Zn' R R' hv hv' ma pin pin' lits s x x' stp) (fa : Facts x'.1)
     (c : CohAt Zn R hv cm ma pin lits (pair x)) : CohAt Zn' R' hv' cm ma pin' lits (pair x') := by
   obtain ⟨ar, st, cur, ev, run⟩ := x
   obtain ⟨ar', st', cur', ev', run'⟩ := x'
@@ -136,7 +136,7 @@ theorem grow_iter {R R' : Reads} {s : opt_verify.seg.Segment} {choices : Slice U
     {x x' : WState} {stp : opt_verify.seg.SymStep} (h : Iter s choices x x')
     {Zn Zn' : BeamcProofs.CertCheck.Region.Zones} {hv hv' : BeamcProofs.Sim.HeapView}
     {pin pin' : Nat → Option (BitVec 64)}
-    (p : StepPrem Zn Zn' R R' hv hv' pin pin' lits s x x' stp) (ba : Below (pair x)) :
+    (p : StepPrem Zn Zn' R R' hv hv' ma pin pin' lits s x x' stp) (ba : Below (pair x)) :
     Grow (pair x) (pair x') := by
   obtain ⟨ar, st, cur, ev, run⟩ := x
   obtain ⟨ar', st', cur', ev', run'⟩ := x'
@@ -154,7 +154,7 @@ theorem walk_coh (s : opt_verify.seg.Segment) (choices : Slice U32) (xs : Nat �
     (lits : certcheck_word.Lits)
     (i : Nat)
     (iter : ∀ j < i, Iter s choices (xs j) (xs (j + 1)))
-    (prem : ∀ j < i, ∃ stp, StepPrem (Zn j) (Zn (j + 1)) (R j) (R (j + 1)) (H j) (H (j + 1)) (P j) (P (j + 1)) lits s
+    (prem : ∀ j < i, ∃ stp, StepPrem (Zn j) (Zn (j + 1)) (R j) (R (j + 1)) (H j) (H (j + 1)) ma (P j) (P (j + 1)) lits s
       (xs j) (xs (j + 1)) stp)
     (faEnd : Facts (xs i).1)
     (start : CohAt (Zn 0) (R 0) (H 0) cm ma (P 0) lits (pair (xs 0))) :

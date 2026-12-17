@@ -143,8 +143,8 @@ named premises:
   homes are `SpEntry`-relative);
 * `csrReg` / `csrHome` (CSR-KEEP / CSR-HOME, `gc_sound`): a register still holding an entry word
   `Csr(k)`, and a carried CSR home slot, hold `E`'s entry word of `k` after the collection;
-* `memOpen` (MEMAT-PROPHECY at the new epoch's opening, LV `memAtOf_open`): the environment's
-  memory of the new epoch, fixed at the path start, is the machine's memory after the collection.
+* `memOpen` (MEMAT-PROPHECY at the new epoch's opening, LV `memAtOf_open`): the path's prophecy
+  `ma` (the walk's `E.memAt = ma`) of the new epoch is the machine's memory after the collection.
   `E0` keeps `E.memAt` (the prophecy), so a load of a later epoch another path left in the shared
   arena keeps its word. -/
 theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Lits}
@@ -169,11 +169,11 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
       (wArena ar2)[e.2.val]? = some (.Csr k) → R'.reg e.1.val = (E.csr k.val).getD 0)
     (csrHome : ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → ∀ e ∈ st2.mem.val, ∀ k,
       (wArena ar1)[e.2.2.val]? = some (.Csr k) → R'.mem.read64 (ρ e.1.val) = (E.csr k.val).getD 0)
-    (memOpen : ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → E.memAt st2.epoch.val = some R'.mem)
+    {ma : Nat → Option BeamcProofs.Sim.Memory} (memOpen : ma st2.epoch.val = some R'.mem)
     {hv hv' : BeamcProofs.Sim.HeapView} (site : GcSite Zn Zn' R R' hv hv' roots saved ar1 st1 st2) :
-    GcMach Zn Zn' R R' hv hv' lits roots saved ar1 st1 ar2 st2 := by
+    GcMach Zn Zn' R R' hv hv' ma lits roots saved ar1 st1 ar2 st2 := by
   classical
-  intro fa ba rb E ρ φ hc opq cv lt ll vw
+  intro fa ba rb E ρ φ hc ema opq cv lt ll vw
   obtain ⟨g, view', vle', gImm, gReg, gSlot, gImmV, gZone⟩ := site.move E ρ φ hc cv vw
   obtain ⟨sv, carry, v, ep, er, T, G, Z, -, -, rfl, hl2, -, -, -, hcar, g12, hlen, hreg, hG, hT, hZ,
     her, hep, -⟩ := out
@@ -504,7 +504,8 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
       · obtain ⟨w, hw, -⟩ := hs _ .refl
         exact absurd (lt1 hw) (by omega)
     · exact unbOld _ (.inr (.inr (.inr (.inr ⟨t, (hT t ht).1, rfl⟩))))
-  · exact memOpen E ρ φ hc
+  · show E.memAt _ = _
+    rw [ema]; exact memOpen
   · -- the carried words hold their values' new words
     intro e he
     have hs := addrStable e he

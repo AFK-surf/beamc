@@ -82,10 +82,11 @@ old nodes read, the moved words `fv` (ρ off value nodes and on unboxed ones), t
 * the new epoch's memory is `R'.mem` and holds each carried word at its address;
 * the regions; the path literals across the collection. -/
 def GcMach (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads) (hv hv' : BeamcProofs.Sim.HeapView)
-    (lits : certcheck_word.Lits) (roots saved : Slice Loc) (ar1 : Arena)
+    (ma : Nat → Option BeamcProofs.Sim.Memory) (lits : certcheck_word.Lits) (roots saved : Slice Loc) (ar1 : Arena)
     (st1 : MState) (ar2 : Arena) (st' : MState) : Prop :=
   Facts ar2 → Below (ar1, st1) → BeamcProofs.CertCheck.Region.RegionBelow st1 ar1.nodes.val.length →
-  ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → OpqFree E → BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 →
+  ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → E.memAt = ma → OpqFree E →
+    BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 →
     LitsTrue ρ lits → BeamcProofs.CertCheck.LiveWalk.LitsRL E.live ar1 lits → E.view.Le hv →
     ∃ (E0 : WEnv) (fv : Nat → BitVec 64) (live' : Nat → Prop),
       EnvAgree (wArena ar1) st'.epoch.val E E0 ∧ E0.cmpMem = E.cmpMem ∧ E0.memAt = E.memAt ∧ OpqFree E0 ∧ E0.view.Le hv' ∧
@@ -123,11 +124,11 @@ def HeapPrem (Zn' : BeamcProofs.CertCheck.Region.Zones) (R' : Reads) (arF : Aren
 and `new_epoch` equations pin them), with the checker's named premises (8-byte root slots,
 `CSR-HOME-STABLE`). -/
 def GcPrem (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads) (hv hv' : BeamcProofs.Sim.HeapView)
-    (lits : certcheck_word.Lits) (ar : Arena) (st : MState)
+    (ma : Nat → Option BeamcProofs.Sim.Memory) (lits : certcheck_word.Lits) (ar : Arena) (st : MState)
     (roots kept : Slice Loc) (room : U32) (en : Bool) (arF : Arena) (stF : MState) : Prop :=
   Slots8 roots ∧ HomesStable ar st ∧
   ∀ saved ar1 st1 ar2 st2, GcOut R lits ar st roots kept room en saved ar1 st1 ar2 st2 arF stF →
-    GcMach Zn Zn' R R' hv hv' lits roots saved ar1 st1 ar2 st2 ∧
+    GcMach Zn Zn' R R' hv hv' ma lits roots saved ar1 st1 ar2 st2 ∧
     ((st1.heap_reg != ssa_sym.sym.NONE) = true → room > 0#u32 →
       ∀ i6 st4, certcheck_mach.reg_get ar2 st2 st1.heap_reg = ok (i6, arF, st4) →
         HeapPrem Zn' R' arF st4 stF)
@@ -241,7 +242,7 @@ theorem cohAt_gcState (R R' : Reads) {ar1 ar2 : Arena} {st1 : MState} {en : Bool
     (sia : InArena (ar2, gcState st1 v carry ep er T G Z))
     {Zn' : BeamcProofs.CertCheck.Region.Zones}
     {hv' : BeamcProofs.Sim.HeapView}
-    (mach : GcMach Zn Zn' R R' hv hv' lits roots saved ar1 st1 ar2 (gcState st1 v carry ep er T G Z)) :
+    (mach : GcMach Zn Zn' R R' hv hv' ma lits roots saved ar1 st1 ar2 (gcState st1 v carry ep er T G Z)) :
     CohAt Zn' R' hv' cm ma (fun _ => none) lits (ar2, gcState st1 v carry ep er T G Z) := by
   obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, pn⟩ := c
   obtain ⟨wf, fu, no, sm⟩ := fa
@@ -249,7 +250,7 @@ theorem cohAt_gcState (R R' : Reads) {ar1 ar2 : Arena} {st1 : MState} {en : Bool
   have nf := nf0 no
   have no1 := no_back ov12 no
   obtain ⟨E0, fv, live', ag, ecm0, ema0, opq0, vw0, hfv, hub, hval, rKept, rImm, rMoved, rCsr, liveV, unbLive,
-    memEnv, mem, region, kept', litsLive⟩ := mach ⟨wf, fu, no, sm⟩ ba rb E ρ φ hc opq cv lt ll vw
+    memEnv, mem, region, kept', litsLive⟩ := mach ⟨wf, fu, no, sm⟩ ba rb E ρ φ hc ema opq cv lt ll vw
   set st' := gcState st1 v carry ep er T G Z
   have regCls : ∀ e ∈ v.val, Cls ar1 ar2 st1.epoch.val (ubS st1) e.2.val := fun e he => by
     obtain ⟨e0, -, hok⟩ := regOK_of_mem hlen hreg he
@@ -420,7 +421,7 @@ theorem cohAt_applyGc (R R' : Reads) {ar arF : Arena} {st stF : MState}
     (h : certcheck_mach.apply_gc ar st roots kept room en = ok (true, arF, stF))
     (c : CohAt Zn R hv cm ma pin lits (ar, st)) (fa : Facts arF) (sia : InArena (arF, stF))
     {Zn' : BeamcProofs.CertCheck.Region.Zones} {hv' : BeamcProofs.Sim.HeapView}
-    (prem : GcPrem Zn Zn' R R' hv hv' lits ar st roots kept room en arF stF) :
+    (prem : GcPrem Zn Zn' R R' hv hv' ma lits ar st roots kept room en arF stF) :
     CohAt Zn' R' hv' cm ma (fun _ => none) lits (arF, stF) := by
   obtain ⟨saved, ar1, st1, ar2, st2, out⟩ := apply_gc_spec (lits := lits) R h
   obtain ⟨mach, heap⟩ := prem.2.2 saved ar1 st1 ar2 st2 out
