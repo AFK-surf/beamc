@@ -1,5 +1,5 @@
 -module(sfrows).
--export([main/0, loop/2, id/1, csr_caller/2, csr_callee/2, spec_arith/0, fun_rows/0]).
+-export([main/0, loop/2, id/1, csr_caller/2, csr_callee/2, spec_arith/0, fun_rows/0, etf_tags/0]).
 -compile(nowarn_deprecated_catch).
 %% Exercises the five MachEv rows: yield (a long loop), raise (throw / error / exit caught),
 %% applyMfaPacked (erlang:apply to a BIF and to an export), bifDirect, grow (deep recursion).
@@ -26,6 +26,7 @@ main() ->
     G = csr_caller(id(7), 40),
     SA = spec_arith(),
     FR = fun_rows(),
+    etf_tags(),
     erlang:display({N, T, element(1, E), X, A, L, D, element(1, M), element(1, C), element(1, F), MI, MD, MA, G, SA, FR}),
     ok.
 loop(0, Acc) -> Acc;
@@ -81,3 +82,11 @@ fun_rows() ->
     EX = (catch (id(fun ?MODULE:id/1))(9)),
     %% `element/2` on the reasons returns a fun inside a cell: C9 on FullRepr.closure
     {R0, R1, element(4, R3), element(1, element(2, B1)), element(1, element(2, B2)), EX}.
+
+%% U-MODULE-INFO-ETF: run.sh rewrites this module's Attr chunk (etf_attr.py) to one attribute whose
+%% ETF uses every tag the certified build admits; module_info(attributes) decodes it through
+%% beamrt's module_info_etf (C9 on the call; the printed value is compared with OTP's).
+etf_tags() -> erlang:display(find_attr(sf_etf_tags, erlang:get_module_info(?MODULE, attributes))).
+find_attr(K, [{K, _} = A | _]) -> A;
+find_attr(K, [_ | T]) -> find_attr(K, T);
+find_attr(_, []) -> none.

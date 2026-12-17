@@ -262,12 +262,12 @@ Reservations, each with its row:
     closure, 88 modules / 8,285 functions: the 82 of hello plus `erl_init`, `zlib`, `erl_tracer`,
     `prim_buffer`, `prim_socket`, `prim_net`):
     - **(b1)** `no(binary)`: the whole-program certified build refuses (`ssa_lift`: an
-      instruction outside the allowlist, or a fallthrough into a label); `hello-vacuous` 24 on the
-      production build (6 rows decided against hello88 by SF's probes, and the 18 TCB-UNTESTED rows
+      instruction outside the allowlist, or a fallthrough into a label); `hello-vacuous` 23 on the
+      production build (6 rows decided against hello88 by SF's probes, and the 17 TCB-UNTESTED rows
       not in `HELLO_VACUOUS_EXCLUDED.jsonl`, which fail closed: `U-RT-FUN-ROWS` of #1631, #1724's
-      `U-N-CLOSED` / `U-RT-SEPARATED`, #1622's `U-RT-MAP` and #1732's `U-MODULE-INFO-ETF` among them; `U-LOAD-NOEXIT` /
+      `U-N-CLOSED` / `U-RT-SEPARATED`, and #1622's `U-RT-MAP` among them; `U-LOAD-NOEXIT` /
       `U-LOAD-STACK-BOUNDS` closed by xprobe.py reading the Process, `U-LOAD-HEAP-DECODE` by its walk
-      of the arguments' term graph, `U-LOAD-USER-ENTRY` by `xuser.erl` reaching `stdio::user_entry`, `U-RT-GC` by machev-probe C21 with C10, `U-REFSEM-CI` by `scripts/refsem-check.sh` in V5's duty loop; #1693, #1724, #1842, 12-17);
+      of the arguments' term graph, `U-LOAD-USER-ENTRY` by `xuser.erl` reaching `stdio::user_entry`, `U-RT-GC` by machev-probe C21 with C10, `U-REFSEM-CI` by `scripts/refsem-check.sh` in V5's duty loop, #1732's `U-MODULE-INFO-ETF` by machev-probe's reflection-ETF attribute (every allowlisted tag decoded as OTP does; tag 99 refused by beamc's decoder); #1693, #1724, #1842, 12-17);
     - **(b2)** **1 / 8,285** (`hello:main/0`), `fn_only` 51; module-level refusals in 85 of 88
       modules (literal table 85, on_load, tables, `erlang` module 1) (`b2-census`, #1601, at main
       `ee7ed785`);

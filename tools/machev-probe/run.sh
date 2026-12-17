@@ -32,9 +32,25 @@ python3 "$here/test_c18_check.py"
 beamc=$target/release/beamc
 rt=$rt_target/runtime/libbeamrt.a
 erlc -o "$out" "$here/sfrows.erl"
+# U-MODULE-INFO-ETF: an Attr chunk with every tag of the reflection-ETF allowlist (exit 1 when one
+# is missing from it)
+cp "$out/sfrows.beam" "$out/sfrows-refused.beam"
+python3 "$here/etf_attr.py" "$out/sfrows.beam"
+# the allowlisted tags beamc's BEAM decoder refuses (legacy FLOAT_EXT) never reach the runtime:
+# a module carrying one does not compile
+python3 "$here/etf_attr.py" "$out/sfrows-refused.beam" --refused > /dev/null
+if "$beamc" --target x86_64-linux --emit exe --entry sfrows:main/0 --runtime "$rt" -o "$out/sfrows-refused.exe" "$out/sfrows-refused.beam" > "$out/refused.log" 2>&1; then
+  echo "run.sh: beamc compiled a module whose Attr holds a refused ETF tag"; exit 2
+fi
+grep -q "beam_etf" "$out/refused.log" || { echo "run.sh: beamc refused the module for another reason:"; cat "$out/refused.log"; exit 2; }
 "$beamc" --target x86_64-linux --emit exe --keep-symbols --entry sfrows:main/0 --runtime "$rt" \
   -o "$out/sfrows.exe" "$out/sfrows.beam"
-(cd "$out" && ./sfrows.exe)
+(cd "$out" && ./sfrows.exe) | tee "$out/sfrows.out"
+# the attribute as beamrt decoded it against OTP's decoding of the same chunk (erlang:display on
+# both sides): a decoder that yields another value for one of the tags is a finding (exit 4, as C11)
+etf_rt=$(grep '^{sf_etf_tags' "$out/sfrows.out" || true)
+etf_otp=$(erl -noshell -pa "$out" -eval 'sfrows:etf_tags(), halt().' 2>&1 | grep '^{sf_etf_tags' || true)
+[ -n "$etf_otp" ] || { echo "run.sh: OTP printed no sf_etf_tags attribute"; exit 2; }
 "$beamc" --target x86_64-linux --emit exe --keep-symbols --entry sfrows:main/0 --runtime "$target/machev-dw/runtime/libbeamrt.a" \
   -o "$out/sfrows-dw.exe" "$out/sfrows.beam" > /dev/null
 LAYOUT_OUT="$out/layout.json" gdb -q -batch -x "$here/layout.py" "$out/sfrows-dw.exe" > "$out/layout.log" 2>&1 || { cat "$out/layout.log"; exit 2; }
@@ -106,6 +122,12 @@ else
   echo "C15 undecided: $(wc -l < "$out/c15-cases.txt") Spec-row calls written to c15-cases.txt; MACHEV_PROBE_SPEC unset, the specification side (SpecFuzz/Main.lean) did not run" | tee "$out/c15.txt" >> "$out/check.txt"
   echo "::warning title=MachEv row check::C15 (Spec rows) undecided: MACHEV_PROBE_SPEC unset, run the specification side off GitHub Actions (tools/machev-probe/c15.py)"
 fi
+if [ "$etf_rt" != "$etf_otp" ]; then
+  echo "::error title=MachEv row check::U-MODULE-INFO-ETF: beamrt decoded the reflection ETF attribute differently from OTP"
+  echo "beamrt: $etf_rt"; echo "OTP:    $etf_otp"
+  exit 4
+fi
+echo "U-MODULE-INFO-ETF: the attribute with every allowlisted ETF tag decodes as OTP does"
 if [ "$status" -eq 3 ]; then
   # Report mode: failed clauses are a warning annotation, not a red check, until the job becomes
   # a gate (MACHEV_PROBE_STRICT=1). Any other non-zero status is the checker failing.
