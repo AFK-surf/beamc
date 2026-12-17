@@ -119,10 +119,11 @@ theorem machRel_raOf_frameless {cert : Cert} {bootSp : BitVec 64} {t : FullMachi
 
 /-- **Every boundary of the hop keeps the heap-limit word at its next write and has the boot
 return address at its next top-level return.** -/
-theorem hopR_kept {tails : Prop} {cert : Cert} {p : ssa.SsaProgram} {code : FullSsa.Program}
+theorem hopR_kept {tails : Prop} {cert : Cert} {p : ssa.SsaProgram}
+    {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {code : FullSsa.Program}
     {thunkOf : Nat → Option ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {bootSp : BitVec 64} {runtime : Runtime W}
-    (ok : HopOkT tails W arch abi prog cert p code thunkOf unpack exportOf)
+    (ok : HopOkT tails W arch abi prog cert p funIndex code thunkOf unpack exportOf)
     {t : FullMachine.State W} (hr : HopR arch abi prog cert bootSp runtime code s t) :
     StoreKept abi prog s ∧ RetKept arch prog s := by
   obtain ⟨rel, -, -⟩ := hr

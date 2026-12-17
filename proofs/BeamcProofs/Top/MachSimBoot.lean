@@ -44,7 +44,7 @@ theorem machBoot_wiring {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullS
     (built : programExt (lowOf st) (linkExternal link) funIndex = some lowered)
     (table : OtpBifTableN link st.core.atom_table.val) :
     ∃ cert : Cert,
-      Checked W i.arch i.abi i.prog cert (lowOf st) lowered i.thunkOf i.unpack i.exportOf ∧
+      Checked W i.arch i.abi i.prog cert (lowOf st) funIndex lowered i.thunkOf i.unpack i.exportOf ∧
       ∀ call (process : Process W) s0, MachBoot i st call process s0 → ∀ point,
         call.entry lowered = some point →
         ∃ f fc, Init i.arch i.abi i.prog f s0 ∧ cert.funcs s0.func = some fc ∧

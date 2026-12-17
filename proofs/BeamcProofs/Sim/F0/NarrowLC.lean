@@ -33,7 +33,7 @@ theorem machSim_narrow_lc {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFul
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {runtime : Runtime W}
     (archOk : ArchOk arch) (abiOk : AbiOk abi) (real : arch = Arch.x86 ∨ arch = Arch.a64)
     (xretNotEntry : prog.funcAt prog.xret = none)
-    (chk : Checked W arch abi prog cert p code thunkOf unpack exportOf)
+    (chk : Checked W arch abi prog cert p funIndex code thunkOf unpack exportOf)
     (xretNe : prog.xret ≠ 0)
     (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e funIndex = some code)
     {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
@@ -74,7 +74,7 @@ theorem machSim_narrow_live_lc {funIndex : Option BeamcProofs.Opt.Extracted.Core
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {runtime : Runtime W}
     (archOk : ArchOk arch) (abiOk : AbiOk abi) (real : arch = Arch.x86 ∨ arch = Arch.a64)
     (xretNotEntry : prog.funcAt prog.xret = none)
-    (chk : Checked W arch abi prog cert p code thunkOf unpack exportOf)
+    (chk : Checked W arch abi prog cert p funIndex code thunkOf unpack exportOf)
     (xretNe : prog.xret ≠ 0)
     (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e funIndex = some code)
     (traces : TraceReprTotal abi)

@@ -480,19 +480,19 @@ theorem termC11 :
 
 /-! ## The certificates are well-formed -/
 
-theorem wfA : fcA.WellFormed Arch.a64 (progS er) pS codeS 0 where
+theorem wfA : fcA.WellFormed Arch.a64 (progS er) pS none codeS 0 where
   member := by rw [functions_eq]; exact List.mem_cons_self ..
   placed := by unfold ModuleFunctionAt; exact List.mem_cons_self ..
   modAtom := ⟨rfl, rfl⟩
   entryParams := ⟨blkA0, rfl, rfl⟩
   loweredInstr pc ins h := by
     rcases rowsA_cases.1 h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-    · exact ⟨none, _, none, rfl, rfl⟩
-    · exact ⟨none, _, none, rfl, rfl⟩
+    · exact ⟨_, none, rfl, rfl⟩
+    · exact ⟨_, none, rfl, rfl⟩
   loweredTerm pc term h := by
     rcases rowsA_cases.2 h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-    · exact ⟨none, _, rfl, rfl⟩
-    · exact ⟨none, _, rfl, rfl⟩
+    · exact ⟨_, rfl, rfl⟩
+    · exact ⟨_, rfl, rfl⟩
   boundaries pc k h := by
     simp only [fcA] at h
     split_ifs at h with hpc
@@ -536,7 +536,7 @@ theorem wfA : fcA.WellFormed Arch.a64 (progS er) pS codeS 0 where
   parity := .inl rfl
   callerFrame _ h := by obtain ⟨_, _, h⟩ := h; simp [fcA] at h
 
-theorem wfB : fcB.WellFormed Arch.a64 (progS er) pS codeS 1 where
+theorem wfB : fcB.WellFormed Arch.a64 (progS er) pS none codeS 1 where
   member := by rw [functions_eq]; exact List.mem_cons_of_mem _ (List.mem_cons_self ..)
   placed := by
     unfold ModuleFunctionAt; exact List.mem_cons_of_mem _ (List.mem_cons_self ..)
@@ -544,12 +544,12 @@ theorem wfB : fcB.WellFormed Arch.a64 (progS er) pS codeS 1 where
   entryParams := ⟨blkB0, rfl, rfl⟩
   loweredInstr pc ins h := by
     rcases rowsB_cases.1 h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-    · exact ⟨none, _, none, rfl, rfl⟩
-    · exact ⟨none, _, none, rfl, rfl⟩
+    · exact ⟨_, none, rfl, rfl⟩
+    · exact ⟨_, none, rfl, rfl⟩
   loweredTerm pc term h := by
     rcases rowsB_cases.2 h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-    · exact ⟨none, _, rfl, rfl⟩
-    · exact ⟨none, _, rfl, rfl⟩
+    · exact ⟨_, rfl, rfl⟩
+    · exact ⟨_, rfl, rfl⟩
   boundaries pc k h := by
     simp only [fcB] at h
     split_ifs at h with h4 h5
@@ -592,7 +592,7 @@ theorem wfB : fcB.WellFormed Arch.a64 (progS er) pS codeS 1 where
   parity := .inr (by er_decide)
   callerFrame _ h := by obtain ⟨_, _, h⟩ := h; simp [fcB] at h
 
-theorem wfC : fcC.WellFormed Arch.a64 (progS er) pS codeS 2 where
+theorem wfC : fcC.WellFormed Arch.a64 (progS er) pS none codeS 2 where
   member := by
     rw [functions_eq]
     exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_cons_self ..))
@@ -603,12 +603,12 @@ theorem wfC : fcC.WellFormed Arch.a64 (progS er) pS codeS 2 where
   entryParams := ⟨blkC0, rfl, rfl⟩
   loweredInstr pc ins h := by
     rcases rowsC_cases.1 h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-    · exact ⟨none, _, none, rfl, rfl⟩
-    · exact ⟨none, _, none, rfl, rfl⟩
+    · exact ⟨_, none, rfl, rfl⟩
+    · exact ⟨_, none, rfl, rfl⟩
   loweredTerm pc term h := by
     rcases rowsC_cases.2 h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-    · exact ⟨none, _, rfl, rfl⟩
-    · exact ⟨none, _, rfl, rfl⟩
+    · exact ⟨_, rfl, rfl⟩
+    · exact ⟨_, rfl, rfl⟩
   boundaries pc k h := by
     simp only [fcC] at h
     split_ifs at h with h8 h9
@@ -653,7 +653,7 @@ theorem wfC : fcC.WellFormed Arch.a64 (progS er) pS codeS 2 where
   parity := .inr (by er_decide)
   callerFrame _ h := by obtain ⟨_, _, h⟩ := h; simp [fcC] at h
 
-theorem certWfS : Cert.WellFormed Arch.a64 (progS er) pS codeS certS := by
+theorem certWfS : Cert.WellFormed Arch.a64 (progS er) pS none codeS certS := by
   intro g fc h
   rcases certS_cases h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
   · exact ⟨by rw [funcs_eq]; decide, wfA⟩
@@ -996,7 +996,7 @@ theorem entriesS : ∀ g fc, certS.funcs g = some fc → EntryCert Arch.a64 abiS
 parameters, instantiated by `f0_end_to_end` with the theorems of `Sim/F0/HeapFacts.lean`. -/
 theorem hopOkS (hv : HeapViewWriteOutside) (functional : FullReprFunctional)
     (notNonValue : FullReprNotNonValue) :
-    HopOk W Arch.a64 abiS (progS er) certS pS codeS thunkOfS unpackS exportOfS where
+    HopOk W Arch.a64 abiS (progS er) certS pS none codeS thunkOfS unpackS exportOfS where
   archOk := archOk_a64
   abiOk := abiOk_real
   hv := hv

@@ -2396,30 +2396,32 @@ theorem checkFunc_wf {atoms : List String} {fns : List ssa.SsaFunction} (fits : 
 /-- **What `check_func_cert` does not check**: where the function sits in the SSA program and its
 lowering (`FuncCert.WellFormed`'s placement fields; with `programExt p e = some code` they follow
 from the module layout). -/
-structure Placed (prog : Prog) (p : ssa.SsaProgram) (code : Program) (g : Nat) (fc : FuncCert) :
+structure Placed (prog : Prog) (p : ssa.SsaProgram)
+    (funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable) (code : Program) (g : Nat) (fc : FuncCert) :
     Prop where
   member : fc.fn ∈ p.functions.val
   placed : ModuleFunctionAt p fc.fn fc.base
   modAtom : fc.modAtom = fc.fn.mod_atom.val ∧ prog.modAtom g = fc.modAtom
-  loweredInstr : ∀ pc ins, fc.InstrAt pc ins → ∃ t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable, ∃ blk resume,
+  loweredInstr : ∀ pc ins, fc.InstrAt pc ins → ∃ blk resume,
     (code.blocks fc.modAtom)[pc]? = some blk ∧
-      instrExt (.ofProgram p) fc.fn fc.base fc.entry ins (programLink p t) resume = some blk
-  loweredTerm : ∀ pc term, fc.TermAt pc term → ∃ t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable, ∃ blk,
+      instrExt (.ofProgram p) fc.fn fc.base fc.entry ins (programLink p funIndex) resume = some blk
+  loweredTerm : ∀ pc term, fc.TermAt pc term → ∃ blk,
     (code.blocks fc.modAtom)[pc]? = some blk ∧
-      termBlockExt fc.fn fc.base fc.entry term (programLink p t) pc = some blk
+      termBlockExt fc.fn fc.base fc.entry term (programLink p funIndex) pc = some blk
 
 /-- **`check_func_cert` is sound** (mirror layer): a function the mirror accepts has a well-formed
 certificate, its entry template, and every certified boundary is an F0 row (`RowCert`) or the
 local part of a tail call (`LocalTail`), with the certificate's rank. -/
-theorem checkFunc_sound {W : Type} {thunkOf : Nat → Option ThunkKind}
+theorem checkFunc_sound {W : Type}
+    {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {thunkOf : Nat → Option ThunkKind}
     {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
     {atoms : List String} {fns : List ssa.SsaFunction} {p : ssa.SsaProgram} {code : Program}
     (fits : Fits fx prog g) (pf : ProgFits atoms prog thunkOf unpack) (ff : FuncsFit fns thunkOf)
     (hexp : ∀ m f n, F0Builtin (prog.atomName m) (prog.atomName f) n → code.exports m f n = .builtin)
     (hentry : (fx.f.blocks.val[0]?).map (fun b => b.params.val) = some entry)
-    (placed : Placed prog p code g (toFuncCert fx.f modAtom base entry fx.rows))
+    (placed : Placed prog p funIndex code g (toFuncCert fx.f modAtom base entry fx.rows))
     (h : checkFunc fx atoms fns = true) :
-    (toFuncCert fx.f modAtom base entry fx.rows).WellFormed fx.arch prog p code g ∧
+    (toFuncCert fx.f modAtom base entry fx.rows).WellFormed fx.arch prog p funIndex code g ∧
       EntryCert fx.arch abiReal prog (abiTable (W := W) fx.arch thunkOf unpack exportOf) g
         (toFuncCert fx.f modAtom base entry fx.rows) ∧
       ∀ pc k, (toFuncCert fx.f modAtom base entry fx.rows).opAt pc = some k →

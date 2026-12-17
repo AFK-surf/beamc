@@ -43,11 +43,12 @@ variable {W : Type}
 /-- **The program-dependent premises of the hop** (`HopOkT True` but the model clauses), as the
 certified build's strict gate gives them. -/
 structure Checked (W : Type) (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cert)
-    (p : ssa.SsaProgram) (code : FullSsa.Program) (thunkOf : Nat → Option ThunkKind)
+    (p : ssa.SsaProgram) (funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable)
+    (code : FullSsa.Program) (thunkOf : Nat → Option ThunkKind)
     (unpack : BitVec 64 → Option (Nat × Nat × Nat))
     (exportOf : Nat → Nat → Nat → Option (BitVec 64)) : Prop where
   /-- P2 `checkFunc_wf` (decidable fields) and P1's placement lemma (`Placed`). -/
-  certWf : Cert.WellFormed arch prog p code cert
+  certWf : Cert.WellFormed arch prog p funIndex code cert
   /-- P2 `checkFunc_sound` (the entry template). -/
   entries : ∀ g fc, cert.funcs g = some fc →
     EntryCert arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) g fc
@@ -65,10 +66,10 @@ theorem hopOkT_of_checked {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFul
     {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
     (archOk : ArchOk arch) (abiOk : AbiOk abi) (xretNotEntry : prog.funcAt prog.xret = none)
-    (chk : Checked W arch abi prog cert p code thunkOf unpack exportOf)
+    (chk : Checked W arch abi prog cert p funIndex code thunkOf unpack exportOf)
     (xretNe : prog.xret ≠ 0)
     (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e funIndex = some code) :
-    HopOkT True W arch abi prog cert p code thunkOf unpack exportOf where
+    HopOkT True W arch abi prog cert p funIndex code thunkOf unpack exportOf where
   archOk := archOk
   abiOk := abiOk
   hv := f0_hv
@@ -80,7 +81,7 @@ theorem hopOkT_of_checked {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFul
   entries := chk.entries
   xretNe := xretNe
   rows := chk.rows
-  linked := fun _ => let ⟨e, h⟩ := linked; ⟨e, funIndex, h⟩
+  linked := fun _ => linked
 
 /-- `FrameEnterTotal` on the two native targets, from `FrameFits`. -/
 theorem frameEnterTotal_of {arch : Arch} {prog : Prog} (real : arch = Arch.x86 ∨ arch = Arch.a64)
@@ -99,7 +100,7 @@ theorem machSim_narrow {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSs
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {runtime : Runtime W}
     (archOk : ArchOk arch) (abiOk : AbiOk abi) (real : arch = Arch.x86 ∨ arch = Arch.a64)
     (xretNotEntry : prog.funcAt prog.xret = none)
-    (chk : Checked W arch abi prog cert p code thunkOf unpack exportOf)
+    (chk : Checked W arch abi prog cert p funIndex code thunkOf unpack exportOf)
     (xretNe : prog.xret ≠ 0)
     (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e funIndex = some code)
     {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
@@ -128,7 +129,7 @@ theorem machSim_narrow_live {funIndex : Option BeamcProofs.Opt.Extracted.CoreToF
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {runtime : Runtime W}
     (archOk : ArchOk arch) (abiOk : AbiOk abi) (real : arch = Arch.x86 ∨ arch = Arch.a64)
     (xretNotEntry : prog.funcAt prog.xret = none)
-    (chk : Checked W arch abi prog cert p code thunkOf unpack exportOf)
+    (chk : Checked W arch abi prog cert p funIndex code thunkOf unpack exportOf)
     (xretNe : prog.xret ≠ 0)
     (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e funIndex = some code)
     (traces : TraceReprTotal abi)

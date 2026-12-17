@@ -162,7 +162,7 @@ theorem machSim_live_glc {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFull
     (inFrame : ∀ g, RootsInFrame i.arch i.prog g)
     (safepointOf : ∀ g k, (i.prog.stackRoots g (k + 1)).isSome →
       (∃ c, (i.tbl W).calleeAt i.prog g k = some c) → SafepointCallAt i.prog g k) :
-    ∀ cert, Checked W i.arch i.abi i.prog cert (lowOf st) lowered i.thunkOf i.unpack i.exportOf →
+    ∀ cert, Checked W i.arch i.abi i.prog cert (lowOf st) funIndex lowered i.thunkOf i.unpack i.exportOf →
     ∀ (s0 : MachEv.State W) f fc (process : Process W) args,
       Init i.arch i.abi i.prog f s0 → cert.funcs s0.func = some fc →
       BootOk i.arch i.abi i.prog s0 fc process args →

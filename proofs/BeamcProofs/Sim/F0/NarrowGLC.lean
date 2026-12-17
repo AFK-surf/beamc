@@ -100,7 +100,7 @@ theorem machSim_narrow_live_glc {funIndex : Option BeamcProofs.Opt.Extracted.Cor
     {rows : Nat → Option (Nat × List FLoc)}
     (archOk : ArchOk Arch.x86) (abiOk : AbiOk abi)
     (xretNotEntry : prog.funcAt prog.xret = none)
-    (chk : Checked W Arch.x86 abi prog cert p code thunkOf unpack exportOf)
+    (chk : Checked W Arch.x86 abi prog cert p funIndex code thunkOf unpack exportOf)
     (xretNe : prog.xret ≠ 0)
     (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e funIndex = some code)
     (traces : TraceReprTotal abi)
