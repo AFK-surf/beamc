@@ -53,7 +53,8 @@ theorem ProductionOptStage.ofUnboxStaticReplay {contract : ProgramPassContract}
     (wellFormed : opt.wf.check_program p = ok (.Ok ()))
     (checkedFacts : opt.facts.check p w = ok facts)
     (entries : Fold.FoldExternalEntries p external)
-    (static : StaticReplayProgram p) (noBitOrFix : NoBitOrFix f facts fi) :
+    (static : StaticReplayProgram p) (noBitOrFix : NoBitOrFix f facts fi)
+    (callees : Fold.ContractCalleesNotApply contract p) :
     ProductionOptStage contract source target := by
   obtain ⟨stages⟩ := production run
   have integers := Result.ok_injective (stages.intRun.symm.trans integerRun)
@@ -93,7 +94,7 @@ theorem ProductionOptStage.ofUnboxStaticReplay {contract : ProgramPassContract}
       (fun _ stored => atSource stored ▸ initial.definitionsUnique)
       (fun _ stored => (static.functions stored).verified)
       (fun _ stored => atSource stored ▸ initial.instructionsFit)
-      bounds wellFormed checkedFacts entries (fun runtime _ => static.runtimeInputs runtime)
+      bounds wellFormed checkedFacts entries (fun runtime valid => static.runtimeInputs runtime (callees runtime valid))
       (fun _ stored => atSource stored ▸ noBitOrFix)
   have floatStage : ProductionOptStage contract middleCode target :=
     .ofUnboxFloatsVerified floatRun loweredMiddle after middleIndices

@@ -158,7 +158,10 @@ theorem fold_literal_stage (contract : ProgramPassContract) :
   obtain ⟨target, after⟩ := lower_after
   exact ⟨source, target, before, after, .ofFoldLiteralInputs folds_box rfl before after
     (by intro _ _ _ _ impossible; cases impossible) declarations_check checked_facts program_verified index_bounds
-    entry_shapes static_replay initial_ranges literal_fragment⟩
+    entry_shapes static_replay initial_ranges literal_fragment
+    (ContractCalleesNotApply.of_arity fun _ member => by
+      cases List.mem_singleton.mp member
+      constructor <;> simp)⟩
 
 /-- The Step 4 driver uses the same verified fixture and checks its one
 executable row. -/

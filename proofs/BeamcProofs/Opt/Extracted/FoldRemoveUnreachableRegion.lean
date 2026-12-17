@@ -21,6 +21,8 @@ structure FoldRemoveUnreachableRegion (input output : ssa.SsaProgram) (fi : Usiz
   finalFacts : opt.facts.Facts
   fold : opt.fold.fold_function input fi initialFacts true = ok (folded, finalFacts)
   foldChecks : OptFold.LiteralChecks input folded fi initialFacts
+  /-- `NO-APPLY-FACT-NOT-THREADED` (OPEN). -/
+  callees : FullPassSound.Fold.ContractCalleesNotApply (fun _ => True) input
   selected : ssa.SsaFunction
   compacted : ssa.SsaFunction
   selectedAt : folded.functions.val[fi.val]? = some selected
@@ -48,7 +50,7 @@ theorem fold_stage (checked : FoldRemoveUnreachableRegion input output fi extern
     checked.sourceLowered checked.foldedLowered checked.externalOutside
     checked.foldChecks.declarations checked.foldChecks.checked checked.foldChecks.structural
     checked.foldChecks.bounds checked.foldChecks.shapes checked.foldChecks.static
-    checked.foldChecks.ranges checked.foldChecks.literal (.inr checked.foldChecks.active)
+    checked.foldChecks.ranges checked.foldChecks.literal checked.callees (.inr checked.foldChecks.active)
 
 theorem relocated_region (checked : FoldRemoveUnreachableRegion input output fi external source target) :
     ∃ region : RelocatedCodeRegion checked.foldedCode target,

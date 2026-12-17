@@ -91,6 +91,15 @@ def DynamicTailsBoxed (core : ssa.SsaProgram) : Prop :=
   ∀ {i : Nat} {f : ssa.SsaFunction}, core.functions.val[i]? = some f →
     ∀ blk ∈ f.blocks.val, ∀ m n xs, blk.term = .TailCallBif m n xs → f.ret_types.val = [.Term]
 
+/-- **Named premise (OPEN row `NO-APPLY-FACT-NOT-THREADED`, owner G7).** A builtin tail call of F1 code is
+not `erlang:apply/2,3` to the runtime: the runtime would unwrap it into an arbitrary export or local
+fun, outside the typed frames. Discharge: the certified checker refuses an `erlang:apply/2,3` builtin
+call (`refused_block` `apply_bif`: tail since `26f15fdff`, non-tail `cf634aafc`), so a checked program's `TailCallBif` keys are not apply. -/
+def F1TailBifsNotApply (core : ssa.SsaProgram) (runtime : Runtime World) : Prop :=
+  ∀ {i : Nat} {f : ssa.SsaFunction}, core.functions.val[i]? = some f →
+    ∀ blk ∈ f.blocks.val, ∀ m n xs, blk.term = .TailCallBif m n xs →
+      runtime.isApply m.val n.val xs.val.length = false
+
 /-- **Named premise (R-RT-BIF-TERM).** A builtin's result is a `Term`. -/
 def BifResultsTerm (runtime : Runtime World) : Prop :=
   ∀ {process process' : Process World} {caller m n : Nat} {args : List FullVal} {value : FullVal}
@@ -705,7 +714,9 @@ theorem TypedExecution.importCall {external : Exports} {before after : State Wor
     (read : (program.blocks before.currentModule)[before.frame.point.pc]? =
       some (.control (.callImport m n args mode)))
     (operands : args.mapM (Operand.read before.frame.regs) = some values)
-    (invoked : Fold.ExportInvocation runtime program.exports (before.charge runtime 1).2 m n values mode after) :
+    (tailsApply : F1TailBifsNotApply core runtime)
+    (invoked : Fold.ExtExportInvocation runtime program.exports program.funs (before.charge runtime 1).2 m n values
+      mode after) :
     Nonempty (TypedExecution core runtime program after) := by
   let fr := exec.frame
   obtain ⟨b, loaded, location⟩ := fr.location
@@ -743,6 +754,13 @@ theorem TypedExecution.importCall {external : Exports} {before after : State Wor
           rcases exec.agree with h | ⟨h, _⟩
           · exact h.trans retsTerm
           · exact h
+        have notApp : runtime.isApply m' n' values.length = false := by
+          rw [(List.mapM_eq_some_iff_forall₂.mp operands).length_eq.symm, List.length_map]
+          exact tailsApply fr.source _ (List.mem_of_getElem? atRow) m' n' xs hs
+        cases invoked with
+        | unwrapped isApp _ _ => rw [notApp] at isApp; cases isApp
+        | localFun isApp _ _ _ _ _ => rw [notApp] at isApp; cases isApp
+        | resolved invoked =>
         cases invoked with
         | enter resolved enteredCall =>
           obtain ⟨id, g, code', named, atFunction, moduleAt, resolver, link', placed, _⟩ :=
@@ -872,6 +890,7 @@ theorem TypedExecution.step {external : Exports} {before after : State World} {t
     (indexed : ∀ {index : Nat} {f : ssa.SsaFunction}, core.functions.val[index]? = some f → f.id.val = index)
     (shapes : Fold.FoldEntryShapes core) (checks : F1Program core) (boxed : BoxedSigs core)
     (tails : DynamicTailsBoxed core) (bifs : BifResultsTerm runtime)
+    (tailsApply : F1TailBifsNotApply core runtime)
     (exec : TypedExecution core runtime program before)
     (reached : ProgramReachable runtime program before)
     (taken : FullSsa.step runtime program before = .next trace after) :
@@ -883,7 +902,7 @@ theorem TypedExecution.step {external : Exports} {before after : State World} {t
     exact exec.direct built checks indexed reached read origin operands entered
   | importCall read operands invoked =>
     exact exec.importCall built closed indexed shapes checks boxed tails bifs afterReached read
-      operands invoked
+      operands tailsApply invoked
   | closureCall read _ _ _ => exact (exec.no_dynamic checks read (.inl ⟨_, _, _, rfl⟩)).elim
   | applyCall read _ _ _ _ => exact (exec.no_dynamic checks read (.inr ⟨_, _, _, _, rfl⟩)).elim
   | returned read shape reads returns =>
@@ -897,13 +916,14 @@ theorem typed_execution_reachable {external : Exports} {state : State World}
     (indexed : ∀ {index : Nat} {f : ssa.SsaFunction}, core.functions.val[index]? = some f → f.id.val = index)
     (shapes : Fold.FoldEntryShapes core) (checks : F1Program core) (boxed : BoxedSigs core)
     (tails : DynamicTailsBoxed core) (bifs : BifResultsTerm runtime)
+    (tailsApply : F1TailBifsNotApply core runtime)
     (reached : ProgramReachable runtime program state) :
     Nonempty (TypedExecution core runtime program state) := by
   induction reached with
   | entry _ _ _ _ entered => exact TypedExecution.root built closed indexed shapes checks boxed entered
   | next beforeReached taken ih =>
     obtain ⟨running⟩ := ih
-    exact running.step built closed indexed shapes checks boxed tails bifs beforeReached taken
+    exact running.step built closed indexed shapes checks boxed tails bifs tailsApply beforeReached taken
   | blocked _ taken _ =>
     exact (Licm.reference_step_unblocked built taken).elim
 
@@ -991,9 +1011,10 @@ theorem typed_reachable_f1 {external : Exports} {state : State World}
     (indexed : ∀ {index : Nat} {f : ssa.SsaFunction}, core.functions.val[index]? = some f → f.id.val = index)
     (shapes : Fold.FoldEntryShapes core) (checks : F1Program core) (boxed : BoxedSigs core)
     (tails : DynamicTailsBoxed core) (bifs : BifResultsTerm runtime)
+    (tailsApply : F1TailBifsNotApply core runtime)
     (reached : ProgramReachable runtime program state) :
     TypedState core program state := by
-  obtain ⟨exec⟩ := typed_execution_reachable built closed indexed shapes checks boxed tails bifs reached
+  obtain ⟨exec⟩ := typed_execution_reachable built closed indexed shapes checks boxed tails bifs tailsApply reached
   exact ⟨⟨exec.frame.fi, ⟨exec.frame.toAt⟩⟩, exec.callers.frames⟩
 
 end Statement

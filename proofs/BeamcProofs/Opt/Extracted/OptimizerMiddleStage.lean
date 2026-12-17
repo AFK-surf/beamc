@@ -55,7 +55,7 @@ theorem ProductionOptStage.ofOptimizeProgramMiddleStatic {contract : ProgramPass
     (afterPrepare : CoreToFullSsa.program execution.prepared.p external = some prepared)
     (outside : ScalarPost.ExternalWithoutCode external)
     (sroaChecks : Sroa.DriverChecks execution.inlineChecked execution.specialized plan external)
-    (roundChecks : ScalarRounds.StaticInput execution.prepared external) :
+    (roundChecks : ScalarRounds.StaticInput contract execution.prepared external) :
     ∃ finishInput target, ScalarRounds.ReachedFinish execution.prepared finishInput ∧
       opt.opt_finish finishInput p plan = ok (output, stats) ∧
       CoreToFullSsa.program finishInput.p external = some target ∧
@@ -89,7 +89,7 @@ theorem ProductionOptStage.ofOptimizeProgramThroughRoundsStatic {contract : Prog
     (foldChecks : OptFold.StaticInput contract execution.begun external)
     (inlineChecks : InlineTco.StaticInput execution.foldChecked external)
     (sroaChecks : Sroa.DriverChecks execution.inlineChecked execution.specialized plan external)
-    (roundChecks : ScalarRounds.StaticInput execution.prepared external) :
+    (roundChecks : ScalarRounds.StaticInput contract execution.prepared external) :
     ∃ finishInput target, ScalarRounds.ReachedFinish execution.prepared finishInput ∧
       opt.opt_finish finishInput p plan = ok (output, stats) ∧
       CoreToFullSsa.program finishInput.p external = some target ∧

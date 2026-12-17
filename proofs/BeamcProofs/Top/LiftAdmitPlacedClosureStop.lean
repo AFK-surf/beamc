@@ -252,7 +252,7 @@ theorem closure2_const_stop {World : Type} {runtime : Runtime World} {core : ssa
     clear caught decoded fnRead valuesRead
   have classes := (pi.closureTables runtime core real lifted folded setting allowed tailBif).2.2.1
   have targetClear : t.frame.handlers = [] := site.handlers.2.1
-  obtain ⟨exc, fault⟩ := LiftClosureFaultStop.not_fn_faults folded.tables.exports folded.tables.funs values notFn
+  obtain ⟨exc, fault⟩ := LiftClosureFaultStop.not_fn_faults (runtime := runtime) folded.tables.exports folded.tables.funs values notFn
   obtain ⟨u, setup, funOp, operands, pre, funRead, targetRead, tailRow | keepRow⟩ := behind
   · obtain ⟨tail, tailRun, pos, fetchedT⟩ := tailRow
     rw [image, fold_tail setting allowed site clear caught found (.inr op) tailRun pos] at fetched

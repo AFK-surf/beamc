@@ -110,30 +110,31 @@ theorem Row.speculation_preserves {round : U32} {before after : opt.OptRun} {fi 
     have specsSame : row.specialized.specs = row.preRun.specs := congrArg opt.OptRun.specs same
     exact ⟨congrArg opt.OptRun.p same, specsSame⟩
 
-structure RowChecks {round : U32} {before after : opt.OptRun} {fi : Usize}
+structure RowChecks (contract : ProgramPassContract) {round : U32} {before after : opt.OptRun} {fi : Usize}
     (row : Row round before after fi) (external : Exports) where
   preCode : Program
   resultCode : Program
   preLowered : CoreToFullSsa.program row.preProgram external = some preCode
   resultLowered : CoreToFullSsa.program after.p external = some resultCode
   pre : before.p ≠ row.preProgram → ∀ phases : ScalarPre.Execution before.p row.preProgram fi before.fx row.preFacts,
-    ScalarPre.RecordedChecks phases external
+    ScalarPre.RecordedChecks contract phases external
   speculate : round = 1#u32 → NoLoopEdits row.preRun fi
   post : row.specialized.p ≠ after.p →
     ∀ phases : ScalarPost.Execution row.specialized.p after.p fi row.specialized.fx after.fx,
       ScalarPost.RecordedChecks phases external
 
 /-- Check every row visited by the actual optimizer, with its current
-program and facts. The checks do not mention runtime states or simulation. -/
-def StaticInput (initial : opt.OptRun) (external : Exports) : Prop :=
+program and facts. The checks do not mention runtime states or simulation, apart from the
+contract-indexed callee premise of the pre-pass (`NO-APPLY-FACT-NOT-THREADED`, OPEN). -/
+def StaticInput (contract : ProgramPassContract) (initial : opt.OptRun) (external : Exports) : Prop :=
   ∀ {round : U32} {start before after : opt.OptRun} {fi : Usize},
     History initial start round → Sweep start round before fi →
     fi.val < before.p.functions.val.length →
-    ∀ row : Row round before after fi, Nonempty (RowChecks row external)
+    ∀ row : Row round before after fi, Nonempty (RowChecks contract row external)
 
 private theorem row_stage {contract : ProgramPassContract}
     {round : U32} {before after : opt.OptRun} {fi : Usize} {external : Exports} {source : Program}
-    (row : Row round before after fi) (stages : RowStages row) (checked : RowChecks row external)
+    (row : Row round before after fi) (stages : RowStages row) (checked : RowChecks contract row external)
     (lowered : CoreToFullSsa.program before.p external = some source)
     (outside : ScalarPost.ExternalWithoutCode external) :
     ProductionOptStage contract source checked.resultCode ∧ after.specs = before.specs := by
@@ -157,7 +158,7 @@ private theorem sweep_stage {contract : ProgramPassContract}
     {external : Exports} {source : Program}
     (history : History initial start round) {sweep : Sweep start round last fi}
     (phases : SweepHistory sweep) (lowered : CoreToFullSsa.program start.p external = some source)
-    (outside : ScalarPost.ExternalWithoutCode external) (checked : StaticInput initial external) :
+    (outside : ScalarPost.ExternalWithoutCode external) (checked : StaticInput contract initial external) :
     ∃ code, CoreToFullSsa.program last.p external = some code ∧ ProductionOptStage contract source code ∧
       last.specs = start.specs := by
   induction phases with
@@ -173,7 +174,7 @@ private theorem sweep_stage {contract : ProgramPassContract}
 theorem stage_history_sound {contract : ProgramPassContract} {initial out : opt.OptRun} {round : U32}
     {external : Exports} {source : Program} {history : History initial out round} (stages : StageHistory history)
     (lowered : CoreToFullSsa.program initial.p external = some source)
-    (outside : ScalarPost.ExternalWithoutCode external) (checked : StaticInput initial external)
+    (outside : ScalarPost.ExternalWithoutCode external) (checked : StaticInput contract initial external)
     (initialSpecs : initial.specs.val = []) :
     ∃ code, CoreToFullSsa.program out.p external = some code ∧ ProductionOptStage contract source code ∧
       out.specs.val = [] := by
@@ -191,7 +192,7 @@ theorem stage_history_sound {contract : ProgramPassContract} {initial out : opt.
 theorem history_stage {contract : ProgramPassContract} {initial out : opt.OptRun} {round : U32}
     {external : Exports} {source : Program} (history : History initial out round)
     (lowered : CoreToFullSsa.program initial.p external = some source)
-    (outside : ScalarPost.ExternalWithoutCode external) (checked : StaticInput initial external)
+    (outside : ScalarPost.ExternalWithoutCode external) (checked : StaticInput contract initial external)
     (initialSpecs : initial.specs.val = []) :
     ∃ code, CoreToFullSsa.program out.p external = some code ∧ ProductionOptStage contract source code ∧
       out.specs.val = [] :=
@@ -200,7 +201,7 @@ theorem history_stage {contract : ProgramPassContract} {initial out : opt.OptRun
 theorem finish_history_sound {contract : ProgramPassContract} {prepared last : opt.OptRun}
     {external : Exports} {source : Program} (history : FinishHistory prepared last)
     (lowered : CoreToFullSsa.program prepared.p external = some source)
-    (outside : ScalarPost.ExternalWithoutCode external) (checked : StaticInput prepared external)
+    (outside : ScalarPost.ExternalWithoutCode external) (checked : StaticInput contract prepared external)
     (initialSpecs : prepared.specs.val = []) :
     ∃ code, CoreToFullSsa.program last.p external = some code ∧ ProductionOptStage contract source code := by
   rcases history with ⟨_, rfl⟩ | ⟨_, _, _, _, stages⟩

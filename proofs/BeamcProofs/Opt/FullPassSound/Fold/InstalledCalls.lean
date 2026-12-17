@@ -53,6 +53,38 @@ theorem installed_activation_export
 
 /-- The actual local fun entry binds its captures after the supplied
 arguments and checks the address-taken parameter facts of that same row. -/
+theorem installed_activation_closure_at
+    {core : ssa.SsaProgram} {facts : opt.facts.Facts} {program : Program} {external : Exports}
+    {runtime : Runtime World} {before after : State World} {p : Process World} {m id arity : Nat} {entry : LocalFunEntry}
+    {args captures : List FullVal} {mode : CallMode}
+    (built : CoreToFullSsa.program core external = some program)
+    (indexed : ∀ {index : Nat} {f : ssa.SsaFunction}, core.functions.val[index]? = some f → f.id.val = index)
+    (installed : StableInstalledFacts core facts)
+    (resolved : program.funs m id = some entry)
+    (count : args.length = arity) (signature : entry.signature = ⟨arity, captures.length⟩)
+    (entered : enterCall { before with process := p } ⟨m, entry.pc⟩ (args ++ captures) mode = .next [] after) :
+    ∃ active : InstalledActivation core facts runtime program after,
+      active.fi.val = id ∧ active.args = args ++ captures ∧ after.stack = directCallStack before mode := by
+  obtain ⟨f, code, found, moduleAt, resolver, link, placed, root⟩ := fold_closure_code built indexed resolved
+  obtain ⟨actual, atActual, _, _, width, _⟩ := fold_linked_closure_declared built resolved
+  cases Option.some.inj (atActual.symm.trans found)
+  have argumentsFit : (args ++ captures).length = f.param_types.val.length := by
+    simpa only [List.length_append, count, signature] using width
+  obtain ⟨table, stored, _⟩ := installed.rows found
+  have inside := (List.getElem?_eq_some_iff.mp found).1
+  let fi : Usize := UScalar.ofNatCore id (by scalar_tac)
+  let charged : State World := { before with process := p }
+  have seeds : ScopedFacts code table.deref entry.pc (State.initial
+      ⟨f.mod_atom.val, entry.pc⟩ charged.process (args ++ captures)).frame.regs :=
+    fun {_ _} => ScopedFacts.enter_declared_closure (code := code) built installed.closures resolved found stored
+  have afterEntry := entered_call_frame (moduleAt.symm ▸ entered)
+  subst after
+  obtain ⟨active, sameFn, _, _, _, sameArgs⟩ :=
+    installed_activation_entry (runtime := runtime) (fi := fi) (stack := directCallStack charged mode)
+      installed found stored (.root inside root) resolver link placed
+        (fun shapes => argumentsFit.trans (shapes.parameters found code.entryRead).symm) seeds
+  exact ⟨active, congrArg UScalar.val sameFn, sameArgs, by cases mode <;> rfl⟩
+
 theorem installed_activation_closure
     {core : ssa.SsaProgram} {facts : opt.facts.Facts} {program : Program} {external : Exports}
     {runtime : Runtime World} {before after : State World} {m id arity : Nat} {entry : LocalFunEntry}
@@ -64,26 +96,9 @@ theorem installed_activation_closure
     (count : args.length = arity) (signature : entry.signature = ⟨arity, captures.length⟩)
     (entered : enterCall (before.charge runtime 1).2 ⟨m, entry.pc⟩ (args ++ captures) mode = .next [] after) :
     ∃ active : InstalledActivation core facts runtime program after,
-      active.fi.val = id ∧ active.args = args ++ captures ∧ after.stack = directCallStack before mode := by
-  obtain ⟨f, code, found, moduleAt, resolver, link, placed, root⟩ := fold_closure_code built indexed resolved
-  obtain ⟨actual, atActual, _, _, width, _⟩ := fold_linked_closure_declared built resolved
-  cases Option.some.inj (atActual.symm.trans found)
-  have argumentsFit : (args ++ captures).length = f.param_types.val.length := by
-    simpa only [List.length_append, count, signature] using width
-  obtain ⟨table, stored, _⟩ := installed.rows found
-  have inside := (List.getElem?_eq_some_iff.mp found).1
-  let fi : Usize := UScalar.ofNatCore id (by scalar_tac)
-  let charged := (before.charge runtime 1).2
-  have seeds : ScopedFacts code table.deref entry.pc (State.initial
-      ⟨f.mod_atom.val, entry.pc⟩ charged.process (args ++ captures)).frame.regs :=
-    fun {_ _} => ScopedFacts.enter_declared_closure (code := code) built installed.closures resolved found stored
-  have afterEntry := entered_call_frame (moduleAt.symm ▸ entered)
-  subst after
-  obtain ⟨active, sameFn, _, _, _, sameArgs⟩ :=
-    installed_activation_entry (runtime := runtime) (fi := fi) (stack := directCallStack charged mode)
-      installed found stored (.root inside root) resolver link placed
-        (fun shapes => argumentsFit.trans (shapes.parameters found code.entryRead).symm) seeds
-  exact ⟨active, congrArg UScalar.val sameFn, sameArgs, by cases mode <;> rfl⟩
+      active.fi.val = id ∧ active.args = args ++ captures ∧ after.stack = directCallStack before mode :=
+  installed_activation_closure_at (runtime := runtime) (p := (before.charge runtime 1).2.process)
+    built indexed installed resolved count signature entered
 
 /-- The original direct call form identifies the exact function-table
 index and argument list used by the static checker. -/

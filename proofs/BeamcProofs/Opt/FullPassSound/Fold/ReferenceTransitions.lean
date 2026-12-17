@@ -21,7 +21,7 @@ inductive ReferenceTransition (runtime : Runtime World) (program : Program)
   | importCall {m n : Nat} {args : List Operand} {mode : CallMode} {values : List FullVal} :
       (program.blocks before.currentModule)[before.frame.point.pc]? = some (.control (.callImport m n args mode)) →
       args.mapM (Operand.read before.frame.regs) = some values →
-      ExportInvocation runtime program.exports (before.charge runtime 1).2 m n values mode after →
+      ExtExportInvocation runtime program.exports program.funs (before.charge runtime 1).2 m n values mode after →
       ReferenceTransition runtime program before after
   | closureCall {closure : Operand} {args : List Operand} {mode : CallMode}
       {handle : FullVal} {values : List FullVal} :
@@ -36,7 +36,7 @@ inductive ReferenceTransition (runtime : Runtime World) (program : Program)
       m.read before.frame.regs = some (.atom moduleName) →
       n.read before.frame.regs = some (.atom functionName) →
       args.mapM (Operand.read before.frame.regs) = some values →
-      ExportInvocation runtime program.exports (before.charge runtime 1).2 moduleName functionName values mode after →
+      ExtExportInvocation runtime program.exports program.funs (before.charge runtime 1).2 moduleName functionName values mode after →
       ReferenceTransition runtime program before after
   | returned {term : Term} {operands : List Operand} {values : List FullVal} {trace : Trace} :
       (program.blocks before.currentModule)[before.frame.point.pc]? = some (.control term) →
@@ -62,14 +62,15 @@ theorem reference_transition_next {core : BeamcCore.Opt.ssa.SsaProgram} {externa
   | raised _ _ raised => exact (raised.false_of_clear handlers.1 handlers.2).elim
   | direct fetched shape read entered => exact .direct fetched shape read entered
   | reenter fetched _ _ => exact (reference_code_shape built fetched).elim
-  | importCall fetched read invoked => exact .importCall fetched read (.of_steps handlers invoked)
+  | importCall fetched read invoked =>
+    exact .importCall fetched read (.of_steps (before := (before.charge runtime 1).2) handlers invoked)
   | closureCall fetched handle read invoked =>
     exact .closureCall fetched handle read (.of_steps handlers invoked)
   | applyCall fetched modRead funRead read invoked =>
     cases invoked with
     | invoke moduleAtom functionAtom invoked =>
       subst moduleAtom functionAtom
-      exact .applyCall fetched modRead funRead read (.of_steps handlers invoked)
+      exact .applyCall fetched modRead funRead read (.of_steps (before := (before.charge runtime 1).2) handlers invoked)
     | raised raised => exact (raised.false_of_clear handlers.1 handlers.2).elim
   | returned fetched shape read run => exact .returned fetched shape read run
   | caughtCall fetched _ _ _ _ => exact (reference_code_shape built fetched).elim
