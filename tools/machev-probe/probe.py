@@ -24,6 +24,9 @@ SYMS = {
     # C16 / C17 (U-RT-FUN-ROWS): RowSem.makeFun / applyFun (#1631)
     "beamrt_make_fun_thunk": "rt.MakeFun",
     "beamrt_apply_fun_thunk": "rt.ApplyFun",
+    # C18 / C19 (U-RT-BS-ROWS): RowSem.bsStartMatch / bsMatch (#1846)
+    "beamrt_bs_start_match_thunk": "rt.BsStartMatch",
+    "beamrt_bs_match_thunk": "rt.BsMatch",
 }
 REGS_BY_NO = {0: "rax", 1: "rcx", 2: "rdx", 3: "rbx", 4: "rsp", 5: "rbp", 6: "rsi", 7: "rdi", 8: "r8", 9: "r9", 10: "r10", 11: "r11", 12: "r12", 13: "r13", 14: "r14", 15: "r15"}
 REGS = ["rax","rbx","rcx","rdx","rsi","rdi","rbp","rsp","r8","r9","r10","r11","r12","r13","r14","r15","rip"]
@@ -149,6 +152,75 @@ RESULT_ROWS = {"thunk.bifDirect", "thunk.applyMfaPacked"}
 # compares with `Prim.eval` (proofs/SpecFuzz/Main.lean), never with a Python rewrite of the rule.
 SPEC_ROWS = {"rt.BifAdd": "add", "rt.BifSub": "sub", "rt.BifMul": "mul"}
 FUN_ROWS = {"rt.MakeFun", "rt.ApplyFun"}
+BS_ROWS = {"rt.BsStartMatch", "rt.BsMatch"}
+# C18 / C19: unread bits are recorded up to this many (a longer state is marked truncated and
+# its value comparisons are undecided, not passed)
+BS_BITS_CAP = int(os.environ.get("PROBE_BS_BITS", "65536"))
+
+def bits_at(addr, bitoff, n):
+    """The `n` bits at bit offset `bitoff` from byte address `addr`, MSB first in each byte
+    (`BitSlice.ofBytes`), as a 0/1 string; None when unreadable."""
+    if n == 0:
+        return ""
+    first, last = bitoff // 8, (bitoff + n + 7) // 8
+    raw = rd(addr + first, last - first)
+    if raw is None:
+        return None
+    s = "".join(format(b, "08b") for b in raw)
+    o = bitoff - 8 * first
+    return s[o:o + n]
+
+def ms_state(ms):
+    """`BsMatchState` at `ms` (`binary.rs`, 32 bytes): bin, base, offset, end, and the unread
+    bits [offset, end) read from `base`."""
+    raw = rd(ms, 32)
+    if raw is None:
+        return None
+    b, base, off, end = struct.unpack("<QQQQ", raw)
+    st = {"bin": b, "base": base, "offset": off, "end": end, "raw": raw.hex()}
+    if end >= off:
+        n = end - off
+        st["nbits"] = n
+        st["truncated"] = n > BS_BITS_CAP
+        st["bits"] = bits_at(base, off, min(n, BS_BITS_CAP))
+        hw = rd64(b - 2) if b & 3 == 2 else None
+        st["bin_kind"] = HDR.get(hw & 0x3F, "header?%#x" % (hw & 0x3F)) if hw is not None else None
+    return st
+
+def term_bits(w):
+    """A bitstring term's bits (heap 0x24, refc 0x20, sub 0x28 over a root): (nbits, bits or
+    None when truncated / unreadable), or None for any other term."""
+    if w & 3 != 2:
+        return None
+    p = w - 2
+    hw = rd64(p)
+    if hw is None:
+        return None
+    sub = hw & 0x3F
+    def root(q):
+        hq = rd64(q)
+        if hq is None:
+            return None
+        if hq & 0x3F == 0x24:
+            return q + 16
+        if hq & 0x3F == 0x20:
+            rc = rd64(q + 16)
+            return rd64(rc + 32) if rc is not None else None
+        return None
+    if sub == 0x24:
+        n, data = rd64(p + 8), p + 16
+        off = 0
+    elif sub == 0x20:
+        sz = rd64(p + 8)
+        n, data, off = (8 * sz if sz is not None else None), root(p), 0
+    elif sub == 0x28:
+        n, off, orig = rd64(p + 8), rd64(p + 16), rd64(p + 24)
+        data = root(orig - 2) if orig is not None else None
+    else:
+        return None
+    if n is None or data is None or off is None:
+        return [n, None]
+    return [n, bits_at(data, off, n) if n <= BS_BITS_CAP else None]
 
 def value(w):
     """The value of term `w` as a JSON tree: ["int", n] (small or bignum), ["float", bits],
@@ -561,6 +633,12 @@ class Ret(gdb.Breakpoint):
                         # renders funs by kind only), compared with the applied one by C17
                         fw = tuple_elem(tuple_elem(struct.unpack_from("<Q", ctx, CTXOFF["excReason"])[0], 1, 2), 0, 2)
                         s["fun_out"]["reason_fun"] = fun_cell(fw) if fw is not None else None
+                if sym in BS_ROWS:
+                    rax = s["regs"]["rax"]
+                    ms = pre.get("bs_in", {}).get("ms")
+                    s["bs_out"] = {"rax": rax, "value": value(rax), "bits": term_bits(rax),
+                                   "ms_state": ms_state(ms) if ms is not None else None,
+                                   "gc": gc_hits.get(s["regs"]["r15"], 0)}
                 if sym in RESULT_ROWS:
                     s["rt"] = rtstate(s["regs"]["r15"])
                 if sym in RESULT_ROWS and s["ctx"]:
@@ -659,6 +737,15 @@ class Entry(gdb.Breakpoint):
             if self.callee == "rt.ApplyFun":
                 s["fun_in"]["fun"] = fun_cell(a1)
                 s["fun_in"]["fun_value"] = value(a1)
+        if self.callee in BS_ROWS:
+            a1, a2, a3, a4 = s["regs"]["rsi"], s["regs"]["rdx"], s["regs"]["rcx"], s["regs"]["r8"]
+            s["bs_in"] = {"ms": a1, "ms_state": ms_state(a1), "gc": gc_hits.get(s["regs"]["r15"], 0)}
+            if self.callee == "rt.BsStartMatch":
+                s["bs_in"]["bin"] = a2
+                s["bs_in"]["bin_bits"] = term_bits(a2)
+                s["bs_in"]["bin_value"] = value(a2)
+            else:
+                s["bs_in"].update({"op": a2, "size": a3, "flags": a4})
         purge_restores(rsp, s["regs"]["r15"])
         if self.callee in COLLECTING:
             sp0 = rsp

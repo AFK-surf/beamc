@@ -141,6 +141,9 @@ pub enum RtKind {
     RtRecv,
     /// `CallRt Send` (Front C #1704).
     RtSend,
+    /// The binary-match thunks (`bs_start_match` / `bs_match`, G4-bsmatch): `RowSem.bsStartMatch`
+    /// / `RowSem.bsMatch`; they write the caller's 32-byte match-state slot.
+    RtBsMatch,
 }
 
 impl RtKind {
@@ -220,10 +223,10 @@ pub(crate) fn call_suspends(t: RtEntry, b: Admitted) -> bool {
 
 /// **The table** (R-RT-Yield, R-RT-GcAlloc, R-RT-Raise, R-RT-CallBifDirect,
 /// R-RT-XENTRY / ApplyMfaPacked, R-GROW, R-RT-MakeFun, R-RT-ApplyFun, R-RT-MAILBOX / RT-RECVWAIT,
-/// R-RT-BifCmp).
+/// R-RT-BifCmp, R-RT-BsStartMatch / R-RT-BsMatch).
 /// Every other thunk has no row (`unmodeledRow`). A row with no `MachEv` row yet (the receive
 /// rows until Front C's #1704 moves onto this table) is not admitted.
-pub(crate) const RT_ENTRIES: [RtEntry; 14] = [
+pub(crate) const RT_ENTRIES: [RtEntry; 16] = [
     RtEntry { key: NativeThunk::Yield, kind: RtKind::RtYield, footprint: 0, collects: true,
         ctx_writes: 0, suspends: true, may_exit: true, admitted: true, admitted_cut: true, fetch_local: false },
     // Admitted on the cut route only (12-16): R-RT-GcAlloc (`RowSem.gcAlloc`, #1603); the inline
@@ -281,6 +284,18 @@ pub(crate) const RT_ENTRIES: [RtEntry; 14] = [
     // collects, raises and suspends nothing and reads no pending exit. Not admitted on either
     // route until the E2-T13 producer step and W_TERM_CMP's Lean side land (L1, LV / V1b).
     RtEntry { key: NativeThunk::BifCmp, kind: RtKind::SpecSign, footprint: 0, collects: false,
+        ctx_writes: 0, suspends: false, may_exit: false, admitted: false, admitted_cut: false,
+        fetch_local: true },
+    // R-RT-BsStartMatch / R-RT-BsMatch (G4-bsmatch): the match state is a slot of the caller's
+    // frame and the extracted terms are built on its heap (footprint 0); neither collects:
+    // `bs_start_match` allocates nothing, `bs_match` allocates through `alloc_words`, which falls
+    // back to an overflow fragment and never collects in Rust (`process.rs:1188-1201`); no
+    // exception; no pending exit read (`@os_body`, `asm_ctx.rs:3682-3713`, and `return_to_compiled`, `asm_ctx.rs:1029`): may_exit false; not
+    // admitted.
+    RtEntry { key: NativeThunk::BsStartMatch, kind: RtKind::RtBsMatch, footprint: 0,
+        collects: false, ctx_writes: 0, suspends: false, may_exit: false, admitted: false,
+        admitted_cut: false, fetch_local: true },
+    RtEntry { key: NativeThunk::BsMatch, kind: RtKind::RtBsMatch, footprint: 0, collects: false,
         ctx_writes: 0, suspends: false, may_exit: false, admitted: false, admitted_cut: false,
         fetch_local: true },
 ];

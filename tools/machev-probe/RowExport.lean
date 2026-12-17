@@ -28,7 +28,7 @@ def sfSample : MState := { pc := 0, regs := fun r => if r = 6 then BitVec.ofNat 
 def sfSem : RowSem → String
   | .yield => "yield" | .raise => "raise" | .bifDirect => "bifDirect"
   | .applyMfa _ _ => "applyMfa" | .grow => "grow" | .makeFun => "makeFun" | .applyFun => "applyFun"
-  | .gcAlloc => "gcAlloc" | .termCmp => "termCmp"
+  | .gcAlloc => "gcAlloc" | .termCmp => "termCmp" | .bsStartMatch => "bsStartMatch" | .bsMatch => "bsMatch"
   | .unmodeled => "unmodeled"
 
 def sfRes : Resume → String | .next => "next" | .restart => "restart"
@@ -52,7 +52,8 @@ def sfJson (rmw : Bool) (fr : String) : String :=
   let rows := [("rt.Yield", sfTbl.row (.rt .Yield)), ("rt.Raise", sfTbl.row (.rt .Raise)),
     ("thunk.bifDirect", sfTbl.row (.thunk .bifDirect)),
     ("thunk.applyMfaPacked", sfTbl.row (.thunk .applyMfaPacked)), ("grow", sfTbl.row .grow),
-    ("rt.MakeFun", sfTbl.row (.rt .MakeFun)), ("rt.ApplyFun", sfTbl.row (.rt .ApplyFun))]
+    ("rt.MakeFun", sfTbl.row (.rt .MakeFun)), ("rt.ApplyFun", sfTbl.row (.rt .ApplyFun)),
+    ("rt.BsStartMatch", sfTbl.row (.rt .BsStartMatch)), ("rt.BsMatch", sfTbl.row (.rt .BsMatch))]
   let offs := (sfFields abiReal).map (fun p => sfQ p.1 ++ ": " ++ toString (abiReal.ctxOff p.2))
   "{\"arch\": {\"spReg\": " ++ toString Arch.x86.spReg ++ ", \"retReg\": " ++ toString Arch.x86.retReg ++
     ", \"ctxReg\": " ++ toString Arch.x86.ctxReg ++ ", \"csrs\": " ++ toString Arch.x86.csrs ++

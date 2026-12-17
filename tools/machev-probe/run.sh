@@ -28,6 +28,8 @@ fi
 [ "${1:-}" = "--build-only" ] && exit 0
 # C16 / C17 negative control on recorded events (no gdb, seconds)
 python3 "$here/test_fun_check.py"
+# C18 / C19 negative control (no gdb, no Lean)
+python3 "$here/test_bs_check.py"
 beamc=$target/release/beamc
 rt=$rt_target/runtime/libbeamrt.a
 erlc -o "$out" "$here/sfrows.erl"
@@ -90,6 +92,29 @@ if [ -n "${MACHEV_PROBE_SPEC:-}" ]; then
 else
   echo "C15 undecided: $(wc -l < "$out/c15-cases.txt") Spec-row calls written to c15-cases.txt; MACHEV_PROBE_SPEC unset, the specification side (SpecFuzz/Main.lean) did not run" | tee "$out/c15.txt" >> "$out/check.txt"
   echo "::warning title=MachEv row check::C15 (Spec rows) undecided: MACHEV_PROBE_SPEC unset, run the specification side off GitHub Actions (tools/machev-probe/c15.py)"
+fi
+# C18 / C19 (binary-match rows, #1846): bsStartMatch structurally; bsMatch against `bsmStep`
+# itself through BsStep.lean (needs the Lean build). MACHEV_PROBE_BS names a command that reads the
+# cases file and prints BsStep's lines (e.g. `lake env lean --run ../tools/machev-probe/BsStep.lean`
+# run under proofs/); without it C19 is not decided (C18 still is).
+python3 "$here/c19.py" cases "$out/events.jsonl" "$out/c19"
+if [ -n "${MACHEV_PROBE_BS:-}" ]; then
+  $MACHEV_PROBE_BS "$out/c19-cases.txt" > "$out/c19-spec.txt"
+else
+  : > "$out/c19-spec.txt"
+  echo "::warning title=MachEv row check::C19 (bsMatch) undecided: MACHEV_PROBE_BS unset (tools/machev-probe/BsStep.lean)"
+fi
+c19=0
+# MACHEV_PROBE_BS_EXTRA: further "runtime.jsonl spec.txt" pairs (the hello88 run: GET_TAIL reaches
+# the thunk only there), judged together with this one for the per-op sample requirement
+# shellcheck disable=SC2086
+python3 "$here/c19.py" check "$out/c19-runtime.jsonl" "$out/c19-spec.txt" ${MACHEV_PROBE_BS_EXTRA:-} | tee "$out/c19.txt" || c19=$?
+# C19 runs only where the Lean build is (MACHEV_PROBE_BS); GitHub CI runs no Lean, so there C19 is
+# undecided and C18 alone is checked. 4: a red call; 5: a modeled op with no matched or no
+# unmatched sample (`UNSAMPLED` in c19.txt): not a pass, the op stays refused at admission.
+if [ -n "${MACHEV_PROBE_BS:-}" ]; then
+  [ "$c19" -ne 4 ] || { echo "::error title=MachEv row check::C18 / C19 (bs rows) red, see c19.txt"; exit 4; }
+  [ "$c19" -ne 5 ] || echo "::warning title=MachEv row check::C19: modeled bs_match ops without samples, see UNSAMPLED in c19.txt"
 fi
 if [ "$status" -eq 3 ]; then
   # Report mode: failed clauses are a warning annotation, not a red check, until the job becomes
