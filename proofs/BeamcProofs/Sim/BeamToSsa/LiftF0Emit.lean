@@ -660,6 +660,12 @@ theorem read_hstack (s : FnLift) (input : LiftInput) (a : beam.BeamArg) (at' : U
     obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
     rfl
+  · -- LiteralRef: the constant row of the module literal (main's literal move)
+    simp only [FnLift.rid, bind_ok] at run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨vi, s1⟩, litRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    exact emit_constant_hstack s _ _ litRun
   · -- Nil
     simp only [FnLift.rid, bind_ok] at run
     obtain ⟨⟨vi, s1⟩, nilRun, run⟩ := (bind_eq_ok _ _ _).mp run
