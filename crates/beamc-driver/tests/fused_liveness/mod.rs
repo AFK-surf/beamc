@@ -12,8 +12,12 @@
 //! every dense jump-table dispatch defines its index register `s0` from the key in the
 //! straight-line code before the dispatch label.
 //!
-//! Corpus: the repository's `.beam` fixtures; `SCAN_DIRS` (`:`-separated) adds more, e.g. the
-//! OTP 29 `lib` tree for the full run.
+//! Corpus: the repository's `.beam` fixtures (`corpus()`). The gate runs in `verify_switch_tests`
+//! on the Mach programs of the builds it already makes (`check` per module and target, `gate`
+//! per target); with `SCAN_DIRS` (`:`-separated), its ignored `fused_liveness_scan_dirs` scans
+//! more, e.g. the OTP 29 `lib` tree for the full run.
+
+#![allow(dead_code)]
 
 use beamc_core::encode::verify::{Step, STEP_A64_PAIR, STEP_SITES};
 use beamc_core::mach::{
@@ -21,13 +25,29 @@ use beamc_core::mach::{
 };
 use beamc_core::Target;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
-fn corpus() -> Vec<PathBuf> {
+/// The targets the gate covers.
+pub const TARGETS: [Target; 2] = [Target::LinuxX86_64, Target::LinuxAArch64];
+
+/// The repository fixtures the gate covers: `tests/fixtures` and `crates/beamc-driver/tests`,
+/// one per module name (sorted by path).
+pub fn corpus() -> Vec<PathBuf> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    scan_corpus(vec![root.join("tests/fixtures"), root.join("crates/beamc-driver/tests")])
+}
+
+/// `corpus()` plus the `SCAN_DIRS` trees.
+pub fn corpus_with_scan_dirs() -> Vec<PathBuf> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut dirs = vec![root.join("tests/fixtures"), root.join("crates/beamc-driver/tests")];
     if let Ok(extra) = std::env::var("SCAN_DIRS") {
         dirs.extend(extra.split(':').filter(|s| !s.is_empty()).map(PathBuf::from));
     }
+    scan_corpus(dirs)
+}
+
+fn scan_corpus(mut dirs: Vec<PathBuf>) -> Vec<PathBuf> {
     let mut files = Vec::new();
     while let Some(d) = dirs.pop() {
         let Ok(rd) = std::fs::read_dir(&d) else { continue };
@@ -398,91 +418,111 @@ fn dense_index_writes(file: &Path, mach: &PhysMachProgram, s0: u8, dense: &mut u
     }
 }
 
+/// What the scan found, for one module or (`add`) a run of them.
 #[derive(Default)]
-struct Tally {
-    modules: usize,
-    flag_steps: usize,
-    reg_steps: usize,
-    bad: Vec<String>,
-    planted: bool,
-    planted_flags: bool,
+pub struct Tally {
+    pub modules: usize,
+    pub flag_steps: usize,
+    pub reg_steps: usize,
+    pub bad: Vec<String>,
     /// Dense dispatches seen, and those without an index write (`dense_index_writes`).
-    dense: usize,
-    dense_bad: Vec<String>,
+    pub dense: usize,
+    pub dense_bad: Vec<String>,
 }
 
-fn scan(target: Target) -> Tally {
+impl Tally {
+    /// Adds the tally of the next module (corpus order).
+    pub fn add(&mut self, o: &Tally) {
+        self.modules += o.modules;
+        self.flag_steps += o.flag_steps;
+        self.reg_steps += o.reg_steps;
+        self.bad.extend(o.bad.iter().cloned());
+        self.dense += o.dense;
+        self.dense_bad.extend(o.dense_bad.iter().cloned());
+    }
+}
+
+/// The planted-reader checks of one target, each run once (on the first step a build reaches,
+/// whichever thread it runs on).
+#[derive(Default)]
+pub struct Planted {
+    pub reg: AtomicBool,
+    pub flags: AtomicBool,
+}
+
+/// Scans the selected program `mach` of `file` on `target` (a build of that module alone).
+pub fn check(file: &Path, target: Target, mach: &PhysMachProgram, planted: &Planted) -> Tally {
     let x86 = target == Target::LinuxX86_64;
     let ri = reg_info(target);
     let mut t = Tally::default();
-    for file in corpus() {
-        let raw = std::fs::read(&file).expect("read");
-        let Ok(m) = beamc_core::beam::decode_module(&raw) else { continue };
-        let bp = beamc_core::beam::BeamProgram { modules: vec![m] };
-        let Ok(ssa) = beamc_core::ssa::lift_program(&bp) else { continue };
-        let o = beamc_oracle::analyze_and_optimize_for(&bp, &ssa, target);
-        let Ok(low) = beamc_core::lower_rt::lower_program(&o.optimized_ssa, target) else { continue };
-        let Ok(mach) = beamc_core::mach::select_and_validate(&low, target, &o.witness.regalloc) else { continue };
-        dense_index_writes(&file, &mach, ri.s0, &mut t.dense, &mut t.dense_bad);
-        let Ok((_, w)) = beamc_core::encode::encode_program_witness(&mach, target) else { continue };
-        t.modules += 1;
-        for (fi, f) in mach.functions.iter().enumerate() {
-            let cfg = Cfg::of(f);
-            let steps = checked(f, &w.steps[fi], x86);
-            if steps.is_empty() {
-                continue;
-            }
-            let flags_live = cfg.liveness(f, Val::Flags, x86, &ri);
-            let mut reg_live: Vec<(u8, Vec<bool>)> = Vec::new();
-            for (a, n, need) in steps {
-                let mut why = Vec::new();
-                if let Some(at) = need.flags {
-                    t.flag_steps += 1;
-                    if live_at(&cfg, f, &flags_live, at) {
-                        why.push("flags live".to_string());
-                    }
-                    // Once: a flags reader (of every flag, CF included) planted right after the
-                    // step stops it.
-                    let label = f.ops.iter().find_map(|op| if let MachOp::Label(l) = op { Some(*l) } else { None });
-                    if let (false, Some(label)) = (t.planted_flags, label) {
+    dense_index_writes(file, mach, ri.s0, &mut t.dense, &mut t.dense_bad);
+    let Ok((_, w)) = beamc_core::encode::encode_program_witness(mach, target) else { return t };
+    t.modules += 1;
+    for (fi, f) in mach.functions.iter().enumerate() {
+        let cfg = Cfg::of(f);
+        let steps = checked(f, &w.steps[fi], x86);
+        if steps.is_empty() {
+            continue;
+        }
+        let flags_live = cfg.liveness(f, Val::Flags, x86, &ri);
+        let mut reg_live: Vec<(u8, Vec<bool>)> = Vec::new();
+        for (a, n, need) in steps {
+            let mut why = Vec::new();
+            if let Some(at) = need.flags {
+                t.flag_steps += 1;
+                if live_at(&cfg, f, &flags_live, at) {
+                    why.push("flags live".to_string());
+                }
+                // Once: a flags reader (of every flag, CF included) planted right after the
+                // step stops it.
+                let label = f.ops.iter().find_map(|op| if let MachOp::Label(l) = op { Some(*l) } else { None });
+                if let Some(label) = label {
+                    if planted.flags.compare_exchange(false, true, Ordering::Relaxed, Ordering::Relaxed).is_ok() {
                         let mut g = f.clone();
                         g.ops.insert(a + n, MachOp::Jcc { cond: Cond::Ult, label });
-                        let still = checked(&g, &encode_steps(&mach, fi, &g, target), x86)
+                        let still = checked(&g, &encode_steps(mach, fi, &g, target), x86)
                             .iter()
                             .any(|(b, _, nd)| *b == a && nd.flags.is_some());
                         assert!(!still, "{}: fused although the flags are read after", file.display());
-                        t.planted_flags = true;
                     }
-                }
-                if let Some((r, at)) = need.reg {
-                    t.reg_steps += 1;
-                    if r != ri.s0 && r != ri.s1 {
-                        why.push(format!("dropped register {r} is not a scratch register"));
-                    } else {
-                        if !reg_live.iter().any(|(q, _)| *q == r) {
-                            reg_live.push((r, cfg.liveness(f, Val::Reg(r), x86, &ri)));
-                        }
-                        let live = &reg_live.iter().find(|(q, _)| *q == r).expect("computed").1;
-                        if live_at(&cfg, f, live, at) {
-                            why.push(format!("register {r} live"));
-                        }
-                    }
-                    // Once: a read of the dropped register planted right after the step stops it.
-                    if !t.planted {
-                        let mut g = f.clone();
-                        g.ops.insert(a + n, MachOp::Store { src: r, base: ri.sp, off: 0 });
-                        let still = checked(&g, &encode_steps(&mach, fi, &g, target), x86)
-                            .iter()
-                            .any(|(b, _, nd)| *b == a && nd.reg.is_some());
-                        assert!(!still, "{}: fused although the dropped register is read after", file.display());
-                        t.planted = true;
-                    }
-                }
-                if !why.is_empty() {
-                    t.bad.push(format!("{} fn {fi} ops {a}..{}: {}: {:?}", file.display(), a + n, why.join(", "), &f.ops[a..a + n]));
                 }
             }
+            if let Some((r, at)) = need.reg {
+                t.reg_steps += 1;
+                if r != ri.s0 && r != ri.s1 {
+                    why.push(format!("dropped register {r} is not a scratch register"));
+                } else {
+                    if !reg_live.iter().any(|(q, _)| *q == r) {
+                        reg_live.push((r, cfg.liveness(f, Val::Reg(r), x86, &ri)));
+                    }
+                    let live = &reg_live.iter().find(|(q, _)| *q == r).expect("computed").1;
+                    if live_at(&cfg, f, live, at) {
+                        why.push(format!("register {r} live"));
+                    }
+                }
+                // Once: a read of the dropped register planted right after the step stops it.
+                if planted.reg.compare_exchange(false, true, Ordering::Relaxed, Ordering::Relaxed).is_ok() {
+                    let mut g = f.clone();
+                    g.ops.insert(a + n, MachOp::Store { src: r, base: ri.sp, off: 0 });
+                    let still = checked(&g, &encode_steps(mach, fi, &g, target), x86)
+                        .iter()
+                        .any(|(b, _, nd)| *b == a && nd.reg.is_some());
+                    assert!(!still, "{}: fused although the dropped register is read after", file.display());
+                }
+            }
+            if !why.is_empty() {
+                t.bad.push(format!("{} fn {fi} ops {a}..{}: {}: {:?}", file.display(), a + n, why.join(", "), &f.ops[a..a + n]));
+            }
         }
+    }
+    t
+}
+
+/// The gate of `target` over the tallies of its modules (corpus order).
+pub fn gate(target: Target, tallies: &[&Tally], planted: &Planted) {
+    let mut t = Tally::default();
+    for x in tallies {
+        t.add(x);
     }
     eprintln!(
         "{target:?}: modules {}, checked steps: flags {}, scratch register {}; violations {}",
@@ -495,24 +535,12 @@ fn scan(target: Target) -> Tally {
         eprintln!("{b}");
     }
     eprintln!("{target:?}: {} dense dispatches, {} without an index write", t.dense, t.dense_bad.len());
-    t
-}
-
-fn gate(target: Target) {
-    let t = scan(target);
     assert!(t.modules > 0 && t.flag_steps > 0 && t.reg_steps > 0, "empty corpus");
-    assert!(t.planted && t.planted_flags, "no step for a planted reader");
+    assert!(
+        planted.reg.load(Ordering::Relaxed) && planted.flags.load(Ordering::Relaxed),
+        "no step for a planted reader"
+    );
     assert!(t.bad.is_empty(), "{} fused steps with a live value", t.bad.len());
     assert!(t.dense > 0, "{target:?}: the corpus has no dense dispatch");
     assert!(t.dense_bad.is_empty(), "{target:?}: dense dispatches read a stale s0:\n{}", t.dense_bad.join("\n"));
-}
-
-#[test]
-fn a64_fused_steps_leave_no_live_value() {
-    gate(Target::LinuxAArch64);
-}
-
-#[test]
-fn x86_fused_steps_leave_no_live_value() {
-    gate(Target::LinuxX86_64);
 }

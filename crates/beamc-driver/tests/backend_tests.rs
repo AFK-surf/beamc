@@ -3171,6 +3171,22 @@ fn t10a_oracle(beam: &[u8], target: Target) -> beamc_oracle::OracleResult {
     beamc_oracle::analyze_and_optimize_for(&bp, &ssa, target)
 }
 
+/// `t10a_oracle` for each target, optimizing once: `analyze_and_optimize_for` reads the target
+/// only to allocate registers on the optimized program.
+fn t10a_oracles(beam: &[u8], targets: [Target; 3]) -> Vec<beamc_oracle::OracleResult> {
+    let first = t10a_oracle(beam, targets[0]);
+    let mut out: Vec<beamc_oracle::OracleResult> = targets[1..]
+        .iter()
+        .map(|&t| {
+            let mut witness = first.witness.clone();
+            witness.regalloc = beamc_oracle::parallel::allocate_all(&first.optimized_ssa, t);
+            beamc_oracle::OracleResult { witness, optimized_ssa: first.optimized_ssa.clone() }
+        })
+        .collect();
+    out.insert(0, first);
+    out
+}
+
 fn t10a_fn<'a>(p: &'a LowProgram, fun: &str) -> (usize, &'a SsaFunction) {
     let i = p
         .functions
@@ -3253,8 +3269,8 @@ fn t10a_sparse_liveness_equals_reference() {
 #[test]
 fn t10a_eex_template_reuses_spill_slots() {
     let beam = t10a_fixture("eex_like.beam");
-    for target in [Target::LinuxX86_64, Target::LinuxAArch64, Target::MacOSAArch64] {
-        let o = t10a_oracle(&beam, target);
+    let targets = [Target::LinuxX86_64, Target::LinuxAArch64, Target::MacOSAArch64];
+    for (target, o) in targets.into_iter().zip(t10a_oracles(&beam, targets)) {
         let low = lower_rt::lower_program(&o.optimized_ssa, target).unwrap();
         let (fi, f) = t10a_fn(&low, "render");
         let lv = lower_rt::compute_liveness(f);
@@ -3281,8 +3297,8 @@ fn t10a_eex_template_reuses_spill_slots() {
 #[test]
 fn t10a_irc_witness_covers_split_wide_ops() {
     let beam = t10a_fixture("wide_ops.beam");
-    for target in [Target::LinuxX86_64, Target::LinuxAArch64, Target::MacOSAArch64] {
-        let o = t10a_oracle(&beam, target);
+    let targets = [Target::LinuxX86_64, Target::LinuxAArch64, Target::MacOSAArch64];
+    for (target, o) in targets.into_iter().zip(t10a_oracles(&beam, targets)) {
         let low = lower_rt::lower_program(&o.optimized_ssa, target).unwrap();
         let (fi, f) = t10a_fn(&low, "w");
         assert!(f.val_types.len() > o.optimized_ssa.functions[fi].val_types.len(), "no split values");

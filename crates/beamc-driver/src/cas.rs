@@ -78,8 +78,9 @@ fn compress(state: &mut [u32; 8], blk: &[u8; 64]) {
     }
 }
 
-/// Compress `data` (a multiple of 64 bytes): the x86-64 SHA extensions when the CPU has them,
-/// the portable rounds otherwise (same result; `sha_ni_matches_portable`).
+/// Compress `data` (a multiple of 64 bytes): the x86-64 SHA extensions or the Armv8 SHA2
+/// instructions when the CPU has them, the portable rounds otherwise (same result;
+/// `sha_ni_matches_portable`, `arm_sha2_matches_portable`).
 fn compress_blocks(state: &mut [u32; 8], data: &[u8]) {
     debug_assert!(data.len().is_multiple_of(64));
     #[cfg(target_arch = "x86_64")]
@@ -87,6 +88,14 @@ fn compress_blocks(state: &mut [u32; 8], data: &[u8]) {
         if sha_ni::available() {
             // SAFETY: the CPU supports the instructions `sha_ni::compress` is compiled for.
             unsafe { sha_ni::compress(state, data) };
+            return;
+        }
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        if arm_sha2::available() {
+            // SAFETY: the CPU supports the instructions `arm_sha2::compress` is compiled for.
+            unsafe { arm_sha2::compress(state, data) };
             return;
         }
     }
@@ -169,6 +178,65 @@ mod sha_ni {
         let out = state.as_mut_ptr() as *mut __m128i;
         _mm_storeu_si128(out, dcba);
         _mm_storeu_si128(out.add(1), hgef);
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+mod arm_sha2 {
+    use std::arch::aarch64::*;
+    use std::sync::OnceLock;
+
+    /// The Armv8 SHA2 instructions, unless `BEAMC_NO_SHA_NI` is set (the same switch as the
+    /// x86-64 path, to compare against the portable rounds).
+    pub fn available() -> bool {
+        static ON: OnceLock<bool> = OnceLock::new();
+        *ON.get_or_init(|| {
+            std::env::var_os("BEAMC_NO_SHA_NI").is_none() && std::arch::is_aarch64_feature_detected!("sha2")
+        })
+    }
+
+    /// SHA-256 compression of every 64-byte block of `data` with the Armv8 SHA2 instructions
+    /// (state as ABCD / EFGH, four rounds per `w` vector: `sha256h` / `sha256h2` for the
+    /// rounds, `sha256su0` / `sha256su1` for the message schedule).
+    ///
+    /// # Safety
+    /// The CPU must support SHA2 (`available()`); `data.len()` must be a multiple of 64.
+    #[target_feature(enable = "sha2")]
+    pub unsafe fn compress(state: &mut [u32; 8], data: &[u8]) {
+        let mut abcd = vld1q_u32(state.as_ptr());
+        let mut efgh = vld1q_u32(state.as_ptr().add(4));
+        let kp = super::K.as_ptr();
+        for blk in data.as_chunks::<64>().0 {
+            let abcd_save = abcd;
+            let efgh_save = efgh;
+            let dp = blk.as_ptr();
+            // The message words are big-endian.
+            let mut w = [
+                vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(dp))),
+                vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(dp.add(16)))),
+                vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(dp.add(32)))),
+                vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(dp.add(48)))),
+            ];
+            for i in 0..16 {
+                let wi = if i < 4 {
+                    w[i]
+                } else {
+                    // W[4i..4i+4] from W[4i-16..], W[4i-12..], W[4i-8..], W[4i-4..].
+                    let s0 = vsha256su0q_u32(w[i % 4], w[(i + 1) % 4]);
+                    let n = vsha256su1q_u32(s0, w[(i + 2) % 4], w[(i + 3) % 4]);
+                    w[i % 4] = n;
+                    n
+                };
+                let t = vaddq_u32(wi, vld1q_u32(kp.add(4 * i)));
+                let abcd_prev = abcd;
+                abcd = vsha256hq_u32(abcd, efgh, t);
+                efgh = vsha256h2q_u32(efgh, abcd_prev, t);
+            }
+            abcd = vaddq_u32(abcd, abcd_save);
+            efgh = vaddq_u32(efgh, efgh_save);
+        }
+        vst1q_u32(state.as_mut_ptr(), abcd);
+        vst1q_u32(state.as_mut_ptr().add(4), efgh);
     }
 }
 
@@ -1025,6 +1093,41 @@ mod tests {
             compress(&mut b, blk);
         }
         assert_eq!(a, b, "sha_ni_matches_portable");
+    }
+
+    /// The Armv8 SHA2 rounds against the portable ones: no block, one block, many blocks, an
+    /// unaligned input and a large pseudo-random buffer (state carried across calls).
+    #[cfg(target_arch = "aarch64")]
+    #[test]
+    fn arm_sha2_matches_portable() {
+        if !std::arch::is_aarch64_feature_detected!("sha2") {
+            eprintln!("arm_sha2_matches_portable: no SHA2 instructions on this CPU, skipped");
+            return;
+        }
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        let data: Vec<u8> = (0..(1 << 20) + 65)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                (x >> 24) as u8
+            })
+            .collect();
+        let mut hw = Sha256::new().h;
+        let mut sw = hw;
+        for (from, blocks) in [(0, 0), (0, 1), (0, 2), (1, 1), (3, 7), (64, 150), (65, (1 << 20) / 64)] {
+            let part = &data[from..from + 64 * blocks];
+            // SAFETY: the CPU has SHA2 (checked above); `part` is whole blocks.
+            unsafe { arm_sha2::compress(&mut hw, part) };
+            for blk in part.as_chunks::<64>().0 {
+                compress(&mut sw, blk);
+            }
+            assert_eq!(hw, sw, "arm_sha2_matches_portable: {blocks} blocks at offset {from}");
+        }
+        assert_eq!(
+            hex(&Sha256::digest(b"abc")),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
     }
 
     #[test]
