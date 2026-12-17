@@ -322,4 +322,85 @@ theorem callEdge_heapView {s s₁ : State W} (site : CallSite prog tbl s)
     · rfl
   · rfl
 
+
+/-- **The call edge keeps a real `ctx` word** apart from the `ctx` x registers (the x-entry's
+stores): it is outside the stack (`Separated`) and the overflow buffer (`XExtraPlaced`). -/
+theorem callEdge_ctxWord {s s₁ : State W} (site : CallSite prog tbl s)
+    (e : MachEvStep arch abi prog tbl runtime s [] s₁)
+    (sep : Separated arch abi s) (xp : XExtraPlaced abi s)
+    (hra8 : arch.raReg = none → 8 ≤ arch.raPush)
+    (hspTop : (s.m.regs arch.spReg).toNat ≤ s.stackTop.toNat)
+    (f : CtxField) (hf : CtxReal abi f)
+    (hfx : ∀ j, j < abi.xRegs → BeamcProofs.Sim.F0.Apart8
+      (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f))
+      (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff (.xReg j)))) :
+    ctxWord abi s₁ f = ctxWord abi s f := by
+  obtain ⟨hproc, -, -, -, -⟩ := callEdge_keep site e
+  have hlo := callEdge_lo site e
+  obtain ⟨hw, -, hst⟩ := sep.2.2 f hf
+  obtain ⟨hxlo, -, hxc⟩ := xp
+  unfold ctxWord
+  rw [hproc]
+  refine callEdge_read site e _ (fun hr => ?_) (fun j hj => ?_)
+  · have h8 := hra8 hr
+    have hsp := (s.m.regs arch.spReg).isLt
+    have hb : (s.m.regs arch.spReg - BitVec.ofNat 64 arch.raPush).toNat =
+        (s.m.regs arch.spReg).toNat - arch.raPush := by
+      rw [BitVec.toNat_sub, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (a := arch.raPush) (by omega)]
+      omega
+    refine BeamcProofs.Sim.F0.apart_of_sep ?_ hw (by rw [hb]; omega)
+    rw [hb]; rcases hst with h | h <;> omega
+  · unfold xAddr
+    split
+    · rename_i hjx; exact hfx j hjx
+    · rename_i hjx
+      have hcap : xExtraCap abi = abi.xMax - abi.xRegs := rfl
+      have hlt : (ctxWord abi s .xExtra).toNat + 8 * (j - abi.xRegs) + 8 ≤ s.stackLo.toNat := by
+        rw [hcap] at hxlo; omega
+      have hx : (ctxWord abi s .xExtra + BitVec.ofNat 64 (8 * (j - abi.xRegs))).toNat =
+          (ctxWord abi s .xExtra).toNat + 8 * (j - abi.xRegs) := by
+        rw [BitVec.toNat_add, BitVec.toNat_ofNat,
+          Nat.mod_eq_of_lt (a := 8 * (j - abi.xRegs)) (by omega)]
+        exact Nat.mod_eq_of_lt (by omega)
+      refine BeamcProofs.Sim.F0.apart_of_sep ?_ hw (by rw [hx]; omega)
+      rw [hx]; rcases hxc f hf with h | h <;> omega
+
+/-- **The register roles at a call** (`ArchCall` plus: `ctx`, the heap register and every CSR are
+kept registers; a pushed return address takes at least a word). -/
+structure CallRoles (arch : MachEv.Arch) : Prop where
+  call : ArchCall arch
+  ctx : KeepReg arch arch.ctxReg
+  heap : KeepReg arch arch.heapReg
+  csrs : ∀ r ∈ arch.csrs, KeepReg arch r
+  ra8 : arch.raReg = none → 8 ≤ arch.raPush
+
+/-- **`CALLPOST`: the machine part of the callee invariant at the call edge** — the pushed frame and
+`SoFar` with the frame down — from the caller's separation facts, the register roles, the `ctx`
+layout (`stack_limit` apart from the `ctx` x registers) and where the caller's roots live (a kept
+register or a word of the caller's live stack: `CALLPOST-ROOTS`). -/
+theorem callPost {s s₁ : State W} (roles : CallRoles arch) (site : CallSite prog tbl s)
+    (e : MachEvStep arch abi prog tbl runtime s [] s₁) (sen : s.entered = true)
+    (sep : Separated arch abi s) (xp : XExtraPlaced abi s)
+    (hspTop : (s.m.regs arch.spReg).toNat ≤ s.stackTop.toNat)
+    (hlimX : ∀ j, j < abi.xRegs → BeamcProofs.Sim.F0.Apart8
+      (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff .stackLimit))
+      (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff (.xReg j))))
+    (hroots : ∀ i x, i ≤ s.frames.length → x ∈ rowAt prog s i →
+      (∃ r, lvlLoc arch prog s 0 i x = .reg r ∧ KeepReg arch r) ∨
+      ∃ a, lvlLoc arch prog s 0 i x = .slot (BitVec.ofNat 64 a) ∧ InStack arch s a) :
+    s₁.frames = ⟨s.func, s.m.pc + 1, s.m.regs arch.spReg - BitVec.ofNat 64 arch.raPush⟩ ::
+      s.frames ∧ SoFar arch abi prog s s₁ := by
+  obtain ⟨hfr, uen⟩ := callEdge_frames roles.call site e
+  obtain ⟨hproc, hlo, -, -, hreg⟩ := callEdge_keep site e
+  have hlim := callEdge_ctxWord site e sep xp roles.ra8 hspTop .stackLimit trivial hlimX
+  refine ⟨hfr, soFar_entry hfr sen uen (hreg _ roles.ctx) hproc
+    (callEdge_heapView site e sep xp roles.ra8 hspTop roles.heap)
+    (fun a ha _ => callEdge_stackWord site e sep xp roles.ra8 (callEdge_lo site e) a ha)
+    (fun i x hi hx => ?_) (fun r hr => hreg r (roles.csrs r hr)) (fun _ => ⟨hlo, ?_, ?_⟩)⟩
+  · rcases hroots i x hi hx with ⟨r, hl, hk⟩ | ⟨a, hl, ha⟩
+    · rw [hl]; exact hreg r hk
+    · rw [hl]; exact callEdge_stackWord site e sep xp roles.ra8 (callEdge_lo site e) a ha
+  · rw [hlim]; assumption
+  · exact le_of_eq (by rw [hlim])
+
 end BeamcProofs.RouteB.Checker.CalleeCallPost
