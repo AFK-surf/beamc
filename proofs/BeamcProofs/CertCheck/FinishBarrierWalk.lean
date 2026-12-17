@@ -16,7 +16,8 @@ machine side of the state:
   register's word after the barrier, `moveWord R'`);
 * the flags are unknown.
 
-`cohBar_ex` is the coherence step; `cohAt_finishBarrier_nc` (to come) wraps it into `CohAt`.
+`cohBar_ex` is the coherence step; `cohAt_finishBarrier_nc` wraps it into `CohAt`. The result
+nodes' pins come from `cohAt_grow_pin`, applied where the results are made.
 -/
 
 namespace BeamcProofs.CertCheck.FinishBarrierWalk
@@ -129,6 +130,95 @@ variable {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
 variable {ma : Nat → Option BeamcProofs.Sim.Memory}
 variable {pin : Nat → Option (BitVec 64)}
 variable {lits : certcheck_word.Lits}
+
+set_option maxHeartbeats 3000000 in
+/-- **Arena growth with the state fixed, the new nodes' words chosen**: the extension `Ex` with any
+words `fv` for the new `Fresh` nodes (no state names them, so `HoldsM` reads only old nodes). -/
+theorem cohGrow_fv (R : Reads) {ar ar' : Arena} {st : MState}
+    {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState}
+    (hc : Coh Zn R ar st E ρ φ) (ba : Below (ar, st)) (bm : BelowM (ar, st))
+    (rb : BeamcProofs.CertCheck.Region.RegionBelow st ar.nodes.val.length)
+    (pre : ar.nodes.val <+: ar'.nodes.val)
+    (wf : Arena.WF (wArena ar')) (fu : FreshUnique (wArena ar')) (opq : OpqFree E)
+    (noOvf : ar'.overflow = false) (small : ar'.nodes.val.length ≤ 4294967295)
+    (fv : Nat → BitVec 64) :
+    Coh Zn R ar' st
+      (Ex (wArena ar') ar.nodes.val.length E ρ φ fv (fun _ => (none, none)))
+      (ρx (wArena ar') ar.nodes.val.length E ρ φ fv (fun _ => (none, none)))
+      (φx (wArena ar') ar.nodes.val.length E ρ φ fv (fun _ => (none, none))) := by
+  have preW : wArena ar <+: wArena ar' := wArena_prefix pre
+  have hn0 : (wArena ar).length = ar.nodes.val.length := by simp [wArena]
+  set n0 := ar.nodes.val.length with hn0def
+  set flv : Nat → FlagState := fun _ => (none, none)
+  have pv' := extend_pathVal (φ := φ) (flv := flv) (fv := fv) wf fu opq preW hn0 hc.pv
+  have fv' := extend_flagsVal (flv := flv) (fv := fv) wf opq preW hn0 hc.fv
+  have ρold : ∀ x, x < n0 → ρx (wArena ar') n0 E ρ φ fv flv x = ρ x := fun x hx => ρx_old hx
+  have φold : ∀ x, x < n0 → φx (wArena ar') n0 E ρ φ fv flv x = φ x := fun x hx => φx_old hx
+  refine ⟨pv', fv', ⟨fun r x hx => ?_, fun hne => ?_, ?_, ?_⟩, noOvf, small, hc.mem8,
+    hc.region.extend rfl rfl rb ρold (BeamcProofs.CertCheck.Region.RegionSame.refl st)⟩
+  · rw [ρold x (ba.2.1 r x hx)]; exact hc.hm.regs r x hx
+  · have hlt : st.flags.val < n0 := by
+      rcases ba.2.2 with h0 | h0
+      · exact absurd (by rw [h0, none_val]) hne
+      · exact h0
+    rw [φold _ hlt]; exact hc.hm.flags hne
+  · obtain ⟨M, hM, hmem⟩ := hc.hm.mem
+    exact ⟨M, hM, by
+      rw [hmem]
+      exact (applyWrites_congr _ M (fun e he => ⟨ρold _ (bm e he).1, ρold _ (bm e he).2⟩)).symm⟩
+  · obtain ⟨hlen, hf⟩ := hc.hm.facts
+    refine ⟨hlen, fun M hM j hj hjf => ?_⟩
+    have bj := bm _ (List.getElem_mem hj)
+    rw [ρold _ bj.1, ρold _ bj.2]
+    exact hf M hM j hj hjf
+
+set_option maxHeartbeats 3000000 in
+/-- **Pinning new `Fresh` nodes at their creation** (the third source of pins, besides kept pins
+and `Forced` words; Fable P1 on #1806 `82bb3418`). When the arena grows with the state fixed
+(`tgt_event`'s result nodes, the src side's shared ones), the new `Fresh` nodes' words are free:
+the composer gives them words `fz` (the words the barrier's call returns, taken from the run like
+`cm` / `ma`) and pins them. -/
+theorem cohAt_grow_pin (R : Reads) {ar ar' : Arena} {st : MState}
+    (c : CohAt Zn R hv cm ma pin lits (ar, st)) (g : Grow (ar, st) (ar', st)) (fa : Facts ar')
+    (fz : Nat → Option (BitVec 64))
+    (hfz : ∀ x w, fz x = some w → ar.nodes.val.length ≤ x ∧
+      ∃ k, ar'.nodes.val[x]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Fresh k)) :
+    CohAt Zn R hv cm ma (fun x => (pin x).or (fz x)) lits (ar', st) := by
+  obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, pn⟩ := c
+  obtain ⟨wf, fu, no, sm⟩ := fa
+  have stp := BeamcProofs.CertCheck.Rebuild.step_of_grows (st := st) g
+  have ss : SStep (ar, st) (ar', st) := sstep_same stp rfl
+  obtain ⟨ba', -⟩ := ss.2 ba no
+  set fv : Nat → BitVec 64 := fun x => (fz x).getD 0
+  have hc' := cohGrow_fv R hc ba bm rb g.1 wf fu opq no sm fv
+  have ρold : ∀ x, x < ar.nodes.val.length →
+      ρx (wArena ar') ar.nodes.val.length E ρ φ fv (fun _ => (none, none)) x = ρ x :=
+    fun x hx => ρx_old hx
+  have hl : ∀ i, E.live i →
+      (Ex (wArena ar') ar.nodes.val.length E ρ φ fv (fun _ => (none, none))).live i :=
+    fun i h => Or.inl h
+  refine ⟨ba', belowM_mono stp bm, regionBelow_mono stp rb,
+    fun p hp => lt_of_lt_of_le (lb p hp) g.1.length_le, _, _, _, hc', fun k a b hk => opq k a b hk,
+    fun x hx => ((cv x hx).mono g).monoL hl, lt.extend lb ρold,
+    fun p hp => ((ll p hp).mono g).monoL hl, vw,
+    BeamcProofs.CertCheck.TermCmpCoh.cmpInv_extend wf (wArena_prefix g.1) (by simp [wArena]) ci,
+    ecm, ema, fun x w hx => ?_⟩
+  change (pin x).or (fz x) = some w at hx
+  cases hp : pin x with
+  | some w0 =>
+    rw [hp] at hx
+    have hw : w0 = w := by simpa [Option.or] using hx
+    subst hw
+    obtain ⟨hl0, hw0⟩ := pn x w0 hp
+    exact ⟨lt_of_lt_of_le hl0 g.1.length_le, (ρold x hl0).trans hw0⟩
+  | none =>
+    rw [hp] at hx
+    obtain ⟨hx0, k, hk⟩ := hfz x w hx
+    refine ⟨(List.getElem?_eq_some_iff.mp hk).1, ?_⟩
+    rw [ρx_new wf hx0, wArena_plain hk (by simp [decodeLeaf])]
+    show (fz x).getD 0 = w
+    simp only [Option.or] at hx
+    rw [hx]; rfl
 
 set_option maxHeartbeats 3000000 in
 /-- **A non-collecting barrier keeps `CohAt`** (the checker's `finish_barrier`, accepted). Given:
