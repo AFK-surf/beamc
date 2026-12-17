@@ -268,8 +268,9 @@ theorem callIndGen_planA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.p
   let m₁ := a64CallM ms.m (prog.consts f) (prog.retAddr ms.func (ms.m.pc + 1))
   let xW : Nat → BitVec 64 := fun i => ctxWord mabi ms (.xReg i)
   let m' := xentryState Arch.a64 xW (prog.nparams f) m₁
-  have xpost : XEntryPost Arch.a64 xW (prog.nparams f) m₁ m' :=
-    xentryPost_exists Arch.a64 a64_cArgs_nodup xW (by simp [Arch.a64]; exact stub.1) m₁
+  have xpost : XEntryPost Arch.a64 mabi ms.proc.ctxAddr xW (prog.nparams f) m₁ m' :=
+    xentryPost_exists Arch.a64 mabi ms.proc.ctxAddr a64_cArgs_nodup xW
+      (by simp [Arch.a64]; exact stub.1) stub.2.1 m₁
   have room' : ms.stackLo.toNat + Arch.a64.raPush ≤ (ms.m.regs Arch.a64.spReg).toNat := room
   have edge := MachEvStep.callInd (arch := Arch.a64) (abi := mabi) (tbl := tbl)
     (runtime := runtime) running hop hfun inb room' (a64CallM_post ms.m _ _) xpost
@@ -362,8 +363,9 @@ theorem tailIndGen_planA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.p
   let m₁ := a64TailM ms.m (prog.consts f)
   let xW : Nat → BitVec 64 := fun i => ctxWord mabi ms (.xReg i)
   let m' := xentryState Arch.a64 xW (prog.nparams f) m₁
-  have xpost : XEntryPost Arch.a64 xW (prog.nparams f) m₁ m' :=
-    xentryPost_exists Arch.a64 a64_cArgs_nodup xW (by simp [Arch.a64]; exact stub.1) m₁
+  have xpost : XEntryPost Arch.a64 mabi ms.proc.ctxAddr xW (prog.nparams f) m₁ m' :=
+    xentryPost_exists Arch.a64 mabi ms.proc.ctxAddr a64_cArgs_nodup xW
+      (by simp [Arch.a64]; exact stub.1) stub.2.1 m₁
   have edge : MachEvStep Arch.a64 mabi prog tbl runtime ms []
       { ms with m := m', func := f, entered := false } :=
     MachEvStep.tailInd running hop hfun inb (a64TailM_post ms.m _) xpost

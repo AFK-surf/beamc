@@ -76,7 +76,9 @@ inductive Callee where
 * `csrSaveSlotOffset frame n k`: byte offset from the post-`FrameEnter` SP of ascending saved
   slot `k` out of `n` (`beamrt::gc::csr_save_slot_offset`).
 * `cArgs`: the runtime-call argument registers in order (`mach::X86_ARGS` / `A64_ARGS`); argument
-  0 is `ctx`. -/
+  0 is `ctx`.
+* `xScratch`: the x-entry stub's scratch register for the arguments past `cArgs` (x86-64 `r10`,
+  AArch64 `x17`, `encode_xentry`). -/
 structure Arch where
   spReg : Nat
   retReg : Nat
@@ -96,6 +98,8 @@ structure Arch where
   heapReg : Nat
   /-- The runtime-call argument registers. -/
   cArgs : List Nat
+  /-- The x-entry stub's scratch register (`R10` / `S0`). -/
+  xScratch : Nat
   /-- The SP alignment a runtime call site needs (`CallSiteOk`), by callee. AArch64: 16 (every
   SP-based access checks it; frames are multiples of 16 and every call needs a frame). x86-64:
   16 (body SP, frame ≡ 8 mod 16, `mach.rs:8839`), except the `CallRt` symbols allowed in a
@@ -120,6 +124,7 @@ def Arch.x86 : Arch where
   ctxReg := 15
   heapReg := 13
   cArgs := [7, 6, 2, 1, 8, 9]
+  xScratch := 10
   callAlign
     | .rt .Yield | .rt .GcAlloc | .rt .Raise | .rt .Send | .rt .RecvPeek | .rt .RecvWait
     | .rt .RecvRemove | .rt .BifAdd | .rt .BifSub | .rt .BifMul | .rt .BifDiv | .rt .BifRem
@@ -144,6 +149,7 @@ def Arch.a64 : Arch where
   ctxReg := 28
   heapReg := 26
   cArgs := [0, 1, 2, 3, 4, 5, 6, 7]
+  xScratch := 17
   callAlign _ := 16
   growKeeps := [0, 1, 2, 3, 4, 5, 6, 7, 26, 27, 30]
 
@@ -345,20 +351,33 @@ def TailPost (arch : Arch) (m : MState) (env : MachConsts) (m' : MState) : Prop 
   m'.mem = m.mem ∧ m'.pc = 0 ∧ m'.env = env ∧
   m'.flags = none ∧ m'.mulOverflow = none ∧ m'.xflags = none
 
-/-- **The x-entry stub** (MACHEV-XENTRY-ARGS; `encode_xentry`, `encode/x86_64.rs:1475-1507`,
-`encode/aarch64.rs:1765`): an indirect call or tail jump to a compiled function enters through its
-x-entry, which loads the first `n = nparams` BEAM arguments from the `ctx` x registers (`xWords i`,
-read before the edge) into the argument registers `cArgs` (`mach::X86_ARGS` / `A64_ARGS`) and
-jumps to op 0. Nothing else changes: the stub touches no other register, flag or memory word.
-Only `n ≤ cArgs.length` is modelled: beyond the argument registers the stub also shifts the
-x registers through scratch registers and `ctx.x_extra`, which has no behaviour here yet (the
-strict selection checker rejects such functions, `ParamsBeyondArgRegs`). -/
-def XEntryPost (arch : Arch) (xWords : Nat → BitVec 64) (n : Nat) (m m' : MState) : Prop :=
-  n ≤ arch.cArgs.length ∧
+/-- The `ctx` memory after the x-entry stub's shift: BEAM argument `|cArgs| + j` (`xWords`, read
+before the edge) stored into `ctx.x_regs[j]` at `ctxA`, for `j < n - |cArgs|`. The stub stores in
+ascending order and reads `x_regs[|cArgs| + j]` before storing `x_regs[j]`, so every word it reads
+is one from before the edge. -/
+def xentryMem (arch : Arch) (abi : Abi) (ctxA : BitVec 64) (xWords : Nat → BitVec 64) (n : Nat)
+    (mem : Memory) : Memory :=
+  (List.range (n - arch.cArgs.length)).foldl
+    (fun mem j => mem.write64 (ctxA + BitVec.ofNat 64 (abi.ctxOff (.xReg j)))
+      (xWords (arch.cArgs.length + j))) mem
+
+/-- **The x-entry stub** (MACHEV-XENTRY-ARGS; `encode_xentry`, `encode/x86_64.rs:1484-1517`,
+`encode/aarch64.rs:1794-1827`): an indirect call or tail jump to a compiled function enters through
+its x-entry, which loads the first `n = nparams` BEAM arguments from the `ctx` x registers
+(`xWords i`, read before the edge, at `ctxA`) into the argument registers `cArgs`
+(`mach::X86_ARGS` / `A64_ARGS`), shifts arguments `|cArgs| ≤ i < n` down to `ctx.x_regs[i - |cArgs|]`
+through the scratch register `xScratch` (`mach::arg_loc`, `ArgWord`), and jumps to op 0. Nothing
+else changes: no other register, flag or memory word. Only `n ≤ abi.xRegs` (`CTX_X_REG_COUNT`) is
+modelled: argument `16` on lives in `ctx.x_extra` (the ghost `Proc.xExtra`), which the stub would
+read; the certificate check rejects such functions (cert reason 64). -/
+def XEntryPost (arch : Arch) (abi : Abi) (ctxA : BitVec 64) (xWords : Nat → BitVec 64) (n : Nat)
+    (m m' : MState) : Prop :=
+  n ≤ abi.xRegs ∧
   (∀ i r, i < n → arch.cArgs[i]? = some r → m'.regs r = xWords i) ∧
-  (∀ r, r ∉ arch.cArgs.take n → m'.regs r = m.regs r) ∧
-  m'.pc = m.pc ∧ m'.mem = m.mem ∧ m'.env = m.env ∧ m'.flags = m.flags ∧
-  m'.mulOverflow = m.mulOverflow ∧ m'.xflags = m.xflags
+  (∀ r, r ∉ arch.cArgs.take n → (arch.cArgs.length < n → r ≠ arch.xScratch) →
+    m'.regs r = m.regs r) ∧
+  m'.pc = m.pc ∧ m'.mem = xentryMem arch abi ctxA xWords n m.mem ∧ m'.env = m.env ∧
+  m'.flags = m.flags ∧ m'.mulOverflow = m.mulOverflow ∧ m'.xflags = m.xflags
 
 /-- A tail post-state exists (keep every register and the memory). -/
 theorem tailPost_exists (arch : Arch) (m : MState) (env : MachConsts) :
@@ -421,6 +440,30 @@ variable {W : Type}
 /-- The word of `ctx` field `f`. -/
 def ctxWord (abi : Abi) (s : State W) (f : CtxField) : BitVec 64 :=
   s.m.mem.read64 (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f))
+
+/-- **Where argument `j` of a function entry is** (`mach::arg_loc`; the certificate's `arg_src`,
+cert reasons 37 / 64): the argument register `cArgs[j]`, then the `ctx` x register
+`x_regs[j - |cArgs|]` (the x-entry stub's shift, `XEntryPost`). -/
+def argWord (arch : Arch) (abi : Abi) (s : State W) (j : Nat) : BitVec 64 :=
+  match arch.cArgs[j]? with
+  | some r => s.m.regs r
+  | none => ctxWord abi s (.xReg (j - arch.cArgs.length))
+
+theorem argWord_reg {arch : Arch} {abi : Abi} {s : State W} {j r : Nat}
+    (h : arch.cArgs[j]? = some r) : argWord arch abi s j = s.m.regs r := by
+  simp [argWord, h]
+
+/-- Arguments that all fit the argument registers: a statement about each register's word is one
+about each `argWord`. -/
+theorem argWord_of_regs {arch : Arch} {abi : Abi} {s : State W} {α : Type} {args : List α}
+    {P : BitVec 64 → α → Prop} (fits : args.length ≤ arch.cArgs.length)
+    (h : ∀ (j r : Nat) (v : α), arch.cArgs[j]? = some r → args[j]? = some v → P (s.m.regs r) v) :
+    ∀ (j : Nat) (v : α), args[j]? = some v → P (argWord arch abi s j) v := by
+  intro j v hv
+  have hj : j < arch.cArgs.length := by
+    have := (List.getElem?_eq_some_iff.mp hv).1; omega
+  obtain ⟨r, hr⟩ : ∃ r, arch.cArgs[j]? = some r := ⟨_, List.getElem?_eq_getElem hj⟩
+  rw [argWord_reg hr]; exact h j r v hr hv
 
 /-- An address of the live process stack `[SP, stackTop)`. -/
 def InStack (arch : Arch) (s : State W) (a : Nat) : Prop :=
@@ -1092,7 +1135,7 @@ inductive MachEvStep {W : Type} (arch : Arch) (abi : Abi) (prog : Prog) (tbl : A
       f < prog.funcs.length →
       s.stackLo.toNat + arch.raPush ≤ (s.m.regs arch.spReg).toNat →
       CallPost arch (prog.retAddr s.func (s.m.pc + 1)) s.m (prog.consts f) m₁ →
-      XEntryPost arch (fun i => ctxWord abi s (.xReg i)) (prog.nparams f) m₁ m' →
+      XEntryPost arch abi s.proc.ctxAddr (fun i => ctxWord abi s (.xReg i)) (prog.nparams f) m₁ m' →
       MachEvStep arch abi prog tbl runtime s []
         { s with m := m', func := f, entered := false,
                  frames := ⟨s.func, s.m.pc + 1, m'.regs arch.spReg⟩ :: s.frames }
@@ -1116,7 +1159,7 @@ inductive MachEvStep {W : Type} (arch : Arch) (abi : Abi) (prog : Prog) (tbl : A
   | tailInd {s r f m₁ m'} : s.outcome = .running →
       prog.opAt s.func s.m.pc = some (.TailJmpInd r) → prog.funcAt (s.m.regs r.val) = some f →
       f < prog.funcs.length → TailPost arch s.m (prog.consts f) m₁ →
-      XEntryPost arch (fun i => ctxWord abi s (.xReg i)) (prog.nparams f) m₁ m' →
+      XEntryPost arch abi s.proc.ctxAddr (fun i => ctxWord abi s (.xReg i)) (prog.nparams f) m₁ m' →
       MachEvStep arch abi prog tbl runtime s [] { s with m := m', func := f, entered := false }
   /-- A tail jump to `beamc_xret` (R-RT-XENTRY): returns `x_regs[0]` to the caller, as `Ret`. -/
   | xret {s r fr rest m'} : s.outcome = .running →

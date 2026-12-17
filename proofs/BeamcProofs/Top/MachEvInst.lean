@@ -163,10 +163,20 @@ structure MachBoot {W : Type} (i : MachEvInst) (st : Stages) (call : Opt.FullPas
     (process : Process W) (s0 : MachEv.State W) : Prop where
   init : ∃ g, machFuncOfExport st.mach call.modAtom call.funAtom call.args.length = some g ∧
     Init i.arch i.abi i.prog g s0
-  argsRepr : ∀ (j r : Nat) (v : FullVal), i.arch.cArgs[j]? = some r → call.args[j]? = some v →
-    LaneRepr (heapView i.arch i.prog s0) .Term (s0.m.regs r) v
+  /-- Argument `j` where the function's entry takes it (`argWord`: `cArgs[j]`, then the `ctx`
+  x registers past them). -/
+  argsRepr : ∀ (j : Nat) (v : FullVal), call.args[j]? = some v →
+    LaneRepr (heapView i.arch i.prog s0) .Term (argWord i.arch i.abi s0 j) v
   world : s0.proc.world = process.world
   mailbox : ArgsRepr (heapView i.arch i.prog s0) s0.proc.mailbox
     (process.mailbox.messages.map (·.value))
+
+/-- `MachBoot.argsRepr` for an argument in a register. -/
+theorem MachBoot.argsRepr_reg {W : Type} {i : MachEvInst} {st : Stages}
+    {call : Opt.FullPassSound.ExportedCall} {process : Process W} {s0 : MachEv.State W}
+    (b : MachBoot i st call process s0) (j r : Nat) (v : FullVal) (hr : i.arch.cArgs[j]? = some r)
+    (hv : call.args[j]? = some v) : LaneRepr (heapView i.arch i.prog s0) .Term (s0.m.regs r) v := by
+  have := b.argsRepr j v hv
+  rwa [argWord_reg hr] at this
 
 end BeamcProofs.Top

@@ -737,16 +737,21 @@ theorem wkAt_moveOk {arch : Arch} {abi : Abi} {prog : Prog} {s : MachEv.State W}
   have ni : ∀ r sp, op ≠ .CallInd r sp := by intro r sp h; subst h; exact absurd ok (by simp [MoveOk])
   have ne : ∀ fr, op ≠ .FrameEnter fr := by intro fr h; subst h; exact absurd ok (by simp [MoveOk])
   have nd : ∀ rem, op ≠ .DivRem rem := by intro rem h; subst h; exact absurd ok (by simp [MoveOk])
+  have nt : ∀ r, op ≠ .TailJmpInd r := by intro r h; subst h; exact absurd ok (by simp [MoveOk])
   refine ⟨fun hs os bs => ?_, fun r b off h => ?_, fun rem h => ?_⟩
   rotate_left
   · rw [hop] at h; cases h
     exact ⟨(show IsGpr r ∧ IsGpr b ∧ AddrOk arch abi prog s.func b off from ok).2.2, env.ent⟩
   · rw [hop] at h; cases h; exact absurd rfl (nd rem)
-  refine ⟨moveOk_localWritesKeep abiOk env hs os bs hop ok, fun h _ => ?_, fun fr h => ?_⟩
+  refine ⟨moveOk_localWritesKeep abiOk env hs os bs hop ok, fun h _ => ?_, fun fr h => ?_,
+    fun f ⟨_, hx⟩ j _ => ?_⟩
   · rcases h with ⟨f, sp, h⟩ | ⟨r, sp, h⟩
     · rw [hop] at h; cases h; exact absurd rfl (nl f sp)
     · rw [hop] at h; cases h; exact absurd rfl (ni r sp)
   · rw [hop] at h; cases h; exact absurd rfl (ne fr)
+  · rcases hx with ⟨r, sp, h, -⟩ | ⟨r, h, -⟩
+    · rw [hop] at h; cases h; exact absurd rfl (ni r sp)
+    · rw [hop] at h; cases h; exact absurd rfl (nt r)
 
 /-- **A `Moves` run.** Covered moves laid out from the current op run as local `MachEv` steps
 with no events. Only the machine part changes; the pinned registers, the constants and the heap

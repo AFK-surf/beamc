@@ -12,8 +12,8 @@ Those edges change no ghost state (`proc`, `stackLo`, `stackTop`), so the pair c
 through memory. The single premise is `KeepsOff`: every byte the edge changes lies outside every
 `off` word and outside the `ctx.heap_limit` word (which `OffSeparated` reads). `StepWritesKeep`
 states it per edge for the bytes the edge may write: the `Store` word, the two words `DivRem`
-saves below SP on x86-64, the return address a call pushes on x86-64, and the frame `FrameEnter`
-claims.
+saves below SP on x86-64, the return address a call pushes on x86-64, the frame `FrameEnter`
+claims, and the `ctx` x registers an x-entry stub shifts arguments past `cArgs` into.
 
 The region lemmas discharge it from where compiled code stores: a word of the young generation
 below `heap_limit` (`wordKeeps_young`), of the process stack (`wordKeeps_stack`,
@@ -193,9 +193,16 @@ theorem localOp_keepsOff {abi : Abi} {prog : Prog} {s : State W} {ops : List mac
     obtain ⟨k1, k2⟩ := w.2 rem (opAt _ hop) hs
     exact keepsOff_write64 (keepsOff_write64 keepsOff_refl k1) k2
 
+/-- An indirect call or tail jump from `s` enters function `f` through its x-entry stub. -/
+def XEntryTo (prog : Prog) (s : State W) (f : Nat) : Prop :=
+  s.outcome = .running ∧
+    ((∃ r sp, prog.opAt s.func s.m.pc = some (.CallInd r sp) ∧ prog.funcAt (s.m.regs r.val) = some f) ∨
+      ∃ r, prog.opAt s.func s.m.pc = some (.TailJmpInd r) ∧ prog.funcAt (s.m.regs r.val) = some f)
+
 /-- **What a non-runtime edge from `s` may write**, per edge: the local stores, the return address
-a call pushes on x86-64 (at `SP - raPush`), and the frame `[SP - frame, SP)` a `FrameEnter`
-claims. Return, tail, `FrameExit` and `Trap` write nothing. -/
+a call pushes on x86-64 (at `SP - raPush`), the frame `[SP - frame, SP)` a `FrameEnter`
+claims, and the `ctx` x registers `x_regs[j]`, `|cArgs| + j < nparams f`, an x-entry stub into `f`
+shifts arguments into (`XEntryPost`). Return, direct tail, `FrameExit` and `Trap` write nothing. -/
 def StepWritesKeep (arch : Arch) (abi : Abi) (prog : Prog) (s : State W) : Prop :=
   LocalWritesKeep abi prog s ∧
   ((∃ f sp, prog.opAt s.func s.m.pc = some (.CallFunc f sp)) ∨
@@ -204,7 +211,28 @@ def StepWritesKeep (arch : Arch) (abi : Abi) (prog : Prog) (s : State W) : Prop 
     WordKeeps abi prog s (s.m.regs arch.spReg - BitVec.ofNat 64 arch.raPush)) ∧
   (∀ frame, prog.opAt s.func s.m.pc = some (.FrameEnter frame) →
     ∀ p, (p - (s.m.regs arch.spReg - BitVec.ofNat 64 frame.val)).toNat < frame.val →
-      ByteKeeps abi prog s p)
+      ByteKeeps abi prog s p) ∧
+  (∀ f, XEntryTo prog s f → ∀ j, arch.cArgs.length + j < prog.nparams f →
+    WordKeeps abi prog s (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff (.xReg j))))
+
+/-- The x-entry stub's shift writes only words that may be written. -/
+theorem keepsOff_xentryMem {arch : Arch} {abi : Abi} {prog : Prog} {s : State W} {mem : Memory}
+    {xWords : Nat → BitVec 64} {n : Nat} (h : KeepsOff abi prog s mem)
+    (w : ∀ j, arch.cArgs.length + j < n →
+      WordKeeps abi prog s (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff (.xReg j)))) :
+    KeepsOff abi prog s (xentryMem arch abi s.proc.ctxAddr xWords n mem) := by
+  unfold xentryMem
+  have hw : ∀ j ∈ List.range (n - arch.cArgs.length),
+      WordKeeps abi prog s (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff (.xReg j))) :=
+    fun j hj => w j (by have := List.mem_range.mp hj; omega)
+  clear w
+  generalize List.range (n - arch.cArgs.length) = l at hw
+  induction l generalizing mem with
+  | nil => exact h
+  | cons j l ih =>
+    simp only [List.foldl_cons]
+    exact ih (keepsOff_write64 h (hw j (List.mem_cons_self ..)))
+      fun j' hj' => hw j' (List.mem_cons_of_mem _ hj')
 
 private theorem call_keepsOff {arch : Arch} {abi : Abi} {prog : Prog} {s : State W}
     {ra : BitVec 64} {env : MachConsts} {m' : MState}
@@ -237,11 +265,12 @@ theorem machEvStep_frame {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable
   | rtCall _ _ _ hrow => exact .inl ⟨_, hrow⟩
   | callFunc _ hop _ _ _ hpost =>
     exact .inr ⟨rfl, rfl, rfl, call_keepsOff hpost (w.2.1 (.inl ⟨_, _, hop⟩))⟩
-  | callInd _ hop _ _ _ hpost hx =>
+  | callInd running hop hf _ _ hpost hx =>
     have k := call_keepsOff hpost (w.2.1 (.inr ⟨_, _, hop⟩))
     refine .inr ⟨rfl, rfl, rfl, ?_⟩
     dsimp only
-    rw [hx.2.2.2.2.1]; exact k
+    rw [hx.2.2.2.2.1]
+    exact keepsOff_xentryMem k (w.2.2.2 _ ⟨running, .inl ⟨_, _, hop, hf⟩⟩)
   | ret _ _ _ _ _ hpost =>
     obtain ⟨-, -, hmem, -⟩ := hpost
     refine .inr ⟨rfl, rfl, rfl, ?_⟩
@@ -253,11 +282,12 @@ theorem machEvStep_frame {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable
     refine .inr ⟨rfl, rfl, rfl, ?_⟩
     dsimp only
     rw [hmem]; exact keepsOff_refl
-  | tailInd _ _ _ _ hpost hx =>
+  | tailInd running hop hf _ hpost hx =>
     obtain ⟨-, hmem, -⟩ := hpost
     refine .inr ⟨rfl, rfl, rfl, ?_⟩
     dsimp only
-    rw [hx.2.2.2.2.1, hmem]; exact keepsOff_refl
+    rw [hx.2.2.2.2.1, hmem]
+    exact keepsOff_xentryMem keepsOff_refl (w.2.2.2 _ ⟨running, .inr ⟨_, hop, hf⟩⟩)
   | xret _ _ _ _ _ _ hpost =>
     obtain ⟨-, -, hmem, -⟩ := hpost
     refine .inr ⟨rfl, rfl, rfl, ?_⟩
@@ -271,7 +301,7 @@ theorem machEvStep_frame {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable
     refine .inr ⟨rfl, rfl, rfl, ?_⟩
     intro p hp
     by_contra hk
-    exact hp (hout p fun hin => hk (w.2.2 _ hop p hin))
+    exact hp (hout p fun hin => hk (w.2.2.1 _ hop p hin))
   | frameExit _ _ _ hpost =>
     unfold FrameExitPost at hpost
     obtain ⟨-, -, -, -, hmem, -⟩ := hpost
