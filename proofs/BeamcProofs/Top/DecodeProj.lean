@@ -1305,6 +1305,11 @@ theorem proj_makeFun : ProjOk LiftAdmit.specMakeFun := by
       simp [source, register, immediate, hid]
     · have hr : _ < 1024 := srcRng
       simp [source, register, hr]
+    · -- a module literal captured by the closure (main's literal move made it an F0 source)
+      rename_i i
+      have hi : i.val < m.literals.val.length := srcRng
+      obtain ⟨v, hv⟩ := litsTotal i.val hi
+      simp [source, register, immediate, hv]
     · simp [source, register, immediate]
   obtain ⟨vs, hvs⟩ := Option.isSome_iff_exists.mp (mapM_isSome' l.val srcOk)
   have hfe' : ctx.module.funs.val[i.val]? = some fe := by rw [hm]; exact hfe
