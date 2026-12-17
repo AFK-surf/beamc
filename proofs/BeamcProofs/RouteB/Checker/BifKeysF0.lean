@@ -1,0 +1,137 @@
+import BeamcProofs.RouteB.Checker.BifKeysOrigin
+import BeamcProofs.Sim.F0.HopRows
+
+/-!
+# `TAILMFA-U1` cell 4: a BIF key of a certified function names an F0 builtin (V5)
+
+`f0Builtin_of_hasKey`: in a function the certificate covers (`F0Rows`, with every row a boundary:
+`cover`, P3's `FuncCert.WellFormed.cover`, #1853), a key `has_key` finds in `bif_keys fc.fn abi`
+(`ps.bifs`) names an `F0Builtin`. The key is a `CallBif` instruction's or a `TailCallBif`
+terminator's (`BifKeysOrigin.key_origin`); a `CallBif` row has no certified row shape (`RowCert`),
+so there is none, and a `TailCallBif` row's only certified shape is `tail_mfa`, which carries
+`F0Builtin`. The list itself (`bif_first`, the whole BIF-first table) is wider than `f0Builtins`:
+the fact is the certificate's, at each site.
+-/
+
+open Aeneas Aeneas.Std Result
+
+namespace BeamcProofs.RouteB.Checker.BifKeysF0
+
+open BeamcCore.CertCheck BeamcCore.Opt
+open BeamcProofs.Spec BeamcProofs.Sim BeamcProofs.Sim.F0 BeamcProofs.Sim.MachEv BeamcProofs.Sim.MachRel
+open BeamcProofs.Opt.Extracted.CoreToFullSsa (blockPc)
+open BeamcProofs.RouteB.Checker.BifKeysOrigin
+
+/-! ## Row positions are unique -/
+
+private theorem blockPc_succ' (f : ssa.SsaFunction) (base i : Nat) (inside : i < f.blocks.val.length) :
+    blockPc f base (i + 1) = blockPc f base i + f.blocks.val[i].instrs.val.length + 1 := by
+  simp only [blockPc, List.take_succ_eq_append_getElem inside, List.foldl_append,
+    List.foldl_cons, List.foldl_nil]
+
+private theorem blockPc_gap' (f : ssa.SsaFunction) (base : Nat) {i j : Nat}
+    (order : i < j) (within : j ≤ f.blocks.val.length) (inside : i < f.blocks.val.length) :
+    blockPc f base i + f.blocks.val[i].instrs.val.length + 1 ≤ blockPc f base j := by
+  induction j with
+  | zero => omega
+  | succ j ih =>
+    by_cases same : i = j
+    · subst same; rw [blockPc_succ' f base i inside]
+    · have prior := ih (by omega) (by omega)
+      rw [blockPc_succ' f base j (by omega)]
+      omega
+
+/-- Two positions `(row, col)` with `col ≤` the row's instruction count are the same row of the
+function only if they are the same position. -/
+theorem pos_unique {f : ssa.SsaFunction} {base r1 r2 c1 c2 : Nat} {b1 b2 : ssa.SsaBlock}
+    (h1 : f.blocks.val[r1]? = some b1) (h2 : f.blocks.val[r2]? = some b2)
+    (hc1 : c1 ≤ b1.instrs.val.length) (hc2 : c2 ≤ b2.instrs.val.length)
+    (eq : blockPc f base r1 + c1 = blockPc f base r2 + c2) : r1 = r2 ∧ c1 = c2 := by
+  obtain ⟨i1, rfl⟩ := List.getElem?_eq_some_iff.mp h1
+  obtain ⟨i2, rfl⟩ := List.getElem?_eq_some_iff.mp h2
+  rcases Nat.lt_trichotomy r1 r2 with lt | e | gt
+  · have := blockPc_gap' f base lt (Nat.le_of_lt i2) i1; omega
+  · subst e; exact ⟨rfl, by omega⟩
+  · have := blockPc_gap' f base gt (Nat.le_of_lt i1) i2; omega
+
+theorem instr_not_term {fc : FuncCert} {pc : Nat} {ins : ssa.SsaInstr} {term : ssa.SsaTerm}
+    (hi : fc.InstrAt pc ins) (ht : fc.TermAt pc term) : False := by
+  obtain ⟨r1, b1, c1, hb1, hins, rfl⟩ := hi
+  obtain ⟨r2, b2, hb2, -, he⟩ := ht
+  have hc1 : c1 < b1.instrs.val.length := (List.getElem?_eq_some_iff.mp hins).1
+  obtain ⟨rfl, hc⟩ := pos_unique hb1 hb2 (Nat.le_of_lt hc1) (le_refl _) he
+  rw [hb1] at hb2; cases hb2; omega
+
+theorem term_unique {fc : FuncCert} {pc : Nat} {t1 t2 : ssa.SsaTerm}
+    (h1 : fc.TermAt pc t1) (h2 : fc.TermAt pc t2) : t1 = t2 := by
+  obtain ⟨r1, b1, hb1, rfl, rfl⟩ := h1
+  obtain ⟨r2, b2, hb2, rfl, he⟩ := h2
+  obtain ⟨rfl, -⟩ := pos_unique hb1 hb2 (le_refl _) (le_refl _) he
+  rw [hb1] at hb2; cases hb2; rfl
+
+theorem instr_unique {fc : FuncCert} {pc : Nat} {i1 i2 : ssa.SsaInstr}
+    (h1 : fc.InstrAt pc i1) (h2 : fc.InstrAt pc i2) : i1 = i2 := by
+  obtain ⟨r1, b1, c1, hb1, hi1, rfl⟩ := h1
+  obtain ⟨r2, b2, c2, hb2, hi2, he⟩ := h2
+  have l1 : c1 < b1.instrs.val.length := (List.getElem?_eq_some_iff.mp hi1).1
+  have l2 : c2 < b2.instrs.val.length := (List.getElem?_eq_some_iff.mp hi2).1
+  obtain ⟨rfl, rfl⟩ := pos_unique hb1 hb2 (Nat.le_of_lt l1) (Nat.le_of_lt l2) he
+  rw [hb1] at hb2; cases hb2; rw [hi1] at hi2; cases hi2; rfl
+
+/-! ## The certified shape of a BIF row -/
+
+variable {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
+  {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {code : FullSsa.Program} {cert : Cert}
+
+/-- A `CallBif` instruction is no certified row. -/
+theorem no_callBif {g : Nat} {fc : FuncCert} {rank : Nat → Nat} {pc : Nat}
+    (row : RowCert arch abi prog tbl unpack code g fc rank pc) {d m f args e}
+    (hi : fc.InstrAt pc (.CallBif d m f args e)) : False := by
+  rcases row with ⟨n, h, -⟩ | ⟨d', ins, sigs, shape, -, h, -⟩ | ⟨cost, ops, moves, k, h, -⟩ |
+      ⟨target, a, b, empty, h, -⟩ | ⟨vs, v, h, -⟩ | ⟨tag, reason, cls, h, -⟩ | ⟨m', f', a, h, -⟩
+  · cases instr_unique hi h
+  · have := instr_unique hi h
+    rcases shape with ⟨n, rfl⟩ | ⟨a, rfl⟩ | rfl <;> cases this
+  · cases instr_unique hi h
+  all_goals exact instr_not_term hi h
+
+/-- A certified `TailCallBif` row is `tail_mfa`, which names an F0 builtin. -/
+theorem tailCallBif_f0 {g : Nat} {fc : FuncCert} {rank : Nat → Nat} {pc : Nat}
+    (row : RowCert arch abi prog tbl unpack code g fc rank pc) {m f args}
+    (ht : fc.TermAt pc (.TailCallBif m f args)) :
+    F0Builtin (prog.atomName m.val) (prog.atomName f.val) args.val.length := by
+  rcases row with ⟨n, h, -⟩ | ⟨d', ins, sigs, -, -, h, -⟩ | ⟨cost, ops, moves, k, h, -⟩ |
+      ⟨target, a, b, empty, h, -⟩ | ⟨vs, v, h, -⟩ | ⟨tag, reason, cls, h, -⟩ |
+      ⟨m', f', a, h, -, f0, -⟩
+  · exact (instr_not_term h ht).elim
+  · exact (instr_not_term h ht).elim
+  · exact (instr_not_term h ht).elim
+  · cases term_unique ht h
+  · cases term_unique ht h
+  · cases term_unique ht h
+  · cases term_unique ht h; exact f0
+
+/-- **`TAILMFA-U1` cell 4**: a key `has_key` finds in a covered certified function's BIF keys
+(`ps.bifs = bif_keys fc.fn abi`) names an F0 builtin. -/
+theorem f0Builtin_of_hasKey (rows : F0Rows arch abi prog tbl unpack code cert) {g : Nat}
+    {fc : FuncCert} (hfc : cert.funcs g = some fc)
+    (cover : ∀ pc, fc.RowAt pc → (fc.opAt pc).isSome)
+    {pabi : certcheck_mach.path_check.Abi} {keys : alloc.vec.Vec Key}
+    (hk : certcheck_mach.path_check.bif_keys fc.fn pabi = ok keys) {x : Key}
+    (h : certcheck_mach.path_check.has_key (alloc.vec.Vec.deref keys) x = ok true) :
+    F0Builtin (prog.atomName x.1.val) (prog.atomName x.2.1.val) x.2.2.val := by
+  obtain ⟨rank, hrow⟩ := rows g fc hfc
+  obtain ⟨blk, hblk, hsite⟩ := key_origin hk h
+  obtain ⟨r, hr⟩ := List.getElem?_of_mem hblk
+  rcases hsite with ⟨c, hc, d, m, f, args, e, hins, rfl⟩ | ⟨m, f, args, hterm, rfl⟩
+  · have hi : fc.InstrAt (blockPc fc.fn fc.base r + c) (.CallBif d m f args e) :=
+      ⟨r, blk, c, hr, by rw [List.getElem?_eq_getElem hc, hins], rfl⟩
+    obtain ⟨k, hk'⟩ := Option.isSome_iff_exists.mp (cover _ (.inl ⟨_, hi⟩))
+    exact (no_callBif (hrow _ k hk') hi).elim
+  · have ht : fc.TermAt (blockPc fc.fn fc.base r + blk.instrs.val.length) (.TailCallBif m f args) :=
+      ⟨r, blk, hr, hterm, rfl⟩
+    obtain ⟨k, hk'⟩ := Option.isSome_iff_exists.mp (cover _ (.inr ⟨_, ht⟩))
+    have := tailCallBif_f0 (hrow _ k hk') ht
+    simpa [alloc.vec.Vec.len] using this
+
+end BeamcProofs.RouteB.Checker.BifKeysF0
