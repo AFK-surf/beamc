@@ -54,4 +54,32 @@ theorem callEdge_frames (ac : ArchCall arch) {s s₁ : State W} (site : CallSite
       (fun _ => ac.spX2), hcp.1]
   | _ => exfalso; rcases site with ⟨f, sp, hop, -⟩ | ⟨r, sp, hop⟩ <;> simp_all
 
+
+/-- **A caller level's root lives at the same place seen from the entered-but-not-yet-framed
+callee** (`lvlLoc … u 1 i` = `lvlLoc … s 0 i`): the pushed frame's body SP is the caller's SP, and
+the younger frames seen from the callee are the caller's (the caller entered, the callee not). -/
+theorem lvlLoc_call {s u : State W}
+    (hfr : u.frames = ⟨s.func, s.m.pc + 1, s.m.regs arch.spReg - BitVec.ofNat 64 arch.raPush⟩ ::
+      s.frames)
+    (sen : s.entered = true) (uen : u.entered = false) (i : Nat) (x : FLoc) :
+    lvlLoc arch prog u 1 i x = lvlLoc arch prog s 0 i x := by
+  have hsp : s.m.regs arch.spReg - BitVec.ofNat 64 arch.raPush + BitVec.ofNat 64 arch.raPush =
+      s.m.regs arch.spReg := BitVec.sub_add_cancel _ _
+  cases i with
+  | zero =>
+    simp only [lvlLoc, Nat.zero_add, Nat.add_zero, one_ne_zero, if_false, ↓reduceIte, Nat.sub_self,
+      hfr, List.getElem?_cons_zero, Option.map_some, Option.getD_some, hsp]
+    cases x with
+    | slot off => rfl
+    | reg r => simp [frameLoc, youngerFrames, uen, FLoc.at]
+  | succ k =>
+    simp only [lvlLoc, Nat.add_eq_zero_iff, one_ne_zero, and_false, Nat.succ_ne_zero, false_and,
+      if_false, ↓reduceIte, Nat.add_sub_cancel, hfr, List.getElem?_cons_succ]
+    cases x with
+    | slot off => rfl
+    | reg r =>
+      have hy : youngerFrames arch u (k + 1) = youngerFrames arch s k := by
+        simp [youngerFrames, hfr, uen, sen, List.take_succ_cons, List.reverse_cons, hsp]
+      simp only [frameLoc, hy, Nat.add_zero, Nat.add_sub_cancel]
+
 end BeamcProofs.RouteB.Checker.CalleeCallPost
