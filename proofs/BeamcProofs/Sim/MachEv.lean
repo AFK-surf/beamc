@@ -653,8 +653,11 @@ inductive RowSem where
   `resolve_fun_impl` / `resolve_local_fun`): a local closure of that arity returns its x-entry
   with its captures loaded into `x_regs[Arity..]` and the arguments kept; a wrong arity is
   `badarity`, a non-closure `badfun` (return `0`, exception pending). An exported fun
-  (`HDR_EXPORT`) has no behaviour yet (no `FullRepr` for it). No event (`evFunCall` erased). -/
-  | applyFun
+  (`HDR_EXPORT`, `fun M:F/A`) of that arity resolves its MFA exactly as `ApplyMfaPacked` does
+  (`resolve_call`'s `CallTarget::Fun` arm falls into the MFA arm after the arity check,
+  `exports.rs:1605-1619`): a builtin before the exports (`mfaResolve`), a wrong arity is
+  `badarity`. No event (`evFunCall` erased). -/
+  | applyFun (exportOf : Nat → Nat → Nat → Option (BitVec 64))
   | unmodeled
 
 /-- One row of the table: one `R-RT-*` row of `proofs/README.md`. -/
@@ -695,6 +698,32 @@ def AbiTable.calleeAt (tbl : AbiTable W) (prog : Prog) (f pc : Nat) : Option Cal
 /-- The arguments of a BIF call decoded from words. -/
 def ArgsRepr (h : HeapView) (ws : List (BitVec 64)) (vs : List FullVal) : Prop :=
   List.Forall₂ (FullRepr h) ws vs
+
+/-- **The resolver's MFA arm** (`exports.rs` `resolve_call` / `lookup_target_miss`), shared by
+`ApplyMfaPacked` and `ApplyFun` on an exported fun: a builtin before the exports (an OTP module's
+export of a BIF is a stub; an installed NIF of the builtin's module would come first: none, by
+R-RT-ApplyMfaPacked's model clause). The builtin runs on the `ctx` x registers and returns
+`beamc_xret` with the result in `x_regs[0]`, or `0` with a pending exception; an export returns its
+x-entry with the arguments kept; neither (`undef`) has no behaviour yet. -/
+def mfaResolve (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
+    (exportOf : Nat → Nat → Nat → Option (BitVec 64)) (modAtom funAtom arity : Nat)
+    (s : State W) (tr : Trace) (w₁ : W) (s' : State W) : Prop :=
+  if F0Builtin (prog.atomName modAtom) (prog.atomName funAtom) arity then
+    ∃ vals outcome,
+      ArgsRepr (heapView arch prog s)
+        ((List.range arity).map (fun i => ctxWord abi s (.xReg i))) vals ∧
+      runtime.bifStep s.proc.world (prog.modAtom s.func) modAtom funAtom vals = (outcome, w₁, tr) ∧
+      match outcome with
+      | .returned v => s'.m.regs arch.retReg = prog.xret ∧
+          FullRepr (heapView arch prog s') (ctxWord abi s' (.xReg 0)) v
+      | .raised e => s'.m.regs arch.retReg = 0 ∧ ExcOf arch abi prog s' e
+  else
+    match exportOf modAtom funAtom arity with
+    | some entry =>
+      tr = [] ∧ w₁ = s.proc.world ∧ s'.m.regs arch.retReg = entry ∧
+      (∀ i < arity, ∀ v, FullRepr (heapView arch prog s) (ctxWord abi s (.xReg i)) v →
+        FullRepr (heapView arch prog s') (ctxWord abi s' (.xReg i)) v)
+    | none => False
 
 /-- **The interpretation of `RowSem`** (design §2): one definition, against FullSsa's `Runtime W`.
 `w₁` is the world after the row's own effect (signals may then arrive, `RowSat`). -/
@@ -763,7 +792,7 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
         caps ∧
       FullRepr (heapView arch prog s') (s'.m.regs arch.retReg)
         (.fn (.local (prog.modAtom f) index (arch.arg s.m 2).toNat) caps)
-  | .applyFun, s, tr, w₁, s' =>
+  | .applyFun exportOf, s, tr, w₁, s' =>
     ∃ fv vals,
       FullRepr (heapView arch prog s) (arch.arg s.m 1) fv ∧
       (arch.arg s.m 2).toNat = vals.length ∧ vals.length ≤ abi.xRegs ∧
@@ -782,10 +811,29 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
           s'.m.regs arch.retReg = 0 ∧
           ExcOf arch abi prog s' ⟨.error, .tuple [.atom atomBadarity,
             .tuple [fv, vals.foldr FullVal.cons .nil]], .nil⟩
+      | .fn (.exported m f arity) _ =>
+        -- `HDR_EXPORT`: the arity check, then the MFA arm (`exports.rs:1605-1619`).
+        if arity = vals.length then
+          mfaResolve arch abi prog runtime exportOf m f arity s tr w₁ s'
+        else
+          s'.m.regs arch.retReg = 0 ∧
+          ExcOf arch abi prog s' ⟨.error, .tuple [.atom atomBadarity,
+            .tuple [fv, vals.foldr FullVal.cons .nil]], .nil⟩
       | .fn _ _ => False
       | _ => s'.m.regs arch.retReg = 0 ∧
           ExcOf arch abi prog s' ⟨.error, .tuple [.atom atomBadfun, fv], .nil⟩
   | .unmodeled, _, _, _, _ => False
+
+/-- **One MFA arm** (single source): `ApplyMfaPacked`'s row is its unpacking followed by the same
+`mfaResolve` that `ApplyFun` uses for an exported fun. -/
+theorem RowSem.holds_applyMfa_iff {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W}
+    {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
+    {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {s : State W} {tr : Trace} {w₁ : W}
+    {s' : State W} :
+    RowSem.holds arch abi prog runtime (.applyMfa unpack exportOf) s tr w₁ s' ↔
+      ∃ modAtom funAtom arity, unpack (arch.arg s.m 1) = some (modAtom, funAtom, arity) ∧
+        arity ≤ abi.xRegs ∧ mfaResolve arch abi prog runtime exportOf modAtom funAtom arity s tr w₁ s' :=
+  Iff.rfl
 
 /-- The words of the stack written by a row. -/
 def Written (row : AbiRow) (m : MState) (a : Nat) : Prop :=
@@ -990,7 +1038,7 @@ def abiTable (arch : Arch) (thunkOf : Nat → Option ThunkKind)
     -- exit, writes the exception on a fault; the arguments stay live for the x-entry that follows
     -- (`RowSem.applyFun` keeps them itself, as `applyMfa`'s export branch).
     | .rt .ApplyFun =>
-      osBodyRow true true [.excClass, .excReason, .excTrace] (fun _ => 0) .applyFun
+      osBodyRow true true [.excClass, .excReason, .excTrace] (fun _ => 0) (.applyFun exportOf)
     | .grow =>
       { regsKept := arch.growKeeps, collects := false,
         ctxWrites := fun f => decide (f = .stackLimit ∨ f = .savedSp),
