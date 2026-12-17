@@ -84,6 +84,10 @@ pub const ERR_BIFCMP_EXACT: u16 = 21;
 /// A collecting runtime call (`Yield`, `GcAlloc`) without a valid safepoint, or a stack-slot
 /// root below the stack pointer: no machine root set to state (fail-closed).
 pub const ERR_GC_ROOTS: u16 = 22;
+/// The frame is not paired (P1 12-16 09:20, V2's option A): a `FrameEnter` not of the function's
+/// frame size or not at stack offset 0, a `FrameExit` not of the frame size or not at offset
+/// `-frame_size`, or a function that saves CSRs with no frame.
+pub const ERR_FRAME: u16 = 23;
 
 /// A short name of refusal `c` (census tables).
 pub fn err_name(c: u16) -> &'static str {
@@ -108,6 +112,7 @@ pub fn err_name(c: u16) -> &'static str {
         ERR_NATIVE_THUNK => "native-thunk",
         ERR_CALLRT => "op:CallRt",
         ERR_BIFCMP_EXACT => "bifcmp-exact-not-constant",
+        ERR_FRAME => "frame-unpaired",
         _ => "op",
     }
 }
@@ -206,6 +211,15 @@ pub fn produce(ar: &mut Arena, mf: &PhysMachFunction, target: Target, nblocks: u
     }
     if nblocks == 0 {
         return Err(ERR_NO_BLOCKS);
+    }
+    // A function that saves CSRs has a frame (their save slots are in it).
+    if mf.saved_csr_mask != 0 && mf.frame_size == 0 {
+        return Err(ERR_FRAME);
+    }
+    // A nonzero frame holds all saved CSR slots, fits in 31 bits and is a whole number of words
+    // (`MachEv.Prog.FrameFits` on x86-64, no LR slot; the only target `produce` accepts).
+    if mf.frame_size != 0 && !frame_fits(mf) {
+        return Err(ERR_FRAME);
     }
     let nl = if (mf.num_labels as usize) > nblocks { mf.num_labels as usize } else { nblocks };
     let mut label_pos: Vec<usize> = Vec::new();
@@ -638,7 +652,11 @@ fn call_safepoint(mf: &PhysMachFunction, pos: usize) -> u32 {
 fn call_roots(p: &Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64) -> Vec<Loc> {
     let sp = call_safepoint(mf, pos);
     if sp == NONE {
-        Vec::new()
+        let mut roots = Vec::new();
+        if !collects_where_framed(mf, 0, s) {
+            roots.push(Loc::Reg(NONE));
+        }
+        roots
     } else {
         gc_roots(p, mf, ar, sp, s)
     }
@@ -666,11 +684,47 @@ fn call_clobbers(p: &Prod, ar: &mut Arena, rets: &[u32]) -> Vec<Write> {
     ws
 }
 
+/// Is a collection at stack offset `sp` (from the entry SP; 0 until `FrameEnter`) where the
+/// checker's home rule places it (`certcheck_mach::csr_home_slot`, by the step's kind): the
+/// stack-growth one (`safepoint == NONE`) outside the frame, every other one inside the frame of
+/// a function that has one (`MachEv.CallSiteOk`: `s.entered ∨ frameSize = 0`). Otherwise
+/// the producer refuses it (`Reg(NONE)` roots, `check_segment`): RULES.md `SEGPROD-GROW-UNENTERED`.
+fn collects_where_framed(mf: &PhysMachFunction, safepoint: u32, sp: i64) -> bool {
+    if safepoint == NONE {
+        sp == 0
+    } else {
+        sp != 0 || mf.frame_size == 0
+    }
+}
+
+/// The op after a `FrameExit` at `pos` ends the path (`Ret`, `TailJmpFunc`, `TailJmpInd`), as
+/// selection emits it: no step, so no collection and no `Edge`, runs between the frame's exit
+/// and the path's end. With `FrameEnter` only of a nonzero frame, the stack offset is nonzero from
+/// `FrameEnter` to `FrameExit`, so a stack growth (offset 0) never runs after `FrameEnter` on a
+/// path (`SEGPROD-GROW-UNENTERED` (a); Fable 12-16, P1 / lead 14:25).
+fn ends_after_exit(mf: &PhysMachFunction, pos: usize) -> bool {
+    if pos + 1 >= mf.ops.len() {
+        return false;
+    }
+    #[allow(clippy::match_like_matches_macro)] // An explicit `match` (no macro) for the extraction.
+    let ends = match mf.ops[pos + 1] {
+        MachOp::Ret => true,
+        MachOp::TailJmpFunc { .. } => true,
+        MachOp::TailJmpInd { .. } => true,
+        _ => false,
+    };
+    ends
+}
+
 /// The GC roots of safepoint `sp` as locations: frame slots, and callee-saved registers by
 /// their CSR index (`X86_CSR`). `NONE` (stack growth): the argument registers; an index out of
 /// range: `[Reg(NONE)]` (refused).
 fn gc_roots(p: &Prod, mf: &PhysMachFunction, ar: &mut Arena, safepoint: u32, sp: i64) -> Vec<Loc> {
     let mut roots = Vec::new();
+    if !collects_where_framed(mf, safepoint, sp) {
+        roots.push(Loc::Reg(NONE));
+        return roots;
+    }
     if safepoint != NONE && safepoint as usize >= mf.safepoints.len() {
         // A safepoint index out of range: no root set to state; `Reg(NONE)` is refused by
         // `check_segment` (fail-closed, every caller).
@@ -816,6 +870,23 @@ fn call_exc_value(p: &Prod, mf: &PhysMachFunction, at: usize, k: u64) -> bool {
         MachOp::CallRt { sym: RtSym::Send, .. } => k == nv,
         _ => false,
     }
+}
+
+/// `FrameExitPost` at stack offset `s` with frame `f`: the flags are unknown and each saved
+/// CSR is reloaded from its slot.
+fn frame_exit_writes(mf: &PhysMachFunction, ar: &mut Arena, s: i64, f: i64) -> Vec<Write> {
+    let saved = saved_csrs(mf);
+    let n = saved.len() as i64;
+    let mut ws: Vec<Write> = Vec::new();
+    ws.push(flags_none());
+    let mut k: i64 = 0;
+    while k < n {
+        let a = sp_node(ar, s + f - 8 * n + 8 * k);
+        let v = ar.intern(in_mem(a, 8));
+        ws.push(Write { loc: Loc::Reg(saved[k as usize]), val: v });
+        k += 1;
+    }
+    ws
 }
 
 /// `ops[pos]` (`ApplyMfaPacked`) starts a `TailMfa`: `CmpRI cret, 0; Jcc Eq L; FrameExit;
@@ -1049,6 +1120,35 @@ fn label_at(p: &Prod, l: u32) -> usize {
     }
 }
 
+/// `MachEv.Prog.FrameFits` for a nonzero frame on x86-64: `8 * |saved CSRs| <= frame_size`,
+/// `frame_size < 2^31`, and `frame_size % 8 == 0`.
+#[allow(clippy::manual_is_multiple_of)] // `%`, which Aeneas translates (`is_multiple_of` it does not).
+fn frame_fits(mf: &PhysMachFunction) -> bool {
+    let n = saved_csrs(mf).len() as u64;
+    let f = mf.frame_size as u64;
+    8 * n <= f && f < (1u64 << 31) && f % 8 == 0
+}
+
+/// The stack offset segment `block` starts at (`produce`'s `sps`): 0 for the entry, the frame's
+/// `-frame_size` for every other cut of a function that enters a frame, else 0. A segment ending
+/// `Edge { block }` must reach it at that offset, else `ERR_FRAME` (P1 12-16 10:00, V2).
+fn edge_offset(p: &Prod, mf: &PhysMachFunction, block: u32) -> i64 {
+    if block == 0 || p.frame.is_none() {
+        0
+    } else {
+        -(mf.frame_size as i64)
+    }
+}
+
+/// `SegEnd::Edge { block }` at stack offset `s`, refused (`ERR_FRAME`) when `s` is not the offset
+/// the segment of `block` starts at (`edge_offset`).
+fn push_edge(p: &mut Prod, mf: &PhysMachFunction, block: u32, s: i64) -> Result<u32, u16> {
+    if s != edge_offset(p, mf, block) {
+        return Err(ERR_FRAME);
+    }
+    push_end(p, SegEnd::Edge { block, args: Vec::new() })
+}
+
 fn cut_label(p: &Prod, l: u32) -> bool {
     (l as usize) < p.is_cut.len() && p.is_cut[l as usize]
 }
@@ -1104,7 +1204,7 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
     match op {
         MachOp::Label(l) => {
             if pos != start && *l != 0 && cut_label(p, *l) {
-                let e = push_end(p, SegEnd::Edge { block: *l, args: Vec::new() })?;
+                let e = push_edge(p, mf, *l, s)?;
                 link(p, first, *prev, e);
                 return Ok(Op::Done);
             }
@@ -1250,7 +1350,11 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
         // T5.
         MachOp::FrameEnter { frame } => {
             // `FrameEnterPost`: SP drops by `frame`; each saved CSR is stored in its slot; the
-            // other frame words are unconstrained; the flags are unknown.
+            // other frame words are unconstrained; the flags are unknown. Only the function's own
+            // frame, entered at offset 0 (`ERR_FRAME`).
+            if *frame != mf.frame_size || *frame == 0 || s != 0 {
+                return Err(ERR_FRAME);
+            }
             let f = *frame as i64;
             *sp = s - f;
             let mut ws: Vec<Write> = Vec::new();
@@ -1269,19 +1373,13 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
         }
         MachOp::FrameExit { frame } => {
             // `FrameExitPost`: each saved CSR is reloaded from its slot; SP rises by `frame`; the
-            // flags are unknown.
-            let f = *frame as i64;
-            let saved = saved_csrs(mf);
-            let n = saved.len() as i64;
-            let mut ws: Vec<Write> = Vec::new();
-            ws.push(flags_none());
-            let mut k: i64 = 0;
-            while k < n {
-                let a = sp_node(ar, s + f - 8 * n + 8 * k);
-                let v = ar.intern(in_mem(a, 8));
-                ws.push(Write { loc: Loc::Reg(saved[k as usize]), val: v });
-                k += 1;
+            // flags are unknown. Only the function's own frame, left at offset `-frame_size`
+            // (`ERR_FRAME`): the offset is back at 0 after it.
+            if *frame != mf.frame_size || s != -(mf.frame_size as i64) || !ends_after_exit(mf, pos) {
+                return Err(ERR_FRAME);
             }
+            let f = *frame as i64;
+            let ws = frame_exit_writes(mf, ar, s, f);
             *sp = s + f;
             Ok(Op::Step(StepKind::Float, ws))
         }
@@ -1328,6 +1426,14 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
                 let b = push_step(p, StepKind::Barrier { op: B_CALL_BIF, imm: two(m as u64, f as u64), args, roots }, ws)?;
                 link(p, first, *prev, b);
                 *prev = b;
+                // The `FrameExit` before the `TailJmpInd`: each saved CSR is reloaded from its
+                // slot (as a plain `FrameExit`), so the exit hands back the slot's word.
+                if let MachOp::FrameExit { frame } = mf.ops[pos + 3] {
+                    let ws = frame_exit_writes(mf, ar, s, frame as i64);
+                    let x = push_step(p, StepKind::Float, ws)?;
+                    link(p, first, *prev, x);
+                    *prev = x;
+                }
                 let v = ar.intern(in_reg(r0));
                 let e = push_end(p, SegEnd::Return { vals: one(v) })?;
                 link(p, first, *prev, e);
@@ -1376,7 +1482,7 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
                 return Err(ERR_MISSING_LABEL);
             }
             if cut_label(p, *label) {
-                let e = push_end(p, SegEnd::Edge { block: *label, args: Vec::new() })?;
+                let e = push_edge(p, mf, *label, s)?;
                 link(p, first, *prev, e);
                 return Ok(Op::Done);
             }
@@ -1578,7 +1684,7 @@ fn jcc(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64, 
         link(p, first, *prev, g);
         *prev = g;
         if cut_label(p, stub.back) && stub.back != 0 {
-            let e = push_end(p, SegEnd::Edge { block: stub.back, args: Vec::new() })?;
+            let e = push_edge(p, mf, stub.back, s)?;
             link(p, first, *prev, e);
             return Ok(Op::Done);
         }
@@ -1611,7 +1717,7 @@ fn jcc(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64, 
     }
     link(p, first, *prev, b);
     if cut_label(p, label) {
-        let e = push_end(p, SegEnd::Edge { block: label, args: Vec::new() })?;
+        let e = push_edge(p, mf, label, s)?;
         if let StepKind::Branch { then_step, .. } = &mut p.steps[b as usize].kind {
             *then_step = e;
         }
@@ -1771,9 +1877,10 @@ mod tests {
         // would leave with the frame still pushed).
         let frameless = alloc::vec![MachOp::MovRI { dst: 0, imm: nv }, MachOp::Ret];
         assert!(kinds(&run(&call_then(frameless)).unwrap().segs[0]).contains(&4));
-        // Another frame size in the block: not folded either.
+        // Another frame size in the block: not folded, and the unpaired `FrameExit` is refused
+        // (`ERR_FRAME`).
         let frame = alloc::vec![MachOp::MovRI { dst: 0, imm: nv }, MachOp::FrameExit { frame: 8 }, MachOp::Ret];
-        assert!(kinds(&run(&call_then(frame)).unwrap().segs[0]).contains(&4));
+        assert!(matches!(run(&call_then(frame)), Err(ERR_FRAME)));
     }
 
     /// `FrameEnter; cmp; ja L1; L2: mov rax, rdi; FrameExit; ret; L1: <stub>`.
@@ -1869,6 +1976,145 @@ mod tests {
     /// is the value reloaded after it on the target walk. The same segment with the slot left
     /// out of the `Gc` roots loses the word: the reload is a fresh word of the new epoch (a
     /// `Load` of it), not the stored value, so the walk no longer returns what the source does.
+    /// `SEGPROD-GROW-UNENTERED`: a collection the checker's home rule would place on the wrong
+    /// side of the frame is refused (`Reg(NONE)` roots, `check_segment`). In a function that saves
+    /// a CSR (Fable's #1754 counterexample: a `Csr(r)` store with no `FrameEnter`), a collecting
+    /// call before `FrameEnter`; the stack growth after it. The same code without saved CSRs, and
+    /// the growth before `FrameEnter`, are produced.
+    /// `ERR_FRAME`: a frame not paired with the function's (`FrameEnter` at an offset other than 0,
+    /// a `FrameExit` of another size) or a CSR-saving function without a frame is refused.
+    #[test]
+    fn unpaired_frames_are_refused() {
+        let run_m = |ops: Vec<MachOp>, frame: u32, mask: u8| {
+            let mut m = mf(ops, frame, 1, Vec::new());
+            m.saved_csr_mask = mask;
+            let mut ar = Arena::new();
+            produce(&mut ar, &m, Target::LinuxX86_64, 1, &[(0, 1)], &[]).map(|_| ())
+        };
+        let paired = || alloc::vec![MachOp::FrameEnter { frame: 16 }, MachOp::MovRR { dst: 0, src: 3 }, MachOp::FrameExit { frame: 16 }, MachOp::Ret];
+        assert_eq!(run_m(paired(), 16, 1), Ok(()));
+        let twice = alloc::vec![MachOp::FrameEnter { frame: 16 }, MachOp::FrameEnter { frame: 16 }, MachOp::FrameExit { frame: 16 }, MachOp::Ret];
+        assert_eq!(run_m(twice, 16, 1), Err(ERR_FRAME), "FrameEnter at offset -16");
+        let other = alloc::vec![MachOp::FrameEnter { frame: 16 }, MachOp::MovRR { dst: 0, src: 3 }, MachOp::FrameExit { frame: 32 }, MachOp::Ret];
+        assert_eq!(run_m(other, 16, 1), Err(ERR_FRAME), "FrameExit of another size");
+        assert_eq!(run_m(alloc::vec![MachOp::MovRR { dst: 0, src: 3 }, MachOp::Ret], 0, 1), Err(ERR_FRAME), "saves CSRs, no frame");
+        // A frame smaller than its CSR save slots (two saved, 8 bytes), or not a whole number of
+        // words: refused.
+        let small = alloc::vec![MachOp::FrameEnter { frame: 8 }, MachOp::MovRR { dst: 0, src: 3 }, MachOp::FrameExit { frame: 8 }, MachOp::Ret];
+        assert_eq!(run_m(small, 8, 3), Err(ERR_FRAME), "frame below its save slots");
+        let odd = alloc::vec![MachOp::FrameEnter { frame: 20 }, MachOp::MovRR { dst: 0, src: 3 }, MachOp::FrameExit { frame: 20 }, MachOp::Ret];
+        assert_eq!(run_m(odd, 20, 1), Err(ERR_FRAME), "frame not a multiple of 8");
+        // A jump to a non-entry cut label before `FrameEnter` (offset 0, the label's segment
+        // starts at -16): refused.
+        let mut m = mf(alloc::vec![
+            MachOp::Jmp { label: 1 },
+            MachOp::Label(1),
+            MachOp::MovRR { dst: 0, src: 3 },
+            MachOp::FrameExit { frame: 16 },
+            MachOp::Ret,
+            // Unreachable: only makes the function a framed one.
+            MachOp::Label(2),
+            MachOp::FrameEnter { frame: 16 },
+            MachOp::Ret,
+        ], 16, 1, Vec::new());
+        m.saved_csr_mask = 1;
+        let mut ar = Arena::new();
+        assert!(matches!(produce(&mut ar, &m.clone(), Target::LinuxX86_64, 2, &[(0, 1)], &[]), Err(ERR_FRAME)), "edge at offset 0 into a framed cut");
+        // The same with the jump after `FrameEnter` (offset -16): produced.
+        let mut ok_m = m;
+        ok_m.ops.insert(0, MachOp::FrameEnter { frame: 16 });
+        let mut ar2 = Arena::new();
+        assert!(produce(&mut ar2, &ok_m, Target::LinuxX86_64, 2, &[(0, 1)], &[]).is_ok());
+    }
+
+    #[test]
+    fn stack_growth_after_frame_exit_is_refused() {
+        // Fable 12-16 (#1754 adc52b93): after `FrameExit` the offset is 0 again; a stack growth
+        // there would be "unentered" to the checker (`Reg r` home) while `MachEv` has entered
+        // the frame (save-slot home). `FrameExit` must be followed by the path's end.
+        let run_m = |ops: Vec<MachOp>, frame: u32| {
+            let mut m = mf(ops, frame, 1, Vec::new());
+            m.saved_csr_mask = 1;
+            let mut ar = Arena::new();
+            produce(&mut ar, &m, Target::LinuxX86_64, 1, &[(0, 1)], &[]).map(|_| ())
+        };
+        let grow_after = alloc::vec![
+            MachOp::GrowStack { frame: 16 },
+            MachOp::FrameEnter { frame: 16 },
+            MachOp::MovRR { dst: 0, src: 3 },
+            MachOp::FrameExit { frame: 16 },
+            MachOp::GrowStack { frame: 16 },
+            MachOp::Ret,
+        ];
+        assert_eq!(run_m(grow_after, 16), Err(ERR_FRAME), "stack growth after FrameExit");
+        let grow_before = alloc::vec![
+            MachOp::GrowStack { frame: 16 },
+            MachOp::FrameEnter { frame: 16 },
+            MachOp::MovRR { dst: 0, src: 3 },
+            MachOp::FrameExit { frame: 16 },
+            MachOp::Ret,
+        ];
+        assert_eq!(run_m(grow_before, 16), Ok(()), "stack growth before FrameEnter");
+        // `FrameEnter` of an empty frame leaves the offset at 0: refused.
+        let mut empty = mf(alloc::vec![MachOp::FrameEnter { frame: 0 }, MachOp::GrowStack { frame: 16 }, MachOp::FrameExit { frame: 0 }, MachOp::Ret], 0, 1, Vec::new());
+        empty.saved_csr_mask = 0;
+        let mut ar = Arena::new();
+        assert_eq!(produce(&mut ar, &empty, Target::LinuxX86_64, 1, &[(0, 1)], &[]).map(|_| ()), Err(ERR_FRAME), "FrameEnter of frame 0");
+    }
+
+    #[test]
+    fn collections_stay_on_their_side_of_the_frame() {
+        use crate::abi::{GcRootKind, StackMapRoot};
+        use crate::opt_verify::seg::check_segment;
+        let sp0 = || alloc::vec![MachSafepoint { line: 0, roots: alloc::vec![StackMapRoot { loc_kind: GcLocKind::StackSlot, root_kind: GcRootKind::TaggedTerm, reg_or_slot: 8 }] }];
+        let checked = |ops: Vec<MachOp>, mask: u8| {
+            let mut m = mf(ops, 16, 1, sp0());
+            m.saved_csr_mask = mask;
+            let mut ar = Arena::new();
+            let out = produce(&mut ar, &m, Target::LinuxX86_64, 1, &[(0, 1)], &[]).unwrap();
+            out.segs.iter().all(|s| check_segment(&ar, s))
+        };
+        let early_gc = || alloc::vec![
+            MachOp::MovRI { dst: 6, imm: 3 },
+            MachOp::CallRt { sym: RtSym::GcAlloc, safepoint: 0 },
+            MachOp::FrameEnter { frame: 16 },
+            MachOp::MovRR { dst: 0, src: 3 },
+            MachOp::FrameExit { frame: 16 },
+            MachOp::Ret,
+        ];
+        assert!(!checked(early_gc(), 1), "a collection before FrameEnter in a CSR-saving function");
+        // `MachEv.CallSiteOk` (`entered ∨ frameSize = 0`): a framed function collects only
+        // inside its frame, whether or not it saves CSRs; a frameless one anywhere.
+        assert!(!checked(early_gc(), 0), "a collection before FrameEnter in a framed function");
+        let frameless = alloc::vec![
+            MachOp::MovRI { dst: 6, imm: 3 },
+            MachOp::CallRt { sym: RtSym::GcAlloc, safepoint: 0 },
+            MachOp::MovRR { dst: 0, src: 3 },
+            MachOp::Ret,
+        ];
+        let mut m0 = mf(frameless, 0, 1, sp0());
+        m0.saved_csr_mask = 0;
+        let mut ar0 = Arena::new();
+        let out0 = produce(&mut ar0, &m0, Target::LinuxX86_64, 1, &[(0, 1)], &[]).unwrap();
+        assert!(out0.segs.iter().all(|s| check_segment(&ar0, s)), "a collection in a frameless function");
+        let late_grow = alloc::vec![
+            MachOp::FrameEnter { frame: 16 },
+            MachOp::GrowStack { frame: 16 },
+            MachOp::MovRR { dst: 0, src: 3 },
+            MachOp::FrameExit { frame: 16 },
+            MachOp::Ret,
+        ];
+        assert!(!checked(late_grow, 1), "a stack growth after FrameEnter");
+        let early_grow = alloc::vec![
+            MachOp::GrowStack { frame: 16 },
+            MachOp::FrameEnter { frame: 16 },
+            MachOp::MovRR { dst: 0, src: 3 },
+            MachOp::FrameExit { frame: 16 },
+            MachOp::Ret,
+        ];
+        assert!(checked(early_grow, 1));
+    }
+
     #[test]
     fn stub_gc_keeps_frame_slot_roots() {
         use crate::abi::{GcRootKind, StackMapRoot};
@@ -2009,6 +2255,46 @@ mod tests {
         let exit = &out.segs[0].steps[1];
         assert_eq!(exit.writes[1].loc, Loc::Reg(3));
         assert_eq!(exit.writes[2].loc, Loc::Reg(5));
+    }
+
+    /// `TailMfa` (`ApplyMfaPacked; cmp rax, 0; je L1; FrameExit; jmp *rax`) in a frame that saved
+    /// rbx and rbp: after the BIF barrier, the `FrameExit` reloads both from their slots before
+    /// the `Return` end, so the exit hands back the slots' words (not the registers' copies).
+    #[test]
+    fn tail_mfa_reloads_the_saved_csrs_before_its_end() {
+        let nv = TERM_THE_NON_VALUE;
+        let packed: u64 = 1 | (2 << 16);
+        let ops = alloc::vec![
+            MachOp::FrameEnter { frame: 32 },
+            MachOp::MovRI { dst: 6, imm: packed },
+            MachOp::CallFunc { func: THUNK_APPLY_MFA_PACKED, safepoint: 0 },
+            MachOp::CmpRI { a: 0, imm: 0 },
+            MachOp::Jcc { cond: Cond::Eq, label: 1 },
+            MachOp::FrameExit { frame: 32 },
+            MachOp::TailJmpInd { reg: 0 },
+            MachOp::Label(1),
+            MachOp::MovRI { dst: 0, imm: nv },
+            MachOp::FrameExit { frame: 32 },
+            MachOp::Ret,
+        ];
+        let mut m = mf(ops, 32, 1, alloc::vec![MachSafepoint { line: 0, roots: Vec::new() }]);
+        m.saved_csr_mask = 0b011;
+        let mut ar = Arena::new();
+        let out = produce(&mut ar, &m, Target::LinuxX86_64, 1, &[], &[]).unwrap();
+        let seg = &out.segs[0];
+        let k = kinds(seg);
+        let n = k.len();
+        // ..., the barrier, the `FrameExit` reload, the `Return` end.
+        assert!(n >= 3);
+        assert_eq!(&k[n - 3..], &[2, 0, 6]);
+        assert!(matches!(seg.ends[0].1, SegEnd::Return { .. }));
+        let reload = &seg.steps[n - 2];
+        let s16 = sp_node(&mut ar, -16);
+        let s8 = sp_node(&mut ar, -8);
+        let rbx = ar.intern(in_mem(s16, 8));
+        let rbp = ar.intern(in_mem(s8, 8));
+        assert!(reload.writes.contains(&Write { loc: Loc::Reg(3), val: rbx }));
+        assert!(reload.writes.contains(&Write { loc: Loc::Reg(5), val: rbp }));
     }
 
     fn heap_check_fn(words: u64) -> PhysMachFunction {

@@ -193,6 +193,16 @@ pub struct MState {
     pub heap_reg: u32,
     pub heap0: u32,
     pub room: i64,
+    /// `(r, a)`: callee-saved register `r`'s save slot at address node `a` (`Abi.csr_slots`,
+    /// trusted ABI data, premise `CHECKMACH-CSR-SLOTS`). At a collection inside the frame the
+    /// slot is r's home, at the stack-growth one `Reg r` is (`csr_home_slot`; aims to match
+    /// `MachEv.frameLoc` / `youngerFrames`, no Lean soundness yet: `SEGPROD-GROW-UNENTERED`).
+    pub csr_homes: Vec<(u32, u32)>,
+    /// The first `mem_facts` entries of `mem` are facts about the epoch's entry memory, not
+    /// writes: the start contract's memory locations, or the frame slots a collection carried
+    /// into this epoch. They already hold in `memAt epoch`, so applying them changes nothing,
+    /// and a read at any other address still reads the entry memory (`mem_read`).
+    pub mem_facts: usize,
 }
 
 impl MState {
@@ -212,6 +222,8 @@ impl MState {
             heap_reg: NONE,
             heap0: NONE,
             room: 0,
+            csr_homes: Vec::new(),
+            mem_facts: 0,
         }
     }
 }
@@ -494,6 +506,8 @@ pub fn disjoint_in(ar: &Arena, st: &MState, a: u32, wa: u8, b: u32, wb: u8) -> b
 /// The value of `width` bytes at `addr` (both already resolved) in `st`: the latest equal write,
 /// else the epoch's entry memory; `NONE` when a write in between may alias it. A word of a
 /// bitmap base (`is_nif_bitmap_base`, concurrently mutable) is `NONE`: it has no word to name.
+/// An entry-memory fact (`st.mem_facts`) is no write: it gives its value at its own address
+/// only, and never stops a read elsewhere from reading the entry memory.
 pub fn mem_read(ar: &mut Arena, st: &MState, addr: u32, width: u8) -> u32 {
     // A region whose contents may change concurrently is not memory-modelled: the read does not
     // resolve, as any read the checker cannot name (SEP-STATIC-FRESH; lead ruling 12-17 (iii),
@@ -510,7 +524,7 @@ pub fn mem_read(ar: &mut Arena, st: &MState, addr: u32, width: u8) -> u32 {
         if (a == addr || base_off(ar, a) == base_off(ar, addr)) && w == width {
             out = v;
             done = true;
-        } else if !disjoint_in(ar, st, a, w, addr, width) {
+        } else if i >= st.mem_facts && !disjoint_in(ar, st, a, w, addr, width) {
             done = true;
         }
     }
@@ -967,6 +981,57 @@ fn heap_bump_ok(ar: &Arena, st: &MState, v: u32) -> bool {
     bv == st.heap0 && bc == st.heap0 && kv >= kc && kv <= st.room
 }
 
+/// Is `w`, a write at the resolved address `a`, a stack write at or above the entry stack
+/// pointer: base `SpEntry`, offset `k` with `k + width > 0` (C2: a function's stack writes stay
+/// in its own frame, `[SpEntry - lo, SpEntry)`)? (A helper outside the loop of `apply_writes`.)
+fn writes_outside_frame(ar: &Arena, a: u32, w: &Write) -> bool {
+    match &w.loc {
+        Loc::Mem { width, .. } => {
+            let (b, k) = base_off(ar, a);
+            match ar.get(b) {
+                Node::SpEntry => k.saturating_add(*width as i64) > 0,
+                // A stack address at a non-constant offset (`SpEntry` under a sum whose other
+                // terms are not constants): which frame word it writes is unknown, so it may be
+                // the caller's (C2, fail-closed; #1754 review P2-1).
+                _ => sums_over_sp_entry(ar, b),
+            }
+        }
+        _ => false,
+    }
+}
+
+/// Does node `b` reach `SpEntry` through `Add` / `Sub` operands? A work list over the sum's
+/// nodes, at most `MAX_SUM_WALK` of them; a longer walk answers `true` (fail-closed).
+fn sums_over_sp_entry(ar: &Arena, b: u32) -> bool {
+    // `push`, not `vec![b]`: the macro's boxed slice needs `MaybeUninit`, outside the Aeneas model.
+    let mut work: Vec<u32> = Vec::new();
+    work.push(b);
+    let mut seen = 0usize;
+    let mut found = false;
+    while !work.is_empty() && !found {
+        let last = work.len() - 1;
+        let n = work[last];
+        work.resize(last, 0);
+        seen += 1;
+        if seen > MAX_SUM_WALK {
+            found = true;
+        } else {
+            match ar.get(n) {
+                Node::SpEntry => found = true,
+                Node::Add(x, y) | Node::Sub(x, y) => {
+                    work.push(x);
+                    work.push(y);
+                }
+                _ => {}
+            }
+        }
+    }
+    found
+}
+
+/// The most sum nodes `sums_over_sp_entry` visits.
+const MAX_SUM_WALK: usize = 64;
+
 /// Apply a step's writes: every value is resolved in the state before the step, then all are
 /// written (`NONE`: clobber to a fresh node). `false` when a value cannot be resolved.
 #[allow(clippy::if_same_then_else)] // Separate arms: the shape Aeneas translates (no `||` of calls).
@@ -986,6 +1051,10 @@ pub fn apply_writes(ar: &mut Arena, st: &mut MState, ws: &[Write]) -> bool {
         } else if !store_region_ok(ar, st, a, &ws[i]) {
             ok = false;
         } else if !heap_reg_rises(ar, st, v, &ws[i]) {
+            ok = false;
+        } else if writes_outside_frame(ar, a, &ws[i]) {
+            // C2: compiled code writes the stack only below the entry stack pointer (its own
+            // frame); the entry SP and above are the caller's (return address and up).
             ok = false;
         }
         vals.push(v);
@@ -1007,6 +1076,7 @@ pub fn apply_writes(ar: &mut Arena, st: &mut MState, ws: &[Write]) -> bool {
 /// Start a new epoch: drop the write list.
 pub fn new_epoch(st: &mut MState) {
     st.mem = Vec::new();
+    st.mem_facts = 0;
     st.room = 0;
     st.heap0 = NONE;
     st.epoch += 1;
@@ -1084,14 +1154,16 @@ fn loc_in(ls: &[Loc], l: &Loc) -> bool {
 /// A one-sided GC step: the epoch boundary (`gc_boundary`) with `kept` as the saved locations,
 /// then the flags become fresh, a new epoch starts holding the carried frame slots, and (with a
 /// heap register and `room > 0`) the new allocation region. `false` when the boundary refuses.
-pub fn apply_gc(ar: &mut Arena, st: &mut MState, roots: &[Loc], kept: &[Loc], room: u32) -> bool {
-    let carry = match gc_boundary(ar, st, roots, kept) {
+pub fn apply_gc(ar: &mut Arena, st: &mut MState, roots: &[Loc], kept: &[Loc], room: u32, entered: bool) -> bool {
+    let saved = with_csrs(kept);
+    let carry = match gc_boundary(ar, st, roots, &saved, entered) {
         Some(c) => c,
         None => return false,
     };
     st.flags = NONE;
     new_epoch(st);
     st.mem = carry;
+    st.mem_facts = st.mem.len();
     if st.heap_reg != NONE && room > 0 {
         st.heap0 = reg_get(ar, st, st.heap_reg);
         st.room = room as i64;
@@ -1116,7 +1188,7 @@ pub fn apply_gc(ar: &mut Arena, st: &mut MState, roots: &[Loc], kept: &[Loc], ro
 ///
 /// The carried slots, or `None` when refused.
 #[allow(clippy::if_same_then_else)] // Separate arms: the shape Aeneas translates (no `||` of calls).
-pub fn gc_boundary(ar: &mut Arena, st: &mut MState, roots: &[Loc], saved: &[Loc]) -> Option<Vec<(u32, u8, u32)>> {
+pub fn gc_boundary(ar: &mut Arena, st: &mut MState, roots: &[Loc], saved: &[Loc], entered: bool) -> Option<Vec<(u32, u8, u32)>> {
     let epoch = st.epoch;
     let mut ok = true;
     let mut carry: Vec<(u32, u8, u32)> = Vec::new();
@@ -1134,17 +1206,34 @@ pub fn gc_boundary(ar: &mut Arena, st: &mut MState, roots: &[Loc], saved: &[Loc]
             let v = mem_read(ar, st, a, w);
             if v == NONE {
                 ok = false;
-            } else if is_term_value(ar, st, v) {
+            } else if slot_carries(ar, st, v) {
                 carry.push((a, w, v));
             }
         }
         i += 1;
     }
+    // A home save slot is carried with its entry word `Csr(r)` (the collector relocates the
+    // caller's CSR word there, `csr_locs`), root or not, when it holds that word; a home slot
+    // holding anything else carries nothing, and `Reg r` is not the home: the CSR fact is lost
+    // on both (fail-closed).
+    let mut h = 0;
+    while h < st.csr_homes.len() {
+        let r = st.csr_homes[h].0;
+        let a = csr_home_slot(st, r, entered);
+        if a != NONE {
+            let v = mem_read(ar, st, a, 8);
+            let c = ar.intern(Node::Csr(r as u8));
+            if v == c {
+                carry.push((a, 8, c));
+            }
+        }
+        h += 1;
+    }
     let mut r = 0;
     while r < st.regs.len() {
         let l = Loc::Reg(st.regs[r].0);
         let v = st.regs[r].1;
-        let keep = reg_keeps(ar, st, roots, saved, &l, v, epoch);
+        let keep = reg_keeps(ar, st, roots, saved, &l, v, epoch, entered);
         if !keep {
             st.regs[r].1 = ar.fresh();
         }
@@ -1158,17 +1247,32 @@ pub fn gc_boundary(ar: &mut Arena, st: &mut MState, roots: &[Loc], saved: &[Loc]
     }
 }
 
+/// `kept` and the target's callee-saved registers (`mach::X86_CSR`): a `Gc` step is a C call into
+/// the runtime (yield, `GcAlloc`, stack growth), which preserves the CSRs (the C ABI), as a
+/// barrier's unwritten CSRs are saved.
+fn with_csrs(kept: &[Loc]) -> Vec<Loc> {
+    let mut out: Vec<Loc> = kept.to_vec();
+    let csrs = crate::mach::X86_CSR;
+    let mut i = 0;
+    while i < csrs.len() {
+        out.push(Loc::Reg(csrs[i] as u32));
+        i += 1;
+    }
+    out
+}
+
 /// Most nodes `gc_stable` visits (more: not stable, fail-closed).
 pub const GC_STABLE_MAX: usize = 256;
 
 /// Is node `x` (kept unchanged across a GC in epoch `epoch`) a word the collection cannot change:
-/// built only from the leaves `Imm`, `Fresh`, `SpEntry`, `Ctx`, `Csr`, `XRet`, `XEntry`,
+/// built only from the leaves `Imm`, `Fresh`, `SpEntry`, `Ctx`, `XRet`, `XEntry`,
 /// `PrimDesc`, `Literal`, unboxed-lane values (`Val(u)` with `unboxed[u]` and the constants
 /// `I64C`/`BoolC`/`F64C`: GC-STABLE-UNBOXED) and loads of an earlier epoch, through word
 /// arithmetic (`Add`, `Sub`, `And`, `Or`, `Xor`, `Mul`, `Shift`, `SetCC`)? Any other value node
 /// (a `Term`/`RawHeapPtr`-lane `Val`, `Op`, `Fails`, a term constant) depends on the heap the GC moves (an interior pointer `Add(Val x, 8)`), and so does
 /// a load of the current epoch; anything else (`CallRet`, `CallExc`, `Opaque`) is not known
-/// stable. Iterative (an explicit work list, children first in arena order), bounded by
+/// stable. An entry-word leaf `Csr(r)` is not stable either: its word moves when `Reg r` is a
+/// root (`csr_leaf_kept` decides where it survives). Iterative (an explicit work list, children first in arena order), bounded by
 /// `GC_STABLE_MAX`.
 pub fn gc_stable(ar: &Arena, x: u32, epoch: u32, unboxed: &[bool]) -> bool {
     let mut work: Vec<u32> = Vec::new();
@@ -1193,7 +1297,7 @@ fn gc_stable_node(ar: &Arena, n: u32, epoch: u32, unboxed: &[bool], work: &mut V
         return false;
     }
     match ar.get(n) {
-        Node::Imm(_) | Node::Fresh(_) | Node::SpEntry | Node::Ctx | Node::Csr(_) | Node::XRet => true,
+        Node::Imm(_) | Node::Fresh(_) | Node::SpEntry | Node::Ctx | Node::XRet => true,
         Node::XEntry(_) | Node::PrimDesc(_) | Node::Literal(_) => true,
         // GC-STABLE-UNBOXED: an unboxed-lane value (`I64`, `F64`, `Bool`) is a raw word, no
         // heap reference, and so is an unboxed constant; the collection changes neither.
@@ -1428,8 +1532,9 @@ pub fn next_event(ar: &mut Arena, s: &Segment, st: &mut MState, choices: &[u32],
                     }
                     running = false;
                 }
-                StepKind::Gc { roots, kept, room, .. } => {
-                    if !apply_gc(ar, st, roots, kept, *room) {
+                StepKind::Gc { sp, roots, kept, room } => {
+                    // The stack-growth step (`sp == NONE`) collects outside the frame.
+                    if !apply_gc(ar, st, roots, kept, *room, *sp != NONE) {
                         ev = Ev::Bad(CM_ALIAS);
                     } else {
                         ev = Ev::Gc { step: i };
@@ -1495,7 +1600,7 @@ pub fn barrier_gc_step(
         StepKind::Barrier { op, roots, .. } => {
             if barrier_collects(*op) {
                 let saved = unwritten_regs(st, ws);
-                gc_boundary(ar, st, roots, &saved)
+                gc_boundary(ar, st, roots, &saved, true)
             } else if roots.is_empty() {
                 Some(Vec::new())
             } else {
@@ -1543,7 +1648,11 @@ fn write_is_at(w: &Write, l: &Loc) -> bool {
 /// `gc_boundary`'s register rule for register `l` holding `v`: a root keeps a `Term`-lane value
 /// node or an immediate word; a saved register that is not a root keeps a GC-stable word;
 /// nothing else is kept. (A helper outside the loop, each branch one expression, for Aeneas.)
-fn reg_keeps(ar: &Arena, st: &MState, roots: &[Loc], saved: &[Loc], l: &Loc, v: u32, epoch: u32) -> bool {
+fn reg_keeps(ar: &mut Arena, st: &MState, roots: &[Loc], saved: &[Loc], l: &Loc, v: u32, epoch: u32, entered: bool) -> bool {
+    let c = csr_leaf(ar, v);
+    if c != NONE {
+        return csr_leaf_kept(st, l, c, entered);
+    }
     if loc_in(roots, l) {
         return root_word_kept(ar, st, v);
     }
@@ -1551,6 +1660,78 @@ fn reg_keeps(ar: &Arena, st: &MState, roots: &[Loc], saved: &[Loc], l: &Loc, v: 
         return gc_stable(ar, v, epoch, &st.unboxed);
     }
     false
+}
+
+/// A root frame slot holding `v` carries it: a `Term`-lane value node. An entry-word leaf
+/// `Csr(r)` is carried only at its home slot (`gc_boundary` carries the homes), never as a root.
+fn slot_carries(ar: &Arena, st: &MState, v: u32) -> bool {
+    let c = csr_leaf(ar, v);
+    if c != NONE {
+        return false;
+    }
+    is_term_value(ar, st, v)
+}
+
+/// The register `r` when `v` is the entry-word leaf `Csr(r)`, else `NONE`.
+fn csr_leaf(ar: &Arena, v: u32) -> u32 {
+    match ar.get(v) {
+        Node::Csr(r) => r as u32,
+        _ => NONE,
+    }
+}
+
+/// `(r, a)` for each save slot `(r, off)` of `slots` (`Abi.csr_slots`): `a` the address node
+/// `SpEntry + off`, as `segprod` builds frame addresses (`MState.csr_homes`).
+pub fn csr_home_nodes(ar: &mut Arena, slots: &[(u32, i64)]) -> Vec<(u32, u32)> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < slots.len() {
+        let base = ar.intern(Node::SpEntry);
+        let a = if slots[i].1 == 0 {
+            base
+        } else {
+            let k = ar.imm(slots[i].1 as u64);
+            ar.add(base, k, false)
+        };
+        out.push((slots[i].0, a));
+        i += 1;
+    }
+    out
+}
+
+/// The home slot of callee-saved register `r` at a collection: its save slot (`st.csr_homes`)
+/// when the collection is inside the frame (`entered`) and the function saves r; `NONE` when
+/// `Reg r` is the home. Whatever the slot holds does not decide it (P1 12-16 07:12; aims to match
+/// `MachEv.frameLoc`, whose `youngerFrames` lists the current activation once `s.entered`; no
+/// Lean soundness yet, rule 7 `gc_sound` is not written).
+/// `entered` is the boundary's kind, which the checker reads off the segment: the stack-growth
+/// `Gc` step (`sp == NONE`) is outside the frame, every other collection inside it. That the kind
+/// is the machine's `s.entered` is the producer's (`segprod` refuses a growth inside the frame and
+/// any other collection outside the frame of a function that saves CSRs; RULES.md
+/// `SEGPROD-GROW-UNENTERED`).
+pub fn csr_home_slot(st: &MState, r: u32, entered: bool) -> u32 {
+    let mut out = NONE;
+    if entered {
+        let mut i = 0;
+        while i < st.csr_homes.len() {
+            if st.csr_homes[i].0 == r {
+                out = st.csr_homes[i].1;
+            }
+            i += 1;
+        }
+    }
+    out
+}
+
+/// A register `l` holding the leaf `Csr(r)` ("the caller's CSR `r` word", which the collector
+/// relocates at its home only: beamrt `scan_stack_roots`' `csr_locs`) keeps it iff `l` is
+/// `Reg r` and `Reg r` is the home (no save slot holds the word). Any other register (a copy,
+/// or `Reg r` once the frame saved r) becomes fresh (P1 12-15, ruling 2).
+fn csr_leaf_kept(st: &MState, l: &Loc, r: u32, entered: bool) -> bool {
+    if *l != Loc::Reg(r) {
+        return false;
+    }
+    csr_home_slot(st, r, entered) == NONE
 }
 
 /// A root keeps `v`: a `Term`-lane value node or an immediate word.
@@ -1694,6 +1875,7 @@ pub fn finish_barrier(ar: &mut Arena, s: &Segment, st: &mut MState, step: u32, r
         new_epoch(st);
         st.mem = carry;
         st.flags = NONE;
+        st.mem_facts = st.mem.len();
         let mut t = 0;
         while t < terms.len() {
             st.terms.push(terms[t]);
@@ -2040,12 +2222,15 @@ mod tests {
         let boxed = ar.imm(0x1002);
         reg_set(&mut st, 1, atom);
         reg_set(&mut st, 2, boxed);
+        reg_set(&mut st, 6, atom);
         reg_set(&mut st, 3, atom);
-        assert!(apply_gc(&mut ar, &mut st, &[Loc::Reg(1), Loc::Reg(2)], &[], 0));
-        // An immediate root keeps its word; a boxed-looking constant root and a non-root do not.
+        assert!(apply_gc(&mut ar, &mut st, &[Loc::Reg(1), Loc::Reg(2)], &[], 0, true));
+        // An immediate root keeps its word; a boxed-looking constant root and a caller-saved
+        // non-root do not; a CSR (saved across the runtime's C call) keeps a stable word.
         assert_eq!(reg_get(&mut ar, &mut st, 1), atom);
         assert_ne!(reg_get(&mut ar, &mut st, 2), boxed);
-        assert_ne!(reg_get(&mut ar, &mut st, 3), atom);
+        assert_ne!(reg_get(&mut ar, &mut st, 6), atom);
+        assert_eq!(reg_get(&mut ar, &mut st, 3), atom);
     }
 
     #[test]
@@ -2179,7 +2364,7 @@ mod tests {
         let mut st = MState::new();
         st.stack_lo = 32;
         st.heap_reg = 13;
-        assert!(apply_gc(&mut ar, &mut st, &[], &[], 32));
+        assert!(apply_gc(&mut ar, &mut st, &[], &[], 32, true));
         let h = reg_get(&mut ar, &mut st, 13);
         let v = ar.val(1);
         let k8 = ar.imm(8);
@@ -2269,7 +2454,7 @@ mod tests {
         let mut st = MState::new();
         st.stack_lo = 32;
         st.heap_reg = 13;
-        assert!(apply_gc(&mut ar, &mut st, &[], &[], 16));
+        assert!(apply_gc(&mut ar, &mut st, &[], &[], 16, true));
         let h = reg_get(&mut ar, &mut st, 13);
         assert_eq!(st.heap0, h);
         let sp = ar.intern(Node::SpEntry);
@@ -2298,7 +2483,7 @@ mod tests {
         // No room: the heap top is not a region.
         let mut st2 = MState::new();
         st2.heap_reg = 13;
-        assert!(apply_gc(&mut ar, &mut st2, &[], &[], 0));
+        assert!(apply_gc(&mut ar, &mut st2, &[], &[], 0, true));
         let h2 = reg_get(&mut ar, &mut st2, 13);
         assert_eq!(region_of(&ar, &st2, h2, 8), RG_NONE);
     }
@@ -2418,7 +2603,7 @@ mod tests {
         st.terms.push(dead);
         st.sizes.push((live, 3));
         st.sizes.push((dead, 2));
-        assert!(apply_gc(&mut ar, &mut st, &[Loc::Reg(3)], &[], 0));
+        assert!(apply_gc(&mut ar, &mut st, &[Loc::Reg(3)], &[], 0, true));
         assert_eq!(st.tags, alloc::vec![(live, crate::abi::TAG_PRIMARY_BOXED)]);
         assert_eq!(st.terms, alloc::vec![live]);
         assert_eq!(st.sizes, alloc::vec![(live, 3)]);
@@ -2440,7 +2625,7 @@ mod tests {
         st.tags.push((dead, crate::abi::TAG_PRIMARY_BOXED));
         st.sizes.push((live, 3));
         st.sizes.push((dead, 3));
-        let carry = gc_boundary(&mut ar, &mut st, &[Loc::Reg(3)], &[]).expect("gc_boundary");
+        let carry = gc_boundary(&mut ar, &mut st, &[Loc::Reg(3)], &[], true).expect("gc_boundary");
         assert!(carry.is_empty());
         assert_eq!(st.tags, alloc::vec![(live, crate::abi::TAG_PRIMARY_BOXED)]);
         assert_eq!(st.sizes, alloc::vec![(live, 3)]);
@@ -2579,7 +2764,7 @@ mod tests {
         let f_tail = ar.intern(Node::Add(f, k7));
         let v_tail = ar.intern(Node::Add(v, k7));
         assert_eq!(region_of(&ar, &st, f_tail, 8), RG_HEAP);
-        assert!(apply_gc(&mut ar, &mut st, &[Loc::Reg(4)], &[Loc::Reg(3)], 0));
+        assert!(apply_gc(&mut ar, &mut st, &[Loc::Reg(4)], &[Loc::Reg(3)], 0, true));
         // The saved register keeps its GC-stable `Fresh` node, which is no longer a term.
         assert_eq!(reg_get(&mut ar, &mut st, 3), f);
         assert!(!st.terms.contains(&f));
@@ -2636,14 +2821,14 @@ mod tests {
         // A kept register holding an interior pointer is not kept: it becomes fresh.
         let mut st = MState::new();
         reg_set(&mut st, 3, interior);
-        assert!(apply_gc(&mut ar, &mut st, &[], &[Loc::Reg(3)], 0));
+        assert!(apply_gc(&mut ar, &mut st, &[], &[Loc::Reg(3)], 0, true));
         assert_ne!(reg_get(&mut ar, &mut st, 3), interior);
         let mut st2 = MState::new();
         reg_set(&mut st2, 3, slot);
-        assert!(apply_gc(&mut ar, &mut st2, &[], &[Loc::Reg(3)], 0));
+        assert!(apply_gc(&mut ar, &mut st2, &[], &[Loc::Reg(3)], 0, true));
         // A carried memory slot whose address depends on a value is refused.
         let mut st3 = MState::new();
-        assert!(!apply_gc(&mut ar, &mut st3, &[Loc::Mem { addr: interior, width: 8 }], &[], 0));
+        assert!(!apply_gc(&mut ar, &mut st3, &[Loc::Mem { addr: interior, width: 8 }], &[], 0, true));
     }
 
     /// The collector rewrites a root's word as a term: a root register or slot holding a
@@ -2686,9 +2871,9 @@ mod tests {
         // (`saved` carries no memory at all).
         let mut st0 = st.clone();
         let both = Loc::Mem { addr: slot, width: 8 };
-        assert_eq!(gc_boundary(&mut ar, &mut st0, core::slice::from_ref(&both), core::slice::from_ref(&both)), Some(Vec::new()));
+        assert_eq!(gc_boundary(&mut ar, &mut st0, core::slice::from_ref(&both), core::slice::from_ref(&both), true), Some(Vec::new()));
         let mut st1 = st.clone();
-        assert_eq!(gc_boundary(&mut ar, &mut st1, &[], core::slice::from_ref(&both)), Some(Vec::new()));
+        assert_eq!(gc_boundary(&mut ar, &mut st1, &[], core::slice::from_ref(&both), true), Some(Vec::new()));
         let mut cur = Cursor { step: 0, choice: 0 };
         let res = ar.fresh();
         assert!(gc_stable(&ar, old, 1, &[]));
@@ -2724,12 +2909,135 @@ mod tests {
         reg_set(&mut st, 3, boxed);
         reg_set(&mut st, 4, sum);
         let roots = [Loc::Reg(0), Loc::Reg(1), Loc::Reg(2), Loc::Reg(3), Loc::Reg(4)];
-        assert!(gc_boundary(&mut ar, &mut st, &roots, &[]).is_some());
+        assert!(gc_boundary(&mut ar, &mut st, &roots, &[], true).is_some());
         assert_eq!(reg_get(&mut ar, &mut st, 0), t);
         assert_ne!(reg_get(&mut ar, &mut st, 1), raw);
         assert_ne!(reg_get(&mut ar, &mut st, 2), k);
         assert_eq!(reg_get(&mut ar, &mut st, 3), boxed);
         assert_ne!(reg_get(&mut ar, &mut st, 4), sum);
+    }
+
+    /// C2: a stack write must stay below the entry stack pointer; the return address and above
+    /// are the caller's.
+    #[test]
+    fn stack_writes_stay_in_the_frame() {
+        let mut ar = Arena::new();
+        let sp = ar.intern(Node::SpEntry);
+        let km8 = ar.imm((-8i64) as u64);
+        let k8 = ar.imm(8);
+        let km4 = ar.imm((-4i64) as u64);
+        let own = ar.intern(Node::Add(sp, km8));
+        let caller = ar.intern(Node::Add(sp, k8));
+        let straddle = ar.intern(Node::Add(sp, km4));
+        let v = ar.val(1);
+        // The stack region spans both sides of the entry SP here (STORE-REGION accepts each
+        // write), so the refusals below are C2's.
+        let mut st = MState::new();
+        st.stack_lo = 32;
+        st.stack_hi = 16;
+        assert!(apply_writes(&mut ar, &mut st, &[Write { loc: Loc::Mem { addr: own, width: 8 }, val: v }]));
+        let mut st2 = MState::new();
+        st2.stack_lo = 32;
+        st2.stack_hi = 16;
+        assert!(!apply_writes(&mut ar, &mut st2, &[Write { loc: Loc::Mem { addr: sp, width: 8 }, val: v }]));
+        let mut st3 = MState::new();
+        st3.stack_lo = 32;
+        st3.stack_hi = 16;
+        assert!(!apply_writes(&mut ar, &mut st3, &[Write { loc: Loc::Mem { addr: caller, width: 8 }, val: v }]));
+        let mut st4 = MState::new();
+        st4.stack_lo = 32;
+        st4.stack_hi = 16;
+        assert!(!apply_writes(&mut ar, &mut st4, &[Write { loc: Loc::Mem { addr: straddle, width: 8 }, val: v }]));
+    }
+
+    /// An entry-word leaf `Csr(r)` survives a collection where it moves with `Reg r`: at a root
+    /// when `Reg r` is a root, in a saved register when neither is; a `Gc` step saves the CSRs.
+    #[test]
+    fn csr_leaves_follow_their_register() {
+        let mut ar = Arena::new();
+        let c3 = ar.intern(Node::Csr(3));
+        let c5 = ar.intern(Node::Csr(5));
+        let mut st = MState::new();
+        reg_set(&mut st, 3, c3); // CSR 3, a root, holds its own entry word
+        reg_set(&mut st, 5, c5); // CSR 5, not a root (saved by the Gc step's C call)
+        reg_set(&mut st, 0, c3); // caller-saved copy of a root CSR's word: stale after the GC
+        reg_set(&mut st, 12, c3); // a saved (non-root) copy of a root CSR's word: stale too
+        assert!(!gc_stable(&ar, c3, 0, &[]));
+        assert!(apply_gc(&mut ar, &mut st, &[Loc::Reg(3)], &[], 0, true));
+        assert_eq!(reg_get(&mut ar, &mut st, 3), c3);
+        assert_eq!(reg_get(&mut ar, &mut st, 5), c5);
+        assert_ne!(reg_get(&mut ar, &mut st, 0), c3);
+        assert_ne!(reg_get(&mut ar, &mut st, 12), c3);
+    }
+
+    /// P1 ruling 2, home by the collection's kind (P1 12-16 07:12; aims to match `MachEv.frameLoc`): inside
+    /// the frame the save slot is r's home, carried with `Csr(r)` across a collection even when
+    /// not a root, while `Reg r`'s copy becomes fresh.
+    #[test]
+    fn csr_home_is_the_save_slot_inside_the_frame() {
+        let mut ar = Arena::new();
+        let c3 = ar.intern(Node::Csr(3));
+        let mut st = MState::new();
+        st.csr_homes = csr_home_nodes(&mut ar, &[(3, -8)]);
+        let slot = st.csr_homes[0].1;
+        reg_set(&mut st, 3, c3);
+        st.mem.push((slot, 8, c3));
+        assert!(apply_gc(&mut ar, &mut st, &[], &[], 0, true));
+        assert_ne!(reg_get(&mut ar, &mut st, 3), c3);
+        assert_eq!(mem_read(&mut ar, &st, slot, 8), c3);
+    }
+
+    /// Fable's counterexample (#1754 review, P1-1): the save slot overwritten after the save.
+    /// Inside the frame the slot stays the home whatever it holds, so `Reg r` is not: its `Csr(r)`
+    /// becomes fresh, and the slot, not holding `Csr(r)`, carries nothing (the CSR fact is lost on
+    /// both, fail-closed). Reading the home off the slot's content let `Reg 3` keep `Csr(3)`.
+    #[test]
+    fn an_overwritten_save_slot_keeps_no_csr_fact() {
+        let mut ar = Arena::new();
+        let c3 = ar.intern(Node::Csr(3));
+        let other = ar.imm(7);
+        let mut st = MState::new();
+        st.csr_homes = csr_home_nodes(&mut ar, &[(3, -8)]);
+        let slot = st.csr_homes[0].1;
+        reg_set(&mut st, 3, c3);
+        st.mem.push((slot, 8, c3));
+        st.mem.push((slot, 8, other));
+        assert!(apply_gc(&mut ar, &mut st, &[], &[], 0, true));
+        assert_ne!(reg_get(&mut ar, &mut st, 3), c3);
+        assert_ne!(mem_read(&mut ar, &st, slot, 8), c3);
+    }
+
+    /// The stack-growth collection (outside the frame): `Reg r` is the home even when the save
+    /// slot's address holds `Csr(r)` (a store that is no `FrameEnter`): `Reg 3` keeps `Csr(3)`, the
+    /// slot carries nothing.
+    #[test]
+    fn at_stack_growth_the_save_slot_is_no_home() {
+        let mut ar = Arena::new();
+        let c3 = ar.intern(Node::Csr(3));
+        let mut st = MState::new();
+        st.csr_homes = csr_home_nodes(&mut ar, &[(3, -8)]);
+        let slot = st.csr_homes[0].1;
+        reg_set(&mut st, 3, c3);
+        st.mem.push((slot, 8, c3));
+        assert!(apply_gc(&mut ar, &mut st, &[], &[], 0, false));
+        assert_eq!(reg_get(&mut ar, &mut st, 3), c3);
+        assert_ne!(mem_read(&mut ar, &st, slot, 8), c3);
+    }
+
+    /// C2 at a non-constant stack offset (`SpEntry + r`): refused, as the word it writes may be
+    /// the caller's; a constant offset below the entry SP is written.
+    #[test]
+    fn c2_refuses_a_stack_write_at_a_non_constant_offset() {
+        let mut ar = Arena::new();
+        let sp = ar.intern(Node::SpEntry);
+        let r = ar.val(1);
+        let at_r = ar.intern(Node::Add(sp, r));
+        let w = Write { loc: Loc::Mem { addr: at_r, width: 8 }, val: NONE };
+        assert!(writes_outside_frame(&ar, at_r, &w));
+        let k = ar.imm((-16i64) as u64);
+        let below = ar.add(sp, k, false);
+        let w2 = Write { loc: Loc::Mem { addr: below, width: 8 }, val: NONE };
+        assert!(!writes_outside_frame(&ar, below, &w2));
     }
 
     #[test]
@@ -2742,7 +3050,7 @@ mod tests {
         reg_set(&mut st, 0, v);
         reg_set(&mut st, 1, w);
         reg_set(&mut st, 2, v);
-        assert!(apply_gc(&mut ar, &mut st, &[Loc::Reg(0), Loc::Reg(1)], &[], 0));
+        assert!(apply_gc(&mut ar, &mut st, &[Loc::Reg(0), Loc::Reg(1)], &[], 0, true));
         assert_eq!(reg_get(&mut ar, &mut st, 0), v);
         assert_ne!(reg_get(&mut ar, &mut st, 1), w);
         assert_ne!(reg_get(&mut ar, &mut st, 2), v);
@@ -2847,7 +3155,7 @@ mod tests {
 // =============================================================================================
 
 pub use path_check::{
-    barrier_key, bif_first, check_function_cut, check_mach, check_mach_listed, check_program_cut, cut_abi, cut_arg_loc, cut_args_fit,
+    barrier_key, bif_first, check_function_cut, check_mach, check_mach_listed, check_program_cut, csr_slots_of, cut_abi, cut_arg_loc, cut_args_fit,
     instr_sym as instr_sym_mach, Abi, CUT_ABI, CUT_LITERAL_LEA, CUT_NO_CERT, CUT_NO_SEGMENTS,
 };
 
@@ -2909,6 +3217,36 @@ mod path_check {
         /// above; trusted frame data), for `region_of`; both `0`: no stack region.
         pub stack_lo: i64,
         pub stack_hi: i64,
+        /// `(r, off)`: callee-saved register `r`'s save slot at `SpEntry + off` (trusted ABI
+        /// data, as the frame size: from `saved_csr_mask` by `csr_slots_of`, beamrt
+        /// `csr_save_slot_offset`; RULES.md). Empty: no CSR is saved.
+        pub csr_slots: Vec<(u32, i64)>,
+    }
+
+    /// The save slots of the CSRs in `mask` (bit k: `mach::X86_CSR[k]`), as the x86-64 prologue
+    /// stores them (`encode::x86_64` FrameEnter, beamrt `csr_save_slot_offset`): the k-th saved
+    /// CSR of n at `SpEntry - 8 * (n - k)`.
+    pub fn csr_slots_of(mask: u8) -> Vec<(u32, i64)> {
+        let csrs = crate::mach::X86_CSR;
+        let mut n: i64 = 0;
+        let mut i = 0;
+        while i < csrs.len() {
+            if (mask & (1u8 << i)) != 0 {
+                n += 1;
+            }
+            i += 1;
+        }
+        let mut out = Vec::new();
+        let mut k: i64 = 0;
+        let mut j = 0;
+        while j < csrs.len() {
+            if (mask & (1u8 << j)) != 0 {
+                out.push((csrs[j] as u32, -8 * (n - k)));
+                k += 1;
+            }
+            j += 1;
+        }
+        out
     }
 
     /// `m:f/a` is a BIF-first name of the atom table `names` that this checker relates as a BIF
@@ -3684,6 +4022,7 @@ mod path_check {
         st.stack_lo = abi.stack_lo;
         st.heap_reg = abi.heap_reg;
         st.stack_hi = abi.stack_hi;
+        st.csr_homes = csr_home_nodes(ar, &abi.csr_slots);
         // `st.terms` starts with the term values `start_loc` binds (LV): a term value no
         // location carries has no word here, so no fact about one is made up.
         let mut code = VALID;
@@ -3695,6 +4034,8 @@ mod path_check {
         if code != VALID {
             return code;
         }
+        // The contract's memory locations are facts about the entry memory (`mem_read`).
+        st.mem_facts = st.mem.len();
         // Bind the heap-top register before the walk, so every epoch's start snapshot holds it.
         if heap_reg != NONE {
             let _ = reg_get(ar, &mut st, heap_reg);
@@ -3775,7 +4116,14 @@ mod path_check {
                     return CC_SYNC;
                 }
                 return match end {
-                    Some(e) => exit_ok(ar, &ps, &t, &e, work),
+                    Some(e) => {
+                        let c = exit_ok(ar, &ps, &t, &e, work);
+                        if c == VALID {
+                            csr_exit_ok(ar, &mut st, &t)
+                        } else {
+                            c
+                        }
+                    }
                     None => CC_END,
                 };
             }
@@ -5835,6 +6183,35 @@ mod path_check {
         }
     }
 
+    /// C1: at a `Return` / `TailCall` exit every callee-saved register `r` holds its entry word
+    /// `Csr(r)` (the caller's walk keeps a CSR across the call barrier as saved, so the callee
+    /// must hand it back unchanged). The CSRs are the target's, `mach::X86_CSR` (the single
+    /// source the x86-64 segments of `segprod` use; `segprod` accepts x86-64 only, `ERR_TARGET`, so
+    /// no other target's table is reached), not a caller-supplied list. `CC_END`
+    /// otherwise; other exits: `VALID`.
+    fn csr_exit_ok(ar: &mut Arena, st: &mut MState, src: &TermSym) -> u8 {
+        let csrs = crate::mach::X86_CSR;
+        let check = match src {
+            TermSym::Return(_) => true,
+            TermSym::TailCall(_, _) => true,
+            _ => false,
+        };
+        let mut ok = true;
+        let mut i = 0;
+        while check && i < csrs.len() && ok {
+            let r = csrs[i] as u32;
+            let v = reg_get(ar, st, r);
+            let e = ar.intern(Node::Csr(r as u8));
+            ok = v == e;
+            i += 1;
+        }
+        if ok {
+            VALID
+        } else {
+            CC_END
+        }
+    }
+
     fn exit_ok(ar: &mut Arena, ps: &P, src: &TermSym, tgt: &SegEnd, work: &mut u64) -> u8 {
         let ok = match (src, tgt) {
             (TermSym::Return(vs), SegEnd::Return { vals }) => words_equal(ar, ps, vs, vals, work),
@@ -5873,7 +6250,17 @@ mod path_check {
             }
         }
 
+        /// A test contract: `locs`, plus each target CSR the test does not place holding its entry
+        /// word (C1 needs it back at a `Return` / `TailCall`), in location order.
         fn contract(locs: Vec<(MachLoc, LocMeaning)>) -> ContractExt {
+            let mut locs = locs;
+            for r in crate::mach::X86_CSR {
+                let l = MachLoc::Reg(r as u32);
+                if !locs.iter().any(|(m, _)| *m == l) {
+                    locs.push((l, LocMeaning::EntryWord { reg: r as u32 }));
+                }
+            }
+            locs.sort_by_key(|a| a.0);
             ContractExt {
                 copies: Vec::new(),
                 claims: Vec::new(),
@@ -5996,7 +6383,34 @@ mod path_check {
         }
 
         fn abi() -> Abi {
-            Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0 }
+            Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() }
+        }
+
+        /// C1: a `Return` / `TailCall` exit needs every CSR to hold its entry word `Csr(r)`.
+        #[test]
+        fn csr_exit_needs_entry_words() {
+            let mut ar = Arena::new();
+            let mut st = MState::new();
+            let mut i = 0;
+            while i < crate::mach::X86_CSR.len() {
+                let r = crate::mach::X86_CSR[i];
+                let c = ar.intern(Node::Csr(r));
+                reg_set(&mut st, r as u32, c);
+                i += 1;
+            }
+            let ret = TermSym::Return(Vec::new());
+            assert_eq!(csr_exit_ok(&mut ar, &mut st, &ret), VALID);
+            let tail = TermSym::TailCall(0, Vec::new());
+            assert_eq!(csr_exit_ok(&mut ar, &mut st, &tail), VALID);
+            // A CSR overwritten at the exit: refused; one never known (fresh): refused.
+            let mut st2 = st.clone();
+            let v = ar.val(1);
+            reg_set(&mut st2, crate::mach::X86_CSR[1] as u32, v);
+            assert_eq!(csr_exit_ok(&mut ar, &mut st2, &ret), CC_END);
+            let mut st3 = MState::new();
+            assert_eq!(csr_exit_ok(&mut ar, &mut st3, &ret), CC_END);
+            // Not a return / tail call: no CSR obligation.
+            assert_eq!(csr_exit_ok(&mut ar, &mut st3, &TermSym::Unreachable), VALID);
         }
 
         #[test]
@@ -6065,7 +6479,7 @@ mod path_check {
                 paths: alloc::vec![px(alloc::vec![d]), px(alloc::vec![d])],
                 cut_rank: alloc::vec![0],
             };
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0 };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
             let mut ar = Arena::new();
             let plain = seg(&mut ar, false);
             assert_eq!(check_mach(&mut ar, &f, &any_facts(&f), &[plain], &cert, &one), VALID);
@@ -6284,7 +6698,7 @@ mod path_check {
             let mut ar = Arena::new();
             let seg = max_seg(&mut ar, false);
             assert_eq!(check_mach(&mut ar, &f, &any_facts(&f), core::slice::from_ref(&seg), &max_cert(W_TERM_ORDER), &abi()), CC_DECIDE);
-            let swapped = Abi { arg_locs: alloc::vec![MachLoc::Reg(1), MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0 };
+            let swapped = Abi { arg_locs: alloc::vec![MachLoc::Reg(1), MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
             assert_eq!(check_mach(&mut ar, &f, &any_facts(&f), &[seg], &max_cert(W_I64_CMP), &swapped), CC_ENTRY);
         }
 
@@ -6333,7 +6747,7 @@ mod path_check {
 
         #[test]
         fn target_paths_must_cover_every_arm() {
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0 };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
             let f = atom_test_fn(crate::ssa::TypeTest::Atom);
             // Only the `then` arm of the target branch listed: the `else` arm is unchecked.
             let mut ar = Arena::new();
@@ -6373,7 +6787,7 @@ mod path_check {
 
         #[test]
         fn raise_matches_class_and_reason() {
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0 };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
             let f = raise_fn();
             let mut ar = Arena::new();
             let seg = raise_seg(&mut ar, 1, 0);
@@ -6505,7 +6919,7 @@ mod path_check {
         #[test]
         fn exact_switch_is_a_compare_chain() {
             use crate::abi::TAG_ATOM;
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0 };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
             let (w5, w6, w7) = ((5u64 << 6) | TAG_ATOM, (6u64 << 6) | TAG_ATOM, (7u64 << 6) | TAG_ATOM);
             let f = switch_fn(crate::ssa::SwitchKind::Exact);
             let mut ar = Arena::new();
@@ -6539,7 +6953,7 @@ mod path_check {
             for n in ["erlang", "abs", "lists", "reverse", "apply"] {
                 names.push(String::from(n));
             }
-            Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names, heap_reg: NONE, stack_lo: 0, stack_hi: 0 }
+            Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names, heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() }
         }
 
         /// `f(x) -> m:n(x)` as a `TailCallBif` (`tail`) or as `y = CallBif m:n(x); return y`.
@@ -6610,7 +7024,7 @@ mod path_check {
             let mut ar4 = Arena::new();
             let seg4 = bif_seg(&mut ar4, 2, 3, 0);
             assert_eq!(check_mach(&mut ar4, &g, &any_facts(&g), &[seg4], &bif_cert(), &bif_abi()), CC_UNDEF);
-            let no_names = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0 };
+            let no_names = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
             let mut ar5 = Arena::new();
             let seg5 = bif_seg(&mut ar5, 0, 1, 0);
             assert_eq!(check_mach(&mut ar5, &f, &any_facts(&f), &[seg5], &bif_cert(), &no_names), CC_UNDEF);
@@ -6694,7 +7108,7 @@ mod path_check {
                 term: SsaTerm::Return(alloc::vec![ValId(2)]),
             };
             let f = func(alloc::vec![b0], alloc::vec![ValType::Term, ValType::Term, ValType::Term]);
-            let two = Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0 };
+            let two = Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
             let term = |u| LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(u) };
             // The target returns the message register (`ret_reg`), not the runtime's result.
             let seg = |ar: &mut Arena, op: u32, a: u32, b: u32, ret_reg: u32| {
@@ -6782,7 +7196,7 @@ mod path_check {
             let mut cert = bif_cert();
             cert.contracts = alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term(0)), (MachLoc::Reg(1), term(1))])];
             cert.paths = alloc::vec![px(Vec::new())];
-            let abi = |heap_reg| Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names: Vec::new(), heap_reg, stack_lo: 0, stack_hi: 0 };
+            let abi = |heap_reg| Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names: Vec::new(), heap_reg, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
             let hdr = crate::abi::make_header(crate::abi::HDR_TUPLE, 2);
             let check = |fields: &[(u64, u32)], header: u64, bump: u64, heap_reg: u32| {
                 let mut ar = Arena::new();
@@ -6864,7 +7278,7 @@ mod path_check {
 
         #[test]
         fn type_set_decides_boxed_type_tests() {
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0 };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
             let f = atom_test_fn(crate::ssa::TypeTest::Tuple);
             let mut ar = Arena::new();
             let seg = boxed_test_seg(&mut ar, crate::abi::HDR_TUPLE);
@@ -6901,7 +7315,7 @@ mod path_check {
         /// unverified `SmallInt` fact never becomes a path literal (`start_facts`).
         #[test]
         fn cut_facts_are_refused() {
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0 };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
             let f = atom_test_fn(crate::ssa::TypeTest::Tuple);
             let mut ar = Arena::new();
             let seg = boxed_test_seg(&mut ar, crate::abi::HDR_TUPLE);
@@ -6944,7 +7358,7 @@ mod path_check {
         /// at another block (or stutters at another block) is refused, not walked from there.
         #[test]
         fn src_walk_starts_at_the_start_cut() {
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0 };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
             let f = atom_test_fn(crate::ssa::TypeTest::Tuple);
             let mut ar = Arena::new();
             let seg = boxed_test_seg(&mut ar, crate::abi::HDR_TUPLE);
@@ -7179,7 +7593,7 @@ mod path_check {
         #[test]
         fn header_word_decides_test_arity() {
             use crate::abi::{make_header, HDR_MAP, HDR_TUPLE};
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0 };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
             let f = tuple_test_fn(crate::ssa::PrimOp::TestArity(2));
             let check = |k: u64, shifted: bool| {
                 let mut ar = Arena::new();
@@ -7268,7 +7682,7 @@ mod path_check {
         #[test]
         fn header_and_field_decide_tagged_tuples() {
             use crate::abi::{encode_atom, make_header, HDR_TUPLE};
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0 };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
             let f = tuple_test_fn(crate::ssa::PrimOp::IsTaggedTuple { arity: 3, tag_atom: 7 });
             let check = |hdr: u64, atom: u64, premises: u32| {
                 let mut ar = Arena::new();
@@ -7341,7 +7755,7 @@ mod path_check {
 
         #[test]
         fn type_set_decides_lists_by_either_test() {
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0 };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
             let f = atom_test_fn(crate::ssa::TypeTest::List);
             let mut ar = Arena::new();
             let seg = list_test_seg(&mut ar);
@@ -7359,7 +7773,7 @@ mod path_check {
 
         #[test]
         fn type_set_decides_immediate_type_tests() {
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0 };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
             let mut ar = Arena::new();
             let seg = atom_test_seg(&mut ar);
             let f = atom_test_fn(crate::ssa::TypeTest::Atom);
