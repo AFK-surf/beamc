@@ -239,15 +239,23 @@ def termNil : UInt64 := 0x1B
 (`beamrt::term::Eterm::from_pid`). -/
 def encodePid (n : Nat) : UInt64 := UInt64.ofNat (n * 64 + 0x3)
 
+/-- Local port immediate: `(n << IMMED2_SHIFT) | TAG_PORT` = `(n << 6) | 0x7`
+(`beamrt::term::Eterm::from_port`). -/
+def encodePort (n : Nat) : UInt64 := UInt64.ofNat (n * 64 + 0x7)
+
 /-- `abi::make_header(subtag, arity)`. The arity field is the 58 bits above
 `HDR_ARITY_SHIFT = 6`; the refinement only uses arities below `2 ^ 58`, where the encoding is
 injective (`makeHeader` itself wraps modulo `2 ^ 64`, like the Rust shift). -/
 def makeHeader (subtag arity : Nat) : UInt64 := UInt64.ofNat (arity * 64 + subtag)
 
 def hdrTuple : Nat := 0x00
+/-- `abi::HDR_REF` (`0x04 << 2`): a local reference (`term.rs` `HDR_REF`). -/
+def hdrRef : Nat := 0x10
 def hdrBignumPos : Nat := 0x08
 def hdrBignumNeg : Nat := 0x0C
 def hdrFun : Nat := 0x14
+/-- `abi::HDR_EXPORT` (`0x07 << 2`): an export fun `fun M:F/A` (`term.rs` `HDR_EXPORT`). -/
+def hdrExport : Nat := 0x1C
 def hdrFloat : Nat := 0x18
 def hdrRefcBin : Nat := 0x20
 def hdrHeapBin : Nat := 0x24
@@ -446,6 +454,18 @@ theorem wordClass_atom {id : Nat} (h : id < 2 ^ 32) : wordClass (encodeAtom id) 
 theorem wordClass_pid {n : Nat} (h : n < 2 ^ 58) : wordClass (encodePid n) = 0x03 := by
   unfold wordClass
   rw [encodePid_toNat n h]
+  split <;> (try split) <;> (try split) <;> omega
+
+theorem encodePort_toNat (n : Nat) (h : n < 2 ^ 58) :
+    (encodePort n).toNat = n * 64 + 7 := by
+  unfold encodePort
+  rw [UInt64.toNat_ofNat']
+  apply Nat.mod_eq_of_lt
+  omega
+
+theorem wordClass_port {n : Nat} (h : n < 2 ^ 58) : wordClass (encodePort n) = 0x07 := by
+  unfold wordClass
+  rw [encodePort_toNat n h]
   split <;> (try split) <;> (try split) <;> omega
 
 theorem wordClass_nil : wordClass termNil = 0x1B := by decide

@@ -27,7 +27,7 @@ def sfSample : MState := { pc := 0, regs := fun r => if r = 6 then BitVec.ofNat 
 
 def sfSem : RowSem → String
   | .yield => "yield" | .raise => "raise" | .bifDirect => "bifDirect"
-  | .applyMfa _ _ => "applyMfa" | .grow => "grow" | .makeFun => "makeFun" | .applyFun => "applyFun"
+  | .applyMfa _ _ => "applyMfa" | .grow => "grow" | .makeFun => "makeFun" | .applyFun _ => "applyFun"
   | .gcAlloc => "gcAlloc"
   | .unmodeled => "unmodeled"
 
