@@ -82,6 +82,21 @@ jobs:
         id: rust
         if: steps.reuse.outputs.skip != 'true'
         uses: dtolnay/rust-toolchain@stable
+      # beamc links the probed executables like the check job's tests (`link::select_linker`:
+      # LLD when `ld.lld` is on PATH): rust-lld's `ld.lld` only, not the directory's `wasm-ld` /
+      # `ld64.lld`. The Rust builds keep the system linker (no RUSTFLAGS), so the restored Cargo
+      # caches stay fresh.
+      - name: Configure rust-lld linker
+        if: steps.reuse.outputs.skip != 'true'
+        run: |
+          rust_root="$(rustc --print sysroot)"
+          rust_host="$(rustc -vV | sed -n 's/^host: //p')"
+          gcc_ld_dir="$rust_root/lib/rustlib/$rust_host/bin/gcc-ld"
+          if [ -x "$gcc_ld_dir/ld.lld" ] && ! command -v ld.lld > /dev/null; then
+            mkdir -p "$RUNNER_TEMP/ld-lld"
+            ln -s "$gcc_ld_dir/ld.lld" "$RUNNER_TEMP/ld-lld/ld.lld"
+            echo "$RUNNER_TEMP/ld-lld" >> "$GITHUB_PATH"
+          fi
       - name: Resolve cache day
         id: cache-keys
         if: steps.reuse.outputs.skip != 'true'
@@ -135,6 +150,22 @@ jobs:
           while [ ! -s "$RUNNER_TEMP/gdb.rc" ]; do sleep 1; done
           cat "$RUNNER_TEMP/gdb.log"
           exit "$(cat "$RUNNER_TEMP/gdb.rc")"
+      # The x-entry and nested-binary checks run beside the row probe (their outputs share no
+      # file with run.sh's: xwd/, otpboot.exe, xentry.jsonl, xgdb.log, xcheck.txt; sfgc.*,
+      # gccheck.txt). Each prints its log and exits with its status in its own step below, as
+      # when it ran there.
+      - name: x-entry and nested-binary checks (background)
+        if: steps.reuse.outputs.skip != 'true'
+        shell: bash
+        env:
+          MACHEV_RUNTIME_TARGET_DIR: ${{ github.workspace }}/target-runtime
+        run: |
+          for check in xrun gcrun; do
+            arg=; [ "$check" = xrun ] && arg=--no-build
+            nohup setsid bash -c 'rc=0; bash "tools/machev-probe/$1.sh" $2 || rc=$?; echo "$rc" > "$RUNNER_TEMP/$1.rc.tmp"; mv "$RUNNER_TEMP/$1.rc.tmp" "$RUNNER_TEMP/$1.rc"' \
+              _ "$check" "$arg" > "$RUNNER_TEMP/$check.log" 2>&1 < /dev/null &
+            echo "$!" > "$RUNNER_TEMP/$check.pid"
+          done
       - name: Probe and check
         if: steps.reuse.outputs.skip != 'true'
         env:
@@ -142,14 +173,22 @@ jobs:
         run: bash tools/machev-probe/run.sh --no-build
       - name: x-entry probe and check
         if: steps.reuse.outputs.skip != 'true'
-        env:
-          MACHEV_RUNTIME_TARGET_DIR: ${{ github.workspace }}/target-runtime
-        run: bash tools/machev-probe/xrun.sh --no-build
+        shell: bash
+        run: |
+          pid=$(cat "$RUNNER_TEMP/xrun.pid")
+          while [ ! -e "$RUNNER_TEMP/xrun.rc" ] && kill -0 "$pid" 2> /dev/null; do sleep 1; done
+          cat "$RUNNER_TEMP/xrun.log"
+          [ -e "$RUNNER_TEMP/xrun.rc" ] || { echo "::error title=x-entry check::xrun.sh ended without a status"; exit 1; }
+          exit "$(cat "$RUNNER_TEMP/xrun.rc")"
       - name: Nested-binary collection check
         if: steps.reuse.outputs.skip != 'true'
-        env:
-          MACHEV_RUNTIME_TARGET_DIR: ${{ github.workspace }}/target-runtime
-        run: bash tools/machev-probe/gcrun.sh
+        shell: bash
+        run: |
+          pid=$(cat "$RUNNER_TEMP/gcrun.pid")
+          while [ ! -e "$RUNNER_TEMP/gcrun.rc" ] && kill -0 "$pid" 2> /dev/null; do sleep 1; done
+          cat "$RUNNER_TEMP/gcrun.log"
+          [ -e "$RUNNER_TEMP/gcrun.rc" ] || { echo "::error title=MachEv nested-binary GC check::gcrun.sh ended without a status"; exit 1; }
+          exit "$(cat "$RUNNER_TEMP/gcrun.rc")"
       - uses: actions/upload-artifact@v4
         if: always() && steps.reuse.outputs.skip != 'true'
         with:

@@ -2,12 +2,17 @@ name: Benchmark
 
 on:
   # The compiler, the runtime and the benchmark inputs only: a change elsewhere cannot move a
-  # benchmark (proofs, docs, Wasm/JS packages, proof tooling).
+  # benchmark (proofs, docs, Wasm/JS packages, proof tooling, and the integration tests no build
+  # here compiles and scripts/ci-bench.py does not read; it reads crates/beamc-driver/tests).
   push:
     branches: [main]
     paths:
       - "crates/**"
       - "!crates/beamc-bench/**"
+      - "!crates/beamc-core/tests/**"
+      - "!crates/beamc-oracle/tests/**"
+      - "!crates/beamc-wasm-abi/tests/**"
+      - "!crates/beamrt/tests/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - "rust-toolchain*"
@@ -22,6 +27,10 @@ on:
     paths:
       - "crates/**"
       - "!crates/beamc-bench/**"
+      - "!crates/beamc-core/tests/**"
+      - "!crates/beamc-oracle/tests/**"
+      - "!crates/beamc-wasm-abi/tests/**"
+      - "!crates/beamrt/tests/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - "rust-toolchain*"
@@ -127,7 +136,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "day=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
-          bench_sha="$(git log -1 --format=%H "${TARGET_REF}" -- crates ':(exclude)crates/beamc-bench' Cargo.toml Cargo.lock ':(glob)rust-toolchain*' .cargo ':(glob)tests/fixtures/*.beam' scripts/ci-bench.py ':(glob)scripts/bench-*' .github/workflows/bench.yml)"
+          bench_sha="$(git log -1 --format=%H "${TARGET_REF}" -- crates ':(exclude)crates/beamc-bench' ':(exclude)crates/beamc-core/tests' ':(exclude)crates/beamc-oracle/tests' ':(exclude)crates/beamc-wasm-abi/tests' ':(exclude)crates/beamrt/tests' Cargo.toml Cargo.lock ':(glob)rust-toolchain*' .cargo ':(glob)tests/fixtures/*.beam' scripts/ci-bench.py ':(glob)scripts/bench-*' .github/workflows/bench.yml)"
           if [[ -z "${bench_sha}" ]]; then
             bench_sha="${TARGET_REF}"
           fi
@@ -192,6 +201,7 @@ jobs:
               if [[ -s "${RUNNER_TEMP}/bench-bins/base/beamc" ]] && \
                  git diff --quiet "${BENCH_SHA}" HEAD -- \
                    crates/beamc-core crates/beamc-oracle crates/beamc-driver crates/beamc-wasm crates/beamc-wasm-abi \
+                   ':(exclude)crates/beamc-core/tests' ':(exclude)crates/beamc-oracle/tests' ':(exclude)crates/beamc-wasm-abi/tests' \
                    Cargo.toml Cargo.lock ':(glob)rust-toolchain*' .cargo 2>/dev/null; then
                 cp "${RUNNER_TEMP}/bench-bins/base/beamc" "${RUNNER_TEMP}/bench-bins/head/beamc"
                 chmod +x "${RUNNER_TEMP}/bench-bins/head/beamc"
@@ -201,6 +211,7 @@ jobs:
               if [[ -s "${RUNNER_TEMP}/bench-bins/base/libbeamrt.a" ]] && \
                  git diff --quiet "${BENCH_SHA}" HEAD -- \
                    crates/beamc-core crates/beamc-wasm-abi crates/beamrt crates/beamrt-static \
+                   ':(exclude)crates/beamc-core/tests' ':(exclude)crates/beamc-wasm-abi/tests' ':(exclude)crates/beamrt/tests' \
                    Cargo.toml Cargo.lock ':(glob)rust-toolchain*' .cargo 2>/dev/null; then
                 cp "${RUNNER_TEMP}/bench-bins/base/libbeamrt.a" "${RUNNER_TEMP}/bench-bins/head/libbeamrt.a"
                 need_runtime=0

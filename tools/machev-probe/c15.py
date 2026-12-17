@@ -38,7 +38,8 @@ def render(v, names):
             out.append(x); continue
         k = x[0]
         if k == "int":
-            out.append("I%d" % x[1])
+            # a bignum stays the decimal string of its JSON (_big_int): no int round trip
+            out.append("I" + x[1] if isinstance(x[1], str) else "I%d" % x[1])
         elif k == "float":
             out.append("F%016x" % x[1])
         elif k == "atom":
@@ -60,9 +61,17 @@ def render(v, names):
             out.append("A" + ("?" + k).encode().hex())
     return "".join(out)
 
+def _big_int(s):
+    """JSON integers past 40 digits stay their decimal string (sign included): CPython converts
+    decimal to int and back in quadratic time, ~30s for the corpus's 65535-limb operands."""
+    return s if len(s) > 40 else int(s)
+
 def calls(events):
     for line in open(events):
-        e = json.loads(line)
+        # only Spec-row calls (callee "rt.Bif*") are read; the other events are not parsed
+        if '"rt.Bif' not in line:
+            continue
+        e = json.loads(line, parse_int=_big_int)
         if e.get("callee", "").startswith("rt.Bif") and e.get("pre", {}).get("spec_args") is not None:
             yield e
 
