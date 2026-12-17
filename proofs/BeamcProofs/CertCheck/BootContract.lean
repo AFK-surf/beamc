@@ -102,8 +102,8 @@ theorem boot_run {X : CutWalk.CutCtx World} {entryCsr : Nat → BitVec 64} {c : 
     (hw : ∀ (u : U32) (j : Nat) (r : U32), ps[j]? = some u → X.abi.arg_locs.val[j]? = some (.Reg r) →
       (Reads.ofState σt.m).reg r.val = w u.val)
     (hcsr : ∀ k : Nat, k < 256 → entryCsr k = (Reads.ofState σt.m).reg k)
-    (hrg : ∀ ar0 work work1 ar st env rd sf lits,
-      StartRun X.f X.cert X.abi X.bifs X.vals c ar0 work work1 ar st env rd sf lits → Walk.Facts ar →
+    (hrg : ∀ ar0 work work1 ar st env rd lits,
+      StartRun X.f X.cert X.abi X.bifs c ar0 work work1 ar st env rd lits → Walk.Facts ar →
       ∃ Zn, Region.RegionFacts Zn (runE X σs σt ps pin.view w entryCsr pin.sp pin.ctx ar)
         (runρ X σs σt ps pin.view w entryCsr pin.sp pin.ctx ar) st)
     (hcb : cutBlock X c = 0)
@@ -113,8 +113,8 @@ theorem boot_run {X : CutWalk.CutCtx World} {entryCsr : Nat → BitVec 64} {c : 
       σs.frame.regs (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry v) = some x →
       LaneValue t x)
     (hlitT : ∀ n x, X.link.literal n = some x → FullVal.TermShape x) :
-    ∀ ar0 work work1 ar st env rd sf lits,
-      StartRun X.f X.cert X.abi X.bifs X.vals c ar0 work work1 ar st env rd sf lits →
+    ∀ ar0 work work1 ar st env rd lits,
+      StartRun X.f X.cert X.abi X.bifs c ar0 work work1 ar st env rd lits →
       Walk.Facts ar →
       ∃ (Zn : BeamcProofs.CertCheck.Region.Zones) (Es : Env) (Ew : WEnv) (ρ : Nat → BitVec 64)
         (φ : Nat → FlagState),
@@ -127,7 +127,7 @@ theorem boot_run {X : CutWalk.CutCtx World} {entryCsr : Nat → BitVec 64} {c : 
         Ew.spEntry = pin.sp ∧ Ew.ctx = pin.ctx ∧ Ew.view = pin.view ∧
         (∀ i, Ew.live i → i < ar.nodes.val.length) ∧
         (∀ i, ar.nodes.val.length ≤ i → Ew.valNode i = none) := by
-  intro ar0 work work1 ar st env rd sf lits hsr fa
+  intro ar0 work work1 ar st env rd lits hsr fa
   obtain ⟨es, tP, -, -⟩ := BootRun.startRun_entry' hk hfacts hsr
   have hterms : ∀ t ∈ st.terms.val, ∃ u, ar.nodes.val[t.val]? = some (.Val u) ∧ IsParam ps u.val :=
     fun t ht => by
@@ -142,7 +142,7 @@ theorem boot_run {X : CutWalk.CutCtx World} {entryCsr : Nat → BitVec 64} {c : 
   let ρ0 : Nat → BitVec 64 := fun _ => 0
   let φ0 : Nat → FlagState := fun _ => (none, none)
   let d := R.reg X.abi.heap_reg.val
-  obtain ⟨Zn, hz⟩ := hrg ar0 work work1 ar st env rd sf lits hsr fa
+  obtain ⟨Zn, hz⟩ := hrg ar0 work work1 ar st env rd lits hsr fa
   have coh := boot_cohAtE_entry (Zn := Zn) (R := R) (E := E) (ρ := ρ0) (φ := φ0) (w := w) (d := d)
     (flv := φ0) (vn := vn) es fa bootE_opqFree rfl (vnOf_hP hP) hw
     (fun k hk => by show some (entryCsr k) = some (R.reg k); rw [hcsr k hk]) rfl rfl hz
@@ -179,8 +179,8 @@ theorem boot_contract {X : CutWalk.CutCtx World} {entryCsr : Nat → BitVec 64} 
       σt.func = X.func ∧ σt.m.pc = cutPc X c)
     (hsafe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs)
     (hview : pin.view.Le (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt))
-    (hrun : ∀ ar0 work work1 ar st env rd sf lits,
-      StartRun X.f X.cert X.abi X.bifs X.vals c ar0 work work1 ar st env rd sf lits → Walk.Facts ar →
+    (hrun : ∀ ar0 work work1 ar st env rd lits,
+      StartRun X.f X.cert X.abi X.bifs c ar0 work work1 ar st env rd lits → Walk.Facts ar →
       ∃ (Zn : BeamcProofs.CertCheck.Region.Zones) (Es : Env) (Ew : WEnv) (ρ : Nat → BitVec 64)
         (φ : Nat → FlagState),
         CohAtE Zn (Reads.ofState σt.m) lits (ar, st) Ew ρ φ ∧

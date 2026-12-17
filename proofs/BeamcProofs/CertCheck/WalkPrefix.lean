@@ -41,8 +41,10 @@ theorem iter_grows_v (R : Reads) (s : opt_verify.seg.Segment) (choices : Slice U
       ok (ControlFlow.cont (ar', st', cur', ev', run')))
     (hstp : s.steps.val[cur.step.val]? = some stp)
     (nobad : run' = false → ∀ k, ev' = certcheck_mach.Ev.Bad k → k = opt_verify.VALID)
-    (gcG : ∀ (roots kept : Slice opt_verify.seg.Loc) (room : U32) (arF : Arena) (stF : MState),
-      certcheck_mach.apply_gc ar st roots kept room = ok (true, arF, stF) → Grow (ar, st) (arF, stF)) :
+    (gcG : ∀ (roots kept : Slice opt_verify.seg.Loc) (room : U32) (entered : Bool) (arF : Arena)
+      (stF : MState),
+      certcheck_mach.apply_gc ar st roots kept room entered = ok (true, arF, stF) →
+        Grow (ar, st) (arF, stF)) :
     Grow (ar, st) (ar', st') := by
   unfold certcheck_mach.next_event_loop.body at h
   simp only [↓reduceIte, lift, bind_ok] at h
@@ -193,23 +195,24 @@ open ControlFlow
 acceptance alone). -/
 def GcGrows : Prop :=
   (∀ (ar arF : BeamcCore.Opt.ssa_sym.sym.Arena) (st stF : certcheck_mach.MState)
-    (roots kept : Slice opt_verify.seg.Loc) (room : Std.U32),
-    certcheck_mach.apply_gc ar st roots kept room = ok (true, arF, stF) → Grow (ar, st) (arF, stF)) ∧
-  -- a collecting barrier's `barrier_gc` (207ee2fa extraction) only grows the arena too
+    (roots kept : Slice opt_verify.seg.Loc) (room : Std.U32) (entered : Bool),
+    certcheck_mach.apply_gc ar st roots kept room entered = ok (true, arF, stF) →
+      Grow (ar, st) (arF, stF)) ∧
+  -- a collection boundary (`gc_boundary`, a collecting barrier's too) only grows the arena
   BarrierGcGrowsP
 
 /-- **An accepted barrier only grows the arena** (`finish_barrier`, P1's barrier). -/
 def BarGrows : Prop :=
   ∀ (ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena) (s : opt_verify.seg.Segment)
-    (st st1 : certcheck_mach.MState) (step : Std.U32) (res : Slice Std.U32)
+    (st st1 : certcheck_mach.MState) (step : Std.U32) (res terms : Slice Std.U32)
     (cur cur1 : certcheck_mach.Cursor),
-    certcheck_mach.finish_barrier ar s st step res cur = ok (true, ar2, st1, cur1) →
+    certcheck_mach.finish_barrier ar s st step res terms cur = ok (true, ar2, st1, cur1) →
       Grow (ar, st) (ar2, st1)
 
-/-- `BarGrows` holds (`CutTrace.finishBarrier_grow`, on the current extraction; to re-check on
-the joint4 extraction, where `finish_barrier` collects through `barrier_gc`). -/
+/-- `BarGrows` holds (`CutTrace.finishBarrier_grow`: `finish_barrier` collects through
+`gc_boundary`). -/
 theorem barGrows (gcG : GcGrows) : BarGrows :=
-  fun _ _ _ _ _ _ _ _ _ h => finishBarrier_grow gcG.2 h
+  fun _ _ _ _ _ _ _ _ _ _ h => finishBarrier_grow gcG.2 h
 
 /-- An iteration runs only from a running state. -/
 theorem iter_running {s : opt_verify.seg.Segment} {choices : Slice Std.U32}

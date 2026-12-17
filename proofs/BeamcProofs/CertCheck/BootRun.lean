@@ -1,5 +1,4 @@
 import BeamcProofs.CertCheck.BootEntry
-import BeamcProofs.CertCheck.Source4
 import BeamcProofs.CertCheck.Rebuild
 import BeamcProofs.CertCheck.SubstState
 
@@ -80,6 +79,46 @@ private theorem vec_index_ok' {α} {v : alloc.vec.Vec α} {i : Usize} {x : α}
     obtain ⟨hi, rfl⟩ := List.getElem?_eq_some_iff.mp hx
     exact ⟨hi, (Result.ok_injective h).symm⟩
 
+/-- `csr_home_nodes` (the CSR save-slot address nodes, #1871) only grows the arena. -/
+theorem csr_home_nodes_grows {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {slots : Slice (U32 × I64)} {out : alloc.vec.Vec (U32 × U32)}
+    (h : certcheck_mach.csr_home_nodes ar slots = ok (out, ar')) : Grows ar ar' := by
+  unfold certcheck_mach.csr_home_nodes certcheck_mach.csr_home_nodes_loop at h
+  refine loop_success _ (fun x => Grows ar x.1) (fun y => Grows ar y.2) ?_ ?_ _ _
+    (Grows.refl _) h
+  · rintro ⟨a, o, j⟩ x' inv step
+    unfold certcheck_mach.csr_home_nodes_loop.body at step
+    try dsimp only at step
+    split at step
+    · obtain ⟨⟨base, a1⟩, hb, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨i2, i3⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨a2, ad⟩, ha, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      ok_inj step; subst step
+      have g1 := BeamcProofs.RouteB.Cut.Wexpand.intern_grows hb
+      refine inv.trans (g1.trans ?_)
+      split at ha
+      · ok_inj ha; obtain ⟨rfl, rfl⟩ := ha; exact Grows.refl _
+      · obtain ⟨_, -, ha⟩ := (bind_eq_ok _ _ _).mp ha
+        obtain ⟨⟨k, a3⟩, hk, ha⟩ := (bind_eq_ok _ _ _).mp ha
+        obtain ⟨⟨a4, a5⟩, hadd, ha⟩ := (bind_eq_ok _ _ _).mp ha
+        ok_inj ha; obtain ⟨rfl, rfl⟩ := ha
+        exact (BeamcProofs.RouteB.Cut.Wexpand.imm_grows' hk).trans
+          (BeamcProofs.RouteB.Cut.Wexpand.add_grows hadd)
+    · ok_inj step
+  · rintro ⟨a, o, j⟩ y inv step
+    unfold certcheck_mach.csr_home_nodes_loop.body at step
+    try dsimp only at step
+    split at step
+    · obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      ok_inj step
+    · ok_inj step; subst step; exact inv
+
 /-- **What the entry preamble builds.** -/
 structure EntryStart (ps : List U32) (al : List certfmt.MachLoc) (hr : U32)
     (ar0 ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : certcheck_mach.MState)
@@ -104,19 +143,19 @@ structure EntryStart (ps : List U32) (al : List certfmt.MachLoc) (hr : U32)
 `Term`-lane parameter's `Val` node (`start_term`, R3 `37a234b7`). -/
 theorem startRun_entry' {f : BeamcCore.Opt.ssa.SsaFunction} {cert : certfmt.Cert}
     {abi : certcheck_mach.path_check.Abi} {bifs : Slice (U32 × U32 × Usize)}
-    {vals : Slice BeamcCore.Opt.witness.ValFact} {c : Nat} {ar0 ar : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {c : Nat} {ar0 ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     {work work1 : U64} {st : certcheck_mach.MState} {env : alloc.vec.Vec U32}
-    {rd : alloc.vec.Vec Bool} {sf : alloc.vec.Vec (U32 × Bool)} {lits : certcheck_word.Lits}
+    {rd : alloc.vec.Vec Bool} {lits : certcheck_word.Lits}
     {ps : List U32}
     (hk : ∀ (hc : c < cert.contracts.val.length),
       ∀ x ∈ (cert.contracts.val[c]).mach_locs.val, EntryLocR ps abi.arg_locs.val x)
     (hfacts : ∀ (hi : c < cert.cut.inv.val.length), (cert.cut.inv.val[c]).facts.val = [])
-    (h : BeamcProofs.CertCheck.CutWalk.StartRun f cert abi bifs vals c ar0 work work1 ar st env rd
-      sf lits) :
+    (h : BeamcProofs.CertCheck.CutWalk.StartRun f cert abi bifs c ar0 work work1 ar st env rd lits) :
     EntryStart ps abi.arg_locs.val abi.heap_reg ar0 ar st lits ∧ TermsP f ps ar st ∧
       st.stack_lo = abi.stack_lo ∧ st.stack_hi = abi.stack_hi := by
-  obtain ⟨hkc, hic, st0, st1, st2, ar1, ar2, ar3, v11, v14, l0, bf, ps', hnew, hl0, hhr, hcl, rfl,
-    hlits, -, -, -, -, hs4, -, hsf⟩ := h
+  obtain ⟨hkc, hic, st0, st1, st2, arH, ar1, ar2, vub, homes, v11, v14, l0, bf, hnew, -, hhome,
+    hl0, hhr, hcl, rfl, hlits, -, -, -, -, hsf⟩ := h
+  have g0 := csr_home_nodes_grows hhome
   unfold certcheck_mach.MState.new at hnew
   have e0 := Result.ok_injective hnew
   subst e0
@@ -127,9 +166,6 @@ theorem startRun_entry' {f : BeamcCore.Opt.ssa.SsaFunction} {cert : certfmt.Cert
   try dsimp only at frm2
   try dsimp only at reg2
   try dsimp only at terms2
-  obtain ⟨g4, fs, hps⟩ := BeamcProofs.CertCheck.Source4.source4_facts_spec hs4
-  have hl : ps'.lits = l0 := by rw [hps]; rfl
-  rw [hl] at hsf
   obtain ⟨rfl, rfl⟩ := start_facts_nil (by simpa using hfacts hic) hsf
   unfold certcheck_word.Lits.new at hlits
   ok_inj hlits
@@ -138,7 +174,8 @@ theorem startRun_entry' {f : BeamcCore.Opt.ssa.SsaFunction} {cert : certfmt.Cert
   have hv11 := (Result.ok_injective hcl).symm
   subst hv11
   -- the heap-top register
-  have heap : Grows ar1 ar2 ∧ Sorted st2.regs.val ∧ st2 = { st1 with regs := st2.regs } ∧
+  have heap : Grows ar1 ar2 ∧ Sorted st2.regs.val ∧
+      st2 = { st1 with mem_facts := alloc.vec.Vec.len st1.mem, regs := st2.regs } ∧
       (ar2.overflow = false → ∀ r x, RegHolds st2 r x →
         RegHolds st1 r x ∨ (r = abi.heap_reg.val ∧ ∃ k, ar2.nodes.val[x]? = some (.Fresh k))) := by
     split at hhr
@@ -164,7 +201,8 @@ theorem startRun_entry' {f : BeamcCore.Opt.ssa.SsaFunction} {cert : certfmt.Cert
     cases e1 : a.overflow
     · rfl
     · rw [g.2 e1] at ov; cases ov
-  refine ⟨⟨g2.trans (g3.trans g4), rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+  have g4 : Grows ar2 ar2 := Grows.refl _
+  refine ⟨⟨g0.trans (g2.trans (g3.trans g4)), rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
     rfl, srt3, ?_, ?_⟩, ?_, ?_, ?_⟩
   all_goals try (rw [frm3, frm2] <;> rfl)
   · intro ov r x hx
@@ -185,15 +223,14 @@ theorem startRun_entry' {f : BeamcCore.Opt.ssa.SsaFunction} {cert : certfmt.Cert
 
 theorem startRun_entry {f : BeamcCore.Opt.ssa.SsaFunction} {cert : certfmt.Cert}
     {abi : certcheck_mach.path_check.Abi} {bifs : Slice (U32 × U32 × Usize)}
-    {vals : Slice BeamcCore.Opt.witness.ValFact} {c : Nat} {ar0 ar : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {c : Nat} {ar0 ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     {work work1 : U64} {st : certcheck_mach.MState} {env : alloc.vec.Vec U32}
-    {rd : alloc.vec.Vec Bool} {sf : alloc.vec.Vec (U32 × Bool)} {lits : certcheck_word.Lits}
+    {rd : alloc.vec.Vec Bool} {lits : certcheck_word.Lits}
     {ps : List U32}
     (hk : ∀ (hc : c < cert.contracts.val.length),
       ∀ x ∈ (cert.contracts.val[c]).mach_locs.val, EntryLocR ps abi.arg_locs.val x)
     (hfacts : ∀ (hi : c < cert.cut.inv.val.length), (cert.cut.inv.val[c]).facts.val = [])
-    (h : BeamcProofs.CertCheck.CutWalk.StartRun f cert abi bifs vals c ar0 work work1 ar st env rd
-      sf lits) :
+    (h : BeamcProofs.CertCheck.CutWalk.StartRun f cert abi bifs c ar0 work work1 ar st env rd lits) :
     EntryStart ps abi.arg_locs.val abi.heap_reg ar0 ar st lits :=
   (startRun_entry' hk hfacts h).1
 

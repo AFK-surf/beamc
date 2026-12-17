@@ -45,9 +45,6 @@ def segsMax : Slice opt_verify.seg.Segment :=
 /-- No BIF keys. -/
 def bifsMax : Slice (Std.U32 × Std.U32 × Std.Usize) := Slice.from [] (by scalar_tac)
 
-/-- No `facts::check` values (DERIVE source 4 seeds nothing). -/
-def valsMax : Slice BeamcCore.Opt.witness.ValFact := Slice.from [] (by scalar_tac)
-
 /-- A `CutCtx` carrying `max`'s certificate. -/
 structure IsMax {World : Type} (X : CutCtx World) : Prop where
   f : X.f = maxFn
@@ -55,12 +52,11 @@ structure IsMax {World : Type} (X : CutCtx World) : Prop where
   abi : X.abi = Witness.abi
   segs : X.segs = segsMax
   bifs : X.bifs = bifsMax
-  vals : X.vals = valsMax
 
 /-- Path `pi` of cut 0 from `run`'s arena, its verdict. -/
 def accR (pi : Std.Usize) : Result Std.U8 := do
   let (_, _, _, _, ar) ← pre
-  let (c, _, _) ← certcheck_mach.path_check.path ar maxFn valsMax segsMax maxCert pi 0#usize bifsMax
+  let (c, _, _) ← certcheck_mach.path_check.path ar maxFn segsMax maxCert pi 0#usize bifsMax
     Witness.abi 0#u64
   ok c
 
@@ -75,7 +71,7 @@ theorem accR1 : accR 1#usize = ok 0#u8 := by
 theorem valid_eq : opt_verify.VALID = 0#u8 := by simp [opt_verify.VALID]
 
 theorem path_of_accR {pi : Std.Usize} (h : accR pi = ok 0#u8) :
-    ∃ ar a w, certcheck_mach.path_check.path ar maxFn valsMax segsMax maxCert pi 0#usize bifsMax
+    ∃ ar a w, certcheck_mach.path_check.path ar maxFn segsMax maxCert pi 0#usize bifsMax
       Witness.abi 0#u64 = ok (opt_verify.VALID, a, w) := by
   unfold accR at h
   obtain ⟨⟨_, _, _, _, ar⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -103,10 +99,10 @@ theorem tgtAt0 {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_s
     {w0 : Std.U64} (hA : Accepted X pi ci ar0 w0) :
     ∃ y psT lits, TgtAt X pi ci ar0 w0 0 y psT lits ∧ y.2.2.2.2 = true := by
   obtain ⟨a, w, h⟩ := hA
-  obtain ⟨hpc, hpx, hseg, hk, ar4, w1, st, env, rd, sf, lits, bf, ar3, br, ar5, w2, st3, ps, cur,
-    tend, mem, heap, heap0, ar7, fo, ar8, ps1, w3, hsr, -, -, -, -, hbf, hpr, -⟩ :=
+  obtain ⟨hpc, hpx, hseg, hk, ar4, w1, st, env, rd, lits, bf, ar3, br, ar5, w2, st3, ps, cur,
+    tend, mem, heap, heap0, ar7, fo, ar8, ps1, w3, trs, hsr, -, -, -, -, hbf, hpr, htr, -⟩ :=
     path_valid_start h
-  exact ⟨_, _, lits, ⟨hpc, hpx, hseg, w1, ar3, st, env, rd, sf, ar4, br, bf, hsr, hpr, hbf, .refl⟩,
+  exact ⟨_, _, lits, ⟨hpc, hpx, hseg, w1, ar3, st, env, rd, ar4, br, bf, trs, hsr, hpr, htr, hbf, .refl⟩,
     rfl⟩
 
 /-- An arm trace is never empty. -/

@@ -198,7 +198,7 @@ theorem inv0_tgt {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
       CohAtE Zn (Reads.ofState σt.m) lits (y.1, y.2.1) Ew ρ φ ∧
       Ew.csr = (fun r => some (entryCsr r)) := by
   unfold TgtAt at ht
-  obtain ⟨_, _, _, w1, ar3, st, env, rd, sf, ar4, br, bf, hsr, hpr, _, hw⟩ := ht
+  obtain ⟨_, _, _, w1, ar3, st, env, rd, ar4, br, bf, trs, hsr, hpr, _, _, hw⟩ := ht
   obtain ⟨rfl, -⟩ := WalkRun.zero hw rfl
   have g := paired_results_grow hpr
   have fa3 : Facts ar3 :=
@@ -206,7 +206,7 @@ theorem inv0_tgt {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
   obtain ⟨-, -, -, -, -, -, -, -, hstart⟩ := hC
   subst hci
   obtain ⟨Zn, Es, Ew, ρ, φ, hco, -, -, -, -, -, hcsr, -, -, -, hlb, -⟩ :=
-    hstart ar0 w0 w1 ar3 st env rd sf lits hsr fa3
+    hstart ar0 w0 w1 ar3 st env rd lits hsr fa3
   obtain ⟨E', ρ', φ', hco', -, -, hcsr', -⟩ := cohAtE_grow _ hco ⟨g.1, g.2⟩ fa hlb
   refine ⟨Zn, E', ρ', φ', hco', ?_⟩
   funext r
@@ -254,8 +254,8 @@ theorem inv0_src {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
     {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
     {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 : certcheck_mach.path_check.P} {wS0 : Std.U64}
     (hci : ci.val = c) (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0)
-    (startFacts : ∀ w1 ar st env rd sf lits,
-      StartRun X.f X.cert X.abi X.bifs X.vals c ar0 w0 w1 ar st env rd sf lits → Facts ar)
+    (startFacts : ∀ w1 ar st env rd lits,
+      StartRun X.f X.cert X.abi X.bifs c ar0 w0 w1 ar st env rd lits → Facts ar)
     (srcStartBlock : ∀ (hpc : pi.val < X.cert.cut.paths.val.length) b,
       X.cert.cut.paths.val[pi.val].f_blocks.val[0]? = some b → b.val = cutBlock X c) :
     ∃ (Es : BeamcProofs.SsaSym.Env),
@@ -267,12 +267,12 @@ theorem inv0_src {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
       EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ Es.names = X.names.names ∧
       BeamcProofs.Opt.Extracted.Sroa.PReach X.f (cutBlock X c, 0) ∧
       BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs := by
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, env, rd, sf, lits, ar4, br, bf, ar5, st3, ps, cur, tend, mem,
-    ar6, st4, heap, st5, heap0, st0, hsr, hpr, hbf, hloop, hmem, hh1, hst0, hh2, rfl⟩ := hs
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, env, rd, lits, ar4, br, bf, trs, ar5, st3, ps, cur, tend, mem,
+    ar6, st4, heap, st5, heap0, st0, hsr, hpr, htrs, hbf, hloop, hmem, hh1, hst0, hh2, rfl⟩ := hs
   subst hci
   obtain ⟨-, hmod, hpcσ, -, -, hreach, hsafe, -, hstart⟩ := hC
   obtain ⟨-, Es, Ew, ρ, φ, -, henv, htyped, hlit, hnames, -, -⟩ :=
-    hstart ar0 w0 w1 ar3 st env rd sf lits hsr (startFacts w1 ar3 st env rd sf lits hsr)
+    hstart ar0 w0 w1 ar3 st env rd lits hsr (startFacts w1 ar3 st env rd lits hsr)
   obtain ⟨n, stp, e, -, hw⟩ := path_loop1_walk hloop
   obtain ⟨kenv, krd, knp⟩ := WalkRun.keep hw
   have henvr := CutWalk.StartRun.env_eq hsr

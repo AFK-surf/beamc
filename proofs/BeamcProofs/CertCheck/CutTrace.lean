@@ -371,16 +371,20 @@ theorem finishBarrier_loop2_grow {ws : alloc.vec.Vec opt_verify.seg.Write}
       · ok_inj step; subst step; exact ⟨hp, ho⟩
     · ok_inj step; subst step; exact ⟨hp, ho⟩
 
-/-- A collecting barrier's step (`barrier_gc`) only grows the arena: the named premise. -/
+/-- A collection boundary (`gc_boundary`, which `apply_gc` and a collecting barrier's
+`barrier_gc_step` both run, #1754) only grows the arena: the named premise (BARRIER-GC-GROWS,
+owner V2, discharged by `gcBoundary_grow` with the combined GC PR). -/
 def BarrierGcGrowsP : Prop :=
-  ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : certcheck_mach.MState) (roots : Slice opt_verify.seg.Loc)
+  ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : certcheck_mach.MState)
+    (roots saved : Slice opt_verify.seg.Loc) (entered : Bool)
     o (ar' : BeamcCore.Opt.ssa_sym.sym.Arena) (st' : certcheck_mach.MState),
-    certcheck_mach.barrier_gc ar st roots = ok (o, ar', st') →
+    certcheck_mach.gc_boundary ar st roots saved entered = ok (o, ar', st') →
       ar.nodes.val <+: ar'.nodes.val ∧ (ar.overflow = true → ar'.overflow = true)
 
 theorem barrierGcStep_grow (bgc : BarrierGcGrowsP) {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
-    {st st1 : certcheck_mach.MState} {kind : opt_verify.seg.StepKind} {o}
-    (hg : certcheck_mach.barrier_gc_step ar st kind = ok (o, ar1, st1)) :
+    {st st1 : certcheck_mach.MState} {kind : opt_verify.seg.StepKind}
+    {ws : Slice opt_verify.seg.Write} {o}
+    (hg : certcheck_mach.barrier_gc_step ar st kind ws = ok (o, ar1, st1)) :
     ar.nodes.val <+: ar1.nodes.val ∧ (ar.overflow = true → ar1.overflow = true) := by
   unfold certcheck_mach.barrier_gc_step at hg
   cases kind
@@ -389,19 +393,20 @@ theorem barrierGcStep_grow (bgc : BarrierGcGrowsP) {ar ar1 : BeamcCore.Opt.ssa_s
     peel_bind hg as c
     rw [ite_eq_iff] at hg
     rcases hg with ⟨-, hg⟩ | ⟨-, hg⟩
-    · exact bgc _ _ _ _ _ _ hg
+    · peel_bind hg as saved
+      exact bgc _ _ _ _ _ _ _ _ hg
     · peel_bind hg as c1
       rw [ite_eq_iff] at hg
       rcases hg with ⟨-, hg⟩ | ⟨-, hg⟩ <;>
         (ok_inj hg; obtain ⟨-, rfl, -⟩ := hg; exact ⟨List.prefix_refl _, id⟩)
   all_goals (try simp only at hg); (ok_inj hg; obtain ⟨-, rfl, -⟩ := hg; exact ⟨List.prefix_refl _, id⟩)
 
-/-- **`finish_barrier` only grows the arena** (its collection through `barrier_gc`, premise
+/-- **`finish_barrier` only grows the arena** (its collection through `gc_boundary`, premise
 `BarrierGcGrowsP`). -/
 theorem finishBarrier_grow (bgc : BarrierGcGrowsP) {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {s : opt_verify.seg.Segment} {st st' : certcheck_mach.MState} {step : Std.U32}
-    {results : Slice Std.U32} {cur cur' : certcheck_mach.Cursor} {b : Bool}
-    (h : certcheck_mach.finish_barrier ar s st step results cur = ok (b, ar', st', cur')) :
+    {results terms : Slice Std.U32} {cur cur' : certcheck_mach.Cursor} {b : Bool}
+    (h : certcheck_mach.finish_barrier ar s st step results terms cur = ok (b, ar', st', cur')) :
     ar.nodes.val <+: ar'.nodes.val ∧ (ar.overflow = true → ar'.overflow = true) := by
   unfold certcheck_mach.finish_barrier at h
   peel_bind h as i

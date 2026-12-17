@@ -1,6 +1,5 @@
 import BeamcProofs.CertCheck.CutContract
 import BeamcProofs.CertCheck.PathRank
-import BeamcProofs.CertCheck.Source4
 
 /-! # `path_valid` with the walk preamble exposed (LV, CUT-SWITCH)
 
@@ -40,31 +39,30 @@ macro_rules
     `(tactic| (obtain ⟨_, _, $h:ident⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp $h:ident
                try (first | change (ite _ _ _) = _ at $h:ident | change (Std.bind _ _) = _ at $h:ident)))
 
-/-- The walk's starting `P` (`path`'s record after `source4_facts` and `start_facts`: the src
-facts `sf`, the start literals, the paired results). -/
+/-- The walk's starting `P` (`path`'s record after `start_facts`: the start literals, the paired
+results `br` and their term results `tr`). -/
 def startP (env : alloc.vec.Vec Std.U32) (rd : alloc.vec.Vec Bool) (lits : certcheck_word.Lits)
     (bf : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize))
     (br : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32))
-    (sf : alloc.vec.Vec (Std.U32 × Bool)) : certcheck_mach.path_check.P :=
+    (tr : alloc.vec.Vec Std.U32) : certcheck_mach.path_check.P :=
   { env := env, readable := rd, lits := lits,
     lit_at := alloc.vec.Vec.new (Std.U32 × Std.U32 × Bool × Std.U32),
     bars := alloc.vec.Vec.new certcheck_mach.path_check.Bar,
     next_bar := 0#usize, next_pair := 0#usize, next_dec := 0#usize, step := 0#u32,
     epoch := 0#u32, bifs := bf, mem := alloc.vec.Vec.new (Std.U32 × Std.U8 × Std.U32),
     heap := ssa_sym.sym.NONE, heap0 := ssa_sym.sym.NONE, bar_res := br,
-    decided := alloc.vec.Vec.new (Std.U32 × Bool), facts := sf }
+    decided := alloc.vec.Vec.new (Std.U32 × Bool), term_res := tr }
 
 theorem path_valid_start {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
     {segs : Slice opt_verify.seg.Segment} {cert : certfmt.Cert} {pi ci : Std.Usize}
     {bifs : Slice (Std.U32 × Std.U32 × Std.Usize)} {abi : certcheck_mach.path_check.Abi}
-    {vals : Slice BeamcCore.Opt.witness.ValFact}
     {work : Std.U64} {ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {work' : Std.U64}
-    (h : certcheck_mach.path_check.path ar f vals segs cert pi ci bifs abi work =
+    (h : certcheck_mach.path_check.path ar f segs cert pi ci bifs abi work =
       ok (opt_verify.VALID, ar', work')) :
     ∃ (hpc : pi.val < cert.cut.paths.val.length) (hpx : pi.val < cert.paths.val.length)
       (hseg : ci.val < segs.val.length) (hk : ci.val < cert.contracts.val.length),
       ∃ (ar4 : BeamcCore.Opt.ssa_sym.sym.Arena) (w1 : Std.U64) (st : certcheck_mach.MState)
-        (env : alloc.vec.Vec Std.U32) (rd : alloc.vec.Vec Bool) (sf : alloc.vec.Vec (Std.U32 × Bool))
+        (env : alloc.vec.Vec Std.U32) (rd : alloc.vec.Vec Bool)
         (lits : certcheck_word.Lits)
         (bf : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize))
         (ar3 : BeamcCore.Opt.ssa_sym.sym.Arena)
@@ -74,10 +72,10 @@ theorem path_valid_start {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.O
         (tend : Option opt_verify.seg.SegEnd) (mem : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32))
         (heap heap0 : Std.U32) (ar7 : BeamcCore.Opt.ssa_sym.sym.Arena)
         (fo : certcheck_mach.path_check.SrcOut) (ar8 : BeamcCore.Opt.ssa_sym.sym.Arena)
-        (ps1 : certcheck_mach.path_check.P) (w3 : Std.U64),
-      StartRun f cert abi bifs vals ci.val ar work w1 ar3 st env rd sf lits ∧
+        (ps1 : certcheck_mach.path_check.P) (w3 : Std.U64) (tr : alloc.vec.Vec Std.U32),
+      StartRun f cert abi bifs ci.val ar work w1 ar3 st env rd lits ∧
       certcheck_mach.path_check.path_loop1 ar4 w1 cert.cut.paths.val[pi.val] segs.val[ci.val] st
-          opt_verify.VALID (startP env rd lits bf br sf)
+          opt_verify.VALID (startP env rd lits bf br tr)
           { step := 0#u32, choice := 0#u32 } none true =
         ok (ar5, w2, cert.cut.paths.val[pi.val], st3, opt_verify.VALID, ps, cur, tend) ∧
       UScalar.cast .Usize cur.choice = alloc.vec.Vec.len cert.cut.paths.val[pi.val].g_arms ∧
@@ -89,6 +87,7 @@ theorem path_valid_start {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.O
       alloc.slice.Slice.to_vec (BuiltinClone (Std.U32 × Std.U32 × Std.Usize)) bifs = ok bf ∧
       certcheck_mach.path_check.paired_results ar3 f cert.cut.paths.val[pi.val]
         cert.paths.val[pi.val] = ok (some br, ar4) ∧
+      certcheck_mach.path_check.term_results ar4 f (alloc.vec.Vec.deref br) = ok tr ∧
       alloc.vec.CloneVec.clone (BuiltinClone (Std.U32 × Std.U8 × Std.U32)) st3.mem = ok mem ∧
       certcheck_mach.path_check.src_walk ar7 f cert ci cert.paths.val[pi.val]
         cert.cut.paths.val[pi.val]
@@ -111,7 +110,9 @@ theorem path_valid_start {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.O
   obtain ⟨hsegl, rfl⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hseg
   refine ⟨hpcl, hpxl, hsegl, hkl, ?_⟩
   pb h as st0 with hst0
-  pb h as ⟨ar1, work1, v5, v6, v7, v8, v9, mc, v10, st1, code⟩ with h1
+  pb h as vub with hvub
+  pb h as ⟨homes, ar1⟩ with hhomes
+  pb h as ⟨ar2, work1, v5, v6, v7, v8, v9, mc, v10, st1, code⟩ with h1
   obtain ⟨_, _, _, _, e1⟩ := path_loop0_k h1
   simp only [Prod.mk.injEq] at e1
   obtain ⟨-, -, rfl, rfl, rfl, rfl, rfl, rfl, rfl, -, -⟩ := e1
@@ -120,20 +121,20 @@ theorem path_valid_start {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.O
   rename_i hcode
   have hcode' := bne_false hcode
   subst hcode'
-  pb h as ⟨ar2, st2⟩ with hheap
+  pb h as ⟨ar3, st2⟩ with hheap
   pb h as v11 with hv11
   pb h as l with hl
   pb h as v12 with hv12
   pb h as v13 with hv13
   pb h as v14 with hv14
   pb h as v15 with hv15
-  pb h as ⟨ar3, ps0⟩ with hs4
   pb h as ci1 with hci1
   obtain ⟨hil, rfl⟩ := vidx_ok _ _ _ hci1
   pb h as ⟨ar40, l1⟩ with hsf
   pb h as ⟨o, ar4⟩ with hpr
   rcases o with _ | br
   · change ok _ = _ at h; ok_inj h; exact absurd h.1 valid_ne_sync.symm
+  pb h as tr with htr
   pb h as ⟨ar5, work2, pc1, st3, code1, ps, cur, tend⟩ with hloop
   have hpc1 := path_loop1_pc hloop
   simp only at hpc1
@@ -154,15 +155,13 @@ theorem path_valid_start {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.O
   pb h as ⟨ar6, st4, i7⟩
   pb h as ⟨ar7, st5, i8⟩
   pb h as ⟨fo, ar8, ps1, work3⟩ with hsrc
-  obtain ⟨fs, hps⟩ := (BeamcProofs.CertCheck.Source4.source4_facts_spec hs4).2
-  have hstart : StartRun f cert abi bifs vals ci.val ar work work1 ar40 { st2 with epoch_regs := v11 }
-      v13 v15 ps0.facts l1 :=
-    ⟨hkl, hil, st0, st1, st2, ar1, ar2, ar3, v11, v14, l, v12, ps0, hst0, h1, hheap, hv11,
-      rfl, hl, hv12, hv13, hv14, hv15, hs4, rfl, hsf⟩
-  subst hps
-  refine ⟨_, _, _, v13, v15, fs, l1, v12, ar40, br, ar5, work2, st3, ps, cur, tend, v16, i7,
-    i8, ar7, fo, ar8, ps1, work3, hstart, hloop, hch', hv13, ⟨v14, hv14, hv15⟩, hv12, hpr, hv16,
-    hsrc, ?_⟩
+  have hstart : StartRun f cert abi bifs ci.val ar work work1 ar40 { st2 with epoch_regs := v11 }
+      v13 v15 l1 :=
+    ⟨hkl, hil, st0, st1, st2, ar1, ar2, ar3, vub, homes, v11, v14, l, v12, hst0, hvub, hhomes,
+      h1, hheap, hv11, rfl, hl, hv12, hv13, hv14, hv15, hsf⟩
+  refine ⟨_, _, _, v13, v15, l1, v12, ar40, br, ar5, work2, st3, ps, cur, tend, v16, i7,
+    i8, ar7, fo, ar8, ps1, work3, tr, hstart, hloop, hch', hv13, ⟨v14, hv14, hv15⟩, hv12, hpr, htr,
+    hv16, hsrc, ?_⟩
   rcases fo with ⟨t, a⟩ | ⟨t⟩ | ⟨c, r⟩ | ⟨x⟩
   · -- `Edge t a`
     change (ite _ _ _) = _ at h

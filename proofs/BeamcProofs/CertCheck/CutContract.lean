@@ -1,5 +1,4 @@
 import BeamcProofs.CertCheck.CutWalk
-import BeamcProofs.CertCheck.Source4
 import BeamcProofs.CertCheck.WalkGc
 import BeamcProofs.RouteB.Checker.Walk
 import BeamcProofs.SsaSym.SrcWalk
@@ -49,45 +48,39 @@ open BeamcProofs.RouteB.Checker.MachInv
 
 variable {World : Type}
 
-/-- `path`'s initial src walk state (before `source4_facts` adds its facts). -/
-def startP0 (env : alloc.vec.Vec Std.U32) (rd : alloc.vec.Vec Bool) (l0 : certcheck_word.Lits)
-    (bf : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize)) : certcheck_mach.path_check.P :=
-  { env := env, readable := rd, lits := l0,
-    lit_at := alloc.vec.Vec.new (Std.U32 × Std.U32 × Bool × Std.U32),
-    bars := alloc.vec.Vec.new certcheck_mach.path_check.Bar,
-    next_bar := 0#usize, next_pair := 0#usize, next_dec := 0#usize, step := 0#u32,
-    epoch := 0#u32, bifs := bf, mem := alloc.vec.Vec.new (Std.U32 × Std.U8 × Std.U32),
-    heap := ssa_sym.sym.NONE, heap0 := ssa_sym.sym.NONE,
-    bar_res := alloc.vec.Vec.new (Std.U32 × (alloc.vec.Vec Std.U32)),
-    decided := alloc.vec.Vec.new (Std.U32 × Bool), facts := alloc.vec.Vec.new (Std.U32 × Bool) }
-
 /-- **The walk preamble of cut `c`** (`path_check::path` up to `start_facts`, the path-independent
-part, R3 `207ee2fa`): from arena `ar0` and work counter `work`, the start-contract loop
-(`path_loop0`, one `start_loc` per contract location), the heap register read, the symbolic start
-state `(ar, st)`, the src walk's environment `env` (all `NONE`) and readable set `rd`, the src facts
-`sf` DERIVE source 4 seeds from `vals` (`source4_facts`), and the start literals `lits`. `bifs` and
-`vals` are `path`'s arguments (`check_mach_listed`'s BIF keys and the in-process `facts::check`
-values, CHECKMACH-VALS-FROM-FACTS). -/
+part, on the #1871 extraction): from arena `ar0` and work counter `work`, the unboxed lanes, the
+CSR home nodes, the start-contract loop (`path_loop0`, one `start_loc` per contract location), the
+heap register read, the symbolic start state `(ar, st)`, the src walk's environment `env` (all
+`NONE`) and readable set `rd`, and the start literals `lits`. `bifs` is `path`'s argument
+(`check_mach_listed`'s BIF keys). -/
 def StartRun (f : BeamcCore.Opt.ssa.SsaFunction) (cert : certfmt.Cert) (abi : certcheck_mach.path_check.Abi)
-    (bifs : Slice (Std.U32 × Std.U32 × Std.Usize)) (vals : Slice BeamcCore.Opt.witness.ValFact)
+    (bifs : Slice (Std.U32 × Std.U32 × Std.Usize))
     (c : Nat) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (work : Std.U64) (work1 : Std.U64)
     (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
     (st : certcheck_mach.MState) (env : alloc.vec.Vec Std.U32) (rd : alloc.vec.Vec Bool)
-    (sf : alloc.vec.Vec (Std.U32 × Bool)) (lits : certcheck_word.Lits) : Prop :=
+    (lits : certcheck_word.Lits) : Prop :=
   ∃ (hk : c < cert.contracts.val.length) (hi : c < cert.cut.inv.val.length)
     (st0 st1 st2 : certcheck_mach.MState) (ar1 ar2 ar3 : BeamcCore.Opt.ssa_sym.sym.Arena)
+    (vub : alloc.vec.Vec Std.U32) (homes : alloc.vec.Vec (Std.U32 × Std.U32))
     (v11 : alloc.vec.Vec (Std.U32 × Std.U32)) (v14 : alloc.vec.Vec Bool) (l0 : certcheck_word.Lits)
-    (bf : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize)) (ps : certcheck_mach.path_check.P),
+    (bf : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize)),
     certcheck_mach.MState.new = ok st0 ∧
-    certcheck_mach.path_check.path_loop0 ar0 f work cert.contracts.val[c]
-        { st0 with stack_lo := abi.stack_lo, stack_hi := abi.stack_hi, heap_reg := abi.heap_reg }
+    certcheck_mach.path_check.unboxed_lanes f = ok vub ∧
+    certcheck_mach.csr_home_nodes ar0 (alloc.vec.Vec.deref abi.csr_slots) = ok (homes, ar1) ∧
+    certcheck_mach.path_check.path_loop0 ar1 f work cert.contracts.val[c]
+        { st0 with stack_lo := abi.stack_lo, stack_hi := abi.stack_hi, unboxed := vub,
+                   heap_reg := abi.heap_reg, csr_homes := homes }
         opt_verify.VALID 0#usize =
-      Result.ok (ar1, work1, cert.contracts.val[c].copies, cert.contracts.val[c].claims,
+      Result.ok (ar2, work1, cert.contracts.val[c].copies, cert.contracts.val[c].claims,
         cert.contracts.val[c].pending, cert.contracts.val[c].avail, cert.contracts.val[c].live,
         cert.contracts.val[c].mach, cert.contracts.val[c].mach_locs, st1, opt_verify.VALID) ∧
     (if abi.heap_reg != ssa_sym.sym.NONE then
-        (do let (_, a, s) ← certcheck_mach.reg_get ar1 st1 abi.heap_reg; Result.ok (a, s))
-      else Result.ok (ar1, st1)) = Result.ok (ar2, st2) ∧
+        (do let (_, a, s) ← certcheck_mach.reg_get ar2
+              { st1 with mem_facts := alloc.vec.Vec.len st1.mem } abi.heap_reg
+            Result.ok (a, s))
+      else Result.ok (ar2, { st1 with mem_facts := alloc.vec.Vec.len st1.mem })) =
+      Result.ok (ar3, st2) ∧
     alloc.vec.CloneVec.clone (BuiltinClone (Std.U32 × Std.U32)) st2.regs = ok v11 ∧
     st = { st2 with epoch_regs := v11 } ∧
     certcheck_word.Lits.new = ok l0 ∧
@@ -97,22 +90,20 @@ def StartRun (f : BeamcCore.Opt.ssa.SsaFunction) (cert : certfmt.Cert) (abi : ce
     alloc.vec.Vec.resize core.clone.CloneBool (alloc.vec.Vec.new Bool)
       (alloc.vec.Vec.len f.val_types) false = ok v14 ∧
     certcheck_mach.path_check.mark_readable f cert.contracts.val[c] v14 = ok rd ∧
-    certcheck_mach.path_check.source4_facts ar2 f vals (startP0 env rd l0 bf) = ok (ar3, ps) ∧
-    sf = ps.facts ∧
     certcheck_mach.path_check.start_facts ar3 (alloc.vec.Vec.deref (cert.cut.inv.val[c]).facts)
-      ps.lits = Result.ok (ar, lits)
+      l0 = Result.ok (ar, lits)
 
 /-- The preamble's src environment is `resize … NONE`. -/
 theorem StartRun.env_eq {f : BeamcCore.Opt.ssa.SsaFunction} {cert : certfmt.Cert}
     {abi : certcheck_mach.path_check.Abi} {bifs : Slice (Std.U32 × Std.U32 × Std.Usize)}
-    {vals : Slice BeamcCore.Opt.witness.ValFact} {c : Nat} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {c : Nat} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena}
     {work work1 : Std.U64} {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.MState}
-    {env : alloc.vec.Vec Std.U32} {rd : alloc.vec.Vec Bool} {sf : alloc.vec.Vec (Std.U32 × Bool)}
+    {env : alloc.vec.Vec Std.U32} {rd : alloc.vec.Vec Bool}
     {lits : certcheck_word.Lits}
-    (h : StartRun f cert abi bifs vals c ar0 work work1 ar st env rd sf lits) :
+    (h : StartRun f cert abi bifs c ar0 work work1 ar st env rd lits) :
     alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32)
       (alloc.vec.Vec.len f.val_types) ssa_sym.sym.NONE = ok env := by
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, he, -⟩ := h
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, he, -⟩ := h
   exact he
 
 /-- V2's `CohAt` with its valuation named (so the src side can be tied to it). -/
@@ -153,9 +144,6 @@ structure CutCtx (World : Type) where
   /-- The checked segments (one per cut) and the BIF keys `check_mach_listed` passes to `path`. -/
   segs : Slice opt_verify.seg.Segment
   bifs : Slice (Std.U32 × Std.U32 × Std.Usize)
-  /-- The `facts::check` values `check_mach` passes to `path` (DERIVE source 4;
-  CHECKMACH-VALS-FROM-FACTS, owner P2). -/
-  vals : Slice BeamcCore.Opt.witness.ValFact
   /-- The `MachEv` function index of the compiled `f`. -/
   func : Nat
   /-- The target's architecture and linked program (the heap view `heapView arch prog` reads). -/
@@ -200,8 +188,8 @@ def CutContract (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPi
   -- stays readable in `σt`
   pin.view.Le (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) ∧
   -- every preamble run starts a coherent walk on both sides
-  ∀ ar0 work work1 ar st env rd sf lits,
-    StartRun X.f X.cert X.abi X.bifs X.vals c ar0 work work1 ar st env rd sf lits →
+  ∀ ar0 work work1 ar st env rd lits,
+    StartRun X.f X.cert X.abi X.bifs c ar0 work work1 ar st env rd lits →
     Facts ar →
     ∃ (Zn : BeamcProofs.CertCheck.Region.Zones) (Es : Env) (Ew : WEnv) (ρ : Nat → BitVec 64)
       (φ : Nat → FlagState),

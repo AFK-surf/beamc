@@ -39,7 +39,7 @@ variable {World : Type}
 /-- Certificate path `pi`, started at cut `ci`, is accepted from arena `ar0` and work `w0`. -/
 def Accepted (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena)
     (w0 : Std.U64) : Prop :=
-  ∃ ar' w', certcheck_mach.path_check.path ar0 X.f X.vals X.segs X.cert pi ci X.bifs X.abi w0 =
+  ∃ ar' w', certcheck_mach.path_check.path ar0 X.f X.segs X.cert pi ci X.bifs X.abi w0 =
     ok (opt_verify.VALID, ar', w')
 
 /-- The path's arm trace (rule 3, `ArmsReach.ArmRun`): its step index and choice per step. -/
@@ -54,15 +54,16 @@ def TgtAt (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sy
     (psT : certcheck_mach.path_check.P) (lits : certcheck_word.Lits) : Prop :=
   ∃ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
     (hs : ci.val < X.segs.val.length),
-  ∃ w1 ar3 st env rd sf ar4 br bf,
-    StartRun X.f X.cert X.abi X.bifs X.vals ci.val ar0 w0 w1 ar3 st env rd sf lits ∧
+  ∃ w1 ar3 st env rd ar4 br bf tr,
+    StartRun X.f X.cert X.abi X.bifs ci.val ar0 w0 w1 ar3 st env rd lits ∧
     certcheck_mach.path_check.paired_results ar3 X.f X.cert.cut.paths.val[pi.val]
       X.cert.paths.val[pi.val] = ok (some br, ar4) ∧
+    certcheck_mach.path_check.term_results ar4 X.f (alloc.vec.Vec.deref br) = ok tr ∧
     alloc.slice.Slice.to_vec (BuiltinClone (Std.U32 × Std.U32 × Std.Usize)) X.bifs = ok bf ∧
     WalkRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
       (ar4, st, { step := 0#u32, choice := 0#u32 },
         certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)
-      (startP env rd lits bf br sf) i y psT
+      (startP env rd lits bf br tr) i y psT
 
 /-- **The src walk's start in path `pi`'s run from `(ar0, w0)`**: `path` runs the tgt walk to its end
 (`path_loop1`), reads the heap register twice and starts `src_walk` from the end's `P` with the
@@ -72,13 +73,14 @@ def SrcStart (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym
     (wS0 : Std.U64) : Prop :=
   ∃ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
     (hs : ci.val < X.segs.val.length),
-  ∃ w1 ar3 st env rd sf lits ar4 br bf ar5 st3 ps cur tend mem ar6 st4 heap st5 heap0 st0,
-    StartRun X.f X.cert X.abi X.bifs X.vals ci.val ar0 w0 w1 ar3 st env rd sf lits ∧
+  ∃ w1 ar3 st env rd lits ar4 br bf tr ar5 st3 ps cur tend mem ar6 st4 heap st5 heap0 st0,
+    StartRun X.f X.cert X.abi X.bifs ci.val ar0 w0 w1 ar3 st env rd lits ∧
     certcheck_mach.path_check.paired_results ar3 X.f X.cert.cut.paths.val[pi.val]
       X.cert.paths.val[pi.val] = ok (some br, ar4) ∧
+    certcheck_mach.path_check.term_results ar4 X.f (alloc.vec.Vec.deref br) = ok tr ∧
     alloc.slice.Slice.to_vec (BuiltinClone (Std.U32 × Std.U32 × Std.Usize)) X.bifs = ok bf ∧
     certcheck_mach.path_check.path_loop1 ar4 w1 X.cert.cut.paths.val[pi.val] X.segs.val[ci.val] st
-      opt_verify.VALID (startP env rd lits bf br sf) { step := 0#u32, choice := 0#u32 } none true =
+      opt_verify.VALID (startP env rd lits bf br tr) { step := 0#u32, choice := 0#u32 } none true =
       ok (ar5, wS0, X.cert.cut.paths.val[pi.val], st3, opt_verify.VALID, ps, cur, tend) ∧
     alloc.vec.CloneVec.clone (BuiltinClone (Std.U32 × Std.U8 × Std.U32)) st3.mem = ok mem ∧
     (if X.abi.heap_reg = ssa_sym.sym.NONE then Result.ok (ar5, st3, ssa_sym.sym.NONE)

@@ -190,7 +190,6 @@ def Xmax (runtime : Runtime World) (segs : Slice opt_verify.seg.Segment)
   abi := Witness.abi
   segs := segs
   bifs := bifs
-  vals := Inv0Witness.valsMax
   func := 0
   arch := arch
   prog := prog
@@ -277,7 +276,7 @@ theorem boot_max (runtime : Runtime World) (segs : Slice opt_verify.seg.Segment)
     · cases hj; cases hr; rfl
     · simp at hj
   · -- hrg
-    intro ar0 work work1 ar st env rd sf lits h _
+    intro ar0 work work1 ar st env rd lits h _
     obtain ⟨es, tt, hlo, hhi⟩ := BeamcProofs.CertCheck.BootRun.startRun_entry' hk hfacts h
     refine max_regionFacts es.room ?_ hlo hhi hctxW
     apply List.eq_nil_iff_forall_not_mem.mpr

@@ -126,15 +126,14 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
     {segs : Slice opt_verify.seg.Segment} {cert : certfmt.Cert} {pi ci : Std.Usize}
     {bifs : Slice (Std.U32 × Std.U32 × Std.Usize)} {abi : certcheck_mach.path_check.Abi}
     {work : Std.U64} {ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {work' : Std.U64}
-    {vals : Slice BeamcCore.Opt.witness.ValFact}
-    (h : certcheck_mach.path_check.path ar f vals segs cert pi ci bifs abi work =
+    (h : certcheck_mach.path_check.path ar f segs cert pi ci bifs abi work =
       ok (opt_verify.VALID, ar', work')) :
     ∃ (hpc : pi.val < cert.cut.paths.val.length) (hpx : pi.val < cert.paths.val.length)
       (hseg : ci.val < segs.val.length) (hk : ci.val < cert.contracts.val.length),
       ∃ (ar4 : BeamcCore.Opt.ssa_sym.sym.Arena) (w1 : Std.U64) (st : certcheck_mach.MState)
-        (env : alloc.vec.Vec Std.U32) (rd : alloc.vec.Vec Bool) (l0 lits : certcheck_word.Lits)
+        (env : alloc.vec.Vec Std.U32) (rd : alloc.vec.Vec Bool) (lits : certcheck_word.Lits)
         (bf : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize))
-        (ar2 arS ar3 : BeamcCore.Opt.ssa_sym.sym.Arena) (ps0 : certcheck_mach.path_check.P)
+        (ar3 : BeamcCore.Opt.ssa_sym.sym.Arena)
         (br : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32))
         (ar5 : BeamcCore.Opt.ssa_sym.sym.Arena) (w2 : Std.U64) (st3 : certcheck_mach.MState)
         (ps : certcheck_mach.path_check.P) (cur : certcheck_mach.Cursor)
@@ -160,17 +159,6 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
           (alloc.vec.Vec.len f.val_types) false = ok v14 ∧
         certcheck_mach.path_check.mark_readable f cert.contracts.val[ci.val] v14 = ok rd) ∧
       alloc.slice.Slice.to_vec (BuiltinClone (Std.U32 × Std.U32 × Std.Usize)) bifs = ok bf ∧
-      certcheck_word.Lits.new = ok l0 ∧
-      certcheck_mach.path_check.source4_facts ar2 f vals
-          { env := env, readable := rd, lits := l0,
-            lit_at := alloc.vec.Vec.new (Std.U32 × Std.U32 × Bool × Std.U32),
-            bars := alloc.vec.Vec.new certcheck_mach.path_check.Bar,
-            next_bar := 0#usize, next_pair := 0#usize, next_dec := 0#usize, step := 0#u32,
-            epoch := 0#u32, bifs := bf, mem := alloc.vec.Vec.new (Std.U32 × Std.U8 × Std.U32),
-            heap := ssa_sym.sym.NONE, heap0 := ssa_sym.sym.NONE,
-            bar_res := alloc.vec.Vec.new (Std.U32 × alloc.vec.Vec Std.U32),
-            decided := alloc.vec.Vec.new (Std.U32 × Bool),
-            facts := alloc.vec.Vec.new (Std.U32 × Bool) } = ok (arS, ps0) ∧
       certcheck_mach.path_check.paired_results ar3 f cert.cut.paths.val[pi.val]
         cert.paths.val[pi.val] = ok (some br, ar4) ∧
       certcheck_mach.path_check.term_results ar4 f (alloc.vec.Vec.deref br) = ok tr ∧
@@ -209,12 +197,11 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
   subst hcode'
   pb h as ⟨ar2, st2⟩
   pb h as v11
-  pb h as l with hl
+  pb h as l
   pb h as v12 with hv12
   pb h as v13 with hv13
   pb h as v14 with hv14
   pb h as v15 with hv15
-  pb h as ⟨ar3, ps0⟩ with hs4
   pb h as ci1
   pb h as ⟨ar40, l1⟩
   pb h as ⟨o, ar4⟩ with hpr

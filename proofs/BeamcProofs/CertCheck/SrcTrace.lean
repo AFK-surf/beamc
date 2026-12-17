@@ -220,12 +220,9 @@ def BlockBody (f : BeamcCore.Opt.ssa.SsaFunction) (px : certfmt.PathExt)
     (alloc.vec.Vec.len sb.instrs ≤ k1 ∨ left ≠ none) ∧
     ((left = some res ∧ ar2 = ar1 ∧ ps2 = ps1 ∧ w2 = w1) ∨
      (left = none ∧ ¬ arm < nfail ∧ ∃ ps3 st3,
-        -- a fork block (`fork_at`) leaves through `src_fork` at arm `nfail`; any other block
-        -- through its terminator (`src_term` at arm `arm - nfail`)
-        ((certcheck_mach.path_check.fork_at f px ps1 b = ok true ∧ arm = nfail ∧
-            certcheck_mach.path_check.src_fork ar1 f px ps1 b w1 = ok (res, ar2, ps3, w2)) ∨
-         (certcheck_mach.path_check.fork_at f px ps1 b = ok false ∧ ∃ i2, arm - nfail = ok i2 ∧
-            certcheck_mach.path_check.src_term ar1 f px ps1 b i2 w1 = ok (res, ar2, ps3, w2))) ∧
+        -- the block leaves through its terminator (`src_term` at arm `arm - nfail`)
+        (∃ i2, arm - nfail = ok i2 ∧
+            certcheck_mach.path_check.src_term ar1 f px ps1 b i2 w1 = ok (res, ar2, ps3, w2)) ∧
         ps3.step + 1#u32 = ok st3 ∧ ps2 = { ps3 with step := st3 }))
 
 /-- **A src block that did not fail** (`src_block`'s result is not `Bad`): its body, then at an
@@ -283,30 +280,12 @@ theorem src_block_spec {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt
         ok_inj hmid
         exact hres _ hmid.2.2.2.symm
       · refine .inr ⟨rfl, hc, ?_⟩
-        peel_bind hmid as fk with hfk
-        peel_bind hmid as ⟨ar3, ps3, w3, res1⟩ with hsel
+        peel_bind hmid as i2 with hi2
+        peel_bind hmid as ⟨r, ar4, ps4, w4⟩ with hterm
         peel_bind hmid as st3 with hst
         ok_inj hmid
         obtain ⟨rfl, rfl, rfl, rfl⟩ := hmid
-        refine ⟨ps3, st3, ?_, hst, rfl⟩
-        rw [ite_eq_iff] at hsel
-        rcases hsel with ⟨hfk1, hsel⟩ | ⟨hfk1, hsel⟩
-        · rw [ite_eq_iff] at hsel
-          rcases hsel with ⟨heq, hsel⟩ | ⟨-, hsel⟩
-          · peel_bind hsel as ⟨r, ar4, ps4, w4⟩ with hfork
-            have e := Result.ok_injective hsel
-            simp only [Prod.mk.injEq] at e
-            obtain ⟨rfl, rfl, rfl, rfl⟩ := e
-            exact .inl ⟨by rw [hfk, hfk1], heq, hfork⟩
-          · exfalso
-            ok_inj hsel
-            exact hres _ hsel.2.2.2.symm
-        · peel_bind hsel as i2 with hi2
-          peel_bind hsel as ⟨r, ar4, ps4, w4⟩ with hterm
-          have e := Result.ok_injective hsel
-          simp only [Prod.mk.injEq] at e
-          obtain ⟨rfl, rfl, rfl, rfl⟩ := e
-          exact .inr ⟨by rw [hfk]; simpa using hfk1, i2, hi2, hterm⟩
+        exact ⟨ps4, st3, ⟨i2, hi2, hterm⟩, hst, rfl⟩
   cases res with
   | Bad x => exact absurd rfl (hres x)
   | Exit t =>
