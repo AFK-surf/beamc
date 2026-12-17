@@ -25,6 +25,8 @@ open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 
 variable {World : Type}
 
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+
 open private caughtPayload from BeamcProofs.Sim.BeamToSsa.LiftMixed
 open private new_value_id from BeamcProofs.Sim.BeamToSsa.LiftDirectCallSites
 
@@ -57,7 +59,7 @@ theorem cast_index {offset : U64} (small : offset.val < 2 ^ 32) :
 theorem tuple_element_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t s' : State World}
     {trace : Trace} (site : FramePlacement core s.frame t.frame)
-    {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    {external : Exports} (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {ins : beam.BeamInstr} {r : U32} {offset : U64} {dst : Register} {stop : Usize}
@@ -124,6 +126,7 @@ theorem tuple_element_site {runtime : Runtime World} {source : LiftGuard.SourceP
     simpa [FullBeam.Src.read] using tupleRead
   exact .data {
     external := external
+    funIndex := funIndex
     projected := projected
     uniqueFunctionIds := unique
     fits := fits
@@ -196,7 +199,7 @@ theorem consElement_ran {runtime : Runtime World} {source : LiftGuard.SourceProg
 theorem cons_element_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t s' : State World}
     {trace : Trace} (site : FramePlacement core s.frame t.frame)
-    {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    {external : Exports} (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {ins : beam.BeamInstr} {head : Bool} {r : U32} {dst : Register} {stop : Usize}
@@ -256,6 +259,7 @@ theorem cons_element_site {runtime : Runtime World} {source : LiftGuard.SourcePr
     simpa [FullBeam.Src.read] using consRead
   exact .data {
     external := external
+    funIndex := funIndex
     projected := projected
     uniqueFunctionIds := unique
     fits := fits
@@ -326,7 +330,7 @@ theorem splitCons_ran {runtime : Runtime World} {source : LiftGuard.SourceProgra
 theorem split_cons_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t s' : State World}
     {trace : Trace} (site : FramePlacement core s.frame t.frame)
-    {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    {external : Exports} (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {ins : beam.BeamInstr} {r : U32} {hd tl : Register} {stop : Usize}
@@ -434,6 +438,7 @@ theorem split_cons_site {runtime : Runtime World} {source : LiftGuard.SourceProg
     (agreeH.transport (b := mid) rfl rfl)
   exact .data {
     external := external
+    funIndex := funIndex
     projected := projected
     uniqueFunctionIds := unique
     fits := fits
@@ -491,7 +496,7 @@ data step: one `MakeCons` row, the destination bound to its fresh id. -/
 theorem make_cons_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t s' : State World}
     {trace : Trace} (site : FramePlacement core s.frame t.frame)
-    {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    {external : Exports} (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {ins : beam.BeamInstr} {a b : U32} {dst : Register} {stop : Usize}
@@ -556,6 +561,7 @@ theorem make_cons_site {runtime : Runtime World} {source : LiftGuard.SourceProgr
     rw [← agree]; exact txRead
   exact .data {
     external := external
+    funIndex := funIndex
     projected := projected
     uniqueFunctionIds := unique
     fits := fits
@@ -627,7 +633,7 @@ theorem makeCons_ran {runtime : Runtime World} {source : LiftGuard.SourceProgram
 theorem make_cons_read_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t s' : State World}
     {trace : Trace} (site : FramePlacement core s.frame t.frame)
-    {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    {external : Exports} (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     (linked : LiftReadPrefix.ImmediatesLinked core site.context site.lifted.input site.lifted.emitted)
@@ -734,6 +740,7 @@ theorem make_cons_read_site {runtime : Runtime World} {source : LiftGuard.Source
     exact done2.registers.transport (by rw [secondRegs]) secondLay.symm
   exact .data {
     external := external
+    funIndex := funIndex
     projected := projected
     uniqueFunctionIds := unique
     fits := fits

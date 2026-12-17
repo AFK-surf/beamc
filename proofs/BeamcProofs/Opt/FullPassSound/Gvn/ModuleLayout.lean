@@ -204,7 +204,7 @@ theorem ProductionFunctionLayout.reference_relocation {input optimized : ssa.Ssa
     {source target : ssa.SsaFunction × Nat} (paired : ProductionFunctionLayout run source target) :
     ReferenceRelocation run.pcLayout source.1 target.1 source.2 target.2
       (Extracted.CoreToFullSsa.programLink input) (Extracted.CoreToFullSsa.programLink optimized) := by
-  refine ⟨(FunctionPlacement.header paired).modAtom, ?_, ?_, ?_, run.linked_callee, run.linked_export_ids, ?_, run.linked_literals⟩
+  refine ⟨(FunctionPlacement.header paired).modAtom, ?_, ?_, ?_, run.linked_callee, run.linked_export_ids, ?_, run.linked_literals, by first | rfl | (exact moved.funIndex) | (exact relocation.funIndex)⟩
   · cases paired
     all_goals try rfl
     change run.updated.val_types = run.original.val_types

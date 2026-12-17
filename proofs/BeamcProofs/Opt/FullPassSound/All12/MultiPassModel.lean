@@ -199,10 +199,7 @@ theorem multiPassFullSsa_funs_eq : multiPassFullSsa.funs = fun _ _ => none := by
   | zero =>
     by_cases hm : m = 0
     · subst hm; rfl
-    · change (do
-        let f ← [multiPassCoreFn][0]?
-        if f.id.val ≠ 0 ∨ f.mod_atom.val ≠ m then none else _) = none
-      simp [multiPassCoreFn, hm]
+    · rfl
   | succ _ => rfl
 
 theorem afterRemoveUnreachableFullSsa_funs_eq :
@@ -212,10 +209,7 @@ theorem afterRemoveUnreachableFullSsa_funs_eq :
   | zero =>
     by_cases hm : m = 0
     · subst hm; rfl
-    · change (do
-        let f ← [afterRemoveUnreachableFn][0]?
-        if f.id.val ≠ 0 ∨ f.mod_atom.val ≠ m then none else _) = none
-      simp [afterRemoveUnreachableFn, hm]
+    · rfl
   | succ _ => rfl
 
 theorem afterForwardParamsFullSsa_funs_eq :
@@ -225,10 +219,7 @@ theorem afterForwardParamsFullSsa_funs_eq :
   | zero =>
     by_cases hm : m = 0
     · subst hm; rfl
-    · change (do
-        let f ← [afterForwardParamsFn][0]?
-        if f.id.val ≠ 0 ∨ f.mod_atom.val ≠ m then none else _) = none
-      simp [afterForwardParamsFn, hm]
+    · rfl
   | succ _ => rfl
 
 theorem afterMergeBlocksFullSsa_funs_eq :
@@ -238,10 +229,7 @@ theorem afterMergeBlocksFullSsa_funs_eq :
   | zero =>
     by_cases hm : m = 0
     · subst hm; rfl
-    · change (do
-        let f ← [afterMergeBlocksFn][0]?
-        if f.id.val ≠ 0 ∨ f.mod_atom.val ≠ m then none else _) = none
-      simp [afterMergeBlocksFn, hm]
+    · rfl
   | succ _ => rfl
 
 theorem afterRemoveUnreachableFullSsa_blocks_ne {m : Nat} (hm : m ≠ 0) :

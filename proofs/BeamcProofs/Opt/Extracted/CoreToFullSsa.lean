@@ -193,12 +193,28 @@ theorem literalTable_size (p : ssa.SsaProgram) : (literalTable p).size = p.liter
           Nat.add_comm 1 rest.length]
   simpa [literalTable] using count p.literals.val #[]
 
+/-- The FunT row of a lambda function, by module atom and `FuncId`: its FunT index and the FunT's
+own `num_free` (the decoded `FunEntry`, `LiftFunIndex.funIndexOf`). -/
+abbrev FunIndexTable := Nat → Nat → Option (Nat × Nat)
+
 /-- The functions and closure identities available at a linked call site. -/
 structure Link where
   callee : ssa.FuncId → Option (ssa.SsaFunction × Nat) := fun _ => none
   exportId : Nat → Nat → Nat → Option ssa.FuncId := fun _ _ _ => none
   funs : FunEntries := fun _ _ => none
   literal : Nat → Option FullVal := fun _ => none
+  /-- The FunT index of a lambda function, by module atom and `FuncId`: a local closure's identity
+  (`FunRef.local m index`) is its FunT index, as the source's `make_fun3` and the runtime's
+  `fun_info` (`bif_apps.rs`) report, with the FunT's capture count. `none` is the transition
+  default and fail-closed: the closure table is then empty (`FUNINDEX-TOP`). -/
+  funIndex : Option FunIndexTable := none
+
+/-- The key a closure of the function `id` of module `m` carries: its FunT index when the link has
+a FunT index table, its `FuncId` otherwise. -/
+def Link.closureKey (link : Link) (m id : Nat) : Nat :=
+  match link.funIndex with
+  | none => id
+  | some table => ((table m id).map Prod.fst).getD id
 
 private def callRep : ssa.ValType → Option CallRep
   | .Term => some .term
@@ -369,9 +385,10 @@ def instr (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId) :
       (.keep (slot entry dst))))
   | .MakeFun dst id free, link => do
     let (callee, _) ← link.callee id
-    let fnEntry ← link.funs callee.mod_atom.val id.val
+    let key := link.closureKey callee.mod_atom.val id.val
+    let fnEntry ← link.funs callee.mod_atom.val key
     if fnEntry.signature.captures = free.val.length then
-      some (operation entry (.makeFun (.local callee.mod_atom.val id.val fnEntry.signature.arity))
+      some (operation entry (.makeFun (.local callee.mod_atom.val key fnEntry.signature.arity))
         dst (free.val.map (operand entry)))
     else none
   | .MakeTuple dst args _, _ => some (operation entry .makeTuple dst (args.val.map (operand entry)))
@@ -581,14 +598,28 @@ private def captureCounts (p : ssa.SsaProgram) : List (Nat × Nat) :=
     | .MakeFun _ id free => some (id.val, free.val.length)
     | _ => none
 
-/-- At the SSA stage a local closure names a function-table index. The
-loader's original BEAM reflection metadata is carried outside `SsaProgram`. -/
-private def closureEntries (p : ssa.SsaProgram) : FunEntries :=
-  let captures := captureCounts p
-  fun m index => do
+/-- The function a closure key names: with a FunT index table, the function whose FunT index it
+is; without one, the function with that `FuncId`. -/
+def closureFunction (p : ssa.SsaProgram) (funIndex : Option FunIndexTable) (m key : Nat) : Nat :=
+  match funIndex with
+  | none => key
+  | some table =>
+    ((p.functions.val.find? fun f => f.mod_atom.val = m ∧ (table m f.id.val).map Prod.fst = some key).map
+      (·.id.val)).getD p.functions.val.length
+
+/-- The closure table, keyed as `MakeFun` names closures: by FunT index, with the FunT's capture
+count, when `funIndex` is given (the module's FunT, outside `SsaProgram`), so every lambda the FunT
+lists has an entry; empty without the table (fail-closed, `FUNINDEX-TOP`). -/
+private def closureEntries (p : ssa.SsaProgram) (funIndex : Option FunIndexTable := none) :
+    FunEntries :=
+  fun m key => do
+    -- Fail-closed (`FUNINDEX-TOP`): without the FunT index table no closure has its runtime
+    -- identity, so the table is empty and every `MakeFun` / closure call is refused.
+    let some table := funIndex | none
+    let index := closureFunction p funIndex m key
     let f ← p.functions.val[index]?
     if f.id.val ≠ index ∨ f.mod_atom.val ≠ m then none else
-    let n ← captures.lookup index
+    let (_, n) ← table m index
     if n > f.param_types.val.length then none else
     match f.conv with
     | .UnboxedWorker => none
@@ -596,9 +627,26 @@ private def closureEntries (p : ssa.SsaProgram) : FunEntries :=
       let pc ← findEntry (moduleLayout p m) f.id
       return ⟨pc, ⟨f.param_types.val.length - n, n⟩⟩
 
-def programLink (p : ssa.SsaProgram) : Link :=
+def programLink (p : ssa.SsaProgram) (funIndex : Option FunIndexTable := none) : Link :=
   let literals := literalTable p
-  ⟨callee p, exportId p, closureEntries p, fun id => literals[id]?.join⟩
+  ⟨callee p, exportId p, closureEntries p funIndex, fun id => literals[id]?.join, funIndex⟩
+
+/-- Without a FunT index table the closure key is the `FuncId`; the closure table is then empty (fail-closed, `FUNINDEX-TOP`), so no `MakeFun` translates. -/
+@[simp] theorem programLink_closureKey (p : ssa.SsaProgram) (m id : Nat) :
+    (programLink p).closureKey m id = id := rfl
+
+@[simp] theorem programLink_funIndex (p : ssa.SsaProgram) : (programLink p).funIndex = none := rfl
+
+/-- The callee, export and literal lookups of the link do not read the FunT index table (only the
+closure table and key do): with a table they are the table-less link's. -/
+theorem programLink_callee_table (p : ssa.SsaProgram) (t : Option FunIndexTable) (id : ssa.FuncId) :
+    (programLink p t).callee id = (programLink p).callee id := rfl
+
+theorem programLink_exportId_table (p : ssa.SsaProgram) (t : Option FunIndexTable) (m n a : Nat) :
+    (programLink p t).exportId m n a = (programLink p).exportId m n a := rfl
+
+theorem programLink_literal_table (p : ssa.SsaProgram) (t : Option FunIndexTable) (id : Nat) :
+    (programLink p t).literal id = (programLink p).literal id := rfl
 
 /-- A value that is not a raw machine word (`.i64` / `.f64`): the shape of every literal. -/
 abbrev NotRaw (v : FullVal) : Prop := v.NotRaw
@@ -968,9 +1016,10 @@ private def moduleCode (p : ssa.SsaProgram) (link : Link) (modAtom : Nat) :
 /-- Translate all functions in the supported fragment with module-local pc
 spaces. The external resolver supplies BIFs and declarations outside this
 closed-world program. -/
-def program (p : ssa.SsaProgram) (external : Exports) : Option Program := do
+def program (p : ssa.SsaProgram) (external : Exports)
+    (funIndex : Option FunIndexTable := none) : Option Program := do
   let modules := (p.functions.val.map (·.mod_atom.val)).eraseDups
-  let link := programLink p
+  let link := programLink p funIndex
   let code ← modules.mapM (moduleCode p link)
   return {
     blocks := fun m => (code.lookup m).getD #[]
@@ -1568,7 +1617,7 @@ protected theorem instr_prim_info {f : ssa.SsaFunction} {base : Nat} {entry : Li
     · cases h
     · rename_i p; cases p with
       | mk callee _ =>
-        cases hf : link.funs callee.mod_atom.val id.val <;> simp only [hf, Option.bind_none, Option.bind_some] at h
+        cases hf : link.funs callee.mod_atom.val (link.closureKey callee.mod_atom.val id.val) <;> simp only [hf, Option.bind_none, Option.bind_some] at h
         · cases h
         · split at h
           · unfold operation at h; cases h; exact ⟨rfl, fun hc => (by cases hc), fun _ hc => (by cases hc)⟩
@@ -2098,7 +2147,7 @@ theorem instr_prim_failBlock_in_func {f : ssa.SsaFunction} {base : Nat} {entry :
     | some p =>
       rcases p with ⟨callee, _⟩
       rw [h1] at h; dsimp only at h
-      cases h2 : link.funs callee.mod_atom.val id.val with
+      cases h2 : link.funs callee.mod_atom.val (link.closureKey callee.mod_atom.val id.val) with
       | none => rw [h2] at h; cases h
       | some fe =>
         rw [h2] at h; dsimp only at h

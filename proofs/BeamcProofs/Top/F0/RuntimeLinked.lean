@@ -20,7 +20,8 @@ open BeamcProofs.Opt.Extracted
 
 /-- The full-form translation keeps the program's atom table. -/
 theorem programExt_atomTable {core : BeamcCore.Opt.ssa.SsaProgram} {external : Exports}
-    {code : FullSsa.Program} (built : CoreToFullSsa.programExt core external = some code) :
+    {funIndex : Option CoreToFullSsa.FunIndexTable}
+    {code : FullSsa.Program} (built : CoreToFullSsa.programExt core external funIndex = some code) :
     code.atomTable = core.atom_table.val := by
   unfold CoreToFullSsa.programExt at built
   simp only [bind, Option.bind] at built
@@ -33,8 +34,9 @@ theorem programExt_atomTable {core : BeamcCore.Opt.ssa.SsaProgram} {external : E
 one agrees with the runtime on the caller-sensitive atoms. -/
 theorem runtimeLinked_of_interned {St World : Type} {model : NativeModel St World}
     (interned : model.InternedAtomsAgree) {core : BeamcCore.Opt.ssa.SsaProgram} {external : Exports}
+    {funIndex : Option CoreToFullSsa.FunIndexTable}
     {input : FullSsa.Program} (names : model.link.names = core.atom_table.val)
-    (built : CoreToFullSsa.programExt core external = some input) :
+    (built : CoreToFullSsa.programExt core external funIndex = some input) :
     input.RuntimeLinked model.runtime := by
   have table := programExt_atomTable built
   right

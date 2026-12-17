@@ -25,7 +25,7 @@ theorem encodedOps_of_run {prod : Production} {raw : List (Slice Std.U8)}
     (run : CertifiedRun prod raw .LinuxX86_64 witness st img) :
     ∃ opAddr : Nat → Nat → Nat, ∀ i f k op, st.mach.functions.val[i]? = some f →
       f.ops.val[k]? = some op → EffectOp op → x86Block img.text (opAddr i k) op := by
-  obtain ⟨eR, extra, e1, cs, -, final, hfin, rfl⟩ := run
+  obtain ⟨eR, extra, e1, cs, -, final, hfin, rfl, -⟩ := run
   obtain ⟨mc, -, hstrict⟩ := cs.strictChecked certified_certifiedMode
   rw [certified_certifiedMode] at hfin
   obtain ⟨out, w, sites, steps, rets, hv, -, htext, -, -, -, -, -, -, -, -, ht⟩ :=

@@ -117,23 +117,8 @@ private theorem captures_agree {p q : ssa.SsaProgram} (rows : ProgramRows SameOp
 private theorem closure_entries {p q : ssa.SsaProgram} (rows : ProgramRows SameOperands p q) :
     (bridge closureEntries) p = (bridge closureEntries) q := by
   funext m index
-  have rel := function_pairs rows index
-  cases left : p.functions.val[index]? <;> cases right : q.functions.val[index]? <;> simp only [left, right] at rel
-  case none.none => unfold_bridge closureEntries; simp [left, right]
-  case some.some f g =>
-    have id := congrArg ssa.SsaFunction.id rel.1
-    change g.id = f.id at id
-    have modId := congrArg ssa.SsaFunction.mod_atom rel.1
-    change g.mod_atom = f.mod_atom at modId
-    have params := congrArg ssa.SsaFunction.param_types rel.1
-    change g.param_types = f.param_types at params
-    have convention := congrArg ssa.SsaFunction.conv rel.1
-    change g.conv = f.conv at convention
-    unfold_bridge closureEntries
-    rw [left, right]
-    change Option.bind (some f) _ = Option.bind (some g) _
-    simp only [Option.bind_some, captures_agree rows, id, modId, params, convention,
-      find_entry (layouts rows m)]
+  unfold_bridge closureEntries
+  simp
 
 theorem agree_links {p q : ssa.SsaProgram} (rows : ProgramRows SameOperands p q) :
     SameLink (CoreToFullSsa.programLink p) (CoreToFullSsa.programLink q) := by
@@ -143,7 +128,7 @@ theorem agree_links {p q : ssa.SsaProgram} (rows : ProgramRows SameOperands p q)
   change q.literals = p.literals at literals
   have records := congrArg ssa.SsaProgram.records rows.1
   change q.records = p.records at records
-  refine ⟨?_, closure_entries rows, ?_, ?_⟩
+  refine ⟨?_, closure_entries rows, ?_, ?_, rfl⟩
   · simp only [CoreToFullSsa.programLink]
     unfold_bridge exportId
     rw [exports]

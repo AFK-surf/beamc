@@ -22,12 +22,14 @@ open BeamcProofs.Sim BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Top.LiftHopGeneric
 open BeamcProofs.Opt.Extracted
 
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+
 /-- **A placed `test_heap`** is a local step (`heapSafepoint`): the lifter appended one
 `HeapCheck` row, linked as `gcSafepoint`, and the placement moves to the next bytecode. -/
 theorem testHeap_local_step {World : Type} {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core] {program : LiftSsaExt.Program}
     {s t : State World} (site : LiftMixed.FramePlacement core s.frame t.frame)
-    {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    {external : Exports} (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < BeamcCore.Opt.ssa.verify.NONE.val)
     {ins : beam.BeamInstr} {stop : Usize} {need : Nat}
@@ -67,7 +69,7 @@ need is a continuing site. -/
 theorem testHeap_site {World : Type} {runtime : Runtime World} {folded : LiftGuard.SourceProgram}
     {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core] {lifted : LiftSsaExt.Program}
     {s t : State World} (site : LiftMixed.FramePlacement core s.frame t.frame)
-    {external : Exports} (projected : LiftSsaExt.program core external = some lifted)
+    {external : Exports} (projected : LiftSsaExt.program core external funIndex = some lifted)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < BeamcCore.Opt.ssa.verify.NONE.val)
     {ins : beam.BeamInstr} {stop : Usize} {heap : beam.BeamArg} {live : U64} {w : Nat}

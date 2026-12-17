@@ -19,10 +19,16 @@ open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open BeamcProofs.Ssa (bind_eq_ok)
 open scoped BeamcProofs.Sim.BeamToSsa.LiftF0Rows
 
-/-- An operand `compute_layout` reads only into the X area, if at all. -/
-def SimpleArg : beamc_core.beam.BeamArg → Prop
+/-- A scalar operand `compute_layout` reads only into the X area, if at all. -/
+def SimpleLeaf : beamc_core.beam.BeamArg → Prop
   | .Unsigned _ | .Atom _ | .Nil | .LiteralInt _ | .XReg _ | .Label _ | .LiteralRef _ => True
   | _ => False
+
+/-- An operand `compute_layout` reads only into the X area, if at all: a scalar one, or a list of
+them (`make_fun3`'s free variables). -/
+def SimpleArg : beamc_core.beam.BeamArg → Prop
+  | .List l => ∀ a ∈ l.val, SimpleLeaf a
+  | a => SimpleLeaf a
 
 private theorem index_some {α : Type} {v : alloc.vec.Vec α} {i : Usize} {x : α}
     (run : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice α) v i = ok x) :
@@ -30,10 +36,10 @@ private theorem index_some {α : Type} {v : alloc.vec.Vec α} {i : Usize} {x : �
   obtain ⟨inside, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ run
   exact List.getElem?_eq_getElem inside
 
-theorem max_reg_in_simple {a : beamc_core.beam.BeamArg} {mx my mf : U32} {r : U32 × U32 × U32}
-    (simple : SimpleArg a) (run : BeamcCore.Lift.ssa.lift.max_reg_in a mx my mf = ok r) :
+theorem max_reg_in_leaf {a : beamc_core.beam.BeamArg} {mx my mf : U32} {r : U32 × U32 × U32}
+    (simple : SimpleLeaf a) (run : BeamcCore.Lift.ssa.lift.max_reg_in a mx my mf = ok r) :
     mx.val ≤ r.1.val ∧ r.2.1 = my ∧ r.2.2 = mf := by
-  cases a <;> simp only [SimpleArg] at simple <;> rw [BeamcCore.Lift.ssa.lift.max_reg_in] at run
+  cases a <;> simp only [SimpleLeaf] at simple <;> rw [BeamcCore.Lift.ssa.lift.max_reg_in] at run
   all_goals first
     | (obtain rfl := (Result.ok_injective run).symm; exact ⟨le_refl _, rfl, rfl⟩)
     | (obtain ⟨i, -, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -42,6 +48,51 @@ theorem max_reg_in_simple {a : beamc_core.beam.BeamArg} {mx my mf : U32} {r : U3
          exact ⟨by scalar_tac, rfl, rfl⟩
        · obtain rfl := (Result.ok_injective run).symm
          exact ⟨le_refl _, rfl, rfl⟩)
+
+/-- The list loop of `max_reg_in` over scalar operands raises only `mx`. -/
+theorem max_reg_in_loop_leaf {items : alloc.vec.Vec beamc_core.beam.BeamArg}
+    (simple : ∀ a ∈ items.val, SimpleLeaf a) :
+    ∀ (n : Nat) {mx my mf : U32} {i : Usize} {r : U32 × U32 × U32}, items.val.length - i.val = n →
+      BeamcCore.Lift.ssa.lift.max_reg_in_loop items mx my mf i = ok r →
+      mx.val ≤ r.1.val ∧ r.2.1 = my ∧ r.2.2 = mf := by
+  intro n
+  induction n with
+  | zero =>
+    intro mx my mf i r hn run
+    rw [BeamcCore.Lift.ssa.lift.max_reg_in_loop] at run
+    split at run
+    · rename_i h
+      exfalso
+      have : i.val < items.val.length := by simpa using h
+      omega
+    · obtain rfl := (Result.ok_injective run).symm
+      exact ⟨le_refl _, rfl, rfl⟩
+  | succ n ih =>
+    intro mx my mf i r hn run
+    rw [BeamcCore.Lift.ssa.lift.max_reg_in_loop] at run
+    split at run
+    · obtain ⟨ba, hba, run1⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨⟨mx1, my1, mf1⟩, hm, run2⟩ := (bind_eq_ok _ _ _).mp run1
+      try dsimp only at run2
+      obtain ⟨i2, hi2, run3⟩ := (bind_eq_ok _ _ _).mp run2
+      have i2v := BeamcProofs.Ssa.add1_ok _ _ hi2
+      have mem : ba ∈ items.val := List.mem_of_getElem? (index_some hba)
+      obtain ⟨h1, e1, e2⟩ := max_reg_in_leaf (simple ba mem) hm
+      simp only at e1 e2
+      subst e1 e2
+      obtain ⟨h2, e3, e4⟩ := ih (by rw [i2v]; omega) run3
+      exact ⟨le_trans h1 h2, e3, e4⟩
+    · obtain rfl := (Result.ok_injective run).symm
+      exact ⟨le_refl _, rfl, rfl⟩
+
+theorem max_reg_in_simple {a : beamc_core.beam.BeamArg} {mx my mf : U32} {r : U32 × U32 × U32}
+    (simple : SimpleArg a) (run : BeamcCore.Lift.ssa.lift.max_reg_in a mx my mf = ok r) :
+    mx.val ≤ r.1.val ∧ r.2.1 = my ∧ r.2.2 = mf := by
+  cases a with
+  | List l =>
+    rw [BeamcCore.Lift.ssa.lift.max_reg_in] at run
+    exact max_reg_in_loop_leaf simple _ rfl run
+  | _ => exact max_reg_in_leaf (by revert simple; simp [SimpleArg, SimpleLeaf]) run
 
 theorem instruction_layout_loop_simple {ins : beamc_core.beam.BeamInstr} {mx my mf : U32} {k : Usize}
     {out : U16 × alloc.vec.Vec beamc_core.beam.BeamArg × U32 × U32 × U32}
@@ -365,6 +416,19 @@ theorem placement_module_mem {World : Type} {runtime : Runtime World} {core : Be
     site.lifted.input.m ∈ real.beam.modules.val := by
   obtain ⟨_, _, _, _, atM, _⟩ := site.lifted.origin _ setting.prog
   exact List.mem_of_getElem? atM
+
+/-- E1's operand conjunct: an F0 operand is a `SimpleArg`. -/
+theorem f0_plain : ∀ ins, LiftAdmit.Admitted ins → ∀ a ∈ ins.args.val, SimpleArg a := by
+  intro ins h a mem
+  have arg := LiftAdmit.Admitted.args h a mem
+  have leaf : ∀ x, LiftF0Rows.F0Leaf x → SimpleLeaf x := by
+    intro x hx; cases x <;> simp_all [LiftF0Rows.F0Leaf, SimpleLeaf]
+  cases a with
+  | List l =>
+    simp only [LiftF0Rows.F0Arg] at arg
+    simp only [SimpleArg]
+    exact fun x hx => leaf x (arg x hx)
+  | _ => revert arg; simp [LiftF0Rows.F0Arg, LiftF0Rows.F0Leaf, SimpleArg, SimpleLeaf]
 
 /-- The function-wide `simple` premise from `F0Only`, given that F0 operands are plain (E1's
 operand conjunct of `LiftAdmit.Admitted`). -/

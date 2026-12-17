@@ -19,15 +19,7 @@ theorem echoMergeStage (atoms : alloc.vec.Vec String) :
   · rw [(CoreToFullSsa.program_tables (projectEcho atoms)).2,
           (CoreToFullSsa.program_tables (projectMerged atoms)).2]
     funext m index
-    cases index with
-    | zero =>
-      by_cases isModule : m = 31
-      · subst m; with_unfolding_all rfl
-      · with_unfolding_all
-          change (Option.map LocalFunEntry.signature (if 0 ≠ 0 ∨ 31 ≠ m then none else none)) =
-            (Option.map LocalFunEntry.signature (if 0 ≠ 0 ∨ 31 ≠ m then none else none))
-        rfl
-    | succ index => with_unfolding_all rfl
+    with_unfolding_all rfl
   · with_unfolding_all rfl
   · intro World runtime _ _ call process t s _ ht hs
     have same := Option.some.inj (ht.symm.trans ((mergedEntry atoms call).trans hs))

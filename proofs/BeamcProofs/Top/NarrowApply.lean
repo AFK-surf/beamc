@@ -22,6 +22,8 @@ open BeamcProofs.Sim.BeamToSsa
 open private directCall operation arith divide smallValue valueType from BeamcProofs.Opt.Extracted.CoreToFullSsa
 open private primitiveBlock block moduleCode extendedProgram from BeamcProofs.Sim.BeamToSsa.LiftSsaExt
 
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+
 /-! ### Instructions and terminators -/
 
 set_option maxHeartbeats 3000000 in
@@ -137,7 +139,7 @@ private theorem layout_member {p : BeamcCore.Opt.ssa.SsaProgram} {m : Nat}
 /-- A row of the reference translation comes from an instruction or the terminator of a block
 of a function of the program. -/
 theorem reference_row {core : BeamcCore.Opt.ssa.SsaProgram} {external : Exports}
-    {code : FullSsa.Program} (built : CoreToFullSsa.program core external = some code)
+    {code : FullSsa.Program} (built : CoreToFullSsa.program core external funIndex = some code)
     {m pc : Nat} {row : FullSsa.Block} (h : (code.blocks m)[pc]? = some row) :
     ∃ f ∈ core.functions.val, ∃ base link, ∃ b ∈ f.blocks.val, ∃ entry,
       (∃ i ∈ b.instrs.val, CoreToFullSsa.instr f base entry i link = some row) ∨
@@ -161,7 +163,7 @@ theorem reference_row {core : BeamcCore.Opt.ssa.SsaProgram} {external : Exports}
     rcases foldl_append_mem members #[] inArr with empty | ⟨fun_rows, memRows, inRows⟩
     · simp at empty
     obtain ⟨⟨f, base⟩, located, hf⟩ := mapM_mem hmembers _ memRows
-    refine ⟨f, layout_member located, base, CoreToFullSsa.programLink core, ?_⟩
+    refine ⟨f, layout_member located, base, CoreToFullSsa.programLink core funIndex, ?_⟩
     unfold CoreToFullSsa.function at hf
     simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq] at hf
@@ -183,7 +185,7 @@ theorem reference_row {core : BeamcCore.Opt.ssa.SsaProgram} {external : Exports}
 /-- **No `callApply` row in the reference translation of a kept program.** -/
 theorem reference_no_apply {core : BeamcCore.Opt.ssa.SsaProgram} (kept : KeptProgram core)
     {external : Exports} {code : FullSsa.Program}
-    (built : CoreToFullSsa.program core external = some code) {m pc : Nat}
+    (built : CoreToFullSsa.program core external funIndex = some code) {m pc : Nat}
     {mo fo : FullSsa.Operand} {args : List FullSsa.Operand} {mode : CallMode} :
     (code.blocks m)[pc]? ≠ some (.control (.callApply mo fo args mode)) := by
   intro h
@@ -339,7 +341,7 @@ theorem ext_term_apply {f : BeamcCore.Opt.ssa.SsaFunction} {base : Nat}
 a function of the program. -/
 theorem extended_row {core : BeamcCore.Opt.ssa.SsaProgram} {external : Exports}
     {tables : FullSsa.Program} {rows : Nat → Array LiftSsaExt.Block}
-    (built : extendedProgram core external = some (.extended tables rows))
+    (built : extendedProgram core external funIndex = some (.extended tables rows))
     {m pc : Nat} {row : LiftSsaExt.Block} (h : (rows m)[pc]? = some row) :
     ∃ f ∈ core.functions.val, ∃ names base link, ∃ b ∈ f.blocks.val, ∃ entry,
       (∃ i ∈ b.instrs.val, LiftSsaExt.instr names f base entry i link = some row) ∨
@@ -362,7 +364,7 @@ theorem extended_row {core : BeamcCore.Opt.ssa.SsaProgram} {external : Exports}
     rcases foldl_append_mem members #[] inArr with empty | ⟨fun_rows, memRows, inRows⟩
     · simp at empty
     obtain ⟨⟨f, base⟩, located, hf⟩ := mapM_mem hmembers _ memRows
-    refine ⟨f, layout_member located, .ofProgram core, base, CoreToFullSsa.programLink core, ?_⟩
+    refine ⟨f, layout_member located, .ofProgram core, base, CoreToFullSsa.programLink core funIndex, ?_⟩
     unfold LiftSsaExt.function at hf
     simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq] at hf
@@ -386,7 +388,7 @@ theorem extended_row {core : BeamcCore.Opt.ssa.SsaProgram} {external : Exports}
 `apply` row, plain or caught. -/
 theorem no_applyFetch {core : BeamcCore.Opt.ssa.SsaProgram} (kept : KeptProgram core)
     {external : Exports} {lifted : LiftSsaExt.Program}
-    (built : LiftSsaExt.program core external = some lifted) :
+    (built : LiftSsaExt.program core external funIndex = some lifted) :
     ∀ point modOp funOp operands mode,
       ¬ LiftMixed.ApplyFetch lifted point modOp funOp operands mode := by
   intro point mo fo args mode fetch

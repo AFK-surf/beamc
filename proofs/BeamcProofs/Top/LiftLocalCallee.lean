@@ -21,6 +21,8 @@ open BeamcProofs.Sim BeamcProofs.Sim.BeamToSsa
 
 open private functions_fit from BeamcProofs.Top.LiftHopF0ExportEntry
 
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+
 set_option maxHeartbeats 2000000 in
 /-- **The function a label row names**, with its `func_info` and entry label in the decoded
 module. -/

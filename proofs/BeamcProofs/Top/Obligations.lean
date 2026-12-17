@@ -23,6 +23,7 @@ import BeamcProofs.Opt.Extracted.ScalarPostStaticStage
 import BeamcProofs.Top.Fragment
 import BeamcProofs.Top.F0.External
 import BeamcProofs.Top.F0.RuntimeLinked
+import BeamcProofs.Top.FunIndexDef
 
 namespace BeamcProofs.Top
 
@@ -92,13 +93,15 @@ structure BackendParts (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
   translation `CoreToFullSsa.programExt`. Removed by
   C2's `lower_rt` simulation PR together with `P-LOWSEM`. Consumed by `BackendSim`, which is
   indexed by `lowered`. -/
-  lowLinks : CoreToFullSsa.programExt (loweredProgram st.optimized st.low) external = some lowered
+  lowLinks : CoreToFullSsa.programExt (loweredProgram st.optimized st.low) external (some st.funIndex) =
+    some lowered
   /-- [O] `P-LOWSEM` (C2): `lower_rt` refines the optimizer output resumably (`StageResumable`, a
   `ResumableHop` per valid entry; it subsumes the former `P-LOWSEM`, `LOW-BLOCK` and the
   `lower_rt` part of `RESUME-SCOPE`). Large item: C2's sub-tasks L1–L6 (one hop per `lower_rt`
   rewrite family, composed by `ResumableHop.trans`); blocked by D1 (Front C: `CoreToFullSsa`
   coverage). Consumed by proof (`OpenObligations.chain`). -/
-  lowHop : StageResumable model.runtime external st.optimized (loweredProgram st.optimized st.low)
+  lowHop : StageResumable model.runtime external (some st.funIndex) st.optimized
+    (loweredProgram st.optimized st.low)
 
 /-- **P-OBJ / driver**: the sections the production driver writes, as loaded, agree with the image
 `compile_program` returns, which the encoder obligations are about. The production `beamc-driver` does not call
@@ -128,12 +131,17 @@ that lie wholly in the padding (`img.text.length ≤ offset`): the driver's entr
 (`DRIVER-ENTRY-GLUE`) calls the runtime through relocations of its own, so equality would be false
 on every executable. The function table and `beamc_xret` (`funcs`, `xret`) are compared like the
 entries, and so is the local fun signature table (`funs`, `IMAGE-DATA`: the rows the loader reads, which
-`Image.ofProgram` reads as `programFuns`). -/
+`Image.ofProgram` reads as `programFuns`). The linked local fun rows with their FunT indices
+(`localFuns`, FUNINDEX-OF-IMAGE: `((xentry, num_free, mod_atom), new_index)` of each 28-byte
+`LocalFunEntry`, which `Image.funIndexOf` and so `ProgOfImage.funIndexAt` read) are compared too:
+one more fact the driver is trusted with (`META-DRIVER`, #1823): it leaves those rows as
+`finish_checked` linked them, and the certified object-table check does not decode them. -/
 def DriverAgrees (obj img : Image) : Prop :=
   (∃ pad, obj.text = img.text ++ pad) ∧ obj.stackMap = img.stackMap ∧ obj.entries = img.entries ∧
     obj.atoms = img.atoms ∧
     ∃ extra, obj.relocs = img.relocs ++ extra ∧ (∀ r ∈ extra, img.text.length ≤ r.offset.val) ∧
-      obj.funcs = img.funcs ∧ obj.xret = img.xret ∧ obj.redsSites = img.redsSites ∧ obj.funs = img.funs
+      obj.funcs = img.funcs ∧ obj.xret = img.xret ∧ obj.redsSites = img.redsSites ∧ obj.funs = img.funs ∧
+      obj.localFuns = img.localFuns
 
 /-- What the backend composition has to deliver (fields tagged `[D]`, counted by
 `top-obligations.sh` as deliverables of `BACKEND-COMPOSE`): from every booted native state, a
@@ -183,30 +191,32 @@ Route B SSA→SSA validator on that stage (`validate input output = ok → outpu
 shape to be aligned with Front K's 06:00 specification);
 (c) proved but not wired into the default stage. -/
 structure OptimizerParts (runtime : Runtime World) (p q : ssa.SsaProgram)
-    (plan : witness.ProgramWitness) (external : Exports) : Prop where
+    (plan : witness.ProgramWitness) (external : Exports)
+    (funIndex : Option CoreToFullSsa.FunIndexTable) : Prop where
   /-- [O] `OPT-FOLD-STAGE` (Front K2 / Front K): `opt_begin`, `opt_fold` and its cleanup.
   (i) fold_function, prune, merge, dce: input facts, K2 rows 1–4. (ii) schedule (Route B, or
   Route C milestone 0: the `swap` lemma). -/
   foldStage : ∀ {stats}, opt.optimize_program_with_stats p plan = ok (.Ok (q, stats)) →
     ∀ execution : OptimizerPrefix.Execution p plan q stats,
-      StageResumable runtime external p execution.foldChecked.p
+      StageResumable runtime external funIndex p execution.foldChecked.p
   /-- [O] `OPT-INLINE-STAGE`: `opt_inline_tco`. (i) tco, bsm hoist: K2 rows 5–6. (ii) inline
   (Route B v2: callee unfolding). -/
   inlineStage : ∀ {stats}, opt.optimize_program_with_stats p plan = ok (.Ok (q, stats)) →
     ∀ execution : OptimizerPrefix.Execution p plan q stats,
-      StageResumable runtime external execution.foldChecked.p execution.inlineChecked.p
+      StageResumable runtime external funIndex execution.foldChecked.p execution.inlineChecked.p
   /-- [O] `OPT-SROA-STAGE`: `opt_sroa_dualabi`. (i) sroa: K2 row 7. (ii) dual_abi, redirect_all
   (Route B v2: ABI contract, wrapper unfolding). -/
   sroaStage : ∀ {stats}, opt.optimize_program_with_stats p plan = ok (.Ok (q, stats)) →
     ∀ execution : OptimizerPrefix.Execution p plan q stats,
-      StageResumable runtime external execution.inlineChecked.p execution.specializationChecked.p
+      StageResumable runtime external funIndex execution.inlineChecked.p
+        execution.specializationChecked.p
   /-- [O] `OPT-ROUNDS-FINISH-STAGE`: the scalar rounds and `opt_finish`. (i) scalar fold, unbox,
   peephole, gvn, licm, sink: K2 rows 8–14. (ii) spec_loops (Route B v1), spec_return (Route B v3:
   function contracts), remat (Route B v0), unroll (Route B v1). (c) forward
   (`ForwardAlias.forward_sound`, recorded finish mode only). -/
   finishStage : ∀ {stats}, opt.optimize_program_with_stats p plan = ok (.Ok (q, stats)) →
     ∀ execution : OptimizerPrefix.Execution p plan q stats,
-      StageResumable runtime external execution.prepared.p q
+      StageResumable runtime external funIndex execution.prepared.p q
 
 /-! ## All open obligations of one compilation -/
 
@@ -255,7 +265,7 @@ structure OpenObligations (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
   /-- [W] The linked lifted program. -/
   lifted : LiftSsaExt.Program
   /-- [O] `LIFT-LINK` (lifter line): the lifter's output links. -/
-  liftLinks : LiftSsaExt.program st.core (linkExternal model.link) = some lifted
+  liftLinks : LiftSsaExt.program st.core (linkExternal model.link) (some st.funIndex) = some lifted
   /-- [W] The linked entry state of each booted call. -/
   linkedStart : ExportedCall → Process World → State World
   /-- [O] `LIFT-HOP` (lifter line / Front C): from each booted entry, the lifted program refines the
@@ -278,7 +288,7 @@ structure OpenObligations (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
   input : FullSsa.Program
   /-- [O] `OPT-IN-LINK` (Front K / lifter line): the lifter output is in the domain of the
   full-form translation `CoreToFullSsa.programExt`. -/
-  inputLinks : CoreToFullSsa.programExt st.core (linkExternal model.link) = some input
+  inputLinks : CoreToFullSsa.programExt st.core (linkExternal model.link) (some st.funIndex) = some input
   /-- [O] `LIFT-PROJECT` (Front C, part of L1): the lifter's rows, projected to `FullSsa`, are
   the full-form translation of the lifter output (`project lifted = input`, i.e.
   `programExt = project ∘ LiftSsaExt.program`). Inside the domain of the reference translation
@@ -300,7 +310,7 @@ structure OpenObligations (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
   unchanged (`OptimizeStep`), and the optimizer hop is the identity there
   (`StageResumable.refl inputLinks`, in `OpenObligations.chain`). -/
   optimizer : certified mode = false → OptimizerParts model.runtime st.core st.optimized plan
-    (linkExternal model.link)
+    (linkExternal model.link) (some st.funIndex)
   -- Backend: lower_rt, instruction selection, GC, encoding (C2, V2, Front B, B2)
   /-- [S] The backend pieces stated on the actual `lower_rt` / `mach` outputs and image. -/
   backend : BackendParts isa reds model block st img obj (linkExternal model.link)
@@ -318,8 +328,9 @@ structure OpenObligations (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
 /-- The stages chain into one resumable refinement of the optimizer's input by its output. -/
 theorem OptimizerParts.refines {runtime : Runtime World} {p q : ssa.SsaProgram}
     {plan : witness.ProgramWitness} {external : Exports}
-    (parts : OptimizerParts runtime p q plan external)
-    (ran : opt.optimize_program p plan = ok (.Ok q)) : StageResumable runtime external p q := by
+    {funIndex : Option CoreToFullSsa.FunIndexTable}
+    (parts : OptimizerParts runtime p q plan external funIndex)
+    (ran : opt.optimize_program p plan = ok (.Ok q)) : StageResumable runtime external funIndex p q := by
   unfold opt.optimize_program at ran
   obtain ⟨result, withStats, matched⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp ran
   cases result with
@@ -328,7 +339,7 @@ theorem OptimizerParts.refines {runtime : Runtime World} {p q : ssa.SsaProgram}
     obtain ⟨output, stats⟩ := pair
     cases ok_injective matched
     obtain ⟨execution⟩ := OptimizerPrefix.execution_of_run withStats
-    have prepare : StageResumable runtime external execution.specializationChecked.p
+    have prepare : StageResumable runtime external funIndex execution.specializationChecked.p
         execution.prepared.p := by
       -- the prepare rounds and the checkpoint leave the program unchanged, and `sroaStage`
       -- already lowers it: the stage is the identity (`StageResumable.refl`)
@@ -369,7 +380,8 @@ theorem OpenObligations.chain {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St}
         (FullSsa.step model.runtime (LiftVertical.project obligations.lifted))
         (State.initial point process call.args) (obligations.linkedStart call process) := by
   obtain ⟨s, valid, hs, linked⟩ := obligations.entries call process native booted
-  have optimizerHop : StageResumable model.runtime (linkExternal model.link) st.core st.optimized := by
+  have optimizerHop : StageResumable model.runtime (linkExternal model.link) (some st.funIndex)
+      st.core st.optimized := by
     unfold OptimizeStep at ran
     by_cases bypass : certified mode = true
     · rw [if_pos bypass] at ran
@@ -412,7 +424,7 @@ structure EndToEndObligations (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
       CompileSpec certifiedMode (prod.canonicalOrder raw) target witness
         (alloc.vec.Vec.deref extra) st ∧
       prod.ends.extra_external eR st.low = ok extra ∧
-      prod.Finished certifiedMode eR st.mach target img e1) →
+      prod.Finished certifiedMode eR st.beam st.mach target img e1) →
     DriverAgrees obj img → model.link.names = st.core.atom_table.val →
     OpenObligations isa reds model block certifiedMode st witness img obj
 

@@ -50,6 +50,8 @@ open private singletonArgument_values from BeamcProofs.Sim.BeamToSsa.LiftGuard
 
 variable {World : Type}
 
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+
 private theorem valId_lt (id : ssa.ValId) : id.val < 2 ^ 32 := by scalar_tac
 
 /-- A source step that moves on did not hit a `malformed` primitive (any failure label). -/
@@ -94,7 +96,7 @@ theorem handler_prim_site
     {sop : Prim}
     (lowerOf : ∀ (dsts : alloc.vec.Vec ssa.ValId) (fail : Option ssa.BlockId) (rowBody : LiftSsaExt.Block),
       program.lowerInstr (.ofProgram core) site.fn site.base site.entry.params.val
-        (.Prim dsts op args fail) (CoreToFullSsa.programLink core) = some rowBody →
+        (.Prim dsts op args fail) (CoreToFullSsa.programLink core real.funTable) = some rowBody →
       (fail = none → LiftSsaExt.PrimitiveBlock (.reference sop)
         (args.val.map (CoreToFullSsa.operand site.entry.params.val))
         (dsts.val.map (CoreToFullSsa.slot site.entry.params.val)) none rowBody) ∧
@@ -415,7 +417,7 @@ theorem label_prim_site (argsRead : EdgeArgsRead)
       site.fn.blocks.val[new.val]? = some row → row.params.val = [] →
       LiftSsaExt.exceptionTarget site.fn site.base new = none →
       program.lowerInstr (.ofProgram core) site.fn site.base site.entry.params.val
-        (.Prim dsts op args (some new)) (CoreToFullSsa.programLink core) = some rowBody →
+        (.Prim dsts op args (some new)) (CoreToFullSsa.programLink core real.funTable) = some rowBody →
       rowBody = .reference (.prim ⟨sop, args.val.map (CoreToFullSsa.operand site.entry.params.val),
           dsts.val.map (CoreToFullSsa.slot site.entry.params.val),
           some (CoreToFullSsa.blockPc site.fn site.base new.val)⟩))
@@ -724,7 +726,7 @@ theorem lower_get_record_field_of {program : LiftSsaExt.Program} {core : ssa.Ssa
     {base : Nat} {entry : List ssa.ValId} {argsV : alloc.vec.Vec ssa.ValId} {ref : ssa.RecordRef} {field : U32} :
     ∀ (dsts : alloc.vec.Vec ssa.ValId) (fail : Option ssa.BlockId) (rowBody : LiftSsaExt.Block),
       program.lowerInstr (.ofProgram core) f base entry (.Prim dsts (.GetRecordField ref field) argsV fail)
-        (CoreToFullSsa.programLink core) = some rowBody →
+        (CoreToFullSsa.programLink core funIndex) = some rowBody →
       (fail = none → LiftSsaExt.PrimitiveBlock (.reference (.getRecordField (CoreToFullSsa.recordRef ref) field.val))
         (argsV.val.map (CoreToFullSsa.operand entry)) (dsts.val.map (CoreToFullSsa.slot entry)) none rowBody) ∧
       (∀ edge handler, fail = some edge → LiftSsaExt.exceptionTarget f base edge = some handler →
@@ -894,7 +896,7 @@ theorem lower_get_record_field_label {program : LiftSsaExt.Program} {core : ssa.
     ∀ (dsts : alloc.vec.Vec ssa.ValId) (new : U32) (row : ssa.SsaBlock) (rowBody : LiftSsaExt.Block),
       f.blocks.val[new.val]? = some row → row.params.val = [] → LiftSsaExt.exceptionTarget f base new = none →
       program.lowerInstr (.ofProgram core) f base entry (.Prim dsts (.GetRecordField ref field) argsV (some new))
-        (CoreToFullSsa.programLink core) = some rowBody →
+        (CoreToFullSsa.programLink core funIndex) = some rowBody →
       rowBody = .reference (.prim ⟨.getRecordField (CoreToFullSsa.recordRef ref) field.val,
         argsV.val.map (CoreToFullSsa.operand entry), dsts.val.map (CoreToFullSsa.slot entry),
         some (CoreToFullSsa.blockPc f base new.val)⟩) := by
@@ -1035,7 +1037,7 @@ theorem fail_prim_site (argsRead : EdgeArgsRead)
     {sop : Prim}
     (lowerOf : ∀ (dsts : alloc.vec.Vec ssa.ValId) (fail : Option ssa.BlockId) (rowBody : LiftSsaExt.Block),
       program.lowerInstr (.ofProgram core) site.fn site.base site.entry.params.val
-        (.Prim dsts op args fail) (CoreToFullSsa.programLink core) = some rowBody →
+        (.Prim dsts op args fail) (CoreToFullSsa.programLink core real.funTable) = some rowBody →
       (fail = none → LiftSsaExt.PrimitiveBlock (.reference sop)
         (args.val.map (CoreToFullSsa.operand site.entry.params.val))
         (dsts.val.map (CoreToFullSsa.slot site.entry.params.val)) none rowBody) ∧
@@ -1047,7 +1049,7 @@ theorem fail_prim_site (argsRead : EdgeArgsRead)
       site.fn.blocks.val[new.val]? = some row → row.params.val = [] →
       LiftSsaExt.exceptionTarget site.fn site.base new = none →
       program.lowerInstr (.ofProgram core) site.fn site.base site.entry.params.val
-        (.Prim dsts op args (some new)) (CoreToFullSsa.programLink core) = some rowBody →
+        (.Prim dsts op args (some new)) (CoreToFullSsa.programLink core real.funTable) = some rowBody →
       rowBody = .reference (.prim ⟨sop, args.val.map (CoreToFullSsa.operand site.entry.params.val),
           dsts.val.map (CoreToFullSsa.slot site.entry.params.val),
           some (CoreToFullSsa.blockPc site.fn site.base new.val)⟩))
@@ -1166,7 +1168,7 @@ theorem lower_put_record_of {program : LiftSsaExt.Program} {core : ssa.SsaProgra
     (ext : CoreToFullSsa.putRecordExt (.ofProgram core) ref create (keys.val.map (·.val)) = some sop) :
     ∀ (dsts : alloc.vec.Vec ssa.ValId) (fail : Option ssa.BlockId) (rowBody : LiftSsaExt.Block),
       program.lowerInstr (.ofProgram core) f base entry (.Prim dsts (.PutRecord ref create keys) argsV fail)
-        (CoreToFullSsa.programLink core) = some rowBody →
+        (CoreToFullSsa.programLink core funIndex) = some rowBody →
       (fail = none → LiftSsaExt.PrimitiveBlock (.reference sop)
         (argsV.val.map (CoreToFullSsa.operand entry)) (dsts.val.map (CoreToFullSsa.slot entry)) none rowBody) ∧
       (∀ edge handler, fail = some edge → LiftSsaExt.exceptionTarget f base edge = some handler →
@@ -1204,7 +1206,7 @@ theorem lower_put_record_label {program : LiftSsaExt.Program} {core : ssa.SsaPro
     ∀ (dsts : alloc.vec.Vec ssa.ValId) (new : U32) (row : ssa.SsaBlock) (rowBody : LiftSsaExt.Block),
       f.blocks.val[new.val]? = some row → row.params.val = [] → LiftSsaExt.exceptionTarget f base new = none →
       program.lowerInstr (.ofProgram core) f base entry (.Prim dsts (.PutRecord ref create keys) argsV (some new))
-        (CoreToFullSsa.programLink core) = some rowBody →
+        (CoreToFullSsa.programLink core funIndex) = some rowBody →
       rowBody = .reference (.prim ⟨sop, argsV.val.map (CoreToFullSsa.operand entry),
         dsts.val.map (CoreToFullSsa.slot entry), some (CoreToFullSsa.blockPc f base new.val)⟩) := by
   intro dsts new row rowBody found empty plain lowered

@@ -214,9 +214,9 @@ theorem lower_instruction_substitution_for_reads {f : ssa.SsaFunction} {base : N
   case' MakeFun.refl dst fn args replaced =>
     apply congrArg (fun (cont : (ssa.SsaFunction × Nat) → Option Block) => (do let named ← link.callee fn; cont named : Option Block))
     funext named
-    apply congrArg (fun (cont : LocalFunEntry → Option Block) => (do let closure ← link.funs named.1.mod_atom.val fn.val; cont closure : Option Block))
+    apply congrArg (fun (cont : LocalFunEntry → Option Block) => (do let closure ← link.funs named.1.mod_atom.val (link.closureKey named.1.mod_atom.val fn.val); cont closure : Option Block))
     funext closure
-    let op := Prim.makeFun (.local named.1.mod_atom.val fn.val closure.signature.arity)
+    let op := Prim.makeFun (.local named.1.mod_atom.val (link.closureKey named.1.mod_atom.val fn.val) closure.signature.arity)
     change (if closure.signature.captures = args.slice.val.length then
         some (operationImpl entry op dst (replaced.val.map (operand entry)) none) else none) =
       (if closure.signature.captures = args.slice.val.length then
@@ -366,6 +366,8 @@ structure ReferenceLinkRelocation (layout : PcLayout) (source target : ssa.SsaFu
   exports : targetLink.exportId = link.exportId
   closures : funSignatures targetLink.funs = funSignatures link.funs
   literals : targetLink.literal = link.literal
+  /-- Both links key closures alike (`Link.funIndex`). -/
+  funIndex : targetLink.funIndex = link.funIndex := by rfl
 
 /-- The concrete data read by reference lowering at one relocated function.
 This is a relation on linker tables and CoreSSA headers. -/
@@ -382,12 +384,14 @@ structure ReferenceRelocation (layout : PcLayout) (source target : ssa.SsaFuncti
   exports : targetLink.exportId = link.exportId
   closures : funSignatures targetLink.funs = funSignatures link.funs
   literals : targetLink.literal = link.literal
+  /-- Both links key closures alike (`Link.funIndex`). -/
+  funIndex : targetLink.funIndex = link.funIndex := by rfl
 
 theorem ReferenceRelocation.linkRelocation {layout : PcLayout} {source target : ssa.SsaFunction}
     {base relocated : Nat} {link targetLink : Link}
     (moved : ReferenceRelocation layout source target base relocated link targetLink) :
     ReferenceLinkRelocation layout source target link targetLink :=
-  ⟨moved.moduleAtom, moved.callees, moved.exports, moved.closures, moved.literals⟩
+  ⟨moved.moduleAtom, moved.callees, moved.exports, moved.closures, moved.literals, moved.funIndex⟩
 
 private theorem referenceRelocatedEdge (layout : PcLayout) {source target : ssa.SsaFunction}
     {base relocated : Nat}
@@ -510,21 +514,24 @@ private theorem ReferenceLinkRelocation.make_fun {layout : PcLayout} {source tar
         (rewriteBlock (layout source.mod_atom.val) id) := by
   have callee := moved.callees idFn
   simp only [Extracted.CoreToFullSsa.instr]
+  have hck : newLink.closureKey = link.closureKey := by
+    funext m i; simp only [Extracted.CoreToFullSsa.Link.closureKey, moved.funIndex]
+  rw [hck]
   generalize link.callee idFn = beforeLookup at callee ⊢
   generalize newLink.callee idFn = afterLookup at callee ⊢
   cases callee with
   | absent => rfl
   | @present original optimized before after modAtom _ _ _ _ _ =>
-    have signature := congrFun (congrFun moved.closures original.mod_atom.val) idFn.val
+    have signature := congrFun (congrFun moved.closures original.mod_atom.val) (link.closureKey original.mod_atom.val idFn.val)
     unfold funSignatures at signature
     simp only [option_bind_some, modAtom]
-    cases earlier : link.funs original.mod_atom.val idFn.val with
+    cases earlier : link.funs original.mod_atom.val (link.closureKey original.mod_atom.val idFn.val) with
     | none =>
-      cases later : newLink.funs original.mod_atom.val idFn.val with
+      cases later : newLink.funs original.mod_atom.val (link.closureKey original.mod_atom.val idFn.val) with
       | none => rfl
       | some _ => simp [earlier, later] at signature
     | some first =>
-      cases later : newLink.funs original.mod_atom.val idFn.val with
+      cases later : newLink.funs original.mod_atom.val (link.closureKey original.mod_atom.val idFn.val) with
       | none => simp [earlier, later] at signature
       | some second =>
         have same : second.signature = first.signature := by simpa [earlier, later] using signature
@@ -592,7 +599,7 @@ private theorem rewriteInstructionExits_make_fun (f : ssa.SsaFunction) (base : N
   | some pair =>
     obtain ⟨original, pc⟩ := pair
     simp only [option_bind_some]
-    cases ready : link.funs original.mod_atom.val idFn.val with
+    cases ready : link.funs original.mod_atom.val (link.closureKey original.mod_atom.val idFn.val) with
     | none => simp
     | some found =>
       simp only [option_bind_some]

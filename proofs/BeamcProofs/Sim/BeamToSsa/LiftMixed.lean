@@ -16,6 +16,8 @@ open BeamcProofs.Opt.Extracted
 open BeamcProofs.Opt.FullPassSound (Segment eraseInternalEvents eraseInternalEvents_append)
 open ProgramSimulation (Steps)
 
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+
 /-- The tables the handler analysis reads and writes: function start,
 effects, block bounds, label table and block entry stacks. -/
 def analysisTables (state : FnLift) :=
@@ -300,7 +302,7 @@ end of its actual retained block. This includes returns and all tail-call
 forms supported by the projection. -/
 theorem LinkedLift.terminal_site {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction}
     (lifted : LinkedLift core f) {external : Exports} {target : LiftSsaExt.Program}
-    (projected : LiftSsaExt.program core external = some target)
+    (projected : LiftSsaExt.program core external funIndex = some target)
     (fits : lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {i : Nat} {original : ssa.SsaBlock}
     (row : lifted.emitted.blocks.val[i]? = some original)
@@ -309,7 +311,7 @@ theorem LinkedLift.terminal_site {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamTo
     ∃ (base : Nat) (dense : U32) (final : ssa.SsaBlock) (entry : List ssa.ValId) (terminal : LiftSsaExt.Block),
       f.blocks.val[dense.val]? = some final ∧
       f.blocks.val.head?.map (·.params.val) = some entry ∧
-      LiftSsaExt.termBlock f base entry original.term (CoreToFullSsa.programLink core) =
+      LiftSsaExt.termBlock f base entry original.term (CoreToFullSsa.programLink core funIndex) =
         some terminal ∧
       target.fetch ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base dense.val + final.instrs.val.length⟩ =
         some terminal := by
@@ -327,7 +329,7 @@ theorem LinkedLift.terminal_site {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamTo
 exception payload is read from the actual linked function's SSA operand. -/
 theorem LinkedLift.raise_site {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction}
     (lifted : LinkedLift core f) {external : Exports} {target : LiftSsaExt.Program}
-    (projected : LiftSsaExt.program core external = some target)
+    (projected : LiftSsaExt.program core external funIndex = some target)
     (fits : lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {i : Nat} {original : ssa.SsaBlock} {tag : U64} {reason : ssa.ValId} {cls : ExcClass}
     (row : lifted.emitted.blocks.val[i]? = some original)
@@ -2914,11 +2916,11 @@ theorem matched_protected_call_from_entry {runtime : Runtime World} {core : ssa.
     finish_callee_entry (width := none) paired span True.intro callee (.cons saved agreement.saved) agreement.process
   exact ⟨beam, raw, final, observed, emitted, agrees⟩
 
-abbrev LinkedBody (program : LiftSsaExt.Program) (core : ssa.SsaProgram) (f : ssa.SsaFunction)
+abbrev LinkedBody (program : LiftSsaExt.Program) (core : ssa.SsaProgram) (funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable) (f : ssa.SsaFunction)
     (base index : Nat) (entry : ssa.SsaBlock) (row : ssa.SsaBlock) :=
   ∀ offset instruction, row.instrs.val[offset]? = some instruction →
     ∃ actual, program.lowerInstr (.ofProgram core) f base entry.params.val instruction
-      (CoreToFullSsa.programLink core) = some actual ∧
+      (CoreToFullSsa.programLink core funIndex) = some actual ∧
       program.fetch ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base index + offset⟩ = some actual
 
 /-- A BEAM try landing consumes the pending payload once. The linked SSA
@@ -3594,14 +3596,14 @@ theorem reachable_rank_congr {left right : List U32} {n : Nat}
 actual emission prefix plus the reduction header, at the original linked base. -/
 theorem FramePlacement.fetch_data_instruction {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : Frame}
     (site : FramePlacement core s t) {program : LiftSsaExt.Program} {external : Exports}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program core external funIndex = some program)
     (located : CoreToFullSsa.ModuleFunctionAt core site.fn site.base)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {instruction : ssa.SsaInstr} {i : Nat}
     (emitted : site.original.instrs.val[site.prefixRow.instrs.val.length + i]? = some instruction)
     (noEdge : ssa.verify.instr_edge instruction = ok none) :
     ∃ body, program.lowerInstr (.ofProgram core) site.fn site.base site.entry.params.val instruction
-      (CoreToFullSsa.programLink core) = some body ∧
+      (CoreToFullSsa.programLink core funIndex) = some body ∧
       program.fetch { t.point with pc := t.point.pc + i } = some body := by
   obtain ⟨visited, _, _, width, _, _, reachable, _, retained⟩ :=
     LiftLayout.compacted_retained_block fits site.lifted.compaction
@@ -3646,7 +3648,8 @@ structure DataStepSite (runtime : Runtime World) (source : LiftGuard.SourceProgr
     (program : LiftSsaExt.Program) {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame) where
   external : Exports
-  projected : LiftSsaExt.program core external = some program
+  funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable
+  projected : LiftSsaExt.program core external funIndex = some program
   uniqueFunctionIds : (core.functions.val.map (fun f => f.id.val)).Nodup
   fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val
   ins : beam.BeamInstr
@@ -5135,7 +5138,7 @@ Each local segment starts and ends at the actual states of the source run. -/
 theorem continuing_trace {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {external : Exports} {target : LiftSsaExt.Program}
     {s t finish : State World} {events : Trace}
-    (_projected : LiftSsaExt.program core external = some target)
+    (_projected : LiftSsaExt.program core external funIndex = some target)
     (agreement : StatesAgree core target s t)
     (run : Steps (LiftGuard.sourceStep runtime source) s events finish)
     (localSimulation : ∀ s t s' tr, StatesAgree core target s t →
@@ -5158,7 +5161,7 @@ protected continuations, unwinds, and linked landing segments. -/
 theorem continuing_local_trace {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {external : Exports} {target : LiftSsaExt.Program}
     {s t finish : State World} {events : Trace}
-    (projected : LiftSsaExt.program core external = some target)
+    (projected : LiftSsaExt.program core external funIndex = some target)
     (agreement : StatesAgree core target s t)
     (run : Steps (LiftGuard.sourceStep runtime source) s events finish)
     (coverage : ∀ s t s' tr, StatesAgree core target s t →

@@ -107,7 +107,7 @@ theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image} {code : List Std.U
         BinsSeparated Sim.F0.AbiWitness.abiReal (x86BootState Sim.F0.AbiWitness.abiReal i.prog g x proc lo top))
     (ahead : ∀ call process s0 (lowered : FullSsa.Program) point,
       Opt.Extracted.CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
-        (linkExternal model.link) = some lowered →
+        (linkExternal model.link) (some st.funIndex) = some lowered →
       call.entry lowered = some point →
       SafeFrom (FullSsa.step model.runtime lowered) (State.initial point process call.args) →
       MachBoot i st call process s0 →

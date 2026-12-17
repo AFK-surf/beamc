@@ -210,6 +210,11 @@ structure Image where
   loader reads (`LoadsImage.booting` boots with it, `META-LOAD`); `DriverAgrees` ties it to the
   compiled image. -/
   funs : FunSignatures := fun _ _ => none
+  /-- The object's linked local fun rows with their FunT indices (`IMAGE-DATA`,
+  `localFunIndexedRows`): `((xentry, num_free, mod_atom), new_index)`, the rows beamrt's
+  `program::local_fun` looks a closure's x-entry up in (`Image.funIndexOf`, FUNINDEX-OF-IMAGE).
+  `DriverAgrees` ties it to the compiled image. -/
+  localFuns : List ((Nat × Nat × Nat) × Nat) := []
   /-- The text offset of `beamc_xret` (`SYM_XRET`), the return trampoline of the boot frame and of
   x-entry calls; `none` if the object defines no such symbol. -/
   xret : Option Nat := none
@@ -337,20 +342,67 @@ noncomputable def localFunRows (out : BeamcCore.Verify.encode.CompiledProgram) :
       else none
   else none
 
-/-- The local fun signature table of a compiled program (`IMAGE-DATA`, `Image.funs`): the closure
-of function `fid` of module `m` the runtime finds in the linked local fun rows (`localFunRows`,
-`tailFuns`), with `n` free variables and the function's arity less `n` user arguments. -/
+/-- The FunT index (`new_index`, bytes 20..24) of each of the `rows` local fun rows from byte
+`first` of `t`, in row order (`closure_rows::check_linked_indices` reads it at `at + 20`). -/
+def rowIndicesOf (t : List Std.U8) (first rows : Nat) : List Nat :=
+  (List.range rows).map fun r => rdv t (first + 28 * r + 20)
+
+/-- The local fun rows of the reflection tail `t` with each row's FunT index (`rowsOf` zipped with
+`rowIndicesOf`), read as `tailRowsOf` reads them. -/
+noncomputable def tailIndexedRowsOf (t : List Std.U8) (lf : Bool) :
+    Option (List ((Nat × Nat × Nat) × Nat)) :=
+  open Classical in
+  if hb : t.length ≤ Usize.max then
+    if hp : ∃ p : Std.Usize × Std.Usize,
+        BeamcCore.Orch.closure_rows.table_rows (Slice.from t hb) lf = ok (some p) then
+      some ((rowsOf t hp.choose.1.val hp.choose.2.val).zip
+        (rowIndicesOf t hp.choose.1.val hp.choose.2.val))
+    else none
+  else none
+
+/-- **The local fun rows of a compiled program's `.rodata` with their FunT indices**, read as
+`localFunRows` reads them. -/
+noncomputable def localFunIndexedRows (out : BeamcCore.Verify.encode.CompiledProgram) :
+    Option (List ((Nat × Nat × Nat) × Nat)) :=
+  open Classical in
+  if h : ∃ ab : Std.Usize × Std.Usize,
+      BeamcCore.Verify.encode.verify.meta.table out beamc_core.abi.SYM_EXPORT_TABLE = ok (.Ok ab) then
+    match rdLe32 out.rodata.val (h.choose.1.val + 4) with
+    | none => none
+    | some fmt =>
+      if fmt / 2 ^ 31 = 1 then
+        tailIndexedRowsOf (out.rodata.val.drop (h.choose.1.val + (fmt % 2 ^ 31 - fmt % 8))) (fmt % 8 = 1)
+      else none
+  else none
+
+/-- The local fun signature table of a compiled program (`IMAGE-DATA`, `Image.funs`), keyed as the
+runtime names a closure: by module atom `m` and FunT index `index` (`new_index`, the identity
+`beamrt_make_fun` gives a closure, `FunRef.local m index`). The first linked local fun row of module
+`m` with FunT index `index` (`localFunIndexedRows`), with `n` free variables, and the function whose
+x-entry the row names, its arity less `n` user arguments. -/
 noncomputable def programFuns (out : BeamcCore.Verify.encode.CompiledProgram) : FunSignatures :=
-  fun m fid => do
-    let rows ← localFunRows out
-    let n ← tailFuns out.funcs.val rows m fid
-    let cf ← out.funcs.val[fid]?
-    pure ⟨cf.arity.val - n, n⟩
+  fun m index => do
+    let rows ← localFunIndexedRows out
+    let row ← rows.find? fun r => r.1.2.2 == m && r.2 == index
+    let cf ← out.funcs.val.find? fun cf => cf.xentry.val != 0 && cf.xentry.val == row.1.1
+    pure ⟨cf.arity.val - row.1.2.1, row.1.2.1⟩
 
 /-- **The certified run's image**: the validated `CompiledProgram` (`finish_checked`'s output)
 read as an `Image`. -/
 noncomputable def Image.ofProgram (out : BeamcCore.Verify.encode.CompiledProgram) : Image :=
-  { Image.ofCompiled (CompiledTables.ofProgram out) with funs := programFuns out }
+  { Image.ofCompiled (CompiledTables.ofProgram out) with
+    funs := programFuns out
+    localFuns := (localFunIndexedRows out).getD [] }
+
+/-- **The FunT index of function `g`'s closures in the object** (FUNINDEX-OF-IMAGE): the
+`new_index` of the linked local fun row at `g`'s x-entry (`Image.funcs`), as beamrt's
+`program::local_fun` finds it (its key is `(x-entry offset, nfree)`; a lambda has one free count,
+and `check_linked_indices` fixed every row's index and free count to the FunT's,
+`LinkedRowsChecked`). `none` when `g` is no lambda of the object. -/
+def Image.funIndexOf (obj : Image) (g : Nat) : Option Nat := do
+  let f ← obj.funcs[g]?
+  let row ← obj.localFuns.find? fun r => r.1.1 == f.1
+  pure row.2
 
 /-- The production functions that are not extracted yet, as explicit parameters of the
 top-level theorem. Each stands for one Rust function; that it *is* that function is a `META`
@@ -401,15 +453,29 @@ noncomputable def Production.compileProgram (prod : Production) (mode : Std.U64)
   if h : ∃ out e, BeamcCore.Orch.compile_program_with listModules prod.ends raw target witness
       mode prod.ends0 = ok (.Ok out, e) then some (Image.ofProgram h.choose) else none
 
+/-- **The linked local fun rows were checked against the FunT** (`compile_program_with` after
+`finish_checked`, FUNINDEX-OF-IMAGE / IMAGE-FUNS, fail closed): the FunT index and free-count tables
+of the Mach program's functions (`fun_keys`, `fun_index_table` on the lifted beam program) and
+`check_linked_indices` of `out`'s rows against them returned `true`. -/
+def LinkedRowsChecked (beam : BeamcCore.Lift.beam.BeamProgram)
+    (mach : BeamcCore.Mach.mach.PhysMachProgram) (out : BeamcCore.Verify.encode.CompiledProgram) :
+    Prop :=
+  ∃ keys fi ff, BeamcCore.Orch.fun_keys mach = ok keys ∧
+    BeamcCore.Orch.ssa.program.fun_index_table beam (alloc.vec.Vec.deref keys) = ok (.Ok (fi, ff)) ∧
+    BeamcCore.Orch.closure_rows.check_linked_indices out (alloc.vec.Vec.deref fi)
+      (alloc.vec.Vec.deref ff) = ok true
+
 /-- The end of a `compile_program_with` run in build mode `mode` at the production ends, from the
 ends' state `eR` after every module: `finish_checked` (the ends' encoding of `mach`, validated by
 the extracted `verify_encoded_layout`, in the certified build `verify_encoded_layout_certified`, and the reflection table linked by the extracted `link_reflection`)
-returned `out`, and `img` is `out` read as an `Image` (`Image.ofProgram`, fixed). -/
+returned `out`, `img` is `out` read as an `Image` (`Image.ofProgram`, fixed), and `out`'s linked
+local fun rows passed `check_linked_indices` (`LinkedRowsChecked`). -/
 def Production.Finished (prod : Production) (mode : Std.U64) (eR : prod.Ends)
+    (beam : BeamcCore.Lift.beam.BeamProgram)
     (mach : BeamcCore.Mach.mach.PhysMachProgram) (target : Target) (img : Image) (e1 : prod.Ends) :
     Prop :=
   ∃ out, BeamcCore.Orch.finish_checked prod.ends eR mach target (certified mode) = ok (.Ok out, e1) ∧
-    img = Image.ofProgram out
+    img = Image.ofProgram out ∧ LinkedRowsChecked beam mach out
 
 /-- A contiguous byte sequence at an address (`X86BytesAt` for any architecture). -/
 def BytesAt (code : List Std.U8) (pc : Nat) (bs : List Std.U8) : Prop :=

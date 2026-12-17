@@ -420,6 +420,7 @@ extract_lift() {
     --start-from crate::ssa::program::lift_planned \
     --start-from crate::ssa::program::lift_finish \
     --start-from crate::ssa::program::check_narrow \
+    --start-from crate::ssa::program::fun_index_table \
     --dest-file "$llbc") >"$log" 2>&1 || { cat "$log" >&2; return 1; }
   rm -rf "$raw"
   if ! aeneas -backend lean -split-files -no-progress-bar -sequential -dest "$raw" \
@@ -524,6 +525,7 @@ extract_orch() {
     --opaque crate::beam::take_reflection_chunks \
     --opaque crate::ssa::program::lift_program \
     --opaque crate::ssa::program::check_narrow \
+    --opaque crate::ssa::program::fun_index_table \
     --opaque crate::opt::wf::check_program \
     --opaque crate::opt::optimize_program \
     --opaque crate::lower_rt::lower_program_mode \

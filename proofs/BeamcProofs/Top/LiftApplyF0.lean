@@ -93,6 +93,7 @@ theorem applyTailF0 (unique : UniqueIds) (fits : PlacementFits) (types : EntryTy
     omega
   let cursor : LiftB0Apply.ApplyTailCursor folded lifted (s := s) (t := t) site :=
     { external := linkExternal real.link
+      funIndex := real.funTable
       projected := setting.links
       uniqueFunctionIds := unique core real
       fits := fits runtime core real lifted folded s.frame t.frame setting site

@@ -119,7 +119,8 @@ theorem _root_.BeamcProofs.Top.NativeSimulation.stripUpTo_related {St W : Type}
 
 /-- **`BackendSim.simulates` on F0**, from the two hops (ends up to exit stack traces). -/
 theorem f0_backend_simulates
-    (ok : HopOk World Arch.x86 abi prog cert p lowered thunkOf unpack exportOf)
+    {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+    (ok : HopOk World Arch.x86 abi prog cert p funIndex lowered thunkOf unpack exportOf)
     (outer : FirstHop isa reds model obj abi prog thunkOf unpack exportOf)
     (bootStart : BootStart model obj abi prog cert lowered thunkOf unpack exportOf outer) :
     ∀ call process native, model.boot obj call process native → ∀ point,
@@ -136,7 +137,8 @@ theorem f0_backend_simulates
 /-- **`BackendSim.progress` on F0** (in the shape of `simulates`: from the lowered entry, under the
 lowered program's safety), from the two hops. -/
 theorem f0_backend_progress
-    (ok : HopOk World Arch.x86 abi prog cert p lowered thunkOf unpack exportOf)
+    {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+    (ok : HopOk World Arch.x86 abi prog cert p funIndex lowered thunkOf unpack exportOf)
     (traces : TraceReprTotal abi)
     (funcs : prog.funcs = f0Funcs)
     (outer : FirstHop isa reds model obj abi prog thunkOf unpack exportOf)

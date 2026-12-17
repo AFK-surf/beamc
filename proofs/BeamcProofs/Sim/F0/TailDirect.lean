@@ -132,7 +132,8 @@ structure BootOk (arch : Arch) (abi : Abi) (prog : Prog) (s0 : MachEv.State W) (
     (process.mailbox.messages.map (·.value))
 
 variable {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {bootSp : BitVec 64}
-  {p : ssa.SsaProgram} {code : FullSsa.Program} {runtime : Runtime W}
+  {p : ssa.SsaProgram} {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+  {code : FullSsa.Program} {runtime : Runtime W}
   {thunkOf : Nat → Option ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
   {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {stop : MachEv.State W → Prop}
 
@@ -142,7 +143,7 @@ variable {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {bootSp : BitVec 
 `entry_body`) runs to the first row's boundary, where `MachRel` relates it to the source's state
 after `step`: the instance that the source step `t → t0` began completes there. When the template
 is empty, `u0` itself is that boundary. -/
-theorem entry_done (ok : HopCore W arch abi prog cert p code thunkOf unpack exportOf)
+theorem entry_done (ok : HopCore W arch abi prog cert p funIndex code thunkOf unpack exportOf)
     (rKept : ∀ {m : MachEv.State W} {t' : FullMachine.State W},
       HopR arch abi prog cert bootSp runtime code m t' →
         MachEv.StoreKept abi prog m ∧ MachEv.RetKept arch prog m ∧
@@ -292,7 +293,7 @@ variable {s : MachEv.State W} {t : FullMachine.State W} {fc : FuncCert}
 /-- **`tail_direct`, top level.** The moves, the frame exit and `TailJmpFunc callee`; every
 post-state of the tail jump is the callee's boot state, from which its entry template completes
 the instance at its first boundary, the source having stepped into the callee's entry frame. -/
-theorem flight_tailDirect (ok : HopCore W arch abi prog cert p code thunkOf unpack exportOf)
+theorem flight_tailDirect (ok : HopCore W arch abi prog cert p funIndex code thunkOf unpack exportOf)
     (hHalt : ∀ m, Halts arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m → stop m)
     (hEnter : ∀ (u : MachEv.State W) (fr : Std.U32), prog.frameSize u.func ≠ 0 →
       fr.val = prog.frameSize u.func →

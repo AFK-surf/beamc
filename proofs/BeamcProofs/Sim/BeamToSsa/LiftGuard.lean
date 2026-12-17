@@ -977,6 +977,22 @@ theorem source_fetch_reference (runtime : Runtime World) (p : SourceProgram) (s 
   | extended tables code => simp [sourceStep, SourceProgram.tables, State.currentModule,
       show (code s.frame.point.modAtom)[s.frame.point.pc]? = _ from fetched]
 
+theorem source_fetch_tailClosure (runtime : Runtime World) (p : SourceProgram) (s : State World)
+    {fn : FullBeam.Src} {args : List FullBeam.Src} (fetched : p.fetch s.frame.point = some (.tailClosure fn args)) :
+    sourceStep runtime p s = FullBeam.exec runtime p.tables s (.callFun fn args
+      (if s.frame.handlers.isEmpty then .tail else .keep 0)) := by
+  cases p with
+  | reference old => simp [SourceProgram.fetch, Option.map_eq_some_iff] at fetched
+  | extended tables code => simp [sourceStep, SourceProgram.tables, State.currentModule,
+      show (code s.frame.point.modAtom)[s.frame.point.pc]? = _ from fetched]
+
+theorem source_fetch_missingClosure (runtime : Runtime World) (p : SourceProgram) (s : State World)
+    (fetched : p.fetch s.frame.point = some .missingClosure) : sourceStep runtime p s = .stuck := by
+  cases p with
+  | reference old => simp [SourceProgram.fetch, Option.map_eq_some_iff] at fetched
+  | extended tables code => simp [sourceStep, State.currentModule,
+      show (code s.frame.point.modAtom)[s.frame.point.pc]? = _ from fetched]
+
 /-- The additive source guard and its two target operations use the same
 decision for any operand value, with independent source and target slots. -/
 theorem type_guard_steps (runtime : Runtime World) (tables : FullSsa.Program)

@@ -45,7 +45,7 @@ theorem cert_stage (runtime : Runtime World) {a b : ssa.SsaProgram} {external : 
     (entryCert : ∀ (linked : A.RuntimeLinked runtime) {fg ff : Frame} {πg πf : Process World}
       (h : ¬ Unchanged a b (certOwner a b fg.point)), CertEntry a b fg ff → proc πg πf →
       ∃ x, RelI (certs linked _ h).C x (ff, πf) (fg, πg)) :
-    StageResumable runtime external a b := by
+    StageResumable runtime external none a b := by
   obtain ⟨exports, funs, atoms⟩ := cert_tables parts ha hb externalOut
   refine StageResumable.of_certified ha hb atoms ?_ ?_ (fun i => ¬ Unchanged a b i) certs exports
     funs (fun i h => cert_relocParts parts nonempty' ids runtime ha hb externalOut (not_not.mp h))

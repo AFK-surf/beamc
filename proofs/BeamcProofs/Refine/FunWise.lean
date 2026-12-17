@@ -135,16 +135,17 @@ variable {World : Type}
 /-- **A stage from a frame simulation** of its lowered programs, related at every valid exported
 entry. -/
 theorem StageResumable.ofFrameSim {runtime : Runtime World} {external : Exports}
+    {funIndex : Option CoreToFullSsa.FunIndexTable}
     {a b : BeamcCore.Opt.ssa.SsaProgram} {A B : FullSsa.Program}
-    (ha : CoreToFullSsa.programExt a external = some A)
-    (hb : CoreToFullSsa.programExt b external = some B)
+    (ha : CoreToFullSsa.programExt a external funIndex = some A)
+    (hb : CoreToFullSsa.programExt b external funIndex = some B)
     (atoms : B.atomTable = A.atomTable) (sigs : funSignatures B.funs = funSignatures A.funs)
     (entries : ∀ call : ExportedCall, (call.entry B).isSome = (call.entry A).isSome)
     (sim : A.RuntimeLinked runtime → FrameSim runtime B A)
     (initial : ∀ (linked : A.RuntimeLinked runtime) (call : ExportedCall) (process : Process World)
       (s t : Point), call.ValidFor A → call.entry A = some s → call.entry B = some t →
       (sim linked).related (State.initial t process call.args) (State.initial s process call.args)) :
-    StageResumable runtime external a b := by
+    StageResumable runtime external funIndex a b := by
   refine ⟨A, B, ha, hb, atoms, sigs, entries, ?_⟩
   intro call process s t linked valid hs ht _
   exact ⟨(sim linked).hop (initial linked call process s t valid hs ht)⟩
@@ -155,11 +156,12 @@ lowered programs is simulated (`sims`, which may rely on the runtime's linking),
 simulation relates its own entries, and every valid exported call enters related entries with the
 same process. -/
 theorem StageResumable.of_funwise {runtime : Runtime World} {external : Exports}
+    {funIndex : Option CoreToFullSsa.FunIndexTable}
     {a b : BeamcCore.Opt.ssa.SsaProgram} {A B : FullSsa.Program}
     {owner : Point → Nat} {proc : Process World → Process World → Prop}
     {Entry : Frame → Frame → Prop}
-    (ha : CoreToFullSsa.programExt a external = some A)
-    (hb : CoreToFullSsa.programExt b external = some B)
+    (ha : CoreToFullSsa.programExt a external funIndex = some A)
+    (hb : CoreToFullSsa.programExt b external funIndex = some B)
     (atoms : B.atomTable = A.atomTable) (sigs : funSignatures B.funs = funSignatures A.funs)
     (entries : ∀ call : ExportedCall, (call.entry B).isSome = (call.entry A).isSome)
     (sims : A.RuntimeLinked runtime → ∀ i, FunSim runtime B A owner proc Entry i)
@@ -169,7 +171,7 @@ theorem StageResumable.of_funwise {runtime : Runtime World} {external : Exports}
     (enters : ∀ (call : ExportedCall) (process : Process World) (s t : Point), call.ValidFor A →
       call.entry A = some s → call.entry B = some t →
       Entry (State.initial t process call.args).frame (State.initial s process call.args).frame) :
-    StageResumable runtime external a b := by
+    StageResumable runtime external funIndex a b := by
   refine StageResumable.ofFrameSim ha hb atoms sigs entries
     (fun linked => FrameSim.ofFunctions (sims linked) (entryIn linked)) ?_
   intro linked call process s t valid hs ht

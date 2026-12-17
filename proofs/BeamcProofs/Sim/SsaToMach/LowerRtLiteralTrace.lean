@@ -725,7 +725,7 @@ theorem apply_moves_stage (runtime : Runtime World)
     {source target : FullSsa.Program}
     (before : CoreToFullSsa.program p external = some source)
     (after : CoreToFullSsa.program (replaceFunction p index output) external = some target) :
-    StageResumable runtime external p (replaceFunction p index output) := by
+    StageResumable runtime external none p (replaceFunction p index output) := by
   obtain ⟨_, _, _, bitmap, _⟩ := LowerRtLiteralPlan.plan_moves large plan
   let policy := literalFilter flags.val
   have layout : functionHeader output = functionHeader input ∧

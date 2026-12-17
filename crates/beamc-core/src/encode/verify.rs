@@ -1801,6 +1801,10 @@ pub fn verify_encoded_layout_certified(
 /// process with `system_limit` while the instance runs on (`MachEv.StackExit`), which the trusted
 /// thunk-return clause cannot express (scope narrowing, `SCOPE_REJECT` `CERTIFIED-NO-GROW`).
 /// The symbol of each is the encoder's (`NativeThunk::func_symbol`), the one source of the names.
+// `thunk makeFun` / `thunk applyFun` (R-RT-MakeFun / R-RT-ApplyFun, the closure rows) stay out
+// until their rows are complete (APPLY-VIA-CALLFUN-MACH, FUNINDEX-OF-IMAGE's runtime half): the
+// FunT switch admits `make_fun3` / `call_fun` / `call_fun2` at the lift, and this gate refuses
+// every object that relocates against them (lead 12-17 04:46).
 const CERTIFIED_RT_THUNKS: [crate::abi_names::native_thunk::NativeThunk; 3] = [
     crate::abi_names::native_thunk::NativeThunk::Yield,
     crate::abi_names::native_thunk::NativeThunk::Raise,

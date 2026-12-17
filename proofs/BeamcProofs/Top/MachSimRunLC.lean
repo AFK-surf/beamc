@@ -58,7 +58,7 @@ theorem entryNoRow_of_run {prod : Production} {raw : List (Slice Std.U8)} {targe
     {arch : Arch} {bootRet : BitVec 64}
     (run : CertifiedRun prod raw target witness st img) (agrees : DriverAgrees obj img)
     (lt : obj.text.length < bootRet.toNat) : objRows arch obj bootRet.toNat = none := by
-  obtain ⟨eR, -, e1, -, -, final, hfin, rfl⟩ := run
+  obtain ⟨eR, -, e1, -, -, final, hfin, rfl, -⟩ := run
   rw [certified_certifiedMode] at hfin
   obtain ⟨out, w, sites, steps, rets, hv, -, htext, -, -, -, -, -, -, hsm, -, -⟩ :=
     finish_checked_ok prod.ends eR st.mach target true final e1 hfin
@@ -86,12 +86,12 @@ theorem entryNoRow_of_run {prod : Production} {raw : List (Slice Std.U8)} {targe
 /-- **The StackMap slots of every function lie in its frame** (`RootsInFrame`), for an instance
 of a certified run: V2's function-level `roots_in_frame` (`FuncChecked.rootsInFrame`) over the
 run's `ProgChecked` for the selected functions; past them a function has no stack roots. -/
-theorem inFrame_of_run {prod : Production} {raw : List (Slice Std.U8)}
+theorem inFrame_of_run {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {prod : Production} {raw : List (Slice Std.U8)}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img : Image}
     {i : MachEvInst} {link : Frontend.Linkage} {lowered : FullSsa.Program}
     (run : CertifiedRun prod raw .LinuxX86_64 witness st img)
     (inst : InstanceOf .LinuxX86_64 st img i)
-    (built : Opt.Extracted.CoreToFullSsa.programExt (lowOf st) (linkExternal link) = some lowered)
+    (built : Opt.Extracted.CoreToFullSsa.programExt (lowOf st) (linkExternal link) funIndex = some lowered)
     (table : BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.OtpBifTableN link st.core.atom_table.val) :
     ∀ g, RootsInFrame i.arch i.prog g := by
   obtain ⟨_, _, _, cs, _, _⟩ := run
@@ -151,18 +151,18 @@ theorem safepointOf_machStackRoots {W : Type} {target : Target} {st : Stages} {i
 /-- **The second hop with K2's first-hop guard** (x86-64), in LV's `live` shape: for every
 certificate the narrow check accepts and every boot state of a certified function, the live hop
 whose related states satisfy `GuardLC` over the object's rows. -/
-theorem machSim_live_glc {W : Type} {st : Stages} {img obj : Image} {literals : Mem}
+theorem machSim_live_glc {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {W : Type} {st : Stages} {img obj : Image} {literals : Mem}
     {bootRet : BitVec 64} {i : MachEvInst} {runtime : Runtime W} {lowered : FullSsa.Program}
     (inst : InstanceOf .LinuxX86_64 st img i)
     (pio : ProgOfImage i.arch obj literals bootRet i.prog (i.tbl W))
     (entryRet : i.prog.entryRet = bootRet)
     (entryNoRow : objRows i.arch obj bootRet.toNat = none)
-    (linked : ∃ e, Opt.Extracted.CoreToFullSsa.programExt (lowOf st) e = some lowered)
+    (linked : ∃ e, Opt.Extracted.CoreToFullSsa.programExt (lowOf st) e funIndex = some lowered)
     (noCmp : ∀ g k, (i.tbl W).calleeAt i.prog g k ≠ some (.rt .BifCmp))
     (inFrame : ∀ g, RootsInFrame i.arch i.prog g)
     (safepointOf : ∀ g k, (i.prog.stackRoots g (k + 1)).isSome →
       (∃ c, (i.tbl W).calleeAt i.prog g k = some c) → SafepointCallAt i.prog g k) :
-    ∀ cert, Checked W i.arch i.abi i.prog cert (lowOf st) lowered i.thunkOf i.unpack i.exportOf →
+    ∀ cert, Checked W i.arch i.abi i.prog cert (lowOf st) funIndex lowered i.thunkOf i.unpack i.exportOf →
     ∀ (s0 : MachEv.State W) f fc (process : Process W) args,
       Init i.arch i.abi i.prog f s0 → cert.funcs s0.func = some fc →
       BootOk i.arch i.abi i.prog s0 fc process args →
@@ -200,13 +200,13 @@ theorem machSim_live_glc {W : Type} {st : Stages} {img obj : Image} {literals : 
 /-- **`MachSimAtBoot` with K2's first-hop guard** (x86-64): `compose_x86_first`'s `mach` for an
 instance the object describes, from LV's boot bridge (`machBoot_wiring`, `machSimAtBoot_of_live`)
 and `machSim_live_glc`. -/
-theorem machSimAtBoot_glc {W : Type} {prod : Production} {raw : List (Slice Std.U8)}
+theorem machSimAtBoot_glc {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {W : Type} {prod : Production} {raw : List (Slice Std.U8)}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img obj : Image}
     {i : MachEvInst} {link : Frontend.Linkage} {lowered : FullSsa.Program} {runtime : Runtime W}
     {literals : Mem} {bootRet : BitVec 64}
     (run : CertifiedRun prod raw .LinuxX86_64 witness st img)
     (inst : InstanceOf .LinuxX86_64 st img i)
-    (built : Opt.Extracted.CoreToFullSsa.programExt (lowOf st) (linkExternal link) = some lowered)
+    (built : Opt.Extracted.CoreToFullSsa.programExt (lowOf st) (linkExternal link) funIndex = some lowered)
     (table : BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.OtpBifTableN link st.core.atom_table.val)
     (pio : ProgOfImage i.arch obj literals bootRet i.prog (i.tbl W))
     (entryRet : i.prog.entryRet = bootRet)

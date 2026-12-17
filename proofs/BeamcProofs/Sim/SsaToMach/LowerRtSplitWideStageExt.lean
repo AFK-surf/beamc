@@ -22,9 +22,9 @@ open Outer Pad Rows3 Congr Twin Sites LinkCongr ProgramLevel Dispatch Step Chain
 variable {p : ssa.SsaProgram} {sl : Usize} {f g u : ssa.SsaFunction}
 
 section
-variable (s : Setup p sl f g u) {external : FullMachine.Exports} {TT UU : FullSsa.Program}
-  (hT : programExt (replaceFunction p sl g) external = some TT)
-  (hU : programExt (replaceFunction p sl u) external = some UU) (ff : FFacts f)
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} (s : Setup p sl f g u) {external : FullMachine.Exports} {TT UU : FullSsa.Program}
+  (hT : programExt (replaceFunction p sl g) external funIndex = some TT)
+  (hU : programExt (replaceFunction p sl u) external funIndex = some UU) (ff : FFacts f)
   (nh : ChainsExt.NoHandlerFail s) (hverify : ssa.verify.verify_code f = ok 0#u8)
   (hd : BeamcProofs.Ssa.HeaderOK f)
   (ids : BeamcProofs.Opt.FullPassSound.Gvn.FunctionIds (replaceFunction p sl u))
@@ -86,7 +86,7 @@ theorem entry_safe : ∀ c, ChainsExt.chainsOf s hT ff runtime c →
 include s hT hU ff nh hverify hd ids exportArity extNone in
 /-- **`T ⊑ U`** on `programExt`. -/
 theorem split_stage_ext :
-    BeamcProofs.Top.StageResumable runtime external (replaceFunction p sl u) (replaceFunction p sl g) := by
+    BeamcProofs.Top.StageResumable runtime external funIndex (replaceFunction p sl u) (replaceFunction p sl g) := by
   have code := splitCodeExt s hT hU ff nh hverify hd ids exportArity extNone runtime
   refine ⟨UU, TT, hU, hT, ?_, ?_, ?_, ?_⟩
   · have tU := hU
@@ -106,10 +106,10 @@ end
 
 /-- **`split_wide_ops` is a resumable stage on `programExt`**: the program with the split function
 refines the original program. -/
-theorem wide_stage_ext (s : Setup p sl f g u) {external : FullMachine.Exports} {S TT UU : FullSsa.Program}
-    (hS : programExt p external = some S)
-    (hT : programExt (replaceFunction p sl g) external = some TT)
-    (hU : programExt (replaceFunction p sl u) external = some UU) (ff : FFacts f)
+theorem wide_stage_ext {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} (s : Setup p sl f g u) {external : FullMachine.Exports} {S TT UU : FullSsa.Program}
+    (hS : programExt p external funIndex = some S)
+    (hT : programExt (replaceFunction p sl g) external funIndex = some TT)
+    (hU : programExt (replaceFunction p sl u) external funIndex = some UU) (ff : FFacts f)
     (nh : ChainsExt.NoHandlerFail s) (hverify : ssa.verify.verify_code f = ok 0#u8)
     (hd : BeamcProofs.Ssa.HeaderOK f)
     (ids : BeamcProofs.Opt.FullPassSound.Gvn.FunctionIds (replaceFunction p sl u))
@@ -117,7 +117,7 @@ theorem wide_stage_ext (s : Setup p sl f g u) {external : FullMachine.Exports} {
       id.val = u.id.val → a = f.param_types.val.length)
     (outside : LowerRtReductionLink.ExternalOutside external f.mod_atom.val)
     {World : Type} (runtime : Runtime World) :
-    BeamcProofs.Top.StageResumable runtime external p (replaceFunction p sl g) := by
+    BeamcProofs.Top.StageResumable runtime external funIndex p (replaceFunction p sl g) := by
   have umod : u.mod_atom = f.mod_atom := by rw [s.uShape]
   have extNone : ∀ n a pc, external u.mod_atom.val n a = .function pc → False :=
     fun n a pc h => outside n a pc (by rw [← umod]; exact h)

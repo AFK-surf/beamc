@@ -11,7 +11,7 @@ open Aeneas Aeneas.Std Result
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim BeamcProofs.Sim.BeamToSsa
 open private extendedModule from BeamcProofs.Sim.BeamToSsa.LiftGuard
-open private exportEntries from BeamcProofs.Frontend.DecodeToFullBeam
+open private exportEntries localFunEntries from BeamcProofs.Frontend.DecodeToFullBeam
 
 private theorem fst_unique {l : List ((Nat × Nat) × Nat)} (nodup : (l.map Prod.fst).Nodup)
     {k : Nat × Nat} {v w : Nat} (hv : (k, v) ∈ l) (hw : (k, w) ∈ l) : v = w := by
@@ -142,6 +142,100 @@ theorem projectSource_export {link : Frontend.Linkage} {m : beamc_core.beam.Beam
         cases exported
         exact core entries hentries (by simpa using nodup) found
       · first | cases exported | (split at exported <;> cases exported)
+    · unfold extendedModule at projected
+      split at projected
+      · cases projected
+      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at projected
+      obtain ⟨_, _, _, _, _, _, _, _, projected⟩ := projected
+      split at projected <;> simp at projected
+
+/-! ### The source closure table (`CALLEE-ENTRY-INDIRECT`, local branch)
+
+Both projections build the closure table from the module's FunT, each entry at the PC of its
+label, so an entry of the table is a FunT entry's, at its label PC. -/
+
+private theorem fun_lookup {ctx : Frontend.Context} :
+    ∀ {fs : List beamc_core.beam.FunEntry} {r : List (Nat × LocalFunEntry)},
+      fs.mapM (fun f => do
+        let pc ← ctx.pc f.label.val
+        return (f.index.val, (⟨pc, ⟨f.arity.val - f.num_free.val, f.num_free.val⟩⟩ : LocalFunEntry))) = some r →
+      ∀ {index : Nat} {e : LocalFunEntry}, r.lookup index = some e →
+        ∃ fe ∈ fs, fe.index.val = index ∧ ctx.pc fe.label.val = some e.pc ∧
+          e.signature = ⟨fe.arity.val - fe.num_free.val, fe.num_free.val⟩
+  | [], r, h, index, e, hl => by
+    simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at h
+    subst h
+    simp at hl
+  | x :: xs, r, h, index, e, hl => by
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq] at h
+    obtain ⟨y, hy, ys, hys, rfl⟩ := h
+    obtain ⟨pc, hpc, rfl⟩ := hy
+    rw [List.lookup_cons] at hl
+    split at hl
+    · rename_i hi
+      obtain rfl := Option.some.inj hl
+      have : index = x.index.val := by simpa using hi
+      subst this
+      exact ⟨x, List.mem_cons_self, rfl, hpc, rfl⟩
+    · obtain ⟨fe, inside, rest⟩ := fun_lookup hys hl
+      exact ⟨fe, List.mem_cons_of_mem _ inside, rest⟩
+
+/-- **The source closure table of a projected module.** An entry at `(modAtom, index)` is the FunT
+entry with that index, at its label's PC, with signature `(arity - num_free, num_free)`. -/
+theorem projectSource_fun {link : Frontend.Linkage} {m : beamc_core.beam.BeamModule}
+    {literals : List (Option FullVal)} {source : LiftGuard.SourceProgram} {ctx : Frontend.Context}
+    (projected : LiftGuard.projectSource link m literals = some source)
+    (context : Frontend.moduleContext link m literals = some ctx)
+    {index : Nat} {e : LocalFunEntry} (found : source.tables.funs ctx.modAtom index = some e) :
+    ∃ fe ∈ m.funs.val, fe.index.val = index ∧ ctx.pc fe.label.val = some e.pc ∧
+      e.signature = ⟨fe.arity.val - fe.num_free.val, fe.num_free.val⟩ := by
+  have ctxModule : ctx.module = m := moduleContext_module context
+  have core : ∀ funs, localFunEntries ctx = some funs → funs.lookup index = some e →
+      ∃ fe ∈ m.funs.val, fe.index.val = index ∧ ctx.pc fe.label.val = some e.pc ∧
+        e.signature = ⟨fe.arity.val - fe.num_free.val, fe.num_free.val⟩ := by
+    intro funs run hit
+    unfold localFunEntries at run
+    rw [← ctxModule]
+    exact fun_lookup run hit
+  cases source with
+  | extended tables code =>
+    unfold LiftGuard.projectSource at projected
+    split at projected
+    · cases projected
+    unfold extendedModule at projected
+    split at projected
+    · cases projected
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at projected
+    obtain ⟨ctx', hctx, rows, _, entries, _, funs, hfuns, projected⟩ := projected
+    rw [context] at hctx
+    obtain rfl := Option.some.inj hctx
+    split at projected
+    · cases projected
+    simp only [Option.pure_def, Option.some.injEq] at projected
+    obtain ⟨rfl, -⟩ := LiftGuard.SourceProgram.extended.inj projected
+    simp only [LiftGuard.SourceProgram.tables] at found
+    simp only [ite_true, ↓reduceIte] at found
+    exact core funs hfuns found
+  | reference p =>
+    unfold LiftGuard.projectSource at projected
+    split at projected
+    · rename_i original reference
+      cases projected
+      unfold Frontend.projectModule at reference
+      split at reference
+      · cases reference
+      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at reference
+      obtain ⟨ctx', hctx, _, _, _, _, funs, hfuns, reference⟩ := reference
+      rw [context] at hctx
+      obtain rfl := Option.some.inj hctx
+      split at reference
+      · cases reference
+      simp only [Option.pure_def, Option.some.injEq] at reference
+      subst reference
+      simp only [LiftGuard.SourceProgram.tables] at found
+      simp only [ite_true, ↓reduceIte] at found
+      exact core funs hfuns found
     · unfold extendedModule at projected
       split at projected
       · cases projected

@@ -110,7 +110,7 @@ def MachExportsImaged : Prop :=
 after `check_exports` matched its export table with `mach.exports` (`finish_checked_exports`). -/
 theorem machExportsImaged : MachExportsImaged := by
   intro prod raw target witness st img run row member
-  obtain ⟨eR, extra, e1, -, -, out, finished, rfl⟩ := run
+  obtain ⟨eR, extra, e1, -, -, out, finished, rfl, -⟩ := run
   exact Option.isSome_iff_exists.mp
     ((BeamcProofs.Top.finish_checked_exports prod.ends eR e1 st.mach target _ out finished).1 row member)
 

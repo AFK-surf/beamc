@@ -137,8 +137,8 @@ theorem fresh_above {eu : ssa.SsaBlock} (heu : u.blocks.val.head? = some eu) {r 
 end
 
 /-- A point of a placed function's rows is in the placement exactly when the function is `u`. -/
-theorem in_range_iff {external : FullMachine.Exports} {UU : FullSsa.Program}
-    (hU : programExt (replaceFunction p sl u) external = some UU) {m : Nat} {h : ssa.SsaFunction}
+theorem in_range_iff {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {external : FullMachine.Exports} {UU : FullSsa.Program}
+    (hU : programExt (replaceFunction p sl u) external funIndex = some UU) {m : Nat} {h : ssa.SsaFunction}
     {c x : Nat} (placed : (h, c) ∈ moduleLayout (replaceFunction p sl u) m) (lo : c ≤ x)
     (hi : x < blockPc h c h.blocks.val.length) :
     In p sl u ⟨m, x⟩ ↔ (h = u ∧ (u, c) ∈ moduleLayout (replaceFunction p sl u) m) := by
@@ -154,11 +154,11 @@ theorem in_range_iff {external : FullMachine.Exports} {UU : FullSsa.Program}
     exact ⟨c, placed, lo, hi⟩
 
 section
-variable (s : Setup p sl f g u) (hverify : ssa.verify.verify_code f = ok 0#u8)
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} (s : Setup p sl f g u) (hverify : ssa.verify.verify_code f = ok 0#u8)
   (hd : BeamcProofs.Ssa.HeaderOK f)
   (ids : BeamcProofs.Opt.FullPassSound.Gvn.FunctionIds (replaceFunction p sl u))
   {external : FullMachine.Exports} {UU : FullSsa.Program}
-  (hU : programExt (replaceFunction p sl u) external = some UU)
+  (hU : programExt (replaceFunction p sl u) external funIndex = some UU)
   {World : Type}
 
 include s hverify hd ids hU in
