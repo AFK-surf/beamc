@@ -1,6 +1,6 @@
 """Read the image's local fun table (`LocalFunEntry` rows) out of an executable built with
 --keep-symbols, without the runtime: the image side of the C16 / C17 index clause.
-usage: funtab-extract.py <exe> <out.json>
+usage: funtab-extract.py <exe> <out.json> [--packed]
 
 The table is where `beamrt::program::register` finds it, read here from the file bytes: the
 export table header (`beamc_export_table`, `TableHeader {count, extra}`) with
@@ -54,7 +54,12 @@ et = syms["beamc_export_table"]
 _, extra = u32s(et, 2)
 # Lean's reading (`Top/OrchLocalFuns.lean` `localFunRows`): reflection bit set, and rows only when
 # `extra % 8 = 1` (LOCAL_FUNS without PACKED / COMPACT); any other image has no table for it
-if not extra & CODE_EXPORT_REFLECTION or extra % 8 != 1:
+# --packed (xrun.sh): also read the rows of an image whose driver packed the reflection blob or
+# compacted the export entries afterwards (obj_startup.rs `pack_reflection` / `pack_exports`): they
+# replace the blob and rewrite `len` / the flag bits, and move the rows after the blob unchanged, so
+# the rows read here are the bytes of the program before packing, the one Lean's localFunRows reads
+PACKED = "--packed" in sys.argv
+if not extra & CODE_EXPORT_REFLECTION or not extra & CODE_EXPORT_LOCAL_FUNS or (extra % 8 != 1 and not PACKED):
     done(None, "export header extra %#x (extra %% 8 = %d): Lean's localFunRows reads no local fun table on this image" % (extra, extra % 8))
 refl = et + (extra & ~CODE_EXPORT_FLAGS & 0xFFFFFFFF)
 modules, blob = u32s(refl, 2)
@@ -72,7 +77,11 @@ for i in range(n):
 # increasing): both are one row only when these hold
 if any(a[0] >= b[0] for a, b in zip(rows, rows[1:])):
     raise SystemExit("local fun rows: x-entries not strictly increasing")
-if len({(r[2], r[4]) for r in rows}) != len(rows):
+dup = len(rows) - len({(r[2], r[4]) for r in rows})
+if dup and not PACKED:
     raise SystemExit("local fun rows: a (mod_atom, new_index) twice")
+if dup:
+    # reported, not fatal under --packed: the x-entry probe looks rows up by (x-entry, num_free)
+    print("funtab: %d rows repeat a (mod_atom, new_index)" % dup)
 print("funtab: export header extra %% 8 = %d" % (extra % 8))
 done(rows)

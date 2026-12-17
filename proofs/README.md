@@ -264,9 +264,10 @@ Reservations, each with its row:
     - **(b1)** `no(binary)`: the whole-program certified build refuses (`ssa_lift`: an
       instruction outside the allowlist, or a fallthrough into a label); `hello-vacuous` 26 on the
       production build (6 rows decided against hello88 by SF's probes, and the 20 TCB-UNTESTED rows
-      not in `HELLO_VACUOUS_EXCLUDED.jsonl`, which fail closed: `U-RT-FUN-ROWS` of #1631 and #1724's
-      `U-N-CLOSED` / `U-RT-SEPARATED` among them; `U-LOAD-NOEXIT` / `U-LOAD-STACK-BOUNDS` closed by
-      xprobe.py reading the Process; #1693, #1724, #1842, 12-17);
+      not in `HELLO_VACUOUS_EXCLUDED.jsonl`, which fail closed: `U-RT-FUN-ROWS` of #1631, #1724's
+      `U-N-CLOSED` / `U-RT-SEPARATED` and #1622's `U-RT-MAP` among them; `U-LOAD-NOEXIT` /
+      `U-LOAD-STACK-BOUNDS` closed by xprobe.py reading the Process, `U-LOAD-HEAP-DECODE` by its walk
+      of the arguments' term graph; #1693, #1724, #1842, 12-17);
     - **(b2)** **1 / 8,285** (`hello:main/0`), `fn_only` 51; module-level refusals in 85 of 88
       modules (literal table 85, on_load, tables, `erlang` module 1) (`b2-census`, #1601, at main
       `ee7ed785`);

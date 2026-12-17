@@ -102,6 +102,29 @@ def atom_names(path):
     except Exception:
         return None
 
+def sep_check(e, stats, add_fail):
+    """C20 (R-RT-SEPARATED: RowSat's Separated and OffInMem for the blocks): at the call's return the
+    young words [young start, heap_limit), the old block, the stack reservation [stack_lo, stack_hi)
+    and the ctx words are pairwise apart, and the old block is readable. Undecided without the
+    layout (no young / stack bounds)."""
+    g = (e.get("post") or {}).get("regions")
+    if not g or "young" not in g or "stack" not in g:
+        stats[(e["callee"], "c20-undecided")] += 1
+        return
+    stats[(e["callee"], "c20")] += 1
+    y = [g["young"][0], max(g["young"][0], g.get("young_limit", g["young"][1]))]
+    parts = {"young": y, "stack": g["stack"], "ctx": g["ctx"]}
+    if g.get("old"):
+        parts["old"] = g["old"]
+    names = sorted(parts)
+    for i, a in enumerate(names):
+        for b in names[i + 1:]:
+            (a0, a1), (b0, b1) = parts[a], parts[b]
+            if a0 < a1 and b0 < b1 and not (a1 <= b0 or b1 <= a0):
+                add_fail("C20 Separated", "%s [%#x, %#x) overlaps %s [%#x, %#x)" % (a, a0, a1, b, b0, b1))
+    if g.get("old_readable") is False:
+        add_fail("C20 OffInMem", "old block [%#x, %#x) not readable" % tuple(g["old"]))
+
 def admitted_builtins():
     """The admitted builtins (`mach_verify::linear::table::ADMITTED`, the runtime gate's list and
     `f0Builtins`): `m:f/a` -> the BIF row's `suspends`."""
@@ -128,9 +151,11 @@ def suspend_keys():
     src = open(p).read() if os.path.exists(p) else ""
     if "RT_ENTRIES" not in src:
         return None
-    rows = re.findall(r"RtEntry \{ key: NativeThunk::(\w+),(.*?)\}", src, re.S)
-    if not rows:
-        print("check.py: RT_ENTRIES present but no row read from %s" % p)
+    rows = re.findall(r"RtEntry \{\s*key:\s*NativeThunk::(\w+),(.*?)\}", src, re.S)
+    n = re.search(r"RT_ENTRIES: \[RtEntry; (\d+)\]", src)
+    # fail closed: as ADMITTED, the rows read must be the array's declared length
+    if not rows or not n or len(rows) != int(n.group(1)):
+        print("check.py: read %d rows of RT_ENTRIES from %s, its type says %s" % (len(rows), p, n.group(1) if n else "nothing"))
         sys.exit(2)
     return {k for k, body in rows if re.search(r"suspends: true", body)}
 
@@ -139,8 +164,15 @@ def direct_bifs():
     import os, re
     p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../crates/beamc-core/src/abi_names/direct_bif.rs")
     src = open(p).read() if os.path.exists(p) else ""
-    return {int(m.group(1)): "%s:%s/%s" % (m.group(2), m.group(3), m.group(4))
+    rows = {int(m.group(1)): "%s:%s/%s" % (m.group(2), m.group(3), m.group(4))
             for m in re.finditer(r'(\d+) => "([^"]+)", "([^"]+)", (\d+);', src)}
+    # fail closed: every `N =>` row line parsed, and the ids are 0..n-1 (the table has no count
+    # constant; its ids are dense)
+    lines = len(re.findall(r'^\s*\d+ => "', src, re.M))
+    if not rows or lines != len(rows) or sorted(rows) != list(range(len(rows))):
+        print("check.py: read %d direct BIF rows of %d row lines from %s (ids dense: %s)" % (len(rows), lines, p, sorted(rows) == list(range(len(rows)))))
+        sys.exit(2)
+    return rows
 
 # rt-rows report columns (one row per MFA reached through a result row's builtin branch)
 RT_COLS = ["mfa", "calls", "returned", "raised", "collected", "switched", "mbox_changed",
@@ -453,6 +485,7 @@ def main():
                 noret[e["callee"]] += 1
                 continue
             c10_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
+            sep_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             if e["callee"] in FUN_ROWS:
                 fun_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)),
                           atoms, fun_ids, funtab=funtab)
@@ -467,6 +500,7 @@ def main():
         cw = lambda c, f: c[off[f] // 8]
         def fail(cl, msg):
             fails[(e["callee"], cl)].append((e["id"], e["site"], msg))
+        sep_check(e, stats, fail)
         # C1
         if row["resumes"] == "next":
             if b["rip"] != e["ra"]:
@@ -655,6 +689,9 @@ def main():
         ks = sorted(k for (cc, k) in stats if cc == c and (k.startswith(pre) or k.startswith("fun-") or k.startswith("funidx-")))
         if ks:
             print("- %s %s: %s" % (pre.upper(), c, ", ".join("%s %d" % (k, stats[(c, k)]) for k in ks)))
+    c20n = sum(v for (c, k), v in stats.items() if k == "c20")
+    c20u = sum(v for (c, k), v in stats.items() if k == "c20-undecided")
+    print("- C20 separation checked at %d returns (undecided %d: no layout)" % (c20n, c20u))
     print("- C10 restores checked %d (undecided %d, slot reused by then %d, frames left another way %d)" % (stats[("c10-restore", "n")], stats[("c10-restore", "undecided")], stats[("c10-restore", "slot reused")], abandoned))
     for c in sorted(set(k[0] for k in stats) - {"c10-restore"}):
         n = stats[(c, "events")]

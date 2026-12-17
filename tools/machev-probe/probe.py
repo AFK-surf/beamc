@@ -561,6 +561,14 @@ class Ret(gdb.Breakpoint):
                         # renders funs by kind only), compared with the applied one by C17
                         fw = tuple_elem(tuple_elem(struct.unpack_from("<Q", ctx, CTXOFF["excReason"])[0], 1, 2), 0, 2)
                         s["fun_out"]["reason_fun"] = fun_cell(fw) if fw is not None else None
+                # C20 (R-RT-SEPARATED, U-RT-SEPARATED): the process's allocations at every return
+                s["regions"] = fun_regions(s["regs"]["r15"])
+                if s["ctx"]:
+                    s["regions"]["young_limit"] = struct.unpack_from("<Q", bytes.fromhex(s["ctx"]), CTXOFF["heapLimit"])[0]
+                ob = s["regions"].get("old")
+                if ob is not None:
+                    # OffInMem for the old block: its first and last words are readable
+                    s["regions"]["old_readable"] = ob[1] <= ob[0] or (rd64(ob[0]) is not None and rd64(ob[1] - 8) is not None)
                 if sym in RESULT_ROWS:
                     s["rt"] = rtstate(s["regs"]["r15"])
                 if sym in RESULT_ROWS and s["ctx"]:

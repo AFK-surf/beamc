@@ -48,8 +48,13 @@ def admitted_mfas():
 
 def direct_bifs():
     src = open(os.path.join(ROOT, "crates/beamc-core/src/abi_names/direct_bif.rs")).read()
-    return {int(m.group(1)): "%s:%s/%s" % (m.group(2), m.group(3), m.group(4))
+    rows = {int(m.group(1)): "%s:%s/%s" % (m.group(2), m.group(3), m.group(4))
             for m in re.finditer(r'(\d+) => "([^"]+)", "([^"]+)", (\d+);', src)}
+    # fail closed as admitted_mfas: every `N =>` row line parsed, ids dense 0..n-1
+    lines = len(re.findall(r'^\s*\d+ => "', src, re.M))
+    if not rows or lines != len(rows) or sorted(rows) != list(range(len(rows))):
+        sys.exit("b3: read %d direct BIF rows of %d row lines" % (len(rows), lines))
+    return rows
 
 def atom_names(exe):
     """`beamc_atom_table` of the image, in the three layouts `beamrt::program::read_atoms` reads."""

@@ -39,8 +39,11 @@ for app in erts kernel stdlib; do ins+=("$otp"/lib/$app-*/ebin/*.beam); done
 LAYOUT_OUT="$out/xlayout.json" gdb -q -batch -x "$here/layout.py" "$out/otpboot-dw.exe" > "$out/xlayout.log" 2>&1 || { cat "$out/xlayout.log"; exit 2; }
 (cd "$out/xwd" && XPROBE_OUT="$out/xentry.jsonl" XPROBE_LAYOUT="$out/xlayout.json" timeout 1200 \
   gdb -q -batch -x "$here/xprobe.py" --args "$out/otpboot.exe" > "$out/xgdb.log" 2>&1)
+# the image's local fun table (entered_valid on argument closures), read from the executable's bytes
+python3 "$here/funtab-extract.py" "$out/otpboot.exe" "$out/xfuntab.json" --packed
 status=0
-python3 "$here/xcheck.py" "$out/xentry.jsonl" --expect boot_entry,beamrt_process_trampoline --expect-layout > "$out/xcheck.txt" || status=$?
+python3 "$here/xcheck.py" "$out/xentry.jsonl" --expect boot_entry,beamrt_process_trampoline --expect-layout --expect-heap \
+  --funtab "$out/xfuntab.json" > "$out/xcheck.txt" || status=$?
 cat "$out/xcheck.txt"
 if [ "$status" -eq 3 ]; then
   echo "::warning title=x-entry check::clause failures at beamrt_call_xentry, see xcheck.txt"
