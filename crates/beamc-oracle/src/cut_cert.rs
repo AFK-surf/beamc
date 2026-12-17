@@ -602,9 +602,9 @@ fn walk_end(
     st.epoch_regs = st.regs.clone();
     let mut cur = Cursor { step: 0, choice: 0 };
     let show_st = |ar: &mut Arena, st: &MState, what: String| {
-        let mem: Vec<String> = st.mem.iter().map(|(a, wd, n)| format!("{}/{}={}", beamc_core::diag::show(ar, *a, 4), wd, beamc_core::diag::show(ar, *n, 3))).collect();
-        let homes: Vec<String> = (0..st.csr_homes.len()).map(|h| { let r = st.csr_homes[h].0; let a = beamc_core::certcheck_mach::csr_home_slot(ar, st, r); format!("r{}:{}", r, if a == NONE { "reg".to_string() } else { "slot".to_string() }) }).collect();
-        let r3: Vec<String> = st.regs.iter().filter(|(r, _)| [3u32, 5, 12, 13].contains(r)).map(|(r, n)| format!("r{}={}", r, beamc_core::diag::show(ar, *n, 3))).collect();
+        let mem: Vec<String> = st.mem.iter().map(|(a, wd, n)| format!("{}/{}={}", *a, wd, *n)).collect();
+        let homes: Vec<String> = (0..st.csr_homes.len()).map(|h| { let r = st.csr_homes[h].0; let a = beamc_core::certcheck_mach::csr_home_slot(st, r, true); format!("r{}:{}", r, if a == NONE { "reg".to_string() } else { "slot".to_string() }) }).collect();
+        let r3: Vec<String> = st.regs.iter().filter(|(r, _)| [3u32, 5, 12, 13].contains(r)).map(|(r, n)| format!("r{}={}", r, *n)).collect();
         eprintln!("    W {} ep={} facts={} homes[{}] {} mem[{}]", what, st.epoch, st.mem_facts, homes.join(" "), r3.join(" "), mem.join(" "));
     };
     if trace {
@@ -955,8 +955,8 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
                     }
                 }
                 if cutdump {
-                    let mem: Vec<String> = st.mem.iter().map(|(a, wd, n)| format!("{}/{}={}", beamc_core::diag::show(&ar, *a, 4), wd, beamc_core::diag::show(&ar, *n, 3))).collect();
-                    let regs: Vec<String> = st.regs.iter().map(|(r, n)| format!("r{}={}", r, beamc_core::diag::show(&ar, *n, 3))).collect();
+                    let mem: Vec<String> = st.mem.iter().map(|(a, wd, n)| format!("{}/{}={}", *a, wd, *n)).collect();
+                    let regs: Vec<String> = st.regs.iter().map(|(r, n)| format!("r{}={}", r, *n)).collect();
                     eprintln!("  R{} seg{} -> cut{} epoch={} regs[{}] mem[{}]", _round, ci, ti, st.epoch, regs.join(" "), mem.join(" "));
                 }
                 let mut here_csr: Vec<(u32, Vec<MachLoc>)> = Vec::new();
