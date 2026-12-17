@@ -1853,5 +1853,5 @@ fn rt_entries_invariants() {
         assert!(e.admitted_cut, "{:?} admitted on Route A but not on the cut route", e.key);
     }
     let cut: Vec<_> = RT_ENTRIES.iter().filter(|e| e.admitted_cut).map(|e| e.key).collect();
-    assert_eq!(cut, [T::Yield, T::GcAlloc, T::Raise, T::ApplyMfaPacked]);
+    assert_eq!(cut, [T::Yield, T::GcAlloc, T::Raise, T::CallBifDirect, T::ApplyMfaPacked]);
 }
