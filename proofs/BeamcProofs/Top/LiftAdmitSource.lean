@@ -62,26 +62,23 @@ theorem sourceImage {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core
   rw [image]
   exact h.image_eq _ _ _ _ _
 
-/-- **`fetchShape`**: an admitted kind is one of six reference shapes. -/
+/-- **`fetchShape`**: an admitted kind is one of six reference shapes or a table select. -/
 theorem fetchShape {si : LiftGuard.SourceInstruction} (h : AdmittedSource si) :
     (∃ pc, si = .reference (.jump pc)) ∨
     (∃ cls reason trace, si = .reference (.raise cls reason trace)) ∨
     (∃ arg, si = .reference (.ret arg)) ∨
     (∃ op args dsts fail, si = .reference (.exec op args dsts fail)) ∨
     (∃ m f args, si = .reference (.callExt m f args .tail)) ∨
-    (∃ target args mode, si = .reference (.callLocal target args mode)) := by
+    (∃ target args mode, si = .reference (.callLocal target args mode)) ∨
+    (∃ select, si = .select select) := by
   cases h with
   | jump pc => exact .inl ⟨_, rfl⟩
   | raiseFunctionClause => exact .inr (.inl ⟨_, _, _, rfl⟩)
   | ret r => exact .inr (.inr (.inl ⟨_, rfl⟩))
   | exec p srcs dsts fail => exact .inr (.inr (.inr (.inl ⟨_, _, _, _, rfl⟩)))
   | callExtTail m f args => exact .inr (.inr (.inr (.inr (.inl ⟨_, _, _, rfl⟩))))
-  | callLocal spc args mode => exact .inr (.inr (.inr (.inr (.inr ⟨_, _, _, rfl⟩))))
-
-/-- An admitted kind is a reference instruction. -/
-theorem reference {si : LiftGuard.SourceInstruction} (h : AdmittedSource si) :
-    ∃ ins, si = .reference ins := by
-  cases h <;> exact ⟨_, rfl⟩
+  | callLocal spc args mode => exact .inr (.inr (.inr (.inr (.inr (.inl ⟨_, _, _, rfl⟩)))))
+  | select instruction => exact .inr (.inr (.inr (.inr (.inr (.inr ⟨_, rfl⟩)))))
 
 end AdmittedSource
 

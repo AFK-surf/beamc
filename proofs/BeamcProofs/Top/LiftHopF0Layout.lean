@@ -19,10 +19,16 @@ open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open BeamcProofs.Ssa (bind_eq_ok)
 open scoped BeamcProofs.Sim.BeamToSsa.LiftF0Rows
 
-/-- An operand `compute_layout` reads only into the X area, if at all. -/
-def SimpleArg : beamc_core.beam.BeamArg → Prop
+/-- An atomic operand `compute_layout` reads only into the X area, if at all. -/
+def SimpleAtom : beamc_core.beam.BeamArg → Prop
   | .Unsigned _ | .Atom _ | .Nil | .LiteralInt _ | .XReg _ | .Label _ => True
   | _ => False
+
+/-- An operand `compute_layout` reads only into the X area, if at all: an atomic one, or one level
+of a list of atomic ones (`max_reg_in` walks the elements). -/
+def SimpleArg : beamc_core.beam.BeamArg → Prop
+  | .List l => ∀ b ∈ l.val, SimpleAtom b
+  | a => SimpleAtom a
 
 private theorem index_some {α : Type} {v : alloc.vec.Vec α} {i : Usize} {x : α}
     (run : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice α) v i = ok x) :
@@ -30,10 +36,10 @@ private theorem index_some {α : Type} {v : alloc.vec.Vec α} {i : Usize} {x : �
   obtain ⟨inside, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ run
   exact List.getElem?_eq_getElem inside
 
-theorem max_reg_in_simple {a : beamc_core.beam.BeamArg} {mx my mf : U32} {r : U32 × U32 × U32}
-    (simple : SimpleArg a) (run : BeamcCore.Lift.ssa.lift.max_reg_in a mx my mf = ok r) :
+theorem max_reg_in_atom {a : beamc_core.beam.BeamArg} {mx my mf : U32} {r : U32 × U32 × U32}
+    (simple : SimpleAtom a) (run : BeamcCore.Lift.ssa.lift.max_reg_in a mx my mf = ok r) :
     mx.val ≤ r.1.val ∧ r.2.1 = my ∧ r.2.2 = mf := by
-  cases a <;> simp only [SimpleArg] at simple <;> rw [BeamcCore.Lift.ssa.lift.max_reg_in] at run
+  cases a <;> simp only [SimpleAtom] at simple <;> rw [BeamcCore.Lift.ssa.lift.max_reg_in] at run
   all_goals first
     | (obtain rfl := (Result.ok_injective run).symm; exact ⟨le_refl _, rfl, rfl⟩)
     | (obtain ⟨i, -, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -42,6 +48,49 @@ theorem max_reg_in_simple {a : beamc_core.beam.BeamArg} {mx my mf : U32} {r : U3
          exact ⟨by scalar_tac, rfl, rfl⟩
        · obtain rfl := (Result.ok_injective run).symm
          exact ⟨le_refl _, rfl, rfl⟩)
+
+theorem max_reg_in_loop_simple {items : alloc.vec.Vec beamc_core.beam.BeamArg}
+    (simple : ∀ b ∈ items.val, SimpleAtom b) :
+    ∀ (n : Nat) (i : Usize) (mx my mf : U32) (r : U32 × U32 × U32),
+      items.val.length - i.val = n →
+      BeamcCore.Lift.ssa.lift.max_reg_in_loop items mx my mf i = ok r →
+      mx.val ≤ r.1.val ∧ r.2.1 = my ∧ r.2.2 = mf := by
+  intro n
+  induction n with
+  | zero =>
+    intro i mx my mf r hn run
+    rw [BeamcCore.Lift.ssa.lift.max_reg_in_loop] at run
+    split at run
+    · rename_i inside
+      have : i.val < items.val.length := by simpa using inside
+      omega
+    · obtain rfl := (Result.ok_injective run).symm; exact ⟨le_refl _, rfl, rfl⟩
+  | succ n ih =>
+    intro i mx my mf r hn run
+    rw [BeamcCore.Lift.ssa.lift.max_reg_in_loop] at run
+    split at run
+    · obtain ⟨ba, hba, run1⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨res, hr, run2⟩ := (bind_eq_ok _ _ _).mp run1
+      obtain ⟨m1, e2, e3⟩ := max_reg_in_atom (simple ba (List.mem_of_getElem? (index_some hba))) hr
+      obtain ⟨mx1, my1, mf1⟩ := res
+      simp only at e2 e3 m1 run2
+      subst e2 e3
+      obtain ⟨i2, hi2, run3⟩ := (bind_eq_ok _ _ _).mp run2
+      have e := UScalar.add_equiv i 1#usize
+      rw [hi2] at e
+      have i2v : i2.val = i.val + 1 := by simp at e; omega
+      obtain ⟨m2, h2, h3⟩ := ih i2 mx1 my1 mf1 r (by omega) run3
+      exact ⟨le_trans m1 m2, h2, h3⟩
+    · obtain rfl := (Result.ok_injective run).symm; exact ⟨le_refl _, rfl, rfl⟩
+
+theorem max_reg_in_simple {a : beamc_core.beam.BeamArg} {mx my mf : U32} {r : U32 × U32 × U32}
+    (simple : SimpleArg a) (run : BeamcCore.Lift.ssa.lift.max_reg_in a mx my mf = ok r) :
+    mx.val ≤ r.1.val ∧ r.2.1 = my ∧ r.2.2 = mf := by
+  cases a with
+  | List items =>
+    rw [BeamcCore.Lift.ssa.lift.max_reg_in] at run
+    exact max_reg_in_loop_simple simple _ 0#usize mx my mf r rfl run
+  | _ => exact max_reg_in_atom (by simpa only [SimpleArg] using simple) run
 
 theorem instruction_layout_loop_simple {ins : beamc_core.beam.BeamInstr} {mx my mf : U32} {k : Usize}
     {out : U16 × alloc.vec.Vec beamc_core.beam.BeamArg × U32 × U32 × U32}

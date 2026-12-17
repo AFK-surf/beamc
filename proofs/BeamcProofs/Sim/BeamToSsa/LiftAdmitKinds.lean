@@ -40,5 +40,8 @@ inductive AdmittedSource : LiftGuard.SourceInstruction → Prop
       AdmittedSource (.reference (.callExt m f args .tail))
   | callLocal (spc : Nat) (args : List FullBeam.Src) (mode : CallMode) (h : mode = .tail ∨ mode = .keep 0) :
       AdmittedSource (.reference (.callLocal spc args mode))
+  /-- `select_val` (59): the extended source's table dispatch (`LiftGuard.decodeSelect`), not a
+  reference instruction. -/
+  | select (instruction : LiftGuard.SourceSelect) : AdmittedSource (.select instruction)
 
 end BeamcProofs.Sim.BeamToSsa.LiftAdmitKinds

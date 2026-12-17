@@ -5,6 +5,8 @@ import BeamcProofs.Top.LiftF0Import
 import BeamcProofs.Top.LiftEdgeLabelLanding
 import BeamcProofs.Sim.BeamToSsa.LiftJumpEdges
 import BeamcProofs.Top.LiftHopF0EntryRow
+import BeamcProofs.Top.LiftB0Select
+import BeamcProofs.Sim.BeamToSsa.LiftSelectLower
 import BeamcProofs.Top.LiftB0TypeTests
 import BeamcProofs.Top.LiftLiteralSite
 
@@ -74,7 +76,7 @@ local macro "placed_start " mem:term : tactic => `(tactic| (
   simp only [LiftAdmit.specLabel, LiftAdmit.specFuncInfo, LiftAdmit.specIntCodeEnd, LiftAdmit.specCall,
     LiftAdmit.specCallLast, LiftAdmit.specCallOnly, LiftAdmit.specReturn, LiftAdmit.specMove,
     LiftAdmit.specCallExtOnly, LiftAdmit.specLine, LiftAdmit.specTestHeap, LiftAdmit.specJump] at op shape
-  obtain ⟨is, ref, pieces⟩ := f0_lowered_reference (List.mem_map.mpr ⟨_, $mem, op.symm⟩) lowered
+  obtain ⟨is, ref, pieces⟩ := f0_lowered_reference (List.mem_map.mpr ⟨_, $mem, op.symm⟩) (by constructor <;> omega) lowered
   obtain ⟨clear, stackClear⟩ :=
     f0Unhandled runtime core real lifted folded entry setting allowed noHandlers empty s reached
   have notStuck := safe_not_stuck safe reached))
@@ -849,7 +851,8 @@ theorem placed_test {o : Nat} (member : o ∈ LiftAdmit.testOpcodes) : PlacedOk 
     s t reached agree site ins first rest instruction found op shape lowered image fetched
   simp only [LiftAdmit.specTest] at op shape
   obtain ⟨is, ref, pieces⟩ :=
-    f0_lowered_reference (List.mem_map.mpr ⟨_, LiftAdmit.mem_test member, op.symm⟩) lowered
+    f0_lowered_reference (List.mem_map.mpr ⟨_, LiftAdmit.mem_test member, op.symm⟩)
+      (by simp only [LiftAdmit.testOpcodes, List.mem_cons, List.not_mem_nil, or_false] at member; constructor <;> omega) lowered
   have notStuck := safe_not_stuck safe reached
   obtain ⟨l, rest', args, nz, len, _⟩ := shape
   simp only [LiftAdmit.testOpcodes, List.mem_cons, List.not_mem_nil, or_false] at member
@@ -1005,10 +1008,105 @@ theorem placed_test {o : Nat} (member : o ∈ LiftAdmit.testOpcodes) : PlacedOk 
       (UScalar.eq_of_val_eq (by rw [op]; rfl)) (not_label op (by decide)) args rfl decoded failPc pieces
       lowered image fetched notStuck
 
+/-- The source image of a `.select` is the `.select` itself (records, closure names and the closure
+tail fold touch only reference instructions). -/
+theorem image_select {core : ssa.SsaProgram} [LiftMixed.ProgOf core] {real : RealLift core} {point : Point}
+    {select : LiftGuard.SourceSelect} {instruction : LiftGuard.SourceInstruction}
+    (image : SourceImage real point (.select select) instruction) : instruction = .select select := by
+  rw [image]
+  simp [LiftIndirect.foldInstruction, LiftSourceNames.canonicalInstruction, LiftSourceNames.resolveRecords]
+
+/-- **A placed `select_val` / `select_tuple_arity`** on an x register with table keys: a continuing site when the source
+continues; it never stops (the select jumps whenever it reads its operands). -/
+theorem placed_select_core {World : Type} (pi : PlacedInputs) {runtime : Runtime World} {core : ssa.SsaProgram}
+    [LiftMixed.ProgOf core] {real : RealLift core} {lifted : LiftSsaExt.Program}
+    {folded : LiftGuard.SourceProgram} {entry s t : State World}
+    (setting : Setting runtime core real lifted folded) (_allowed : F0Only real)
+    (tailBif : F0TailBif real)
+    (safe : SafeFrom (LiftGuard.sourceStep runtime folded) entry)
+    (reached : ProgramSimulation.Reachable (LiftGuard.sourceStep runtime folded) entry s)
+    (site : FramePlacement core s.frame t.frame) {ins : beam.BeamInstr}
+    {first : LiftGuard.SourceInstruction} {rest : List LiftGuard.SourceInstruction}
+    {instruction : LiftGuard.SourceInstruction}
+    (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
+    (op : ins.opcode.val = 59 ∨ ins.opcode.val = 60) {r f : U32} {entries : alloc.vec.Vec beam.BeamArg}
+    (args : ins.args.val = [.XReg r, .Label f, .List entries]) (keys : LiftSelectKeys.SwitchKeys entries.val)
+    (lowered : LiftGuard.lowerSource site.context s.frame.point.pc ins = some (first :: rest))
+    (image : SourceImage real s.frame.point first instruction)
+    (fetched : folded.fetch s.frame.point = some instruction) :
+    PlacedOutcome runtime core lifted folded s t := by
+  have notStuck := safe_not_stuck safe reached
+  obtain ⟨select, decoded, pieces⟩ := LiftSelectLower.lowered_select_val op args lowered
+  simp only [List.cons.injEq] at pieces
+  obtain ⟨rfl, rfl⟩ := pieces
+  have isSelect := image_select image
+  subst isSelect
+  have opcode16 : ins.opcode = 59#u16 ∨ ins.opcode = 60#u16 := by
+    rcases op with op | op
+    · exact .inl (UScalar.eq_of_val_eq (by simpa using op))
+    · exact .inr (UScalar.eq_of_val_eq (by simpa using op))
+  have step := LiftGuard.source_fetch_select runtime folded s fetched
+  refine ⟨fun events s' continues => ?_, fun noNext => ?_⟩
+  · -- the source read its subject
+    have operandIs : select.operand = .reg r.val := by
+      rcases opcode16 with o | o
+      · exact (LiftB0Select.decode_select_val o args decoded).2.2.1
+      · exact (LiftB0Select.decode_select_arity o args decoded).2.2.1
+    rw [step] at continues
+    unfold LiftGuard.SourceSelect.step at continues
+    cases hv : select.operand.read s.frame.regs with
+    | none => simp [hv] at continues
+    | some value =>
+      have read : s.frame.regs r.val = some value := by
+        rw [operandIs] at hv; simpa [FullBeam.Src.read] using hv
+      obtain ⟨stop, stopAt, within⟩ := pi.inputs.inside runtime core real lifted folded s t setting site ins
+        found (by rcases opcode16 with o | o <;> rw [o] <;> with_unfolding_all decide)
+      have regs := pi.inputs.below runtime core real lifted folded s t ins setting site stop stopAt within found
+      have srcRange : r.val < site.state.lay.nx.val := regs (.XReg r) (by simp [args])
+      exact LiftB0Select.select_site setting site (pi.inputs.uniqueIds core real)
+        (pi.inputs.fits runtime core real lifted folded s.frame t.frame setting site) stopAt within found
+        opcode16 args keys srcRange decoded fetched read LiftHopGeneric.edgeArgsRead tailBif.codeFits
+  · -- a select continues or is stuck
+    exfalso
+    cases hstep : LiftGuard.sourceStep runtime folded s with
+    | next e s' => exact noNext e s' hstep
+    | stuck => exact notStuck hstep
+    | done e fin =>
+      rw [step] at hstep
+      unfold LiftGuard.SourceSelect.step at hstep
+      split at hstep
+      · unfold FullMachine.jump at hstep
+        split at hstep <;> cases hstep
+      · cases hstep
+    | blocked e s' =>
+      rw [step] at hstep
+      unfold LiftGuard.SourceSelect.step at hstep
+      split at hstep
+      · unfold FullMachine.jump at hstep
+        split at hstep <;> cases hstep
+      · cases hstep
+
+/-- `select_val` (59) on an x register with table keys: the table dispatch site; never a stop. -/
+theorem placed_selectVal : PlacedOk LiftAdmit.specSelectVal := by
+  intro pi World runtime core _inst real lifted folded entry setting allowed _noApply tailBif noHandlers uncaught empty safe
+    s t reached agree site ins first rest instruction found op shape lowered image fetched
+  obtain ⟨r, f, l, args, _, keys, _⟩ := shape
+  exact placed_select_core pi setting allowed tailBif safe reached site found (.inl op) args
+    (LiftAdmit.Admitted.selectVal_keys keys) lowered image fetched
+
+/-- `select_tuple_arity` (60) on an x register with table keys: the table dispatch site (kind
+`TupleArity`); never a stop. -/
+theorem placed_selectTupleArity : PlacedOk LiftAdmit.specSelectTupleArity := by
+  intro pi World runtime core _inst real lifted folded entry setting allowed _noApply tailBif noHandlers uncaught empty safe
+    s t reached agree site ins first rest instruction found op shape lowered image fetched
+  obtain ⟨r, f, l, args, _, keys, _⟩ := shape
+  exact placed_select_core pi setting allowed tailBif safe reached site found (.inr op) args
+    (LiftAdmit.Admitted.selectVal_keys keys) lowered image fetched
+
 theorem placed_all : ∀ spec ∈ LiftAdmit.admittedSpecs, PlacedOk spec :=
   LiftAdmit.forall_spec placed_label placed_funcInfo placed_intCodeEnd placed_call placed_callLast
     placed_callOnly placed_return placed_move placed_callExtOnly placed_line placed_testHeap placed_jump
-    (fun _ member => placed_test member)
+    placed_selectVal placed_selectTupleArity (fun _ member => placed_test member)
 
 /-- **A placed admitted state** continues as a site or stops as a stop site. -/
 theorem placed_outcome (pi : PlacedInputs) {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram}

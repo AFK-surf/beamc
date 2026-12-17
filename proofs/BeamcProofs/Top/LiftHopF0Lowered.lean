@@ -6,6 +6,7 @@ never decode an admitted opcode), and each opcode lowers to exactly one admitted
 -/
 import BeamcProofs.Top.LiftHopF0
 import BeamcProofs.Sim.BeamToSsa.LiftAdmitKinds
+import BeamcProofs.Sim.BeamToSsa.LiftSelectLower
 
 namespace BeamcProofs.Top.LiftHopGeneric
 
@@ -18,15 +19,19 @@ open private decodeTypeGuardKind from BeamcProofs.Sim.BeamToSsa.LiftGuard
 /-- The extended decoders (`.guard` / `.data` / `.select` / `.raise` / `.trim`) never decode an
 F0 opcode. -/
 theorem f0_extended_none {ctx : Frontend.Context} {ins : beamc_core.beam.BeamInstr}
-    (member : ins.opcode.val ∈ LiftAdmit.admittedSpecs.map LiftAdmit.OpSpec.opcode) :
+    (member : ins.opcode.val ∈ LiftAdmit.admittedSpecs.map LiftAdmit.OpSpec.opcode)
+    (notSelect : ins.opcode.val ≠ 59 ∧ ins.opcode.val ≠ 60) :
     LiftGuard.decodeTypeGuard ctx ins = none ∧ LiftGuard.decodeData ctx ins = none ∧
       LiftGuard.decodeSelect ctx ins = none ∧ LiftGuard.decodeRaise ctx ins = none ∧
       LiftGuard.decodeTrim ins = none := by
   simp only [LiftAdmit.opcodes_eq, List.mem_cons, List.not_mem_nil, or_false] at member
-  rcases member with h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h <;>
-    refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;>
-    simp [LiftGuard.decodeTypeGuard, decodeTypeGuardKind, LiftGuard.decodeData, LiftGuard.decodeSelect,
-      LiftGuard.decodeRaise, LiftGuard.decodeTrim, h]
+  rcases member with h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h <;>
+    first
+    | exact absurd h notSelect.1
+    | exact absurd h notSelect.2
+    | (refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;>
+        simp [LiftGuard.decodeTypeGuard, decodeTypeGuardKind, LiftGuard.decodeData, LiftGuard.decodeSelect,
+          LiftGuard.decodeRaise, LiftGuard.decodeTrim, h])
 
 /-- `lowerSource` of an instruction whose reference lowering succeeds. -/
 theorem lowerSource_of_reference {ctx : Frontend.Context} {pc : Nat} {ins : beamc_core.beam.BeamInstr}
@@ -37,9 +42,9 @@ theorem lowerSource_of_reference {ctx : Frontend.Context} {pc : Nat} {ins : beam
 /-- On an F0 opcode, `lowerSource` succeeds only through the reference lowering. -/
 theorem f0_lowered_reference {ctx : Frontend.Context} {pc : Nat} {ins : beamc_core.beam.BeamInstr}
     {l : List LiftGuard.SourceInstruction} (member : ins.opcode.val ∈ LiftAdmit.admittedSpecs.map LiftAdmit.OpSpec.opcode)
-    (lowered : LiftGuard.lowerSource ctx pc ins = some l) :
+    (notSelect : ins.opcode.val ≠ 59 ∧ ins.opcode.val ≠ 60) (lowered : LiftGuard.lowerSource ctx pc ins = some l) :
     ∃ is, Frontend.lowerInstruction ctx pc ins = some is ∧ l = is.map .reference := by
-  obtain ⟨g, d, sel, r, t⟩ := f0_extended_none (ctx := ctx) member
+  obtain ⟨g, d, sel, r, t⟩ := f0_extended_none (ctx := ctx) member notSelect
   cases hl : Frontend.lowerInstruction ctx pc ins with
   | none => simp [LiftGuard.lowerSource, hl, g, d, sel, r, t] at lowered
   | some is =>
@@ -437,7 +442,7 @@ local macro "lowers_start " mem:term : tactic => `(tactic| (
     LiftAdmit.specCallLast, LiftAdmit.specCallOnly, LiftAdmit.specReturn, LiftAdmit.specMove,
     LiftAdmit.specCallExtOnly, LiftAdmit.specLine, LiftAdmit.specTestHeap, LiftAdmit.specJump] at op
   obtain ⟨is, ref, rfl⟩ := f0_lowered_reference
-    (List.mem_map.mpr ⟨_, $mem, op.symm⟩) lowered))
+    (List.mem_map.mpr ⟨_, $mem, op.symm⟩) (by constructor <;> omega) lowered))
 
 theorem lowers_label : LowersOk LiftAdmit.specLabel := by
   lowers_start LiftAdmit.mem_label
@@ -499,18 +504,35 @@ theorem lowers_test {o : Nat} (member : o ∈ LiftAdmit.testOpcodes) : LowersOk 
   intro ctx pc ins l op shape lowered
   simp only [LiftAdmit.specTest] at op shape
   obtain ⟨is, ref, rfl⟩ := f0_lowered_reference
-    (List.mem_map.mpr ⟨_, LiftAdmit.mem_test member, op.symm⟩) lowered
+    (List.mem_map.mpr ⟨_, LiftAdmit.mem_test member, op.symm⟩)
+    (by simp only [LiftAdmit.testOpcodes, List.mem_cons, List.not_mem_nil, or_false] at member; constructor <;> omega) lowered
   obtain ⟨p, srcs, fail, rfl, hp⟩ := lowered_test member op shape ref
   refine ⟨_, rfl, .exec _ _ _ _ hp ?_⟩
   cases fail
   · exact .noFail
   · exact .label _
 
+/-- `select_val`: the extended source's one `.select`. -/
+theorem lowers_selectVal : LowersOk LiftAdmit.specSelectVal := by
+  intro ctx pc ins l op shape lowered
+  simp only [LiftAdmit.specSelectVal] at op
+  obtain ⟨r, f, entries, args, _⟩ := shape
+  obtain ⟨select, _, rfl⟩ := LiftSelectLower.lowered_select_val (.inl op) args lowered
+  exact ⟨_, rfl, .select _⟩
+
+/-- `select_tuple_arity`: the extended source's one `.select` (kind `TupleArity`). -/
+theorem lowers_selectTupleArity : LowersOk LiftAdmit.specSelectTupleArity := by
+  intro ctx pc ins l op shape lowered
+  simp only [LiftAdmit.specSelectTupleArity] at op
+  obtain ⟨r, f, entries, args, _⟩ := shape
+  obtain ⟨select, _, rfl⟩ := LiftSelectLower.lowered_select_val (.inr op) args lowered
+  exact ⟨_, rfl, .select _⟩
+
 /-- **The `lowers` field of every entry.** -/
 theorem lowers_all : ∀ spec ∈ LiftAdmit.admittedSpecs, LowersOk spec :=
   LiftAdmit.forall_spec lowers_label lowers_funcInfo lowers_intCodeEnd lowers_call lowers_callLast
     lowers_callOnly lowers_return lowers_move lowers_callExtOnly lowers_line lowers_testHeap lowers_jump
-    (fun _ member => lowers_test member)
+    lowers_selectVal lowers_selectTupleArity (fun _ member => lowers_test member)
 
 /-- An admitted instruction lowers to exactly one admitted source instruction. -/
 theorem _root_.BeamcProofs.Sim.BeamToSsa.LiftAdmit.Admitted.lowers {ins : beamc_core.beam.BeamInstr} (h : LiftAdmit.Admitted ins)

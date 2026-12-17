@@ -331,7 +331,7 @@ theorem pendingDecodesF0 : PendingDecodesF0 := by
   have opcodeVal : instr.opcode.val = 1 := by rw [opcode]; rfl
   have rowEq : row = [.reference (.jump (index.val + 1))] := by
     obtain ⟨is, ref, rfl⟩ := f0_lowered_reference
-      (List.mem_map.mpr ⟨_, LiftAdmit.mem_label, opcodeVal.symm⟩) low
+      (List.mem_map.mpr ⟨_, LiftAdmit.mem_label, opcodeVal.symm⟩) (by constructor <;> omega) low
     rw [lowered_label (.inl opcodeVal) ref]
     rfl
   have point : s.frame.point = ⟨site.context.modAtom, index.val⟩ := by

@@ -32,11 +32,17 @@ def F0Src : beam.BeamArg → Prop
   | .LiteralInt v => ssa.program.small_fits v = ok true
   | _ => False
 
-/-- An operand of an F0 instruction: `u`, an atom, `[]`, an integer or an x register (no y or float
-register, no list: `compute_layout` counts only x registers). -/
-def F0Arg : beam.BeamArg → Prop
+/-- An atomic operand of an F0 instruction: `u`, an atom, `[]`, an integer or an x register (no y or
+float register: `compute_layout` counts only x registers). -/
+def F0Atom : beam.BeamArg → Prop
   | .Unsigned _ | .Atom _ | .Nil | .LiteralInt _ | .XReg _ | .Label _ => True
   | _ => False
+
+/-- An operand of an F0 instruction: an atomic one, or one level of a list of atomic ones (the
+record operations' field lists; `compute_layout` reads the elements through `max_reg_in`). -/
+def F0Arg : beam.BeamArg → Prop
+  | .List l => ∀ b ∈ l.val, F0Atom b
+  | a => F0Atom a
 
 end BeamcProofs.Sim.BeamToSsa.LiftF0Rows
 
@@ -87,6 +93,25 @@ reference instruction. -/
 def testOpcodes : List Nat :=
   [39, 40, 41, 42, 43, 44, 45, 46, 47, 49, 50, 51, 53, 55, 77, 114, 129]
 
+/-- A `select_val` case key the lifter's table takes (`switch_key` gives `some`;
+`ssa::program::switch_key_narrow`): an atom, a small integer literal, or an unsigned integer
+below `2 ^ 59`. -/
+def SwitchKeyShape : beam.BeamArg → Prop
+  | .Atom _ => True
+  | .LiteralInt x => BeamcCore.Lift.ssa.program.small_fits x = ok true
+  | .Unsigned n => n.val < 2 ^ 59
+  | _ => False
+
+/-- `select_val Src Fail [Key Label ...]` (`ssa::program::select_val_narrow`): an x register
+subject, a nonzero fail label, and a list of whole key/label pairs (every even position has a
+label after it) whose keys take the lifter's table path and whose targets are nonzero labels. -/
+def selectValShape (ins : beam.BeamInstr) : Prop :=
+  ∃ (r f : U32) (l : alloc.vec.Vec beam.BeamArg), ins.args.val = [.XReg r, .Label f, .List l] ∧
+    f.val ≠ 0 ∧
+    (∀ (m : Nat) (a : beam.BeamArg), m % 2 = 0 → l.val[m]? = some a →
+      m + 1 < l.val.length ∧ SwitchKeyShape a) ∧
+    ∀ (m : Nat) (a : beam.BeamArg), m % 2 = 1 → l.val[m]? = some a → ∃ g : U32, a = .Label g ∧ g.val ≠ 0
+
 /-! ### The table -/
 
 def specLabel : OpSpec := ⟨1, fun _ => True⟩
@@ -102,11 +127,16 @@ def specLine : OpSpec := ⟨153, fun _ => True⟩
 def specTestHeap : OpSpec := ⟨16, fun _ => True⟩
 def specJump : OpSpec := ⟨61, jumpShape⟩
 def specTest (op : Nat) : OpSpec := ⟨op, testShape op⟩
+def specSelectVal : OpSpec := ⟨59, selectValShape⟩
+/-- `select_tuple_arity Src Fail [Arity Label ...]` (60): the shape of `select_val` (one narrow check,
+`ssa::program::select_val_narrow`, and one table-dispatch site with kind `TupleArity`). -/
+def specSelectTupleArity : OpSpec := ⟨60, selectValShape⟩
 
 /-- **The admitted opcodes.** Order is irrelevant; opcodes are distinct (`opcodes_nodup`). -/
 def admittedSpecs : List OpSpec :=
   [specLabel, specFuncInfo, specIntCodeEnd, specCall, specCallLast, specCallOnly, specReturn, specMove,
-    specCallExtOnly, specLine, specTestHeap, specJump] ++ testOpcodes.map specTest
+    specCallExtOnly, specLine, specTestHeap, specJump, specSelectVal,
+    specSelectTupleArity] ++ testOpcodes.map specTest
 
 theorem mem_label : specLabel ∈ admittedSpecs := by simp [admittedSpecs]
 theorem mem_funcInfo : specFuncInfo ∈ admittedSpecs := by simp [admittedSpecs]
@@ -120,6 +150,8 @@ theorem mem_callExtOnly : specCallExtOnly ∈ admittedSpecs := by simp [admitted
 theorem mem_line : specLine ∈ admittedSpecs := by simp [admittedSpecs]
 theorem mem_testHeap : specTestHeap ∈ admittedSpecs := by simp [admittedSpecs]
 theorem mem_jump : specJump ∈ admittedSpecs := by simp [admittedSpecs]
+theorem mem_selectVal : specSelectVal ∈ admittedSpecs := by simp [admittedSpecs]
+theorem mem_selectTupleArity : specSelectTupleArity ∈ admittedSpecs := by simp [admittedSpecs]
 theorem mem_test {op : Nat} (member : op ∈ testOpcodes) : specTest op ∈ admittedSpecs := by
   simp only [admittedSpecs, List.mem_append, List.mem_map]
   exact .inr ⟨op, member, rfl⟩
@@ -134,17 +166,18 @@ theorem forall_spec {P : OpSpec → Prop} (label : P specLabel) (funcInfo : P sp
     (intCodeEnd : P specIntCodeEnd) (call : P specCall) (callLast : P specCallLast)
     (callOnly : P specCallOnly) (ret : P specReturn) (move : P specMove)
     (callExtOnly : P specCallExtOnly) (line : P specLine) (testHeap : P specTestHeap)
-    (jump : P specJump) (test : ∀ op ∈ testOpcodes, P (specTest op)) :
+    (jump : P specJump) (selectVal : P specSelectVal) (selectTupleArity : P specSelectTupleArity)
+    (test : ∀ op ∈ testOpcodes, P (specTest op)) :
     ∀ s ∈ admittedSpecs, P s := by
   intro s mem
   simp only [admittedSpecs, List.mem_append, List.mem_map, List.mem_cons, List.not_mem_nil,
     or_false] at mem
-  rcases mem with (rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl) |
+  rcases mem with (rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl) |
     ⟨op, member, rfl⟩
   all_goals first | assumption | exact test op member
 
 theorem opcodes_eq : admittedSpecs.map OpSpec.opcode =
-    [1, 2, 3, 4, 5, 6, 19, 64, 78, 153, 16, 61, 39, 40, 41, 42, 43, 44, 45, 46, 47, 49, 50, 51, 53, 55,
+    [1, 2, 3, 4, 5, 6, 19, 64, 78, 153, 16, 61, 59, 60, 39, 40, 41, 42, 43, 44, 45, 46, 47, 49, 50, 51, 53, 55,
       77, 114, 129] := rfl
 
 theorem opcodes_nodup : (admittedSpecs.map OpSpec.opcode).Nodup := by
@@ -217,6 +250,18 @@ theorem callLast (h : Admitted ins) (op : ins.opcode = 5#u16) : callLastShape in
 
 theorem jump (h : Admitted ins) (op : ins.opcode = 61#u16) : jumpShape ins :=
   h.shape_of mem_jump (by simp [op, specJump])
+
+/-- The table keys of a `select_val` shape (`LiftSelectKeys.SwitchKeys`'s form). -/
+theorem selectVal_keys {l : List beam.BeamArg}
+    (keys : ∀ (m : Nat) (a : beam.BeamArg), m % 2 = 0 → l[m]? = some a → m + 1 < l.length ∧ SwitchKeyShape a) :
+    ∀ (m : Nat) (a : beam.BeamArg), m % 2 = 0 → m + 1 < l.length → l[m]? = some a → SwitchKeyShape a :=
+  fun m a ev _ at' => (keys m a ev at').2
+
+theorem selectVal (h : Admitted ins) (op : ins.opcode = 59#u16) : selectValShape ins :=
+  h.shape_of mem_selectVal (by simp [op, specSelectVal])
+
+theorem selectTupleArity (h : Admitted ins) (op : ins.opcode = 60#u16) : selectValShape ins :=
+  h.shape_of mem_selectTupleArity (by simp [op, specSelectTupleArity])
 
 end Admitted
 

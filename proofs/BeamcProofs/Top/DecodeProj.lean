@@ -16,6 +16,7 @@ The per-module facts come from three places:
   the atom map's first entry (`NarrowFacts.prepared_mod_atoms`), every module has a context.
 -/
 import BeamcProofs.Top.NarrowFacts
+import BeamcProofs.Sim.BeamToSsa.LiftSelectLower
 import BeamcProofs.Top.LoaderShapeDecode
 import BeamcProofs.Top.Pipeline
 import BeamcProofs.Top.Fragment
@@ -954,12 +955,19 @@ def ProjOk (spec : LiftAdmit.OpSpec) : Prop :=
     m = stripReflection d → (∀ a ∈ m.atoms.val, a ∈ link.names) → TablesNarrow m →
     ∀ {lits : List (Option FullVal)} {ctx : Context}, moduleContext link m lits = some ctx →
     ∀ {ins : BeamInstr}, ins ∈ m.code.val → ins.opcode.val = spec.opcode → spec.shape ins →
-      ∀ pc : Nat, (lowerInstruction ctx pc ins).isSome
+      ∀ pc : Nat, (LiftGuard.lowerSource ctx pc ins).isSome
+
+/-- A reference lowering is a `lowerSource` lowering. -/
+theorem lowerSource_isSome_of_reference {ctx : Context} {pc : Nat} {ins : BeamInstr}
+    (ref : (lowerInstruction ctx pc ins).isSome) : (LiftGuard.lowerSource ctx pc ins).isSome := by
+  obtain ⟨is, h⟩ := Option.isSome_iff_exists.mp ref
+  simp [LiftGuard.lowerSource, h]
 
 set_option hygiene false in
 /-- The decoded operand facts of `ins` every `projects` case starts from. -/
 local macro "proj_start" : tactic => `(tactic| (
   intro link m d bytes hd hm atomsIn narrow lits ctx hctx ins mem op shape pc
+  apply lowerSource_isSome_of_reference
   simp only [LiftAdmit.specLabel, LiftAdmit.specFuncInfo, LiftAdmit.specIntCodeEnd, LiftAdmit.specCall,
     LiftAdmit.specCallLast, LiftAdmit.specCallOnly, LiftAdmit.specReturn, LiftAdmit.specMove,
     LiftAdmit.specCallExtOnly, LiftAdmit.specLine, LiftAdmit.specTestHeap, LiftAdmit.specJump] at op shape
@@ -1115,6 +1123,7 @@ theorem proj_jump : ProjOk LiftAdmit.specJump := by
 defined block (`check_labels`, not 0 by the narrow shape) and its sources resolve. -/
 theorem proj_test {o : Nat} (member : o ∈ LiftAdmit.testOpcodes) : ProjOk (LiftAdmit.specTest o) := by
   intro link m d bytes hd hm atomsIn narrow lits ctx hctx ins mem op shape pc
+  apply lowerSource_isSome_of_reference
   simp only [LiftAdmit.specTest] at op shape
   subst hm
   obtain ⟨dv, hl, ops⟩ := decode_module_operands hd
@@ -1276,18 +1285,130 @@ theorem proj_test {o : Nat} (member : o ∈ LiftAdmit.testOpcodes) : ProjOk (Lif
       simp only [lowerInstruction, op, args]; rfl
     rw [e]; simp [hv, ht]
 
+open private decodeTypeGuardKind from BeamcProofs.Sim.BeamToSsa.LiftGuard in
+/-- `select_val` (59) / `select_tuple_arity` (60): no reference lowering, but the extended source's
+`decodeSelect` takes it — the subject is a register, every key a source (an atom of the linked
+table, a small or unsigned integer), and every label (the fail label and each case's) a defined label
+the offsets resolve. -/
+theorem proj_select {o : Nat} (ho : o = 59 ∨ o = 60) : ProjOk ⟨o, LiftAdmit.selectValShape⟩ := by
+  intro link m d bytes hd hm atomsIn narrow lits ctx hctx ins mem op0 shape pc
+  have op : ins.opcode.val = 59 ∨ ins.opcode.val = 60 := by
+    change ins.opcode.val = o at op0
+    rcases ho with rfl | rfl
+    · exact .inl op0
+    · exact .inr op0
+  obtain ⟨r, f, entries, args, failNonzero, keys, labels⟩ := shape
+  subst hm
+  set m := stripReflection d with hmDef
+  obtain ⟨dv, hl, ops⟩ := decode_module_operands hd
+  have hops := ops ins mem
+  obtain ⟨⟨rr, hr⟩, _⟩ := check_instr_operands_parts hops
+  have rng : ∀ a ∈ ins.args.val, ArgInRange d (alloc.vec.Vec.deref dv) a := by
+    intro a am; exact check_args_ranges_all hr a (by simpa using am)
+  obtain ⟨hlink, hmod, hlit, hoff⟩ := Loader.context_eq hctx
+  -- the list items are in range
+  have itemsIn : ∀ a ∈ entries.val, ArgInRange d (alloc.vec.Vec.deref dv) a := by
+    unfold beam.validate.check_args_ranges at hr
+    obtain ⟨err, run, hr'⟩ := (bind_tc_ok_iff _ _ _).mp hr
+    cases err with
+    | some ce => simp at hr'
+    | none =>
+      have dv' : (alloc.vec.Vec.deref ins.args).val = ins.args.val := by
+        show (Slice.from ins.args.val ins.args.property).val = ins.args.val
+        rw [Slice.from_val]
+      have j2 : 2 < (alloc.vec.Vec.deref ins.args).val.length := by rw [dv', args]; simp
+      have this := check_args_ranges_loop_none _ none 0#usize rfl run 2 j2 (by simp)
+      have at2 : (alloc.vec.Vec.deref ins.args).val[2] = .List entries := by
+        simp only [dv', args]; rfl
+      rw [at2] at this
+      exact check_arg_ranges_list_items this
+  -- a nonzero label in range resolves
+  have arityAll : ∀ i ∈ d.code.val, ∃ oi, beam.opcodes.op_info (UScalar.cast .U32 i.opcode) =
+      ok (some oi) ∧ i.args.val.length = oi.arity.val := fun i im => by
+    obtain ⟨oi, hoi, len, _⟩ := check_instr_operands_facts (ops i im)
+    exact ⟨oi, hoi, len⟩
+  have resolves : ∀ l : U32, l.val ≠ 0 → ArgInRange d (alloc.vec.Vec.deref dv) (.Label l) →
+      (ctx.jumpTarget (.Label l)).isSome := by
+    intro l nz inRange
+    have defined : LabelDefined d l.val := by
+      rcases inRange with zero | ⟨lt, set⟩
+      · exact absurd zero nz
+      · apply check_labels_defined hl
+        have e : (alloc.vec.Vec.deref dv).val = dv.val := BeamcProofs.Ssa.deref_val dv
+        have got : (alloc.vec.Vec.deref dv).val[l.val]? = some true := by
+          rw [List.getElem?_eq_getElem lt]
+          exact congrArg some set
+        rwa [e] at got
+    obtain ⟨index, tgt, inside⟩ := labelDefined_target arityAll defined
+    have off : index < ctx.offsets.size := by
+      rw [hoff]
+      simp [hmDef, instructionOffsets, List.length_scanl, stripReflection]
+      omega
+    have tgtM : target ctx.module l.val = some index := by rw [hmod]; exact tgt
+    simp [Context.jumpTarget, nz, Context.pc, tgtM, off]
+  -- the subject
+  have subject : (ctx.src (.XReg r)).isSome := by
+    have small : r.val < 1024 := rng (.XReg r) (by simp [args])
+    simp [Context.src, source, register, small]
+  -- the keys and the labels
+  have keySrc : ∀ (j : Nat) (a : BeamArg), j % 2 = 0 → j + 1 < entries.val.length →
+      entries.val[j]? = some a → (ctx.src a).isSome := by
+    intro j a even inside at'
+    have shape := (keys j a even at').2
+    have inRange := itemsIn a (List.mem_of_getElem? at')
+    unfold Context.src
+    rw [hlink, hmod, hlit]
+    cases a with
+    | Atom i =>
+      have hi : i.val < m.atoms.val.length := inRange
+      obtain ⟨id, hid⟩ := Option.isSome_iff_exists.mp (atomId_isSome atomsIn hi)
+      simp [source, register, immediate, hid]
+    | LiteralInt x => simp [source, register, immediate]
+    | Unsigned n =>
+      have small : n.val < 9223372036854775808 := by
+        have : n.val < 2 ^ 59 := shape
+        omega
+      simp [source, register, immediate]
+      exact small
+    | _ => exact shape.elim
+  have labelTarget : ∀ (j : Nat) (a : BeamArg), j % 2 = 1 → entries.val[j]? = some a →
+      (ctx.jumpTarget a).isSome := by
+    intro j a odd at'
+    obtain ⟨g, rfl, nz⟩ := labels j a odd at'
+    exact resolves g nz (itemsIn _ (List.mem_of_getElem? at'))
+  have cases := LiftGuard.selectCases_isSome ctx entries.val keySrc labelTarget
+  have fail := resolves f failNonzero (rng (.Label f) (by simp [args]))
+  -- the decoder
+  obtain ⟨s0, hs0⟩ := Option.isSome_iff_exists.mp subject
+  obtain ⟨cs, hcs⟩ := Option.isSome_iff_exists.mp cases
+  obtain ⟨fp, hfp⟩ := Option.isSome_iff_exists.mp fail
+  have decoded : (LiftGuard.decodeSelect ctx ins).isSome := by
+    unfold LiftGuard.decodeSelect
+    rcases op with op | op <;> simp [op, args, hs0, hcs, hfp]
+  obtain ⟨select, hsel⟩ := Option.isSome_iff_exists.mp decoded
+  have g : LiftGuard.decodeTypeGuard ctx ins = none := by
+    rcases op with op | op <;> simp [LiftGuard.decodeTypeGuard, decodeTypeGuardKind, op]
+  have dd : LiftGuard.decodeData ctx ins = none := by
+    rcases op with op | op <;> simp [LiftGuard.decodeData, op]
+  simp [LiftGuard.lowerSource, LiftSelectLower.lower_select_val_none op args, g, dd, hsel]
+
+theorem proj_selectVal : ProjOk LiftAdmit.specSelectVal := proj_select (.inl rfl)
+
+theorem proj_selectTupleArity : ProjOk LiftAdmit.specSelectTupleArity := proj_select (.inr rfl)
+
+
 /-- **The `projects` field of every entry.** -/
 theorem projects_all : ∀ spec ∈ LiftAdmit.admittedSpecs, ProjOk spec :=
   LiftAdmit.forall_spec proj_label proj_funcInfo proj_intCodeEnd proj_call proj_callLast proj_callOnly
     proj_return proj_move proj_callExtOnly proj_line proj_testHeap proj_jump
-    (fun _ member => proj_test member)
+    proj_selectVal proj_selectTupleArity (fun _ member => proj_test member)
 
 /-- Every admitted instruction of a decoded module lowers under the reference front end. -/
 theorem lower_f0 (hd : beam.decode_module bytes = ok (.Ok d)) (hm : m = stripReflection d)
     (atomsIn : ∀ a ∈ m.atoms.val, a ∈ link.names) (narrow : TablesNarrow m)
     {lits : List (Option FullVal)} {ctx : Context} (hctx : moduleContext link m lits = some ctx)
     {ins : BeamInstr} (mem : ins ∈ m.code.val) (f0 : LiftAdmit.Admitted ins) (pc : Nat) :
-    (lowerInstruction ctx pc ins).isSome := by
+    (LiftGuard.lowerSource ctx pc ins).isSome := by
   obtain ⟨spec, specMem, op, shape, _⟩ := f0
   exact projects_all spec specMem hd hm atomsIn narrow hctx mem op shape pc
 
@@ -1305,13 +1426,13 @@ private theorem mapM_isSome {α β : Type} {f : α → Option β} :
     simp [List.mapM_cons, hy, hys]
 
 /-- **A narrow decoded module projects.** -/
-theorem projectModule_some {link : Linkage} {m d : BeamModule} {bytes : Slice U8}
+theorem projectSource_some {link : Linkage} {m d : BeamModule} {bytes : Slice U8}
     (hd : beam.decode_module bytes = ok (.Ok d)) (hm : m = stripReflection d)
     (atomsIn : ∀ a ∈ m.atoms.val, a ∈ link.names) (narrow : TablesNarrow m)
     (atomsUnique : m.atoms.val.Nodup)
     (exportsUnique : (m.exports.val.map fun e => (e.fun_atom.val, e.arity.val)).Nodup)
     (f0 : ∀ ins ∈ m.code.val, LiftAdmit.Admitted ins) (literals : List (Option FullVal)) :
-    ∃ p, projectModule link m literals = some p := by
+    ∃ p, LiftGuard.projectSource link m literals = some p := by
   subst hm
   set m := stripReflection d with hmDef
   obtain ⟨dv, hl, ops⟩ := decode_module_operands hd
@@ -1328,8 +1449,8 @@ theorem projectModule_some {link : Linkage} {m d : BeamModule} {bytes : Slice U8
   have offsetsLen : ctx.offsets.size = m.code.val.length + 1 := by
     simp [ctx, instructionOffsets, List.length_scanl]
   -- instructions
-  have pieces : (instructionPieces ctx).isSome := by
-    unfold instructionPieces
+  have pieces : (LiftGuard.sourcePieces ctx).isSome := by
+    unfold LiftGuard.sourcePieces
     apply mapM_isSome
     rintro ⟨ins, i⟩ mem
     have hi : i < m.code.val.length := (List.mem_zipIdx mem).2.1 |> fun h => by simpa using h
@@ -1356,8 +1477,8 @@ theorem projectModule_some {link : Linkage} {m d : BeamModule} {bytes : Slice U8
       simp [Array.getElem?_eq_getElem hlt]
     obtain ⟨pc, hpc⟩ := Option.isSome_iff_exists.mp pcSome
     exact ⟨atom, pc, hatom, hpc⟩
-  exact Option.isSome_iff_exists.mp (projectModule_isSome accepted hctx pieces exportOne
-    narrow.funsEmpty exportsUnique atomsUnique)
+  exact Option.isSome_iff_exists.mp (LiftGuard.projectSource_isSome accepted hctx pieces
+    (moduleTables_some hctx exportOne narrow.funsEmpty exportsUnique atomsUnique))
 
 /-! ### Every module has a context -/
 
@@ -1685,9 +1806,9 @@ theorem sourceProjects_narrow {raw : List (Slice Std.U8)} {target : BeamcCore.Op
       rw [linked, atomsEq]
       exact inNames
     have uniq := (inFragment k m hm).exportsUnique
-    obtain ⟨p, hp⟩ := projectModule_some hd hmd atomsIn (tables m mem)
+    obtain ⟨p, hp⟩ := projectSource_some hd hmd atomsIn (tables m mem)
       (inFragment k m hm).atomsUnique uniq (f0 m mem) (moduleLiterals link st.beam.modules.val k)
-    exact ⟨mc, hmc, named, _, LiftGuard.project_source_reference hp⟩
+    exact ⟨mc, hmc, named, _, hp⟩
   apply projectModules_some
   · intro k hk
     rw [planProg] at hk
