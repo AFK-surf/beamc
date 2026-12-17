@@ -1787,7 +1787,9 @@ pub fn next_event(ar: &mut Arena, s: &Segment, st: &mut MState, choices: &[u32],
 
 /// The barriers whose runtime row neither collects nor writes a frame slot
 /// (`MachEv.osBodyRow` with `collects = false`: `writtenSlots = []`, R-RT-OSBODY). Today only
-/// `B_BIFCMP` (R-RT-BifCmp); keyed by the row, not by the barrier (NONCOLLECT-FRAME-CARRY).
+/// `B_BIFCMP` (R-RT-BifCmp). Keyed by the barrier today (BIFCMP-ROW-TRUSTED 2): this is the place
+/// to switch to the row (`osBodyRow { collects = false, writtenSlots = [] }`) once it is in the tree
+/// (NONCOLLECT-FRAME-CARRY).
 pub fn barrier_keeps_frame(op: u32) -> bool {
     !barrier_collects(op) && op == crate::mach_verify::segprod::B_BIFCMP
 }
