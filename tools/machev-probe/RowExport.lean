@@ -29,6 +29,7 @@ def sfSem : RowSem → String
   | .yield => "yield" | .raise => "raise" | .bifDirect => "bifDirect"
   | .applyMfa _ _ => "applyMfa" | .grow => "grow" | .makeFun => "makeFun" | .applyFun => "applyFun"
   | .gcAlloc => "gcAlloc" | .termCmp => "termCmp"
+  | .arith .add => "arithAdd" | .arith .sub => "arithSub" | .arith .mul => "arithMul"
   | .unmodeled => "unmodeled"
 
 def sfRes : Resume → String | .next => "next" | .restart => "restart"

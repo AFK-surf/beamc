@@ -33,6 +33,7 @@ import BeamcProofs.Sim.MachToIsa.EventTrace
 import BeamcProofs.Sim.FullRepr
 import BeamcProofs.Spec.F0Builtins
 import BeamcProofs.Spec.FullCompare
+import BeamcProofs.Spec.FullPrim
 
 open Aeneas Aeneas.Std
 
@@ -674,6 +675,15 @@ inductive RowSem where
   that order is defined), with `exact ≠ 0` it is zero iff the terms are `=:=`. No source event, the
   world unchanged; the row neither collects nor raises nor suspends (its `RtEntry`). -/
   | termCmp
+  /-- `CallRt BifAdd` / `BifSub` (R-RT-BifAdd / R-RT-BifSub, `beamrt_bif_add|sub(ctx, a, b)`,
+  `exports.rs` `arith_helper!`, the `SpecValue` kind; `.arith .mul` is the same clause for `*`,
+  which has no table entry yet because its thunk traps): arguments 1 and 2 represent two terms in the current heap; the result is the
+  specification's mixed arithmetic (`FullPrim.mixedArithmetic` under `arithClass`, as `Prim.eval`
+  of `.add` / `.sub` / `.mul`): a value represented by the returned word in the heap after the call
+  (a bignum or a float may be allocated), or `THE_NON_VALUE` with the exception
+  (`badarith`, `system_limit`) pending. No event, the world unchanged; a trapping thunk (`*`,
+  `div`, `rem`) wraps this clause in K2's retry kind, which adds the `evYield`s. -/
+  | arith (op : I64Op)
   | unmodeled
 
 /-- One row of the table: one `R-RT-*` row of `proofs/README.md`. -/
@@ -826,6 +836,13 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
       (arch.arg s.m 3 ≠ 0 → (s'.m.regs arch.retReg == 0#64) = va.exactEq vb ∧
         -- The canonical value (`cmp_impl`: `!eq_exact as u64`).
         s'.m.regs arch.retReg = if va.exactEq vb then 0#64 else 1#64)
+  | .arith op, s, tr, w₁, s' =>
+    tr = [] ∧ w₁ = s.proc.world ∧
+    ∃ va vb, FullRepr (heapView arch prog s) (arch.arg s.m 1) va ∧
+      FullRepr (heapView arch prog s) (arch.arg s.m 2) vb ∧
+      match arithClass (mixedArithmetic op.floatOp op.eval va vb) with
+      | .ok v => FullRepr (heapView arch prog s') (s'.m.regs arch.retReg) v
+      | .error e => s'.m.regs arch.retReg = theNonValue ∧ ExcOf arch abi prog s' e
   | .unmodeled, _, _, _, _ => False
 
 /-- The words of the stack written by a row. -/
@@ -1069,7 +1086,7 @@ structure RtEntry where
 def excFields : List CtxField := [.excClass, .excReason, .excTrace]
 
 /-- **The table**, keyed by callee: R-RT-Yield, R-RT-GcAlloc, R-RT-Raise, R-RT-CallBifDirect,
-R-RT-XENTRY / ApplyMfaPacked, R-GROW, R-RT-BifCmp. Every other callee has no entry (`unmodeledRow`).
+R-RT-XENTRY / ApplyMfaPacked, R-GROW, R-RT-BifCmp, R-RT-BifAdd / R-RT-BifSub. Every other callee has no entry (`unmodeledRow`).
 
 | callee | kind | collects | suspends | mayExit |
 |---|---|---|---|---|
@@ -1081,7 +1098,8 @@ R-RT-XENTRY / ApplyMfaPacked, R-GROW, R-RT-BifCmp. Every other callee has no ent
 | `GrowStack` | rtGrow | no | no | no (`grow_stack_impl` reads no pending exit; an exhausted reservation is `StackExit`: `system_limit`, the process ends, the instance continues) |
 | `CallRt MakeFun` | resolver | yes (`make_fun_from_x`) | no | yes |
 | `CallRt ApplyFun` | resolver | yes (`badarity` builds its tuple) | no | yes |
-| `CallRt BifCmp` | specSign | no | no | no (`cmp_on_os` returns the comparison word; the comparison allocates nothing and reads no pending exit) | -/
+| `CallRt BifCmp` | specSign | no | no | no (`cmp_on_os` returns the comparison word; the comparison allocates nothing and reads no pending exit) |
+| `CallRt BifAdd` / `BifSub` | specValue | no (a bignum or float result is allocated without a collection) | no | no (`os_thunk!`, `ret`) | -/
 def entryOf : Callee → Option RtEntry
   | .rt .Yield => some ⟨.rt .Yield, .rtYield, 0, true, [], true, true, true⟩
   | .rt .GcAlloc => some ⟨.rt .GcAlloc, .rtGcAlloc, 0, true, [], false, true, false⟩
@@ -1101,12 +1119,20 @@ def entryOf : Callee → Option RtEntry
   | .rt .MakeFun => some ⟨.rt .MakeFun, .resolver, 0, true, [], false, true, false⟩
   | .rt .ApplyFun => some ⟨.rt .ApplyFun, .resolver, 0, true, excFields, false, true, false⟩
   | .rt .BifCmp => some ⟨.rt .BifCmp, .specSign, 0, false, [], false, false, false⟩
+  -- R-RT-BifAdd / R-RT-BifSub (`arith_helper!`, an `os_thunk!`): `bif::add` / `bif::sub` allocate a
+  -- bignum or a float through `TermAlloc for Process` (`process.rs:1188-1201`: the young heap, or
+  -- an overflow fragment with `heap_limit` pulled down; never a collection inside Rust code), raise
+  -- through `fail` (`excFields`), never switch out and read no pending exit. `BifMul` has no entry:
+  -- a long bignum product traps (`trapping_arith_helper!`, `Y_YIELD`, `BLOCK`) and a `Spec*` row
+  -- never suspends (v2.1, `rt_entries_invariants`).
+  | .rt .BifAdd => some ⟨.rt .BifAdd, .specValue, 0, false, excFields, false, false, false⟩
+  | .rt .BifSub => some ⟨.rt .BifSub, .specValue, 0, false, excFields, false, false, false⟩
   | _ => none
 
 /-- The table as a list (the mirror the Rust table is checked against row by row). -/
 def rtEntries : List RtEntry :=
   [.rt .Yield, .rt .GcAlloc, .rt .Raise, .thunk .bifDirect, .thunk .applyMfaPacked, .grow,
-    .rt .MakeFun, .rt .ApplyFun, .rt .BifCmp].filterMap entryOf
+    .rt .MakeFun, .rt .ApplyFun, .rt .BifCmp, .rt .BifAdd, .rt .BifSub].filterMap entryOf
 
 /-- **The row of an entry**: the kind gives the interpretation (`RowSem`), the entry its machine
 fields; for `resolver` the key does (`MakeFun` → `.makeFun`, `ApplyFun` → `.applyFun`, any other
@@ -1134,7 +1160,12 @@ def rowOf (arch : Arch) (unpack : BitVec 64 → Option (Nat × Nat × Nat))
       | .rt .ApplyFun => osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) .applyFun
       | _ => unmodeledRow
     | .specSign => osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) .termCmp
-    | .specValue | .specBool | .rtSend | .rtRecv => unmodeledRow
+    | .specValue =>
+      match e.key with
+      | .rt .BifAdd => osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) (.arith .add)
+      | .rt .BifSub => osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) (.arith .sub)
+      | _ => unmodeledRow
+    | .specBool | .rtSend | .rtRecv => unmodeledRow
 
 /-- **The concrete table**: every row is `rowOf` of its entry (`entryOf`). -/
 def abiTable (arch : Arch) (thunkOf : Nat → Option ThunkKind)
