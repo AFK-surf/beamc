@@ -5,7 +5,20 @@ main(Files) ->
     {Apply, All} = lists:foldl(fun(F, {A, T}) ->
         {A1, T1} = scan(F), {A + A1, T + T1} end, {0, 0}, Files),
     io:format("litapply RESULT: ~p files, ~p export-fun literals, ~p of erlang:apply/2,3~n",
-              [length(Files), All, Apply]).
+              [length(Files), All, Apply]),
+    Attr = [F || F <- Files, attr_funs(F) > 0],
+    [io:format("attrfun module with a fun in Attr/CInf: ~s~n", [F]) || F <- Attr],
+    io:format("attrfun RESULT: ~p files, ~p with a fun in Attr or CInf~n", [length(Files), length(Attr)]).
+attr_funs(F) ->
+    case beam_lib:chunks(F, [attributes, compile_info], [allow_missing_chunks]) of
+        {ok, {_, Cs}} -> lists:sum([anyfun(V) || {_, V} <- Cs, V =/= missing_chunk]);
+        _ -> 0
+    end.
+anyfun(T) when is_function(T) -> 1;
+anyfun(T) when is_tuple(T) -> anyfun(tuple_to_list(T));
+anyfun([H | T]) -> anyfun(H) + anyfun(T);
+anyfun(M) when is_map(M) -> anyfun(maps:to_list(M));
+anyfun(_) -> 0.
 scan(F) ->
     Lits = lits(F),
     Funs = lists:append([funs(L) || L <- Lits]),
