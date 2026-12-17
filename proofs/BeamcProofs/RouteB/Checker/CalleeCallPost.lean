@@ -244,4 +244,82 @@ theorem callEdge_stackWord {s s₁ : State W} (site : CallSite prog tbl s)
       exact BeamcProofs.Sim.F0.apart_of_sep (.inr (by rw [hx, han]; omega)) (by rw [han]; omega)
         (by rw [hx]; omega)
 
+
+/-- The call edge's room for the return address above `stackLo` (both call rules check it). -/
+theorem callEdge_lo {s s₁ : State W} (site : CallSite prog tbl s)
+    (e : MachEvStep arch abi prog tbl runtime s [] s₁) :
+    s.stackLo.toNat + arch.raPush ≤ (s.m.regs arch.spReg).toNat := by
+  have nl : ∀ ops m', prog.funcs[s.func]? = some ops → MachStep ops s.m m' → False := by
+    intro ops m' hops ms
+    rcases site with ⟨f, sp, hop, -⟩ | ⟨r, sp, hop⟩ <;>
+      (cases ms <;> simp_all [MachEv.Prog.opAt])
+  cases e with
+  | localOp _ hops ms _ => exact (nl _ _ hops ms).elim
+  | rtCall _ hc =>
+    exfalso
+    rcases site with ⟨f, sp, hop, hth⟩ | ⟨r, sp, hop⟩
+    · simp [MachEv.AbiTable.calleeAt, hop, hth] at hc
+    · simp [MachEv.AbiTable.calleeAt, hop] at hc
+  | callFunc _ _ _ _ hl _ => exact hl
+  | callInd _ _ _ _ hl _ _ => exact hl
+  | _ => exfalso; rcases site with ⟨f, sp, hop, -⟩ | ⟨r, sp, hop⟩ <;> simp_all
+
+/-- **The call edge keeps the heap view**: the young generation is apart from the return-address
+slot (in the stack) and from the x-entry's stores (`ctx` words, the overflow buffer), by
+`Separated` / `XExtraPlaced`; the heap register, the process and the constants are kept. -/
+theorem callEdge_heapView {s s₁ : State W} (site : CallSite prog tbl s)
+    (e : MachEvStep arch abi prog tbl runtime s [] s₁)
+    (sep : Separated arch abi s) (xp : XExtraPlaced abi s)
+    (hra8 : arch.raReg = none → 8 ≤ arch.raPush)
+    (hspTop : (s.m.regs arch.spReg).toNat ≤ s.stackTop.toNat)
+    (hk : KeepReg arch arch.heapReg) :
+    heapView arch prog s₁ = heapView arch prog s := by
+  obtain ⟨hproc, -, -, -, hreg⟩ := callEdge_keep site e
+  have hlo := callEdge_lo site e
+  have hh := hreg _ hk
+  obtain ⟨hhl, hsg, hctx⟩ := sep
+  obtain ⟨hxlo, hxg, -⟩ := xp
+  unfold heapView
+  rw [hproc, hh]
+  congr 1
+  funext a
+  split
+  · rename_i hy
+    obtain ⟨hy1, hy2⟩ := hy
+    unfold Memory.words
+    split
+    · rename_i ha
+      obtain ⟨-, ha64⟩ := ha
+      have han : (BitVec.ofNat 64 a).toNat = a := by
+        rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt ha64
+      rw [callEdge_read site e _ (fun hr => ?_) (fun j hj => ?_)]
+      · have h8 := hra8 hr
+        have hsp := (s.m.regs arch.spReg).isLt
+        have hb : (s.m.regs arch.spReg - BitVec.ofNat 64 arch.raPush).toNat =
+            (s.m.regs arch.spReg).toNat - arch.raPush := by
+          rw [BitVec.toNat_sub, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (a := arch.raPush) (by omega)]
+          omega
+        refine BeamcProofs.Sim.F0.apart_of_sep ?_ (by rw [han]; omega) (by rw [hb]; omega)
+        rw [han, hb]
+        rcases hsg with h | h <;> omega
+      · unfold xAddr
+        split
+        · rename_i hjx
+          obtain ⟨hw, hyg, -⟩ := hctx (.xReg j) hjx
+          refine BeamcProofs.Sim.F0.apart_of_sep ?_ (by rw [han]; omega) hw
+          rw [han]; rcases hyg with h | h <;> omega
+        · rename_i hjx
+          have hcap : xExtraCap abi = abi.xMax - abi.xRegs := rfl
+          have hlt : (ctxWord abi s .xExtra).toNat + 8 * (j - abi.xRegs) + 8 ≤ s.stackLo.toNat := by
+            rw [hcap] at hxlo; omega
+          have hx : (ctxWord abi s .xExtra + BitVec.ofNat 64 (8 * (j - abi.xRegs))).toNat =
+              (ctxWord abi s .xExtra).toNat + 8 * (j - abi.xRegs) := by
+            rw [BitVec.toNat_add, BitVec.toNat_ofNat,
+              Nat.mod_eq_of_lt (a := 8 * (j - abi.xRegs)) (by omega)]
+            exact Nat.mod_eq_of_lt (by omega)
+          refine BeamcProofs.Sim.F0.apart_of_sep ?_ (by rw [han]; omega) (by rw [hx]; omega)
+          rw [han, hx]; rcases hxg with h | h <;> omega
+    · rfl
+  · rfl
+
 end BeamcProofs.RouteB.Checker.CalleeCallPost
