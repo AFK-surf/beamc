@@ -47,15 +47,15 @@ structure ErasedExtPremises (check : RuntimeCheck) {p : ssa.SsaProgram} {slot : 
       (stripEdit (checkFilter check) (replacement_at atSlot output)).referenceBase) target
 
 /-- `erasedHop` on `programExt`. -/
-noncomputable def erasedHopExt (check : RuntimeCheck) (runtime : Runtime World)
+noncomputable def erasedHopExt {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} (check : RuntimeCheck) (runtime : Runtime World)
     {p : ssa.SsaProgram} {slot : Usize} {f output : ssa.SsaFunction}
     (atSlot : p.functions.val[slot.val]? = some f)
     (shape : functionHeader output = functionHeader f ∧
       output.blocks.val.map (blockWithoutChecks check) = f.blocks.val.map (blockWithoutChecks check))
     {external : Exports} (outside : ExternalOutside external f.mod_atom.val)
     {source target : FullSsa.Program}
-    (before : programExt p external = some source)
-    (after : programExt (replaceFunction p slot output) external = some target)
+    (before : programExt p external funIndex = some source)
+    (after : programExt (replaceFunction p slot output) external funIndex = some target)
     (premises : ErasedExtPremises check atSlot output source target)
     {s t : FullMachine.State World}
     (initial : EntryAgreement check atSlot output s t) :
@@ -67,17 +67,17 @@ noncomputable def erasedHopExt (check : RuntimeCheck) (runtime : Runtime World)
       (LowerRtReductionLink.handlerAt_strip_check check output) outside before after) initial
 
 /-- `erased_stage` on `programExt`. -/
-theorem erased_stage_ext (check : RuntimeCheck) (runtime : Runtime World)
+theorem erased_stage_ext {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} (check : RuntimeCheck) (runtime : Runtime World)
     {p : ssa.SsaProgram} {slot : Usize} {f output : ssa.SsaFunction}
     (atSlot : p.functions.val[slot.val]? = some f)
     (shape : functionHeader output = functionHeader f ∧
       output.blocks.val.map (blockWithoutChecks check) = f.blocks.val.map (blockWithoutChecks check))
     {external : Exports} (outside : ExternalOutside external f.mod_atom.val)
     {source target : FullSsa.Program}
-    (before : programExt p external = some source)
-    (after : programExt (replaceFunction p slot output) external = some target)
+    (before : programExt p external funIndex = some source)
+    (after : programExt (replaceFunction p slot output) external funIndex = some target)
     (premises : ErasedExtPremises check atSlot output source target) :
-    StageResumable runtime external p (replaceFunction p slot output) := by
+    StageResumable runtime external funIndex p (replaceFunction p slot output) := by
   have code := compactExt_eq_of_layout (checkFilter check) atSlot shape
     (LowerRtReductionLink.handlerAt_strip_check check f)
     (LowerRtReductionLink.handlerAt_strip_check check output) outside before after
@@ -96,30 +96,30 @@ theorem erased_stage_ext (check : RuntimeCheck) (runtime : Runtime World)
     exact congrArg (fun pt => State.initial pt { process with reds := 0 } call.args) same
 
 /-- **L2** at the program level, on `programExt`. -/
-theorem inserted_stage_ext (runtime : Runtime World)
+theorem inserted_stage_ext {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} (runtime : Runtime World)
     {p : ssa.SsaProgram} {slot : Usize} {f withReds : ssa.SsaFunction}
     (atSlot : p.functions.val[slot.val]? = some f)
     (inserted : BeamcCore.LowerRt.lower_rt.insert_cycle_reductions f = .ok withReds)
     {external : Exports} (outside : ExternalOutside external f.mod_atom.val)
     {source target : FullSsa.Program}
-    (before : programExt p external = some source)
-    (after : programExt (replaceFunction p slot withReds) external = some target)
+    (before : programExt p external funIndex = some source)
+    (after : programExt (replaceFunction p slot withReds) external funIndex = some target)
     (premises : ErasedExtPremises .reductions atSlot withReds source target) :
-    StageResumable runtime external p (replaceFunction p slot withReds) :=
+    StageResumable runtime external funIndex p (replaceFunction p slot withReds) :=
   erased_stage_ext .reductions runtime atSlot (LowerRtPlacement.insert_cycle_reductions_layout inserted)
     outside before after premises
 
 /-- **L3** at the program level, on `programExt`. -/
-theorem rebuilt_stage_ext (runtime : Runtime World)
+theorem rebuilt_stage_ext {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} (runtime : Runtime World)
     {p : ssa.SsaProgram} {slot : Usize} {f rebuilt : ssa.SsaFunction}
     (atSlot : p.functions.val[slot.val]? = some f)
     (ran : LowerRtPlacement.rebuildHeapChecks f = .ok (.Ok rebuilt))
     {external : Exports} (outside : ExternalOutside external f.mod_atom.val)
     {source target : FullSsa.Program}
-    (before : programExt p external = some source)
-    (after : programExt (replaceFunction p slot rebuilt) external = some target)
+    (before : programExt p external funIndex = some source)
+    (after : programExt (replaceFunction p slot rebuilt) external funIndex = some target)
     (premises : ErasedExtPremises .heap atSlot rebuilt source target) :
-    StageResumable runtime external p (replaceFunction p slot rebuilt) :=
+    StageResumable runtime external funIndex p (replaceFunction p slot rebuilt) :=
   erased_stage_ext .heap runtime atSlot (LowerRtPlacement.rebuild_heap_checks_layout ran)
     outside before after premises
 

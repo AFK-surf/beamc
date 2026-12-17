@@ -662,7 +662,7 @@ theorem instX86_progOfImage {W : Type} {st : Stages} {out final : encode.Compile
     ProgOfImage Arch.x86 obj literals bootRet
       (instX86 st (Image.ofProgram final) out w addrs bootRet literals bifOfKey).prog
       ((instX86 st (Image.ofProgram final) out w addrs bootRet literals bifOfKey).tbl W) := by
-  obtain ⟨-, hsm, hent, hat, -, -, -, hfu, hxr⟩ := hdrv
+  obtain ⟨-, hsm, hent, hat, -, -, -, hfu, hxr, -, -, hlf⟩ := hdrv
   obtain ⟨hflen, hatab, hmod⟩ := layout_tables h
   have hrets := rets_at_call ht h hw
   have hsm' : ∀ pc, obj.stackMap pc = stackMapOf out pc := by
@@ -677,7 +677,7 @@ theorem instX86_progOfImage {W : Type} {st : Stages} {out final : encode.Compile
     { table := ?_, stackRoots := ?_, frameSize := ?_, csrMask := ?_, walked := ?_, atomName := ?_,
       literals := rfl,
       entryRet := rfl, funcCount := ?_, funcAt := ?_, modAtom := ?_, bifOfKey := hbif,
-      xret := ?_ }
+      xret := ?_, funIndexAt := fun g => ?_ }
   · rw [hent]; rfl
   · intro g k e hsc he
     obtain ⟨f, op, sp, hf, hop, hsp, hne, hcs, -⟩ := safepointCall_op (W := W) hsc
@@ -774,9 +774,12 @@ theorem instX86_progOfImage {W : Type} {st : Stages} {out final : encode.Compile
     · have h1 : st.mach.functions.val[g]? = none := List.getElem?_eq_none hg
       have h2 : out.funcs.val[g]? = none := List.getElem?_eq_none (by omega)
       simp [h1, h2]
+  · show (Image.ofProgram final).funIndexOf g = obj.funIndexOf g
+    unfold Image.funIndexOf
+    rw [hfu, hlf]
   · show obj.xret.map (BitVec.ofNat 64) = some (BitVec.ofNat 64 (x86XRetAddr out))
     have hx : obj.xret = (CompiledTables.ofProgram out).xret := by
-      rw [hxr.1]; simp only [Image.ofProgram, Image.ofCompiled, CompiledTables.ofProgram, hsyms]
+      rw [hxr]; simp only [Image.ofProgram, Image.ofCompiled, CompiledTables.ofProgram, hsyms]
     rw [hx, layout_xret h]; rfl
 
 end BeamcProofs.Top.ProgOfImageX86

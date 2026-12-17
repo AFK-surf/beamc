@@ -108,16 +108,16 @@ theorem tailRowCert_of_local {arch : Arch} {prog : Prog} {cert : Cert} {p : ssa.
   exact ⟨id.val, id, args, fc', hc', tat, hl', boxed, row⟩
 
 /-- **`Checked` from the mirror's verdicts.** -/
-theorem checked_of_prog {arch : Arch} {prog : Prog} {cert : Cert} {p : ssa.SsaProgram}
+theorem checked_of_prog {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {arch : Arch} {prog : Prog} {cert : Cert} {p : ssa.SsaProgram}
     {code : FullSsa.Program} {atoms : List String} {fns : List ssa.SsaFunction}
     {thunkOf : Nat → Option ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {e : Exports}
-    (built : programExt p e = some code)
+    (built : programExt p e funIndex = some code)
     (pc : ProgChecked arch prog cert p code atoms fns thunkOf unpack) :
-    Checked W arch AbiWitness.abiReal prog cert p code thunkOf unpack exportOf := by
+    Checked W arch AbiWitness.abiReal prog cert p funIndex code thunkOf unpack exportOf := by
   -- Per certified function: the mirror's soundness with placement.
   have sound : ∀ g fc, cert.funcs g = some fc → ∃ fx : Fx, fx.arch = arch ∧ Fits fx prog g ∧
-      ∃ base, fc.WellFormed arch prog p code g ∧
+      ∃ base, fc.WellFormed arch prog p funIndex code g ∧
       EntryCert arch AbiWitness.abiReal prog (abiTable (W := W) arch thunkOf unpack exportOf) g fc ∧
       ∀ pc' k, fc.opAt pc' = some k →
         RowCert arch AbiWitness.abiReal prog (abiTable (W := W) arch thunkOf unpack exportOf) unpack code g fc
@@ -128,7 +128,7 @@ theorem checked_of_prog {arch : Arch} {prog : Prog} {cert : Cert} {p : ssa.SsaPr
       pc.funcs g fc hfc
     obtain ⟨li, lt⟩ := lowered_of_placed (fc := toFuncCert fx.f modAtom base entry fx.rows) built
       member placed hmod (entry_head hentry)
-    have pl : Placed prog p code g (toFuncCert fx.f modAtom base entry fx.rows) :=
+    have pl : Placed prog p funIndex code g (toFuncCert fx.f modAtom base entry fx.rows) :=
       ⟨member, placed, ⟨hmod, hpm⟩, li, lt⟩
     obtain ⟨wf, ent, rows⟩ := checkFunc_sound (W := W) (thunkOf := thunkOf) (unpack := unpack)
       (exportOf := exportOf) fits pc.pf pc.ff pc.hexp hentry pl hc
@@ -167,13 +167,13 @@ theorem checked_of_prog {arch : Arch} {prog : Prog} {cert : Cert} {p : ssa.SsaPr
 
 /-- **`machSim`, narrow, from the mirror's verdicts**: `machSim_narrow` with `Checked` from
 `checked_of_prog`. -/
-theorem machSim_of_progChecked {arch : Arch} {prog : Prog} {cert : Cert} {p : ssa.SsaProgram}
+theorem machSim_of_progChecked {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {arch : Arch} {prog : Prog} {cert : Cert} {p : ssa.SsaProgram}
     {code : FullSsa.Program} {atoms : List String} {fns : List ssa.SsaFunction}
     {thunkOf : Nat → Option ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {e : Exports} {runtime : Runtime W}
     (archOk : ArchOk arch) (real : arch = Arch.x86 ∨ arch = Arch.a64)
     (xretNotEntry : prog.funcAt prog.xret = none)
-    (built : programExt p e = some code)
+    (built : programExt p e funIndex = some code)
     (chk : ProgChecked arch prog cert p code atoms fns thunkOf unpack)
     (xretNe : prog.xret ≠ 0)
     {s0 : MachEv.State W} {f : Nat} (init : Init arch AbiWitness.abiReal prog f s0) {fc : FuncCert}

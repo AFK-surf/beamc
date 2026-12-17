@@ -70,35 +70,9 @@ def closureSignature (h : ssa.SsaFunction) (count : Option Nat) (m index : Nat) 
     | .UnboxedWorker => none
     | .Boxed => some ⟨h.param_types.val.length - n, n⟩
 
-/-- Closure signatures are read from the function row and its capture count
-only: every function is placed in its module. -/
-theorem closure_signature (r : ssa.SsaProgram) (m index : Nat) :
-    (closureEntries r m index).map LocalFunEntry.signature =
-      match r.functions.val[index]? with
-      | none => none
-      | some h => closureSignature h ((captureCounts r).lookup index) m index := by
-  unfold closureEntries
-  cases row : r.functions.val[index]? with
-  | none => simp [row]
-  | some h =>
-    simp only [row, Option.bind_eq_bind, Option.bind_some, closureSignature]
-    split
-    · rfl
-    · rename_i fits
-      simp only [not_or, Decidable.not_not] at fits
-      cases (captureCounts r).lookup index with
-      | none => rfl
-      | some n =>
-        simp only [Option.bind_some]
-        split
-        · rfl
-        · cases conv : h.conv with
-          | UnboxedWorker => simp
-          | Boxed =>
-            obtain ⟨b, member⟩ := layout_mem_of_mem (List.mem_of_getElem? row)
-            rw [fits.2] at member
-            obtain ⟨pc, found⟩ := findEntry_some_of_mem member rfl
-            simp [found]
+/-- Without the FunT index table the closure table is empty (fail-closed, `FUNINDEX-TOP`). -/
+theorem closureEntries_none (r : ssa.SsaProgram) (m index : Nat) : closureEntries r none m index = none := by
+  simp [closureEntries]
 
 section Replace
 
@@ -123,9 +97,10 @@ theorem replaced_other {j : Nat} (other : j ≠ fi.val) :
   exact List.getElem?_set_ne (Ne.symm other)
 
 /-- **Replacing a function by one with the same header covers the link.** -/
-theorem replace_link_covers
-    (funs : funSignatures (programLink (replaced p fi g)).funs = funSignatures (programLink p).funs) :
-    LinkCovers (programLink p) (programLink (replaced p fi g)) where
+theorem replace_link_covers {funIndex : Option FunIndexTable}
+    (funs : funSignatures (programLink (replaced p fi g) funIndex).funs =
+      funSignatures (programLink p funIndex).funs) :
+    LinkCovers (programLink p funIndex) (programLink (replaced p fi g) funIndex) where
   callee := by
     intro id x found
     simp only [programLink] at found ⊢
@@ -173,15 +148,106 @@ theorem replace_closure_signatures
     (captures : ∀ idx, (captureCounts (replaced p fi g)).lookup idx = (captureCounts p).lookup idx) :
     funSignatures (programLink (replaced p fi g)).funs = funSignatures (programLink p).funs := by
   funext m index
-  simp only [funSignatures, programLink]
-  rw [closure_signature, closure_signature, captures]
-  by_cases atFi : index = fi.val
-  · subst atFi
-    rw [replaced_at pAt, pAt]
-    obtain ⟨modAtom, _, conv, params, _⟩ := header
-    simp only at modAtom conv params
-    simp only [closureSignature, ident, modAtom, conv, params]
-  · rw [replaced_other atFi]
+  simp only [funSignatures, programLink, closureEntries_none]
+
+/-- Under any FunT index table, replacing a function by one with the same header keeps the
+closure signatures: the closure table reads each function's module atom, `FuncId`, parameter count
+and calling convention, and only whether its entry is placed, not where
+(`replace_closure_signatures` is the case without the table). -/
+theorem replace_closure_signatures_with (funIndex : Option FunIndexTable) :
+    funSignatures (programLink (replaced p fi g) funIndex).funs =
+      funSignatures (programLink p funIndex).funs := by
+  have hm : g.mod_atom = f.mod_atom := header.1
+  have hconv : g.conv = f.conv := header.2.2.1
+  have hparams : g.param_types = f.param_types := header.2.2.2.1
+  funext m key
+  cases funIndex with
+  | none => simp only [funSignatures, programLink, closureEntries_none]
+  | some table =>
+    have length : (replaced p fi g).functions.val.length = p.functions.val.length := by
+      simp only [alloc.vec.Vec.set_val_eq, List.length_set]
+    -- the replacement keeps every function's module atom and `FuncId`
+    have keys : (replaced p fi g).functions.val.map (fun h => (h.mod_atom.val, h.id.val)) =
+        p.functions.val.map (fun h => (h.mod_atom.val, h.id.val)) := by
+      apply List.ext_getElem?
+      intro j
+      rw [List.getElem?_map, List.getElem?_map]
+      by_cases atJ : j = fi.val
+      · subst atJ
+        rw [replaced_at pAt, pAt]
+        simp [hm, ident]
+      · rw [replaced_other atJ]
+    have pick : ∀ q : ssa.SsaProgram, closureFunction q (some table) m key =
+        (((q.functions.val.map (fun h => (h.mod_atom.val, h.id.val))).find?
+          fun k => k.1 = m ∧ (table m k.2).map Prod.fst = some key).map Prod.snd).getD
+          q.functions.val.length := by
+      intro q
+      simp only [closureFunction]
+      rw [List.find?_map, Option.map_map]
+      rfl
+    have chosen : closureFunction (replaced p fi g) (some table) m key =
+        closureFunction p (some table) m key := by
+      rw [pick (replaced p fi g), pick p, keys, length]
+    -- a function is placed in its module's layout iff its `FuncId` is listed there
+    have placed : ∀ (h : ssa.SsaFunction) (q : ssa.SsaProgram), h ∈ q.functions.val →
+        (findEntry (moduleLayout q h.mod_atom.val) h.id).isSome = true := by
+      intro h q member
+      obtain ⟨b, found⟩ := layout_mem_of_mem member
+      obtain ⟨pc, entry⟩ := findEntry_some_of_mem found rfl
+      rw [entry]; rfl
+    simp only [funSignatures, programLink, closureEntries, chosen]
+    generalize closureFunction p (some table) m key = index
+    by_cases atFi : index = fi.val
+    · subst atFi
+      rw [replaced_at pAt, pAt]
+      simp only [Option.bind_eq_bind, Option.bind_some, ident, hm, hparams, hconv]
+      split
+      · rfl
+      · rename_i sameRow
+        simp only [not_or, Decidable.not_not] at sameRow
+        cases table m fi.val with
+        | none => rfl
+        | some row =>
+          obtain ⟨_, n⟩ := row
+          simp only [Option.bind_some]
+          split
+          · rfl
+          · cases hc : f.conv with
+            | UnboxedWorker => rfl
+            | Boxed =>
+              have gPlaced := placed g (replaced p fi g) (List.mem_of_getElem? (replaced_at pAt))
+              have fPlaced := placed f p (List.mem_of_getElem? pAt)
+              rw [hm, ident] at gPlaced
+              obtain ⟨pcG, hG⟩ := Option.isSome_iff_exists.mp gPlaced
+              obtain ⟨pcF, hF⟩ := Option.isSome_iff_exists.mp fPlaced
+              rw [sameRow.2] at hG hF
+              simp [hG, hF]
+    · rw [replaced_other atFi]
+      cases row : p.functions.val[index]? with
+      | none => rfl
+      | some h =>
+        simp only [Option.bind_eq_bind, Option.bind_some]
+        split
+        · rfl
+        · rename_i sameRow
+          simp only [not_or, Decidable.not_not] at sameRow
+          cases table m index with
+          | none => rfl
+          | some entry =>
+            obtain ⟨_, n⟩ := entry
+            simp only [Option.bind_some]
+            split
+            · rfl
+            · cases h.conv with
+              | UnboxedWorker => rfl
+              | Boxed =>
+                have hNew := placed h (replaced p fi g)
+                  (List.mem_of_getElem? (by rw [replaced_other atFi]; exact row))
+                have hOld := placed h p (List.mem_of_getElem? row)
+                obtain ⟨pcN, hN⟩ := Option.isSome_iff_exists.mp hNew
+                obtain ⟨pcO, hO⟩ := Option.isSome_iff_exists.mp hOld
+                rw [sameRow.2] at hN hO
+                simp [hN, hO]
 
 /-- **A program with one function replaced lowers**, whatever the new
 function's size, when the new function has the same call header and lowers,

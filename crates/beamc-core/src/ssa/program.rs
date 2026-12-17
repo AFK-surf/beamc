@@ -662,6 +662,113 @@ impl LiftPlan<'_> {
     }
 }
 
+/// "No FunT entry" in `fun_index_of` / `fun_index_table`.
+pub const NO_FUN_INDEX: u32 = u32::MAX;
+
+/// **The FunT index of function `id` of module `mod_atom`** (`NO_FUN_INDEX` if none): the first
+/// module (program order) whose context has that atom, then that module's first FunT entry whose
+/// label `label_func` maps to `id`, its `index` (BEAM's `new_index`, the identity the runtime's
+/// `program::local_fun` gives a closure of `id`). The Lean `LiftFunIndex.funIndexOf plan`'s first
+/// component.
+pub fn fun_index_of(plan: &LiftPlan<'_>, mod_atom: u32, id: u32) -> u32 {
+    let n = if plan.prog.modules.len() < plan.ctx.mods.len() {
+        plan.prog.modules.len()
+    } else {
+        plan.ctx.mods.len()
+    };
+    let k = first_module_with_atom(&plan.ctx.mods, n, mod_atom);
+    if k < n {
+        fun_index_in(&plan.prog.modules[k].funs, &plan.ctx.mods[k].label_func, id)
+    } else {
+        NO_FUN_INDEX
+    }
+}
+
+/// The first of the first `n` module contexts with atom `mod_atom` (`n` if none).
+fn first_module_with_atom(mods: &[ModCtx], n: usize, mod_atom: u32) -> usize {
+    let mut k = n;
+    let mut j = 0;
+    while j < n && j < mods.len() {
+        if k == n && mods[j].mod_atom == mod_atom {
+            k = j;
+        }
+        j += 1;
+    }
+    k
+}
+
+/// The `index` of the first FunT entry of `funs` whose label `label_func` maps to `id`
+/// (`NO_FUN_INDEX` if none).
+fn fun_index_in(funs: &[crate::beam::FunEntry], label_func: &[u32], id: u32) -> u32 {
+    let mut index = NO_FUN_INDEX;
+    let mut found = false;
+    let mut e = 0;
+    while e < funs.len() {
+        let label = funs[e].label as usize;
+        if !found && label < label_func.len() && label_func[label] == id {
+            index = funs[e].index;
+            found = true;
+        }
+        e += 1;
+    }
+    index
+}
+
+/// **The FunT free count of function `id` of module `mod_atom`** (`NO_FUN_INDEX` if none): the
+/// `num_free` of the FunT entry `fun_index_of` reads (same module, same first entry). The Lean
+/// `LiftFunIndex.funIndexOf plan`'s second component.
+pub fn fun_free_of(plan: &LiftPlan<'_>, mod_atom: u32, id: u32) -> u32 {
+    let n = if plan.prog.modules.len() < plan.ctx.mods.len() {
+        plan.prog.modules.len()
+    } else {
+        plan.ctx.mods.len()
+    };
+    let k = first_module_with_atom(&plan.ctx.mods, n, mod_atom);
+    if k < n {
+        fun_free_in(&plan.prog.modules[k].funs, &plan.ctx.mods[k].label_func, id)
+    } else {
+        NO_FUN_INDEX
+    }
+}
+
+/// The `num_free` of the first FunT entry of `funs` whose label `label_func` maps to `id`
+/// (`NO_FUN_INDEX` if none), the entry `fun_index_in` reads.
+fn fun_free_in(funs: &[crate::beam::FunEntry], label_func: &[u32], id: u32) -> u32 {
+    let mut free = NO_FUN_INDEX;
+    let mut found = false;
+    let mut e = 0;
+    while e < funs.len() {
+        let label = funs[e].label as usize;
+        if !found && label < label_func.len() && label_func[label] == id {
+            free = funs[e].num_free;
+            found = true;
+        }
+        e += 1;
+    }
+    free
+}
+
+/// **The FunT index and free-count tables of a program's functions**: `fun_index_of` and
+/// `fun_free_of` of each `(module atom, FuncId)` of `funcs` (the selected functions, in order), on
+/// `prog`'s lift plan (`lift_prepare`, the plan `lift_program` lifts with). What
+/// `compile_program_with` checks the linked local fun rows' `new_index` and `num_free` against
+/// (`closure_rows::check_linked_indices`, FUNINDEX-OF-IMAGE, IMAGE-FUNS).
+pub fn fun_index_table(
+    prog: &BeamProgram,
+    funcs: &[(u32, u32)],
+) -> Result<(Vec<u32>, Vec<u32>), CompileError> {
+    let plan = lift_prepare(prog)?;
+    let mut index = Vec::with_capacity(funcs.len());
+    let mut free = Vec::with_capacity(funcs.len());
+    let mut g = 0;
+    while g < funcs.len() {
+        index.push(fun_index_of(&plan, funcs[g].0, funcs[g].1));
+        free.push(fun_free_of(&plan, funcs[g].0, funcs[g].1));
+        g += 1;
+    }
+    Ok((index, free))
+}
+
 pub fn lift_prepare(prog: &BeamProgram) -> Result<LiftPlan<'_>, CompileError> {
     lift_prepare_with_on_load(prog, false)
 }
@@ -1110,9 +1217,12 @@ fn assemble_program(
 
 /// The BEAM opcodes the certified build accepts: the narrow first closure, `label` 1,
 /// `func_info` 2, `int_code_end` 3, the local calls `call` 4, `call_last` 5 and `call_only` 6,
-/// `test_heap` 16, `return` 19, `move` 64, `call_ext_only` 78, `line` 153 (`LiftAdmit.admittedSpecs`).
+/// `test_heap` 16, `return` 19, `move` 64, `call_ext_only` 78, `line` 153 (`LiftAdmit.admittedSpecs`),
+/// and the FunT switch's `call_fun` 75, `make_fun3` 171, `call_fun2` 178 (`apply` 112 /
+/// `apply_last` 113 stay out until APPLY-CALLEE-AGREE; `is_function` 77 / `is_function2` 115 with
+/// the tests family, FUNT-ISFUNCTION-77-115).
 /// Widening it means adding an opcode here only after its entry of the admission table is proved.
-pub const CERTIFIED_OPCODES: [u16; 11] = [1, 2, 3, 4, 5, 6, 16, 19, 64, 78, 153];
+pub const CERTIFIED_OPCODES: [u16; 14] = [1, 2, 3, 4, 5, 6, 16, 19, 64, 75, 78, 153, 171, 178];
 
 fn opcode_allowed(op: u16) -> bool {
     let mut found = false;
@@ -1171,7 +1281,11 @@ fn narrow_args(args: &[BeamArg]) -> bool {
 /// narrow source into an x register (`MOVE-DST-PLAIN`, narrowed to x: the fragment has no frame, so a y
 /// destination would make `compute_layout` count y registers, `F0NoY`).
 fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
-    if !opcode_allowed(ins.opcode) || !narrow_args(&ins.args) {
+    if ins.opcode == 171 {
+        // `make_fun3 Index Dst [Free...]`: the one narrow instruction with a list operand, its
+        // free variables (narrow operands, `makeFunShape`), into an x register.
+        make_fun_narrow(&ins.args)
+    } else if !opcode_allowed(ins.opcode) || !narrow_args(&ins.args) {
         false
     } else if ins.opcode == 78 {
         // `call_ext_only Arity Import`: the arity is inside the X bank (`CALL-ARITY-BELOW`;
@@ -1188,6 +1302,16 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
     } else if ins.opcode == 4 || ins.opcode == 6 {
         // `call Arity Label` / `call_only Arity Label` (`LiftAdmit.localCallShape`).
         ins.args.len() == 2 && arity_below(&ins.args[0]) && matches!(ins.args[1], BeamArg::Label(_))
+    } else if ins.opcode == 75 {
+        // `call_fun Arity`: at most 255 arguments (`LiftAdmit.callFunShape`).
+        ins.args.len() == 1 && arity_below(&ins.args[0])
+    } else if ins.opcode == 178 {
+        // `call_fun2 Tag Arity Func`: at most 255 arguments, the function a narrow source that is
+        // not a module literal (`LiftAdmit.callFun2Shape`; a literal closure call is not admitted).
+        ins.args.len() == 3
+            && arity_below(&ins.args[1])
+            && narrow_src(&ins.args[2])
+            && !matches!(ins.args[2], BeamArg::LiteralRef(_))
     } else if ins.opcode == 5 {
         // `call_last Arity Label 0`: a local tail call that frees no stack (F0 has no frame,
         // `LiftAdmit.callLastShape`).
@@ -1198,6 +1322,31 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
     } else {
         true
     }
+}
+
+/// `make_fun3`'s operands in the narrow fragment: a FunT index, an x register destination, and a
+/// list of narrow sources (the free variables).
+fn make_fun_narrow(args: &[BeamArg]) -> bool {
+    args.len() == 3
+        && matches!(args[0], BeamArg::Unsigned(_))
+        && matches!(args[1], BeamArg::XReg(_))
+        && match &args[2] {
+            BeamArg::List(l) => narrow_srcs(l),
+            _ => false,
+        }
+}
+
+/// Every operand is a narrow source (`make_fun3`'s free variables, read like `move` sources).
+fn narrow_srcs(args: &[BeamArg]) -> bool {
+    let mut all = true;
+    let mut k = 0;
+    while k < args.len() {
+        if !narrow_src(&args[k]) {
+            all = false;
+        }
+        k += 1;
+    }
+    all
 }
 
 /// An unsigned call arity of at most 255 (`CALL-ARITY-BELOW`).
@@ -1896,15 +2045,39 @@ fn call_arity_ok(m: &BeamModule, ins: &crate::beam::BeamInstr) -> bool {
     }
 }
 
+/// A `make_fun3 Index Dst [Free...]` names an entry of the module's lambda table and captures
+/// exactly that entry's `num_free` values (the reference front end lowers it only then; the lifter
+/// checks the same, `lift_apply_or_make_fun`). Other instructions pass.
+fn make_fun_fits(m: &BeamModule, ins: &crate::beam::BeamInstr) -> bool {
+    if ins.opcode != crate::beam::opcodes::OP_MAKE_FUN3 {
+        return true;
+    }
+    // Fail closed on its own: a `make_fun3` of any other shape does not fit (`tables_narrow` is an
+    // entry of its own, not only behind `narrow_instr`'s shape check).
+    if ins.args.len() != 3 {
+        return false;
+    }
+    match ins.args[0] {
+        BeamArg::Unsigned(i) => match &ins.args[2] {
+            BeamArg::List(l) => i < m.funs.len() as u64 && l.len() as u64 == m.funs[i as usize].num_free as u64,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 /// The tables of `m` that the reference front end resolves (`Frontend.tablesAccepted`) are
-/// trivially in bounds: no lambda (`FunT`) and no native record (`Recs`), the atom table starts
+/// trivially in bounds: no native record (`Recs`), the atom table starts
 /// with the module name, every import names atoms of the table, every `call_ext_only` has its
 /// import's arity, every export names an atom of the table and a label some `label` instruction
 /// defines, and no label is defined twice. Repeated atom text is refused separately
-/// (`first_repeated_atoms_module`, `U1`).
+/// (`first_repeated_atoms_module`, `U1`). A lambda table (`FunT`) is accepted when every entry
+/// names an atom of the table and a label some `label` instruction defines, and captures at most
+/// its arity (`tablesAccepted`'s FunT clause; its distinct indices and labels come from decoding,
+/// `FunTablesDecoded.funs_unique_of_decoded`); every `make_fun3` fits its entry (`make_fun_fits`).
 #[allow(clippy::len_zero)] // `Vec::is_empty` is outside the Aeneas subset.
 pub(crate) fn tables_narrow(m: &BeamModule) -> bool {
-    if m.funs.len() != 0 || m.records.len() != 0 || m.atoms.len() == 0 {
+    if m.records.len() != 0 || m.atoms.len() == 0 {
         return false;
     }
     let named = m.atoms[0].as_str() == m.name.as_str();
@@ -1923,7 +2096,7 @@ pub(crate) fn tables_narrow(m: &BeamModule) -> bool {
     }
     let mut c = 0;
     while ok && c < m.code.len() {
-        if !call_arity_ok(m, &m.code[c]) {
+        if !call_arity_ok(m, &m.code[c]) || !make_fun_fits(m, &m.code[c]) {
             ok = false;
         }
         c += 1;
@@ -1936,6 +2109,16 @@ pub(crate) fn tables_narrow(m: &BeamModule) -> bool {
             ok = false;
         }
         e += 1;
+    }
+    let mut f = 0;
+    while ok && f < m.funs.len() {
+        if m.funs[f].fun_atom as usize >= m.atoms.len()
+            || !label_from(&m.code, 0, m.funs[f].label as u64)
+            || m.funs[f].num_free > m.funs[f].arity
+        {
+            ok = false;
+        }
+        f += 1;
     }
     ok && !repeated_label(&m.code)
 }
@@ -2607,6 +2790,24 @@ mod local_call_tests {
         assert!(!narrow_instr(&ins(4, alloc::vec![BeamArg::Unsigned(1), BeamArg::Label(7), BeamArg::Unsigned(0)])));
         // Apply stays outside (#1604).
         assert!(!narrow_instr(&ins(112, alloc::vec![BeamArg::Unsigned(3)])));
+    }
+}
+
+#[cfg(test)]
+mod call_fun2_tests {
+    use super::*;
+    use crate::beam::BeamInstr;
+
+    /// The FunT switch admits `call_fun2 Tag Arity Func` with an arity of at most 255 and a closure
+    /// operand that is an x register or a scalar F0 constant; a module literal as the closure (a
+    /// narrow source since the literal-move switch) is refused.
+    #[test]
+    fn call_fun2_closure_operand_is_not_a_literal() {
+        let ins = |args: Vec<BeamArg>| BeamInstr { opcode: 178, args };
+        assert!(narrow_instr(&ins(alloc::vec![BeamArg::Atom(1), BeamArg::Unsigned(2), BeamArg::XReg(2)])));
+        assert!(!narrow_instr(&ins(alloc::vec![BeamArg::Atom(1), BeamArg::Unsigned(2), BeamArg::LiteralRef(0)])));
+        assert!(!narrow_instr(&ins(alloc::vec![BeamArg::Atom(1), BeamArg::Unsigned(2), BeamArg::YReg(0)])));
+        assert!(!narrow_instr(&ins(alloc::vec![BeamArg::Atom(1), BeamArg::Unsigned(256), BeamArg::XReg(2)])));
     }
 }
 

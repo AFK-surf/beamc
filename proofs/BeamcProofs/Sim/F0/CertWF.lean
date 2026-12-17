@@ -103,7 +103,8 @@ A hand-written Lean mirror of the linear checker's per-function state of `linear
 (`crates/beamc-core/src/mach_verify/linear/mod.rs:89`) and its table (`table.rs`)
 (`crates/beamc-core/src/mach_verify/linear/`). That the extracted `linear_check` accepting implies
 it is the open scoreboard row `VERIFY-LINEAR-ROWS`. -/
-structure FuncCert.WellFormed (arch : Arch) (prog : Prog) (p : ssa.SsaProgram) (code : Program)
+structure FuncCert.WellFormed (arch : Arch) (prog : Prog) (p : ssa.SsaProgram)
+    (funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable) (code : Program)
     (g : Nat) (fc : FuncCert) : Prop where
   /-- Placement. -/
   member : fc.fn ∈ p.functions.val
@@ -113,10 +114,10 @@ structure FuncCert.WellFormed (arch : Arch) (prog : Prog) (p : ssa.SsaProgram) (
   /-- The `FullSsa` rows are the full-form lowering (`programExt`). -/
   loweredInstr : ∀ pc ins, fc.InstrAt pc ins → ∃ blk resume,
     (code.blocks fc.modAtom)[pc]? = some blk ∧
-      instrExt (.ofProgram p) fc.fn fc.base fc.entry ins (programLink p) resume = some blk
+      instrExt (.ofProgram p) fc.fn fc.base fc.entry ins (programLink p funIndex) resume = some blk
   loweredTerm : ∀ pc term, fc.TermAt pc term → ∃ blk,
     (code.blocks fc.modAtom)[pc]? = some blk ∧
-      termBlockExt fc.fn fc.base fc.entry term (programLink p) pc = some blk
+      termBlockExt fc.fn fc.base fc.entry term (programLink p funIndex) pc = some blk
   /-- Boundaries are rows; return points follow call rows. -/
   boundaries : ∀ pc k, fc.opAt pc = some k → fc.RowAt pc
   returnPoints : ∀ pc k, fc.retOpAt pc = some k →
@@ -147,27 +148,29 @@ structure FuncCert.WellFormed (arch : Arch) (prog : Prog) (p : ssa.SsaProgram) (
 
 /-- **`Cert.WellFormed`**: every certified function is a function of `prog` and its certificate
 is well-formed. -/
-def Cert.WellFormed (arch : Arch) (prog : Prog) (p : ssa.SsaProgram) (code : Program)
+def Cert.WellFormed (arch : Arch) (prog : Prog) (p : ssa.SsaProgram)
+    (funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable) (code : Program)
     (cert : Cert) : Prop :=
-  ∀ g fc, cert.funcs g = some fc → g < prog.funcs.length ∧ fc.WellFormed arch prog p code g
+  ∀ g fc, cert.funcs g = some fc → g < prog.funcs.length ∧ fc.WellFormed arch prog p funIndex code g
 
 namespace FuncCert.WellFormed
 
-variable {arch : Arch} {prog : Prog} {p : ssa.SsaProgram} {code : Program} {g : Nat}
+variable {arch : Arch} {prog : Prog} {p : ssa.SsaProgram}
+  {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {code : Program} {g : Nat}
   {fc : FuncCert}
 
 /-- The `FullSsa` row of a certified instruction is its lowering. -/
-theorem instr_row (wf : fc.WellFormed arch prog p code g) {pc : Nat} {ins : ssa.SsaInstr}
+theorem instr_row (wf : fc.WellFormed arch prog p funIndex code g) {pc : Nat} {ins : ssa.SsaInstr}
     (at_ : fc.InstrAt pc ins) :
     ∃ blk resume, (code.blocks fc.modAtom)[pc]? = some blk ∧
-      instrExt (.ofProgram p) fc.fn fc.base fc.entry ins (programLink p) resume = some blk :=
+      instrExt (.ofProgram p) fc.fn fc.base fc.entry ins (programLink p funIndex) resume = some blk :=
   wf.loweredInstr pc ins at_
 
 /-- The `FullSsa` row of a certified terminator is its lowering. -/
-theorem term_row (wf : fc.WellFormed arch prog p code g) {pc : Nat} {term : ssa.SsaTerm}
+theorem term_row (wf : fc.WellFormed arch prog p funIndex code g) {pc : Nat} {term : ssa.SsaTerm}
     (at_ : fc.TermAt pc term) :
     ∃ blk, (code.blocks fc.modAtom)[pc]? = some blk ∧
-      termBlockExt fc.fn fc.base fc.entry term (programLink p) pc = some blk :=
+      termBlockExt fc.fn fc.base fc.entry term (programLink p funIndex) pc = some blk :=
   wf.loweredTerm pc term at_
 
 end FuncCert.WellFormed

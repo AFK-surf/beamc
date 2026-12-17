@@ -1,7 +1,7 @@
 /-
 **The narrow lift hop, assembled (Front C).** `liftHop_f0`: for every real lifter output under the
 allowlist (`F0Only`), the full-form translation refines its canonical source from every booted
-export. It is `liftHop_of_all` with `CoverageF0` in place of `CoverageAll`. `coverageF0_of` builds
+export. It is `liftHop_generic`'s assembly with `CoverageF0` in place of `CoverageAll`. `coverageF0_of` builds
 `CoverageF0` from the families (`FamilySitesF0`, any width: `coupledOfSites` couples them through
 `ContinuingSite.simulate_span`), with the coverage's own named inputs: the agreement of the booted
 entry pair (`EntryAgreeF0`), the stop sites (`StopsF0`) and no suspension (`NeverBlocksF0`: F0 has
@@ -18,6 +18,8 @@ open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Opt.FullPassSound (ExportedCall)
 open BeamcProofs.Opt.Extracted.ProgramSimulation (Reachable)
+
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
 
 /-- **A coupled coverage from continuing sites of any width.** The relation is `StatesAgree`; each
 continuing step is simulated by `ContinuingSite.simulate_span`, whatever its width. -/
@@ -50,7 +52,7 @@ def CoverageF0 : Prop :=
     (real : RealLift core) (lifted : LiftSsaExt.Program)
     (folded : LiftGuard.SourceProgram),
     Setting runtime core real lifted folded → F0Only real → F0NoApply real →
-    F0TailBif real → F0CodeFits real → ∀ input, Opt.Extracted.CoreToFullSsa.programExt core (linkExternal real.link) = some input →
+    F0TailBif real → F0CodeFits real → ∀ input, Opt.Extracted.CoreToFullSsa.programExt core (linkExternal real.link) real.funTable = some input →
     ∀ call (process : Process World) start s,
       SourceBoot real.canonical call process start →
       call.entry input = some s →
@@ -67,7 +69,7 @@ def EntryAgreeF0 : Prop :=
   ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
     (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram),
     Setting runtime core real lifted folded → F0Only real → F0CodeFits real →
-    ∀ input, Opt.Extracted.CoreToFullSsa.programExt core (linkExternal real.link) = some input →
+    ∀ input, Opt.Extracted.CoreToFullSsa.programExt core (linkExternal real.link) real.funTable = some input →
     ∀ call (process : Process World) start s,
       SourceBoot real.canonical call process start → call.entry input = some s →
       ∃ events landed, Opt.Extracted.ProgramSimulation.Steps (LiftSsaExt.step runtime lifted)
@@ -138,14 +140,14 @@ theorem liftHop_f0 (coverage : CoverageF0)
     (real : RealLift core) (allowed : F0Only real) (noApply : F0NoApply real)
     (tailBif : F0TailBif real) (codeFits : F0CodeFits real)
     (atoms : RuntimeAtomsAgree real.link.names runtime) {lifted : LiftSsaExt.Program}
-    (linked : LiftSsaExt.program core (linkExternal real.link) = some lifted)
+    (linked : LiftSsaExt.program core (linkExternal real.link) real.funTable = some lifted)
     (representable : LiftVertical.Representable lifted)
-    (projected : Opt.Extracted.CoreToFullSsa.programExt core (linkExternal real.link) =
+    (projected : Opt.Extracted.CoreToFullSsa.programExt core (linkExternal real.link) real.funTable =
       some (LiftVertical.project lifted))
     (entries : ∀ call (process : Process World) start, SourceBoot real.canonical call process start →
       call.args.all (CallRep.accepts .term) = true → ∃ s, call.entry (LiftVertical.project lifted) = some s) :
-    ∃ input, Opt.Extracted.CoreToFullSsa.programExt core (linkExternal real.link) = some input ∧
-      ∃ lifted, LiftSsaExt.program core (linkExternal real.link) = some lifted ∧
+    ∃ input, Opt.Extracted.CoreToFullSsa.programExt core (linkExternal real.link) real.funTable = some input ∧
+      ∃ lifted, LiftSsaExt.program core (linkExternal real.link) real.funTable = some lifted ∧
         LiftVertical.project lifted = input ∧
         ∀ call (process : Process World) start,
           SourceBoot real.canonical call process start →
@@ -155,7 +157,7 @@ theorem liftHop_f0 (coverage : CoverageF0)
               (State.initial s process call.args) start := by
   letI : LiftMixed.ProgOf core := real.progOf
   have setting : Setting runtime core real lifted real.folded := ⟨linked, rfl, atoms, rfl⟩
-  let parts : LiftHopParts runtime core real.link real.raw real.names (LiftVertical.project lifted) := {
+  let parts : LiftHopParts runtime core real.link real.raw real.names (LiftVertical.project lifted) real.funTable := {
     lifted := lifted
     links := linked
     representable := representable

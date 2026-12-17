@@ -25,12 +25,12 @@ open BeamcProofs.Top
 open BeamcProofs.Sim BeamcProofs.Sim.MachEv BeamcProofs.Sim.F0 BeamcProofs.Sim.F0.Narrow
 
 /-- **`ProgChecked` for a certified run.** -/
-theorem progChecked_of_compileSpec {mode : Std.U64} {raw : List (Slice Std.U8)} {target : Target}
+theorem progChecked_of_compileSpec {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {mode : Std.U64} {raw : List (Slice Std.U8)} {target : Target}
     {witness : witness.ProgramWitness} {extra : Slice ssa.FuncId} {st : Stages} {i : MachEvInst}
     (compiled : CompileSpec mode raw target witness extra st) (cert : certified mode = true)
     (inst : InstVals target st i)
     {link : Frontend.Linkage} {code : FullSsa.Program}
-    (built : BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt (lowOf st) (linkExternal link) =
+    (built : BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt (lowOf st) (linkExternal link) funIndex =
       some code)
     (table : OtpBifTableN link (alloc.vec.Vec.deref (lowOf st).atom_table).val) :
     ProgChecked (archOf target) i.prog

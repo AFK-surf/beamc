@@ -124,7 +124,8 @@ def EntryCert (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W) (g : Na
 /-- **The premises of the hop but its rows** (`HopOk` without `rows`; the template lemmas take
 these, the row case split takes `HopOk.rows` or `HopOkT.rows`). -/
 structure HopCore (W : Type) (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cert)
-    (p : ssa.SsaProgram) (code : FullSsa.Program) (thunkOf : Nat → Option ThunkKind)
+    (p : ssa.SsaProgram) (funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable)
+    (code : FullSsa.Program) (thunkOf : Nat → Option ThunkKind)
     (unpack : BitVec 64 → Option (Nat × Nat × Nat))
     (exportOf : Nat → Nat → Nat → Option (BitVec 64)) : Prop where
   archOk : ArchOk arch
@@ -134,17 +135,18 @@ structure HopCore (W : Type) (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cer
   notNonValue : FullReprNotNonValue
   pok : ProgOk prog
   fits : prog.FrameFits arch
-  certWf : Cert.WellFormed arch prog p code cert
+  certWf : Cert.WellFormed arch prog p funIndex code cert
   entries : ∀ g fc, cert.funcs g = some fc →
     EntryCert arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) g fc
   xretNe : prog.xret ≠ 0
 
 /-- **The premises of the hop**: `HopCore` and the F0 rows. -/
 structure HopOk (W : Type) (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cert)
-    (p : ssa.SsaProgram) (code : FullSsa.Program) (thunkOf : Nat → Option ThunkKind)
+    (p : ssa.SsaProgram) (funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable)
+    (code : FullSsa.Program) (thunkOf : Nat → Option ThunkKind)
     (unpack : BitVec 64 → Option (Nat × Nat × Nat))
     (exportOf : Nat → Nat → Nat → Option (BitVec 64)) : Prop
-    extends HopCore W arch abi prog cert p code thunkOf unpack exportOf where
+    extends HopCore W arch abi prog cert p funIndex code thunkOf unpack exportOf where
   rows : F0Rows arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) unpack code cert
 
 /-- **The boundary relation of the hop.** -/
@@ -384,7 +386,8 @@ end Boundary
 section Rows
 
 variable {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {bootSp : BitVec 64}
-  {p : ssa.SsaProgram} {code : FullSsa.Program} {runtime : Runtime W}
+  {p : ssa.SsaProgram} {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+  {code : FullSsa.Program} {runtime : Runtime W}
   {thunkOf : Nat → Option ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
   {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {stop : MachEv.State W → Prop}
   {s : MachEv.State W} {t : FullMachine.State W} {fc : FuncCert} {rank : Nat → Nat}
@@ -513,7 +516,7 @@ theorem realized_yield (t : FullMachine.State W) :
   ⟨0, [], t, .nil t, .inl (by simp [eraseInternalEvents])⟩
 
 /-- **`reds_check`.** -/
-theorem flight_reds (ok : HopCore W arch abi prog cert p code thunkOf unpack exportOf)
+theorem flight_reds (ok : HopCore W arch abi prog cert p funIndex code thunkOf unpack exportOf)
     (hHalt : ∀ m, Halts arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m → stop m)
     (at_ : At arch abi prog cert bootSp runtime code s t fc)
     (ih : IH arch abi prog cert bootSp thunkOf unpack exportOf runtime code stop s t rank)
@@ -571,7 +574,7 @@ theorem flight_reds (ok : HopCore W arch abi prog cert p code thunkOf unpack exp
 
 /-- **`jump`.** An empty instance is followed by the target row's (of smaller rank); a nonempty
 one completes with the source step. -/
-theorem flight_jump (ok : HopCore W arch abi prog cert p code thunkOf unpack exportOf)
+theorem flight_jump (ok : HopCore W arch abi prog cert p funIndex code thunkOf unpack exportOf)
     (at_ : At arch abi prog cert bootSp runtime code s t fc)
     (ih : IH arch abi prog cert bootSp thunkOf unpack exportOf runtime code stop s t rank)
     {params args : List ssa.ValId} {tpc : Nat} {empty : Bool}
@@ -611,7 +614,7 @@ theorem flight_jump (ok : HopCore W arch abi prog cert p code thunkOf unpack exp
     exact MFlight.ofRunDone (fun h => (h rfl).elim) at_.kept 4 run rfl e d done
 
 /-- The ends of a top-level return. -/
-theorem flight_return (ok : HopCore W arch abi prog cert p code thunkOf unpack exportOf)
+theorem flight_return (ok : HopCore W arch abi prog cert p funIndex code thunkOf unpack exportOf)
     (at_ : At arch abi prog cert bootSp runtime code s t fc) {v : ssa.ValId}
     (row : (code.blocks fc.modAtom)[t.frame.point.pc]? =
       some (.control (.retMany [operand fc.entry v])))
@@ -658,7 +661,7 @@ theorem raise_ends (noClassZero : abi.excClassOf 0 = none)
   exact ⟨rfl, rfl⟩
 
 /-- **`raise`.** -/
-theorem flight_raise (ok : HopCore W arch abi prog cert p code thunkOf unpack exportOf)
+theorem flight_raise (ok : HopCore W arch abi prog cert p funIndex code thunkOf unpack exportOf)
     (hHalt : ∀ m, Halts arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m → stop m)
     (hTrace : ∀ se : MachEv.State W, stop se ∨ ∃ st, abi.traceRepr (heapView arch prog se)
       (ctxWord abi se .excTrace) se.proc.excTrace st)
@@ -765,7 +768,7 @@ theorem owed_ends' {trc : Trace} (htrc : eraseInternalEvents trc = []) (owed res
   simp only [List.nil_append, eraseInternalEvents_append, htrc]
 
 /-- **`tail_mfa`.** -/
-theorem flight_tail (ok : HopCore W arch abi prog cert p code thunkOf unpack exportOf)
+theorem flight_tail (ok : HopCore W arch abi prog cert p funIndex code thunkOf unpack exportOf)
     (hHalt : ∀ m, Halts arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m → stop m)
     (at_ : At arch abi prog cert bootSp runtime code s t fc) {m f : Nat} {args : List ssa.ValId}
     (row : (code.blocks fc.modAtom)[t.frame.point.pc]? =

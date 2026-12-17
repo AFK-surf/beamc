@@ -16,6 +16,8 @@ open BeamcProofs.Sim BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Opt.FullPassSound (ExportedCall)
 open BeamcCore.Lift.ssa.lift (FnLift)
 
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+
 /-- **`EXPORT-ENTRY-F0` (Front C).** A function export of the source and the linked export of the
 same name, module and arity name the same function: the source PC is that of the instruction after
 the function's `func_info` (its entry label), in the reference context of its module, and the

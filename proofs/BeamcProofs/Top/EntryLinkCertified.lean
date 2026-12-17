@@ -34,11 +34,11 @@ theorem exportArity_of_compileSpec {mode : U64} {raw : List (Slice U8)} {target 
 
 /-- **ENTRY-LINK for a certified run**, with no named premise: `ids`, `selId` and `exportArity`
 all from the run. -/
-theorem entryLink_of_certified {raw : List (Slice U8)} {target : Target}
+theorem entryLink_of_certified {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {raw : List (Slice U8)} {target : Target}
     {witness : witness.ProgramWitness} {extra : Slice ssa.FuncId} {st : Stages} {i : MachEvInst}
     (compiled : CompileSpec certifiedMode raw target witness extra st)
     (mirror : StrictMirror target st i)
-    {lowered : FullSsa.Program} (hlow : ∃ e, programExt (lowOf st) e = some lowered)
+    {lowered : FullSsa.Program} (hlow : ∃ e, programExt (lowOf st) e funIndex = some lowered)
     {call : ExportedCall} {point : Point} (entered : call.entry lowered = some point)
     {g : Nat} (hg : machFuncOfExport st.mach call.modAtom call.funAtom call.args.length = some g)
     {fc : FuncCert} (hfc : (certOf mirror (lowOf st)).funcs g = some fc) :

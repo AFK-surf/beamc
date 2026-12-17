@@ -115,28 +115,12 @@ theorem branchAfterFullSsa_exports_eq :
 theorem branchBeforeFullSsa_funs_eq :
     branchBeforeFullSsa.funs = fun _ _ => none := by
   funext m i
-  cases i with
-  | zero =>
-    by_cases hm : m = 0
-    · subst hm; rfl
-    · change (do
-        let f ← [branchBeforeFn][0]?
-        if f.id.val ≠ 0 ∨ f.mod_atom.val ≠ m then none else _) = none
-      simp [branchBeforeFn, hm]
-  | succ _ => rfl
+  rfl
 
 theorem branchAfterFullSsa_funs_eq :
     branchAfterFullSsa.funs = fun _ _ => none := by
   funext m i
-  cases i with
-  | zero =>
-    by_cases hm : m = 0
-    · subst hm; rfl
-    · change (do
-        let f ← [branchAfterFn][0]?
-        if f.id.val ≠ 0 ∨ f.mod_atom.val ≠ m then none else _) = none
-      simp [branchAfterFn, branchBeforeFn, hm]
-  | succ _ => rfl
+  rfl
 
 def branchReturnVal (v : FullVal) : FullVal :=
   if v.exactEq (.int 0) then .int 10 else .int 15

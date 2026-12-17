@@ -1064,6 +1064,32 @@ theorem kept_rows_ok_sound (rows : Slice beamc_core.abi.StackMapEntry)
         cases Result.ok_injective hx
   · intro hc si hs hp ha hn hsi; simp at hsi
 
+/-- `expect_rows` accepting function `fi`: the compiled function record `fi` has the Mach function's
+arity (`function record differs`). -/
+theorem expect_rows_arity (prog : BeamcCore.Mach.mach.PhysMachProgram) (out : encode.CompiledProgram)
+    (fi : Std.Usize) (sp_pcs : Slice Std.U32) (sp_base : Std.Usize)
+    (sm : alloc.vec.Vec encode.verify.meta.SmRow) (ln : alloc.vec.Vec encode.verify.meta.LnRow)
+    (sm' : alloc.vec.Vec encode.verify.meta.SmRow) (ln' : alloc.vec.Vec encode.verify.meta.LnRow)
+    (h : encode.verify.meta.expect_rows prog out fi sp_pcs sp_base sm ln =
+      ok (core.result.Result.Ok (), sm', ln')) :
+    ∃ (hfi : fi.val < prog.functions.val.length) (c : encode.CompiledFunc),
+      out.funcs.val[fi.val]? = some c ∧ c.arity = prog.functions.val[fi.val].arity := by
+  unfold encode.verify.meta.expect_rows at h
+  obtain ⟨f, hf, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨hfl, hfv⟩ := BeamcProofs.Lift.AtomTable.vec_index_ok hf
+  obtain ⟨c, hc, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨hcl, hcv⟩ := BeamcProofs.Lift.AtomTable.vec_index_ok hc
+  refine ⟨hfl, c, by rw [hcv]; exact List.getElem?_eq_getElem hcl, ?_⟩
+  rw [← hfv]
+  split at h
+  · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h; cases Result.ok_injective h
+  split at h
+  · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h; cases Result.ok_injective h
+  split at h
+  · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h; cases Result.ok_injective h
+  rename_i hne
+  exact UScalar.eq_of_val_eq (by simpa using hne)
+
 /-- `expect_rows` accepting function `fi`: its safepoint references and `kept_rows_ok`'s verdict
 on the program's StackMap rows (true), and `f`'s frame size fits a StackMap row. -/
 theorem expect_rows_ok (prog : BeamcCore.Mach.mach.PhysMachProgram) (out : encode.CompiledProgram)
@@ -1424,7 +1450,8 @@ def ExpectOk (prog : BeamcCore.Mach.mach.PhysMachProgram) (out : encode.Compiled
       (alloc.vec.Vec.len prog.functions.val[k].safepoints) = ok (any, needed) ∧
     encode.verify.meta.kept_rows_ok (alloc.vec.Vec.deref out.stack_maps) prog.functions.val[k]
       sp_pcs sp_bases.val[k] (alloc.vec.Vec.deref any) (alloc.vec.Vec.deref needed) = ok true ∧
-    prog.functions.val[k].frame_size.val ≤ 65535
+    prog.functions.val[k].frame_size.val ≤ 65535 ∧
+    ∃ c : encode.CompiledFunc, out.funcs.val[k]? = some c ∧ c.arity = prog.functions.val[k].arity
 
 /-- `meta::check` accepting: the StackMap rows are strictly increasing, and `expect_rows` accepted
 every function with its base `sp_bases[k]` (`ExpectOk`). -/
@@ -1510,7 +1537,9 @@ theorem meta_check_rows (prog : BeamcCore.Mach.mach.PhysMachProgram) (out : enco
             · subst h'
               cases u
               obtain ⟨hfl, any, needed, hsr, hk2, hfr⟩ := expect_rows_ok _ out fi a i _ _ _ _ hr
-              refine ⟨hfl, hil, any, needed, hsr, ?_, hfr⟩
+              have harity := expect_rows_arity _ out fi a i _ _ _ _ hr
+              obtain ⟨_, c, hc, hca⟩ := harity
+              refine ⟨hfl, hil, any, needed, hsr, ?_, hfr, c, hc, hca⟩
               rw [← hiv]; exact hk2
         · simp only [hlt, ↓reduceIte] at hx
           cases Result.ok_injective hx
@@ -1653,7 +1682,7 @@ theorem encodedRowsSound : BeamcProofs.EncodeVerify.EncodedRowsSound := by
   have hi : i < prog.functions.val.length := (List.getElem?_eq_some_iff.mp hg).1
   have hgv : prog.functions.val[i] = g := (List.getElem?_eq_some_iff.mp hg).2
   obtain ⟨any, needed, hsr1, hrl, hrowat, hnoclash, -⟩ := hrows i hi (by omega)
-  obtain ⟨_, hb, any', needed', hsr2, hkept, hfr⟩ := hall i hi
+  obtain ⟨_, hb, any', needed', hsr2, hkept, hfr, -⟩ := hall i hi
   rw [hsr1] at hsr2
   have hpair := Result.ok_injective hsr2
   simp only [Prod.mk.injEq] at hpair
@@ -2681,5 +2710,20 @@ theorem stackMapOf_in_text (prog : BeamcCore.Mach.mach.PhysMachProgram) (out : e
     simp only [beq_iff_eq] at hp
     rw [← hp]
     exact stack_maps_in_text prog out w reds steps rets h r hm
+
+/-- **The compiled function records have the Mach functions' arities** (`verify_encoded_layout`
+accepting: `expect_rows`' `function record differs` passed for every function). -/
+theorem layout_arity (prog : BeamcCore.Mach.mach.PhysMachProgram) (out : encode.CompiledProgram)
+    (w : encode.EncodeWitness) (x)
+    (h : encode.verify.verify_encoded_layout prog out w = ok (.Ok x)) :
+    ∀ (k : Nat) (mf : BeamcCore.Mach.mach.PhysMachFunction), prog.functions.val[k]? = some mf →
+      ∃ c : encode.CompiledFunc, out.funcs.val[k]? = some c ∧ c.arity = mf.arity := by
+  obtain ⟨reds, steps, rets⟩ := x
+  obtain ⟨a, b, e, hchk, -⟩ := verify_encoded_layout_rows prog out w reds steps rets h
+  obtain ⟨-, hall⟩ := meta_check_rows prog out a b e hchk
+  intro k mf hk
+  obtain ⟨hkl, hkv⟩ := List.getElem?_eq_some_iff.mp hk
+  obtain ⟨_, _, _, _, _, _, _, c, hc, hca⟩ := hall k hkl
+  exact ⟨c, hc, by rw [hca]; exact congrArg _ hkv⟩
 
 end BeamcProofs.EncodeVerify.Rows

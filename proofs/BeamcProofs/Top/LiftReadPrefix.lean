@@ -54,6 +54,8 @@ open BeamcProofs.Sim.BeamToSsa.LiftBranchTrace (Prefix)
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open BeamcProofs.Ssa (bind_eq_ok cast_usize push_ok)
 
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+
 variable {World : Type}
 
 set_option maxHeartbeats 400000
@@ -463,7 +465,7 @@ structure ReadGrows (entry : List ssa.ValId) (st st' : FnLift) (v : ssa.ValId) (
 runs silently into the fresh slot. -/
 theorem constant_move_row {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
     (site : RowSite core s.frame t.frame)
-    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {st : FnLift} {row : ssa.SsaBlock} {u : State World} (done : RowReadDone site st row u)
@@ -471,7 +473,7 @@ theorem constant_move_row {runtime : Runtime World} {core : ssa.SsaProgram} [Bea
     (inOriginal : site.original.instrs.val[row.instrs.val.length]? = some instruction)
     (noEdge : ssa.verify.instr_edge instruction = ok none)
     (lowered : CoreToFullSsa.instr site.fn site.base site.entry.params.val instruction
-      (CoreToFullSsa.programLink core) =
+      (CoreToFullSsa.programLink core funIndex) =
         some (.prim ⟨.move, [.constant x], [CoreToFullSsa.slot site.entry.params.val dst], none⟩)) :
     Prefix runtime program u
       (u.advance.withRegs (u.frame.regs.write (CoreToFullSsa.slot site.entry.params.val dst) x)) [] := by
@@ -579,7 +581,7 @@ theorem register_read_row {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.Lif
 it after one `push_lit`). One constant row runs as a silent `move` into the fresh slot. -/
 theorem constant_read_row {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
     (site : RowSite core s.frame t.frame)
-    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {st : FnLift} {row : ssa.SsaBlock} {u : State World} (done : RowReadDone site st row u)
@@ -590,7 +592,7 @@ theorem constant_read_row {runtime : Runtime World} {core : ssa.SsaProgram} [Bea
     (valuesFit : st.val_types.val.length < 2 ^ 32)
     (lowered : ∀ instruction, ssa.lift.constant_instr v constant = ok instruction →
       site.fn.val_types.val[v.val]? = some .Term →
-      CoreToFullSsa.instr site.fn site.base site.entry.params.val instruction (CoreToFullSsa.programLink core) =
+      CoreToFullSsa.instr site.fn site.base site.entry.params.val instruction (CoreToFullSsa.programLink core funIndex) =
         some (.prim ⟨.move, [.constant x], [CoreToFullSsa.slot site.entry.params.val v], none⟩))
     {row' : ssa.SsaBlock} (rowAt : st'.blocks.val[site.current.val]? = some row')
     (later : row'.instrs.val <+: site.original.instrs.val)
@@ -691,7 +693,7 @@ theorem literal_lowered {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.Val
 /-- A pushed leaf followed by its `ConstLiteral` row. -/
 theorem pushed_read_row {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
     (site : RowSite core s.frame t.frame)
-    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {st : FnLift} {row : ssa.SsaBlock} {u : State World} (done : RowReadDone site st row u)
@@ -741,7 +743,7 @@ theorem pushed_read_row {runtime : Runtime World} {core : ssa.SsaProgram} [Beamc
 /-- A small integer: `const_small` emits `ConstSmall` when it fits, else pushes `int_node`. -/
 theorem small_read_row {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
     (site : RowSite core s.frame t.frame)
-    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {st : FnLift} {row : ssa.SsaBlock} {u : State World} (done : RowReadDone site st row u)
@@ -816,7 +818,7 @@ silent `move` of `programLink.literal (lit_map[i])`. `read_step_row` and the lit
 (`Top/LiftLiteralSite.lean`) both use it. -/
 theorem literal_ref_read_row {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
     (site : RowSite core s.frame t.frame)
-    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {st : FnLift} {row : ssa.SsaBlock} {u : State World} (done : RowReadDone site st row u)
@@ -857,7 +859,7 @@ theorem literal_ref_read_row {runtime : Runtime World} {core : ssa.SsaProgram} [
 /-- One operand from any read point. -/
 theorem read_step_row {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
     (site : RowSite core s.frame t.frame)
-    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {st : FnLift} {row : ssa.SsaBlock} {u : State World} (done : RowReadDone site st row u)
@@ -1020,7 +1022,7 @@ theorem read_step_row {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcPr
 Literal: one silent `move` of the linked constant into `slot entry v`. -/
 theorem read_prefix_row {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
     (site : RowSite core s.frame t.frame)
-    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {arg : beam.BeamArg} {v : ssa.ValId} {readState : FnLift} {src : FullBeam.Src} {x : FullVal}
@@ -1114,7 +1116,7 @@ theorem read_list_loop_mono {current : U32} (st : FnLift) (s : Slice String) (a 
 /-- The read loop from position `k`, at any read point, runs the remaining operands. -/
 theorem read_list_loop_prefix_row {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
     (site : RowSite core s.frame t.frame)
-    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     (args : Slice beam.BeamArg) {xs : List FullVal}
@@ -1280,7 +1282,7 @@ private theorem mapM_some_getElem {α β : Type} {f : α → Option β} {l : Lis
 /-- **A row's operands** (`FnLift.read_list`), `Prefix.append` folded along the list. -/
 theorem read_prefix_list_row {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
     (site : RowSite core s.frame t.frame)
-    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {args : Slice beam.BeamArg} {vs : alloc.vec.Vec ssa.ValId} {readState : FnLift}
@@ -1323,7 +1325,7 @@ theorem ReadDone.start {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMi
 /-- `constant_move_row` at a bytecode start. -/
 theorem constant_move {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame)
-    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {st : FnLift} {row : ssa.SsaBlock} {u : State World} (done : ReadDone site st row u)
@@ -1331,7 +1333,7 @@ theorem constant_move {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcPr
     (inOriginal : site.original.instrs.val[row.instrs.val.length]? = some instruction)
     (noEdge : ssa.verify.instr_edge instruction = ok none)
     (lowered : CoreToFullSsa.instr site.fn site.base site.entry.params.val instruction
-      (CoreToFullSsa.programLink core) =
+      (CoreToFullSsa.programLink core funIndex) =
         some (.prim ⟨.move, [.constant x], [CoreToFullSsa.slot site.entry.params.val dst], none⟩)) :
     Prefix runtime program u
       (u.advance.withRegs (u.frame.regs.write (CoreToFullSsa.slot site.entry.params.val dst) x)) [] :=
@@ -1353,7 +1355,7 @@ theorem register_read {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMix
 /-- `constant_read_row` at a bytecode start. -/
 theorem constant_read {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame)
-    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {st : FnLift} {row : ssa.SsaBlock} {u : State World} (done : ReadDone site st row u)
@@ -1364,7 +1366,7 @@ theorem constant_read {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcPr
     (valuesFit : st.val_types.val.length < 2 ^ 32)
     (lowered : ∀ instruction, ssa.lift.constant_instr v constant = ok instruction →
       site.fn.val_types.val[v.val]? = some .Term →
-      CoreToFullSsa.instr site.fn site.base site.entry.params.val instruction (CoreToFullSsa.programLink core) =
+      CoreToFullSsa.instr site.fn site.base site.entry.params.val instruction (CoreToFullSsa.programLink core funIndex) =
         some (.prim ⟨.move, [.constant x], [CoreToFullSsa.slot site.entry.params.val v], none⟩))
     {row' : ssa.SsaBlock} (rowAt : st'.blocks.val[site.current.val]? = some row')
     (later : row'.instrs.val <+: site.original.instrs.val)
@@ -1377,7 +1379,7 @@ theorem constant_read {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcPr
 /-- `pushed_read_row` at a bytecode start. -/
 theorem pushed_read {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame)
-    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {st : FnLift} {row : ssa.SsaBlock} {u : State World} (done : ReadDone site st row u)
@@ -1400,7 +1402,7 @@ theorem pushed_read {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProo
 /-- `small_read_row` at a bytecode start. -/
 theorem small_read {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame)
-    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {st : FnLift} {row : ssa.SsaBlock} {u : State World} (done : ReadDone site st row u)
@@ -1421,7 +1423,7 @@ theorem small_read {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProof
 /-- `literal_ref_read_row` at a bytecode start. -/
 theorem literal_ref_read {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame)
-    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {st : FnLift} {row : ssa.SsaBlock} {u : State World} (done : ReadDone site st row u)
@@ -1442,7 +1444,7 @@ theorem literal_ref_read {runtime : Runtime World} {core : ssa.SsaProgram} [Beam
 /-- `read_step_row` at a bytecode start. -/
 theorem read_step {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame)
-    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {st : FnLift} {row : ssa.SsaBlock} {u : State World} (done : ReadDone site st row u)
@@ -1465,7 +1467,7 @@ theorem read_step {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs
 /-- `read_prefix_row` at a bytecode start. -/
 theorem read_prefix {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame)
-    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {arg : beam.BeamArg} {v : ssa.ValId} {readState : FnLift} {src : FullBeam.Src} {x : FullVal}
@@ -1484,7 +1486,7 @@ theorem read_prefix {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProo
 /-- `read_list_loop_prefix_row` at a bytecode start. -/
 theorem read_list_loop_prefix {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame)
-    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     (args : Slice beam.BeamArg) {xs : List FullVal}
@@ -1517,7 +1519,7 @@ theorem read_list_loop_prefix {runtime : Runtime World} {core : ssa.SsaProgram} 
 /-- `read_prefix_list_row` at a bytecode start. -/
 theorem read_prefix_list {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame)
-    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {args : Slice beam.BeamArg} {vs : alloc.vec.Vec ssa.ValId} {readState : FnLift}

@@ -184,7 +184,32 @@ pub(crate) fn compile_program_with<I: RawModules, E: PipelineEnds>(
             String::from("export rows differ from the lifted program's"),
         ));
     }
-    finish_checked(ends, &mach_prog, target, mode & build_mode::CERTIFIED != 0)
+    let out = finish_checked(ends, &mach_prog, target, mode & build_mode::CERTIFIED != 0)?;
+    // The linked local fun rows' `new_index` and `num_free` are each function's FunT index and
+    // free count, the identity and signature `beamrt_make_fun` gives its closures
+    // (FUNINDEX-OF-IMAGE, IMAGE-FUNS, fail closed).
+    let keys = fun_keys(&mach_prog);
+    let (fun_index, fun_free) = ssa::program::fun_index_table(&beam_prog, &keys)?;
+    if !closure_rows::check_linked_indices(&out, &fun_index, &fun_free) {
+        return Err(CompileError::new(
+            "module reflection",
+            String::from("local fun table's FunT indices or free counts differ from the program's"),
+        ));
+    }
+    Ok(out)
+}
+
+/// `(module atom, lifted FuncId)` of each function of `mach_prog`, in order: the keys of
+/// `ssa::program::fun_index_table`.
+fn fun_keys(mach_prog: &mach::PhysMachProgram) -> Vec<(u32, u32)> {
+    let n = mach_prog.functions.len();
+    let mut keys = Vec::with_capacity(n);
+    let mut g = 0;
+    while g < n {
+        keys.push((mach_prog.functions[g].mod_atom, mach_prog.functions[g].id.0));
+        g += 1;
+    }
+    keys
 }
 
 /// Whether `a` and `b` are the same export rows `(module atom, function atom, arity, function)`
@@ -720,9 +745,10 @@ mod certified_build_tests {
         assert!(!direct_imports_exported(&prog, &mods, &[row, (1 << 28, 0, 0, FuncId(1))]));
     }
 
-    /// The narrow certified build refuses, fail-closed, a module with a lambda (`FunT` entry).
+    /// The narrow certified build accepts a module's lambda table (`FunT` entry) and refuses,
+    /// fail-closed, an entry capturing more than its arity.
     #[test]
-    fn certified_build_refuses_a_lambda_table() {
+    fn certified_build_checks_a_lambda_table() {
         let m = f0_module();
         let prog = beam::BeamProgram { modules: alloc::vec![m] };
         let core_ssa = ssa::program::lift_program(&prog).expect("lifts");
@@ -737,6 +763,8 @@ mod certified_build_tests {
             num_free: 0,
             old_uniq: 0,
         });
+        assert!(ssa::program::check_narrow(&wide, &core_ssa, true).is_ok());
+        wide.modules[0].funs[0].num_free = e.arity + 1;
         let refused = ssa::program::check_narrow(&wide, &core_ssa, true).expect_err("refused");
         assert!(refused.message.contains("lambda, native record"), "{refused:?}");
     }
@@ -766,10 +794,20 @@ mod certified_build_tests {
             field_defaults: alloc::vec![],
         });
         assert!(!ssa::program::tables_narrow(&r));
-        // A lambda.
+        // A lambda is accepted (the FunT switch): decoding checks its entry.
         let mut f = m.clone();
         f.funs.push(beam::FunEntry { fun_atom: 0, arity: 0, label: 1, index: 0, num_free: 0, old_uniq: 0 });
-        assert!(!ssa::program::tables_narrow(&f));
+        assert!(ssa::program::tables_narrow(&f));
+        // A lambda naming an atom past the table, an undefined label, or capturing past its arity.
+        let mut fa = f.clone();
+        fa.funs[0].fun_atom = fa.atoms.len() as u32;
+        assert!(!ssa::program::tables_narrow(&fa));
+        let mut fl = f.clone();
+        fl.funs[0].label = 999_999;
+        assert!(!ssa::program::tables_narrow(&fl));
+        let mut ff = f.clone();
+        ff.funs[0].num_free = 1;
+        assert!(!ssa::program::tables_narrow(&ff));
         // The first atom is not the module name.
         let mut n = m.clone();
         n.name = alloc::string::String::from("not_the_first_atom");
@@ -1044,6 +1082,67 @@ mod local_funs_tests {
     fn tampered_module_or_name_is_refused() {
         refused(build(|tail, table| tail[table + 8 + 8] ^= 1));
         refused(build(|tail, table| tail[table + 8 + 12] ^= 1));
+    }
+
+    /// The local fun table's first row, in the linked `.rodata`: the tail starts at the export
+    /// header's displacement (`check_linked_indices`).
+    fn linked_row(out: &encode::CompiledProgram) -> usize {
+        let off = encode::verify::export_table_offset(out).expect("export table");
+        let fmt = u32::from_le_bytes(out.rodata[off + 4..off + 8].try_into().unwrap());
+        let tail = &out.rodata[off + (fmt & 0x7fff_fff8) as usize..];
+        off + (fmt & 0x7fff_fff8) as usize + closure_rows::table_rows(tail, true).expect("rows").0
+    }
+
+    #[test]
+    fn tampered_new_index_is_refused() {
+        match build(|tail, table| tail[table + 8 + 20] ^= 1) {
+            Err(e) => assert_eq!(e.message, "local fun table's FunT indices or free counts differ from the program's", "{e:?}"),
+            Ok(_) => panic!("a row with another FunT index must be refused"),
+        }
+    }
+
+    #[test]
+    fn tampered_num_free_is_refused() {
+        // The end-to-end build refuses it already at the reflection check (the row key is
+        // (xentry, num_free)); `linked_new_index_is_checked` covers check_linked_indices' own
+        // num_free comparison on an image that passed the earlier checks.
+        match build(|tail, table| tail[table + 8 + 4] ^= 1) {
+            Err(e) => assert_eq!(e.message, "reflection atoms or local fun table differ from the program's", "{e:?}"),
+            Ok(_) => panic!("a row with another free count must be refused"),
+        }
+    }
+
+    #[test]
+    fn linked_new_index_is_checked() {
+        let mut out = build(|_, _| {}).expect("proc_ring compiles");
+        let keys = fun_keys_of(&out);
+        let (fun_index, fun_free) = ssa::program::fun_index_table(&ring_program(), &keys).expect("plan");
+        assert!(closure_rows::check_linked_indices(&out, &fun_index, &fun_free));
+        let row = linked_row(&out);
+        out.rodata[row + 20] ^= 1;
+        assert!(!closure_rows::check_linked_indices(&out, &fun_index, &fun_free));
+        out.rodata[row + 20] ^= 1;
+        out.rodata[row + 4] ^= 1;
+        assert!(!closure_rows::check_linked_indices(&out, &fun_index, &fun_free), "a row's num_free is the FunT's");
+        out.rodata[row + 4] ^= 1;
+        out.rodata[row + 16] ^= 1;
+        out.rodata[row + 24] ^= 1;
+        assert!(closure_rows::check_linked_indices(&out, &fun_index, &fun_free), "old_index / old_uniq are not read");
+        let none = alloc::vec![ssa::program::NO_FUN_INDEX; fun_index.len()];
+        assert!(!closure_rows::check_linked_indices(&out, &none, &fun_free));
+        assert!(!closure_rows::check_linked_indices(&out, &fun_index, &none));
+    }
+
+    fn ring_program() -> beam::BeamProgram {
+        let mut m = beam::decode_module(RING).expect("decodes");
+        let _ = beam::take_reflection_chunks(&mut m);
+        beam::BeamProgram { modules: alloc::vec![m] }
+    }
+
+    /// The `(module atom, FuncId)` keys of the compiled functions (`fun_keys` reads the Mach
+    /// program; the compiled functions are its functions in order, ids `0..n`).
+    fn fun_keys_of(out: &encode::CompiledProgram) -> Vec<(u32, u32)> {
+        out.funcs.iter().enumerate().map(|(g, f)| (f.mod_atom, g as u32)).collect()
     }
 
     #[test]

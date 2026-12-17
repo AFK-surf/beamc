@@ -18,11 +18,12 @@ open BeamcProofs.Opt.Extracted.CoreToFullSsa
 open BeamcProofs.Opt.Extracted.CoreToFullSsa.Internal
 open BeamcProofs.Opt.Extracted.Pipeline (replaceFunction)
 open Outer Pad Rows3 Congr Twin Sites LinkCongr ProgramLevel Dispatch Step Chain Chains Code PointsExt
+open private closureEntries from BeamcProofs.Opt.Extracted.CoreToFullSsa
 
 variable {p : ssa.SsaProgram} {sl : Usize} {f g u : ssa.SsaFunction}
 
-theorem layout_nonempty {q : ssa.SsaProgram} {external : FullMachine.Exports} {P : FullSsa.Program}
-    (run : programExt q external = some P) {m : Nat} {h : ssa.SsaFunction} {b : Nat}
+theorem layout_nonempty {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {q : ssa.SsaProgram} {external : FullMachine.Exports} {P : FullSsa.Program}
+    (run : programExt q external funIndex = some P) {m : Nat} {h : ssa.SsaFunction} {b : Nat}
     (located : (h, b) ∈ moduleLayout q m) : h.blocks.val ≠ [] := by
   obtain ⟨member, moduleH⟩ := BeamcProofs.Opt.FullPassSound.Gvn.layout_member located
   subst moduleH
@@ -42,8 +43,8 @@ theorem base_lt {h : ssa.SsaFunction} (ne : h.blocks.val ≠ []) (b : Nat) :
   omega
 
 /-- A placement that starts inside `u`'s placement is `u`'s. -/
-theorem at_u {q : ssa.SsaProgram} {external : FullMachine.Exports} {P : FullSsa.Program}
-    (run : programExt q external = some P) {m : Nat} {h : ssa.SsaFunction} {pc base : Nat}
+theorem at_u {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {q : ssa.SsaProgram} {external : FullMachine.Exports} {P : FullSsa.Program}
+    (run : programExt q external funIndex = some P) {m : Nat} {h : ssa.SsaFunction} {pc base : Nat}
     (placed : (h, pc) ∈ moduleLayout q m) (placedU : (u, base) ∈ moduleLayout q m)
     (lo : base ≤ pc) (hi : pc < blockPc u base u.blocks.val.length) : h = u ∧ pc = base := by
   have ne := layout_nonempty run placed
@@ -79,8 +80,8 @@ theorem fresh_ge (s : Setup p sl f g u) (hd : BeamcProofs.Ssa.HeaderOK f) {r : N
   omega
 
 section
-variable (s : Setup p sl f g u) {external : FullMachine.Exports} {UU : FullSsa.Program}
-  (hU : programExt (replaceFunction p sl u) external = some UU)
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} (s : Setup p sl f g u) {external : FullMachine.Exports} {UU : FullSsa.Program}
+  (hU : programExt (replaceFunction p sl u) external funIndex = some UU)
   (hd : BeamcProofs.Ssa.HeaderOK f)
 
 include s hU hd in
@@ -131,19 +132,28 @@ theorem ff (ids : BeamcProofs.Opt.FullPassSound.Gvn.FunctionIds (replaceFunction
     rw [ids j u row]
     exact row
   have fr := fresh_ge s hd hF
-  let captures := captureCounts (replaceFunction p sl u)
+  have hlink : (programLink (replaceFunction p sl u) funIndex).funs =
+      closureEntries (replaceFunction p sl u) funIndex := rfl
+  rw [hlink] at found
+  cases funIndex with
+  | none => change (none : Option FullMachine.LocalFunEntry) = some entry at found; cases found
+  | some table =>
+  generalize hidx : closureFunction (replaceFunction p sl u) (some table) m index = idx
   let resolve (g' : ssa.SsaFunction) : Option FullMachine.LocalFunEntry := do
-    if g'.id.val ≠ index ∨ g'.mod_atom.val ≠ m then none else
-      let n ← captures.lookup index
+    if g'.id.val ≠ idx ∨ g'.mod_atom.val ≠ m then none else
+      let (_, n) ← table m idx
       if n > g'.param_types.val.length then none else
         match g'.conv with
         | .UnboxedWorker => none
         | .Boxed => do
           let pc ← findEntry (moduleLayout (replaceFunction p sl u) m) g'.id
           some ⟨pc, ⟨g'.param_types.val.length - n, n⟩⟩
-  change (do let g' ← (replaceFunction p sl u).functions.val[index]?; resolve g' :
+  unfold closureEntries at found
+  dsimp only at found
+  rw [hidx] at found
+  change (do let g' ← (replaceFunction p sl u).functions.val[idx]?; resolve g' :
     Option FullMachine.LocalFunEntry) = some entry at found
-  cases row : (replaceFunction p sl u).functions.val[index]? with
+  cases row : (replaceFunction p sl u).functions.val[idx]? with
   | none => rw [row] at found; cases found
   | some g' =>
     rw [row] at found
@@ -152,12 +162,13 @@ theorem ff (ids : BeamcProofs.Opt.FullPassSound.Gvn.FunctionIds (replaceFunction
     split at found
     · cases found
     · rename_i named
-      have sameId : g'.id.val = index := by
+      have sameId : g'.id.val = idx := by
         by_contra differs
         exact named (.inl differs)
-      cases number : captures.lookup index with
+      cases number : table m idx with
       | none => rw [number] at found; cases found
-      | some count =>
+      | some pr =>
+        obtain ⟨_, count⟩ := pr
         rw [number] at found
         change (if count > g'.param_types.val.length then none else _) = some entry at found
         split at found
@@ -179,7 +190,7 @@ theorem ff (ids : BeamcProofs.Opt.FullPassSound.Gvn.FunctionIds (replaceFunction
               obtain ⟨hu, -⟩ := at_u hU placed plU lo hi
               have gu : g' = u := by
                 have r1 : (replaceFunction p sl u).functions.val[u.id.val]? = some g' := by
-                  have ui : u.id.val = index := by rw [← hu, hid, sameId]
+                  have ui : u.id.val = idx := by rw [← hu, hid, sameId]
                   rw [ui]; exact row
                 rw [uRow] at r1
                 exact (Option.some.inj r1).symm

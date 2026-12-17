@@ -93,7 +93,7 @@ theorem entry_xentry {prod : Production} {raw : List (Slice Std.U8)} {target : T
     ∃ callee, (programLink st.core).exportId m f a = some callee ∧
       ∃ ma ar, img.funcs[callee.val]? = some (x, ma, ar) := by
   have coreExports := machCoreExports prod raw target witness st img run
-  obtain ⟨eR, extra, e1, -, -, out, finished, rfl⟩ := run
+  obtain ⟨eR, extra, e1, -, -, out, finished, rfl, -⟩ := run
   rw [certified_certifiedMode] at finished
   have nz := entries_ne_zero found
   obtain ⟨g, hg, hat, hx, -⟩ :=

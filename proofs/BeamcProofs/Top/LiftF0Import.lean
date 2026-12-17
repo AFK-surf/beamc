@@ -31,6 +31,8 @@ open private extendedProgram from BeamcProofs.Sim.BeamToSsa.LiftSsaExt
 open private extendedModule from BeamcProofs.Sim.BeamToSsa.LiftGuard
 open private combine from BeamcProofs.Sim.BeamToSsa.LiftSourceNames
 
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+
 /-! ## Emitting a constant keeps the cursor and the row count -/
 
 theorem emit_keeps (s : FnLift) (ins : ssa.SsaInstr) {out : FnLift} (run : FnLift.emit s ins = ok out) :
@@ -623,7 +625,7 @@ theorem cast_index {α : Type} {v : alloc.vec.Vec α} {i : U64} (inside : i.val 
 open BeamcProofs.Sim.BeamToSsa.LiftVisibleExports (Shadowed ApplyName OtpBifTable) in
 /-- The linked target takes a name the program does not export from the imports' table. -/
 theorem lifted_exports_of_none {core : ssa.SsaProgram} {external : Exports} {lifted : LiftSsaExt.Program}
-    (projected : LiftSsaExt.program core external = some lifted) {m n a : Nat}
+    (projected : LiftSsaExt.program core external funIndex = some lifted) {m n a : Nat}
     (none : (CoreToFullSsa.programLink core).exportId m n a = none) :
     lifted.tables.exports m n a = external m n a := by
   unfold LiftSsaExt.program at projected
@@ -634,12 +636,12 @@ theorem lifted_exports_of_none {core : ssa.SsaProgram} {external : Exports} {lif
     simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at existing
     obtain ⟨_, _, existing⟩ := existing
     cases existing
-    simp [LiftSsaExt.Program.tables, none]
+    simp [LiftSsaExt.Program.tables, BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink_exportId_table, none]
   · unfold extendedProgram at projected
     simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at projected
     obtain ⟨_, _, projected⟩ := projected
     cases projected
-    simp [LiftSsaExt.Program.tables, none]
+    simp [LiftSsaExt.Program.tables, BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink_exportId_table, none]
 
 theorem mem_of_lookup {β : Type} : ∀ {l : List (Nat × β)} {a : Nat} {b : β},
     l.lookup a = some b → (a, b) ∈ l
