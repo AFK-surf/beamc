@@ -34,6 +34,9 @@ theorem label_def_fresh {ins : BeamInstr} {lc : U32} {d : Slice Bool} {v : U64}
   have arg0 := (label_def_ok h).1
   have bound := (label_def_ok h).2
   unfold beam.validate.label_def at h
+  obtain ⟨e, _, h⟩ := (bind_tc_ok_iff _ _ _).mp h
+  split at h
+  · obtain ⟨_, _, h⟩ := (bind_tc_ok_iff _ _ _).mp h; simp at h
   obtain ⟨a, ha, h⟩ := (bind_tc_ok_iff _ _ _).mp h
   have ha' : ins.args.val[0]? = some a := vec_index_some ha
   rw [arg0] at ha'
@@ -218,6 +221,9 @@ theorem label_of_some {m : BeamModule} {i : Usize} {l : U32}
     have atI : m.code.val[i.val]? = some bi := vec_index_some hbi
     by_cases isLabel : bi.opcode = beam.opcodes.OP_LABEL
     · simp only [isLabel, ↓reduceIte] at h
+      obtain ⟨e, _, h⟩ := (bind_tc_ok_iff _ _ _).mp h
+      split at h
+      · simp at h
       obtain ⟨a, ha, h⟩ := (bind_tc_ok_iff _ _ _).mp h
       have arg0 : bi.args.val[0]? = some a := vec_index_some ha
       cases a

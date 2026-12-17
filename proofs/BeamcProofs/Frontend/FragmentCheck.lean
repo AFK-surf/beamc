@@ -438,7 +438,10 @@ theorem label_of_label {m : beam.BeamModule} {j : Nat} {lab : beam.BeamInstr} {n
   have hl : lab.opcode = beam.opcodes.OP_LABEL := (op_val 1 (by rw [eLabel]; rfl)).mpr hop
   have ha : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamArg)
       lab.args 0#usize = ok (.Unsigned n) := vec_index_of (by simpa using harg)
-  simp only [hlt, ↓reduceIte, hidx, bind_ok, hl, ha, lift]
+  have hne : alloc.vec.Vec.is_empty lab.args = ok false := by
+    have positive := (List.getElem?_eq_some_iff.mp harg).1
+    simp [alloc.vec.Vec.is_empty, Nat.ne_of_gt positive]
+  simp only [hlt, ↓reduceIte, hidx, bind_ok, hl, hne, Bool.false_eq_true, ha, lift]
 
 /-! ### Record fields -/
 

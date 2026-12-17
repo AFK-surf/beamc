@@ -48,6 +48,9 @@ theorem label_of_some {m : beamc_core.beam.BeamModule} {i : Usize} {l : U32}
     obtain ⟨biIn, biEq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hbi
     split at h
     · rename_i isLabel
+      obtain ⟨e, _, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      split at h
+      · cases Result.ok_injective h
       obtain ⟨ba, hba, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       obtain ⟨baIn, baEq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hba
       cases ba
@@ -93,7 +96,9 @@ theorem label_of_labelAt {m : beamc_core.beam.BeamModule} {k : Nat} {ins : beamc
         0#usize = ok (.Unsigned u) := by
       simp only [alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize, alloc.vec.Vec.getElem?_Nat_eq, isArgs]
       rfl
-    simp only [lt, ↓reduceIte, idx, bind_ok, op, arg, lift]
+    have hne : alloc.vec.Vec.is_empty ins.args = ok false := by
+      simp [alloc.vec.Vec.is_empty, isArgs]
+    simp only [lt, ↓reduceIte, idx, bind_ok, op, hne, Bool.false_eq_true, arg, lift]
 
 private theorem mapM_source {α β : Type} {f : α → Option β} {xs : List α} {ys : List β}
     (h : xs.mapM f = some ys) {y : β} (mem : y ∈ ys) : ∃ x ∈ xs, f x = some y := by
