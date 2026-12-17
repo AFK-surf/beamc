@@ -360,8 +360,8 @@ jobs:
             mkdir -p "${STAGE}/lib/beamc/${wasm_target}"
             cp "wasm-runtimes/runtime-${wasm_target}/libbeamrt.a" "${STAGE}/lib/beamc/${wasm_target}/libbeamrt.a"
           done
-          cp LICENSE README.md "${STAGE}/"
-          cp docs/CROSS_COMPILATION.md "${STAGE}/docs/"
+          cp LICENSE README.md DESIGN.md "${STAGE}/"
+          cp docs/CROSS_COMPILATION.md docs/benchmarks.svg "${STAGE}/docs/"
           # The JS host package and its Erlang modules, built once by the wasm-js job.
           mkdir -p "${STAGE}/share/beamc"
           cp -R wasm-js-share/wasm "${STAGE}/share/beamc/wasm"
