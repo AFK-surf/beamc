@@ -1,5 +1,6 @@
 import BeamcProofs.RouteB.Checker.JustifiesWord
 import BeamcProofs.Sim.MachEv
+import BeamcProofs.Sim.F0.Witness
 
 /-!
 # `DERIVE-VIEW-AGREE` (owner LV)
@@ -72,5 +73,36 @@ theorem viewMem_keep {E E' : WEnv} (h : ViewMem E) (hv : E'.view = E.view)
     (he : E'.epoch = E.epoch) (hm : E'.memAt = E.memAt) : ViewMem E' := by
   obtain ⟨m, hm0, hw⟩ := h
   exact ⟨m, by rw [hm, he]; exact hm0, fun a x hx => hw a x (hv ▸ hx)⟩
+
+end BeamcProofs.RouteB.Cut.Word
+
+namespace BeamcProofs.RouteB.Cut.Word
+
+open BeamcProofs.SsaSym.W
+open BeamcProofs.Sim
+
+/-- **Non-vacuity of the path-start opening** (F0 `module_info/0`, `Sim/F0/Witness.lean`): the
+boot state `s0` of the F0 witness satisfies `OffInMem` (`off0`), so an environment whose view is
+`heapView arch prog0 s0` and whose epoch-0 memory is `s0`'s satisfies `ViewMem`. -/
+def envF0 (arch : MachEv.Arch) : WEnv where
+  valNode := fun _ => none
+  view := MachEv.heapView arch F0.Witness.prog0 F0.Witness.s0
+  epoch := 0
+  memAt := fun _ => some F0.Witness.s0.m.mem
+  spEntry := 0
+  ctx := 0
+  csr := fun _ => none
+  fresh := fun _ => none
+  callRet := fun _ _ => none
+  callExc := fun _ => none
+  literal := fun _ => none
+  xentry := fun _ => none
+  xret := 0
+  primDesc := fun _ => none
+  opaqueOp := fun _ _ _ => none
+
+theorem viewMem_f0 (arch : MachEv.Arch) : ViewMem (envF0 arch) :=
+  viewMem_of_heapView (s := F0.Witness.s0) (prog := F0.Witness.prog0)
+    ⟨fun _ _ h => h, fun _ bs h => ⟨bs, h, List.prefix_refl _⟩⟩ rfl F0.Witness.off0.1
 
 end BeamcProofs.RouteB.Cut.Word
