@@ -1729,6 +1729,7 @@ fn rt_entries_match_the_lean_table() {
         ".thunk .recvNext" => T::RecvNext,
         ".rt .RecvRemove" => T::RecvRemove,
         ".rt .RecvWait" => T::RecvWait,
+        ".rt .BifCmp" => T::BifCmp,
         other => panic!("unknown Lean key {other:?}"),
     };
     let kind = |k: &str| match k {
