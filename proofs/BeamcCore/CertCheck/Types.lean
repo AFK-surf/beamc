@@ -359,6 +359,8 @@ structure certcheck_mach.MState where
   heap_reg : Std.U32
   heap0 : Std.U32
   room : Std.I64
+  csr_homes : alloc.vec.Vec (Std.U32 × Std.U32)
+  mem_facts : Std.Usize
 
 /-- [beamc_core::opt_verify::seg::Loc]
     Source: 'crates/beamc-core/src/opt_verify/seg.rs'
@@ -473,6 +475,7 @@ structure certcheck_mach.path_check.Abi where
   heap_reg : Std.U32
   stack_lo : Std.I64
   stack_hi : Std.I64
+  csr_slots : alloc.vec.Vec (Std.U32 × Std.I64)
 
 /-- [beamc_core::certcheck_mach::path_check::Bar]
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
@@ -503,6 +506,7 @@ structure certcheck_mach.path_check.P where
   heap0 : Std.U32
   bar_res : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32))
   decided : alloc.vec.Vec (Std.U32 × Bool)
+  term_res : alloc.vec.Vec Std.U32
 
 /-- [beamc_core::ssa_sym::ssa::TermSym]
     Source: 'crates/beamc-core/src/ssa_sym/ssa.rs'

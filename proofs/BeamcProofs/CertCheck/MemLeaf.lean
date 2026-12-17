@@ -63,6 +63,11 @@ theorem memLeafOK (R : Reads) : MemLeafOK R := by
     rw [BeamcProofs.CertCheck.PathValBridge.wArena_getElem?, hn']
     simp [ofExtractedLeaf, dec, BeamcProofs.CertCheck.LeafDecode.leafW]
   unfold certcheck_mach.mem_read at hm
+  obtain ⟨bm, hbm, hm⟩ := (bind_eq_ok _ _ _).mp hm
+  split at hm
+  · -- a NIF bitmap word: refused (`NONE`, SEP-STATIC-FRESH; RC census lost 0)
+    okc hm
+    exact ⟨step_refl _, fun hr => absurd rfl hr⟩
   obtain ⟨out, dn, hloop, hm⟩ := bind2 hm
   -- the leaf's word at the step, for any final arena the read grew into
   have leafWord : ∀ (arF : Arena), BeamcProofs.CertCheck.AddSound.Grows ar arF →
@@ -131,7 +136,7 @@ theorem memLeafOK (R : Reads) : MemLeafOK R := by
     have sem := BeamcProofs.CertCheck.MemReadSem.mem_read_sem_w
       (addrVal_of_pathVal (List.prefix_refl _) hc.pv)
       (BeamcProofs.CertCheck.Region.regionApart_of (List.prefix_refl _) hc.pv
-        (addrVal_of_pathVal (List.prefix_refl _) hc.pv) hc.region.apart) hloop hc.mem8 hwd M
+        (addrVal_of_pathVal (List.prefix_refl _) hc.pv) hc.region.apart) hloop hc.mem8 hwd M (hc.hm.facts.2 M hM)
     obtain ⟨h8, hrd⟩ := sem.1 (by simpa using hdn) hr
     subst h8
     unfold GoodV
@@ -155,7 +160,7 @@ theorem memLeafOK (R : Reads) : MemLeafOK R := by
       have sem := BeamcProofs.CertCheck.MemReadSem.mem_read_sem_w
         (addrVal_of_pathVal g.1 hc.pv)
         (BeamcProofs.CertCheck.Region.regionApart_of g.1 hc.pv (addrVal_of_pathVal g.1 hc.pv)
-          hc.region.apart) hloop hc.mem8 hwd M
+          hc.region.apart) hloop hc.mem8 hwd M (hc.hm.facts.2 M hM)
       have hrd := sem.2 hdnF
       obtain ⟨-, -, hnode⟩ := BeamcProofs.CertCheck.ArenaFacts.intern_ok hm
       have hx := BeamcProofs.CertCheck.PathValBridge.w_of (hnode hc.noOvf)
@@ -179,7 +184,7 @@ theorem memLeafOK (R : Reads) : MemLeafOK R := by
       have sem := BeamcProofs.CertCheck.MemReadSem.mem_read_sem_w
         (addrVal_of_pathVal g.1 hc.pv)
         (BeamcProofs.CertCheck.Region.regionApart_of g.1 hc.pv (addrVal_of_pathVal g.1 hc.pv)
-          hc.region.apart) hloop hc.mem8 hwd M
+          hc.region.apart) hloop hc.mem8 hwd M (hc.hm.facts.2 M hM)
       have hrd := sem.2 hdnF
       have hi2v : i2.val = wd.val := by
         have e := Result.ok_injective hi2

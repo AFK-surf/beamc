@@ -60,7 +60,9 @@ def contract : certfmt.ContractExt where
   avail := vec []
   live := vec []
   mach := { frame_live := false, flags := none, reds_owed := false, must_yield := false }
-  mach_locs := vec [(.Reg 0#u32, .Val 1#u8 (.Val 0#u32)), (.Reg 1#u32, .Val 1#u8 (.Val 1#u32))]
+  -- the x86-64 CSRs at their entry words, as the Rust test's `contract` adds them (C1, #1754)
+  mach_locs := vec [(.Reg 0#u32, .Val 1#u8 (.Val 0#u32)), (.Reg 1#u32, .Val 1#u8 (.Val 1#u32)),
+    (.Reg 3#u32, .EntryWord 3#u32), (.Reg 5#u32, .EntryWord 5#u32), (.Reg 12#u32, .EntryWord 12#u32)]
 
 def decision : certfmt.Decision := .FromTgtWord 1#u32 6#u16 0#u32 0#u32
 
@@ -95,6 +97,7 @@ def abi : certcheck_mach.path_check.Abi where
   heap_reg := none32
   stack_lo := 0#i64
   stack_hi := 0#i64
+  csr_slots := vec []
 
 def step (kind : opt_verify.seg.StepKind) (writes : alloc.vec.Vec opt_verify.seg.Write)
     (next : Std.U32) : opt_verify.seg.SymStep :=

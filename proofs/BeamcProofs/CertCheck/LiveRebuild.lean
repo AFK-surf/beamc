@@ -87,6 +87,11 @@ theorem mem_read_reach {ar ar1 T : Arena} {st st2 : MState} {addr : U32} {wd : U
     (no : T.overflow = false) (sl : StateL L T st) (ha : ReachL L (wArena T) addr.val)
     (hne : x1 ≠ ssa_sym.sym.NONE) : ReachL L (wArena T) x1.val := by
   unfold certcheck_mach.mem_read at h
+  obtain ⟨bm, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · -- a NIF bitmap word: refused (`NONE`)
+    okc h
+    exact absurd rfl hne
   obtain ⟨out, dn, hloop, h⟩ := bind2 h
   have post := BeamcProofs.CertCheck.MemRead.mem_read_loop_spec hloop
   split at h
