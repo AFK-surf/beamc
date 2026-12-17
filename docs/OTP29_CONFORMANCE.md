@@ -196,6 +196,16 @@ OTP 29.1.2 against beamc on the same program. `eh_dyn` exports `'$handle_undefin
 | `eh_dyn:missing(3)`, same handler | `{handled_by_custom,eh_dyn,missing,[3]}` | `{'EXIT',{undef,[{eh_dyn,missing,[3],[]},...]}}` |
 | `no_such_module:nofun(4)`, default handler again | `{'EXIT',{undef,[{no_such_module,nofun,[4],[]},...]}}` | the same |
 
+## `apply` with long argument lists
+
+`erlang:apply/2,3` copy their argument list into x registers. OTP 29.1.2 (`erts/emulator/beam/beam_common.c`, `apply` at lines 1440-1525, `apply_fun` at 1735-1760) checks `M` and `F` first (`badarg`), walks the list into at most `MAX_REG - 1` registers (`MAX_REG` = 1024, `erl_vm.h:55`) and raises `system_limit` past that, raises `badarg` for an improper list, then looks the function up: no function has more than `MAX_ARG` = 255 arguments (`erl_vm.h:54`), so 256 to 1023 arguments end in `undef`. The `system_limit` comes at the 1024th cell, before the tail is looked at, so an improper list of 1024 cells or more is `system_limit`, not `badarg`. An apply layer is no extra reduction: a call through one, two or three nested `apply/3` layers costs what the direct call costs, and the unwrapping of nested layers (as many as the argument term is deep, an iterative loop) is not counted in reductions, as in OTP. beamc has no automated check of that: a process's `process_info(reductions)` is updated at the end of its time slice, so one call's cost is not visible; the evidence is the OTP measurement.
+
+beamc follows this since APPLY-OTP-DIVERGENCE (`crates/beamrt/src/exports.rs` `resolve_call`, `apply_past_max_arity`; e2e `e2e_apply_long_argument_lists_follow_otp`). Before, every apply layer charged one reduction of its own, 256 or more arguments were `badarg`, and an improper list was `badarg` whatever its length.
+
+| Status | Call | OTP 29.1.2 | beamc |
+|---|---|---|---|
+| KEPT DIFFERENT | `apply(Fun, Args)` with `length(Args)` ≥ 256 | the fun's arity is compared in 8 bits (`fun_arity`, `erl_fun.h:92-93`: `(thing_word >> FUN_HEADER_ARITY_OFFS) & 0xFF`, against the list length in `call_fun`, `beam_common.c:1629-1630`): `apply(fun(X) -> {x, X} end, lists:seq(1, 257))` returns `{x, 1}`, `apply(fun() -> zero end, lists:seq(1, 256))` returns `zero`, `apply(fun m:k/1, lists:seq(1, 257))` calls `m:k(1)` | `{badarity, {Fun, Args}}`: no fun has that arity, and calling it with the first `Args rem 256` arguments is a wraparound, not a semantics. Repro: the three calls above on `erl -noshell` (OTP) and in a beamc-built program. |
+
 ## BIF errors and `erlang:is_builtin/3`
 
 - **The failing BIF's own frame.** A BIF called through the runtime that fails puts its own frame `{M, F, Args, Info}` on top of the stack trace, as OTP 29.1.2's `save_stacktrace` does (`erts/emulator/beam/beam_common.c`). Only that frame is built when the BIF fails; the rest of the trace stays as raw return addresses until the program reads the stack trace (`try ... catch error:badarg -> ...` in a loop builds nothing more). `Info` is `[{error_info, #{module => Mod}}]`, where `Mod` is the module OTP names for that BIF module: `erl_erts_errors` for `atomics`, `counters`, `erlang`, `erts_internal` and `persistent_term`; `erl_kernel_errors` for `code` and `os`; `erl_stdlib_errors` for `binary`, `ets`, `lists`, `maps`, `math`, `re` and `unicode`. For any other module `Info` is `[]`.
@@ -215,6 +225,7 @@ OTP 29.1.2 against beamc on the same program. `eh_dyn` exports `'$handle_undefin
 
 - **Maps of more than 32 keys.** OTP hashes keys with `erts_map_hash` (32 bits, salted) into a 16-way HAMT that rehashes after 8 levels (`erts/emulator/beam/erl_map.h`). beamrt hashes with `term::hash_term` (64 bits) into a 32-way HAMT (`map.rs`). Different hashes and branching give different orders.
 - **Maps of up to 32 keys with atom keys.** OTP sorts atom keys by their index in the atom table (`erts_cmp_flatmap_keys`, `erts/emulator/beam/erl_utils.h`); beamrt sorts them in term order. `maps:keys(#{b => 1, a => 2, c => 3})` is `[c,b,a]` on OTP and `[a,b,c]` on beamc. Small maps with other keys have the same order on both.
+- **Literal maps of more than 32 keys** (status: open, owner RC; not scheduled: same class as the runtime HAMT order divergence above; revisit after b1). beamc emits every literal map as a flat map in its serialized order (`crates/beamc-core/src/encode/mod.rs`, `LitNode::Map`), and the OTP compiler serializes a map literal in term order; OTP loads one of more than 32 keys as a hashmap and iterates it in hash order. `maps:keys/1` of the literal `#{k1 => 1, ..., k40 => 40}` is `[k25,k10,k5,k24,...]` on OTP 29.1.2 and `[k1,k10,k11,...]` on beamc.
 
 Comparisons that sort first see no difference; `tools/diff-fuzz/diff_beam.py` and the e2e fixtures sort keys and pairs. Two kinds of output are not covered by that:
 
