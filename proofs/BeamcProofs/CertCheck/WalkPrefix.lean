@@ -329,7 +329,7 @@ theorem tgt_event_grow (bar : BarGrows) {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Aren
       subst h
       obtain rfl : ar2 = ar3 := (Prod.mk.inj (Prod.mk.inj hr).2).1
       subst hb
-      have g := grow_trans (tgt_event_loop1_grow (st := st) hl) (bar _ _ _ _ _ _ _ _ _ hf)
+      have g := grow_trans (tgt_event_loop1_grow (st := st) hl) (bar _ _ _ _ _ _ _ _ _ _ hf)
       exact ⟨g.1, g.2⟩
     · ok_inj h
       exact absurd h.1.1 (by simp [certcheck.CC_SYNC, opt_verify.VALID])

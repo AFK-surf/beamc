@@ -187,7 +187,7 @@ theorem startRun_entry' {f : BeamcCore.Opt.ssa.SsaFunction} {cert : certfmt.Cert
     · obtain ⟨⟨x, a, s⟩, hg, hhr⟩ := (bind_eq_ok _ _ _).mp hhr
       change ok _ = ok _ at hhr
       ok_inj hhr; obtain ⟨rfl, rfl⟩ := hhr
-      obtain ⟨srt, hc⟩ := reg_get_spec srt2 hg
+      obtain ⟨srt, hc⟩ := reg_get_spec (st := { st1 with mem_facts := alloc.vec.Vec.len st1.mem }) srt2 hg
       rcases hc with ⟨rfl, rfl, -⟩ | ⟨hf, -, frm, holds⟩
       · exact ⟨Grows.refl _, srt, rfl, fun _ _ _ hx => Or.inl hx⟩
       · obtain ⟨pre, ovf, -⟩ := BeamcProofs.CertCheck.Rebuild.fresh_grow hf
