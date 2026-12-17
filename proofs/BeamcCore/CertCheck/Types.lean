@@ -550,14 +550,17 @@ inductive certcheck_mach.path_check.RowOut where
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 structure mach_verify.segprod.Regs where
   pool : alloc.vec.Vec Std.U8
+  falloc : alloc.vec.Vec Std.U8
   args : alloc.vec.Vec Std.U8
   rets : alloc.vec.Vec Std.U8
   s0 : Std.U8
   s1 : Std.U8
   sp : Std.U8
   ctx : Std.U8
+  reds : Std.U8
   heap : Std.U8
   cret : Std.U8
+  fs0 : Std.U8
   fs1 : Std.U8
 
 /-- [beamc_core::mach_verify::segprod::Prod]
@@ -565,7 +568,7 @@ structure mach_verify.segprod.Regs where
 structure mach_verify.segprod.Prod where
   ri : mach_verify.segprod.Regs
   label_pos : alloc.vec.Vec Std.Usize
-  is_cut : alloc.vec.Vec Bool
+  cut_of : alloc.vec.Vec Std.U32
   frame : Option Std.U32
   steps : alloc.vec.Vec opt_verify.seg.SymStep
   ends : alloc.vec.Vec (Std.U32 × opt_verify.seg.SegEnd)
@@ -624,6 +627,7 @@ structure mach_verify.segprod.Task where
     Visibility: public -/
 structure mach_verify.segprod.SegOut where
   cut_labels : alloc.vec.Vec Std.U32
+  cut_blocks : alloc.vec.Vec Std.U32
   segs : alloc.vec.Vec opt_verify.seg.Segment
   exc_branches : alloc.vec.Vec (alloc.vec.Vec Std.U32)
 
