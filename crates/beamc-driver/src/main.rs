@@ -115,6 +115,12 @@ const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aar
                                against the compiled program's tables (verify_object_tables; for
                                an executable the descriptor comes from the driver's entry
                                glue); its other tables and the linker are trusted
+  --cut-switch                 with --certified (CUT-SWITCH, feature switch): selection is
+                               accepted by Route B (E2 segments + certcheck_mach::check_mach on
+                               beamc-oracle::cut_cert's certificates) instead of the strict
+                               linear checker; a function with no certificate is an error.
+                               NOT covered by the headline theorem (Stmt.endToEnd is stated
+                               for the switch off): such an artifact is not a certified build
   --no-opt                     skip the beamc-oracle witnesses (A/B baseline, debugging)
   --cache-dir DIR              CAS of IRC regalloc witnesses + whole-program objects. The
                                regalloc step consults the cache per function (keyed on the
@@ -268,6 +274,10 @@ fn main() {
             }
             "--certified" => {
                 beamc_driver::set_certified_build(true);
+                i += 1;
+            }
+            "--cut-switch" => {
+                beamc_driver::set_cut_switch(true);
                 i += 1;
             }
             "--no-opt" => {
@@ -496,6 +506,9 @@ fn main() {
                 missing.join(", ")
             ));
         }
+    }
+    if beamc_driver::cut_switch() && !beamc_driver::certified_build() {
+        fail("--cut-switch selects the certified build's acceptance check: add --certified");
     }
     if beamc_driver::certified_build() {
         // Refuse what a certified build does not cover before any work is done.

@@ -104,12 +104,13 @@ theorem atomsEq_of_compileSpec {mode : Std.U64} {raw : List (Slice Std.U8)} {tar
 SSA function `g` (`check_func_cert` refuses another module's Mach function, reason 59). -/
 theorem selHeader_of_compileSpec {mode : Std.U64} {raw : List (Slice Std.U8)} {target : Target}
     {witness : witness.ProgramWitness} {extra : Slice ssa.FuncId} {st : Stages}
-    (compiled : CompileSpec mode raw target witness extra st) (cert : certified mode = true) :
+    (compiled : CompileSpec mode raw target witness extra st) (cert : certified mode = true)
+    (linear : cutSwitch mode = false) :
     ∀ (g : Nat) (mf : mach.PhysMachFunction) (lf : lower_rt.LowFunction),
       st.mach.functions.val[g]? = some mf → st.low.functions.val[g]? = some lf →
       mf.mod_atom = lf.ssa.mod_atom := by
   intro g mf lf hmf hlf
-  obtain ⟨mc, -, strict⟩ := compiled.strictChecked cert
+  obtain ⟨mc, -, strict⟩ := compiled.strictChecked cert linear
   obtain ⟨-, -, -, acc⟩ := check_program_strict_ok strict
   have hg : g < st.mach.functions.val.length := (List.getElem?_eq_some_iff.mp hmf).1
   obtain ⟨i, hi⟩ := usize_of_lt hg
@@ -149,12 +150,13 @@ theorem check_func_cert_id {prog : lower_rt.LowProgram} {fi : Usize} {target : T
 `g` (`check_func_cert`, reason 52). -/
 theorem selId_of_compileSpec {mode : Std.U64} {raw : List (Slice Std.U8)} {target : Target}
     {witness : witness.ProgramWitness} {extra : Slice ssa.FuncId} {st : Stages}
-    (compiled : CompileSpec mode raw target witness extra st) (cert : certified mode = true) :
+    (compiled : CompileSpec mode raw target witness extra st) (cert : certified mode = true)
+    (linear : cutSwitch mode = false) :
     ∀ (g : Nat) (mf : mach.PhysMachFunction) (lf : lower_rt.LowFunction),
       st.mach.functions.val[g]? = some mf → st.low.functions.val[g]? = some lf →
       mf.id = lf.ssa.id := by
   intro g mf lf hmf hlf
-  obtain ⟨mc, -, strict⟩ := compiled.strictChecked cert
+  obtain ⟨mc, -, strict⟩ := compiled.strictChecked cert linear
   obtain ⟨-, -, -, acc⟩ := check_program_strict_ok strict
   have hg : g < st.mach.functions.val.length := (List.getElem?_eq_some_iff.mp hmf).1
   obtain ⟨i, hi⟩ := usize_of_lt hg
@@ -226,6 +228,7 @@ accepts over the lowered SSA function of the same index, with a non-empty block 
 theorem strictMirror_of_compileSpec {mode : Std.U64} {raw : List (Slice Std.U8)} {target : Target}
     {witness : witness.ProgramWitness} {extra : Slice ssa.FuncId} {st : Stages} {i : MachEvInst}
     (compiled : CompileSpec mode raw target witness extra st) (cert : certified mode = true)
+    (linear : cutSwitch mode = false)
     (inst : InstVals target st i) :
     StrictMirror target st i := by
   intro g hg
@@ -233,7 +236,7 @@ theorem strictMirror_of_compileSpec {mode : Std.U64} {raw : List (Slice Std.U8)}
       MfIn (archOfTarget target).csrs i.prog g st.mach.functions.val[g] := fun g hg => by
     rw [← archOf_eq_archOfTarget]
     exact mfIn_of_fields inst.funcs inst.frameSize inst.savedCsrMask inst.stackRoots hg
-  obtain ⟨mc, -, strict⟩ := compiled.strictChecked cert
+  obtain ⟨mc, -, strict⟩ := compiled.strictChecked cert linear
   obtain ⟨-, -, -, acc⟩ := check_program_strict_ok strict
   obtain ⟨j, hj⟩ := usize_of_lt hg
   subst hj

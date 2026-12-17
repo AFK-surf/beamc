@@ -12,7 +12,8 @@ At a certified x86-64 run, with the reduction-site table `siteCost reds` as the 
 `LeaSym d x` op at the running state runs as one lane to its step's exit (Front B's
 `leaSymX_plan`):
 
-* `x` is no literal (`hnolit`, E1's `noLiteralLea_of_strict`) and `d < 16` (`hlea`,
+* `x` is no literal (`hnolit`: E1's `noLiteralLea_of_strict`, on CUT-SWITCH
+  `NoLiteralLeaCut.noLiteralLea_of_compileSpec`) and `d < 16` (`hlea`,
   `CertBridge.hleaSym_of_strict`);
 * the env layout is ENC-IN's (`encodedInX86_of_certified`), at `instX86`'s op addresses, under
   `x86XSymAddr out`, which is `instX86`'s `syms` (definitionally);
