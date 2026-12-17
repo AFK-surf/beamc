@@ -129,6 +129,18 @@ def decode(w):
                 if e is None:
                     trunc = True; break
                 work.append((e, True))
+        elif k == "ref":
+            # FullRepr.ref: only the runtime's two-word layout `[hdr(HDR_REF, 2)][id][owner]`
+            # (`heap.rs` `make_ref`); the one- and four-word layouts are "ref?"
+            kinds.add(("ref" if hw >> 6 == 2 else "ref?", nested))
+        elif k == "export":
+            # FullRepr.exportFun: header arity 3, atoms, arity small below 256
+            m, f, aw = rd64(p + 8), rd64(p + 16), rd64(p + 24)
+            if m is None or f is None or aw is None:
+                trunc = True; continue
+            ok = (hw >> 6 == 3 and m & 0x3F == 0x0B and f & 0x3F == 0x0B and aw & 0xF == 0xF
+                  and aw >> 4 < 256)
+            kinds.add(("export" if ok else "export?", nested))
         elif k == "subbin":
             offw, orig = rd64(p + 16), rd64(p + 24)
             rh = rd64(orig - 2) if orig is not None and orig & 3 == 2 else None

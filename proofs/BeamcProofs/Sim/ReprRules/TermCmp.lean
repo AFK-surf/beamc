@@ -43,6 +43,7 @@ def reprTag : FullVal → Nat
   | .atom _ => 3
   | .nil => 3
   | .pid _ => 3
+  | .port _ => 3
   | .cons _ _ => 1
   | _ => 2
 
@@ -108,6 +109,8 @@ theorem fullRepr_tag {h : HeapView} {w : BitVec 64} {v : FullVal} (r : FullRepr 
   | @tuple p es al lt => rw [ptr_mod4 (k := 2) al lt (by decide)]; rfl
   | closure al lt => rw [ptr_mod4 (k := 2) al lt (by decide)]; rfl
   | exportFun al lt => rw [ptr_mod4 (k := 2) al lt (by decide)]; rfl
+  | ref al lt => rw [ptr_mod4 (k := 2) al lt (by decide)]; rfl
+  | port hn => rw [bv_port_toNat hn]; simp only [reprTag]; omega
 
 /-- **TAG-EXACT.** Two representations of exactly equal (`=:=`) values have the same primary
 tag. -/
@@ -174,6 +177,8 @@ theorem FullRepr.exactEq_self {h : HeapView} :
     exact FullReprElems.exactEqList_self cs
   | _, _, .exportFun .. => by
     rw [FullVal.exactEq.eq_def]; simp [FullVal.exactEqList]
+  | _, _, .ref .. => by rw [FullVal.exactEq.eq_def]; simp
+  | _, _, .port .. => by rw [FullVal.exactEq.eq_def]; simp
 
 theorem FullReprElems.exactEqList_self {h : HeapView} :
     ∀ {a : Nat} {es : List FullVal}, FullReprElems h a es → FullVal.exactEqList es es = true
@@ -264,6 +269,7 @@ def immWordOf : FullVal → UInt64
   | .atom id => encodeAtom id
   | .nil => termNil
   | .pid e => encodePid e.id
+  | .port e => encodePort e.id
   | _ => 0
 
 /-- **An immediate value has exactly one representing word** (an integer that fits is never a
@@ -293,6 +299,8 @@ theorem imm_word {h : HeapView} {w : BitVec 64} {v : FullVal} (r : FullRepr h w 
   | tuple => simp [reprTag] at t
   | closure => simp [reprTag] at t
   | exportFun => simp [reprTag] at t
+  | ref => simp [reprTag] at t
+  | port hn => exact wordU_port hn
 
 /-- `=:=` on an immediate value is equality. -/
 theorem exactEq_imm_eq {v v' : FullVal} (h : v.exactEq v' = true) (t : reprTag v = 3) : v = v' := by
