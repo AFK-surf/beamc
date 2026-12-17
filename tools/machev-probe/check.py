@@ -506,6 +506,18 @@ def fun_check(e, stats, fail, atoms, fun_ids, exc_error=None, funtab=None):
     if not raised_error():
         fail("C17 applyFun badfun class", "exc_class %r, error is %r" % (fo["excClass"], exc_error))
 
+def c24_check(callee, pre, post, stats, fail):
+    """C24 (HEAP-ALIGN, R-RT-SEPARATED, `MachEv.HeapAlignKept`): a heap register 8-aligned at the
+    call is 8-aligned at the return. Counts the returns where it moved and those entered misaligned
+    (the clause says nothing there)."""
+    if post != pre:
+        stats[(callee, "C24 heap moved")] += 1
+    if pre % 8 != 0:
+        stats[(callee, "C24 entered misaligned")] += 1
+    elif post % 8 != 0:
+        fail("C24 heap-align", "%#x -> %#x" % (pre, post))
+
+
 def main():
     rows = json.load(open(sys.argv[1]))
     # The same 65535-limb C15 operands recur across calls. Cache only large conversions,
@@ -534,6 +546,7 @@ def main():
     arch, abi, R = rows["arch"], rows["abi"], rows["rows"]
     off = abi["ctxOff"]
     sp, ctxr, ret = REGNO[arch["spReg"]], REGNO[arch["ctxReg"]], REGNO[arch["retReg"]]
+    heapr = REGNO[arch["heapReg"]]
     args = [REGNO[r] for r in arch["cArgs"]]
     sm = None
     if "--stackmap" in sys.argv:
@@ -684,6 +697,9 @@ def main():
             xextra_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             gcroom_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             c18_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
+            ga, gb = e["pre"]["regs"], e["post"]["regs"]
+            c24_check(e["callee"], ga[heapr], gb[heapr], stats,
+                      lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             if e["callee"] in FUN_ROWS:
                 fun_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)),
                           atoms, fun_ids, funtab=funtab)
@@ -710,6 +726,7 @@ def main():
         # C2
         if b[ctxr] != a[ctxr]:
             fail("C2 ctxReg", "%#x -> %#x" % (a[ctxr], b[ctxr]))
+        c24_check(e["callee"], a[heapr], b[heapr], stats, fail)
         # C3
         moved = [REGNO[r] for r in arch["csrs"] if b[REGNO[r]] != a[REGNO[r]]]
         if moved and not row["collects"]:
@@ -954,6 +971,14 @@ def main():
         stops = sorted((k[1][len("c18-stop:"):], v) for k, v in stats.items() if k[0] == c and k[1].startswith("c18-stop:"))
         if stops:
             print("  C18 %s frame walks stopped early: %s" % (c, ", ".join("%s %d" % sv for sv in stops)))
+    c24 = lambda k: sum(v for (cc, kk), v in stats.items() if kk == k)
+    print("- C24 heap-align: returns %d, heap moved %d, entered misaligned %d, failures %d" % (
+        sum(stats[(c, "events")] - noret[c] for c in set(k[0] for k in stats)),
+        c24("C24 heap moved"), c24("C24 entered misaligned"),
+        sum(len(v) for k, v in fails.items() if k[1] == "C24 heap-align")))
+    print("  C24 per callee (returns / heap moved): " + ", ".join(
+        "%s %d/%d" % (c, stats[(c, "events")] - noret[c], stats[(c, "C24 heap moved")])
+        for c in sorted(set(k[0] for k in stats) - {"c10-restore"})))
     if fr is None:
         print("C9 not checked: rows.json has no `fullRepr` (re-export it with RowExport.lean)")
     for (c, cl), lst in sorted(fails.items()):

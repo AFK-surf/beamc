@@ -202,7 +202,7 @@ theorem x86_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
   simp only [RowSat, abiTable, rowOf, entryOf]
   refine ⟨⟨rfl, trivial, trivial, trivial, ?_⟩, hrun, trivial, trivial, henv, rfl, rfl, rfl, trivial,
     keepReg 15 (by decide), fun r hr' => keepReg r (hsubK r hr'), ?_, ?_, ?_, ms.proc.world, ?_, ?_,
-    trivial, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    trivial, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · show t'.r 4 = ms.m.regs 4
     rw [sp, h4]
   · intro f hf hw
@@ -329,6 +329,8 @@ theorem x86_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
     rintro ⟨pin, young, ctxs⟩
     exact ⟨by rw [xPtr]; exact pin, by rw [xPtr, heapLim]; exact young,
       fun f hf => by rw [xPtr]; exact ctxs f hf⟩
+  · -- HEAP-ALIGN: the grow thunk keeps the heap register.
+    intro h; exact (congrArg (fun x : BitVec 64 => x.toNat % 8) h13).trans h
 
 /-- **`GrowStack` refines `MachEvStep.rtCall` with the `.grow` row** (x86-64): from the site
 bytes and the stub bytes (`ENC-STUB-BYTES`), the ISA reaches the thunk; for any return of the
