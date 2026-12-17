@@ -148,13 +148,9 @@ named premises:
 * `unbLane` (UNBOXED-LANE): a value node `MState.unboxed` marks is not of the `Term` lane;
 * `addrNoVal` (SLOT-ADDR-NOVAL): a carried address reaches no value node (root slots and CSR
   homes are `SpEntry`-relative);
-* `csrSaved` (CSR-SAVED, RC): a register still holding an entry word `Csr(k)` after the collection
-  is a saved one (`with_csrs kept`), so the collection keeps its word (`GcSite.keptReg`); closes
-  with RC's `csr_leaf_kept` asking `loc_in(saved, l)`.
-
 A register or carried CSR home slot holding `Csr(k)` then holds `E`'s entry word of `k`
-(CSR-KEEP / CSR-HOME, `gc_sound`): proved here from `Coh` (`PathVal.csr`), `keptReg` and
-`homeKeep`. -/
+(CSR-KEEP / CSR-HOME, `gc_sound`): proved here from `Coh` (`PathVal.csr`), `keptReg` (the register
+is a saved one: `csr_leaf_kept` asks `loc_in(saved, l)`, CSR-LEAF-SAVED, #1875) and `homeKeep`. -/
 theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Lits}
     {ar : Arena} {st : Coh.MState} {roots kept saved : Slice opt_verify.seg.Loc} {room : U32}
     {en : Bool} {ar1 ar2 arF : Arena} {st1 st2 stF : Coh.MState}
@@ -173,8 +169,6 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
       unbVal (ApplyGc.ubS st1) w = true → ¬ TermNode (wArena ar1) E i)
     (addrNoVal : ∀ e ∈ st2.mem.val, ∀ y w, Reaches (wArena ar1) e.1.val y →
       (wArena ar1)[y]? = some w → isValueNode w = false)
-    (csrSaved : ∀ e ∈ st2.regs.val, ∀ k, (wArena ar2)[e.2.val]? = some (.Csr k) →
-      certcheck_mach.loc_in saved (.Reg e.1) = ok true)
     {hv hv' : BeamcProofs.Sim.HeapView} (site : GcSite Zn Zn' R R' hv hv' roots saved ar1 st1 st2) :
     GcMach Zn Zn' R R' hv hv' lits roots saved ar1 st1 ar2 st2 := by
   classical
@@ -468,11 +462,19 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
       rw [freshU e he _ hm hl (UScalar.eq_of_val_eq heq.symm)]
   · -- a register holding an entry word holds `E`'s entry word: a saved register keeps its word
     intro e he k hk
-    obtain ⟨e0, he0, h1, ⟨h2, -⟩ | ⟨-, kf, hkf⟩⟩ := regBase e he
+    obtain ⟨e0, he0, h1, ⟨h2, hkp⟩ | ⟨-, kf, hkf⟩⟩ := regBase e he
     · have hb : e.2.val < ar1.nodes.val.length := by rw [h2]; exact below e0 he0
       have hR : R.reg e.1.val = ρ e.2.val := by rw [h1, holds e0 he0, h2]
       have hk1 : (wArena ar1)[e.2.val]? = some (.Csr k) := by rw [← old hb]; exact hk
-      rw [site.keptReg e.1 (csrSaved e he k hk), hR]
+      have hsv : certcheck_mach.loc_in saved (.Reg e.1) = ok true := by
+        rcases hkp with ⟨k', -, -, -, hs⟩ | ⟨-, w, hw, hv⟩ | ⟨-, c, hc', -⟩ | ⟨-, hs⟩
+        · exact hs
+        · rw [hk] at hw; cases hw; simp [isValueNode] at hv
+        · rw [hk] at hc'; cases hc'
+        · exfalso
+          obtain ⟨w, hw, -, -, -, hc'⟩ := hs _ .refl
+          rw [hk] at hw; cases hw; simp [isCsr] at hc'
+      rw [site.keptReg e.1 hsv, hR]
       show ρ e.2.val = (E.csr k.val).getD 0
       rw [hc.pv.csr _ _ hk1]; rfl
     · exfalso
