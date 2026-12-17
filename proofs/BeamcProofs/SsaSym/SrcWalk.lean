@@ -3771,6 +3771,8 @@ theorem src_edge_sound (runtime : Runtime World) (code : Program) (names : ExtCt
     (nassume : ∀ uses ops ar1 cond edges,
       BeamcCore.CertCheck.ssa.verify.term_uses blk.term (alloc.vec.Vec.new ssa.ValId) = ok uses →
       BeamcCore.CertCheck.certcheck_mach.path_check.syms ar f ps uses.deref = ok (ops, ar1) →
+      BeamcCore.CertCheck.ssa_sym.ssa.term_sym blk.term ops.deref =
+        ok (BeamcCore.CertCheck.ssa_sym.ssa.TermSym.Goto cond edges) →
       ¬ AssumeOut ar1 f px ps cond edges arm w ar' ps' w') :
     ∃ s' tr, BeamcProofs.Top.resumeStep (FullSsa.step runtime code) s = .next tr s' ∧
       eraseInternalEvents tr = [] ∧
@@ -3786,7 +3788,7 @@ theorem src_edge_sound (runtime : Runtime World) (code : Program) (names : ExtCt
         ((denoteFails (absArena ar') E cond.val).isSome ∨ (denote (absArena ar') E cond.val).isSome) →
         denoteFails (absArena ar') E cond.val = some (decide (arm = 0#u32)) ∨
         denote (absArena ar') E cond.val = some (.bool (decide (arm = 0#u32)))) := by
-    replace hcase := hcase.imp_right (fun h => h.resolve_right (nassume _ _ _ _ _ hu hs))
+    replace hcase := hcase.imp_right (fun h => h.resolve_right (nassume _ _ _ _ _ hu hs hts))
     rcases hcase with ⟨hc, rfl, rfl, -⟩ | ⟨hc, -, d, ps1, hnd, hjs, nov', _, -, rfl⟩
     · exact ⟨List.prefix_refl _, id, Forgets.of_eq rfl rfl, fun h _ => absurd hc h⟩
     · obtain ⟨p, wk, -, dn⟩ := just _ _ _ _ _ _ _ _ _ hjs nov' (by omega)
@@ -3795,7 +3797,7 @@ theorem src_edge_sound (runtime : Runtime World) (code : Program) (names : ExtCt
   -- the decided entries after the edge (`JUSTIFIESFAILS-DECIDED`): the pushed `(cond, arm = 0)` is
   -- true because the source evaluates `cond` to a Boolean here (`branch_cond_bool`)
   have DT : DecidedTrue E (absArena ar') ps' := by
-    replace hcase := hcase.imp_right (fun h => h.resolve_right (nassume _ _ _ _ _ hu hs))
+    replace hcase := hcase.imp_right (fun h => h.resolve_right (nassume _ _ _ _ _ hu hs hts))
     rcases hcase with ⟨hc, -, rfl, -⟩ | ⟨hc, -, d, ps1, hnd, hjs, nov', dv, hdv, rfl⟩
     · exact dtrue
     obtain ⟨n, rfl⟩ := next_dec_shape hnd

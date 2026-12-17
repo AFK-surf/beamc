@@ -1175,4 +1175,55 @@ theorem src_assume_sound (runtime : Runtime World) (code : Program) (names : Ext
     refine ⟨s3, tr1 ++ (tr2 ++ tr3), .step st1 (steps2.snoc st3), ?_, md3, pc3, env3, wf3, rc3, hDT⟩
     simp [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append, er1, er2, er3]
 
+open BeamcProofs.Opt.Extracted.SinkLayout (UniqueDefs) in
+/-- **Rule 8, a `Goto` edge out of a block** (`src_term = Edge t a`, then `bind_params`), whichever way
+`srcGoto` accepted it: one source step (`src_edge_sound`) or ASSUME-STEP's joined run
+(`src_assume_sound`). -/
+theorem src_goto_sound (runtime : Runtime World) (code : Program) (names : ExtCtx)
+    {f : ssa.SsaFunction} {base m : Nat} {entry : List ssa.ValId} {link : Link}
+    {px : BeamcCore.CertCheck.certfmt.PathExt} {b : Usize} {arm : U32}
+    {ar ar' : ssa_sym.sym.Arena} {ps ps' ps'' : PCP} {w w' : U64}
+    {t : U32} {a : alloc.vec.Vec U32} {E : Env} {s : State World} {blk : ssa.SsaBlock}
+    (rowsOf : ∀ (bb : Nat) (bk : ssa.SsaBlock), f.blocks.val[bb]? = some bk →
+      RowsAt names code m f base entry link bb)
+    (hb : f.blocks.val[b.val]? = some blk)
+    (hj : (∃ d a, blk.term = .Jump d a) ∨ ∃ c t1 a1 t2 a2, blk.term = .Branch c t1 a1 t2 a2)
+    (hterm : BeamcCore.CertCheck.certcheck_mach.path_check.src_term ar f px ps b arm w =
+      ok (BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Edge t a, ar', ps', w'))
+    (bind : BeamcCore.CertCheck.certcheck_mach.path_check.bind_params f ps' t a.deref = ok (true, ps''))
+    (at_ : s.currentModule = m ∧ s.frame.point.pc = blockPc f base b.val + blk.instrs.val.length)
+    (env : EnvDenote (absArena ar) E f entry ps s.frame.regs (b.val, blk.instrs.val.length))
+    (wf : (absArena ar).WF) (nov : ar'.overflow = false) (bound : (absArena ar').length + 4 < NONE)
+    (literals : E.literal = link.literal) (hnames : E.names = names.names)
+    (noCaught : ∀ (bb : Nat) (bk : ssa.SsaBlock) (ins : ssa.SsaInstr), f.blocks.val[bb]? = some bk →
+      ins ∈ bk.instrs.val → NoCaughtEdge f base ins)
+    (uniq : UniqueDefs f) (pscope : BeamcProofs.Opt.Extracted.Sroa.PScoped f)
+    (pterm : BeamcProofs.Opt.Extracted.Sroa.PTermScoped f)
+    (reach : BeamcProofs.Opt.Extracted.Sroa.PReach f (b.val, blk.instrs.val.length))
+    {Ok : ssa_sym.sym.Arena → PCP → Prop} (just : JustifiesFails E Ok) (okLits : OkLits Ok)
+    (okAny : OkLitsAnyDecided Ok) (okT : Ok ar' ps) (jgrow : JustifiesGrow)
+    (safe : BeamcProofs.Top.SafeFrom (FullSsa.step runtime code) s)
+    (struct : BeamcProofs.Ssa.StructOK f) (dsafe : DstSafe f)
+    (dtrue : DecidedTrue E (absArena ar') ps) :
+    ∃ s' tr, ResSteps runtime code s tr s' ∧ eraseInternalEvents tr = [] ∧
+      s'.currentModule = m ∧ s'.frame.point.pc = blockPc f base t.val ∧
+      EnvDenote (absArena ar') E f entry ps'' s'.frame.regs (t.val, 0) ∧ (absArena ar').WF ∧
+      BeamcProofs.Opt.Extracted.Sroa.PReach f (t.val, 0) ∧ DecidedTrue E (absArena ar') ps'' := by
+  obtain ⟨uses, ops, ar1, cond, edges, hu, hs, nov1, hn, hts, e, he, het, hav, -⟩ :=
+    src_term_goto hterm hb hj
+  by_cases hA : AssumeOut ar1 f px ps cond edges arm w ar' ps' w'
+  · exact src_assume_sound runtime code names rowsOf hb hj hu hs nov1 hn hts he het hav hA bind at_ env
+      wf bound literals hnames noCaught uniq pscope pterm reach just okAny okT jgrow safe struct dsafe dtrue
+  · obtain ⟨s', tr, h1, h2, h3, h4, h5, h6, h7, h8⟩ := src_edge_sound runtime code names (rowsOf _ _ hb)
+      hb hj hterm bind at_ env wf nov bound uniq pterm reach just okLits okT safe struct dsafe dtrue
+      (fun uses' ops' ar1' cond' edges' hu' hs' hts' => by
+        rw [hu] at hu'
+        cases Result.ok_injective hu'
+        rw [hs] at hs'
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hs')
+        rw [hts] at hts'
+        cases Result.ok_injective hts'
+        exact hA)
+    exact ⟨s', tr ++ [], .step h1 (.refl _), by simpa using h2, h3, h4, h5, h6, h7, h8⟩
+
 end BeamcProofs.SsaSym.Ext

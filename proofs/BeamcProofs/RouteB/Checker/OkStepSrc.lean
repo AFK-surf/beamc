@@ -1,6 +1,7 @@
 import BeamcProofs.RouteB.Checker.RunOk
 import BeamcProofs.SsaSym.SrcGrow
 import BeamcProofs.SsaSym.SrcWalk
+import BeamcProofs.SsaSym.AssumeStep
 
 /-! # `OkStep`, the src half (P2, rule 8; Draft 12-16 08:00)
 
@@ -222,6 +223,11 @@ theorem SrcGrowW.of_abs (pre : absArena a <+: absArena a')
     (ns : BeamcProofs.SsaSym.Ext.NewSrc (absArena a) (absArena a')) : SrcGrowW a a' where
   pre := BeamcProofs.SsaSym.Ext.ext_prefix pre
   vals j n hj hn := srcNode_value (ns j _ (by simpa [absArena] using hj) (by simp [absArena, hn]))
+
+/-- `RunOk`'s `Ok` reads `lits`, `lit_at`, `alive` only: it meets ASSUME-STEP's `OkLitsAnyDecided`
+(the `c2` justification runs with `(c1, true)` pushed on `decided`). -/
+theorem ok_okLitsAnyDecided (f V) : BeamcProofs.SsaSym.Ext.OkLitsAnyDecided (Ok f V) :=
+  fun _ _ _ hl ha hal h => Ok.lits hl ha hal h
 
 open BeamcProofs.SsaSym BeamcProofs.SsaSym.Ext in
 /-- **`OkStep` for B3's `Ok`** (rule 8's half): the src side of a `Next` row keeps `Ok`. The
