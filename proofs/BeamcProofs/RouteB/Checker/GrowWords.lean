@@ -459,8 +459,8 @@ every machine child earlier (`KidsIn a'`, from `arena_facts_ok`) and well formed
 theorem Ok.growWords {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env}
     {q : certcheck_mach.path_check.P} (g : WordGrow a a') (kids : KidsIn a') (wf : ArenaWF a')
     (h : Ok f V a q) : Ok f V a' q := by
-  refine ⟨kids, wf, fun step0 lit0 pol0 ep e => ?_⟩
-  obtain ⟨Ew, ρ, pv, hep, vs, lt, ll, lslt, alv, inner⟩ := h.2.2 step0 lit0 pol0 ep e
+  refine ⟨kids, wf, typedOps_wordGrow g wf.1 wf.2 h.2.2.1, fun step0 lit0 pol0 ep e => ?_⟩
+  obtain ⟨Ew, ρ, pv, hep, vs, lt, ll, lslt, alv, inner⟩ := h.2.2.2 step0 lit0 pol0 ep e
   have hn : (wArena a).length = a.nodes.val.length := by simp [wArena]
   have bdw : (wArena a').length ≤ 4294967295 := by simpa [wArena] using wf.2
   have pv' := PathVal.extend g.wpre bdw kids pv
@@ -563,8 +563,8 @@ theorem Ok.growTyped {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym
     {q : certcheck_mach.path_check.P} (pre : a.nodes.val <+: a'.nodes.val) (kids : KidsIn a')
     (wf : ArenaWF a') (typed : BeamcProofs.SsaSym.TypedOps f (absArena a'))
     (envT : BeamcProofs.SsaSym.EnvTyped f V) (h : Ok f V a q) : Ok f V a' q := by
-  refine ⟨kids, wf, fun step0 lit0 pol0 ep e => ?_⟩
-  obtain ⟨Ew, ρ, pv, hep, vs, lt, ll, lslt, alv, inner⟩ := h.2.2 step0 lit0 pol0 ep e
+  refine ⟨kids, wf, typed, fun step0 lit0 pol0 ep e => ?_⟩
+  obtain ⟨Ew, ρ, pv, hep, vs, lt, ll, lslt, alv, inner⟩ := h.2.2.2 step0 lit0 pol0 ep e
   have hn : (wArena a).length = a.nodes.val.length := by simp [wArena]
   have bdw : (wArena a').length ≤ 4294967295 := by simpa [wArena] using wf.2
   have pv' := PathVal.extend (wpre_of_pre pre) bdw kids pv

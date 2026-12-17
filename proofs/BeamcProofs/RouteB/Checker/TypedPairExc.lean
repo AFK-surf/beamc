@@ -1,5 +1,6 @@
 import BeamcProofs.RouteB.Checker.JustifiesFrame
 import BeamcProofs.SsaSym.SrcWalk
+import BeamcProofs.RouteB.Checker.OkPairExc
 
 /-!
 # `TYPED-PAIR-EXC`: rule 6's pairing and exception check keep the arena typed (LV)
@@ -521,5 +522,34 @@ theorem typed_pair_exc
   have f2 : FrT f ar3 ar' := FrT.of_frW (gtw_exc_decide hD _ hex)
   have g := ((f1.trans f2).2 nov bound).2 wf2
   exact ⟨g.1, g.2 ty2⟩
+
+/-- **`ok_pair_exc` without `typedEnd`** (`TYPED-ARENA`): `Ok` now carries `TypedOps` of its arena
+(`RunOk.lean`), so `typed_pair_exc` supplies the end arena's typing from `ok2`. -/
+theorem ok_pair_exc_typed
+    (hD : ∀ ar ps px step first count cond holds work,
+      GTW ar (certcheck_mach.path_check.derive_decision ar ps px step first count cond holds work)
+        (fun x => x.2.1))
+    {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env}
+    {px : certfmt.PathExt} {ps ps1 ps' : certcheck_mach.path_check.P}
+    {key : U32 × alloc.vec.Vec U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {w w1 w' : U64}
+    {ar2 ar3 ar' : Arena} {r : alloc.vec.Vec U32} {t : U32}
+    (ok2 : BeamcProofs.RouteB.Cut.Word.Ok f V ar2 ps)
+    (hp : certcheck_mach.path_check.pair_barrier ar2 f px ps key w = ok (some r, ar3, ps1, w1))
+    (hex : certcheck_mach.path_check.exc_decide ar3 ps1 px r.deref t true w1 =
+      ok (certcheck_mach.path_check.EXC_RAISED, ar', ps', w'))
+    (bound : (absArena ar').length + 4 < BeamcProofs.SsaSym.NONE) (wfEnd : (absArena ar').WF)
+    (kidsEnd : BeamcProofs.RouteB.Cut.Word.KidsIn ar') (envT : BeamcProofs.SsaSym.EnvTyped f V)
+    (jpre : ∀ (ar : Arena) ps px d (node : U32) (holds : Bool) w ar' w',
+      certcheck_mach.path_check.justifies ar ps px d node holds w = ok (true, ar', w') →
+      ar'.overflow = false → (absArena ar').length < BeamcProofs.SsaSym.NONE → absArena ar <+: absArena ar')
+    (justOk : ∀ (ar : Arena) ps px d (node : U32) (holds : Bool) w ar' w',
+      certcheck_mach.path_check.justifies ar ps px d node holds w = ok (true, ar', w') →
+      ar'.overflow = false → BeamcProofs.RouteB.Cut.Word.KidsIn ar' →
+        BeamcProofs.RouteB.Cut.Word.ArenaWF ar' →
+        BeamcProofs.RouteB.Cut.Word.Ok f V ar ps → BeamcProofs.RouteB.Cut.Word.Ok f V ar' ps) :
+    BeamcProofs.RouteB.Cut.Word.Ok f V ar' ps' := by
+  obtain ⟨-, -, -, -, -, -, -, nov'⟩ := BeamcProofs.RouteB.Checker.U1Frame.exc_decide_raised hex
+  have ty := (typed_pair_exc hD hp hex nov' (by omega) ok2.2.1.1 ok2.2.2.1).2
+  exact BeamcProofs.RouteB.Checker.U1Frame.ok_pair_exc ok2 hp hex bound wfEnd kidsEnd ty envT jpre justOk
 
 end BeamcProofs.RouteB.Checker.TypedPairExc

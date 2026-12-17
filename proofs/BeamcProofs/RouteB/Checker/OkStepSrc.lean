@@ -200,8 +200,8 @@ theorem Ok.grow (g : SrcGrowW a a') (wf : (absArena a').WF)
     (ty : BeamcProofs.SsaSym.TypedOps f (absArena a) → BeamcProofs.SsaSym.TypedOps f (absArena a'))
     (envT : BeamcProofs.SsaSym.EnvTyped f V) :
     Ok f V a' q := by
-  refine ⟨KidsIn.grow g wf h.1, ⟨wf, bd⟩, fun step0 lit0 pol0 ep e => ?_⟩
-  obtain ⟨Ew, ρ, pv, hep, vs, lt, ll, lslt, alv, inner⟩ := h.2.2 step0 lit0 pol0 ep e
+  refine ⟨KidsIn.grow g wf h.1, ⟨wf, bd⟩, ty h.2.2.1, fun step0 lit0 pol0 ep e => ?_⟩
+  obtain ⟨Ew, ρ, pv, hep, vs, lt, ll, lslt, alv, inner⟩ := h.2.2.2 step0 lit0 pol0 ep e
   have typed := ty vs.typed
   refine ⟨restrictEnv Ew a.nodes.val.length, ρ, PathVal.grow g pv, hep,
     ValSem.grow g vs typed (BeamcProofs.SsaSym.denoteTyped_of_envTyped envT typed wf),

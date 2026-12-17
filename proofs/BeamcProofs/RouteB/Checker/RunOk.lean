@@ -33,6 +33,9 @@ def ArenaWF (a : BeamcCore.Opt.ssa_sym.sym.Arena) : Prop :=
 def Ok (f : BeamcCore.Opt.ssa.SsaFunction) (V : BeamcProofs.SsaSym.Env)
     (a : BeamcCore.Opt.ssa_sym.sym.Arena) (q : certcheck_mach.path_check.P) : Prop :=
   KidsIn a ∧ ArenaWF a ∧
+  -- `TYPED-ARENA` (LV 12-17): the arena's operations are typed at every walk state, not only under
+  -- a recorded literal (`ValSem.typed`), so rule 6's `typedEnd` has a supplier.
+  BeamcProofs.SsaSym.TypedOps f (BeamcProofs.SsaSym.Ext.absArena a) ∧
   ∀ step0 lit0 pol0 ep, certcheck_mach.path_check.lit_ep_of q step0 = ok (some (lit0, pol0, ep)) →
     ∃ (Ew : BeamcProofs.SsaSym.W.WEnv) (ρ : Nat → BitVec 64),
       PathVal (wArena a) Ew ρ ∧ Ew.epoch = ep.val ∧ ValSem f V a Ew ∧
@@ -50,9 +53,9 @@ theorem Ok.lits {f V a} {q q' : certcheck_mach.path_check.P} (hl : q'.lits = q.l
     intro st
     simp only [certcheck_mach.path_check.lit_ep_of, certcheck_mach.path_check.lit_ep_of_loop,
       certcheck_mach.path_check.lit_ep_of_loop.body, ha]
-  refine ⟨h.1, h.2.1, fun step0 lit0 pol0 ep e => ?_⟩
+  refine ⟨h.1, h.2.1, h.2.2.1, fun step0 lit0 pol0 ep e => ?_⟩
   rw [same] at e
-  obtain ⟨Ew, ρ, pv, hep, vs, lt, ll, lslt, alv, inner⟩ := h.2.2 step0 lit0 pol0 ep e
+  obtain ⟨Ew, ρ, pv, hep, vs, lt, ll, lslt, alv, inner⟩ := h.2.2.2 step0 lit0 pol0 ep e
   refine ⟨Ew, ρ, pv, hep, vs, by rw [hl]; exact lt, by rw [hl]; exact ll, by rw [hl]; exact lslt,
     by rw [hal]; exact alv, fun st l p e2 => inner st l p (by rw [← same]; exact e2)⟩
 
