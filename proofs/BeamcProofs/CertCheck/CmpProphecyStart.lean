@@ -81,7 +81,7 @@ theorem cohAt_start_prophecy {Zn' : BeamcProofs.CertCheck.Region.Zones}
     (hlt : LitsTrue ρ lits)
     (kept : ∀ p ∈ lits.v.val, StableFv (wArena ar) st.epoch.val ρ ρ p.1.val)
     (litsLive : LitsRL live' ar lits) {hv : BeamcProofs.Sim.HeapView} (vw : E.view.Le hv) :
-    CohAt Zn' R hv cm (fun _ => none) lits (ar, st) := by
+    CohAt Zn' R hv cm (startEnv E cm st.epoch.val R.mem).memAt (fun _ => none) lits (ar, st) := by
   have memEnv : (startEnv E cm st.epoch.val R.mem).memAt st.epoch.val = some R.mem := by
     show (if st.epoch.val = st.epoch.val then _ else _) = _
     rw [if_pos rfl]
@@ -99,4 +99,4 @@ theorem cohAt_start_prophecy {Zn' : BeamcProofs.CertCheck.Region.Zones}
     flags memEnv (fun e he => by
       obtain ⟨w8, s1, s2, rd⟩ := memSt e he
       exact ⟨w8, by rw [ev _ s1, ev _ s2]; exact rd⟩) region factsLen sia live lb hlt kept litsLive
-    vw opf rfl
+    vw opf rfl rfl
