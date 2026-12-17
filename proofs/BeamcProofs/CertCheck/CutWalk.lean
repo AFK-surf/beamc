@@ -237,6 +237,10 @@ theorem iter_cursor {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     peel_bind h as b
     split at h
     · bad h nb
+    -- BITMAP-PROVENANCE: an argument holding a bitmap base is refused
+    peel_bind h as b1
+    split at h
+    · bad h nb
     peel_bind h as v
     ok_inj h
     obtain ⟨-, -, rfl, rfl, rfl⟩ := h
@@ -310,7 +314,11 @@ theorem iter_cursor {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     peel_bind h as ⟨o1, ar1, st1⟩
     rcases o1 with _ | r
     · change ok _ = _ at h; bad h nb
-    change ok _ = _ at h
+    -- BITMAP-PROVENANCE: an end value holding a bitmap base is refused
+    change (Std.bind _ _) = _ at h
+    peel_bind h as b
+    split at h
+    · bad h nb
     ok_inj h
     obtain ⟨-, -, rfl, rfl, rfl⟩ := h
     exact ⟨0, [], rfl, .inr (.inr ⟨rfl, rfl, .inr ⟨_, rfl⟩, .inl rfl⟩)⟩

@@ -299,11 +299,16 @@ theorem loop0_spec (R : Reads) {ar : Arena} {st : MState} (ba : Below (ar, st))
               · rename_i hbf
                 -- C2 (#1754): `writes_outside_frame` may refuse; the state stays `st2`
                 obtain ⟨b2, -, hb1⟩ := (bind_eq_ok _ _ _).mp hb1
-                obtain ⟨b3, -, hb1⟩ := (bind_eq_ok _ _ _).mp hb1
-                okc hb1
-                refine ⟨rfl, rfl, fun _ => ⟨hvn, han, ?_⟩⟩
-                have hb0 : b = false := by simpa using hbf
-                rw [hbm, hb0]
+                split at hb1
+                · -- `writes_static` refuses
+                  okc hb1; exact ⟨rfl, rfl, fun e => by cases e⟩
+                · -- BITMAP-PROVENANCE: `stores_bitmap_base` may refuse; the state stays `st2`
+                  obtain ⟨b3, -, hb1⟩ := (bind_eq_ok _ _ _).mp hb1
+                  obtain ⟨b4, -, hb1⟩ := (bind_eq_ok _ _ _).mp hb1
+                  okc hb1
+                  refine ⟨rfl, rfl, fun _ => ⟨hvn, han, ?_⟩⟩
+                  have hb0 : b = false := by simpa using hbf
+                  rw [hbm, hb0]
         obtain ⟨e3, e4, hok⟩ := hst
         subst ar3 st3
         unfold Inv0
@@ -511,8 +516,11 @@ theorem loop0_sstep (R : Reads) {ar : Arena} {st : MState} {ws : Slice SegWrite}
               split at hb1
               · okc hb1; exact ⟨rfl, rfl⟩
               · obtain ⟨_, -, hb1⟩ := (bind_eq_ok _ _ _).mp hb1
-                obtain ⟨_, -, hb1⟩ := (bind_eq_ok _ _ _).mp hb1
-                okc hb1; exact ⟨rfl, rfl⟩
+                split at hb1
+                · okc hb1; exact ⟨rfl, rfl⟩
+                · obtain ⟨_, -, hb1⟩ := (bind_eq_ok _ _ _).mp hb1
+                  obtain ⟨_, -, hb1⟩ := (bind_eq_ok _ _ _).mp hb1
+                  okc hb1; exact ⟨rfl, rfl⟩
         obtain ⟨rfl, rfl⟩ := hst
         exact s0
       · okc hb
