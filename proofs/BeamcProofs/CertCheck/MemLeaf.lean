@@ -22,6 +22,7 @@ open BeamcProofs.CertCheck.EvalStable
 open BeamcProofs.CertCheck.Coh
 open BeamcProofs.CertCheck.Rebuild
 open BeamcProofs.CertCheck.SubstMemo (KidsDone)
+variable {Zn : BeamcProofs.CertCheck.Region.Zones}
 
 local macro "okc " h:ident : tactic =>
   `(tactic| first
@@ -77,10 +78,10 @@ theorem memLeafOK (R : Reads) : MemLeafOK R := by
   -- the leaf's word at the step, for any final arena the read grew into
   have leafWord : ∀ (arF : Arena), BeamcProofs.CertCheck.AddSound.Grows ar arF →
       (∀ p ∈ memo.val, Good R ar st p.1 p.2) → KidsDone ar memo top →
-      ∀ E ρ φ, Coh R arF st E ρ φ → MachTree (wArena arF) top.val →
+      ∀ {Zn} E ρ φ, Coh Zn R arF st E ρ φ → MachTree (wArena arF) top.val →
       (wd.val = 1 ∨ wd.val = 2 ∨ wd.val = 4 ∨ wd.val = 8) ∧
       evalC (wArena arF) E ρ R top.val = R.mem.readSized (ρ i.val) wd.val := by
-    intro arF gF hgood kd E ρ φ hc mt
+    intro arF gF hgood kd _ E ρ φ hc mt
     have pre := gF.1
     have hwF : (wArena arF)[top.val]? = some (.InMem a ⟨BitVec.ofNat 8 wd.val⟩) := by
       rw [wArena_getElem?_of_lt pre hlt, hwl]
@@ -135,7 +136,7 @@ theorem memLeafOK (R : Reads) : MemLeafOK R := by
   · -- a write found (or an alias: `NONE`)
     rename_i hdn
     okc hm
-    refine ⟨step_refl _, fun hr hgood kd => ⟨hlt, fun mt E ρ φ hc => ?_⟩⟩
+    refine ⟨step_refl _, fun hr hgood kd => ⟨hlt, fun mt {_} E ρ φ hc => ?_⟩⟩
     obtain ⟨hwd, hev⟩ := leafWord _ (BeamcProofs.CertCheck.AddSound.grows_refl _) hgood kd E ρ φ hc mt
     obtain ⟨M, hM, hmem⟩ := hc.hm.mem
     have sem := BeamcProofs.CertCheck.MemReadSem.mem_read_sem_w
@@ -159,7 +160,7 @@ theorem memLeafOK (R : Reads) : MemLeafOK R := by
       have g : BeamcProofs.CertCheck.AddSound.Grows ar ar1 :=
         ⟨g1.1.trans g2.1, fun h => g2.2 (g1.2 h)⟩
       refine ⟨step_of_grows g, fun hr hgood kd => ⟨lt_of_lt_of_le hlt g.1.length_le,
-        fun mt E ρ φ hc => ?_⟩⟩
+        fun mt {_} E ρ φ hc => ?_⟩⟩
       obtain ⟨hwd, hev⟩ := leafWord ar1 g hgood kd E ρ φ hc mt
       obtain ⟨M, hM, hmem⟩ := hc.hm.mem
       have sem := BeamcProofs.CertCheck.MemReadSem.mem_read_sem_w
@@ -183,7 +184,7 @@ theorem memLeafOK (R : Reads) : MemLeafOK R := by
       have g : BeamcProofs.CertCheck.AddSound.Grows ar ar1 :=
         ⟨g1.1.trans g2.1, fun h => g2.2 (g1.2 h)⟩
       refine ⟨step_of_grows g, fun hr hgood kd => ⟨lt_of_lt_of_le hlt g.1.length_le,
-        fun mt E ρ φ hc => ?_⟩⟩
+        fun mt {_} E ρ φ hc => ?_⟩⟩
       obtain ⟨hwd, hev⟩ := leafWord ar1 g hgood kd E ρ φ hc mt
       obtain ⟨M, hM, hmem⟩ := hc.hm.mem
       have sem := BeamcProofs.CertCheck.MemReadSem.mem_read_sem_w

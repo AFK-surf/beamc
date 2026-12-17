@@ -212,7 +212,8 @@ theorem yield_collect_consistent (runtime : Runtime Unit) {thunkOf : Nat → Opt
       fun h => absurd h.1 hnopin, fun h => absurd h.1.1 hnopin, fun h => absurd h.1 hnopin⟩
     · simp only [Relocated]
       rw [hview]
-      refine ⟨fun l hl v hrep => ?_, hWK _ _, hWK _ _, hWK _ _, hWK _ _, ?_⟩
+      refine ⟨fun l hl v hrep => ?_, hWK _ _, hWK _ _, hWK _ _, hWK _ _, ?_,
+        ⟨id, fun _ _ => rfl, fun l hl _ => hroots l hl⟩⟩
       · rw [hroots l hl]; exact hrep
       · intro k hk; exact absurd hk (by simp [rowY, osBodyRow])
     · refine ⟨(), ⟨rfl, rfl⟩, ?_⟩

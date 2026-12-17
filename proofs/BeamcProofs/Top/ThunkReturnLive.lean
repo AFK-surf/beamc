@@ -822,7 +822,7 @@ theorem live_yield (prog : Prog) (tbl : AbiTable Unit)
     rw [memY, hmem]
     exact read64_ret_write h8 (by rw [e]; omega) (by rw [e]; omega)
   · -- a collection that moves nothing
-    refine ⟨⟨fun l hl v r => ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩
+    refine ⟨⟨fun l hl v r => ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩
     · change FullRepr (heapView Arch.x86 prog s') (s'.read l) v
       rw [hv, readEq l hl]; exact r
     · change WordsKeep (heapView Arch.x86 prog ms1) (heapView Arch.x86 prog s') _ _
@@ -835,6 +835,7 @@ theorem live_yield (prog : Prog) (tbl : AbiTable Unit)
       rw [hv]; exact wordsKeep_refl _ _
     · -- `liveX` of every `abiTable` row is 0 (`abiTable_noBuffer`, by `rfl`): no overflow roots
       intro k hk; exact absurd hk (show ¬ k < 0 - abiReal.xRegs by omega)
+    · exact ⟨id, fun _ _ => rfl, fun l hl _ => readEq l hl⟩
     · intro r hr _
       simp only [Arch.x86, List.mem_cons, List.not_mem_nil, or_false] at hr
       rcases hr with rfl | rfl | rfl <;> exact reg' _ (by decide) (by decide)
@@ -1217,7 +1218,7 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
     rw [stackFar (BitVec.ofNat 64 a) (by rw [e]; omega) (by rw [e]; omega), hmem]
     exact read64_ret_write h8 (by rw [e]; omega) (by rw [e]; omega)
   · -- a collection that moves nothing
-    refine ⟨⟨fun l hl v r => ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩
+    refine ⟨⟨fun l hl v r => ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩
     · change FullRepr (heapView Arch.x86 prog s') (s'.read l) v
       rw [hv, readEq l hl]; exact r
     · change WordsKeep (heapView Arch.x86 prog ms1) (heapView Arch.x86 prog s') _ _
@@ -1230,6 +1231,7 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
       rw [hv]; exact wordsKeep_refl _ _
     · -- `liveX` of every `abiTable` row is 0 (`abiTable_noBuffer`, by `rfl`): no overflow roots
       intro k hk; exact absurd hk (show ¬ k < 0 - abiReal.xRegs by omega)
+    · exact ⟨id, fun _ _ => rfl, fun l hl _ => readEq l hl⟩
     · intro r hr _
       simp only [Arch.x86, List.mem_cons, List.not_mem_nil, or_false] at hr
       rcases hr with rfl | rfl | rfl <;> exact reg' _ (by decide) (by decide) (by decide)
