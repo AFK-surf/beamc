@@ -26843,12 +26843,230 @@ def certcheck_mach.is_nif_bitmap_base
   | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ => ok false
   | BeamcCore.Opt.ssa_sym.sym.Node.Opaque _ _ _ => ok false
 
+/-- [beamc_core::certcheck_mach::gc_list]: loop body 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.gc_list_loop.body
+  (work : alloc.vec.Vec Std.U32) (n : Std.U32) (seen : Bool) (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i1 := alloc.vec.Vec.len work
+  if i < i1
+  then
+    let i2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) work
+        i
+    let i3 ← i + 1#usize
+    ok (cont (seen || (i2 = n), i3))
+  else ok (done seen)
+
+/-- [beamc_core::certcheck_mach::gc_list]: loop 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.gc_list_loop
+  (work : alloc.vec.Vec Std.U32) (n : Std.U32) (seen : Bool) (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (seen1, i1) => certcheck_mach.gc_list_loop.body work n seen1 i1)
+    (seen, i)
+
+/-- [beamc_core::certcheck_mach::gc_list]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.gc_list
+  (work : alloc.vec.Vec Std.U32) (n : Std.U32) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  let seen ← certcheck_mach.gc_list_loop work n false 0#usize
+  if seen
+  then ok work
+  else alloc.vec.Vec.push work n
+
+/-- [beamc_core::certcheck_mach::children]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.children
+  (n : BeamcCore.Opt.ssa_sym.sym.Node) : Result (Array Std.U32 3#usize) := do
+  match n with
+  | BeamcCore.Opt.ssa_sym.sym.Node.Val _ => ok (Array.repeat 3#usize ssa_sym.sym.NONE)
+  | BeamcCore.Opt.ssa_sym.sym.Node.Int _ => ok (Array.repeat 3#usize ssa_sym.sym.NONE)
+  | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ => ok (Array.repeat 3#usize ssa_sym.sym.NONE)
+  | BeamcCore.Opt.ssa_sym.sym.Node.NilC => ok (Array.repeat 3#usize ssa_sym.sym.NONE)
+  | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ => ok (Array.repeat 3#usize ssa_sym.sym.NONE)
+  | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ => ok (Array.repeat 3#usize ssa_sym.sym.NONE)
+  | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ => ok (Array.repeat 3#usize ssa_sym.sym.NONE)
+  | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ => ok (Array.repeat 3#usize ssa_sym.sym.NONE)
+  | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ => ok (Array.repeat 3#usize ssa_sym.sym.NONE)
+  | BeamcCore.Opt.ssa_sym.sym.Node.Op _ a b =>
+    ok (Array.make 3#usize [ a, b, ssa_sym.sym.NONE ])
+  | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ a b =>
+    ok (Array.make 3#usize [ a, b, ssa_sym.sym.NONE ])
+  | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ => ok (Array.repeat 3#usize ssa_sym.sym.NONE)
+  | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ => ok (Array.repeat 3#usize ssa_sym.sym.NONE)
+  | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry => ok (Array.repeat 3#usize ssa_sym.sym.NONE)
+  | BeamcCore.Opt.ssa_sym.sym.Node.Ctx => ok (Array.repeat 3#usize ssa_sym.sym.NONE)
+  | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ => ok (Array.repeat 3#usize ssa_sym.sym.NONE)
+  | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ => ok (Array.repeat 3#usize ssa_sym.sym.NONE)
+  | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ => ok (Array.repeat 3#usize ssa_sym.sym.NONE)
+  | BeamcCore.Opt.ssa_sym.sym.Node.Add a b =>
+    ok (Array.make 3#usize [ a, b, ssa_sym.sym.NONE ])
+  | BeamcCore.Opt.ssa_sym.sym.Node.Sub a b =>
+    ok (Array.make 3#usize [ a, b, ssa_sym.sym.NONE ])
+  | BeamcCore.Opt.ssa_sym.sym.Node.And a b =>
+    ok (Array.make 3#usize [ a, b, ssa_sym.sym.NONE ])
+  | BeamcCore.Opt.ssa_sym.sym.Node.Or a b =>
+    ok (Array.make 3#usize [ a, b, ssa_sym.sym.NONE ])
+  | BeamcCore.Opt.ssa_sym.sym.Node.Xor a b =>
+    ok (Array.make 3#usize [ a, b, ssa_sym.sym.NONE ])
+  | BeamcCore.Opt.ssa_sym.sym.Node.Mul a b =>
+    ok (Array.make 3#usize [ a, b, ssa_sym.sym.NONE ])
+  | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ a _ =>
+    ok (Array.make 3#usize [ a, ssa_sym.sym.NONE, ssa_sym.sym.NONE ])
+  | BeamcCore.Opt.ssa_sym.sym.Node.Load a _ =>
+    ok (Array.make 3#usize [ a, ssa_sym.sym.NONE, ssa_sym.sym.NONE ])
+  | BeamcCore.Opt.ssa_sym.sym.Node.SetCC _ a b =>
+    ok (Array.make 3#usize [ a, b, ssa_sym.sym.NONE ])
+  | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ => ok (Array.repeat 3#usize ssa_sym.sym.NONE)
+  | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ => ok (Array.repeat 3#usize ssa_sym.sym.NONE)
+  | BeamcCore.Opt.ssa_sym.sym.Node.XRet => ok (Array.repeat 3#usize ssa_sym.sym.NONE)
+  | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ => ok (Array.repeat 3#usize ssa_sym.sym.NONE)
+  | BeamcCore.Opt.ssa_sym.sym.Node.Opaque _ a b =>
+    ok (Array.make 3#usize [ a, b, ssa_sym.sym.NONE ])
+
+/-- [beamc_core::certcheck_mach::BITMAP_WALK_MAX]
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def certcheck_mach.BITMAP_WALK_MAX : Std.Usize := 256#usize
+
+/-- [beamc_core::certcheck_mach::holds_bitmap_base]: loop body 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def certcheck_mach.holds_bitmap_base_loop.body
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (work : alloc.vec.Vec Std.U32) (found : Bool)
+  (i : Std.Usize) :
+  Result (ControlFlow (BeamcCore.Opt.ssa_sym.sym.Arena × (alloc.vec.Vec Std.U32) × Bool ×
+    Std.Usize) Bool)
+  := do
+  let i1 := alloc.vec.Vec.len work
+  if i < i1
+  then
+    if found
+    then ok (done found)
+    else
+      let i2 := alloc.vec.Vec.len work
+      let (ar1, work1, found1) ←
+        if i2 > certcheck_mach.BITMAP_WALK_MAX
+        then ok (ar, work, true)
+        else
+          do
+          let n ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+              work i
+          if n != ssa_sym.sym.NONE
+          then
+            let i3 ← lift (UScalar.cast .Usize n)
+            let i4 := alloc.vec.Vec.len ar.nodes
+            let (v, b) ←
+              if i3 < i4
+              then
+                do
+                let b1 ← certcheck_mach.is_nif_bitmap_base ar n
+                if b1
+                then ok (work, true)
+                else
+                  let n1 ← ssa_sym.sym.Arena.get ar n
+                  let ks ← certcheck_mach.children n1
+                  let i5 ← Array.index_usize ks 0#usize
+                  let work2 ←
+                    if i5 != ssa_sym.sym.NONE
+                    then certcheck_mach.gc_list work i5
+                    else ok work
+                  let i6 ← Array.index_usize ks 1#usize
+                  let work3 ←
+                    if i6 != ssa_sym.sym.NONE
+                    then certcheck_mach.gc_list work2 i6
+                    else ok work2
+                  let i7 ← Array.index_usize ks 2#usize
+                  let v1 ←
+                    if i7 != ssa_sym.sym.NONE
+                    then certcheck_mach.gc_list work3 i7
+                    else ok work3
+                  ok (v1, found)
+              else ok (work, found)
+            ok (ar, v, b)
+          else ok (ar, work, found)
+      let i3 ← i + 1#usize
+      ok (cont (ar1, work1, found1, i3))
+  else ok (done found)
+
+/-- [beamc_core::certcheck_mach::holds_bitmap_base]: loop 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[rust_loop]
+def certcheck_mach.holds_bitmap_base_loop
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (work : alloc.vec.Vec Std.U32) (found : Bool)
+  (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ar1, work1, found1, i1) => certcheck_mach.holds_bitmap_base_loop.body
+      ar1 work1 found1 i1)
+    (ar, work, found, i)
+
+/-- [beamc_core::certcheck_mach::holds_bitmap_base]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+def certcheck_mach.holds_bitmap_base
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (x : Std.U32) : Result Bool := do
+  let work ← alloc.vec.Vec.push (alloc.vec.Vec.new Std.U32) x
+  certcheck_mach.holds_bitmap_base_loop ar work false 0#usize
+
 /-- [beamc_core::certcheck_mach::in_nif_bitmap]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 def certcheck_mach.in_nif_bitmap
   (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (addr : Std.U32) : Result Bool := do
-  let (b, _) ← certcheck_mach.base_off ar addr
-  certcheck_mach.is_nif_bitmap_base ar b
+  certcheck_mach.holds_bitmap_base ar addr
+
+/-- [beamc_core::certcheck_mach::any_holds_bitmap_base]: loop body 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.any_holds_bitmap_base_loop.body
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (xs : Slice Std.U32) (found : Bool) (i : Std.Usize)
+  :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i1 := Slice.len xs
+  if i < i1
+  then
+    if found
+    then ok (done found)
+    else
+      let i2 ← Slice.index_usize xs i
+      let found1 ← certcheck_mach.holds_bitmap_base ar i2
+      let i3 ← i + 1#usize
+      ok (cont (found1, i3))
+  else ok (done found)
+
+/-- [beamc_core::certcheck_mach::any_holds_bitmap_base]: loop 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.any_holds_bitmap_base_loop
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (xs : Slice Std.U32) (found : Bool) (i : Std.Usize)
+  :
+  Result Bool
+  := do
+  loop
+    (fun (found1, i1) => certcheck_mach.any_holds_bitmap_base_loop.body ar xs
+      found1 i1)
+    (found, i)
+
+/-- [beamc_core::certcheck_mach::any_holds_bitmap_base]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[reducible]
+def certcheck_mach.any_holds_bitmap_base
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (xs : Slice Std.U32) : Result Bool := do
+  certcheck_mach.any_holds_bitmap_base_loop ar xs false 0#usize
 
 /-- [beamc_core::certcheck_mach::ctx_real_offset]: loop body 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
@@ -30590,56 +30808,6 @@ def certcheck_mach.rebuild
       let (x1, ar1) ← certcheck_mach.mem_read ar st i w
       ok (x1, ar1, st)
 
-/-- [beamc_core::certcheck_mach::children]:
-    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
-def certcheck_mach.children
-  (n : BeamcCore.Opt.ssa_sym.sym.Node) : Result (Array Std.U32 3#usize) := do
-  match n with
-  | BeamcCore.Opt.ssa_sym.sym.Node.Val _ => ok (Array.repeat 3#usize ssa_sym.sym.NONE)
-  | BeamcCore.Opt.ssa_sym.sym.Node.Int _ => ok (Array.repeat 3#usize ssa_sym.sym.NONE)
-  | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ => ok (Array.repeat 3#usize ssa_sym.sym.NONE)
-  | BeamcCore.Opt.ssa_sym.sym.Node.NilC => ok (Array.repeat 3#usize ssa_sym.sym.NONE)
-  | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ => ok (Array.repeat 3#usize ssa_sym.sym.NONE)
-  | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ => ok (Array.repeat 3#usize ssa_sym.sym.NONE)
-  | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ => ok (Array.repeat 3#usize ssa_sym.sym.NONE)
-  | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ => ok (Array.repeat 3#usize ssa_sym.sym.NONE)
-  | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ => ok (Array.repeat 3#usize ssa_sym.sym.NONE)
-  | BeamcCore.Opt.ssa_sym.sym.Node.Op _ a b =>
-    ok (Array.make 3#usize [ a, b, ssa_sym.sym.NONE ])
-  | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ a b =>
-    ok (Array.make 3#usize [ a, b, ssa_sym.sym.NONE ])
-  | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ => ok (Array.repeat 3#usize ssa_sym.sym.NONE)
-  | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ => ok (Array.repeat 3#usize ssa_sym.sym.NONE)
-  | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry => ok (Array.repeat 3#usize ssa_sym.sym.NONE)
-  | BeamcCore.Opt.ssa_sym.sym.Node.Ctx => ok (Array.repeat 3#usize ssa_sym.sym.NONE)
-  | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ => ok (Array.repeat 3#usize ssa_sym.sym.NONE)
-  | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ => ok (Array.repeat 3#usize ssa_sym.sym.NONE)
-  | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ => ok (Array.repeat 3#usize ssa_sym.sym.NONE)
-  | BeamcCore.Opt.ssa_sym.sym.Node.Add a b =>
-    ok (Array.make 3#usize [ a, b, ssa_sym.sym.NONE ])
-  | BeamcCore.Opt.ssa_sym.sym.Node.Sub a b =>
-    ok (Array.make 3#usize [ a, b, ssa_sym.sym.NONE ])
-  | BeamcCore.Opt.ssa_sym.sym.Node.And a b =>
-    ok (Array.make 3#usize [ a, b, ssa_sym.sym.NONE ])
-  | BeamcCore.Opt.ssa_sym.sym.Node.Or a b =>
-    ok (Array.make 3#usize [ a, b, ssa_sym.sym.NONE ])
-  | BeamcCore.Opt.ssa_sym.sym.Node.Xor a b =>
-    ok (Array.make 3#usize [ a, b, ssa_sym.sym.NONE ])
-  | BeamcCore.Opt.ssa_sym.sym.Node.Mul a b =>
-    ok (Array.make 3#usize [ a, b, ssa_sym.sym.NONE ])
-  | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ a _ =>
-    ok (Array.make 3#usize [ a, ssa_sym.sym.NONE, ssa_sym.sym.NONE ])
-  | BeamcCore.Opt.ssa_sym.sym.Node.Load a _ =>
-    ok (Array.make 3#usize [ a, ssa_sym.sym.NONE, ssa_sym.sym.NONE ])
-  | BeamcCore.Opt.ssa_sym.sym.Node.SetCC _ a b =>
-    ok (Array.make 3#usize [ a, b, ssa_sym.sym.NONE ])
-  | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ => ok (Array.repeat 3#usize ssa_sym.sym.NONE)
-  | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ => ok (Array.repeat 3#usize ssa_sym.sym.NONE)
-  | BeamcCore.Opt.ssa_sym.sym.Node.XRet => ok (Array.repeat 3#usize ssa_sym.sym.NONE)
-  | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ => ok (Array.repeat 3#usize ssa_sym.sym.NONE)
-  | BeamcCore.Opt.ssa_sym.sym.Node.Opaque _ a b =>
-    ok (Array.make 3#usize [ a, b, ssa_sym.sym.NONE ])
-
 /-- [beamc_core::certcheck_mach::memo_put]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 def certcheck_mach.memo_put
@@ -31224,6 +31392,59 @@ def certcheck_mach.writes_static
          else ok false
   | opt_verify.seg.Loc.Flags => ok false
 
+/-- [beamc_core::certcheck_mach::stores_bitmap_base]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.stores_bitmap_base
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (v : Std.U32) (w : opt_verify.seg.Write) :
+  Result Bool
+  := do
+  match w.loc with
+  | opt_verify.seg.Loc.Reg _ => ok false
+  | opt_verify.seg.Loc.Mem _ _ => certcheck_mach.holds_bitmap_base ar v
+  | opt_verify.seg.Loc.Flags => ok false
+
+/-- [beamc_core::certcheck_mach::regs_hold_bitmap_base]: loop body 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.regs_hold_bitmap_base_loop.body
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : certcheck_mach.MState) (found : Bool)
+  (r : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := alloc.vec.Vec.len st.regs
+  if r < i
+  then
+    if found
+    then ok (done found)
+    else
+      let (_, i1) ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
+          Std.U32)) st.regs r
+      let found1 ← certcheck_mach.holds_bitmap_base ar i1
+      let r1 ← r + 1#usize
+      ok (cont (found1, r1))
+  else ok (done found)
+
+/-- [beamc_core::certcheck_mach::regs_hold_bitmap_base]: loop 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.regs_hold_bitmap_base_loop
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : certcheck_mach.MState) (found : Bool)
+  (r : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (found1, r1) => certcheck_mach.regs_hold_bitmap_base_loop.body ar st
+      found1 r1)
+    (found, r)
+
+/-- [beamc_core::certcheck_mach::regs_hold_bitmap_base]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[reducible]
+def certcheck_mach.regs_hold_bitmap_base
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : certcheck_mach.MState) : Result Bool := do
+  certcheck_mach.regs_hold_bitmap_base_loop ar st false 0#usize
+
 /-- [beamc_core::certcheck_mach::heap_now]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 def certcheck_mach.heap_now (st : certcheck_mach.MState) : Result Std.U32 := do
@@ -31520,24 +31741,29 @@ def certcheck_mach.apply_writes_loop0.body
               else
                 do
                 let b2 ← certcheck_mach.writes_static ar2 a w
-                let b3 ←
-                  if b2
-                  then ok false
-                  else
-                    do
-                    let b4 ← certcheck_mach.store_region_ok ar2 st2 a w
-                    if b4
-                    then
-                      let b5 ← certcheck_mach.heap_reg_rises ar2 st2 v w
+                if b2
+                then ok (st2, false)
+                else
+                  let b3 ← certcheck_mach.stores_bitmap_base ar2 v w
+                  let b4 ←
+                    if b3
+                    then ok false
+                    else
+                      do
+                      let b5 ← certcheck_mach.store_region_ok ar2 st2 a w
                       if b5
                       then
-                        let b6 ← certcheck_mach.writes_outside_frame ar2 a w
+                        let b6 ← certcheck_mach.heap_reg_rises ar2 st2 v w
                         if b6
-                        then ok false
-                        else ok ok1
+                        then
+                          let b7 ←
+                            certcheck_mach.writes_outside_frame ar2 a w
+                          if b7
+                          then ok false
+                          else ok ok1
+                        else ok false
                       else ok false
-                    else ok false
-                ok (st2, b3)
+                  ok (st2, b4)
             ok (ar2, m, b1)
       let vals1 ← alloc.vec.Vec.push vals v
       let addrs1 ← alloc.vec.Vec.push addrs a
@@ -31885,45 +32111,6 @@ def certcheck_mach.with_csrs
   let out ←
     alloc.slice.Slice.to_vec opt_verify.seg.Loc.Insts.CoreCloneClone kept
   certcheck_mach.with_csrs_loop out mach.X86_CSR 0#usize
-
-/-- [beamc_core::certcheck_mach::gc_list]: loop body 0:
-    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
-@[rust_loop_body]
-def certcheck_mach.gc_list_loop.body
-  (work : alloc.vec.Vec Std.U32) (n : Std.U32) (seen : Bool) (i : Std.Usize) :
-  Result (ControlFlow (Bool × Std.Usize) Bool)
-  := do
-  let i1 := alloc.vec.Vec.len work
-  if i < i1
-  then
-    let i2 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) work
-        i
-    let i3 ← i + 1#usize
-    ok (cont (seen || (i2 = n), i3))
-  else ok (done seen)
-
-/-- [beamc_core::certcheck_mach::gc_list]: loop 0:
-    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
-@[rust_loop]
-def certcheck_mach.gc_list_loop
-  (work : alloc.vec.Vec Std.U32) (n : Std.U32) (seen : Bool) (i : Std.Usize) :
-  Result Bool
-  := do
-  loop
-    (fun (seen1, i1) => certcheck_mach.gc_list_loop.body work n seen1 i1)
-    (seen, i)
-
-/-- [beamc_core::certcheck_mach::gc_list]:
-    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
-def certcheck_mach.gc_list
-  (work : alloc.vec.Vec Std.U32) (n : Std.U32) :
-  Result (alloc.vec.Vec Std.U32)
-  := do
-  let seen ← certcheck_mach.gc_list_loop work n false 0#usize
-  if seen
-  then ok work
-  else alloc.vec.Vec.push work n
 
 /-- [beamc_core::certcheck_mach::gc_stable_node]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
@@ -32720,8 +32907,8 @@ impl_def opt_verify.seg.Loc.Insts.CoreCmpPartialEqLoc : core.cmp.PartialEq
 /-- [beamc_core::certcheck_mach::csr_leaf_kept]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 def certcheck_mach.csr_leaf_kept
-  (st : certcheck_mach.MState) (l : opt_verify.seg.Loc) (r : Std.U32)
-  (entered : Bool) :
+  (st : certcheck_mach.MState) (saved : Slice opt_verify.seg.Loc)
+  (l : opt_verify.seg.Loc) (r : Std.U32) (entered : Bool) :
   Result Bool
   := do
   let b ←
@@ -32730,8 +32917,12 @@ def certcheck_mach.csr_leaf_kept
   if b
   then ok false
   else
-    let i ← certcheck_mach.csr_home_slot st r entered
-    ok (i = ssa_sym.sym.NONE)
+    let b1 ← certcheck_mach.loc_in saved l
+    if b1
+    then
+      let i ← certcheck_mach.csr_home_slot st r entered
+      ok (i = ssa_sym.sym.NONE)
+    else ok false
 
 /-- [beamc_core::certcheck_mach::reg_keeps]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
@@ -32743,7 +32934,7 @@ def certcheck_mach.reg_keeps
   := do
   let c ← certcheck_mach.csr_leaf ar v
   if c != ssa_sym.sym.NONE
-  then let b ← certcheck_mach.csr_leaf_kept st l c entered
+  then let b ← certcheck_mach.csr_leaf_kept st saved l c entered
        ok (b, ar)
   else
     let b ← certcheck_mach.loc_in roots l
@@ -32981,40 +33172,44 @@ def certcheck_mach.gc_boundary
   Result ((Option (alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32))) ×
     BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.MState)
   := do
-  let root_slots ← certcheck_mach.mem_locs roots
-  let (ar1, st1, ok1, carry) ←
-    certcheck_mach.gc_boundary_loop0 ar st st.epoch true (alloc.vec.Vec.new
-      (Std.U32 × Std.U8 × Std.U32)) root_slots 0#usize
-  let (ar2, v, i, v1, i1, v2, i2, i3, v3, v4, v5, v6, i4, i5, i6, v7, i7,
-    carry1) ←
-    certcheck_mach.gc_boundary_loop1 ar1 st1 entered carry 0#usize
-  let (ar3, v8) ←
-    certcheck_mach.gc_boundary_loop2 ar2 v i v1 i1 v2 i2 i3 v3 v4 v5 v6 i4 i5
-      i6 v7 i7 roots saved entered st.epoch 0#usize
-  let s := alloc.vec.Vec.deref carry1
-  let st2 ←
-    certcheck_mach.gc_filter_facts ar3
-      {
-        regs := v8,
-        flags := i,
-        mem := v1,
-        epoch := i1,
-        epoch_regs := v2,
-        stack_lo := i2,
-        stack_hi := i3,
-        terms := v3,
-        unboxed := v4,
-        tags := v5,
-        sizes := v6,
-        heap_reg := i4,
-        heap0 := i5,
-        room := i6,
-        csr_homes := v7,
-        mem_facts := i7
-      } roots s
-  if ok1
-  then ok (some carry1, ar3, st2)
-  else ok (none, ar3, st2)
+  let b ← certcheck_mach.regs_hold_bitmap_base ar st
+  if b
+  then ok (none, ar, st)
+  else
+    let root_slots ← certcheck_mach.mem_locs roots
+    let (ar1, st1, ok1, carry) ←
+      certcheck_mach.gc_boundary_loop0 ar st st.epoch true (alloc.vec.Vec.new
+        (Std.U32 × Std.U8 × Std.U32)) root_slots 0#usize
+    let (ar2, v, i, v1, i1, v2, i2, i3, v3, v4, v5, v6, i4, i5, i6, v7, i7,
+      carry1) ←
+      certcheck_mach.gc_boundary_loop1 ar1 st1 entered carry 0#usize
+    let (ar3, v8) ←
+      certcheck_mach.gc_boundary_loop2 ar2 v i v1 i1 v2 i2 i3 v3 v4 v5 v6 i4 i5
+        i6 v7 i7 roots saved entered st.epoch 0#usize
+    let s := alloc.vec.Vec.deref carry1
+    let st2 ←
+      certcheck_mach.gc_filter_facts ar3
+        {
+          regs := v8,
+          flags := i,
+          mem := v1,
+          epoch := i1,
+          epoch_regs := v2,
+          stack_lo := i2,
+          stack_hi := i3,
+          terms := v3,
+          unboxed := v4,
+          tags := v5,
+          sizes := v6,
+          heap_reg := i4,
+          heap0 := i5,
+          room := i6,
+          csr_homes := v7,
+          mem_facts := i7
+        } roots s
+    if ok1
+    then ok (some carry1, ar3, st2)
+    else ok (none, ar3, st2)
 
 /-- [beamc_core::certcheck_mach::apply_gc]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs'
@@ -33207,6 +33402,42 @@ def certcheck_mach.resolve_end
   | opt_verify.seg.SegEnd.Unreachable =>
     ok (some opt_verify.seg.SegEnd.Unreachable, ar, st)
 
+/-- [beamc_core::certcheck_mach::end_holds_bitmap_base]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.end_holds_bitmap_base
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : certcheck_mach.MState)
+  (e : opt_verify.seg.SegEnd) :
+  Result Bool
+  := do
+  let b ← certcheck_mach.regs_hold_bitmap_base ar st
+  if b
+  then ok true
+  else
+    match e with
+    | opt_verify.seg.SegEnd.Edge _ args =>
+      let s := alloc.vec.Vec.deref args
+      certcheck_mach.any_holds_bitmap_base ar s
+    | opt_verify.seg.SegEnd.Return vals =>
+      let s := alloc.vec.Vec.deref vals
+      certcheck_mach.any_holds_bitmap_base ar s
+    | opt_verify.seg.SegEnd.TailCall callee _ args =>
+      let cb ←
+        match callee with
+        | opt_verify.seg.Callee.Direct _ => ok false
+        | opt_verify.seg.Callee.Import _ => ok false
+        | opt_verify.seg.Callee.Ind x => certcheck_mach.holds_bitmap_base ar x
+      if cb
+      then ok true
+      else
+        let s := alloc.vec.Vec.deref args
+        certcheck_mach.any_holds_bitmap_base ar s
+    | opt_verify.seg.SegEnd.Raise «class» reason =>
+      let b1 ← certcheck_mach.holds_bitmap_base ar «class»
+      if b1
+      then ok true
+      else certcheck_mach.holds_bitmap_base ar reason
+    | opt_verify.seg.SegEnd.Unreachable => ok false
+
 /-- [beamc_core::opt_verify::seg::{impl core::clone::Clone for beamc_core::opt_verify::seg::SegEnd}::clone]:
     Source: 'crates/beamc-core/src/opt_verify/seg.rs'
     Visibility: public -/
@@ -33393,9 +33624,16 @@ def certcheck_mach.next_event_loop.body
             ok (cont (ar1, st1, cur, certcheck_mach.Ev.Bad
               certcheck_mach.CM_ALIAS, false))
           else
-            let v ← alloc.vec.CloneVec.clone core.clone.CloneU64 imm
-            ok (cont (ar1, st1, cur, certcheck_mach.Ev.Barrier cur.step op v a,
-              false))
+            let s3 := alloc.vec.Vec.deref a
+            let b1 ← certcheck_mach.any_holds_bitmap_base ar1 s3
+            if b1
+            then
+              ok (cont (ar1, st1, cur, certcheck_mach.Ev.Bad
+                certcheck_mach.CM_ALIAS, false))
+            else
+              let v ← alloc.vec.CloneVec.clone core.clone.CloneU64 imm
+              ok (cont (ar1, st1, cur, certcheck_mach.Ev.Barrier cur.step op v
+                a, false))
         | opt_verify.seg.StepKind.Gc sp roots kept room =>
           let s1 := alloc.vec.Vec.deref roots
           let s2 := alloc.vec.Vec.deref kept
@@ -33462,8 +33700,14 @@ def certcheck_mach.next_event_loop.body
               ok (cont (ar1, st1, cur, certcheck_mach.Ev.Bad
                 certcheck_mach.CM_ALIAS, false))
             | some r =>
-              ok (cont (ar1, st1, cur, certcheck_mach.Ev.End cur.step r,
-                false))
+              let b ← certcheck_mach.end_holds_bitmap_base ar1 st1 r
+              if b
+              then
+                ok (cont (ar1, st1, cur, certcheck_mach.Ev.Bad
+                  certcheck_mach.CM_ALIAS, false))
+              else
+                ok (cont (ar1, st1, cur, certcheck_mach.Ev.End cur.step r,
+                  false))
   else ok (done (ev, ar, st, cur))
 
 /-- [beamc_core::certcheck_mach::next_event]: loop 0:
