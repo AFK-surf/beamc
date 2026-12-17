@@ -1730,6 +1730,9 @@ fn rt_entries_match_the_lean_table() {
         ".rt .RecvRemove" => T::RecvRemove,
         ".rt .RecvWait" => T::RecvWait,
         ".rt .BifCmp" => T::BifCmp,
+        ".rt .BifAdd" => T::BifAdd,
+        ".rt .BifSub" => T::BifSub,
+        ".rt .BifMul" => T::BifMul,
         other => panic!("unknown Lean key {other:?}"),
     };
     let kind = |k: &str| match k {

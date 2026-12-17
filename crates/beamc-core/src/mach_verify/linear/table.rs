@@ -220,10 +220,10 @@ pub(crate) fn call_suspends(t: RtEntry, b: Admitted) -> bool {
 
 /// **The table** (R-RT-Yield, R-RT-GcAlloc, R-RT-Raise, R-RT-CallBifDirect,
 /// R-RT-XENTRY / ApplyMfaPacked, R-GROW, R-RT-MakeFun, R-RT-ApplyFun, R-RT-MAILBOX / RT-RECVWAIT,
-/// R-RT-BifCmp).
+/// R-RT-BifCmp, R-RT-BifAdd / R-RT-BifSub).
 /// Every other thunk has no row (`unmodeledRow`). A row with no `MachEv` row yet (the receive
 /// rows until Front C's #1704 moves onto this table) is not admitted.
-pub(crate) const RT_ENTRIES: [RtEntry; 14] = [
+pub(crate) const RT_ENTRIES: [RtEntry; 16] = [
     RtEntry { key: NativeThunk::Yield, kind: RtKind::RtYield, footprint: 0, collects: true,
         ctx_writes: 0, suspends: true, may_exit: true, admitted: true, admitted_cut: true, fetch_local: false },
     // Admitted on the cut route only (12-16): R-RT-GcAlloc (`RowSem.gcAlloc`, #1603); the inline
@@ -282,6 +282,20 @@ pub(crate) const RT_ENTRIES: [RtEntry; 14] = [
     // route until the E2-T13 producer step and W_TERM_CMP's Lean side land (L1, LV / V1b).
     RtEntry { key: NativeThunk::BifCmp, kind: RtKind::SpecSign, footprint: 0, collects: false,
         ctx_writes: 0, suspends: false, may_exit: false, admitted: false, admitted_cut: false,
+        fetch_local: true },
+    // R-RT-BifAdd / R-RT-BifSub (`RowSem.arith`, the `SpecValue` kind; `exports.rs`
+    // `arith_helper!`, an `os_thunk!`): `bif::add` / `bif::sub` allocate a bignum or a float
+    // through `TermAlloc for Process` (`process.rs:1188-1201`: young heap or an overflow fragment,
+    // never a collection inside Rust code), raise `badarith` / `system_limit` through `fail`
+    // (CTX_EXC), never switch out and read no pending exit. Not admitted on either route until the
+    // `CallRt => Barrier{row}` producer (#1804) and the narrow `gc_bif2` site (E1) land. `BifMul`
+    // has no row: `trapping_arith_helper!` traps a long bignum product (`Y_YIELD`, `BLOCK`, the
+    // `blocking_thunk!` switches out and retries), and a `Spec*` row never suspends.
+    RtEntry { key: NativeThunk::BifAdd, kind: RtKind::SpecValue, footprint: 0, collects: false,
+        ctx_writes: CTX_EXC, suspends: false, may_exit: false, admitted: false, admitted_cut: false,
+        fetch_local: true },
+    RtEntry { key: NativeThunk::BifSub, kind: RtKind::SpecValue, footprint: 0, collects: false,
+        ctx_writes: CTX_EXC, suspends: false, may_exit: false, admitted: false, admitted_cut: false,
         fetch_local: true },
 ];
 
