@@ -64,10 +64,10 @@ def loopCoreSsa : BeamcCore.Opt.ssa.SsaProgram :=
 
 /-- Lowered 1-block self-loop `FullSsa.Program` via `CoreToFullSsa.program`. -/
 def loopTargetSsa : FullSsa.Program :=
-  (Opt.Extracted.CoreToFullSsa.program loopCoreSsa (fun _ _ _ => .undefined)).get (by rfl)
+  (Opt.Extracted.CoreToFullSsa.program (funIndex := none) loopCoreSsa (fun _ _ _ => .undefined)).get (by rfl)
 
 theorem loopCoreSsa_lower :
-    Opt.Extracted.CoreToFullSsa.program loopCoreSsa (fun _ _ _ => .undefined) =
+    Opt.Extracted.CoreToFullSsa.program (funIndex := none) loopCoreSsa (fun _ _ _ => .undefined) =
       some loopTargetSsa :=
   (Option.some_get _).symm
 

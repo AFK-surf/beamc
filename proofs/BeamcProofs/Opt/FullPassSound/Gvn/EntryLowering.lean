@@ -59,7 +59,7 @@ private theorem own_row (ids : FunctionIds core) {g : ssa.SsaFunction} (member :
 
 /-- A function id resolved to the base of a placed function names that
 function. -/
-private theorem resolved_at_base (lowered : Extracted.CoreToFullSsa.program core external = some program)
+private theorem resolved_at_base (lowered : Extracted.CoreToFullSsa.program (funIndex := none) core external = some program)
     (ids : FunctionIds core) {m : Nat} (located : (f, base) ∈ moduleLayout core m) {id : ssa.FuncId}
     {g : ssa.SsaFunction} (row : core.functions.val[id.val]? = some g)
     (address : findEntry (moduleLayout core m) id = some base) : g = f := by
@@ -70,10 +70,10 @@ private theorem resolved_at_base (lowered : Extracted.CoreToFullSsa.program core
   rw [sameId, row] at own
   exact Option.some.inj own
 
-theorem callee_at_base (lowered : Extracted.CoreToFullSsa.program core external = some program)
+theorem callee_at_base (lowered : Extracted.CoreToFullSsa.program (funIndex := none) core external = some program)
     (ids : FunctionIds core) (located : (f, base) ∈ moduleLayout core f.mod_atom.val) {id : ssa.FuncId}
     {callee : ssa.SsaFunction} {target : Nat}
-    (found : (Extracted.CoreToFullSsa.programLink core).callee id = some (callee, target))
+    (found : (Extracted.CoreToFullSsa.programLink (funIndex := none) core).callee id = some (callee, target))
     (sameModule : callee.mod_atom.val = f.mod_atom.val) (at_ : target = base) : callee = f := by
   change (do
     let candidate ← core.functions.val[id.val]?
@@ -95,9 +95,9 @@ theorem callee_at_base (lowered : Extracted.CoreToFullSsa.program core external 
         exact resolved_at_base lowered ids located row address
     · simp [same] at found
 
-theorem closure_at_base (lowered : Extracted.CoreToFullSsa.program core external = some program)
+theorem closure_at_base (lowered : Extracted.CoreToFullSsa.program (funIndex := none) core external = some program)
     (ids : FunctionIds core) {m : Nat} (located : (f, base) ∈ moduleLayout core m) {index : Nat}
-    {entry : LocalFunEntry} (found : (Extracted.CoreToFullSsa.programLink core).funs m index = some entry)
+    {entry : LocalFunEntry} (found : (Extracted.CoreToFullSsa.programLink (funIndex := none) core).funs m index = some entry)
     (at_ : entry.pc = base) :
     entry.signature.arity + entry.signature.captures = f.param_types.val.length := by
   -- Without the FunT index table the reference closure table is empty (fail-closed, `FUNINDEX-TOP`).
@@ -109,7 +109,7 @@ section Fills
 
 variable {core : ssa.SsaProgram} {external : Exports} {program : Program} {f : ssa.SsaFunction} {base : Nat}
 
-theorem lowered_closures_fill (lowered : Extracted.CoreToFullSsa.program core external = some program)
+theorem lowered_closures_fill (lowered : Extracted.CoreToFullSsa.program (funIndex := none) core external = some program)
     (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (ids : FunctionIds core)
     (located : (f, base) ∈ moduleLayout core f.mod_atom.val) :
     ClosuresFill ⟨f.mod_atom.val, base⟩ (entryArity f) program.funs := by
@@ -121,7 +121,7 @@ theorem lowered_closures_fill (lowered : Extracted.CoreToFullSsa.program core ex
 
 /-- The code of the lowered program enters a verified function's base only
 with its entry arguments. -/
-theorem lowered_code_fills (lowered : Extracted.CoreToFullSsa.program core external = some program)
+theorem lowered_code_fills (lowered : Extracted.CoreToFullSsa.program (funIndex := none) core external = some program)
     (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (ids : FunctionIds core) (located : (f, base) ∈ moduleLayout core f.mod_atom.val)
     {m pc : Nat} {block : Block} (read : (program.blocks m)[pc]? = some block) :
@@ -179,7 +179,7 @@ theorem lowered_code_fills (lowered : Extracted.CoreToFullSsa.program core exter
 of a program whose function table keeps each function at its own id, every
 reachable entry of a verified function receives at least its entry
 arguments, given that the exports entering it do. -/
-theorem lowered_entry_readable (lowered : Extracted.CoreToFullSsa.program core external = some program)
+theorem lowered_entry_readable (lowered : Extracted.CoreToFullSsa.program (funIndex := none) core external = some program)
     (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (ids : FunctionIds core) (exports : ExportArity core program f) :
     FunctionEntryReadable core program f := by
@@ -196,10 +196,10 @@ theorem lowered_entry_readable (lowered : Extracted.CoreToFullSsa.program core e
 /-- **`ExportArity` from the tables.** The export rows that name the
 function's index carry its parameter count, and the external resolver places
 no function in its module. -/
-theorem export_arity_of_table (lowered : Extracted.CoreToFullSsa.program core external = some program)
+theorem export_arity_of_table (lowered : Extracted.CoreToFullSsa.program (funIndex := none) core external = some program)
     (ids : FunctionIds core) {fi : Usize} (sourceAt : core.functions.val[fi.val]? = some f)
     (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f)
-    (tableArity : ∀ m n a id, (Extracted.CoreToFullSsa.programLink core).exportId m n a = some id →
+    (tableArity : ∀ m n a id, (Extracted.CoreToFullSsa.programLink (funIndex := none) core).exportId m n a = some id →
       id.val = fi.val → ∀ g, core.functions.val[fi.val]? = some g → a = g.param_types.val.length)
     (externalNone : ∀ n a pc, external f.mod_atom.val n a = .function pc → False) :
     ExportArity core program f := by

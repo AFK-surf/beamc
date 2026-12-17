@@ -35,10 +35,10 @@ local elab "unfold_moduleCode" : tactic => do
 
 /-- **A PC with code belongs to a placed function.** -/
 theorem program_code_owner {core : ssa.SsaProgram} {external : Exports} {program : Program}
-    (built : CoreToFullSsa.program core external = some program) {m pc : Nat} {block : Block}
+    (built : CoreToFullSsa.program (funIndex := none) core external = some program) {m pc : Nat} {block : Block}
     (found : (program.blocks m)[pc]? = some block) :
     ∃ g base arr, (g, base) ∈ moduleLayout core m ∧ base ≤ pc ∧ pc < base + arr.size ∧
-      CoreToFullSsa.function g base (fun _ => none) (programLink core) = some arr ∧
+      CoreToFullSsa.function g base (fun _ => none) (programLink (funIndex := none) core) = some arr ∧
       arr[pc - base]? = some block := by
   let modules := (core.functions.val.map (·.mod_atom.val)).eraseDups
   unfold CoreToFullSsa.program at built
@@ -56,7 +56,7 @@ theorem program_code_owner {core : ssa.SsaProgram} {external : Exports} {program
       Prod.mk.injEq] at codeAt'
     obtain ⟨arrs, arrsAt, _, rfl⟩ := codeAt'
     have props := CoreToFullSsa.placeFunctions_moduleCode_props (fs := (core.functions.val.filter
-      fun f => f.mod_atom.val == m)) (link := programLink core) (pc0 := 0) #[] rfl arrsAt
+      fun f => f.mod_atom.val == m)) (link := programLink (funIndex := none) core) (pc0 := 0) #[] rfl arrsAt
     have inside : pc < (arrs.foldl (· ++ ·) #[]).size := (Array.getElem?_eq_some_iff.mp found).1
     obtain ⟨g, base, arr, low, high, placed, lowered, at_⟩ := props.2.2 pc (Nat.zero_le _) inside
     refine ⟨g, base, arr, placed, low, high, lowered, ?_⟩
@@ -68,7 +68,7 @@ theorem program_code_owner {core : ssa.SsaProgram} {external : Exports} {program
 
 /-- **A resolved direct callee is placed at its PC.** -/
 theorem callee_placed {core : ssa.SsaProgram} {id : ssa.FuncId} {f : ssa.SsaFunction} {pc : Nat}
-    (found : (programLink core).callee id = some (f, pc)) :
+    (found : (programLink (funIndex := none) core).callee id = some (f, pc)) :
     ∃ h, (h, pc) ∈ moduleLayout core f.mod_atom.val := by
   change callee core id = some (f, pc) at found
   unfold_callee

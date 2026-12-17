@@ -33,7 +33,7 @@ private theorem fold_cursor {p : ssa.SsaProgram} {facts : opt.facts.Facts} {fi :
     · change 1 < 1 at inside
       omega
 
-theorem fold_checks {contract : ProgramPassContract} {source : Program} (lowered : CoreToFullSsa.program input external = some source) :
+theorem fold_checks {contract : ProgramPassContract} {source : Program} (lowered : CoreToFullSsa.program (funIndex := none) input external = some source) :
     OptFold.StaticInput contract begun external := by
   intro p q facts next fi history inside ran row
   rcases fold_cursor history with ⟨rfl, ⟨rfl, rfl⟩ | rfl⟩
@@ -45,7 +45,7 @@ theorem fold_checks {contract : ProgramPassContract} {source : Program} (lowered
     subst original
     have cleanedSame := ValidatedSteps.CleansTo.fixed cleanup_core_source schedule_source cleanup
     subst cleaned
-    have resultLowered : CoreToFullSsa.program q external = some source := by
+    have resultLowered : CoreToFullSsa.program (funIndex := none) q external = some source := by
       change q = input at pSame
       rwa [pSame]
     exact ⟨⟨source, source, lowered, resultLowered,
@@ -66,7 +66,7 @@ private theorem tco_cursor {before : opt.OptRun} {fi : Usize}
     · change 1 < 1 at inside
       omega
 
-theorem tco_checks {source : Program} (lowered : CoreToFullSsa.program input external = some source) :
+theorem tco_checks {source : Program} (lowered : CoreToFullSsa.program (funIndex := none) input external = some source) :
     InlineTco.StaticInput folded external := by
   intro before fi p facts stats history inside ran row
   rcases tco_cursor history with ⟨rfl, rfl | rfl⟩
@@ -91,11 +91,11 @@ theorem tco_checks {source : Program} (lowered : CoreToFullSsa.program input ext
       · exact (lt_irrefl _ positive.1).elim
       · exact unchanged.2
     subst resultFn
-    have sameHoisted : CoreToFullSsa.program
+    have sameHoisted : CoreToFullSsa.program (funIndex := none)
         (Pipeline.replaceFunction input 0#usize sourceFunction) external = some source := by
       rw [Cleanup.replace_self selected]
       exact lowered
-    have resumedLowered : CoreToFullSsa.program
+    have resumedLowered : CoreToFullSsa.program (funIndex := none)
         (Pipeline.replaceFunction folded.p 0#usize sourceFunction) external = some source := by
       rw [unchangedSlot]
       exact lowered
@@ -150,7 +150,7 @@ private theorem round_cursor {round : U32} {before : opt.OptRun} {fi : Usize}
   | step _ inside row _ ih => cases ih; exact row_stays inside row
 
 theorem round_checks {target : Program}
-    (lowered : CoreToFullSsa.program output external = some target) :
+    (lowered : CoreToFullSsa.program (funIndex := none) output external = some target) :
     ScalarRounds.StaticInput prepared external := by
   intro round initial before after fi history sweep inside row
   cases round_start history
@@ -192,7 +192,7 @@ theorem finish_checks : Finish.StaticInput prepared external := by
   obtain ⟨zero, sameFn⟩ := forward_stable selected forward
   subst forwarded
   cases cleanup_stable selected last
-  have loweredSame : CoreToFullSsa.program (Pipeline.replaceFunction output i f) external = some source :=
+  have loweredSame : CoreToFullSsa.program (funIndex := none) (Pipeline.replaceFunction output i f) external = some source :=
     (Cleanup.replace_self selected).symm ▸ lowered
   exact ⟨zero, ⟨⟨source, source, loweredSame, loweredSame, checked,
     fun different => (different rfl).elim, fun different => (different rfl).elim⟩⟩⟩

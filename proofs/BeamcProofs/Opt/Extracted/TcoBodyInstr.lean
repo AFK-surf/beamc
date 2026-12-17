@@ -19,8 +19,8 @@ namespace TcoEnv
 variable {p q : ssa.SsaProgram} {fi : Usize}
   {external : Exports} {source target : Program}
   {edit : TcoConcreteEdit p q fi} {hpwf : TcoProgramWf p fi external}
-  {hsrc : CoreToFullSsa.program p external = some source}
-  {htgt : CoreToFullSsa.program q external = some target}
+  {hsrc : CoreToFullSsa.program (funIndex := none) p external = some source}
+  {htgt : CoreToFullSsa.program (funIndex := none) q external = some target}
 
 private theorem instrDests_eq (oi : ssa.SsaInstr) :
     CoreToFullSsa.instrDests oi = tcoInstrDests oi := by
@@ -141,8 +141,8 @@ theorem tco_body_instr_step {World : Type} (runtime : Runtime World)
     simp only [State.advance, State.atPc, hsPt, srcPc, Nat.add_assoc]
   have hadvT : t.advance.frame.point = ⟨env.modAtom, env.tgtPc (env.targetBlock b) (pos + 1)⟩ := by
     simp only [State.advance, State.atPc, htPt, tgtPc, Nat.add_assoc]
-  have hRelCallee : ∀ id cS pcS, (CoreToFullSsa.programLink p).callee id = some (cS, pcS) →
-      ∃ cT pcT, (CoreToFullSsa.programLink q).callee id = some (cT, pcT) ∧
+  have hRelCallee : ∀ id cS pcS, (CoreToFullSsa.programLink (funIndex := none) p).callee id = some (cS, pcS) →
+      ∃ cT pcT, (CoreToFullSsa.programLink (funIndex := none) q).callee id = some (cT, pcT) ∧
         cT.mod_atom = cS.mod_atom ∧ cT.fun_atom = cS.fun_atom ∧
         cT.conv = cS.conv ∧ cT.param_types = cS.param_types ∧ cT.ret_types = cS.ret_types ∧
         (cS.mod_atom.val = edit.original.mod_atom.val →

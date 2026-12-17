@@ -117,7 +117,7 @@ theorem AppliedOne.epilogue_progress (ids : FunctionIds p) (fits : p.functions.v
     (entryArity : ∀ entry, out.original.blocks.val[0]? = some entry →
       entry.params.val.length = out.original.param_types.val.length ∧ entry.params.val.length < 2 ^ 32)
     (registers : RegisterParams out.original) {external : Exports} {source target : Program}
-    (lowT : CoreToFullSsa.program out.installedProgram external = some target) (runtime : Runtime World)
+    (lowT : CoreToFullSsa.program (funIndex := none) out.installedProgram external = some target) (runtime : Runtime World)
     {s t : State World} (reached : ProgramReachable runtime source s) (epilogue : out.Epilogue source s t) :
     out.Progress runtime source target out.rank s t := by
   obtain ⟨stage, values, operand, low, high, point, results, boxed, sourceCode, sourceRead, stack, process, saved,

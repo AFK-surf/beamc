@@ -19,8 +19,8 @@ private theorem selected_output {f : ssa.SsaFunction}
   Option.some.inj (selected.symm.trans rfl)
 
 private noncomputable def static_input {source target : Program}
-    (lowerSource : CoreToFullSsa.program input external = some source)
-    (lowerTarget : CoreToFullSsa.program output external = some target)
+    (lowerSource : CoreToFullSsa.program (funIndex := none) input external = some source)
+    (lowerTarget : CoreToFullSsa.program (funIndex := none) output external = some target)
     (phases : Execution input output 0#usize facts facts) :
     StaticInput phases beforeFn external := by
   rcases phases with ⟨peeled, numbered, hoisted, localFacts, beforeFirst, firstClean, beforeSecond,
@@ -69,8 +69,8 @@ private noncomputable def static_input {source target : Program}
 /-- Exercise the full production driver's six phases at both word sizes. -/
 theorem duplicate_constant_stage_with_stats (contract : ProgramPassContract) (stats : opt.OptStats)
     {nextCount : U32} (next : stats.gvn_removed + 1#u32 = ok nextCount) (off : stats.opt_verify_on = false) :
-    ∃ source target, CoreToFullSsa.program input external = some source ∧
-      CoreToFullSsa.program output external = some target ∧
+    ∃ source target, CoreToFullSsa.program (funIndex := none) input external = some source ∧
+      CoreToFullSsa.program (funIndex := none) output external = some target ∧
       ProductionOptStage contract source target := by
   obtain ⟨source, sourceLowered⟩ := lower_before
   obtain ⟨target, targetLowered⟩ := lower_after
@@ -84,8 +84,8 @@ theorem duplicate_constant_stage (contract : ProgramPassContract) :
       opt.scalar_post input facts 0#usize stats = ok (output, facts, finalStats) ∧
       input ≠ output ∧
       ssa.verify.verify_code beforeFn = ok 0#u8 ∧ ssa.verify.verify_code afterFn = ok 0#u8 ∧
-      CoreToFullSsa.program input external = some source ∧
-      CoreToFullSsa.program output external = some target ∧
+      CoreToFullSsa.program (funIndex := none) input external = some source ∧
+      CoreToFullSsa.program (funIndex := none) output external = some target ∧
       ProductionOptStage contract source target := by
   obtain ⟨stats, defaultRun, next, off⟩ := default_stats_start_at_zero
   obtain ⟨source, target, before, after, stage⟩ := duplicate_constant_stage_with_stats contract stats next off
@@ -99,8 +99,8 @@ theorem duplicate_constant_recorded_gvn (contract : ProgramPassContract) :
       opt.OptStats.Insts.CoreDefaultDefault.default = ok stats ∧
       opt.scalar_post input facts 0#usize stats = ok (output, facts, finalStats) ∧
       (∃ phases : Execution input output 0#usize facts facts, GvnOnly phases) ∧
-      CoreToFullSsa.program input external = some source ∧
-      CoreToFullSsa.program output external = some target ∧
+      CoreToFullSsa.program (funIndex := none) input external = some source ∧
+      CoreToFullSsa.program (funIndex := none) output external = some target ∧
       ProductionOptStage contract source target := by
   obtain ⟨stats, defaultRun, next, off⟩ := default_stats_start_at_zero
   have ran := scalar_post_removes_duplicate stats next off

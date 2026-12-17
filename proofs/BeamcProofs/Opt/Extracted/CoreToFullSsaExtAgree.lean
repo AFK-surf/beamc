@@ -295,16 +295,16 @@ theorem moduleCodeExt_of_moduleCode {p : ssa.SsaProgram} {link : Link} {m : Nat}
 
 /-- Wherever `program` is defined, `programExt` gives the same program. -/
 theorem programExt_of_program {p : ssa.SsaProgram} {external : Exports} {code : Program}
-    (h : program p external = some code) : programExt p external = some code := by
+    (h : program (funIndex := none) p external = some code) : programExt (funIndex := none) p external = some code := by
   unfold program at h
   cases hcode : ((p.functions.val.map (·.mod_atom.val)).eraseDups).mapM
-      (moduleCode p (programLink p)) with
+      (moduleCode p (programLink (funIndex := none) p)) with
   | none => simp [hcode] at h
   | some rows =>
     simp only [hcode, Option.pure_def, Option.bind_eq_bind, Option.bind_some,
       Option.some.injEq] at h
     subst h
-    have ext := mapM_mono (h := moduleCodeExt p (programLink p))
+    have ext := mapM_mono (h := moduleCodeExt p (programLink (funIndex := none) p))
       (fun m c translated => moduleCodeExt_of_moduleCode translated) hcode
     simp only [programExt, ext, Option.pure_def, Option.bind_eq_bind, Option.bind_some,
       Option.some.injEq]

@@ -29,8 +29,8 @@ variable {p q : ssa.SsaProgram} {fi : Usize}
   {layout : Layout f f'} {hwf : RuProgramWf p fi external}
   {hfi : p.functions.val[fi.val]? = some f}
   {hq : q = { p with functions := p.functions.set fi f' }}
-  {hsrc : CoreToFullSsa.program p external = some source}
-  {htgt : CoreToFullSsa.program q external = some target}
+  {hsrc : CoreToFullSsa.program (funIndex := none) p external = some source}
+  {htgt : CoreToFullSsa.program (funIndex := none) q external = some target}
 
 /-- Lift a projected pair of matching terminators into an actual execution step. -/
 theorem ru_term_step {World : Type} (runtime : Runtime World)

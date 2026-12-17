@@ -60,7 +60,7 @@ def ImmediatesF0 : Prop :=
     (∀ (i : Nat) (g : U32), site.lifted.input.mc.atom_map.val[i]? = some g →
       Frontend.atomId site.context.link site.context.module i = some g.val) ∧
     (∀ (i : Nat) (id : U32) (v : FullVal), site.lifted.input.mc.lit_map.val[i]? = some id →
-      site.context.literals[i]? = some (some v) → (CoreToFullSsa.programLink core).literal id.val = some v)
+      site.context.literals[i]? = some (some v) → (CoreToFullSsa.programLink (funIndex := none) core).literal id.val = some v)
 
 /-- **`CALL-RESOLVES` tables on the narrow build**: the folded source's closure table and the
 lifted program's agree on signatures, the lifted closure table is the reference link's (under the

@@ -27,13 +27,13 @@ theorem production_continuing_trace
     (plannedLift : ∀ (i : Usize) f localLits,
       planned.val[i.val]? = some f → locals.val[i.val]? = some localLits →
         lift_planned plan i = ok (.Ok (f, localLits)))
-    (projected : LiftSsaExt.program seq external = some target)
+    (projected : LiftSsaExt.program (funIndex := none) seq external = some target)
     (agreement : StatesAgree seq target s t)
     (run : Steps (LiftGuard.sourceStep runtime source) s events finish)
     (coverage : ∀ s t s' tr, StatesAgree seq target s t →
       LiftGuard.sourceStep runtime source s = .next tr s' →
       ContinuingSite runtime source target seq s t) :
-    seq = parallel ∧ LiftSsaExt.program parallel external = some target ∧
+    seq = parallel ∧ LiftSsaExt.program (funIndex := none) parallel external = some target ∧
       ∃ raw targetFinish, Steps (LiftSsaExt.step runtime target) t raw targetFinish ∧
         ObservedSteps seq runtime source target s t events raw finish targetFinish ∧
         StatesAgree seq target finish targetFinish := by
@@ -57,7 +57,7 @@ theorem production_raise_exit
     (plannedLift : ∀ (i : Usize) f localLits,
       planned.val[i.val]? = some f → locals.val[i.val]? = some localLits →
         lift_planned plan i = ok (.Ok (f, localLits)))
-    (projected : LiftSsaExt.program seq external = some target)
+    (projected : LiftSsaExt.program (funIndex := none) seq external = some target)
     (agreement : StatesAgree seq target s t)
     (run : Steps (LiftGuard.sourceStep runtime source) s events finish)
     (coverage : ∀ s t s' tr, StatesAgree seq target s t →
@@ -67,7 +67,7 @@ theorem production_raise_exit
     (targetRaise : ∀ arrived, StatesAgree seq target finish arrived →
       LiftBranchTrace.RaiseTarget runtime target finish arrived exception)
     (exits : LiftGuard.sourceStep runtime source finish = .done exitEvents final) :
-    seq = parallel ∧ LiftSsaExt.program parallel external = some target ∧
+    seq = parallel ∧ LiftSsaExt.program (funIndex := none) parallel external = some target ∧
       ∃ raw setup arrived ready,
         ObservedSteps seq runtime source target s t events raw finish arrived ∧
         Steps (LiftSsaExt.step runtime target) arrived setup ready ∧
@@ -152,7 +152,7 @@ theorem production_indirect_trace
       planned.val[i.val]? = some f → locals.val[i.val]? = some localLits →
         lift_planned plan i = ok (.Ok (f, localLits)))
     (sourceProjected : productionSource link plan literals selected = some source)
-    (projected : LiftSsaExt.program seq external = some target)
+    (projected : LiftSsaExt.program (funIndex := none) seq external = some target)
     (agreement : StatesAgree seq target s t)
     (run : Steps (LiftGuard.sourceStep runtime source) s events finish)
     (covered : ∀ s t s' tr, StatesAgree seq target s t →
@@ -160,7 +160,7 @@ theorem production_indirect_trace
       ContinuingSite runtime source target seq s t) :
     ∃ raw names, LiftSourceNames.projectModules link plan literals = some (raw, names) ∧
       source = LiftIndirect.foldClosureTails selected (LiftSourceNames.canonicalModules names raw) ∧
-      seq = parallel ∧ LiftSsaExt.program parallel external = some target ∧
+      seq = parallel ∧ LiftSsaExt.program (funIndex := none) parallel external = some target ∧
       ∃ rawEvents targetFinish, Steps (LiftSsaExt.step runtime target) t rawEvents targetFinish ∧
         ObservedSteps seq runtime source target s t events rawEvents finish targetFinish ∧
         StatesAgree seq target finish targetFinish := by
@@ -185,7 +185,7 @@ theorem production_parallel_trace
     (plannedLift : ∀ (i : Usize) f localLits,
       planned.val[i.val]? = some f → locals.val[i.val]? = some localLits →
         lift_planned plan i = ok (.Ok (f, localLits)))
-    (projected : LiftSsaExt.program parallel external = some target)
+    (projected : LiftSsaExt.program (funIndex := none) parallel external = some target)
     (agreement : StatesAgree parallel target s t)
     (run : Steps (LiftGuard.sourceStep runtime source) s events finish)
     (covered : ∀ s t s' tr, StatesAgree parallel target s t →

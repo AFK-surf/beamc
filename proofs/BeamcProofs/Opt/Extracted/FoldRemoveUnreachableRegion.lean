@@ -27,9 +27,9 @@ structure FoldRemoveUnreachableRegion (input output : ssa.SsaProgram) (fi : Usiz
   removal : opt.rewrite.remove_unreachable selected = ok compacted
   installed : output = {folded with functions := folded.functions.set fi compacted}
   foldedCode : Program
-  sourceLowered : CoreToFullSsa.program input external = some source
-  foldedLowered : CoreToFullSsa.program folded external = some foldedCode
-  targetLowered : CoreToFullSsa.program output external = some target
+  sourceLowered : CoreToFullSsa.program (funIndex := none) input external = some source
+  foldedLowered : CoreToFullSsa.program (funIndex := none) folded external = some foldedCode
+  targetLowered : CoreToFullSsa.program (funIndex := none) output external = some target
   externalOutside : ∀ m n a pc, external m n a ≠ .function pc
   wellFormed : RuProgramWf folded fi external
   closed : ClosedCodeRegion foldedCode foldedCode

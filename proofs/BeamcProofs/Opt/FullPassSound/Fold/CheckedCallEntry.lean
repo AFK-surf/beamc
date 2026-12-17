@@ -103,7 +103,7 @@ theorem checked_direct_tail_code {f : ssa.SsaFunction} {base : Nat}
 row identified by the original call instruction. -/
 theorem direct_callee_table_row {core : ssa.SsaProgram} {id : ssa.FuncId}
     {callee : ssa.SsaFunction} {pc : Nat}
-    (found : (CoreToFullSsa.programLink core).callee id = some (callee, pc)) :
+    (found : (CoreToFullSsa.programLink (funIndex := none) core).callee id = some (callee, pc)) :
     core.functions.val[id.val]? = some callee := by
   change (core.functions.val[id.val]?).bind _ = _ at found
   obtain ⟨candidate, atRow, found⟩ := Option.bind_eq_some_iff.mp found
@@ -119,9 +119,9 @@ callee resolver, before the external table can be consulted. -/
 theorem direct_callee_export {core : ssa.SsaProgram} {id : ssa.FuncId}
     {callee : ssa.SsaFunction} {pc n arity : Nat}
     {external : Exports} {program : Program}
-    (built : CoreToFullSsa.program core external = some program)
-    (found : (CoreToFullSsa.programLink core).callee id = some (callee, pc))
-    (declared : (CoreToFullSsa.programLink core).exportId callee.mod_atom.val n arity = some id) :
+    (built : CoreToFullSsa.program (funIndex := none) core external = some program)
+    (found : (CoreToFullSsa.programLink (funIndex := none) core).callee id = some (callee, pc))
+    (declared : (CoreToFullSsa.programLink (funIndex := none) core).exportId callee.mod_atom.val n arity = some id) :
     program.exports callee.mod_atom.val n arity = .function pc := by
   change (core.functions.val[id.val]?).bind _ = _ at found
   obtain ⟨candidate, atRow, found⟩ := Option.bind_eq_some_iff.mp found
@@ -133,7 +133,7 @@ theorem direct_callee_export {core : ssa.SsaProgram} {id : ssa.FuncId}
     unfold CoreToFullSsa.program at built
     obtain ⟨modules, compiled, same⟩ := Option.bind_eq_some_iff.mp built
     cases Option.some.inj same
-    change (match (CoreToFullSsa.programLink core).exportId candidate.mod_atom.val n arity with
+    change (match (CoreToFullSsa.programLink (funIndex := none) core).exportId candidate.mod_atom.val n arity with
       | some id => (((bridgeHelper% findEntry) ((bridgeHelper% moduleLayout) core candidate.mod_atom.val) id).map
           Export.function).getD .undefined
       | none => external candidate.mod_atom.val n arity) = _

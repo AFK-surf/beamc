@@ -39,7 +39,7 @@ private def restoreFor {input normalized : ssa.SsaProgram} {index : Usize}
     FullMachine.State World :=
   restore edit.original.mod_atom.val edit.referenceBase
     (blockPc edit.updated edit.referenceBase edit.updated.blocks.val.length)
-    moves (paramsAtEntry edit.updated) (CoreToFullSsa.programLink normalized).literal state
+    moves (paramsAtEntry edit.updated) (CoreToFullSsa.programLink (funIndex := none) normalized).literal state
 
 private def takeRestored {input normalized : ssa.SsaProgram} {index : Usize}
     (edit : FunctionEdit input normalized index) (moves : List Move)
@@ -153,8 +153,8 @@ private theorem selected_interval {input normalized : ssa.SsaProgram} {index : U
 private def literalLink {p : ssa.SsaProgram} {index : Usize} {f : ssa.SsaFunction}
     (atSlot : p.functions.val[index.val]? = some f) (moves : List Move) (flags : List Bool)
     {external : Exports} {source normal : FullSsa.Program}
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program (replaceFunction p index (strip (literalFilter flags) f))
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) (replaceFunction p index (strip (literalFilter flags) f))
       ((stripEdit (literalFilter flags) atSlot).pcLayout.exports external) = some normal)
     (entries : ReferenceExternalEntries p external) :
     LinkedReference (stripEdit (literalFilter flags) atSlot) source normal :=
@@ -165,8 +165,8 @@ private theorem omitted_literal_preserves {p : ssa.SsaProgram} {index : Usize} {
     (atSlot : p.functions.val[index.val]? = some f) {moves : List Move} {flags : List Bool}
     (bitmap : LowerRtLiteralPlan.MoveFlags moves flags)
     {external : Exports} {source normal : FullSsa.Program} {runtime : Runtime World}
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program (replaceFunction p index (strip (literalFilter flags) f))
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) (replaceFunction p index (strip (literalFilter flags) f))
       ((stripEdit (literalFilter flags) atSlot).pcLayout.exports external) = some normal)
     (entries : ReferenceExternalEntries p external)
     {a b : FullMachine.State World}
@@ -232,8 +232,8 @@ private def PlannedReads (runtime : Runtime World) (program : FullSsa.Program)
 private theorem retained_literals_match {p : ssa.SsaProgram} {index : Usize} {f : ssa.SsaFunction}
     (atSlot : p.functions.val[index.val]? = some f) {moves : List Move} {flags : List Bool}
     {external : Exports} {source normal : FullSsa.Program} {runtime : Runtime World}
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program (replaceFunction p index (strip (literalFilter flags) f))
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) (replaceFunction p index (strip (literalFilter flags) f))
       ((stripEdit (literalFilter flags) atSlot).pcLayout.exports external) = some normal)
     (entries : ReferenceExternalEntries p external)
     (sound : PlannedReads runtime source f moves)
@@ -473,8 +473,8 @@ theorem apply_moves_finite (runtime : Runtime World)
     (sourceEntries : ReferenceExternalEntries p external)
     (targetEntries : ReferenceExternalEntries (replaceFunction p index output) external)
     {source target : FullSsa.Program}
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program (replaceFunction p index output) external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) (replaceFunction p index output) external = some target)
     (call : ExportedCall) (process : Process World)
     {original placed : FullMachine.Point}
     (validSource : call.ValidFor source) (validTarget : call.ValidFor target)
@@ -499,7 +499,7 @@ theorem apply_moves_finite (runtime : Runtime World)
       replaceFunction p index (strip policy input) := by
     rw [replace_twice, sameFunc]
   obtain ⟨normal, sourceRun⟩ := strip_reference policy atSlot before
-  have targetRun : CoreToFullSsa.program (replaceFunction (replaceFunction p index output) index
+  have targetRun : CoreToFullSsa.program (funIndex := none) (replaceFunction (replaceFunction p index output) index
       (strip policy output)) (finalEdit.pcLayout.exports external) = some normal := by
     have finalExternal : finalEdit.pcLayout.exports external = external :=
       fixed_externals policy newSlot finalOutside
@@ -527,7 +527,7 @@ theorem apply_moves_finite (runtime : Runtime World)
       (restore output.mod_atom.val finalEdit.referenceBase
         (blockPc (strip policy output) finalEdit.referenceBase (strip policy output).blocks.val.length)
         moves.val (paramsAtEntry (strip policy output))
-        (CoreToFullSsa.programLink (replaceFunction (replaceFunction p index output) index (strip policy output))).literal
+        (CoreToFullSsa.programLink (funIndex := none) (replaceFunction (replaceFunction p index output) index (strip policy output))).literal
         state) = _
     rw [modEq, replacement_reference_base atSlot modEq flags.val, sameCore, sameFunc]
     rfl
@@ -614,8 +614,8 @@ theorem apply_moves_hop (runtime : Runtime World)
     (sourceEntries : ReferenceExternalEntries p external)
     (targetEntries : ReferenceExternalEntries (replaceFunction p index output) external)
     {source target : FullSsa.Program}
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program (replaceFunction p index output) external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) (replaceFunction p index output) external = some target)
     (call : ExportedCall) (process : Process World)
     {original placed : FullMachine.Point}
     (validSource : call.ValidFor source) (validTarget : call.ValidFor target)
@@ -640,7 +640,7 @@ theorem apply_moves_hop (runtime : Runtime World)
       replaceFunction p index (strip policy input) := by
     rw [replace_twice, sameFunc]
   obtain ⟨normal, sourceRun⟩ := strip_reference policy atSlot before
-  have targetRun : CoreToFullSsa.program (replaceFunction (replaceFunction p index output) index
+  have targetRun : CoreToFullSsa.program (funIndex := none) (replaceFunction (replaceFunction p index output) index
       (strip policy output)) (finalEdit.pcLayout.exports external) = some normal := by
     have finalExternal : finalEdit.pcLayout.exports external = external :=
       fixed_externals policy newSlot finalOutside
@@ -668,7 +668,7 @@ theorem apply_moves_hop (runtime : Runtime World)
       (restore output.mod_atom.val finalEdit.referenceBase
         (blockPc (strip policy output) finalEdit.referenceBase (strip policy output).blocks.val.length)
         moves.val (paramsAtEntry (strip policy output))
-        (CoreToFullSsa.programLink (replaceFunction (replaceFunction p index output) index (strip policy output))).literal
+        (CoreToFullSsa.programLink (funIndex := none) (replaceFunction (replaceFunction p index output) index (strip policy output))).literal
         state) = _
     rw [modEq, replacement_reference_base atSlot modEq flags.val, sameCore, sameFunc]
     rfl
@@ -723,8 +723,8 @@ theorem apply_moves_stage (runtime : Runtime World)
     (sourceEntries : ReferenceExternalEntries p external)
     (targetEntries : ReferenceExternalEntries (replaceFunction p index output) external)
     {source target : FullSsa.Program}
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program (replaceFunction p index output) external = some target) :
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) (replaceFunction p index output) external = some target) :
     StageResumable runtime external none p (replaceFunction p index output) := by
   obtain ⟨_, _, _, bitmap, _⟩ := LowerRtLiteralPlan.plan_moves large plan
   let policy := literalFilter flags.val
@@ -743,7 +743,7 @@ theorem apply_moves_stage (runtime : Runtime World)
       replaceFunction p index (strip policy input) := by
     rw [replace_twice, sameFunc]
   obtain ⟨normal, sourceRun⟩ := strip_reference policy atSlot before
-  have targetRun : CoreToFullSsa.program (replaceFunction (replaceFunction p index output) index
+  have targetRun : CoreToFullSsa.program (funIndex := none) (replaceFunction (replaceFunction p index output) index
       (strip policy output)) (finalEdit.pcLayout.exports external) = some normal := by
     have finalExternal : finalEdit.pcLayout.exports external = external :=
       fixed_externals policy newSlot finalOutside

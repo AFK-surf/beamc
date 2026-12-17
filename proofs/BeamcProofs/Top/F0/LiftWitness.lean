@@ -27,24 +27,24 @@ set_option maxHeartbeats 3000000 in
 set_option maxRecDepth 8192 in
 /-- Row 7 evaluated: `LiftSsaExt.program stF0.core (linkExternal f0Link)` is defined. -/
 theorem f0_liftLinks_isSome :
-    (Sim.BeamToSsa.LiftSsaExt.program stF0.core (linkExternal f0Link)).isSome = true := by
+    (Sim.BeamToSsa.LiftSsaExt.program (funIndex := none) stF0.core (linkExternal f0Link)).isSome = true := by
   decide
 
 /-- The run's linked lifted program (the data field `lifted` of `OpenObligations`). -/
 def f0Lifted : Sim.BeamToSsa.LiftSsaExt.Program :=
-  (Sim.BeamToSsa.LiftSsaExt.program stF0.core (linkExternal f0Link)).get f0_liftLinks_isSome
+  (Sim.BeamToSsa.LiftSsaExt.program (funIndex := none) stF0.core (linkExternal f0Link)).get f0_liftLinks_isSome
 
 /-- **Row 7, `LIFT-LINK` on the F0 run** (`F0.md` row 7): the field `liftLinks` of
 `OpenObligations` holds for `st := stF0`, `model.link := f0Link`, `lifted := f0Lifted`. -/
 theorem f0_liftLinks :
-    Sim.BeamToSsa.LiftSsaExt.program stF0.core (linkExternal f0Link) = some f0Lifted :=
+    Sim.BeamToSsa.LiftSsaExt.program (funIndex := none) stF0.core (linkExternal f0Link) = some f0Lifted :=
   (Option.some_get f0_liftLinks_isSome).symm
 
 set_option maxHeartbeats 3000000 in
 set_option maxRecDepth 8192 in
 /-- The run's lifter output is in the domain of the reference translation. -/
 theorem f0_program_isSome :
-    (Opt.Extracted.CoreToFullSsa.program stF0.core (linkExternal f0Link)).isSome = true := by
+    (Opt.Extracted.CoreToFullSsa.program (funIndex := none) stF0.core (linkExternal f0Link)).isSome = true := by
   decide
 
 /-- **Row 8', `LIFT-PROJECT` on the F0 run** (`F0.md` row 8'): the field `liftProject` of
@@ -65,18 +65,18 @@ theorem stF0A64_optimized : stF0A64.optimized = stF0.optimized := rfl
 
 /-- Row 9 on the AArch64 run. -/
 theorem f0A64_inputLinks :
-    Opt.Extracted.CoreToFullSsa.programExt stF0A64.core (linkExternal f0Link) = some f0Input := by
+    Opt.Extracted.CoreToFullSsa.programExt (funIndex := none) stF0A64.core (linkExternal f0Link) = some f0Input := by
   rw [stF0A64_core]; exact f0_inputLinks
 
 /-- Row 13 on the AArch64 run. -/
 theorem f0A64_lowLinks :
-    Opt.Extracted.CoreToFullSsa.programExt (loweredProgram stF0A64.optimized stF0A64.low)
+    Opt.Extracted.CoreToFullSsa.programExt (funIndex := none) (loweredProgram stF0A64.optimized stF0A64.low)
       (linkExternal f0Link) = some f0Lowered := by
   rw [stF0A64_optimized, stF0A64_low]; exact f0_lowLinks
 
 /-- Row 7 on the AArch64 run. -/
 theorem f0A64_liftLinks :
-    Sim.BeamToSsa.LiftSsaExt.program stF0A64.core (linkExternal f0Link) = some f0Lifted := by
+    Sim.BeamToSsa.LiftSsaExt.program (funIndex := none) stF0A64.core (linkExternal f0Link) = some f0Lifted := by
   rw [stF0A64_core]; exact f0_liftLinks
 
 

@@ -24,10 +24,10 @@ theorem after_verified : ssa.verify.verify_code afterFn = ok 0#u8 := by
 theorem declarations_check : Dce.checkClosureDeclarations input output = true := by
   cbv
 
-theorem lower_before : ∃ source, CoreToFullSsa.program input external = some source :=
+theorem lower_before : ∃ source, CoreToFullSsa.program (funIndex := none) input external = some source :=
   ⟨_, by conv_lhs => cbv⟩
 
-theorem lower_after : ∃ target, CoreToFullSsa.program output external = some target :=
+theorem lower_after : ∃ target, CoreToFullSsa.program (funIndex := none) output external = some target :=
   ⟨_, by conv_lhs => cbv⟩
 
 /-- Preserve a dead row through the actual Fold sweep so the following

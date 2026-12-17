@@ -28,7 +28,7 @@ def ExportEntryF0 : Prop :=
   ∀ (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core] (real : RealLift core) (m n a spc : Nat)
     (id : BeamcCore.Opt.ssa.FuncId) (info : BeamcCore.Opt.ssa.program.FuncInfo),
     (core.functions.val.map (·.id.val)).Nodup →
-    (Opt.Extracted.CoreToFullSsa.programLink core).exportId m n a = some id →
+    (Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) core).exportId m n a = some id →
     real.plan.ctx.funcs.val[id.val]? = some info →
     real.canonical.tables.exports m n a = .function spc →
     info.arity.val = a ∧ ∃ (mod : beamc_core.beam.BeamModule) (ctx : Frontend.Context),
@@ -116,7 +116,7 @@ theorem entryAgreeF0_of (exports : ExportEntryF0) (facts : EntryLiftF0) (unique 
   have shape := facts runtime core real lifted folded setting allowed codeFits g linked
   obtain ⟨argsLen, argsWidth, regsEmpty⟩ := shape.setup entry initialized params args before scheduled total
     allocated arguments installed planned jump
-  have linkedAt : (Opt.Extracted.CoreToFullSsa.programLink core).callee g.id = some (g, tpc) := by
+  have linkedAt : (Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) core).callee g.id = some (g, tpc) := by
     rw [gid]; exact calleeAt
   have placed := LiftSsaExt.module_function_at_of_callee (unique core real) linkedAt
   have codeF0 : ∀ ins ∈ linked.input.m.code.val, LiftAdmit.Admitted ins :=

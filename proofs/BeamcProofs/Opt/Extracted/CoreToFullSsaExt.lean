@@ -562,7 +562,7 @@ def moduleCodeExt (p : ssa.SsaProgram) (link : Link) (modAtom : Nat) :
 /-- The full-form translation of a production program. Its tables are those
 of `program`. -/
 def programExt (p : ssa.SsaProgram) (external : Exports)
-    (funIndex : Option CoreToFullSsa.FunIndexTable := none) : Option Program := do
+    (funIndex : Option CoreToFullSsa.FunIndexTable) : Option Program := do
   let modules := (p.functions.val.map (·.mod_atom.val)).eraseDups
   let link := programLink p funIndex
   let code ← modules.mapM (moduleCodeExt p link)

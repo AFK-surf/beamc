@@ -21,7 +21,7 @@ open BeamcProofs.Opt.Extracted
 program supplied to native instruction selection. -/
 def LinkedCompilerOutput (q : ssa.SsaProgram) (target : FullSsa.Program) : Prop :=
   ∃ (external : Exports) (optimized : LiftSsaExt.Program),
-    LiftSsaExt.program q external = some optimized ∧
+    LiftSsaExt.program (funIndex := none) q external = some optimized ∧
       LiftVertical.Representable optimized ∧ LiftVertical.project optimized = target
 
 /-- Every finish state from this optimizer execution yields an adopted,
@@ -31,7 +31,7 @@ def AdoptsLinkedOutput (p : ssa.SsaProgram) (plan : witness.ProgramWitness)
   ∀ execution : OptimizerPrefix.Execution p plan q stats, ∀ {input},
     ScalarRounds.ReachedFinish execution.prepared input →
     ∃ adoption : OptimizerPrefix.FinishAdoption input plan,
-      ∃ optimized, LiftSsaExt.program adoption.candidate.p external = some optimized ∧
+      ∃ optimized, LiftSsaExt.program (funIndex := none) adoption.candidate.p external = some optimized ∧
         LiftVertical.Representable optimized ∧ LiftVertical.project optimized = target
 
 /-- Check the optimizer result at the exact linked lift. For reference input,
@@ -44,13 +44,13 @@ inductive CheckedCompilerOptimization {World : Type} (runtime : Runtime World)
     (external : Exports) (lifted : LiftSsaExt.Program) (target : FullSsa.Program)
     (start finish : State World) : Prop where
   | verified {input : FullSsa.Program}
-      (before : CoreToFullSsa.program p external = some input)
+      (before : CoreToFullSsa.program (funIndex := none) p external = some input)
       (run : VerifiedOptimizerRun runtime p plan q input target start finish)
   | rejected {stats : opt.OptStats} {optimized : LiftSsaExt.Program}
       (run : opt.optimize_program_with_stats p plan = ok (.Ok (q, stats)))
       (checked : ∀ execution : OptimizerPrefix.Execution p plan q stats, OptimizerPrefix.Rejected execution)
       (representable : LiftVertical.Representable lifted)
-      (after : LiftSsaExt.program q external = some optimized)
+      (after : LiftSsaExt.program (funIndex := none) q external = some optimized)
       (projected : LiftVertical.project optimized = target)
       (entry : start = finish)
   | adopted {stats : opt.OptStats}
@@ -81,8 +81,8 @@ actual input link identifies that lowering with the compiler's lift projection. 
 theorem CheckedCompilerOptimization.of_verified_projection {World : Type} {runtime : Runtime World}
     {p q : ssa.SsaProgram} {plan : witness.ProgramWitness} {external : Exports}
     {lifted : LiftSsaExt.Program} {source target : FullSsa.Program} {start finish : State World}
-    (linked : LiftSsaExt.program p external = some lifted)
-    (before : CoreToFullSsa.program p external = some source)
+    (linked : LiftSsaExt.program (funIndex := none) p external = some lifted)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
     (run : VerifiedOptimizerRun runtime p plan q source target start finish) :
     CheckedCompilerOptimization runtime p plan q external lifted target start finish := by
   obtain ⟨_, projection⟩ := LiftVertical.linked_project_eq linked before
@@ -121,7 +121,7 @@ private theorem linked_output_of_adoption {p q : ssa.SsaProgram} {plan : witness
     rw [opt.optimize_program, run, bind_ok]
     rfl
   obtain ⟨optimized, after, afterCoverage, projection⟩ := OptimizerPrefix.output_of_adoption
-    (P := fun chosen => ∃ optimized, LiftSsaExt.program chosen external = some optimized ∧
+    (P := fun chosen => ∃ optimized, LiftSsaExt.program (funIndex := none) chosen external = some optimized ∧
       LiftVertical.Representable optimized ∧ LiftVertical.project optimized = target) run checked
   exact ⟨plain, external, optimized, after, afterCoverage, projection⟩
 
@@ -130,7 +130,7 @@ importing the proofs that constructed the verified optimizer certificate. -/
 theorem CheckedCompilerOptimization.linked_refines {World : Type} {runtime : Runtime World}
     {p : ssa.SsaProgram} {plan : witness.ProgramWitness} {q : ssa.SsaProgram}
     {external : Exports} {lifted : LiftSsaExt.Program} {target : FullSsa.Program}
-    {start finish : State World} (linked : LiftSsaExt.program p external = some lifted)
+    {start finish : State World} (linked : LiftSsaExt.program (funIndex := none) p external = some lifted)
     (optimization : CheckedCompilerOptimization runtime p plan q external lifted target start finish) :
     opt.optimize_program p plan = ok (.Ok q) ∧ LinkedCompilerOutput q target ∧
       LiftVertical.Representable lifted ∧
@@ -172,7 +172,7 @@ theorem CheckedCompilerOptimization.linked_refines {World : Type} {runtime : Run
 theorem CheckedCompilerOptimization.refines {World : Type} {runtime : Runtime World}
     {p : ssa.SsaProgram} {plan : witness.ProgramWitness} {q : ssa.SsaProgram}
     {external : Exports} {lifted : LiftSsaExt.Program} {target : FullSsa.Program}
-    {start finish : State World} (linked : LiftSsaExt.program p external = some lifted)
+    {start finish : State World} (linked : LiftSsaExt.program (funIndex := none) p external = some lifted)
     (optimization : CheckedCompilerOptimization runtime p plan q external lifted target start finish) :
     opt.optimize_program p plan = ok (.Ok q) ∧ LiftVertical.Representable lifted ∧
       ForwardRewrite.Refines runtime (LiftVertical.project lifted) target start finish := by
@@ -192,7 +192,7 @@ theorem compiler_static_refines {World : Type} {isa : LTS} {abi : EventABI isa.S
     {raw : LiftGuard.SourceProgram} {names : LiftSourceNames.ModuleNames} {foldSites : Point → Bool}
     (projected : LiftSourceNames.projectModules link liftPlan literals = some (raw, names))
     {lifted : LiftSsaExt.Program} {external : Exports} {target : FullSsa.Program}
-    (liftedCode : LiftSsaExt.program p external = some lifted)
+    (liftedCode : LiftSsaExt.program (funIndex := none) p external = some lifted)
     {sourceStart start finish : State World}
     (optimization : CheckedCompilerOptimization runtime p plan q external lifted target start finish)
     (agreement : LiftMixed.StatesAgree p lifted sourceStart start)

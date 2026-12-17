@@ -21,8 +21,8 @@ variable {p q : ssa.SsaProgram} {fi : Usize}
   {layout : Layout f f'} {hwf : RuProgramWf p fi external}
   {hfi : p.functions.val[fi.val]? = some f}
   {hq : q = { p with functions := p.functions.set fi f' }}
-  {hsrc : CoreToFullSsa.program p external = some source}
-  {htgt : CoreToFullSsa.program q external = some target}
+  {hsrc : CoreToFullSsa.program (funIndex := none) p external = some source}
+  {htgt : CoreToFullSsa.program (funIndex := none) q external = some target}
 
 private theorem tracedStep_prepend_prepend {α : Type} (a b : Trace) (x : TracedStep α) :
     (x.prepend b).prepend a = x.prepend (a ++ b) := by
@@ -154,7 +154,7 @@ theorem ru_invokeExport_step {World : Type} (runtime : Runtime World)
   have hcontM : ∀ dsts, mode = .keepMany dsts →
       env.RuContRel ⟨s1.advance.frame, 0, some dsts, none⟩ ⟨t1.advance.frame, 0, some dsts, none⟩ := fun dsts h =>
     ⟨by simpa [State.advance, State.atPc, hfrEqS, hfrEqT] using hadvFrame (by rw [h]; simp), rfl, rfl, ⟨rfl, rfl⟩⟩
-  cases hexpId : (CoreToFullSsa.programLink p).exportId modA funA vals.length with
+  cases hexpId : (CoreToFullSsa.programLink (funIndex := none) p).exportId modA funA vals.length with
   | none =>
     obtain ⟨hSext, hText⟩ := env.info.exportsEqExternal modA funA vals.length hexpId
     cases hext : external modA funA vals.length with

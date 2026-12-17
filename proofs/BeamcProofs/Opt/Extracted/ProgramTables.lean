@@ -95,7 +95,7 @@ theorem export_rows_programLink {p : ssa.SsaProgram} {funcs : Slice ssa.program.
     (built : ssa.program.export_rows funcs mods input = ok p.exports) (m n a : Nat) :
     (p.exports.val.length = input.val.length ∧
       ∀ i < input.val.length, ExportAt funcs mods input i p.exports.val[i]?) ∧
-    (CoreToFullSsa.programLink p).exportId m n a =
+    (CoreToFullSsa.programLink (funIndex := none) p).exportId m n a =
       p.exports.val.findSome? (fun (modAtom, funAtom, arity, id) =>
         if modAtom.val = m ∧ funAtom.val = n ∧ arity.val = a then some id else none) :=
   ⟨export_rows_in_order built, CoreToFullSsa.programLink_exportId p m n a⟩
@@ -105,7 +105,7 @@ input row for the requested module, function and arity. -/
 theorem programLink_export_source {p : ssa.SsaProgram} {funcs : Slice ssa.program.FuncInfo}
     {mods : Slice ssa.program.ModCtx} {input : Slice (U64 × U32)} {m n a : Nat}
     {id : ssa.FuncId} (built : ssa.program.export_rows funcs mods input = ok p.exports)
-    (selected : (CoreToFullSsa.programLink p).exportId m n a = some id) :
+    (selected : (CoreToFullSsa.programLink (funIndex := none) p).exportId m n a = some id) :
     ∃ (i : Nat) (key : U64) (f : ssa.program.FuncInfo) (mc : ssa.program.ModCtx),
       input.val[i]? = some (key, id) ∧ funcs.val[id.val]? = some f ∧
       mods.val[f.module.val]? = some mc ∧ mc.mod_atom.val = m ∧ f.fun_atom.val = n ∧
@@ -133,7 +133,7 @@ theorem programLink_export_source {p : ssa.SsaProgram} {funcs : Slice ssa.progra
 theorem export_rows_lookup {p : ssa.SsaProgram} {funcs : Slice ssa.program.FuncInfo}
     {mods : Slice ssa.program.ModCtx} {input : Slice (U64 × U32)}
     (built : ssa.program.export_rows funcs mods input = ok p.exports) (m n a : Nat) :
-    (CoreToFullSsa.programLink p).exportId m n a =
+    (CoreToFullSsa.programLink (funIndex := none) p).exportId m n a =
       input.val.findSome? (fun (key, id) => do
         let info ← funcs.val[id.val]?
         let mc ← mods.val[info.module.val]?
@@ -247,7 +247,7 @@ theorem resolve_on_load_programLink {p : ssa.SsaProgram} {fa ar : U32}
     (layout : ∀ globalAtom key fid, ssa.program.packed_mfa mc.mod_atom globalAtom ar = ok (some key) →
       (key, fid) ∈ keys.val → ∃ f, p.functions.val[fid.val]? = some f ∧ f.id = fid ∧
         f.mod_atom = mc.mod_atom ∧ f.fun_atom = globalAtom ∧ f.arity.val = ar.val) :
-    ∃ f pc, (CoreToFullSsa.programLink p).callee id = some (f, pc) ∧
+    ∃ f pc, (CoreToFullSsa.programLink (funIndex := none) p).callee id = some (f, pc) ∧
       f.mod_atom = mc.mod_atom ∧ f.arity.val = ar.val ∧
         mc.atom_map.val[fa.val]? = some f.fun_atom := by
   obtain ⟨globalAtom, key, mapped, packed, found⟩ := resolve_on_load_row resolved
@@ -289,10 +289,10 @@ theorem assembled_export_callee {expected : Usize}
     (assembled : ssa.program.assemble_program atoms stitched exports pool onLoad records = ok program)
     (bodies : ∀ (id : Nat) info, funcs.val[id]? = some info → ∃ f, functions.val[id]? = some f)
     {m n a : Nat} {id : ssa.FuncId}
-    (selected : (CoreToFullSsa.programLink program).exportId m n a = some id) :
+    (selected : (CoreToFullSsa.programLink (funIndex := none) program).exportId m n a = some id) :
     ∃ (i : Nat) (key : U64) (original updated : ssa.SsaFunction) (pc : Nat),
       input.val[i]? = some (key, id) ∧ functions.val[id.val]? = some original ∧
-      (CoreToFullSsa.programLink program).callee id = some (updated, pc) ∧
+      (CoreToFullSsa.programLink (funIndex := none) program).callee id = some (updated, pc) ∧
       updated = { original with blocks := updated.blocks } := by
   rw [LiftAssembly.assemble_program_fields] at assembled
   cases Result.ok_injective assembled
@@ -318,7 +318,7 @@ theorem stitched_on_load_callee {expected : Usize}
     (layout : ∀ globalAtom key fid, ssa.program.packed_mfa mc.mod_atom globalAtom ar = ok (some key) →
       (key, fid) ∈ keys.val → ∃ f, functions.val[fid.val]? = some f ∧
         f.mod_atom = mc.mod_atom ∧ f.fun_atom = globalAtom ∧ f.arity.val = ar.val) :
-    ∃ f pc, (CoreToFullSsa.programLink p).callee id = some (f, pc) ∧
+    ∃ f pc, (CoreToFullSsa.programLink (funIndex := none) p).callee id = some (f, pc) ∧
       f.mod_atom = mc.mod_atom ∧ f.arity.val = ar.val ∧
         mc.atom_map.val[fa.val]? = some f.fun_atom := by
   apply resolve_on_load_programLink resolved

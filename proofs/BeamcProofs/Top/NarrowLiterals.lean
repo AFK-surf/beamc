@@ -1954,7 +1954,7 @@ theorem literalsLinked_of_narrow {prog : BeamcCore.Lift.beam.BeamProgram} {core 
     ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ d id,
       ssa.SsaInstr.ConstLiteral d id ∈ b.instrs.val →
       f.val_types.val[d.val]? = some .Term ∧
-        ((BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink core).literal id.val).isSome := by
+        ((BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) core).literal id.val).isSome := by
   intro f fMem b bMem d id mem
   have kept := ((Narrow.check_narrow_ok h).2.1 f fMem b bMem).2.1 _ mem
   obtain ⟨ty, lt⟩ := kept_literal kept

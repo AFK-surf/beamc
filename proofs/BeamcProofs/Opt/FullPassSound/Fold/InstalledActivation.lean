@@ -37,7 +37,7 @@ structure InstalledActivation (core : ssa.SsaProgram) (facts : opt.facts.Facts)
   fn : ssa.SsaFunction
   base : Nat
   code : ReferenceFunctionCode program fn base
-  codeLink : code.link = CoreToFullSsa.programLink core
+  codeLink : code.link = CoreToFullSsa.programLink (funIndex := none) core
   codeResolve : code.resolve = fun _ => none
   placed : InstalledCodePlacement core fn base
   source : core.functions.val[fi.val]? = some fn
@@ -130,7 +130,7 @@ theorem installed_activation_entry {f : ssa.SsaFunction} {base : Nat} {fi : Usiz
     (installed : StableInstalledFacts core facts)
     (located : core.functions.val[fi.val]? = some f)
     (stored : facts.vals.val[fi.val]? = some table) (live : FactLive core facts fi.val)
-    (resolver : code.resolve = fun _ => none) (link : code.link = CoreToFullSsa.programLink core)
+    (resolver : code.resolve = fun _ => none) (link : code.link = CoreToFullSsa.programLink (funIndex := none) core)
     (placed : InstalledCodePlacement core f base)
     (width : FoldEntryShapes core → args.length = code.entry.params.val.length)
     (seeds : ScopedFacts code table.deref base
@@ -150,7 +150,7 @@ theorem installed_activation_entry {f : ssa.SsaFunction} {base : Nat} {fi : Usiz
 
 theorem installed_activation_root {call : ExportedCall} {process : Process World}
     {external : Exports} {point : Point}
-    (built : CoreToFullSsa.program core external = some program)
+    (built : CoreToFullSsa.program (funIndex := none) core external = some program)
     (closed : FoldExternalEntries core external)
     (indexed : ∀ {index : Nat} {f : ssa.SsaFunction}, core.functions.val[index]? = some f → f.id.val = index)
     (installed : StableInstalledFacts core facts)
@@ -194,7 +194,7 @@ continuation, which this local step does not execute. -/
 theorem InstalledActivation.local_step
     {before after : State World} {trace : Trace}
     (active : InstalledActivation core facts runtime program before)
-    {external : Exports} (built : CoreToFullSsa.program core external = some program)
+    {external : Exports} (built : CoreToFullSsa.program (funIndex := none) core external = some program)
     (verified : ssa.verify.verify_code active.fn = ok 0#u8)
     (fits : instructionCount active.fn.blocks.val < 2 ^ 32)
     (rows : active.fn.blocks.val.length ≤ 2 ^ 32)

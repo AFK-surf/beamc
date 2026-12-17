@@ -23,7 +23,7 @@ open Spec FullMachine FullSsa Gvn
 open Extracted.CoreToFullSsa (program)
 
 theorem observed_stuck {World : Type} {core : ssa.SsaProgram} {externals : Exports} {code : Program}
-    (lowered : Extracted.CoreToFullSsa.program core externals = some code) (runtime : Runtime World)
+    (lowered : Extracted.CoreToFullSsa.program (funIndex := none) core externals = some code) (runtime : Runtime World)
     (state : State World) (stuck : observedStep runtime code (withBudget state 0) = .stuck) :
     FullSsa.step runtime code state = .stuck := by
   rw [observed_step_budget lowered, observedStep] at stuck
@@ -85,10 +85,10 @@ theorem LinkedHoistRound.resumableStage {contract : ProgramPassContract}
 /-- Every round of an actual invocation, chained: a resumable production stage. -/
 theorem CheckedHoistRounds.resumableStage {contract : ProgramPassContract} {rounds : HoistRounds fi p fx q fx'}
     (checked : CheckedHoistRounds fi p fx rounds)
-    (before : program p external = some source)
+    (before : program (funIndex := none) p external = some source)
     (entries : ReferenceExternalEntries p external) :
     ∃ (optimizedExternal : Exports) (target : Program),
-      ReferenceExternalEntries q optimizedExternal ∧ program q optimizedExternal = some target ∧
+      ReferenceExternalEntries q optimizedExternal ∧ program (funIndex := none) q optimizedExternal = some target ∧
       ProductionOptStageR contract source target := by
   induction checked with
   | start => exact ⟨external, source, entries, before, .ofIdentity contract rfl⟩

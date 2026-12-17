@@ -154,7 +154,7 @@ links that test row to the primitive `P` on the subject, `agree` gives `P`'s ans
 theorem unary_guard_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame) {external : Exports}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program (funIndex := none) core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop)
@@ -174,7 +174,7 @@ theorem unary_guard_site {runtime : Runtime World} {source : LiftGuard.SourcePro
       ssa.lift.result_primitive cond op (LiftGuard.singletonArgument subject) none = ok instruction →
       site.fn.val_types.val[cond.val]? = some .Bool →
       ∀ body, program.lowerInstr (.ofProgram core) site.fn site.base site.entry.params.val instruction
-        (CoreToFullSsa.programLink core) = some body →
+        (CoreToFullSsa.programLink (funIndex := none) core) = some body →
       body = .primitive P [CoreToFullSsa.operand site.entry.params.val subject]
         [CoreToFullSsa.slot site.entry.params.val cond] none)
     (agree : ∀ (caller : Nat) (proc : Process World), P.eval runtime caller proc [value] = .values [.bool passes] proc [])
@@ -275,7 +275,7 @@ theorem unary_guard_site {runtime : Runtime World} {source : LiftGuard.SourcePro
 theorem is_map_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame) {external : Exports}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program (funIndex := none) core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop)
@@ -365,7 +365,7 @@ and the linked raw-Boolean `test (typeTest T)`, where the extended translation m
 theorem type_test_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame) {external : Exports}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program (funIndex := none) core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop)
@@ -425,7 +425,7 @@ linked `guard.primitive` row (`type_guard_instruction`). -/
 theorem type_guard_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame) {external : Exports}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program (funIndex := none) core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop)
@@ -537,7 +537,7 @@ through `guard_arms`. -/
 theorem map_fields_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame) {external : Exports}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program (funIndex := none) core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop)
@@ -648,7 +648,7 @@ theorem map_fields_site {runtime : Runtime World} {source : LiftGuard.SourceProg
   have afterHstack : after.hstack = site.state.hstack :=
     hstackAfter.trans (testedHstack.trans grown.fields.2.2.2.2.1)
   have lowers : ∀ body, program.lowerInstr (.ofProgram core) site.fn site.base site.entry.params.val instruction
-      (CoreToFullSsa.programLink core) = some body →
+      (CoreToFullSsa.programLink (funIndex := none) core) = some body →
       body = .primitive (.test .hasMapFields false)
         (operands.val.map (CoreToFullSsa.operand site.entry.params.val))
         [CoreToFullSsa.slot site.entry.params.val cond] none := by
@@ -733,7 +733,7 @@ the arity operand (`read_step` each), emits the raw-Boolean `IsFunctionArity` te
 theorem function_arity_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame) {external : Exports}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program (funIndex := none) core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop)
@@ -871,7 +871,7 @@ theorem function_arity_site {runtime : Runtime World} {source : LiftGuard.Source
   have condType : site.fn.val_types.val[cond.val]? = some .Bool :=
     LiftMixed.types_kept_of_prefix typesKept cond .Bool (by rw [afterTypes, condNum]; simp)
   have lowers : ∀ body, program.lowerInstr (.ofProgram core) site.fn site.base site.entry.params.val instruction
-      (CoreToFullSsa.programLink core) = some body →
+      (CoreToFullSsa.programLink (funIndex := none) core) = some body →
       body = .primitive (.test (.typeTest .functionArity) false)
         [CoreToFullSsa.operand site.entry.params.val first, CoreToFullSsa.operand site.entry.params.val second]
         [CoreToFullSsa.slot site.entry.params.val cond] none := by

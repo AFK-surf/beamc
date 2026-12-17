@@ -649,7 +649,7 @@ theorem witness_real_optimize_program_with_stats_dual_behavior
 def witnessEmptyExports : Exports := fun _ _ _ => .undefined
 
 theorem witnessEmptyCoreProg_lowered :
-    ∃ full : Program, CoreToFullSsa.program witnessEmptyCoreProg witnessEmptyExports = some full :=
+    ∃ full : Program, CoreToFullSsa.program (funIndex := none) witnessEmptyCoreProg witnessEmptyExports = some full :=
   ⟨_, by simp only [CoreToFullSsa.program, witnessEmptyCoreProg, alloc.vec.Vec.new]; rfl⟩
 
 /-- Concrete `ProductionOptStage.ofRealOptimizeProgramWithStatsFullTrace`
@@ -658,7 +658,7 @@ through `CoreToFullSsa.program` with empty export table `witnessEmptyExports`. -
 theorem witness_productionOptStage_ofRealOptimizeProgramWithStatsFullTrace
     (contract : ProgramPassContract) :
     ∃ full : Program,
-      CoreToFullSsa.program witnessEmptyCoreProg witnessEmptyExports = some full ∧
+      CoreToFullSsa.program (funIndex := none) witnessEmptyCoreProg witnessEmptyExports = some full ∧
       ProductionOptStage contract full full := by
   obtain ⟨full, hlow⟩ := witnessEmptyCoreProg_lowered
   obtain ⟨stats, hrun, _⟩ := witnessEmpty_optimize_program_with_stats
@@ -716,14 +716,14 @@ theorem witnessConst42Prog_nonempty :
 blocks and real `ExportedCall` entry resolution (`some ⟨0, 0⟩`). -/
 theorem witnessConst42_lowered :
     ∃ full : Program,
-      CoreToFullSsa.program witnessConst42Prog witnessEmptyExports = some full ∧
+      CoreToFullSsa.program (funIndex := none) witnessConst42Prog witnessEmptyExports = some full ∧
       full.blocks 0 =
         #[.prim ⟨.move, [.constant (.int 42)], [CoreToFullSsa.slot [] 0#u32], none⟩,
           .control (.retMany [CoreToFullSsa.operand [] 0#u32])] ∧
       witnessConst42Call.ValidFor full ∧
       witnessConst42Call.entry full = some ⟨0, 0⟩ := by
-  have hSome : (CoreToFullSsa.program witnessConst42Prog witnessEmptyExports).isSome = true := rfl
-  let full := (CoreToFullSsa.program witnessConst42Prog witnessEmptyExports).get hSome
+  have hSome : (CoreToFullSsa.program (funIndex := none) witnessConst42Prog witnessEmptyExports).isSome = true := rfl
+  let full := (CoreToFullSsa.program (funIndex := none) witnessConst42Prog witnessEmptyExports).get hSome
   refine ⟨full, (Option.some_get hSome).symm, rfl, (fun _ h => by cases h), rfl⟩
 
 /-- End-to-end pure-symbolic (0 `cbv`) non-empty execution witness:
@@ -733,7 +733,7 @@ a real `FullSsa.Program` whose exported call `m:f/0` resolves to `⟨0, 0⟩`, i
 theorem witnessConst42_exportedCall_executes
     {World : Type} (runtime : Runtime World) (process : Process World) :
     ∃ full : Program,
-      CoreToFullSsa.program witnessConst42Prog witnessEmptyExports = some full ∧
+      CoreToFullSsa.program (funIndex := none) witnessConst42Prog witnessEmptyExports = some full ∧
       witnessConst42Call.ValidFor full ∧
       witnessConst42Call.entry full = some ⟨0, 0⟩ ∧
       ProgramReachable runtime full (State.initial ⟨0, 0⟩ process witnessConst42Call.args) ∧

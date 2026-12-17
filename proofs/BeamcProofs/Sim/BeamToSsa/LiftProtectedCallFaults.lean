@@ -19,7 +19,7 @@ theorem linked_caught_bif_prim {core : ssa.SsaProgram} {external : Exports}
     {base row index : Nat} {entry source : ssa.SsaBlock} {dst : ssa.ValId}
     {dsts args : alloc.vec.Vec ssa.ValId} {kind : ssa.InlineBif} {m n : U32}
     {failure : ssa.BlockId} {edge : ExceptionTarget}
-    (linked : program core external = some (.extended tables rows))
+    (linked : program (funIndex := none) core external = some (.extended tables rows))
     (member : f ∈ core.functions.val) (placed : CoreToFullSsa.ModuleFunctionAt core f base)
     (entryAt : f.blocks.val.head? = some entry) (sourceAt : f.blocks.val[row]? = some source)
     (atBif : source.instrs.val[index]? = some (.Prim dsts (.Bif kind m n) args (some failure)))

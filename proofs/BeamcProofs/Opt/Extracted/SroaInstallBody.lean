@@ -57,14 +57,14 @@ theorem AppliedOne.worker_layout {pc : Nat} (_inside : out.base ≤ pc) :
 section Code
 
 variable {external : Exports} {source target : Program}
-  (lowS : CoreToFullSsa.program out.appendedProgram external = some source)
-  (lowT : CoreToFullSsa.program out.installedProgram (out.layout.exports external) = some target)
+  (lowS : CoreToFullSsa.program (funIndex := none) out.appendedProgram external = some source)
+  (lowT : CoreToFullSsa.program (funIndex := none) out.installedProgram (out.layout.exports external) = some target)
 include lowS lowT
 
 omit lowT in
 /-- The worker's code in the source program. -/
 theorem AppliedOne.worker_code : ∃ code : ReferenceFunctionCode source out.worker out.workerBase,
-    code.resolve = (fun _ => none) ∧ code.link = programLink out.appendedProgram := by
+    code.resolve = (fun _ => none) ∧ code.link = programLink (funIndex := none) out.appendedProgram := by
   apply linked_reference_function_at lowS out.worker_member
   rw [out.worker_module]
   exact out.worker_placed
@@ -92,7 +92,7 @@ theorem AppliedOne.worker_target (consistent : CaptureConsistent p) {pc : Nat} {
 /-- **An instruction of the original runs in the installed worker**, its
 failure exit moved to the worker and then by the layout. -/
 theorem AppliedOne.body_instr (consistent : CaptureConsistent p) (code : ReferenceFunctionCode source out.original out.base)
-    (link : code.link = programLink out.appendedProgram)
+    (link : code.link = programLink (funIndex := none) out.appendedProgram)
     {row col : Nat} {blk : ssa.SsaBlock} {ins : ssa.SsaInstr} {block : Block}
     (rowAt : out.original.blocks.val[row]? = some blk) (colAt : blk.instrs.val[col]? = some ins)
     (lowered : CoreToFullSsa.instr out.original out.base code.entry.params.val ins code.link = some block) :
@@ -109,7 +109,7 @@ theorem AppliedOne.body_instr (consistent : CaptureConsistent p) (code : Referen
     rw [Option.some.inj (codeW.entryRead.symm.trans firstAt), params]
   rw [entries, linkW] at loweredW
   rw [link] at lowered
-  have shifted := out.worker_instr out.base out.workerBase code.entry.params.val (programLink out.appendedProgram) ins
+  have shifted := out.worker_instr out.base out.workerBase code.entry.params.val (programLink (funIndex := none) out.appendedProgram) ins
   rw [loweredW, lowered, Option.map_some] at shifted
   have position := out.worker_blockPc out.base out.workerBase row
   have low := blockPc_ge out.original out.base row
@@ -125,7 +125,7 @@ theorem AppliedOne.body_instr (consistent : CaptureConsistent p) (code : Referen
 /-- **A terminator of the original other than a converted return runs in the
 installed worker**, its edges moved to the worker and then by the layout. -/
 theorem AppliedOne.body_term (consistent : CaptureConsistent p) (code : ReferenceFunctionCode source out.original out.base)
-    (link : code.link = programLink out.appendedProgram) (resolve : code.resolve = (fun _ => none))
+    (link : code.link = programLink (funIndex := none) out.appendedProgram) (resolve : code.resolve = (fun _ => none))
     {row : Nat} {blk : ssa.SsaBlock} {term : Term}
     (rowAt : out.original.blocks.val[row]? = some blk) (retained : opt.sroa.return_value blk.term = ok (true, none))
     (lowered : CoreToFullSsa.term out.original out.base code.entry.params.val code.resolve blk.term code.link = some term) :
@@ -156,7 +156,7 @@ theorem AppliedOne.body_term (consistent : CaptureConsistent p) (code : Referenc
     intro callee args same
     rw [same] at retained
     simp [opt.sroa.return_value] at retained
-  have shifted := out.worker_term out.base out.workerBase code.entry.params.val (programLink out.appendedProgram)
+  have shifted := out.worker_term out.base out.workerBase code.entry.params.val (programLink (funIndex := none) out.appendedProgram)
     notTail
   rw [loweredW, lowered, Option.map_some, Option.map_some, Option.map_some] at shifted
   have position := out.worker_blockPc out.base out.workerBase row

@@ -28,11 +28,11 @@ theorem ProductionOptStage.ofUnboxIntsVerified {contract : ProgramPassContract}
     {facts updated : opt.facts.Facts} {count : U32}
     {external : Exports} {source target : FullSsa.Program}
     (run : opt.unbox.unbox_ints p fi facts = ok (count, q, updated))
-    (hsrc : BeamcProofs.Opt.Extracted.CoreToFullSsa.program p external = some source)
-    (htgt : BeamcProofs.Opt.Extracted.CoreToFullSsa.program q external = some target)
+    (hsrc : BeamcProofs.Opt.Extracted.CoreToFullSsa.program (funIndex := none) p external = some source)
+    (htgt : BeamcProofs.Opt.Extracted.CoreToFullSsa.program (funIndex := none) q external = some target)
     (entryParamLenEq : ∀ f eb, p.functions.val[fi.val]? = some f →
       f.blocks.val[0]? = some eb → f.param_types.val.length = eb.params.val.length)
-    (exportArityFi : ∀ m n a id, (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink p).exportId m n a = some id →
+    (exportArityFi : ∀ m n a id, (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) p).exportId m n a = some id →
       id.val = fi.val → ∀ f, p.functions.val[fi.val]? = some f → a = f.param_types.val.length)
     (externalNoMod : ∀ f, p.functions.val[fi.val]? = some f →
       ∀ n a pc, external f.mod_atom.val n a = .function pc → False)
@@ -87,12 +87,12 @@ theorem ProductionOptStage.ofUnboxIntsCheckFn {contract : ProgramPassContract}
     {facts updated : opt.facts.Facts} {count : U32}
     {external : Exports} {source target : FullSsa.Program}
     (run : opt.unbox.unbox_ints p fi facts = ok (count, q, updated))
-    (hsrc : BeamcProofs.Opt.Extracted.CoreToFullSsa.program p external = some source)
-    (htgt : BeamcProofs.Opt.Extracted.CoreToFullSsa.program q external = some target)
+    (hsrc : BeamcProofs.Opt.Extracted.CoreToFullSsa.program (funIndex := none) p external = some source)
+    (htgt : BeamcProofs.Opt.Extracted.CoreToFullSsa.program (funIndex := none) q external = some target)
     (idMatchesIndex : ∀ (i : Nat) (f : ssa.SsaFunction), p.functions.val[i]? = some f → f.id.val = i)
     (entryParamLenEq : ∀ f eb, p.functions.val[fi.val]? = some f →
       f.blocks.val[0]? = some eb → f.param_types.val.length = eb.params.val.length)
-    (exportArityFi : ∀ m n a id, (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink p).exportId m n a = some id →
+    (exportArityFi : ∀ m n a id, (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) p).exportId m n a = some id →
       id.val = fi.val → ∀ f, p.functions.val[fi.val]? = some f → a = f.param_types.val.length)
     (externalNoMod : ∀ f, p.functions.val[fi.val]? = some f →
       ∀ n a pc, external f.mod_atom.val n a = .function pc → False)
@@ -191,11 +191,11 @@ theorem ProductionOptStage.ofUnboxVerified {contract : ProgramPassContract}
     {facts next : opt.facts.Facts} {count : U32}
     {external : Exports} {source target : FullSsa.Program}
     (run : opt.unbox.unbox p fi facts = ok (count, q, next))
-    (sourceLink : BeamcProofs.Opt.Extracted.CoreToFullSsa.program p external = some source)
-    (targetLink : BeamcProofs.Opt.Extracted.CoreToFullSsa.program q external = some target)
+    (sourceLink : BeamcProofs.Opt.Extracted.CoreToFullSsa.program (funIndex := none) p external = some source)
+    (targetLink : BeamcProofs.Opt.Extracted.CoreToFullSsa.program (funIndex := none) q external = some target)
     (entryParamLenEq : ∀ f eb, p.functions.val[fi.val]? = some f →
       f.blocks.val[0]? = some eb → f.param_types.val.length = eb.params.val.length)
-    (exportArityFi : ∀ m n a id, (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink p).exportId m n a = some id →
+    (exportArityFi : ∀ m n a id, (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) p).exportId m n a = some id →
       id.val = fi.val → ∀ f, p.functions.val[fi.val]? = some f → a = f.param_types.val.length)
     (externalNoMod : ∀ f, p.functions.val[fi.val]? = some f →
       ∀ n a pc, external f.mod_atom.val n a = .function pc → False)
@@ -214,14 +214,14 @@ theorem ProductionOptStage.ofUnboxVerified {contract : ProgramPassContract}
     (noBitOrFix : ∀ f, p.functions.val[fi.val]? = some f → NoBitOrFix f facts fi)
     (hmid : ∀ stages : UnboxScalar.Sequence p q fi facts next count,
       ∃ mid : FullSsa.Program,
-        BeamcProofs.Opt.Extracted.CoreToFullSsa.program stages.ints external = some mid ∧
+        BeamcProofs.Opt.Extracted.CoreToFullSsa.program (funIndex := none) stages.ints external = some mid ∧
         UnboxScalar.NoConversion stages.ints fi stages.intFacts ∧
         UnboxScalar.NoSqrt stages.ints fi stages.intFacts ∧
         UnboxScalar.NoTrunc stages.ints fi stages.intFacts ∧
         (∀ (i : Nat) (f : ssa.SsaFunction), stages.ints.functions.val[i]? = some f → f.id.val = i) ∧
         (∀ f eb, stages.ints.functions.val[fi.val]? = some f →
           f.blocks.val[0]? = some eb → f.param_types.val.length = eb.params.val.length) ∧
-        (∀ m n a id, (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink stages.ints).exportId m n a = some id →
+        (∀ m n a id, (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) stages.ints).exportId m n a = some id →
           id.val = fi.val → ∀ f, stages.ints.functions.val[fi.val]? = some f → a = f.param_types.val.length) ∧
         (∀ f, stages.ints.functions.val[fi.val]? = some f →
           ∀ n a pc, external f.mod_atom.val n a = .function pc → False) ∧
@@ -238,7 +238,7 @@ theorem ProductionOptStage.ofUnboxVerified {contract : ProgramPassContract}
   obtain ⟨_, h1, hf1⟩ := UnboxScalar.float_conv_unchanged hconv stages.conversionRun
   obtain ⟨_, h2, hf2⟩ := UnboxScalar.sqrt_unchanged (by rw [h1, hf1]; exact hsqrt) stages.squareRootRun
   obtain ⟨_, h3, hf3⟩ := UnboxScalar.trunc_unchanged (by rw [h2, hf2, h1, hf1]; exact htrunc) stages.truncRun
-  have htrLink : BeamcProofs.Opt.Extracted.CoreToFullSsa.program stages.truncated external = some mid := by
+  have htrLink : BeamcProofs.Opt.Extracted.CoreToFullSsa.program (funIndex := none) stages.truncated external = some mid := by
     rw [h3, h2, h1]; exact hmidLink
   have hcmp := UnboxScalar.no_comparison_of_projection (fi := fi) (facts := stages.truncFacts) htrLink
   have h4 := (UnboxScalar.float_cmp_unchanged hcmp stages.comparisonRun).2.1

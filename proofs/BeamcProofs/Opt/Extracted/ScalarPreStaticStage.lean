@@ -723,7 +723,7 @@ private theorem Cfg.enter (runtime : Runtime World) {s t : State World} (paired 
       · simp [eraseInternalEvents_append, charged, SinkLock.charge_erased, targetHidden]
 
 private theorem Cfg.local_match {core : BeamcCore.Opt.ssa.SsaProgram} {external : Exports}
-    (lowered : CoreToFullSsa.program core external = some source) (runtime : Runtime World) {s t : State World}
+    (lowered : CoreToFullSsa.program (funIndex := none) core external = some source) (runtime : Runtime World) {s t : State World}
     (paired : Pair cfg.layout cfg.view s t) :
     Match cfg.layout cfg.view (step runtime source s) (step runtime target t) ∨
     cfg.TargetMove runtime s t ∨
@@ -822,7 +822,7 @@ private theorem Cfg.local_match {core : BeamcCore.Opt.ssa.SsaProgram} {external 
       exact .inr (.inr (.inr (cfg.enter runtime paired atSource region edge start emitted entry lands landing enter)))
 
 private theorem Cfg.replay {core : BeamcCore.Opt.ssa.SsaProgram} {external : Exports}
-    (lowered : CoreToFullSsa.program core external = some source) (runtime : Runtime World)
+    (lowered : CoreToFullSsa.program (funIndex := none) core external = some source) (runtime : Runtime World)
     {s t : State World} (paired : Pair cfg.layout cfg.view s t ∨ cfg.PendingReturn s t) :
     ∃ n ready, Segment (step runtime source) s n [] ready ∧
       (Match cfg.layout cfg.view (step runtime source ready) (step runtime target t) ∨ cfg.TargetMove runtime ready t ∨
@@ -858,7 +858,7 @@ private theorem Cfg.replay {core : BeamcCore.Opt.ssa.SsaProgram} {external : Exp
   · exact ⟨0, s, .nil _, .inl (cfg.pending_match runtime copied)⟩
 
 private def Cfg.simulation (cfg : Cfg source target) {core : BeamcCore.Opt.ssa.SsaProgram} {external : Exports}
-    (lowered : CoreToFullSsa.program core external = some source) (runtime : Runtime World) :
+    (lowered : CoreToFullSsa.program (funIndex := none) core external = some source) (runtime : Runtime World) :
     StutteringSimulation (step runtime target) (step runtime source) where
   related := fun t s => Pair cfg.layout cfg.view s t ∨ cfg.PendingReturn s t ∨
     Inner cfg.layout cfg.view source target s t
@@ -951,8 +951,8 @@ private def Cfg.simulation (cfg : Cfg source target) {core : BeamcCore.Opt.ssa.S
           cases moved
 
 theorem Cfg.stage (cfg : Cfg source target) {contract : ProgramPassContract} {p q : BeamcCore.Opt.ssa.SsaProgram}
-    {external : Exports} (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program q external = some target) :
+    {external : Exports} (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) q external = some target) :
     ProductionOptStage contract source target := by
   refine ⟨fun runtime _ => Gvn.linkedProgramSoundUnder (external := external) cfg.layout after
     ⟨cfg.exports, cfg.funs, cfg.atoms⟩ (cfg.simulation before runtime) ?_⟩
@@ -992,8 +992,8 @@ inductive CheckedHistory {fi : Usize} {p : ssa.SsaProgram} {facts : opt.facts.Fa
   | append {q r f g n m} {prior : History fi p facts q f n}
       {round : Round fi q r f g} {advance : n + 1#u32 = ok m} {mid target : Program}
       (earlier : CheckedHistory external source prior mid)
-      (before : CoreToFullSsa.program q external = some mid)
-      (after : CoreToFullSsa.program r external = some target)
+      (before : CoreToFullSsa.program (funIndex := none) q external = some mid)
+      (after : CoreToFullSsa.program (funIndex := none) r external = some target)
       (check : StaticCfg.Cfg mid target) :
       CheckedHistory external source (.append prior round advance) target
 
@@ -1102,7 +1102,7 @@ structure UnboxChecks (p : ssa.SsaProgram) (fi : Usize) (facts : opt.facts.Facts
   middleSelected : mid.functions.val[fi.val]? = some middle
   midFacts : opt.facts.Facts
   middleCode : Program
-  lowered : CoreToFullSsa.program mid external = some middleCode
+  lowered : CoreToFullSsa.program (funIndex := none) mid external = some middleCode
   ints : U32
   conv : U32
   sqrt : U32
@@ -1126,7 +1126,7 @@ inductive PhiChecks {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.
     (phases : Execution p q fi facts next) (external : Exports) (source : Program) : Prop where
   | unchanged (zero : phases.phiCount = 0#u32)
   | split (positive : phases.phiCount ≠ 0#u32) (code : Program)
-      (lowered : CoreToFullSsa.program phases.phiProgram external = some code)
+      (lowered : CoreToFullSsa.program (funIndex := none) phases.phiProgram external = some code)
       (checked : SroaPhis.CheckedHistory external source (SroaPhis.production phases.phis) code)
 
 inductive CleanupChecks (p : ssa.SsaProgram) (fi : Usize)
@@ -1140,10 +1140,10 @@ structure StaticInput {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.fact
   foldedCode : Program
   firstCleanCode : Program
   unboxedCode : Program
-  foldedLowered : CoreToFullSsa.program phases.folded external = some foldedCode
-  firstCleanLowered : CoreToFullSsa.program (replaceFunction phases.folded fi phases.firstClean)
+  foldedLowered : CoreToFullSsa.program (funIndex := none) phases.folded external = some foldedCode
+  firstCleanLowered : CoreToFullSsa.program (funIndex := none) (replaceFunction phases.folded fi phases.firstClean)
     external = some firstCleanCode
-  unboxedLowered : CoreToFullSsa.program phases.unboxed external = some unboxedCode
+  unboxedLowered : CoreToFullSsa.program (funIndex := none) phases.unboxed external = some unboxedCode
   fold : phases.compared ≠ phases.folded → FoldChecks phases.compared phases.folded fi phases.foldInput
   cleanupFirst : phases.firstOriginal ≠ phases.firstClean →
     CleanupChecks phases.folded fi phases.firstOriginal phases.firstClean external foldedCode
@@ -1156,8 +1156,8 @@ private theorem clean_stage {contract : ProgramPassContract}
     {p : ssa.SsaProgram} {fi : Usize} {f g : ssa.SsaFunction} {external : Exports}
     {source target : Program} (selected : p.functions.val[fi.val]? = some f)
     (run : BeamcProofs.Opt.Extracted.ValidatedSteps.CleansTo f g)
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program (replaceFunction p fi g) external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) (replaceFunction p fi g) external = some target)
     (outside : (∀ m n a pc, external m n a ≠ .function pc))
     (checks : f ≠ g → CleanupChecks p fi f g external source) :
     ProductionOptStage contract source target := by
@@ -1171,12 +1171,12 @@ private theorem clean_stage {contract : ProgramPassContract}
 theorem stage {contract : ProgramPassContract} {p q : ssa.SsaProgram} {fi : Usize}
     {external : Exports} {source target : Program} {facts next : opt.facts.Facts}
     (phases : Execution p q fi facts next) (checks : StaticInput phases external)
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program q external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) q external = some target)
     (outside : (∀ m n a pc, external m n a ≠ .function pc)) :
     ProductionOptStage contract source target := by
   have compared := (CanonCmps.unchanged_on_projection phases.compare before).1
-  have comparedLowered : CoreToFullSsa.program phases.compared external = some source :=
+  have comparedLowered : CoreToFullSsa.program (funIndex := none) phases.compared external = some source :=
     compared.symm ▸ before
   have fold : ProductionOptStage contract source checks.foldedCode := by
     by_cases same : phases.compared = phases.folded
@@ -1189,7 +1189,7 @@ theorem stage {contract : ProgramPassContract} {p q : ssa.SsaProgram} {fi : Usiz
     clean_stage phases.firstSelected phases.cleanupFirst checks.foldedLowered checks.firstCleanLowered
       outside checks.cleanupFirst
   obtain ⟨phiCode, phiLowered, phis⟩ :
-      ∃ code, CoreToFullSsa.program phases.phiProgram external = some code ∧
+      ∃ code, CoreToFullSsa.program (funIndex := none) phases.phiProgram external = some code ∧
         ProductionOptStage contract checks.firstCleanCode code := by
     cases checks.phis with
     | unchanged zero =>
@@ -1219,8 +1219,8 @@ theorem RecordedChecks.stage {contract : ProgramPassContract}
     {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts}
     {phases : Execution p q fi facts next} {external : Exports}
     (checked : RecordedChecks phases external) {source target : Program}
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program q external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) q external = some target)
     (outside : ∀ m n a pc, external m n a ≠ .function pc) :
     ProductionOptStage contract source target := by
   cases checked with

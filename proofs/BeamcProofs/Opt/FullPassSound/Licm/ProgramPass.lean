@@ -155,10 +155,10 @@ inductive CheckedHoistRounds (fi : Usize) (p : ssa.SsaProgram) (fx : opt.facts.F
 
 theorem CheckedHoistRounds.program_pass {rounds : HoistRounds fi p fx q fx'}
     (checked : CheckedHoistRounds fi p fx rounds)
-    (before : program p external = some source)
+    (before : program (funIndex := none) p external = some source)
     (entries : ReferenceExternalEntries p external) :
     ∃ (optimizedExternal : Exports) (target : Program) (pass : ProgramPass),
-      ReferenceExternalEntries q optimizedExternal ∧ program q optimizedExternal = some target ∧ pass.apply source = target := by
+      ReferenceExternalEntries q optimizedExternal ∧ program (funIndex := none) q optimizedExternal = some target ∧ pass.apply source = target := by
   induction checked with
   | start =>
     exact ⟨external, source, identityProgramPass, entries, before, rfl⟩
@@ -182,11 +182,11 @@ theorem CheckedHoistRounds.program_pass {rounds : HoistRounds fi p fx q fx'}
 the extracted production LICM invocation, through every successful round. -/
 theorem production_licm_program_pass {count : U32}
     (executed : opt.licm.licm p fi fx = ok (count, q, fx'))
-    (before : program p external = some source)
+    (before : program (funIndex := none) p external = some source)
     (entries : ReferenceExternalEntries p external)
     (domain : CheckedHoistRounds fi p fx (production_licm_rounds executed)) :
     ∃ (optimizedExternal : Exports) (target : Program) (pass : ProgramPass),
-      ReferenceExternalEntries q optimizedExternal ∧ program q optimizedExternal = some target ∧ pass.apply source = target :=
+      ReferenceExternalEntries q optimizedExternal ∧ program (funIndex := none) q optimizedExternal = some target ∧ pass.apply source = target :=
   domain.program_pass before entries
 
 end BeamcProofs.Opt.FullPassSound.Licm

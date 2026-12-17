@@ -37,13 +37,13 @@ theorem lifted_exports_function {core : ssa.SsaProgram} {external : Exports}
     (projected : LiftSsaExt.program core external funIndex = some lifted)
     (outside : BeamcProofs.Opt.Extracted.ScalarPost.ExternalWithoutCode external) {m n a pc : Nat}
     (found : lifted.tables.exports m n a = .function pc) :
-    ∃ id, (programLink core).exportId m n a = some id ∧ findEntry (moduleLayout core m) id = some pc := by
+    ∃ id, (programLink (funIndex := none) core).exportId m n a = some id ∧ findEntry (moduleLayout core m) id = some pc := by
   have read : ∀ (link : Opt.Extracted.CoreToFullSsa.Link),
       link = programLink core funIndex →
       (match link.exportId m n a with
         | some id => ((findEntry (moduleLayout core m) id).map Export.function).getD .undefined
         | none => external m n a) = .function pc →
-      ∃ id, (programLink core).exportId m n a = some id ∧ findEntry (moduleLayout core m) id = some pc := by
+      ∃ id, (programLink (funIndex := none) core).exportId m n a = some id ∧ findEntry (moduleLayout core m) id = some pc := by
     intro link e h
     subst e
     split at h
@@ -76,7 +76,7 @@ theorem calleeEntry_export_resolved (exports : ExportEntryF0) (unique : UniqueId
     {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram} [LiftMixed.ProgOf core]
     {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
     (setting : Setting runtime core real lifted folded) (codeFits : F0CodeFits real)
-    (notBuiltin : ∀ m n a id, (programLink core).exportId m n a = some id →
+    (notBuiltin : ∀ m n a id, (programLink (funIndex := none) core).exportId m n a = some id →
       real.link.builtin m n a = false)
     {m f spc tpc : Nat} {values : List FullVal}
     (sourceExport : folded.tables.exports m f values.length = .function spc)
@@ -107,7 +107,7 @@ theorem calleeEntry_of_label
     (unique : UniqueIds)
     {m spc tpc a : Nat} {g : ssa.SsaFunction} {info : ssa.program.FuncInfo}
     {mod : beamc_core.beam.BeamModule} {ctx : Frontend.Context}
-    (calleeAt : (programLink core).callee g.id = some (g, tpc)) (gMod : g.mod_atom.val = m)
+    (calleeAt : (programLink (funIndex := none) core).callee g.id = some (g, tpc)) (gMod : g.mod_atom.val = m)
     (infoAt : real.plan.ctx.funcs.val[g.id.val]? = some info)
     (modAt : real.beam.modules.val[info.module.val]? = some mod)
     (ctxRun : Frontend.moduleContext real.link mod (moduleLiterals real.link real.beam.modules.val info.module.val) =
@@ -176,7 +176,7 @@ theorem calleeEntry_of_resolutions (exports : ExportEntryF0) (unique : UniqueIds
     {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram} [LiftMixed.ProgOf core]
     {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
     (setting : Setting runtime core real lifted folded) (codeFits : F0CodeFits real)
-    (notBuiltin : ∀ m n a id, (programLink core).exportId m n a = some id →
+    (notBuiltin : ∀ m n a id, (programLink (funIndex := none) core).exportId m n a = some id →
       real.link.builtin m n a = false)
     (localEntry : LocalEntry core lifted folded)
     {values : List FullVal} {callee : LiftIndirect.Callee} {entry targetEntry : Point}

@@ -17,7 +17,7 @@ private theorem kept : replaceFunction input 0#usize beforeFn = input :=
 private theorem cleaned : replaceFunction input 0#usize afterFn = output := writeback
 
 private noncomputable def static_input {target : Program}
-    (lowered : CoreToFullSsa.program output external = some target)
+    (lowered : CoreToFullSsa.program (funIndex := none) output external = some target)
     (phases : Cleanup.Execution beforeFn afterFn) :
     Cleanup.StaticInput input 0#usize phases external referenceInput := by
   rcases phases with ⟨firstPrune, merged, secondPrune, firstSweep, merges,
@@ -55,7 +55,7 @@ private noncomputable def static_input {target : Program}
     ⟨si.declarations, si.omitted, si.ids, si.exported⟩⟩
 
 theorem cleanup_stage (contract : ProgramPassContract) :
-    ∃ target, CoreToFullSsa.program output external = some target ∧
+    ∃ target, CoreToFullSsa.program (funIndex := none) output external = some target ∧
       ProductionOptStage contract referenceInput target := by
   obtain ⟨target, after⟩ := lower_output
   exact ⟨target, after, .ofCleanupStatic cleanup_core_removes_constant rfl lower_input

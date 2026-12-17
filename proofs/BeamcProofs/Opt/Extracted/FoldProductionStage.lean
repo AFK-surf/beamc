@@ -31,8 +31,8 @@ theorem ProductionOptStageR.ofFoldProduction {contract : ProgramPassContract}
     {p q : ssa.SsaProgram} {fi : Usize} {facts final : opt.facts.Facts}
     {external : Exports} {source target : Program} {useExec : Bool}
     (run : opt.fold.fold_function p fi facts useExec = ok (q, final))
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program q external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) q external = some target)
     (externalOutside : ∀ m n arity pc, external m n arity ≠ .function pc)
     (declarations : Dce.checkClosureDeclarations p q = true)
     (replay : ∀ {World : Type} {execution : FoldExecution p q fi facts final useExec}
@@ -47,13 +47,13 @@ theorem ProductionOptStageR.ofFoldProduction {contract : ProgramPassContract}
     cases found : external m n arity with
     | function pc => exact (externalOutside m n arity pc found).elim
     | _ => rfl
-  have translated : CoreToFullSsa.program q (edit.pcLayout.exports external) = some target := by
+  have translated : CoreToFullSsa.program (funIndex := none) q (edit.pcLayout.exports external) = some target := by
     rw [exportsFixed]
     exact after
   have entries : ReferenceExternalEntries p external := fun m n a pc atExternal =>
     (externalOutside m n a pc atExternal).elim
   obtain ⟨placed⟩ := linked_fold original shape before translated entries declarations
-  have afterPlaced : CoreToFullSsa.program q (placed.edit.pcLayout.exports external) = some target := by
+  have afterPlaced : CoreToFullSsa.program (funIndex := none) q (placed.edit.pcLayout.exports external) = some target := by
     rw [exportsFixed]
     exact after
   let linked : LinkedFold actual source target := { placed with linked := {

@@ -40,8 +40,8 @@ noncomputable def DceExecution.edit {input optimized : ssa.SsaProgram} {index : 
 theorem DceExecution.linked_closures {input optimized : ssa.SsaProgram} {index : Usize}
     (run : DceExecution input optimized index)
     (preserves : checkClosureDeclarations input optimized = true) :
-    (Extracted.CoreToFullSsa.programLink optimized).funs =
-      run.edit.pcLayout.closures (Extracted.CoreToFullSsa.programLink input).funs := by
+    (Extracted.CoreToFullSsa.programLink (funIndex := none) optimized).funs =
+      run.edit.pcLayout.closures (Extracted.CoreToFullSsa.programLink (funIndex := none) input).funs := by
   apply reference_closures_of_preserved_counts run.edit.pcLayout
     (fun _ _ found => run.edit.paired_functions found)
     (fun _ missing => run.edit.no_function_lookup missing) run.edit.linked_entry

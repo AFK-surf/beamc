@@ -114,8 +114,8 @@ structure RowChecks {round : U32} {before after : opt.OptRun} {fi : Usize}
     (row : Row round before after fi) (external : Exports) where
   preCode : Program
   resultCode : Program
-  preLowered : CoreToFullSsa.program row.preProgram external = some preCode
-  resultLowered : CoreToFullSsa.program after.p external = some resultCode
+  preLowered : CoreToFullSsa.program (funIndex := none) row.preProgram external = some preCode
+  resultLowered : CoreToFullSsa.program (funIndex := none) after.p external = some resultCode
   pre : before.p ≠ row.preProgram → ∀ phases : ScalarPre.Execution before.p row.preProgram fi before.fx row.preFacts,
     ScalarPre.RecordedChecks phases external
   speculate : round = 1#u32 → NoLoopEdits row.preRun fi
@@ -134,7 +134,7 @@ def StaticInput (initial : opt.OptRun) (external : Exports) : Prop :=
 private theorem row_stage {contract : ProgramPassContract}
     {round : U32} {before after : opt.OptRun} {fi : Usize} {external : Exports} {source : Program}
     (row : Row round before after fi) (stages : RowStages row) (checked : RowChecks row external)
-    (lowered : CoreToFullSsa.program before.p external = some source)
+    (lowered : CoreToFullSsa.program (funIndex := none) before.p external = some source)
     (outside : ScalarPost.ExternalWithoutCode external) :
     ProductionOptStage contract source checked.resultCode ∧ after.specs = before.specs := by
   have pre : ProductionOptStage contract source checked.preCode := by
@@ -142,7 +142,7 @@ private theorem row_stage {contract : ProgramPassContract}
     · exact .ofIdentity contract (Option.some.inj ((same ▸ lowered).symm.trans checked.preLowered))
     · exact (checked.pre same stages.pre).stage lowered checked.preLowered outside
   obtain ⟨specProgram, specTable⟩ := row.speculation_preserves checked.speculate
-  have specLowered : CoreToFullSsa.program row.specialized.p external = some checked.preCode :=
+  have specLowered : CoreToFullSsa.program (funIndex := none) row.specialized.p external = some checked.preCode :=
     specProgram.symm ▸ checked.preLowered
   have post : ProductionOptStage contract checked.preCode checked.resultCode := by
     by_cases same : row.specialized.p = after.p
@@ -156,9 +156,9 @@ private theorem sweep_stage {contract : ProgramPassContract}
     {initial start last : opt.OptRun} {round : U32} {fi : Usize}
     {external : Exports} {source : Program}
     (history : History initial start round) {sweep : Sweep start round last fi}
-    (phases : SweepHistory sweep) (lowered : CoreToFullSsa.program start.p external = some source)
+    (phases : SweepHistory sweep) (lowered : CoreToFullSsa.program (funIndex := none) start.p external = some source)
     (outside : ScalarPost.ExternalWithoutCode external) (checked : StaticInput initial external) :
-    ∃ code, CoreToFullSsa.program last.p external = some code ∧ ProductionOptStage contract source code ∧
+    ∃ code, CoreToFullSsa.program (funIndex := none) last.p external = some code ∧ ProductionOptStage contract source code ∧
       last.specs = start.specs := by
   induction phases with
   | start => exact ⟨source, lowered, .ofIdentity contract rfl, rfl⟩
@@ -172,10 +172,10 @@ private theorem sweep_stage {contract : ProgramPassContract}
 
 theorem stage_history_sound {contract : ProgramPassContract} {initial out : opt.OptRun} {round : U32}
     {external : Exports} {source : Program} {history : History initial out round} (stages : StageHistory history)
-    (lowered : CoreToFullSsa.program initial.p external = some source)
+    (lowered : CoreToFullSsa.program (funIndex := none) initial.p external = some source)
     (outside : ScalarPost.ExternalWithoutCode external) (checked : StaticInput initial external)
     (initialSpecs : initial.specs.val = []) :
-    ∃ code, CoreToFullSsa.program out.p external = some code ∧ ProductionOptStage contract source code ∧
+    ∃ code, CoreToFullSsa.program (funIndex := none) out.p external = some code ∧ ProductionOptStage contract source code ∧
       out.specs.val = [] := by
   induction stages with
   | start => exact ⟨source, lowered, .ofIdentity contract rfl, initialSpecs⟩
@@ -190,19 +190,19 @@ theorem stage_history_sound {contract : ProgramPassContract} {initial out : opt.
 
 theorem history_stage {contract : ProgramPassContract} {initial out : opt.OptRun} {round : U32}
     {external : Exports} {source : Program} (history : History initial out round)
-    (lowered : CoreToFullSsa.program initial.p external = some source)
+    (lowered : CoreToFullSsa.program (funIndex := none) initial.p external = some source)
     (outside : ScalarPost.ExternalWithoutCode external) (checked : StaticInput initial external)
     (initialSpecs : initial.specs.val = []) :
-    ∃ code, CoreToFullSsa.program out.p external = some code ∧ ProductionOptStage contract source code ∧
+    ∃ code, CoreToFullSsa.program (funIndex := none) out.p external = some code ∧ ProductionOptStage contract source code ∧
       out.specs.val = [] :=
   stage_history_sound history.with_stages lowered outside checked initialSpecs
 
 theorem finish_history_sound {contract : ProgramPassContract} {prepared last : opt.OptRun}
     {external : Exports} {source : Program} (history : FinishHistory prepared last)
-    (lowered : CoreToFullSsa.program prepared.p external = some source)
+    (lowered : CoreToFullSsa.program (funIndex := none) prepared.p external = some source)
     (outside : ScalarPost.ExternalWithoutCode external) (checked : StaticInput prepared external)
     (initialSpecs : prepared.specs.val = []) :
-    ∃ code, CoreToFullSsa.program last.p external = some code ∧ ProductionOptStage contract source code := by
+    ∃ code, CoreToFullSsa.program (funIndex := none) last.p external = some code ∧ ProductionOptStage contract source code := by
   rcases history with ⟨_, rfl⟩ | ⟨_, _, _, _, stages⟩
   · exact ⟨source, lowered, .ofIdentity contract rfl⟩
   · obtain ⟨code, loweredCode, stage, _⟩ :=

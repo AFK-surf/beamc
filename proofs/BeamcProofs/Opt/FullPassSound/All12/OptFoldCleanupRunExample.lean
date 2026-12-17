@@ -65,7 +65,7 @@ theorem cleaned_verified : ssa.verify.verify_code cleanedFn = ok 0#u8 := by
     conv_lhs => cbv
     with_unfolding_all rfl
 
-theorem lower_cleaned : ∃ target, CoreToFullSsa.program cleaned external = some target :=
+theorem lower_cleaned : ∃ target, CoreToFullSsa.program (funIndex := none) cleaned external = some target :=
   ⟨_, by conv_lhs => cbv⟩
 
 end BeamcProofs.Opt.FullPassSound.OptFoldExample

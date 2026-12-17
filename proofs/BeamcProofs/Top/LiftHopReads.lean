@@ -73,7 +73,7 @@ def PlacementImmediates : Prop :=
     (∀ (i : Nat) (g : U32), site.lifted.input.mc.atom_map.val[i]? = some g →
       Frontend.atomId site.context.link site.context.module i = some g.val) ∧
     (∀ (i : Nat) (id : U32) (v : FullVal), site.lifted.input.mc.lit_map.val[i]? = some id →
-      site.context.literals[i]? = some (some v) → (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink core).literal id.val = some v)
+      site.context.literals[i]? = some (some v) → (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) core).literal id.val = some v)
 
 /-- **`placement_reads`.** At a placed in-block dispatch, `read_prefix`'s program-level inputs hold,
 given `READ-IMM-LINK` (`PlacementImmediates`) and `READ-REG-RANGE` (G3b `RegistersBelow`); the

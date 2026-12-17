@@ -81,7 +81,7 @@ structure ImmediatesLinked (core : ssa.SsaProgram) (ctx : Frontend.Context) (inp
   atoms : ∀ (i : Nat) (g : U32), input.mc.atom_map.val[i]? = some g →
     Frontend.atomId ctx.link ctx.module i = some g.val
   literals : ∀ (i : Nat) (id : U32) (v : FullVal), input.mc.lit_map.val[i]? = some id →
-    ctx.literals[i]? = some (some v) → (CoreToFullSsa.programLink core).literal id.val = some v
+    ctx.literals[i]? = some (some v) → (CoreToFullSsa.programLink (funIndex := none) core).literal id.val = some v
   /-- The program's literal arena holds the function's pushed nodes at `lit_base + k`.
   Only leaves are pushed by `read` (big integers, float bits); their linked value is
   `PushedLeavesLinked` below. -/
@@ -102,7 +102,7 @@ inductive LeafValue : ssa.LitNode → FullVal → Prop
 (`ImmediatesLinked.pushedLeaves`, `site_pushed_leaves`). -/
 def PushedLeavesLinked (core : ssa.SsaProgram) (base : U32) (final : FnLift) : Prop :=
   ∀ (k : Nat) (node : ssa.LitNode) (x : FullVal), final.new_lits.val[k]? = some node →
-    LeafValue node x → (CoreToFullSsa.programLink core).literal (base.val + k) = some x
+    LeafValue node x → (CoreToFullSsa.programLink (funIndex := none) core).literal (base.val + k) = some x
 
 /-- The pushed leaves are linked at `final.lit_base + k`: `ImmediatesLinked.pushed` places each
 node in the program arena and `CoreToFullSsa.literalTable` gives a leaf its value wherever it sits. -/
@@ -730,7 +730,7 @@ theorem pushed_read_row {runtime : Runtime World} {core : ssa.SsaProgram} [Beamc
     rw [litId, UScalar.cast_val_eq, ← done.frame.2.2.2.2.2]
     congr 1
     simpa using Nat.mod_eq_of_lt kFits
-  have found : (CoreToFullSsa.programLink core).literal lit.val = some x := by
+  have found : (CoreToFullSsa.programLink (funIndex := none) core).literal lit.val = some x := by
     rw [litVal]
     exact leaves _ _ _ atK leaf
   exact constant_read_row site projected unique fits done preFields ⟨[node], lits.symm⟩ emitted valuesFit
@@ -826,7 +826,7 @@ theorem literal_ref_read_row {runtime : Runtime World} {core : ssa.SsaProgram} [
     (read : FnLift.read st site.lifted.input (.LiteralRef i) site.bytecode = ok (.Ok v, readState))
     (decoded : site.context.src (.LiteralRef i) = some src) (value : src.read s.frame.regs = some x)
     (literals : ∀ (i : Nat) (id : U32) (v : FullVal), site.lifted.input.mc.lit_map.val[i]? = some id →
-      site.context.literals[i]? = some (some v) → (CoreToFullSsa.programLink core).literal id.val = some v)
+      site.context.literals[i]? = some (some v) → (CoreToFullSsa.programLink (funIndex := none) core).literal id.val = some v)
     {readRow : ssa.SsaBlock} (rowAt : readState.blocks.val[site.current.val]? = some readRow)
     (later : readRow.instrs.val <+: site.original.instrs.val)
     (typesKept : ∀ (id : ssa.ValId) (ty : ssa.ValType), readState.val_types.val[id.val]? = some ty → site.fn.val_types.val[id.val]? = some ty)
@@ -1431,7 +1431,7 @@ theorem literal_ref_read {runtime : Runtime World} {core : ssa.SsaProgram} [Beam
     (read : FnLift.read st site.lifted.input (.LiteralRef i) site.bytecode = ok (.Ok v, readState))
     (decoded : site.context.src (.LiteralRef i) = some src) (value : src.read s.frame.regs = some x)
     (literals : ∀ (i : Nat) (id : U32) (v : FullVal), site.lifted.input.mc.lit_map.val[i]? = some id →
-      site.context.literals[i]? = some (some v) → (CoreToFullSsa.programLink core).literal id.val = some v)
+      site.context.literals[i]? = some (some v) → (CoreToFullSsa.programLink (funIndex := none) core).literal id.val = some v)
     {readRow : ssa.SsaBlock} (rowAt : readState.blocks.val[site.current.val]? = some readRow)
     (later : readRow.instrs.val <+: site.original.instrs.val)
     (typesKept : ∀ (id : ssa.ValId) (ty : ssa.ValType), readState.val_types.val[id.val]? = some ty → site.fn.val_types.val[id.val]? = some ty)

@@ -204,13 +204,13 @@ private theorem linked_protected_call {core : ssa.SsaProgram} {external : Export
     {tables : FullSsa.Program} {rows : Nat → Array Block} {f : ssa.SsaFunction}
     {base row index : Nat} {entry source : ssa.SsaBlock}
     {instruction ordinary : ssa.SsaInstr} {failure : U32} {edge : ExceptionTarget}
-    (linked : program core external = some (.extended tables rows))
+    (linked : program (funIndex := none) core external = some (.extended tables rows))
     (member : f ∈ core.functions.val) (placed : CoreToFullSsa.ModuleFunctionAt core f base)
     (head : f.blocks.val.head? = some entry) (rowAt : f.blocks.val[row]? = some source)
     (present : source.instrs.val[index]? = some instruction)
     (callIsProtected : IsProtectedCall instruction ordinary failure)
     (handler : exceptionTarget f base failure = some edge) :
-    ∃ call, CoreToFullSsa.instr f base entry.params.val ordinary (CoreToFullSsa.programLink core) =
+    ∃ call, CoreToFullSsa.instr f base entry.params.val ordinary (CoreToFullSsa.programLink (funIndex := none) core) =
       some (.control call) ∧
       (Program.extended tables rows).fetch ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base row + index⟩ =
         some (.caughtCall call edge) := by
@@ -219,7 +219,7 @@ private theorem linked_protected_call {core : ssa.SsaProgram} {external : Export
   obtain ⟨actual, projected, fetched⟩ := sites _ _ present
   have edgeShape : callEdge instruction = some (ordinary, failure) := callIsProtected
   simp only [Program.lowerInstr, instr, edgeShape, handler] at projected
-  cases lower : CoreToFullSsa.instr f base entry.params.val ordinary (CoreToFullSsa.programLink core) with
+  cases lower : CoreToFullSsa.instr f base entry.params.val ordinary (CoreToFullSsa.programLink (funIndex := none) core) with
   | none => simp [lower] at projected
   | some body =>
     cases body with
@@ -242,7 +242,7 @@ private theorem ProtectedHandlerPath.linked {core : ssa.SsaProgram} {external : 
     {failure next : U32} {kind : HandlerKind} {writes args : alloc.vec.Vec ssa.ValId}
     {entry : ssa.SsaBlock} {edge : FullSsa.Edge}
     (path : ProtectedHandlerPath f failure next kind writes args)
-    (linked : program core external = some (.extended tables rows))
+    (linked : program (funIndex := none) core external = some (.extended tables rows))
     (member : f ∈ core.functions.val) (placed : CoreToFullSsa.ModuleFunctionAt core f base)
     (head : f.blocks.val.head? = some entry)
     (projection : CoreToFullSsa.edge f base entry.params.val next args.val = some edge) :
@@ -284,8 +284,8 @@ theorem remove_unreachable_linked_protected_call
     {instruction ordinary : ssa.SsaInstr} {failure next : U32}
     {kind : HandlerKind} {writes args : alloc.vec.Vec ssa.ValId}
     (rewritten : opt.rewrite.remove_unreachable source = ok target) (changed : target ≠ source)
-    (beforeLinked : program beforeCore externalBefore = some (.extended beforeTables beforeRows))
-    (afterLinked : program afterCore externalAfter = some (.extended afterTables afterRows))
+    (beforeLinked : program (funIndex := none) beforeCore externalBefore = some (.extended beforeTables beforeRows))
+    (afterLinked : program (funIndex := none) afterCore externalAfter = some (.extended afterTables afterRows))
     (beforeMember : source ∈ beforeCore.functions.val) (afterMember : target ∈ afterCore.functions.val)
     (beforePlaced : CoreToFullSsa.ModuleFunctionAt beforeCore source base)
     (afterPlaced : CoreToFullSsa.ModuleFunctionAt afterCore target base)
@@ -301,9 +301,9 @@ theorem remove_unreachable_linked_protected_call
       target.blocks.val[dense.val]? = some out ∧ out.instrs.val[index]? = some updated ∧
       IsProtectedCall updated ordinary failureId ∧
       newPath.header = path.header ∧ newPath.destinationHeader = path.destinationHeader ∧
-      CoreToFullSsa.instr source base entry.params.val ordinary (CoreToFullSsa.programLink beforeCore) =
+      CoreToFullSsa.instr source base entry.params.val ordinary (CoreToFullSsa.programLink (funIndex := none) beforeCore) =
         some (.control beforeCall) ∧
-      CoreToFullSsa.instr target base entry.params.val ordinary (CoreToFullSsa.programLink afterCore) =
+      CoreToFullSsa.instr target base entry.params.val ordinary (CoreToFullSsa.programLink (funIndex := none) afterCore) =
         some (.control afterCall) ∧
       let before := Program.extended beforeTables beforeRows
       let after := Program.extended afterTables afterRows

@@ -46,8 +46,8 @@ private theorem fixture_history {p : ssa.SsaProgram} {facts : opt.facts.Facts} {
       omega
 
 private theorem checked_fixture {contract : ProgramPassContract} {mid target : Program} (stats : opt.OptStats)
-    (folded : CoreToFullSsa.program output external = some mid)
-    (lowered : CoreToFullSsa.program cleaned external = some target) :
+    (folded : CoreToFullSsa.program (funIndex := none) output external = some mid)
+    (lowered : CoreToFullSsa.program (funIndex := none) cleaned external = some target) :
     OptFold.StaticInput contract (initial stats) external := by
   intro p q facts next fi prior inside actual
   rcases fixture_history prior with ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩
@@ -80,8 +80,8 @@ theorem fold_and_cleanup_stage (contract : ProgramPassContract) (stats : opt.Opt
       opt.opt_fold (initial stats) = ok (finished stats) ∧ input ≠ cleaned ∧
       ssa.verify.verify_code beforeFn = ok 0#u8 ∧
       ssa.verify.verify_code cleanedFn = ok 0#u8 ∧
-      CoreToFullSsa.program input external = some source ∧
-      CoreToFullSsa.program cleaned external = some target ∧
+      CoreToFullSsa.program (funIndex := none) input external = some source ∧
+      CoreToFullSsa.program (funIndex := none) cleaned external = some target ∧
       ProductionOptStage contract source target := by
   obtain ⟨source, before⟩ := lower_before
   obtain ⟨mid, folded⟩ := lower_after

@@ -59,8 +59,8 @@ structure VerifiedOptimizerRun {World : Type} (runtime : Runtime World)
     Prop where
   run : OptimizerResult p plan q
   linked : ∃ (externalBefore externalAfter : FullMachine.Exports) (input : FullSsa.Program) (entry : State World),
-    CoreToFullSsa.program p externalBefore = some input ∧
-    CoreToFullSsa.program q externalAfter = some target ∧
+    CoreToFullSsa.program (funIndex := none) p externalBefore = some input ∧
+    CoreToFullSsa.program (funIndex := none) q externalAfter = some target ∧
     ForwardRewrite.Refines runtime source input start entry ∧
     ForwardRewrite.Refines runtime input target entry finish
 

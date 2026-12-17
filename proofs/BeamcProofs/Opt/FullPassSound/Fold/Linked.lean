@@ -37,14 +37,14 @@ private theorem same_entry_params {f g : ssa.SsaFunction} (shape : FunctionShape
 theorem linked_fold {run : FoldExecution input output fi initial final useExec}
     {edit : FunctionEdit input output fi} {source target : Program} {external : Exports}
     (original : edit.original = run.original) (shape : FunctionShape edit.original edit.updated)
-    (before : CoreToFullSsa.program input external = some source)
-    (after : CoreToFullSsa.program output (edit.pcLayout.exports external) = some target)
+    (before : CoreToFullSsa.program (funIndex := none) input external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) output (edit.pcLayout.exports external) = some target)
     (entries : ReferenceExternalEntries input external)
     (declarations : Dce.checkClosureDeclarations input output = true) :
     Nonempty (LinkedFold run source target) := by
   obtain ⟨code⟩ := Gvn.reference_edit_code edit before after (same_entry_params shape)
-  have closures : (CoreToFullSsa.programLink output).funs =
-      edit.pcLayout.closures (CoreToFullSsa.programLink input).funs := by
+  have closures : (CoreToFullSsa.programLink (funIndex := none) output).funs =
+      edit.pcLayout.closures (CoreToFullSsa.programLink (funIndex := none) input).funs := by
     apply reference_closures_of_preserved_counts edit.pcLayout
       (fun _ _ found => edit.paired_functions found)
       (fun _ missing => edit.no_function_lookup missing) edit.linked_entry
@@ -66,10 +66,10 @@ theorem LinkedFold.terminators_at {run : FoldExecution input output fi initial f
         lowered.edit.original.mod_atom.val (blockPc lowered.edit.original lowered.edit.referenceBase row +
           block.instrs.val.length)]? = some (.control new) ∧
       CoreToFullSsa.term lowered.edit.original lowered.edit.referenceBase
-        lowered.code.original.entry.params.val (fun _ => none) block.term (CoreToFullSsa.programLink input) =
+        lowered.code.original.entry.params.val (fun _ => none) block.term (CoreToFullSsa.programLink (funIndex := none) input) =
         some old ∧
       CoreToFullSsa.term lowered.edit.updated lowered.edit.referenceBase
-        lowered.code.original.entry.params.val (fun _ => none) block'.term (CoreToFullSsa.programLink output) =
+        lowered.code.original.entry.params.val (fun _ => none) block'.term (CoreToFullSsa.programLink (funIndex := none) output) =
         some new := by
   obtain ⟨block', found', width⟩ := lowered.edit.row_width found
   obtain ⟨old, oldAt, oldTerm⟩ := lowered.code.original.terminator_at found

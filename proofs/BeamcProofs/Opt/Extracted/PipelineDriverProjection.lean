@@ -22,14 +22,14 @@ structure DriverProjection (World : Type) where
 
 def DriverProjection.program {World : Type} (ctx : DriverProjection World)
     (p : ssa.SsaProgram) : Program :=
-  (CoreToFullSsa.program p (ctx.external p)).getD ctx.fallback
+  (CoreToFullSsa.program (funIndex := none) p (ctx.external p)).getD ctx.fallback
 
 def DriverProjection.initial {World : Type} (ctx : DriverProjection World)
     (p : ssa.SsaProgram) : State World := ctx.entry (ctx.program p)
 
 theorem DriverProjection.program_eq {World : Type} (ctx : DriverProjection World)
     {p : ssa.SsaProgram} {code : Program}
-    (linked : CoreToFullSsa.program p (ctx.external p) = some code) : ctx.program p = code := by
+    (linked : CoreToFullSsa.program (funIndex := none) p (ctx.external p) = some code) : ctx.program p = code := by
   simp [DriverProjection.program, linked]
 
 theorem DriverProjection.flags_refine {World : Type} (ctx : DriverProjection World)

@@ -36,8 +36,8 @@ structure ProductionCompaction where
   selected : original.functions.val[index.val]? = some source
   removed : opt.rewrite.remove_unreachable source = ok target
   writeback : optimized = { original with functions := original.functions.set index target }
-  linked : LiftSsaExt.program original externals = some lifted
-  linkedOptimized : LiftSsaExt.program optimized externals = some compacted
+  linked : LiftSsaExt.program (funIndex := none) original externals = some lifted
+  linkedOptimized : LiftSsaExt.program (funIndex := none) optimized externals = some compacted
 
 /-- The source projection and compiled function table use the same actual
 prepared plan. -/
@@ -89,7 +89,7 @@ theorem canonical_of_lifted_final (runtime : Runtime World)
 private theorem linked_production_terminal {core : ssa.SsaProgram} {external : Exports}
     {p : LiftSsaExt.Program} {f : ssa.SsaFunction} {base row : Nat}
     {entry exit : ssa.SsaBlock} {control : ssa.SsaTerm} {block : LiftSsaExt.Block}
-    (linked : LiftSsaExt.program core external = some p) (member : f ∈ core.functions.val)
+    (linked : LiftSsaExt.program (funIndex := none) core external = some p) (member : f ∈ core.functions.val)
     (placed : CoreToFullSsa.ModuleFunctionAt core f base) (head : f.blocks.val.head? = some entry)
     (atExit : f.blocks.val[row]? = some exit) (terminal : exit.term = control)
     (lowered : ∀ link, LiftSsaExt.termBlock f base entry.params.val control link = some block) :
@@ -98,7 +98,7 @@ private theorem linked_production_terminal {core : ssa.SsaProgram} {external : E
   obtain ⟨_, _, actualHead, blocks, fetched, _⟩ :=
     LiftSsaExt.linked_rows_at linked member placed _ _ atExit
   obtain rfl := Option.some.inj (head.symm.trans actualHead)
-  rw [terminal, lowered (CoreToFullSsa.programLink core)] at blocks
+  rw [terminal, lowered (CoreToFullSsa.programLink (funIndex := none) core)] at blocks
   cases blocks
   exact fetched
 

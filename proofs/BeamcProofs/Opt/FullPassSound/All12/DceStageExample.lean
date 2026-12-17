@@ -45,12 +45,12 @@ theorem writeback : {input with functions := input.functions.set 0#usize afterFn
 
 private def deadWrite : PrimBlock := ⟨.move, [.constant (.int 99)], [2], none⟩
 
-private theorem lower_exists : ∃ source, CoreToFullSsa.program input external = some source := by
+private theorem lower_exists : ∃ source, CoreToFullSsa.program (funIndex := none) input external = some source := by
   exact ⟨_, by conv_lhs => cbv⟩
 
 noncomputable def referenceInput : Program := lower_exists.choose
 
-theorem lower_input : CoreToFullSsa.program input external = some referenceInput :=
+theorem lower_input : CoreToFullSsa.program (funIndex := none) input external = some referenceInput :=
   lower_exists.choose_spec
 
 private theorem reference_blocks (m : Nat) :
@@ -137,7 +137,7 @@ theorem static_input
 checks and succeeds on an actual dead instruction. -/
 theorem dead_constant_stage (contract : ProgramPassContract) :
     ∃ (exports : Exports) (target : Program),
-      CoreToFullSsa.program output exports = some target ∧
+      CoreToFullSsa.program (funIndex := none) output exports = some target ∧
       ProductionOptStage contract referenceInput target := by
   obtain ⟨run⟩ := dce_execution (input := input) (index := 0#usize)
     (original := beforeFn) rfl (by exact rfl) removes_dead_constant

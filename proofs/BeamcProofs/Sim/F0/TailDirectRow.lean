@@ -73,11 +73,11 @@ which the program exports as `id`. -/
 theorem lowered_tailDirect {f g : ssa.SsaFunction} {base gpc pc : Nat} {entry : List ssa.ValId}
     {p : ssa.SsaProgram} {tbl : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {id : ssa.FuncId}
     {args : alloc.vec.Vec ssa.ValId} {blk : Block}
-    (hl : (programLink p).callee id = some (g, gpc)) (boxed : g.conv = .Boxed)
+    (hl : (programLink (funIndex := none) p).callee id = some (g, gpc)) (boxed : g.conv = .Boxed)
     (h : termBlockExt f base entry (.TailCallDirect id args) (programLink p tbl) pc = some blk) :
     (g.mod_atom.val = f.mod_atom.val ∧
         blk = .control (.callDirect gpc (args.val.map (operand entry)) .tail)) ∨
-      ((programLink p).exportId g.mod_atom.val g.fun_atom.val args.val.length = some id ∧
+      ((programLink (funIndex := none) p).exportId g.mod_atom.val g.fun_atom.val args.val.length = some id ∧
         blk = .control (.callImport g.mod_atom.val g.fun_atom.val
           (args.val.map (operand entry)) .tail)) := by
   have e : termBlockExt f base entry (.TailCallDirect id args) (programLink p tbl) pc =
@@ -104,8 +104,8 @@ theorem lowered_tailDirect {f g : ssa.SsaFunction} {base gpc pc : Nat} {entry : 
 whatever the imports `e`. -/
 theorem programExt_exports_callee {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {p : ssa.SsaProgram} {e : Exports} {c : Program}
     (hc : programExt p e funIndex = some c) {id : ssa.FuncId} {g : ssa.SsaFunction} {gpc n a : Nat}
-    (hl : (programLink p).callee id = some (g, gpc))
-    (hx : (programLink p).exportId g.mod_atom.val n a = some id) :
+    (hl : (programLink (funIndex := none) p).callee id = some (g, gpc))
+    (hx : (programLink (funIndex := none) p).exportId g.mod_atom.val n a = some id) :
     c.exports g.mod_atom.val n a = .function gpc := by
   have hx' : exportId p g.mod_atom.val n a = some id := hx
   have hxT : (programLink p funIndex).exportId g.mod_atom.val n a = some id := hx
@@ -138,7 +138,7 @@ def TailRowCert (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W) (p : 
     (cert : Cert) (g : Nat) (fc : FuncCert) (pc : Nat) : Prop :=
   ∃ (callee : Nat) (id : ssa.FuncId) (args : alloc.vec.Vec ssa.ValId) (fc' : FuncCert),
     cert.funcs callee = some fc' ∧ fc.TermAt pc (.TailCallDirect id args) ∧
-    (programLink p).callee id = some (fc'.fn, fc'.base) ∧ fc'.fn.conv = .Boxed ∧
+    (programLink (funIndex := none) p).callee id = some (fc'.fn, fc'.base) ∧ fc'.fn.conv = .Boxed ∧
     TailDirectRowOk arch abi prog tbl g fc pc callee fc' args.val
 
 /-- **The lowered row of a certified tail call** (`TailSrc`), from `Cert.WellFormed` and the
@@ -148,7 +148,7 @@ theorem tailSrc_of {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.Fu
     (wf : fc.WellFormed arch prog p funIndex code g) (wf' : fc'.WellFormed arch prog p funIndex code g')
     (lowered : ∃ e, programExt p e funIndex = some code)
     (tat : fc.TermAt pc (.TailCallDirect id args))
-    (hl : (programLink p).callee id = some (fc'.fn, fc'.base)) (boxed : fc'.fn.conv = .Boxed) :
+    (hl : (programLink (funIndex := none) p).callee id = some (fc'.fn, fc'.base)) (boxed : fc'.fn.conv = .Boxed) :
     TailSrc code fc fc' args.val pc := by
   obtain ⟨blk, row, low⟩ := wf.term_row tat
   have hm := wf.modAtom.1

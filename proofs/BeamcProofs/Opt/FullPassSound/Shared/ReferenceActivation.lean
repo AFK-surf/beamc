@@ -24,8 +24,8 @@ structure ReplacementActivation (edit : FunctionReplacement p q fi) (source targ
   paired : FunctionPlacement edit (originalFunction, base) (optimizedFunction, relocated)
   originalResolve : before.resolve = fun _ => none
   optimizedResolve : after.resolve = fun _ => none
-  originalLink : before.link = CoreToFullSsa.programLink p
-  optimizedLink : after.link = CoreToFullSsa.programLink q
+  originalLink : before.link = CoreToFullSsa.programLink (funIndex := none) p
+  optimizedLink : after.link = CoreToFullSsa.programLink (funIndex := none) q
   initialProcess : Process World
   initialArgs : List FullVal
   history : ReferenceRun before.cfg runtime source initialProcess initialArgs state.stack state
@@ -44,8 +44,8 @@ theorem ReplacementActivation.location {edit : FunctionReplacement p q fi} {stat
 
 theorem ReplacementActivation.initial {edit : FunctionReplacement p q fi}
     {external external' : Exports}
-    (sourceTranslation : CoreToFullSsa.program p external = some source)
-    (targetTranslation : CoreToFullSsa.program q external' = some target)
+    (sourceTranslation : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (targetTranslation : CoreToFullSsa.program (funIndex := none) q external' = some target)
     (point : Point) (legit : ReferenceEntry p point)
     (initial : Process World) (args : List FullVal) (stack : List Continuation) :
     ∃ h : ReplacementActivation edit source target runtime { State.initial point initial args with stack },
@@ -148,7 +148,7 @@ theorem ReplacementActivation.selected_run {edit : FunctionReplacement p q fi}
     {state : State World} (activation : ReplacementActivation edit source target runtime state)
     (code : ReferenceFunctionCode source edit.original edit.referenceBase)
     (resolved : code.resolve = fun _ => none)
-    (linked : code.link = CoreToFullSsa.programLink p)
+    (linked : code.link = CoreToFullSsa.programLink (funIndex := none) p)
     (selected : activation.start = ⟨edit.original.mod_atom.val, edit.referenceBase⟩) :
     ∃ (initial : Process World) (args : List FullVal),
       ReferenceRun code.cfg runtime source initial args state.stack state := by
@@ -170,8 +170,8 @@ theorem ReplacementActivation.unchanged_code {edit : FunctionReplacement p q fi}
     (sourceInterval : edit.referenceBase <
       blockPc edit.original edit.referenceBase edit.original.blocks.val.length)
     (entries : edit.RelocatesEntries (Licm.rowLayout edit columnAt))
-    (closures : (CoreToFullSsa.programLink q).funs =
-      (Licm.rowLayout edit columnAt).closures (CoreToFullSsa.programLink p).funs)
+    (closures : (CoreToFullSsa.programLink (funIndex := none) q).funs =
+      (Licm.rowLayout edit columnAt).closures (CoreToFullSsa.programLink (funIndex := none) p).funs)
     (different : activation.start ≠ ⟨edit.original.mod_atom.val, edit.referenceBase⟩)
     {block : Block} (atPc : ReferenceInstructionAt activation.before state.frame.point.pc block) :
     (target.blocks state.currentModule)[(Licm.rowLayout edit columnAt) state.currentModule state.frame.point.pc]? =

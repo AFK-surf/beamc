@@ -9,12 +9,12 @@ set_option maxHeartbeats 2000000
 set_option maxRecDepth 8192
 set_option cbv.maxSteps 600000
 
-private theorem target_some : (LiftSsaExt.program compiledProgram ClosureCall.external).isSome = true := by
+private theorem target_some : (LiftSsaExt.program (funIndex := none) compiledProgram ClosureCall.external).isSome = true := by
   with_unfolding_all rfl
 
-def target : LiftSsaExt.Program := (LiftSsaExt.program compiledProgram ClosureCall.external).get target_some
+def target : LiftSsaExt.Program := (LiftSsaExt.program (funIndex := none) compiledProgram ClosureCall.external).get target_some
 
-theorem target_projected : LiftSsaExt.program compiledProgram ClosureCall.external = some target :=
+theorem target_projected : LiftSsaExt.program (funIndex := none) compiledProgram ClosureCall.external = some target :=
   (Option.some_get target_some).symm
 
 theorem target_entry : target.tables.exports 31 32 3 = .function 0 := by

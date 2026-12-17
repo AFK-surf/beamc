@@ -137,7 +137,7 @@ structure TypedFrame (core : ssa.SsaProgram) (runtime : Runtime World) (program 
   base : Nat
   code : ReferenceFunctionCode program fn base
   source : core.functions.val[fi]? = some fn
-  codeLink : code.link = CoreToFullSsa.programLink core
+  codeLink : code.link = CoreToFullSsa.programLink (funIndex := none) core
   codeResolve : code.resolve = fun _ => none
   placed : InstalledCodePlacement core fn base
   initial : Process World
@@ -290,7 +290,7 @@ theorem TypedFrame.commit_local (checks : F1Program core) (fr : TypedFrame core 
 
 /-- **A local step** keeps the whole invariant: the frame moves, the stack is untouched. -/
 theorem TypedExecution.local_step {external : Exports} {before after : State World} {trace : Trace}
-    (built : CoreToFullSsa.program core external = some program) (checks : F1Program core)
+    (built : CoreToFullSsa.program (funIndex := none) core external = some program) (checks : F1Program core)
     (exec : TypedExecution core runtime program before)
     (reached : ProgramReachable runtime program before)
     (takes : ssaLocalStep runtime program before = .next trace after) :
@@ -373,7 +373,7 @@ theorem forall₂_terms {ps : List ssa.ValType} {values : List FullVal}
 
 /-- An export lookup names a declared export. -/
 theorem exportId_member {m n a : Nat} {id : ssa.FuncId}
-    (named : (CoreToFullSsa.programLink core).exportId m n a = some id) :
+    (named : (CoreToFullSsa.programLink (funIndex := none) core).exportId m n a = some id) :
     ∃ m' n' a' : U32, (m', n', a', id) ∈ core.exports.val := by
   rw [CoreToFullSsa.programLink_exportId] at named
   obtain ⟨prior, declaration, _, contents, selected, _⟩ := List.findSome?_eq_some_iff.mp named
@@ -433,7 +433,7 @@ theorem TypedFrame.location {state : State World} (fr : TypedFrame core runtime 
 /-- **Entering a function** with arguments of its parameter types starts a typed frame. -/
 theorem TypedFrame.entry (checks : F1Program core) {fi : Nat} {g : ssa.SsaFunction} {pc : Nat}
     (code : ReferenceFunctionCode program g pc) (source : core.functions.val[fi]? = some g)
-    (link : code.link = CoreToFullSsa.programLink core) (resolver : code.resolve = fun _ => none)
+    (link : code.link = CoreToFullSsa.programLink (funIndex := none) core) (resolver : code.resolve = fun _ => none)
     (placed : InstalledCodePlacement core g pc) {process : Process World} {values : List FullVal}
     {stack : List Continuation} (typed : List.Forall₂ ReprOf g.param_types.val values) :
     ∃ fr : TypedFrame core runtime program
@@ -586,7 +586,7 @@ theorem TypedFrame.control_row (checks : F1Program core) {state : State World}
 theorem TypedFrame.local_not_import {state : State World} (fr : TypedFrame core runtime program state)
     {c : ssa.FuncId} {g g' : ssa.SsaFunction} {pc : Nat}
     (at_g : core.functions.val[c.val]? = some g) (same : g.mod_atom.val = fr.fn.mod_atom.val)
-    (found : (CoreToFullSsa.programLink core).callee c = some (g', pc))
+    (found : (CoreToFullSsa.programLink (funIndex := none) core).callee c = some (g', pc))
     (remote : g'.mod_atom.val ≠ fr.fn.mod_atom.val) : False := by
   cases Option.some.inj ((Fold.direct_callee_table_row found).symm.trans at_g)
   exact remote same
@@ -607,7 +607,7 @@ theorem accepts_term {v : FullVal} (accepted : CallRep.accepts .term v = true) :
 
 /-- **A direct call or direct tail call** keeps the invariant. -/
 theorem TypedExecution.direct {external : Exports} {before after : State World}
-    (built : CoreToFullSsa.program core external = some program) (checks : F1Program core)
+    (built : CoreToFullSsa.program (funIndex := none) core external = some program) (checks : F1Program core)
     (indexed : ∀ {index : Nat} {f : ssa.SsaFunction}, core.functions.val[index]? = some f → f.id.val = index)
     (exec : TypedExecution core runtime program before) (reached : ProgramReachable runtime program before)
     {term : Term} {pc : Nat} {args : List Operand} {mode : CallMode} {values : List FullVal}
@@ -694,7 +694,7 @@ theorem TypedExecution.direct {external : Exports} {before after : State World}
 /-- **A builtin tail call** keeps the invariant: into an exported function it starts a frame
 that returns `Term`s; a builtin result returns one `Term` to the saved caller. -/
 theorem TypedExecution.importCall {external : Exports} {before after : State World}
-    (built : CoreToFullSsa.program core external = some program)
+    (built : CoreToFullSsa.program (funIndex := none) core external = some program)
     (closed : Fold.FoldExternalEntries core external)
     (indexed : ∀ {index : Nat} {f : ssa.SsaFunction}, core.functions.val[index]? = some f → f.id.val = index)
     (shapes : Fold.FoldEntryShapes core) (checks : F1Program core) (boxed : BoxedSigs core)
@@ -834,7 +834,7 @@ theorem TypedExecution.no_dynamic (checks : F1Program core) {before : State Worl
 
 /-- **The exported entry** starts the invariant. -/
 theorem TypedExecution.root {external : Exports}
-    (built : CoreToFullSsa.program core external = some program)
+    (built : CoreToFullSsa.program (funIndex := none) core external = some program)
     (closed : Fold.FoldExternalEntries core external)
     (indexed : ∀ {index : Nat} {f : ssa.SsaFunction}, core.functions.val[index]? = some f → f.id.val = index)
     (shapes : Fold.FoldEntryShapes core) (checks : F1Program core) (boxed : BoxedSigs core)
@@ -867,7 +867,7 @@ theorem TypedExecution.root {external : Exports}
 
 /-- **Every machine step** keeps the invariant. -/
 theorem TypedExecution.step {external : Exports} {before after : State World} {trace : Trace}
-    (built : CoreToFullSsa.program core external = some program)
+    (built : CoreToFullSsa.program (funIndex := none) core external = some program)
     (closed : Fold.FoldExternalEntries core external)
     (indexed : ∀ {index : Nat} {f : ssa.SsaFunction}, core.functions.val[index]? = some f → f.id.val = index)
     (shapes : Fold.FoldEntryShapes core) (checks : F1Program core) (boxed : BoxedSigs core)
@@ -892,7 +892,7 @@ theorem TypedExecution.step {external : Exports} {before after : State World} {t
 /-- **Register typing of F1 programs, on every frame.** Every reachable state of an F1
 program satisfies `TypedExecution`. -/
 theorem typed_execution_reachable {external : Exports} {state : State World}
-    (built : CoreToFullSsa.program core external = some program)
+    (built : CoreToFullSsa.program (funIndex := none) core external = some program)
     (closed : Fold.FoldExternalEntries core external)
     (indexed : ∀ {index : Nat} {f : ssa.SsaFunction}, core.functions.val[index]? = some f → f.id.val = index)
     (shapes : Fold.FoldEntryShapes core) (checks : F1Program core) (boxed : BoxedSigs core)
@@ -923,7 +923,7 @@ structure TypedFrameAt (core : ssa.SsaProgram) (program : Program) (fi : Nat) (f
   code : ReferenceFunctionCode program fn base
   source : core.functions.val[fi]? = some fn
   placed : InstalledCodePlacement core fn base
-  codeLink : code.link = CoreToFullSsa.programLink core
+  codeLink : code.link = CoreToFullSsa.programLink (funIndex := none) core
   codeResolve : code.resolve = fun _ => none
   mod : frame.point.modAtom = fn.mod_atom.val
   pc : code.cfg.contains frame.point.pc
@@ -986,7 +986,7 @@ theorem TypedStack.frames {rets : List ssa.ValType} {stack : List Continuation}
 program, the active frame and every saved frame are frames of functions of `core` with typed
 registers. -/
 theorem typed_reachable_f1 {external : Exports} {state : State World}
-    (built : CoreToFullSsa.program core external = some program)
+    (built : CoreToFullSsa.program (funIndex := none) core external = some program)
     (closed : Fold.FoldExternalEntries core external)
     (indexed : ∀ {index : Nat} {f : ssa.SsaFunction}, core.functions.val[index]? = some f → f.id.val = index)
     (shapes : Fold.FoldEntryShapes core) (checks : F1Program core) (boxed : BoxedSigs core)

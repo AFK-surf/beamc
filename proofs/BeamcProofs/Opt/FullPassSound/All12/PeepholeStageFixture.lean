@@ -63,10 +63,10 @@ theorem verify_after : ssa.verify.verify_code afterFn = ok 0#u8 := by
     conv_lhs => cbv
     with_unfolding_all rfl
 
-theorem lower_before : ∃ source, CoreToFullSsa.program input external = some source := by
+theorem lower_before : ∃ source, CoreToFullSsa.program (funIndex := none) input external = some source := by
   exact ⟨_, by conv_lhs => cbv⟩
 
-theorem lower_after : ∃ target, CoreToFullSsa.program output external = some target := by
+theorem lower_after : ∃ target, CoreToFullSsa.program (funIndex := none) output external = some target := by
   exact ⟨_, by conv_lhs => cbv⟩
 
 theorem source_edges_fit {graph} (built : ssa.verify.build_segments beforeFn = ok graph) :

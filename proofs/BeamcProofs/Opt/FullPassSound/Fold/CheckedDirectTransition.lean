@@ -16,10 +16,10 @@ theorem DirectCallCode.transition {core : ssa.SsaProgram} {id : ssa.FuncId}
     {callee : ssa.SsaFunction} {pc argc : Nat} {operands : List Operand}
     {external : Exports} {program : Program} {runtime : Runtime World}
     {before after : State World} {actual : Term} {mode : CallMode} {trace : Trace}
-    (built : CoreToFullSsa.program core external = some program)
-    (found : (CoreToFullSsa.programLink core).callee id = some (callee, pc))
+    (built : CoreToFullSsa.program (funIndex := none) core external = some program)
+    (found : (CoreToFullSsa.programLink (funIndex := none) core).callee id = some (callee, pc))
     (count : operands.length = argc)
-    (call : DirectCallCode (CoreToFullSsa.programLink core) id before.currentModule
+    (call : DirectCallCode (CoreToFullSsa.programLink (funIndex := none) core) id before.currentModule
       callee.mod_atom.val pc callee.fun_atom.val argc operands mode actual)
     (stepAt : execTerm runtime program before actual = .next trace after) :
     ∃ args, operands.mapM (Operand.read before.frame.regs) = some args ∧
@@ -87,9 +87,9 @@ theorem ScopedFacts.enter_direct_transition
     {calleeCode : ReferenceFunctionCode program callee pc}
     {runtime : Runtime World} {before after : State World} {actual : Term} {mode : CallMode} {trace : Trace}
     {callerFacts calleeFacts : alloc.vec.Vec witness.ValFact} {arguments : List ssa.ValId}
-    (built : CoreToFullSsa.program core external = some program)
-    (found : (CoreToFullSsa.programLink core).callee id = some (callee, pc))
-    (call : DirectCallCode (CoreToFullSsa.programLink core) id before.currentModule
+    (built : CoreToFullSsa.program (funIndex := none) core external = some program)
+    (found : (CoreToFullSsa.programLink (funIndex := none) core).callee id = some (callee, pc))
+    (call : DirectCallCode (CoreToFullSsa.programLink (funIndex := none) core) id before.currentModule
       callee.mod_atom.val pc callee.fun_atom.val arguments.length
       (arguments.map (CoreToFullSsa.operand callerCode.entry.params.val)) mode actual)
     (stepAt : execTerm runtime program before actual = .next trace after)
@@ -121,9 +121,9 @@ theorem CheckedActivation.enter_direct_instruction
     {callerFacts calleeFacts : alloc.vec.Vec witness.ValFact} {defs : Slice opt.cfg.DefSite}
     {destinations arguments : alloc.vec.Vec ssa.ValId} {failure : Option ssa.BlockId}
     (active : CheckedActivation callerCode callerFacts.deref defs before)
-    (built : CoreToFullSsa.program core external = some program)
-    (link : callerCode.link = CoreToFullSsa.programLink core)
-    (found : (CoreToFullSsa.programLink core).callee id = some (callee, pc))
+    (built : CoreToFullSsa.program (funIndex := none) core external = some program)
+    (link : callerCode.link = CoreToFullSsa.programLink (funIndex := none) core)
+    (found : (CoreToFullSsa.programLink (funIndex := none) core).callee id = some (callee, pc))
     (inModule : before.currentModule = caller.mod_atom.val)
     (verified : ssa.verify.verify_code caller = ok 0#u8)
     (codeFit : instructionCount caller.blocks.val < 2 ^ 32)
@@ -294,9 +294,9 @@ theorem CheckedFactTable.enter_direct_tail
     {arguments : alloc.vec.Vec ssa.ValId}
     (checked : CheckedFactTable core facts fi f table defs)
     (active : CheckedActivation code table.deref defs.deref before)
-    (built : CoreToFullSsa.program core external = some program)
-    (link : code.link = CoreToFullSsa.programLink core) (resolve : code.resolve = fun _ => none)
-    (found : (CoreToFullSsa.programLink core).callee id = some (callee, pc))
+    (built : CoreToFullSsa.program (funIndex := none) core external = some program)
+    (link : code.link = CoreToFullSsa.programLink (funIndex := none) core) (resolve : code.resolve = fun _ => none)
+    (found : (CoreToFullSsa.programLink (funIndex := none) core).callee id = some (callee, pc))
     (verified : ssa.verify.verify_code f = ok 0#u8)
     (codeFit : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)

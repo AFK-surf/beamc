@@ -25,9 +25,9 @@ theorem output_changed : tcoBeforeProg ≠ tcoAfterProg := by
   cases blocks
 
 theorem fixture_checks_of_runs {contract : ProgramPassContract} {plan : witness.ProgramWitness} {source mid target : Program}
-    (before : CoreToFullSsa.program tcoBeforeProg external = some source)
-    (between : CoreToFullSsa.program converted.p external = some mid)
-    (after : CoreToFullSsa.program tcoAfterProg external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) tcoBeforeProg external = some source)
+    (between : CoreToFullSsa.program (funIndex := none) converted.p external = some mid)
+    (after : CoreToFullSsa.program (funIndex := none) tcoAfterProg external = some target)
     (execution : OptimizerPrefix.Execution tcoBeforeProg plan tcoAfterProg tcoExpectedStats)
     (beginRun : opt.opt_begin_checked tcoBeforeProg plan = ok begun)
     (specializeRun : opt.opt_sroa_dualabi converted plan = ok converted)
@@ -66,9 +66,9 @@ theorem fixture_checks_of_runs {contract : ProgramPassContract} {plan : witness.
   exact @OptimizerFinishExample.checked external
 
 theorem fixture_checks {contract : ProgramPassContract} {source mid target : Program}
-    (before : CoreToFullSsa.program tcoBeforeProg external = some source)
-    (between : CoreToFullSsa.program converted.p external = some mid)
-    (after : CoreToFullSsa.program tcoAfterProg external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) tcoBeforeProg external = some source)
+    (between : CoreToFullSsa.program (funIndex := none) converted.p external = some mid)
+    (after : CoreToFullSsa.program (funIndex := none) tcoAfterProg external = some target)
     (execution : OptimizerPrefix.Execution tcoBeforeProg emptyProgramWitness tcoAfterProg tcoExpectedStats) :
     Nonempty (OptimizerPrefix.StaticInput contract execution external) :=
   fixture_checks_of_runs (contract := contract) before between after execution beginEval replaceEval rfl
@@ -86,8 +86,8 @@ theorem self_tail_call_optimizer (contract : ProgramPassContract) :
       opt.wf.check_program tcoAfterProg = ok (.Ok ()) ∧
       ssa.verify.verify_code tcoBeforeFn = ok 0#u8 ∧
       opt.verify_all tcoAfterProg = ok true ∧
-      CoreToFullSsa.program tcoBeforeProg external = some source ∧
-      CoreToFullSsa.program tcoAfterProg external = some target ∧
+      CoreToFullSsa.program (funIndex := none) tcoBeforeProg external = some source ∧
+      CoreToFullSsa.program (funIndex := none) tcoAfterProg external = some target ∧
       ProductionOptStage contract source target := by
   obtain ⟨source, before⟩ := InlineTcoExample.lower_before
   obtain ⟨mid, middle⟩ := InlineTcoExample.lower_after

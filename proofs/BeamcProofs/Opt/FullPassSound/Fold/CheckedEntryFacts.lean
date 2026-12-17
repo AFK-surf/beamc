@@ -107,11 +107,11 @@ theorem ScopedFacts.enter_declared_export
     {core : ssa.SsaProgram} {external : Exports} {facts : opt.facts.Facts}
     {program : Program} {f : ssa.SsaFunction} {base : Nat}
     {code : ReferenceFunctionCode program f base} {m n a : Nat} {id : ssa.FuncId}
-    (built : CoreToFullSsa.program core external = some program)
+    (built : CoreToFullSsa.program (funIndex := none) core external = some program)
     (closed : FoldExternalEntries core external)
     (claims : ExportParameterClaims core facts)
     (resolved : program.exports m n a = .function base)
-    (named : (CoreToFullSsa.programLink core).exportId m n a = some id)
+    (named : (CoreToFullSsa.programLink (funIndex := none) core).exportId m n a = some id)
     (atFunction : core.functions.val[id.val]? = some f)
     {table : alloc.vec.Vec witness.ValFact} (stored : facts.vals.val[id.val]? = some table)
     {args : List FullVal} (process : Process World) :

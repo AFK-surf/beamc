@@ -17,13 +17,13 @@ private theorem linked_receive_pair {core : ssa.SsaProgram} {external : Exports}
     {tables : FullSsa.Program} {rows : Nat → Array Block} {f : ssa.SsaFunction}
     {base row index : Nat} {entry source : ssa.SsaBlock} {instruction : ssa.SsaInstr}
     {body tail : Block}
-    (linked : program core external = some (.extended tables rows))
+    (linked : program (funIndex := none) core external = some (.extended tables rows))
     (member : f ∈ core.functions.val) (placed : CoreToFullSsa.ModuleFunctionAt core f base)
     (entryAt : f.blocks.val.head? = some entry) (sourceAt : f.blocks.val[row]? = some source)
     (present : source.instrs.val[index]? = some instruction) (last : source.instrs.val.length = index + 1)
-    (lowered : instr (.ofProgram core) f base entry.params.val instruction (CoreToFullSsa.programLink core) =
+    (lowered : instr (.ofProgram core) f base entry.params.val instruction (CoreToFullSsa.programLink (funIndex := none) core) =
       some body)
-    (loweredTail : termBlock f base entry.params.val source.term (CoreToFullSsa.programLink core) = some tail) :
+    (loweredTail : termBlock f base entry.params.val source.term (CoreToFullSsa.programLink (funIndex := none) core) = some tail) :
     let p := Program.extended tables rows
     let pc := CoreToFullSsa.blockPc f base row + index
     p.fetch ⟨f.mod_atom.val, pc⟩ = some body ∧ p.fetch ⟨f.mod_atom.val, pc + 1⟩ = some tail := by
@@ -45,7 +45,7 @@ theorem linked_recv_peek {core : ssa.SsaProgram} {external : Exports}
     {base row index : Nat} {entry source : ssa.SsaBlock}
     {message flag : ssa.ValId} {available absent : ssa.BlockId}
     {availableArgs absentArgs : alloc.vec.Vec ssa.ValId} {onMessage onEmpty : FullSsa.Edge}
-    (linked : program core external = some (.extended tables rows))
+    (linked : program (funIndex := none) core external = some (.extended tables rows))
     (member : f ∈ core.functions.val) (placed : CoreToFullSsa.ModuleFunctionAt core f base)
     (entryAt : f.blocks.val.head? = some entry) (sourceAt : f.blocks.val[row]? = some source)
     (present : source.instrs.val[index]? = some (.RecvPeek message flag))
@@ -72,7 +72,7 @@ theorem linked_recv_wait {core : ssa.SsaProgram} {external : Exports}
     {base row index : Nat} {entry source : ssa.SsaBlock} {resume : ssa.BlockId}
     {resumeArgs : alloc.vec.Vec ssa.ValId} {resumeEdge : FullSsa.Edge}
     {instruction : ssa.SsaInstr} {body : Block}
-    (linked : program core external = some (.extended tables rows))
+    (linked : program (funIndex := none) core external = some (.extended tables rows))
     (member : f ∈ core.functions.val) (placed : CoreToFullSsa.ModuleFunctionAt core f base)
     (entryAt : f.blocks.val.head? = some entry) (sourceAt : f.blocks.val[row]? = some source)
     (present : source.instrs.val[index]? = some instruction) (last : source.instrs.val.length = index + 1)
@@ -99,7 +99,7 @@ extended link. The skip keeps the scan, while removal delivers a message. -/
 theorem linked_recv_update {core : ssa.SsaProgram} {external : Exports}
     {tables : FullSsa.Program} {rows : Nat → Array Block} {f : ssa.SsaFunction}
     {base row index : Nat} {source : ssa.SsaBlock} {instruction : ssa.SsaInstr} {op : Prim}
-    (linked : program core external = some (.extended tables rows))
+    (linked : program (funIndex := none) core external = some (.extended tables rows))
     (member : f ∈ core.functions.val) (placed : CoreToFullSsa.ModuleFunctionAt core f base)
     (sourceAt : f.blocks.val[row]? = some source)
     (present : source.instrs.val[index]? = some instruction)

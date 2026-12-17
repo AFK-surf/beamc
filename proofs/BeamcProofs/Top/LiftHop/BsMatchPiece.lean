@@ -69,7 +69,7 @@ compacted terminator is the emitted one with block ids renumbered by `ids`, whic
 reachable emitted block to its dense rank. -/
 theorem MatchPiecePlacement.fetch_terminal {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : Frame}
     (piece : MatchPiecePlacement core s t) {program : LiftSsaExt.Program} {external : Exports}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program (funIndex := funIndex) core external = some program)
     (located : CoreToFullSsa.ModuleFunctionAt core piece.site.fn piece.site.base)
     (fits : piece.site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val) {i : Nat}
     (width : piece.original.instrs.val.length = piece.prefixRow.instrs.val.length + i) :
@@ -80,7 +80,7 @@ theorem MatchPiecePlacement.fetch_terminal {core : ssa.SsaProgram} [BeamcProofs.
         ∃ id : U32, ids.val[j]? = some id ∧
           id.val = LiftNumbering.reachableRank piece.site.visited.val j) ∧
       LiftSsaExt.termBlock piece.site.fn piece.site.base piece.site.entry.params.val piece.row.term
-        (CoreToFullSsa.programLink core) = some tail ∧
+        (CoreToFullSsa.programLink (funIndex := funIndex) core) = some tail ∧
       program.fetch { t.point with pc := t.point.pc + i } = some tail := by
   obtain ⟨visited, ids, _, visitedWidth, _, _, reachable, _, retained⟩ :=
     LiftLayout.compacted_retained_block fits piece.site.lifted.compaction

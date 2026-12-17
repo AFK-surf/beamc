@@ -657,28 +657,28 @@ theorem witnessJump_merge_blocks_run :
 
 private theorem witnessJump_lowered :
     ∃ source : Program,
-      CoreToFullSsa.program witnessJumpProg witnessEmptyExports = some source ∧
+      CoreToFullSsa.program (funIndex := none) witnessJumpProg witnessEmptyExports = some source ∧
       source.blocks 0 =
         #[.control (.condBr (.constant (.bool true)) { target := 1 } { target := 1 }),
           .prim ⟨.move, [.constant (.int 42)], [CoreToFullSsa.slot [] 0#u32], none⟩,
           .control (.retMany [CoreToFullSsa.operand [] 0#u32])] ∧
       witnessJumpCall.ValidFor source ∧
       witnessJumpCall.entry source = some ⟨0, 0⟩ := by
-  have hSome : (CoreToFullSsa.program witnessJumpProg witnessEmptyExports).isSome = true := rfl
-  let source := (CoreToFullSsa.program witnessJumpProg witnessEmptyExports).get hSome
+  have hSome : (CoreToFullSsa.program (funIndex := none) witnessJumpProg witnessEmptyExports).isSome = true := rfl
+  let source := (CoreToFullSsa.program (funIndex := none) witnessJumpProg witnessEmptyExports).get hSome
   refine ⟨source, (Option.some_get hSome).symm, rfl, (fun _ h => by cases h), rfl⟩
 
 private theorem witnessMerged_lowered :
     ∃ target : Program,
-      CoreToFullSsa.program witnessMergedProg witnessEmptyExports = some target ∧
+      CoreToFullSsa.program (funIndex := none) witnessMergedProg witnessEmptyExports = some target ∧
       (target.blocks 0)[0]? =
         some (.prim ⟨.move, [.constant (.int 42)], [CoreToFullSsa.slot [] 0#u32], none⟩) ∧
       (target.blocks 0)[1]? =
         some (.control (.retMany [CoreToFullSsa.operand [] 0#u32])) ∧
       witnessJumpCall.ValidFor target ∧
       witnessJumpCall.entry target = some ⟨0, 0⟩ := by
-  have hSome : (CoreToFullSsa.program witnessMergedProg witnessEmptyExports).isSome = true := rfl
-  let target := (CoreToFullSsa.program witnessMergedProg witnessEmptyExports).get hSome
+  have hSome : (CoreToFullSsa.program (funIndex := none) witnessMergedProg witnessEmptyExports).isSome = true := rfl
+  let target := (CoreToFullSsa.program (funIndex := none) witnessMergedProg witnessEmptyExports).get hSome
   refine ⟨target, (Option.some_get hSome).symm, rfl, rfl, (fun _ h => by cases h), rfl⟩
 
 private theorem u32_add_one_val {x y : U32} (h : (x + 1#u32 : Result U32) = ok y) :
@@ -754,8 +754,8 @@ theorem witnessJump_merge_blocks_nonreflexive_closed_loop
     {World : Type} (runtime : Runtime World) (process : Process World) :
     ∃ (source target : Program),
       opt.rewrite.merge_blocks witnessJumpFn = ok (1#u32, witnessMergedFn) ∧
-      CoreToFullSsa.program witnessJumpProg witnessEmptyExports = some source ∧
-      CoreToFullSsa.program witnessMergedProg witnessEmptyExports = some target ∧
+      CoreToFullSsa.program (funIndex := none) witnessJumpProg witnessEmptyExports = some source ∧
+      CoreToFullSsa.program (funIndex := none) witnessMergedProg witnessEmptyExports = some target ∧
       source ≠ target ∧
       witnessJumpCall.ValidFor target ∧
       witnessJumpCall.entry target = some ⟨0, 0⟩ ∧

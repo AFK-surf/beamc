@@ -54,7 +54,7 @@ variable (appended : fs.val = p.functions.val ++ [w]) (ident : w.id.val = p.func
 include appended ident
 
 theorem callee_append {id : ssa.FuncId} {x : ssa.SsaFunction × Nat}
-    (found : (programLink p).callee id = some x) : (programLink { p with functions := fs }).callee id = some x := by
+    (found : (programLink (funIndex := none) p).callee id = some x) : (programLink (funIndex := none) { p with functions := fs }).callee id = some x := by
   simp only [programLink] at found ⊢
   unfold callee at found ⊢
   cases row : p.functions.val[id.val]? with
@@ -71,7 +71,7 @@ theorem callee_append {id : ssa.FuncId} {x : ssa.SsaFunction × Nat}
 no new capture count. -/
 theorem append_link_extends (worker : w.conv = .UnboxedWorker)
     (captures : ∀ idx, (captureCounts { p with functions := fs }).lookup idx = (captureCounts p).lookup idx) :
-    LinkExtends (programLink p) (programLink { p with functions := fs }) where
+    LinkExtends (programLink (funIndex := none) p) (programLink (funIndex := none) { p with functions := fs }) where
   callee := fun _ _ found => callee_append appended ident found
   exportId := rfl
   funs := by
@@ -88,16 +88,16 @@ variable {p : ssa.SsaProgram} {fs : alloc.vec.Vec ssa.SsaFunction} {w : ssa.SsaF
 
 /-- **Every module lowers to its old code followed by the appended code.** -/
 theorem append_moduleCode (appended : fs.val = p.functions.val ++ [w])
-    (ext : LinkExtends (programLink p) (programLink { p with functions := fs }))
-    {m : Nat} {code : Array Block} (lowered : moduleCode p (programLink p) m = some (m, code))
+    (ext : LinkExtends (programLink (funIndex := none) p) (programLink (funIndex := none) { p with functions := fs }))
+    {m : Nat} {code : Array Block} (lowered : moduleCode p (programLink (funIndex := none) p) m = some (m, code))
     {body : Array Block}
     (workerLowered : w.mod_atom.val = m →
-      function w (appendBase p m) (fun _ => none) (programLink { p with functions := fs }) = some body) :
-    moduleCode { p with functions := fs } (programLink { p with functions := fs }) m =
+      function w (appendBase p m) (fun _ => none) (programLink (funIndex := none) { p with functions := fs }) = some body) :
+    moduleCode { p with functions := fs } (programLink (funIndex := none) { p with functions := fs }) m =
       some (m, code ++ if w.mod_atom.val = m then body else #[]) := by
   unfold moduleCode at lowered ⊢
   simp only at lowered ⊢
-  cases run : (moduleLayout p m).mapM (fun (f, b) => function f b (fun _ => none) (programLink p)) with
+  cases run : (moduleLayout p m).mapM (fun (f, b) => function f b (fun _ => none) (programLink (funIndex := none) p)) with
   | none => simp [run] at lowered
   | some members =>
     simp only [run, Option.bind_eq_bind, Option.bind_some, Option.pure_def, Option.some.injEq,
@@ -118,12 +118,12 @@ theorem program_append (appended : fs.val = p.functions.val ++ [w]) (ident : w.i
     (worker : w.conv = .UnboxedWorker)
     (captures : ∀ idx, (captureCounts { p with functions := fs }).lookup idx = (captureCounts p).lookup idx)
     (module : ∃ f ∈ p.functions.val, f.mod_atom = w.mod_atom)
-    (exportsKnown : ∀ m n a id, (programLink p).exportId m n a = some id → id.val ≠ w.id.val)
+    (exportsKnown : ∀ m n a id, (programLink (funIndex := none) p).exportId m n a = some id → id.val ≠ w.id.val)
     {body : Array Block}
     (workerLowered : function w (appendBase p w.mod_atom.val) (fun _ => none)
-      (programLink { p with functions := fs }) = some body)
-    {external : Exports} {source : Program} (lowered : program p external = some source) :
-    ∃ target, program { p with functions := fs } external = some target ∧
+      (programLink (funIndex := none) { p with functions := fs }) = some body)
+    {external : Exports} {source : Program} (lowered : program (funIndex := none) p external = some source) :
+    ∃ target, program (funIndex := none) { p with functions := fs } external = some target ∧
       target.exports = source.exports ∧ target.funs = source.funs ∧ target.atomTable = source.atomTable ∧
       ∀ (m pc : Nat) (blk : Block), (source.blocks m)[pc]? = some blk → (target.blocks m)[pc]? = some blk := by
   have ext := append_link_extends appended ident worker captures
@@ -139,20 +139,20 @@ theorem program_append (appended : fs.val = p.functions.val ++ [w]) (ident : w.i
         exact List.mem_map.mpr ⟨f, member, by rw [same]⟩
     · exact .inl
   unfold program at lowered ⊢
-  cases runs : ((p.functions.val.map (·.mod_atom.val)).eraseDups).mapM (moduleCode p (programLink p)) with
+  cases runs : ((p.functions.val.map (·.mod_atom.val)).eraseDups).mapM (moduleCode p (programLink (funIndex := none) p)) with
   | none => simp [runs] at lowered
   | some codes =>
     simp only [runs, Option.bind_eq_bind, Option.bind_some, Option.pure_def, Option.some.injEq] at lowered
     subst lowered
     have perModule : ∀ m, m ∈ ((p.functions.val.map (·.mod_atom.val)).eraseDups) →
-        ∃ code, moduleCode p (programLink p) m = some (m, code) ∧ codes.lookup m = some code ∧
-          moduleCode { p with functions := fs } (programLink { p with functions := fs }) m =
+        ∃ code, moduleCode p (programLink (funIndex := none) p) m = some (m, code) ∧ codes.lookup m = some code ∧
+          moduleCode { p with functions := fs } (programLink (funIndex := none) { p with functions := fs }) m =
             some (m, code ++ if w.mod_atom.val = m then body else #[]) := by
       intro m member
       obtain ⟨code, built, found⟩ := (moduleCode_lookup runs m).1 member
       exact ⟨code, built, found, append_moduleCode appended ext built (fun same => same ▸ workerLowered)⟩
     obtain ⟨codes', runs'⟩ := mapM_some_of_forall (f := moduleCode { p with functions := fs }
-        (programLink { p with functions := fs })) (xs := (fs.val.map (·.mod_atom.val)).eraseDups) (by
+        (programLink (funIndex := none) { p with functions := fs })) (xs := (fs.val.map (·.mod_atom.val)).eraseDups) (by
       intro m member
       obtain ⟨code, _, _, built⟩ := perModule m ((sameMods m).mp member)
       exact ⟨_, built⟩)
@@ -160,7 +160,7 @@ theorem program_append (appended : fs.val = p.functions.val ++ [w]) (ident : w.i
     refine ⟨_, rfl, ?_, ext.funs, rfl, ?_⟩
     · funext m n a
       simp only [ext.exportId]
-      cases found : (programLink p).exportId m n a with
+      cases found : (programLink (funIndex := none) p).exportId m n a with
       | none => rfl
       | some id =>
         simp only

@@ -118,7 +118,7 @@ theorem boot_pending {core : ssa.SsaProgram} [ProgOf core] {f : ssa.SsaFunction}
     (fits : lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {external : Exports} {program : LiftSsaExt.Program}
     (projected : LiftSsaExt.program core external funIndex = some program)
-    {base : Nat} (linked : (CoreToFullSsa.programLink core).callee f.id = some (f, base))
+    {base : Nat} (linked : (CoreToFullSsa.programLink (funIndex := none) core).callee f.id = some (f, base))
     (placed : CoreToFullSsa.ModuleFunctionAt core f base)
     {context : Frontend.Context} (sameModule : context.module = lifted.input.m)
     (functionMod : context.modAtom = f.mod_atom.val)

@@ -21,7 +21,7 @@ structure FoldRemoveMergeRegion (input output : ssa.SsaProgram) (fi : Usize)
   count : U32
   merge : opt.rewrite.merge_blocks foldRemove.compacted = ok (count, merged)
   installed : output = {pruned with functions := pruned.functions.set fi merged}
-  targetLowered : CoreToFullSsa.program output external = some target
+  targetLowered : CoreToFullSsa.program (funIndex := none) output external = some target
   /-- The verifier facts of the function `remove_unreachable` starts from; the merge input's
   facts follow by `prune_preserves`. -/
   selectedFacts : BeamcProofs.Opt.Preserve.VerifiedFacts foldRemove.selected

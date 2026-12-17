@@ -23,7 +23,7 @@ open BeamcProofs.Top BeamcProofs.Top.F0.RunData
 
 /-- The F0 run's FunT index table is empty: F0's one module has an empty FunT (read off the run's
 data, `stF0_program`), so the plan `lift_prepare` builds from it indexes no lambda
-(`funIndexOf_empty`). It does not use `CompileSpec.funIndex_empty`, which holds only before the
+(`funIndexOf_empty`). It does not use the deleted CompileSpec lemma that the FunT table is empty, which held only before the
 switch that admits `make_fun3`. -/
 theorem f0_funIndex_empty {plan : BeamcCore.Lift.ssa.program.LiftPlan} {enc : CompiledTables}
     {img obj : Image} {prod : Production}

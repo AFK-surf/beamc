@@ -64,7 +64,7 @@ theorem lookup_eq_of_keys {xs ys : List (Nat × Nat)}
 
 /-- **Capture counts of a lowered program are consistent.** -/
 theorem capture_consistent_of_lowering {p : ssa.SsaProgram} {external : Exports} {source : Program}
-    (lowered : program p external = some source) : CaptureConsistent p := by
+    (lowered : program (funIndex := none) p external = some source) : CaptureConsistent p := by
   have origin : ∀ {k n}, (k, n) ∈ captureCounts p → ∃ f ∈ p.functions.val, ∃ b ∈ f.blocks.val,
       ∃ (d : ssa.ValId) (id : ssa.FuncId) (free : alloc.vec.Vec ssa.ValId),
         ssa.SsaInstr.MakeFun d id free ∈ b.instrs.val ∧ id.val = k ∧ free.val.length = n := by
@@ -181,7 +181,7 @@ theorem AppliedOne.wrapper_lowering (out : AppliedOne p q fi arity) (fits : p.fu
     (entryArity : ∀ entry, out.original.blocks.val[0]? = some entry →
       entry.params.val.length = out.original.param_types.val.length ∧ entry.params.val.length < 2 ^ 32)
     (registers : RegisterParams out.original) (base : Nat) :
-    ∃ code, function out.wrapper base (fun _ => none) (programLink { p with functions := out.installed }) =
+    ∃ code, function out.wrapper base (fun _ => none) (programLink (funIndex := none) { p with functions := out.installed }) =
       some code := by
   have wid : (UScalar.cast .U32 p.functions.len).val = p.functions.val.length := by
     rw [UScalar.cast_val_eq]
@@ -221,12 +221,12 @@ theorem AppliedOne.wrapper_lowering (out : AppliedOne p q fi arity) (fits : p.fu
 whose entry parameters match its parameter types and pass in registers.
 The capture counts of the lowered input are consistent. -/
 theorem AppliedOne.installed_lowering (out : AppliedOne p q fi arity) (fits : p.functions.val.length < 2 ^ 32)
-    (exportsKnown : ∀ m n a id, (programLink p).exportId m n a = some id → id.val < p.functions.val.length)
+    (exportsKnown : ∀ m n a id, (programLink (funIndex := none) p).exportId m n a = some id → id.val < p.functions.val.length)
     (entryArity : ∀ entry, out.original.blocks.val[0]? = some entry →
       entry.params.val.length = out.original.param_types.val.length ∧ entry.params.val.length < 2 ^ 32)
     (registers : RegisterParams out.original)
-    {external : Exports} {source : Program} (lowered : program p external = some source) :
-    ∃ target, program { p with functions := out.installed } external = some target := by
+    {external : Exports} {source : Program} (lowered : program (funIndex := none) p external = some source) :
+    ∃ target, program (funIndex := none) { p with functions := out.installed } external = some target := by
   obtain ⟨middle, middleLowered, _⟩ := out.appended_lowering fits exportsKnown lowered
   obtain ⟨header, ident⟩ := out.wrapper_header
   have replacedLowers := program_replace out.original_at_appended header ident

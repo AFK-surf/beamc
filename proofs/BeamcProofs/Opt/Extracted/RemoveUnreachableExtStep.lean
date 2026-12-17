@@ -25,8 +25,8 @@ variable {p q : ssa.SsaProgram} {fi : Usize}
   {layout : Layout f f'} {hwf : RuProgramWf p fi external}
   {hfi : p.functions.val[fi.val]? = some f}
   {hq : q = { p with functions := p.functions.set fi f' }}
-  {hsrc : CoreToFullSsa.program p external = some source}
-  {htgt : CoreToFullSsa.program q external = some target}
+  {hsrc : CoreToFullSsa.program (funIndex := none) p external = some source}
+  {htgt : CoreToFullSsa.program (funIndex := none) q external = some target}
 
 /-- Unified step handler for any `.ext` frame (outside function `fi`). -/
 theorem ru_ext_step {World : Type} (runtime : Runtime World)

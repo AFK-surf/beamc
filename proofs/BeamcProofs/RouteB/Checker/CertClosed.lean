@@ -28,11 +28,11 @@ open BeamcProofs.Refine.FrameTargets (localTargets callTargets)
 the interval of a placed function, its static targets stay in that interval, and its local calls
 go to link entries of the module. -/
 theorem source_row_targets {input : ssa.SsaProgram} {external : Exports} {source : FullSsa.Program}
-    (before : programExt input external = some source) {m p : Nat} {row : FullSsa.Block}
+    (before : programExt (funIndex := none) input external = some source) {m p : Nat} {row : FullSsa.Block}
     (read : (source.blocks m)[p]? = some row) :
     ∃ g base, (g, base) ∈ moduleLayout input m ∧ base ≤ p ∧ p < fend (g, base) ∧
       (∀ t ∈ localTargets p row, base ≤ t ∧ t < fend (g, base)) ∧
-      ∀ t ∈ callTargets row, CalleeEntry (programLink input) m t := by
+      ∀ t ∈ callTargets row, CalleeEntry (programLink (funIndex := none) input) m t := by
   obtain ⟨g, base, old, -, moduleEq, location, oldLink, -, low, cell⟩ :=
     programExt_pc_origin before read
   subst moduleEq
@@ -93,7 +93,7 @@ theorem findEntry_mem {l : List (ssa.SsaFunction × Nat)} {id : ssa.FuncId} {pc 
   · cases hx
 
 theorem calleeEntry_point {input : ssa.SsaProgram} {m t : Nat}
-    (h : CalleeEntry (programLink input) m t) : EntryPoint input ⟨m, t⟩ := by
+    (h : CalleeEntry (programLink (funIndex := none) input) m t) : EntryPoint input ⟨m, t⟩ := by
   obtain ⟨cid, g, found, rfl⟩ := h
   change (do
     let f ← input.functions.val[cid.val]?
@@ -110,7 +110,7 @@ theorem calleeEntry_point {input : ssa.SsaProgram} {m t : Nat}
     exact .inl (findEntry_mem hpc)
 
 theorem funs_point {input : ssa.SsaProgram} {m index : Nat} {e : LocalFunEntry}
-    (h : (programLink input).funs m index = some e) : EntryPoint input ⟨m, e.pc⟩ := by
+    (h : (programLink (funIndex := none) input).funs m index = some e) : EntryPoint input ⟨m, e.pc⟩ := by
   -- Without the FunT index table the reference closure table is empty (fail-closed, `FUNINDEX-TOP`).
   cases (show (none : Option LocalFunEntry) = some e from h)
 
@@ -144,7 +144,7 @@ theorem funs_point_with {input : ssa.SsaProgram}
 /-- **The entries of a lowered program are entry points**, given that external exports name only
 modules with no function of the program. -/
 theorem entries_points {input : ssa.SsaProgram} {external : Exports} {source : FullSsa.Program}
-    (before : programExt input external = some source)
+    (before : programExt (funIndex := none) input external = some source)
     (externalOut : ∀ m n a pc, external m n a = .function pc → moduleLayout input m = []) :
     BeamcProofs.Refine.FrameTargets.Entries (EntryPoint input) source where
   exports := by
@@ -197,7 +197,7 @@ theorem cert_closed {input optimized : ssa.SsaProgram} {external : Exports}
     {source : FullSsa.Program} (runtime : Runtime World)
     (paired : List.Forall₂ SameFunctionHeader input.functions.val optimized.functions.val)
     (nonempty' : ∀ g ∈ optimized.functions.val, 0 < g.blocks.val.length) (ids : CertIds input)
-    (before : programExt input external = some source)
+    (before : programExt (funIndex := none) input external = some source)
     (externalOut : ∀ m n a pc, external m n a = .function pc → moduleLayout input m = [])
     (i : Nat) {frame : Frame} {process : Process World} {tr : Trace} {frame' : Frame}
     {pushed : List Continuation} {process' : Process World}
@@ -297,14 +297,14 @@ def Unchanged (input optimized : ssa.SsaProgram) (i : Nat) : Prop :=
 
 /-- Every PC in a placed function's interval has a row. -/
 theorem row_exists {input : ssa.SsaProgram} {external : Exports} {source : FullSsa.Program}
-    (before : programExt input external = some source) {m : Nat} {g : ssa.SsaFunction}
+    (before : programExt (funIndex := none) input external = some source) {m : Nat} {g : ssa.SsaFunction}
     {base p : Nat} (placed : (g, base) ∈ moduleLayout input m) (low : base ≤ p)
     (high : p < fend (g, base)) : ∃ row, (source.blocks m)[p]? = some row := by
   obtain ⟨inProgram, moduleEq⟩ := placed_member' placed
   dsimp only at inProgram moduleEq
   subst moduleEq
   obtain ⟨code, link, names⟩ := programExt_function_code before inProgram placed
-  have sized := extMember_sized input (programLink input) g base code.compiled (by
+  have sized := extMember_sized input (programLink (funIndex := none) input) g base code.compiled (by
     have run := code.lowered
     rw [link, names] at run
     exact run)
@@ -331,8 +331,8 @@ theorem paired_mem_rev {l l' : List ssa.SsaFunction} (paired : List.Forall₂ Sa
 theorem cert_rows {input optimized : ssa.SsaProgram} (parts : CertParts input optimized)
     (nonempty' : ∀ g ∈ optimized.functions.val, 0 < g.blocks.val.length) (ids : CertIds input)
     {external external' : Exports} {source target : FullSsa.Program}
-    (before : programExt input external = some source)
-    (after : programExt optimized external' = some target) {i : Nat}
+    (before : programExt (funIndex := none) input external = some source)
+    (after : programExt (funIndex := none) optimized external' = some target) {i : Nat}
     (same : Unchanged input optimized i) {frame : Frame}
     (own : Owned (certLayout input optimized) (certOwner input optimized) i frame) :
     (target.blocks frame.point.modAtom)[certLayout input optimized frame.point.modAtom frame.point.pc]? =
@@ -382,7 +382,7 @@ theorem cert_rows {input optimized : ssa.SsaProgram} (parts : CertParts input op
 theorem cert_checked {input optimized : ssa.SsaProgram} (parts : CertParts input optimized)
     (nonempty' : ∀ g ∈ optimized.functions.val, 0 < g.blocks.val.length)
     {external : Exports} {source : FullSsa.Program}
-    (before : programExt input external = some source) {i : Nat}
+    (before : programExt (funIndex := none) input external = some source) {i : Nat}
     (same : Unchanged input optimized i) {frame : Frame} {row : FullSsa.Block}
     (own : Owned (certLayout input optimized) (certOwner input optimized) i frame)
     (read : (source.blocks frame.point.modAtom)[frame.point.pc]? = some row) :
@@ -406,8 +406,8 @@ optimization whose lowered programs are `source` and `target`. -/
 theorem cert_relocParts {input optimized : ssa.SsaProgram} (parts : CertParts input optimized)
     (nonempty' : ∀ g ∈ optimized.functions.val, 0 < g.blocks.val.length) (ids : CertIds input)
     (runtime : Runtime World) {external external' : Exports} {source target : FullSsa.Program}
-    (before : programExt input external = some source)
-    (after : programExt optimized external' = some target)
+    (before : programExt (funIndex := none) input external = some source)
+    (after : programExt (funIndex := none) optimized external' = some target)
     (externalOut : ∀ m n a pc, external m n a = .function pc → moduleLayout input m = [])
     {i : Nat} (same : Unchanged input optimized i) :
     BeamcProofs.RouteB.Checker.RelocParts runtime target source (certLayout input optimized)
@@ -428,8 +428,8 @@ theorem certLayout_empty {input optimized : ssa.SsaProgram} {m : Nat}
 their code addresses, the atom table is the same. -/
 theorem cert_tables {input optimized : ssa.SsaProgram} (parts : CertParts input optimized)
     {external : Exports} {source target : FullSsa.Program}
-    (before : programExt input external = some source)
-    (after : programExt optimized external = some target)
+    (before : programExt (funIndex := none) input external = some source)
+    (after : programExt (funIndex := none) optimized external = some target)
     (externalOut : ∀ m n a pc, external m n a = .function pc → moduleLayout input m = []) :
     target.exports = (certLayout input optimized).exports source.exports ∧
       target.funs = (certLayout input optimized).closures source.funs ∧
@@ -443,7 +443,7 @@ theorem cert_tables {input optimized : ssa.SsaProgram} (parts : CertParts input 
     funext m n a
     unfold PcLayout.exports
     rw [parts.exportIds]
-    cases found : (programLink input).exportId m n a with
+    cases found : (programLink (funIndex := none) input).exportId m n a with
     | some id =>
       simp only [found]
       rw [certLayout_findEntry parts.paired parts.nonempty m id]

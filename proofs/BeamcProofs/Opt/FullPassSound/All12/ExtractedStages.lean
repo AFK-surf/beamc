@@ -59,8 +59,8 @@ theorem ProductionOptStage.ofNativeTco {contract : ProgramPassContract}
     {p q : ssa.SsaProgram} {fi : Usize} {before after : opt.facts.Facts} {count : U32}
     (run : opt.tco.tco p fi before = ok (count, q, after))
     {external : Exports} {source target : FullSsa.Program}
-    (sourceLink : CoreToFullSsa.program p external = some source)
-    (targetLink : CoreToFullSsa.program q external = some target)
+    (sourceLink : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (targetLink : CoreToFullSsa.program (funIndex := none) q external = some target)
     (boundary : StageBoundary source target)
     (links : ∀ {World : Type} (runtime : Runtime World),
       contract runtime → source.RuntimeLinked runtime →
@@ -183,8 +183,8 @@ theorem ProductionOptStage.ofBsmConcrete {contract : ProgramPassContract}
     {external : Exports} {source target : FullSsa.Program}
     (selected : p.functions.val[fi.val]? = some before)
     (run : BsmExt.opt.bsm.hoist_starts before facts fi = ok (n, after, next))
-    (sourceLink : CoreToFullSsa.program p external = some source)
-    (targetLink : CoreToFullSsa.program (Pipeline.replaceFunction p fi after) external = some target)
+    (sourceLink : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (targetLink : CoreToFullSsa.program (funIndex := none) (Pipeline.replaceFunction p fi after) external = some target)
     (hinitWf : Bsm.HoistProgramInitWf p fi before external)
     (hcoreWf : Bsm.SsaFuncCoreWf before)
     (hvtAll : ∀ {f g fx gx h} (edit : Bsm.Hoist f g fx gx fi h),
@@ -200,7 +200,7 @@ theorem ProductionOptStage.ofBsmConcrete {contract : ProgramPassContract}
         call.ValidFor source →
         call.entry target = some t → call.entry source = some s →
         ∀ fn, Bsm.HoistChain before fi fn →
-          ∃ code pt, CoreToFullSsa.program (Pipeline.replaceFunction p fi fn) external = some code ∧
+          ∃ code pt, CoreToFullSsa.program (funIndex := none) (Pipeline.replaceFunction p fi fn) external = some code ∧
             call.entry code = some pt) :
     ProductionOptStage contract source target :=
   .ofRefines boundary
@@ -212,7 +212,7 @@ theorem ProductionOptStage.ofBsmConcrete {contract : ProgramPassContract}
       (fun {World} runtime valid linked call process {t s} validCall ht hs => by
         have hproj := projs runtime valid linked call process validCall ht hs
         let prog (fn : ssa.SsaFunction) : FullSsa.Program :=
-          (CoreToFullSsa.program (Pipeline.replaceFunction p fi fn) external).getD source
+          (CoreToFullSsa.program (funIndex := none) (Pipeline.replaceFunction p fi fn) external).getD source
         let init (fn : ssa.SsaFunction) : State World :=
           State.initial ((call.entry (prog fn)).getD s) process call.args
         have hprogB : prog before = source := by
@@ -261,8 +261,8 @@ theorem ProductionOptStage.ofBsmVerified {contract : ProgramPassContract}
     {external : Exports} {source target : FullSsa.Program}
     (selected : p.functions.val[fi.val]? = some before)
     (run : BsmExt.opt.bsm.hoist_starts before facts fi = ok (n, after, next))
-    (sourceLink : CoreToFullSsa.program p external = some source)
-    (targetLink : CoreToFullSsa.program (Pipeline.replaceFunction p fi after) external = some target)
+    (sourceLink : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (targetLink : CoreToFullSsa.program (funIndex := none) (Pipeline.replaceFunction p fi after) external = some target)
     (hverify : ssa.verify.verify_code before = ok 0#u8)
     (hvalTypesBound : before.val_types.val.length < 2 ^ 31)
     (hinstrBound : (before.blocks.val.map (fun blk => blk.instrs.val.length)).sum < 2 ^ 32)
@@ -296,7 +296,7 @@ theorem ProductionOptStage.ofBsmVerified {contract : ProgramPassContract}
         call.ValidFor source →
         call.entry target = some t → call.entry source = some s →
         ∀ fn, Bsm.HoistChain before fi fn →
-          ∃ code pt, CoreToFullSsa.program (Pipeline.replaceFunction p fi fn) external = some code ∧
+          ∃ code pt, CoreToFullSsa.program (funIndex := none) (Pipeline.replaceFunction p fi fn) external = some code ∧
             call.entry code = some pt) :
     ProductionOptStage contract source target :=
   ProductionOptStage.ofBsmConcrete selected run sourceLink targetLink hinitWf
@@ -532,7 +532,7 @@ theorem ProductionOptStage.ofUnboxScalarOnProjection {contract : ProgramPassCont
     (program : ssa.SsaProgram → FullSsa.Program) (external : Exports)
     (boundary : StageBoundary (program p) (program q))
     (projection : ∀ stages : UnboxScalar.Sequence p q fi facts next count,
-      CoreToFullSsa.program stages.ints external = some (program stages.ints))
+      CoreToFullSsa.program (funIndex := none) stages.ints external = some (program stages.ints))
     (conversion : ∀ stages : UnboxScalar.Sequence p q fi facts next count,
       UnboxScalar.NoConversion stages.ints fi stages.intFacts)
     (squareRoot : ∀ stages : UnboxScalar.Sequence p q fi facts next count,
@@ -600,8 +600,8 @@ theorem ProductionOptStage.ofEscapeApplyWithLive (contract : ProgramPassContract
     {live : Slice Bool} {stats : opt.escape.EscapeStats}
     (run : opt.escape.apply_with_live p fx hints claims live = ok (stats, q))
     {external : Exports} {source target : FullSsa.Program}
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program q external = some target) :
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) q external = some target) :
     ProductionOptStage contract source target := by
   have same : source = target := by
     rw [EscapeFlags.program_projection (EscapeFlags.apply_with_live_rows run).1 external, after] at before
@@ -615,8 +615,8 @@ theorem ProductionOptStage.ofEscapeSanitizeFlags (contract : ProgramPassContract
     {claims : Slice witness.NoEscapeParam} {count : U32}
     (run : opt.escape.sanitize_flags p fx claims = ok (count, q))
     {external : Exports} {source target : FullSsa.Program}
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program q external = some target) :
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) q external = some target) :
     ProductionOptStage contract source target := by
   have same : source = target := by
     rw [EscapeFlags.program_projection
@@ -633,8 +633,8 @@ theorem ProductionOptStage.ofEscapeSanitizeFunctionFlags (contract : ProgramPass
     (found : p.functions.val[fi.val]? = some f)
     (run : opt.escape.sanitize_function_flags f fi fx index live = ok (count, out))
     {external : Exports} {source target : FullSsa.Program}
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program { p with functions := p.functions.set fi out } external = some target) :
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) { p with functions := p.functions.set fi out } external = some target) :
     ProductionOptStage contract source target := by
   obtain ⟨_, _, rows, _⟩ := EscapeFlags.sanitize_function_rows run
   have progRows : EscapeFlags.ProgramRows EscapeFlags.SameOperands p
@@ -655,8 +655,8 @@ theorem ProductionOptStage.ofCanonCmpsOnProjection (contract : ProgramPassContra
     {fi : Usize} {p q : ssa.SsaProgram} {facts next : opt.facts.Facts} {count : U32}
     (run : opt.fold.canon_cmps p fi facts = ok (count, q, next))
     {external : Exports} {source target : FullSsa.Program}
-    (sourceCode : CoreToFullSsa.program p external = some source)
-    (targetCode : CoreToFullSsa.program q external = some target) :
+    (sourceCode : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (targetCode : CoreToFullSsa.program (funIndex := none) q external = some target) :
     ProductionOptStage contract source target := by
   have same : source = target := by
     rw [(CanonCmps.unchanged_on_projection run sourceCode).1, sourceCode] at targetCode
@@ -698,8 +698,8 @@ theorem ProductionOptStage.ofLocalFixpoint (contract : ProgramPassContract)
     {p : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts} {accepted : Bool}
     (_run : opt.fold.local_fixpoint p fi facts = ok (accepted, next))
     {external : Exports} {source target : FullSsa.Program}
-    (sourceCode : CoreToFullSsa.program p external = some source)
-    (targetCode : CoreToFullSsa.program p external = some target) :
+    (sourceCode : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (targetCode : CoreToFullSsa.program (funIndex := none) p external = some target) :
     ProductionOptStage contract source target :=
   .ofIdentity contract (Option.some.inj (sourceCode.symm.trans targetCode))
 
@@ -1065,8 +1065,8 @@ theorem ProductionOptStage.ofNativeTcoWithProgress {contract : ProgramPassContra
     {p q : ssa.SsaProgram} {fi : Usize} {before after : opt.facts.Facts} {count : U32}
     (run : opt.tco.tco p fi before = ok (count, q, after))
     {external : Exports} {source target : FullSsa.Program}
-    (sourceLink : CoreToFullSsa.program p external = some source)
-    (targetLink : CoreToFullSsa.program q external = some target)
+    (sourceLink : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (targetLink : CoreToFullSsa.program (funIndex := none) q external = some target)
     (boundary : StageBoundary source target)
     (links : ∀ {World : Type} (runtime : Runtime World),
       contract runtime → source.RuntimeLinked runtime →
@@ -1325,8 +1325,8 @@ theorem ProductionOptStage.ofNativeTcoAuto {contract : ProgramPassContract}
     {p q : ssa.SsaProgram} {fi : Usize} {before after : opt.facts.Facts} {count : U32}
     (run : opt.tco.tco p fi before = ok (count, q, after))
     {external : Exports} {source target : FullSsa.Program}
-    (sourceLink : CoreToFullSsa.program p external = some source)
-    (targetLink : CoreToFullSsa.program q external = some target)
+    (sourceLink : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (targetLink : CoreToFullSsa.program (funIndex := none) q external = some target)
     (boundary : StageBoundary source target)
     (links : ∀ {World : Type} (runtime : Runtime World),
       contract runtime → source.RuntimeLinked runtime →
@@ -1433,7 +1433,7 @@ theorem ProductionOptStage.ofRemoveUnreachableClosed {contract : ProgramPassCont
     {sourceFn targetFn : ssa.SsaFunction}
     (run : opt.rewrite.remove_unreachable sourceFn = ok targetFn)
     {targetCore : ssa.SsaProgram} {external : Exports} {source target : FullSsa.Program}
-    (targetLowered : CoreToFullSsa.program targetCore external = some target)
+    (targetLowered : CoreToFullSsa.program (funIndex := none) targetCore external = some target)
     (boundary : StageBoundary source target)
     (links : ∀ {World : Type} (runtime : Runtime World),
       contract runtime → source.RuntimeLinked runtime →
@@ -1463,7 +1463,7 @@ theorem ProductionOptStage.ofCanonCmpsClosed {contract : ProgramPassContract}
     (run : opt.fold.canon_cmps p fi facts = ok (count, q, next))
     (program : ssa.SsaProgram → FullSsa.Program)
     {external : Exports}
-    (targetLowered : CoreToFullSsa.program q external = some (program q))
+    (targetLowered : CoreToFullSsa.program (funIndex := none) q external = some (program q))
     (boundary : StageBoundary (program p) (program q))
     (links : ∀ {World : Type} (runtime : Runtime World),
       contract runtime → (program p).RuntimeLinked runtime →
@@ -1502,7 +1502,7 @@ theorem ProductionOptStage.ofInlineClosed {contract : ProgramPassContract}
     {p q : ssa.SsaProgram} {facts facts' : opt.facts.Facts} {key : opt.inline.InlineKey}
     (run : opt.inline.inline_site p facts key = ok (true, q, facts'))
     {external : Exports} {source target : FullSsa.Program}
-    (targetLowered : CoreToFullSsa.program q external = some target)
+    (targetLowered : CoreToFullSsa.program (funIndex := none) q external = some target)
     (boundary : StageBoundary source target)
     (links : ∀ {World : Type} (runtime : Runtime World),
       contract runtime → source.RuntimeLinked runtime →
@@ -1548,7 +1548,7 @@ theorem ProductionOptStage.ofInlineResolveClosed {contract : ProgramPassContract
     (selected : key ∈ keys.val)
     (applySite : opt.inline.inline_site current facts key = ok (true, output, after))
     {external : Exports} {source target : FullSsa.Program}
-    (targetLowered : CoreToFullSsa.program output external = some target)
+    (targetLowered : CoreToFullSsa.program (funIndex := none) output external = some target)
     (boundary : StageBoundary source target)
     (links : ∀ {World : Type} (runtime : Runtime World),
       contract runtime → source.RuntimeLinked runtime →
@@ -1594,8 +1594,8 @@ theorem ProductionOptStage.ofNativeTcoClosed {contract : ProgramPassContract}
     {p q : ssa.SsaProgram} {fi : Usize} {before after : opt.facts.Facts} {count : U32}
     (run : opt.tco.tco p fi before = ok (count, q, after))
     {external : Exports} {source target : FullSsa.Program}
-    (sourceLink : CoreToFullSsa.program p external = some source)
-    (targetLink : CoreToFullSsa.program q external = some target)
+    (sourceLink : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (targetLink : CoreToFullSsa.program (funIndex := none) q external = some target)
     (boundary : StageBoundary source target)
     (links : ∀ {World : Type} (runtime : Runtime World),
       contract runtime → source.RuntimeLinked runtime →
@@ -1639,7 +1639,7 @@ theorem ProductionOptStage.ofSpecretClosed {contract : ProgramPassContract}
     {p q : ssa.SsaProgram} {wi si : Usize} {facts updated : opt.facts.Facts}
     {st st' : opt.OptStats} (run : opt.specret.spec_return p facts wi st = ok (some si, q, updated, st'))
     {external : Exports} {source target : FullSsa.Program}
-    (targetLowered : CoreToFullSsa.program q external = some target)
+    (targetLowered : CoreToFullSsa.program (funIndex := none) q external = some target)
     (boundary : StageBoundary source target)
     (links : ∀ {World : Type} (runtime : Runtime World),
       contract runtime → source.RuntimeLinked runtime →
@@ -1686,7 +1686,7 @@ theorem ProductionOptStage.ofSinkClosed {contract : ProgramPassContract}
     (run : opt.sink.sink_boxes before = ok (moves, after))
     (program : ssa.SsaFunction → FullSsa.Program)
     {targetCore : ssa.SsaProgram} {external : Exports}
-    (targetLowered : CoreToFullSsa.program targetCore external = some (program after))
+    (targetLowered : CoreToFullSsa.program (funIndex := none) targetCore external = some (program after))
     (boundary : StageBoundary (program before) (program after))
     (links : ∀ {World : Type} (runtime : Runtime World),
       contract runtime → (program before).RuntimeLinked runtime →
@@ -1727,7 +1727,7 @@ theorem ProductionOptStage.ofForwardRewriteClosed {contract : ProgramPassContrac
     {input output : ssa.SsaFunction} {count : U32}
     (run : BeamcProofs.Opt.Extracted.ValidatedSteps.ForwardsTo input count output)
     {targetCore : ssa.SsaProgram} {external : Exports} {source target : FullSsa.Program}
-    (targetLowered : CoreToFullSsa.program targetCore external = some target)
+    (targetLowered : CoreToFullSsa.program (funIndex := none) targetCore external = some target)
     (boundary : StageBoundary source target)
     (links : ∀ {World : Type} (runtime : Runtime World),
       contract runtime → source.RuntimeLinked runtime →
@@ -1759,7 +1759,7 @@ theorem ProductionOptStage.ofBsmClosed {contract : ProgramPassContract}
     (run : opt.bsm.hoist_starts before facts fi = ok (n, after, next))
     (program : ssa.SsaFunction → FullSsa.Program)
     {targetCore : ssa.SsaProgram} {external : Exports}
-    (targetLowered : CoreToFullSsa.program targetCore external = some (program after))
+    (targetLowered : CoreToFullSsa.program (funIndex := none) targetCore external = some (program after))
     (boundary : StageBoundary (program before) (program after))
     (links : ∀ {World : Type} (runtime : Runtime World),
       contract runtime → (program before).RuntimeLinked runtime →
@@ -1795,7 +1795,7 @@ theorem ProductionOptStage.ofSroaClosed {contract : ProgramPassContract}
     (run : opt.sroa.sroa p facts plans visited wrappers = ok (count, q, updated, marked, more))
     (program : ssa.SsaProgram → FullSsa.Program)
     {external : Exports}
-    (targetLowered : CoreToFullSsa.program q external = some (program q))
+    (targetLowered : CoreToFullSsa.program (funIndex := none) q external = some (program q))
     (boundary : StageBoundary (program p) (program q))
     (links : ∀ {World : Type} (runtime : Runtime World),
       contract runtime → (program p).RuntimeLinked runtime →
@@ -1830,7 +1830,7 @@ theorem ProductionOptStage.ofSroaPhisClosed {contract : ProgramPassContract}
     (run : opt.sroa.sroa_phis p fi facts = ok (count, q, next))
     (program : ssa.SsaProgram → FullSsa.Program)
     {external : Exports}
-    (targetLowered : CoreToFullSsa.program q external = some (program q))
+    (targetLowered : CoreToFullSsa.program (funIndex := none) q external = some (program q))
     (boundary : StageBoundary (program p) (program q))
     (links : ∀ {World : Type} (runtime : Runtime World),
       contract runtime → (program p).RuntimeLinked runtime →
@@ -1868,7 +1868,7 @@ theorem ProductionOptStage.ofDualAbiClosed {contract : ProgramPassContract}
     (run : opt.dualabi.dual_abi p facts ws marked = ok (specs, q, updated, finalMarks))
     (program : ssa.SsaProgram → FullSsa.Program)
     {external : Exports}
-    (targetLowered : CoreToFullSsa.program q external = some (program q))
+    (targetLowered : CoreToFullSsa.program (funIndex := none) q external = some (program q))
     (boundary : StageBoundary (program p) (program q))
     (links : ∀ {World : Type} (runtime : Runtime World),
       contract runtime → (program p).RuntimeLinked runtime →
@@ -1906,7 +1906,7 @@ theorem ProductionOptStage.ofDualAbiRedirectClosed {contract : ProgramPassContra
     (run : opt.dualabi.redirect_all p facts specs = ok (q, updated))
     (program : ssa.SsaProgram → FullSsa.Program)
     {external : Exports}
-    (targetLowered : CoreToFullSsa.program q external = some (program q))
+    (targetLowered : CoreToFullSsa.program (funIndex := none) q external = some (program q))
     (boundary : StageBoundary (program p) (program q))
     (links : ∀ {World : Type} (runtime : Runtime World),
       contract runtime → (program p).RuntimeLinked runtime →
@@ -1943,7 +1943,7 @@ theorem ProductionOptStage.ofSpecLoopClosed {contract : ProgramPassContract}
     (run : opt.spec.spec_loops p fi facts excluded = ok (created, q, updated))
     (program : ssa.SsaProgram → FullSsa.Program)
     {external : Exports}
-    (targetLowered : CoreToFullSsa.program q external = some (program q))
+    (targetLowered : CoreToFullSsa.program (funIndex := none) q external = some (program q))
     (boundary : StageBoundary (program p) (program q))
     (links : ∀ {World : Type} (runtime : Runtime World),
       contract runtime → (program p).RuntimeLinked runtime →
@@ -1982,7 +1982,7 @@ theorem ProductionOptStage.ofUnboxFloatsClosed {contract : ProgramPassContract}
     (run : opt.unbox.unbox_floats p fi facts = ok (count, q, next))
     (program : ssa.SsaProgram → FullSsa.Program)
     {external : Exports}
-    (targetLowered : CoreToFullSsa.program q external = some (program q))
+    (targetLowered : CoreToFullSsa.program (funIndex := none) q external = some (program q))
     (boundary : StageBoundary (program p) (program q))
     (links : ∀ {World : Type} (runtime : Runtime World),
       contract runtime → (program p).RuntimeLinked runtime →
@@ -2016,7 +2016,7 @@ theorem ProductionOptStage.ofUnboxScalarClosed {contract : ProgramPassContract}
     (run : opt.unbox.unbox p fi facts = ok (count, q, next))
     (program : ssa.SsaProgram → FullSsa.Program)
     {external : Exports}
-    (targetLowered : CoreToFullSsa.program q external = some (program q))
+    (targetLowered : CoreToFullSsa.program (funIndex := none) q external = some (program q))
     (boundary : StageBoundary (program p) (program q))
     (supported : ∀ stages : UnboxScalar.Sequence p q fi facts next count,
       UnboxScalar.SupportedScalar p q fi facts next count stages)
@@ -2058,10 +2058,10 @@ theorem ProductionOptStage.ofUnboxScalarOnProjectionClosed {contract : ProgramPa
     {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts} {count : U32}
     (run : opt.unbox.unbox p fi facts = ok (count, q, next))
     (program : ssa.SsaProgram → FullSsa.Program) (external : Exports)
-    (targetLowered : CoreToFullSsa.program q external = some (program q))
+    (targetLowered : CoreToFullSsa.program (funIndex := none) q external = some (program q))
     (boundary : StageBoundary (program p) (program q))
     (projection : ∀ stages : UnboxScalar.Sequence p q fi facts next count,
-      CoreToFullSsa.program stages.ints external = some (program stages.ints))
+      CoreToFullSsa.program (funIndex := none) stages.ints external = some (program stages.ints))
     (conversion : ∀ stages : UnboxScalar.Sequence p q fi facts next count,
       UnboxScalar.NoConversion stages.ints fi stages.intFacts)
     (squareRoot : ∀ stages : UnboxScalar.Sequence p q fi facts next count,
@@ -2107,7 +2107,7 @@ theorem ProductionOptStage.ofUnrollCountedClosed {contract : ProgramPassContract
     (run : BeamcProofs.Opt.Extracted.ValidatedSteps.ForwardsTo before count after)
     (code : ssa.SsaFunction → FullSsa.Program)
     {targetCore : ssa.SsaProgram} {external : Exports}
-    (targetLowered : CoreToFullSsa.program targetCore external = some (code after))
+    (targetLowered : CoreToFullSsa.program (funIndex := none) targetCore external = some (code after))
     (boundary : StageBoundary (code before) (code after))
     (integer : ∀ {f g n}, ForwardRewrite.Forwarding before f n →
       ∀ {u}, opt.spec.unroll_counted f = ok (u, g) →

@@ -28,7 +28,7 @@ variable {p : ssa.SsaProgram} {slot : Usize} {f g u : ssa.SsaFunction}
 
 /-- **A block start of a placed function lies in no chain's interior.** -/
 theorem start_safe (s : Setup p slot f g u) {external : FullMachine.Exports} {TT : FullSsa.Program}
-    (hT : program (replaceFunction p slot g) external = some TT) (ff : FFacts f)
+    (hT : program (funIndex := none) (replaceFunction p slot g) external = some TT) (ff : FFacts f)
     {World : Type} {runtime : Runtime World} {c : ChainSite} (hc : chainsOf s hT ff runtime c)
     {m : Nat} {h : ssa.SsaFunction} {bh tb : Nat}
     (placed : (h, bh) ∈ moduleLayout (replaceFunction p slot u) m) (ht : tb < h.blocks.val.length) :
@@ -70,8 +70,8 @@ theorem start_safe (s : Setup p slot f g u) {external : FullMachine.Exports} {TT
 
 /-- A function base of a placed function lies in no chain's interior. -/
 theorem base_safe (s : Setup p slot f g u) {external : FullMachine.Exports} {TT UU : FullSsa.Program}
-    (hT : program (replaceFunction p slot g) external = some TT)
-    (hU : program (replaceFunction p slot u) external = some UU) (ff : FFacts f)
+    (hT : program (funIndex := none) (replaceFunction p slot g) external = some TT)
+    (hU : program (funIndex := none) (replaceFunction p slot u) external = some UU) (ff : FFacts f)
     {World : Type} {runtime : Runtime World} {c : ChainSite} (hc : chainsOf s hT ff runtime c)
     {m : Nat} {h : ssa.SsaFunction} {bh : Nat}
     (placed : (h, bh) ∈ moduleLayout (replaceFunction p slot u) m) :
@@ -83,8 +83,8 @@ theorem base_safe (s : Setup p slot f g u) {external : FullMachine.Exports} {TT 
 section
 
 variable (s : Setup p slot f g u) {external : FullMachine.Exports} {TT UU : FullSsa.Program}
-  (hT : program (replaceFunction p slot g) external = some TT)
-  (hU : program (replaceFunction p slot u) external = some UU) (ff : FFacts f)
+  (hT : program (funIndex := none) (replaceFunction p slot g) external = some TT)
+  (hU : program (funIndex := none) (replaceFunction p slot u) external = some UU) (ff : FFacts f)
   {World : Type} (runtime : Runtime World)
 
 /-- The chain interiors. -/
@@ -156,8 +156,8 @@ end
 
 /-- **`SplitCode.entry`.** -/
 theorem entry (s : Setup p slot f g u) {external : FullMachine.Exports} {TT UU : FullSsa.Program}
-    (hT : program (replaceFunction p slot g) external = some TT)
-    (hU : program (replaceFunction p slot u) external = some UU) (ff : FFacts f)
+    (hT : program (funIndex := none) (replaceFunction p slot g) external = some TT)
+    (hU : program (funIndex := none) (replaceFunction p slot u) external = some UU) (ff : FFacts f)
     (extNone : ∀ n a pc, external u.mod_atom.val n a = .function pc → False)
     {World : Type} {runtime : Runtime World} :
     ∀ u0 u' tr, BeamcProofs.Opt.FullPassSound.ProgramReachable runtime UU u0 →
@@ -177,8 +177,8 @@ theorem entry (s : Setup p slot f g u) {external : FullMachine.Exports} {TT UU :
 
 /-- **`splitHop`'s `entryOk`.** An exported entry of `U` lies in no chain's interior. -/
 theorem entry_ok (s : Setup p slot f g u) {external : FullMachine.Exports} {TT UU : FullSsa.Program}
-    (hT : program (replaceFunction p slot g) external = some TT)
-    (hU : program (replaceFunction p slot u) external = some UU) (ff : FFacts f)
+    (hT : program (funIndex := none) (replaceFunction p slot g) external = some TT)
+    (hU : program (funIndex := none) (replaceFunction p slot u) external = some UU) (ff : FFacts f)
     (extNone : ∀ n a pc, external u.mod_atom.val n a = .function pc → False)
     {World : Type} {runtime : Runtime World} :
     ∀ c, chainsOf s hT ff runtime c → ∀ (call : BeamcProofs.Opt.FullPassSound.ExportedCall) pt,

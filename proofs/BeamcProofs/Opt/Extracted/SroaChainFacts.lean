@@ -125,7 +125,7 @@ theorem CallEdit.call_next (p0 : ssa.SsaProgram) :
 section Code
 
 variable (p0 : ssa.SsaProgram) {external : Exports} {source target : Program}
-  (lowS : CoreToFullSsa.program { p0 with functions := before } external = some source)
+  (lowS : CoreToFullSsa.program (funIndex := none) { p0 with functions := before } external = some source)
 include lowS
 
 /-- **At the edited call the source calls the wrapper.** -/
@@ -171,7 +171,7 @@ theorem CallEdit.call_source (code : ReferenceEditCode (edit.functionEdit p0) so
 /-- **At the edited call the target calls the worker.** -/
 theorem CallEdit.call_target (code : ReferenceEditCode (edit.functionEdit p0) source target)
     (typed : TableRespects edit.types edit.substAfter) {w : ssa.SsaFunction} {W : Nat} {reps : List CallRep}
-    (workerCallee : (programLink { p0 with functions := before }).callee (UScalar.cast .U32 wid) = some (w, W))
+    (workerCallee : (programLink (funIndex := none) { p0 with functions := before }).callee (UScalar.cast .U32 wid) = some (w, W))
     (wConv : w.conv = .UnboxedWorker) (wModule : w.mod_atom.val = edit.module)
     (wArity : w.param_types.val.length = edit.args.val.length)
     (wResults : w.ret_types.val.length = edit.results.val.length)

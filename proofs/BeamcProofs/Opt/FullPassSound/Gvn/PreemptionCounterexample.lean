@@ -157,9 +157,9 @@ private def reference (optimized : Bool) : Program :=
     exports := fun m n a => if m = 0 ∧ n = 1 ∧ a = 1 then .function 0 else .undefined }
 
 private def actualSource : Program :=
-  (CoreToFullSsa.program fixtureProgram external).getD (reference false)
+  (CoreToFullSsa.program (funIndex := none) fixtureProgram external).getD (reference false)
 
-private theorem source_lowered : CoreToFullSsa.program fixtureProgram external = some actualSource := by
+private theorem source_lowered : CoreToFullSsa.program (funIndex := none) fixtureProgram external = some actualSource := by
   rfl
 
 private theorem source_blocks (m : Nat) : actualSource.blocks m = (reference false).blocks m := by
@@ -595,7 +595,7 @@ uses a preloaded handler stack of arbitrary depth. Neither program has
 an instruction that installs those handlers. -/
 theorem all_state_preemption_counterexample :
     ∃ (runtime : Runtime (Fin 4)) (source target : Program),
-      CoreToFullSsa.program fixtureProgram external = some source ∧
+      CoreToFullSsa.program (funIndex := none) fixtureProgram external = some source ∧
       Nonempty (PreemptionCertificate (ssaLocalStep runtime source)) ∧
       ¬ Nonempty (PreemptionCertificate (ssaLocalStep runtime target)) :=
   ⟨fixtureRuntime, actualSource, reference true, source_lowered,

@@ -62,20 +62,20 @@ theorem GvnExecution.linked_entry {input optimized : ssa.SsaProgram}
 
 theorem GvnExecution.linked_callee {input optimized : ssa.SsaProgram} {fi : Usize} {removed : U32}
     (run : GvnExecution input optimized fi removed) (idFn : ssa.FuncId) :
-    LinkedCallee run.pcLayout ((Extracted.CoreToFullSsa.programLink input).callee idFn)
-      ((Extracted.CoreToFullSsa.programLink optimized).callee idFn) :=
+    LinkedCallee run.pcLayout ((Extracted.CoreToFullSsa.programLink (funIndex := none) input).callee idFn)
+      ((Extracted.CoreToFullSsa.programLink (funIndex := none) optimized).callee idFn) :=
   run.functionEdit.linked_callee idFn
 
 theorem GvnExecution.linked_export_ids {input optimized : ssa.SsaProgram}
     {fi : Usize} {removed : U32} (run : GvnExecution input optimized fi removed) :
-    (Extracted.CoreToFullSsa.programLink optimized).exportId =
-      (Extracted.CoreToFullSsa.programLink input).exportId :=
+    (Extracted.CoreToFullSsa.programLink (funIndex := none) optimized).exportId =
+      (Extracted.CoreToFullSsa.programLink (funIndex := none) input).exportId :=
   run.functionEdit.linked_export_ids
 
 theorem GvnExecution.linked_literals {input optimized : ssa.SsaProgram}
     {fi : Usize} {removed : U32} (run : GvnExecution input optimized fi removed) :
-    (Extracted.CoreToFullSsa.programLink optimized).literal =
-      (Extracted.CoreToFullSsa.programLink input).literal :=
+    (Extracted.CoreToFullSsa.programLink (funIndex := none) optimized).literal =
+      (Extracted.CoreToFullSsa.programLink (funIndex := none) input).literal :=
   run.functionEdit.linked_literals
 
 theorem GvnExecution.selected_locations {input optimized : ssa.SsaProgram}
@@ -179,8 +179,8 @@ theorem GvnExecution.linked_capture_counts {input optimized : ssa.SsaProgram}
 ABI signatures, with every address mapped by the module-local compaction. -/
 theorem GvnExecution.linked_closures {input optimized : ssa.SsaProgram}
     {fi : Usize} {removed : U32} (run : GvnExecution input optimized fi removed) :
-    (Extracted.CoreToFullSsa.programLink optimized).funs =
-      run.pcLayout.closures (Extracted.CoreToFullSsa.programLink input).funs := by
+    (Extracted.CoreToFullSsa.programLink (funIndex := none) optimized).funs =
+      run.pcLayout.closures (Extracted.CoreToFullSsa.programLink (funIndex := none) input).funs := by
   apply reference_closures_of_preserved_counts run.pcLayout
     (fun _ _ found => run.functionEdit.paired_functions found)
     (fun _ absent => run.functionEdit.no_function_lookup absent) (run.linked_entry)
@@ -191,8 +191,8 @@ theorem GvnExecution.linked_closures {input optimized : ssa.SsaProgram}
 theorem GvnExecution.reference_tables {input optimized : ssa.SsaProgram}
     {fi : Usize} {removed : U32} (run : GvnExecution input optimized fi removed)
     {external : Exports} {source target : Program}
-    (before : Extracted.CoreToFullSsa.program input external = some source)
-    (after : Extracted.CoreToFullSsa.program optimized (run.pcLayout.exports external) = some target) :
+    (before : Extracted.CoreToFullSsa.program (funIndex := none) input external = some source)
+    (after : Extracted.CoreToFullSsa.program (funIndex := none) optimized (run.pcLayout.exports external) = some target) :
     target.exports = run.pcLayout.exports source.exports ∧
       target.funs = run.pcLayout.closures source.funs ∧ target.atomTable = source.atomTable :=
   run.functionEdit.reference_tables run.linked_closures before after
@@ -203,7 +203,7 @@ theorem ProductionFunctionLayout.reference_relocation {input optimized : ssa.Ssa
     {fi : Usize} {removed : U32} {run : GvnExecution input optimized fi removed}
     {source target : ssa.SsaFunction × Nat} (paired : ProductionFunctionLayout run source target) :
     ReferenceRelocation run.pcLayout source.1 target.1 source.2 target.2
-      (Extracted.CoreToFullSsa.programLink input) (Extracted.CoreToFullSsa.programLink optimized) := by
+      (Extracted.CoreToFullSsa.programLink (funIndex := none) input) (Extracted.CoreToFullSsa.programLink (funIndex := none) optimized) := by
   refine ⟨(FunctionPlacement.header paired).modAtom, ?_, ?_, ?_, run.linked_callee, run.linked_export_ids, ?_, run.linked_literals, by first | rfl | (exact moved.funIndex) | (exact relocation.funIndex)⟩
   · cases paired
     all_goals try rfl
@@ -226,12 +226,12 @@ def ReferenceExternalEntries (core : ssa.SsaProgram) (external : Exports) : Prop
 from the CoreSSA table or an admitted external resolver. -/
 theorem linked_reference_export_location {core : ssa.SsaProgram} {external : Exports}
     {program : Program} {m n arity pc : Nat}
-    (built : Extracted.CoreToFullSsa.program core external = some program)
+    (built : Extracted.CoreToFullSsa.program (funIndex := none) core external = some program)
     (validExternal : ReferenceExternalEntries core external)
     (lookup : program.exports m n arity = .function pc) :
     ∃ f, (f, pc) ∈ moduleLayout core m := by
   rw [reference_export_table built] at lookup
-  cases result : (Extracted.CoreToFullSsa.programLink core).exportId m n arity with
+  cases result : (Extracted.CoreToFullSsa.programLink (funIndex := none) core).exportId m n arity with
   | none => exact validExternal _ _ _ _ (by simpa only [result] using lookup)
   | some id =>
     simp only [result] at lookup
@@ -292,14 +292,14 @@ legitimate source entry, including when several functions share a module. -/
 theorem reference_entry_pair_of_replacement {input optimized : ssa.SsaProgram} {fi : Usize}
     (edit : FunctionReplacement input optimized fi)
     {external external' : Exports} {source target : Program} {point : Point}
-    (before : Extracted.CoreToFullSsa.program input external = some source)
-    (after : Extracted.CoreToFullSsa.program optimized external' = some target)
+    (before : Extracted.CoreToFullSsa.program (funIndex := none) input external = some source)
+    (after : Extracted.CoreToFullSsa.program (funIndex := none) optimized external' = some target)
     (entry : ReferenceEntry input point) :
     ∃ (f g : ssa.SsaFunction) (base : Nat) (old : ReferenceFunctionCode source f point.pc) (new : ReferenceFunctionCode target g base),
       f.mod_atom.val = point.modAtom ∧
       FunctionPlacement edit (f, point.pc) (g, base) ∧
-      old.resolve = (fun _ => none) ∧ old.link = Extracted.CoreToFullSsa.programLink input ∧
-      new.resolve = (fun _ => none) ∧ new.link = Extracted.CoreToFullSsa.programLink optimized := by
+      old.resolve = (fun _ => none) ∧ old.link = Extracted.CoreToFullSsa.programLink (funIndex := none) input ∧
+      new.resolve = (fun _ => none) ∧ new.link = Extracted.CoreToFullSsa.programLink (funIndex := none) optimized := by
   obtain ⟨f, located⟩ := entry
   obtain ⟨member, modAtom⟩ := placement_origin located
   obtain ⟨⟨g, base⟩, found, related⟩ :=
@@ -314,14 +314,14 @@ theorem reference_entry_pair_of_replacement {input optimized : ssa.SsaProgram} {
 theorem reference_entry_pair_of_edit {input optimized : ssa.SsaProgram} {fi : Usize}
     (edit : FunctionEdit input optimized fi)
     {external external' : Exports} {source target : Program} {point : Point}
-    (before : Extracted.CoreToFullSsa.program input external = some source)
-    (after : Extracted.CoreToFullSsa.program optimized external' = some target)
+    (before : Extracted.CoreToFullSsa.program (funIndex := none) input external = some source)
+    (after : Extracted.CoreToFullSsa.program (funIndex := none) optimized external' = some target)
     (entry : ReferenceEntry input point) :
     ∃ (f g : ssa.SsaFunction) (base : Nat) (old : ReferenceFunctionCode source f point.pc) (new : ReferenceFunctionCode target g base),
       f.mod_atom.val = point.modAtom ∧
       FunctionPlacement edit.replacement (f, point.pc) (g, base) ∧
-      old.resolve = (fun _ => none) ∧ old.link = Extracted.CoreToFullSsa.programLink input ∧
-      new.resolve = (fun _ => none) ∧ new.link = Extracted.CoreToFullSsa.programLink optimized :=
+      old.resolve = (fun _ => none) ∧ old.link = Extracted.CoreToFullSsa.programLink (funIndex := none) input ∧
+      new.resolve = (fun _ => none) ∧ new.link = Extracted.CoreToFullSsa.programLink (funIndex := none) optimized :=
   reference_entry_pair_of_replacement edit.replacement before after entry
 
 /-- The two actual reference arrays come with paired code slices for any
@@ -329,25 +329,25 @@ legitimate source entry, including when several functions share a module. -/
 theorem GvnExecution.reference_entry_pair {input optimized : ssa.SsaProgram} {fi : Usize} {removed : U32}
     (run : GvnExecution input optimized fi removed)
     {external external' : Exports} {source target : Program} {point : Point}
-    (before : Extracted.CoreToFullSsa.program input external = some source)
-    (after : Extracted.CoreToFullSsa.program optimized external' = some target)
+    (before : Extracted.CoreToFullSsa.program (funIndex := none) input external = some source)
+    (after : Extracted.CoreToFullSsa.program (funIndex := none) optimized external' = some target)
     (entry : ReferenceEntry input point) :
     ∃ (f g : ssa.SsaFunction) (base : Nat) (old : ReferenceFunctionCode source f point.pc) (new : ReferenceFunctionCode target g base),
       f.mod_atom.val = point.modAtom ∧
       ProductionFunctionLayout run (f, point.pc) (g, base) ∧
-      old.resolve = (fun _ => none) ∧ old.link = Extracted.CoreToFullSsa.programLink input ∧
-      new.resolve = (fun _ => none) ∧ new.link = Extracted.CoreToFullSsa.programLink optimized :=
+      old.resolve = (fun _ => none) ∧ old.link = Extracted.CoreToFullSsa.programLink (funIndex := none) input ∧
+      new.resolve = (fun _ => none) ∧ new.link = Extracted.CoreToFullSsa.programLink (funIndex := none) optimized :=
   reference_entry_pair_of_edit run.functionEdit before after entry
 
 theorem linked_reference_function_entry {core : ssa.SsaProgram} {external : Exports} {program : Program}
-    (linked : Extracted.CoreToFullSsa.program core external = some program)
+    (linked : Extracted.CoreToFullSsa.program (funIndex := none) core external = some program)
     (externalEntries : ReferenceExternalEntries core external)
     {m n arity pc : Nat} (lookup : program.exports m n arity = .function pc) :
     ReferenceEntry core ⟨m, pc⟩ :=
   linked_reference_export_location linked externalEntries lookup
 
 theorem linked_reference_closure_entry {core : ssa.SsaProgram} {external : Exports} {program : Program}
-    (linked : Extracted.CoreToFullSsa.program core external = some program)
+    (linked : Extracted.CoreToFullSsa.program (funIndex := none) core external = some program)
     {m id : Nat} {handle : LocalFunEntry} (lookup : program.funs m id = some handle) :
     ReferenceEntry core ⟨m, handle.pc⟩ := by
   rw [(Extracted.CoreToFullSsa.program_tables linked).2] at lookup

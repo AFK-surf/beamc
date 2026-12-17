@@ -152,8 +152,8 @@ private theorem literal_fragment : LiteralFoldInput beforeFn where
       decide
 
 theorem fold_literal_stage (contract : ProgramPassContract) :
-    ∃ source target, CoreToFullSsa.program input external = some source ∧
-      CoreToFullSsa.program output external = some target ∧ ProductionOptStage contract source target := by
+    ∃ source target, CoreToFullSsa.program (funIndex := none) input external = some source ∧
+      CoreToFullSsa.program (funIndex := none) output external = some target ∧ ProductionOptStage contract source target := by
   obtain ⟨source, before⟩ := lower_before
   obtain ⟨target, after⟩ := lower_after
   exact ⟨source, target, before, after, .ofFoldLiteralInputs folds_box rfl before after

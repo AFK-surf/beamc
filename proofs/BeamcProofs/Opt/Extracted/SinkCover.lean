@@ -106,14 +106,14 @@ section Cover
 variable {core : ssa.SsaProgram} {fi : Usize} {g g' : ssa.SsaFunction} {moves : U32}
   (sourceAt : core.functions.val[fi.val]? = some g) (sweep : Sweep g g' moves)
   {external : Exports} {source target : Program}
-  (lowered : CoreToFullSsa.program core external = some source)
-  (after : CoreToFullSsa.program (sweptProgram core fi g') external = some target)
+  (lowered : CoreToFullSsa.program (funIndex := none) core external = some source)
+  (after : CoreToFullSsa.program (funIndex := none) (sweptProgram core fi g') external = some target)
   (entries : ReferenceExternalEntries core external)
   (codeS : ReferenceFunctionCode source g (sweepReplacement sourceAt sweep).referenceBase)
   (codeT : ReferenceFunctionCode target g' (sweepReplacement sourceAt sweep).referenceBase)
   (resolveS : codeS.resolve = fun _ => none) (resolveT : codeT.resolve = fun _ => none)
-  (linkS : codeS.link = CoreToFullSsa.programLink core)
-  (linkT : codeT.link = CoreToFullSsa.programLink (sweptProgram core fi g'))
+  (linkS : codeS.link = CoreToFullSsa.programLink (funIndex := none) core)
+  (linkT : codeT.link = CoreToFullSsa.programLink (funIndex := none) (sweptProgram core fi g'))
   (bound : g.blocks.val.length < 2 ^ 32) (unique : UniqueDefs g) (inScope : Scoped g)
 
 set_option quotPrecheck false in

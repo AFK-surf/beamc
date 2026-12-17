@@ -20,7 +20,7 @@ structure InstructionAt (p : ssa.SsaProgram) (program : Program) (state : State 
   atBlock : f.blocks.val[blockIndex]? = some block
   atInstruction : block.instrs.val[index]? = some instruction
   pc : state.frame.point.pc = CoreToFullSsa.blockPc f base blockIndex + index
-  translated : CoreToFullSsa.instr f base entry instruction (CoreToFullSsa.programLink p) = some code
+  translated : CoreToFullSsa.instr f base entry instruction (CoreToFullSsa.programLink (funIndex := none) p) = some code
   placed : CoreToFullSsa.codeAt program state = some code
 
 structure RecoveryAt {prepared target : ssa.SsaProgram} {fi h worker : Usize}
@@ -40,7 +40,7 @@ structure RecoveryAt {prepared target : ssa.SsaProgram} {fi h worker : Usize}
   reps : List CallRep
   values : List FullVal
   translated : CoreToFullSsa.term version.recovered.function base entry (fun _ => none) block.term
-    (CoreToFullSsa.programLink target) = some (.callWorker resumePC reps
+    (CoreToFullSsa.programLink (funIndex := none) target) = some (.callWorker resumePC reps
       (args.val.map (CoreToFullSsa.operand entry)) .tail)
   placed : CoreToFullSsa.codeAt program state = some (.control (.callWorker resumePC reps
     (args.val.map (CoreToFullSsa.operand entry)) .tail))
@@ -136,8 +136,8 @@ structure Linked (runtime : Runtime World) (source target : Program) (s₀ t₀ 
     {body : opt.util.BitSet} {preheader : Option Usize} {known updated : opt.facts.Facts}
     (version : Version prepared optimized fi h worker body preheader known updated) where
   external : Exports
-  sourceProjection : CoreToFullSsa.program prepared external = some source
-  targetProjection : CoreToFullSsa.program optimized external = some target
+  sourceProjection : CoreToFullSsa.program (funIndex := none) prepared external = some source
+  targetProjection : CoreToFullSsa.program (funIndex := none) optimized external = some target
   related : State World → State World → Prop
   entry : related s₀ t₀
   cover : ∀ s t, PairedReachable (step runtime source) (step runtime target) s₀ t₀ s t →

@@ -205,9 +205,9 @@ structure Link where
   literal : Nat → Option FullVal := fun _ => none
   /-- The FunT index of a lambda function, by module atom and `FuncId`: a local closure's identity
   (`FunRef.local m index`) is its FunT index, as the source's `make_fun3` and the runtime's
-  `fun_info` (`bif_apps.rs`) report, with the FunT's capture count. `none` is the transition
-  default and fail-closed: the closure table is then empty (`FUNINDEX-TOP`). -/
-  funIndex : Option FunIndexTable := none
+  `fun_info` (`bif_apps.rs`) report, with the FunT's capture count. No default: `none` is
+  fail-closed, the closure table is then empty (`FUNINDEX-TOP`). -/
+  funIndex : Option FunIndexTable
 
 /-- The key a closure of the function `id` of module `m` carries: its FunT index when the link has
 a FunT index table, its `FuncId` otherwise. -/
@@ -324,7 +324,7 @@ lemma below applies on successful reference steps, where the Rust operand
 facts exclude overflow. Raw arithmetic with no Rust overflow exit uses the
 checked reference primitive on that successful fragment. -/
 def instr (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId) :
-    ssa.SsaInstr → (link : Link := {}) → Option Block
+    ssa.SsaInstr → (link : Link := { funIndex := none }) → Option Block
   | .ConstSmall dst n, _ => do
     let value ← smallValue f dst n.val
     return operation entry .move dst [.constant value]
@@ -433,7 +433,7 @@ def unrollIntegerRead (flags : U32) : Prim :=
   .bsGetInteger 1 endian (flags.val.testBit 2)
 
 def unrollInstr (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId)
-    (instruction : ssa.SsaInstr) (link : Link := {}) : Option Block :=
+    (instruction : ssa.SsaInstr) (link : Link := { funIndex := none }) : Option Block :=
   match instruction with
   | .Prim dsts (.BsGet .Integer unit flags) args fail =>
     if unit = 1#u32 then do
@@ -463,7 +463,7 @@ theorem instr_checkedAdd {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.Va
   simp [instr, arith, continuation, operation, valueType, isI64, raw, target, parameterless]
 
 def term (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId)
-    (localEntry : ssa.FuncId → Option Nat) : ssa.SsaTerm → (link : Link := {}) → Option Term
+    (localEntry : ssa.FuncId → Option Nat) : ssa.SsaTerm → (link : Link := { funIndex := none }) → Option Term
   | .Return values, _ => some (.retMany (values.val.map (operand entry)))
   | .Jump dst args, _ => do
     let destination ← edge f base entry dst args.val
@@ -488,7 +488,7 @@ def term (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId)
   | _, _ => none
 
 def block (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId)
-    (localEntry : ssa.FuncId → Option Nat) (b : ssa.SsaBlock) (link : Link := {}) :
+    (localEntry : ssa.FuncId → Option Nat) (b : ssa.SsaBlock) (link : Link := { funIndex := none }) :
     Option (List Block) := do
   let body ← b.instrs.val.mapM fun i => instr f base entry i link
   let last ← term f base entry localEntry b.term link
@@ -498,7 +498,7 @@ def block (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId)
 contains only functions in that module. An unsupported instruction, missing
 target, or wrong edge arity fails the translation. -/
 def function (f : ssa.SsaFunction) (base : Nat)
-    (localEntry : ssa.FuncId → Option Nat) (link : Link := {}) : Option (Array Block) := do
+    (localEntry : ssa.FuncId → Option Nat) (link : Link := { funIndex := none }) : Option (Array Block) := do
   let entry ← f.blocks.val.head?
   let blocks ← f.blocks.val.mapM fun b => block f base entry.params.val localEntry b link
   return blocks.flatten.toArray
@@ -610,7 +610,7 @@ def closureFunction (p : ssa.SsaProgram) (funIndex : Option FunIndexTable) (m ke
 /-- The closure table, keyed as `MakeFun` names closures: by FunT index, with the FunT's capture
 count, when `funIndex` is given (the module's FunT, outside `SsaProgram`), so every lambda the FunT
 lists has an entry; empty without the table (fail-closed, `FUNINDEX-TOP`). -/
-private def closureEntries (p : ssa.SsaProgram) (funIndex : Option FunIndexTable := none) :
+private def closureEntries (p : ssa.SsaProgram) (funIndex : Option FunIndexTable) :
     FunEntries :=
   fun m key => do
     -- Fail-closed (`FUNINDEX-TOP`): without the FunT index table no closure has its runtime
@@ -627,26 +627,26 @@ private def closureEntries (p : ssa.SsaProgram) (funIndex : Option FunIndexTable
       let pc ← findEntry (moduleLayout p m) f.id
       return ⟨pc, ⟨f.param_types.val.length - n, n⟩⟩
 
-def programLink (p : ssa.SsaProgram) (funIndex : Option FunIndexTable := none) : Link :=
+def programLink (p : ssa.SsaProgram) (funIndex : Option FunIndexTable) : Link :=
   let literals := literalTable p
   ⟨callee p, exportId p, closureEntries p funIndex, fun id => literals[id]?.join, funIndex⟩
 
 /-- Without a FunT index table the closure key is the `FuncId`; the closure table is then empty (fail-closed, `FUNINDEX-TOP`), so no `MakeFun` translates. -/
 @[simp] theorem programLink_closureKey (p : ssa.SsaProgram) (m id : Nat) :
-    (programLink p).closureKey m id = id := rfl
+    (programLink (funIndex := none) p).closureKey m id = id := rfl
 
-@[simp] theorem programLink_funIndex (p : ssa.SsaProgram) : (programLink p).funIndex = none := rfl
+@[simp] theorem programLink_funIndex (p : ssa.SsaProgram) : (programLink (funIndex := none) p).funIndex = none := rfl
 
 /-- The callee, export and literal lookups of the link do not read the FunT index table (only the
 closure table and key do): with a table they are the table-less link's. -/
 theorem programLink_callee_table (p : ssa.SsaProgram) (t : Option FunIndexTable) (id : ssa.FuncId) :
-    (programLink p t).callee id = (programLink p).callee id := rfl
+    (programLink p t).callee id = (programLink (funIndex := none) p).callee id := rfl
 
 theorem programLink_exportId_table (p : ssa.SsaProgram) (t : Option FunIndexTable) (m n a : Nat) :
-    (programLink p t).exportId m n a = (programLink p).exportId m n a := rfl
+    (programLink p t).exportId m n a = (programLink (funIndex := none) p).exportId m n a := rfl
 
 theorem programLink_literal_table (p : ssa.SsaProgram) (t : Option FunIndexTable) (id : Nat) :
-    (programLink p t).literal id = (programLink p).literal id := rfl
+    (programLink p t).literal id = (programLink (funIndex := none) p).literal id := rfl
 
 /-- A value that is not a raw machine word (`.i64` / `.f64`): the shape of every literal. -/
 abbrev NotRaw (v : FullVal) : Prop := v.NotRaw
@@ -685,7 +685,7 @@ theorem literalTable_notRaw (p : ssa.SsaProgram) {i : Nat} {v : FullVal}
 
 /-- The program link's literals are `NotRaw`. -/
 theorem programLink_literal_notRaw (p : ssa.SsaProgram) {i : Nat} {v : FullVal}
-    (found : (programLink p).literal i = some v) : NotRaw v := by
+    (found : (programLink (funIndex := none) p).literal i = some v) : NotRaw v := by
   simp only [programLink, Option.join_eq_some_iff] at found
   exact literalTable_notRaw p found
 
@@ -708,7 +708,7 @@ theorem instr_literal_shape {f : ssa.SsaFunction} {base : Nat} {entry : List ssa
     | _ => simp at h
 
 theorem programLink_exportId (p : ssa.SsaProgram) (m n a : Nat) :
-    (programLink p).exportId m n a =
+    (programLink (funIndex := none) p).exportId m n a =
       p.exports.val.findSome? (fun (modAtom, funAtom, arity, id) =>
         if modAtom.val = m ∧ funAtom.val = n ∧ arity.val = a then some id else none) := rfl
 
@@ -727,7 +727,7 @@ private theorem placeFunctions_contains (functions : List ssa.SsaFunction)
 /-- A function table row with its own function ID is callable in the bridge. -/
 theorem programLink_callee_of_function {p : ssa.SsaProgram} {id : ssa.FuncId}
     {f : ssa.SsaFunction} (row : p.functions.val[id.val]? = some f) (same : f.id = id) :
-    ∃ pc, (programLink p).callee id = some (f, pc) := by
+    ∃ pc, (programLink (funIndex := none) p).callee id = some (f, pc) := by
   have member : f ∈ p.functions.val := List.mem_of_getElem? row
   have lay : ∃ entry, (f, entry) ∈ moduleLayout p f.mod_atom.val :=
     placeFunctions_contains _ _ (List.mem_filter.mpr ⟨member, by simp⟩)
@@ -743,7 +743,7 @@ theorem programLink_callee_of_function {p : ssa.SsaProgram} {id : ssa.FuncId}
 decoded slot in the production Rust program's literal arena. -/
 theorem instr_literal_resolved {p : ssa.SsaProgram} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {dst : ssa.ValId} {id : U32} {code : Block}
-    (translated : instr f base entry (.ConstLiteral dst id) (programLink p) = some code) :
+    (translated : instr f base entry (.ConstLiteral dst id) (programLink (funIndex := none) p) = some code) :
     ∃ value, (literalTable p)[id.val]? = some (some value) ∧
       code = operation entry .move dst [.constant value] := by
   unfold instr at translated
@@ -1017,7 +1017,7 @@ private def moduleCode (p : ssa.SsaProgram) (link : Link) (modAtom : Nat) :
 spaces. The external resolver supplies BIFs and declarations outside this
 closed-world program. -/
 def program (p : ssa.SsaProgram) (external : Exports)
-    (funIndex : Option FunIndexTable := none) : Option Program := do
+    (funIndex : Option FunIndexTable) : Option Program := do
   let modules := (p.functions.val.map (·.mod_atom.val)).eraseDups
   let link := programLink p funIndex
   let code ← modules.mapM (moduleCode p link)
@@ -1032,19 +1032,19 @@ def program (p : ssa.SsaProgram) (external : Exports)
   }
 
 theorem program_tables {p : ssa.SsaProgram} {external : Exports} {code : Program}
-    (built : program p external = some code) :
-    code.atomTable = p.atom_table.val ∧ code.funs = (programLink p).funs := by
+    (built : program (funIndex := none) p external = some code) :
+    code.atomTable = p.atom_table.val ∧ code.funs = (programLink (funIndex := none) p).funs := by
   let rows := (p.functions.val.map (·.mod_atom.val)).eraseDups
   change (do
-    let runs ← rows.mapM (moduleCode p (programLink p))
+    let runs ← rows.mapM (moduleCode p (programLink (funIndex := none) p))
     some { blocks := fun m => (runs.lookup m).getD #[]
            atomTable := p.atom_table.val
-           funs := (programLink p).funs
+           funs := (programLink (funIndex := none) p).funs
            exports := fun m n a =>
-             match (programLink p).exportId m n a with
+             match (programLink (funIndex := none) p).exportId m n a with
              | some id => ((findEntry (moduleLayout p m) id).map Export.function).getD .undefined
              | none => external m n a }) = some code at built
-  cases encoded : rows.mapM (moduleCode p (programLink p)) with
+  cases encoded : rows.mapM (moduleCode p (programLink (funIndex := none) p)) with
   | none =>
     rw [encoded] at built
     change (none : Option Program) = some code at built
@@ -1104,9 +1104,9 @@ without a runtime event. -/
 theorem step_literal (runtime : Runtime World) (code : Program) (state : State World)
     {p : ssa.SsaProgram} {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
     {dst : ssa.ValId} {id : U32} {body : Block}
-    (translated : instr f base entry (.ConstLiteral dst id) (programLink p) = some body)
+    (translated : instr f base entry (.ConstLiteral dst id) (programLink (funIndex := none) p) = some body)
     (placed : (code.blocks state.currentModule)[state.frame.point.pc]? =
-      instr f base entry (.ConstLiteral dst id) (programLink p)) :
+      instr f base entry (.ConstLiteral dst id) (programLink (funIndex := none) p)) :
     ∃ value, (literalTable p)[id.val]? = some (some value) ∧
       step runtime code state =
         .next [] (state.advance.withRegs (state.frame.regs.write (slot entry dst) value)) := by
@@ -1858,27 +1858,27 @@ structure ProgramReplaceInfo (p q : ssa.SsaProgram) (fi : Usize) (before after :
   baseBefore : Nat
   arrS : Array Block
   arrT : Array Block
-  funcS : function before baseBefore (fun _ => none) (programLink p) = some arrS
-  funcT : function after baseBefore (fun _ => none) (programLink q) = some arrT
+  funcS : function before baseBefore (fun _ => none) (programLink (funIndex := none) p) = some arrS
+  funcT : function after baseBefore (fun _ => none) (programLink (funIndex := none) q) = some arrT
   placedS : ∀ off (hoff : off < arrS.size),
     (source.blocks before.mod_atom.val)[baseBefore + off]? = some (arrS[off]'hoff)
   placedT : ∀ off (hoff : off < arrT.size),
     (target.blocks before.mod_atom.val)[baseBefore + off]? = some (arrT[off]'hoff)
-  calleeRel : ∀ id fS pcS, (programLink p).callee id = some (fS, pcS) →
+  calleeRel : ∀ id fS pcS, (programLink (funIndex := none) p).callee id = some (fS, pcS) →
     (id.val = fi.val ∧ fS = before ∧ pcS = baseBefore ∧
-      (programLink q).callee id = some (after, baseBefore)) ∨
+      (programLink (funIndex := none) q).callee id = some (after, baseBefore)) ∨
     (id.val ≠ fi.val ∧
       (fS.mod_atom.val = before.mod_atom.val → pcS < baseBefore ∨ baseBefore + arrS.size ≤ pcS) ∧
-      (programLink q).callee id = some (fS,
+      (programLink (funIndex := none) q).callee id = some (fS,
         if fS.mod_atom.val = before.mod_atom.val then
           if pcS < baseBefore then pcS else baseBefore + arrT.size + (pcS - (baseBefore + arrS.size))
         else pcS))
-  calleeNone : ∀ id, (programLink p).callee id = none → (programLink q).callee id = none
-  exportIdEq : ∀ m n a, (programLink q).exportId m n a = (programLink p).exportId m n a
-  literalEq : ∀ id, (programLink q).literal id = (programLink p).literal id
-  exportsEqExternal : ∀ m n a, (programLink p).exportId m n a = none →
+  calleeNone : ∀ id, (programLink (funIndex := none) p).callee id = none → (programLink (funIndex := none) q).callee id = none
+  exportIdEq : ∀ m n a, (programLink (funIndex := none) q).exportId m n a = (programLink (funIndex := none) p).exportId m n a
+  literalEq : ∀ id, (programLink (funIndex := none) q).literal id = (programLink (funIndex := none) p).literal id
+  exportsEqExternal : ∀ m n a, (programLink (funIndex := none) p).exportId m n a = none →
     source.exports m n a = external m n a ∧ target.exports m n a = external m n a
-  exportsInternal : ∀ m n a id, (programLink p).exportId m n a = some id →
+  exportsInternal : ∀ m n a id, (programLink (funIndex := none) p).exportId m n a = some id →
     (source.exports m n a ≠ .builtin ∧ target.exports m n a ≠ .builtin) ∧
     (source.exports m n a = .undefined ↔ target.exports m n a = .undefined) ∧
     (∀ sp, source.exports m n a = .function sp →
@@ -1889,7 +1889,7 @@ structure ProgramReplaceInfo (p q : ssa.SsaProgram) (fi : Usize) (before after :
                  if sp < baseBefore then sp else baseBefore + arrT.size + (sp - (baseBefore + arrS.size))
                else sp))) ∧
     (∀ tp, target.exports m n a = .function tp → ∃ sp, source.exports m n a = .function sp)
-  funsTables : source.funs = (programLink p).funs ∧ target.funs = (programLink q).funs
+  funsTables : source.funs = (programLink (funIndex := none) p).funs ∧ target.funs = (programLink (funIndex := none) q).funs
   funsRelS : ∀ m idx se, source.funs m idx = some se →
     ∃ te, target.funs m idx = some te ∧ te.signature = se.signature ∧
       ((m = before.mod_atom.val ∧ se.pc = baseBefore ∧ te.pc = baseBefore ∧ idx = fi.val ∧
@@ -1921,8 +1921,8 @@ structure ProgramReplaceInfo (p q : ssa.SsaProgram) (fi : Usize) (before after :
       baseT = (if m = before.mod_atom.val then
                  if baseS < baseBefore then baseS else baseBefore + arrT.size + (baseS - (baseBefore + arrS.size))
                else baseS) ∧
-      function g baseS (fun _ => none) (programLink p) = some arrG_S ∧
-      function g baseT (fun _ => none) (programLink q) = some arrG_T ∧
+      function g baseS (fun _ => none) (programLink (funIndex := none) p) = some arrG_S ∧
+      function g baseT (fun _ => none) (programLink (funIndex := none) q) = some arrG_T ∧
       (source.blocks m)[pcS]? = some (arrG_S[off]'(hsize.symm ▸ hoff)) ∧
       (target.blocks m)[pcT]? = some (arrG_T[off]'hoff)
 

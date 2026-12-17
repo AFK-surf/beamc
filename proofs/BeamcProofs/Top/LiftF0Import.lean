@@ -626,7 +626,7 @@ open BeamcProofs.Sim.BeamToSsa.LiftVisibleExports (Shadowed ApplyName OtpBifTabl
 /-- The linked target takes a name the program does not export from the imports' table. -/
 theorem lifted_exports_of_none {core : ssa.SsaProgram} {external : Exports} {lifted : LiftSsaExt.Program}
     (projected : LiftSsaExt.program core external funIndex = some lifted) {m n a : Nat}
-    (none : (CoreToFullSsa.programLink core).exportId m n a = none) :
+    (none : (CoreToFullSsa.programLink (funIndex := none) core).exportId m n a = none) :
     lifted.tables.exports m n a = external m n a := by
   unfold LiftSsaExt.program at projected
   split at projected

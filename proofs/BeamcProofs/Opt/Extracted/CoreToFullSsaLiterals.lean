@@ -59,14 +59,14 @@ private theorem foldl_push_leaf {α β : Type} (g : Array β → α → β) (l :
 
 theorem programLink_literal_small {p : ssa.SsaProgram} {i : Nat} {n : I64}
     (h : p.literals.val[i]? = some (.Small n)) :
-    (programLink p).literal i = some (.int n.val) := by
+    (programLink (funIndex := none) p).literal i = some (.int n.val) := by
   simp only [programLink, literalTable]
   rw [foldl_push_leaf _ _ h (b := some (.int n.val)) (fun _ => rfl)]
   rfl
 
 theorem programLink_literal_bigInt {p : ssa.SsaProgram} {i : Nat} {negative : Bool}
     {bytes : alloc.vec.Vec U8} (h : p.literals.val[i]? = some (.BigInt negative bytes)) :
-    (programLink p).literal i = some (.int
+    (programLink (funIndex := none) p).literal i = some (.int
       (let magnitude : Int := (bytes.val.foldr (fun byte total => total * 256 + byte.val) 0 : Nat)
        if negative then -magnitude else magnitude)) := by
   simp only [programLink, literalTable]
@@ -77,7 +77,7 @@ theorem programLink_literal_bigInt {p : ssa.SsaProgram} {i : Nat} {negative : Bo
 
 theorem programLink_literal_floatBits {p : ssa.SsaProgram} {i : Nat} {bits : U64}
     (h : p.literals.val[i]? = some (.FloatBits bits)) :
-    (programLink p).literal i = some (.floatBits (UInt64.ofNat bits.val)) := by
+    (programLink (funIndex := none) p).literal i = some (.floatBits (UInt64.ofNat bits.val)) := by
   simp only [programLink, literalTable]
   rw [foldl_push_leaf _ _ h (b := some (.floatBits (UInt64.ofNat bits.val))) (fun _ => rfl)]
   rfl
@@ -157,8 +157,8 @@ private theorem foldl_push_slot {α β : Type} (g : Array β → α → β) (l :
 theorem programLink_literal_slot {p : ssa.SsaProgram} {i : Nat} {node : ssa.LitNode}
     (h : p.literals.val[i]? = some node) :
     ∃ pre : Array (Option FullVal), pre.size = i ∧
-      (∀ j < i, pre[j]?.join = (programLink p).literal j) ∧
-      (programLink p).literal i = literalNodeSpec p.records.val pre node := by
+      (∀ j < i, pre[j]?.join = (programLink (funIndex := none) p).literal j) ∧
+      (programLink (funIndex := none) p).literal i = literalNodeSpec p.records.val pre node := by
   obtain ⟨pre, size, agree, slot⟩ :=
     foldl_push_slot (fun values node => literalNodeSpec p.records.val values node) p.literals.val #[] h
   simp only [Array.size_empty, Nat.zero_add] at size slot

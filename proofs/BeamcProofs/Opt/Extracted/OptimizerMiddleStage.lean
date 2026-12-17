@@ -51,16 +51,16 @@ theorem ProductionOptStage.ofOptimizeProgramMiddleStatic {contract : ProgramPass
     {p output : ssa.SsaProgram} {plan : witness.ProgramWitness} {stats : opt.OptStats}
     (execution : OptimizerPrefix.Execution p plan output stats)
     {external : Exports} {source prepared : Program}
-    (before : CoreToFullSsa.program execution.inlineChecked.p external = some source)
-    (afterPrepare : CoreToFullSsa.program execution.prepared.p external = some prepared)
+    (before : CoreToFullSsa.program (funIndex := none) execution.inlineChecked.p external = some source)
+    (afterPrepare : CoreToFullSsa.program (funIndex := none) execution.prepared.p external = some prepared)
     (outside : ScalarPost.ExternalWithoutCode external)
     (sroaChecks : Sroa.DriverChecks execution.inlineChecked execution.specialized plan external)
     (roundChecks : ScalarRounds.StaticInput execution.prepared external) :
     ∃ finishInput target, ScalarRounds.ReachedFinish execution.prepared finishInput ∧
       opt.opt_finish finishInput p plan = ok (output, stats) ∧
-      CoreToFullSsa.program finishInput.p external = some target ∧
+      CoreToFullSsa.program (funIndex := none) finishInput.p external = some target ∧
       ProductionOptStage contract source target := by
-  have afterSroa : CoreToFullSsa.program execution.specialized.p external = some prepared := by
+  have afterSroa : CoreToFullSsa.program (funIndex := none) execution.specialized.p external = some prepared := by
     simpa only [execution.prepared_program] using afterPrepare
   obtain ⟨sroa, specs⟩ := ofOptSroaDualAbiStatic (contract := contract)
     execution.specializeRun before afterSroa outside sroaChecks
@@ -80,10 +80,10 @@ theorem ProductionOptStage.ofOptimizeProgramThroughRoundsStatic {contract : Prog
     {p output : ssa.SsaProgram} {plan : witness.ProgramWitness} {stats : opt.OptStats}
     (execution : OptimizerPrefix.Execution p plan output stats)
     {external : Exports} {source folded inlined prepared : Program}
-    (before : CoreToFullSsa.program p external = some source)
-    (afterFold : CoreToFullSsa.program execution.foldChecked.p external = some folded)
-    (afterInline : CoreToFullSsa.program execution.inlineChecked.p external = some inlined)
-    (afterPrepare : CoreToFullSsa.program execution.prepared.p external = some prepared)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (afterFold : CoreToFullSsa.program (funIndex := none) execution.foldChecked.p external = some folded)
+    (afterInline : CoreToFullSsa.program (funIndex := none) execution.inlineChecked.p external = some inlined)
+    (afterPrepare : CoreToFullSsa.program (funIndex := none) execution.prepared.p external = some prepared)
     (inlineKeys : InlineTco.CheckedKeys execution.foldChecked)
     (outside : ScalarPost.ExternalWithoutCode external)
     (foldChecks : OptFold.StaticInput contract execution.begun external)
@@ -92,7 +92,7 @@ theorem ProductionOptStage.ofOptimizeProgramThroughRoundsStatic {contract : Prog
     (roundChecks : ScalarRounds.StaticInput execution.prepared external) :
     ∃ finishInput target, ScalarRounds.ReachedFinish execution.prepared finishInput ∧
       opt.opt_finish finishInput p plan = ok (output, stats) ∧
-      CoreToFullSsa.program finishInput.p external = some target ∧
+      CoreToFullSsa.program (funIndex := none) finishInput.p external = some target ∧
       ProductionOptStage contract source target := by
   have prefixStage : ProductionOptStage contract source inlined :=
     .ofOptimizeProgramPrefixStatic execution before afterFold afterInline inlineKeys outside foldChecks inlineChecks

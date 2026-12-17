@@ -175,7 +175,7 @@ theorem BuiltinReturns.destination_facts {atoms : Slice String}
     {program : Program} {f : ssa.SsaFunction} {base : Nat} {runtime : Runtime World} {fi : Usize}
     (contract : BuiltinReturns atoms runtime)
     (code : ReferenceFunctionCode program f base)
-    (translated : ∃ input external, CoreToFullSsa.program input external = some program)
+    (translated : ∃ input external, CoreToFullSsa.program (funIndex := none) input external = some program)
     (verified : ssa.verify.verify_code f = ok 0#u8)
     (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)

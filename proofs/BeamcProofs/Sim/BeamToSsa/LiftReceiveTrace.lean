@@ -43,25 +43,25 @@ def source : FullBeam.Program :=
   (Frontend.projectModule linkage beamModule []).get (by with_unfolding_all rfl)
 
 def target : LiftSsaExt.Program :=
-  (LiftSsaExt.program compiledProgram external).get (by with_unfolding_all rfl)
+  (LiftSsaExt.program (funIndex := none) compiledProgram external).get (by with_unfolding_all rfl)
 
 theorem source_projected : Frontend.projectModule linkage beamModule [] = some source := by
   with_unfolding_all rfl
 
-theorem target_projected : LiftSsaExt.program compiledProgram external = some target := by
+theorem target_projected : LiftSsaExt.program (funIndex := none) compiledProgram external = some target := by
   with_unfolding_all rfl
 
 theorem recvPeek_rejects_non_term_message :
     LiftSsaExt.instr ⟨echoAtoms, [], #[]⟩ function 0 [] (.RecvPeek 4#u32 2#u32)
-      (CoreToFullSsa.programLink compiledProgram) = none := rfl
+      (CoreToFullSsa.programLink (funIndex := none) compiledProgram) = none := rfl
 
 theorem recvPeek_rejects_non_bool_flag :
     LiftSsaExt.instr ⟨echoAtoms, [], #[]⟩ function 0 [] (.RecvPeek 1#u32 3#u32)
-      (CoreToFullSsa.programLink compiledProgram) = none := rfl
+      (CoreToFullSsa.programLink (funIndex := none) compiledProgram) = none := rfl
 
 theorem recvPeek_rejects_out_of_range_flag :
     LiftSsaExt.instr ⟨echoAtoms, [], #[]⟩ function 0 [] (.RecvPeek 1#u32 6#u32)
-      (CoreToFullSsa.programLink compiledProgram) = none := rfl
+      (CoreToFullSsa.programLink (funIndex := none) compiledProgram) = none := rfl
 
 /-- The receive trace and mailbox are measured immediately before the actual
 return step. This checks both the value returned and which message survived. -/

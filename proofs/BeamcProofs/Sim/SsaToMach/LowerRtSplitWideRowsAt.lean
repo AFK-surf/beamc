@@ -13,12 +13,12 @@ open BeamcProofs.Opt.Extracted.CoreToFullSsa.Internal
 
 /-- **Row `k` of block `b` of a placed function, read through the linked program.** -/
 theorem row_at {q : ssa.SsaProgram} {external : FullMachine.Exports} {P : FullSsa.Program}
-    (run : program q external = some P) {h : ssa.SsaFunction} {base : Nat}
+    (run : program (funIndex := none) q external = some P) {h : ssa.SsaFunction} {base : Nat}
     (inProg : h ∈ q.functions.val) (placed : ModuleFunctionAt q h base)
     {eb blk : ssa.SsaBlock} {b k : Nat} {ins : ssa.SsaInstr}
     (heb : h.blocks.val.head? = some eb) (hblk : h.blocks.val[b]? = some blk)
     (hins : blk.instrs.val[k]? = some ins) :
-    ∃ x, instr h base eb.params.val ins (programLink q) = some x ∧
+    ∃ x, instr h base eb.params.val ins (programLink (funIndex := none) q) = some x ∧
       (P.blocks h.mod_atom.val)[blockPc h base b + k]? = some x := by
   rw [program_eq_with] at run
   obtain ⟨rows, lowered, read⟩ := programWith_function_at referenceMember_sized run inProg placed
@@ -31,11 +31,11 @@ theorem row_at {q : ssa.SsaProgram} {external : FullMachine.Exports} {P : FullSs
 
 /-- The terminator of block `b` of a placed function. -/
 theorem term_at {q : ssa.SsaProgram} {external : FullMachine.Exports} {P : FullSsa.Program}
-    (run : program q external = some P) {h : ssa.SsaFunction} {base : Nat}
+    (run : program (funIndex := none) q external = some P) {h : ssa.SsaFunction} {base : Nat}
     (inProg : h ∈ q.functions.val) (placed : ModuleFunctionAt q h base)
     {eb blk : ssa.SsaBlock} {b : Nat}
     (heb : h.blocks.val.head? = some eb) (hblk : h.blocks.val[b]? = some blk) :
-    ∃ tm, term h base eb.params.val (fun _ => none) blk.term (programLink q) = some tm ∧
+    ∃ tm, term h base eb.params.val (fun _ => none) blk.term (programLink (funIndex := none) q) = some tm ∧
       (P.blocks h.mod_atom.val)[blockPc h base b + blk.instrs.val.length]? = some (.control tm) := by
   rw [program_eq_with] at run
   obtain ⟨rows, lowered, read⟩ := programWith_function_at referenceMember_sized run inProg placed

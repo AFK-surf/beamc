@@ -18,7 +18,7 @@ and the reader's return at the real addresses of the same function. -/
 theorem linked_caught_raise_return_rows {core : ssa.SsaProgram} {external : Exports}
     {tables : FullSsa.Program} {rows : Nat → Array Block} {f : ssa.SsaFunction} {base : Nat}
     {source landing : ssa.SsaBlock} {row index : Nat} {edge : ssa.BlockId}
-    (run : program core external = some (.extended tables rows))
+    (run : program (funIndex := none) core external = some (.extended tables rows))
     (member : f ∈ core.functions.val) (placed : CoreToFullSsa.ModuleFunctionAt core f base)
     (atSource : f.blocks.val[row]? = some source) (atLanding : f.blocks.val[edge.val]? = some landing)
     (kind : HandlerKind) (args writes results : alloc.vec.Vec ssa.ValId)
@@ -55,7 +55,7 @@ theorem linked_caught_raise_return_rows {core : ssa.SsaProgram} {external : Expo
     cases kind <;> exact Program.lower_landing loweredReader
   subst reader
   rw [tail] at translatedTail
-  have returnRow : termBlock f base entry.params.val (.Return results) (CoreToFullSsa.programLink core) =
+  have returnRow : termBlock f base entry.params.val (.Return results) (CoreToFullSsa.programLink (funIndex := none) core) =
       some (.reference (.control (.retMany (results.val.map (CoreToFullSsa.operand entry.params.val))))) := rfl
   rw [returnRow] at translatedTail
   obtain rfl := Option.some.inj translatedTail

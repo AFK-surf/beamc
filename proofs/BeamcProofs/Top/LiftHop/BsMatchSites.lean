@@ -179,7 +179,7 @@ theorem equal_body {program : LiftSsaExt.Program} {core : ssa.SsaProgram} {f : s
     (made : ssa.lift.result_primitive cond (.BsEqual (UScalar.cast .U32 bits) value) (LiftLiteral.oneValue context)
       none = ok instruction)
     (condType : f.val_types.val[cond.val]? = some .Bool)
-    (lowered : program.lowerInstr (.ofProgram core) f base entry instruction (CoreToFullSsa.programLink core) =
+    (lowered : program.lowerInstr (.ofProgram core) f base entry instruction (CoreToFullSsa.programLink (funIndex := funIndex) core) =
       some body) :
     LiftSsaExt.PrimitiveBlock
       (.test (.bsMatchBits (BitSlice.encodeInteger .big (UScalar.cast .U32 bits).val value.val)) false)
@@ -201,7 +201,7 @@ theorem ensure_exactly_body {program : LiftSsaExt.Program} {core : ssa.SsaProgra
     {body : LiftSsaExt.Block}
     (made : ssa.lift.result_primitive cond (.BsEnsureExactly width) (LiftLiteral.oneValue context) none =
       ok instruction)
-    (lowered : program.lowerInstr (.ofProgram core) f base entry instruction (CoreToFullSsa.programLink core) =
+    (lowered : program.lowerInstr (.ofProgram core) f base entry instruction (CoreToFullSsa.programLink (funIndex := funIndex) core) =
       some body) :
     LiftSsaExt.PrimitiveBlock (.bsTestTail width.val) [CoreToFullSsa.operand entry context]
       [CoreToFullSsa.slot entry cond] none body := by
@@ -223,13 +223,13 @@ theorem ensure_least_body {program : LiftSsaExt.Program} {core : ssa.SsaProgram}
     (made : ssa.lift.result_primitive cond (.BsEnsureAtLeast bits unit) (LiftLiteral.oneValue context) none =
       ok instruction)
     (condType : f.val_types.val[cond.val]? = some .Bool)
-    (lowered : program.lowerInstr (.ofProgram core) f base entry instruction (CoreToFullSsa.programLink core) =
+    (lowered : program.lowerInstr (.ofProgram core) f base entry instruction (CoreToFullSsa.programLink (funIndex := funIndex) core) =
       some body) :
     LiftSsaExt.PrimitiveBlock (.reference (.bsEnsureAtLeast bits.val unit.val false))
       [CoreToFullSsa.operand entry context] [CoreToFullSsa.slot entry cond] none body := by
   obtain ⟨dsts, rfl, outputs⟩ := LiftControl.result_primitive_spec made
   have row := CoreToFullSsa.instr_bsEnsureAtLeast_bool (f := f) (base := base) (entry := entry)
-    (link := CoreToFullSsa.programLink core) (bits := bits) (unit := unit) outputs (oneValue_val context)
+    (link := CoreToFullSsa.programLink (funIndex := funIndex) core) (bits := bits) (unit := unit) outputs (oneValue_val context)
   have boxed : CoreToFullSsa.boxedFor f [cond] = false := by simp [CoreToFullSsa.boxedFor, condType]
   rw [boxed] at row
   cases program with
@@ -280,7 +280,7 @@ context, and both answer alike on every operand the source does not find malform
 theorem MatchPiecePlacement.test_command_step {World : Type} {runtime : Runtime World}
     {source : LiftGuard.SourceProgram} {core : ssa.SsaProgram} [ProgOf core] {program : LiftSsaExt.Program}
     {s t : State World} (piece : MatchPiecePlacement core s.frame t.frame) {external : Exports}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program (funIndex := funIndex) core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : piece.site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {stop : Usize} (stopAt : piece.site.state.bend.val[piece.site.block.val]? = some stop)
@@ -295,7 +295,7 @@ theorem MatchPiecePlacement.test_command_step {World : Type} {runtime : Runtime 
       ssa.lift.result_primitive cond op (LiftLiteral.oneValue piece.context) none = ok instruction →
       piece.site.fn.val_types.val[cond.val]? = some .Bool →
       program.lowerInstr (.ofProgram core) piece.site.fn piece.site.base piece.site.entry.params.val instruction
-        (CoreToFullSsa.programLink core) = some body →
+        (CoreToFullSsa.programLink (funIndex := funIndex) core) = some body →
       LiftSsaExt.PrimitiveBlock top [CoreToFullSsa.operand piece.site.entry.params.val piece.context]
         [CoreToFullSsa.slot piece.site.entry.params.val cond] none body)
     {P : Prim} {failure : Nat}
@@ -329,7 +329,7 @@ theorem MatchPiecePlacement.test_command_step {World : Type} {runtime : Runtime 
 theorem MatchPiecePlacement.ensure_exactly_step {World : Type} {runtime : Runtime World}
     {source : LiftGuard.SourceProgram} {core : ssa.SsaProgram} [ProgOf core] {program : LiftSsaExt.Program}
     {s t : State World} (piece : MatchPiecePlacement core s.frame t.frame) {external : Exports}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program (funIndex := funIndex) core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : piece.site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {stop : Usize} (stopAt : piece.site.state.bend.val[piece.site.block.val]? = some stop)
@@ -370,7 +370,7 @@ theorem MatchPiecePlacement.ensure_exactly_step {World : Type} {runtime : Runtim
 theorem MatchPiecePlacement.ensure_least_step {World : Type} {runtime : Runtime World}
     {source : LiftGuard.SourceProgram} {core : ssa.SsaProgram} [ProgOf core] {program : LiftSsaExt.Program}
     {s t : State World} (piece : MatchPiecePlacement core s.frame t.frame) {external : Exports}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program (funIndex := funIndex) core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : piece.site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {stop : Usize} (stopAt : piece.site.state.bend.val[piece.site.block.val]? = some stop)
@@ -441,7 +441,7 @@ that is no live context) both keep the process and the source jumps to the fail 
 theorem MatchPiecePlacement.equal_step {World : Type} {runtime : Runtime World}
     {source : LiftGuard.SourceProgram} {core : ssa.SsaProgram} [ProgOf core] {program : LiftSsaExt.Program}
     {s t : State World} (piece : MatchPiecePlacement core s.frame t.frame) {external : Exports}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program (funIndex := funIndex) core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : piece.site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {stop : Usize} (stopAt : piece.site.state.bend.val[piece.site.block.val]? = some stop)

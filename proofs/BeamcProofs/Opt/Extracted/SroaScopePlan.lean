@@ -28,7 +28,7 @@ theorem verifier_destinations_dests {x : ssa.SsaInstr} {v : ssa.ValId} (member :
 
 /-- **A verified function of a lowered program is scope-ready.** -/
 theorem verified_scope_ready {p : ssa.SsaProgram} {external : Exports} {source : Program}
-    (lowered : program p external = some source) (verified : AllVerified p) : AllScopeReady p.functions := by
+    (lowered : program (funIndex := none) p external = some source) (verified : AllVerified p) : AllScopeReady p.functions := by
   intro f member
   obtain ⟨accepted, fits, edgesFit⟩ := verified f member
   obtain ⟨_, code, _, _⟩ := FullPassSound.Gvn.linked_reference_function lowered member
@@ -71,7 +71,7 @@ theorem sroa_scope_ready {facts updated : opt.facts.Facts}
     {plans : Slice witness.SroaReturnPlan} {visited marked : opt.util.BitSet}
     {wrappers more : alloc.vec.Vec U32} {count : U32}
     (run : opt.sroa.sroa p facts plans visited wrappers = ok (count, q, updated, marked, more))
-    {external : Exports} {source : Program} (lowered : program p external = some source)
+    {external : Exports} {source : Program} (lowered : program (funIndex := none) p external = some source)
     (verified : AllVerified p)
     (room : ∀ {callers : Callers} {j : Usize} {t : ssa.SsaProgram}, PlanSequence plans callers p j t →
       Room t.functions ∧ t.functions.val.length < 2 ^ 32) :

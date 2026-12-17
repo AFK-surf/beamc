@@ -13,7 +13,7 @@ variable {core : ssa.SsaProgram} {facts : opt.facts.Facts} {program : Program}
 private theorem InstalledExecution.invoke_native {external : Exports} {before after : State World}
     {trace : Trace} {term : Term} {mode : CallMode}
     (execution : InstalledExecution core facts runtime program before)
-    (built : CoreToFullSsa.program core external = some program)
+    (built : CoreToFullSsa.program (funIndex := none) core external = some program)
     (indexed : ∀ {index : Nat} {f : ssa.SsaFunction}, core.functions.val[index]? = some f → f.id.val = index)
     (installed : StableInstalledFacts core facts) (checks : InstalledReplayChecks execution.active)
     (reached : ProgramReachable runtime program before)
@@ -44,7 +44,7 @@ private theorem InstalledExecution.invoke_native {external : Exports} {before af
 active frame and in every suspended caller. -/
 theorem InstalledExecution.step {external : Exports} {before after : State World} {trace : Trace}
     (execution : InstalledExecution core facts runtime program before)
-    (built : CoreToFullSsa.program core external = some program)
+    (built : CoreToFullSsa.program (funIndex := none) core external = some program)
     (closed : FoldExternalEntries core external)
     (indexed : ∀ {index : Nat} {f : ssa.SsaFunction}, core.functions.val[index]? = some f → f.id.val = index)
     (installed : StableInstalledFacts core facts) (checks : InstalledReplayChecks execution.active)
@@ -87,7 +87,7 @@ theorem InstalledExecution.step {external : Exports} {before after : State World
 /-- The global invariant starts only at genuine exports and follows the
 actual machine, including its return continuations. -/
 theorem installed_execution_reachable {external : Exports} {state : State World}
-    (built : CoreToFullSsa.program core external = some program)
+    (built : CoreToFullSsa.program (funIndex := none) core external = some program)
     (closed : FoldExternalEntries core external)
     (indexed : ∀ {index : Nat} {f : ssa.SsaFunction}, core.functions.val[index]? = some f → f.id.val = index)
     (installed : StableInstalledFacts core facts)

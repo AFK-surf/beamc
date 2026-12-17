@@ -35,11 +35,11 @@ theorem source_entry_params {program : Program}
 
 theorem DceExecution.selected_function_lowering (run : DceExecution input optimized index)
     {program : Program} (code : ReferenceFunctionCode program run.original run.edit.referenceBase)
-    (oldResolver : code.resolve = fun _ => none) (oldLink : code.link = CoreToFullSsa.programLink input)
+    (oldResolver : code.resolve = fun _ => none) (oldLink : code.link = CoreToFullSsa.programLink (funIndex := none) input)
     (fit : run.original.blocks.val.length ≤ 2 ^ 32)
     (preserves : checkClosureDeclarations input optimized = true) :
     ∃ lowered, CoreToFullSsa.function run.updated run.edit.referenceBase (fun _ => none)
-      (CoreToFullSsa.programLink optimized) = some lowered := by
+      (CoreToFullSsa.programLink (funIndex := none) optimized) = some lowered := by
   obtain ⟨entry, found, args⟩ := run.selection.entry_params
   have first : run.updated.blocks.val.head? = some entry := by simpa only [List.head?_eq_getElem?] using found
   have same := args.trans (source_entry_params (run := run) code).symm
@@ -69,7 +69,7 @@ theorem DceExecution.selected_function_lowering (run : DceExecution input optimi
     rw [same]
     have targetBody := run.terminator_lowering preserves fit (reference_supported code) beforeAt atRow sourceBody
     cases result : CoreToFullSsa.term run.updated run.edit.referenceBase code.entry.params.val
-        (fun _ => none) row.term (CoreToFullSsa.programLink optimized) with
+        (fun _ => none) row.term (CoreToFullSsa.programLink (funIndex := none) optimized) with
     | none => rw [result] at targetBody; cases targetBody
     | some translated => exact ⟨translated, rfl⟩
 
@@ -77,10 +77,10 @@ theorem DceExecution.selected_function_lowering (run : DceExecution input optimi
 the real DCE run, including the effect on all module and closure addresses. -/
 theorem DceExecution.reference_lowering (run : DceExecution input optimized index)
     {program : Program} {external : Exports}
-    (original : CoreToFullSsa.program input external = some program)
+    (original : CoreToFullSsa.program (funIndex := none) input external = some program)
     (fit : run.original.blocks.val.length ≤ 2 ^ 32)
     (preserves : checkClosureDeclarations input optimized = true) :
-    ∃ target, CoreToFullSsa.program optimized (run.edit.pcLayout.exports external) = some target := by
+    ∃ target, CoreToFullSsa.program (funIndex := none) optimized (run.edit.pcLayout.exports external) = some target := by
   obtain ⟨code, resolve, linked⟩ := linked_reference_function_at original
     (List.mem_of_getElem? run.sourceAt) run.edit.selected_locations.1
   exact reference_program_after_edit run.edit original (run.linked_closures preserves)
@@ -91,8 +91,8 @@ open Gvn (ReferenceEditCode reference_edit_code)
 
 theorem DceExecution.selected_code (run : DceExecution input optimized index)
     {source target : Program} {external external' : Exports}
-    (before : CoreToFullSsa.program input external = some source)
-    (after : CoreToFullSsa.program optimized external' = some target) :
+    (before : CoreToFullSsa.program (funIndex := none) input external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) optimized external' = some target) :
     Nonempty (ReferenceEditCode run.edit source target) := by
   apply reference_edit_code run.edit before after
   intro old new oldEntry newEntry
@@ -147,7 +147,7 @@ theorem DceExecution.selected_terminator
   rw [code.entryParams, code.updatedLink, code.updatedResolve] at compiled
   rw [code.originalLink, code.originalResolve] at lowered
   change CoreToFullSsa.term run.updated run.edit.referenceBase code.original.entry.params.val
-    (fun _ => none) next.term (CoreToFullSsa.programLink optimized) = some actual at compiled
+    (fun _ => none) next.term (CoreToFullSsa.programLink (funIndex := none) optimized) = some actual at compiled
   have translated := run.terminator_lowering preserves fit (reference_supported code.original) atRow nextAt lowered
   rw [compiled, Option.map_some] at translated
   have pc := run.edit.column_pc atRow (Nat.le_refl block.instrs.val.length)

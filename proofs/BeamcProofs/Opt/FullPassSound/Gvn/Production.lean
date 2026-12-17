@@ -758,8 +758,8 @@ linkage is preserved independently of the location of surviving code. -/
 theorem production_preserves_linkage {core optimized : ssa.SsaProgram} {fi : Std.Usize}
     {removed : Std.U32} {externals : Exports} {source target : Program}
     (actual : opt.gvn.gvn core fi = ok (removed, optimized))
-    (before : Extracted.CoreToFullSsa.program core externals = some source)
-    (after : Extracted.CoreToFullSsa.program optimized externals = some target) :
+    (before : Extracted.CoreToFullSsa.program (funIndex := none) core externals = some source)
+    (after : Extracted.CoreToFullSsa.program (funIndex := none) optimized externals = some target) :
     target.atomTable = source.atomTable := by
   obtain ⟨_, rfl⟩ := Extracted.Gvn.gvn_program_frame actual
   exact (Extracted.CoreToFullSsa.program_tables after).1.trans
@@ -791,9 +791,9 @@ theorem production_literal_duplicate_step (runtime : Runtime World) (code : Prog
       ok (some (key, representative)))
     (dupKey : opt.gvn.key_of f.val_types.deref (.ConstLiteral duplicate second) =
       ok (some (key, duplicate)))
-    (translated : instr f base entry (.ConstLiteral duplicate second) (programLink core) = some body)
+    (translated : instr f base entry (.ConstLiteral duplicate second) (programLink (funIndex := none) core) = some body)
     (placed : (code.blocks state.currentModule)[state.frame.point.pc]? =
-      instr f base entry (.ConstLiteral duplicate second) (programLink core))
+      instr f base entry (.ConstLiteral duplicate second) (programLink (funIndex := none) core))
     (cached : ∀ value, (literalTable core)[first.val]? = some (some value) →
       state.frame.regs (slot entry representative) = some value) :
     step runtime code state = .next []

@@ -121,7 +121,7 @@ theorem IntegerSite.matches {runtime : Runtime World} {source target : Program}
     exact (DualAbi.conversion_step code rfl rfl rfl).matches joined
   | @compute op _ _ dst lhs rhs _ _ checked placed typed lo hi lo' hi' left right joined =>
     have projection := raw_arithmetic_projection (f := RewrittenFunction edit) placed.base
-      placed.entry (CoreToFullSsa.programLink q) (SpecLoop.arithmeticOp op) (dst := dst) (lhs := lhs) (rhs := rhs) typed
+      placed.entry (CoreToFullSsa.programLink (funIndex := none) q) (SpecLoop.arithmeticOp op) (dst := dst) (lhs := lhs) (rhs := rhs) typed
     rw [← arithmeticRow_eq] at projection
     have code := placed.projection.trans projection
     exact (SpecLoop.wrap_step code left right).matches joined
@@ -129,7 +129,7 @@ theorem IntegerSite.matches {runtime : Runtime World} {source target : Program}
     exact (SpecLoop.box_step placed.projection read).matches joined
   | @boxResult op l r dst _ _ _ checked old placed typed lo hi lo' hi' left right value joined =>
     have projection := boxed_arithmetic_projection (f := edit.analysis.original) old.base old.entry
-      (CoreToFullSsa.programLink p) (SpecLoop.arithmeticOp op) (dst := dst) (lhs := l) (rhs := r) typed
+      (CoreToFullSsa.programLink (funIndex := none) p) (SpecLoop.arithmeticOp op) (dst := dst) (lhs := l) (rhs := r) typed
     rw [← arithmeticRow_eq] at projection
     have oldCode := old.projection.trans projection
     exact box_selected_result checked lo hi lo' hi' oldCode placed.projection left right value joined
@@ -140,8 +140,8 @@ structure IntegerLink (runtime : Runtime World) (source target : Program) (s₀ 
     {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts} {count : U32}
     (edit : IntRewrite p q fi facts next count) where
   external : Exports
-  sourceProjection : CoreToFullSsa.program p external = some source
-  targetProjection : CoreToFullSsa.program q external = some target
+  sourceProjection : CoreToFullSsa.program (funIndex := none) p external = some source
+  targetProjection : CoreToFullSsa.program (funIndex := none) q external = some target
   related : State World → State World → Prop
   initial : related s₀ t₀
   sites : ∀ s t, PairedReachable (step runtime source) (step runtime target) s₀ t₀ s t →
@@ -217,7 +217,7 @@ theorem semantic_refinement_on_projection (runtime : Runtime World) {p q : ssa.S
     (run : opt.unbox.unbox p fi facts = ok (count, q, next))
     (program : ssa.SsaProgram → Program) (initial : ssa.SsaProgram → State World) (external : Exports)
     (projection : ∀ stages : Sequence p q fi facts next count,
-      CoreToFullSsa.program stages.ints external = some (program stages.ints))
+      CoreToFullSsa.program (funIndex := none) stages.ints external = some (program stages.ints))
     (conversion : ∀ stages : Sequence p q fi facts next count,
       NoConversion stages.ints fi stages.intFacts)
     (squareRoot : ∀ stages : Sequence p q fi facts next count,

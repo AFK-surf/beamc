@@ -42,7 +42,7 @@ theorem utf_binary_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.SsaB
     let args := alloc.vec.Vec.from [utf8, size8, utf16, size16, utf32, size32, binary, binSize] (by scalar_tac)
     let core := binaryCreateProgram p f b unit descriptors args result onMiss
     ∃ tables rows,
-      LiftSsaExt.program core external = some (.extended tables rows) ∧ LinkedFunctionRows core ∧
+      LiftSsaExt.program (funIndex := none) core external = some (.extended tables rows) ∧ LinkedFunctionRows core ∧
       (LiftSsaExt.Program.extended tables rows).fetch ⟨f.mod_atom.val, 0⟩ =
         some (.reference (.prim ⟨.bsCreateBin
           [.utf8, .utf16 (if utf16Little then .little else .big),

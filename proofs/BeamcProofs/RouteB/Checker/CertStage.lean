@@ -36,7 +36,7 @@ theorem entry_relocated {A B : FullSsa.Program} {L : PcLayout} (exports : B.expo
 theorem cert_stage (runtime : Runtime World) {a b : ssa.SsaProgram} {external : Exports}
     {A B : FullSsa.Program} (parts : CertParts a b)
     (nonempty' : ∀ g ∈ b.functions.val, 0 < g.blocks.val.length) (ids : CertIds a)
-    (ha : programExt a external = some A) (hb : programExt b external = some B)
+    (ha : programExt (funIndex := none) a external = some A) (hb : programExt (funIndex := none) b external = some B)
     (externalOut : ∀ m n ar pc, external m n ar = .function pc → moduleLayout a m = [])
     {proc : Process World → Process World → Prop}
     (procIff : ∀ x y : Process World, proc x y ↔ { x with reds := 0 } = { y with reds := 0 })

@@ -242,7 +242,7 @@ at once, since `programExt st.core` depends only on the lifter output (`CompileS
 def FunsAgree (link : Frontend.Linkage) (funs : FunSignatures) (raw : List (Slice Std.U8))
     (target : Target) (witness : witness.ProgramWitness) : Prop :=
   ∀ mode extra st, CompileSpec mode raw target witness extra st → ∀ input,
-    Opt.Extracted.CoreToFullSsa.programExt st.core (linkExternal link) = some input → funSignatures input.funs = funs
+    Opt.Extracted.CoreToFullSsa.programExt (funIndex := none) st.core (linkExternal link) = some input → funSignatures input.funs = funs
 
 /-- **The program lies in the modelled fragment**, as far as the certified build does not decide
 it. Every module a certified-build run decodes satisfies `InFragmentRest`: the `Fragment.InFragment`

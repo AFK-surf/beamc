@@ -37,8 +37,8 @@ and infinite runs, zero rank, zero site hypotheses). -/
 theorem extracted_escape_program_rows_fullTraceRefines {p q : ssa.SsaProgram}
     (rows : EscapeFlags.ProgramRows EscapeFlags.SameOperands p q)
     {external : Exports} {source target : Program}
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program q external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) q external = some target)
     {World : Type} (runtime : Runtime World) (initial : State World) :
     FullTraceRefines runtime source target initial initial := by
   rw [EscapeFlags.program_projection rows external, after] at before
@@ -51,8 +51,8 @@ theorem extracted_escape_apply_with_live_fullTraceRefines
     {live : Slice Bool} {stats : opt.escape.EscapeStats}
     (run : opt.escape.apply_with_live p fx hints claims live = ok (stats, q))
     {external : Exports} {source target : Program}
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program q external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) q external = some target)
     {World : Type} (runtime : Runtime World) (initial : State World) :
     FullTraceRefines runtime source target initial initial :=
   extracted_escape_program_rows_fullTraceRefines (EscapeFlags.apply_with_live_rows run).1
@@ -64,8 +64,8 @@ theorem extracted_escape_apply_fullTraceRefines
     {stats : opt.escape.EscapeStats}
     (run : opt.escape.apply p fx hints claims = ok (stats, q))
     {external : Exports} {source target : Program}
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program q external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) q external = some target)
     {World : Type} (runtime : Runtime World) (initial : State World) :
     FullTraceRefines runtime source target initial initial :=
   extracted_escape_program_rows_fullTraceRefines (EscapeFlags.apply_rows run).1
@@ -76,8 +76,8 @@ theorem extracted_escape_sanitize_flags_fullTraceRefines
     {claims : Slice witness.NoEscapeParam} {count : U32}
     (run : opt.escape.sanitize_flags p fx claims = ok (count, q))
     {external : Exports} {source target : Program}
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program q external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) q external = some target)
     {World : Type} (runtime : Runtime World) (initial : State World) :
     FullTraceRefines runtime source target initial initial :=
   extracted_escape_program_rows_fullTraceRefines
@@ -91,8 +91,8 @@ theorem extracted_escape_sanitize_function_flags_fullTraceRefines
     (found : p.functions.val[fi.val]? = some f)
     (run : opt.escape.sanitize_function_flags f fi fx index live = ok (count, out))
     {external : Exports} {source target : Program}
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program { p with functions := p.functions.set fi out } external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) { p with functions := p.functions.set fi out } external = some target)
     {World : Type} (runtime : Runtime World) (initial : State World) :
     FullTraceRefines runtime source target initial initial := by
   obtain ⟨_, _, rows, _⟩ := EscapeFlags.sanitize_function_rows run

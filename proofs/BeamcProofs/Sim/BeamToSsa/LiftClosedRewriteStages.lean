@@ -62,7 +62,7 @@ theorem no_infinite_of_terminal_path {State : Type} {step : StepFn State}
 the progress of a closed optimizing stage. -/
 theorem ofTerminatingTarget {contract : ProgramPassContract}
     {core : ssa.SsaProgram} {external : Exports} {source target : FullSsa.Program}
-    (lowering : CoreToFullSsa.program core external = some target)
+    (lowering : CoreToFullSsa.program (funIndex := none) core external = some target)
     (boundary : StageBoundary source target)
     (refines : ∀ {World : Type} (runtime : Runtime World),
       contract runtime → source.RuntimeLinked runtime →

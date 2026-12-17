@@ -182,7 +182,7 @@ theorem compacted_return (runtime : Runtime World) {before after : Program}
 theorem linked_reduction_fetch {core : ssa.SsaProgram} {external : Exports}
     {tables : FullSsa.Program} {rows : Nat → Array Block} {f : ssa.SsaFunction}
     {base row column : Nat} {block : ssa.SsaBlock} {cost : U32}
-    (linked : program core external = some (.extended tables rows))
+    (linked : program (funIndex := none) core external = some (.extended tables rows))
     (member : f ∈ core.functions.val) (placed : CoreToFullSsa.ModuleFunctionAt core f base)
     (blockAt : f.blocks.val[row]? = some block)
     (present : block.instrs.val[column]? = some (.RedsCheck cost)) :
@@ -202,8 +202,8 @@ theorem retained_reduction_segment {World : Type} (runtime : Runtime World)
     {beforeTables afterTables : FullSsa.Program} {beforeRows afterRows : Nat → Array Block}
     {base row column : Nat} {body : ssa.SsaBlock} {cost : U32}
     (state : State World) (caught : Option (Handler × Exception))
-    (beforeLinked : program beforeCore external = some (.extended beforeTables beforeRows))
-    (afterLinked : program afterCore external = some (.extended afterTables afterRows))
+    (beforeLinked : program (funIndex := none) beforeCore external = some (.extended beforeTables beforeRows))
+    (afterLinked : program (funIndex := none) afterCore external = some (.extended afterTables afterRows))
     (beforeMember : source ∈ beforeCore.functions.val) (afterMember : target ∈ afterCore.functions.val)
     (beforePlaced : CoreToFullSsa.ModuleFunctionAt beforeCore source base)
     (afterPlaced : CoreToFullSsa.ModuleFunctionAt afterCore target base)
@@ -302,7 +302,7 @@ theorem remove_unreachable_linked_return_term {source target : ssa.SsaFunction}
     {operation : FullSsa.Term} {operand : FullSsa.Operand} {value : FullVal}
     (form : CompactionReturn operation operand)
     (compacted : opt.rewrite.remove_unreachable source = ok target)
-    (left : program beforeCore external = some before) (right : program afterCore external = some after)
+    (left : program (funIndex := none) beforeCore external = some before) (right : program (funIndex := none) afterCore external = some after)
     (selected : beforeCore.functions.val[index.val]? = some source)
     (writeback : afterCore = { beforeCore with functions := beforeCore.functions.set index target })
     (identity : target = source → s = t ∧ endS = endT)
@@ -339,7 +339,7 @@ theorem remove_unreachable_linked_return {source target : ssa.SsaFunction}
     {base : Nat} {index : Usize} (runtime : Runtime World) {s t endS endT : State World} {events : Trace}
     {operand : FullSsa.Operand} {value : FullVal}
     (compacted : opt.rewrite.remove_unreachable source = ok target)
-    (left : program beforeCore external = some before) (right : program afterCore external = some after)
+    (left : program (funIndex := none) beforeCore external = some before) (right : program (funIndex := none) afterCore external = some after)
     (selected : beforeCore.functions.val[index.val]? = some source)
     (writeback : afterCore = { beforeCore with functions := beforeCore.functions.set index target })
     (identity : target = source → s = t ∧ endS = endT)
@@ -396,8 +396,8 @@ theorem remove_unreachable_select_segment
     {fallback dest : U32} {args : alloc.vec.Vec ssa.ValId} {values : List ssa.ValId}
     {value : FullVal} {events : Trace} {state next : State World} (runtime : Runtime World)
     (rewritten : opt.rewrite.remove_unreachable source = ok target) (changed : target ≠ source)
-    (beforeLinked : program beforeCore externalBefore = some (.extended beforeTables beforeRows))
-    (afterLinked : program afterCore externalAfter = some (.extended afterTables afterRows))
+    (beforeLinked : program (funIndex := none) beforeCore externalBefore = some (.extended beforeTables beforeRows))
+    (afterLinked : program (funIndex := none) afterCore externalAfter = some (.extended afterTables afterRows))
     (beforeMember : source ∈ beforeCore.functions.val) (afterMember : target ∈ afterCore.functions.val)
     (beforePlaced : CoreToFullSsa.ModuleFunctionAt beforeCore source base)
     (afterPlaced : CoreToFullSsa.ModuleFunctionAt afterCore target base)

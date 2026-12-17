@@ -72,16 +72,16 @@ theorem self_tail_call_prefix (contract : ProgramPassContract) :
       tcoBeforeProg ≠ execution.inlineChecked.p ∧ execution.prepared = prepared ∧
       ssa.verify.verify_code tcoBeforeFn = ok 0#u8 ∧
       ssa.verify.verify_code withLoopHeader = ok 0#u8 ∧
-      CoreToFullSsa.program tcoBeforeProg InlineTcoExample.external = some source ∧
-      CoreToFullSsa.program execution.inlineChecked.p InlineTcoExample.external = some target ∧
+      CoreToFullSsa.program (funIndex := none) tcoBeforeProg InlineTcoExample.external = some source ∧
+      CoreToFullSsa.program (funIndex := none) execution.inlineChecked.p InlineTcoExample.external = some target ∧
       ProductionOptStage contract source target := by
   obtain ⟨execution⟩ := OptimizerPrefix.execution_of_run withStats_eval
   obtain ⟨atBegin, atFold, atInline, atPrepare⟩ := fixture_states execution
   obtain ⟨source, before⟩ := InlineTcoExample.lower_before
   obtain ⟨target, after⟩ := InlineTcoExample.lower_after
-  have loweredFold : CoreToFullSsa.program execution.foldChecked.p InlineTcoExample.external =
+  have loweredFold : CoreToFullSsa.program (funIndex := none) execution.foldChecked.p InlineTcoExample.external =
       some source := by rw [atFold]; exact before
-  have loweredInline : CoreToFullSsa.program execution.inlineChecked.p InlineTcoExample.external =
+  have loweredInline : CoreToFullSsa.program (funIndex := none) execution.inlineChecked.p InlineTcoExample.external =
       some target := by rw [atInline]; exact after
   refine ⟨execution, source, target, ?_, atPrepare, InlineTcoExample.before_verified,
     InlineTcoExample.after_verified, before, loweredInline, ?_⟩

@@ -12,7 +12,7 @@ variable {p q : ssa.SsaProgram} {fi : Usize} {fx fx' : opt.facts.Facts}
   {linked : LinkedHoistRound round source target external} {runtime : Runtime World}
 
 theorem actual_next_of_sample {core : ssa.SsaProgram}
-    (lowered : Extracted.CoreToFullSsa.program core external = some target)
+    (lowered : Extracted.CoreToFullSsa.program (funIndex := none) core external = some target)
     {old new sampleAfter : State World} {trace : Trace}
     (sample : FullSsa.step runtime target (withBudget new old.process.reds) = .next trace sampleAfter) :
     ∃ actualTrace actual,

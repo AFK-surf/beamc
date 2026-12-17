@@ -16,8 +16,8 @@ variable {p q : ssa.SsaProgram} {fi : Usize}
   {layout : Layout f g} {wf : RuProgramWf p fi external}
   {atFn : p.functions.val[fi.val]? = some f}
   {replace : q = {p with functions := p.functions.set fi g}}
-  {before : CoreToFullSsa.program p external = some source}
-  {after : CoreToFullSsa.program q external = some target}
+  {before : CoreToFullSsa.program (funIndex := none) p external = some source}
+  {after : CoreToFullSsa.program (funIndex := none) q external = some target}
 
 private theorem fail_is_edge {ins : ssa.SsaInstr} {destination : U32}
     (failure : CoreToFullSsa.instrFailBlock ins = some destination) :

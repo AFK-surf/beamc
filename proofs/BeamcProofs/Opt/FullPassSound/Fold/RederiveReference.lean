@@ -253,7 +253,7 @@ private theorem rederive_row_visit_ranges (code : ReferenceFunctionCode program 
 
 private theorem reference_instruction_transfer {initial : opt.facts.Facts}
     {row : Usize} {block : ssa.SsaBlock} {start : RederiveCursor}
-    (link : code.link = CoreToFullSsa.programLink p)
+    (link : code.link = CoreToFullSsa.programLink (funIndex := none) p)
     (checked : ssa.verify.verify_code f = ok 0#u8)
     (fit : instructionCount f.blocks.val < 2 ^ 32)
     (edgeFit : ∀ g, ssa.verify.build_segments f = ok g → g.slist.val.length < 2 ^ 32)
@@ -363,7 +363,7 @@ private theorem reference_instruction_transfer {initial : opt.facts.Facts}
 /-- The reference writes and incoming edges justify each actual transfer. -/
 theorem reference_rederive_transfers {initial : opt.facts.Facts}
     (functionAt : p.functions.val[fi.val]? = some f)
-    (link : code.link = CoreToFullSsa.programLink p)
+    (link : code.link = CoreToFullSsa.programLink (funIndex := none) p)
     (checked : ssa.verify.verify_code f = ok 0#u8)
     (fit : instructionCount f.blocks.val < 2 ^ 32)
     (rowFit : f.blocks.val.length < 2 ^ 32)
@@ -392,7 +392,7 @@ theorem reference_rederive_transfers {initial : opt.facts.Facts}
 edges and the caller's initial return table. -/
 theorem reference_rederive {initial final : opt.facts.Facts}
     (functionAt : p.functions.val[fi.val]? = some f)
-    (link : code.link = CoreToFullSsa.programLink p)
+    (link : code.link = CoreToFullSsa.programLink (funIndex := none) p)
     (checked : ssa.verify.verify_code f = ok 0#u8)
     (fit : instructionCount f.blocks.val < 2 ^ 32)
     (rowFit : f.blocks.val.length < 2 ^ 32)

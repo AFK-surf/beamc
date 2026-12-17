@@ -74,11 +74,11 @@ theorem ProductionOptStageR.ofLicmVerified {contract : ProgramPassContract}
     {p q : ssa.SsaProgram} {fi : Usize} {fx fx' : opt.facts.Facts} {count : U32}
     (executed : opt.licm.licm p fi fx = ok (count, q, fx'))
     {external : Exports} {source : Program}
-    (before : CoreToFullSsa.program p external = some source)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
     (entries : ReferenceExternalEntries p external)
     (input : StaticHoistRounds fi p fx (production_licm_rounds executed)) :
     ∃ (relocated : Exports) (target : Program),
-      ReferenceExternalEntries q relocated ∧ CoreToFullSsa.program q relocated = some target ∧
+      ReferenceExternalEntries q relocated ∧ CoreToFullSsa.program (funIndex := none) q relocated = some target ∧
       ProductionOptStageR contract source target :=
   input.checked.resumableStage before entries
 
@@ -88,11 +88,11 @@ theorem ProductionOptStage.ofLicmVerified {contract : ProgramPassContract}
     {p q : ssa.SsaProgram} {fi : Usize} {fx fx' : opt.facts.Facts} {count : U32}
     (executed : opt.licm.licm p fi fx = ok (count, q, fx'))
     {external : Exports} {source : Program}
-    (before : CoreToFullSsa.program p external = some source)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
     (entries : ReferenceExternalEntries p external)
     (input : StaticHoistRounds fi p fx (production_licm_rounds executed)) :
     ∃ (relocated : Exports) (target : Program),
-      ReferenceExternalEntries q relocated ∧ CoreToFullSsa.program q relocated = some target ∧
+      ReferenceExternalEntries q relocated ∧ CoreToFullSsa.program (funIndex := none) q relocated = some target ∧
       ProductionOptStage contract source target := by
   obtain ⟨relocated, target, covered, lowered, stage⟩ :=
     ProductionOptStageR.ofLicmVerified (contract := contract) executed before entries input

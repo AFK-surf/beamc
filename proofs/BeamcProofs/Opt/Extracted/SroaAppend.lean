@@ -133,9 +133,9 @@ theorem AppliedOne.append_captures (out : AppliedOne p q fi arity) (idx : Nat) :
 /-- **The worker lowers** at the end of its module, under the link of the
 program with the worker appended. -/
 theorem AppliedOne.worker_lowering (out : AppliedOne p q fi arity) (fits : p.functions.val.length < 2 ^ 32)
-    {external : Exports} {source : Program} (lowered : program p external = some source) :
+    {external : Exports} {source : Program} (lowered : program (funIndex := none) p external = some source) :
     ∃ body, function out.worker (appendBase p out.worker.mod_atom.val) (fun _ => none)
-      (programLink { p with functions := out.beforeCalls }) = some body := by
+      (programLink (funIndex := none) { p with functions := out.beforeCalls }) = some body := by
   obtain ⟨base, code, original⟩ := program_function_some lowered (List.mem_of_getElem? out.originalAt)
   obtain ⟨body, workerLowered⟩ := out.worker_shape.function_some out.worker_rows (base' := appendBase p
     out.worker.mod_atom.val) original
@@ -146,9 +146,9 @@ theorem AppliedOne.worker_lowering (out : AppliedOne p q fi arity) (fits : p.fun
 closure and atom tables of the input, and the input's code as a prefix of
 every module. -/
 theorem AppliedOne.appended_lowering (out : AppliedOne p q fi arity) (fits : p.functions.val.length < 2 ^ 32)
-    (exportsKnown : ∀ m n a id, (programLink p).exportId m n a = some id → id.val < p.functions.val.length)
-    {external : Exports} {source : Program} (lowered : program p external = some source) :
-    ∃ target, program { p with functions := out.beforeCalls } external = some target ∧
+    (exportsKnown : ∀ m n a id, (programLink (funIndex := none) p).exportId m n a = some id → id.val < p.functions.val.length)
+    {external : Exports} {source : Program} (lowered : program (funIndex := none) p external = some source) :
+    ∃ target, program (funIndex := none) { p with functions := out.beforeCalls } external = some target ∧
       target.exports = source.exports ∧ target.funs = source.funs ∧ target.atomTable = source.atomTable ∧
       ∀ (m pc : Nat) (blk : Block), (source.blocks m)[pc]? = some blk → (target.blocks m)[pc]? = some blk := by
   obtain ⟨body, workerLowered⟩ := out.worker_lowering fits lowered

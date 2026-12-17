@@ -530,7 +530,7 @@ def LinkedPeephole.OriginInstruction {input output fi initial final}
       (target.blocks run.updated.mod_atom.val)[Extracted.CoreToFullSsa.blockPc run.updated
         run.replacement.referenceBase originRow.val + position]? = some compiled ∧
       Extracted.CoreToFullSsa.instr run.updated run.replacement.referenceBase linked.original.entry.params.val
-        rewritten (Extracted.CoreToFullSsa.programLink output) = some compiled ∧
+        rewritten (Extracted.CoreToFullSsa.programLink (funIndex := none) output) = some compiled ∧
       (∃ scanned, run.scanned.blocks.val[originRow.val]? = some scanned ∧ scanned.instrs.val[position]? = some opcode) ∧
       ((originRow = row ∧ position < prefixLength) ∨
         ∃ (earlier later : Nat), earlier < later ∧ run.cfg.rpo.val[earlier]? = some originRow ∧

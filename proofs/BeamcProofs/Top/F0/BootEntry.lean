@@ -39,8 +39,8 @@ open BeamcProofs.Top.F0.LinksWitness (f0Lowered f0_lowLinks)
 
 /-- A name the program does not export resolves through the imports. -/
 theorem programExt_exports_none {p : ssa.SsaProgram} {ext : Exports} {q : FullSsa.Program}
-    (built : programExt p ext = some q) {m n a : Nat}
-    (unexported : (programLink p).exportId m n a = none) : q.exports m n a = ext m n a := by
+    (built : programExt (funIndex := none) p ext = some q) {m n a : Nat}
+    (unexported : (programLink (funIndex := none) p).exportId m n a = none) : q.exports m n a = ext m n a := by
   unfold programExt at built
   simp only [Option.bind_eq_bind, Option.pure_def, Option.bind_eq_some_iff,
     Option.some.injEq] at built
@@ -50,8 +50,8 @@ theorem programExt_exports_none {p : ssa.SsaProgram} {ext : Exports} {q : FullSs
 
 /-- A name the program exports resolves the same whatever the imports. -/
 theorem programExt_exports_congr {p : ssa.SsaProgram} {e e' : Exports} {q q' : FullSsa.Program}
-    (built : programExt p e = some q) (built' : programExt p e' = some q') {m n a : Nat}
-    {id : ssa.FuncId} (found : (programLink p).exportId m n a = some id) :
+    (built : programExt (funIndex := none) p e = some q) (built' : programExt (funIndex := none) p e' = some q') {m n a : Nat}
+    {id : ssa.FuncId} (found : (programLink (funIndex := none) p).exportId m n a = some id) :
     q.exports m n a = q'.exports m n a := by
   unfold programExt at built built'
   simp only [Option.bind_eq_bind, Option.pure_def, Option.bind_eq_some_iff,
@@ -69,7 +69,7 @@ theorem pS_exports :
 
 /-- The names the run's lowered program exports. -/
 theorem f0_exportId_cases {m n a : Nat} {id : ssa.FuncId}
-    (found : (programLink pS).exportId m n a = some id) :
+    (found : (programLink (funIndex := none) pS).exportId m n a = some id) :
     (m = 31 ∧ n = 33 ∧ a = 1) ∨ (m = 31 ∧ n = 33 ∧ a = 0) ∨ (m = 31 ∧ n = 32 ∧ a = 0) := by
   rw [programLink_exportId] at found
   obtain ⟨⟨m', n', a', id'⟩, mem, hit⟩ := List.exists_of_findSome?_eq_some found
@@ -147,7 +147,7 @@ theorem f0_entry_cert {call : ExportedCall} {point : Point}
     split at entered
     · rename_i pc exported
       cases entered
-      cases found : (programLink pS).exportId call.modAtom call.funAtom call.args.length with
+      cases found : (programLink (funIndex := none) pS).exportId call.modAtom call.funAtom call.args.length with
       | none =>
         rw [programExt_exports_none f0_lowLinks found] at exported
         simp only [linkExternal] at exported
@@ -182,7 +182,7 @@ theorem f0_entry_at {L : Frontend.Linkage} {call : ExportedCall} {point : Point}
     split at entered
     · rename_i pc exported
       cases entered
-      cases found : (programLink pS).exportId call.modAtom call.funAtom call.args.length with
+      cases found : (programLink (funIndex := none) pS).exportId call.modAtom call.funAtom call.args.length with
       | none =>
         rw [programExt_exports_none (LinkAny.f0_lowLinks_at L) found] at exported
         simp only [linkExternal] at exported

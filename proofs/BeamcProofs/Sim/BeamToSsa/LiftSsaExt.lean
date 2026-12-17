@@ -486,14 +486,14 @@ def Program.tables : Program → FullSsa.Program
   | .reference code | .extended code _ => code
 
 private def moduleCode (core : ssa.SsaProgram) (m : Nat)
-    (funIndex : Option CoreToFullSsa.FunIndexTable := none) : Option (Nat × Array Block) := do
+    (funIndex : Option CoreToFullSsa.FunIndexTable) : Option (Nat × Array Block) := do
   let link := CoreToFullSsa.programLink core funIndex
   let code ← ((coreLowering% moduleLayout) core m).mapM fun (f, base) =>
     function (.ofProgram core) f base link
   return (m, code.foldl (· ++ ·) #[])
 
 private def extendedProgram (core : ssa.SsaProgram) (external : Exports)
-    (funIndex : Option CoreToFullSsa.FunIndexTable := none) : Option Program := do
+    (funIndex : Option CoreToFullSsa.FunIndexTable) : Option Program := do
   let modules := (core.functions.val.map (·.mod_atom.val)).eraseDups
   let link := CoreToFullSsa.programLink core funIndex
   let rows ← modules.mapM (fun m => moduleCode core m funIndex)
@@ -511,7 +511,7 @@ private def extendedProgram (core : ssa.SsaProgram) (external : Exports)
   return .extended tables (fun m => (rows.lookup m).getD #[])
 
 def program (core : ssa.SsaProgram) (external : Exports)
-    (funIndex : Option CoreToFullSsa.FunIndexTable := none) : Option Program :=
+    (funIndex : Option CoreToFullSsa.FunIndexTable) : Option Program :=
   match CoreToFullSsa.program core external funIndex with
   | some old => some (.reference old)
   | none => extendedProgram core external funIndex
@@ -701,7 +701,7 @@ private theorem placed_function_member {functions : List ssa.SsaFunction}
 layout identify the same function and base PC. -/
 theorem module_function_at_of_callee {core : ssa.SsaProgram} {f : ssa.SsaFunction}
     {base : Nat} (unique : (core.functions.val.map (fun g => g.id.val)).Nodup)
-    (found : (CoreToFullSsa.programLink core).callee f.id = some (f, base)) :
+    (found : (CoreToFullSsa.programLink (funIndex := none) core).callee f.id = some (f, base)) :
     CoreToFullSsa.ModuleFunctionAt core f base := by
   change (coreLowering% callee) core f.id = _ at found
   obtain ⟨g, indexed, found⟩ := Option.bind_eq_some_iff.mp found

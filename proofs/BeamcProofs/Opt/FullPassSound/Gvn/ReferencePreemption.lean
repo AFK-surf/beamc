@@ -98,7 +98,7 @@ private theorem bridge_terminator_shape {f : ssa.SsaFunction} {base : Nat}
 
 theorem reference_code_shape {core : ssa.SsaProgram} {externals : Exports}
     {program : Program} {m pc : Nat} {actual : Block}
-    (run : CoreToFullSsa.program core externals = some program)
+    (run : CoreToFullSsa.program (funIndex := none) core externals = some program)
     (read : (program.blocks m)[pc]? = some actual) :
     ReferenceBlock actual := by
   obtain ⟨f, base, code, _, _, _, _, _, _, saved⟩ := linked_reference_pc_origin run read
@@ -312,7 +312,7 @@ private theorem NoReferenceHandlers.execute {state : State World}
 
 theorem empty_reference_handlers {core : ssa.SsaProgram} {externals : Exports}
     {program : Program} {runtime : Runtime World} {state : State World}
-    (run : CoreToFullSsa.program core externals = some program)
+    (run : CoreToFullSsa.program (funIndex := none) core externals = some program)
     (reached : ProgramReachable runtime program state) :
     NoReferenceHandlers state := by
   have closed (before : State World) (valid : NoReferenceHandlers before) :
@@ -468,7 +468,7 @@ private abbrev unlistedModule := linkHelper% reference_program_unlisted_module
 
 private theorem linked_reference_bound {core : ssa.SsaProgram}
     {externals : Exports} {program : Program}
-    (run : CoreToFullSsa.program core externals = some program) :
+    (run : CoreToFullSsa.program (funIndex := none) core externals = some program) :
     ∀ m, (program.blocks m).size ≤
       (core.functions.val.map (fun f => (program.blocks f.mod_atom.val).size)).sum := by
   intro m
@@ -483,7 +483,7 @@ private theorem linked_reference_bound {core : ssa.SsaProgram}
 bounded number of silent local steps per reduction. -/
 noncomputable def reference_preemption {core : ssa.SsaProgram}
     {externals : Exports} {program : Program}
-    (run : CoreToFullSsa.program core externals = some program) (runtime : Runtime World) :
+    (run : CoreToFullSsa.program (funIndex := none) core externals = some program) (runtime : Runtime World) :
     PreemptionCertificate (reachableLocalStep runtime program) := by
   let remaining := fun (s : State World) =>
     (program.blocks s.currentModule).size - s.frame.point.pc

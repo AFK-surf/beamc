@@ -36,13 +36,13 @@ private def external : Exports := fun _ _ _ => .undefined
 private def link : Frontend.Linkage := LiftOptimizedTailSites.link .loop
 
 private theorem lowers (atoms : alloc.vec.Vec String) :
-    (CoreToFullSsa.program (core atoms) external).isSome = true := by with_unfolding_all rfl
+    (CoreToFullSsa.program (funIndex := none) (core atoms) external).isSome = true := by with_unfolding_all rfl
 
 private def code (atoms : alloc.vec.Vec String) : FullSsa.Program :=
-  (CoreToFullSsa.program (core atoms) external).get (lowers atoms)
+  (CoreToFullSsa.program (funIndex := none) (core atoms) external).get (lowers atoms)
 
 private theorem lowered (atoms : alloc.vec.Vec String) :
-    CoreToFullSsa.program (core atoms) external = some (code atoms) := (Option.some_get _).symm
+    CoreToFullSsa.program (funIndex := none) (core atoms) external = some (code atoms) := (Option.some_get _).symm
 
 private def target (atoms : alloc.vec.Vec String) : LiftSsaExt.Program := .reference (code atoms)
 
@@ -250,7 +250,7 @@ theorem production_tail_loop_yields :
       simp [LiftAssembly.poolPrefix]) planRows
   have stages := pipeline atomNames
   refine ⟨prep, raw, names, seq, lift, finish, projected, rows true, stages, ?_⟩
-  have projectedSSA : LiftSsaExt.program (core atomNames) external = some (target atomNames) :=
+  have projectedSSA : LiftSsaExt.program (funIndex := none) (core atomNames) external = some (target atomNames) :=
     LiftSsaExt.program_reference (lowered atomNames)
   let selected := LiftOptimizedTailLoopNative.selection runtime (code atomNames) ssaState (ssa_steps atomNames)
   have initial := LiftOptimizedTailLoopNative.initial runtime (code atomNames) ssaState (ssa_steps atomNames)

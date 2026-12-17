@@ -106,8 +106,8 @@ structure InstalledReturnSite (runtime : Runtime World) (source target : Program
   workerBase : Nat
   sourceExternal : Exports
   targetExternal : Exports
-  sourceLowered : CoreToFullSsa.program p sourceExternal = some source
-  targetLowered : CoreToFullSsa.program q targetExternal = some target
+  sourceLowered : CoreToFullSsa.program (funIndex := none) p sourceExternal = some source
+  targetLowered : CoreToFullSsa.program (funIndex := none) q targetExternal = some target
   sourceLayout : CoreToFullSsa.ModuleFunctionAt p out.original originalBase
   targetLayout : CoreToFullSsa.ModuleFunctionAt q out.worker workerBase
   sourceModule : s.currentModule = out.original.mod_atom.val

@@ -332,7 +332,7 @@ theorem sroa_return_windows {p q : ssa.SsaProgram} {facts updated : opt.facts.Fa
     {plans : Slice witness.SroaReturnPlan} {visited marked : opt.util.BitSet}
     {wrappers more : alloc.vec.Vec U32} {count : U32}
     (run : opt.sroa.sroa p facts plans visited wrappers = ok (count, q, updated, marked, more))
-    {external : Exports} {source : Program} (lowered : CoreToFullSsa.program p external = some source)
+    {external : Exports} {source : Program} (lowered : CoreToFullSsa.program (funIndex := none) p external = some source)
     (verified : AllVerified p)
     (room : ∀ {callers : Callers} {j : Usize} {s : ssa.SsaProgram}, PlanSequence plans callers p j s →
       Room s.functions ∧ s.functions.val.length < 2 ^ 32) :

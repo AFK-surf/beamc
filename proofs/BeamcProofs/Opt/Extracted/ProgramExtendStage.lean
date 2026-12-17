@@ -70,7 +70,7 @@ theorem lock_match {rel : Point → Point → Prop} {inWrap : Point → Point �
 section Extend
 
 variable {core : ssa.SsaProgram} {external : Exports} {source target : Program}
-  (lowered : CoreToFullSsa.program core external = some source)
+  (lowered : CoreToFullSsa.program (funIndex := none) core external = some source)
 include lowered
 
 /-- A placed function's entry has code. -/
@@ -169,7 +169,7 @@ theorem extend_sound (entries : ReferenceExternalEntries core external)
     (extends_ : ∀ (m pc : Nat) (block : Block), (source.blocks m)[pc]? = some block → (target.blocks m)[pc]? = some block)
     (exportsEq : target.exports = source.exports) (funsEq : target.funs = source.funs)
     (atoms : target.atomTable = source.atomTable) {core' : ssa.SsaProgram} {external' : Exports}
-    (lowT : CoreToFullSsa.program core' external' = some target) (runtime : Runtime World) :
+    (lowT : CoreToFullSsa.program (funIndex := none) core' external' = some target) (runtime : Runtime World) :
     ProgramPipelineSound runtime source target := by
   have lock := fun {s t : State World} (related : Related (CodeRel source) noWrap noCont s t) =>
     lock_match (extend_lock lowered entries extends_ exportsEq funsEq runtime related)

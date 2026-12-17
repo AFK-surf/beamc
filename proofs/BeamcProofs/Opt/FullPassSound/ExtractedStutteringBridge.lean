@@ -97,7 +97,7 @@ preemption via `StageProgress.ofCoreLowering`). -/
 theorem _root_.BeamcProofs.Opt.FullPassSound.StageProgress.ofFullTraceRefines
     {contract : ProgramPassContract}
     {core : ssa.SsaProgram} {external : Exports} {source target : Program}
-    (lowered : CoreToFullSsa.program core external = some target)
+    (lowered : CoreToFullSsa.program (funIndex := none) core external = some target)
     (full : ∀ {World : Type} (runtime : Runtime World),
       contract runtime → source.RuntimeLinked runtime →
       ∀ (call : ExportedCall) (process : Process World) {t s : Point},
@@ -115,7 +115,7 @@ theorem _root_.BeamcProofs.Opt.FullPassSound.StageProgress.ofFullTraceRefines
 theorem _root_.BeamcProofs.Opt.FullPassSound.ProductionOptStage.ofFullTraceRefines
     {contract : ProgramPassContract}
     {core : ssa.SsaProgram} {external : Exports} {source target : Program}
-    (lowered : CoreToFullSsa.program core external = some target)
+    (lowered : CoreToFullSsa.program (funIndex := none) core external = some target)
     (boundary : StageBoundary source target)
     (full : ∀ {World : Type} (runtime : Runtime World),
       contract runtime → source.RuntimeLinked runtime →
@@ -446,8 +446,8 @@ structure SpecLoopRankedLinked {World : Type} (runtime : Runtime World)
     {body : opt.util.BitSet} {preheader : Option Usize} {known updated : opt.facts.Facts}
     (version : SpecLoop.Version prepared optimized fi h worker body preheader known updated) where
   external : Exports
-  sourceProjection : CoreToFullSsa.program prepared external = some source
-  targetProjection : CoreToFullSsa.program optimized external = some target
+  sourceProjection : CoreToFullSsa.program (funIndex := none) prepared external = some source
+  targetProjection : CoreToFullSsa.program (funIndex := none) optimized external = some target
   related : State World → State World → Prop
   rank : State World → State World → Nat
   entry : related s₀ t₀
@@ -581,7 +581,7 @@ theorem _root_.BeamcProofs.Opt.FullPassSound.ProductionOptStage.ofSpecLoopFullTr
     (run : opt.spec.spec_loops p fi facts excluded = ok (created, q, updated))
     (program : ssa.SsaProgram → Program)
     {external : Exports}
-    (lowered : CoreToFullSsa.program q external = some (program q))
+    (lowered : CoreToFullSsa.program (funIndex := none) q external = some (program q))
     (boundary : StageBoundary (program p) (program q))
     (links : ∀ {World : Type} (runtime : Runtime World),
       contract runtime → (program p).RuntimeLinked runtime →

@@ -285,10 +285,10 @@ private theorem Hoist.function_lowering (wf : SsaFuncCoreWf before)
 /-- The result of one accepted hoist still lowers in the same program. -/
 theorem Hoist.program_lowering {p : ssa.SsaProgram} {external : Exports} {source : Program}
     (selected : p.functions.val[fi.val]? = some before)
-    (lowered : program p external = some source)
+    (lowered : program (funIndex := none) p external = some source)
     (wf : SsaFuncCoreWf before)
     (fit : before.val_types.val.length + edit.incoming.val.length < 2 ^ 32) :
-    ∃ target, program (Pipeline.replaceFunction p fi after) external = some target := by
+    ∃ target, program (funIndex := none) (Pipeline.replaceFunction p fi after) external = some target := by
   obtain ⟨ident, modAtom, funAtom, _, conv, params, returns, _, _, _, _, _⟩ := hoist_struct edit
   have header : SameCallee (before, 0) (after, 0) :=
     ⟨modAtom, funAtom, conv, params, returns⟩

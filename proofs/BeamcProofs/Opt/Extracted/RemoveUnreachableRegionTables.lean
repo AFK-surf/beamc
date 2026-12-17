@@ -16,8 +16,8 @@ variable {p q : ssa.SsaProgram} {fi : Usize}
   {layout : Layout f g} {wf : RuProgramWf p fi external}
   {atFn : p.functions.val[fi.val]? = some f}
   {replace : q = {p with functions := p.functions.set fi g}}
-  {before : CoreToFullSsa.program p external = some source}
-  {after : CoreToFullSsa.program q external = some target}
+  {before : CoreToFullSsa.program (funIndex := none) p external = some source}
+  {after : CoreToFullSsa.program (funIndex := none) q external = some target}
 
 theorem regionPc_external (env : RuEnv layout wf atFn replace before after)
     {modAtom pc : Nat} (outside : env.extPcOk modAtom pc) :
@@ -58,7 +58,7 @@ module offset of an untouched function. External definitions are fixed. -/
 theorem relocated_exports (env : RuEnv layout wf atFn replace before after) :
     target.exports = (layout.regionPc env.base env.shiftPc).exports source.exports := by
   funext m n a
-  cases index : (CoreToFullSsa.programLink p).exportId m n a with
+  cases index : (CoreToFullSsa.programLink (funIndex := none) p).exportId m n a with
   | none =>
     obtain ⟨sourceEq, targetEq⟩ := env.info.exportsEqExternal m n a index
     rw [PcLayout.exports, sourceEq, targetEq]

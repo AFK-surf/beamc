@@ -389,9 +389,9 @@ theorem projected_lifted_function {prog : BeamcCore.Lift.beam.BeamProgram} {ctx 
     {p : ssa.SsaProgram} {external : Exports} {code : FullSsa.Program}
     (run : lift_function prog ctx lits id = ok (.Ok (f, newLits)))
     (row : p.functions.val[id.val]? = some f)
-    (projected : CoreToFullSsa.program p external = some code) :
-    (∃ pc, (CoreToFullSsa.programLink p).callee id = some (f, pc)) ∧
-      code.atomTable = p.atom_table.val ∧ code.funs = (CoreToFullSsa.programLink p).funs := by
+    (projected : CoreToFullSsa.program (funIndex := none) p external = some code) :
+    (∃ pc, (CoreToFullSsa.programLink (funIndex := none) p).callee id = some (f, pc)) ∧
+      code.atomTable = p.atom_table.val ∧ code.funs = (CoreToFullSsa.programLink (funIndex := none) p).funs := by
   obtain ⟨_, _, _, _, _, _, idEq, _⟩ := lift_function_metadata run
   exact ⟨CoreToFullSsa.programLink_callee_of_function row idEq,
     CoreToFullSsa.program_tables projected⟩
@@ -412,12 +412,12 @@ theorem decoded_function_projected {bytes : Slice U8} {m : beam.BeamModule}
     (scannedRow : (info.start, info.info_idx) ∈ rows.val)
     (lifted : lift_function prog ctx lits id = ok (.Ok (f, newLits)))
     (programRow : p.functions.val[id.val]? = some f)
-    (projected : CoreToFullSsa.program p external = some code) :
+    (projected : CoreToFullSsa.program (funIndex := none) p external = some code) :
     LiftScan.decodeAndScan bytes = ok (.Ok rows) ∧
       LiftScan.opcodeAt m.code info.start.val = some beam.opcodes.OP_LABEL ∧
       LiftScan.opcodeAt m.code info.info_idx.val = some beam.opcodes.OP_FUNC_INFO ∧
       f.fun_atom = info.fun_atom ∧ f.arity = UScalar.cast .U16 info.arity ∧
-      (∃ pc, (CoreToFullSsa.programLink p).callee id = some (f, pc)) := by
+      (∃ pc, (CoreToFullSsa.programLink (funIndex := none) p).callee id = some (f, pc)) := by
   obtain ⟨actual, source, _, actualRow, moduleUsed, _, _, _, fnAtom, arity, _⟩ :=
     lift_function_metadata lifted
   have sameInfo := Option.some.inj (actualRow.symm.trans infoRow)

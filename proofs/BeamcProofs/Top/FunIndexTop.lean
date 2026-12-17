@@ -55,21 +55,21 @@ theorem funIndexOf_empty {plan : BeamcCore.Lift.ssa.program.LiftPlan}
 /-- The reference translation at an empty table is the one without. -/
 theorem program_funIndex_run {core : BeamcCore.Opt.ssa.SsaProgram} {external : Exports}
     {table : CoreToFullSsa.FunIndexTable} (empty : table.Empty) :
-    CoreToFullSsa.program core external (some table) = CoreToFullSsa.program core external :=
+    CoreToFullSsa.program core external (some table) = CoreToFullSsa.program (funIndex := none) core external :=
   CoreToFullSsa.program_funIndex_empty core external empty
 
 /-- The full-form translation at an empty table is the one without. -/
 theorem programExt_funIndex_run {core : BeamcCore.Opt.ssa.SsaProgram} {external : Exports}
     {table : CoreToFullSsa.FunIndexTable} (empty : table.Empty) :
-    CoreToFullSsa.programExt core external (some table) = CoreToFullSsa.programExt core external :=
+    CoreToFullSsa.programExt core external (some table) = CoreToFullSsa.programExt (funIndex := none) core external :=
   CoreToFullSsa.programExt_funIndex_empty core external empty
 
 /-- The lifter's linked output at an empty table is the one without, where the reference
 translation is defined. -/
 theorem liftProgram_funIndex_run {core : BeamcCore.Opt.ssa.SsaProgram} {external : Exports}
     {table : CoreToFullSsa.FunIndexTable} (empty : table.Empty) {std : FullSsa.Program}
-    (defined : CoreToFullSsa.program core external = some std) :
-    LiftSsaExt.program core external (some table) = LiftSsaExt.program core external := by
+    (defined : CoreToFullSsa.program (funIndex := none) core external = some std) :
+    LiftSsaExt.program core external (some table) = LiftSsaExt.program (funIndex := none) core external := by
   have withTable : CoreToFullSsa.program core external (some table) = some std :=
     (program_funIndex_run empty).trans defined
   simp only [LiftSsaExt.program, withTable, defined]

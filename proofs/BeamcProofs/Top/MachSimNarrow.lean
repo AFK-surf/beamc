@@ -76,18 +76,18 @@ def entryOf (f : ssa.SsaFunction) : List ssa.ValId :=
 /-- The base of function `f` of `p` in its module's layout, the one `programLink` resolves its id
 to (`Sroa.callee_of_row`), when `p`'s ids are its indices. -/
 noncomputable def baseOf (p : ssa.SsaProgram) (f : ssa.SsaFunction) : Nat :=
-  if h : ∃ base, (programLink p).callee f.id = some (f, base) then Classical.choose h else 0
+  if h : ∃ base, (programLink (funIndex := none) p).callee f.id = some (f, base) then Classical.choose h else 0
 
 theorem baseOf_spec {p : ssa.SsaProgram} (ids : Opt.FullPassSound.Gvn.FunctionIds p) {g : Nat}
     {f : ssa.SsaFunction} (row : p.functions.val[g]? = some f) :
-    (programLink p).callee f.id = some (f, baseOf p f) ∧ ModuleFunctionAt p f (baseOf p f) := by
+    (programLink (funIndex := none) p).callee f.id = some (f, baseOf p f) ∧ ModuleFunctionAt p f (baseOf p f) := by
   have hid : f.id.val = g := ids g f row
   obtain ⟨base, hl, hm⟩ := Opt.Extracted.Sroa.callee_of_row ids row hid
-  have ex : ∃ base, (programLink p).callee f.id = some (f, base) := ⟨base, hl⟩
+  have ex : ∃ base, (programLink (funIndex := none) p).callee f.id = some (f, base) := ⟨base, hl⟩
   have hb : baseOf p f = base := by
     unfold baseOf
     rw [dif_pos ex]
-    have h2 : (programLink p).callee f.id = some (f, Classical.choose ex) := Classical.choose_spec ex
+    have h2 : (programLink (funIndex := none) p).callee f.id = some (f, Classical.choose ex) := Classical.choose_spec ex
     have := hl.symm.trans h2
     exact (Prod.mk.inj (Option.some.inj this)).2.symm
   rw [hb]

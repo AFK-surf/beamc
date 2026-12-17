@@ -323,7 +323,7 @@ of a lowered program, every function along the actual sweep history of
 `sink_boxes`, its output included, keeps its instruction reads in scope. -/
 theorem sink_boxes_scoped {input : ssa.SsaProgram} {external : Exports} {source : Program}
     {f out : ssa.SsaFunction} {moves : U32} (run : opt.sink.sink_boxes f = ok (moves, out))
-    (member : f ∈ input.functions.val) (lowered : CoreToFullSsa.program input external = some source)
+    (member : f ∈ input.functions.val) (lowered : CoreToFullSsa.program (funIndex := none) input external = some source)
     (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32) :
     Scoped out ∧ ∀ {g : ssa.SsaFunction} {count : U32}, Sweeps f g count → Scoped g := by

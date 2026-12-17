@@ -238,8 +238,8 @@ open BeamcCore.Opt in
 theorem ProductionOptStageR.stageResumable {contract : ProgramPassContract} {World : Type}
     {runtime : Runtime World} (valid : contract runtime) {external : Exports}
     {a b : ssa.SsaProgram} {source target : FullSsa.Program}
-    (before : CoreToFullSsa.program a external = some source)
-    (after : CoreToFullSsa.program b external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) a external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) b external = some target)
     (stage : ProductionOptStageR contract source target) :
     Top.StageResumable runtime external none a b := by
   have sound := stage.sound runtime valid

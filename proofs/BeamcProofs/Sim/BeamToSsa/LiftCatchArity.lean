@@ -100,7 +100,7 @@ theorem production_catch_tuple_arity :
       lift_prepare beamProgram = ok (.Ok (planFromAtoms table)) ∧
       lift_program beamProgram = ok (.Ok compiledProgram) ∧
       LiftSourceNames.projectModules linkage (planFromAtoms table) ClosureCall.literals = some (decoded table) ∧
-      LiftSsaExt.program compiledProgram ClosureCall.external = some target ∧
+      LiftSsaExt.program (funIndex := none) compiledProgram ClosureCall.external = some target ∧
       (decoded table).1.tables.exports 31 32 1 = .function 2 ∧
       target.tables.exports 31 32 1 = .function 0 ∧
       (decoded table).1.tables.atomTable = runtimeNames ∧

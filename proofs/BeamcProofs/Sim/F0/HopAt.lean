@@ -93,31 +93,31 @@ open BeamcProofs.Opt.Extracted.CoreToFullSsa
 /-- Two results of `programExt` on the same program differ only in the imports: the same
 `blocks`, and at each name the same export, or each the import map's own entry. -/
 theorem programExt_pair {p : ssa.SsaProgram} {e e' : Exports} {c c' : FullSsa.Program}
-    (h : programExt p e = some c) (h' : programExt p e' = some c') :
+    (h : programExt (funIndex := none) p e = some c) (h' : programExt (funIndex := none) p e' = some c') :
     c.blocks = c'.blocks ∧ ∀ m n a, c.exports m n a = c'.exports m n a ∨
       (c.exports m n a = e m n a ∧ c'.exports m n a = e' m n a) := by
   unfold programExt at h h'
   cases hc : ((p.functions.val.map (·.mod_atom.val)).eraseDups.mapM
-      (moduleCodeExt p (programLink p))) with
+      (moduleCodeExt p (programLink (funIndex := none) p))) with
   | none => simp [hc] at h
   | some code =>
     simp only [hc] at h h'
     cases h
     cases h'
     refine ⟨rfl, fun m n a => ?_⟩
-    cases hid : (programLink p).exportId m n a with
+    cases hid : (programLink (funIndex := none) p).exportId m n a with
     | some id => left; simp only [hid]
     | none => right; simp only [hid, and_self]
 
 /-- `blocks` do not depend on the imports. -/
 theorem programExt_blocks {p : ssa.SsaProgram} {e e' : Exports} {c c' : FullSsa.Program}
-    (h : programExt p e = some c) (h' : programExt p e' = some c') : c.blocks = c'.blocks :=
+    (h : programExt (funIndex := none) p e = some c) (h' : programExt (funIndex := none) p e' = some c') : c.blocks = c'.blocks :=
   (programExt_pair h h').1
 
 /-- A builtin export of `programExt p e` is a name `p` does not define, filled from `e`; so it
 is a builtin of `programExt p e'` wherever `e'` agrees there. -/
 theorem programExt_exports_builtin {p : ssa.SsaProgram} {e e' : Exports}
-    {c c' : FullSsa.Program} (h : programExt p e = some c) (h' : programExt p e' = some c')
+    {c c' : FullSsa.Program} (h : programExt (funIndex := none) p e = some c) (h' : programExt (funIndex := none) p e' = some c')
     {m n a : Nat} (hb : c.exports m n a = .builtin)
     (hee : e m n a = .builtin → e' m n a = .builtin) : c'.exports m n a = .builtin := by
   rcases (programExt_pair h h').2 m n a with hx | ⟨hx, hx'⟩

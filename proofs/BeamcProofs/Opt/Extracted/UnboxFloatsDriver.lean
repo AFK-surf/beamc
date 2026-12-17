@@ -40,8 +40,8 @@ variable {World : Type}
   {external : Exports} {source target : Program}
   {edit : Rewrite p q fi facts updated count}
   {hpwf : UnboxFloatsProgramWf p fi external}
-  {hsrc : CoreToFullSsa.program p external = some source}
-  {htgt : CoreToFullSsa.program q external = some target}
+  {hsrc : CoreToFullSsa.program (funIndex := none) p external = some source}
+  {htgt : CoreToFullSsa.program (funIndex := none) q external = some target}
 
 /-! ### 1. Terminator Rewrite Decoding (`Arms` / `Arm` / `Arguments`) -/
 
@@ -978,16 +978,16 @@ theorem unbox_site_aligned_term (runtime : Runtime World) (env : UnboxEnv edit h
   have hmodT : t.currentModule = env.modAtom := by change t.frame.point.modAtom = _; rw [hpcT]
   have hcodeS : CoreToFullSsa.codeAt source s =
       (CoreToFullSsa.term edit.original env.base env.entry (fun _ => none) oldBlk.term
-        (CoreToFullSsa.programLink p)).map Block.control := by
+        (CoreToFullSsa.programLink (funIndex := none) p)).map Block.control := by
     exact Bsm.codeAt_term_of_function env.info.funcS
       (fun off' hoff' => by rw [hmodS]; exact env.info.placedS off' hoff')
       env.entryS hold (by rw [hpcS, hposEq])
   have hcodeT : CoreToFullSsa.codeAt target t =
       (CoreToFullSsa.term env.after env.base env.entry (fun _ => none) newBlk.term
-        (CoreToFullSsa.programLink q)).map Block.control := by
+        (CoreToFullSsa.programLink (funIndex := none) q)).map Block.control := by
     change CoreToFullSsa.codeAt target t =
       (CoreToFullSsa.term env.after env.base env.entryBlkS.params.val (fun _ => none) newBlk.term
-        (CoreToFullSsa.programLink q)).map Block.control
+        (CoreToFullSsa.programLink (funIndex := none) q)).map Block.control
     rw [← env.entryParamsEq]
     exact Bsm.codeAt_term_of_function env.info.funcT
       (fun off' hoff' => by rw [hmodT]; exact env.info.placedT off' hoff')
@@ -996,7 +996,7 @@ theorem unbox_site_aligned_term (runtime : Runtime World) (env : UnboxEnv edit h
     (hpwf.usesInBounds edit.original edit.originalAt oldBlk (List.mem_of_getElem? hold)).2
   have hmidTerm : midBlk.term = oldBlk.term := hbr.term
   cases htT : CoreToFullSsa.term env.after env.base env.entry (fun _ => none) newBlk.term
-      (CoreToFullSsa.programLink q) with
+      (CoreToFullSsa.programLink (funIndex := none) q) with
   | none =>
     apply retained_stuck runtime env
     change (match CoreToFullSsa.codeAt target t with | none => TracedStep.stuck | some b => exec runtime target t b) = .stuck
@@ -1004,11 +1004,11 @@ theorem unbox_site_aligned_term (runtime : Runtime World) (env : UnboxEnv edit h
   | some tmT =>
     -- Source terminator also lowers since `env.info.funcS` succeeded!
     obtain ⟨tmS, htS⟩ : ∃ tmS, CoreToFullSsa.term edit.original env.base env.entry (fun _ => none) oldBlk.term
-        (CoreToFullSsa.programLink p) = some tmS := by
+        (CoreToFullSsa.programLink (funIndex := none) p) = some tmS := by
       have hfuncS := env.info.funcS; unfold CoreToFullSsa.function at hfuncS
       rw [env.entryS] at hfuncS; simp only [Bind.bind, Option.bind] at hfuncS
       cases hbm : edit.original.blocks.val.mapM (fun blk =>
-          CoreToFullSsa.block edit.original env.base env.entry (fun _ => none) blk (CoreToFullSsa.programLink p)) with
+          CoreToFullSsa.block edit.original env.base env.entry (fun _ => none) blk (CoreToFullSsa.programLink (funIndex := none) p)) with
       | none => simp [hbm] at hfuncS
       | some bs =>
         have hmap : ∀ {α β : Type} {fn : α → Option β} {xs : List α} {ys : List β} {i : Nat} {a : α},
@@ -1141,7 +1141,7 @@ theorem unbox_site_aligned_term (runtime : Runtime World) (env : UnboxEnv edit h
       have haLt : ∀ u ∈ args.val, u.val < edit.original.val_types.val.length :=
         fun u hu => htermUses u (by simp [htm, allTermOperands, hu])
       simp only [CoreToFullSsa.term] at htS htT
-      cases hlcS : (CoreToFullSsa.programLink p).callee callee with
+      cases hlcS : (CoreToFullSsa.programLink (funIndex := none) p).callee callee with
       | none => simp [hlcS] at htS
       | some p0 =>
         obtain ⟨fT, pcT0, hlcT, _, _, _, _, _, _⟩ := unbox_callee_rel_fi env callee p0.1 p0.2 hlcS
@@ -1540,8 +1540,8 @@ theorem unbox_site_external (runtime : Runtime World) (env : UnboxEnv edit hpwf 
     have hentryLenEq : edit.original.param_types.val.length = env.entry.length :=
       hpwf.entryParamLenEq edit.original env.entryBlkS edit.originalAt
         (by simpa [List.head?_eq_getElem?] using env.entryS)
-    have hcalleeG : ∀ id fS pcS0, (CoreToFullSsa.programLink p).callee id = some (fS, pcS0) →
-        ∃ fT pcT0, (CoreToFullSsa.programLink q).callee id = some (fT, pcT0) ∧
+    have hcalleeG : ∀ id fS pcS0, (CoreToFullSsa.programLink (funIndex := none) p).callee id = some (fS, pcS0) →
+        ∃ fT pcT0, (CoreToFullSsa.programLink (funIndex := none) q).callee id = some (fT, pcT0) ∧
           fT.mod_atom = fS.mod_atom ∧ fT.fun_atom = fS.fun_atom ∧
           fT.conv = fS.conv ∧ fT.param_types = fS.param_types ∧ fT.ret_types = fS.ret_types ∧
           (fS.mod_atom.val = g.mod_atom.val →
@@ -1585,12 +1585,12 @@ theorem unbox_site_external (runtime : Runtime World) (env : UnboxEnv edit hpwf 
           hfuncGS (fun o ho => hpadProg arrGS baseS stS.currentModule o ho) hentryG hblk hrowLt hpcSOff
         have hcT := Bsm.codeAt_instr_of_function (program := mkPad arrGT baseT) (s := stT)
           hfuncGT (fun o ho => hpadProg arrGT baseT stT.currentModule o ho) hentryG hblk hrowLt hpcTOff
-        have hprojS : CoreToFullSsa.instr g baseS entryG.params.val (blk.instrs.val[row]'hrowLt) (CoreToFullSsa.programLink p) =
+        have hprojS : CoreToFullSsa.instr g baseS entryG.params.val (blk.instrs.val[row]'hrowLt) (CoreToFullSsa.programLink (funIndex := none) p) =
             some (arrGS[off]'(hsize.symm ▸ hoff)) :=
           hcS.symm.trans (by
             simpa only [CoreToFullSsa.codeAt, stS, State.initial, State.currentModule] using
               (hpadProg arrGS baseS stS.currentModule off (hsize.symm ▸ hoff)))
-        have hprojT : CoreToFullSsa.instr g baseT entryG.params.val (blk.instrs.val[row]'hrowLt) (CoreToFullSsa.programLink q) =
+        have hprojT : CoreToFullSsa.instr g baseT entryG.params.val (blk.instrs.val[row]'hrowLt) (CoreToFullSsa.programLink (funIndex := none) q) =
             some (arrGT[off]'hoff) :=
           hcT.symm.trans (by
             simpa only [CoreToFullSsa.codeAt, stT, State.initial, State.currentModule] using
@@ -1618,10 +1618,10 @@ theorem unbox_site_external (runtime : Runtime World) (env : UnboxEnv edit hpwf 
         simp only [CoreToFullSsa.codeAt, stS, State.initial] at hcS
         simp only [CoreToFullSsa.codeAt, stT, State.initial] at hcT
         rw [h1S] at hcS; rw [h1T] at hcT
-        cases htS : CoreToFullSsa.term g baseS entryG.params.val (fun _ => none) blk.term (CoreToFullSsa.programLink p) with
+        cases htS : CoreToFullSsa.term g baseS entryG.params.val (fun _ => none) blk.term (CoreToFullSsa.programLink (funIndex := none) p) with
         | none => simp [htS] at hcS
         | some ftS =>
-          cases htT : CoreToFullSsa.term g baseT entryG.params.val (fun _ => none) blk.term (CoreToFullSsa.programLink q) with
+          cases htT : CoreToFullSsa.term g baseT entryG.params.val (fun _ => none) blk.term (CoreToFullSsa.programLink (funIndex := none) q) with
           | none => simp [htT] at hcT
           | some ftT =>
             simp only [htS, Option.map_some, Option.some.injEq] at hcS
@@ -1631,7 +1631,7 @@ theorem unbox_site_external (runtime : Runtime World) (env : UnboxEnv edit hpwf 
               (hmodT := hmodEq.symm.trans hgMod.symm) hbasePts hdisjG hblkBoundsG htS htT ?_
             intro callee args htm
             rw [htm] at htS htT; simp only [CoreToFullSsa.term] at htS htT
-            cases hlcS : (CoreToFullSsa.programLink p).callee callee with
+            cases hlcS : (CoreToFullSsa.programLink (funIndex := none) p).callee callee with
             | none => simp [hlcS] at htS
             | some p0 =>
               obtain ⟨fT, pcT0, hlcT, _, _, _, _, _, _⟩ := hcalleeG callee p0.1 p0.2 hlcS
@@ -2144,8 +2144,8 @@ theorem unbox_step_site (runtime : Runtime World) (env : UnboxEnv edit hpwf hsrc
 theorem unbox_ranked_linked (runtime : Runtime World)
     (edit : Rewrite p q fi facts updated count)
     (hpwf : UnboxFloatsProgramWf p fi external)
-    (hsrc : CoreToFullSsa.program p external = some source)
-    (htgt : CoreToFullSsa.program q external = some target)
+    (hsrc : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (htgt : CoreToFullSsa.program (funIndex := none) q external = some target)
     (call : ExportedCall) (process : Process World) {s₀ t₀ : Point}
     (hs₀ : call.entry source = some s₀) (ht₀ : call.entry target = some t₀) :
     Nonempty (UnboxRankedLinked runtime source target
@@ -2173,7 +2173,7 @@ theorem unbox_ranked_linked (runtime : Runtime World)
     rcases s₀ with ⟨sM, sPc⟩; rcases t₀ with ⟨tM, tPc⟩
     simp only at hsExp htExp
     rcases hsExp with ⟨hsE, rfl⟩; rcases htExp with ⟨htE, rfl⟩
-    cases heid : (CoreToFullSsa.programLink p).exportId call.modAtom call.funAtom call.args.length with
+    cases heid : (CoreToFullSsa.programLink (funIndex := none) p).exportId call.modAtom call.funAtom call.args.length with
     | none =>
       obtain ⟨hS, hT⟩ := env.info.exportsEqExternal call.modAtom call.funAtom call.args.length heid
       have hpcEq : sPc = tPc := Export.function.inj (hsE.symm.trans (hS.trans (hT.symm.trans htE)))
@@ -2215,14 +2215,14 @@ theorem unboxFloats_core_fullTraceRefines {World : Type} (runtime : Runtime Worl
     {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts} {count : U32}
     {external : Exports} {source target : Program}
     (run : opt.unbox.unbox_floats p fi facts = ok (count, q, next))
-    (hsrc : CoreToFullSsa.program p external = some source)
-    (htgt : CoreToFullSsa.program q external = some target)
+    (hsrc : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (htgt : CoreToFullSsa.program (funIndex := none) q external = some target)
     (hpwf : UnboxFloatsProgramWf p fi external)
     (call : ExportedCall) (process : Process World) {s₀ t₀ : Point}
     (hs₀ : call.entry source = some s₀) (ht₀ : call.entry target = some t₀) :
     FullTraceRefines runtime source target
       (State.initial s₀ process call.args) (State.initial t₀ process call.args) := by
-  let prog (r : ssa.SsaProgram) : Program := (CoreToFullSsa.program r external).getD source
+  let prog (r : ssa.SsaProgram) : Program := (CoreToFullSsa.program (funIndex := none) r external).getD source
   let init (r : ssa.SsaProgram) : State World :=
     State.initial ((call.entry (prog r)).getD s₀) process call.args
   have hprogP : prog p = source := by simp only [prog, hsrc, Option.getD_some]
@@ -2243,8 +2243,8 @@ theorem unboxFloats_stageBoundary
     {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts} {count : U32}
     {external : Exports} {source target : Program}
     (run : opt.unbox.unbox_floats p fi facts = ok (count, q, next))
-    (hsrc : CoreToFullSsa.program p external = some source)
-    (htgt : CoreToFullSsa.program q external = some target)
+    (hsrc : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (htgt : CoreToFullSsa.program (funIndex := none) q external = some target)
     (hpwf : UnboxFloatsProgramWf p fi external) :
     StageBoundary source target := by
   rcases production run with ⟨_, rfl, _⟩ | hed
@@ -2260,7 +2260,7 @@ theorem unboxFloats_stageBoundary
     refine ⟨?_, ?_, hatomsEq⟩
     · intro call
       unfold ExportedCall.entry
-      cases heid : (CoreToFullSsa.programLink p).exportId call.modAtom call.funAtom call.args.length with
+      cases heid : (CoreToFullSsa.programLink (funIndex := none) p).exportId call.modAtom call.funAtom call.args.length with
       | none =>
         obtain ⟨hS, hT⟩ := env.info.exportsEqExternal call.modAtom call.funAtom call.args.length heid
         rw [hS, hT]
@@ -2313,13 +2313,13 @@ theorem ProductionOptStage.ofUnboxFloatsConcrete {contract : ProgramPassContract
     {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts} {count : U32}
     {external : Exports} {source target : FullSsa.Program}
     (run : opt.unbox.unbox_floats p fi facts = ok (count, q, next))
-    (sourceLink : CoreToFullSsa.program p external = some source)
-    (targetLink : CoreToFullSsa.program q external = some target)
+    (sourceLink : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (targetLink : CoreToFullSsa.program (funIndex := none) q external = some target)
     (hpwf : Unbox.UnboxFloatsProgramWf p fi external) :
     ProductionOptStage contract source target :=
   .ofRefines (Unbox.unboxFloats_stageBoundary run sourceLink targetLink hpwf)
     (fun {World} runtime _ _ call process {t s} _ ht hs => by
-      let prog (r : ssa.SsaProgram) : FullSsa.Program := (CoreToFullSsa.program r external).getD source
+      let prog (r : ssa.SsaProgram) : FullSsa.Program := (CoreToFullSsa.program (funIndex := none) r external).getD source
       let init (r : ssa.SsaProgram) : State World :=
         State.initial ((call.entry (prog r)).getD s) process call.args
       have hprogP : prog p = source := by simp only [prog, sourceLink, Option.getD_some]

@@ -257,7 +257,7 @@ theorem linked_small_integer_return {World : Type} (runtime : Runtime World)
     {core : ssa.SsaProgram} {external : Exports} {program : LiftSsaExt.Program}
     {f : ssa.SsaFunction} {base row : Nat} {block : ssa.SsaBlock}
     {dst : ssa.ValId} {result : I64} {values : alloc.vec.Vec ssa.ValId} {state : State World}
-    (linked : LiftSsaExt.program core external = some program)
+    (linked : LiftSsaExt.program (funIndex := none) core external = some program)
     (member : f ∈ core.functions.val) (placed : CoreToFullSsa.ModuleFunctionAt core f base)
     (atRow : f.blocks.val[row]? = some block)
     (body : block.instrs.val = [.ConstSmall dst result])
@@ -276,9 +276,9 @@ theorem linked_small_integer_return {World : Type} (runtime : Runtime World)
   let move : LiftSsaExt.Block := .reference prim
   obtain ⟨actual, lowered, readMove⟩ := linkedInstr 0 (.ConstSmall dst result) (by simp [body])
   have coreLowered : CoreToFullSsa.instr f base entry.params.val (.ConstSmall dst result)
-      (CoreToFullSsa.programLink core) = some prim := CoreToFullSsa.instr_term_small typed
+      (CoreToFullSsa.programLink (funIndex := none) core) = some prim := CoreToFullSsa.instr_term_small typed
   have expected : program.lowerInstr (.ofProgram core) f base entry.params.val
-      (.ConstSmall dst result) (CoreToFullSsa.programLink core) = some move := by
+      (.ConstSmall dst result) (CoreToFullSsa.programLink (funIndex := none) core) = some move := by
     exact LiftSsaExt.Program.lower_reference coreLowered rfl
   rw [expected] at lowered
   have actualEq := Option.some.inj lowered
@@ -321,7 +321,7 @@ theorem LinearExactSelection.continue_to_small_integer_return {World : Type}
     (arrived : ∃ state : MState, Star (machLTS selection.emitted.ops.val) native [] state ∧
       state.regs = native.regs ∧ state.mem = native.mem ∧
       LabelAt selection.emitted.ops.val (exactBlockChoice input cases.val fallback) state.pc)
-    (linked : LiftSsaExt.program core external = some program)
+    (linked : LiftSsaExt.program (funIndex := none) core external = some program)
     (member : f ∈ core.functions.val) (placed : CoreToFullSsa.ModuleFunctionAt core f base)
     (body : returnRow.selected.block.instrs.val = [.ConstSmall dst result])
     (singleton : returns.values.val = [dst]) (typed : f.val_types.val[dst.val]? = some .Term)

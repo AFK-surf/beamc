@@ -14,7 +14,7 @@ open FullPassSound.Fold FullPassSound.Gvn
 structure VerifiedLayout (p : ssa.SsaProgram) (fi : Usize) (f : ssa.SsaFunction)
     (external : Exports) : Prop where
   entryArity : ∀ eb, f.blocks.val[0]? = some eb → f.param_types.val.length = eb.params.val.length
-  exportArity : ∀ m n a id, (CoreToFullSsa.programLink p).exportId m n a = some id →
+  exportArity : ∀ m n a id, (CoreToFullSsa.programLink (funIndex := none) p).exportId m n a = some id →
     id.val = fi.val → a = f.param_types.val.length
   externalOutside : ∀ n a pc, external f.mod_atom.val n a ≠ .function pc
   valTypesBound : f.val_types.val.length < 2 ^ 31
@@ -43,9 +43,9 @@ theorem ProductionOptStage.ofUnboxStaticReplay {contract : ProgramPassContract}
     (conversion : opt.unbox.unbox_float_conv mid fi midFacts = ok (convCount, mid, midFacts))
     (squareRoot : opt.unbox.unbox_sqrt mid fi midFacts = ok (sqrtCount, mid, midFacts))
     (truncation : opt.unbox.unbox_trunc mid fi midFacts = ok (truncCount, mid, midFacts))
-    (before : CoreToFullSsa.program p external = some source)
-    (loweredMiddle : CoreToFullSsa.program mid external = some middleCode)
-    (after : CoreToFullSsa.program q external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (loweredMiddle : CoreToFullSsa.program (funIndex := none) mid external = some middleCode)
+    (after : CoreToFullSsa.program (funIndex := none) q external = some target)
     (initial : VerifiedLayout p fi f external) (intermediate : VerifiedLayout mid fi middle external)
     (middleVerified : ssa.verify.verify_code middle = ok 0#u8)
     (middleIndices : ∀ (i : Nat) (fn : ssa.SsaFunction), mid.functions.val[i]? = some fn → fn.id.val = i)
@@ -74,7 +74,7 @@ theorem ProductionOptStage.ofUnboxStaticReplay {contract : ProgramPassContract}
   have trunc := Result.ok_injective (truncRun.symm.trans truncation)
   have truncProgram : stages.truncated = mid := congrArg (fun result => result.2.1) trunc
   have truncFacts : stages.truncFacts = midFacts := congrArg (fun result => result.2.2) trunc
-  have truncLowered : CoreToFullSsa.program stages.truncated external = some middleCode := by
+  have truncLowered : CoreToFullSsa.program (funIndex := none) stages.truncated external = some middleCode := by
     rw [truncProgram]
     exact loweredMiddle
   have cmp := float_cmp_unchanged (no_comparison_of_projection truncLowered) stages.comparisonRun

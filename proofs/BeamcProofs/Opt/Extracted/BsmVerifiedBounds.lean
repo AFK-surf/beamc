@@ -16,8 +16,8 @@ theorem ProductionOptStage.ofBsmVerifiedBounds {contract : ProgramPassContract}
     {external : Exports} {source target : FullSsa.Program}
     (selected : p.functions.val[fi.val]? = some before)
     (run : BsmExt.opt.bsm.hoist_starts before facts fi = ok (n, after, next))
-    (sourceLink : CoreToFullSsa.program p external = some source)
-    (targetLink : CoreToFullSsa.program (Pipeline.replaceFunction p fi after) external = some target)
+    (sourceLink : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (targetLink : CoreToFullSsa.program (funIndex := none) (Pipeline.replaceFunction p fi after) external = some target)
     (hverify : ssa.verify.verify_code before = ok 0#u8)
     (hvalTypesBound : before.val_types.val.length < 2 ^ 31)
     (hinstrBound : (before.blocks.val.map (fun blk => blk.instrs.val.length)).sum < 2 ^ 32)
@@ -44,7 +44,7 @@ theorem ProductionOptStage.ofBsmVerifiedBounds {contract : ProgramPassContract}
         call.ValidFor source →
         call.entry target = some t → call.entry source = some s →
         ∀ fn, Bsm.HoistChain before fi fn →
-          ∃ code pt, CoreToFullSsa.program (Pipeline.replaceFunction p fi fn) external = some code ∧
+          ∃ code pt, CoreToFullSsa.program (funIndex := none) (Pipeline.replaceFunction p fi fn) external = some code ∧
             call.entry code = some pt) :
     ProductionOptStage contract source target :=
   ProductionOptStage.ofBsmConcrete selected run sourceLink targetLink hinitWf

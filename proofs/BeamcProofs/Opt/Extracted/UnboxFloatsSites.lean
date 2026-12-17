@@ -25,8 +25,8 @@ variable {World : Type}
   {external : Exports} {source target : Program}
   {edit : Unbox.Rewrite p q fi facts updated count}
   {hpwf : UnboxFloatsProgramWf p fi external}
-  {hsrc : CoreToFullSsa.program p external = some source}
-  {htgt : CoreToFullSsa.program q external = some target}
+  {hsrc : CoreToFullSsa.program (funIndex := none) p external = some source}
+  {htgt : CoreToFullSsa.program (funIndex := none) q external = some target}
 
 /-! ### 1. Shared step, PC-bound, and `raise` helpers -/
 
@@ -293,14 +293,14 @@ theorem unbox_site_boxPrologue (runtime : Runtime World) (env : UnboxEnv edit hp
     change t.frame.point.modAtom = env.modAtom; rw [hpcT]
   have hcodeT : CoreToFullSsa.codeAt target t =
       CoreToFullSsa.instr env.after env.base env.entryBlkT.params.val
-        (.Prim dsts .FloatBox args none) (CoreToFullSsa.programLink q) := by
+        (.Prim dsts .FloatBox args none) (CoreToFullSsa.programLink (funIndex := none) q) := by
     rw [← hnewElem]
     exact Bsm.codeAt_instr_of_function env.info.funcT
       (fun off hoff => by rw [hmodT]; exact env.info.placedT off hoff)
       env.entryT hnew hjNew (by rw [hpcT])
   have hcodeT' : CoreToFullSsa.codeAt target t =
       CoreToFullSsa.instr env.after env.base env.entry
-        (.Prim dsts .FloatBox args none) (CoreToFullSsa.programLink q) := by
+        (.Prim dsts .FloatBox args none) (CoreToFullSsa.programLink (funIndex := none) q) := by
     simpa only [env.entryParamsEq] using hcodeT
   let hplaced : Unbox.InstructionAt q env.after target t (.Prim dsts .FloatBox args none) := {
     block := newBlk
@@ -318,7 +318,7 @@ theorem unbox_site_boxPrologue (runtime : Runtime World) (env : UnboxEnv edit hp
   · -- Target reads `none` from `raw`, so target is `.stuck`!
     apply retained_stuck runtime env
     have hproj := hcodeT'.trans (box_projection env.after env.base env.entry
-      (CoreToFullSsa.programLink q) hd ha)
+      (CoreToFullSsa.programLink (funIndex := none) q) hd ha)
     change (match CoreToFullSsa.codeAt target t with
       | none => TracedStep.stuck
       | some block => FullSsa.exec runtime target t block) = .stuck
@@ -389,10 +389,10 @@ theorem unbox_site_litShadow (runtime : Runtime World) (env : UnboxEnv edit hpwf
     change t.frame.point.modAtom = env.modAtom; rw [hpcT]
   have hcodeT : CoreToFullSsa.codeAt target t =
       CoreToFullSsa.instr env.after env.base env.entry
-        (.ConstFloatBits raw bits) (CoreToFullSsa.programLink q) := by
+        (.ConstFloatBits raw bits) (CoreToFullSsa.programLink (funIndex := none) q) := by
     change CoreToFullSsa.codeAt target t =
       CoreToFullSsa.instr env.after env.base env.entryBlkS.params.val
-        (.ConstFloatBits raw bits) (CoreToFullSsa.programLink q)
+        (.ConstFloatBits raw bits) (CoreToFullSsa.programLink (funIndex := none) q)
     rw [← env.entryParamsEq, ← hnewElem]
     exact Bsm.codeAt_instr_of_function env.info.funcT
       (fun off' hoff' => by rw [hmodT]; exact env.info.placedT off' hoff')
@@ -697,7 +697,7 @@ theorem unbox_invokeExport_step (runtime : Runtime World) (env : UnboxEnv edit h
     rw [raise_eq_done hhT hsT] at hT'
     simp only [TracedStep.prepend] at hS' hT'
     exact retained_done runtime env hS' hT' rfl
-  cases heid : (CoreToFullSsa.programLink p).exportId m n args.length with
+  cases heid : (CoreToFullSsa.programLink (funIndex := none) p).exportId m n args.length with
   | none =>
     obtain ⟨hsrcExp, htgtExp⟩ := env.info.exportsEqExternal m n args.length heid
     cases hexp : external m n args.length with

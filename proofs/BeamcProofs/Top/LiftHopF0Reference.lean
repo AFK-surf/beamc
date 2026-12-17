@@ -35,7 +35,7 @@ program's link (`CoreToFullSsa.DirectTailOk`): a boxed linked callee of the call
 caller's module or exported under its own id. -/
 def DirectTailsLinked (core : BeamcCore.Opt.ssa.SsaProgram) : Prop :=
   ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ c args, b.term = .TailCallDirect c args →
-    CoreToFullSsa.DirectTailOk (CoreToFullSsa.programLink core) f c args.val
+    CoreToFullSsa.DirectTailOk (CoreToFullSsa.programLink (funIndex := none) core) f c args.val
 
 /-- Every non-tail direct call of the program (no exception edge) is one the reference translation
 accepts under the program's link (`CoreToFullSsa.DirectCallOk`): a callee `DirectTailOk` accepts,
@@ -43,7 +43,7 @@ returning one value. -/
 def DirectCallsLinked (core : BeamcCore.Opt.ssa.SsaProgram) : Prop :=
   ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ dsts c args,
     BeamcCore.Opt.ssa.SsaInstr.CallDirect dsts c args none ∈ b.instrs.val →
-    CoreToFullSsa.DirectCallOk (CoreToFullSsa.programLink core) f c args.val
+    CoreToFullSsa.DirectCallOk (CoreToFullSsa.programLink (funIndex := none) core) f c args.val
 
 /-- A program without direct tail calls (`CompileSpec.tailBifOnly`) has them all linked. -/
 theorem directTailsLinked_of_none {core : BeamcCore.Opt.ssa.SsaProgram}
@@ -69,7 +69,7 @@ def ConstTyped (core : BeamcCore.Opt.ssa.SsaProgram) : Prop :=
 def LiteralsLinked (core : BeamcCore.Opt.ssa.SsaProgram) : Prop :=
   ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ d id,
     BeamcCore.Opt.ssa.SsaInstr.ConstLiteral d id ∈ b.instrs.val →
-    f.val_types.val[d.val]? = some .Term ∧ ((CoreToFullSsa.programLink core).literal id.val).isSome
+    f.val_types.val[d.val]? = some .Term ∧ ((CoreToFullSsa.programLink (funIndex := none) core).literal id.val).isSome
 
 /-- The functions of the real program have the F0 shape `scan_functions` / `validate_module`
 give (`F0Function`, instantiated by E1). -/

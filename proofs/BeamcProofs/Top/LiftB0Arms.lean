@@ -256,7 +256,7 @@ fail-label facts `named` … `listed`). -/
 theorem guard_arms {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame) {external : Exports}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program (funIndex := none) core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop)
@@ -302,7 +302,7 @@ theorem guard_arms {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     -- the linked test and the source step
     {op : LiftSsaExt.Primitive} {inputs : List FullSsa.Operand} {terms : List FullVal} {passes : Bool}
     (lowers : ∀ body, program.lowerInstr (.ofProgram core) site.fn site.base site.entry.params.val instruction
-      (CoreToFullSsa.programLink core) = some body →
+      (CoreToFullSsa.programLink (funIndex := none) core) = some body →
       body = .primitive op inputs [CoreToFullSsa.slot site.entry.params.val cond] none)
     (targetRead : inputs.mapM (FullSsa.Operand.read ready.frame.regs) = some terms)
     (eval : op.eval runtime ready.currentModule ready.process terms = .values [.bool passes] ready.process [])
@@ -466,7 +466,7 @@ linked comparison row and its branch; both arms close through `guard_arms`. -/
 theorem comparison_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame) {external : Exports}
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program (funIndex := none) core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop)
@@ -591,7 +591,7 @@ theorem comparison_site {runtime : Runtime World} {source : LiftGuard.SourceProg
   have typesGrow : site.state.val_types.val.length ≤ rhsState.val_types.val.length :=
     (first.types.trans second.types).length_le
   have lowers : ∀ body, program.lowerInstr (.ofProgram core) site.fn site.base site.entry.params.val compare
-      (CoreToFullSsa.programLink core) = some body →
+      (CoreToFullSsa.programLink (funIndex := none) core) = some body →
       body = .primitive (.comparison (CoreToFullSsa.ExtCtx.ofProgram core).names kind)
         [CoreToFullSsa.operand site.entry.params.val lhs, CoreToFullSsa.operand site.entry.params.val rhs]
         [CoreToFullSsa.slot site.entry.params.val cond] none := by

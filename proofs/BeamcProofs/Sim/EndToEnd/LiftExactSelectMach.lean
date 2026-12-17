@@ -161,7 +161,7 @@ theorem linked_exact_switch_step {World : Type} (runtime : Runtime World)
     {f : ssa.SsaFunction} {base row : Nat} {block entry : ssa.SsaBlock}
     {selector : ssa.ValId} {arms : alloc.vec.Vec ssa.SwitchCase} {fallback : U32}
     {fallbackArgs : alloc.vec.Vec ssa.ValId} {targetState : State World} {input : I64}
-    (linked : LiftSsaExt.program core external = some program)
+    (linked : LiftSsaExt.program (funIndex := none) core external = some program)
     (member : f ∈ core.functions.val) (placed : CoreToFullSsa.ModuleFunctionAt core f base)
     (head : f.blocks.val.head? = some entry) (atBlock : f.blocks.val[row]? = some block)
     (control : block.term = .Switch selector .Exact arms fallback fallbackArgs)
@@ -214,7 +214,7 @@ theorem linked_exact_switch_selects {World : Type} (runtime : Runtime World)
     {fallbackArgs : alloc.vec.Vec ssa.ValId} {rows : List (I32 × U32)}
     {s linear out : mach.Sel} {key : U8} {tail : List mach.MachOp}
     {targetState : State World} {native : MState} {input : I64} {word : U64}
-    (linked : LiftSsaExt.program core external = some program)
+    (linked : LiftSsaExt.program (funIndex := none) core external = some program)
     (member : f ∈ core.functions.val) (placed : CoreToFullSsa.ModuleFunctionAt core f base)
     (head : f.blocks.val.head? = some entry) (atBlock : f.blocks.val[row]? = some block)
     (control : block.term = .Switch selector .Exact arms fallback fallbackArgs)

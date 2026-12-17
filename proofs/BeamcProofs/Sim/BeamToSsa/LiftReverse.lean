@@ -465,7 +465,7 @@ theorem production_selected_native_refines_beam
     (plannedLift : ∀ (i : Usize) f localLits,
       planned.val[i.val]? = some f → locals.val[i.val]? = some localLits →
         lift_planned plan i = ok (.Ok (f, localLits)))
-    (projectedSSA : LiftSsaExt.program seq external = some target)
+    (projectedSSA : LiftSsaExt.program (funIndex := none) seq external = some target)
     (projectedSource : LiftSourceNames.projectModules link plan literals = some (raw, names))
     (nativeSelection : EndToEnd.TraceSelection I abi runtime reds costs
       (SsaToMach.FullTrace.step runtime (LiftVertical.project target) layout))
@@ -475,7 +475,7 @@ theorem production_selected_native_refines_beam
     (reverseCoverage :
       let folded := LiftIndirect.foldClosureTails foldSites (LiftSourceNames.canonicalModules names raw)
       Coverage seq runtime folded target s) :
-    seq = parallel ∧ LiftSsaExt.program parallel external = some target ∧
+    seq = parallel ∧ LiftSsaExt.program (funIndex := none) parallel external = some target ∧
       ObservableTraceRefines (EndToEnd.SelectedTrace nativeSelection.group nativeSelection.stops native)
         (fun trace => ∃ fuel, (TracedStep.run (LiftGuard.sourceStep runtime
           (LiftSourceNames.canonicalModules names raw)) fuel s).1 = trace) := by

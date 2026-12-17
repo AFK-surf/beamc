@@ -16,12 +16,12 @@ the extended linker, including instructions with an exceptional successor. -/
 theorem linked_instruction_at {core : ssa.SsaProgram} {external : Exports} {program : LiftSsaExt.Program}
     {fn : ssa.SsaFunction} {base row offset : Nat} {entry block : ssa.SsaBlock}
     {instruction : ssa.SsaInstr} {actual : LiftSsaExt.Block}
-    (linked : LiftSsaExt.program core external = some program)
+    (linked : LiftSsaExt.program (funIndex := none) core external = some program)
     (member : fn ∈ core.functions.val) (placement : CoreToFullSsa.ModuleFunctionAt core fn base)
     (entryAt : fn.blocks.val.head? = some entry) (rowAt : fn.blocks.val[row]? = some block)
     (instructionAt : block.instrs.val[offset]? = some instruction)
     (lowered : program.lowerInstr (.ofProgram core) fn base entry.params.val instruction
-      (CoreToFullSsa.programLink core) = some actual) :
+      (CoreToFullSsa.programLink (funIndex := none) core) = some actual) :
     program.fetch ⟨fn.mod_atom.val, CoreToFullSsa.blockPc fn base row + offset⟩ = some actual := by
   obtain ⟨placedEntry, _, foundEntry, _, _, fetch⟩ := LiftSsaExt.linked_rows_at linked member placement row block rowAt
   obtain rfl := Option.some.inj (foundEntry.symm.trans entryAt)

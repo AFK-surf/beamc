@@ -57,13 +57,13 @@ private theorem function_flag_projection {f g : ssa.SsaFunction} {a b : CoreToFu
 
 private theorem module_flag_projection {p q : ssa.SsaProgram}
     (rows : ProgramRows SameOperands p q) (m : Nat) :
-    (liftLowering moduleCode) p m = (liftLowering moduleCode) q m := by
+    (liftLowering moduleCode) p m none = (liftLowering moduleCode) q m none := by
   have ctx : CoreToFullSsa.ExtCtx.ofProgram q = .ofProgram p := by rw [rows.1]; rfl
   have funcs :
       ((coreLowering moduleLayout) p m).mapM
-          (fun (f, base) => function (.ofProgram p) f base (CoreToFullSsa.programLink p)) =
+          (fun (f, base) => function (.ofProgram p) f base (CoreToFullSsa.programLink (funIndex := none) p)) =
         ((coreLowering moduleLayout) q m).mapM
-          (fun (f, base) => function (.ofProgram q) f base (CoreToFullSsa.programLink q)) := by
+          (fun (f, base) => function (.ofProgram q) f base (CoreToFullSsa.programLink (funIndex := none) q)) := by
     rw [ctx]
     apply map_option_eq (layouts rows m)
     rintro ⟨f, base⟩ ⟨g, base'⟩ ⟨related, rfl⟩
@@ -74,7 +74,7 @@ private theorem module_flag_projection {p q : ssa.SsaProgram}
 
 private theorem extended_flag_projection {p q : ssa.SsaProgram}
     (rows : ProgramRows SameOperands p q) (external : Exports) :
-    (liftLowering extendedProgram) p external = (liftLowering extendedProgram) q external := by
+    (liftLowering extendedProgram) p external none = (liftLowering extendedProgram) q external none := by
   have atoms := congrArg ssa.SsaProgram.atom_table rows.1
   change q.atom_table = p.atom_table at atoms
   have links := agree_links rows
@@ -87,10 +87,10 @@ private theorem extended_flag_projection {p q : ssa.SsaProgram}
 export resolution, function entries and every extended instruction row. -/
 theorem program_flag_projection {p q : ssa.SsaProgram}
     (rows : ProgramRows SameOperands p q) (external : Exports) :
-    program p external = program q external := by
+    program (funIndex := none) p external = program (funIndex := none) q external := by
   unfold program
   rw [EscapeFlags.program_projection rows external]
-  cases CoreToFullSsa.program q external with
+  cases CoreToFullSsa.program (funIndex := none) q external with
   | some _ => rfl
   | none => exact extended_flag_projection rows external
 
@@ -106,8 +106,8 @@ open BeamcProofs.Opt.Extracted.EscapeFlags
 of the vertical projection and the exact projected program. -/
 theorem flag_projection {p q : ssa.SsaProgram} {external : Exports}
     (rows : ProgramRows SameOperands p q) {before after : LiftSsaExt.Program}
-    (linkedBefore : LiftSsaExt.program p external = some before)
-    (linkedAfter : LiftSsaExt.program q external = some after) :
+    (linkedBefore : LiftSsaExt.program (funIndex := none) p external = some before)
+    (linkedAfter : LiftSsaExt.program (funIndex := none) q external = some after) :
     (Representable before ↔ Representable after) ∧ project before = project after := by
   have same := Option.some.inj
     (linkedBefore.symm.trans ((LiftSsaExt.program_flag_projection rows external).trans linkedAfter))

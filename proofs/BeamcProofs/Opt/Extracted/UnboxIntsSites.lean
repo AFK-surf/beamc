@@ -52,8 +52,8 @@ variable {World : Type}
   {external : Exports} {source target : Program}
   {edit : IntRewrite p q fi facts updated count}
   {hpwf : UnboxIntsProgramCoreWf p fi facts external}
-  {hsrc : CoreToFullSsa.program p external = some source}
-  {htgt : CoreToFullSsa.program q external = some target}
+  {hsrc : CoreToFullSsa.program (funIndex := none) p external = some source}
+  {htgt : CoreToFullSsa.program (funIndex := none) q external = some target}
 
 theorem intStep_stuck (runtime : Runtime World) (env : UnboxIntsEnv edit hpwf hsrc htgt)
     {s t : State World} (hstuck : FullSsa.step runtime target t = .stuck) :
@@ -323,8 +323,8 @@ theorem unboxInts_callee_frame (env : UnboxIntsEnv edit hpwf hsrc htgt)
   · exact unboxInts_entry_ext_frame env (by simpa only [UnboxIntsEnv.extLayout] using hpts)
 
 theorem unboxInts_callee_rel_fi (env : UnboxIntsEnv edit hpwf hsrc htgt) :
-    ∀ id fS pcS, (CoreToFullSsa.programLink p).callee id = some (fS, pcS) →
-      ∃ fT pcT, (CoreToFullSsa.programLink q).callee id = some (fT, pcT) ∧
+    ∀ id fS pcS, (CoreToFullSsa.programLink (funIndex := none) p).callee id = some (fS, pcS) →
+      ∃ fT pcT, (CoreToFullSsa.programLink (funIndex := none) q).callee id = some (fT, pcT) ∧
         fT.mod_atom = fS.mod_atom ∧ fT.fun_atom = fS.fun_atom ∧
         fT.conv = fS.conv ∧ fT.param_types = fS.param_types ∧ fT.ret_types = fS.ret_types ∧
         (fS.mod_atom.val = env.modAtom →
@@ -559,7 +559,7 @@ theorem unboxInts_invokeExport_step (runtime : Runtime World) (env : UnboxIntsEn
   have hpreC : ∀ (tr1 tr2 : Trace) (st : TracedStep (State World)),
       (st.prepend tr2).prepend tr1 = st.prepend (tr1 ++ tr2) := by
     intro tr1 tr2 st; cases st <;> simp [TracedStep.prepend, List.append_assoc]
-  cases heid : (CoreToFullSsa.programLink p).exportId cm cn vals.length with
+  cases heid : (CoreToFullSsa.programLink (funIndex := none) p).exportId cm cn vals.length with
   | none =>
     obtain ⟨heS, heT⟩ := env.info.exportsEqExternal cm cn vals.length heid
     simp only [invokeExport, heS] at hS; simp only [invokeExport, heT] at hT
@@ -693,7 +693,7 @@ theorem codeAt_source_instr (env : UnboxIntsEnv edit hpwf hsrc htgt)
     (hins : oldBlk.instrs.val[pos]? = some ins)
     (hpc : s.frame.point.pc = CoreToFullSsa.blockPc edit.analysis.original env.base b + pos) :
     CoreToFullSsa.codeAt source s =
-      CoreToFullSsa.instr edit.analysis.original env.base env.entry ins (CoreToFullSsa.programLink p) := by
+      CoreToFullSsa.instr edit.analysis.original env.base env.entry ins (CoreToFullSsa.programLink (funIndex := none) p) := by
   have hposLt : pos < oldBlk.instrs.val.length := (List.getElem?_eq_some_iff.mp hins).1
   have hinsEq : oldBlk.instrs.val[pos]'hposLt = ins :=
     Option.some.inj ((List.getElem?_eq_getElem hposLt).symm.trans hins)
@@ -712,7 +712,7 @@ theorem codeAt_target_instr (env : UnboxIntsEnv edit hpwf hsrc htgt)
     (hins : newBlk.instrs.val[off]? = some ins)
     (hpc : t.frame.point.pc = CoreToFullSsa.blockPc env.after env.base b + off) :
     CoreToFullSsa.codeAt target t =
-      CoreToFullSsa.instr env.after env.base env.entry ins (CoreToFullSsa.programLink q) := by
+      CoreToFullSsa.instr env.after env.base env.entry ins (CoreToFullSsa.programLink (funIndex := none) q) := by
   have hoffLt : off < newBlk.instrs.val.length := (List.getElem?_eq_some_iff.mp hins).1
   have hinsEq : newBlk.instrs.val[off]'hoffLt = ins :=
     Option.some.inj ((List.getElem?_eq_getElem hoffLt).symm.trans hins)
@@ -898,7 +898,7 @@ theorem unboxInts_site_arithBox (runtime : Runtime World) (env : UnboxIntsEnv ed
     have hty := (classify_int_value_ne_no hcl (by intro h; cases h)).1
     rwa [cast_usize] at hty
   have hprojS := boxed_arithmetic_projection (f := edit.analysis.original) env.base env.entry
-    (CoreToFullSsa.programLink p) (SpecLoop.arithmeticOp op) (dst := dst) (lhs := l) (rhs := r) hdstTerm
+    (CoreToFullSsa.programLink (funIndex := none) p) (SpecLoop.arithmeticOp op) (dst := dst) (lhs := l) (rhs := r) hdstTerm
   rw [← arithmeticRow_eq] at hprojS
   have hcodeS' := hcodeS.trans hprojS
   let resInt : Int := (SpecLoop.arithmeticOp op).eval a.toInt bVal.toInt

@@ -129,7 +129,7 @@ theorem core_export_origin (labels : LabelsUniqueF0) {beam : BeamcCore.Lift.beam
     (linkNames : link.names = core.atom_table.val)
     (unique : (core.functions.val.map (·.id.val)).Nodup)
     {m n a : Nat} {id : BeamcCore.Opt.ssa.FuncId}
-    (hid : (Opt.Extracted.CoreToFullSsa.programLink core).exportId m n a = some id) :
+    (hid : (Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) core).exportId m n a = some id) :
     ∃ (k : Nat) (mod : beamc_core.beam.BeamModule) (mc : BeamcCore.Opt.ssa.program.ModCtx),
       beam.modules.val[k]? = some mod ∧ plan.ctx.mods.val[k]? = some mc ∧ mc.mod_atom.val = m ∧
       Frontend.atomId link mod 0 = some m ∧
@@ -232,7 +232,7 @@ theorem core_export_source (labels : LabelsUniqueF0) {beam : BeamcCore.Lift.beam
     (linkNames : link.names = core.atom_table.val)
     (unique : (core.functions.val.map (·.id.val)).Nodup)
     {m n a : Nat} {id : BeamcCore.Opt.ssa.FuncId}
-    (hid : (Opt.Extracted.CoreToFullSsa.programLink core).exportId m n a = some id)
+    (hid : (Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) core).exportId m n a = some id)
     (notBuiltin : link.builtin m n a = false) :
     ∃ spc, (LiftSourceNames.canonicalModules names raw).tables.exports m n a = .function spc := by
   obtain ⟨plan', prepared, planProg, -⟩ := LiftProgram.lift_program_tables lifts
@@ -285,7 +285,7 @@ theorem core_export_source (labels : LabelsUniqueF0) {beam : BeamcCore.Lift.beam
 theorem exportId_of_row {core : BeamcCore.Opt.ssa.SsaProgram}
     {row : Std.U32 × Std.U32 × Std.U32 × BeamcCore.Opt.ssa.FuncId} (member : row ∈ core.exports.val)
     {m n a : Nat} (hm : row.1.val = m) (hn : row.2.1.val = n) (ha : row.2.2.1.val = a) :
-    ∃ id, (Opt.Extracted.CoreToFullSsa.programLink core).exportId m n a = some id := by
+    ∃ id, (Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) core).exportId m n a = some id := by
   rw [Opt.Extracted.CoreToFullSsa.programLink_exportId]
   rcases h : core.exports.val.findSome? (fun (modAtom, funAtom, arity, id) =>
       if modAtom.val = m ∧ funAtom.val = n ∧ arity.val = a then some id else none) with _ | id

@@ -153,7 +153,7 @@ theorem AppliedOne.block_location {source target : ssa.SsaFunction × Nat}
 
 /-- The closure table moves its entries by the layout. -/
 theorem AppliedOne.linked_closures (consistent : CaptureConsistent p) :
-    (programLink out.installedProgram).funs = out.layout.closures (programLink out.appendedProgram).funs := by
+    (programLink (funIndex := none) out.installedProgram).funs = out.layout.closures (programLink (funIndex := none) out.appendedProgram).funs := by
   apply reference_closures_of_preserved_counts out.layout
     (fun _ _ found => out.replacement.paired_functions found)
     (fun _ absent => out.replacement.no_function_lookup absent) (out.replacement.linked_entry out.relocates)
@@ -166,7 +166,7 @@ theorem AppliedOne.linked_closures (consistent : CaptureConsistent p) :
 theorem AppliedOne.relocation (consistent : CaptureConsistent p) {source target : ssa.SsaFunction × Nat}
     (paired : FunctionPlacement out.replacement source target) (other : source ≠ (out.original, out.base)) :
     ReferenceRelocation out.layout source.1 target.1 source.2 target.2
-      (programLink out.appendedProgram) (programLink out.installedProgram) := by
+      (programLink (funIndex := none) out.appendedProgram) (programLink (funIndex := none) out.installedProgram) := by
   have same : target.1 = source.1 := by
     cases paired with
     | selected => exact absurd rfl other

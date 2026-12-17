@@ -142,8 +142,8 @@ structure SroaPhisRankedLinked {World : Type} (runtime : Runtime World)
     {fi : Usize} {p q : ssa.SsaProgram} {facts next : opt.facts.Facts}
     (edit : SroaPhis.Round fi p q facts next) where
   external : Exports
-  sourceProjection : CoreToFullSsa.program p external = some source
-  targetProjection : CoreToFullSsa.program q external = some target
+  sourceProjection : CoreToFullSsa.program (funIndex := none) p external = some source
+  targetProjection : CoreToFullSsa.program (funIndex := none) q external = some target
   related : State World → State World → Prop
   rank : State World → State World → Nat
   start : related s₀ t₀
@@ -218,7 +218,7 @@ theorem _root_.BeamcProofs.Opt.FullPassSound.ProductionOptStage.ofSroaPhisFullTr
     (run : opt.sroa.sroa_phis p fi facts = ok (count, q, next))
     (program : ssa.SsaProgram → Program)
     {external : Exports}
-    (lowered : CoreToFullSsa.program q external = some (program q))
+    (lowered : CoreToFullSsa.program (funIndex := none) q external = some (program q))
     (boundary : StageBoundary (program p) (program q))
     (links : ∀ {World : Type} (runtime : Runtime World),
       contract runtime → (program p).RuntimeLinked runtime →
@@ -349,7 +349,7 @@ theorem unboxScalarIntegerSite_progress {World : Type} {runtime : Runtime World}
     exact replayStep_progress (DualAbi.conversion_step code rfl rfl rfl) joined hrank targetStep
   | @compute op _ _ dst lhs rhs _ _ checked placed typed lo hi lo' hi' left right joined hrank =>
     have projection := UnboxScalar.raw_arithmetic_projection (f := UnboxScalar.RewrittenFunction edit)
-      placed.base placed.entry (CoreToFullSsa.programLink q) (SpecLoop.arithmeticOp op)
+      placed.base placed.entry (CoreToFullSsa.programLink (funIndex := none) q) (SpecLoop.arithmeticOp op)
       (dst := dst) (lhs := lhs) (rhs := rhs) typed
     rw [← UnboxScalar.arithmeticRow_eq] at projection
     have code := placed.projection.trans projection
@@ -358,7 +358,7 @@ theorem unboxScalarIntegerSite_progress {World : Type} {runtime : Runtime World}
     exact replayStep_progress (SpecLoop.box_step placed.projection read) joined hrank targetStep
   | @boxResult op l r dst _ a b checked old placed typed lo hi lo' hi' left right value joined =>
     have projection := UnboxScalar.boxed_arithmetic_projection (f := edit.analysis.original) old.base old.entry
-      (CoreToFullSsa.programLink p) (SpecLoop.arithmeticOp op) (dst := dst) (lhs := l) (rhs := r) typed
+      (CoreToFullSsa.programLink (funIndex := none) p) (SpecLoop.arithmeticOp op) (dst := dst) (lhs := l) (rhs := r) typed
     rw [← UnboxScalar.arithmeticRow_eq] at projection
     have oldCode := old.projection.trans projection
     have bounds := checked.bounds lo hi lo' hi'
@@ -402,8 +402,8 @@ structure UnboxScalarRankedIntegerLink {World : Type} (runtime : Runtime World)
     {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts} {count : U32}
     (edit : UnboxScalar.IntRewrite p q fi facts next count) where
   external : Exports
-  sourceProjection : CoreToFullSsa.program p external = some source
-  targetProjection : CoreToFullSsa.program q external = some target
+  sourceProjection : CoreToFullSsa.program (funIndex := none) p external = some source
+  targetProjection : CoreToFullSsa.program (funIndex := none) q external = some target
   related : State World → State World → Prop
   rank : State World → State World → Nat
   initial : related s₀ t₀
@@ -520,7 +520,7 @@ theorem unboxScalar_on_projection_infinite {World : Type} (runtime : Runtime Wor
     (program : ssa.SsaProgram → Program) (initial : ssa.SsaProgram → State World)
     (external : Exports)
     (projection : ∀ stages : UnboxScalar.Sequence p q fi facts next count,
-      CoreToFullSsa.program stages.ints external = some (program stages.ints))
+      CoreToFullSsa.program (funIndex := none) stages.ints external = some (program stages.ints))
     (conversion : ∀ stages : UnboxScalar.Sequence p q fi facts next count,
       UnboxScalar.NoConversion stages.ints fi stages.intFacts)
     (squareRoot : ∀ stages : UnboxScalar.Sequence p q fi facts next count,
@@ -555,7 +555,7 @@ theorem extracted_unbox_scalar_on_projection_fullTraceRefines {World : Type} (ru
     (program : ssa.SsaProgram → Program) (initial : ssa.SsaProgram → State World)
     (external : Exports)
     (projection : ∀ stages : UnboxScalar.Sequence p q fi facts next count,
-      CoreToFullSsa.program stages.ints external = some (program stages.ints))
+      CoreToFullSsa.program (funIndex := none) stages.ints external = some (program stages.ints))
     (conversion : ∀ stages : UnboxScalar.Sequence p q fi facts next count,
       UnboxScalar.NoConversion stages.ints fi stages.intFacts)
     (squareRoot : ∀ stages : UnboxScalar.Sequence p q fi facts next count,
@@ -584,7 +584,7 @@ theorem _root_.BeamcProofs.Opt.FullPassSound.ProductionOptStage.ofUnboxScalarFul
     (run : opt.unbox.unbox p fi facts = ok (count, q, next))
     (program : ssa.SsaProgram → Program)
     {external : Exports}
-    (lowered : CoreToFullSsa.program q external = some (program q))
+    (lowered : CoreToFullSsa.program (funIndex := none) q external = some (program q))
     (boundary : StageBoundary (program p) (program q))
     (supported : ∀ stages : UnboxScalar.Sequence p q fi facts next count,
       UnboxScalar.SupportedScalar p q fi facts next count stages)
@@ -623,10 +623,10 @@ theorem _root_.BeamcProofs.Opt.FullPassSound.ProductionOptStage.ofUnboxScalarOnP
     {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts} {count : U32}
     (run : opt.unbox.unbox p fi facts = ok (count, q, next))
     (program : ssa.SsaProgram → Program) (external : Exports)
-    (lowered : CoreToFullSsa.program q external = some (program q))
+    (lowered : CoreToFullSsa.program (funIndex := none) q external = some (program q))
     (boundary : StageBoundary (program p) (program q))
     (projection : ∀ stages : UnboxScalar.Sequence p q fi facts next count,
-      CoreToFullSsa.program stages.ints external = some (program stages.ints))
+      CoreToFullSsa.program (funIndex := none) stages.ints external = some (program stages.ints))
     (conversion : ∀ stages : UnboxScalar.Sequence p q fi facts next count,
       UnboxScalar.NoConversion stages.ints fi stages.intFacts)
     (squareRoot : ∀ stages : UnboxScalar.Sequence p q fi facts next count,
@@ -882,7 +882,7 @@ theorem _root_.BeamcProofs.Opt.FullPassSound.ProductionOptStage.ofUnrollCountedD
     (run : opt.spec.unroll_counted before = ok (count, after))
     (code : ssa.SsaFunction → Program)
     {targetCore : ssa.SsaProgram} {external : Exports}
-    (lowered : CoreToFullSsa.program targetCore external = some (code after))
+    (lowered : CoreToFullSsa.program (funIndex := none) targetCore external = some (code after))
     (boundary : StageBoundary (code before) (code after))
     (integer : ∀ p : UnrollCounted.Production before after count,
       ∀ c ∈ p.found.val, c.bs_ctx = core.num.Usize.MAX)
@@ -996,7 +996,7 @@ theorem _root_.BeamcProofs.Opt.FullPassSound.ProductionOptStage.ofUnrollCountedF
     (run : BeamcProofs.Opt.Extracted.ValidatedSteps.ForwardsTo before count after)
     (code : ssa.SsaFunction → Program)
     {targetCore : ssa.SsaProgram} {external : Exports}
-    (lowered : CoreToFullSsa.program targetCore external = some (code after))
+    (lowered : CoreToFullSsa.program (funIndex := none) targetCore external = some (code after))
     (boundary : StageBoundary (code before) (code after))
     (integer : ∀ {f g n}, ForwardRewrite.Forwarding before f n →
       ∀ {u}, opt.spec.unroll_counted f = ok (u, g) →

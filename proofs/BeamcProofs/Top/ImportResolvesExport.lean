@@ -31,8 +31,8 @@ as that function (at `sourcePc` and `targetPc`). -/
 def ImportResolvesExport (core : ssa.SsaProgram) (source : LiftGuard.SourceProgram)
     (program : LiftSsaExt.Program) (m f n : Nat) (callee : ssa.FuncId) (sourcePc targetPc : Nat) :
     Prop :=
-  (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink core).exportId m f n = some callee ∧
-  (∃ g, (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink core).callee callee = some (g, targetPc) ∧
+  (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) core).exportId m f n = some callee ∧
+  (∃ g, (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) core).callee callee = some (g, targetPc) ∧
     g.mod_atom.val = m ∧ g.fun_atom.val = f) ∧
   source.tables.exports m f n = .function sourcePc ∧ program.tables.exports m f n = .function targetPc
 

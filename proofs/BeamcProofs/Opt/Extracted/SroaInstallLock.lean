@@ -31,8 +31,8 @@ theorem AppliedOne.inWrap_outside {sp tp : Point} (outside : ¬ out.InOriginal s
 section Lock
 
 variable {external : Exports} {source target : Program}
-  (lowS : CoreToFullSsa.program out.appendedProgram external = some source)
-  (lowT : CoreToFullSsa.program out.installedProgram (out.layout.exports external) = some target)
+  (lowS : CoreToFullSsa.program (funIndex := none) out.appendedProgram external = some source)
+  (lowT : CoreToFullSsa.program (funIndex := none) out.installedProgram (out.layout.exports external) = some target)
 include lowS lowT
 
 /-- **Outside the original, the source block and its relocation step in
@@ -309,8 +309,8 @@ theorem sroa_install_lockstep {p q : ssa.SsaProgram} {facts updated : opt.facts.
       ∀ {i : Usize} {s s' : ssa.SsaProgram}, PlanStep plans callers i s s' →
         s' = s ∨ ∃ (fi : Usize) (arity : U32) (out : AppliedOne s s' fi arity),
           ∀ {external : Exports} {source target : Program},
-            CoreToFullSsa.program out.appendedProgram external = some source →
-            CoreToFullSsa.program out.installedProgram (out.layout.exports external) = some target →
+            CoreToFullSsa.program (funIndex := none) out.appendedProgram external = some source →
+            CoreToFullSsa.program (funIndex := none) out.installedProgram (out.layout.exports external) = some target →
             CaptureConsistent s → ReferenceExternalEntries out.appendedProgram external →
             ∀ (runtime : Runtime World) {σ τ : State World}, Related out.rel out.inWrap out.Wrapper σ τ →
               (¬ out.InOriginal σ.frame.point →

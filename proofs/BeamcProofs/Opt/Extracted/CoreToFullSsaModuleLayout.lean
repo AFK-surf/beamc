@@ -440,12 +440,12 @@ theorem blockPc_mono_for_replacement (f : ssa.SsaFunction) (base i j : Nat) (hij
 `CoreToFullSsa.function` translation at its module-local base PC. -/
 theorem program_function_some {p : ssa.SsaProgram} {external : Exports} {source : Program}
     {f : ssa.SsaFunction}
-    (hprog : program p external = some source)
+    (hprog : program (funIndex := none) p external = some source)
     (hf : f ∈ p.functions.val) :
-    ∃ base arr, function f base (fun _ => none) (programLink p) = some arr := by
+    ∃ base arr, function f base (fun _ => none) (programLink (funIndex := none) p) = some arr := by
   let mods := (p.functions.val.map (·.mod_atom.val)).eraseDups
-  change (mods.mapM (moduleCode p (programLink p))).bind _ = some source at hprog
-  cases hruns : mods.mapM (moduleCode p (programLink p)) with
+  change (mods.mapM (moduleCode p (programLink (funIndex := none) p))).bind _ = some source at hprog
+  cases hruns : mods.mapM (moduleCode p (programLink (funIndex := none) p)) with
   | none => rw [hruns] at hprog; cases hprog
   | some runs =>
     have hmIn : f.mod_atom.val ∈ mods :=
@@ -454,7 +454,7 @@ theorem program_function_some {p : ssa.SsaProgram} {external : Exports} {source 
     unfold moduleCode at hmc
     dsimp only at hmc
     cases hmap : (moduleLayout p f.mod_atom.val).mapM
-        (fun (g, b) => function g b (fun _ => none) (programLink p)) with
+        (fun (g, b) => function g b (fun _ => none) (programLink (funIndex := none) p)) with
     | none => rw [hmap] at hmc; cases hmc
     | some arrs =>
       have hmemFilt : f ∈ p.functions.val.filter (fun g => g.mod_atom.val == f.mod_atom.val) :=
@@ -479,7 +479,7 @@ theorem program_function_some {p : ssa.SsaProgram} {external : Exports} {source 
 has capture count equal to `(captureCounts p).lookup id.val`. Consequently, any two `.MakeFun`
 instructions targeting the same closure `id` in `p` agree on `free.val.length`. -/
 protected theorem program_makeFun_consistent {p : ssa.SsaProgram} {external : Exports} {source : Program}
-    (hprog : program p external = some source)
+    (hprog : program (funIndex := none) p external = some source)
     {f1 f2 : ssa.SsaFunction} {b1 b2 : ssa.SsaBlock}
     {d1 d2 : ssa.ValId} {id : ssa.FuncId} {free1 free2 : alloc.vec.Vec ssa.ValId}
     (hf1 : f1 ∈ p.functions.val) (hb1 : b1 ∈ f1.blocks.val) (hi1 : .MakeFun d1 id free1 ∈ b1.instrs.val)

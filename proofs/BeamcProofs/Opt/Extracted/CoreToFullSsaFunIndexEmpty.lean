@@ -29,7 +29,7 @@ theorem closureEntries_empty {p : ssa.SsaProgram} {table : FunIndexTable} (empty
 
 /-- The link with an empty table differs from the one without only in its (unread) `funIndex`. -/
 theorem programLink_empty {p : ssa.SsaProgram} {table : FunIndexTable} (empty : table.Empty) :
-    programLink p (some table) = { programLink p with funIndex := some table } := by
+    programLink p (some table) = { programLink (funIndex := none) p with funIndex := some table } := by
   simp only [programLink, closureEntries_empty empty]
 
 /-- The table is read only by `MakeFun`, after the closure-table lookup, which fails on an empty
@@ -59,14 +59,14 @@ theorem function_funIndex_emptyFuns {f : ssa.SsaFunction} {base : Nat}
 
 /-- **An empty FunT index table changes no reference translation.** -/
 theorem program_funIndex_empty (p : ssa.SsaProgram) (external : Exports) {table : FunIndexTable}
-    (empty : table.Empty) : program p external (some table) = program p external := by
-  have noFuns : (programLink p).funs = fun _ _ => none := by
+    (empty : table.Empty) : program p external (some table) = program (funIndex := none) p external := by
+  have noFuns : (programLink (funIndex := none) p).funs = fun _ _ => none := by
     funext m key; simp [programLink, CoreToFullSsa.Internal.closureEntries]
-  have code : moduleCode p (programLink p (some table)) = moduleCode p (programLink p) := by
+  have code : moduleCode p (programLink p (some table)) = moduleCode p (programLink (funIndex := none) p) := by
     rw [programLink_empty empty]
     funext m
     simp only [CoreToFullSsa.Internal.moduleCode, function_funIndex_emptyFuns noFuns]
-  have funsEq : (programLink p (some table)).funs = (programLink p).funs := by
+  have funsEq : (programLink p (some table)).funs = (programLink (funIndex := none) p).funs := by
     simp only [programLink, closureEntries_empty empty]
   unfold program
   simp only [code, funsEq]
@@ -96,14 +96,14 @@ theorem functionExt_funIndex_emptyFuns {ctx : ExtCtx} {f : ssa.SsaFunction} {bas
 
 /-- **An empty FunT index table changes no full-form translation.** -/
 theorem programExt_funIndex_empty (p : ssa.SsaProgram) (external : Exports) {table : FunIndexTable}
-    (empty : table.Empty) : programExt p external (some table) = programExt p external := by
-  have noFuns : (programLink p).funs = fun _ _ => none := by
+    (empty : table.Empty) : programExt p external (some table) = programExt (funIndex := none) p external := by
+  have noFuns : (programLink (funIndex := none) p).funs = fun _ _ => none := by
     funext m key; simp [programLink, CoreToFullSsa.Internal.closureEntries]
-  have code : moduleCodeExt p (programLink p (some table)) = moduleCodeExt p (programLink p) := by
+  have code : moduleCodeExt p (programLink p (some table)) = moduleCodeExt p (programLink (funIndex := none) p) := by
     rw [programLink_empty empty]
     funext m
     simp only [moduleCodeExt, functionExt_funIndex_emptyFuns noFuns]
-  have funsEq : (programLink p (some table)).funs = (programLink p).funs := by
+  have funsEq : (programLink p (some table)).funs = (programLink (funIndex := none) p).funs := by
     simp only [programLink, closureEntries_empty empty]
   unfold programExt
   simp only [code, funsEq]

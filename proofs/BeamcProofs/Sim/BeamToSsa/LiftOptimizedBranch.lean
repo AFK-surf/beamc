@@ -37,13 +37,13 @@ theorem production_parameterized_branch_returns :
       lift_finish plan (vec [function]) (vec [vec []]) = ok (.Ok (core plan.ctx.atoms.names)) ∧
       function.blocks.val[0].term = .Jump 1#u32 (vec [0#u32]) ∧
       LiftSourceNames.projectModules link plan (fun _ => []) = some (raw, ids) ∧
-      LiftSsaExt.program (core plan.ctx.atoms.names) external = some (target plan.ctx.atoms.names) ∧
+      LiftSsaExt.program (funIndex := none) (core plan.ctx.atoms.names) external = some (target plan.ctx.atoms.names) ∧
       (∃ facts next, opt.facts.Facts.all_any (core plan.ctx.atoms.names) = ok facts ∧
         opt.fold.canon_cmps (core plan.ctx.atoms.names) 0#usize facts =
           ok (0#u32, core plan.ctx.atoms.names, next)) ∧
       opt.rewrite.merge_blocks function = ok (1#u32, merged) ∧
       opt.rewrite.remove_unreachable merged = ok compacted ∧
-      LiftSsaExt.program (compactedCore plan.ctx.atoms.names) external = some (compactedLift plan.ctx.atoms.names) ∧
+      LiftSsaExt.program (funIndex := none) (compactedCore plan.ctx.atoms.names) external = some (compactedLift plan.ctx.atoms.names) ∧
       LiftVertical.Representable (compactedLift plan.ctx.atoms.names) ∧
       optimized plan.ctx.atoms.names ≠ LiftVertical.project (target plan.ctx.atoms.names) ∧
       ProductionPipeline (fun _ => True) (LiftVertical.project (target plan.ctx.atoms.names))

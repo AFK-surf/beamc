@@ -31,8 +31,8 @@ structure UnboxEnv {p q : ssa.SsaProgram} {fi : Usize}
     {external : Exports} {source target : Program}
     (edit : Unbox.Rewrite p q fi facts updated count)
     (hpwf : UnboxFloatsProgramWf p fi external)
-    (hsrc : CoreToFullSsa.program p external = some source)
-    (htgt : CoreToFullSsa.program q external = some target) where
+    (hsrc : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (htgt : CoreToFullSsa.program (funIndex := none) q external = some target) where
   info : CoreToFullSsa.ProgramReplaceInfo p q fi edit.original
     { edit.grown with blocks := edit.remapped } external source target
   cls : Classification edit.original p.literals.deref edit.kinds edit.certain
@@ -80,8 +80,8 @@ variable {p q : ssa.SsaProgram} {fi : Usize} {facts updated : opt.facts.Facts} {
   {external : Exports} {source target : Program}
   {edit : Unbox.Rewrite p q fi facts updated count}
   {hpwf : UnboxFloatsProgramWf p fi external}
-  {hsrc : CoreToFullSsa.program p external = some source}
-  {htgt : CoreToFullSsa.program q external = some target}
+  {hsrc : CoreToFullSsa.program (funIndex := none) p external = some source}
+  {htgt : CoreToFullSsa.program (funIndex := none) q external = some target}
 
 abbrev after (_env : UnboxEnv edit hpwf hsrc htgt) : ssa.SsaFunction :=
   { edit.grown with blocks := edit.remapped }
@@ -138,8 +138,8 @@ theorem after_valTypes_eq (env : UnboxEnv edit hpwf hsrc htgt) {i : Nat}
 /-- Construct `UnboxEnv` purely from `edit`, `hpwf`, `hsrc`, `htgt`. -/
 theorem build (edit : Unbox.Rewrite p q fi facts updated count)
     (hpwf : UnboxFloatsProgramWf p fi external)
-    (hsrc : CoreToFullSsa.program p external = some source)
-    (htgt : CoreToFullSsa.program q external = some target) :
+    (hsrc : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (htgt : CoreToFullSsa.program (funIndex := none) q external = some target) :
     Nonempty (UnboxEnv edit hpwf hsrc htgt) := by
   obtain ⟨info⟩ := edit_replace_info edit hpwf hsrc htgt
   obtain ⟨hcls⟩ := production_kinds edit.classified
@@ -526,8 +526,8 @@ variable {World : Type}
   {external : Exports} {source target : Program}
   {edit : Unbox.Rewrite p q fi facts updated count}
   {hpwf : UnboxFloatsProgramWf p fi external}
-  {hsrc : CoreToFullSsa.program p external = some source}
-  {htgt : CoreToFullSsa.program q external = some target}
+  {hsrc : CoreToFullSsa.program (funIndex := none) p external = some source}
+  {htgt : CoreToFullSsa.program (funIndex := none) q external = some target}
 
 /-- Extract the boxed `ValId` from a `.Prim [v] .FloatBox [raw] none` box instruction. -/
 def boxInstrDst : ssa.SsaInstr → Option ssa.ValId

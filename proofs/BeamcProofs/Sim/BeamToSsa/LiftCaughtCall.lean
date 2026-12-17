@@ -22,11 +22,11 @@ theorem linked_caught_direct_call {core : ssa.SsaProgram} {external : Exports}
     {tables : FullSsa.Program} {rows : Nat → Array Block} {f callee : ssa.SsaFunction}
     {base row index pc : Nat} {source : ssa.SsaBlock} {calleeId : ssa.FuncId}
     {args writes : alloc.vec.Vec ssa.ValId} {failure : ssa.BlockId} {edge : ExceptionTarget}
-    (linked : program core external = some (.extended tables rows))
+    (linked : program (funIndex := none) core external = some (.extended tables rows))
     (member : f ∈ core.functions.val) (placed : CoreToFullSsa.ModuleFunctionAt core f base)
     (atSource : f.blocks.val[row]? = some source)
     (atCall : source.instrs.val[index]? = some (.CallDirect writes calleeId args (some failure)))
-    (resolved : (CoreToFullSsa.programLink core).callee calleeId = some (callee, pc))
+    (resolved : (CoreToFullSsa.programLink (funIndex := none) core).callee calleeId = some (callee, pc))
     (sameModule : callee.mod_atom.val = f.mod_atom.val) (boxed : callee.conv = .Boxed)
     (arity : callee.param_types.val.length = args.val.length)
     (results : callee.ret_types.val.length = writes.val.length)

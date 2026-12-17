@@ -27,8 +27,8 @@ variable {p q : ssa.SsaProgram} {fi : Usize} {facts updated : opt.facts.Facts} {
   {external : Exports} {source target : Program}
   {edit : IntRewrite p q fi facts updated count}
   {hpwf : UnboxIntsProgramCoreWf p fi facts external}
-  {hsrc : CoreToFullSsa.program p external = some source}
-  {htgt : CoreToFullSsa.program q external = some target}
+  {hsrc : CoreToFullSsa.program (funIndex := none) p external = some source}
+  {htgt : CoreToFullSsa.program (funIndex := none) q external = some target}
 
 /-- Exact block layout retrieving `IntBlockMap` + `Unbox.TerminatorRewrite` for any block `b`. -/
 theorem block_layout_exact (env : UnboxIntsEnv edit hpwf hsrc htgt) {b : Nat}

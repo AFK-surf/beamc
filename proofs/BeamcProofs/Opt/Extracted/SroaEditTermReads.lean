@@ -27,8 +27,8 @@ variable {World : Type} {before after : Functions} {gi fi wid : Usize} {arity : 
 section Code
 
 variable {external : Exports} {source target : Program}
-  (lowS : CoreToFullSsa.program { p0 with functions := before } external = some source)
-  (lowT : CoreToFullSsa.program { p0 with functions := after } ((edit.layout p0).exports external) = some target)
+  (lowS : CoreToFullSsa.program (funIndex := none) { p0 with functions := before } external = some source)
+  (lowT : CoreToFullSsa.program (funIndex := none) { p0 with functions := after } ((edit.layout p0).exports external) = some target)
 include lowS lowT
 
 omit lowT in

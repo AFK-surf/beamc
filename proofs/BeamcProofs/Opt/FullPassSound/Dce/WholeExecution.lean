@@ -47,15 +47,15 @@ noncomputable def omittedSlots (run : DceExecution input optimized index) (point
 
 noncomputable def DceExecution.reference (run : DceExecution input optimized index)
     (domain : DceInputDomain run source) (external : Exports)
-    (before : Extracted.CoreToFullSsa.program input external = some source)
-    (after : Extracted.CoreToFullSsa.program optimized (run.edit.pcLayout.exports external) = some target)
+    (before : Extracted.CoreToFullSsa.program (funIndex := none) input external = some source)
+    (after : Extracted.CoreToFullSsa.program (funIndex := none) optimized (run.edit.pcLayout.exports external) = some target)
     (entries : ReferenceExternalEntries input external) :
     LinkedReference run.edit source target :=
   ⟨external, before, after, entries, run.linked_closures domain.declarations, omittedSlots run⟩
 
 variable {domain : DceInputDomain run source} {external : Exports}
-  {before : Extracted.CoreToFullSsa.program input external = some source}
-  {after : Extracted.CoreToFullSsa.program optimized (run.edit.pcLayout.exports external) = some target}
+  {before : Extracted.CoreToFullSsa.program (funIndex := none) input external = some source}
+  {after : Extracted.CoreToFullSsa.program (funIndex := none) optimized (run.edit.pcLayout.exports external) = some target}
   {entries : ReferenceExternalEntries input external}
   {runtime : Runtime World}
 

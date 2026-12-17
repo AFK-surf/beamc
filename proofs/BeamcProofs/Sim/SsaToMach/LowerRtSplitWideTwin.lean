@@ -250,11 +250,11 @@ theorem TwinProgs.mods {g u : ssa.SsaFunction} {pg pu : ssa.SsaProgram} (t : Twi
 /-- **The two translations agree outside the placements of `g` / `u`.** -/
 theorem TwinProgs.blocks {g u : ssa.SsaFunction} {pg pu : ssa.SsaProgram} (t : TwinProgs g u pg pu)
     {external : FullMachine.Exports} {T U : FullSsa.Program}
-    (hT : program pg external = some T) (hU : program pu external = some U) (m pc : Nat) :
+    (hT : program (funIndex := none) pg external = some T) (hU : program (funIndex := none) pu external = some U) (m pc : Nat) :
     (U.blocks m)[pc]? = (T.blocks m)[pc]? ∨
       ∃ base arrT arrU, (g, base) ∈ moduleLayout pg m ∧ (u, base) ∈ moduleLayout pu m ∧ base ≤ pc ∧
-        function g base (fun _ => none) (programLink pg) = some arrT ∧
-        function u base (fun _ => none) (programLink pu) = some arrU ∧
+        function g base (fun _ => none) (programLink (funIndex := none) pg) = some arrT ∧
+        function u base (fun _ => none) (programLink (funIndex := none) pu) = some arrU ∧
         (T.blocks m)[pc]? = arrT[pc - base]? ∧ (U.blocks m)[pc]? = arrU[pc - base]? := by
   rw [program_eq_with] at hT hU
   have sizeT := programWith_module_size referenceMember_sized hT m

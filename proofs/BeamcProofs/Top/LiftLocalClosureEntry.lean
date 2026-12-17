@@ -247,7 +247,7 @@ theorem calleeEntry_local (labels : LabelsUniqueF0) (funsDecoded : FunTDecodedF0
       ⟨⟨m, tpc⟩, fun i => args[i]?, [], none⟩ := by
   obtain ⟨g, n, pc, -, gMod, keyed, nLe, -, calleeAt, entryEq⟩ :=
     BeamcProofs.Opt.Extracted.CoreToFullSsa.funs_some targetHit
-  have calleeAt' : (Opt.Extracted.CoreToFullSsa.programLink core).callee g.id = some (g, pc) := calleeAt
+  have calleeAt' : (Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) core).callee g.id = some (g, pc) := calleeAt
   simp only [LocalFunEntry.mk.injEq, FunSignature.mk.injEq] at entryEq
   obtain ⟨rfl, rfl, rfl⟩ := entryEq
   obtain ⟨gAt, -, -⟩ := programLink_callee_parts calleeAt'

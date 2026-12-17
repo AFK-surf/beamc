@@ -41,7 +41,7 @@ theorem local_candidate_activation
     (verified : ssa.verify.verify_code f = ok 0#u8)
     (fits : instructionCount f.blocks.val < 2 ^ 32) (rows : f.blocks.val.length ≤ 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
-    (link : code.link = CoreToFullSsa.programLink core)
+    (link : code.link = CoreToFullSsa.programLink (funIndex := none) core)
     (domain : ReferenceTransferInput code runtime fi core)
     (builtins : BifDestinationFacts code runtime fi)
     (returned : CallDestinationFacts code runtime fi installed.rets)

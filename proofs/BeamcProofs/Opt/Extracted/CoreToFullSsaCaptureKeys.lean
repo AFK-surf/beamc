@@ -39,7 +39,7 @@ private theorem mem_captureCounts {p : ssa.SsaProgram} {k v : Nat} :
 
 /-- Two capture rows of one closure index in a lowered program agree. -/
 private theorem captures_agree {p : ssa.SsaProgram} {external : Exports} {source : Program}
-    (hsrc : program p external = some source) {k v w : Nat}
+    (hsrc : program (funIndex := none) p external = some source) {k v w : Nat}
     (hv : (k, v) ∈ captureCounts p) (hw : (k, w) ∈ captureCounts p) : v = w := by
   obtain ⟨_, g1, hg1, hm1⟩ := mem_captureCounts.mp hv
   obtain ⟨_, g2, hg2, hm2⟩ := mem_captureCounts.mp hw
@@ -68,7 +68,7 @@ theorem captureCounts_set_lookup_eq_of_keys {p q : ssa.SsaProgram} {fi : Usize}
     {before after : ssa.SsaFunction} {external : Exports} {source : Program}
     (hpAt : p.functions.val[fi.val]? = some before)
     (hqEq : q = { p with functions := p.functions.set fi after })
-    (hsrc : program p external = some source)
+    (hsrc : program (funIndex := none) p external = some source)
     (hsub : ∀ k v, (k, v) ∈ after.blocks.val.flatMap blockMakeFuns →
       (k, v) ∈ before.blocks.val.flatMap blockMakeFuns)
     (hkeys : ∀ k v, (k, v) ∈ before.blocks.val.flatMap blockMakeFuns →

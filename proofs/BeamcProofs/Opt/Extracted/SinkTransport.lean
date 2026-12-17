@@ -68,14 +68,14 @@ section Transport
 variable {core : ssa.SsaProgram} {fi : Usize} {g g' : ssa.SsaFunction} {moves : U32}
   (sourceAt : core.functions.val[fi.val]? = some g) (sweep : Sweep g g' moves)
   {external : Exports} {source target : Program}
-  (lowered : CoreToFullSsa.program core external = some source)
-  (after : CoreToFullSsa.program (sweptProgram core fi g') external = some target)
+  (lowered : CoreToFullSsa.program (funIndex := none) core external = some source)
+  (after : CoreToFullSsa.program (funIndex := none) (sweptProgram core fi g') external = some target)
   (entries : ReferenceExternalEntries core external)
   (codeS : ReferenceFunctionCode source g (sweepReplacement sourceAt sweep).referenceBase)
   (codeT : ReferenceFunctionCode target g' (sweepReplacement sourceAt sweep).referenceBase)
   (resolveS : codeS.resolve = fun _ => none) (resolveT : codeT.resolve = fun _ => none)
-  (linkS : codeS.link = CoreToFullSsa.programLink core)
-  (linkT : codeT.link = CoreToFullSsa.programLink (sweptProgram core fi g'))
+  (linkS : codeS.link = CoreToFullSsa.programLink (funIndex := none) core)
+  (linkT : codeT.link = CoreToFullSsa.programLink (funIndex := none) (sweptProgram core fi g'))
   (bound : g.blocks.val.length < 2 ^ 32) (unique : UniqueDefs g) (inScope : Scoped g)
 
 set_option quotPrecheck false in
@@ -326,17 +326,17 @@ sweeps lowers with the tables of the original, keeps `BoxReadable` when the
 original has it, and then refines the finite observations of every exported
 call of the original. -/
 theorem Sweeps.sound (sourceAt : input.functions.val[fi.val]? = some f) {external : Exports}
-    {source : Program} (lowered : CoreToFullSsa.program input external = some source)
+    {source : Program} (lowered : CoreToFullSsa.program (funIndex := none) input external = some source)
     (entries : ReferenceExternalEntries input external)
     (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     {g : ssa.SsaFunction} {count : U32} (history : Sweeps f g count) :
-    ∃ current, CoreToFullSsa.program (sweptProgram input fi g) external = some current ∧
+    ∃ current, CoreToFullSsa.program (funIndex := none) (sweptProgram input fi g) external = some current ∧
       current.exports = source.exports ∧ current.funs = source.funs ∧
       ∀ {World : Type} (runtime : Runtime World),
-        BoxReadable runtime source f (historyBase sourceAt) (entryParams f) (CoreToFullSsa.programLink input) →
+        BoxReadable runtime source f (historyBase sourceAt) (entryParams f) (CoreToFullSsa.programLink (funIndex := none) input) →
         BoxReadable runtime current g (historyBase sourceAt) (entryParams f)
-            (CoreToFullSsa.programLink (sweptProgram input fi g)) ∧
+            (CoreToFullSsa.programLink (funIndex := none) (sweptProgram input fi g)) ∧
           ∀ (call : ExportedCall) (process : Process World) {point : Point}, call.ValidFor source →
             call.entry source = some point →
             ObservableTraceRefines (executionTraces runtime current (State.initial point process call.args))
@@ -355,7 +355,7 @@ theorem Sweeps.sound (sourceAt : input.functions.val[fi.val]? = some f) {externa
     have at_ := swept_at sourceAt before
     obtain ⟨next, loweredA⟩ := sweep_program_lowering at_ sweep loweredB
     rw [swept_twice] at loweredA
-    have loweredA' : CoreToFullSsa.program (sweptProgram (sweptProgram input fi before) fi after) external =
+    have loweredA' : CoreToFullSsa.program (funIndex := none) (sweptProgram (sweptProgram input fi before) fi after) external =
         some next := by
       rw [swept_twice]; exact loweredA
     let run := sweepReplacement at_ sweep
@@ -405,13 +405,13 @@ the finite observations of every exported call, given `BoxReadable` on the
 original function only. -/
 theorem sink_boxes_refines {moves : U32} {out : ssa.SsaFunction} (run : opt.sink.sink_boxes f = ok (moves, out))
     (sourceAt : input.functions.val[fi.val]? = some f) {external : Exports}
-    {source : Program} (lowered : CoreToFullSsa.program input external = some source)
+    {source : Program} (lowered : CoreToFullSsa.program (funIndex := none) input external = some source)
     (entries : ReferenceExternalEntries input external)
     (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32) :
-    ∃ target, CoreToFullSsa.program (sweptProgram input fi out) external = some target ∧
+    ∃ target, CoreToFullSsa.program (funIndex := none) (sweptProgram input fi out) external = some target ∧
       ∀ {World : Type} (runtime : Runtime World),
-        BoxReadable runtime source f (historyBase sourceAt) (entryParams f) (CoreToFullSsa.programLink input) →
+        BoxReadable runtime source f (historyBase sourceAt) (entryParams f) (CoreToFullSsa.programLink (funIndex := none) input) →
         ∀ (call : ExportedCall) (process : Process World) {point point' : Point}, call.ValidFor source →
           call.entry source = some point → call.entry target = some point' →
           ObservableTraceRefines (executionTraces runtime target (State.initial point' process call.args))

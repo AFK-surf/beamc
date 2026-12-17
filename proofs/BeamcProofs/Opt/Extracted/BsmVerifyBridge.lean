@@ -54,9 +54,9 @@ structure HoistProgramInitWf (p : ssa.SsaProgram) (fi : Usize) (f : ssa.SsaFunct
   idMatchesIndex : ∀ (i : Nat) (g : ssa.SsaFunction), p.functions.val[i]? = some g → g.id.val = i
   entryParamLenEq : ∀ eb, f.blocks.val.head? = some eb →
     f.param_types.val.length = eb.params.val.length
-  exportArityFi : ∀ m n a id, (CoreToFullSsa.programLink p).exportId m n a = some id →
+  exportArityFi : ∀ m n a id, (CoreToFullSsa.programLink (funIndex := none) p).exportId m n a = some id →
     id.val = fi.val → a = f.param_types.val.length
-  externalNoMod : ∀ m n a pc, (CoreToFullSsa.programLink p).exportId m n a = none →
+  externalNoMod : ∀ m n a pc, (CoreToFullSsa.programLink (funIndex := none) p).exportId m n a = none →
     external m n a = .function pc → m ≠ f.mod_atom.val
 
 /-- Construct `HoistProgramInitWf` directly from `ssa.verify.verify_code f = ok 0#u8` (discharging
@@ -65,9 +65,9 @@ theorem HoistProgramInitWf.ofVerifyCode {p : ssa.SsaProgram} {fi : Usize} {f : s
     {external : Exports}
     (hverify : ssa.verify.verify_code f = ok 0#u8)
     (hid : ∀ (i : Nat) (g : ssa.SsaFunction), p.functions.val[i]? = some g → g.id.val = i)
-    (hexp : ∀ m n a id, (CoreToFullSsa.programLink p).exportId m n a = some id →
+    (hexp : ∀ m n a id, (CoreToFullSsa.programLink (funIndex := none) p).exportId m n a = some id →
       id.val = fi.val → a = f.param_types.val.length)
-    (hext : ∀ m n a pc, (CoreToFullSsa.programLink p).exportId m n a = none →
+    (hext : ∀ m n a pc, (CoreToFullSsa.programLink (funIndex := none) p).exportId m n a = none →
       external m n a = .function pc → m ≠ f.mod_atom.val) :
     HoistProgramInitWf p fi f external where
   idMatchesIndex := hid
@@ -116,8 +116,8 @@ theorem hoistProgramWf_of_chain {p : ssa.SsaProgram} {fi h : Usize}
     HoistProgramWf (Pipeline.replaceFunction p fi f) fi h f external := by
   obtain ⟨hid, hmod, _, _, _, hpt, _, hblen, hblks⟩ := hoistChain_struct hchain
   have hexpIdEq : ∀ m n a,
-      (CoreToFullSsa.programLink (Pipeline.replaceFunction p fi f)).exportId m n a =
-      (CoreToFullSsa.programLink p).exportId m n a := fun _ _ _ => rfl
+      (CoreToFullSsa.programLink (funIndex := none) (Pipeline.replaceFunction p fi f)).exportId m n a =
+      (CoreToFullSsa.programLink (funIndex := none) p).exportId m n a := fun _ _ _ => rfl
   refine {
     idMatchesIndex := fun i g hg => by
       simp only [Pipeline.replaceFunction, alloc.vec.Vec.set_val_eq] at hg
@@ -341,7 +341,7 @@ theorem hoistSourceStaticWf_selfExportsArity_of_program {p : ssa.SsaProgram} {fi
       pc = lay.proj.baseBefore ∧ arity = lay.proj.entryBlkS.params.val.length := by
   intro m n pc arity hexp ⟨hmod, hge, hlt⟩
   have hmodB : m = before.mod_atom.val := hmod.trans lay.proj.modAtomEq
-  cases heid : (CoreToFullSsa.programLink p).exportId m n arity with
+  cases heid : (CoreToFullSsa.programLink (funIndex := none) p).exportId m n arity with
   | none =>
     exfalso
     obtain ⟨hS, _⟩ := hrep.exportsEqExternal m n arity heid
@@ -401,7 +401,7 @@ theorem hoistSourceStaticWf_selfLocalTarget_of_program {p : ssa.SsaProgram} {fi 
       fi before after external source target)
     (hbaseEq : lay.proj.baseBefore = hrep.baseBefore)
     (harrSzEq : lay.proj.arrS.size = hrep.arrS.size)
-    (hlinkEq : lay.proj.linkBefore = CoreToFullSsa.programLink p)
+    (hlinkEq : lay.proj.linkBefore = CoreToFullSsa.programLink (funIndex := none) p)
     (hlocalEq : lay.proj.localBefore = (fun _ => none)) :
     ∀ (b : Nat) (blk : ssa.SsaBlock) (row : Nat) (ins : ssa.SsaInstr)
       (pc : Nat) (args : List Operand) (mode : CallMode),
@@ -418,7 +418,7 @@ theorem hoistSourceStaticWf_selfLocalTarget_of_program {p : ssa.SsaProgram} {fi 
       InFuncPc lay ⟨lay.proj.modAtom, pc⟩ →
       pc = lay.proj.baseBefore ∧ args.length = lay.proj.entryBlkS.params.val.length := by
   intro b blk row ins pc args mode _ hcall ⟨_, hge, hlt⟩
-  have hcallee : ∃ id callee, (CoreToFullSsa.programLink p).callee id = some (callee, pc) ∧
+  have hcallee : ∃ id callee, (CoreToFullSsa.programLink (funIndex := none) p).callee id = some (callee, pc) ∧
       callee.mod_atom.val = before.mod_atom.val ∧ args.length = callee.param_types.val.length := by
     rcases hcall with ⟨_, _, hins⟩ | htm
     · rw [hlinkEq] at hins
@@ -609,14 +609,14 @@ private theorem bsm_extBlock_decomp {World : Type} {p : ssa.SsaProgram} {fi h : 
       off < arrGS.size ∧
       (m = before.mod_atom.val → baseS < hrep.baseBefore → baseS + arrGS.size ≤ hrep.baseBefore) ∧
       (m = before.mod_atom.val → ¬ (baseS < hrep.baseBefore) → hrep.baseBefore + hrep.arrS.size ≤ baseS) ∧
-      CoreToFullSsa.function g baseS (fun _ => none) (CoreToFullSsa.programLink p) = some arrGS ∧
+      CoreToFullSsa.function g baseS (fun _ => none) (CoreToFullSsa.programLink (funIndex := none) p) = some arrGS ∧
       g.blocks.val.head? = some entryG ∧
       g.blocks.val[b]? = some blkG ∧
       ((row < blkG.instrs.val.length ∧ off + 1 < arrGS.size ∧
         ∃ ins, blkG.instrs.val[row]? = some ins ∧
-          CoreToFullSsa.instr g baseS entryG.params.val ins (CoreToFullSsa.programLink p) = some blk) ∨
+          CoreToFullSsa.instr g baseS entryG.params.val ins (CoreToFullSsa.programLink (funIndex := none) p) = some blk) ∨
        (∃ ft, CoreToFullSsa.term g baseS entryG.params.val (fun _ => none) blkG.term
-            (CoreToFullSsa.programLink p) = some ft ∧ blk = .control ft)) := by
+            (CoreToFullSsa.programLink (funIndex := none) p) = some ft ∧ blk = .control ft)) := by
   have hout : m = before.mod_atom.val → pcS < hrep.baseBefore ∨ hrep.baseBefore + hrep.arrS.size ≤ pcS := by
     intro hm
     by_contra hcon
@@ -665,7 +665,7 @@ private theorem bsm_extBlock_decomp {World : Type} {p : ssa.SsaProgram} {fi h : 
       have hinsOut := codeAt_instr_of_function (program := dummyProg) (s := dummySt)
         hfuncGS hplaced hentryG hbG hrowLt hpcRow
       have hinsSome : CoreToFullSsa.instr g baseS entryG.params.val (blkG.instrs.val[row]'hrowLt)
-          (CoreToFullSsa.programLink p) = some blk := by
+          (CoreToFullSsa.programLink (funIndex := none) p) = some blk := by
         rw [hblkEq, ← hcodeDummy, hinsOut]
       exact ⟨hrowLt, hoff1, blkG.instrs.val[row]'hrowLt, List.getElem?_eq_getElem hrowLt, hinsSome⟩
     · right
@@ -674,7 +674,7 @@ private theorem bsm_extBlock_decomp {World : Type} {p : ssa.SsaProgram} {fi h : 
         hfuncGS hplaced hentryG hbG (hrowEq ▸ hpcRow)
       rw [hcodeDummy] at htmOut
       cases hft : CoreToFullSsa.term g baseS entryG.params.val (fun _ => none) blkG.term
-          (CoreToFullSsa.programLink p) with
+          (CoreToFullSsa.programLink (funIndex := none) p) with
       | none => rw [hft] at htmOut; simp at htmOut
       | some ft =>
         rw [hft] at htmOut; simp only [Option.map_some, Option.some.injEq] at htmOut
@@ -1119,7 +1119,7 @@ theorem hoistSourceStaticWf_externalEntry_of_program {World : Type}
       · have h1 := hdisjLt hm hlt; omega
       · have h1 := hdisjGe hm hlt; omega
     have hlocalTarget : ∀ {pc : Nat} {args : List Operand} {vals : List FullVal},
-        (∃ id callee, (CoreToFullSsa.programLink p).callee id = some (callee, pc) ∧
+        (∃ id callee, (CoreToFullSsa.programLink (funIndex := none) p).callee id = some (callee, pc) ∧
           callee.mod_atom.val = g.mod_atom.val ∧ args.length = callee.param_types.val.length) →
         args.mapM (Operand.read s.frame.regs) = some vals →
         InFuncPc lay ⟨s.currentModule, pc⟩ →
@@ -1430,8 +1430,8 @@ noncomputable def hoistConcrete_wholeFunctionLink_initWf {runtime : Runtime Worl
     (hpAt : p.functions.val[fi.val]? = some before)
     (edit : Hoist before after facts next fi h)
     (hsole : SoleUseAtStart before h edit.index edit.parameter)
-    (hsrc : CoreToFullSsa.program p external = some source)
-    (htgt : CoreToFullSsa.program (Pipeline.replaceFunction p fi after) external = some target)
+    (hsrc : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (htgt : CoreToFullSsa.program (funIndex := none) (Pipeline.replaceFunction p fi after) external = some target)
     (hpwf : HoistProgramWf p fi h before external)
     (hfuncWf : SsaFuncStaticWf before)
     (hvtBound : before.val_types.val.length + edit.incoming.val.length < 2 ^ 32)
@@ -1468,8 +1468,8 @@ noncomputable def hoistConcrete_toLinked_initWf {runtime : Runtime World}
     (hpAt : p.functions.val[fi.val]? = some before)
     (edit : Hoist before after facts next fi h)
     (hsole : SoleUseAtStart before h edit.index edit.parameter)
-    (hsrc : CoreToFullSsa.program p external = some source)
-    (htgt : CoreToFullSsa.program (Pipeline.replaceFunction p fi after) external = some target)
+    (hsrc : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (htgt : CoreToFullSsa.program (funIndex := none) (Pipeline.replaceFunction p fi after) external = some target)
     (hpwf : HoistProgramWf p fi h before external)
     (hfuncWf : SsaFuncStaticWf before)
     (hvtBound : before.val_types.val.length + edit.incoming.val.length < 2 ^ 32)
@@ -1533,7 +1533,7 @@ theorem hoistProgramInitWf_satisfiable_example :
       simp only [f0, alloc.vec.Vec.from_val, List.head?_cons, Option.some.injEq] at heb
       subst eb; rfl
     exportArityFi := fun m n a _ heid _ => by
-      have : (CoreToFullSsa.programLink p0).exportId m n a = none := rfl
+      have : (CoreToFullSsa.programLink (funIndex := none) p0).exportId m n a = none := rfl
       rw [this] at heid; cases heid
     externalNoMod := fun _ _ _ _ _ hext => by cases hext
   }
@@ -1584,7 +1584,7 @@ theorem hoistInitAndFuncWf_arity1_satisfiable_example :
         simp only [f0, alloc.vec.Vec.from_val, List.head?_cons, Option.some.injEq] at heb
         subst eb; simp [f0, blk0, alloc.vec.Vec.from_val]
       exportArityFi := fun m n a _ heid _ => by
-        have : (CoreToFullSsa.programLink p0).exportId m n a = none := rfl
+        have : (CoreToFullSsa.programLink (funIndex := none) p0).exportId m n a = none := rfl
         rw [this] at heid; cases heid
       externalNoMod := fun _ _ _ _ _ hext => by cases hext
     }

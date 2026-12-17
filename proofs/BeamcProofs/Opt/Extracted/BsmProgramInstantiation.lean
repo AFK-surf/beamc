@@ -367,9 +367,9 @@ structure HoistProgramWf (p : ssa.SsaProgram) (fi h : Usize) (before : ssa.SsaFu
   idMatchesIndex : ∀ (i : Nat) (f : ssa.SsaFunction), p.functions.val[i]? = some f → f.id.val = i
   entryParamLenEq : ∀ eb, before.blocks.val.head? = some eb →
     before.param_types.val.length = eb.params.val.length
-  exportArityFi : ∀ m n a id, (CoreToFullSsa.programLink p).exportId m n a = some id →
+  exportArityFi : ∀ m n a id, (CoreToFullSsa.programLink (funIndex := none) p).exportId m n a = some id →
     id.val = fi.val → a = before.param_types.val.length
-  externalNoMod : ∀ m n a pc, (CoreToFullSsa.programLink p).exportId m n a = none →
+  externalNoMod : ∀ m n a pc, (CoreToFullSsa.programLink (funIndex := none) p).exportId m n a = none →
     external m n a = .function pc → m ≠ before.mod_atom.val
   headerNonEntry : 0 < h.val
 
@@ -464,8 +464,8 @@ noncomputable def hoistProgram_layout_and_link {p : ssa.SsaProgram} {fi h : Usiz
     {external : Exports} {source target : Program}
     (hpAt : p.functions.val[fi.val]? = some before)
     (edit : Hoist before after facts next fi h)
-    (hsrc : CoreToFullSsa.program p external = some source)
-    (htgt : CoreToFullSsa.program (Pipeline.replaceFunction p fi after) external = some target)
+    (hsrc : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (htgt : CoreToFullSsa.program (funIndex := none) (Pipeline.replaceFunction p fi after) external = some target)
     (hpwf : HoistProgramWf p fi h before external)
     (hwf : HoistBeforeSsaWf edit) :
     Σ' (lay : HoistExtProgramLayout source target edit),
@@ -476,7 +476,7 @@ noncomputable def hoistProgram_layout_and_link {p : ssa.SsaProgram} {fi h : Usiz
       Nonempty (Σ' (hrep : CoreToFullSsa.ProgramReplaceInfo p (Pipeline.replaceFunction p fi after)
         fi before after external source target),
         lay.proj.baseBefore = hrep.baseBefore ∧ lay.proj.arrS.size = hrep.arrS.size ∧
-        lay.proj.linkBefore = CoreToFullSsa.programLink p ∧ lay.proj.localBefore = (fun _ => none)) := by
+        lay.proj.linkBefore = CoreToFullSsa.programLink (funIndex := none) p ∧ lay.proj.localBefore = (fun _ => none)) := by
   let q := Pipeline.replaceFunction p fi after
   obtain ⟨hid, hmod, hfun, har, hconv, hpt, hrt, _, hvtMono, _, hblksEq, hhdrEq⟩ := hoist_struct edit
   have hcapFn := hoist_makeFun_captures_eq edit
@@ -528,9 +528,9 @@ noncomputable def hoistProgram_layout_and_link {p : ssa.SsaProgram} {fi h : Usiz
     hpwf.entryParamLenEq entryBlkS hentryS
   -- Helper: `HoistCallTargetRel` for `calleeRel`
   have hcalleeCompat : ∀ (id : ssa.FuncId) (fS : ssa.SsaFunction) (pcS : Nat),
-      (CoreToFullSsa.programLink p).callee id = some (fS, pcS) →
+      (CoreToFullSsa.programLink (funIndex := none) p).callee id = some (fS, pcS) →
       ∃ fT pcT,
-        (CoreToFullSsa.programLink q).callee id = some (fT, pcT) ∧
+        (CoreToFullSsa.programLink (funIndex := none) q).callee id = some (fT, pcT) ∧
         fT.mod_atom = fS.mod_atom ∧ fT.fun_atom = fS.fun_atom ∧
         fT.conv = fS.conv ∧ fT.param_types = fS.param_types ∧ fT.ret_types = fS.ret_types ∧
         (fS.mod_atom.val = before.mod_atom.val →
@@ -556,8 +556,8 @@ noncomputable def hoistProgram_layout_and_link {p : ssa.SsaProgram} {fi h : Usiz
     baseAfter := rep.baseBefore
     localBefore := fun _ => none
     localAfter := fun _ => none
-    linkBefore := CoreToFullSsa.programLink p
-    linkAfter := CoreToFullSsa.programLink q
+    linkBefore := CoreToFullSsa.programLink (funIndex := none) p
+    linkAfter := CoreToFullSsa.programLink (funIndex := none) q
     arrS := rep.arrS
     arrT := rep.arrT
     entryBlkS := entryBlkS
@@ -591,7 +591,7 @@ noncomputable def hoistProgram_layout_and_link {p : ssa.SsaProgram} {fi h : Usiz
     resNotInEntry := hresNotInEntry
     paramNotInEntry := hparamNotInEntry
     exportsRel := fun m n a => by
-      cases heid : (CoreToFullSsa.programLink p).exportId m n a with
+      cases heid : (CoreToFullSsa.programLink (funIndex := none) p).exportId m n a with
       | none =>
         obtain ⟨hS, hT⟩ := rep.exportsEqExternal m n a heid
         rw [hS, hT]
@@ -671,8 +671,8 @@ noncomputable def hoistProgram_layout_and_link {p : ssa.SsaProgram} {fi h : Usiz
         have hblkBoundsG : ∀ dst : ssa.BlockId, g.blocks.val[dst.val]?.isSome = true →
             CoreToFullSsa.blockPc g 0 dst.val < arrGS.size :=
           fun dst hsome => blockPc_lt_of_isSome hfuncGS hsome
-        have hcalleeG : ∀ id fS pcS0, (CoreToFullSsa.programLink p).callee id = some (fS, pcS0) →
-            ∃ fT pcT0, (CoreToFullSsa.programLink q).callee id = some (fT, pcT0) ∧
+        have hcalleeG : ∀ id fS pcS0, (CoreToFullSsa.programLink (funIndex := none) p).callee id = some (fS, pcS0) →
+            ∃ fT pcT0, (CoreToFullSsa.programLink (funIndex := none) q).callee id = some (fT, pcT0) ∧
               fT.mod_atom = fS.mod_atom ∧ fT.fun_atom = fS.fun_atom ∧
               fT.conv = fS.conv ∧ fT.param_types = fS.param_types ∧ fT.ret_types = fS.ret_types ∧
               (fS.mod_atom.val = g.mod_atom.val →
@@ -722,13 +722,13 @@ noncomputable def hoistProgram_layout_and_link {p : ssa.SsaProgram} {fi h : Usiz
             hfuncGS (fun o ho => hpadProg arrGS baseS stS.currentModule o ho) hentryG hblk hrowLt hpcSOff
           have hcodeT := codeAt_instr_of_function (program := mkPad arrGT baseT) (s := stT)
             hfuncGT (fun o ho => hpadProg arrGT baseT stT.currentModule o ho) hentryG hblk hrowLt hpcTOff
-          have hprojS : CoreToFullSsa.instr g baseS entryG.params.val (blk.instrs.val[row]'hrowLt) (CoreToFullSsa.programLink p) =
+          have hprojS : CoreToFullSsa.instr g baseS entryG.params.val (blk.instrs.val[row]'hrowLt) (CoreToFullSsa.programLink (funIndex := none) p) =
               some (arrGS[off]'(hsize.symm ▸ hoff)) := by
             have h1 := hpadProg arrGS baseS stS.currentModule off (hsize.symm ▸ hoff)
             have h2 : CoreToFullSsa.codeAt (mkPad arrGS baseS) stS = some (arrGS[off]'(hsize.symm ▸ hoff)) := by
               simpa only [CoreToFullSsa.codeAt, stS, State.initial, State.currentModule] using h1
             exact hcodeS.symm.trans h2
-          have hprojT : CoreToFullSsa.instr g baseT entryG.params.val (blk.instrs.val[row]'hrowLt) (CoreToFullSsa.programLink q) =
+          have hprojT : CoreToFullSsa.instr g baseT entryG.params.val (blk.instrs.val[row]'hrowLt) (CoreToFullSsa.programLink (funIndex := none) q) =
               some (arrGT[off]'hoff) := by
             have h1 := hpadProg arrGT baseT stT.currentModule off hoff
             have h2 : CoreToFullSsa.codeAt (mkPad arrGT baseT) stT = some (arrGT[off]'hoff) := by
@@ -760,10 +760,10 @@ noncomputable def hoistProgram_layout_and_link {p : ssa.SsaProgram} {fi h : Usiz
           simp only [CoreToFullSsa.codeAt, stT, State.initial] at hcodeT
           rw [h1S] at hcodeS
           rw [h1T] at hcodeT
-          cases htS : CoreToFullSsa.term g baseS entryG.params.val (fun _ => none) blk.term (CoreToFullSsa.programLink p) with
+          cases htS : CoreToFullSsa.term g baseS entryG.params.val (fun _ => none) blk.term (CoreToFullSsa.programLink (funIndex := none) p) with
           | none => simp [htS] at hcodeS
           | some ftS =>
-            cases htT : CoreToFullSsa.term g baseT entryG.params.val (fun _ => none) blk.term (CoreToFullSsa.programLink q) with
+            cases htT : CoreToFullSsa.term g baseT entryG.params.val (fun _ => none) blk.term (CoreToFullSsa.programLink (funIndex := none) q) with
             | none => simp [htT] at hcodeT
             | some ftT =>
               simp only [htS, Option.map_some, Option.some.injEq] at hcodeS
@@ -774,7 +774,7 @@ noncomputable def hoistProgram_layout_and_link {p : ssa.SsaProgram} {fi h : Usiz
               intro callee args htm
               rw [htm] at htS htT
               simp only [CoreToFullSsa.term] at htS htT
-              cases hlcS : (CoreToFullSsa.programLink p).callee callee with
+              cases hlcS : (CoreToFullSsa.programLink (funIndex := none) p).callee callee with
               | none => simp [hlcS] at htS
               | some p0 =>
                 obtain ⟨fT, pcT0, hlcT, _, _, _, _, _, _⟩ := hcalleeG callee p0.1 p0.2 hlcS
@@ -803,7 +803,7 @@ noncomputable def hoistProgram_layout_and_link {p : ssa.SsaProgram} {fi h : Usiz
     have harrPos : 0 < rep.arrS.size := by
       have h0 := blockPc_row_lt_size rep.funcS hentryS0 (Nat.zero_le _)
       omega
-    cases heid : (CoreToFullSsa.programLink p).exportId call.modAtom call.funAtom call.args.length with
+    cases heid : (CoreToFullSsa.programLink (funIndex := none) p).exportId call.modAtom call.funAtom call.args.length with
     | none =>
       exfalso
       obtain ⟨hS, _⟩ := rep.exportsEqExternal call.modAtom call.funAtom call.args.length heid
@@ -886,8 +886,8 @@ noncomputable def hoistConcrete_toLinked {runtime : Runtime World}
     (hpAt : p.functions.val[fi.val]? = some before)
     (edit : Hoist before after facts next fi h)
     (hsole : SoleUseAtStart before h edit.index edit.parameter)
-    (hsrc : CoreToFullSsa.program p external = some source)
-    (htgt : CoreToFullSsa.program (Pipeline.replaceFunction p fi after) external = some target)
+    (hsrc : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (htgt : CoreToFullSsa.program (funIndex := none) (Pipeline.replaceFunction p fi after) external = some target)
     (hpwf : HoistProgramWf p fi h before external)
     (hwf : HoistBeforeSsaWf edit)
     (hswf : ∀ lay : HoistExtProgramLayout source target edit, HoistSourceStaticWf runtime lay)
@@ -908,8 +908,8 @@ theorem hoistConcrete_refines {runtime : Runtime World}
     (hpAt : p.functions.val[fi.val]? = some before)
     (edit : Hoist before after facts next fi h)
     (hsole : SoleUseAtStart before h edit.index edit.parameter)
-    (hsrc : CoreToFullSsa.program p external = some source)
-    (htgt : CoreToFullSsa.program (Pipeline.replaceFunction p fi after) external = some target)
+    (hsrc : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (htgt : CoreToFullSsa.program (funIndex := none) (Pipeline.replaceFunction p fi after) external = some target)
     (hpwf : HoistProgramWf p fi h before external)
     (hwf : HoistBeforeSsaWf edit)
     (hswf : ∀ lay : HoistExtProgramLayout source target edit, HoistSourceStaticWf runtime lay)

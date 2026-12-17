@@ -573,19 +573,19 @@ theorem intPhi_unbox_run :
 /-! ### 4. CoreToFullSsa projections, `UnboxIntsProgramWf`, and `ProductionOptStage` -/
 
 def intPhiSource : FullSsa.Program :=
-  (CoreToFullSsa.program intPhiProg noExternal).get (by
+  (CoreToFullSsa.program (funIndex := none) intPhiProg noExternal).get (by
     decide +kernel)
 
 def intPhiTarget : FullSsa.Program :=
-  (CoreToFullSsa.program intPhiTargetProg noExternal).get (by
+  (CoreToFullSsa.program (funIndex := none) intPhiTargetProg noExternal).get (by
     decide +kernel)
 
 theorem intPhi_source_proj :
-    CoreToFullSsa.program intPhiProg noExternal = some intPhiSource :=
+    CoreToFullSsa.program (funIndex := none) intPhiProg noExternal = some intPhiSource :=
   (Option.some_get _).symm
 
 theorem intPhi_target_proj :
-    CoreToFullSsa.program intPhiTargetProg noExternal = some intPhiTarget :=
+    CoreToFullSsa.program (funIndex := none) intPhiTargetProg noExternal = some intPhiTarget :=
   (Option.some_get _).symm
 
 private def intPhi_factsInductive :

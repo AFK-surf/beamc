@@ -17,19 +17,19 @@ def echoMergedCore (atoms : alloc.vec.Vec String) : ssa.SsaProgram :=
   { echoCore atoms with functions := vec [echoMergedFn] }
 
 private theorem mergedProjectionExists (atoms : alloc.vec.Vec String) :
-    (CoreToFullSsa.program (echoMergedCore atoms) external).isSome = true := by
+    (CoreToFullSsa.program (funIndex := none) (echoMergedCore atoms) external).isSome = true := by
   with_unfolding_all rfl
 
 def echoMerged (atoms : alloc.vec.Vec String) : FullSsa.Program :=
-  (CoreToFullSsa.program (echoMergedCore atoms) external).get (mergedProjectionExists atoms)
+  (CoreToFullSsa.program (funIndex := none) (echoMergedCore atoms) external).get (mergedProjectionExists atoms)
 
 theorem projectMerged (atoms : alloc.vec.Vec String) :
-    CoreToFullSsa.program (echoMergedCore atoms) external = some (echoMerged atoms) :=
+    CoreToFullSsa.program (funIndex := none) (echoMergedCore atoms) external = some (echoMerged atoms) :=
   (Option.some_get _).symm
 
 private theorem noProjectedExport {core : ssa.SsaProgram} {program : FullSsa.Program}
-    (projected : CoreToFullSsa.program core external = some program) {m n a : Nat}
-    (absent : (CoreToFullSsa.programLink core).exportId m n a = none) :
+    (projected : CoreToFullSsa.program (funIndex := none) core external = some program) {m n a : Nat}
+    (absent : (CoreToFullSsa.programLink (funIndex := none) core).exportId m n a = none) :
     program.exports m n a = .undefined := by
   unfold CoreToFullSsa.program at projected
   obtain ⟨_, _, result⟩ := Option.bind_eq_some_iff.mp projected
@@ -46,11 +46,11 @@ private theorem echoExports (atoms : alloc.vec.Vec String) (m n a : Nat) :
     exact ⟨by with_unfolding_all rfl, by with_unfolding_all rfl⟩
   · have missing : ¬ ((31#u32).val = m ∧ (32#u32).val = n ∧ (1#u32).val = a) :=
       fun ⟨hm, hn, ha⟩ => matching ⟨hm.symm, hn.symm, ha.symm⟩
-    have absent : (CoreToFullSsa.programLink (echoCore atoms)).exportId m n a = none := by
+    have absent : (CoreToFullSsa.programLink (funIndex := none) (echoCore atoms)).exportId m n a = none := by
       rw [CoreToFullSsa.programLink_exportId]
       rw [show (echoCore atoms).exports.val = [(31#u32, 32#u32, 1#u32, 0#u32)] from rfl]
       simp only [List.findSome?_cons, ite_eq_right missing, List.findSome?_nil]
-    have absentMerged : (CoreToFullSsa.programLink (echoMergedCore atoms)).exportId m n a = none := by
+    have absentMerged : (CoreToFullSsa.programLink (funIndex := none) (echoMergedCore atoms)).exportId m n a = none := by
       rw [CoreToFullSsa.programLink_exportId] at absent ⊢
       exact absent
     simp only [matching, ↓reduceIte]

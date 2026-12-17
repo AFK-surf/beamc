@@ -9,7 +9,7 @@ open BeamcCore.Opt
 /-- Reference-lowered code contains no receive wait, and only a wait row blocks
 (`FullSsa.Steps.ext_step_blocked`), so no machine step suspends. -/
 theorem reference_step_unblocked {core : ssa.SsaProgram} {external : Exports}
-    {program : Program} (lowered : BeamcProofs.Opt.Extracted.CoreToFullSsa.program core external = some program)
+    {program : Program} (lowered : BeamcProofs.Opt.Extracted.CoreToFullSsa.program (funIndex := none) core external = some program)
     {runtime : Runtime World} {before after : State World} {trace : Trace} :
     FullSsa.step runtime program before ≠ .blocked trace after := by
   intro suspended

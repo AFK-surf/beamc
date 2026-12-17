@@ -42,14 +42,14 @@ theorem isSome_bind_pure {α β γ : Type _} (x : Option α) (f : α → β) (g 
 /-- Whether `programExt p external` is defined does not depend on `external`: the imports only
 fill the `exports` of names the program does not define. -/
 theorem programExt_isSome_congr (p : ssa.SsaProgram) (e e' : Exports) :
-    (CoreToFullSsa.programExt p e).isSome = (CoreToFullSsa.programExt p e').isSome := by
+    (CoreToFullSsa.programExt (funIndex := none) p e).isSome = (CoreToFullSsa.programExt (funIndex := none) p e').isSome := by
   unfold CoreToFullSsa.programExt
   dsimp only
   exact isSome_bind_pure _ _ _
 
 /-- The same for the reference translation `program`. -/
 theorem program_isSome_congr (p : ssa.SsaProgram) (e e' : Exports) :
-    (CoreToFullSsa.program p e).isSome = (CoreToFullSsa.program p e').isSome := by
+    (CoreToFullSsa.program (funIndex := none) p e).isSome = (CoreToFullSsa.program (funIndex := none) p e').isSome := by
   unfold CoreToFullSsa.program
   dsimp only
   exact isSome_bind_pure _ _ _
@@ -57,18 +57,18 @@ theorem program_isSome_congr (p : ssa.SsaProgram) (e e' : Exports) :
 /-! ## Row 9, `OPT-IN-LINK` (`inputLinks`) -/
 
 theorem f0_inputLinks_isSome_at (L : Frontend.Linkage) :
-    (CoreToFullSsa.programExt stF0.core (linkExternal L)).isSome = true :=
+    (CoreToFullSsa.programExt (funIndex := none) stF0.core (linkExternal L)).isSome = true :=
   (programExt_isSome_congr _ _ _).trans f0_inputLinks_isSome
 
 /-- The `FullSsa` meaning of the run's lifter output under the linkage `L` (the data field
 `input` of `OpenObligations`). -/
 def f0InputAt (L : Frontend.Linkage) : FullSsa.Program :=
-  (CoreToFullSsa.programExt stF0.core (linkExternal L)).get (f0_inputLinks_isSome_at L)
+  (CoreToFullSsa.programExt (funIndex := none) stF0.core (linkExternal L)).get (f0_inputLinks_isSome_at L)
 
 /-- **Row 9 on the F0 run, for any linkage**: the field `inputLinks` of `OpenObligations` holds
 for `st := stF0`, `model.link := L`, `input := f0InputAt L`. -/
 theorem f0_inputLinks_at (L : Frontend.Linkage) :
-    CoreToFullSsa.programExt stF0.core (linkExternal L) = some (f0InputAt L) :=
+    CoreToFullSsa.programExt (funIndex := none) stF0.core (linkExternal L) = some (f0InputAt L) :=
   (Option.some_get (f0_inputLinks_isSome_at L)).symm
 
 theorem f0InputAt_f0Link : f0InputAt f0Link = f0Input := rfl
@@ -76,20 +76,20 @@ theorem f0InputAt_f0Link : f0InputAt f0Link = f0Input := rfl
 /-! ## Row 13, `P-LOWSEM-LINK` (`lowLinks`) -/
 
 theorem f0_lowLinks_isSome_at (L : Frontend.Linkage) :
-    (CoreToFullSsa.programExt (loweredProgram stF0.optimized stF0.low)
+    (CoreToFullSsa.programExt (funIndex := none) (loweredProgram stF0.optimized stF0.low)
       (linkExternal L)).isSome = true :=
   (programExt_isSome_congr _ _ _).trans f0_lowLinks_isSome
 
 /-- The `FullSsa` meaning of the run's lowered program under the linkage `L` (the data field
 `lowered` of `BackendParts`). -/
 def f0LoweredAt (L : Frontend.Linkage) : FullSsa.Program :=
-  (CoreToFullSsa.programExt (loweredProgram stF0.optimized stF0.low) (linkExternal L)).get
+  (CoreToFullSsa.programExt (funIndex := none) (loweredProgram stF0.optimized stF0.low) (linkExternal L)).get
     (f0_lowLinks_isSome_at L)
 
 /-- **Row 13 on the F0 run, for any linkage**: the field `lowLinks` of `BackendParts` holds for
 `st := stF0`, `external := linkExternal L`, `lowered := f0LoweredAt L`. -/
 theorem f0_lowLinks_at (L : Frontend.Linkage) :
-    CoreToFullSsa.programExt (loweredProgram stF0.optimized stF0.low) (linkExternal L) =
+    CoreToFullSsa.programExt (funIndex := none) (loweredProgram stF0.optimized stF0.low) (linkExternal L) =
       some (f0LoweredAt L) :=
   (Option.some_get (f0_lowLinks_isSome_at L)).symm
 
@@ -98,15 +98,15 @@ theorem f0LoweredAt_f0Link : f0LoweredAt f0Link = f0Lowered := rfl
 /-! ## Row 7, `LIFT-LINK` (`liftLinks`), and row 8', `LIFT-PROJECT` (`liftProject`) -/
 
 theorem f0_program_isSome_at (L : Frontend.Linkage) :
-    (CoreToFullSsa.program stF0.core (linkExternal L)).isSome = true :=
+    (CoreToFullSsa.program (funIndex := none) stF0.core (linkExternal L)).isSome = true :=
   (program_isSome_congr _ _ _).trans f0_program_isSome
 
 /-- The reference translation of the run's lifter output under the linkage `L`. -/
 def f0StandardAt (L : Frontend.Linkage) : FullSsa.Program :=
-  (CoreToFullSsa.program stF0.core (linkExternal L)).get (f0_program_isSome_at L)
+  (CoreToFullSsa.program (funIndex := none) stF0.core (linkExternal L)).get (f0_program_isSome_at L)
 
 theorem f0_program_at (L : Frontend.Linkage) :
-    CoreToFullSsa.program stF0.core (linkExternal L) = some (f0StandardAt L) :=
+    CoreToFullSsa.program (funIndex := none) stF0.core (linkExternal L) = some (f0StandardAt L) :=
   (Option.some_get (f0_program_isSome_at L)).symm
 
 /-- The run's linked lifted program under the linkage `L` (the data field `lifted` of
@@ -117,7 +117,7 @@ def f0LiftedAt (L : Frontend.Linkage) : Sim.BeamToSsa.LiftSsaExt.Program :=
 /-- **Row 7 on the F0 run, for any linkage**: the field `liftLinks` of `OpenObligations` holds
 for `st := stF0`, `model.link := L`, `lifted := f0LiftedAt L`. -/
 theorem f0_liftLinks_at (L : Frontend.Linkage) :
-    Sim.BeamToSsa.LiftSsaExt.program stF0.core (linkExternal L) = some (f0LiftedAt L) :=
+    Sim.BeamToSsa.LiftSsaExt.program (funIndex := none) stF0.core (linkExternal L) = some (f0LiftedAt L) :=
   Sim.BeamToSsa.LiftSsaExt.program_reference (f0_program_at L)
 
 theorem f0LiftedAt_f0Link : f0LiftedAt f0Link = f0Lifted :=

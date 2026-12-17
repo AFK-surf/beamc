@@ -470,7 +470,7 @@ theorem placed_value {p : ssa.SsaProgram} {link : Frontend.Linkage}
     (placed : ∀ k : Usize, k.val < term.nodes.val.length → ∃ node,
       convert_node term k atoms base = ok (.Ok node) ∧ p.literals.val[start + k.val]? = some node) :
     ∀ (fuel k : Nat) (v : FullVal), Frontend.etfValue link term fuel k = some v →
-      (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink p).literal (start + k) = some v := by
+      (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) p).literal (start + k) = some v := by
   -- an atom node has the linked id of its text
   have atomValue : ∀ (fuel : Nat) (i : U32) (text : String) (id : U32) (x : FullVal),
       term.nodes.val[i.val]? = some (.Atom text) → atoms.names.val[id.val]? = some text →

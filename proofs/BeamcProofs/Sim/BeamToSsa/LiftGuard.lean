@@ -1034,7 +1034,7 @@ theorem linked_guard_site {p : ssa.SsaProgram} {external : Exports}
     {tables : FullSsa.Program} {code : Nat → Array LiftSsaExt.Block}
     {f : ssa.SsaFunction} {blocks : alloc.vec.Vec ssa.SsaBlock}
     (installed : f ∈ p.functions.val)
-    (projected : LiftSsaExt.program p external = some (.extended tables code))
+    (projected : LiftSsaExt.program (funIndex := none) p external = some (.extended tables code))
     (fits : blocks.val.length < ssa.verify.NONE.val)
     (compacted : ssa.verify.compact_and_mark_loops_core blocks = ok (.Ok f.blocks))
     {blockIndex instrIndex : Nat} {original : ssa.SsaBlock} {instruction : ssa.SsaInstr}
@@ -1047,7 +1047,7 @@ theorem linked_guard_site {p : ssa.SsaProgram} {external : Exports}
     (branch : original.term = .Branch condition yes yesArgs no noArgs) :
     ∃ (pc base : Nat) (entry : List ssa.ValId) (actual : LiftSsaExt.Block)
       (yesEdge noEdge : FullSsa.Edge) (yesDense noDense : U32),
-      LiftSsaExt.instr (.ofProgram p) f base entry instruction (CoreToFullSsa.programLink p) =
+      LiftSsaExt.instr (.ofProgram p) f base entry instruction (CoreToFullSsa.programLink (funIndex := none) p) =
         some actual ∧
       CoreToFullSsa.edge f base entry yesDense yesArgs.val = some yesEdge ∧
       CoreToFullSsa.edge f base entry noDense noArgs.val = some noEdge ∧
@@ -1058,7 +1058,7 @@ theorem linked_guard_site {p : ssa.SsaProgram} {external : Exports}
     LiftCfgSim.compacted_guard_block fits compacted row reached read last noEdge branch
   obtain ⟨base, entry, actual, term, translated, exit, atCode, atTerm⟩ :=
     LiftSsaExt.linked_block projected installed finalRow finalRead
-  change LiftSsaExt.instr (.ofProgram p) f base entry instruction (CoreToFullSsa.programLink p) =
+  change LiftSsaExt.instr (.ofProgram p) f base entry instruction (CoreToFullSsa.programLink (funIndex := none) p) =
     some actual at translated
   change (code f.mod_atom.val)[CoreToFullSsa.blockPc f base dense.val + index]? = some actual at atCode
   change (code f.mod_atom.val)[CoreToFullSsa.blockPc f base dense.val + final.instrs.val.length]? =
@@ -1083,7 +1083,7 @@ theorem linked_type_guard_site {p : ssa.SsaProgram} {external : Exports}
     {tables : FullSsa.Program} {code : Nat → Array LiftSsaExt.Block}
     {f : ssa.SsaFunction} {blocks : alloc.vec.Vec ssa.SsaBlock}
     (installed : f ∈ p.functions.val)
-    (projected : LiftSsaExt.program p external = some (.extended tables code))
+    (projected : LiftSsaExt.program (funIndex := none) p external = some (.extended tables code))
     (fits : blocks.val.length < ssa.verify.NONE.val)
     (compacted : ssa.verify.compact_and_mark_loops_core blocks = ok (.Ok f.blocks))
     {i index : Nat} {original : ssa.SsaBlock} {instruction : ssa.SsaInstr}
@@ -1116,7 +1116,7 @@ theorem linked_type_guard_steps (runtime : Runtime World)
     {tables : FullSsa.Program} {code : Nat → Array LiftSsaExt.Block}
     {f : ssa.SsaFunction} {blocks : alloc.vec.Vec ssa.SsaBlock}
     (installed : f ∈ p.functions.val)
-    (projected : LiftSsaExt.program p external = some (.extended tables code))
+    (projected : LiftSsaExt.program (funIndex := none) p external = some (.extended tables code))
     (fits : blocks.val.length < ssa.verify.NONE.val)
     (compacted : ssa.verify.compact_and_mark_loops_core blocks = ok (.Ok f.blocks))
     {i index : Nat} {original : ssa.SsaBlock} {instruction : ssa.SsaInstr}
@@ -1172,7 +1172,7 @@ theorem linked_comparison_site {p : ssa.SsaProgram} {external : Exports}
     {tables : FullSsa.Program} {code : Nat → Array LiftSsaExt.Block}
     {f : ssa.SsaFunction} {blocks : alloc.vec.Vec ssa.SsaBlock}
     (installed : f ∈ p.functions.val)
-    (projected : LiftSsaExt.program p external = some (.extended tables code))
+    (projected : LiftSsaExt.program (funIndex := none) p external = some (.extended tables code))
     (fits : blocks.val.length < ssa.verify.NONE.val)
     (compacted : ssa.verify.compact_and_mark_loops_core blocks = ok (.Ok f.blocks))
     {i index : Nat} {original : ssa.SsaBlock} {instruction : ssa.SsaInstr}

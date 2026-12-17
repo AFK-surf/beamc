@@ -186,8 +186,8 @@ theorem ProductionOptStageR.ofPeepholeVerified {contract : ProgramPassContract}
     {p q : ssa.SsaProgram} {i : Usize} {facts next : opt.facts.Facts}
     (run : PeepholeExecution p q i facts next) (coordinates : PeepholeCoordinates run)
     {source target : Program} {external : Exports}
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program q (coordinates.layout.exports external) = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) q (coordinates.layout.exports external) = some target)
     (entries : ReferenceExternalEntries p external)
     (declarations : Dce.checkClosureDeclarations p q = true)
     (checked : PeepholeStaticInput run) : ProductionOptStageR contract source target := by
@@ -205,8 +205,8 @@ theorem ProductionOptStage.ofPeepholeVerified {contract : ProgramPassContract}
     {p q : ssa.SsaProgram} {i : Usize} {facts next : opt.facts.Facts}
     (run : PeepholeExecution p q i facts next) (coordinates : PeepholeCoordinates run)
     {source target : Program} {external : Exports}
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program q (coordinates.layout.exports external) = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) q (coordinates.layout.exports external) = some target)
     (entries : ReferenceExternalEntries p external)
     (declarations : Dce.checkClosureDeclarations p q = true)
     (checked : PeepholeStaticInput run) : ProductionOptStage contract source target :=

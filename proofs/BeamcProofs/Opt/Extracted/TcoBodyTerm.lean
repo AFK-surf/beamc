@@ -23,8 +23,8 @@ namespace TcoEnv
 variable {p q : ssa.SsaProgram} {fi : Usize}
   {external : Exports} {source target : Program}
   {edit : TcoConcreteEdit p q fi} {hpwf : TcoProgramWf p fi external}
-  {hsrc : CoreToFullSsa.program p external = some source}
-  {htgt : CoreToFullSsa.program q external = some target}
+  {hsrc : CoreToFullSsa.program (funIndex := none) p external = some source}
+  {htgt : CoreToFullSsa.program (funIndex := none) q external = some target}
 
 private theorem term_remap_slice_at {map : Slice U32} {b nb : U32}
     (h : Slice.index_usize map (UScalar.cast .Usize b) = ok nb) :
@@ -306,8 +306,8 @@ theorem tco_body_term_step {World : Type} (runtime : Runtime World)
       rw [hbt] at hrelT htmS
       simp only [opt.ir.term_remap_blocks, Result.ok.injEq] at hrelT
       rw [← hrelT] at htmT
-      have hRelCallee : ∀ id cS pcS, (CoreToFullSsa.programLink p).callee id = some (cS, pcS) →
-          ∃ cT pcT, (CoreToFullSsa.programLink q).callee id = some (cT, pcT) ∧
+      have hRelCallee : ∀ id cS pcS, (CoreToFullSsa.programLink (funIndex := none) p).callee id = some (cS, pcS) →
+          ∃ cT pcT, (CoreToFullSsa.programLink (funIndex := none) q).callee id = some (cT, pcT) ∧
             cT.mod_atom = cS.mod_atom ∧ cT.fun_atom = cS.fun_atom ∧
             cT.conv = cS.conv ∧ cT.param_types = cS.param_types ∧ cT.ret_types = cS.ret_types ∧
             (cS.mod_atom.val = edit.original.mod_atom.val →
@@ -320,7 +320,7 @@ theorem tco_body_term_step {World : Type} (runtime : Runtime World)
         · exact ⟨cS, env.shiftPc cS.mod_atom.val pcS, hct, rfl, rfl, rfl, rfl, rfl,
             fun hm => .inr ⟨by rw [← hm]; exact hokC, by rw [← hm]⟩⟩
       simp only [CoreToFullSsa.term] at htmS htmT
-      cases hcal : (CoreToFullSsa.programLink p).callee callee with
+      cases hcal : (CoreToFullSsa.programLink (funIndex := none) p).callee callee with
       | none => simp [hcal] at htmS
       | some cp =>
         obtain ⟨fC, pcC⟩ := cp

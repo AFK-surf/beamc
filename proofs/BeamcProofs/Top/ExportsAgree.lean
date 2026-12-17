@@ -58,7 +58,7 @@ private theorem findSome_eq_find_map (m f a : Nat) :
 
 /-- `exportId` is the function of the first export row with the key. -/
 theorem exportId_eq_find (core : ssa.SsaProgram) (m f a : Nat) :
-    (programLink core).exportId m f a =
+    (programLink (funIndex := none) core).exportId m f a =
       (core.exports.val.find? fun e => e.1.val == m && e.2.1.val == f && e.2.2.1.val == a).map
         (·.2.2.2) := by
   rw [programLink_exportId]
@@ -90,7 +90,7 @@ theorem entry_xentry {prod : Production} {raw : List (Slice Std.U8)} {target : T
     {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img : Image}
     (run : CertifiedRun prod raw target witness st img) {m f a x : Nat}
     (found : img.entries m f a = some x) :
-    ∃ callee, (programLink st.core).exportId m f a = some callee ∧
+    ∃ callee, (programLink (funIndex := none) st.core).exportId m f a = some callee ∧
       ∃ ma ar, img.funcs[callee.val]? = some (x, ma, ar) := by
   have coreExports := machCoreExports prod raw target witness st img run
   obtain ⟨eR, extra, e1, -, -, out, finished, rfl, -⟩ := run
@@ -142,8 +142,9 @@ theorem importResolvesExport_run {prod : Production} {raw : List (Slice Std.U8)}
     (linkNames : link.names = st.core.atom_table.val)
     (exact : LiftVisibleExports.BifFirstExactN link link.names)
     {source : LiftGuard.SourceProgram} (sourceOf : SourceProgramOf link st.beam source)
-    {lifted : LiftSsaExt.Program} (links : LiftSsaExt.program st.core (linkExternal link) = some lifted)
-    {m f a : Nat} {callee : ssa.FuncId} (selected : (programLink st.core).exportId m f a = some callee) :
+    {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {lifted : LiftSsaExt.Program}
+    (links : LiftSsaExt.program st.core (linkExternal link) funIndex = some lifted)
+    {m f a : Nat} {callee : ssa.FuncId} (selected : (programLink (funIndex := none) st.core).exportId m f a = some callee) :
     ∃ spc tpc, ImportResolvesExport st.core source lifted m f a callee spc tpc := by
   have notBuiltin :=
     exportsNotBuiltin_narrow coreIdsUnique prod raw target witness st img link run linkNames exact
@@ -212,16 +213,16 @@ theorem exportsAgree_all :
       ∀ (link : Frontend.Linkage), link.names = st.core.atom_table.val →
         LiftVisibleExports.BifFirstExactN link link.names →
       ∀ source, SourceProgramOf link st.beam source →
-      ∀ lifted, LiftSsaExt.program st.core (linkExternal link) = some lifted →
+      ∀ funIndex lifted, LiftSsaExt.program st.core (linkExternal link) funIndex = some lifted →
       ∀ m f a,
         (∀ x, img.entries m f a = some x →
-          ∃ callee spc tpc, (programLink st.core).exportId m f a = some callee ∧
+          ∃ callee spc tpc, (programLink (funIndex := none) st.core).exportId m f a = some callee ∧
             ImportResolvesExport st.core source lifted m f a callee spc tpc ∧
             ∃ ma ar, img.funcs[callee.val]? = some (x, ma, ar)) ∧
         ((∃ spc, source.tables.exports m f a = .function spc) ↔ (img.entries m f a).isSome) := by
-  intro prod raw target witness st img run link linkNames exact source sourceOf lifted links m f a
+  intro prod raw target witness st img run link linkNames exact source sourceOf funIndex lifted links m f a
   have imageSide : ∀ x, img.entries m f a = some x →
-      ∃ callee spc tpc, (programLink st.core).exportId m f a = some callee ∧
+      ∃ callee spc tpc, (programLink (funIndex := none) st.core).exportId m f a = some callee ∧
         ImportResolvesExport st.core source lifted m f a callee spc tpc ∧
         ∃ ma ar, img.funcs[callee.val]? = some (x, ma, ar) := by
     intro x found

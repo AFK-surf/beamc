@@ -19,7 +19,7 @@ theorem linked_caught_indirect_call {core : ssa.SsaProgram} {external : Exports}
     {base row index : Nat} {entry source : ssa.SsaBlock} {instruction : ssa.SsaInstr}
     {dst : ssa.ValId} {args : alloc.vec.Vec ssa.ValId} {failure : ssa.BlockId}
     {call : FullSsa.Term} {edge : ExceptionTarget}
-    (linked : program core external = some (.extended tables rows))
+    (linked : program (funIndex := none) core external = some (.extended tables rows))
     (member : f ∈ core.functions.val) (placed : CoreToFullSsa.ModuleFunctionAt core f base)
     (entryAt : f.blocks.val.head? = some entry) (sourceAt : f.blocks.val[row]? = some source)
     (callAt : source.instrs.val[index]? = some instruction)
@@ -48,7 +48,7 @@ theorem linked_catch_value_jump {core : ssa.SsaProgram} {external : Exports}
     {tables : FullSsa.Program} {rows : Nat → Array Block} {f : ssa.SsaFunction}
     {base : Nat} {failure target : ssa.BlockId} {entry source : ssa.SsaBlock}
     {writes args : alloc.vec.Vec ssa.ValId} {edge : FullSsa.Edge}
-    (linked : program core external = some (.extended tables rows))
+    (linked : program (funIndex := none) core external = some (.extended tables rows))
     (member : f ∈ core.functions.val) (placed : CoreToFullSsa.ModuleFunctionAt core f base)
     (entryAt : f.blocks.val.head? = some entry) (sourceAt : f.blocks.val[failure.val]? = some source)
     (body : source.instrs.val = [.Prim writes .CatchValue (alloc.vec.Vec.new ssa.ValId) none])

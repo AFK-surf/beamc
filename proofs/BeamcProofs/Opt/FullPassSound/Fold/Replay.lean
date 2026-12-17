@@ -39,9 +39,9 @@ structure FoldStepRules (lowered : LinkedFold run source target) (runtime : Runt
     block.instrs.val[column]? = some old →
     FoldedInstruction input.atom_table.deref final fi run.original old new →
     CoreToFullSsa.instr lowered.edit.original lowered.edit.referenceBase lowered.code.original.entry.params.val
-      old (CoreToFullSsa.programLink input) = some before →
+      old (CoreToFullSsa.programLink (funIndex := none) input) = some before →
     CoreToFullSsa.instr lowered.edit.updated lowered.edit.referenceBase lowered.code.original.entry.params.val
-      new (CoreToFullSsa.programLink output) = some after →
+      new (CoreToFullSsa.programLink (funIndex := none) output) = some after →
     exec runtime target compared after =
       exec runtime target compared (rewriteBlock (lowered.edit.pcLayout state.currentModule) id before)
   terminator : ∀ (state compared : State World) {initialProcess : Process World} {args : List FullVal}
@@ -55,9 +55,9 @@ structure FoldStepRules (lowered : LinkedFold run source target) (runtime : Runt
     FoldedRow input.atom_table.deref fi final useExec run.definitions row run.original old new →
     (useExec = false ∨ execContains final fi row true) →
     CoreToFullSsa.term lowered.edit.original lowered.edit.referenceBase lowered.code.original.entry.params.val
-      (fun _ => none) old.term (CoreToFullSsa.programLink input) = some before →
+      (fun _ => none) old.term (CoreToFullSsa.programLink (funIndex := none) input) = some before →
     CoreToFullSsa.term lowered.edit.updated lowered.edit.referenceBase lowered.code.original.entry.params.val
-      (fun _ => none) new.term (CoreToFullSsa.programLink output) = some after →
+      (fun _ => none) new.term (CoreToFullSsa.programLink (funIndex := none) output) = some after →
     exec runtime target compared (.control after) =
       exec runtime target compared (rewriteBlock (lowered.edit.pcLayout state.currentModule) id (.control before))
 

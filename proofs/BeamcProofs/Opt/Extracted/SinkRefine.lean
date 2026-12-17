@@ -23,14 +23,14 @@ section Refinement
 variable {core : ssa.SsaProgram} {fi : Usize} {g g' : ssa.SsaFunction} {moves : U32}
   (sourceAt : core.functions.val[fi.val]? = some g) (sweep : Sweep g g' moves)
   {external : Exports} {source target : Program}
-  (lowered : CoreToFullSsa.program core external = some source)
-  (after : CoreToFullSsa.program (sweptProgram core fi g') external = some target)
+  (lowered : CoreToFullSsa.program (funIndex := none) core external = some source)
+  (after : CoreToFullSsa.program (funIndex := none) (sweptProgram core fi g') external = some target)
   (entries : ReferenceExternalEntries core external)
   (codeS : ReferenceFunctionCode source g (sweepReplacement sourceAt sweep).referenceBase)
   (codeT : ReferenceFunctionCode target g' (sweepReplacement sourceAt sweep).referenceBase)
   (resolveS : codeS.resolve = fun _ => none) (resolveT : codeT.resolve = fun _ => none)
-  (linkS : codeS.link = CoreToFullSsa.programLink core)
-  (linkT : codeT.link = CoreToFullSsa.programLink (sweptProgram core fi g'))
+  (linkS : codeS.link = CoreToFullSsa.programLink (funIndex := none) core)
+  (linkT : codeT.link = CoreToFullSsa.programLink (funIndex := none) (sweptProgram core fi g'))
   (bound : g.blocks.val.length < 2 ^ 32) (unique : UniqueDefs g) (inScope : Scoped g)
 
 include lowered after entries resolveS resolveT linkS linkT bound unique inScope in
@@ -105,9 +105,9 @@ theorem sweep_entries {core : ssa.SsaProgram} {g g' : ssa.SsaFunction} {moves : 
 /-- Every program along the sweep history lowers, with its external entries
 at function starts. -/
 theorem Sweeps.lowered (sourceAt : input.functions.val[fi.val]? = some f) {external : Exports} {source : Program}
-    (lowered : CoreToFullSsa.program input external = some source) (entries : ReferenceExternalEntries input external)
+    (lowered : CoreToFullSsa.program (funIndex := none) input external = some source) (entries : ReferenceExternalEntries input external)
     {g : ssa.SsaFunction} {count : U32} (history : Sweeps f g count) :
-    (∃ program, CoreToFullSsa.program (sweptProgram input fi g) external = some program) ∧
+    (∃ program, CoreToFullSsa.program (funIndex := none) (sweptProgram input fi g) external = some program) ∧
       ReferenceExternalEntries (sweptProgram input fi g) external := by
   induction history with
   | initial =>
@@ -127,16 +127,16 @@ program, every sweep along the actual history of `sink_boxes` refines the
 finite observations of every exported call, given `BoxReadable` on the
 sweep's input. -/
 theorem sink_boxes_sweep_refines (sourceAt : input.functions.val[fi.val]? = some f) {external : Exports}
-    {source : Program} (lowered : CoreToFullSsa.program input external = some source)
+    {source : Program} (lowered : CoreToFullSsa.program (funIndex := none) input external = some source)
     (entries : ReferenceExternalEntries input external)
     (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     {g g' : ssa.SsaFunction} {count moves : U32} (history : Sweeps f g count) (sweep : Sweep g g' moves) :
-    ∃ sourceN targetN, CoreToFullSsa.program (sweptProgram input fi g) external = some sourceN ∧
-      CoreToFullSsa.program (sweptProgram input fi g') external = some targetN ∧
+    ∃ sourceN targetN, CoreToFullSsa.program (funIndex := none) (sweptProgram input fi g) external = some sourceN ∧
+      CoreToFullSsa.program (funIndex := none) (sweptProgram input fi g') external = some targetN ∧
       ∀ {World : Type} (runtime : Runtime World),
         BoxReadable runtime sourceN g (sweepReplacement (swept_at sourceAt g) sweep).referenceBase (entryParams g)
-          (CoreToFullSsa.programLink (sweptProgram input fi g)) →
+          (CoreToFullSsa.programLink (funIndex := none) (sweptProgram input fi g)) →
         ∀ (call : ExportedCall) (process : Process World) {point point' : Point}, call.ValidFor sourceN →
           call.entry sourceN = some point → call.entry targetN = some point' →
           ObservableTraceRefines (executionTraces runtime targetN (State.initial point' process call.args))
@@ -148,7 +148,7 @@ theorem sink_boxes_sweep_refines (sourceAt : input.functions.val[fi.val]? = some
   let run := sweepReplacement at_ sweep
   obtain ⟨codeS, resolveS, linkS⟩ := linked_reference_function_at loweredN (List.mem_of_getElem? at_)
     run.selected_locations.1
-  have afterN' : CoreToFullSsa.program (sweptProgram (sweptProgram input fi g) fi g') external = some targetN := by
+  have afterN' : CoreToFullSsa.program (funIndex := none) (sweptProgram (sweptProgram input fi g) fi g') external = some targetN := by
     rw [swept_twice]; exact afterN
   have outAt : (sweptProgram (sweptProgram input fi g) fi g').functions.val[fi.val]? = some g' := swept_at at_ g'
   obtain ⟨codeT, resolveT, linkT⟩ := linked_reference_function_at afterN' (List.mem_of_getElem? outAt)

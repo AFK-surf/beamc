@@ -36,19 +36,19 @@ private theorem mapped_member {α β : Type} (encode : α → Option β)
 /-- The module-local translation includes every function from the original
 function arena and every instruction of each of its blocks. -/
 theorem projected_instruction {p : ssa.SsaProgram} {external : Exports} {program : Program}
-    (built : CoreToFullSsa.program p external = some program)
+    (built : CoreToFullSsa.program (funIndex := none) p external = some program)
     {f : ssa.SsaFunction} (function : f ∈ p.functions.val)
     {b : ssa.SsaBlock} (block : b ∈ f.blocks.val)
     {i : ssa.SsaInstr} (instr : i ∈ b.instrs.val) :
-    ∃ base entry projected, CoreToFullSsa.instr f base entry i (CoreToFullSsa.programLink p) = some projected := by
+    ∃ base entry projected, CoreToFullSsa.instr f base entry i (CoreToFullSsa.programLink (funIndex := none) p) = some projected := by
   let modules := (p.functions.val.map (·.mod_atom.val)).eraseDups
   have member : f.mod_atom.val ∈ modules := by
     simp only [modules, List.mem_eraseDups]
     exact List.mem_map.mpr ⟨f, function, rfl⟩
-  cases encoded : modules.mapM ((bridge moduleCode) p (CoreToFullSsa.programLink p)) with
+  cases encoded : modules.mapM ((bridge moduleCode) p (CoreToFullSsa.programLink (funIndex := none) p)) with
   | none =>
     unfold CoreToFullSsa.program at built
-    change (do let rows ← modules.mapM ((bridge moduleCode) p (CoreToFullSsa.programLink p)); some _) = _ at built
+    change (do let rows ← modules.mapM ((bridge moduleCode) p (CoreToFullSsa.programLink (funIndex := none) p)); some _) = _ at built
     rw [encoded] at built
     cases built
   | some output =>
@@ -58,32 +58,32 @@ theorem projected_instruction {p : ssa.SsaProgram} {external : Exports} {program
       List.mem_filter.mpr ⟨function, by simp⟩
     obtain ⟨base, placed⟩ := (bridge placeFunctions_contains) _ 0 filtered
     let encode := fun (row : ssa.SsaFunction × Nat) =>
-      CoreToFullSsa.function row.1 row.2 (fun _ => none) (CoreToFullSsa.programLink p)
+      CoreToFullSsa.function row.1 row.2 (fun _ => none) (CoreToFullSsa.programLink (funIndex := none) p)
     change (do let words ← layout.mapM encode; some _) = _ at moduleRun
     cases words : layout.mapM encode with
     | none => rw [words] at moduleRun; cases moduleRun
     | some _ =>
       obtain ⟨_, functionRun⟩ := mapped_member encode words (show (f, base) ∈ layout from placed)
-      change CoreToFullSsa.function f base (fun _ => none) (CoreToFullSsa.programLink p) = _ at functionRun
+      change CoreToFullSsa.function f base (fun _ => none) (CoreToFullSsa.programLink (funIndex := none) p) = _ at functionRun
       unfold CoreToFullSsa.function at functionRun
       cases entryRead : f.blocks.val.head? with
       | none => rw [entryRead] at functionRun; cases functionRun
       | some entry =>
         rw [entryRead] at functionRun
         let translate := fun row => CoreToFullSsa.block f base entry.params.val (fun _ => none) row
-          (CoreToFullSsa.programLink p)
+          (CoreToFullSsa.programLink (funIndex := none) p)
         change (do let words ← f.blocks.val.mapM translate; some words.flatten.toArray) = _ at functionRun
         cases blocks : f.blocks.val.mapM translate with
         | none => rw [blocks] at functionRun; cases functionRun
         | some _ =>
           obtain ⟨_, blockRun⟩ := mapped_member translate blocks block
-          change CoreToFullSsa.block f base entry.params.val (fun _ => none) b (CoreToFullSsa.programLink p) = _ at blockRun
+          change CoreToFullSsa.block f base entry.params.val (fun _ => none) b (CoreToFullSsa.programLink (funIndex := none) p) = _ at blockRun
           unfold CoreToFullSsa.block at blockRun
-          let translateInstr := fun row => CoreToFullSsa.instr f base entry.params.val row (CoreToFullSsa.programLink p)
+          let translateInstr := fun row => CoreToFullSsa.instr f base entry.params.val row (CoreToFullSsa.programLink (funIndex := none) p)
           change (do
             let body ← b.instrs.val.mapM translateInstr
             let last ← CoreToFullSsa.term f base entry.params.val (fun _ => none) b.term
-              (CoreToFullSsa.programLink p)
+              (CoreToFullSsa.programLink (funIndex := none) p)
             some (body ++ [Block.control last])) = _ at blockRun
           cases instructions : b.instrs.val.mapM translateInstr with
           | none => rw [instructions] at blockRun; cases blockRun
@@ -146,7 +146,7 @@ private theorem unsupported_search {α : Type} {selector : ssa.SsaInstr → Resu
       · cases Result.ok_injective step
 
 theorem no_comparison_of_projection {p : ssa.SsaProgram} {fi : Usize} {facts : opt.facts.Facts}
-    {external : Exports} {program : Program} (built : CoreToFullSsa.program p external = some program) :
+    {external : Exports} {program : Program} (built : CoreToFullSsa.program (funIndex := none) p external = some program) :
     NoComparison p fi facts := by
   intro f kinds cf _ _ b _
   change loop (finderBody (fun i => opt.unbox.float_cmp_operands i kinds.deref cf facts fi) p.functions fi b)

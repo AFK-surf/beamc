@@ -17,8 +17,8 @@ variable {input optimized : ssa.SsaProgram} {index : Usize} {removed : U32}
 
 structure LinkedGvn (run : GvnExecution input optimized index removed) (source target : Program) where
   external : Exports
-  sourceTranslation : CoreToFullSsa.program input external = some source
-  targetTranslation : CoreToFullSsa.program optimized (run.pcLayout.exports external) = some target
+  sourceTranslation : CoreToFullSsa.program (funIndex := none) input external = some source
+  targetTranslation : CoreToFullSsa.program (funIndex := none) optimized (run.pcLayout.exports external) = some target
   externalEntries : ReferenceExternalEntries input external
   selected : SelectedReferenceCode run source target
 
@@ -34,11 +34,11 @@ noncomputable def LinkedGvn.maskAt (linked : LinkedGvn run source target) (point
 function edit. A pass supplies only its per-entry register mask. -/
 structure LinkedReference (edit : FunctionEdit input optimized index) (source target : Program) where
   external : Exports
-  sourceTranslation : CoreToFullSsa.program input external = some source
-  targetTranslation : CoreToFullSsa.program optimized (edit.pcLayout.exports external) = some target
+  sourceTranslation : CoreToFullSsa.program (funIndex := none) input external = some source
+  targetTranslation : CoreToFullSsa.program (funIndex := none) optimized (edit.pcLayout.exports external) = some target
   externalEntries : ReferenceExternalEntries input external
-  closureRelocation : (CoreToFullSsa.programLink optimized).funs =
-    edit.pcLayout.closures (CoreToFullSsa.programLink input).funs
+  closureRelocation : (CoreToFullSsa.programLink (funIndex := none) optimized).funs =
+    edit.pcLayout.closures (CoreToFullSsa.programLink (funIndex := none) input).funs
   maskAt : Point → Nat → Bool
 
 noncomputable def LinkedGvn.reference (linked : LinkedGvn run source target) :
@@ -61,8 +61,8 @@ structure ActivationHistory (linked : LinkedReference edit source target)
   paired : FunctionPlacement edit.replacement (originalFunction, base) (optimizedFunction, relocated)
   originalResolve : before.resolve = fun _ => none
   optimizedResolve : after.resolve = fun _ => none
-  originalLink : before.link = CoreToFullSsa.programLink input
-  optimizedLink : after.link = CoreToFullSsa.programLink optimized
+  originalLink : before.link = CoreToFullSsa.programLink (funIndex := none) input
+  optimizedLink : after.link = CoreToFullSsa.programLink (funIndex := none) optimized
   initialProcess : Process World
   initialArgs : List FullVal
   reachableHistory : ReachableReferenceRun before.cfg runtime source initialProcess initialArgs state.stack state
@@ -301,7 +301,7 @@ source function, independently of the optimization's register mask. -/
 theorem ActivationHistory.selected_reachable_run {linked : LinkedReference edit source target}
     {state : State World} (activation : ActivationHistory linked runtime state)
     (code : ReferenceFunctionCode source edit.original edit.referenceBase)
-    (resolver : code.resolve = fun _ => none) (linker : code.link = CoreToFullSsa.programLink input)
+    (resolver : code.resolve = fun _ => none) (linker : code.link = CoreToFullSsa.programLink (funIndex := none) input)
     (selected : activation.start = ⟨edit.original.mod_atom.val, edit.referenceBase⟩) :
     ∃ (initial : Process World) (args : List FullVal),
       ReachableReferenceRun code.cfg runtime source initial args state.stack state := by
@@ -324,7 +324,7 @@ theorem ActivationHistory.selected_reachable_run {linked : LinkedReference edit 
 theorem ActivationHistory.selected_run {linked : LinkedReference edit source target}
     {state : State World} (activation : ActivationHistory linked runtime state)
     (code : ReferenceFunctionCode source edit.original edit.referenceBase)
-    (resolver : code.resolve = fun _ => none) (linker : code.link = CoreToFullSsa.programLink input)
+    (resolver : code.resolve = fun _ => none) (linker : code.link = CoreToFullSsa.programLink (funIndex := none) input)
     (selected : activation.start = ⟨edit.original.mod_atom.val, edit.referenceBase⟩) :
     ∃ (initial : Process World) (args : List FullVal),
       ReferenceRun code.cfg runtime source initial args state.stack state := by

@@ -427,7 +427,7 @@ value in its result register, reads the same operands, and has kept the
 cursor the box read. -/
 theorem sink_boxes_window_value {input : ssa.SsaProgram} {external : Exports} {source : Program}
     {f : ssa.SsaFunction} (member : f ∈ input.functions.val)
-    (lowered : CoreToFullSsa.program input external = some source)
+    (lowered : CoreToFullSsa.program (funIndex := none) input external = some source)
     (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     {g g' : ssa.SsaFunction} {count moves : U32} (history : Sweeps f g count) (sweep : Sweep g g' moves)

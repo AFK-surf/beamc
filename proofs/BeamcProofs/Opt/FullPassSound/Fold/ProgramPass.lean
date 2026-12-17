@@ -68,7 +68,7 @@ theorem FoldReplayInput.export_declared {linked : LinkedFold run source target} 
     ∃ (modAtom funAtom arity : U32) (id : ssa.FuncId),
       (modAtom, funAtom, arity, id) ∈ input.exports.val ∧
       modAtom.val = m ∧ funAtom.val = n ∧ arity.val = a ∧
-      (CoreToFullSsa.programLink input).exportId m n a = some id :=
+      (CoreToFullSsa.programLink (funIndex := none) input).exportId m n a = some id :=
   fold_linked_export_declared linked.linked.sourceTranslation replay.externalEntries found
 
 theorem FoldReplayInput.facts {linked : LinkedFold run source target} {runtime : Runtime World}
@@ -171,11 +171,11 @@ relocated exports into the next pass. The successful lowering covers
 every transformed instruction, including any inlined BIFs. -/
 theorem production_fold_program_pass
     (executed : opt.fold.fold_function input fi initial useExec = ok (output, final))
-    (before : CoreToFullSsa.program input external = some source)
+    (before : CoreToFullSsa.program (funIndex := none) input external = some source)
     (entries : ReferenceExternalEntries input external)
     (declarations : Dce.checkClosureDeclarations input output = true)
     (lowered : ∀ edit : FunctionEdit input output fi, ∃ target,
-      CoreToFullSsa.program output (edit.pcLayout.exports external) = some target)
+      CoreToFullSsa.program (funIndex := none) output (edit.pcLayout.exports external) = some target)
     (imports : ∀ (run : FoldExecution input output fi initial final useExec)
       (target : Program) (linked : LinkedFold run source target) {W : Type} (runtime : Runtime W),
       BuiltinFactImports input.atom_table.deref linked.code.original runtime)
@@ -185,7 +185,7 @@ theorem production_fold_program_pass
     ∃ (exports : Exports) (target : Program) (pass : ProgramPassUnder (BuiltinReturns input.atom_table.deref))
       (run : FoldExecution input output fi initial final useExec) (linked : LinkedFold run source target),
       ReferenceExternalEntries output exports ∧
-      CoreToFullSsa.program output exports = some target ∧
+      CoreToFullSsa.program (funIndex := none) output exports = some target ∧
       pass.apply source = target ∧
       ∀ {W : Type} (runtime : Runtime W), BuiltinReturns input.atom_table.deref runtime →
         FoldReplayFacts linked runtime := by

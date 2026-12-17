@@ -27,7 +27,7 @@ structure ProductionUnwind : Prop where
   callerMerged : opt.rewrite.merge_blocks caller = ok (2#u32, mergedCaller)
   callerCompacted : opt.rewrite.remove_unreachable mergedCaller = ok compactedCaller
   changed : Stage.compacted.core ≠ Stage.lifted.core
-  projected : ∀ stage : Stage, LiftSsaExt.program stage.core external = some stage.code
+  projected : ∀ stage : Stage, LiftSsaExt.program (funIndex := none) stage.core external = some stage.code
   sourceProjected : LiftSourceNames.projectModules linkage plan (fun _ => []) = some (raw, names)
   sourceExport : raw.tables.exports 31 32 1 = .function 2
   targetExport : ∀ stage : Stage, stage.code.tables.exports 31 32 1 = .function 0

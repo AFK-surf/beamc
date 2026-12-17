@@ -41,7 +41,7 @@ theorem mapM_length {α β : Type} {f : α → Option β} {xs : List α} {ys : L
 
 /-- A placed function without tail calls is flagged at its base. -/
 theorem flagged_entry {core : ssa.SsaProgram} {external : Exports} {source : Program}
-    (lowered : CoreToFullSsa.program core external = some source) {w : ssa.SsaFunction} {m W : Nat}
+    (lowered : CoreToFullSsa.program (funIndex := none) core external = some source) {w : ssa.SsaFunction} {m W : Nat}
     (placed : (w, W) ∈ moduleLayout core m) (noTail : NoTail w) : Flagged source ⟨m, W⟩ := by
   have wMod := SinkLayout.moduleLayout_member placed
   obtain ⟨code, _, _⟩ := linked_reference_function_at lowered wMod.1 (by rw [wMod.2]; exact placed)
@@ -58,8 +58,8 @@ theorem flagged_entry {core : ssa.SsaProgram} {external : Exports} {source : Pro
 section Code
 
 variable {external : Exports} {source target : Program}
-  (lowS : CoreToFullSsa.program { p0 with functions := before } external = some source)
-  (lowT : CoreToFullSsa.program { p0 with functions := after } ((edit.layout p0).exports external) = some target)
+  (lowS : CoreToFullSsa.program (funIndex := none) { p0 with functions := before } external = some source)
+  (lowT : CoreToFullSsa.program (funIndex := none) { p0 with functions := after } ((edit.layout p0).exports external) = some target)
 include lowS lowT
 
 omit lowT in

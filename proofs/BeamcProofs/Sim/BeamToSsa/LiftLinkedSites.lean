@@ -214,7 +214,7 @@ theorem emitted_exception_arrival (runtime : Runtime World) {core : ssa.SsaProgr
     (retained : LiftReachability.Reachable lifted.emitted.blocks edge.val)
     (row : lifted.emitted.blocks.val[edge.val]? = some original)
     (fits : lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
-    (_linked : (CoreToFullSsa.programLink core).callee f.id = some (f, base))
+    (_linked : (CoreToFullSsa.programLink (funIndex := none) core).callee f.id = some (f, base))
     (targetMod : t.currentModule = f.mod_atom.val)
     (agreement : FrameHandlersAgree ctx state s.frame t.frame) (uncaught : s.frame.caught = none) :
     ∃ (handler : Handler) (trace : Trace) (s' t' : State World) (dense : U32) (final : ssa.SsaBlock),
@@ -248,7 +248,7 @@ theorem LinkedLift.frame_site {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa
     (originalAt : lifted.emitted.blocks.val[current.val]? = some original)
     (reached : LiftReachability.Reachable lifted.emitted.blocks current.val)
     (instructions : before.instrs.val <+: original.instrs.val)
-    (linked : (CoreToFullSsa.programLink core).callee f.id = some (f, base))
+    (linked : (CoreToFullSsa.programLink (funIndex := none) core).callee f.id = some (f, base))
     (entryAt : f.blocks.val.head? = some entry)
     (registers : LiftFrame.RegistersAgree state entry.params.val source.regs target.regs)
     (registerWidth : LiftFrame.RegistersSized state)

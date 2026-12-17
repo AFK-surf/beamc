@@ -44,7 +44,7 @@ theorem layout_of_member {core : ssa.SsaProgram} {f : ssa.SsaFunction} (member :
 /-- **A function's id resolves to that function at its base.** -/
 theorem callee_of_row {core : ssa.SsaProgram} (ids : FunctionIds core) {i : Nat} {f : ssa.SsaFunction}
     (row : core.functions.val[i]? = some f) {id : ssa.FuncId} (idVal : id.val = i) :
-    ∃ base, (programLink core).callee id = some (f, base) ∧ (f, base) ∈ moduleLayout core f.mod_atom.val := by
+    ∃ base, (programLink (funIndex := none) core).callee id = some (f, base) ∧ (f, base) ∈ moduleLayout core f.mod_atom.val := by
   have fId : f.id.val = id.val := by rw [ids i f row, idVal]
   obtain ⟨base0, placed0⟩ := layout_of_member (List.mem_of_getElem? row)
   obtain ⟨base, found⟩ : ∃ base, findEntry (moduleLayout core f.mod_atom.val) id = some base := by
@@ -78,7 +78,7 @@ variable {p q : ssa.SsaProgram} {fi : Usize} {arity : U32} (out : AppliedOne p q
 /-- **In any program holding the wrapper and a worker with the original's
 parameters, the wrapper lowers to its four PCs.** -/
 theorem AppliedOne.wrapper_code_in {core : ssa.SsaProgram} {external : Exports} {program : Program}
-    (low : CoreToFullSsa.program core external = some program) (ids : FunctionIds core)
+    (low : CoreToFullSsa.program (funIndex := none) core external = some program) (ids : FunctionIds core)
     {wB : Nat} (wrapperIn : (out.wrapper, wB) ∈ moduleLayout core out.module)
     {w : ssa.SsaFunction} (workerRow : core.functions.val[out.workerFn.val]? = some w)
     (wConv : w.conv = .UnboxedWorker) (wModule : w.mod_atom.val = out.module)
@@ -86,7 +86,7 @@ theorem AppliedOne.wrapper_code_in {core : ssa.SsaProgram} {external : Exports} 
     (wRegs : RegisterParams w)
     (entryArity : ∀ entry, out.original.blocks.val[0]? = some entry →
       entry.params.val.length = out.original.param_types.val.length ∧ entry.params.val.length < 2 ^ 32) :
-    ∃ W reps, (w, W) ∈ moduleLayout core out.module ∧ (programLink core).callee out.workerFn = some (w, W) ∧
+    ∃ W reps, (w, W) ∈ moduleLayout core out.module ∧ (programLink (funIndex := none) core).callee out.workerFn = some (w, W) ∧
       w.param_types.val.mapM (coreHelper% callRep) = some reps ∧
       (program.blocks out.module)[wB]? = some (.control (.callWorker W reps
         (out.params.map (CoreToFullSsa.operand out.params)) (.keepMany out.resultSlots))) ∧
@@ -108,7 +108,7 @@ theorem AppliedOne.wrapper_code_in {core : ssa.SsaProgram} {external : Exports} 
   obtain ⟨reps, reps_⟩ := wRegs
   have call : CoreToFullSsa.instr out.wrapper wB out.params
       (.CallDirect out.wrapperCode.results (UScalar.cast .U32 p.functions.len) out.wrapperCode.params none)
-      (programLink core) =
+      (programLink (funIndex := none) core) =
       some (.control (.callWorker W reps (out.params.map (CoreToFullSsa.operand out.params))
         (.keepMany out.resultSlots))) :=
     CoreToFullSsa.instr_worker_call callee (by rw [wModule, out.wrapper_module])
@@ -141,12 +141,12 @@ theorem AppliedOne.wrapper_code_in {core : ssa.SsaProgram} {external : Exports} 
   · rw [read0, ← Option.some.inj low0]
   · rw [read1]
     have shape : CoreToFullSsa.instr out.wrapper wB out.params (.HeapCheck out.wrapperCode.words)
-        (programLink core) = some (.prim ⟨.gcSafepoint out.wrapperCode.words.val, [], [], none⟩) := rfl
+        (programLink (funIndex := none) core) = some (.prim ⟨.gcSafepoint out.wrapperCode.words.val, [], [], none⟩) := rfl
     rw [shape] at low1
     rw [← Option.some.inj low1]
   · rw [read2]
     have shape : CoreToFullSsa.instr out.wrapper wB out.params
-        (.MakeTuple out.wrapperCode.boxedId out.wrapperCode.results false) (programLink core) =
+        (.MakeTuple out.wrapperCode.boxedId out.wrapperCode.results false) (programLink (funIndex := none) core) =
         some (.prim ⟨.makeTuple, out.wrapperCode.results.val.map (CoreToFullSsa.operand out.params),
           [CoreToFullSsa.slot out.params out.wrapperCode.boxedId], none⟩) := rfl
     rw [shape] at low2
@@ -155,7 +155,7 @@ theorem AppliedOne.wrapper_code_in {core : ssa.SsaProgram} {external : Exports} 
     rw [length] at read3
     rw [read3]
     have shape : CoreToFullSsa.term out.wrapper wB out.params (fun _ => none) (.Return out.wrapperCode.ret)
-        (programLink core) = some (.retMany [CoreToFullSsa.operand out.params out.wrapperCode.boxedId]) := by
+        (programLink (funIndex := none) core) = some (.retMany [CoreToFullSsa.operand out.params out.wrapperCode.boxedId]) := by
       simp [CoreToFullSsa.term, out.wrapperCode.retShape]
     rw [shape] at low3
     rw [← Option.some.inj low3]

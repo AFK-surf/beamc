@@ -21,17 +21,17 @@ def compactedCore (atoms : alloc.vec.Vec String) : ssa.SsaProgram :=
   { core atoms with functions := vec [compacted] }
 
 private theorem compactedProjectionExists (atoms : alloc.vec.Vec String) :
-    (LiftSsaExt.program (compactedCore atoms) external).isSome = true := by
+    (LiftSsaExt.program (funIndex := none) (compactedCore atoms) external).isSome = true := by
   with_unfolding_all rfl
 
 def compactedLift (atoms : alloc.vec.Vec String) : LiftSsaExt.Program :=
-  (LiftSsaExt.program (compactedCore atoms) external).get (compactedProjectionExists atoms)
+  (LiftSsaExt.program (funIndex := none) (compactedCore atoms) external).get (compactedProjectionExists atoms)
 
 def optimized (atoms : alloc.vec.Vec String) : FullSsa.Program :=
   LiftVertical.project (compactedLift atoms)
 
 theorem compactedProjected (atoms : alloc.vec.Vec String) :
-    LiftSsaExt.program (compactedCore atoms) external = some (compactedLift atoms) :=
+    LiftSsaExt.program (funIndex := none) (compactedCore atoms) external = some (compactedLift atoms) :=
   (Option.some_get _).symm
 
 private def compactedRows : Array LiftSsaExt.Block :=
@@ -85,24 +85,24 @@ private theorem branchExports (atoms : alloc.vec.Vec String) (m n arity : Nat) :
     exact ⟨by with_unfolding_all rfl, by with_unfolding_all rfl⟩
   · have missing : ¬ ((31#u32).val = m ∧ (32#u32).val = n ∧ (1#u32).val = arity) :=
       fun ⟨hm, hn, ha⟩ => key ⟨hm.symm, hn.symm, ha.symm⟩
-    have absent : (CoreToFullSsa.programLink (core atoms)).exportId m n arity = none := by
+    have absent : (CoreToFullSsa.programLink (funIndex := none) (core atoms)).exportId m n arity = none := by
       rw [CoreToFullSsa.programLink_exportId]
       rw [show (core atoms).exports.val = [(31#u32, 32#u32, 1#u32, 0#u32)] from rfl]
       simp only [List.findSome?_cons, ite_eq_right missing, List.findSome?_nil]
-    have absentAfter : (CoreToFullSsa.programLink (compactedCore atoms)).exportId m n arity = none := by
+    have absentAfter : (CoreToFullSsa.programLink (funIndex := none) (compactedCore atoms)).exportId m n arity = none := by
       rw [CoreToFullSsa.programLink_exportId] at absent ⊢
       exact absent
     simp only [key, ↓reduceIte]
     constructor
     · with_unfolding_all
-        change (match (CoreToFullSsa.programLink (core atoms)).exportId m n arity with
+        change (match (CoreToFullSsa.programLink (funIndex := none) (core atoms)).exportId m n arity with
           | some id => (((branchLowering% findEntry) ((branchLowering% moduleLayout) (core atoms) m) id).map
               Export.function).getD .undefined
           | none => external m n arity) = Export.undefined
       rw [absent]
       rfl
     · with_unfolding_all
-        change (match (CoreToFullSsa.programLink (compactedCore atoms)).exportId m n arity with
+        change (match (CoreToFullSsa.programLink (funIndex := none) (compactedCore atoms)).exportId m n arity with
           | some id => (((branchLowering% findEntry) ((branchLowering% moduleLayout) (compactedCore atoms) m) id).map
               Export.function).getD .undefined
           | none => external m n arity) = Export.undefined

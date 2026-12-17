@@ -138,13 +138,13 @@ private theorem round_constants : ConstantCandidates round := by
 
 private def external : Exports := fun _ _ _ => .undefined
 
-private theorem lower_input : ∃ source, CoreToFullSsa.program input external = some source := by
+private theorem lower_input : ∃ source, CoreToFullSsa.program (funIndex := none) input external = some source := by
   exact ⟨_, by conv_lhs => cbv⟩
 
 theorem constant_hoist_stage (contract : ProgramPassContract) :
     ∃ (source target : Program) (relocated : Exports),
-      CoreToFullSsa.program input external = some source ∧
-      CoreToFullSsa.program output relocated = some target ∧
+      CoreToFullSsa.program (funIndex := none) input external = some source ∧
+      CoreToFullSsa.program (funIndex := none) output relocated = some target ∧
       ProductionOptStage contract source target := by
   obtain ⟨source, lowered⟩ := lower_input
   have checked : StaticHoistRounds 0#usize input facts (.hoist .start round) :=

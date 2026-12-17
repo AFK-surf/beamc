@@ -51,7 +51,7 @@ theorem MotionProgram.initial (program : MotionProgram source target fA out chai
 each other on every exported entry: finite and infinite traces through
 `motion_site`, preemption from the reference lowering of the output. -/
 theorem motion_pipeline_sound (runtime : Runtime World) {core : ssa.SsaProgram} {external : Exports}
-    (lowered : CoreToFullSsa.program core external = some target)
+    (lowered : CoreToFullSsa.program (funIndex := none) core external = some target)
     (program : MotionProgram source target fA out chains base) :
     ProgramPipelineSound runtime source target where
   exports := fun call => by rw [program.entry call]
@@ -100,8 +100,8 @@ theorem merge_blocks_sound {World : Type} (runtime : Runtime World) {input : ssa
     {f output : ssa.SsaFunction} {count : U32} {external : Exports} {source target : Program}
     (run : opt.rewrite.merge_blocks f = ok (count, output)) (merged : 0#u32 < count)
     (sourceAt : input.functions.val[fi.val]? = some f)
-    (before : CoreToFullSsa.program input external = some source)
-    (after : CoreToFullSsa.program (mergedProgram input fi output) external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) input external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) (mergedProgram input fi output) external = some target)
     (entries : ReferenceExternalEntries input external)
     (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
@@ -125,8 +125,8 @@ theorem merge_blocks_hop {World : Type} (runtime : Runtime World) {input : ssa.S
     {f output : ssa.SsaFunction} {count : U32} {external : Exports} {source target : Program}
     (run : opt.rewrite.merge_blocks f = ok (count, output)) (merged : 0#u32 < count)
     (sourceAt : input.functions.val[fi.val]? = some f)
-    (before : CoreToFullSsa.program input external = some source)
-    (after : CoreToFullSsa.program (mergedProgram input fi output) external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) input external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) (mergedProgram input fi output) external = some target)
     (entries : ReferenceExternalEntries input external)
     (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
@@ -185,8 +185,8 @@ theorem ProductionOptStageR.ofMergeBlocksVerified {contract : ProgramPassContrac
     (run : opt.rewrite.merge_blocks f = ok (count, output))
     (sourceAt : p.functions.val[fi.val]? = some f)
     (replace : q = { p with functions := p.functions.set fi output })
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program q external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) q external = some target)
     (entries : ReferenceExternalEntries p external)
     (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
@@ -221,8 +221,8 @@ theorem ProductionOptStage.ofMergeBlocksVerified {contract : ProgramPassContract
     (run : opt.rewrite.merge_blocks f = ok (count, output))
     (sourceAt : p.functions.val[fi.val]? = some f)
     (replace : q = { p with functions := p.functions.set fi output })
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program q external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) q external = some target)
     (entries : ReferenceExternalEntries p external)
     (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)

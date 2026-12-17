@@ -34,8 +34,8 @@ theorem mod_of_layout {q : ssa.SsaProgram} {h : ssa.SsaFunction} {base m : Nat}
 
 /-- **Outside every chain, `T` and `U` agree.** -/
 theorem shared (s : Setup p slot f g u) {external : FullMachine.Exports} {TT UU : FullSsa.Program}
-    (hT : program (replaceFunction p slot g) external = some TT)
-    (hU : program (replaceFunction p slot u) external = some UU) (ff : FFacts f)
+    (hT : program (funIndex := none) (replaceFunction p slot g) external = some TT)
+    (hU : program (funIndex := none) (replaceFunction p slot u) external = some UU) (ff : FFacts f)
     {World : Type} {runtime : Runtime World} (m pc : Nat)
     (notIn : ∀ c, chainsOf s hT ff runtime c → ¬ c.InRange ⟨m, pc⟩) :
     (TT.blocks m)[pc]? = (UU.blocks m)[pc]? := by
@@ -131,7 +131,7 @@ theorem instr_prim_fail {h : ssa.SsaFunction} {base : Nat} {entry : List ssa.Val
 
 /-- **A chain's failure target is inside no chain.** -/
 theorem fail_ok (s : Setup p slot f g u) {external : FullMachine.Exports} {TT : FullSsa.Program}
-    (hT : program (replaceFunction p slot g) external = some TT) (ff : FFacts f)
+    (hT : program (funIndex := none) (replaceFunction p slot g) external = some TT) (ff : FFacts f)
     {World : Type} {runtime : Runtime World} (c : ChainSite) (tg : Nat)
     (hc : chainsOf s hT ff runtime c) (hf : c.wide.failBlock = some tg) :
     ∀ c', chainsOf s hT ff runtime c' → ¬ c'.Interior ⟨c.m, tg⟩ := by
@@ -145,7 +145,7 @@ theorem fail_ok (s : Setup p slot f g u) {external : FullMachine.Exports} {TT : 
   have sok := (s.tri hb hg hu).sites_ok site hs
   obtain ⟨dsts, op, args, fail, hi, notBif, -⟩ := split_chunks_shape sok.ok
   have wt0 := co.wideTranslated
-  have wt : instr g base eb.params.val (.Prim dsts op args fail) (programLink (replaceFunction p slot g)) =
+  have wt : instr g base eb.params.val (.Prim dsts op args fail) (programLink (funIndex := none) (replaceFunction p slot g)) =
       some (.prim co.wide) := by rw [← hi]; exact wt0
   have cont := instr_prim_fail notBif wt
   rw [hf] at cont

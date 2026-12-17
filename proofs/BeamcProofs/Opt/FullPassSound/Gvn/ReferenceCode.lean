@@ -22,8 +22,8 @@ structure SelectedReferenceCode {input optimized : ssa.SsaProgram} {fi : Usize} 
   updated : ReferenceFunctionCode target run.updated run.referenceBase
   originalResolve : original.resolve = fun _ => none
   updatedResolve : updated.resolve = fun _ => none
-  originalLink : original.link = CoreToFullSsa.programLink input
-  updatedLink : updated.link = CoreToFullSsa.programLink optimized
+  originalLink : original.link = CoreToFullSsa.programLink (funIndex := none) input
+  updatedLink : updated.link = CoreToFullSsa.programLink (funIndex := none) optimized
   entryParams : updated.entry.params = original.entry.params
 
 structure ReferenceEditCode {input optimized : ssa.SsaProgram} {fi : Usize}
@@ -32,14 +32,14 @@ structure ReferenceEditCode {input optimized : ssa.SsaProgram} {fi : Usize}
   updated : ReferenceFunctionCode target edit.updated edit.referenceBase
   originalResolve : original.resolve = fun _ => none
   updatedResolve : updated.resolve = fun _ => none
-  originalLink : original.link = CoreToFullSsa.programLink input
-  updatedLink : updated.link = CoreToFullSsa.programLink optimized
+  originalLink : original.link = CoreToFullSsa.programLink (funIndex := none) input
+  updatedLink : updated.link = CoreToFullSsa.programLink (funIndex := none) optimized
   entryParams : updated.entry.params = original.entry.params
 
 theorem reference_edit_code {input optimized : ssa.SsaProgram} {fi : Usize}
     (edit : FunctionEdit input optimized fi) {source target : Program} {external external' : Exports}
-    (before : CoreToFullSsa.program input external = some source)
-    (after : CoreToFullSsa.program optimized external' = some target)
+    (before : CoreToFullSsa.program (funIndex := none) input external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) optimized external' = some target)
     (params : ∀ first second, edit.original.blocks.val.head? = some first →
       edit.updated.blocks.val.head? = some second → second.params = first.params) :
     Nonempty (ReferenceEditCode edit source target) := by
@@ -56,8 +56,8 @@ theorem reference_edit_code {input optimized : ssa.SsaProgram} {fi : Usize}
 
 theorem GvnExecution.selected_code {input optimized : ssa.SsaProgram} {fi : Usize} {removed : U32}
     (run : GvnExecution input optimized fi removed) {source target : Program} {external external' : Exports}
-    (before : CoreToFullSsa.program input external = some source)
-    (after : CoreToFullSsa.program optimized external' = some target) :
+    (before : CoreToFullSsa.program (funIndex := none) input external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) optimized external' = some target) :
     Nonempty (SelectedReferenceCode run source target) := by
   have paramsAt : ∀ old new, run.original.blocks.val.head? = some old →
       run.updated.blocks.val.head? = some new → new.params = old.params := by
@@ -113,7 +113,7 @@ theorem SelectedReferenceCode.instruction {input optimized : ssa.SsaProgram} {fi
   obtain ⟨original, originalAt, loweredOriginal⟩ := code.original.instruction_at atBlock atInstr
   obtain ⟨updated, updatedAt, loweredUpdated⟩ := code.updated.instruction_at finalAt rewrittenAt
   have relocation : ReferenceRelocation run.pcLayout run.original run.updated run.referenceBase run.referenceBase
-      (CoreToFullSsa.programLink input) (CoreToFullSsa.programLink optimized) :=
+      (CoreToFullSsa.programLink (funIndex := none) input) (CoreToFullSsa.programLink (funIndex := none) optimized) :=
     (ProductionFunctionLayout.selected (run := run)).reference_relocation
   have mappedPc := run.selected_pc atBlock (List.getElem?_eq_some_iff.mp atInstr).1.le
   rw [relocation.moduleAtom] at updatedAt
@@ -159,7 +159,7 @@ theorem SelectedReferenceCode.terminator {input optimized : ssa.SsaProgram} {fi 
   obtain ⟨original, originalAt, loweredOriginal⟩ := code.original.terminator_at atBlock
   obtain ⟨updated, updatedAt, loweredUpdated⟩ := code.updated.terminator_at finalAt
   have relocation : ReferenceRelocation run.pcLayout run.original run.updated run.referenceBase run.referenceBase
-      (CoreToFullSsa.programLink input) (CoreToFullSsa.programLink optimized) :=
+      (CoreToFullSsa.programLink (funIndex := none) input) (CoreToFullSsa.programLink (funIndex := none) optimized) :=
     (ProductionFunctionLayout.selected (run := run)).reference_relocation
   have targetPc := run.selected_pc atBlock (Nat.le_refl block.instrs.val.length)
   rw [← newWidth] at targetPc
@@ -168,7 +168,7 @@ theorem SelectedReferenceCode.terminator {input optimized : ssa.SsaProgram} {fi 
   rw [code.originalResolve, code.originalLink] at loweredOriginal
   have rewritten := lower_terminator_substitution (f := run.original) (base := run.referenceBase)
     (entry := code.original.entry.params.val) (localEntry := fun _ => none)
-    (link := CoreToFullSsa.programLink input) rewrite
+    (link := CoreToFullSsa.programLink (funIndex := none) input) rewrite
   rw [loweredOriginal, Option.map_some, Option.map_some] at rewritten
   have same := relocation.terminator code.original.entry.params.val final.term
   rw [loweredUpdated, rewritten, Option.map_some, Option.map_some, rewriteBlock_comp] at same

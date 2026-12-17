@@ -45,7 +45,7 @@ theorem lifted_tables {core : BeamcCore.Opt.ssa.SsaProgram} {external : Exports}
     {funIndex : Option CoreToFullSsa.FunIndexTable} {lifted : LiftSsaExt.Program}
     (projected : LiftSsaExt.program core external funIndex = some lifted) :
     lifted.tables.funs = (programLink core funIndex).funs ∧
-      ∀ m n a, (programLink core).exportId m n a = none → lifted.tables.exports m n a = external m n a := by
+      ∀ m n a, (programLink (funIndex := none) core).exportId m n a = none → lifted.tables.exports m n a = external m n a := by
   unfold LiftSsaExt.program at projected
   split at projected
   · rename_i old existing
@@ -419,7 +419,7 @@ theorem closureTablesF0 : LiftF0Sites.ClosureTablesF0 := by
     exact found
   case classes =>
     intro m f a
-    cases hid : (programLink core).exportId m f a with
+    cases hid : (programLink (funIndex := none) core).exportId m f a with
     | some id =>
       obtain ⟨sp, tp, -, -, src, tgt⟩ :=
         importResolvesExport_real (fun _ _ real' => LiftFunctionCount.lift_program_ids_nodup real'.lifts) setting tailBif.exportsNotBuiltin hid

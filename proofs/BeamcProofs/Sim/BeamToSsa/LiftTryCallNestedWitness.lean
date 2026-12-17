@@ -69,7 +69,7 @@ structure ProductionNestedUnwind : Prop where
   changed : stageCore .compacted ≠ stageCore .lifted
   sourceProjected : LiftSourceNames.projectModules linkage plan (fun _ => []) = some (raw, names)
   sourceExport : raw.tables.exports 31 32 1 = .function 2
-  targetProjected : ∀ stage, LiftSsaExt.program (stageCore stage) external = some (code stage)
+  targetProjected : ∀ stage, LiftSsaExt.program (funIndex := none) (stageCore stage) external = some (code stage)
   targetExport : ∀ stage, (code stage).tables.exports 31 32 1 = .function 0
   sourceEntry : ∀ value extra, source value extra 0 = State.initial ⟨31, 2⟩ (process (extra + 6)) [value]
   targetEntry : ∀ stage value extra,

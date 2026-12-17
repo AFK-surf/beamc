@@ -18,8 +18,8 @@ variable {p q : ssa.SsaProgram} {fi : Usize}
   {layout : Layout f g} {wf : RuProgramWf p fi external}
   {atFn : p.functions.val[fi.val]? = some f}
   {replace : q = {p with functions := p.functions.set fi g}}
-  {before : CoreToFullSsa.program p external = some source}
-  {after : CoreToFullSsa.program q external = some target}
+  {before : CoreToFullSsa.program (funIndex := none) p external = some source}
+  {after : CoreToFullSsa.program (funIndex := none) q external = some target}
 
 /-- Only the region's rows inside the edited function require a retained-site
 check. Linked placement determines the rows in unchanged functions. -/
@@ -141,8 +141,8 @@ theorem relocated_of_run {p q : ssa.SsaProgram} {fi : Usize}
     (wf : RuProgramWf p fi external) (atFn : p.functions.val[fi.val]? = some f)
     (replace : q = {p with functions := p.functions.set fi g})
     (run : opt.rewrite.remove_unreachable f = ok g)
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program q external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) q external = some target)
     (closed : ClosedCodeRegion source source)
     (checked : ∀ (layout : Layout f g) (env : RuEnv layout wf atFn replace before after),
       RegionInput env closed) :

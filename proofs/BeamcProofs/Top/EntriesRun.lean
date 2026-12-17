@@ -50,7 +50,7 @@ earlier row with the same key). -/
 theorem exportId_of_row {core : ssa.SsaProgram}
     {row : Std.U32 × Std.U32 × Std.U32 × ssa.FuncId} (member : row ∈ core.exports.val)
     {m n a : Nat} (hm : row.1.val = m) (hn : row.2.1.val = n) (ha : row.2.2.1.val = a) :
-    ∃ id, (programLink core).exportId m n a = some id := by
+    ∃ id, (programLink (funIndex := none) core).exportId m n a = some id := by
   rw [programLink_exportId]
   rcases h : core.exports.val.findSome? (fun (modAtom, funAtom, arity, id) =>
       if modAtom.val = m ∧ funAtom.val = n ∧ arity.val = a then some id else none) with _ | id
@@ -65,7 +65,7 @@ theorem exportId_of_row {core : ssa.SsaProgram}
 lifter's output: the function at index `id` has id `id` and module atom `m`. -/
 theorem export_function_of_lift {beam : BeamcCore.Lift.beam.BeamProgram} {core : ssa.SsaProgram}
     (lifts : BeamcCore.Lift.ssa.program.lift_program beam = ok (.Ok core))
-    {m n a : Nat} {id : ssa.FuncId} (selected : (programLink core).exportId m n a = some id) :
+    {m n a : Nat} {id : ssa.FuncId} (selected : (programLink (funIndex := none) core).exportId m n a = some id) :
     ∃ f, core.functions.val[id.val]? = some f ∧ f.id = id ∧ f.mod_atom.val = m := by
   obtain ⟨plan, _, _, functionsRun, _, _, ⟨rows, rowsRun, visibleRun⟩, _⟩ :=
     LiftProgram.lift_program_tables lifts
@@ -115,7 +115,7 @@ theorem export_function_of_lift {beam : BeamcCore.Lift.beam.BeamProgram} {core :
 /-- **The lifted program resolves a core export** to its function's entry. -/
 theorem programExt_export_of_lift {beam : BeamcCore.Lift.beam.BeamProgram} {core : ssa.SsaProgram}
     (lifts : BeamcCore.Lift.ssa.program.lift_program beam = ok (.Ok core))
-    {external : Exports} {input : FullSsa.Program} (built : programExt core external = some input)
+    {external : Exports} {input : FullSsa.Program} (built : programExt (funIndex := none) core external = some input)
     {row : Std.U32 × Std.U32 × Std.U32 × ssa.FuncId} (member : row ∈ core.exports.val)
     {m n a : Nat} (hm : row.1.val = m) (hn : row.2.1.val = n) (ha : row.2.2.1.val = a) :
     ∃ pc, input.exports m n a = .function pc := by
@@ -146,7 +146,7 @@ theorem entry_of_run {World : Type} {isa : Spec.Mach.LTS} {model : NativeModel i
     (agrees : DriverAgrees obj img)
     (booting : model.BootsAtExports pc ret funs bootRet enteredAt textLength)
     {input : FullSsa.Program}
-    (full : programExt st.core (linkExternal model.link) = some input)
+    (full : programExt (funIndex := none) st.core (linkExternal model.link) = some input)
     {call : ExportedCall} {process : Process World} {native : EventState isa.St World}
     (booted : model.boot obj call process native) :
     ∃ s, call.entry input = some s := by

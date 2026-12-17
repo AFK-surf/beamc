@@ -78,7 +78,7 @@ structure ProgChecked (arch : Arch) (prog : Prog) (cert : Cert) (p : ssa.SsaProg
     fc.TermAt pc (.TailCallDirect id args) → ∃ fc', cert.funcs id.val = some fc' ∧
       fns[id.val]? = some fc'.fn ∧
       (fc'.fn.blocks.val[0]?).map (fun b => b.params.val) = some fc'.entry ∧
-      (programLink p).callee id = some (fc'.fn, fc'.base)
+      (programLink (funIndex := none) p).callee id = some (fc'.fn, fc'.base)
 
 /-- `head?` form of the entry parameters. -/
 theorem entry_head {f : ssa.SsaFunction} {entry : List ssa.ValId}
@@ -98,7 +98,7 @@ theorem tailRowCert_of_local {arch : Arch} {prog : Prog} {cert : Cert} {p : ssa.
       fc.TermAt pc (.TailCallDirect id args) → ∃ fc', cert.funcs id.val = some fc' ∧
         fns[id.val]? = some fc'.fn ∧
         (fc'.fn.blocks.val[0]?).map (fun b => b.params.val) = some fc'.entry ∧
-        (programLink p).callee id = some (fc'.fn, fc'.base))
+        (programLink (funIndex := none) p).callee id = some (fc'.fn, fc'.base))
     (lt : LocalTail fx fns prog tbl g fc pc) :
     TailRowCert arch AbiWitness.abiReal prog tbl p cert g fc pc := by
   obtain ⟨id, args, tat, hall⟩ := lt

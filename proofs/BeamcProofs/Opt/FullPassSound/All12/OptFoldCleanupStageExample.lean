@@ -22,7 +22,7 @@ private def rawWrite : PrimBlock := ⟨.move, [.constant (.i64 41)], [2], none�
 private def taggedWrite : PrimBlock := ⟨.move, [.constant (.int 41)], [3], none⟩
 
 private theorem all_constant {source : Program} {m pc : Nat} {body : PrimBlock}
-    (lowered : CoreToFullSsa.program output external = some source)
+    (lowered : CoreToFullSsa.program (funIndex := none) output external = some source)
     (stored : (source.blocks m)[pc]? = some (.prim body)) : ConstantWrite body := by
   have blocks : source.blocks m =
       (List.lookup m [(0, #[.prim rawWrite, .prim taggedWrite, .control (.retMany [.param 4])])]).getD #[] := by
@@ -57,7 +57,7 @@ private theorem ids : FunctionIds output := by
   | succ i => simp at read
 
 private theorem export_arity {source : Program}
-    (lowered : CoreToFullSsa.program output external = some source) :
+    (lowered : CoreToFullSsa.program (funIndex := none) output external = some source) :
     ExportArity output source afterFn := by
   apply export_arity_of_table lowered ids (fi := 0#usize) rfl (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify after_verified)
   · intro m n a id named _ f atSlot
@@ -83,7 +83,7 @@ private theorem edges_fit {graph} (built : ssa.verify.build_segments afterFn = o
     decide
 
 private theorem dead_literal_checks {source : Program}
-    (lowered : CoreToFullSsa.program output external = some source)
+    (lowered : CoreToFullSsa.program (funIndex := none) output external = some source)
     (run : DceExecution output (replaceFunction output 0#usize cleanedFn) 0#usize) :
     Dce.StaticInput run source := by
   have original : afterFn = run.original := Option.some.inj run.sourceAt
@@ -111,8 +111,8 @@ theorem no_schedule : Cleanup.NoSchedulableArithmetic cleanedFn := by
   cases ok_injective impossible
 
 noncomputable def cleanup_checks {source target : Program}
-    (before : CoreToFullSsa.program output external = some source)
-    (after : CoreToFullSsa.program cleaned external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) output external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) cleaned external = some target)
     (phases : Cleanup.Execution afterFn cleanedFn) :
     Cleanup.StaticInput output 0#usize phases external source := by
   rcases phases with ⟨firstPrune, merged, secondPrune, firstSweep, merges,

@@ -141,11 +141,11 @@ section
 variable (s : Setup p slot f g u) {external : FullMachine.Exports} {TT UU : FullSsa.Program}
 
 /-- The wide row of a site translates in `u` as in `g`. -/
-theorem wide_in_u (hT : program (replaceFunction p slot g) external = some TT) (ff : FFacts f)
+theorem wide_in_u (hT : program (funIndex := none) (replaceFunction p slot g) external = some TT) (ff : FFacts f)
     {base : Nat} (placed : ModuleFunctionAt (replaceFunction p slot g) g base)
     {eb : ssa.SsaBlock} (heb : g.blocks.val.head? = some eb) {b : Nat} (hb : b < f.blocks.val.length)
     {site : Site} (hs : site ∈ s.sitesAt b) {World : Type} (runtime : Runtime World) :
-    instr u base eb.params.val site.i (programLink (replaceFunction p slot u)) =
+    instr u base eb.params.val site.i (programLink (funIndex := none) (replaceFunction p slot u)) =
       some (.prim (Classical.choice (site_chainOut s hT ff placed heb hb hs runtime)).wide) := by
   have hg : b < g.blocks.val.length := by rw [s.glen]; exact hb
   have hu : b < u.blocks.val.length := by rw [s.ulen]; exact hg
@@ -169,7 +169,7 @@ end
 
 /-- **`liveReads`: the wide row's operands are live at the chain start.** -/
 theorem live_reads (s : Setup p slot f g u) {external : FullMachine.Exports} {TT : FullSsa.Program}
-    (hT : program (replaceFunction p slot g) external = some TT) (ff : FFacts f)
+    (hT : program (funIndex := none) (replaceFunction p slot g) external = some TT) (ff : FFacts f)
     (total : TransferTotal u) {World : Type} {runtime : Runtime World} (c : ChainSite)
     (hc : chainsOf s hT ff runtime c) :
     ∀ o ∈ c.wide.args, ∀ k, o = .param (k + 1) →
@@ -245,7 +245,7 @@ theorem site_n0 (s : Setup p slot f g u) {b : Nat} (hb : b < f.blocks.val.length
 
 /-- **`liveExit`.** -/
 theorem live_exit (s : Setup p slot f g u) {external : FullMachine.Exports} {TT : FullSsa.Program}
-    (hT : program (replaceFunction p slot g) external = some TT) (ff : FFacts f) (fu : FUses f)
+    (hT : program (funIndex := none) (replaceFunction p slot g) external = some TT) (ff : FFacts f) (fu : FUses f)
     (total : TransferTotal u) {World : Type} {runtime : Runtime World} (c : ChainSite)
     (hc : chainsOf s hT ff runtime c) :
     ∀ r, BeamcProofs.Sim.SsaToMach.StackMapCheck.Semantics.ProgLive (replaceFunction p slot u)
@@ -301,7 +301,7 @@ theorem live_exit (s : Setup p slot f g u) {external : FullMachine.Exports} {TT 
 
 /-- **`liveFail`.** -/
 theorem live_fail (s : Setup p slot f g u) {external : FullMachine.Exports} {TT : FullSsa.Program}
-    (hT : program (replaceFunction p slot g) external = some TT) (ff : FFacts f) (fu : FUses f)
+    (hT : program (funIndex := none) (replaceFunction p slot g) external = some TT) (ff : FFacts f) (fu : FUses f)
     (total : TransferTotal u) {World : Type} {runtime : Runtime World} (c : ChainSite) (tg : Nat)
     (hc : chainsOf s hT ff runtime c) (hf : c.wide.failBlock = some tg) :
     ∀ r, BeamcProofs.Sim.SsaToMach.StackMapCheck.Semantics.ProgLive (replaceFunction p slot u) ⟨c.m, tg⟩ r →

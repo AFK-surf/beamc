@@ -307,7 +307,7 @@ theorem stitch_programLink_callee {expected : Usize} {functions stitched : Funct
     (run : ssa.program.stitch_lifted_functions expected functions initial newLits =
       ok (.Ok (stitched, pool))) (installed : p.functions = stitched)
     (present : functions.val[original.id.val]? = some original) :
-    ∃ updated pc, (CoreToFullSsa.programLink p).callee original.id = some (updated, pc) ∧
+    ∃ updated pc, (CoreToFullSsa.programLink (funIndex := none) p).callee original.id = some (updated, pc) ∧
       updated = { original with blocks := updated.blocks } := by
   obtain ⟨updated, row, related⟩ := (stitch_lifted_functions_spec run).2.2 _ _ present
   obtain ⟨_, _, _, _, _, rebase⟩ := related
@@ -326,8 +326,8 @@ theorem stitch_programLink_prepared_literal {expected : Usize} {functions stitch
     (preparedPool : prepared.literals = initial) (finalPool : final.literals = pool)
     (records : final.records = prepared.records) (index : Nat)
     (inside : index < initial.val.length) :
-    (CoreToFullSsa.programLink final).literal index =
-      (CoreToFullSsa.programLink prepared).literal index := by
+    (CoreToFullSsa.programLink (funIndex := none) final).literal index =
+      (CoreToFullSsa.programLink (funIndex := none) prepared).literal index := by
   have contents := (stitch_lifted_functions_spec run).2.1
   have extension : final.literals.val = prepared.literals.val ++ newLits.val.flatMap (·.val) := by
     simpa only [finalPool, preparedPool, poolPrefix, List.take_length] using contents

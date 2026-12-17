@@ -121,11 +121,11 @@ theorem absorbed_code_terminator (held : Spliced f preds rows chains)
   rw [place, ← moduleAt, read']
   congr 1
   have substituted := lower_terminator_substitution (f := f) (base := base) (entry := entry)
-    (localEntry := fun _ => none) (link := CoreToFullSsa.programLink input) same.term
+    (localEntry := fun _ => none) (link := CoreToFullSsa.programLink (funIndex := none) input) same.term
   rw [lowered] at substituted
   obtain ⟨mid, midLowered⟩ : ∃ mid, CoreToFullSsa.term f base entry (fun _ => none) out.term
-      (CoreToFullSsa.programLink input) = some mid := by
-    cases h : CoreToFullSsa.term f base entry (fun _ => none) out.term (CoreToFullSsa.programLink input) with
+      (CoreToFullSsa.programLink (funIndex := none) input) = some mid := by
+    cases h : CoreToFullSsa.term f base entry (fun _ => none) out.term (CoreToFullSsa.programLink (funIndex := none) input) with
     | none => rw [h] at substituted; cases substituted
     | some mid => exact ⟨mid, rfl⟩
   simp only [midLowered, Option.map_some, Option.some.injEq] at substituted
@@ -134,7 +134,7 @@ theorem absorbed_code_terminator (held : Spliced f preds rows chains)
       CoreToFullSsa.edge (absorbedFunction chains fs) base entry d args = CoreToFullSsa.edge f base entry d args :=
     edge_congr (absorbed_params rewritten keep) (absorbed_blockPc rewritten base d.val)
   change CoreToFullSsa.term (absorbedFunction chains fs) base entry (fun _ => none)
-    (dropTerm chains out.term) (CoreToFullSsa.programLink (absorbedProgram input fi chains fs)) = some actual
+    (dropTerm chains out.term) (CoreToFullSsa.programLink (funIndex := none) (absorbedProgram input fi chains fs)) = some actual
     at compiled
   have kept (d : ssa.BlockId) (notJump : ∀ target args, blk.term = .Jump target args → target.val ≠ d.val)
       (arm : d.val ∈ MergeBlocksPreds.armTargets blk.term) :
@@ -192,9 +192,9 @@ theorem absorbed_code_terminator (held : Spliced f preds rows chains)
         simp [dropTerm, gone]
       rw [flat] at compiled
       have sameCode : CoreToFullSsa.term (absorbedFunction chains fs) base entry (fun _ => none)
-          (.Jump d { slice := args' }) (CoreToFullSsa.programLink (absorbedProgram input fi chains fs)) =
+          (.Jump d { slice := args' }) (CoreToFullSsa.programLink (funIndex := none) (absorbedProgram input fi chains fs)) =
           CoreToFullSsa.term f base entry (fun _ => none) (.Jump d { slice := args' })
-            (CoreToFullSsa.programLink input) := by
+            (CoreToFullSsa.programLink (funIndex := none) input) := by
         simp only [CoreToFullSsa.term, edges d keep]
       rw [sameCode, midLowered] at compiled
       cases Option.some.inj compiled
@@ -216,9 +216,9 @@ theorem absorbed_code_terminator (held : Spliced f preds rows chains)
       (by rw [hT, MergeBlocksPreds.armTargets_branch]; simp)
     have sameCode : CoreToFullSsa.term (absorbedFunction chains fs) base entry (fun _ => none)
         (dropTerm chains (.Branch cond' yes { slice := ys' } no { slice := ns' }))
-          (CoreToFullSsa.programLink (absorbedProgram input fi chains fs)) =
+          (CoreToFullSsa.programLink (funIndex := none) (absorbedProgram input fi chains fs)) =
         CoreToFullSsa.term f base entry (fun _ => none) (.Branch cond' yes { slice := ys' } no { slice := ns' })
-          (CoreToFullSsa.programLink input) := by
+          (CoreToFullSsa.programLink (funIndex := none) input) := by
       simp only [dropTerm, CoreToFullSsa.term, edges yes keepYes, edges no keepNo]
     rw [sameCode, midLowered] at compiled
     cases Option.some.inj compiled

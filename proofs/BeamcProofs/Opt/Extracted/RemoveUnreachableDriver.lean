@@ -19,8 +19,8 @@ theorem RuEnv.step_site {World : Type} (runtime : Runtime World)
     {layout : RemoveUnreachable.Layout f f'} {hwf : RuProgramWf p fi external}
     {hfi : p.functions.val[fi.val]? = some f}
     {hq : q = { p with functions := p.functions.set fi f' }}
-    {hs : CoreToFullSsa.program p external = some source}
-    {ht : CoreToFullSsa.program q external = some target}
+    {hs : CoreToFullSsa.program (funIndex := none) p external = some source}
+    {ht : CoreToFullSsa.program (funIndex := none) q external = some target}
     (env : RuEnv layout hwf hfi hq hs ht) {s t : State World}
     (rel : env.RuRel s t) : RuEnv.RuStepResult runtime env s t := by
   obtain ⟨frame, stack, process⟩ := rel
@@ -39,8 +39,8 @@ theorem core_refines {World : Type} (runtime : Runtime World)
     (atFn : p.functions.val[fi.val]? = some f)
     (replace : q = { p with functions := p.functions.set fi f' })
     (run : opt.rewrite.remove_unreachable f = ok f')
-    (sourceLink : CoreToFullSsa.program p external = some source)
-    (targetLink : CoreToFullSsa.program q external = some target)
+    (sourceLink : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (targetLink : CoreToFullSsa.program (funIndex := none) q external = some target)
     (call : ExportedCall) (process : Process World) {s t : Point}
     (hs : call.entry source = some s) (ht : call.entry target = some t) :
     ForwardRewrite.Refines runtime source target
@@ -81,8 +81,8 @@ theorem core_hop {World : Type} (runtime : Runtime World)
     (atFn : p.functions.val[fi.val]? = some f)
     (replace : q = { p with functions := p.functions.set fi f' })
     (run : opt.rewrite.remove_unreachable f = ok f')
-    (sourceLink : CoreToFullSsa.program p external = some source)
-    (targetLink : CoreToFullSsa.program q external = some target)
+    (sourceLink : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (targetLink : CoreToFullSsa.program (funIndex := none) q external = some target)
     (call : ExportedCall) (process : Process World) {s t : Point}
     (hs : call.entry source = some s) (ht : call.entry target = some t) :
     Top.SafeHop (FullSsa.step runtime target) (FullSsa.step runtime source)
@@ -118,8 +118,8 @@ theorem ProductionOptStage.ofRemoveUnreachableConcrete {contract : ProgramPassCo
     (run : opt.rewrite.remove_unreachable f = ok f')
     (atFn : p.functions.val[fi.val]? = some f)
     (replace : q = { p with functions := p.functions.set fi f' })
-    (sourceLink : CoreToFullSsa.program p external = some source)
-    (targetLink : CoreToFullSsa.program q external = some target)
+    (sourceLink : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (targetLink : CoreToFullSsa.program (funIndex := none) q external = some target)
     (wf : RuProgramWf p fi external) :
     ProductionOptStage contract source target :=
   .ofRefines (ru_stageBoundary wf atFn replace run sourceLink targetLink)
@@ -134,8 +134,8 @@ theorem ProductionOptStageR.ofRemoveUnreachableConcrete {contract : ProgramPassC
     (run : opt.rewrite.remove_unreachable f = ok f')
     (atFn : p.functions.val[fi.val]? = some f)
     (replace : q = { p with functions := p.functions.set fi f' })
-    (sourceLink : CoreToFullSsa.program p external = some source)
-    (targetLink : CoreToFullSsa.program q external = some target)
+    (sourceLink : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (targetLink : CoreToFullSsa.program (funIndex := none) q external = some target)
     (wf : RuProgramWf p fi external) :
     ProductionOptStageR contract source target :=
   ⟨.ofRemoveUnreachableConcrete run atFn replace sourceLink targetLink wf,
@@ -151,8 +151,8 @@ theorem ProductionOptStageR.ofRemoveUnreachableVerified {contract : ProgramPassC
     (run : opt.rewrite.remove_unreachable f = ok f')
     (atFn : p.functions.val[fi.val]? = some f)
     (replace : q = { p with functions := p.functions.set fi f' })
-    (sourceLink : CoreToFullSsa.program p external = some source)
-    (targetLink : CoreToFullSsa.program q external = some target)
+    (sourceLink : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (targetLink : CoreToFullSsa.program (funIndex := none) q external = some target)
     (verified : BeamcProofs.Opt.Preserve.VerifiedFacts f)
     (idMatchesIndex : ∀ (i : Nat) (g : ssa.SsaFunction), p.functions.val[i]? = some g → g.id.val = i)
     (externalNoMod : ∀ n a pc, external f.mod_atom.val n a = .function pc → False)
@@ -183,8 +183,8 @@ theorem ProductionOptStage.ofRemoveUnreachableVerified {contract : ProgramPassCo
     (run : opt.rewrite.remove_unreachable f = ok f')
     (atFn : p.functions.val[fi.val]? = some f)
     (replace : q = { p with functions := p.functions.set fi f' })
-    (sourceLink : CoreToFullSsa.program p external = some source)
-    (targetLink : CoreToFullSsa.program q external = some target)
+    (sourceLink : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (targetLink : CoreToFullSsa.program (funIndex := none) q external = some target)
     (verified : BeamcProofs.Opt.Preserve.VerifiedFacts f)
     (idMatchesIndex : ∀ (i : Nat) (g : ssa.SsaFunction), p.functions.val[i]? = some g → g.id.val = i)
     (externalNoMod : ∀ n a pc, external f.mod_atom.val n a = .function pc → False)

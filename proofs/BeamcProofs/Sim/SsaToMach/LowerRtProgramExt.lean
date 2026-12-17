@@ -50,7 +50,7 @@ theorem stripWaitNextKept : StripWaitNextKept := by
 /-- Every export row naming a function of `q` has that function's parameter count as its arity
 (what `lower_rt.export_rows_arity` checks in the certified build). -/
 def ExportArity (q : ssa.SsaProgram) : Prop :=
-  ∀ m n a id, (programLink q).exportId m n a = some id →
+  ∀ m n a id, (programLink (funIndex := none) q).exportId m n a = some id →
     ∀ g, q.functions.val[id.val]? = some g → a = g.param_types.val.length
 
 /-- **The check-moving stages of one function** (L2 `insert_cycle_reductions`, L3
@@ -137,11 +137,11 @@ theorem certified_step {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSs
       rw [uid]; exact fid
     · rw [List.getElem?_set_ne (Ne.symm e)] at hj
       exact ids j h hj
-  have exportArity : ∀ m n a id, (programLink (BeamcProofs.Opt.Extracted.Pipeline.replaceFunction q i u)).exportId m n a = some id →
+  have exportArity : ∀ m n a id, (programLink (funIndex := none) (BeamcProofs.Opt.Extracted.Pipeline.replaceFunction q i u)).exportId m n a = some id →
       id.val = u.id.val → a = f.param_types.val.length := by
     intro m n a id found same
     rw [programLink_exportId] at found
-    have found' : (programLink q).exportId m n a = some id := by
+    have found' : (programLink (funIndex := none) q).exportId m n a = some id := by
       rw [programLink_exportId]; exact found
     have : id.val = i.val := by rw [same, uid]; exact fid
     exact rows m n a id found' f (by rw [this]; exact at_)
@@ -265,7 +265,7 @@ theorem prefixed_tables {p : ssa.SsaProgram} {gs : List ssa.SsaFunction}
     rw [e]; exact ids j _ (List.getElem?_eq_getElem hj)
   · obtain ⟨hj, -, e⟩ := at_ id.val g hg
     rw [e]
-    have found' : (programLink p).exportId m n a = some id := by
+    have found' : (programLink (funIndex := none) p).exportId m n a = some id := by
       rw [programLink_exportId] at found ⊢; exact found
     exact rows m n a id found' _ (List.getElem?_eq_getElem hj)
 

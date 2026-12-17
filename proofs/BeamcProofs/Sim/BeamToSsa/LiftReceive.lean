@@ -95,7 +95,7 @@ the mailbox. The two machines agree on the event, return, and retained mailbox. 
 theorem production_selective_receive :
     lift_program beamProgram = ok (.Ok compiledProgram) ∧
     LiftGuard.projectSource linkage beamModule [] = some (.reference source) ∧
-    LiftSsaExt.program compiledProgram external = some target ∧
+    LiftSsaExt.program (funIndex := none) compiledProgram external = some target ∧
     source.exports 31 32 0 = .function 2 ∧ target.tables.exports 31 32 0 = .function 0 ∧
     ∀ hit, ScanResult (LiftGuard.sourceStep runtime (.reference source)) 2 hit ∧
       ScanResult (LiftSsaExt.step runtime target) 0 hit := by

@@ -37,7 +37,7 @@ theorem installed_reference_value_facts
     {fi : Usize} {f : ssa.SsaFunction} {base : Nat} {code : ReferenceFunctionCode program f base}
     (atFunction : core.functions.val[fi.val]? = some f)
     (placed : InstalledCodePlacement core f base)
-    (resolver : code.resolve = fun _ => none) (link : code.link = CoreToFullSsa.programLink core)
+    (resolver : code.resolve = fun _ => none) (link : code.link = CoreToFullSsa.programLink (funIndex := none) core)
     (indexed : ∀ {index : Nat} {fn : ssa.SsaFunction}, core.functions.val[index]? = some fn → fn.id.val = index)
     (sound : ∀ {state}, ProgramReachable runtime program state →
       Nonempty (InstalledActivation core facts runtime program state)) :
@@ -63,7 +63,7 @@ theorem installed_reference_value_facts
 theorem installed_reference_return_facts
     {fi : Usize} {f : ssa.SsaFunction} {base : Nat} {code : ReferenceFunctionCode program f base}
     (placed : InstalledCodePlacement core f base)
-    (resolver : code.resolve = fun _ => none) (link : code.link = CoreToFullSsa.programLink core)
+    (resolver : code.resolve = fun _ => none) (link : code.link = CoreToFullSsa.programLink (funIndex := none) core)
     (verified : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (sound : ∀ {state}, ProgramReachable runtime program state →
       Nonempty (InstalledActivation core facts runtime program state)) :

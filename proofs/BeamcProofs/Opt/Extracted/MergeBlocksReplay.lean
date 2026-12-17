@@ -66,8 +66,8 @@ noncomputable def mergeLinked {input : ssa.SsaProgram} {fi : Usize} {f fs : ssa.
     (sourceAt : input.functions.val[fi.val]? = some f)
     (sameHeader : fs = { f with blocks := fs.blocks })
     (rewritten : RewrittenBlocks resolved f.blocks fs.blocks) (external : Exports)
-    (before : CoreToFullSsa.program input external = some source)
-    (after : CoreToFullSsa.program (absorbedProgram input fi chains fs)
+    (before : CoreToFullSsa.program (funIndex := none) input external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) (absorbedProgram input fi chains fs)
       ((absorbedEdit (chains := chains) sourceAt sameHeader rewritten).pcLayout.exports external) = some target)
     (entries : ReferenceExternalEntries input external) :
     LinkedReference (absorbedEdit (chains := chains) sourceAt sameHeader rewritten) source target :=
@@ -95,8 +95,8 @@ variable {World : Type} {runtime : Runtime World} {preds : alloc.vec.Vec U32} {r
 
 /-- **The in-place step.** Each source step of a related pair is matched by
 exactly one target step. -/
-theorem merge_kept_step (before : CoreToFullSsa.program input external = some source)
-    (after : CoreToFullSsa.program (absorbedProgram input fi chains fs)
+theorem merge_kept_step (before : CoreToFullSsa.program (funIndex := none) input external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) (absorbedProgram input fi chains fs)
       ((mergeEdit).pcLayout.exports external) = some target)
     (entries : ReferenceExternalEntries input external) (held : Spliced f preds rows chains) (counted : opt.rewrite.pred_counts f = ok preds)
     (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
@@ -228,8 +228,8 @@ theorem merge_kept_step (before : CoreToFullSsa.program input external = some so
     intro operand _
     exact (relation.frame.registers.read (operand := operand) (fun slot _ => by rw [allLive])).symm
 
-theorem merge_replay (before : CoreToFullSsa.program input external = some source)
-    (after : CoreToFullSsa.program (absorbedProgram input fi chains fs)
+theorem merge_replay (before : CoreToFullSsa.program (funIndex := none) input external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) (absorbedProgram input fi chains fs)
       ((mergeEdit).pcLayout.exports external) = some target)
     (entries : ReferenceExternalEntries input external) (held : Spliced f preds rows chains)
     (counted : opt.rewrite.pred_counts f = ok preds)
@@ -261,12 +261,12 @@ theorem merge_absorbed_certified {World : Type} (runtime : Runtime World) {input
     (own : opt.rewrite.apply_subst f plan.table.slice = ok (fs, resolved))
     (rewritten : RewrittenBlocks resolved f.blocks fs.blocks)
     (sourceAt : input.functions.val[fi.val]? = some f)
-    (before : CoreToFullSsa.program input external = some source)
+    (before : CoreToFullSsa.program (funIndex := none) input external = some source)
     (entries : ReferenceExternalEntries input external)
     (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     (entered : EntryReadable input source f) :
-    ∃ target : Program, CoreToFullSsa.program (absorbedProgram input fi chains fs) external = some target ∧
+    ∃ target : Program, CoreToFullSsa.program (funIndex := none) (absorbedProgram input fi chains fs) external = some target ∧
       ReplayCertified runtime source target := by
   have sameHeader := (RewriteSubst.apply_subst_rows own).2.1
   let edit' := absorbedEdit (chains := chains) sourceAt sameHeader rewritten
@@ -312,12 +312,12 @@ theorem merge_absorbed_sound {World : Type} (runtime : Runtime World) {input : s
     (own : opt.rewrite.apply_subst f plan.table.slice = ok (fs, resolved))
     (rewritten : RewrittenBlocks resolved f.blocks fs.blocks)
     (sourceAt : input.functions.val[fi.val]? = some f)
-    (before : CoreToFullSsa.program input external = some source)
+    (before : CoreToFullSsa.program (funIndex := none) input external = some source)
     (entries : ReferenceExternalEntries input external)
     (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     (entered : EntryReadable input source f) :
-    ∃ target : Program, CoreToFullSsa.program (absorbedProgram input fi chains fs) external = some target ∧
+    ∃ target : Program, CoreToFullSsa.program (funIndex := none) (absorbedProgram input fi chains fs) external = some target ∧
       ProgramPipelineSound runtime source target := by
   obtain ⟨target, lowered, certified⟩ := merge_absorbed_certified runtime run plan held bindings applied own rewritten sourceAt before entries accepted fits edgesFit entered
   exact ⟨target, lowered, certified.sound⟩
@@ -330,7 +330,7 @@ theorem merge_blocks_absorbed_sound {World : Type} (runtime : Runtime World) {in
     {fi : Usize} {f output : ssa.SsaFunction} {count : U32} {external : Exports} {source : Program}
     (run : opt.rewrite.merge_blocks f = ok (count, output)) (merged : 0#u32 < count)
     (sourceAt : input.functions.val[fi.val]? = some f)
-    (before : CoreToFullSsa.program input external = some source)
+    (before : CoreToFullSsa.program (funIndex := none) input external = some source)
     (entries : ReferenceExternalEntries input external)
     (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
@@ -338,7 +338,7 @@ theorem merge_blocks_absorbed_sound {World : Type} (runtime : Runtime World) {in
     ∃ (plan : MergeBlocks.Output f output count) (chains : Nat → List Nat) (fs : ssa.SsaFunction)
       (target : Program),
       Spliced fs plan.preds output.blocks chains ∧
-      CoreToFullSsa.program (absorbedProgram input fi chains fs) external = some target ∧
+      CoreToFullSsa.program (funIndex := none) (absorbedProgram input fi chains fs) external = some target ∧
       ProgramPipelineSound runtime source target := by
   obtain ⟨plan⟩ := MergeBlocks.production_output run
   obtain ⟨chains, held, bindings⟩ := MergeBlocks.Output.spliced_bindings plan accepted fits

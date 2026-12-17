@@ -112,12 +112,12 @@ theorem named_entry_placement {core : ssa.SsaProgram} {id : ssa.FuncId} {m pc : 
 
 private theorem fold_named_entry_code
     {core : ssa.SsaProgram} {external : Exports} {program : Program}
-    {id : ssa.FuncId} {m pc : Nat} (built : CoreToFullSsa.program core external = some program)
+    {id : ssa.FuncId} {m pc : Nat} (built : CoreToFullSsa.program (funIndex := none) core external = some program)
     (indexed : ∀ {index : Nat} {f : ssa.SsaFunction}, core.functions.val[index]? = some f → f.id.val = index)
     (found : findEntry (moduleLayout core m) id = some pc) :
     ∃ (f : ssa.SsaFunction) (code : ReferenceFunctionCode program f pc),
       core.functions.val[id.val]? = some f ∧ f.mod_atom.val = m ∧
-      code.resolve = (fun _ => none) ∧ code.link = CoreToFullSsa.programLink core ∧ InstalledCodePlacement core f pc := by
+      code.resolve = (fun _ => none) ∧ code.link = CoreToFullSsa.programLink (funIndex := none) core ∧ InstalledCodePlacement core f pc := by
   obtain ⟨f, atFunction, moduleAt, placed⟩ := named_entry_placement indexed found
   obtain ⟨code, resolver, link⟩ := linked_reference_function_at built
     (List.mem_of_getElem? atFunction) placed
@@ -126,11 +126,11 @@ private theorem fold_named_entry_code
 theorem fold_direct_code
     {core : ssa.SsaProgram} {external : Exports} {program : Program}
     {id : ssa.FuncId} {f : ssa.SsaFunction} {pc : Nat}
-    (built : CoreToFullSsa.program core external = some program)
+    (built : CoreToFullSsa.program (funIndex := none) core external = some program)
     (indexed : ∀ {index : Nat} {f : ssa.SsaFunction}, core.functions.val[index]? = some f → f.id.val = index)
-    (found : (CoreToFullSsa.programLink core).callee id = some (f, pc)) :
+    (found : (CoreToFullSsa.programLink (funIndex := none) core).callee id = some (f, pc)) :
     ∃ code : ReferenceFunctionCode program f pc,
-      code.resolve = (fun _ => none) ∧ code.link = CoreToFullSsa.programLink core ∧ InstalledCodePlacement core f pc := by
+      code.resolve = (fun _ => none) ∧ code.link = CoreToFullSsa.programLink (funIndex := none) core ∧ InstalledCodePlacement core f pc := by
   change (do
     let candidate ← core.functions.val[id.val]?
     if candidate.id.val ≠ id.val then none else
@@ -149,12 +149,12 @@ theorem fold_direct_code
 theorem fold_closure_code
     {core : ssa.SsaProgram} {external : Exports} {program : Program}
     {entry : LocalFunEntry} {m id : Nat}
-    (built : CoreToFullSsa.program core external = some program)
+    (built : CoreToFullSsa.program (funIndex := none) core external = some program)
     (indexed : ∀ {index : Nat} {f : ssa.SsaFunction}, core.functions.val[index]? = some f → f.id.val = index)
     (resolved : program.funs m id = some entry) :
     ∃ (f : ssa.SsaFunction) (code : ReferenceFunctionCode program f entry.pc),
       core.functions.val[id]? = some f ∧ f.mod_atom.val = m ∧
-      code.resolve = (fun _ => none) ∧ code.link = CoreToFullSsa.programLink core ∧ InstalledCodePlacement core f entry.pc ∧ FactRoot core id := by
+      code.resolve = (fun _ => none) ∧ code.link = CoreToFullSsa.programLink (funIndex := none) core ∧ InstalledCodePlacement core f entry.pc ∧ FactRoot core id := by
   obtain ⟨f, atFunction, named, moduleAt, _, address, creator, belongs, row, atRow, dst, free, declared, _⟩ :=
     fold_linked_closure_declared built resolved
   obtain ⟨found, code, foundAt, _, resolver, link, placed⟩ := fold_named_entry_code built indexed address
@@ -166,14 +166,14 @@ theorem fold_closure_code
 /-- A compiled export lookup supplies the exact function-table row and
 its reference code. The fact checker indexes the same declared function. -/
 theorem fold_export_code {core : ssa.SsaProgram} {external : Exports} {program : Program}
-    {m n arity pc : Nat} (built : CoreToFullSsa.program core external = some program)
+    {m n arity pc : Nat} (built : CoreToFullSsa.program (funIndex := none) core external = some program)
     (closed : FoldExternalEntries core external)
     (indexed : ∀ {index : Nat} {f : ssa.SsaFunction}, core.functions.val[index]? = some f → f.id.val = index)
     (resolved : program.exports m n arity = .function pc) :
     ∃ (id : ssa.FuncId) (f : ssa.SsaFunction) (code : ReferenceFunctionCode program f pc),
-      (CoreToFullSsa.programLink core).exportId m n arity = some id ∧
+      (CoreToFullSsa.programLink (funIndex := none) core).exportId m n arity = some id ∧
       core.functions.val[id.val]? = some f ∧ f.mod_atom.val = m ∧
-      code.resolve = (fun _ => none) ∧ code.link = CoreToFullSsa.programLink core ∧ InstalledCodePlacement core f pc ∧ FactRoot core id.val := by
+      code.resolve = (fun _ => none) ∧ code.link = CoreToFullSsa.programLink (funIndex := none) core ∧ InstalledCodePlacement core f pc ∧ FactRoot core id.val := by
   obtain ⟨_, _, _, id, declared, _, _, _, nameAt⟩ := fold_linked_export_declared built closed resolved
   have exportAt := resolved
   rw [reference_export_table built] at exportAt
@@ -200,7 +200,7 @@ theorem FoldEntryShapes.export_width
     {core : ssa.SsaProgram} {program : Program} {f : ssa.SsaFunction}
     {m n a pc : Nat} {id : ssa.FuncId} {code : ReferenceFunctionCode program f pc}
     (shapes : FoldEntryShapes core)
-    (named : (CoreToFullSsa.programLink core).exportId m n a = some id)
+    (named : (CoreToFullSsa.programLink (funIndex := none) core).exportId m n a = some id)
     (located : core.functions.val[id.val]? = some f) :
     a = code.entry.params.val.length := by
   rw [CoreToFullSsa.programLink_exportId] at named
@@ -221,7 +221,7 @@ valid at the exact reachable entry without a separate runtime premise. -/
 theorem installed_export_root {core : ssa.SsaProgram} {external : Exports}
     {program : Program} {facts : opt.facts.Facts} {call : ExportedCall}
     {process : Process World} {point : Point}
-    (built : CoreToFullSsa.program core external = some program)
+    (built : CoreToFullSsa.program (funIndex := none) core external = some program)
     (closed : FoldExternalEntries core external)
     (indexed : ∀ {index : Nat} {f : ssa.SsaFunction}, core.functions.val[index]? = some f → f.id.val = index)
     (installed : StableInstalledFacts core facts)
@@ -229,9 +229,9 @@ theorem installed_export_root {core : ssa.SsaProgram} {external : Exports}
     ∃ (id : ssa.FuncId) (f : ssa.SsaFunction) (code : ReferenceFunctionCode program f point.pc)
       (table : alloc.vec.Vec witness.ValFact), core.functions.val[id.val]? = some f ∧
       facts.vals.val[id.val]? = some table ∧ f.mod_atom.val = point.modAtom ∧
-      code.resolve = (fun _ => none) ∧ code.link = CoreToFullSsa.programLink core ∧ InstalledCodePlacement core f point.pc ∧
+      code.resolve = (fun _ => none) ∧ code.link = CoreToFullSsa.programLink (funIndex := none) core ∧ InstalledCodePlacement core f point.pc ∧
       FactLive core facts id.val ∧
-      (CoreToFullSsa.programLink core).exportId call.modAtom call.funAtom call.args.length = some id ∧
+      (CoreToFullSsa.programLink (funIndex := none) core).exportId call.modAtom call.funAtom call.args.length = some id ∧
       ScopedFacts code table.deref point.pc (State.initial point process call.args).frame.regs := by
   have lookup := entered
   unfold ExportedCall.entry at lookup

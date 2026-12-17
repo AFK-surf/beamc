@@ -12,7 +12,7 @@ carries a `PreemptionCertificate` on `reachableLocalStep`, discharging the
 preemption obligation of `StageProgress` with zero extra premises. -/
 noncomputable def preemption_of_core_lowering {World : Type} {core : ssa.SsaProgram}
     {external : Exports} {target : FullSsa.Program}
-    (lowered : CoreToFullSsa.program core external = some target)
+    (lowered : CoreToFullSsa.program (funIndex := none) core external = some target)
     (runtime : Runtime World) :
     PreemptionCertificate (reachableLocalStep runtime target) :=
   Gvn.reference_preemption lowered runtime
@@ -38,11 +38,11 @@ theorem StageBoundary.ofPcLayout {source target : FullSsa.Program} (layout : PcL
 exported call availability agree. -/
 theorem StageBoundary.ofCorePrograms {p q : ssa.SsaProgram} {extP extQ : Exports}
     {source target : FullSsa.Program}
-    (lowerP : CoreToFullSsa.program p extP = some source)
-    (lowerQ : CoreToFullSsa.program q extQ = some target)
+    (lowerP : CoreToFullSsa.program (funIndex := none) p extP = some source)
+    (lowerQ : CoreToFullSsa.program (funIndex := none) q extQ = some target)
     (hAtoms : q.atom_table = p.atom_table)
-    (hSigs : funSignatures (CoreToFullSsa.programLink q).funs =
-      funSignatures (CoreToFullSsa.programLink p).funs)
+    (hSigs : funSignatures (CoreToFullSsa.programLink (funIndex := none) q).funs =
+      funSignatures (CoreToFullSsa.programLink (funIndex := none) p).funs)
     (hExports : ∀ call : ExportedCall, (call.entry target).isSome = (call.entry source).isSome) :
     StageBoundary source target where
   exports := hExports
@@ -56,7 +56,7 @@ theorem StageBoundary.ofCorePrograms {p q : ssa.SsaProgram} {extP extQ : Exports
 lowered target program, leaving only the `infinite` obligation. -/
 theorem StageProgress.ofCoreLowering {contract : ProgramPassContract}
     {core : ssa.SsaProgram} {external : Exports} {source target : FullSsa.Program}
-    (lowered : CoreToFullSsa.program core external = some target)
+    (lowered : CoreToFullSsa.program (funIndex := none) core external = some target)
     (infinite : ∀ {World : Type} (runtime : Runtime World),
       contract runtime → source.RuntimeLinked runtime →
       ∀ (call : ExportedCall) (process : Process World) {t s : Point},
@@ -84,7 +84,7 @@ automatically discharges `preemption` from `CoreToFullSsa.program` lowering and
 lifts any `PairedStepProgress` witness directly to `StageProgress`. -/
 theorem StageProgress.ofCoreLoweringPaired {contract : ProgramPassContract}
     {core : ssa.SsaProgram} {external : Exports} {source target : FullSsa.Program}
-    (lowered : CoreToFullSsa.program core external = some target)
+    (lowered : CoreToFullSsa.program (funIndex := none) core external = some target)
     (progress : ∀ {World : Type} (runtime : Runtime World),
       contract runtime → source.RuntimeLinked runtime →
       ∀ (call : ExportedCall) (process : Process World) {t s : Point},

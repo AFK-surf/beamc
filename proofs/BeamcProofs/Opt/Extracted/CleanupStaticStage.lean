@@ -124,11 +124,11 @@ structure StaticFrame (p : ssa.SsaProgram) (fi : Usize) {f output : ssa.SsaFunct
   prunedAgainCode : Program
   firstSweepCode : Program
   lastSweepCode : Program
-  prunedLowered : CoreToFullSsa.program (replaceFunction p fi stages.firstPrune) external = some prunedCode
-  mergedLowered : CoreToFullSsa.program (replaceFunction p fi stages.merged) external = some mergedCode
-  prunedAgainLowered : CoreToFullSsa.program (replaceFunction p fi stages.secondPrune) external = some prunedAgainCode
-  firstSweepLowered : CoreToFullSsa.program (replaceFunction p fi stages.firstSweep) external = some firstSweepCode
-  lastSweepLowered : CoreToFullSsa.program (replaceFunction p fi output) external = some lastSweepCode
+  prunedLowered : CoreToFullSsa.program (funIndex := none) (replaceFunction p fi stages.firstPrune) external = some prunedCode
+  mergedLowered : CoreToFullSsa.program (funIndex := none) (replaceFunction p fi stages.merged) external = some mergedCode
+  prunedAgainLowered : CoreToFullSsa.program (funIndex := none) (replaceFunction p fi stages.secondPrune) external = some prunedAgainCode
+  firstSweepLowered : CoreToFullSsa.program (funIndex := none) (replaceFunction p fi stages.firstSweep) external = some firstSweepCode
+  lastSweepLowered : CoreToFullSsa.program (funIndex := none) (replaceFunction p fi output) external = some lastSweepCode
   firstPrune : f ≠ stages.firstPrune → PruneFrame p f
   merge : stages.firstPrune ≠ stages.merged →
     MergeFrame (replaceFunction p fi stages.firstPrune) stages.firstPrune prunedCode
@@ -161,8 +161,8 @@ def ValidatedStep (p : ssa.SsaProgram) (fi : Usize) (f g : ssa.SsaFunction) (ext
     Prop :=
   opt_verify.validate_same_cfg f g = ok opt_verify.VALID →
     ∀ (contract : ProgramPassContract) (mid target : Program),
-      CoreToFullSsa.program (replaceFunction p fi f) external = some mid →
-      CoreToFullSsa.program (replaceFunction p fi g) external = some target →
+      CoreToFullSsa.program (funIndex := none) (replaceFunction p fi f) external = some mid →
+      CoreToFullSsa.program (funIndex := none) (replaceFunction p fi g) external = some target →
       ProductionOptStageR contract mid target
 
 /-- An unchanged step needs no validator. -/
@@ -206,8 +206,8 @@ private theorem prune_stage {contract : ProgramPassContract}
     {p : ssa.SsaProgram} {fi : Usize} {f g : ssa.SsaFunction} {external : Exports}
     {source target : Program} (selected : p.functions.val[fi.val]? = some f)
     (run : opt.rewrite.remove_unreachable f = ok g)
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program (replaceFunction p fi g) external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) (replaceFunction p fi g) external = some target)
     (outside : ∀ m n a pc, external m n a ≠ .function pc)
     (facts : BeamcProofs.Opt.Preserve.VerifiedFacts f)
     (checked : f ≠ g → PruneFrame p f) : ProductionOptStageR contract source target := by
@@ -227,8 +227,8 @@ private theorem merge_stage {contract : ProgramPassContract}
     {p : ssa.SsaProgram} {fi : Usize} {f g : ssa.SsaFunction} {count : U32} {external : Exports}
     {source target : Program} (selected : p.functions.val[fi.val]? = some f)
     (run : opt.rewrite.merge_blocks f = ok (count, g))
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program (replaceFunction p fi g) external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) (replaceFunction p fi g) external = some target)
     (entries : ReferenceExternalEntries p external)
     (facts : BeamcProofs.Opt.Preserve.VerifiedFacts f)
     (rows : BeamcProofs.Opt.Preserve.RowsFit f.blocks.val)
@@ -246,8 +246,8 @@ private theorem sweep_stage {contract : ProgramPassContract}
     {p : ssa.SsaProgram} {fi : Usize} {f g : ssa.SsaFunction} {external : Exports}
     {source target : Program} (selected : p.functions.val[fi.val]? = some f)
     (run : opt.rewrite.dce f = ok g)
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program (replaceFunction p fi g) external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) (replaceFunction p fi g) external = some target)
     (entries : ReferenceExternalEntries p external)
     (outside : ∀ m n a pc, external m n a ≠ .function pc)
     (facts : BeamcProofs.Opt.Preserve.VerifiedFacts f)
@@ -289,8 +289,8 @@ theorem ProductionOptStageR.ofCleanupExecution {contract : ProgramPassContract}
     {external : Exports} {source target : Program}
     (phases : Cleanup.Execution f output)
     (selected : p.functions.val[fi.val]? = some f)
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program (replaceFunction p fi output) external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) (replaceFunction p fi output) external = some target)
     (outside : ∀ m n a pc, external m n a ≠ .function pc)
     (data : Cleanup.StaticInput p fi phases external source) :
     ProductionOptStageR contract source target := by
@@ -331,8 +331,8 @@ theorem ProductionOptStageR.ofCleanupStatic {contract : ProgramPassContract}
     {external : Exports} {source target : Program}
     (run : opt.rewrite.cleanup f = ok output)
     (selected : p.functions.val[fi.val]? = some f)
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program (replaceFunction p fi output) external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) (replaceFunction p fi output) external = some target)
     (outside : ∀ m n a pc, external m n a ≠ .function pc)
     (checked : ∀ phases : Cleanup.Execution f output, Cleanup.StaticInput p fi phases external source) :
     ProductionOptStageR contract source target := by
@@ -346,8 +346,8 @@ theorem ProductionOptStageR.ofScheduledCleanupExecution {contract : ProgramPassC
     {external : Exports} {source target : Program}
     (steps : Cleanup.ScheduledExecution f output)
     (selected : p.functions.val[fi.val]? = some f)
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program (replaceFunction p fi output) external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) (replaceFunction p fi output) external = some target)
     (outside : ∀ m n a pc, external m n a ≠ .function pc)
     (data : Cleanup.ScheduledInput p fi steps external source) :
     ProductionOptStageR contract source target := by
@@ -371,8 +371,8 @@ theorem ProductionOptStageR.ofScheduledCleanupStatic {contract : ProgramPassCont
     {external : Exports} {source target : Program}
     (run : ValidatedSteps.CleansTo f output)
     (selected : p.functions.val[fi.val]? = some f)
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program (replaceFunction p fi output) external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) (replaceFunction p fi output) external = some target)
     (outside : ∀ m n a pc, external m n a ≠ .function pc)
     (checked : ∀ run : Cleanup.ScheduledExecution f output,
       Cleanup.ScheduledInput p fi run external source) :
@@ -385,8 +385,8 @@ theorem ProductionOptStage.ofCleanupExecution {contract : ProgramPassContract}
     {external : Exports} {source target : Program}
     (phases : Cleanup.Execution f output)
     (selected : p.functions.val[fi.val]? = some f)
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program (replaceFunction p fi output) external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) (replaceFunction p fi output) external = some target)
     (outside : ∀ m n a pc, external m n a ≠ .function pc)
     (data : Cleanup.StaticInput p fi phases external source) :
     ProductionOptStage contract source target :=
@@ -397,8 +397,8 @@ theorem ProductionOptStage.ofCleanupStatic {contract : ProgramPassContract}
     {external : Exports} {source target : Program}
     (run : opt.rewrite.cleanup f = ok output)
     (selected : p.functions.val[fi.val]? = some f)
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program (replaceFunction p fi output) external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) (replaceFunction p fi output) external = some target)
     (outside : ∀ m n a pc, external m n a ≠ .function pc)
     (checked : ∀ phases : Cleanup.Execution f output, Cleanup.StaticInput p fi phases external source) :
     ProductionOptStage contract source target :=
@@ -409,8 +409,8 @@ theorem ProductionOptStage.ofScheduledCleanupExecution {contract : ProgramPassCo
     {external : Exports} {source target : Program}
     (steps : Cleanup.ScheduledExecution f output)
     (selected : p.functions.val[fi.val]? = some f)
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program (replaceFunction p fi output) external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) (replaceFunction p fi output) external = some target)
     (outside : ∀ m n a pc, external m n a ≠ .function pc)
     (data : Cleanup.ScheduledInput p fi steps external source) :
     ProductionOptStage contract source target :=
@@ -422,8 +422,8 @@ theorem ProductionOptStage.ofScheduledCleanupStatic {contract : ProgramPassContr
     {external : Exports} {source target : Program}
     (run : ValidatedSteps.CleansTo f output)
     (selected : p.functions.val[fi.val]? = some f)
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program (replaceFunction p fi output) external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) (replaceFunction p fi output) external = some target)
     (outside : ∀ m n a pc, external m n a ≠ .function pc)
     (checked : ∀ run : Cleanup.ScheduledExecution f output,
       Cleanup.ScheduledInput p fi run external source) :

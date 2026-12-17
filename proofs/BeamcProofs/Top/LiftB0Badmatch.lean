@@ -168,7 +168,7 @@ prefix and the appended rows, and the target point past them fetches the linked 
 (`closed_appended_target` for any number of appended rows). -/
 theorem closed_rows_target {core : ssa.SsaProgram} [LiftMixed.ProgOf core] {s t : Frame}
     (site : FramePlacement core s t)
-    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program (funIndex := none) core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {skip stop : Usize} {after : FnLift} {term : ssa.SsaTerm} {extra : List ssa.SsaInstr} {final : ssa.SsaBlock}
@@ -180,7 +180,7 @@ theorem closed_rows_target {core : ssa.SsaProgram} [LiftMixed.ProgOf core] {s t 
     (finalTerm : final.term = term)
     (fixed : ∀ map : Slice U32, ssa.verify.remap_term term map = ok term) :
     site.original.instrs.val = site.prefixRow.instrs.val ++ extra ∧
-    ∃ tail, LiftSsaExt.termBlock site.fn site.base site.entry.params.val term (CoreToFullSsa.programLink core) =
+    ∃ tail, LiftSsaExt.termBlock site.fn site.base site.entry.params.val term (CoreToFullSsa.programLink (funIndex := none) core) =
         some tail ∧ program.fetch { t.point with pc := t.point.pc + extra.length } = some tail := by
   have bounded : site.lifted.emitted.blocks.val.length < 2 ^ 32 := by
     have := fits
@@ -261,7 +261,7 @@ theorem badmatch_stop {runtime : Runtime World} {folded : LiftGuard.SourceProgra
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {external : Exports}
     {s t : State World}
     (site : FramePlacement core s.frame t.frame)
-    (projected : LiftSsaExt.program core external = some program)
+    (projected : LiftSsaExt.program (funIndex := none) core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (rowsFit : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     (agree : StatesAgree core program s t)
@@ -393,11 +393,11 @@ theorem badmatch_stop {runtime : Runtime World} {folded : LiftGuard.SourceProgra
       some (.MakeTuple d ret false) := by
     rw [rawBody]; simp
   have constLowered : CoreToFullSsa.instr site.fn site.base site.entry.params.val
-      (.ConstAtom tv beamc_core.abi.ATOM_BADMATCH) (CoreToFullSsa.programLink core) =
+      (.ConstAtom tv beamc_core.abi.ATOM_BADMATCH) (CoreToFullSsa.programLink (funIndex := none) core) =
       some (.prim ⟨.move, [.constant (.atom beamc_core.abi.ATOM_BADMATCH.val)],
         [CoreToFullSsa.slot site.entry.params.val tv], none⟩) := rfl
   have tupleLowered : CoreToFullSsa.instr site.fn site.base site.entry.params.val
-      (.MakeTuple d ret false) (CoreToFullSsa.programLink core) =
+      (.MakeTuple d ret false) (CoreToFullSsa.programLink (funIndex := none) core) =
       some (.prim ⟨.makeTuple, ret.val.map (CoreToFullSsa.operand site.entry.params.val),
         [CoreToFullSsa.slot site.entry.params.val d], none⟩) := rfl
   obtain ⟨constBody, constTranslated, constAt⟩ := site.fetch_data_instruction projected

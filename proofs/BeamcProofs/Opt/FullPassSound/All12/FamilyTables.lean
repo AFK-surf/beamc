@@ -19,7 +19,7 @@ open Spec FullMachine
 /-- Every export row names a function whose parameter count is the row's
 arity. -/
 def ExportRowsArity (p : ssa.SsaProgram) : Prop :=
-  ∀ m n a id, (Extracted.CoreToFullSsa.programLink p).exportId m n a = some id →
+  ∀ m n a id, (Extracted.CoreToFullSsa.programLink (funIndex := none) p).exportId m n a = some id →
     ∀ g, p.functions.val[id.val]? = some g → a = g.param_types.val.length
 
 /-- The external resolver places no function in a module of the program. -/
@@ -89,7 +89,7 @@ theorem SameHeaders.external {p q : ssa.SsaProgram} (same : SameHeaders p q) {ex
 /-- The export rows that name one index carry the parameter count of the
 function there. -/
 theorem ExportRowsArity.at {p : ssa.SsaProgram} (rows : ExportRowsArity p) (fi : Usize) :
-    ∀ m n a id, (Extracted.CoreToFullSsa.programLink p).exportId m n a = some id →
+    ∀ m n a id, (Extracted.CoreToFullSsa.programLink (funIndex := none) p).exportId m n a = some id →
       id.val = fi.val → ∀ g, p.functions.val[fi.val]? = some g → a = g.param_types.val.length := by
   intro m n a id named same g row
   rw [← same] at row

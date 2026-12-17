@@ -142,13 +142,13 @@ theorem binary_replay_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.S
       .control (.retMany [operand replayed]), .control (.retMany [operand onMiss])].map
         LiftSsaExt.Block.reference).toArray
     ∃ tables rows,
-      LiftSsaExt.program core external = some (.extended tables rows) ∧
+      LiftSsaExt.program (funIndex := none) core external = some (.extended tables rows) ∧
       LinkedFunctionRows core ∧ rows f.mod_atom.val = code := by
   intro core operand slot readRow code
   let entry := replayEntry b unit input context size saved first replayed
   let miss := replayMiss onMiss
   let fn := replayFunction f b unit input context size saved first replayed onMiss
-  let link := CoreToFullSsa.programLink core
+  let link := CoreToFullSsa.programLink (funIndex := none) core
   let initRow : FullSsa.Block := .prim ⟨.bsStartMatch, [operand input], [slot context], some 6⟩
   let savedRow : FullSsa.Block := .prim ⟨.bsGetPosition, [operand context], [slot saved], none⟩
   let seekRow : FullSsa.Block := .prim ⟨.bsSetPosition, [operand context, operand saved], [], none⟩

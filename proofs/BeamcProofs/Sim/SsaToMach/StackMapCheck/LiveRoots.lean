@@ -71,7 +71,7 @@ private abbrev returnCallM {World : Type} := @BeamcProofs.Spec.FullMachine.retur
 /-- Erasing every frame's dead registers keeps the relation, for a reachable state. -/
 theorem StateRel.eraseAll_reachable {core : ssa.SsaProgram} {external : Exports}
     {code : FullSsa.Program} {runtime : Runtime World} {s : State World}
-    (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program core external = some code)
+    (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program (funIndex := none) core external = some code)
     (reached : ProgramReachable runtime code s) : StateRel core s (LiveStep.eraseAll core s) :=
   StateRel.eraseAll core s (reachable_quiet run reached)
 
@@ -93,7 +93,7 @@ variable {core : ssa.SsaProgram} {external : Exports} {code : FullSsa.Program}
 
 /-- A register the active frame is compared on, stopped at instruction `k`, holds a value live
 across `k` or one of `k`'s own operands. -/
-theorem active_live_cover (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program core external = some code)
+theorem active_live_cover (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program (funIndex := none) core external = some code)
     {f : ssa.SsaFunction} {base b k : Nat} {blk e : ssa.SsaBlock} {ins : ssa.SsaInstr}
     {uses : alloc.vec.Vec ssa.ValId}
     (fAt : ModuleFunctionAt core f base) (head : f.blocks.val.head? = some e)
@@ -134,7 +134,7 @@ theorem active_live_cover (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program
     exact absurd hkL (Nat.lt_irrefl _)
 
 /-- A register a saved caller is compared on holds a value live across its call. -/
-theorem cont_live_cover (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program core external = some code)
+theorem cont_live_cover (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program (funIndex := none) core external = some code)
     {f : ssa.SsaFunction} {base b k : Nat} {blk e : ssa.SsaBlock} {ins : ssa.SsaInstr}
     {defs : alloc.vec.Vec ssa.ValId}
     (fAt : ModuleFunctionAt core f base) (head : f.blocks.val.head? = some e)
@@ -403,7 +403,7 @@ theorem tail_mode_of {t : Term} (h : controlCallMode t = none ∨ controlCallMod
 and excludes exactly that call's result slots. -/
 theorem reachable_caller_sites {core : ssa.SsaProgram} {external : Exports} {code : FullSsa.Program}
     {runtime : Runtime World}
-    (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program core external = some code)
+    (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program (funIndex := none) core external = some code)
     (total : ∀ f ∈ core.functions.val, TransferTotal f) {s : State World}
     (reached : ProgramReachable runtime code s) : ∀ c ∈ s.stack, CallerSite core c := by
   -- One step keeps the saved callers, drops some, or pushes one from a call instruction.
@@ -529,7 +529,7 @@ structure RootsKept (core : ssa.SsaProgram) (s s' : State World) : Prop where
     s.stack s'.stack
 
 theorem stack_rel_of_kept {core : ssa.SsaProgram} {external : Exports} {code : FullSsa.Program}
-    (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program core external = some code)
+    (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program (funIndex := none) core external = some code)
     {l1 l2 : List Continuation}
     (hst : List.Forall₂ (fun c c' => c.dst = c'.dst ∧ c.workerDsts = c'.workerDsts ∧
       c.callHandler = c'.callHandler ∧ c.frame.point = c'.frame.point ∧
@@ -567,7 +567,7 @@ theorem stack_rel_of_kept {core : ssa.SsaProgram} {external : Exports} {code : F
 /-- At a terminator without in-function successors (return, tail call, raise: every terminator
 with a safepoint), the active frame is compared only on the terminator's own operands. -/
 theorem term_live_cover {core : ssa.SsaProgram} {external : Exports} {code : FullSsa.Program}
-    (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program core external = some code)
+    (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program (funIndex := none) core external = some code)
     {f : ssa.SsaFunction} {base b : Nat} {blk e : ssa.SsaBlock}
     {tuses : alloc.vec.Vec ssa.ValId} {succs : alloc.vec.Vec ssa.BlockId}
     (fAt : ModuleFunctionAt core f base) (head : f.blocks.val.head? = some e)
@@ -616,7 +616,7 @@ reachable state stopped at an instruction. With `LiveStep.liveHop` the collected
 like the original. -/
 theorem stateRel_of_rootsKept {core : ssa.SsaProgram} {external : Exports} {code : FullSsa.Program}
     {runtime : Runtime World}
-    (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program core external = some code)
+    (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program (funIndex := none) core external = some code)
     (total : ∀ f ∈ core.functions.val, TransferTotal f) {s s' : State World}
     (reached : ProgramReachable runtime code s)
     {f : ssa.SsaFunction} {base b k : Nat} (at_ : InstrPoint core s.frame.point f base b k)
@@ -656,7 +656,7 @@ The active frame need only keep the terminator's operands, which the runtime hol
 while it resolves the call or raise; the frame's own stack-map row has no roots there. -/
 theorem stateRel_of_rootsKept_term {core : ssa.SsaProgram} {external : Exports}
     {code : FullSsa.Program} {runtime : Runtime World}
-    (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program core external = some code)
+    (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program (funIndex := none) core external = some code)
     (total : ∀ f ∈ core.functions.val, TransferTotal f) {s s' : State World}
     (reached : ProgramReachable runtime code s)
     {f : ssa.SsaFunction} {base b : Nat} {blk : ssa.SsaBlock} {succs : alloc.vec.Vec ssa.BlockId}
@@ -691,7 +691,7 @@ theorem stateRel_of_rootsKept_term {core : ssa.SsaProgram} {external : Exports}
 
 /-- Two placed positions at the same code point are the same position. -/
 theorem site_unique {core : ssa.SsaProgram} {external : Exports} {code : FullSsa.Program}
-    (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program core external = some code)
+    (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program (funIndex := none) core external = some code)
     {f g : ssa.SsaFunction} {base bg b b' k k' : Nat} {blk blk' : ssa.SsaBlock}
     (fAt : ModuleFunctionAt core f base) (gAt : ModuleFunctionAt core g bg)
     (sameMod : f.mod_atom.val = g.mod_atom.val)
@@ -731,7 +731,7 @@ theorem site_unique {core : ssa.SsaProgram} {external : Exports} {code : FullSsa
 owns `blockPc + length` alone. So at an instruction point `RootsKept.regs` asks only for the
 live-across registers and the instruction's operands (`RootsKept.ofInstr`). -/
 theorem not_termOperandSlot {core : ssa.SsaProgram} {external : Exports} {code : FullSsa.Program}
-    (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program core external = some code)
+    (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program (funIndex := none) core external = some code)
     {pt : FullMachine.Point} {f : ssa.SsaFunction} {base b k : Nat}
     (at_ : InstrPoint core pt f base b k) (r : Nat) : ¬ TermOperandSlot core pt r := by
   rintro ⟨g, bg, gb, gblk, _, _, gAt, gm, ghb, gpc, _, _, _⟩
@@ -745,7 +745,7 @@ theorem not_termOperandSlot {core : ssa.SsaProgram} {external : Exports} {code :
 /-- Build `RootsKept` at an instruction point from agreement on the live-across registers and
 the instruction's operands only. -/
 theorem RootsKept.ofInstr {core : ssa.SsaProgram} {external : Exports} {code : FullSsa.Program}
-    (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program core external = some code)
+    (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program (funIndex := none) core external = some code)
     {s s' : State World} {f : ssa.SsaFunction} {base b k : Nat}
     (at_ : InstrPoint core s.frame.point f base b k)
     (point : s.frame.point = s'.frame.point) (handlers : s.frame.handlers = s'.frame.handlers)

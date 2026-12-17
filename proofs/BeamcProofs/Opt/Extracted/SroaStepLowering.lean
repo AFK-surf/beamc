@@ -21,7 +21,7 @@ open BeamcProofs.Opt.Extracted.CoreToFullSsa
 /-- The static conditions an application needs of the program before it. -/
 structure ApplicationReady (p : ssa.SsaProgram) : Prop where
   fits : p.functions.val.length < 2 ^ 32
-  exportsKnown : ∀ m n a id, (programLink p).exportId m n a = some id → id.val < p.functions.val.length
+  exportsKnown : ∀ m n a id, (programLink (funIndex := none) p).exportId m n a = some id → id.val < p.functions.val.length
   entryArity : ∀ f ∈ p.functions.val, ∀ entry, f.blocks.val[0]? = some entry →
     entry.params.val.length = f.param_types.val.length ∧ entry.params.val.length < 2 ^ 32
   registers : ∀ f ∈ p.functions.val, RegisterParams f
@@ -39,8 +39,8 @@ theorem sroa_installed_lowering {p q : ssa.SsaProgram} {facts updated : opt.fact
       ∀ {i : Usize} {before after : ssa.SsaProgram}, PlanStep plans callers i before after →
         after = before ∨ ∃ (fi : Usize) (arity : U32) (out : AppliedOne before after fi arity),
           ∀ {external : Exports} {source : Program}, ApplicationReady before →
-            program before external = some source →
-            ∃ target, program { before with functions := out.installed } external = some target := by
+            program (funIndex := none) before external = some source →
+            ∃ target, program (funIndex := none) { before with functions := out.installed } external = some target := by
   obtain ⟨_, callers, _, sequence⟩ := production_sequence run
   refine ⟨callers, sequence, fun step => ?_⟩
   cases step with

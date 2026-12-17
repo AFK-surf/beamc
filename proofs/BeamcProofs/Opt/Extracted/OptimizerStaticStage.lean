@@ -20,9 +20,9 @@ structure StaticInput (contract : ProgramPassContract) {p output : ssa.SsaProgra
   foldedCode : Program
   inlinedCode : Program
   preparedCode : Program
-  foldLowered : CoreToFullSsa.program execution.foldChecked.p external = some foldedCode
-  inlineLowered : CoreToFullSsa.program execution.inlineChecked.p external = some inlinedCode
-  prepareLowered : CoreToFullSsa.program execution.prepared.p external = some preparedCode
+  foldLowered : CoreToFullSsa.program (funIndex := none) execution.foldChecked.p external = some foldedCode
+  inlineLowered : CoreToFullSsa.program (funIndex := none) execution.inlineChecked.p external = some inlinedCode
+  prepareLowered : CoreToFullSsa.program (funIndex := none) execution.prepared.p external = some preparedCode
   inlineKeys : inlineMode.inlineInput execution.foldChecked external
   fold : OptFold.StaticInput contract execution.begun external
   inlineTco : inlineMode.tcoInput execution.foldChecked external
@@ -86,8 +86,8 @@ theorem ProductionOptStage.ofOptimizeProgramExecutionWithHistory {contract : Pro
     {p output : ssa.SsaProgram} {plan : witness.ProgramWitness} {stats : opt.OptStats}
     (execution : OptimizerPrefix.Execution p plan output stats)
     {external : Exports} {source target : Program}
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program output external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) output external = some target)
     (outside : ScalarPost.ExternalWithoutCode external)
     (checked : OptimizerPrefix.RecordedInput contract execution external) :
     ∃ _ : OptimizerPrefix.StageHistory execution, ProductionOptStage contract source target := by
@@ -95,15 +95,15 @@ theorem ProductionOptStage.ofOptimizeProgramExecutionWithHistory {contract : Pro
   obtain ⟨facts, i, history, phases⟩ := OptFold.cleanup_history_of_run execution.foldRun
   obtain ⟨foldedCode, foldedLowered, folded⟩ := OptFold.cleanup_history_stage (contract := contract)
     phases begun outside checked.fold
-  have foldCode : CoreToFullSsa.program execution.folded.p external = some checked.foldedCode := by
+  have foldCode : CoreToFullSsa.program (funIndex := none) execution.folded.p external = some checked.foldedCode := by
     simpa only [Pipeline.checkpoint_preserves_program execution.foldCheck] using checked.foldLowered
   have sameFolded := Option.some.inj (foldedLowered.symm.trans foldCode)
-  have inlineCode : CoreToFullSsa.program execution.inlined.p external = some checked.inlinedCode := by
+  have inlineCode : CoreToFullSsa.program (funIndex := none) execution.inlined.p external = some checked.inlinedCode := by
     simpa only [Pipeline.checkpoint_preserves_program execution.inlineCheck] using checked.inlineLowered
   obtain ⟨inlineRun⟩ := InlineTco.recorded_execution_of_run execution.inlineRun
   have inlined : ProductionOptStage contract checked.foldedCode checked.inlinedCode :=
     .ofRecordedInlineTcoExecution inlineRun checked.foldLowered inlineCode outside checked.inlineKeys checked.inlineTco
-  have afterSroa : CoreToFullSsa.program execution.specialized.p external = some checked.preparedCode := by
+  have afterSroa : CoreToFullSsa.program (funIndex := none) execution.specialized.p external = some checked.preparedCode := by
     simpa only [execution.prepared_program] using checked.prepareLowered
   obtain ⟨sroa, specs⟩ := ofOptSroaDualAbiStatic (contract := contract) execution.specializeRun
     checked.inlineLowered afterSroa outside checked.specialize
@@ -126,8 +126,8 @@ theorem ProductionOptStage.ofOptimizeProgramExecutionStatic {contract : ProgramP
     {p output : ssa.SsaProgram} {plan : witness.ProgramWitness} {stats : opt.OptStats}
     (execution : OptimizerPrefix.Execution p plan output stats)
     {external : Exports} {source target : Program}
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program output external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) output external = some target)
     (outside : ScalarPost.ExternalWithoutCode external)
     (checked : OptimizerPrefix.StaticInput contract execution external) :
     ∃ (facts : opt.facts.Facts) (i : Usize)
@@ -146,8 +146,8 @@ theorem ProductionOptStage.ofOptimizeProgramStatic {contract : ProgramPassContra
     {p output : ssa.SsaProgram} {plan : witness.ProgramWitness} {stats : opt.OptStats}
     (ran : opt.optimize_program_with_stats p plan = ok (.Ok (output, stats)))
     {external : Exports} {source target : Program}
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program output external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) output external = some target)
     (outside : ScalarPost.ExternalWithoutCode external)
     (checked : ∀ execution : OptimizerPrefix.Execution p plan output stats,
       Nonempty (OptimizerPrefix.StaticInput contract execution external)) :
@@ -163,8 +163,8 @@ theorem ProductionOptStage.ofOptimizeProgramPlainStatic {contract : ProgramPassC
     {p output : ssa.SsaProgram} {plan : witness.ProgramWitness}
     (ran : opt.optimize_program p plan = ok (.Ok output))
     {external : Exports} {source target : Program}
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program output external = some target)
+    (before : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) output external = some target)
     (outside : ScalarPost.ExternalWithoutCode external)
     (checked : ∀ {stats : opt.OptStats},
       opt.optimize_program_with_stats p plan = ok (.Ok (output, stats)) →

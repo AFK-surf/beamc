@@ -27,11 +27,11 @@ private def branchCore : ssa.SsaProgram :=
 
 private def noExternal : Exports := fun _ _ _ => .undefined
 
-private theorem branchLowers : (CoreToFullSsa.program branchCore noExternal).isSome = true := by
+private theorem branchLowers : (CoreToFullSsa.program (funIndex := none) branchCore noExternal).isSome = true := by
   with_unfolding_all rfl
 
 private def fullBranch : FullSsa.Program :=
-  (CoreToFullSsa.program branchCore noExternal).get branchLowers
+  (CoreToFullSsa.program (funIndex := none) branchCore noExternal).get branchLowers
 
 /-- The actual SSA lowering of a runtime integer comparison passes one
 argument on each arm. Both parameter writes are consumed by the corresponding
@@ -41,7 +41,7 @@ theorem linked_parameterized_branch :
       f ∈ core.functions.val ∧
       f.blocks.val[0]?.map (·.term) =
         some (.Branch 3#u32 1#u32 (branchVec [4#u32]) 2#u32 (branchVec [5#u32])) ∧
-      LiftSsaExt.program core noExternal = some program ∧ Representable program ∧
+      LiftSsaExt.program (funIndex := none) core noExternal = some program ∧ Representable program ∧
       program.fetch ⟨0, 5⟩ = some (.reference (.control
         (.condBr (.param 5) ⟨6, [(7, .param 6)]⟩ ⟨7, [(8, .param 7)]⟩))) ∧
       ∀ {World : Type} (runtime : Runtime World) (process : Process World) (input : Bool),
@@ -52,7 +52,7 @@ theorem linked_parameterized_branch :
           ([.evReturn out], some (.inl (.returned out))) ∧
         TracedStep.run (FullSsa.step runtime (project program)) 7 initial =
           ([.evReturn out], some (.inl (.returned out))) := by
-  have lowered : CoreToFullSsa.program branchCore noExternal = some fullBranch :=
+  have lowered : CoreToFullSsa.program (funIndex := none) branchCore noExternal = some fullBranch :=
     (Option.some_get _).symm
   refine ⟨branchCore, branchFunction, .reference fullBranch, List.mem_cons_self .., rfl,
     LiftSsaExt.program_reference lowered, reference_representable _, ?_, ?_⟩

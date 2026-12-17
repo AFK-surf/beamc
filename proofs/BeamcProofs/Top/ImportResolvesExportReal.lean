@@ -33,7 +33,7 @@ theorem export_function_named_of_lift {beam : BeamcCore.Lift.beam.BeamProgram} {
     {plan : BeamcCore.Lift.ssa.program.LiftPlan}
     (lifts : BeamcCore.Lift.ssa.program.lift_program beam = ok (.Ok core))
     (prepares : BeamcCore.Lift.ssa.program.lift_prepare beam = ok (.Ok plan))
-    {m n a : Nat} {id : ssa.FuncId} (selected : (programLink core).exportId m n a = some id) :
+    {m n a : Nat} {id : ssa.FuncId} (selected : (programLink (funIndex := none) core).exportId m n a = some id) :
     ∃ f info, core.functions.val[id.val]? = some f ∧ f.id = id ∧ f.mod_atom.val = m ∧ f.fun_atom.val = n ∧
       plan.ctx.funcs.val[id.val]? = some info := by
   obtain ⟨plan', prepared, _, functionsRun, _, _, ⟨rows, rowsRun, visibleRun⟩, _⟩ :=
@@ -89,7 +89,7 @@ theorem export_function_named_of_lift {beam : BeamcCore.Lift.beam.BeamProgram} {
 /-- The linked target's export table at a name the link exports is that function's entry. -/
 theorem lifted_exports_of_some {core : ssa.SsaProgram} {external : Exports} {lifted : LiftSsaExt.Program}
     (projected : LiftSsaExt.program core external funIndex = some lifted) {m n a : Nat} {id : ssa.FuncId}
-    (selected : (programLink core).exportId m n a = some id) {pc : Nat}
+    (selected : (programLink (funIndex := none) core).exportId m n a = some id) {pc : Nat}
     (entry : findEntry (moduleLayout core m) id = some pc) :
     lifted.tables.exports m n a = .function pc := by
   unfold LiftSsaExt.program at projected
@@ -112,7 +112,7 @@ theorem lifted_exports_of_some {core : ssa.SsaProgram} {external : Exports} {lif
 theorem exportId_not_shadowed_of_lift {beam : BeamcCore.Lift.beam.BeamProgram} {core : ssa.SsaProgram}
     (lifts : BeamcCore.Lift.ssa.program.lift_program beam = ok (.Ok core))
     {m n a : Nat} {id : ssa.FuncId}
-    (hid : (programLink core).exportId m n a = some id) :
+    (hid : (programLink (funIndex := none) core).exportId m n a = some id) :
     ∃ q ∈ core.exports.val, q.1.val = m ∧ q.2.1.val = n ∧ q.2.2.1.val = a ∧
       ¬ LiftVisibleExports.Shadowed (alloc.vec.Vec.deref core.atom_table) q := by
   obtain ⟨plan, -, -, -, atoms, -, ⟨rows, -, visibleRun⟩, -⟩ :=
@@ -137,7 +137,7 @@ no builtin. -/
 theorem exportsNotBuiltin_real {core : ssa.SsaProgram} (real : RealLift core) (unique : UniqueIds)
     (narrow : BeamcCore.Lift.ssa.program.check_narrow real.beam core true = ok (.Ok ()))
     (exact : LiftVisibleExports.BifFirstExactN real.link real.link.names) :
-    ∀ m n a id, (programLink core).exportId m n a = some id → real.link.builtin m n a = false := by
+    ∀ m n a id, (programLink (funIndex := none) core).exportId m n a = some id → real.link.builtin m n a = false := by
   intro m n a id hid
   have modFit := LiftHopGeneric.modules_fit real.projects
   obtain ⟨plan', prepared', planProg, _⟩ := LiftProgram.lift_program_tables real.lifts
@@ -182,8 +182,8 @@ theorem importResolvesExport_real (unique : UniqueIds)
     {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram} [LiftMixed.ProgOf core]
     {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
     (setting : Setting runtime core real lifted folded)
-    (notBuiltin : ∀ m n a id, (programLink core).exportId m n a = some id → real.link.builtin m n a = false)
-    {m f n : Nat} {callee : ssa.FuncId} (selected : (programLink core).exportId m f n = some callee) :
+    (notBuiltin : ∀ m n a id, (programLink (funIndex := none) core).exportId m n a = some id → real.link.builtin m n a = false)
+    {m f n : Nat} {callee : ssa.FuncId} (selected : (programLink (funIndex := none) core).exportId m f n = some callee) :
     ∃ sourcePc targetPc, ImportResolvesExport core folded lifted m f n callee sourcePc targetPc := by
   -- the target: the export's function at its entry
   obtain ⟨g, _, gAt, gid, gMod, gFun, _⟩ := export_function_named_of_lift real.lifts real.prepares selected

@@ -82,10 +82,10 @@ theorem after_verified : ssa.verify.verify_code withLoopHeader = ok 0#u8 := by
     conv_lhs => cbv
     with_unfolding_all rfl
 
-theorem lower_before : ∃ source, CoreToFullSsa.program folded.p external = some source :=
+theorem lower_before : ∃ source, CoreToFullSsa.program (funIndex := none) folded.p external = some source :=
   ⟨_, by conv_lhs => cbv⟩
 
-theorem lower_after : ∃ target, CoreToFullSsa.program converted.p external = some target :=
+theorem lower_after : ∃ target, CoreToFullSsa.program (funIndex := none) converted.p external = some target :=
   ⟨_, by conv_lhs => cbv⟩
 
 theorem changed : folded.p ≠ converted.p := by
@@ -95,11 +95,11 @@ theorem changed : folded.p ≠ converted.p := by
   change some 1 = some 2 at blocks
   cases blocks
 
-theorem lower_stable : ∃ target, CoreToFullSsa.program stable.p external = some target :=
+theorem lower_stable : ∃ target, CoreToFullSsa.program (funIndex := none) stable.p external = some target :=
   ⟨_, by conv_lhs => cbv⟩
 
 theorem converted_no_primitive {source : Program}
-    (lowered : CoreToFullSsa.program converted.p external = some source)
+    (lowered : CoreToFullSsa.program (funIndex := none) converted.p external = some source)
     {m pc : Nat} {body : PrimBlock} (read : (source.blocks m)[pc]? = some (.prim body)) : False := by
   conv_lhs at lowered => cbv
   cases Option.some.inj lowered

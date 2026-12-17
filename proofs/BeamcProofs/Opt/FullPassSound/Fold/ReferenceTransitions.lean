@@ -51,7 +51,7 @@ specification (`FullSsa.Steps.ext_transition_next`) on reference code, whose sta
 handlers and whose rows are `ReferenceBlock`s. -/
 theorem reference_transition_next {core : BeamcCore.Opt.ssa.SsaProgram} {external : Exports}
     {runtime : Runtime World} {program : Program} {before after : State World} {trace : Trace}
-    (built : CoreToFullSsa.program core external = some program)
+    (built : CoreToFullSsa.program (funIndex := none) core external = some program)
     (reached : ProgramReachable runtime program before)
     (taken : step runtime program before = .next trace after) :
     ReferenceTransition runtime program before after := by

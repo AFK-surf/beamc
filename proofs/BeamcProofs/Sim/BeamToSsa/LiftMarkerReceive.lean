@@ -120,7 +120,7 @@ theorem production_marker_receive_timeout :
       table.names = atoms ∧
       lift_program beamProgram = ok (.Ok compiledProgram) ∧
       LiftSourceNames.projectModules linkage (planFromAtoms table) literals = some (decoded table) ∧
-      LiftSsaExt.program compiledProgram Receive.external = some target ∧
+      LiftSsaExt.program (funIndex := none) compiledProgram Receive.external = some target ∧
       (decoded table).1.tables.exports 31 32 1 = .function 2 ∧
       target.tables.exports 31 32 1 = .function 0 ∧
       ∀ input scenario, Execution (sourceStep table) 2 16 input scenario ∧

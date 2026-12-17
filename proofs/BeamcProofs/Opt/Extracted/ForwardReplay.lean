@@ -329,16 +329,16 @@ theorem forward_code_terminator (shape : DropShape f preds drop)
   rw [place, ← moduleAt, read']
   congr 1
   have substituted := lower_terminator_substitution (f := f) (base := base) (entry := entry)
-    (localEntry := fun _ => none) (link := CoreToFullSsa.programLink input) same.term
+    (localEntry := fun _ => none) (link := CoreToFullSsa.programLink (funIndex := none) input) same.term
   rw [lowered] at substituted
   obtain ⟨mid, midLowered⟩ : ∃ mid, CoreToFullSsa.term f base entry (fun _ => none) out.term
-      (CoreToFullSsa.programLink input) = some mid := by
-    cases h : CoreToFullSsa.term f base entry (fun _ => none) out.term (CoreToFullSsa.programLink input) with
+      (CoreToFullSsa.programLink (funIndex := none) input) = some mid := by
+    cases h : CoreToFullSsa.term f base entry (fun _ => none) out.term (CoreToFullSsa.programLink (funIndex := none) input) with
     | none => rw [h] at substituted; cases substituted
     | some mid => exact ⟨mid, rfl⟩
   simp only [midLowered, Option.map_some, Option.some.injEq] at substituted
   change CoreToFullSsa.term (forwardFunction drop fs) base entry (fun _ => none)
-    (dropArms drop out.term) (CoreToFullSsa.programLink (forwardProgram input fi drop fs)) = some actual
+    (dropArms drop out.term) (CoreToFullSsa.programLink (funIndex := none) (forwardProgram input fi drop fs)) = some actual
     at compiled
   have sameTerm := same.term
   cases hT : blk.term with
@@ -420,8 +420,8 @@ noncomputable def forwardLinked {input : ssa.SsaProgram} {fi : Usize} {f fs : ss
     (sourceAt : input.functions.val[fi.val]? = some f)
     (sameHeader : fs = { f with blocks := fs.blocks })
     (rewritten : RewrittenBlocks resolved f.blocks fs.blocks) (external : Exports)
-    (before : CoreToFullSsa.program input external = some source)
-    (after : CoreToFullSsa.program (forwardProgram input fi drop fs)
+    (before : CoreToFullSsa.program (funIndex := none) input external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) (forwardProgram input fi drop fs)
       ((forwardEdit (drop := drop) sourceAt sameHeader rewritten).pcLayout.exports external) = some target)
     (entries : ReferenceExternalEntries input external) :
     LinkedReference (forwardEdit (drop := drop) sourceAt sameHeader rewritten) source target :=
@@ -448,8 +448,8 @@ variable {World : Type} {runtime : Runtime World} {preds : alloc.vec.Vec U32}
 
 /-- **The in-place step.** Each source step of a related pair is matched by
 exactly one target step. -/
-theorem forward_kept_step (before : CoreToFullSsa.program input external = some source)
-    (after : CoreToFullSsa.program (forwardProgram input fi drop fs)
+theorem forward_kept_step (before : CoreToFullSsa.program (funIndex := none) input external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) (forwardProgram input fi drop fs)
       ((fwdEdit).pcLayout.exports external) = some target)
     (entries : ReferenceExternalEntries input external) (shape : DropShape f preds drop)
     (accepted : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
@@ -581,8 +581,8 @@ theorem forward_kept_step (before : CoreToFullSsa.program input external = some 
     intro operand _
     exact (relation.frame.registers.read (operand := operand) (fun slot _ => by rw [allLive])).symm
 
-theorem forward_replay (before : CoreToFullSsa.program input external = some source)
-    (after : CoreToFullSsa.program (forwardProgram input fi drop fs)
+theorem forward_replay (before : CoreToFullSsa.program (funIndex := none) input external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) (forwardProgram input fi drop fs)
       ((fwdEdit).pcLayout.exports external) = some target)
     (entries : ReferenceExternalEntries input external) (shape : DropShape f preds drop)
     (accepted : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)

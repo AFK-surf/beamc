@@ -423,13 +423,13 @@ theorem no_applyFetch {core : BeamcCore.Opt.ssa.SsaProgram} (kept : KeptProgram 
 
 /-- **`F0NoApply` for a certified run**: the linked program of the certified build's lifted
 program has no fallback `apply` row (`LiftHopGeneric.F0NoApply real` for a `real` whose `core`
-is `st.core`). -/
+is `st.core`), under any FunT index table. -/
 theorem CompileSpec.f0NoApply {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
     {st : Stages} (compiled : CompileSpec certifiedMode raw target witness extra st) :
-    ∀ external lifted, LiftSsaExt.program st.core external = some lifted →
+    ∀ funIndex external lifted, LiftSsaExt.program st.core external funIndex = some lifted →
       ∀ point modOp funOp operands mode,
         ¬ LiftMixed.ApplyFetch lifted point modOp funOp operands mode :=
-  fun _ _ built => no_applyFetch (CompileSpec.noApply compiled) built
+  fun _ _ _ built => no_applyFetch (CompileSpec.noApply compiled) built
 
 end BeamcProofs.Top.Narrow

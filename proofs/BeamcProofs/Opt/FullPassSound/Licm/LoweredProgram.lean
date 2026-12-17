@@ -62,20 +62,20 @@ structure LinkedHoistRound {p q : ssa.SsaProgram} {fi : Usize} {fx fx' : opt.fac
   updated : ReferenceFunctionCode target round.result edit.referenceBase
   originalResolve : original.resolve = fun _ => none
   updatedResolve : updated.resolve = fun _ => none
-  originalLink : original.link = programLink p
-  updatedLink : updated.link = programLink q
+  originalLink : original.link = programLink (funIndex := none) p
+  updatedLink : updated.link = programLink (funIndex := none) q
   entryParams : updated.entry.params = original.entry.params
   relocates : edit.RelocatesEntries (roundLayout edit round.candidates.val)
   linkCode : ReferenceLinkRelocation (roundLayout edit round.candidates.val)
     round.source round.result original.link updated.link
-  lowerSource : program p external = some source
-  lowerTarget : program q ((roundLayout edit round.candidates.val).exports external) = some target
+  lowerSource : program (funIndex := none) p external = some source
+  lowerTarget : program (funIndex := none) q ((roundLayout edit round.candidates.val).exports external) = some target
 
 /-- The actual round output compiles in the reference bridge with each
 module's exports and closure code pointers relocated by the production rows. -/
 theorem HoistRound.reference_lowering {p q : ssa.SsaProgram} {fi : Usize}
     {fx fx' : opt.facts.Facts} (round : HoistRound fi p q fx fx')
-    {source : Program} {external : Exports} (before : program p external = some source)
+    {source : Program} {external : Exports} (before : program (funIndex := none) p external = some source)
     (checked : ssa.verify.verify_code round.source = ok 0#u8)
     (instructionsFit : instructionCount round.source.blocks.val < 2 ^ 32)
     (blocksFit : round.source.blocks.val.length < 2 ^ 32) :
@@ -86,7 +86,7 @@ theorem HoistRound.reference_lowering {p q : ssa.SsaProgram} {fi : Usize}
   let code : ReferenceFunctionCode source round.source edit.referenceBase := orig ▸ sourceCode
   have aligned := code_cast_fields orig sourceCode
   have resolves : code.resolve = fun _ => none := aligned.1.trans resolve
-  have linked : code.link = programLink p := aligned.2.trans link
+  have linked : code.link = programLink (funIndex := none) p := aligned.2.trans link
   let layout := roundLayout edit round.candidates.val
   have supported := reference_term_supported code
   have cols : ∀ row ∈ round.source.blocks.val, row.instrs.val.length ≤ 2 ^ 32 := fun _ found =>
@@ -98,11 +98,11 @@ theorem HoistRound.reference_lowering {p q : ssa.SsaProgram} {fi : Usize}
   have beginEnd := blockPc_pos (f := edit.original) (base := edit.referenceBase) nonempty (Nat.le_refl _)
   have entries : edit.RelocatesEntries layout := motionLayout_entries _ _ beginEnd
   have counts := round.capture_counts supported blocksFit cols
-  have closures : (programLink q).funs = layout.closures (programLink p).funs :=
+  have closures : (programLink (funIndex := none) q).funs = layout.closures (programLink (funIndex := none) p).funs :=
     reference_closures_of_preserved_counts layout (fun _ _ found => edit.paired_functions found)
       (fun _ found => edit.no_function_lookup found) (edit.linked_entry entries)
       (fun _ _ _ _ _ => by rw [counts])
-  have relocated : ReferenceLinkRelocation layout round.source round.result code.link (programLink q) := by
+  have relocated : ReferenceLinkRelocation layout round.source round.result code.link (programLink (funIndex := none) q) := by
     rw [linked, ← orig, ← updated]
     exact ⟨edit.header.modAtom, edit.linked_callee entries, edit.linked_export_ids,
       by rw [closures]; exact layout.closure_signatures _, edit.linked_literals, by first | rfl | (exact moved.funIndex) | (exact relocation.funIndex)⟩
@@ -127,7 +127,7 @@ theorem HoistRound.reference_lowering {p q : ssa.SsaProgram} {fi : Usize}
   let next : ReferenceFunctionCode target round.result edit.referenceBase := updated ▸ targetCode
   have nextFields := code_cast_fields updated targetCode
   have nextResolve : next.resolve = fun _ => none := nextFields.1.trans newResolve
-  have nextLink : next.link = programLink q := nextFields.2.trans newLink
+  have nextLink : next.link = programLink (funIndex := none) q := nextFields.2.trans newLink
   have params : next.entry.params = code.entry.params := by
     have entry := code.entryRead
     rw [List.head?_eq_getElem?] at entry

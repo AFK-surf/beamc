@@ -67,7 +67,7 @@ theorem layout_member {core : ssa.SsaProgram} {m : Nat} {g : ssa.SsaFunction} {b
   exact ⟨member.1, beq_iff_eq.mp member.2⟩
 
 theorem layout_nonempty {core : ssa.SsaProgram} {external : Exports} {program : Program}
-    (lowered : Extracted.CoreToFullSsa.program core external = some program) {m : Nat}
+    (lowered : Extracted.CoreToFullSsa.program (funIndex := none) core external = some program) {m : Nat}
     {g : ssa.SsaFunction} {b : Nat} (located : (g, b) ∈ moduleLayout core m) : g.blocks.val ≠ [] := by
   obtain ⟨member, moduleG⟩ := layout_member located
   subst moduleG
@@ -79,7 +79,7 @@ theorem layout_nonempty {core : ssa.SsaProgram} {external : Exports} {program : 
 
 /-- Two functions placed at the same base of a module are the same. -/
 theorem layout_same_base {core : ssa.SsaProgram} {external : Exports} {program : Program}
-    (lowered : Extracted.CoreToFullSsa.program core external = some program) {m : Nat}
+    (lowered : Extracted.CoreToFullSsa.program (funIndex := none) core external = some program) {m : Nat}
     {g f : ssa.SsaFunction} {b : Nat} (atG : (g, b) ∈ moduleLayout core m) (atF : (f, b) ∈ moduleLayout core m) :
     g = f := by
   have wide := blockPc_gap' g b (row := 0) (row' := g.blocks.val.length)
@@ -167,7 +167,7 @@ section Calls
 current module whose parameter count is the number of arguments. -/
 def DirectArity (core : ssa.SsaProgram) (m : Nat) : Block → Prop
   | .control (.callDirect target args _) | .control (.callWorker target _ args _) =>
-    ∃ id callee, (Extracted.CoreToFullSsa.programLink core).callee id = some (callee, target) ∧
+    ∃ id callee, (Extracted.CoreToFullSsa.programLink (funIndex := none) core).callee id = some (callee, target) ∧
       callee.mod_atom.val = m ∧ callee.param_types.val.length = args.length
   | _ => True
 
@@ -179,7 +179,7 @@ private theorem option_bound {α β : Type} {p : Option α} {next : α → Optio
 private theorem direct_call_arity {core : ssa.SsaProgram} {modAtom : Nat}
     {entry : List ssa.ValId} {id : ssa.FuncId} {args : List ssa.ValId}
     {mode : CallMode} {term : Term}
-    (lowered : (bridgeHelper% directCall) modAtom entry (Extracted.CoreToFullSsa.programLink core)
+    (lowered : (bridgeHelper% directCall) modAtom entry (Extracted.CoreToFullSsa.programLink (funIndex := none) core)
       id args mode = some term) :
     DirectArity core modAtom (.control term) := by
   unfoldBridge directCall lowered
@@ -206,7 +206,7 @@ private theorem direct_call_arity {core : ssa.SsaProgram} {modAtom : Nat}
 private theorem instruction_direct_arity {core : ssa.SsaProgram} {f : ssa.SsaFunction}
     {base : Nat} {entry : List ssa.ValId} {instruction : ssa.SsaInstr} {block : Block}
     (decoded : Extracted.CoreToFullSsa.instr f base entry instruction
-      (Extracted.CoreToFullSsa.programLink core) = some block) :
+      (Extracted.CoreToFullSsa.programLink (funIndex := none) core) = some block) :
     DirectArity core f.mod_atom.val block := by
   cases instruction
   case' CallDirect _ _ _ exit => cases exit
@@ -232,7 +232,7 @@ private theorem instruction_direct_arity {core : ssa.SsaProgram} {f : ssa.SsaFun
 private theorem terminator_direct_arity {core : ssa.SsaProgram} {f : ssa.SsaFunction}
     {base : Nat} {entry : List ssa.ValId} {source : ssa.SsaTerm} {term : Term}
     (decoded : Extracted.CoreToFullSsa.term f base entry (fun _ => none) source
-      (Extracted.CoreToFullSsa.programLink core) = some term) :
+      (Extracted.CoreToFullSsa.programLink (funIndex := none) core) = some term) :
     DirectArity core f.mod_atom.val (.control term) := by
   cases source
   all_goals simp only [Extracted.CoreToFullSsa.term, Option.map_none] at decoded
@@ -250,7 +250,7 @@ private theorem terminator_direct_arity {core : ssa.SsaProgram} {f : ssa.SsaFunc
 theorem ReferenceInstructionAt.direct_arity {core : ssa.SsaProgram} {program : Program}
     {f : ssa.SsaFunction} {base pc : Nat} {code : ReferenceFunctionCode program f base}
     {block : Block} (lookup : ReferenceInstructionAt code pc block)
-    (linked : code.link = Extracted.CoreToFullSsa.programLink core)
+    (linked : code.link = Extracted.CoreToFullSsa.programLink (funIndex := none) core)
     (resolver : code.resolve = (fun _ => none)) :
     DirectArity core f.mod_atom.val block := by
   cases lookup with

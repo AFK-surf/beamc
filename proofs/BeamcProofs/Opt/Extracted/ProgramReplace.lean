@@ -146,7 +146,7 @@ theorem replace_link_covers {funIndex : Option FunIndexTable}
 signatures when the capture counts are the same. -/
 theorem replace_closure_signatures
     (captures : ∀ idx, (captureCounts (replaced p fi g)).lookup idx = (captureCounts p).lookup idx) :
-    funSignatures (programLink (replaced p fi g)).funs = funSignatures (programLink p).funs := by
+    funSignatures (programLink (funIndex := none) (replaced p fi g)).funs = funSignatures (programLink (funIndex := none) p).funs := by
   funext m index
   simp only [funSignatures, programLink, closureEntries_none]
 
@@ -253,20 +253,20 @@ theorem replace_closure_signatures_with (funIndex : Option FunIndexTable) :
 function's size, when the new function has the same call header and lowers,
 and the closure signatures stay the same. -/
 theorem program_replace
-    (funs : funSignatures (programLink (replaced p fi g)).funs = funSignatures (programLink p).funs)
-    (newLowered : ∀ base, ∃ code, function g base (fun _ => none) (programLink (replaced p fi g)) = some code)
-    {external : Exports} {source : Program} (lowered : program p external = some source) :
-    ∃ target, program (replaced p fi g) external = some target := by
+    (funs : funSignatures (programLink (funIndex := none) (replaced p fi g)).funs = funSignatures (programLink (funIndex := none) p).funs)
+    (newLowered : ∀ base, ∃ code, function g base (fun _ => none) (programLink (funIndex := none) (replaced p fi g)) = some code)
+    {external : Exports} {source : Program} (lowered : program (funIndex := none) p external = some source) :
+    ∃ target, program (funIndex := none) (replaced p fi g) external = some target := by
   have cover := replace_link_covers pAt header ident funs
   unfold program
   obtain ⟨codes', runs'⟩ := mapM_some_of_forall
-    (f := moduleCode (replaced p fi g) (programLink (replaced p fi g)))
+    (f := moduleCode (replaced p fi g) (programLink (funIndex := none) (replaced p fi g)))
     (xs := ((replaced p fi g).functions.val.map (·.mod_atom.val)).eraseDups) (by
       intro m _
       unfold moduleCode
       obtain ⟨members, built⟩ := mapM_some_of_forall
         (f := fun (pair : ssa.SsaFunction × Nat) => function pair.1 pair.2 (fun _ => none)
-          (programLink (replaced p fi g)))
+          (programLink (funIndex := none) (replaced p fi g)))
         (xs := moduleLayout (replaced p fi g) m) (by
           rintro ⟨h, b⟩ member
           have inProgram := layout_mem member

@@ -16,8 +16,8 @@ theorem ProductionOptStage.ofBsmVerifiedStatic {contract : ProgramPassContract}
     {external : Exports} {source target : FullSsa.Program}
     (selected : p.functions.val[fi.val]? = some before)
     (run : BsmExt.opt.bsm.hoist_starts before facts fi = ok (n, after, next))
-    (sourceLink : CoreToFullSsa.program p external = some source)
-    (targetLink : CoreToFullSsa.program (Pipeline.replaceFunction p fi after) external = some target)
+    (sourceLink : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (targetLink : CoreToFullSsa.program (funIndex := none) (Pipeline.replaceFunction p fi after) external = some target)
     (verified : ssa.verify.verify_code before = ok 0#u8)
     (instrsFit : (before.blocks.val.map (fun blk => blk.instrs.val.length)).sum < 2 ^ 32)
     (unique : Bsm.SsaUniqueDef before)
@@ -31,7 +31,7 @@ theorem ProductionOptStage.ofBsmVerifiedStatic {contract : ProgramPassContract}
       (blk.instrs.val.filter (fun ins => (Bsm.allInstrDests ins).isEmpty)).length + 2 ≤ 2 ^ 31)
     (room : Bsm.HoistRoom after)
     (ids : ∀ (i : Nat) (g : ssa.SsaFunction), p.functions.val[i]? = some g → g.id.val = i)
-    (arities : ∀ m n a id, (CoreToFullSsa.programLink p).exportId m n a = some id →
+    (arities : ∀ m n a id, (CoreToFullSsa.programLink (funIndex := none) p).exportId m n a = some id →
       id.val = fi.val → a = before.param_types.val.length)
     (outside : ∀ n a pc, external before.mod_atom.val n a = .function pc → False) :
     ProductionOptStage contract source target := by

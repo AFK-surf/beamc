@@ -49,7 +49,7 @@ variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTabl
 `n` parameters (a local call's callee, `DirectTailOk`'s left disjunct). -/
 def LocalDirect (core : BeamcCore.Opt.ssa.SsaProgram) (atom : Nat) (c : BeamcCore.Opt.ssa.FuncId)
     (n : Nat) : Prop :=
-  ∃ g pc, (CoreToFullSsa.programLink core).callee c = some (g, pc) ∧ g.conv = .Boxed ∧
+  ∃ g pc, (CoreToFullSsa.programLink (funIndex := none) core).callee c = some (g, pc) ∧ g.conv = .Boxed ∧
     g.param_types.val.length = n ∧ g.mod_atom.val = atom
 
 /-- A direct callee `c` some module of the program imports at arity `n`: the module's import entry
@@ -180,7 +180,7 @@ theorem directTailOk_of_direct {beam : BeamcCore.Lift.beam.BeamProgram} {core : 
     (narrow : BeamcCore.Lift.ssa.program.check_narrow beam core true = ok (.Ok ()))
     {f : BeamcCore.Opt.ssa.SsaFunction} {c : BeamcCore.Opt.ssa.FuncId} {args : List BeamcCore.Opt.ssa.ValId}
     (named : ImportedDirect beam plan c args.length ∨ LocalDirect core f.mod_atom.val c args.length) :
-    CoreToFullSsa.DirectTailOk (CoreToFullSsa.programLink core) f c args := by
+    CoreToFullSsa.DirectTailOk (CoreToFullSsa.programLink (funIndex := none) core) f c args := by
   obtain ⟨plan', prepared, _, lifted, _⟩ := LiftProgram.lift_program_tables lifts
   obtain rfl : plan = plan' := by
     have h := prepares.symm.trans prepared
@@ -195,7 +195,7 @@ theorem directTailOk_of_direct {beam : BeamcCore.Lift.beam.BeamProgram} {core : 
     exact Std.core.result.Result.Ok.inj (Result.ok_injective h)
   obtain ⟨e', mg, fg, atE', -, -, found⟩ := DirectImports.direct_imports_exported_true direct k m mc atModule
     (by simpa only [BeamcProofs.Ssa.deref_val] using atMc) t c atC
-  have selected : (CoreToFullSsa.programLink core).exportId mg.val fg.val e'.arity.val = some c := by
+  have selected : (CoreToFullSsa.programLink (funIndex := none) core).exportId mg.val fg.val e'.arity.val = some c := by
     rw [CoreToFullSsa.programLink_exportId]
     simpa only [BeamcProofs.Ssa.deref_val] using found
   rw [atE] at atE'

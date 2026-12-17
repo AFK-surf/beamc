@@ -74,7 +74,7 @@ def DirectImportsExported {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift
     ∀ (t : Nat) (fid : BeamcCore.Opt.ssa.FuncId), mc.imports.val[t]? = some (.Direct fid) →
       ∃ (e : beamc_core.beam.ImportEntry) (mg fg : U32), m.imports.val[t]? = some e ∧
         mc.atom_map.val[e.mod_atom.val]? = some mg ∧ mc.atom_map.val[e.fun_atom.val]? = some fg ∧
-        (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink core).exportId mg.val fg.val e.arity.val =
+        (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) core).exportId mg.val fg.val e.arity.val =
           some fid
 
 /-- **The narrow build's tail calls (E1 #1368 `CompileSpec.noApplyBif`, the narrow check's
@@ -91,7 +91,7 @@ structure F0TailBif {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core)
        (args.val.length = 2 ∨ args.val.length = 3))
   directExported : DirectImportsExported real
   exportsNotBuiltin : ∀ m n a id,
-    (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink core).exportId m n a = some id →
+    (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) core).exportId m n a = some id →
       real.link.builtin m n a = false
   /-- The callee of a direct tail call enters a function whose code fits `u32` (`F0CodeFits`). -/
   codeFits : F0CodeFits real

@@ -30,8 +30,8 @@ structure UnboxIntsEnv {p q : ssa.SsaProgram} {fi : Usize}
     {external : Exports} {source target : Program}
     (edit : IntRewrite p q fi facts updated count)
     (hpwf : UnboxIntsProgramCoreWf p fi facts external)
-    (hsrc : CoreToFullSsa.program p external = some source)
-    (htgt : CoreToFullSsa.program q external = some target) where
+    (hsrc : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (htgt : CoreToFullSsa.program (funIndex := none) q external = some target) where
   info : CoreToFullSsa.ProgramReplaceInfo p q fi edit.analysis.original
     { edit.grown with blocks := edit.remapped } external source target
   entryBlkS : ssa.SsaBlock
@@ -97,8 +97,8 @@ variable {p q : ssa.SsaProgram} {fi : Usize} {facts updated : opt.facts.Facts} {
   {external : Exports} {source target : Program}
   {edit : IntRewrite p q fi facts updated count}
   {hpwf : UnboxIntsProgramCoreWf p fi facts external}
-  {hsrc : CoreToFullSsa.program p external = some source}
-  {htgt : CoreToFullSsa.program q external = some target}
+  {hsrc : CoreToFullSsa.program (funIndex := none) p external = some source}
+  {htgt : CoreToFullSsa.program (funIndex := none) q external = some target}
 
 abbrev orig (_env : UnboxIntsEnv edit hpwf hsrc htgt) : ssa.SsaFunction :=
   edit.analysis.original
@@ -267,8 +267,8 @@ private theorem int_makeFun_eq (edit : IntRewrite p q fi facts updated count)
 /-- Construct `CoreToFullSsa.ProgramReplaceInfo` for an `IntRewrite`. -/
 private theorem int_replace_info (edit : IntRewrite p q fi facts updated count)
     (hpwf : UnboxIntsProgramCoreWf p fi facts external)
-    (hsrc : CoreToFullSsa.program p external = some source)
-    (htgt : CoreToFullSsa.program q external = some target) :
+    (hsrc : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (htgt : CoreToFullSsa.program (funIndex := none) q external = some target) :
     Nonempty (CoreToFullSsa.ProgramReplaceInfo p q fi edit.analysis.original
       { edit.grown with blocks := edit.remapped } external source target) := by
   obtain ⟨_, hpruned, _, _⟩ := int_rewrite_no_fix edit hpwf
@@ -305,8 +305,8 @@ private theorem int_replace_info (edit : IntRewrite p q fi facts updated count)
 /-- Construct `UnboxIntsEnv` from `edit`, `hpwf`, `hsrc`, `htgt`, and optional static `IntFactsInductive`. -/
 theorem buildWith (edit : IntRewrite p q fi facts updated count)
     (hpwf : UnboxIntsProgramCoreWf p fi facts external)
-    (hsrc : CoreToFullSsa.program p external = some source)
-    (htgt : CoreToFullSsa.program q external = some target)
+    (hsrc : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (htgt : CoreToFullSsa.program (funIndex := none) q external = some target)
     (factsInd : Option (IntFactsInductive edit.analysis.original facts fi)) :
     ∃ env : UnboxIntsEnv edit hpwf hsrc htgt, env.factsInd = factsInd := by
   obtain ⟨info⟩ := int_replace_info edit hpwf hsrc htgt
@@ -392,8 +392,8 @@ theorem buildWith (edit : IntRewrite p q fi facts updated count)
 /-- Construct `UnboxIntsEnv` purely from `edit`, `hpwf : UnboxIntsProgramWf`, `hsrc`, `htgt`. -/
 theorem build (edit : IntRewrite p q fi facts updated count)
     (hpwf : UnboxIntsProgramWf p fi facts external)
-    (hsrc : CoreToFullSsa.program p external = some source)
-    (htgt : CoreToFullSsa.program q external = some target) :
+    (hsrc : CoreToFullSsa.program (funIndex := none) p external = some source)
+    (htgt : CoreToFullSsa.program (funIndex := none) q external = some target) :
     Nonempty (UnboxIntsEnv edit hpwf.toUnboxIntsProgramCoreWf hsrc htgt) := by
   obtain ⟨factsInd⟩ := hpwf.factsInductive _ edit.analysis.originalAt
   obtain ⟨env, _⟩ := buildWith edit hpwf.toUnboxIntsProgramCoreWf hsrc htgt (some factsInd)

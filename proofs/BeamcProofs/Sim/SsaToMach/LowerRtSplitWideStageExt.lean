@@ -28,7 +28,7 @@ variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTabl
   (nh : ChainsExt.NoHandlerFail s) (hverify : ssa.verify.verify_code f = ok 0#u8)
   (hd : BeamcProofs.Ssa.HeaderOK f)
   (ids : BeamcProofs.Opt.FullPassSound.Gvn.FunctionIds (replaceFunction p sl u))
-  (exportArity : ∀ m n a id, (programLink (replaceFunction p sl u)).exportId m n a = some id →
+  (exportArity : ∀ m n a id, (programLink (funIndex := none) (replaceFunction p sl u)).exportId m n a = some id →
       id.val = u.id.val → a = f.param_types.val.length)
   (extNone : ∀ n a pc, external u.mod_atom.val n a = .function pc → False)
   {World : Type} (runtime : Runtime World)
@@ -113,7 +113,7 @@ theorem wide_stage_ext {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSs
     (nh : ChainsExt.NoHandlerFail s) (hverify : ssa.verify.verify_code f = ok 0#u8)
     (hd : BeamcProofs.Ssa.HeaderOK f)
     (ids : BeamcProofs.Opt.FullPassSound.Gvn.FunctionIds (replaceFunction p sl u))
-    (exportArity : ∀ m n a id, (programLink (replaceFunction p sl u)).exportId m n a = some id →
+    (exportArity : ∀ m n a id, (programLink (funIndex := none) (replaceFunction p sl u)).exportId m n a = some id →
       id.val = u.id.val → a = f.param_types.val.length)
     (outside : LowerRtReductionLink.ExternalOutside external f.mod_atom.val)
     {World : Type} (runtime : Runtime World) :

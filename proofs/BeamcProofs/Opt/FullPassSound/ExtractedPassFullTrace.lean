@@ -152,8 +152,8 @@ structure BsmRankedLinked {World : Type} (runtime : Runtime World)
   sourceFunction : sourceCore.functions.val[fi.val]? = some before
   targetFunction : targetCore.functions.val[fi.val]? = some after
   external : Exports
-  sourceProjection : CoreToFullSsa.program sourceCore external = some source
-  targetProjection : CoreToFullSsa.program targetCore external = some target
+  sourceProjection : CoreToFullSsa.program (funIndex := none) sourceCore external = some source
+  targetProjection : CoreToFullSsa.program (funIndex := none) targetCore external = some target
   related : State World → State World → Prop
   rank : State World → State World → Nat
   entry : related s₀ t₀
@@ -253,7 +253,7 @@ theorem _root_.BeamcProofs.Opt.FullPassSound.ProductionOptStage.ofBsmFullTrace
     (run : opt.bsm.hoist_starts before facts fi = ok (n, after, next))
     (program : ssa.SsaFunction → Program)
     {targetCore : ssa.SsaProgram} {external : Exports}
-    (lowered : CoreToFullSsa.program targetCore external = some (program after))
+    (lowered : CoreToFullSsa.program (funIndex := none) targetCore external = some (program after))
     (boundary : StageBoundary (program before) (program after))
     (links : ∀ {World : Type} (runtime : Runtime World),
       contract runtime → (program before).RuntimeLinked runtime →
@@ -433,7 +433,7 @@ theorem _root_.BeamcProofs.Opt.FullPassSound.ProductionOptStage.ofDualAbiFullTra
     (run : opt.dualabi.dual_abi p facts ws marked = ok (specs, q, updated, finalMarks))
     (program : ssa.SsaProgram → Program)
     {external : Exports}
-    (lowered : CoreToFullSsa.program q external = some (program q))
+    (lowered : CoreToFullSsa.program (funIndex := none) q external = some (program q))
     (boundary : StageBoundary (program p) (program q))
     (links : ∀ {World : Type} (runtime : Runtime World),
       contract runtime → (program p).RuntimeLinked runtime →
@@ -499,7 +499,7 @@ theorem _root_.BeamcProofs.Opt.FullPassSound.ProductionOptStage.ofDualAbiRedirec
     (run : opt.dualabi.redirect_all p facts specs = ok (q, updated))
     (program : ssa.SsaProgram → Program)
     {external : Exports}
-    (lowered : CoreToFullSsa.program q external = some (program q))
+    (lowered : CoreToFullSsa.program (funIndex := none) q external = some (program q))
     (boundary : StageBoundary (program p) (program q))
     (links : ∀ {World : Type} (runtime : Runtime World),
       contract runtime → (program p).RuntimeLinked runtime →
@@ -630,8 +630,8 @@ structure UnboxRankedLinked {World : Type} (runtime : Runtime World)
     {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts} {count : U32}
     (edit : Unbox.Rewrite p q fi facts next count) where
   external : Exports
-  sourceProjection : CoreToFullSsa.program p external = some source
-  targetProjection : CoreToFullSsa.program q external = some target
+  sourceProjection : CoreToFullSsa.program (funIndex := none) p external = some source
+  targetProjection : CoreToFullSsa.program (funIndex := none) q external = some target
   related : State World → State World → Prop
   rank : State World → State World → Nat
   initial : related s₀ t₀
@@ -700,7 +700,7 @@ theorem _root_.BeamcProofs.Opt.FullPassSound.ProductionOptStage.ofUnboxFloatsFul
     (run : opt.unbox.unbox_floats p fi facts = ok (count, q, next))
     (program : ssa.SsaProgram → Program)
     {external : Exports}
-    (lowered : CoreToFullSsa.program q external = some (program q))
+    (lowered : CoreToFullSsa.program (funIndex := none) q external = some (program q))
     (boundary : StageBoundary (program p) (program q))
     (links : ∀ {World : Type} (runtime : Runtime World),
       contract runtime → (program p).RuntimeLinked runtime →
@@ -976,7 +976,7 @@ theorem _root_.BeamcProofs.Opt.FullPassSound.ProductionOptStage.ofSroaFullTrace
     (run : opt.sroa.sroa p facts plans visited wrappers = ok (count, q, updated, marked, more))
     (program : ssa.SsaProgram → Program)
     {external : Exports}
-    (lowered : CoreToFullSsa.program q external = some (program q))
+    (lowered : CoreToFullSsa.program (funIndex := none) q external = some (program q))
     (boundary : StageBoundary (program p) (program q))
     (links : ∀ {World : Type} (runtime : Runtime World),
       contract runtime → (program p).RuntimeLinked runtime →

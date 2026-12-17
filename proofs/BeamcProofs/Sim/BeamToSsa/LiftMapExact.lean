@@ -102,7 +102,7 @@ theorem production_map_exact_in_try :
       lift_program beamProgram = ok (.Ok compiledProgram) ∧
       LiftSourceNames.projectModules ClosureCall.linkage (planFromAtoms table) ClosureCall.literals =
         some (decoded table) ∧
-      LiftSsaExt.program compiledProgram ClosureCall.external = some target ∧
+      LiftSsaExt.program (funIndex := none) compiledProgram ClosureCall.external = some target ∧
       (decoded table).1.tables.exports 31 32 2 = .function 2 ∧
       target.tables.exports 31 32 2 = .function 0 ∧
       compiledProgram.atom_table.val[3]? = some "error" ∧

@@ -262,9 +262,9 @@ theorem motion_makeFuns {preds : alloc.vec.Vec U32} (spliced : Spliced fs preds 
 theorem motion_closures {preds : alloc.vec.Vec U32} (sourceAt : input.functions.val[fi.val]? = some f)
     (sameHeader : fs = { f with blocks := fs.blocks }) (outHeader : out = { f with blocks := out.blocks })
     (spliced : Spliced fs preds out.blocks chains) {external : Exports} {sourceA : Program}
-    (lowered : CoreToFullSsa.program (absorbedProgram input fi chains fs) external = some sourceA) :
-    (CoreToFullSsa.programLink (mergedProgram input fi out)).funs =
-      PcLayout.closures (fun _ => id) (CoreToFullSsa.programLink (absorbedProgram input fi chains fs)).funs := by
+    (lowered : CoreToFullSsa.program (funIndex := none) (absorbedProgram input fi chains fs) external = some sourceA) :
+    (CoreToFullSsa.programLink (funIndex := none) (mergedProgram input fi out)).funs =
+      PcLayout.closures (fun _ => id) (CoreToFullSsa.programLink (funIndex := none) (absorbedProgram input fi chains fs)).funs := by
   let run := motionReplacement (chains := chains) sourceAt sameHeader outHeader
   apply reference_closures_of_preserved_counts (fun _ => id) (fun _ _ found => run.paired_functions found)
     (fun _ absent => run.no_function_lookup absent)
@@ -278,10 +278,10 @@ theorem motion_closures {preds : alloc.vec.Vec U32} (sourceAt : input.functions.
 theorem motion_link_relocation {preds : alloc.vec.Vec U32} (sourceAt : input.functions.val[fi.val]? = some f)
     (sameHeader : fs = { f with blocks := fs.blocks }) (outHeader : out = { f with blocks := out.blocks })
     (spliced : Spliced fs preds out.blocks chains) {external : Exports} {sourceA : Program}
-    (lowered : CoreToFullSsa.program (absorbedProgram input fi chains fs) external = some sourceA) :
+    (lowered : CoreToFullSsa.program (funIndex := none) (absorbedProgram input fi chains fs) external = some sourceA) :
     ReferenceLinkRelocation (fun _ => id) (absorbedFunction chains fs) out
-      (CoreToFullSsa.programLink (absorbedProgram input fi chains fs))
-      (CoreToFullSsa.programLink (mergedProgram input fi out)) := by
+      (CoreToFullSsa.programLink (funIndex := none) (absorbedProgram input fi chains fs))
+      (CoreToFullSsa.programLink (funIndex := none) (mergedProgram input fi out)) := by
   let run := motionReplacement (chains := chains) sourceAt sameHeader outHeader
   have relocates := motion_relocates sourceAt sameHeader outHeader spliced
   refine ⟨run.header.modAtom, run.linked_callee relocates, run.linked_export_ids, ?_, run.linked_literals, by first | rfl | (exact moved.funIndex) | (exact relocation.funIndex)⟩

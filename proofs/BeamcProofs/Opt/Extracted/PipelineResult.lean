@@ -68,8 +68,8 @@ theorem result_fallback_refines {World : Type} (runtime : Runtime World)
     (nonempty : run.empty = false) (failed : run.fell_back = true ∨ valid = false)
     (result : opt.opt_result run original valid = ok (output, stats))
     {external : Exports} {source target : Program}
-    (sourceCode : CoreToFullSsa.program original external = some source)
-    (targetCode : CoreToFullSsa.program output external = some target)
+    (sourceCode : CoreToFullSsa.program (funIndex := none) original external = some source)
+    (targetCode : CoreToFullSsa.program (funIndex := none) output external = some target)
     (initial : State World) : ForwardRewrite.Refines runtime source target initial initial := by
   rw [result_fallback run original valid nonempty failed] at result
   have h := congrArg Prod.fst (ok_injective result)
