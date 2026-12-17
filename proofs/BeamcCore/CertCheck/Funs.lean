@@ -34829,15 +34829,16 @@ def certcheck_mach.path_check.alloc_word_loop0.body
   (i1 : Std.Usize) (i2 : Std.Usize) (i3 : Std.U32) (i4 : Std.U32)
   (v4 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize))
   (v5 : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) (i5 : Std.U32)
-  (i6 : Std.U32) (v6 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
+  (i6 : Std.U32) (i7 : Std.I64)
+  (v6 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
   (v7 : alloc.vec.Vec (Std.U32 × Bool)) (want : alloc.vec.Vec Std.U32)
   (size : Std.I64) (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (work : Std.U64) (found : Std.U32)
   (c : Std.Usize) :
   Result (ControlFlow (BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64 × Std.U32 × Std.Usize)
     (BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64 × Std.U32))
   := do
-  let i7 := alloc.vec.Vec.len v5
-  if c < i7
+  let i8 := alloc.vec.Vec.len v5
+  if c < i8
   then
     if found = ssa_sym.sym.NONE
     then
@@ -34850,49 +34851,53 @@ def certcheck_mach.path_check.alloc_word_loop0.body
         if w = 8#u8
         then
           do
-          let i8 ←
+          let i9 ←
             alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
               want 0#usize
-          if val = i8
+          if val = i9
           then
             let (tb, t0) ← certcheck_mach.base_off ar i6
             let (fb, tf) ← certcheck_mach.base_off ar i5
             let rel ← lift (core.num.I64.wrapping_sub off t0)
+            let «end» ← lift (core.num.I64.saturating_add rel size)
             if h = tb
             then
               if fb = tb
               then
                 if rel >= 0#i64
                 then
-                  let i9 ← lift (core.num.I64.saturating_add rel size)
-                  let i10 ← lift (core.num.I64.wrapping_sub tf t0)
-                  if i9 <= i10
+                  if «end» <= i7
                   then
-                    let s := alloc.vec.Vec.deref want
-                    let (b, ar2) ←
-                      certcheck_mach.path_check.alloc_at ar
-                        {
-                          env := v,
-                          readable := v1,
-                          lits := l,
-                          lit_at := v2,
-                          bars := v3,
-                          next_bar := i,
-                          next_pair := i1,
-                          next_dec := i2,
-                          step := i3,
-                          epoch := i4,
-                          bifs := v4,
-                          mem := v5,
-                          heap := i5,
-                          heap0 := i6,
-                          bar_res := v6,
-                          decided := v7
-                        } h off s
-                    let i11 ← if b
-                                then ok a
-                                else ok found
-                    ok (ar2, i11)
+                    let i10 ← lift (core.num.I64.wrapping_sub tf t0)
+                    if «end» <= i10
+                    then
+                      let s := alloc.vec.Vec.deref want
+                      let (b, ar2) ←
+                        certcheck_mach.path_check.alloc_at ar
+                          {
+                            env := v,
+                            readable := v1,
+                            lits := l,
+                            lit_at := v2,
+                            bars := v3,
+                            next_bar := i,
+                            next_pair := i1,
+                            next_dec := i2,
+                            step := i3,
+                            epoch := i4,
+                            bifs := v4,
+                            mem := v5,
+                            heap := i5,
+                            heap0 := i6,
+                            room := i7,
+                            bar_res := v6,
+                            decided := v7
+                          } h off s
+                      let i11 ← if b
+                                  then ok a
+                                  else ok found
+                      ok (ar2, i11)
+                    else ok (ar, found)
                   else ok (ar, found)
                 else ok (ar, found)
               else ok (ar, found)
@@ -34915,7 +34920,8 @@ def certcheck_mach.path_check.alloc_word_loop0
   (i1 : Std.Usize) (i2 : Std.Usize) (i3 : Std.U32) (i4 : Std.U32)
   (v4 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize))
   (v5 : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) (i5 : Std.U32)
-  (i6 : Std.U32) (v6 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
+  (i6 : Std.U32) (i7 : Std.I64)
+  (v6 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
   (v7 : alloc.vec.Vec (Std.U32 × Bool)) (work : Std.U64)
   (want : alloc.vec.Vec Std.U32) (size : Std.I64) (found : Std.U32)
   (c : Std.Usize) :
@@ -34924,7 +34930,7 @@ def certcheck_mach.path_check.alloc_word_loop0
   loop
     (fun (ar1, work1, found1, c1) =>
       certcheck_mach.path_check.alloc_word_loop0.body v v1 l v2 v3 i i1 i2 i3
-      i4 v4 v5 i5 i6 v6 v7 want size ar1 work1 found1 c1)
+      i4 v4 v5 i5 i6 i7 v6 v7 want size ar1 work1 found1 c1)
     (ar, work, found, c)
 
 /-- [beamc_core::certcheck_mach::path_check::alloc_word]: loop body 1:
@@ -34938,15 +34944,16 @@ def certcheck_mach.path_check.alloc_word_loop1.body
   (i1 : Std.Usize) (i2 : Std.Usize) (i3 : Std.U32) (i4 : Std.U32)
   (v4 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize))
   (v5 : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) (i5 : Std.U32)
-  (i6 : Std.U32) (v6 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
+  (i6 : Std.U32) (i7 : Std.I64)
+  (v6 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
   (v7 : alloc.vec.Vec (Std.U32 × Bool)) (want : alloc.vec.Vec Std.U32)
   (size : Std.I64) (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (work : Std.U64) (found : Std.U32)
   (c : Std.Usize) :
   Result (ControlFlow (BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64 × Std.U32 × Std.Usize)
     (BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64 × Std.U32))
   := do
-  let i7 := alloc.vec.Vec.len v5
-  if c < i7
+  let i8 := alloc.vec.Vec.len v5
+  if c < i8
   then
     if found = ssa_sym.sym.NONE
     then
@@ -34959,49 +34966,53 @@ def certcheck_mach.path_check.alloc_word_loop1.body
         if w = 8#u8
         then
           do
-          let i8 ←
+          let i9 ←
             alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
               want 0#usize
-          if val = i8
+          if val = i9
           then
             let (tb, t0) ← certcheck_mach.base_off ar i6
             let (fb, tf) ← certcheck_mach.base_off ar i5
             let rel ← lift (core.num.I64.wrapping_sub off t0)
+            let «end» ← lift (core.num.I64.saturating_add rel size)
             if h = tb
             then
               if fb = tb
               then
                 if rel >= 0#i64
                 then
-                  let i9 ← lift (core.num.I64.saturating_add rel size)
-                  let i10 ← lift (core.num.I64.wrapping_sub tf t0)
-                  if i9 <= i10
+                  if «end» <= i7
                   then
-                    let s := alloc.vec.Vec.deref want
-                    let (b, ar2) ←
-                      certcheck_mach.path_check.alloc_at ar
-                        {
-                          env := v,
-                          readable := v1,
-                          lits := l,
-                          lit_at := v2,
-                          bars := v3,
-                          next_bar := i,
-                          next_pair := i1,
-                          next_dec := i2,
-                          step := i3,
-                          epoch := i4,
-                          bifs := v4,
-                          mem := v5,
-                          heap := i5,
-                          heap0 := i6,
-                          bar_res := v6,
-                          decided := v7
-                        } h off s
-                    let i11 ← if b
-                                then ok a
-                                else ok found
-                    ok (ar2, i11)
+                    let i10 ← lift (core.num.I64.wrapping_sub tf t0)
+                    if «end» <= i10
+                    then
+                      let s := alloc.vec.Vec.deref want
+                      let (b, ar2) ←
+                        certcheck_mach.path_check.alloc_at ar
+                          {
+                            env := v,
+                            readable := v1,
+                            lits := l,
+                            lit_at := v2,
+                            bars := v3,
+                            next_bar := i,
+                            next_pair := i1,
+                            next_dec := i2,
+                            step := i3,
+                            epoch := i4,
+                            bifs := v4,
+                            mem := v5,
+                            heap := i5,
+                            heap0 := i6,
+                            room := i7,
+                            bar_res := v6,
+                            decided := v7
+                          } h off s
+                      let i11 ← if b
+                                  then ok a
+                                  else ok found
+                      ok (ar2, i11)
+                    else ok (ar, found)
                   else ok (ar, found)
                 else ok (ar, found)
               else ok (ar, found)
@@ -35024,7 +35035,8 @@ def certcheck_mach.path_check.alloc_word_loop1
   (i1 : Std.Usize) (i2 : Std.Usize) (i3 : Std.U32) (i4 : Std.U32)
   (v4 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize))
   (v5 : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) (i5 : Std.U32)
-  (i6 : Std.U32) (v6 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
+  (i6 : Std.U32) (i7 : Std.I64)
+  (v6 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
   (v7 : alloc.vec.Vec (Std.U32 × Bool)) (work : Std.U64)
   (want : alloc.vec.Vec Std.U32) (size : Std.I64) (found : Std.U32)
   (c : Std.Usize) :
@@ -35033,7 +35045,7 @@ def certcheck_mach.path_check.alloc_word_loop1
   loop
     (fun (ar1, work1, found1, c1) =>
       certcheck_mach.path_check.alloc_word_loop1.body v v1 l v2 v3 i i1 i2 i3
-      i4 v4 v5 i5 i6 v6 v7 want size ar1 work1 found1 c1)
+      i4 v4 v5 i5 i6 i7 v6 v7 want size ar1 work1 found1 c1)
     (ar, work, found, c)
 
 mutual
@@ -35054,161 +35066,167 @@ def certcheck_mach.path_check.alloc_word
       if ps.heap0 = ssa_sym.sym.NONE
       then ok (ssa_sym.sym.NONE, ar, work)
       else
-        let n ← ssa_sym.sym.Arena.get ar v
-        match n with
-        | BeamcCore.Opt.ssa_sym.sym.Node.Val _ => ok (ssa_sym.sym.NONE, ar, work)
-        | BeamcCore.Opt.ssa_sym.sym.Node.Int _ => ok (ssa_sym.sym.NONE, ar, work)
-        | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ => ok (ssa_sym.sym.NONE, ar, work)
-        | BeamcCore.Opt.ssa_sym.sym.Node.NilC => ok (ssa_sym.sym.NONE, ar, work)
-        | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ => ok (ssa_sym.sym.NONE, ar, work)
-        | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ => ok (ssa_sym.sym.NONE, ar, work)
-        | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ => ok (ssa_sym.sym.NONE, ar, work)
-        | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ => ok (ssa_sym.sym.NONE, ar, work)
-        | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ => ok (ssa_sym.sym.NONE, ar, work)
-        | BeamcCore.Opt.ssa_sym.sym.Node.Op op l n1 =>
-          if op = ssa_sym.ssa.OP_MAKE_TUPLE
-          then
-            let n2 ← ssa_sym.sym.Arena.get ar n1
-            match n2 with
-            | BeamcCore.Opt.ssa_sym.sym.Node.Val _ => ok (ssa_sym.sym.NONE, ar, work)
-            | BeamcCore.Opt.ssa_sym.sym.Node.Int k =>
-              if k >= 0#i64
-              then
-                let i ← lift (IScalar.hcast .U64 k)
-                let i1 ← 1#u64 <<< 32#i32
-                if i < i1
+        if ps.room <= 0#i64
+        then ok (ssa_sym.sym.NONE, ar, work)
+        else
+          let n ← ssa_sym.sym.Arena.get ar v
+          match n with
+          | BeamcCore.Opt.ssa_sym.sym.Node.Val _ => ok (ssa_sym.sym.NONE, ar, work)
+          | BeamcCore.Opt.ssa_sym.sym.Node.Int _ => ok (ssa_sym.sym.NONE, ar, work)
+          | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ => ok (ssa_sym.sym.NONE, ar, work)
+          | BeamcCore.Opt.ssa_sym.sym.Node.NilC => ok (ssa_sym.sym.NONE, ar, work)
+          | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ => ok (ssa_sym.sym.NONE, ar, work)
+          | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ => ok (ssa_sym.sym.NONE, ar, work)
+          | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ => ok (ssa_sym.sym.NONE, ar, work)
+          | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ => ok (ssa_sym.sym.NONE, ar, work)
+          | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ => ok (ssa_sym.sym.NONE, ar, work)
+          | BeamcCore.Opt.ssa_sym.sym.Node.Op op l n1 =>
+            if op = ssa_sym.ssa.OP_MAKE_TUPLE
+            then
+              let n2 ← ssa_sym.sym.Arena.get ar n1
+              match n2 with
+              | BeamcCore.Opt.ssa_sym.sym.Node.Val _ => ok (ssa_sym.sym.NONE, ar, work)
+              | BeamcCore.Opt.ssa_sym.sym.Node.Int k =>
+                if k >= 0#i64
                 then
-                  let arity ← lift (IScalar.hcast .U64 k)
-                  let (b, items) ←
-                    ssa_sym.ssa.list_items ar l (alloc.vec.Vec.new Std.U32)
-                  if b
+                  let i ← lift (IScalar.hcast .U64 k)
+                  let i1 ← 1#u64 <<< 32#i32
+                  if i < i1
                   then
-                    let i2 := alloc.vec.Vec.len items
-                    let i3 ← lift (UScalar.cast .U64 i2)
-                    if i3 != arity
-                    then ok (ssa_sym.sym.NONE, ar, work)
-                    else
-                      let i4 := alloc.vec.Vec.len items
-                      if i4 > certcheck_mach.path_check.MAX_ALLOC_FIELDS
+                    let arity ← lift (IScalar.hcast .U64 k)
+                    let (b, items) ←
+                      ssa_sym.ssa.list_items ar l (alloc.vec.Vec.new Std.U32)
+                    if b
+                    then
+                      let i2 := alloc.vec.Vec.len items
+                      let i3 ← lift (UScalar.cast .U64 i2)
+                      if i3 != arity
                       then ok (ssa_sym.sym.NONE, ar, work)
                       else
-                        let i5 ← abi.HDR_TUPLE
-                        let i6 ← abi.make_header i5 arity
-                        let (i7, ar1) ← ssa_sym.sym.Arena.imm ar i6
-                        let want ←
-                          alloc.vec.Vec.push (alloc.vec.Vec.new Std.U32) i7
-                        let s := alloc.vec.Vec.deref items
-                        let (o, ar2, work1) ←
-                          certcheck_mach.path_check.field_words ar1 ps s
-                            0#usize depth work want
-                        match o with
-                        | none => ok (ssa_sym.sym.NONE, ar2, work1)
-                        | some ws =>
-                          let i8 := alloc.vec.Vec.len ws
-                          let i9 ← lift (UScalar.hcast .I64 i8)
-                          let size ← 8#i64 * i9
-                          let (ar3, work2, found) ←
-                            certcheck_mach.path_check.alloc_word_loop0 ar2
-                              ps.env ps.readable ps.lits ps.lit_at ps.bars
-                              ps.next_bar ps.next_pair ps.next_dec ps.step
-                              ps.epoch ps.bifs ps.mem ps.heap ps.heap0
-                              ps.bar_res ps.decided work1 ws size
-                              ssa_sym.sym.NONE 0#usize
-                          if found = ssa_sym.sym.NONE
-                          then ok (ssa_sym.sym.NONE, ar3, work2)
-                          else
-                            let (t, ar4) ←
-                              ssa_sym.sym.Arena.imm ar3 abi.TAG_PRIMARY_BOXED
-                            let (i10, ar5) ←
-                              ssa_sym.sym.Arena.add ar4 found t false
-                            ok (i10, ar5, work2)
+                        let i4 := alloc.vec.Vec.len items
+                        if i4 > certcheck_mach.path_check.MAX_ALLOC_FIELDS
+                        then ok (ssa_sym.sym.NONE, ar, work)
+                        else
+                          let i5 ← abi.HDR_TUPLE
+                          let i6 ← abi.make_header i5 arity
+                          let (i7, ar1) ← ssa_sym.sym.Arena.imm ar i6
+                          let want ←
+                            alloc.vec.Vec.push (alloc.vec.Vec.new Std.U32) i7
+                          let s := alloc.vec.Vec.deref items
+                          let (o, ar2, work1) ←
+                            certcheck_mach.path_check.field_words ar1 ps s
+                              0#usize depth work want
+                          match o with
+                          | none => ok (ssa_sym.sym.NONE, ar2, work1)
+                          | some ws =>
+                            let i8 := alloc.vec.Vec.len ws
+                            let i9 ← lift (UScalar.hcast .I64 i8)
+                            let size ← 8#i64 * i9
+                            let (ar3, work2, found) ←
+                              certcheck_mach.path_check.alloc_word_loop0 ar2
+                                ps.env ps.readable ps.lits ps.lit_at
+                                ps.bars ps.next_bar ps.next_pair ps.next_dec
+                                ps.step ps.epoch ps.bifs ps.mem ps.heap
+                                ps.heap0 ps.room ps.bar_res ps.decided work1 ws
+                                size ssa_sym.sym.NONE 0#usize
+                            if found = ssa_sym.sym.NONE
+                            then ok (ssa_sym.sym.NONE, ar3, work2)
+                            else
+                              let (t, ar4) ←
+                                ssa_sym.sym.Arena.imm ar3 abi.TAG_PRIMARY_BOXED
+                              let (i10, ar5) ←
+                                ssa_sym.sym.Arena.add ar4 found t false
+                              ok (i10, ar5, work2)
+                    else ok (ssa_sym.sym.NONE, ar, work)
                   else ok (ssa_sym.sym.NONE, ar, work)
                 else ok (ssa_sym.sym.NONE, ar, work)
-              else ok (ssa_sym.sym.NONE, ar, work)
-            | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ => ok (ssa_sym.sym.NONE, ar, work)
-            | BeamcCore.Opt.ssa_sym.sym.Node.NilC => ok (ssa_sym.sym.NONE, ar, work)
-            | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ => ok (ssa_sym.sym.NONE, ar, work)
-            | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ => ok (ssa_sym.sym.NONE, ar, work)
-            | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ => ok (ssa_sym.sym.NONE, ar, work)
-            | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ => ok (ssa_sym.sym.NONE, ar, work)
-            | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ => ok (ssa_sym.sym.NONE, ar, work)
-            | BeamcCore.Opt.ssa_sym.sym.Node.Op _ _ _ => ok (ssa_sym.sym.NONE, ar, work)
-            | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ => ok (ssa_sym.sym.NONE, ar, work)
-            | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ => ok (ssa_sym.sym.NONE, ar, work)
-            | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ => ok (ssa_sym.sym.NONE, ar, work)
-            | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry => ok (ssa_sym.sym.NONE, ar, work)
-            | BeamcCore.Opt.ssa_sym.sym.Node.Ctx => ok (ssa_sym.sym.NONE, ar, work)
-            | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ => ok (ssa_sym.sym.NONE, ar, work)
-            | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ => ok (ssa_sym.sym.NONE, ar, work)
-            | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ => ok (ssa_sym.sym.NONE, ar, work)
-            | BeamcCore.Opt.ssa_sym.sym.Node.Add _ _ => ok (ssa_sym.sym.NONE, ar, work)
-            | BeamcCore.Opt.ssa_sym.sym.Node.Sub _ _ => ok (ssa_sym.sym.NONE, ar, work)
-            | BeamcCore.Opt.ssa_sym.sym.Node.And _ _ => ok (ssa_sym.sym.NONE, ar, work)
-            | BeamcCore.Opt.ssa_sym.sym.Node.Or _ _ => ok (ssa_sym.sym.NONE, ar, work)
-            | BeamcCore.Opt.ssa_sym.sym.Node.Xor _ _ => ok (ssa_sym.sym.NONE, ar, work)
-            | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ => ok (ssa_sym.sym.NONE, ar, work)
-            | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ _ _ => ok (ssa_sym.sym.NONE, ar, work)
-            | BeamcCore.Opt.ssa_sym.sym.Node.Load _ _ => ok (ssa_sym.sym.NONE, ar, work)
-            | BeamcCore.Opt.ssa_sym.sym.Node.SetCC _ _ _ => ok (ssa_sym.sym.NONE, ar, work)
-            | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ => ok (ssa_sym.sym.NONE, ar, work)
-            | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ => ok (ssa_sym.sym.NONE, ar, work)
-            | BeamcCore.Opt.ssa_sym.sym.Node.XRet => ok (ssa_sym.sym.NONE, ar, work)
-            | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ => ok (ssa_sym.sym.NONE, ar, work)
-            | BeamcCore.Opt.ssa_sym.sym.Node.Opaque _ _ _ => ok (ssa_sym.sym.NONE, ar, work)
-          else
-            if op = ssa_sym.ssa.OP_MAKE_CONS
-            then
-              let (a, ar1, work1) ←
-                certcheck_mach.path_check.field_word ar ps l depth work
-              let (b, ar2, work2) ←
-                certcheck_mach.path_check.field_word ar1 ps n1 depth work1
-              if a = ssa_sym.sym.NONE
-              then ok (ssa_sym.sym.NONE, ar2, work2)
-              else
-                if b = ssa_sym.sym.NONE
+              | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ => ok (ssa_sym.sym.NONE, ar, work)
+              | BeamcCore.Opt.ssa_sym.sym.Node.NilC => ok (ssa_sym.sym.NONE, ar, work)
+              | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ => ok (ssa_sym.sym.NONE, ar, work)
+              | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ => ok (ssa_sym.sym.NONE, ar, work)
+              | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ => ok (ssa_sym.sym.NONE, ar, work)
+              | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ => ok (ssa_sym.sym.NONE, ar, work)
+              | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ => ok (ssa_sym.sym.NONE, ar, work)
+              | BeamcCore.Opt.ssa_sym.sym.Node.Op _ _ _ => ok (ssa_sym.sym.NONE, ar, work)
+              | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ => ok (ssa_sym.sym.NONE, ar, work)
+              | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ => ok (ssa_sym.sym.NONE, ar, work)
+              | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ => ok (ssa_sym.sym.NONE, ar, work)
+              | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry => ok (ssa_sym.sym.NONE, ar, work)
+              | BeamcCore.Opt.ssa_sym.sym.Node.Ctx => ok (ssa_sym.sym.NONE, ar, work)
+              | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ => ok (ssa_sym.sym.NONE, ar, work)
+              | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ => ok (ssa_sym.sym.NONE, ar, work)
+              | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ => ok (ssa_sym.sym.NONE, ar, work)
+              | BeamcCore.Opt.ssa_sym.sym.Node.Add _ _ => ok (ssa_sym.sym.NONE, ar, work)
+              | BeamcCore.Opt.ssa_sym.sym.Node.Sub _ _ => ok (ssa_sym.sym.NONE, ar, work)
+              | BeamcCore.Opt.ssa_sym.sym.Node.And _ _ => ok (ssa_sym.sym.NONE, ar, work)
+              | BeamcCore.Opt.ssa_sym.sym.Node.Or _ _ => ok (ssa_sym.sym.NONE, ar, work)
+              | BeamcCore.Opt.ssa_sym.sym.Node.Xor _ _ => ok (ssa_sym.sym.NONE, ar, work)
+              | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ => ok (ssa_sym.sym.NONE, ar, work)
+              | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ _ _ => ok (ssa_sym.sym.NONE, ar, work)
+              | BeamcCore.Opt.ssa_sym.sym.Node.Load _ _ => ok (ssa_sym.sym.NONE, ar, work)
+              | BeamcCore.Opt.ssa_sym.sym.Node.SetCC _ _ _ => ok (ssa_sym.sym.NONE, ar, work)
+              | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ => ok (ssa_sym.sym.NONE, ar, work)
+              | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ => ok (ssa_sym.sym.NONE, ar, work)
+              | BeamcCore.Opt.ssa_sym.sym.Node.XRet => ok (ssa_sym.sym.NONE, ar, work)
+              | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ => ok (ssa_sym.sym.NONE, ar, work)
+              | BeamcCore.Opt.ssa_sym.sym.Node.Opaque _ _ _ =>
+                ok (ssa_sym.sym.NONE, ar, work)
+            else
+              if op = ssa_sym.ssa.OP_MAKE_CONS
+              then
+                let (a, ar1, work1) ←
+                  certcheck_mach.path_check.field_word ar ps l depth work
+                let (b, ar2, work2) ←
+                  certcheck_mach.path_check.field_word ar1 ps n1 depth work1
+                if a = ssa_sym.sym.NONE
                 then ok (ssa_sym.sym.NONE, ar2, work2)
                 else
-                  let want ← alloc.vec.Vec.push (alloc.vec.Vec.new Std.U32) a
-                  let want1 ← alloc.vec.Vec.push want b
-                  let i := alloc.vec.Vec.len want1
-                  let i1 ← lift (UScalar.hcast .I64 i)
-                  let size ← 8#i64 * i1
-                  let (ar3, work3, found) ←
-                    certcheck_mach.path_check.alloc_word_loop1 ar2 ps.env
-                      ps.readable ps.lits ps.lit_at ps.bars ps.next_bar
-                      ps.next_pair ps.next_dec ps.step ps.epoch ps.bifs
-                      ps.mem ps.heap ps.heap0 ps.bar_res ps.decided work2 want1
-                      size ssa_sym.sym.NONE 0#usize
-                  if found = ssa_sym.sym.NONE
-                  then ok (ssa_sym.sym.NONE, ar3, work3)
+                  if b = ssa_sym.sym.NONE
+                  then ok (ssa_sym.sym.NONE, ar2, work2)
                   else
-                    let (t, ar4) ←
-                      ssa_sym.sym.Arena.imm ar3 abi.TAG_PRIMARY_LIST
-                    let (i2, ar5) ← ssa_sym.sym.Arena.add ar4 found t false
-                    ok (i2, ar5, work3)
-            else ok (ssa_sym.sym.NONE, ar, work)
-        | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ => ok (ssa_sym.sym.NONE, ar, work)
-        | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ => ok (ssa_sym.sym.NONE, ar, work)
-        | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ => ok (ssa_sym.sym.NONE, ar, work)
-        | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry => ok (ssa_sym.sym.NONE, ar, work)
-        | BeamcCore.Opt.ssa_sym.sym.Node.Ctx => ok (ssa_sym.sym.NONE, ar, work)
-        | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ => ok (ssa_sym.sym.NONE, ar, work)
-        | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ => ok (ssa_sym.sym.NONE, ar, work)
-        | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ => ok (ssa_sym.sym.NONE, ar, work)
-        | BeamcCore.Opt.ssa_sym.sym.Node.Add _ _ => ok (ssa_sym.sym.NONE, ar, work)
-        | BeamcCore.Opt.ssa_sym.sym.Node.Sub _ _ => ok (ssa_sym.sym.NONE, ar, work)
-        | BeamcCore.Opt.ssa_sym.sym.Node.And _ _ => ok (ssa_sym.sym.NONE, ar, work)
-        | BeamcCore.Opt.ssa_sym.sym.Node.Or _ _ => ok (ssa_sym.sym.NONE, ar, work)
-        | BeamcCore.Opt.ssa_sym.sym.Node.Xor _ _ => ok (ssa_sym.sym.NONE, ar, work)
-        | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ => ok (ssa_sym.sym.NONE, ar, work)
-        | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ _ _ => ok (ssa_sym.sym.NONE, ar, work)
-        | BeamcCore.Opt.ssa_sym.sym.Node.Load _ _ => ok (ssa_sym.sym.NONE, ar, work)
-        | BeamcCore.Opt.ssa_sym.sym.Node.SetCC _ _ _ => ok (ssa_sym.sym.NONE, ar, work)
-        | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ => ok (ssa_sym.sym.NONE, ar, work)
-        | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ => ok (ssa_sym.sym.NONE, ar, work)
-        | BeamcCore.Opt.ssa_sym.sym.Node.XRet => ok (ssa_sym.sym.NONE, ar, work)
-        | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ => ok (ssa_sym.sym.NONE, ar, work)
-        | BeamcCore.Opt.ssa_sym.sym.Node.Opaque _ _ _ => ok (ssa_sym.sym.NONE, ar, work)
+                    let want ←
+                      alloc.vec.Vec.push (alloc.vec.Vec.new Std.U32) a
+                    let want1 ← alloc.vec.Vec.push want b
+                    let i := alloc.vec.Vec.len want1
+                    let i1 ← lift (UScalar.hcast .I64 i)
+                    let size ← 8#i64 * i1
+                    let (ar3, work3, found) ←
+                      certcheck_mach.path_check.alloc_word_loop1 ar2
+                        ps.env ps.readable ps.lits ps.lit_at ps.bars
+                        ps.next_bar ps.next_pair ps.next_dec ps.step
+                        ps.epoch ps.bifs ps.mem ps.heap ps.heap0 ps.room
+                        ps.bar_res ps.decided work2 want1 size ssa_sym.sym.NONE
+                        0#usize
+                    if found = ssa_sym.sym.NONE
+                    then ok (ssa_sym.sym.NONE, ar3, work3)
+                    else
+                      let (t, ar4) ←
+                        ssa_sym.sym.Arena.imm ar3 abi.TAG_PRIMARY_LIST
+                      let (i2, ar5) ← ssa_sym.sym.Arena.add ar4 found t false
+                      ok (i2, ar5, work3)
+              else ok (ssa_sym.sym.NONE, ar, work)
+          | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ => ok (ssa_sym.sym.NONE, ar, work)
+          | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ => ok (ssa_sym.sym.NONE, ar, work)
+          | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ => ok (ssa_sym.sym.NONE, ar, work)
+          | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry => ok (ssa_sym.sym.NONE, ar, work)
+          | BeamcCore.Opt.ssa_sym.sym.Node.Ctx => ok (ssa_sym.sym.NONE, ar, work)
+          | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ => ok (ssa_sym.sym.NONE, ar, work)
+          | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ => ok (ssa_sym.sym.NONE, ar, work)
+          | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ => ok (ssa_sym.sym.NONE, ar, work)
+          | BeamcCore.Opt.ssa_sym.sym.Node.Add _ _ => ok (ssa_sym.sym.NONE, ar, work)
+          | BeamcCore.Opt.ssa_sym.sym.Node.Sub _ _ => ok (ssa_sym.sym.NONE, ar, work)
+          | BeamcCore.Opt.ssa_sym.sym.Node.And _ _ => ok (ssa_sym.sym.NONE, ar, work)
+          | BeamcCore.Opt.ssa_sym.sym.Node.Or _ _ => ok (ssa_sym.sym.NONE, ar, work)
+          | BeamcCore.Opt.ssa_sym.sym.Node.Xor _ _ => ok (ssa_sym.sym.NONE, ar, work)
+          | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ => ok (ssa_sym.sym.NONE, ar, work)
+          | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ _ _ => ok (ssa_sym.sym.NONE, ar, work)
+          | BeamcCore.Opt.ssa_sym.sym.Node.Load _ _ => ok (ssa_sym.sym.NONE, ar, work)
+          | BeamcCore.Opt.ssa_sym.sym.Node.SetCC _ _ _ => ok (ssa_sym.sym.NONE, ar, work)
+          | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ => ok (ssa_sym.sym.NONE, ar, work)
+          | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ => ok (ssa_sym.sym.NONE, ar, work)
+          | BeamcCore.Opt.ssa_sym.sym.Node.XRet => ok (ssa_sym.sym.NONE, ar, work)
+          | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ => ok (ssa_sym.sym.NONE, ar, work)
+          | BeamcCore.Opt.ssa_sym.sym.Node.Opaque _ _ _ => ok (ssa_sym.sym.NONE, ar, work)
 partial_fixpoint
 
 /-- [beamc_core::certcheck_mach::path_check::field_words]:
@@ -40423,8 +40441,8 @@ def certcheck_mach.path_check.derive_run_loop0.body
     certcheck_mach.path_check.Bar) × Std.Usize × Std.Usize × Std.Usize ×
     Std.U32 × Std.U32 × (alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize)) ×
     (alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) × Std.U32 × Std.U32 ×
-    (alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32))) × (alloc.vec.Vec
-    (Std.U32 × Bool)) × certcheck_word.Lits))
+    Std.I64 × (alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32))) ×
+    (alloc.vec.Vec (Std.U32 × Bool)) × certcheck_word.Lits))
   := do
   let i1 := alloc.vec.Vec.len ps.lit_at
   if i < i1
@@ -40440,7 +40458,7 @@ def certcheck_mach.path_check.derive_run_loop0.body
   else
     ok (done (ps.env, ps.readable, ps.lits, ps.lit_at, ps.bars, ps.next_bar,
       ps.next_pair, ps.next_dec, ps.step, ps.epoch, ps.bifs, ps.mem,
-      ps.heap, ps.heap0, ps.bar_res, ps.decided, l))
+      ps.heap, ps.heap0, ps.room, ps.bar_res, ps.decided, l))
 
 /-- [beamc_core::certcheck_mach::path_check::derive_run]: loop 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
@@ -40453,8 +40471,8 @@ def certcheck_mach.path_check.derive_run_loop0
     Std.U32)) × (alloc.vec.Vec certcheck_mach.path_check.Bar) × Std.Usize ×
     Std.Usize × Std.Usize × Std.U32 × Std.U32 × (alloc.vec.Vec (Std.U32 ×
     Std.U32 × Std.Usize)) × (alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) ×
-    Std.U32 × Std.U32 × (alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
-    × (alloc.vec.Vec (Std.U32 × Bool)) × certcheck_word.Lits)
+    Std.U32 × Std.U32 × Std.I64 × (alloc.vec.Vec (Std.U32 × (alloc.vec.Vec
+    Std.U32))) × (alloc.vec.Vec (Std.U32 × Bool)) × certcheck_word.Lits)
   := do
   loop
     (fun (l1, i1) => certcheck_mach.path_check.derive_run_loop0.body ps ep l1
@@ -40504,14 +40522,15 @@ def certcheck_mach.path_check.derive_run_loop2.body
   (i1 : Std.Usize) (i2 : Std.Usize) (i3 : Std.U32) (i4 : Std.U32)
   (v4 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize))
   (v5 : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) (i5 : Std.U32)
-  (i6 : Std.U32) (v6 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
+  (i6 : Std.U32) (i7 : Std.I64)
+  (v6 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
   (v7 : alloc.vec.Vec (Std.U32 × Bool)) (ep : Std.U32)
   (v8 : alloc.vec.Vec Std.U32) (b : Std.Usize) :
   Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize) (alloc.vec.Vec
     Std.U32))
   := do
-  let i7 := alloc.vec.Vec.len v3
-  if b < i7
+  let i8 := alloc.vec.Vec.len v3
+  if b < i8
   then
     let b1 ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
@@ -40535,6 +40554,7 @@ def certcheck_mach.path_check.derive_run_loop2.body
             mem := v5,
             heap := i5,
             heap0 := i6,
+            room := i7,
             bar_res := v6,
             decided := v7
           } b1.step v8
@@ -40554,14 +40574,15 @@ def certcheck_mach.path_check.derive_run_loop2
   (i1 : Std.Usize) (i2 : Std.Usize) (i3 : Std.U32) (i4 : Std.U32)
   (v4 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize))
   (v5 : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) (i5 : Std.U32)
-  (i6 : Std.U32) (v6 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
+  (i6 : Std.U32) (i7 : Std.I64)
+  (v6 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
   (v7 : alloc.vec.Vec (Std.U32 × Bool)) (ep : Std.U32)
   (v8 : alloc.vec.Vec Std.U32) (b : Std.Usize) :
   Result (alloc.vec.Vec Std.U32)
   := do
   loop
     (fun (v9, b1) => certcheck_mach.path_check.derive_run_loop2.body v v1 l v2
-      v3 i i1 i2 i3 i4 v4 v5 i5 i6 v6 v7 ep v9 b1)
+      v3 i i1 i2 i3 i4 v4 v5 i5 i6 i7 v6 v7 ep v9 b1)
     (v8, b)
 
 /-- [beamc_core::certcheck_mach::path_check::derive_run]:
@@ -40585,21 +40606,21 @@ def certcheck_mach.path_check.derive_run
     then ok (none, ar, work)
     else
       let l ← certcheck_word.Lits.new
-      let (v, v1, l1, v2, v3, i3, i4, i5, i6, i7, v4, v5, i8, i9, v6, v7, l2)
-        ←
+      let (v, v1, l1, v2, v3, i3, i4, i5, i6, i7, v4, v5, i8, i9, i10, v6, v7,
+        l2) ←
         certcheck_mach.path_check.derive_run_loop0 ps ep l 0#usize
       let v8 ←
         certcheck_mach.path_check.derive_run_loop1 v7 (alloc.vec.Vec.new
           (Std.U32 × Bool)) 0#usize
       let v9 ←
         certcheck_mach.path_check.derive_run_loop2 v v1 l1 v2 v3 i3 i4 i5 i6 i7
-          v4 v5 i8 i9 v6 v7 ep (alloc.vec.Vec.new Std.U32) 0#usize
+          v4 v5 i8 i9 i10 v6 v7 ep (alloc.vec.Vec.new Std.U32) 0#usize
       let s := alloc.vec.Vec.deref px.derive_steps
-      let i10 ← lift (UScalar.cast .Usize first)
+      let i11 ← lift (UScalar.cast .Usize first)
       let (st, ar1, work1) ←
         certcheck_derive.derive_replay_range ar
           { epoch := ep, lits := l2, vals := v8, unborn := v9, goal := cond } s
-          i10 «end» work
+          i11 «end» work
       if ar1.overflow
       then ok (none, ar1, work1)
       else ok (some st, ar1, work1)
@@ -41047,19 +41068,20 @@ def certcheck_mach.path_check.bar_args_ok_loop.body
   (i1 : Std.Usize) (i2 : Std.Usize) (i3 : Std.U32) (i4 : Std.U32)
   (v4 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize))
   (v5 : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) (i5 : Std.U32)
-  (i6 : Std.U32) (v6 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
+  (i6 : Std.U32) (i7 : Std.I64)
+  (v6 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
   (v7 : alloc.vec.Vec (Std.U32 × Bool)) (vs : Slice BeamcCore.Opt.ssa.ValId)
   (epoch : Std.U32) (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (work : Std.U64) (ok1 : Bool)
-  (i7 : Std.Usize) :
+  (i8 : Std.Usize) :
   Result (ControlFlow (BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64 × Bool × Std.Usize) (Bool
     × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64))
   := do
-  let i8 := Slice.len vs
-  if i7 < i8
+  let i9 := Slice.len vs
+  if i8 < i9
   then
     if ok1
     then
-      let vi ← Slice.index_usize vs i7
+      let vi ← Slice.index_usize vs i8
       let (w, ar1, work1) ←
         certcheck_mach.path_check.arg_word ar f
           {
@@ -41077,6 +41099,7 @@ def certcheck_mach.path_check.bar_args_ok_loop.body
             mem := v5,
             heap := i5,
             heap0 := i6,
+            room := i7,
             bar_res := v6,
             decided := v7
           } vi epoch work
@@ -41087,13 +41110,13 @@ def certcheck_mach.path_check.bar_args_ok_loop.body
           let b ←
             alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
               certcheck_mach.path_check.Bar) v3 i
-          let i9 ←
+          let i10 ←
             alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-              b.args i7
-          ok (w = i9)
+              b.args i8
+          ok (w = i10)
         else ok false
-      let i9 ← i7 + 1#usize
-      ok (cont (ar1, work1, ok2, i9))
+      let i10 ← i8 + 1#usize
+      ok (cont (ar1, work1, ok2, i10))
     else ok (done (ok1, ar, work))
   else ok (done (ok1, ar, work))
 
@@ -41108,16 +41131,17 @@ def certcheck_mach.path_check.bar_args_ok_loop
   (i1 : Std.Usize) (i2 : Std.Usize) (i3 : Std.U32) (i4 : Std.U32)
   (v4 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize))
   (v5 : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) (i5 : Std.U32)
-  (i6 : Std.U32) (v6 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
+  (i6 : Std.U32) (i7 : Std.I64)
+  (v6 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
   (v7 : alloc.vec.Vec (Std.U32 × Bool)) (vs : Slice BeamcCore.Opt.ssa.ValId)
-  (work : Std.U64) (epoch : Std.U32) (ok1 : Bool) (i7 : Std.Usize) :
+  (work : Std.U64) (epoch : Std.U32) (ok1 : Bool) (i8 : Std.Usize) :
   Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64)
   := do
   loop
-    (fun (ar1, work1, ok2, i8) =>
+    (fun (ar1, work1, ok2, i9) =>
       certcheck_mach.path_check.bar_args_ok_loop.body f v v1 l v2 v3 i i1 i2 i3
-      i4 v4 v5 i5 i6 v6 v7 vs epoch ar1 work1 ok2 i8)
-    (ar, work, ok1, i7)
+      i4 v4 v5 i5 i6 i7 v6 v7 vs epoch ar1 work1 ok2 i9)
+    (ar, work, ok1, i8)
 
 /-- [beamc_core::certcheck_mach::path_check::bar_args_ok]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
@@ -41131,8 +41155,8 @@ def certcheck_mach.path_check.bar_args_ok
       certcheck_mach.path_check.Bar) ps.bars ps.next_bar
   certcheck_mach.path_check.bar_args_ok_loop ar f ps.env ps.readable
     ps.lits ps.lit_at ps.bars ps.next_bar ps.next_pair ps.next_dec ps.step
-    ps.epoch ps.bifs ps.mem ps.heap ps.heap0 ps.bar_res ps.decided vs work
-    b.epoch true 0#usize
+    ps.epoch ps.bifs ps.mem ps.heap ps.heap0 ps.room ps.bar_res ps.decided vs
+    work b.epoch true 0#usize
 
 /-- [beamc_core::certcheck_mach::path_check::pair_barrier]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
@@ -51390,8 +51414,8 @@ def certcheck_mach.path_check.tgt_event_loop0.body
     certcheck_mach.path_check.Bar) × Std.Usize × Std.Usize × Std.Usize ×
     Std.U32 × Std.U32 × (alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize)) ×
     (alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) × Std.U32 × Std.U32 ×
-    (alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32))) × (alloc.vec.Vec
-    (Std.U32 × Bool)) × (alloc.vec.Vec Std.U32)))
+    Std.I64 × (alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32))) ×
+    (alloc.vec.Vec (Std.U32 × Bool)) × (alloc.vec.Vec Std.U32)))
   := do
   let i := alloc.vec.Vec.len ps.bar_res
   if j < i
@@ -51408,7 +51432,7 @@ def certcheck_mach.path_check.tgt_event_loop0.body
   else
     ok (done (ps.env, ps.readable, ps.lits, ps.lit_at, ps.bars, ps.next_bar,
       ps.next_pair, ps.next_dec, ps.step, ps.epoch, ps.bifs, ps.mem,
-      ps.heap, ps.heap0, ps.bar_res, ps.decided, vals))
+      ps.heap, ps.heap0, ps.room, ps.bar_res, ps.decided, vals))
 
 /-- [beamc_core::certcheck_mach::path_check::tgt_event]: loop 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
@@ -51421,8 +51445,8 @@ def certcheck_mach.path_check.tgt_event_loop0
     Std.U32)) × (alloc.vec.Vec certcheck_mach.path_check.Bar) × Std.Usize ×
     Std.Usize × Std.Usize × Std.U32 × Std.U32 × (alloc.vec.Vec (Std.U32 ×
     Std.U32 × Std.Usize)) × (alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) ×
-    Std.U32 × Std.U32 × (alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
-    × (alloc.vec.Vec (Std.U32 × Bool)) × (alloc.vec.Vec Std.U32))
+    Std.U32 × Std.U32 × Std.I64 × (alloc.vec.Vec (Std.U32 × (alloc.vec.Vec
+    Std.U32))) × (alloc.vec.Vec (Std.U32 × Bool)) × (alloc.vec.Vec Std.U32))
   := do
   loop
     (fun (vals1, j1) => certcheck_mach.path_check.tgt_event_loop0.body ps step
@@ -51490,8 +51514,8 @@ def certcheck_mach.path_check.tgt_event
         opt_verify.seg.SymStep) seg.steps i
     let s := alloc.vec.Vec.deref ss.writes
     let nres ← certcheck_mach.path_check.result_count s
-    let (v, v1, l, v2, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7, vals)
-      ←
+    let (v, v1, l, v2, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, i8, v6, v7,
+      vals) ←
       certcheck_mach.path_check.tgt_event_loop0 ps step (alloc.vec.Vec.new
         Std.U32) 0#usize
     let (ar1, res) ←
@@ -51531,6 +51555,7 @@ def certcheck_mach.path_check.tgt_event
           mem := v5,
           heap := i6,
           heap0 := i7,
+          room := i8,
           bar_res := v6,
           decided := v7
         }, cur1)
@@ -51551,6 +51576,7 @@ def certcheck_mach.path_check.tgt_event
           mem := v5,
           heap := i6,
           heap0 := i7,
+          room := i8,
           bar_res := v6,
           decided := v7
         }, cur1)
@@ -52251,21 +52277,22 @@ def certcheck_mach.path_check.path_loop3.body
   (i4 : Std.Usize) (i5 : Std.Usize) (i6 : Std.U32) (i7 : Std.U32)
   (v8 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize))
   (v9 : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) (i8 : Std.U32)
-  (i9 : Std.U32) (v10 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
+  (i9 : Std.U32) (i10 : Std.I64)
+  (v10 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
   (v11 : alloc.vec.Vec (Std.U32 × Bool)) (ek : certfmt.ContractExt)
   (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (work : Std.U64) (st : certcheck_mach.MState)
-  (code : Std.U8) (i10 : Std.Usize) :
+  (code : Std.U8) (i11 : Std.Usize) :
   Result (ControlFlow (BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64 × certcheck_mach.MState ×
     Std.U8 × Std.Usize) (Std.U8 × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64))
   := do
-  let i11 := alloc.vec.Vec.len ek.mach_locs
-  if i10 < i11
+  let i12 := alloc.vec.Vec.len ek.mach_locs
+  if i11 < i12
   then
     if code = opt_verify.VALID
     then
       let p ←
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-          (certfmt.MachLoc × certfmt.LocMeaning)) ek.mach_locs i10
+          (certfmt.MachLoc × certfmt.LocMeaning)) ek.mach_locs i11
       let (code1, ar1, st1, work1) ←
         certcheck_mach.path_check.end_loc ar
           {
@@ -52294,11 +52321,12 @@ def certcheck_mach.path_check.path_loop3.body
             mem := v9,
             heap := i8,
             heap0 := i9,
+            room := i10,
             bar_res := v10,
             decided := v11
           } st p work
-      let i12 ← i10 + 1#usize
-      ok (cont (ar1, work1, st1, code1, i12))
+      let i13 ← i11 + 1#usize
+      ok (cont (ar1, work1, st1, code1, i13))
     else ok (done (code, ar, work))
   else ok (done (code, ar, work))
 
@@ -52317,16 +52345,18 @@ def certcheck_mach.path_check.path_loop3
   (i4 : Std.Usize) (i5 : Std.Usize) (i6 : Std.U32) (i7 : Std.U32)
   (v8 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize))
   (v9 : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) (i8 : Std.U32)
-  (i9 : Std.U32) (v10 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
+  (i9 : Std.U32) (i10 : Std.I64)
+  (v10 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
   (v11 : alloc.vec.Vec (Std.U32 × Bool)) (ek : certfmt.ContractExt)
-  (code : Std.U8) (i10 : Std.Usize) :
+  (code : Std.U8) (i11 : Std.Usize) :
   Result (Std.U8 × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64)
   := do
   loop
-    (fun (ar1, work1, st1, code1, i11) =>
+    (fun (ar1, work1, st1, code1, i12) =>
       certcheck_mach.path_check.path_loop3.body fi i i1 i2 cc v v1 v2 v3 v4 v5
-      l v6 v7 i3 i4 i5 i6 i7 v8 v9 i8 i9 v10 v11 ek ar1 work1 st1 code1 i11)
-    (ar, work, st, code, i10)
+      l v6 v7 i3 i4 i5 i6 i7 v8 v9 i8 i9 i10 v10 v11 ek ar1 work1 st1 code1
+      i12)
+    (ar, work, st, code, i11)
 
 /-- [beamc_core::certcheck_mach::path_check::path]: loop body 4:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
@@ -52381,21 +52411,22 @@ def certcheck_mach.path_check.path_loop5.body
   (i4 : Std.Usize) (i5 : Std.Usize) (i6 : Std.U32) (i7 : Std.U32)
   (v8 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize))
   (v9 : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) (i8 : Std.U32)
-  (i9 : Std.U32) (v10 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
+  (i9 : Std.U32) (i10 : Std.I64)
+  (v10 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
   (v11 : alloc.vec.Vec (Std.U32 × Bool)) (ek : certfmt.ContractExt)
   (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (work : Std.U64) (st : certcheck_mach.MState)
-  (code : Std.U8) (i10 : Std.Usize) :
+  (code : Std.U8) (i11 : Std.Usize) :
   Result (ControlFlow (BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64 × certcheck_mach.MState ×
     Std.U8 × Std.Usize) (Std.U8 × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64))
   := do
-  let i11 := alloc.vec.Vec.len ek.mach_locs
-  if i10 < i11
+  let i12 := alloc.vec.Vec.len ek.mach_locs
+  if i11 < i12
   then
     if code = opt_verify.VALID
     then
       let p ←
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-          (certfmt.MachLoc × certfmt.LocMeaning)) ek.mach_locs i10
+          (certfmt.MachLoc × certfmt.LocMeaning)) ek.mach_locs i11
       let (code1, ar1, st1, work1) ←
         certcheck_mach.path_check.end_loc ar
           {
@@ -52424,11 +52455,12 @@ def certcheck_mach.path_check.path_loop5.body
             mem := v9,
             heap := i8,
             heap0 := i9,
+            room := i10,
             bar_res := v10,
             decided := v11
           } st p work
-      let i12 ← i10 + 1#usize
-      ok (cont (ar1, work1, st1, code1, i12))
+      let i13 ← i11 + 1#usize
+      ok (cont (ar1, work1, st1, code1, i13))
     else ok (done (code, ar, work))
   else ok (done (code, ar, work))
 
@@ -52447,16 +52479,18 @@ def certcheck_mach.path_check.path_loop5
   (i4 : Std.Usize) (i5 : Std.Usize) (i6 : Std.U32) (i7 : Std.U32)
   (v8 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize))
   (v9 : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) (i8 : Std.U32)
-  (i9 : Std.U32) (v10 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
+  (i9 : Std.U32) (i10 : Std.I64)
+  (v10 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
   (v11 : alloc.vec.Vec (Std.U32 × Bool)) (ek : certfmt.ContractExt)
-  (code : Std.U8) (i10 : Std.Usize) :
+  (code : Std.U8) (i11 : Std.Usize) :
   Result (Std.U8 × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64)
   := do
   loop
-    (fun (ar1, work1, st1, code1, i11) =>
+    (fun (ar1, work1, st1, code1, i12) =>
       certcheck_mach.path_check.path_loop5.body fi i i1 i2 cc v v1 v2 v3 v4 v5
-      l v6 v7 i3 i4 i5 i6 i7 v8 v9 i8 i9 v10 v11 ek ar1 work1 st1 code1 i11)
-    (ar, work, st, code, i10)
+      l v6 v7 i3 i4 i5 i6 i7 v8 v9 i8 i9 i10 v10 v11 ek ar1 work1 st1 code1
+      i12)
+    (ar, work, st, code, i11)
 
 /-- [beamc_core::certcheck_mach::path_check::path]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
@@ -52552,6 +52586,7 @@ def certcheck_mach.path_check.path
             mem := (alloc.vec.Vec.new (Std.U32 × Std.U8 × Std.U32)),
             heap := ssa_sym.sym.NONE,
             heap0 := ssa_sym.sym.NONE,
+            room := 0#i64,
             bar_res := r,
             decided := (alloc.vec.Vec.new (Std.U32 × Bool))
           } { step := 0#u32, choice := 0#u32 } none true
@@ -52574,179 +52609,190 @@ def certcheck_mach.path_check.path
               let (i5, ar7, st5) ←
                 certcheck_mach.reg_get ar5 st3 abi.heap_reg
               ok (ar7, st5, i5)
-          let (ar7, st5, i5) ←
+          let (st5, i5) ←
             if abi.heap_reg = ssa_sym.sym.NONE
-            then ok (ar6, st4, ssa_sym.sym.NONE)
+            then ok (st4, ssa_sym.sym.NONE)
             else
               do
-              let v13 ←
-                alloc.vec.CloneVec.clone (BuiltinClone (Std.U32 × Std.U32))
-                  st4.epoch_regs
-              let (i6, ar8, _) ←
-                certcheck_mach.reg_get ar6 { st with regs := v13 } abi.heap_reg
-              ok (ar8, st4, i6)
-          let (fo, ar8, ps1, work3) ←
-            certcheck_mach.path_check.src_walk ar7 f cert ci px pc1
-              { ps with epoch := st3.epoch, mem := v12, heap := i4, heap0 := i5
+              let i6 ←
+                if st4.room <= 0#i64
+                then ok ssa_sym.sym.NONE
+                else ok st4.heap0
+              ok (st4, i6)
+          let (st6, i6) ←
+            if i5 = ssa_sym.sym.NONE
+            then ok (st5, 0#i64)
+            else ok (st5, st5.room)
+          let (fo, ar7, ps1, work3) ←
+            certcheck_mach.path_check.src_walk ar6 f cert ci px pc1
+              {
+                ps
+                  with
+                  epoch := st3.epoch,
+                  mem := v12,
+                  heap := i4,
+                  heap0 := i5,
+                  room := i6
               } work2
           match fo with
           | certcheck_mach.path_check.SrcOut.Edge t a =>
-            let i6 := alloc.vec.Vec.len ps1.bars
-            if ps1.next_bar != i6
-            then ok (certcheck.CC_SYNC, ar8, work3)
+            let i7 := alloc.vec.Vec.len ps1.bars
+            if ps1.next_bar != i7
+            then ok (certcheck.CC_SYNC, ar7, work3)
             else
-              let i7 := alloc.vec.Vec.len px.decisions
-              if ps1.next_dec != i7
-              then ok (certcheck.CC_SYNC, ar8, work3)
+              let i8 := alloc.vec.Vec.len px.decisions
+              if ps1.next_dec != i8
+              then ok (certcheck.CC_SYNC, ar7, work3)
               else
-                let i8 := alloc.vec.Vec.len px.pairs
-                if ps1.next_pair != i8
-                then ok (certcheck.CC_SYNC, ar8, work3)
+                let i9 := alloc.vec.Vec.len px.pairs
+                if ps1.next_pair != i9
+                then ok (certcheck.CC_SYNC, ar7, work3)
                 else
                   match «end» with
-                  | none => ok (certcheck.CC_END, ar8, work3)
+                  | none => ok (certcheck.CC_END, ar7, work3)
                   | some se =>
                     match se with
                     | opt_verify.seg.SegEnd.Edge block _ =>
                       let s1 := alloc.vec.Vec.deref cert.cut.cuts
                       let ec ← opt_verify.cut.find_cut s1 block
                       if ec = ssa_sym.sym.NONE
-                      then ok (certcheck.CC_END, ar8, work3)
+                      then ok (certcheck.CC_END, ar7, work3)
                       else
                         match pc1.end with
                         | opt_verify.cut.PathEnd.Block b =>
-                          let i9 ← lift (UScalar.cast .Usize ec)
-                          let (_, i10) ←
+                          let i10 ← lift (UScalar.cast .Usize ec)
+                          let (_, i11) ←
                             alloc.vec.Vec.index
                               (core.slice.index.SliceIndexUsizeSlice (Std.U32
-                              × Std.U32)) cert.cut.cuts i9
-                          if i10 != b
-                          then ok (certcheck.CC_END, ar8, work3)
+                              × Std.U32)) cert.cut.cuts i10
+                          if i11 != b
+                          then ok (certcheck.CC_END, ar7, work3)
                           else
                             if t != b
-                            then ok (certcheck.CC_END, ar8, work3)
+                            then ok (certcheck.CC_END, ar7, work3)
                             else
                               let b1 ← alloc.vec.Vec.is_empty pc1.f_blocks
                               if b1
                               then
-                                let i11 ← lift (UScalar.cast .Usize ec)
-                                let i12 ←
-                                  alloc.vec.Vec.index
-                                    (core.slice.index.SliceIndexUsizeSlice
-                                    Std.U32) cert.cut_rank i11
+                                let i12 ← lift (UScalar.cast .Usize ec)
                                 let i13 ←
                                   alloc.vec.Vec.index
                                     (core.slice.index.SliceIndexUsizeSlice
+                                    Std.U32) cert.cut_rank i12
+                                let i14 ←
+                                  alloc.vec.Vec.index
+                                    (core.slice.index.SliceIndexUsizeSlice
                                     Std.U32) cert.cut_rank ci
-                                if i12 >= i13
-                                then ok (certcheck.CC_RANK, ar8, work3)
+                                if i13 >= i14
+                                then ok (certcheck.CC_RANK, ar7, work3)
                                 else
-                                  let i14 ← lift (UScalar.cast .Usize b)
+                                  let i15 ← lift (UScalar.cast .Usize b)
                                   let sb ←
                                     alloc.vec.Vec.index
                                       (core.slice.index.SliceIndexUsizeSlice
-                                      BeamcCore.Opt.ssa.SsaBlock) f.blocks i14
-                                  let i15 := alloc.vec.Vec.len sb.params
-                                  let i16 := alloc.vec.Vec.len a
-                                  if i15 != i16
-                                  then ok (certcheck.CC_END, ar8, work3)
+                                      BeamcCore.Opt.ssa.SsaBlock) f.blocks i15
+                                  let i16 := alloc.vec.Vec.len sb.params
+                                  let i17 := alloc.vec.Vec.len a
+                                  if i16 != i17
+                                  then ok (certcheck.CC_END, ar7, work3)
                                   else
                                     let v13 ←
                                       certcheck_mach.path_check.path_loop2
                                         ps1.env a sb.params 0#usize
-                                    let i17 ← lift (UScalar.cast .Usize ec)
+                                    let i18 ← lift (UScalar.cast .Usize ec)
                                     let ek ←
                                       alloc.vec.Vec.index
                                         (core.slice.index.SliceIndexUsizeSlice
-                                        certfmt.ContractExt) cert.contracts i17
-                                    certcheck_mach.path_check.path_loop3 ar8
+                                        certfmt.ContractExt) cert.contracts i18
+                                    certcheck_mach.path_check.path_loop3 ar7
                                       f.id f.mod_atom f.fun_atom f.arity
                                       f.conv f.param_types f.ret_types
-                                      f.blocks f.val_types work3 st5 v13
+                                      f.blocks f.val_types work3 st6 v13
                                       ps1.readable ps1.lits ps1.lit_at
                                       ps1.bars ps1.next_bar ps1.next_pair
                                       ps1.next_dec ps1.step ps1.epoch
                                       ps1.bifs ps1.mem ps1.heap ps1.heap0
-                                      ps1.bar_res ps1.decided ek
+                                      ps1.room ps1.bar_res ps1.decided ek
                                       opt_verify.VALID 0#usize
                               else
-                                let i11 ← lift (UScalar.cast .Usize b)
+                                let i12 ← lift (UScalar.cast .Usize b)
                                 let sb ←
                                   alloc.vec.Vec.index
                                     (core.slice.index.SliceIndexUsizeSlice
-                                    BeamcCore.Opt.ssa.SsaBlock) f.blocks i11
-                                let i12 := alloc.vec.Vec.len sb.params
-                                let i13 := alloc.vec.Vec.len a
-                                if i12 != i13
-                                then ok (certcheck.CC_END, ar8, work3)
+                                    BeamcCore.Opt.ssa.SsaBlock) f.blocks i12
+                                let i13 := alloc.vec.Vec.len sb.params
+                                let i14 := alloc.vec.Vec.len a
+                                if i13 != i14
+                                then ok (certcheck.CC_END, ar7, work3)
                                 else
                                   let v13 ←
                                     certcheck_mach.path_check.path_loop4
                                       ps1.env a sb.params 0#usize
-                                  let i14 ← lift (UScalar.cast .Usize ec)
+                                  let i15 ← lift (UScalar.cast .Usize ec)
                                   let ek ←
                                     alloc.vec.Vec.index
                                       (core.slice.index.SliceIndexUsizeSlice
-                                      certfmt.ContractExt) cert.contracts i14
-                                  certcheck_mach.path_check.path_loop5 ar8
+                                      certfmt.ContractExt) cert.contracts i15
+                                  certcheck_mach.path_check.path_loop5 ar7
                                     f.id f.mod_atom f.fun_atom f.arity
                                     f.conv f.param_types f.ret_types
-                                    f.blocks f.val_types work3 st5 v13
+                                    f.blocks f.val_types work3 st6 v13
                                     ps1.readable ps1.lits ps1.lit_at
                                     ps1.bars ps1.next_bar ps1.next_pair
                                     ps1.next_dec ps1.step ps1.epoch ps1.bifs
-                                    ps1.mem ps1.heap ps1.heap0 ps1.bar_res
-                                    ps1.decided ek opt_verify.VALID 0#usize
+                                    ps1.mem ps1.heap ps1.heap0 ps1.room
+                                    ps1.bar_res ps1.decided ek opt_verify.VALID
+                                    0#usize
                         | opt_verify.cut.PathEnd.SelfTail =>
-                          ok (certcheck.CC_END, ar8, work3)
+                          ok (certcheck.CC_END, ar7, work3)
                         | opt_verify.cut.PathEnd.Exit =>
-                          ok (certcheck.CC_END, ar8, work3)
+                          ok (certcheck.CC_END, ar7, work3)
                         | opt_verify.cut.PathEnd.Infeasible =>
-                          ok (certcheck.CC_END, ar8, work3)
+                          ok (certcheck.CC_END, ar7, work3)
                     | opt_verify.seg.SegEnd.Return _ =>
-                      ok (certcheck.CC_END, ar8, work3)
+                      ok (certcheck.CC_END, ar7, work3)
                     | opt_verify.seg.SegEnd.TailCall _ _ _ =>
-                      ok (certcheck.CC_END, ar8, work3)
+                      ok (certcheck.CC_END, ar7, work3)
                     | opt_verify.seg.SegEnd.Raise _ _ =>
-                      ok (certcheck.CC_END, ar8, work3)
+                      ok (certcheck.CC_END, ar7, work3)
                     | opt_verify.seg.SegEnd.Unreachable =>
-                      ok (certcheck.CC_END, ar8, work3)
+                      ok (certcheck.CC_END, ar7, work3)
           | certcheck_mach.path_check.SrcOut.Exit t =>
-            let i6 := alloc.vec.Vec.len ps1.bars
-            if ps1.next_bar != i6
-            then ok (certcheck.CC_SYNC, ar8, work3)
+            let i7 := alloc.vec.Vec.len ps1.bars
+            if ps1.next_bar != i7
+            then ok (certcheck.CC_SYNC, ar7, work3)
             else
-              let i7 := alloc.vec.Vec.len px.decisions
-              if ps1.next_dec != i7
-              then ok (certcheck.CC_SYNC, ar8, work3)
+              let i8 := alloc.vec.Vec.len px.decisions
+              if ps1.next_dec != i8
+              then ok (certcheck.CC_SYNC, ar7, work3)
               else
-                let i8 := alloc.vec.Vec.len px.pairs
-                if ps1.next_pair != i8
-                then ok (certcheck.CC_SYNC, ar8, work3)
+                let i9 := alloc.vec.Vec.len px.pairs
+                if ps1.next_pair != i9
+                then ok (certcheck.CC_SYNC, ar7, work3)
                 else
                   match «end» with
-                  | none => ok (certcheck.CC_END, ar8, work3)
+                  | none => ok (certcheck.CC_END, ar7, work3)
                   | some e =>
-                    certcheck_mach.path_check.exit_ok ar8 ps1 t e work3
+                    certcheck_mach.path_check.exit_ok ar7 ps1 t e work3
           | certcheck_mach.path_check.SrcOut.Raise «class» reason =>
-            let i6 := alloc.vec.Vec.len ps1.bars
-            if ps1.next_bar != i6
-            then ok (certcheck.CC_SYNC, ar8, work3)
+            let i7 := alloc.vec.Vec.len ps1.bars
+            if ps1.next_bar != i7
+            then ok (certcheck.CC_SYNC, ar7, work3)
             else
-              let i7 := alloc.vec.Vec.len px.decisions
-              if ps1.next_dec != i7
-              then ok (certcheck.CC_SYNC, ar8, work3)
+              let i8 := alloc.vec.Vec.len px.decisions
+              if ps1.next_dec != i8
+              then ok (certcheck.CC_SYNC, ar7, work3)
               else
-                let i8 := alloc.vec.Vec.len px.pairs
-                if ps1.next_pair != i8
-                then ok (certcheck.CC_SYNC, ar8, work3)
+                let i9 := alloc.vec.Vec.len px.pairs
+                if ps1.next_pair != i9
+                then ok (certcheck.CC_SYNC, ar7, work3)
                 else
                   match «end» with
-                  | none => ok (certcheck.CC_END, ar8, work3)
+                  | none => ok (certcheck.CC_END, ar7, work3)
                   | some e =>
-                    certcheck_mach.path_check.raise_ok ar8 ps1 «class» reason
+                    certcheck_mach.path_check.raise_ok ar7 ps1 «class» reason
                       e work3
-          | certcheck_mach.path_check.SrcOut.Bad x => ok (x, ar8, work3)
+          | certcheck_mach.path_check.SrcOut.Bad x => ok (x, ar7, work3)
 
 /-- [beamc_core::certcheck_mach::path_check::path_code]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
