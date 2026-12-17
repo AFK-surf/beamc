@@ -82,4 +82,39 @@ theorem lvlLoc_call {s u : State W}
         simp [youngerFrames, hfr, uen, sen, List.take_succ_cons, List.reverse_cons, hsp]
       simp only [frameLoc, hy, Nat.add_zero, Nat.add_sub_cancel]
 
+
+/-- A CSR's home in a callee whose frame is not up is its register. -/
+theorem homeCsr_down {u : State W} (hu : u.entered = false) (r : Nat) :
+    homeCsr arch prog u r = u.m.regs r := by
+  simp [homeCsr, frameLoc, youngerFrames, hu, State.read]
+
+/-- **`SoFar` at the callee's entry** (`CalleeInv`'s second conjunct, frame down), from what the
+call edge keeps: `ctx`, the process, the heap view, the caller's live stack, every caller level's
+root word, the caller's CSRs and the stack limit. The machine facts are discharged from `CallPost`
+/ `XEntryPost` with `Separated` (`CALLPOST-KEEP`, LV). -/
+theorem soFar_entry {s u : State W}
+    (hfr : u.frames = ⟨s.func, s.m.pc + 1, s.m.regs arch.spReg - BitVec.ofNat 64 arch.raPush⟩ ::
+      s.frames)
+    (sen : s.entered = true) (uen : u.entered = false)
+    (hctx : u.m.regs arch.ctxReg = s.m.regs arch.ctxReg) (hproc : u.proc = s.proc)
+    (hheap : heapView arch prog u = heapView arch prog s)
+    (hstack : ∀ a, InStack arch s a → a % 8 = 0 →
+      u.m.mem.read64 (BitVec.ofNat 64 a) = s.m.mem.read64 (BitVec.ofNat 64 a))
+    (hread : ∀ i x, i ≤ s.frames.length → x ∈ rowAt prog s i →
+      u.read (lvlLoc arch prog s 0 i x) = s.read (lvlLoc arch prog s 0 i x))
+    (hcsr : ∀ r ∈ arch.csrs, u.m.regs r = s.m.regs r)
+    (hslim : StackLim abi s u) :
+    SoFar arch abi prog s u where
+  ctx := hctx
+  ctxAddr := by rw [hproc]
+  stack := fun a ha h8 => .inl (hstack a ha h8)
+  roots := fun i x v hi hx hr => by
+    rw [lvlLoc_call hfr sen uen, hheap, hread i x hi hx]; exact hr
+  procs := by
+    rw [hheap, hproc]
+    exact ⟨⟨le_rfl, fun i w v h hr => ⟨w, h, hr⟩⟩, ⟨le_rfl, fun i w v h hr => ⟨w, h, hr⟩⟩,
+      ⟨le_rfl, fun i w v h hr => ⟨w, h, hr⟩⟩, ⟨le_rfl, fun i w v h hr => ⟨w, h, hr⟩⟩⟩
+  csr := fun r hr _ => by rw [homeCsr_down uen]; exact hcsr r hr
+  slim := hslim
+
 end BeamcProofs.RouteB.Checker.CalleeCallPost
