@@ -136,12 +136,12 @@ structure Entries (C : Point → Prop) (p : Program) : Prop where
   exports : ∀ m n a pc, p.exports m n a = .function pc → C ⟨m, pc⟩
   funs : ∀ m i e, p.funs m i = some e → C ⟨m, e.pc⟩
 
-theorem lands_invokeExport (runtime : Runtime World) {p : Program} (entries : Entries C p)
+theorem lands_invokeResolved (runtime : Runtime World) {p : Program} (entries : Entries C p)
     {s : State World} {modAtom funAtom : Nat} {args : List FullVal} {mode : CallMode}
     (mod : s.frame.point.modAtom = m) (fin : FrameIn P s.frame)
     (caller : mode ≠ .tail → LocalAt P m s.advance.frame) :
-    Lands P m C (fInvokeExport runtime p.exports s modAtom funAtom args mode) := by
-  unfold fInvokeExport
+    Lands P m C (fInvokeResolved runtime p.exports s modAtom funAtom args mode) := by
+  unfold fInvokeResolved
   split
   · rename_i pc hpc
     exact lands_enterCall (entries.exports _ _ _ _ hpc) caller
@@ -150,6 +150,46 @@ theorem lands_invokeExport (runtime : Runtime World) {p : Program} (entries : En
     · exact lands_returnCall caller
     · exact lands_unwind _ _ mod fin
   · exact lands_unwind _ _ mod fin
+
+theorem lands_enterLocalFun {p : Program} (entries : Entries C p)
+    {s : State World} {funVal : FullVal} {modAtom index arity : Nat} {captures args : List FullVal}
+    {mode : CallMode} (mod : s.frame.point.modAtom = m) (fin : FrameIn P s.frame)
+    (caller : mode ≠ .tail → LocalAt P m s.advance.frame) :
+    Lands P m C (fEnterLocalFun p.funs s funVal modAtom index arity captures args mode) := by
+  unfold fEnterLocalFun
+  split
+  · exact lands_unwind _ _ mod fin
+  · split
+    · rename_i entry found
+      split
+      · exact lands_enterCall (entries.funs _ _ _ found) caller
+      · trivial
+    · trivial
+
+/-- An external call lands at a callee or unwinds, through any `erlang:apply/2,3` unwrapping:
+the unwrapped target is again an export or closure entry of the program. -/
+theorem lands_invokeExport (runtime : Runtime World) {p : Program} (entries : Entries C p)
+    {s : State World} {modAtom funAtom : Nat} {args : List FullVal} {mode : CallMode}
+    (mod : s.frame.point.modAtom = m) (fin : FrameIn P s.frame)
+    (caller : mode ≠ .tail → LocalAt P m s.advance.frame) :
+    Lands P m C (fInvokeExport runtime p.exports p.funs s modAtom funAtom args mode) := by
+  unfold fInvokeExport
+  split
+  · cases unwrapApply runtime modAtom funAtom args with
+    | stuck => trivial
+    | call m' f' xs evs cost =>
+      unfold State.charge
+      dsimp only
+      exact lands_prepend _ (lands_prepend _ (lands_invokeResolved runtime entries mod fin caller))
+    | localFun funVal m' index arity captures xs evs cost =>
+      unfold State.charge
+      dsimp only
+      exact lands_prepend _ (lands_prepend _ (lands_enterLocalFun entries mod fin caller))
+    | raise exc evs cost =>
+      unfold State.charge
+      dsimp only
+      exact lands_prepend _ (lands_prepend _ (lands_unwind _ _ mod fin))
+  · exact lands_invokeResolved runtime entries mod fin caller
 
 theorem lands_mono {C' : Point → Prop} (weaker : ∀ pt, C pt → C' pt) {x : FrameOut World}
     (h : Lands P m C x) : Lands P m C' x := by
@@ -175,7 +215,7 @@ theorem lands_callExt (runtime : Runtime World) {p : Program} (entries : Entries
     {s : State World} {modAtom funAtom : Nat} {args : List FullVal} {mode : CallMode}
     (mod : s.frame.point.modAtom = m) (fin : FrameIn P s.frame)
     (caller : mode ≠ .tail → LocalAt P m s.advance.frame) :
-    Lands P m C (fCallExt runtime p.exports s modAtom funAtom args mode) := by
+    Lands P m C (fCallExt runtime p.exports p.funs s modAtom funAtom args mode) := by
   unfold fCallExt State.charge
   dsimp only
   exact lands_prepend _ (lands_invokeExport runtime entries mod fin caller)
@@ -184,7 +224,7 @@ theorem lands_apply (runtime : Runtime World) {p : Program} (entries : Entries C
     {s : State World} {modVal funVal : FullVal} {args : List FullVal} {mode : CallMode}
     (mod : s.frame.point.modAtom = m) (fin : FrameIn P s.frame)
     (caller : mode ≠ .tail → LocalAt P m s.advance.frame) :
-    Lands P m C (fApply runtime p.exports s modVal funVal args mode) := by
+    Lands P m C (fApply runtime p.exports p.funs s modVal funVal args mode) := by
   unfold fApply State.charge
   dsimp only
   apply lands_prepend
@@ -530,14 +570,14 @@ theorem lands_execExt (runtime : Runtime World) {p : Program} (entries : Entries
       (fun t ht => by cases ht) (hB _ (by simp [ExtBlock.targets]))
   | nifStart modOp funOp arityOp args writes boxed =>
     -- A loaded NIF is a tail `apply` under `nifExports`, which names no program entry.
-    have nifEntries : Entries C { p with exports := nifExports } :=
-      ⟨fun _ _ _ _ h => by simp [nifExports] at h, entries.funs⟩
+    have nifEntries : Entries C { p with exports := nifExports, funs := nifFuns } :=
+      ⟨fun _ _ _ _ h => by simp [nifExports] at h, fun _ _ _ h => by simp [nifFuns] at h⟩
     simp only [fExecExt]
     repeat' (first | split | dsimp only)
     all_goals first
       | trivial
       | exact lands_ofState _ ⟨mod, hB (s.frame.point.pc + 1) (by simp [ExtBlock.targets]), fin⟩
-      | exact lands_apply (p := { p with exports := nifExports }) runtime nifEntries mod fin
+      | exact lands_apply (p := { p with exports := nifExports, funs := nifFuns }) runtime nifEntries mod fin
           (fun nt => absurd rfl nt)
 
 /-- **Where a frame step lands.** -/

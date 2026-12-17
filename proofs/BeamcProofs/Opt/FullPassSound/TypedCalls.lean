@@ -299,7 +299,7 @@ theorem TypedExecution.local_step {external : Exports} {before after : State Wor
   have handlers := empty_reference_handlers built reached
   have next := scopedStep_next.mp takes
   obtain ⟨writes, transfer, edge⟩ := fr.history.run.local_transfer fr.code handlers.1 takes
-  have observed : ReferenceBuiltinTransition runtime program before after := fun _ _ => ⟨trace, next.1⟩
+  have observed : ReferenceBuiltinTransition runtime program before after := fun _ _ _ => ⟨trace, next.1⟩
   have history := fr.history.take reached transfer observed edge
   have keepStack : before.stack = after.stack := next.2.2.1
   obtain ⟨moved⟩ := fr.active.move (checks.verified fr.source) (checks.wf fr.source)
@@ -494,8 +494,8 @@ theorem TypedFrame.resume_direct (checks : F1Program core) {before : State World
     exact rsAt.symm
   subst rsEq
   have nonlocal := call_mode_nonlocal modeAt
-  have notBuiltin : NoBuiltinImport program term := by
-    intro m n ops md isImport
+  have notBuiltin : NoBuiltinImport runtime program term := by
+    intro m n ops md isImport _
     subst isImport
     exact (show False from native).elim
   have observed : ReferenceBuiltinTransition runtime program before after :=

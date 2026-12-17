@@ -546,6 +546,7 @@ theorem import_call_match (runtime : Runtime World) (source target : Program)
     (targetCode : codeAt target t = some (.control (.callImport m n ta tm)))
     (operands : List.Forall₂ (OperandAgreement (layout.slots s.frame.point t.frame.point)) sa ta)
     (argRead : ta.mapM (Operand.read t.frame.regs) = some args)
+    (notApply : runtime.isApply m n args.length = false)
     (sourceExport : source.exports m n args.length = .function sp)
     (targetExport : target.exports m n args.length = .function tp)
     (entry : FrameAgreement layout ⟨⟨m, sp⟩, fun reg => args[reg]?, [], none⟩
@@ -561,7 +562,8 @@ theorem import_call_match (runtime : Runtime World) (source target : Program)
       | none => TracedStep.stuck
       | some block => FullSsa.exec runtime source s block) = _
     cases sm <;> simp [sourceCode, FullSsa.exec, FullSsa.execTerm, srcArgs, callExt,
-      invokeExport, sourceExport, enterCall, State.charge, TracedStep.prepend]
+      invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved, sourceExport, enterCall,
+      State.charge, TracedStep.prepend]
   have right : FullSsa.step runtime target t =
       TracedStep.prepend (t.charge runtime 1).1 (TracedStep.prepend []
         (enterCall (t.charge runtime 1).2 ⟨m, tp⟩ args tm)) := by
@@ -569,7 +571,8 @@ theorem import_call_match (runtime : Runtime World) (source target : Program)
       | none => TracedStep.stuck
       | some block => FullSsa.exec runtime target t block) = _
     cases tm <;> simp [targetCode, FullSsa.exec, FullSsa.execTerm, argRead, callExt,
-      invokeExport, targetExport, enterCall, State.charge, TracedStep.prepend]
+      invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved, targetExport, enterCall,
+      State.charge, TracedStep.prepend]
   rw [right]
   exact charged_entry runtime related entry saved left
 
@@ -666,6 +669,7 @@ private theorem builtin_step (runtime : Runtime World) (program : Program) (s : 
     {m n dst : Nat} {operands : List Operand} {args : List FullVal}
     (code : codeAt program s = some (.control (.callImport m n operands (.keep dst))))
     (read : operands.mapM (Operand.read s.frame.regs) = some args)
+    (notApply : runtime.isApply m n args.length = false)
     (resolve : program.exports m n args.length = .builtin) :
     let result := runtime.bifStep s.process.world s.currentModule m n args
     let charged := { s with process := builtinProcess runtime s result.2.1 }
@@ -677,7 +681,8 @@ private theorem builtin_step (runtime : Runtime World) (program : Program) (s : 
   change (match codeAt program s with
     | none => TracedStep.stuck
     | some block => FullSsa.exec runtime program s block) = _
-  simp only [code, FullSsa.exec, FullSsa.execTerm, read, callExt, invokeExport, resolve,
+  simp only [code, FullSsa.exec, FullSsa.execTerm, read, callExt,
+    invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved, resolve,
     Runtime.callBif_bifStep, State.charge, State.currentModule, builtinProcess]
   rcases runtime.bifStep s.process.world s.frame.point.modAtom m n args with ⟨o, w, e⟩
   cases o
@@ -693,6 +698,7 @@ theorem builtin_match (runtime : Runtime World) (source target : Program)
     (targetCode : codeAt target t = some (.control (.callImport m n ta (.keep td))))
     (operands : List.Forall₂ (OperandAgreement (layout.slots s.frame.point t.frame.point)) sa ta)
     (argRead : ta.mapM (Operand.read t.frame.regs) = some args)
+    (notApply : runtime.isApply m n args.length = false)
     (sourceExport : source.exports m n args.length = .builtin)
     (targetExport : target.exports m n args.length = .builtin)
     (caller : s.currentModule = t.currentModule)
@@ -703,8 +709,8 @@ theorem builtin_match (runtime : Runtime World) (source target : Program)
     MatchStep (FullSsa.step runtime source) (StateAgreement layout) s
       (FullSsa.step runtime target t) := by
   have sourceRead := (read_operands operands related.frame.regs).trans argRead
-  have left := builtin_step runtime source s sourceCode sourceRead sourceExport
-  have right := builtin_step runtime target t targetCode argRead targetExport
+  have left := builtin_step runtime source s sourceCode sourceRead notApply sourceExport
+  have right := builtin_step runtime target t targetCode argRead notApply targetExport
   have same : { s.process with reds := 0 } = { t.process with reds := 0 } := related.process
   have worlds := congrArg (fun p : Process World => p.world) same
   change s.process.world = t.process.world at worlds
@@ -1028,6 +1034,7 @@ inductive Site (runtime : Runtime World) (source target : Program) (layout : Rel
       codeAt target t = some (.control (.callImport m n ta tm)) →
       List.Forall₂ (OperandAgreement (layout.slots s.frame.point t.frame.point)) sa ta →
       ta.mapM (Operand.read t.frame.regs) = some args →
+      runtime.isApply m n args.length = false →
       source.exports m n args.length = .function sp → target.exports m n args.length = .function tp →
       FrameAgreement layout ⟨⟨m, sp⟩, fun reg => args[reg]?, [], none⟩
         ⟨⟨m, tp⟩, fun reg => args[reg]?, [], none⟩ →
@@ -1038,6 +1045,7 @@ inductive Site (runtime : Runtime World) (source target : Program) (layout : Rel
       codeAt target t = some (.control (.callImport m n ta (.keep td))) →
       List.Forall₂ (OperandAgreement (layout.slots s.frame.point t.frame.point)) sa ta →
       ta.mapM (Operand.read t.frame.regs) = some args →
+      runtime.isApply m n args.length = false →
       source.exports m n args.length = .builtin → target.exports m n args.length = .builtin →
       s.currentModule = t.currentModule → layout.points s.advance.frame.point t.advance.frame.point →
       Registers (layout.slots s.advance.frame.point t.advance.frame.point) s.frame.regs t.frame.regs →
@@ -1131,12 +1139,12 @@ theorem Site.match_step {runtime : Runtime World} {source target : Program} {lay
   | closureCall before after funCorresponds operands funRead argRead arity sf tf ss ts entry saved =>
     exact closure_call_match runtime source target related before after funCorresponds operands funRead argRead
       arity sf tf ss ts entry saved
-  | importCall before after operands args sourceExport targetExport entry saved =>
-    exact import_call_match runtime source target related before after operands args
+  | importCall before after operands args notApply sourceExport targetExport entry saved =>
+    exact import_call_match runtime source target related before after operands args notApply
       sourceExport targetExport entry saved
-  | builtin before after operands args sourceExport targetExport caller pc regs destinations =>
-    exact builtin_match runtime source target related before after operands args sourceExport targetExport
-      caller pc regs destinations
+  | builtin before after operands args notApply sourceExport targetExport caller pc regs destinations =>
+    exact builtin_match runtime source target related before after operands args notApply sourceExport
+      targetExport caller pc regs destinations
   | primitive before after operands read evaluated projected events process pc regs defs written =>
     exact primitive_match runtime source target related before after operands read evaluated projected
       events process pc regs defs written

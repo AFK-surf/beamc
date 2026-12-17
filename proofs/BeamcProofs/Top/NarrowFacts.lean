@@ -278,6 +278,16 @@ theorem noApplyBif_of_narrow {prog : beam.BeamProgram}
          (args.val.length = 2 ∨ args.val.length = 3)) :=
   fun f fMem b bMem => ((check_narrow_ok narrow).2.1 f fMem b bMem).2.2
 
+/-- **No builtin call of `erlang:apply/2,3`** (`CALL-NO-APPLY-BIF`) from the narrow check. -/
+theorem noApplyCall_of_narrow {prog : beam.BeamProgram}
+    (narrow : BeamcCore.Lift.ssa.program.check_narrow prog core true = ok (.Ok ())) :
+    ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ d m fn args exc,
+      BeamcCore.Opt.ssa.SsaInstr.CallBif d m fn args exc ∈ b.instrs.val →
+      ¬ ((alloc.vec.Vec.deref core.atom_table).val[m.val]? = some "erlang" ∧
+         (alloc.vec.Vec.deref core.atom_table).val[fn.val]? = some "apply" ∧
+         (args.val.length = 2 ∨ args.val.length = 3)) :=
+  fun f fMem b bMem _ _ _ _ _ mem => kept_callBif_not_apply (((check_narrow_ok narrow).2.1 f fMem b bMem).2.1 _ mem)
+
 /-- **No fallback-`apply` tail call** from the narrow check (`noTailApply`; it replaces
 `tailBif_of_narrow`, whose no-`TailCallDirect` half the narrow build no longer gives: in-program
 direct tail calls, across modules too, are kept). -/

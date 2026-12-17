@@ -229,7 +229,7 @@ inductive Callee where
 
 def Callee.call (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
     (s : State World) (values : List FullVal) (mode : CallMode) : Callee → TracedStep (State World)
-  | .apply m f => FullMachine.apply runtime exports s m f values mode
+  | .apply m f => FullMachine.apply runtime exports funs s m f values mode
   | .closure fn => callFun runtime exports funs s fn values mode
 
 def Callee.events (callee : Callee) (values : List FullVal) : Trace :=
@@ -321,7 +321,7 @@ theorem ExportTarget.execute {callee : Callee} {values : List FullVal} {m f : Na
     (target : ExportTarget values callee m f) (runtime : Runtime World)
     (exports : Exports) (funs : FunEntries) (s : State World) (mode : CallMode) :
     callee.call runtime exports funs s values mode =
-      (((invokeExport runtime exports (s.charge runtime 1).2 m f values mode).prepend
+      (((invokeExport runtime exports funs (s.charge runtime 1).2 m f values mode).prepend
         (callee.events values)).prepend (s.charge runtime 1).1) := by
   cases target <;> simp [Callee.call, Callee.events, FullMachine.apply, callFun]
 
@@ -342,39 +342,38 @@ inductive Outcome where
 
 /-- Resolved code and immediate call faults. Signature checks retain the
 original explicit-argument and captured-environment lengths. -/
-inductive Resolution (exports : Exports) (funs : FunEntries) (values : List FullVal) :
+inductive Resolution (runtime : Runtime World) (exports : Exports) (funs : FunEntries) (values : List FullVal) :
     Callee → Outcome → Prop
-  | applyEntry {m f pc : Nat} : exports m f values.length = .function pc →
-      Resolution exports funs values (.apply (.atom m) (.atom f)) (.enter ⟨m, pc⟩ values)
+  | applyEntry {m f pc : Nat} : runtime.isApply m f values.length = false → exports m f values.length = .function pc →
+      Resolution runtime exports funs values (.apply (.atom m) (.atom f)) (.enter ⟨m, pc⟩ values)
   | localEntry {m index pc : Nat} {captures : List FullVal} :
       funs m index = some ⟨pc, ⟨values.length, captures.length⟩⟩ →
-      Resolution exports funs values (.closure (.fn (.local m index values.length) captures))
+      Resolution runtime exports funs values (.closure (.fn (.local m index values.length) captures))
         (.enter ⟨m, pc⟩ (values ++ captures))
-  | exportEntry {m f pc : Nat} {captures : List FullVal} :
+  | exportEntry {m f pc : Nat} {captures : List FullVal} : runtime.isApply m f values.length = false →
       exports m f values.length = .function pc →
-      Resolution exports funs values (.closure (.fn (.exported m f values.length) captures))
+      Resolution runtime exports funs values (.closure (.fn (.exported m f values.length) captures))
         (.enter ⟨m, pc⟩ values)
-  | undefinedApply {m f : Nat} : exports m f values.length = .undefined →
-      Resolution exports funs values (.apply (.atom m) (.atom f))
+  | undefinedApply {m f : Nat} : runtime.isApply m f values.length = false → exports m f values.length = .undefined →
+      Resolution runtime exports funs values (.apply (.atom m) (.atom f))
         (.fault ⟨.error, .atom atomUndef, .nil⟩)
-  | undefinedClosure {m f : Nat} {captures : List FullVal} : exports m f values.length = .undefined →
-      Resolution exports funs values (.closure (.fn (.exported m f values.length) captures))
+  | undefinedClosure {m f : Nat} {captures : List FullVal} : runtime.isApply m f values.length = false → exports m f values.length = .undefined →
+      Resolution runtime exports funs values (.closure (.fn (.exported m f values.length) captures))
         (.fault ⟨.error, .atom atomUndef, .nil⟩)
   | badApply {m f : FullVal} : (∀ a b, (m, f) ≠ (.atom a, .atom b)) →
-      Resolution exports funs values (.apply m f) (.fault badarg)
+      Resolution runtime exports funs values (.apply m f) (.fault badarg)
   | badFun {fn : FullVal} : (∀ target env, fn ≠ .fn target env) →
-      Resolution exports funs values (.closure fn) (.fault ⟨.error, .tuple [.atom atomBadfun, fn], .nil⟩)
+      Resolution runtime exports funs values (.closure fn) (.fault ⟨.error, .tuple [.atom atomBadfun, fn], .nil⟩)
   | badArity {target : FunRef} {captures : List FullVal} :
       (match target with
         | .local _ _ arity | .exported _ _ arity => values.length ≠ arity
         | .legacy _ => False) →
-      Resolution exports funs values (.closure (.fn target captures))
+      Resolution runtime exports funs values (.closure (.fn target captures))
         (.fault ⟨.error, .tuple [.atom atomBadarity, .tuple [.fn target captures, values.foldr FullVal.cons .nil]], .nil⟩)
 
-theorem Resolution.execute {exports : Exports} {funs : FunEntries} {callee : Callee}
-    {values : List FullVal} {outcome : Outcome}
-    (resolves : Resolution exports funs values callee outcome)
-    (runtime : Runtime World) (s : State World) (mode : CallMode) :
+theorem Resolution.execute {runtime : Runtime World} {exports : Exports} {funs : FunEntries}
+    {callee : Callee} {values : List FullVal} {outcome : Outcome}
+    (resolves : Resolution runtime exports funs values callee outcome) (s : State World) (mode : CallMode) :
     callee.call runtime exports funs s values mode =
       let charged := s.charge runtime 1
       ((match outcome with
@@ -382,8 +381,10 @@ theorem Resolution.execute {exports : Exports} {funs : FunEntries} {callee : Cal
       | .fault exc => charged.2.raise exc).prepend (callee.events values)).prepend charged.1 := by
   have nil_prepend (step : TracedStep (State World)) : step.prepend [] = step := by cases step <;> rfl
   cases resolves with
-  | applyEntry resolved | exportEntry resolved | undefinedApply resolved | undefinedClosure resolved =>
-    simp [Callee.call, Callee.events, FullMachine.apply, callFun, invokeExport, resolved]
+  | applyEntry notApply resolved | exportEntry notApply resolved | undefinedApply notApply resolved
+    | undefinedClosure notApply resolved =>
+    simp [Callee.call, Callee.events, FullMachine.apply, callFun,
+      invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved, resolved]
   | localEntry resolved => simp [Callee.call, Callee.events, callFun, resolved]
   | badApply invalid =>
     rename_i m f
@@ -412,7 +413,7 @@ theorem CallPair.source_fault {runtime : Runtime World} {source : LiftGuard.Sour
     {s t : State World} {values : List FullVal} {sourceMode targetMode : CallMode}
     {callee : Callee} {call : FullSsa.Term} {exc : Exception}
     (pair : CallPair source s t values sourceMode targetMode callee call)
-    (fault : Resolution source.tables.exports source.tables.funs values callee (.fault exc)) :
+    (fault : Resolution runtime source.tables.exports source.tables.funs values callee (.fault exc)) :
     LiftGuard.sourceStep runtime source s =
       ((s.charge runtime 1).2.raise exc).prepend (callee.faultTrace runtime s values) := by
   rw [pair.source_step, fault.execute]
@@ -422,7 +423,7 @@ theorem CallPair.tailBuiltinReturns_of_fault {runtime : Runtime World} {source :
     {program : LiftSsaExt.Program} {s t : State World} {values : List FullVal}
     {sourceMode targetMode : CallMode} {callee : Callee} {call : FullSsa.Term} {exc : Exception}
     (pair : CallPair source s t values sourceMode targetMode callee call)
-    (fault : Resolution program.tables.exports program.tables.funs values callee (.fault exc)) :
+    (fault : Resolution runtime program.tables.exports program.tables.funs values callee (.fault exc)) :
     program.tailBuiltinReturns runtime t call = false := by
   revert pair
   cases fault <;> intro pair <;> cases pair <;> cases targetMode <;>
@@ -434,7 +435,7 @@ theorem CallPair.target_fault {runtime : Runtime World} {source : LiftGuard.Sour
     {sourceMode targetMode : CallMode} {callee : Callee} {call : FullSsa.Term} {exc : Exception}
     (pair : CallPair source s t values sourceMode targetMode callee call)
     (fetched : program.fetch t.frame.point = some (.reference (.control call)))
-    (fault : Resolution program.tables.exports program.tables.funs values callee (.fault exc)) :
+    (fault : Resolution runtime program.tables.exports program.tables.funs values callee (.fault exc)) :
     LiftSsaExt.step runtime program t =
       ((t.charge runtime 1).2.raise exc).prepend (callee.faultTrace runtime t values) := by
   rw [pair.target_step fetched, fault.execute, prepend_twice]
@@ -450,7 +451,7 @@ theorem CallPair.caught_fault {runtime : Runtime World} {source : LiftGuard.Sour
     (pair : CallPair source s t values sourceMode (.keep dst) callee call)
     (fetched : program.fetch t.frame.point = some (.caughtCall call edge))
     (clear : t.frame.handlers = [])
-    (fault : Resolution program.tables.exports program.tables.funs values callee (.fault exc)) :
+    (fault : Resolution runtime program.tables.exports program.tables.funs values callee (.fault exc)) :
     LiftSsaExt.step runtime program t =
       (LiftSsaExt.exceptionEdge runtime (t.charge runtime 1).2 edge.pc edge.handler exc).prepend
         (callee.faultTrace runtime t values) := by

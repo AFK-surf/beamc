@@ -111,6 +111,31 @@ theorem Invocation.shape {runtime : Runtime World} {exports : Exports} {c after 
     refine StackShape.of_charged ?_ ?_ shape <;> rfl
   | raised raised => exact RaisedFrom.shape raised
 
+theorem enterLocalFun_shape {funs : FunEntries} {c after : State World} {funVal : FullVal}
+    {m index arity : Nat} {captures args : List FullVal} {mode : CallMode} {trace : Trace}
+    (run : enterLocalFun funs c funVal m index arity captures args mode = .next trace after) :
+    StackShape c after := by
+  unfold enterLocalFun at run
+  split at run
+  · exact RaisedFrom.shape (RaisedFrom.of_raise rfl rfl run)
+  · split at run
+    · split at run
+      · exact enterCall_shape run
+      · cases run
+    · cases run
+
+theorem ExtInvocation.shape {runtime : Runtime World} {exports : Exports} {funs : FunEntries}
+    {c after : State World} {m n : Nat} {args : List FullVal} {mode : CallMode}
+    (invocation : ExtInvocation runtime exports funs c m n args mode after) : StackShape c after := by
+  cases invocation with
+  | resolved _ inner => exact inner.shape
+  | unwrapped _ _ inner =>
+    exact StackShape.of_charged (charge_state _ runtime _).1 (charge_state _ runtime _).2 inner.shape
+  | localFun _ _ run =>
+    exact StackShape.of_charged (charge_state _ runtime _).1 (charge_state _ runtime _).2
+      (enterLocalFun_shape run)
+  | raised raised => exact RaisedFrom.shape raised
+
 theorem ClosureInvocation.shape {runtime : Runtime World} {exports : Exports} {funs : FunEntries}
     {c after : State World} {closure : FullVal} {args : List FullVal} {mode : CallMode}
     (invocation : ClosureInvocation runtime exports funs c closure args mode after) :
@@ -120,9 +145,9 @@ theorem ClosureInvocation.shape {runtime : Runtime World} {exports : Exports} {f
   | exported _ inner => exact inner.shape
   | raised raised => exact RaisedFrom.shape raised
 
-theorem ApplyInvocation.shape {runtime : Runtime World} {exports : Exports} {c after : State World}
-    {modValue funValue : FullVal} {args : List FullVal} {mode : CallMode}
-    (invocation : ApplyInvocation runtime exports c modValue funValue args mode after) :
+theorem ApplyInvocation.shape {runtime : Runtime World} {exports : Exports} {funs : FunEntries}
+    {c after : State World} {modValue funValue : FullVal} {args : List FullVal} {mode : CallMode}
+    (invocation : ApplyInvocation runtime exports funs c modValue funValue args mode after) :
     StackShape c after := by
   cases invocation with
   | invoke _ _ inner => exact inner.shape

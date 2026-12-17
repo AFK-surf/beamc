@@ -32993,9 +32993,14 @@ def ssa.program.refused_instr
   | ssa.SsaInstr.ConsHead _ _ => ok false
   | ssa.SsaInstr.ConsTail _ _ => ok false
   | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
-  | ssa.SsaInstr.CallBif _ mod_atom fun_atom _ exc =>
+  | ssa.SsaInstr.CallBif _ mod_atom fun_atom args exc =>
     let b := core.option.Option.is_some exc
-    ssa.program.caught_send lifted mod_atom fun_atom b
+    let b1 ← ssa.program.caught_send lifted mod_atom fun_atom b
+    if b1
+    then ok true
+    else
+      let i := alloc.vec.Vec.len args
+      ssa.program.apply_bif lifted mod_atom fun_atom i
   | ssa.SsaInstr.CallApply _ _ _ _ _ => ok true
   | ssa.SsaInstr.Send _ _ _ _ => ok false
   | ssa.SsaInstr.RecvPeek _ _ => ok false

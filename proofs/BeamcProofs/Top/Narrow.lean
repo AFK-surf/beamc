@@ -1173,6 +1173,23 @@ theorem apply_bif_false {pr : ssa.SsaProgram} {m fn : U32} {arity : Usize}
     simp only [n32, ↓reduceIte, lt1, lt2, i1, i2, e1, e2, bind_ok] at h
     cases Result.ok_injective h
 
+/-- **A kept builtin call is not `erlang:apply/2,3`** (`CALL-NO-APPLY-BIF`): the narrow build
+refuses that `CallBif`, as a tail call or not, since the runtime unwraps it before the export
+table. -/
+theorem kept_callBif_not_apply {core : ssa.SsaProgram} {vt : Slice ssa.ValType} {d : ssa.ValId}
+    {m fn : U32} {args : alloc.vec.Vec ssa.ValId} {exc : Option ssa.BlockId}
+    (h : Kept core vt (.CallBif d m fn args exc)) :
+    ¬ ((alloc.vec.Vec.deref core.atom_table).val[m.val]? = some "erlang" ∧
+       (alloc.vec.Vec.deref core.atom_table).val[fn.val]? = some "apply" ∧
+       (args.val.length = 2 ∨ args.val.length = 3)) := by
+  unfold Kept ssa.program.refused_instr at h
+  obtain ⟨sent, _, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  cases sent
+  · simp only [Bool.false_eq_true, ↓reduceIte] at h
+    have := apply_bif_false h
+    rwa [vlen] at this
+  · simp at h
+
 theorem refused_block_false {core : ssa.SsaProgram} {vt : Slice ssa.ValType} {b : ssa.SsaBlock}
     (h : ssa.program.refused_block core vt b = ok false) : KeptBlock core vt b := by
   unfold ssa.program.refused_block at h

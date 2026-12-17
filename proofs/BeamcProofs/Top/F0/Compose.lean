@@ -121,6 +121,8 @@ theorem _root_.BeamcProofs.Top.NativeSimulation.stripUpTo_related {St W : Type}
 theorem f0_backend_simulates
     {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
     (ok : HopOk World Arch.x86 abi prog cert p funIndex lowered thunkOf unpack exportOf)
+    (applyFree : Sim.F0.F0ApplyFree model.runtime prog)
+    (exportsFree : Sim.F0.ExportsApplyFree model.runtime lowered)
     (outer : FirstHop isa reds model obj abi prog thunkOf unpack exportOf)
     (bootStart : BootStart model obj abi prog cert lowered thunkOf unpack exportOf outer) :
     ∀ call process native, model.boot obj call process native → ∀ point,
@@ -132,13 +134,15 @@ theorem f0_backend_simulates
         sim.related native (State.initial point process call.args) [] := by
   intro call process native booted point entry safe
   obtain ⟨s0, f, fc, related, init, hfc, boot, rfl⟩ := bootStart call process native booted point entry
-  exact f0_simulates ok (frameEnterTotal_x86 ok.fits) outer related init hfc boot safe
+  exact f0_simulates ok applyFree exportsFree (frameEnterTotal_x86 ok.fits) outer related init hfc boot safe
 
 /-- **`BackendSim.progress` on F0** (in the shape of `simulates`: from the lowered entry, under the
 lowered program's safety), from the two hops. -/
 theorem f0_backend_progress
     {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
     (ok : HopOk World Arch.x86 abi prog cert p funIndex lowered thunkOf unpack exportOf)
+    (applyFree : Sim.F0.F0ApplyFree model.runtime prog)
+    (exportsFree : Sim.F0.ExportsApplyFree model.runtime lowered)
     (traces : TraceReprTotal abi)
     (funcs : prog.funcs = f0Funcs)
     (outer : FirstHop isa reds model obj abi prog thunkOf unpack exportOf)
@@ -153,7 +157,7 @@ theorem f0_backend_progress
           model.abi.failStopAt reached.cpu := by
   intro call process native booted point entry safe
   obtain ⟨s0, f, fc, related, init, hfc, boot, rfl⟩ := bootStart call process native booted point entry
-  refine f0_progress (fun t => model.abi.failStopAt t.cpu) ok traces
+  refine f0_progress (fun t => model.abi.failStopAt t.cpu) ok applyFree exportsFree traces
     (frameEnterTotal_x86 ok.fits) outer ?_ related init hfc boot safe
   intro t m owed rel guard noFault live
   refine local_ rel guard noFault ?_

@@ -17,7 +17,7 @@ inductive InstalledInvocation (core : ssa.SsaProgram) (facts : opt.facts.Facts)
   | entered {after : State World} :
       InstalledActivation core facts runtime program after →
       after.stack = directCallStack before mode →
-      NoBuiltinImport program term →
+      NoBuiltinImport runtime program term →
       InstalledInvocation core facts runtime program before term mode after
   | write {dst : Nat} {value : FullVal} {process : Process World} :
       inlineReturnSlot mode = some dst →
@@ -34,7 +34,7 @@ theorem installed_export_invocation {external : Exports} {before after : State W
     (closed : FoldExternalEntries core external)
     (indexed : ∀ {index : Nat} {f : ssa.SsaFunction}, core.functions.val[index]? = some f → f.id.val = index)
     (installed : StableInstalledFacts core facts)
-    (noBuiltin : ∀ pc, program.exports m n args.length = .function pc → NoBuiltinImport program term)
+    (noBuiltin : ∀ pc, program.exports m n args.length = .function pc → NoBuiltinImport runtime program term)
     (called : ExportInvocation runtime program.exports (before.charge runtime 1).2 m n args mode after) :
     InstalledInvocation core facts runtime program before term mode after := by
   cases called with
@@ -51,7 +51,7 @@ theorem installed_closure_invocation {external : Exports} {before after : State 
     (closed : FoldExternalEntries core external)
     (indexed : ∀ {index : Nat} {f : ssa.SsaFunction}, core.functions.val[index]? = some f → f.id.val = index)
     (installed : StableInstalledFacts core facts)
-    (noBuiltin : NoBuiltinImport program term)
+    (noBuiltin : NoBuiltinImport runtime program term)
     (called : ClosureInvocation runtime program.exports program.funs before closure args mode after) :
     InstalledInvocation core facts runtime program before term mode after := by
   cases called with

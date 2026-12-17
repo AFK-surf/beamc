@@ -272,13 +272,13 @@ theorem returnCall_ok {s : State World} (inv : Inv (In := In) (F := F) s) {mode 
   · subst t; exact returnValues_state inv.stack [val]
   · exact returnCall_state inv (ok.adv t) ok.dsts val
 
-theorem invokeExport_state (runtime : Runtime World) (exports : Exports) {s : State World}
+theorem invokeResolved_state (runtime : Runtime World) (exports : Exports) {s : State World}
     (inv : Inv (In := In) (F := F) s) {mode : CallMode} (ok : CallOk (In := In) (F := F) s mode)
     (m n : Nat) (args : List FullVal)
     (fits : ∀ pc, exports m n args.length = .function pc → ∀ r, In ⟨m, pc⟩ → F r → args.length ≤ r) :
-    invokeExport runtime exports (state In F s) m n args mode =
-      step In F (invokeExport runtime exports s m n args mode) := by
-  unfold invokeExport
+    invokeResolved runtime exports (state In F s) m n args mode =
+      step In F (invokeResolved runtime exports s m n args mode) := by
+  unfold invokeResolved
   split
   · rename_i pc found
     exact enterCall_state ok.adv (fits pc found)
@@ -308,19 +308,6 @@ theorem callLocal_state (runtime : Runtime World) {s : State World} {mode : Call
   congr 1
   exact enterCall_state (s := (s.charge runtime 1).2) ok.adv fits
 
-theorem callExt_state (runtime : Runtime World) (exports : Exports) {s : State World}
-    (inv : Inv (In := In) (F := F) s) {mode : CallMode} (ok : CallOk (In := In) (F := F) s mode)
-    (m n : Nat) (args : List FullVal)
-    (fits : ∀ pc, exports m n args.length = .function pc → ∀ r, In ⟨m, pc⟩ → F r → args.length ≤ r) :
-    callExt runtime exports (state In F s) m n args mode =
-      step In F (callExt runtime exports s m n args mode) := by
-  unfold callExt
-  rw [charge_state]
-  dsimp only
-  rw [step_prepend]
-  congr 1
-  exact invokeExport_state (s := (s.charge runtime 1).2) runtime exports (inv.charge runtime 1) ⟨ok.adv, ok.dsts⟩ m n args fits
-
 /-- Every export entry inside the placement takes no more arguments than the first fresh slot. -/
 def ExportsFit (exports : Exports) : Prop :=
   ∀ m n a pc, exports m n a = .function pc → ∀ r, In ⟨m, pc⟩ → F r → a ≤ r
@@ -330,11 +317,81 @@ def FunsFit (funs : FunEntries) : Prop :=
   ∀ m i e, funs m i = some e → ∀ r, In ⟨m, e.pc⟩ → F r →
     e.signature.arity + e.signature.captures ≤ r
 
-theorem apply_state (runtime : Runtime World) {exports : Exports} (ef : ExportsFit (In := In) (F := F) exports)
+theorem enterLocalFun_state {funs : FunEntries} (ff : FunsFit (In := In) (F := F) funs)
+    {s : State World} (inv : Inv (In := In) (F := F) s) {mode : CallMode} (ok : CallOk (In := In) (F := F) s mode)
+    (funVal : FullVal) (m index arity : Nat) (captures args : List FullVal) :
+    enterLocalFun funs (state In F s) funVal m index arity captures args mode =
+      step In F (enterLocalFun funs s funVal m index arity captures args mode) := by
+  unfold enterLocalFun
+  split
+  · exact raise_state inv.frame inv.stack _
+  · rename_i counted
+    split
+    · rename_i entry found
+      split
+      · rename_i sig
+        refine enterCall_state ok.adv fun r hin hf => ?_
+        have := ff _ _ _ found r hin hf
+        rw [sig] at this
+        simp only [List.length_append] at this ⊢
+        have : args.length = arity := not_not.mp counted
+        omega
+      · rfl
+    · rfl
+
+/-- `invokeExport`, `erlang:apply/2,3` unwrapping included, commutes with the scrub: unwrapping
+reads only the runtime and the values, the charge keeps the frame and the stack. -/
+theorem invokeExport_state (runtime : Runtime World) {exports : Exports} {funs : FunEntries}
+    (ef : ExportsFit (In := In) (F := F) exports) (ff : FunsFit (In := In) (F := F) funs)
+    {s : State World} (inv : Inv (In := In) (F := F) s) {mode : CallMode} (ok : CallOk (In := In) (F := F) s mode)
+    (m n : Nat) (args : List FullVal) :
+    invokeExport runtime exports funs (state In F s) m n args mode =
+      step In F (invokeExport runtime exports funs s m n args mode) := by
+  unfold invokeExport
+  split
+  · split
+    · rename_i m' f' xs evs cost _
+      rw [charge_state]
+      dsimp only
+      rw [step_prepend, step_prepend]
+      exact congrArg (fun t => TracedStep.prepend _ (TracedStep.prepend evs t))
+        (invokeResolved_state (s := (s.charge runtime cost).2) runtime exports (inv.charge runtime cost)
+          ⟨ok.adv, ok.dsts⟩ m' f' xs (fun pc h => ef _ _ _ pc h))
+    · rename_i funVal m' index arity captures xs evs cost _
+      rw [charge_state]
+      dsimp only
+      rw [step_prepend, step_prepend]
+      exact congrArg (fun t => TracedStep.prepend _ (TracedStep.prepend evs t))
+        (enterLocalFun_state (s := (s.charge runtime cost).2) ff (inv.charge runtime cost) ⟨ok.adv, ok.dsts⟩
+          funVal m' index arity captures xs)
+    · rename_i exc evs cost _
+      rw [charge_state]
+      dsimp only
+      rw [step_prepend, step_prepend]
+      exact congrArg (fun t => TracedStep.prepend _ (TracedStep.prepend evs t))
+        (raise_state (s := (s.charge runtime cost).2) inv.frame inv.stack exc)
+    · rfl
+  · exact invokeResolved_state runtime exports inv ok m n args (fun pc h => ef _ _ _ pc h)
+
+theorem callExt_state (runtime : Runtime World) {exports : Exports} {funs : FunEntries}
+    (ef : ExportsFit (In := In) (F := F) exports) (ff : FunsFit (In := In) (F := F) funs)
+    {s : State World} (inv : Inv (In := In) (F := F) s) {mode : CallMode} (ok : CallOk (In := In) (F := F) s mode)
+    (m n : Nat) (args : List FullVal) :
+    callExt runtime exports funs (state In F s) m n args mode =
+      step In F (callExt runtime exports funs s m n args mode) := by
+  unfold callExt
+  rw [charge_state]
+  dsimp only
+  rw [step_prepend]
+  congr 1
+  exact invokeExport_state (s := (s.charge runtime 1).2) runtime ef ff (inv.charge runtime 1) ⟨ok.adv, ok.dsts⟩ m n args
+
+theorem apply_state (runtime : Runtime World) {exports : Exports} {funs : FunEntries}
+    (ef : ExportsFit (In := In) (F := F) exports) (ff : FunsFit (In := In) (F := F) funs)
     {s : State World} (inv : Inv (In := In) (F := F) s) {mode : CallMode} (ok : CallOk (In := In) (F := F) s mode)
     (mv fv : FullVal) (args : List FullVal) :
-    FullMachine.apply runtime exports (state In F s) mv fv args mode =
-      step In F (FullMachine.apply runtime exports s mv fv args mode) := by
+    FullMachine.apply runtime exports funs (state In F s) mv fv args mode =
+      step In F (FullMachine.apply runtime exports funs s mv fv args mode) := by
   unfold FullMachine.apply
   rw [charge_state]
   dsimp only
@@ -343,8 +400,7 @@ theorem apply_state (runtime : Runtime World) {exports : Exports} (ef : ExportsF
   split
   · rw [step_prepend]
     congr 1
-    exact invokeExport_state (s := (s.charge runtime 1).2) runtime exports (inv.charge runtime 1) ⟨ok.adv, ok.dsts⟩ _ _ args
-      (fun pc h => ef _ _ _ pc h)
+    exact invokeExport_state (s := (s.charge runtime 1).2) runtime ef ff (inv.charge runtime 1) ⟨ok.adv, ok.dsts⟩ _ _ args
   · exact raise_state (s := (s.charge runtime 1).2) inv.frame inv.stack _
 
 theorem callFun_state (runtime : Runtime World) {exports : Exports} {funs : FunEntries}
@@ -381,8 +437,7 @@ theorem callFun_state (runtime : Runtime World) {exports : Exports} {funs : FunE
           · rfl
         · rfl
     · split
-      · exact invokeExport_state (s := (s.charge runtime 1).2) runtime exports inv' ⟨ok.adv, ok.dsts⟩ _ _ args
-          (fun pc h => by rename_i eq; rw [eq] at h ⊢; exact ef _ _ _ pc h)
+      · exact invokeExport_state (s := (s.charge runtime 1).2) runtime ef ff inv' ⟨ok.adv, ok.dsts⟩ _ _ args
       · exact raise_state (s := (s.charge runtime 1).2) inv.frame inv.stack _
     · rfl
   · exact raise_state (s := (s.charge runtime 1).2) inv.frame inv.stack _
@@ -785,7 +840,7 @@ theorem execTerm_state (runtime : Runtime World) {P : FullSsa.Program}
     simp only [execTerm]
     rw [rds ok.1]
     split
-    · exact callExt_state runtime P.exports inv ok.2 m n _ (fun pc h => ef _ _ _ pc h)
+    · exact callExt_state runtime ef ff inv ok.2 m n _
     · rfl
   | callClosure f args mode =>
     simp only [execTerm]
@@ -797,7 +852,7 @@ theorem execTerm_state (runtime : Runtime World) {P : FullSsa.Program}
     simp only [execTerm]
     rw [rd ok.1, rd ok.2.1, rds ok.2.2.1]
     split
-    · exact apply_state runtime ef inv ok.2.2.2 _ _ _
+    · exact apply_state runtime ef ff inv ok.2.2.2 _ _ _
     · rfl
   | recvWait resume timeout =>
     simp only [execTerm]
@@ -863,6 +918,11 @@ def ExtOk (s : State World) : ExtBlock → Prop
 theorem nifExports_fit : ExportsFit (In := In) (F := F) nifExports := by
   intro m n a pc h
   cases h
+
+
+theorem nifFuns_fit : FunsFit (In := In) (F := F) nifFuns := by
+  intro m i e h
+  simp [nifFuns] at h
 
 theorem execExt_state (runtime : Runtime World) {P : FullSsa.Program}
     (ef : ExportsFit (In := In) (F := F) P.exports) (ff : FunsFit (In := In) (F := F) P.funs)
@@ -971,7 +1031,7 @@ theorem execExt_state (runtime : Runtime World) {P : FullSsa.Program}
           split
           · rename_i modAtom funAtom values _ _
             unfold nifCall
-            exact apply_state runtime nifExports_fit inv ⟨fun h => absurd rfl h, by simp [CallMode.writes]⟩ _ _ _
+            exact apply_state runtime nifExports_fit nifFuns_fit inv ⟨fun h => absurd rfl h, by simp [CallMode.writes]⟩ _ _ _
           · rfl
         · rfl
       · have hb := bindResults_regs (r := s.frame.regs) hw (writes.map fun _ => nifFalse boxed)

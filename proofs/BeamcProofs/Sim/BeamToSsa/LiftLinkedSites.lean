@@ -419,7 +419,7 @@ theorem matched_call (runtime : Runtime World) {core : ssa.SsaProgram} [BeamcPro
       some (.reference (.control (site.target targetPc operands targetMode))))
     (sourceArgs : args.mapM (FullBeam.Src.read s.frame.regs) = some values)
     (targetArgs : operands.mapM (FullSsa.Operand.read t.frame.regs) = some values)
-    (resolves : site.resolves source.tables program.tables t sourcePc targetPc values.length)
+    (resolves : site.resolves runtime source.tables program.tables t sourcePc targetPc values.length)
     (agreement : StatesAgree core program s t)
     (continuations : CallContinuationsAgree core program s t sourceMode targetMode)
     (callee : FrameSite core ⟨⟨site.module s, sourcePc⟩, fun i => values[i]?, [], none⟩
@@ -438,7 +438,7 @@ theorem matched_protected_call {runtime : Runtime World} {core : ssa.SsaProgram}
     {source : LiftGuard.SourceProgram} {program : LiftSsaExt.Program} {s t : State World}
     {edge : LiftSsaExt.ExceptionTarget} {values : List FullVal} {left right : Trace}
     {sourceEntry targetEntry : Point} {dst : Nat} {workerDsts : Option (List Nat)}
-    (site : ProtectedCallSite source program s t edge values sourceEntry targetEntry dst workerDsts left right)
+    (site : ProtectedCallSite runtime source program s t edge values sourceEntry targetEntry dst workerDsts left right)
     (clear : t.frame.handlers = []) (agreement : StatesAgree core program s t)
     (saved : SavedFramesAgree core program ⟨s.advance.frame, 0, none, none⟩
       (LiftSsaExt.protectedContinuation t edge dst workerDsts))

@@ -46,29 +46,47 @@ theorem ExportInvocation.of_steps {runtime : Runtime World} {exports : Exports} 
   | raised raised => exact (raised.false_of_clear handlers.1 handlers.2).elim
 
 theorem export_invocation_next
-    {runtime : Runtime World} {exports : Exports} {before after : State World}
+    {runtime : Runtime World} {exports : Exports} {funs : FunEntries} {before after : State World}
     {modAtom funAtom : Nat} {args : List FullVal} {mode : CallMode} {trace : Trace}
     (handlers : NoReferenceHandlers before)
-    (taken : invokeExport runtime exports before modAtom funAtom args mode = .next trace after) :
-    ExportInvocation runtime exports before modAtom funAtom args mode after :=
-  .of_steps handlers (FullSsa.Steps.invokeExport_next taken)
+    (notApply : runtime.isApply modAtom funAtom args.length = false)
+    (taken : invokeExport runtime exports funs before modAtom funAtom args mode = .next trace after) :
+    ExportInvocation runtime exports before modAtom funAtom args mode after := by
+  cases FullSsa.Steps.invokeExport_next taken with
+  | resolved _ resolved => exact .of_steps handlers resolved
+  | unwrapped isApp => rw [notApply] at isApp; cases isApp
+  | localFun isApp => rw [notApply] at isApp; cases isApp
+  | raised raised => exact (raised.false_of_clear handlers.1 handlers.2).elim
 
-theorem external_call_next {runtime : Runtime World} {exports : Exports} {before after : State World}
+theorem external_call_next {runtime : Runtime World} {exports : Exports} {funs : FunEntries}
+    {before after : State World}
     {modAtom funAtom : Nat} {args : List FullVal} {mode : CallMode} {trace : Trace}
     (handlers : NoReferenceHandlers before)
-    (taken : callExt runtime exports before modAtom funAtom args mode = .next trace after) :
-    ExportInvocation runtime exports (before.charge runtime 1).2 modAtom funAtom args mode after :=
-  .of_steps handlers (FullSsa.Steps.callExt_next taken)
+    (notApply : runtime.isApply modAtom funAtom args.length = false)
+    (taken : callExt runtime exports funs before modAtom funAtom args mode = .next trace after) :
+    ExportInvocation runtime exports (before.charge runtime 1).2 modAtom funAtom args mode after := by
+  cases FullSsa.Steps.callExt_next taken with
+  | resolved _ resolved => exact .of_steps handlers resolved
+  | unwrapped isApp => rw [notApply] at isApp; cases isApp
+  | localFun isApp => rw [notApply] at isApp; cases isApp
+  | raised raised => exact (raised.false_of_clear handlers.1 handlers.2).elim
 
-theorem apply_call_next {runtime : Runtime World} {exports : Exports} {before after : State World}
+theorem apply_call_next {runtime : Runtime World} {exports : Exports} {funs : FunEntries}
+    {before after : State World}
     {modValue funValue : FullVal} {args : List FullVal} {mode : CallMode} {trace : Trace}
     (handlers : NoReferenceHandlers before)
-    (taken : FullMachine.apply runtime exports before modValue funValue args mode = .next trace after) :
+    (notApply : ∀ a b, modValue = .atom a → funValue = .atom b → runtime.isApply a b args.length = false)
+    (taken : FullMachine.apply runtime exports funs before modValue funValue args mode = .next trace after) :
     ∃ modAtom funAtom, modValue = .atom modAtom ∧ funValue = .atom funAtom ∧
       ExportInvocation runtime exports (before.charge runtime 1).2 modAtom funAtom args mode after := by
   cases FullSsa.Steps.apply_next taken with
   | invoke moduleAtom functionAtom invoked =>
-    exact ⟨_, _, moduleAtom, functionAtom, .of_steps handlers invoked⟩
+    refine ⟨_, _, moduleAtom, functionAtom, ?_⟩
+    cases invoked with
+    | resolved _ resolved => exact .of_steps handlers resolved
+    | unwrapped isApp => rw [notApply _ _ moduleAtom functionAtom] at isApp; cases isApp
+    | localFun isApp => rw [notApply _ _ moduleAtom functionAtom] at isApp; cases isApp
+    | raised raised => exact (raised.false_of_clear handlers.1 handlers.2).elim
   | raised raised => exact (raised.false_of_clear handlers.1 handlers.2).elim
 
 /-- The local closure's verified function entry receives the actual call
@@ -94,21 +112,31 @@ inductive ClosureInvocation (runtime : Runtime World) (exports : Exports) (funs 
 theorem ClosureInvocation.of_steps {runtime : Runtime World} {exports : Exports} {funs : FunEntries}
     {before after : State World} {closure : FullVal} {args : List FullVal} {mode : CallMode}
     (handlers : NoReferenceHandlers before)
+    (notApply : ∀ m n captures, closure = .fn (.exported m n args.length) captures →
+      runtime.isApply m n args.length = false)
     (invoked : FullSsa.Steps.ClosureInvocation runtime exports funs (before.charge runtime 1).2 closure args
       mode after) :
     ClosureInvocation runtime exports funs before closure args mode after := by
   cases invoked with
   | localFunction shape count found signature run =>
     exact .localFunction shape count found signature (FullSsa.Steps.enterCall_next_nil run)
-  | exported shape invoked => exact .exported shape (.of_steps handlers invoked)
+  | exported shape invoked =>
+    have na := notApply _ _ _ shape
+    cases invoked with
+    | resolved _ resolved => exact .exported shape (.of_steps handlers resolved)
+    | unwrapped isApp => rw [na] at isApp; cases isApp
+    | localFun isApp => rw [na] at isApp; cases isApp
+    | raised raised => exact (raised.false_of_clear handlers.1 handlers.2).elim
   | raised raised => exact (raised.false_of_clear handlers.1 handlers.2).elim
 
 theorem closure_call_next {runtime : Runtime World} {exports : Exports} {funs : FunEntries}
     {before after : State World} {closure : FullVal} {args : List FullVal}
     {mode : CallMode} {trace : Trace}
     (handlers : NoReferenceHandlers before)
+    (notApply : ∀ m n captures, closure = .fn (.exported m n args.length) captures →
+      runtime.isApply m n args.length = false)
     (taken : callFun runtime exports funs before closure args mode = .next trace after) :
     ClosureInvocation runtime exports funs before closure args mode after :=
-  .of_steps handlers (FullSsa.Steps.callFun_next taken)
+  .of_steps handlers notApply (FullSsa.Steps.callFun_next taken)
 
 end BeamcProofs.Opt.FullPassSound.Fold

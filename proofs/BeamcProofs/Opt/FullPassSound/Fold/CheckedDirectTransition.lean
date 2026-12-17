@@ -9,6 +9,12 @@ open Aeneas Aeneas.Std Result
 open BeamcCore.Opt
 open Spec FullMachine FullSsa Extracted Gvn
 
+/-- No linked callee of the program is `erlang:apply/2,3` to the runtime (which unwraps that
+name before the export table): a cross-module import of a program function is entered directly.
+In the certified build no module is named `erlang` (`NO-ERLANG-MODULE`). -/
+def CalleesNotApply (runtime : Runtime World) (core : ssa.SsaProgram) : Prop :=
+  ∀ m n k id, (CoreToFullSsa.programLink (funIndex := none) core).exportId m n k = some id → runtime.isApply m n k = false
+
 /-- A successful linked direct call enters the exact production callee.
 The reference step charges reductions and reads the original operands,
 including worker calls and cross-module imports. -/
@@ -17,6 +23,7 @@ theorem DirectCallCode.transition {core : ssa.SsaProgram} {id : ssa.FuncId}
     {external : Exports} {program : Program} {runtime : Runtime World}
     {before after : State World} {actual : Term} {mode : CallMode} {trace : Trace}
     (built : CoreToFullSsa.program (funIndex := none) core external = some program)
+    (notApply : CalleesNotApply runtime core)
     (found : (CoreToFullSsa.programLink (funIndex := none) core).callee id = some (callee, pc))
     (count : operands.length = argc)
     (call : DirectCallCode (CoreToFullSsa.programLink (funIndex := none) core) id before.currentModule
@@ -59,7 +66,11 @@ theorem DirectCallCode.transition {core : ssa.SsaProgram} {id : ssa.FuncId}
     | some values =>
       have width := (List.mapM_eq_some_iff_forall₂.mp read).length_eq
       have bound := direct_callee_export built found declared
-      simp only [execTerm, read, callExt, invokeExport, ← width, count, bound] at stepAt
+      have notApply' : runtime.isApply callee.mod_atom.val callee.fun_atom.val values.length = false := by
+        rw [← width, count]
+        exact notApply _ _ _ _ declared
+      simp only [execTerm, read, callExt, invokeExport_of_not_apply _ _ _ _ _ notApply',
+        invokeResolved, ← width, count, bound] at stepAt
       exact ⟨values, rfl, decode stepAt⟩
 
 theorem DirectCallCode.operands
@@ -88,6 +99,7 @@ theorem ScopedFacts.enter_direct_transition
     {runtime : Runtime World} {before after : State World} {actual : Term} {mode : CallMode} {trace : Trace}
     {callerFacts calleeFacts : alloc.vec.Vec witness.ValFact} {arguments : List ssa.ValId}
     (built : CoreToFullSsa.program (funIndex := none) core external = some program)
+    (notApply : CalleesNotApply runtime core)
     (found : (CoreToFullSsa.programLink (funIndex := none) core).callee id = some (callee, pc))
     (call : DirectCallCode (CoreToFullSsa.programLink (funIndex := none) core) id before.currentModule
       callee.mod_atom.val pc callee.fun_atom.val arguments.length
@@ -100,7 +112,7 @@ theorem ScopedFacts.enter_direct_transition
     after.frame.point = ⟨callee.mod_atom.val, pc⟩ ∧
       after.stack = directCallStack before mode ∧
       ScopedFacts calleeCode calleeFacts.deref after.frame.point.pc after.frame.regs := by
-  obtain ⟨args, read, _, entered⟩ := call.transition built found (List.length_map _) stepAt
+  obtain ⟨args, read, _, entered⟩ := call.transition built notApply found (List.length_map _) stepAt
   have initial : ScopedFacts calleeCode calleeFacts.deref pc
       (State.initial ⟨callee.mod_atom.val, pc⟩ (before.charge runtime 1).2.process args).frame.regs :=
     known.enter_checked_call (calleeCode := calleeCode)
@@ -122,6 +134,7 @@ theorem CheckedActivation.enter_direct_instruction
     {destinations arguments : alloc.vec.Vec ssa.ValId} {failure : Option ssa.BlockId}
     (active : CheckedActivation callerCode callerFacts.deref defs before)
     (built : CoreToFullSsa.program (funIndex := none) core external = some program)
+    (notApply : CalleesNotApply runtime core)
     (link : callerCode.link = CoreToFullSsa.programLink (funIndex := none) core)
     (found : (CoreToFullSsa.programLink (funIndex := none) core).callee id = some (callee, pc))
     (inModule : before.currentModule = caller.mod_atom.val)
@@ -171,7 +184,7 @@ theorem CheckedActivation.enter_direct_instruction
   cases Option.some.inj (tableAt.symm.trans callerTable)
   have params := calls destinations id arguments failure rfl
     (List.getElem?_eq_some_iff.mp (direct_callee_table_row found)).1 accepted
-  exact ScopedFacts.enter_direct_transition built found call takenTerm (fun {_ _} => active.known) scope calleeTable params
+  exact ScopedFacts.enter_direct_transition built notApply found call takenTerm (fun {_ _} => active.known) scope calleeTable params
 
 theorem DirectCallCode.mode
     {link : CoreToFullSsa.Link} {id : ssa.FuncId}
@@ -295,6 +308,7 @@ theorem CheckedFactTable.enter_direct_tail
     (checked : CheckedFactTable core facts fi f table defs)
     (active : CheckedActivation code table.deref defs.deref before)
     (built : CoreToFullSsa.program (funIndex := none) core external = some program)
+    (notApply : CalleesNotApply runtime core)
     (link : code.link = CoreToFullSsa.programLink (funIndex := none) core) (resolve : code.resolve = fun _ => none)
     (found : (CoreToFullSsa.programLink (funIndex := none) core).callee id = some (callee, pc))
     (verified : ssa.verify.verify_code f = ok 0#u8)
@@ -330,7 +344,7 @@ theorem CheckedFactTable.enter_direct_tail
   have params := (wellTyped inside).1 accepted
   rw [FactsCheckProofs.valsOf, checked.tableAt, Option.map_some, Option.getD_some] at params
   rw [← inModule] at call
-  obtain ⟨point, stack, holds⟩ := ScopedFacts.enter_direct_transition built found call followed
+  obtain ⟨point, stack, holds⟩ := ScopedFacts.enter_direct_transition built notApply found call followed
     (fun {_ _} => active.known) scopes calleeTable params
   refine ⟨point, stack, holds, ?_⟩
   intro values results index value read

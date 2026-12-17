@@ -248,19 +248,21 @@ theorem hoistStateRel_callExt_function_match (runtime : Runtime World) {source t
       ⟨m, sp⟩ ⟨m, tp⟩ args)
     (hsaved : List.Forall₂ (HoistContRel edit baseBefore baseAfter beforeEntry afterEntry extLayout)
       (callStack s sm) (callStack t tm))
-    (hsrc : step runtime source s = callExt runtime source.exports s m n args sm) :
+    (notApply : runtime.isApply m n args.length = false)
+    (hsrc : step runtime source s = callExt runtime source.exports source.funs s m n args sm) :
     StrictMatchStep (step runtime source)
       (HoistStateRel edit baseBefore baseAfter beforeEntry afterEntry extLayout) s
-      (callExt runtime target.exports t m n args tm) := by
+      (callExt runtime target.exports target.funs t m n args tm) := by
   have hleft : step runtime source s =
       ((enterCall (s.charge runtime 1).2 ⟨m, sp⟩ args sm).prepend []).prepend
         (s.charge runtime 1).1 := by
-    cases sm <;> simpa [callExt, invokeExport, hsrcExp, enterCall, State.charge,
+    cases sm <;> simpa [callExt, invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved, hsrcExp, enterCall, State.charge,
       TracedStep.prepend] using hsrc
-  have hright : callExt runtime target.exports t m n args tm =
+  have hright : callExt runtime target.exports target.funs t m n args tm =
       ((enterCall (t.charge runtime 1).2 ⟨m, tp⟩ args tm).prepend []).prepend
         (t.charge runtime 1).1 := by
-    cases tm <;> simp [callExt, invokeExport, htgtExp, enterCall, State.charge, TracedStep.prepend]
+    cases tm <;> simp [callExt, invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved, htgtExp, enterCall,
+      State.charge, TracedStep.prepend]
   rw [hright]
   exact hoistStateRel_charged_entry runtime edit hproc hentry hsaved hleft
 
@@ -312,22 +314,23 @@ theorem hoistStateRel_apply_match (runtime : Runtime World) {source target : Pro
       ⟨m, sp⟩ ⟨m, tp⟩ args)
     (hsaved : List.Forall₂ (HoistContRel edit baseBefore baseAfter beforeEntry afterEntry extLayout)
       (callStack s sm) (callStack t tm))
+    (notApply : runtime.isApply m n args.length = false)
     (hsrc : step runtime source s =
-      apply runtime source.exports s (.atom m) (.atom n) args sm) :
+      apply runtime source.exports source.funs s (.atom m) (.atom n) args sm) :
     StrictMatchStep (step runtime source)
       (HoistStateRel edit baseBefore baseAfter beforeEntry afterEntry extLayout) s
-      (apply runtime target.exports t (.atom m) (.atom n) args tm) := by
+      (apply runtime target.exports target.funs t (.atom m) (.atom n) args tm) := by
   let events : Trace := [.evApply m n args]
   have hleft : step runtime source s =
       ((enterCall (s.charge runtime 1).2 ⟨m, sp⟩ args sm).prepend events).prepend
         (s.charge runtime 1).1 := by
-    cases sm <;> simpa [apply, invokeExport, hsrcExp, enterCall, State.charge,
-      TracedStep.prepend, events] using hsrc
-  have hright : apply runtime target.exports t (.atom m) (.atom n) args tm =
+    cases sm <;> simpa [apply, invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved, hsrcExp, enterCall,
+      State.charge, TracedStep.prepend, events] using hsrc
+  have hright : apply runtime target.exports target.funs t (.atom m) (.atom n) args tm =
       ((enterCall (t.charge runtime 1).2 ⟨m, tp⟩ args tm).prepend events).prepend
         (t.charge runtime 1).1 := by
-    cases tm <;> simp [apply, invokeExport, htgtExp, enterCall, State.charge,
-      TracedStep.prepend, events]
+    cases tm <;> simp [apply, invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved, htgtExp, enterCall,
+      State.charge, TracedStep.prepend, events]
   rw [hright]
   exact hoistStateRel_charged_entry runtime edit hproc hentry hsaved hleft
 
