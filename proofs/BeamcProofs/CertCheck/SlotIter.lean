@@ -418,4 +418,51 @@ theorem slotStep_tgtEvent {ar ar' : Arena} {seg : opt_verify.seg.Segment} {st st
        okc h; exact SlotStep.refl _)
     | (okc h; exact SlotStep.refl _)
 
+
+/-! ## `SLOT-MEM-SAME` along the walk -/
+
+/-- **`SLOT-MEM-SAME` along a run of `SlotStep`s**: at every step that keeps the slot, `HoldsM` at
+both ends reads the same memory, given that the environment's entry memory of that epoch is kept
+(`mAt`) and the written addresses' and values' words are kept (`words`). -/
+theorem slotMemSame_of_steps {R : Nat → Reads} {st : Nat → MState} {i : Nat}
+    {ρ : Nat → Nat → BitVec 64} {φ : Nat → Nat → FlagState} {E : Nat → WEnv}
+    (steps : ∀ j < i, SlotStep (st j) (st (j + 1)))
+    (holds : ∀ j ≤ i, HoldsM (ρ j) (φ j) (E j) (st j) (R j))
+    (mAt : ∀ j < i, (E (j + 1)).memAt (st j).epoch.val = (E j).memAt (st j).epoch.val)
+    (words : ∀ j < i, ∀ e ∈ (st j).mem.val,
+      ρ (j + 1) e.1.val = ρ j e.1.val ∧ ρ (j + 1) e.2.2.val = ρ j e.2.2.val) :
+    SlotMemSame R st i := by
+  intro j hj hs
+  have hm := mem_eq_of_sameSlot (steps j hj) hs
+  have ev : (st (j + 1)).epoch.val = (st j).epoch.val := by
+    unfold slotOf at hs
+    simp only [Prod.mk.injEq] at hs
+    exact hs.1
+  exact machMem_eq_of_holds (holds j (by omega)) (holds (j + 1) (by omega))
+    (UScalar.eq_of_val_eq ev) hm (mAt j hj) (words j hj)
+
+/-- **`SLOT-MEM-SAME` along the target walk** (`Walk.Iter`), from the iteration premises of
+`slotMono_walk`. -/
+theorem slotMemSame_walk (R : Nat → Reads) (s : opt_verify.seg.Segment) (choices : Slice U32)
+    (xs : Nat → BeamcProofs.RouteB.Checker.Walk.WState) (i : Nat)
+    {ρ : Nat → Nat → BitVec 64} {φ : Nat → Nat → FlagState} {E : Nat → WEnv}
+    (iter : ∀ j < i, BeamcProofs.RouteB.Checker.Walk.Iter s choices (xs j) (xs (j + 1)))
+    (prem : ∀ j < i, ∃ stp : opt_verify.seg.SymStep, s.steps.val[(xs j).2.2.1.step.val]? = some stp ∧
+      Below ((xs j).1, (xs j).2.1) ∧ (xs (j + 1)).1.overflow = false ∧
+      ((xs (j + 1)).2.2.2.2 = false → ∀ k, (xs (j + 1)).2.2.2.1 ≠ certcheck_mach.Ev.Bad k) ∧
+      (∀ k ro ke rm, stp.kind = opt_verify.seg.StepKind.Gc k ro ke rm → SlotStep (xs j).2.1 (xs (j + 1)).2.1))
+    (holds : ∀ j ≤ i, HoldsM (ρ j) (φ j) (E j) (xs j).2.1 (R j))
+    (mAt : ∀ j < i, (E (j + 1)).memAt (xs j).2.1.epoch.val = (E j).memAt (xs j).2.1.epoch.val)
+    (words : ∀ j < i, ∀ e ∈ (xs j).2.1.mem.val,
+      ρ (j + 1) e.1.val = ρ j e.1.val ∧ ρ (j + 1) e.2.2.val = ρ j e.2.2.val) :
+    SlotMemSame R (fun j => (xs j).2.1) i := by
+  refine slotMemSame_of_steps (ρ := ρ) (φ := φ) (E := E) ?_ holds mAt words
+  intro j hj
+  obtain ⟨stp, hstp, ba, nov, nobad, gcS⟩ := prem j hj
+  have h := iter j hj
+  have hr := BeamcProofs.RouteB.Checker.Walk.iter_running h
+  unfold BeamcProofs.RouteB.Checker.Walk.Iter at h
+  rw [hr] at h
+  exact slotStep_iter (R j) s choices stp h hstp ba nobad nov gcS
+
 end BeamcProofs.CertCheck.SlotStep
