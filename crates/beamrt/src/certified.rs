@@ -23,6 +23,11 @@
 //! - a program with an `on_load` hook ends at startup ([`gate_on_load_hooks`]), so every module
 //!   is available and no call resolves by which hooks have run.
 //!
+//! A builtin may also be admitted for some arguments only ([`ARG_ADMITTED`]: a row of argument
+//! patterns, evaluated by [`admitted_call`] at every gated BIF exit): such a call runs when its
+//! arguments match the row, and ends the instance like any other call outside the list when they
+//! do not (the same `fatal::gated` line and exit status).
+//!
 //! An image without the flag is unaffected: nothing here runs.
 
 use crate::term::Eterm;
@@ -46,6 +51,50 @@ pub(crate) fn enabled() -> bool {
 /// `module:function/arity` is on the admitted list.
 pub(crate) fn admitted(module: &str, function: &str, arity: usize) -> bool {
     beamc_core::mach_verify::linear::table::f0_builtin(module, function, arity)
+}
+
+pub(crate) use beamc_core::mach_verify::linear::table::{ArgAdmitted, ArgPat, ARG_ADMITTED};
+
+/// The arguments `args` of a call by process `caller` match argument row `r` (its arity and
+/// each constrained position).
+pub(crate) fn row_admits(r: &ArgAdmitted, caller: Eterm, args: &[Eterm]) -> bool {
+    args.len() == r.arity && r.pats.iter().zip(args).all(|(pat, &arg)| arg_matches(*pat, caller, arg))
+}
+
+fn arg_matches(pat: ArgPat, caller: Eterm, arg: Eterm) -> bool {
+    match pat {
+        ArgPat::Any => true,
+        ArgPat::Nil => arg.is_nil(),
+        ArgPat::Atom(name) => is_atom_named(arg, name),
+        ArgPat::SelfPid => arg == caller,
+        ArgPat::Pair(name) => arg.is_tuple() && matches!(arg.tuple_elems(), [tag, _] if is_atom_named(*tag, name)),
+    }
+}
+
+fn is_atom_named(t: Eterm, name: &str) -> bool {
+    t.is_atom() && crate::atom::name(t.atom_id()) == Some(name)
+}
+
+/// The argument rows of `module:function/arity`, in table order (a builtin may have several).
+pub(crate) fn arg_rows<'a>(module: &'a str, function: &'a str, arity: usize) -> impl Iterator<Item = &'static ArgAdmitted> + 'a {
+    let mut next = 0;
+    core::iter::from_fn(move || {
+        let i = beamc_core::mach_verify::linear::table::arg_row_from(module, function, arity, next)?;
+        next = i + 1;
+        Some(&ARG_ADMITTED[i])
+    })
+}
+
+/// An argument row of `module:function/arity` admits these arguments of a call by `caller`.
+pub(crate) fn arg_admitted(module: &str, function: &str, caller: Eterm, args: &[Eterm]) -> bool {
+    arg_rows(module, function, args.len()).any(|r| row_admits(r, caller, args))
+}
+
+/// The call `module:function(args)` by process `caller` runs in a certified image: its name is
+/// admitted, or an argument row admits these arguments. The one test of every gated BIF exit
+/// (the index's gated entries, the core direct-call slots).
+pub(crate) fn admitted_call(module: &str, function: &str, caller: Eterm, args: &[Eterm]) -> bool {
+    admitted(module, function, args.len()) || arg_admitted(module, function, caller, args)
 }
 
 /// `resolve_call` answers `erlang:call_on_load_function/1`, `has_prepared_code_on_load/1` and
@@ -110,6 +159,10 @@ mod tests {
     fn call_by_mfa(m: &str, f: &str, args: &[Eterm]) -> ! {
         let guard = crate::scheduler::TestProcGuard::register(990_901);
         let p = unsafe { guard.cell.proc_mut() };
+        call_by_mfa_on(p, m, f, args)
+    }
+
+    fn call_by_mfa_on(p: &mut crate::process::Process, m: &str, f: &str, args: &[Eterm]) -> ! {
         let idx = crate::bif::lookup(atom::atom(m), atom::atom(f), args.len()).expect("registered");
         let result = crate::bif::call(p, idx, args);
         panic!("{m}:{f}/{} returned {result:?}", args.len())
@@ -153,6 +206,125 @@ mod tests {
         assert!(String::from_utf8_lossy(&out.stdout).contains("4242\n"));
     }
 
+    /// Every argument row names a registered BIF that the admitted list does not hold by name
+    /// (a name-level row would admit every argument); no two rows are the same.
+    #[test]
+    fn argument_rows_are_registered_bifs_not_admitted_by_name() {
+        for (i, r) in super::ARG_ADMITTED.iter().enumerate() {
+            assert!(!super::admitted(r.module, r.function, r.arity), "{}:{}", r.module, r.function);
+            assert!(
+                crate::bif::lookup(atom::atom(r.module), atom::atom(r.function), r.arity).is_some(),
+                "{}:{}/{} is not a registered BIF",
+                r.module,
+                r.function,
+                r.arity
+            );
+            for o in &super::ARG_ADMITTED[i + 1..] {
+                assert!(o != r, "{}:{} twice", r.module, r.function);
+            }
+        }
+    }
+
+    /// The argument patterns: `Nil` is `[]` only, `Atom` that atom only, `SelfPid` the caller's
+    /// own pid only, `Pair` a 2-tuple tagged with that atom only, `Any` anything; the arity is
+    /// the row's; a builtin with several rows admits what one of them admits.
+    #[test]
+    fn argument_rows_match_their_patterns() {
+        let me = Eterm::from_pid(7);
+        let other = Eterm::from_pid(8);
+        let a = atom::atom;
+        let adm = |m: &str, f: &str, args: &[Eterm]| super::admitted_call(m, f, me, args);
+        assert!(adm("erlang", "finish_loading", &[Eterm::NIL]));
+        assert!(!adm("erlang", "finish_loading", &[Eterm::small(0)]));
+        assert!(!adm("erlang", "finish_loading", &[a("ok")]));
+        // Not admitted (SYSTEM-LOGGER-F2): the receiver gets the runtime's error reports.
+        assert!(!adm("erlang", "system_flag", &[a("system_logger"), a("logger")]));
+        assert!(!adm("erlang", "system_flag", &[a("system_logger"), me]));
+        assert!(!adm("erlang", "system_flag", &[a("schedulers_online"), Eterm::small(1)]));
+        assert!(!adm("erlang", "system_flag", &[Eterm::NIL, a("logger")]));
+        assert!(adm("erlang", "process_flag", &[a("trap_exit"), a("true")]));
+        assert!(!adm("erlang", "process_flag", &[a("trap_exit"), a("false")]));
+        assert!(!adm("erlang", "process_flag", &[a("priority"), a("low")]));
+        // `process_info/2` and `scheduler_wall_time/1` enter with their owners' rows.
+        assert!(!adm("erlang", "process_info", &[other, a("registered_name")]));
+        assert!(!adm("erlang", "process_info", &[other, a("group_leader")]));
+        assert!(!adm("erlang", "process_info", &[me, a("registered_name")]));
+        assert!(!adm("erts_internal", "scheduler_wall_time", &[a("false")]));
+        assert!(!adm("erlang", "process_info", &[me, a("current_stacktrace")]));
+        // `SelfPid` (no row uses it yet): the caller's own pid only.
+        assert!(super::arg_matches(super::ArgPat::SelfPid, me, me));
+        assert!(!super::arg_matches(super::ArgPat::SelfPid, me, other));
+        assert!(!adm("erlang", "process_info", &[me, a("messages")]));
+        let mut p = crate::process::Process::new(
+            1,
+            crate::process::Entry::Rust(None),
+            crate::process::MIN_HEAP_SIZE,
+            crate::asm_ctx::alloc_stack(64 * 1024),
+        );
+        let pair = crate::heap::make_tuple(&mut p, &[a("monitor_nodes"), Eterm::NIL]);
+        let wrong = crate::heap::make_tuple(&mut p, &[a("trap_exit"), Eterm::NIL]);
+        assert!(adm("erlang", "process_flag", &[pair, a("true")]));
+        assert!(!adm("erlang", "process_flag", &[pair, a("false")]));
+        assert!(!adm("erlang", "process_flag", &[wrong, a("true")]));
+        // Not admitted (PORT-FAMILY-F2, lead 12-17 14:27): the forwarded signals are arrivals.
+        assert!(!adm("os", "set_signal", &[a("sigcont"), a("handle")]));
+        assert!(!adm("os", "set_signal", &[a("sigwinch"), a("handle")]));
+        assert!(!adm("os", "set_signal", &[a("sigint"), a("handle")]));
+        assert!(!adm("os", "set_signal", &[a("sigcont"), a("ignore")]));
+        assert!(adm("erlang", "display", &[Eterm::small(1)]));
+        assert!(!adm("erlang", "list_to_atom", &[Eterm::NIL]));
+        for r in super::ARG_ADMITTED.iter() {
+            assert!(!super::row_admits(r, me, &[]), "{}:{} with no arguments", r.module, r.function);
+        }
+    }
+
+    /// `erlang:finish_loading([])` runs in a certified instance (`ok`, nothing to finish).
+    #[test]
+    fn finish_loading_of_nothing_runs_in_a_certified_instance() {
+        let out = in_child("certified::tests::finish_loading_of_nothing_runs_in_a_certified_instance", || {
+            let guard = crate::scheduler::TestProcGuard::register(990_903);
+            let p = unsafe { guard.cell.proc_mut() };
+            let idx = crate::bif::lookup(atom::atom("erlang"), atom::atom("finish_loading"), 1).unwrap();
+            assert_eq!(crate::bif::call(p, idx, &[Eterm::NIL]), Ok(Eterm::OK));
+            std::process::exit(0)
+        });
+        assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    /// `erlang:finish_loading/1` of anything but `[]` ends a certified instance, as before.
+    #[test]
+    fn finish_loading_of_a_module_ends_a_certified_instance() {
+        let out = in_child("certified::tests::finish_loading_of_a_module_ends_a_certified_instance", || {
+            let guard = crate::scheduler::TestProcGuard::register(990_904);
+            let p = unsafe { guard.cell.proc_mut() };
+            let one = crate::heap::make_list(p, &[atom::atom("lists")]);
+            call_by_mfa_on(p, "erlang", "finish_loading", &[one])
+        });
+        assert_gated(&out, "builtin erlang:finish_loading/1");
+    }
+
+    /// `erlang:system_flag(system_logger, Pid)` ends a certified instance (SYSTEM-LOGGER-F2: the
+    /// receiver would get the runtime's error reports, an arrival outside F0).
+    #[test]
+    fn system_flag_system_logger_ends_a_certified_instance() {
+        let out = in_child("certified::tests::system_flag_system_logger_ends_a_certified_instance", || {
+            let guard = crate::scheduler::TestProcGuard::register(990_905);
+            let p = unsafe { guard.cell.proc_mut() };
+            let pid = p.pid();
+            call_by_mfa_on(p, "erlang", "system_flag", &[atom::atom("system_logger"), pid])
+        });
+        assert_gated(&out, "builtin erlang:system_flag/2");
+    }
+
+    /// `erlang:system_flag/2` of another flag ends a certified instance, as before.
+    #[test]
+    fn system_flag_other_flags_end_a_certified_instance() {
+        let out = in_child("certified::tests::system_flag_other_flags_end_a_certified_instance", || {
+            call_by_mfa("erlang", "system_flag", &[atom::atom("schedulers_online"), Eterm::small(1)])
+        });
+        assert_gated(&out, "builtin erlang:system_flag/2");
+    }
+
     #[test]
     fn an_unadmitted_direct_slot_ends_a_certified_instance() {
         let out = in_child("certified::tests::an_unadmitted_direct_slot_ends_a_certified_instance", || {
@@ -160,7 +332,7 @@ mod tests {
                 .iter()
                 .find(|s| !s.family && (s.module, s.name, s.arity) == ("erlang", "element", 2))
                 .expect("erlang:element/2 is a core direct slot");
-            crate::bif_fast::gate_direct(slot);
+            crate::bif_fast::gate_direct(slot, Eterm::from_pid(1), &[Eterm::small(1), Eterm::NIL]);
             panic!("the slot ran")
         });
         assert_gated(&out, "builtin erlang:element/2");
@@ -260,9 +432,12 @@ mod tests {
             assert!(super::admitted(e.module, e.function, e.arity));
         }
         assert!(super::admitted("erlang", "load_nif", 2));
-        // Admitted only with RC's per-argument gate (row family §4/§6).
+        // Admitted only for some arguments (`ARG_ADMITTED`, row family §4/§6), not by name.
         assert!(!super::admitted("erlang", "finish_loading", 1));
         assert!(!super::admitted("erlang", "system_flag", 2));
+        assert!(super::arg_rows("erlang", "finish_loading", 1).next().is_some());
+        assert!(super::arg_rows("erlang", "system_flag", 2).next().is_none());
+        assert!(super::arg_rows("erlang", "system_flag", 1).next().is_none());
         assert!(!super::admitted("erlang", "apply", 3));
         assert!(!super::enabled(), "an instance without the descriptor flag is not certified");
     }
