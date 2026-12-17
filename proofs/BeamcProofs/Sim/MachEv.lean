@@ -1025,9 +1025,10 @@ def unmodeledRow : AbiRow where
 | `CallRt Raise` | R-RT-OSBODY, raise | no | no |
 | `CallFunc CallBifDirect` | R-RT-CallBifDirect | yes (`resolve_mfa_impl`) | yes (`:1384`) |
 | `CallFunc ApplyMfaPacked` | R-RT-XENTRY / ApplyMfa | yes (`collect_at_call`) | yes (`:1384`) |
-| `GrowStack` | R-GROW | no | yes (pending exit; `system_limit` is a `Halts`) |
+| `GrowStack` | R-GROW | no | no (an exhausted reservation is `system_limit`: the process ends) |
 | `CallRt MakeFun` | R-RT-MakeFun | yes | yes |
-| `CallRt ApplyFun` | R-RT-ApplyFun | yes | yes | -/
+| `CallRt ApplyFun` | R-RT-ApplyFun | yes | yes |
+
 One row per runtime entry `MachEv` models, each with its kind (where its behaviour comes from and
 what compiled code reads back) and its machine fields. `abiTable` reads its rows from here
 (`rowOf ∘ entryOf`), so the table is the single place a row is stated. R2 moves the source of the
@@ -1117,8 +1118,7 @@ def entryOf : Callee → Option RtEntry
 /-- The table as a list (the mirror the Rust table is checked against row by row). -/
 def rtEntries : List RtEntry :=
   [.rt .Yield, .rt .GcAlloc, .rt .Raise, .thunk .bifDirect, .thunk .applyMfaPacked, .grow,
-    .rt .BifCmp].filterMap
-    entryOf
+    .rt .BifCmp].filterMap entryOf
 
 /-- **The row of an entry**: the kind gives the interpretation (`RowSem`), the entry its machine
 fields. `liveX = 0` for every row today: Yield / GcAlloc / Raise read no x register, GcAlloc sets
@@ -1148,33 +1148,13 @@ def abiTable (arch : Arch) (thunkOf : Nat → Option ThunkKind)
     (exportOf : Nat → Nat → Nat → Option (BitVec 64)) : AbiTable W where
   thunkOf := thunkOf
   signals w msgs exit w' := msgs = [] ∧ exit = none ∧ w' = w
+  -- R-RT-MakeFun / R-RT-ApplyFun (Front B, #1631) are `main`'s rows; the runtime-entry table (Rust
+  -- `RT_ENTRIES` and `entryOf`) has no `resolver` row yet, so they stay stated here until it does
+  -- (merge of #1631 with the R-RT stack, owner K2 / L1). Every other row is `rowOf ∘ entryOf`.
   row
-    | .rt .Yield => osBodyRow true true [] (fun _ => 0) .yield
-    | .rt .Raise => osBodyRow false false [.excClass, .excReason, .excTrace] (fun _ => 0) .raise
-    | .thunk .bifDirect =>
-      osBodyRow true true [.excClass, .excReason, .excTrace] (fun _ => 0) .bifDirect
-    -- `liveX = 0`: the builtin branch consumes the arguments and returns in `x_regs[0]`, so they are
-    -- no roots after the call; the export branch's argument preservation is `RowSem.applyMfa`'s own
-    -- clause. Roots `liveX` would add are kept by `Relocated`, which the builtin's result in `x0`
-    -- contradicts (G4-try, 12-13: no `RowSat` successor for a builtin whose result ≠ its argument).
-    | .thunk .applyMfaPacked =>
-      osBodyRow true true [.excClass, .excReason, .excTrace] (fun _ => 0)
-        (.applyMfa unpack exportOf)
-    -- R-RT-MakeFun: collects (`make_fun_from_x` allocates), may exit; the captures are consumed
-    -- (`liveX = 0`, the closure is the result).
     | .rt .MakeFun => osBodyRow true true [] (fun _ => 0) .makeFun
-    -- R-RT-ApplyFun: a resolver (`blocking_thunk!`): collects (`badarity` builds its tuple), may
-    -- exit, writes the exception on a fault; the arguments stay live for the x-entry that follows
-    -- (`RowSem.applyFun` keeps them itself, as `applyMfa`'s export branch).
-    | .rt .ApplyFun =>
-      osBodyRow true true [.excClass, .excReason, .excTrace] (fun _ => 0) .applyFun
-    | .grow =>
-      { regsKept := arch.growKeeps, collects := false,
-        ctxWrites := fun f => decide (f = .stackLimit ∨ f = .savedSp),
-        writtenSlots := fun _ => [], liveX := fun _ => 0, mayExit := true, mayExhaust := true,
-        resumes := .next, sem := .grow }
-    | _ => unmodeledRow
-  row c := rowOf arch unpack exportOf (entryOf c)
+    | .rt .ApplyFun => osBodyRow true true [.excClass, .excReason, .excTrace] (fun _ => 0) .applyFun
+    | c => rowOf arch unpack exportOf (entryOf c)
 
 /-- `BifCmp`'s row does not collect (the `bifCmpNoCollect` premise of the F0 chain lemmas,
 `Sim/F0/Chain.lean`). -/

@@ -56,7 +56,7 @@ theorem envAgree_startEnv (A : WArena) (ep : Nat) (E : WEnv)
 /-- **`CohAt` at the path start with the prophecy `cm`.** -/
 theorem cohAt_start_prophecy {Zn' : BeamcProofs.CertCheck.Region.Zones}
     {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads} {ar : Arena} {st : MState} {E : WEnv}
-    {ρ : Nat → BitVec 64} {φ : Nat → FlagState} (hc : Coh Zn R ar st E ρ φ)
+    {ρ : Nat → BitVec 64} {φ : Nat → FlagState} {ub : Nat → Bool} (hc : Coh Zn R ar st E ρ φ)
     (wf : Arena.WF (wArena ar)) (fu : FreshUnique (wArena ar))
     (noOvf : ar.overflow = false) (small : ar.nodes.val.length ≤ 4294967295)
     (opq : OpqFree E) (opf : BeamcProofs.CertCheck.TermCmpCoh.TermCmpOpqFree E)
@@ -64,7 +64,7 @@ theorem cohAt_start_prophecy {Zn' : BeamcProofs.CertCheck.Region.Zones}
     (hval : ∀ i w, (wArena ar)[i]? = some w → isValueNode w = true → live' i →
       ∃ t v, E.valNode i = some (t, v) ∧ BeamcProofs.Sim.LaneRepr E.view t (ρ i) v)
     (regs : ∀ r x, RegHolds st r x →
-      (Stable (wArena ar) st.epoch.val x ∧ RegHolds st r x) ∨
+      (Stable (wArena ar) st.epoch.val ub x ∧ RegHolds st r x) ∨
       (∃ w, (wArena ar)[x]? = some w ∧ (isValueNode w = true ∨ ∃ k, w = .Fresh k)))
     (flags : st.flags = ssa_sym.sym.NONE)
     (memSt : ∀ e ∈ st.mem.val, e.2.1 = 8#u8 ∧ StableFv (wArena ar) st.epoch.val ρ ρ e.1.val ∧
@@ -72,9 +72,11 @@ theorem cohAt_start_prophecy {Zn' : BeamcProofs.CertCheck.Region.Zones}
     (region : BeamcProofs.CertCheck.Region.RegionFacts Zn'
       (collectEnv (wArena ar) (startEnv E cm st.epoch.val R.mem) ρ φ ρ live')
       (collectVal (wArena ar) (startEnv E cm st.epoch.val R.mem) ρ φ ρ) st)
-    (sia : InArena (ar, st))
-    (live : ∀ x, StateNodeF st x → Stable (wArena ar) st.epoch.val x ∨
-      ∃ w, (wArena ar)[x]? = some w ∧ ((isValueNode w = true ∧ live' x) ∨ ∃ k, w = .Fresh k))
+    (factsLen : st.mem_facts.val ≤ st.mem.val.length) (sia : InArena (ar, st))
+    (live : ∀ x, StateNodeF st x →
+      (Stable (wArena ar) st.epoch.val ub x ∧ BeamcProofs.CertCheck.WalkGc.UnbLive (wArena ar) ub live' x) ∨
+      ∃ w, (wArena ar)[x]? = some w ∧ ((isValueNode w = true ∧ live' x) ∨ (∃ k, w = .Fresh k) ∨
+        ∃ k, w = .Csr k))
     {lits : certcheck_word.Lits} (lb : ∀ p ∈ lits.v.val, p.1.val < ar.nodes.val.length)
     (hlt : LitsTrue ρ lits)
     (kept : ∀ p ∈ lits.v.val, StableFv (wArena ar) st.epoch.val ρ ρ p.1.val)
@@ -89,12 +91,12 @@ theorem cohAt_start_prophecy {Zn' : BeamcProofs.CertCheck.Region.Zones}
     stableFv_eval (List.prefix_refl _) wf hc.pv hc.fv ag (fun _ _ _ _ => rfl) (fun _ => rfl)
   exact WalkGc.cohAt_collect hc (List.prefix_refl _) wf fu noOvf small
     (startEnv E cm st.epoch.val R.mem) ag opq ρ live'
-    (fun _ _ _ _ => rfl) hval
+    (fun _ _ _ _ => rfl) (fun _ _ _ _ => rfl) hval
     (fun r x hx => by
       rcases regs r x hx with ⟨stb, h⟩ | ⟨w, hw, hk⟩
       · exact .inl ⟨stb, rfl, h⟩
-      · exact .inr ⟨hc.hm.regs r x hx, w, hw, hk⟩)
+      · exact .inr (.inl ⟨hc.hm.regs r x hx, w, hw, hk⟩))
     flags memEnv (fun e he => by
       obtain ⟨w8, s1, s2, rd⟩ := memSt e he
-      exact ⟨w8, by rw [ev _ s1, ev _ s2]; exact rd⟩) region sia live lb hlt kept litsLive
+      exact ⟨w8, by rw [ev _ s1, ev _ s2]; exact rd⟩) region factsLen sia live lb hlt kept litsLive
     vw opf rfl
