@@ -110,9 +110,13 @@ def maxZones : Region.Zones where
   stack := fun _ _ => False
   ctx := fun _ _ => True
   heap := fun _ _ => False
+  alloc := fun _ _ => False
   stack_ctx := fun _ _ _ _ h _ => h.elim
   stack_heap := fun _ _ _ _ h _ => h.elim
   ctx_heap := fun _ _ _ _ _ h => h.elim
+  stack_alloc := fun _ _ _ _ h _ => h.elim
+  ctx_alloc := fun _ _ _ _ _ h => h.elim
+  alloc_heap := fun _ _ _ _ h _ => h.elim
 
 /-- The entry state of `max` has no known region: no heap room, no start term, an empty stack
 window (`stack_lo = stack_hi = 0`); the `ctx` words lie in a zone of their own (`E.ctx` below 2^63 - 8, real
@@ -184,7 +188,7 @@ def Xmax (runtime : Runtime World) (segs : Slice opt_verify.seg.Segment)
   m := 0
   base := 0
   entry := [(0#u32 : Std.U32), (1#u32 : Std.U32)]
-  link := {}
+  link := { funIndex := none }
   f := Witness.maxFn
   cert := Witness.maxCert
   abi := Witness.abi
@@ -233,12 +237,17 @@ theorem max_hk : ∀ (hc : 0 < Witness.maxCert.contracts.val.length),
       BootEntry.EntryLocR [(0#u32 : Std.U32), (1#u32 : Std.U32)] Witness.abi.arg_locs.val x := by
   intro hc x hx
   have e : (Witness.maxCert.contracts.val[0]).mach_locs.val =
-      [(.Reg 0#u32, .Val 1#u8 (.Val 0#u32)), (.Reg 1#u32, .Val 1#u8 (.Val 1#u32))] := rfl
+      [(.Reg 0#u32, .Val 1#u8 (.Val 0#u32)), (.Reg 1#u32, .Val 1#u8 (.Val 1#u32)),
+        (.Reg 3#u32, .EntryWord 3#u32), (.Reg 5#u32, .EntryWord 5#u32),
+        (.Reg 12#u32, .EntryWord 12#u32)] := rfl
   rw [e] at hx
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
-  rcases hx with rfl | rfl
+  rcases hx with rfl | rfl | rfl | rfl | rfl
   · exact .inl ⟨1#u8, 0#u32, rfl, 0, 0#u32, rfl, rfl, rfl⟩
   · exact .inl ⟨1#u8, 1#u32, rfl, 1, 1#u32, rfl, rfl, rfl⟩
+  · exact .inr ⟨3#u32, rfl, rfl, by decide⟩
+  · exact .inr ⟨5#u32, rfl, rfl, by decide⟩
+  · exact .inr ⟨12#u32, rfl, rfl, by decide⟩
 
 /-- **The entry contract of `max`** (R10): the boot state of `max a b`, with `a`, `b` the words
 of registers `0`, `1`, and any boot `MachEv` state at `func` 0, pc 0. -/
@@ -327,7 +336,7 @@ def XmaxW (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.Arch) (prog :
   Xmax runtime Inv0Witness.segsMax Inv0Witness.bifsMax arch prog tbl
 
 theorem xmaxW_isMax (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.Arch) (prog : BeamcProofs.Sim.MachEv.Prog) (tbl : BeamcProofs.Sim.MachEv.AbiTable World) : Inv0Witness.IsMax (XmaxW runtime arch prog tbl) :=
-  ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+  ⟨rfl, rfl, rfl, rfl, rfl⟩
 
 /-- **The entry contract of `max` on `XmaxW`**, at any entry stack pointer and `ctx` word below
 `2^63 - 8` (the walk's `SpEntry` / `Ctx` bases). -/
