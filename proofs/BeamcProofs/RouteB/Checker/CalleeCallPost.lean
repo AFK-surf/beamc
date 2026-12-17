@@ -1,6 +1,7 @@
 import BeamcProofs.RouteB.Checker.Callee
 import BeamcProofs.Sim.F0.Moves
 import BeamcProofs.Sim.MachToIsa.AbiReal
+import BeamcProofs.Sim.MachEvFrameChain
 
 /-! # CALLEE-REAL-WITNESS `CALLPOST`: the machine side of the call edge (LV)
 
@@ -433,5 +434,59 @@ theorem limX_abiReal (A : BitVec 64) (j : Nat) (hj : j < BeamcProofs.Sim.F0.AbiW
   rw [e]
   simp only [BeamcProofs.Sim.F0.AbiWitness.abiReal] at hj ⊢
   interval_cases j <;> decide
+
+
+/-- **`CALLPOST-ROOTS`**: every caller root lives in a kept register (a CSR: the program's register
+roots are CSRs, `Top/MachEvInst.lean` `flocOf`) or in a word of the caller's live stack (its own
+root slots below `stackTop`, `CurRootsInStack`; the callers' through `frameLoc`, `RootsInStack`). -/
+theorem roots_call {s : State W} (roles : CallRoles arch)
+    (rs : RootsInStack arch prog s) (crs : CurRootsInStack arch prog s.m.pc s)
+    (hcr : ∀ g k r, FLoc.reg r ∈ (prog.stackRoots g k).getD [] → r ∈ arch.csrs) :
+    ∀ i x, i ≤ s.frames.length → x ∈ rowAt prog s i →
+      (∃ r, lvlLoc arch prog s 0 i x = .reg r ∧ KeepReg arch r) ∨
+      ∃ a, lvlLoc arch prog s 0 i x = .slot (BitVec.ofNat 64 a) ∧ InStack arch s a := by
+  intro i x hi hx
+  cases i with
+  | zero =>
+    simp only [rowAt] at hx
+    simp only [lvlLoc, Nat.add_zero, ↓reduceIte]
+    cases x with
+    | reg r => exact .inl ⟨r, rfl, roles.csrs r (hcr _ _ r hx)⟩
+    | slot off =>
+      have hb := crs off hx
+      have hsp := (s.m.regs arch.spReg).isLt
+      have htop := s.stackTop.isLt
+      have hsum : (s.m.regs arch.spReg + BitVec.ofNat 64 off).toNat =
+          (s.m.regs arch.spReg).toNat + off := by
+        rw [BitVec.toNat_add, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (a := off) (by omega)]
+        exact Nat.mod_eq_of_lt (by omega)
+      refine .inr ⟨(s.m.regs arch.spReg + BitVec.ofNat 64 off).toNat, ?_, ?_, ?_⟩
+      · show Loc.slot _ = Loc.slot _
+        congr 1
+        apply BitVec.eq_of_toNat_eq
+        rw [BitVec.toNat_ofNat, hsum]; omega
+      · rw [hsum]; omega
+      · rw [hsum]; exact hb
+  | succ k =>
+    have hk : k < s.frames.length := by omega
+    obtain ⟨fr, hfr⟩ : ∃ fr, s.frames[k]? = some fr := ⟨_, List.getElem?_eq_getElem hk⟩
+    simp only [rowAt, hfr, Option.bind_some] at hx
+    simp only [lvlLoc, Nat.add_zero, Nat.succ_ne_zero, ↓reduceIte, Nat.add_sub_cancel, hfr,
+      Option.map_some, Option.getD_some]
+    have hmem : (fr, k) ∈ s.frames.zipIdx := List.mk_mem_zipIdx_iff_getElem?.mpr hfr
+    cases hl : frameLoc arch prog s k (fr.sp + BitVec.ofNat 64 arch.raPush) x with
+    | slot a =>
+      obtain ⟨h1, h2⟩ := rs _ hmem x hx a hl
+      exact .inr ⟨a.toNat, by simp, h1, h2⟩
+    | reg r =>
+      refine .inl ⟨r, rfl, roles.csrs r ?_⟩
+      cases x with
+      | slot off => simp [frameLoc] at hl
+      | reg r' =>
+        have : r' = r := by
+          simp only [frameLoc] at hl
+          split at hl <;> simp_all
+        subst this
+        exact hcr _ _ r' hx
 
 end BeamcProofs.RouteB.Checker.CalleeCallPost
