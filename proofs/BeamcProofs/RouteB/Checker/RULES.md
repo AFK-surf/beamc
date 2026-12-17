@@ -268,6 +268,43 @@ Test: `assume_step_joins_a_fused_tuple_arity_test` (accepts on the matching head
 
 ## WORD-ALIVE (R3, lead 12-16 16:10; Fable P1-2; Lean premise `AliveLive`, B3)
 `wexpand(ar, lits, alive, n, epoch, work)` (`certcheck_word.rs`) takes the leaves alive in `epoch`; its `Val` and `Fresh` rows return the leaf only if it is in `alive` (`alive_leaf`, a linear scan), else `NONE`, and so does every node reading it. Before, a leaf was its own word in any epoch, and a value an earlier collection did not keep (dead in `ep`, its word unconstrained) let `row_type_inv` / `row_hdr_inv` put a `Dom` on an arbitrary word. The set is per path, `P.alive: Vec<(epoch, leaves)>` (`alive_at`; an epoch not listed: empty, no leaf has a word): epoch 0 = the leaves of the start contract's `LocMeaning::Val` values (`start_alive`); at each boundary (a `Gc` step, a collecting barrier; `boundary_alive` on the state after it) a `Val(u)` leaf of the previous epoch stays alive iff `unboxed[u]` (GC-STABLE-UNBOXED: a raw number the collection leaves alone) or a register or a carried memory word holds exactly that node (for a Term-lane value only a root the collector relocates with its value, since a non-root kept word must be `gc_stable`); a `Fresh` leaf of the previous epoch (an earlier barrier's result) never survives a collecting boundary (it is never a relocated root, and a kept non-root word keeps its bits while the object may move; review B on #1818). The barrier's results are added (born in the new epoch). A barrier that does not collect keeps the previous set plus its results. `Γ.alive` (DERIVE) is `alive_at(ps, ep)`; `Γ.unborn` is unchanged and independent. Lean: `∀ e ∈ ps.alive, e.0 = ep → ∀ u ∈ e.1, Ew.live u` (`AliveLive`), supplied with `LitsLive`. Tests: `dead_leaves_have_no_word`, `boundary_keeps_only_held_leaves`, the alive case of the `AX_HDR` derive test.
+The chain lands as single-commit layers in this order: L1 (#1680 content, `feat/r3-layer1-1680`), L2 joint base, L3 #1765, L4 the main-merge adaptations, #1717, #1718, #1720, #1802, #1754 (V1b). The freeze on these GC rules is lifted for the whole chain (22:25).
+
+**Too wide in L1, closed in #1717** (layer order kept and L1 left unchanged, 22:31; #1754 later names the root-slot test `slot_carries`):
+- `barrier_gc` carries a root frame slot holding a `gc_stable` word that is not a value node. The collector rewrites a root slot, so this leaves a false memory fact. #1717 closes it: `gc_boundary` carries a root slot only when it holds a `Term`-lane value node (`is_term_value`).
+- `barrier_gc`'s register rule lets a root register keep a `gc_stable` word (already on main). #1717 closes it: `reg_keeps` → `root_word_kept`, which keeps a `Term`-lane value node or an immediate word.
+- `is_value_node` ignores the lane (already on main), so a raw i64/f64/bool value node at a root counts as relocating with its value. #1717 closes it with `is_term_value`.
+
+**Landing conditions** (the merge gate enforces both):
+1. L1 … #1754 land in one train, and main's tip never stops at a layer in between.
+2. #1651 (CUT-SWITCH, the checker wired into the certified build's accept path) is held until #1754 is on main.
+
+If the gate cannot keep (1), L1 drops the root slot's `gc_stable` arm.
+
+**Constraint kept** (V2): after `b4d120ef`, no layer below #1689 changes the GC-boundary Rust without telling V2 first. That Rust is `apply_gc` / `gc_boundary`, `reg_keeps`, `gc_stable`, `gc_filter_facts`, the `Gc` arm of `next_event_loop`, `csr_home_slot` and `slot_carries`. V2 is rewriting #1689 → zones → #1733 → #1780 → #1771 against the extraction at `b4d120ef`, to land right above #1754. The one known exception is R3's `termsRooted` (`gc_keeps_node`), whose layer R3 and V2 have agreed.
+
+## STORE-REGION (RC, P1 ruling 12-16 10:00 / tightened 10:42 after Fable on #1780; Lean named premise `StepPrem.vle`, #1780)
+`heapView` reads every word of `[youngLo, heap register)` from memory, so along a step without a
+collection a memory write must lie outside the view as of that step. `certcheck_mach`
+`apply_writes` refuses (fail-closed) any `Store` whose address is not:
+- in `RG_STACK` (the cut ABI's stack region `[SpEntry - (frame + slack), SpEntry + 8)`), or
+- in a ctx x register (`CTX_OFF_X_REGS + 8 i`, `i < CTX_X_REG_COUNT`: the only ctx words compiled
+  code writes; the heap top and limit, the stack limit and the other runtime words are refused), or
+- in this epoch's allocation (`RG_ALLOC`) **at or above the heap register's current node**
+  (same base node, offset at least the register's: initialise, then bump).
+A store to an object of the view (`RG_HEAP`), to an unknown address (`RG_NONE`) or to an ALLOC
+address below the current register is refused. The heap register only rises inside an epoch: a
+write of it is accepted only as `heap0 + k` with `heap0` set (a heap check gave room) and
+`kc <= k <= room`, `kc` the current register's offset (`store_region_ok`, `heap_bump_ok`; P1 ruling
+12-16 16:22 after Fable on #1802). Census (hello88, B2_CUT_SWITCH, oracle `walk_end` seeded
+with the cut ABI's stack region and heap register): accept 2805 -> 2811, lost 0, panic 0.
+
+**Increments (R3, lead 12-17 02:13 / 04:01; general invariants, not scope narrowings):**
+- **HEAP-BUMP-8**: `heap_bump_ok` also requires `k - kc` to be a multiple of 8. Compiled code moves the heap register by whole words, so from an 8-aligned `heap0` (P3's trusted runtime rows / `Init`) every compiled write keeps it 8-aligned. That is what `AllocExitMem`'s alignment needs.
+- **W_ALLOC-ROOM**: `alloc_word` accepts a fresh tuple / cons only when its object `[a, a + size)` starts on a word of and lies in this epoch's `[heap0, heap0 + room)` (`(a - heap0) % 8 == 0`) (`P.heap0` / `P.room`, copied from `MState` at the path exit) and below the final heap top, on one base. STORE-REGION already confines the object's stores to that region; the check makes `AllocWordSound` local to `alloc_word`'s acceptance (with `heapPrem_gcAlloc`), with no walk invariant over the stores.
+- **R1 / BARRIER-ALLOC** (lead 12-17 15:32): a src barrier's operand that is a tuple / cons the target built in the barrier's own epoch gets its word from `alloc_word` over that epoch's state as the tgt walk reached the barrier (`Bar.mem` / `heap` / `heap0` / `room`, before the barrier ends the epoch), with that epoch for the field words. Same rule as `W_ALLOC` at the exit, one instance per barrier; soundness is `alloc_word_sound` instantiated at the barrier's state (Lean: R3, with `alloc_word_sound`). Test `barrier_arg_is_a_tuple_built_in_its_epoch` (mutation-checked). Census on the main tree (+#1862): 2493 -> 2582, lost 0.
+- **SEG-NO-MAP-HDR** (LV / V5 12-17 06:44, for `MapWF` over `FullRepr`-reached map objects): `apply_writes` refuses a store into `RG_ALLOC` whose value is an immediate map header (`Imm(c)`, `c & 0x3F == HDR_MAP`; `stores_map_header`). The check sees only immediate headers; a computed word equal to a map header is not refused. What makes every map object reached by `FullRepr` from a related word the runtime's is: (a) an object of this epoch's allocation is related to a src value only through `alloc_word`, which certifies tuples and cons cells only, so no allocated word is read as a map header by any representation the checker relies on; (b) STORE-REGION (`StepPrem.vle`): existing (runtime) words are never overwritten. The immediate-header refusal is defence in depth on top of (a), not the argument itself (B's review of #1862).
+- **TermFactsRooted** (#1733 `termsRooted`): `gc_filter_facts` keeps a term or size fact only for a `Val` that a root register or a carried root slot holds (`root_keeps_val`, RC, this layer); test `gc_keeps_term_facts_only_of_rooted_values` also pins that a GC-stable immediate / `SpEntry` kept in a saved register loses its term fact.
 
 ## The node invariant (NODE-ID; P1, 12-15 00:30, lead ruling 00:14 from review seat A)
 

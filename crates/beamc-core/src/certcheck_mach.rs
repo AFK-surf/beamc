@@ -2547,6 +2547,12 @@ mod path_check {
         args: Vec<u32>,
         results: Vec<u32>,
         epoch: u32,
+        /// R1 (per-barrier allocation memory): the barrier's own epoch as the walk reached it,
+        /// its writes so far, heap-top word and Gc-reserved room (`W_ALLOC` for its arguments).
+        mem: Vec<(u32, u8, u32)>,
+        heap: u32,
+        heap0: u32,
+        room: i64,
     }
 
     /// Per path: the src environment (value → node), which values the start contract makes
@@ -2580,6 +2586,9 @@ mod path_check {
         /// path (`wexpand`'s `alive`). Epoch 0: the leaves of the start contract's values
         /// (`start_alive`); each boundary: `boundary_alive`.
         alive: Vec<(u32, Vec<u32>)>,
+        /// The ABI's heap-top register (`Abi.heap_reg`; `NONE`: none), for the barriers' R1
+        /// snapshots.
+        hreg: u32,
     }
 
     /// The leaves alive in epoch `ep` of this path (empty when the epoch is unknown: no leaf
@@ -3203,6 +3212,7 @@ mod path_check {
             bar_res: Vec::new(),
             decided: Vec::new(),
             alive: Vec::new(),
+            hreg: NONE,
         };
         ps.alive.push((0, alive0));
         ps.env.resize(f.val_types.len(), NONE);
@@ -3215,6 +3225,7 @@ mod path_check {
             Some(r) => ps.bar_res = r,
             None => return CC_SYNC,
         }
+        ps.hreg = heap_reg;
         // 1. The whole tgt walk: barriers get shared results, literals are recorded.
         let mut cur = Cursor { step: 0, choice: 0 };
         let mut end: Option<SegEnd> = None;
@@ -3540,6 +3551,11 @@ mod path_check {
                     r += 1;
                 }
                 let epoch = st.epoch;
+                // R1: the barrier's epoch's allocation memory, before the barrier ends it.
+                let bmem = st.mem.clone();
+                let bheap = if ps.hreg == NONE { NONE } else { reg_get(ar, st, ps.hreg) };
+                let bheap0 = if ps.hreg == NONE || st.room <= 0 { NONE } else { st.heap0 };
+                let broom = if bheap0 == NONE { 0 } else { st.room };
                 let prev = alive_at(ps, epoch);
                 if finish_barrier(ar, seg, st, step, &res, cur) {
                     if barrier_collects(op) {
@@ -3555,7 +3571,7 @@ mod path_check {
                         }
                         ps.alive.push((st.epoch, now));
                     }
-                    ps.bars.push(Bar { step, op, imm, args, results: res, epoch });
+                    ps.bars.push(Bar { step, op, imm, args, results: res, epoch, mem: bmem, heap: bheap, heap0: bheap0, room: broom });
                     (VALID, None)
                 } else {
                     (CC_SYNC, None)
@@ -4929,15 +4945,33 @@ mod path_check {
     /// Each operand of the src barrier row expands to the paired tgt barrier's argument word, in
     /// the epoch the tgt barrier ran in (BARRIER-ARGS-AT-EPOCH: the walk ends in a later epoch
     /// when a barrier or collection follows this one).
-    fn bar_args_ok(ar: &mut Arena, f: &SsaFunction, ps: &P, vs: &[ValId], work: &mut u64) -> bool {
-        let epoch = ps.bars[ps.next_bar].epoch;
+    ///
+    /// R1 (per-barrier allocation memory): the operands are expanded against the barrier's own
+    /// epoch, its writes, heap top and room as the tgt walk reached it (`Bar.mem` / `heap` /
+    /// `heap0` / `room`), so `W_ALLOC` names a tuple / cons the target built in that epoch and
+    /// passes to the barrier. The path's last-epoch state is restored afterwards.
+    fn bar_args_ok(ar: &mut Arena, f: &SsaFunction, ps: &mut P, vs: &[ValId], work: &mut u64) -> bool {
+        let b = ps.next_bar;
+        let epoch = ps.bars[b].epoch;
+        let saved_mem = ps.mem.clone();
+        let (saved_heap, saved_heap0, saved_room, saved_epoch) = (ps.heap, ps.heap0, ps.room, ps.epoch);
+        ps.mem = ps.bars[b].mem.clone();
+        ps.heap = ps.bars[b].heap;
+        ps.heap0 = ps.bars[b].heap0;
+        ps.room = ps.bars[b].room;
+        ps.epoch = epoch;
         let mut ok = true;
         let mut i = 0;
         while i < vs.len() && ok {
             let w = arg_word(ar, f, ps, vs[i].0, epoch, work);
-            ok = w != NONE && w == ps.bars[ps.next_bar].args[i];
+            ok = w != NONE && w == ps.bars[b].args[i];
             i += 1;
         }
+        ps.mem = saved_mem;
+        ps.heap = saved_heap;
+        ps.heap0 = saved_heap0;
+        ps.room = saved_room;
+        ps.epoch = saved_epoch;
         ok
     }
 
@@ -5940,6 +5974,7 @@ mod path_check {
                 bar_res: Vec::new(),
                 decided: Vec::new(),
                 alive: Vec::new(),
+                hreg: NONE,
             };
             let mut x = px(Vec::new());
             x.word_premises = alloc::vec![
@@ -6006,6 +6041,7 @@ mod path_check {
                 bar_res: Vec::new(),
                 decided: Vec::new(),
                 alive: Vec::new(),
+                hreg: NONE,
             };
             ps.env[0] = ar.val(0);
             ps.env[1] = ar.val(1);
@@ -6773,6 +6809,76 @@ mod path_check {
             steps.push(st(StepKind::End, Vec::new(), NONE));
             let r0 = ar.intern(in_reg(0));
             Segment { steps, ends: alloc::vec![(end, SegEnd::Return { vals: alloc::vec![r0] })] }
+        }
+
+        /// R1: `f(a, b) -> erlang:abs({a, b})`: the tuple is built in the barrier's epoch and
+        /// passed to the `B_CALL_BIF` barrier; its argument word is read off that epoch's writes.
+        #[test]
+        fn barrier_arg_is_a_tuple_built_in_its_epoch() {
+            let b0 = SsaBlock {
+                id: BlockId(0),
+                params: alloc::vec![ValId(0), ValId(1)],
+                instrs: alloc::vec![
+                    SsaInstr::MakeTuple { dst: ValId(2), elems: alloc::vec![ValId(0), ValId(1)], stack_alloc: false },
+                    SsaInstr::CallBif { dst: ValId(3), mod_atom: 0, fun_atom: 1, args: alloc::vec![ValId(2)], exc: None },
+                ],
+                term: SsaTerm::Return(alloc::vec![ValId(3)]),
+            };
+            let f = func(alloc::vec![b0], alloc::vec![ValType::Term, ValType::Term, ValType::Term, ValType::Term]);
+            let hdr = crate::abi::make_header(crate::abi::HDR_TUPLE, 2);
+            // `arg_off`: the barrier's argument is `h + arg_off` (2: the tuple's pointer).
+            let seg_of = |ar: &mut Arena, arg_off: u64, field1: u32| {
+                let h = ar.intern(in_reg(13));
+                let mut steps = Vec::new();
+                steps.push(st(StepKind::Gc { sp: 0, roots: alloc::vec![Loc::Reg(0), Loc::Reg(1)], kept: Vec::new(), room: 32 }, Vec::new(), 1));
+                for &(off, r) in &[(8u64, 0u32), (16, field1)] {
+                    let k = ar.imm(off);
+                    let a = ar.add(h, k, false);
+                    let v = ar.intern(in_reg(r));
+                    let next = steps.len() as u32 + 1;
+                    steps.push(st(StepKind::Float, alloc::vec![Write { loc: Loc::Mem { addr: a, width: 8 }, val: v }], next));
+                }
+                let hv = ar.imm(hdr);
+                let next = steps.len() as u32 + 1;
+                steps.push(st(StepKind::Float, alloc::vec![Write { loc: Loc::Mem { addr: h, width: 8 }, val: hv }], next));
+                let k24 = ar.imm(24);
+                let top = ar.add(h, k24, false);
+                let ka = ar.imm(arg_off);
+                let ptr = ar.add(h, ka, false);
+                let next = steps.len() as u32 + 1;
+                steps.push(st(StepKind::Float, alloc::vec![Write { loc: Loc::Reg(13), val: top }, Write { loc: Loc::Reg(2), val: ptr }], next));
+                let bstep = steps.len() as u32;
+                let a2 = ar.intern(in_reg(2));
+                let placeholder = ar.imm(0);
+                let mut bar = st(
+                    StepKind::Barrier { op: B_CALL_BIF, imm: alloc::vec![0, 1], args: alloc::vec![a2], roots: Vec::new() },
+                    alloc::vec![Write { loc: Loc::Reg(0), val: placeholder }, Write { loc: Loc::Flags, val: NONE }],
+                    bstep + 1,
+                );
+                bar.exit = NONE;
+                steps.push(bar);
+                steps.push(st(StepKind::End, Vec::new(), NONE));
+                let r0 = ar.intern(in_reg(0));
+                (Segment { steps, ends: alloc::vec![(bstep + 1, SegEnd::Return { vals: alloc::vec![r0] })] }, bstep)
+            };
+            let term = |u| LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(u) };
+            let mut names = Vec::new();
+            for n in ["erlang", "abs"] {
+                names.push(String::from(n));
+            }
+            let abi = Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names, heap_reg: 13, stack_lo: 0, stack_hi: 0 };
+            let check = |arg_off: u64, field1: u32| {
+                let mut ar = Arena::new();
+                let (seg, bstep) = seg_of(&mut ar, arg_off, field1);
+                let mut cert = bif_cert();
+                cert.contracts = alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term(0)), (MachLoc::Reg(1), term(1))])];
+                cert.paths[0].pairs = alloc::vec![(bstep, 1)];
+                check_mach(&mut ar, &f, &any_facts(&f), &[seg], &cert, &abi)
+            };
+            assert_eq!(check(2, 1), VALID);
+            // The argument is not the tuple's pointer, or the tuple holds another field: no pair.
+            assert_eq!(check(3, 1), CC_SYNC);
+            assert_eq!(check(2, 0), CC_SYNC);
         }
 
         #[test]
