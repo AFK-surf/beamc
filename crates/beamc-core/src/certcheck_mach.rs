@@ -3592,6 +3592,12 @@ mod path_check {
     pub fn check_mach_listed(ar: &mut Arena, f: &SsaFunction, vals: &[crate::witness::ValFact], segs: &[Segment], cert: &Cert, abi: &Abi) -> u8 {
         let c = &cert.cut;
         let n = c.cuts.len();
+        // Cut indices are `u32` (`find_cut`, `path_of_cut`): more cuts than `u32::MAX` could alias
+        // two cuts. Refused here, on the checked side (fail-closed; CUTS-U32), not left to the
+        // decoder or to what produced the certificate.
+        if (n as u64) > (u32::MAX as u64) {
+            return CC_FORMAT;
+        }
         if vals.len() != f.val_types.len() {
             return CC_FORMAT;
         }
