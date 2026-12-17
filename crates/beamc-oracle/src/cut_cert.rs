@@ -604,7 +604,7 @@ fn walk_end(
                     .filter(|w| w.val != NONE)
                     .count();
                 let res: Vec<u32> = (0..n).map(|_| ar.fresh()).collect();
-                if !finish_barrier(ar, seg, &mut st, step, &res, &mut cur) {
+                if !finish_barrier(ar, seg, &mut st, step, &res, &res, &mut cur) {
                     return None;
                 }
             }
