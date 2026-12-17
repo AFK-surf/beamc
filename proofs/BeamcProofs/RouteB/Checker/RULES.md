@@ -231,11 +231,12 @@ The premises of `U1Compose.u1raised_at_barrier` / `nv_of_exc_raised_ftw`, read a
 | `world` | **`U1-WORLD`**: the src process's world is the machine's. Not an `InvBody` conjunct yet: added with the `TAILMFA-U1` wrap-up (it needs the same fact) | OPEN, LV 12-18 08:00 |
 | `nv` | `nv_of_exc_raised_ftw` (`U1-EXC-TGT-WORD`) | CLOSED |
 
-## REPLACED `GrowOk` (12-17 05:30): `ok_pair_exc` now on B3's `Ok.growWords` (`OkPairExc.lean`); OPEN premise `WordGrow ar2 ar'` (owner B3, crawler extension)
+## REPLACED `GrowOk` (12-17 05:30, rewired 08:10): `ok_pair_exc` on B3's `Ok.growTyped` (`OkPairExc.lean`); no open premise of its own
+`WordGrow ar2 ar'` (05:30) is dropped: it is false in general, because `pair_barrier`'s `bar_args_ok` → `arg_word` → `src_val` can intern `Val u` / `const_node` value nodes (B3 12-17 08:04). `ok_pair_exc` now takes `typedEnd : TypedOps f (absArena ar')` (restricted to the mid arena by `typedOps_prefix`) and `envT : EnvTyped f V`. The caller supplies both from the src walk's typing (`OkStep` / `SGrow`; `EnvTyped` as in `okStep_src`), and no crawler is needed.
 History below: why `GrowOk` was removed.
 
 B3 (12-17 03:29): `GrowOk f V` is **false as stated**. Its hypotheses are only `absArena`'s `WF`, which checks `.op` / `.fails` nodes, but `Ok a'` also needs `KidsIn a'` and `TypedOps`. Appending `Add(j, j)` at index `j`, or an `Op` with operands of the wrong lane, meets every hypothesis and breaks `Ok`. So `ok_pair_exc` (and anything that takes `GrowOk`) is vacuously true and **counts as neither proved nor green** until B3's restatement lands. That restatement is `JUSTIFIES-OK`: growth appends only non-value word nodes, and `KidsIn a'` is a premise, from `arena_facts_ok` on the final arena. Then `ok_pair_exc` takes the new premises (LV, within 2h of B3's statement):
-- the word-node-only frame of `pair_barrier` / `exc_decide` (B3's crawler);
+- ~~the word-node-only frame of `pair_barrier` / `exc_decide` (B3's crawler)~~: replaced by `TypedOps` of the end arena (08:10);
 - `KidsIn` of the end arena (`Walk.Facts`, carried by `Inv`).
 
 Today `ok_pair_exc` has no downstream Lean consumer (`git grep` on `int/u1-on-joint4` @ `15d4f9fc`): `Rule6Args` only names it in a docstring.

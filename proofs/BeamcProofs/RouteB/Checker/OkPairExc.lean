@@ -2,15 +2,17 @@ import BeamcProofs.RouteB.Checker.U1Frame
 import BeamcProofs.RouteB.Checker.GrowWords
 
 /-!
-# Rule 6's `Ok` part at a raised BIF barrier: `ok_pair_exc` (LV, on B3's `Ok.growWords`)
+# Rule 6's `Ok` part at a raised BIF barrier: `ok_pair_exc` (LV, on B3's `Ok.growTyped`)
 
 Replaces the false `GrowOk` (B3 12-17 03:29). `Ok` on the arena before the pairing carries to the
 arena and walk state after the exception check decided `raised`:
 
-* `pair_barrier` and `exc_decide`'s own interns append **non-value word nodes only**
-  (`WordGrow ar2 ar'`: **named premise, OPEN, owner B3**, the crawler extension of
-  `JustifiesFrame`), so B3's `Ok.growWords` carries `Ok` to the arena `justifies` starts from,
-  given `KidsIn` / `ArenaWF` of that arena (prefixes of the end arena's, from `arena_facts_ok`);
+* `pair_barrier` and `exc_decide`'s own interns may append value and constant nodes too
+  (`src_val`, `const_node`; B3 12-17 08:04), so the growth is not word-only. B3's `Ok.growTyped`
+  carries `Ok` over any growth whose arena stays typed: its premise `TypedOps` of the arena
+  `justifies` starts from is the end arena's (`typedEnd`, supplied by the src walk's `OkStep` /
+  `SGrow` typing) restricted to that prefix (`typedOps_prefix`), with `KidsIn` / `ArenaWF` of that
+  arena (prefixes of the end arena's, from `arena_facts_ok`) and `EnvTyped`;
 * `justifies` keeps `Ok` (`justOk`, rule 9, B3).
 -/
 
@@ -20,7 +22,7 @@ namespace BeamcProofs.RouteB.Checker.U1Frame
 
 open BeamcCore.CertCheck
 open BeamcProofs.SsaSym.Ext (absArena)
-open BeamcProofs.RouteB.Cut.Word (WordGrow Ok)
+open BeamcProofs.RouteB.Cut.Word (Ok)
 
 /-- `KidsIn` holds of a prefix of the arena. -/
 theorem KidsIn.prefix {a b : Arena} (h : a.nodes.val <+: b.nodes.val)
@@ -29,12 +31,28 @@ theorem KidsIn.prefix {a b : Arena} (h : a.nodes.val <+: b.nodes.val)
   exact k x w (BeamcProofs.RouteB.Cut.Word.prefix_get
     (BeamcProofs.CertCheck.Coh.wArena_prefix h) hx)
 
-/-- A word-only growth stops being one at no intermediate arena. -/
-theorem WordGrow.mid {a b c : Arena} (g : WordGrow a c) (h1 : a.nodes.val <+: b.nodes.val)
-    (h2 : b.nodes.val <+: c.nodes.val) : WordGrow a b := by
-  exact ⟨h1, fun j n hj hn => g.words j n hj (BeamcProofs.RouteB.Cut.Word.prefix_get h2 hn)⟩
+/-- `TypedOps` holds of a prefix of a well-formed typed arena: a prefix node's operands are earlier
+nodes, whose lanes the prefix agrees on. -/
+theorem typedOps_prefix {f : BeamcCore.Opt.ssa.SsaFunction} {A A' : BeamcProofs.SsaSym.Arena}
+    (pre : A <+: A') (ty : BeamcProofs.SsaSym.TypedOps f A') (wf : A'.WF)
+    (bd : A'.length ≤ BeamcProofs.SsaSym.NONE) : BeamcProofs.SsaSym.TypedOps f A := by
+  rw [BeamcProofs.SsaSym.Ext.typedOps_iff] at ty ⊢
+  intro j o a b hj
+  have jl : j < A.length := by
+    rcases hj with hj | hj <;> exact (List.getElem?_eq_some_iff.mp hj).1
+  have hj' : A'[j]? = some (BeamcProofs.SsaSym.Node.op o a b) ∨
+      A'[j]? = some (BeamcProofs.SsaSym.Node.fails o a b) := by
+    rwa [BeamcProofs.SsaSym.getElem?_of_prefix pre jl]
+  obtain ⟨al, bl⟩ := wf j o a b hj'
+  refine (ty j o a b hj').congr (BeamcProofs.SsaSym.Ext.laneOf_prefix pre (by omega)) ?_ Iff.rfl
+  rcases bl with rfl | bl
+  · by_cases hn : BeamcProofs.SsaSym.NONE < A.length
+    · exact BeamcProofs.SsaSym.Ext.laneOf_prefix pre hn
+    · rw [BeamcProofs.SsaSym.Ext.laneOf_none (A := A) (by omega),
+        BeamcProofs.SsaSym.Ext.laneOf_none (A := A') bd]
+  · exact BeamcProofs.SsaSym.Ext.laneOf_prefix pre (by omega)
 
-/-- **`ok_src_taken`'s `u1`** (P2's shape, 12-16 02:27), on B3's `Ok.growWords`. -/
+/-- **`ok_src_taken`'s `u1`** (P2's shape, 12-16 02:27), on B3's `Ok.growTyped`. -/
 theorem ok_pair_exc {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env}
     {px : certfmt.PathExt} {ps ps1 ps' : certcheck_mach.path_check.P}
     {key : U32 × alloc.vec.Vec U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {w w1 w' : U64}
@@ -45,8 +63,7 @@ theorem ok_pair_exc {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.
       ok (certcheck_mach.path_check.EXC_RAISED, ar', ps', w'))
     (bound : (absArena ar').length + 4 < BeamcProofs.SsaSym.NONE) (wfEnd : (absArena ar').WF)
     (kidsEnd : BeamcProofs.RouteB.Cut.Word.KidsIn ar')
-    -- OPEN (B3, crawler extension): the two calls append non-value word nodes only
-    (wg : WordGrow ar2 ar')
+    (typedEnd : BeamcProofs.SsaSym.TypedOps f (absArena ar')) (envT : BeamcProofs.SsaSym.EnvTyped f V)
     (jpre : ∀ (ar : Arena) ps px d (node : U32) (holds : Bool) w ar' w',
       certcheck_mach.path_check.justifies ar ps px d node holds w = ok (true, ar', w') →
       ar'.overflow = false → (absArena ar').length < BeamcProofs.SsaSym.NONE → absArena ar <+: absArena ar')
@@ -67,13 +84,13 @@ theorem ok_pair_exc {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.
     BeamcProofs.SsaSym.Ext.ext_prefix (p23.trans p3m)
   have nmE : arm.nodes.val <+: ar'.nodes.val := BeamcProofs.SsaSym.Ext.ext_prefix pj
   have okm : Ok f V arm ps :=
-    BeamcProofs.RouteB.Cut.Word.Ok.growWords (WordGrow.mid wg n2m nmE)
+    BeamcProofs.RouteB.Cut.Word.Ok.growTyped n2m
       (KidsIn.prefix nmE kidsEnd)
       ⟨wf_pre pj wfEnd, by
         have := bdm
         simp only [absArena, List.length_map] at this
         simp only [absArena, List.length_map, BeamcProofs.SsaSym.NONE] at this
-        omega⟩ ok2
+        omega⟩ (typedOps_prefix pj typedEnd wfEnd (by omega)) envT ok2
   obtain ⟨nb, np, rfl⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_shape hp
   obtain ⟨n, rfl⟩ := BeamcProofs.SsaSym.Ext.next_dec_shape hnd
   exact justOk _ _ _ _ _ _ _ _ _ hj nov' (BeamcProofs.RouteB.Cut.Word.Ok.lits rfl rfl rfl okm)
