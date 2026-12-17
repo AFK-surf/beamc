@@ -231,6 +231,13 @@ The premises of `U1Compose.u1raised_at_barrier` / `nv_of_exc_raised_ftw`, read a
 | `world` | **`U1-WORLD`**: the src process's world is the machine's. Not an `InvBody` conjunct yet: added with the `TAILMFA-U1` wrap-up (it needs the same fact) | OPEN, LV 12-18 08:00 |
 | `nv` | `nv_of_exc_raised_ftw` (`U1-EXC-TGT-WORD`) | CLOSED |
 
+## FALSE PREMISE `GrowOk` (`U1Frame.lean`, consumer `ok_pair_exc`): conclusion VACUOUS until `JUSTIFIES-OK` (B3, 12-17 18:00)
+B3 (12-17 03:29): `GrowOk f V` is **false as stated**. Its hypotheses are only `absArena`'s `WF`, which checks `.op` / `.fails` nodes, but `Ok a'` also needs `KidsIn a'` and `TypedOps`. Appending `Add(j, j)` at index `j`, or an `Op` with operands of the wrong lane, meets every hypothesis and breaks `Ok`. So `ok_pair_exc` (and anything that takes `GrowOk`) is vacuously true and **counts as neither proved nor green** until B3's restatement lands. That restatement is `JUSTIFIES-OK`: growth appends only non-value word nodes, and `KidsIn a'` is a premise, from `arena_facts_ok` on the final arena. Then `ok_pair_exc` takes the new premises (LV, within 2h of B3's statement):
+- the word-node-only frame of `pair_barrier` / `exc_decide` (B3's crawler);
+- `KidsIn` of the end arena (`Walk.Facts`, carried by `Inv`).
+
+Today `ok_pair_exc` has no downstream Lean consumer (`git grep` on `int/u1-on-joint4` @ `15d4f9fc`): `Rule6Args` only names it in a docstring.
+
 ## OPEN `TAILMFA-U1`: the tail BIF call through `ApplyMfaPacked` (P1 12-16 22:30, lead 22:27)
 The path a certified image takes today (every module's `module_info/0,1` → `erlang:get_module_info/1,2`; no direct key), so it is ahead of the bifDirect chain above. **On the machine it is no tail jump**: `TailMfa` is `CallFunc ApplyMfaPacked; CmpRI cret,0; Jcc Eq prop; FrameExit; TailJmpInd cret` (`segprod.rs` `tail_mfa_at`). The resolver runs the builtin and returns to the caller (row `resumes .next`), with `cret = xret` and the result in `ctx.x_regs[0]`, or `cret = 0` with a pending exception (`RowSem.applyMfa`, builtin branch). Route B pairs it like a `CallBif`: `src_term` sends `TailCallBif` to `pair_barrier`, then `Return res[0]` (`certcheck_mach.rs` `src_term`); segprod emits `Barrier(B_CALL_BIF, [m, f], xreg_words)` then `Return{in_reg(r0)}`. So the consumer needs U1's facts for the `applyMfa` row:
 - **args**: `pair_barrier_args` (`Rule6Args.lean`) does not depend on the callee. Done.
