@@ -1112,12 +1112,12 @@ fn assemble_program(
 /// `func_info` 2, `int_code_end` 3, the local calls `call` 4, `call_last` 5 and `call_only` 6,
 /// `test_heap` 16, `return` 19, `jump` 61, `move` 64, `call_ext_only` 78, `line` 153, and the
 /// tests the reference front end lowers (`Frontend.lowerInstruction`): the comparisons `is_lt` ..
-/// `is_ne_exact` 39-44 and the type tests `is_integer` 45, `is_number` 47, `is_pid` 49,
+/// `is_ne_exact` 39-44 and the type tests `is_integer` 45, `is_float` 46, `is_number` 47, `is_pid` 49,
 /// `is_reference` 50, `is_port` 51, `is_binary` 53, `is_list` 55, `is_function` 77, `is_boolean`
 /// 114, `is_bitstr` 129 (`LiftAdmit.admittedSpecs`).
 /// Widening it means adding an opcode here only after its entry of the admission table is proved.
-pub const CERTIFIED_OPCODES: [u16; 28] = [
-    1, 2, 3, 4, 5, 6, 16, 19, 39, 40, 41, 42, 43, 44, 45, 47, 49, 50, 51, 53, 55, 61, 64, 77, 78,
+pub const CERTIFIED_OPCODES: [u16; 29] = [
+    1, 2, 3, 4, 5, 6, 16, 19, 39, 40, 41, 42, 43, 44, 45, 46, 47, 49, 50, 51, 53, 55, 61, 64, 77, 78,
     114, 129, 153,
 ];
 
@@ -1217,8 +1217,7 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
 /// The comparisons and type tests of the tests/branches family the reference front end lowers
 /// (`LiftAdmit.testOpcodes`).
 fn test_opcode(op: u16) -> bool {
-    (op >= 39 && op <= 45)
-        || op == 47
+    (op >= 39 && op <= 47)
         || op == 49
         || op == 50
         || op == 51
@@ -2630,8 +2629,8 @@ mod local_call_tests {
         assert!(!narrow_instr(&ins(45, alloc::vec![l.clone(), BeamArg::XReg(0), BeamArg::XReg(1)])));
         assert!(!narrow_instr(&ins(45, alloc::vec![BeamArg::XReg(0), BeamArg::XReg(1)])));
         assert!(!narrow_instr(&ins(45, alloc::vec![l.clone(), BeamArg::YReg(0)])));
-        // `is_float` 46 and the guard-decoded `is_atom` 48 / `is_nil` 52 stay outside.
-        assert!(!narrow_instr(&ins(46, alloc::vec![l.clone(), BeamArg::XReg(0)])));
+        assert!(narrow_instr(&ins(46, alloc::vec![l.clone(), BeamArg::XReg(1)])));
+        // The guard-decoded `is_atom` 48 / `is_nil` 52 stay outside.
         assert!(!narrow_instr(&ins(48, alloc::vec![l.clone(), BeamArg::XReg(0)])));
         assert!(!narrow_instr(&ins(52, alloc::vec![l, BeamArg::XReg(0)])));
     }

@@ -103,7 +103,7 @@ theorem opcode_allowed_true {op : U16} (h : ssa.program.opcode_allowed op = ok t
             subst this
             exact List.mem_of_getElem? hy
         simp [ssa.program.CERTIFIED_OPCODES, Array.make] at mem
-        rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp [opcodes_eq]
+        rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp [opcodes_eq]
       · simp only [same, ↓reduceIte] at hf
         cases Result.ok_injective hf
         exact inv now
@@ -214,7 +214,7 @@ private theorem admitted_of_conj {ins : beam.BeamInstr} (h : NarrowConj ins)
   have test : ∀ o, ins.opcode.val = o → o ∈ testOpcodes → Admitted ins := fun o e m =>
     ⟨_, mem_test m, e, by rw [← e] at m ⊢; exact tests m, args⟩
   rcases mem with e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e |
-    e | e | e | e | e
+    e | e | e | e | e | e
   · exact ⟨_, mem_label, e, trivial, args⟩
   · exact ⟨_, mem_funcInfo, e, trivial, args⟩
   · exact ⟨_, mem_intCodeEnd, e, trivial, args⟩
@@ -266,7 +266,7 @@ private theorem list_one {α} {l : List α} {a : α} (len : l.length = 1) (h0 : 
 private theorem test_opcode_of_mem {op : U16} (m : op.val ∈ testOpcodes) :
     ssa.program.test_opcode op = ok true := by
   simp only [testOpcodes, List.mem_cons, List.not_mem_nil, or_false] at m
-  rcases m with m | m | m | m | m | m | m | m | m | m | m | m | m | m | m | m
+  rcases m with m | m | m | m | m | m | m | m | m | m | m | m | m | m | m | m | m
   · obtain rfl : op = 39#u16 := UScalar.eq_of_val_eq (by simpa using m)
     unfold ssa.program.test_opcode; simp
   · obtain rfl : op = 40#u16 := UScalar.eq_of_val_eq (by simpa using m)
@@ -280,6 +280,8 @@ private theorem test_opcode_of_mem {op : U16} (m : op.val ∈ testOpcodes) :
   · obtain rfl : op = 44#u16 := UScalar.eq_of_val_eq (by simpa using m)
     unfold ssa.program.test_opcode; simp
   · obtain rfl : op = 45#u16 := UScalar.eq_of_val_eq (by simpa using m)
+    unfold ssa.program.test_opcode; simp
+  · obtain rfl : op = 46#u16 := UScalar.eq_of_val_eq (by simpa using m)
     unfold ssa.program.test_opcode; simp
   · obtain rfl : op = 47#u16 := UScalar.eq_of_val_eq (by simpa using m)
     unfold ssa.program.test_opcode; simp

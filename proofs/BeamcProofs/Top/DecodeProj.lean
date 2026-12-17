@@ -1166,7 +1166,7 @@ theorem proj_test {o : Nat} (member : o ∈ LiftAdmit.testOpcodes) : ProjOk (Lif
       simp [source, register, hr]
     · simp [source, register, immediate]
   simp only [LiftAdmit.testOpcodes, List.mem_cons, List.not_mem_nil, or_false] at member
-  rcases member with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  rcases member with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · rcases rest with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩ <;> simp at len
     obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (srcSome a (by simp))
     obtain ⟨w, hw⟩ := Option.isSome_iff_exists.mp (srcSome b (by simp))
@@ -1213,6 +1213,12 @@ theorem proj_test {o : Nat} (member : o ∈ LiftAdmit.testOpcodes) : ProjOk (Lif
     obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (srcSome a (by simp))
     have e : lowerInstruction ctx pc ins = Option.map (· :: [])
         (do let vs ← [a].mapM ctx.src; let t ← ctx.jumpTarget (.Label l); return FullBeam.Instr.exec (.typeTest .integer) vs [] (some t)) := by
+      simp only [lowerInstruction, op, args]; rfl
+    rw [e]; simp [hv, ht]
+  · rcases rest with _ | ⟨a, _ | ⟨b, rest⟩⟩ <;> simp at len
+    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (srcSome a (by simp))
+    have e : lowerInstruction ctx pc ins = Option.map (· :: [])
+        (do let vs ← [a].mapM ctx.src; let t ← ctx.jumpTarget (.Label l); return FullBeam.Instr.exec (.typeTest .float) vs [] (some t)) := by
       simp only [lowerInstruction, op, args]; rfl
     rw [e]; simp [hv, ht]
   · rcases rest with _ | ⟨a, _ | ⟨b, rest⟩⟩ <;> simp at len

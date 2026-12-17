@@ -303,7 +303,7 @@ theorem guard_arms {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {op : LiftSsaExt.Primitive} {inputs : List FullSsa.Operand} {terms : List FullVal} {passes : Bool}
     (lowers : ∀ body, program.lowerInstr (.ofProgram core) site.fn site.base site.entry.params.val instruction
       (CoreToFullSsa.programLink core) = some body →
-      body = .primitive op inputs [CoreToFullSsa.slot site.entry.params.val cond] none)
+      LiftSsaExt.PrimitiveBlock op inputs [CoreToFullSsa.slot site.entry.params.val cond] none body)
     (targetRead : inputs.mapM (FullSsa.Operand.read ready.frame.regs) = some terms)
     (eval : op.eval runtime ready.currentModule ready.process terms = .values [.bool passes] ready.process [])
     (sourceStep : LiftGuard.sourceStep runtime source s =
@@ -318,9 +318,8 @@ theorem guard_arms {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     noRank, noEdge⟩ :=
     LiftB0Test.guard_target site projected unique fits stopAt within dispatch moved freshRow
       done.grows closedAt appended noEdge contAt
-  obtain rfl := lowers body lowered
-  have testReady : program.fetch ready.frame.point =
-      some (.primitive op inputs [CoreToFullSsa.slot site.entry.params.val cond] none) := by
+  have shape := lowers body lowered
+  have testReady : program.fetch ready.frame.point = some body := by
     rw [done.point]; exact testAt
   have branchReady : program.fetch ready.advance.frame.point = some (.reference (.control
       (.condBr (CoreToFullSsa.operand site.entry.params.val cond) yes no))) := by
@@ -384,7 +383,7 @@ theorem guard_arms {runtime : Runtime World} {source : LiftGuard.SourceProgram}
       rw [sourceEq]
       convert pending using 2
       all_goals first | exact readHandlers | exact readCaught | rfl
-    exact LiftB0Test.guard_site site setup sourceStep testReady (.extended _ _ _ _) branchReady
+    exact LiftB0Test.guard_site site setup sourceStep testReady shape branchReady
       targetRead eval readEdge path (.inr destination')
   | true =>
     -- the pass arm: the fresh continuation row (`fresh_row`)
@@ -455,7 +454,7 @@ theorem guard_arms {runtime : Runtime World} {source : LiftGuard.SourceProgram}
       have tPoint := site.targetPc
       simp only [State.atPc, State.withRegs, List.foldl_nil, ite_true, u]
       rw [point, tPoint]
-    exact LiftB0Test.guard_site site setup sourceStep testReady (.extended _ _ _ _) branchReady
+    exact LiftB0Test.guard_site site setup sourceStep testReady shape branchReady
       targetRead eval readEdge (by rw [landingFrame]; exact path) (.inl (by simpa using destination))
 
 /-- **L6, closed: a term comparison guard (opcodes 39–44; `is_eq_exact` is 43) at a frame placement.** The
@@ -615,7 +614,7 @@ theorem comparison_site {runtime : Runtime World} {source : LiftGuard.SourceProg
   exact guard_arms site projected unique fits stopAt within found siteOther siteBif dispatch skipZero nextPc
     argsRead setting codeFits named numbered present edgeS listed failPc (leftRun.append rightRun) rightDone
     readKept typesGrow condNum appended noEdge closedAt contVal moved contAt contEmpty afterRegs afterHstack
-    lowers targetRead eval (LiftMixed.source_comparison_guard runtime source s fetched lhsValue rhsValue decides)
+    (fun body h => by rw [lowers body h]; exact .extended _ _ _ _) targetRead eval (LiftMixed.source_comparison_guard runtime source s fetched lhsValue rhsValue decides)
 
 
 end BeamcProofs.Top.LiftB0Arms

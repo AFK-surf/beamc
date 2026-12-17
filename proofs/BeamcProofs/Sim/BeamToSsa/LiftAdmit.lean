@@ -85,7 +85,7 @@ The type guards it decodes as `LiftGuard.SourceGuard` (`is_atom` 48, `is_nil` 52
 `is_nonempty_list` 56, `is_tuple` 57, `test_arity` 58) are not admitted: their source is no
 reference instruction. -/
 def testOpcodes : List Nat :=
-  [39, 40, 41, 42, 43, 44, 45, 47, 49, 50, 51, 53, 55, 77, 114, 129]
+  [39, 40, 41, 42, 43, 44, 45, 46, 47, 49, 50, 51, 53, 55, 77, 114, 129]
 
 /-! ### The table -/
 
@@ -144,7 +144,7 @@ theorem forall_spec {P : OpSpec → Prop} (label : P specLabel) (funcInfo : P sp
   all_goals first | assumption | exact test op member
 
 theorem opcodes_eq : admittedSpecs.map OpSpec.opcode =
-    [1, 2, 3, 4, 5, 6, 19, 64, 78, 153, 16, 61, 39, 40, 41, 42, 43, 44, 45, 47, 49, 50, 51, 53, 55,
+    [1, 2, 3, 4, 5, 6, 19, 64, 78, 153, 16, 61, 39, 40, 41, 42, 43, 44, 45, 46, 47, 49, 50, 51, 53, 55,
       77, 114, 129] := rfl
 
 theorem opcodes_nodup : (admittedSpecs.map OpSpec.opcode).Nodup := by
