@@ -69,7 +69,8 @@ theorem ok_pair_exc {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.
       ar'.overflow = false → (absArena ar').length < BeamcProofs.SsaSym.NONE → absArena ar <+: absArena ar')
     (justOk : ∀ (ar : Arena) ps px d (node : U32) (holds : Bool) w ar' w',
       certcheck_mach.path_check.justifies ar ps px d node holds w = ok (true, ar', w') →
-      ar'.overflow = false → Ok f V ar ps → Ok f V ar' ps) :
+      ar'.overflow = false → BeamcProofs.RouteB.Cut.Word.KidsIn ar' →
+        BeamcProofs.RouteB.Cut.Word.ArenaWF ar' → Ok f V ar ps → Ok f V ar' ps) :
     Ok f V ar' ps' := by
   obtain ⟨arm, d, node, g, novm, hnd, hj, nov'⟩ := exc_decide_raised hex
   have pj := jpre _ _ _ _ _ _ _ _ _ hj nov' (by omega)
@@ -93,6 +94,10 @@ theorem ok_pair_exc {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.
         omega⟩ (typedOps_prefix pj typedEnd wfEnd (by omega)) envT ok2
   obtain ⟨nb, np, rfl⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_shape hp
   obtain ⟨n, rfl⟩ := BeamcProofs.SsaSym.Ext.next_dec_shape hnd
-  exact justOk _ _ _ _ _ _ _ _ _ hj nov' (BeamcProofs.RouteB.Cut.Word.Ok.lits rfl rfl rfl okm)
+  exact justOk _ _ _ _ _ _ _ _ _ hj nov' kidsEnd
+    ⟨wfEnd, by
+      have := bound
+      simp only [absArena, List.length_map, BeamcProofs.SsaSym.NONE] at this
+      omega⟩ (BeamcProofs.RouteB.Cut.Word.Ok.lits rfl rfl rfl okm)
 
 end BeamcProofs.RouteB.Checker.U1Frame

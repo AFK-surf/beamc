@@ -30,4 +30,16 @@ theorem justOk_of
   have fr : FrW ar ar' := wordGrow_justifies hD h
   exact Ok.growWords ⟨fr.1.1, fr.2⟩ kids wf hok
 
+/-- The `justOk` / `justOkF` hypotheses of `OkStepSrc` (accepting and rejecting), discharged outside
+`Derive`. -/
+theorem justOk_forall
+    (hD : ∀ ar ps px step first count cond holds work,
+      GTW ar (certcheck_mach.path_check.derive_decision ar ps px step first count cond holds work)
+        (fun x => x.2.1))
+    {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env} (b : Bool) :
+    ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps px d (node : Std.U32) (holds : Bool) w ar' w',
+      certcheck_mach.path_check.justifies ar ps px d node holds w = ok (b, ar', w') →
+      ar'.overflow = false → KidsIn ar' → ArenaWF ar' → Ok f V ar ps → Ok f V ar' ps :=
+  fun _ _ _ _ _ _ _ _ _ h _ k wf o => justOk_of hD h k wf o
+
 end BeamcProofs.RouteB.Cut.Word

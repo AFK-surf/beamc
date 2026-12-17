@@ -153,10 +153,13 @@ theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : Ext
       absArena ar <+: absArena ar' ∧ ((absArena ar).WF → (absArena ar').WF) ∧ ar.overflow = false)
     (justOk : ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps px d (node : Std.U32) (holds : Bool) w ar' w',
       certcheck_mach.path_check.justifies ar ps px d node holds w = ok (true, ar', w') →
-      ar'.overflow = false → Ok f E ar ps → Ok f E ar' ps)
+      ar'.overflow = false → BeamcProofs.RouteB.Cut.Word.KidsIn ar' →
+        BeamcProofs.RouteB.Cut.Word.ArenaWF ar' → Ok f E ar ps → Ok f E ar' ps)
     (just : JustifiesFails E (Ok f E))
     -- `JUSTIFIESFAILS-DECIDED`: the decided entries are true (carried along the walk)
-    (dtrue : BeamcProofs.SsaSym.Ext.DecidedTrue E (absArena ar) ps) (okA : Ok f E ar ps)
+    (dtrue : BeamcProofs.SsaSym.Ext.DecidedTrue E (absArena ar) ps)
+    (kOut : BeamcProofs.RouteB.Cut.Word.KidsIn ar') (wOut : BeamcProofs.RouteB.Cut.Word.ArenaWF ar')
+    (okA : Ok f E ar ps)
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step runtime code) s) :
     ∃ s' tr, BeamcProofs.Top.resumeStep (FullSsa.step runtime code) s = .next tr s' ∧
       eraseInternalEvents tr = [] ∧
@@ -187,7 +190,7 @@ theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : Ext
       exact ⟨Nat.lt_of_lt_of_le ilt p01.length_le, by rw [laneOf_prefix p01 ilt]; exact env.2.2.2 v i hv hn⟩
   obtain ⟨okE, wfE, pre1E, ⟨n, dvn, en⟩, a0, vsym, arv, av, alen, hsv, novv, vne, preVE, facts, dts, targs, arL,
     hsel, wfL, pVL, novL, hea⟩ := ok_src_switch hsw1 nov bound lanes1 envT dsafe jframe justOk just
-      (fun bd => dtrue.mono (g01 nov1 bd).1) ok1
+      (fun bd => dtrue.mono (g01 nov1 bd).1) kOut wOut ok1
   subst en
   simp only [BeamcProofs.Ssa.deref_val] at facts hsel alen
   have bound1 : (absArena ar1).length < NONE := by have := pre1E.length_le; omega
