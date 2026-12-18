@@ -66420,34 +66420,56 @@ def certcheck_mach.path_check.check_function_cut
     Visibility: public -/
 @[rust_loop_body]
 def certcheck_mach.path_check.check_program_cut_loop0.body
-  (v : alloc.vec.Vec BeamcCore.Mach.mach.PhysMachFunction) (n : Std.Usize)
-  (sigs : alloc.vec.Vec (Std.U32 × Std.U32)) (k : Std.Usize) :
-  Result (ControlFlow ((alloc.vec.Vec (Std.U32 × Std.U32)) × Std.Usize)
-    (alloc.vec.Vec (Std.U32 × Std.U32)))
+  (v : alloc.vec.Vec BeamcCore.Mach.lower_rt.LowFunction)
+  (v1 : alloc.vec.Vec BeamcCore.Mach.mach.PhysMachFunction) (n : Std.Usize)
+  (sigs : alloc.vec.Vec (Std.U32 × Std.U32)) (k : Std.Usize) (bad : Std.Usize)
+  :
+  Result (ControlFlow ((alloc.vec.Vec (Std.U32 × Std.U32)) × Std.Usize ×
+    Std.Usize) ((alloc.vec.Vec (Std.U32 × Std.U32)) × Std.Usize))
   := do
   if k < n
   then
+    let lf ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        BeamcCore.Mach.lower_rt.LowFunction) v k
+    let np ← certcheck_mach.path_check.entry_params lf.ssa
+    let bad1 ←
+      if bad = n
+      then
+        do
+        let pmf ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            BeamcCore.Mach.mach.PhysMachFunction) v1 k
+        let i ← lift (UScalar.cast .Usize pmf.nparams)
+        if i != np
+        then ok k
+        else ok bad
+      else ok bad
+    let i ← lift (UScalar.cast .U32 np)
     let pmf ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-        BeamcCore.Mach.mach.PhysMachFunction) v k
-    let sigs1 ← alloc.vec.Vec.push sigs (pmf.nparams, pmf.nrets)
+        BeamcCore.Mach.mach.PhysMachFunction) v1 k
+    let sigs1 ← alloc.vec.Vec.push sigs (i, pmf.nrets)
     let k1 ← k + 1#usize
-    ok (cont (sigs1, k1))
-  else ok (done sigs)
+    ok (cont (sigs1, k1, bad1))
+  else ok (done (sigs, bad))
 
 /-- [beamc_core::certcheck_mach::path_check::check_program_cut]: loop 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs'
     Visibility: public -/
 @[rust_loop]
 def certcheck_mach.path_check.check_program_cut_loop0
-  (v : alloc.vec.Vec BeamcCore.Mach.mach.PhysMachFunction) (n : Std.Usize)
-  (sigs : alloc.vec.Vec (Std.U32 × Std.U32)) (k : Std.Usize) :
-  Result (alloc.vec.Vec (Std.U32 × Std.U32))
+  (v : alloc.vec.Vec BeamcCore.Mach.lower_rt.LowFunction)
+  (v1 : alloc.vec.Vec BeamcCore.Mach.mach.PhysMachFunction) (n : Std.Usize)
+  (sigs : alloc.vec.Vec (Std.U32 × Std.U32)) (k : Std.Usize) (bad : Std.Usize)
+  :
+  Result ((alloc.vec.Vec (Std.U32 × Std.U32)) × Std.Usize)
   := do
   loop
-    (fun (sigs1, k1) => certcheck_mach.path_check.check_program_cut_loop0.body
-      v n sigs1 k1)
-    (sigs, k)
+    (fun (sigs1, k1, bad1) =>
+      certcheck_mach.path_check.check_program_cut_loop0.body v v1 n sigs1 k1
+      bad1)
+    (sigs, k, bad)
 
 /-- [beamc_core::certcheck_mach::path_check::check_program_cut]: loop body 1:
     Source: 'crates/beamc-core/src/certcheck_mach.rs'
@@ -66531,12 +66553,15 @@ def certcheck_mach.path_check.check_program_cut
   if i != n
   then ok (0#usize, certcheck_mach.path_check.CUT_NO_SEGMENTS)
   else
-    let sigs ←
-      certcheck_mach.path_check.check_program_cut_loop0 mach.functions n
-        (alloc.vec.Vec.new (Std.U32 × Std.U32)) 0#usize
-    certcheck_mach.path_check.check_program_cut_loop1 low.atom_table
-      low.functions low.exports low.literals low.on_load low.records target
-      mach.atom_table mach.functions mach.exports mach.literals mach.on_load
-      mach.records certs n sigs 0#usize opt_verify.VALID
+    let (sigs, bad) ←
+      certcheck_mach.path_check.check_program_cut_loop0 low.functions
+        mach.functions n (alloc.vec.Vec.new (Std.U32 × Std.U32)) 0#usize n
+    if bad < n
+    then ok (bad, certcheck_mach.path_check.CUT_ABI)
+    else
+      certcheck_mach.path_check.check_program_cut_loop1 low.atom_table
+        low.functions low.exports low.literals low.on_load low.records target
+        mach.atom_table mach.functions mach.exports mach.literals mach.on_load
+        mach.records certs n sigs 0#usize opt_verify.VALID
 
 end BeamcCore.CertCheck
