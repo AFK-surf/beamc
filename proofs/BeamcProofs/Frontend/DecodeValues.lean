@@ -45,8 +45,8 @@ def etfValue (link : Linkage) (term : etf.EtfTerm) : Nat → Nat → Option Full
       return .bitstring (← slice.extract 0 size.val)
     | .Map keys values =>
       if keys.length ≠ values.length then none
-      else return .map (← (keys.val.zip values.val).mapM fun (k, v) => do
-        return (← child k, ← child v))
+      else return .map (FullVal.canonPairs (← (keys.val.zip values.val).mapM fun (k, v) => do
+        return (← child k, ← child v)))
     | .Export m f a =>
       match ← child m, ← child f with
       | .atom modAtom, .atom funAtom => return .fn (.exported modAtom funAtom a.val) []
