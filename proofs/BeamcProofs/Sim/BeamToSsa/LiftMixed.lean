@@ -263,6 +263,44 @@ theorem LinkedLift.computed_trim_effect {core : ssa.SsaProgram} [BeamcProofs.Sim
     LiftFrame.computed_trim_effect_fields layoutEmpty atIndex opcode operands computed readPrior
   exact ⟨push ▸ priorPush, pop ▸ priorPop, trim ▸ priorTrim⟩
 
+/-- The handler push is recovered from the operands in the effect table
+computed by the real analysis and retained at the live bytecode cursor. -/
+theorem LinkedLift.computed_handler_enter_effect {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction}
+    (lifted : LinkedLift core f) {block index : Usize} {state : FnLift}
+    {ins : beam.BeamInstr} {effect : BeamcCore.Lift.ssa.lift.Eff}
+    (emission : lifted.emitsIn block index state)
+    (atIndex : lifted.input.m.code.val[index.val]? = some ins)
+    (opcode : ins.opcode = 62#u16 ∨ ins.opcode = 104#u16)
+    (read : FnLift.eff state index = ok effect) :
+    ∃ operand slot labelArg label, ins.args.val[0]? = some operand ∧ FnLift.y_num state operand = ok slot ∧
+      ins.args.val[1]? = some labelArg ∧ BeamcCore.Lift.ssa.lift.label_of labelArg = ok label ∧
+      effect.push = some (slot, label, decide (ins.opcode = beam.opcodes.OP_CATCH)) ∧ effect.pop = none ∧
+      effect.trim = 0#u32 := by
+  obtain ⟨_, _, split, layout, effects, pruned, _, _, splitRun, layoutRun, computed, prune, handlers, liveness⟩ :=
+    lifted.prepared
+  have splitEmpty : split.effs.val = [] := by
+    unfold FnLift.split_blocks at splitRun
+    obtain ⟨⟨_, _, _, _⟩, _, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp splitRun
+    obtain rfl := (Prod.mk.inj (Result.ok_injective run)).2.symm
+    rfl
+  have layoutEmpty : layout.effs.val = [] := by
+    unfold FnLift.compute_layout at layoutRun
+    obtain ⟨_, _, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp layoutRun
+    obtain ⟨⟨_, _, _⟩, _, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+    split at run <;> obtain rfl := (Result.ok_injective run).symm <;> exact splitEmpty
+  have preserved := (lifted.emitsIn_handler_effects emission).trans
+    (lifted.startEffects.trans ((LiftLiteral.liveness_handler_effects liveness).trans
+      ((LiftLiteral.handler_analysis_effects handlers).trans (LiftLiteral.guard_pruning_handler_effects prune))))
+  obtain ⟨prior, readPrior, push, pop, trim⟩ := LiftLiteral.handler_effect_read_before preserved read
+  obtain ⟨operand, slot, labelArg, label, atArg, ySlot, labelAt, labelRun, fields⟩ :=
+    LiftFrame.computed_handler_enter_effect_fields layoutEmpty atIndex opcode computed readPrior
+  refine ⟨operand, slot, labelArg, label, atArg, ?_, labelAt, labelRun, ?_⟩
+  · cases operand <;> exact ySlot
+  · rwa [← push, ← pop, ← trim]
+
 /-- An in-block dispatch has a unique successor cursor in the actual
 emission. The final fall-through iteration cannot stand in for that step. -/
 theorem LinkedLift.emitsIn_successor {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction}
@@ -966,6 +1004,37 @@ private theorem exception_edge_top {state after : FnLift} {input : LiftInput}
     refine ⟨y, label, isCatch, ?_⟩
     rw [List.getLast?_eq_getElem?, ← atLast, List.getElem?_eq_getElem inside, read]
 
+
+/-- A successful push with no pop or frame trim appends exactly the pushed row, the static
+compiler effect of a handler entry. -/
+theorem handler_push_reverse {before after : HandlerRows} {effect : BeamcCore.Lift.ssa.lift.Eff}
+    {row : U32 × U32 × Bool} (push : effect.push = some row) (noPop : effect.pop = none)
+    (noTrim : effect.trim = 0#u32) (run : FnLift.apply_stack before effect = ok (true, after)) :
+    after.val.reverse = row :: before.val.reverse := by
+  simp only [FnLift.apply_stack, push, noPop] at run
+  obtain ⟨pushed, pushRun, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+  have untrimmed : ¬ effect.trim > 0#u32 := by rw [noTrim]; exact lt_irrefl _
+  rw [if_neg untrimmed] at run
+  obtain rfl := (Prod.mk.inj (Result.ok_injective run)).2
+  rw [BeamcProofs.Ssa.push_ok _ _ _ pushRun]
+  simp
+
+/-- A normal handler entry pushes the source handler and the corresponding compiler row. -/
+theorem FrameHandlersAgree.normal_push {ctx : Frontend.Context} {before after : FnLift}
+    {source target : Frame} {handler : Handler} {effect : BeamcCore.Lift.ssa.lift.Eff}
+    {row : U32 × U32 × Bool}
+    (agreement : FrameHandlersAgree ctx before source target)
+    (uncaught : source.caught = none) (rowOk : HandlerRow ctx handler row)
+    (push : effect.push = some row) (noPop : effect.pop = none) (noTrim : effect.trim = 0#u32)
+    (pushed : FnLift.apply_stack before.hstack effect = ok (true, after.hstack)) :
+    FrameHandlersAgree ctx after { source with handlers := handler :: source.handlers } target := by
+  have paired := agreement.1
+  simp only [uncaught, Option.map_none, Option.toList_none, List.nil_append] at paired
+  refine ⟨?_, agreement.2⟩
+  change List.Forall₂ (HandlerRow ctx) ((source.caught.map Prod.fst).toList ++ handler :: source.handlers) _
+  rw [handler_push_reverse push noPop noTrim pushed]
+  simp only [uncaught, Option.map_none, Option.toList_none, List.nil_append]
+  exact List.Forall₂.cons rowOk paired
 /-- The handler chosen by the actual exception edge is the source's active
 handler, including its original Y slot. Unwinding retains that row at the
 top of the compiler stack until the emitted landing operation consumes it. -/
@@ -1302,6 +1371,125 @@ theorem FramePlacement.after_handler_end {core : ssa.SsaProgram} [BeamcProofs.Si
       exact site.registers.f_defined i inF id (sizedAndSurviving.2 _ _ bound)
   · exact handlers effect (effectSame ▸ analyzed) (stackSame ▸ stack)
 
+theorem FramePlacement.after_handler_enter {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
+    {source target nextSource nextTarget : Frame} (site : FramePlacement core source target)
+    {ins : beam.BeamInstr} {stop skip : Usize} {after : FnLift}
+    (bytecode : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
+    (opcode : ins.opcode = 62#u16 ∨ ins.opcode = 104#u16)
+    (dispatch : FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after))
+    (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
+    (offset : site.context.offsets[site.bytecode.val + 1]? = some (source.point.pc + 1))
+    (sourcePoint : nextSource.point = { source.point with pc := source.point.pc + 1 })
+    (targetPoint : nextTarget.point = target.point)
+    (sourceRegs : nextSource.regs = source.regs) (targetRegs : nextTarget.regs = target.regs)
+    (handlers : ∀ effect, FnLift.eff site.state site.bytecode = ok effect →
+      FnLift.apply_stack site.state.hstack effect = ok (true, after.hstack) →
+      FrameHandlersAgree site.context after nextSource nextTarget) :
+    FrameSite core nextSource nextTarget := by
+  obtain ⟨skipEq, _, slot, _, _, bounded, applied⟩ :=
+    LiftFrame.handler_stack_dispatch_fields bytecode (Or.inl opcode) dispatch
+  subst skip
+  obtain ⟨next, width, emission⟩ := site.lifted.emitsIn_successor site.emission site.active stopAt within dispatch
+  have nextIndex : next.val = site.bytecode.val + 1 := by simpa using width
+  let cleared := match slot with
+    | none => site.state
+    | some r => { site.state with regs := site.state.regs.set (UScalar.cast .Usize r) none }
+  change FnLift.apply_hstack cleared site.lifted.input site.bytecode = ok (.Ok (), after) at applied
+  obtain ⟨shape, effect, analyzed, stack⟩ := LiftFrame.apply_hstack_fields applied
+  have stackSame : cleared.hstack = site.state.hstack := by cases slot <;> rfl
+  have effectSame : FnLift.eff cleared site.bytecode = FnLift.eff site.state site.bytecode := by
+    cases slot <;> rfl
+  have sameLayout : after.lay = site.state.lay := by
+    rw [shape]
+    cases slot <;> rfl
+  have sizedAndSurviving :
+      after.regs.val.length = site.state.regs.val.length ∧
+      ∀ (i : Nat) (id : ssa.ValId), after.regs.val[i]? = some (some id) →
+        site.state.regs.val[i]? = some (some id) := by
+    rw [shape]
+    cases slot with
+    | none => exact ⟨rfl, fun _ _ h => h⟩
+    | some slot =>
+      have registerShape : cleared.regs.val = site.state.regs.val.set slot.val none := by
+        simp [cleared, alloc.vec.Vec.set_val_eq]
+      change cleared.regs.val.length = _ ∧ ∀ i id, cleared.regs.val[i]? = _ → _
+      rw [registerShape, List.length_set]
+      refine ⟨rfl, fun i id bound => ?_⟩
+      by_cases equal : slot.val = i
+      · subst i
+        rw [List.getElem?_set_self (bounded slot rfl)] at bound
+        cases bound
+      · rwa [List.getElem?_set_ne equal] at bound
+  refine site.advance_source sourcePoint targetPoint (by rwa [nextIndex]) emission ?_ ?_ ?_ ?_ ?_
+  · rw [shape]
+    cases slot <;> exact site.active
+  · rw [shape]
+    cases slot <;> exact site.prefixAt
+  · unfold LiftFrame.RegistersSized
+    rw [sameLayout, sizedAndSurviving.1]
+    exact site.registerWidth
+  · rw [sourceRegs, targetRegs]
+    constructor
+    · intro i inX id bound
+      rw [sameLayout] at inX
+      exact site.registers.1 i inX id (sizedAndSurviving.2 _ _ bound)
+    · intro i inY id bound
+      rw [sameLayout] at inY bound
+      exact site.registers.2 i inY id (sizedAndSurviving.2 _ _ bound)
+    · intro i inX id bound
+      rw [sameLayout] at inX
+      exact site.registers.x_defined i inX id (sizedAndSurviving.2 _ _ bound)
+    · intro i inY id bound
+      rw [sameLayout] at inY bound
+      exact site.registers.y_defined i inY id (sizedAndSurviving.2 _ _ bound)
+    · intro i inF id bound
+      rw [sameLayout] at inF bound
+      exact site.registers.f_agree i inF id (sizedAndSurviving.2 _ _ bound)
+    · intro i inF id bound
+      rw [sameLayout] at inF bound
+      exact site.registers.f_defined i inF id (sizedAndSurviving.2 _ _ bound)
+  · exact handlers effect (effectSame ▸ analyzed) (stackSame ▸ stack)
+
+/-- A handler entry's slot operand: a Y register below `MAX_REG`, the source's slot `1024 + y`. -/
+def HandlerSlot (operand : beam.BeamArg) (slot : Nat) : Prop :=
+  ∃ y : U32, (operand = .YReg y ∨ ∃ ty, operand = .TypedReg y true ty) ∧ y.val < 1024 ∧ slot = 1024 + y.val
+
+/-- A `catch` or `try` pushes the source handler (its Y slot, its label's PC) and the matching
+compiler row; the static push has no linked SSA instruction. -/
+theorem production_handler_enter_site {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
+    {source target : Frame} (site : FramePlacement core source target)
+    {ins : beam.BeamInstr} {stop skip : Usize} {slot handlerPc : Nat} {slotArg labelArg : beam.BeamArg}
+    (bytecode : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
+    (opcode : ins.opcode = 62#u16 ∨ ins.opcode = 104#u16) {after : FnLift}
+    (dispatch : FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after))
+    (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
+    (offset : site.context.offsets[site.bytecode.val + 1]? = some (source.point.pc + 1))
+    (uncaught : source.caught = none)
+    (args : ins.args.val = [slotArg, labelArg]) (slotOk : HandlerSlot slotArg slot)
+    (labelPc : ∀ label, BeamcCore.Lift.ssa.lift.label_of labelArg = ok label →
+      site.context.pc label.val = some handlerPc) :
+    FrameSite core
+      { source with
+        point := { source.point with pc := source.point.pc + 1 }
+        handlers := (Handler.mk slot handlerPc (if ins.opcode = 62#u16 then .catchHandler else .tryHandler)) ::
+          source.handlers }
+      target := by
+  refine site.after_handler_enter bytecode opcode dispatch stopAt within offset rfl rfl rfl rfl ?_
+  intro effect analyzed stack
+  obtain ⟨operand, y', labelArg', label, atArg, ySlot, labelAt, labelRun, push, noPop, noTrim⟩ :=
+    site.lifted.computed_handler_enter_effect site.emission bytecode opcode analyzed
+  rw [args] at atArg labelAt
+  simp only [List.getElem?_cons_zero, List.getElem?_cons_succ, Option.some.injEq] at atArg labelAt
+  subst atArg
+  subst labelAt
+  obtain ⟨y, shape, _, rfl⟩ := slotOk
+  have yEq : y' = y := by
+    rcases shape with rfl | ⟨ty, rfl⟩ <;> simp [FnLift.y_num] at ySlot <;> exact ySlot.symm
+  subst yEq
+  have catchIs : beam.opcodes.OP_CATCH = 62#u16 := by unfold beam.opcodes.OP_CATCH; rfl
+  refine site.handlers.normal_push uncaught ⟨rfl, labelPc label labelRun, ?_⟩ push noPop noTrim stack
+  simp [catchIs]
+
 /-- A normal `catch_end` or `try_end` changes only the source point and
 handler list. The compiler's static pop has no linked SSA instruction. -/
 theorem production_normal_handler_end_site {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {source target : Frame}
@@ -1331,24 +1519,6 @@ inductive SavedCallProtection (source target : Continuation) : Prop
       beam.kind = ssa.kind → source.callHandler = none → target.callHandler = none →
       SavedCallProtection source target
 
-/-- An exception arriving at a linked landing can still be in a synthetic
-catch row, before the usual paired bytecode and compiler cursor resumes. The
-source is at its handler's label or, after passing it, just past it. -/
-def PendingLanding (source target : Frame) : Prop :=
-  ∃ (beam ssa : Handler) (exc : Exception),
-    source.caught = some (beam, exc) ∧ target.caught = some (ssa, exc) ∧
-      beam.kind = ssa.kind ∧ (source.point.pc = beam.target ∨ source.point.pc = beam.target + 1) ∧
-      target.point.pc = ssa.target ∧ target.handlers = []
-
-/-- A saved caller stores both its resume PCs and the respective result
-slots. The register agreement holds after placing any returned value. -/
-def SavedFramesAgree (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] (program : LiftSsaExt.Program) (source target : Continuation) : Prop :=
-  ∃ dst, source.dst = 0 ∧ source.workerDsts = none ∧ target.workerDsts.getD [target.dst] = [dst] ∧
-    (∀ value, FrameSite core
-      { source.frame with regs := source.frame.regs.write 0 value }
-      { (program.returnCaller target).frame with regs := (program.returnCaller target).frame.regs.write dst value }) ∧
-    SavedCallProtection source target
-
 /-- A branch or call can land on a BEAM label skipped by the compiled
 block initializer. Its first emitted bytecode cursor is already linked. -/
 def PendingBlockLabel (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] (source target : Frame) : Prop :=
@@ -1358,6 +1528,134 @@ def PendingBlockLabel (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMix
       index.val + 1 = site.bytecode.val ∧
       site.context.offsets[index.val]? = some source.point.pc ∧
       site.lifted.input.m.code.val[index.val]? = some instruction ∧ instruction.opcode = 1#u16
+
+/-- Silent linked instructions before a function body or around an exception
+reader. The path follows inserted reduction checks and heap-check GC safepoints, and
+transfers edge arguments to the next block's parameters, preserving any pending exception. -/
+inductive LandingPrefixAt (program : LiftSsaExt.Program) : Frame → Frame → Nat → Prop
+  | done (frame : Frame) : LandingPrefixAt program frame frame 0
+  | check {frame final : Frame} {cost count : Nat} :
+      program.fetch frame.point = some (.reference (.control (.checkReductions cost))) →
+      LandingPrefixAt program { frame with point := { frame.point with pc := frame.point.pc + 1 } } final count →
+      LandingPrefixAt program frame final (count + 1)
+  | safepoint {frame final : Frame} {words count : Nat} :
+      program.fetch frame.point = some (.reference (.prim ⟨.gcSafepoint words, [], [], none⟩)) →
+      LandingPrefixAt program { frame with point := { frame.point with pc := frame.point.pc + 1 } } final count →
+      LandingPrefixAt program frame final (count + 1)
+  | jump {frame final : Frame} {edge : FullSsa.Edge} {writes : List (Nat × FullVal)} {count : Nat} :
+      program.fetch frame.point = some (.reference (.control (.condBr (.constant (.bool true)) edge edge))) →
+      edge.arguments.mapM (fun (slot, operand) => (operand.read frame.regs).map (slot, ·)) = some writes →
+      LandingPrefixAt program
+        { frame with
+          point := { frame.point with pc := edge.target }
+          regs := writes.foldl (fun regs (slot, value) => regs.write slot value) frame.regs } final count →
+      LandingPrefixAt program frame final (count + 1)
+
+def LandingPrefix (program : LiftSsaExt.Program) (first last : Frame) : Prop :=
+  ∃ count, LandingPrefixAt program first last count
+
+theorem LandingPrefix.done {program : LiftSsaExt.Program} (frame : Frame) :
+    LandingPrefix program frame frame :=
+  ⟨0, .done frame⟩
+
+theorem LandingPrefix.check {program : LiftSsaExt.Program} {frame final : Frame} {cost : Nat}
+    (fetched : program.fetch frame.point = some (.reference (.control (.checkReductions cost))))
+    (rest : LandingPrefix program { frame with point := { frame.point with pc := frame.point.pc + 1 } } final) :
+    LandingPrefix program frame final := by
+  obtain ⟨count, rest⟩ := rest
+  exact ⟨count + 1, .check fetched rest⟩
+
+theorem LandingPrefix.safepoint {program : LiftSsaExt.Program} {frame final : Frame} {words : Nat}
+    (fetched : program.fetch frame.point = some (.reference (.prim ⟨.gcSafepoint words, [], [], none⟩)))
+    (rest : LandingPrefix program { frame with point := { frame.point with pc := frame.point.pc + 1 } } final) :
+    LandingPrefix program frame final := by
+  obtain ⟨count, rest⟩ := rest
+  exact ⟨count + 1, .safepoint fetched rest⟩
+
+theorem LandingPrefix.jump {program : LiftSsaExt.Program} {frame final : Frame}
+    {edge : FullSsa.Edge} {writes : List (Nat × FullVal)}
+    (fetched : program.fetch frame.point = some (.reference (.control (.condBr (.constant (.bool true)) edge edge))))
+    (arguments : edge.arguments.mapM (fun (slot, operand) => (operand.read frame.regs).map (slot, ·)) = some writes)
+    (rest : LandingPrefix program
+      { frame with point := { frame.point with pc := edge.target }
+                   regs := writes.foldl (fun regs (slot, value) => regs.write slot value) frame.regs } final) :
+    LandingPrefix program frame final := by
+  obtain ⟨count, rest⟩ := rest
+  exact ⟨count + 1, .jump fetched arguments rest⟩
+
+theorem LandingPrefix.caught {program : LiftSsaExt.Program} {frame final : Frame}
+    (path : LandingPrefix program frame final) : final.caught = frame.caught := by
+  obtain ⟨_, path⟩ := path
+  induction path with
+  | done => rfl
+  | check _ _ ih | safepoint _ _ ih | jump _ _ _ ih => exact ih
+
+/-- Where a caught exception's landing continues in the target. `source` is the
+BEAM frame at the handler's label, `target` the linked frame at the exception
+edge's block (the trampoline). A try trampoline jumps to the label's block,
+whose first instruction reads the exception (`PendingBlockLabel`). A catch
+trampoline reads the catch value, then jumps to the label's block with it in
+`x0`, the register the source's `catch_end` writes. -/
+def LandingOrigin (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
+    (program : LiftSsaExt.Program) : HandlerKind → Frame → Frame → Prop
+  | .tryHandler, source, target =>
+    ∃ landing, LandingPrefix program target landing ∧ PendingBlockLabel core source landing
+  | .catchHandler, source, target =>
+    ∃ (landing : Frame) (dst : Nat) (edge : FullSsa.Edge), LandingPrefix program target landing ∧
+      program.fetch landing.point = some (.landing .catchHandler [dst]) ∧
+      program.fetch { landing.point with pc := landing.point.pc + 1 } =
+        some (.reference (.control (.condBr (.constant (.bool true)) edge edge))) ∧
+      ∀ value, ∃ (writes : List (Nat × FullVal)) (resumed : Frame),
+        edge.arguments.mapM (fun (slot, operand) =>
+          (operand.read (landing.regs.write dst value)).map (slot, ·)) = some writes ∧
+        LandingPrefix program
+          { landing with
+            point := { landing.point with pc := edge.target }
+            regs := writes.foldl (fun rs (slot, value) => rs.write slot value) (landing.regs.write dst value) }
+          resumed ∧
+        PendingBlockLabel core { source with regs := source.regs.write 0 value } resumed
+
+/-- Both machines hold the same caught exception: the source at its handler's
+label or just past it, the target at the exception edge's block. -/
+def PendingCaught (source target : Frame) : Prop :=
+  ∃ (beam ssa : Handler) (exc : Exception),
+    source.caught = some (beam, exc) ∧ target.caught = some (ssa, exc) ∧
+      beam.kind = ssa.kind ∧ (source.point.pc = beam.target ∨ source.point.pc = beam.target + 1) ∧
+      target.point.pc = ssa.target ∧ target.handlers = []
+
+/-- An exception arriving at a linked landing can still be in a synthetic
+catch row, before the usual paired bytecode and compiler cursor resumes. The
+source is at its handler's label or, after passing it, just past it. The target
+is at the exception edge's block; `LandingOrigin` says where it continues. -/
+def PendingLanding (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
+    (program : LiftSsaExt.Program) (source target : Frame) : Prop :=
+  ∃ (beam ssa : Handler) (exc : Exception),
+    source.caught = some (beam, exc) ∧ target.caught = some (ssa, exc) ∧
+      beam.kind = ssa.kind ∧ (source.point.pc = beam.target ∨ source.point.pc = beam.target + 1) ∧
+      target.point.pc = ssa.target ∧ target.handlers = [] ∧
+      LandingOrigin core program beam.kind { source with point := { source.point with pc := beam.target } } target
+
+/-- An exception edge `edge` of the target frame, under the source's active
+`handler`: whatever is raised, the landing continues as `LandingOrigin` says. -/
+def EdgeLands (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
+    (program : LiftSsaExt.Program) (source target : Frame) (handler : Handler) (outer : List Handler)
+    (edge : LiftSsaExt.ExceptionTarget) : Prop :=
+  ∀ exc, LandingOrigin core program handler.kind (LiftSsaExt.handlerLanding source handler outer exc)
+    (LiftSsaExt.handlerLanding target edge.handler [] exc)
+
+/-- A saved caller stores both its resume PCs and the respective result
+slots. The register agreement holds after placing any returned value. A guarded
+caller says where an exception its handler catches lands. -/
+def SavedFramesAgree (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] (program : LiftSsaExt.Program) (source target : Continuation) : Prop :=
+  ∃ dst, source.dst = 0 ∧ source.workerDsts = none ∧ target.workerDsts.getD [target.dst] = [dst] ∧
+    (∀ value, FrameSite core
+      { source.frame with regs := source.frame.regs.write 0 value }
+      { (program.returnCaller target).frame with regs := (program.returnCaller target).frame.regs.write dst value }) ∧
+    SavedCallProtection source target ∧
+    ∀ (beam ssa : Handler) (outer : List Handler) (exc : Exception),
+      source.frame.handlers = beam :: outer → target.frame.handlers = [ssa] →
+      LandingOrigin core program beam.kind (LiftSsaExt.handlerLanding source.frame beam outer exc)
+        (LiftSsaExt.handlerLanding target.frame ssa [] exc)
 
 /-- `count` iterations of the lifter's `bs_match` command loop (`lift_bs_match_loop`) from the
 cursor `(state, k)`: each iteration finds `k` inside the command list and lifts one command with
@@ -1468,7 +1766,7 @@ theorem PendingPieces.recvEnd_start {core : ssa.SsaProgram} [BeamcProofs.Sim.Bea
   .recvEnd site fetched opcode arguments target rfl rfl
 
 structure StatesAgree (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] (program : LiftSsaExt.Program) (s t : State World) : Prop where
-  active : FrameSite core s.frame t.frame ∨ PendingLanding s.frame t.frame ∨ PendingBlockLabel core s.frame t.frame ∨
+  active : FrameSite core s.frame t.frame ∨ PendingLanding core program s.frame t.frame ∨ PendingBlockLabel core s.frame t.frame ∨
     PendingPieces core s.frame t.frame
   saved : List.Forall₂ (SavedFramesAgree core program) s.stack t.stack
   process : { s.process with reds := 0 } = { t.process with reds := 0 }
@@ -1484,7 +1782,7 @@ theorem paired_saved_unwind {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.L
     {trace : Trace} {arrived : State World}
     (ran : unwind leftProcess exception sourceFrame left = .next trace arrived) :
     ∃ targetArrival, unwind rightProcess exception targetFrame right = .next trace targetArrival ∧
-      PendingLanding arrived.frame targetArrival.frame ∧
+      PendingLanding core program arrived.frame targetArrival.frame ∧
       List.Forall₂ (SavedFramesAgree core program) arrived.stack targetArrival.stack ∧
       arrived.process = leftProcess ∧ targetArrival.process = rightProcess := by
   induction saved generalizing sourceFrame targetFrame with
@@ -1493,7 +1791,7 @@ theorem paired_saved_unwind {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.L
     simp only [sourceClear] at ran
     cases ran
   | @cons beam ssa beamRest ssaRest head tail ih =>
-    obtain ⟨_, _, _, _, _, protection⟩ := head
+    obtain ⟨_, _, _, _, _, protection, origin⟩ := head
     cases protection with
     | unprotected beamClear ssaClear beamPlain ssaPlain =>
       rw [unwind.eq_def] at ran
@@ -1510,8 +1808,8 @@ theorem paired_saved_unwind {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.L
         ssaRest ssa ssaHandler [] targetClear (by simp) (by simp) ssaPlain ssaHandlers
       simp only [List.nil_append] at beamRun ssaRun
       obtain ⟨rfl, rfl⟩ := TracedStep.next_deterministic ran beamRun
-      exact ⟨_, ssaRun, ⟨beamHandler, ssaHandler, exception, rfl, rfl, kind, .inl rfl, rfl, rfl⟩,
-        tail, rfl, rfl⟩
+      exact ⟨_, ssaRun, ⟨beamHandler, ssaHandler, exception, rfl, rfl, kind, .inl rfl, rfl, rfl,
+        origin beamHandler ssaHandler outer exception beamHandlers ssaHandlers⟩, tail, rfl, rfl⟩
 
 inductive CallContinuationsAgree (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] (program : LiftSsaExt.Program) (s t : State World) : CallMode → CallMode → Prop
   | tail : CallContinuationsAgree core program s t .tail .tail
@@ -1944,7 +2242,7 @@ theorem matched_protected_builtin {runtime : Runtime World} {core : ssa.SsaProgr
     (sourceBuiltin : source.tables.exports m f values.length = .builtin)
     (targetBuiltin : program.tables.exports m f values.length = .builtin)
     (sourceHandler : s.frame.handlers = handler :: outer) (targetClear : t.frame.handlers = [])
-    (kind : handler.kind = edge.kind)
+    (kind : handler.kind = edge.kind) (lands : EdgeLands core program s.frame t.frame handler outer edge)
     (invoked : runtime.bifStep s.process.world s.currentModule m f values =
       (outcome, world, bifTrace))
     (resume : ∀ value, outcome = .returned value →
@@ -1995,7 +2293,8 @@ theorem matched_protected_builtin {runtime : Runtime World} {core : ssa.SsaProgr
       simpa [LiftSsaExt.exceptionEdge, LiftSsaExt.handlerLanding, LiftSsaExt.ExceptionTarget.handler,
         State.atPc, TracedStep.prepend, targetClear, arrived] using targetRun
     exact ⟨next, arrived, ran, site.observe agreement (.inr ⟨edge, fetched⟩) observedEvent ran landed, .single landed,
-      .inr (.inl ⟨handler, edge.handler, exception, rfl, rfl, kind, .inl rfl, rfl, rfl⟩), agreement.saved, process⟩
+      .inr (.inl ⟨handler, edge.handler, exception, rfl, rfl, kind, .inl rfl, rfl, rfl, lands exception⟩),
+      agreement.saved, process⟩
 
 /-- A synchronous non-tail BIF takes the same fallthrough on both sides,
 writing to X0 and the actual SSA result slot respectively. A named
@@ -2250,7 +2549,7 @@ theorem matched_bif_import_caught {runtime : Runtime World} {core : ssa.SsaProgr
     (targetBuiltin : program.tables.exports m f values.length = .builtin)
     (notApply : runtime.isApply m f values.length = false)
     (sourceHandler : s.frame.handlers = handler :: outer) (targetClear : t.frame.handlers = [])
-    (kind : handler.kind = edge.kind)
+    (kind : handler.kind = edge.kind) (lands : EdgeLands core program s.frame ready.frame handler outer edge)
     (invoked : runtime.bifStep s.process.world s.currentModule m f values = (outcome, world, bifTrace))
     (resume : ∀ value, outcome = .returned value → ∃ sourceRegs,
       s.frame.regs.writeMany [dst] [value] = some sourceRegs ∧
@@ -2306,7 +2605,8 @@ theorem matched_bif_import_caught {runtime : Runtime World} {core : ssa.SsaProgr
         State.atPc, TracedStep.prepend, readyClear, arrived, targetProcess] using ssa
     exact ⟨next, arrived, beam, ObservedSteps.prefixed_target_charged_step beam setup.steps setup.silent ran,
       .before setup.steps setup.silent (.single ran),
-      ⟨.inr (.inl ⟨handler, edge.handler, exception, rfl, rfl, kind, .inl rfl, rfl, rfl⟩), savedReady, processes⟩⟩
+      ⟨.inr (.inl ⟨handler, edge.handler, exception, rfl, rfl, kind, .inl rfl, rfl, rfl, lands exception⟩),
+        savedReady, processes⟩⟩
 
 /-- Matched exceptions use the real machine's `raise`, preserve all the
 observable events of the fault, and re-enter the mixed driver at the paired
@@ -2440,67 +2740,6 @@ theorem matched_guard (runtime : Runtime World) {core : ssa.SsaProgram} [BeamcPr
   · apply restore_frame_agreement agreement _ sourceStack targetStack sourceProcess targetProcess
     rw [sourceFrame, targetFrame]
     exact active
-
-/-- Silent linked instructions before a function body or around an exception
-reader. The path follows inserted reduction checks and heap-check GC safepoints, and
-transfers edge arguments to the next block's parameters, preserving any pending exception. -/
-inductive LandingPrefixAt (program : LiftSsaExt.Program) : Frame → Frame → Nat → Prop
-  | done (frame : Frame) : LandingPrefixAt program frame frame 0
-  | check {frame final : Frame} {cost count : Nat} :
-      program.fetch frame.point = some (.reference (.control (.checkReductions cost))) →
-      LandingPrefixAt program { frame with point := { frame.point with pc := frame.point.pc + 1 } } final count →
-      LandingPrefixAt program frame final (count + 1)
-  | safepoint {frame final : Frame} {words count : Nat} :
-      program.fetch frame.point = some (.reference (.prim ⟨.gcSafepoint words, [], [], none⟩)) →
-      LandingPrefixAt program { frame with point := { frame.point with pc := frame.point.pc + 1 } } final count →
-      LandingPrefixAt program frame final (count + 1)
-  | jump {frame final : Frame} {edge : FullSsa.Edge} {writes : List (Nat × FullVal)} {count : Nat} :
-      program.fetch frame.point = some (.reference (.control (.condBr (.constant (.bool true)) edge edge))) →
-      edge.arguments.mapM (fun (slot, operand) => (operand.read frame.regs).map (slot, ·)) = some writes →
-      LandingPrefixAt program
-        { frame with
-          point := { frame.point with pc := edge.target }
-          regs := writes.foldl (fun regs (slot, value) => regs.write slot value) frame.regs } final count →
-      LandingPrefixAt program frame final (count + 1)
-
-def LandingPrefix (program : LiftSsaExt.Program) (first last : Frame) : Prop :=
-  ∃ count, LandingPrefixAt program first last count
-
-theorem LandingPrefix.done {program : LiftSsaExt.Program} (frame : Frame) :
-    LandingPrefix program frame frame :=
-  ⟨0, .done frame⟩
-
-theorem LandingPrefix.check {program : LiftSsaExt.Program} {frame final : Frame} {cost : Nat}
-    (fetched : program.fetch frame.point = some (.reference (.control (.checkReductions cost))))
-    (rest : LandingPrefix program { frame with point := { frame.point with pc := frame.point.pc + 1 } } final) :
-    LandingPrefix program frame final := by
-  obtain ⟨count, rest⟩ := rest
-  exact ⟨count + 1, .check fetched rest⟩
-
-theorem LandingPrefix.safepoint {program : LiftSsaExt.Program} {frame final : Frame} {words : Nat}
-    (fetched : program.fetch frame.point = some (.reference (.prim ⟨.gcSafepoint words, [], [], none⟩)))
-    (rest : LandingPrefix program { frame with point := { frame.point with pc := frame.point.pc + 1 } } final) :
-    LandingPrefix program frame final := by
-  obtain ⟨count, rest⟩ := rest
-  exact ⟨count + 1, .safepoint fetched rest⟩
-
-theorem LandingPrefix.jump {program : LiftSsaExt.Program} {frame final : Frame}
-    {edge : FullSsa.Edge} {writes : List (Nat × FullVal)}
-    (fetched : program.fetch frame.point = some (.reference (.control (.condBr (.constant (.bool true)) edge edge))))
-    (arguments : edge.arguments.mapM (fun (slot, operand) => (operand.read frame.regs).map (slot, ·)) = some writes)
-    (rest : LandingPrefix program
-      { frame with point := { frame.point with pc := edge.target }
-                   regs := writes.foldl (fun regs (slot, value) => regs.write slot value) frame.regs } final) :
-    LandingPrefix program frame final := by
-  obtain ⟨count, rest⟩ := rest
-  exact ⟨count + 1, .jump fetched arguments rest⟩
-
-theorem LandingPrefix.caught {program : LiftSsaExt.Program} {frame final : Frame}
-    (path : LandingPrefix program frame final) : final.caught = frame.caught := by
-  obtain ⟨_, path⟩ := path
-  induction path with
-  | done => rfl
-  | check _ _ ih | safepoint _ _ ih | jump _ _ _ ih => exact ih
 
 theorem LandingPrefixAt.run {program : LiftSsaExt.Program} {frame final : Frame} {count : Nat}
     (path : LandingPrefixAt program frame final count) (runtime : Runtime World)
@@ -2681,7 +2920,7 @@ theorem matched_guard_landing (runtime : Runtime World) {core : ssa.SsaProgram} 
         (ready.frame.regs.write dst (.bool passes)))).atPc (if passes then yes else no).target).frame
       landing count)
     (destination : FrameSite core (s.atPc (if passes then s.frame.point.pc + 1 else failure)).frame landing ∨
-      PendingLanding (s.atPc (if passes then s.frame.point.pc + 1 else failure)).frame landing ∨
+      PendingLanding core program (s.atPc (if passes then s.frame.point.pc + 1 else failure)).frame landing ∨
       PendingBlockLabel core (s.atPc (if passes then s.frame.point.pc + 1 else failure)).frame landing ∨
       PendingPieces core (s.atPc (if passes then s.frame.point.pc + 1 else failure)).frame landing)
     (agreement : StatesAgree core program s t) :
@@ -2751,7 +2990,7 @@ theorem matched_guard_landing_process (runtime : Runtime World) {core : ssa.SsaP
         (ready.frame.regs.write dst (.bool passes)))).atPc (if passes then yes else no).target).frame
       landing count)
     (destination : FrameSite core (s.atPc (if passes then s.frame.point.pc + 1 else failure)).frame landing ∨
-      PendingLanding (s.atPc (if passes then s.frame.point.pc + 1 else failure)).frame landing ∨
+      PendingLanding core program (s.atPc (if passes then s.frame.point.pc + 1 else failure)).frame landing ∨
       PendingBlockLabel core (s.atPc (if passes then s.frame.point.pc + 1 else failure)).frame landing ∨
       PendingPieces core (s.atPc (if passes then s.frame.point.pc + 1 else failure)).frame landing)
     (agreement : List.Forall₂ (SavedFramesAgree core program) s.stack t.stack)
@@ -3647,7 +3886,7 @@ theorem matched_return_site {runtime : Runtime World} {core : ssa.SsaProgram} [B
     | cons targetSaved targetRest =>
       rw [targetStack] at pairedStack
       obtain ⟨savedPair, _⟩ := List.forall₂_cons.mp pairedStack
-      obtain ⟨dst, sourceDst, sourceMode, targetMode, _, protection⟩ := savedPair
+      obtain ⟨dst, sourceDst, sourceMode, targetMode, _, protection, -⟩ := savedPair
       have sourcePlain : saved.callHandler = none := by
         cases protection with
         | unprotected _ _ plain _ => exact plain
@@ -3720,6 +3959,62 @@ theorem matched_normal_handler_end {runtime : Runtime World} {source : LiftGuard
     offset uncaught active
   exact ⟨.ordinary (.next step (.refl _)) (.refl _) rfl, .inl next, agreement.saved, agreement.process⟩
 
+
+/-- The source handler entry selected by the corresponding production opcode. -/
+def handlerEnterInstruction (isCatch : Bool) (slot target : Nat) : FullBeam.Instr :=
+  if isCatch then .catchEnter slot target else .tryEnter slot target
+
+private theorem handler_enter_result {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {s after : State World} {trace : Trace} {isCatch : Bool} {slot target : Nat}
+    (sourceAt : source.fetch s.frame.point = some (.reference (handlerEnterInstruction isCatch slot target)))
+    (uncaught : s.frame.caught = none)
+    (run : LiftGuard.sourceStep runtime source s = .next trace after) :
+    trace = [] ∧ after = { s.advance with frame := { s.advance.frame with
+      handlers := ⟨slot, target, if isCatch then .catchHandler else .tryHandler⟩ :: s.frame.handlers } } := by
+  rw [LiftGuard.source_fetch_reference runtime source s sourceAt] at run
+  have exec : FullBeam.exec runtime source.tables s (handlerEnterInstruction isCatch slot target) =
+      .next [] { s.advance with frame := { s.advance.frame with
+        handlers := ⟨slot, target, if isCatch then .catchHandler else .tryHandler⟩ :: s.frame.handlers } } := by
+    rcases s with ⟨⟨point, regs, handlers, caught⟩, stack, process⟩
+    change caught = none at uncaught
+    subst caught
+    cases isCatch <;> rfl
+  rw [exec] at run
+  obtain ⟨rfl, rfl⟩ := TracedStep.next_deterministic run rfl
+  exact ⟨rfl, rfl⟩
+
+/-- The matched source push advances the production cursor without an SSA step. -/
+theorem matched_handler_enter {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {program : LiftSsaExt.Program}
+    {s t afterSource : State World} {trace : Trace}
+    (agreement : StatesAgree core program s t) (site : FramePlacement core s.frame t.frame)
+    {isCatch : Bool} {ins : beam.BeamInstr} {slot handlerPc : Nat} {stop skip : Usize} {after : FnLift}
+    {slotArg labelArg : beam.BeamArg}
+    (bytecode : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
+    (opcode : ins.opcode = if isCatch then 62#u16 else 104#u16)
+    (dispatch : FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after))
+    (sourceAt : source.fetch s.frame.point = some (.reference (handlerEnterInstruction isCatch slot handlerPc)))
+    (uncaught : s.frame.caught = none)
+    (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
+    (offset : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
+    (args : ins.args.val = [slotArg, labelArg]) (slotOk : HandlerSlot slotArg slot)
+    (labelPc : ∀ label, BeamcCore.Lift.ssa.lift.label_of labelArg = ok label →
+      site.context.pc label.val = some handlerPc)
+    (step : LiftGuard.sourceStep runtime source s = .next trace afterSource) :
+    ObservedSteps core runtime source program s t trace [] afterSource t ∧
+      StatesAgree core program afterSource t := by
+  obtain ⟨rfl, rfl⟩ := handler_enter_result sourceAt uncaught step
+  have family : ins.opcode = 62#u16 ∨ ins.opcode = 104#u16 := by
+    cases isCatch
+    · exact .inr opcode
+    · exact .inl opcode
+  have next := production_handler_enter_site site bytecode family dispatch stopAt within offset uncaught args
+    slotOk labelPc
+  have kindEq : (if ins.opcode = 62#u16 then HandlerKind.catchHandler else .tryHandler) =
+      (if isCatch then .catchHandler else .tryHandler) := by
+    cases isCatch <;> simp [opcode]
+  rw [kindEq] at next
+  exact ⟨.ordinary (.next step (.refl _)) (.refl _) rfl, .inl next, agreement.saved, agreement.process⟩
 /-- The trace driver can check continuing register steps and caller returns
 from decoded sites, their emitted bindings, and the fetched target control. -/
 theorem reachable_rank_congr {left right : List U32} {n : Nat}
@@ -4031,6 +4326,19 @@ inductive LocalStepSite (runtime : Runtime World) (source : LiftGuard.SourceProg
       s.frame.caught = none →
       site.state.bend.val[site.block.val]? = some stop → site.bytecode < stop →
       site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1) →
+      LocalStepSite runtime source program s t site
+  | handlerEnter {isCatch : Bool} {instruction : beam.BeamInstr} {slot handlerPc : Nat} {stop skip : Usize}
+      {after : FnLift} {slotArg labelArg : beam.BeamArg} :
+      site.lifted.input.m.code.val[site.bytecode.val]? = some instruction →
+      instruction.opcode = (if isCatch then 62#u16 else 104#u16) →
+      FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after) →
+      source.fetch s.frame.point = some (.reference (handlerEnterInstruction isCatch slot handlerPc)) →
+      s.frame.caught = none →
+      site.state.bend.val[site.block.val]? = some stop → site.bytecode < stop →
+      site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1) →
+      instruction.args.val = [slotArg, labelArg] → HandlerSlot slotArg slot →
+      (∀ label, BeamcCore.Lift.ssa.lift.label_of labelArg = ok label →
+        site.context.pc label.val = some handlerPc) →
       LocalStepSite runtime source program s t site
   | returning {id : ssa.ValId} {value : FullVal} :
       site.state.regs.val[0]? = some (some id) → 0 < site.state.lay.nx.val →
@@ -4455,6 +4763,11 @@ theorem LocalStepSite.simulate {runtime : Runtime World} {source : LiftGuard.Sou
       sourceAt uncaught stopAt within offset step
     obtain ⟨_, _, _, _, shape⟩ := normal_handler_end_result sourceAt uncaught step
     exact ⟨[], t, observed, .erased ⟨⟨_, sourceAt⟩, by rw [shape]⟩, agrees, trivial⟩
+  | handlerEnter bytecode opcode dispatch sourceAt uncaught stopAt within offset args slotOk labelPc =>
+    obtain ⟨observed, agrees⟩ := matched_handler_enter agreement site bytecode opcode dispatch
+      sourceAt uncaught stopAt within offset args slotOk labelPc step
+    obtain ⟨_, shape⟩ := handler_enter_result sourceAt uncaught step
+    exact ⟨[], t, observed, .erased ⟨⟨_, sourceAt⟩, by rw [shape]⟩, agrees, trivial⟩
   | returning binding inX sourceAt targetAt sourceRead caller =>
     obtain ⟨left, right, ran, observed, targetStep, agrees⟩ := matched_return_site agreement site
       binding inX sourceAt targetAt sourceRead caller
@@ -4721,6 +5034,16 @@ theorem LocalStepSite.simulate {runtime : Runtime World} {source : LiftGuard.Sou
       by simpa only [List.nil_append] using head.append call,
       .emitted (.before setup.steps setup.silent (.single ssaRun)), agrees, trivial⟩
 
+/-- A raise under an active source handler reaches, after its silent prefix, a
+current compiled exception edge whose landing continues as `EdgeLands` says. -/
+def RaiseLands (runtime : Runtime World) (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
+    (program : LiftSsaExt.Program) (s t : State World) (exception : Exception) : Prop :=
+  ∀ handler outer, s.frame.handlers = handler :: outer →
+    ∃ (ready : State World) (setupEvents : Trace) (edge : LiftSsaExt.ExceptionTarget),
+      LiftBranchTrace.Prefix runtime program t ready setupEvents ∧ t.frame.handlers = [] ∧
+      LiftBranchTrace.RaiseInstruction runtime program ready exception (some edge) ∧ handler.kind = edge.kind ∧
+      EdgeLands core program s.frame ready.frame handler outer edge
+
 /-- A raise can first materialize its reason, then use a current
 compiled exception edge or the shared saved-frame unwinder. -/
 theorem matched_raise_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
@@ -4728,6 +5051,7 @@ theorem matched_raise_site {runtime : Runtime World} {source : LiftGuard.SourceP
     {exception : Exception} {trace : Trace}
     (beamSite : LiftBranchTrace.RaiseSource runtime source s exception)
     (ssaSite : LiftBranchTrace.RaiseTarget runtime program s t exception)
+    (lands : RaiseLands runtime core program s t exception)
     (agreement : StatesAgree core program s t)
     (step : LiftGuard.sourceStep runtime source s = .next trace s') :
     ∃ raw t', ObservedSteps core runtime source program s t trace raw s' t' ∧
@@ -4752,7 +5076,8 @@ theorem matched_raise_site {runtime : Runtime World} {source : LiftGuard.SourceP
     · exact .before setup.steps setup.silent (.single targetStep)
     · rw [sourceProcess, targetProcess, setup.process]
       exact agreement.process
-  | @current ready setupEvents handler outer edge setup sourceHandler targetClear raised kind =>
+  | @current _ _ handler outer _ _ sourceHandler _ _ _ =>
+    obtain ⟨ready, setupEvents, edge, setup, targetClear, raised, kind, origin⟩ := lands handler outer sourceHandler
     let beamFrame := LiftSsaExt.handlerLanding s.frame handler outer exception
     let arrived := ready.atPc edge.pc
     let targetFrame := { arrived.frame with caught := some (edge.handler, exception) }
@@ -4768,8 +5093,12 @@ theorem matched_raise_site {runtime : Runtime World} {source : LiftGuard.SourceP
     refine ⟨setupEvents, targetNext, .ordinary (.next beam (.refl _)) ?_ setup.silent.symm, ?_, ?_⟩
     · simpa only [List.append_nil] using setup.steps.append (Steps.next targetStep (.refl _))
     · simpa only [List.append_nil] using EmissionSpan.before setup.steps setup.silent (.single targetStep)
-    · refine ⟨.inr (.inl ⟨handler, edge.handler, exception, rfl, rfl, kind, .inl rfl, rfl, ?_⟩), ?_, ?_⟩
-      · exact setup.handlers.trans targetClear
+    · have readyClear : ready.frame.handlers = [] := setup.handlers.trans targetClear
+      refine ⟨.inr (.inl ⟨handler, edge.handler, exception, rfl, rfl, kind, .inl rfl, rfl, readyClear, ?_⟩), ?_, ?_⟩
+      · have lands := origin exception
+        unfold LiftSsaExt.handlerLanding at lands
+        rw [← readyClear] at lands
+        exact lands
       · change List.Forall₂ _ s.stack ready.stack
         rw [setup.stack]
         exact agreement.saved
@@ -4791,7 +5120,7 @@ theorem paired_saved_exit {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.Lif
     simp only [ssaClear]
     exact exits
   | @cons beam ssa beamRest ssaRest head tail ih =>
-    obtain ⟨_, _, _, _, _, protection⟩ := head
+    obtain ⟨_, _, _, _, _, protection, -⟩ := head
     rw [unwind.eq_def] at exits
     simp only [beamClear] at exits
     rw [unwind.eq_def]
@@ -4848,7 +5177,8 @@ theorem matched_indirect_caught_fault {runtime : Runtime World} {core : ssa.SsaP
     (beamFault : LiftIndirect.Resolution runtime source.tables.exports source.tables.funs values callee (.fault exc))
     (ssaFault : LiftIndirect.Resolution runtime program.tables.exports program.tables.funs values callee (.fault exc))
     (active : s.frame.handlers = handler :: outer) (clear : t.frame.handlers = [])
-    (kind : handler.kind = edge.kind) (agreement : StatesAgree core program s t)
+    (kind : handler.kind = edge.kind) (lands : EdgeLands core program s.frame t.frame handler outer edge)
+    (agreement : StatesAgree core program s t)
     (step : LiftGuard.sourceStep runtime source s = .next trace s') :
     ∃ raw t', ObservedSteps core runtime source program s t trace raw s' t' ∧
       EmissionSpan (LiftSsaExt.step runtime program) t raw t' ∧
@@ -4870,7 +5200,8 @@ theorem matched_indirect_caught_fault {runtime : Runtime World} {core : ssa.SsaP
       State.atPc, State.charge, TracedStep.prepend, LiftIndirect.Callee.faultTrace, clear, ssaNext]
   obtain ⟨rfl, rfl⟩ := TracedStep.next_deterministic step beam
   exact ⟨_, ssaNext, ObservedSteps.pair_charged_step beam ssa, .single ssa,
-    .inr (.inl ⟨handler, edge.handler, exc, rfl, rfl, kind, .inl rfl, rfl, rfl⟩), agreement.saved, agreement.process⟩
+    .inr (.inl ⟨handler, edge.handler, exc, rfl, rfl, kind, .inl rfl, rfl, rfl, lands exc⟩), agreement.saved,
+      agreement.process⟩
 
 /-- `matched_indirect_caught_fault` for a call both sides unwrap as `erlang:apply/2,3` into a raise
 (`APPLY-VIA-CALLFUN`): the raise lands on the call's edge from the state the unwrapped levels charged. -/
@@ -4886,7 +5217,8 @@ theorem matched_unwrapped_caught_fault {runtime : Runtime World} {core : ssa.Ssa
     (ssaFault : LiftIndirect.Resolution runtime program.tables.exports program.tables.funs values callee
       (.unwrapped cost evs (.fault exc)))
     (active : s.frame.handlers = handler :: outer) (clear : t.frame.handlers = [])
-    (kind : handler.kind = edge.kind) (agreement : StatesAgree core program s t)
+    (kind : handler.kind = edge.kind) (lands : EdgeLands core program s.frame t.frame handler outer edge)
+    (agreement : StatesAgree core program s t)
     (step : LiftGuard.sourceStep runtime source s = .next trace s') :
     ∃ raw t', ObservedSteps core runtime source program s t trace raw s' t' ∧
       EmissionSpan (LiftSsaExt.step runtime program) t raw t' ∧
@@ -4911,7 +5243,7 @@ theorem matched_unwrapped_caught_fault {runtime : Runtime World} {core : ssa.Ssa
   obtain ⟨rfl, rfl⟩ := TracedStep.next_deterministic step beam
   exact ⟨_, ssaNext, ObservedSteps.pair_step beam ssa (by
       simp only [eraseInternalEvents_append, charge_events, charge_events_cost]), .single ssa,
-    .inr (.inl ⟨handler, edge.handler, exc, rfl, rfl, kind, .inl rfl, rfl, rfl⟩), agreement.saved, agreement.process⟩
+    .inr (.inl ⟨handler, edge.handler, exc, rfl, rfl, kind, .inl rfl, rfl, rfl, lands exc⟩), agreement.saved, agreement.process⟩
 
 /-- A tail call that resolves to a returning builtin on both sides: the source step and the target
 call site give the same export, events and arguments. Shared by the indirect and imported tail
@@ -5124,7 +5456,7 @@ inductive ContinuingSite (runtime : Runtime World) (source : LiftGuard.SourcePro
       source.fetch s.frame.point = some (.reference (.jump (s.frame.point.pc + 1))) →
       ContinuingSite runtime source program core s t (some 0)
   | landingLabel {handler : Handler} {exc : Exception} :
-      PendingLanding s.frame t.frame → s.frame.caught = some (handler, exc) →
+      PendingLanding core program s.frame t.frame → s.frame.caught = some (handler, exc) →
       s.frame.point.pc = handler.target →
       source.fetch s.frame.point = some (.reference (.jump (s.frame.point.pc + 1))) →
       ContinuingSite runtime source program core s t (some 0)
@@ -5146,6 +5478,7 @@ inductive ContinuingSite (runtime : Runtime World) (source : LiftGuard.SourcePro
       source.tables.exports m f values.length = .builtin →
       program.tables.exports m f values.length = .builtin →
       s.frame.handlers = handler :: outer → t.frame.handlers = [] → handler.kind = edge.kind →
+      EdgeLands core program s.frame t.frame handler outer edge →
       runtime.bifStep s.process.world s.currentModule m f values = (outcome, world, bifTrace) →
       (∀ value, outcome = .returned value →
         FrameSite core (s.advance.withRegs (s.frame.regs.write 0 value)).frame
@@ -5182,6 +5515,7 @@ inductive ContinuingSite (runtime : Runtime World) (source : LiftGuard.SourcePro
       LiftIndirect.Resolution runtime source.tables.exports source.tables.funs values callee (.fault exc) →
       LiftIndirect.Resolution runtime program.tables.exports program.tables.funs values callee (.fault exc) →
       s.frame.handlers = handler :: outer → t.frame.handlers = [] → handler.kind = edge.kind →
+      EdgeLands core program s.frame t.frame handler outer edge →
       ContinuingSite runtime source program core s t
   /-- `indirectCaughtFault` for a call both sides unwrap as `erlang:apply/2,3` into a raise
   (`APPLY-VIA-CALLFUN`). -/
@@ -5195,6 +5529,7 @@ inductive ContinuingSite (runtime : Runtime World) (source : LiftGuard.SourcePro
       LiftIndirect.Resolution runtime program.tables.exports program.tables.funs values callee
         (.unwrapped cost evs (.fault exc)) →
       s.frame.handlers = handler :: outer → t.frame.handlers = [] → handler.kind = edge.kind →
+      EdgeLands core program s.frame t.frame handler outer edge →
       ContinuingSite runtime source program core s t
   | builtinRaise {m f dst : Nat} {args : List FullVal} {term : FullSsa.Term}
       {left right : Trace} {exception : Exception} {world : World} {bifTrace : Trace} :
@@ -5209,6 +5544,7 @@ inductive ContinuingSite (runtime : Runtime World) (source : LiftGuard.SourcePro
   | raiseSite {exception : Exception} :
       LiftBranchTrace.RaiseSource runtime source s exception →
       LiftBranchTrace.RaiseTarget runtime program s t exception →
+      RaiseLands runtime core program s t exception →
       ContinuingSite runtime source program core s t
   | raising {left right : Trace} {beamProcess ssaProcess : Process World} {exception : Exception} :
       s.frame.handlers = [] → t.frame.handlers = [] →
@@ -5302,6 +5638,7 @@ inductive ContinuingSite (runtime : Runtime World) (source : LiftGuard.SourcePro
       s.currentModule = ready.currentModule →
       program.tables.exports m f values.length = .builtin →
       s.frame.handlers = handler :: outer → t.frame.handlers = [] → handler.kind = edge.kind →
+      EdgeLands core program s.frame ready.frame handler outer edge →
       runtime.bifStep s.process.world s.currentModule m f values = (outcome, world, bifTrace) →
       (∀ value, outcome = .returned value → ∃ sourceRegs,
         s.frame.regs.writeMany [dst] [value] = some sourceRegs ∧
@@ -5570,11 +5907,11 @@ theorem ContinuingSite.simulate_span {runtime : Runtime World} {source : LiftGua
       simp [FullBeam.exec, jump, State.advance]
     rw [ran] at step
     cases step
-    obtain ⟨beam, ssa, raised, sourceCaught, targetCaught, kind, _, targetPc, targetClear⟩ := pending
+    obtain ⟨beam, ssa, raised, sourceCaught, targetCaught, kind, _, targetPc, targetClear, origin⟩ := pending
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (sourceCaught.symm.trans caught))
-    have passed : PendingLanding s.advance.frame t.frame :=
+    have passed : PendingLanding core program s.advance.frame t.frame :=
       ⟨beam, ssa, raised, sourceCaught, targetCaught, kind, .inr (by simp [State.advance, State.atPc, atLabel]),
-        targetPc, targetClear⟩
+        targetPc, targetClear, origin⟩
     exact ⟨[], t, .ordinary (.next ran (.refl _)) (.refl _) rfl, .erased ⟨⟨_, fetched⟩, rfl⟩,
       ⟨.inr (.inl passed), agreement.saved, agreement.process⟩, .nil _⟩
   | protectedCall site clear saved callee =>
@@ -5582,9 +5919,9 @@ theorem ContinuingSite.simulate_span {runtime : Runtime World} {source : LiftGua
     rw [ran] at step
     cases step
     exact ⟨raw, final, matched, .emitted span, next, trivial⟩
-  | protectedBuiltin site fetched sameModule sourceBuiltin targetBuiltin sourceHandler clear kind invoked resume =>
+  | protectedBuiltin site fetched sameModule sourceBuiltin targetBuiltin sourceHandler clear kind lands invoked resume =>
     obtain ⟨_, targetFinish, ran, matched, span, next⟩ := matched_protected_builtin site fetched agreement sameModule
-      sourceBuiltin targetBuiltin sourceHandler clear kind invoked resume
+      sourceBuiltin targetBuiltin sourceHandler clear kind lands invoked resume
     rw [ran] at step
     cases step
     exact ⟨_, targetFinish, matched, .emitted span, next, trivial⟩
@@ -5597,20 +5934,20 @@ theorem ContinuingSite.simulate_span {runtime : Runtime World} {source : LiftGua
     obtain ⟨raw, finish, observed, span, agrees⟩ :=
       matched_unwrapped_tail_builtin pair fetched beamLookup ssaLookup sameModule invoked agreement step
     exact ⟨raw, finish, observed, .emitted span, agrees, trivial⟩
-  | indirectCaughtFault pair fetched beam ssa active clear kind =>
+  | indirectCaughtFault pair fetched beam ssa active clear kind lands =>
     obtain ⟨raw, finish, observed, span, agrees⟩ :=
-      matched_indirect_caught_fault pair fetched beam ssa active clear kind agreement step
+      matched_indirect_caught_fault pair fetched beam ssa active clear kind lands agreement step
     exact ⟨raw, finish, observed, .emitted span, agrees, trivial⟩
-  | indirectUnwrapCaughtFault pair fetched beam ssa active clear kind =>
+  | indirectUnwrapCaughtFault pair fetched beam ssa active clear kind lands =>
     obtain ⟨raw, finish, observed, span, agrees⟩ :=
-      matched_unwrapped_caught_fault pair fetched beam ssa active clear kind agreement step
+      matched_unwrapped_caught_fault pair fetched beam ssa active clear kind lands agreement step
     exact ⟨raw, finish, observed, .emitted span, agrees, trivial⟩
   | builtinRaise site fetched sameModule sourceBuiltin targetBuiltin sourceClear targetClear invoked =>
     obtain ⟨raw, finish, observed, span, agrees⟩ := matched_unprotected_builtin_raise site fetched
       agreement sameModule sourceBuiltin targetBuiltin sourceClear targetClear invoked step
     exact ⟨raw, finish, observed, .emitted span, agrees, trivial⟩
-  | raiseSite beam ssa =>
-    obtain ⟨raw, finish, observed, span, agrees⟩ := matched_raise_site beam ssa agreement step
+  | raiseSite beam ssa lands =>
+    obtain ⟨raw, finish, observed, span, agrees⟩ := matched_raise_site beam ssa lands agreement step
     exact ⟨raw, finish, observed, .emitted span, agrees, trivial⟩
   | raising sourceClear targetClear beamFault ssaFault visible process =>
     obtain ⟨raw, finish, observed, span, agrees⟩ :=
@@ -5642,9 +5979,9 @@ theorem ContinuingSite.simulate_span {runtime : Runtime World} {source : LiftGua
       targetRead agreement sameModule targetBuiltin notApply sourceClear targetClear invoked step
     exact ⟨raw, finish, observed, .emitted span, agrees, trivial⟩
   | bifImportCaught sourceAt sourceRead setup targetAt targetRead sameModule targetBuiltin sourceHandler
-      targetClear kind invoked resume notApply =>
+      targetClear kind lands invoked resume notApply =>
     obtain ⟨_, next, ran, observed, span, agrees⟩ := matched_bif_import_caught sourceAt sourceRead setup
-      targetAt targetRead agreement sameModule targetBuiltin notApply sourceHandler targetClear kind invoked resume
+      targetAt targetRead agreement sameModule targetBuiltin notApply sourceHandler targetClear kind lands invoked resume
     rw [ran] at step
     cases step
     exact ⟨_, next, observed, .emitted span, agrees, trivial⟩

@@ -47,7 +47,7 @@ theorem of_unwind {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.P
     simp only [clear] at ran
     cases ran
   | @cons source target sourceRest targetRest head suffix ih =>
-    have ⟨_, _, _, _, _, protection⟩ := head
+    have ⟨_, _, _, _, _, protection, _⟩ := head
     cases protection with
     | unprotected sourceClear targetClear sourcePlain targetPlain =>
       rw [unwind.eq_def] at ran
@@ -91,7 +91,7 @@ private theorem callerPlain {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.L
     {sourceStack targetStack : List Continuation}
     (site : SavedHandlerSite core program sourceStack targetStack) :
     site.sourceCaller.callHandler = none ∧ site.targetCaller.callHandler = none := by
-  obtain ⟨_, _, _, _, _, protection⟩ := site.caller
+  obtain ⟨_, _, _, _, _, protection, _⟩ := site.caller
   cases protection with
   | unprotected _ _ sourcePlain targetPlain => exact ⟨sourcePlain, targetPlain⟩
   | guarded _ _ _ _ _ _ sourcePlain targetPlain => exact ⟨sourcePlain, targetPlain⟩
@@ -121,8 +121,10 @@ theorem landing_agreement {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.Lif
     (site : SavedHandlerSite core program sourceStack targetStack)
     (sourceProcess targetProcess : Process World) (exc : Exception)
     (process : { sourceProcess with reds := 0 } = { targetProcess with reds := 0 }) :
-    StatesAgree core program (site.sourceLanding sourceProcess exc) (site.targetLanding targetProcess exc) :=
-  ⟨.inr (.inl ⟨site.sourceHandler, site.targetHandler, exc, rfl, rfl, site.kind, .inl rfl, rfl, rfl⟩),
+    StatesAgree core program (site.sourceLanding sourceProcess exc) (site.targetLanding targetProcess exc) := by
+  obtain ⟨_, _, _, _, _, _, origin⟩ := site.caller
+  exact ⟨.inr (.inl ⟨site.sourceHandler, site.targetHandler, exc, rfl, rfl, site.kind, .inl rfl, rfl, rfl,
+    origin site.sourceHandler site.targetHandler site.outer exc site.sourceRegistered site.targetRegistered⟩),
     site.rest, process⟩
 
 end SavedHandlerSite

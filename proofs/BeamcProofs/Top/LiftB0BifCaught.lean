@@ -26,7 +26,6 @@ open BeamcProofs.Top.LiftB0Bif
 open BeamcProofs.Top.LiftB0BifTrampoline
 
 open private named_bif_operands select_bif_arithmetic emit_bif_result from BeamcProofs.Sim.BeamToSsa.LiftLiteral
-open private exception_edge_fields from BeamcProofs.Sim.BeamToSsa.LiftDirectCallSites
 open private native_call_dispatch_parts from BeamcProofs.Sim.BeamToSsa.LiftLiteral
 open scoped BeamcProofs.Sim.BeamToSsa.LiftSelectEdges
 
@@ -167,6 +166,11 @@ theorem bif_caught_site
     (targetBuiltin : program.tables.exports m f values.length = .builtin)
     (notApply : runtime.isApply m f values.length = false)
     {handler : Handler} {outer : List Handler} (sourceHandler : s.frame.handlers = handler :: outer)
+    -- `EDGE-LANDS` (LIFTHOP_OPEN): the exception edge of the caught call the target reaches lands
+    (lands : ∀ {ready : State World} {events : Trace} {call : FullSsa.Term} {edge : LiftSsaExt.ExceptionTarget},
+      LiftBranchTrace.Prefix runtime program t ready events →
+      program.fetch ready.frame.point = some (.caughtCall call edge) →
+      EdgeLands core program s.frame ready.frame handler outer edge)
     {outcome : BifOutcome} {world : World} {bifTrace : Trace}
     (invoked : runtime.bifStep s.process.world s.currentModule m f values = (outcome, world, bifTrace)) :
     ContinuingSite runtime source program core s t := by
@@ -242,7 +246,8 @@ theorem bif_caught_site
     simp only [LiftEmissionGrowth.rows] at r0 r1 r2 r3
     omega
   -- the handler edge is present
-  obtain ⟨edgedShape, typesLe, _, rowsKept, noneIff⟩ := exception_edge_fields excRun readyRows
+  obtain ⟨edgedShape, typesLe, _, rowsKept, noneIff, -⟩ :=
+    LiftReachableFrames.exception_edge_fields excRun readyRows
   have stackFull : ready.hstack.val ≠ [] := by
     intro empty
     have h := site.handlers.1
@@ -373,7 +378,7 @@ theorem bif_caught_site
     omega
   have freshD : ready.val_types.val.length ≤ d.val := by rw [dVal]; exact typesLe
   exact .bifImportCaught fetched srcsRead setup targetAt targetRead sameModule targetBuiltin sourceHandler
-    site.handlers.2.1 kindEq invoked (fun value _ =>
+    site.handlers.2.1 kindEq (lands setup targetAt) invoked (fun value _ =>
       ⟨s.frame.regs.write dst.beamSlot value, rfl,
         LiftPrimDispatchSites.FramePlacement.prim_write_successor (value := value) site doneT stopAt
           within dispatch nextIdx afterActive nextAt (by rw [nextIdx, skipZero]; exact nextPc) targetPcA dstRange
@@ -434,6 +439,12 @@ theorem bif_site (argsRead : EdgeArgsRead)
     (notApply : runtime.isApply m f values.length = false)
     (notTry : destLabel ≠ 0#u32 → LabelNotTry site destLabel) -- `LABEL-NOT-TRY` (LIFTHOP_OPEN)
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
+    -- `EDGE-LANDS` (LIFTHOP_OPEN): under an active handler, the caught call's exception edge lands
+    (lands : ∀ {handler : Handler} {outer : List Handler}, s.frame.handlers = handler :: outer →
+      ∀ {ready : State World} {events : Trace} {call : FullSsa.Term} {edge : LiftSsaExt.ExceptionTarget},
+        LiftBranchTrace.Prefix runtime program t ready events →
+        program.fetch ready.frame.point = some (.caughtCall call edge) →
+        EdgeLands core program s.frame ready.frame handler outer edge)
     {outcome : BifOutcome} {world : World} {bifTrace : Trace}
     (invoked : runtime.bifStep s.process.world s.currentModule m f values = (outcome, world, bifTrace))
     (totalSafe : ∀ e, FnLift.eff site.state site.bytecode = ok e → e.bif_total = true →
@@ -478,7 +489,7 @@ theorem bif_site (argsRead : EdgeArgsRead)
           exact ⟨rfl, handlers, site.handlers.2.1⟩
       | cons handler outer =>
         exact ⟨none, bif_caught_site setting codeFits site uncaught stopAt within found opcode split linked inRange dstRange
-          aliasFree fetched sources srcsRead width mfa plain partialCall nextPc targetBuiltin notApply handlers invoked⟩
+          aliasFree fetched sources srcsRead width mfa plain partialCall nextPc targetBuiltin notApply handlers (lands handlers) invoked⟩
     · obtain ⟨pc, rfl, failPc⟩ := failOf.2 zero
       exact ⟨_, .placed site (bif_trampoline_site argsRead setting codeFits site stopAt within found opcode split
         zero linked inRange dstRange aliasFree fetched failPc sources srcsRead width mfa plain partialCall nextPc

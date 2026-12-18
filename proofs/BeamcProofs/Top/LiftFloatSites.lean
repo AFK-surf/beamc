@@ -29,7 +29,6 @@ open BeamcProofs.Top.LiftHopGeneric
 open BeamcProofs.Top.LiftFloatRegs
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open BeamcProofs.Ssa (bind_eq_ok)
-open private exception_edge_fields from BeamcProofs.Sim.BeamToSsa.LiftDirectCallSites
 open private floatArith evalIndependent from BeamcProofs.Spec.FullPrim
 
 variable {World : Type}
@@ -398,7 +397,10 @@ theorem float_prim_site
           (FullSsa.Operand.read ready.frame.regs) = some values)
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
-    (safe : sop.eval runtime s.currentModule s.process values ≠ .malformed) :
+    (safe : sop.eval runtime s.currentModule s.process values ≠ .malformed)
+    -- `RAISE-LANDS` (LIFTHOP_OPEN): a raise under an active source handler lands
+    (lands : ∀ exc, LiftGuard.sourceStep runtime source s = s.raise exc →
+      RaiseLands runtime core program s t exc) :
     ∃ width, ContinuingSite runtime source program core s t width := by
   have projected := setting.links
   have fits := site.lifted.rows
@@ -440,7 +442,8 @@ theorem float_prim_site
     have r3 := writePost.2.2
     simp only [LiftEmissionGrowth.rows] at r0 r1 r2 r3
     omega
-  obtain ⟨edgedShape, typesLe, _, rowsKept, noneIff⟩ := exception_edge_fields excRun readyRows
+  obtain ⟨edgedShape, typesLe, _, rowsKept, noneIff, -⟩ :=
+    LiftReachableFrames.exception_edge_fields excRun readyRows
   obtain ⟨regsR, layR, curR, bendR, hstackR, litBaseR⟩ := mono.fields
   have readyActive : readState.cur = some site.current := curR.trans site.active
   obtain ⟨rowF, rowAtF, grownF⟩ := mono.row _ site.prefixAt
@@ -584,7 +587,7 @@ theorem float_prim_site
       simp only [reprocess] at evalT
       exact ⟨none, .raiseSite (LiftBranchTrace.RaiseSource.primitive fetched srcsRead outcome)
         (LiftBranchTrace.RaiseTarget.saved setup sourceClear site.handlers.2.1
-          (LiftBranchTrace.RaiseInstruction.primitive targetAtPc shape targetRead evalT))⟩
+          (LiftBranchTrace.RaiseInstruction.primitive targetAtPc shape targetRead evalT)) (lands _ (LiftBranchTrace.RaiseSource.primitive fetched srcsRead outcome).run)⟩
   | some old =>
     -- a handler is active
     obtain ⟨handler, outer, sourceHandler⟩ : ∃ handler outer, s.frame.handlers = handler :: outer := by
@@ -635,7 +638,7 @@ theorem float_prim_site
       simp only [reprocess] at evalT
       exact ⟨none, .raiseSite (LiftBranchTrace.RaiseSource.primitive fetched srcsRead outcome)
         (LiftBranchTrace.RaiseTarget.current setup sourceHandler site.handlers.2.1
-          (LiftBranchTrace.RaiseInstruction.caught caughtAt targetRead evalT) kindEq)⟩
+          (LiftBranchTrace.RaiseInstruction.caught caughtAt targetRead evalT) kindEq) (lands _ (LiftBranchTrace.RaiseSource.primitive fetched srcsRead outcome).run)⟩
 
 
 /-! ### The opcodes -/
@@ -665,7 +668,10 @@ theorem float_binary_site
       [.reg (2049 + a.val), .reg (2049 + b.val)] [2049 + r.val] none)))
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
-    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s') :
+    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s')
+    -- `RAISE-LANDS` (LIFTHOP_OPEN): a raise under an active source handler lands
+    (lands : ∀ exc, LiftGuard.sourceStep runtime source s = s.raise exc →
+      RaiseLands runtime core program s t exc) :
     ∃ width, ContinuingSite runtime source program core s t width := by
   obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
   obtain ⟨lowered, skipZero⟩ := LiftLiteral.float_dispatch_parts found opcode dispatch
@@ -680,7 +686,7 @@ theorem float_binary_site
   obtain ⟨y, sy, ty⟩ := read_f_agrees site.registers bRange bindR
   have srcsRead : [FullBeam.Src.reg (2049 + a.val), .reg (2049 + b.val)].mapM (FullBeam.Src.read s.frame.regs) =
       some [x, y] := by simp [FullBeam.Src.read, sx, sy]
-  exact float_prim_site setting codeFits site uncaught stopAt within dispatch skipZero
+  exact float_prim_site (lands := lands) setting codeFits site uncaught stopAt within dispatch skipZero
     (LiftReadPrefix.Mono.refl _ _) (LiftEmissionGrowth.grows_of_keeps fun _ held => held) rfl body rRange
     xNarrow yNarrow (lower_float_arith_of sameOp) (.inl ⟨fk, rfl⟩) fetched (values := [x, y]) srcsRead
     (no_reads site (by
@@ -709,7 +715,10 @@ theorem float_negate_site
       [.reg (2049 + a.val)] [2049 + r.val] none)))
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
-    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s') :
+    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s')
+    -- `RAISE-LANDS` (LIFTHOP_OPEN): a raise under an active source handler lands
+    (lands : ∀ exc, LiftGuard.sourceStep runtime source s = s.raise exc →
+      RaiseLands runtime core program s t exc) :
     ∃ width, ContinuingSite runtime source program core s t width := by
   obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
   obtain ⟨lowered, skipZero⟩ := LiftLiteral.float_dispatch_parts found opcode dispatch
@@ -720,7 +729,7 @@ theorem float_negate_site
   obtain ⟨x, sx, tx⟩ := read_f_agrees site.registers aRange bindL
   have srcsRead : [FullBeam.Src.reg (2049 + a.val)].mapM (FullBeam.Src.read s.frame.regs) = some [x] := by
     simp [FullBeam.Src.read, sx]
-  exact float_prim_site setting codeFits site uncaught stopAt within dispatch skipZero
+  exact float_prim_site (lands := lands) setting codeFits site uncaught stopAt within dispatch skipZero
     (LiftReadPrefix.Mono.refl _ _) (LiftEmissionGrowth.grows_of_keeps fun _ held => held) rfl body rRange
     xNarrow yNarrow (lower_float_arith_of (by simp [LiftSsaExt.prim, CoreToFullSsa.prim])) (.inr (.inl rfl))
     fetched (values := [x]) srcsRead
@@ -755,7 +764,10 @@ theorem float_convert_site
     (fetched : source.fetch s.frame.point = some (.reference (.exec .floatFromTerm [src] [2049 + r.val] none)))
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
-    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s') :
+    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s')
+    -- `RAISE-LANDS` (LIFTHOP_OPEN): a raise under an active source handler lands
+    (lands : ∀ exc, LiftGuard.sourceStep runtime source s = s.raise exc →
+      RaiseLands runtime core program s t exc) :
     ∃ width, ContinuingSite runtime source program core s t width := by
   have projected := setting.links
   have fits := site.lifted.rows
@@ -772,7 +784,7 @@ theorem float_convert_site
     congrArg (fun x => x.2.2.1) (LiftBoundsFields.Worker.read _ _ _ _ _ readRun)
   have srcsRead : [src].mapM (FullBeam.Src.read s.frame.regs) = some [x] := by
     rw [List.mapM_cons, value]; rfl
-  exact float_prim_site setting codeFits site uncaught stopAt within dispatch skipZero
+  exact float_prim_site (lands := lands) setting codeFits site uncaught stopAt within dispatch skipZero
     (LiftReadPrefix.read_mono readRun site.active) growsRead labelsR body rRange xNarrow yNarrow
     (lower_float_from_term_of fun old same _ _ caught => reference_no_handler (same ▸ projected)
       site.lifted.installed located caught)
