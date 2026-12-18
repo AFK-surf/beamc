@@ -31,7 +31,9 @@ open BeamcProofs.Top
 
 /-- **The structural facts of the selected program** the x86-64 native hop reads. -/
 structure SelFactsX86 (mach : BeamcCore.Mach.mach.PhysMachProgram) : Prop where
-  /-- Every function's parameter count fits the argument registers. -/
+  /-- Every function's parameter count fits the argument registers. Holds on the certified build;
+  **false on the CUT build as it is today** (the cut route accepts functions with more than 6
+  parameters, passed in ctx x words): to be relaxed, `CUT-NPARAMS`. -/
   nparams : ∀ (g : Nat) (fn : BeamcCore.Mach.mach.PhysMachFunction), mach.functions.val[g]? = some fn →
     fn.nparams.val ≤ Arch.x86.cArgs.length
   /-- The CSR mask roots of every safepoint, and a nonzero mask has a frame. -/
@@ -59,7 +61,9 @@ structure SelFactsX86 (mach : BeamcCore.Mach.mach.PhysMachProgram) : Prop where
     mach.functions.val[i]? = some f → f.ops.val[k]? = some (.LeaSym d sym) → d.val < 16
   /-- Frame depth along the program's ops. -/
   depth : ∀ {P : Prog}, P.funcs = mach.functions.val.map (·.ops.val) → ∃ dep, FrameDepth P dep
-  /-- No op writes a pinned register. -/
+  /-- No op writes a pinned register. Holds on the certified build; **false on the CUT build as it is
+  today** (a CUT program bumps the heap register after an inline allocation): to be relaxed to
+  `heap_bump_ok`'s bump within `room`, `CUT-HEAP-BUMP`. -/
   pinned : ∀ {P : Prog}, P.funcs = mach.functions.val.map (·.ops.val) → PinnedSafe pinnedX86 P
   /-- Indirect call / tail registers are GPRs. -/
   regLt : ∀ {P : Prog}, P.funcs = mach.functions.val.map (·.ops.val) →

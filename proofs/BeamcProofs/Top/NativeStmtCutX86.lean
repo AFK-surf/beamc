@@ -16,6 +16,14 @@ interfaces, and here they are the hop's premises:
 * `ahead : AheadX86 …`: the boot guard (`CUT-AHEAD`: Route B's boot relation `bootAt_cut`, kept along
   steps, with `GuardOb`).
 
+As written today `sf.pinned` (no op writes a pinned register) and `sf.nparams` (parameter count at
+most the argument registers) are **false for real CUT programs**: a function that bumps the heap
+register after an inline allocation, a function with 7 or more parameters (271 of the 2,499
+CUT-accepted functions on hello88). For those programs `nativeMachEv_x86_cut` is **vacuous**; the two
+fields are to be relaxed (`CUT-HEAP-BUMP`, `CUT-NPARAMS`), not proved; the named items, owners and times are in `SCOPE_VERIFY.jsonl`'s
+`SCOPE-CUTSWITCH` row (`CUT-NATIVE`). `thunks` has the certified theorem's text, but on a CUT object
+it trusts runtime rows the strict route never reaches (`CUT-RT-EVIDENCE`).
+
 Neither is proved for the CUT build yet; the certified build's `nativeMachEv_x86` gives both from its
 strict check and is unchanged in meaning.
 -/
