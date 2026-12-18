@@ -1786,10 +1786,26 @@ pub fn check_func_struct(
     if !jump_distance_ok(&fx.mf.ops, &fx.label_at) {
         return Err(CertReject { why: 63, row: 0 });
     }
-    if !register_class_ok(&fx) {
+    if !register_class_ok(&fx) || (!fx.a.lr && !float_neg_xmm(&fx.mf.ops)) {
         return Err(CertReject { why: 66, row: 0 });
     }
     Ok(())
+}
+
+/// Reason 66, the part `op_class_ok` leaves to the strict route's rows: on x86-64 every
+/// `FloatNeg` names XMM registers (`SelFactsX86.hfreg`).
+fn float_neg_xmm(ops: &[MachOp]) -> bool {
+    let mut k = 0;
+    let mut ok = true;
+    while k < ops.len() {
+        if let MachOp::FloatNeg { dst, src } = ops[k] {
+            if !(xmm(dst) && xmm(src)) {
+                ok = false;
+            }
+        }
+        k += 1;
+    }
+    ok
 }
 
 /// Reason 62, cut form (`PINNED-SAFE` but the heap top): no local op writes SP, `ctx` or the
