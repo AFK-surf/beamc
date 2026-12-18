@@ -440,8 +440,7 @@ def proc0 (w : W) : Proc W where
   off := fun _ => none
   bins := fun _ => none
   excTrace := []
-  mailbox := []
-  cursor := 0
+  mbox := {}
   dict := []
   peers := []
   pendingExit := none
