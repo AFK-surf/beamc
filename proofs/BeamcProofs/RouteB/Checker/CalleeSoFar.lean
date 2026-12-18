@@ -583,4 +583,105 @@ theorem edgeKeeps_tailInd {s t : State W} {f n : Nat} {m₁ m' : MState} {env : 
     rw [h0]
     exact hregs r (hcsr r hr)
 
+/-! ## Runtime calls that collect nothing
+
+A non-collecting runtime call (`rtCall` whose row resumes at the next op and does not collect) keeps
+`ctx`, SP, the frames, every CSR, every representation (`ReprKept`), the dictionary and the peers,
+and extends the mailbox (`RowSat`). It writes only its row's written slots; the premises place every
+word the caller sees outside them. -/
+
+/-- A location `frameLoc` gives for a register is that register (or a save slot). -/
+theorem frameLoc_reg_eq {u : State W} {j : Nat} {base : BitVec 64} {x : FLoc} {r : Nat}
+    (h : frameLoc arch prog u j base x = .reg r) : x = .reg r := by
+  cases x with
+  | slot off => simp [frameLoc] at h
+  | reg r' =>
+    simp only [frameLoc] at h
+    split at h
+    · cases h
+    · cases h; rfl
+
+/-- `WordsKeep` of a list extended at its end, under a view that keeps every representation. -/
+theorem wordsKeep_prefix {h h' : HeapView} {ws ws' : List (BitVec 64)}
+    (hp : ws'.take ws.length = ws) (hr : ∀ w v, FullRepr h w v → FullRepr h' w v) :
+    WordsKeep h h' ws ws' := by
+  have he : ws' = ws ++ ws'.drop ws.length := by
+    conv_lhs => rw [← List.take_append_drop ws.length ws']
+    rw [hp]
+  refine ⟨by rw [he]; simp, fun i w v hw r => ⟨w, ?_, hr _ _ r⟩⟩
+  have hi : i < ws.length := (List.getElem?_eq_some_iff.mp hw).1
+  rw [he, List.getElem?_append_left hi]; exact hw
+
+/-- **`EdgeKeeps` of a non-collecting runtime call** (row resuming at the next op). Premises: the
+caller's live stack, its roots' slots and the CSR save slots lie in the callee's live stack, aligned,
+outside the row's written slots (the rows write the callee's own outgoing slots only); the stack-limit
+bound (`StackLim`, the row's). -/
+theorem edgeKeeps_rtCall_nc {runtime : Runtime W} {signals : W → List BeamcProofs.Spec.FullVal → Option BeamcProofs.Spec.FullVal → W → Prop}
+    {s t t' : State W} {tr : Trace} {row : AbiRow}
+    (rs : RowSat arch abi prog runtime signals row t tr t')
+    (hnext : row.resumes = .next) (hnc : row.collects = false)
+    (hstk : ∀ a, InStack arch s a → a % 8 = 0 → InStack arch t a ∧ ¬ Written row t.m a)
+    (hrt : ∀ i x a, i ≤ s.frames.length → x ∈ rowAt prog s i → lvlLoc arch prog t 1 i x = .slot a →
+      InStack arch t a.toNat ∧ a.toNat % 8 = 0 ∧ ¬ Written row t.m a.toNat)
+    (hcr : ∀ i r, i ≤ s.frames.length → FLoc.reg r ∈ rowAt prog s i → r ∈ arch.csrs)
+    (hcs : ∀ r ∈ arch.csrs, ∀ a, frameLoc arch prog t 0 0 (.reg r) = .slot a →
+      InStack arch t a.toNat ∧ a.toNat % 8 = 0 ∧ ¬ Written row t.m a.toNat)
+    (hlim : StackLim abi t t') :
+    EdgeKeeps arch abi prog s t t' := by
+  obtain ⟨hres, -, -, hlo, -, -, -, -, hca, hcx, -, -, hstkR, hcoll, -⟩ := rs
+  have hres' : t'.m.pc = t.m.pc + 1 ∧ t'.func = t.func ∧ t'.frames = t.frames ∧
+      t'.entered = t.entered ∧ t'.m.regs arch.spReg = t.m.regs arch.spReg := by
+    revert hres; rw [hnext]; exact id
+  obtain ⟨-, hfn, hfr, hen, hsp⟩ := hres'
+  simp only [hnc, Bool.false_eq_true, ↓reduceIte] at hcoll
+  obtain ⟨hcsrk, -, hrk, hdict, hpeers, hmb⟩ := hcoll
+  have hfl := frameLoc_congr (prog := prog) hfr hen hfn hsp
+  have wk : ∀ a, InStack arch t a → a % 8 = 0 → ¬ Written row t.m a →
+      t'.m.mem.read64 (BitVec.ofNat 64 a) = t.m.mem.read64 (BitVec.ofNat 64 a) := by
+    intro a ha h8 hw
+    rcases hstkR hnext a ha h8 with h | h | ⟨h, -⟩
+    · exact absurd h hw
+    · exact h
+    · rw [hnc] at h; cases h
+  have wks : ∀ a : BitVec 64, InStack arch t a.toNat ∧ a.toNat % 8 = 0 ∧ ¬ Written row t.m a.toNat →
+      t'.m.mem.read64 a = t.m.mem.read64 a := by
+    intro a ⟨h1, h2, h3⟩
+    have := wk _ h1 h2 h3
+    rwa [BitVec.ofNat_toNat, BitVec.setWidth_eq] at this
+  have wkl : ∀ ws, WordsKeep (heapView arch prog t) (heapView arch prog t') ws ws :=
+    fun _ => ⟨le_refl _, fun _ w _ hw r => ⟨w, hw, hrk.1 _ _ r⟩⟩
+  refine ⟨hcx, hca, fun a ha h8 => .inl (wk a (hstk a ha h8).1 h8 (hstk a ha h8).2), ?_, ?_, ?_, hlim⟩
+  · intro i x v hi hx hr
+    have hll : lvlLoc arch prog t' 1 i x = lvlLoc arch prog t 1 i x := by
+      unfold lvlLoc; simp only [Nat.add_eq_zero_iff, Nat.one_ne_zero, and_false, ↓reduceIte, hfr]
+      exact hfl _ _ _
+    rw [hll]
+    refine hrk.1 _ _ ?_
+    revert hr
+    cases hl : lvlLoc arch prog t 1 i x with
+    | slot a =>
+      intro hr
+      show FullRepr _ (t'.m.mem.read64 a) v
+      rw [wks a (hrt i x a hi hx hl)]; exact hr
+    | reg r =>
+      intro hr
+      have hx' : x = .reg r := by
+        unfold lvlLoc at hl
+        simp only [Nat.add_eq_zero_iff, Nat.one_ne_zero, and_false, ↓reduceIte] at hl
+        exact frameLoc_reg_eq hl
+      subst hx'
+      show FullRepr _ (t'.m.regs r) v
+      rw [hcsrk r (hcr i r hi hx)]; exact hr
+  · refine ⟨wordsKeep_prefix hmb hrk.1, ?_, ?_, ?_⟩
+    · rw [hdict]; exact wkl _
+    · rw [hdict]; exact wkl _
+    · rw [hpeers]; exact wkl _
+  · intro r hr _
+    unfold homeCsr; rw [hfl]
+    cases hl : frameLoc arch prog t 0 0 (.reg r) with
+    | slot a => exact wks a (hcs r hr a hl)
+    | reg r' =>
+      cases frameLoc_reg_eq hl
+      exact hcsrk r hr
+
 end BeamcProofs.RouteB.Checker.CalleeSoFar
