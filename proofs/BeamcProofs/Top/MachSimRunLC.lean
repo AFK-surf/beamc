@@ -96,6 +96,7 @@ theorem inFrame_of_run {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSs
     ∀ g, RootsInFrame i.arch i.prog g := by
   obtain ⟨_, _, _, cs, _, _⟩ := run
   have cert := certified_certifiedMode
+  have linear := cutSwitch_certifiedMode
   have vals := inst.vals
   have atoms := atomsEq_of_compileSpec cs cert
   have table' : BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.OtpBifTableN link
@@ -104,7 +105,7 @@ theorem inFrame_of_run {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSs
       simp [alloc.vec.Vec.deref, lowOf, loweredProgram]
     rw [e0, atoms.2.2]
     exact table
-  have pc := progChecked_of_compileSpec cs cert vals built table'
+  have pc := progChecked_of_compileSpec cs cert linear vals built table'
   rw [← inst.arch] at pc
   intro g
   by_cases hg : g < i.prog.funcs.length

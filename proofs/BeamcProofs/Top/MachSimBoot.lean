@@ -51,27 +51,28 @@ theorem machBoot_wiring {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullS
           BootOk i.arch i.abi i.prog s0 fc process call.args ∧ point = ⟨fc.modAtom, fc.base⟩ := by
   obtain ⟨_, _, _, cs, _, _⟩ := run
   have cert := certified_certifiedMode
+  have linear := cutSwitch_certifiedMode
   have vals := inst.vals
-  have mirror := strictMirror_of_compileSpec cs cert vals
-  obtain ⟨_mc, -, strict⟩ := cs.strictChecked cert
+  have mirror := strictMirror_of_compileSpec cs cert linear vals
+  obtain ⟨_mc, -, strict⟩ := cs.strictChecked cert linear
   have atoms := atomsEq_of_compileSpec cs cert
   have table' : OtpBifTableN link (alloc.vec.Vec.deref (lowOf st).atom_table).val := by
     have e0 : (alloc.vec.Vec.deref (lowOf st).atom_table).val = st.optimized.atom_table.val := by
       simp [alloc.vec.Vec.deref, lowOf, loweredProgram]
     rw [e0, atoms.2.2]
     exact table
-  have pc := progChecked_of_compileSpec cs cert vals built table'
+  have pc := progChecked_of_compileSpec cs cert linear vals built table'
   rw [← inst.arch] at pc
   have chk := checked_of_prog (W := W) (exportOf := i.exportOf) built pc
   have terms := certOf_entryParamsTerm mirror (lowOf st)
-    (entryTerm_of_compileSpec cs cert (fun h _ hg => CertBridge.entryParamsTerm_of_strict h hg))
+    (entryTerm_of_compileSpec cs cert linear (fun h _ hg => CertBridge.entryParamsTerm_of_strict h hg))
   refine ⟨certOf mirror (lowOf st), inst.abi ▸ chk, ?_⟩
   intro call process s0 boot point entered
   obtain ⟨g, hg, init⟩ := boot.init
   have hlt := machFuncOfExport_lt hg
   have hfc0 := certOf_at mirror (lowOf st) hlt
   obtain ⟨hpt, count⟩ := entryLink_of_compileSpec cs mirror cs.functionIds
-    (selId_of_compileSpec cs cert) (CertBridge.exportArity_of_strict strict) ⟨_, built⟩ entered hg hfc0
+    (selId_of_compileSpec cs cert linear) (CertBridge.exportArity_of_strict strict) ⟨_, built⟩ entered hg hfc0
   refine ⟨g, _, init, ?_,
     bootOk_of_entryParamsTerm (terms g _ hfc0) count (accepted_of_entry entered) boot.argsRepr_reg
       boot.world boot.mailbox, hpt⟩

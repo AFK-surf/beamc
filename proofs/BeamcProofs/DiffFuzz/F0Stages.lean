@@ -29,7 +29,8 @@ def witness : BeamcCore.Opt.witness.ProgramWitness :=
   { type_hints := alloc.vec.Vec.new _, inline_sites := alloc.vec.Vec.new _,
     escape_hints := alloc.vec.Vec.new _, regalloc := alloc.vec.Vec.new _,
     value_facts := alloc.vec.Vec.new _, sroa_returns := alloc.vec.Vec.new _,
-    noescape_params := alloc.vec.Vec.new _ }
+    noescape_params := alloc.vec.Vec.new _,
+    cut_certs := alloc.vec.Vec.new _ }
 
 def slice {α : Type} (l : List α) : Slice α :=
   if h : l.length ≤ Usize.max then Slice.from l h else Slice.from [] (by simp)

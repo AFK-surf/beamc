@@ -90,7 +90,7 @@ def rawF0 : List (Slice Std.U8) :=
 
 /-- The default witness (no oracle). -/
 def witnessF0 : BeamcCore.Opt.witness.ProgramWitness :=
-  (_root_.BeamcCore.Opt.witness.ProgramWitness.mk (vec []) (vec []) (vec []) (vec []) (vec []) (vec []) (vec []))
+  (_root_.BeamcCore.Opt.witness.ProgramWitness.mk (vec []) (vec []) (vec []) (vec []) (vec []) (vec []) (vec []) (vec []))
 
 /-- `extra_external` of the Rust run (not extracted). -/
 def extraF0 : alloc.vec.Vec BeamcCore.Opt.ssa.FuncId :=

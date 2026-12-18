@@ -53,7 +53,7 @@ def maxFn : BeamcCore.Opt.ssa.SsaFunction where
       term := .Return (vec [(0#u32 : Std.U32)]) }]
   val_types := vec [.I64, .I64, .Bool]
 
-def contract : certfmt.ContractExt where
+def contract : BeamcCore.Opt.certfmt.ContractExt where
   copies := vec []
   claims := vec []
   pending := vec []
@@ -64,9 +64,9 @@ def contract : certfmt.ContractExt where
   mach_locs := vec [(.Reg 0#u32, .Val 1#u8 (.Val 0#u32)), (.Reg 1#u32, .Val 1#u8 (.Val 1#u32)),
     (.Reg 3#u32, .EntryWord 3#u32), (.Reg 5#u32, .EntryWord 5#u32), (.Reg 12#u32, .EntryWord 12#u32)]
 
-def decision : certfmt.Decision := .FromTgtWord 1#u32 6#u16 0#u32 0#u32
+def decision : BeamcCore.Opt.certfmt.Decision := .FromTgtWord 1#u32 6#u16 0#u32 0#u32
 
-def pathExt : certfmt.PathExt where
+def pathExt : BeamcCore.Opt.certfmt.PathExt where
   pairs := vec []
   decisions := vec [decision]
   tgt_decisions := vec []
@@ -74,14 +74,14 @@ def pathExt : certfmt.PathExt where
   word_premises := vec []
   derive_steps := vec []
 
-def pathCert (arm tb : Std.U32) : opt_verify.cut.PathCert where
+def pathCert (arm tb : Std.U32) : BeamcCore.Opt.opt_verify.cut.PathCert where
   g_blocks := vec [0#u32]
   g_arms := vec [arm]
   f_blocks := vec [0#u32, tb]
   f_arms := vec [arm, 0#u32]
   «end» := .Exit
 
-def maxCert : certfmt.Cert where
+def maxCert : BeamcCore.Opt.certfmt.Cert where
   cut := {
     cuts := vec [(0#u32, 0#u32)]
     paths := vec [pathCert 0#u32 1#u32, pathCert 1#u32 2#u32]

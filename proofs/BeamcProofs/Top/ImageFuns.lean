@@ -328,7 +328,7 @@ theorem sel_header {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
     (g : Nat) (mf : BeamcCore.Mach.mach.PhysMachFunction) (hmf : st.mach.functions.val[g]? = some mf) :
     g < 4294967271 ∧ ∃ lf, st.low.functions.val[g]? = some lf ∧ mf.id = lf.ssa.id ∧
       mf.arity = lf.ssa.arity := by
-  obtain ⟨mc, -, strict⟩ := spec.strictChecked certified_certifiedMode
+  obtain ⟨mc, -, strict⟩ := spec.strictChecked certified_certifiedMode cutSwitch_certifiedMode
   obtain ⟨hbound, hlen, -, acc⟩ := BeamcProofs.Sim.F0.CertBridge.check_program_strict_ok strict
   obtain ⟨hg, hgv⟩ := List.getElem?_eq_some_iff.mp hmf
   obtain ⟨i, hi⟩ : ∃ i : Usize, i.val = g := ⟨⟨BitVec.ofNat _ g⟩, by

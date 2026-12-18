@@ -241,6 +241,9 @@ jobs:
       - name: Boxed-layout SSOT gate (beamrt)
         if: steps.check-paths.outputs.skip != 'true'
         run: bash scripts/check-beamrt-ssot.sh
+      - name: CUT-SWITCH is set only in tests (beamc-core)
+        if: steps.check-paths.outputs.skip != 'true'
+        run: bash scripts/check-cut-switch-unset.sh
       - name: Test CI main reuse planner
         if: steps.check-paths.outputs.skip != 'true'
         run: python3 -m unittest -v scripts/test-ci-main-reuse.py scripts/test-ci-cargo-mtime.py scripts/test-ci-extract-inputs.py
@@ -513,7 +516,7 @@ jobs:
               # beamc-driver depends on beamc-oracle), scripts only other jobs or workflows run,
               # and the MachEv probe.
               crates/beamc-core/tests/*|crates/beamc-oracle/tests/*|crates/beamc-wasm-abi/tests/*) ;;
-              scripts/ci-main-reuse.py|scripts/test-ci-main-reuse.py|scripts/test-ci-cargo-mtime.py|scripts/check-beamrt-ssot.sh|scripts/ci-prune-cargo-target.sh|scripts/pr-conflict-dispatch.py) ;;
+              scripts/ci-main-reuse.py|scripts/test-ci-main-reuse.py|scripts/test-ci-cargo-mtime.py|scripts/check-beamrt-ssot.sh|scripts/check-cut-switch-unset.sh|scripts/ci-prune-cargo-target.sh|scripts/pr-conflict-dispatch.py) ;;
               tools/machev-probe/*|.github/workflows/machev-probe.yml) ;;
               crates/*|scripts/*|examples/*|js/*|Cargo.*|.github/workflows/ci.yml) exit 0 ;;
               proofs/*|docs/*|*.md|.github/workflows/release.yml|.github/workflows/crater.yml|.github/workflows/bench.yml) ;;

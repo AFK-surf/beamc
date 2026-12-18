@@ -208,6 +208,7 @@ pub fn plan_with_pre(
         value_facts,
         sroa_returns,
         noescape_params,
+        cut_certs: Vec::new(),
     }
 }
 
