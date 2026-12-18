@@ -16,7 +16,10 @@ simulation. As on the certified build (`compose_all` / `compose_x86_first`), it 
   whole-program instance (each function's `cutChecked X_f`, `X_f` built from `cert.funcs f`,
   `BOOT-FCLINK`; its boot G7's `bootAt_cut`).
 
-`composeCut_of` proves `Stmt.composeCut` from these three premises; each is a named row of
+`composeCut_of` proves `Stmt.composeCut` from these three premises. `hsel` quantifies over every CUT
+run, and as written today `SelFactsX86` is false for a run containing a function that bumps the heap
+register or one with 7 or more parameters (both occur on hello88): so **`composeCut_of` cannot be
+applied until `CUT-HEAP-BUMP` and `CUT-NPARAMS` relax `SelFactsX86`**. Each premise is a named row of
 `SCOPE-CUTSWITCH` (`scoreboard/SCOPE_VERIFY.jsonl`, `RouteB/Checker/RULES.md`), and this theorem is not
 Ready while any is open. `CUT-SELHOP` is stated here as `compose_x86_first`'s `mach` input, which
 #1663's line supplies once it is on the same base as `Top/`.
