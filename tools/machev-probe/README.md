@@ -122,6 +122,25 @@ native I/O server, and a `{put_chars, unicode, xuser, chars, Args}` request make
 `xuser:chars/1` through `beamrt_call_xentry` from `stdio::user_entry`; `xcheck.py --expect user_entry`
 checks that entry with the same clauses (`U-LOAD-USER-ENTRY`).
 
+**Literal data** (`linkdata.py`, on the same `otpboot.exe`; it closed `LINK-DATA-PROBE`, and it measures
+B3's `LIT-AREA-LOADED`). `xrun.sh` links the image through `ld-map.sh` (the linker beamc picks
+itself, `cc -fuse-ld=lld` when `ld.lld` is on `PATH`, plus `-Wl,-Map` and a copy of beamc's object
+as linked) and has the driver write the literal areas as the checker's `lits::decode` reads them
+(`BEAMC_DUMP_LITERAL_AREAS`, at the compiled image before the entry glue). Under gdb, stopped at the
+first `beamrt_call_xentry` (the runtime has started):
+- **LINK-DATA** (`TCB-LINK-DATA`, `NativeModel.LinkData`): every `beamc_lit_<n>` of the object is at
+  the map's address of its input section (`.rodata`, or `.bss.beamc_literals`) plus its `st_value`
+  plus the load bias; the object's `.rodata` bytes are at that address, every 8-byte word no
+  relocation covers. Red when either section has no literal symbol (nothing measured,
+  LINK-DATA-NONDEGENERATE).
+- **LIT-AREA-LOADED**: the words at `&beamc_pure_literals + 8i` are `ro[i]`, and at
+  `&beamc_literal_storage + 8i` `storage[i]`: an immediate as it is, a reference as its place's
+  address (`readonly`: the read-only area, else storage) plus its offset (tag included).
+`otpboot.exe` is a production build: a certified build links no extra linker input and accepts no
+`BEAMC_` variable, and its literals are refused today (`SCOPE_REJECT` cert-69). The literal areas'
+layout and the runtime's initialisation of them are the same in both builds; the linker is lld in
+both when `ld.lld` is on `PATH` (the certified build runs the baked `ld.lld` through clang).
+
 ## Nested-binary collection check (`gcrun.sh`)
 
 `Relocated` (RT-COLLECT-CONTRACT (II)) says every root represents the same value after a
