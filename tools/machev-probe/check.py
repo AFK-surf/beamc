@@ -138,6 +138,58 @@ def c21_check(e, stats, add_fail):
                 continue
             stats[(c, "c21-kept")] += 1
 
+C5_EXC = ("excReason", "excTrace")
+
+def c5_relocated_check(e, fields, stats, add_fail):
+    """C5 Relocated (R-GC-1) for the ctx exception fields of a collecting row: probe.py fingerprints
+    `excReason` / `excTrace` as terms at the call and at its return. Moved: the same term (counted,
+    `~` fingerprints separately: compared by kind and size only); changed: red; readable before and
+    not after: red (C21's dangling-pointer test); not moved after a collection of this process: a
+    boxed word still pointing into the evacuated block is red (stale root, as C21)."""
+    c = e["callee"]
+    pre, post = e["pre"].get("c5") or {}, e["post"].get("c5") or {}
+    collected = e["post"].get("c5_collected")
+    hb, hb_post = e["pre"].get("c5_heap"), e["post"].get("c5_heap")
+    for f in fields:
+        p5, q5 = pre.get(f), post.get(f)
+        if not p5 or not q5:
+            stats[(c, "c5-unread:" + f)] += 1
+            continue
+        w0, w1 = p5["word"], q5["word"]
+        boxed = w0 & 3 in (1, 2)
+        if collected and boxed:
+            stats[(c, "c5-boxed-collected:" + f)] += 1
+        if p5["fp"] is not None and q5["fp"] is None:
+            add_fail("C5 ctxFrame-relocatable (readable before, not after)", "%s %#x -> %#x" % (f, w0, w1))
+            continue
+        if p5["fp"] is None:
+            if w0 != w1:
+                add_fail("C5 ctxFrame-relocatable (v2: collects; not fingerprinted)", "%s %#x -> %#x" % (f, w0, w1))
+            else:
+                stats[(c, "c5-undecided:" + f)] += 1
+            continue
+        if p5["fp"] != q5["fp"]:
+            add_fail("C5 ctxFrame-relocatable (term changed)", "%s %#x -> %#x" % (f, w0, w1))
+            continue
+        if w0 != w1:
+            stats[(c, "c5-relocated:" + f)] += 1
+            if p5["fp"].endswith("~"):
+                stats[(c, "c5-relocated-weak:" + f)] += 1
+            continue
+        if collected and boxed:
+            if not hb:
+                stats[(c, "c5-undecided:" + f)] += 1
+                continue
+            (ylo, yhi), old = hb
+            old_post = hb_post[1] if hb_post else None
+            in_young = ylo <= w0 < yhi
+            in_old = old is not None and old != old_post and old[0] <= w0 < old[1]
+            if in_young or in_old:
+                add_fail("C5 ctxFrame-relocatable (stale)", "%s %#x still points into the %s block a collection evacuated" %
+                         (f, w0, "young" if in_young else "old"))
+                continue
+            stats[(c, "c5-kept:" + f)] += 1
+
 def atom_names(path):
     """The program's static atom table (`beamc_atom_table`, extracted from the executable by
     run.sh), in the three layouts `beamrt::program::read_atoms` reads: header (count, extra);
@@ -659,11 +711,15 @@ def main():
             if f in row["ctxWrites"]:
                 continue
             if cw(ca, f) != cw(cb, f):
+                if row["collects"] and f in C5_EXC:
+                    continue  # c5_relocated_check below, moved or not
                 if row["collects"] and f in relocatable:
                     fail("C5 ctxFrame-relocatable (collects; Relocated is v2)",
                          "%s %#x -> %#x" % (f, cw(ca, f), cw(cb, f)))
                 else:
                     fail("C5 ctxFrame", "%s %#x -> %#x" % (f, cw(ca, f), cw(cb, f)))
+        if row["collects"]:
+            c5_relocated_check(e, [f for f in C5_EXC if f in off and f not in row["ctxWrites"]], stats, fail)
         # C6
         if row["sem"] == "raise":
             cls, rsn = a[args[1]], a[args[2]]
@@ -827,6 +883,12 @@ def main():
     c21 = lambda k: sum(v for (c, kk), v in stats.items() if kk == k)
     print("- C21 roots checked: stack slots %d (at a call that collected %d), CSR roots held in their register %d (at a call that collected %d); moved %d, kept outside the evacuated block %d, undecided %d; raw heap pointers / match bases not compared %d; calls whose frame chain went past %d frames (deeper roots not checked) %d" %
           (c21("c21-slots"), c21("c21-slots-collected"), c21("c21-regs"), c21("c21-regs-collected"), c21("c21-moved"), c21("c21-kept"), c21("c21-undecided"), c21("c21-other"), 4096, c21("c21-truncated")))
+    c5k = lambda c, k, f: stats[(c, "c5-%s:%s" % (k, f))]
+    c5c = sorted(set((c, k.split(":", 1)[1]) for (c, k) in stats if k.startswith("c5-")))
+    print("- C5 relocated ctx fields of collecting rows (term fingerprint at the call and the return): %s" %
+          ("; ".join("%s %s: boxed at a call that collected %d, moved same term %d (of them weak %d), kept outside the evacuated block %d, undecided %d, unread %d" %
+                     (c, f, c5k(c, "boxed-collected", f), c5k(c, "relocated", f), c5k(c, "relocated-weak", f),
+                      c5k(c, "kept", f), c5k(c, "undecided", f), c5k(c, "unread", f)) for c, f in c5c) or "none"))
     print("- ROWPRE-NONDEGENERATE witnesses (applyMfa: RowSem pre holds and the call returned through beamc_xret): %d" %
           stats[("rowpre", "witness")])
     print("- C10 restores checked %d (undecided %d, slot reused by then %d, frames left another way %d)" % (stats[("c10-restore", "n")], stats[("c10-restore", "undecided")], stats[("c10-restore", "slot reused")], abandoned))

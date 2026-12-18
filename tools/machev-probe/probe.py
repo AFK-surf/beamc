@@ -695,6 +695,13 @@ class Ret(gdb.Breakpoint):
             # a process has at most one Spec call in flight, so its ctx alone pairs it
             if r15 == s["regs"]["r15"] and (rsp == s["regs"]["rsp"] or sym in SPEC_ROWS):
                 del lst[i]
+                if pre.get("c5") and s["ctx"]:
+                    ctx = bytes.fromhex(s["ctx"])
+                    s["c5"] = {f: {"word": struct.unpack_from("<Q", ctx, CTXOFF[f])[0],
+                                   "fp": fingerprint(struct.unpack_from("<Q", ctx, CTXOFF[f])[0])}
+                               for f in pre["c5"]}
+                    s["c5_collected"] = gc_hits.get(s["regs"]["r15"], 0) > pre.get("c5_gc", 0)
+                    s["c5_heap"] = heap_bounds(s["regs"]["r15"])
                 if pre.get("c21r"):
                     s["c21r"] = [{"word": s["regs"][CSR_REGS[c["csr"]]], "fp": fingerprint(s["regs"][CSR_REGS[c["csr"]]])} for c in pre["c21r"]]
                 if pre.get("c21") or pre.get("c21r"):
@@ -857,6 +864,14 @@ class Entry(gdb.Breakpoint):
         purge_restores(rsp, s["regs"]["r15"])
         s["xextra"] = xextra_state(s["regs"]["r15"])
         if self.callee in COLLECTING:
+            # C5 relocated: the ctx exception fields a collection may move, compared as terms
+            if s["ctx"]:
+                ctx = bytes.fromhex(s["ctx"])
+                s["c5"] = {f: {"word": struct.unpack_from("<Q", ctx, CTXOFF[f])[0],
+                               "fp": fingerprint(struct.unpack_from("<Q", ctx, CTXOFF[f])[0])}
+                           for f in ("excReason", "excTrace")}
+                s["c5_heap"] = heap_bounds(s["regs"]["r15"])
+                s["c5_gc"] = gc_hits.get(s["regs"]["r15"], 0)
             sp0 = rsp
             slots = stack_slot_roots(ra, lambda o: rd64(sp0 + o), 8)
             if slots:

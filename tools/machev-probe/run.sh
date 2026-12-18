@@ -29,6 +29,7 @@ fi
 # C16 / C17 negative control on recorded events (no gdb, seconds)
 python3 "$here/test_fun_check.py"
 python3 "$here/test_c18_check.py"
+python3 "$here/test_c5_check.py"
 beamc=$target/release/beamc
 rt=$rt_target/runtime/libbeamrt.a
 erlc -o "$out" "$here/sfrows.erl"
