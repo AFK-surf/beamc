@@ -697,7 +697,7 @@ theorem folded_exports_builtin {core : BeamcCore.Opt.ssa.SsaProgram} (real : Rea
         simp only [Prod.mk.injEq] at e
         obtain ⟨-, rfl, -⟩ := e
         split
-        · rw [if_pos builtin]
+        · simp [builtin]
         · exact LiftGuard.projectSource_exports_builtin sourceRun builtin
       · cases prepared
   · cases projects

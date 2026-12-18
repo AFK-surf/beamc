@@ -299,7 +299,7 @@ theorem entries_with (b : Nat → Nat → Nat → Bool)
         (if (linkWith b).builtin 31 f a then .builtin else .undefined)
       else (srcWith b).tables.exports 31 f a := ex
   obtain ⟨e1, e2, e3⟩ := srcWith_entries b own
-  have names : ∀ i, (linkWith b).names[i]? = F0.RunData.stF0.core.atom_table.val[i]? := fun _ => rfl
+  have names : ∀ i : Nat, (linkWith b).names[i]? = F0.RunData.stF0.core.atom_table.val[i]? := fun _ => rfl
   have n31 : (linkWith b).names[31]? = some "f0" := by rw [names]; decide
   have n32 : (linkWith b).names[32]? = some "f" := by rw [names]; decide
   have n33 : (linkWith b).names[33]? = some "module_info" := by rw [names]; decide
