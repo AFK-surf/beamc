@@ -6,4 +6,9 @@ license.workspace = true
 
 # ZERO external dependencies: beamc-core is #![no_std] + alloc + #![forbid(unsafe_code)]
 # so Charon + Aeneas extracts it cleanly to Lean 4 with zero stubs.
+[features]
+# `objlits::snapshot_for_test`: the literal snapshot of a non-certified image, for beamc-driver's
+# object tests only (its dev-dependency turns this on; production builds never do).
+test-snapshot = []
+
 [dependencies]

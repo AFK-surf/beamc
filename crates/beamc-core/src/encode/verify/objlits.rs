@@ -39,11 +39,12 @@ pub struct LitSnapshot {
     places: Vec<Option<LitAt>>,
 }
 
-/// The literal snapshot of `img`, the image core returned (`lits::check` checked it), taken
-/// before the driver adds startup glue or prunes symbols. The area header's relocations are
+/// The literal snapshot of `img`, the image core returned (`lits::check` checked it), taken by
+/// `compile_program_certified` (`CertifiedProgram::literals`) before the driver adds startup glue
+/// or prunes symbols. Crate-private: a caller holds only the snapshot the certified entry returned. The area header's relocations are
 /// checked as on the object (`header_relocs_ok`): on core's image they are all of `.relro`'s
 /// (`lits::check`), the snapshot only records what the object must match.
-pub fn snapshot(img: &CompiledProgram) -> Result<LitSnapshot, CompileError> {
+pub(crate) fn snapshot(img: &CompiledProgram) -> Result<LitSnapshot, CompileError> {
     area_symbols(img)?;
     let d = decode_areas(img)?;
     if !header_relocs_ok(img, d.header, d.header_size) {
@@ -53,7 +54,16 @@ pub fn snapshot(img: &CompiledProgram) -> Result<LitSnapshot, CompileError> {
     Ok(LitSnapshot { areas: d.areas, header_size: d.header_size, literal_bss_size: img.literal_bss_size, places })
 }
 
-/// The written object `obj` holds the snapshot's literal areas and literal symbols. The check
+/// `snapshot` of an image that is not a certified build's, for the object tests of programs the
+/// certified build refuses (`test-snapshot` feature: only beamc-driver's dev-dependency turns it
+/// on, so no production build has it).
+#[cfg(feature = "test-snapshot")]
+#[doc(hidden)]
+pub fn snapshot_for_test(img: &CompiledProgram) -> Result<LitSnapshot, CompileError> {
+    snapshot(img)
+}
+
+/// The written object bytes `obj` hold the snapshot's literal areas and literal symbols. The check
 /// reads ELF64 objects only: any other object (a Mach-O one included) is rejected. Only a
 /// certified build runs it, and that build accepts only linux-x86_64 (`certified_target`).
 pub fn verify_object_literals(snap: &LitSnapshot, obj: &[u8]) -> Result<(), CompileError> {

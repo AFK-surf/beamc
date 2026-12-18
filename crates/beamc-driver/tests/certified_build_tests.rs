@@ -9,25 +9,26 @@ use beamc_driver::{cas::Cas, target::BuildTarget, wasm, Bundle, Timings};
 use std::path::Path;
 
 fn driver(refs: &[&[u8]], oracle: bool) -> Result<Vec<u8>, String> {
-    let p = beamc_driver::compile_beams(refs, Target::LinuxX86_64, oracle)
+    let built = beamc_driver::compile_beams_timed(refs, Target::LinuxX86_64, oracle, None, &mut Timings::default())
         .map_err(|e| format!("{e:?}"))?;
-    let snap = beamc_driver::literal_snapshot(&p)?;
-    beamc_driver::write_object_with(&p, snap.as_ref())
+    beamc_driver::write_object_with(&built.program, built.literals.as_ref().map(beamc_driver::CertifiedLiterals::get))
 }
 
 /// The reference: core `compile_program_certified` on uncompressed inputs already in
 /// canonical module order (`Err`: the stage that refused the program).
 fn core(raws: &[&[u8]], oracle: bool) -> Result<Vec<u8>, String> {
-    core_program(raws, oracle)
-        .map(|p| {
-            let snap = beamc_driver::literal_snapshot(&p).unwrap();
-            beamc_driver::write_object_with(&p, snap.as_ref()).unwrap()
-        })
+    core_certified(raws, oracle)
+        .map(|c| beamc_driver::write_object_with(&c.program, Some(&c.literals)).unwrap())
         .map_err(str::to_string)
 }
 
 /// Core's certified program itself (`Err`: the stage that refused it).
 fn core_program(raws: &[&[u8]], oracle: bool) -> Result<beamc_core::encode::CompiledProgram, &'static str> {
+    core_certified(raws, oracle).map(|c| c.program)
+}
+
+/// Core's certified build: the program and its literal snapshot (`Err`: the stage that refused it).
+fn core_certified(raws: &[&[u8]], oracle: bool) -> Result<beamc_core::CertifiedProgram, &'static str> {
     let w = if oracle {
         let beam = BeamProgram { modules: raws.iter().map(|r| decode_module(r).unwrap()).collect() };
         let ssa = beamc_core::ssa::lift_program(&beam).unwrap();

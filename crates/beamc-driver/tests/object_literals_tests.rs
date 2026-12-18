@@ -1,12 +1,13 @@
 //! `LIT-SYMS-POST-GLUE`: a certified `write_object_with` checks the literal areas and literal
 //! symbols of the written object (`objfile::data_view`) against the snapshot of the image as
-//! compiled (`objlits::snapshot`, before startup glue and symbol pruning). The object as written
+//! compiled (`objlits::snapshot`, before startup glue and symbol pruning; here
+//! `snapshot_for_test`, as the fixtures are programs the certified build refuses). The object as written
 //! passes; each way of making the linked program read a literal other than the image's is
 //! rejected. One test: programs are compiled first, then objects are written with the
 //! process-wide certified switch on (a certified build writes the literal stream as encoded).
 
 use beamc_core::encode::verify::objfile::data_view;
-use beamc_core::encode::verify::objlits::{snapshot, verify_object_literals, LitSnapshot};
+use beamc_core::encode::verify::objlits::{snapshot_for_test as snapshot, verify_object_literals, LitSnapshot};
 use beamc_core::encode::CompiledProgram;
 use beamc_core::Target;
 use std::path::Path;
