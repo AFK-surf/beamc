@@ -3769,7 +3769,7 @@ mod path_check {
             SsaInstr::MakeFun { dst, .. } => Some(*dst),
             // An admitted query primitive with one result and no failure edge (`B_PRIM`).
             SsaInstr::Prim { dsts, op, fail: None, .. } => {
-                match prim_query_code(op) {
+                match prim_query_key(op) {
                     Some(_) => {
                         if dsts.len() == 1 {
                             Some(dsts[0])
@@ -3799,15 +3799,15 @@ mod path_check {
     pub const B_MAKE_FUN: u32 = 6;
     pub const B_PRIM: u32 = 7;
 
-    /// The serialized opcode of `op` when it is an admitted `Query` primitive
-    /// (`mach_verify::linear::table::ADMITTED_PRIMS`): a `CallRt Prim` the E2 producer pairs
-    /// with a `B_PRIM` barrier (T14, `RtResult::PrimDispatch`).
-    pub fn prim_query_code(op: &crate::ssa::PrimOp) -> Option<u32> {
-        let mut scratch = Vec::new();
-        let code = crate::encode::serialize_prim(op, &mut scratch);
+    /// The pairing key of `op` (`encode::prim_key`: its serialized opcode, then its payload)
+    /// when it is an admitted `Query` primitive (`mach_verify::linear::table::ADMITTED_PRIMS`):
+    /// a `CallRt Prim` the E2 producer pairs with a `B_PRIM` barrier of the same key (T14,
+    /// `RtResult::PrimDispatch`).
+    pub fn prim_query_key(op: &crate::ssa::PrimOp) -> Option<Vec<u64>> {
+        let (code, key) = crate::encode::prim_key(op);
         match crate::mach_verify::linear::table::prim_row(code) {
             Some(r) => match r.result {
-                crate::mach_verify::linear::table::PrimResult::Query => Some(code),
+                crate::mach_verify::linear::table::PrimResult::Query => Some(key),
             },
             None => None,
         }
@@ -3983,12 +3983,8 @@ mod path_check {
                 if dsts.len() != 1 {
                     return None;
                 }
-                match prim_query_code(op) {
-                    Some(code) => {
-                        let mut imm = Vec::new();
-                        imm.push(code as u64);
-                        Some((B_PRIM, imm, args.clone()))
-                    }
+                match prim_query_key(op) {
+                    Some(imm) => Some((B_PRIM, imm, args.clone())),
                     None => None,
                 }
             }

@@ -1906,6 +1906,25 @@ pub(super) fn payload_free_prim_opcode(op: &PrimOp) -> Option<u32> {
     }
 }
 
+/// The pairing key of primitive `op` (T14, `B_PRIM`): its serialized opcode, then each payload
+/// byte [`serialize_prim`] writes, one word per byte. The E2 producer (`segprod::rt_row_call`,
+/// from the `PrimDesc` before a `CallRt Prim`) and the source side
+/// (`certcheck_mach::path_check::prim_query_key`) both key a primitive call by it, so two
+/// primitives pair only when their whole descriptor is equal (`TypeTest(is_atom)` never pairs
+/// with `TypeTest(is_integer)`). Returns the opcode too (the `ADMITTED_PRIMS` lookup key).
+pub fn prim_key(op: &PrimOp) -> (u32, Vec<u64>) {
+    let mut payload = Vec::new();
+    let code = serialize_prim(op, &mut payload);
+    let mut key = Vec::new();
+    key.push(code as u64);
+    let mut i = 0;
+    while i < payload.len() {
+        key.push(payload[i] as u64);
+        i += 1;
+    }
+    (code, key)
+}
+
 /// Descriptor opcode of primitives that only exist inside `beamc-core` (no `beamrt` handler).
 pub const PRIM_OP_CORE_ONLY: u32 = 0xFFFF_FFFF;
 
