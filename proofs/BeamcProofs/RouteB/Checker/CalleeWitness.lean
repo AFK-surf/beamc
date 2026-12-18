@@ -308,7 +308,7 @@ theorem obligations :
         · right; rw [hsp8, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hat]; omega
         · rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hat]; have := s.stackTop.isLt; omega
         · rw [hsp8]; have := (s.m.regs 4).isLt; omega
-      · have hc := (sep.2.2 .stackLimit trivial)
+      · have hc := (sep.2.2.1 .stackLimit trivial)
         obtain ⟨hnw, -, hst⟩ := hc
         have hl : (s.m.mem.write64 (s.m.regs 4 - 8) (wprog.retAddr s.func (s.m.pc + 1))).read64
             (s.proc.ctxAddr + BitVec.ofNat 64 (abiReal.ctxOff .stackLimit)) =
@@ -597,7 +597,8 @@ theorem pre_s0 (w : W) : Pre (s0 w) := by
   have hl : ctxWord abiReal (s0 w) .heapLimit = HLIM := by
     show mem0.read64 (CTX + BitVec.ofNat 64 8) = HLIM
     exact read_mem0_hlim
-  refine ⟨?_, .inl (by show TOP.toNat ≤ YOUNG.toNat; decide), fun f hf => ?_⟩
+  refine ⟨?_, .inl (by show TOP.toNat ≤ YOUNG.toNat; decide), fun f hf => ?_,
+    by show YOUNG.toNat ≤ (regs0 13).toNat; decide⟩
   · rw [hl]; show (regs0 13).toNat ≤ HLIM.toNat; decide
   · have hb := ctxOff_le f hf
     show (CTX + BitVec.ofNat 64 (abiReal.ctxOff f)).toNat + 8 ≤ 2 ^ 64 ∧

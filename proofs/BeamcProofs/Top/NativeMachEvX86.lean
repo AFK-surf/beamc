@@ -156,6 +156,6 @@ theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image} {code : List Std.U
       (x86_related_starts (x86Cover (start := fun _ _ => true) (X86Inv _ iprog _ model.runtime)
         (fun ha e => X86Inv.step ha e)
         (x86RunningPlan quiet (fun _ => rfl) rfl D P F hthunk noExit (x86Restart D) leaSym)
-        quiet land (fun c => c.2.2) (fun _ => rfl) noSite F.trapNoSite) (fun _ => rfl) hq
+        quiet land (fun c => ⟨c.2.2.1.1, c.2.2.2.1⟩) (fun _ => rfl) noSite F.trapNoSite) (fun _ => rfl) hq
         rel guarded)
 end BeamcProofs.Top.General
