@@ -1297,12 +1297,13 @@ theorem evalOpX_tt {names : List String} {o : Nat} (h1 : 100 ≤ o) (h2 : o < 20
 
 set_option maxHeartbeats 3000000 in
 /-- **`W_TYPE_SET`**: a type test `Op(OP_TYPE_TEST + c, a)` is the literals' tag / mask and
-header-subtag verdict (`type_set_words`), by F-A's `typeShape_sound`. -/
-theorem rule_sound_W_TYPE_SET (hprem : Wexpand.WexpandPremises) (hbinS : Wexpand.BinaryRuleSound) :
+header-subtag verdict (`type_set_words`), by F-A's `typeShape_sound`. Modulo `WexpandSoundThm`
+(open, WEXPAND-ADD-LIVE). -/
+theorem rule_sound_W_TYPE_SET (hwx : BeamcProofs.RouteB.Cut.Word.WexpandSoundThm)
+    (hside : Wexpand.WexpandSide) (hbinS : Wexpand.BinaryRuleSound) :
     RuleSoundIf certcheck_word.W_TYPE_SET TypeSetRun := by
   intro ar ps pre cond lit holds pol ep work ar' work' f V E ρ h hov hp hep vs hpre hlits hlit hsome hll hpl hsl hrun
-  have hwx := Wexpand.wexpandSoundThm_of hprem
-  obtain ⟨small, -, -, -, -, -⟩ := hprem f V E ρ ar' pre ep hov hp hep vs hpre
+  obtain ⟨small, -, -, -, -⟩ := hside f V E ρ ar' pre ep hov hp hep vs hpre
   obtain ⟨lo, top, hyo, hol⟩ := hrun
   have hview := Wexpand.viewAgreesAll_of hyo hol
   obtain ⟨c1, c6, c11, c18, c20, c23, c26, c27, c28⟩ := W_codes

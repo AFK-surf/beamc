@@ -466,11 +466,10 @@ theorem arith_tail {op' : Std.U16} {ar2 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
 set_option maxHeartbeats 2000000 in
 /-- **`W_I64_ARITH`** (`!holds` only): `Fails(ADD_I64 / SUB_I64, a, b)` is false when the flag
 literal says the word add / sub of the operands does not overflow (`NoOvfSem`, a named premise
-of `WexpandPremises`). -/
-theorem rule_sound_W_I64_ARITH (hprem : Wexpand.WexpandPremises) :
+of `WexpandSide`), modulo `WexpandSoundThm` (open, WEXPAND-ADD-LIVE). -/
+theorem rule_sound_W_I64_ARITH (hwx : WexpandSoundThm) (hside : Wexpand.WexpandSide) :
     RuleSound certcheck_word.W_I64_ARITH := by
   intro ar ps pre cond lit holds pol ep work ar' work' f V E ρ h hov hp hep vs hpre hlits hlit hsome hll hpl hsl
-  have hwx := Wexpand.wexpandSoundThm_of hprem
   obtain ⟨c1, c6, c11, c18, c20, c23, c26, c27, c28⟩ := W_codes
   obtain ⟨n1, n6, n11, n18, n20, n26, n27, n28⟩ := codes23
   rw [c23] at h
@@ -630,7 +629,7 @@ theorem rule_sound_W_I64_ARITH (hprem : Wexpand.WexpandPremises) :
       have o2 := no_ovf_back g3.2 hov
       have o1 := no_ovf_back g12.2 o2
       have WX := hwx f V E ρ ar' ps.lits ep hov hp hep vs hlits
-      obtain ⟨-, -, -, -, novf, -⟩ := hprem f V E ρ ar' pre ep hov hp hep vs hpre
+      obtain ⟨-, -, -, -, novf⟩ := hside f V E ρ ar' pre ep hov hp hep vs hpre
       obtain ⟨hno, hlv⟩ := novf _ _ _ _ _ hs (Wexpand.Grows.refl _) hpre
       have ra := WX ar a work wa ar1 work1 hwa hwa0 (g12.1.trans g3.1) o1 (hlv hpl).1 va hva
       have rb := WX ar1 b work1 wb ar2 w3 hwbx hwbn g3.1 o2 (hlv hpl).2 vb hvb
@@ -1071,11 +1070,11 @@ theorem term_add_tail {op' : Std.U16} {ar2 ar' : BeamcCore.Opt.ssa_sym.sym.Arena
 set_option maxHeartbeats 3000000 in
 /-- **`W_TERM_ADD`** (`!holds` only): `Fails(ADD_TERM / SUB_TERM, a, b)` is false when both words
 are smalls and the flag literal says the word add / sub of `a` and `b - 15` does not overflow
-(`small_add_noOvf`): the sum is a fixnum, so it fits. -/
-theorem rule_sound_W_TERM_ADD (hprem : Wexpand.WexpandPremises) :
+(`small_add_noOvf`): the sum is a fixnum, so it fits. Modulo `WexpandSoundThm` (open,
+WEXPAND-ADD-LIVE). -/
+theorem rule_sound_W_TERM_ADD (hwx : WexpandSoundThm) (hside : Wexpand.WexpandSide) :
     RuleSound certcheck_word.W_TERM_ADD := by
   intro ar ps pre cond lit holds pol ep work ar' work' f V E ρ h hov hp hep vs hpre hlits hlit hsome hll hpl hsl
-  have hwx := Wexpand.wexpandSoundThm_of hprem
   obtain ⟨c1, c6, c11, c18, c20, c23, c26, c27, c28⟩ := W_codes
   obtain ⟨n6, n11, n18, n20, n23, n26, n27, n28⟩ := codes1
   rw [c1] at h
@@ -1302,7 +1301,7 @@ theorem rule_sound_W_TERM_ADD (hprem : Wexpand.WexpandPremises) :
       obtain ⟨y, rfl, fy⟩ := Wexpand.fullRepr_tag15 rb (Wexpand.tag15_toNat tb.1)
       have wa_eq := Wexpand.fullRepr_int_small ra fx
       have wb_eq := Wexpand.fullRepr_int_small rb fy
-      obtain ⟨small, -, -, -, novf, -⟩ := hprem f V E ρ ar' pre ep hov hp hep vs hpre
+      obtain ⟨small, -, -, -, novf⟩ := hside f V E ρ ar' pre ep hov hp hep vs hpre
       have sv := BeamcProofs.CertCheck.PathValBridge.SumVal.ofPathVal hp small
       have hf15 := (Wexpand.imm_val hp hov hf).2 (g6.trans g7)
       have s15 := (BeamcProofs.CertCheck.AddSound.add_sound (ρ := ρ) h15).2.2 ar' sv g7.1

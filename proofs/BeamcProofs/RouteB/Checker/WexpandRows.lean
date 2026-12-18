@@ -2243,7 +2243,21 @@ def WexpandPremises : Prop :=
       @RowSem T E V ρ lits ep IsFresh ∧ @RowSem T E V ρ lits ep IsLoadOp ∧ @NoOvfSem T E ρ lits ∧
       @AddLive T E
 
-/-- `WexpandSoundThm` from the named premises. -/
+/-- **`WexpandPremises` without `AddLive`**: the premises a word rule may use next to
+`WexpandSoundThm` (the literal / fresh / load rows and `NoOvfSem`). A rule stated from
+`WexpandSoundThm` and `WexpandSide` does not take the false `AddLive`; it is proved modulo
+`WexpandSoundThm`, which is open (WEXPAND-ADD-LIVE: `wexpandSoundThm_of` is its only proof and
+takes `AddLive`). -/
+def WexpandSide : Prop :=
+  ∀ (f : BeamcCore.Opt.ssa.SsaFunction) (V : BeamcProofs.SsaSym.Env) (E : WEnv)
+    (ρ : Nat → BitVec 64) (T : Arena) (lits : certcheck_word.Lits) (ep : U32),
+    T.overflow = false → PathVal (wArena T) E ρ → E.epoch = ep.val →
+    BeamcProofs.RouteB.Cut.Word.ValSem f V T E → BeamcProofs.RouteB.Cut.Word.LitsTrue ρ lits →
+    T.nodes.val.length ≤ 4294967295 ∧ @RowSem T E V ρ lits ep IsLitC ∧
+      @RowSem T E V ρ lits ep IsFresh ∧ @RowSem T E V ρ lits ep IsLoadOp ∧ @NoOvfSem T E ρ lits
+
+/-- `WexpandSoundThm` from the named premises. **Vacuous** while `AddLive` is false as stated: not
+a proof of `WexpandSoundThm` (row WEXPAND-ADD-LIVE); no rule is stated through it. -/
 theorem wexpandSoundThm_of (hpre : WexpandPremises) :
     BeamcProofs.RouteB.Cut.Word.WexpandSoundThm := by
   intro f V E ρ T lits ep hov hp hep vs hl
