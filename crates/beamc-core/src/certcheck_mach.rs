@@ -374,6 +374,54 @@ pub fn holds_bitmap_base(ar: &Arena, x: u32) -> bool {
     found
 }
 
+/// BIFCMP-NOT-LIVE-AT-CUT (lead 12-18 07:30 via P1, scope narrowing): does `x` reach a term
+/// comparison result (a segment's `term_cmp_seg` or the walk's resolved `TermCmp`), itself or
+/// through any operand (`children`)? A value derived from the comparison counts too. A work list,
+/// at most `BITMAP_WALK_MAX` nodes; a longer walk answers `true` (fail closed).
+pub fn holds_term_cmp(ar: &Arena, x: u32) -> bool {
+    let mut work: Vec<u32> = Vec::new();
+    work.push(x);
+    let mut found = false;
+    let mut i = 0;
+    while i < work.len() && !found {
+        if work.len() > BITMAP_WALK_MAX {
+            found = true;
+        } else {
+            let n = work[i];
+            if n != NONE && (n as usize) < ar.nodes.len() {
+                let nd = ar.get(n);
+                if term_cmp_seg_of(nd).is_some() || term_cmp_of(nd).is_some() {
+                    found = true;
+                } else {
+                    let ks = children(nd);
+                    if ks[0] != NONE {
+                        gc_list(&mut work, ks[0]);
+                    }
+                    if ks[1] != NONE {
+                        gc_list(&mut work, ks[1]);
+                    }
+                    if ks[2] != NONE {
+                        gc_list(&mut work, ks[2]);
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    found
+}
+
+/// Does any of `xs` reach a term comparison result (`holds_term_cmp`)?
+fn any_holds_term_cmp(ar: &Arena, xs: &[u32]) -> bool {
+    let mut found = false;
+    let mut i = 0;
+    while i < xs.len() && !found {
+        found = holds_term_cmp(ar, xs[i]);
+        i += 1;
+    }
+    found
+}
+
 /// Does any of `xs` hold a bitmap base (`holds_bitmap_base`)?
 fn any_holds_bitmap_base(ar: &Arena, xs: &[u32]) -> bool {
     let mut found = false;
@@ -1590,7 +1638,10 @@ fn resolve_end(ar: &mut Arena, st: &mut MState, e: &SegEnd) -> Option<SegEnd> {
     match e {
         SegEnd::Edge { block, args } => {
             let a = resolve_all(ar, st, args);
-            if any_none(&a) {
+            // BIFCMP-NOT-LIVE-AT-CUT: an edge's words are the next cut's contract; a term
+            // comparison's result (or a word derived from it) is not carried there (fail closed;
+            // CMPMEM-COH keeps only the in-segment branch).
+            if any_none(&a) || any_holds_term_cmp(ar, &a) {
                 None
             } else {
                 Some(SegEnd::Edge { block: *block, args: a })
@@ -5368,7 +5419,14 @@ mod path_check {
                 None => NONE,
             },
         };
-        if got != want {
+        end_word_code(ar, got, want)
+    }
+
+    /// A cut's contract location holding `got` where its meaning is `want`: equal, and (BIFCMP-
+    /// NOT-LIVE-AT-CUT) not a term comparison result or a word derived from one: a comparison is
+    /// decided in the segment that makes it, never carried into a cut's contract (fail closed).
+    fn end_word_code(ar: &Arena, got: u32, want: u32) -> u8 {
+        if got != want || holds_term_cmp(ar, got) {
             CC_END
         } else {
             VALID
@@ -7999,6 +8057,36 @@ mod path_check {
             let mut ar2 = Arena::new();
             let seg2 = bif_gc_seg(&mut ar2);
             assert_eq!(check_mach(&mut ar2, &f, &any_facts(&f), &[seg2], &c, &bif_abi()), CC_SYNC);
+        }
+
+        /// BIFCMP-NOT-LIVE-AT-CUT: a word at the next cut's contract (`end_word_code`, and an
+        /// edge word at the segment end) that is a term comparison's result, or derived from one,
+        /// is refused; a plain register word passes.
+        #[test]
+        fn term_cmp_result_is_not_carried_to_a_cut() {
+            let mut ar = Arena::new();
+            let mut st = MState::new();
+            let r1 = ar.intern(in_reg(1));
+            let r2 = ar.intern(in_reg(2));
+            let cmp = ar.intern(term_cmp_seg(0, r1, r2));
+            let one = ar.imm(1);
+            let derived = ar.intern(Node::Sub(cmp, one));
+            let edge = |a: u32| SegEnd::Edge { block: 1, args: alloc::vec![a] };
+            assert!(resolve_end(&mut ar, &mut st, &edge(cmp)).is_none());
+            assert!(resolve_end(&mut ar, &mut st, &edge(derived)).is_none());
+            assert!(resolve_end(&mut ar, &mut st, &edge(r1)).is_some());
+            // At the cut's contract (`end_loc`, every location of the next cut): a word equal to
+            // its meaning but reaching a comparison is refused; a plain equal word passes.
+            assert_eq!(end_word_code(&ar, cmp, cmp), CC_END);
+            assert_eq!(end_word_code(&ar, derived, derived), CC_END);
+            assert_eq!(end_word_code(&ar, r1, r1), VALID);
+            assert_eq!(end_word_code(&ar, r1, r2), CC_END);
+            // The resolved form (`TermCmp(exact, a, b, e, n)`) is refused too.
+            let resolved = ar.intern(Node::Opaque(OPQ_TERM_CMP, r1, r2));
+            assert!(holds_term_cmp(&ar, resolved));
+            assert!(!holds_term_cmp(&ar, r2));
+            // Not an edge: a return of the comparison is not this rule's.
+            assert!(resolve_end(&mut ar, &mut st, &SegEnd::Return { vals: alloc::vec![r1] }).is_some());
         }
 
         /// CUT-PAIR-STALE (lead 12-18 07:24, from Fable's read of #1792): a loop whose cut at
