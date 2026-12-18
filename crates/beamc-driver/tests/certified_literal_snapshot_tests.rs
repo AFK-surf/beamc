@@ -1,6 +1,7 @@
-//! A certified build checks the written object's literals against the snapshot of the image as
-//! compiled (`literal_snapshot`, before startup glue and symbol pruning): writing an image
-//! without that snapshot is refused, never checked against a snapshot of the changed image.
+//! A certified build checks the written object bytes' literals against the snapshot core's
+//! certified entry returned with the image (`CertifiedProgram::literals`, taken before startup
+//! glue and symbol pruning): writing an image without that snapshot is refused, never checked
+//! against a snapshot of the changed image.
 //! One test per binary: the certified switch is process-wide.
 
 use beamc_core::witness::ProgramWitness;
@@ -11,9 +12,9 @@ use std::path::Path;
 fn certified_write_needs_the_snapshot_taken_before_glue() {
     let raw = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/f0/f0.beam")).expect("fixture");
     beamc_driver::set_certified_build(true);
-    let mut p = beamc_core::compile_program_certified(&[raw.as_slice()], Target::LinuxX86_64, &ProgramWitness::default())
+    let certified = beamc_core::compile_program_certified(&[raw.as_slice()], Target::LinuxX86_64, &ProgramWitness::default())
         .expect("the F0 sample is certified");
-    let snap = beamc_driver::literal_snapshot(&p).expect("snapshot").expect("taken in a certified build");
+    let (mut p, snap) = (certified.program, certified.literals);
     let x = beamc_driver::entry_xentry_symbol(&p, "f0", "f", 0).expect("entry");
     beamc_driver::append_entry_glue(&mut p, &x, 0).expect("glue");
     beamc_driver::obj_elf::prune_executable_symbols(&mut p);

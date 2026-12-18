@@ -292,7 +292,7 @@ fn lean(raw: &[u8]) -> String {
     s.push_str("open Aeneas Aeneas.Std beamc_core BeamcProofs.Top\n\nset_option maxRecDepth 100000\n\n");
     for (target, suffix) in [(Target::LinuxX86_64, "F0"), (Target::LinuxAArch64, "F0A64")] {
         let (_machp, out, returns, sites) = stages(raw, target);
-        let certified = beamc_core::compile_program_certified(&[raw], target, &witness::ProgramWitness::default());
+        let certified = beamc_core::compile_program_certified(&[raw], target, &witness::ProgramWitness::default()).map(|c| c.program);
         if target == Target::LinuxX86_64 {
             let certified = certified.expect("certified build");
             assert_eq!(out.stack_maps, certified.stack_maps, "{target:?}: the stages reproduce the certified image's table");
