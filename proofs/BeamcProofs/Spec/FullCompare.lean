@@ -188,4 +188,58 @@ theorem compareTerm_self (names : List String) (v : FullVal) (o : Ordering)
     (h : v.compareTerm names v = some o) : o = .eq :=
   compareWithFuel_self names _ v o h
 
+/-- The kinds with an immediate word: small integers, atoms, `[]`, local pids. -/
+def ImmKind : FullVal → Prop
+  | .int _ | .atom _ | .nil | .pid _ => True
+  | _ => False
+
+/-- **The term order on immediate kinds is equality** (`AX_IMM_ARITH`'s core): two values of
+immediate kinds compare `eq` only when they are the same integer, the same atom (by name, under
+a duplicate-free atom table), both `[]`, or pids with the same id. No float or bignum is an
+immediate, so `==` on immediates never crosses a numeric kind. -/
+theorem compareTerm_eq_imm (names : List String) (nd : names.Nodup) {v w : FullVal}
+    (hv : ImmKind v) (hw : ImmKind w) (h : v.compareTerm names w = some .eq) :
+    (∃ a, v = .int a ∧ w = .int a) ∨ (∃ a, v = .atom a ∧ w = .atom a) ∨ (v = .nil ∧ w = .nil) ∨
+      ∃ p q, v = .pid p ∧ w = .pid q ∧ p.id = q.id := by
+  cases v <;> simp only [ImmKind] at hv <;> cases w <;> simp only [ImmKind] at hw <;>
+    simp [compareTerm, comparisonDepth, compareWithFuel, rank, thenCompare] at h
+  case int.int a b =>
+    refine .inl ⟨a, rfl, ?_⟩
+    first | (subst h; rfl) | (rw [Std.compare_eq_iff_eq.mp h]) | (rw [(Int.compare_eq_iff_eq).mp h])
+  case atom.atom a b =>
+    refine .inr (.inl ⟨a, rfl, ?_⟩)
+    unfold atoms at h
+    by_cases e : a = b
+    · rw [e]
+    · simp only [e, if_false] at h
+      cases ha : names[a]? with
+      | none => simp [ha] at h
+      | some x =>
+        cases hb : names[b]? with
+        | none => simp [ha, hb] at h
+        | some y =>
+          simp [ha, hb] at h
+          have xy : x = y := by
+            first | exact h | exact Std.compare_eq_iff_eq.mp h | simpa using h
+          subst xy
+          obtain ⟨ia, ra⟩ := List.getElem?_eq_some_iff.mp ha
+          obtain ⟨ib, rb⟩ := List.getElem?_eq_some_iff.mp hb
+          have pw := List.pairwise_iff_getElem.mp nd
+          rcases Nat.lt_or_gt_of_ne e with hab | hab
+          · exact absurd (ra.trans rb.symm) (pw a b ia ib hab)
+          · exact absurd (rb.trans ra.symm) (pw b a ib ia hab)
+  case nil.nil => exact .inr (.inr (.inl ⟨rfl, rfl⟩))
+  case pid.pid p q =>
+    refine .inr (.inr (.inr ⟨p, q, rfl, rfl, ?_⟩))
+    cases hn : atoms names p.node q.node with
+    | none => simp [hn] at h
+    | some o =>
+      simp only [hn, Option.bind_some] at h
+      by_cases ho : o = .eq
+      · subst ho
+        simp only [if_true] at h
+        simp only [Option.some.injEq, Ordering.then_eq_eq] at h
+        first | exact h.2.1 | exact Std.compare_eq_iff_eq.mp h.2.1 | simpa using h.2.1 | omega
+      · first | (simp [ho] at h; done) | (simp [ho] at h; exact absurd h ho)
+
 end BeamcProofs.Spec.FullVal
