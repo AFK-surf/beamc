@@ -4214,11 +4214,23 @@ mod path_check {
         if low.functions.len() != n {
             return (0, CUT_NO_SEGMENTS);
         }
+        // The producer's signatures (`segprod::produce`'s `sigs`: T7 / T8 call arity, T14
+        // `MakeFun`'s closure arity): each function's parameter count is the source function's
+        // own (`entry_params`), and the selected program must say the same, else `CUT_ABI`
+        // (B 12-18 05:11: `nparams` alone is the machine's claim).
         let mut sigs = Vec::new();
         let mut k = 0;
+        let mut bad = n;
         while k < n {
-            sigs.push((mach.functions[k].nparams, mach.functions[k].nrets));
+            let np = entry_params(&low.functions[k].ssa);
+            if bad == n && mach.functions[k].nparams as usize != np {
+                bad = k;
+            }
+            sigs.push((np as u32, mach.functions[k].nrets));
             k += 1;
+        }
+        if bad < n {
+            return (bad, CUT_ABI);
         }
         let mut fi = 0;
         let mut code = VALID;
@@ -8583,6 +8595,38 @@ mod cut_tests {
             records: Vec::new(),
         };
         assert_eq!(check_program_cut(&low, crate::Target::LinuxX86_64, &one_fn_mach(), &[]), (0, CUT_NO_SEGMENTS));
+    }
+
+    /// The selected function's `nparams` must be the source function's entry parameter count
+    /// (the producer's `sigs` come from the source, B 12-18 05:11): a mismatch is `CUT_ABI`.
+    #[test]
+    fn machine_arity_must_be_the_sources() {
+        use crate::ssa::{BlockId, CallConv, FuncId as SFuncId, SsaBlock, SsaFunction, SsaTerm, ValType};
+        let ssa = SsaFunction {
+            id: SFuncId(0),
+            mod_atom: 0,
+            fun_atom: 1,
+            arity: 0,
+            conv: CallConv::Boxed,
+            param_types: Vec::new(),
+            ret_types: alloc::vec![ValType::Term],
+            blocks: alloc::vec![SsaBlock { id: BlockId(0), params: Vec::new(), instrs: Vec::new(), term: SsaTerm::Unreachable }],
+            val_types: Vec::new(),
+        };
+        let low = crate::lower_rt::LowProgram {
+            atom_table: Vec::new(),
+            functions: alloc::vec![crate::lower_rt::LowFunction { ssa, safepoints: Vec::new() }],
+            exports: Vec::new(),
+            literals: Vec::new(),
+            on_load: Vec::new(),
+            records: Vec::new(),
+        };
+        let mut mach = one_fn_mach();
+        mach.functions[0].nparams = 1;
+        assert_eq!(check_program_cut(&low, crate::Target::LinuxX86_64, &mach, &[]), (0, CUT_ABI));
+        // The same arity on both sides gets past the check (and stops later: no certificate).
+        mach.functions[0].nparams = 0;
+        assert_ne!(check_program_cut(&low, crate::Target::LinuxX86_64, &mach, &[]).1, CUT_ABI);
     }
 
     /// The certificate's cut labels must be the producer's exactly and in order; the second
