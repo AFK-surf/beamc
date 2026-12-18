@@ -1671,6 +1671,121 @@ fn row_step(n: u32, add: usize) -> (u32, bool) {
     }
 }
 
+/// **CUT-STRUCT-UNCHECKED**: the structural part of [`check_func_cert`], every check that reads
+/// neither the certificate's rows nor the selection's equivalence with the source (reason codes
+/// 51, 52, 59, 64, 67, 68, 69, 60, 58, 54, 55, 57, 65, 70, 71, then 61, 62, 63, 66). The cut route
+/// (`certcheck_mach::check_function_cut`) runs it before anything else; the strict route runs the
+/// same checks inside `check_func_cert`. Both call the same named predicates; only the inline
+/// comparisons of the prelude appear twice (ids, module, parameter count, op count, the label
+/// table, frame parity, the CSR mask). The cut route's soundness is proved of this body
+/// (CUT-NATIVE), not borrowed from the strict route's lemmas.
+pub fn check_func_struct(
+    prog: &LowProgram,
+    fi: usize,
+    target: Target,
+    mf: &PhysMachFunction,
+) -> Result<(), CertReject> {
+    if fi >= prog.functions.len() {
+        return Err(CertReject { why: 51, row: 0 });
+    }
+    let f = &prog.functions[fi].ssa;
+    if mf.id != f.id || f.blocks.is_empty() {
+        return Err(CertReject { why: 52, row: 0 });
+    }
+    if mf.mod_atom != f.mod_atom {
+        return Err(CertReject { why: 59, row: 0 });
+    }
+    let a = arch_of(target);
+    if mf.nparams as usize != f.blocks[0].params.len() || mf.nparams as usize > a.c_args.len() {
+        return Err(CertReject { why: 64, row: 0 });
+    }
+    if !entry_params_term(f) {
+        return Err(CertReject { why: 67, row: 0 });
+    }
+    if !export_arities_ok(prog, f) {
+        return Err(CertReject { why: 68, row: 0 });
+    }
+    if !no_literal_lea(mf) {
+        return Err(CertReject { why: 69, row: 0 });
+    }
+    let mut block_row = alloc::vec::Vec::new();
+    let mut n = 0u32;
+    let mut b = 0;
+    let mut rows_ok = true;
+    while b < f.blocks.len() && rows_ok {
+        block_row.push(n);
+        let (n2, fits) = row_step(n, f.blocks[b].instrs.len());
+        rows_ok = fits;
+        n = n2;
+        b += 1;
+    }
+    if !rows_ok {
+        return Err(CertReject { why: 60, row: 0 });
+    }
+    if mf.ops.len() > (NONE as usize) - 3 {
+        return Err(CertReject { why: 58, row: 0 });
+    }
+    let mut label_at = alloc::vec::Vec::new();
+    label_at.resize(mf.num_labels as usize, NONE);
+    let mut i = 0;
+    let mut labels_ok = true;
+    while i < mf.ops.len() {
+        if let MachOp::Label(l) = mf.ops[i] {
+            if (l as usize) >= label_at.len() || label_at[l as usize] != NONE {
+                labels_ok = false;
+            } else {
+                label_at[l as usize] = i as u32;
+            }
+        }
+        i += 1;
+    }
+    if !labels_ok {
+        return Err(CertReject { why: 54, row: 0 });
+    }
+    let frame = mf.frame_size as u64;
+    if !(frame == 0 || (frame + a.ra_push as u64) % 16 == 0) {
+        return Err(CertReject { why: 55, row: 0 });
+    }
+    // The structural predicates read no certificate row: an empty certificate.
+    let fx = Fx {
+        save: save_bytes(&a, mf),
+        a,
+        f: f.clone(),
+        mf: mf.clone(),
+        frame,
+        label_at,
+        block_row,
+        cert: FuncCert { rows: alloc::vec::Vec::new() },
+    };
+    if !frame_fits(fx.frame, fx.save) {
+        return Err(CertReject { why: 57, row: 0 });
+    }
+    if (fx.mf.saved_csr_mask as u32) >> (fx.a.csrs.len() as u32) != 0
+        || (fx.frame == 0 && fx.mf.saved_csr_mask != 0)
+    {
+        return Err(CertReject { why: 65, row: 0 });
+    }
+    if !roots_in_frame(&fx) {
+        return Err(CertReject { why: 70, row: 0 });
+    }
+    if !csr_mask_roots_ok(&fx) {
+        return Err(CertReject { why: 71, row: 0 });
+    }
+    if !frame_depth_ok(&fx) {
+        return Err(CertReject { why: 61, row: 0 });
+    }
+    if !pinned_safe_ok(&fx) {
+        return Err(CertReject { why: 62, row: 0 });
+    }
+    if !jump_distance_ok(&fx.mf.ops, &fx.label_at) {
+        return Err(CertReject { why: 63, row: 0 });
+    }
+    if !register_class_ok(&fx) {
+        return Err(CertReject { why: 66, row: 0 });
+    }
+    Ok(())
+}
+
 /// The certified build's verdict on function `fi` (`Ok`: the certificate proves every row).
 pub fn check_func_cert(
     prog: &LowProgram,
@@ -2280,5 +2395,79 @@ mod csr_root_tests {
         assert!(!call_safe(&f, &[reg_root(0)], 0, Src::Reg(0)));
         let f = fx(Target::LinuxX86_64, ValType::I64);
         assert!(!call_safe(&f, &[], 0, Src::Reg(0)));
+    }
+}
+
+#[cfg(test)]
+mod struct_tests {
+    use super::check_func_struct;
+    use crate::lower_rt::{LowFunction, LowProgram};
+    use crate::mach::{MachOp, PhysMachFunction, RegAllocSource};
+    use crate::ssa::{BlockId, CallConv, FuncId, SsaBlock, SsaFunction, SsaTerm, ValType};
+    use crate::witness::FuncRegAllocWitness;
+    use crate::Target;
+
+    fn low() -> LowProgram {
+        let ssa = SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 1,
+            arity: 0,
+            conv: CallConv::Boxed,
+            param_types: alloc::vec::Vec::new(),
+            ret_types: alloc::vec![ValType::Term],
+            blocks: alloc::vec![SsaBlock { id: BlockId(0), params: alloc::vec::Vec::new(), instrs: alloc::vec::Vec::new(), term: SsaTerm::Unreachable }],
+            val_types: alloc::vec::Vec::new(),
+        };
+        LowProgram {
+            atom_table: alloc::vec::Vec::new(),
+            functions: alloc::vec![LowFunction { ssa, safepoints: alloc::vec::Vec::new() }],
+            exports: alloc::vec::Vec::new(),
+            literals: alloc::vec::Vec::new(),
+            on_load: alloc::vec::Vec::new(),
+            records: alloc::vec::Vec::new(),
+        }
+    }
+
+    fn mf(ops: alloc::vec::Vec<MachOp>, labels: u32) -> PhysMachFunction {
+        PhysMachFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 1,
+            arity: 0,
+            nparams: 0,
+            nrets: 1,
+            frame_size: 0,
+            saved_csr_mask: 0,
+            num_labels: labels,
+            ops,
+            jump_tables: alloc::vec::Vec::new(),
+            safepoints: alloc::vec::Vec::new(),
+            regalloc: FuncRegAllocWitness { func: FuncId(0), frame_size: 0, assignments: alloc::vec::Vec::new() },
+            regalloc_source: RegAllocSource::Baseline,
+            prims: alloc::vec::Vec::new(),
+        }
+    }
+
+    /// CUT-STRUCT-UNCHECKED: a well-formed function passes; a wrong parameter count (64), a label
+    /// bound twice (54), a frame of the wrong parity (55), a write of a pinned register (62) and a
+    /// function index out of range (51) are refused with the strict route's reason codes.
+    #[test]
+    fn structural_checks_refuse_with_the_strict_codes() {
+        let p = low();
+        let t = Target::LinuxX86_64;
+        assert_eq!(check_func_struct(&p, 0, t, &mf(alloc::vec![MachOp::Label(0), MachOp::Trap], 1)), Ok(()));
+        let mut m = mf(alloc::vec![MachOp::Trap], 0);
+        m.nparams = 1;
+        assert_eq!(check_func_struct(&p, 0, t, &m).map_err(|e| e.why), Err(64));
+        let m = mf(alloc::vec![MachOp::Label(0), MachOp::Label(0), MachOp::Trap], 1);
+        assert_eq!(check_func_struct(&p, 0, t, &m).map_err(|e| e.why), Err(54));
+        let mut m = mf(alloc::vec![MachOp::Trap], 0);
+        m.frame_size = 16;
+        assert_eq!(check_func_struct(&p, 0, t, &m).map_err(|e| e.why), Err(55));
+        // `rsp` (4) is pinned.
+        let m = mf(alloc::vec![MachOp::MovRI { dst: 4, imm: 0 }, MachOp::Trap], 0);
+        assert_eq!(check_func_struct(&p, 0, t, &m).map_err(|e| e.why), Err(62));
+        assert_eq!(check_func_struct(&p, 1, t, &m).map_err(|e| e.why), Err(51));
     }
 }
