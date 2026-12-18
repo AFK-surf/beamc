@@ -308,7 +308,6 @@ structure certcheck_derive.Gamma where
   floor : Std.U32
   lits : certcheck_word.Lits
   vals : alloc.vec.Vec (Std.U32 × Bool)
-  lit_kinds : alloc.vec.Vec (Std.U32 × Std.U64)
   unborn : alloc.vec.Vec Std.U32
   goal : Std.U32
 

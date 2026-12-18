@@ -5481,7 +5481,7 @@ mod path_check {
             return None;
         }
         let floor = gc_floor(&ps.gc_epochs, ep);
-        let mut g = Gamma { epoch: ep, floor, lits: Lits::new(), vals: Vec::new(), lit_kinds: Vec::new(), unborn: Vec::new(), goal: cond };
+        let mut g = Gamma { epoch: ep, floor, lits: Lits::new(), vals: Vec::new(), unborn: Vec::new(), goal: cond };
         let mut i = 0;
         while i < ps.lit_at.len() {
             if ps.lit_at[i].3 == ep {
