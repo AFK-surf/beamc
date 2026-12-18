@@ -241,7 +241,10 @@ theorem frameLoc_frameEnter {t : State W} {frame : Nat} {m' : MState}
         frameLoc arch prog { t with entered := false } j base x ∨
       ∃ r a, x = .reg r ∧ frameLoc arch prog { t with entered := false } j base x = .reg r ∧
         frameLoc arch prog { t with m := m', entered := true } j base x = .slot a ∧
-        m'.mem.read64 a = t.m.regs r := by
+        m'.mem.read64 a = t.m.regs r ∧
+        ∃ k, k < (prog.saved arch t.func).length ∧
+          a = (t.m.regs arch.spReg - BitVec.ofNat 64 frame) +
+            BitVec.ofNat 64 (arch.csrSaveSlotOffset frame (prog.saved arch t.func).length k) := by
   cases x with
   | slot off => exact .inl rfl
   | reg r =>
@@ -259,7 +262,10 @@ theorem frameLoc_frameEnter {t : State W} {frame : Nat} {m' : MState}
           | some a => Loc.slot a | none => Loc.reg r) = .reg r' ∧
         (match (youngerFrames arch { t with m := m', entered := true } j).findSome? g with
           | some a => Loc.slot a | none => Loc.reg r) = .slot a ∧
-        m'.mem.read64 a = t.m.regs r'
+        m'.mem.read64 a = t.m.regs r' ∧
+        ∃ k, k < (prog.saved arch t.func).length ∧
+          a = (t.m.regs arch.spReg - BitVec.ofNat 64 frame) +
+            BitVec.ofNat 64 (arch.csrSaveSlotOffset frame (prog.saved arch t.func).length k)
     rw [hy, List.findSome?_append]
     cases hY : (youngerFrames arch { t with entered := false } j).findSome? g with
     | some a => exact .inl rfl
@@ -272,6 +278,7 @@ theorem frameLoc_frameEnter {t : State W} {frame : Nat} {m' : MState}
         simp only [g, saveSlot, Option.map_eq_some_iff] at hg
         obtain ⟨k, hk, rfl⟩ := hg
         obtain ⟨hkl, hkr, -⟩ := List.idxOf?_eq_some_iff.mp hk
+        refine ⟨?_, k, hkl, by rw [hfs]⟩
         rw [← hfs, hsave k hkl, hkr]
 
 /-- **`EdgeKeeps` of `FrameEnter frame`** (nonzero; the frame phase flips: down before, up after). -/
@@ -308,7 +315,7 @@ theorem edgeKeeps_frameEnter {s t : State W} {frame : Nat} {m' : MState}
     refine FullRepr.mono hle ?_
     rw [hlv] at hr ⊢
     rcases hfl i (((t.frames[i]?).map fun fr => fr.sp + BitVec.ofNat 64 arch.raPush).getD 0) x with
-      he | ⟨r, a, rfl, h0, h1, h2⟩
+      he | ⟨r, a, rfl, h0, h1, h2, -⟩
     · rw [he]
       revert hr
       cases hl : frameLoc arch prog { t with entered := false } i
@@ -334,7 +341,7 @@ theorem edgeKeeps_frameEnter {s t : State W} {frame : Nat} {m' : MState}
   · intro r hr _
     have hrs : r ≠ arch.spReg := fun h => hcsp (h ▸ hr)
     unfold homeCsr
-    rcases hfl 0 0 (.reg r) with he | ⟨r', a, hrr, h0, h1, h2⟩
+    rcases hfl 0 0 (.reg r) with he | ⟨r', a, hrr, h0, h1, h2, -⟩
     · rw [he]
       have h0 : frameLoc arch prog { t with entered := false } 0 0 (.reg r) = .reg r := by
         simp [frameLoc, youngerFrames]
@@ -820,5 +827,75 @@ theorem soFar_ownStep {tbl : MachEv.AbiTable W} {runtime : Runtime W}
   | frameEnter _ hop h0 _ post => exact K.enter hop h0 post
   | frameExit _ hop h0 post => exact K.exit hop h0 post
   | trap => exact K.trap
+
+/-! ## `ROOTS-IN-STACK-CHAIN`: the callers' root slots stay in the live stack along own edges
+
+`RootsInStack` bounds every caller root slot (`frameLoc` of each frame's StackMap row) into
+`[SP, stackTop)`. An own edge keeps the frames and the top; SP only goes down, and a location either
+is one it had or lands in the live stack (`RootsInStack.of_step`). `frameEnter`'s new save slots lie
+in the frame it opens (`RootsInStack.frameEnter`); edges that keep every location keep it
+(`RootsInStack.of_frameLoc`). -/
+
+/-- **`RootsInStack` along a step** that keeps the frames and the top, lowers SP or keeps it, and
+moves a caller root only into the live stack. -/
+theorem RootsInStack.of_step {s s' : State W} (h : RootsInStack arch prog s)
+    (fr : s'.frames = s.frames) (top : s'.stackTop = s.stackTop)
+    (sp : (s'.m.regs arch.spReg).toNat ≤ (s.m.regs arch.spReg).toNat)
+    (hloc : ∀ j base x a, frameLoc arch prog s' j base x = .slot a →
+      frameLoc arch prog s j base x = .slot a ∨
+        ((s'.m.regs arch.spReg).toNat ≤ a.toNat ∧ a.toNat + 8 ≤ s.stackTop.toNat)) :
+    RootsInStack arch prog s' := by
+  intro p hp x hx a ha
+  rw [fr] at hp
+  rw [top]
+  rcases hloc _ _ _ _ ha with h1 | h2
+  · have := h p hp x hx a h1
+    omega
+  · exact h2
+
+/-- **`RootsInStack` along a step that keeps every location** (and SP, the frames, the top). -/
+theorem RootsInStack.of_frameLoc {s s' : State W} (h : RootsInStack arch prog s)
+    (fr : s'.frames = s.frames) (top : s'.stackTop = s.stackTop)
+    (sp : s'.m.regs arch.spReg = s.m.regs arch.spReg)
+    (hfl : ∀ j base x, frameLoc arch prog s' j base x = frameLoc arch prog s j base x) :
+    RootsInStack arch prog s' :=
+  RootsInStack.of_step h fr top (by rw [sp]) (fun j base x a ha => .inl (by rw [← hfl]; exact ha))
+
+/-- **`RootsInStack` across `FrameEnter frame`** (nonzero, the frame going up): the callee's new save
+slots lie in the frame it opens, below the old SP. Premises: the frame fits under SP
+(`MachEvStep.frameEnter`'s room) and below the top, each save slot inside it (`CSR-SLOTS`). -/
+theorem RootsInStack.frameEnter {t : State W} {frame : Nat} {m' : MState}
+    (h : RootsInStack arch prog { t with entered := false })
+    (post : FrameEnterPost arch (prog.saved arch t.func) frame t.m m')
+    (hfs : frame = prog.frameSize t.func)
+    (room : frame ≤ (t.m.regs arch.spReg).toNat)
+    (htop : (t.m.regs arch.spReg).toNat ≤ t.stackTop.toNat)
+    (hoff : ∀ k < (prog.saved arch t.func).length,
+      arch.csrSaveSlotOffset frame (prog.saved arch t.func).length k + 8 ≤ frame) :
+    RootsInStack arch prog { t with m := m', entered := true } := by
+  obtain ⟨hsp', -, hsave, -⟩ := post
+  have hsp0 := (t.m.regs arch.spReg).isLt
+  have hspn : (t.m.regs arch.spReg - BitVec.ofNat 64 frame).toNat =
+      (t.m.regs arch.spReg).toNat - frame := by
+    rw [BitVec.toNat_sub, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (a := frame) (by omega)]
+    omega
+  refine RootsInStack.of_step h rfl rfl ?_ ?_
+  · show (m'.regs arch.spReg).toNat ≤ (t.m.regs arch.spReg).toNat
+    rw [hsp', hspn]; omega
+  · intro j base x a ha
+    rcases frameLoc_frameEnter (prog := prog) hsave hsp' hfs j base x with he | ⟨r, a', rfl, h0, h1, -, k, hk, ha'⟩
+    · exact .inl (by rw [← he]; exact ha)
+    · right
+      have haa : a = a' := by rw [h1] at ha; injection ha with e; exact e.symm
+      subst haa
+      have ho := hoff k hk
+      have hat : a.toNat = (t.m.regs arch.spReg).toNat - frame +
+          arch.csrSaveSlotOffset frame (prog.saved arch t.func).length k := by
+        rw [ha', BitVec.toNat_add, hspn, BitVec.toNat_ofNat,
+          Nat.mod_eq_of_lt (a := arch.csrSaveSlotOffset _ _ _) (by omega)]
+        exact Nat.mod_eq_of_lt (by omega)
+      show (m'.regs arch.spReg).toNat ≤ a.toNat ∧ a.toNat + 8 ≤ t.stackTop.toNat
+      rw [hsp', hspn, hat]
+      omega
 
 end BeamcProofs.RouteB.Checker.CalleeSoFar
