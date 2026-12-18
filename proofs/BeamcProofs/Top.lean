@@ -165,9 +165,10 @@ checked against `beamrt`. These choices would make it say less than it seems to:
 `META-LOAD` therefore requires `ExportBoot.entered` to be the state every spawn of `beamrt` at an
 export builds, and `META-RT`
 requires `abi` to mark exactly the runtime's exits, returns and runtime-call sites, and nothing
-else, at every state except a runtime-call state outside the called row's domain
-(there the model may fail-stop where beamrt returns; that a certified run never reaches such a
-state is OPEN THUNK-RETURN-ROWPRE).
+else, inside the called row's domain at runtime-call states (`RowSem.pre`, a premise of
+`THUNK-RETURN`; `PreHere` proves that a certified run's calls meet it). The theorem does not promise
+that a certified program never stops: its progress accepts a fail-stop at any thunk entry, and that
+beamrt stops only at the registered places is `META-RT`'s, trusted.
 -/
 import BeamcProofs.Top.Obligations
 import BeamcProofs.Top.LiftHopGeneric
@@ -180,6 +181,7 @@ import BeamcProofs.Top.LiftHopF0Assembly
 import BeamcProofs.Top.LiftHopF0Fetch
 import BeamcProofs.Top.LiftF0Sites
 import BeamcProofs.Top.LiftHopF0Layout
+import BeamcProofs.Top.LayoutXOperand
 import BeamcProofs.Top.LiftHopF0Decodes
 import BeamcProofs.Top.LiftHopF0Stops
 import BeamcProofs.Top.LiftHopF0FuncInfo

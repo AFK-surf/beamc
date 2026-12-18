@@ -66,8 +66,12 @@ theorem InstalledExecution.step {external : Exports} {before after : State World
       intro m n input callMode shape
       obtain ⟨rfl, rfl, rfl, rfl⟩ := Term.callImport.inj shape
       rw [length, found]
-      intro impossible
-      cases impossible) invoked
+      intro _ impossible
+      cases impossible) (fun isApp => by
+      intro m n input callMode shape notApp
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := Term.callImport.inj shape
+      rw [length, isApp] at notApp
+      cases notApp) invoked
     exact execution.invoke built indexed installed checks reached read rfl actual taken
   | @closureCall closure args mode _ _ read _ _ invoked =>
     have actual := installed_closure_invocation (facts := facts) (term := .callClosure closure args mode)
@@ -78,6 +82,8 @@ theorem InstalledExecution.step {external : Exports} {before after : State World
   | @applyCall m n args mode _ _ _ read _ _ _ invoked =>
     have actual := installed_export_invocation (facts := facts) (term := .callApply m n args mode)
       built closed indexed installed (fun _ _ => by
+      intro _ _ _ _ impossible
+      cases impossible) (fun _ => by
       intro _ _ _ _ impossible
       cases impossible) invoked
     exact execution.invoke built indexed installed checks reached read rfl actual taken

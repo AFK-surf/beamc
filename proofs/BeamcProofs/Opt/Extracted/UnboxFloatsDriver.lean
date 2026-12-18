@@ -1201,13 +1201,13 @@ theorem unbox_site_aligned_term (runtime : Runtime World) (env : UnboxEnv edit h
         · have hreadEq := unboxRegs_read_orig_list env hregs haLt
           have hstepS : FullSsa.step runtime source s =
               match (args.val.map (CoreToFullSsa.operand env.entry)).mapM (Operand.read s.frame.regs) with
-              | some vals => callExt runtime source.exports s m n vals .tail
+              | some vals => callExt runtime source.exports source.funs s m n vals .tail
               | none => TracedStep.stuck := by
             change (match CoreToFullSsa.codeAt source s with | none => TracedStep.stuck | some b => exec runtime source s b) = _
             rw [hcodeS']; rfl
           have hstepT : FullSsa.step runtime target t =
               match (args.val.map (CoreToFullSsa.operand env.entry)).mapM (Operand.read t.frame.regs) with
-              | some vals => callExt runtime target.exports t m n vals .tail
+              | some vals => callExt runtime target.exports target.funs t m n vals .tail
               | none => TracedStep.stuck := by
             change (match CoreToFullSsa.codeAt target t with | none => TracedStep.stuck | some b => exec runtime target t b) = _
             rw [hcodeT']; rfl
@@ -1231,13 +1231,13 @@ theorem unbox_site_aligned_term (runtime : Runtime World) (env : UnboxEnv edit h
       have hreadEq := unboxRegs_read_orig_list env hregs haLt
       have hstepS : FullSsa.step runtime source s =
           match (args.val.map (CoreToFullSsa.operand env.entry)).mapM (Operand.read s.frame.regs) with
-          | some vals => callExt runtime source.exports s modAtom.val funAtom.val vals .tail
+          | some vals => callExt runtime source.exports source.funs s modAtom.val funAtom.val vals .tail
           | none => TracedStep.stuck := by
         change (match CoreToFullSsa.codeAt source s with | none => TracedStep.stuck | some b => exec runtime source s b) = _
         rw [hcodeS']; rfl
       have hstepT : FullSsa.step runtime target t =
           match (args.val.map (CoreToFullSsa.operand env.entry)).mapM (Operand.read t.frame.regs) with
-          | some vals => callExt runtime target.exports t modAtom.val funAtom.val vals .tail
+          | some vals => callExt runtime target.exports target.funs t modAtom.val funAtom.val vals .tail
           | none => TracedStep.stuck := by
         change (match CoreToFullSsa.codeAt target t with | none => TracedStep.stuck | some b => exec runtime target t b) = _
         rw [hcodeT']; rfl
@@ -1361,7 +1361,7 @@ theorem unbox_site_aligned_term (runtime : Runtime World) (env : UnboxEnv edit h
           match (CoreToFullSsa.operand env.entry modV).read s.frame.regs,
                 (CoreToFullSsa.operand env.entry funV).read s.frame.regs,
                 (args.val.map (CoreToFullSsa.operand env.entry)).mapM (Operand.read s.frame.regs) with
-          | some mv, some fv, some vals => apply runtime source.exports s mv fv vals .tail
+          | some mv, some fv, some vals => apply runtime source.exports source.funs s mv fv vals .tail
           | _, _, _ => TracedStep.stuck := by
         change (match CoreToFullSsa.codeAt source s with | none => TracedStep.stuck | some b => exec runtime source s b) = _
         rw [hcodeS']; rfl
@@ -1369,7 +1369,7 @@ theorem unbox_site_aligned_term (runtime : Runtime World) (env : UnboxEnv edit h
           match (CoreToFullSsa.operand env.entry modV).read t.frame.regs,
                 (CoreToFullSsa.operand env.entry funV).read t.frame.regs,
                 (args.val.map (CoreToFullSsa.operand env.entry)).mapM (Operand.read t.frame.regs) with
-          | some mv, some fv, some vals => apply runtime target.exports t mv fv vals .tail
+          | some mv, some fv, some vals => apply runtime target.exports target.funs t mv fv vals .tail
           | _, _, _ => TracedStep.stuck := by
         change (match CoreToFullSsa.codeAt target t with | none => TracedStep.stuck | some b => exec runtime target t b) = _
         rw [hcodeT']; rfl
@@ -1908,11 +1908,11 @@ theorem unbox_site_external (runtime : Runtime World) (env : UnboxEnv edit hpwf 
           · apply retained_stuck runtime env; simp only [hstepT, hreadT, hacc, Bool.false_eq_true, ↓reduceIte]
     | importCall cm cn args mode _ hadv =>
       have hstepS : FullSsa.step runtime source s =
-          match args.mapM (Operand.read s.frame.regs) with | some vals => callExt runtime source.exports s cm cn vals mode | none => TracedStep.stuck := by
+          match args.mapM (Operand.read s.frame.regs) with | some vals => callExt runtime source.exports source.funs s cm cn vals mode | none => TracedStep.stuck := by
         change (match CoreToFullSsa.codeAt source s with | none => TracedStep.stuck | some b => exec runtime source s b) = _
         rw [hcodeS]; rfl
       have hstepT : FullSsa.step runtime target t =
-          match args.mapM (Operand.read t.frame.regs) with | some vals => callExt runtime target.exports t cm cn vals mode | none => TracedStep.stuck := by
+          match args.mapM (Operand.read t.frame.regs) with | some vals => callExt runtime target.exports target.funs t cm cn vals mode | none => TracedStep.stuck := by
         change (match CoreToFullSsa.codeAt target t with | none => TracedStep.stuck | some b => exec runtime target t b) = _
         rw [hcodeT]; rfl
       cases hreadT : args.mapM (Operand.read t.frame.regs) with
@@ -2053,13 +2053,13 @@ theorem unbox_site_external (runtime : Runtime World) (env : UnboxEnv edit hpwf 
     | applyCall modOp funOp args mode _ _ _ hadv =>
       have hstepS : FullSsa.step runtime source s =
           match modOp.read s.frame.regs, funOp.read s.frame.regs, args.mapM (Operand.read s.frame.regs) with
-          | some mv, some fv, some vals => apply runtime source.exports s mv fv vals mode
+          | some mv, some fv, some vals => apply runtime source.exports source.funs s mv fv vals mode
           | _, _, _ => TracedStep.stuck := by
         change (match CoreToFullSsa.codeAt source s with | none => TracedStep.stuck | some b => exec runtime source s b) = _
         rw [hcodeS]; rfl
       have hstepT : FullSsa.step runtime target t =
           match modOp.read t.frame.regs, funOp.read t.frame.regs, args.mapM (Operand.read t.frame.regs) with
-          | some mv, some fv, some vals => apply runtime target.exports t mv fv vals mode
+          | some mv, some fv, some vals => apply runtime target.exports target.funs t mv fv vals mode
           | _, _, _ => TracedStep.stuck := by
         change (match CoreToFullSsa.codeAt target t with | none => TracedStep.stuck | some b => exec runtime target t b) = _
         rw [hcodeT]; rfl

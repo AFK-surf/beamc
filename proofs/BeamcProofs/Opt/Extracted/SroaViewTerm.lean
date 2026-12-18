@@ -209,7 +209,7 @@ theorem Related.term (runtime : Runtime World) {source target : Program}
     | none => exact LockStep.stuck _
     | some values =>
       rw [reads_map (operands := args) reads found]
-      exact related.callExt runtime tables (resumes mode rfl)
+      exact related.callExt runtime tables closures (resumes mode rfl)
         (fun isTail => plain (.inr (.inr (by rw [isTail]; rfl)))) (fun isTail => tailFree (by rw [isTail]; rfl))
   | callClosure f args mode =>
     subst moved
@@ -239,7 +239,7 @@ theorem Related.term (runtime : Runtime World) {source target : Program}
           rw [reads m List.mem_cons_self modVal foundM,
             reads f (List.mem_cons_of_mem _ List.mem_cons_self) funVal foundF,
             reads_map (fun op member => reads op (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ member))) found]
-          exact related.apply runtime tables modVal funVal (resumes mode rfl)
+          exact related.apply runtime tables closures modVal funVal (resumes mode rfl)
             (fun isTail => plain (.inr (.inr (by rw [isTail]; rfl)))) (fun isTail => tailFree (by rw [isTail]; rfl))
   | checkReductions cost =>
     subst moved

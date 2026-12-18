@@ -123,6 +123,8 @@ E2E_CASES = [
     e2e("e2e_magic_resource_is_reference", "e2e_magic_reference", flags=NO_OPT),
     e2e("e2e_apply_non_atom_operands_survive_gc", "e2e_apply_operand_gc", flags=NO_OPT,
         invocations=(Invocation(expected=E2E / "e2e_apply_operand_gc.expected"),)),
+    e2e("e2e_apply_long_argument_lists_follow_otp", "e2e_apply_long_args", flags=NO_OPT,
+        invocations=(Invocation(expected=E2E / "e2e_apply_long_args.expected"),)),
     e2e("e2e_runtime_allocations_are_collected_at_reduction_yields", "e2e_map_loop_gc"),
     e2e("e2e_standalone_control_bifs_do_not_require_nif_exports", "e2e_family_controls"),
     e2e("e2e_backtrace_depth_bounds_exception_stacktraces", "e2e_backtrace_depth"),

@@ -78,7 +78,6 @@ def procW : Proc Unit where
   cursor := 0
   dict := []
   peers := []
-  xExtra := []
   pendingExit := none
   liveX := 0
   world := ()
@@ -172,14 +171,15 @@ theorem yield_collect_consistent (runtime : Runtime Unit) {thunkOf : Nat → Opt
     ?_⟩
   · show R0 r = Function.update R0 30 RA r
     rw [Function.update_of_ne (hkept r hr)]
-  · refine ⟨rfl, fun _ => rfl, rfl, ?_, ?_, rfl, fun h => ?_, fun _ => ?_, fun _ => ?_⟩
+  · have hnopin : ¬ ((ctxWord abiReal ms1 .xExtra).toNat + 8 * xExtraCap abiReal =
+        ms1.stackLo.toNat) := by decide +kernel
+    refine ⟨rfl, fun _ => rfl, rfl, ?_, ⟨id, fun _ _ => rfl, fun l hl _ => hroots l hl⟩, ?_, rfl, fun h => ?_, fun _ => ?_, fun _ => ?_,
+      fun h => absurd h.1 hnopin, fun h => absurd h.1.1 hnopin, fun h => absurd h.1 hnopin⟩
     · simp only [Relocated]
       rw [hview]
-      refine ⟨fun l hl v hrep => ?_, hWK _ _, hWK _ _, hWK _ _, hWK _ _, ?_,
-        ⟨id, fun _ _ => rfl, fun l hl _ => hroots l hl⟩⟩
+      refine ⟨fun l hl v hrep => ?_, hWK _ _, hWK _ _, hWK _ _, hWK _ _, ?_⟩
       · rw [hroots l hl]; exact hrep
-      · exact (show WordsKeep _ _ ([] : List (BitVec 64)) [] from
-          ⟨le_refl _, fun i w v hw => by simp at hw⟩)
+      · intro k hk; exact absurd hk (by simp [rowY, osBodyRow])
     · refine ⟨(), ⟨rfl, rfl⟩, ?_⟩
       simp only [rowY, osBodyRow, ite_true]
       exact ⟨[], none, ⟨rfl, rfl, rfl⟩, by simp [ArgsRepr], le_refl _, rfl⟩

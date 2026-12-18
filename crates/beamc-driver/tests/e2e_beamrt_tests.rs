@@ -1119,6 +1119,17 @@ fn e2e_apply_non_atom_operands_survive_gc() {
     assert_eq!(lines(&run_exe(&exe, &[])), lines(&expected));
 }
 
+/// `apply` with 256 or more arguments (`e2e_apply_long_args.erl`, APPLY-OTP-DIVERGENCE D2):
+/// `undef` up to 1023, `system_limit` from 1024, `badarg` / `badfun` checked first.
+/// Expected = OTP 29.1.2 `erl`.
+#[test]
+fn e2e_apply_long_argument_lists_follow_otp() {
+    let beams = [e2e_fixture("e2e_apply_long_args.beam")];
+    let expected = std::fs::read_to_string(e2e_fixture("e2e_apply_long_args.expected")).unwrap();
+    let exe = build_exe("e2e_apply_long_args", &beams, "e2e_apply_long_args", false);
+    assert_eq!(lines(&run_exe(&exe, &[])), lines(&expected));
+}
+
 #[test]
 fn e2e_magic_resource_is_reference() {
     let exe = build_exe(

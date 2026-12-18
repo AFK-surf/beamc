@@ -103,19 +103,19 @@ theorem exec_relocated {World : Type} (layout : PcLayout) (runtime : Runtime Wor
           exact layout.callLocal runtime state pc values mode (fun _ => adjacent trivial)
         · simp only [ite_eq_right accepted, PcLayout.result]
     | callImport m n args mode =>
-      simp only [exec, rewriteBlock, execTerm, rewriteControl, List.map_id, regs, exports]
+      simp only [exec, rewriteBlock, execTerm, rewriteControl, List.map_id, regs, exports, funs]
       cases args.mapM (Operand.read state.frame.regs)
       · rfl
-      · exact layout.callExt runtime source.exports state m n _ mode (fun _ => adjacent trivial)
+      · exact layout.callExt runtime source.exports source.funs state m n _ mode (fun _ => adjacent trivial)
     | callClosure closure args mode =>
       simp only [exec, rewriteBlock, execTerm, rewriteControl, id_eq, List.map_id, regs, exports, funs]
       cases closure.read state.frame.regs <;> cases args.mapM (Operand.read state.frame.regs)
       all_goals first | rfl | exact layout.callFun runtime state source.exports source.funs _ _ mode (fun _ => adjacent trivial)
     | callApply m n args mode =>
-      simp only [exec, rewriteBlock, execTerm, rewriteControl, id_eq, List.map_id, regs, exports]
+      simp only [exec, rewriteBlock, execTerm, rewriteControl, id_eq, List.map_id, regs, exports, funs]
       cases m.read state.frame.regs <;> cases n.read state.frame.regs <;>
         cases args.mapM (Operand.read state.frame.regs)
-      all_goals first | rfl | exact layout.applyCall runtime source.exports state _ _ _ mode (fun _ => adjacent trivial)
+      all_goals first | rfl | exact layout.applyCall runtime source.exports source.funs state _ _ _ mode (fun _ => adjacent trivial)
     | recvWait resume timeout =>
       simp only [exec, rewriteBlock, execTerm, rewriteControl, id_eq, regs]
       cases timeout.read state.frame.regs

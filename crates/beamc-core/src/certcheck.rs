@@ -1739,7 +1739,8 @@ fn path(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cert: &Ce
 }
 
 /// A path with an empty `f` walk (stutter) must end at a cut of lower rank than its start;
-/// a `SelfTail` end is the entry cut.
+/// a `SelfTail` end is the entry cut. Route A: `g` has no prologue, label 0 is block 0; a Route
+/// B self tail call goes through `certcheck_mach`'s `Edge` to the cut of block 0's label.
 fn stutter_rank_bad(cert: &Cert, ci: usize, p: &PathCert, end_cut: u32) -> bool {
     if !p.f_blocks.is_empty() {
         false

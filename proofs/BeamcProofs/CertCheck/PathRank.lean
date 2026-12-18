@@ -149,7 +149,8 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
             next_bar := 0#usize, next_pair := 0#usize, next_dec := 0#usize, step := 0#u32,
             epoch := 0#u32, bifs := bf, mem := alloc.vec.Vec.new (Std.U32 × Std.U8 × Std.U32),
             heap := ssa_sym.sym.NONE, heap0 := ssa_sym.sym.NONE, bar_res := br,
-            decided := alloc.vec.Vec.new (Std.U32 × Bool), term_res := tr }
+            decided := alloc.vec.Vec.new (Std.U32 × Bool), term_res := tr,
+            gc_epochs := alloc.vec.Vec.new Std.U32 }
           { step := 0#u32, choice := 0#u32 } none true =
         ok (ar5, w2, cert.cut.paths.val[pi.val], st3, opt_verify.VALID, ps, cur, tend) ∧
       UScalar.cast .Usize cur.choice = alloc.vec.Vec.len cert.cut.paths.val[pi.val].g_arms ∧

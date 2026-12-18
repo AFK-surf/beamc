@@ -27,7 +27,7 @@ structure StaticInput (contract : ProgramPassContract) {p output : ssa.SsaProgra
   fold : OptFold.StaticInput contract execution.begun external
   inlineTco : inlineMode.tcoInput execution.foldChecked external
   specialize : Sroa.DriverChecks execution.inlineChecked execution.specialized plan external
-  rounds : ScalarRounds.StaticInput execution.prepared external
+  rounds : ScalarRounds.StaticInput contract execution.prepared external
   finish : ∀ {last}, ScalarRounds.ReachedFinish execution.prepared last → finishCheck last external
 
 abbrev RecordedInput (contract : ProgramPassContract) {p output : ssa.SsaProgram} {plan : witness.ProgramWitness}

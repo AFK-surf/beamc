@@ -559,9 +559,13 @@ def ctx0 : BitVec 64 := 0x10000000000
 def young0 : BitVec 64 := 0x20000000000
 def lim0 : BitVec 64 := 4294985920
 
+/-- `ctx.x_extra`: the overflow x registers at the bottom of the stack reservation, `8 · 240` bytes
+below `stackLo` (`XExtraSep`). -/
+def xe0 : BitVec 64 := 0x100000000 - 1920
+
 def mem0 : Memory :=
-  ((Memory.write64 (fun _ => 0) sp0 7).write64 (ctx0 + BitVec.ofNat 64 16) lim0).write64
-    (ctx0 + BitVec.ofNat 64 8) young0
+  ((Memory.write64 (Memory.write64 (fun _ => 0) (ctx0 + BitVec.ofNat 64 232) xe0) sp0 7).write64
+    (ctx0 + BitVec.ofNat 64 16) lim0).write64 (ctx0 + BitVec.ofNat 64 8) young0
 
 def regs0 (r : Nat) : BitVec 64 :=
   if r = 4 then sp0 else if r = 15 then ctx0 else if r = 13 then young0 else 0
@@ -576,7 +580,6 @@ def proc0 : Proc Unit where
   cursor := 0
   dict := []
   peers := []
-  xExtra := []
   pendingExit := none
   liveX := 0
   world := ()
@@ -610,7 +613,7 @@ theorem read_ra : mem0.read64 sp0 = 7 := by
       (apart_of_sep (by decide) (by decide) (by decide))]
   exact Memory.read64_write64_same _ _ _
 
-theorem off_le {f : CtxField} (hf : CtxReal abi0 f) : abi0.ctxOff f ≤ 224 := by
+theorem off_le {f : CtxField} (hf : CtxReal abi0 f) : abi0.ctxOff f ≤ 232 := by
   cases f <;> simp_all [abi0, abiReal, CtxReal] <;> omega
 
 theorem sep0 : Separated Arch.x86 abi0 s0 := by
@@ -636,6 +639,36 @@ theorem sep0 : Separated Arch.x86 abi0 s0 := by
     have : (sp0 + 8).toNat = 4296015872 := by decide
     omega
 
+theorem read_xe : mem0.read64 (ctx0 + BitVec.ofNat 64 232) = xe0 := by
+  unfold mem0
+  rw [read64_write64_apart _ (ctx0 + BitVec.ofNat 64 232) (ctx0 + BitVec.ofNat 64 8) _
+      (apart_of_sep (by decide) (by decide) (by decide)),
+    read64_write64_apart _ (ctx0 + BitVec.ofNat 64 232) (ctx0 + BitVec.ofNat 64 16) _
+      (apart_of_sep (by decide) (by decide) (by decide)),
+    read64_write64_apart _ (ctx0 + BitVec.ofNat 64 232) sp0 _
+      (apart_of_sep (by decide) (by decide) (by decide))]
+  exact Memory.read64_write64_same _ _ _
+
+/-- The overflow buffer sits right below `stackLo`, apart from the young generation and `ctx`. -/
+theorem xsep0 : XExtraSep abi0 prog0 s0 := by
+  refine ⟨?_, .inl (by decide), ?_, fun _ _ h => by simp [s0, proc0, prog0] at h,
+    fun _ _ h => by simp [s0, proc0] at h⟩
+  · show (mem0.read64 (ctx0 + BitVec.ofNat 64 232)).toNat + 8 * (256 - 16) =
+      (0x100000000 : BitVec 64).toNat
+    rw [read_xe]; decide
+  · intro f hf
+    right
+    have hle := off_le hf
+    show (0x100000000 : BitVec 64).toNat ≤ (ctx0 + BitVec.ofNat 64 (abi0.ctxOff f)).toNat
+    have e : (ctx0 + BitVec.ofNat 64 (abi0.ctxOff f)).toNat = 0x10000000000 + abi0.ctxOff f := by
+      rw [BitVec.toNat_add, BitVec.toNat_ofNat,
+        Nat.mod_eq_of_lt (show abi0.ctxOff f < 2 ^ 64 by omega),
+        show ctx0.toNat = 0x10000000000 by decide]
+      exact Nat.mod_eq_of_lt (by omega)
+    rw [e]
+    have : (0x100000000 : BitVec 64).toNat = 0x100000000 := by decide
+    omega
+
 /-- The boot state has no heap outside the young generation and `prog0` no constant area, so the
 old words are in memory and separated vacuously. -/
 theorem off0 : OffInMem prog0 s0 ∧ OffSeparated abi0 prog0 s0 :=
@@ -650,7 +683,7 @@ theorem init0 :
     Init Arch.x86 abi0 prog0 0 s0 ∧ BootOk Arch.x86 abi0 prog0 s0 fc0 process0 [] ∧
       cert0.funcs s0.func = some fc0 := by
   refine ⟨⟨rfl, rfl, rfl, rfl, rfl, ?_, rfl, rfl, rfl, by decide, by decide, by decide, by decide,
-    ?_, ?_, sep0, off0.1, off0.2, bins0.1, bins0.2⟩, ⟨rfl, fun j id r v h => by simp [fc0] at h, fun id x h => ?_, rfl,
+    ?_, ?_, sep0, off0.1, off0.2, bins0.1, bins0.2, xsep0⟩, ⟨rfl, fun j id r v h => by simp [fc0] at h, fun id x h => ?_, rfl,
     List.Forall₂.nil⟩, rfl⟩
   · show mem0.read64 sp0 = 7
     exact read_ra
@@ -664,6 +697,7 @@ theorem init0 :
 /-- **The hop for `module_info/0`**: with B3's three premises and the source's safety, `f0_hop` gives the simulation from the boot state `s0`. -/
 theorem f0_hop_module_info0 (hv : HeapViewWriteOutside) (functional : FullReprFunctional)
     (notNonValue : FullReprNotNonValue) (runtime : Runtime Unit)
+    (applyFree : F0ApplyFree runtime prog0) (exportsFree : ExportsApplyFree runtime code0)
     (safe : SafeFrom (FullSsa.step runtime code0)
       (State.initial ⟨fc0.modAtom, fc0.base⟩ process0 [])) :
     ∃ hop : RankedSimulationRel (MachEvStep Arch.x86 abi0 prog0 (tbl0 Unit) runtime)
@@ -672,7 +706,7 @@ theorem f0_hop_module_info0 (hv : HeapViewWriteOutside) (functional : FullReprFu
         (EndsUpTo (stepEnds (resumeStep (FullSsa.step runtime code0)))),
       hop.related s0 (State.initial ⟨fc0.modAtom, fc0.base⟩ process0 []) [] ∧
       ∀ {m s owed}, hop.related m s owed → MachEv.Guard Arch.x86 abi0 prog0 (tbl0 Unit) m :=
-  f0_hop (hopOk0 hv functional notNonValue) (frameEnterTotal_x86 frameFits0) init0.1 init0.2.2 init0.2.1 safe
+  f0_hop (hopOk0 hv functional notNonValue) applyFree exportsFree (frameEnterTotal_x86 frameFits0) init0.1 init0.2.2 init0.2.1 safe
 
 
 /-! ## The source is safe from its entry -/
@@ -738,7 +772,7 @@ theorem safe0 (runtime : Runtime Unit) :
       some [v] := by
     simp [t3, operand, FullSsa.Operand.read, FullMachine.State.withRegs, FullMachine.State.advance,
       FullMachine.State.atPc, RegFile.write]
-  obtain ⟨trc, -, h3⟩ := step_tail_bif runtime code0 t3 r7' reads rfl
+  obtain ⟨trc, -, h3⟩ := step_tail_bif runtime code0 t3 r7' reads (by simp [Runtime.isApply]) rfl
     (by show t2.frame.handlers = []; rw [hh2]; show t1.frame.handlers = []; rw [hh1]; rfl)
     (by show t2.stack = []; rw [hs2]; show t1.stack = []; rw [hs1]; rfl)
   obtain ⟨last, fin, hd⟩ : ∃ last fin, FullSsa.step runtime code0 t3 = .done last fin := by
@@ -767,20 +801,22 @@ theorem safe0 (runtime : Runtime Unit) :
 
 /-- **The hop for `module_info/0`, safety discharged**: only B3's three premises remain. -/
 theorem f0_hop_module_info0_safe (hv : HeapViewWriteOutside) (functional : FullReprFunctional)
-    (notNonValue : FullReprNotNonValue) (runtime : Runtime Unit) :
+    (notNonValue : FullReprNotNonValue) (runtime : Runtime Unit)
+    (applyFree : F0ApplyFree runtime prog0) (exportsFree : ExportsApplyFree runtime code0) :
     ∃ hop : RankedSimulationRel (MachEvStep Arch.x86 abi0 prog0 (tbl0 Unit) runtime)
         (MachEv.Ends Arch.x86 abi0 prog0 (tbl0 Unit))
         (stepEdge (resumeStep (FullSsa.step runtime code0)))
         (EndsUpTo (stepEnds (resumeStep (FullSsa.step runtime code0)))),
       hop.related s0 (State.initial ⟨fc0.modAtom, fc0.base⟩ process0 []) [] ∧
       ∀ {m s owed}, hop.related m s owed → MachEv.Guard Arch.x86 abi0 prog0 (tbl0 Unit) m :=
-  f0_hop_module_info0 hv functional notNonValue runtime (safe0 runtime)
+  f0_hop_module_info0 hv functional notNonValue runtime applyFree exportsFree (safe0 runtime)
 
 
 /-- **Row 22 for `module_info/0`**: the hop's related states each step, end, or are at a
 permitted middle terminal (`f0_hop_live` with `traces0` and `frameEnterTotal_x86`). -/
 theorem f0_hop_live_module_info0 (hv : HeapViewWriteOutside) (functional : FullReprFunctional)
-    (notNonValue : FullReprNotNonValue) (runtime : Runtime Unit) :
+    (notNonValue : FullReprNotNonValue) (runtime : Runtime Unit)
+    (applyFree : F0ApplyFree runtime prog0) (exportsFree : ExportsApplyFree runtime code0) :
     ∃ hop : RankedSimulationRel (MachEvStep Arch.x86 abi0 prog0 (tbl0 Unit) runtime)
         (MachEv.Ends Arch.x86 abi0 prog0 (tbl0 Unit))
         (stepEdge (resumeStep (FullSsa.step runtime code0)))
@@ -793,7 +829,7 @@ theorem f0_hop_live_module_info0 (hv : HeapViewWriteOutside) (functional : FullR
         ¬ MidStop Arch.x86 abi0 prog0 (tbl0 Unit) m →
         ∃ n trace s', Segment (resumeStep (FullSsa.step runtime code0)) s n trace s' ∧
           FullSsa.step runtime code0 s' = .stuck :=
-  f0_hop_live (hopOk0 hv functional notNonValue) traces0 (frameEnterTotal_x86 frameFits0)
+  f0_hop_live (hopOk0 hv functional notNonValue) applyFree exportsFree traces0 (frameEnterTotal_x86 frameFits0)
     init0.1 init0.2.2 init0.2.1 (safe0 runtime)
 
 end BeamcProofs.Sim.F0.Witness

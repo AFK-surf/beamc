@@ -592,7 +592,7 @@ E2E_SPLITS = {
             "exportOf": "exportOf : Nat → Nat → Nat → Option (BitVec 64)",
         },
         "open": {
-            # progS's er, the return word beamrt pushes at boot (F0-ENTRYRET; META-RT, R-RT-BOOT-RET): a
+            # progS's er, the return word beamrt pushes at boot (F0-HAND-WITNESS; META-RT, R-RT-BOOT-RET): a
             # counted open parameter until the wiring PR after #1200 ties it to BootsAtExports' bootRet
             "entryRet": "entryRet : BitVec 64",
             # hopOk is Sim.F0.WitnessStF0.hopOkS hv functional notNonValue: open are B3's three premises
@@ -612,13 +612,13 @@ E2E_SPLITS = {
         "defs": {
             "prog": {"BeamcProofs.Sim.F0.WitnessStF0.progS": "progS er, for every er (not some er): the run's selected "
                      "functions (stF0.mach); xret the run's beamc_xret offset (RunData xretOffF0); entryRet the "
-                     "parameter er, supplied by META-RT (F0-ENTRYRET, R-RT-BOOT-RET); retAddr from the run's steps "
+                     "parameter er, supplied by META-RT (F0-HAND-WITNESS, R-RT-BOOT-RET); retAddr from the run's steps "
                      "(RetAddr.lean, F0-RETADDR-BYTES); funcAt, bifOfKey, literals, consts are the model's own "
-                     "choices (F0-PROG-FUNCAT)"},
+                     "choices (F0-HAND-WITNESS, F0_HOP_PREMISES comment)"},
             "cert": {"BeamcProofs.Sim.F0.WitnessStF0.certS": "the run's lowered program (pS = loweredProgram stF0.optimized stF0.low); "
-                     "the certificate fcA / fcB / fcC is modelled: F0-WITNESS-MODEL (1)"},
+                     "the certificate fcA / fcB / fcC is modelled: F0-HAND-WITNESS (1)"},
             "unpack": {"BeamcProofs.Sim.F0.WitnessStF0.unpackS": "packed_mfa, crates/beamc-core/src/mach_verify/linear/matcher.rs:214-227 "
-                       "(mid | fid << 16 | arity << 32, each <= 0xFFFF); modelled (decoding written by hand): F0-WITNESS-MODEL (5)"},
+                       "(mid | fid << 16 | arity << 32, each <= 0xFFFF); modelled (decoding written by hand): F0-HAND-WITNESS (5)"},
             # sources given by V2 (main bcc17ed5) and checked by V5
             "abi": {"BeamcProofs.Sim.F0.WitnessStF0.abiS": "abiReal (Sim/F0/AbiWitness.lean, pinned): ProcessCtx offsets "
                     "crates/beamc-core/src/abi.rs:95-109 (locked by offset_of! in crates/beamrt/src/process.rs), EXC_* "
@@ -627,7 +627,7 @@ E2E_SPLITS = {
             "thunkOf": {"BeamcProofs.Sim.F0.WitnessStF0.thunkOfS": "4294967292 = u32::MAX - 3 = ApplyMfaPacked's func_id: "
                         "crates/beamc-core/src/abi_names/native_thunk.rs:30-33,51,64-66 (three thunks after it); emitted "
                         "by mach.rs:3057-3068, decoded by crates/beamrt/src/asm_ctx.rs:3437-3475; modelled (one id): "
-                        "F0-WITNESS-MODEL (4)"},
+                        "F0-HAND-WITNESS (4)"},
             "exportOf": {"BeamcProofs.Sim.F0.WitnessStF0.exportOfS": "none: the runtime resolves a BIF before a "
                          "compiled export (crates/beamrt/src/exports.rs:665-677 lookup_target_miss::<true>), F0's "
                          "external calls are BIFs (bif.rs:4353) and F0 links no NIF (a NIF export is looked up "
@@ -655,7 +655,7 @@ E2E_PINNED = [
      "imports": {"BeamcProofs.Sim.F0.Moves", "BeamcProofs.Sim.MachToIsa.AbiReal"}},
     # abiReal itself (moved out of AbiWitness.lean by #1210 so that the top theorems can name it).
     {"path": "BeamcProofs/Sim/MachToIsa/AbiReal.lean",
-     "sha256": "f4dee25533f511d07c554182dc64556a9b0526e791a64fece69ead7ae7b4f8b1",
+     "sha256": "58e15b4f4551d0ae43bfb5e91ae170a1f4b01a5f007c7c77717e295bd1f71425",
      "imports": {"BeamcProofs.Sim.MachEv"}},
     # retAddrX86 / retAddrOf / stepOf (progS.retAddr; review of #1155: unpinned, retAddrOf could
     # become constant 0 without touching the witness file).

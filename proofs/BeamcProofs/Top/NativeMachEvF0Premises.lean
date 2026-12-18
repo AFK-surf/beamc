@@ -32,9 +32,10 @@ theorem nativeMachEv_premises_f0 :
         literals objF0.text.length bootRet.toNat ∧
       model.link.names = objF0.atoms ∧
       Sim.BeamToSsa.LiftVisibleExports.OtpBifTableN model.link model.link.names ∧
+      model.InternedAtomsAgree ∧
       ThunkReturnAllX86 model bootRet literals := by
   obtain ⟨World, model, funs, bootRet, literals, env⟩ := LoadsImageWitness.loadsImage_f0_x86
   exact ⟨World, model, funs, bootRet, literals, env.coherent, env.booting, env.marks, env.loads,
-    env.otpBifTableN, env.thunkReturn⟩
+    env.otpBifTableN, env.interned, env.thunkReturn⟩
 
 end BeamcProofs.Top.General

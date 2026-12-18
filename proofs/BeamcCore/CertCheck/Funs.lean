@@ -327,6 +327,45 @@ def abi_names.direct_bif.MODULE_LIMIT : Result Std.U32 :=
 @[global_simps, irreducible]
 def abi_names.direct_bif.MAX_ARITY : Std.Usize := 3#usize
 
+/-- [beamc_core::abi_names::native_thunk::{beamc_core::abi_names::native_thunk::NativeThunk}::from_rt]:
+    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs' -/
+def abi_names.native_thunk.NativeThunk.from_rt
+  (sym : beamc_core.mach.RtSym) : Result BeamcCore.Mach.abi_names.native_thunk.NativeThunk := do
+  match sym with
+  | beamc_core.mach.RtSym.Yield => ok BeamcCore.Mach.abi_names.native_thunk.NativeThunk.Yield
+  | beamc_core.mach.RtSym.GcAlloc => ok BeamcCore.Mach.abi_names.native_thunk.NativeThunk.GcAlloc
+  | beamc_core.mach.RtSym.GrowStack => ok BeamcCore.Mach.abi_names.native_thunk.NativeThunk.GrowStack
+  | beamc_core.mach.RtSym.Raise => ok BeamcCore.Mach.abi_names.native_thunk.NativeThunk.Raise
+  | beamc_core.mach.RtSym.ApplyMfa => ok BeamcCore.Mach.abi_names.native_thunk.NativeThunk.ApplyMfa
+  | beamc_core.mach.RtSym.Send => ok BeamcCore.Mach.abi_names.native_thunk.NativeThunk.Send
+  | beamc_core.mach.RtSym.RecvPeek => ok BeamcCore.Mach.abi_names.native_thunk.NativeThunk.RecvPeek
+  | beamc_core.mach.RtSym.RecvWait => ok BeamcCore.Mach.abi_names.native_thunk.NativeThunk.RecvWait
+  | beamc_core.mach.RtSym.RecvRemove => ok BeamcCore.Mach.abi_names.native_thunk.NativeThunk.RecvRemove
+  | beamc_core.mach.RtSym.BifAdd => ok BeamcCore.Mach.abi_names.native_thunk.NativeThunk.BifAdd
+  | beamc_core.mach.RtSym.BifSub => ok BeamcCore.Mach.abi_names.native_thunk.NativeThunk.BifSub
+  | beamc_core.mach.RtSym.BifMul => ok BeamcCore.Mach.abi_names.native_thunk.NativeThunk.BifMul
+  | beamc_core.mach.RtSym.BifDiv => ok BeamcCore.Mach.abi_names.native_thunk.NativeThunk.BifDiv
+  | beamc_core.mach.RtSym.BifRem => ok BeamcCore.Mach.abi_names.native_thunk.NativeThunk.BifRem
+  | beamc_core.mach.RtSym.BifCmp => ok BeamcCore.Mach.abi_names.native_thunk.NativeThunk.BifCmp
+  | beamc_core.mach.RtSym.ApplyFun => ok BeamcCore.Mach.abi_names.native_thunk.NativeThunk.ApplyFun
+  | beamc_core.mach.RtSym.MakeFun => ok BeamcCore.Mach.abi_names.native_thunk.NativeThunk.MakeFun
+  | beamc_core.mach.RtSym.Prim => ok BeamcCore.Mach.abi_names.native_thunk.NativeThunk.Prim
+  | beamc_core.mach.RtSym.BsStartMatch =>
+    ok BeamcCore.Mach.abi_names.native_thunk.NativeThunk.BsStartMatch
+  | beamc_core.mach.RtSym.BsMatch => ok BeamcCore.Mach.abi_names.native_thunk.NativeThunk.BsMatch
+
+/-- [beamc_core::abi_names::native_thunk::{impl core::cmp::PartialEq<beamc_core::abi_names::native_thunk::NativeThunk> for beamc_core::abi_names::native_thunk::NativeThunk}::eq]:
+    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs'
+    Visibility: public -/
+def abi_names.native_thunk.NativeThunk.Insts.CoreCmpPartialEqNativeThunk.eq
+  (self : BeamcCore.Mach.abi_names.native_thunk.NativeThunk)
+  (other : BeamcCore.Mach.abi_names.native_thunk.NativeThunk) :
+  Result Bool
+  := do
+  let self1 := read_discriminant self
+  let other1 := read_discriminant other
+  ok (self1 = other1)
+
 /-- [beamc_core::abi_names::nif::NIF_MODULES_PTR]
     Source: 'crates/beamc-core/src/abi_names/nif.rs'
     Visibility: public -/
@@ -336,6 +375,70 @@ def abi_names.nif.NIF_MODULES_PTR : Result Std.I32 := do
   let i1 ← lift (UScalar.hcast .I32 i)
   let i2 ← 5#i32 * 8#i32
   i1 + i2
+
+/-- [beamc_core::beam::keys::cmp_bytes]: loop body 0:
+    Source: 'crates/beamc-core/src/beam/keys.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def beam.keys.cmp_bytes_loop.body
+  (a : Slice Std.U8) (b : Slice Std.U8) (n : Std.Usize) (i : Std.Usize)
+  (res : Std.I32) :
+  Result (ControlFlow (Std.Usize × Std.I32) Std.I32)
+  := do
+  if i < n
+  then
+    if res = 0#i32
+    then
+      let i1 ← Slice.index_usize a i
+      let i2 ← Slice.index_usize b i
+      let res1 ←
+        if i1 < i2
+        then ok (-1)#i32
+        else if i1 > i2
+             then ok 1#i32
+             else ok res
+      let i3 ← i + 1#usize
+      ok (cont (i3, res1))
+    else ok (done res)
+  else ok (done res)
+
+/-- [beamc_core::beam::keys::cmp_bytes]: loop 0:
+    Source: 'crates/beamc-core/src/beam/keys.rs'
+    Visibility: public -/
+@[rust_loop]
+def beam.keys.cmp_bytes_loop
+  (a : Slice Std.U8) (b : Slice Std.U8) (n : Std.Usize) (i : Std.Usize)
+  (res : Std.I32) :
+  Result Std.I32
+  := do
+  loop
+    (fun (i1, res1) => beam.keys.cmp_bytes_loop.body a b n i1 res1)
+    (i, res)
+
+/-- [beamc_core::beam::keys::cmp_bytes]:
+    Source: 'crates/beamc-core/src/beam/keys.rs'
+    Visibility: public -/
+def beam.keys.cmp_bytes
+  (a : Slice Std.U8) (b : Slice Std.U8) : Result Std.I32 := do
+  let i := Slice.len a
+  let i1 := Slice.len b
+  let n ← if i < i1
+            then ok (Slice.len a)
+            else ok (Slice.len b)
+  let res ← beam.keys.cmp_bytes_loop a b n 0#usize 0#i32
+  if res != 0#i32
+  then ok res
+  else
+    let i2 := Slice.len a
+    let i3 := Slice.len b
+    if i2 < i3
+    then ok (-1)#i32
+    else
+      let i4 := Slice.len a
+      let i5 := Slice.len b
+      if i4 > i5
+      then ok 1#i32
+      else ok 0#i32
 
 /-- [beamc_core::certcheck::CC_FORMAT]
     Source: 'crates/beamc-core/src/certcheck.rs'
@@ -21132,9 +21235,9 @@ def certcheck_derive.listed
 @[rust_loop_body]
 def certcheck_derive.unborn_leaf_loop0_loop0.body
   (g : certcheck_derive.Gamma) (n : Std.U32) (hit : Bool) (j : Std.Usize) :
-  Result (ControlFlow (Bool × Std.Usize) (Std.U32 × certcheck_word.Lits ×
-    (alloc.vec.Vec (Std.U32 × Bool)) × (alloc.vec.Vec (Std.U32 × Std.U64))
-    × (alloc.vec.Vec Std.U32) × Std.U32 × Bool))
+  Result (ControlFlow (Bool × Std.Usize) (Std.U32 × Std.U32 ×
+    certcheck_word.Lits × (alloc.vec.Vec (Std.U32 × Bool)) × (alloc.vec.Vec
+    (Std.U32 × Std.U64)) × (alloc.vec.Vec Std.U32) × Std.U32 × Bool))
   := do
   let i := alloc.vec.Vec.len g.unborn
   if j < i
@@ -21147,16 +21250,18 @@ def certcheck_derive.unborn_leaf_loop0_loop0.body
                  else ok hit
     let j1 ← j + 1#usize
     ok (cont (hit1, j1))
-  else ok (done (g.epoch, g.lits, g.vals, g.lit_kinds, g.unborn, g.goal, hit))
+  else
+    ok (done (g.epoch, g.floor, g.lits, g.vals, g.lit_kinds, g.unborn,
+      g.goal, hit))
 
 /-- [beamc_core::certcheck_derive::unborn_leaf]: loop 1:
     Source: 'crates/beamc-core/src/certcheck_derive.rs' -/
 @[rust_loop]
 def certcheck_derive.unborn_leaf_loop0_loop0
   (g : certcheck_derive.Gamma) (hit : Bool) (n : Std.U32) (j : Std.Usize) :
-  Result (Std.U32 × certcheck_word.Lits × (alloc.vec.Vec (Std.U32 × Bool))
-    × (alloc.vec.Vec (Std.U32 × Std.U64)) × (alloc.vec.Vec Std.U32) ×
-    Std.U32 × Bool)
+  Result (Std.U32 × Std.U32 × certcheck_word.Lits × (alloc.vec.Vec (Std.U32
+    × Bool)) × (alloc.vec.Vec (Std.U32 × Std.U64)) × (alloc.vec.Vec
+    Std.U32) × Std.U32 × Bool)
   := do
   loop
     (fun (hit1, j1) => certcheck_derive.unborn_leaf_loop0_loop0.body g n hit1
@@ -21186,18 +21291,19 @@ def certcheck_derive.unborn_leaf_loop0.body
         let n1 ← certcheck_derive.node_in ar n
         match n1 with
         | BeamcCore.Opt.ssa_sym.sym.Node.Val _ =>
-          let (i2, l, v, v1, v2, i3, hit1) ←
+          let (i2, i3, l, v, v1, v2, i4, hit1) ←
             certcheck_derive.unborn_leaf_loop0_loop0 g hit n 0#usize
-          let i4 ← i + 1#usize
+          let i5 ← i + 1#usize
           ok (cont
             ({
                epoch := i2,
+               floor := i3,
                lits := l,
                vals := v,
                lit_kinds := v1,
                unborn := v2,
-               goal := i3
-             }, todo, hit1, i4))
+               goal := i4
+             }, todo, hit1, i5))
         | BeamcCore.Opt.ssa_sym.sym.Node.Int _ =>
           let i2 ← i + 1#usize
           ok (cont (g, todo, hit, i2))
@@ -21930,9 +22036,15 @@ def certcheck_derive.find_term_cmp_loop.body
           | some t =>
             let (_, a, b, y, _) := t
             if a = wa
-            then if b = wb
-                 then ok (g, y = g.epoch)
-                 else ok (g, false)
+            then
+              if b = wb
+              then
+                do
+                let b1 ← if g.floor <= y
+                           then ok (y <= g.epoch)
+                           else ok false
+                ok (g, b1)
+              else ok (g, false)
             else ok (g, false)
         let (todo1, found1) ←
           if hit
@@ -22261,8 +22373,11 @@ def certcheck_derive.row_cmp
                                     then
                                       if b1 = wb
                                       then
-                                        if ye = g.epoch
-                                        then ok true
+                                        if g.floor <= ye
+                                        then
+                                          if ye <= g.epoch
+                                          then ok true
+                                          else ok false
                                         else ok false
                                       else ok false
                                     else ok false
@@ -24631,9 +24746,10 @@ def certcheck_derive.row_saturate_loop1
     Source: 'crates/beamc-core/src/certcheck_derive.rs' -/
 @[rust_loop_body]
 def certcheck_derive.row_saturate_loop2.body
-  (i : Std.U32) (l : certcheck_word.Lits) (v : alloc.vec.Vec (Std.U32 × Bool))
+  (i : Std.U32) (i1 : Std.U32) (l : certcheck_word.Lits)
+  (v : alloc.vec.Vec (Std.U32 × Bool))
   (v1 : alloc.vec.Vec (Std.U32 × Std.U64)) (v2 : alloc.vec.Vec Std.U32)
-  (i1 : Std.U32) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
+  (i2 : Std.U32) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
   (v3 : alloc.vec.Vec (Std.U32 × certcheck_derive.Dom))
   (v4 : alloc.vec.Vec (Std.U32 × Std.U64))
   (v5 : alloc.vec.Vec (Std.U8 × Std.U32 × Std.U32))
@@ -24647,8 +24763,8 @@ def certcheck_derive.row_saturate_loop2.body
     (Std.U32 × Std.U64)) × (alloc.vec.Vec (Std.U8 × Std.U32 × Std.U32)) ×
     (alloc.vec.Vec (Std.U32 × Bool)) × Bool × Bool × Std.U64))
   := do
-  let i2 := alloc.vec.Vec.len v6
-  if v7 < i2
+  let i3 := alloc.vec.Vec.len v6
+  if v7 < i3
   then
     if was
     then ok (done (ar, v3, v4, v5, v6, b, was, work))
@@ -24760,17 +24876,18 @@ def certcheck_derive.row_saturate_loop2.body
                 if op >= ssa_sym.ssa.OP_TYPE_TEST
                 then
                   do
-                  let i3 ← ssa_sym.ssa.OP_TYPE_TEST + 100#u16
-                  if op < i3
+                  let i4 ← ssa_sym.ssa.OP_TYPE_TEST + 100#u16
+                  if op < i4
                   then
                     certcheck_derive.row_type_inv ar
                       {
                         epoch := i,
+                        floor := i1,
                         lits := l,
                         vals := v,
                         lit_kinds := v1,
                         unborn := v2,
-                        goal := i1
+                        goal := i2
                       }
                       {
                         doms := v3,
@@ -24794,11 +24911,12 @@ def certcheck_derive.row_saturate_loop2.body
                       certcheck_derive.row_hdr_inv ar
                         {
                           epoch := i,
+                          floor := i1,
                           lits := l,
                           vals := v,
                           lit_kinds := v1,
                           unborn := v2,
-                          goal := i1
+                          goal := i2
                         }
                         {
                           doms := v3,
@@ -24822,11 +24940,12 @@ def certcheck_derive.row_saturate_loop2.body
                         certcheck_derive.row_hdr_inv ar
                           {
                             epoch := i,
+                            floor := i1,
                             lits := l,
                             vals := v,
                             lit_kinds := v1,
                             unborn := v2,
-                            goal := i1
+                            goal := i2
                           }
                           {
                             doms := v3,
@@ -24860,11 +24979,12 @@ def certcheck_derive.row_saturate_loop2.body
                     certcheck_derive.row_hdr_inv ar
                       {
                         epoch := i,
+                        floor := i1,
                         lits := l,
                         vals := v,
                         lit_kinds := v1,
                         unborn := v2,
-                        goal := i1
+                        goal := i2
                       }
                       {
                         doms := v3,
@@ -24888,11 +25008,12 @@ def certcheck_derive.row_saturate_loop2.body
                       certcheck_derive.row_hdr_inv ar
                         {
                           epoch := i,
+                          floor := i1,
                           lits := l,
                           vals := v,
                           lit_kinds := v1,
                           unborn := v2,
-                          goal := i1
+                          goal := i2
                         }
                         {
                           doms := v3,
@@ -25156,10 +25277,10 @@ def certcheck_derive.row_saturate_loop2.body
     Source: 'crates/beamc-core/src/certcheck_derive.rs' -/
 @[rust_loop]
 def certcheck_derive.row_saturate_loop2
-  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (i : Std.U32) (l : certcheck_word.Lits)
-  (v : alloc.vec.Vec (Std.U32 × Bool))
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (i : Std.U32) (i1 : Std.U32)
+  (l : certcheck_word.Lits) (v : alloc.vec.Vec (Std.U32 × Bool))
   (v1 : alloc.vec.Vec (Std.U32 × Std.U64)) (v2 : alloc.vec.Vec Std.U32)
-  (i1 : Std.U32) (v3 : alloc.vec.Vec (Std.U32 × certcheck_derive.Dom))
+  (i2 : Std.U32) (v3 : alloc.vec.Vec (Std.U32 × certcheck_derive.Dom))
   (v4 : alloc.vec.Vec (Std.U32 × Std.U64))
   (v5 : alloc.vec.Vec (Std.U8 × Std.U32 × Std.U32))
   (v6 : alloc.vec.Vec (Std.U32 × Bool)) (b : Bool) (was : Bool)
@@ -25171,17 +25292,18 @@ def certcheck_derive.row_saturate_loop2
   := do
   loop
     (fun (ar1, v8, v9, v10, v11, b1, was1, work1, v12) =>
-      certcheck_derive.row_saturate_loop2.body i l v v1 v2 i1 ar1 v8 v9 v10 v11
-      b1 was1 work1 v12)
+      certcheck_derive.row_saturate_loop2.body i i1 l v v1 v2 i2 ar1 v8 v9 v10
+      v11 b1 was1 work1 v12)
     (ar, v3, v4, v5, v6, b, was, work, v7)
 
 /-- [beamc_core::certcheck_derive::row_saturate]: loop body 4:
     Source: 'crates/beamc-core/src/certcheck_derive.rs' -/
 @[rust_loop_body]
 def certcheck_derive.row_saturate_loop3.body
-  (i : Std.U32) (l : certcheck_word.Lits) (v : alloc.vec.Vec (Std.U32 × Bool))
+  (i : Std.U32) (i1 : Std.U32) (l : certcheck_word.Lits)
+  (v : alloc.vec.Vec (Std.U32 × Bool))
   (v1 : alloc.vec.Vec (Std.U32 × Std.U64)) (v2 : alloc.vec.Vec Std.U32)
-  (i1 : Std.U32) (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : certcheck_derive.St)
+  (i2 : Std.U32) (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : certcheck_derive.St)
   (work : Std.U64) (v3 : Std.Usize) :
   Result (ControlFlow (BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_derive.St × Std.U64 ×
     Std.Usize) (BeamcCore.Opt.ssa_sym.sym.Arena × (alloc.vec.Vec (Std.U32 ×
@@ -25189,8 +25311,8 @@ def certcheck_derive.row_saturate_loop3.body
     (alloc.vec.Vec (Std.U8 × Std.U32 × Std.U32)) × (alloc.vec.Vec (Std.U32
     × Bool)) × Bool × Bool × Std.U64))
   := do
-  let i2 := alloc.vec.Vec.len st.vals
-  if v3 < i2
+  let i3 := alloc.vec.Vec.len st.vals
+  if v3 < i3
   then
     if st.bad
     then
@@ -25224,17 +25346,18 @@ def certcheck_derive.row_saturate_loop3.body
                 if op >= ssa_sym.ssa.OP_TYPE_TEST
                 then
                   do
-                  let i3 ← ssa_sym.ssa.OP_TYPE_TEST + 100#u16
-                  if op < i3
+                  let i4 ← ssa_sym.ssa.OP_TYPE_TEST + 100#u16
+                  if op < i4
                   then
                     certcheck_derive.row_type_inv ar
                       {
                         epoch := i,
+                        floor := i1,
                         lits := l,
                         vals := v,
                         lit_kinds := v1,
                         unborn := v2,
-                        goal := i1
+                        goal := i2
                       } st
                       {
                         row := certcheck_derive.AX_TYPE_INV,
@@ -25250,11 +25373,12 @@ def certcheck_derive.row_saturate_loop3.body
                       certcheck_derive.row_hdr_inv ar
                         {
                           epoch := i,
+                          floor := i1,
                           lits := l,
                           vals := v,
                           lit_kinds := v1,
                           unborn := v2,
-                          goal := i1
+                          goal := i2
                         } st
                         {
                           row := certcheck_derive.AX_HDR_INV,
@@ -25270,11 +25394,12 @@ def certcheck_derive.row_saturate_loop3.body
                         certcheck_derive.row_hdr_inv ar
                           {
                             epoch := i,
+                            floor := i1,
                             lits := l,
                             vals := v,
                             lit_kinds := v1,
                             unborn := v2,
-                            goal := i1
+                            goal := i2
                           } st
                           {
                             row := certcheck_derive.AX_HDR_INV,
@@ -25291,11 +25416,12 @@ def certcheck_derive.row_saturate_loop3.body
                     certcheck_derive.row_hdr_inv ar
                       {
                         epoch := i,
+                        floor := i1,
                         lits := l,
                         vals := v,
                         lit_kinds := v1,
                         unborn := v2,
-                        goal := i1
+                        goal := i2
                       } st
                       {
                         row := certcheck_derive.AX_HDR_INV,
@@ -25311,11 +25437,12 @@ def certcheck_derive.row_saturate_loop3.body
                       certcheck_derive.row_hdr_inv ar
                         {
                           epoch := i,
+                          floor := i1,
                           lits := l,
                           vals := v,
                           lit_kinds := v1,
                           unborn := v2,
-                          goal := i1
+                          goal := i2
                         } st
                         {
                           row := certcheck_derive.AX_HDR_INV,
@@ -25374,18 +25501,18 @@ def certcheck_derive.row_saturate_loop3.body
     Source: 'crates/beamc-core/src/certcheck_derive.rs' -/
 @[rust_loop]
 def certcheck_derive.row_saturate_loop3
-  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (i : Std.U32) (l : certcheck_word.Lits)
-  (v : alloc.vec.Vec (Std.U32 × Bool))
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (i : Std.U32) (i1 : Std.U32)
+  (l : certcheck_word.Lits) (v : alloc.vec.Vec (Std.U32 × Bool))
   (v1 : alloc.vec.Vec (Std.U32 × Std.U64)) (v2 : alloc.vec.Vec Std.U32)
-  (i1 : Std.U32) (st : certcheck_derive.St) (work : Std.U64) (v3 : Std.Usize) :
+  (i2 : Std.U32) (st : certcheck_derive.St) (work : Std.U64) (v3 : Std.Usize) :
   Result (BeamcCore.Opt.ssa_sym.sym.Arena × (alloc.vec.Vec (Std.U32 ×
     certcheck_derive.Dom)) × (alloc.vec.Vec (Std.U32 × Std.U64)) ×
     (alloc.vec.Vec (Std.U8 × Std.U32 × Std.U32)) × (alloc.vec.Vec (Std.U32
     × Bool)) × Bool × Bool × Std.U64)
   := do
   loop
-    (fun (ar1, st1, work1, v4) => certcheck_derive.row_saturate_loop3.body i l
-      v v1 v2 i1 ar1 st1 work1 v4)
+    (fun (ar1, st1, work1, v4) => certcheck_derive.row_saturate_loop3.body i i1
+      l v v1 v2 i2 ar1 st1 work1 v4)
     (ar, st, work, v3)
 
 /-- [beamc_core::certcheck_derive::row_saturate]:
@@ -25459,17 +25586,17 @@ def certcheck_derive.row_saturate
     if st1.bottom
     then
       let (ar2, v, v1, v2, v3, b, b1, work3) ←
-        certcheck_derive.row_saturate_loop2 ar1 g.epoch g.lits g.vals
-          g.lit_kinds g.unborn g.goal st1.doms st1.ex st1.rel st1.vals
-          st1.bottom st1.bad work2 0#usize
+        certcheck_derive.row_saturate_loop2 ar1 g.epoch g.floor g.lits
+          g.vals g.lit_kinds g.unborn g.goal st1.doms st1.ex st1.rel
+          st1.vals st1.bottom st1.bad work2 0#usize
       ok (ar2,
         { doms := v, ex := v1, rel := v2, vals := v3, bottom := b, bad := b1 },
         work3)
     else ok (ar1, { st1 with bad := true }, work2)
   else
     let (ar2, v, v1, v2, v3, b, b1, work3) ←
-      certcheck_derive.row_saturate_loop3 ar1 g.epoch g.lits g.vals g.lit_kinds
-        g.unborn g.goal st1 work2 0#usize
+      certcheck_derive.row_saturate_loop3 ar1 g.epoch g.floor g.lits
+        g.vals g.lit_kinds g.unborn g.goal st1 work2 0#usize
     ok (ar2,
       { doms := v, ex := v1, rel := v2, vals := v3, bottom := b, bad := b1 },
       work3)
@@ -25974,7 +26101,7 @@ def certcheck_derive.derive_replay_range_loop0.body
   (g : certcheck_derive.Gamma) (v : alloc.vec.Vec (Std.U32 × Bool))
   (i : Std.Usize) :
   Result (ControlFlow ((alloc.vec.Vec (Std.U32 × Bool)) × Std.Usize) (Std.U32
-    × certcheck_word.Lits × (alloc.vec.Vec (Std.U32 × Bool)) ×
+    × Std.U32 × certcheck_word.Lits × (alloc.vec.Vec (Std.U32 × Bool)) ×
     (alloc.vec.Vec (Std.U32 × Std.U64)) × (alloc.vec.Vec Std.U32) × Std.U32
     × (alloc.vec.Vec (Std.U32 × Bool))))
   := do
@@ -25987,7 +26114,9 @@ def certcheck_derive.derive_replay_range_loop0.body
     let v1 ← alloc.vec.Vec.push v p
     let i2 ← i + 1#usize
     ok (cont (v1, i2))
-  else ok (done (g.epoch, g.lits, g.vals, g.lit_kinds, g.unborn, g.goal, v))
+  else
+    ok (done (g.epoch, g.floor, g.lits, g.vals, g.lit_kinds, g.unborn,
+      g.goal, v))
 
 /-- [beamc_core::certcheck_derive::derive_replay_range]: loop 0:
     Source: 'crates/beamc-core/src/certcheck_derive.rs'
@@ -25996,9 +26125,9 @@ def certcheck_derive.derive_replay_range_loop0.body
 def certcheck_derive.derive_replay_range_loop0
   (g : certcheck_derive.Gamma) (v : alloc.vec.Vec (Std.U32 × Bool))
   (i : Std.Usize) :
-  Result (Std.U32 × certcheck_word.Lits × (alloc.vec.Vec (Std.U32 × Bool))
-    × (alloc.vec.Vec (Std.U32 × Std.U64)) × (alloc.vec.Vec Std.U32) ×
-    Std.U32 × (alloc.vec.Vec (Std.U32 × Bool)))
+  Result (Std.U32 × Std.U32 × certcheck_word.Lits × (alloc.vec.Vec (Std.U32
+    × Bool)) × (alloc.vec.Vec (Std.U32 × Std.U64)) × (alloc.vec.Vec
+    Std.U32) × Std.U32 × (alloc.vec.Vec (Std.U32 × Bool)))
   := do
   loop
     (fun (v1, i1) => certcheck_derive.derive_replay_range_loop0.body g v1 i1)
@@ -26009,9 +26138,10 @@ def certcheck_derive.derive_replay_range_loop0
     Visibility: public -/
 @[rust_loop_body]
 def certcheck_derive.derive_replay_range_loop1.body
-  (i : Std.U32) (l : certcheck_word.Lits) (v : alloc.vec.Vec (Std.U32 × Bool))
+  (i : Std.U32) (i1 : Std.U32) (l : certcheck_word.Lits)
+  (v : alloc.vec.Vec (Std.U32 × Bool))
   (v1 : alloc.vec.Vec (Std.U32 × Std.U64)) (v2 : alloc.vec.Vec Std.U32)
-  (i1 : Std.U32) (steps : Slice certcheck_derive.Step) («end» : Std.Usize)
+  (i2 : Std.U32) (steps : Slice certcheck_derive.Step) («end» : Std.Usize)
   (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (work : Std.U64) (st : certcheck_derive.St)
   (s : Std.Usize) :
   Result (ControlFlow (BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64 × certcheck_derive.St ×
@@ -26034,11 +26164,12 @@ def certcheck_derive.derive_replay_range_loop1.body
             certcheck_derive.apply_step ar
               {
                 epoch := i,
+                floor := i1,
                 lits := l,
                 vals := v,
                 lit_kinds := v1,
                 unborn := v2,
-                goal := i1
+                goal := i2
               } st s1 work1
           let s2 ← s + 1#usize
           ok (cont (ar1, work2, st1, s2))
@@ -26049,16 +26180,16 @@ def certcheck_derive.derive_replay_range_loop1.body
     Visibility: public -/
 @[rust_loop]
 def certcheck_derive.derive_replay_range_loop1
-  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (i : Std.U32) (l : certcheck_word.Lits)
-  (v : alloc.vec.Vec (Std.U32 × Bool))
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (i : Std.U32) (i1 : Std.U32)
+  (l : certcheck_word.Lits) (v : alloc.vec.Vec (Std.U32 × Bool))
   (v1 : alloc.vec.Vec (Std.U32 × Std.U64)) (v2 : alloc.vec.Vec Std.U32)
-  (i1 : Std.U32) (steps : Slice certcheck_derive.Step) («end» : Std.Usize)
+  (i2 : Std.U32) (steps : Slice certcheck_derive.Step) («end» : Std.Usize)
   (work : Std.U64) (st : certcheck_derive.St) (s : Std.Usize) :
   Result (BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64 × certcheck_derive.St)
   := do
   loop
     (fun (ar1, work1, st1, s1) =>
-      certcheck_derive.derive_replay_range_loop1.body i l v v1 v2 i1 steps
+      certcheck_derive.derive_replay_range_loop1.body i i1 l v v1 v2 i2 steps
       «end» ar1 work1 st1 s1)
     (ar, work, st, s)
 
@@ -26071,27 +26202,27 @@ def certcheck_derive.derive_replay_range
   («end» : Std.Usize) (work : Std.U64) :
   Result (certcheck_derive.St × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64)
   := do
-  let (i, l, v, v1, v2, i1, v3) ←
+  let (i, i1, l, v, v1, v2, i2, v3) ←
     certcheck_derive.derive_replay_range_loop0 g (alloc.vec.Vec.new (Std.U32 ×
       Bool)) 0#usize
-  let i2 := Slice.len steps
+  let i3 := Slice.len steps
   let b ←
-    if «end» > i2
+    if «end» > i3
     then ok true
     else if first > «end»
          then ok true
          else ok false
   let b1 ←
-    if i1 != ssa_sym.sym.NONE
+    if i2 != ssa_sym.sym.NONE
     then do
-         let b2 ← ssa_sym.sym.Arena.has ar i1
+         let b2 ← ssa_sym.sym.Arena.has ar i2
          if b2
          then ok b
          else ok true
     else ok b
   let (ar1, work1, st) ←
-    certcheck_derive.derive_replay_range_loop1 ar i l v v1 v2 i1 steps «end»
-      work
+    certcheck_derive.derive_replay_range_loop1 ar i i1 l v v1 v2 i2 steps
+      «end» work
       {
         doms := (alloc.vec.Vec.new (Std.U32 × certcheck_derive.Dom)),
         ex := (alloc.vec.Vec.new (Std.U32 × Std.U64)),
@@ -30223,6 +30354,218 @@ def certcheck_mach.disjoint_in
          else ok false
     else ok false
 
+/-- [beamc_core::certcheck_mach::runtime_left_leaf]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.runtime_left_leaf
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : certcheck_mach.MState) (n : Std.U32) :
+  Result Bool
+  := do
+  let n1 ← ssa_sym.sym.Arena.get ar n
+  match n1 with
+  | BeamcCore.Opt.ssa_sym.sym.Node.Val _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Int _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.NilC => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Op _ _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ =>
+    let s := alloc.vec.Vec.deref st.terms
+    let b ← certcheck_mach.contains s n
+    ok (¬ b)
+  | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Ctx => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Add _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Sub _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.And _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Or _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Xor _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Load a _ =>
+    let (ab, _) ← certcheck_mach.base_off ar a
+    let n2 ← ssa_sym.sym.Arena.get ar ab
+    let b ←
+      match n2 with
+      | BeamcCore.Opt.ssa_sym.sym.Node.Val _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Int _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.NilC => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Op _ _ _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry => ok true
+      | BeamcCore.Opt.ssa_sym.sym.Node.Ctx => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Add _ _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Sub _ _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.And _ _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Or _ _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Xor _ _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ _ _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Load _ _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.SetCC _ _ _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.XRet => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Opaque _ _ _ => ok false
+    if b
+    then
+      let s := alloc.vec.Vec.deref st.terms
+      let b1 ← certcheck_mach.contains s n
+      ok (¬ b1)
+    else
+      let b1 ←
+        match n2 with
+        | BeamcCore.Opt.ssa_sym.sym.Node.Val _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.Int _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.NilC => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.Op _ _ _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.Ctx => ok true
+        | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.Add _ _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.Sub _ _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.And _ _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.Or _ _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.Xor _ _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ _ _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.Load _ _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.SetCC _ _ _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.XRet => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.Opaque _ _ _ => ok false
+      if b1
+      then
+        let s := alloc.vec.Vec.deref st.terms
+        let b2 ← certcheck_mach.contains s n
+        ok (¬ b2)
+      else ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.SetCC _ _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.XRet => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Opaque _ _ _ => ok false
+
+/-- [beamc_core::certcheck_mach::runtime_left_addr]: loop body 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def certcheck_mach.runtime_left_addr_loop.body
+  (st : certcheck_mach.MState) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
+  (work : alloc.vec.Vec Std.U32) (found : Bool) (i : Std.Usize) :
+  Result (ControlFlow (BeamcCore.Opt.ssa_sym.sym.Arena × (alloc.vec.Vec Std.U32) × Bool ×
+    Std.Usize) Bool)
+  := do
+  let i1 := alloc.vec.Vec.len work
+  if i < i1
+  then
+    if found
+    then ok (done found)
+    else
+      let i2 := alloc.vec.Vec.len work
+      let (ar1, work1, found1) ←
+        if i2 > certcheck_mach.BITMAP_WALK_MAX
+        then ok (ar, work, true)
+        else
+          do
+          let n ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+              work i
+          if n != ssa_sym.sym.NONE
+          then
+            let i3 ← lift (UScalar.cast .Usize n)
+            let i4 := alloc.vec.Vec.len ar.nodes
+            let (v, b) ←
+              if i3 < i4
+              then
+                do
+                let b1 ← certcheck_mach.runtime_left_leaf ar st n
+                if b1
+                then ok (work, true)
+                else
+                  let n1 ← ssa_sym.sym.Arena.get ar n
+                  let ks ← certcheck_mach.children n1
+                  let i5 ← Array.index_usize ks 0#usize
+                  let work2 ←
+                    if i5 != ssa_sym.sym.NONE
+                    then certcheck_mach.gc_list work i5
+                    else ok work
+                  let i6 ← Array.index_usize ks 1#usize
+                  let work3 ←
+                    if i6 != ssa_sym.sym.NONE
+                    then certcheck_mach.gc_list work2 i6
+                    else ok work2
+                  let i7 ← Array.index_usize ks 2#usize
+                  let v1 ←
+                    if i7 != ssa_sym.sym.NONE
+                    then certcheck_mach.gc_list work3 i7
+                    else ok work3
+                  ok (v1, found)
+              else ok (work, found)
+            ok (ar, v, b)
+          else ok (ar, work, found)
+      let i3 ← i + 1#usize
+      ok (cont (ar1, work1, found1, i3))
+  else ok (done found)
+
+/-- [beamc_core::certcheck_mach::runtime_left_addr]: loop 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[rust_loop]
+def certcheck_mach.runtime_left_addr_loop
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : certcheck_mach.MState)
+  (work : alloc.vec.Vec Std.U32) (found : Bool) (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ar1, work1, found1, i1) => certcheck_mach.runtime_left_addr_loop.body
+      st ar1 work1 found1 i1)
+    (ar, work, found, i)
+
+/-- [beamc_core::certcheck_mach::runtime_left_addr]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+def certcheck_mach.runtime_left_addr
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : certcheck_mach.MState) (addr : Std.U32) :
+  Result Bool
+  := do
+  let work ← alloc.vec.Vec.push (alloc.vec.Vec.new Std.U32) addr
+  certcheck_mach.runtime_left_addr_loop ar st work false 0#usize
+
 /-- [beamc_core::certcheck_mach::mem_read]: loop body 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs'
     Visibility: public -/
@@ -30378,23 +30721,27 @@ def certcheck_mach.mem_read
   if b
   then ok (ssa_sym.sym.NONE, ar)
   else
-    let i := alloc.vec.Vec.len st.mem
-    let (out, done1) ←
-      certcheck_mach.mem_read_loop ar st.regs st.flags st.mem st.epoch
-        st.epoch_regs st.stack_lo st.stack_hi st.terms st.unboxed st.tags
-        st.sizes st.heap_reg st.heap0 st.room st.csr_homes st.mem_facts addr
-        width i ssa_sym.sym.NONE false
-    if done1
-    then ok (out, ar)
+    let b1 ← certcheck_mach.runtime_left_addr ar st addr
+    if b1
+    then ok (ssa_sym.sym.NONE, ar)
     else
-      let i1 ← lift (UScalar.cast .U64 st.epoch)
-      let (e, ar1) ← ssa_sym.sym.Arena.imm ar i1
-      if width = 8#u8
-      then ssa_sym.sym.Arena.intern ar1 (BeamcCore.Opt.ssa_sym.sym.Node.Load addr st.epoch)
+      let i := alloc.vec.Vec.len st.mem
+      let (out, done1) ←
+        certcheck_mach.mem_read_loop ar st.regs st.flags st.mem st.epoch
+          st.epoch_regs st.stack_lo st.stack_hi st.terms st.unboxed st.tags
+          st.sizes st.heap_reg st.heap0 st.room st.csr_homes st.mem_facts addr
+          width i ssa_sym.sym.NONE false
+      if done1
+      then ok (out, ar)
       else
-        let i2 ← lift (UScalar.cast .U32 width)
-        let i3 ← certcheck_mach.OPQ_LOAD_NARROW + i2
-        ssa_sym.sym.Arena.intern ar1 (BeamcCore.Opt.ssa_sym.sym.Node.Opaque i3 addr e)
+        let i1 ← lift (UScalar.cast .U64 st.epoch)
+        let (e, ar1) ← ssa_sym.sym.Arena.imm ar i1
+        if width = 8#u8
+        then ssa_sym.sym.Arena.intern ar1 (BeamcCore.Opt.ssa_sym.sym.Node.Load addr st.epoch)
+        else
+          let i2 ← lift (UScalar.cast .U32 width)
+          let i3 ← certcheck_mach.OPQ_LOAD_NARROW + i2
+          ssa_sym.sym.Arena.intern ar1 (BeamcCore.Opt.ssa_sym.sym.Node.Opaque i3 addr e)
 
 /-- [beamc_core::certcheck_mach::memo_find]: loop body 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
@@ -33517,6 +33864,195 @@ def certcheck_mach.end_of
   := do
   certcheck_mach.end_of_loop s step none 0#usize
 
+/-- [beamc_core::mach_verify::segprod::B_BIFCMP]
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.segprod.B_BIFCMP : Std.U32 := 16#u32
+
+/-- [beamc_core::certcheck_mach::is_sp_entry]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.is_sp_entry
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (b : Std.U32) : Result Bool := do
+  let n ← ssa_sym.sym.Arena.get ar b
+  match n with
+  | BeamcCore.Opt.ssa_sym.sym.Node.Val _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Int _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.NilC => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Op _ _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.Ctx => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Add _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Sub _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.And _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Or _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Xor _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Load _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.SetCC _ _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.XRet => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Opaque _ _ _ => ok false
+
+/-- [beamc_core::certcheck_mach::frame_write_kept]: loop body 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.frame_write_kept_loop.body
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : certcheck_mach.MState) (a : Std.U32)
+  (w : Std.U8) (keep : Bool) (j : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  if keep
+  then
+    let i := alloc.vec.Vec.len st.mem
+    if j < i
+    then
+      let (i1, i2, _) ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
+          Std.U8 × Std.U32)) st.mem j
+      let keep1 ← certcheck_mach.disjoint_in ar st a w i1 i2
+      let j1 ← j + 1#usize
+      ok (cont (keep1, j1))
+    else ok (done keep)
+  else ok (done keep)
+
+/-- [beamc_core::certcheck_mach::frame_write_kept]: loop 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.frame_write_kept_loop
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : certcheck_mach.MState) (a : Std.U32)
+  (w : Std.U8) (keep : Bool) (j : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (keep1, j1) => certcheck_mach.frame_write_kept_loop.body ar st a w
+      keep1 j1)
+    (keep, j)
+
+/-- [beamc_core::certcheck_mach::frame_write_kept]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.frame_write_kept
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : certcheck_mach.MState) (i : Std.Usize)
+  (a : Std.U32) (w : Std.U8) (v : Std.U32) (sk : Std.I64) :
+  Result Bool
+  := do
+  if v = ssa_sym.sym.NONE
+  then ok false
+  else
+    let (b, k) ← certcheck_mach.base_off ar a
+    let b1 ← certcheck_mach.is_sp_entry ar b
+    if b1
+    then
+      let i1 ← certcheck_mach.region_of ar st a w
+      if i1 != certcheck_mach.RG_STACK
+      then ok false
+      else
+        if k < sk
+        then ok false
+        else
+          let i2 ← lift (UScalar.hcast .I64 w)
+          let i3 ← lift (core.num.I64.saturating_add k i2)
+          if i3 > 8#i64
+          then ok false
+          else
+            let j ← i + 1#usize
+            certcheck_mach.frame_write_kept_loop ar st a w true j
+    else ok false
+
+/-- [beamc_core::certcheck_mach::barrier_collects]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+def certcheck_mach.barrier_collects (op : Std.U32) : Result Bool := do
+  ok (op != mach_verify.segprod.B_BIFCMP)
+
+/-- [beamc_core::certcheck_mach::barrier_keeps_frame]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+def certcheck_mach.barrier_keeps_frame (op : Std.U32) : Result Bool := do
+  let b ← certcheck_mach.barrier_collects op
+  if b
+  then ok false
+  else ok (op = mach_verify.segprod.B_BIFCMP)
+
+/-- [beamc_core::certcheck_mach::noncollect_frame_carry]: loop body 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def certcheck_mach.noncollect_frame_carry_loop.body
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : certcheck_mach.MState) (sk : Std.I64)
+  (out : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) ×
+    Std.Usize) (alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)))
+  := do
+  let i1 := alloc.vec.Vec.len st.mem
+  if i < i1
+  then
+    let (a, w, v) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
+        Std.U8 × Std.U32)) st.mem i
+    let b ← certcheck_mach.frame_write_kept ar st i a w v sk
+    let out1 ← if b
+                 then alloc.vec.Vec.push out (a, w, v)
+                 else ok out
+    let i2 ← i + 1#usize
+    ok (cont (out1, i2))
+  else ok (done out)
+
+/-- [beamc_core::certcheck_mach::noncollect_frame_carry]: loop 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[rust_loop]
+def certcheck_mach.noncollect_frame_carry_loop
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : certcheck_mach.MState)
+  (out : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) (sk : Std.I64)
+  (i : Std.Usize) :
+  Result (alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32))
+  := do
+  loop
+    (fun (out1, i1) => certcheck_mach.noncollect_frame_carry_loop.body ar st sk
+      out1 i1)
+    (out, i)
+
+/-- [beamc_core::certcheck_mach::noncollect_frame_carry]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+def certcheck_mach.noncollect_frame_carry
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : certcheck_mach.MState) (op : Std.U32)
+  (args : Slice Std.U32) :
+  Result (alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32))
+  := do
+  let b ← certcheck_mach.barrier_keeps_frame op
+  if b
+  then
+    let i := Slice.len args
+    if i < 4#usize
+    then ok (alloc.vec.Vec.new (Std.U32 × Std.U8 × Std.U32))
+    else
+      let i1 ← Slice.index_usize args 3#usize
+      let (sb, sk) ← certcheck_mach.base_off ar i1
+      let b1 ← certcheck_mach.is_sp_entry ar sb
+      if b1
+      then
+        certcheck_mach.noncollect_frame_carry_loop ar st (alloc.vec.Vec.new
+          (Std.U32 × Std.U8 × Std.U32)) sk 0#usize
+      else ok (alloc.vec.Vec.new (Std.U32 × Std.U8 × Std.U32))
+  else ok (alloc.vec.Vec.new (Std.U32 × Std.U8 × Std.U32))
+
 /-- [beamc_core::certcheck_mach::next_event]: loop body 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs'
     Visibility: public -/
@@ -33623,25 +34159,55 @@ def certcheck_mach.next_event_loop.body
             ok (cont (ar1, st1, cur, certcheck_mach.Ev.Bad
               certcheck_mach.CM_ALIAS, false))
         | opt_verify.seg.StepKind.Barrier op imm args _ =>
-          let s1 := alloc.vec.Vec.deref args
-          let (a, ar1, st1) ← certcheck_mach.resolve_all ar st s1
-          let s2 := alloc.vec.Vec.deref a
-          let b ← certcheck_mach.any_none s2
-          if b
+          if op = mach_verify.segprod.B_BIFCMP
           then
-            ok (cont (ar1, st1, cur, certcheck_mach.Ev.Bad
-              certcheck_mach.CM_ALIAS, false))
-          else
-            let s3 := alloc.vec.Vec.deref a
-            let b1 ← certcheck_mach.any_holds_bitmap_base ar1 s3
-            if b1
+            let s1 := alloc.vec.Vec.deref args
+            let (a, ar1, st1) ← certcheck_mach.resolve_all ar st s1
+            let s2 := alloc.vec.Vec.deref a
+            let b ← certcheck_mach.any_holds_bitmap_base ar1 s2
+            if b
             then
               ok (cont (ar1, st1, cur, certcheck_mach.Ev.Bad
                 certcheck_mach.CM_ALIAS, false))
             else
-              let v ← alloc.vec.CloneVec.clone core.clone.CloneU64 imm
-              ok (cont (ar1, st1, cur, certcheck_mach.Ev.Barrier cur.step op v
-                a, false))
+              let s3 := alloc.vec.Vec.deref stp.writes
+              let (b1, ar2, st2) ← certcheck_mach.apply_writes ar1 st1 s3
+              if b1
+              then
+                let s4 := alloc.vec.Vec.deref args
+                let carry ←
+                  certcheck_mach.noncollect_frame_carry ar2
+                    { st2 with flags := ssa_sym.sym.NONE } op s4
+                let st3 ←
+                  certcheck_mach.new_epoch
+                    { st2 with flags := ssa_sym.sym.NONE }
+                let i3 := alloc.vec.Vec.len carry
+                ok (cont (ar2, { st3 with mem := carry, mem_facts := i3 },
+                  { cur with step := stp.next }, certcheck_mach.Ev.Gc
+                  cur.step, false))
+              else
+                ok (cont (ar2, st2, cur, certcheck_mach.Ev.Bad
+                  certcheck_mach.CM_ALIAS, false))
+          else
+            let s1 := alloc.vec.Vec.deref args
+            let (a, ar1, st1) ← certcheck_mach.resolve_all ar st s1
+            let s2 := alloc.vec.Vec.deref a
+            let b ← certcheck_mach.any_none s2
+            if b
+            then
+              ok (cont (ar1, st1, cur, certcheck_mach.Ev.Bad
+                certcheck_mach.CM_ALIAS, false))
+            else
+              let s3 := alloc.vec.Vec.deref a
+              let b1 ← certcheck_mach.any_holds_bitmap_base ar1 s3
+              if b1
+              then
+                ok (cont (ar1, st1, cur, certcheck_mach.Ev.Bad
+                  certcheck_mach.CM_ALIAS, false))
+              else
+                let v ← alloc.vec.CloneVec.clone core.clone.CloneU64 imm
+                ok (cont (ar1, st1, cur, certcheck_mach.Ev.Barrier cur.step op
+                  v a, false))
         | opt_verify.seg.StepKind.Gc sp roots kept room =>
           let s1 := alloc.vec.Vec.deref roots
           let s2 := alloc.vec.Vec.deref kept
@@ -33747,12 +34313,6 @@ def certcheck_mach.next_event
   := do
   certcheck_mach.next_event_loop ar s st choices cur (certcheck_mach.Ev.Bad
     certcheck_mach.CM_SEGMENT) true
-
-/-- [beamc_core::certcheck_mach::barrier_collects]:
-    Source: 'crates/beamc-core/src/certcheck_mach.rs'
-    Visibility: public -/
-def certcheck_mach.barrier_collects (op : Std.U32) : Result Bool := do
-  ok true
 
 /-- [beamc_core::certcheck_mach::write_is_at]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
@@ -34167,7 +34727,7 @@ def certcheck_mach.path_check.instr_sym
     | BeamcCore.Opt.ssa.SsaInstr.HeapCheck _ => ok (ins, none)
     | BeamcCore.Opt.ssa.SsaInstr.Line _ => ok (ins, none)
     | BeamcCore.Opt.ssa.SsaInstr.ConstLiteral _ _ => ok (ins, none)
-    | BeamcCore.Opt.ssa.SsaInstr.MakeFun _ _ _ => ok (ins, none)
+    | BeamcCore.Opt.ssa.SsaInstr.MakeFun dst1 _ _ => ok (ins, some dst1)
     | BeamcCore.Opt.ssa.SsaInstr.CallFun _ _ _ _ => ok (ins, none)
     | BeamcCore.Opt.ssa.SsaInstr.Prim _ _ _ _ => ok (ins, none)
   match dst with
@@ -35164,6 +35724,108 @@ def certcheck_mach.path_check.locs_sorted_loop
 def certcheck_mach.path_check.locs_sorted
   (k : certfmt.ContractExt) : Result Bool := do
   certcheck_mach.path_check.locs_sorted_loop k true 1#usize
+
+/-- [beamc_core::certcheck_mach::path_check::is_entry_param]: loop body 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.is_entry_param_loop.body
+  (u : Std.U32) (ps : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) (found : Bool) (j : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := alloc.vec.Vec.len ps
+  if j < i
+  then
+    let vi ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamcCore.Opt.ssa.ValId) ps
+        j
+    let found1 ← if vi = u
+                   then ok true
+                   else ok found
+    let j1 ← j + 1#usize
+    ok (cont (found1, j1))
+  else ok (done found)
+
+/-- [beamc_core::certcheck_mach::path_check::is_entry_param]: loop 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.is_entry_param_loop
+  (u : Std.U32) (ps : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) (found : Bool) (j : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (found1, j1) => certcheck_mach.path_check.is_entry_param_loop.body u
+      ps found1 j1)
+    (found, j)
+
+/-- [beamc_core::certcheck_mach::path_check::is_entry_param]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.path_check.is_entry_param
+  (f : BeamcCore.Opt.ssa.SsaFunction) (u : Std.U32) : Result Bool := do
+  let sb ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamcCore.Opt.ssa.SsaBlock)
+      f.blocks 0#usize
+  certcheck_mach.path_check.is_entry_param_loop u sb.params false 0#usize
+
+/-- [beamc_core::certcheck_mach::path_check::label0_ok]: loop body 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.label0_ok_loop.body
+  (f : BeamcCore.Opt.ssa.SsaFunction) (k : certfmt.ContractExt) (ok1 : Bool) (i : Std.Usize)
+  :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i1 := alloc.vec.Vec.len k.mach_locs
+  if i < i1
+  then
+    if ok1
+    then
+      let (_, mng) ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          (certfmt.MachLoc × certfmt.LocMeaning)) k.mach_locs i
+      let ok2 ←
+        match mng with
+        | certfmt.LocMeaning.Val _ e =>
+          match e with
+          | opt_verify.cut.ValExpr.Val u =>
+            certcheck_mach.path_check.is_entry_param f u
+          | opt_verify.cut.ValExpr.UnboxI64 u =>
+            certcheck_mach.path_check.is_entry_param f u
+          | opt_verify.cut.ValExpr.BoxI64 u =>
+            certcheck_mach.path_check.is_entry_param f u
+          | opt_verify.cut.ValExpr.UnboxF64 u =>
+            certcheck_mach.path_check.is_entry_param f u
+          | opt_verify.cut.ValExpr.BoxF64 u =>
+            certcheck_mach.path_check.is_entry_param f u
+          | opt_verify.cut.ValExpr.Const _ => ok true
+          | opt_verify.cut.ValExpr.TupleField u _ =>
+            certcheck_mach.path_check.is_entry_param f u
+          | opt_verify.cut.ValExpr.Pure _ => ok false
+          | opt_verify.cut.ValExpr.MatchCtx u =>
+            certcheck_mach.path_check.is_entry_param f u
+        | certfmt.LocMeaning.EntryWord _ => ok true
+      let i2 ← i + 1#usize
+      ok (cont (ok2, i2))
+    else ok (done ok1)
+  else ok (done ok1)
+
+/-- [beamc_core::certcheck_mach::path_check::label0_ok]: loop 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.label0_ok_loop
+  (f : BeamcCore.Opt.ssa.SsaFunction) (k : certfmt.ContractExt) (ok1 : Bool) (i : Std.Usize)
+  :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, i1) => certcheck_mach.path_check.label0_ok_loop.body f k ok2 i1)
+    (ok1, i)
+
+/-- [beamc_core::certcheck_mach::path_check::label0_ok]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[reducible]
+def certcheck_mach.path_check.label0_ok
+  (f : BeamcCore.Opt.ssa.SsaFunction) (k : certfmt.ContractExt) : Result Bool := do
+  certcheck_mach.path_check.label0_ok_loop f k true 0#usize
 
 /-- [beamc_core::certcheck_mach::path_check::entry_ok]: loop body 1:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
@@ -36473,6 +37135,196 @@ def opt_verify.seg.roots_ok
   := do
   opt_verify.seg.roots_ok_loop ar locs true 0#usize
 
+/-- [beamc_core::opt_verify::seg::term_cmp_step]:
+    Source: 'crates/beamc-core/src/opt_verify/seg.rs' -/
+def opt_verify.seg.term_cmp_step
+  (k : opt_verify.seg.StepKind) : Result Bool := do
+  match k with
+  | opt_verify.seg.StepKind.Float => ok true
+  | opt_verify.seg.StepKind.Stutter => ok false
+  | opt_verify.seg.StepKind.Barrier op _ _ _ =>
+    ok (op = mach_verify.segprod.B_BIFCMP)
+  | opt_verify.seg.StepKind.Gc _ _ _ _ => ok false
+  | opt_verify.seg.StepKind.Branch _ _ _ => ok false
+  | opt_verify.seg.StepKind.Join => ok false
+  | opt_verify.seg.StepKind.End => ok false
+
+/-- [beamc_core::opt_verify::seg::term_cmp_write_ok]:
+    Source: 'crates/beamc-core/src/opt_verify/seg.rs' -/
+def opt_verify.seg.term_cmp_write_ok
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : opt_verify.seg.SymStep)
+  (w : opt_verify.seg.Write) :
+  Result Bool
+  := do
+  if w.val = opt_verify.seg.NONE
+  then ok false
+  else
+    let b ← ssa_sym.sym.Arena.has ar w.val
+    if b
+    then
+      let b1 ← opt_verify.seg.term_cmp_step st.kind
+      if b1
+      then
+        if st.fails != opt_verify.seg.NONE
+        then ok false
+        else
+          let reg ←
+            match w.loc with
+            | opt_verify.seg.Loc.Reg _ => ok true
+            | opt_verify.seg.Loc.Mem _ _ => ok false
+            | opt_verify.seg.Loc.Flags => ok false
+          let n ← ssa_sym.sym.Arena.get ar w.val
+          match n with
+          | BeamcCore.Opt.ssa_sym.sym.Node.Val _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Int _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.NilC => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Op _ _ _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Ctx => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Add _ _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Sub _ _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.And _ _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Or _ _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Xor _ _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ _ _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Load _ _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.SetCC _ _ _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.XRet => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Opaque k a b2 =>
+            let seg ←
+              if k = certcheck_mach.OPQ_TERM_CMP_SEG
+              then ok true
+              else
+                do
+                let i ← certcheck_mach.OPQ_TERM_CMP_SEG + 1#u32
+                if k = i
+                then ok true
+                else ok false
+            if reg
+            then
+              if seg
+              then
+                if a != opt_verify.seg.NONE
+                then
+                  if b2 != opt_verify.seg.NONE
+                  then
+                    let b3 ← opt_verify.seg.mach_tree_ok ar a
+                    if b3
+                    then opt_verify.seg.mach_tree_ok ar b2
+                    else ok false
+                  else ok false
+                else ok false
+              else ok false
+            else ok false
+      else ok false
+    else ok false
+
+/-- [beamc_core::opt_verify::seg::step_tree_ok]: loop body 0:
+    Source: 'crates/beamc-core/src/opt_verify/seg.rs' -/
+@[rust_loop_body]
+def opt_verify.seg.step_tree_ok_loop.body
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (sk : opt_verify.seg.StepKind)
+  (v : alloc.vec.Vec opt_verify.seg.Write) (i : Std.U32) (i1 : Std.U32)
+  (i2 : Std.U32) (ok1 : Bool) (w : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i3 := alloc.vec.Vec.len v
+  if w < i3
+  then
+    if ok1
+    then
+      let w1 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          opt_verify.seg.Write) v w
+      let b ←
+        opt_verify.seg.Loc.Insts.CoreCmpPartialEqLoc.eq w1.loc
+          opt_verify.seg.Loc.Flags
+      let keep ← if b
+                   then opt_verify.seg.is_in_flags ar w1.val
+                   else ok false
+      let cmp ←
+        opt_verify.seg.term_cmp_write_ok ar
+          { kind := sk, writes := v, fails := i, exit := i1, next := i2 } w1
+      let ok2 ←
+        if keep
+        then opt_verify.seg.loc_tree_ok ar w1.loc
+        else
+          if cmp
+          then opt_verify.seg.loc_tree_ok ar w1.loc
+          else
+            do
+            let b1 ← opt_verify.seg.mach_tree_ok ar w1.val
+            if b1
+            then opt_verify.seg.loc_tree_ok ar w1.loc
+            else ok false
+      let w2 ← w + 1#usize
+      ok (cont (ok2, w2))
+    else ok (done ok1)
+  else ok (done ok1)
+
+/-- [beamc_core::opt_verify::seg::step_tree_ok]: loop 0:
+    Source: 'crates/beamc-core/src/opt_verify/seg.rs' -/
+@[rust_loop]
+def opt_verify.seg.step_tree_ok_loop
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (sk : opt_verify.seg.StepKind)
+  (v : alloc.vec.Vec opt_verify.seg.Write) (i : Std.U32) (i1 : Std.U32)
+  (i2 : Std.U32) (ok1 : Bool) (w : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, w1) => opt_verify.seg.step_tree_ok_loop.body ar sk v i i1 i2 ok2
+      w1)
+    (ok1, w)
+
+/-- [beamc_core::opt_verify::seg::step_tree_ok]:
+    Source: 'crates/beamc-core/src/opt_verify/seg.rs' -/
+def opt_verify.seg.step_tree_ok
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : opt_verify.seg.SymStep) : Result Bool := do
+  let ok1 ← opt_verify.seg.mach_tree_ok ar st.fails
+  let ok2 ←
+    opt_verify.seg.step_tree_ok_loop ar st.kind st.writes st.fails st.exit
+      st.next ok1 0#usize
+  if ok2
+  then
+    match st.kind with
+    | opt_verify.seg.StepKind.Float => ok true
+    | opt_verify.seg.StepKind.Stutter => ok true
+    | opt_verify.seg.StepKind.Barrier _ _ args roots =>
+      let s := alloc.vec.Vec.deref args
+      let b ← opt_verify.seg.all_trees ar s
+      if b
+      then let s1 := alloc.vec.Vec.deref roots
+           opt_verify.seg.roots_ok ar s1
+      else ok false
+    | opt_verify.seg.StepKind.Gc _ roots kept _ =>
+      let s := alloc.vec.Vec.deref roots
+      let b ← opt_verify.seg.roots_ok ar s
+      if b
+      then let s1 := alloc.vec.Vec.deref kept
+           opt_verify.seg.roots_ok ar s1
+      else ok false
+    | opt_verify.seg.StepKind.Branch cond _ _ =>
+      opt_verify.seg.mach_tree_ok ar cond
+    | opt_verify.seg.StepKind.Join => ok true
+    | opt_verify.seg.StepKind.End => ok true
+  else ok ok2
+
 /-- [beamc_core::opt_verify::seg::{impl core::cmp::PartialEq<beamc_core::opt_verify::seg::StepKind> for beamc_core::opt_verify::seg::StepKind}::eq]:
     Source: 'crates/beamc-core/src/opt_verify/seg.rs'
     Visibility: public -/
@@ -36569,185 +37421,6 @@ impl_def opt_verify.seg.StepKind.Insts.CoreCmpPartialEqStepKind :
   ne := core.cmp.PartialEq.ne.trait_default
     opt_verify.seg.StepKind.Insts.CoreCmpPartialEqStepKind
 }
-
-/-- [beamc_core::opt_verify::seg::term_cmp_write_ok]:
-    Source: 'crates/beamc-core/src/opt_verify/seg.rs' -/
-def opt_verify.seg.term_cmp_write_ok
-  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : opt_verify.seg.SymStep)
-  (w : opt_verify.seg.Write) :
-  Result Bool
-  := do
-  if w.val = opt_verify.seg.NONE
-  then ok false
-  else
-    let b ← ssa_sym.sym.Arena.has ar w.val
-    if b
-    then
-      let b1 ←
-        core.cmp.PartialEq.ne.trait_default
-          opt_verify.seg.StepKind.Insts.CoreCmpPartialEqStepKind st.kind
-          opt_verify.seg.StepKind.Float
-      if b1
-      then ok false
-      else
-        if st.fails != opt_verify.seg.NONE
-        then ok false
-        else
-          let reg ←
-            match w.loc with
-            | opt_verify.seg.Loc.Reg _ => ok true
-            | opt_verify.seg.Loc.Mem _ _ => ok false
-            | opt_verify.seg.Loc.Flags => ok false
-          let n ← ssa_sym.sym.Arena.get ar w.val
-          match n with
-          | BeamcCore.Opt.ssa_sym.sym.Node.Val _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.Int _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.NilC => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.Op _ _ _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.Ctx => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.Add _ _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.Sub _ _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.And _ _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.Or _ _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.Xor _ _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ _ _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.Load _ _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.SetCC _ _ _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.XRet => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ => ok false
-          | BeamcCore.Opt.ssa_sym.sym.Node.Opaque k a b2 =>
-            let seg ←
-              if k = certcheck_mach.OPQ_TERM_CMP_SEG
-              then ok true
-              else
-                do
-                let i ← certcheck_mach.OPQ_TERM_CMP_SEG + 1#u32
-                if k = i
-                then ok true
-                else ok false
-            if reg
-            then
-              if seg
-              then
-                if a != opt_verify.seg.NONE
-                then
-                  if b2 != opt_verify.seg.NONE
-                  then
-                    let b3 ← opt_verify.seg.mach_tree_ok ar a
-                    if b3
-                    then opt_verify.seg.mach_tree_ok ar b2
-                    else ok false
-                  else ok false
-                else ok false
-              else ok false
-            else ok false
-    else ok false
-
-/-- [beamc_core::opt_verify::seg::step_tree_ok]: loop body 0:
-    Source: 'crates/beamc-core/src/opt_verify/seg.rs' -/
-@[rust_loop_body]
-def opt_verify.seg.step_tree_ok_loop.body
-  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (sk : opt_verify.seg.StepKind)
-  (v : alloc.vec.Vec opt_verify.seg.Write) (i : Std.U32) (i1 : Std.U32)
-  (i2 : Std.U32) (ok1 : Bool) (w : Std.Usize) :
-  Result (ControlFlow (Bool × Std.Usize) Bool)
-  := do
-  let i3 := alloc.vec.Vec.len v
-  if w < i3
-  then
-    if ok1
-    then
-      let w1 ←
-        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-          opt_verify.seg.Write) v w
-      let b ←
-        opt_verify.seg.Loc.Insts.CoreCmpPartialEqLoc.eq w1.loc
-          opt_verify.seg.Loc.Flags
-      let keep ← if b
-                   then opt_verify.seg.is_in_flags ar w1.val
-                   else ok false
-      let cmp ←
-        opt_verify.seg.term_cmp_write_ok ar
-          { kind := sk, writes := v, fails := i, exit := i1, next := i2 } w1
-      let ok2 ←
-        if keep
-        then opt_verify.seg.loc_tree_ok ar w1.loc
-        else
-          if cmp
-          then opt_verify.seg.loc_tree_ok ar w1.loc
-          else
-            do
-            let b1 ← opt_verify.seg.mach_tree_ok ar w1.val
-            if b1
-            then opt_verify.seg.loc_tree_ok ar w1.loc
-            else ok false
-      let w2 ← w + 1#usize
-      ok (cont (ok2, w2))
-    else ok (done ok1)
-  else ok (done ok1)
-
-/-- [beamc_core::opt_verify::seg::step_tree_ok]: loop 0:
-    Source: 'crates/beamc-core/src/opt_verify/seg.rs' -/
-@[rust_loop]
-def opt_verify.seg.step_tree_ok_loop
-  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (sk : opt_verify.seg.StepKind)
-  (v : alloc.vec.Vec opt_verify.seg.Write) (i : Std.U32) (i1 : Std.U32)
-  (i2 : Std.U32) (ok1 : Bool) (w : Std.Usize) :
-  Result Bool
-  := do
-  loop
-    (fun (ok2, w1) => opt_verify.seg.step_tree_ok_loop.body ar sk v i i1 i2 ok2
-      w1)
-    (ok1, w)
-
-/-- [beamc_core::opt_verify::seg::step_tree_ok]:
-    Source: 'crates/beamc-core/src/opt_verify/seg.rs' -/
-def opt_verify.seg.step_tree_ok
-  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : opt_verify.seg.SymStep) : Result Bool := do
-  let ok1 ← opt_verify.seg.mach_tree_ok ar st.fails
-  let ok2 ←
-    opt_verify.seg.step_tree_ok_loop ar st.kind st.writes st.fails st.exit
-      st.next ok1 0#usize
-  if ok2
-  then
-    match st.kind with
-    | opt_verify.seg.StepKind.Float => ok true
-    | opt_verify.seg.StepKind.Stutter => ok true
-    | opt_verify.seg.StepKind.Barrier _ _ args roots =>
-      let s := alloc.vec.Vec.deref args
-      let b ← opt_verify.seg.all_trees ar s
-      if b
-      then let s1 := alloc.vec.Vec.deref roots
-           opt_verify.seg.roots_ok ar s1
-      else ok false
-    | opt_verify.seg.StepKind.Gc _ roots kept _ =>
-      let s := alloc.vec.Vec.deref roots
-      let b ← opt_verify.seg.roots_ok ar s
-      if b
-      then let s1 := alloc.vec.Vec.deref kept
-           opt_verify.seg.roots_ok ar s1
-      else ok false
-    | opt_verify.seg.StepKind.Branch cond _ _ =>
-      opt_verify.seg.mach_tree_ok ar cond
-    | opt_verify.seg.StepKind.Join => ok true
-    | opt_verify.seg.StepKind.End => ok true
-  else ok ok2
 
 /-- [beamc_core::opt_verify::seg::check_segment]: loop body 0:
     Source: 'crates/beamc-core/src/opt_verify/seg.rs'
@@ -37268,8 +37941,8 @@ def certcheck_mach.path_check.alloc_word_loop0.body
   (v5 : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) (i5 : Std.U32)
   (i6 : Std.U32) (v6 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
   (v7 : alloc.vec.Vec (Std.U32 × Bool)) (v8 : alloc.vec.Vec Std.U32)
-  (want : alloc.vec.Vec Std.U32) (size : Std.I64) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
-  (work : Std.U64) (found : Std.U32) (c : Std.Usize) :
+  (v9 : alloc.vec.Vec Std.U32) (want : alloc.vec.Vec Std.U32) (size : Std.I64)
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (work : Std.U64) (found : Std.U32) (c : Std.Usize) :
   Result (ControlFlow (BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64 × Std.U32 × Std.Usize)
     (BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64 × Std.U32))
   := do
@@ -37325,7 +37998,8 @@ def certcheck_mach.path_check.alloc_word_loop0.body
                           heap0 := i6,
                           bar_res := v6,
                           decided := v7,
-                          term_res := v8
+                          term_res := v8,
+                          gc_epochs := v9
                         } h off s
                     let i11 ← if b
                                 then ok a
@@ -37355,14 +38029,14 @@ def certcheck_mach.path_check.alloc_word_loop0
   (v5 : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) (i5 : Std.U32)
   (i6 : Std.U32) (v6 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
   (v7 : alloc.vec.Vec (Std.U32 × Bool)) (v8 : alloc.vec.Vec Std.U32)
-  (work : Std.U64) (want : alloc.vec.Vec Std.U32) (size : Std.I64)
-  (found : Std.U32) (c : Std.Usize) :
+  (v9 : alloc.vec.Vec Std.U32) (work : Std.U64) (want : alloc.vec.Vec Std.U32)
+  (size : Std.I64) (found : Std.U32) (c : Std.Usize) :
   Result (BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64 × Std.U32)
   := do
   loop
     (fun (ar1, work1, found1, c1) =>
       certcheck_mach.path_check.alloc_word_loop0.body v v1 l v2 v3 i i1 i2 i3
-      i4 v4 v5 i5 i6 v6 v7 v8 want size ar1 work1 found1 c1)
+      i4 v4 v5 i5 i6 v6 v7 v8 v9 want size ar1 work1 found1 c1)
     (ar, work, found, c)
 
 /-- [beamc_core::certcheck_mach::path_check::alloc_word]: loop body 1:
@@ -37378,8 +38052,8 @@ def certcheck_mach.path_check.alloc_word_loop1.body
   (v5 : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) (i5 : Std.U32)
   (i6 : Std.U32) (v6 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
   (v7 : alloc.vec.Vec (Std.U32 × Bool)) (v8 : alloc.vec.Vec Std.U32)
-  (want : alloc.vec.Vec Std.U32) (size : Std.I64) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
-  (work : Std.U64) (found : Std.U32) (c : Std.Usize) :
+  (v9 : alloc.vec.Vec Std.U32) (want : alloc.vec.Vec Std.U32) (size : Std.I64)
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (work : Std.U64) (found : Std.U32) (c : Std.Usize) :
   Result (ControlFlow (BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64 × Std.U32 × Std.Usize)
     (BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64 × Std.U32))
   := do
@@ -37435,7 +38109,8 @@ def certcheck_mach.path_check.alloc_word_loop1.body
                           heap0 := i6,
                           bar_res := v6,
                           decided := v7,
-                          term_res := v8
+                          term_res := v8,
+                          gc_epochs := v9
                         } h off s
                     let i11 ← if b
                                 then ok a
@@ -37465,14 +38140,14 @@ def certcheck_mach.path_check.alloc_word_loop1
   (v5 : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) (i5 : Std.U32)
   (i6 : Std.U32) (v6 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
   (v7 : alloc.vec.Vec (Std.U32 × Bool)) (v8 : alloc.vec.Vec Std.U32)
-  (work : Std.U64) (want : alloc.vec.Vec Std.U32) (size : Std.I64)
-  (found : Std.U32) (c : Std.Usize) :
+  (v9 : alloc.vec.Vec Std.U32) (work : Std.U64) (want : alloc.vec.Vec Std.U32)
+  (size : Std.I64) (found : Std.U32) (c : Std.Usize) :
   Result (BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64 × Std.U32)
   := do
   loop
     (fun (ar1, work1, found1, c1) =>
       certcheck_mach.path_check.alloc_word_loop1.body v v1 l v2 v3 i i1 i2 i3
-      i4 v4 v5 i5 i6 v6 v7 v8 want size ar1 work1 found1 c1)
+      i4 v4 v5 i5 i6 v6 v7 v8 v9 want size ar1 work1 found1 c1)
     (ar, work, found, c)
 
 mutual
@@ -37551,8 +38226,8 @@ def certcheck_mach.path_check.alloc_word
                               ps.env ps.readable ps.lits ps.lit_at ps.bars
                               ps.next_bar ps.next_pair ps.next_dec ps.step
                               ps.epoch ps.bifs ps.mem ps.heap ps.heap0
-                              ps.bar_res ps.decided ps.term_res work1 ws size
-                              ssa_sym.sym.NONE 0#usize
+                              ps.bar_res ps.decided ps.term_res ps.gc_epochs
+                              work1 ws size ssa_sym.sym.NONE 0#usize
                           if found = ssa_sym.sym.NONE
                           then ok (ssa_sym.sym.NONE, ar3, work2)
                           else
@@ -37617,7 +38292,7 @@ def certcheck_mach.path_check.alloc_word
                       ps.readable ps.lits ps.lit_at ps.bars ps.next_bar
                       ps.next_pair ps.next_dec ps.step ps.epoch ps.bifs
                       ps.mem ps.heap ps.heap0 ps.bar_res ps.decided ps.term_res
-                      work2 want1 size ssa_sym.sym.NONE 0#usize
+                      ps.gc_epochs work2 want1 size ssa_sym.sym.NONE 0#usize
                   if found = ssa_sym.sym.NONE
                   then ok (ssa_sym.sym.NONE, ar3, work3)
                   else
@@ -39877,7 +40552,8 @@ def certcheck_mach.path_check.hdr_arity_rule
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 def certcheck_mach.path_check.term_cmp_rule
   (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (op : Std.U16) (wa : Std.U32) (wb : Std.U32)
-  (lit : Std.U32) (pol : Bool) (holds : Bool) (ep : Std.U32) :
+  (lit : Std.U32) (pol : Bool) (holds : Bool) (floor : Std.U32) (ep : Std.U32)
+  :
   Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena)
   := do
   if op < ssa_sym.ssa.OP_CMP
@@ -39933,9 +40609,12 @@ def certcheck_mach.path_check.term_cmp_rule
               if x = exact
               then
                 if a = wa
-                then if b = wb
-                     then ok (y = ep)
-                     else ok false
+                then
+                  if b = wb
+                  then if floor <= y
+                       then ok (y <= ep)
+                       else ok false
+                  else ok false
                 else ok false
               else ok false
           if shape
@@ -40219,6 +40898,45 @@ def certcheck_mach.path_check.term_order_rule
         else ok (false, ar1)
       else ok (false, ar)
     else ok (false, ar)
+
+/-- [beamc_core::certcheck_mach::path_check::gc_floor]: loop body 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.gc_floor_loop.body
+  (gc_epochs : Slice Std.U32) (ep : Std.U32) (f : Std.U32) (i : Std.Usize) :
+  Result (ControlFlow (Std.U32 × Std.Usize) Std.U32)
+  := do
+  let i1 := Slice.len gc_epochs
+  if i < i1
+  then
+    let i2 ← Slice.index_usize gc_epochs i
+    let f1 ← if i2 <= ep
+               then if i2 > f
+                    then ok i2
+                    else ok f
+               else ok f
+    let i3 ← i + 1#usize
+    ok (cont (f1, i3))
+  else ok (done f)
+
+/-- [beamc_core::certcheck_mach::path_check::gc_floor]: loop 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.gc_floor_loop
+  (gc_epochs : Slice Std.U32) (ep : Std.U32) (f : Std.U32) (i : Std.Usize) :
+  Result Std.U32
+  := do
+  loop
+    (fun (f1, i1) => certcheck_mach.path_check.gc_floor_loop.body gc_epochs ep
+      f1 i1)
+    (f, i)
+
+/-- [beamc_core::certcheck_mach::path_check::gc_floor]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[reducible]
+def certcheck_mach.path_check.gc_floor
+  (gc_epochs : Slice Std.U32) (ep : Std.U32) : Result Std.U32 := do
+  certcheck_mach.path_check.gc_floor_loop gc_epochs ep 0#u32 0#usize
 
 /-- [beamc_core::certcheck_mach::path_check::word_rule]: loop body 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
@@ -40526,9 +41244,11 @@ def certcheck_mach.path_check.word_rule
               else
                 if rule = certcheck_word.W_TERM_CMP
                 then
+                  let s := alloc.vec.Vec.deref ps.gc_epochs
+                  let i ← certcheck_mach.path_check.gc_floor s ep
                   let (b2, ar3) ←
                     certcheck_mach.path_check.term_cmp_rule ar2 op wa wb lit
-                      pol holds ep
+                      pol holds i ep
                   if b2
                   then ok (true, ar3, work2)
                   else
@@ -41082,9 +41802,11 @@ def certcheck_mach.path_check.word_rule
             else
               if rule = certcheck_word.W_TERM_CMP
               then
+                let s := alloc.vec.Vec.deref ps.gc_epochs
+                let i ← certcheck_mach.path_check.gc_floor s ep
                 let (b2, ar3) ←
                   certcheck_mach.path_check.term_cmp_rule ar2 op wa wb lit pol
-                    holds ep
+                    holds i ep
                 if b2
                 then ok (true, ar3, work2)
                 else
@@ -41640,9 +42362,11 @@ def certcheck_mach.path_check.word_rule
               else
                 if rule = certcheck_word.W_TERM_CMP
                 then
+                  let s := alloc.vec.Vec.deref ps.gc_epochs
+                  let i ← certcheck_mach.path_check.gc_floor s ep
                   let (b2, ar3) ←
                     certcheck_mach.path_check.term_cmp_rule ar2 op1 wa wb lit
-                      pol holds ep
+                      pol holds i ep
                   if b2
                   then ok (true, ar3, work2)
                   else
@@ -42196,9 +42920,11 @@ def certcheck_mach.path_check.word_rule
             else
               if rule = certcheck_word.W_TERM_CMP
               then
+                let s := alloc.vec.Vec.deref ps.gc_epochs
+                let i ← certcheck_mach.path_check.gc_floor s ep
                 let (b2, ar3) ←
                   certcheck_mach.path_check.term_cmp_rule ar2 op1 wa wb lit pol
-                    holds ep
+                    holds i ep
                 if b2
                 then ok (true, ar3, work2)
                 else
@@ -42861,50 +43587,33 @@ def certcheck_mach.path_check.lit_ep_of
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[rust_loop_body]
 def certcheck_mach.path_check.derive_run_loop0.body
-  (ps : certcheck_mach.path_check.P) (ep : Std.U32) (l : certcheck_word.Lits)
-  (i : Std.Usize) :
-  Result (ControlFlow (certcheck_word.Lits × Std.Usize) ((alloc.vec.Vec
-    Std.U32) × (alloc.vec.Vec Bool) × certcheck_word.Lits × (alloc.vec.Vec
-    (Std.U32 × Std.U32 × Bool × Std.U32)) × (alloc.vec.Vec
-    certcheck_mach.path_check.Bar) × Std.Usize × Std.Usize × Std.Usize ×
-    Std.U32 × Std.U32 × (alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize)) ×
-    (alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) × Std.U32 × Std.U32 ×
-    (alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32))) × (alloc.vec.Vec
-    (Std.U32 × Bool)) × (alloc.vec.Vec Std.U32) × certcheck_word.Lits))
+  (v : alloc.vec.Vec (Std.U32 × Std.U32 × Bool × Std.U32)) (ep : Std.U32)
+  (l : certcheck_word.Lits) (i : Std.Usize) :
+  Result (ControlFlow (certcheck_word.Lits × Std.Usize) certcheck_word.Lits)
   := do
-  let i1 := alloc.vec.Vec.len ps.lit_at
+  let i1 := alloc.vec.Vec.len v
   if i < i1
   then
     let (_, i2, b, i3) ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
-        Std.U32 × Bool × Std.U32)) ps.lit_at i
+        Std.U32 × Bool × Std.U32)) v i
     let l1 ← if i3 = ep
                then certcheck_word.Lits.push l i2 b
                else ok l
     let i4 ← i + 1#usize
     ok (cont (l1, i4))
-  else
-    ok (done (ps.env, ps.readable, ps.lits, ps.lit_at, ps.bars, ps.next_bar,
-      ps.next_pair, ps.next_dec, ps.step, ps.epoch, ps.bifs, ps.mem,
-      ps.heap, ps.heap0, ps.bar_res, ps.decided, ps.term_res, l))
+  else ok (done l)
 
 /-- [beamc_core::certcheck_mach::path_check::derive_run]: loop 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[rust_loop]
 def certcheck_mach.path_check.derive_run_loop0
-  (ps : certcheck_mach.path_check.P) (ep : Std.U32) (l : certcheck_word.Lits)
-  (i : Std.Usize) :
-  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Bool) ×
-    certcheck_word.Lits × (alloc.vec.Vec (Std.U32 × Std.U32 × Bool ×
-    Std.U32)) × (alloc.vec.Vec certcheck_mach.path_check.Bar) × Std.Usize ×
-    Std.Usize × Std.Usize × Std.U32 × Std.U32 × (alloc.vec.Vec (Std.U32 ×
-    Std.U32 × Std.Usize)) × (alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) ×
-    Std.U32 × Std.U32 × (alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
-    × (alloc.vec.Vec (Std.U32 × Bool)) × (alloc.vec.Vec Std.U32) ×
-    certcheck_word.Lits)
+  (v : alloc.vec.Vec (Std.U32 × Std.U32 × Bool × Std.U32)) (ep : Std.U32)
+  (l : certcheck_word.Lits) (i : Std.Usize) :
+  Result certcheck_word.Lits
   := do
   loop
-    (fun (l1, i1) => certcheck_mach.path_check.derive_run_loop0.body ps ep l1
+    (fun (l1, i1) => certcheck_mach.path_check.derive_run_loop0.body v ep l1
       i1)
     (l, i)
 
@@ -42953,7 +43662,8 @@ def certcheck_mach.path_check.derive_run_loop2.body
   (v5 : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) (i5 : Std.U32)
   (i6 : Std.U32) (v6 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
   (v7 : alloc.vec.Vec (Std.U32 × Bool)) (v8 : alloc.vec.Vec Std.U32)
-  (ep : Std.U32) (v9 : alloc.vec.Vec Std.U32) (b : Std.Usize) :
+  (v9 : alloc.vec.Vec Std.U32) (ep : Std.U32) (v10 : alloc.vec.Vec Std.U32)
+  (b : Std.Usize) :
   Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize) (alloc.vec.Vec
     Std.U32))
   := do
@@ -42963,7 +43673,7 @@ def certcheck_mach.path_check.derive_run_loop2.body
     let b1 ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
         certcheck_mach.path_check.Bar) v3 b
-    let v10 ←
+    let v11 ←
       if b1.epoch >= ep
       then
         certcheck_mach.path_check.unborn_results
@@ -42984,12 +43694,13 @@ def certcheck_mach.path_check.derive_run_loop2.body
             heap0 := i6,
             bar_res := v6,
             decided := v7,
-            term_res := v8
-          } b1.step v9
-      else ok v9
+            term_res := v8,
+            gc_epochs := v9
+          } b1.step v10
+      else ok v10
     let b2 ← b + 1#usize
-    ok (cont (v10, b2))
-  else ok (done v9)
+    ok (cont (v11, b2))
+  else ok (done v10)
 
 /-- [beamc_core::certcheck_mach::path_check::derive_run]: loop 2:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
@@ -43004,13 +43715,14 @@ def certcheck_mach.path_check.derive_run_loop2
   (v5 : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) (i5 : Std.U32)
   (i6 : Std.U32) (v6 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
   (v7 : alloc.vec.Vec (Std.U32 × Bool)) (v8 : alloc.vec.Vec Std.U32)
-  (ep : Std.U32) (v9 : alloc.vec.Vec Std.U32) (b : Std.Usize) :
+  (v9 : alloc.vec.Vec Std.U32) (ep : Std.U32) (v10 : alloc.vec.Vec Std.U32)
+  (b : Std.Usize) :
   Result (alloc.vec.Vec Std.U32)
   := do
   loop
-    (fun (v10, b1) => certcheck_mach.path_check.derive_run_loop2.body v v1 l v2
-      v3 i i1 i2 i3 i4 v4 v5 i5 i6 v6 v7 v8 ep v10 b1)
-    (v9, b)
+    (fun (v11, b1) => certcheck_mach.path_check.derive_run_loop2.body v v1 l v2
+      v3 i i1 i2 i3 i4 v4 v5 i5 i6 v6 v7 v8 v9 ep v11 b1)
+    (v10, b)
 
 /-- [beamc_core::certcheck_mach::path_check::derive_run]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
@@ -43032,28 +43744,33 @@ def certcheck_mach.path_check.derive_run
     if «end» > i2
     then ok (none, ar, work)
     else
+      let s := alloc.vec.Vec.deref ps.gc_epochs
+      let floor ← certcheck_mach.path_check.gc_floor s ep
       let l ← certcheck_word.Lits.new
-      let (v, v1, l1, v2, v3, i3, i4, i5, i6, i7, v4, v5, i8, i9, v6, v7, v8,
-        l2) ←
-        certcheck_mach.path_check.derive_run_loop0 ps ep l 0#usize
-      let v9 ←
-        certcheck_mach.path_check.derive_run_loop1 v7 (alloc.vec.Vec.new
-          (Std.U32 × Bool)) 0#usize
-      let v10 ←
-        certcheck_mach.path_check.derive_run_loop2 v v1 l1 v2 v3 i3 i4 i5 i6 i7
-          v4 v5 i8 i9 v6 v7 v8 ep (alloc.vec.Vec.new Std.U32) 0#usize
-      let s := alloc.vec.Vec.deref px.derive_steps
-      let i10 ← lift (UScalar.cast .Usize first)
+      let l1 ←
+        certcheck_mach.path_check.derive_run_loop0 ps.lit_at ep l 0#usize
+      let v ←
+        certcheck_mach.path_check.derive_run_loop1 ps.decided
+          (alloc.vec.Vec.new (Std.U32 × Bool)) 0#usize
+      let v1 ←
+        certcheck_mach.path_check.derive_run_loop2 ps.env ps.readable
+          ps.lits ps.lit_at ps.bars ps.next_bar ps.next_pair ps.next_dec
+          ps.step ps.epoch ps.bifs ps.mem ps.heap ps.heap0 ps.bar_res
+          ps.decided ps.term_res ps.gc_epochs ep (alloc.vec.Vec.new Std.U32)
+          0#usize
+      let s1 := alloc.vec.Vec.deref px.derive_steps
+      let i3 ← lift (UScalar.cast .Usize first)
       let (st, ar1, work1) ←
         certcheck_derive.derive_replay_range ar
           {
             epoch := ep,
-            lits := l2,
-            vals := v9,
+            floor,
+            lits := l1,
+            vals := v,
             lit_kinds := (alloc.vec.Vec.new (Std.U32 × Std.U64)),
-            unborn := v10,
+            unborn := v1,
             goal := cond
-          } s i10 «end» work
+          } s1 i3 «end» work
       if ar1.overflow
       then ok (none, ar1, work1)
       else ok (some st, ar1, work1)
@@ -43477,6 +44194,39 @@ def certcheck_mach.path_check.src_switch
                     { nodes := v1, table := v2, fresh := i1, overflow := b2 },
                     ps1, work1)
 
+/-- [beamc_core::certcheck_mach::path_check::self_tail_entry]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.path_check.self_tail_entry
+  (f : BeamcCore.Opt.ssa.SsaFunction) (ts : ssa_sym.ssa.TermSym) :
+  Result certcheck_mach.path_check.SrcOut
+  := do
+  match ts with
+  | ssa_sym.ssa.TermSym.Goto _ _ =>
+    ok (certcheck_mach.path_check.SrcOut.Exit ts)
+  | ssa_sym.ssa.TermSym.Return _ =>
+    ok (certcheck_mach.path_check.SrcOut.Exit ts)
+  | ssa_sym.ssa.TermSym.TailCall callee vs =>
+    let i := f.id
+    if callee = i
+    then
+      let b ← alloc.vec.Vec.is_empty f.blocks
+      if b
+      then ok (certcheck_mach.path_check.SrcOut.Exit ts)
+      else
+        let i1 := alloc.vec.Vec.len vs
+        let sb ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            BeamcCore.Opt.ssa.SsaBlock) f.blocks 0#usize
+        let i2 := alloc.vec.Vec.len sb.params
+        if i1 = i2
+        then ok (certcheck_mach.path_check.SrcOut.Edge 0#u32 vs)
+        else ok (certcheck_mach.path_check.SrcOut.Exit ts)
+    else ok (certcheck_mach.path_check.SrcOut.Exit ts)
+  | ssa_sym.ssa.TermSym.Unreachable =>
+    ok (certcheck_mach.path_check.SrcOut.Exit ssa_sym.ssa.TermSym.Unreachable)
+  | ssa_sym.ssa.TermSym.Unsupported =>
+    ok (certcheck_mach.path_check.SrcOut.Exit ssa_sym.ssa.TermSym.Unsupported)
+
 /-- [beamc_core::certcheck_mach::path_check::arg_word]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 def certcheck_mach.path_check.arg_word
@@ -43503,8 +44253,8 @@ def certcheck_mach.path_check.bar_args_ok_loop.body
   (v5 : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) (i5 : Std.U32)
   (i6 : Std.U32) (v6 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
   (v7 : alloc.vec.Vec (Std.U32 × Bool)) (v8 : alloc.vec.Vec Std.U32)
-  (vs : Slice BeamcCore.Opt.ssa.ValId) (epoch : Std.U32) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
-  (work : Std.U64) (ok1 : Bool) (i7 : Std.Usize) :
+  (v9 : alloc.vec.Vec Std.U32) (vs : Slice BeamcCore.Opt.ssa.ValId) (epoch : Std.U32)
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (work : Std.U64) (ok1 : Bool) (i7 : Std.Usize) :
   Result (ControlFlow (BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64 × Bool × Std.Usize) (Bool
     × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64))
   := do
@@ -43533,7 +44283,8 @@ def certcheck_mach.path_check.bar_args_ok_loop.body
             heap0 := i6,
             bar_res := v6,
             decided := v7,
-            term_res := v8
+            term_res := v8,
+            gc_epochs := v9
           } vi epoch work
       let ok2 ←
         if w != ssa_sym.sym.NONE
@@ -43565,14 +44316,14 @@ def certcheck_mach.path_check.bar_args_ok_loop
   (v5 : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) (i5 : Std.U32)
   (i6 : Std.U32) (v6 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
   (v7 : alloc.vec.Vec (Std.U32 × Bool)) (v8 : alloc.vec.Vec Std.U32)
-  (vs : Slice BeamcCore.Opt.ssa.ValId) (work : Std.U64) (epoch : Std.U32) (ok1 : Bool)
-  (i7 : Std.Usize) :
+  (v9 : alloc.vec.Vec Std.U32) (vs : Slice BeamcCore.Opt.ssa.ValId) (work : Std.U64)
+  (epoch : Std.U32) (ok1 : Bool) (i7 : Std.Usize) :
   Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64)
   := do
   loop
     (fun (ar1, work1, ok2, i8) =>
       certcheck_mach.path_check.bar_args_ok_loop.body f v v1 l v2 v3 i i1 i2 i3
-      i4 v4 v5 i5 i6 v6 v7 v8 vs epoch ar1 work1 ok2 i8)
+      i4 v4 v5 i5 i6 v6 v7 v8 v9 vs epoch ar1 work1 ok2 i8)
     (ar, work, ok1, i7)
 
 /-- [beamc_core::certcheck_mach::path_check::bar_args_ok]:
@@ -43588,7 +44339,7 @@ def certcheck_mach.path_check.bar_args_ok
   certcheck_mach.path_check.bar_args_ok_loop ar f ps.env ps.readable
     ps.lits ps.lit_at ps.bars ps.next_bar ps.next_pair ps.next_dec ps.step
     ps.epoch ps.bifs ps.mem ps.heap ps.heap0 ps.bar_res ps.decided ps.term_res
-    vs work b.epoch true 0#usize
+    ps.gc_epochs vs work b.epoch true 0#usize
 
 /-- [beamc_core::certcheck_mach::path_check::pair_barrier]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
@@ -43737,13 +44488,17 @@ def certcheck_mach.path_check.src_term
           then
             ok (certcheck_mach.path_check.SrcOut.Bad certcheck.CC_FORMAT, ar1,
               ps, work)
-          else ok (certcheck_mach.path_check.SrcOut.Exit ts, ar1, ps, work)
+          else
+            let so ← certcheck_mach.path_check.self_tail_entry f ts
+            ok (so, ar1, ps, work)
         | ssa_sym.ssa.TermSym.TailCall _ _ =>
           if arm != 0#u32
           then
             ok (certcheck_mach.path_check.SrcOut.Bad certcheck.CC_FORMAT, ar1,
               ps, work)
-          else ok (certcheck_mach.path_check.SrcOut.Exit ts, ar1, ps, work)
+          else
+            let so ← certcheck_mach.path_check.self_tail_entry f ts
+            ok (so, ar1, ps, work)
         | ssa_sym.ssa.TermSym.Unreachable =>
           ok (certcheck_mach.path_check.SrcOut.Bad certcheck.CC_UNDEF, ar1, ps,
             work)
@@ -43811,13 +44566,17 @@ def certcheck_mach.path_check.src_term
           then
             ok (certcheck_mach.path_check.SrcOut.Bad certcheck.CC_FORMAT, ar1,
               ps, work)
-          else ok (certcheck_mach.path_check.SrcOut.Exit ts, ar1, ps, work)
+          else
+            let so ← certcheck_mach.path_check.self_tail_entry f ts
+            ok (so, ar1, ps, work)
         | ssa_sym.ssa.TermSym.TailCall _ _ =>
           if arm != 0#u32
           then
             ok (certcheck_mach.path_check.SrcOut.Bad certcheck.CC_FORMAT, ar1,
               ps, work)
-          else ok (certcheck_mach.path_check.SrcOut.Exit ts, ar1, ps, work)
+          else
+            let so ← certcheck_mach.path_check.self_tail_entry f ts
+            ok (so, ar1, ps, work)
         | ssa_sym.ssa.TermSym.Unreachable =>
           ok (certcheck_mach.path_check.SrcOut.Bad certcheck.CC_UNDEF, ar1, ps,
             work)
@@ -43885,13 +44644,17 @@ def certcheck_mach.path_check.src_term
           then
             ok (certcheck_mach.path_check.SrcOut.Bad certcheck.CC_FORMAT, ar1,
               ps, work)
-          else ok (certcheck_mach.path_check.SrcOut.Exit ts, ar1, ps, work)
+          else
+            let so ← certcheck_mach.path_check.self_tail_entry f ts
+            ok (so, ar1, ps, work)
         | ssa_sym.ssa.TermSym.TailCall _ _ =>
           if arm != 0#u32
           then
             ok (certcheck_mach.path_check.SrcOut.Bad certcheck.CC_FORMAT, ar1,
               ps, work)
-          else ok (certcheck_mach.path_check.SrcOut.Exit ts, ar1, ps, work)
+          else
+            let so ← certcheck_mach.path_check.self_tail_entry f ts
+            ok (so, ar1, ps, work)
         | ssa_sym.ssa.TermSym.Unreachable =>
           ok (certcheck_mach.path_check.SrcOut.Bad certcheck.CC_UNDEF, ar1, ps,
             work)
@@ -43959,13 +44722,17 @@ def certcheck_mach.path_check.src_term
           then
             ok (certcheck_mach.path_check.SrcOut.Bad certcheck.CC_FORMAT, ar1,
               ps, work)
-          else ok (certcheck_mach.path_check.SrcOut.Exit ts, ar1, ps, work)
+          else
+            let so ← certcheck_mach.path_check.self_tail_entry f ts
+            ok (so, ar1, ps, work)
         | ssa_sym.ssa.TermSym.TailCall _ _ =>
           if arm != 0#u32
           then
             ok (certcheck_mach.path_check.SrcOut.Bad certcheck.CC_FORMAT, ar1,
               ps, work)
-          else ok (certcheck_mach.path_check.SrcOut.Exit ts, ar1, ps, work)
+          else
+            let so ← certcheck_mach.path_check.self_tail_entry f ts
+            ok (so, ar1, ps, work)
         | ssa_sym.ssa.TermSym.Unreachable =>
           ok (certcheck_mach.path_check.SrcOut.Bad certcheck.CC_UNDEF, ar1, ps,
             work)
@@ -44033,13 +44800,17 @@ def certcheck_mach.path_check.src_term
           then
             ok (certcheck_mach.path_check.SrcOut.Bad certcheck.CC_FORMAT, ar1,
               ps, work)
-          else ok (certcheck_mach.path_check.SrcOut.Exit ts, ar1, ps, work)
+          else
+            let so ← certcheck_mach.path_check.self_tail_entry f ts
+            ok (so, ar1, ps, work)
         | ssa_sym.ssa.TermSym.TailCall _ _ =>
           if arm != 0#u32
           then
             ok (certcheck_mach.path_check.SrcOut.Bad certcheck.CC_FORMAT, ar1,
               ps, work)
-          else ok (certcheck_mach.path_check.SrcOut.Exit ts, ar1, ps, work)
+          else
+            let so ← certcheck_mach.path_check.self_tail_entry f ts
+            ok (so, ar1, ps, work)
         | ssa_sym.ssa.TermSym.Unreachable =>
           if arm != 0#u32
           then
@@ -44135,13 +44906,17 @@ def certcheck_mach.path_check.src_term
           then
             ok (certcheck_mach.path_check.SrcOut.Bad certcheck.CC_FORMAT, ar1,
               ps, work)
-          else ok (certcheck_mach.path_check.SrcOut.Exit ts, ar1, ps, work)
+          else
+            let so ← certcheck_mach.path_check.self_tail_entry f ts
+            ok (so, ar1, ps, work)
         | ssa_sym.ssa.TermSym.TailCall _ _ =>
           if arm != 0#u32
           then
             ok (certcheck_mach.path_check.SrcOut.Bad certcheck.CC_FORMAT, ar1,
               ps, work)
-          else ok (certcheck_mach.path_check.SrcOut.Exit ts, ar1, ps, work)
+          else
+            let so ← certcheck_mach.path_check.self_tail_entry f ts
+            ok (so, ar1, ps, work)
         | ssa_sym.ssa.TermSym.Unreachable =>
           ok (certcheck_mach.path_check.SrcOut.Exit
             ssa_sym.ssa.TermSym.Unreachable, ar1, ps, work)
@@ -44214,13 +44989,17 @@ def certcheck_mach.path_check.src_term
           then
             ok (certcheck_mach.path_check.SrcOut.Bad certcheck.CC_FORMAT, ar1,
               ps, work)
-          else ok (certcheck_mach.path_check.SrcOut.Exit ts, ar1, ps, work)
+          else
+            let so ← certcheck_mach.path_check.self_tail_entry f ts
+            ok (so, ar1, ps, work)
         | ssa_sym.ssa.TermSym.TailCall _ _ =>
           if arm != 0#u32
           then
             ok (certcheck_mach.path_check.SrcOut.Bad certcheck.CC_FORMAT, ar1,
               ps, work)
-          else ok (certcheck_mach.path_check.SrcOut.Exit ts, ar1, ps, work)
+          else
+            let so ← certcheck_mach.path_check.self_tail_entry f ts
+            ok (so, ar1, ps, work)
         | ssa_sym.ssa.TermSym.Unreachable =>
           ok (certcheck_mach.path_check.SrcOut.Bad certcheck.CC_UNDEF, ar1, ps,
             work)
@@ -44288,13 +45067,17 @@ def certcheck_mach.path_check.src_term
           then
             ok (certcheck_mach.path_check.SrcOut.Bad certcheck.CC_FORMAT, ar1,
               ps, work)
-          else ok (certcheck_mach.path_check.SrcOut.Exit ts, ar1, ps, work)
+          else
+            let so ← certcheck_mach.path_check.self_tail_entry f ts
+            ok (so, ar1, ps, work)
         | ssa_sym.ssa.TermSym.TailCall _ _ =>
           if arm != 0#u32
           then
             ok (certcheck_mach.path_check.SrcOut.Bad certcheck.CC_FORMAT, ar1,
               ps, work)
-          else ok (certcheck_mach.path_check.SrcOut.Exit ts, ar1, ps, work)
+          else
+            let so ← certcheck_mach.path_check.self_tail_entry f ts
+            ok (so, ar1, ps, work)
         | ssa_sym.ssa.TermSym.Unreachable =>
           ok (certcheck_mach.path_check.SrcOut.Bad certcheck.CC_UNDEF, ar1, ps,
             work)
@@ -44347,6 +45130,26 @@ def certcheck_mach.path_check.src_term
           else
             ok (certcheck_mach.path_check.SrcOut.Bad certcheck.CC_UNDEF, ar1,
               ps, work)
+
+/-- [beamc_core::certcheck_mach::path_check::ends_in_self_tail]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.path_check.ends_in_self_tail
+  (f : BeamcCore.Opt.ssa.SsaFunction) (b : Std.Usize) : Result Bool := do
+  let sb ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamcCore.Opt.ssa.SsaBlock)
+      f.blocks b
+  match sb.term with
+  | BeamcCore.Opt.ssa.SsaTerm.Return _ => ok false
+  | BeamcCore.Opt.ssa.SsaTerm.Jump _ _ => ok false
+  | BeamcCore.Opt.ssa.SsaTerm.Branch _ _ _ _ _ => ok false
+  | BeamcCore.Opt.ssa.SsaTerm.TailCallDirect callee _ => let i := f.id
+                                                         ok (callee = i)
+  | BeamcCore.Opt.ssa.SsaTerm.Raise _ _ => ok false
+  | BeamcCore.Opt.ssa.SsaTerm.Unreachable => ok false
+  | BeamcCore.Opt.ssa.SsaTerm.Switch _ _ _ _ _ => ok false
+  | BeamcCore.Opt.ssa.SsaTerm.TailCallApply _ _ _ => ok false
+  | BeamcCore.Opt.ssa.SsaTerm.TailCallFun _ _ => ok false
+  | BeamcCore.Opt.ssa.SsaTerm.TailCallBif _ _ _ => ok false
 
 /-- [beamc_core::certcheck_mach::path_check::after_reduction_header]: loop body 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
@@ -53073,6 +53876,10 @@ def certcheck_mach.path_check.src_block
       certcheck_mach.path_check.src_block_loop ar f.id f.mod_atom f.fun_atom
         f.arity f.conv f.param_types f.ret_types f.blocks f.val_types px ps
         work b fr n 0#usize none
+    let b1 := core.option.Option.is_none left
+    let by_term ← if b1
+                    then ok (arm >= nfail)
+                    else ok false
     let (ar2, ps2, work2, res) ←
       match left with
       | none =>
@@ -53088,27 +53895,36 @@ def certcheck_mach.path_check.src_block
           let i3 ← ps3.step + 1#u32
           ok (ar3, { ps3 with step := i3 }, work3, r)
       | some x => ok (ar1, ps1, work1, x)
+    let last_only ←
+      if by_term
+      then certcheck_mach.path_check.ends_in_self_tail f b
+      else ok false
     match res with
     | certcheck_mach.path_check.SrcOut.Edge t a =>
       let i2 ← bi + 1#usize
       let i3 := alloc.vec.Vec.len pc.f_blocks
       if i2 < i3
       then
-        let i4 ←
-          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-            pc.f_blocks i2
-        if i4 != t
+        if last_only
         then
           ok ((certcheck_mach.path_check.SrcOut.Bad certcheck.CC_FORMAT,
             false), ar2, ps2, work2)
         else
-          let s1 := alloc.vec.Vec.deref a
-          let (b1, ps3) ← certcheck_mach.path_check.bind_params f ps2 t s1
-          if b1
-          then ok ((res, true), ar2, ps3, work2)
-          else
+          let i4 ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+              pc.f_blocks i2
+          if i4 != t
+          then
             ok ((certcheck_mach.path_check.SrcOut.Bad certcheck.CC_FORMAT,
-              false), ar2, ps3, work2)
+              false), ar2, ps2, work2)
+          else
+            let s1 := alloc.vec.Vec.deref a
+            let (b2, ps3) ← certcheck_mach.path_check.bind_params f ps2 t s1
+            if b2
+            then ok ((res, true), ar2, ps3, work2)
+            else
+              ok ((certcheck_mach.path_check.SrcOut.Bad certcheck.CC_FORMAT,
+                false), ar2, ps3, work2)
       else ok ((res, false), ar2, ps2, work2)
     | certcheck_mach.path_check.SrcOut.Exit _ =>
       ok ((res, false), ar2, ps2, work2)
@@ -53407,6 +54223,29 @@ def certcheck_mach.path_check.end_loc
     if got != want
     then ok (certcheck.CC_END, ar2, st1, work2)
     else ok (opt_verify.VALID, ar2, st1, work2)
+
+/-- [beamc_core::certcheck_mach::path_check::bifcmp_step]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.path_check.bifcmp_step
+  (seg : opt_verify.seg.Segment) (i : Std.U32) : Result Bool := do
+  let i1 ← lift (UScalar.cast .Usize i)
+  let i2 := alloc.vec.Vec.len seg.steps
+  if i1 >= i2
+  then ok false
+  else
+    let i3 ← lift (UScalar.cast .Usize i)
+    let ss ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        opt_verify.seg.SymStep) seg.steps i3
+    match ss.kind with
+    | opt_verify.seg.StepKind.Float => ok false
+    | opt_verify.seg.StepKind.Stutter => ok false
+    | opt_verify.seg.StepKind.Barrier op _ _ _ =>
+      ok (op = mach_verify.segprod.B_BIFCMP)
+    | opt_verify.seg.StepKind.Gc _ _ _ _ => ok false
+    | opt_verify.seg.StepKind.Branch _ _ _ => ok false
+    | opt_verify.seg.StepKind.Join => ok false
+    | opt_verify.seg.StepKind.End => ok false
 
 /-- [beamc_core::certcheck_mach::path_check::result_count]: loop body 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
@@ -53968,7 +54807,8 @@ def certcheck_mach.path_check.tgt_event_loop0.body
     Std.U32 × Std.U32 × (alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize)) ×
     (alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) × Std.U32 × Std.U32 ×
     (alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32))) × (alloc.vec.Vec
-    (Std.U32 × Bool)) × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32)))
+    (Std.U32 × Bool)) × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) ×
+    (alloc.vec.Vec Std.U32)))
   := do
   let i := alloc.vec.Vec.len ps.bar_res
   if j < i
@@ -53985,7 +54825,8 @@ def certcheck_mach.path_check.tgt_event_loop0.body
   else
     ok (done (ps.env, ps.readable, ps.lits, ps.lit_at, ps.bars, ps.next_bar,
       ps.next_pair, ps.next_dec, ps.step, ps.epoch, ps.bifs, ps.mem,
-      ps.heap, ps.heap0, ps.bar_res, ps.decided, ps.term_res, vals))
+      ps.heap, ps.heap0, ps.bar_res, ps.decided, ps.term_res, ps.gc_epochs,
+      vals))
 
 /-- [beamc_core::certcheck_mach::path_check::tgt_event]: loop 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
@@ -54000,7 +54841,7 @@ def certcheck_mach.path_check.tgt_event_loop0
     Std.U32 × Std.Usize)) × (alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) ×
     Std.U32 × Std.U32 × (alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
     × (alloc.vec.Vec (Std.U32 × Bool)) × (alloc.vec.Vec Std.U32) ×
-    (alloc.vec.Vec Std.U32))
+    (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))
   := do
   loop
     (fun (vals1, j1) => certcheck_mach.path_check.tgt_event_loop0.body ps step
@@ -54068,7 +54909,7 @@ def certcheck_mach.path_check.tgt_event
         opt_verify.seg.SymStep) seg.steps i
     let s := alloc.vec.Vec.deref ss.writes
     let nres ← certcheck_mach.path_check.result_count s
-    let (v, v1, l, v2, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7, v8,
+    let (v, v1, l, v2, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7, v8, v9,
       vals) ←
       certcheck_mach.path_check.tgt_event_loop0 ps step (alloc.vec.Vec.new
         Std.U32) 0#usize
@@ -54085,15 +54926,16 @@ def certcheck_mach.path_check.tgt_event
     if b
     then
       let b1 ← certcheck_mach.barrier_collects op
-      let (st2, l1) ←
+      let (st2, l1, v10) ←
         if b1
         then
           do
           let s5 := alloc.vec.Vec.deref st1.unboxed
           let l2 ← certcheck_mach.path_check.filter_lits ar2 l st1.epoch s5
-          ok (st1, l2)
-        else ok (st1, l)
-      let v9 ←
+          let v11 ← alloc.vec.Vec.push v9 st1.epoch
+          ok (st1, l2, v11)
+        else ok (st1, l, v9)
+      let v11 ←
         alloc.vec.Vec.push v3
           ({ step, op, imm, args, results := res, epoch := st.epoch } :
           certcheck_mach.path_check.Bar)
@@ -54103,7 +54945,7 @@ def certcheck_mach.path_check.tgt_event
           readable := v1,
           lits := l1,
           lit_at := v2,
-          bars := v9,
+          bars := v11,
           next_bar := i1,
           next_pair := i2,
           next_dec := i3,
@@ -54115,7 +54957,8 @@ def certcheck_mach.path_check.tgt_event
           heap0 := i7,
           bar_res := v6,
           decided := v7,
-          term_res := v8
+          term_res := v8,
+          gc_epochs := v10
         }, cur1)
     else
       ok ((certcheck.CC_SYNC, none), ar2, st1,
@@ -54136,7 +54979,8 @@ def certcheck_mach.path_check.tgt_event
           heap0 := i7,
           bar_res := v6,
           decided := v7,
-          term_res := v8
+          term_res := v8,
+          gc_epochs := v9
         }, cur1)
   | certcheck_mach.Ev.Branch step cond taken =>
     let l ← certcheck_word.Lits.push ps.lits cond taken
@@ -54153,10 +54997,16 @@ def certcheck_mach.path_check.tgt_event
     else
       ok ((opt_verify.VALID, none), ar, st, { ps with lits := l, lit_at := v },
         cur)
-  | certcheck_mach.Ev.Gc _ =>
+  | certcheck_mach.Ev.Gc step =>
     let s := alloc.vec.Vec.deref st.unboxed
     let l ← certcheck_mach.path_check.filter_lits ar ps.lits st.epoch s
-    ok ((opt_verify.VALID, none), ar, st, { ps with lits := l }, cur)
+    let b ← certcheck_mach.path_check.bifcmp_step seg step
+    if b
+    then ok ((opt_verify.VALID, none), ar, st, { ps with lits := l }, cur)
+    else
+      let v ← alloc.vec.Vec.push ps.gc_epochs st.epoch
+      ok ((opt_verify.VALID, none), ar, st,
+        { ps with lits := l, gc_epochs := v }, cur)
   | certcheck_mach.Ev.End _ e =>
     ok ((opt_verify.VALID, some e), ar, st, ps, cur)
   | certcheck_mach.Ev.Bad x => ok ((x, none), ar, st, ps, cur)
@@ -54981,8 +55831,9 @@ def certcheck_mach.path_check.path_loop3.body
   (v9 : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) (i8 : Std.U32)
   (i9 : Std.U32) (v10 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
   (v11 : alloc.vec.Vec (Std.U32 × Bool)) (v12 : alloc.vec.Vec Std.U32)
-  (ek : certfmt.ContractExt) (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (work : Std.U64)
-  (st : certcheck_mach.MState) (code : Std.U8) (i10 : Std.Usize) :
+  (v13 : alloc.vec.Vec Std.U32) (ek : certfmt.ContractExt)
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (work : Std.U64) (st : certcheck_mach.MState)
+  (code : Std.U8) (i10 : Std.Usize) :
   Result (ControlFlow (BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64 × certcheck_mach.MState ×
     Std.U8 × Std.Usize) (Std.U8 × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64))
   := do
@@ -55024,7 +55875,8 @@ def certcheck_mach.path_check.path_loop3.body
             heap0 := i9,
             bar_res := v10,
             decided := v11,
-            term_res := v12
+            term_res := v12,
+            gc_epochs := v13
           } st p work
       let i12 ← i10 + 1#usize
       ok (cont (ar1, work1, st1, code1, i12))
@@ -55048,13 +55900,14 @@ def certcheck_mach.path_check.path_loop3
   (v9 : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) (i8 : Std.U32)
   (i9 : Std.U32) (v10 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
   (v11 : alloc.vec.Vec (Std.U32 × Bool)) (v12 : alloc.vec.Vec Std.U32)
-  (ek : certfmt.ContractExt) (code : Std.U8) (i10 : Std.Usize) :
+  (v13 : alloc.vec.Vec Std.U32) (ek : certfmt.ContractExt) (code : Std.U8)
+  (i10 : Std.Usize) :
   Result (Std.U8 × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64)
   := do
   loop
     (fun (ar1, work1, st1, code1, i11) =>
       certcheck_mach.path_check.path_loop3.body fi i i1 i2 cc v v1 v2 v3 v4 v5
-      l v6 v7 i3 i4 i5 i6 i7 v8 v9 i8 i9 v10 v11 v12 ek ar1 work1 st1 code1
+      l v6 v7 i3 i4 i5 i6 i7 v8 v9 i8 i9 v10 v11 v12 v13 ek ar1 work1 st1 code1
       i11)
     (ar, work, st, code, i10)
 
@@ -55113,8 +55966,9 @@ def certcheck_mach.path_check.path_loop5.body
   (v9 : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) (i8 : Std.U32)
   (i9 : Std.U32) (v10 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
   (v11 : alloc.vec.Vec (Std.U32 × Bool)) (v12 : alloc.vec.Vec Std.U32)
-  (ek : certfmt.ContractExt) (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (work : Std.U64)
-  (st : certcheck_mach.MState) (code : Std.U8) (i10 : Std.Usize) :
+  (v13 : alloc.vec.Vec Std.U32) (ek : certfmt.ContractExt)
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (work : Std.U64) (st : certcheck_mach.MState)
+  (code : Std.U8) (i10 : Std.Usize) :
   Result (ControlFlow (BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64 × certcheck_mach.MState ×
     Std.U8 × Std.Usize) (Std.U8 × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64))
   := do
@@ -55156,7 +56010,8 @@ def certcheck_mach.path_check.path_loop5.body
             heap0 := i9,
             bar_res := v10,
             decided := v11,
-            term_res := v12
+            term_res := v12,
+            gc_epochs := v13
           } st p work
       let i12 ← i10 + 1#usize
       ok (cont (ar1, work1, st1, code1, i12))
@@ -55180,13 +56035,14 @@ def certcheck_mach.path_check.path_loop5
   (v9 : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) (i8 : Std.U32)
   (i9 : Std.U32) (v10 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
   (v11 : alloc.vec.Vec (Std.U32 × Bool)) (v12 : alloc.vec.Vec Std.U32)
-  (ek : certfmt.ContractExt) (code : Std.U8) (i10 : Std.Usize) :
+  (v13 : alloc.vec.Vec Std.U32) (ek : certfmt.ContractExt) (code : Std.U8)
+  (i10 : Std.Usize) :
   Result (Std.U8 × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64)
   := do
   loop
     (fun (ar1, work1, st1, code1, i11) =>
       certcheck_mach.path_check.path_loop5.body fi i i1 i2 cc v v1 v2 v3 v4 v5
-      l v6 v7 i3 i4 i5 i6 i7 v8 v9 i8 i9 v10 v11 v12 ek ar1 work1 st1 code1
+      l v6 v7 i3 i4 i5 i6 i7 v8 v9 i8 i9 v10 v11 v12 v13 ek ar1 work1 st1 code1
       i11)
     (ar, work, st, code, i10)
 
@@ -55293,7 +56149,8 @@ def certcheck_mach.path_check.path
             heap0 := ssa_sym.sym.NONE,
             bar_res := r,
             decided := (alloc.vec.Vec.new (Std.U32 × Bool)),
-            term_res := v13
+            term_res := v13,
+            gc_epochs := (alloc.vec.Vec.new Std.U32)
           } { step := 0#u32, choice := 0#u32 } none true
       if code1 != opt_verify.VALID
       then ok (code1, ar6, work2)
@@ -55407,8 +56264,8 @@ def certcheck_mach.path_check.path
                                       ps1.bars ps1.next_bar ps1.next_pair
                                       ps1.next_dec ps1.step ps1.epoch
                                       ps1.bifs ps1.mem ps1.heap ps1.heap0
-                                      ps1.bar_res ps1.decided ps1.term_res ek
-                                      opt_verify.VALID 0#usize
+                                      ps1.bar_res ps1.decided ps1.term_res
+                                      ps1.gc_epochs ek opt_verify.VALID 0#usize
                               else
                                 let i12 ← lift (UScalar.cast .Usize b)
                                 let sb ←
@@ -55436,7 +56293,7 @@ def certcheck_mach.path_check.path
                                     ps1.bars ps1.next_bar ps1.next_pair
                                     ps1.next_dec ps1.step ps1.epoch ps1.bifs
                                     ps1.mem ps1.heap ps1.heap0 ps1.bar_res
-                                    ps1.decided ps1.term_res ek
+                                    ps1.decided ps1.term_res ps1.gc_epochs ek
                                     opt_verify.VALID 0#usize
                         | opt_verify.cut.PathEnd.SelfTail =>
                           ok (certcheck.CC_END, ar9, work3)
@@ -55545,53 +56402,77 @@ def certcheck_mach.path_check.path_code
     Visibility: public -/
 @[rust_loop_body]
 def certcheck_mach.path_check.check_mach_listed_loop0.body
-  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (v : alloc.vec.Vec BeamcCore.Opt.ssa.SsaBlock)
-  (segs : Slice opt_verify.seg.Segment)
-  (v1 : alloc.vec.Vec certfmt.ContractExt)
-  (v2 : alloc.vec.Vec (Std.U32 × Std.U32))
-  (v3 : alloc.vec.Vec opt_verify.cut.CutInv) (n : Std.Usize) (i : Std.Usize)
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (fi : BeamcCore.Opt.ssa.FuncId) (i : Std.U32) (i1 : Std.U32)
+  (i2 : Std.U16) (cc : BeamcCore.Opt.ssa.CallConv) (v : alloc.vec.Vec BeamcCore.Opt.ssa.ValType)
+  (v1 : alloc.vec.Vec BeamcCore.Opt.ssa.ValType) (v2 : alloc.vec.Vec BeamcCore.Opt.ssa.SsaBlock)
+  (v3 : alloc.vec.Vec BeamcCore.Opt.ssa.ValType) (segs : Slice opt_verify.seg.Segment)
+  (v4 : alloc.vec.Vec certfmt.ContractExt)
+  (v5 : alloc.vec.Vec (Std.U32 × Std.U32))
+  (v6 : alloc.vec.Vec opt_verify.cut.CutInv) (n : Std.Usize) (i3 : Std.Usize)
   (code : Std.U8) :
   Result (ControlFlow (Std.Usize × Std.U8) Std.U8)
   := do
-  if i < n
+  if i3 < n
   then
     if code = opt_verify.VALID
     then
-      let (i1, i2) ←
+      let (i4, i5) ←
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
-          Std.U32)) v2 i
-      let i3 ← lift (UScalar.cast .Usize i2)
-      let i4 := alloc.vec.Vec.len v
+          Std.U32)) v5 i3
+      let i6 ← lift (UScalar.cast .Usize i5)
+      let i7 := alloc.vec.Vec.len v2
       let code1 ←
-        if i3 >= i4
+        if i6 >= i7
         then ok certcheck.CC_FORMAT
         else
-          if i > 0#usize
+          if i3 > 0#usize
           then
             do
-            let i5 ← i - 1#usize
-            let (i6, _) ←
+            let i8 ← i3 - 1#usize
+            let (i9, _) ←
               alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-                (Std.U32 × Std.U32)) v2 i5
-            if i6 >= i1
+                (Std.U32 × Std.U32)) v5 i8
+            if i9 >= i4
             then ok certcheck.CC_FORMAT
             else
               let ci ←
                 alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-                  opt_verify.cut.CutInv) v3 i
+                  opt_verify.cut.CutInv) v6 i3
               let b ← alloc.vec.Vec.is_empty ci.facts
               if b
               then
-                let s ← Slice.index_usize segs i
+                let s ← Slice.index_usize segs i3
                 let b1 ← opt_verify.seg.check_segment ar s
                 if b1
                 then
                   let ce ←
                     alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-                      certfmt.ContractExt) v1 i
+                      certfmt.ContractExt) v4 i3
                   let b2 ← certcheck_mach.path_check.locs_sorted ce
                   if b2
-                  then ok code
+                  then
+                    if i5 = 0#u32
+                    then
+                      if i4 != 0#u32
+                      then
+                        let b3 ←
+                          certcheck_mach.path_check.label0_ok
+                            {
+                              id := fi,
+                              mod_atom := i,
+                              fun_atom := i1,
+                              arity := i2,
+                              conv := cc,
+                              param_types := v,
+                              ret_types := v1,
+                              blocks := v2,
+                              val_types := v3
+                            } ce
+                        if b3
+                        then ok code
+                        else ok certcheck.CC_FORMAT
+                      else ok code
+                    else ok code
                   else ok certcheck.CC_FORMAT
                 else ok certcheck.CC_STRUCTURE
               else ok certcheck.CC_FORMAT
@@ -55599,25 +56480,47 @@ def certcheck_mach.path_check.check_mach_listed_loop0.body
             do
             let ci ←
               alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-                opt_verify.cut.CutInv) v3 i
+                opt_verify.cut.CutInv) v6 i3
             let b ← alloc.vec.Vec.is_empty ci.facts
             if b
             then
-              let s ← Slice.index_usize segs i
+              let s ← Slice.index_usize segs i3
               let b1 ← opt_verify.seg.check_segment ar s
               if b1
               then
                 let ce ←
                   alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-                    certfmt.ContractExt) v1 i
+                    certfmt.ContractExt) v4 i3
                 let b2 ← certcheck_mach.path_check.locs_sorted ce
                 if b2
-                then ok code
+                then
+                  if i5 = 0#u32
+                  then
+                    if i4 != 0#u32
+                    then
+                      let b3 ←
+                        certcheck_mach.path_check.label0_ok
+                          {
+                            id := fi,
+                            mod_atom := i,
+                            fun_atom := i1,
+                            arity := i2,
+                            conv := cc,
+                            param_types := v,
+                            ret_types := v1,
+                            blocks := v2,
+                            val_types := v3
+                          } ce
+                      if b3
+                      then ok code
+                      else ok certcheck.CC_FORMAT
+                    else ok code
+                  else ok code
                 else ok certcheck.CC_FORMAT
               else ok certcheck.CC_STRUCTURE
             else ok certcheck.CC_FORMAT
-      let i5 ← i + 1#usize
-      ok (cont (i5, code1))
+      let i8 ← i3 + 1#usize
+      ok (cont (i8, code1))
     else ok (done code)
   else ok (done code)
 
@@ -55626,18 +56529,20 @@ def certcheck_mach.path_check.check_mach_listed_loop0.body
     Visibility: public -/
 @[rust_loop]
 def certcheck_mach.path_check.check_mach_listed_loop0
-  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (v : alloc.vec.Vec BeamcCore.Opt.ssa.SsaBlock)
-  (segs : Slice opt_verify.seg.Segment)
-  (v1 : alloc.vec.Vec certfmt.ContractExt)
-  (v2 : alloc.vec.Vec (Std.U32 × Std.U32))
-  (v3 : alloc.vec.Vec opt_verify.cut.CutInv) (n : Std.Usize) (i : Std.Usize)
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (fi : BeamcCore.Opt.ssa.FuncId) (i : Std.U32) (i1 : Std.U32)
+  (i2 : Std.U16) (cc : BeamcCore.Opt.ssa.CallConv) (v : alloc.vec.Vec BeamcCore.Opt.ssa.ValType)
+  (v1 : alloc.vec.Vec BeamcCore.Opt.ssa.ValType) (v2 : alloc.vec.Vec BeamcCore.Opt.ssa.SsaBlock)
+  (v3 : alloc.vec.Vec BeamcCore.Opt.ssa.ValType) (segs : Slice opt_verify.seg.Segment)
+  (v4 : alloc.vec.Vec certfmt.ContractExt)
+  (v5 : alloc.vec.Vec (Std.U32 × Std.U32))
+  (v6 : alloc.vec.Vec opt_verify.cut.CutInv) (n : Std.Usize) (i3 : Std.Usize)
   (code : Std.U8) :
   Result Std.U8
   := do
   loop
-    (fun (i1, code1) => certcheck_mach.path_check.check_mach_listed_loop0.body
-      ar v segs v1 v2 v3 n i1 code1)
-    (i, code)
+    (fun (i4, code1) => certcheck_mach.path_check.check_mach_listed_loop0.body
+      ar fi i i1 i2 cc v v1 v2 v3 segs v4 v5 v6 n i4 code1)
+    (i3, code)
 
 /-- [beamc_core::certcheck_mach::path_check::check_mach_listed]: loop body 1:
     Source: 'crates/beamc-core/src/certcheck_mach.rs'
@@ -55793,86 +56698,92 @@ def certcheck_mach.path_check.check_mach_listed
   Result (Std.U8 × BeamcCore.Opt.ssa_sym.sym.Arena)
   := do
   let n := alloc.vec.Vec.len cert.cut.cuts
-  let i := Slice.len vals
-  let i1 := alloc.vec.Vec.len f.val_types
-  if i != i1
+  let i ← lift (UScalar.cast .U64 n)
+  let i1 ← lift (UScalar.cast .U64 core.num.U32.MAX)
+  if i > i1
   then ok (certcheck.CC_FORMAT, ar)
   else
-    let i2 := Slice.len segs
-    if i2 != n
+    let i2 := Slice.len vals
+    let i3 := alloc.vec.Vec.len f.val_types
+    if i2 != i3
     then ok (certcheck.CC_FORMAT, ar)
     else
-      let i3 := alloc.vec.Vec.len cert.contracts
-      if i3 != n
+      let i4 := Slice.len segs
+      if i4 != n
       then ok (certcheck.CC_FORMAT, ar)
       else
-        let i4 := alloc.vec.Vec.len cert.cut_rank
-        if i4 != n
+        let i5 := alloc.vec.Vec.len cert.contracts
+        if i5 != n
         then ok (certcheck.CC_FORMAT, ar)
         else
-          let i5 := alloc.vec.Vec.len cert.paths
-          let i6 := alloc.vec.Vec.len cert.cut.paths
-          if i5 != i6
+          let i6 := alloc.vec.Vec.len cert.cut_rank
+          if i6 != n
           then ok (certcheck.CC_FORMAT, ar)
           else
-            let b ← alloc.vec.Vec.is_empty f.blocks
-            if b
+            let i7 := alloc.vec.Vec.len cert.paths
+            let i8 := alloc.vec.Vec.len cert.cut.paths
+            if i7 != i8
             then ok (certcheck.CC_FORMAT, ar)
             else
-              let i7 := alloc.vec.Vec.len cert.cut.inv
-              if i7 != n
+              let b ← alloc.vec.Vec.is_empty f.blocks
+              if b
               then ok (certcheck.CC_FORMAT, ar)
               else
-                let code ←
-                  certcheck_mach.path_check.check_mach_listed_loop0 ar
-                    f.blocks segs cert.contracts cert.cut.cuts cert.cut.inv n
-                    0#usize opt_verify.VALID
-                if code != opt_verify.VALID
-                then ok (code, ar)
+                let i9 := alloc.vec.Vec.len cert.cut.inv
+                if i9 != n
+                then ok (certcheck.CC_FORMAT, ar)
                 else
-                  let s := alloc.vec.Vec.deref cert.cut.cuts
-                  let entry ← opt_verify.cut.find_cut s 0#u32
-                  if entry = ssa_sym.sym.NONE
-                  then ok (certcheck.CC_ENTRY, ar)
+                  let code ←
+                    certcheck_mach.path_check.check_mach_listed_loop0 ar
+                      f.id f.mod_atom f.fun_atom f.arity f.conv f.param_types
+                      f.ret_types f.blocks f.val_types segs cert.contracts
+                      cert.cut.cuts cert.cut.inv n 0#usize opt_verify.VALID
+                  if code != opt_verify.VALID
+                  then ok (code, ar)
                   else
-                    let i8 ← lift (UScalar.cast .Usize entry)
-                    let (_, i9) ←
-                      alloc.vec.Vec.index
-                        (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
-                        Std.U32)) cert.cut.cuts i8
-                    if i9 != 0#u32
+                    let s := alloc.vec.Vec.deref cert.cut.cuts
+                    let entry ← opt_verify.cut.find_cut s 0#u32
+                    if entry = ssa_sym.sym.NONE
                     then ok (certcheck.CC_ENTRY, ar)
                     else
                       let i10 ← lift (UScalar.cast .Usize entry)
-                      let ce ←
+                      let (_, i11) ←
                         alloc.vec.Vec.index
-                          (core.slice.index.SliceIndexUsizeSlice
-                          certfmt.ContractExt) cert.contracts i10
-                      let b1 ← certcheck_mach.path_check.entry_ok f ce abi
-                      if b1
-                      then
-                        let size ←
-                          certcheck_mach.path_check.check_mach_listed_loop1
-                            segs n 0#u64 0#usize
-                        let size1 ←
-                          certcheck_mach.path_check.check_mach_listed_loop2
-                            f.blocks size 0#usize
-                        let budget ←
-                          core.num.U64.saturating_mul certfmt.MAX_WORK_FACTOR
-                            size1
-                        let bifs ← certcheck_mach.path_check.bif_keys f abi
-                        let (ar1, code1) ←
-                          certcheck_mach.path_check.check_mach_listed_loop3 ar
-                            f.id f.mod_atom f.fun_atom f.arity f.conv
-                            f.param_types f.ret_types f.blocks f.val_types segs
-                            cert.cut.cuts cert.cut.paths cert.cut.inv
-                            cert.cut.pure cert.contracts cert.paths
-                            cert.cut_rank abi cert.cut.paths code budget bifs
-                            0#u64 0#usize
-                        if ar1.overflow
-                        then ok (opt_verify.REJECT_SIZE, ar1)
-                        else ok (code1, ar1)
-                      else ok (certcheck.CC_ENTRY, ar)
+                          (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
+                          Std.U32)) cert.cut.cuts i10
+                      if i11 != 0#u32
+                      then ok (certcheck.CC_ENTRY, ar)
+                      else
+                        let i12 ← lift (UScalar.cast .Usize entry)
+                        let ce ←
+                          alloc.vec.Vec.index
+                            (core.slice.index.SliceIndexUsizeSlice
+                            certfmt.ContractExt) cert.contracts i12
+                        let b1 ← certcheck_mach.path_check.entry_ok f ce abi
+                        if b1
+                        then
+                          let size ←
+                            certcheck_mach.path_check.check_mach_listed_loop1
+                              segs n 0#u64 0#usize
+                          let size1 ←
+                            certcheck_mach.path_check.check_mach_listed_loop2
+                              f.blocks size 0#usize
+                          let budget ←
+                            core.num.U64.saturating_mul certfmt.MAX_WORK_FACTOR
+                              size1
+                          let bifs ← certcheck_mach.path_check.bif_keys f abi
+                          let (ar1, code1) ←
+                            certcheck_mach.path_check.check_mach_listed_loop3
+                              ar f.id f.mod_atom f.fun_atom f.arity f.conv
+                              f.param_types f.ret_types f.blocks f.val_types
+                              segs cert.cut.cuts cert.cut.paths cert.cut.inv
+                              cert.cut.pure cert.contracts cert.paths
+                              cert.cut_rank abi cert.cut.paths code budget bifs
+                              0#u64 0#usize
+                          if ar1.overflow
+                          then ok (opt_verify.REJECT_SIZE, ar1)
+                          else ok (code1, ar1)
+                        else ok (certcheck.CC_ENTRY, ar)
 
 /-- [beamc_core::certcheck_mach::path_check::check_mach]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs'
@@ -56290,18 +57201,18 @@ def mach_verify.segprod.exc_check
     | beamc_core.mach.MachOp.FloatToInt _ _ => ok false
     | beamc_core.mach.MachOp.FloatCmp _ _ => ok false
 
-/-- [beamc_core::mach_verify::segprod::cut_label]:
+/-- [beamc_core::mach_verify::segprod::cut_of]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
-def mach_verify.segprod.cut_label
-  (p : mach_verify.segprod.Prod) (l : Std.U32) : Result Bool := do
+def mach_verify.segprod.cut_of
+  (p : mach_verify.segprod.Prod) (l : Std.U32) : Result Std.U32 := do
   let i ← lift (UScalar.cast .Usize l)
-  let i1 := alloc.vec.Vec.len p.is_cut
+  let i1 := alloc.vec.Vec.len p.cut_of
   if i < i1
   then
     let i2 ← lift (UScalar.cast .Usize l)
-    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Bool)
-      p.is_cut i2
-  else ok false
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+      p.cut_of i2
+  else ok opt_verify.seg.NONE
 
 /-- [beamc_core::mach_verify::segprod::edge_offset]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
@@ -56898,11 +57809,11 @@ def mach_verify.segprod.stub_scan_op
     match op with
     | beamc_core.mach.MachOp.Label x =>
       do
-      let b6 ← mach_verify.segprod.cut_label p x
-      let b7 ← if b6
+      let i5 ← mach_verify.segprod.cut_of p x
+      let b6 ← if i5 != opt_verify.seg.NONE
                  then ok false
                  else ok sc.ok
-      ok (sc.i, sc.hopped, b7, sc.called, sc.gc_alloc, sc.collects,
+      ok (sc.i, sc.hopped, b6, sc.called, sc.gc_alloc, sc.collects,
         sc.has_words, sc.words, sc.sp, sc.back, sc.saves, sc.loads)
     | beamc_core.mach.MachOp.MovRR dst _ =>
       do
@@ -57018,13 +57929,13 @@ def mach_verify.segprod.stub_scan_op
               let b9 ← alloc.vec.Vec.is_empty sc.loads
               if b9
               then
-                let b10 ← mach_verify.segprod.cut_label p label
-                if b10
-                then ok (sc.i, sc.hopped, label)
-                else
+                let i9 ← mach_verify.segprod.cut_of p label
+                if i9 = opt_verify.seg.NONE
+                then
                   if «to» != mach_verify.segprod.NOPOS
                   then ok («to», true, sc.back)
                   else ok (sc.i, sc.hopped, label)
+                else ok (sc.i, sc.hopped, label)
               else ok (sc.i, sc.hopped, label)
           ok (i7, b8, sc.ok, i8)
         else ok (sc.i, sc.hopped, false, sc.back)
@@ -57045,14 +57956,7 @@ def mach_verify.segprod.stub_scan_op
       let rt ←
         if b6
         then ok true
-        else
-          do
-          let b7 ←
-            mach.RtSym.Insts.CoreCmpPartialEqRtSym.eq sym beamc_core.mach.RtSym.GcAlloc
-          if b7
-          then ok true
-          else
-            mach.RtSym.Insts.CoreCmpPartialEqRtSym.eq sym beamc_core.mach.RtSym.GrowStack
+        else mach.RtSym.Insts.CoreCmpPartialEqRtSym.eq sym beamc_core.mach.RtSym.GcAlloc
       let (b7, b8, b9, b10, i5) ←
         if sc.called
         then ok (false, sc.called, sc.gc_alloc, sc.collects, sc.sp)
@@ -57154,12 +58058,12 @@ def mach_verify.segprod.stub_scan_op
 @[rust_loop_body]
 def mach_verify.segprod.stub_at_loop0.body
   (r : mach_verify.segprod.Regs) (v : alloc.vec.Vec Std.Usize)
-  (v1 : alloc.vec.Vec Bool) (o : Option Std.U32)
+  (v1 : alloc.vec.Vec Std.U32) (o : Option Std.U32)
   (v2 : alloc.vec.Vec opt_verify.seg.SymStep)
   (v3 : alloc.vec.Vec (Std.U32 × opt_verify.seg.SegEnd))
-  (o1 : Option (Std.U32 × Std.U32 × Std.U32)) (v4 : alloc.vec.Vec Std.U32)
-  (mf : BeamcCore.Mach.mach.PhysMachFunction) (frame : Std.I64)
-  (sc : mach_verify.segprod.StubScan) :
+  (o1 : Option (Std.U32 × Std.U32 × Std.U32)) (i : Std.Usize)
+  (i1 : Std.Usize) (v4 : alloc.vec.Vec Std.U32) (mf : BeamcCore.Mach.mach.PhysMachFunction)
+  (frame : Std.I64) (sc : mach_verify.segprod.StubScan) :
   Result (ControlFlow mach_verify.segprod.StubScan (Bool × Bool × Bool ×
     Bool × Std.U64 × Std.U32 × Std.U32 × (alloc.vec.Vec (Std.U32 ×
     Std.I32)) × (alloc.vec.Vec (Std.U32 × Std.I32))))
@@ -57168,8 +58072,8 @@ def mach_verify.segprod.stub_at_loop0.body
   then
     if sc.back = opt_verify.seg.NONE
     then
-      let i := alloc.vec.Vec.len mf.ops
-      if sc.i < i
+      let i2 := alloc.vec.Vec.len mf.ops
+      if sc.i < i2
       then
         if sc.steps < 64#u32
         then
@@ -57178,11 +58082,13 @@ def mach_verify.segprod.stub_at_loop0.body
               {
                 ri := r,
                 label_pos := v,
-                is_cut := v1,
+                cut_of := v1,
                 frame := o,
                 steps := v2,
                 ends := v3,
                 resolved := o1,
+                resolver_pos := i,
+                last_callind := i1,
                 exc_branches := v4
               } mf frame sc
           ok (cont sc1)
@@ -57204,19 +58110,19 @@ def mach_verify.segprod.stub_at_loop0.body
 @[rust_loop]
 def mach_verify.segprod.stub_at_loop0
   (r : mach_verify.segprod.Regs) (v : alloc.vec.Vec Std.Usize)
-  (v1 : alloc.vec.Vec Bool) (o : Option Std.U32)
+  (v1 : alloc.vec.Vec Std.U32) (o : Option Std.U32)
   (v2 : alloc.vec.Vec opt_verify.seg.SymStep)
   (v3 : alloc.vec.Vec (Std.U32 × opt_verify.seg.SegEnd))
-  (o1 : Option (Std.U32 × Std.U32 × Std.U32)) (v4 : alloc.vec.Vec Std.U32)
-  (mf : BeamcCore.Mach.mach.PhysMachFunction) (frame : Std.I64)
-  (sc : mach_verify.segprod.StubScan) :
+  (o1 : Option (Std.U32 × Std.U32 × Std.U32)) (i : Std.Usize)
+  (i1 : Std.Usize) (v4 : alloc.vec.Vec Std.U32) (mf : BeamcCore.Mach.mach.PhysMachFunction)
+  (frame : Std.I64) (sc : mach_verify.segprod.StubScan) :
   Result (Bool × Bool × Bool × Bool × Std.U64 × Std.U32 × Std.U32 ×
     (alloc.vec.Vec (Std.U32 × Std.I32)) × (alloc.vec.Vec (Std.U32 ×
     Std.I32)))
   := do
   loop
-    (fun sc1 => mach_verify.segprod.stub_at_loop0.body r v v1 o v2 v3 o1 v4 mf
-      frame sc1)
+    (fun sc1 => mach_verify.segprod.stub_at_loop0.body r v v1 o v2 v3 o1 i i1
+      v4 mf frame sc1)
     sc
 
 /-- [beamc_core::mach_verify::segprod::stub_at]: loop body 2:
@@ -57353,8 +58259,8 @@ def mach_verify.segprod.stub_at
         ok (p.frame, frame1)
     let i2 ← «at» + 1#usize
     let (ok1, gc_alloc, collects, b, i3, sp, back, v, v1) ←
-      mach_verify.segprod.stub_at_loop0 p.ri p.label_pos p.is_cut o p.steps
-        p.ends p.resolved p.exc_branches mf frame
+      mach_verify.segprod.stub_at_loop0 p.ri p.label_pos p.cut_of o p.steps
+        p.ends p.resolved p.resolver_pos p.last_callind p.exc_branches mf frame
         {
           i := i2,
           steps := 0#u32,
@@ -57408,6 +58314,381 @@ def mach_verify.segprod.stub_at
 def mach_verify.segprod.THUNK_APPLY_MFA_PACKED : Result Std.U32 :=
   core.num.U32.MAX - 3#u32
 
+/-- [beamc_core::mach_verify::linear::table::BAR_MAKE_FUN]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.BAR_MAKE_FUN : Std.U32 := 6#u32
+
+/-- [beamc_core::mach_verify::linear::table::BAR_CALL_FUN]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.BAR_CALL_FUN : Std.U32 := 5#u32
+
+/-- [beamc_core::mach_verify::linear::table::BAR_CALL_APPLY]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.BAR_CALL_APPLY : Std.U32 := 3#u32
+
+/-- [beamc_core::mach_verify::linear::table::CTX_EXC_TRACE]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.CTX_EXC_TRACE : Result Std.U16 := 1#u16 <<< 8#i32
+
+/-- [beamc_core::mach_verify::linear::table::CTX_EXC_REASON]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.CTX_EXC_REASON : Result Std.U16 := 1#u16 <<< 7#i32
+
+/-- [beamc_core::mach_verify::linear::table::CTX_EXC_CLASS]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.CTX_EXC_CLASS : Result Std.U16 := 1#u16 <<< 6#i32
+
+/-- [beamc_core::mach_verify::linear::table::CTX_EXC]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.CTX_EXC : Result Std.U16 := do
+  let i ← mach_verify.linear.table.CTX_EXC_CLASS
+  let i1 ← mach_verify.linear.table.CTX_EXC_REASON
+  let i2 ← lift (i ||| i1)
+  let i3 ← mach_verify.linear.table.CTX_EXC_TRACE
+  ok (i2 ||| i3)
+
+/-- [beamc_core::mach_verify::linear::table::CTX_STACK_LIMIT]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.CTX_STACK_LIMIT : Result Std.U16 :=
+  1#u16 <<< 4#i32
+
+/-- [beamc_core::mach_verify::linear::table::CTX_SAVED_SP]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.CTX_SAVED_SP : Result Std.U16 := 1#u16 <<< 1#i32
+
+/-- [beamc_core::mach_verify::linear::table::FP_MAILBOX]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.FP_MAILBOX : Std.U8 := 4#u8
+
+/-- [beamc_core::mach_verify::linear::table::FP_WORLD]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.FP_WORLD : Std.U8 := 1#u8
+
+/-- [beamc_core::mach_verify::linear::table::RT_ENTRIES]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.RT_ENTRIES
+  : Result (Array BeamcCore.Verify.mach_verify.linear.table.RtEntry 14#usize) := do
+  let i ← mach_verify.linear.table.CTX_EXC
+  let i1 ← mach_verify.linear.table.CTX_STACK_LIMIT
+  let i2 ← mach_verify.linear.table.CTX_SAVED_SP
+  let i3 ← lift (i1 ||| i2)
+  let i4 ←
+    lift (mach_verify.linear.table.FP_WORLD |||
+      mach_verify.linear.table.FP_MAILBOX)
+  ok
+    (Array.make 14#usize [
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.Yield,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.RtYield,
+        footprint := 0#u8,
+        collects := true,
+        ctx_writes := 0#u16,
+        suspends := true,
+        may_exit := true,
+        admitted := true,
+        fetch_local := false,
+        args := 0#u8,
+        results := 0#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Own,
+        writes_heap := false,
+        fail_sentinel := none,
+        barrier := 0#u32
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.GcAlloc,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.RtGcAlloc,
+        footprint := 0#u8,
+        collects := true,
+        ctx_writes := 0#u16,
+        suspends := false,
+        may_exit := true,
+        admitted := false,
+        fetch_local := true,
+        args := 0#u8,
+        results := 0#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Own,
+        writes_heap := false,
+        fail_sentinel := none,
+        barrier := 0#u32
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.Raise,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.RtRaise,
+        footprint := 0#u8,
+        collects := false,
+        ctx_writes := i,
+        suspends := false,
+        may_exit := false,
+        admitted := true,
+        fetch_local := true,
+        args := 0#u8,
+        results := 0#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Own,
+        writes_heap := false,
+        fail_sentinel := none,
+        barrier := 0#u32
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.CallBifDirect,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.OracleValue,
+        footprint := mach_verify.linear.table.FP_WORLD,
+        collects := true,
+        ctx_writes := i,
+        suspends := false,
+        may_exit := true,
+        admitted := false,
+        fetch_local := true,
+        args := 0#u8,
+        results := 0#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Own,
+        writes_heap := false,
+        fail_sentinel := none,
+        barrier := 0#u32
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.ApplyMfaPacked,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.OracleXRet,
+        footprint := mach_verify.linear.table.FP_WORLD,
+        collects := true,
+        ctx_writes := i,
+        suspends := false,
+        may_exit := true,
+        admitted := true,
+        fetch_local := true,
+        args := 0#u8,
+        results := 0#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Own,
+        writes_heap := false,
+        fail_sentinel := none,
+        barrier := 0#u32
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.GrowStack,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.RtGrow,
+        footprint := 0#u8,
+        collects := false,
+        ctx_writes := i3,
+        suspends := false,
+        may_exit := false,
+        admitted := false,
+        fetch_local := true,
+        args := 0#u8,
+        results := 0#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Own,
+        writes_heap := false,
+        fail_sentinel := none,
+        barrier := 0#u32
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.MakeFun,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.Resolver,
+        footprint := 0#u8,
+        collects := true,
+        ctx_writes := 0#u16,
+        suspends := false,
+        may_exit := true,
+        admitted := false,
+        fetch_local := true,
+        args := 3#u8,
+        results := 1#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Fresh,
+        writes_heap := true,
+        fail_sentinel := none,
+        barrier := mach_verify.linear.table.BAR_MAKE_FUN
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.ApplyFun,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.Resolver,
+        footprint := 0#u8,
+        collects := true,
+        ctx_writes := i,
+        suspends := false,
+        may_exit := true,
+        admitted := false,
+        fetch_local := true,
+        args := 2#u8,
+        results := 1#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Resolver,
+        writes_heap := true,
+        fail_sentinel := (some 0#u64),
+        barrier := mach_verify.linear.table.BAR_CALL_FUN
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.Send,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.RtSend,
+        footprint := i4,
+        collects := false,
+        ctx_writes := i,
+        suspends := false,
+        may_exit := false,
+        admitted := false,
+        fetch_local := true,
+        args := 0#u8,
+        results := 0#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Own,
+        writes_heap := false,
+        fail_sentinel := none,
+        barrier := 0#u32
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.RecvPeek,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.RtRecv,
+        footprint := mach_verify.linear.table.FP_MAILBOX,
+        collects := false,
+        ctx_writes := 0#u16,
+        suspends := false,
+        may_exit := true,
+        admitted := false,
+        fetch_local := false,
+        args := 0#u8,
+        results := 0#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Own,
+        writes_heap := false,
+        fail_sentinel := none,
+        barrier := 0#u32
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.RecvNext,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.RtRecv,
+        footprint := mach_verify.linear.table.FP_MAILBOX,
+        collects := false,
+        ctx_writes := 0#u16,
+        suspends := false,
+        may_exit := false,
+        admitted := false,
+        fetch_local := false,
+        args := 0#u8,
+        results := 0#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Own,
+        writes_heap := false,
+        fail_sentinel := none,
+        barrier := 0#u32
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.RecvRemove,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.RtRecv,
+        footprint := mach_verify.linear.table.FP_MAILBOX,
+        collects := false,
+        ctx_writes := 0#u16,
+        suspends := false,
+        may_exit := false,
+        admitted := false,
+        fetch_local := false,
+        args := 0#u8,
+        results := 0#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Own,
+        writes_heap := false,
+        fail_sentinel := none,
+        barrier := 0#u32
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.RecvWait,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.RtRecv,
+        footprint := mach_verify.linear.table.FP_MAILBOX,
+        collects := true,
+        ctx_writes := 0#u16,
+        suspends := true,
+        may_exit := true,
+        admitted := false,
+        fetch_local := false,
+        args := 0#u8,
+        results := 0#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Own,
+        writes_heap := false,
+        fail_sentinel := none,
+        barrier := 0#u32
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.ApplyMfa,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.Resolver,
+        footprint := mach_verify.linear.table.FP_WORLD,
+        collects := true,
+        ctx_writes := i,
+        suspends := false,
+        may_exit := true,
+        admitted := false,
+        fetch_local := true,
+        args := 3#u8,
+        results := 1#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Resolver,
+        writes_heap := true,
+        fail_sentinel := (some 0#u64),
+        barrier := mach_verify.linear.table.BAR_CALL_APPLY
+      }
+      ])
+
+/-- [beamc_core::mach_verify::linear::table::rt_entry_at]:
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
+def mach_verify.linear.table.rt_entry_at
+  (i : Std.Usize) : Result BeamcCore.Verify.mach_verify.linear.table.RtEntry := do
+  let a ← mach_verify.linear.table.RT_ENTRIES
+  Array.index_usize a i
+
+/-- [beamc_core::mach_verify::linear::table::rt_row]: loop body 0:
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
+@[rust_loop_body]
+def mach_verify.linear.table.rt_row_loop.body
+  (k : BeamcCore.Mach.abi_names.native_thunk.NativeThunk) (i : Std.Usize) :
+  Result (ControlFlow Std.Usize (Option BeamcCore.Verify.mach_verify.linear.table.RtEntry))
+  := do
+  let a ← mach_verify.linear.table.RT_ENTRIES
+  let s ← lift (Array.to_slice a)
+  let i1 := Slice.len s
+  if i >= i1
+  then ok (done none)
+  else
+    let e ← mach_verify.linear.table.rt_entry_at i
+    let b ←
+      abi_names.native_thunk.NativeThunk.Insts.CoreCmpPartialEqNativeThunk.eq
+        e.key k
+    if b
+    then ok (done (some e))
+    else let i2 ← i + 1#usize
+         ok (cont i2)
+
+/-- [beamc_core::mach_verify::linear::table::rt_row]: loop 0:
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
+@[rust_loop]
+def mach_verify.linear.table.rt_row_loop
+  (k : BeamcCore.Mach.abi_names.native_thunk.NativeThunk) (i : Std.Usize) :
+  Result (Option BeamcCore.Verify.mach_verify.linear.table.RtEntry)
+  := do
+  loop
+    (fun i1 => mach_verify.linear.table.rt_row_loop.body k i1)
+    i
+
+/-- [beamc_core::mach_verify::linear::table::rt_row]:
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
+@[reducible]
+def mach_verify.linear.table.rt_row
+  (k : BeamcCore.Mach.abi_names.native_thunk.NativeThunk) :
+  Result (Option BeamcCore.Verify.mach_verify.linear.table.RtEntry)
+  := do
+  mach_verify.linear.table.rt_row_loop k 0#usize
+
 /-- [beamc_core::mach_verify::segprod::call_exc_value]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 def mach_verify.segprod.call_exc_value
@@ -57442,26 +58723,162 @@ def mach_verify.segprod.call_exc_value
     else ok (k = abi.TERM_THE_NON_VALUE)
   | beamc_core.mach.MachOp.CallRt rs _ =>
     match rs with
-    | beamc_core.mach.RtSym.Yield => ok false
-    | beamc_core.mach.RtSym.GcAlloc => ok false
-    | beamc_core.mach.RtSym.GrowStack => ok false
-    | beamc_core.mach.RtSym.Raise => ok false
-    | beamc_core.mach.RtSym.ApplyMfa => ok false
+    | beamc_core.mach.RtSym.Yield =>
+      let nt ← abi_names.native_thunk.NativeThunk.from_rt beamc_core.mach.RtSym.Yield
+      let o ← mach_verify.linear.table.rt_row nt
+      match o with
+      | none => ok false
+      | some row =>
+        core.option.Option.Insts.CoreCmpPartialEqOption.eq
+          core.cmp.PartialEqU64 row.fail_sentinel (some k)
+    | beamc_core.mach.RtSym.GcAlloc =>
+      let nt ← abi_names.native_thunk.NativeThunk.from_rt beamc_core.mach.RtSym.GcAlloc
+      let o ← mach_verify.linear.table.rt_row nt
+      match o with
+      | none => ok false
+      | some row =>
+        core.option.Option.Insts.CoreCmpPartialEqOption.eq
+          core.cmp.PartialEqU64 row.fail_sentinel (some k)
+    | beamc_core.mach.RtSym.GrowStack =>
+      let nt ←
+        abi_names.native_thunk.NativeThunk.from_rt beamc_core.mach.RtSym.GrowStack
+      let o ← mach_verify.linear.table.rt_row nt
+      match o with
+      | none => ok false
+      | some row =>
+        core.option.Option.Insts.CoreCmpPartialEqOption.eq
+          core.cmp.PartialEqU64 row.fail_sentinel (some k)
+    | beamc_core.mach.RtSym.Raise =>
+      let nt ← abi_names.native_thunk.NativeThunk.from_rt beamc_core.mach.RtSym.Raise
+      let o ← mach_verify.linear.table.rt_row nt
+      match o with
+      | none => ok false
+      | some row =>
+        core.option.Option.Insts.CoreCmpPartialEqOption.eq
+          core.cmp.PartialEqU64 row.fail_sentinel (some k)
+    | beamc_core.mach.RtSym.ApplyMfa =>
+      let nt ← abi_names.native_thunk.NativeThunk.from_rt beamc_core.mach.RtSym.ApplyMfa
+      let o ← mach_verify.linear.table.rt_row nt
+      match o with
+      | none => ok false
+      | some row =>
+        core.option.Option.Insts.CoreCmpPartialEqOption.eq
+          core.cmp.PartialEqU64 row.fail_sentinel (some k)
     | beamc_core.mach.RtSym.Send => ok (k = abi.TERM_THE_NON_VALUE)
-    | beamc_core.mach.RtSym.RecvPeek => ok false
-    | beamc_core.mach.RtSym.RecvWait => ok false
-    | beamc_core.mach.RtSym.RecvRemove => ok false
-    | beamc_core.mach.RtSym.BifAdd => ok false
-    | beamc_core.mach.RtSym.BifSub => ok false
-    | beamc_core.mach.RtSym.BifMul => ok false
-    | beamc_core.mach.RtSym.BifDiv => ok false
-    | beamc_core.mach.RtSym.BifRem => ok false
-    | beamc_core.mach.RtSym.BifCmp => ok false
-    | beamc_core.mach.RtSym.ApplyFun => ok false
-    | beamc_core.mach.RtSym.MakeFun => ok false
-    | beamc_core.mach.RtSym.Prim => ok false
-    | beamc_core.mach.RtSym.BsStartMatch => ok false
-    | beamc_core.mach.RtSym.BsMatch => ok false
+    | beamc_core.mach.RtSym.RecvPeek =>
+      let nt ← abi_names.native_thunk.NativeThunk.from_rt beamc_core.mach.RtSym.RecvPeek
+      let o ← mach_verify.linear.table.rt_row nt
+      match o with
+      | none => ok false
+      | some row =>
+        core.option.Option.Insts.CoreCmpPartialEqOption.eq
+          core.cmp.PartialEqU64 row.fail_sentinel (some k)
+    | beamc_core.mach.RtSym.RecvWait =>
+      let nt ← abi_names.native_thunk.NativeThunk.from_rt beamc_core.mach.RtSym.RecvWait
+      let o ← mach_verify.linear.table.rt_row nt
+      match o with
+      | none => ok false
+      | some row =>
+        core.option.Option.Insts.CoreCmpPartialEqOption.eq
+          core.cmp.PartialEqU64 row.fail_sentinel (some k)
+    | beamc_core.mach.RtSym.RecvRemove =>
+      let nt ←
+        abi_names.native_thunk.NativeThunk.from_rt beamc_core.mach.RtSym.RecvRemove
+      let o ← mach_verify.linear.table.rt_row nt
+      match o with
+      | none => ok false
+      | some row =>
+        core.option.Option.Insts.CoreCmpPartialEqOption.eq
+          core.cmp.PartialEqU64 row.fail_sentinel (some k)
+    | beamc_core.mach.RtSym.BifAdd =>
+      let nt ← abi_names.native_thunk.NativeThunk.from_rt beamc_core.mach.RtSym.BifAdd
+      let o ← mach_verify.linear.table.rt_row nt
+      match o with
+      | none => ok false
+      | some row =>
+        core.option.Option.Insts.CoreCmpPartialEqOption.eq
+          core.cmp.PartialEqU64 row.fail_sentinel (some k)
+    | beamc_core.mach.RtSym.BifSub =>
+      let nt ← abi_names.native_thunk.NativeThunk.from_rt beamc_core.mach.RtSym.BifSub
+      let o ← mach_verify.linear.table.rt_row nt
+      match o with
+      | none => ok false
+      | some row =>
+        core.option.Option.Insts.CoreCmpPartialEqOption.eq
+          core.cmp.PartialEqU64 row.fail_sentinel (some k)
+    | beamc_core.mach.RtSym.BifMul =>
+      let nt ← abi_names.native_thunk.NativeThunk.from_rt beamc_core.mach.RtSym.BifMul
+      let o ← mach_verify.linear.table.rt_row nt
+      match o with
+      | none => ok false
+      | some row =>
+        core.option.Option.Insts.CoreCmpPartialEqOption.eq
+          core.cmp.PartialEqU64 row.fail_sentinel (some k)
+    | beamc_core.mach.RtSym.BifDiv =>
+      let nt ← abi_names.native_thunk.NativeThunk.from_rt beamc_core.mach.RtSym.BifDiv
+      let o ← mach_verify.linear.table.rt_row nt
+      match o with
+      | none => ok false
+      | some row =>
+        core.option.Option.Insts.CoreCmpPartialEqOption.eq
+          core.cmp.PartialEqU64 row.fail_sentinel (some k)
+    | beamc_core.mach.RtSym.BifRem =>
+      let nt ← abi_names.native_thunk.NativeThunk.from_rt beamc_core.mach.RtSym.BifRem
+      let o ← mach_verify.linear.table.rt_row nt
+      match o with
+      | none => ok false
+      | some row =>
+        core.option.Option.Insts.CoreCmpPartialEqOption.eq
+          core.cmp.PartialEqU64 row.fail_sentinel (some k)
+    | beamc_core.mach.RtSym.BifCmp =>
+      let nt ← abi_names.native_thunk.NativeThunk.from_rt beamc_core.mach.RtSym.BifCmp
+      let o ← mach_verify.linear.table.rt_row nt
+      match o with
+      | none => ok false
+      | some row =>
+        core.option.Option.Insts.CoreCmpPartialEqOption.eq
+          core.cmp.PartialEqU64 row.fail_sentinel (some k)
+    | beamc_core.mach.RtSym.ApplyFun =>
+      let nt ← abi_names.native_thunk.NativeThunk.from_rt beamc_core.mach.RtSym.ApplyFun
+      let o ← mach_verify.linear.table.rt_row nt
+      match o with
+      | none => ok false
+      | some row =>
+        core.option.Option.Insts.CoreCmpPartialEqOption.eq
+          core.cmp.PartialEqU64 row.fail_sentinel (some k)
+    | beamc_core.mach.RtSym.MakeFun =>
+      let nt ← abi_names.native_thunk.NativeThunk.from_rt beamc_core.mach.RtSym.MakeFun
+      let o ← mach_verify.linear.table.rt_row nt
+      match o with
+      | none => ok false
+      | some row =>
+        core.option.Option.Insts.CoreCmpPartialEqOption.eq
+          core.cmp.PartialEqU64 row.fail_sentinel (some k)
+    | beamc_core.mach.RtSym.Prim =>
+      let nt ← abi_names.native_thunk.NativeThunk.from_rt beamc_core.mach.RtSym.Prim
+      let o ← mach_verify.linear.table.rt_row nt
+      match o with
+      | none => ok false
+      | some row =>
+        core.option.Option.Insts.CoreCmpPartialEqOption.eq
+          core.cmp.PartialEqU64 row.fail_sentinel (some k)
+    | beamc_core.mach.RtSym.BsStartMatch =>
+      let nt ←
+        abi_names.native_thunk.NativeThunk.from_rt beamc_core.mach.RtSym.BsStartMatch
+      let o ← mach_verify.linear.table.rt_row nt
+      match o with
+      | none => ok false
+      | some row =>
+        core.option.Option.Insts.CoreCmpPartialEqOption.eq
+          core.cmp.PartialEqU64 row.fail_sentinel (some k)
+    | beamc_core.mach.RtSym.BsMatch =>
+      let nt ← abi_names.native_thunk.NativeThunk.from_rt beamc_core.mach.RtSym.BsMatch
+      let o ← mach_verify.linear.table.rt_row nt
+      match o with
+      | none => ok false
+      | some row =>
+        core.option.Option.Insts.CoreCmpPartialEqOption.eq
+          core.cmp.PartialEqU64 row.fail_sentinel (some k)
   | beamc_core.mach.MachOp.TailJmpFunc _ => ok false
   | beamc_core.mach.MachOp.GrowStack _ => ok false
   | beamc_core.mach.MachOp.FrameEnter _ => ok false
@@ -57472,7 +58889,7 @@ def mach_verify.segprod.call_exc_value
   | beamc_core.mach.MachOp.PrimDesc _ _ => ok false
   | beamc_core.mach.MachOp.CallInd _ _ =>
     if k = abi.TERM_THE_NON_VALUE
-    then ok (core.option.Option.is_some p.resolved)
+    then ok (p.last_callind = «at»)
     else ok false
   | beamc_core.mach.MachOp.TailJmpInd _ => ok false
   | beamc_core.mach.MachOp.LoadIdx _ _ _ _ => ok false
@@ -57490,53 +58907,59 @@ def mach_verify.segprod.call_exc_value
 @[rust_loop_body]
 def mach_verify.segprod.prop_block_loop.body
   (v : alloc.vec.Vec Std.U8) (v1 : alloc.vec.Vec Std.U8)
-  (v2 : alloc.vec.Vec Std.U8) (i : Std.U8) (i1 : Std.U8) (i2 : Std.U8)
-  (i3 : Std.U8) (i4 : Std.U8) (cret : Std.U8) (i5 : Std.U8)
-  (v3 : alloc.vec.Vec Std.Usize) (v4 : alloc.vec.Vec Bool) (o : Option Std.U32)
-  (v5 : alloc.vec.Vec opt_verify.seg.SymStep)
-  (v6 : alloc.vec.Vec (Std.U32 × opt_verify.seg.SegEnd))
-  (o1 : Option (Std.U32 × Std.U32 × Std.U32)) (v7 : alloc.vec.Vec Std.U32)
-  (mf : BeamcCore.Mach.mach.PhysMachFunction) (cret1 : Std.U8) (state : Std.U8)
-  (i6 : Std.Usize) :
+  (v2 : alloc.vec.Vec Std.U8) (v3 : alloc.vec.Vec Std.U8) (i : Std.U8)
+  (i1 : Std.U8) (i2 : Std.U8) (i3 : Std.U8) (i4 : Std.U8) (i5 : Std.U8)
+  (cret : Std.U8) (i6 : Std.U8) (i7 : Std.U8) (v4 : alloc.vec.Vec Std.Usize)
+  (v5 : alloc.vec.Vec Std.U32) (o : Option Std.U32)
+  (v6 : alloc.vec.Vec opt_verify.seg.SymStep)
+  (v7 : alloc.vec.Vec (Std.U32 × opt_verify.seg.SegEnd))
+  (o1 : Option (Std.U32 × Std.U32 × Std.U32)) (i8 : Std.Usize)
+  (i9 : Std.Usize) (v8 : alloc.vec.Vec Std.U32) (mf : BeamcCore.Mach.mach.PhysMachFunction)
+  (cret1 : Std.U8) (state : Std.U8) (i10 : Std.Usize) :
   Result (ControlFlow (Std.U8 × Std.Usize) Std.U8)
   := do
   if state < 3#u8
   then
-    let i7 := alloc.vec.Vec.len mf.ops
-    if i6 < i7
+    let i11 := alloc.vec.Vec.len mf.ops
+    if i10 < i11
     then
       let mo ←
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beamc_core.mach.MachOp)
-          mf.ops i6
+          mf.ops i10
       let state1 ←
         match mo with
         | beamc_core.mach.MachOp.Label x =>
           do
-          let b ←
-            mach_verify.segprod.cut_label
+          let i12 ←
+            mach_verify.segprod.cut_of
               {
                 ri :=
                   {
                     pool := v,
-                    args := v1,
-                    rets := v2,
+                    falloc := v1,
+                    args := v2,
+                    rets := v3,
                     s0 := i,
                     s1 := i1,
                     sp := i2,
                     ctx := i3,
-                    heap := i4,
+                    reds := i4,
+                    heap := i5,
                     cret,
-                    fs1 := i5
+                    fs0 := i6,
+                    fs1 := i7
                   },
-                label_pos := v3,
-                is_cut := v4,
+                label_pos := v4,
+                cut_of := v5,
                 frame := o,
-                steps := v5,
-                ends := v6,
+                steps := v6,
+                ends := v7,
                 resolved := o1,
-                exc_branches := v7
+                resolver_pos := i8,
+                last_callind := i9,
+                exc_branches := v8
               } x
-          if b
+          if i12 != opt_verify.seg.NONE
           then ok 4#u8
           else ok state
         | beamc_core.mach.MachOp.MovRR _ _ => ok 4#u8
@@ -57600,8 +59023,8 @@ def mach_verify.segprod.prop_block_loop.body
         | beamc_core.mach.MachOp.IntToFloat _ _ => ok 4#u8
         | beamc_core.mach.MachOp.FloatToInt _ _ => ok 4#u8
         | beamc_core.mach.MachOp.FloatCmp _ _ => ok 4#u8
-      let i8 ← i6 + 1#usize
-      ok (cont (state1, i8))
+      let i12 ← i10 + 1#usize
+      ok (cont (state1, i12))
     else ok (done state)
   else ok (done state)
 
@@ -57610,20 +59033,21 @@ def mach_verify.segprod.prop_block_loop.body
 @[rust_loop]
 def mach_verify.segprod.prop_block_loop
   (v : alloc.vec.Vec Std.U8) (v1 : alloc.vec.Vec Std.U8)
-  (v2 : alloc.vec.Vec Std.U8) (i : Std.U8) (i1 : Std.U8) (i2 : Std.U8)
-  (i3 : Std.U8) (i4 : Std.U8) (cret : Std.U8) (i5 : Std.U8)
-  (v3 : alloc.vec.Vec Std.Usize) (v4 : alloc.vec.Vec Bool) (o : Option Std.U32)
-  (v5 : alloc.vec.Vec opt_verify.seg.SymStep)
-  (v6 : alloc.vec.Vec (Std.U32 × opt_verify.seg.SegEnd))
-  (o1 : Option (Std.U32 × Std.U32 × Std.U32)) (v7 : alloc.vec.Vec Std.U32)
-  (mf : BeamcCore.Mach.mach.PhysMachFunction) (cret1 : Std.U8) (state : Std.U8)
-  (i6 : Std.Usize) :
+  (v2 : alloc.vec.Vec Std.U8) (v3 : alloc.vec.Vec Std.U8) (i : Std.U8)
+  (i1 : Std.U8) (i2 : Std.U8) (i3 : Std.U8) (i4 : Std.U8) (i5 : Std.U8)
+  (cret : Std.U8) (i6 : Std.U8) (i7 : Std.U8) (v4 : alloc.vec.Vec Std.Usize)
+  (v5 : alloc.vec.Vec Std.U32) (o : Option Std.U32)
+  (v6 : alloc.vec.Vec opt_verify.seg.SymStep)
+  (v7 : alloc.vec.Vec (Std.U32 × opt_verify.seg.SegEnd))
+  (o1 : Option (Std.U32 × Std.U32 × Std.U32)) (i8 : Std.Usize)
+  (i9 : Std.Usize) (v8 : alloc.vec.Vec Std.U32) (mf : BeamcCore.Mach.mach.PhysMachFunction)
+  (cret1 : Std.U8) (state : Std.U8) (i10 : Std.Usize) :
   Result Std.U8
   := do
   loop
-    (fun (state1, i7) => mach_verify.segprod.prop_block_loop.body v v1 v2 i i1
-      i2 i3 i4 cret i5 v3 v4 o v5 v6 o1 v7 mf cret1 state1 i7)
-    (state, i6)
+    (fun (state1, i11) => mach_verify.segprod.prop_block_loop.body v v1 v2 v3 i
+      i1 i2 i3 i4 i5 cret i6 i7 v4 v5 o v6 v7 o1 i8 i9 v8 mf cret1 state1 i11)
+    (state, i10)
 
 /-- [beamc_core::mach_verify::segprod::prop_block]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
@@ -57646,10 +59070,11 @@ def mach_verify.segprod.prop_block
   else
     let i2 ← «at» + 1#usize
     let state ←
-      mach_verify.segprod.prop_block_loop p.ri.pool p.ri.args p.ri.rets
-        p.ri.s0 p.ri.s1 p.ri.sp p.ri.ctx p.ri.heap p.ri.cret p.ri.fs1
-        p.label_pos p.is_cut p.frame p.steps p.ends p.resolved p.exc_branches
-        mf p.ri.cret 0#u8 i2
+      mach_verify.segprod.prop_block_loop p.ri.pool p.ri.falloc p.ri.args
+        p.ri.rets p.ri.s0 p.ri.s1 p.ri.sp p.ri.ctx p.ri.reds p.ri.heap
+        p.ri.cret p.ri.fs0 p.ri.fs1 p.label_pos p.cut_of p.frame p.steps
+        p.ends p.resolved p.resolver_pos p.last_callind p.exc_branches mf
+        p.ri.cret 0#u8 i2
     ok (state = 3#u8)
 
 /-- [beamc_core::mach_verify::segprod::p_prop]:
@@ -58075,6 +59500,156 @@ def mach_verify.segprod.is_csr_loop
 def mach_verify.segprod.is_csr (r : Std.U32) : Result Bool := do
   mach_verify.segprod.is_csr_loop r false 0#usize
 
+/-- [beamc_core::mach_verify::segprod::push_caller_saved_none]: loop body 0:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+@[rust_loop_body]
+def mach_verify.segprod.push_caller_saved_none_loop0.body
+  (p : mach_verify.segprod.Prod) (keep : Slice Std.U32)
+  (ws : alloc.vec.Vec opt_verify.seg.Write) (j : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec opt_verify.seg.Write) × Std.Usize)
+    ((alloc.vec.Vec Std.U8) × Std.U8 × Std.U8 × Std.U8 × Std.U8 × Std.U8
+    × Std.U8 × (alloc.vec.Vec opt_verify.seg.Write)))
+  := do
+  let i := alloc.vec.Vec.len p.ri.pool
+  if j < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
+        p.ri.pool j
+    let r ← lift (UScalar.cast .U32 i1)
+    let b ← mach_verify.segprod.is_csr r
+    let ws1 ←
+      if b
+      then ok ws
+      else
+        do
+        let b1 ← mach_verify.segprod.has_u32 keep r
+        if b1
+        then ok ws
+        else
+          alloc.vec.Vec.push ws
+            ({ loc := (opt_verify.seg.Loc.Reg r), val := opt_verify.seg.NONE }
+            : opt_verify.seg.Write)
+    let j1 ← j + 1#usize
+    ok (cont (ws1, j1))
+  else
+    ok (done (p.ri.falloc, p.ri.s0, p.ri.s1, p.ri.reds, p.ri.heap, p.ri.fs0,
+      p.ri.fs1, ws))
+
+/-- [beamc_core::mach_verify::segprod::push_caller_saved_none]: loop 0:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+@[rust_loop]
+def mach_verify.segprod.push_caller_saved_none_loop0
+  (p : mach_verify.segprod.Prod) (ws : alloc.vec.Vec opt_verify.seg.Write)
+  (keep : Slice Std.U32) (j : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U8) × Std.U8 × Std.U8 × Std.U8 × Std.U8 ×
+    Std.U8 × Std.U8 × (alloc.vec.Vec opt_verify.seg.Write))
+  := do
+  loop
+    (fun (ws1, j1) => mach_verify.segprod.push_caller_saved_none_loop0.body p
+      keep ws1 j1)
+    (ws, j)
+
+/-- [beamc_core::mach_verify::segprod::push_caller_saved_none]: loop body 1:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+@[rust_loop_body]
+def mach_verify.segprod.push_caller_saved_none_loop1.body
+  (v : alloc.vec.Vec Std.U8) (keep : Slice Std.U32)
+  (ws : alloc.vec.Vec opt_verify.seg.Write) (k : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec opt_verify.seg.Write) × Std.Usize)
+    (alloc.vec.Vec opt_verify.seg.Write))
+  := do
+  let i := alloc.vec.Vec.len v
+  if k < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) v k
+    let r ← lift (UScalar.cast .U32 i1)
+    let b ← mach_verify.segprod.has_u32 keep r
+    let ws1 ←
+      if b
+      then ok ws
+      else
+        alloc.vec.Vec.push ws
+          ({ loc := (opt_verify.seg.Loc.Reg r), val := opt_verify.seg.NONE } :
+          opt_verify.seg.Write)
+    let k1 ← k + 1#usize
+    ok (cont (ws1, k1))
+  else ok (done ws)
+
+/-- [beamc_core::mach_verify::segprod::push_caller_saved_none]: loop 1:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+@[rust_loop]
+def mach_verify.segprod.push_caller_saved_none_loop1
+  (v : alloc.vec.Vec Std.U8) (ws : alloc.vec.Vec opt_verify.seg.Write)
+  (keep : Slice Std.U32) (k : Std.Usize) :
+  Result (alloc.vec.Vec opt_verify.seg.Write)
+  := do
+  loop
+    (fun (ws1, k1) => mach_verify.segprod.push_caller_saved_none_loop1.body v
+      keep ws1 k1)
+    (ws, k)
+
+/-- [beamc_core::mach_verify::segprod::push_caller_saved_none]:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+def mach_verify.segprod.push_caller_saved_none
+  (p : mach_verify.segprod.Prod) (ws : alloc.vec.Vec opt_verify.seg.Write)
+  (keep : Slice Std.U32) (pinned_kept : Bool) :
+  Result (alloc.vec.Vec opt_verify.seg.Write)
+  := do
+  let (v, i, i1, i2, i3, i4, i5, ws1) ←
+    mach_verify.segprod.push_caller_saved_none_loop0 p ws keep 0#usize
+  let s0 ← lift (UScalar.cast .U32 i)
+  let b ← mach_verify.segprod.has_u32 keep s0
+  let ws2 ←
+    if b
+    then ok ws1
+    else
+      alloc.vec.Vec.push ws1
+        ({ loc := (opt_verify.seg.Loc.Reg s0), val := opt_verify.seg.NONE } :
+        opt_verify.seg.Write)
+  let s1 ← lift (UScalar.cast .U32 i1)
+  let b1 ← mach_verify.segprod.has_u32 keep s1
+  let ws3 ←
+    if b1
+    then ok ws2
+    else
+      alloc.vec.Vec.push ws2
+        ({ loc := (opt_verify.seg.Loc.Reg s1), val := opt_verify.seg.NONE } :
+        opt_verify.seg.Write)
+  let ws4 ←
+    mach_verify.segprod.push_caller_saved_none_loop1 v ws3 keep 0#usize
+  let f0 ← lift (UScalar.cast .U32 i4)
+  let b2 ← mach_verify.segprod.has_u32 keep f0
+  let ws5 ←
+    if b2
+    then ok ws4
+    else
+      alloc.vec.Vec.push ws4
+        ({ loc := (opt_verify.seg.Loc.Reg f0), val := opt_verify.seg.NONE } :
+        opt_verify.seg.Write)
+  let f1 ← lift (UScalar.cast .U32 i5)
+  let b3 ← mach_verify.segprod.has_u32 keep f1
+  let ws6 ←
+    if b3
+    then ok ws5
+    else
+      alloc.vec.Vec.push ws5
+        ({ loc := (opt_verify.seg.Loc.Reg f1), val := opt_verify.seg.NONE } :
+        opt_verify.seg.Write)
+  if pinned_kept
+  then ok ws6
+  else
+    let i6 ← lift (UScalar.cast .U32 i3)
+    let ws7 ←
+      alloc.vec.Vec.push ws6
+        ({ loc := (opt_verify.seg.Loc.Reg i6), val := opt_verify.seg.NONE } :
+        opt_verify.seg.Write)
+    let i7 ← lift (UScalar.cast .U32 i2)
+    alloc.vec.Vec.push ws7
+      ({ loc := (opt_verify.seg.Loc.Reg i7), val := opt_verify.seg.NONE } :
+      opt_verify.seg.Write)
+
 /-- [beamc_core::mach_verify::segprod::flags_none]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 def mach_verify.segprod.flags_none : Result opt_verify.seg.Write := do
@@ -58100,66 +59675,6 @@ def mach_verify.segprod.link
     ok ({ p with steps := v }, first1)
   else ok (p, first1)
 
-/-- [beamc_core::mach_verify::segprod::push_rt_clobbers]: loop body 0:
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
-@[rust_loop_body]
-def mach_verify.segprod.push_rt_clobbers_loop.body
-  (p : mach_verify.segprod.Prod) (keep : Slice Std.U32)
-  (ws : alloc.vec.Vec opt_verify.seg.Write) (j : Std.Usize) :
-  Result (ControlFlow ((alloc.vec.Vec opt_verify.seg.Write) × Std.Usize)
-    ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec Std.U8) × (alloc.vec.Vec Std.U8)
-    × Std.U8 × Std.U8 × Std.U8 × Std.U8 × Std.U8 × Std.U8 × Std.U8 ×
-    (alloc.vec.Vec Std.Usize) × (alloc.vec.Vec Bool) × (Option Std.U32) ×
-    (alloc.vec.Vec opt_verify.seg.SymStep) × (alloc.vec.Vec (Std.U32 ×
-    opt_verify.seg.SegEnd)) × (Option (Std.U32 × Std.U32 × Std.U32)) ×
-    (alloc.vec.Vec Std.U32) × (alloc.vec.Vec opt_verify.seg.Write)))
-  := do
-  let i := alloc.vec.Vec.len p.ri.pool
-  if j < i
-  then
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
-        p.ri.pool j
-    let r ← lift (UScalar.cast .U32 i1)
-    let b ← mach_verify.segprod.is_csr r
-    let ws1 ←
-      if b
-      then ok ws
-      else
-        do
-        let b1 ← mach_verify.segprod.has_u32 keep r
-        if b1
-        then ok ws
-        else
-          alloc.vec.Vec.push ws
-            ({ loc := (opt_verify.seg.Loc.Reg r), val := opt_verify.seg.NONE }
-            : opt_verify.seg.Write)
-    let j1 ← j + 1#usize
-    ok (cont (ws1, j1))
-  else
-    ok (done (p.ri.pool, p.ri.args, p.ri.rets, p.ri.s0, p.ri.s1, p.ri.sp,
-      p.ri.ctx, p.ri.heap, p.ri.cret, p.ri.fs1, p.label_pos, p.is_cut,
-      p.frame, p.steps, p.ends, p.resolved, p.exc_branches, ws))
-
-/-- [beamc_core::mach_verify::segprod::push_rt_clobbers]: loop 0:
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
-@[rust_loop]
-def mach_verify.segprod.push_rt_clobbers_loop
-  (p : mach_verify.segprod.Prod) (keep : Slice Std.U32)
-  (ws : alloc.vec.Vec opt_verify.seg.Write) (j : Std.Usize) :
-  Result ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec Std.U8) × (alloc.vec.Vec
-    Std.U8) × Std.U8 × Std.U8 × Std.U8 × Std.U8 × Std.U8 × Std.U8 ×
-    Std.U8 × (alloc.vec.Vec Std.Usize) × (alloc.vec.Vec Bool) × (Option
-    Std.U32) × (alloc.vec.Vec opt_verify.seg.SymStep) × (alloc.vec.Vec
-    (Std.U32 × opt_verify.seg.SegEnd)) × (Option (Std.U32 × Std.U32 ×
-    Std.U32)) × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec
-    opt_verify.seg.Write))
-  := do
-  loop
-    (fun (ws1, j1) => mach_verify.segprod.push_rt_clobbers_loop.body p keep ws1
-      j1)
-    (ws, j)
-
 /-- [beamc_core::mach_verify::segprod::push_rt_clobbers]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 def mach_verify.segprod.push_rt_clobbers
@@ -58168,35 +59683,13 @@ def mach_verify.segprod.push_rt_clobbers
   Result ((core.result.Result Unit Std.U16) × mach_verify.segprod.Prod ×
     Std.U32 × Std.U32)
   := do
-  let (v, v1, v2, i, i1, i2, i3, i4, i5, i6, v3, v4, o, v5, v6, o1, v7, ws) ←
-    mach_verify.segprod.push_rt_clobbers_loop p keep (alloc.vec.Vec.new
-      opt_verify.seg.Write) 0#usize
+  let ws ←
+    mach_verify.segprod.push_caller_saved_none p (alloc.vec.Vec.new
+      opt_verify.seg.Write) keep true
   let w ← mach_verify.segprod.flags_none
   let ws1 ← alloc.vec.Vec.push ws w
   let (r, p1) ←
-    mach_verify.segprod.push_step
-      {
-        ri :=
-          {
-            pool := v,
-            args := v1,
-            rets := v2,
-            s0 := i,
-            s1 := i1,
-            sp := i2,
-            ctx := i3,
-            heap := i4,
-            cret := i5,
-            fs1 := i6
-          },
-        label_pos := v3,
-        is_cut := v4,
-        frame := o,
-        steps := v5,
-        ends := v6,
-        resolved := o1,
-        exc_branches := v7
-      } opt_verify.seg.StepKind.Float ws1
+    mach_verify.segprod.push_step p opt_verify.seg.StepKind.Float ws1
   let cf ← core.result.Result.Insts.CoreOpsTry.branch r
   match cf with
   | core.ops.control_flow.ControlFlow.Continue val =>
@@ -58578,10 +60071,10 @@ def mach_verify.segprod.jcc
               ok { p2 with exc_branches := v }
             else ok p2
           let (p4, first1) ← mach_verify.segprod.link p3 first prev val
-          let b ← mach_verify.segprod.cut_label p4 label
-          if b
+          let c1 ← mach_verify.segprod.cut_of p4 label
+          if c1 != opt_verify.seg.NONE
           then
-            let (r1, p5) ← mach_verify.segprod.push_edge p4 mf1 label s
+            let (r1, p5) ← mach_verify.segprod.push_edge p4 mf1 c1 s
             let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
             match cf1 with
             | core.ops.control_flow.ControlFlow.Continue val1 =>
@@ -58692,36 +60185,23 @@ def mach_verify.segprod.jcc
               | core.ops.control_flow.ControlFlow.Continue val =>
                 let (p3, first2) ←
                   mach_verify.segprod.link p2 first1 prev1 val
-                let b ← mach_verify.segprod.cut_label p3 stub.back
-                if b
+                let c ← mach_verify.segprod.cut_of p3 stub.back
+                if c != opt_verify.seg.NONE
                 then
-                  if stub.back != 0#u32
-                  then
-                    let (r2, p4) ←
-                      mach_verify.segprod.push_edge p3 mf stub.back s
-                    let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                    match cf2 with
-                    | core.ops.control_flow.ControlFlow.Continue val1 =>
-                      let (p5, first3) ←
-                        mach_verify.segprod.link p4 first2 val val1
-                      ok (core.result.Result.Ok mach_verify.segprod.Op.Done,
-                        p5, ar1, first3, val, sub)
-                    | core.ops.control_flow.ControlFlow.Break residual =>
-                      let r3 ←
-                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                          mach_verify.segprod.Op (core.convert.FromSame
-                          Std.U16) residual
-                      ok (r3, p4, ar1, first2, val, sub)
-                  else
-                    let «at» ← mach_verify.segprod.label_at p3 stub.back
-                    if «at» = mach_verify.segprod.NOPOS
-                    then
-                      ok (core.result.Result.Err
-                        mach_verify.segprod.ERR_MISSING_LABEL, p3, ar1, first2,
-                        val, sub)
-                    else
-                      ok (core.result.Result.Ok (mach_verify.segprod.Op.Goto
-                        «at»), p3, ar1, first2, val, sub)
+                  let (r2, p4) ← mach_verify.segprod.push_edge p3 mf c s
+                  let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                  match cf2 with
+                  | core.ops.control_flow.ControlFlow.Continue val1 =>
+                    let (p5, first3) ←
+                      mach_verify.segprod.link p4 first2 val val1
+                    ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p5,
+                      ar1, first3, val, sub)
+                  | core.ops.control_flow.ControlFlow.Break residual =>
+                    let r3 ←
+                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                        mach_verify.segprod.Op (core.convert.FromSame Std.U16)
+                        residual
+                    ok (r3, p4, ar1, first2, val, sub)
                 else
                   let «at» ← mach_verify.segprod.label_at p3 stub.back
                   if «at» = mach_verify.segprod.NOPOS
@@ -58771,36 +60251,23 @@ def mach_verify.segprod.jcc
               | core.ops.control_flow.ControlFlow.Continue val =>
                 let (p3, first2) ←
                   mach_verify.segprod.link p2 first1 prev1 val
-                let b ← mach_verify.segprod.cut_label p3 stub.back
-                if b
+                let c ← mach_verify.segprod.cut_of p3 stub.back
+                if c != opt_verify.seg.NONE
                 then
-                  if stub.back != 0#u32
-                  then
-                    let (r2, p4) ←
-                      mach_verify.segprod.push_edge p3 mf stub.back s
-                    let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                    match cf2 with
-                    | core.ops.control_flow.ControlFlow.Continue val1 =>
-                      let (p5, first3) ←
-                        mach_verify.segprod.link p4 first2 val val1
-                      ok (core.result.Result.Ok mach_verify.segprod.Op.Done,
-                        p5, ar1, first3, val, sub)
-                    | core.ops.control_flow.ControlFlow.Break residual =>
-                      let r3 ←
-                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                          mach_verify.segprod.Op (core.convert.FromSame
-                          Std.U16) residual
-                      ok (r3, p4, ar1, first2, val, sub)
-                  else
-                    let «at» ← mach_verify.segprod.label_at p3 stub.back
-                    if «at» = mach_verify.segprod.NOPOS
-                    then
-                      ok (core.result.Result.Err
-                        mach_verify.segprod.ERR_MISSING_LABEL, p3, ar1, first2,
-                        val, sub)
-                    else
-                      ok (core.result.Result.Ok (mach_verify.segprod.Op.Goto
-                        «at»), p3, ar1, first2, val, sub)
+                  let (r2, p4) ← mach_verify.segprod.push_edge p3 mf c s
+                  let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                  match cf2 with
+                  | core.ops.control_flow.ControlFlow.Continue val1 =>
+                    let (p5, first3) ←
+                      mach_verify.segprod.link p4 first2 val val1
+                    ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p5,
+                      ar1, first3, val, sub)
+                  | core.ops.control_flow.ControlFlow.Break residual =>
+                    let r3 ←
+                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                        mach_verify.segprod.Op (core.convert.FromSame Std.U16)
+                        residual
+                    ok (r3, p4, ar1, first2, val, sub)
                 else
                   let «at» ← mach_verify.segprod.label_at p3 stub.back
                   if «at» = mach_verify.segprod.NOPOS
@@ -58847,36 +60314,23 @@ def mach_verify.segprod.jcc
           match cf1 with
           | core.ops.control_flow.ControlFlow.Continue val =>
             let (p3, first2) ← mach_verify.segprod.link p2 first1 prev1 val
-            let b ← mach_verify.segprod.cut_label p3 stub.back
-            if b
+            let c ← mach_verify.segprod.cut_of p3 stub.back
+            if c != opt_verify.seg.NONE
             then
-              if stub.back != 0#u32
-              then
-                let (r2, p4) ←
-                  mach_verify.segprod.push_edge p3 mf stub.back s
-                let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                match cf2 with
-                | core.ops.control_flow.ControlFlow.Continue val1 =>
-                  let (p5, first3) ←
-                    mach_verify.segprod.link p4 first2 val val1
-                  ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p5,
-                    ar1, first3, val, sub)
-                | core.ops.control_flow.ControlFlow.Break residual =>
-                  let r3 ←
-                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                      mach_verify.segprod.Op (core.convert.FromSame Std.U16)
-                      residual
-                  ok (r3, p4, ar1, first2, val, sub)
-              else
-                let «at» ← mach_verify.segprod.label_at p3 stub.back
-                if «at» = mach_verify.segprod.NOPOS
-                then
-                  ok (core.result.Result.Err
-                    mach_verify.segprod.ERR_MISSING_LABEL, p3, ar1, first2,
-                    val, sub)
-                else
-                  ok (core.result.Result.Ok (mach_verify.segprod.Op.Goto
-                    «at»), p3, ar1, first2, val, sub)
+              let (r2, p4) ← mach_verify.segprod.push_edge p3 mf c s
+              let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+              match cf2 with
+              | core.ops.control_flow.ControlFlow.Continue val1 =>
+                let (p5, first3) ←
+                  mach_verify.segprod.link p4 first2 val val1
+                ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p5, ar1,
+                  first3, val, sub)
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                let r3 ←
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    mach_verify.segprod.Op (core.convert.FromSame Std.U16)
+                    residual
+                ok (r3, p4, ar1, first2, val, sub)
             else
               let «at» ← mach_verify.segprod.label_at p3 stub.back
               if «at» = mach_verify.segprod.NOPOS
@@ -58922,36 +60376,23 @@ def mach_verify.segprod.jcc
           match cf1 with
           | core.ops.control_flow.ControlFlow.Continue val =>
             let (p3, first2) ← mach_verify.segprod.link p2 first1 prev1 val
-            let b ← mach_verify.segprod.cut_label p3 stub.back
-            if b
+            let c ← mach_verify.segprod.cut_of p3 stub.back
+            if c != opt_verify.seg.NONE
             then
-              if stub.back != 0#u32
-              then
-                let (r2, p4) ←
-                  mach_verify.segprod.push_edge p3 mf stub.back s
-                let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                match cf2 with
-                | core.ops.control_flow.ControlFlow.Continue val1 =>
-                  let (p5, first3) ←
-                    mach_verify.segprod.link p4 first2 val val1
-                  ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p5,
-                    ar1, first3, val, sub)
-                | core.ops.control_flow.ControlFlow.Break residual =>
-                  let r3 ←
-                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                      mach_verify.segprod.Op (core.convert.FromSame Std.U16)
-                      residual
-                  ok (r3, p4, ar1, first2, val, sub)
-              else
-                let «at» ← mach_verify.segprod.label_at p3 stub.back
-                if «at» = mach_verify.segprod.NOPOS
-                then
-                  ok (core.result.Result.Err
-                    mach_verify.segprod.ERR_MISSING_LABEL, p3, ar1, first2,
-                    val, sub)
-                else
-                  ok (core.result.Result.Ok (mach_verify.segprod.Op.Goto
-                    «at»), p3, ar1, first2, val, sub)
+              let (r2, p4) ← mach_verify.segprod.push_edge p3 mf c s
+              let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+              match cf2 with
+              | core.ops.control_flow.ControlFlow.Continue val1 =>
+                let (p5, first3) ←
+                  mach_verify.segprod.link p4 first2 val val1
+                ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p5, ar1,
+                  first3, val, sub)
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                let r3 ←
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    mach_verify.segprod.Op (core.convert.FromSame Std.U16)
+                    residual
+                ok (r3, p4, ar1, first2, val, sub)
             else
               let «at» ← mach_verify.segprod.label_at p3 stub.back
               if «at» = mach_verify.segprod.NOPOS
@@ -59196,7 +60637,7 @@ def mach_verify.segprod.const_before
 /-- [beamc_core::mach_verify::segprod::call_clobbers]: loop body 0:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 @[rust_loop_body]
-def mach_verify.segprod.call_clobbers_loop0.body
+def mach_verify.segprod.call_clobbers_loop.body
   (rets : Slice Std.U32) (placeholder : Std.U32)
   (ws : alloc.vec.Vec opt_verify.seg.Write) (i : Std.Usize) :
   Result (ControlFlow ((alloc.vec.Vec opt_verify.seg.Write) × Std.Usize)
@@ -59217,61 +60658,15 @@ def mach_verify.segprod.call_clobbers_loop0.body
 /-- [beamc_core::mach_verify::segprod::call_clobbers]: loop 0:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 @[rust_loop]
-def mach_verify.segprod.call_clobbers_loop0
+def mach_verify.segprod.call_clobbers_loop
   (rets : Slice Std.U32) (ws : alloc.vec.Vec opt_verify.seg.Write)
   (placeholder : Std.U32) (i : Std.Usize) :
   Result (alloc.vec.Vec opt_verify.seg.Write)
   := do
   loop
-    (fun (ws1, i1) => mach_verify.segprod.call_clobbers_loop0.body rets
+    (fun (ws1, i1) => mach_verify.segprod.call_clobbers_loop.body rets
       placeholder ws1 i1)
     (ws, i)
-
-/-- [beamc_core::mach_verify::segprod::call_clobbers]: loop body 1:
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
-@[rust_loop_body]
-def mach_verify.segprod.call_clobbers_loop1.body
-  (p : mach_verify.segprod.Prod) (rets : Slice Std.U32)
-  (ws : alloc.vec.Vec opt_verify.seg.Write) (j : Std.Usize) :
-  Result (ControlFlow ((alloc.vec.Vec opt_verify.seg.Write) × Std.Usize)
-    (alloc.vec.Vec opt_verify.seg.Write))
-  := do
-  let i := alloc.vec.Vec.len p.ri.pool
-  if j < i
-  then
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
-        p.ri.pool j
-    let r ← lift (UScalar.cast .U32 i1)
-    let b ← mach_verify.segprod.is_csr r
-    let ws1 ←
-      if b
-      then ok ws
-      else
-        do
-        let b1 ← mach_verify.segprod.has_u32 rets r
-        if b1
-        then ok ws
-        else
-          alloc.vec.Vec.push ws
-            ({ loc := (opt_verify.seg.Loc.Reg r), val := opt_verify.seg.NONE }
-            : opt_verify.seg.Write)
-    let j1 ← j + 1#usize
-    ok (cont (ws1, j1))
-  else ok (done ws)
-
-/-- [beamc_core::mach_verify::segprod::call_clobbers]: loop 1:
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
-@[rust_loop]
-def mach_verify.segprod.call_clobbers_loop1
-  (p : mach_verify.segprod.Prod) (rets : Slice Std.U32)
-  (ws : alloc.vec.Vec opt_verify.seg.Write) (j : Std.Usize) :
-  Result (alloc.vec.Vec opt_verify.seg.Write)
-  := do
-  loop
-    (fun (ws1, j1) => mach_verify.segprod.call_clobbers_loop1.body p rets ws1
-      j1)
-    (ws, j)
 
 /-- [beamc_core::mach_verify::segprod::call_clobbers]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
@@ -59282,9 +60677,9 @@ def mach_verify.segprod.call_clobbers
   := do
   let (placeholder, ar1) ← ssa_sym.sym.Arena.imm ar 0#u64
   let ws ←
-    mach_verify.segprod.call_clobbers_loop0 rets (alloc.vec.Vec.new
+    mach_verify.segprod.call_clobbers_loop rets (alloc.vec.Vec.new
       opt_verify.seg.Write) placeholder 0#usize
-  let ws1 ← mach_verify.segprod.call_clobbers_loop1 p rets ws 0#usize
+  let ws1 ← mach_verify.segprod.push_caller_saved_none p ws rets false
   let w ← mach_verify.segprod.flags_none
   let ws2 ← alloc.vec.Vec.push ws1 w
   ok (ws2, ar1)
@@ -59406,48 +60801,54 @@ def mach_verify.segprod.B_CALL_BIF : Std.U32 := 2#u32
 @[rust_loop_body]
 def mach_verify.segprod.call_bif_direct_loop.body
   (v : alloc.vec.Vec Std.U8) (v1 : alloc.vec.Vec Std.U8)
-  (v2 : alloc.vec.Vec Std.U8) (i : Std.U8) (i1 : Std.U8) (i2 : Std.U8)
-  (i3 : Std.U8) (i4 : Std.U8) (i5 : Std.U8) (i6 : Std.U8)
-  (v3 : alloc.vec.Vec Std.Usize) (v4 : alloc.vec.Vec Bool) (o : Option Std.U32)
-  (v5 : alloc.vec.Vec opt_verify.seg.SymStep)
-  (v6 : alloc.vec.Vec (Std.U32 × opt_verify.seg.SegEnd))
-  (o1 : Option (Std.U32 × Std.U32 × Std.U32)) (v7 : alloc.vec.Vec Std.U32)
-  (s : Std.I64) (n : Std.U8) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
-  (args : alloc.vec.Vec Std.U32) (j : Std.Usize) :
+  (v2 : alloc.vec.Vec Std.U8) (v3 : alloc.vec.Vec Std.U8) (i : Std.U8)
+  (i1 : Std.U8) (i2 : Std.U8) (i3 : Std.U8) (i4 : Std.U8) (i5 : Std.U8)
+  (i6 : Std.U8) (i7 : Std.U8) (i8 : Std.U8) (v4 : alloc.vec.Vec Std.Usize)
+  (v5 : alloc.vec.Vec Std.U32) (o : Option Std.U32)
+  (v6 : alloc.vec.Vec opt_verify.seg.SymStep)
+  (v7 : alloc.vec.Vec (Std.U32 × opt_verify.seg.SegEnd))
+  (o1 : Option (Std.U32 × Std.U32 × Std.U32)) (i9 : Std.Usize)
+  (i10 : Std.Usize) (v8 : alloc.vec.Vec Std.U32) (s : Std.I64) (n : Std.U8)
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (args : alloc.vec.Vec Std.U32) (j : Std.Usize) :
   Result (ControlFlow (BeamcCore.Opt.ssa_sym.sym.Arena × (alloc.vec.Vec Std.U32) ×
     Std.Usize) (BeamcCore.Opt.ssa_sym.sym.Arena × (alloc.vec.Vec Std.U32)))
   := do
-  let i7 ← lift (UScalar.cast .Usize n)
-  if j < i7
+  let i11 ← lift (UScalar.cast .Usize n)
+  if j < i11
   then
-    let i8 ← 2#usize + j
-    let i9 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) v1 i8
-    let (i10, ar1) ←
+    let i12 ← 2#usize + j
+    let i13 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) v2 i12
+    let (i14, ar1) ←
       mach_verify.segprod.reg
         {
           ri :=
             {
               pool := v,
-              args := v1,
-              rets := v2,
+              falloc := v1,
+              args := v2,
+              rets := v3,
               s0 := i,
               s1 := i1,
               sp := i2,
               ctx := i3,
-              heap := i4,
-              cret := i5,
-              fs1 := i6
+              reds := i4,
+              heap := i5,
+              cret := i6,
+              fs0 := i7,
+              fs1 := i8
             },
-          label_pos := v3,
-          is_cut := v4,
+          label_pos := v4,
+          cut_of := v5,
           frame := o,
-          steps := v5,
-          ends := v6,
+          steps := v6,
+          ends := v7,
           resolved := o1,
-          exc_branches := v7
-        } ar i9 s
-    let args1 ← alloc.vec.Vec.push args i10
+          resolver_pos := i9,
+          last_callind := i10,
+          exc_branches := v8
+        } ar i13 s
+    let args1 ← alloc.vec.Vec.push args i14
     let j1 ← j + 1#usize
     ok (cont (ar1, args1, j1))
   else ok (done (ar, args))
@@ -59457,19 +60858,21 @@ def mach_verify.segprod.call_bif_direct_loop.body
 @[rust_loop]
 def mach_verify.segprod.call_bif_direct_loop
   (v : alloc.vec.Vec Std.U8) (v1 : alloc.vec.Vec Std.U8)
-  (v2 : alloc.vec.Vec Std.U8) (i : Std.U8) (i1 : Std.U8) (i2 : Std.U8)
-  (i3 : Std.U8) (i4 : Std.U8) (i5 : Std.U8) (i6 : Std.U8)
-  (v3 : alloc.vec.Vec Std.Usize) (v4 : alloc.vec.Vec Bool) (o : Option Std.U32)
-  (v5 : alloc.vec.Vec opt_verify.seg.SymStep)
-  (v6 : alloc.vec.Vec (Std.U32 × opt_verify.seg.SegEnd))
-  (o1 : Option (Std.U32 × Std.U32 × Std.U32)) (v7 : alloc.vec.Vec Std.U32)
-  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (s : Std.I64) (n : Std.U8)
-  (args : alloc.vec.Vec Std.U32) (j : Std.Usize) :
+  (v2 : alloc.vec.Vec Std.U8) (v3 : alloc.vec.Vec Std.U8) (i : Std.U8)
+  (i1 : Std.U8) (i2 : Std.U8) (i3 : Std.U8) (i4 : Std.U8) (i5 : Std.U8)
+  (i6 : Std.U8) (i7 : Std.U8) (i8 : Std.U8) (v4 : alloc.vec.Vec Std.Usize)
+  (v5 : alloc.vec.Vec Std.U32) (o : Option Std.U32)
+  (v6 : alloc.vec.Vec opt_verify.seg.SymStep)
+  (v7 : alloc.vec.Vec (Std.U32 × opt_verify.seg.SegEnd))
+  (o1 : Option (Std.U32 × Std.U32 × Std.U32)) (i9 : Std.Usize)
+  (i10 : Std.Usize) (v8 : alloc.vec.Vec Std.U32) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
+  (s : Std.I64) (n : Std.U8) (args : alloc.vec.Vec Std.U32) (j : Std.Usize) :
   Result (BeamcCore.Opt.ssa_sym.sym.Arena × (alloc.vec.Vec Std.U32))
   := do
   loop
     (fun (ar1, args1, j1) => mach_verify.segprod.call_bif_direct_loop.body v v1
-      v2 i i1 i2 i3 i4 i5 i6 v3 v4 o v5 v6 o1 v7 s n ar1 args1 j1)
+      v2 v3 i i1 i2 i3 i4 i5 i6 i7 i8 v4 v5 o v6 v7 o1 i9 i10 v8 s n ar1 args1
+      j1)
     (ar, args, j)
 
 /-- [beamc_core::mach_verify::segprod::call_bif_direct]:
@@ -59503,9 +60906,10 @@ def mach_verify.segprod.call_bif_direct
         ok (core.result.Result.Err mach_verify.segprod.ERR_ARGS_BEYOND_X, ar)
       else
         let (ar1, args) ←
-          mach_verify.segprod.call_bif_direct_loop p.ri.pool p.ri.args
-            p.ri.rets p.ri.s0 p.ri.s1 p.ri.sp p.ri.ctx p.ri.heap p.ri.cret
-            p.ri.fs1 p.label_pos p.is_cut p.frame p.steps p.ends p.resolved
+          mach_verify.segprod.call_bif_direct_loop p.ri.pool p.ri.falloc
+            p.ri.args p.ri.rets p.ri.s0 p.ri.s1 p.ri.sp p.ri.ctx p.ri.reds
+            p.ri.heap p.ri.cret p.ri.fs0 p.ri.fs1 p.label_pos p.cut_of
+            p.frame p.steps p.ends p.resolved p.resolver_pos p.last_callind
             p.exc_branches ar s n (alloc.vec.Vec.new Std.U32) 0#usize
         let cret ← lift (UScalar.cast .U32 p.ri.cret)
         let s1 ← lift (Array.to_slice (Array.make 1#usize [ cret ]))
@@ -59575,6 +60979,514 @@ def mach_verify.segprod.float_un
       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
         mach_verify.segprod.Op (core.convert.FromSame Std.U16) residual
     ok (r2, ar2)
+
+/-- [beamc_core::mach_verify::segprod::xentry_before]: loop body 0:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+@[rust_loop_body]
+def mach_verify.segprod.xentry_before_loop.body
+  (mf : BeamcCore.Mach.mach.PhysMachFunction) (r : Std.U8) (out : Option Std.U32)
+  (done1 : Bool) (i : Std.Usize) :
+  Result (ControlFlow ((Option Std.U32) × Bool × Std.Usize) (Option Std.U32))
+  := do
+  if i > 0#usize
+  then
+    if done1
+    then ok (done out)
+    else
+      let i1 ← i - 1#usize
+      let mo ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beamc_core.mach.MachOp)
+          mf.ops i1
+      match mo with
+      | beamc_core.mach.MachOp.Label _ => ok (cont (out, true, i1))
+      | beamc_core.mach.MachOp.MovRR dst _ =>
+        if dst = r
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.MovRI dst _ =>
+        if dst = r
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.Load dst _ _ =>
+        if dst = r
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.Store _ _ _ => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.Lea dst _ _ =>
+        if dst = r
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.AluRR _ dst _ =>
+        if dst = r
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.AluRI _ dst _ =>
+        if dst = r
+        then ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.MulOvf _ _ => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.Shift _ _ _ => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.CmpRR _ _ => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.CmpRI _ _ => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.SetCC _ _ => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.Jmp _ => ok (cont (out, true, i1))
+      | beamc_core.mach.MachOp.Jcc _ _ => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.DivRem _ => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.CallFunc _ _ => ok (cont (out, true, i1))
+      | beamc_core.mach.MachOp.CallRt _ _ => ok (cont (out, true, i1))
+      | beamc_core.mach.MachOp.TailJmpFunc _ => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.GrowStack _ => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.FrameEnter _ => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.FrameExit _ => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.Ret => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.Trap => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.LeaSym dst sym =>
+        if dst = r
+        then
+          match sym with
+          | beamc_core.mach.SymRef.Literal _ => ok (cont (out, true, i1))
+          | beamc_core.mach.SymRef.XEntry f => ok (cont (some f, true, i1))
+          | beamc_core.mach.SymRef.XRet => ok (cont (out, true, i1))
+        else ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.PrimDesc _ _ => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.CallInd _ _ => ok (cont (out, true, i1))
+      | beamc_core.mach.MachOp.TailJmpInd _ => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.LoadIdx _ _ _ _ => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.Bswap _ _ => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.RorRI _ _ => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.FloatBin _ _ _ _ => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.FloatSqrt _ _ => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.FloatNeg _ _ => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.IntToFloat _ _ => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.FloatToInt _ _ => ok (cont (out, done1, i1))
+      | beamc_core.mach.MachOp.FloatCmp _ _ => ok (cont (out, done1, i1))
+  else ok (done out)
+
+/-- [beamc_core::mach_verify::segprod::xentry_before]: loop 0:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+@[rust_loop]
+def mach_verify.segprod.xentry_before_loop
+  (mf : BeamcCore.Mach.mach.PhysMachFunction) (r : Std.U8) (out : Option Std.U32)
+  (done1 : Bool) (i : Std.Usize) :
+  Result (Option Std.U32)
+  := do
+  loop
+    (fun (out1, done2, i1) => mach_verify.segprod.xentry_before_loop.body mf r
+      out1 done2 i1)
+    (out, done1, i)
+
+/-- [beamc_core::mach_verify::segprod::xentry_before]:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+@[reducible]
+def mach_verify.segprod.xentry_before
+  (mf : BeamcCore.Mach.mach.PhysMachFunction) (pos : Std.Usize) (r : Std.U8) :
+  Result (Option Std.U32)
+  := do
+  mach_verify.segprod.xentry_before_loop mf r none false pos
+
+/-- [beamc_core::mach_verify::segprod::xreg_word]:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+def mach_verify.segprod.xreg_word
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (i : Std.Usize) :
+  Result (Std.U32 × BeamcCore.Opt.ssa_sym.sym.Arena)
+  := do
+  let (c, ar1) ← ssa_sym.sym.Arena.intern ar BeamcCore.Opt.ssa_sym.sym.Node.Ctx
+  let i1 ← lift (UScalar.hcast .I32 i)
+  let i2 ← 8#i32 * i1
+  let i3 ← abi.CTX_OFF_X_REGS + i2
+  let i4 ← lift (IScalar.hcast .U32 i3)
+  let i5 ← lift (UScalar.cast .U64 i4)
+  let (k, ar2) ← ssa_sym.sym.Arena.imm ar1 i5
+  let (a, ar3) ← ssa_sym.sym.Arena.add ar2 c k false
+  let n ← certcheck_mach.in_mem a 8#u8
+  ssa_sym.sym.Arena.intern ar3 n
+
+/-- [beamc_core::mach_verify::segprod::xreg_words]: loop body 0:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+@[rust_loop_body]
+def mach_verify.segprod.xreg_words_loop.body
+  (n : Std.U32) (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (out : alloc.vec.Vec Std.U32)
+  (i : Std.Usize) :
+  Result (ControlFlow (BeamcCore.Opt.ssa_sym.sym.Arena × (alloc.vec.Vec Std.U32) ×
+    Std.Usize) (BeamcCore.Opt.ssa_sym.sym.Arena × (alloc.vec.Vec Std.U32)))
+  := do
+  let i1 ← lift (UScalar.cast .Usize n)
+  if i < i1
+  then
+    let (i2, ar1) ← mach_verify.segprod.xreg_word ar i
+    let out1 ← alloc.vec.Vec.push out i2
+    let i3 ← i + 1#usize
+    ok (cont (ar1, out1, i3))
+  else ok (done (ar, out))
+
+/-- [beamc_core::mach_verify::segprod::xreg_words]: loop 0:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+@[rust_loop]
+def mach_verify.segprod.xreg_words_loop
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (n : Std.U32) (out : alloc.vec.Vec Std.U32)
+  (i : Std.Usize) :
+  Result (BeamcCore.Opt.ssa_sym.sym.Arena × (alloc.vec.Vec Std.U32))
+  := do
+  loop
+    (fun (ar1, out1, i1) => mach_verify.segprod.xreg_words_loop.body n ar1 out1
+      i1)
+    (ar, out, i)
+
+/-- [beamc_core::mach_verify::segprod::xreg_words]:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+def mach_verify.segprod.xreg_words
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (n : Std.U32) :
+  Result ((core.result.Result (alloc.vec.Vec Std.U32) Std.U16) ×
+    BeamcCore.Opt.ssa_sym.sym.Arena)
+  := do
+  let i ← lift (UScalar.cast .Usize n)
+  if i > abi.CTX_X_REG_COUNT
+  then ok (core.result.Result.Err mach_verify.segprod.ERR_ARGS_BEYOND_X, ar)
+  else
+    let (ar1, out) ←
+      mach_verify.segprod.xreg_words_loop ar n (alloc.vec.Vec.new Std.U32)
+        0#usize
+    ok (core.result.Result.Ok out, ar1)
+
+/-- [beamc_core::mach_verify::segprod::ERR_CALLRT]
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.segprod.ERR_CALLRT : Std.U16 := 19#u16
+
+/-- [beamc_core::mach_verify::segprod::rt_row_call]:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+def mach_verify.segprod.rt_row_call
+  (p : mach_verify.segprod.Prod) (mf : BeamcCore.Mach.mach.PhysMachFunction)
+  (sigs : Slice (Std.U32 × Std.U32)) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
+  (pos : Std.Usize) (s : Std.I64) (sym : beamc_core.mach.RtSym) :
+  Result ((core.result.Result mach_verify.segprod.Op Std.U16) ×
+    mach_verify.segprod.Prod × BeamcCore.Opt.ssa_sym.sym.Arena)
+  := do
+  let nt ← abi_names.native_thunk.NativeThunk.from_rt sym
+  let o ← mach_verify.linear.table.rt_row nt
+  match o with
+  | none => ok (core.result.Result.Err mach_verify.segprod.ERR_CALLRT, p, ar)
+  | some r =>
+    let na ← lift (UScalar.cast .Usize r.args)
+    if r.barrier = 0#u32
+    then ok (core.result.Result.Err mach_verify.segprod.ERR_CALLRT, p, ar)
+    else
+      if r.suspends
+      then ok (core.result.Result.Err mach_verify.segprod.ERR_CALLRT, p, ar)
+      else
+        if na = 0#usize
+        then ok (core.result.Result.Err mach_verify.segprod.ERR_CALLRT, p, ar)
+        else
+          let i := alloc.vec.Vec.len p.ri.args
+          if na >= i
+          then
+            ok (core.result.Result.Err mach_verify.segprod.ERR_CALLRT, p, ar)
+          else
+            match r.result with
+            | BeamcCore.Verify.mach_verify.linear.table.RtResult.Own =>
+              ok (core.result.Result.Err mach_verify.segprod.ERR_CALLRT, p, ar)
+            | BeamcCore.Verify.mach_verify.linear.table.RtResult.Resolver =>
+              ok (core.result.Result.Err mach_verify.segprod.ERR_CALLRT, p, ar)
+            | BeamcCore.Verify.mach_verify.linear.table.RtResult.Fresh =>
+              let i1 ←
+                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                  Std.U8) p.ri.args 1#usize
+              let o1 ← mach_verify.segprod.xentry_before mf pos i1
+              match o1 with
+              | none =>
+                ok (core.result.Result.Err mach_verify.segprod.ERR_CALLRT, p,
+                  ar)
+              | some f =>
+                let i2 ←
+                  alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                    Std.U8) p.ri.args na
+                let o2 ← mach_verify.segprod.const_before mf pos i2
+                match o2 with
+                | none =>
+                  ok (core.result.Result.Err mach_verify.segprod.ERR_CALLRT, p,
+                    ar)
+                | some k =>
+                  if k <= 65535#u64
+                  then
+                    let n ← lift (UScalar.cast .U32 k)
+                    let i3 ←
+                      alloc.vec.Vec.index
+                        (core.slice.index.SliceIndexUsizeSlice Std.U8)
+                        p.ri.args 2#usize
+                    let o3 ← mach_verify.segprod.const_before mf pos i3
+                    match o3 with
+                    | none =>
+                      ok (core.result.Result.Err
+                        mach_verify.segprod.ERR_CALLRT, p, ar)
+                    | some k1 =>
+                      let i4 ← lift (UScalar.cast .Usize f)
+                      let i5 := Slice.len sigs
+                      if i4 >= i5
+                      then
+                        ok (core.result.Result.Err
+                          mach_verify.segprod.ERR_CALLRT, p, ar)
+                      else
+                        let i6 ← lift (UScalar.cast .Usize f)
+                        let (np, _) ← Slice.index_usize sigs i6
+                        if np < n
+                        then
+                          ok (core.result.Result.Err
+                            mach_verify.segprod.ERR_CALLRT, p, ar)
+                        else
+                          let i7 ← np - n
+                          let i8 ← lift (UScalar.cast .U64 i7)
+                          if k1 != i8
+                          then
+                            ok (core.result.Result.Err
+                              mach_verify.segprod.ERR_CALLRT, p, ar)
+                          else
+                            let (r1, ar1) ←
+                              mach_verify.segprod.xreg_words ar n
+                            let cf ←
+                              core.result.Result.Insts.CoreOpsTry.branch r1
+                            match cf with
+                            | core.ops.control_flow.ControlFlow.Continue val =>
+                              let cret ← lift (UScalar.cast .U32 p.ri.cret)
+                              let s1 ←
+                                lift (Array.to_slice
+                                  (Array.make 1#usize [ cret ]))
+                              let (ws, ar2) ←
+                                mach_verify.segprod.call_clobbers p ar1 s1
+                              let (roots, ar3) ←
+                                mach_verify.segprod.call_roots p mf ar2 pos s
+                              let i9 ← lift (UScalar.cast .U64 f)
+                              let v ← mach_verify.segprod.one i9
+                              ok (core.result.Result.Ok
+                                (mach_verify.segprod.Op.Step
+                                (opt_verify.seg.StepKind.Barrier r.barrier v
+                                val roots) ws), p, ar3)
+                            | core.ops.control_flow.ControlFlow.Break residual
+                              =>
+                              let r2 ←
+                                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                  mach_verify.segprod.Op (core.convert.FromSame
+                                  Std.U16) residual
+                              ok (r2, p, ar1)
+                  else
+                    ok (core.result.Result.Err mach_verify.segprod.ERR_CALLRT,
+                      p, ar)
+
+/-- [beamc_core::mach_verify::segprod::resolver_call_at]:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+def mach_verify.segprod.resolver_call_at
+  (p : mach_verify.segprod.Prod) (mf : BeamcCore.Mach.mach.PhysMachFunction) (pos : Std.Usize)
+  :
+  Result Bool
+  := do
+  let i ← pos + 3#usize
+  let i1 := alloc.vec.Vec.len mf.ops
+  if i >= i1
+  then ok false
+  else
+    let i2 ← pos + 1#usize
+    let mo ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beamc_core.mach.MachOp)
+        mf.ops i2
+    let (p1, cmp_ok) ←
+      match mo with
+      | beamc_core.mach.MachOp.Label _ => ok (p, false)
+      | beamc_core.mach.MachOp.MovRR _ _ => ok (p, false)
+      | beamc_core.mach.MachOp.MovRI _ _ => ok (p, false)
+      | beamc_core.mach.MachOp.Load _ _ _ => ok (p, false)
+      | beamc_core.mach.MachOp.Store _ _ _ => ok (p, false)
+      | beamc_core.mach.MachOp.Lea _ _ _ => ok (p, false)
+      | beamc_core.mach.MachOp.AluRR _ _ _ => ok (p, false)
+      | beamc_core.mach.MachOp.AluRI _ _ _ => ok (p, false)
+      | beamc_core.mach.MachOp.MulOvf _ _ => ok (p, false)
+      | beamc_core.mach.MachOp.Shift _ _ _ => ok (p, false)
+      | beamc_core.mach.MachOp.CmpRR _ _ => ok (p, false)
+      | beamc_core.mach.MachOp.CmpRI a imm =>
+        do
+        let b ← if a = p.ri.cret
+                  then ok (imm = 0#i32)
+                  else ok false
+        ok (p, b)
+      | beamc_core.mach.MachOp.SetCC _ _ => ok (p, false)
+      | beamc_core.mach.MachOp.Jmp _ => ok (p, false)
+      | beamc_core.mach.MachOp.Jcc _ _ => ok (p, false)
+      | beamc_core.mach.MachOp.DivRem _ => ok (p, false)
+      | beamc_core.mach.MachOp.CallFunc _ _ => ok (p, false)
+      | beamc_core.mach.MachOp.CallRt _ _ => ok (p, false)
+      | beamc_core.mach.MachOp.TailJmpFunc _ => ok (p, false)
+      | beamc_core.mach.MachOp.GrowStack _ => ok (p, false)
+      | beamc_core.mach.MachOp.FrameEnter _ => ok (p, false)
+      | beamc_core.mach.MachOp.FrameExit _ => ok (p, false)
+      | beamc_core.mach.MachOp.Ret => ok (p, false)
+      | beamc_core.mach.MachOp.Trap => ok (p, false)
+      | beamc_core.mach.MachOp.LeaSym _ _ => ok (p, false)
+      | beamc_core.mach.MachOp.PrimDesc _ _ => ok (p, false)
+      | beamc_core.mach.MachOp.CallInd _ _ => ok (p, false)
+      | beamc_core.mach.MachOp.TailJmpInd _ => ok (p, false)
+      | beamc_core.mach.MachOp.LoadIdx _ _ _ _ => ok (p, false)
+      | beamc_core.mach.MachOp.Bswap _ _ => ok (p, false)
+      | beamc_core.mach.MachOp.RorRI _ _ => ok (p, false)
+      | beamc_core.mach.MachOp.FloatBin _ _ _ _ => ok (p, false)
+      | beamc_core.mach.MachOp.FloatSqrt _ _ => ok (p, false)
+      | beamc_core.mach.MachOp.FloatNeg _ _ => ok (p, false)
+      | beamc_core.mach.MachOp.IntToFloat _ _ => ok (p, false)
+      | beamc_core.mach.MachOp.FloatToInt _ _ => ok (p, false)
+      | beamc_core.mach.MachOp.FloatCmp _ _ => ok (p, false)
+    let i3 ← pos + 2#usize
+    let mo1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beamc_core.mach.MachOp)
+        mf.ops i3
+    let jcc_ok ←
+      match mo1 with
+      | beamc_core.mach.MachOp.Label _ => ok false
+      | beamc_core.mach.MachOp.MovRR _ _ => ok false
+      | beamc_core.mach.MachOp.MovRI _ _ => ok false
+      | beamc_core.mach.MachOp.Load _ _ _ => ok false
+      | beamc_core.mach.MachOp.Store _ _ _ => ok false
+      | beamc_core.mach.MachOp.Lea _ _ _ => ok false
+      | beamc_core.mach.MachOp.AluRR _ _ _ => ok false
+      | beamc_core.mach.MachOp.AluRI _ _ _ => ok false
+      | beamc_core.mach.MachOp.MulOvf _ _ => ok false
+      | beamc_core.mach.MachOp.Shift _ _ _ => ok false
+      | beamc_core.mach.MachOp.CmpRR _ _ => ok false
+      | beamc_core.mach.MachOp.CmpRI _ _ => ok false
+      | beamc_core.mach.MachOp.SetCC _ _ => ok false
+      | beamc_core.mach.MachOp.Jmp _ => ok false
+      | beamc_core.mach.MachOp.Jcc c label =>
+        match c with
+        | beamc_core.mach.Cond.Eq => mach_verify.segprod.prop_block p1 mf label
+        | beamc_core.mach.Cond.Ne => ok false
+        | beamc_core.mach.Cond.Lt => ok false
+        | beamc_core.mach.Cond.Le => ok false
+        | beamc_core.mach.Cond.Gt => ok false
+        | beamc_core.mach.Cond.Ge => ok false
+        | beamc_core.mach.Cond.Ult => ok false
+        | beamc_core.mach.Cond.Ule => ok false
+        | beamc_core.mach.Cond.Ugt => ok false
+        | beamc_core.mach.Cond.Uge => ok false
+        | beamc_core.mach.Cond.Ovf => ok false
+        | beamc_core.mach.Cond.NoOvf => ok false
+        | beamc_core.mach.Cond.MulOvf => ok false
+        | beamc_core.mach.Cond.Unord => ok false
+        | beamc_core.mach.Cond.Ord => ok false
+      | beamc_core.mach.MachOp.DivRem _ => ok false
+      | beamc_core.mach.MachOp.CallFunc _ _ => ok false
+      | beamc_core.mach.MachOp.CallRt _ _ => ok false
+      | beamc_core.mach.MachOp.TailJmpFunc _ => ok false
+      | beamc_core.mach.MachOp.GrowStack _ => ok false
+      | beamc_core.mach.MachOp.FrameEnter _ => ok false
+      | beamc_core.mach.MachOp.FrameExit _ => ok false
+      | beamc_core.mach.MachOp.Ret => ok false
+      | beamc_core.mach.MachOp.Trap => ok false
+      | beamc_core.mach.MachOp.LeaSym _ _ => ok false
+      | beamc_core.mach.MachOp.PrimDesc _ _ => ok false
+      | beamc_core.mach.MachOp.CallInd _ _ => ok false
+      | beamc_core.mach.MachOp.TailJmpInd _ => ok false
+      | beamc_core.mach.MachOp.LoadIdx _ _ _ _ => ok false
+      | beamc_core.mach.MachOp.Bswap _ _ => ok false
+      | beamc_core.mach.MachOp.RorRI _ _ => ok false
+      | beamc_core.mach.MachOp.FloatBin _ _ _ _ => ok false
+      | beamc_core.mach.MachOp.FloatSqrt _ _ => ok false
+      | beamc_core.mach.MachOp.FloatNeg _ _ => ok false
+      | beamc_core.mach.MachOp.IntToFloat _ _ => ok false
+      | beamc_core.mach.MachOp.FloatToInt _ _ => ok false
+      | beamc_core.mach.MachOp.FloatCmp _ _ => ok false
+    let mo2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beamc_core.mach.MachOp)
+        mf.ops i
+    let call_ok ←
+      match mo2 with
+      | beamc_core.mach.MachOp.Label _ => ok false
+      | beamc_core.mach.MachOp.MovRR _ _ => ok false
+      | beamc_core.mach.MachOp.MovRI _ _ => ok false
+      | beamc_core.mach.MachOp.Load _ _ _ => ok false
+      | beamc_core.mach.MachOp.Store _ _ _ => ok false
+      | beamc_core.mach.MachOp.Lea _ _ _ => ok false
+      | beamc_core.mach.MachOp.AluRR _ _ _ => ok false
+      | beamc_core.mach.MachOp.AluRI _ _ _ => ok false
+      | beamc_core.mach.MachOp.MulOvf _ _ => ok false
+      | beamc_core.mach.MachOp.Shift _ _ _ => ok false
+      | beamc_core.mach.MachOp.CmpRR _ _ => ok false
+      | beamc_core.mach.MachOp.CmpRI _ _ => ok false
+      | beamc_core.mach.MachOp.SetCC _ _ => ok false
+      | beamc_core.mach.MachOp.Jmp _ => ok false
+      | beamc_core.mach.MachOp.Jcc _ _ => ok false
+      | beamc_core.mach.MachOp.DivRem _ => ok false
+      | beamc_core.mach.MachOp.CallFunc _ _ => ok false
+      | beamc_core.mach.MachOp.CallRt _ _ => ok false
+      | beamc_core.mach.MachOp.TailJmpFunc _ => ok false
+      | beamc_core.mach.MachOp.GrowStack _ => ok false
+      | beamc_core.mach.MachOp.FrameEnter _ => ok false
+      | beamc_core.mach.MachOp.FrameExit _ => ok false
+      | beamc_core.mach.MachOp.Ret => ok false
+      | beamc_core.mach.MachOp.Trap => ok false
+      | beamc_core.mach.MachOp.LeaSym _ _ => ok false
+      | beamc_core.mach.MachOp.PrimDesc _ _ => ok false
+      | beamc_core.mach.MachOp.CallInd reg _ => ok (reg = p1.ri.cret)
+      | beamc_core.mach.MachOp.TailJmpInd _ => ok false
+      | beamc_core.mach.MachOp.LoadIdx _ _ _ _ => ok false
+      | beamc_core.mach.MachOp.Bswap _ _ => ok false
+      | beamc_core.mach.MachOp.RorRI _ _ => ok false
+      | beamc_core.mach.MachOp.FloatBin _ _ _ _ => ok false
+      | beamc_core.mach.MachOp.FloatSqrt _ _ => ok false
+      | beamc_core.mach.MachOp.FloatNeg _ _ => ok false
+      | beamc_core.mach.MachOp.IntToFloat _ _ => ok false
+      | beamc_core.mach.MachOp.FloatToInt _ _ => ok false
+      | beamc_core.mach.MachOp.FloatCmp _ _ => ok false
+    if cmp_ok
+    then if jcc_ok
+         then ok call_ok
+         else ok false
+    else ok false
+
+/-- [beamc_core::mach_verify::segprod::ERR_CALLIND_UNRESOLVED]
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.segprod.ERR_CALLIND_UNRESOLVED : Std.U16 := 17#u16
+
+/-- [beamc_core::mach_verify::segprod::call_ind]:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+def mach_verify.segprod.call_ind
+  (p : mach_verify.segprod.Prod) (mf : BeamcCore.Mach.mach.PhysMachFunction) (pos : Std.Usize)
+  (reg : Std.U8) :
+  Result ((core.result.Result mach_verify.segprod.Op Std.U16) ×
+    mach_verify.segprod.Prod)
+  := do
+  if reg != p.ri.cret
+  then
+    ok (core.result.Result.Err mach_verify.segprod.ERR_CALLIND_UNRESOLVED, p)
+  else
+    if p.resolver_pos = mach_verify.segprod.NOPOS
+    then
+      ok (core.result.Result.Err mach_verify.segprod.ERR_CALLIND_UNRESOLVED, p)
+    else
+      if pos < 3#usize
+      then
+        ok (core.result.Result.Err mach_verify.segprod.ERR_CALLIND_UNRESOLVED,
+          p)
+      else
+        let i ← pos - 3#usize
+        if p.resolver_pos != i
+        then
+          ok (core.result.Result.Err
+            mach_verify.segprod.ERR_CALLIND_UNRESOLVED, p)
+        else
+          let b ← mach_verify.segprod.resolver_call_at p mf p.resolver_pos
+          if b
+          then
+            let i1 ← pos + 1#usize
+            ok (core.result.Result.Ok (mach_verify.segprod.Op.Goto i1),
+              {
+                p
+                  with
+                  resolved := none,
+                  resolver_pos := mach_verify.segprod.NOPOS,
+                  last_callind := pos
+              })
+          else
+            ok (core.result.Result.Err
+              mach_verify.segprod.ERR_CALLIND_UNRESOLVED, p)
 
 /-- [beamc_core::mach_verify::segprod::tail_mfa_at]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
@@ -59897,85 +61809,124 @@ def mach_verify.segprod.ends_after_exit
     | beamc_core.mach.MachOp.FloatToInt _ _ => ok false
     | beamc_core.mach.MachOp.FloatCmp _ _ => ok false
 
-/-- [beamc_core::mach_verify::segprod::xreg_word]:
+/-- [beamc_core::mach_verify::segprod::call_clobbers_pinned_kept]: loop body 0:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
-def mach_verify.segprod.xreg_word
-  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (i : Std.Usize) :
-  Result (Std.U32 × BeamcCore.Opt.ssa_sym.sym.Arena)
+@[rust_loop_body]
+def mach_verify.segprod.call_clobbers_pinned_kept_loop.body
+  (rets : Slice Std.U32) (placeholder : Std.U32)
+  (ws : alloc.vec.Vec opt_verify.seg.Write) (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec opt_verify.seg.Write) × Std.Usize)
+    (alloc.vec.Vec opt_verify.seg.Write))
   := do
-  let (c, ar1) ← ssa_sym.sym.Arena.intern ar BeamcCore.Opt.ssa_sym.sym.Node.Ctx
-  let i1 ← lift (UScalar.hcast .I32 i)
-  let i2 ← 8#i32 * i1
-  let i3 ← abi.CTX_OFF_X_REGS + i2
-  let i4 ← lift (IScalar.hcast .U32 i3)
-  let i5 ← lift (UScalar.cast .U64 i4)
-  let (k, ar2) ← ssa_sym.sym.Arena.imm ar1 i5
-  let (a, ar3) ← ssa_sym.sym.Arena.add ar2 c k false
-  let n ← certcheck_mach.in_mem a 8#u8
-  ssa_sym.sym.Arena.intern ar3 n
+  let i1 := Slice.len rets
+  if i < i1
+  then
+    let i2 ← Slice.index_usize rets i
+    let ws1 ←
+      alloc.vec.Vec.push ws
+        ({ loc := (opt_verify.seg.Loc.Reg i2), val := placeholder } :
+        opt_verify.seg.Write)
+    let i3 ← i + 1#usize
+    ok (cont (ws1, i3))
+  else ok (done ws)
+
+/-- [beamc_core::mach_verify::segprod::call_clobbers_pinned_kept]: loop 0:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+@[rust_loop]
+def mach_verify.segprod.call_clobbers_pinned_kept_loop
+  (rets : Slice Std.U32) (ws : alloc.vec.Vec opt_verify.seg.Write)
+  (placeholder : Std.U32) (i : Std.Usize) :
+  Result (alloc.vec.Vec opt_verify.seg.Write)
+  := do
+  loop
+    (fun (ws1, i1) => mach_verify.segprod.call_clobbers_pinned_kept_loop.body
+      rets placeholder ws1 i1)
+    (ws, i)
+
+/-- [beamc_core::mach_verify::segprod::call_clobbers_pinned_kept]:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+def mach_verify.segprod.call_clobbers_pinned_kept
+  (p : mach_verify.segprod.Prod) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
+  (rets : Slice Std.U32) :
+  Result ((alloc.vec.Vec opt_verify.seg.Write) × BeamcCore.Opt.ssa_sym.sym.Arena)
+  := do
+  let (placeholder, ar1) ← ssa_sym.sym.Arena.imm ar 0#u64
+  let ws ←
+    mach_verify.segprod.call_clobbers_pinned_kept_loop rets (alloc.vec.Vec.new
+      opt_verify.seg.Write) placeholder 0#usize
+  let ws1 ← mach_verify.segprod.push_caller_saved_none p ws rets true
+  let w ← mach_verify.segprod.flags_none
+  let ws2 ← alloc.vec.Vec.push ws1 w
+  ok (ws2, ar1)
 
 /-- [beamc_core::mach_verify::segprod::ret_words]: loop body 0:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 @[rust_loop_body]
 def mach_verify.segprod.ret_words_loop.body
   (v : alloc.vec.Vec Std.U8) (v1 : alloc.vec.Vec Std.U8)
-  (v2 : alloc.vec.Vec Std.U8) (i : Std.U8) (i1 : Std.U8) (i2 : Std.U8)
-  (i3 : Std.U8) (i4 : Std.U8) (i5 : Std.U8) (i6 : Std.U8)
-  (v3 : alloc.vec.Vec Std.Usize) (v4 : alloc.vec.Vec Bool) (o : Option Std.U32)
-  (v5 : alloc.vec.Vec opt_verify.seg.SymStep)
-  (v6 : alloc.vec.Vec (Std.U32 × opt_verify.seg.SegEnd))
-  (o1 : Option (Std.U32 × Std.U32 × Std.U32)) (v7 : alloc.vec.Vec Std.U32)
-  (n : Std.U32) (sp : Std.I64) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
-  (out : alloc.vec.Vec Std.U32) (i7 : Std.Usize) :
+  (v2 : alloc.vec.Vec Std.U8) (v3 : alloc.vec.Vec Std.U8) (i : Std.U8)
+  (i1 : Std.U8) (i2 : Std.U8) (i3 : Std.U8) (i4 : Std.U8) (i5 : Std.U8)
+  (i6 : Std.U8) (i7 : Std.U8) (i8 : Std.U8) (v4 : alloc.vec.Vec Std.Usize)
+  (v5 : alloc.vec.Vec Std.U32) (o : Option Std.U32)
+  (v6 : alloc.vec.Vec opt_verify.seg.SymStep)
+  (v7 : alloc.vec.Vec (Std.U32 × opt_verify.seg.SegEnd))
+  (o1 : Option (Std.U32 × Std.U32 × Std.U32)) (i9 : Std.Usize)
+  (i10 : Std.Usize) (v8 : alloc.vec.Vec Std.U32) (n : Std.U32) (sp : Std.I64)
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (out : alloc.vec.Vec Std.U32) (i11 : Std.Usize) :
   Result (ControlFlow (BeamcCore.Opt.ssa_sym.sym.Arena × (alloc.vec.Vec Std.U32) ×
     Std.Usize) (BeamcCore.Opt.ssa_sym.sym.Arena × (alloc.vec.Vec Std.U32)))
   := do
-  let i8 ← lift (UScalar.cast .Usize n)
-  if i7 < i8
+  let i12 ← lift (UScalar.cast .Usize n)
+  if i11 < i12
   then
-    let i9 := alloc.vec.Vec.len v2
+    let i13 := alloc.vec.Vec.len v3
     let (ar1, out1) ←
-      if i7 < i9
+      if i11 < i13
       then
         do
-        let i10 ←
-          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) v2
-            i7
-        let (i11, ar2) ←
+        let i14 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) v3
+            i11
+        let (i15, ar2) ←
           mach_verify.segprod.reg
             {
               ri :=
                 {
                   pool := v,
-                  args := v1,
-                  rets := v2,
+                  falloc := v1,
+                  args := v2,
+                  rets := v3,
                   s0 := i,
                   s1 := i1,
                   sp := i2,
                   ctx := i3,
-                  heap := i4,
-                  cret := i5,
-                  fs1 := i6
+                  reds := i4,
+                  heap := i5,
+                  cret := i6,
+                  fs0 := i7,
+                  fs1 := i8
                 },
-              label_pos := v3,
-              is_cut := v4,
+              label_pos := v4,
+              cut_of := v5,
               frame := o,
-              steps := v5,
-              ends := v6,
+              steps := v6,
+              ends := v7,
               resolved := o1,
-              exc_branches := v7
-            } ar i10 sp
-        let out2 ← alloc.vec.Vec.push out i11
+              resolver_pos := i9,
+              last_callind := i10,
+              exc_branches := v8
+            } ar i14 sp
+        let out2 ← alloc.vec.Vec.push out i15
         ok (ar2, out2)
       else
         do
-        let i10 := alloc.vec.Vec.len v2
-        let i11 ← i7 - i10
-        let (i12, ar2) ← mach_verify.segprod.xreg_word ar i11
-        let out2 ← alloc.vec.Vec.push out i12
+        let i14 := alloc.vec.Vec.len v3
+        let i15 ← i11 - i14
+        let (i16, ar2) ← mach_verify.segprod.xreg_word ar i15
+        let out2 ← alloc.vec.Vec.push out i16
         ok (ar2, out2)
-    let i10 ← i7 + 1#usize
-    ok (cont (ar1, out1, i10))
+    let i14 ← i11 + 1#usize
+    ok (cont (ar1, out1, i14))
   else ok (done (ar, out))
 
 /-- [beamc_core::mach_verify::segprod::ret_words]: loop 0:
@@ -59983,20 +61934,22 @@ def mach_verify.segprod.ret_words_loop.body
 @[rust_loop]
 def mach_verify.segprod.ret_words_loop
   (v : alloc.vec.Vec Std.U8) (v1 : alloc.vec.Vec Std.U8)
-  (v2 : alloc.vec.Vec Std.U8) (i : Std.U8) (i1 : Std.U8) (i2 : Std.U8)
-  (i3 : Std.U8) (i4 : Std.U8) (i5 : Std.U8) (i6 : Std.U8)
-  (v3 : alloc.vec.Vec Std.Usize) (v4 : alloc.vec.Vec Bool) (o : Option Std.U32)
-  (v5 : alloc.vec.Vec opt_verify.seg.SymStep)
-  (v6 : alloc.vec.Vec (Std.U32 × opt_verify.seg.SegEnd))
-  (o1 : Option (Std.U32 × Std.U32 × Std.U32)) (v7 : alloc.vec.Vec Std.U32)
-  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (n : Std.U32) (sp : Std.I64)
-  (out : alloc.vec.Vec Std.U32) (i7 : Std.Usize) :
+  (v2 : alloc.vec.Vec Std.U8) (v3 : alloc.vec.Vec Std.U8) (i : Std.U8)
+  (i1 : Std.U8) (i2 : Std.U8) (i3 : Std.U8) (i4 : Std.U8) (i5 : Std.U8)
+  (i6 : Std.U8) (i7 : Std.U8) (i8 : Std.U8) (v4 : alloc.vec.Vec Std.Usize)
+  (v5 : alloc.vec.Vec Std.U32) (o : Option Std.U32)
+  (v6 : alloc.vec.Vec opt_verify.seg.SymStep)
+  (v7 : alloc.vec.Vec (Std.U32 × opt_verify.seg.SegEnd))
+  (o1 : Option (Std.U32 × Std.U32 × Std.U32)) (i9 : Std.Usize)
+  (i10 : Std.Usize) (v8 : alloc.vec.Vec Std.U32) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
+  (n : Std.U32) (sp : Std.I64) (out : alloc.vec.Vec Std.U32) (i11 : Std.Usize)
+  :
   Result (BeamcCore.Opt.ssa_sym.sym.Arena × (alloc.vec.Vec Std.U32))
   := do
   loop
-    (fun (ar1, out1, i8) => mach_verify.segprod.ret_words_loop.body v v1 v2 i
-      i1 i2 i3 i4 i5 i6 v3 v4 o v5 v6 o1 v7 n sp ar1 out1 i8)
-    (ar, out, i7)
+    (fun (ar1, out1, i12) => mach_verify.segprod.ret_words_loop.body v v1 v2 v3
+      i i1 i2 i3 i4 i5 i6 i7 i8 v4 v5 o v6 v7 o1 i9 i10 v8 n sp ar1 out1 i12)
+    (ar, out, i11)
 
 /-- [beamc_core::mach_verify::segprod::ret_words]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
@@ -60013,10 +61966,11 @@ def mach_verify.segprod.ret_words
   then ok (core.result.Result.Err mach_verify.segprod.ERR_ARGS_BEYOND_X, ar)
   else
     let (ar1, out) ←
-      mach_verify.segprod.ret_words_loop p.ri.pool p.ri.args p.ri.rets
-        p.ri.s0 p.ri.s1 p.ri.sp p.ri.ctx p.ri.heap p.ri.cret p.ri.fs1
-        p.label_pos p.is_cut p.frame p.steps p.ends p.resolved p.exc_branches
-        ar n sp (alloc.vec.Vec.new Std.U32) 0#usize
+      mach_verify.segprod.ret_words_loop p.ri.pool p.ri.falloc p.ri.args
+        p.ri.rets p.ri.s0 p.ri.s1 p.ri.sp p.ri.ctx p.ri.reds p.ri.heap
+        p.ri.cret p.ri.fs0 p.ri.fs1 p.label_pos p.cut_of p.frame p.steps
+        p.ends p.resolved p.resolver_pos p.last_callind p.exc_branches ar n sp
+        (alloc.vec.Vec.new Std.U32) 0#usize
     ok (core.result.Result.Ok out, ar1)
 
 /-- [beamc_core::mach_verify::segprod::ERR_RETS_IN_CTX]
@@ -60078,63 +62032,69 @@ def mach_verify.segprod.ret_regs
 @[rust_loop_body]
 def mach_verify.segprod.arg_words_loop.body
   (v : alloc.vec.Vec Std.U8) (v1 : alloc.vec.Vec Std.U8)
-  (v2 : alloc.vec.Vec Std.U8) (i : Std.U8) (i1 : Std.U8) (i2 : Std.U8)
-  (i3 : Std.U8) (i4 : Std.U8) (i5 : Std.U8) (i6 : Std.U8)
-  (v3 : alloc.vec.Vec Std.Usize) (v4 : alloc.vec.Vec Bool) (o : Option Std.U32)
-  (v5 : alloc.vec.Vec opt_verify.seg.SymStep)
-  (v6 : alloc.vec.Vec (Std.U32 × opt_verify.seg.SegEnd))
-  (o1 : Option (Std.U32 × Std.U32 × Std.U32)) (v7 : alloc.vec.Vec Std.U32)
-  (n : Std.U32) (sp : Std.I64) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
-  (out : alloc.vec.Vec Std.U32) (i7 : Std.Usize) :
+  (v2 : alloc.vec.Vec Std.U8) (v3 : alloc.vec.Vec Std.U8) (i : Std.U8)
+  (i1 : Std.U8) (i2 : Std.U8) (i3 : Std.U8) (i4 : Std.U8) (i5 : Std.U8)
+  (i6 : Std.U8) (i7 : Std.U8) (i8 : Std.U8) (v4 : alloc.vec.Vec Std.Usize)
+  (v5 : alloc.vec.Vec Std.U32) (o : Option Std.U32)
+  (v6 : alloc.vec.Vec opt_verify.seg.SymStep)
+  (v7 : alloc.vec.Vec (Std.U32 × opt_verify.seg.SegEnd))
+  (o1 : Option (Std.U32 × Std.U32 × Std.U32)) (i9 : Std.Usize)
+  (i10 : Std.Usize) (v8 : alloc.vec.Vec Std.U32) (n : Std.U32) (sp : Std.I64)
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (out : alloc.vec.Vec Std.U32) (i11 : Std.Usize) :
   Result (ControlFlow (BeamcCore.Opt.ssa_sym.sym.Arena × (alloc.vec.Vec Std.U32) ×
     Std.Usize) (BeamcCore.Opt.ssa_sym.sym.Arena × (alloc.vec.Vec Std.U32)))
   := do
-  let i8 ← lift (UScalar.cast .Usize n)
-  if i7 < i8
+  let i12 ← lift (UScalar.cast .Usize n)
+  if i11 < i12
   then
-    let i9 := alloc.vec.Vec.len v1
+    let i13 := alloc.vec.Vec.len v2
     let (ar1, out1) ←
-      if i7 < i9
+      if i11 < i13
       then
         do
-        let i10 ←
-          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) v1
-            i7
-        let (i11, ar2) ←
+        let i14 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) v2
+            i11
+        let (i15, ar2) ←
           mach_verify.segprod.reg
             {
               ri :=
                 {
                   pool := v,
-                  args := v1,
-                  rets := v2,
+                  falloc := v1,
+                  args := v2,
+                  rets := v3,
                   s0 := i,
                   s1 := i1,
                   sp := i2,
                   ctx := i3,
-                  heap := i4,
-                  cret := i5,
-                  fs1 := i6
+                  reds := i4,
+                  heap := i5,
+                  cret := i6,
+                  fs0 := i7,
+                  fs1 := i8
                 },
-              label_pos := v3,
-              is_cut := v4,
+              label_pos := v4,
+              cut_of := v5,
               frame := o,
-              steps := v5,
-              ends := v6,
+              steps := v6,
+              ends := v7,
               resolved := o1,
-              exc_branches := v7
-            } ar i10 sp
-        let out2 ← alloc.vec.Vec.push out i11
+              resolver_pos := i9,
+              last_callind := i10,
+              exc_branches := v8
+            } ar i14 sp
+        let out2 ← alloc.vec.Vec.push out i15
         ok (ar2, out2)
       else
         do
-        let i10 := alloc.vec.Vec.len v1
-        let i11 ← i7 - i10
-        let (i12, ar2) ← mach_verify.segprod.xreg_word ar i11
-        let out2 ← alloc.vec.Vec.push out i12
+        let i14 := alloc.vec.Vec.len v2
+        let i15 ← i11 - i14
+        let (i16, ar2) ← mach_verify.segprod.xreg_word ar i15
+        let out2 ← alloc.vec.Vec.push out i16
         ok (ar2, out2)
-    let i10 ← i7 + 1#usize
-    ok (cont (ar1, out1, i10))
+    let i14 ← i11 + 1#usize
+    ok (cont (ar1, out1, i14))
   else ok (done (ar, out))
 
 /-- [beamc_core::mach_verify::segprod::arg_words]: loop 0:
@@ -60142,20 +62102,22 @@ def mach_verify.segprod.arg_words_loop.body
 @[rust_loop]
 def mach_verify.segprod.arg_words_loop
   (v : alloc.vec.Vec Std.U8) (v1 : alloc.vec.Vec Std.U8)
-  (v2 : alloc.vec.Vec Std.U8) (i : Std.U8) (i1 : Std.U8) (i2 : Std.U8)
-  (i3 : Std.U8) (i4 : Std.U8) (i5 : Std.U8) (i6 : Std.U8)
-  (v3 : alloc.vec.Vec Std.Usize) (v4 : alloc.vec.Vec Bool) (o : Option Std.U32)
-  (v5 : alloc.vec.Vec opt_verify.seg.SymStep)
-  (v6 : alloc.vec.Vec (Std.U32 × opt_verify.seg.SegEnd))
-  (o1 : Option (Std.U32 × Std.U32 × Std.U32)) (v7 : alloc.vec.Vec Std.U32)
-  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (n : Std.U32) (sp : Std.I64)
-  (out : alloc.vec.Vec Std.U32) (i7 : Std.Usize) :
+  (v2 : alloc.vec.Vec Std.U8) (v3 : alloc.vec.Vec Std.U8) (i : Std.U8)
+  (i1 : Std.U8) (i2 : Std.U8) (i3 : Std.U8) (i4 : Std.U8) (i5 : Std.U8)
+  (i6 : Std.U8) (i7 : Std.U8) (i8 : Std.U8) (v4 : alloc.vec.Vec Std.Usize)
+  (v5 : alloc.vec.Vec Std.U32) (o : Option Std.U32)
+  (v6 : alloc.vec.Vec opt_verify.seg.SymStep)
+  (v7 : alloc.vec.Vec (Std.U32 × opt_verify.seg.SegEnd))
+  (o1 : Option (Std.U32 × Std.U32 × Std.U32)) (i9 : Std.Usize)
+  (i10 : Std.Usize) (v8 : alloc.vec.Vec Std.U32) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
+  (n : Std.U32) (sp : Std.I64) (out : alloc.vec.Vec Std.U32) (i11 : Std.Usize)
+  :
   Result (BeamcCore.Opt.ssa_sym.sym.Arena × (alloc.vec.Vec Std.U32))
   := do
   loop
-    (fun (ar1, out1, i8) => mach_verify.segprod.arg_words_loop.body v v1 v2 i
-      i1 i2 i3 i4 i5 i6 v3 v4 o v5 v6 o1 v7 n sp ar1 out1 i8)
-    (ar, out, i7)
+    (fun (ar1, out1, i12) => mach_verify.segprod.arg_words_loop.body v v1 v2 v3
+      i i1 i2 i3 i4 i5 i6 i7 i8 v4 v5 o v6 v7 o1 i9 i10 v8 n sp ar1 out1 i12)
+    (ar, out, i11)
 
 /-- [beamc_core::mach_verify::segprod::arg_words]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
@@ -60172,57 +62134,11 @@ def mach_verify.segprod.arg_words
   then ok (core.result.Result.Err mach_verify.segprod.ERR_ARGS_BEYOND_X, ar)
   else
     let (ar1, out) ←
-      mach_verify.segprod.arg_words_loop p.ri.pool p.ri.args p.ri.rets
-        p.ri.s0 p.ri.s1 p.ri.sp p.ri.ctx p.ri.heap p.ri.cret p.ri.fs1
-        p.label_pos p.is_cut p.frame p.steps p.ends p.resolved p.exc_branches
-        ar n sp (alloc.vec.Vec.new Std.U32) 0#usize
-    ok (core.result.Result.Ok out, ar1)
-
-/-- [beamc_core::mach_verify::segprod::xreg_words]: loop body 0:
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
-@[rust_loop_body]
-def mach_verify.segprod.xreg_words_loop.body
-  (n : Std.U32) (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (out : alloc.vec.Vec Std.U32)
-  (i : Std.Usize) :
-  Result (ControlFlow (BeamcCore.Opt.ssa_sym.sym.Arena × (alloc.vec.Vec Std.U32) ×
-    Std.Usize) (BeamcCore.Opt.ssa_sym.sym.Arena × (alloc.vec.Vec Std.U32)))
-  := do
-  let i1 ← lift (UScalar.cast .Usize n)
-  if i < i1
-  then
-    let (i2, ar1) ← mach_verify.segprod.xreg_word ar i
-    let out1 ← alloc.vec.Vec.push out i2
-    let i3 ← i + 1#usize
-    ok (cont (ar1, out1, i3))
-  else ok (done (ar, out))
-
-/-- [beamc_core::mach_verify::segprod::xreg_words]: loop 0:
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
-@[rust_loop]
-def mach_verify.segprod.xreg_words_loop
-  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (n : Std.U32) (out : alloc.vec.Vec Std.U32)
-  (i : Std.Usize) :
-  Result (BeamcCore.Opt.ssa_sym.sym.Arena × (alloc.vec.Vec Std.U32))
-  := do
-  loop
-    (fun (ar1, out1, i1) => mach_verify.segprod.xreg_words_loop.body n ar1 out1
-      i1)
-    (ar, out, i)
-
-/-- [beamc_core::mach_verify::segprod::xreg_words]:
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
-def mach_verify.segprod.xreg_words
-  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (n : Std.U32) :
-  Result ((core.result.Result (alloc.vec.Vec Std.U32) Std.U16) ×
-    BeamcCore.Opt.ssa_sym.sym.Arena)
-  := do
-  let i ← lift (UScalar.cast .Usize n)
-  if i > abi.CTX_X_REG_COUNT
-  then ok (core.result.Result.Err mach_verify.segprod.ERR_ARGS_BEYOND_X, ar)
-  else
-    let (ar1, out) ←
-      mach_verify.segprod.xreg_words_loop ar n (alloc.vec.Vec.new Std.U32)
-        0#usize
+      mach_verify.segprod.arg_words_loop p.ri.pool p.ri.falloc p.ri.args
+        p.ri.rets p.ri.s0 p.ri.s1 p.ri.sp p.ri.ctx p.ri.reds p.ri.heap
+        p.ri.cret p.ri.fs0 p.ri.fs1 p.label_pos p.cut_of p.frame p.steps
+        p.ends p.resolved p.resolver_pos p.last_callind p.exc_branches ar n sp
+        (alloc.vec.Vec.new Std.U32) 0#usize
     ok (core.result.Result.Ok out, ar1)
 
 /-- [beamc_core::mach_verify::segprod::flags_of]:
@@ -60271,6 +62187,12 @@ def mach_verify.segprod.addr
     let (k, ar2) ← ssa_sym.sym.Arena.imm ar1 i1
     ssa_sym.sym.Arena.add ar2 b k false
 
+/-- [beamc_core::mach_verify::segprod::ERR_PACKED_MFA_NONTAIL]
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.segprod.ERR_PACKED_MFA_NONTAIL : Std.U16 := 24#u16
+
 /-- [beamc_core::mach_verify::segprod::ERR_BIFCMP_EXACT]
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
     Visibility: public -/
@@ -60282,23 +62204,11 @@ def mach_verify.segprod.ERR_BIFCMP_EXACT : Std.U16 := 21#u16
     Visibility: public -/
 @[global_simps, irreducible] def mach_verify.segprod.ERR_OP : Std.U16 := 20#u16
 
-/-- [beamc_core::mach_verify::segprod::ERR_CALLRT]
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def mach_verify.segprod.ERR_CALLRT : Std.U16 := 19#u16
-
 /-- [beamc_core::mach_verify::segprod::ERR_NATIVE_THUNK]
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def mach_verify.segprod.ERR_NATIVE_THUNK : Std.U16 := 18#u16
-
-/-- [beamc_core::mach_verify::segprod::ERR_CALLIND_UNRESOLVED]
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def mach_verify.segprod.ERR_CALLIND_UNRESOLVED : Std.U16 := 17#u16
 
 /-- [beamc_core::mach_verify::segprod::ERR_PACKED_MFA]
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
@@ -60341,43 +62251,153 @@ def mach_verify.segprod.THUNK_CALL_BIF_DIRECT : Result Std.U32 :=
 @[global_simps, irreducible]
 def mach_verify.segprod.B_CALL_DIRECT : Std.U32 := 1#u32
 
+/-- [beamc_core::mach_verify::linear::table::admitted_row]:
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
+def mach_verify.linear.table.admitted_row
+  (e : mach_verify.linear.table.Admitted) (module : Str) (function : Str)
+  (arity : Std.Usize) :
+  Result Bool
+  := do
+  if e.arity = arity
+  then
+    let s ← core.str.Str.as_bytes e.module
+    let s1 ← core.str.Str.as_bytes module
+    let i ← beam.keys.cmp_bytes s s1
+    if i = 0#i32
+    then
+      let s2 ← core.str.Str.as_bytes e.function
+      let s3 ← core.str.Str.as_bytes function
+      let i1 ← beam.keys.cmp_bytes s2 s3
+      ok (i1 = 0#i32)
+    else ok false
+  else ok false
+
+/-- [beamc_core::mach_verify::linear::table::ADMITTED]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.ADMITTED
+  : Array mach_verify.linear.table.Admitted 6#usize :=
+  Array.make 6#usize [
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "get_module_info"),
+       arity := 1#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "get_module_info"),
+       arity := 2#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "display"),
+       arity := 1#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "halt"),
+       arity := 2#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "load_nif"),
+       arity := 2#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "nif_error"),
+       arity := 1#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : mach_verify.linear.table.Admitted)
+    ]
+
+/-- [beamc_core::mach_verify::linear::table::admitted_at]:
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
+def mach_verify.linear.table.admitted_at
+  (index : Std.Usize) (module : Str) (function : Str) (arity : Std.Usize) :
+  Result Bool
+  := do
+  let a ← Array.index_usize mach_verify.linear.table.ADMITTED index
+  mach_verify.linear.table.admitted_row a module function arity
+
+/-- [beamc_core::mach_verify::linear::table::ADMITTED_COUNT]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.ADMITTED_COUNT : Std.Usize := 6#usize
+
+/-- [beamc_core::mach_verify::linear::table::f0_builtin]: loop body 0:
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def mach_verify.linear.table.f0_builtin_loop.body
+  (module : Str) (function : Str) (arity : Std.Usize) (i : Std.Usize) :
+  Result (ControlFlow Std.Usize Bool)
+  := do
+  if i >= mach_verify.linear.table.ADMITTED_COUNT
+  then ok (done false)
+  else
+    let b ← mach_verify.linear.table.admitted_at i module function arity
+    if b
+    then ok (done true)
+    else let i1 ← i + 1#usize
+         ok (cont i1)
+
+/-- [beamc_core::mach_verify::linear::table::f0_builtin]: loop 0:
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[rust_loop]
+def mach_verify.linear.table.f0_builtin_loop
+  (module : Str) (function : Str) (arity : Std.Usize) (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun i1 => mach_verify.linear.table.f0_builtin_loop.body module function
+      arity i1)
+    i
+
+/-- [beamc_core::mach_verify::linear::table::f0_builtin]:
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[reducible]
+def mach_verify.linear.table.f0_builtin
+  (module : Str) (function : Str) (arity : Std.Usize) : Result Bool := do
+  mach_verify.linear.table.f0_builtin_loop module function arity 0#usize
+
 /-- [beamc_core::mach_verify::segprod::one_op]: loop body 0:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 @[rust_loop_body]
-def mach_verify.segprod.one_op_loop0.body
-  (rest : alloc.vec.Vec opt_verify.seg.Write)
-  (ws : alloc.vec.Vec opt_verify.seg.Write) (i : Std.Usize) :
-  Result (ControlFlow ((alloc.vec.Vec opt_verify.seg.Write) × Std.Usize)
-    (alloc.vec.Vec opt_verify.seg.Write))
-  := do
-  let i1 := alloc.vec.Vec.len rest
-  if i < i1
-  then
-    let w ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-        opt_verify.seg.Write) rest i
-    let w1 ← opt_verify.seg.Write.Insts.CoreCloneClone.clone w
-    let ws1 ← alloc.vec.Vec.push ws w1
-    let i2 ← i + 1#usize
-    ok (cont (ws1, i2))
-  else ok (done ws)
-
-/-- [beamc_core::mach_verify::segprod::one_op]: loop 0:
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
-@[rust_loop]
-def mach_verify.segprod.one_op_loop0
-  (ws : alloc.vec.Vec opt_verify.seg.Write)
-  (rest : alloc.vec.Vec opt_verify.seg.Write) (i : Std.Usize) :
-  Result (alloc.vec.Vec opt_verify.seg.Write)
-  := do
-  loop
-    (fun (ws1, i1) => mach_verify.segprod.one_op_loop0.body rest ws1 i1)
-    (ws, i)
-
-/-- [beamc_core::mach_verify::segprod::one_op]: loop body 1:
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
-@[rust_loop_body]
-def mach_verify.segprod.one_op_loop1.body
+def mach_verify.segprod.one_op_loop.body
   (s : Std.I64) (f : Std.I64) (saved : alloc.vec.Vec Std.U32) (n : Std.I64)
   (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (ws : alloc.vec.Vec opt_verify.seg.Write)
   (w : Std.I64) :
@@ -60421,18 +62441,18 @@ def mach_verify.segprod.one_op_loop1.body
     ok (cont (ar2, ws1, i))
   else ok (done (ar, ws))
 
-/-- [beamc_core::mach_verify::segprod::one_op]: loop 1:
+/-- [beamc_core::mach_verify::segprod::one_op]: loop 0:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 @[rust_loop]
-def mach_verify.segprod.one_op_loop1
+def mach_verify.segprod.one_op_loop
   (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (s : Std.I64) (f : Std.I64)
   (ws : alloc.vec.Vec opt_verify.seg.Write) (saved : alloc.vec.Vec Std.U32)
   (n : Std.I64) (w : Std.I64) :
   Result (BeamcCore.Opt.ssa_sym.sym.Arena × (alloc.vec.Vec opt_verify.seg.Write))
   := do
   loop
-    (fun (ar1, ws1, w1) => mach_verify.segprod.one_op_loop1.body s f saved n
-      ar1 ws1 w1)
+    (fun (ar1, ws1, w1) => mach_verify.segprod.one_op_loop.body s f saved n ar1
+      ws1 w1)
     (ar, ws, w)
 
 /-- [beamc_core::mach_verify::segprod::one_op]:
@@ -60449,37 +62469,23 @@ def mach_verify.segprod.one_op
   := do
   match op with
   | beamc_core.mach.MachOp.Label l =>
+    let c ← mach_verify.segprod.cut_of p l
     if pos != start
     then
-      if l != 0#u32
+      if c != opt_verify.seg.NONE
       then
-        let b ← mach_verify.segprod.cut_label p l
-        if b
-        then
-          let (r, p1) ← mach_verify.segprod.push_edge p mf l sp
-          let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-          match cf with
-          | core.ops.control_flow.ControlFlow.Continue val =>
-            let (p2, first1) ← mach_verify.segprod.link p1 first prev val
-            ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p2, ar, sp,
-              on_path, first1, prev, sub)
-          | core.ops.control_flow.ControlFlow.Break residual =>
-            let r1 ←
-              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                mach_verify.segprod.Op (core.convert.FromSame Std.U16) residual
-            ok (r1, p1, ar, sp, on_path, first, prev, sub)
-        else
-          let s := alloc.vec.Vec.deref on_path
-          let b1 ← mach_verify.segprod.has_u32 s l
-          if b1
-          then
-            ok (core.result.Result.Err mach_verify.segprod.ERR_INTERNAL_LOOP,
-              p, ar, sp, on_path, first, prev, sub)
-          else
-            let on_path1 ← alloc.vec.Vec.push on_path l
-            let i ← pos + 1#usize
-            ok (core.result.Result.Ok (mach_verify.segprod.Op.Goto i), p, ar,
-              sp, on_path1, first, prev, sub)
+        let (r, p1) ← mach_verify.segprod.push_edge p mf c sp
+        let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+        match cf with
+        | core.ops.control_flow.ControlFlow.Continue val =>
+          let (p2, first1) ← mach_verify.segprod.link p1 first prev val
+          ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p2, ar, sp,
+            on_path, first1, prev, sub)
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let r1 ←
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              mach_verify.segprod.Op (core.convert.FromSame Std.U16) residual
+          ok (r1, p1, ar, sp, on_path, first, prev, sub)
       else
         let s := alloc.vec.Vec.deref on_path
         let b ← mach_verify.segprod.has_u32 s l
@@ -60705,10 +62711,10 @@ def mach_verify.segprod.one_op
       ok (core.result.Result.Err mach_verify.segprod.ERR_MISSING_LABEL, p, ar,
         sp, on_path, first, prev, sub)
     else
-      let b ← mach_verify.segprod.cut_label p label
-      if b
+      let c ← mach_verify.segprod.cut_of p label
+      if c != opt_verify.seg.NONE
       then
-        let (r, p1) ← mach_verify.segprod.push_edge p mf label sp
+        let (r, p1) ← mach_verify.segprod.push_edge p mf c sp
         let cf ← core.result.Result.Insts.CoreOpsTry.branch r
         match cf with
         | core.ops.control_flow.ControlFlow.Continue val =>
@@ -60790,7 +62796,8 @@ def mach_verify.segprod.one_op
           let n ← lift (UScalar.cast .U32 i7)
           let b ←
             mach_verify.segprod.tail_mfa_at
-              { p with resolved := (some (m, f, n)) } mf pos
+              { p with resolved := (some (m, f, n)), resolver_pos := pos } mf
+              pos
           if b
           then
             let (r, ar1) ← mach_verify.segprod.xreg_words ar n
@@ -60804,16 +62811,18 @@ def mach_verify.segprod.one_op
               let s ← lift (Array.to_slice (Array.make 1#usize [ r0 ]))
               let (ws, ar2) ←
                 mach_verify.segprod.call_clobbers
-                  { p with resolved := (some (m, f, n)) } ar1 s
+                  { p with resolved := (some (m, f, n)), resolver_pos := pos }
+                  ar1 s
               let (roots, ar3) ←
                 mach_verify.segprod.call_roots
-                  { p with resolved := (some (m, f, n)) } mf ar2 pos sp
+                  { p with resolved := (some (m, f, n)), resolver_pos := pos }
+                  mf ar2 pos sp
               let i9 ← lift (UScalar.cast .U64 m)
               let i10 ← lift (UScalar.cast .U64 f)
               let v ← mach_verify.segprod.two i9 i10
               let (r1, p1) ←
                 mach_verify.segprod.push_step
-                  { p with resolved := (some (m, f, n)) }
+                  { p with resolved := (some (m, f, n)), resolver_pos := pos }
                   (opt_verify.seg.StepKind.Barrier
                   mach_verify.segprod.B_CALL_BIF v val roots) ws
               let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
@@ -61594,25 +63603,106 @@ def mach_verify.segprod.one_op
                 core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                   mach_verify.segprod.Op (core.convert.FromSame Std.U16)
                   residual
-              ok (r1, { p with resolved := (some (m, f, n)) }, ar1, sp,
-                on_path, first, prev, sub)
+              ok (r1,
+                { p with resolved := (some (m, f, n)), resolver_pos := pos },
+                ar1, sp, on_path, first, prev, sub)
           else
-            let cret ← lift (UScalar.cast .U32 p.ri.cret)
-            let ws ←
-              alloc.vec.Vec.push (alloc.vec.Vec.new opt_verify.seg.Write)
-                ({
-                   loc := (opt_verify.seg.Loc.Reg cret),
-                   val := opt_verify.seg.NONE
-                 } : opt_verify.seg.Write)
-            let s ← lift (Array.to_slice (Std.Array.empty Std.U32))
-            let (rest, ar1) ←
-              mach_verify.segprod.call_clobbers
-                { p with resolved := (some (m, f, n)) } ar s
-            let ws1 ← mach_verify.segprod.one_op_loop0 ws rest 0#usize
-            ok (core.result.Result.Ok (mach_verify.segprod.Op.Step
-              opt_verify.seg.StepKind.Float ws1),
-              { p with resolved := (some (m, f, n)) }, ar1, sp, on_path, first,
-              prev, sub)
+            let b1 ←
+              mach_verify.segprod.resolver_call_at
+                { p with resolved := (some (m, f, n)), resolver_pos := pos } mf
+                pos
+            if b1
+            then
+              let i8 ← lift (UScalar.cast .Usize m)
+              let i9 := Slice.len atoms
+              if i8 >= i9
+              then
+                ok (core.result.Result.Err
+                  mach_verify.segprod.ERR_PACKED_MFA_NONTAIL,
+                  { p with resolved := (some (m, f, n)), resolver_pos := pos },
+                  ar, sp, on_path, first, prev, sub)
+              else
+                let i10 ← lift (UScalar.cast .Usize f)
+                let i11 := Slice.len atoms
+                if i10 >= i11
+                then
+                  ok (core.result.Result.Err
+                    mach_verify.segprod.ERR_PACKED_MFA_NONTAIL,
+                    { p with resolved := (some (m, f, n)), resolver_pos := pos
+                    }, ar, sp, on_path, first, prev, sub)
+                else
+                  let i12 ← lift (UScalar.cast .Usize m)
+                  let s ← Slice.index_usize atoms i12
+                  let s1 ←
+                    alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s
+                  let i13 ← lift (UScalar.cast .Usize f)
+                  let s2 ← Slice.index_usize atoms i13
+                  let s3 ←
+                    alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s2
+                  let i14 ← lift (UScalar.cast .Usize n)
+                  let b2 ← mach_verify.linear.table.f0_builtin s1 s3 i14
+                  if b2
+                  then
+                    let (r, ar1) ← mach_verify.segprod.xreg_words ar n
+                    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+                    match cf with
+                    | core.ops.control_flow.ControlFlow.Continue val =>
+                      let i15 ←
+                        alloc.vec.Vec.index
+                          (core.slice.index.SliceIndexUsizeSlice Std.U8)
+                          p.ri.rets 0#usize
+                      let r0 ← lift (UScalar.cast .U32 i15)
+                      let s4 ←
+                        lift (Array.to_slice (Array.make 1#usize [ r0 ]))
+                      let (ws, ar2) ←
+                        mach_verify.segprod.call_clobbers
+                          {
+                            p
+                              with
+                              resolved := (some (m, f, n)), resolver_pos := pos
+                          } ar1 s4
+                      let (roots, ar3) ←
+                        mach_verify.segprod.call_roots
+                          {
+                            p
+                              with
+                              resolved := (some (m, f, n)), resolver_pos := pos
+                          } mf ar2 pos sp
+                      let i16 ← lift (UScalar.cast .U64 m)
+                      let i17 ← lift (UScalar.cast .U64 f)
+                      let v ← mach_verify.segprod.two i16 i17
+                      ok (core.result.Result.Ok (mach_verify.segprod.Op.Step
+                        (opt_verify.seg.StepKind.Barrier
+                        mach_verify.segprod.B_CALL_BIF v val roots) ws),
+                        {
+                          p
+                            with
+                            resolved := (some (m, f, n)), resolver_pos := pos
+                        }, ar3, sp, on_path, first, prev, sub)
+                    | core.ops.control_flow.ControlFlow.Break residual =>
+                      let r1 ←
+                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                          mach_verify.segprod.Op (core.convert.FromSame
+                          Std.U16) residual
+                      ok (r1,
+                        {
+                          p
+                            with
+                            resolved := (some (m, f, n)), resolver_pos := pos
+                        }, ar1, sp, on_path, first, prev, sub)
+                  else
+                    ok (core.result.Result.Err
+                      mach_verify.segprod.ERR_PACKED_MFA_NONTAIL,
+                      {
+                        p
+                          with
+                          resolved := (some (m, f, n)), resolver_pos := pos
+                      }, ar, sp, on_path, first, prev, sub)
+            else
+              ok (core.result.Result.Err
+                mach_verify.segprod.ERR_CALLIND_UNRESOLVED,
+                { p with resolved := (some (m, f, n)), resolver_pos := pos },
+                ar, sp, on_path, first, prev, sub)
       else
         if func >= 4294967040#u32
         then
@@ -61723,22 +63813,10 @@ def mach_verify.segprod.one_op
                 mach_verify.segprod.Op (core.convert.FromSame Std.U16) residual
             ok (r1, p1, ar, sp, on_path, first1, prev1, sub)
     | beamc_core.mach.RtSym.GrowStack =>
-      let s ← lift (Array.to_slice (Std.Array.empty Std.U32))
-      let (r, p1, first1, prev1) ←
-        mach_verify.segprod.push_rt_clobbers p first prev s
-      let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-      match cf with
-      | core.ops.control_flow.ControlFlow.Continue _ =>
-        let (roots, ar1) ← mach_verify.segprod.gc_roots p1 mf ar safepoint sp
-        ok (core.result.Result.Ok (mach_verify.segprod.Op.Step
-          (opt_verify.seg.StepKind.Gc safepoint roots (alloc.vec.Vec.new
-          opt_verify.seg.Loc) 0#u32) (alloc.vec.Vec.new opt_verify.seg.Write)),
-          p1, ar1, sp, on_path, first1, prev1, sub)
-      | core.ops.control_flow.ControlFlow.Break residual =>
-        let r1 ←
-          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-            mach_verify.segprod.Op (core.convert.FromSame Std.U16) residual
-        ok (r1, p1, ar, sp, on_path, first1, prev1, sub)
+      let (r, p1, ar1) ←
+        mach_verify.segprod.rt_row_call p mf sigs ar pos sp
+          beamc_core.mach.RtSym.GrowStack
+      ok (r, p1, ar1, sp, on_path, first, prev, sub)
     | beamc_core.mach.RtSym.Raise =>
       let i ←
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
@@ -61767,8 +63845,9 @@ def mach_verify.segprod.one_op
             mach_verify.segprod.Op (core.convert.FromSame Std.U16) residual
         ok (r1, p1, ar2, sp, on_path, first, prev, sub)
     | beamc_core.mach.RtSym.ApplyMfa =>
-      ok (core.result.Result.Err mach_verify.segprod.ERR_CALLRT, p, ar, sp,
-        on_path, first, prev, sub)
+      let (r, p1, ar1) ←
+        mach_verify.segprod.rt_row_call p mf sigs ar pos sp beamc_core.mach.RtSym.ApplyMfa
+      ok (r, p1, ar1, sp, on_path, first, prev, sub)
     | beamc_core.mach.RtSym.Send =>
       let i ←
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
@@ -61788,29 +63867,38 @@ def mach_verify.segprod.one_op
         (alloc.vec.Vec.new Std.U64) v roots) ws), p, ar4, sp, on_path, first,
         prev, sub)
     | beamc_core.mach.RtSym.RecvPeek =>
-      ok (core.result.Result.Err mach_verify.segprod.ERR_CALLRT, p, ar, sp,
-        on_path, first, prev, sub)
+      let (r, p1, ar1) ←
+        mach_verify.segprod.rt_row_call p mf sigs ar pos sp beamc_core.mach.RtSym.RecvPeek
+      ok (r, p1, ar1, sp, on_path, first, prev, sub)
     | beamc_core.mach.RtSym.RecvWait =>
-      ok (core.result.Result.Err mach_verify.segprod.ERR_CALLRT, p, ar, sp,
-        on_path, first, prev, sub)
+      let (r, p1, ar1) ←
+        mach_verify.segprod.rt_row_call p mf sigs ar pos sp beamc_core.mach.RtSym.RecvWait
+      ok (r, p1, ar1, sp, on_path, first, prev, sub)
     | beamc_core.mach.RtSym.RecvRemove =>
-      ok (core.result.Result.Err mach_verify.segprod.ERR_CALLRT, p, ar, sp,
-        on_path, first, prev, sub)
+      let (r, p1, ar1) ←
+        mach_verify.segprod.rt_row_call p mf sigs ar pos sp
+          beamc_core.mach.RtSym.RecvRemove
+      ok (r, p1, ar1, sp, on_path, first, prev, sub)
     | beamc_core.mach.RtSym.BifAdd =>
-      ok (core.result.Result.Err mach_verify.segprod.ERR_CALLRT, p, ar, sp,
-        on_path, first, prev, sub)
+      let (r, p1, ar1) ←
+        mach_verify.segprod.rt_row_call p mf sigs ar pos sp beamc_core.mach.RtSym.BifAdd
+      ok (r, p1, ar1, sp, on_path, first, prev, sub)
     | beamc_core.mach.RtSym.BifSub =>
-      ok (core.result.Result.Err mach_verify.segprod.ERR_CALLRT, p, ar, sp,
-        on_path, first, prev, sub)
+      let (r, p1, ar1) ←
+        mach_verify.segprod.rt_row_call p mf sigs ar pos sp beamc_core.mach.RtSym.BifSub
+      ok (r, p1, ar1, sp, on_path, first, prev, sub)
     | beamc_core.mach.RtSym.BifMul =>
-      ok (core.result.Result.Err mach_verify.segprod.ERR_CALLRT, p, ar, sp,
-        on_path, first, prev, sub)
+      let (r, p1, ar1) ←
+        mach_verify.segprod.rt_row_call p mf sigs ar pos sp beamc_core.mach.RtSym.BifMul
+      ok (r, p1, ar1, sp, on_path, first, prev, sub)
     | beamc_core.mach.RtSym.BifDiv =>
-      ok (core.result.Result.Err mach_verify.segprod.ERR_CALLRT, p, ar, sp,
-        on_path, first, prev, sub)
+      let (r, p1, ar1) ←
+        mach_verify.segprod.rt_row_call p mf sigs ar pos sp beamc_core.mach.RtSym.BifDiv
+      ok (r, p1, ar1, sp, on_path, first, prev, sub)
     | beamc_core.mach.RtSym.BifRem =>
-      ok (core.result.Result.Err mach_verify.segprod.ERR_CALLRT, p, ar, sp,
-        on_path, first, prev, sub)
+      let (r, p1, ar1) ←
+        mach_verify.segprod.rt_row_call p mf sigs ar pos sp beamc_core.mach.RtSym.BifRem
+      ok (r, p1, ar1, sp, on_path, first, prev, sub)
     | beamc_core.mach.RtSym.BifCmp =>
       let i ←
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
@@ -61831,18 +63919,28 @@ def mach_verify.segprod.one_op
             alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
               p.ri.args 2#usize
           let (b, ar2) ← mach_verify.segprod.reg p ar1 i3 sp
+          let (e, ar3) ← mach_verify.segprod.reg p ar2 i sp
           let cret ← lift (UScalar.cast .U32 p.ri.cret)
           let s ← lift (Array.to_slice (Array.make 1#usize [ cret ]))
-          let (ws, ar3) ← mach_verify.segprod.call_clobbers p ar2 s
+          let (ws, ar4) ←
+            mach_verify.segprod.call_clobbers_pinned_kept p ar3 s
           let n ← certcheck_mach.term_cmp_seg 0#u32 a b
-          let (i4, ar4) ← ssa_sym.sym.Arena.intern ar3 n
+          let (i4, ar5) ← ssa_sym.sym.Arena.intern ar4 n
           let (w, index_mut_back) ←
             alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
               opt_verify.seg.Write) ws 0#usize
+          let args ← alloc.vec.Vec.push (alloc.vec.Vec.new Std.U32) a
+          let args1 ← alloc.vec.Vec.push args b
+          let args2 ← alloc.vec.Vec.push args1 e
+          let (i5, ar6) ← mach_verify.segprod.sp_node ar5 sp
+          let args3 ← alloc.vec.Vec.push args2 i5
+          let i6 ← lift (UScalar.cast .U64 0#u32)
+          let v ← mach_verify.segprod.one i6
           let ws1 := index_mut_back { w with val := i4 }
           ok (core.result.Result.Ok (mach_verify.segprod.Op.Step
-            opt_verify.seg.StepKind.Float ws1), p, ar4, sp, on_path, first,
-            prev, sub)
+            (opt_verify.seg.StepKind.Barrier mach_verify.segprod.B_BIFCMP v
+            args3 (alloc.vec.Vec.new opt_verify.seg.Loc)) ws1), p, ar6, sp,
+            on_path, first, prev, sub)
         | 1#uscalar =>
           let i2 ←
             alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
@@ -61852,36 +63950,52 @@ def mach_verify.segprod.one_op
             alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
               p.ri.args 2#usize
           let (b, ar2) ← mach_verify.segprod.reg p ar1 i3 sp
+          let (e, ar3) ← mach_verify.segprod.reg p ar2 i sp
           let cret ← lift (UScalar.cast .U32 p.ri.cret)
           let s ← lift (Array.to_slice (Array.make 1#usize [ cret ]))
-          let (ws, ar3) ← mach_verify.segprod.call_clobbers p ar2 s
+          let (ws, ar4) ←
+            mach_verify.segprod.call_clobbers_pinned_kept p ar3 s
           let n ← certcheck_mach.term_cmp_seg 1#u32 a b
-          let (i4, ar4) ← ssa_sym.sym.Arena.intern ar3 n
+          let (i4, ar5) ← ssa_sym.sym.Arena.intern ar4 n
           let (w, index_mut_back) ←
             alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
               opt_verify.seg.Write) ws 0#usize
+          let args ← alloc.vec.Vec.push (alloc.vec.Vec.new Std.U32) a
+          let args1 ← alloc.vec.Vec.push args b
+          let args2 ← alloc.vec.Vec.push args1 e
+          let (i5, ar6) ← mach_verify.segprod.sp_node ar5 sp
+          let args3 ← alloc.vec.Vec.push args2 i5
+          let i6 ← lift (UScalar.cast .U64 1#u32)
+          let v ← mach_verify.segprod.one i6
           let ws1 := index_mut_back { w with val := i4 }
           ok (core.result.Result.Ok (mach_verify.segprod.Op.Step
-            opt_verify.seg.StepKind.Float ws1), p, ar4, sp, on_path, first,
-            prev, sub)
+            (opt_verify.seg.StepKind.Barrier mach_verify.segprod.B_BIFCMP v
+            args3 (alloc.vec.Vec.new opt_verify.seg.Loc)) ws1), p, ar6, sp,
+            on_path, first, prev, sub)
         | _ =>
           ok (core.result.Result.Err mach_verify.segprod.ERR_BIFCMP_EXACT, p,
             ar, sp, on_path, first, prev, sub)
     | beamc_core.mach.RtSym.ApplyFun =>
-      ok (core.result.Result.Err mach_verify.segprod.ERR_CALLRT, p, ar, sp,
-        on_path, first, prev, sub)
+      let (r, p1, ar1) ←
+        mach_verify.segprod.rt_row_call p mf sigs ar pos sp beamc_core.mach.RtSym.ApplyFun
+      ok (r, p1, ar1, sp, on_path, first, prev, sub)
     | beamc_core.mach.RtSym.MakeFun =>
-      ok (core.result.Result.Err mach_verify.segprod.ERR_CALLRT, p, ar, sp,
-        on_path, first, prev, sub)
+      let (r, p1, ar1) ←
+        mach_verify.segprod.rt_row_call p mf sigs ar pos sp beamc_core.mach.RtSym.MakeFun
+      ok (r, p1, ar1, sp, on_path, first, prev, sub)
     | beamc_core.mach.RtSym.Prim =>
-      ok (core.result.Result.Err mach_verify.segprod.ERR_CALLRT, p, ar, sp,
-        on_path, first, prev, sub)
+      let (r, p1, ar1) ←
+        mach_verify.segprod.rt_row_call p mf sigs ar pos sp beamc_core.mach.RtSym.Prim
+      ok (r, p1, ar1, sp, on_path, first, prev, sub)
     | beamc_core.mach.RtSym.BsStartMatch =>
-      ok (core.result.Result.Err mach_verify.segprod.ERR_CALLRT, p, ar, sp,
-        on_path, first, prev, sub)
+      let (r, p1, ar1) ←
+        mach_verify.segprod.rt_row_call p mf sigs ar pos sp
+          beamc_core.mach.RtSym.BsStartMatch
+      ok (r, p1, ar1, sp, on_path, first, prev, sub)
     | beamc_core.mach.RtSym.BsMatch =>
-      ok (core.result.Result.Err mach_verify.segprod.ERR_CALLRT, p, ar, sp,
-        on_path, first, prev, sub)
+      let (r, p1, ar1) ←
+        mach_verify.segprod.rt_row_call p mf sigs ar pos sp beamc_core.mach.RtSym.BsMatch
+      ok (r, p1, ar1, sp, on_path, first, prev, sub)
   | beamc_core.mach.MachOp.TailJmpFunc func =>
     let i ← lift (UScalar.cast .Usize func)
     let i1 := Slice.len sigs
@@ -61960,7 +64074,7 @@ def mach_verify.segprod.one_op
           let i := alloc.vec.Vec.len saved
           let n ← lift (UScalar.hcast .I64 i)
           let (ar1, ws1) ←
-            mach_verify.segprod.one_op_loop1 ar sp f ws saved n 0#i64
+            mach_verify.segprod.one_op_loop ar sp f ws saved n 0#i64
           ok (core.result.Result.Ok (mach_verify.segprod.Op.Step
             opt_verify.seg.StepKind.Float ws1), p, ar1, sp1, on_path, first,
             prev, sub)
@@ -62062,35 +64176,9 @@ def mach_verify.segprod.one_op
         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
           mach_verify.segprod.Op (core.convert.FromSame Std.U16) residual
       ok (r1, p, ar1, sp, on_path, first, prev, sub)
-  | beamc_core.mach.MachOp.CallInd _ _ =>
-    match p.resolved with
-    | none =>
-      ok (core.result.Result.Err mach_verify.segprod.ERR_CALLIND_UNRESOLVED, p,
-        ar, sp, on_path, first, prev, sub)
-    | some x =>
-      let (m, f, n) := x
-      let (r, ar1) ← mach_verify.segprod.xreg_words ar n
-      let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-      match cf with
-      | core.ops.control_flow.ControlFlow.Continue val =>
-        let i ←
-          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
-            p.ri.rets 0#usize
-        let r0 ← lift (UScalar.cast .U32 i)
-        let s ← lift (Array.to_slice (Array.make 1#usize [ r0 ]))
-        let (ws, ar2) ← mach_verify.segprod.call_clobbers p ar1 s
-        let (roots, ar3) ← mach_verify.segprod.call_roots p mf ar2 pos sp
-        let i1 ← lift (UScalar.cast .U64 m)
-        let i2 ← lift (UScalar.cast .U64 f)
-        let v ← mach_verify.segprod.two i1 i2
-        ok (core.result.Result.Ok (mach_verify.segprod.Op.Step
-          (opt_verify.seg.StepKind.Barrier mach_verify.segprod.B_CALL_BIF v val
-          roots) ws), p, ar3, sp, on_path, first, prev, sub)
-      | core.ops.control_flow.ControlFlow.Break residual =>
-        let r1 ←
-          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-            mach_verify.segprod.Op (core.convert.FromSame Std.U16) residual
-        ok (r1, p, ar1, sp, on_path, first, prev, sub)
+  | beamc_core.mach.MachOp.CallInd reg _ =>
+    let (r, p1) ← mach_verify.segprod.call_ind p mf pos reg
+    ok (r, p1, ar, sp, on_path, first, prev, sub)
   | beamc_core.mach.MachOp.TailJmpInd _ =>
     ok (core.result.Result.Err mach_verify.segprod.ERR_OP, p, ar, sp, on_path,
       first, prev, sub)
@@ -62625,19 +64713,23 @@ def mach_verify.segprod.all_segs
 def mach_verify.segprod.regs_of
   (ri : beamc_core.mach.RegInfo) : Result mach_verify.segprod.Regs := do
   let v ← alloc.slice.Slice.to_vec core.clone.CloneU8 ri.alloc
-  let v1 ← alloc.slice.Slice.to_vec core.clone.CloneU8 ri.args
-  let v2 ← alloc.slice.Slice.to_vec core.clone.CloneU8 ri.rets
+  let v1 ← alloc.slice.Slice.to_vec core.clone.CloneU8 ri.falloc
+  let v2 ← alloc.slice.Slice.to_vec core.clone.CloneU8 ri.args
+  let v3 ← alloc.slice.Slice.to_vec core.clone.CloneU8 ri.rets
   ok
     {
       pool := v,
-      args := v1,
-      rets := v2,
+      falloc := v1,
+      args := v2,
+      rets := v3,
       s0 := ri.s0,
       s1 := ri.s1,
       sp := ri.sp,
       ctx := ri.ctx,
+      reds := ri.reds,
       heap := ri.heap,
       cret := ri.cret,
+      fs0 := ri.fs0,
       fs1 := ri.fs1
     }
 
@@ -62761,31 +64853,35 @@ def mach_verify.segprod.produce_loop0
 @[rust_loop_body]
 def mach_verify.segprod.produce_loop1.body
   (nblocks : Std.Usize) (label_pos : alloc.vec.Vec Std.Usize)
-  (is_cut : alloc.vec.Vec Bool) (cut_labels : alloc.vec.Vec Std.U32)
-  (b : Std.Usize) :
-  Result (ControlFlow ((alloc.vec.Vec Bool) × (alloc.vec.Vec Std.U32) ×
-    Std.Usize) ((alloc.vec.Vec Bool) × (alloc.vec.Vec Std.U32)))
+  (cut_of : alloc.vec.Vec Std.U32) (cut_labels : alloc.vec.Vec Std.U32)
+  (cut_blocks : alloc.vec.Vec Std.U32) (b : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) ×
+    (alloc.vec.Vec Std.U32) × Std.Usize) ((alloc.vec.Vec Std.U32) ×
+    (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32)))
   := do
   if b < nblocks
   then
     let i ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.Usize)
         label_pos b
-    let (is_cut1, cut_labels1) ←
+    let (cut_of1, cut_labels1, cut_blocks1) ←
       if i != mach_verify.segprod.NOPOS
       then
         do
         let (_, index_mut_back) ←
-          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
-            is_cut b
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            Std.U32) cut_of b
         let i1 ← lift (UScalar.cast .U32 b)
-        let cut_labels2 ← alloc.vec.Vec.push cut_labels i1
-        let is_cut2 := index_mut_back true
-        ok (is_cut2, cut_labels2)
-      else ok (is_cut, cut_labels)
+        let i2 ← lift (UScalar.cast .U32 b)
+        let cut_labels2 ← alloc.vec.Vec.push cut_labels i2
+        let i3 ← lift (UScalar.cast .U32 b)
+        let cut_blocks2 ← alloc.vec.Vec.push cut_blocks i3
+        let cut_of2 := index_mut_back i1
+        ok (cut_of2, cut_labels2, cut_blocks2)
+      else ok (cut_of, cut_labels, cut_blocks)
     let b1 ← b + 1#usize
-    ok (cont (is_cut1, cut_labels1, b1))
-  else ok (done (is_cut, cut_labels))
+    ok (cont (cut_of1, cut_labels1, cut_blocks1, b1))
+  else ok (done (cut_of, cut_labels, cut_blocks))
 
 /-- [beamc_core::mach_verify::segprod::produce]: loop 1:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
@@ -62793,14 +64889,16 @@ def mach_verify.segprod.produce_loop1.body
 @[rust_loop]
 def mach_verify.segprod.produce_loop1
   (nblocks : Std.Usize) (label_pos : alloc.vec.Vec Std.Usize)
-  (is_cut : alloc.vec.Vec Bool) (cut_labels : alloc.vec.Vec Std.U32)
-  (b : Std.Usize) :
-  Result ((alloc.vec.Vec Bool) × (alloc.vec.Vec Std.U32))
+  (cut_of : alloc.vec.Vec Std.U32) (cut_labels : alloc.vec.Vec Std.U32)
+  (cut_blocks : alloc.vec.Vec Std.U32) (b : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec
+    Std.U32))
   := do
   loop
-    (fun (is_cut1, cut_labels1, b1) => mach_verify.segprod.produce_loop1.body
-      nblocks label_pos is_cut1 cut_labels1 b1)
-    (is_cut, cut_labels, b)
+    (fun (cut_of1, cut_labels1, cut_blocks1, b1) =>
+      mach_verify.segprod.produce_loop1.body nblocks label_pos cut_of1
+      cut_labels1 cut_blocks1 b1)
+    (cut_of, cut_labels, cut_blocks, b)
 
 /-- [beamc_core::mach_verify::segprod::produce]: loop body 2:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
@@ -63017,31 +65115,35 @@ def mach_verify.segprod.produce_loop4
 @[rust_loop_body]
 def mach_verify.segprod.produce_loop5.body
   (nblocks : Std.Usize) (label_pos : alloc.vec.Vec Std.Usize)
-  (is_cut : alloc.vec.Vec Bool) (cut_labels : alloc.vec.Vec Std.U32)
-  (b : Std.Usize) :
-  Result (ControlFlow ((alloc.vec.Vec Bool) × (alloc.vec.Vec Std.U32) ×
-    Std.Usize) ((alloc.vec.Vec Bool) × (alloc.vec.Vec Std.U32)))
+  (cut_of : alloc.vec.Vec Std.U32) (cut_labels : alloc.vec.Vec Std.U32)
+  (cut_blocks : alloc.vec.Vec Std.U32) (b : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) ×
+    (alloc.vec.Vec Std.U32) × Std.Usize) ((alloc.vec.Vec Std.U32) ×
+    (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32)))
   := do
   if b < nblocks
   then
     let i ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.Usize)
         label_pos b
-    let (is_cut1, cut_labels1) ←
+    let (cut_of1, cut_labels1, cut_blocks1) ←
       if i != mach_verify.segprod.NOPOS
       then
         do
         let (_, index_mut_back) ←
-          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
-            is_cut b
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            Std.U32) cut_of b
         let i1 ← lift (UScalar.cast .U32 b)
-        let cut_labels2 ← alloc.vec.Vec.push cut_labels i1
-        let is_cut2 := index_mut_back true
-        ok (is_cut2, cut_labels2)
-      else ok (is_cut, cut_labels)
+        let i2 ← lift (UScalar.cast .U32 b)
+        let cut_labels2 ← alloc.vec.Vec.push cut_labels i2
+        let i3 ← lift (UScalar.cast .U32 b)
+        let cut_blocks2 ← alloc.vec.Vec.push cut_blocks i3
+        let cut_of2 := index_mut_back i1
+        ok (cut_of2, cut_labels2, cut_blocks2)
+      else ok (cut_of, cut_labels, cut_blocks)
     let b1 ← b + 1#usize
-    ok (cont (is_cut1, cut_labels1, b1))
-  else ok (done (is_cut, cut_labels))
+    ok (cont (cut_of1, cut_labels1, cut_blocks1, b1))
+  else ok (done (cut_of, cut_labels, cut_blocks))
 
 /-- [beamc_core::mach_verify::segprod::produce]: loop 5:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
@@ -63049,14 +65151,16 @@ def mach_verify.segprod.produce_loop5.body
 @[rust_loop]
 def mach_verify.segprod.produce_loop5
   (nblocks : Std.Usize) (label_pos : alloc.vec.Vec Std.Usize)
-  (is_cut : alloc.vec.Vec Bool) (cut_labels : alloc.vec.Vec Std.U32)
-  (b : Std.Usize) :
-  Result ((alloc.vec.Vec Bool) × (alloc.vec.Vec Std.U32))
+  (cut_of : alloc.vec.Vec Std.U32) (cut_labels : alloc.vec.Vec Std.U32)
+  (cut_blocks : alloc.vec.Vec Std.U32) (b : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec
+    Std.U32))
   := do
   loop
-    (fun (is_cut1, cut_labels1, b1) => mach_verify.segprod.produce_loop5.body
-      nblocks label_pos is_cut1 cut_labels1 b1)
-    (is_cut, cut_labels, b)
+    (fun (cut_of1, cut_labels1, cut_blocks1, b1) =>
+      mach_verify.segprod.produce_loop5.body nblocks label_pos cut_of1
+      cut_labels1 cut_blocks1 b1)
+    (cut_of, cut_labels, cut_blocks, b)
 
 /-- [beamc_core::mach_verify::segprod::produce]: loop body 6:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
@@ -63273,31 +65377,35 @@ def mach_verify.segprod.produce_loop8
 @[rust_loop_body]
 def mach_verify.segprod.produce_loop9.body
   (nblocks : Std.Usize) (label_pos : alloc.vec.Vec Std.Usize)
-  (is_cut : alloc.vec.Vec Bool) (cut_labels : alloc.vec.Vec Std.U32)
-  (b : Std.Usize) :
-  Result (ControlFlow ((alloc.vec.Vec Bool) × (alloc.vec.Vec Std.U32) ×
-    Std.Usize) ((alloc.vec.Vec Bool) × (alloc.vec.Vec Std.U32)))
+  (cut_of : alloc.vec.Vec Std.U32) (cut_labels : alloc.vec.Vec Std.U32)
+  (cut_blocks : alloc.vec.Vec Std.U32) (b : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) ×
+    (alloc.vec.Vec Std.U32) × Std.Usize) ((alloc.vec.Vec Std.U32) ×
+    (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32)))
   := do
   if b < nblocks
   then
     let i ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.Usize)
         label_pos b
-    let (is_cut1, cut_labels1) ←
+    let (cut_of1, cut_labels1, cut_blocks1) ←
       if i != mach_verify.segprod.NOPOS
       then
         do
         let (_, index_mut_back) ←
-          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
-            is_cut b
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            Std.U32) cut_of b
         let i1 ← lift (UScalar.cast .U32 b)
-        let cut_labels2 ← alloc.vec.Vec.push cut_labels i1
-        let is_cut2 := index_mut_back true
-        ok (is_cut2, cut_labels2)
-      else ok (is_cut, cut_labels)
+        let i2 ← lift (UScalar.cast .U32 b)
+        let cut_labels2 ← alloc.vec.Vec.push cut_labels i2
+        let i3 ← lift (UScalar.cast .U32 b)
+        let cut_blocks2 ← alloc.vec.Vec.push cut_blocks i3
+        let cut_of2 := index_mut_back i1
+        ok (cut_of2, cut_labels2, cut_blocks2)
+      else ok (cut_of, cut_labels, cut_blocks)
     let b1 ← b + 1#usize
-    ok (cont (is_cut1, cut_labels1, b1))
-  else ok (done (is_cut, cut_labels))
+    ok (cont (cut_of1, cut_labels1, cut_blocks1, b1))
+  else ok (done (cut_of, cut_labels, cut_blocks))
 
 /-- [beamc_core::mach_verify::segprod::produce]: loop 9:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
@@ -63305,14 +65413,16 @@ def mach_verify.segprod.produce_loop9.body
 @[rust_loop]
 def mach_verify.segprod.produce_loop9
   (nblocks : Std.Usize) (label_pos : alloc.vec.Vec Std.Usize)
-  (is_cut : alloc.vec.Vec Bool) (cut_labels : alloc.vec.Vec Std.U32)
-  (b : Std.Usize) :
-  Result ((alloc.vec.Vec Bool) × (alloc.vec.Vec Std.U32))
+  (cut_of : alloc.vec.Vec Std.U32) (cut_labels : alloc.vec.Vec Std.U32)
+  (cut_blocks : alloc.vec.Vec Std.U32) (b : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec
+    Std.U32))
   := do
   loop
-    (fun (is_cut1, cut_labels1, b1) => mach_verify.segprod.produce_loop9.body
-      nblocks label_pos is_cut1 cut_labels1 b1)
-    (is_cut, cut_labels, b)
+    (fun (cut_of1, cut_labels1, cut_blocks1, b1) =>
+      mach_verify.segprod.produce_loop9.body nblocks label_pos cut_of1
+      cut_labels1 cut_blocks1 b1)
+    (cut_of, cut_labels, cut_blocks, b)
 
 /-- [beamc_core::mach_verify::segprod::produce]: loop body 10:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
@@ -63529,31 +65639,35 @@ def mach_verify.segprod.produce_loop12
 @[rust_loop_body]
 def mach_verify.segprod.produce_loop13.body
   (nblocks : Std.Usize) (label_pos : alloc.vec.Vec Std.Usize)
-  (is_cut : alloc.vec.Vec Bool) (cut_labels : alloc.vec.Vec Std.U32)
-  (b : Std.Usize) :
-  Result (ControlFlow ((alloc.vec.Vec Bool) × (alloc.vec.Vec Std.U32) ×
-    Std.Usize) ((alloc.vec.Vec Bool) × (alloc.vec.Vec Std.U32)))
+  (cut_of : alloc.vec.Vec Std.U32) (cut_labels : alloc.vec.Vec Std.U32)
+  (cut_blocks : alloc.vec.Vec Std.U32) (b : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) ×
+    (alloc.vec.Vec Std.U32) × Std.Usize) ((alloc.vec.Vec Std.U32) ×
+    (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32)))
   := do
   if b < nblocks
   then
     let i ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.Usize)
         label_pos b
-    let (is_cut1, cut_labels1) ←
+    let (cut_of1, cut_labels1, cut_blocks1) ←
       if i != mach_verify.segprod.NOPOS
       then
         do
         let (_, index_mut_back) ←
-          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
-            is_cut b
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            Std.U32) cut_of b
         let i1 ← lift (UScalar.cast .U32 b)
-        let cut_labels2 ← alloc.vec.Vec.push cut_labels i1
-        let is_cut2 := index_mut_back true
-        ok (is_cut2, cut_labels2)
-      else ok (is_cut, cut_labels)
+        let i2 ← lift (UScalar.cast .U32 b)
+        let cut_labels2 ← alloc.vec.Vec.push cut_labels i2
+        let i3 ← lift (UScalar.cast .U32 b)
+        let cut_blocks2 ← alloc.vec.Vec.push cut_blocks i3
+        let cut_of2 := index_mut_back i1
+        ok (cut_of2, cut_labels2, cut_blocks2)
+      else ok (cut_of, cut_labels, cut_blocks)
     let b1 ← b + 1#usize
-    ok (cont (is_cut1, cut_labels1, b1))
-  else ok (done (is_cut, cut_labels))
+    ok (cont (cut_of1, cut_labels1, cut_blocks1, b1))
+  else ok (done (cut_of, cut_labels, cut_blocks))
 
 /-- [beamc_core::mach_verify::segprod::produce]: loop 13:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
@@ -63561,14 +65675,16 @@ def mach_verify.segprod.produce_loop13.body
 @[rust_loop]
 def mach_verify.segprod.produce_loop13
   (nblocks : Std.Usize) (label_pos : alloc.vec.Vec Std.Usize)
-  (is_cut : alloc.vec.Vec Bool) (cut_labels : alloc.vec.Vec Std.U32)
-  (b : Std.Usize) :
-  Result ((alloc.vec.Vec Bool) × (alloc.vec.Vec Std.U32))
+  (cut_of : alloc.vec.Vec Std.U32) (cut_labels : alloc.vec.Vec Std.U32)
+  (cut_blocks : alloc.vec.Vec Std.U32) (b : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec
+    Std.U32))
   := do
   loop
-    (fun (is_cut1, cut_labels1, b1) => mach_verify.segprod.produce_loop13.body
-      nblocks label_pos is_cut1 cut_labels1 b1)
-    (is_cut, cut_labels, b)
+    (fun (cut_of1, cut_labels1, cut_blocks1, b1) =>
+      mach_verify.segprod.produce_loop13.body nblocks label_pos cut_of1
+      cut_labels1 cut_blocks1 b1)
+    (cut_of, cut_labels, cut_blocks, b)
 
 /-- [beamc_core::mach_verify::segprod::produce]: loop body 14:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
@@ -63736,18 +65852,37 @@ def mach_verify.segprod.produce
               let label_pos1 ←
                 mach_verify.segprod.produce_loop0 mf.ops label_pos 0#usize
               let i2 := alloc.vec.Vec.len label_pos1
-              let is_cut ←
-                alloc.vec.Vec.resize core.clone.CloneBool (alloc.vec.Vec.new
-                  Bool) i2 false
-              let (_, index_mut_back) ←
-                alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-                  Bool) is_cut 0#usize
+              let cut_of ←
+                alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new
+                  Std.U32) i2 opt_verify.seg.NONE
               let cut_labels ←
                 alloc.vec.Vec.push (alloc.vec.Vec.new Std.U32) 0#u32
-              let is_cut1 := index_mut_back true
-              let (is_cut2, cut_labels1) ←
-                mach_verify.segprod.produce_loop1 nblocks label_pos1 is_cut1
-                  cut_labels 1#usize
+              let (cut_of1, cut_labels1, cut_blocks) ←
+                mach_verify.segprod.produce_loop1 nblocks label_pos1 cut_of
+                  cut_labels cut_labels 1#usize
+              let i3 ←
+                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                  Std.Usize) label_pos1 0#usize
+              let (label_pos2, cut_of2, cut_labels2, cut_blocks1) ←
+                if i3 != mach_verify.segprod.NOPOS
+                then
+                  do
+                  let (_, index_mut_back) ←
+                    alloc.vec.Vec.index_mut
+                      (core.slice.index.SliceIndexUsizeSlice Std.U32) cut_of1
+                      0#usize
+                  let i4 ← lift (UScalar.cast .U32 nl)
+                  let (_, index_mut_back1) ←
+                    alloc.vec.Vec.index_mut
+                      (core.slice.index.SliceIndexUsizeSlice Std.Usize)
+                      label_pos1 nl
+                  let i5 ← lift (UScalar.cast .U32 nl)
+                  let cut_labels3 ← alloc.vec.Vec.push cut_labels1 i5
+                  let cut_blocks2 ← alloc.vec.Vec.push cut_blocks 0#u32
+                  let label_pos3 := index_mut_back1 i3
+                  let cut_of3 := index_mut_back i4
+                  ok (label_pos3, cut_of3, cut_labels3, cut_blocks2)
+                else ok (label_pos1, cut_of1, cut_labels1, cut_blocks)
               let frame ←
                 mach_verify.segprod.produce_loop2 mf.ops none 0#usize
               let b2 := core.option.Option.is_some frame
@@ -63755,11 +65890,11 @@ def mach_verify.segprod.produce
                 if b2
                 then
                   do
-                  let i3 ← lift (UScalar.hcast .I64 mf.frame_size)
-                  -. i3
+                  let i4 ← lift (UScalar.hcast .I64 mf.frame_size)
+                  -. i4
                 else ok 0#i64
               let (starts, sps) ←
-                mach_verify.segprod.produce_loop3 label_pos1 cut_labels1 framed
+                mach_verify.segprod.produce_loop3 label_pos2 cut_labels2 framed
                   (alloc.vec.Vec.new Std.Usize) (alloc.vec.Vec.new Std.I64)
                   0#usize
               let ri ← mach.reg_info target
@@ -63770,13 +65905,15 @@ def mach_verify.segprod.produce
                 mach_verify.segprod.all_segs
                   {
                     ri := r,
-                    label_pos := label_pos1,
-                    is_cut := is_cut2,
+                    label_pos := label_pos2,
+                    cut_of := cut_of2,
                     frame,
                     steps := (alloc.vec.Vec.new opt_verify.seg.SymStep),
                     ends :=
                       (alloc.vec.Vec.new (Std.U32 × opt_verify.seg.SegEnd)),
                     resolved := none,
+                    resolver_pos := mach_verify.segprod.NOPOS,
+                    last_callind := mach_verify.segprod.NOPOS,
                     exc_branches := (alloc.vec.Vec.new Std.U32)
                   } mf sigs atoms ar s s1
               let cf ← core.result.Result.Insts.CoreOpsTry.branch r1
@@ -63784,8 +65921,12 @@ def mach_verify.segprod.produce
               | core.ops.control_flow.ControlFlow.Continue val =>
                 let (segs, excs) := val
                 ok (core.result.Result.Ok
-                  { cut_labels := cut_labels1, segs, exc_branches := excs },
-                  ar1)
+                  {
+                    cut_labels := cut_labels2,
+                    cut_blocks := cut_blocks1,
+                    segs,
+                    exc_branches := excs
+                  }, ar1)
               | core.ops.control_flow.ControlFlow.Break residual =>
                 let r2 ←
                   core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
@@ -63806,28 +65947,47 @@ def mach_verify.segprod.produce
             let label_pos1 ←
               mach_verify.segprod.produce_loop4 mf.ops label_pos 0#usize
             let i2 := alloc.vec.Vec.len label_pos1
-            let is_cut ←
-              alloc.vec.Vec.resize core.clone.CloneBool (alloc.vec.Vec.new
-                Bool) i2 false
-            let (_, index_mut_back) ←
-              alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-                Bool) is_cut 0#usize
+            let cut_of ←
+              alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new
+                Std.U32) i2 opt_verify.seg.NONE
             let cut_labels ←
               alloc.vec.Vec.push (alloc.vec.Vec.new Std.U32) 0#u32
-            let is_cut1 := index_mut_back true
-            let (is_cut2, cut_labels1) ←
-              mach_verify.segprod.produce_loop5 nblocks label_pos1 is_cut1
-                cut_labels 1#usize
+            let (cut_of1, cut_labels1, cut_blocks) ←
+              mach_verify.segprod.produce_loop5 nblocks label_pos1 cut_of
+                cut_labels cut_labels 1#usize
+            let i3 ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                Std.Usize) label_pos1 0#usize
+            let (label_pos2, cut_of2, cut_labels2, cut_blocks1) ←
+              if i3 != mach_verify.segprod.NOPOS
+              then
+                do
+                let (_, index_mut_back) ←
+                  alloc.vec.Vec.index_mut
+                    (core.slice.index.SliceIndexUsizeSlice Std.U32) cut_of1
+                    0#usize
+                let i4 ← lift (UScalar.cast .U32 nl)
+                let (_, index_mut_back1) ←
+                  alloc.vec.Vec.index_mut
+                    (core.slice.index.SliceIndexUsizeSlice Std.Usize)
+                    label_pos1 nl
+                let i5 ← lift (UScalar.cast .U32 nl)
+                let cut_labels3 ← alloc.vec.Vec.push cut_labels1 i5
+                let cut_blocks2 ← alloc.vec.Vec.push cut_blocks 0#u32
+                let label_pos3 := index_mut_back1 i3
+                let cut_of3 := index_mut_back i4
+                ok (label_pos3, cut_of3, cut_labels3, cut_blocks2)
+              else ok (label_pos1, cut_of1, cut_labels1, cut_blocks)
             let frame ← mach_verify.segprod.produce_loop6 mf.ops none 0#usize
             let b1 := core.option.Option.is_some frame
             let framed ←
               if b1
               then do
-                   let i3 ← lift (UScalar.hcast .I64 mf.frame_size)
-                   -. i3
+                   let i4 ← lift (UScalar.hcast .I64 mf.frame_size)
+                   -. i4
               else ok 0#i64
             let (starts, sps) ←
-              mach_verify.segprod.produce_loop7 label_pos1 cut_labels1 framed
+              mach_verify.segprod.produce_loop7 label_pos2 cut_labels2 framed
                 (alloc.vec.Vec.new Std.Usize) (alloc.vec.Vec.new Std.I64)
                 0#usize
             let ri ← mach.reg_info target
@@ -63838,13 +65998,15 @@ def mach_verify.segprod.produce
               mach_verify.segprod.all_segs
                 {
                   ri := r,
-                  label_pos := label_pos1,
-                  is_cut := is_cut2,
+                  label_pos := label_pos2,
+                  cut_of := cut_of2,
                   frame,
                   steps := (alloc.vec.Vec.new opt_verify.seg.SymStep),
                   ends :=
                     (alloc.vec.Vec.new (Std.U32 × opt_verify.seg.SegEnd)),
                   resolved := none,
+                  resolver_pos := mach_verify.segprod.NOPOS,
+                  last_callind := mach_verify.segprod.NOPOS,
                   exc_branches := (alloc.vec.Vec.new Std.U32)
                 } mf sigs atoms ar s s1
             let cf ← core.result.Result.Insts.CoreOpsTry.branch r1
@@ -63852,7 +66014,12 @@ def mach_verify.segprod.produce
             | core.ops.control_flow.ControlFlow.Continue val =>
               let (segs, excs) := val
               ok (core.result.Result.Ok
-                { cut_labels := cut_labels1, segs, exc_branches := excs }, ar1)
+                {
+                  cut_labels := cut_labels2,
+                  cut_blocks := cut_blocks1,
+                  segs,
+                  exc_branches := excs
+                }, ar1)
             | core.ops.control_flow.ControlFlow.Break residual =>
               let r2 ←
                 core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
@@ -63877,29 +66044,48 @@ def mach_verify.segprod.produce
             let label_pos1 ←
               mach_verify.segprod.produce_loop8 mf.ops label_pos 0#usize
             let i2 := alloc.vec.Vec.len label_pos1
-            let is_cut ←
-              alloc.vec.Vec.resize core.clone.CloneBool (alloc.vec.Vec.new
-                Bool) i2 false
-            let (_, index_mut_back) ←
-              alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-                Bool) is_cut 0#usize
+            let cut_of ←
+              alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new
+                Std.U32) i2 opt_verify.seg.NONE
             let cut_labels ←
               alloc.vec.Vec.push (alloc.vec.Vec.new Std.U32) 0#u32
-            let is_cut1 := index_mut_back true
-            let (is_cut2, cut_labels1) ←
-              mach_verify.segprod.produce_loop9 nblocks label_pos1 is_cut1
-                cut_labels 1#usize
+            let (cut_of1, cut_labels1, cut_blocks) ←
+              mach_verify.segprod.produce_loop9 nblocks label_pos1 cut_of
+                cut_labels cut_labels 1#usize
+            let i3 ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                Std.Usize) label_pos1 0#usize
+            let (label_pos2, cut_of2, cut_labels2, cut_blocks1) ←
+              if i3 != mach_verify.segprod.NOPOS
+              then
+                do
+                let (_, index_mut_back) ←
+                  alloc.vec.Vec.index_mut
+                    (core.slice.index.SliceIndexUsizeSlice Std.U32) cut_of1
+                    0#usize
+                let i4 ← lift (UScalar.cast .U32 nl)
+                let (_, index_mut_back1) ←
+                  alloc.vec.Vec.index_mut
+                    (core.slice.index.SliceIndexUsizeSlice Std.Usize)
+                    label_pos1 nl
+                let i5 ← lift (UScalar.cast .U32 nl)
+                let cut_labels3 ← alloc.vec.Vec.push cut_labels1 i5
+                let cut_blocks2 ← alloc.vec.Vec.push cut_blocks 0#u32
+                let label_pos3 := index_mut_back1 i3
+                let cut_of3 := index_mut_back i4
+                ok (label_pos3, cut_of3, cut_labels3, cut_blocks2)
+              else ok (label_pos1, cut_of1, cut_labels1, cut_blocks)
             let frame ←
               mach_verify.segprod.produce_loop10 mf.ops none 0#usize
             let b2 := core.option.Option.is_some frame
             let framed ←
               if b2
               then do
-                   let i3 ← lift (UScalar.hcast .I64 mf.frame_size)
-                   -. i3
+                   let i4 ← lift (UScalar.hcast .I64 mf.frame_size)
+                   -. i4
               else ok 0#i64
             let (starts, sps) ←
-              mach_verify.segprod.produce_loop11 label_pos1 cut_labels1 framed
+              mach_verify.segprod.produce_loop11 label_pos2 cut_labels2 framed
                 (alloc.vec.Vec.new Std.Usize) (alloc.vec.Vec.new Std.I64)
                 0#usize
             let ri ← mach.reg_info target
@@ -63910,13 +66096,15 @@ def mach_verify.segprod.produce
               mach_verify.segprod.all_segs
                 {
                   ri := r,
-                  label_pos := label_pos1,
-                  is_cut := is_cut2,
+                  label_pos := label_pos2,
+                  cut_of := cut_of2,
                   frame,
                   steps := (alloc.vec.Vec.new opt_verify.seg.SymStep),
                   ends :=
                     (alloc.vec.Vec.new (Std.U32 × opt_verify.seg.SegEnd)),
                   resolved := none,
+                  resolver_pos := mach_verify.segprod.NOPOS,
+                  last_callind := mach_verify.segprod.NOPOS,
                   exc_branches := (alloc.vec.Vec.new Std.U32)
                 } mf sigs atoms ar s s1
             let cf ← core.result.Result.Insts.CoreOpsTry.branch r1
@@ -63924,7 +66112,12 @@ def mach_verify.segprod.produce
             | core.ops.control_flow.ControlFlow.Continue val =>
               let (segs, excs) := val
               ok (core.result.Result.Ok
-                { cut_labels := cut_labels1, segs, exc_branches := excs }, ar1)
+                {
+                  cut_labels := cut_labels2,
+                  cut_blocks := cut_blocks1,
+                  segs,
+                  exc_branches := excs
+                }, ar1)
             | core.ops.control_flow.ControlFlow.Break residual =>
               let r2 ←
                 core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
@@ -63945,28 +66138,45 @@ def mach_verify.segprod.produce
           let label_pos1 ←
             mach_verify.segprod.produce_loop12 mf.ops label_pos 0#usize
           let i2 := alloc.vec.Vec.len label_pos1
-          let is_cut ←
-            alloc.vec.Vec.resize core.clone.CloneBool (alloc.vec.Vec.new Bool)
-              i2 false
-          let (_, index_mut_back) ←
-            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-              Bool) is_cut 0#usize
+          let cut_of ←
+            alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new
+              Std.U32) i2 opt_verify.seg.NONE
           let cut_labels ←
             alloc.vec.Vec.push (alloc.vec.Vec.new Std.U32) 0#u32
-          let is_cut1 := index_mut_back true
-          let (is_cut2, cut_labels1) ←
-            mach_verify.segprod.produce_loop13 nblocks label_pos1 is_cut1
-              cut_labels 1#usize
+          let (cut_of1, cut_labels1, cut_blocks) ←
+            mach_verify.segprod.produce_loop13 nblocks label_pos1 cut_of
+              cut_labels cut_labels 1#usize
+          let i3 ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              Std.Usize) label_pos1 0#usize
+          let (label_pos2, cut_of2, cut_labels2, cut_blocks1) ←
+            if i3 != mach_verify.segprod.NOPOS
+            then
+              do
+              let (_, index_mut_back) ←
+                alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+                  Std.U32) cut_of1 0#usize
+              let i4 ← lift (UScalar.cast .U32 nl)
+              let (_, index_mut_back1) ←
+                alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+                  Std.Usize) label_pos1 nl
+              let i5 ← lift (UScalar.cast .U32 nl)
+              let cut_labels3 ← alloc.vec.Vec.push cut_labels1 i5
+              let cut_blocks2 ← alloc.vec.Vec.push cut_blocks 0#u32
+              let label_pos3 := index_mut_back1 i3
+              let cut_of3 := index_mut_back i4
+              ok (label_pos3, cut_of3, cut_labels3, cut_blocks2)
+            else ok (label_pos1, cut_of1, cut_labels1, cut_blocks)
           let frame ← mach_verify.segprod.produce_loop14 mf.ops none 0#usize
           let b1 := core.option.Option.is_some frame
           let framed ←
             if b1
             then do
-                 let i3 ← lift (UScalar.hcast .I64 mf.frame_size)
-                 -. i3
+                 let i4 ← lift (UScalar.hcast .I64 mf.frame_size)
+                 -. i4
             else ok 0#i64
           let (starts, sps) ←
-            mach_verify.segprod.produce_loop15 label_pos1 cut_labels1 framed
+            mach_verify.segprod.produce_loop15 label_pos2 cut_labels2 framed
               (alloc.vec.Vec.new Std.Usize) (alloc.vec.Vec.new Std.I64) 0#usize
           let ri ← mach.reg_info target
           let r ← mach_verify.segprod.regs_of ri
@@ -63976,12 +66186,14 @@ def mach_verify.segprod.produce
             mach_verify.segprod.all_segs
               {
                 ri := r,
-                label_pos := label_pos1,
-                is_cut := is_cut2,
+                label_pos := label_pos2,
+                cut_of := cut_of2,
                 frame,
                 steps := (alloc.vec.Vec.new opt_verify.seg.SymStep),
                 ends := (alloc.vec.Vec.new (Std.U32 × opt_verify.seg.SegEnd)),
                 resolved := none,
+                resolver_pos := mach_verify.segprod.NOPOS,
+                last_callind := mach_verify.segprod.NOPOS,
                 exc_branches := (alloc.vec.Vec.new Std.U32)
               } mf sigs atoms ar s s1
           let cf ← core.result.Result.Insts.CoreOpsTry.branch r1
@@ -63989,7 +66201,12 @@ def mach_verify.segprod.produce
           | core.ops.control_flow.ControlFlow.Continue val =>
             let (segs, excs) := val
             ok (core.result.Result.Ok
-              { cut_labels := cut_labels1, segs, exc_branches := excs }, ar1)
+              {
+                cut_labels := cut_labels2,
+                cut_blocks := cut_blocks1,
+                segs,
+                exc_branches := excs
+              }, ar1)
           | core.ops.control_flow.ControlFlow.Break residual =>
             let r2 ←
               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
@@ -64203,34 +66420,56 @@ def certcheck_mach.path_check.check_function_cut
     Visibility: public -/
 @[rust_loop_body]
 def certcheck_mach.path_check.check_program_cut_loop0.body
-  (v : alloc.vec.Vec BeamcCore.Mach.mach.PhysMachFunction) (n : Std.Usize)
-  (sigs : alloc.vec.Vec (Std.U32 × Std.U32)) (k : Std.Usize) :
-  Result (ControlFlow ((alloc.vec.Vec (Std.U32 × Std.U32)) × Std.Usize)
-    (alloc.vec.Vec (Std.U32 × Std.U32)))
+  (v : alloc.vec.Vec BeamcCore.Mach.lower_rt.LowFunction)
+  (v1 : alloc.vec.Vec BeamcCore.Mach.mach.PhysMachFunction) (n : Std.Usize)
+  (sigs : alloc.vec.Vec (Std.U32 × Std.U32)) (k : Std.Usize) (bad : Std.Usize)
+  :
+  Result (ControlFlow ((alloc.vec.Vec (Std.U32 × Std.U32)) × Std.Usize ×
+    Std.Usize) ((alloc.vec.Vec (Std.U32 × Std.U32)) × Std.Usize))
   := do
   if k < n
   then
+    let lf ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        BeamcCore.Mach.lower_rt.LowFunction) v k
+    let np ← certcheck_mach.path_check.entry_params lf.ssa
+    let bad1 ←
+      if bad = n
+      then
+        do
+        let pmf ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            BeamcCore.Mach.mach.PhysMachFunction) v1 k
+        let i ← lift (UScalar.cast .Usize pmf.nparams)
+        if i != np
+        then ok k
+        else ok bad
+      else ok bad
+    let i ← lift (UScalar.cast .U32 np)
     let pmf ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-        BeamcCore.Mach.mach.PhysMachFunction) v k
-    let sigs1 ← alloc.vec.Vec.push sigs (pmf.nparams, pmf.nrets)
+        BeamcCore.Mach.mach.PhysMachFunction) v1 k
+    let sigs1 ← alloc.vec.Vec.push sigs (i, pmf.nrets)
     let k1 ← k + 1#usize
-    ok (cont (sigs1, k1))
-  else ok (done sigs)
+    ok (cont (sigs1, k1, bad1))
+  else ok (done (sigs, bad))
 
 /-- [beamc_core::certcheck_mach::path_check::check_program_cut]: loop 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs'
     Visibility: public -/
 @[rust_loop]
 def certcheck_mach.path_check.check_program_cut_loop0
-  (v : alloc.vec.Vec BeamcCore.Mach.mach.PhysMachFunction) (n : Std.Usize)
-  (sigs : alloc.vec.Vec (Std.U32 × Std.U32)) (k : Std.Usize) :
-  Result (alloc.vec.Vec (Std.U32 × Std.U32))
+  (v : alloc.vec.Vec BeamcCore.Mach.lower_rt.LowFunction)
+  (v1 : alloc.vec.Vec BeamcCore.Mach.mach.PhysMachFunction) (n : Std.Usize)
+  (sigs : alloc.vec.Vec (Std.U32 × Std.U32)) (k : Std.Usize) (bad : Std.Usize)
+  :
+  Result ((alloc.vec.Vec (Std.U32 × Std.U32)) × Std.Usize)
   := do
   loop
-    (fun (sigs1, k1) => certcheck_mach.path_check.check_program_cut_loop0.body
-      v n sigs1 k1)
-    (sigs, k)
+    (fun (sigs1, k1, bad1) =>
+      certcheck_mach.path_check.check_program_cut_loop0.body v v1 n sigs1 k1
+      bad1)
+    (sigs, k, bad)
 
 /-- [beamc_core::certcheck_mach::path_check::check_program_cut]: loop body 1:
     Source: 'crates/beamc-core/src/certcheck_mach.rs'
@@ -64314,12 +66553,15 @@ def certcheck_mach.path_check.check_program_cut
   if i != n
   then ok (0#usize, certcheck_mach.path_check.CUT_NO_SEGMENTS)
   else
-    let sigs ←
-      certcheck_mach.path_check.check_program_cut_loop0 mach.functions n
-        (alloc.vec.Vec.new (Std.U32 × Std.U32)) 0#usize
-    certcheck_mach.path_check.check_program_cut_loop1 low.atom_table
-      low.functions low.exports low.literals low.on_load low.records target
-      mach.atom_table mach.functions mach.exports mach.literals mach.on_load
-      mach.records certs n sigs 0#usize opt_verify.VALID
+    let (sigs, bad) ←
+      certcheck_mach.path_check.check_program_cut_loop0 low.functions
+        mach.functions n (alloc.vec.Vec.new (Std.U32 × Std.U32)) 0#usize n
+    if bad < n
+    then ok (bad, certcheck_mach.path_check.CUT_ABI)
+    else
+      certcheck_mach.path_check.check_program_cut_loop1 low.atom_table
+        low.functions low.exports low.literals low.on_load low.records target
+        mach.atom_table mach.functions mach.exports mach.literals mach.on_load
+        mach.records certs n sigs 0#usize opt_verify.VALID
 
 end BeamcCore.CertCheck

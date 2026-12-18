@@ -86,15 +86,16 @@ def bifEnd (runtime : Runtime World) (world : World) (caller E G : Nat) (args : 
 
 /-- A builtin tail call from a top-level frame without handlers ends at `bifEnd`, after the
 call's reduction charge. -/
-theorem callExt_builtin_tail (runtime : Runtime World) (exports : Exports) (s : State World)
-    {E G : Nat} {args : List FullVal} (builtin : exports E G args.length = .builtin)
+theorem callExt_builtin_tail (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
+    (s : State World) {E G : Nat} {args : List FullVal} (builtin : exports E G args.length = .builtin)
+    (notApply : runtime.isApply E G args.length = false)
     (hstack : s.stack = []) (hhandlers : s.frame.handlers = []) :
-    callExt runtime exports s E G args .tail =
+    callExt runtime exports funs s E G args .tail =
       .done ((s.charge runtime 1).1 ++ (bifEnd runtime s.process.world s.currentModule E G args).1)
         (bifEnd runtime s.process.world s.currentModule E G args).2 := by
   rcases h : runtime.bifStep s.process.world s.frame.point.modAtom E G args with ⟨outcome, world, trace⟩
   cases outcome <;>
-    simp [callExt, invokeExport, builtin, Runtime.callBif_bifStep, State.charge, State.currentModule, h,
+    simp [callExt, invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved, builtin, Runtime.callBif_bifStep, State.charge, State.currentModule, h,
       bifEnd, TracedStep.prepend, returnCall, returnValue, returnValues, State.raise, unwind,
       hstack, hhandlers]
 
@@ -149,7 +150,8 @@ a `ResumableHop` from the linked entry `f0LinkedStart` to the source entry. -/
 theorem f0_liftHop_on (P : FullSsa.Program) (rows : P.blocks 31 = f0Rows)
     (tbuiltin1 : P.exports 25 34 1 = .builtin) (tbuiltin2 : P.exports 25 34 2 = .builtin)
     {src : SourceProgram} (facts : F0SourceFacts src)
-    (runtime : Runtime World) (call : ExportedCall) (process : Process World) (start : State World)
+    (runtime : Runtime World)
+    (notApply1 : runtime.isApply 25 34 1 = false) (notApply2 : runtime.isApply 25 34 2 = false) (call : ExportedCall) (process : Process World) (start : State World)
     (terms : call.args.all (CallRep.accepts .term) = true)
     (boot : SourceBoot src call process start) :
     Nonempty (BeamcProofs.Top.ResumableHop (FullSsa.step runtime P)
@@ -215,8 +217,8 @@ theorem f0_liftHop_on (P : FullSsa.Program) (rows : P.blocks 31 = f0Rows)
     have e0 := step_eq_next (t := tstep t0) t0 ⟨_, _, rfl⟩
     have e1 := step_eq_next (t := tstep t1) t1 ⟨_, _, rfl⟩
     have e2 := step_eq_next (t := tstep t2) t2 ⟨_, _, rfl⟩
-    have call : tstep t3 = callExt runtime (f0ModelOf P).exports t3 25 34 [.atom 31] .tail := rfl
-    have fin := call.trans (callExt_builtin_tail runtime (f0ModelOf P).exports t3 tbuiltin1 rfl rfl)
+    have call : tstep t3 = callExt runtime (f0ModelOf P).exports (f0ModelOf P).funs t3 25 34 [.atom 31] .tail := rfl
+    have fin := call.trans (callExt_builtin_tail runtime (f0ModelOf P).exports (f0ModelOf P).funs t3 tbuiltin1 notApply1 rfl rfl)
     have quiet : eraseInternalEvents (traceOf (tstep t0) ++ (traceOf (tstep t1) ++
         (traceOf (tstep t2) ++ []))) = [] := by
       have q0 : eraseInternalEvents (traceOf (tstep t0)) = [] := erase_state_charge runtime t0 1
@@ -239,7 +241,7 @@ theorem f0_liftHop_on (P : FullSsa.Program) (rows : P.blocks 31 = f0Rows)
         (bifEnd runtime t3.process.world t3.currentModule 25 34 [.atom 31]).2 := by
       rw [← sameWorld, ← sameModule]
       exact (step_reference runtime (s := s2) shape.r11).trans
-        (callExt_builtin_tail runtime src.tables.exports s2 builtin1 rfl rfl)
+        (callExt_builtin_tail runtime src.tables.exports src.tables.funs s2 builtin1 notApply1 rfl rfl)
     exact ⟨LiftResumable.ResumableHop.ofQuietRun
       (.cons e0 (.cons e1 (.cons e2 (.nil t3)))) quiet fin
       (.cons d0 (.cons d1 (.nil s2))) d2
@@ -259,8 +261,8 @@ theorem f0_liftHop_on (P : FullSsa.Program) (rows : P.blocks 31 = f0Rows)
     have e0 := step_eq_next (t := tstep t0) t0 ⟨_, _, rfl⟩
     have e1 := step_eq_next (t := tstep t1) t1 ⟨_, _, rfl⟩
     have e2 := step_eq_next (t := tstep t2) t2 ⟨_, _, rfl⟩
-    have call : tstep t3 = callExt runtime (f0ModelOf P).exports t3 25 34 [.atom 31, arg] .tail := rfl
-    have fin := call.trans (callExt_builtin_tail runtime (f0ModelOf P).exports t3 tbuiltin2 rfl rfl)
+    have call : tstep t3 = callExt runtime (f0ModelOf P).exports (f0ModelOf P).funs t3 25 34 [.atom 31, arg] .tail := rfl
+    have fin := call.trans (callExt_builtin_tail runtime (f0ModelOf P).exports (f0ModelOf P).funs t3 tbuiltin2 notApply2 rfl rfl)
     have quiet : eraseInternalEvents (traceOf (tstep t0) ++ (traceOf (tstep t1) ++
         (traceOf (tstep t2) ++ []))) = [] := by
       have q0 : eraseInternalEvents (traceOf (tstep t0)) = [] := erase_state_charge runtime t0 1
@@ -287,7 +289,7 @@ theorem f0_liftHop_on (P : FullSsa.Program) (rows : P.blocks 31 = f0Rows)
         (bifEnd runtime t3.process.world t3.currentModule 25 34 [.atom 31, arg]).2 := by
       rw [← sameWorld, ← sameModule]
       exact (step_reference runtime (s := s3) shape.r18).trans
-        (callExt_builtin_tail runtime src.tables.exports s3 builtin2 rfl rfl)
+        (callExt_builtin_tail runtime src.tables.exports src.tables.funs s3 builtin2 notApply2 rfl rfl)
     exact ⟨LiftResumable.ResumableHop.ofQuietRun
       (.cons e0 (.cons e1 (.cons e2 (.nil t3)))) quiet fin
       (.cons d0 (.cons d1 (.cons d2 (.nil s3)))) d3
@@ -295,13 +297,14 @@ theorem f0_liftHop_on (P : FullSsa.Program) (rows : P.blocks 31 = f0Rows)
 
 /-- **`LIFT-HOP` on the F0 run.** `f0_liftHop_on` at the run's lifted program `f0Lifted`. -/
 theorem f0_liftHop {src : SourceProgram} (facts : F0SourceFacts src)
-    (runtime : Runtime World) (call : ExportedCall) (process : Process World) (start : State World)
+    (runtime : Runtime World)
+    (notApply1 : runtime.isApply 25 34 1 = false) (notApply2 : runtime.isApply 25 34 2 = false) (call : ExportedCall) (process : Process World) (start : State World)
     (terms : call.args.all (CallRep.accepts .term) = true)
     (boot : SourceBoot src call process start) :
     Nonempty (BeamcProofs.Top.ResumableHop (FullSsa.step runtime (LiftVertical.project f0Lifted))
       (sourceStep runtime src) (f0LinkedStart call process) start) := by
   rw [f0_liftProject]
-  exact f0_liftHop_on f0Input f0Input_rows rfl rfl facts runtime call process start terms boot
+  exact f0_liftHop_on f0Input f0Input_rows rfl rfl facts runtime notApply1 notApply2 call process start terms boot
 
 /-- A call with an entry has term arguments (`ExportedCall.entry` checks them). The `entries`
 field of `OpenObligations` gives an entry for every booted call, so the hypothesis `terms` of
@@ -317,17 +320,19 @@ theorem terms_of_entry {call : ExportedCall} {program : FullSsa.Program} {point 
 /-- **The `liftHop` field on the F0 run** (`SafeHop` form): owed only from a safe source; the hop
 above holds without it. -/
 theorem f0_liftHop_safe {src : SourceProgram} (facts : F0SourceFacts src)
-    (runtime : Runtime World) (call : ExportedCall) (process : Process World) (start : State World)
+    (runtime : Runtime World)
+    (notApply1 : runtime.isApply 25 34 1 = false) (notApply2 : runtime.isApply 25 34 2 = false) (call : ExportedCall) (process : Process World) (start : State World)
     (terms : call.args.all (CallRep.accepts .term) = true)
     (boot : SourceBoot src call process start) :
     BeamcProofs.Top.SafeHop (FullSsa.step runtime (LiftVertical.project f0Lifted))
       (sourceStep runtime src) (f0LinkedStart call process) start :=
-  fun _ => f0_liftHop facts runtime call process start terms boot
+  fun _ => f0_liftHop facts runtime notApply1 notApply2 call process start terms boot
 
 /-- **The `liftHop` field on the F0 run, in its quantifiers**, with `lifted := f0Lifted` and
 `linkedStart := f0LinkedStart`, from the instance premise `F0RunSource` (row 4). `terms` is what
 the open field `entries` gives through `terms_of_entry`. -/
-theorem f0_liftHop_field {link : Frontend.Linkage} (run : F0RunSource link) (runtime : Runtime World) :
+theorem f0_liftHop_field {link : Frontend.Linkage} (run : F0RunSource link) (runtime : Runtime World)
+    (notApply1 : runtime.isApply 25 34 1 = false) (notApply2 : runtime.isApply 25 34 2 = false) :
     ∀ plan raw names,
       BeamcCore.Lift.ssa.program.lift_prepare stF0.beam = Aeneas.Std.Result.ok (.Ok plan) →
       LiftSourceNames.projectModules link plan (moduleLiterals link stF0.beam.modules.val) =
@@ -339,6 +344,6 @@ theorem f0_liftHop_field {link : Frontend.Linkage} (run : F0RunSource link) (run
           (sourceStep runtime (LiftSourceNames.canonicalModules names raw))
           (f0LinkedStart call process) start :=
   fun plan raw names prepared projected call process start terms boot =>
-    f0_liftHop_safe (run plan raw names prepared projected) runtime call process start terms boot
+    f0_liftHop_safe (run plan raw names prepared projected) runtime notApply1 notApply2 call process start terms boot
 
 end BeamcProofs.Top.F0.LiftHop

@@ -8,6 +8,7 @@ import importlib.util
 import io
 import os
 import re
+import shlex
 from pathlib import Path
 import subprocess
 import tempfile
@@ -151,26 +152,80 @@ def plan_ci(api) -> dict:
 
 
 
-# `include_str!` / `include_bytes!` of a literal path (relative to the source file) or of
-# `concat!(env!("CARGO_MANIFEST_DIR"), "...")` (relative to the crate's directory).
-INCLUDE_RE = re.compile(
-    r'include_(?:str|bytes)!\(\s*(?:"([^"]+)"'
-    r'|concat!\(\s*env!\(\s*"CARGO_MANIFEST_DIR"\s*\)\s*,\s*"([^"]+)"\s*,?\s*\))'
+# Literal includes resolve from the source. Tests also read files at run time
+# using concat! or Path::new/PathBuf::from followed by literal joins.
+MANIFEST = r'env!\(\s*"CARGO_MANIFEST_DIR"\s*\)'
+JOIN = r'\s*\.\s*join\(\s*"([^"]+)"\s*,?\s*\)'
+INPUT_RE = re.compile(
+    r'include_(?:str|bytes)!\(\s*"([^"]+)"'
+    rf'|concat!\(\s*{MANIFEST}\s*,\s*"([^"]+)"\s*,?\s*\)'
+    rf'|{MANIFEST}\s*\)((?:{JOIN})+)'
 )
 
 
-def included_paths(text: str, src_dir: Path, manifest_dir: Path) -> list[Path]:
-    """The files `text` (a Rust source in `src_dir`, of the crate in `manifest_dir`) includes."""
+def input_paths(text: str, src_dir: Path, manifest_dir: Path) -> list[Path]:
     paths = []
-    for literal, under_manifest in INCLUDE_RE.findall(text):
-        path = src_dir / literal if literal else Path(f"{manifest_dir}{under_manifest}")
+    for literal, suffix, joins, _ in INPUT_RE.findall(text):
+        if literal:
+            path = src_dir / literal
+        elif suffix:
+            path = Path(f"{manifest_dir}{suffix}")
+        else:
+            path = manifest_dir.joinpath(*re.findall(JOIN, joins))
         paths.append(Path(os.path.normpath(path)))
     return paths
 
+
 # Proofs files listed as check inputs before the test that reads them lands (the PR adding it).
-PROOFS_INPUTS_OF_PENDING_TESTS: dict[str, str] = {
-    "proofs/BeamcProofs/Sim/MachEv.lean": "#1742",
-}
+PROOFS_INPUTS_OF_PENDING_TESTS: dict[str, str] = {}
+
+
+def landed_pending_proofs_inputs(named: set[str], pending: dict[str, str]) -> list[str]:
+    """The `pending` entries whose test has landed: `crates/` already names their file."""
+    return sorted(f"{path} ({pending[path]})" for path in named & pending.keys())
+
+
+def shell_commands(run: str):
+    """Split literal workflow commands, keeping quoted messages and shell programs intact."""
+    separators = ";&|()\n"
+    lexer = shlex.shlex(run.replace("\\\n", " "), posix=True, punctuation_chars=separators)
+    lexer.whitespace = " \t\r"
+    lexer.whitespace_split = True
+    words = []
+    for word in lexer:
+        if word and all(c in separators for c in word):
+            if words:
+                yield words
+                words = []
+        else:
+            words.append(word)
+    if words:
+        yield words
+
+
+def check_commands(run: str) -> None:
+    for words in shell_commands(run):
+        args = words.copy()
+        while args and (args[0] in {"{", "if", "then", "else", "do", "!", "sudo", "env",
+                                   "nohup", "setsid", "exec", "source", "."}
+                        or re.match(r"^\w+=", args[0])):
+            args.pop(0)
+        if not args:
+            continue
+        executable = args.pop(0)
+        cmd = Path(executable).name
+        if cmd in {"sh", "bash"}:
+            if args and re.fullmatch(r"-[a-z]*c", args[0]) and len(args) > 1:
+                check_commands(args[1])
+            elif any(Path(arg).name == "setup-aeneas.sh" for arg in args if not arg.startswith("-")):
+                raise AssertionError(words)
+        if cmd in {"lean", "lake", "elan", "setup-aeneas.sh"}:
+            raise AssertionError(words)
+        if cmd == "apt-get" and "install" in args:
+            env = words[:words.index(executable)]
+            if ("NEEDRESTART_MODE=l" not in env or "DEBIAN_FRONTEND=noninteractive" not in env
+                    or "--no-install-recommends" not in args):
+                raise AssertionError(words)
 
 
 class FakeGitHubAPI:
@@ -200,6 +255,123 @@ class FakeHTTPResponse:
 
     def __exit__(self, exc_type, exc, tb) -> None:
         return None
+
+
+class TestLandedPR(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def outputs(self, script, **env):
+        output = self.root / "output"
+        output.write_text("")
+        subprocess.run(["bash", "-eo", "pipefail", "-c", script], check=True,
+                       cwd=self.root, capture_output=True, text=True,
+                       env={**os.environ, **env, "GITHUB_OUTPUT": str(output)})
+        return output.read_text().splitlines()
+
+    def test_live_state_and_workflow_guards(self) -> None:
+        try:
+            import yaml
+        except ImportError:
+            self.skipTest("PyYAML not installed")
+
+        response = self.root / "repos" / REPO / "pulls/42"
+        response.parent.mkdir(parents=True)
+        env = dict(GITHUB_API_URL=self.root.as_uri(), GITHUB_REPOSITORY=REPO,
+                   PR_NUMBER="42", GH_TOKEN="test")
+        main_pr = "github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main'"
+        skip = "steps.pr-state.outputs.skip == 'true' || steps.same-tree-check.outputs.skip == 'true'"
+        for workflow, names in [(mod.CI_WORKFLOW, ("check", "check-aarch64", "wasm")),
+                                (mod.BENCH_WORKFLOW, ("bench",)), (mod.MACHEV_WORKFLOW, ("machev-probe",))]:
+            doc = yaml.safe_load((ROOT / ".github/workflows" / workflow).read_text())
+            self.assertEqual(doc["permissions"]["pull-requests"], "read")
+            for name in names:
+                with self.subTest(job=name):
+                    job = doc["jobs"][name]
+                    state, checkout, tree, marker, *rest = job["steps"]
+                    self.assertEqual(state["id"], "pr-state")
+                    self.assertEqual(state["if"], main_pr)
+                    self.assertEqual(checkout["if"], "steps.pr-state.outputs.skip != 'true'")
+                    self.assertEqual(tree["if"], main_pr + " && " + checkout["if"])
+                    self.assertEqual(tree["run"], "bash scripts/ci-pr-tree.sh")
+                    self.assertEqual(marker["name"], mod.EXACT_TREE_STEP)
+                    self.assertEqual(marker["if"], "steps.same-tree-check.outputs.matches == 'true'")
+                    for body, expected in [(None, []), ("bad json", []), ('{"merged":"true"}', []),
+                                           ('{"merged":true}', ["skip=true"]),
+                                           ('{"state":"closed","merged":false}', ["skip=true"]),
+                                           ('{"state":"open","merged":false}', ["open=true"])]:
+                        response.unlink(missing_ok=True)
+                        if body is not None:
+                            response.write_text(body)
+                        self.assertEqual(self.outputs(state["run"], **env), expected, body)
+                    if name == "check":
+                        self.assertEqual(job["outputs"]["skip"], "${{ steps.check-paths.outputs.skip }}")
+                    if name == "bench":
+                        guard = "steps.pr-state.outputs.skip != 'true' && steps.same-tree-check.outputs.skip != 'true'"
+                    else:
+                        gate = rest.pop(0)
+                        if name == "machev-probe":
+                            self.assertTrue(gate["if"].startswith(skip + " || "))
+                        else:
+                            self.assertEqual(gate["env"]["DUPLICATE"], "${{ " + skip + " }}")
+                        self.assertEqual(self.outputs(gate["run"], DUPLICATE="true",
+                                                      GITHUB_EVENT_NAME="pull_request"), ["skip=true"])
+                        guard = f"steps.{gate['id']}.outputs.skip != 'true'"
+                    for step in rest:
+                        cond = step["if"]
+                        if not cond.startswith(("github.ref == 'refs/heads/main'", "github.event_name == 'push'")):
+                            self.assertIn(guard, cond, step.get("name"))
+
+    def test_checkout_race_and_git_failures(self) -> None:
+        def git(*args):
+            return subprocess.check_output(["git", *args], cwd=self.root, text=True).strip()
+
+        git("init", "-q", "-b", "main", "remote")
+        git("-C", "remote", "config", "user.name", "test")
+        git("-C", "remote", "config", "user.email", "test@example.com")
+        git("-C", "remote", "commit", "-qm", "base", "--allow-empty")
+        git("clone", "-q", "--depth=1", (self.root / "remote").as_uri(), "checkout")
+        git("-C", "remote", "checkout", "-qb", "pr")
+        (self.root / "remote/input").write_text("change")
+        git("-C", "remote", "add", "input")
+        git("-C", "remote", "commit", "-qm", "head")
+        head = git("-C", "remote", "rev-parse", "HEAD")
+
+        def check(sha=head, live="true", repo="checkout"):
+            return self.outputs(f'cd {repo} && bash "{ROOT}/scripts/ci-pr-tree.sh"',
+                                GITHUB_PR_HEAD_SHA=sha, PR_OPEN=live)
+
+        self.assertEqual(check(), [])  # missing locally, fetched by SHA, still open
+        git("-C", "checkout", "checkout", "-q", "--detach", head)
+        self.assertEqual(check(), ["matches=true"])
+        git("-C", "remote", "branch", "-f", "main", head)
+        self.assertEqual(check(live=""), ["matches=true"])  # API unavailable
+        self.assertEqual(check(), ["skip=true"])
+        git("-C", "remote", "checkout", "-q", "main")
+        git("-C", "remote", "commit", "-qm", "next", "--allow-empty")
+        self.assertEqual(check(), ["skip=true"])  # main~1
+        git("clone", "-q", (self.root / "remote").as_uri(), "full")
+        self.assertEqual(check(repo="full"), ["skip=true"])
+        git("-C", "checkout", "remote", "remove", "origin")
+        self.assertEqual(check(), ["matches=true"])  # never trust stale FETCH_HEAD
+        self.assertEqual(check(HEAD_SHA), [])
+
+    def test_green_duplicate_never_reused_on_main(self) -> None:
+        for mode, (workflow, specs) in mod.MODE_SPECS.items():
+            for gate in ("Check live PR state", "Check whether PR head landed or matches the checkout tree"):
+                jobs = [make_job(spec["job_name"], {gate: "success",
+                                 **dict.fromkeys(spec["required_steps"], "skipped")})
+                        for spec in specs.values()]
+                api = FakeGitHubAPI({
+                    f"/repos/{REPO}/actions/workflows/{workflow}/runs": {"workflow_runs": [make_run(1)]},
+                    f"/repos/{REPO}/actions/runs/1/jobs": {"jobs": jobs},
+                })
+                out = mod.plan_reuse(mode, REPO, TREE_A, api, rust_cachekey=RUST_KEY,
+                                     cargo_lock_hash=LOCK_HASH, head_sha=HEAD_SHA)
+                self.assertEqual(out, dict.fromkeys(specs, False))
+                self.assertEqual(len(api.calls), 2)  # rejected before even looking at caches
 
 
 class TestCiMainReuse(unittest.TestCase):
@@ -360,17 +532,18 @@ class TestCiMainReuse(unittest.TestCase):
         )
         self.assertEqual(len([c for c in api.calls if c.startswith(COMPARE)]), 2)
 
-    def test_rust_inputs_cover_every_file_crate_sources_include(self) -> None:
+    def test_rust_inputs_cover_literal_and_manifest_relative_files(self) -> None:
         outside: set[str] = set()
         for src in (ROOT / "crates").rglob("*.rs"):
             manifest_dir = next(d for d in src.parents if (d / "Cargo.toml").is_file())
             text = src.read_text(encoding="utf-8", errors="replace")
-            for included in included_paths(text, src.parent, manifest_dir):
+            for included in input_paths(text, src.parent, manifest_dir):
+                if included.is_dir():  # Workspace roots and fixture directories are not files.
+                    continue
                 path = included.relative_to(ROOT).as_posix()
                 if not path.startswith("crates/"):
                     outside.add(path)
-        # Both forms occur: a path relative to the source file, and one under the crate's
-        # `CARGO_MANIFEST_DIR`.
+        self.assertIn("tests/fixtures/arith.beam", outside)
         self.assertIn("tests/fixtures/f0/f0.beam", outside)
         self.assertIn("proofs/BeamcProofs/Spec/F0Builtins.lean", outside)
         for path in sorted(outside):
@@ -390,7 +563,14 @@ class TestCiMainReuse(unittest.TestCase):
             for patterns in re.findall(r"^\s+(\S+)\) exit 0 ;;$", ci, re.M)
             for pattern in patterns.split("|")
         ]
-        for path in sorted(proofs):
+        # A pending entry whose test has landed is stale.
+        self.assertEqual(
+            landed_pending_proofs_inputs(proofs, PROOFS_INPUTS_OF_PENDING_TESTS),
+            [],
+            "crates/ now names these: remove them from PROOFS_INPUTS_OF_PENDING_TESTS",
+        )
+        expected = proofs | PROOFS_INPUTS_OF_PENDING_TESTS.keys()
+        for path in sorted(expected):
             self.assertTrue(mod.is_rust_input(path, "check"), path)
             # Triggers the workflow on push and pull_request ...
             self.assertEqual(ci.count(f"      - '{path}'\n"), 2, path)
@@ -401,20 +581,20 @@ class TestCiMainReuse(unittest.TestCase):
                 path,
             )
             self.assertFalse(mod.is_rust_input(path, "wasm"), path)
-        # And no other proofs file is listed, except one a test about to land reads.
-        expected = proofs | PROOFS_INPUTS_OF_PENDING_TESTS.keys()
         listed = {p for p in mod.CHECK_EXTRA_INPUT_FILES if p.startswith("proofs/")}
         self.assertEqual(listed, expected)
         self.assertEqual(set(re.findall(r"^      - '(proofs/[^']+)'$", ci, re.M)), expected)
-        for path in sorted(PROOFS_INPUTS_OF_PENDING_TESTS):
-            self.assertEqual(ci.count(f"      - '{path}'\n"), 2, path)
-            self.assertGreaterEqual(
-                sum(fnmatch.fnmatchcase(path, p) for p in run_patterns if p.startswith("proofs/")),
-                2,
-                path,
-            )
 
-    def test_included_paths_reads_literal_and_manifest_dir_paths(self) -> None:
+    def test_landed_pending_proofs_inputs_names_entries_crates_already_name(self) -> None:
+        pending = {"proofs/A.lean": "#1", "proofs/B.lean": "#2"}
+        self.assertEqual(landed_pending_proofs_inputs({"proofs/C.lean"}, pending), [])
+        self.assertEqual(landed_pending_proofs_inputs(set(), pending), [])
+        self.assertEqual(
+            landed_pending_proofs_inputs({"proofs/B.lean", "proofs/C.lean"}, pending),
+            ["proofs/B.lean (#2)"],
+        )
+
+    def test_input_paths_reads_literal_and_manifest_dir_paths(self) -> None:
         src_dir = Path("/r/crates/c/src/m")
         manifest_dir = Path("/r/crates/c")
         text = """
@@ -427,7 +607,7 @@ class TestCiMainReuse(unittest.TestCase):
             ));
         """
         self.assertEqual(
-            included_paths(text, src_dir, manifest_dir),
+            input_paths(text, src_dir, manifest_dir),
             [
                 Path("/r/tests/a.beam"),
                 Path("/r/crates/c/src/m/b.txt"),
@@ -436,7 +616,7 @@ class TestCiMainReuse(unittest.TestCase):
             ],
         )
 
-    def test_included_paths_skips_generated_and_non_include_paths(self) -> None:
+    def test_input_paths_handles_runtime_reads_and_skips_generated_paths(self) -> None:
         src_dir = Path("/r/crates/c/src")
         manifest_dir = Path("/r/crates/c")
         text = """
@@ -444,9 +624,38 @@ class TestCiMainReuse(unittest.TestCase):
             const A: &str = include_str!(concat!(env!("OUT_DIR"), "/gen.rs"));
             const B: &str = include_str!(env!("GENERATED_FILE"));
             const C: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../proofs/C.lean");
-            let d = std::fs::read_to_string("../proofs/D.lean");
+            let d = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tests/d.beam");
+            let e = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").join("js/e.ts");
         """
-        self.assertEqual(included_paths(text, src_dir, manifest_dir), [])
+        self.assertEqual(input_paths(text, src_dir, manifest_dir), [
+            Path("/r/proofs/C.lean"), Path("/r/tests/d.beam"), Path("/r/js/e.ts"),
+        ])
+
+    def test_workflow_install_and_proof_tool_policy(self) -> None:
+        try:
+            import yaml
+        except ImportError:
+            self.skipTest("PyYAML not installed")
+
+        for workflow in (ROOT / ".github/workflows").glob("*.yml"):
+            jobs = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]
+            for name, job in jobs.items():
+                with self.subTest(workflow=workflow.name, job=name):
+                    for step in [job, *job.get("steps", [])]:
+                        self.assertNotIn("lean-action", step.get("uses", "").lower())
+                        check_commands(step.get("run", ""))
+
+    def test_shell_policy_distinguishes_messages_from_nested_commands(self) -> None:
+        check_commands('echo "next && lake build"; printf "%s" "lean"')
+        check_commands('grep -q TAG proofs/scripts/setup-aeneas.sh')
+        for run in (
+            "lean file.lean", "true && lake build", "bash proofs/scripts/setup-aeneas.sh",
+            """nohup setsid bash -c 'true && sh -c "elan show"'""",
+            "bash -c 'sudo apt-get update && sudo apt-get install gdb'",
+        ):
+            with self.subTest(run=run), self.assertRaises(AssertionError):
+                check_commands(run)
 
     def test_rejects_external_fork_and_wrong_tree_and_non_pr_and_failed(self) -> None:
         api = FakeGitHubAPI(

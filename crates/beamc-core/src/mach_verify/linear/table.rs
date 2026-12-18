@@ -29,19 +29,39 @@
 //! every op consumed, machine safepoint indices a strictly increasing map onto LowerRt
 //! entries.
 
+use crate::abi_names::native_thunk::NativeThunk;
 use crate::mach::{Cond, RtSym};
 use alloc::string::String;
 
-/// One admitted builtin (`module:function/arity`).
+/// One admitted builtin (`module:function/arity`) and its columns: the BIF rows of the
+/// runtime-entry table (`rt-row-family` v2.1 §1; the thunk rows are `RT_ENTRIES`). The columns
+/// describe the builtin itself; what one call does is the thunk row's and the builtin row's
+/// together (`call_collects`, `call_suspends`). Values not yet backed by a probe clause are the
+/// conservative ones (`collects`, `may_exit` true; `footprint` the certified level), which only
+/// weaken what the row promises.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Admitted {
     pub module: &'static str,
     pub function: &'static str,
     pub arity: usize,
+    /// Source-level footprint mask (`FP_*`).
+    pub footprint: u8,
+    /// The builtin may collect (it allocates, or may).
+    pub collects: bool,
+    /// The builtin may switch the process out (trap / wait). An admitted row must say false
+    /// (v2.1 §4.2; e.g. `erlang:length/1` traps, SF's probe, and is not admitted).
+    pub suspends: bool,
+    /// The builtin may leave a pending exit.
+    pub may_exit: bool,
+    /// `fetchLocal` (Front C, F2 step 5 FETCH-LOCAL): its answer and its world change do not
+    /// depend on whether the process's inbound queue has been drained. An admitted row must say
+    /// true (`process_info(self(), message_queue_len)` reads `mbox.len()`, `process_request.rs:371`; it is
+    /// not admitted).
+    pub fetch_local: bool,
 }
 
 /// Number of admitted builtins.
-pub const ADMITTED_COUNT: usize = 5;
+pub const ADMITTED_COUNT: usize = 6;
 
 /// **The admitted builtins**, the one list (lead ruling: a whitelist; BIF model r3, A0): the
 /// builtins certified code may call, the runtime gate's list (`R-RT-BIF-GATE`, beamrt reads it)
@@ -49,11 +69,25 @@ pub const ADMITTED_COUNT: usize = 5;
 /// `f0_builtins_match_the_lean_spec`). Every row is an OTP 29 BIF (`f0_builtins_are_otp_bifs`).
 /// Adding a builtin is adding a row here and in `f0Builtins`, with its model row.
 pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
-    Admitted { module: "erlang", function: "get_module_info", arity: 1 },
-    Admitted { module: "erlang", function: "get_module_info", arity: 2 },
-    Admitted { module: "erlang", function: "display", arity: 1 },
-    Admitted { module: "erlang", function: "halt", arity: 2 },
-    Admitted { module: "erlang", function: "load_nif", arity: 2 },
+    // Reads the module table and builds the answer on the heap (`bif.rs` `b_get_module_info`).
+    Admitted { module: "erlang", function: "get_module_info", arity: 1, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "get_module_info", arity: 2, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // Writes stdout (`b_display`).
+    Admitted { module: "erlang", function: "display", arity: 1, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // Ends the instance (`b_halt`, `std::process::exit`).
+    Admitted { module: "erlang", function: "halt", arity: 2, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // Closed-world NIF loading (`b_load_nif`).
+    Admitted { module: "erlang", function: "load_nif", arity: 2, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // Always raises `error:Reason` (`b_nif_error`); the raise allocates the BIF frame
+    // (`attach_bif_stacktrace`), so it may collect. `may_exit` and the footprint are the
+    // conservative values (it leaves no pending exit and touches no world state).
+    Admitted { module: "erlang", function: "nif_error", arity: 1, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
 ];
 
 /// Does row `e` name `module:function/arity`?
@@ -81,6 +115,235 @@ pub fn f0_builtin(module: &str, function: &str, arity: usize) -> bool {
         i += 1;
     }
 }
+
+/// The runtime-entry table (`rt-row-family` v2.1, R2): one row per runtime entry the machine
+/// model gives a row, keyed by `NativeThunk`. `MachEv.entryOf` (`proofs/BeamcProofs/Sim/MachEv.lean`)
+/// is its mirror, checked by a test that parses the Lean text (`rt_entries_match_the_lean_table`;
+/// R2b replaces it by a kernel lemma over the extracted table), and
+/// the certified build's runtime callees (`encode::verify::certified_rt_symbol`) are read off the
+/// `admitted` column.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RtKind {
+    /// A BIF through `CallBifDirect`: the oracle's `bifStep`, the result in `retReg` or an exception.
+    OracleValue,
+    /// A BIF or an export through `ApplyMfaPacked`: `bifStep` with the result in `x0` and `xret`
+    /// returned, or `0` with an exception; else the export's x-entry.
+    OracleXRet,
+    /// The Lean specification's value (`Prim.eval`, `FullPrim` arithmetic).
+    SpecValue,
+    /// The Lean specification's boolean (branch-only `Prim`).
+    SpecBool,
+    /// The term order's sign (`BifCmp`).
+    SpecSign,
+    /// `ApplyMfa` / `ApplyFun` / `MakeFun`: APPLY-CALLEE-AGREE's clause.
+    Resolver,
+    RtYield,
+    RtRaise,
+    RtGcAlloc,
+    RtGrow,
+    /// The receive thunks (`recv_peek` / `recv_next` / `recv_remove` / `recv_wait`): the
+    /// mailbox rows of Front C (#1704, `RowSem.recvPeek` …); `recv_wait` suspends.
+    RtRecv,
+    /// `CallRt Send` (Front C #1704).
+    RtSend,
+}
+
+impl RtKind {
+    /// The `Spec*` kinds.
+    pub fn is_spec(self) -> bool {
+        matches!(self, RtKind::SpecValue | RtKind::SpecBool | RtKind::SpecSign)
+    }
+}
+
+/// Source-level footprint bits (a mask over three independent parts, v2.1 P2-1).
+pub const FP_WORLD: u8 = 1;
+pub const FP_PROC_LOCAL: u8 = 2;
+pub const FP_MAILBOX: u8 = 4;
+/// The footprint the certified build admits today (v2.1 P1-1: Oracle rows do not constrain the
+/// world the oracle returns).
+pub const CERTIFIED_FOOTPRINT: u8 = FP_WORLD;
+
+/// `ProcessCtx` fields an entry may write besides OSBODY's common ones (`MachEv.CtxField`).
+pub const CTX_SAVED_SP: u16 = 1 << 1;
+pub const CTX_HEAP_LIMIT: u16 = 1 << 3;
+pub const CTX_STACK_LIMIT: u16 = 1 << 4;
+pub const CTX_EXC_CLASS: u16 = 1 << 6;
+pub const CTX_EXC_REASON: u16 = 1 << 7;
+pub const CTX_EXC_TRACE: u16 = 1 << 8;
+/// The exception fields.
+pub const CTX_EXC: u16 = CTX_EXC_CLASS | CTX_EXC_REASON | CTX_EXC_TRACE;
+
+/// What a call of the entry leaves in `cret`, for the segment producer (`segprod`): the column
+/// that makes a row a producer pattern (`CallRt sym ⇒ Barrier{row}`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RtResult {
+    /// The producer has its own rule for the entry (T5 / T6 / T8 / T9 / T13); the calling-
+    /// convention columns below are not read.
+    Own,
+    /// A code address: the following `CallInd` (to it) is the call, and the barrier. The first
+    /// `args - 1` machine arguments are the barrier's leading operands, the last one the
+    /// immediate count of x-register operands that follow them.
+    Resolver,
+    /// A fresh term (the barrier's result). Machine arguments: the callee's x-entry, an
+    /// immediate, the immediate count of x-register operands (`MakeFun`).
+    Fresh,
+}
+
+/// The source barriers a producer row stands for (`certcheck_mach::path_check::B_*`).
+pub const BAR_CALL_APPLY: u32 = 3;
+pub const BAR_CALL_FUN: u32 = 5;
+pub const BAR_MAKE_FUN: u32 = 6;
+
+/// One runtime entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RtEntry {
+    pub(crate) key: NativeThunk,
+    pub(crate) kind: RtKind,
+    /// Source-level footprint mask (`FP_*`).
+    pub(crate) footprint: u8,
+    /// The entry may collect.
+    pub(crate) collects: bool,
+    /// `CTX_*` mask of the fields the entry writes besides OSBODY's common ones.
+    pub(crate) ctx_writes: u16,
+    /// The entry itself may switch the process out (a yield). A dispatch thunk does not; what a
+    /// call through it does also depends on the builtin's row (`call_suspends`).
+    pub(crate) suspends: bool,
+    /// A pending exit may leave through `exit_helper` on return.
+    pub(crate) may_exit: bool,
+    /// The certified build may call it (`encode::verify::certified_rt_symbol`). A row can exist
+    /// in the model before it is admitted: `CallBifDirect` (`tail_bif_direct` calls it but has no
+    /// Lean row lemma, `CALLBIFDIRECT-NOT-ADMITTED`),
+    /// `GcAlloc` (`GCALLOC-NOT-INSTANTIATED`), `GrowStack` (`CERTIFIED-NO-GROW` until `STACK-EXIT`).
+    pub(crate) admitted: bool,
+    /// `fetchLocal` (as `Admitted::fetch_local`); only builtin rows must say true, so `Yield` says false.
+    pub(crate) fetch_local: bool,
+    // Calling-convention columns (the segment producer's; not mirrored in Lean until a
+    // statement reads them).
+    /// Machine arguments after `ctx`.
+    pub(crate) args: u8,
+    /// Results in `cret`.
+    pub(crate) results: u8,
+    /// What the result is (`RtResult`).
+    pub(crate) result: RtResult,
+    /// The entry may write the process heap.
+    pub(crate) writes_heap: bool,
+    /// The `cret` value that signals a pending exception (the T11 check after the call).
+    pub(crate) fail_sentinel: Option<u64>,
+    /// The source barrier (`BAR_*`) the producer pairs the call with; 0: none.
+    pub(crate) barrier: u32,
+}
+
+/// What one call through thunk row `t` to builtin row `b` may collect: either may.
+#[allow(dead_code)] // read by the CallRt ⇒ Barrier producer (V1b, stacked on this table)
+pub(crate) fn call_collects(t: RtEntry, b: Admitted) -> bool {
+    t.collects || b.collects
+}
+
+/// Whether one call through thunk row `t` to builtin row `b` may switch the process out: the
+/// thunk itself, or the builtin (P1, 12-15 07:55: the thunk row carries only its own value).
+#[allow(dead_code)] // read by the CallRt ⇒ Barrier producer (V1b, stacked on this table)
+pub(crate) fn call_suspends(t: RtEntry, b: Admitted) -> bool {
+    t.suspends || b.suspends
+}
+
+/// Row `i` of `RT_ENTRIES` (a helper, so `rt_row`'s loop reads the constant table by value).
+fn rt_entry_at(i: usize) -> RtEntry {
+    RT_ENTRIES[i]
+}
+
+/// The row of runtime entry `k`, if the table has one: a scan of `RT_ENTRIES` (the shape of
+/// `f0_builtin`'s scan; a conditional assignment into an `Option` inside the loop does not
+/// translate, Aeneas "Could not match the contexts").
+pub(crate) fn rt_row(k: NativeThunk) -> Option<RtEntry> {
+    let mut i = 0;
+    loop {
+        if i >= RT_ENTRIES.len() {
+            break None;
+        }
+        let e = rt_entry_at(i);
+        if e.key == k {
+            break Some(e);
+        }
+        i += 1;
+    }
+}
+
+/// **The table** (R-RT-Yield, R-RT-GcAlloc, R-RT-Raise, R-RT-CallBifDirect,
+/// R-RT-XENTRY / ApplyMfaPacked, R-GROW, R-RT-MakeFun, R-RT-ApplyFun, R-RT-MAILBOX / RT-RECVWAIT).
+/// Every other thunk has no row (`unmodeledRow`). A row with no `MachEv` row yet (the receive
+/// rows until Front C's #1704 moves onto this table) is not admitted.
+pub(crate) const RT_ENTRIES: [RtEntry; 14] = [
+    RtEntry { key: NativeThunk::Yield, kind: RtKind::RtYield, footprint: 0, collects: true,
+        ctx_writes: 0, suspends: true, may_exit: true, admitted: true, fetch_local: false,
+        args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },
+    RtEntry { key: NativeThunk::GcAlloc, kind: RtKind::RtGcAlloc, footprint: 0, collects: true,
+        ctx_writes: 0, suspends: false, may_exit: true, admitted: false, fetch_local: true,
+        args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },
+    RtEntry { key: NativeThunk::Raise, kind: RtKind::RtRaise, footprint: 0, collects: false,
+        ctx_writes: CTX_EXC, suspends: false, may_exit: false, admitted: true, fetch_local: true,
+        args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },
+    // The dispatching thunks' `suspends` / `collects` are the thunk's own: a call's value is
+    // `call_suspends` / `call_collects` with the builtin row it reaches (a builtin with no row
+    // counts as suspending; a trapping BIF such as a long `term_to_binary` does suspend, SF's
+    // sfenv4/5).
+    RtEntry { key: NativeThunk::CallBifDirect, kind: RtKind::OracleValue, footprint: FP_WORLD,
+        collects: true, ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: false, fetch_local: true,
+        args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },
+    RtEntry { key: NativeThunk::ApplyMfaPacked, kind: RtKind::OracleXRet, footprint: FP_WORLD,
+        collects: true, ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: true, fetch_local: true,
+        args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },
+    // `grow_stack_impl` reads no pending exit: it lowers the stack limit and returns, or ends the
+    // process through `stack_exhausted` (`system_limit`), which is `STACK-EXIT`, not `may_exit`.
+    RtEntry { key: NativeThunk::GrowStack, kind: RtKind::RtGrow, footprint: 0, collects: false,
+        ctx_writes: CTX_STACK_LIMIT | CTX_SAVED_SP, suspends: false, may_exit: false,
+        admitted: false, fetch_local: true,
+        args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },
+    // R-RT-MakeFun / R-RT-ApplyFun (Front B, #1631): resolvers, not admitted (`U-RT-FUN-ROWS`);
+    // neither reads the inbound queue.
+    RtEntry { key: NativeThunk::MakeFun, kind: RtKind::Resolver, footprint: 0, collects: true,
+        ctx_writes: 0, suspends: false, may_exit: true, admitted: false, fetch_local: true,
+        args: 3, results: 1, result: RtResult::Fresh, writes_heap: true, fail_sentinel: None, barrier: BAR_MAKE_FUN },
+    RtEntry { key: NativeThunk::ApplyFun, kind: RtKind::Resolver, footprint: 0, collects: true,
+        ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: false, fetch_local: true,
+        args: 2, results: 1, result: RtResult::Resolver, writes_heap: true, fail_sentinel: Some(0), barrier: BAR_CALL_FUN },
+    // The receive rows (Front C #1704's table; SF's C12: 11 of hello88's 12 exits happen inside a
+    // suspended `recv_wait`). They read the inbound queue, so none is fetch-local; none admitted.
+    // `CallRt Send` (R-RT-SEND, Front C #1704; not admitted). Source: `exports.rs:1940-1952`
+    // `send_impl` (`os_thunk!`): `reds_left -= 1`, `scheduler::send(Some(p), dest, msg, false)`,
+    // `badarg` through `fail` (CTX_EXC) on a bad destination. Footprint world and mailbox, as RC's
+    // classification (`data/rc-rt-rows` `erlang:send/2`): a message to `self()` lands in the
+    // caller's own queue. collects false (the message is copied into the receiver, the caller's
+    // heap is not allocated), suspends false (no trap / wait in `send_impl`; native targets and
+    // WASI, where `port::port_message` drops `from`, `port.rs:2005-2011`: on the bare wasm reactor a
+    // busy host port suspends the sender, `enqueue_command` -> `host_queue::send_host`), may_exit
+    // false (no pending exit is read), fetch_local true (it does not read the inbound queue).
+    RtEntry { key: NativeThunk::Send, kind: RtKind::RtSend, footprint: FP_WORLD | FP_MAILBOX,
+        collects: false, ctx_writes: CTX_EXC, suspends: false, may_exit: false, admitted: false,
+        fetch_local: true,
+        args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },
+    RtEntry { key: NativeThunk::RecvPeek, kind: RtKind::RtRecv, footprint: FP_MAILBOX,
+        collects: false, ctx_writes: 0, suspends: false, may_exit: true, admitted: false,
+        fetch_local: false,
+        args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },
+    RtEntry { key: NativeThunk::RecvNext, kind: RtKind::RtRecv, footprint: FP_MAILBOX,
+        collects: false, ctx_writes: 0, suspends: false, may_exit: false, admitted: false,
+        fetch_local: false,
+        args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },
+    RtEntry { key: NativeThunk::RecvRemove, kind: RtKind::RtRecv, footprint: FP_MAILBOX,
+        collects: false, ctx_writes: 0, suspends: false, may_exit: false, admitted: false,
+        fetch_local: false,
+        args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },
+    RtEntry { key: NativeThunk::RecvWait, kind: RtKind::RtRecv, footprint: FP_MAILBOX,
+        collects: true, ctx_writes: 0, suspends: true, may_exit: true, admitted: false,
+        fetch_local: false,
+        args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },
+    // `ApplyMfa` (V1b CallRt rows, #1737): fetch_local true (R-RT-ROW-DATA); no `MachEv` row, so
+    // not admitted.
+    RtEntry { key: NativeThunk::ApplyMfa, kind: RtKind::Resolver, footprint: FP_WORLD,
+        collects: true, ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: false,
+        fetch_local: true, args: 3, results: 1, result: RtResult::Resolver, writes_heap: true,
+        fail_sentinel: Some(0), barrier: BAR_CALL_APPLY },
+];
 
 /// SSA forms of the F0 fragment (plus the function entry and the out-of-line fragments a
 /// form branches to).

@@ -112,11 +112,11 @@ private theorem cleanup_checks {source target : Program}
     let si := dce_checks before run
     ⟨si.declarations, si.omitted, si.ids, si.exported⟩⟩
 
-theorem first_pre_checks {source target : Program}
+theorem first_pre_checks {contract : ProgramPassContract} {source target : Program}
     (before : CoreToFullSsa.program (funIndex := none) prepared.p external = some source)
     (after : CoreToFullSsa.program (funIndex := none) stable.p external = some target)
     (phases : ScalarPre.Execution prepared.p stable.p 0#usize prepared.fx stable.fx) :
-    Nonempty (ScalarPre.StaticInput phases external) := by
+    Nonempty (ScalarPre.StaticInput contract phases external) := by
   rcases phases with ⟨cmp, cmpInput, cmpFacts, _, reset, compare, foldInput, _, fixed,
     folded, foldFacts, foldRun, first, cleaned, selected, cleanup, phis, phiFacts, phiCount, phiRun,
     unboxed, _, unbox, second, last, selectedLast, finishCleanup, _⟩

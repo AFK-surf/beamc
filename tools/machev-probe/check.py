@@ -92,6 +92,136 @@ def c10_check(e, stats, add_fail):
                 continue
             stats[(c, "c10-kept")] += 1
 
+def c21_check(e, stats, add_fail, ctx_roots=()):
+    """C21 (R-GC-1, U-RT-GC): each StackSlot root (tagged term) of every frame the StackMap names at
+    a collecting call: the same term after the call (fingerprint), and, when a collection of this
+    process ran, not a word still pointing into the block it evacuated (a stale root: the collector
+    read a wrong row, or skipped the frame). RelocFn (U-RELOC-FN): over all of machRoots (these
+    StackSlot roots, the CSR roots held in their register, the caller CSR roots in a younger
+    frame's save slot that C10 reads, and `ctx_roots`, the row's ctx roots: excReason, excTrace and
+    x0..x(liveX-1) the row does not write), roots holding the same word before the call hold the
+    same word after it (one relocation function per call), an immediate unchanged."""
+    c = e["callee"]
+    collected = e["post"].get("c21_collected")
+    hb, hb_post = e["pre"].get("c21_heap"), e["post"].get("c21_heap")
+    stats[(c, "c21-other")] += e["pre"].get("c21_other") or 0
+    if e["pre"].get("c21_truncated"):
+        stats[(c, "c21-truncated")] += 1
+    pairs = [(cp, cq, "frame %d slot sp+%d" % (cp["depth"], cp["off"]), "c21-slots")
+             for cp, cq in zip(e["pre"].get("c21") or [], e["post"].get("c21") or [])]
+    pairs += [(cp, cq, "csr %d (root held in the register)" % cp["csr"], "c21-regs")
+              for cp, cq in zip(e["pre"].get("c21r") or [], e["post"].get("c21r") or [])]
+    for cp, cq, where, kind in pairs:
+        stats[(c, kind)] += 1
+        if collected:
+            stats[(c, kind + "-collected")] += 1
+        w0, w1 = cp["word"], cq["word"]
+        if cp["fp"] is not None and cq["fp"] is None:
+            add_fail("C21 R-GC-1", "%s: %#x readable before the call, %#x not after" % (where, w0, w1 or 0))
+            continue
+        if cp["fp"] is None:
+            stats[(c, "c21-undecided")] += 1
+            continue
+        if cp["fp"] != cq["fp"]:
+            add_fail("C21 R-GC-1", "%s: %#x -> %#x, term changed" % (where, w0, w1))
+            continue
+        if w0 != w1:
+            stats[(c, "c21-moved")] += 1
+            continue
+        if collected and w0 & 3 in (1, 2):
+            if not hb:
+                stats[(c, "c21-undecided")] += 1
+                continue
+            (ylo, yhi), old = hb
+            old_post = hb_post[1] if hb_post else None
+            in_young = ylo <= w0 < yhi
+            in_old = old is not None and old != old_post and old[0] <= w0 < old[1]
+            if in_young or in_old:
+                add_fail("C21 R-GC-1", "%s: %#x still points into the %s block a collection evacuated (stale root)" %
+                         (where, w0, "young" if in_young else "old"))
+                continue
+            stats[(c, "c21-kept")] += 1
+    # RelocFn (Relocated, U-RELOC-FN): one word-level function per call: roots that held the same
+    # word before the call hold the same word after it, and an immediate (tag 11) is unchanged
+    groups = {}
+    roots = [(cp["word"], cq["word"], where, kind) for cp, cq, where, kind in pairs]
+    roots += [(cp["word"], cq["word"], "caller root csr %d (save slot, frame %d sp+%d)" % (cp["csr"], cp["depth"], cp["off"]), "c10-saved")
+              for cp, cq in zip(e["pre"].get("c10") or [], e["post"].get("c10") or [])]
+    roots += [(w0, w1, where, "ctx") for w0, w1, where in ctx_roots]
+    for w0, w1, where, kind in roots:
+        if w0 is not None and w1 is not None:
+            stats[(c, "c21-relocfn-roots-" + kind)] += 1
+            groups.setdefault(w0, []).append((w1, where, kind))
+    for w0, after in groups.items():
+        stats[(c, "c21-relocfn-words")] += 1
+        if len({k for _, _, k in after}) > 1:
+            stats[(c, "c21-relocfn-cross-kind")] += 1
+            if collected and after[0][0] != w0:
+                stats[(c, "c21-relocfn-cross-kind-moved")] += 1
+        if len(after) > 1:
+            stats[(c, "c21-relocfn-shared")] += 1
+            if collected:
+                stats[(c, "c21-relocfn-shared-collected")] += 1
+                if after[0][0] != w0:
+                    stats[(c, "c21-relocfn-shared-moved")] += 1
+        if len({w1 for w1, _, _ in after}) > 1:
+            add_fail("C21 RelocFn", "%#x before the call became %s" %
+                     (w0, ", ".join("%#x (%s)" % (w1, where) for w1, where, _ in after)))
+        elif w0 & 3 == 3 and after[0][0] != w0:
+            add_fail("C21 RelocFn", "immediate %#x became %#x (%s)" % (w0, after[0][0], after[0][1]))
+
+C5_EXC = ("excReason", "excTrace")
+
+def c5_relocated_check(e, fields, stats, add_fail):
+    """C5 Relocated (R-GC-1) for the ctx exception fields of a collecting row: probe.py fingerprints
+    `excReason` / `excTrace` as terms at the call and at its return. Moved: the same term (counted,
+    `~` fingerprints separately: compared by kind and size only); changed: red; readable before and
+    not after: red (C21's dangling-pointer test); not moved after a collection of this process: a
+    boxed word still pointing into the evacuated block is red (stale root, as C21)."""
+    c = e["callee"]
+    pre, post = e["pre"].get("c5") or {}, e["post"].get("c5") or {}
+    collected = e["post"].get("c5_collected")
+    hb, hb_post = e["pre"].get("c5_heap"), e["post"].get("c5_heap")
+    for f in fields:
+        p5, q5 = pre.get(f), post.get(f)
+        if not p5 or not q5:
+            stats[(c, "c5-unread:" + f)] += 1
+            continue
+        w0, w1 = p5["word"], q5["word"]
+        boxed = w0 & 3 in (1, 2)
+        if collected and boxed:
+            stats[(c, "c5-boxed-collected:" + f)] += 1
+        if p5["fp"] is not None and q5["fp"] is None:
+            add_fail("C5 ctxFrame-relocatable (readable before, not after)", "%s %#x -> %#x" % (f, w0, w1))
+            continue
+        if p5["fp"] is None:
+            if w0 != w1:
+                add_fail("C5 ctxFrame-relocatable (v2: collects; not fingerprinted)", "%s %#x -> %#x" % (f, w0, w1))
+            else:
+                stats[(c, "c5-undecided:" + f)] += 1
+            continue
+        if p5["fp"] != q5["fp"]:
+            add_fail("C5 ctxFrame-relocatable (term changed)", "%s %#x -> %#x" % (f, w0, w1))
+            continue
+        if w0 != w1:
+            stats[(c, "c5-relocated:" + f)] += 1
+            if p5["fp"].endswith("~"):
+                stats[(c, "c5-relocated-weak:" + f)] += 1
+            continue
+        if collected and boxed:
+            if not hb:
+                stats[(c, "c5-undecided:" + f)] += 1
+                continue
+            (ylo, yhi), old = hb
+            old_post = hb_post[1] if hb_post else None
+            in_young = ylo <= w0 < yhi
+            in_old = old is not None and old != old_post and old[0] <= w0 < old[1]
+            if in_young or in_old:
+                add_fail("C5 ctxFrame-relocatable (stale)", "%s %#x still points into the %s block a collection evacuated" %
+                         (f, w0, "young" if in_young else "old"))
+                continue
+            stats[(c, "c5-kept:" + f)] += 1
+
 def atom_names(path):
     """The program's static atom table (`beamc_atom_table`, extracted from the executable by
     run.sh), in the three layouts `beamrt::program::read_atoms` reads: header (count, extra);
@@ -153,6 +283,34 @@ def sep_check(e, stats, add_fail):
                 add_fail("C20 Separated", "%s [%#x, %#x) overlaps %s [%#x, %#x)" % (a, a0, a1, b, b0, b1))
     if g.get("old_readable") is False:
         add_fail("C20 OffInMem", "old block [%#x, %#x) not readable" % tuple(g["old"]))
+
+def xextra_check(e, stats, add_fail):
+    """C22 (XEXTRA-PIN-PROBE, RowSat's XExtraPlaced / buffer frame): at the call and at its return
+    `ctx.x_extra + 8 * 240` is stackLo (= Process.stack_lo + 8 * CTX_X_EXTRA_COUNT, so x_extra =
+    stack_lo), and the 240 buffer words are unchanged across the call (no runtime row writes the
+    buffer, abiTable_noBuffer). Undecided without the layout or an unreadable buffer."""
+    a, b = (e.get("pre") or {}).get("xextra"), (e.get("post") or {}).get("xextra")
+    if not a or not b or a.get("stack_lo") is None or a.get("buf") is None or b.get("buf") is None:
+        stats[(e["callee"], "c22-undecided")] += 1
+        return
+    stats[(e["callee"], "c22")] += 1
+    for when, x in (("entry", a), ("return", b)):
+        if x["x_extra"] != x["stack_lo"]:
+            add_fail("C22 XExtraSep pin", "at the %s ctx.x_extra %#x, Process.stack_lo %#x" % (when, x["x_extra"], x["stack_lo"] or 0))
+    if a["buf"] != b["buf"]:
+        add_fail("C22 x_extra buffer frame", "the 240-word buffer at %#x changed across the call" % a["x_extra"])
+
+def gcroom_check(e, stats, add_fail):
+    """C23 (RowSem.gcAlloc.3): after beamrt_gc_alloc_thunk returns, heap_top + 8 * words <= heap_limit."""
+    g = (e.get("post") or {}).get("gc_room")
+    if e["callee"] != "rt.GcAlloc":
+        return
+    if not g:
+        stats[(e["callee"], "c23-undecided")] += 1
+        return
+    stats[(e["callee"], "c23")] += 1
+    if g["heap_top"] + 8 * g["words"] > g["heap_limit"]:
+        add_fail("C23 gcAlloc room", "heap_top %#x + 8 * %d > heap_limit %#x" % (g["heap_top"], g["words"], g["heap_limit"]))
 
 def admitted_builtins():
     """The admitted builtins (`mach_verify::linear::table::ADMITTED`, the runtime gate's list and
@@ -350,7 +508,14 @@ def fun_check(e, stats, fail, atoms, fun_ids, exc_error=None, funtab=None):
 
 def main():
     rows = json.load(open(sys.argv[1]))
-    evs = [json.loads(l) for l in open(sys.argv[2])]
+    # The same 65535-limb C15 operands recur across calls. Cache only large conversions,
+    # keeping the exact integer even for fields outside C15.
+    from functools import lru_cache
+    big_int = lru_cache(maxsize=8)(int)
+    def parse_int(s):
+        return big_int(s) if len(s) > 4000 else int(s)
+
+    evs = [json.loads(l, parse_int=parse_int) for l in open(sys.argv[2])]
     meta = next((e["meta"] for e in evs if "meta" in e), {})
     if not any("callee" in e for e in evs):
         print("no event recorded: the probe did not run")
@@ -514,7 +679,10 @@ def main():
                 noret[e["callee"]] += 1
                 continue
             c10_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
+            c21_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             sep_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
+            xextra_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
+            gcroom_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             c18_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             if e["callee"] in FUN_ROWS:
                 fun_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)),
@@ -531,6 +699,8 @@ def main():
         def fail(cl, msg):
             fails[(e["callee"], cl)].append((e["id"], e["site"], msg))
         sep_check(e, stats, fail)
+        xextra_check(e, stats, fail)
+        gcroom_check(e, stats, fail)
         # C1
         if row["resumes"] == "next":
             if b["rip"] != e["ra"]:
@@ -573,11 +743,15 @@ def main():
             if f in row["ctxWrites"]:
                 continue
             if cw(ca, f) != cw(cb, f):
+                if row["collects"] and f in C5_EXC:
+                    continue  # c5_relocated_check below, moved or not
                 if row["collects"] and f in relocatable:
                     fail("C5 ctxFrame-relocatable (collects; Relocated is v2)",
                          "%s %#x -> %#x" % (f, cw(ca, f), cw(cb, f)))
                 else:
                     fail("C5 ctxFrame", "%s %#x -> %#x" % (f, cw(ca, f), cw(cb, f)))
+        if row["collects"]:
+            c5_relocated_check(e, [f for f in C5_EXC if f in off and f not in row["ctxWrites"]], stats, fail)
         # C6
         if row["sem"] == "raise":
             cls, rsn = a[args[1]], a[args[2]]
@@ -683,6 +857,26 @@ def main():
         # as a non-moving witness, not a pass of the moving case.
         c10_check(e, stats, fail)
         c18_check(e, stats, fail)
+        # C21 R-GC-1: every StackSlot root of every frame, the same term after a collecting call;
+        # RelocFn over all of machRoots, the row's ctx roots included (as C8 reads them)
+        ctx_roots = []
+        if row["collects"] and ca and cb:
+            lx = (a[args[1]] >> 32) & 0xFFFF if row.get("liveXAtArity3", 0) == 3 else 0
+            croots = ["excReason", "excTrace"] + ["x%d" % i for i in range(min(lx, abi["xRegs"]))]
+            if rows.get("machRootsMinusWrites"):
+                croots = [f for f in croots if f not in row["ctxWrites"]]
+            ctx_roots = [(cw(ca, f), cw(cb, f), "ctx " + f) for f in croots]
+        c21_check(e, stats, fail, ctx_roots)
+        # ROWPRE-NONDEGENERATE (META-RT, #1873): an applyMfa call whose state meets the row's
+        # precondition (the packed key unpacks to atoms of the image, arity <= xRegs, an admitted
+        # builtin, x0..x(n-1) FullRepr) and that returned through beamc_xret: a witness on this run
+        if row["sem"] == "applyMfa" and atoms:
+            mfa, n = mfa_of(e, row, a)
+            xargs = (e["pre"].get("args") or [])[:n]
+            if (not mfa.startswith("atom#") and n <= abi["xRegs"] and mfa in admitted and len(xargs) == n
+                    and all(d and not d.get("truncated") and all(fr_allows(k[0], k[1], d["kinds"]) for k in d["kinds"]) for d in xargs)
+                    and (e["post"].get("rax_sym") or "").startswith("beamc_xret")):
+                stats[("rowpre", "witness")] += 1
         # C16 / C17: the rows' semantics (`RowSem.makeFun` / `.applyFun`), after C1-C5 / C8 / C10
         # checked their facts above
         if e["callee"] in FUN_ROWS:
@@ -723,6 +917,24 @@ def main():
     c20n = sum(v for (c, k), v in stats.items() if k == "c20")
     c20u = sum(v for (c, k), v in stats.items() if k == "c20-undecided")
     print("- C20 separation checked at %d returns (undecided %d: no layout)" % (c20n, c20u))
+    cs = lambda k: sum(v for (c, kk), v in stats.items() if kk == k)
+    print("- C22 x_extra pin and buffer frame checked at %d calls (undecided %d); C23 gcAlloc room checked at %d returns (undecided %d)" %
+          (cs("c22"), cs("c22-undecided"), cs("c23"), cs("c23-undecided")))
+    c21 = lambda k: sum(v for (c, kk), v in stats.items() if kk == k)
+    print("- C21 roots checked: stack slots %d (at a call that collected %d), CSR roots held in their register %d (at a call that collected %d); moved %d, kept outside the evacuated block %d, undecided %d; raw heap pointers / match bases not compared %d; calls whose frame chain went past %d frames (deeper roots not checked) %d" %
+          (c21("c21-slots"), c21("c21-slots-collected"), c21("c21-regs"), c21("c21-regs-collected"), c21("c21-moved"), c21("c21-kept"), c21("c21-undecided"), c21("c21-other"), 4096, c21("c21-truncated")))
+    print("- C21 RelocFn (U-RELOC-FN): roots grouped: stack slots %d, CSRs in their register %d, CSRs in a save slot %d, ctx (excReason / excTrace / live x) %d; distinct root words before a call %d, of them held by more than one root %d (at a call that collected %d, moved by it %d), held by roots of more than one kind %d (moved by a collection %d)" %
+          (c21("c21-relocfn-roots-c21-slots"), c21("c21-relocfn-roots-c21-regs"), c21("c21-relocfn-roots-c10-saved"), c21("c21-relocfn-roots-ctx"),
+           c21("c21-relocfn-words"), c21("c21-relocfn-shared"), c21("c21-relocfn-shared-collected"), c21("c21-relocfn-shared-moved"),
+           c21("c21-relocfn-cross-kind"), c21("c21-relocfn-cross-kind-moved")))
+    c5k = lambda c, k, f: stats[(c, "c5-%s:%s" % (k, f))]
+    c5c = sorted(set((c, k.split(":", 1)[1]) for (c, k) in stats if k.startswith("c5-")))
+    print("- C5 relocated ctx fields of collecting rows (term fingerprint at the call and the return): %s" %
+          ("; ".join("%s %s: boxed at a call that collected %d, moved same term %d (of them weak %d), kept outside the evacuated block %d, undecided %d, unread %d" %
+                     (c, f, c5k(c, "boxed-collected", f), c5k(c, "relocated", f), c5k(c, "relocated-weak", f),
+                      c5k(c, "kept", f), c5k(c, "undecided", f), c5k(c, "unread", f)) for c, f in c5c) or "none"))
+    print("- ROWPRE-NONDEGENERATE witnesses (applyMfa: RowSem pre holds and the call returned through beamc_xret): %d" %
+          stats[("rowpre", "witness")])
     print("- C10 restores checked %d (undecided %d, slot reused by then %d, frames left another way %d)" % (stats[("c10-restore", "n")], stats[("c10-restore", "undecided")], stats[("c10-restore", "slot reused")], abandoned))
     for c in sorted(set(k[0] for k in stats) - {"c10-restore"}):
         n = stats[(c, "events")]
@@ -804,6 +1016,68 @@ def main():
         print("- C12 exits set in fetch_signals %d (callers %s); set elsewhere %d (stack-exit %d); killed compiled processes: last entry suspends %d (of them through a builtin without a row %d), other %d, not compiled %d%s" %
               (len(c12_sets), dict(collections.Counter(c.get("caller") for c in c12_sets)), len(c12_between), stats[("c12", "stack-exit")],
                c12b["suspends"], stats[("c12", "builtin-suspends")], c12b["other"], c12b["not_compiled"], "" if susp is not None else " (C12b not checked: no RT_ENTRIES in table.rs)"))
+    # The per-row exit clause (R-RT-FETCH, Front C's NO-EXIT-SIGNAL lift, 12-18 12:58), A1: a call
+    # of a certified runtime entry (Yield, Raise, ApplyMfaPacked) entered with no pending exit
+    # that returns to compiled code returns with no pending exit. Yield: the scheduler's
+    # `prepare_slice` fetches the signals and finalizes a process with an exit pending. Raise
+    # fetches nothing. ApplyMfaPacked: for the admitted builtins only (none of them fetches
+    # signals, R-RT-ROW-DATA's fetch_local reading; a trapping BIF returns BLOCK to the scheduler,
+    # whose `prepare_slice` fetches and finalizes); `collect_at_call` fetches nothing, so
+    # `resolve_mfa_impl`'s pending check stops only an exit pending at the entry, outside A1.
+    # Known counterexample, not admitted: erlang:suspend_process/2 fetches signals (`bif.rs`
+    # `suspend_process`) and can return to compiled code with an exit pending; the probe checks
+    # every call, so a corpus that reaches it turns A1 red, as it should. A2, observed only:
+    # RecvPeek's fast path may return with an exit pending (`asm_ctx.rs`; not a certified row).
+    # `PendingExit` is #[repr(u8)] with None = NO_PENDING_EXIT = 0 (process.rs): the first byte
+    # decides; the payload bytes of None are whatever the field last held
+    def pending(h):
+        return None if h is None else h[:2] != "00"
+    EXIT_ROWS = ("rt.Yield", "rt.Raise", "thunk.applyMfaPacked")
+    xc = collections.Counter()
+    for e in evs:
+        c = e["callee"]
+        pre = pending(e["pre"].get("pe"))
+        if c in EXIT_ROWS:
+            if pre is None:
+                xc[(c, "unread")] += 1
+            elif pre:
+                xc[(c, "entered-pending")] += 1
+            elif e["post"] is None:
+                xc[(c, "ended-in-call")] += 1
+            elif pending(e["post"].get("pe")) is None:
+                xc[(c, "unread")] += 1
+            elif pending(e["post"]["pe"]):
+                fails[("exit", "A1 exit pending at the return")].append(
+                    (e["id"], e.get("site", ""), "%s: no pending exit at the entry, %s at the return" % (c, e["post"]["pe"])))
+            else:
+                xc[(c, "checked")] += 1
+        elif "RecvPeek" in c and e["post"] is not None and pending(e["post"].get("pe")):
+            xc[(c, "returned-pending")] += 1
+    # the kill samples A1 relies on: an exit fetch_signals set during a call of the row (C12's
+    # record: the process's last runtime entry is the row's thunk) and the process's last call
+    # event is of that row and did not return (the process ended inside it)
+    # (the packed thunk resolves through the ApplyMfa helper, the last entry C12 records for it)
+    ROW_KEY = {"rt.Yield": ("Yield",), "thunk.applyMfaPacked": ("ApplyMfaPacked", "ApplyMfa"), "rt.Raise": ("Raise",)}
+    last_ev = {}
+    for e in evs:
+        pid = e["pre"].get("pid")
+        if pid is not None and (pid not in last_ev or e["id"] > last_ev[pid]["id"]):
+            last_ev[pid] = e
+    for cs in c12_sets:
+        e = last_ev.get(cs.get("pid"))
+        if e is not None and e["callee"] in EXIT_ROWS and cs.get("last_entry") in ROW_KEY[e["callee"]] and e["post"] is None:
+            xc[(e["callee"], "killed-in-call")] += 1
+    if not any(e["pre"].get("pe") is not None for e in evs):
+        print("- exit clause A1 not checked: no pending_exit read (the layout lacks it)")
+    else:
+        print("- exit clause A1 (Yield / Raise / ApplyMfaPacked entered with no pending exit, returned with none): %s; A2 RecvPeek returned with an exit pending (observed): %d" %
+              ("; ".join("%s checked %d, ended in the call %d (of them an exit fetch_signals set inside that call %d), entered with an exit pending %d, unread %d" %
+                         (c, xc[(c, "checked")], xc[(c, "ended-in-call")], xc[(c, "killed-in-call")], xc[(c, "entered-pending")], xc[(c, "unread")]) for c in EXIT_ROWS),
+               sum(v for (c, k), v in xc.items() if k == "returned-pending")))
+    for k in sorted(k for k in fails if k[0] == "exit"):
+        print("## exit / %s: %d" % (k[1], len(fails[k])))
+        for eid, site, msg in fails[k][:maxp]:
+            print("  #%s %s" % (eid, msg))
     for k in sorted(k for k in fails if k[0] == "c12"):
         print("## c12 / %s: %d" % (k[1], len(fails[k])))
         for eid, site, msg in fails[k][:maxp]:

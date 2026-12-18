@@ -10935,34 +10935,78 @@ def mach_verify.linear.table.admitted_row
     else ok false
   else ok false
 
+/-- [beamc_core::mach_verify::linear::table::FP_WORLD]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.FP_WORLD : Std.U8 := 1#u8
+
 /-- [beamc_core::mach_verify::linear::table::ADMITTED]
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def mach_verify.linear.table.ADMITTED
-  : Array mach_verify.linear.table.Admitted 5#usize :=
-  Array.make 5#usize [
+  : Array mach_verify.linear.table.Admitted 6#usize :=
+  Array.make 6#usize [
     ({
        module := (toStr "erlang"),
        function := (toStr "get_module_info"),
-       arity := 1#usize
+       arity := 1#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
      } : mach_verify.linear.table.Admitted),
     ({
        module := (toStr "erlang"),
        function := (toStr "get_module_info"),
-       arity := 2#usize
+       arity := 2#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
      } : mach_verify.linear.table.Admitted),
     ({
        module := (toStr "erlang"),
        function := (toStr "display"),
-       arity := 1#usize
+       arity := 1#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
      } : mach_verify.linear.table.Admitted),
-    ({ module := (toStr "erlang"), function := (toStr "halt"), arity := 2#usize
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "halt"),
+       arity := 2#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
      } : mach_verify.linear.table.Admitted),
     ({
        module := (toStr "erlang"),
        function := (toStr "load_nif"),
-       arity := 2#usize
+       arity := 2#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "nif_error"),
+       arity := 1#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
      } : mach_verify.linear.table.Admitted)
     ]
 
@@ -10979,7 +11023,7 @@ def mach_verify.linear.table.admitted_at
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
     Visibility: public -/
 @[global_simps, irreducible]
-def mach_verify.linear.table.ADMITTED_COUNT : Std.Usize := 5#usize
+def mach_verify.linear.table.ADMITTED_COUNT : Std.Usize := 6#usize
 
 /-- [beamc_core::mach_verify::linear::table::f0_builtin]: loop 0:
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'

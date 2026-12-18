@@ -321,7 +321,27 @@ fn src_paths(ar: &mut Arena, cx: &SrcCtx, s: u32, want: Option<u32>) -> Vec<SrcP
             };
             match next {
                 None => {
-                    if want.is_none() {
+                    // SELF-TAIL-ENTRY (checker `self_tail_entry`): a direct tail call to the
+                    // running function with one argument per entry parameter is the edge to
+                    // block 0, so the path ends at the entry cut, not at an exit.
+                    let self_tail = match &blk.term {
+                        SsaTerm::TailCallDirect { callee, args } => {
+                            callee.0 == f.id.0 && !f.blocks.is_empty() && args.len() == f.blocks[0].params.len()
+                        }
+                        _ => false,
+                    };
+                    if self_tail {
+                        if want == Some(0) && cx.is_cut_block[0] {
+                            out.push(SrcPath {
+                                blocks: bl,
+                                arms: ar2,
+                                end: PathEnd::Block(0),
+                                decisions: Vec::new(),
+                                barrier_rows: Vec::new(),
+                                derive: Vec::new(),
+                            });
+                        }
+                    } else if want.is_none() {
                         out.push(SrcPath {
                             blocks: bl,
                             arms: ar2,
@@ -350,6 +370,18 @@ fn src_paths(ar: &mut Arena, cx: &SrcCtx, s: u32, want: Option<u32>) -> Vec<SrcP
                 }
             }
         }
+    }
+    // A stutter: the target reaches the cut of the start block itself with no SSA step (the
+    // entry's prologue into block 0's label).
+    if want == Some(s) {
+        out.push(SrcPath {
+            blocks: Vec::new(),
+            arms: Vec::new(),
+            end: PathEnd::Block(s),
+            decisions: Vec::new(),
+            barrier_rows: Vec::new(),
+            derive: Vec::new(),
+        });
     }
     for p in out.iter_mut() {
         annotate(ar, f, p);
@@ -723,6 +755,19 @@ fn contract(mach_locs: Vec<(MachLoc, LocMeaning)>) -> ContractExt {
     }
 }
 
+/// The SSA block each cut starts, checked against the function: one block per cut label and
+/// every block inside the function. Cut ids are not block indices (`segprod` gives block 0's
+/// label after the prologue its own cut id), so everything per cut is indexed by these blocks.
+/// A producer output that breaks this is an `Err` (no certificate), never a panic.
+fn cut_start_blocks(cut_labels: &[u32], cut_blocks: &[u32], nb: usize) -> R<Vec<u32>> {
+    if cut_blocks.len() != cut_labels.len() {
+        return Err("cut-blocks-len".into());
+    }
+    if cut_blocks.iter().any(|&b| (b as usize) >= nb) {
+        return Err("cut-block-out-of-range".into());
+    }
+    Ok(cut_blocks.to_vec())
+}
 
 /// The certificate for function `fi` of `low`, whose selected code is `mf`: `Ok(cert)` when
 /// `check_mach` accepts it on the segments `segprod::produce` makes of `mf` (the segments core
@@ -747,11 +792,13 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
     let out = beamc_core::mach_verify::segprod::produce(&mut ar, mf, Target::LinuxX86_64, nb, sigs, &low.atom_table)
         .map_err(|c| String::from(beamc_core::mach_verify::segprod::err_name(c)))?;
     let cut_labels = out.cut_labels;
-    for &l in &cut_labels {
-        if (l as usize) < nb {
-            is_cut_block[l as usize] = true;
-        }
+    // The SSA block each cut starts (the entry and block 0's label after the prologue both
+    // start block 0).
+    let cut_blocks = cut_start_blocks(&cut_labels, &out.cut_blocks, nb)?;
+    for &b in &cut_blocks {
+        is_cut_block[b as usize] = true;
     }
+    let block_of_cut = |c: u32| -> Option<u32> { cut_labels.iter().position(|&x| x == c).map(|i| cut_blocks[i]) };
     let segs = out.segs;
     let exc_sets = out.exc_branches;
     // Contracts.
@@ -773,7 +820,7 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
     for i in 0..f.blocks[0].params.len() {
         arg_locs.push(arg_loc(&ri, i)?);
     }
-    for &l in &cut_labels {
+    for (ci, &l) in cut_labels.iter().enumerate() {
         let mut ml: Vec<(MachLoc, LocMeaning)> = Vec::new();
         if l == 0 {
             for (j, prm) in f.blocks[0].params.iter().enumerate() {
@@ -795,7 +842,7 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
                 }
             }
         } else {
-            for &v in &live[l as usize] {
+            for &v in &live[cut_blocks[ci] as usize] {
                 match loc_of(v) {
                     Some(m) => ml.push((
                         m,
@@ -826,7 +873,7 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
     // cut may read it from either. Found by walking every target path from the current
     // contracts and intersecting, to a fixpoint (a few rounds).
     let tps_all: Vec<Vec<TgtPath>> = segs.iter().map(tgt_paths).collect::<R<Vec<_>>>()?;
-    let root = same_value_roots(f, &cx_cut_blocks(f, &cut_labels));
+    let root = same_value_roots(f, &cx_cut_blocks(f, &cut_blocks));
     let base: Vec<Vec<(MachLoc, LocMeaning)>> =
         contracts.iter().map(|c| c.mach_locs.clone()).collect();
     let walk_abi = beamc_core::certcheck_mach::cut_abi(Target::LinuxX86_64, &low.atom_table, mf.frame_size, f.blocks[0].params.len(), mf.saved_csr_mask);
@@ -873,10 +920,12 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
                     Some(i) => i,
                     None => continue,
                 };
-                // Values of the start contract that are live into `t` and not its parameters.
-                let tparams: Vec<u32> = f.blocks[t as usize].params.iter().map(|p| p.0).collect();
+                // Values of the start contract that are live into `t`'s block and not its
+                // parameters.
+                let tb = cut_blocks[ti] as usize;
+                let tparams: Vec<u32> = f.blocks[tb].params.iter().map(|p| p.0).collect();
                 let mut here: Vec<(u32, Vec<MachLoc>)> = Vec::new();
-                for &tu in &live[t as usize] {
+                for &tu in &live[tb] {
                     if tparams.contains(&tu) {
                         continue;
                     }
@@ -1042,7 +1091,7 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
         return Err("args-beyond-x-regs".into());
     }
     let abi = beamc_core::certcheck_mach::cut_abi(Target::LinuxX86_64, &low.atom_table, mf.frame_size, np, mf.saved_csr_mask);
-    let cuts: Vec<(u32, u32)> = cut_labels.iter().map(|&l| (l, l)).collect();
+    let cuts: Vec<(u32, u32)> = cut_labels.iter().copied().zip(cut_blocks.iter().copied()).collect();
     let inv: Vec<CutInv> = cuts
         .iter()
         .map(|_| CutInv {
@@ -1050,7 +1099,9 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
             facts: Vec::new(),
         })
         .collect();
-    let cut_rank = vec![0u32; cuts.len()];
+    // The entry ranks above every other cut: its segment may end at block 0's label after the
+    // prologue with no SSA step (a stutter), which the rank rule allows only downwards.
+    let cut_rank: Vec<u32> = cut_labels.iter().map(|&l| if l == 0 { 1 } else { 0 }).collect();
     let cx = SrcCtx { f, is_cut_block };
     let mut all_pc = Vec::new();
     let mut all_px = Vec::new();
@@ -1060,7 +1111,10 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
         let tps = tps_all[ci].clone();
         for tp in tps {
             let want = match segs[ci].ends.iter().find(|e| e.0 == tp.end).map(|e| &e.1) {
-                Some(SegEnd::Edge { block, .. }) => Some(*block),
+                Some(SegEnd::Edge { block, .. }) => match block_of_cut(*block) {
+                    Some(b) => Some(b),
+                    None => return Err("edge-to-unknown-cut".into()),
+                },
                 Some(_) => None,
                 None => return Err("end-not-listed".into()),
             };
@@ -1098,7 +1152,7 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
                 .lits
                 .iter()
                 .any(|&(st, pol)| pol && exc_sets[ci].contains(&st));
-            let cands = src_paths(&mut ar, &cx, l, want);
+            let cands = src_paths(&mut ar, &cx, cut_blocks[ci], want);
             if cands.is_empty() {
                 failures.push((exc_path, None, want.is_some()));
                 continue;
@@ -1388,4 +1442,26 @@ pub fn cut_certs(low: &LowProgram, mach: &PhysMachProgram, vals: &[Vec<beamc_cor
         }
     }
     (certs, why)
+}
+
+#[cfg(test)]
+mod cut_start_blocks_tests {
+    use super::cut_start_blocks;
+
+    /// hello88's shape: a cut id (19) past the block count (7) names block 3; everything per
+    /// cut must use block 3, not 19.
+    #[test]
+    fn cut_ids_are_not_block_indices() {
+        assert_eq!(cut_start_blocks(&[0, 19], &[0, 3], 7).unwrap(), vec![0, 3]);
+    }
+
+    #[test]
+    fn block_out_of_range_is_an_error_not_a_panic() {
+        assert!(cut_start_blocks(&[0, 19], &[0, 19], 7).is_err());
+    }
+
+    #[test]
+    fn one_block_per_cut() {
+        assert!(cut_start_blocks(&[0, 19], &[0], 7).is_err());
+    }
 }

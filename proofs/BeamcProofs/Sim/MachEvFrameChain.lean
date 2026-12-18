@@ -87,16 +87,26 @@ def ChainHere (arch : Arch) (prog : Prog) (tbl : AbiTable W) (rows : Nat → Opt
     (tbl.row c).collects = true → GcChain arch prog rows (nextNonLabel ops s.m.pc) s ∧
       RootsInStack arch prog s ∧ CurRootsInStack arch prog (nextNonLabel ops s.m.pc) s
 
+/-- **At a runtime call ahead, the state is in the called row's domain** (`RowSem.pre`,
+`THUNK-RETURN-ROWPRE`), looking past `Label`s as `ChainHere`. The second hop gives it where it
+gives `ChainHere` (K2); `rtSite_plan` hands it to `THUNK-RETURN`. -/
+def PreHere (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W) (s : State W) : Prop :=
+  s.outcome = .running →
+  ∀ ops, prog.funcs[s.func]? = some ops → ∀ c, tbl.calleeAt prog s.func (nextNonLabel ops s.m.pc) = some c →
+    (tbl.row c).sem.pre arch abi prog s
+
 /-- The off-heap words and the binaries are in machine memory (`OffInMem`, `BinsInMem`): what the
 return landing reads (`ReturnLandingX86.repr` / `exitSound`). The second hop gives it on its
 related states (P1 `w` with V2 `reach_mem`), like `LandingVal`. -/
 def InMem (prog : Prog) (s : State W) : Prop := OffInMem prog s ∧ BinsInMem s
 
 /-- **The first hop's guard**: the second hop's `GuardL`, the collector's walk at collecting
-runtime calls, and the heap the landing reads in memory. -/
+runtime calls, the called row's domain at runtime calls (`PreHere`, `THUNK-RETURN-ROWPRE`), and the
+heap the landing reads in memory. -/
 def GuardLC (arch : Arch) (mabi : Abi) (prog : Prog) (tbl : AbiTable W)
     (rows : Nat → Option (Nat × List FLoc)) (s : State W) : Prop :=
-  GuardL arch mabi prog tbl s ∧ (ChainHere arch prog tbl rows s ∧ InMem prog s)
+  GuardL arch mabi prog tbl s ∧
+    (ChainHere arch prog tbl rows s ∧ PreHere arch mabi prog tbl s ∧ InMem prog s)
 
 /-- A `Label` step keeps `ChainHere` (only the pc moves). -/
 theorem ChainHere.label {arch : Arch} {prog : Prog} {tbl : AbiTable W}
@@ -108,5 +118,21 @@ theorem ChainHere.label {arch : Arch} {prog : Prog} {tbl : AbiTable W}
   simp only [MState.adv] at hc ⊢
   rw [nextNonLabel_label hop] at hc ⊢
   exact ch run ops hf c hc hcol
+
+/-- `RowSem.pre` reads no pc: it is the same after the pc moves on. -/
+theorem RowSem.pre_adv {arch : Arch} {abi : Abi} {prog : Prog} (sem : RowSem) (ms : State W) :
+    sem.pre arch abi prog { ms with m := ms.m.adv } ↔ sem.pre arch abi prog ms := by
+  cases sem <;> exact Iff.rfl
+
+/-- `PreHere` survives a `Label` (the op ahead and every word `RowSem.pre` reads are the same). -/
+theorem PreHere.label {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W} {ms : State W}
+    {ops : List mach.MachOp} {l : Std.U32}
+    (hf : prog.funcs[ms.func]? = some ops) (hop : ops[ms.m.pc]? = some (.Label l))
+    (ph : PreHere arch abi prog tbl ms) : PreHere arch abi prog tbl { ms with m := ms.m.adv } := by
+  intro run ops' hf' c hc
+  rw [hf] at hf'; cases hf'
+  simp only [MState.adv] at hc
+  rw [nextNonLabel_label hop] at hc
+  exact (RowSem.pre_adv _ ms).mpr (ph run ops hf c hc)
 
 end BeamcProofs.Sim.MachEv

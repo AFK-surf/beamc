@@ -84,6 +84,10 @@ structure StepPrem (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads)
   branch : ∀ cond th el, stp.kind = .Branch cond th el → ∀ c ar1 st1,
     certcheck_mach.subst x.1 x.2.1 cond = ok (c, ar1, st1) →
     ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → BeamcProofs.CertCheck.Region.RegionFacts Zn E ρ x'.2.1
+  /-- The `B_BIFCMP` epoch boundary (BIFCMP-FLOAT-NOT-BARRIER): the writes, then a new epoch with
+  no memory facts (`E2-T13`; open, with the barrier walk). -/
+  bifcmp : ∀ imm args ro, stp.kind = .Barrier mach_verify.segprod.B_BIFCMP imm args ro →
+    CohAt Zn R' hv lits (pair x')
   /-- The zones stay outside a collection (a collection's are the machine's after it, `GcMach`). -/
   zn : (∀ k ro ke rm, stp.kind ≠ .Gc k ro ke rm) → Zn' = Zn
   /-- **VIEW-PIN** outside a collection: the machine's heap view only grows (no write meets it:
@@ -123,7 +127,7 @@ theorem cohAt_iter {R R' : Reads} {s : opt_verify.seg.Segment} {choices : Slice 
   exact cohAt_step R R' s choices stp h p.hstp c fa p.sia p.nnv p.nobad p.eff p.swf p.keep p.failR
     p.branch (fun k ro ke rm hk => BeamcProofs.CertCheck.WalkGcStep.cohAt_applyGc R R'
       (BeamcProofs.CertCheck.WalkGcStep.iter_applyGc s choices stp h p.hstp p.nobad hk) c fa p.nnv
-      p.sia (p.gc k ro ke rm hk)) p.zn p.vle p.bmt
+      p.sia (p.gc k ro ke rm hk)) p.bifcmp p.zn p.vle p.bmt
 
 /-- One iteration only grows the arena. -/
 theorem grow_iter {R R' : Reads} {s : opt_verify.seg.Segment} {choices : Slice U32}

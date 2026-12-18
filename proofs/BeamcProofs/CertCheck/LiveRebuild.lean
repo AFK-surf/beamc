@@ -92,6 +92,11 @@ theorem mem_read_reach {ar ar1 T : Arena} {st st2 : MState} {addr : U32} {wd : U
   · -- a NIF bitmap word: refused (`NONE`)
     okc h
     exact absurd rfl hne
+  obtain ⟨rl, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · -- a word the runtime may have left in the address: refused (`NONE`, BITMAP-RT-LEAK)
+    okc h
+    exact absurd rfl hne
   obtain ⟨out, dn, hloop, h⟩ := bind2 h
   have post := BeamcProofs.CertCheck.MemRead.mem_read_loop_spec hloop
   split at h

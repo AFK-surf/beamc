@@ -49,7 +49,8 @@ theorem x86BootState_machBoot {World : Type} {st : Stages} {literals : Mem} {ipr
     MachBoot ⟨Arch.x86, Sim.F0.AbiWitness.abiReal, iprog, ithunk, iunpack, iexport⟩ st call process
       (x86BootState Sim.F0.AbiWitness.abiReal iprog g x proc lo top) where
   init := ⟨g, hmf, x86BootState_init core limit16 landing lits bins⟩
-  argsRepr := x86BootState_args core lits hpar.symm (by rw [hpar]; exact hfit) (by decide)
+  argsRepr := argWord_of_regs hfit
+    (x86BootState_args core lits hpar.symm (by rw [hpar]; exact hfit) (by decide))
   world := core.world
   mailbox := x86BootState_mailbox core lits
 
@@ -155,6 +156,6 @@ theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image} {code : List Std.U
       (x86_related_starts (x86Cover (start := fun _ _ => true) (X86Inv _ iprog _ model.runtime)
         (fun ha e => X86Inv.step ha e)
         (x86RunningPlan quiet (fun _ => rfl) rfl D P F hthunk noExit (x86Restart D) leaSym)
-        quiet land (fun c => c.2) (fun _ => rfl) noSite F.trapNoSite) (fun _ => rfl) hq
+        quiet land (fun c => c.2.2) (fun _ => rfl) noSite F.trapNoSite) (fun _ => rfl) hq
         rel guarded)
 end BeamcProofs.Top.General

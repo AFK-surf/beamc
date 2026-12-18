@@ -659,11 +659,15 @@ fn f0_builtin_matches_the_list() {
         ("erlang", "system_flag", 3),
         ("erlang", "load_module", 2),
         ("erlang", "prepare_loading", 2),
+        ("erlang", "nif_error", 0),
+        ("erlang", "nif_error", 2),
+        ("erlang", "nif_erro", 1),
+        ("ets", "nif_error", 1),
     ];
     for (m, f, a) in near {
         assert!(!f0_builtin(m, f, a), "{m}:{f}/{a}");
     }
-    assert_eq!(ADMITTED.len(), 5);
+    assert_eq!(ADMITTED.len(), 6);
 }
 
 /// Every F0 builtin is an OTP 29 BIF (`erlang:is_builtin/3`, `ssa::bifs::BIFS`): a name the
@@ -1698,4 +1702,165 @@ fn push_u64_matches_display() {
         crate::beam::reader::push_u64(&mut s, n);
         assert_eq!(s, alloc::format!("{n}"));
     }
+}
+
+/// `table::RT_ENTRIES` is exactly `MachEv.entryOf` in the Lean model, row by row: key, kind,
+/// footprint, collects, ctx writes, suspends, may-exit (`admitted` is the certified build's
+/// column: no counterpart in `MachEv`; `EncodeVerify.Relocs.CertifiedRtName` reads it from the
+/// extracted table, and `certifiedRtName_three` fixes it to Yield / Raise / ApplyMfaPacked).
+#[test]
+fn rt_entries_match_the_lean_table() {
+    use super::table::*;
+    use crate::abi_names::native_thunk::NativeThunk as T;
+    let text = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../proofs/BeamcProofs/Sim/MachEv.lean"
+    ));
+    let start = text.find("def entryOf : Callee → Option RtEntry").expect("entryOf definition");
+    let body = &text[start..];
+    let body = &body[..body.find("\n\n").expect("end of entryOf")];
+    let key = |k: &str| match k {
+        ".rt .Yield" => T::Yield,
+        ".rt .GcAlloc" => T::GcAlloc,
+        ".rt .Raise" => T::Raise,
+        ".thunk .bifDirect" => T::CallBifDirect,
+        ".thunk .applyMfaPacked" => T::ApplyMfaPacked,
+        ".grow" => T::GrowStack,
+        ".rt .MakeFun" => T::MakeFun,
+        ".rt .ApplyFun" => T::ApplyFun,
+        ".rt .Send" => T::Send,
+        ".rt .RecvPeek" => T::RecvPeek,
+        ".thunk .recvNext" => T::RecvNext,
+        ".rt .RecvRemove" => T::RecvRemove,
+        ".rt .RecvWait" => T::RecvWait,
+        other => panic!("unknown Lean key {other:?}"),
+    };
+    let kind = |k: &str| match k {
+        ".oracleValue" => RtKind::OracleValue,
+        ".oracleXRet" => RtKind::OracleXRet,
+        ".specValue" => RtKind::SpecValue,
+        ".specBool" => RtKind::SpecBool,
+        ".specSign" => RtKind::SpecSign,
+        ".resolver" => RtKind::Resolver,
+        ".rtYield" => RtKind::RtYield,
+        ".rtRaise" => RtKind::RtRaise,
+        ".rtGcAlloc" => RtKind::RtGcAlloc,
+        ".rtGrow" => RtKind::RtGrow,
+        ".rtSend" => RtKind::RtSend,
+        ".rtRecv" => RtKind::RtRecv,
+        other => panic!("unknown Lean kind {other:?}"),
+    };
+    let footprint = |f: &str| match f {
+        "0" => 0,
+        "fpWorld" => FP_WORLD,
+        "fpProcLocal" => FP_PROC_LOCAL,
+        "fpMailbox" => FP_MAILBOX,
+        "fpWorld ||| fpMailbox" => FP_WORLD | FP_MAILBOX,
+        other => panic!("unknown Lean footprint {other:?}"),
+    };
+    let ctx = |c: &str| match c {
+        "[]" => 0,
+        "excFields" => CTX_EXC,
+        "[.stackLimit, .savedSp]" => CTX_STACK_LIMIT | CTX_SAVED_SP,
+        other => panic!("unknown Lean ctx writes {other:?}"),
+    };
+    let flag = |b: &str| match b {
+        "true" => true,
+        "false" => false,
+        other => panic!("not a Bool {other:?}"),
+    };
+    // Rows: `some ⟨key, kind, footprint, collects, ctxWrites, suspends, mayExit, admitted⟩`, possibly
+    // wrapped onto the next line.
+    let flat: String = body.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut lean = Vec::new();
+    for row in flat.split("some ⟨").skip(1) {
+        let row = &row[..row.find('⟩').expect("row end")];
+        // Split at top-level commas (the ctx list may contain commas).
+        let mut fields = Vec::new();
+        let (mut depth, mut from) = (0, 0);
+        for (i, ch) in row.char_indices() {
+            match ch {
+                '[' => depth += 1,
+                ']' => depth -= 1,
+                ',' if depth == 0 => {
+                    fields.push(row[from..i].trim());
+                    from = i + 1;
+                }
+                _ => {}
+            }
+        }
+        fields.push(row[from..].trim());
+        assert_eq!(fields.len(), 8, "row {row:?}");
+        lean.push(RtEntry {
+            key: key(fields[0]),
+            kind: kind(fields[1]),
+            footprint: footprint(fields[2]),
+            collects: flag(fields[3]),
+            ctx_writes: ctx(fields[4]),
+            suspends: flag(fields[5]),
+            may_exit: flag(fields[6]),
+            admitted: flag(fields[7]),
+            fetch_local: true,
+            args: 0,
+            results: 0,
+            result: RtResult::Own,
+            writes_heap: false,
+            fail_sentinel: None,
+            barrier: 0,
+        });
+    }
+    // Every Lean row is the Rust row of its key on the columns `MachEv` reads (not the
+    // calling-convention columns, which only the producer reads); a Rust row with no Lean row (no
+    // `MachEv` semantics yet) is not admitted.
+    let lean_cols = |e: &RtEntry| (e.key, e.kind, e.footprint, e.collects, e.ctx_writes, e.suspends, e.may_exit, e.admitted);
+    for l in lean.iter() {
+        let e = RT_ENTRIES.iter().find(|e| e.key == l.key).unwrap_or_else(|| panic!("{:?} not in Rust", l.key));
+        assert_eq!(lean_cols(e), lean_cols(l), "row {:?}", e.key);
+    }
+    for e in RT_ENTRIES.iter() {
+        if !lean.iter().any(|l| l.key == e.key) {
+            assert!(!e.admitted, "{:?} admitted without a MachEv row", e.key);
+        }
+    }
+}
+
+/// The table's own invariants (v2.1): keys are distinct; every footprint is within the certified
+/// one; a `Spec` kind does not suspend; an admitted row is one the certified templates call
+/// (today exactly `Yield`, `Raise`, `ApplyMfaPacked`).
+#[test]
+fn rt_entries_invariants() {
+    use super::table::*;
+    use crate::abi_names::native_thunk::NativeThunk as T;
+    for (i, e) in RT_ENTRIES.iter().enumerate() {
+        if e.admitted {
+            assert_eq!(e.footprint & CERTIFIED_FOOTPRINT, e.footprint, "{:?}", e.key);
+        }
+        assert!(!(e.kind.is_spec() && e.suspends), "{:?}", e.key);
+        // Calling-convention columns: an `Own` row carries none; a producer row names its
+        // barrier, does not suspend, and has at least the x-register count argument.
+        if e.result == RtResult::Own {
+            assert_eq!((e.args, e.results, e.barrier, e.fail_sentinel), (0, 0, 0, None), "{:?}", e.key);
+        } else {
+            assert!(e.barrier != 0 && !e.suspends && e.args >= 1 && e.results == 1, "{:?}", e.key);
+        }
+        for f in &RT_ENTRIES[i + 1..] {
+            assert_ne!(e.key, f.key);
+        }
+    }
+    // FETCH-LOCAL is a property of builtin requests, not of thunk rows (Front C, 12-16): `Yield`
+    // is the row that fetches signals, so it says false.
+    assert!(!RT_ENTRIES.iter().find(|e| e.key == T::Yield).unwrap().fetch_local);
+    // The builtin rows: every admitted builtin is non-suspending and fetch-local, within the
+    // certified footprint (v2.1 §4; Front C's FETCH-LOCAL), and a call's collect / suspend is
+    // the thunk's or the builtin's.
+    let packed = RT_ENTRIES.iter().find(|e| e.key == T::ApplyMfaPacked).copied().unwrap();
+    for b in ADMITTED.iter() {
+        assert!(!b.suspends, "{}:{}/{} suspends", b.module, b.function, b.arity);
+        assert!(b.fetch_local, "{}:{}/{} not fetch-local", b.module, b.function, b.arity);
+        assert_eq!(b.footprint & CERTIFIED_FOOTPRINT, b.footprint);
+        assert_eq!(call_collects(packed, *b), packed.collects || b.collects);
+        assert!(!call_suspends(packed, *b));
+    }
+    let admitted: Vec<_> = RT_ENTRIES.iter().filter(|e| e.admitted).map(|e| e.key).collect();
+    assert_eq!(admitted, [T::Yield, T::Raise, T::ApplyMfaPacked]);
 }

@@ -1480,8 +1480,8 @@ theorem Site.retained_of_soleUse_tailCallBif {runtime : Runtime World} {source t
     (hvals : ValuesExcept edit.rest exempt beforeEntry afterEntry s.frame.regs t.frame.regs)
     (hexempt : ∀ u ∈ us.val, u ≠ edit.parameter → ¬ exempt u)
     (hcallRel : ∀ vals : List FullVal,
-      step runtime source s = callExt runtime source.exports s modAtom.val funAtom.val vals .tail →
-      StrictMatchStep (step runtime source) related s (callExt runtime target.exports t modAtom.val funAtom.val vals .tail)) :
+      step runtime source s = callExt runtime source.exports source.funs s modAtom.val funAtom.val vals .tail →
+      StrictMatchStep (step runtime source) related s (callExt runtime target.exports target.funs t modAtom.val funAtom.val vals .tail)) :
     StrictMatchStep (step runtime source) related s (step runtime target t) := by
   have hnotMem : edit.parameter ∉ us.val := (hsole b blk hblk).1 us huses
   have hnotEx : ∀ u ∈ us.val, ¬ exempt u := fun u hu => hexempt u hu (fun heq => hnotMem (heq ▸ hu))
@@ -1600,8 +1600,8 @@ theorem Site.retained_of_soleUse_tailCallApply {runtime : Runtime World} {source
     (hvals : ValuesExcept edit.rest exempt beforeEntry afterEntry s.frame.regs t.frame.regs)
     (hexempt : ∀ u ∈ us.val, u ≠ edit.parameter → ¬ exempt u)
     (hcallRel : ∀ (mv fv : FullVal) (vals : List FullVal),
-      step runtime source s = apply runtime source.exports s mv fv vals .tail →
-      StrictMatchStep (step runtime source) related s (apply runtime target.exports t mv fv vals .tail)) :
+      step runtime source s = apply runtime source.exports source.funs s mv fv vals .tail →
+      StrictMatchStep (step runtime source) related s (apply runtime target.exports target.funs t mv fv vals .tail)) :
     StrictMatchStep (step runtime source) related s (step runtime target t) := by
   have hnotMem : edit.parameter ∉ us.val := (hsole b blk hblk).1 us huses
   have hnotEx : ∀ u ∈ us.val, ¬ exempt u := fun u hu => hexempt u hu (fun heq => hnotMem (heq ▸ hu))
@@ -1717,8 +1717,8 @@ theorem Site.retained_of_soleUse_tailCallDirectImport {runtime : Runtime World} 
     (hvals : ValuesExcept edit.rest exempt beforeEntry afterEntry s.frame.regs t.frame.regs)
     (hexempt : ∀ u ∈ us.val, u ≠ edit.parameter → ¬ exempt u)
     (hcallRel : ∀ vals : List FullVal,
-      step runtime source s = callExt runtime source.exports s modAtom funAtom vals .tail →
-      StrictMatchStep (step runtime source) related s (callExt runtime target.exports t modAtom funAtom vals .tail)) :
+      step runtime source s = callExt runtime source.exports source.funs s modAtom funAtom vals .tail →
+      StrictMatchStep (step runtime source) related s (callExt runtime target.exports target.funs t modAtom funAtom vals .tail)) :
     StrictMatchStep (step runtime source) related s (step runtime target t) := by
   have hnotMem : edit.parameter ∉ us.val := (hsole b blk hblk).1 us huses
   have hnotEx : ∀ u ∈ us.val, ¬ exempt u := fun u hu => hexempt u hu (fun heq => hnotMem (heq ▸ hu))
@@ -1802,14 +1802,14 @@ structure TermContinuations (runtime : Runtime World) (source target : Program)
     step runtime source s = callLocal runtime s pcS vals .tail →
     StrictMatchStep (step runtime source) related s (callLocal runtime t pcT vals .tail)
   onCallExt : ∀ (modAtom funAtom : Nat) (vals : List FullVal),
-    step runtime source s = callExt runtime source.exports s modAtom funAtom vals .tail →
-    StrictMatchStep (step runtime source) related s (callExt runtime target.exports t modAtom funAtom vals .tail)
+    step runtime source s = callExt runtime source.exports source.funs s modAtom funAtom vals .tail →
+    StrictMatchStep (step runtime source) related s (callExt runtime target.exports target.funs t modAtom funAtom vals .tail)
   onCallFun : ∀ (fv : FullVal) (vals : List FullVal),
     step runtime source s = callFun runtime source.exports source.funs s fv vals .tail →
     StrictMatchStep (step runtime source) related s (callFun runtime target.exports target.funs t fv vals .tail)
   onCallApply : ∀ (mv fv : FullVal) (vals : List FullVal),
-    step runtime source s = apply runtime source.exports s mv fv vals .tail →
-    StrictMatchStep (step runtime source) related s (apply runtime target.exports t mv fv vals .tail)
+    step runtime source s = apply runtime source.exports source.funs s mv fv vals .tail →
+    StrictMatchStep (step runtime source) related s (apply runtime target.exports target.funs t mv fv vals .tail)
 
 /-- **Unified Constructive `Site.retained_of_soleUse_term` Dispatcher (100% of `CoreToFullSsa.term`):**
 Dispatches EVERY `ssa.SsaTerm` constructor accepted by `CoreToFullSsa.term` — `Return`, `Jump`,
@@ -2204,18 +2204,18 @@ structure ControlInstrContinuations (runtime : Runtime World) (source target : P
       (callLocal runtime t pcT vals (.keepMany (dsts.map (CoreToFullSsa.slot afterEntry))))
   onCallExtKeepMany : ∀ (modAtom funAtom : Nat) (dsts : List ssa.ValId) (vals : List FullVal),
     InstrDests ins dsts →
-    step runtime source s = callExt runtime source.exports s modAtom funAtom vals
+    step runtime source s = callExt runtime source.exports source.funs s modAtom funAtom vals
       (.keepMany (dsts.map (CoreToFullSsa.slot beforeEntry))) →
-    step runtime target t = callExt runtime target.exports t modAtom funAtom vals
+    step runtime target t = callExt runtime target.exports target.funs t modAtom funAtom vals
       (.keepMany (dsts.map (CoreToFullSsa.slot afterEntry))) →
     StrictMatchStep (step runtime source) related s
-      (callExt runtime target.exports t modAtom funAtom vals (.keepMany (dsts.map (CoreToFullSsa.slot afterEntry))))
+      (callExt runtime target.exports target.funs t modAtom funAtom vals (.keepMany (dsts.map (CoreToFullSsa.slot afterEntry))))
   onCallExtKeep : ∀ (modAtom funAtom : Nat) (dst : ssa.ValId) (vals : List FullVal),
     InstrDests ins [dst] →
-    step runtime source s = callExt runtime source.exports s modAtom funAtom vals (.keep (CoreToFullSsa.slot beforeEntry dst)) →
-    step runtime target t = callExt runtime target.exports t modAtom funAtom vals (.keep (CoreToFullSsa.slot afterEntry dst)) →
+    step runtime source s = callExt runtime source.exports source.funs s modAtom funAtom vals (.keep (CoreToFullSsa.slot beforeEntry dst)) →
+    step runtime target t = callExt runtime target.exports target.funs t modAtom funAtom vals (.keep (CoreToFullSsa.slot afterEntry dst)) →
     StrictMatchStep (step runtime source) related s
-      (callExt runtime target.exports t modAtom funAtom vals (.keep (CoreToFullSsa.slot afterEntry dst)))
+      (callExt runtime target.exports target.funs t modAtom funAtom vals (.keep (CoreToFullSsa.slot afterEntry dst)))
   onCallFunKeep : ∀ (dst : ssa.ValId) (fv : FullVal) (vals : List FullVal),
     InstrDests ins [dst] →
     step runtime source s = callFun runtime source.exports source.funs s fv vals (.keep (CoreToFullSsa.slot beforeEntry dst)) →
@@ -2224,10 +2224,10 @@ structure ControlInstrContinuations (runtime : Runtime World) (source target : P
       (callFun runtime target.exports target.funs t fv vals (.keep (CoreToFullSsa.slot afterEntry dst)))
   onCallApplyKeep : ∀ (dst : ssa.ValId) (mv fv : FullVal) (vals : List FullVal),
     InstrDests ins [dst] →
-    step runtime source s = apply runtime source.exports s mv fv vals (.keep (CoreToFullSsa.slot beforeEntry dst)) →
-    step runtime target t = apply runtime target.exports t mv fv vals (.keep (CoreToFullSsa.slot afterEntry dst)) →
+    step runtime source s = apply runtime source.exports source.funs s mv fv vals (.keep (CoreToFullSsa.slot beforeEntry dst)) →
+    step runtime target t = apply runtime target.exports target.funs t mv fv vals (.keep (CoreToFullSsa.slot afterEntry dst)) →
     StrictMatchStep (step runtime source) related s
-      (apply runtime target.exports t mv fv vals (.keep (CoreToFullSsa.slot afterEntry dst)))
+      (apply runtime target.exports target.funs t mv fv vals (.keep (CoreToFullSsa.slot afterEntry dst)))
   onRedsCheck : ∀ (cost : Nat),
     (∃ c : U32, ins = .RedsCheck c ∧ c.val = cost) →
     step runtime source s =
@@ -5101,20 +5101,20 @@ theorem hoistStateRel_retainedTerm_site {runtime : Runtime World} {source target
         (HoistStateRel edit baseBefore baseAfter entryBlkS.params.val entryBlkT.params.val extLayout)
         s (callLocal runtime t pcT vals .tail))
     (honCallExt : ∀ (modAtom funAtom : Nat) (vals : List FullVal),
-      step runtime source s = callExt runtime source.exports s modAtom funAtom vals .tail →
+      step runtime source s = callExt runtime source.exports source.funs s modAtom funAtom vals .tail →
       StrictMatchStep (step runtime source)
         (HoistStateRel edit baseBefore baseAfter entryBlkS.params.val entryBlkT.params.val extLayout)
-        s (callExt runtime target.exports t modAtom funAtom vals .tail))
+        s (callExt runtime target.exports target.funs t modAtom funAtom vals .tail))
     (honCallFun : ∀ (fv : FullVal) (vals : List FullVal),
       step runtime source s = callFun runtime source.exports source.funs s fv vals .tail →
       StrictMatchStep (step runtime source)
         (HoistStateRel edit baseBefore baseAfter entryBlkS.params.val entryBlkT.params.val extLayout)
         s (callFun runtime target.exports target.funs t fv vals .tail))
     (honCallApply : ∀ (mv fv : FullVal) (vals : List FullVal),
-      step runtime source s = apply runtime source.exports s mv fv vals .tail →
+      step runtime source s = apply runtime source.exports source.funs s mv fv vals .tail →
       StrictMatchStep (step runtime source)
         (HoistStateRel edit baseBefore baseAfter entryBlkS.params.val entryBlkT.params.val extLayout)
-        s (apply runtime target.exports t mv fv vals .tail)) :
+        s (apply runtime target.exports target.funs t mv fv vals .tail)) :
     WholeFunctionSite runtime source target edit hsole
       (HoistStateRel edit baseBefore baseAfter entryBlkS.params.val entryBlkT.params.val extLayout) s t := by
   have hcodeS : CoreToFullSsa.codeAt source s = some (.control ftS) := by

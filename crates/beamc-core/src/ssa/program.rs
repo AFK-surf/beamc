@@ -1220,9 +1220,10 @@ fn assemble_program(
 /// `test_heap` 16, `return` 19, `jump` 61, `move` 64, `call_ext_only` 78, `line` 153
 /// (`LiftAdmit.admittedSpecs`), and the FunT switch's `call_fun` 75, `make_fun3` 171, `call_fun2` 178
 /// (`apply` 112 / `apply_last` 113 stay out until APPLY-CALLEE-AGREE; `is_function` 77 /
-/// `is_function2` 115 with the tests family, FUNT-ISFUNCTION-77-115).
+/// `is_function2` 115 with the tests family, FUNT-ISFUNCTION-77-115), and `swap` 169 between two x registers
+/// (`LiftAdmit.specSwap`; a y operand waits for the frame family).
 /// Widening it means adding an opcode here only after its entry of the admission table is proved.
-pub const CERTIFIED_OPCODES: [u16; 15] = [1, 2, 3, 4, 5, 6, 16, 19, 61, 64, 75, 78, 153, 171, 178];
+pub const CERTIFIED_OPCODES: [u16; 20] = [1, 2, 3, 4, 5, 6, 12, 13, 16, 18, 19, 61, 64, 75, 78, 153, 169, 171, 172, 178];
 
 fn opcode_allowed(op: u16) -> bool {
     let mut found = false;
@@ -1239,6 +1240,18 @@ fn opcode_allowed(op: u16) -> bool {
 /// A `move` source of the narrow fragment (`LiftAdmit.moveShape`): an x register, an atom, `[]`,
 /// an integer that fits a small, or a module literal (`move {literal, i}`, `LiftB0Literal`).
 fn narrow_src(a: &BeamArg) -> bool {
+    match a {
+        BeamArg::XReg(_) | BeamArg::YReg(_) | BeamArg::Atom(_) | BeamArg::Nil | BeamArg::LiteralRef(_) => true,
+        BeamArg::LiteralInt(v) => small_fits(*v),
+        _ => false,
+    }
+}
+
+/// A closure operand of the narrow fragment (`LiftF0Rows.F0SrcX`: `call_fun2`'s function,
+/// `make_fun3`'s free variables): an x register, an atom, `[]`, a small integer or a module literal;
+/// not a y register (hello88: `make_fun3` with a y free variable at 108 sites in 72 functions,
+/// `call_fun2` 0: NARROW (1)). `call_fun2` also refuses a module literal (`callFun2Shape`).
+fn narrow_src_x(a: &BeamArg) -> bool {
     match a {
         BeamArg::XReg(_) | BeamArg::Atom(_) | BeamArg::Nil | BeamArg::LiteralRef(_) => true,
         BeamArg::LiteralInt(v) => small_fits(*v),
@@ -1261,6 +1274,7 @@ fn narrow_arg(a: &BeamArg) -> bool {
             | BeamArg::Nil
             | BeamArg::LiteralInt(_)
             | BeamArg::XReg(_)
+            | BeamArg::YReg(_)
             | BeamArg::Label(_)
             | BeamArg::LiteralRef(_)
     )
@@ -1278,15 +1292,27 @@ fn narrow_args(args: &[BeamArg]) -> bool {
     all
 }
 
-/// One instruction of the narrow fragment: an allowed opcode, narrow operands, and a `move` from a
-/// narrow source into an x register (`MOVE-DST-PLAIN`, narrowed to x: the fragment has no frame, so a y
-/// destination would make `compute_layout` count y registers, `F0NoY`).
+/// One instruction of the narrow fragment: an allowed opcode, narrow operands, and the operand shape
+/// of its admission-table entry (`LiftAdmit.admittedSpecs`): a `move` from a narrow source into a
+/// plain X or Y register (`MOVE-DST-PLAIN`), the frame instructions with unsigned counts and
+/// `init_yregs` of plain Y registers (`trim` and `swap` lower to non-reference source kinds and
+/// stay outside). The Y area is bounded by
+/// `NarrowStackY` (`ny <= 1024`).
 fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
     if ins.opcode == 171 {
         // `make_fun3 Index Dst [Free...]`: the one narrow instruction with a list operand, its
         // free variables (narrow operands, `makeFunShape`), into an x register.
         make_fun_narrow(&ins.args)
-    } else if !opcode_allowed(ins.opcode) || !narrow_args(&ins.args) {
+    } else if !opcode_allowed(ins.opcode) {
+        false
+    } else if ins.opcode == 172 {
+        // `init_yregs [y...]` (`LiftAdmit.initYregsShape`): one list of plain Y registers.
+        ins.args.len() == 1
+            && match &ins.args[0] {
+                BeamArg::List(items) => all_y(items),
+                _ => false,
+            }
+    } else if !narrow_args(&ins.args) {
         false
     } else if ins.opcode == 78 {
         // `call_ext_only Arity Import`: the arity is inside the X bank (`CALL-ARITY-BELOW`;
@@ -1297,9 +1323,15 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
                 _ => true,
             }
     } else if ins.opcode == 64 {
+        // `move Src Dst` (`LiftAdmit.moveShape`): a narrow source into a plain X or Y register; a
+        // module literal only into an X register.
         ins.args.len() == 2
             && narrow_src(&ins.args[0])
-            && matches!(ins.args[1], BeamArg::XReg(_))
+            && plain_reg(&ins.args[1])
+            && (matches!(ins.args[1], BeamArg::XReg(_)) || !matches!(ins.args[0], BeamArg::LiteralRef(_)))
+    } else if ins.opcode == 169 {
+        // `swap R1 R2` between two x registers (`LiftAdmit.swapShape`).
+        ins.args.len() == 2 && matches!(ins.args[0], BeamArg::XReg(_)) && matches!(ins.args[1], BeamArg::XReg(_))
     } else if ins.opcode == 4 || ins.opcode == 6 {
         // `call Arity Label` / `call_only Arity Label` (`LiftAdmit.localCallShape`).
         ins.args.len() == 2 && arity_below(&ins.args[0]) && matches!(ins.args[1], BeamArg::Label(_))
@@ -1307,22 +1339,42 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
         // `call_fun Arity`: at most 255 arguments (`LiftAdmit.callFunShape`).
         ins.args.len() == 1 && arity_below(&ins.args[0])
     } else if ins.opcode == 178 {
-        // `call_fun2 Tag Arity Func`: at most 255 arguments, the function a narrow source that is
+        // `call_fun2 Tag Arity Func`: at most 255 arguments, the function a closure operand that is
         // not a module literal (`LiftAdmit.callFun2Shape`; a literal closure call is not admitted).
         ins.args.len() == 3
             && arity_below(&ins.args[1])
-            && narrow_src(&ins.args[2])
+            && narrow_src_x(&ins.args[2])
             && !matches!(ins.args[2], BeamArg::LiteralRef(_))
     } else if ins.opcode == 5 {
-        // `call_last Arity Label 0`: a local tail call that frees no stack (F0 has no frame,
-        // `LiftAdmit.callLastShape`).
+        // `call_last Arity Label N`: a local tail call after `deallocate N`
+        // (`LiftAdmit.callLastShape`).
         ins.args.len() == 3
             && arity_below(&ins.args[0])
             && matches!(ins.args[1], BeamArg::Label(_))
-            && matches!(ins.args[2], BeamArg::Unsigned(0))
+            && matches!(ins.args[2], BeamArg::Unsigned(_))
     } else if ins.opcode == 61 {
         // `jump Label` (`LiftAdmit.jumpShape`).
         ins.args.len() == 1 && matches!(ins.args[0], BeamArg::Label(_))
+    } else if ins.opcode == 12 {
+        // `allocate StackNeed Live` (`LiftAdmit.twoUnsignedShape`).
+        ins.args.len() == 2
+            && matches!(ins.args[0], BeamArg::Unsigned(_))
+            && matches!(ins.args[1], BeamArg::Unsigned(_))
+    } else if ins.opcode == 13 {
+        // `allocate_heap StackNeed HeapNeed Live`: a heap need in words, no alloc list.
+        ins.args.len() == 3
+            && matches!(ins.args[0], BeamArg::Unsigned(_))
+            && matches!(ins.args[1], BeamArg::Unsigned(_))
+            && matches!(ins.args[2], BeamArg::Unsigned(_))
+    } else if ins.opcode == 18 {
+        // `deallocate N`.
+        ins.args.len() == 1 && matches!(ins.args[0], BeamArg::Unsigned(_))
+    } else if ins.opcode == 2 {
+        // `func_info Module Function Arity`: an arity of at most 255 (`LiftAdmit.funcInfoShape`), the
+        // bound `CALL-ARITY-BELOW` already places on the calls (`arity_below`; registered once there,
+        // `proofs/scoreboard/ABI_ROWSAT.md`): OTP's own `MAX_ARG`, 0 hello88 functions refused. It
+        // makes a function's parameters fit the X area whatever its Y area (`EntryArityF0`).
+        ins.args.len() == 3 && arity_below(&ins.args[2])
     } else {
         true
     }
@@ -1345,7 +1397,25 @@ fn narrow_srcs(args: &[BeamArg]) -> bool {
     let mut all = true;
     let mut k = 0;
     while k < args.len() {
-        if !narrow_src(&args[k]) {
+        if !narrow_src_x(&args[k]) {
+            all = false;
+        }
+        k += 1;
+    }
+    all
+}
+
+/// A plain X or Y register (no typed register).
+fn plain_reg(a: &BeamArg) -> bool {
+    matches!(a, BeamArg::XReg(_) | BeamArg::YReg(_))
+}
+
+/// Every operand of the list is a plain Y register.
+fn all_y(items: &[BeamArg]) -> bool {
+    let mut all = true;
+    let mut k = 0;
+    while k < items.len() {
+        if !matches!(items[k], BeamArg::YReg(_)) {
             all = false;
         }
         k += 1;
@@ -1415,7 +1485,8 @@ fn apply_bif(lifted: &SsaProgram, mod_atom: u32, fun_atom: u32, arity: usize) ->
 }
 
 /// An instruction the narrow build refuses after lifting: a fallback `apply` (an import that did
-/// not resolve to a local export or a builtin), or a caught `send`. `refused_block` also refuses a
+/// not resolve to a local export or a builtin), a builtin call of `erlang:apply/2` or `/3` (the
+/// runtime unwraps those before the export table, `resolve_call`), or a caught `send`. `refused_block` also refuses a
 /// fallback-`apply` tail call. A direct call (`CallDirect`, `TailCallDirect`) names a function of
 /// the program itself (`FuncId`, resolved by the lifter to a local or in-program export), so it is
 /// kept, across modules too.
@@ -1440,8 +1511,15 @@ fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> 
                 true
             }
         }
-        SsaInstr::CallBif { mod_atom, fun_atom, exc, .. } => {
+        SsaInstr::CallBif {
+            mod_atom,
+            fun_atom,
+            args,
+            exc,
+            ..
+        } => {
             caught_send(lifted, *mod_atom, *fun_atom, exc.is_some())
+                || apply_bif(lifted, *mod_atom, *fun_atom, args.len())
         }
         _ => false,
     }
@@ -1462,8 +1540,9 @@ fn ids_below(ids: &[u32], k: usize) -> bool {
 
 /// A pool node the reference translation converts once its children have
 /// (`CoreToFullSsa.literalNode`): every child an earlier node, a map with as many keys as values,
-/// a bitstring within its bytes, and no native record.
-fn pool_node_narrow(node: &LitNode, k: usize) -> bool {
+/// a bitstring within its bytes, no native record, and no export fun `fun erlang:apply/2,3`
+/// (`RowSem.applyFun` has no successor for it, APPLY-VIA-CALLFUN-MACH; LIT-POOL-NO-APPLY-FUN).
+fn pool_node_narrow(lifted: &SsaProgram, node: &LitNode, k: usize) -> bool {
     match node {
         LitNode::Tuple(ids) => ids_below(ids, k),
         LitNode::Cons { head, tail } => (*head as usize) < k && (*tail as usize) < k,
@@ -1472,7 +1551,24 @@ fn pool_node_narrow(node: &LitNode, k: usize) -> bool {
         }
         LitNode::Binary { bytes, bit_size } => *bit_size <= (bytes.len() as u64) * 8,
         LitNode::NativeRecord { .. } => false,
+        LitNode::ExternalFun {
+            mod_atom,
+            fun_atom,
+            arity,
+        } => pool_fun_narrow(lifted, *mod_atom, *fun_atom, *arity),
         _ => true,
+    }
+}
+
+/// An export-fun pool node other than `fun erlang:apply/2,3`.
+// Literal `false` / `true` branches rather than `!apply_bif(..)`: AGENTS.md §1.3 (a negated-bool
+// branch return hits Aeneas's `Prop` extraction bug).
+#[allow(clippy::needless_bool)]
+fn pool_fun_narrow(lifted: &SsaProgram, mod_atom: u32, fun_atom: u32, arity: u32) -> bool {
+    if apply_bif(lifted, mod_atom, fun_atom, arity as usize) {
+        false
+    } else {
+        true
     }
 }
 
@@ -1482,7 +1578,7 @@ fn first_wide_pool_node(lifted: &SsaProgram) -> usize {
     let mut bad = lifted.literals.len();
     let mut k = 0;
     while k < lifted.literals.len() {
-        if bad == lifted.literals.len() && !pool_node_narrow(&lifted.literals[k], k) {
+        if bad == lifted.literals.len() && !pool_node_narrow(lifted, &lifted.literals[k], k) {
             bad = k;
         }
         k += 1;
@@ -2239,7 +2335,8 @@ fn first_untabled_module(prog: &BeamProgram) -> usize {
 /// - the lifted program has no fallback `apply` (`CallApply` / `TailCallApply`) and no direct
 ///   tail call (`TailCallDirect`): every `call_ext_only` resolved to a builtin (`TailCallBif`);
 /// - no `send` is caught (`CallBif erlang:'!'/2` with an exception edge);
-/// - no block ends in a builtin tail call of `erlang:apply/2` or `/3` (`apply_bif`);
+/// - no builtin call of `erlang:apply/2` or `/3` (`apply_bif`), as a tail call or not: the runtime
+///   unwraps it before it reads the export table (`beamrt` `resolve_call`);
 /// - every `ConstSmall` writes a `Term` value (`emit_constant` makes it with `new_val(Term)`);
 /// - every `ConstLiteral` writes a `Term` value of a pool node, and every pool node converts once
 ///   its children have (`first_wide_pool_node`: children earlier, maps with as many keys as
@@ -2857,7 +2954,8 @@ mod local_call_tests {
         )));
         assert!(!narrow_instr(&ins(4, alloc::vec![BeamArg::Unsigned(256), BeamArg::Label(7)])));
         assert!(!narrow_instr(&ins(6, alloc::vec![BeamArg::Unsigned(1), BeamArg::XReg(0)])));
-        assert!(!narrow_instr(&ins(
+        // `call_last` with a frame: the deallocation count is any unsigned (the frames switch).
+        assert!(narrow_instr(&ins(
             5,
             alloc::vec![BeamArg::Unsigned(1), BeamArg::Label(7), BeamArg::Unsigned(2)]
         )));
@@ -2907,18 +3005,24 @@ mod literal_move_tests {
     }
 
     /// The pool check behind `ConstLiteral`: children name earlier nodes, maps pair keys with
-    /// values, bitstrings fit their bytes, no native record.
+    /// values, bitstrings fit their bytes, no native record, no `fun erlang:apply/2,3`.
     #[test]
     fn pool_nodes_in_the_narrow_fragment() {
-        assert!(pool_node_narrow(&LitNode::Cons { head: 0, tail: 1 }, 2));
-        assert!(!pool_node_narrow(&LitNode::Cons { head: 0, tail: 2 }, 2));
-        assert!(pool_node_narrow(&LitNode::Tuple(alloc::vec![0, 1]), 2));
-        assert!(!pool_node_narrow(&LitNode::Tuple(alloc::vec![3]), 2));
-        assert!(pool_node_narrow(&LitNode::Map { keys: alloc::vec![0], values: alloc::vec![1] }, 2));
-        assert!(!pool_node_narrow(&LitNode::Map { keys: alloc::vec![0], values: alloc::vec![] }, 2));
-        assert!(pool_node_narrow(&LitNode::Binary { bytes: alloc::vec![0], bit_size: 8 }, 0));
-        assert!(!pool_node_narrow(&LitNode::Binary { bytes: alloc::vec![0], bit_size: 9 }, 0));
+        let names = ["erlang", "apply", "lists", "map"];
+        let p = SsaProgram {
+            atom_table: names.iter().map(|n| String::from(*n)).collect(),
+            ..SsaProgram::default()
+        };
+        assert!(pool_node_narrow(&p, &LitNode::Cons { head: 0, tail: 1 }, 2));
+        assert!(!pool_node_narrow(&p, &LitNode::Cons { head: 0, tail: 2 }, 2));
+        assert!(pool_node_narrow(&p, &LitNode::Tuple(alloc::vec![0, 1]), 2));
+        assert!(!pool_node_narrow(&p, &LitNode::Tuple(alloc::vec![3]), 2));
+        assert!(pool_node_narrow(&p, &LitNode::Map { keys: alloc::vec![0], values: alloc::vec![1] }, 2));
+        assert!(!pool_node_narrow(&p, &LitNode::Map { keys: alloc::vec![0], values: alloc::vec![] }, 2));
+        assert!(pool_node_narrow(&p, &LitNode::Binary { bytes: alloc::vec![0], bit_size: 8 }, 0));
+        assert!(!pool_node_narrow(&p, &LitNode::Binary { bytes: alloc::vec![0], bit_size: 9 }, 0));
         assert!(!pool_node_narrow(
+            &p,
             &LitNode::NativeRecord {
                 mod_atom: 0,
                 name_atom: 0,
@@ -2928,6 +3032,64 @@ mod literal_move_tests {
             },
             0
         ));
-        assert!(pool_node_narrow(&LitNode::Small(1), 0));
+        assert!(pool_node_narrow(&p, &LitNode::Small(1), 0));
+        // LIT-POOL-NO-APPLY-FUN: `fun erlang:apply/2,3` is refused, every other export fun kept
+        let ef = |m: u32, f: u32, a: u32| LitNode::ExternalFun { mod_atom: m, fun_atom: f, arity: a };
+        assert!(!pool_node_narrow(&p, &ef(0, 1, 2), 0));
+        assert!(!pool_node_narrow(&p, &ef(0, 1, 3), 0));
+        assert!(pool_node_narrow(&p, &ef(0, 1, 1), 0));
+        assert!(pool_node_narrow(&p, &ef(0, 1, 4), 0));
+        assert!(pool_node_narrow(&p, &ef(2, 3, 2), 0));
+        assert!(pool_node_narrow(&p, &ef(2, 1, 2), 0));
+        assert!(pool_node_narrow(&p, &ef(0, 3, 2), 0));
+    }
+}
+
+#[cfg(test)]
+mod frames_tests {
+    use super::*;
+    use crate::beam::BeamInstr;
+
+    /// The frames switch: `allocate` / `allocate_heap` / `deallocate` with unsigned counts, `move`
+    /// over plain X and Y registers, `init_yregs` of Y registers; `trim` / `swap` stay outside.
+    #[test]
+    fn frames_in_the_narrow_fragment() {
+        let ins = |op: u16, args: Vec<BeamArg>| BeamInstr { opcode: op, args };
+        use BeamArg::{List, Unsigned, XReg, YReg};
+        assert!(narrow_instr(&ins(12, alloc::vec![Unsigned(2), Unsigned(1)])));
+        assert!(narrow_instr(&ins(13, alloc::vec![Unsigned(2), Unsigned(3), Unsigned(1)])));
+        assert!(!narrow_instr(&ins(13, alloc::vec![Unsigned(2), BeamArg::AllocList(alloc::vec![]), Unsigned(1)])));
+        assert!(narrow_instr(&ins(18, alloc::vec![Unsigned(2)])));
+        assert!(narrow_instr(&ins(2, alloc::vec![BeamArg::Atom(0), BeamArg::Atom(1), Unsigned(255)])));
+        assert!(!narrow_instr(&ins(2, alloc::vec![BeamArg::Atom(0), BeamArg::Atom(1), Unsigned(256)])));
+        assert!(!narrow_instr(&ins(136, alloc::vec![Unsigned(1), Unsigned(1)])));
+        assert!(narrow_instr(&ins(64, alloc::vec![YReg(0), XReg(1)])));
+        assert!(narrow_instr(&ins(64, alloc::vec![XReg(0), YReg(1)])));
+        assert!(!narrow_instr(&ins(169, alloc::vec![XReg(0), YReg(1)])));
+        assert!(narrow_instr(&ins(172, alloc::vec![List(alloc::vec![YReg(0), YReg(2)])])));
+        assert!(!narrow_instr(&ins(172, alloc::vec![List(alloc::vec![XReg(0)])])));
+        assert!(!narrow_instr(&ins(172, alloc::vec![YReg(0)])));
+    }
+
+    /// R10 witness (`Top/FramesWitness.lean`): `erl_parse:ret_err/2` of hello88 (OTP 29.1.2
+    /// stdlib), a framed function, passes the narrow check instruction by instruction.
+    #[test]
+    fn frames_witness_ret_err() {
+        use BeamArg::{Atom, Label, Unsigned, XReg, YReg};
+        let ins = |op: u16, args: Vec<BeamArg>| crate::beam::BeamInstr { opcode: op, args };
+        let code = [
+            ins(153, alloc::vec![Unsigned(104)]),
+            ins(2, alloc::vec![Atom(0), Atom(115), Unsigned(2)]),
+            ins(1, alloc::vec![Unsigned(191)]),
+            ins(12, alloc::vec![Unsigned(1), Unsigned(2)]),
+            ins(64, alloc::vec![XReg(1), YReg(0)]),
+            ins(153, alloc::vec![Unsigned(105)]),
+            ins(4, alloc::vec![Unsigned(1), Label(210)]),
+            ins(64, alloc::vec![YReg(0), XReg(1)]),
+            ins(5, alloc::vec![Unsigned(2), Label(417), Unsigned(1)]),
+        ];
+        for i in code.iter() {
+            assert!(narrow_instr(i), "{:?}", i);
+        }
     }
 }

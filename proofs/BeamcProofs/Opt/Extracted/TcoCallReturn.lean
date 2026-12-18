@@ -295,13 +295,13 @@ theorem tco_callLocal_step {World : Type} (runtime : Runtime World)
     ((charge_erase_eq runtime s.process.reds 1).trans (charge_erase_eq runtime t.process.reds 1).symm)
     rfl rfl rfl rfl hmode hstack (sameProcess_charge runtime hproc 1 1) htgtPt
 
-theorem tco_invokeExport_step {World : Type} (runtime : Runtime World)
+theorem tco_invokeResolved_step {World : Type} (runtime : Runtime World)
     (env : TcoEnv edit hpwf hsrc htgt) {s t s1 t1 : State World}
     {preS preT : Trace} {modA funA : Nat} {vals : List FullVal} {modeS modeT : CallMode}
     (hstepS : FullSsa.step runtime source s =
-      (invokeExport runtime source.exports s1 modA funA vals modeS).prepend preS)
+      (invokeResolved runtime source.exports s1 modA funA vals modeS).prepend preS)
     (hstepT : FullSsa.step runtime target t =
-      (invokeExport runtime target.exports t1 modA funA vals modeT).prepend preT)
+      (invokeResolved runtime target.exports t1 modA funA vals modeT).prepend preT)
     (hpre : eraseInternalEvents preS = eraseInternalEvents preT)
     (hmod : s.frame.point.modAtom = t.frame.point.modAtom)
     (hfrEqS : s1.frame = s.frame) (hfrEqT : t1.frame = t.frame)
@@ -333,10 +333,10 @@ theorem tco_invokeExport_step {World : Type} (runtime : Runtime World)
       | raised exc =>
         have hS : FullSsa.step runtime source s =
             (({ s1 with process := { s1.process with world := world' } }).raise exc).prepend (preS ++ evs) := by
-          rw [hstepS]; simp only [invokeExport, expS, hcbS, tracedStep_prepend_prepend]
+          rw [hstepS]; simp only [invokeResolved, expS, hcbS, tracedStep_prepend_prepend]
         have hT : FullSsa.step runtime target t =
             (({ t1 with process := { t1.process with world := world' } }).raise exc).prepend (preT ++ evs) := by
-          rw [hstepT]; simp only [invokeExport, expT, hcbT, tracedStep_prepend_prepend]
+          rw [hstepT]; simp only [invokeResolved, expT, hcbT, tracedStep_prepend_prepend]
         exact env.tco_raise_step runtime hS hT
           (by rw [eraseInternalEvents_append, eraseInternalEvents_append, hpre])
           (by simp [hfrEqS, hhS]) (by simp [hfrEqT, hhT]) (by simp [hstkEqS, hstkEqT, hstack])
@@ -345,10 +345,10 @@ theorem tco_invokeExport_step {World : Type} (runtime : Runtime World)
         | tail =>
           have hS : FullSsa.step runtime source s =
               (returnValues { s1 with process := { s1.process with world := world' } } [val]).prepend (preS ++ evs) := by
-            rw [hstepS]; simp only [invokeExport, expS, hcbS, tracedStep_prepend_prepend]; rfl
+            rw [hstepS]; simp only [invokeResolved, expS, hcbS, tracedStep_prepend_prepend]; rfl
           have hT : FullSsa.step runtime target t =
               (returnValues { t1 with process := { t1.process with world := world' } } [val]).prepend (preT ++ evs) := by
-            rw [hstepT]; simp only [invokeExport, expT, hcbT, tracedStep_prepend_prepend]; rfl
+            rw [hstepT]; simp only [invokeResolved, expT, hcbT, tracedStep_prepend_prepend]; rfl
           exact env.tco_returnValues_step runtime hS hT
             (by rw [eraseInternalEvents_append, eraseInternalEvents_append, hpre])
             (by simp [hstkEqS, hstkEqT, hstack]) hproc'
@@ -360,11 +360,11 @@ theorem tco_invokeExport_step {World : Type} (runtime : Runtime World)
             have hS : FullSsa.step runtime source s = .next ((preS ++ evs) ++ [])
                 (({ s1 with process := { s1.process with world := world' } }).advance.withRegs
                   (s1.frame.regs.write dstS val)) := by
-              rw [hstepS]; simp only [invokeExport, expS, hcbS, tracedStep_prepend_prepend]; rfl
+              rw [hstepS]; simp only [invokeResolved, expS, hcbS, tracedStep_prepend_prepend]; rfl
             have hT : FullSsa.step runtime target t = .next ((preT ++ evs) ++ [])
                 (({ t1 with process := { t1.process with world := world' } }).advance.withRegs
                   (t1.frame.regs.write dstT val)) := by
-              rw [hstepT]; simp only [invokeExport, expT, hcbT, tracedStep_prepend_prepend]; rfl
+              rw [hstepT]; simp only [invokeResolved, expT, hcbT, tracedStep_prepend_prepend]; rfl
             have hfr' : env.TcoFrameRel
                 (({ s1 with process := { s1.process with world := world' } }).advance.withRegs
                   (s1.frame.regs.write dstS val)).frame
@@ -378,7 +378,7 @@ theorem tco_invokeExport_step {World : Type} (runtime : Runtime World)
           cases dstsS with
           | nil =>
             cases dstsT with
-            | nil => exact TcoStepResult.of_stuck (by rw [hstepT]; simp [invokeExport, expT, hcbT, tracedStep_prepend_prepend]; rfl)
+            | nil => exact TcoStepResult.of_stuck (by rw [hstepT]; simp [invokeResolved, expT, hcbT, tracedStep_prepend_prepend]; rfl)
             | cons _ _ => simp at hlen
           | cons dS restS =>
             cases dstsT with
@@ -389,7 +389,7 @@ theorem tco_invokeExport_step {World : Type} (runtime : Runtime World)
                 cases restT with
                 | nil => simp at hlen
                 | cons _ _ =>
-                  exact TcoStepResult.of_stuck (by rw [hstepT]; simp [invokeExport, expT, hcbT, tracedStep_prepend_prepend]; rfl)
+                  exact TcoStepResult.of_stuck (by rw [hstepT]; simp [invokeResolved, expT, hcbT, tracedStep_prepend_prepend]; rfl)
               | nil =>
                 cases restT with
                 | cons _ _ => simp at hlen
@@ -401,11 +401,11 @@ theorem tco_invokeExport_step {World : Type} (runtime : Runtime World)
                     have hS : FullSsa.step runtime source s = .next ((preS ++ evs) ++ [])
                         (({ s1 with process := { s1.process with world := world' } }).advance.withRegs
                           (s1.frame.regs.write dS val)) := by
-                      rw [hstepS]; simp only [invokeExport, expS, hcbS, tracedStep_prepend_prepend]; rfl
+                      rw [hstepS]; simp only [invokeResolved, expS, hcbS, tracedStep_prepend_prepend]; rfl
                     have hT : FullSsa.step runtime target t = .next ((preT ++ evs) ++ [])
                         (({ t1 with process := { t1.process with world := world' } }).advance.withRegs
                           (t1.frame.regs.write dT val)) := by
-                      rw [hstepT]; simp only [invokeExport, expT, hcbT, tracedStep_prepend_prepend]; rfl
+                      rw [hstepT]; simp only [invokeResolved, expT, hcbT, tracedStep_prepend_prepend]; rfl
                     have hfr' : env.TcoFrameRel
                         (({ s1 with process := { s1.process with world := world' } }).advance.withRegs
                           (s1.frame.regs.write dS val)).frame
@@ -419,8 +419,8 @@ theorem tco_invokeExport_step {World : Type} (runtime : Runtime World)
       (expT : target.exports modA funA vals.length = .undefined), TcoStepResult runtime env s t := by
     intro expS expT
     exact env.tco_raise_step runtime
-      (by rw [hstepS]; simp only [invokeExport, expS]; rfl)
-      (by rw [hstepT]; simp only [invokeExport, expT]; rfl)
+      (by rw [hstepS]; simp only [invokeResolved, expS]; rfl)
+      (by rw [hstepT]; simp only [invokeResolved, expT]; rfl)
       hpre (by rw [hfrEqS]; exact hhS) (by rw [hfrEqT]; exact hhT)
       (by rw [hstkEqS, hstkEqT]; exact hstack)
   cases hexpId : (CoreToFullSsa.programLink (funIndex := none) p).exportId modA funA vals.length with
@@ -433,8 +433,8 @@ theorem tco_invokeExport_step {World : Type} (runtime : Runtime World)
       have hneMod : modA ≠ env.modAtom := fun heq => by
         subst heq; exact hpwf.externalNoMod edit.original edit.sourceFn funA vals.length pc hext
       exact env.tco_enterCall_step runtime
-        (by rw [hstepS]; simp only [invokeExport, hSext, hext]; rfl)
-        (by rw [hstepT]; simp only [invokeExport, hText, hext]; rfl)
+        (by rw [hstepS]; simp only [invokeResolved, hSext, hext]; rfl)
+        (by rw [hstepT]; simp only [invokeResolved, hText, hext]; rfl)
         hpre hfrEqS hfrEqT hstkEqS hstkEqT hmode hstack hproc
         (.inr ⟨fun hm => absurd hm hneMod, by simp [shiftPc, hneMod]⟩)
   | some id =>
@@ -450,15 +450,133 @@ theorem tco_invokeExport_step {World : Type} (runtime : Runtime World)
         · exact .inl ⟨hm, hsp, htp⟩
         · exact .inr ⟨hok, htp⟩
       exact env.tco_enterCall_step runtime
-        (by rw [hstepS]; simp only [invokeExport, hse]; rfl)
-        (by rw [hstepT]; simp only [invokeExport, hte])
+        (by rw [hstepS]; simp only [invokeResolved, hse]; rfl)
+        (by rw [hstepT]; simp only [invokeResolved, hte])
         hpre hfrEqS hfrEqT hstkEqS hstkEqT hmode hstack hproc htgtPt
+
+private theorem invokeExport_call_eq {World : Type} {runtime : Runtime World} {exports : Exports}
+    {funs : FunEntries} {s : State World} {m f : Nat} {args : List FullVal} {mode : CallMode}
+    {m' f' : Nat} {xs : List FullVal} {evs : Trace} {cost : Nat}
+    (h : runtime.isApply m f args.length = true) (hu : unwrapApply runtime m f args = .call m' f' xs evs cost) :
+    invokeExport runtime exports funs s m f args mode =
+      (invokeResolved runtime exports (s.charge runtime cost).2 m' f' xs mode).prepend
+        ((s.charge runtime cost).1 ++ evs) := by
+  simp only [invokeExport, h, ↓reduceIte, hu]
+  rw [tracedStep_prepend_prepend]
+
+private theorem invokeExport_localFun_eq {World : Type} {runtime : Runtime World} {exports : Exports}
+    {funs : FunEntries} {s : State World} {m f : Nat} {args : List FullVal} {mode : CallMode}
+    {funVal : FullVal} {m' index arity : Nat} {captures xs : List FullVal} {evs : Trace} {cost : Nat}
+    (h : runtime.isApply m f args.length = true)
+    (hu : unwrapApply runtime m f args = .localFun funVal m' index arity captures xs evs cost) :
+    invokeExport runtime exports funs s m f args mode =
+      (enterLocalFun funs (s.charge runtime cost).2 funVal m' index arity captures xs mode).prepend
+        ((s.charge runtime cost).1 ++ evs) := by
+  simp only [invokeExport, h, ↓reduceIte, hu]
+  rw [tracedStep_prepend_prepend]
+
+private theorem invokeExport_raise_eq {World : Type} {runtime : Runtime World} {exports : Exports}
+    {funs : FunEntries} {s : State World} {m f : Nat} {args : List FullVal} {mode : CallMode}
+    {exc : Exception} {evs : Trace} {cost : Nat}
+    (h : runtime.isApply m f args.length = true) (hu : unwrapApply runtime m f args = .raise exc evs cost) :
+    invokeExport runtime exports funs s m f args mode =
+      ((s.charge runtime cost).2.raise exc).prepend ((s.charge runtime cost).1 ++ evs) := by
+  simp only [invokeExport, h, ↓reduceIte, hu]
+  rw [tracedStep_prepend_prepend]
+
+theorem tco_enterLocalFun_step {World : Type} (runtime : Runtime World)
+    (env : TcoEnv edit hpwf hsrc htgt) {s t s1 t1 : State World}
+    {preS preT : Trace} {funVal : FullVal} {modA idx arity : Nat} {captures vals : List FullVal}
+    {modeS modeT : CallMode}
+    (hstepS : FullSsa.step runtime source s =
+      (enterLocalFun source.funs s1 funVal modA idx arity captures vals modeS).prepend preS)
+    (hstepT : FullSsa.step runtime target t =
+      (enterLocalFun target.funs t1 funVal modA idx arity captures vals modeT).prepend preT)
+    (hpre : eraseInternalEvents preS = eraseInternalEvents preT)
+    (hfrEqS : s1.frame = s.frame) (hfrEqT : t1.frame = t.frame)
+    (hstkEqS : s1.stack = s.stack) (hstkEqT : t1.stack = t.stack)
+    (hhS : s.frame.handlers = []) (hhT : t.frame.handlers = [])
+    (hmode : env.TcoCallModeRel s t modeS modeT)
+    (hstack : List.Forall₂ env.TcoContRel s.stack t.stack)
+    (hproc : SameProcess s1.process t1.process) :
+    TcoStepResult runtime env s t := by
+  by_cases har : vals.length ≠ arity
+  · exact env.tco_raise_step runtime
+      (by rw [hstepS, enterLocalFun, if_pos har])
+      (by rw [hstepT, enterLocalFun, if_pos har])
+      hpre (by rw [hfrEqS]; exact hhS) (by rw [hfrEqT]; exact hhT) (by rw [hstkEqS, hstkEqT]; exact hstack)
+  · cases hft : target.funs modA idx with
+    | none =>
+      exact TcoStepResult.of_stuck
+        (by rw [hstepT]; rw [enterLocalFun, if_neg har]; simp only [hft, TracedStep.prepend])
+    | some te =>
+      obtain ⟨se, hfs, hsig, hrel⟩ := env.info.funsRelT modA idx te hft
+      by_cases hsigOk : te.signature = ⟨arity, captures.length⟩
+      · have hsigOkS : se.signature = ⟨arity, captures.length⟩ := hsig.symm ▸ hsigOk
+        have htgtPt : (modA = env.modAtom ∧ se.pc = env.base ∧ te.pc = env.base) ∨
+            (env.extPcOk modA se.pc ∧ te.pc = env.shiftPc modA se.pc) := by
+          rcases hrel with ⟨hm, hsp, htp, _, _⟩ | ⟨hok, htp⟩
+          · exact .inl ⟨hm, hsp, htp⟩
+          · exact .inr ⟨hok, htp⟩
+        exact env.tco_enterCall_step runtime
+          (by rw [hstepS, enterLocalFun, if_neg har]; simp only [hfs, hsigOkS, ↓reduceIte]; try rfl)
+          (by rw [hstepT, enterLocalFun, if_neg har]; simp only [hft, hsigOk, ↓reduceIte]; try rfl)
+          hpre hfrEqS hfrEqT hstkEqS hstkEqT hmode hstack hproc htgtPt
+      · exact TcoStepResult.of_stuck
+          (by rw [hstepT, enterLocalFun, if_neg har]; simp only [hft, hsigOk, ↓reduceIte, TracedStep.prepend])
+
+/-- An external call, `erlang:apply/2,3` unwrapping included: both programs unwrap alike, then
+resolve or enter the local fun in step. -/
+theorem tco_invokeExport_step {World : Type} (runtime : Runtime World)
+    (env : TcoEnv edit hpwf hsrc htgt) {s t s1 t1 : State World}
+    {preS preT : Trace} {modA funA : Nat} {vals : List FullVal} {modeS modeT : CallMode}
+    (hstepS : FullSsa.step runtime source s =
+      (invokeExport runtime source.exports source.funs s1 modA funA vals modeS).prepend preS)
+    (hstepT : FullSsa.step runtime target t =
+      (invokeExport runtime target.exports target.funs t1 modA funA vals modeT).prepend preT)
+    (hpre : eraseInternalEvents preS = eraseInternalEvents preT)
+    (hmod : s.frame.point.modAtom = t.frame.point.modAtom)
+    (hfrEqS : s1.frame = s.frame) (hfrEqT : t1.frame = t.frame)
+    (hstkEqS : s1.stack = s.stack) (hstkEqT : t1.stack = t.stack)
+    (hhS : s.frame.handlers = []) (hhT : t.frame.handlers = [])
+    (hmode : env.TcoCallModeRel s t modeS modeT)
+    (hstack : List.Forall₂ env.TcoContRel s.stack t.stack)
+    (hproc : SameProcess s1.process t1.process) :
+    TcoStepResult runtime env s t := by
+  cases hap : runtime.isApply modA funA vals.length
+  · rw [invokeExport_of_not_apply _ _ _ _ _ hap] at hstepS hstepT
+    exact env.tco_invokeResolved_step runtime hstepS hstepT hpre hmod hfrEqS hfrEqT hstkEqS hstkEqT
+      hhS hhT hmode hstack hproc
+  · have hpre' (cost : Nat) (evs : Trace) :
+        eraseInternalEvents (preS ++ ((s1.charge runtime cost).1 ++ evs)) =
+          eraseInternalEvents (preT ++ ((t1.charge runtime cost).1 ++ evs)) := by
+      have eS : eraseInternalEvents (s1.charge runtime cost).1 = [] := charge_erase_eq runtime s1.process.reds cost
+      have eT : eraseInternalEvents (t1.charge runtime cost).1 = [] := charge_erase_eq runtime t1.process.reds cost
+      simp only [eraseInternalEvents_append, hpre, eS, eT]
+    cases hu : unwrapApply runtime modA funA vals with
+    | stuck =>
+      exact TcoStepResult.of_stuck (by rw [hstepT]; simp only [invokeExport, hap, ↓reduceIte, hu, TracedStep.prepend])
+    | call m f xs evs cost =>
+      rw [invokeExport_call_eq hap hu, tracedStep_prepend_prepend] at hstepS hstepT
+      exact env.tco_invokeResolved_step runtime hstepS hstepT (hpre' cost evs) hmod hfrEqS hfrEqT hstkEqS
+        hstkEqT hhS hhT hmode hstack (sameProcess_charge runtime hproc cost cost)
+    | localFun funVal m index arity captures xs evs cost =>
+      rw [invokeExport_localFun_eq hap hu, tracedStep_prepend_prepend] at hstepS hstepT
+      exact env.tco_enterLocalFun_step runtime hstepS hstepT (hpre' cost evs) hfrEqS hfrEqT hstkEqS
+        hstkEqT hhS hhT hmode hstack (sameProcess_charge runtime hproc cost cost)
+    | raise exc evs cost =>
+      rw [invokeExport_raise_eq hap hu, tracedStep_prepend_prepend] at hstepS hstepT
+      exact env.tco_raise_step runtime hstepS hstepT (hpre' cost evs)
+        (show (s1.charge runtime cost).2.frame.handlers = [] from (hfrEqS ▸ hhS : s1.frame.handlers = []))
+        (show (t1.charge runtime cost).2.frame.handlers = [] from (hfrEqT ▸ hhT : t1.frame.handlers = []))
+        (show List.Forall₂ env.TcoContRel (s1.charge runtime cost).2.stack (t1.charge runtime cost).2.stack from
+          (by rw [hstkEqS, hstkEqT]; exact hstack : List.Forall₂ env.TcoContRel s1.stack t1.stack))
 
 theorem tco_callExt_step {World : Type} (runtime : Runtime World)
     (env : TcoEnv edit hpwf hsrc htgt) {s t : State World}
     {modA funA : Nat} {vals : List FullVal} {modeS modeT : CallMode}
-    (hstepS : FullSsa.step runtime source s = callExt runtime source.exports s modA funA vals modeS)
-    (hstepT : FullSsa.step runtime target t = callExt runtime target.exports t modA funA vals modeT)
+    (hstepS : FullSsa.step runtime source s = callExt runtime source.exports source.funs s modA funA vals modeS)
+    (hstepT : FullSsa.step runtime target t = callExt runtime target.exports target.funs t modA funA vals modeT)
     (hmod : s.frame.point.modAtom = t.frame.point.modAtom)
     (hhS : s.frame.handlers = []) (hhT : t.frame.handlers = [])
     (hmode : env.TcoCallModeRel s t modeS modeT)
@@ -472,8 +590,8 @@ theorem tco_callExt_step {World : Type} (runtime : Runtime World)
 theorem tco_apply_step {World : Type} (runtime : Runtime World)
     (env : TcoEnv edit hpwf hsrc htgt) {s t : State World}
     {modVal funVal : FullVal} {vals : List FullVal} {modeS modeT : CallMode}
-    (hstepS : FullSsa.step runtime source s = apply runtime source.exports s modVal funVal vals modeS)
-    (hstepT : FullSsa.step runtime target t = apply runtime target.exports t modVal funVal vals modeT)
+    (hstepS : FullSsa.step runtime source s = apply runtime source.exports source.funs s modVal funVal vals modeS)
+    (hstepT : FullSsa.step runtime target t = apply runtime target.exports target.funs t modVal funVal vals modeT)
     (hmod : s.frame.point.modAtom = t.frame.point.modAtom)
     (hhS : s.frame.handlers = []) (hhT : t.frame.handlers = [])
     (hmode : env.TcoCallModeRel s t modeS modeT)

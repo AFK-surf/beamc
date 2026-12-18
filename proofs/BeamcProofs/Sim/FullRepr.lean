@@ -21,7 +21,7 @@
   distinct keys. Key order and hash position do not matter for what a map **denotes**, so neither is
   a premise; they **do** matter for the trusted rows that read a map argument (beamrt's lookups and
   comparisons assume sorted non-literal flat maps and hash-positioned HAMT nodes): open row
-  `FULLREPR-MAP-WF` (`scoreboard/FAILSTOP_GAPS.jsonl`). Match contexts, references and
+  `HEAPWF` (`scoreboard/FAILSTOP_GAPS.jsonl`). Match contexts, references and
   remote identities are added as constructors later.
 * `LaneRepr`: raw lanes. `I64` is the word's two's-complement value, `F64` its bits, `Bool` is
   `0` / `1` (the only lane that uses `.bool`; a `Term` boolean is an atom, `fullRepr_not_bool`).
@@ -184,7 +184,7 @@ inductive FullRepr (h : HeapView) : BitVec 64 → FullVal → Prop where
   size are not premises: they do not change what the map denotes. They do change what beamrt reads:
   outside the literal area `has_ordered_flat_parts` (`map.rs:130-143`) treats every flat map as
   sorted and `map::get` (`:253-260`) may binary-search it, so a trusted row that looks up, compares
-  or merges a map argument is trusted only on well-formed layouts (open row `FULLREPR-MAP-WF`).
+  or merges a map argument is trusted only on well-formed layouts (open row `HEAPWF`).
   The keys are distinct (`ks.Nodup`): a map holds one binding per key. Who owes it: a
   map the runtime builds, the trusted runtime row that returns it; a literal, the compiler's
   literal area. The value is the canonical binding list (`canonPairs`, the order of
@@ -201,7 +201,7 @@ inductive FullRepr (h : HeapView) : BitVec 64 → FullVal → Prop where
   that `c = popcount bitmap`: what a map denotes is the set of its bindings, not where the hash put
   them. beamrt's `hamt_get` (`map.rs:263-296`) does follow the hash digits and the bitmap, so a
   trusted row reading a HAMT argument is trusted only on well-formed layouts (open row
-  `FULLREPR-MAP-WF`). -/
+  `HEAPWF`). -/
   | hamtMap {p bitmap c : Nat} {es : List (FullVal × FullVal)} :
       p % 8 = 0 → p < 2 ^ 64 → bitmap < 2 ^ 32 → c < 2 ^ 56 → es.length < 2 ^ 56 →
       h.stable p = some (makeHeader hdrMap (2 + c)) →

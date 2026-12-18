@@ -395,30 +395,30 @@ theorem PcLayout.invokeFunction (layout : PcLayout) (runtime : Runtime World) (e
     (found : exports modAtom funAtom args.length = .function target)
     (adjacent : mode.Keeps → layout state.currentModule (state.frame.point.pc + 1) =
       layout state.currentModule state.frame.point.pc + 1) :
-    invokeExport runtime (layout.exports exports) (layout.state state) modAtom funAtom args mode =
-      layout.result (invokeExport runtime exports state modAtom funAtom args mode) := by
-  simpa only [invokeExport, PcLayout.exports, PcLayout.point, found] using
+    invokeResolved runtime (layout.exports exports) (layout.state state) modAtom funAtom args mode =
+      layout.result (invokeResolved runtime exports state modAtom funAtom args mode) := by
+  simpa only [invokeResolved, PcLayout.exports, PcLayout.point, found] using
     layout.enterCall state ⟨modAtom, target⟩ args mode adjacent
 
 /-- Export dispatch commutes with relocation on resolved calls, BIFs and
 undefined exports. The BIF sees the original caller module and arguments. -/
-theorem PcLayout.invokeExport (layout : PcLayout) (runtime : Runtime World) (exports : Exports)
+theorem PcLayout.invokeResolved (layout : PcLayout) (runtime : Runtime World) (exports : Exports)
     (state : State World) (modAtom funAtom : Nat) (args : List FullVal) (mode : CallMode)
     (adjacent : mode.Keeps → layout state.currentModule (state.frame.point.pc + 1) =
       layout state.currentModule state.frame.point.pc + 1) :
-    FullMachine.invokeExport runtime (layout.exports exports) (layout.state state) modAtom funAtom args mode =
-      layout.result (FullMachine.invokeExport runtime exports state modAtom funAtom args mode) := by
+    FullMachine.invokeResolved runtime (layout.exports exports) (layout.state state) modAtom funAtom args mode =
+      layout.result (FullMachine.invokeResolved runtime exports state modAtom funAtom args mode) := by
   cases found : exports modAtom funAtom args.length with
   | function target =>
     exact layout.invokeFunction runtime exports state modAtom funAtom args mode found adjacent
   | undefined =>
-    simp only [FullMachine.invokeExport, PcLayout.exports, found]
+    simp only [FullMachine.invokeResolved, PcLayout.exports, found]
     exact layout.raise state ⟨.error, .atom atomUndef, .nil⟩
   | builtin =>
     have evaluates :
         runtime.callBif (layout.state state).process (layout.state state).currentModule modAtom funAtom args =
           runtime.callBif state.process state.currentModule modAtom funAtom args := rfl
-    simp only [FullMachine.invokeExport, PcLayout.exports, found, evaluates]
+    simp only [FullMachine.invokeResolved, PcLayout.exports, found, evaluates]
     obtain ⟨outcome, process, event⟩ := runtime.callBif state.process state.currentModule modAtom funAtom args
     let updated := { state with process }
     rw [layout.prepend]
@@ -443,19 +443,83 @@ theorem PcLayout.invokeExport (layout : PcLayout) (runtime : Runtime World) (exp
           | nil => exact kept (adjacent trivial) dst
           | cons _ _ => rfl
 
-theorem PcLayout.callExt (layout : PcLayout) (runtime : Runtime World) (exports : Exports)
-    (state : State World) (modAtom funAtom : Nat) (args : List FullVal) (mode : CallMode)
+/-- Entering a local fun (`apply(Fun, As)` after unwrapping) moves the callee's PC and keeps the
+arity and signature checks. -/
+theorem PcLayout.enterLocalFun (layout : PcLayout) (funs : FunEntries) (state : State World)
+    (funVal : FullVal) (modAtom index arity : Nat) (captures args : List FullVal) (mode : CallMode)
     (adjacent : mode.Keeps → layout state.currentModule (state.frame.point.pc + 1) =
       layout state.currentModule state.frame.point.pc + 1) :
-    FullMachine.callExt runtime (layout.exports exports) (layout.state state) modAtom funAtom args mode =
-      layout.result (FullMachine.callExt runtime exports state modAtom funAtom args mode) := by
+    FullMachine.enterLocalFun (layout.closures funs) (layout.state state) funVal modAtom index arity
+      captures args mode =
+    layout.result (FullMachine.enterLocalFun funs state funVal modAtom index arity captures args mode) := by
+  by_cases count : args.length = arity
+  · simp only [FullMachine.enterLocalFun, count, ne_eq, not_true_eq_false, ite_false]
+    cases found : funs modAtom index with
+    | none => simp only [PcLayout.closures, found, Option.map_none, PcLayout.result]
+    | some entry =>
+      simp only [PcLayout.closures, found, Option.map_some]
+      by_cases signature : entry.signature = ⟨arity, captures.length⟩
+      · simp only [signature, ite_true]
+        exact layout.enterCall state ⟨modAtom, entry.pc⟩ (args ++ captures) mode adjacent
+      · simp only [signature, ite_false, PcLayout.result]
+  · simp only [FullMachine.enterLocalFun, count, ne_eq, not_false_eq_true, ite_true]
+    exact layout.raise state _
+
+/-- Export dispatch, `erlang:apply/2,3` unwrapping included, commutes with relocation: the unwrap
+reads only the runtime and the arguments. -/
+theorem PcLayout.invokeExport (layout : PcLayout) (runtime : Runtime World) (exports : Exports)
+    (funs : FunEntries) (state : State World) (modAtom funAtom : Nat) (args : List FullVal)
+    (mode : CallMode)
+    (adjacent : mode.Keeps → layout state.currentModule (state.frame.point.pc + 1) =
+      layout state.currentModule state.frame.point.pc + 1) :
+    FullMachine.invokeExport runtime (layout.exports exports) (layout.closures funs) (layout.state state)
+      modAtom funAtom args mode =
+      layout.result (FullMachine.invokeExport runtime exports funs state modAtom funAtom args mode) := by
+  unfold FullMachine.invokeExport
+  split
+  · cases unwrapApply runtime modAtom funAtom args with
+    | stuck => rfl
+    | call m f xs evs cost =>
+      let charged := (state.charge runtime cost).2
+      let trace := (state.charge runtime cost).1
+      change TracedStep.prepend trace (TracedStep.prepend evs
+          (FullMachine.invokeResolved runtime (layout.exports exports) (layout.state charged) m f xs mode)) =
+        layout.result (TracedStep.prepend trace (TracedStep.prepend evs
+          (FullMachine.invokeResolved runtime exports charged m f xs mode)))
+      rw [layout.prepend, layout.prepend, layout.invokeResolved runtime exports charged m f xs mode adjacent]
+    | localFun funVal m index arity captures xs evs cost =>
+      let charged := (state.charge runtime cost).2
+      let trace := (state.charge runtime cost).1
+      change TracedStep.prepend trace (TracedStep.prepend evs
+          (FullMachine.enterLocalFun (layout.closures funs) (layout.state charged) funVal m index arity
+            captures xs mode)) =
+        layout.result (TracedStep.prepend trace (TracedStep.prepend evs
+          (FullMachine.enterLocalFun funs charged funVal m index arity captures xs mode)))
+      rw [layout.prepend, layout.prepend,
+        layout.enterLocalFun funs charged funVal m index arity captures xs mode adjacent]
+    | raise exc evs cost =>
+      let charged := (state.charge runtime cost).2
+      let trace := (state.charge runtime cost).1
+      change TracedStep.prepend trace (TracedStep.prepend evs ((layout.state charged).raise exc)) =
+        layout.result (TracedStep.prepend trace (TracedStep.prepend evs (charged.raise exc)))
+      rw [layout.prepend, layout.prepend, layout.raise charged exc]
+  · exact layout.invokeResolved runtime exports state modAtom funAtom args mode adjacent
+
+theorem PcLayout.callExt (layout : PcLayout) (runtime : Runtime World) (exports : Exports)
+    (funs : FunEntries) (state : State World) (modAtom funAtom : Nat) (args : List FullVal)
+    (mode : CallMode)
+    (adjacent : mode.Keeps → layout state.currentModule (state.frame.point.pc + 1) =
+      layout state.currentModule state.frame.point.pc + 1) :
+    FullMachine.callExt runtime (layout.exports exports) (layout.closures funs) (layout.state state)
+      modAtom funAtom args mode =
+      layout.result (FullMachine.callExt runtime exports funs state modAtom funAtom args mode) := by
   let charged := (state.charge runtime 1).2
   let trace := (state.charge runtime 1).1
-  change (FullMachine.invokeExport runtime (layout.exports exports) (layout.state charged)
-      modAtom funAtom args mode).prepend trace =
-    layout.result ((FullMachine.invokeExport runtime exports charged
+  change (FullMachine.invokeExport runtime (layout.exports exports) (layout.closures funs)
+      (layout.state charged) modAtom funAtom args mode).prepend trace =
+    layout.result ((FullMachine.invokeExport runtime exports funs charged
       modAtom funAtom args mode).prepend trace)
-  rw [layout.prepend, layout.invokeExport runtime exports charged modAtom funAtom args mode adjacent]
+  rw [layout.prepend, layout.invokeExport runtime exports funs charged modAtom funAtom args mode adjacent]
 
 /-- A local closure call still reports the same logical function identity
 and appends the same capture values after moving the callee's PC. -/
@@ -505,7 +569,7 @@ theorem PcLayout.callFun (layout : PcLayout) (runtime : Runtime World) (state : 
     | exported modAtom funAtom arity =>
       by_cases count : args.length = arity
       · simp only [count, ite_true]
-        exact layout.invokeExport runtime exports charged modAtom funAtom args mode adjacent
+        exact layout.invokeExport runtime exports funs charged modAtom funAtom args mode adjacent
       · simp only [count, ite_false]
         exact layout.raise charged _
     | «local» modAtom index arity =>
@@ -523,11 +587,13 @@ theorem PcLayout.callFun (layout : PcLayout) (runtime : Runtime World) (state : 
         exact layout.raise charged _
 
 theorem PcLayout.applyCall (layout : PcLayout) (runtime : Runtime World) (exports : Exports)
-    (state : State World) (modVal funVal : FullVal) (args : List FullVal) (mode : CallMode)
+    (funs : FunEntries) (state : State World) (modVal funVal : FullVal) (args : List FullVal)
+    (mode : CallMode)
     (adjacent : mode.Keeps → layout state.currentModule (state.frame.point.pc + 1) =
       layout state.currentModule state.frame.point.pc + 1) :
-    FullMachine.apply runtime (layout.exports exports) (layout.state state) modVal funVal args mode =
-      layout.result (FullMachine.apply runtime exports state modVal funVal args mode) := by
+    FullMachine.apply runtime (layout.exports exports) (layout.closures funs) (layout.state state)
+      modVal funVal args mode =
+      layout.result (FullMachine.apply runtime exports funs state modVal funVal args mode) := by
   let charged := (state.charge runtime 1).2
   let trace := (state.charge runtime 1).1
   have charge_trace : ((layout.state state).charge runtime 1).1 = trace := rfl
@@ -540,7 +606,7 @@ theorem PcLayout.applyCall (layout : PcLayout) (runtime : Runtime World) (export
     case atom funAtom =>
       rw [layout.prepend]
       exact congrArg (TracedStep.prepend [.evApply modAtom funAtom args])
-        (layout.invokeExport runtime exports charged modAtom funAtom args mode adjacent)
+        (layout.invokeExport runtime exports funs charged modAtom funAtom args mode adjacent)
 
 /-- A relocated receive uses the same mailbox and world. It resumes at
 the relocated edge or advances at the relocated timeout continuation. -/
@@ -830,10 +896,11 @@ theorem PcLayout.execControl (layout : PcLayout) (runtime : Runtime World)
       · simp only [ite_eq_right accepted, PcLayout.result]
   | callImport modAtom funAtom args mode =>
     have same := arguments args (fun _ member => member)
-    simp only [execTerm, rewriteControl, regs, same, exports]
+    simp only [execTerm, rewriteControl, regs, same, exports, funs]
     cases args.mapM (Operand.read state.frame.regs) with
     | none => rfl
-    | some values => exact layout.callExt runtime source.exports state modAtom funAtom values mode adjacent
+    | some values =>
+      exact layout.callExt runtime source.exports source.funs state modAtom funAtom values mode adjacent
   | callClosure closure args mode =>
     have sameClosure := reads closure (by simp [controlOperands])
     have sameArgs := arguments args (fun _ member => List.mem_cons_of_mem _ member)
@@ -844,10 +911,10 @@ theorem PcLayout.execControl (layout : PcLayout) (runtime : Runtime World)
     have sameModule := reads modOperand (by simp [controlOperands])
     have sameFunction := reads funOperand (by simp [controlOperands])
     have sameArgs := arguments args (fun _ member => List.mem_cons_of_mem _ (List.mem_cons_of_mem _ member))
-    simp only [execTerm, rewriteControl, regs, sameModule, sameFunction, sameArgs, exports]
+    simp only [execTerm, rewriteControl, regs, sameModule, sameFunction, sameArgs, exports, funs]
     cases modOperand.read state.frame.regs <;> cases funOperand.read state.frame.regs <;>
       cases args.mapM (Operand.read state.frame.regs)
-    all_goals first | rfl | exact layout.applyCall runtime source.exports state _ _ _ mode adjacent
+    all_goals first | rfl | exact layout.applyCall runtime source.exports source.funs state _ _ _ mode adjacent
   | recvWait resume timeout =>
     have same := reads timeout (by simp [controlOperands])
     simp only [execTerm, rewriteControl, regs, same]
@@ -1116,6 +1183,9 @@ theorem PcLayout.execExt (layout : PcLayout) (runtime : Runtime World)
     have nifs : layout.exports nifExports = nifExports := by
       funext m f a
       rfl
+    have nifClosures : layout.closures nifFuns = nifFuns := by
+      funext m i
+      rfl
     simp only [FullSsa.execExt, ExtBlock.relocate, FullSsa.execNifStart, regs, sameModule,
       sameFunction, sameArity, sameArgs, handlers, world]
     cases modOp.read state.frame.regs <;> cases funOp.read state.frame.regs <;>
@@ -1140,9 +1210,9 @@ theorem PcLayout.execExt (layout : PcLayout) (runtime : Runtime World)
             cases args.mapM (Operand.read state.frame.regs) with
             | none => rfl
             | some values =>
-              have call := layout.applyCall runtime nifExports state (.atom m)
+              have call := layout.applyCall runtime nifExports nifFuns state (.atom m)
                 (.atom f) values .tail (fun keeps => by simp [CallMode.Keeps] at keeps)
-              rw [nifs] at call
+              rw [nifs, nifClosures] at call
               exact call)
   | landing kind writes =>
     simp only [FullSsa.execExt, ExtBlock.relocate, regs]

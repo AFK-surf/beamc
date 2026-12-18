@@ -36,13 +36,14 @@ def WidthOk (spec : LiftAdmit.OpSpec) : Prop :=
 
 /-- **The `width` field of every entry** (an opcode-only fact, one tactic for every entry). -/
 theorem width_all : ∀ spec ∈ LiftAdmit.admittedSpecs, WidthOk spec := by
-  refine LiftAdmit.forall_spec ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ <;>
+  refine LiftAdmit.forall_spec ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ <;>
   · intro m ins op
     simp only [LiftAdmit.specLabel, LiftAdmit.specFuncInfo, LiftAdmit.specIntCodeEnd, LiftAdmit.specCall,
       LiftAdmit.specCallLast, LiftAdmit.specCallOnly, LiftAdmit.specReturn, LiftAdmit.specMove,
       LiftAdmit.specCallExtOnly, LiftAdmit.specLine, LiftAdmit.specTestHeap,
       LiftAdmit.specCallFun, LiftAdmit.specMakeFun,
-      LiftAdmit.specCallFun2, LiftAdmit.specJump] at op
+      LiftAdmit.specCallFun2, LiftAdmit.specJump, LiftAdmit.specAllocate, LiftAdmit.specAllocateHeap,
+      LiftAdmit.specDeallocate, LiftAdmit.specInitYregs, LiftAdmit.specSwap] at op
     unfold Frontend.instructionWidth
     split <;> omega
 
@@ -101,6 +102,17 @@ structure F0TailBif {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core)
   /-- No module literal holds a native record (the narrow check's literal scan): a placed
   `move {literal, i}` reads the reference value of literal `i` (`LiftB0Literal.move_literal_ref`). -/
   recordFree : BeamcProofs.Sim.BeamToSsa.LiftLiteralValue.RecordFreeLiterals real.beam
+  /-- `NO-ERLANG-MODULE` (`NarrowFacts.noErlang_of_narrow`): no module of the program is named
+  `erlang`, so no export of it is `erlang:apply/2,3`, which the runtime unwraps first. -/
+  noErlang : ∀ (k : Nat) (mc : BeamcCore.Opt.ssa.program.ModCtx), real.plan.ctx.mods.val[k]? = some mc →
+    (alloc.vec.Vec.deref core.atom_table).val[mc.mod_atom.val]? ≠ some "erlang"
+  /-- `CALL-NO-APPLY-BIF` (`NarrowFacts.noApplyCall_of_narrow`): no builtin call, tail or not, is
+  `erlang:apply/2,3`. -/
+  noApplyCall : ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ d m fn args exc,
+    BeamcCore.Opt.ssa.SsaInstr.CallBif d m fn args exc ∈ b.instrs.val →
+    ¬ ((alloc.vec.Vec.deref core.atom_table).val[m.val]? = some "erlang" ∧
+       (alloc.vec.Vec.deref core.atom_table).val[fn.val]? = some "apply" ∧
+       (args.val.length = 2 ∨ args.val.length = 3))
 
 /-- **`F0Only` at a placement (G3b, Front C).** Under the allowlist, the bytecode instruction at
 any frame placement of the real program is in the F0 fragment (the placement's module is one of

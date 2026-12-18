@@ -7,6 +7,8 @@ import BeamcProofs.Top.LiftB0Literal
 import BeamcProofs.Top.LiftEdgeLabelLanding
 import BeamcProofs.Sim.BeamToSsa.LiftJumpEdges
 import BeamcProofs.Top.LiftHopF0EntryRow
+import BeamcProofs.Top.LiftB0Frame
+import BeamcProofs.Top.NarrowRegisters
 
 /-! **The `placed` field of the admission table (C3 design 12-15, Level 0, D r1).** At a frame
 placement whose bytecode is an admitted instruction, the pair is a continuing site when the source
@@ -189,8 +191,10 @@ scoped macro "placed_start " mem:term : tactic => `(tactic| (
     LiftAdmit.specCallLast, LiftAdmit.specCallOnly, LiftAdmit.specReturn, LiftAdmit.specMove,
     LiftAdmit.specCallExtOnly, LiftAdmit.specLine, LiftAdmit.specTestHeap,
       LiftAdmit.specCallFun, LiftAdmit.specMakeFun,
-      LiftAdmit.specCallFun2, LiftAdmit.specJump] at op shape
-  obtain ⟨is, ref, pieces⟩ := f0_lowered_reference (List.mem_map.mpr ⟨_, $mem, op.symm⟩) lowered
+      LiftAdmit.specCallFun2, LiftAdmit.specJump, LiftAdmit.specAllocate, LiftAdmit.specAllocateHeap,
+      LiftAdmit.specDeallocate, LiftAdmit.specInitYregs] at op shape
+  obtain ⟨is, ref, pieces⟩ := f0_lowered_reference (List.mem_map.mpr ⟨_, $mem, op.symm⟩)
+    (by simp [LiftAdmit.dataOpcodes, op]) lowered
   obtain ⟨clear, stackClear⟩ :=
     f0Unhandled runtime core real lifted folded entry setting allowed noHandlers empty s reached
   have notStuck := safe_not_stuck safe reached))
@@ -207,16 +211,65 @@ theorem placed_move : PlacedOk LiftAdmit.specMove := by
   · have family : instrFamily (.reference (.exec .move [src] [dst])) = .arith := by
       simp [instrFamily, primFamily]
     have f0src : LiftF0Rows.F0Src a := shape.1 a (by simp [args])
-    by_cases register : ∃ r, a = .XReg r
-    · obtain ⟨r, rfl⟩ := register
-      exact move_register_f0 pi.inputs pi.bridge setting allowed site fetched family moves found op args srcOk
-        dstOk lowered rfl
-    · by_cases literal : ∃ i, a = .LiteralRef i
-      · obtain ⟨i, rfl⟩ := literal
+    have xNarrow := NarrowRegisters.xNarrow_of_narrow setting tailBif.narrow site
+    by_cases register : ∃ slot, Frontend.register a = some slot
+    · -- a register move, X or Y on either side (`LiftB0Frame.move_register_site`)
+      obtain ⟨slot, srcReg⟩ := register
+      have srcEq : src = .reg slot := by
+        simp [Frontend.Context.src, Frontend.source, srcReg] at srcOk
+        exact srcOk.symm
+      subst srcEq
+      have opcode16 : ins.opcode = 64#u16 := UScalar.eq_of_val_eq (by simpa using op)
+      have plainA : ∀ r isY ty, a ≠ .TypedReg r isY ty := by
+        intro r isY ty same
+        rw [same] at f0src
+        exact f0src
+      have plainB : ∀ r isY ty, b ≠ .TypedReg r isY ty := fun r isY ty =>
+        pi.inputs.dstPlain runtime core real lifted folded s.frame t.frame ins _ _ setting allowed site found op args
+          r isY ty
+      obtain ⟨srcR, rfl, rfl, _⟩ := LiftB0Frame.register_of_decoded srcReg plainA
+      obtain ⟨dstR, rfl, rfl, dstSmall⟩ := LiftB0Frame.register_of_decoded dstOk plainB
+      obtain ⟨stop, stopAt, within⟩ := pi.inputs.inside runtime core real lifted folded s t setting site ins found
+        (by rw [opcode16]; with_unfolding_all decide)
+      have regs := pi.inputs.below runtime core real lifted folded s t ins setting site stop stopAt within found
+      have srcRange : srcR.inRange site.state := by
+        cases srcR with
+        | x r => exact regs (.XReg r) (by simp [args, LiftFrame.Register.operand])
+        | y r => exact regs (.YReg r) (by simp [args, LiftFrame.Register.operand])
+      have dstRange : dstR.inRange site.state := by
+        cases dstR with
+        | x r => exact regs (.XReg r) (by simp [args, LiftFrame.Register.operand])
+        | y r => exact regs (.YReg r) (by simp [args, LiftFrame.Register.operand])
+      have offset := pi.inputs.inBlock runtime core real lifted folded s t ins _ setting allowed site found lowered
+      obtain ⟨value, sourceRead⟩ := move_read fetched moves
+      exact LiftB0Frame.move_register_site site found op args fetched
+        (by simpa [FullBeam.Src.read] using sourceRead) srcRange dstRange dstSmall xNarrow stopAt within offset
+    · -- an immediate: no register decodes, so `a` is neither an X nor a Y register
+      have immediate : ∀ r, a ≠ .XReg r := by
+        intro r same
+        subst same
+        by_cases small : r.val < 1024
+        · exact register ⟨r.val, by simp [Frontend.register, small]⟩
+        · simp [Frontend.Context.src, Frontend.source, Frontend.register, Frontend.immediate, small] at srcOk
+      have immediateY : ∀ r, a ≠ .YReg r := by
+        intro r same
+        subst same
+        by_cases small : r.val < 1024
+        · exact register ⟨1024 + r.val, by simp [Frontend.register, small]⟩
+        · simp [Frontend.Context.src, Frontend.source, Frontend.register, Frontend.immediate, small] at srcOk
+      by_cases literal : ∃ i, a = .LiteralRef i
+      · -- a module literal (the literal-move switch; only into an x register)
+        obtain ⟨i, rfl⟩ := literal
+        have dstX : ∀ r, b ≠ .YReg r := by
+          intro r same
+          obtain ⟨r', hr⟩ := shape.2 _ b args
+          rcases hr with hx | ⟨_, notLit⟩
+          · rw [same] at hx; cases hx
+          · exact notLit i rfl
         exact LiftB0Literal.move_literal_ref_f0 pi.inputs pi.consts setting allowed tailBif.recordFree site
-          fetched found op args srcOk dstOk lowered rfl
+          fetched found op args srcOk dstOk dstX lowered rfl
       · exact move_literal_f0 pi.inputs pi.consts setting allowed site fetched family moves found op args f0src
-          (fun r same => register ⟨r, same⟩) (fun i same => literal ⟨i, same⟩) srcOk dstOk lowered rfl
+          immediate immediateY (fun i same => literal ⟨i, same⟩) xNarrow srcOk dstOk lowered rfl
   · -- a `move` continues or is stuck
     exfalso
     cases r : FullBeam.Src.read s.frame.regs src with
@@ -464,24 +517,28 @@ theorem placed_callExtOnly : PlacedOk LiftAdmit.specCallExtOnly := by
   have targetClear : t.frame.handlers = [] := site.handlers.2.1
   rcases inputs.importResolves runtime core real lifted folded s.frame t.frame site ins n i m f stop setting allowed
       tailBif found op args stopAt within imports byte with
-    ⟨ma, fa, imported, rfl, rfl, sourceBuiltin, targetBuiltin⟩ | ⟨callee, spc, tpc, imported, resolves⟩ |
+    ⟨ma, fa, imported, rfl, rfl, sourceBuiltin, targetBuiltin, notApply⟩ |
+      ⟨callee, spc, tpc, imported, resolves, notApplyFn⟩ |
       ⟨ma, fa, imported, -, -⟩
   rotate_left
   · -- a function of the program: the source enters it, so it continues
     exfalso
     obtain ⟨_, _, sourceExport, _⟩ := resolves
-    rw [← width] at sourceExport
+    rw [← width] at sourceExport notApplyFn
     cases hstep : LiftGuard.sourceStep runtime folded s with
     | next e s' => exact noNext e s' hstep
     | stuck =>
       rw [beam] at hstep
-      simp [invokeExport, sourceExport, enterCall, TracedStep.prepend] at hstep
+      simp [invokeExport_of_not_apply _ _ _ _ _ notApplyFn, invokeResolved, sourceExport, enterCall,
+        TracedStep.prepend] at hstep
     | done e fin =>
       rw [beam] at hstep
-      simp [invokeExport, sourceExport, enterCall, TracedStep.prepend] at hstep
+      simp [invokeExport_of_not_apply _ _ _ _ _ notApplyFn, invokeResolved, sourceExport, enterCall,
+        TracedStep.prepend] at hstep
     | blocked e s' =>
       rw [beam] at hstep
-      simp [invokeExport, sourceExport, enterCall, TracedStep.prepend] at hstep
+      simp [invokeExport_of_not_apply _ _ _ _ _ notApplyFn, invokeResolved, sourceExport, enterCall,
+        TracedStep.prepend] at hstep
   · -- `apply`: the row would end in `TailCallApply`, which the narrow build has none of
     exfalso
     obtain ⟨_, _, _, _, finished, closedAt⟩ := LiftF0Import.call_ext_only_closes_apply found opcode16 args
@@ -505,7 +562,7 @@ theorem placed_callExtOnly : PlacedOk LiftAdmit.specCallExtOnly := by
   have targetRead := (LiftReachableFrames.collected_reads (LiftReachableFrames.collected_args readArgs)
     site.registers byte arity).trans sourceRead
   rcases exports with ⟨sourceBuiltin, targetBuiltin⟩ | ⟨sourceUndefined, targetUndefined⟩
-  · rw [← width] at sourceBuiltin targetBuiltin
+  · rw [← width] at sourceBuiltin targetBuiltin notApply
     cases invoked : runtime.bifStep s.process.world s.currentModule ma.val fa.val values with
     | mk outcome rest =>
       obtain ⟨world, trace⟩ := rest
@@ -514,7 +571,7 @@ theorem placed_callExtOnly : PlacedOk LiftAdmit.specCallExtOnly := by
         cases stack : s.stack with
         | nil =>
           exact LiftReverse.StopSite.import_tail_return fetchedAt sourceRead targetAt targetRead
-            sourceBuiltin targetBuiltin invoked agree sameModule stack
+            sourceBuiltin targetBuiltin notApply invoked agree sameModule stack
         | cons caller callers =>
           exfalso
           have callResult : runtime.callBif (s.charge runtime 1).2.process (s.charge runtime 1).2.currentModule
@@ -534,24 +591,24 @@ theorem placed_callExtOnly : PlacedOk LiftAdmit.specCallExtOnly := by
           | done e fin =>
             rw [beam] at hstep
             cases writes : caller.frame.regs.writeMany (caller.workerDsts.getD [caller.dst]) [value] <;>
-              simp [invokeExport, sourceBuiltin, callResult, returnCall, returnValue, returnValues, chargedStack,
+              simp [invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved, sourceBuiltin, callResult, returnCall, returnValue, returnValues, chargedStack,
                 stack, writes, TracedStep.prepend] at hstep
           | blocked e s' =>
             rw [beam] at hstep
             cases writes : caller.frame.regs.writeMany (caller.workerDsts.getD [caller.dst]) [value] <;>
-              simp [invokeExport, sourceBuiltin, callResult, returnCall, returnValue, returnValues, chargedStack,
+              simp [invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved, sourceBuiltin, callResult, returnCall, returnValue, returnValues, chargedStack,
                 stack, writes, TracedStep.prepend] at hstep
       | raised exc =>
         obtain ⟨events, final, exits⟩ :=
           unwind_done { (s.charge runtime 1).2.process with world } exc s.stack s.frame clear stackClear
         exact LiftReverse.StopSite.import_tail_raise fetchedAt sourceRead targetAt targetRead
-          sourceBuiltin targetBuiltin invoked agree sameModule clear targetClear exits
-  · rw [← width] at sourceUndefined targetUndefined
+          sourceBuiltin targetBuiltin notApply invoked agree sameModule clear targetClear exits
+  · rw [← width] at sourceUndefined targetUndefined notApply
     obtain ⟨events, final, exits⟩ :=
       unwind_done (s.charge runtime 1).2.process ⟨.error, .atom atomUndef, .nil⟩ s.stack s.frame clear
         stackClear
     exact LiftReverse.StopSite.import_tail_undefined fetchedAt sourceRead targetAt targetRead
-      sourceUndefined targetUndefined agree clear targetClear exits
+      sourceUndefined targetUndefined notApply agree clear targetClear exits
 
 /-- The dispatch of an admitted `jump Label` that closed nothing in error resolved the label. -/
 theorem jump_resolved {state after : BeamcCore.Lift.ssa.lift.FnLift} {input : BeamcCore.Lift.ssa.lift.LiftInput} {index block skip : Usize}
