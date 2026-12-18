@@ -1795,22 +1795,34 @@ pub fn check_func_struct(
     Ok(())
 }
 
+/// The size a `FrameEnter` / `FrameExit` carries (`NONE`: another op).
+fn frame_op_size(op: &MachOp) -> u32 {
+    match op {
+        MachOp::FrameEnter { frame } => *frame,
+        MachOp::FrameExit { frame } => *frame,
+        _ => NONE,
+    }
+}
+
 /// No `FrameEnter` / `FrameExit` of size 0 (`SelFactsX86.frameOk`: `fr != 0`).
 fn frame_ops_nonzero(ops: &[MachOp]) -> bool {
     let mut k = 0;
     let mut ok = true;
     while k < ops.len() {
-        match ops[k] {
-            MachOp::FrameEnter { frame } | MachOp::FrameExit { frame } => {
-                if frame == 0 {
-                    ok = false;
-                }
-            }
-            _ => {}
+        if frame_op_size(&ops[k]) == 0 {
+            ok = false;
         }
         k += 1;
     }
     ok
+}
+
+/// `FloatNeg`'s operands are XMM registers (`true` for any other op).
+fn float_neg_ok(op: &MachOp) -> bool {
+    match op {
+        MachOp::FloatNeg { dst, src } => xmm(*dst) && xmm(*src),
+        _ => true,
+    }
 }
 
 /// Reason 66, the part `op_class_ok` leaves to the strict route's rows: on x86-64 every
@@ -1819,10 +1831,8 @@ fn float_neg_xmm(ops: &[MachOp]) -> bool {
     let mut k = 0;
     let mut ok = true;
     while k < ops.len() {
-        if let MachOp::FloatNeg { dst, src } = ops[k] {
-            if !(xmm(dst) && xmm(src)) {
-                ok = false;
-            }
+        if !float_neg_ok(&ops[k]) {
+            ok = false;
         }
         k += 1;
     }
