@@ -2,12 +2,12 @@
 //! call resolution and export table.
 
 use super::atoms::{find_pair, sort_pairs, AtomCollector, AtomTable};
-use super::bifs::resolves_to_bif;
+use super::bifs::{export_shadowed, resolves_to_bif};
 use super::{
     lift, verify, FuncId, LitNode, SsaFunction, SsaInstr, SsaProgram, SsaRecordDef, SsaTerm,
     ValType,
 };
-use crate::abi_names::is_closed_world_override;
+use crate::abi_names::{is_closed_world_override, is_override_shadowed};
 use crate::abi_names::AtomName;
 use crate::abi_names::WELL_KNOWN_ATOMS;
 use crate::beam::etf::{decode_etf, EtfNode, EtfTerm};
@@ -995,8 +995,10 @@ fn export_rows(
     exports
 }
 
-/// The program's exports: `rows` without the names calls resolve BIF first (`resolves_to_bif`:
-/// OTP's BIFs and the direct-BIF overrides of OTP library wrappers). OTP's loader replaces a
+/// The program's exports: `rows` without the shadowed names (`export_shadowed`): those calls resolve
+/// BIF first (`resolves_to_bif`: OTP's BIFs and the direct-BIF overrides of OTP library wrappers) and
+/// the three closed-world overrides beamrt never resolves to the export (`is_override_shadowed`).
+/// OTP's loader replaces a
 /// module's stub for an OTP BIF name (`erlang:get_module_info/1,2`, ...) with the BIF, and calls
 /// resolve these names BIF first (`resolve_import`, beamrt's `lookup_target_miss`), so the stub is
 /// never a call target. beamrt still lists these names in `module_info(exports)`
@@ -1006,7 +1008,7 @@ fn visible_exports(names: &[String], rows: &[(u32, u32, u32, FuncId)]) -> Vec<(u
     let mut e = 0;
     while e < rows.len() {
         let (m, f, a, id) = rows[e];
-        if !resolves_to_bif(&names[m as usize], &names[f as usize], a) {
+        if !export_shadowed(&names[m as usize], &names[f as usize], a) {
             out.push((m, f, a, id));
         }
         e += 1;
@@ -1531,8 +1533,9 @@ fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> 
 }
 
 /// A direct call's callee (`CallDirect`, `TailCallDirect`) whose own name (its module, function and
-/// arity) resolves BIF first (`resolves_to_bif`), or a callee outside the program's functions
-/// (fail-closed). OTP's loader replaces a BIF's stub by the BIF, so a local call to such a function
+/// arity) is shadowed (`export_shadowed`: BIF first, or an `is_override_shadowed` override), or a
+/// callee outside the program's functions (fail-closed). OTP's loader replaces a BIF's stub by the
+/// BIF (and rewrites `erlang:hibernate/0`'s recursive stub), so a local call to such a function
 /// would run the BIF under OTP and the stub's body here (`LOCAL-CALL-BIF-STUB`). A cross-module
 /// direct call never names such a function (`visible_exports` drops its export), so this refuses
 /// the local calls to it. Scope narrowing: for the direct-BIF overrides of Erlang wrappers
@@ -1545,7 +1548,7 @@ fn bif_named_callee(lifted: &SsaProgram, callee: FuncId) -> bool {
         let m = f.mod_atom as usize;
         let n = f.fun_atom as usize;
         if f.id == callee && m < lifted.atom_table.len() && n < lifted.atom_table.len() {
-            resolves_to_bif(&lifted.atom_table[m], &lifted.atom_table[n], f.arity as u32)
+            export_shadowed(&lifted.atom_table[m], &lifted.atom_table[n], f.arity as u32)
         } else {
             true
         }
@@ -1895,9 +1898,27 @@ fn function_ranges_ok(m: &BeamModule) -> bool {
     }
 }
 
+/// A closed-world override name that is not `is_override_shadowed`.
+// Literal `false` / `true` branches: AGENTS.md §1.3.
+#[allow(clippy::needless_bool)]
+fn override_unshadowed(m: &str, f: &str, a: u32) -> bool {
+    if is_closed_world_override(m, f, a) {
+        if is_override_shadowed(m, f, a) {
+            false
+        } else {
+            true
+        }
+    } else {
+        false
+    }
+}
+
 /// A module exporting a closed-world override name (`is_closed_world_override` on its module atom,
-/// the export's function atom and arity), or an export whose function atom is out of range: the
-/// narrow build leaves such exports out, since the runtime expands those names itself.
+/// the export's function atom and arity) other than the three `visible_exports` drops
+/// (`is_override_shadowed`: beamrt never resolves them to the export), or an export whose function
+/// atom is out of range. The other override names stay refused (`OVERRIDE-EXPORT-FALLBACK`, scope
+/// narrowing): beamrt may run the program's export for them (a builtin's fallback, the OTP boot's
+/// export-first names), which the reference semantics does not model (RESOLVE-CALL-FALLBACK).
 #[allow(clippy::len_zero)] // `Vec::is_empty` is outside the Aeneas subset.
 fn exports_override(m: &BeamModule) -> bool {
     let mut found = false;
@@ -1906,7 +1927,7 @@ fn exports_override(m: &BeamModule) -> bool {
         let f = m.exports[e].fun_atom as usize;
         if m.atoms.len() == 0
             || f >= m.atoms.len()
-            || is_closed_world_override(&m.atoms[0], &m.atoms[f], m.exports[e].arity)
+            || override_unshadowed(&m.atoms[0], &m.atoms[f], m.exports[e].arity)
         {
             found = true;
         }
@@ -3332,6 +3353,33 @@ mod local_bif_call_tests {
         assert!(refused_block(&p, &[], &tail(0)));
         assert!(!refused_block(&p, &[], &tail(1)));
         assert!(refused_block(&p, &[], &tail(2)));
+        // an override beamrt never resolves to the export is shadowed too: a local call to
+        // `erlang:hibernate/0` is refused (OTP's loader rewrites its recursive stub)
+        let names = ["erlang", "hibernate"];
+        let q = SsaProgram {
+            atom_table: names.iter().map(|n| String::from(*n)).collect(),
+            functions: alloc::vec![function(0, 0, 1, 0)],
+            ..SsaProgram::default()
+        };
+        assert!(refused_instr(&q, &[], &call(0)));
+    }
+
+    /// OVERRIDE-EXPORT-FALLBACK: a module exporting `erlang:garbage_collect/1,2` or
+    /// `erlang:hibernate/0` is accepted (`export_shadowed` drops them); any other closed-world
+    /// override still refuses its module.
+    #[test]
+    fn only_unshadowed_override_exports_refuse_their_module() {
+        assert!(!override_unshadowed("erlang", "garbage_collect", 1));
+        assert!(!override_unshadowed("erlang", "garbage_collect", 2));
+        assert!(!override_unshadowed("erlang", "hibernate", 0));
+        assert!(override_unshadowed("code", "which", 1));
+        assert!(override_unshadowed("prim_inet", "send", 2));
+        assert!(override_unshadowed("init", "get_argument", 1));
+        assert!(!override_unshadowed("erlang", "hibernate", 3));
+        assert!(export_shadowed("erlang", "hibernate", 0));
+        assert!(export_shadowed("lists", "reverse", 2));
+        assert!(!export_shadowed("code", "which", 1));
+        assert!(!export_shadowed("m", "f", 1));
     }
 }
 

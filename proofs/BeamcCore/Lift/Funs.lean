@@ -290,6 +290,36 @@ def abi_names.is_closed_world_override
               else ok false
             else ok false
 
+/-- [beamc_core::abi_names::is_override_shadowed]:
+    Source: 'crates/beamc-core/src/abi_names.rs'
+    Visibility: public -/
+def abi_names.is_override_shadowed
+  (module : Str) (function : Str) (arity : Std.U32) : Result Bool := do
+  let b ← Str.Insts.CoreCmpPartialEqStr.eq module (toStr "erlang")
+  if b
+  then
+    let b1 ← abi_names.is_closed_world_override module function arity
+    if b1
+    then
+      let b2 ←
+        Str.Insts.CoreCmpPartialEqStr.eq function (toStr "garbage_collect")
+      if b2
+      then
+        match arity with
+        | 1#uscalar => ok true
+        | 2#uscalar => ok true
+        | _ => ok false
+      else
+        let b3 ←
+          Str.Insts.CoreCmpPartialEqStr.eq function (toStr "hibernate")
+        if b3
+        then match arity with
+             | 0#uscalar => ok true
+             | _ => ok false
+        else ok false
+    else ok false
+  else ok false
+
 /-- [beamc_core::beam::opcodes::OP_RETURN]
     Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
@@ -3519,6 +3549,16 @@ def ssa.bifs.resolves_to_bif
   if b
   then ok true
   else ssa.bifs.is_direct_fast_bif m f a
+
+/-- [beamc_core::ssa::bifs::export_shadowed]:
+    Source: 'crates/beamc-core/src/ssa/bifs.rs'
+    Visibility: public -/
+def ssa.bifs.export_shadowed
+  (m : Str) (f : Str) (a : Std.U32) : Result Bool := do
+  let b ← abi_names.is_override_shadowed m f a
+  if b
+  then ok true
+  else ssa.bifs.resolves_to_bif m f a
 
 /-- [beamc_core::ssa::lift::{impl core::clone::Clone for beamc_core::ssa::lift::Eff}::clone]:
     Source: 'crates/beamc-core/src/ssa/lift.rs'
@@ -31733,7 +31773,7 @@ def ssa.program.visible_exports_loop.body
     let i2 ← lift (UScalar.cast .Usize f)
     let s2 ← Slice.index_usize names i2
     let s3 ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s2
-    let b ← ssa.bifs.resolves_to_bif s1 s3 a
+    let b ← ssa.bifs.export_shadowed s1 s3 a
     let out1 ← if b
                  then ok out
                  else alloc.vec.Vec.push out (m, f, a, id)
@@ -32983,7 +33023,7 @@ def ssa.program.bif_named_callee
               lifted.atom_table n
           let s3 ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s2
           let i3 ← lift (UScalar.cast .U32 f.arity)
-          ssa.bifs.resolves_to_bif s1 s3 i3
+          ssa.bifs.export_shadowed s1 s3 i3
         else ok true
       else ok true
     else ok true
@@ -33999,6 +34039,19 @@ def ssa.program.function_ranges_ok (m : beam.BeamModule) : Result Bool := do
     ssa.program.function_ranges_ok_loop m fns true 0#usize
   | core.result.Result.Err _ => ok false
 
+/-- [beamc_core::ssa::program::override_unshadowed]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.override_unshadowed
+  (m : Str) (f : Str) (a : Std.U32) : Result Bool := do
+  let b ← abi_names.is_closed_world_override m f a
+  if b
+  then
+    let b1 ← abi_names.is_override_shadowed m f a
+    if b1
+    then ok false
+    else ok true
+  else ok false
+
 /-- [beamc_core::ssa::program::exports_override]: loop body 0:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
@@ -34034,7 +34087,7 @@ def ssa.program.exports_override_loop.body
               alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
                 String) m.atoms f
             let s3 ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s2
-            let b ← abi_names.is_closed_world_override s1 s3 ee.arity
+            let b ← ssa.program.override_unshadowed s1 s3 ee.arity
             if b
             then ok true
             else ok found

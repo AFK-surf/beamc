@@ -149,19 +149,22 @@ theorem exportsNotBuiltin_narrow (unique : CoreIdsUnique) :
   subst mGlobal fGlobal
   have uaE : ua = e.arity := UScalar.eq_of_val_eq (by rw [uaEq, arity])
   subst uaE
-  rcases first with resolves | override
-  · apply notShadowed
-    refine ⟨sm, sf, dm, df, ?_, ?_, dmRun, dfRun, ?_⟩
-    · rw [BeamcProofs.Ssa.deref_val, ← linkNames, hm]; exact smAt
-    · rw [BeamcProofs.Ssa.deref_val, ← linkNames, hn]; exact sfAt
-    · have : q.2.2.1 = e.arity := UScalar.eq_of_val_eq (by rw [ha, arity])
-      rw [this]; exact resolves
-  · have narrow := compiled.narrow
-    rw [certified_certifiedMode] at narrow
-    have noOverride := NarrowFacts.noOverrideExport_of_check narrow mod (List.mem_of_getElem? modAt)
-      e eMem sm sf dm df mLocal fLocal dmRun dfRun
-    rw [override] at noOverride
-    cases Result.ok_injective noOverride
+  -- a BIF-first name is shadowed; so is an override the narrow check lets the module export
+  -- (`override_unshadowed` false: one of the three `is_override_shadowed` names)
+  apply notShadowed
+  refine ⟨sm, sf, dm, df, ?_, ?_, dmRun, dfRun, ?_⟩
+  · rw [BeamcProofs.Ssa.deref_val, ← linkNames, hm]; exact smAt
+  · rw [BeamcProofs.Ssa.deref_val, ← linkNames, hn]; exact sfAt
+  · have : q.2.2.1 = e.arity := UScalar.eq_of_val_eq (by rw [ha, arity])
+    rw [this]
+    rcases first with resolves | override
+    · exact LiftExportShadowed.export_shadowed_of_resolves resolves
+    · have narrow := compiled.narrow
+      rw [certified_certifiedMode] at narrow
+      exact LiftExportShadowed.export_shadowed_of_override
+        (LiftExportShadowed.override_shadowed_of_unshadowed_false
+          (NarrowFacts.noOverrideExport_of_check narrow mod (List.mem_of_getElem? modAt)
+            e eMem sm sf dm df mLocal fLocal dmRun dfRun) override)
 
 /-- **Narrow BOOT-EXPORT (source side).** A process the loader boots from a certified object at an
 exported entry starts the source's exported function of that name and arity. -/

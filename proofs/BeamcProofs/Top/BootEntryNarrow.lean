@@ -56,7 +56,7 @@ compiler's BIF-first predicate. Derivation fixed: the source tables resolve a bu
 module's own export (builtin-first, both branches after #1411), so the name is not
 `link.builtin`; for a linkage named by the core's atom table, `OtpBifTable` (R-RT-BIFTABLE) turns a shadowed non-`erlang:apply` row into
 `link.builtin = true`; directly, the source tables themselves resolve every name the lifter shadows
-BIF first (`LiftSourceNames.bifShadowed`, the same `resolves_to_bif`), `erlang:apply/2,3` included. -/
+BIF first (`LiftSourceNames.bifShadowed`, the same `export_shadowed`), `erlang:apply/2,3` included. -/
 def SourceExportsVisible : Prop :=
   ∀ (prod : Production) (raw : List (Slice Std.U8)) (target : Target)
     (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img : Image)

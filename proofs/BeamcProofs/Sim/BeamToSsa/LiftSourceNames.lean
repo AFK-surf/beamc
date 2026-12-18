@@ -103,13 +103,15 @@ theorem resolveRecords_of_not_pending (table : Nat → Nat → Option RecordLayo
     | _ => rfl
   | _ => rfl
 
-/-- **The compiler's BIF-first predicate on linked names** (`ssa::bifs::resolves_to_bif`, the
-same extracted function the lifter's `visible_exports` reads, `LiftVisibleExports.ShadowedN`): the
-module and function atoms `m` / `f` name an OTP BIF or a direct-BIF override, arity `a`. For an
+/-- **The lifter's shadowed names on linked names** (`ssa::bifs::export_shadowed`, the same
+extracted function the lifter's `visible_exports` reads, `LiftVisibleExports.ShadowedN`): the
+module and function atoms `m` / `f` name an OTP BIF, a direct-BIF override, or one of the three
+closed-world overrides beamrt never resolves to the export (`is_override_shadowed`), arity `a`. For an
 OTP BIF, OTP's loader replaces a module's stub for the name with the BIF (`erlang:get_module_info/1,2`,
 `erlang:apply/2,3`, ...), so the module's own export of the name is never a call or spawn target. The
-set also holds 17 names OTP runs as Erlang code (`DIRECT_FAST_BIFS`, `erlang:system_monitor/0,1,2`):
-for those the module's export is replaced by beamc's builtin by design (TCB `META-LOAD`). -/
+set also holds 20 names OTP runs as Erlang code (17 `DIRECT_FAST_BIFS` such as
+`erlang:system_monitor/0,1,2`, and `erlang:garbage_collect/1,2`, `erlang:hibernate/0`): for those the
+module's export is replaced by beamc's builtin by design (TCB `META-LOAD`). -/
 def bifShadowed (link : Frontend.Linkage) (m f a : Nat) : Bool :=
   match link.names[m]?, link.names[f]? with
   | some sm, some sf =>
@@ -117,7 +119,7 @@ def bifShadowed (link : Frontend.Linkage) (m f a : Nat) : Bool :=
       let r : Aeneas.Std.Result Bool := do
         let dm ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sm
         let df ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sf
-        BeamcCore.Lift.ssa.bifs.resolves_to_bif dm df (UScalar.ofNatCore (ty := .U32) a h)
+        BeamcCore.Lift.ssa.bifs.export_shadowed dm df (UScalar.ofNatCore (ty := .U32) a h)
       match r.match with
       | .ok b => b
       | _ => false

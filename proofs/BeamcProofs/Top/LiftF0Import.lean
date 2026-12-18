@@ -842,7 +842,7 @@ theorem importResolvesF0 : ImportResolvesF0 := by
     refine ⟨moduleText, functionText, moduleName, functionName, ?_, ?_, modView, funView, ?_⟩
     · rw [names, e1]; exact modName
     · rw [names, e2]; exact funName
-    · rw [arity]; exact isBif
+    · rw [arity]; exact LiftExportShadowed.export_shadowed_of_resolves isBif
   -- not `erlang:apply/2,3`: the narrow build refuses that `TailCallBif`
   have idsWidth : ids.val.length = n.val := by
     rw [(LiftReachableFrames.collected_bindings (LiftReachableFrames.collected_args readArgs)).1,

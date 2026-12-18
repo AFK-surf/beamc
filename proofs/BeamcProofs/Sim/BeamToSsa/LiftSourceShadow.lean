@@ -1,12 +1,14 @@
 import BeamcProofs.Sim.BeamToSsa.LiftSourceNames
 import BeamcProofs.Sim.BeamToSsa.LiftBifSearch
+import BeamcProofs.Sim.BeamToSsa.LiftExportShadowed
 import BeamcProofs.Ssa.VerifyCommon
 
 /-!
 # Deciding `LiftSourceNames.bifShadowed` on concrete names
 
-`bifShadowed` runs the compiler's `resolves_to_bif` on the linked names. For a concrete linkage the
-two table searches (`LiftBifSearch.bifSearch`, `directSearch`) decide it in the kernel.
+`bifShadowed` runs the lifter's `export_shadowed` on the linked names. For a concrete linkage the
+two table searches (`LiftBifSearch.bifSearch`, `directSearch`) decide its `resolves_to_bif` half in
+the kernel; its `is_override_shadowed` half needs only that the module is not `erlang`.
 -/
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftSourceShadow
@@ -21,7 +23,9 @@ theorem bifShadowed_false {link : Frontend.Linkage} {m f a : Nat} {sm sf : Strin
     (h1 : LiftBifSearch.bifSearch 10 0 559 (Slice.from (beamc_core.utf8Bytes sm) (LiftBifSearch.len_ok _ hdm))
       (Slice.from (beamc_core.utf8Bytes sf) (LiftBifSearch.len_ok _ hdf)) ⟨BitVec.ofNat 32 a⟩ = false)
     (h2 : LiftBifSearch.directSearch 4 0 14 (Slice.from (beamc_core.utf8Bytes sm) (LiftBifSearch.len_ok _ hdm))
-      (Slice.from (beamc_core.utf8Bytes sf) (LiftBifSearch.len_ok _ hdf)) ⟨BitVec.ofNat 32 a⟩ = false) :
+      (Slice.from (beamc_core.utf8Bytes sf) (LiftBifSearch.len_ok _ hdf)) ⟨BitVec.ofNat 32 a⟩ = false)
+    (h3 : ((Slice.from (beamc_core.utf8Bytes sm) (LiftBifSearch.len_ok _ hdm)).val ==
+      (toStr "erlang").val) = false := by decide +kernel) :
     LiftSourceNames.bifShadowed link m f a = false := by
   have ha' : a < 2 ^ UScalarTy.U32.numBits := by simpa using ha
   have e : UScalar.ofNatCore (ty := .U32) a ha' = ⟨BitVec.ofNat 32 a⟩ :=
@@ -41,6 +45,15 @@ theorem bifShadowed_false {link : Frontend.Linkage} {m f a : Nat} {sm sf : Strin
     rw [LiftBifSearch.deref_ok sf hdf] at hdf'
     cases Result.ok_injective hdm'
     cases Result.ok_injective hdf'
+    have notOverride : BeamcCore.Lift.abi_names.is_override_shadowed
+        (Slice.from (beamc_core.utf8Bytes sm) (LiftBifSearch.len_ok _ hdm))
+        (Slice.from (beamc_core.utf8Bytes sf) (LiftBifSearch.len_ok _ hdf)) ⟨BitVec.ofNat 32 a⟩ =
+        ok false := by
+      unfold BeamcCore.Lift.abi_names.is_override_shadowed
+      simp only [Str.Insts.CoreCmpPartialEqStr.eq, bind_ok, h3, Bool.false_eq_true, ↓reduceIte]
+    unfold BeamcCore.Lift.ssa.bifs.export_shadowed at hx
+    rw [notOverride, bind_ok] at hx
+    simp only [Bool.false_eq_true, ↓reduceIte] at hx
     rw [LiftBifSearch.resolves_false_of_search h1 h2] at hx
     exact (Result.ok_injective hx).symm
   · rfl

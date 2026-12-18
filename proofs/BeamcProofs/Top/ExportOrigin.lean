@@ -218,7 +218,7 @@ theorem core_export_origin (labels : LabelsUniqueF0) {beam : BeamcCore.Lift.beam
   have ha := atomMap_linked_of lifts prepares linkNames mBAt' mcBAt first
   exact ⟨k, _, mcB, mBAt', mcBAt, mcAtom, by rw [← mcAtom]; exact ha, e, eMem, named, aEq.symm⟩
 
-/-- `LiftSourceNames.bifShadowed` is the lifter's `ShadowedN` (one predicate, `resolves_to_bif`). -/
+/-- `LiftSourceNames.bifShadowed` is the lifter's `ShadowedN` (one predicate, `export_shadowed`). -/
 theorem shadowedN_of_bifShadowed {link : Frontend.Linkage} {m f a : Nat}
     (h : LiftSourceNames.bifShadowed link m f a = true) :
     LiftVisibleExports.ShadowedN link.names m f a := by
@@ -754,7 +754,7 @@ theorem source_export_not_builtin {link : Frontend.Linkage}
 
 /-- **A source function export is not shadowed** in the lifter's sense: the source tables resolve
 every `bifShadowed` name BIF first (`LiftSourceNames.combine`), so a `.function` export's names are
-not `resolves_to_bif` ones, `erlang:apply/2,3` included. -/
+not `export_shadowed` ones, `erlang:apply/2,3` included. -/
 theorem source_export_not_shadowed {link : Frontend.Linkage}
     {plan : BeamcCore.Lift.ssa.program.LiftPlan} {literals : Nat → List (Option FullVal)}
     {raw : LiftGuard.SourceProgram} {names : LiftSourceNames.ModuleNames}
@@ -772,7 +772,8 @@ theorem source_export_not_shadowed {link : Frontend.Linkage}
   rw [notShadowed] at back
   cases back
 
-/-- **`erlang:apply/2,3` is BIF first** on the source side (`resolves_to_bif` accepts it). -/
+/-- **`erlang:apply/2,3` is BIF first** on the source side (`resolves_to_bif` accepts it, so
+`export_shadowed` does). -/
 theorem apply_bifShadowed {link : Frontend.Linkage} {m f a : Nat}
     (hm : link.names[m]? = some "erlang") (hf : link.names[f]? = some "apply") (ha : a = 2 ∨ a = 3) :
     LiftSourceNames.bifShadowed link m f a = true := by
@@ -780,10 +781,10 @@ theorem apply_bifShadowed {link : Frontend.Linkage} {m f a : Nat}
   rcases ha with rfl | rfl
   · exact ⟨_, _, 2#u32, ⟨"erlang", "apply", rfl, hm, hf,
       LiftBifSearch.deref_ok "erlang" (by decide +kernel), LiftBifSearch.deref_ok "apply" (by decide +kernel)⟩,
-      LiftBifSearch.resolves_of_search (by decide +kernel)⟩
+      LiftExportShadowed.export_shadowed_of_resolves (LiftBifSearch.resolves_of_search (by decide +kernel))⟩
   · exact ⟨_, _, 3#u32, ⟨"erlang", "apply", rfl, hm, hf,
       LiftBifSearch.deref_ok "erlang" (by decide +kernel), LiftBifSearch.deref_ok "apply" (by decide +kernel)⟩,
-      LiftBifSearch.resolves_of_search (by decide +kernel)⟩
+      LiftExportShadowed.export_shadowed_of_resolves (LiftBifSearch.resolves_of_search (by decide +kernel))⟩
 
 /-- **A source function export is not `erlang:apply/2,3`** (it would be BIF first). -/
 theorem source_export_not_apply {link : Frontend.Linkage}

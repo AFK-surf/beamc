@@ -624,14 +624,15 @@ theorem function_ranges_ok_true {m : beam.BeamModule}
         intro _ f' hf'
         exact held f' hf' (by omega)
 
-/-- No export of the module is a closed-world override name (`is_closed_world_override` on its
-module atom, the export's function atom and its arity). -/
+/-- No export of the module is a closed-world override name other than the three the lifter
+shadows (`override_unshadowed` on its module atom, the export's function atom and its arity:
+`is_closed_world_override` and not `is_override_shadowed`). -/
 def NoOverrideExport (m : beam.BeamModule) : Prop :=
   ∀ e ∈ m.exports.val, ∀ (mn fn : String) (s1 s3 : Str),
     m.atoms.val[0]? = some mn → m.atoms.val[e.fun_atom.val]? = some fn →
     alloc.string.String.Insts.CoreOpsDerefDerefStr.deref mn = ok s1 →
     alloc.string.String.Insts.CoreOpsDerefDerefStr.deref fn = ok s3 →
-    abi_names.is_closed_world_override s1 s3 e.arity = ok false
+    ssa.program.override_unshadowed s1 s3 e.arity = ok false
 
 private theorem cast_u32_usize' (x : U32) : (UScalar.cast .Usize x).val = x.val := by
   have := x.hBounds
@@ -648,13 +649,13 @@ theorem exports_override_false {m : beam.BeamModule} (h : ssa.program.exports_ov
         m.atoms.val[0]? = some mn → m.atoms.val[m.exports.val[j].fun_atom.val]? = some fn →
         alloc.string.String.Insts.CoreOpsDerefDerefStr.deref mn = ok s1 →
         alloc.string.String.Insts.CoreOpsDerefDerefStr.deref fn = ok s3 →
-        abi_names.is_closed_world_override s1 s3 m.exports.val[j].arity = ok false)
+        ssa.program.override_unshadowed s1 s3 m.exports.val[j].arity = ok false)
     (property := fun r : Bool => r = false →
       ∀ j (hj : j < m.exports.val.length), ∀ (mn fn : String) (s1 s3 : Str),
         m.atoms.val[0]? = some mn → m.atoms.val[m.exports.val[j].fun_atom.val]? = some fn →
         alloc.string.String.Insts.CoreOpsDerefDerefStr.deref mn = ok s1 →
         alloc.string.String.Insts.CoreOpsDerefDerefStr.deref fn = ok s3 →
-        abi_names.is_closed_world_override s1 s3 m.exports.val[j].arity = ok false)
+        ssa.program.override_unshadowed s1 s3 m.exports.val[j].arity = ok false)
     (by intro _ j _ lt; simp at lt) ?_ false h rfl
   · intro e mem mn fn s1 s3 h0 hf d1 d3
     obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem mem
