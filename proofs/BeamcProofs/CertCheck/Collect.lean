@@ -265,7 +265,8 @@ variable (A : WArena) (E0 : WEnv) (ρ : Nat → BitVec 64) (φ : Nat → FlagSta
   (fv : Nat → BitVec 64) (live' : Nat → Prop)
 
 /-- **The environment after a collection**: `E0` (the new view, epoch and memory) extended by `Ex`
-over the whole arena, with the value layer's meanings (`E0.valNode`) and the new live set. -/
+over the whole arena and the new live set. Its value meanings are `E0`'s: `Ex` does not touch
+`valNode` (the global `V`), so no field of `collectEnv` sets it. -/
 noncomputable def collectEnv : WEnv :=
   { Ex A 0 E0 ρ φ fv φ with live := live' }
 

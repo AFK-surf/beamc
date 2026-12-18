@@ -31,7 +31,7 @@ The three steps of rule 8 on instructions:
 3. `instrSymR_sound`: `InstrSymR` ⇒ `InstrSound` against the `CoreToFullSsa` row.
 
 `CallBif` (no exception edge) and `Send` are effect rows of the rule 6 barrier: their soundness is
-P1's (`sound_effect_barrier`, stub).
+P1's (`sound_effect_barrier`, proved).
 -/
 
 namespace BeamcProofs.SsaSym.Ext

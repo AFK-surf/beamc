@@ -28,9 +28,10 @@ means nothing; the checker rejects an overflowed arena).
 Status (Draft): the vocabulary, `RuleSound`, the dispatch `word_rule_sound_of` (every code; codes
 `word_rule` does not handle are vacuous), the literal lemma `lit_says_true`, and `W_I64_CMP`.
 `WexpandSoundThm` / `WexpandFrameThm` state `wexpand`'s soundness and frame. `WexpandRows` proves
-`WexpandFrameThm` outright and `WexpandSoundThm` from the named premises `WexpandPremises` (the
-`LitC` / `Fresh` / load rows, the `no_ovf` flag literal, the arena size bound); `WordRules` proves
-`W_UNBOX`, `W_I64_ARITH` and `W_TERM_ORDER` on top. `WexpandSound` asks `ar1.overflow = false` of
+`WexpandFrameThm` outright; `WexpandSoundThm` is **open** (WEXPAND-ADD-LIVE, F-A: `wexpand_sound`
+takes `AddLive`, false as stated), and the rules take it as a hypothesis next to `WexpandSide`
+(the `LitC` / `Fresh` / load rows, the `no_ovf` flag literal, the arena size bound); `WordRules`
+proves `W_UNBOX`, `W_I64_ARITH` and `W_TERM_ORDER` on top, modulo it. `WexpandSound` asks `ar1.overflow = false` of
 the run it reads (a prefix alone does not carry overflow). Liveness (P1 12-15 01:30, V2's
 `WEnv.live`): `PathVal.value` speaks only about live value nodes, so `RuleSound` takes the literal
 subgraphs it reads as live (`LiveSub … lit`, `LitsLive … pre`, `LitsLive … ps.lits`; V2 supplies it
