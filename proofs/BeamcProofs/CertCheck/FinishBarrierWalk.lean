@@ -227,10 +227,16 @@ set_option maxHeartbeats 3000000 in
 * `memOpen` (`MEMAT-PROPHECY` at the opening): the prophecy's memory of the new epoch is the
   machine's after the barrier;
 * `regsOld`: a register holding an old node either kept its node and its machine word (the row's
-  kept registers) or holds a result node the composer pinned to the word the call returns, a
-  `Fresh` (`TERMCMP-OPERAND-WORDS`' pins; results are fresh shared nodes, `tgt_event`);
+  kept registers) or holds a result node the composer pinned to the word the call returns: a
+  `Fresh` (an unpaired result, `tgt_event`'s fresh shared node; `TERMCMP-OPERAND-WORDS`' pins) or,
+  for a paired barrier, the `Val` node of the paired source value (`paired_results` /
+  `pair_results`, `certcheck_mach.rs:4501-4521`, made at path start; the pin is the pairing fact,
+  rule 6 / `ok_pair_exc`; LV 12-18 03:58);
 * `freshOne`: a `Fresh` the barrier made is held by one register (`FINISH-BARRIER-FRESH-ONE`);
-* `termsFresh`: the term facts the barrier appends are `Fresh` nodes (its results);
+* `termsRes`: the term facts the barrier appends are its results, `Fresh` or (paired) `Val` nodes
+  (`term_subset`, `:4580`);
+* `valCov`: a paired `Val` result the new state names reaches only live value nodes (the
+  composer's, from the source liveness at the pairing; `BAR-TERMS-FRESH` / `BAR-NC-REGS`);
 * `region` and `vle`: the new state's region facts and the view's growth (as at a write step). -/
 theorem cohAt_finishBarrier_nc (R R' : Reads) {s : opt_verify.seg.Segment} {ar ar' : Arena}
     {st st' : MState} {step : U32} {results terms : Slice U32} {cur cur' : certcheck_mach.Cursor}
@@ -241,9 +247,14 @@ theorem cohAt_finishBarrier_nc (R R' : Reads) {s : opt_verify.seg.Segment} {ar a
     (memOpen : ma (st.epoch.val + 1) = some R'.mem)
     (regsOld : ∀ r y, RegHolds st' r y → y < ar.nodes.val.length →
       (RegHolds st r y ∧ R'.reg r = R.reg r) ∨
-      (pin y = some (R'.reg r) ∧ ∃ k, ar.nodes.val[y]? = some (.Fresh k)))
+      (pin y = some (R'.reg r) ∧ ((∃ k, ar.nodes.val[y]? = some (.Fresh k)) ∨
+        ∃ k, ar.nodes.val[y]? = some (.Val k))))
     (freshOne : ∀ r r' y, RegHolds st' r y → RegHolds st' r' y → ar.nodes.val.length ≤ y → r = r')
-    (termsFresh : ∀ t ∈ terms.val, ∃ k, ar.nodes.val[t.val]? = some (.Fresh k))
+    (termsRes : ∀ t ∈ terms.val, (∃ k, ar.nodes.val[t.val]? = some (.Fresh k)) ∨
+      ∃ k, ar.nodes.val[t.val]? = some (.Val k))
+    (valCov : ∀ E ρ φ, Coh Zn R ar st E ρ φ → ∀ y k, ar.nodes.val[y]? = some (.Val k) →
+      ((∃ r, RegHolds st' r y) ∨ ∃ t ∈ terms.val, t.val = y) →
+      BeamcProofs.CertCheck.LiveWalk.RL E.live ar y)
     {Zn' : BeamcProofs.CertCheck.Region.Zones} {hv' : BeamcProofs.Sim.HeapView}
     (region : ∀ E ρ φ, Coh Zn R ar st E ρ φ → E.memAt = ma →
       BeamcProofs.CertCheck.Region.RegionFacts Zn'
@@ -312,15 +323,22 @@ theorem cohAt_finishBarrier_nc (R R' : Reads) {s : opt_verify.seg.Segment} {ar a
         (Ex (wArena ar') ar.nodes.val.length E ρ φ (moveWord R' ar.nodes.val.length st')
           (fun _ => (none, none))).live ar' x := by
     rintro x ⟨k, hk⟩; exact BeamcProofs.CertCheck.LiveWalk.rl_fresh hk
+  have covVal : ∀ y k, ar.nodes.val[y]? = some (.Val k) →
+      ((∃ r, RegHolds st' r y) ∨ ∃ t ∈ terms.val, t.val = y) →
+      BeamcProofs.CertCheck.LiveWalk.RL
+        (Ex (wArena ar') ar.nodes.val.length E ρ φ (moveWord R' ar.nodes.val.length st')
+          (fun _ => (none, none))).live ar' y :=
+    fun y k hk hy => ((valCov E ρ φ hc y k hk hy).mono g).monoL hl
   have regCov : ∀ r x, RegHolds st' r x → BeamcProofs.CertCheck.LiveWalk.RL
       (Ex (wArena ar') ar.nodes.val.length E ρ φ (moveWord R' ar.nodes.val.length st')
         (fun _ => (none, none))).live ar' x := by
     intro r x hx
     by_cases hlt : x < ar.nodes.val.length
-    · rcases regsOld r x hx hlt with ⟨h0, -⟩ | ⟨-, hf⟩
+    · rcases regsOld r x hx hlt with ⟨h0, -⟩ | ⟨-, hf | ⟨k, hk⟩⟩
       · obtain ⟨e, he, -, rfl⟩ := h0
         exact covOld _ (.inl (.inl ⟨e, he, rfl⟩))
       · exact covFresh x (freshAt x hf)
+      · exact covVal x k hk (.inl ⟨r, hx⟩)
     · have hxl := sia.1.2.1 r x hx
       obtain ⟨nd, hnd⟩ : ∃ nd, ar'.nodes.val[x]? = some nd := ⟨_, List.getElem?_eq_getElem hxl⟩
       obtain ⟨k, rfl⟩ := newFresh x (by omega) nd hnd
@@ -339,7 +357,9 @@ theorem cohAt_finishBarrier_nc (R R' : Reads) {s : opt_verify.seg.Segment} {ar a
       · rw [terms'] at ht
         rcases List.mem_append.mp ht with ht | ht
         · exact covOld _ (.inl (.inr (.inr (.inr (.inr ⟨t, ht, rfl⟩)))))
-        · exact covFresh _ (freshAt _ (termsFresh t ht))
+        · rcases termsRes t ht with hf | ⟨k, hk⟩
+          · exact covFresh _ (freshAt _ hf)
+          · exact covVal _ k hk (.inr ⟨t, ht, rfl⟩)
     · exact absurd fl' hne
   exact ⟨sia.1, sia.2.1, sia.2.2, fun p hp => lt_of_lt_of_le (lb p hp) pre.length_le, _, _, _,
     hc', fun k a b hk => opq k a b hk, cov', lt.extend lb ρold,
