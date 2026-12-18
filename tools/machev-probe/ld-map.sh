@@ -5,6 +5,9 @@
 # $LITPROBE_MAP (the address the linker gave each input section) and a copy of beamc's object as
 # linked at $LITPROBE_OBJ (the driver writes its object beside the output as <out>.beamc.o and
 # removes it after the link, so $LITPROBE_OBJ must be another path). For linkdata.py.
+# a second entry means the PATH filter below missed this directory: stop instead of looping
+[ -z "${LITPROBE_IN_WRAPPER:-}" ] || { echo "ld-map.sh: re-entered (PATH still names the wrapper)" >&2; exit 2; }
+export LITPROBE_IN_WRAPPER=1
 for a in "$@"; do
   case "$a" in *.beamc.o) cp "$a" "$LITPROBE_OBJ";; esac
 done

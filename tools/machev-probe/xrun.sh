@@ -26,7 +26,8 @@ for app in erts kernel stdlib; do ins+=("$otp"/lib/$app-*/ebin/*.beam); done
 # link map and a copy of the object for linkdata.py), with the literal areas as the checker
 # decodes them (BEAMC_DUMP_LITERAL_AREAS)
 mkdir -p "$out/ldmap" && ln -sf "$here/ld-map.sh" "$out/ldmap/cc"
-PATH="$out/ldmap:$PATH" LITPROBE_MAP="$out/otpboot.map" LITPROBE_OBJ="$out/otpboot-linked.o" BEAMC_DUMP_LITERAL_AREAS="$out/otpboot-areas.json" \
+ldmap=$(cd "$out/ldmap" && pwd)   # absolute, as the wrapper's own `pwd` (it drops this PATH entry)
+PATH="$ldmap:$PATH" LITPROBE_MAP="$out/otpboot.map" LITPROBE_OBJ="$out/otpboot-linked.o" BEAMC_DUMP_LITERAL_AREAS="$out/otpboot-areas.json" \
 "$target/release/beamc" --target x86_64-linux --emit exe --keep-symbols --entry init:boot/1 \
   --runtime "$rt_target/runtime/libbeamrt.a" -o "$out/otpboot.exe" \
   --keep-boot "$otp/bin/start.boot" --keep-module xhello \
