@@ -1151,13 +1151,20 @@ def RowSem.pre (arch : Arch) (abi : Abi) (prog : Prog) : RowSem → State W → 
       prog.bifOfKey (arch.arg s.m 1).toNat = some (modAtom, funAtom, arity) ∧
       2 + arity ≤ arch.cArgs.length ∧
       ArgsRepr (heapView arch prog s) ((List.range arity).map (fun i => arch.arg s.m (2 + i))) vals
-  | .applyMfa unpack exportOf, s =>
+  -- The MFA loop's calling-state part (`resolveMfaPre`, shared with `applyFun`'s export arm):
+  -- from the packed word, or (`CallRt ApplyMfa`) from `M` / `F` terms; a non-atom `M` / `F`
+  -- (`badarg`) and an arity past the bank (`undef`) always have a successor (#1773).
+  | .applyMfa (.packed unpack) _, s =>
     ∃ modAtom funAtom arity,
-      unpack (arch.arg s.m 1) = some (modAtom, funAtom, arity) ∧ arity ≤ abi.xRegs ∧
-      if F0Builtin (prog.atomName modAtom) (prog.atomName funAtom) arity then
-        ∃ vals, ArgsRepr (heapView arch prog s)
-          ((List.range arity).map (fun i => ctxWord abi s (.xReg i))) vals
-      else (exportOf modAtom funAtom arity).isSome
+      unpack (arch.arg s.m 1) = some (modAtom, funAtom, arity) ∧
+      resolveMfaPre arch abi prog s modAtom funAtom arity
+  | .applyMfa .terms _, s =>
+    ∃ vm vf,
+      FullRepr (heapView arch prog s) (arch.arg s.m 1) vm ∧
+      FullRepr (heapView arch prog s) (arch.arg s.m 2) vf ∧
+      ∀ modAtom funAtom, vm = .atom modAtom → vf = .atom funAtom →
+        (arch.arg s.m 3).toNat < abi.xMax →
+        resolveMfaPre arch abi prog s modAtom funAtom (arch.arg s.m 3).toNat
   | .grow, _ => True
   | .makeFun, s =>
     ∃ f index caps,
@@ -1232,17 +1239,18 @@ theorem RowSem.pre_of_holds {arch : Arch} {abi : Abi} {prog : Prog} {runtime : R
   | bifDirect =>
     obtain ⟨m, f, a, vals, -, hk, hlen, -, hargs, -⟩ := h
     exact ⟨m, f, a, vals, hk, hlen, hargs⟩
-  | applyMfa unpack exportOf =>
-    obtain ⟨m, f, a, hun, har, br⟩ := h
-    refine ⟨m, f, a, hun, har, ?_⟩
-    by_cases hb : F0Builtin (prog.atomName m) (prog.atomName f) a
-    · rw [if_pos hb] at br ⊢
-      obtain ⟨vals, -, hargs, -⟩ := br
-      exact ⟨vals, hargs⟩
-    · rw [if_neg hb] at br ⊢
-      cases hx : exportOf m f a with
-      | none => rw [hx] at br; exact br.elim
-      | some _ => rfl
+  | applyMfa src exportOf =>
+    cases src with
+    | packed unpack =>
+      obtain ⟨m, f, a, hun, br⟩ := h
+      exact ⟨m, f, a, hun, resolveMfaPre_of_resolveMfa br⟩
+    | terms =>
+      obtain ⟨vm, vf, h1, h2, br⟩ := h
+      refine ⟨vm, vf, h1, h2, ?_⟩
+      rintro m f rfl rfl hlt
+      dsimp only at br
+      rw [if_pos hlt] at br
+      exact resolveMfaPre_of_resolveMfa br
   | grow => trivial
   | makeFun =>
     obtain ⟨-, -, f, index, caps, h1, h2, h3, h4, h5, h6⟩ := h

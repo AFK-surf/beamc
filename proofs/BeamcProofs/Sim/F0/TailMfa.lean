@@ -234,10 +234,17 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
       have := (argLocs _ _ ha).1
       omega
   have pre : (tbl.row (.thunk .applyMfaPacked)).sem.pre arch abi prog sc := by
-    show RowSem.pre arch abi prog (.applyMfa unpack exportOf) sc
-    refine ⟨m, f, args.length, by rw [arg1]; exact hunpack, arityLe, ?_⟩
-    rw [if_pos f0]
-    exact ⟨vals, argsRep⟩
+    show RowSem.pre arch abi prog (.applyMfa (.packed unpack) exportOf) sc
+    refine ⟨m, f, args.length, by rw [arg1]; exact hunpack,
+      Nat.le_trans arityLe abi.xRegs_le, ?_, fun _ => ⟨vals, ?_⟩⟩
+    · -- an F0 builtin is not `erlang:apply/2,3`
+      rintro ⟨hm, hf, ha⟩
+      rw [hm, hf] at f0
+      rcases ha with ha | ha <;> rw [ha] at f0 <;> exact absurd f0 (by decide)
+    · have : (List.range args.length).map (fun i => xWord abi sc i) =
+          (List.range args.length).map (fun i => ctxWord abi sc (.xReg i)) :=
+        List.map_congr_left (fun i hi => xWord_lt (by simp at hi; omega))
+      rw [this]; exact argsRep
   refine ⟨sc, run1, callee, siteOk, chainHereF_of_rel rel top keep1 untouched1, pre, ?_⟩
   intro tr sr sat
   obtain ⟨cr, w₁, holds, hworld⟩ :=
