@@ -2,7 +2,7 @@
 # The F0 builtins resolve to the runtime's builtin in a certified run (`hexp`; owner P1)
 
 `ProgChecked.hexp` (the `tail_mfa` rows' builtins): every F0 builtin `m:f/n`
-(`f0Builtins`: `erlang:get_module_info/1,2`, `display/1`, `halt/2`, `load_nif/2`) is `.builtin` in the full-form translation of the lowered program
+(`f0Builtins`: `erlang:get_module_info/1,2`, `display/1`, `halt/2`, `load_nif/2`, `nif_error/1`) is `.builtin` in the full-form translation of the lowered program
 linked against the runtime's builtins (`linkExternal`). From the certified run:
 
 * `noShadow_of_compileSpec`: the lowered program exports no shadowed row. The lifter installs
@@ -136,7 +136,7 @@ theorem admitted_resolves : ∀ t ∈ f0Builtins, t.1 = "erlang" ∧ t.2.1 ≠ "
       BeamcCore.Lift.ssa.bifs.resolves_to_bif (toStr "erlang") ds ua = .ok true := by
   intro t mem
   simp only [f0Builtins, List.mem_cons, List.not_mem_nil, or_false] at mem
-  rcases mem with rfl | rfl | rfl | rfl | rfl <;>
+  rcases mem with rfl | rfl | rfl | rfl | rfl | rfl <;>
     exact ⟨rfl, by decide, by decide,
       BeamcProofs.Sim.BeamToSsa.LiftBifSearch.found _ _ _ (by decide +kernel) (by decide) (by decide +kernel)⟩
 

@@ -61,7 +61,7 @@ pub struct Admitted {
 }
 
 /// Number of admitted builtins.
-pub const ADMITTED_COUNT: usize = 5;
+pub const ADMITTED_COUNT: usize = 6;
 
 /// **The admitted builtins**, the one list (lead ruling: a whitelist; BIF model r3, A0): the
 /// builtins certified code may call, the runtime gate's list (`R-RT-BIF-GATE`, beamrt reads it)
@@ -82,6 +82,11 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
         collects: true, suspends: false, may_exit: true, fetch_local: true },
     // Closed-world NIF loading (`b_load_nif`).
     Admitted { module: "erlang", function: "load_nif", arity: 2, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // Always raises `error:Reason` (`b_nif_error`); the raise allocates the BIF frame
+    // (`attach_bif_stacktrace`), so it may collect. `may_exit` and the footprint are the
+    // conservative values (it leaves no pending exit and touches no world state).
+    Admitted { module: "erlang", function: "nif_error", arity: 1, footprint: FP_WORLD,
         collects: true, suspends: false, may_exit: true, fetch_local: true },
 ];
 
