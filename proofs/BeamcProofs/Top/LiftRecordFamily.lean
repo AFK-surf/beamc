@@ -2367,7 +2367,8 @@ theorem subject_guard_site {runtime : Runtime World} {source : LiftGuard.SourceP
     plainB dispatch skipZero nextPc argsRead setting codeFits named' numbered' present
     (LiftB0Arms.edge_args_congr regs params edge) listed failPc readPrefix done
     (fun a small => grows.kept a small) first.types.length_le condNum appended noEdge closedAt contVal moved
-    contAt contEmpty afterRegs afterHstack (lowers cond instruction made condType)
+    contAt contEmpty afterRegs afterHstack
+    (fun body hb => by rw [lowers cond instruction made condType body hb]; exact .extended _ _ _ _)
     (by simp [subjectRead]) (agree _ _) sourceStep
 
 /-- The linked row of a record type test (`IsNativeRecord`, `IsRecordAccessible`): a raw-Boolean

@@ -26,6 +26,7 @@ open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open BeamcProofs.Ssa (bind_eq_ok)
 
 variable {World : Type}
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
 
 open private mapGetMany from BeamcProofs.Spec.FullPrim
 open private unary_guard_dispatch_fields unary_guard_reads guardPrimitive liftUnaryGuard
@@ -384,7 +385,7 @@ the cursor to a fresh row), the read point fetches the linked row and the next p
 theorem guard_target {core : ssa.SsaProgram} [ProgOf core] {s t : Frame}
     (site : FramePlacement core s t)
     {program : LiftSsaExt.Program} {external : Exports}
-    (projected : LiftSsaExt.program (funIndex := none) core external = some program)
+    (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {skip stop : Usize} {after : FnLift} {instruction : ssa.SsaInstr}
@@ -401,7 +402,7 @@ theorem guard_target {core : ssa.SsaProgram} [ProgOf core] {s t : Frame}
     ∃ (body : LiftSsaExt.Block) (yes no : FullSsa.Edge),
       site.original.instrs.val = row.instrs.val ++ [instruction] ∧
       program.lowerInstr (.ofProgram core) site.fn site.base site.entry.params.val instruction
-        (CoreToFullSsa.programLink (funIndex := none) core) = some body ∧
+        (CoreToFullSsa.programLink core funIndex) = some body ∧
       program.fetch { t.point with pc := t.point.pc + (row.instrs.val.length - site.prefixRow.instrs.val.length) } = some body ∧
       program.fetch { t.point with pc := t.point.pc + (row.instrs.val.length - site.prefixRow.instrs.val.length) + 1 } =
         some (.reference (.control (.condBr (CoreToFullSsa.operand site.entry.params.val cond) yes no))) ∧

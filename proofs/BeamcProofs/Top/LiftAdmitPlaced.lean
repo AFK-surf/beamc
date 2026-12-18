@@ -9,6 +9,8 @@ import BeamcProofs.Sim.BeamToSsa.LiftJumpEdges
 import BeamcProofs.Top.LiftHopF0EntryRow
 import BeamcProofs.Top.LiftB0Frame
 import BeamcProofs.Top.NarrowRegisters
+import BeamcProofs.Top.LiftB0TypeTests
+import BeamcProofs.Top.LiftLiteralSite
 
 /-! **The `placed` field of the admission table (C3 design 12-15, Level 0, D r1).** At a frame
 placement whose bytecode is an admitted instruction, the pair is a continuing site when the source
@@ -761,5 +763,421 @@ theorem placed_jump : PlacedOk LiftAdmit.specJump := by
       (Or.inr destination''))⟩
   convert path _ startAt using 2
   all_goals simp only [State.atPc, State.withRegs]
+
+/-! ### The tests of the tests/branches family
+
+A placed test (`LiftAdmit.testOpcodes`) is the B0 site of its row (`LiftB0TypeTests.type_test_site`,
+`LiftB0Arms.comparison_site`), and never stops: its reference `exec` with a fail label continues on
+either answer (`jump` is a `next`) or is stuck. -/
+
+theorem orElse_none {α : Type} (x : Option α) : (x <|> none) = x := by cases x <;> rfl
+
+theorem not_label {ins : beam.BeamInstr} {o : Nat} (op : ins.opcode.val = o) (ne : o ≠ 1) :
+    ins.opcode ≠ beam.opcodes.OP_LABEL := by
+  intro h
+  apply ne
+  rw [← op, h]
+  with_unfolding_all rfl
+
+/-- A reference type test's decoded pieces: its subject, its fail label's PC, one `exec`. -/
+theorem type_test_decoded {ctx : Frontend.Context} {pc : Nat} {ins : beam.BeamInstr} {is : List FullBeam.Instr}
+    {T : BeamcProofs.Spec.TypeTest} {l : U32} {a : beam.BeamArg}
+    (e : Frontend.lowerInstruction ctx pc ins = Option.map (· :: [])
+      (do let vs ← [a].mapM ctx.src; let t ← ctx.jumpTarget (.Label l); return FullBeam.Instr.exec (.typeTest T) vs [] (some t)))
+    (ref : Frontend.lowerInstruction ctx pc ins = some is) :
+    ∃ src failure, ctx.src a = some src ∧ ctx.pc l.val = some failure ∧
+      is = [.exec (.typeTest T) [src] [] (some failure)] := by
+  rw [e] at ref
+  cases hs : ctx.src a <;> cases hj : ctx.jumpTarget (.Label l) <;> simp [hs, hj] at ref
+  rename_i src failure
+  refine ⟨src, failure, rfl, ?_, ref.symm⟩
+  unfold Frontend.Context.jumpTarget at hj
+  by_cases z : l.val = 0
+  · simp [z] at hj
+  · simpa [z] using hj
+
+/-- A comparison's decoded pieces: both operands, its fail label's PC, one `exec`. -/
+theorem comparison_decoded {ctx : Frontend.Context} {pc : Nat} {ins : beam.BeamInstr} {is : List FullBeam.Instr}
+    {kind : ssa.CmpOp} {l : U32} {a b : beam.BeamArg}
+    (e : Frontend.lowerInstruction ctx pc ins = Option.map (· :: [])
+      (do let left ← ctx.src a; let right ← ctx.src b; let d ← ctx.failTarget (.Label l); return FullBeam.Instr.exec (LiftCompare.comparisonPrim ctx.link.names kind) [left, right] [] d))
+    (nz : l.val ≠ 0) (ref : Frontend.lowerInstruction ctx pc ins = some is) :
+    ∃ x y failure, ctx.src a = some x ∧ ctx.src b = some y ∧ ctx.pc l.val = some failure ∧
+      is = [.exec (LiftCompare.comparisonPrim ctx.link.names kind) [x, y] [] (some failure)] := by
+  rw [e] at ref
+  cases hx : ctx.src a <;> cases hy : ctx.src b <;> cases hp : ctx.pc l.val <;>
+    simp [hx, hy, hp, Frontend.Context.failTarget, nz] at ref
+  exact ⟨_, _, _, rfl, rfl, rfl, ref.symm⟩
+
+private theorem prepend_jump_not_done {World : Type} {runtime : Runtime World} {s : State World}
+    {target : Nat} {tr e : Trace} {fin : Final} :
+    TracedStep.prepend tr (jump runtime s target) ≠ .done e fin := by
+  unfold jump
+  split
+  · generalize s.charge runtime 1 = p
+    obtain ⟨a, b⟩ := p
+    simp [TracedStep.prepend]
+  · simp [TracedStep.prepend]
+
+private theorem prepend_jump_not_blocked {World : Type} {runtime : Runtime World} {s s' : State World}
+    {target : Nat} {tr e : Trace} :
+    TracedStep.prepend tr (jump runtime s target) ≠ .blocked e s' := by
+  unfold jump
+  split
+  · generalize s.charge runtime 1 = p
+    obtain ⟨a, b⟩ := p
+    simp [TracedStep.prepend]
+  · simp [TracedStep.prepend]
+
+/-- A reference `exec` with a fail label never finishes or blocks. -/
+theorem exec_fail_never_stops {World : Type} {runtime : Runtime World} {folded : LiftGuard.SourceProgram}
+    {s : State World} {P : Prim} {srcs : List FullBeam.Src} {failure : Nat}
+    (fetched : folded.fetch s.frame.point = some (.reference (.exec P srcs [] (some failure))))
+    (notStuck : LiftGuard.sourceStep runtime folded s ≠ .stuck)
+    (noNext : ∀ events s', LiftGuard.sourceStep runtime folded s ≠ .next events s') : False := by
+  cases hstep : LiftGuard.sourceStep runtime folded s with
+  | next e s' => exact noNext e s' hstep
+  | stuck => exact notStuck hstep
+  | done e fin =>
+    rw [LiftGuard.source_fetch_reference runtime folded s fetched] at hstep
+    simp only [FullBeam.exec] at hstep
+    repeat' split at hstep
+    all_goals first
+      | exact absurd hstep prepend_jump_not_done
+      | exact absurd hstep prepend_jump_not_blocked
+      | simp_all [jump, TracedStep.prepend]
+  | blocked e s' =>
+    rw [LiftGuard.source_fetch_reference runtime folded s fetched] at hstep
+    simp only [FullBeam.exec] at hstep
+    repeat' split at hstep
+    all_goals first
+      | exact absurd hstep prepend_jump_not_done
+      | exact absurd hstep prepend_jump_not_blocked
+      | simp_all [jump, TracedStep.prepend]
+
+/-- The placement's linked immediates (`ImmediatesLinked`): the atoms (`ConstInputs.atoms`), the
+module literals (`LiftLiteralSite.constLiterals`, record-free by the narrow check) and the pushed
+literals (`LinkedLift.pushed`). -/
+theorem immediates_linked (pi : PlacedInputs) {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram}
+    [LiftMixed.ProgOf core] {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    {s t : Frame} (setting : Setting runtime core real lifted folded) (tailBif : F0TailBif real)
+    (site : FramePlacement core s t) :
+    LiftReadPrefix.ImmediatesLinked core site.context site.lifted.input site.lifted.emitted :=
+  ⟨pi.consts.atoms runtime core real lifted folded s t setting site,
+    LiftLiteralSite.constLiterals runtime core real lifted folded s t setting tailBif.recordFree site,
+    site.lifted.pushed⟩
+
+/-- A placed reference type test: the B0 site on either answer, never a stop. -/
+theorem type_test_outcome (pi : PlacedInputs) {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram}
+    [LiftMixed.ProgOf core] {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    {s t : State World} (setting : Setting runtime core real lifted folded) (allowed : F0Only real)
+    (tailBif : F0TailBif real) (site : FramePlacement core s.frame t.frame) {ins : beam.BeamInstr}
+    (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
+    {X : ssa.TypeTest} {T : BeamcProofs.Spec.TypeTest} {l : U32} {a : beam.BeamArg} {src : FullBeam.Src}
+    {failure : Nat} (opcode : ins.opcode = LiftLiteral.unaryGuardOpcode (some X))
+    (notLabel : ins.opcode ≠ beam.opcodes.OP_LABEL) (args : ins.args.val = [.Label l, a])
+    (tested : LiftSsaExt.testPrim (.TypeTest X) = some (.typeTest T))
+    (decoded : site.context.src a = some src) (failPc : site.context.pc l.val = some failure)
+    {first instruction : LiftGuard.SourceInstruction} {rest : List LiftGuard.SourceInstruction}
+    (pieces : first :: rest = [FullBeam.Instr.exec (.typeTest T) [src] [] (some failure)].map .reference)
+    (lowered : LiftGuard.lowerSource site.context s.frame.point.pc ins = some (first :: rest))
+    (image : SourceImage real s.frame.point first instruction)
+    (fetched : folded.fetch s.frame.point = some instruction)
+    (notStuck : LiftGuard.sourceStep runtime folded s ≠ .stuck) :
+    PlacedOutcome runtime core lifted folded s t := by
+  simp only [List.map_cons, List.map_nil, List.cons.injEq] at pieces
+  obtain ⟨rfl, rfl⟩ := pieces
+  have isTest : instruction = .reference (.exec (.typeTest T) [src] [] (some failure)) := by
+    rw [image]
+    simp [LiftIndirect.foldInstruction, LiftSourceNames.canonicalInstruction,
+      LiftSourceNames.canonicalPrimitive, LiftSourceNames.resolveRecords]
+  subst isTest
+  refine ⟨fun events s' step => ?_, fun noNext => (exec_fail_never_stops fetched notStuck noNext).elim⟩
+  have source := LiftGuard.source_fetch_reference runtime folded s fetched
+  obtain ⟨value, read⟩ : ∃ v, src.read s.frame.regs = some v := by
+    cases r : src.read s.frame.regs with
+    | none => rw [source] at step; simp [FullBeam.exec, r] at step
+    | some v => exact ⟨v, rfl⟩
+  obtain ⟨passes, checked⟩ : ∃ p, T.check [value] = some p := by
+    cases c : T.check [value] with
+    | none => rw [source] at step; simp [FullBeam.exec, read, Prim.eval, c] at step
+    | some p => exact ⟨p, rfl⟩
+  obtain ⟨stop, stopAt, within⟩ := pi.inputs.inside runtime core real lifted folded s t setting site ins found notLabel
+  have regs := pi.inputs.below runtime core real lifted folded s t ins setting site stop stopAt within found
+  have offset := pi.inputs.inBlock runtime core real lifted folded s t ins _ setting allowed site found lowered
+  exact LiftB0TypeTests.type_test_site site setting.links (pi.inputs.uniqueIds core real)
+    (pi.inputs.fits runtime core real lifted folded s.frame t.frame setting site) stopAt within found opcode args
+    tested (immediates_linked pi setting tailBif site) (argInRange_of_registerBelow (regs a (by simp [args])))
+    decoded read fetched checked offset edgeArgsRead setting tailBif.codeFits (label := l) rfl failPc
+
+/-- A placed `is_float` (46): the B0 site on either answer (`float_test_site`), never a stop. -/
+theorem float_test_outcome (pi : PlacedInputs) {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram}
+    [LiftMixed.ProgOf core] {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    {s t : State World} (setting : Setting runtime core real lifted folded) (allowed : F0Only real)
+    (tailBif : F0TailBif real) (site : FramePlacement core s.frame t.frame) {ins : beam.BeamInstr}
+    (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
+    {l : U32} {a : beam.BeamArg} {src : FullBeam.Src}
+    {failure : Nat} (opcode : ins.opcode = LiftLiteral.unaryGuardOpcode (some .Float))
+    (notLabel : ins.opcode ≠ beam.opcodes.OP_LABEL) (args : ins.args.val = [.Label l, a])
+    (decoded : site.context.src a = some src) (failPc : site.context.pc l.val = some failure)
+    {first instruction : LiftGuard.SourceInstruction} {rest : List LiftGuard.SourceInstruction}
+    (pieces : first :: rest = [FullBeam.Instr.exec (.typeTest .float) [src] [] (some failure)].map .reference)
+    (lowered : LiftGuard.lowerSource site.context s.frame.point.pc ins = some (first :: rest))
+    (image : SourceImage real s.frame.point first instruction)
+    (fetched : folded.fetch s.frame.point = some instruction)
+    (notStuck : LiftGuard.sourceStep runtime folded s ≠ .stuck) :
+    PlacedOutcome runtime core lifted folded s t := by
+  simp only [List.map_cons, List.map_nil, List.cons.injEq] at pieces
+  obtain ⟨rfl, rfl⟩ := pieces
+  have isTest : instruction = .reference (.exec (.typeTest .float) [src] [] (some failure)) := by
+    rw [image]
+    simp [LiftIndirect.foldInstruction, LiftSourceNames.canonicalInstruction,
+      LiftSourceNames.canonicalPrimitive, LiftSourceNames.resolveRecords]
+  subst isTest
+  refine ⟨fun events s' step => ?_, fun noNext => (exec_fail_never_stops fetched notStuck noNext).elim⟩
+  have source := LiftGuard.source_fetch_reference runtime folded s fetched
+  obtain ⟨value, read⟩ : ∃ v, src.read s.frame.regs = some v := by
+    cases r : src.read s.frame.regs with
+    | none => rw [source] at step; simp [FullBeam.exec, r] at step
+    | some v => exact ⟨v, rfl⟩
+  obtain ⟨passes, checked⟩ : ∃ p, BeamcProofs.Spec.TypeTest.float.check [value] = some p := by
+    cases c : BeamcProofs.Spec.TypeTest.float.check [value] with
+    | none => rw [source] at step; simp [FullBeam.exec, read, Prim.eval, c] at step
+    | some p => exact ⟨p, rfl⟩
+  obtain ⟨stop, stopAt, within⟩ := pi.inputs.inside runtime core real lifted folded s t setting site ins found notLabel
+  have regs := pi.inputs.below runtime core real lifted folded s t ins setting site stop stopAt within found
+  have offset := pi.inputs.inBlock runtime core real lifted folded s t ins _ setting allowed site found lowered
+  exact LiftB0TypeTests.float_test_site site setting.links (pi.inputs.uniqueIds core real)
+    (pi.inputs.fits runtime core real lifted folded s.frame t.frame setting site) stopAt within found opcode args
+    (immediates_linked pi setting tailBif site) (argInRange_of_registerBelow (regs a (by simp [args])))
+    decoded read fetched checked offset edgeArgsRead setting tailBif.codeFits (label := l) rfl failPc
+
+/-- A placed comparison: the B0 site on either answer, never a stop. -/
+theorem comparison_outcome (pi : PlacedInputs) {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram}
+    [LiftMixed.ProgOf core] {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    {s t : State World} (setting : Setting runtime core real lifted folded) (allowed : F0Only real)
+    (tailBif : F0TailBif real) (site : FramePlacement core s.frame t.frame) {ins : beam.BeamInstr}
+    (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
+    {kind : ssa.CmpOp} {l : U32} {a b : beam.BeamArg} {x y : FullBeam.Src} {failure : Nat}
+    (opcode : ins.opcode.val = LiftCompare.comparisonOpcode kind)
+    (notLabel : ins.opcode ≠ beam.opcodes.OP_LABEL) (args : ins.args.val = [.Label l, a, b])
+    (lhsDecoded : site.context.src a = some x) (rhsDecoded : site.context.src b = some y)
+    (failPc : site.context.pc l.val = some failure)
+    {first instruction : LiftGuard.SourceInstruction} {rest : List LiftGuard.SourceInstruction}
+    (pieces : first :: rest = [FullBeam.Instr.exec (LiftCompare.comparisonPrim site.context.link.names kind)
+      [x, y] [] (some failure)].map .reference)
+    (lowered : LiftGuard.lowerSource site.context s.frame.point.pc ins = some (first :: rest))
+    (image : SourceImage real s.frame.point first instruction)
+    (fetched : folded.fetch s.frame.point = some instruction)
+    (notStuck : LiftGuard.sourceStep runtime folded s ≠ .stuck) :
+    PlacedOutcome runtime core lifted folded s t := by
+  simp only [List.map_cons, List.map_nil, List.cons.injEq] at pieces
+  obtain ⟨rfl, rfl⟩ := pieces
+  have isTest : instruction = .reference (.exec (LiftCompare.comparisonPrim site.context.link.names kind)
+      [x, y] [] (some failure)) := by
+    rw [image]
+    cases kind <;> simp [LiftIndirect.foldInstruction, LiftSourceNames.canonicalInstruction,
+      LiftSourceNames.canonicalPrimitive, LiftSourceNames.resolveRecords, LiftCompare.comparisonPrim]
+  subst isTest
+  refine ⟨fun events s' step => ?_, fun noNext => (exec_fail_never_stops fetched notStuck noNext).elim⟩
+  have names : site.context.link.names = (CoreToFullSsa.ExtCtx.ofProgram core).names := by
+    obtain ⟨index, _, context⟩ := site.contextOrigin real.source setting.prog
+    have ctxLink : site.context.link = real.link := by
+      unfold Frontend.moduleContext at context
+      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at context
+      obtain ⟨_, _, h⟩ := context
+      rw [← h]
+      rfl
+    rw [ctxLink, real.linkNames]
+    rfl
+  rw [names] at fetched
+  have source := LiftGuard.source_fetch_reference runtime folded s fetched
+  obtain ⟨xv, xr⟩ : ∃ v, x.read s.frame.regs = some v := by
+    cases r : x.read s.frame.regs with
+    | none => rw [source] at step; simp [FullBeam.exec, r] at step
+    | some v => exact ⟨v, rfl⟩
+  obtain ⟨yv, yr⟩ : ∃ v, y.read s.frame.regs = some v := by
+    cases r : y.read s.frame.regs with
+    | none => rw [source] at step; simp [FullBeam.exec, xr, r] at step
+    | some v => exact ⟨v, rfl⟩
+  obtain ⟨passes, decides⟩ : ∃ p,
+      LiftCompare.comparisonResult (CoreToFullSsa.ExtCtx.ofProgram core).names xv yv kind = some p := by
+    cases d : LiftCompare.comparisonResult (CoreToFullSsa.ExtCtx.ofProgram core).names xv yv kind with
+    | some p => exact ⟨p, rfl⟩
+    | none =>
+      rw [source] at step
+      cases kind <;>
+        simp_all [FullBeam.exec, Prim.eval, LiftCompare.comparisonPrim, LiftCompare.comparisonResult]
+  obtain ⟨stop, stopAt, within⟩ := pi.inputs.inside runtime core real lifted folded s t setting site ins found notLabel
+  have regs := pi.inputs.below runtime core real lifted folded s t ins setting site stop stopAt within found
+  have offset := pi.inputs.inBlock runtime core real lifted folded s t ins _ setting allowed site found lowered
+  exact LiftB0Arms.comparison_site site setting.links (pi.inputs.uniqueIds core real)
+    (pi.inputs.fits runtime core real lifted folded s.frame t.frame setting site) stopAt within found opcode args
+    (immediates_linked pi setting tailBif site) (argInRange_of_registerBelow (regs a (by simp [args])))
+    (argInRange_of_registerBelow (regs b (by simp [args]))) lhsDecoded rhsDecoded xr yr fetched decides offset
+    edgeArgsRead setting tailBif.codeFits (label := l) rfl failPc
+
+/-- **The tests**: each opcode's reference lowering, then its outcome. -/
+theorem placed_test {o : Nat} (member : o ∈ LiftAdmit.testOpcodes) : PlacedOk (LiftAdmit.specTest o) := by
+  intro pi World runtime core _inst real lifted folded entry setting allowed noApply tailBif noHandlers uncaught empty safe
+    s t reached agree site ins first rest instruction found op shape lowered image fetched
+  simp only [LiftAdmit.specTest] at op shape
+  obtain ⟨is, ref, pieces⟩ :=
+    f0_lowered_reference (List.mem_map.mpr ⟨_, LiftAdmit.mem_test member, op.symm⟩) lowered
+  have notStuck := safe_not_stuck safe reached
+  obtain ⟨l, rest', args, nz, len, _⟩ := shape
+  simp only [LiftAdmit.testOpcodes, List.mem_cons, List.not_mem_nil, or_false] at member
+  rcases member with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  · rcases rest' with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest'⟩⟩⟩ <;> simp at len
+    have e : Frontend.lowerInstruction site.context s.frame.point.pc ins = Option.map (· :: [])
+        (do let left ← site.context.src a; let right ← site.context.src b; let d ← site.context.failTarget (.Label l); return FullBeam.Instr.exec (LiftCompare.comparisonPrim site.context.link.names .Lt) [left, right] [] d) := by
+      have e0 : Frontend.lowerInstruction site.context s.frame.point.pc ins = Option.map (· :: [])
+          ((do let left ← site.context.src a; let right ← site.context.src b; let d ← site.context.failTarget (.Label l); return FullBeam.Instr.exec (.requireComparison .lt site.context.link.names) [left, right] [] d) <|>
+            none) := by
+        simp only [Frontend.lowerInstruction, op, args]; rfl
+      rw [e0, orElse_none]; rfl
+    obtain ⟨x, y, failure, lhs, rhs, failPc, rfl⟩ := comparison_decoded e nz ref
+    exact comparison_outcome pi setting allowed tailBif site found (kind := .Lt) (by rw [op]; rfl)
+      (not_label op (by decide)) args lhs rhs failPc pieces lowered image fetched notStuck
+  · rcases rest' with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest'⟩⟩⟩ <;> simp at len
+    have e : Frontend.lowerInstruction site.context s.frame.point.pc ins = Option.map (· :: [])
+        (do let left ← site.context.src a; let right ← site.context.src b; let d ← site.context.failTarget (.Label l); return FullBeam.Instr.exec (LiftCompare.comparisonPrim site.context.link.names .Ge) [left, right] [] d) := by
+      have e0 : Frontend.lowerInstruction site.context s.frame.point.pc ins = Option.map (· :: [])
+          ((do let left ← site.context.src a; let right ← site.context.src b; let d ← site.context.failTarget (.Label l); return FullBeam.Instr.exec (.requireComparison .ge site.context.link.names) [left, right] [] d) <|>
+            none) := by
+        simp only [Frontend.lowerInstruction, op, args]; rfl
+      rw [e0, orElse_none]; rfl
+    obtain ⟨x, y, failure, lhs, rhs, failPc, rfl⟩ := comparison_decoded e nz ref
+    exact comparison_outcome pi setting allowed tailBif site found (kind := .Ge) (by rw [op]; rfl)
+      (not_label op (by decide)) args lhs rhs failPc pieces lowered image fetched notStuck
+  · rcases rest' with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest'⟩⟩⟩ <;> simp at len
+    have e : Frontend.lowerInstruction site.context s.frame.point.pc ins = Option.map (· :: [])
+        (do let left ← site.context.src a; let right ← site.context.src b; let d ← site.context.failTarget (.Label l); return FullBeam.Instr.exec (LiftCompare.comparisonPrim site.context.link.names .Eq) [left, right] [] d) := by
+      have e0 : Frontend.lowerInstruction site.context s.frame.point.pc ins = Option.map (· :: [])
+          ((do let left ← site.context.src a; let right ← site.context.src b; let d ← site.context.failTarget (.Label l); return FullBeam.Instr.exec (.requireComparison .eq site.context.link.names) [left, right] [] d) <|>
+            none) := by
+        simp only [Frontend.lowerInstruction, op, args]; rfl
+      rw [e0, orElse_none]; rfl
+    obtain ⟨x, y, failure, lhs, rhs, failPc, rfl⟩ := comparison_decoded e nz ref
+    exact comparison_outcome pi setting allowed tailBif site found (kind := .Eq) (by rw [op]; rfl)
+      (not_label op (by decide)) args lhs rhs failPc pieces lowered image fetched notStuck
+  · rcases rest' with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest'⟩⟩⟩ <;> simp at len
+    have e : Frontend.lowerInstruction site.context s.frame.point.pc ins = Option.map (· :: [])
+        (do let left ← site.context.src a; let right ← site.context.src b; let d ← site.context.failTarget (.Label l); return FullBeam.Instr.exec (LiftCompare.comparisonPrim site.context.link.names .Ne) [left, right] [] d) := by
+      have e0 : Frontend.lowerInstruction site.context s.frame.point.pc ins = Option.map (· :: [])
+          ((do let left ← site.context.src a; let right ← site.context.src b; let d ← site.context.failTarget (.Label l); return FullBeam.Instr.exec (.requireComparison .ne site.context.link.names) [left, right] [] d) <|>
+            none) := by
+        simp only [Frontend.lowerInstruction, op, args]; rfl
+      rw [e0, orElse_none]; rfl
+    obtain ⟨x, y, failure, lhs, rhs, failPc, rfl⟩ := comparison_decoded e nz ref
+    exact comparison_outcome pi setting allowed tailBif site found (kind := .Ne) (by rw [op]; rfl)
+      (not_label op (by decide)) args lhs rhs failPc pieces lowered image fetched notStuck
+  · rcases rest' with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest'⟩⟩⟩ <;> simp at len
+    have e : Frontend.lowerInstruction site.context s.frame.point.pc ins = Option.map (· :: [])
+        (do let left ← site.context.src a; let right ← site.context.src b; let d ← site.context.failTarget (.Label l); return FullBeam.Instr.exec (LiftCompare.comparisonPrim site.context.link.names .EqExact) [left, right] [] d) := by
+      simp only [Frontend.lowerInstruction, op, args]; rfl
+    obtain ⟨x, y, failure, lhs, rhs, failPc, rfl⟩ := comparison_decoded e nz ref
+    exact comparison_outcome pi setting allowed tailBif site found (kind := .EqExact) (by rw [op]; rfl)
+      (not_label op (by decide)) args lhs rhs failPc pieces lowered image fetched notStuck
+  · rcases rest' with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest'⟩⟩⟩ <;> simp at len
+    have e : Frontend.lowerInstruction site.context s.frame.point.pc ins = Option.map (· :: [])
+        (do let left ← site.context.src a; let right ← site.context.src b; let d ← site.context.failTarget (.Label l); return FullBeam.Instr.exec (LiftCompare.comparisonPrim site.context.link.names .NeExact) [left, right] [] d) := by
+      have e0 : Frontend.lowerInstruction site.context s.frame.point.pc ins = Option.map (· :: [])
+          ((do let left ← site.context.src a; let right ← site.context.src b; let d ← site.context.failTarget (.Label l); return FullBeam.Instr.exec (.requireComparison .neExact site.context.link.names) [left, right] [] d) <|>
+            none) := by
+        simp only [Frontend.lowerInstruction, op, args]; rfl
+      rw [e0, orElse_none]; rfl
+    obtain ⟨x, y, failure, lhs, rhs, failPc, rfl⟩ := comparison_decoded e nz ref
+    exact comparison_outcome pi setting allowed tailBif site found (kind := .NeExact) (by rw [op]; rfl)
+      (not_label op (by decide)) args lhs rhs failPc pieces lowered image fetched notStuck
+  · rcases rest' with _ | ⟨a, _ | ⟨b, rest'⟩⟩ <;> simp at len
+    have e : Frontend.lowerInstruction site.context s.frame.point.pc ins = Option.map (· :: [])
+        (do let vs ← [a].mapM site.context.src; let t ← site.context.jumpTarget (.Label l); return FullBeam.Instr.exec (.typeTest .integer) vs [] (some t)) := by
+      simp only [Frontend.lowerInstruction, op, args]; rfl
+    obtain ⟨src, failure, decoded, failPc, rfl⟩ := type_test_decoded e ref
+    exact type_test_outcome pi setting allowed tailBif site found (X := .Integer)
+      (UScalar.eq_of_val_eq (by rw [op]; rfl)) (not_label op (by decide)) args rfl decoded failPc pieces
+      lowered image fetched notStuck
+  · rcases rest' with _ | ⟨a, _ | ⟨b, rest'⟩⟩ <;> simp at len
+    have e : Frontend.lowerInstruction site.context s.frame.point.pc ins = Option.map (· :: [])
+        (do let vs ← [a].mapM site.context.src; let t ← site.context.jumpTarget (.Label l); return FullBeam.Instr.exec (.typeTest .float) vs [] (some t)) := by
+      simp only [Frontend.lowerInstruction, op, args]; rfl
+    obtain ⟨src, failure, decoded, failPc, rfl⟩ := type_test_decoded e ref
+    exact float_test_outcome pi setting allowed tailBif site found
+      (UScalar.eq_of_val_eq (by rw [op]; rfl)) (not_label op (by decide)) args decoded failPc pieces
+      lowered image fetched notStuck
+  · rcases rest' with _ | ⟨a, _ | ⟨b, rest'⟩⟩ <;> simp at len
+    have e : Frontend.lowerInstruction site.context s.frame.point.pc ins = Option.map (· :: [])
+        (do let vs ← [a].mapM site.context.src; let t ← site.context.jumpTarget (.Label l); return FullBeam.Instr.exec (.typeTest .number) vs [] (some t)) := by
+      simp only [Frontend.lowerInstruction, op, args]; rfl
+    obtain ⟨src, failure, decoded, failPc, rfl⟩ := type_test_decoded e ref
+    exact type_test_outcome pi setting allowed tailBif site found (X := .Number)
+      (UScalar.eq_of_val_eq (by rw [op]; rfl)) (not_label op (by decide)) args rfl decoded failPc pieces
+      lowered image fetched notStuck
+  · rcases rest' with _ | ⟨a, _ | ⟨b, rest'⟩⟩ <;> simp at len
+    have e : Frontend.lowerInstruction site.context s.frame.point.pc ins = Option.map (· :: [])
+        (do let vs ← [a].mapM site.context.src; let t ← site.context.jumpTarget (.Label l); return FullBeam.Instr.exec (.typeTest .pid) vs [] (some t)) := by
+      simp only [Frontend.lowerInstruction, op, args]; rfl
+    obtain ⟨src, failure, decoded, failPc, rfl⟩ := type_test_decoded e ref
+    exact type_test_outcome pi setting allowed tailBif site found (X := .Pid)
+      (UScalar.eq_of_val_eq (by rw [op]; rfl)) (not_label op (by decide)) args rfl decoded failPc pieces
+      lowered image fetched notStuck
+  · rcases rest' with _ | ⟨a, _ | ⟨b, rest'⟩⟩ <;> simp at len
+    have e : Frontend.lowerInstruction site.context s.frame.point.pc ins = Option.map (· :: [])
+        (do let vs ← [a].mapM site.context.src; let t ← site.context.jumpTarget (.Label l); return FullBeam.Instr.exec (.typeTest .reference) vs [] (some t)) := by
+      simp only [Frontend.lowerInstruction, op, args]; rfl
+    obtain ⟨src, failure, decoded, failPc, rfl⟩ := type_test_decoded e ref
+    exact type_test_outcome pi setting allowed tailBif site found (X := .Reference)
+      (UScalar.eq_of_val_eq (by rw [op]; rfl)) (not_label op (by decide)) args rfl decoded failPc pieces
+      lowered image fetched notStuck
+  · rcases rest' with _ | ⟨a, _ | ⟨b, rest'⟩⟩ <;> simp at len
+    have e : Frontend.lowerInstruction site.context s.frame.point.pc ins = Option.map (· :: [])
+        (do let vs ← [a].mapM site.context.src; let t ← site.context.jumpTarget (.Label l); return FullBeam.Instr.exec (.typeTest .port) vs [] (some t)) := by
+      simp only [Frontend.lowerInstruction, op, args]; rfl
+    obtain ⟨src, failure, decoded, failPc, rfl⟩ := type_test_decoded e ref
+    exact type_test_outcome pi setting allowed tailBif site found (X := .Port)
+      (UScalar.eq_of_val_eq (by rw [op]; rfl)) (not_label op (by decide)) args rfl decoded failPc pieces
+      lowered image fetched notStuck
+  · rcases rest' with _ | ⟨a, _ | ⟨b, rest'⟩⟩ <;> simp at len
+    have e : Frontend.lowerInstruction site.context s.frame.point.pc ins = Option.map (· :: [])
+        (do let vs ← [a].mapM site.context.src; let t ← site.context.jumpTarget (.Label l); return FullBeam.Instr.exec (.typeTest .binary) vs [] (some t)) := by
+      simp only [Frontend.lowerInstruction, op, args]; rfl
+    obtain ⟨src, failure, decoded, failPc, rfl⟩ := type_test_decoded e ref
+    exact type_test_outcome pi setting allowed tailBif site found (X := .Binary)
+      (UScalar.eq_of_val_eq (by rw [op]; rfl)) (not_label op (by decide)) args rfl decoded failPc pieces
+      lowered image fetched notStuck
+  · rcases rest' with _ | ⟨a, _ | ⟨b, rest'⟩⟩ <;> simp at len
+    have e : Frontend.lowerInstruction site.context s.frame.point.pc ins = Option.map (· :: [])
+        (do let vs ← [a].mapM site.context.src; let t ← site.context.jumpTarget (.Label l); return FullBeam.Instr.exec (.typeTest .list) vs [] (some t)) := by
+      simp only [Frontend.lowerInstruction, op, args]; rfl
+    obtain ⟨src, failure, decoded, failPc, rfl⟩ := type_test_decoded e ref
+    exact type_test_outcome pi setting allowed tailBif site found (X := .List)
+      (UScalar.eq_of_val_eq (by rw [op]; rfl)) (not_label op (by decide)) args rfl decoded failPc pieces
+      lowered image fetched notStuck
+  · rcases rest' with _ | ⟨a, _ | ⟨b, rest'⟩⟩ <;> simp at len
+    have e : Frontend.lowerInstruction site.context s.frame.point.pc ins = Option.map (· :: [])
+        (do let vs ← [a].mapM site.context.src; let t ← site.context.jumpTarget (.Label l); return FullBeam.Instr.exec (.typeTest .function) vs [] (some t)) := by
+      simp only [Frontend.lowerInstruction, op, args]; rfl
+    obtain ⟨src, failure, decoded, failPc, rfl⟩ := type_test_decoded e ref
+    exact type_test_outcome pi setting allowed tailBif site found (X := .Function)
+      (UScalar.eq_of_val_eq (by rw [op]; rfl)) (not_label op (by decide)) args rfl decoded failPc pieces
+      lowered image fetched notStuck
+  · rcases rest' with _ | ⟨a, _ | ⟨b, rest'⟩⟩ <;> simp at len
+    have e : Frontend.lowerInstruction site.context s.frame.point.pc ins = Option.map (· :: [])
+        (do let vs ← [a].mapM site.context.src; let t ← site.context.jumpTarget (.Label l); return FullBeam.Instr.exec (.typeTest .boolean) vs [] (some t)) := by
+      simp only [Frontend.lowerInstruction, op, args]; rfl
+    obtain ⟨src, failure, decoded, failPc, rfl⟩ := type_test_decoded e ref
+    exact type_test_outcome pi setting allowed tailBif site found (X := .Boolean)
+      (UScalar.eq_of_val_eq (by rw [op]; rfl)) (not_label op (by decide)) args rfl decoded failPc pieces
+      lowered image fetched notStuck
+  · rcases rest' with _ | ⟨a, _ | ⟨b, rest'⟩⟩ <;> simp at len
+    have e : Frontend.lowerInstruction site.context s.frame.point.pc ins = Option.map (· :: [])
+        (do let vs ← [a].mapM site.context.src; let t ← site.context.jumpTarget (.Label l); return FullBeam.Instr.exec (.typeTest .bitstring) vs [] (some t)) := by
+      simp only [Frontend.lowerInstruction, op, args]; rfl
+    obtain ⟨src, failure, decoded, failPc, rfl⟩ := type_test_decoded e ref
+    exact type_test_outcome pi setting allowed tailBif site found (X := .Bitstring)
+      (UScalar.eq_of_val_eq (by rw [op]; rfl)) (not_label op (by decide)) args rfl decoded failPc pieces
+      lowered image fetched notStuck
+
 
 end BeamcProofs.Top.LiftF0Sites
