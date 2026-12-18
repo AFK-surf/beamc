@@ -1,4 +1,5 @@
 import BeamcProofs.CertCheck.WalkGcStep
+import BeamcProofs.CertCheck.HomeAff
 import BeamcProofs.Sim.MachEv
 
 /-!
@@ -138,7 +139,8 @@ theorem imm_tag {c : U64} (h : c &&& abi.TAG_PRIMARY_MASK = abi.TAG_PRIMARY_IMME
 
 
 /-- **`GcMach` from the machine's collection.** At a `GcSite` whose checker states are the
-collection's (`GcOut`), with 8-byte root slots (`Slots8`), GC-stable CSR homes (`HomesStable`),
+collection's (`GcOut`), with 8-byte root slots (`Slots8`), `SpEntry`-affine CSR homes (`HomesAff`:
+GC-stable, CSR-HOME-STABLE, and reaching no value node),
 root slot addresses that are machine trees, not the flags leaf (T6: `sp_node`), the literals
 `filter_lits` keeps (`LitsKept`), the machine half of the walk's `Gc` step holds, given these
 named premises:
@@ -146,10 +148,9 @@ named premises:
 * `termRoots`: a root register's or carried root slot's value node is of the `Term` lane
   (#1754 `is_term_value`; TERMS-OK);
 * `unbLane` (UNBOXED-LANE): a value node `MState.unboxed` marks is not of the `Term` lane;
-* `rootNoLeaf` / `homeNoVal` (SLOT-ADDR-NOVAL, on the inputs): a root slot's address reaches no
-  read leaf, a CSR home reaches no value node (both are `SpEntry + Imm`: `spImm_noLeaf`,
-  `spImm_noVal`); then every carried address reaches no value node (`SubstNoVal.subst_goodN`
-  through loop 0's `subst`);
+* `rootNoLeaf` (SLOT-ADDR-NOVAL, on the inputs): a root slot's address reaches no read leaf
+  (`SpEntry + Imm`: `spImm_noLeaf`); with `HomesAff`, every carried address reaches no value node
+  (`SubstNoVal.subst_goodN` through loop 0's `subst`; `HomeAff.spAff_noVal` for the homes);
 A register or carried CSR home slot holding `Csr(k)` then holds `E`'s entry word of `k`
 (CSR-KEEP / CSR-HOME, `gc_sound`): proved here from `Coh` (`PathVal.csr`), `keptReg` (the register
 is a saved one: `csr_leaf_kept` asks `loc_in(saved, l)`, CSR-LEAF-SAVED, #1875) and `homeKeep`. -/
@@ -157,7 +158,7 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
     {ar : Arena} {st : Coh.MState} {roots kept saved : Slice opt_verify.seg.Loc} {room : U32}
     {en : Bool} {ar1 ar2 arF : Arena} {st1 st2 stF : Coh.MState}
     (out : GcOut R lits ar st roots kept room en saved ar1 st1 ar2 st2 arF stF)
-    (s8 : Slots8 roots) (homes : HomesStable ar1 st1)
+    (s8 : Slots8 roots) (homesA : BeamcProofs.CertCheck.HomeAff.HomesAff ar1 st1)
     (slotTree : ∀ ad w, opt_verify.seg.Loc.Mem ad w ∈ roots.val →
       MachTree (wArena ar1) ad.val ∧ isFlagsLeaf ((wArena ar1)[ad.val]?) = false)
     (lk : LitsKept (wArena ar1) st2.epoch.val (ApplyGc.ubS st1) lits)
@@ -171,10 +172,9 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
       unbVal (ApplyGc.ubS st1) w = true → ¬ TermNode (wArena ar1) E i)
     (rootNoLeaf : ∀ ad w, opt_verify.seg.Loc.Mem ad w ∈ roots.val →
       BeamcProofs.CertCheck.SubstNoVal.NoLeaf (wArena ar1) ad.val)
-    (homeNoVal : ∀ r a, (r, a) ∈ st1.csr_homes.val → ∀ y w, Reaches (wArena ar1) a.val y →
-      (wArena ar1)[y]? = some w → isValueNode w = false)
     {hv hv' : BeamcProofs.Sim.HeapView} (site : GcSite Zn Zn' R R' hv hv' roots saved ar1 st1 st2) :
     GcMach Zn Zn' R R' hv hv' lits roots saved ar1 st1 ar2 st2 := by
+  have homes : HomesStable ar1 st1 := homesA.stable
   classical
   intro fa ba rb E ρ φ hc opq cv lt ll vw
   obtain ⟨g, view', vle', gImm, gReg, gSlot, gImmV, gZone⟩ := site.move E ρ φ hc cv vw
@@ -215,7 +215,7 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
       · rfl
       · exact (rl y hy (by rw [hw]; simp [hv])).elim
     · obtain ⟨r', hm⟩ := ApplyGc.csr_home_slot_mem hr hne
-      exact homeNoVal r' e.1 hm y w hy hw
+      exact BeamcProofs.CertCheck.HomeAff.spAff_noVal (homesA r' e.1 hm) y w hy hw
   have notTermS : ∀ x, Stable (wArena ar1) st1.epoch.val (ApplyGc.ubS st1) x →
       ¬ TermNode (wArena ar1) E x := by
     intro x hs ht
