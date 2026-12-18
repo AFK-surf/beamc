@@ -735,8 +735,7 @@ def RelocFn (arch : Arch) (abi : Abi) (prog : Prog) (k liveX : Nat) (s s' : Stat
         s'.read l = g (s.read l)
 
 /-- **The one notion of a collection** (`Relocated`): every root that represented a value before
-represents the same value after, at the same machine location or the same process-part position,
-the roots' words moved by one function (`RelocFn`).
+represents the same value after, at the same machine location or the same process-part position.
 Immediates represent the same value in every view, so an unchanged word is a special case. -/
 def Relocated (arch : Arch) (abi : Abi) (prog : Prog) (k liveX : Nat) (s s' : State W)
     (written : CtxField → Bool := fun _ => false) : Prop :=
@@ -749,8 +748,7 @@ def Relocated (arch : Arch) (abi : Abi) (prog : Prog) (k liveX : Nat) (s s' : St
   WordsKeep h h' (s.proc.dict.map Prod.snd) (s'.proc.dict.map Prod.snd) ∧
   WordsKeep h h' s.proc.peers s'.proc.peers ∧
   (∀ k, k < liveX - abi.xRegs → ∀ v,
-    FullRepr h (xExtraWord abi s k) v → FullRepr h' (xExtraWord abi s' k) v) ∧
-  RelocFn arch abi prog k liveX s s' written
+    FullRepr h (xExtraWord abi s k) v → FullRepr h' (xExtraWord abi s' k) v)
 
 /-- A non-collecting runtime step keeps every representation (design §1 monotonicity, stated on
 the representations themselves; `FullRepr.mono` proves it from view growth) and only adds binaries. -/
@@ -1138,6 +1136,7 @@ def RowSat (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
   -- CSRs and the heap.
   (if row.collects then
     Relocated arch abi prog k (row.liveX s.m) s s' row.ctxWrites ∧
+    RelocFn arch abi prog k (row.liveX s.m) s s' row.ctxWrites ∧
     (∀ r ∈ arch.csrs, Loc.reg r ∉ machRoots arch abi prog s k (row.liveX s.m) row.ctxWrites →
       s'.m.regs r = s.m.regs r)
   else

@@ -120,7 +120,7 @@ theorem osBody_collect {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtim
     CollectRow arch abi prog writes liveX s s' ∧
       ∃ w₁, RowSem.holds arch abi prog runtime sem s tr w₁ s' ∧ s'.proc.world = w₁ := by
   obtain ⟨⟨pc, func, frames, entered, sp⟩, running, stackTop, stackLo, env, -, -, -, ctxAddr,
-    ctxReg, -, ctxFrame, stack, ⟨relocated, csrs⟩, w₁, holds, signal, -, sep, off, bins, -, -⟩ := sat
+    ctxReg, -, ctxFrame, stack, ⟨relocated, -, csrs⟩, w₁, holds, signal, -, sep, off, bins, -, -⟩ := sat
   obtain ⟨msgs, exit, sig, args, -, pend⟩ := signal
   obtain ⟨rfl, rfl, hw⟩ := noSignals _ _ _ _ sig
   refine ⟨⟨pc, func, frames, entered, sp, running, stackTop, stackLo, env, ctxAddr, ctxReg,

@@ -68,6 +68,8 @@ structure RtCollectSem (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtim
   excTrace : row.ctxWrites .excTrace = false → s'.proc.excTrace = ms.proc.excTrace
   liveX : s'.proc.liveX = ms.proc.liveX
   reloc : Relocated arch abi prog (ms.m.pc + 1) (row.liveX ms.m) ms s' row.ctxWrites
+  /-- The roots' words move by one function (`RelocFn`, beamrt's `evacuate` forwarding). -/
+  relocFn : RelocFn arch abi prog (ms.m.pc + 1) (row.liveX ms.m) ms s' row.ctxWrites
   sem : ∃ w₁, RowSem.holds arch abi prog runtime row.sem ms tr w₁ s' ∧
     (if row.mayExhaust then
       ∃ msgs exit, signals w₁ msgs exit s'.proc.world ∧
@@ -212,7 +214,7 @@ theorem x86_collect_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
           simp only [InWord, ctxAt] at hpin hst; omega
       · exact hout ⟨by omega, by omega⟩
   · rw [if_pos hcol]
-    refine ⟨sem.reloc, fun r hr hn => keep r (List.mem_cons_of_mem _ ?_)⟩
+    refine ⟨sem.reloc, sem.relocFn, fun r hr hn => keep r (List.mem_cons_of_mem _ ?_)⟩
     exact List.mem_filter.mpr ⟨hr, by simpa using hn⟩
   · obtain ⟨w₁, h1, h2⟩ := sem.sem
     exact ⟨w₁, h1, h2, sem.cursor, fun _ => sem.sep ⟨hheap, hyoung, hctxs⟩, sem.off, sem.bins,

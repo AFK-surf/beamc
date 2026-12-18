@@ -74,7 +74,7 @@ theorem rowSat_callBack {runtime : Runtime W} {sig} {row : AbiRow} {s s' : State
   · simp only [hc] at hheap ⊢
     exact ⟨hheap.1, hheap.2.1, hheap.2.2.1⟩
   · simp only [hc, if_true] at hheap ⊢
-    exact hheap
+    exact ⟨hheap.1, hheap.2.2⟩
 
 
 

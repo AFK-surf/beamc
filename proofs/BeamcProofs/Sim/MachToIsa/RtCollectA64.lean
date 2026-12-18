@@ -111,7 +111,7 @@ theorem a64_collect_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
           simp only [InWord, ctxAt] at hpin hst; omega
       · exact hout ⟨by omega, by omega⟩
   · rw [if_pos hcol]
-    refine ⟨sem.reloc, fun r hr hn => ?_⟩
+    refine ⟨sem.reloc, sem.relocFn, fun r hr hn => ?_⟩
     have h31 : r ≠ 31 := by
       have hr' : r ∈ [19, 20, 21, 22, 23, 24, 25] := hr
       simp only [List.mem_cons, List.mem_nil_iff, or_false] at hr'; omega

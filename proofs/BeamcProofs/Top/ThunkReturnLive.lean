@@ -822,7 +822,7 @@ theorem live_yield (prog : Prog) (tbl : AbiTable Unit)
     rw [memY, hmem]
     exact read64_ret_write h8 (by rw [e]; omega) (by rw [e]; omega)
   · -- a collection that moves nothing
-    refine ⟨⟨fun l hl v r => ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩
+    refine ⟨⟨fun l hl v r => ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_, ?_⟩
     · change FullRepr (heapView Arch.x86 prog s') (s'.read l) v
       rw [hv, readEq l hl]; exact r
     · change WordsKeep (heapView Arch.x86 prog ms1) (heapView Arch.x86 prog s') _ _
@@ -1218,7 +1218,7 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
     rw [stackFar (BitVec.ofNat 64 a) (by rw [e]; omega) (by rw [e]; omega), hmem]
     exact read64_ret_write h8 (by rw [e]; omega) (by rw [e]; omega)
   · -- a collection that moves nothing
-    refine ⟨⟨fun l hl v r => ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩
+    refine ⟨⟨fun l hl v r => ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_, ?_⟩
     · change FullRepr (heapView Arch.x86 prog s') (s'.read l) v
       rw [hv, readEq l hl]; exact r
     · change WordsKeep (heapView Arch.x86 prog ms1) (heapView Arch.x86 prog s') _ _
