@@ -371,7 +371,11 @@ theorem closure_call_site {runtime : Runtime World} {source : LiftGuard.SourcePr
       widthR nextAt (by simpa using nextBody) kept xRegs yRegs newer resumePc (by omega) (fun _ _ => rfl) value
   have saved : SavedFramesAgree core program ⟨s.advance.frame, 0, none, none⟩
       ⟨t.advance.frame, CoreToFullSsa.slot site.entry.params.val d, none, none⟩ := by
-    refine ⟨CoreToFullSsa.slot site.entry.params.val d, rfl, rfl, rfl, ?_, .unprotected plain clear rfl rfl⟩
+    refine ⟨CoreToFullSsa.slot site.entry.params.val d, rfl, rfl, rfl, ?_, .unprotected plain clear rfl rfl,
+      fun _ _ _ _ held _ => by
+        have held : s.frame.handlers = _ := held
+        rw [plain] at held
+        cases held⟩
     intro value
     rw [LiftSsaExt.Program.returnCaller_clear program _ clear]
     exact resume value
@@ -497,7 +501,11 @@ theorem closure2_call_site {runtime : Runtime World} {source : LiftGuard.SourceP
       widthR nextAt (by simpa using nextBody) kept xRegs yRegs newer resumePc (by omega) (fun _ _ => rfl) value
   have saved : SavedFramesAgree core program ⟨s.advance.frame, 0, none, none⟩
       ⟨t.advance.frame, CoreToFullSsa.slot site.entry.params.val d, none, none⟩ := by
-    refine ⟨CoreToFullSsa.slot site.entry.params.val d, rfl, rfl, rfl, ?_, .unprotected plain clear rfl rfl⟩
+    refine ⟨CoreToFullSsa.slot site.entry.params.val d, rfl, rfl, rfl, ?_, .unprotected plain clear rfl rfl,
+      fun _ _ _ _ held _ => by
+        have held : s.frame.handlers = _ := held
+        rw [plain] at held
+        cases held⟩
     intro value
     rw [LiftSsaExt.Program.returnCaller_clear program _ clear]
     exact resume value
@@ -627,7 +635,11 @@ theorem apply_call_site {runtime : Runtime World} {source : LiftGuard.SourceProg
       widthR nextAt (by simpa using nextBody) kept xRegs yRegs newer resumePc (by omega) (fun _ _ => rfl) value
   have saved : SavedFramesAgree core program ⟨s.advance.frame, 0, none, none⟩
       ⟨t.advance.frame, CoreToFullSsa.slot site.entry.params.val d, none, none⟩ := by
-    refine ⟨CoreToFullSsa.slot site.entry.params.val d, rfl, rfl, rfl, ?_, .unprotected plain clear rfl rfl⟩
+    refine ⟨CoreToFullSsa.slot site.entry.params.val d, rfl, rfl, rfl, ?_, .unprotected plain clear rfl rfl,
+      fun _ _ _ _ held _ => by
+        have held : s.frame.handlers = _ := held
+        rw [plain] at held
+        cases held⟩
     intro value
     rw [LiftSsaExt.Program.returnCaller_clear program _ clear]
     exact resume value
@@ -961,6 +973,9 @@ theorem closure_call_caught_site {runtime : Runtime World} {source : LiftGuard.S
     (uncaught : s.frame.caught = none)
     (landing : ∀ edge (target : LiftSsaExt.ExceptionTarget),
       LiftSsaExt.exceptionTarget site.fn site.base edge = some target → handler.kind = target.kind)
+    (origin : ∀ edge (target : LiftSsaExt.ExceptionTarget),
+      LiftSsaExt.exceptionTarget site.fn site.base edge = some target →
+      EdgeLands core program s.frame t.frame handler outer target)
     {m index : Nat} {captures : List FullVal} {values : List FullVal}
     (fnRead : s.frame.regs n.val = some (.fn (.local m index values.length) captures))
     (valuesRead : ((List.range n.val).map FullBeam.Src.reg).mapM (FullBeam.Src.read s.frame.regs) = some values)
@@ -1053,7 +1068,13 @@ theorem closure_call_caught_site {runtime : Runtime World} {source : LiftGuard.S
   have saved : SavedFramesAgree core program ⟨s.advance.frame, 0, none, none⟩
       (LiftSsaExt.protectedContinuation t target (CoreToFullSsa.slot site.entry.params.val d) none) := by
     refine ⟨CoreToFullSsa.slot site.entry.params.val d, rfl, rfl, rfl, ?_,
-      .guarded handler target.handler outer handlers rfl (landing _ _ targetAt) rfl rfl⟩
+      .guarded handler target.handler outer handlers rfl (landing _ _ targetAt) rfl rfl,
+      fun beam ssa outer' exc sourceHandlers targetHandlers => by
+        have sourceHandlers : s.frame.handlers = beam :: outer' := sourceHandlers
+        rw [handlers] at sourceHandlers
+        obtain ⟨rfl, rfl⟩ := List.cons.inj sourceHandlers
+        obtain rfl : target.handler = ssa := (List.cons.inj (show [target.handler] = [ssa] from targetHandlers)).1
+        exact origin _ _ targetAt exc⟩
     intro value
     rw [LiftSsaExt.returnCaller_protected program t _ none fetched clear]
     exact resume value

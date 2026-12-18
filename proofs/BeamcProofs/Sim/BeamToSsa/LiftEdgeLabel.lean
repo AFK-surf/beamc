@@ -502,6 +502,127 @@ theorem FramePlacement.edge_label {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamT
     nextPc labelCode labelOp sourceFrame sourceMod landing landingFrame landingRegs
 
 
+/-- `FramePlacement.edge_label` for an edge read in any register state `state` agreeing with source
+registers `sRegs` and target registers `tRegs` (the site's own, or the site's with X0 replaced by a
+catch value). -/
+theorem FramePlacement.edge_label_with {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : Frame} (site : FramePlacement core s t)
+    {dest index bytecode label : Usize} {arguments : alloc.vec.Vec ssa.ValId} {id : U32}
+    {destState : FnLift} {before original : ssa.SsaBlock} {instruction : beam.BeamInstr}
+    {writes : List (Nat × FullVal)} {sLabel tLanding : Frame}
+    (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    {state : FnLift} {sRegs tRegs : RegFile}
+    (current : LiftFrame.RegistersAgree state site.entry.params.val sRegs tRegs)
+    (stateRows : state.param_regs = site.lifted.start.param_regs) (stateLay : state.lay = site.lifted.start.lay)
+    (edge : FnLift.edge_args state site.lifted.input dest none index = ok (.Ok arguments))
+    (destEmission : site.lifted.emitsIn dest bytecode destState)
+    (labelAt : destState.bstart.val[dest.val]? = some label) (atLabel : bytecode.val = label.val + 1)
+    (numbered : destState.ssa_of.val[dest.val]? = some id)
+    (fresh : destState.blocks.val[id.val]? = some before) (empty : before.instrs.val = [])
+    (originalAt : site.lifted.emitted.blocks.val[id.val]? = some original)
+    (reached : LiftReachability.Reachable site.lifted.emitted.blocks id.val)
+    (entryStack : destState.entry_state.val[dest.val]? = some (some site.state.hstack))
+    (destSized : LiftFrame.RegistersSized destState)
+    (distinctParams : before.params.val.Nodup) (arity : before.params.val.length = arguments.val.length)
+    (read : ((before.params.val.zip arguments.val).map fun (d, a) =>
+        (CoreToFullSsa.slot site.entry.params.val d, CoreToFullSsa.operand site.entry.params.val a)).mapM
+        (fun (slot, value) => (value.read tRegs).map (slot, ·)) = some writes)
+    (labelPc : site.context.offsets[label.val]? = some sLabel.point.pc)
+    (nextPc : site.context.offsets[label.val + 1]? = some (sLabel.point.pc + 1))
+    (labelCode : site.lifted.input.m.code.val[label.val]? = some instruction) (labelOp : instruction.opcode = 1#u16)
+    (sourceFrame : sLabel = { s with point := sLabel.point, regs := sRegs }) (sourceMod : sLabel.point.modAtom = s.point.modAtom)
+    (landing : ∀ (dense : U32) (final : ssa.SsaBlock),
+      dense.val = LiftNumbering.reachableRank site.visited.val id.val → site.fn.blocks.val[dense.val]? = some final →
+      tLanding.point = ⟨site.fn.mod_atom.val, CoreToFullSsa.blockPc site.fn site.base dense.val +
+        (final.instrs.val.length - original.instrs.val.length)⟩)
+    (landingFrame : tLanding = { t with point := tLanding.point, regs := tLanding.regs })
+    (landingRegs : tLanding.regs = writes.foldl (fun rs (slot, value) => rs.write slot value) tRegs) :
+    PendingBlockLabel core sLabel tLanding := by
+  -- The destination block start on the schedule.
+  obtain ⟨next, blockIn, blockOut, start, finish, path, run, width, suffix, started, walked, rest, last⟩ :=
+    destEmission
+  obtain ⟨number, label', regs, hstack, numberAt, labelAt', startIndex, startShape, stackOf⟩ :=
+    block_start_shape started
+  -- The block walk keeps the tables the block start read.
+  have walkedFrame := LiftEmissionEffects.emission_frame walked
+  have startFrame := LiftEmissionEffects.block_start_frame started
+  have starts : destState.bstart = blockIn.bstart := walkedFrame.starts.trans startFrame.starts
+  have entries : destState.entry_state = blockIn.entry_state := walkedFrame.entries.trans startFrame.entries
+  have numbers : destState.ssa_of = blockIn.ssa_of := walkedFrame.numbers.trans startFrame.numbers
+  rw [← numbers, numbered] at numberAt
+  obtain rfl := Option.some.inj numberAt
+  rw [← starts, labelAt] at labelAt'
+  obtain rfl := Option.some.inj labelAt'
+  have atStart : (destState, bytecode) = start :=
+    (emission_steps_index walked).2 (by change bytecode.val = start.2.val; omega)
+  have stateEq : destState = { blockIn with regs, cur := some id, hstack } :=
+    (congrArg Prod.fst atStart).trans startShape
+  have stackEq : hstack = site.state.hstack := stackOf _ (by rw [← entries]; exact entryStack)
+  have siteFrame := site.lifted.emitsIn_frame site.emission
+  have blockRows : blockIn.blocks = destState.blocks := by rw [stateEq]
+  -- The production compactor places the destination row.
+  obtain ⟨visited, _, _, _, _, _, marked, _, retained⟩ :=
+    LiftLayout.compacted_retained_block fits site.lifted.compaction
+  obtain ⟨dense, moved, final, header, _, rank, remapped, atFinal, _, _, _, body⟩ :=
+    retained id.val original originalAt reached
+  obtain ⟨widthMoved, _⟩ := LiftEdges.remap_instructions remapped.2.2.1
+  obtain ⟨lower, upper⟩ := header_width header moved.instrs.val
+  rw [← body, widthMoved] at lower upper
+  have siteRank : dense.val = LiftNumbering.reachableRank site.visited.val id.val := by
+    rw [rank]
+    exact rank_congr (fun j => (marked j).trans (site.visitedRows j).symm) _
+  -- The edge carries the live registers into the destination parameters.
+  have registers := site.lifted.entry_registers current stateRows edge path started
+    (by rw [← numbers]; exact numbered) (by rw [blockRows]; exact fresh) stateLay
+    (fun k parameter argument parameterAt argumentAt =>
+      edge_entry_writes distinctParams arity read k parameter argument parameterAt argumentAt)
+  have startState : start.1 = destState := (congrArg Prod.fst atStart).symm
+  have sourceRegs : ({ sLabel with point := { sLabel.point with pc := sLabel.point.pc + 1 } } : Frame).regs = sRegs := by
+    rw [sourceFrame]
+  refine ⟨{
+    fn := site.fn
+    lifted := site.lifted
+    context := site.context
+    block := dest
+    bytecode := bytecode
+    state := destState
+    base := site.base
+    offset := before.instrs.val.length + (final.instrs.val.length - original.instrs.val.length)
+    current := id
+    dense := dense
+    original := original
+    prefixRow := before
+    row := final
+    entry := site.entry
+    visited := site.visited
+    sameModule := site.sameModule
+    sourcePc := by rw [atLabel]; exact nextPc
+    emission := ⟨next, blockIn, blockOut, start, finish, path, run, width, suffix, started, walked, rest, last⟩
+    active := by rw [stateEq]
+    prefixAt := fresh
+    originalAt := originalAt
+    reachable := reached
+    visitedWidth := site.visitedWidth
+    visitedRows := site.visitedRows
+    rank := siteRank
+    sourceMod := sourceMod.trans site.sourceMod
+    functionMod := site.functionMod
+    linked := site.linked
+    rowAt := atFinal
+    entryAt := site.entryAt
+    instructionPrefix := by rw [empty]; exact List.nil_prefix
+    widthLower := lower
+    widthUpper := upper
+    offsetEq := rfl
+    targetPc := by rw [landing dense final siteRank atFinal, empty]; simp
+    registers := by rw [sourceRegs, landingRegs, ← startState]; exact registers
+    registerWidth := destSized
+    handlers := by
+      rw [stateEq, stackEq, sourceFrame, landingFrame]
+      exact site.handlers
+    contextOrigin := site.contextOrigin }, label, instruction, ?_, atLabel.symm, labelPc, labelCode, labelOp⟩
+  exact labelAt
+
+
 /-- **EDGE-ARGS-READ.** Every argument the lifter passes along an edge names a value the target
 frame holds: the lifter reads each argument from a mapped register (`lifted_edge_arguments`), the
 register lies in the X, Y or F bank (`RegistersSized`), and a mapped register's SSA name is

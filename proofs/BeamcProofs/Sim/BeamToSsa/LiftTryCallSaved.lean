@@ -1,12 +1,15 @@
 import BeamcProofs.Sim.BeamToSsa.LiftTryCallEmission
 import BeamcProofs.Sim.BeamToSsa.LiftTryCallSsa
 import BeamcProofs.Sim.BeamToSsa.LiftDirectCallSites
+import BeamcProofs.Sim.BeamToSsa.LiftTryCallHandler
+import BeamcProofs.Sim.BeamToSsa.LiftEmissionAppend
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.TryCall
 
 open Aeneas Aeneas.Std Result beamc_core BeamcCore.Opt Spec FullMachine
 open BeamcProofs.Opt.Extracted
 open LiftMixed LiftReachableFrames
+open BeamcCore.Lift.ssa.lift (FnLift)
 open scoped BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.Evaluation
 
 set_option maxHeartbeats 2500000
@@ -87,6 +90,146 @@ local instance progOfLiftTryCallSaved (a) : LiftMixed.ProgOf (core a) := ⟨none
 
 def context : Frontend.Context :=
   (Frontend.moduleContext linkage beamModule []).get (by with_unfolding_all rfl)
+
+private theorem handler_step {before after : FnLift} {i j : Usize}
+    (bound : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice _) before.bend 2#usize =
+      ok 16#usize)
+    (inside : i < 16#usize) (active : core.option.Option.is_some before.cur = true)
+    (ran : LiftCfgSim.blockBody input 2#usize (before, i) = ok (.cont (after, j))) :
+    LiftCfgSim.EmissionSteps input 2#usize (before, i) (after, j) := by
+  have dispatch := ran
+  simp only [LiftCfgSim.blockBody, FnLift.lift_block_loop2.body, bound, bind_ok, ite_eq_left inside,
+    active, ite_true] at dispatch
+  obtain ⟨⟨outcome, updated⟩, emittedStep, dispatch⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp dispatch
+  cases outcome with
+  | Err error =>
+    simp [core.result.Result.Insts.CoreOpsTry.branch,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at dispatch
+  | Ok consumed =>
+    change Aeneas.Std.bind (ok (core.ops.control_flow.ControlFlow.Continue consumed)) _ = _ at dispatch
+    rw [bind_ok] at dispatch
+    obtain ⟨width, widthRun, dispatch⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp dispatch
+    obtain ⟨index, indexRun, dispatched⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp dispatch
+    have pair : (updated, index) = (after, j) := by simpa using dispatched
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj pair
+    have widthEq := UScalar.add_equiv 1#usize consumed
+    have indexEq := UScalar.add_equiv i width
+    rw [widthRun] at widthEq
+    rw [indexRun] at indexEq
+    refine .next .refl ran emittedStep ?_
+    simp at widthEq indexEq
+    change index.val = i.val + 1 + consumed.val
+    omega
+
+private theorem handler_path :
+    LiftCfgSim.EmissionSteps input 2#usize (handlerCursor, 12#usize) (callerEmitted, 16#usize) := by
+  have step (i : Nat) (inside : i < 4) :
+      LiftCfgSim.EmissionSteps input 2#usize (handlerCursors i, handlerIndex i)
+        (handlerCursors (i + 1), handlerIndex (i + 1)) := by
+    have block := handler_block i inside
+    rcases i with _ | _ | _ | _ | i
+    all_goals try omega
+    all_goals exact handler_step (by with_unfolding_all rfl) (by with_unfolding_all decide) rfl block
+  exact LiftCfgSim.EmissionSteps.append (LiftCfgSim.EmissionSteps.append (LiftCfgSim.EmissionSteps.append (step 0 (by decide))
+    (step 1 (by decide))) (step 2 (by decide))) (step 3 (by decide))
+
+/-- The `try_case` is the first instruction of the emitted handler block. -/
+theorem case_emits : linked.emitsIn 2#usize 12#usize handlerCursor :=
+  ⟨3#usize, afterBody, callerEmitted, (handlerCursor, 12#usize), (callerEmitted, 16#usize),
+    .emit info_schedule ⟨2#u32, rfl, by with_unfolding_all decide⟩ body_emit rfl, handler_emit, rfl, .refl,
+    handler_started, .refl, handler_path, handler_done⟩
+
+/-- The handler's `try_case` for any caught exception: the source past the
+label, the target at the linked reader after the trampoline passed slot 3. -/
+def casePlacementOf (value : FullVal) (exc : Exception) :
+    FramePlacement (core atomVector) ⟨⟨31, 12⟩, beamCallRegs value, [], some (sourceHandler, exc)⟩
+      ⟨⟨31, Stage.lifted.landingPc⟩, (ssaBeforeCall .lifted value 0).frame.regs.write 3 value, [],
+        some (Stage.lifted.callEdge.handler, exc)⟩ where
+  fn := caller
+  lifted := linked
+  context := context
+  block := 2#usize
+  bytecode := 12#usize
+  state := handlerCursor
+  base := 0
+  offset := 0
+  current := 3#u32
+  dense := 2#u32
+  original := handlerEnd
+  prefixRow := handlerStart
+  row := caller.blocks.val[2]
+  entry := caller.blocks.val[0]
+  visited := visited
+  sameModule := by with_unfolding_all rfl
+  sourcePc := by with_unfolding_all rfl
+  emission := case_emits
+  active := rfl
+  prefixAt := rfl
+  originalAt := rfl
+  reachable := (visited_rows 3).mp (by change 2#u32 ≠ ssa.verify.NONE; with_unfolding_all decide)
+  visitedWidth := rfl
+  visitedRows := visited_rows
+  rank := by with_unfolding_all rfl
+  sourceMod := by with_unfolding_all rfl
+  functionMod := by with_unfolding_all rfl
+  linked := by with_unfolding_all rfl
+  rowAt := rfl
+  entryAt := rfl
+  instructionPrefix := List.nil_prefix
+  widthLower := by decide
+  widthUpper := by decide
+  offsetEq := rfl
+  targetPc := by with_unfolding_all rfl
+  registers := by
+    constructor
+    · intro i within id bound
+      change i < 3 at within
+      rcases i with _ | _ | _ | i
+      · cases bound
+      · cases bound
+      · cases bound
+      · omega
+    · intro i within id bound
+      change i < 2 at within
+      rcases i with _ | _ | i
+      · cases bound
+        with_unfolding_all rfl
+      · cases bound
+      · omega
+    · intro i within id bound
+      change i < 3 at within
+      rcases i with _ | _ | _ | i
+      · cases bound
+      · cases bound
+      · cases bound
+      · omega
+    · intro i within id bound
+      change i < 2 at within
+      rcases i with _ | _ | i
+      · cases bound
+        with_unfolding_all rfl
+      · cases bound
+      · omega
+    · intro i within id bound
+      change i < 0 at within
+      omega
+    · intro i within id bound
+      change i < 0 at within
+      omega
+  registerWidth := ⟨rfl, by change 5 ≤ U32.max; scalar_tac⟩
+  handlers := ⟨.cons ⟨rfl, by with_unfolding_all rfl, rfl⟩ .nil, rfl, rfl⟩
+  contextOrigin := fun _ h => nomatch h
+
+
+/-- A caught exception of the protected call lands, through the trampoline's jump,
+at the handler's `try_case` (`LandingOrigin`). -/
+theorem case_origin (value : FullVal) (exc : Exception) :
+    LandingOrigin (core atomVector) Stage.lifted.code .tryHandler
+      ⟨⟨31, 11⟩, beamCallRegs value, [], some (sourceHandler, exc)⟩
+      ⟨⟨31, Stage.lifted.catchPc⟩, (ssaBeforeCall .lifted value 0).frame.regs, [],
+        some (Stage.lifted.callEdge.handler, exc)⟩ :=
+  ⟨_, LandingPrefix.jump (by with_unfolding_all rfl) (by with_unfolding_all rfl) (LandingPrefix.done _),
+    casePlacementOf value exc, 11#usize, _, rfl, rfl, by with_unfolding_all rfl, rfl, rfl⟩
 
 private def callCursor : BeamcCore.Lift.ssa.lift.FnLift := beforeCall
 
@@ -227,6 +370,15 @@ private def call_cursor (value : FullVal) (extra : Nat) :
     obtain ⟨_, _, _, edgeAt⟩ := ssa.SsaInstr.CallDirect.inj (Option.some.inj same)
     obtain rfl := Option.some.inj edgeAt
     exact congrArg FullSsa.ExceptionTarget.kind (Option.some.inj (landing_target.symm.trans found))
+  origin := by
+    intro handler outer dsts id args edge target active installed found exc
+    obtain ⟨rfl, rfl⟩ := List.cons.inj active
+    have same : some (ssa.SsaInstr.CallDirect (vec [5#u32]) 1#u32 (vec [4#u32]) (some 3#u32)) =
+        some (.CallDirect dsts id args (some edge)) := installed
+    obtain ⟨_, _, _, edgeAt⟩ := ssa.SsaInstr.CallDirect.inj (Option.some.inj same)
+    obtain rfl := Option.some.inj edgeAt
+    obtain rfl := Option.some.inj (landing_target.symm.trans found)
+    exact case_origin value exc
 
 /-- The production CALL pushes this protected caller. The same evidence makes
 the call a guarded transfer whose saved frame the later unwind selects. -/

@@ -25,7 +25,6 @@ open BeamcProofs.Ssa (bind_eq_ok)
 open BeamcProofs.Top.LiftFloatSites (reprocess not_malformed_of_step set_instr_edge_prim_none
   set_instr_edge_prim_some reference_no_handler)
 open private evalIndependent from BeamcProofs.Spec.FullPrim
-open private exception_edge_fields from BeamcProofs.Sim.BeamToSsa.LiftDirectCallSites
 open private primitiveBlock from BeamcProofs.Sim.BeamToSsa.LiftSsaExt
 
 variable {World : Type}
@@ -422,7 +421,10 @@ theorem update_record_site
       (rsrc :: srcs) [dst.beamSlot] none)))
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
-    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s') :
+    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s')
+    -- `RAISE-LANDS` (LIFTHOP_OPEN): a raise under an active source handler lands
+    (lands : ∀ exc, LiftGuard.sourceStep runtime source s = s.raise exc →
+      RaiseLands runtime core program s t exc) :
     ∃ width, ContinuingSite runtime source program core s t width := by
   have projected := setting.links
   have fits := site.lifted.rows
@@ -563,7 +565,8 @@ theorem update_record_site
     have r3 := writePost.2.2
     simp only [LiftEmissionGrowth.rows] at r0 r1 r2 r3
     omega
-  obtain ⟨edgedShape, typesLe, _, rowsKept, noneIff⟩ := exception_edge_fields excRun readyRows
+  obtain ⟨edgedShape, typesLe, _, rowsKept, noneIff, -⟩ :=
+    LiftReachableFrames.exception_edge_fields excRun readyRows
   -- the value, the row and the write
   have allocFields : st3 = { edged with val_types := st3.val_types } :=
     LiftRegisters.value_allocation_shape allocate
@@ -735,7 +738,7 @@ theorem update_record_site
       exact ⟨none, .raiseSite (LiftBranchTrace.RaiseSource.primitive fetched srcsRead' outcome')
         (LiftBranchTrace.RaiseTarget.saved setup sourceClear site.handlers.2.1
           (LiftBranchTrace.RaiseInstruction.primitive targetAtPc (.reference _ _ _ _) readF'
-            (by simpa [LiftSsaExt.Primitive.eval] using evalT)))⟩
+            (by simpa [LiftSsaExt.Primitive.eval] using evalT))) (lands _ (LiftBranchTrace.RaiseSource.primitive fetched srcsRead' outcome').run)⟩
   | some old =>
     -- a handler is active
     obtain ⟨handler, outer, sourceHandler⟩ : ∃ handler outer, s.frame.handlers = handler :: outer := by
@@ -790,6 +793,6 @@ theorem update_record_site
       exact ⟨none, .raiseSite (LiftBranchTrace.RaiseSource.primitive fetched srcsRead' outcome')
         (LiftBranchTrace.RaiseTarget.current setup sourceHandler site.handlers.2.1
           (LiftBranchTrace.RaiseInstruction.caught caughtAt readF'
-            (by simpa [LiftSsaExt.Primitive.eval] using evalT)) kindEq)⟩
+            (by simpa [LiftSsaExt.Primitive.eval] using evalT)) kindEq) (lands _ (LiftBranchTrace.RaiseSource.primitive fetched srcsRead' outcome').run)⟩
 
 end BeamcProofs.Top.LiftRecordSites

@@ -151,7 +151,8 @@ theorem localCallSiteF0_of (inside : LiftF0Sites.PlacementInsideF0) (inBlock : L
       within := within
       xBank := ⟨by omega, xBelow⟩
       uncaught := caught
-      landing := fun handler outer _ _ _ _ _ active => by rw [clear] at active; cases active }
+      landing := fun handler outer _ _ _ _ _ active => by rw [clear] at active; cases active
+      origin := fun handler outer _ _ _ _ _ active => by rw [clear] at active; cases active }
   obtain ⟨call, id, callee, labelAt, linked, placed⟩ := cursor.placed step
   -- the callee entries
   obtain ⟨args', operands', sourceAt', _, sourceRead, _⟩ := placed.rows

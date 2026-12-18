@@ -38,7 +38,6 @@ open BeamcProofs.Ssa (bind_eq_ok)
 open BeamcProofs.Sim.BeamToSsa.LiftSelectEdges
 open BeamcProofs.Top.LiftFloatSites (reprocess set_instr_edge_prim_none set_instr_edge_prim_some
   not_malformed_of_step)
-open private exception_edge_fields from BeamcProofs.Sim.BeamToSsa.LiftDirectCallSites
 open private recordFieldGet lift_record_field_get_eq putRecord putRecordFields bindFields bind_fields_success
   isRecordCreation lift_put_record_eq dispatch_put_record dispatch_get_elements from BeamcProofs.Sim.BeamToSsa.LiftRelocData
 open private primitiveBlock from BeamcProofs.Sim.BeamToSsa.LiftSsaExt
@@ -122,7 +121,10 @@ theorem handler_prim_site
           (FullSsa.Operand.read ready.frame.regs) = some values)
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
-    (safe : sop.eval runtime s.currentModule s.process values ≠ .malformed) :
+    (safe : sop.eval runtime s.currentModule s.process values ≠ .malformed)
+    -- `RAISE-LANDS` (LIFTHOP_OPEN): a raise under an active source handler lands
+    (lands : ∀ exc, LiftGuard.sourceStep runtime source s = s.raise exc →
+      RaiseLands runtime core program s t exc) :
     ∃ width, ContinuingSite runtime source program core s t width := by
   have projected := setting.links
   have fits := site.lifted.rows
@@ -172,7 +174,8 @@ theorem handler_prim_site
     have r3 := writePost.2.2
     simp only [LiftEmissionGrowth.rows] at r0 r1 r2 r3
     omega
-  obtain ⟨edgedShape, typesLe, _, rowsKept, noneIff⟩ := exception_edge_fields excRun readyRows
+  obtain ⟨edgedShape, typesLe, _, rowsKept, noneIff, -⟩ :=
+    LiftReachableFrames.exception_edge_fields excRun readyRows
   obtain ⟨regsR, layR, curR, bendR, hstackR, litBaseR⟩ := mono.fields
   have readyActive : readState.cur = some site.current := curR.trans site.active
   obtain ⟨rowF, rowAtF, grownF⟩ := mono.row _ site.prefixAt
@@ -319,7 +322,7 @@ theorem handler_prim_site
       simp only [reprocess] at evalT
       exact ⟨none, .raiseSite (LiftBranchTrace.RaiseSource.primitive fetched srcsRead outcome)
         (LiftBranchTrace.RaiseTarget.saved setup sourceClear site.handlers.2.1
-          (LiftBranchTrace.RaiseInstruction.primitive targetAtPc shape targetRead evalT))⟩
+          (LiftBranchTrace.RaiseInstruction.primitive targetAtPc shape targetRead evalT)) (lands _ (LiftBranchTrace.RaiseSource.primitive fetched srcsRead outcome).run)⟩
   | some old =>
     -- a handler is active
     obtain ⟨handler, outer, sourceHandler⟩ : ∃ handler outer, s.frame.handlers = handler :: outer := by
@@ -370,7 +373,7 @@ theorem handler_prim_site
       simp only [reprocess] at evalT
       exact ⟨none, .raiseSite (LiftBranchTrace.RaiseSource.primitive fetched srcsRead outcome)
         (LiftBranchTrace.RaiseTarget.current setup sourceHandler site.handlers.2.1
-          (LiftBranchTrace.RaiseInstruction.caught caughtAt targetRead evalT) kindEq)⟩
+          (LiftBranchTrace.RaiseInstruction.caught caughtAt targetRead evalT) kindEq) (lands _ (LiftBranchTrace.RaiseSource.primitive fetched srcsRead outcome).run)⟩
 
 
 /-! ### The opcodes -/
@@ -580,7 +583,7 @@ theorem label_prim_site (argsRead : EdgeArgsRead)
   obtain rfl := Option.some.inj (pcAt.symm.trans failPc)
   -- the primitive at the read point
   have grown := done.grows.length_le
-  obtain ⟨ids, updated, new, rowBody, step, newAt, newRank, lowered, atCode⟩ :=
+  obtain ⟨ids, updated, new, rowBody, step, newAt, newRank, _, lowered, atCode⟩ :=
     site.fetch_edge_instruction setting.links (LiftSsaExt.module_function_at_of_callee unique site.linked) fits
       (i := rowF.instrs.val.length - site.prefixRow.instrs.val.length)
       (by rw [Nat.add_sub_cancel' grown]; exact primAt) trowAt reachedT
@@ -824,7 +827,10 @@ theorem record_field_raise_site
       [dst.beamSlot] none)))
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
-    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s') :
+    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s')
+    -- `RAISE-LANDS` (LIFTHOP_OPEN): a raise under an active source handler lands
+    (lands : ∀ exc, LiftGuard.sourceStep runtime source s = s.raise exc →
+      RaiseLands runtime core program s t exc) :
     ∃ width, ContinuingSite runtime source program core s t width := by
   have projected := setting.links
   have fits := site.lifted.rows
@@ -846,7 +852,7 @@ theorem record_field_raise_site
     rw [List.mapM_cons, value]; rfl
   have argsVal : (LiftGuard.singletonArgument v).val = [v] := by
     simp [LiftGuard.singletonArgument, alloc.slice.Slice.into_vec, alloc.vec.Vec.val]
-  exact handler_prim_site setting codeFits site uncaught stopAt within dispatch skipZero
+  exact handler_prim_site (lands := lands) setting codeFits site uncaught stopAt within dispatch skipZero
     (LiftReadPrefix.read_mono readRun site.active) growsRead labelsR argD body dstRange aliasFree
     lower_get_record_field_of fetched srcsRead
     (fun p q => record_field_reprocess runtime _ _ [x] _ p q)
@@ -1076,11 +1082,14 @@ theorem fail_prim_site (argsRead : EdgeArgsRead)
             t.frame.regs (CoreToFullSsa.slot site.entry.params.val a))
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
-    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s') :
+    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s')
+    -- `RAISE-LANDS` (LIFTHOP_OPEN): a raise under an active source handler lands
+    (lands : ∀ exc, LiftGuard.sourceStep runtime source s = s.raise exc →
+      RaiseLands runtime core program s t exc) :
     ∃ width, ContinuingSite runtime source program core s t width := by
   have safe := not_malformed_of_step_at fetched srcsRead moves
   rcases failOf with ⟨rfl, rfl⟩ | ⟨nonzero, pc, rfl, failPc⟩
-  · exact handler_prim_site setting codeFits site uncaught stopAt within dispatch skipZero mono growsRead
+  · exact handler_prim_site (lands := lands) setting codeFits site uncaught stopAt within dispatch skipZero mono growsRead
       labelsR argD body dstRange aliasFree lowerOf fetched srcsRead reproc outcomes
       (fun readRow h1 h2 h3 h4 => by
         obtain ⟨ready, events, a, b, c, _⟩ := reads readRow h1 h2 h3 h4
@@ -1500,7 +1509,10 @@ theorem put_record_update_site (argsRead : EdgeArgsRead)
       (rsrc :: srcs) [dst.beamSlot] fail)))
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
-    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s') :
+    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s')
+    -- `RAISE-LANDS` (LIFTHOP_OPEN): a raise under an active source handler lands
+    (lands : ∀ exc, LiftGuard.sourceStep runtime source s = s.raise exc →
+      RaiseLands runtime core program s t exc) :
     ∃ width, ContinuingSite runtime source program core s t width := by
   have projected := setting.links
   have fits := site.lifted.rows
@@ -1543,7 +1555,7 @@ theorem put_record_update_site (argsRead : EdgeArgsRead)
   have ext : CoreToFullSsa.putRecordExt (.ofProgram core) ref false (keys.val.map (·.val)) =
       some (.updateNativeRecord idxs) := by
     rw [keysF]; rfl
-  exact fail_prim_site argsRead setting codeFits site uncaught stopAt within found (by rw [opcode]; decide)
+  exact fail_prim_site (lands := lands) argsRead setting codeFits site uncaught stopAt within found (by rw [opcode]; decide)
     (by rw [opcode]; decide) dispatch skipZero
     (fun nz st e0 run => put_record_edges found opcode run failArg0 nz) notTry
     (monoR.trans monoF) growsRead labelsR tables argD body dstRange aliasFree
@@ -1621,7 +1633,10 @@ theorem put_record_create_site (argsRead : EdgeArgsRead)
       srcs [dst.beamSlot] fail)))
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
-    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s') :
+    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s')
+    -- `RAISE-LANDS` (LIFTHOP_OPEN): a raise under an active source handler lands
+    (lands : ∀ exc, LiftGuard.sourceStep runtime source s = s.raise exc →
+      RaiseLands runtime core program s t exc) :
     ∃ width, ContinuingSite runtime source program core s t width := by
   have projected := setting.links
   have fits := site.lifted.rows
@@ -1658,7 +1673,7 @@ theorem put_record_create_site (argsRead : EdgeArgsRead)
   have ext : CoreToFullSsa.putRecordExt (.ofProgram core) ref true (keys.val.map (·.val)) =
       some (.putRecord layout true idxs) := by
     rw [keysF]; exact layoutOf ref refRun
-  exact fail_prim_site argsRead setting codeFits site uncaught stopAt within found (by rw [opcode]; decide)
+  exact fail_prim_site (lands := lands) argsRead setting codeFits site uncaught stopAt within found (by rw [opcode]; decide)
     (by rw [opcode]; decide) dispatch skipZero
     (fun nz st e0 run => put_record_edges found opcode run failArg0 nz) notTry
     monoF growsRead labelsR tables argD body dstRange aliasFree
@@ -2147,7 +2162,7 @@ theorem get_record_elements_site (argsRead : EdgeArgsRead)
   obtain rfl := Option.some.inj (pcAt.symm.trans failPc)
   -- the primitive at the read point
   have grown := doneF.grows.length_le
-  obtain ⟨ids, updated, new, body, step, newAt, newRank, lowered, fetched⟩ :=
+  obtain ⟨ids, updated, new, body, step, newAt, newRank, _, lowered, fetched⟩ :=
     site.fetch_edge_instruction setting.links (LiftSsaExt.module_function_at_of_callee unique site.linked) fits
       (i := recRow.instrs.val.length - site.prefixRow.instrs.val.length)
       (by rw [Nat.add_sub_cancel' grown]; exact primAt) trowAt reachedT

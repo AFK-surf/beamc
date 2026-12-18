@@ -366,7 +366,8 @@ theorem terminate_row {state out : FnLift} {term : ssa.SsaTerm} {current : U32} 
     (run : FnLift.terminate state term = ok out) (active : state.cur = some current)
     (rowAt : state.blocks.val[current.val]? = some row) :
     out.blocks.val[current.val]? = some { row with term } ∧ out.cur = none ∧
-      out.blocks.val.length = state.blocks.val.length ∧ out.ssa_of = state.ssa_of := by
+      out.blocks.val.length = state.blocks.val.length ∧ out.ssa_of = state.ssa_of ∧
+      ∀ j, j ≠ current.val → out.blocks.val[j]? = state.blocks.val[j]? := by
   unfold FnLift.terminate at run
   simp only [lift, bind_ok] at run
   obtain ⟨⟨rows, closed⟩, step, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
@@ -379,11 +380,14 @@ theorem terminate_row {state out : FnLift} {term : ssa.SsaTerm} {current : U32} 
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective step)
   have rowEq : state.blocks.slice.val[current.val] = row :=
     Option.some.inj ((List.getElem?_eq_getElem inside).symm.trans rowAt)
-  refine ⟨?_, rfl, ?_, rfl⟩
+  refine ⟨?_, rfl, ?_, rfl, fun j other => ?_⟩
   · show rows'.val[current.val]? = _
     rw [shape, List.getElem?_set_self inside, rowEq]
   · show rows'.val.length = _
     rw [shape, List.length_set]
+    rfl
+  · show rows'.val[j]? = _
+    rw [shape, List.getElem?_set_ne (Ne.symm other)]
     rfl
 
 /-- **The placed block end.** A placement on the end of its open block stands on the jump to the next
@@ -405,7 +409,7 @@ theorem FramePlacement.stop_edge {core : ssa.SsaProgram} [ProgOf core] {s t : Fr
   rw [atEnd] at last
   obtain ⟨dest, id, arguments, destV, room, idAt, named, edge, terminated⟩ :=
     block_end_jump stopAt site.active (le_refl _) last rfl
-  obtain ⟨rowOut, closedOut, lenOut, numsOut⟩ := terminate_row terminated site.active site.prefixAt
+  obtain ⟨rowOut, closedOut, lenOut, numsOut, -⟩ := terminate_row terminated site.active site.prefixAt
   -- the rows after this block leave the terminated row alone
   have frame := site.lifted.emitsIn_frame site.emission
   have outNumbers : blockOut.ssa_of = site.lifted.start.ssa_of := numsOut.trans frame.2.1
