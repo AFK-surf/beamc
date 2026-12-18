@@ -7912,6 +7912,73 @@ mod path_check {
             assert_eq!(check_mach(&mut ar2, &f, &any_facts(&f), &[seg2], &c, &bif_abi()), CC_SYNC);
         }
 
+        /// CUT-PAIR-STALE (lead 12-18 07:24, from Fable's read of #1792): a loop whose cut at
+        /// block 1 lies after the call `y = abs(x)` in block 2 and names `y` in `rbx`. Around the
+        /// loop the call runs again; its paired result is `Val(y)`, the same node as the start
+        /// contract's `rbx = Val(y)` (last round's `y`). A target that never stores the new result
+        /// into `rbx` must be refused: `rbx` still holds last round's word.
+        ///
+        /// `b0(x0): jump b2(x0)`; `b2(x): y = erlang:abs(x); jump b1`; `b1: jump b2(y)`.
+        #[test]
+        fn cut_pair_stale_result_is_refused() {
+            let b0 = SsaBlock { id: BlockId(0), params: alloc::vec![ValId(0)], instrs: Vec::new(), term: SsaTerm::Jump { target: BlockId(2), args: alloc::vec![ValId(0)] } };
+            let b1 = SsaBlock { id: BlockId(1), params: Vec::new(), instrs: Vec::new(), term: SsaTerm::Jump { target: BlockId(2), args: alloc::vec![ValId(1)] } };
+            let b2 = SsaBlock {
+                id: BlockId(2),
+                params: alloc::vec![ValId(2)],
+                instrs: alloc::vec![SsaInstr::CallBif { dst: ValId(1), mod_atom: 0, fun_atom: 1, args: alloc::vec![ValId(2)], exc: None }],
+                term: SsaTerm::Jump { target: BlockId(1), args: Vec::new() },
+            };
+            let f = func(alloc::vec![b0, b1, b2], alloc::vec![ValType::Term, ValType::Term, ValType::Term]);
+            let term = |u: u32| LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(u) };
+            // `abs(arg_reg)` -> r0, then (when `store`) `rbx := r0`, then the edge to cut 1.
+            // `roots`: the barrier's GC roots (`rbx` when the loop keeps last round's `y` live
+            // across the call, as a frame-live callee-saved register is).
+            let seg = |ar: &mut Arena, arg_reg: u32, store: bool, roots: Vec<Loc>| {
+                let a = ar.intern(in_reg(arg_reg));
+                let r0 = ar.intern(in_reg(0));
+                let placeholder = ar.imm(0);
+                let bar = st(
+                    StepKind::Barrier { op: B_CALL_BIF, imm: alloc::vec![0, 1], args: alloc::vec![a], roots },
+                    alloc::vec![Write { loc: Loc::Reg(0), val: placeholder }, Write { loc: Loc::Flags, val: NONE }],
+                    1,
+                );
+                let ws = if store { alloc::vec![Write { loc: Loc::Reg(3), val: r0 }] } else { Vec::new() };
+                Segment {
+                    steps: alloc::vec![bar, st(StepKind::Float, ws, 2), st(StepKind::End, Vec::new(), NONE)],
+                    ends: alloc::vec![(2, SegEnd::Edge { block: 1, args: Vec::new() })],
+                }
+            };
+            let run = |store_in_loop: bool, roots: Vec<Loc>| {
+                let mut ar = Arena::new();
+                let entry = seg(&mut ar, 0, true, Vec::new());
+                let body = seg(&mut ar, 3, store_in_loop, roots);
+                // The call is src step 1 on both paths (block 0 / 1's jump is step 0).
+                let mut p0 = px(Vec::new());
+                p0.pairs = alloc::vec![(0, 1)];
+                let mut p1 = px(Vec::new());
+                p1.pairs = alloc::vec![(0, 1)];
+                let into = PathCert { g_blocks: alloc::vec![0], g_arms: Vec::new(), f_blocks: alloc::vec![0, 2], f_arms: alloc::vec![0, 0], end: PathEnd::Block(1) };
+                let round = PathCert { g_blocks: alloc::vec![1], g_arms: Vec::new(), f_blocks: alloc::vec![1, 2], f_arms: alloc::vec![0, 0], end: PathEnd::Block(1) };
+                let inv = || CutInv { eqs: Vec::new(), facts: Vec::new() };
+                let cert = Cert {
+                    cut: CutCert { cuts: alloc::vec![(0, 0), (1, 1)], paths: alloc::vec![into, round], inv: alloc::vec![inv(), inv()], pure: Vec::new() },
+                    contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term(0))]), contract(alloc::vec![(MachLoc::Reg(3), term(1))])],
+                    paths: alloc::vec![p0, p1],
+                    cut_rank: alloc::vec![0, 0],
+                };
+                check_mach(&mut ar, &f, &any_facts(&f), &[entry, body], &cert, &bif_abi())
+            };
+            // The target stores each round's result into `rbx`: the honest loop.
+            assert_eq!(run(true, Vec::new()), VALID);
+            assert_eq!(run(true, alloc::vec![Loc::Reg(3)]), VALID);
+            // The target keeps last round's `y` in `rbx`: must be refused. Not a root: the GC
+            // may have moved it (refused at the end already).
+            assert_eq!(run(false, Vec::new()), CC_END);
+            // A root across the call: the stale word survives as `Val(y)`.
+            assert_ne!(run(false, alloc::vec![Loc::Reg(3)]), VALID);
+        }
+
         #[test]
         fn call_bif_without_handler_pairs_with_its_barrier() {
             let f = bif_fn(0, 1, false);
