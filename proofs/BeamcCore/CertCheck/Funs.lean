@@ -61723,22 +61723,8 @@ def mach_verify.segprod.one_op
                 mach_verify.segprod.Op (core.convert.FromSame Std.U16) residual
             ok (r1, p1, ar, sp, on_path, first1, prev1, sub)
     | beamc_core.mach.RtSym.GrowStack =>
-      let s ← lift (Array.to_slice (Std.Array.empty Std.U32))
-      let (r, p1, first1, prev1) ←
-        mach_verify.segprod.push_rt_clobbers p first prev s
-      let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-      match cf with
-      | core.ops.control_flow.ControlFlow.Continue _ =>
-        let (roots, ar1) ← mach_verify.segprod.gc_roots p1 mf ar safepoint sp
-        ok (core.result.Result.Ok (mach_verify.segprod.Op.Step
-          (opt_verify.seg.StepKind.Gc safepoint roots (alloc.vec.Vec.new
-          opt_verify.seg.Loc) 0#u32) (alloc.vec.Vec.new opt_verify.seg.Write)),
-          p1, ar1, sp, on_path, first1, prev1, sub)
-      | core.ops.control_flow.ControlFlow.Break residual =>
-        let r1 ←
-          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-            mach_verify.segprod.Op (core.convert.FromSame Std.U16) residual
-        ok (r1, p1, ar, sp, on_path, first1, prev1, sub)
+      ok (core.result.Result.Err mach_verify.segprod.ERR_CALLRT, p, ar, sp,
+        on_path, first, prev, sub)
     | beamc_core.mach.RtSym.Raise =>
       let i ←
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
