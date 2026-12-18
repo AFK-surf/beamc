@@ -114,6 +114,24 @@ theorem iter_grows_v (R : Reads) (s : opt_verify.seg.Segment) (choices : Slice U
     · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd (nobad e.2.2.2.2.symm _ e.2.2.2.1.symm) (by cm_ne))
   case h_3 op imm args hk =>
     -- Barrier
+    split at h
+    · -- `B_BIFCMP` (main): resolve, refuse a bitmap base, apply the writes, carry the frame, new epoch
+      obtain ⟨⟨a, ar1, st1⟩, hr, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      obtain ⟨b, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      split at h
+      · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd (nobad e.2.2.2.2.symm _ e.2.2.2.1.symm) (by cm_ne))
+      obtain ⟨⟨b1, ar2, st2⟩, hw, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      split at h
+      · obtain rfl : b1 = true := by assumption
+        obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        have e := Result.ok_injective h
+        simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+        obtain ⟨rfl, rfl, -, -, -⟩ := e
+        have g1 := grow_of_step (chain_resolveAll (lits := ⟨alloc.vec.Vec.new _⟩) R hr).1
+        have g2 : Grow (ar1, st1) (ar2, st2) := applyWrites_grows R hw
+        exact grow_trans g1 g2
+      · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd (nobad e.2.2.2.2.symm _ e.2.2.2.1.symm) (by cm_ne))
     obtain ⟨⟨a, ar1, st1⟩, hr, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨b, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     split at h
@@ -348,7 +366,12 @@ theorem tgt_event_grow (bar : BarGrows) {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Aren
   | Gc _ =>
     try simp only at h
     peel_bind h as l
-    ok_inj h; obtain ⟨-, rfl, rfl, -⟩ := h; exact ⟨List.prefix_refl _, id⟩
+    peel_bind h as b
+    rw [ite_eq_iff] at h
+    rcases h with ⟨-, h⟩ | ⟨-, h⟩
+    · ok_inj h; obtain ⟨-, rfl, rfl, -⟩ := h; exact ⟨List.prefix_refl _, id⟩
+    · peel_bind h as v
+      ok_inj h; obtain ⟨-, rfl, rfl, -⟩ := h; exact ⟨List.prefix_refl _, id⟩
   | End _ e => simp only at h; ok_inj h; obtain ⟨-, rfl, rfl, -⟩ := h; exact ⟨List.prefix_refl _, id⟩
   | Bad x => simp only at h; ok_inj h; obtain ⟨-, rfl, rfl, -⟩ := h; exact ⟨List.prefix_refl _, id⟩
 

@@ -258,8 +258,13 @@ theorem src_block_spec {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt
   peel_bind h as nfail with hnf
   peel_bind h as ⟨ar1, ps1, w1, left⟩ with hloop
   obtain ⟨k1, chain, stop⟩ := src_block_loop_trace hloop
+  -- main's SELF-TAIL-ENTRY: `by_term` / `last_only` (a block ending in a self tail call is last)
+  change (Std.bind _ _) = _ at h
+  peel_bind h as byt with hbyt
   change (Std.bind _ _) = _ at h
   peel_bind h as ⟨ar2, ps2, w2, res⟩ with hmid
+  change (Std.bind _ _) = _ at h
+  peel_bind h as lastOnly with hlo
   have hres : ∀ x, res ≠ .Bad x := by
     rintro x rfl
     change ok _ = _ at h
@@ -306,7 +311,10 @@ theorem src_block_spec {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt
       rw [hi2] at this; simp at this; simpa using this.2.1
     rw [ite_eq_iff] at h
     rcases h with ⟨hlt2, h⟩ | ⟨hge, h⟩
-    · peel_bind h as i4 with hi4
+    · rw [ite_eq_iff] at h
+      rcases h with ⟨-, h⟩ | ⟨-, h⟩
+      · ok_inj h; exact absurd h.1.1.symm (nb _)
+      peel_bind h as i4 with hi4
       obtain ⟨hi4l, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hi4
       rw [ite_eq_iff] at h
       rcases h with ⟨-, h⟩ | ⟨heq, h⟩
