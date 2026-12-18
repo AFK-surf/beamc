@@ -49,6 +49,7 @@ compares unequal; malformed maps, bitstrings and floats are rejected).
 against `otp.txt`, and the module-level run below), checks that the OTP it uses is 29.1.2, and
 exits non-zero on any new, changed or fixed mismatch; the gate's main backstop runs it on every new main (lead 12-17 22:10; V5's duty loop ran it before)
 (it closed `U-REFSEM-CI`; first green run main `35de4c77`, tha-1). Neither the merge gate nor GitHub Actions runs it.
+Its third part, `bif`, runs the BIF differentials against beamrt below ("beamrt's BIFs").
 
 ## Inline-BIF outcomes
 
@@ -67,6 +68,25 @@ returned integer of more than 100000 bits as `I~[-]<bits>:<low 64 bits>:<top 64 
 decimal. The check fails (exit 1) on any MISMATCH, counting a missing or unevaluated result as one,
 and (exit 2) on malformed input or when one of the 16 BIFs lacks an agreeing success case or an
 agreeing error case.
+
+## beamrt's BIFs
+
+`scripts/specfuzz/bifrt.py` answers BIF requests on beamrt: a beamc-compiled program (`bifrt.erl`)
+built with and without the optimizer (`opt`, where the 16 inline BIFs become `PrimOp::Bif`, an
+inline fast path with a cold call, and `noopt`) evaluates each request as a call whose result is
+used (`S`), a tail call (`T`) and through `erlang:apply/3` with the module and function known only
+at run time (`A`), six outcomes per request; a call that leaves the process dictionary or the
+mailbox changed answers `W`. `bifrt_compare.py` compares each outcome with the expected one and
+fails on any mismatch, missing outcome or crash. The one tolerance is the iteration order of a map,
+which OTP leaves unspecified (the module level below sorts it too): a `maps:keys/1` or
+`maps:to_list/1` result with the expected elements in another order is counted as `order`, apart.
+`refsem-check.sh bif` runs it twice:
+
+- `inlinebif.sh <OTP root> --beamrt <beamc build dir>`: the Inline-BIF-outcome cases above, beamrt
+  against `inlineBifOutcome` (it closed `U-INLINE-BIF-OUTCOME`; first green run on main `316032df`, tha-1, 84 s);
+- every request the module level's BIF oracle answered (`corpus/bif_answers.txt`, plus those
+  `bif_oracle.py` added in the same run), beamrt against the oracle's answer, the one the Lean
+  runner used (`U-ORACLE-BEAMRT`, its `invokeBif` half).
 
 ## Module level
 

@@ -13,8 +13,8 @@ it as a value.
 The set is production's: `Opt/FullPassSound/Fold/PureBifTable.lean` proves `pureBif` equal to the
 extracted `opt.fold.inline_bif_of` (`crates/beamc-core/src/opt/fold.rs`), the function `fold_one`
 rewrites `CallBif` to `Prim Bif` with, so the two cannot drift. That the outcomes are OTP 29.1.2's
-is a fixed model clause (`TCB-ORACLE`, `U-INLINE-BIF-OUTCOME`), checked by
-`scripts/specfuzz/inlinebif.sh`.
+is a fixed model clause (`TCB-ORACLE`), checked by `scripts/specfuzz/inlinebif.sh`, and that
+beamrt returns them by `inlinebif.sh --beamrt` (`scripts/refsem-check.sh bif`).
 
 ## Inline BIF outcomes
 
