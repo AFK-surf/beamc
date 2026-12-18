@@ -30329,7 +30329,47 @@ def certcheck_mach.runtime_left_leaf
       let s := alloc.vec.Vec.deref st.terms
       let b1 ← certcheck_mach.contains s n
       ok (¬ b1)
-    else ok false
+    else
+      let b1 ←
+        match n2 with
+        | BeamcCore.Opt.ssa_sym.sym.Node.Val _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.Int _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.NilC => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.Op _ _ _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.Ctx => ok true
+        | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.Add _ _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.Sub _ _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.And _ _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.Or _ _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.Xor _ _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ _ _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.Load _ _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.SetCC _ _ _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.XRet => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ => ok false
+        | BeamcCore.Opt.ssa_sym.sym.Node.Opaque _ _ _ => ok false
+      if b1
+      then
+        let s := alloc.vec.Vec.deref st.terms
+        let b2 ← certcheck_mach.contains s n
+        ok (¬ b2)
+      else ok false
   | BeamcCore.Opt.ssa_sym.sym.Node.SetCC _ _ _ => ok false
   | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ => ok false
   | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ => ok false

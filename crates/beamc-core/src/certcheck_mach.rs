@@ -563,7 +563,9 @@ pub fn disjoint_in(ar: &Arena, st: &MState, a: u32, wa: u8, b: u32, wb: u8) -> b
 /// **BITMAP-RT-LEAK** (`RULES.md`): does `addr` reach, through its operands, a word the runtime
 /// may have left: a `Fresh` that is not a term of this path (a register a barrier clobbered or a
 /// collection bound fresh, a register unbound at the path start), or a frame word reread after
-/// a boundary that did not carry it (`Load(SpEntry + k, e)`, not a term)? Such a word may point
+/// a boundary that did not carry it (`Load(SpEntry + k, e)`, not a term), or a context word
+/// (`Load(Ctx + k, e)`, not a term: the runtime writes the context, a pointer field there such as
+/// the scheduler's may point anywhere; an address base comes only from a term)? Such a word may point
 /// into memory another process writes (the `nif_modules` bitmap: the x86-64 call-cache fast path
 /// returns with it in `r10`), so a read through it is not taken as epoch-stable memory. A term
 /// result of a barrier (in `st.terms`) is a term, read as one. A work list over `children`, at
@@ -606,7 +608,7 @@ fn runtime_left_leaf(ar: &Arena, st: &MState, n: u32) -> bool {
         Node::Fresh(_) => !contains(&st.terms, n),
         Node::Load(a, _) => {
             let (ab, _) = base_off(ar, a);
-            if matches!(ar.get(ab), Node::SpEntry) {
+            if matches!(ar.get(ab), Node::SpEntry) || matches!(ar.get(ab), Node::Ctx) {
                 !contains(&st.terms, n)
             } else {
                 false
@@ -3130,8 +3132,9 @@ mod tests {
         assert_eq!(mem_read(&mut ar, &st, pa, 8), mem_read(&mut ar, &st, pa, 8));
     }
 
-    /// BITMAP-RT-LEAK: a read through an address built on a `Fresh` that is not a term, or on a
-    /// frame word reread in a later epoch, does not resolve; a term's field still does.
+    /// BITMAP-RT-LEAK: a read through an address built on a `Fresh` that is not a term, on a
+    /// frame word reread in a later epoch, or on a context word that is not a term, does not
+    /// resolve; a term's field still does.
     #[test]
     fn runtime_left_words_are_not_memory() {
         let mut ar = Arena::new();
@@ -3149,6 +3152,17 @@ mod tests {
         let reread = ar.intern(Node::Load(slot, 1));
         let via_slot = ar.add(reread, k8, false);
         assert_eq!(mem_read(&mut ar, &st, via_slot, 8), NONE);
+        // A context word that is not a term (a pointer field the runtime wrote) is no base; one
+        // that is a term (an x register in the context) is.
+        let ctx = ar.intern(Node::Ctx);
+        let kc = ar.imm(64);
+        let cw = ar.add(ctx, kc, false);
+        let ctx_word = ar.intern(Node::Load(cw, 0));
+        let via_ctx = ar.add(ctx_word, k8, false);
+        assert!(runtime_left_addr(&ar, &st, via_ctx));
+        assert_eq!(mem_read(&mut ar, &st, via_ctx, 8), NONE);
+        st.terms.push(ctx_word);
+        assert!(!runtime_left_addr(&ar, &st, via_ctx));
         // A term result of a barrier is read as a term.
         st.terms.push(f);
         assert_ne!(mem_read(&mut ar, &st, via_fresh, 8), NONE);
