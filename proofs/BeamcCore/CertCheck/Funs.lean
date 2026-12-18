@@ -34718,12 +34718,7 @@ def certcheck_mach.path_check.instr_sym
                  | none => ok (some dst1)
                  | some _ => ok none
       ok (ins, o1)
-    | BeamcCore.Opt.ssa.SsaInstr.CallApply dst1 _ _ _ o =>
-      do
-      let o1 ← match o with
-                 | none => ok (some dst1)
-                 | some _ => ok none
-      ok (ins, o1)
+    | BeamcCore.Opt.ssa.SsaInstr.CallApply _ _ _ _ _ => ok (ins, none)
     | BeamcCore.Opt.ssa.SsaInstr.Send dst1 _ _ _ => ok (ins, some dst1)
     | BeamcCore.Opt.ssa.SsaInstr.RecvPeek _ _ => ok (ins, none)
     | BeamcCore.Opt.ssa.SsaInstr.RecvWait _ _ => ok (ins, none)
@@ -34733,12 +34728,7 @@ def certcheck_mach.path_check.instr_sym
     | BeamcCore.Opt.ssa.SsaInstr.Line _ => ok (ins, none)
     | BeamcCore.Opt.ssa.SsaInstr.ConstLiteral _ _ => ok (ins, none)
     | BeamcCore.Opt.ssa.SsaInstr.MakeFun dst1 _ _ => ok (ins, some dst1)
-    | BeamcCore.Opt.ssa.SsaInstr.CallFun dst1 _ _ o =>
-      do
-      let o1 ← match o with
-                 | none => ok (some dst1)
-                 | some _ => ok none
-      ok (ins, o1)
+    | BeamcCore.Opt.ssa.SsaInstr.CallFun _ _ _ _ => ok (ins, none)
     | BeamcCore.Opt.ssa.SsaInstr.Prim _ _ _ _ => ok (ins, none)
   match dst with
   | none => ssa_sym.ssa.instr_sym_ext ar f ins1 args
@@ -61168,7 +61158,8 @@ def mach_verify.segprod.ERR_CALLRT : Std.U16 := 19#u16
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 def mach_verify.segprod.rt_row_call
   (p : mach_verify.segprod.Prod) (mf : BeamcCore.Mach.mach.PhysMachFunction)
-  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (pos : Std.Usize) (s : Std.I64) (sym : beamc_core.mach.RtSym) :
+  (sigs : Slice (Std.U32 × Std.U32)) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
+  (pos : Std.Usize) (s : Std.I64) (sym : beamc_core.mach.RtSym) :
   Result ((core.result.Result mach_verify.segprod.Op Std.U16) ×
     mach_verify.segprod.Prod × BeamcCore.Opt.ssa_sym.sym.Arena)
   := do
@@ -61219,28 +61210,64 @@ def mach_verify.segprod.rt_row_call
                   if k <= 65535#u64
                   then
                     let n ← lift (UScalar.cast .U32 k)
-                    let (r1, ar1) ← mach_verify.segprod.xreg_words ar n
-                    let cf ← core.result.Result.Insts.CoreOpsTry.branch r1
-                    match cf with
-                    | core.ops.control_flow.ControlFlow.Continue val =>
-                      let cret ← lift (UScalar.cast .U32 p.ri.cret)
-                      let s1 ←
-                        lift (Array.to_slice (Array.make 1#usize [ cret ]))
-                      let (ws, ar2) ←
-                        mach_verify.segprod.call_clobbers p ar1 s1
-                      let (roots, ar3) ←
-                        mach_verify.segprod.call_roots p mf ar2 pos s
-                      let i3 ← lift (UScalar.cast .U64 f)
-                      let v ← mach_verify.segprod.one i3
-                      ok (core.result.Result.Ok (mach_verify.segprod.Op.Step
-                        (opt_verify.seg.StepKind.Barrier r.barrier v val roots)
-                        ws), p, ar3)
-                    | core.ops.control_flow.ControlFlow.Break residual =>
-                      let r2 ←
-                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                          mach_verify.segprod.Op (core.convert.FromSame
-                          Std.U16) residual
-                      ok (r2, p, ar1)
+                    let i3 ←
+                      alloc.vec.Vec.index
+                        (core.slice.index.SliceIndexUsizeSlice Std.U8)
+                        p.ri.args 2#usize
+                    let o3 ← mach_verify.segprod.const_before mf pos i3
+                    match o3 with
+                    | none =>
+                      ok (core.result.Result.Err
+                        mach_verify.segprod.ERR_CALLRT, p, ar)
+                    | some k1 =>
+                      let i4 ← lift (UScalar.cast .Usize f)
+                      let i5 := Slice.len sigs
+                      if i4 >= i5
+                      then
+                        ok (core.result.Result.Err
+                          mach_verify.segprod.ERR_CALLRT, p, ar)
+                      else
+                        let i6 ← lift (UScalar.cast .Usize f)
+                        let (np, _) ← Slice.index_usize sigs i6
+                        if np < n
+                        then
+                          ok (core.result.Result.Err
+                            mach_verify.segprod.ERR_CALLRT, p, ar)
+                        else
+                          let i7 ← np - n
+                          let i8 ← lift (UScalar.cast .U64 i7)
+                          if k1 != i8
+                          then
+                            ok (core.result.Result.Err
+                              mach_verify.segprod.ERR_CALLRT, p, ar)
+                          else
+                            let (r1, ar1) ←
+                              mach_verify.segprod.xreg_words ar n
+                            let cf ←
+                              core.result.Result.Insts.CoreOpsTry.branch r1
+                            match cf with
+                            | core.ops.control_flow.ControlFlow.Continue val =>
+                              let cret ← lift (UScalar.cast .U32 p.ri.cret)
+                              let s1 ←
+                                lift (Array.to_slice
+                                  (Array.make 1#usize [ cret ]))
+                              let (ws, ar2) ←
+                                mach_verify.segprod.call_clobbers p ar1 s1
+                              let (roots, ar3) ←
+                                mach_verify.segprod.call_roots p mf ar2 pos s
+                              let i9 ← lift (UScalar.cast .U64 f)
+                              let v ← mach_verify.segprod.one i9
+                              ok (core.result.Result.Ok
+                                (mach_verify.segprod.Op.Step
+                                (opt_verify.seg.StepKind.Barrier r.barrier v
+                                val roots) ws), p, ar3)
+                            | core.ops.control_flow.ControlFlow.Break residual
+                              =>
+                              let r2 ←
+                                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                  mach_verify.segprod.Op (core.convert.FromSame
+                                  Std.U16) residual
+                              ok (r2, p, ar1)
                   else
                     ok (core.result.Result.Err mach_verify.segprod.ERR_CALLRT,
                       p, ar)
@@ -63787,7 +63814,8 @@ def mach_verify.segprod.one_op
             ok (r1, p1, ar, sp, on_path, first1, prev1, sub)
     | beamc_core.mach.RtSym.GrowStack =>
       let (r, p1, ar1) ←
-        mach_verify.segprod.rt_row_call p mf ar pos sp beamc_core.mach.RtSym.GrowStack
+        mach_verify.segprod.rt_row_call p mf sigs ar pos sp
+          beamc_core.mach.RtSym.GrowStack
       ok (r, p1, ar1, sp, on_path, first, prev, sub)
     | beamc_core.mach.RtSym.Raise =>
       let i ←
@@ -63818,7 +63846,7 @@ def mach_verify.segprod.one_op
         ok (r1, p1, ar2, sp, on_path, first, prev, sub)
     | beamc_core.mach.RtSym.ApplyMfa =>
       let (r, p1, ar1) ←
-        mach_verify.segprod.rt_row_call p mf ar pos sp beamc_core.mach.RtSym.ApplyMfa
+        mach_verify.segprod.rt_row_call p mf sigs ar pos sp beamc_core.mach.RtSym.ApplyMfa
       ok (r, p1, ar1, sp, on_path, first, prev, sub)
     | beamc_core.mach.RtSym.Send =>
       let i ←
@@ -63840,35 +63868,36 @@ def mach_verify.segprod.one_op
         prev, sub)
     | beamc_core.mach.RtSym.RecvPeek =>
       let (r, p1, ar1) ←
-        mach_verify.segprod.rt_row_call p mf ar pos sp beamc_core.mach.RtSym.RecvPeek
+        mach_verify.segprod.rt_row_call p mf sigs ar pos sp beamc_core.mach.RtSym.RecvPeek
       ok (r, p1, ar1, sp, on_path, first, prev, sub)
     | beamc_core.mach.RtSym.RecvWait =>
       let (r, p1, ar1) ←
-        mach_verify.segprod.rt_row_call p mf ar pos sp beamc_core.mach.RtSym.RecvWait
+        mach_verify.segprod.rt_row_call p mf sigs ar pos sp beamc_core.mach.RtSym.RecvWait
       ok (r, p1, ar1, sp, on_path, first, prev, sub)
     | beamc_core.mach.RtSym.RecvRemove =>
       let (r, p1, ar1) ←
-        mach_verify.segprod.rt_row_call p mf ar pos sp beamc_core.mach.RtSym.RecvRemove
+        mach_verify.segprod.rt_row_call p mf sigs ar pos sp
+          beamc_core.mach.RtSym.RecvRemove
       ok (r, p1, ar1, sp, on_path, first, prev, sub)
     | beamc_core.mach.RtSym.BifAdd =>
       let (r, p1, ar1) ←
-        mach_verify.segprod.rt_row_call p mf ar pos sp beamc_core.mach.RtSym.BifAdd
+        mach_verify.segprod.rt_row_call p mf sigs ar pos sp beamc_core.mach.RtSym.BifAdd
       ok (r, p1, ar1, sp, on_path, first, prev, sub)
     | beamc_core.mach.RtSym.BifSub =>
       let (r, p1, ar1) ←
-        mach_verify.segprod.rt_row_call p mf ar pos sp beamc_core.mach.RtSym.BifSub
+        mach_verify.segprod.rt_row_call p mf sigs ar pos sp beamc_core.mach.RtSym.BifSub
       ok (r, p1, ar1, sp, on_path, first, prev, sub)
     | beamc_core.mach.RtSym.BifMul =>
       let (r, p1, ar1) ←
-        mach_verify.segprod.rt_row_call p mf ar pos sp beamc_core.mach.RtSym.BifMul
+        mach_verify.segprod.rt_row_call p mf sigs ar pos sp beamc_core.mach.RtSym.BifMul
       ok (r, p1, ar1, sp, on_path, first, prev, sub)
     | beamc_core.mach.RtSym.BifDiv =>
       let (r, p1, ar1) ←
-        mach_verify.segprod.rt_row_call p mf ar pos sp beamc_core.mach.RtSym.BifDiv
+        mach_verify.segprod.rt_row_call p mf sigs ar pos sp beamc_core.mach.RtSym.BifDiv
       ok (r, p1, ar1, sp, on_path, first, prev, sub)
     | beamc_core.mach.RtSym.BifRem =>
       let (r, p1, ar1) ←
-        mach_verify.segprod.rt_row_call p mf ar pos sp beamc_core.mach.RtSym.BifRem
+        mach_verify.segprod.rt_row_call p mf sigs ar pos sp beamc_core.mach.RtSym.BifRem
       ok (r, p1, ar1, sp, on_path, first, prev, sub)
     | beamc_core.mach.RtSym.BifCmp =>
       let i ←
@@ -63948,23 +63977,24 @@ def mach_verify.segprod.one_op
             ar, sp, on_path, first, prev, sub)
     | beamc_core.mach.RtSym.ApplyFun =>
       let (r, p1, ar1) ←
-        mach_verify.segprod.rt_row_call p mf ar pos sp beamc_core.mach.RtSym.ApplyFun
+        mach_verify.segprod.rt_row_call p mf sigs ar pos sp beamc_core.mach.RtSym.ApplyFun
       ok (r, p1, ar1, sp, on_path, first, prev, sub)
     | beamc_core.mach.RtSym.MakeFun =>
       let (r, p1, ar1) ←
-        mach_verify.segprod.rt_row_call p mf ar pos sp beamc_core.mach.RtSym.MakeFun
+        mach_verify.segprod.rt_row_call p mf sigs ar pos sp beamc_core.mach.RtSym.MakeFun
       ok (r, p1, ar1, sp, on_path, first, prev, sub)
     | beamc_core.mach.RtSym.Prim =>
       let (r, p1, ar1) ←
-        mach_verify.segprod.rt_row_call p mf ar pos sp beamc_core.mach.RtSym.Prim
+        mach_verify.segprod.rt_row_call p mf sigs ar pos sp beamc_core.mach.RtSym.Prim
       ok (r, p1, ar1, sp, on_path, first, prev, sub)
     | beamc_core.mach.RtSym.BsStartMatch =>
       let (r, p1, ar1) ←
-        mach_verify.segprod.rt_row_call p mf ar pos sp beamc_core.mach.RtSym.BsStartMatch
+        mach_verify.segprod.rt_row_call p mf sigs ar pos sp
+          beamc_core.mach.RtSym.BsStartMatch
       ok (r, p1, ar1, sp, on_path, first, prev, sub)
     | beamc_core.mach.RtSym.BsMatch =>
       let (r, p1, ar1) ←
-        mach_verify.segprod.rt_row_call p mf ar pos sp beamc_core.mach.RtSym.BsMatch
+        mach_verify.segprod.rt_row_call p mf sigs ar pos sp beamc_core.mach.RtSym.BsMatch
       ok (r, p1, ar1, sp, on_path, first, prev, sub)
   | beamc_core.mach.MachOp.TailJmpFunc func =>
     let i ← lift (UScalar.cast .Usize func)
