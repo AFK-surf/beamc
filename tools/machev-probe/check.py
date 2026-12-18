@@ -334,18 +334,16 @@ def c12_own_end(b):
     """A pending exit set outside fetch_signals by the process's own scoped end (C12a's
     exceptions), from the c12between record's backtrace and reason: STACK-EXIT, grow's
     system_limit (preassigned atom id 17), and GcAlloc's max_heap_size kill (max_heap.rs
-    allow_collection, the atom killed: its bytes are not checked, the atom id is dynamic). None
-    otherwise."""
+    allow_collection, the atom killed: preassigned id 20, abi.rs ATOM_KILLED). None otherwise."""
     bt, pe = b.get("bt", ""), b.get("pe") or ""
     sl = struct.pack("<Q", (17 << 6) | 0x0B).hex()
     if ("grow_stack" in bt or "stack_exhausted" in bt) and sl in pe:
         return "stack-exit"
     # allow_collection is #[cold] but can still be inlined into gc::collect, and the record's
     # backtrace is where the exit is consumed: gc_alloc_impl's exit_helper right after
-    # gc::collect, whose only pending_exit write is allow_collection's `killed` (an atom word)
-    words = [int.from_bytes(bytes.fromhex(pe[i:i + 16]), "little") for i in range(0, len(pe) - 15, 16)]
-    if "gc_alloc" in bt and ("allow_collection" in bt or "exit_helper" in bt) \
-            and any(w & 0x3F == 0x0B and w != (17 << 6) | 0x0B for w in words):
+    # gc::collect, whose only pending_exit write is allow_collection's `killed`
+    killed = struct.pack("<Q", (20 << 6) | 0x0B).hex()
+    if "gc_alloc" in bt and ("allow_collection" in bt or "exit_helper" in bt) and killed in pe:
         return "max-heap-kill"
     return None
 

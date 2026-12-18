@@ -96,17 +96,20 @@ exit_rows() ->
 %% inside that call, never return to compiled code with the exit pending.
 kill_rows() ->
     Old = process_flag(trap_exit, true),
-    H = spawn_link(?MODULE, heap_kill_victim, [0]),
+    %% the limit as a spawn option: process_flag(max_heap_size, _) would return the old limit, a map,
+    %% which C9 cannot represent (a FullRepr failure of the probe's own making)
+    H = spawn_opt(?MODULE, heap_kill_victim, [0],
+                  [link, {max_heap_size, #{size => 20000, kill => true, error_logger => false}}]),
     R1 = receive {'EXIT', H, Why1} -> Why1 end,
     S = spawn_link(?MODULE, stack_kill_victim, [0]),
     R2 = receive {'EXIT', S, Why2} -> Why2 end,
     process_flag(trap_exit, Old),
     {R1, R2}.
 heap_kill_victim(_) ->
-    _ = process_flag(max_heap_size, #{size => 20000, kill => true, error_logger => false}),
     length(mk(id(1000000), [])).
-%% no heap allocation in the recursion: only GrowStack runs out
-stack_kill_victim(N) -> 1 + stack_kill_victim(N + 1).
+%% no heap allocation in the recursion: only GrowStack runs out. A remote self-call with N live
+%% across it: beamc turns `1 + f(N + 1)` into a loop that never grows the stack (seen 12-18).
+stack_kill_victim(N) -> N + ?MODULE:stack_kill_victim(N + 1).
 %% a loop, not a tail call: a cold function's apply takes the ApplyMfa thunk, not ApplyMfaPacked
 self_exit_victim(N) ->
     {F, A} = case N of 0 -> {exit, [self(), sf_self_exit]}; _ -> {phash2, [N]} end,
