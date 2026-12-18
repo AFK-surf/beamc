@@ -105,6 +105,12 @@ jobs:
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_PROFILE_DEV_OPT_LEVEL: 0
+      # dtolnay/rust-toolchain sets CARGO_INCREMENTAL=0 when it is unset, so the restored
+      # target/ had no incremental state and every PR rebuilt the workspace crates from
+      # scratch (a beamc-core change: 103 s test build + 21 s clippy on 4 cores; 25 s + 7.5 s
+      # incremental, from a cache 10 commits behind). ci-prune-cargo-target.sh keeps the
+      # incremental directories this build opened and drops the rest.
+      CARGO_INCREMENTAL: 1
     outputs:
       skip: ${{ steps.check-paths.outputs.skip }}
     steps:
@@ -316,6 +322,8 @@ jobs:
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_PROFILE_DEV_OPT_LEVEL: 0
+      # As in `check`: set here, or dtolnay/rust-toolchain turns incremental builds off.
+      CARGO_INCREMENTAL: 1
     steps:
       - *pr-state
       - uses: actions/checkout@v4
