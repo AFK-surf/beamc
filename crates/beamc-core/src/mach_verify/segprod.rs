@@ -93,11 +93,6 @@ pub const ERR_GC_ROOTS: u16 = 22;
 /// frame size or not at stack offset 0, a `FrameExit` not of the frame size or not at offset
 /// `-frame_size`, or a function that saves CSRs with no frame.
 pub const ERR_FRAME: u16 = 23;
-/// The non-tail packed-MFA resolver (`ApplyMfaPacked` not in `TailMfa` shape): refused until it is
-/// modelled as the call it is (a barrier, the CallRt-row line). `beamrt_apply_mfa_packed_thunk`
-/// may run a cached BIF / NIF on the OS stack, so the heap top and reductions can move; a
-/// `Float` step does not describe that call (RULES T8-PACKED-RESOLVER-REFUSED).
-pub const ERR_PACKED_MFA_NONTAIL: u16 = 24;
 
 /// A short name of refusal `c` (census tables).
 pub fn err_name(c: u16) -> &'static str {
@@ -123,7 +118,6 @@ pub fn err_name(c: u16) -> &'static str {
         ERR_CALLRT => "op:CallRt",
         ERR_BIFCMP_EXACT => "bifcmp-exact-not-constant",
         ERR_FRAME => "frame-unpaired",
-        ERR_PACKED_MFA_NONTAIL => "packed-mfa-nontail",
         _ => "op",
     }
 }
@@ -215,11 +209,8 @@ struct Prod {
     steps: Vec<SymStep>,
     ends: Vec<(u32, SegEnd)>,
     resolved: Option<(u32, u32, u32)>,
-    /// A runtime-table resolver row's call (`RtResult::Resolver`) awaiting its `CallInd`: the
-    /// source barrier, its leading operands, the x-register operand count.
-    dyn_call: Option<(u32, Vec<u32>, u32)>,
-    /// The op position of the resolver (`ApplyMfaPacked` or a `Resolver` row) whose result
-    /// `resolved` / `dyn_call` hold; `NOPOS` once a `CallInd` has taken it. A `CallInd` uses it
+    /// The op position of the resolver (`ApplyMfaPacked` or a `Resolver` row) whose call the
+    /// barrier at that position stands for; `NOPOS` once its `CallInd` has taken it. A `CallInd` uses it
     /// only at exactly `resolver; CmpRI cret, 0; Jcc Eq; CallInd cret`.
     resolver_pos: usize,
     /// The op position of the last `CallInd` that produced its barrier (its exception check,
@@ -326,7 +317,6 @@ pub fn produce(ar: &mut Arena, mf: &PhysMachFunction, target: Target, nblocks: u
         steps: Vec::new(),
         ends: Vec::new(),
         resolved: None,
-        dyn_call: None,
         resolver_pos: NOPOS,
         last_callind: NOPOS,
         exc_branches: Vec::new(),
@@ -1528,7 +1518,6 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
                 None => return Err(ERR_PACKED_MFA),
             };
             p.resolved = Some(((packed & 0xFFFF) as u32, ((packed >> 16) & 0xFFFF) as u32, ((packed >> 32) & 0xFFFF) as u32));
-            p.dyn_call = None;
             p.resolver_pos = pos;
             if tail_mfa_at(p, mf, pos) {
                 // `TailMfa`: one `B_CALL_BIF` barrier on the X registers, then the return of
@@ -1557,10 +1546,26 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
                 link(p, first, *prev, e);
                 return Ok(Op::Done);
             }
-            // The non-tail resolver: refused (`ERR_PACKED_MFA_NONTAIL`).
-            Err(ERR_PACKED_MFA_NONTAIL)
+            // The non-tail resolver (E2-APPLYMFA-RESTATE): `ApplyMfaPacked; CmpRI cret, 0; Jcc Eq;
+            // CallInd cret` is one call. On a cache hit the resolver runs the BIF / NIF itself and
+            // returns `beamc_xret` (the `CallInd` only hands back `x_regs[0]`); otherwise it
+            // returns the callee's x-entry and the `CallInd` runs it. Either way the source call is
+            // the whole span: one `B_CALL_BIF [m, f]` barrier here, on the X registers; the
+            // `CallInd` adds no step (`call_ind`).
+            if !resolver_call_at(p, mf, pos) {
+                return Err(ERR_CALLIND_UNRESOLVED);
+            }
+            let (m, f, n) = match p.resolved {
+                Some(x) => x,
+                None => (0, 0, 0),
+            };
+            let args = xreg_words(ar, n)?;
+            let r0 = p.ri.rets[0] as u32;
+            let ws = call_clobbers(p, ar, &[r0]);
+            let roots = call_roots(p, mf, ar, pos, s);
+            Ok(Op::Step(StepKind::Barrier { op: B_CALL_BIF, imm: two(m as u64, f as u64), args, roots }, ws))
         }
-        MachOp::CallInd { reg, .. } => call_ind(p, mf, ar, pos, s, *reg),
+        MachOp::CallInd { reg, .. } => call_ind(p, mf, pos, *reg),
         MachOp::CallFunc { func, .. } if *func >= 0xFFFF_FF00 => Err(ERR_NATIVE_THUNK),
         // T7.
         MachOp::CallFunc { func, .. } => {
@@ -1664,55 +1669,38 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
     }
 }
 
-/// `CallInd reg` at `pos`: the call the resolver at `pos - 3` resolved, taken (cleared) here.
-/// Only `resolver; CmpRI cret, 0; Jcc Eq; CallInd cret` qualifies: the call's target is the
-/// resolver's result in `cret`, written by nothing in between. A `Resolver` row's call
-/// (`dyn_call`) is `Barrier{row.barrier}` on its leading operands and the x registers; an
-/// `ApplyMfaPacked` call (`resolved`) is `Barrier B_CALL_BIF [m, f]` on the x registers.
-fn call_ind(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64, reg: u8) -> Result<Op, u16> {
-    let at = p.resolver_pos;
-    if reg != p.ri.cret || at == NOPOS || pos < 3 || at != pos - 3 {
-        return Err(ERR_CALLIND_UNRESOLVED);
+/// `resolver; CmpRI cret, 0; Jcc Eq; CallInd cret` from the resolver at `pos`: the shape a
+/// resolver's call has (E2-APPLYMFA-RESTATE). The `Jcc` is the resolver's failure check, folded
+/// by `p_prop` (its failure is the call's).
+fn resolver_call_at(p: &Prod, mf: &PhysMachFunction, pos: usize) -> bool {
+    if pos + 3 >= mf.ops.len() {
+        return false;
     }
-    let cmp_ok = match mf.ops[pos - 2] {
+    let cmp_ok = match mf.ops[pos + 1] {
         MachOp::CmpRI { a, imm } => a == p.ri.cret && imm == 0,
         _ => false,
     };
-    let jcc_ok = matches!(mf.ops[pos - 1], MachOp::Jcc { cond: Cond::Eq, .. });
-    if !cmp_ok || !jcc_ok {
+    let jcc_ok = matches!(mf.ops[pos + 2], MachOp::Jcc { cond: Cond::Eq, .. });
+    let call_ok = match mf.ops[pos + 3] {
+        MachOp::CallInd { reg, .. } => reg == p.ri.cret,
+        _ => false,
+    };
+    cmp_ok && jcc_ok && call_ok
+}
+
+/// `CallInd reg` at `pos`: the end of the call the resolver at `pos - 3` stands for (its barrier
+/// is at the resolver), taken (cleared) here; no step. Only `resolver; CmpRI cret, 0; Jcc Eq;
+/// CallInd cret` qualifies: the call's target is the resolver's result in `cret`, written by
+/// nothing in between.
+fn call_ind(p: &mut Prod, mf: &PhysMachFunction, pos: usize, reg: u8) -> Result<Op, u16> {
+    let at = p.resolver_pos;
+    if reg != p.ri.cret || at == NOPOS || pos < 3 || at != pos - 3 || !resolver_call_at(p, mf, at) {
         return Err(ERR_CALLIND_UNRESOLVED);
     }
-    let d = p.dyn_call.clone();
-    let r = p.resolved;
-    p.dyn_call = None;
     p.resolved = None;
     p.resolver_pos = NOPOS;
     p.last_callind = pos;
-    let r0 = p.ri.rets[0] as u32;
-    match d {
-        Some((op, pre, n)) => {
-            // The call a runtime-table resolver row resolved (`RtResult::Resolver`).
-            let xs = xreg_words(ar, n)?;
-            let mut args = pre;
-            let mut i = 0;
-            while i < xs.len() {
-                args.push(xs[i]);
-                i += 1;
-            }
-            let ws = call_clobbers(p, ar, &[r0]);
-            let roots = call_roots(p, mf, ar, pos, s);
-            Ok(Op::Step(StepKind::Barrier { op, imm: Vec::new(), args, roots }, ws))
-        }
-        None => match r {
-            Some((m, f, n)) => {
-                let args = xreg_words(ar, n)?;
-                let ws = call_clobbers(p, ar, &[r0]);
-                let roots = call_roots(p, mf, ar, pos, s);
-                Ok(Op::Step(StepKind::Barrier { op: B_CALL_BIF, imm: two(m as u64, f as u64), args, roots }, ws))
-            }
-            None => Err(ERR_CALLIND_UNRESOLVED),
-        },
-    }
+    Ok(Op::Goto(pos + 1))
 }
 
 /// **T14**: `CallRt sym` by the runtime-entry table's row for `sym`
@@ -1746,20 +1734,25 @@ fn rt_row_call(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, 
                 pre.push(reg(p, ar, p.ri.args[i], s));
                 i += 1;
             }
-            p.dyn_call = Some((row.barrier, pre, n));
+            // As the packed resolver (E2-APPLYMFA-RESTATE): the resolver runs the call itself on
+            // a BIF / NIF (`resolve_mfa_impl`), so the barrier is here, for the whole span.
+            if !resolver_call_at(p, mf, pos) {
+                return Err(ERR_CALLIND_UNRESOLVED);
+            }
             p.resolved = None;
             p.resolver_pos = pos;
-            // The resolved code address: a clobber (no machine tree describes it).
-            let cret = p.ri.cret as u32;
-            let mut ws = Vec::new();
-            ws.push(Write { loc: Loc::Reg(cret), val: NONE });
-            let rest = call_clobbers(p, ar, &[]);
-            let mut j = 0;
-            while j < rest.len() {
-                ws.push(rest[j].clone());
-                j += 1;
+            // `Barrier{row.barrier}` on the leading operands, then the x registers.
+            let xs = xreg_words(ar, n)?;
+            let mut args = pre;
+            let mut k = 0;
+            while k < xs.len() {
+                args.push(xs[k]);
+                k += 1;
             }
-            Ok(Op::Step(StepKind::Float, ws))
+            let r0 = p.ri.rets[0] as u32;
+            let ws = call_clobbers(p, ar, &[r0]);
+            let roots = call_roots(p, mf, ar, pos, s);
+            Ok(Op::Step(StepKind::Barrier { op: row.barrier, imm: Vec::new(), args, roots }, ws))
         }
         RtResult::Fresh => {
             // Arguments `ctx, x-entry, k, n`: the callee, an immediate, the x-register count.
@@ -2596,10 +2589,11 @@ mod tests {
         assert!(reload.writes.contains(&Write { loc: Loc::Reg(5), val: rbp }));
     }
 
-    /// The non-tail packed-MFA resolver (`ApplyMfaPacked` then `CallInd`, not `TailMfa`) is
-    /// refused by its own code, not through a later rule (Fable 12-17 23:05).
+    /// The non-tail packed-MFA resolver outside its call shape (`ApplyMfaPacked` then `CallInd`
+    /// with no failure check between) is refused (E2-APPLYMFA-RESTATE: only `resolver; CmpRI
+    /// cret, 0; Jcc Eq; CallInd cret` is one call).
     #[test]
-    fn nontail_packed_mfa_resolver_is_refused() {
+    fn nontail_packed_mfa_resolver_needs_its_call_shape() {
         let packed: u64 = 1 | (2 << 16);
         let ops = alloc::vec![
             MachOp::FrameEnter { frame: 16 },
@@ -2611,8 +2605,7 @@ mod tests {
         ];
         let m = mf(ops, 16, 1, alloc::vec![MachSafepoint { line: 0, roots: Vec::new() }]);
         let mut ar = Arena::new();
-        assert_eq!(produce(&mut ar, &m, Target::LinuxX86_64, 1, &[], &[]).err(), Some(ERR_PACKED_MFA_NONTAIL));
-        assert_eq!(err_name(ERR_PACKED_MFA_NONTAIL), "packed-mfa-nontail");
+        assert_eq!(produce(&mut ar, &m, Target::LinuxX86_64, 1, &[], &[]).err(), Some(ERR_CALLIND_UNRESOLVED));
     }
 
     fn heap_check_fn(words: u64) -> PhysMachFunction {

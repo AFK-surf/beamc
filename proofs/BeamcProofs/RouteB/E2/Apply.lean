@@ -25,20 +25,21 @@ variable {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFuncti
   {ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {sp' : Std.I64} {on' : alloc.vec.Vec Std.U32}
   {first' prev' : Std.U32} {sub' : alloc.vec.Vec mach_verify.segprod.Task}
 
-/-- **T8 `CallInd`**: the step is `call_ind`'s (the resolver right before it, taken and
-cleared; its inversions are `RouteB/E2/RtRow.lean`'s), the stack pointer unchanged. -/
+/-- **T8 `CallInd`**: `call_ind`'s result (the end of the call whose barrier is at the resolver
+three ops before it, E2-APPLYMFA-RESTATE: no step, the resolver's record cleared), the stack
+pointer and the arena unchanged. -/
 theorem one_op_callInd {a : Std.U8} {b : Std.U32}
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallInd a b) pos sp start on_path first
       prev sub = ok (.Ok o, p', ar', sp', on', first', prev', sub')) :
-    sp' = sp ∧ mach_verify.segprod.call_ind p mf ar pos sp a = ok (.Ok o, p', ar') := by
+    sp' = sp ∧ ar' = ar ∧ mach_verify.segprod.call_ind p mf pos a = ok (.Ok o, p') := by
   unfold mach_verify.segprod.one_op at h
   try dsimp only at h
-  obtain ⟨⟨r, p1, ar1⟩, hc, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨r, p1⟩, hc, h⟩ := (bind_eq_ok _ _ _).mp h
   try dsimp only at h
   have e := Result.ok_injective h
   simp only [Prod.mk.injEq] at e
   obtain ⟨rfl, rfl, rfl, rfl, -⟩ := e
-  exact ⟨rfl, hc⟩
+  exact ⟨rfl, rfl, hc⟩
 
 /-! ## `ApplyMfaPacked` -/
 
