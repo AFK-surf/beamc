@@ -63,6 +63,10 @@ def HeapView.Le (h h' : HeapView) : Prop :=
   (∀ a x, h.stable a = some x → h'.stable a = some x) ∧
   (∀ a bs, h.bins a = some bs → ∃ bs', h'.bins a = some bs' ∧ bs <+: bs')
 
+/-- `HeapView.Le` is reflexive. -/
+theorem HeapView.Le.refl (h : HeapView) : h.Le h :=
+  ⟨fun _ _ hx => hx, fun _ bs hb => ⟨bs, hb, List.prefix_refl _⟩⟩
+
 /-- The words `ws` are stored in consecutive 8-byte words of `m` from address `a`. -/
 def WordsAt (m : Mem) : Nat → List UInt64 → Prop
   | _, [] => True
