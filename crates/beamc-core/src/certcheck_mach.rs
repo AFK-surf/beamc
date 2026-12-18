@@ -6802,41 +6802,26 @@ mod path_check {
         }
     }
 
-    /// The number of keys `src_switch` decides: none after a non-tuple (`t != 1`), keys `0..=a`
-    /// for arm `a < n`, all `n` for the default.
-    fn switch_last(t: u8, a: usize, n: usize) -> usize {
-        if t != 1 {
-            0
-        } else if a < n {
-            a + 1
-        } else {
-            n
-        }
-    }
-
-    /// U2: for a tuple-arity switch (`ta`; an exact switch gives `1`), the one decision whether
-    /// the selected value's node `v` is a tuple (`TypeTest(Tuple)`, `OP_TYPE_TEST + 12` as
-    /// `instr_sym` builds it), pushed to source 3. `0`: refused; `1`: a
-    /// tuple (the keys follow); `2`: not a tuple, only for the default arm (`dflt`): the src
-    /// select takes the default on a non-tuple, and no key decision follows.
-    fn switch_is_tuple(ar: &mut Arena, ps: &mut P, px: &crate::certfmt::PathExt, ta: bool, v: u32, dflt: bool, work: &mut u64) -> u8 {
+    /// U2: for a tuple-arity switch (`ta`; an exact switch gives `true`), the one decision that
+    /// the selected value's node `v` is a tuple (`TypeTest(Tuple)` true, `OP_TYPE_TEST + 12` as
+    /// `instr_sym` builds it), pushed to source 3. Only the tuple outcome: a switch on a value
+    /// not shown to be a tuple is refused, its default arm included (fail-closed; the src select
+    /// would take the default on a non-tuple, which no decision here relates).
+    fn switch_is_tuple(ar: &mut Arena, ps: &mut P, px: &crate::certfmt::PathExt, ta: bool, v: u32, work: &mut u64) -> bool {
         if !ta {
-            return 1;
+            return true;
         }
         let cond = ar.intern(Node::Op(OP_TYPE_TEST + 12, v, NONE));
         match next_dec(ps, px) {
             Some(d) => {
                 if justifies(ar, ps, px, d, cond, true, work) {
                     ps.decided.push((cond, true));
-                    1
-                } else if dflt && !ar.overflow && justifies(ar, ps, px, d, cond, false, work) {
-                    ps.decided.push((cond, false));
-                    2
+                    true
                 } else {
-                    0
+                    false
                 }
             }
-            None => 0,
+            None => false,
         }
     }
 
@@ -6848,8 +6833,8 @@ mod path_check {
     /// `TestArity(val, key)` (`W_HDR_ARITY`, the target's `[w - 2] >> 6` compare), after one
     /// decision whether `val` is a tuple (`TypeTest(Tuple)`): on a non-tuple the src select takes
     /// the default while `TestArity` means nothing, so the arity decisions are only taken once
-    /// `val` is decided a tuple; decided not a tuple, only the default arm is accepted, with no
-    /// key decision. A path that decides neither is refused (fail-closed).
+    /// `val` is decided a tuple; a path that does not decide it a tuple is refused (fail-closed),
+    /// the default arm included.
     fn src_switch(ar: &mut Arena, f: &SsaFunction, px: &crate::certfmt::PathExt, ps: &mut P, val: ValId, kind: crate::ssa::SwitchKind, cases: &[crate::ssa::SwitchCase], default: crate::ssa::BlockId, default_args: &[ValId], arm: u32, work: &mut u64) -> SrcOut {
         // The two switch kinds (`Exact`, `TupleArity`): no other kind exists.
         let ta = kind == crate::ssa::SwitchKind::TupleArity;
@@ -6874,14 +6859,12 @@ mod path_check {
         }
         // U2: a tuple-arity switch first decides whether the value is a tuple (helpers, no
         // branch here: Aeneas would copy the loop into each arm of a branch before it).
-        let t = switch_is_tuple(ar, ps, px, ta, v, a == n, work);
+        let mut ok = switch_is_tuple(ar, ps, px, ta, v, work);
         if ar.overflow {
             return SrcOut::Bad(REJECT_SIZE);
         }
-        let mut ok = t != 0;
-        // Keys `0..=a` (the taken one last, `holds`), or all `n` keys for the default; none
-        // after a non-tuple.
-        let last = switch_last(t, a, n);
+        // Keys `0..=a` (the taken one last, `holds`), or all `n` keys for the default.
+        let last = if a < n { a + 1 } else { n };
         // No early return inside the loop (Aeneas): a failed decision stops the walk through `ok`.
         let mut j = 0;
         while ok && j < last {
@@ -8050,15 +8033,34 @@ mod path_check {
             assert_eq!(check_mach(&mut ar5, &h, &any_facts(&h), &[seg5], &switch_cert(), &one), CC_UNDEF);
         }
 
-        /// `switch x { {_, _} -> B1; {_, _, _} -> B2; _ -> B3 }` (tuple arity), every arm returning `x`.
+        /// `t = is_tuple(x); if t { switch x { {_, _} -> B1; {_, _, _} -> B2; _ -> B3 } } else
+        /// { B3 }` (tuple arity behind its `is_tuple` test, as BEAM emits `select_tuple_arity`),
+        /// every arm returning `x`.
         fn arity_switch_fn() -> SsaFunction {
-            use crate::ssa::SwitchKey;
-            let mut f = switch_fn(crate::ssa::SwitchKind::TupleArity);
-            if let SsaTerm::Switch { cases, .. } = &mut f.blocks[0].term {
-                cases[0].key = SwitchKey::Small(2);
-                cases[1].key = SwitchKey::Small(3);
-            }
-            f
+            use crate::ssa::{SwitchCase, SwitchKey};
+            let ret = |i: u32| SsaBlock { id: BlockId(i), params: Vec::new(), instrs: Vec::new(), term: SsaTerm::Return(alloc::vec![ValId(0)]) };
+            let b0 = SsaBlock {
+                id: BlockId(0),
+                params: alloc::vec![ValId(0)],
+                instrs: alloc::vec![SsaInstr::Prim { dsts: alloc::vec![ValId(1)], op: crate::ssa::PrimOp::TypeTest(crate::ssa::TypeTest::Tuple), args: alloc::vec![ValId(0)], fail: None }],
+                term: SsaTerm::Branch { cond: ValId(1), then_bb: BlockId(4), then_args: Vec::new(), else_bb: BlockId(3), else_args: Vec::new() },
+            };
+            let b4 = SsaBlock {
+                id: BlockId(4),
+                params: Vec::new(),
+                instrs: Vec::new(),
+                term: SsaTerm::Switch {
+                    val: ValId(0),
+                    kind: crate::ssa::SwitchKind::TupleArity,
+                    cases: alloc::vec![
+                        SwitchCase { key: SwitchKey::Small(2), target: BlockId(1), args: Vec::new() },
+                        SwitchCase { key: SwitchKey::Small(3), target: BlockId(2), args: Vec::new() },
+                    ],
+                    default: BlockId(3),
+                    default_args: Vec::new(),
+                },
+            };
+            func(alloc::vec![b0, ret(1), ret(2), ret(3), b4], alloc::vec![ValType::Term, ValType::Bool])
         }
 
         /// `and t, r0, 3; cmp t, 2; jne D; mov h, [r0-2]; and h, 60; cmp h, sub; jne D;
@@ -8099,14 +8101,16 @@ mod path_check {
             }
         }
 
-        /// The paths of `arity_switch_seg`: `is_tuple` from the subtag compare (step 3, premise:
-        /// the boxed-tag literal of step 1), then the arity compares (steps 5, 8); the two
-        /// non-tuple paths decide `is_tuple` false and take the default.
+        /// The paths of `arity_switch_seg`: the src `Branch` on `is_tuple` and the switch's own
+        /// `is_tuple` decision both from the subtag compare (step 3, premise: the boxed-tag literal
+        /// of step 1), then the arity compares (steps 5, 8); the two non-tuple paths decide the
+        /// `Branch` false (to `B3`).
         fn arity_switch_cert() -> Cert {
             use crate::certfmt::WordPremise;
             let ts = Decision::FromTgtWord { step: 3, rule: W_TYPE_SET, first: 0, count: 1 };
             let ka = |step: u32| Decision::FromTgtWord { step, rule: W_HDR_ARITY, first: 0, count: 0 };
-            let path = |g: Vec<u32>, arm: u32, tb: u32| PathCert { g_blocks: alloc::vec![0], g_arms: g, f_blocks: alloc::vec![0, tb], f_arms: alloc::vec![arm, 0], end: PathEnd::Exit };
+            let sw = |g: Vec<u32>, arm: u32, tb: u32| PathCert { g_blocks: alloc::vec![0], g_arms: g, f_blocks: alloc::vec![0, 4, tb], f_arms: alloc::vec![0, arm, 0], end: PathEnd::Exit };
+            let no = |g: Vec<u32>| PathCert { g_blocks: alloc::vec![0], g_arms: g, f_blocks: alloc::vec![0, 3], f_arms: alloc::vec![1, 0], end: PathEnd::Exit };
             let term = LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(0) };
             let with_pre = |d: Vec<Decision>| {
                 let mut p = px(d);
@@ -8117,21 +8121,20 @@ mod path_check {
                 cut: CutCert {
                     cuts: alloc::vec![(0, 0)],
                     paths: alloc::vec![
-                        path(alloc::vec![0, 0, 0], 0, 1),
-                        path(alloc::vec![0, 0, 1, 0], 1, 2),
-                        path(alloc::vec![0, 0, 1, 1], 2, 3),
-                        path(alloc::vec![0, 1], 2, 3),
-                        path(alloc::vec![1], 2, 3),
+                        sw(alloc::vec![0, 0, 0], 0, 1),
+                        sw(alloc::vec![0, 0, 1, 0], 1, 2),
+                        sw(alloc::vec![0, 0, 1, 1], 2, 3),
+                        no(alloc::vec![0, 1]),
+                        no(alloc::vec![1]),
                     ],
                     inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }],
                     pure: Vec::new(),
                 },
                 contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term)])],
                 paths: alloc::vec![
-                    with_pre(alloc::vec![ts, ka(5)]),
-                    with_pre(alloc::vec![ts, ka(5), ka(8)]),
-                    with_pre(alloc::vec![ts, ka(5), ka(8)]),
-                    // Not a tuple (another subtag, or not boxed): the default, no key decided.
+                    with_pre(alloc::vec![ts, ts, ka(5)]),
+                    with_pre(alloc::vec![ts, ts, ka(5), ka(8)]),
+                    with_pre(alloc::vec![ts, ts, ka(5), ka(8)]),
                     with_pre(alloc::vec![ts]),
                     px(alloc::vec![Decision::FromTgtWord { step: 1, rule: W_TYPE_SET, first: 0, count: 0 }]),
                 ],
@@ -8157,23 +8160,18 @@ mod path_check {
             let mut ar3 = Arena::new();
             let map = arity_switch_seg(&mut ar3, HDR_MAP, 2, 3);
             assert_eq!(check_mach(&mut ar3, &f, &any_facts(&f), &[map], &arity_switch_cert(), &one), CC_DECIDE);
-            // Without the `is_tuple` decision (the arity compares alone): refused.
+            // Without the switch's own `is_tuple` decision (the arity compares right after the
+            // `Branch`): refused.
             let mut c4 = arity_switch_cert();
             let ka = |step: u32| Decision::FromTgtWord { step, rule: W_HDR_ARITY, first: 0, count: 0 };
-            c4.paths[0].decisions = alloc::vec![ka(5)];
+            let ts = Decision::FromTgtWord { step: 3, rule: W_TYPE_SET, first: 0, count: 1 };
+            c4.paths[0].decisions = alloc::vec![ts, ka(5)];
             let mut ar4 = Arena::new();
             let seg4 = arity_switch_seg(&mut ar4, HDR_TUPLE, 2, 3);
             assert_eq!(check_mach(&mut ar4, &f, &any_facts(&f), &[seg4], &c4, &one), CC_DECIDE);
-            // Decided not a tuple, the path may not take a case arm (only the default).
-            let mut c6 = arity_switch_cert();
-            c6.cut.paths[4].f_blocks = alloc::vec![0, 1];
-            c6.cut.paths[4].f_arms = alloc::vec![0, 0];
-            let mut ar6 = Arena::new();
-            let seg6 = arity_switch_seg(&mut ar6, HDR_TUPLE, 2, 3);
-            assert_eq!(check_mach(&mut ar6, &f, &any_facts(&f), &[seg6], &c6, &one), CC_DECIDE);
             // A negative arity key: refused.
             let mut g = arity_switch_fn();
-            if let SsaTerm::Switch { cases, .. } = &mut g.blocks[0].term {
+            if let SsaTerm::Switch { cases, .. } = &mut g.blocks[4].term {
                 cases[0].key = crate::ssa::SwitchKey::Small(-1);
             }
             let mut ar5 = Arena::new();

@@ -250,6 +250,7 @@ Removed (main 12-16 09:28, P1; R11): on hello88 the oracle found no fork at any 
 ### 8. Where each measured class lands
 - D3: `AX_HDR` (header ≠ hdr ⇒ `is_tagged_tuple` false); the remaining 45 (true without a boxed literal) need source 4 (`ValFact::Tuple`).
 - D4 / U2: switch keys become word equalities on `Imm` key words, decided by the word domain in any target order; U2 also needs `src_switch` to read a TupleArity key through `AX_HDR`; measured after landing, no special case.
+  U2 (`src_switch`, TupleArity): first one decision `TypeTest(Tuple)(v)` = true (`Op(OP_TYPE_TEST + 12, v, NONE)`), then, as for `Exact`, one decision per key `j <= arm` on `TestArity(v, n_j)` (`Op(OP_TEST_ARITY, v, Int(n_j))`, `W_HDR_ARITY` on the target's `[w - 2] >> 6` compare). The arity decisions are only valid after the tuple decision: on a non-tuple the src select takes the default while `TestArity` has no value. Only the tuple outcome is related, the default arm included; a switch whose value is not decided a tuple is refused. Atom or negative keys are refused.
 - D5: `AX_BINARY`. D6: `AX_WEQ` / `AX_IMM_NE` / `AX_IMM_ARITH`. D7: `AX_LIT_TAG` (the inline immediate-tuple compare is a derivation from `AX_HDR` + `AX_FIELD` + `AX_WEQ`). S4: not here (src `CallBif` expansion by K2's entry rows), measured after landing.
 
 ### 9. Owners (P1, 12-15)
