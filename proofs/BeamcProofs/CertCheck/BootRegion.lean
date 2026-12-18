@@ -318,4 +318,64 @@ theorem entry_regionFacts {arch : BeamcProofs.Sim.MachEv.Arch} {prog : BeamcProo
   · rintro b k w hw ht
     exact absurd ht (not_termWord htags)
 
+/-! ## A non-empty stack window (witness) -/
+
+/-- The start state of an entry cut with the `cut_abi` window of a function of frame size 8 (the
+F0 sample's `frame_size`, `Top/F0/CompiledData.lean`): `stack_lo = 8 + stack_slack (32)`,
+`stack_hi = 8`. -/
+def f0EntryState : certcheck_mach.MState where
+  regs := alloc.vec.Vec.new _
+  flags := ssa_sym.sym.NONE
+  mem := alloc.vec.Vec.new _
+  epoch := 0#u32
+  epoch_regs := alloc.vec.Vec.new _
+  stack_lo := 40#i64
+  stack_hi := 8#i64
+  terms := alloc.vec.Vec.new _
+  unboxed := alloc.vec.Vec.new _
+  tags := alloc.vec.Vec.new _
+  sizes := alloc.vec.Vec.new _
+  heap_reg := ssa_sym.sym.NONE
+  heap0 := ssa_sym.sym.NONE
+  room := 0#i64
+  csr_homes := alloc.vec.Vec.new _
+  mem_facts := 0#usize
+
+/-- **`entry_regionFacts` is not vacuous**: on the `cut_abi` window of a real frame its premises
+on the state hold, and the word just below the entry SP (the frame's slot `-8`) is a checker stack
+word, so the lemma's stack zone is used. -/
+theorem f0EntryState_witness :
+    f0EntryState.room = 0#i64 ∧ f0EntryState.tags.val = [] ∧ 0 ≤ f0EntryState.stack_lo.val ∧
+      f0EntryState.stack_hi.val ≤ 8 ∧ Region.StackWord (-8)#i64 8#u8 f0EntryState := by
+  have h1 : (UScalar.hcast .I64 mach_verify.cert.STACK_GUARD).val = 18544 := by
+    rw [UScalar.hcast_val_eq]; decide +kernel
+  obtain ⟨g, hg, hgv⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp
+    (IScalar.add_spec (x := UScalar.hcast .I64 mach_verify.cert.STACK_GUARD) (y := 16#i64)
+      (by scalar_tac) (by scalar_tac))
+  have hgv' : g.val = 18560 := by rw [hgv, h1]; rfl
+  have hlt : f0EntryState.stack_lo < g := by
+    show (40 : Int) < g.val
+    omega
+  obtain ⟨r, hr, hrv⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp
+    (IScalar.neg_step f0EntryState.stack_lo (by show (40 : Int) ≠ _; rw [IScalar.min_def]; simp))
+  have hrv' : r.val = -40 := by rw [hrv]; rfl
+  have hw : (UScalar.hcast .I64 (8#u8 : U8)).val = 8 := by
+    rw [UScalar.hcast_val_eq]; decide +kernel
+  have hsat : (core.num.I64.saturating_add (-8)#i64 (UScalar.hcast .I64 (8#u8 : U8))).val = 0 := by
+    show (BitVec.ofInt _ (Max.max (IScalar.min .I64) (Min.min (IScalar.max .I64)
+      (((-8)#i64 : I64).val + (UScalar.hcast .I64 (8#u8 : U8)).val)))).toInt = _
+    rw [BitVec.toInt_ofInt, IScalar.min_def, IScalar.max_def, hw]
+    simp only [IScalarTy.I64_numBits_eq]
+    have e8 : ((-8)#i64 : I64).val = -8 := by decide
+    rw [e8]
+    decide
+  refine ⟨rfl, rfl, by decide, by decide, g, r, ?_, ?_, ?_, ?_⟩
+  · simp only [lift, bind_ok]; exact hg
+  · rw [if_pos hlt]; exact hr
+  · show r.val ≤ ((-8)#i64 : I64).val
+    rw [hrv']; decide
+  · show (core.num.I64.saturating_add (-8)#i64 (UScalar.hcast .I64 (8#u8 : U8))).val ≤
+      f0EntryState.stack_hi.val
+    rw [hsat]; decide
+
 end BeamcProofs.CertCheck.BootRegion
