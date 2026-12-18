@@ -33,7 +33,6 @@ struct LitAt {
 /// its decoded areas (with `.relro`'s relocations exactly the area header's), area header
 /// size, storage size, and the area-relative place of each literal symbol.
 pub struct LitSnapshot {
-    target: crate::Target,
     areas: Areas,
     header_size: usize,
     literal_bss_size: u32,
@@ -51,16 +50,13 @@ pub fn snapshot(img: &CompiledProgram) -> Result<LitSnapshot, CompileError> {
         return Err(verr("image: literal area header relocations differ"));
     }
     let places = image_places(img)?;
-    Ok(LitSnapshot { target: img.target, areas: d.areas, header_size: d.header_size, literal_bss_size: img.literal_bss_size, places })
+    Ok(LitSnapshot { areas: d.areas, header_size: d.header_size, literal_bss_size: img.literal_bss_size, places })
 }
 
 /// The written object `obj` holds the snapshot's literal areas and literal symbols. The check
-/// reads ELF64 objects: for an ELF target any other object is rejected. A macOS image (Mach-O)
-/// is not checked: the certified build accepts only linux-x86_64 (`certified_target`).
+/// reads ELF64 objects only: any other object (a Mach-O one included) is rejected. Only a
+/// certified build runs it, and that build accepts only linux-x86_64 (`certified_target`).
 pub fn verify_object_literals(snap: &LitSnapshot, obj: &[u8]) -> Result<(), CompileError> {
-    if snap.target == crate::Target::MacOSAArch64 {
-        return Ok(());
-    }
     match super::objfile::data_view(obj) {
         Some(v) => check(snap, &v.data, &v.outside),
         None => Err(verr("object: not an ELF64 object the literal check reads")),
