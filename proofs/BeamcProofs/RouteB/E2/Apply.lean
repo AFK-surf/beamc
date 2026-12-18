@@ -132,56 +132,6 @@ theorem write_clone (w : opt_verify.seg.Write) :
     simp [opt_verify.seg.Write.Insts.CoreCloneClone.clone, opt_verify.seg.Loc.Insts.CoreCloneClone.clone,
       core.clone.impls.CloneU32.clone, core.clone.impls.CloneU8.clone, lift] <;> rfl
 
-/-- The copy loop after the resolver's `cret` clobber: the writes are `ws ++ rest`. -/
-theorem one_op_loop0_ok {ws rest ws1 : alloc.vec.Vec opt_verify.seg.Write}
-    (h : mach_verify.segprod.one_op_loop0 ws rest 0#usize = ok ws1) : ws1.val = ws.val ++ rest.val := by
-  unfold mach_verify.segprod.one_op_loop0 at h
-  refine BeamcProofs.Opt.Escape.loop_success _
-    (fun (z : alloc.vec.Vec opt_verify.seg.Write × Std.Usize) =>
-      z.2.val ≤ rest.val.length ∧ z.1.val = ws.val ++ rest.val.take z.2.val)
-    (fun y => y.val = ws.val ++ rest.val) ?_ ?_ _ _ ⟨by simp, by simp⟩ h
-  · rintro ⟨w1, i⟩ ⟨w2, i2⟩ ⟨hle, hw⟩ step
-    dsimp only at hle hw ⊢
-    unfold mach_verify.segprod.one_op_loop0.body at step
-    have lr : (alloc.vec.Vec.len rest).val = rest.val.length := by simp [alloc.vec.Vec.len]
-    try simp only [] at step
-    split at step
-    · rename_i hlt
-      obtain ⟨w, hw', step⟩ := (bind_eq_ok _ _ _).mp step
-      obtain ⟨w', hcl, step⟩ := (bind_eq_ok _ _ _).mp step
-      obtain ⟨ws', hpush, step⟩ := (bind_eq_ok _ _ _).mp step
-      obtain ⟨i', hi', step⟩ := (bind_eq_ok _ _ _).mp step
-      have e := Result.ok_injective step
-      simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
-      obtain ⟨rfl, rfl⟩ := e
-      rw [write_clone] at hcl
-      cases Result.ok_injective hcl
-      obtain ⟨hl, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hw'
-      have iv := add1_val hi'
-      refine ⟨by omega, ?_⟩
-      rw [vec_push_val hpush, hw, iv, List.take_succ, List.getElem?_eq_getElem hl]
-      simp
-    · simp at step
-  · rintro ⟨w1, i⟩ y ⟨hle, hw⟩ step
-    dsimp only at hle hw
-    unfold mach_verify.segprod.one_op_loop0.body at step
-    have lr : (alloc.vec.Vec.len rest).val = rest.val.length := by simp [alloc.vec.Vec.len]
-    try simp only [] at step
-    split at step
-    · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
-      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
-      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
-      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
-      cases Result.ok_injective step
-    · rename_i hge
-      have e := Result.ok_injective step
-      simp only [ControlFlow.done.injEq] at e
-      subst e
-      have : rest.val.length ≤ i.val := by
-        have : ¬ i.val < (alloc.vec.Vec.len rest).val := by first | exact hge | simpa using hge
-        omega
-      rw [hw, List.take_of_length_le this]
-
 /-- `link` only rewrites a step's `next`: every step keeps its kind and its writes. -/
 theorem link_kind_writes {p : mach_verify.segprod.Prod} {first prev i p1 first1}
     (h : mach_verify.segprod.link p first prev i = ok (p1, first1)) :
