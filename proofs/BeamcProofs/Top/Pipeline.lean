@@ -76,6 +76,19 @@ def OptimizeStep (mode : Std.U64) (w : witness.ProgramWitness) (p q : ssa.SsaPro
   if certified mode then BeamcCore.Orch.opt.wf.check_program p = ok (.Ok ()) ∧ q = p
   else opt.optimize_program p w = ok (.Ok q)
 
+/-- `mode & build_mode::CUT_SWITCH != 0`, the test `compile_program_with` makes in a certified build
+to choose Route B's acceptance check (`certcheck_mach::check_program_cut`) instead of the strict
+linear checker (CUT-SWITCH, a feature switch until the top theorems move to it). -/
+def cutSwitch (mode : Std.U64) : Bool := (mode &&& BeamcCore.Orch.build_mode.CUT_SWITCH) != 0#u64
+
+/-- The certified build mode the top theorems speak about has CUT-SWITCH off: its selection is
+accepted by the strict linear checker. -/
+theorem cutSwitch_certifiedMode : cutSwitch certifiedMode = false := by
+  unfold cutSwitch certifiedMode BeamcCore.Orch.build_mode.CERTIFIED_BUILD
+    BeamcCore.Orch.build_mode.CERTIFIED BeamcCore.Orch.build_mode.OPT_VERIFY
+    BeamcCore.Orch.build_mode.CUT_SWITCH
+  first | decide | rfl
+
 theorem certified_certifiedMode : certified certifiedMode = true := by
   unfold certified certifiedMode BeamcCore.Orch.build_mode.CERTIFIED_BUILD
     BeamcCore.Orch.build_mode.CERTIFIED BeamcCore.Orch.build_mode.OPT_VERIFY
@@ -116,11 +129,20 @@ structure CompileSpec (mode : Std.U64) (raw : List (Slice Std.U8)) (target : Tar
   `mach_verify` slice's extracted definition (`Orch/FunsExternal.lean`); the Bridge reads this field
   (`Sim/F0/CertBridgeSpec.lean`, `compileSpec_fits`). It joins a certified build's success to the
   selection obligations. -/
-  strictChecked : certified mode = true → ∃ mc,
+  strictChecked : certified mode = true → cutSwitch mode = false → ∃ mc,
     BeamcCore.Orch.mach.match_read.facts.compute_match_ctx_params_with_external st.low extra =
       ok mc ∧
     BeamcCore.Orch.mach_verify.linear.check_program_strict st.low target st.mach
       (alloc.vec.Vec.deref mc) = ok (.Ok ())
+  /-- CUT-SWITCH: a certified build with the switch on accepted the selected program by Route B
+  (`certcheck_mach::check_program_cut`: for every function, the segments E2 makes **in process**
+  from the selected code (`mach_verify::segprod::produce`, never from the witness: the E2-ROOM
+  wiring gate) and `check_mach` on the witness's untrusted certificate, `VALID`). The theorem
+  quantifies over the witness, as for regalloc. -/
+  cutChecked : certified mode = true → cutSwitch mode = true → ∃ fi code,
+    BeamcCore.Orch.certcheck_mach.path_check.check_program_cut st.low target st.mach
+      (alloc.vec.Vec.deref witness.cut_certs) = ok (fi, code) ∧
+      (code != BeamcCore.Orch.opt_verify.VALID) = false
   /-- The selected program's atom table is the lifted program's, name by name (the orchestration
   checks it, fail closed, before `finish_checked`). -/
   atoms : st.mach.atom_table.val = st.core.atom_table.val

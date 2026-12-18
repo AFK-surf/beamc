@@ -105,10 +105,11 @@ theorem ahead_instX86 {World : Type} {obj : Image}
         model.runtime s0 := by
   intro call process s0 lowered point built entered safe boot
   have cert := certified_certifiedMode
+  have linear := cutSwitch_certifiedMode
   have inst := instX86_vals (st := st) (img := Image.ofProgram final) (out := out) (w := w)
     (addrs := steps) (bootRet := bootRet) (literals := literals) (bifOfKey := directBifKey obj) (dataAddr := model.link.dataAddr)
-  have mirror := strictMirror_of_compileSpec cs cert inst
-  obtain ⟨_mc, -, strict⟩ := cs.strictChecked cert
+  have mirror := strictMirror_of_compileSpec cs cert linear inst
+  obtain ⟨_mc, -, strict⟩ := cs.strictChecked cert linear
   -- the BIF table over the lowered program's atoms
   have names := atomsOf_layout hv agrees hatoms loads
   have atoms := atomsEq_of_compileSpec cs cert
@@ -123,16 +124,16 @@ theorem ahead_instX86 {World : Type} {obj : Image}
   have applyFree := f0ApplyFree_of_names inst ((BeamcProofs.Spec.RuntimeAtomsAgree.names interned).trans names)
   have exportsFree := exportsApplyFree_of_compileSpec cs cert built
     ((BeamcProofs.Spec.RuntimeAtomsAgree.names interned).trans lowNames.symm)
-  have chk := progChecked_of_compileSpec cs cert inst built table
+  have chk := progChecked_of_compileSpec cs cert linear inst built table
   have terms := certOf_entryParamsTerm mirror (lowOf st)
-    (entryTerm_of_compileSpec cs cert (fun h _ hg => CertBridge.entryParamsTerm_of_strict h hg))
+    (entryTerm_of_compileSpec cs cert linear (fun h _ hg => CertBridge.entryParamsTerm_of_strict h hg))
   obtain ⟨g, hg, init⟩ := boot.init
   have hlt := machFuncOfExport_lt hg
   have entryLink : ∃ fc, (certOf mirror (lowOf st)).funcs s0.func = some fc ∧
       point = ⟨fc.modAtom, fc.base⟩ ∧ call.args.length = fc.entry.length := by
     rw [init.1]
     exact ⟨_, certOf_at mirror (lowOf st) hlt,
-      entryLink_of_compileSpec cs mirror cs.functionIds (selId_of_compileSpec cs cert)
+      entryLink_of_compileSpec cs mirror cs.functionIds (selId_of_compileSpec cs cert linear)
         (CertBridge.exportArity_of_strict strict) ⟨_, built⟩ entered hg (certOf_at mirror (lowOf st) hlt)⟩
   have hxr := XRetFactsX86.xret_facts (certified_layout_same _ _ _ _ hv) st.mach.functions.val.length
   exact Narrow.guardAhead_of_call archOk_x86 (Or.inl rfl) hxr.1 built chk terms hxr.2 applyFree exportsFree entered
