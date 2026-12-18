@@ -209,7 +209,7 @@ jobs:
           rc=0; bash tools/machev-probe/run.sh --no-build || rc=$?
           # 3 (failed clauses under MACHEV_PROBE_STRICT) is a report-mode finding; 4 (an admitted
           # builtin fails C11, C15 red) is a gate failure run.sh annotates and stays red, as in
-          # report mode before (README C11, BIFDIRECT-SUSPENDS); any other non-zero status is the
+          # report mode before (README C11, R-RT-ROW-DATA); any other non-zero status is the
           # probe not running
           case "$rc" in
             0|3) exit 0;;
