@@ -268,7 +268,8 @@ theorem inv0_src {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
       BeamcProofs.Opt.Extracted.Sroa.PReach X.f (cutBlock X c, 0) ∧
       BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs := by
   obtain ⟨hpc, hpx, hsg, w1, ar3, st, env, rd, lits, ar4, br, bf, trs, ar5, st3, ps, cur, tend, mem,
-    ar6, st4, heap, st5, heap0, st0, hsr, hpr, htrs, hbf, hloop, hmem, hh1, hst0, hh2, rfl⟩ := hs
+    ar6, st4, heap, st5, heap0, st0, st6, room, hsr, hpr, htrs, hbf, hloop, hmem, hh1, hst0, hh2, hrm,
+    rfl, rfl⟩ := hs
   subst hci
   obtain ⟨-, hmod, hpcσ, -, -, hreach, hsafe, -, hstart⟩ := hC
   obtain ⟨-, Es, Ew, ρ, φ, -, henv, htyped, hlit, hnames, -, -⟩ :=
@@ -286,7 +287,7 @@ theorem inv0_src {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
   · simp only
     rw [knp]
     rfl
-  · have e0 := henv { ps with epoch := st3.epoch, mem := mem, heap := heap, heap0 := heap0 }
+  · have e0 := henv { ps with epoch := st3.epoch, mem := mem, heap := heap, heap0 := heap0, room := room }
       (by simp only; exact kenv) (by simp only; exact krd)
     refine envDenote_unbound e0 ?_
     simp only

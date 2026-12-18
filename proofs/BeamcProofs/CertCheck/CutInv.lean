@@ -66,14 +66,16 @@ def TgtAt (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sy
       (startP env rd lits bf br tr) i y psT
 
 /-- **The src walk's start in path `pi`'s run from `(ar0, w0)`**: `path` runs the tgt walk to its end
-(`path_loop1`), reads the heap register twice and starts `src_walk` from the end's `P` with the
-tgt epoch, memory and heap words. -/
+(`path_loop1`), reads the heap register, takes the young-generation start `heap0` (when room is
+left) and the room from the tgt state (W_ALLOC-ROOM), and starts `src_walk` from the end's `P` with
+the tgt epoch, memory, heap words and room, as main's `path` does. (`st0` / `MState.new` is kept
+from the former second read and constrains nothing.) -/
 def SrcStart (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena)
     (w0 : Std.U64) (arS0 : BeamcCore.Opt.ssa_sym.sym.Arena) (psS0 : certcheck_mach.path_check.P)
     (wS0 : Std.U64) : Prop :=
   ∃ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
     (hs : ci.val < X.segs.val.length),
-  ∃ w1 ar3 st env rd lits ar4 br bf tr ar5 st3 ps cur tend mem ar6 st4 heap st5 heap0 st0,
+  ∃ w1 ar3 st env rd lits ar4 br bf tr ar5 st3 ps cur tend mem ar6 st4 heap st5 heap0 st0 st6 room,
     StartRun X.f X.cert X.abi X.bifs ci.val ar0 w0 w1 ar3 st env rd lits ∧
     certcheck_mach.path_check.paired_results ar3 X.f X.cert.cut.paths.val[pi.val]
       X.cert.paths.val[pi.val] = ok (some br, ar4) ∧
@@ -88,12 +90,14 @@ def SrcStart (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym
         let (i8, ar8, st5) ← certcheck_mach.reg_get ar5 st3 X.abi.heap_reg
         Result.ok (ar8, st5, i8)) = Result.ok (ar6, st4, heap) ∧
     certcheck_mach.MState.new = Result.ok st0 ∧
-    (if X.abi.heap_reg = ssa_sym.sym.NONE then Result.ok (ar6, st4, ssa_sym.sym.NONE)
+    (if X.abi.heap_reg = ssa_sym.sym.NONE then Result.ok (st4, ssa_sym.sym.NONE)
       else do
-        let v17 ← alloc.vec.CloneVec.clone (BuiltinClone (Std.U32 × Std.U32)) st4.epoch_regs
-        let (i9, ar9, _) ← certcheck_mach.reg_get ar6 { st0 with regs := v17 } X.abi.heap_reg
-        Result.ok (ar9, st4, i9)) = Result.ok (arS0, st5, heap0) ∧
-    psS0 = { ps with epoch := st3.epoch, mem := mem, heap := heap, heap0 := heap0 }
+        let i7 ← if st4.room <= 0#i64 then Result.ok ssa_sym.sym.NONE else Result.ok st4.heap0
+        Result.ok (st4, i7)) = Result.ok (st5, heap0) ∧
+    (if heap0 = ssa_sym.sym.NONE then Result.ok (st5, 0#i64) else Result.ok (st5, st5.room)) =
+      Result.ok (st6, (room : Std.I64)) ∧
+    arS0 = ar6 ∧
+    psS0 = { ps with epoch := st3.epoch, mem := mem, heap := heap, heap0 := heap0, room := room }
 
 /-- **The src walk of path `pi` at a row boundary**: after `src_walk`'s start `(arS0, psS0, wS0)`
 (the run's, from `path`), blocks `0 … bi-1` and rows `0 … k-1` of block `bi`, in state

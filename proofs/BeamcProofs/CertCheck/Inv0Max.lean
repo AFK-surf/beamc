@@ -40,8 +40,8 @@ theorem srcStart_of {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.
     path_valid_start h
   obtain ⟨st0, h0⟩ := mstate_new
   exact ⟨ar5, _, w2, hpc, hpx, hseg, w1, ar3, st, env, rd, lits, ar4, br, bf, trs, ar5, st3, ps, cur,
-    tend, mem, ar5, st3, ssa_sym.sym.NONE, st3, ssa_sym.sym.NONE, st0, hsr, hpr, htr, hbf, hl2, hmem,
-    by rw [if_pos hheap], h0, by rw [if_pos hheap], rfl⟩
+    tend, mem, ar5, st3, ssa_sym.sym.NONE, st3, ssa_sym.sym.NONE, st0, st3, 0#i64, hsr, hpr, htr, hbf,
+    hl2, hmem, by rw [if_pos hheap], h0, by rw [if_pos hheap], by rw [if_pos rfl], rfl, rfl⟩
 
 theorem xmaxW_heap (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.Arch) (prog : BeamcProofs.Sim.MachEv.Prog) (tbl : BeamcProofs.Sim.MachEv.AbiTable World) :
     (XmaxW runtime arch prog tbl).abi.heap_reg = ssa_sym.sym.NONE := by
