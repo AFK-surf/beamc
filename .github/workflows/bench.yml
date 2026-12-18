@@ -278,7 +278,7 @@ jobs:
           fi
 
       - name: Save main release binaries for PR A/B reuse
-        if: github.ref == 'refs/heads/main' && steps.main-base-bin-cache.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/main' && steps.pr-state.outputs.skip != 'true' && steps.main-base-bin-cache.outputs.cache-hit != 'true'
         continue-on-error: true
         uses: actions/cache/save@v4
         with:
@@ -286,11 +286,11 @@ jobs:
           key: bench-base-bin-v2-${{ matrix.target }}-${{ steps.rust.outputs.cachekey }}-${{ steps.cache-keys.outputs.abi_ver }}-${{ steps.cache-keys.outputs.bench_sha }}
 
       - name: Record the source mtimes of this build (main)
-        if: github.ref == 'refs/heads/main' && steps.bench-cargo-cache.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/main' && steps.pr-state.outputs.skip != 'true' && steps.bench-cargo-cache.outputs.cache-hit != 'true'
         run: python3 scripts/ci-cargo-mtime.py save
 
       - name: Save Cargo registry and build artifacts (main)
-        if: github.ref == 'refs/heads/main' && steps.bench-cargo-cache.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/main' && steps.pr-state.outputs.skip != 'true' && steps.bench-cargo-cache.outputs.cache-hit != 'true'
         continue-on-error: true
         uses: actions/cache/save@v4
         with:
