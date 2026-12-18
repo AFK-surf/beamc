@@ -225,6 +225,10 @@ theorem facts_with (b : Nat → Nat → Nat → Bool) (b1 : b 25 34 1 = true) (b
   obtain ⟨_, ex, _, fetch⟩ := LiftSourceNames.project_module_at proj plan_module
     plan_context (named_with b) (projectSource_with b)
     (by rw [f0_closureNames]; exact List.nodup_nil) (by rw [f0_closureNames]; exact List.nodup_nil)
+  have ex : ∀ f a, raw.tables.exports 31 f a =
+      if LiftSourceNames.bifShadowed (linkWith b) 31 f a then
+        (if (linkWith b).builtin 31 f a then .builtin else .undefined)
+      else (srcWith b).tables.exports 31 f a := ex
   have exF : ∀ n a pc, raw.tables.exports 31 n a = .function pc →
       (srcWith b).tables.exports 31 n a = .function pc := fun n a pc h => by
     rw [ex n a] at h
@@ -290,6 +294,10 @@ theorem entries_with (b : Nat → Nat → Nat → Bool)
   obtain ⟨_, ex, _, _⟩ := LiftSourceNames.project_module_at (projectedWith_some b) plan_module
     plan_context (named_with b) (projectSource_with b)
     (by rw [f0_closureNames]; exact List.nodup_nil) (by rw [f0_closureNames]; exact List.nodup_nil)
+  have ex : ∀ f a, (rawWith b).tables.exports 31 f a =
+      if LiftSourceNames.bifShadowed (linkWith b) 31 f a then
+        (if (linkWith b).builtin 31 f a then .builtin else .undefined)
+      else (srcWith b).tables.exports 31 f a := ex
   obtain ⟨e1, e2, e3⟩ := srcWith_entries b own
   have names : ∀ i, (linkWith b).names[i]? = F0.RunData.stF0.core.atom_table.val[i]? := fun _ => rfl
   have n31 : (linkWith b).names[31]? = some "f0" := by rw [names]; decide

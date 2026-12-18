@@ -1,5 +1,6 @@
 import BeamcProofs.Sim.BeamToSsa.LiftSelectApplyFixture
 import BeamcProofs.Sim.BeamToSsa.LiftClosureTrace
+import BeamcProofs.Sim.BeamToSsa.LiftSourceShadow
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.SelectApply
 
@@ -26,10 +27,26 @@ def sourceTables (table : ssa.atoms.AtomTable) : FullBeam.Program := (decoded ta
 
 theorem source_export (table : ssa.atoms.AtomTable) :
     (sourceTables table).exports 31 33 1 = .function 18 := by
+  show (decoded table).1.tables.exports 31 33 1 = _
+  have sp : (LiftGuard.projectSource ClosureCall.linkage beamModule (ClosureCall.literals 0)).isSome = true := by with_unfolding_all rfl
+  refine (LiftSourceShadow.exports_single (mod := 31) (f := 33) (a := 1) (m := beamModule) (mc := moduleContext)
+    (source_projected table) (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+    (by with_unfolding_all rfl) (Option.some_get sp).symm (by with_unfolding_all decide)
+    (by with_unfolding_all decide) (LiftSourceShadow.bifShadowed_false (link := ClosureCall.linkage) (m := 31) (f := 33) (a := 1) (sm := "m") (sf := "g")
+      (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by decide +kernel) (by decide +kernel)
+      (by decide) (by decide +kernel) (by decide +kernel))).trans ?_
   with_unfolding_all rfl
 
 theorem source_entry (table : ssa.atoms.AtomTable) :
     (sourceTables table).exports 31 32 3 = .function 2 := by
+  show (decoded table).1.tables.exports 31 32 3 = _
+  have sp : (LiftGuard.projectSource ClosureCall.linkage beamModule (ClosureCall.literals 0)).isSome = true := by with_unfolding_all rfl
+  refine (LiftSourceShadow.exports_single (mod := 31) (f := 32) (a := 3) (m := beamModule) (mc := moduleContext)
+    (source_projected table) (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+    (by with_unfolding_all rfl) (Option.some_get sp).symm (by with_unfolding_all decide)
+    (by with_unfolding_all decide) (LiftSourceShadow.bifShadowed_false (link := ClosureCall.linkage) (m := 31) (f := 32) (a := 3) (sm := "m") (sf := "f")
+      (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by decide +kernel) (by decide +kernel)
+      (by decide) (by decide +kernel) (by decide +kernel))).trans ?_
   with_unfolding_all rfl
 
 def sourceSelect : LiftGuard.SourceSelect :=
