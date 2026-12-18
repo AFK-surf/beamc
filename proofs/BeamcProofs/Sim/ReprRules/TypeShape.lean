@@ -15,8 +15,9 @@ word is boxed and the header word at `w - 2` has one of the subtags (`HDR_SUBTAG
 defined on `v` its value is exactly that. Every `FullRepr` word is in one of the classes of
 `classify`: a small (`w % 16 = 15`), an atom (`id·64 + 11`), `[]` (`27`), a local pid
 (`n·64 + 3`), a cons pointer (`w % 4 = 1`), or a boxed pointer (`w % 4 = 2`) to a tuple, float,
-bignum or (sub-)binary header. Shapes `FullRepr` does not represent (references, ports, maps,
-funs, native records, remote pids) have no word, so both sides are false for them; the boolean
+bignum, (sub-)binary, fun (`closure`) or map (`flatMap` / `hamtMap`) header. Shapes `FullRepr` does
+not represent (references, ports, native records, remote pids) have no word, so both sides are
+false for them; the boolean
 test (code 15) reads `false` / `true` as atoms `0` / `1` (`atomFalse`, `atomTrue`;
 `abi::ATOM_FALSE = 0`), with no atom-table premise.
 
